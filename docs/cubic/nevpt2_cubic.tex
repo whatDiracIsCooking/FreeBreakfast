@@ -1,0 +1,446 @@
+% nevpt2_cubic.tex -- the third nuclear derivative of the SC- or PC-NEVPT2
+% energy of a one-root DF-CASSCF and of one QD-NEVPT2 state of a
+% DF-SA-CASSCF, at fixed and dynamic weights, any spin. The derivation
+% behind docs/nevpt2_cubic.md, which cites its equations by label without
+% the prefix (eq. cubic, eq. koo3) and holds the steps, stores and bars. It
+% builds on docs/nevpt2_hessian.md and docs/nevpt2/nevpt2.tex (the
+% Hessian's Lagrangian, parameters, tangents and product), on
+% docs/nevpt2_gradient.md (the functional, the adjoint and the
+% multipliers) and on casscf_cubic.tex beside it (the CASSCF cubic, whose
+% groups, connection and jets it reuses).
+%
+% tests/pytest/test_nevpt2_cubic_formula.py evaluates the equations marked
+% (checked) on random models against differences.
+%
+% Build: pdflatex nevpt2_cubic.tex, twice (cross-references).
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\ip}[2]{\langle #1,#2\rangle}
+\newcommand{\acomm}[2]{\{#1,#2\}}
+\newcommand{\comm}[2]{[#1,#2]}
+\newcommand{\Lag}{\mathcal L}
+\newcommand{\D}{\mathsf D}
+\newcommand{\cG}{\mathcal G}
+\newcommand{\cH}{\mathcal H}
+\newcommand{\Ecas}{E_{\mathrm{cas}}}
+\newcommand{\Ecorr}{E_{\mathrm{corr}}}
+\newcommand{\splits}{\sum_{(AB|C)}}
+\newcommand{\perms}{\sum_{\mathrm{perm}}}
+\newcommand{\kn}{\kappa_{\mathrm{nr}}}
+\newcommand{\ko}{\kappa_{\mathrm{oo}}}
+
+\title{The NEVPT2 third nuclear derivative\\
+\large design notes: the equations, one root, a QD state and dynamic weights}
+\author{free-breakfast design notes}
+\date{23 December 2026}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+The third nuclear derivative of the SC- or PC-NEVPT2 energy of a
+converged DF-CASSCF, from first-order responses alone. The NEVPT2 energy
+is the value of a Lagrangian that is stationary both in its parameters
+(the CASSCF's orbitals and CI vectors and the inactive rotations that make
+the orbitals canonical) and in its multipliers (the gradient's Z-vector and
+inactive multipliers). Wigner's $2n+1$ rule over both gives the cubic from
+the Hessian's parameter responses and one new set of first-order multiplier
+responses: a closed form for the inactive multipliers and $3N_{\mathrm{atom}}$
+columns on the operator the CASSCF Hessian inverts. The correlation
+energy's own third derivative is the second tangent of the gradient's
+adjoint along a line, polarized; the $\ko$ rows come from the block
+invariance by the Baker--Campbell--Hausdorff series to third order. A
+QD-NEVPT2 state is an eigenvalue of the effective Hamiltonian, whose third
+order needs the second derivative of its couplings and the first of every
+pair's; dynamic weights stay parameters under a constraint with a
+multiplier of their own.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Scope and notation}\label{sec:notation}
+
+The conventions are the Hessian's (\texttt{docs/nevpt2\_hessian.md},
+``Conventions''; \texttt{nevpt2.tex}, ``The single-state nuclear
+Hessian''). Core $i,j$, active $t,u$, virtual $a,b$, any MO $p,q$; $A,B,C$
+nuclear coordinates, $n=3N_{\mathrm{atom}}$ of them. The inputs of the
+functional are $I=(h,B)$ in the MO basis and the CI vector $c$; its adjoint
+is $a=(\bar h,\Lambda)$ with the CI part $y$, and $N_I$ the whole. The
+one-index transform is $O(M,\kappa)=\kappa^\top M+M\kappa=\comm M\kappa$ for
+antisymmetric $\kappa$, applied to $h$ and to each $B_Q$. For an index set
+$\splits f(A,B;C)=f(B,C;A)+f(A,C;B)+f(A,B;C)$ sums over the three splits
+into a pair and a single, $\perms$ over the six orderings. $\ip XY$ is the
+Frobenius sum over every MO pair; $\nabla_K f$ is the antisymmetric matrix
+with $df=\ip{\nabla_Kf}{dK}$, half the packed derivative $\partial
+f/\partial\kappa_{pq}$, $p>q$, on each entry. A covector over the
+parameters, as $g$ is, takes the packed convention.
+
+%======================================================================
+\section{The \texorpdfstring{$2n+1$}{2n+1} form}\label{sec:rule}
+
+The gradient's Lagrangian (\texttt{nevpt2.tex} eq.~\texttt{L}) over the
+parameters $x=(\kn,c,\ko)$, the multipliers $\lambda=(Z,z,z^c)$ and the
+constraints $g=(g_{\mathrm{orb}},g_{\mathrm{ci}},f_{\mathrm{oo}})$ is
+\begin{equation}\label{eq:L}
+\Lag(R,x,\lambda)=\Ecas+(Z,z)\cdot(g_{\mathrm{orb}},g_{\mathrm{ci}})+N,
+\qquad N=\Ecorr+\Phi,\quad\Phi=\ip{z^c}f ,
+\end{equation}
+linear in $\lambda$, with $\Lag_x=0$ and $g=0$ at the solution. Write
+$y=(x,\lambda)$ and $E(R)=\Lag(R,y(R))$. Its third derivative along a line
+is
+$\Lag_{RRR}+3\Lag_{RRy}y'+3\Lag_{Ryy}y'y'+\Lag_{yyy}y'y'y'+3y''\cdot(\Lag_{yR}+\Lag_{yy}y')$,
+the $y'''$ term gone with $\Lag_y=0$, and the $y''$ term is
+$3y''\cdot\frac{d}{dR}\Lag_y=0$. So the third derivative is the third
+derivative along the \emph{first-order} path $y_0+y^AR_A$, and since $\Lag$
+is linear in $\lambda$ and $\lambda$ is linear along that path
+(checked):
+\begin{equation}\label{eq:cubic}
+\boxed{\;E_{ABC}=\D_{ABC}\Lag\big|_{\lambda}+\splits\lambda^C\cdot\D_{AB}\,g\;}
+\end{equation}
+$\D$ the derivative along $(R,x_0+x^AR_A)$ at the gradient's own
+multipliers, $\D_{AB}g=g_{AB}+g_{Ax}x^B+g_{Bx}x^A+g_{xx}(x^A,x^B)$ the
+constraints' second derivative along it. The first-order parameters solve
+$g_xx^A=-g_A$, the Hessian's (\texttt{docs/nevpt2\_hessian.md}, ``The
+parameter response and the tangent''). The first-order multipliers solve
+the derivative of $\Lag_x=0$:
+\begin{equation}\label{eq:bx}
+g_x^\top\lambda^A=-b^A,\qquad b^A=\D_A\Lag_x\big|_\lambda=\Lag_{xA}+\Lag_{xx}x^A ,
+\end{equation}
+whose pairing with any $x^B$ is the part of the Hessian with $x^B$'s slot
+open, $b^A\cdot x^B=\Lag_{Ax}x^B+x^{A\top}\Lag_{xx}x^B$: the Hessian is
+$\Lag_{AB}+x^A\cdot\Lag_{xB}+b^A\cdot x^B$.
+
+\paragraph{The order of the solve.} $g_x$ is block lower triangular over
+$(\kn,c\,|\,\ko)$ against $(g_{\mathrm{orb}},g_{\mathrm{ci}}\,|\,f_{\mathrm{oo}})$:
+the CASSCF gradient is covariant under an inactive rotation and zero at the
+point, so blind to $\ko$ there, and $f_{\mathrm{oo}}$'s $\ko$ block is the
+diagonal $2(\varepsilon_p-\varepsilon_q)$ in the packed convention. Its
+transpose is upper triangular, so the $\ko$ rows come first, in closed form
+(checked),
+\begin{equation}\label{eq:zcx}
+z^{c,A}_{pq}=z^{c,A}_{qp}=-\frac{b^A_{pq}}{2(\varepsilon_p-\varepsilon_q)}
+=-\frac{b^{A,\mathrm{corr}}_{pq}}{2(\varepsilon_p-\varepsilon_q)}
+-z^c_{pq}\,\frac{\dot\varepsilon^A_p-\dot\varepsilon^A_q}{\varepsilon_p-\varepsilon_q},
+\end{equation}
+$b^A_{pq}$ the $\ko$ entries of $b^A$, $b^{A,\mathrm{corr}}$ the same less
+$\Phi$'s own share $2z^c_{pq}(\dot\varepsilon^A_p-\dot\varepsilon^A_q)$
+(along the path $f$'s inactive blocks stay diagonal, so $\Phi$'s $\ko$
+gradient $2z^c_{pq}(\varepsilon_p-\varepsilon_q)$ moves only with
+$\varepsilon$), $\dot\varepsilon^A$ the diagonal of $f$'s first-order change:
+the gradient's closed form \texttt{nevpt2.tex} eq.~\texttt{zc} differentiated.
+Then the CASSCF block, $3N_{\mathrm{atom}}$ columns on the operator the
+Hessian's CP solve inverts:
+\begin{equation}\label{eq:zx}
+A_{\mathrm{cas}}^\top(Z,z)^A=-\bigl(b^A_{\mathrm{cas}}+f_{x_{\mathrm{cas}}}^\top z^{c,A}\bigr),
+\end{equation}
+$f_{x_{\mathrm{cas}}}^\top z^{c,A}$ the $(\kn,c)$ gradient of $\Phi$ at
+$z=z^{c,A}$, from $\Phi$'s adjoint (linear in $z$). No second-order
+parameter or multiplier response is formed.
+
+\paragraph{The multiplier term.} $\lambda^C\cdot\D_{AB}g$ is the Hessian's
+$Z$ terms at the multipliers $(Z,z)^C$ (with no $\Ecas$ term and no
+right-hand side) plus $\Phi$'s Hessian parts at $z^{c,C}$,
+$\ip{z^{c,C}}{\D_{AB}f}$: every part the Hessian forms at its own multipliers,
+called at another.
+
+%======================================================================
+\section{The one parametrization at third order}\label{sec:param}
+
+Every part is a derivative of its term of $\Lag$ along one path, to third
+order: a part in another parametrization leaves a third-order term
+unaccounted. The orbitals are $C(R)\exp(K)$, $K=\kn+\ko$, with the
+connection to third order (\texttt{casscf\_cubic.tex} eq.~\texttt{tau3});
+$B$'s fitted index is along $(L^{-1}M(R)L^{-\top})^{-1/2}$, $m^x=L^{-1}M^xL^{-\top}$,
+\begin{gather}
+\mu^{A}=-\tfrac12m^{A},\qquad
+\mu^{AB}=-\tfrac12m^{AB}+\tfrac38\acomm{m^A}{m^B},\nonumber\\
+\mu^{ABC}=-\tfrac12m^{ABC}+\tfrac38\splits\acomm{m^{AB}}{m^C}-\tfrac5{16}\perms m^Am^Bm^C,\label{eq:mu3}
+\end{gather}
+the symmetric square root's series, the gauge whose first order is
+\texttt{transform\_derivative}'s $W^x$. Another gauge with the same first
+and second orders adds $\ip{G}{\mathcal A^{ABC}}$, $\mathcal A$
+antisymmetric and $G_{QP}=\sum\Lambda_{Q,pq}B_{P,pq}$, which $\Ecorr$ never
+sees and $\Phi$'s adjoint does. The CI vectors are $c_r(K)=e^{\mathcal K}c_r$,
+$\mathcal K=\sum_r(\xi_rc_r^\top-c_r\xi_r^\top)+\sum_{r<s}\theta_{sr}(c_sc_r^\top-c_rc_s^\top)$
+(\texttt{nevpt2.tex} Eq.~\texttt{qd-K}), linear along the path, so
+\begin{equation}\label{eq:ci3}
+c_r^{A}=\mathcal K^Ac_r,\qquad c_r^{AB}=\tfrac12\acomm{\mathcal K^A}{\mathcal K^B}c_r,\qquad
+c_r^{ABC}=\tfrac16\perms\mathcal K^A\mathcal K^B\mathcal K^Cc_r ;
+\end{equation}
+at one root $c^{AB}=-(u_A\!\cdot\!u_B)\,c$ and
+$c^{ABC}=-\tfrac13\splits(u_A\!\cdot\!u_B)\,u_C$, the sphere's.
+
+\paragraph{The inputs' derivatives.} With $I(R)$ the MO integrals with the
+connection and the gauge folded in ($I^A$, $I^{AB}$, $I^{ABC}$) and the
+path $I\circ e^K$, $K$ linear in $R$, the product rule over
+$e^{-K}Ie^{K}=\sum_k O^k(I,K)/k!$ gives the inputs' path derivatives:
+\begin{align}
+t_A&=I^A+O(I,\kappa^A),\nonumber\\
+t_{AB}&=I^{AB}+O(I^A,\kappa^B)+O(I^B,\kappa^A)+\tfrac12\bigl[O(O(I,\kappa^A),\kappa^B)+O(O(I,\kappa^B),\kappa^A)\bigr],\nonumber\\
+t_{ABC}&=I^{ABC}+\splits O(I^{AB},\kappa^C)\nonumber\\
+ &\quad+\tfrac12\sum_{(BC|A)}\bigl[O(O(I^A,\kappa^B),\kappa^C)+O(O(I^A,\kappa^C),\kappa^B)\bigr]
+ +\tfrac16\perms O(O(O(I,\kappa^A),\kappa^B),\kappa^C),\label{eq:tx3}
+\end{align}
+$\kappa$ the total, $\kn+\ko$, with the CI parts of \eqref{eq:ci3}.
+
+%======================================================================
+\section{The correlation energy's third derivative}\label{sec:nabc}
+
+$N$ is a function of its inputs; along the path, by Fa\`a di Bruno,
+\begin{equation}\label{eq:nabc}
+\D_{ABC}N=\ip{N_I}{t_{ABC}}+\splits\ip{t_{AB}}{N''t_C}+N'''(t_A,t_B,t_C),
+\end{equation}
+$N''t_C$ the product's tangent of the adjoint along $t_C$
+(\texttt{docs/nevpt2\_hessian.md}, ``The Hessian-vector product''),
+$\mathfrak a^C$, and $N'''$ the third derivative along straight lines of the
+inputs, a symmetric trilinear form: of the Rayleigh-normalized
+functional $F=N(c/|c|)$ at one root, of $E[W]$'s raw CI vectors at a state
+average. By the order of the integrals' derivative it splits as:
+\begin{itemize}
+\item $k=3$: $\ip{N_I}{I^{ABC}}$, the skeleton, \texttt{adjoint\_xyz} at
+ $N$'s adjoint;
+\item $k=2$: $\splits\ip{I^{AB}}{\mathfrak a^C+\kappa^Ca-a\kappa^C}$, the
+ Hessian's skeleton at $n$ first-order adjoints, the second term carrying
+ $\ip{N_I}{O(I^{AB},\kappa^C)}$ since $\ip{a}{O(M,\kappa)}=\ip{\kappa a-a\kappa}M$;
+\item the rotation terms, eq.~\eqref{eq:rot3}: $t$'s parts with $\kappa$ and
+ no second- or third-derivative integral, and the CI jets;
+\item $N'''(t_A,t_B,t_C)$, the product's polarization, eq.~\eqref{eq:line}.
+\end{itemize}
+
+\paragraph{The rotation terms.}
+\begin{multline}\label{eq:rot3}
+R_{ABC}=\Bigl\langle N_I,\;\tfrac12\sum_{(BC|A)}\bigl[O(O(I^A,\kappa^B),\kappa^C)+O(O(I^A,\kappa^C),\kappa^B)\bigr]
++\tfrac16\perms O^3(I;\kappa^A,\kappa^B,\kappa^C)\Bigr\rangle\\
++\splits\bigl(\tau\kappa_{AB}+\kappa\kappa_{AB}\bigr)[\mathfrak a^C]
++\sum_r\Bigl(\ip{y_r}{c_r^{ABC}}+\splits\ip{c_r^{AB}}{\dot y_r^C}\Bigr),
+\end{multline}
+$\tau\kappa$ and $\kappa\kappa$ the Hessian's cross terms
+(\texttt{nevpt2.tex} eq.~\texttt{Nab}) at the adjoint $\mathfrak a^C$, each
+an $n_{\mathrm{mo}}^2$ Gram matrix, and $\dot y^C$ the adjoint's CI part
+along $t_C$. At one root, $F_c\cdot c=0$ and $F''((0,c),v)=-F_c\cdot v_c$
+by $F$'s homogeneity, so the CI line is
+$\tfrac23\splits(u_A\!\cdot\!u_B)(F_c\!\cdot\!u_C)$: the geodesic less the
+normalized straight line, $\tfrac13s^3|u|^2u$.
+
+%======================================================================
+\section{The second line tangent}\label{sec:line}
+
+The adjoint is $\nabla N=J^\top\bar E$, $\bar E$ the class walk's bars on
+the builders' outputs and $J$ the builders' Jacobian. Along a line
+$s\mapsto I+s\,d$ its second derivative is
+\begin{equation}\label{eq:line}
+g''(d)=\ddot J^\top\bar E+2\dot J^\top\dot E+J^\top\ddot E,\qquad
+N'''(u,v,\cdot)=\tfrac14\bigl[g''(u+v)-g''(u-v)\bigr],
+\end{equation}
+so $N'''(t_A,t_B,t_C)$ for every triple is the product along the $n$ lines
+$t_A$ and the $n(n-1)$ lines $t_A\pm t_B$, each paired with every $t_C$ by
+three dots. The three terms:
+\begin{itemize}
+\item $\ddot J^\top\bar E$ is a polynomial along the line at the fixed bars,
+ of degree at most five, so the even stencil over the Hessian's three rungs
+ is exact: $\sum_kw_k\,[f(kh)+f(-kh)-2f(0)]/(kh)^2$ with the first
+ derivative's weights $w=(\tfrac32,-\tfrac35,\tfrac1{10})$, which make
+ $\sum w_k=1$, $\sum w_kk^2=\sum w_kk^4=0$, exact through degree seven.
+\item $2\dot J^\top\dot E$: the Hessian's first-derivative stencil at the
+ bars' first tangent $\dot E$.
+\item $J^\top\ddot E$: the reverse pass at the bars' second tangent, the
+ class multipliers differentiated twice analytically. SC's finish
+ (\texttt{nevpt2.tex} eq.~\texttt{finish}) to third order in its $(N,d)$
+ form with no removable $1/N$; PC's class solve $Mx=b$ at a fixed kept span,
+ $\ddot x=M^+(\ddot b-\ddot Mx-2\dot M\dot x)$ through the base factors, plus
+ the kept span's rotation at second order by the Daleckii--Krein second
+ divided differences; Sijrs's denominators along $\varepsilon$,
+ $(1/D)''=2\dot D^2/D^3-\ddot D/D^2$, through the reverse's own permutes,
+ gemms and \texttt{divide\_t1}, along $B$ at fixed $\varepsilon$ by the
+ stencil.
+\end{itemize}
+$\Phi$'s adjoint at fixed $z$ is a cubic along a line of $(B,c)$, so its
+second tangent is the same even stencil, exact.
+
+%======================================================================
+\section{The \texorpdfstring{$\ko$}{koo} rows at third order}\label{sec:koo}
+
+The CASSCF cubic's pieces differentiate $\Psi=\Ecas+(Z,z)\cdot g$ along
+$(\kn,c)$ alone; the rows are what $\ko$ adds. Let $P=\kn$, $Q=\ko$ along a
+line, $\Psi$ invariant (its energy) or covariant (its constraint,
+$\cG(CU)=U^\top\cG(C)U$) under the block-diagonal $U=e^Q$. Write
+$e^{P+Q}=e^{\tilde P}e^Q$; by the Baker--Campbell--Hausdorff series,
+\begin{equation}\label{eq:bch}
+\tilde P=\log\bigl(e^{P+Q}e^{-Q}\bigr)=P-\tfrac12\comm PQ-\tfrac1{12}\comm P{\comm PQ}-\tfrac16\comm Q{\comm PQ}+O(4),
+\end{equation}
+so $\Psi(R,P+Q;Z)=\Psi(R,\tilde P;e^QZe^{-Q})$, the orbital multiplier
+turned. $\tilde P$'s inactive and active blocks enter at third order
+through $\Psi$'s gradient at the point. Expanding to third order, with
+$\dot\cG=0$ along the CP path and $\cG=0$ at the point, the terms are
+$\ip{\nabla_K\Psi}{\tilde P_3}$, the tangent of $\nabla_K\Psi$ along the
+$\kn$ path against $-\frac12\comm PQ$, $\tfrac12\ip{\comm QZ}{\ddot\cG}$ and
+$\ip{\comm QZ}{\partial\cG\,(-\tfrac12\comm PQ)}$. The constraint's second
+derivative along the whole path is the one along $\kn$ less
+$\partial g\,\comm PQ$, so the last two join the multiplier term of
+\eqref{eq:cubic} as a turned multiplier, and over the trilinear form
+(checked):
+\begin{multline}\label{eq:koo3}
+\Psi_{ABC}+\splits\lambda^C\!\cdot\!\D_{AB}g
+=\Psi_{ABC}^{\mathrm{nr}}+\splits\hat\lambda^C\!\cdot\!\D^{\mathrm{nr}}_{AB}g
+-\tfrac1{12}\perms\ip{G}{\comm{\kn^A}{\comm{\kn^B}{\ko^C}}}\\
+-\tfrac16\perms\ip{G}{\comm{\ko^A}{\comm{\kn^B}{\ko^C}}}
+-\tfrac12\perms\ip{\dot\Psi^A+\hat\Gamma^A}{\comm{\kn^B}{\ko^C}},
+\end{multline}
+the superscript nr the derivatives along $(\kn,c)$ alone;
+$\hat\lambda^C=(Z^C+\comm{\ko^C}Z,z^C)$, $Z$ the antisymmetric matrix the
+packed multiplier fills; $G=\nabla_K\Psi$ at the point over every block;
+$\dot\Psi^A$ the tangent of $\nabla_K\Psi$ along $(A,\kn^A,c^A)$ on the
+nonredundant block, the CASSCF Hessian's covector $G^A+\mathcal A\lambda^A$
+and $A^AZ+\mathcal T(Z,\lambda^A,\cdot)$; and $\hat\Gamma^A=\nabla_K(\hat\lambda^A\cdot g)$
+there, the CASSCF operator's orbital rows at $\hat\lambda^A$. By the
+Lagrangian's orbital stationarity $G=-\tfrac12(X_N-X_N^\top)$ on the
+nonredundant and inactive blocks, and on the active block too: $N$ and
+$\Ecas$ are invariant under an active rotation the CI vectors undo, and
+$\Lag_c=0$. At a state average the same holds over
+$\Psi=E_\rho+T+(Z,\{z_r\},\Theta)\cdot g_{\mathrm{SA}}$, $T$ invariant and
+$\langle c_s|H|c_r\rangle=0$'s multiplier $\zeta$ unturned. To second order
+\eqref{eq:koo3} is the Hessian's rows, $-\ip G{\comm PQ}$ on a line.
+
+%======================================================================
+\section{One root, assembled}\label{sec:assembly}
+
+\begin{multline}\label{eq:groups}
+E_{ABC}=\underbrace{\Ecas^{(3)}+Z\cdot g^{(3)}}_{k=3,\ \texttt{df\_cubic}}
++\underbrace{\ip{N_I}{I^{ABC}}}_{k=3}
++\Ecas^{(2,1,0)}+(Z\cdot g)^{(2,1,0)}
++\underbrace{\splits\ip{I^{AB}}{\mathfrak a^C+\kappa^Ca-a\kappa^C}}_{k=2}\\
++N'''(t_A,t_B,t_C)+R_{ABC}+\mathrm{koo3}_{ABC}
++\splits\hat\lambda^C\cdot\D^{\mathrm{nr}}_{AB}g_{\mathrm{cas}}
++\splits\ip{z^{c,C}}{\D_{AB}f},
+\end{multline}
+the CASSCF cubic's state-specific groups at the CP columns and its $z$
+terms at the Lagrangian's $Z$ (\texttt{docs/casscf\_cubic.md}, ``A state
+average's root''), $k=3$ of both at the Lagrangian's relaxed density.
+
+%======================================================================
+\section{A QD state}\label{sec:qd}
+
+$H_{\mathrm{eff}}(R)$ is symmetric, $H_{\mathrm{eff}}R_P=E_PR_P$. With
+$h^A_{PQ}=R_P^\top H^A_{\mathrm{eff}}R_Q$ every pair's first-derivative
+coupling (the diagonal state $P$'s gradient), $h^{AB}_{PQ}$ the second and
+$\Delta_Q=E_P-E_Q$, the eigenvalue's third order is (checked)
+\begin{multline}\label{eq:qd3}
+E_P^{ABC}=R_P^\top H^{ABC}_{\mathrm{eff}}R_P+\splits\sum_{Q\neq P}\frac{2h^{AB}_{PQ}h^C_{QP}}{\Delta_Q}\\
++\perms\Bigl[\sum_{Q,Q'\neq P}\frac{h^A_{PQ}h^B_{QQ'}h^C_{Q'P}}{\Delta_Q\Delta_{Q'}}
+-h^A_{PP}\sum_{Q\neq P}\frac{h^B_{PQ}h^C_{QP}}{\Delta_Q^2}\Bigr],
+\end{multline}
+\texttt{casscf\_cubic.tex} eq.~\texttt{elim}'s form over the QD states.
+$\mathcal E[W]=\mathrm{tr}(WH_{\mathrm{eff}})$ is linear in $W$, so
+$R_P^\top H^{ABC}R_P$ is the cubic of $\mathcal E$ at the fixed $W^P=R_PR_P^\top$,
+eq.~\eqref{eq:cubic} at $\Lag[W^P]$, and
+\begin{equation}\label{eq:hab}
+h^{AB}_{PQ}=\D_{AB}\,\mathcal E[W^{PQ}],\qquad W^{PQ}=\tfrac12(R_PR_Q^\top+R_QR_P^\top),
+\end{equation}
+the Hessian's term (i) at the trace-0 $W^{PQ}$, at the coupling's own
+multipliers. At $\Lag[W]$ the parameters are $(\kn,\{\xi_r\},\Theta;\theta;\ko)$
+and the constraints $(g_{\mathrm{SA}};\langle c_s|H|c_r\rangle;f^{\mathrm{SA}}_{\mathrm{oo}})$,
+$\theta$ the equal-weight rotations: $g_x$ is block lower triangular, the
+$\theta$ block the diagonal $E_r-E_s$, so the transposed solve takes
+$z^{c,A}$ at $f^{\mathrm{SA}}$, then
+\begin{equation}\label{eq:zetax}
+\zeta^A_{sr}=-\frac{b^A_{\theta_{sr}}}{E_r-E_s},
+\end{equation}
+then $(Z,\{z_r\},\Theta)^A$ on the state average's operator with
+$\zeta^A$'s and $z^{c,A}$'s gradients in its right-hand side. $E_\rho$ takes
+$\Ecas$'s place and is not stationary, so its share is its whole third
+path derivative at $\rho=\mathrm{diag}\,W$, every pair's rotation a
+parameter; $T=\sum\zeta_{sr}\langle c_s|H|c_r\rangle$ likewise.
+
+%======================================================================
+\section{Dynamic weights}\label{sec:dw}
+
+The weights are parameters under $\omega=w(E(x_{\mathrm{cas}},R))$ with a
+multiplier $\mu$ (\texttt{nevpt2.tex} eq.~\texttt{dw-lag}):
+$\Lag=\tilde E(x,R,\omega)+z\cdot\sum_r\omega_rg_r+\mu\cdot(\omega-w(E))$,
+$\tilde E=E[W]+\Phi^{\mathrm{SA}}$, $\mu_r=-(p_r+a_r)=-b_r$, $a_r=z\cdot g_r$.
+Eq.~\eqref{eq:cubic} holds over $(x,\omega)$. Along the first-order path
+$\omega$ is linear, $\omega^A=\dot w^A=W'\D_AE$, so (checked)
+\begin{multline}\label{eq:dw3}
+E_{ABC}=\D_{ABC}\tilde E+\sum_r\Bigl[w_r\D_{ABC}a_r+\splits\dot w^C_r\D_{AB}a_r\Bigr]\\
++\sum_rb_r\Bigl[\sum_sW'_{rs}\D_{ABC}E_s+\splits\sum_{st}W''_{rst}\D_{AB}E_s\D_CE_t
++\sum_{stu}W'''_{rstu}\D_AE_s\D_BE_t\D_CE_u\Bigr]\\
++\splits\Bigl[\sum_r\bigl(w_rz^C\!\cdot\!\D_{AB}g_r+\dot w^A_rz^C\!\cdot\!\D_Bg_r+\dot w^B_rz^C\!\cdot\!\D_Ag_r\bigr)
++\ip{z^{c,C}}{\D_{AB}f^{\mathrm{SA}}}\\
+-\sum_r\mu^C_r\Bigl(\sum_sW'_{rs}\D_{AB}E_s+\sum_{st}W''_{rst}\D_AE_s\D_BE_t\Bigr)\Bigr],
+\end{multline}
+$\D_{ABC}\tilde E$ with the weight slot in every direction, the
+$W'$ term of the second line $\sum_s(q_s+u_s)\D_{ABC}E_s$, which joins
+$E_\rho$'s places at the mix $v=\rho+q+u$. The multiplier response: the
+$\omega$ rows of $g_y^\top\lambda^A=-b^A$ give (checked)
+\begin{equation}\label{eq:muA}
+\mu^A_r=-\bigl(\dot p^A_r+z\cdot\D_Ag_r+z^A\cdot g_r+p^\Phi_r[z^{c,A}]\bigr),
+\end{equation}
+$\dot p^A$ the product's weight row along $t_A$ and $p^\Phi[z]$ $\Phi^{\mathrm{SA}}$'s
+weight derivative at $z$; substituted into the $x_{\mathrm{cas}}$ rows it
+leaves $J^\top z^A=-\bigl(b^A_x+f^\top z^{c,A}+GW'^\top(\dot p^A+z\cdot\D_Ag+p^\Phi[z^{c,A}])\bigr)$,
+$J^\top=A+GW'^\top G^\top$, by Woodbury from $z_0^A=-A^{-1}(\cdot)$ and the
+per-root $Y_r$. With $W'=W''=W'''=0$ it is the fixed-weight cubic.
+
+%======================================================================
+\section{The divisions}\label{sec:divisions}
+
+Each small quantity of the Hessian's table (\texttt{nevpt2.tex},
+table~\texttt{qd-divisions}) enters at one more power: the QD gap as
+$1/\Delta^2$ in \eqref{eq:qd3}; two roots' gap thrice, through $\theta^A$ and
+$\zeta^A$; an inactive gap thrice, through $\ko^A$ and twice through
+$z^{c,A}$, eq.~\eqref{eq:zcx}; a perturber's denominator as $1/d^4$. A
+mixing rate $\varphi=|h^A_{PQ}|/|\Delta_Q|$ multiplies a coupling's error
+$\delta h$ and a gap's $\delta E$ into the cubic as $3\varphi^2\delta h+2\varphi^3\delta E$
+a term (the CASSCF cubic's pair bound), so with $m$ states,
+\begin{equation}\label{eq:pairbound}
+|\delta E_{\mathrm{qd3}}|\le6m(m-1)(3\varphi^2\delta h+2\varphi^3\delta E)+6(m-1)\bigl(\varphi\,\delta h^{AB}+\chi(\delta h+\varphi\,\delta E)\bigr),
+\end{equation}
+$\chi=\max|h^{AB}_{PQ}|/|\Delta_Q|$: at $m=3$, $\delta h=10^{-9}$,
+$\delta E=10^{-10}$ and $\varphi=\tfrac12$ per bohr about $5\cdot10^{-8}$,
+under device bars of $10^{-7}$; at $\varphi=1$ about $1.4\cdot10^{-7}$, past
+them.
+
+%======================================================================
+\section{The residuals}\label{sec:residual}
+
+The first-order equations solved to residuals $\rho_g^A$ (the CP columns)
+and $\rho_\lambda^A$ (eq.~\eqref{eq:zx}) move the cubic at first order:
+\begin{equation}\label{eq:residual}
+\delta E_{ABC}=-\sum_{(BC|A)}\bigl(\rho_g^A\cdot\lambda^{BC}+\rho_\lambda^A\cdot x^{BC}\bigr)+O(\rho^2),
+\end{equation}
+$x^{BC}$ and $\lambda^{BC}$ the second-order responses, never formed, each
+$A_{\mathrm{cas}}^{-1}$ of a right-hand side of the Hessian's scale: the
+estimate is the CASSCF cubic's, $S=3\tau\|A^{-1}\|(2+\|(Z,z)\|)\max|H|$,
+$\tau$ the solves' tolerance plus the CASSCF's converged $\|g\|$. The closed
+forms carry no residual.
+
+%======================================================================
+\section{What the models check}\label{sec:checks}
+
+\texttt{tests/pytest/test\_nevpt2\_cubic\_formula.py} evaluates the
+equations marked checked on seeded models, each against a
+Richardson-extrapolated central difference, within twice the ladder's
+spread plus its rounding bound: \eqref{eq:cubic} with \eqref{eq:bx} and
+\eqref{eq:zcx} on a Lagrangian linear in its multipliers with a block
+triangular constraint Jacobian, and $\lambda^A$ against the multipliers'
+difference; \eqref{eq:koo3} on an energy invariant and a constraint
+covariant under a block-diagonal rotation, along $e^{\kn+\ko}$ against
+$e^{\kn}$; \eqref{eq:qd3} on an eigenvalue of a symmetric matrix
+polynomial; \eqref{eq:dw3} and \eqref{eq:muA} on a weighted model. Without
+\eqref{eq:koo3}'s rows, or without the multiplier term of
+\eqref{eq:cubic}, a model misses by more than a thousand times its bar.
+Not checked by them: \eqref{eq:nabc}, \eqref{eq:tx3} and \eqref{eq:rot3},
+the chain rule written out, which the harness checks on a molecule;
+\eqref{eq:line}, an identity; the stencils, exact by degree.
+
+\end{document}

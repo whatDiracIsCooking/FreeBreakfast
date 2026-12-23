@@ -1,0 +1,623 @@
+# Rust rebuild: the NEVPT2 cubic force constants
+
+This page is the design of record for `[cubic]` beside `[nevpt2]`: the
+analytic third nuclear derivative of the SC- or PC-NEVPT2 energy of a
+one-root DF-CASSCF, and of one QD-NEVPT2 state of a DF-SA-CASSCF, at fixed
+and at dynamic weights, closed and open shells, `(3 n_atom)³` in
+hartree/bohr³, and the cubic force constants in the Hessian's normal
+modes. It is written before its code, as
+[`casscf_cubic.md`](casscf_cubic.md) was. It builds on
+[`nevpt2_hessian.md`](nevpt2_hessian.md), whose Lagrangian, parameters,
+parameter responses x^A, tangents t_A, products and refusals it takes as
+written, and on [`casscf_cubic.md`](casscf_cubic.md), whose connection,
+jets, groups and pieces at a caller's multipliers it reuses. Nothing is
+ported: `cpp-final` has no cubic. Its derivation is
+[`cubic/nevpt2_cubic.tex`](cubic/nevpt2_cubic.tex) ("the notes"), cited by
+label: eq. cubic is the notes' `eq:cubic`. The equations the notes mark
+checked were evaluated on models before any code ("What the equations
+were checked against"). The page keeps what spans the pieces: the
+decisions, the equations with every factor fixed, the divisions, the
+steps and what each holds, the config and the bars. Each piece's own spec
+is its rustdoc page ([`design.md`](design.md), "Where a design lives").
+Each rule it states has a row in [`rules/nevpt2.md`](rules/nevpt2.md),
+"The NEVPT2 cubic".
+
+## The decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| Which crate | Modules of `fb_mcscf::nevpt2` (`mcscf/gpu/src/nevpt2/`), safe Rust launching no kernel of its own; the CASSCF pieces it adds to (the DF third derivative at an MO adjoint, the cubic's z terms at a caller's multipliers, ζ's third share) modules of `fb_mcscf` | The Hessian's ([`nevpt2_hessian.md`](nevpt2_hessian.md), "The decisions"): the same link footprint, `unsafe` status and dependents |
+| Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set, a basis past `EriManager::cubic_reach` refused | The energy's, the gradient's and the Hessian's |
+| The formulation | The 2n+1 form over parameters and multipliers, eq. cubic: the Hessian's x^A and one new set of first-order multiplier responses, z^c,A in closed form (eq. zcx) and (Z, z)^A as 3 n_atom columns on the CASSCF operator (eq. zx). No second-order response is formed | The Lagrangian is stationary in both; its third derivative is the third along the first-order path ("The 2n+1 form") |
+| The parametrization | The Hessian's one parametrization to third order: the connection's eq. tau3, the CI vectors' exponential (eq. ci3), B's fitted index in the symmetric-square-root gauge (eq. mu3) | A part in another parametrization leaves a third-order term unaccounted ("The one parametrization at third order") |
+| E_corr + Φ's third derivative | The second tangent of the gradient's adjoint along a line, polarized over t_A ± t_B (eq. line): the polynomial parts by exact stencils over the existing reverse walks, the class multipliers (SC's finish, PC's solve, Sijrs's 1/D) by analytic second tangents | Forward over forward over reverse, as the Hessian's product is forward over reverse: no third derivative of a class written by hand |
+| The multiplier-response terms | The Hessian's Z terms and Φ parts at the first-order multipliers, the orbital one turned by κ_oo (eq. koo3's λ̂^C) | λ^C·D_AB g is what the Hessian forms at its own multipliers, called at another |
+| k = 3 and k = 2 | k = 3 is `adjoint_xyz` (the DF third derivative at an MO adjoint, over `EriManager::cubic`) plus `df_cubic` at the Lagrangian's relaxed density; k = 2 is `adjoint_xy` at n first-order adjoints. No new kernel | Each is a contraction the manager's passes already make, as for the Hessian ([`nevpt2_hessian.md`](nevpt2_hessian.md), "The skeleton and its gauge") |
+| A QD state | The eigenvalue's third order over H_eff (eq. qd3): the cubic of E[W] at W^P, the second-derivative couplings h^AB_PQ (eq. hab, the Hessian's term (i) at W^PQ) and the first-derivative couplings of every pair | E[W] is linear in W, so each piece is eq. cubic or the Hessian once at one W |
+| Dynamic weights | The weights stay parameters under ω = w(E) with the multiplier μ (eq. dw3), μ^A in closed form (eq. muA), z^A by Woodbury on Jᵀ; W′, W″ and `dynamic_weights`' W‴ | The Hessian's ("Dynamic weights"), one order up |
+| Refused | Under SC a coordinate that populates a symmetry-empty perturber; under SC and PC a degenerate inactive pair; the frozen core, `[casci]`, uniform PC-QD, and the Hessian's own refusals | The Hessian's partners and degenerate-pair terms are second-order constructions with no third-order form here ("Where there is no cubic") |
+| References | Generated and committed, never recomputed in a test: directional Richardson differences of this tree's analytic NEVPT2 Hessian (`tools/emit/nevpt2_cubic_reference.py`), and a physical-point harness of per-part arrays (`mcscf/gpu/tests/common/nevpt2_cubic.rs`) | PySCF has no NEVPT2 Hessian or cubic; the analytic Hessian is held to `cpp-final`'s ([`nevpt2_hessian.md`](nevpt2_hessian.md), "The bars"), and the policy of the derivative tests ([`testing.md`](testing.md), "Finite-difference references are generated, not recomputed") |
+| The device cases | End-to-end cases slow-tier (`FREE_BREAKFAST_FAST_TESTS` returns them at once) | The push gate's 300 s is not raised ([`testing.md`](testing.md), "Slow cases") |
+
+## The module and its edges
+
+`fb_mcscf::nevpt2` knows nothing of a step and allocates nothing, as the
+Hessian's modules do. The cubic's, each beside the Hessian piece it takes
+one order up: `sc_second`, `pc_second` and `qd_second` (the class walks'
+bars' second line tangent, beside `sc_hvp`, `pc_hvp` and `qd_hvp`), the
+builders' second line tangent in `tangent`, `cubic_product`
+(`sc_cubic_product`, `pc_cubic_product`, `qd_sc_cubic_product`,
+`qd_pc_cubic_product`, beside `hessian_product`), `cubic_response` (b^A,
+z^c,A, ζ^A, (Z, z)^A and μ^A) and `cubic` (`product_terms`,
+`skeleton_second`, `rotation_terms`, `koo_rows`, `multiplier_terms`,
+`eigenvalue_third`, `dynamic_third`, `accumulate`). Of `fb_mcscf`:
+`adjoint_xyz` beside `adjoint_xy`, `df_cubic`'s and `cubic`'s z terms at a
+caller's multipliers, `zeta_terms`' third share. `fb-steps` holds the steps
+under `steps/src/steps/nevpt2/cubic/` ("Steps").
+
+## The equations
+
+### Conventions
+
+The Hessian's ([`nevpt2_hessian.md`](nevpt2_hessian.md), "Conventions")
+and the CASSCF cubic's ([`casscf_cubic.md`](casscf_cubic.md),
+"Conventions"): core i, j, active t, u, virtual a, b, any MO p, q; A, B, C
+nuclear coordinates, n = 3 n_atom of them. I = (h, B) the MO integrals
+and c the CI vector, the functional's inputs; a = (h̄, Λ) its adjoint, y
+its CI part, N_I the whole. O(M, κ) = κᵀ M + M κ = [M, κ] for
+antisymmetric κ, on h and each B_Q. `Σ_(AB|C)` sums over the three splits
+into a pair and a single, `Σ_perm` over the six orderings. ⟨X, Y⟩ is the
+Frobenius sum over every MO pair, and ∇_K f the antisymmetric matrix with
+df = ⟨∇_K f, dK⟩, half the packed derivative ∂f/∂κ_pq (p > q) on each
+entry; a covector over the parameters, as g and b^A are, takes the packed
+convention, the gradient's A's.
+
+### The 2n+1 form
+
+The gradient's Lagrangian ([`nevpt2_hessian.md`](nevpt2_hessian.md),
+"The 2n+1 form") over x = (κ_nr, c, κ_oo), λ = (Z, z, z^c) and
+g = (g_orb, g_ci, f_oo):
+
+```text
+L = E_cas + (Z, z)·(g_orb, g_ci) + N,   N = E_corr + Φ,   Φ = ⟨z^c, f⟩
+```
+
+linear in λ, L_x = 0 and g = 0 at the solution. The third derivative of
+L(R, y(R)), y = (x, λ), loses every y″ term to L_y = 0 along the
+solution, so it is the third derivative along the first-order path, and
+since λ is linear there (**eq. cubic**, checked):
+
+```text
+E_ABC = D_ABC L |_λ  +  Σ_(AB|C) λ^C · D_AB g
+```
+
+D the derivative along (R, x + x^A R_A) at the gradient's own
+multipliers, D_AB g = g_AB + g_Ax x^B + g_Bx x^A + g_xx(x^A, x^B). The
+parameter responses x^A are the Hessian's, g_x x^A = −g_A. The multiplier
+responses solve the derivative of L_x = 0 (**eq. bx**):
+
+```text
+g_xᵀ λ^A = −b^A,    b^A = D_A L_x |_λ = L_xA + L_xx x^A
+```
+
+b^A·x^B = L_Ax x^B + x^Aᵀ L_xx x^B is the Hessian with x^B's slot open,
+so b^A's shares are the covectors of the Hessian's parts
+([`nevpt2_hessian.md`](nevpt2_hessian.md), "The single-state assembly"):
+E_cas's E_xλ before it is contracted (G^A + 𝒜 λ^A), the Z terms' L_Ax and
+L_xx (A^A Z + 𝒯(Z, λ^A, ·)), the product's tangents of N's orbital and CI
+gradients along t_A, τκ's and κκ's x^B rows, and the κ_oo rows'.
+
+**The order of the solve.** g_x is block lower triangular over
+(κ_nr, c | κ_oo): the CASSCF gradient is covariant under an inactive
+rotation and zero at the point, and f_oo's κ_oo block is the diagonal
+2 (ε_p − ε_q). The transpose is upper triangular, so κ_oo's rows come
+first, in closed form (**eq. zcx**, checked):
+
+```text
+z^c,A_pq = z^c,A_qp = −b^A_pq / (2 (ε_p − ε_q))
+         = −b^A,corr_pq / (2 (ε_p − ε_q)) − z^c_pq (ε̇^A_p − ε̇^A_q) / (ε_p − ε_q)
+```
+
+b^A,corr the κ_oo entries less Φ's own share 2 z^c_pq (ε̇^A_p − ε̇^A_q),
+ε̇^A f's diagonal's first-order change: the gradient's closed form
+([`nevpt2_gradient.md`](nevpt2_gradient.md), "The inactive multipliers
+z^c") differentiated, since along the path f's inactive blocks stay
+diagonal. Then the CASSCF block (**eq. zx**), 3 n_atom columns on the
+operator the Hessian's CP solve inverts:
+
+```text
+A_casᵀ (Z, z)^A = −(b^A_cas + f_xᵀ z^c,A)
+```
+
+f_xᵀ z^c,A the (κ_nr, c) gradient of Φ at z = z^c,A, from Φ's adjoint,
+linear in z. **The multiplier term** λ^C·D_AB g is the Hessian's Z terms
+at (Z, z)^C, with no E_cas term and no right-hand side, plus Φ's Hessian
+parts at z^c,C, ⟨z^c,C, D_AB f⟩.
+
+### The one parametrization at third order
+
+Every part is a derivative of its term of L along one path to third
+order. **The orbitals** C(R) exp(K), K = κ_nr + κ_oo, the connection to
+third order ([`casscf_cubic.md`](casscf_cubic.md), "The energy and the
+master formula", eq. tau3). **B's fitted index** along
+(L⁻¹ M(R) L⁻ᵀ)^−½, m^x = L⁻¹ M^x L⁻ᵀ (**eq. mu3**):
+
+```text
+μ^A = −½ m^A     μ^AB = −½ m^AB + ⅜ {m^A, m^B}
+μ^ABC = −½ m^ABC + ⅜ Σ_(AB|C) {m^AB, m^C} − 5/16 Σ_perm m^A m^B m^C
+```
+
+the symmetric square root, whose first order is `transform_derivative`'s
+W^x. Another gauge with the same first two orders adds ⟨G, 𝒜^ABC⟩,
+𝒜 antisymmetric and G_QP = Σ Λ_Q,pq B_P,pq, which E_corr never sees and
+Φ's adjoint does. **The CI vectors** c_r(K) = e^𝒦 c_r over the root set's
+generator ([`nevpt2_hessian.md`](nevpt2_hessian.md), "The one
+parametrization"), linear along the path (**eq. ci3**):
+
+```text
+c_r^A = 𝒦^A c_r     c_r^AB = ½ {𝒦^A, 𝒦^B} c_r     c_r^ABC = ⅙ Σ_perm 𝒦^A 𝒦^B 𝒦^C c_r
+```
+
+at one root −(u_A·u_B) c and −⅓ Σ_(AB|C) (u_A·u_B) u_C, the sphere's.
+**The inputs' derivatives** along I ∘ e^K (**eq. tx3**), I^A, I^AB, I^ABC
+the MO integrals' with the connection and the gauge folded in:
+
+```text
+t_A   = I^A + O(I, κ^A)
+t_AB  = I^AB + O(I^A, κ^B) + O(I^B, κ^A) + ½ [O(O(I, κ^A), κ^B) + O(O(I, κ^B), κ^A)]
+t_ABC = I^ABC + Σ_(AB|C) O(I^AB, κ^C) + ½ Σ_(BC|A) [O(O(I^A, κ^B), κ^C) + O(O(I^A, κ^C), κ^B)]
+        + ⅙ Σ_perm O(O(O(I, κ^A), κ^B), κ^C)
+```
+
+κ the total, κ_nr + κ_oo, the CI parts eq. ci3's.
+
+### The correlation energy's third derivative
+
+By Faà di Bruno along the path (**eq. nabc**):
+
+```text
+D_ABC N = ⟨N_I, t_ABC⟩ + Σ_(AB|C) ⟨t_AB, 𝔞^C⟩ + N‴(t_A, t_B, t_C)
+```
+
+𝔞^C = N″ t_C the product's tangent of the adjoint along t_C, the
+first-order adjoint, and N‴ the third derivative along straight lines of
+the inputs, a symmetric trilinear form: of the Rayleigh-normalized
+functional N(c/|c|) at one root, of E[W]'s raw CI vectors at a state
+average. By the order of the integrals' derivative:
+
+- **k = 3**, the skeleton ⟨N_I, I^ABC⟩: `adjoint_xyz` at N's adjoint, the
+  DF third derivative at an MO adjoint along the one parametrization, the
+  fit's own 2n + 1 ([`casscf_cubic.md`](casscf_cubic.md), "The fit").
+- **k = 2**, `Σ_(AB|C) ⟨I^AB, 𝔞^C + κ^C a − a κ^C⟩`: the Hessian's skeleton
+  at n first-order adjoints, the one-index term carrying
+  ⟨N_I, O(I^AB, κ^C)⟩, since ⟨a, O(M, κ)⟩ = ⟨κ a − a κ, M⟩.
+- **The rotation terms** (**eq. rot3**), t's parts with κ and no second-
+  or third-derivative integral, and the CI jets:
+
+```text
+R_ABC = ⟨N_I, ½ Σ_(BC|A) [O(O(I^A, κ^B), κ^C) + O(O(I^A, κ^C), κ^B)] + ⅙ Σ_perm O³(I; κ^A, κ^B, κ^C)⟩
+      + Σ_(AB|C) (τκ_AB + κκ_AB)[𝔞^C]
+      + Σ_r (⟨y_r, c_r^ABC⟩ + Σ_(AB|C) ⟨c_r^AB, ẏ_r^C⟩)
+```
+
+  τκ and κκ the Hessian's cross terms ([`nevpt2_hessian.md`](nevpt2_hessian.md),
+  "The rotation cross terms and the κ_oo rows") at the adjoint 𝔞^C, each
+  an n_mo² Gram matrix, ẏ^C the adjoint's CI part along t_C. At one root
+  the CI line closes to `⅔ Σ_(AB|C) (u_A·u_B) (F_c·u_C)`, F_c the
+  normalized functional's CI gradient: the geodesic less the normalized
+  straight line, ⅓ s³ |u|² u.
+- **N‴(t_A, t_B, t_C)**, the product's polarization (eq. line).
+
+### The second line tangent
+
+The adjoint is ∇N = Jᵀ Ē, Ē the class walk's bars on the builders'
+outputs and J their Jacobian ([`nevpt2_hessian.md`](nevpt2_hessian.md),
+"The Hessian-vector product"). Along a line I + s d (**eq. line**):
+
+```text
+g″(d) = J̈ᵀ Ē + 2 J̇ᵀ Ė + Jᵀ Ë          N‴(u, v, ·) = ¼ [g″(u + v) − g″(u − v)]
+```
+
+so N‴ over every triple is the product along the n lines t_A and the
+n (n − 1) lines t_A ± t_B, each paired with every t_C by three dots
+(Λ̈'s, h̄'s and ÿ's against Ḃ_C, ḣ_C and ċ_C), as the Hessian's `hvp`
+pairs.
+
+- **J̈ᵀ Ē** is a polynomial along the line at the fixed bars, degree at
+  most five, so the even stencil over the Hessian's three rungs is exact:
+  `Σ_k w_k [f(kh) + f(−kh) − 2 f(0)] / (kh)²` with the first-derivative
+  weights w = (3/2, −3/5, 1/10), exact through degree seven.
+- **2 J̇ᵀ Ė**: the Hessian's first-derivative stencil at the bars' first
+  tangent Ė, the builders' second tangent supplying J̇'s operand.
+- **Jᵀ Ë**: the reverse pass at the bars' second tangent, the class
+  multipliers differentiated twice analytically. SC's finish to third
+  order in its (N, d) form with no removable 1/N (`nevpt2.tex`
+  eq. `finish`); PC's class solve M x = b at the fixed kept span,
+  ẍ = M⁺ (b̈ − M̈ x − 2 Ṁ ẋ) through the base factors, plus the kept span's
+  rotation at second order by the Daleckii–Krein second divided
+  differences, always taken; Sijrs's denominators along ε,
+  (1/D)″ = 2 Ḋ² / D³ − D̈ / D², through the reverse's own permutes, gemms
+  and `divide_t1`, and along B at fixed ε by the stencil.
+
+Φ's adjoint at fixed z^c is a cubic along a line of (B, c), so its second
+tangent is the same even stencil, exact. The builders' second tangent is
+analytic, each term the builder's einsum with two operands at their
+tangents, `rdm3`'s by the bra/ket builds at (ċ, ċ).
+
+### The κ_oo rows at third order
+
+The CASSCF cubic's pieces differentiate Ψ = E_cas + (Z, z)·g along
+(κ_nr, c) alone; the rows are what κ_oo adds. With P = κ_nr and Q = κ_oo
+along a line, e^{P+Q} = e^{P̃} e^Q by BCH (**eq. bch**),
+
+```text
+P̃ = P − ½ [P, Q] − 1/12 [P, [P, Q]] − ⅙ [Q, [P, Q]] + O(4)
+```
+
+and E_cas(C U) = E_cas(C), G(C U) = Uᵀ G(C) U at U = e^Q, so Ψ along
+P + Q is Ψ along P̃ with the orbital multiplier turned to e^Q Z e^{−Q}.
+Expanded to third order, the constraint zero at the point and stationary
+along the CP path, and the constraint's second derivative along the whole
+path the one along κ_nr less ∂g [P, Q], the turned multiplier joins the
+multiplier term (**eq. koo3**, checked):
+
+```text
+Ψ_ABC + Σ_(AB|C) λ^C·D_AB g = Ψ^nr_ABC + Σ_(AB|C) λ̂^C·D^nr_AB g
+    − 1/12 Σ_perm ⟨G, [κ_nr^A, [κ_nr^B, κ_oo^C]]⟩ − ⅙ Σ_perm ⟨G, [κ_oo^A, [κ_nr^B, κ_oo^C]]⟩
+    − ½ Σ_perm ⟨Ψ̇^A + Γ̂^A, [κ_nr^B, κ_oo^C]⟩
+λ̂^C = (Z^C + [κ_oo^C, Z], z^C)
+```
+
+nr the derivatives along (κ_nr, c) alone; Z the antisymmetric matrix the
+packed multiplier fills; **G** = ∇_K Ψ at the point over every block;
+**Ψ̇^A** the tangent of ∇_K Ψ along (A, κ_nr^A, c^A) on the nonredundant
+block, b^A's E_cas and Z shares (G^A + 𝒜 λ^A + A^A Z + 𝒯(Z, λ^A, ·));
+**Γ̂^A** = ∇_K(λ̂^A·g) there, the CASSCF operator's orbital rows at λ̂^A:
+at (Z, z)^A eq. zx's right-hand side with its sign changed, at
+[κ_oo^A, Z] one product of the operator. By the Lagrangian's
+stationarity G = −½ (X_N − X_Nᵀ) on the nonredundant and inactive blocks,
+and on the active block too, since N and E_cas are invariant under an
+active rotation the CI vectors undo and L_c = 0. So the rows are host
+gemms on n_mo² matrices from X_N, κ_nr^A, κ_oo^A, b^A's shares and the
+operator's rows, and the multiplier term runs at λ̂^C. To second order
+eq. koo3 is the Hessian's rows. **At a state average** the same holds
+over Ψ = E_ρ + T + (Z, {z_r}, Θ)·g_SA, T invariant and the equal pairs'
+multiplier ζ unturned (their constraint ⟨c_s|H|c_r⟩ is invariant).
+
+### One root, assembled
+
+```text
+E_ABC = e3 (E_cas's and Z's k = 3, df_cubic at the Lagrangian's relaxed density)
+      + skeleton (⟨N_I, I^ABC⟩)
+      + cas (E_cas's state-specific k = 2, 1, 0 at the CP columns)
+      + z_terms (Z's k = 2, 1, 0 at the Lagrangian's Z)
+      + skeleton_second (k = 2 of N) + product (N‴) + rotation (eq. rot3) + koo_rows (eq. koo3)
+      + multiplier_z (Σ_(AB|C) λ̂^C·D^nr_AB g_cas) + multiplier_zc (Σ_(AB|C) ⟨z^c,C, D_AB f⟩)
+```
+
+each `(3 n_atom)³`, named as `cubic.json`'s `terms` names them; E_cas's
+and Z's groups are the CASSCF cubic's ([`casscf_cubic.md`](casscf_cubic.md),
+"A state average's root"), Z's at a caller's multipliers at one root of
+weight 1. The sum is symmetrized, its asymmetry and its sum over the
+atoms on each index reported.
+
+### A QD state
+
+H_eff(R) is symmetric, H_eff R_P = E_P R_P ([`nevpt2_hessian.md`](nevpt2_hessian.md),
+"The QD Hessian"). With h^A_PQ = R_Pᵀ H_eff^A R_Q every pair's
+first-derivative coupling, the diagonal h^A_PP state P's gradient,
+h^AB_PQ the second, and Δ_Q = E_P − E_Q (**eq. qd3**, checked):
+
+```text
+E_P^ABC = R_Pᵀ H_eff^ABC R_P + Σ_(AB|C) Σ_{Q≠P} 2 h^AB_PQ h^C_QP / Δ_Q
+        + Σ_perm [ Σ_{Q,Q′≠P} h^A_PQ h^B_QQ′ h^C_Q′P / (Δ_Q Δ_Q′) − h^A_PP Σ_{Q≠P} h^B_PQ h^C_QP / Δ_Q² ]
+```
+
+the CASSCF cubic's eq. elim over the QD states. E[W] = tr(W H_eff) is
+linear in W, so **term (i)**, R_Pᵀ H_eff^ABC R_P, is eq. cubic at L[W^P],
+W^P = R_P R_Pᵀ, and (**eq. hab**)
+
+```text
+h^AB_PQ = D_AB E[W^PQ],    W^PQ = ½ (R_P R_Qᵀ + R_Q R_Pᵀ)
+```
+
+the Hessian's term (i) at the trace-0 W^PQ, its multipliers the coupling's
+([`nevpt2_gradient.md`](nevpt2_gradient.md), "The coupling"): n − 1
+Hessians beside the state's, one pair at a time, ρ = diag W^PQ of both
+signs taken as Σ_s ρ_s of one-hot pieces. Eq. qd3 reads every pair's
+h^A_QQ′, Q, Q′ ≠ P included, and every diagonal.
+
+**Term (i)'s Lagrangian** is the Hessian's,
+L = E_ρ + (Z, {z_r}, Θ)·g_SA + Σ ζ_sr ⟨c_s|H|c_r⟩ + E^corr[W] + Φ^SA,
+x = (κ_nr, {ξ_r}, Θ; θ; κ_oo), θ the equal-weight rotations. g_x is block
+lower triangular, θ's block the diagonal E_r − E_s, so the transposed
+solve takes z^c,A at f^SA (eq. zcx at ε = diag f^SA), then (**eq. zetax**)
+
+```text
+ζ^A_sr = −b^A_θsr / (E_r − E_s)
+```
+
+then (Z, {z_r}, Θ)^A on the state average's operator, ζ^A's and z^c,A's
+gradients in its right-hand side. E_ρ takes E_cas's place and is not
+stationary, so its share is its whole third path derivative at ρ with
+every pair's rotation a parameter, as `casscf_cubic_roots` takes each
+root's D_xyz E_s, summed at ρ; ζ's term T is its full third path
+derivative too, plus its Hessian shares at ζ^C in the multiplier term.
+The product is the QD product at W^P along each t, the root set's
+exponential to third order (eq. ci3) on the host. One state's cubic is one
+call at W^P: x^A does not depend on W, so one CP solve serves every W.
+
+### Dynamic weights
+
+With `[casscf] dynamic_weights_beta` the weights are parameters under
+ω = w(E(x_cas, R)) with the multiplier μ, as the Hessian takes them
+([`nevpt2_hessian.md`](nevpt2_hessian.md), "Dynamic weights"):
+L = Ẽ(x, R, ω) + z·Σ_r ω_r g_r + μ·(ω − w(E)), Ẽ = E[W] + Φ^SA,
+μ_r = −(p_r + a_r) = −b_r, a_r = z·g_r. Eq. cubic holds over (x, ω);
+along the first-order path ω is linear, ω^A = ẇ^A = W′ D_A E (**eq. dw3**,
+checked):
+
+```text
+E_ABC = D_ABC Ẽ + Σ_r [ w_r D_ABC a_r + Σ_(AB|C) ẇ^C_r D_AB a_r ]
+      + Σ_r b_r [ Σ_s W′_rs D_ABC E_s + Σ_(AB|C) Σ_st W″_rst D_AB E_s D_C E_t + Σ_stu W‴_rstu D_A E_s D_B E_t D_C E_u ]
+      + Σ_(AB|C) [ Σ_r (w_r z^C·D_AB g_r + ẇ^A_r z^C·D_B g_r + ẇ^B_r z^C·D_A g_r) + ⟨z^c,C, D_AB f^SA⟩
+                   − Σ_r μ^C_r (Σ_s W′_rs D_AB E_s + Σ_st W″_rst D_A E_s D_B E_t) ]
+```
+
+D_ABC Ẽ with the weight slot ẇ in every direction (the product's p̈, the
+second line tangent of p_r = ⟨γ̄_SA + 𝒲, γ_r⟩, answers it), and the W′ term
+of the second line, `Σ_s (q_s + u_s) D_ABC E_s`, joining E_ρ's places at
+the mix v = ρ + q + u. Every pair rotates and ζ is zero. The ω rows of
+the transposed solve give μ^A in closed form (**eq. muA**, checked):
+
+```text
+μ^A_r = −(ṗ^A_r + z·D_A g_r + z^A·g_r + p^Φ_r[z^c,A])
+```
+
+ṗ^A the product's weight row along t_A and p^Φ[z] Φ^SA's weight
+derivative at z; substituted into the CASSCF rows it leaves
+`Jᵀ z^A = −(b^A_x + f_xᵀ z^c,A + G W′ᵀ (ṗ^A + z·D_A g + p^Φ[z^c,A]))`,
+Jᵀ = A + G W′ᵀ Gᵀ, by the gradient's Woodbury step from z₀^A = −A⁻¹ (·)
+and the per-root Y_r. `dynamic_third` takes the rank-`nroots` products
+(the ẇ cross terms, W″ and W‴, μ^C's), each from per-root scalars:
+D_A E_s, D_AB E_s, a_r's first and second path derivatives, ẇ and μ^A.
+With W′ = W″ = W‴ = 0 it is the fixed-weight cubic at the converged
+weights.
+
+### The divisions
+
+Each small quantity of the Hessian's table
+([`nevpt2_hessian.md`](nevpt2_hessian.md), "The QD Hessian") enters at one
+more power:
+
+| Small quantity | Hessian | Cubic | Refused |
+|---|---|---|---|
+| The QD gap E_P − E_Q | 1/gap | 1/gap² (eq. qd3) | under **1e-8 Eh**, and a mixing rate φ = \|h^A_PQ\| / \|E_P − E_Q\| above **0.5 per bohr**, `Numerical` naming both states and the coordinate |
+| Two CASSCF roots E_r − E_s | 1/gap² | 1/gap³ (θ^A, ζ^A) | under 1e-8 Eh; \|θ^A_sr\| above **1 per bohr**, the Hessian's 10 one power down, naming the pair and the coordinate, which refuses ζ^A's division too |
+| The ensemble's edge | 1/gap² | 1/gap³ | under 1e-8 Eh, as the Hessian's |
+| An inactive gap ε_p − ε_q | 1/gap² | 1/gap³ (κ_oo^A thrice, z^c,A) | "A degenerate inactive pair" below; SC's mixing step as the Hessian's |
+| A perturber denominator d_t | 1/d³ | 1/d⁴ | not refused: the smallest \|Δ_t + H_t/N_t\| reported |
+| A PC metric eigenvalue near the cut | not C² | not C³ | PC's lift, as the Hessian's |
+| A symmetry-empty perturber | not bilinear | not trilinear | under SC, the coordinate ("Where there is no cubic") |
+
+Each is checked after H_eff and before the Lagrangian, any CP solve and
+any other step past the CASSCF where it is known there (the gaps), and
+where it is first formed otherwise (the rates); every bound and the
+largest rates φ, χ = max \|h^AB_PQ\| / \|E_P − E_Q\|, θ^A, ζ^A and z^c,A
+are reported. **The pair bound** is the CASSCF cubic's
+([`casscf_cubic.md`](casscf_cubic.md), "The pair bound") over the QD
+states: with m states, an error δh in a coupling and δE in a gap,
+
+```text
+|δE_qd3| ≤ 6 m (m − 1) (3 φ² δh + 2 φ³ δE) + 6 (m − 1) (φ δh^AB + χ (δh + φ δE))
+```
+
+at m = 3, δh = 1e-9 and δE = 1e-10 about 5e-8 at φ = 0.5 per bohr, under
+device bars of 1e-7, and 1.4e-7 at 1 per bohr, past them.
+
+### The residuals
+
+The first-order equations solved to residuals ρ_g^A (the CP columns) and
+ρ_λ^A (eq. zx) move the cubic at first order:
+
+```text
+δE_ABC = −Σ_(BC|A) (ρ_g^A·λ^BC + ρ_λ^A·x^BC) + O(ρ²)
+```
+
+x^BC and λ^BC the second-order responses, never formed, each A_cas⁻¹ of a
+right-hand side of the Hessian's scale, so the estimate (not a proven
+bound) is the CASSCF cubic's ([`casscf_cubic.md`](casscf_cubic.md), "The
+residuals"), `S = 3 τ ‖A⁻¹‖ (2 + ‖(Z, z)‖) max|H|`, τ the solves'
+tolerance plus the CASSCF's converged ‖g‖ and max|H| the run's NEVPT2
+Hessian's largest element. The closed forms (eqs. zcx and zetax, μ^A)
+carry no residual; at a QD state the couplings' error reaches eq. qd3 by
+the pair bound. Hence the ceiling: the cubic's steps request 1e-10 on
+`[casscf] response_tolerance` ([`step.md`](step.md), "Demands and
+requests"), a set value kept, and the device cases run `[casscf]
+conv_tol_grad` at 1e-9.
+
+## Where there is no cubic
+
+Each refusal is `Numerical` unless said otherwise, names what it found and
+returns no cubic. **The Hessian's refusals stand**
+([`nevpt2_hessian.md`](nevpt2_hessian.md), "Where there is no Hessian"),
+on every model state a QD state's couplings read: SC's conditioning
+(ρ_t past 1e-7) and mixing step (t_mix under 1e-3 bohr), PC's kept floor
+(1e-10) and Schur lift (t* under 1e-3 bohr, a chunk's blocks refused
+outright since the cubic takes no partners), a pole, the divisions'
+table, and the CP solve's own.
+
+**A symmetry-empty perturber under SC.** The Hessian takes an SC
+perturber empty by symmetry at the ray's limit and pairs the coordinates
+that populate it; its energy there is homogeneous of degree two and has no
+third derivative of this form. So **under SC a coordinate whose
+population of an empty perturber exceeds the Hessian's 1e-10 of the
+largest population scale is refused**, before any product line, every
+such coordinate named: at a symmetric geometry with an SC perturber empty
+by symmetry, use PC. A perturber empty by spin is never populated and is
+not refused. PC has no empty perturbers.
+
+**A degenerate inactive pair.** The Hessian's PC terms at a degenerate
+pair ([`nevpt2_hessian.md`](nevpt2_hessian.md), "A degenerate inactive
+pair") are its Taylor terms to second order; the cubic's are not built. A
+core or virtual pair under PC's reach, **1e-4 Eh**, is refused under PC,
+`Unsupported`, and under SC's floor, **1e-6 Eh**, under SC, each naming
+the pair, the gap and the coordinate, unless every coordinate's f^(A)_pq
+and b^A_pq is at or under **1e-8**, a split no displacement lifts, where
+κ_oo^A_pq and z^c,A_pq are 0 by the Hessian's rule.
+
+## Open shells
+
+Every statement above is over spin-summed RDMs and spin-free operators,
+as the Hessian's ([`nevpt2_hessian.md`](nevpt2_hessian.md), "Open
+shells"): the builders' second tangent's RDMs are the bra/ket builds at
+(ċ, ċ), which take any N_α and N_β, and the CASSCF cubic's pieces add no
+spin-dependent term ([`casscf_cubic.md`](casscf_cubic.md), "Closed and
+open shells"). Nothing in the equations changes. `[cubic]`'s multiplicity
+refusal is lifted beside `[nevpt2]` alone, as `[hessian]`'s was; beside
+`[casscf]` it stands. PC's lift does not fire on the spin-null modes
+(S_int = S ± 3/2), which a path of spin S keeps null at every order.
+
+## Steps
+
+What these steps share with every method's derivatives, the layout by the
+order of the integral derivative and the property target, is
+[`derivatives.md`](derivatives.md)'s ("The layout", "What a method
+implements with its own body"). After the Hessian's
+([`nevpt2_hessian.md`](nevpt2_hessian.md), "Steps"):
+
+```text
+… ─ nevpt2_response ─ df_hessian ─ casscf_hessian_response ─ nevpt2_hessian_response ─ hessian ─┬─ df_cubic ──────────────┐
+                   ├─ nevpt2_hessian_skeleton ─────────────────────────────────────────────────┤                         │
+a QD state:        └─ nevpt2_eigenvector_response (every pair) ────────────────────────────────┼─ nevpt2_cubic_skeleton ─┼─ cubic
+dynamic weights:                                                        casscf_cubic_roots ───┴─ nevpt2_cubic_response ─┘
+```
+
+- **`df_cubic`**, `DfCubic<Casscf>` beside `[nevpt2]`: the CASSCF's k = 3
+  at the Lagrangian's relaxed density, the root's (or ρ's, or the mix v's)
+  densities plus Z's, `nevpt2_response` in `casscf_response`'s place as
+  for the Hessian.
+- **`nevpt2_cubic_skeleton`**, on every GPU under the manager's lock:
+  ⟨N_I, I^ABC⟩ by `adjoint_xyz` at the adjoint `nevpt2_response` keeps.
+- **`casscf_cubic_roots`**, at dynamic weights: each root's D_A E_s,
+  D_AB E_s, D_ABC E_s and a_r's path derivatives at NEVPT2's z and z^C.
+- **`nevpt2_cubic_response`**, on every GPU under the manager's lock: b^A
+  and the multiplier responses (eqs. zcx, zetax, zx, muA), every column's
+  unreduced residual gated under τ; then the product's lines (N‴), k = 2,
+  the rotation terms, the κ_oo rows, the multiplier terms, E_cas's (E_ρ's)
+  and Z's k = 2, 1, 0, ζ's third share and the dynamic corrections. It
+  reads `nevpt2_response`, `casscf_hessian_response`'s λ^x, `df_hessian`'s
+  first-order stacks and `nevpt2_hessian_response`'s tangents and first-order
+  adjoints, kept under a request.
+- **`cubic`**, `Cubic<Casscf>` behind `nevpt2_response`, as `Hessian<Casscf>`
+  is: the sum, at a QD state with eq. qd3's terms (`term_eigen`) from
+  `nevpt2_eigenvector_response`'s every pair and `nevpt2_hessian_response`'s
+  h^AB_PQ, the symmetrization, the sum rule and the normal modes
+  (`fb_recipes::harmonic::cubic`) at the `hessian` step's harmonic
+  analysis.
+
+**The requests.** `nevpt2_hessian_response` keeps its tangents t_A, x^A
+and the first-order adjoints 𝔞^C under the cubic's request, and under
+`coupling_pairs` builds each Q ≠ P's h^AB_PQ after the state's own, one
+pair at a time; `nevpt2_eigenvector_response` under `every_pair` takes
+every pair Q < Q′ and each state's gradient through the coupling path.
+Without them both run as today. A QD state's refusals come before the
+plan's other steps past the CASSCF, as the Hessian's. Each body is
+`fb_mcscf::nevpt2::cubic`'s, the step its wrapper
+([`step.md`](step.md), "The step's side and the method crate's").
+
+## Config
+
+| Key | Default | Meaning |
+|---|---|---|
+| `[cubic]` beside `[nevpt2]` | | The SC- or PC-NEVPT2 cubic (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[cubic] root`, at fixed or dynamic weights: `load` and `write` its files, `cubic.npy` and `cubic.json`, written by default ([`step_files.md`](step_files.md), "Files") |
+| `[cubic] root` | 0 | Without `quasi_degenerate`, 0 alone; with it the QD state, H_eff's eigenvalues ascending; past the last, or other than a `[hessian] root` or `[gradient] root` beside it, `InvalidConfig` at its line |
+| `[cubic] terms` | `false` | Write each part of "One root, assembled" beside the sum, `cubic_<term>.npy`, and their norms in `cubic.json`'s `terms`: `e3`, `skeleton`, `cas`, `z_terms`, `skeleton_second`, `product`, `rotation`, `koo_rows`, `multiplier_z`, `multiplier_zc`, and `zeta`, `dynamic_third` and `term_eigen` where they apply |
+| `[nevpt2_cubic_skeleton]`, `[nevpt2_cubic_response]` | | Each step's table, `load` and `write` alone, its files off by default |
+| `[hessian] pc_floor` | 1e-10 | PC's floor for every part of the cubic too, one floor a run; `[cubic]` has no floor of its own |
+| `[casscf] response_tolerance` | 1e-10 | Every CP column's and multiplier response's; the cubic's steps request it at 1e-10 or under ("The residuals") |
+
+**Refused when the config is read**, each `InvalidConfig` at `[cubic]`'s
+line naming the keys: `frozen_core` other than `false` or 0; over a
+`[casci]`; over a `[casscf]` of two or more roots without
+`quasi_degenerate`; `root` other than 0 without it; a uniform QD
+(`[nevpt2] perturbers = "uniform"`); and the Hessian's and the CASSCF cubic's own
+refusals ([`nevpt2_hessian.md`](nevpt2_hessian.md), "Config";
+[`casscf_cubic.md`](casscf_cubic.md), "Config"). `cubic.json` holds the
+CASSCF cubic's keys (`asymmetry`, `sum_rule`, `max_abs`, `normal_modes`,
+`root`, `response_residual`, `residual_estimate`, `terms`) and
+`hessian.json`'s NEVPT2 keys for the same run (`contraction`,
+`pc_floor`, `e_casscf`, `e_corr`, `max_zc`, the gaps, SC's or PC's), with
+`max_zc_response` (max \|z^c,A\|), and at a QD state the divisions' rates
+(`phi`, `chi`, `max_theta_response`, `max_zeta_response`).
+
+## What it holds
+
+Each step's `mem_budget` declares it ([`design.md`](design.md), "What it
+holds"), from `fb_mcscf::nevpt2::cubic`'s layouts, beside the Hessian's
+([`nevpt2_hessian.md`](nevpt2_hessian.md), "What it holds"):
+
+| What | Size, doubles | Where |
+|---|---|---|
+| (Z, z)^A, z^c,A, b^A | `n_param 3 n_atom` each | Host heap, whole, as the Hessian's λ^x; a block of columns on the device, the Hessian's batch |
+| The first-order adjoints 𝔞^C | `n_mo² (n_aux + 1)` a coordinate | A run of coordinates at a time on gpu0, the widest within `[eri] mem_per_gpu`, as the Hessian's runs of atoms; k = 2 a run at a time |
+| A product line's second tangents (ḧ̄, Λ̈, ÿ) | B's size and the CI space's | One line at a time on gpu0, paired with every t_C by three gemms at once and dropped; the PC rows on the host as `pc_hessian_product_pool` declares them |
+| The parts' accumulators | `(3 n_atom)³` each | Host heap; k = 3's kernel accumulators on every GPU in the step's scratch (`EriManager::cubic_scratch`) |
+
+**The same departure as the energy's from [`memory.md`](memory.md),
+"Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
+gpu0; the slabs are never held whole.
+
+## The bars
+
+Fixed by analysis, each met in one run ([`testing.md`](testing.md),
+"Acceptance criteria: one run, a bar from analysis"); each issue's own
+row is its Acceptance. S is "The residuals"' estimate at the case's τ,
+‖g‖ and ‖A⁻¹‖, the last the harness's dense operator or the generator's
+record.
+
+| Held | Bar | From | Issue |
+|---|---|---|---|
+| Eqs. cubic, bx, zcx, koo3, qd3, hab, dw3 and muA on seeded models against a Richardson difference | twice the ladder's spread `\|R(h) − R(2h)\|` plus R(h)'s rounding bound at ε | the difference's truncation and rounding | #5201 |
+| The models without eq. koo3's rows, or without the λ^C·D_AB g term | off by more than a thousand times that bar | the term is what the case tests | #5201 |
+| Each second tangent (the builders', the bars', the products', the rotation terms, a share at a caller's multipliers) against the five-point central difference of the Hessian's first tangent along the same line | 1e-7 relative to the largest term; under PC plus ε / kept of it | the difference's truncation and rounding; the kept span's repeatability ([`nevpt2_hessian.md`](nevpt2_hessian.md), "The bars") | #5203, #5206, #5210, #5211, #5212, #5213, #5215, #5219, #5220, #5222, #5223, #5227, #5229, #5232, #5233, #5238, #5239, #5243 |
+| ⟨d, g″(d)⟩ and each class energy | the third central difference of E_corr + Φ (or E[W] + Φ^SA) along d, the same bar | the same | #5203, #5211, #5212, #5223, #5227, #5229, #5233 |
+| The host closed forms (eqs. koo3, qd3, dw3) on seeded models in Rust | as the pytest's; without the gap-squared sums a thousand bars off, with W‴ = 0 ten | the same | #5214, #5216, #5217 |
+| Each piece against the harness's arrays at its physical point | twice the array's recorded error bar, a Richardson estimate from at least three steps with the ratio check | the fixture's own error | #5204, #5205, #5225, #5226, #5228, #5231, #5235, #5236, #5237, #5242, #5245, #5246, #5247, #5249 |
+| (Z, z)^A, (Z, {z_r}, Θ)^A, ζ^A against the harness's dense solve | twice its error bar plus `‖A⁻¹‖ τ` | the solve's residual | #5230, #5240, #5244 |
+| h^AB_PQ along the harness's directions | the committed second difference of E[W^PQ], twice its error bar plus 1e-7 hartree/bohr² | the difference's error and the solves | #5234, #5241 |
+| The total, each case, against the directional references | twice the reference's error bar plus S; under PC plus ε / kept of the largest element; at a PC-QD state plus the Hessian's η max_N \|R_NP\| Σ_M \|R_MP\| / kept_N | the reference's own error; the solves at first order; the kept span's repeatability | #5248, #5250, #5251, #5252, #5253, #5254, #5255, #5256, #5258 |
+| Without eq. qd3's eigenvalue terms; at equal weights without ζ's third share or ζ^A's term; at dynamic weights with W‴ = 0 | misses by more than ten times the bar | the term is what the case tests | #5251, #5252, #5254 |
+| At W′ = W″ = W‴ = 0 | the fixed-weight cubic at the converged weights | 1e-10 (layer), 1e-8 (step) | #5249, #5254 |
+| A chain run of each example against the body's committed total | 1e-9 of the largest element | two independently converged solves | #5248, #5250, #5251 |
+| The sum over atoms on each index | zero, 1e-7 hartree/bohr³ | translational invariance at the device bar | #5248 |
+| The references' ladders | the ratio settles at 4 within the policy's tolerance | the stencil's order | #5202, #5208, #5209, #5221, #5224 |
+| A refusal | its message, at a planted point, running no CP solve where the plan orders it before them | the plan's order | #5218, #5226, #5231, #5250, #5253, #5257 |
+
+## What the equations were checked against
+
+Before any code, `tests/pytest/test_nevpt2_cubic_formula.py` evaluated
+the notes' checked equations literally on seeded models and compared
+each with a Richardson-extrapolated central difference of the model's
+exact quantity (third differences at h = 5e-3):
+
+| Checked | Model | Found |
+|---|---|---|
+| Eq. cubic with eqs. bx and zcx | a Lagrangian linear in its multipliers, energy and constraints quartic in three coordinates and five parameters, the constraints' Jacobian block triangular with a diagonal of gaps, along eight directions, two seeds | 3.7e-9 and 1.1e-8 against bars of 1.4e-7 and 3.7e-7, of `max\|E\|` 1.3 and 0.79; 0.42 and 0.61 without the λ^C term |
+| Eqs. bx and zcx alone | λ^A against the first difference of the multipliers solved at displaced coordinates | 8.7e-14 against 9.2e-12, z^c,A up to 0.20 |
+| Eq. koo3 | an energy invariant and a constraint covariant under a block-diagonal rotation of six orbitals, along e^{κ_nr + κ_oo} against e^{κ_nr}, two seeds | 4.4e-9 and 8.6e-9 against 3.3e-7 and 4.3e-7; the rows 0.17 and 0.16 |
+| Eq. qd3 with eq. hab | an eigenvalue of a 4 × 4 symmetric matrix cubic in three coordinates | 9.2e-7 against 2.8e-5, of a value 5.4; 4.0 without the gap-squared sums |
+| Eq. dw3 with eq. muA, β = 0.5 and 1 | three roots' energies and an energy reading the weights, quartic, `w_r = exp(β q_r·E) / 3` | 2.6e-9 and 2.1e-8 against 3.7e-8 and 6.0e-7; μ^A's closed form the full solve's to 3e-16; 9.8e-3 and 0.13 without W‴ |
+
+Not checked by them: eqs. nabc, tx3, ci3 and rot3, the chain rule written
+out, which the harness checks on a molecule (#5208, #5221); eq. line, an
+identity, and the stencils, exact by degree, which each product's case
+checks; eq. mu3, the series of eq. tau3; the pair bound and S, estimates.
+
+## Out of scope
+
+Uniform PC-QD; `[rasscf]`; the conventional ERI; the frozen core;
+anharmonic properties built on the cubic (vibrational corrections,
+anharmonic frequencies); a semi-numerical cubic; the crossing and seam
+forms; and throughput past the first measured table
+(`docs/measured/cubic.md`, #5259).
