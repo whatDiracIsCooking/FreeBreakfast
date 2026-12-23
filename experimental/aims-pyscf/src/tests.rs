@@ -871,7 +871,7 @@ mod spawning_on_ethylene {
     use fb_aims::gaussian::Gaussian;
     use fb_aims::initial::Widths;
     use fb_aims::run::{self, Counted, Outcome};
-    use fb_aims::spawn::Direction;
+    use fb_aims::spawn::{self, Direction};
 
     use super::{backend, settings};
     use crate::electronic::SaCasscf;
@@ -943,8 +943,8 @@ mod spawning_on_ethylene {
     /// −0.08 °/a.u.: toward the crossing near 114° and off the mirror plane
     /// along the coupling), widths from `fb_aims::initial::Widths`, run by
     /// `fb_aims::run::run` at `spawning::settings(DT, TIME, mode, direction)`
-    /// (centroid elements screened at 1e-3, `Spawning::new`, the evaluation
-    /// cache on), its acceptance common to both modes checked:
+    /// with `elements` (centroid elements screened at 1e-3, `Spawning::new`,
+    /// the evaluation cache on), its acceptance common to every run checked:
     ///
     /// - a child is spawned and propagated back; every child's classical
     ///   energy is its parent's within [`ENERGY_BAR`] (`β` is solved from
@@ -963,6 +963,7 @@ mod spawning_on_ethylene {
         test: &str,
         mode: Coupling,
         direction: Direction,
+        elements: Elements,
     ) -> Option<(Outcome<Converged>, Counted<Logged>)> {
         let pyscf = backend(test)?;
         let problem = ethylene::problem();
@@ -976,7 +977,10 @@ mod spawning_on_ethylene {
         let (x0, p0) = spawning::beside_seam(&masses);
         let gaussian = Gaussian::new(x0, p0, 0.0, widths);
 
-        let settings = spawning::settings(DT, TIME, mode, direction);
+        let settings = run::Settings {
+            elements,
+            ..spawning::settings(DT, TIME, mode, direction)
+        };
         let quadrature = run::Settings {
             elements: Elements::Quadrature(3),
             ..settings
@@ -1009,7 +1013,7 @@ mod spawning_on_ethylene {
         let populations = o.basis.populations(STATES);
         let kernels = counted.inner.inner.pyscf().calls().unwrap();
         println!(
-            "{mode:?}, {direction:?}: {} TBFs, {} refusals, {} overlapped, {} screened; norm \
+            "{mode:?}, {direction:?}, {elements:?}: {} TBFs, {} refusals, {} overlapped, {} screened; norm \
              {norm:.12}, drift {:.3e}, bound {:.3e}; populations {populations:?}; {} evaluations \
              ({} with a coupling), {} retried cold; PySCF {kernels:?}; {wall:.1} s",
             o.basis.tbfs().len(),
@@ -1079,6 +1083,7 @@ mod spawning_on_ethylene {
             "a_child_is_spawned_beside_the_seam",
             Coupling::Vector,
             Direction::Coupling,
+            Elements::Centroid,
         ) else {
             return;
         };
@@ -1095,12 +1100,70 @@ mod spawning_on_ethylene {
             "a_child_is_spawned_beside_the_seam_in_mode_overlap",
             Coupling::Overlap,
             Direction::GradientDifference,
+            Elements::Centroid,
         ) else {
             return;
         };
         let kernels = counted.inner.inner.pyscf().calls().unwrap();
         assert_eq!(kernels.couplings, 0, "{kernels:?}");
         assert_eq!(counted.count.coupling, 0);
+    }
+
+    /// [`beside_the_seam`] in mode `Vector` along `d` with
+    /// `Elements::Centres` (#5425): no pair makes a call, so `Counted`'s
+    /// total is exactly what the record gives for the TBFs and the spawns
+    /// alone (as `fb_aims::run`'s `derived`, with no centroid): the initial
+    /// TBF's evaluation, each TBF's steps from the point it joined, per
+    /// spawn the direction's evaluation and the child's start, for a first
+    /// child the Verlet estimate's two at the spawn and, propagated back,
+    /// one a step and two a step back (and the parent's repeated spawn met
+    /// again there, refused as overlapped, a lookup unless capped), one
+    /// direction's evaluation per refusal but a capped one, and one per
+    /// repeated spawn refused as overlapped. No pair-end is screened: the
+    /// screen has no effect.
+    #[test]
+    fn a_child_is_spawned_beside_the_seam_at_the_centres() {
+        let Some((o, counted)) = beside_the_seam(
+            "a_child_is_spawned_beside_the_seam_at_the_centres",
+            Coupling::Vector,
+            Direction::Coupling,
+            Elements::Centres,
+        ) else {
+            return;
+        };
+        assert_eq!(o.basis.elements(), Elements::Centres);
+        assert_eq!(o.basis.record().screened, 0);
+        let steps = (TIME / DT).round() as usize;
+        let mut joined = vec![0; o.basis.tbfs().len()];
+        for s in &o.spawns {
+            joined[s.child] = (s.joined / DT).round() as usize;
+        }
+        let tbf_steps: usize = joined.iter().map(|&j| steps - j).sum();
+        let capped = |t: f64| {
+            o.refusals
+                .iter()
+                .any(|(r, why)| *r == t && matches!(why, spawn::Refusal::Capped(_)))
+        };
+        let spawns: usize = o
+            .spawns
+            .iter()
+            .map(|s| match (s.back.verlet_bar > 0.0, s.back.steps) {
+                (false, _) => 2,
+                (true, 0) => 4,
+                (true, back) => 3 + 3 * back + usize::from(capped(s.time)),
+            })
+            .sum();
+        let refused = o
+            .refusals
+            .iter()
+            .filter(|(_, r)| !matches!(r, spawn::Refusal::Capped(_)))
+            .count();
+        assert_eq!(
+            counted.count.total,
+            1 + tbf_steps + spawns + refused + o.overlapped,
+            "TBF steps {tbf_steps}, spawns {spawns}, refused {refused}, overlapped {}",
+            o.overlapped
+        );
     }
 }
 
@@ -1119,7 +1182,7 @@ mod the_aims_binary {
     use rand::SeedableRng;
     use rand_chacha::ChaCha8Rng;
 
-    use fb_aims::basis::Coupling;
+    use fb_aims::basis::{Coupling, Elements};
     use fb_aims::spawn::Direction;
 
     use super::{THREADS, backend};
@@ -1151,8 +1214,8 @@ mod the_aims_binary {
     }
 
     /// The example parses; an unknown key, in a table or at the top, a
-    /// value out of range and an unknown mode or direction are refused
-    /// naming the key.
+    /// value out of range and an unknown mode, direction or elements are
+    /// refused naming the key.
     #[test]
     fn a_config_with_an_unknown_key_is_refused_by_name() {
         let text = example();
@@ -1202,6 +1265,26 @@ mod the_aims_binary {
             m.contains(
                 r#"dynamics.direction = "d": not one of "coupling", "gradient-difference", "momentum""#
             ),
+            "{m}"
+        );
+
+        // The elements: at the centroid by default, at the centres by name,
+        // `"quadrature"` and an unknown name refused naming the key, all
+        // before any PySCF call (#5425).
+        assert_eq!(c.settings().elements, Elements::Centroid);
+        let centres = text.replace("dt = 10.0", "dt = 10.0\nelements = \"centres\"");
+        let s = Config::parse(&centres, &examples()).unwrap().settings();
+        assert_eq!(s.elements, Elements::Centres);
+        let quadrature = text.replace("dt = 10.0", "dt = 10.0\nelements = \"quadrature\"");
+        let m = refusal(&quadrature);
+        assert!(
+            m.contains(r#"dynamics.elements = "quadrature": refused with the SA-CASSCF backend"#),
+            "{m}"
+        );
+        let unknown = text.replace("dt = 10.0", "dt = 10.0\nelements = \"centre\"");
+        let m = refusal(&unknown);
+        assert!(
+            m.contains(r#"dynamics.elements = "centre": not one of "centroid", "centres""#),
             "{m}"
         );
     }

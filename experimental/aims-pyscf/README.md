@@ -1,6 +1,6 @@
 # aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
-A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191, #5423): PySCF run inside the
+A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191, #5423, #5425): PySCF run inside the
 Rust process through PyO3, with no worker process and no wire format. Each
 call gives the N state energies of a state-averaged CASSCF (equal weights),
 and as asked the gradients of some states, the derivative couplings of ordered
@@ -29,7 +29,7 @@ backend", below).
 | `src/bin/probe.rs` | The timings below: `cargo run --release --locked --bin probe [threads]` |
 | `trajectory` | One TBF on one state over `SaCasscf`: `momentum` (the seeded start), `begin`, `advance`, each giving a `Record` ("One TBF") |
 | `src/bin/trajectory.rs` | One TBF on ethylene, a line per step ("One TBF") |
-| `spawning` | `fb_aims::run` over `SaCasscf`: `settings` (in a mode, along a direction, `mode` and `direction` reading them by name), `basis` (one TBF, screened; `Elements::Quadrature` refused, `Error::Quadrature`) and `beside_seam`, the start ("Spawning on ethylene") |
+| `spawning` | `fb_aims::run` over `SaCasscf`: `settings` (in a mode, along a direction, `mode` and `direction` reading them by name; `elements` reading the elements), `basis` (one TBF, screened; `Elements::Quadrature` refused, `Error::Quadrature`) and `beside_seam`, the start ("Spawning on ethylene") |
 | `ethylene::pyramidalised` | The twisted and pyramidalised geometry the start is beside |
 | `src/bin/spawn.rs` | The spawning run, into a directory: populations and TBFs per point, checkpoints ("Spawning on ethylene") |
 | `spawning::refine` | A step refinement checked, for `[dynamics.refine]` and `spawn --refine-*` ("Step refinement") |
@@ -697,14 +697,14 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 | Table | Keys |
 |---|---|
 | `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states` |
-| `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"` or `"overlap"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
+| `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"` or `"overlap"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3; no effect under `"centres"`), `elements` (`"centroid"` or `"centres"`; `"centroid"`), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
 | `[dynamics.refine]` | `levels` (3, at least 1), `energy` (1; `inf`, off), `least` (0, at most `levels`), `coupling` (0, none; at most `levels`): `fb_aims::refine::Refine`'s, absent by default (no refinement; "Step refinement") |
 | `[dynamics]`, selection | `selection` (`"none"`, `"energy"` or `"decoherence"`; `"none"`), `selection_epsilon` (1e-4): `fb_aims::selection`'s, drawn on the sample's stream ("Selection") |
 | `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it) |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
 
 The run is #5190's (`spawning::settings`): the file's mode (`Vector` by
-default), the elements at the centroid, `Spawning::new` along the file's
+default), its elements (at the centroid by default, "At the centres"), `Spawning::new` along the file's
 direction (`d` by default) at its threshold and cap, one TBF on `initial_state` with `c = 1`. Its start is
 `Config::start(index)`: the Hessian's normal modes, sample `index` of
 their 0 K Wigner distribution (`NormalModes::sample(seed, index)`), the
@@ -819,10 +819,10 @@ driver, unchanged.
 - **One directory per sample**, `output.dir/sample-<i>`, for the
   checkpoint and the output together: `fb_aims::run::Files` keeps them
   in one directory, and the ensemble's samples cannot then collide.
-- **The run's form is fixed** (centroid elements, spawning with
+- **The run's form is fixed** (spawning with
   back-propagation and repeated spawns), #5190's; the file sets its
-  threshold, screen and cap, and since #5423 its mode and direction
-  ("Mode `Overlap`"). More keys can join as a run needs
+  threshold, screen and cap, since #5423 its mode and direction
+  ("Mode `Overlap`"), and since #5425 its elements ("At the centres"). More keys can join as a run needs
   them; an unknown one is refused, so none is silently ignored.
 - **Masses from the Hessian file**, the ones its normal modes were
   sampled with; `system.atoms` must equal its symbols.
@@ -1259,6 +1259,110 @@ every n), beside SpawningWithBerry's column as quoted there:
   in `[dynamics]` reproduces them. `spawn --substeps` stays 1 by default,
   so the tables of "Spawning on ethylene" and "Beside SpawningWithBerry"
   stay reproducible as written.
+
+## At the centres (`[dynamics] elements`, `spawn --elements`, #5425)
+
+"Spawning on ethylene"'s run with `fb_aims`' `Elements::Centres` (#5421):
+each pair element comes from what the two TBFs hold at their own
+centres, a same-state pair's `E_I(R_c)` from `½ (E_I(R_i) + E_I(R_j))`
+and, in mode `Vector`, a cross-state pair's `d_IJ(R_c)` from
+`½ (d_IJ(R_i) + d_IJ(R_j))`, so no pair makes an SA-CASSCF call. The
+elements are read by name by `spawning::elements`: `"centroid"` or
+`"centres"`. `"quadrature"` is refused (`dynamics.elements =
+"quadrature": refused with the SA-CASSCF backend (one CASSCF a node is not
+affordable); …`), as `spawning::basis` refuses `Elements::Quadrature`, and
+any other name is refused naming the names allowed (`dynamics.elements =
+"centre": not one of "centroid", "centres"`, `--elements "centre": …`).
+`Config::parse` and `spawn`'s flags refuse both before PySCF is started.
+`[dynamics] elements` (default `"centroid"`, so the example config is
+unchanged) and `spawn --elements` set the elements. Under `"centres"` the
+`screen` key has no effect: the screen skips a pair's centroid call, and
+no pair makes one.
+
+**The gated test**
+(`tests::spawning_on_ethylene::a_child_is_spawned_beside_the_seam_at_the_centres`,
+in the default run): from `spawning::beside_seam`, dt = 10 to t = 50, mode
+`Vector` along `d`, `Elements::Centres`. It checks what
+`beside_the_seam` checks in every run, and that `Counted`'s total is
+exactly what the record gives for the TBFs and the spawns alone (as
+`fb_aims::run`'s `derived`, with no centroid term), so every evaluation
+is a TBF's step, a spawn's or a back-propagation's; no pair-end is
+screened. Checked (2026-12-23), debug, 2 PySCF threads, alone on the
+container, after #5598's polish fix (before it, the back-propagation of
+the t = 40 child stalled as `NotConverged` in the polish in 2 of 3 runs,
+the centroid run sharing every call up to there):
+
+- The first child: made at t = 40 on S0, joined at t = 0, energy error
+  −1.7e-13 (the bar 1e-8), 4 steps back, excursion 2.213e-4 against its
+  Verlet estimate 4.553e-4; a repeated child at t = 10, energy error
+  −4.8e-13; 2 refusals, 4 repeated spawns refused as overlapped, no pair
+  screened.
+- The norm 0.999805, its drift 2.85e-4 against the bound 0.315.
+- Populations at t = 50: S0 0.7284, S1 0.2714 (the centroid's 0.7332,
+  0.2670).
+- 38 evaluations, none twice, 28 with a coupling; PySCF: 38 CASSCF solves,
+  31 gradient kernels, 28 coupling kernels, 20 overlaps (the centroid run's
+  54 evaluations, 39 with a coupling).
+- 119.3 s (the centroid run's 188.6 s alone).
+
+**The longer runs, by hand** (not gated): `spawn --time 150 --every 5
+--threads 2 --elements centres`, in mode `Vector` along `d` and in mode
+`Overlap` along the gradient difference (`--mode overlap --direction
+gradient-difference`), release, `OMP_NUM_THREADS=2`, each alone on the
+container (2026-12-23):
+
+| t (a.u.) | `Vector` S0 | norm | TBFs | `Overlap` S0 | norm | TBFs |
+|---|---|---|---|---|---|---|
+| 0 | 0.0000 | 1.000000 | 2 | 0.0000 | 1.000000 | 1 |
+| 10 | 0.0000 | 1.000000 | 3 | 0.0000 | 1.000000 | 2 |
+| 20 | 0.0222 | 0.999990 | 3 | 0.0047 | 1.000000 | 2 |
+| 30 | 0.1002 | 1.000072 | 3 | 0.0692 | 1.000000 | 2 |
+| 40 | 0.3807 | 1.000285 | 3 | 0.5092 | 1.000000 | 2 |
+| 50 | 0.7285 | 0.999805 | 3 | 0.7378 | 1.000000 | 2 |
+| 60 | 0.8242 | 0.999722 | 4 | 0.7915 | 1.000000 | 2 |
+| 80 | 0.8639 | 0.999025 | 4 | 0.8152 | 0.999533 | 3 |
+| 100 | 0.8709 | 0.998779 | 5 | 0.8194 | 0.999015 | 3 |
+| 120 | 0.8731 | 0.998765 | 5 | 0.8199 | 0.998792 | 3 |
+| 150 | 0.8740 | 0.998835 | 5 | 0.8199 | 0.998684 | 3 |
+
+Mode `Vector`: the centroid run's four children at the same points (the
+first at t = 40 joined at t = 0, 4 steps back, excursion 2.213e-4 against
+its estimate 4.553e-4; repeated ones joining at t = 10, 60 and 90),
+energy errors −5.8e-13 to 1.1e-13; five refusals (one overlapped at
+t = 40, four frustrated at t = 50 to 80), 7 repeated spawns refused as
+overlapped, no pair-end screened. The norm's drift 1.24e-3 against its
+bound 0.415; the smallest eigenvalue of `S` 0.473. 93 evaluations (83
+with a coupling), no cold retry, 331 s, 22.1 s per step. Beside the
+centroid run ("Spawning on ethylene": S0 0.8862 at t = 150, 182
+evaluations, 129 with a coupling, 40.7 s per step with the test suite
+beside it): the spawns are the same, since the TBFs' motion does not
+depend on the elements; S0 is lower by 0.012 at t = 150 (0.005 at
+t = 50), what the centre average leaves out of the pair elements; 0.51
+of the evaluations.
+
+Mode `Overlap`: mode `Overlap`'s couplings are centre-only already, so
+only same-state pairs change, and the run is "Mode `Overlap`"'s centroid
+run to four digits at every point: the same two children (t = 40 joined
+at t = 10, 3 steps back, excursion 1.214e-4 against 2.947e-4; t = 70),
+energy errors 0, four refusals, 10 repeated spawns refused as
+overlapped, S0 0.8199 at t = 150, the norm's drift 1.32e-3 against 0.181.
+64 evaluations (the centroid run's 73: its same-state pair of children
+on S0 made a call from t = 70), none with a coupling, 126 s, 8.4 s per
+step (the centroid run's 14.0).
+
+**Decisions** (#5425):
+
+- **`spawning::settings` keeps its signature**: the elements are set on
+  its result by struct update (`run::Settings { elements, .. }`) in
+  `spawn` and the tests, and `Config::settings` takes `dynamics.elements`.
+- **`"quadrature"` is a known name refused**, with the backend's reason,
+  not an unknown one: `Elements::Quadrature` has a node count the name
+  does not give, and `spawning::basis` still refuses it for a caller that
+  builds one.
+- **The count is the check that no pair called**: `Counted` holds totals,
+  not call kinds, so the gated test derives the total from the record's
+  TBFs, spawns and refusals, the formula `fb_aims::run`'s tests hold to
+  the bit on the models, and asserts equality.
 
 ## Build and run
 

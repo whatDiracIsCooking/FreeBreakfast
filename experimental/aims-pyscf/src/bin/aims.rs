@@ -107,13 +107,15 @@ fn single(args: &[String]) -> Result<(), String> {
     }
     let dir = config.run_dir(index);
     println!(
-        "sample {index} of seed {} from {}, on state {}, mode {:?}, direction {:?}, dt {} to \
-         t = {}, refinement {:?}, selection {} at epsilon {:e}, {threads} PySCF threads, into {}",
+        "sample {index} of seed {} from {}, on state {}, mode {:?}, direction {:?}, elements \
+         {:?}, dt {} to t = {}, refinement {:?}, selection {} at epsilon {:e}, {threads} PySCF \
+         threads, into {}",
         config.sampling.seed,
         config.sampling.hessian.display(),
         config.dynamics.initial_state,
         config.dynamics.mode,
         config.dynamics.direction,
+        config.dynamics.elements,
         config.dynamics.dt,
         config.dynamics.time,
         config.dynamics.refine,
