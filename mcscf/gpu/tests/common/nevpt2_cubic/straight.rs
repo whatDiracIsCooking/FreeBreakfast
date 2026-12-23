@@ -45,9 +45,9 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::adjoint::{Functional, sc_adjoint};
-use fb_mcscf::nevpt2::cubic_response::n_share::n_share;
+use fb_mcscf::nevpt2::cubic_response::n_share::{NShare, n_share};
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
     sc_hessian_product, sc_hessian_product_scratch,
@@ -184,6 +184,7 @@ struct ProbeOutput {
     scratch: Option<Span<f64>>,
     bufs: Bufs,
     got: Vec<f64>,
+    share: Option<NShare>,
 }
 
 #[derive(Clone, Copy)]
@@ -366,6 +367,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                 pool: HeldPool::new(pool),
             },
             got: Vec::new(),
+            share: None,
         })
     }
 
@@ -388,7 +390,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
             Contraction::Pc => point::PC_FLOOR,
         };
         let mut scratch = lease.device(0, out.scratch.take().expect("laid out once"));
-        let (bufs, got) = (&mut out.bufs, &mut out.got);
+        let (bufs, got, got_share) = (&mut out.bufs, &mut out.got, &mut out.share);
         out.cas.run(s, manager, held, lease, |held, p| {
             upload(held, &job.zc, &mut bufs.z, &mut bufs.host)?;
             let [ta, tb, tc] = &job.lines.lines;
@@ -569,15 +571,13 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                         &mut scratch,
                         (count, dim),
                     )?;
-                    let share = n_share(
+                    *got_share = Some(n_share(
                         held.gpu(0),
                         &f,
                         part(&bufs.product, 0, count * product_len(&f, dim)),
                         dim,
                         &mut bufs.host,
-                    )?;
-                    got.extend(share.rows);
-                    got.extend(share.koo);
+                    )?);
                 }
             }
             Ok(())
@@ -606,6 +606,11 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
 
 /// One plan at `p` over `lines` for `ask`: what its probe pushed.
 fn run(p: &Point, lines: Lines, ask: Ask) -> Vec<f64> {
+    plan(p, lines, ask).output(Probe).got.clone()
+}
+
+/// One plan at `p` over `lines` for `ask`, run.
+fn plan(p: &Point, lines: Lines, ask: Ask) -> Plan<Run<ProbeOutput, Job>> {
     let mut w = point::water();
     w.c.clone_from(&p.water.c);
     let job = Job {
@@ -617,8 +622,7 @@ fn run(p: &Point, lines: Lines, ask: Ask) -> Vec<f64> {
         lines,
         ask,
     };
-    let plan = water::run_on(w, point::BASES, Probe, job);
-    plan.output(Probe).got.clone()
+    water::run_on(w, point::BASES, Probe, job)
 }
 
 /// N‴(t_a, t_b, t_c) at `p` along the unit coordinate directions `dirs`,
@@ -647,12 +651,11 @@ pub fn pairing_difference(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> 
 }
 
 /// N's share of b^A at `p` along every coordinate's tangent
-/// (`cubic_response::n_share`): its (κ_nr, c) rows and its κ_oo blocks,
-/// a coordinate's column after another.
+/// (`cubic_response::n_share`).
 ///
 /// # Panics
 /// If the plan fails.
-pub fn n_share_at(p: &Point) -> (Vec<f64>, Vec<f64>) {
+pub fn n_share_at(p: &Point) -> NShare {
     let n3 = p.coordinates();
     let lines = (0..n3)
         .map(|x| {
@@ -662,8 +665,6 @@ pub fn n_share_at(p: &Point) -> (Vec<f64>, Vec<f64>) {
         })
         .collect();
     let dirs = vec![0.0; n3];
-    let mut got = run(p, Lines::new(p, (&dirs, &dirs, &dirs)), Ask::Share(lines));
-    let m2 = p.water.n_mo.pow(2);
-    let koo = got.split_off(got.len() - n3 * m2);
-    (got, koo)
+    let plan = plan(p, Lines::new(p, (&dirs, &dirs, &dirs)), Ask::Share(lines));
+    plan.output(Probe).share.clone().expect("the share ran")
 }
