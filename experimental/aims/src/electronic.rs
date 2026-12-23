@@ -65,6 +65,11 @@ pub enum Error {
     NoCarried,
     /// A coupling was wanted between two states closer than the surrogate resolves.
     Degenerate { i: usize, j: usize, gap: f64 },
+    /// The backend's electronic structure stopped at its iteration cap.
+    NotConverged { iterations: usize },
+    /// The backend failed otherwise (a solver raised, a carried point of
+    /// another system); its own message.
+    Backend(String),
 }
 
 impl fmt::Display for Error {
@@ -84,6 +89,13 @@ impl fmt::Display for Error {
                     "coupling of states {i} and {j} wanted at a gap of {gap:e}"
                 )
             }
+            Error::NotConverged { iterations } => {
+                write!(
+                    f,
+                    "electronic structure not converged in {iterations} iterations"
+                )
+            }
+            Error::Backend(what) => write!(f, "backend: {what}"),
         }
     }
 }

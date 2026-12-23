@@ -1,9 +1,10 @@
-"""One state-averaged CASSCF point: the N state energies, one state's gradient,
-derivative couplings and the state overlap with a carried point.
+"""One state-averaged CASSCF point: the N state energies, the asked states'
+gradients, derivative couplings and the state overlap with a carried point.
 
-Compiled into fb-aims-pyscf with include_str! and called through PyO3. It is
-stateless and makes no decision: the Rust caller passes every setting, and
-the start (projected here, or none) as arrays it owns. Atomic units.
+Compiled into fb-aims-pyscf with include_str! and called through PyO3. It
+makes no decision: the Rust caller passes every setting, and the start
+(projected here, or none) as arrays it owns. Its one state is CALLS, a
+count of each kind of PySCF call made, which no call reads. Atomic units.
 """
 
 import numpy as np
@@ -11,6 +12,11 @@ from pyscf import gto, lib, mcscf, scf
 from pyscf.fci import addons, direct_spin1
 from pyscf.mcscf import newton_casscf
 from scipy.sparse.linalg import LinearOperator, gmres
+
+# Calls made since the module was loaded, by kind: a CASSCF solve, a
+# gradient kernel (one per state), a coupling kernel (one per unordered
+# pair) and a state overlap. Read by Pyscf::calls; nothing here reads it.
+CALLS = {"casscf": 0, "gradient": 0, "coupling": 0, "overlap": 0}
 
 
 def _molecule(symbols, geometry, basis):
@@ -104,6 +110,22 @@ def _polish(mc, tol, max_cycle):
     return False
 
 
+def _gradients(mc, states):
+    """dE_I/dR for each asked I, one kernel per distinct state."""
+    grad = mc.nuc_grad_method() if states else None
+    found = {}
+    for state in states:
+        if state not in found:
+            CALLS["gradient"] += 1
+            g = grad.kernel(state=state)
+            if not grad.converged:
+                raise RuntimeError(
+                    "the gradient's Lagrange multipliers did not converge"
+                )
+            found[state] = np.ascontiguousarray(g)
+    return [found[state] for state in states]
+
+
 def _couplings(mc, pairs):
     """d_IJ = <φ_I|∇φ_J> for each asked (I, J), the full coupling (CSF term in).
 
@@ -118,6 +140,7 @@ def _couplings(mc, pairs):
     for i, j in pairs:
         lo, hi = min(i, j), max(i, j)
         if (lo, hi) not in found:
+            CALLS["coupling"] += 1
             d = nac.kernel(state=(lo, hi), use_etfs=False, mult_ediff=False)
             if not nac.converged:
                 raise RuntimeError(
@@ -140,6 +163,7 @@ def _overlap(mol, mc, symbols, basis, nelec, carried):
     neglected. T goes into fci.addons.overlap, and the core enters as the
     factor det(S_cc)², one determinant per spin.
     """
+    CALLS["overlap"] += 1
     old = _molecule(symbols, carried["geometry"], basis)
     s_mo = carried["mo"].T @ gto.intor_cross("int1e_ovlp", old, mol) @ mc.mo_coeff
     nc, na = mc.ncore, mc.ncas
@@ -166,7 +190,7 @@ def evaluate(
     nelecas,
     nstates,
     two_s,
-    state,
+    states,
     couplings,
     geometry,
     settings,
@@ -203,16 +227,14 @@ def evaluate(
         iterations[0] = env["imacro"] + 1
 
     mc.callback = count
+    CALLS["casscf"] += 1
     mc.kernel(mo0, ci0)
     converged = bool(mc.converged) and _polish(
         mc, settings["polish_tol"], settings["polish_max_cycle"]
     )
-    gradient = None
-    if converged and state is not None:
-        grad = mc.nuc_grad_method()
-        gradient = grad.kernel(state=state)
-        if not grad.converged:
-            raise RuntimeError("the gradient's Lagrange multipliers did not converge")
+    gradients = []
+    if converged:
+        gradients = _gradients(mc, states)
     nacs, overlap, core_active = [], None, 0.0
     if converged:
         nacs = _couplings(mc, couplings)
@@ -222,7 +244,7 @@ def evaluate(
         "converged": converged,
         "iterations": iterations[0],
         "energies": np.ascontiguousarray(mc.e_states, dtype=float),
-        "gradient": None if gradient is None else np.ascontiguousarray(gradient),
+        "gradients": gradients,
         "couplings": nacs,
         "overlap": overlap,
         "core_active": core_active,

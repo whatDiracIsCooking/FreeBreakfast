@@ -44,7 +44,7 @@ fn run(threads: usize) -> Result<(), fb_aims_pyscf::Error> {
     };
     let call = |settings: &Settings, x: &[f64], state, start: Option<&Converged>| {
         let want = Want {
-            gradient: state,
+            gradients: Vec::from_iter(state),
             ..Want::default()
         };
         pyscf.evaluate(&problem, settings, x, &want, start)

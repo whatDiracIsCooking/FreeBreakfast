@@ -3,7 +3,7 @@ name = "fb-aims-pyscf"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "SA-CASSCF energies and one state's gradient from PySCF, run in-process through PyO3: a host-only experiment"
+description = "SA-CASSCF energies, gradients, couplings and overlaps from PySCF, run in-process through PyO3, as fb-aims' Electronic backend: a host-only experiment"
 
 [dependencies]
 # The embedded interpreter; `auto-initialize` starts it on first use.
@@ -14,8 +14,8 @@ numpy = "0.30"
 # The probe's and the tests' seeded displacements.
 rand = "0.10"
 rand_chacha = "0.10"
-# The Hessian file's format and writer (src/hessian.rs), and the tests'
-# normal modes.
+# The Hessian file's format and writer (src/hessian.rs), the Electronic
+# trait the backend implements (src/electronic.rs), and the tests' TBFs.
 fb-aims = { path = "../aims" }
 
 [build-dependencies]
