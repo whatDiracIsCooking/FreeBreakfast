@@ -360,18 +360,21 @@ multistate forms"):
   reference block Uᵀ R U, R = ⟨I\|H\|J⟩ over the input roots (diag(E)
   over CASSCF or CASCI roots), the off-diagonals from J̃'s amplitudes
   and the pair's transition right-hand sides (PC's transition entry over
-  `trans_rdm3`), class by class, both orders of a pair over the one
-  frame they were solved in, the diagonal the state's corrected E2. Its
+  `trans_rdm3`), class by class, each ordered pair over the frame its
+  ket was solved in, the diagonal the state's corrected E2. Its
   eigenvalues ascending are the energies; its eigenvectors, signed as
   U's, are reported over the rotated and over the original roots.
 - **XDW.** On the rotated states, ω_IJ = exp(−ζ (H_ĨĨ − H_J̃J̃)²) /
-  Σ_K exp(−ζ (H_ĨĨ − H_K̃K̃)²), H_ĨĨ = ⟨Ĩ\|H\|Ĩ⟩. Each state's density
-  D_I = Σ_J ω_IJ γ_J̃, its own Fock, canonical core and virtual and E0, and
-  H_eff as XMS's. At ζ = 0 every D_I is the equal-weight average, XMS's
-  own when the reference's weights are equal. A core or virtual rotation
-  leaves a CAS state unchanged, so a coupling is evaluated in its ket's
-  orbitals.
-- **RMS** is XDW at ζ → ∞: ω the identity, each rotated state's Fock from its own
+  Σ_K exp(−ζ (H_ĨĨ − H_K̃K̃)²), H_ĨĨ = ⟨Ĩ\|H\|Ĩ⟩ the diagonal of Uᵀ R U,
+  each row summing to 1. Each state's density D_I = Σ_J ω_IJ γ_J̃, its
+  own Fock, canonical core and virtual and E0 = ⟨Ĩ\|F̂_I\|Ĩ⟩, its own
+  solve there, and H_eff as XMS's, C not symmetric and symmetrized. At
+  ζ = 0 every D_I is the equal-weight average, XMS's own when the
+  reference's weights are equal and only then. A core or virtual
+  rotation leaves a CAS state unchanged, so C_IJ is evaluated in J̃'s
+  orbitals, its ket's: one call per ordered pair, which XMS makes over
+  its one frame.
+- **RMS** is XDW at ζ = ∞: ω the identity, each rotated state's Fock from its own
   density. It reads no ζ.
 
 **Fixed and dynamic weights are one path**: the reference's weights

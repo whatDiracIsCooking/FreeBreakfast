@@ -1,7 +1,7 @@
 //! The oracle's cases of `tests/data/caspt2/` on the host and on GPU 0,
 //! shared by `caspt2_fock_device.rs`, `caspt2_classes_device.rs`,
-//! `caspt2_shift_device.rs`, `caspt2_solve_device.rs` and
-//! `caspt2_heff_device.rs`: the manifest, each case's f, E0, B blocks,
+//! `caspt2_shift_device.rs`, `caspt2_solve_device.rs`,
+//! `caspt2_heff_device.rs` and `caspt2_xdw_device.rs`: the manifest, each case's f, E0, B blocks,
 //! F^I, CI vector and dm1 to dm3 on the host, dm4f by
 //! `fb_ci::rdm::rdm4_f` over the state's f_tu, the [`Inputs`] over them,
 //! and the oracle's labels as PC's (`relabel`).
@@ -140,7 +140,7 @@ impl Case {
         let inputs = format!("caspt2/{}", c["inputs_of"].as_str().unwrap_or(name));
         let fock = npy(&format!("caspt2/{name}"), "fock");
         let e0 = c["e0"].as_f64().expect("e0");
-        Case::of(name, c, fock, npy(&inputs, "ci"), Some(e0))
+        Case::of(name, c, fock, npy(&inputs, "ci"), Some(e0), None)
     }
 
     /// A multistate case's rotated state, `ci` its vector in the npy's
@@ -157,18 +157,35 @@ impl Case {
         // fock_xms is (root, p, q) in Fortran order, the one average's.
         let all = npy(&format!("caspt2/{name}"), "fock_xms");
         let fock = (0..m * m).map(|pq| all[roots * pq]).collect();
-        Case::of(name, c, fock, ci, None)
+        Case::of(name, c, fock, ci, None, None)
+    }
+
+    /// A multistate case's rotated state in its own frame (XDW's, RMS's):
+    /// `ci` as [`Case::rotated`]'s, `turn` (`n_mo²` row-major, its column
+    /// k orbital k over the case's) the orbitals over which the state's
+    /// Fock is `fock` (`n_mo²`, canonical blocks), h and B turned with
+    /// them, its E0 ⟨Ĩ|F̂|Ĩ⟩ over that Fock.
+    pub(crate) fn framed(
+        name: &'static str,
+        c: &serde_json::Value,
+        ci: Vec<f64>,
+        fock: Vec<f64>,
+        turn: &[f64],
+    ) -> Case {
+        Case::of(name, c, fock, ci, None, Some(turn))
     }
 
     /// A case of record `c` over the Fock `fock` (`n_mo²`, canonical
     /// blocks) and the CI vector `ci_npy` in the npy's order, its E0 `e0`
-    /// or, with none, Σ f D of its own dm1.
+    /// or, with none, Σ f D of its own dm1, h and B over the orbitals
+    /// `turn` makes of the case's ([`Case::framed`]) or the case's own.
     fn of(
         name: &'static str,
         c: &serde_json::Value,
         fock: Vec<f64>,
         ci_npy: Vec<f64>,
         e0: Option<f64>,
+        turn: Option<&[f64]>,
     ) -> Case {
         let size = |key: &str| c[key].as_u64().expect(key) as usize;
         let (n_core, frozen, act, virt, aux) = (
@@ -203,7 +220,7 @@ impl Case {
         };
         // B's npy is (Q, p, q) in Fortran order: `[p][q][Q]` for a
         // symmetric B_Q.
-        let b = npy(&inputs, "b");
+        let (b, h1) = turned(npy(&inputs, "b"), npy(&inputs, "h1"), (m, aux), turn);
         let (c0, a0, v0) = (frozen, n_core, n_core + act);
         let block = |(x0, nx): (usize, usize), (y0, ny): (usize, usize)| -> Vec<f64> {
             let mut out = Vec::with_capacity(nx * ny * aux);
@@ -215,7 +232,6 @@ impl Case {
             out
         };
         let (cs, as_, vs) = ((c0, core), (a0, act), (v0, virt));
-        let h1 = npy(&inputs, "h1");
         let eri = |p: usize, q: usize, r: usize, s: usize| -> f64 {
             (0..aux)
                 .map(|x| b[x + aux * (p * m + q)] * b[x + aux * (r * m + s)])
@@ -284,6 +300,48 @@ impl Case {
         }
         self
     }
+}
+
+/// B (`(Q, p, q)` Fortran) and h (`m × m` Fortran) of `m` orbitals and
+/// `aux` functions over the orbitals `turn` makes of theirs, `Rᵀ X R`
+/// with `R[p m + k]` orbital k's component on orbital p; unturned at
+/// none.
+fn turned(
+    b: Vec<f64>,
+    h: Vec<f64>,
+    (m, aux): (usize, usize),
+    turn: Option<&[f64]>,
+) -> (Vec<f64>, Vec<f64>) {
+    let Some(r) = turn else {
+        return (b, h);
+    };
+    // Each `(p, q)` slab of `x` stride `s` apart: Rᵀ X R.
+    let both = |x: &[f64], s: usize| -> Vec<f64> {
+        let mut half = vec![0.0; x.len()];
+        for a in 0..m {
+            for q in 0..m {
+                for bb in 0..m {
+                    let w = r[bb * m + q];
+                    for k in 0..s {
+                        half[k + s * (a + m * q)] += x[k + s * (a + m * bb)] * w;
+                    }
+                }
+            }
+        }
+        let mut out = vec![0.0; x.len()];
+        for p in 0..m {
+            for q in 0..m {
+                for a in 0..m {
+                    let w = r[a * m + p];
+                    for k in 0..s {
+                        out[k + s * (p + m * q)] += w * half[k + s * (a + m * q)];
+                    }
+                }
+            }
+        }
+        out
+    };
+    (both(&b, aux), both(&h, 1))
 }
 
 /// The strings of `electrons` over `n` orbitals, one at none.
