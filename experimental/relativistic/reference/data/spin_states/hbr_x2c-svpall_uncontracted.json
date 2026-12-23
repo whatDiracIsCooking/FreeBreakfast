@@ -1,0 +1,259 @@
+{
+  "active": [
+    "pi_x",
+    "pi_y",
+    "sigma*"
+  ],
+  "basis": "x2c-SVPall uncontracted",
+  "case": "hbr_x2c-svpall_uncontracted",
+  "e_core": -2568.5659008587622,
+  "e_rhf": -2572.792556037211,
+  "method": "CASCI(4,3) in RHF orbitals",
+  "molecule": "hbr",
+  "nao": 81,
+  "ncas": 3,
+  "ncore": 16,
+  "operators": [
+    "pnucxp",
+    "random"
+  ],
+  "pairs": {
+    "difference": [
+      [
+        "triplet0",
+        "triplet0"
+      ],
+      [
+        "triplet0",
+        "triplet1"
+      ],
+      [
+        "triplet1",
+        "triplet0"
+      ],
+      [
+        "triplet1",
+        "triplet1"
+      ]
+    ],
+    "flip": [
+      [
+        "triplet0",
+        "singlet0"
+      ],
+      [
+        "triplet0",
+        "singlet1"
+      ],
+      [
+        "triplet0",
+        "singlet2"
+      ],
+      [
+        "triplet1",
+        "singlet0"
+      ],
+      [
+        "triplet1",
+        "singlet1"
+      ],
+      [
+        "triplet1",
+        "singlet2"
+      ]
+    ],
+    "summed": [
+      [
+        "singlet0",
+        "singlet0"
+      ],
+      [
+        "singlet0",
+        "singlet1"
+      ],
+      [
+        "singlet0",
+        "singlet2"
+      ],
+      [
+        "singlet1",
+        "singlet0"
+      ],
+      [
+        "singlet1",
+        "singlet1"
+      ],
+      [
+        "singlet1",
+        "singlet2"
+      ],
+      [
+        "singlet2",
+        "singlet0"
+      ],
+      [
+        "singlet2",
+        "singlet1"
+      ],
+      [
+        "singlet2",
+        "singlet2"
+      ],
+      [
+        "triplet0",
+        "triplet0"
+      ],
+      [
+        "triplet0",
+        "triplet1"
+      ],
+      [
+        "triplet1",
+        "triplet0"
+      ],
+      [
+        "triplet1",
+        "triplet1"
+      ]
+    ]
+  },
+  "scf": "RHF",
+  "so_operators": [
+    "random",
+    "pnucxp"
+  ],
+  "states": [
+    {
+      "S": 0,
+      "energy": -2572.7929863864524,
+      "label": "singlet0",
+      "multiplicity": 1,
+      "nelec": [
+        2,
+        2
+      ],
+      "shape": [
+        3,
+        3
+      ]
+    },
+    {
+      "S": 0,
+      "energy": -2572.501188532169,
+      "label": "singlet1",
+      "multiplicity": 1,
+      "nelec": [
+        2,
+        2
+      ],
+      "shape": [
+        3,
+        3
+      ]
+    },
+    {
+      "S": 0,
+      "energy": -2572.501188532169,
+      "label": "singlet2",
+      "multiplicity": 1,
+      "nelec": [
+        2,
+        2
+      ],
+      "shape": [
+        3,
+        3
+      ]
+    },
+    {
+      "S": 1,
+      "energy": -2572.527297743948,
+      "label": "triplet0",
+      "multiplicity": 3,
+      "nelec": [
+        3,
+        1
+      ],
+      "shape": [
+        1,
+        3
+      ]
+    },
+    {
+      "S": 1,
+      "energy": -2572.527297743948,
+      "label": "triplet1",
+      "multiplicity": 3,
+      "nelec": [
+        3,
+        1
+      ],
+      "shape": [
+        1,
+        3
+      ]
+    }
+  ],
+  "strings": {
+    "1": [
+      1,
+      2,
+      4
+    ],
+    "2": [
+      3,
+      5,
+      6
+    ],
+    "3": [
+      7
+    ]
+  },
+  "sublevels": [
+    {
+      "M": 0,
+      "S": 0,
+      "state": "singlet0"
+    },
+    {
+      "M": 0,
+      "S": 0,
+      "state": "singlet1"
+    },
+    {
+      "M": 0,
+      "S": 0,
+      "state": "singlet2"
+    },
+    {
+      "M": 1,
+      "S": 1,
+      "state": "triplet0"
+    },
+    {
+      "M": 0,
+      "S": 1,
+      "state": "triplet0"
+    },
+    {
+      "M": -1,
+      "S": 1,
+      "state": "triplet0"
+    },
+    {
+      "M": 1,
+      "S": 1,
+      "state": "triplet1"
+    },
+    {
+      "M": 0,
+      "S": 1,
+      "state": "triplet1"
+    },
+    {
+      "M": -1,
+      "S": 1,
+      "state": "triplet1"
+    }
+  ]
+}

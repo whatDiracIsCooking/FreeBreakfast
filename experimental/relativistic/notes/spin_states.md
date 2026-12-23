@@ -1,4 +1,4 @@
-# spin_states — the spin-resolved reference states, by brute force (#5450)
+# spin_states — the spin-resolved reference states, by brute force (#5450, #5639)
 
 `reference/spin_states.py` writes the reference the spin-orbit track
 (`spin_rdm`, `soc`, `so2e`, `amfi`, `x2c_soc`) is checked against. It has
@@ -16,8 +16,16 @@ OMP_NUM_THREADS=2 uv run --group tools experimental/relativistic/reference/spin_
 ```
 
 `--check` writes nothing. It recomputes everything, asserts the bars below,
-holds every committed array to the recomputation (1e-9), and exits 1 on any
-failure. A planted 1e-6 change to one committed file fails it.
+holds every committed array to the recomputation (1e-9) and every committed
+JSON to it (the same keys and lists, every number to 1e-9), and exits 1 on
+any failure. A planted 1e-6 change to one committed file fails it (at
+#5639: `hi_x2c-svpall_uncontracted_pnucxp_so_levels`, "1.000e-06 > 1e-09",
+exit 1).
+
+Without `--check` it runs the checks and writes, but leaves every committed
+file the recomputation matches to 1e-9 as it is (#5639). So a rerun changes
+no bytes, and milestone 103's files stay byte for byte what #5450, #5457
+and #5459 committed (a recomputation of them moves at ~1e-12).
 
 ## The cases
 
@@ -46,6 +54,72 @@ the tree carries it (`common.mole(name, "contracted")`).
   exactly symmetric, c = cᵀ. Each CI vector's sign is fixed so that its
   largest element is positive. The energies (total, hartree) are in
   `<case>.json`.
+
+### The atoms and the hydrides (#5639)
+
+Ten more cases, `SPECS` in the generator, each a `<case>` stem
+`common.case` names (`br_contracted`, `hbr_x2c-svpall_uncontracted`, …):
+Br and HBr in cc-pVDZ and in x2c-SVPall, I and HI in x2c-SVPall, each
+contracted and uncontracted. x2c-SVPall's Br is read from
+`data/basis/x2c-SVPall.json` like its H and I, although `molecules.json`'s
+`sets` lists only HBr, HI and I for it. Every Hamiltonian here is the
+nonrelativistic one; the set only changes the functions.
+
+- **Atoms**: CASCI(5,3) over the valence p shell (Br 4p, I 5p), nelec
+  (3, 2), in the orbitals of PySCF's spherically averaged atomic SCF
+  (`atom_hf.AtomSphAverageRHF`, 5/3 electrons in each p orbital, one radial
+  function for the three m), so the three p orbitals are exactly
+  degenerate and each a pure m. Its convergence test is the energy's alone
+  (the averaged SCF has no orbital gradient), and at `conv_tol` 1e-12 it
+  left the density 3.7e-8 from the fixed point in Br's uncontracted
+  x2c-SVPall set, which moved the random operator's active matrices by
+  1.5e-8 between runs. So 30 plain Roothaan steps follow it
+  (`ATOM_POLISH`), and the last must change the density by under 1e-9;
+  they reach the Fock build's noise (Br 2e-12, I's uncontracted set about
+  3e-10). The active orbitals are `p_x, p_y, p_z` in that order; the
+  generator asserts the open level is three orbitals at occupation 5/3,
+  degenerate to 1e-10, each with its whole p weight on one m (to 1e-12).
+  Core: 15 orbitals in Br, 24 in I.
+- **Hydrides**: CASCI(4,3) in the RHF orbitals, active `π_x, π_y, σ*`
+  (HOMO−1 and HOMO, degenerate, and LUMO). The bond is turned off every
+  axis, so the RHF's π pair comes out in an arbitrary rotation; the
+  generator fixes it in a frame: `u` the bond from X to H, `e1 = u × ẑ`
+  normalized, `e2 = u × e1`, and the pair rotated so that π_x's p
+  coefficients lie along e1 and π_y's along e2 (the pair's 2 × 2 form of
+  the e1 share, diagonalized). It asserts the character: the p-coefficient
+  share along `(u, e1, e2)` is (0, 1, 0), (0, 0, 1) and (1, 0, 0) for π_x,
+  π_y and σ*, to 1e-6. Core: 16 orbitals in HBr, 25 in HI.
+- **States**: atoms, the three ²P states `doublet0..2` at M_S = ½, the
+  hole in p_x, p_y, p_z. Hydrides, `singlet0` (X¹Σ⁺, π⁴) and the two ¹Π
+  components `singlet1, singlet2` at M_S = 0; the two ³Π components
+  `triplet0, triplet1` at M_S = 1 (the (3, 1) sector holds only the three
+  triplets; ³Π is its lowest two). Each pair: the hole in π_x first.
+  The dense diagonalization is #5450's; a degenerate group (roots within
+  1e-6 hartree, and the generator asserts the pattern: atoms 3, hydride
+  singlets 1 + 2, triplets 2, each group set off from the next root by
+  more than that) comes out of `eigh` in an arbitrary rotation, so `split`
+  replaces it by the eigenvectors, inside the group, of the occupation
+  weights `W = Σ_p w_p n_p` with `w = (1, 2, 4)`: one configuration's
+  occupations give an integer W, the hole in orbital 0 the largest. The
+  generator asserts each W is an integer to 1e-8 and the group's distinct,
+  so each component is pure (Π_x is π_x¹ π_y² σ*¹ alone by symmetry). A
+  resolved vector's energy is its Rayleigh quotient.
+- **Rerun stability**: PySCF's two-thread J/K reductions move an
+  uncontracted heavy-atom set's orbitals by ~1e-10 between runs, and the
+  random operator (O(1) on every AO pair, the tight primitives included)
+  carries that to the active matrices: two reruns of HI's uncontracted
+  set differed by 1.4e-9, HBr's (cc-pVDZ) by 1.1e-9, past the 1e-9 stale
+  bar. The cause is rounding, not convergence: the RHF's orbital gradient
+  stalls at 7e-10 (HBr uncontracted cc-pVDZ), 1.4e-10 and 2.3e-9 (HBr, HI
+  uncontracted x2c-SVPall) after 200 cycles at any `conv_tol_grad`,
+  which is ε times the Fock matrix's ~1e7 hartree elements on the
+  tightest s primitives. So every SCF of the new cases runs on one OpenMP
+  thread (`lib.with_omp_threads(1)`), which is bitwise repeatable here
+  (the HI LUMO differed by 2.8e-10 between two 2-thread runs, by 0 on one
+  thread) and was faster with siblings on the box (10.6 s against 29.2 s
+  for HI uncontracted). On another machine or BLAS, those arrays are
+  reproducible only to that ~1e-9 floor; everything physical (pnucxp is
+  1e-4 smaller) is far inside it.
 
 ## The conventions
 
@@ -104,6 +178,64 @@ and every Γ found by operator application. `SOC_IJ = √(Σ_{M,M'}
 |H[IM, JM']|²)` is computed for every state pair, `I, J` in state order
 `singlet0, singlet1, triplet0, triplet1`.
 
+**Odd electron counts** (#5639): a doublet is `S = 0.5`, its sublevels
+`M = ½, −½`, the second by the same `S₋`. A density between doublets is
+`summed` and `difference` (S > 0), every ordered pair; no `flip` (no
+pair differs in S by one).
+
+**The sublevel matrix** (#5639), for each case under `random` and
+`pnucxp` (`SO_OPERATORS`; the full molecular `amfi` is milestone 103's
+carbonyls' alone and is not taken):
+
+    H[a, b] = <a| H_spin-free |b> + e_core δ_ab + <a| H^SO |b>
+
+over every sublevel `a, b` in matrix order, complex Hermitian. The
+spin-free part is the active Hamiltonian
+`Σ_pq h_pq Σ_σ a†_pσ a_qσ + ½ Σ_pqrs (pq|rs) Σ_στ a†_pσ a†_rτ a_sτ a_qσ`
+(`h`, `(pq|rs)` from `mcscf.CASCI`'s `get_h1eff`/`get_h2eff` in the
+case's orbitals) applied as explicit operators to each Fock vector
+(`Fock.hamiltonian`), the H^SO part the existing `hso` matrix: no
+Wigner–Eckart, no use of `[H, S₋] = 0`. It is block diagonal in S only
+because the vectors are. Its eigenvalues are `so_levels`, ascending,
+`H − e_core` diagonalized and `e_core` added back. `so_matrix(fock,
+vectors, h1, eri, ecore, h_active, gammas=None)` builds it from the
+sublevels' Fock vectors (`sublevel_vectors(fock, states)`) and is what
+#5643 imports; `build_case(stem)` returns everything it takes
+(`fock`, `sublevels`, `h1`, `eri`, `ecore`, and each operator's
+`h_active`).
+
+Under `pnucxp` the levels are physical (one-electron Breit–Pauli, bare
+charges, in nonrelativistic orbitals). The atoms' ²P: the lower four
+(²P3/2, inverted as p⁵ must be) and the upper two (²P1/2) split by
+`3ζ/2`, `ζ = √(Σ_k ‖h^k_active‖²_F / 6)` (`x2c_soc.py`'s
+one-configuration formula):
+
+| Atom, set | 3ζ/2 (cm⁻¹) |
+|-----------|-------------|
+| Br, cc-pVDZ contracted | 3535.32 |
+| Br, cc-pVDZ uncontracted | 3552.77 |
+| Br, x2c-SVPall contracted | 4289.52 |
+| Br, x2c-SVPall uncontracted | 3560.58 |
+| I, x2c-SVPall contracted | 10821.98 |
+| I, x2c-SVPall uncontracted | 6736.68 |
+
+(experiment: Br 3685, I 7603.) x2c-SVPall's contractions are fit to a
+relativistic atom, so in this nonrelativistic SCF the contracted set's
+valence p is distorted (Br's contracted SCF energy is 14.6 hartree above
+the uncontracted one, I's 193); the uncontracted sets agree with each
+other and are the ones to read. HBr and HI under `pnucxp`, levels above
+the ground state (cm⁻¹), the ³Π and ¹Π manifold, contracted cc-pVDZ and
+uncontracted x2c-SVPall:
+
+| Case | levels − lowest (cm⁻¹) |
+|------|------------------------|
+| `hbr_contracted` | 0, 56751.9 ×2, 57692.3 ×2, 59094.2, 59117.8, 63867.1 ×2 |
+| `hbr_x2c-svpall_uncontracted` | 0, 57157.4 ×2, 58105.0 ×2, 59520.9, 59548.1, 64303.6 ×2 |
+| `hi_x2c-svpall_uncontracted` | 0, 43584.3 ×2, 45194.2 ×2, 48088.7, 48222.8, 53734.0 ×2 |
+
+the Hund's-case-(c) pattern: ³Π's Ω = 2 and 1 pairs, its 0⁻ and 0⁺
+singles, and ¹Π's Ω = 1 pair (×2 is a pair degenerate to the print).
+
 ## The operator slot
 
 `OPERATORS` in the generator maps a name to a function of the case's
@@ -148,11 +280,19 @@ Under `reference/data/spin_states/`. Every `.npy` is float64 written
 column-major (`common.save`), which is the layout `fb_io::npy::read_npy`
 returns: element `[i, j]` of an `(r, c)` array is `data[i + r j]`. Complex
 arrays are stored as separate `_re` and `_im` files. `<case>` is
-`formaldehyde` or `thioformaldehyde`.
+`formaldehyde` or `thioformaldehyde` (milestone 103's), or one of #5639's
+ten stems: `br_contracted`, `br_uncontracted`,
+`br_x2c-svpall_{contracted,uncontracted}`, `hbr_contracted`,
+`hbr_uncontracted`, `hbr_x2c-svpall_{contracted,uncontracted}`,
+`i_x2c-svpall_{contracted,uncontracted}`,
+`hi_x2c-svpall_{contracted,uncontracted}`. A new case writes every file
+below with its own state labels and sizes (an atom: `doublet0..2`, CI
+(1, 3), 6 sublevels; a hydride: `singlet0..2` CI (3, 3), `triplet0..1`
+CI (1, 3), 9 sublevels) and only the `random` and `pnucxp` operators.
 
 | File | Shape | What |
 |------|-------|------|
-| `<case>.json` | | method, `nao`, `ncas`, `ncore`, the active labels, RHF and core energies, `states` (label, S, nelec, energy, CI shape), `sublevels` (state, S, M; matrix order), `strings` for each electron count, `pairs` for each density kind, `operators` |
+| `<case>.json` | | method, `nao`, `ncas`, `ncore`, the active labels, RHF and core energies, `states` (label, S, nelec, energy, CI shape), `sublevels` (state, S, M; matrix order), `strings` for each electron count, `pairs` for each density kind, `operators`; #5639's cases also `molecule`, `scf` (`RHF` or `AtomSphAverageRHF`, whose energy `e_rhf` then is), each state's `multiplicity`, and `so_operators` |
 | `<case>_mo_active` | nao × 3 | the active orbitals π, n, π* in the **tree's** AO order and normalization (a PySCF coefficient divided by the contraction norm d); `Cᵀ S_tree C = 1` to 1.3e-14 |
 | `<case>_ci_<state>` | (3, 3) singlets, (1, 3) triplets | `c[ia, ib]`, PySCF string order |
 | `<case>_summed_<bra>_<ket>` | 3 × 3 | spin-summed `D`, every same-spin ordered pair |
@@ -162,6 +302,8 @@ arrays are stored as separate `_re` and `_im` files. `<case>` is
 | `<case>_<op>_h{x,y,z}_active` | 3 × 3 | `Cᵀ h C` with C = `mo_active` |
 | `<case>_<op>_hso_{re,im}` | 8 × 8 | H^SO over the sublevels |
 | `<case>_<op>_soc` | 4 × 4 | SOC_IJ over the states |
+| `<case>_<op>_so_matrix_{re,im}` | sublevels × sublevels | `H = H_spin-free + e_core + H^SO` (#5639), `<op>` = `random`, `pnucxp` |
+| `<case>_<op>_so_levels` | sublevels | its eigenvalues, ascending, total energies (hartree) |
 | `cas66.json` | | the seed, each vector's nelec and shape, the strings for 2, 3 and 4 electrons in 6 orbitals |
 | `cas66_ci_{x0,x1}` | 20 × 20 | seeded random normalized vectors, sector (3, 3) |
 | `cas66_ci_{y0,y1}` | 15 × 15 | seeded random normalized vectors, sector (4, 2) |
@@ -203,3 +345,43 @@ With the random operator, SOC(singlet1, triplet0) is 0.05 to 0.06 in both
 molecules while every other singlet–triplet norm is O(1). This is El-Sayed's
 rule, seen with a random operator: the two states
 are n→π* singlet and triplet, which share one spatial configuration.
+
+## The run at #5639 (2 threads, the cloud container)
+
+Every case, the new checks included, `--check` after a fresh write (the
+largest over all fourteen cases):
+
+| Check | Bar | Largest |
+|-------|-----|---------|
+| ⟨S²⟩ = S(S+1), every sublevel | 1e-12 | 8.9e-16 |
+| ⟨S_z⟩ = M_S, every sublevel | 1e-12 | 4.4e-16 |
+| ⟨I\|H\|I⟩ in the Fock space vs PySCF's CASCI root, active part | 1e-10 | 8.9e-15 |
+| H^SO Hermitian: `random`; `pnucxp` | 1e-13 | 2.1e-15; 5.6e-18 |
+| `H` (the sublevel matrix) Hermitian: `random`; `pnucxp` | 1e-13 | 2.1e-15; 1.3e-15 |
+| Kramers: odd electron count, each eigenvalue pair, of the largest splitting: `random`; `pnucxp` | 1e-10 | 2.4e-15; 3.9e-13 |
+| the levels under the seeded rotation of (h^x, h^y, h^z), absolute: `random`; `pnucxp` | 1e-10 | 6.2e-15; 6.2e-15 |
+| atoms, `pnucxp`: the ²P degeneracy 4 + 2, of 3ζ/2 | 1e-8 | 6.6e-13 |
+| atoms, `pnucxp`: the ²P splitting vs 3ζ/2, relative | 1e-8 | 2.8e-13 |
+| `so_levels − e_core` vs the eigenvalues of `H`'s active part built without `e_core` | 1e-9 | 6.7e-13 |
+| SOC_IJ rotation invariant: `random`; `pnucxp` | 1e-12 | 1.8e-15; 5.2e-18 |
+| active orbitals orthonormal in the tree's basis | 1e-12 | 5.4e-15 |
+| committed files vs recomputation | 1e-9 | 9.1e-13 |
+
+The rows' bars are #5450's: dense diagonalization's rounding, relative to
+an O(1) matrix (`random`) and far under it for `pnucxp` (O(1e-4)). The
+Kramers and ²P rows are measured on `H − e_core` built without `e_core`
+(the active part, 4–6 hartree): on the stored total (to 6900 hartree)
+one ulp is 9e-13, which would swallow what they measure. Kramers' worst,
+3.9e-13 of a `pnucxp` splitting of 0.016–0.05 hartree, is ~1e-14
+absolute, a few ε times the active part's norm. The rotation's 4.5e-13 seen
+on the totals at first was that ulp too.
+
+Times (2 threads, siblings on the box): one full write 23.4 s, one
+`--check` 27.0 s (the bar is 5 minutes), about 1 s for the carbonyls
+and most new cases each, the uncontracted hydrides 2–6 s (HI 5.8 s, its
+SCF). Files: 726 under `data/spin_states/` (711 `.npy`, 15 JSON), 5.4 MB
+in all; the largest is 100 KB (`hi_x2c-svpall_uncontracted_*_h?_ao`, 112 ×
+112), under pre-commit's 3 MB. `git status` after the write shows only new
+files: milestone 103's 108 files, the formaldehyde and thioformaldehyde
+`so_matrix`/`so_levels` aside (new), are byte for byte as committed.
+
