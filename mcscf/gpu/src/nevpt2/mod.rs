@@ -46,6 +46,10 @@
 //!   energy's Hessian-vector product, the tangent of [`sc_adjoint`]'s bars
 //!   along a direction of its inputs, forward over the reverse pass at
 //!   fixed multipliers, for the Hessian.
+//! - **Strongly contracted NEVPT2's third order** ([`sc_second`]): a
+//!   class's bars' second tangent along a line of its inputs, forward over
+//!   forward over the reverse pass, the multipliers' second tangent
+//!   analytic, for the cubic.
 //! - **Partially contracted NEVPT2's second order** ([`pc_hvp`]): a
 //!   class energy's Hessian-vector product through the class solve's
 //!   tangent, for every class with a solve, forward over [`pc_adjoint`]'s
@@ -124,6 +128,7 @@ pub mod qd_hvp;
 pub mod sc;
 pub mod sc_adjoint;
 pub mod sc_hvp;
+pub mod sc_second;
 pub mod state;
 pub mod tangent;
 pub mod zc;
