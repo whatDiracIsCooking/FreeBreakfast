@@ -119,6 +119,16 @@ grows the heap by its threads times those beside its pair list, and
 keeps nothing. The record watches no pool thread; the unbudgeted line
 holds that growth, the host margin covers it.
 
+**So is the einsum's lowering cache.** `fb_mcscf::nevpt2::intermediates`
+keeps each lowering its thread made, a string's calls and scratch at its
+extents, and replays it at that string's next call there, since a NEVPT2
+Hessian product's planning asks the same few strings at every width it
+tries. What it keeps is bookkeeping, never an array: at most
+`LOWERED_KEPT` lowerings whatever the molecule, cleared as the
+`Lowerings` that each step reaching the einsum holds through its
+`mem_budget` and its body drops. A step's heap rise is read against small
+scratch's bar with the cache set aside.
+
 **The `free-breakfast` binary installs the record to measure, not to
 fail.** It makes the record report-only first thing
 (`AllocationRecord::report_only`): no step past the 1 MiB threshold

@@ -1551,7 +1551,7 @@ impl Quadratic {
 
 #[cfg(test)]
 mod tests {
-    use super::{LOWERED, Lowerings, lowering};
+    use super::{LOWERED, LOWERED_KEPT, Lowerings, lowering};
 
     /// What a thread kept is gone once its scope drops, and a lowering
     /// made after is kept again.
@@ -1566,6 +1566,20 @@ mod tests {
         assert_eq!(kept(), 0);
         assert_eq!(LOWERED.with_borrow(std::collections::HashMap::capacity), 0);
         lowering("ij->ji", &[&[2, 3]], &[3, 2]).unwrap();
+        assert_eq!(kept(), 1);
+    }
+
+    /// A thread keeps at most `LOWERED_KEPT` lowerings, whatever it is
+    /// asked: the lowering past them starts the map again.
+    #[test]
+    fn the_kept_lowerings_never_pass_their_cap() {
+        let kept = || LOWERED.with_borrow(|kept| kept.values().map(Vec::len).sum::<usize>());
+        let _scope = Lowerings::scope();
+        let most = (1..=LOWERED_KEPT + 1).fold(0, |most, n| {
+            lowering("ij->ji", &[&[2, n]], &[n, 2]).unwrap();
+            most.max(kept())
+        });
+        assert_eq!(most, LOWERED_KEPT);
         assert_eq!(kept(), 1);
     }
 }
