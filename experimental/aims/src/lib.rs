@@ -13,6 +13,7 @@ pub mod hessian;
 pub mod initial;
 pub mod model;
 pub mod quadrature;
+pub mod refine;
 pub mod run;
 pub mod spawn;
 pub mod trajectory;

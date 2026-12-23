@@ -29,6 +29,7 @@ use num_complex::Complex64;
 use crate::basis::{self, Basis, Coupling, Elements, Matrix, Pieces, Quad, Record};
 use crate::electronic::Point;
 use crate::gaussian::Gaussian;
+use crate::refine::{Refine, Rejections, Trigger};
 use crate::spawn::{Back, Direction, Refusal, Spawn, Spawning};
 use crate::trajectory::Tbf;
 
@@ -387,6 +388,11 @@ macro_rules! named {
     };
 }
 named!(Coupling { Vector, Overlap });
+named!(Trigger {
+    NotConverged,
+    Overlap,
+    Energy
+});
 named!(Direction {
     Coupling,
     GradientDifference,
@@ -490,6 +496,16 @@ fields!(Record {
     screened
 });
 fields!(Matrix { n, data });
+fields!(Refine {
+    levels,
+    energy,
+    least
+});
+fields!(Rejections {
+    not_converged,
+    overlap,
+    energy
+});
 
 /// A struct written as its fields, by name, some of them the backend's `C`.
 macro_rules! carrying {

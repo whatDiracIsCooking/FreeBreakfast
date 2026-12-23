@@ -11,6 +11,7 @@
 use crate::basis::{Coupling, npi};
 use crate::electronic::{Electronic, Want};
 use crate::gaussian::{Gaussian, Pair};
+use crate::refine::{self, Halt, Refine, Rejections, Trigger};
 use crate::trajectory::{self, Tbf};
 
 /// No TBF already on the child's state may overlap the would-be child above
@@ -327,19 +328,62 @@ fn shadow_term<C, E: Electronic<Carried = C>>(
 /// `tbf` propagated back `steps` steps of `dt` on its own surface (velocity
 /// Verlet with `−dt`, its phase and sign convention tracked as forward), and
 /// its classical energy along the way against the estimate.
-pub fn back_propagate<C, E: Electronic<Carried = C>>(
+pub fn back_propagate<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
-    mut tbf: Tbf<C>,
+    tbf: Tbf<C>,
     steps: usize,
     dt: f64,
 ) -> Result<(Tbf<C>, Back), trajectory::Error> {
+    back_refined(
+        electronic,
+        tbf,
+        0.0,
+        steps,
+        dt,
+        None,
+        &mut Rejections::default(),
+    )
+    .map_err(|h| match h {
+        Halt::Failed(e) => e,
+        Halt::Floor(_) => unreachable!("an unrefined back-propagation has no floor"),
+    })
+}
+
+/// [`back_propagate`] from a spawn at `time`, each step of `−dt` refined by
+/// `refine` as the run's ([`refine::interval`]): a substep is refused by the
+/// backend's `NotConverged`, a root flip, or an energy change over its
+/// estimate, counted in `rejections`. The estimate ([`Back::verlet_bar`])
+/// is taken at the grid's points, its `dt` the grid's.
+pub(crate) fn back_refined<C: Clone, E: Electronic<Carried = C>>(
+    electronic: &mut E,
+    mut tbf: Tbf<C>,
+    time: f64,
+    steps: usize,
+    dt: f64,
+    refine: Option<&Refine>,
+    rejections: &mut Rejections,
+) -> Result<(Tbf<C>, Back), Halt<trajectory::Error>> {
     let e0 = tbf.energy();
-    let mut h2 = shadow_term(electronic, &tbf)?;
+    let mut h2 = shadow_term(electronic, &tbf).map_err(Halt::Failed)?;
     let mut excursion = 0.0_f64;
-    for _ in 0..steps {
-        tbf.step(electronic, -dt)?;
+    for k in 0..steps {
+        match refine {
+            None => tbf.step(electronic, -dt).map_err(Halt::Failed)?,
+            Some(r) => {
+                let from = time - k as f64 * dt;
+                refine::interval(r, from, -dt, &mut tbf, rejections, |t, _, _, h| {
+                    let before = t.clone();
+                    match t.step(electronic, h) {
+                        Ok(()) => {
+                            Ok(refine::energy_refused(r, &before, t, h).then_some(Trigger::Energy))
+                        }
+                        Err(e) => refine::tbf_trigger(&e).map(Some).ok_or(e),
+                    }
+                })?;
+            }
+        }
         excursion = excursion.max((tbf.energy() - e0).abs());
-        h2 = h2.max(shadow_term(electronic, &tbf)?);
+        h2 = h2.max(shadow_term(electronic, &tbf).map_err(Halt::Failed)?);
     }
     let back = Back {
         steps,

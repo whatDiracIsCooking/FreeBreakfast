@@ -127,6 +127,7 @@ fn main() {
             time: STEPS as f64 * DT,
             elements: Elements::Centroid,
             substeps: 1,
+            refine: None,
         };
         let basis = Basis::new(
             vec![parent.clone()],

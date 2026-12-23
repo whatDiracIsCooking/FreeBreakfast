@@ -295,6 +295,70 @@ levels off near 1.5e-5: what is left is the curvature term's, which no
 substep count reaches. `run::tests::a_resumed_run_is_the_uninterrupted_one`
 runs at 1 and 4 substeps, both modes, and resumes to the uninterrupted run
 to the bit at each.
+## Refused steps retried finer (`refine`, `run::Settings::refine`)
+
+A step a real backend cannot take whole is retaken in smaller pieces
+(#5420). `Settings::refine` is `Option<Refine>`, `None` by default: every
+step whole, the first refused one stopping the run, as before. `Refine {
+levels, energy, least }` (`Refine::default()`: 3, 1.0, 0) takes each
+interval of the grid `[t_n, t_n + dt]` as `2^k` equal substeps from `k =
+least`, the whole basis (TBFs and amplitudes) together. A substep is
+refused by the backend's `NotConverged` (after its own cold retry), by an
+overlap diagonal under `ROOT_FLIP` (a TBF's root flip, or a centroid's sign
+against its last point), or by a TBF whose classical energy changes over
+the substep by more than `energy` times velocity Verlet's estimate
+`2 h² max|H₂|` (`refine::estimate`). On a refusal the interval's start is
+restored, the basis as it was with every TBF's and centroid's `Carried`,
+and the interval retaken at `k + 1`; a refusal at `k = levels` stops the
+run with `run::Error::Floor`, naming the interval's time, the substep's
+size and the trigger. A first child's back-propagation is refined the same
+way, step by step. `Outcome::rejections` counts the refusals by trigger.
+
+The grid stays `dt`: the output, the checkpoints, the spawn watch, the
+norm's track at the steps' ends and the points a rebuild goes back to are
+on it. The cache keys a step's evaluations by the interval, its level and
+the substep (the interval's start, which every level shares, at level 0),
+and keeps a `NotConverged` refusal too, so a rebuild repeats no call and
+counts its refusals again; the checkpoint holds both, with the settings'
+`refine` and the record.
+
+**The estimate costs no evaluation:** it is `trajectory`'s tests' bound,
+`|H₂| ≤ |vᵀ∇∇E v|/12 + ∇Eᵀ M⁻¹ ∇E/24`, with the curvature along the
+substep from its two ends' gradients (`h² vᵀ∇∇E v ≈ ΔRᵀ ΔG`) and the
+gradient term the larger end's: `|ΔRᵀ ΔG|/6 + h² max ∇Eᵀ M⁻¹ ∇E/12`. The
+factor's default is 1, since the estimate is already a bound at leading
+order.
+
+The tests, measured 2026-12-23 (`cargo test --locked`):
+
+- `run::tests::a_refined_interval_is_the_finer_grid`: three TBFs (two
+  upper, one lower) on the cone at an offset of one width, spawning off,
+  both modes, dt = 2 to t = 600: at `least` 1 and 2 the run is the
+  unrefined run at dt = 1 and 0.5 to the bit (amplitudes, every TBF's
+  Gaussian, point, carried state and signs, the norm's drift and bound) and
+  its output files are the finer run's at every shared point (903 lines of
+  `tbfs.txt`).
+- `run::tests::a_refused_substep_is_retaken_finer`: one TBF on the wide cut
+  (dt = 2, a step of about 0.02 bohr), mode `Overlap`, spawning on, the
+  energy trigger off, over a backend refusing every call further than
+  0.012 bohr from its carried point: the run completes, the widest call
+  answered 0.0116, and the record's 854 rejections are the backend's 854
+  refusals; at 0.002 (the floor's step is 0.0025) it stops with
+  "the interval from t = 0 refused at its floor, a substep of 0.25, by the
+  backend not converged".
+- `run::tests::the_energy_trigger_refines_the_narrow_cut`: one TBF on the
+  narrow cut at dt = 50 to t = 900, the defaults: 1 of 18 intervals refined
+  (2 energy rejections), the run replayed TBF by TBF to the bit, every
+  accepted substep's energy change at most 0.914 of its estimate.
+- `kept_evaluations_are_not_repeated` and
+  `a_resumed_run_is_the_uninterrupted_one` hold refined too, every interval
+  as two substeps (`least` 1, no rejection at dt = 2): no call made twice,
+  the count the record's (each interval `2^least` substeps), and the
+  resumed run the uninterrupted one. Refined on the cone at one width the
+  cached run makes 10924 evaluations in `Vector` (5681 whole) and 3746 in
+  `Overlap` (2534).
+- With `refine = None` the `cut` binary's 78 lines are identical to the run
+  before the change.
 
 ## The cut (`cargo run --release --locked --bin cut`)
 
@@ -328,9 +392,10 @@ cargo run --release --locked --bin cut
 ```
 
 Nothing in either gate builds this package; it is checked by hand only.
-`cargo test --locked`: 67 pass (66 in the library, the `cone` binary's
-one), none ignored, in debug on 4 cores in 143 s (the library, beside
-other builds on the same cores) and 11 s (the `cone` binary's). Three of the 64 are
+`cargo test --locked`: 70 pass (69 in the library, the `cone` binary's
+one; three of them #5420's), none ignored, in debug on 4 cores in 134 s
+(the library, beside other builds on the same cores) and 10 s (the `cone`
+binary's). Three of the 64 are
 #5183's, at unequal masses: `Pair::kinetic` against its second difference,
 a TBF past the cone at masses (2000, 500) within its Verlet estimate, and a
 child's energy within 1e-12 of its parent's along each direction. One is
