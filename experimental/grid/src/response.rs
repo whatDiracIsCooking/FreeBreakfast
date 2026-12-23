@@ -33,10 +33,13 @@
 //! the grid.
 //!
 //! **The gradient, chunk by chunk.** [`gradient`](crate::response::gradient)
-//! forms no `points × 3N` array. Per chunk of points it builds the chunk's
+//! forms no `points × 3N` array. Its weight term is
+//! [`weight_term`](crate::response::weight_term)'s, `Σ_i v_i e_i dW_P(r_i)`
+//! over any per-point values `e_i`, here `f(ρ_i)`, an exchange-correlation
+//! functional's `ρ_i ε_xc(r_i)`. Per chunk of points it builds the chunk's
 //! neighbour lists ([`Neighbours`](crate::neighbours::Neighbours)) and
 //! their local `dW_P` ([`weight_d1_local`](crate::becke_d1::weight_d1_local)),
-//! and adds each point's `v_i f(ρ_i) dW_P` at its listed nuclei alone: the
+//! and adds each point's `v_i e_i dW_P` at its listed nuclei alone: the
 //! dense row is exactly 0 at every other ([`crate::becke_d1`]'s "Over a
 //! list of nuclei"), so the sum is the dense one's, term for term. Each
 //! point's list is built once per call, in its chunk, and serves that
@@ -199,8 +202,9 @@ pub fn energy(grid: &MolecularGrid) -> Result<f64> {
     Ok(sums.iter().sum())
 }
 
-/// `F`'s gradient on `grid`, by term: the weight term fused over each
-/// point's neighbour list (module doc, "The gradient, chunk by chunk").
+/// `F`'s gradient on `grid`, by term: the weight term [`weight_term`]'s
+/// at `e_i = f(ρ_i)`, fused over each point's neighbour list (module doc,
+/// "The gradient, chunk by chunk").
 ///
 /// # Errors
 ///
@@ -209,37 +213,30 @@ pub fn gradient(grid: &MolecularGrid) -> Result<Gradient> {
     let model = Model::new(grid)?;
     let natm = grid.nuclei.len();
     let n3 = 3 * natm;
-    let (riding, volumes) = grid.riding();
-    let (charges, nuclei, scheme) = (&grid.charges, &grid.nuclei, grid.scheme);
-    let zero = || Gradient {
+    let (riding, _) = grid.riding();
+    // The per-point values the weight term takes, one f64 a point.
+    let mut values = vec![0.0; grid.points.len()];
+    let mut sum = Gradient {
         explicit: vec![0.0; n3],
         riding: vec![0.0; n3],
-        weight: vec![0.0; n3],
+        weight: Vec::new(),
     };
-
-    let mut sum = zero();
     for group in chunks(grid.points.len()).chunks(GROUP) {
-        // At most GROUP partial gradients of 9N values, whatever the
-        // number of points.
-        let parts: Vec<Gradient> = group
+        // At most GROUP partial explicit and riding gradients of 6N values,
+        // whatever the number of points.
+        let ends = (group[0].start, group[group.len() - 1].end);
+        let parts: Vec<[Vec<f64>; 2]> = group
             .par_iter()
+            .zip(values[ends.0..ends.1].par_chunks_mut(CHUNK))
             .map_init(
                 || vec![0.0; natm],
-                |g, range| -> Result<Gradient> {
-                    // The chunk's buffers, sized by CHUNK and n_max alone:
-                    // its lists (at most CHUNK n_max indices) and its local
-                    // dW (3 values per listed nucleus, at most
-                    // 3 CHUNK n_max); with g's N Gaussians and the part's
-                    // 9N sums, none grows with the points.
-                    let points = &riding[range.clone()];
-                    let lists = Neighbours::new(charges, nuclei, scheme, points)?;
-                    let dw = weight_d1_local(charges, nuclei, scheme, points, &lists)?;
-                    let offsets = lists.offsets();
-                    let mut part = zero();
-                    for (j, i) in range.clone().enumerate() {
+                |g, (range, e)| {
+                    let mut part = [vec![0.0; n3], vec![0.0; n3]];
+                    for (e_i, i) in e.iter_mut().zip(range.clone()) {
                         let r = grid.points[i];
                         let rho = model.gaussians(r, g);
                         let [f, f1, ..] = functional_d(rho);
+                        *e_i = f;
                         let wf1 = grid.weights[i] * f1;
                         let p = riding[i].parent;
                         for (c, (nucleus, (alpha, g_c))) in grid
@@ -253,33 +250,78 @@ pub fn gradient(grid: &MolecularGrid) -> Result<Gradient> {
                                 // w f' ∂ρ/∂R_C, and its negative into the
                                 // parent's column, w f' ∇ρ.
                                 let d = scale * (r_k - n_k);
-                                part.explicit[3 * c + k] += d;
-                                part.riding[3 * p + k] -= d;
-                            }
-                        }
-                        // v f dW at the listed nuclei, the only ones its
-                        // derivative is not exactly 0 at.
-                        let vf = volumes[i] * f;
-                        let block = &dw[3 * offsets[j]..3 * offsets[j + 1]];
-                        for (&c, dw_c) in lists.list(j).iter().zip(block.chunks_exact(3)) {
-                            for (out, dw) in part.weight[3 * c..3 * c + 3].iter_mut().zip(dw_c) {
-                                *out += vf * dw;
+                                part[0][3 * c + k] += d;
+                                part[1][3 * p + k] -= d;
                             }
                         }
                     }
-                    Ok(part)
+                    part
                 },
             )
-            .collect::<Result<_>>()?;
-        for part in &parts {
-            for (s, p) in [
-                (&mut sum.explicit, &part.explicit),
-                (&mut sum.riding, &part.riding),
-                (&mut sum.weight, &part.weight),
-            ] {
+            .collect();
+        for [explicit, riding] in &parts {
+            for (s, p) in [(&mut sum.explicit, explicit), (&mut sum.riding, riding)] {
                 s.iter_mut().zip(p).for_each(|(s, p)| *s += p);
             }
         }
+    }
+    sum.weight = weight_term(grid, &values)?;
+    Ok(sum)
+}
+
+/// `Σ_i v_i e_i dW_P(r_i)`, the weight term of a gradient whose point i
+/// contributes `v_i W_P(r_i) e_i` (`e_i = f(ρ_i)` for the model functional,
+/// `ρ_i ε_xc(r_i)` for an exchange-correlation one), along each nuclear
+/// coordinate `3 C + k`, `values` holding one `e_i` per point of `grid`.
+/// Fused as [`gradient`]'s weight term (module doc, "The gradient, chunk by
+/// chunk"): per chunk the chunk's neighbour lists and their local `dW_P`
+/// ([`weight_d1_local`]), each point's `v_i e_i dW_P` added at its listed
+/// nuclei alone, so no buffer grows with the points times N, and the
+/// chunks added in point order, so the result does not depend on the
+/// thread count.
+///
+/// # Errors
+///
+/// [`weight_d1_local`]'s, a charge past the radii table.
+///
+/// # Panics
+///
+/// If `values` is not one value per point of `grid`.
+pub fn weight_term(grid: &MolecularGrid, values: &[f64]) -> Result<Vec<f64>> {
+    assert_eq!(values.len(), grid.points.len(), "one value per point");
+    let n3 = 3 * grid.nuclei.len();
+    let (riding, volumes) = grid.riding();
+    let (charges, nuclei, scheme) = (&grid.charges, &grid.nuclei, grid.scheme);
+    let mut sum = vec![0.0; n3];
+    for group in chunks(grid.points.len()).chunks(GROUP) {
+        // At most GROUP partial sums of 3N values, whatever the number of
+        // points.
+        let parts: Vec<Vec<f64>> = group
+            .par_iter()
+            .map(|range| -> Result<Vec<f64>> {
+                // The chunk's buffers, sized by CHUNK and n_max alone: its
+                // lists (at most CHUNK n_max indices) and its local dW (3
+                // values per listed nucleus, at most 3 CHUNK n_max).
+                let points = &riding[range.clone()];
+                let lists = Neighbours::new(charges, nuclei, scheme, points)?;
+                let dw = weight_d1_local(charges, nuclei, scheme, points, &lists)?;
+                let offsets = lists.offsets();
+                let mut part = vec![0.0; n3];
+                for (j, i) in range.clone().enumerate() {
+                    // v e dW at the listed nuclei, the only ones its
+                    // derivative is not exactly 0 at.
+                    let ve = volumes[i] * values[i];
+                    let block = &dw[3 * offsets[j]..3 * offsets[j + 1]];
+                    for (&c, dw_c) in lists.list(j).iter().zip(block.chunks_exact(3)) {
+                        for (out, dw) in part[3 * c..3 * c + 3].iter_mut().zip(dw_c) {
+                            *out += ve * dw;
+                        }
+                    }
+                }
+                Ok(part)
+            })
+            .collect::<Result<_>>()?;
+        add_in_order(&mut sum, &parts);
     }
     Ok(sum)
 }

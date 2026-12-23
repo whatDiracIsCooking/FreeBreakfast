@@ -11,7 +11,9 @@
 //! 3.1e-12 to 4.8e-12 (printed). And on `grid_timings`' 24-atom lattice
 //! under SSF, the gradient, the Hessian product and the cubic, their
 //! weight terms fused over the neighbour lists, against the ones from the
-//! dense `weight_d1`, `weight_d2_times` and `weight_d3_times`.
+//! dense `weight_d1`, `weight_d2_times` and `weight_d3_times`; and
+//! `weight_term` at seeded random per-point values against the dense
+//! `weight_d1` rows, and its translation invariance, under both schemes.
 
 use fb_grid::becke::{Scheme, mu, nu, treutler_adjust};
 use fb_grid::becke_d1::{Riding, weight_d1};
@@ -19,7 +21,7 @@ use fb_grid::becke_d2::weight_d2_times;
 use fb_grid::becke_d3::weight_d3_times;
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::response::{
-    Gradient, cubic_times, energy, exponent, functional_d, gradient, hessian_times,
+    Gradient, cubic_times, energy, exponent, functional_d, gradient, hessian_times, weight_term,
 };
 use fb_grid::ssf::A;
 use rand::{RngExt, SeedableRng};
@@ -586,6 +588,71 @@ fn fused_gradient_matches_dense_on_the_lattice() {
         "lattice, 24 atoms: {} points, max |g| = {scale:.3e}, worst relative {worst:.1e}",
         grid.points.len()
     );
+}
+
+/// At seeded random per-point values `e_i` in [−1, 1) on each seeded
+/// molecule of [`SYSTEMS`], under both schemes, `weight_term` equals
+/// `Σ_i v_i e_i dW_P(r_i)` over the dense `weight_d1` rows to 1e-12 of its
+/// largest component, and each of its three Cartesian components summed
+/// over the atoms vanishes to the same bar.
+///
+/// The bars, by analysis. The dense sum here adds each point's row in
+/// point order, in chunks of 1024 added in order as `weight_term` adds
+/// them, and a point's local `dW` is its dense row's listed blocks as the
+/// same floats, the row exactly 0 elsewhere (`fb_grid::becke_d1`'s module
+/// doc, "Over a list of nuclei"): the two add the same nonzero products in
+/// the same order, so they are expected equal to the bit. A point's dense
+/// row sums to zero over the atoms per direction (translation invariance
+/// of the weights) up to its rounding, a few ulps of its largest entry,
+/// so the sum over the atoms of `Σ_i v_i e_i dW` is at most about
+/// `1e-15 Σ_i |v_i e_i| |dW_i|`, printed against the bar.
+#[test]
+fn weight_term_matches_dense_and_is_translation_invariant() {
+    for (scheme, (seed, natm)) in cases() {
+        let (z, nuclei) = system(seed, natm);
+        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, scheme).expect("H, C, O at level 1");
+        let mut rng = XorShiftRng::seed_from_u64(seed + 1000);
+        let values: Vec<f64> = (0..grid.points.len())
+            .map(|_| rng.random_range(-1.0..1.0))
+            .collect();
+        let fused = weight_term(&grid, &values).expect("H, C, O");
+        let n3 = 3 * natm;
+        let (riding, volumes) = riding_of(&grid);
+        let d1 = weight_d1(&z, &nuclei, scheme, &riding).expect("H, C, O");
+        let mut dense = vec![0.0; n3];
+        for start in (0..grid.points.len()).step_by(1024) {
+            let mut part = vec![0.0; n3];
+            for i in start..(start + 1024).min(grid.points.len()) {
+                let ve = volumes[i] * values[i];
+                for (out, dw) in part.iter_mut().zip(&d1[i * n3..(i + 1) * n3]) {
+                    *out += ve * dw;
+                }
+            }
+            dense.iter_mut().zip(&part).for_each(|(s, p)| *s += p);
+        }
+        let scale = largest(&fused);
+        let worst = fused
+            .iter()
+            .zip(&dense)
+            .fold(0.0f64, |m, (x, y)| m.max((x - y).abs()));
+        assert!(
+            worst <= 1e-12 * scale,
+            "{scheme:?}, seed {seed}: fused against dense {worst:e}, largest {scale:e}"
+        );
+        let drift = (0..3)
+            .map(|k| (0..natm).map(|c| fused[3 * c + k]).sum::<f64>().abs())
+            .fold(0.0f64, f64::max);
+        assert!(
+            drift <= 1e-12 * scale,
+            "{scheme:?}, seed {seed}: Σ over atoms {drift:e}, largest {scale:e}"
+        );
+        println!(
+            "{scheme:?}, seed {seed}: largest {scale:.3e}, fused − dense {:.1e}, \
+             Σ over atoms {:.1e} (relative)",
+            worst / scale,
+            drift / scale
+        );
+    }
 }
 
 /// The stride of the points [`fused_products_match_dense_on_the_lattice`]
