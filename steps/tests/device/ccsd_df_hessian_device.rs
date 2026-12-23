@@ -197,7 +197,7 @@ fn explicit(plan: &Plan<MainBus>) -> Vec<f64> {
 /// within [`REFERENCE_BAR`] of the dense script's largest element.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn waters_explicit_part_matches_the_dense_script() {
+fn waters_ccsd_explicit_part_matches_the_dense_script() {
     let _card = common::hold_the_card();
     for frozen in [0, 1] {
         let got = explicit(&ran(water(frozen)));
@@ -232,7 +232,7 @@ fn diagonal(n: usize, n_occ: usize, value: impl Fn(usize) -> f64) -> Vec<f64> {
 /// `df_hessian`'s and its metric's at the same SCF, loaded from the first
 /// run's output, at [`SCF_BAR`].
 ///
-/// Slow: `waters_explicit_part_matches_the_dense_script` is its fast representative.
+/// Slow: `waters_ccsd_explicit_part_matches_the_dense_script` is its fast representative.
 // FULL CHAIN: the load reads files a run of the chain wrote.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -360,7 +360,7 @@ fn least_eri() -> u64 {
 /// takes, the explicit pass's aux batches at their narrowest, against the
 /// plain run within [`PLACEMENT_BAR`] of its largest element.
 ///
-/// Slow: `waters_explicit_part_matches_the_dense_script` is its fast representative.
+/// Slow: `waters_ccsd_explicit_part_matches_the_dense_script` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_narrowest_batch_gives_the_plain_explicit_part() {
