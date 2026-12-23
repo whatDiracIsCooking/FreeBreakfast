@@ -1,5 +1,5 @@
-//! The milestone's fixed molecules and their SCF goldens: the Rust half of
-//! `reference/common.py`.
+//! The milestone's fixed molecules, their SCF and their SCF goldens: the
+//! Rust half of `reference/common.py`.
 //!
 //! `reference/data/molecules.json`, written by `reference/molecules.py`, is
 //! the one table both sides read: water, the water dimer at equilibrium
@@ -16,6 +16,12 @@
 //! correlation energy over cc-pVDZ-JKFIT ([`Golden`]). Every array is
 //! column-major in the tree's AO order and normalization (`common.py`).
 //!
+//! [`TestMolecule::computed`] gives the same struct without a golden: the
+//! DF-RHF of `fb-host-scf` over the same two sets, which is what
+//! [`crate::energy::orbitals`] starts from. The golden is the reference it
+//! is held to (`tests/reference.rs`) and the source of the canonical
+//! correlation energy, which an SCF does not have.
+//!
 //! The `_in` functions read the same layout from another directory (the
 //! scaling run's untracked alkanes); the rest read `reference/data/` under
 //! the manifest, so a test runs from any directory.
@@ -23,12 +29,16 @@
 use std::path::{Path, PathBuf};
 
 use fb_basis::BasisSet;
-use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
+use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_core::error_handling::{Error, Result};
 use fb_core::types::Double3;
+use fb_host_scf::rhf::{Options, core_hamiltonian, rhf};
+use fb_integrals_host::s_overlap::overlap;
 use fb_io::npy::{NpyArray, read_npy};
 use serde_json::Value;
+
+use crate::linalg::unpack_lower;
 
 /// One entry of a `molecules.json`.
 #[derive(Clone, Debug)]
@@ -77,11 +87,74 @@ impl TestMolecule {
     pub fn golden(&self) -> Result<Golden> {
         Golden::read(&self.dir.join("molecules").join(&self.name))
     }
+
+    /// The molecule's own DF-RHF (`fb_host_scf::rhf` at its default
+    /// tolerance, the SCF residual's largest element under 1e-9), in the
+    /// golden's conventions: the orbitals run core, valence, virtual, and
+    /// each column's largest element is positive. `e_corr_df_mp2` is
+    /// `None`. Nothing under `molecules/<name>/` is read.
+    ///
+    /// # Errors
+    ///
+    /// The bases', an element past Ne (its frozen core is not decided
+    /// here), and `fb_host_scf::rhf`'s: not a closed-shell singlet, or an
+    /// SCF that does not converge.
+    pub fn computed(&self) -> Result<Golden> {
+        let n_frozen = self
+            .molecule
+            .atoms()
+            .iter()
+            .map(|atom| match atom.element.z() {
+                1..=2 => Ok(0),
+                3..=10 => Ok(1),
+                _ => Err(Error::config(format!(
+                    "{}: no frozen core is decided for {}",
+                    self.name,
+                    atom.element.symbol()
+                ))),
+            })
+            .sum::<Result<usize>>()?;
+        let (basis, aux) = (self.basis()?, self.aux_basis()?);
+        let core = core_hamiltonian(&basis, &self.molecule);
+        let scf = rhf(
+            &self.molecule,
+            &basis,
+            &aux,
+            &core,
+            None,
+            &Options::default(),
+        )?;
+        let nao = basis.nao_sphe() as usize;
+        let nmo = scf.nmo();
+        let mut c = scf.c;
+        for column in c.chunks_exact_mut(nao) {
+            let largest = column
+                .iter()
+                .fold(0.0_f64, |m, &x| if x.abs() > m.abs() { x } else { m });
+            if largest < 0.0 {
+                column.iter_mut().for_each(|x| *x = -*x);
+            }
+        }
+        Ok(Golden {
+            nao,
+            nmo,
+            naux: aux.nao_sphe() as usize,
+            n_frozen,
+            n_occupied: scf.occupied,
+            e_rhf: scf.energy,
+            e_nuc: nuclear_repulsion_energy(&self.molecule),
+            e_corr_df_mp2: None,
+            s: unpack_lower(nao, &overlap(&basis)),
+            c,
+            mo_energy: scf.orbital_energies,
+        })
+    }
 }
 
-/// One molecule's SCF golden: what `reference/molecules.py` writes into
-/// `molecules/<name>/`. Arrays are column-major; AO rows in the tree's
-/// order and normalization. The orbitals run core, valence, virtual.
+/// One molecule's SCF reference: what `reference/molecules.py` writes into
+/// `molecules/<name>/`, or the same computed here
+/// ([`TestMolecule::computed`]). Arrays are column-major; AO rows in the
+/// tree's order and normalization. The orbitals run core, valence, virtual.
 #[derive(Clone, Debug)]
 pub struct Golden {
     /// AOs (cc-pVDZ, spherical).
@@ -99,8 +172,8 @@ pub struct Golden {
     /// The nuclear repulsion, hartree.
     pub e_nuc: f64,
     /// The canonical frozen-core DF-MP2 correlation energy over the same
-    /// fitting set, hartree.
-    pub e_corr_df_mp2: f64,
+    /// fitting set, hartree: the golden's; `None` if computed.
+    pub e_corr_df_mp2: Option<f64>,
     /// The AO overlap, `nao × nao`.
     pub s: Vec<f64>,
     /// The orbital coefficients, `nao × nmo`.
@@ -154,7 +227,7 @@ impl Golden {
             n_occupied: count("n_occupied")?,
             e_rhf: energy("e_rhf")?,
             e_nuc: energy("e_nuc")?,
-            e_corr_df_mp2: energy("e_corr_df_mp2")?,
+            e_corr_df_mp2: Some(energy("e_corr_df_mp2")?),
             s: array("s")?,
             c: array("c")?,
             mo_energy: array("mo_energy")?,

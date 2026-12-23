@@ -1,8 +1,9 @@
 {
-  "conv_tol": 1e-10,
-  "e_corr_df_mp2": -0.588129128270886,
+  "conv_tol": 1e-12,
+  "conv_tol_grad": 1e-09,
+  "e_corr_df_mp2": -0.5881291300634415,
   "e_nuc": 131.5772516706284,
-  "e_rhf": -157.30709236855165,
+  "e_rhf": -157.30709236855336,
   "n_frozen": 4,
   "n_occupied": 17,
   "name": "butane",

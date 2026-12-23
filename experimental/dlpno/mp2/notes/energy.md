@@ -7,7 +7,8 @@ that order, the adapters between their surfaces and the sums.
 
 ## The steps
 
-1. The golden's C and ε. `localize` the valence orbitals about the
+1. C and ε from the molecule's own DF-RHF (`TestMolecule::computed`,
+   `fb-host-scf`'s, #5789). `localize` the valence orbitals about the
    centre of nuclear charge (`Localized`: the LMOs, centroids, `F_ij`).
 2. `Paos::new` over every occupied orbital, core included. `doi` gives
    `DOI(i, μ̃)` (`nao × n`, PAO index fastest, the layout `prescreen` and
@@ -39,7 +40,7 @@ CCSD (`../../ccsd`) calls them itself, steps 4 to 6 twice.
 
 | Function | Steps | Returns |
 |---|---|---|
-| `orbitals(molecule)` | 1, 2, and step 5's metric | `Orbitals`: the golden, both bases, the LMOs with `F_ij`, the PAOs with `S̃` and `F̃`, both DOI matrices, the packed metric. No threshold enters |
+| `orbitals(molecule)` | 1, 2, and step 5's metric | `Orbitals`: the reference, both bases, the LMOs with `F_ij`, the PAOs with `S̃` and `F̃`, both DOI matrices, the packed metric. No threshold enters |
 | `pairs(orbitals, thresholds)` | 3 | `prescreen::PairList`: `L(i→j)`, `ΔE_DIP` |
 | `domains(orbitals, pair_list, thresholds)` | 4 | `Domains`, at any symmetric pair list holding the diagonal |
 | `half_transform(orbitals, domains)` | 5 | `transform::Transformed`: the `(i μ̃\|K)` slabs |
@@ -76,10 +77,18 @@ on the 4-core cloud host:
 
 | Case | E − golden (Eh) | Pairs kept / dropped | PAO / fit atoms | PNOs | Iterations |
 |---|---|---|---|---|---|
-| h2o, zero | 7.4e-11 | 10 / 0 | 3 / 3 | 19 | 11 |
-| h2o_dimer, zero | 1.4e-11 | 36 / 0 | 6 / 6 | 38 | 12 |
-| butane, zero | 5.9e-11 | 91 / 0 | 14 / 14 | 89 | 11 |
+| h2o, zero | 7.5e-11 | 10 / 0 | 3 / 3 | 19 | 11 |
+| h2o_dimer, zero | 6.2e-12 | 36 / 0 | 6 / 6 | 38 | 12 |
+| butane, zero | 1.9e-11 | 91 / 0 | 14 / 14 | 89 | 11 |
 | octane, defaults | 5.27e-4 (99.9546%) | 325 / 0 | 19.06 / 12.76 | 32.43 | 10 |
+
+The orbitals are the crate's own SCF's (#5789), so these are also two
+SCFs' difference: an SCF error is first order in the correlation energy,
+and against goldens stopped at 1e-10 in the energy alone the dimer was
+1.2e-8 off, all of it the golden's. `reference/molecules.py` now
+stops at 1e-9 in the orbital gradient too. `tests/reference.rs` compares
+the SCFs themselves on all six molecules: E(RHF) within 3.8e-12, D within
+8.1e-10 of its largest element.
 
 At zero thresholds `ΔE_PNO` is about 1e-15 and `ΔE_DIP` is 0. For
 octane at defaults, `ΔE_PNO` is −7.42e-5 and no pair is dropped. Every

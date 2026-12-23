@@ -10,7 +10,9 @@ method's digest: the spaces, the maps and their thresholds, the pipeline.
 LMOs over the valence occupied orbitals; cc-pVDZ with cc-pVDZ-JKFIT, the
 carried `data/basis/cc-pVDZ.json` and `data/aux_basis/cc-pVDZ-JKFIT.json`
 (the tree's correlated methods read the SCF's fitting set). The reference
-is canonical frozen-core DF-MP2 over the same fitting set. No DLPNO
+is canonical frozen-core DF-MP2 over the same fitting set. The orbitals
+are the crate's own: the DF-RHF of `../../host_scf` over the same two sets
+(#5789), the committed PySCF SCF the reference it is held to. No DLPNO
 reference program is available, so the milestone's gates are (1) zero
 thresholds equal canonical DF-MP2 and (2) each piece's own identities.
 
@@ -65,7 +67,7 @@ own file, its test and its `notes/<module>.md`.
 | Module | What | Checked by |
 |---|---|---|
 | `linalg` | faer's symmetric and generalized-symmetric eigenproblems, the Cholesky solve, `S^{-1/2}`, the product, over column-major `&[f64]` | `tests/linalg.rs`, each against its defining identity (#5522) |
-| `molecules` | the fixed molecules, their cc-pVDZ and cc-pVDZ-JKFIT, and the golden readers | `tests/goldens.rs`: shapes against headers, the host S against the golden's, `CᵀSC = 1` (#5522) |
+| `molecules` | the fixed molecules, their cc-pVDZ and cc-pVDZ-JKFIT, the golden readers, and the DF-RHF the pipeline starts from (`TestMolecule::computed`, `fb-host-scf`'s) | `tests/goldens.rs`: shapes against headers, the host S against the golden's, `CᵀSC = 1` (#5522); `tests/reference.rs`: the computed E(RHF) and D are the golden's on all six molecules (#5789) |
 | `thresholds` | paper I's thresholds, its defaults and `zero()` | `tests/goldens.rs` reads none; every later test uses it (#5522) |
 | `sparse_map` | the sparse map and its operations: inversion, union, intersection, chaining, groups | `tests/sparse_map.rs`, property tests against dense boolean matrices (#5523) |
 | `eri3` | `(μν\|K)` on the host, one aux shell over AO shell lists | `tests/eri3.rs`, against PySCF's `int3c2e` (#5524) |
@@ -91,29 +93,29 @@ own file, its test and its `notes/<module>.md`.
   harmonics `m = -l..l`; contractions as `fb_io::basis` reads them, placed
   `primitive_normalized()`. `reference/common.py` carries PySCF's arrays
   to it, and `tests/goldens.rs` proves the map on S.
-- **Orbitals**: a golden's C runs core, valence, virtual. Occupied indices
-  i, j, k run over the **valence** LMOs only; the frozen core (one orbital
-  per C and O) is never correlated and never mixed in, but the PAOs are
-  projected against it too.
+- **Orbitals**: C, computed or a golden's, runs core, valence, virtual.
+  Occupied indices i, j, k run over the **valence** LMOs only; the frozen
+  core (one orbital per C and O) is never correlated and never mixed in,
+  but the PAOs are projected against it too.
 - **Thresholds**: `thresholds::Thresholds`, paper I's defaults; `zero()`
   turns every truncation off.
 
 ## The molecules
 
 `reference/data/molecules.json`, in bohr; each has a golden under
-`reference/data/molecules/<name>/` (DF-RHF over cc-pVDZ-JKFIT to 1e-10 in
-the energy, PySCF 2.14):
+`reference/data/molecules/<name>/` (DF-RHF over cc-pVDZ-JKFIT to 1e-12 in
+the energy and 1e-9 in its gradient, PySCF 2.14):
 
 | Name | What | AOs | Aux | Occupied (frozen) | E(RHF) | E_corr DF-MP2 |
 |---|---|---|---|---|---|---|
-| `h2o` | water, experimental equilibrium | 24 | 116 | 5 (1) | −76.0267778042 | −0.2015783551 |
-| `h2o_dimer` | two rigid monomers, R(O–O) 2.91 Å | 48 | 232 | 10 (2) | −152.0626815449 | −0.4057281654 |
-| `h2o_dimer_30` | the same at R(O–O) 30 bohr | 48 | 232 | 10 (2) | −152.0535896799 | −0.4031536668 |
-| `h2o_dimer_60` | the same at R(O–O) 60 bohr | 48 | 232 | 10 (2) | −152.0535597494 | −0.4031563378 |
-| `butane` | n-butane, all-trans, ideal angles | 106 | 510 | 17 (4) | −157.3070923686 | −0.5881291283 |
-| `octane` | n-octane, all-trans, ideal angles | 202 | 974 | 33 (8) | −313.4519697138 | −1.1609706410 |
+| `h2o` | water, experimental equilibrium | 24 | 116 | 5 (1) | −76.0267778042 | −0.2015783538 |
+| `h2o_dimer` | two rigid monomers, R(O–O) 2.91 Å | 48 | 232 | 10 (2) | −152.0626815449 | −0.4057281532 |
+| `h2o_dimer_30` | the same at R(O–O) 30 bohr | 48 | 232 | 10 (2) | −152.0535896799 | −0.4031536642 |
+| `h2o_dimer_60` | the same at R(O–O) 60 bohr | 48 | 232 | 10 (2) | −152.0535597494 | −0.4031563352 |
+| `butane` | n-butane, all-trans, ideal angles | 106 | 510 | 17 (4) | −157.3070923686 | −0.5881291301 |
+| `octane` | n-octane, all-trans, ideal angles | 202 | 974 | 33 (8) | −313.4519697138 | −1.1609706346 |
 
-Twice the monomer's correlation energy is −0.4031567102. The 60-bohr
+Twice the monomer's correlation energy is −0.4031567076. The 60-bohr
 dimer's is 3.7e-7 Eh above it and the 30-bohr dimer's 3.0e-6, a ratio of
 8.2, so the gap falls as R⁻³: it is the correlation correction to the
 monomers' dipole–dipole interaction (each monomer's orbitals polarized by
@@ -122,10 +124,11 @@ dispersion (R⁻⁶, about 1e-9 Eh at 60 bohr) the dropped pairs carry.
 
 ## Dependencies
 
-Fixed by #5522 for the whole milestone: no later module edits
-`Cargo.toml` or `Cargo.lock`. By path, the device-free crates `fb-basis`,
-`fb-core`, `fb-io`, `fb-integrals-host` and `fb-stamps` (none links
-anything) and `experimental/grid`'s `fb-grid` for the molecular grid;
+Fixed by #5522 for the whole milestone: no later module of it edits
+`Cargo.toml` or `Cargo.lock` (#5789 added `fb-host-scf`). By path, the
+device-free crates `fb-basis`, `fb-core`, `fb-io`, `fb-integrals-host` and `fb-stamps` (none links
+anything), `experimental/grid`'s `fb-grid` for the molecular grid and
+`experimental/host_scf`'s `fb-host-scf` for the DF-RHF;
 `faer` 0.24 (no default features) as `experimental/relativistic` takes
 it; `rayon`; `contracts` (built from `vendor/contracts`, the workspace's
 patch); `libm`; `serde_json` (`float_roundtrip`) for `molecules.json` and
@@ -144,7 +147,9 @@ Wall times on that box vary by about 30% between runs (octane at defaults
 took 7.3 s in the scaling run and 9.6 s in the sweeps), so the seconds are
 orders, not measurements to compare across tables. No GPU numbers exist
 for this prototype and none is claimed. The recoveries and exponents are
-the milestone's result, reported, not gated.
+the milestone's result, reported, not gated. The runs predate #5789: they
+start from the goldens' orbitals of that time, stopped at 1e-10 in the
+energy alone, whose correlation energies are within 1.2e-8 Eh of today's.
 
 What the pipeline's own gates hold (`tests/energy.rs`, #5534): zero
 thresholds equal the golden to under 1e-10 Eh on H2O, the dimer and
@@ -289,7 +294,7 @@ launch.
 
 | Stage | Where | Becomes | Meets |
 |---|---|---|---|
-| 0. C, ε | card | the DF-RHF the goldens stand in for | `fb-scf` |
+| 0. C, ε | card | the DF-RHF `fb-host-scf` stands in for | `fb-scf` |
 | 1. `localize` (Foster–Boys) | card | the localization driver with a second criterion; the dipole integrals once, on the host | `fb-localization` (its Pipek–Mezey block driver), `fb-integrals-host` (dipoles) |
 | 2. `pao` (P̃ = 1 − C_occ C_occᵀ S, S̃, F̃) | card | three GEMMs over `nao × nao` | `fb-core-gpu` (`GpuResources::gemm`) |
 | 3. `doi` | card | AO values on grid batches, squared, and `DOI²` as one GEMM of squared values per batch | `fb-core-gpu` (`gemm`); the AO-on-grid kernel the tree does not have (a new kernel library entry, beside `fb-grid`'s host grid) |
