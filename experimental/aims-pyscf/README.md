@@ -866,7 +866,8 @@ CASSCF changed.
   with no substep refused, no child and the same evaluations. Checked
   (2026-12-23), debug, 2 PySCF threads: 13 evaluations each, worst energy
   difference 9.95e-14 hartree, worst population or norm 3.3e-16, 88 s for
-  both runs.
+  both runs alone; in the whole suite after the rebase onto #5429 and
+  #5564, 1.99e-13 and 8.9e-16 (436 s beside the other tests).
 - `one_tbf_on_s1_from_planarity_refined` (ignored, by hand): (i) below.
 
 **By hand** (not gated; 2026-12-23, this container, 2 PySCF threads, one
