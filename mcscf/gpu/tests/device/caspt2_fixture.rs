@@ -1,6 +1,7 @@
 //! The oracle's cases of `tests/data/caspt2/` on the host and on GPU 0,
 //! shared by `caspt2_fock_device.rs`, `caspt2_classes_device.rs`,
-//! `caspt2_shift_device.rs` and `caspt2_solve_device.rs`: the manifest, each case's f, E0, B blocks,
+//! `caspt2_shift_device.rs`, `caspt2_solve_device.rs` and
+//! `caspt2_heff_device.rs`: the manifest, each case's f, E0, B blocks,
 //! F^I, CI vector and dm1 to dm3 on the host, dm4f by
 //! `fb_ci::rdm::rdm4_f` over the state's f_tu, the [`Inputs`] over them,
 //! and the oracle's labels as PC's (`relabel`).
@@ -124,8 +125,8 @@ pub(crate) struct Case {
     /// F^I = h + Σ_i [2 (pq|ii) − (pi|iq)] over the whole core, `n_mo²`.
     inactive: Vec<f64>,
     /// The CI vector in `fb_ci`'s full layout, `[α][β]`, and its strings.
-    ci: Vec<f64>,
-    electrons: (usize, usize),
+    pub(crate) ci: Vec<f64>,
+    pub(crate) electrons: (usize, usize),
     /// B_aa, B_ca, B_va, B_cv and B_vc, `[x][y][Q]`, the correlated core's.
     blocks: [Vec<f64>; 5],
     rdms: [Vec<f64>; 3],
@@ -136,6 +137,39 @@ impl Case {
     pub(crate) fn read(name: &'static str) -> Case {
         let manifest = manifest();
         let c = &manifest["cases"][name];
+        let inputs = format!("caspt2/{}", c["inputs_of"].as_str().unwrap_or(name));
+        let fock = npy(&format!("caspt2/{name}"), "fock");
+        let e0 = c["e0"].as_f64().expect("e0");
+        Case::of(name, c, fock, npy(&inputs, "ci"), Some(e0))
+    }
+
+    /// A multistate case's rotated state, `ci` its vector in the npy's
+    /// order (`n_α × n_β`, Fortran), over the XMS Fock `fock_xms`, its E0
+    /// ⟨Ĩ|F̂|Ĩ⟩: the inputs of `caspt2_multistate.json`'s case `name`,
+    /// whose record is `c`.
+    pub(crate) fn rotated(name: &'static str, c: &serde_json::Value, ci: Vec<f64>) -> Case {
+        let (roots, m) = (
+            c["nroots"].as_u64().expect("nroots") as usize,
+            (c["ncore"].as_u64().expect("ncore")
+                + c["nact"].as_u64().expect("nact")
+                + c["nvirt"].as_u64().expect("nvirt")) as usize,
+        );
+        // fock_xms is (root, p, q) in Fortran order, the one average's.
+        let all = npy(&format!("caspt2/{name}"), "fock_xms");
+        let fock = (0..m * m).map(|pq| all[roots * pq]).collect();
+        Case::of(name, c, fock, ci, None)
+    }
+
+    /// A case of record `c` over the Fock `fock` (`n_mo²`, canonical
+    /// blocks) and the CI vector `ci_npy` in the npy's order, its E0 `e0`
+    /// or, with none, Σ f D of its own dm1.
+    fn of(
+        name: &'static str,
+        c: &serde_json::Value,
+        fock: Vec<f64>,
+        ci_npy: Vec<f64>,
+        e0: Option<f64>,
+    ) -> Case {
         let size = |key: &str| c[key].as_u64().expect(key) as usize;
         let (n_core, frozen, act, virt, aux) = (
             size("ncore"),
@@ -159,7 +193,6 @@ impl Case {
         let electrons: Vec<usize> = (c["nelecas"].as_array().expect("nelecas").iter())
             .map(|x| x.as_u64().expect("a count") as usize)
             .collect();
-        let fock = npy(&format!("caspt2/{name}"), "fock");
         let diagonal = |p: usize| fock[p * (m + 1)];
         let canonical = Canonical {
             e_core: (0..n_core).map(diagonal).collect(),
@@ -197,16 +230,17 @@ impl Case {
                         .sum::<f64>()
             })
             .collect();
-        let ci_npy = npy(&inputs, "ci");
         let (na, nb) = (ci_count(act, electrons[0]), ci_count(act, electrons[1]));
         let ci = (0..na * nb)
             .map(|k| ci_npy[k / nb + na * (k % nb)])
             .collect();
+        let rdms = rdms(act, (electrons[0], electrons[1]), &ci_npy);
+        let e0 = e0.unwrap_or_else(|| canonical.e0(&rdms[0]));
         Case {
             name,
             space,
             canonical,
-            e0: c["e0"].as_f64().expect("e0"),
+            e0,
             fock,
             blocks: [
                 block(as_, as_),
@@ -215,7 +249,7 @@ impl Case {
                 block(cs, vs),
                 block(vs, cs),
             ],
-            rdms: rdms(act, (electrons[0], electrons[1]), &ci_npy),
+            rdms,
             inactive,
             ci,
             electrons: (electrons[0], electrons[1]),

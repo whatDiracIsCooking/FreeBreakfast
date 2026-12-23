@@ -198,7 +198,7 @@ fn held(class: Class, inputs: &Inputs<'_>) -> Result<()> {
 
 /// The doubles of the class's one-body rows, PC's `h1e_v_*`: Sr's
 /// `n_virt × n_act`, Si's `n_act × n_core`, Sir's `n_virt × n_core`.
-fn rows_len(class: Class, c: &Counts) -> usize {
+pub(crate) fn rows_len(class: Class, c: &Counts) -> usize {
     match class {
         Class::Sr => c.virt * c.act,
         Class::Si => c.act * c.core,
@@ -223,7 +223,7 @@ const SR_EXCHANGE: &str = "rbq,baq->ra";
 ///
 /// # Errors
 /// `InvalidConfig` for a contraction past the BLAS's 32-bit dispatch.
-fn rows_scratch(class: Class, c: &Counts) -> Result<usize> {
+pub(crate) fn rows_scratch(class: Class, c: &Counts) -> Result<usize> {
     if class != Class::Sr || c.virt * c.act == 0 {
         return Ok(0);
     }
@@ -236,7 +236,7 @@ fn rows_scratch(class: Class, c: &Counts) -> Result<usize> {
 /// (`max(n_act⁴, n_virt n_act, n_act n_core, n_virt n_core)`), δ, f_tu
 /// and d1′ (`n_act²` each), d2′ (`n_act⁴`, where A reads dm3), d3′
 /// (`n_act⁶`, Sr's and Si's) and the one-body rows.
-fn front_len(class: Class, c: &Counts) -> usize {
+pub(crate) fn front_len(class: Class, c: &Counts) -> usize {
     let n = c.act;
     zeros_len(c)
         + 3 * n * n
@@ -246,7 +246,7 @@ fn front_len(class: Class, c: &Counts) -> usize {
 }
 
 /// The zeros of [`front_len`].
-fn zeros_len(c: &Counts) -> usize {
+pub(crate) fn zeros_len(c: &Counts) -> usize {
     (c.act.pow(4))
         .max(c.virt * c.act)
         .max(c.act * c.core)
@@ -536,7 +536,7 @@ where
 /// `class` out of F^I (the module's "S, b and the walk"); `work` Sr's
 /// contraction's scratch ([`rows_scratch`]).
 #[track_caller]
-fn fill_rows(
+pub(crate) fn fill_rows(
     gpu: &GpuResources,
     class: Class,
     inputs: &Inputs<'_>,

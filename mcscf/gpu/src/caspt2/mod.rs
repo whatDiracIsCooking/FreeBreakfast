@@ -34,6 +34,10 @@
 //!   [`model_fock`], [`rotation`], [`rotate`]): the roots' transition
 //!   dm1, the average density at the reference's weights, F_IJ over its
 //!   Fock, the rotation U that diagonalizes it and the rotated roots.
+//! - **XMS's H_eff** ([`couplings`], [`couplings_scratch`],
+//!   [`effective_hamiltonian`]): each rotated pair's C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩
+//!   class by class from J̃'s amplitudes, and H_eff over the reference
+//!   block Uᵀ R U, its eigenpairs over the rotated and the input roots.
 //!
 //! # The Fock
 //!
@@ -96,7 +100,10 @@ mod xms;
 
 pub use shift::Shift;
 pub use solve::{CLASSES, Options, Solution, Solved, solve, solve_scratch};
-pub use xms::{average_dm1, model_dm1, model_dm1_len, model_fock, rotate, rotation};
+pub use xms::{
+    EffectiveHamiltonian, average_dm1, couplings, couplings_scratch, effective_hamiltonian,
+    model_dm1, model_dm1_len, model_fock, rotate, rotation,
+};
 
 /// The orbital spaces: the correlated frame of the classes, and the
 /// frozen core in front of it.
