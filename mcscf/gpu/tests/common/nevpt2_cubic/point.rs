@@ -3,7 +3,7 @@
 //! every stationarity-dependent set reads.
 //!
 //! - **The case**: `scf.json`'s `h2o_skew_ccpvdz`, the skew water of
-//!   `nevpt2_gradient.json` (`tests/data/h2o_skew.xyz`), C₁, cc-pVDZ /
+//!   `nevpt2_gradient.json` (`tests/data/h2o_skew.xyz`), Cs (planar), cc-pVDZ /
 //!   cc-pVDZ-JKFIT (24 AOs, 116 aux functions), CAS(4,4) over the SCF's
 //!   orbitals [2, 3, 5, 6], 3 core and 17 virtual orbitals, every electron
 //!   correlated, one root, the Schwarz screen off (`water::run_on`'s
@@ -302,6 +302,25 @@ impl Point {
             recorded: t.recorded,
             max_kappa_oo: t.max_kappa_oo,
         }
+    }
+
+    /// The case at R₀ + `r` (bohr, `3 A + k`) with the orbitals `c`
+    /// (`n_ao × n_mo`): its AO core Hamiltonian and V_nn there, as a plan
+    /// at R takes it.
+    pub fn water_at(&self, r: &[f64], c: Vec<f64>) -> Water {
+        let w = &self.water;
+        let atoms: Vec<Atom> = (w.molecule.atoms().iter().enumerate())
+            .map(|(a, atom)| Atom {
+                position: Double3 {
+                    x: atom.position.x + r[3 * a],
+                    y: atom.position.y + r[3 * a + 1],
+                    z: atom.position.z + r[3 * a + 2],
+                },
+                ..*atom
+            })
+            .collect();
+        let molecule = Molecule::new(atoms, w.molecule.charge(), w.molecule.multiplicity());
+        water_at(molecule, c)
     }
 
     /// The inputs at R₀ + `r` (bohr, `3 A + k`) and the parameters
