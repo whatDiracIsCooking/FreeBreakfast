@@ -245,11 +245,22 @@ def test_a_missing_or_broken_nightly_record_is_a_line(
     runs = tmp_path / "metrics" / "runs"
     runs.mkdir(parents=True)
     (runs / "2026-12.jsonl").write_text("not json\n" + json.dumps(_night()) + "\n")
-    record = gates.push_baseline(cfg, "hip", "push")
-    assert record is not None and record["preset"] == "default"
-    assert "against the 2026-12-23T08:40:00Z night of aaaaaaaaaaaa" in (
+    gates.push_baseline(cfg, "hip", "push")
+    assert "against the 2026-12-23T08:40:00Z night of aaaaaaaaaaaa (default)" in (
         capsys.readouterr().out
     )
+    record = gates.push_baseline(cfg, "hip", "push")
+    assert record is not None and record["preset"] == "default"
+    capsys.readouterr()
+    # The newer of the push's leg and the CUDA leg's.
+    older = {**_night(), "preset": "hip", "started": "2026-12-22T10:30:00Z"}
+    newer = {**older, "started": "2026-12-24T10:30:00Z"}
+    with (runs / "2026-12.jsonl").open("a") as f:
+        f.write(json.dumps(older) + "\n")
+    assert gates.push_baseline(cfg, "hip", "push")["preset"] == "default"
+    with (runs / "2026-12.jsonl").open("a") as f:
+        f.write(json.dumps(newer) + "\n")
+    assert gates.push_baseline(cfg, "hip", "push")["started"] == newer["started"]
     monkeypatch.setattr(gates, "load_metrics", lambda: 1 / 0)
     assert gates.push_baseline(cfg, "hip", "push") is None
     assert "cannot be read (ZeroDivisionError" in capsys.readouterr().out
