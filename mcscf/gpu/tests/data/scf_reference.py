@@ -168,6 +168,16 @@ ROWS = {
         "basis": "sto-3g",
         "aux_basis": "cc-pvdz-jkfit",
     },
+    # The uniform PC-QD-NEVPT2 gradient's PSB3 (#5160): its CASSCF S1/S0
+    # intersection, `qd_nevpt2_uniform_gradient/`'s `psb3_meci_ccpvdz_sa3`,
+    # the copy its geometry.
+    "psb3_meci_ccpvdz": {
+        "xyz": "psb3_meci.xyz",
+        "charge": 1,
+        "multiplicity": 1,
+        "basis": "cc-pvdz",
+        "aux_basis": "cc-pvdz-jkfit",
+    },
 }
 COMMAND = (
     "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group tools "

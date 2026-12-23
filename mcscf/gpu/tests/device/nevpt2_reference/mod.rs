@@ -948,8 +948,9 @@ fn plan<S: Step<Run> + Copy>(ask: Ask, step: S) -> Plan<Run> {
     let alpha = StringSet::new(y.n_act, y.electrons.0).unwrap();
     let beta = StringSet::new(y.n_act, y.electrons.1).unwrap();
     let a = y.n_act;
+    // The uniform space's pencils are of order n d, d at most a³.
     let order = (alpha.count() * beta.count())
-        .max(a.pow(3))
+        .max(ask.roots() * a.pow(3))
         .max(2 * a * a)
         .max(n);
     let lwork = {
