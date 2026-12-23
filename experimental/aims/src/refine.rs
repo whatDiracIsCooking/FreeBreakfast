@@ -2,8 +2,12 @@
 //! grid `[t_n, t_n + dt]` taken as `2^k` equal substeps, and retaken at
 //! `k + 1` from its start when a substep is refused.
 //!
-//! The grid stays `dt`: the output, the checkpoints, the spawn watch and the
-//! points a rebuild goes back to are on it ([`crate::run::run`]). A substep
+//! The output and the checkpoints stay on the grid of `dt`. So do the spawn
+//! watch and the points a rebuild goes back to, but in a coupling region
+//! ([`Refine::coupling`], #5429): there an interval is taken at its own
+//! level from the start and each substep's end is a point of the run
+//! ([`crate::run::run`]), refused and retaken from the interval's start as
+//! [`interval`] does it. A substep
 //! is refused by the backend's [`electronic::Error::NotConverged`] (after its
 //! own retry, for a backend that has one), by an overlap diagonal under
 //! [`ROOT_FLIP`] (a TBF's step or a centroid's history), or by a TBF whose
@@ -30,16 +34,24 @@ pub struct Refine {
     pub energy: f64,
     /// The level every interval starts at: `2^least` substeps.
     pub least: usize,
+    /// The level an interval is taken at when a coupling region is open at
+    /// its start, `dt / 2^coupling` (2, `dt / 4`, is openfms's ratio), its
+    /// substeps watched as points of the run (#5429); one that starts with
+    /// none open and ends with one is refused ([`Trigger::Coupling`]) and
+    /// retaken there. 0: none, every point on the grid.
+    pub coupling: usize,
 }
 
 impl Default for Refine {
     /// Three halvings (the floor `dt / 8`), the Verlet estimate itself (a
-    /// bound at leading order already), every interval started whole.
+    /// bound at leading order already), every interval started whole, no
+    /// step of its own in a coupling region.
     fn default() -> Self {
         Refine {
             levels: 3,
             energy: 1.0,
             least: 0,
+            coupling: 0,
         }
     }
 }
@@ -54,6 +66,9 @@ pub enum Trigger {
     Overlap,
     /// A TBF's classical-energy change over [`Refine::energy`] times its estimate.
     Energy,
+    /// An interval taken outside a coupling region that ends in one
+    /// ([`Refine::coupling`]).
+    Coupling,
 }
 
 impl fmt::Display for Trigger {
@@ -62,6 +77,7 @@ impl fmt::Display for Trigger {
             Trigger::NotConverged => "the backend not converged",
             Trigger::Overlap => "an overlap diagonal under ROOT_FLIP",
             Trigger::Energy => "a TBF's energy change over its Verlet estimate",
+            Trigger::Coupling => "a coupling region opened within the interval",
         })
     }
 }
@@ -72,6 +88,7 @@ pub struct Rejections {
     pub not_converged: usize,
     pub overlap: usize,
     pub energy: usize,
+    pub coupling: usize,
 }
 
 impl std::ops::AddAssign for Rejections {
@@ -79,20 +96,22 @@ impl std::ops::AddAssign for Rejections {
         self.not_converged += other.not_converged;
         self.overlap += other.overlap;
         self.energy += other.energy;
+        self.coupling += other.coupling;
     }
 }
 
 impl Rejections {
     /// Every refusal.
     pub fn total(&self) -> usize {
-        self.not_converged + self.overlap + self.energy
+        self.not_converged + self.overlap + self.energy + self.coupling
     }
 
-    fn add(&mut self, trigger: Trigger) {
+    pub(crate) fn add(&mut self, trigger: Trigger) {
         *match trigger {
             Trigger::NotConverged => &mut self.not_converged,
             Trigger::Overlap => &mut self.overlap,
             Trigger::Energy => &mut self.energy,
+            Trigger::Coupling => &mut self.coupling,
         } += 1;
     }
 }

@@ -394,7 +394,8 @@ named!(Coupling { Vector, Overlap });
 named!(Trigger {
     NotConverged,
     Overlap,
-    Energy
+    Energy,
+    Coupling
 });
 named!(Direction {
     Coupling,
@@ -505,12 +506,14 @@ fields!(Matrix { n, data });
 fields!(Refine {
     levels,
     energy,
-    least
+    least,
+    coupling
 });
 fields!(Rejections {
     not_converged,
     overlap,
-    energy
+    energy,
+    coupling
 });
 
 fields!(Selected {
