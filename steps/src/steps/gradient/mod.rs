@@ -185,15 +185,15 @@ impl GradientTable {
 }
 
 /// Step `step`'s refusal of `[gradient] roots`, `Unsupported` naming the
-/// key: a derivative pass a state is not built.
+/// key: the gradient of several states is not built.
 ///
 /// # Errors
 /// That refusal, where the config has the key.
 pub(crate) fn refuse_roots(config: &Config, step: &str) -> Result<()> {
     match &config.options::<Gradient<Scf>>().roots {
         Some(roots) => Err(Error::unsupported(format!(
-            "{step}: [gradient] roots = {roots:?}: one derivative pass a state is not built \
-             (implemented by: [gradient] root)"
+            "{step}: [gradient] roots = {roots:?}: the sum and record of several states are \
+             not built (implemented by: [gradient] root)"
         ))),
         None => Ok(()),
     }
@@ -396,8 +396,8 @@ pub(crate) fn record<'a>(
 mod tests {
     //! `[gradient] roots` (tier 3, `docs/nevpt2_gradient.md`, "Config"):
     //! each refusal at setup, `InvalidConfig` naming the key, and the
-    //! QD-NEVPT2 gradient's plan of two states refused by `df_gradient`,
-    //! `Unsupported` naming it, until one pass a state is built.
+    //! QD-NEVPT2 gradient's plan of two states refused by `gradient`,
+    //! `Unsupported` naming it, until its sum of several states is built.
 
     use fb_core::error_handling::{ErrorKind, Result};
     use fb_core_gpu::budget::Backing;
@@ -490,19 +490,19 @@ mod tests {
         );
     }
 
-    /// Two QD states' gradient plans `nevpt2_response` over both, and
-    /// `df_gradient` refuses it, naming the key.
+    /// Two QD states' gradient plans `nevpt2_response` and a derivative
+    /// pass a state, and `gradient` refuses it, naming the key.
     #[test]
-    fn the_gradient_of_two_states_is_refused_by_the_derivative_pass() {
+    fn the_gradient_of_two_states_is_refused_by_the_sum() {
         let Err(error) = dry("", &format!("{QD}[gradient]\nroots = [0, 2]\n")) else {
-            panic!("two states' derivative pass is refused");
+            panic!("two states' sum is refused");
         };
         println!("{error}");
         assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
         assert!(
             error
                 .message
-                .contains("df_gradient: [gradient] roots = [0, 2]"),
+                .contains("gradient: [gradient] roots = [0, 2]: the sum"),
             "{error}"
         );
     }

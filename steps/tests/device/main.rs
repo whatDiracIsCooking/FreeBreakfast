@@ -92,6 +92,7 @@ mod qd_nevpt2_eigenvector_device;
 mod qd_nevpt2_gradient_and_nac_device;
 mod qd_nevpt2_gradient_device;
 mod qd_nevpt2_nac_device;
+mod qd_nevpt2_roots_gradient_device;
 mod qd_nevpt2_roots_response_device;
 mod qd_nevpt2_term_p_device;
 mod rasci_device;

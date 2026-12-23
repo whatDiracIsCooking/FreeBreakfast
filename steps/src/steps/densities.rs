@@ -18,10 +18,11 @@
 //! - **`Densities<Casscf>`**: `DfGradient<Casscf>`'s D and W of its first
 //!   pass, which [`fb_mcscf::gradient`]'s body builds with the store, at
 //!   `casscf_response`'s or `nevpt2_response`'s multipliers where planned
-//!   (`docs/casscf_gradient.md`, "The gradient"); with `[gradient]` beside
-//!   the QD-NEVPT2 coupling also the coupling's passes' D and W, after the
-//!   state's, so `one_electron_gradient` sweeps the potential once for
-//!   both and `nac` takes its one-electron terms from there.
+//!   (`docs/casscf_gradient.md`, "The gradient"); also the other QD states'
+//!   of `[gradient] roots` and with `[gradient]` beside the QD-NEVPT2
+//!   coupling the coupling's passes' D and W, after the first state's, so
+//!   `one_electron_gradient` sweeps the potential once for all and `nac`
+//!   takes its one-electron terms from there.
 //!
 //! Each is a gpu0 step with no lock: the two products are formed or
 //! copied on the host, into the `Output`'s heap copies, then staged in the
@@ -32,7 +33,7 @@
 //! `n_ao × n_ao` in Fortran order, written from the host copies by the
 //! generic write. The generic load reads them into the host copies in
 //! place of the method's work, and the step uploads them as a run does.
-//! The coupling's D and W are in no file: a load copies them from
+//! The other passes' D and W are in no file: a load copies them from
 //! `DfGradient<Casscf>`, as a run does.
 
 use std::marker::PhantomData;
@@ -134,8 +135,10 @@ impl DensitiesOutput {
         &self.w
     }
 
-    /// The coupling's passes' D and W on the host, `(D, W)` a pass, with
-    /// `[gradient]` beside the QD-NEVPT2 coupling; none otherwise.
+    /// The CASSCF's passes' D and W on the host past the first, `(D, W)`
+    /// a pass: the other QD states' of `[gradient] roots`, then with
+    /// `[gradient]` beside the QD-NEVPT2 coupling its passes'; none
+    /// otherwise.
     pub fn coupling(&self) -> impl Iterator<Item = (&[f64], &[f64])> {
         let len = self.d.len();
         (self.coupling.chunks_exact(2 * len.max(1))).map(move |pass| pass.split_at(len))

@@ -21,35 +21,43 @@ use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::bus::Config;
 use crate::steps::GPU0;
-use crate::steps::densities::Nevpt2;
+use crate::steps::densities::{Nevpt2, Scf};
+use crate::steps::gradient::sum::Gradient;
 use crate::steps::nac::Nac;
-use crate::steps::nevpt2::response::Coupling;
+use crate::steps::nevpt2::response::{Coupling, Nevpt2ResponseOutput};
 use crate::steps::nevpt2::response::{coupling_states, solves_state};
 
 use super::tenants::PreludeSpans;
 
-/// The derivative passes `DfGradient<Casscf>` runs: of the QD-NEVPT2
+/// The QD states `DfGradient<Casscf>` makes a pass of each (beside a
+/// coupling, where [`solves_state`]): `[gradient] roots`' count, else one.
+pub(in crate::steps) fn states(config: &Config) -> usize {
+    let roots = &config.options::<Gradient<Scf>>().roots;
+    roots.as_ref().map_or(1, Vec::len)
+}
+
+/// The derivative passes `DfGradient<Casscf>` runs: one a state
+/// ([`states`], in `[gradient] roots`' order), then of the QD-NEVPT2
 /// coupling three with `[nac] pieces` (h_PQ's, d^CAS's and d^PT2's), else
-/// one, after QD state K's where `[gradient]` is beside it
-/// ([`solves_state`]); one otherwise.
+/// one; of a coupling alone its own alone.
 pub(super) fn passes(config: &Config) -> usize {
     let coupling = match config.options::<Nac<Nevpt2>>().pieces {
         true => 3,
         false => 1,
     };
     match coupling_states(config) {
-        Some(_) => usize::from(solves_state(config)) + coupling,
-        None => 1,
+        Some(_) => usize::from(solves_state(config)) * states(config) + coupling,
+        None => states(config),
     }
 }
 
-/// The coupling's passes after the state's, the QD-NEVPT2 coupling's
-/// where `[gradient]` is beside it ([`passes`] past its first), whose D
+/// The coupling's passes after the states', the QD-NEVPT2 coupling's
+/// where `[gradient]` is beside it ([`passes`] past the states'), whose D
 /// and W `densities` carries for `one_electron_gradient`'s one sweep; none
 /// in every other plan.
 pub(in crate::steps) fn after_state(config: &Config) -> usize {
     match coupling_states(config) {
-        Some(_) if solves_state(config) => passes(config) - 1,
+        Some(_) if solves_state(config) => passes(config) - states(config),
         _ => 0,
     }
 }
@@ -177,6 +185,102 @@ pub(in crate::steps) fn download<'s>(
     to_d.copy_from_slice(&h_d[..to_d.len()]);
     to_w.copy_from_slice(&h_w[..to_w.len()]);
     Ok((h_d, h_w))
+}
+
+/// The passes past the first beside `nevpt2_response` (`response`): the
+/// `rest` other states' of `[gradient] roots` in order, each
+/// [`gradient::Tenants::with_adjoint`] at the state's multipliers, mix,
+/// pairs, Θ and adjoint, then beside a `state` h_PQ's and the [`pieces`],
+/// into the next blocks of `three_center`, `w_pq` and `densities`. Every
+/// other argument is the step's first pass's.
+///
+/// # Errors
+/// A pass's, [`download`]'s.
+#[allow(
+    clippy::type_complexity,
+    reason = "the solution and the Fock's, as the step's first pass takes them"
+)]
+pub(super) fn rest<'s>(
+    (body, manager, at, held): (
+        &mut gradient::Tenants<'_>,
+        &EriManager,
+        (&EriDims, (&BasisSet, &BasisSet)),
+        &mut Held<'_>,
+    ),
+    (((c, m), (nc, a)), solution, fock, (response, (rest, state))): (
+        ((Part<'_, f64>, usize), (usize, usize)),
+        ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, &[f64]),
+        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (&Nevpt2ResponseOutput, (usize, bool)),
+    ),
+    ((store, partner), (d, w)): (
+        (&mut [f64], &mut [f64]),
+        (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    ),
+    (mut ends, (three_center, w_pq, densities)): (
+        (PinnedScratch<'s, f64>, PinnedScratch<'s, f64>),
+        (&mut [f64], &mut [f64], &mut [f64]),
+    ),
+) -> Result<(PinnedScratch<'s, f64>, PinnedScratch<'s, f64>)> {
+    if densities.is_empty() {
+        return Ok(ends);
+    }
+    let (count, full) = (Pairs::new(m, nc, a)?.count(), solution.1.len());
+    let (z_o, z_c) = response.multipliers();
+    let coupling = response.coupling();
+    // A block each: the other states', then h_PQ's beside a state.
+    let ones = rest + usize::from(state && coupling.is_some());
+    let blocks = densities.len() / (2 * m * m);
+    let size = (three_center.len() / blocks, w_pq.len() / blocks, 2 * m * m);
+    let (t_ones, t_pieces) = three_center.split_at_mut(ones * size.0);
+    let (w_ones, w_pieces) = w_pq.split_at_mut(ones * size.1);
+    let (d_ones, d_pieces) = densities.split_at_mut(ones * size.2);
+    let each = (t_ones.chunks_exact_mut(size.0))
+        .zip(w_ones.chunks_exact_mut(size.1))
+        .zip(d_ones.chunks_exact_mut(size.2));
+    for (k, ((three_center, w_pq), densities)) in (1..).zip(each) {
+        let pass = match coupling.filter(|_| k > rest) {
+            Some(q) => {
+                let h = &q.h_pq;
+                let z = (part(&h.z_o, 0, count), part(&h.z_c, 0, full), &h.theta[..]);
+                ((&h.mix[..], Some(&h.pairs[..])), z, h.adjoint())
+            }
+            None => {
+                let z = (part(z_o, k * count, count), part(z_c, k * full, full));
+                let mix = (response.mix(k), response.pairs(k));
+                (mix, (z.0, z.1, response.theta(k)), response.adjoint(k))
+            }
+        };
+        body.with_adjoint(
+            manager,
+            at,
+            held,
+            (c, m),
+            (nc, a),
+            solution,
+            pass.0,
+            pass.1,
+            fock,
+            &pass.2,
+            (&mut *store, &mut *partner),
+            (&mut *d, &mut *w),
+            GradientInto {
+                three_center,
+                w: w_pq,
+                exchange: None,
+            },
+        )?;
+        ends = download(held, (d, w), ends, densities)?;
+    }
+    match coupling.filter(|q| q.pieces) {
+        Some(q) => pieces(
+            (body, manager, at, held),
+            (((c, m), (nc, a)), solution, fock, q),
+            ((store, partner), (d, w)),
+            (ends, (t_pieces, w_pieces, d_pieces)),
+        ),
+        None => Ok(ends),
+    }
 }
 
 /// d^CAS's and d^PT2's derivative passes, each
