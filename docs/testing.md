@@ -1659,6 +1659,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_source_device.rs`: `source_is_the_harnesss_b_sc_and_pc`; representatives `n_share_packs_the_products_rows`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_straight_device.rs`: `straight_thirds_are_the_difference_of_the_hessian_product`; representatives `the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_third_device.rs`: `the_terms_at_the_points_hold_the_guard`; representatives `the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_total_device.rs`: `the_totals_guard_holds`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_z_share_device.rs`: `z_share_is_the_harnesss_b_z_sc_and_pc`; representatives `the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_zc_device.rs`: `the_closed_form_at_the_point_is_the_lagrangians`; representatives `the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_zc_response_device.rs`: `zc_response_is_the_harnesss_zcx_sc_and_pc`; representatives `a_planted_degenerate_pair_is_refused_under_each_contraction`.
@@ -2409,7 +2410,12 @@ cubic's one-root SC and PC by `tools/emit/nevpt2_cubic_reference.py`,
 102 s (#5202). Where
 it is of a function, a
 manager call or a step a test runs in-process, the generator is the Rust
-case above. Five differences are still taken each run, by
+case above.
+The NEVPT2 cubic harness's sets (`mcscf/gpu/tests/common/nevpt2_cubic/`)
+are such cases, each generator's time on a GH200: `point` 4.3 s, `zc`
+25 s, `b` 27 s, `straight` 5.0 s, `responses` under 6 s, `b_shares` 27 s,
+`multiplier` 25 s, `skeleton` 1003 s, `third` 33 s and `total` 53 s,
+about 1210 s in all. Five differences are still taken each run, by
 decision, each a function too cheap for a reference to save anything:
 V_nn's Hessian against its gradient in `fb-basis`, a closed form over
 three atoms in microseconds, the GDM model gradient in `fb-orbital-opt`,

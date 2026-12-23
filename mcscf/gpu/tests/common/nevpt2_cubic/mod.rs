@@ -32,6 +32,7 @@ pub mod responses;
 pub mod skeleton;
 pub mod straight;
 pub mod third;
+pub mod total;
 pub mod zc;
 
 /// `file` under the sets' directory, `tests/data/nevpt2_cubic_point/`.

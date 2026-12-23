@@ -86,6 +86,7 @@ mod nevpt2_cubic_skeleton_second_device;
 mod nevpt2_cubic_source_device;
 mod nevpt2_cubic_straight_device;
 mod nevpt2_cubic_third_device;
+mod nevpt2_cubic_total_device;
 mod nevpt2_cubic_z_share_device;
 mod nevpt2_cubic_zc_device;
 mod nevpt2_cubic_zc_response_device;
