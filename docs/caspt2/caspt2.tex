@@ -268,7 +268,22 @@ $E_{yr}E_{ti}E_{ru}\ket 0 = E_{ti}E_{yu}\ket 0$, so
   \sigma^{\mathrm{Sir}}_{i r 0 uv} &= \sum_y f_{yr}\,(S^{\mathrm{Si}} x)_{i,yuv}, \qquad
   \sigma^{\mathrm{Sir}}_{i r 1 tv} = \sum_y f_{yr}\,(S^{\mathrm{Si}} x)_{i,tyv},
 \end{align}
-over Si's metric, the 3-RDM.
+over Si's metric, the 3-RDM. For Sr--Srs, $E_{yc}E_{rt}E_{su}\ket 0 =
+\delta_{cr}E_{yt}E_{su}\ket 0 + \delta_{cs}E_{yu}E_{rt}\ket 0$, and
+$E_{yt}E_{su} = E_{su}E_{yt} - \delta_{uy}E_{st}$ with $E_{st}\ket 0 =
+\tfrac1N\sum_v E_{st}E_{vv}\ket 0$, an Sr function whose metric column,
+summed over $v$, is $N\Gamma$:
+\begin{align}
+  z_{s,uyt} &\mathrel{+}= \sum_r f_{yr}\, x_{rstu}, \qquad
+  z_{r,tyu} \mathrel{+}= \sum_s f_{ys}\, x_{rstu}, \qquad
+  g_{st} = \sum_{ru} f_{ur}\,(x_{rstu} + x_{srut}), \\
+  \sigma^{\mathrm{Sr}}_{s,xyz} &= (S^{\mathrm{Sr}} z)_{s,xyz} - \sum_t \Gamma_{zyxt}\, g_{st}.
+\end{align}
+For Sij--Sijr, $E_{yr}E_{ti}E_{rj}\ket 0 = E_{ti}E_{yj}\ket 0$, so
+$z_{ij,ty} = \sum_r f_{yr}\, x_{ijrt}$ over Sij's whole metric over the
+ordered tuples, $\sigma^{\mathrm{Sij}}_{ij} = S z_{ij} + S P z_{ji}$.
+Each way back is the transpose; each ordered tuple is its own function,
+and a paired class's side wraps as $\sigma_\pm = T^\T \sigma T$.
 
 \subsection{The couplings through $f_{ia}$}
 

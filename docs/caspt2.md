@@ -220,13 +220,24 @@ the reference holds no virtual electron, so E_ya Ω\|0⟩ = [E_ya, Ω]\|0⟩
 takes the virtual label to an active one: each block is the lower
 class's metric with one label through f_ta, C = S_P M, read at that
 metric's order (`caspt2.tex`, "The couplings through f_ta";
-`fb_mcscf::caspt2::sigma_ta`). Labels are the oracle's.
+`fb_mcscf::caspt2::sigma_ta`). Labels are the oracle's, every ordered
+tuple its own; a paired class's side wraps as σ_± = Tᵀ σ T. Sir–Srsi
+and Sijr–Sijrs are not built yet.
 
 - **Si–Sir**, over Si's dm3:
   σ_Si[i,tuv] = Σ S_Si[tuv,t′u′v′] z[i,t′u′v′],
   z[i,t′u′v′] = Σ_r f_t′r x[i,r,0,u′v′] + Σ_r f_u′r x[i,r,1,t′v′];
   σ_Sir[i,r,0,uv] = Σ_y f_yr (S_Si x)[i,yuv],
   σ_Sir[i,r,1,tv] = Σ_y f_yr (S_Si x)[i,tyv].
+- **Sr–Srs**, over Sr's dm3 and dm2: E_yc E_rt E_su\|0⟩ =
+  δ_cr E_yt E_su\|0⟩ + δ_cs E_yu E_rt\|0⟩, and E_yt E_su = E_su E_yt −
+  δ_uy E_st with E_st\|0⟩ = (1/N) Σ_v E_st E_vv\|0⟩, whose metric
+  column summed is N Γ: z[s,uyt] += Σ_r f_yr x[r,s,t,u],
+  z[r,tyu] += Σ_s f_ys x[r,s,t,u], g[s,t] = Σ_ru f_ur (x[r,s,t,u] +
+  x[s,r,u,t]), σ_Sr[s,xyz] = (S_Sr z)[s,xyz] − Σ_t Γ[z,y,x,t] g[s,t].
+- **Sij–Sijr**, over Sij's hdm2: E_yr E_ti E_rj\|0⟩ = E_ti E_yj\|0⟩, so
+  z[i,j,t,y] = Σ_r f_yr x[i,j,r,t], and σ_Sij[ij] = S z[ij] + S P z[ji],
+  Sij's whole per-tuple metric.
 
 ### The couplings through f_ia
 
