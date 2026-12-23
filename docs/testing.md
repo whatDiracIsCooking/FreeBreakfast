@@ -497,7 +497,7 @@ nothing; CI does.
 
 | Gate | When | Runs | Budget |
 | --- | --- | --- | --- |
-| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart, for a single crate's selection; past it, a warning. A push that changes `core/gpu/` is exempt (below) |
+| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart, for a single crate's selection; past it, a warning. A push that changes `core/gpu/` is exempt (below). A new gate-set case past twice its bar fails it ("Slow cases") |
 | CI | every PR and every push to main (`ci.yml`) | `lint` (with `cargo-lint`), `link-free` (tiers 1 to 3) and `test` (the fast pytest set), each a required check | a hosted runner's minutes |
 | `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half, tiers 1 to 3 and every crate's tier 4, with its slow cases (#1459); then the other backend's compile (`cross-backend-check.sh`) | none; it has the night |
 
@@ -638,7 +638,8 @@ ends `tier 4: ok (Ns run, Ms build)`, the run's seconds the budget's
 ("What runs when"); with the slow cases skipped (every gate and `pr`, not
 the nightly), a run past `TIER4_BUDGET`, 300 s, adds `WARNING tier 4: the
 test run took Ns, past the push gate's 300 s budget` and the five slowest
-test binaries by libtest's `finished in`, and still passes. Where cargo
+test binaries by libtest's `finished in`, and still passes; the push
+gate's slow-case check, after it, is "Slow cases"'s. Where cargo
 or cmake is absent, tier 4 is skipped whole with a line saying so. With
 `FB_RUST_DOC_ONLY=1` set, under which nothing links, it refuses, exit 2,
 before it builds anything: the push gate, `pr` and the nightly never run
@@ -1855,7 +1856,27 @@ and exits 1 when there is one; the night prints the same after the
 cases over the bar, and **a binary over its budget fails the night**.
 It is cut by moving cases behind `fast_tests`, as above, or by making
 them faster; the times are the nightly's, so its debug build is what
-the budget measures, not the push gate's clock.
+the budget measures, not the push gate's clock. The night's line for a
+case over the bar names the two nightly commits it came between, `came
+in <before>..<first>`, from the first record of its host and leg that
+has it.
+
+**The push gate fails a new case past twice its bar.** Its run is timed
+case by case (`case_runner.py`), and a gate-set case over `PUSH_FACTOR`
+(2) times its bar, 3 s, or 10 s for a family's representative (twice
+`REPRESENTATIVE_CAP`, 5 s), is new when the host's latest nightly
+record of the push's leg (else the CUDA leg's) does not time it or timed
+it under the bar. The same factor holds on both cards, the gfx1200's
+slower clock inside it. Each such case runs once more alone, still
+under the card's lock, and fails the push, `slow case FAILED`, only if
+it is over again; one under on its re-time is named and passes. A
+failed push stores no pass, and its `tier4` status says `N new slow
+case(s)`. An old case over the bar is the nightly's, as is a case of a
+binary that record did not run; with no record readable, a line says
+that no case is judged new. A binary over its budget in the push's own
+times is a `WARNING` line and `N binary(ies) over budget` on the
+status, never a failure, like the 300 s. The nightly keeps the strict
+bar, so a case between the bar and twice it is still its catch.
 
 ## Selection: the workspace graph is the selection graph
 

@@ -1566,6 +1566,145 @@ def cargo_cases(lines: list[str]) -> list[dict]:
     return cases
 
 
+def binary_targets(lines: list[str]) -> dict[str, list[str]]:
+    """Each test binary of a recorded cargo test, named as cargo_cases names
+    it, mapped to the cargo test arguments that select its target, `--test
+    <name>`, `--bin <name>` or `--lib`, from the compiler-artifact message
+    that names its executable. Beside the run's own `-p` list, never alone:
+    a package selected alone can resolve its dependencies' features apart,
+    and rebuild them."""
+    packages, artifacts = cargo_messages(lines)
+    select: dict[str, list[str]] = {}
+    for msg in artifacts:
+        exe, target = msg.get("executable"), msg.get("target") or {}
+        if not exe:
+            continue
+        kind = (target.get("kind") or ["lib"])[0]
+        flag = ["--test", target["name"]] if kind == "test" else ["--lib"]
+        if kind == "bin":
+            flag = ["--bin", target["name"]]
+        select[Path(exe).name] = flag
+    out = {}
+    for line in lines:
+        if (m := CARGO_RUNNING.match(line)) and m.group(1) == "Running":
+            exe = re.search(r"\(([^()]*)\)$", m.group(2).strip())
+            if exe and Path(exe.group(1)).name in select:
+                out[recorded_binary(m, packages)] = select[Path(exe.group(1)).name]
+    return out
+
+
+def slow_judge(
+    baseline: dict | None, base: list[str]
+) -> Callable[[list[str]], list[dict]]:
+    """The push gate's judge for tier4_tests: from a passed run's lines,
+    each new case over the push's threshold (metrics.new_over, against
+    `baseline`, the last nightly record), with `case` its libtest name and
+    `rerun` the cargo test command `base` (the run's, its crates
+    selected) with its binary's target."""
+    metrics = load_metrics()
+    text = (REPO_ROOT / "docs" / "testing.md").read_text()
+
+    def judge(lines: list[str]) -> list[dict]:
+        targets = binary_targets(lines)
+        return [
+            {
+                **c,
+                "case": c["name"].split("::", 1)[1].removesuffix(" - should panic"),
+                "rerun": [*base, *targets[c["binary"]]],
+            }
+            for c in metrics.new_over(cargo_cases(lines), baseline, text)
+            if c["binary"] in targets
+        ]
+
+    return judge
+
+
+def push_baseline(cfg: dict[str, str], preset: str, tag: str) -> dict | None:
+    """The nightly record the push gate's slow-case check judges new cases
+    against: this host's latest of `preset`'s leg, else of the CUDA leg's
+    (`default`), with case times. None, and a line, when there is none or
+    it cannot be read: then no case is judged new, and none fails."""
+    try:
+        metrics = load_metrics()
+        root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
+        host = metrics.host_name(cfg["METRICS_HOST"])
+        worktree = root / cfg["METRICS_WORKTREE"]
+        for leg in dict.fromkeys((preset, "default")):
+            record = metrics.latest_record(worktree, host, leg)
+            if record and record.get("schema", 1) >= 2:
+                say(
+                    f"{tag}: slow cases: new cases judged against the"
+                    f" {record.get('started')} night of"
+                    f" {str(record.get('commit'))[:12]} ({leg})"
+                )
+                return record
+        say(
+            f"{tag}: slow cases: no nightly record of host {host!r} with case"
+            f" times in {worktree}: no case is judged new"
+        )
+    except Exception as e:  # noqa: BLE001 -- a baseline must never break a gate
+        say(
+            f"{tag}: slow cases: the nightly record cannot be read"
+            f" ({type(e).__name__}: {e}): no case is judged new"
+        )
+    return None
+
+
+def slow_verdict(
+    tag: str, run: Tier4Run, lines: list[str], log: Path, stats: dict | None
+) -> int:
+    """The push gate's slow-case check, printed (docs/testing.md, "Slow
+    cases"): each judged case over its threshold again on its re-time fails
+    the push, one under it is named and passes; each test binary whose
+    gate-set cases sum over its budget (metrics.over_budget, over this run's
+    times) is a warning. `stats` gets `slow`, the failing cases and the
+    binaries over budget, for the `tier4` status. How many cases fail."""
+    metrics = load_metrics()
+    text = (REPO_ROOT / "docs" / "testing.md").read_text()
+    failing = [
+        c for c in run.retimed if c["again"] is None or c["again"] > c["threshold"]
+    ]
+    for c in run.retimed:
+        was = "untimed" if c["before"] is None else f"{c['before']:.2f}s"
+        again = "no time" if c["again"] is None else f"{c['again']:.2f}s"
+        verdict = "FAILED" if c in failing else "under it on its re-time"
+        say(
+            f"{tag}:   slow case {verdict}: {c['seconds']:.2f}s, again {again},"
+            f" over {c['threshold']:g} s, the night {was}: {c['name']}",
+            err=c in failing,
+            log=log,
+        )
+    over = metrics.over_budget({"cases": cargo_cases(lines)}, text)
+    for b in over:
+        say(
+            f"{tag}: WARNING tier 4: {b['binary']}'s gate-set cases took"
+            f" {b['seconds']:.0f}s, over its {b['budget']:g} s budget"
+            ' (docs/testing.md, "Slow cases"); its slowest:',
+            err=True,
+            log=log,
+        )
+        for c in b["cases"]:
+            say(f"{tag}:   {c['seconds']:8.2f}s  {c['name']}", err=True, log=log)
+    if stats is not None:
+        stats["slow"] = {
+            "cases": [c["name"] for c in failing],
+            "binaries": [b["binary"] for b in over],
+        }
+    if failing:
+        say(
+            f"{tag}: tier 4 FAILED: {len(failing)} new gate-set case(s) over"
+            f" {metrics.PUSH_FACTOR:g} times the bar ({metrics.SLOW_BAR:g} s, a"
+            f" representative's {metrics.REPRESENTATIVE_CAP:g} s), twice: move"
+            ' each behind fast_tests (docs/testing.md, "Slow cases") or make'
+            " it faster",
+            err=True,
+            log=log,
+        )
+    else:
+        say(f"{tag}:   slow cases: no new case over the push's threshold", log=log)
+    return len(failing)
+
+
 def cargo_tier4(
     tag: str,
     cfg: dict[str, str],
@@ -1580,6 +1719,7 @@ def cargo_tier4(
     peaks: Peaks | None = None,
     stats: dict | None = None,
     store_commit: str | None = None,
+    baseline: dict | bool = False,
 ) -> int:
     """Tier 4, the push gate (docs/testing.md, "What runs when"):
     every test of the affected crates (affected_crates) that link the
@@ -1615,7 +1755,11 @@ def cargo_tier4(
     "Gates") answers for each crate whose key at that commit (gate_keys)
     holds a pass, and tier 4 runs the rest; each crate of a run that
     passed with a device seen is stored. `stats` then gets `cached`, each
-    crate the store answered mapped to its entry."""
+    crate the store answered mapped to its entry.
+    With `baseline` (the last nightly record, or None when there is none;
+    False, the default, for no check), the push gate's slow-case check
+    (slow_judge, slow_verdict): the run is timed case by case, and a pass
+    that a judged case fails is a failure, exit 1, and stores nothing."""
     backend = backend_of_preset(preset, cfg)
     if os.environ.get("FB_RUST_DOC_ONLY") == "1":
         say(
@@ -1746,6 +1890,9 @@ def cargo_tier4(
         env,
         log,
         peaks,
+        None
+        if baseline is False
+        else slow_judge(baseline or None, cargo_cmd("test", *jflag, *selected)),
     )
     lines, ignored_cases, seen = run.lines, run.ignored, run.seen
     rows, totals = cargo_counts(lines)
@@ -1802,6 +1949,8 @@ def cargo_tier4(
     )
     if fast and run.seconds > TIER4_BUDGET:
         budget_warning(tag, run.seconds, lines, log)
+    if baseline is not False and slow_verdict(tag, run, lines, log, stats):
+        return 1
     if keys and store is not None:
         store_run(tag, cfg, backend, fast, store, store_commit, crates, run, log)
     return 0
@@ -1904,6 +2053,8 @@ class Tier4Run(NamedTuple):
     seconds: float
     # How many devices wwr saw (device_probe).
     devices: int = 0
+    # The judged cases the run re-timed, each with its time `again`.
+    retimed: tuple[dict, ...] = ()
 
 
 # The nightly's runner (case_runner.py): each test binary's case times and
@@ -1912,6 +2063,13 @@ class Tier4Run(NamedTuple):
 CASE_RUNNER = REPO_ROOT / "devtools" / "case_runner.py"
 CASE_RUNNER_LOG = "FB_CASE_RUNNER_LOG"
 SAMPLE_SECONDS = 1.0
+
+
+def case_runner_env() -> dict[str, str]:
+    """The environment that runs each test binary under case_runner.py,
+    which times each case. Cargo splits a runner on spaces, and quotes
+    nothing."""
+    return {runner_var(host_triple()): f"{sys.executable} {CASE_RUNNER}"}
 
 
 class Peaks:
@@ -1931,12 +2089,9 @@ class Peaks:
         self.cards: dict[int, dict] = {}
 
     def runner(self) -> dict[str, str]:
-        """The environment that runs each test binary under case_runner.py.
-        Cargo splits a runner on spaces, and quotes nothing."""
-        return {
-            runner_var(host_triple()): f"{sys.executable} {CASE_RUNNER}",
-            CASE_RUNNER_LOG: str(self.rss_log),
-        }
+        """The environment that runs each test binary under case_runner.py,
+        its peak RSS logged."""
+        return {**case_runner_env(), CASE_RUNNER_LOG: str(self.rss_log)}
 
     def sample(self) -> None:
         for card in self.metrics.device_memory(self.backend):
@@ -2003,6 +2158,7 @@ def tier4_tests(
     env: dict[str, str],
     log: Path,
     peaks: Peaks | None = None,
+    judge: Callable[[list[str]], list[dict]] | None = None,
 ) -> Tier4Run:
     """Tier 4's test run, the gates' and the coverage run's: `test` (a cargo
     test command with its crates, no `--` yet) with one test thread on the
@@ -2011,9 +2167,16 @@ def tier4_tests(
     with one, those tier-5 cases named by `listing -- --list` (a second
     build-free call), since libtest does not name what --skip filtered
     out. Every line to `log`. With `peaks`, the test run is under its
-    runner, and the cards are sampled while it runs."""
+    runner, and the cards are sampled while it runs. With `judge`, the
+    run is under the runner too, which times each case, and when it
+    passed, each case `judge` names from its lines (a dict with its
+    `case`, libtest's name, and `rerun`, the cargo test command that
+    selects its binary) runs again alone, still holding the card
+    (retime), its time `again` in the run's `retimed`."""
     build = Path(env["FB_RUST_BUILD_DIR"])
     cmd = [*test, "--", "--test-threads=1"]
+    runner = peaks.runner() if peaks else case_runner_env() if judge else {}
+    retimed: list[dict] = []
     with Card(backend, cfg):
         count, seen = device_probe(build)
         say(f"{tag}:   {seen}")
@@ -2028,7 +2191,7 @@ def tier4_tests(
                 proc = subprocess.run(
                     cmd,
                     cwd=REPO_ROOT,
-                    env=env | (peaks.runner() if peaks else {}),
+                    env=env | runner,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
@@ -2036,6 +2199,10 @@ def tier4_tests(
                 )
             f.write(proc.stdout)
         seconds = time.monotonic() - start
+        if judge and proc.returncode == 0:
+            for case in judge(proc.stdout.splitlines()):
+                again = retime(case, count, env | runner, log)
+                retimed.append({**case, "again": again})
     lines = proc.stdout.splitlines()
     ignored = cargo_skips(lines)
     if count == 1:
@@ -2059,7 +2226,35 @@ def tier4_tests(
         ignored += cargo_listed(
             listed.stdout.splitlines(), f"{TIER5_REASON}, one visible"
         )
-    return Tier4Run(proc.returncode, lines, ignored, seen, 0, seconds, count)
+    return Tier4Run(
+        proc.returncode, lines, ignored, seen, 0, seconds, count, tuple(retimed)
+    )
+
+
+def retime(case: dict, devices: int, env: dict[str, str], log: Path) -> float | None:
+    """One case run again alone (`--exact`), as tier 4 ran it: its
+    `rerun` command, one test thread, device cases included when a device
+    is seen, under the runner `env` names; its time as libtest printed it,
+    or None where it printed none (the case did not run or end)."""
+    cmd = [*case["rerun"], "--", "--exact", case["case"], "--test-threads=1"]
+    if devices:
+        cmd.append("--include-ignored")
+    with log.open("a") as f:
+        f.write(f"--- tier 4 re-time: {' '.join(cmd)} ---\n")
+        proc = subprocess.run(
+            cmd,
+            cwd=REPO_ROOT,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        f.write(proc.stdout)
+    for _, out in libtest_outcomes(proc.stdout.splitlines()):
+        if out and out[0].removesuffix(" - should panic") == case["case"]:
+            return out[2]
+    return None
 
 
 def build_library(
@@ -2357,6 +2552,7 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
             counts=counts,
             stats=stats,
             store_commit=commit,
+            baseline=push_baseline(cfg, preset, "push"),
         )
         if rc == 0 and "tier4" in stats:
             record_push(cfg, preset, started, stats, log)
@@ -2546,6 +2742,11 @@ def gate_status(
         f" {which}: {passed} passed, {failed} failed, {ignored} ignored,"
         f" {run['seconds']:.0f}s run"
     )
+    slow = stats.get("slow") or {}
+    if slow.get("cases"):
+        text += f"; {len(slow['cases'])} new slow case(s)"
+    if slow.get("binaries"):
+        text += f"; {len(slow['binaries'])} binary(ies) over budget"
     if cached:
         text += f"; {len(cached)} crate(s) {hit}"
     if run["skipped"]:
@@ -3421,7 +3622,8 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         summary += f"  metrics={sha[:12]}"
         recorded = True
         report_peaks(record, tag, log)
-        if slow := slow_report(record, tag, log):
+        worktree = root / cfg["METRICS_WORKTREE"]
+        if slow := slow_report(record, tag, log, worktree):
             failed.append(
                 f"slow cases: {slow} gate-set case(s) over the bar"
                 " or binary(ies) over the budget"
@@ -3505,20 +3707,47 @@ def tree_functions() -> set[str]:
     return names
 
 
-def slow_lines(record: dict, bar: float) -> list[str]:
+def slow_lines(record: dict, bar: float, worktree: Path | None = None) -> list[str]:
     """The slow-case check over `record` (metrics.over_bar, against this
     checkout's docs/testing.md): one line per gate-set cargo case over
     `bar` seconds that is not its family's representative, and that this
     checkout still defines: a case renamed or removed since the record is
-    no case to move, and its successor is timed by the next night."""
+    no case to move, and its successor is timed by the next night. With
+    `worktree` (the metrics worktree), each line names the commits between
+    which the case came (metrics.first_seen, over the nights of the
+    record's host and preset), `came in <before>..<first>`, or `in the
+    first night, <first>`; a history that cannot be read names none."""
     metrics = load_metrics()
     text = (REPO_ROOT / "docs" / "testing.md").read_text()
     defined = tree_functions()
-    return [
-        f"{c['seconds']:8.2f}s  {c['name']}"
+    cases = [
+        c
         for c in metrics.over_bar(record, text, bar)
         if c["name"].rsplit("::", 1)[-1] in defined
     ]
+    seen: dict = {}
+    if worktree is not None and cases:
+        try:
+            seen = metrics.first_seen(
+                worktree,
+                {c["name"] for c in cases},
+                record.get("host"),
+                record.get("preset"),
+            )
+        except (OSError, ValueError):
+            seen = {}
+    lines = []
+    for c in cases:
+        line = f"{c['seconds']:8.2f}s  {c['name']}"
+        if c["name"] in seen:
+            first, before = seen[c["name"]]
+            line += (
+                f"  (came in {before[:12]}..{first[:12]})"
+                if before
+                else f"  (in the first night, {first[:12]})"
+            )
+        lines.append(line)
+    return lines
 
 
 def budget_lines(record: dict) -> tuple[int, list[str]]:
@@ -3552,11 +3781,12 @@ def budget_report(record: dict, tag: str, log: Path | None = None) -> int:
     return count
 
 
-def slow_report(record: dict, tag: str, log: Path) -> int:
-    """The night's slow-case check, printed: the cases over the bar and the
-    binaries over their budget; how many it names, each of which fails the
-    night (docs/testing.md, "Slow cases")."""
-    lines = slow_lines(record, load_metrics().SLOW_BAR)
+def slow_report(record: dict, tag: str, log: Path, worktree: Path | None = None) -> int:
+    """The night's slow-case check, printed: the cases over the bar, each
+    with the commits it came between when `worktree` is given (slow_lines),
+    and the binaries over their budget; how many it names, each of which
+    fails the night (docs/testing.md, "Slow cases")."""
+    lines = slow_lines(record, load_metrics().SLOW_BAR, worktree)
     say(
         f"{tag}: slow cases: {len(lines)} gate-set case(s) over"
         f" {load_metrics().SLOW_BAR} s not their family's representative",
