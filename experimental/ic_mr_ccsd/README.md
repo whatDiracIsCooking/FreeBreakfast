@@ -41,7 +41,7 @@ One row per module of the milestone; each module's issue fills its own.
 | [`wick.py`](wick.py) | #5807 | The spin-free generator algebra: products, commutators, and `reduce` to merged terms over the normal-ordered RDMs, or with `operator=True` over active operators; `evaluate` computes a list. Against determinants, up to ⟨0\|τ† [[H, T], T]\|0⟩: at most 3e-15 of the norm. Every projection class with every pair of T classes generates in 8 s, and the highest rank at order 2 is 5. |
 | `metric.py` | #5808 | not built yet |
 | `hbar.py` | #5809 | not built yet |
-| `terms/metric.py`, `terms/energy.py` | #5810 | not built yet |
+| [`terms/metric.py`](terms/metric.py), [`terms/energy.py`](terms/energy.py) | #5810 | The generated metric (53 terms, rank 3 at most) and energy (7, 67 and 390 terms at orders 0, 1 and 2, ranks 2, 3 and 4), committed in `terms/data/` and rewritten by either module run as a script. `terms/lists.py` is what `terms/` shares: the list files, the census, the evaluation from (space, ci, h, g, amps), which needs no determinant outside the CAS. Against determinants on (2, 4, 3) with CAS(4,4): every block to 9e-16, every order to 9e-16. |
 | `solve.py`, the amplitudes | #5811 | not built yet |
 | `terms/residual.py`, orders 0 and 1 | #5812 | not built yet |
 | `solve.py`, the relaxation | #5813 | not built yet |

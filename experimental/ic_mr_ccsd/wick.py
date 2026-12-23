@@ -55,6 +55,12 @@ _SPACE = {x: s for s, xs in _LETTERS.items() for x in xs + xs.upper()}
 # The canonical summed label's letter.
 _SUMMED = {"c": "I", "a": "T", "v": "A", "g": "P"}
 
+
+def space_of(label: str) -> str:
+    """ "c", "a", "v", "g" (general) or "k" (a fixed index)."""
+    return _SPACE[label[0]]
+
+
 # Tensor -> the axis permutations that leave it unchanged; none by default.
 _SWAP = ((0, 1, 2, 3), (1, 0, 3, 2))
 SYMMETRY = {
@@ -460,18 +466,19 @@ def hamiltonian() -> Expression:
     return one_body() + e(("P1", "P3"), ("P2", "P4"), g, coefficient=Fraction(1, 2))
 
 
-def labels(cls: str) -> tuple:
+def labels(cls: str, suffix: str = "") -> tuple:
     """A class's free labels in its amplitudes' order, `Sir` without its k:
-    the axes of a projection's result."""
-    return tuple(x for x in _TAU[cls][0] if x != "k")
+    the axes of a projection's result. `suffix`, digits, tells two apart."""
+    return tuple(x + suffix for x in _TAU[cls][0] if x != "k")
 
 
-def tau(cls: str, k: int | None = None) -> Expression:
-    """The class's operator at free labels, `labels(cls)`; `k` is `Sir`'s."""
+def tau(cls: str, k: int | None = None, suffix: str = "") -> Expression:
+    """The class's operator at free labels, `labels(cls, suffix)`; `k` is
+    `Sir`'s."""
     if (cls == "Sir") != (k is not None):
         raise ValueError("k is Sir's 0 or 1, and no other class's")
     upper, lower = _TAU[cls][1:] if k is None else _SIR[k]
-    return e(upper, lower)
+    return e([x + suffix for x in upper], [x + suffix for x in lower])
 
 
 def cluster(cls: str) -> Expression:
