@@ -13,6 +13,146 @@ A cargo package of its own outside the workspace (`fb-relativistic`), so
 neither gate builds it. It is developed in the `gpu-combined` cloud
 environment (`devtools/gpu-combined.sh`), which carries cargo and PySCF.
 
+## The verdict (#5461)
+
+Every prototype met its bar, and the measurements below say what ports:
+the DLU core Hamiltonian and its response-free gradient, the atomic X2C
+and AMFI blocks as per-element stamps, and a `[soc]` step whose default
+operator is AMFI. Every number in this section is quoted from the module's
+`notes/<module>.md`; none is new. Times are the cloud container's (4
+cores shared with sibling agents, no GPU, PySCF on 2 threads), `cargo
+test` in debug unless marked.
+
+### The prototypes, their checks and their errors
+
+| Module | The check | Bar | Largest seen | Time |
+|--------|-----------|-----|--------------|------|
+| [`pvp`](notes/pvp.md) | `p·Vp` and each `pV×p` vs `int1e_pnucp` / `int1e_pnucxp`, of the largest element | 1e-10 | 7.3e-16 (`p·Vp`), 4.9e-13 (`pV×p`, formaldehyde uncontracted) | 2.7 s; `pvp.py` 0.5 s |
+| [`pvp_gradient`](notes/pvp_gradient.md) | vs a central difference of `pvp` (the moved atom's terms), of the largest element | 1e-7 | 1.6e-10 (H2S uncontracted) | 8–10 s |
+| [`atomic`](notes/atomic.md) | `h_X2C` vs `sfx2c1e`, of the largest element; S, T, V, W | 1e-8; 1e-10 | 2.1e-15 (O); 4.4e-16 | 0.3 s |
+| [`x2c`](notes/x2c.md) | `h` (contracted) vs `sfx2c1e`; at `c × 1e4` vs `T + V` | 1e-8; 1e-7 | 5.1e-13 (water); 1.5e-10 (HBr) | 5.3 s |
+| [`x2c_gradient`](notes/x2c_gradient.md) | (a) vs a central difference of `⟨D, h⟩`; (b) the adjoints' dot-product test | 1e-7; 1e-8 | 7.9e-11 (H2S); 1.9e-9 (H2S) | 28–42 s |
+| [`dlu`](notes/dlu.md) | `AtomicX` vs PySCF's `atom1e`; `Dlu` vs `reference/dlu.py` | 1e-8 | 3.0e-14 (H2S); 6.4e-15 (HBr) | 1.9 s |
+| [`dlu_gradient`](notes/dlu_gradient.md) | vs a central difference of the DLU `h`, of the largest element | 1e-7 | 3.3e-11 (HBr) | 8.1 s; 0.56 s release |
+| [`spin_states`](notes/spin_states.md) | the brute-force generator's own checks (⟨S²⟩, Hermiticity, rotation invariance, …); the committed files vs a recomputation | 1e-12–1e-13; 1e-9 | 1.3e-14 (the orbitals' orthonormality); 1.1e-12 | 2–5 s a run |
+| [`spin_rdm`](notes/spin_rdm.md) | every density vs the brute force, absolute | 1e-12 | 2.8e-17 (seeded CAS(6,6)) | under 0.01 s |
+| [`soc`](notes/soc.md) | the 8 × 8 `H^SO`: seeded random `h`, absolute; Breit–Pauli, of the largest element | 1e-12; 1e-10 | 6.7e-16; 3.2e-13 (formaldehyde) | 0.34 s |
+| [`so2e`](notes/so2e.md) | `int2e_p1vxp1` and its J, K1, K2, of the largest element | 1e-10 | 9.0e-15 (Br, K2) | Br array 0.27 s, 0.08 s release; PySCF's Br 24.9 s |
+| [`amfi`](notes/amfi.md) | the block at a random and at the stamp density; `H^SO` through `soc` | 1e-10; 1e-8 | 5.9e-15 (Br); 2.2e-13 (formaldehyde) | 1.6 s |
+| [`x2c_soc`](notes/x2c_soc.md) | unscaled `h^k` vs numpy from PySCF's `X`, `R`; at `c × 100` vs Breit–Pauli | 1e-8; 1e-3 and `max T_μμ / c²` | 6.9e-14 (H2S); 9.3e-7 (H2S) | 3.4 s |
+
+The relativistic shift these are for (`notes/x2c.md`, RHF in contracted
+cc-pVDZ): −0.048663 hartree for water, −0.960149 for H2S and −24.656749
+for HBr.
+
+### The approximations' sizes
+
+**Atom-diagonal decoupling against the molecular X2C** (`notes/dlu.md`,
+`notes/dlu_gradient.md`; contracted cc-pVDZ, energies from a PySCF RHF
+over each core Hamiltonian, gradients the core Hamiltonian's part at the
+X2C density):
+
+| Molecule | max \|Δh\| relative, `AtomicX` | `Dlu` | ΔE `AtomicX` | ΔE `Dlu` | max \|Δg\| `Dlu` (relative) |
+|----------|------|------|------|------|------|
+| water | 9.1e-8 | 1.8e-6 | −6.1e-7 | +1.75e-5 | 1.21e-5 (2.0e-6) |
+| H2S | 1.9e-7 | 4.9e-7 | +8.4e-8 | +2.79e-5 | 3.73e-6 (5.3e-7) |
+| HBr | 7.4e-7 | 7.5e-7 | +1.0e-6 | +3.07e-5 | 2.69e-7 (2.6e-8) |
+
+(hartree, hartree/bohr.) `AtomicX` (PySCF's `atom1e`) keeps the molecular
+energy to about a microhartree, `Dlu` to 20–30 microhartree: 1e-6 of HBr's
+shift, 4e-4 of water's. The DLU gradient's error is at a ~1e-5
+hartree/bohr gradient tolerance for water and well under it for H2S and
+HBr. On one atom both are the molecular X2C exactly (to 6.4e-15).
+
+**Timing of the two gradients** (`notes/dlu_gradient.md`, release, like
+for like: `dlu_parts` + `dlu_gradient` against `x2c_gradient`): H2S
+6.4–7.9 ms against 12.7–15.5 ms over five runs; in one run water 6.7 ms
+against 8.0 ms and HBr 10.0 ms against 32.0 ms. The gap grows with the
+uncontracted size `N` (40, 55, 84).
+
+**AMFI against the full mean field** (`notes/amfi.md`, CASCI(4,3) in RHF
+orbitals, cc-pVDZ, SOC in cm⁻¹): AMFI is within 1.3–1.8 % of the full
+molecular mean field in formaldehyde and within 0.2–0.6 % in
+thioformaldehyde, and the heavy atom's own block carries almost all of the
+screening.
+
+**One-electron only against screened spin-orbit** (`notes/soc.md`,
+`notes/amfi.md`, `notes/x2c_soc.md`):
+
+| SOC (cm⁻¹) | one-electron, bare charges | AMFI | full mean field | X2C picture change | X2C + SNSO |
+|------------|------|------|------|------|------|
+| formaldehyde (S₀, T₁) | 79.76 | 47.69 | 48.32 | — | — |
+| formaldehyde (S₁, T₂) | 70.35 | 44.84 | 44.09 | — | — |
+| thioformaldehyde (S₀, T₁) | 180.42 | 142.54 | 143.33 | 178.69 | 155.91 |
+| thioformaldehyde (S₁, T₂) | 184.06 | 148.09 | 147.75 | — | — |
+
+The two-electron terms remove 36–40 % of the one-electron coupling in
+formaldehyde and 20–21 % in thioformaldehyde. SNSO removes 13 % on top of
+the picture change's 1 % for thioformaldehyde's (S₀, T₁), short of AMFI's
+21 %. The one literature value found (EOM-EE-CCSD with SOMF,
+arXiv:2612.05313, Table 4; a different method, basis and geometry) is 61.41
+and 51.48 cm⁻¹ for formaldehyde's two pairs, which puts the one-electron
+values 30 % and 37 % high, about what the mean field removes. For Br's ²P
+splitting (`notes/x2c_soc.md`, a one-configuration estimate, experiment
+3685 cm⁻¹) the uncontracted set gives 3886.4 (Breit–Pauli), 3648.3 (X2C)
+and 3439.8 (X2C + SNSO): the right size and ordering, not a test of SNSO.
+
+### The port plan
+
+| Piece | Destination | Waits on | Issue |
+|-------|-------------|----------|-------|
+| `⟨∂ₐμ\|V\|∂_bν⟩`, `p·Vp`, `pV×p` (`pvp`) | a module of `fb-integrals-host` | — | #5536 |
+| their nuclear derivatives (`pvp_gradient`) | a module of `fb-integrals-host` | #5536 | #5540 |
+| the atomic X2C per l (`atomic`) | a module of `fb-stamps`, computed when asked | — | #5537 |
+| one-centre spin-orbit integrals and the AMFI blocks (`so2e`, `amfi::block`) | modules of `fb-stamps`, baked under `data/amfi/` beside `data/sad/` | — | #5538 |
+| the DLU core Hamiltonian (`dlu`, `Decoupling::Dlu`) | `[core_hamiltonian] relativistic = "dlu"` in `fb-steps` | #5536, #5537 | #5541 |
+| its gradient (`dlu_gradient`): **the DLU gradient** | the one-electron gradient step in `fb-steps` | #5540, #5541 | #5542 |
+| the spin-difference and spin-flip densities (`spin_rdm`) | a host module of `fb-ci` | — | #5539 |
+| the `[soc]` step: Breit–Pauli and AMFI (`soc`, `amfi::operator`) | a step of `fb-steps` | #5536, #5538, #5539 | #5543 |
+| the X2C picture-changed operator with SNSO (`x2c_soc`) | a `[soc]` operator | #5541, #5543 | #5544 |
+
+**DLU or the response gradient: the DLU.** The DLU gradient is the exact
+gradient of its own energy with no eigenproblem differentiated; its
+energy is within 3.07e-5 hartree of the molecular X2C's and its gradient
+within 1.21e-5 hartree/bohr on these molecules, the error shrinking as
+the heavy atom dominates (HBr 2.69e-7); it took about half the response
+gradient's time for H2S (and 10.0 ms against 32.0 ms for HBr), and the gap
+grows with `N`.
+And the forward DLU needs no molecular eigenproblem at all, only each
+element's small per-l ones, which `fb-stamps` already solves for its
+atomic SCF. So the core Hamiltonian step offers `Dlu` alone. Not filed,
+and kept here: the molecular X2C (`x2c`), `AtomicX` (PySCF's `atom1e`,
+whose molecular `R` has no response-free gradient) and the response
+gradient (`x2c_gradient`). If one is ever ported, `x2c`'s forward
+decoupling is exposed from that module rather than copied, as
+`x2c_gradient` copies it here.
+
+The cleanups the milestone noted and did not file are folded into the
+ports they touch: #5536 and #5540 use `fb-integrals-host`'s own Boys and
+Hermite recurrences, so `pvp`'s symlinked Boys source and
+`pvp_gradient`'s second copies go; #5537 solves the atomic decoupling in
+`x2c`'s `(C_L, C_S − C_L)` variables rather than the literal
+`X = C_S C_L⁻¹` `atomic::x2c_block` keeps; #5538 uses `fb_stamps::one_center`'s
+`radial` directly rather than `so2e`'s copy; and the AMFI blocks are baked
+under `data/` by #5538, which `amfi` left to the port.
+
+### What was not done, and stays out
+
+- **The spin-free two-electron picture change** (amfX2C and its kind): the
+  X2C here is one-electron; the two-electron interaction is left in the
+  nonrelativistic picture.
+- **Finite nuclei**: every nucleus is a point charge.
+- **Property operators** under the picture change (multipoles, hyperfine,
+  the g-tensor): only the Hamiltonian and the spin-orbit operator are
+  transformed.
+- **DKH**: no Douglas–Kroll–Hess Hamiltonian of any order.
+- Not done inside the milestone and named in its notes: AMFI's screening
+  through `soc` for HBr and Br, which needs states the generator does not
+  have (only the Br atomic block is checked, `notes/amfi.md`); a
+  literature value for thioformaldehyde; and whether Boettger's Br 4p
+  factor screens too much or too little (`notes/x2c_soc.md`), which needs
+  a relativistic basis and `so2e` in the same orbitals.
+
 ## Running it
 
 In this directory:
@@ -61,7 +201,7 @@ generator and test; it touches neither of those files.
 | `amfi` | Atomic mean-field spin-orbit integrals | [notes/amfi.md](notes/amfi.md) |
 | `x2c_soc` | Spin-orbit coupling under the X2C picture change | [notes/x2c_soc.md](notes/x2c_soc.md) |
 
-A notes link is dangling until its module's issue lands.
+Every module's issue has landed; the verdict above is drawn from their notes.
 
 ## The molecules and the harness
 
