@@ -24,7 +24,9 @@
 //! - an exchange energy `−x Σ_PQ tr(D A_P D A_Q) (P|Q)⁻¹`, `A_P = (P|μν)`,
 //!   has `Γ_P = −2x D C_P D`, no product (`contract_gamma`), and
 //!   `Ω_PQ = x tr(D C_P D C_Q) = −½ Σ_μν Γ_P,μν C_Q,μν`. A closed shell is
-//!   `x = ¼` at the total density.
+//!   `x = ¼` at the total density, times the fraction of exact exchange the
+//!   SCF converged with ([`Scf::exchange`]); at a fraction of 0 neither is
+//!   built and the term is zero.
 //!
 //! **A caller's term** adds one number per coordinate, its
 //! [`GradientHook`]'s at the converged `D` ([`crate::hook`], "The gradient's
@@ -79,7 +81,8 @@ impl NuclearGradient {
 }
 
 /// The nuclear gradient of `scf`, [`crate::rhf::rhf`]'s of `molecule` in
-/// `basis` and `aux`. Its error is first order in the SCF's residual.
+/// `basis` and `aux`, at the exchange fraction `scf` converged with. Its
+/// error is first order in the SCF's residual.
 ///
 /// `hook` is called once, with the converged density: the derivative of
 /// whatever the SCF ran with beside `core_hamiltonian` ([`crate::hook`]'s
@@ -108,7 +111,12 @@ pub fn rhf_gradient(
         fit: &scf.fit,
     };
     system
-        .gradient(&scf.density, &weighted, &[&scf.density], 0.25)
+        .gradient(
+            &scf.density,
+            &weighted,
+            &[&scf.density],
+            0.25 * scf.exchange,
+        )
         .with_hook(hook, &scf.density)
 }
 
@@ -123,7 +131,8 @@ pub(crate) struct System<'a> {
 impl System<'_> {
     /// The gradient of `tr(D h) + ½ tr(D J[D]) − x Σ_σ tr(D_σ K[D_σ])` at
     /// the total `density`, the energy-weighted density `weighted` and the
-    /// exchange's densities `exchanged`, `x` their `factor`.
+    /// exchange's densities `exchanged`, `x` their `factor`; at 0 no exchange
+    /// is built.
     pub(crate) fn gradient(
         &self,
         density: &[f64],
@@ -135,7 +144,11 @@ impl System<'_> {
         let [kinetic, potential, overlap, nuclear] =
             one_electron_terms(self.basis, self.molecule, density, weighted);
         let coulomb = self.coulomb(density, &c);
-        let exchange = self.exchange(exchanged, factor, &c);
+        let exchange = if factor == 0.0 {
+            vec![0.0; nuclear_len(self.molecule)]
+        } else {
+            self.exchange(exchanged, factor, &c)
+        };
         let terms = [kinetic, potential, overlap, coulomb, exchange, nuclear];
         let mut total = vec![0.0; nuclear_len(self.molecule)];
         sum(

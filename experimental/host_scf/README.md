@@ -677,7 +677,9 @@ the factor the `Fit` now keeps:
 | Coulomb | the product `D_μν c_P`, `c_P = Σ C_P,μν D_μν` | `−½ c_P c_Q` |
 | exchange | `−½ (D C_P D)_μν` | `−½ Σ_μν Γ_P,μν C_Q,μν` |
 
-The fitting functions move with their atoms, so PySCF's
+The exchange row is times the fraction the SCF converged with,
+`Scf::exchange` (#5885); at 0 neither of its parts is built and its term is
+zero. The fitting functions move with their atoms, so PySCF's
 `auxbasis_response = True` is the same quantity.
 
 **The checks** (`tests/rhf_gradient.rs`, at SCFs converged to 1e-10, against
@@ -694,6 +696,15 @@ stencil. The three-point one's `h²` truncation at that step is past the bar
 on two of the three (2.7e-7, 1.7e-7, 8.8e-8), as `three_center_gradient`'s
 is. The times are debug, one run each. The test file is 9.4 s, the
 differences' 120 SCFs nearly all of it.
+
+At an exchange fraction (#5885), the same two bars, `rhf_gradient.py`'s
+`J − (x/2) K` in the SCF and in the gradient:
+
+| Molecule | x | largest component | vs the central difference | vs PySCF |
+|----------|---|-------------------|---------------------------|----------|
+| water | 0, 0.2 | 0.249182, 0.198147 | 3.6e-10, 3.7e-10 | 5.4e-12, 1.2e-11 |
+| formaldehyde | 0, 0.2 | 0.340085, 0.269371 | 4.5e-10, 4.9e-10 | 5.2e-11, 9.0e-12 |
+| h2s | 0, 0.2 | 0.165901, 0.136318 | 1.7e-9, 1.7e-9 | 1.9e-12, 1.7e-13 |
 
 `tests/common/mod.rs` holds what the gradients' tests share: the displaced
 molecule, the central difference and the invariances.
