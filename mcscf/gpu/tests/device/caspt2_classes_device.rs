@@ -1,19 +1,23 @@
 //! `fb_mcscf::caspt2::classes` on GPU 0 (tier 4; `docs/caspt2.md`, "The
-//! bars"): Sijrs, Sijr, Srsi, Srs and Sij at every case of
-//! `tests/data/caspt2/` (the converged, the CASCI and the seeded random
-//! ones, and the frozen O 1s), each from the oracle's f, E0 and B in its
-//! orbitals, and dm1 to dm3 of the case's CI vector on the host.
+//! bars"): the eight classes at every case of `tests/data/caspt2/` (the
+//! converged, the CASCI and the seeded random ones, and the frozen O 1s),
+//! each from the oracle's f, E0 and B in its orbitals, F^I from its h and
+//! B, dm1 to dm3 of the case's CI vector on the host, and dm4f by
+//! `fb_ci::rdm::rdm4_f` over the state's f_tu.
 //!
 //! - **The blocks** (`metric_and_fock_block_match_the_oracle`): S and A by
 //!   `class_block` against the oracle's metric and H0 at its tuple of
 //!   distinct external indices, within 1e-10, the same sums in another
 //!   order: the oracle's direct block is c S and c (A + (Δ + E0) S), c 2
-//!   for Sijr and Srsi and 1 for Srs and Sij (`classes`' module page).
-//!   Sijrs has no block: the oracle's H0 is its metric times Δ + E0, A = 0.
+//!   for Sijr and Srsi and 1 for the rest (`classes`' module page), its
+//!   labels PC's but Sr's, Si's and Sir's (`relabel`). Sijrs has no block: the oracle's H0 is its metric times
+//!   Δ + E0, A = 0.
 //! - **The uncoupled energies** (`uncoupled_energies_match_the_oracle`):
 //!   each class's `class_energy`, at the widest batch the scratch holds,
 //!   against the manifest's unshifted uncoupled energy, within 1e-9
-//!   hartree: the cut's kept range, one floor in both.
+//!   hartree: the cut's kept range, one floor in both; and their sum
+//!   against the oracle's eight summed, within the same 1e-9, the eight
+//!   misses' sum of terms each far under it.
 //! - **The batch** (`a_batch_of_one_is_the_widest`): each class at a
 //!   batch of one against the widest, within 1e-12 hartree in the same
 //!   run: the finish only reassociates the class's sum.
@@ -30,8 +34,9 @@
               not a task"
 )]
 
-use fb_ci::strings::StringSet;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+use fb_ci::rdm::{Parity, rdm4_f, rdm4_f_scratch_len};
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout as Scratch, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, syevd_lwork};
 use fb_mcscf::caspt2::classes::{block_scratch, class_block, class_energy, class_scratch};
 use fb_mcscf::caspt2::{Canonical, Inputs, Space};
@@ -50,14 +55,17 @@ const CASES: [&str; 7] = [
     "h2o_631g_cas44_casci",
     "h2o_631g_cas44_casscf_fc",
 ];
-/// The five classes, each with the factor of the oracle's direct block
+/// The eight classes, each with the factor of the oracle's direct block
 /// over S.
-const CLASSES: [(Class, f64); 5] = [
+const CLASSES: [(Class, f64); 8] = [
     (Class::Sijrs, 1.0),
     (Class::Sijr, 2.0),
     (Class::Srsi, 2.0),
     (Class::Srs, 1.0),
     (Class::Sij, 1.0),
+    (Class::Sir, 1.0),
+    (Class::Sr, 1.0),
+    (Class::Si, 1.0),
 ];
 /// S and H0 against the oracle's.
 const BLOCK: f64 = 1e-10;
@@ -154,6 +162,11 @@ struct Case {
     canonical: Canonical,
     e0: f64,
     fock: Vec<f64>,
+    /// F^I = h + Σ_i [2 (pq|ii) − (pi|iq)] over the whole core, `n_mo²`.
+    inactive: Vec<f64>,
+    /// The CI vector in `fb_ci`'s full layout, `[α][β]`, and its strings.
+    ci: Vec<f64>,
+    electrons: (usize, usize),
     /// B_aa, B_ca, B_va, B_cv and B_vc, `[x][y][Q]`, the correlated core's.
     blocks: [Vec<f64>; 5],
     rdms: [Vec<f64>; 3],
@@ -210,6 +223,26 @@ impl Case {
             out
         };
         let (cs, as_, vs) = ((c0, core), (a0, act), (v0, virt));
+        let h1 = npy(&inputs, "h1");
+        let eri = |p: usize, q: usize, r: usize, s: usize| -> f64 {
+            (0..aux)
+                .map(|x| b[x + aux * (p * m + q)] * b[x + aux * (r * m + s)])
+                .sum()
+        };
+        let inactive = (0..m * m)
+            .map(|k| {
+                let (p, q) = (k / m, k % m);
+                h1[p + m * q]
+                    + (0..n_core)
+                        .map(|i| 2.0 * eri(p, q, i, i) - eri(p, i, i, q))
+                        .sum::<f64>()
+            })
+            .collect();
+        let ci_npy = npy(&inputs, "ci");
+        let (na, nb) = (ci_count(act, electrons[0]), ci_count(act, electrons[1]));
+        let ci = (0..na * nb)
+            .map(|k| ci_npy[k / nb + na * (k % nb)])
+            .collect();
         Case {
             name,
             space,
@@ -223,9 +256,21 @@ impl Case {
                 block(cs, vs),
                 block(vs, cs),
             ],
-            rdms: rdms(act, (electrons[0], electrons[1]), &npy(&inputs, "ci")),
+            rdms: rdms(act, (electrons[0], electrons[1]), &ci_npy),
+            inactive,
+            ci,
+            electrons: (electrons[0], electrons[1]),
             record: c.clone(),
         }
+    }
+}
+
+/// The strings of `electrons` over `n` orbitals, one at none.
+fn ci_count(n: usize, electrons: usize) -> usize {
+    if n == 0 {
+        1
+    } else {
+        StringSet::new(n, electrons).unwrap().count()
     }
 }
 
@@ -247,16 +292,22 @@ fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<
 /// A case's arrays on GPU 0.
 struct OnCard {
     fock: DeviceBuf<f64>,
+    inactive: DeviceBuf<f64>,
     blocks: [DeviceBuf<f64>; 5],
     rdms: [DeviceBuf<f64>; 3],
+    /// dm4f, at least one double: `None` at no active orbital.
+    dm4f: Option<DeviceBuf<f64>>,
 }
 
 impl OnCard {
-    fn new(budget: &Budget<'_>, stream: &Stream, case: &Case) -> OnCard {
+    fn new(budget: &Budget<'_>, gpu: &GpuResources, case: &Case) -> OnCard {
+        let stream = gpu.stream();
         OnCard {
             fock: device(budget, stream, &case.fock),
+            inactive: device(budget, stream, &case.inactive),
             blocks: case.blocks.each_ref().map(|b| device(budget, stream, b)),
             rdms: case.rdms.each_ref().map(|r| device(budget, stream, r)),
+            dm4f: (case.space.counts.act > 0).then(|| dm4f(budget, gpu, case)),
         }
     }
 
@@ -277,12 +328,79 @@ impl OnCard {
             },
             fock: whole(&self.fock, case.fock.len()),
             canonical: &case.canonical,
+            inactive: whole(&self.inactive, case.inactive.len()),
             e0: case.e0,
             dm1: whole(dm1, case.rdms[0].len()),
             dm2: whole(dm2, case.rdms[1].len()),
             dm3: whole(dm3, case.rdms[2].len()),
-            dm4f: None,
+            dm4f: self.dm4f.as_ref().map(|d| whole(d, d.len())),
         }
+    }
+}
+
+/// dm4f of the case's CI vector over its f_tu, `fb_ci::rdm::rdm4_f`'s
+/// at one tile: the call a state makes to fill its inputs' slot.
+fn dm4f(budget: &Budget<'_>, gpu: &GpuResources, case: &Case) -> DeviceBuf<f64> {
+    let stream = gpu.stream();
+    let n = case.space.counts.act;
+    let (alpha, beta) = (
+        StringSet::new(n, case.electrons.0).unwrap(),
+        StringSet::new(n, case.electrons.1).unwrap(),
+    );
+    let mut at = Scratch::new();
+    let spans = (
+        at.span(DeviceStringSet::staging_len(&alpha)),
+        at.span(DeviceStringSet::staging_len(&beta)),
+    );
+    let tables = ledger();
+    tables.budget("tables").scratch(0, Kind::Device, at.bytes());
+    tables.finish(&["tables"], &[vec![]]).unwrap();
+    let lease = tables.lease("tables");
+    let strings = |table, set: &StringSet| {
+        let mut copy = DeviceStringSet::new(table, set);
+        let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(set));
+        drop(copy.upload(stream, set, staging).unwrap().sync().unwrap());
+        copy
+    };
+    let sets = (
+        strings(lease.device(0, spans.0), &alpha),
+        strings(lease.device(0, spans.1), &beta),
+    );
+    let (c, f) = (
+        device(budget, stream, &case.ci),
+        device(budget, stream, &case.canonical.f_act),
+    );
+    let mut out = budget.device::<f64>(0, n.pow(6));
+    let len = rdm4_f_scratch_len(n, case.ci.len(), case.ci.len(), Parity::None);
+    let mut work = budget.device::<f64>(0, len);
+    rdm4_f(
+        gpu,
+        (&sets.0, &sets.1),
+        (&part(&c, 0, case.ci.len()), Parity::None),
+        &f,
+        &mut out,
+        &mut work,
+    )
+    .unwrap();
+    stream.sync().unwrap();
+    out
+}
+
+/// PC's basis index of the oracle's label index `k` of `class`, its basis
+/// over `n` active orbitals: Sr's and Si's oracle (t, u, v) is PC's
+/// (u, t, v); Sir's oracle lays its two functions innermost, (t, u, k),
+/// and PC outermost, (k, t, u); every other class's is its own.
+fn relabel(class: Class, n: usize, k: usize) -> usize {
+    match class {
+        Class::Sr | Class::Si => {
+            let (t, u, v) = (k / (n * n), (k / n) % n, k % n);
+            (u * n + t) * n + v
+        }
+        Class::Sir => {
+            let (t, u, x) = (k / (2 * n), (k / 2) % n, k % 2);
+            (x * n + t) * n + u
+        }
+        _ => k,
     }
 }
 
@@ -306,7 +424,9 @@ fn energy(
     let d = match class {
         Class::Sijr | Class::Srsi => c.act,
         Class::Srs | Class::Sij => c.act * c.act,
-        _ => 0,
+        Class::Sr | Class::Si => c.act.pow(3),
+        Class::Sir => 2 * c.act * c.act,
+        Class::Sijrs => 0,
     };
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k)).unwrap();
     let (device, pinned) = class_scratch(class, &c, Batch::Width(0), lwork).unwrap();
@@ -337,7 +457,10 @@ fn delta(class: Class, case: &Case) -> f64 {
         Class::Sijr => ev[0] - ec[0] - ec[1],
         Class::Srsi => ev[0] + ev[1] - ec[0],
         Class::Srs => ev[0] + ev[1],
-        _ => -ec[0] - ec[1],
+        Class::Sij => -ec[0] - ec[1],
+        Class::Sir => ev[0] - ec[0],
+        Class::Sr => ev[0],
+        Class::Si => -ec[0],
     }
 }
 
@@ -360,7 +483,7 @@ fn metric_and_fock_block_match_the_oracle() {
     let on = gpu.stream();
     for name in CASES {
         let case = Case::read(name);
-        let card = OnCard::new(&budget, on, &case);
+        let card = OnCard::new(&budget, &gpu, &case);
         let inputs = card.inputs(&case);
         let dir = format!("caspt2/{name}");
         for (class, factor) in CLASSES {
@@ -392,10 +515,12 @@ fn metric_and_fock_block_match_the_oracle() {
             let mut host = Some(budget.pinned::<f64>(0, d * d));
             class_block(&gpu, class, &inputs, &mut host, &mut s, &mut a, &mut work).unwrap();
             let (s, a) = (read(&budget, on, &s), read(&budget, on, &a));
-            // The oracle's d × d are Fortran order; S and A row-major:
-            // compared element for element, S symmetric and A by the
-            // oracle's H0 symmetric to its 1e-12.
-            let at = |k: usize| (k % d) * d + k / d;
+            // The oracle's d × d are Fortran order over its labels; S and
+            // A row-major over PC's: compared element for element, S
+            // symmetric and A by the oracle's H0 symmetric to its 1e-12.
+            let n = case.space.counts.act;
+            let pc = |k: usize| relabel(class, n, k);
+            let at = |k: usize| pc(k % d) * d + pc(k / d);
             let s_t: Vec<f64> = (0..d * d).map(|k| factor * s[at(k)]).collect();
             let h_t: Vec<f64> = (0..d * d)
                 .map(|k| factor * (a[at(k)] + shift * s[at(k)]))
@@ -423,8 +548,9 @@ fn uncoupled_energies_match_the_oracle() {
     let gpu = gpu.lock().unwrap();
     for name in CASES {
         let case = Case::read(name);
-        let card = OnCard::new(&budget, gpu.stream(), &case);
+        let card = OnCard::new(&budget, &gpu, &case);
         let inputs = card.inputs(&case);
+        let (mut sum, mut want_sum) = (0.0, 0.0);
         for (class, _) in CLASSES {
             let want = case.record["energies"]["none"]["uncoupled"][format!("{class:?}")]
                 .as_f64()
@@ -436,7 +562,15 @@ fn uncoupled_energies_match_the_oracle() {
                 "{}: {class:?}'s uncoupled energy {got} off the oracle's {want} by {miss:e}",
                 case.name
             );
+            sum += got;
+            want_sum += want;
         }
+        let miss = (sum - want_sum).abs();
+        assert!(
+            miss <= ENERGY,
+            "{}: the eight uncoupled energies' sum {sum} off the oracle's {want_sum} by {miss:e}",
+            case.name
+        );
     }
 }
 
@@ -449,7 +583,7 @@ fn a_batch_of_one_is_the_widest() {
     let gpu = gpu.lock().unwrap();
     for name in ["h2o_631g_cas44_random", "h2o_631g_cas44_casscf_fc"] {
         let case = Case::read(name);
-        let card = OnCard::new(&budget, gpu.stream(), &case);
+        let card = OnCard::new(&budget, &gpu, &case);
         let inputs = card.inputs(&case);
         for (class, _) in CLASSES {
             let widest = energy(&budget, &gpu, class, &inputs, Batch::Budget);

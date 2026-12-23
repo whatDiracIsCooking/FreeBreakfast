@@ -9,9 +9,9 @@
 //!   blocks read through [`Space::block`], and E0 ([`Canonical::e0`]).
 //! - **A state's inputs** ([`Inputs`]): everything a class reads, the
 //!   MO blocks of B as `nevpt2::integrals` lays them out, the canonical
-//!   Fock and its energies, and the RDMs.
-//! - **The classes** ([`classes`]): Sijrs, Sijr, Srsi, Srs and Sij, each
-//!   one's metric and Fock block and its uncoupled energy.
+//!   Fock and its energies, F^I, and the RDMs and dm4f.
+//! - **The classes** ([`classes`]): the eight, each one's metric and Fock
+//!   block and its uncoupled energy.
 //!
 //! # The Fock
 //!
@@ -455,6 +455,10 @@ pub struct Inputs<'a> {
     pub fock: Part<'a, f64>,
     /// Its orbital energies and f_tu.
     pub canonical: &'a Canonical,
+    /// F^I = h + Σ_i [2 (pq|ii) − (pi|iq)] over the whole core, over the
+    /// canonical orbitals, `n_mo²`: the one-body part of H the right-hand
+    /// sides of Sr, Si and Sir read, at its blocks [`Space::block`]'s.
+    pub inactive: Part<'a, f64>,
     /// E0 of the state.
     pub e0: f64,
     /// The spin-summed 1-RDM ⟨E_pq⟩, `n_act²`.
@@ -463,7 +467,8 @@ pub struct Inputs<'a> {
     pub dm2: Part<'a, f64>,
     /// ⟨E_pq E_rs E_tu⟩, `n_act⁶`.
     pub dm3: Part<'a, f64>,
-    /// ⟨E_pq E_rs E_tu F⟩, `n_act⁶`, the contracted 4-RDM over f_tu;
-    /// `None` until it is built.
+    /// ⟨E_pq E_rs E_tu F⟩, `n_act⁶`, the contracted 4-RDM over f_tu
+    /// (`fb_ci::rdm::rdm4_f`'s): Sr's and Si's Fock blocks read it, and
+    /// refuse inputs that hold none.
     pub dm4f: Option<Part<'a, f64>>,
 }

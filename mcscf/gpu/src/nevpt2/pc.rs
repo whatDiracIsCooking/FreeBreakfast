@@ -250,7 +250,7 @@ pub(crate) fn sizes(class: Class, counts: &Counts) -> (usize, usize) {
 }
 
 /// The columns of a class's S₁, `d × n1` row-major: 0 with none.
-pub(super) fn n1(class: Class, n: usize) -> usize {
+pub(crate) fn n1(class: Class, n: usize) -> usize {
     match class {
         Class::Sr | Class::Si => n,
         Class::Sir => 1,
@@ -331,7 +331,7 @@ pub(crate) fn shares(class: Class) -> usize {
 }
 
 /// The C++'s string contracting a batch's `h1e_v` with t1 into `y`.
-pub(super) fn one_body(class: Class) -> Option<&'static str> {
+pub(crate) fn one_body(class: Class) -> Option<&'static str> {
     match class {
         Class::Sr => Some("ia,ak->ik"),
         Class::Si => Some("ai,ak->ik"),
@@ -386,7 +386,7 @@ pub(crate) fn t_dims(class: Class, n: usize, m: usize) -> Vec<usize> {
 }
 
 /// t1's extents, row-major `n1 × m`: Sir's a vector.
-pub(super) fn t1_dims(class: Class, n: usize, m: usize) -> Vec<usize> {
+pub(crate) fn t1_dims(class: Class, n: usize, m: usize) -> Vec<usize> {
     if class == Class::Sir {
         [m].to_vec()
     } else {
@@ -1710,7 +1710,7 @@ where
         reason = "the class, its matrices and its tenants"
     )]
     #[track_caller]
-    pub(super) fn regroup<'m>(
+    pub(crate) fn regroup<'m>(
         &self,
         class: Class,
         get: &impl Fn(Intermediate) -> Part<'m, f64>,
