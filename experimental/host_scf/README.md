@@ -219,11 +219,12 @@ runs; its own references are its own.
 The survey of `experimental/` (#5683), one row per directory: where its
 Hartree-Fock comes from, whether it builds in the cloud (a cargo package
 that links no GPU, kernel or system library), and whether it can take this
-crate's. Three can, each converted by its own issue of milestone 111, held
-to `### rhf`'s bars (the energy 1e-8 hartree, D 1e-6 of its largest
-element). Two of the three need a new PySCF reference: their committed
-goldens are over the exact four-centre integrals, 2e-5 hartree from the
-fitted energy on water, so the 1e-8 bar cannot hold against them.
+crate's. Three could, and since milestone 111 do, each converted by its own
+issue and held to `### rhf`'s bars (the energy 1e-8 hartree, D 1e-6 of its
+largest element); their rows say what they took before. Two of the three
+needed a new PySCF reference: their committed goldens were over the exact
+four-centre integrals, 2e-5 hartree from the fitted energy on water, so the
+1e-8 bar could not hold against them.
 
 | Directory | Its SCF today | Builds in the cloud | From `fb-host-scf`? |
 |-----------|---------------|---------------------|---------------------|
@@ -235,12 +236,12 @@ fitted energy on water, so the 1e-8 bar cannot hold against them.
 | `dag_transitive_closure` | none | no package (Python, HTML) | No SCF: a model of a DAG. |
 | `derivative_pass_share` | none, a seeded Γ | no, `fb-core-gpu` | No SCF: kernels timed. |
 | `diabatization` | none: the caller's state densities, seeded in its tests | yes | No: its densities are a CASSCF's or a CI's states'. |
-| `dlpno` | a PySCF golden (`mp2/reference/data/molecules/<name>/`): C, ε and E(RHF) of the DF-RHF over cc-pVDZ-JKFIT, the pipeline's input | yes, `dlpno/mp2` | **Yes, #5789** (`dlpno/mp2`): the same DF-RHF run by `rhf` on the six molecules, the golden its reference, then DLPNO-MP2 at zero thresholds from the computed orbitals. |
+| `dlpno` | this crate's; before #5789 a PySCF golden (`mp2/reference/data/molecules/<name>/`): C, ε and E(RHF) of the DF-RHF over cc-pVDZ-JKFIT, the pipeline's input | yes, `dlpno/mp2` | **Yes, #5789** (`dlpno/mp2`): the same DF-RHF run by `rhf` on the six molecules, the golden its reference (`tests/reference.rs`), and the DLPNO-MP2 pipeline from the computed orbitals. |
 | `dynamics` | none | yes | No SCF: a model cone. |
 | `faer_blas_lapack` | none | no, its `build.rs` links OpenBLAS | No SCF: eigensolvers timed on S and `(P\|Q)`. |
 | `full_eri_gradient` | a PySCF golden (`reference/data/<system>_density.npy`), the exact-integral RHF | no, `fb-core-gpu` | No: links, and its RHF is over the four-centre integrals, which this crate has not. |
 | `gemm` | none | no, `wwr-sys` | No SCF: a GEMM. |
-| `grid` | a PySCF golden (`tests/data/ks_<name>_dm.npy`), the converged RKS/PBE density E_xc, V_xc and their gradient are evaluated at | yes | **Yes, #5788**: a Kohn-Sham SCF, `ks::vxc` through the hook, which adds `V_xc + K/2` (a pure functional has no exact exchange). Against PySCF's DF-RKS, a new golden: the committed density is over exact J. #5594, which it waited on, is closed. |
+| `grid` | this crate's in `tests/kohn_sham.rs` (#5788); E_xc, V_xc and their gradient alone, at a PySCF golden (`tests/data/ks_<name>_dm.npy`), a converged RKS/PBE density | yes | **Yes, #5788**: a Kohn-Sham SCF, `ks::vxc` through the hook, which adds `V_xc + K/2` (a pure functional has no exact exchange). Against PySCF's DF-RKS, a new golden: the committed density is over exact J. #5594, which it waited on, is closed. |
 | `handle_ring` | none | no, `wwr-sys` | No SCF: BLAS handles. |
 | `host_scf` | itself | yes | This crate. |
 | `invariant_nevpt2` | PySCF, the start of its DF-SA-CASSCF | no package (Python) | No: Python, and a CASSCF. |
@@ -260,7 +261,7 @@ fitted energy on water, so the 1e-8 bar cannot hold against them.
 | `rayon_npy_direct` | none | yes | No SCF: file writes. |
 | `rayon_npy_mmap` | none | yes | No SCF: file writes. |
 | `rdm3_digests` | a `free-breakfast` device run's CASSCF root, beside random vectors | no, `fb-core-gpu`, `fb-ci` | No: links, and a CASSCF. |
-| `relativistic` | PySCF goldens: the RHF energies over the X2C, `AtomicX` and DLU core Hamiltonians (`reference/data/{x2c,dlu}/summary.json`), the X2C-RHF densities of its two gradient comparisons, and the RHF under `spin_states`' CASCI | yes | **Yes, #5787**: `rhf` over each core Hamiltonian, by the `core` argument, on water, H2S and HBr. Against PySCF's DF-RHF, a new golden: the committed energies are over exact integrals. The CASCI states stay golden (no CASCI here), and so does HI (no iodine in cc-pVDZ-JKFIT). |
+| `relativistic` | this crate's; before #5787 PySCF goldens: the RHF energies over the X2C, `AtomicX` and DLU core Hamiltonians (`reference/data/{x2c,dlu}/summary.json`), the X2C-RHF densities of its two gradient comparisons, and, still, the RHF under `spin_states`' CASCI | yes | **Yes, #5787**: `rhf` over each core Hamiltonian, by the `core` argument, on water, H2S and HBr. Against PySCF's DF-RHF, a new golden: the committed energies are over exact integrals. The CASCI states stay golden (no CASCI here), and so does HI (no carried JKFIT set has iodine). The fit is def2-universal-JKFIT: cc-pVDZ-JKFIT has no g shell for Br's 3d exchange (#5792). |
 | `rocblas_gfx1200` | none | no, hipBLAS by `run.sh` | No SCF: two rocBLAS faults. |
 | `sad_factor` | none; the SAD stamps' atomic SCF is `fb-stamps`' | yes | No molecular SCF: it factors the guess `rhf` starts from. |
 | `scattering` | PySCF, the start of its SA-CASSCF | no package (Python) | No: Python, and a CASSCF. |

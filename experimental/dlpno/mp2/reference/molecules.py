@@ -19,11 +19,15 @@ then compares with `data/`):
   the nuclear repulsion and the canonical frozen-core DF-MP2 correlation
   energy over the same fitting set.
 
-The SCF stops at 1e-10 in the energy (`CONV_TOL`) from PySCF's default
-guess. The DF-MP2 energy is computed here in numpy from the stored C and
-ε, over the same three-index integrals and metric the SCF used, so the
-golden is the canonical energy of exactly the orbitals Rust reads; PySCF's
-own `DFMP2` on the same SCF is computed beside it and must agree to 1e-10.
+The SCF stops at 1e-12 in the energy (`CONV_TOL`) and 1e-9 in the orbital
+gradient's norm (`CONV_TOL_GRAD`) from PySCF's default guess. The gradient
+is what bounds the orbitals: C and the DF-MP2 energy are first order in it
+where E(RHF) is second, and the energy alone at 1e-10 left the correlation
+energies 1e-9 to 1e-8 hartree from the converged ones (#5789). The DF-MP2
+energy is computed here in numpy from the stored C and ε, over the same
+three-index integrals and metric the SCF used, so the golden is the
+canonical energy of exactly the orbitals stored; PySCF's own `DFMP2` on the
+same SCF is computed beside it and must agree to 1e-10.
 
 The geometries: water at its experimental equilibrium (r = 0.9572 Å, 104.52°);
 the water dimer built from two rigid copies of that monomer in the
@@ -52,7 +56,8 @@ import time
 import common
 import numpy as np
 
-CONV_TOL = 1e-10
+CONV_TOL = 1e-12
+CONV_TOL_GRAD = 1e-9
 # --check's bar: the SCF's stopping tolerance (energies) and what a rerun
 # on the same box reproduces of C (a fresh SCF bounds C only to about the
 # tolerance's square root, but the run is deterministic).
@@ -221,6 +226,7 @@ def generate(name: str, data: pathlib.Path) -> str:
 
     mf = scf.RHF(tree.mol).density_fit(auxbasis=aux.basis)
     mf.conv_tol = CONV_TOL
+    mf.conv_tol_grad = CONV_TOL_GRAD
     mf.kernel()
     assert mf.converged, name
     assert mf.with_df.auxmol.nao == aux.nao, name
@@ -253,6 +259,7 @@ def generate(name: str, data: pathlib.Path) -> str:
             "e_nuc": float(tree.mol.energy_nuc()),
             "e_corr_df_mp2": e_corr,
             "conv_tol": CONV_TOL,
+            "conv_tol_grad": CONV_TOL_GRAD,
         },
         data,
     )

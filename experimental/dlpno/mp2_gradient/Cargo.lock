@@ -329,6 +329,7 @@ dependencies = [
  "fb-basis",
  "fb-core",
  "fb-grid",
+ "fb-host-scf",
  "fb-integrals-host",
  "fb-io",
  "fb-stamps",

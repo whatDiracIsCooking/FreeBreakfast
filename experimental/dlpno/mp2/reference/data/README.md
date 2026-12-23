@@ -14,7 +14,7 @@ run-dependent, so a rerun reproduces its files; each file is under 3 MB.
 - `molecules/<name>/golden.json`: the header: `nao`, `nmo`, `naux`,
   `n_frozen`, `n_occupied`, each array's `shapes`, `e_rhf`, `e_nuc`,
   `e_corr_df_mp2` (canonical frozen-core DF-MP2 over cc-pVDZ-JKFIT) and the
-  SCF's `conv_tol`.
+  SCF's `conv_tol` and `conv_tol_grad`.
 - `molecules/<name>/s.npy`: the AO overlap, `nao × nao`.
 - `molecules/<name>/c.npy`: the DF-RHF orbitals, `nao × nmo`, core,
   valence, virtual; each column's largest element positive.

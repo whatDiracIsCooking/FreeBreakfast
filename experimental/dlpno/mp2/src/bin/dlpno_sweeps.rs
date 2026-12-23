@@ -110,7 +110,7 @@ fn main() -> ExitCode {
 
 fn run(name: &str) -> fb_core::error_handling::Result<()> {
     let molecule = molecules::load(name)?;
-    let golden = molecule.golden()?.e_corr_df_mp2;
+    let golden = molecule.golden()?.e_corr_df_mp2.expect("a golden has it");
     let mut runs = Runs {
         molecule: &molecule,
         done: Vec::new(),

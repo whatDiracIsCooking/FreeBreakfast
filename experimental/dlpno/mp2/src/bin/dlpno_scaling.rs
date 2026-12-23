@@ -65,7 +65,9 @@ struct Row {
     sizes: Sizes,
 }
 
-/// Steps 1 to 4 of [`dlpno_mp2`] with the same calls in the same order:
+/// Steps 1 to 4 of [`dlpno_mp2`] with the same calls in the same order,
+/// from the golden's orbitals (the computed ones to the SCFs' convergence,
+/// `tests/reference.rs`), so that no second SCF is run for the counts:
 /// the LMOs, the PAOs, the DOIs, the pair list and every map.
 ///
 /// # Errors
@@ -225,7 +227,7 @@ fn run(dir: &Path) -> Result<()> {
             nao: golden.nao,
             naux: golden.naux,
             n_valence: golden.n_valence(),
-            golden: golden.e_corr_df_mp2,
+            golden: golden.e_corr_df_mp2.expect("a golden has it"),
             sizes: sizes(&molecule, &thresholds)?,
             energy,
         });

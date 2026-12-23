@@ -72,7 +72,8 @@ fn every_golden_has_its_headers_shapes() {
             "{}",
             test.name
         );
-        assert!(golden.e_corr_df_mp2 < 0.0, "{}", test.name);
+        let e_corr = golden.e_corr_df_mp2.unwrap();
+        assert!(e_corr < 0.0, "{}", test.name);
         println!(
             "{:13} nao {:3} naux {:4} occ {:2} frozen {} E(RHF) {:.10} E_corr {:.10}",
             test.name,
@@ -81,7 +82,7 @@ fn every_golden_has_its_headers_shapes() {
             golden.n_occupied,
             golden.n_frozen,
             golden.e_rhf,
-            golden.e_corr_df_mp2
+            e_corr
         );
     }
 }

@@ -10,7 +10,7 @@ name = "fb_dlpno_mp2"
 path = "src/lib.rs"
 
 # The whole milestone's dependency set, fixed here (#5522) so that no later
-# module touches this file or Cargo.lock.
+# module of it touches this file or Cargo.lock.
 [dependencies]
 # Each module's preconditions, written with fb-core's value checks.
 contracts = "0.6.11"
@@ -23,6 +23,8 @@ contracts = "0.6.11"
 fb-basis = { path = "../../../basis" }
 fb-core = { path = "../../../core/host" }
 fb-grid = { path = "../../grid" }
+# The closed-shell DF-RHF the pipeline starts from (#5789).
+fb-host-scf = { path = "../../host_scf" }
 fb-integrals-host = { path = "../../../integrals/host" }
 fb-io = { path = "../../../io" }
 fb-stamps = { path = "../../../stamps" }

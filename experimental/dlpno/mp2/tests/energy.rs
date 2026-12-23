@@ -7,7 +7,8 @@
 //!   the global fit and local MP2 is invariant to the occupied rotation,
 //!   so this is equality: the bar is the residual's stopping tolerance
 //!   (1e-9 on the largest element) through the energy's quadratic
-//!   dependence, with the golden SCF's 1e-10.
+//!   dependence, with both SCFs' (the pipeline's own and the golden's)
+//!   1e-9 residual, first order in the correlation energy.
 //! - **defaults** on n-octane: between [`RECOVERY_FLOOR`] and
 //!   [`RECOVERY_CEILING`] of the golden, paper I's stated recovery (an
 //!   estimate). Its per-stage wall times are printed, not gated.
@@ -34,7 +35,7 @@ const RECOVERY_CEILING: f64 = 1.0005;
 
 fn run(name: &str, thresholds: &Thresholds) -> (Energy, f64) {
     let molecule = molecules::load(name).unwrap();
-    let golden = molecule.golden().unwrap().e_corr_df_mp2;
+    let golden = molecule.golden().unwrap().e_corr_df_mp2.unwrap();
     let energy = dlpno_mp2(&molecule, thresholds).unwrap();
     report(name, &energy, golden);
     (energy, golden)

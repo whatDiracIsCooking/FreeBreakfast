@@ -4,9 +4,10 @@
 //! order and the wall times. A higher method (`../ccsd`) calls the stages
 //! itself, with its own thresholds and more than once.
 //!
-//! 1. [`orbitals()`]: C and ε from the molecule's golden; [`localize`] the
-//!    valence orbitals (the LMOs, their centroids and `F_ij`);
-//! 2. and, in the same stage, [`Paos::new`], the redundant PAOs; [`doi`]
+//! 1. [`orbitals()`]: C and ε from the molecule's own DF-RHF
+//!    ([`TestMolecule::computed`]); [`localize()`] the valence orbitals (the
+//!    LMOs, their centroids and `F_ij`);
+//! 2. and, in the same stage, [`Paos::new`], the redundant PAOs; [`doi()`]
 //!    `DOI(i, μ̃)` and `DOI(i, j)` on [`doi::grid`]; the Coulomb metric;
 //! 3. [`pairs`]: [`prescreen`]'s pair list and `ΔE_DIP`;
 //! 4. [`domains()`]: every map ([`Domains::new`]), at a pair list;
@@ -47,7 +48,9 @@ use crate::transform::{TransformMaps, Transformed, transform};
 /// Wall time of each stage of [`dlpno_mp2`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Timings {
-    /// Reading the golden and the bases, Foster–Boys.
+    /// The DF-RHF the pipeline starts from: no part of [`Timings::total`].
+    pub scf: Duration,
+    /// Reading the bases, Foster–Boys.
     pub localize: Duration,
     /// The redundant PAOs.
     pub pao: Duration,
@@ -68,7 +71,7 @@ pub struct Timings {
 }
 
 impl Timings {
-    /// Every stage summed.
+    /// Every stage of the DLPNO-MP2 summed: the SCF it starts from is apart.
     #[must_use]
     pub fn total(&self) -> Duration {
         self.localize
@@ -144,8 +147,8 @@ impl Energy {
 /// Column-major arrays; occupied indices run over the valence LMOs.
 #[derive(Clone, Debug)]
 pub struct Orbitals {
-    /// The SCF golden.
-    pub golden: Golden,
+    /// The reference, computed: C, ε, S and the counts.
+    pub reference: Golden,
     /// The orbital basis, placed.
     pub basis: BasisSet,
     /// The fitting set, placed.
@@ -168,7 +171,7 @@ pub struct Orbitals {
     pub ao_atoms: Vec<usize>,
     /// The atom of each aux function.
     pub aux_atoms: Vec<usize>,
-    /// Wall times of `localize`, `pao`, `doi` and, under `transform`, the
+    /// Wall times of `scf`, `localize`, `pao`, `doi` and, under `transform`, the
     /// metric; the other stages zero.
     pub timings: Timings,
 }
@@ -183,7 +186,7 @@ impl Orbitals {
     /// AOs, and so redundant PAOs.
     #[must_use]
     pub fn nao(&self) -> usize {
-        self.golden.nao
+        self.reference.nao
     }
 
     /// Atoms.
@@ -209,29 +212,30 @@ impl Clock {
     }
 }
 
-/// Steps 1 and 2: `molecule`'s golden reference, its Foster–Boys LMOs, the
+/// Steps 1 and 2: `molecule`'s DF-RHF reference, its Foster–Boys LMOs, the
 /// PAOs, both differential overlap matrices and the Coulomb metric.
 ///
 /// # Errors
 ///
-/// A golden or basis that cannot be read, Foster–Boys not converging, a PAO
+/// A basis that cannot be read, the SCF or Foster–Boys not converging, a PAO
 /// with no norm, a grid that cannot be built.
 pub fn orbitals(molecule: &TestMolecule) -> Result<Orbitals> {
     let mut timings = Timings::default();
     let mut clock = Clock::start();
 
     // 1. The reference and the LMOs.
-    let golden = molecule.golden()?;
+    let reference = molecule.computed()?;
+    timings.scf = clock.lap();
     let basis = molecule.basis()?;
     let aux = molecule.aux_basis()?;
-    let n = golden.n_valence();
+    let n = reference.n_valence();
     let origin = charge_center(&molecule.molecule);
     let dipoles = dipole_integrals(&basis, origin);
     let lmos = localize(
         &dipoles,
-        golden.nao,
-        golden.valence(),
-        golden.valence_energies(),
+        reference.nao,
+        reference.valence(),
+        reference.valence_energies(),
         origin,
         &localize::Options::default(),
     )?;
@@ -242,10 +246,10 @@ pub fn orbitals(molecule: &TestMolecule) -> Result<Orbitals> {
     let ao_atoms = pao::ao_atoms(&basis);
     let aux_atoms = pao::ao_atoms(&aux);
     let paos = Paos::new(
-        &golden.s,
-        &golden.c,
-        &golden.mo_energy,
-        golden.n_occupied,
+        &reference.s,
+        &reference.c,
+        &reference.mo_energy,
+        reference.n_occupied,
         ao_atoms.clone(),
     )?;
     timings.pao = clock.lap();
@@ -257,7 +261,7 @@ pub fn orbitals(molecule: &TestMolecule) -> Result<Orbitals> {
     let metric = fb_integrals_host::df_metric::metric(&aux);
     timings.transform = clock.lap();
     Ok(Orbitals {
-        golden,
+        reference,
         basis,
         aux,
         dipoles,
@@ -310,7 +314,7 @@ pub fn domains(orbitals: &Orbitals, pair_list: &SparseMap, thresholds: &Threshol
             n_atoms: orbitals.n_atoms(),
             lmo: &orbitals.lmos.coefficients,
             pao: &orbitals.paos.coefficients,
-            overlap: &orbitals.golden.s,
+            overlap: &orbitals.reference.s,
             doi: &orbitals.doi_pao,
             pair_list,
             ao_atoms: &orbitals.ao_atoms,
@@ -549,14 +553,14 @@ pub fn assemble(
     }
 }
 
-/// The frozen-core DLPNO-MP2 correlation energy of `molecule` (its golden
-/// reference, cc-pVDZ and cc-pVDZ-JKFIT) at `thresholds`: the stage
+/// The frozen-core DLPNO-MP2 correlation energy of `molecule` (over its own
+/// DF-RHF, cc-pVDZ and cc-pVDZ-JKFIT) at `thresholds`: the stage
 /// functions above, in order.
 ///
 /// # Errors
 ///
-/// A golden or basis that cannot be read, and every module's numerical
-/// failure: Foster–Boys or the residual not converging, an
+/// A basis that cannot be read, and every module's numerical failure: the
+/// SCF, Foster–Boys or the residual not converging, an
 /// eigendecomposition, a local metric block that is not positive definite.
 pub fn dlpno_mp2(molecule: &TestMolecule, thresholds: &Thresholds) -> Result<Energy> {
     let orbitals = orbitals(molecule)?;
