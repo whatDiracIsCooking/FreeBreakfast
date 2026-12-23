@@ -46,6 +46,9 @@ use crate::steps::nevpt2::options::{Contraction, name};
 
 /// `nevpt2_response.json`'s name.
 pub(super) const RECORD: &str = "nevpt2_response.json";
+/// The states' Z and z files.
+pub(super) const Z_ORBITAL: &str = "nevpt2_z_orbital.npy";
+pub(super) const Z_CI: &str = "nevpt2_z_ci.npy";
 
 /// One class in the record.
 #[derive(Serialize, Deserialize)]
@@ -254,13 +257,13 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutp
     };
     files.extend::<[File<Nevpt2ResponseOutput>; 6]>([
         File::device(
-            "nevpt2_z_orbital.npy",
+            Z_ORBITAL,
             each(Vec::from([count])),
             |out| std::slice::from_ref(&out.z_o),
             |out| std::slice::from_mut(&mut out.z_o),
         ),
         File::device(
-            "nevpt2_z_ci.npy",
+            Z_CI,
             each(Vec::from([dim])),
             |out| std::slice::from_ref(&out.z_c),
             |out| std::slice::from_mut(&mut out.z_c),

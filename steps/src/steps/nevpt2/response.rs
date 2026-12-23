@@ -18,6 +18,7 @@ mod parts;
 pub(in crate::steps) mod prelude;
 mod qd;
 mod qd_record;
+mod start;
 pub(in crate::steps) mod tenants;
 mod walks;
 
@@ -28,7 +29,6 @@ use fb_core_gpu::{device::part, scope};
 use fb_mcscf::nevpt2::adjoint::Built;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
-use fb_mcscf::orbital_pairs::Pairs;
 
 use super::Nevpt2Step;
 use super::{options::Contraction, tenants::space};
@@ -39,15 +39,15 @@ use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::densities::Nevpt2;
 use crate::steps::eri::EriStep;
 use crate::steps::nac::Nac;
+use crate::steps::overlap::OverlapStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 pub(crate) use coupling::Coupling;
 pub(crate) use edge::Gaps;
 use files::{files, report};
 use keep::keep;
 pub(crate) use nac::{solves_state, states as coupling_states};
-pub use options::Nevpt2ResponseTable;
+pub use options::{Nevpt2ResponseStart, Nevpt2ResponseTable};
 pub use output::Nevpt2ResponseOutput;
-use output::Report;
 use prelude::{Point, prelude};
 pub(in crate::steps::nevpt2) use qd::{multipliers, spectrum};
 use tenants::{functional, layout};
@@ -108,7 +108,7 @@ pub struct Nevpt2ResponseStep;
 impl Step<MainBus> for Nevpt2ResponseStep {
     const NAME: &'static str = "nevpt2_response";
     type Output = Nevpt2ResponseOutput;
-    type Reads = (EriStep, CoreHamiltonianStep, CasscfStep);
+    type Reads = (EriStep, CoreHamiltonianStep, CasscfStep, OverlapStep);
     type Request = ();
 
     fn slot(bus: &MainBus) -> &Slot<Nevpt2ResponseOutput> {
@@ -142,40 +142,17 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         shared.config.refuse_conventional(Self::NAME)?;
         aux_basis::<Self>(shared)?;
         let (space, sets) = space(shared)?;
-        let (d, a, nc, _lowerings) = (&shared.dims, space.n_act, space.n_core, Lowerings::scope());
-        let (n, q) = (d.n_ao, d.eri.n_aux);
+        let _lowerings = Lowerings::scope();
         let contraction = shared.options::<Nevpt2Step>().contraction;
-        let t = layout(shared, &space, &sets, contraction == Contraction::Pc, |k| {
+        let mut t = layout(shared, &space, &sets, contraction == Contraction::Pc, |k| {
             shared.syevd_lwork(budget, k)
         })?;
+        start::Spans::new(shared, &mut t.pinned);
         t.declare(budget);
         step_files::declare_staging::<Self>(shared, budget);
         lock_eri_and_every_gpu(budget);
-        let count = Pairs::new(n, nc, a)?.count();
-        let dim = sets.0.count() * sets.1.count();
-        let (r, qd) = qd::budget(shared, budget)?;
-        let states = qd.as_ref().map_or(1, |q| q.states.len());
-        let coupling = nac::budget(shared, budget, (r, dim, count, q));
-        // h_PQ's are a coupling's own: a coupling alone's states are empty.
-        let state = usize::from(nac::solves_state(&shared.config)) * states;
-        Ok(Nevpt2ResponseOutput {
-            contraction,
-            frozen: functional(shared, &space).frozen,
-            z_o: budget.device(GPU0, state * count),
-            z_c: budget.device(GPU0, state * r * dim),
-            zc: budget.heap(state * n * n),
-            h_bar: budget.heap(state * n * n),
-            lambda: budget.heap(state * q * n * n),
-            x: budget.heap(state * n * n),
-            classes: budget.heap(8 * states),
-            dropped: budget.heap(8 * states),
-            report: (0..states).map(|_| Report::default()).collect(),
-            residuals: budget.heap(if t.dynamic.is_some() { r } else { 0 }),
-            kept: dynamic::kept::Kept::budget(&shared.config, budget, (r, dim, count)),
-            qd,
-            coupling,
-            rho: None,
-        })
+        let dynamic = t.dynamic.is_some();
+        output::budget(shared, budget, (&space, &sets), (contraction, dynamic))
     }
 
     /// The class doc's stages; its scopes `point` and `lagrangian`.
@@ -199,7 +176,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let dims = &shared.dims;
         let (space, sets) = space(shared)?;
         let pc = out.contraction == Contraction::Pc;
-        let t = layout(shared, &space, &sets, pc, |k| held.gpu(GPU0).syevd_lwork(k))?;
+        let mut t = layout(shared, &space, &sets, pc, |k| held.gpu(GPU0).syevd_lwork(k))?;
+        let carried = start::Spans::new(shared, &mut t.pinned);
         let (n, a, nc) = (dims.n_ao, space.n_act, space.n_core);
         let (m, dim) = (n, sets.0.count() * sets.1.count());
         let f = functional(shared, &space);
@@ -268,6 +246,14 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         (&mut host_info, &mut info, &mut perturbers[..]),
                     )?;
                     lagrange.hold_forward(); // h, B and the roots stay put until `roots.keep`
+                    // `start = "input"`: the last step's columns here, its ρ H̃'s.
+                    let vectors_here = (c, vectors, weights);
+                    let carried =
+                        start::carry(view, held, (carried, scratch), vectors_here, &spectrum.2)?;
+                    if let Some(rho) = carried.as_ref().map(|s| s.rho) {
+                        relaxed = relaxed.probed(rho);
+                    }
+                    let column = |j: usize| carried.as_ref().map(|s| s.column(j));
                     let mut coupling = t.coupling;
                     let mut end = (coupling.as_mut().and_then(|s| s.end.take()))
                         .or(t.end)
@@ -285,7 +271,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             (floor, &counts, ((at, k, pq), mult_ediff), &mut dynamic),
                             &spectrum,
                             (edge.as_mut(), sigma),
-                            (&mut relaxed, diagonal, tolerance),
+                            (&mut relaxed, diagonal, tolerance, column(at)),
                             (&mut h_bar, &mut x),
                             (&mut h_zo[..], &mut h_zc[..]),
                             (&mut host_info, &mut info, &mut perturbers[..]),
@@ -307,7 +293,12 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             ((nc, a), (e_core, into)),
                             (floor, &counts, mult_ediff, &mut dynamic),
                             (&spectrum, solves_state, walked.take()),
-                            (&mut relaxed, diagonal, tolerance),
+                            (
+                                &mut relaxed,
+                                diagonal,
+                                tolerance,
+                                carried.as_ref().map(start::Start::coupling),
+                            ),
                             (&mut h_bar, &mut x),
                             (&mut h_zo[..], &mut h_zc[..], staged),
                             (&mut host_info, &mut info, &mut perturbers[..]),

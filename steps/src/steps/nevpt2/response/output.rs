@@ -8,10 +8,19 @@ use fb_core_gpu::device::{DeviceSlice, Part, part};
 use fb_mcscf::zvector::rotating_pairs;
 use serde::{Deserialize, Serialize};
 
+use fb_ci::strings::StringSet;
+use fb_core::error_handling::Result;
+use fb_core_gpu::budget::Budget;
+use fb_mcscf::orbital_pairs::Pairs;
+
 use super::coupling::Coupling;
 use super::dynamic::kept::Kept;
 use super::qd::Qd;
+use super::tenants::functional;
+use crate::bus::Shared;
+use crate::steps::GPU0;
 use crate::steps::nevpt2::options::Contraction;
+use crate::steps::selection::Space;
 
 /// The NEVPT2 Lagrangian's answer, of a one-root CASSCF's state or of each
 /// QD state of a state average (`[gradient] roots`, in the list's order):
@@ -56,6 +65,53 @@ pub struct Nevpt2ResponseOutput {
     /// H̃'s ρ after the step's last solve, every solve's on it; none
     /// where no probe ran, or loaded from a record without it.
     pub(super) rho: Option<f64>,
+}
+
+/// The `Output` `mem_budget` allocates over `space` and its strings
+/// `sets`, at `contraction`, with each root's residual where the weights
+/// are `dynamic`: one state's fields a state (none of a coupling alone),
+/// and the QD and coupling parts ([`super::qd::budget`],
+/// [`super::nac::budget`]).
+///
+/// # Errors
+/// [`Pairs::new`]'s and [`super::qd::budget`]'s.
+pub(super) fn budget(
+    shared: &Shared,
+    budget: &Budget<'_>,
+    (space, sets): (&Space, &(StringSet, StringSet)),
+    (contraction, dynamic): (Contraction, bool),
+) -> Result<Nevpt2ResponseOutput> {
+    let (n, q, nc, a) = (
+        shared.dims.n_ao,
+        shared.dims.eri.n_aux,
+        space.n_core,
+        space.n_act,
+    );
+    let count = Pairs::new(n, nc, a)?.count();
+    let dim = sets.0.count() * sets.1.count();
+    let (r, qd) = super::qd::budget(shared, budget)?;
+    let states = qd.as_ref().map_or(1, |q| q.states.len());
+    let coupling = super::nac::budget(shared, budget, (r, dim, count, q));
+    // h_PQ's are a coupling's own: a coupling alone's states are empty.
+    let state = usize::from(super::nac::solves_state(&shared.config)) * states;
+    Ok(Nevpt2ResponseOutput {
+        contraction,
+        frozen: functional(shared, space).frozen,
+        z_o: budget.device(GPU0, state * count),
+        z_c: budget.device(GPU0, state * r * dim),
+        zc: budget.heap(state * n * n),
+        h_bar: budget.heap(state * n * n),
+        lambda: budget.heap(state * q * n * n),
+        x: budget.heap(state * n * n),
+        classes: budget.heap(8 * states),
+        dropped: budget.heap(8 * states),
+        report: (0..states).map(|_| Report::default()).collect(),
+        residuals: budget.heap(if dynamic { r } else { 0 }),
+        kept: Kept::budget(&shared.config, budget, (r, dim, count)),
+        qd,
+        coupling,
+        rho: None,
+    })
 }
 
 /// The run's scalars.
@@ -177,6 +233,19 @@ impl Nevpt2ResponseOutput {
                 [r.residuals, r.tolerances],
             )
         })
+    }
+
+    /// H̃'s products over the step's Z-vectors, each state's and a
+    /// coupling's, a probe column's not among them: a coupling alone's
+    /// report is its h_PQ's, counted once.
+    #[must_use]
+    pub fn products(&self) -> usize {
+        let states: usize = match &self.coupling {
+            Some(_) if self.z_o.is_empty() => 0,
+            _ => self.report.iter().map(|r| r.products).sum(),
+        };
+        let coupling = (self.coupling.as_ref()).map_or(0, |k| k.report.products.iter().sum());
+        states + coupling
     }
 
     /// H̃'s ρ, its probe column's Rayleigh quotient, which every solve of

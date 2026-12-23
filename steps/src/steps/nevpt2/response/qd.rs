@@ -9,7 +9,7 @@
 pub(super) mod seeds;
 mod states;
 
-pub(super) use states::{budget, end, line};
+pub(super) use states::{budget, end, line, states};
 
 use fb_basis::BasisSet;
 use fb_ci::rdm::Parity;
@@ -49,7 +49,8 @@ use seeds::{backwards, lagrangian};
 /// pair matrix and Θ into the state's ([`multipliers`]), and the rest by [`set`]. Beside a coupling
 /// (`out`'s) and `pq`, at `[nac] mult_ediff` `mult_ediff`, E\[W\] backwards once over W and
 /// h_PQ's W^PQ first ([`backwards`]), and the state's rest alone after it; h_PQ's answer back for `nac::solve`.
-/// SC's walks hold their perturber-long vectors in `perturbers`.
+/// SC's walks hold their perturber-long vectors in `perturbers`. From
+/// `start`, the state's carried (Z, z, Θ), its Z-vector starts there.
 ///
 /// # Errors
 /// The walks', [`refuse`]'s (`Numerical` for two roots, or the last and
@@ -89,7 +90,12 @@ pub(super) fn solve<'a: 'r, 'r>(
     ),
     (elements, eigenvalues, eigenvectors): &(Elements, Vec<f64>, Vec<f64>),
     (edge, sigma): (Option<&mut Edge<'_>>, &Sigma<'_>),
-    (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
+    (relaxed, diagonal, tolerance, start): (
+        &mut RelaxedHessian<'_, '_>,
+        &[f64],
+        f64,
+        Option<(&[f64], &[f64], &[f64])>,
+    ),
     adjoint: (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     (z_o, z_c): (&mut [f64], &mut [f64]),
     (host_info, info, perturbers): (
@@ -146,7 +152,7 @@ pub(super) fn solve<'a: 'r, 'r>(
         (adjoint.0, (&mut out.lambda[lambda]).into(), adjoint.1),
         (&mut out.zc[zc], z_o, z_c, &mut theta[..], &mut zeta[..]),
         dynamic.as_ref(),
-        (walked, None),
+        (walked, None, start),
     )?;
     if let Some(kept) = out.kept.as_mut() {
         kept.set([&got.p, &got.a, &got.q, &got.u]);

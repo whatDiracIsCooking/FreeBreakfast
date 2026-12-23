@@ -23,6 +23,10 @@ use super::output::Nevpt2ResponseOutput;
 use crate::files::File;
 use crate::registry::Entry;
 
+/// h_PQ's Z and z files.
+pub(super) const HPQ_Z_ORBITAL: &str = "nevpt2_hpq_z_orbital.npy";
+pub(super) const HPQ_Z_CI: &str = "nevpt2_hpq_z_ci.npy";
+
 /// A coupling's part of the answer, its own beside the QD state's: h_PQ's
 /// Lagrangian ([`HPq`]), and d^CAS's and d^PT2's; with `[nac] pieces =
 /// false` h_PQ's is the summed functional's, its one folded solve over
@@ -235,13 +239,13 @@ pub(super) fn files(
 ) -> [File<Nevpt2ResponseOutput>; 9] {
     [
         File::device(
-            "nevpt2_hpq_z_orbital.npy",
+            HPQ_Z_ORBITAL,
             Vec::from([count]),
             |out| std::slice::from_ref(&of(out).h_pq.z_o),
             |out| std::slice::from_mut(&mut of_mut(out).h_pq.z_o),
         ),
         File::device(
-            "nevpt2_hpq_z_ci.npy",
+            HPQ_Z_CI,
             Vec::from([dim]),
             |out| std::slice::from_ref(&of(out).h_pq.z_c),
             |out| std::slice::from_mut(&mut of_mut(out).h_pq.z_c),

@@ -11,8 +11,7 @@ use fb_basis::BasisSet;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceScratch, Layout, Lease};
-use fb_core_gpu::budget::{PinnedScratch, Span};
+use fb_core_gpu::budget::{Budget, DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
@@ -158,7 +157,7 @@ pub(super) fn budget(
 /// are its Lagrangian's. The pieces' basis-motion matrices come down
 /// through `end`. With `walked`, h_PQ's answer of E\[W\] backwards over
 /// both seeds (`qd::solve`'s), h_PQ's Lagrangian is its rest alone
-/// ([`numerator::seeded`]), its h̄ in the Lagrangian's tenants.
+/// ([`numerator::seeded`]), its h̄ in the Lagrangian's tenants; h_PQ's solve from `start`.
 ///
 /// # Errors
 /// [`numerator`]'s, the walk's, the root gap's, the
@@ -196,7 +195,12 @@ pub(super) fn solve<'a: 'r, 'r>(
         bool,
         Option<QdAdjoint<()>>,
     ),
-    (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
+    (relaxed, diagonal, tolerance, start): (
+        &mut RelaxedHessian<'_, '_>,
+        &[f64],
+        f64,
+        Option<(&[f64], &[f64], &[f64])>,
+    ),
     adjoint: (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     (z_o, z_c, mut end): (&mut [f64], &mut [f64], PinnedScratch<'_, f64>),
     (host_info, info, perturbers): (
@@ -302,8 +306,7 @@ pub(super) fn solve<'a: 'r, 'r>(
         (adjoint.0, &mut k.h_pq.lambda[..], adjoint.1),
         (&mut k.h_pq.zc[..], &mut *z_o, &mut *z_c),
         (&mut *host_info, &mut *info, &mut *perturbers),
-        walked,
-        fold,
+        (walked, fold, start),
     )?;
     k.h_pq.mix.copy_from_slice(&got.mix);
     let terms = (&mut k.h_pq.pairs[..], &mut k.h_pq.theta[..]);
