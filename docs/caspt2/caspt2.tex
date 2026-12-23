@@ -282,6 +282,24 @@ summed over $v$, is $N\Gamma$:
 For Sij--Sijr, $E_{yr}E_{ti}E_{rj}\ket 0 = E_{ti}E_{yj}\ket 0$, so
 $z_{ij,ty} = \sum_r f_{yr}\, x_{ijrt}$ over Sij's whole metric over the
 ordered tuples, $\sigma^{\mathrm{Sij}}_{ij} = S z_{ij} + S P z_{ji}$.
+For Sir--Srsi, $E_{yc}E_{ri}E_{st}\ket 0 = \delta_{cr}E_{yi}E_{st}\ket 0 +
+\delta_{cs}E_{ri}E_{yt}\ket 0$, Sir's second function and its first as
+they stand, so
+\begin{equation}
+  z_{ir0,yt} = \sum_s f_{ys}\, x_{rsit}, \qquad
+  z_{is1,yt} = \sum_r f_{yr}\, x_{rsit}, \qquad
+  \sigma^{\mathrm{Sir}} = S^{\mathrm{Sir}} z
+\end{equation}
+over Sir's two blocks, the 2-RDM. For Sijr--Sijrs, $E_{yc}E_{ri}E_{sj}\ket 0
+= \delta_{cr}E_{yi}E_{sj}\ket 0 + \delta_{cs}E_{yj}E_{ri}\ket 0$, the
+generators commuting, so
+\begin{equation}
+  z_{ijs,y} = \sum_r f_{yr}\, x_{ijrs}, \qquad
+  z_{jir,y} = \sum_s f_{ys}\, x_{ijrs}, \qquad
+  \sigma^{\mathrm{Sijr}}_{ij} = 2 S z_{ij} - S z_{ji}
+\end{equation}
+over Sijr's whole metric, the 1-RDM. Neither needs a $\delta$ term, and
+coincident labels ($r = s$, $i = j$) none: the commutator holds there.
 Each way back is the transpose; each ordered tuple is its own function,
 and a paired class's side wraps as $\sigma_\pm = T^\T \sigma T$.
 

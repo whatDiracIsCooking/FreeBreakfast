@@ -221,8 +221,7 @@ takes the virtual label to an active one: each block is the lower
 class's metric with one label through f_ta, C = S_P M, read at that
 metric's order (`caspt2.tex`, "The couplings through f_ta";
 `fb_mcscf::caspt2::sigma_ta`). Labels are the oracle's, every ordered
-tuple its own; a paired class's side wraps as σ_± = Tᵀ σ T. Sir–Srsi
-and Sijr–Sijrs are not built yet.
+tuple its own; a paired class's side wraps as σ_± = Tᵀ σ T.
 
 - **Si–Sir**, over Si's dm3:
   σ_Si[i,tuv] = Σ S_Si[tuv,t′u′v′] z[i,t′u′v′],
@@ -238,6 +237,17 @@ and Sijr–Sijrs are not built yet.
 - **Sij–Sijr**, over Sij's hdm2: E_yr E_ti E_rj\|0⟩ = E_ti E_yj\|0⟩, so
   z[i,j,t,y] = Σ_r f_yr x[i,j,r,t], and σ_Sij[ij] = S z[ij] + S P z[ji],
   Sij's whole per-tuple metric.
+- **Sir–Srsi**, over Sir's dm2: E_yc E_ri E_st\|0⟩ = δ_cr E_yi E_st\|0⟩ +
+  δ_cs E_ri E_yt\|0⟩, Sir's second function and its first as they stand:
+  z[i,r,0,y,t] = Σ_s f_ys x[r,s,i,t], z[i,s,1,y,t] = Σ_r f_yr x[r,s,i,t],
+  σ_Sir = S_Sir z.
+- **Sijr–Sijrs**, over Sijr's hdm1: E_yc E_ri E_sj\|0⟩ = δ_cr E_yi E_sj\|0⟩ +
+  δ_cs E_yj E_ri\|0⟩, the generators commuting: z[i,j,s,y] = Σ_r f_yr
+  x[i,j,r,s], z[j,i,r,y] = Σ_s f_ys x[i,j,r,s], σ_Sijr[ij] = 2 S z[ij] −
+  S z[ji], Sijr's whole per-tuple metric.
+
+Neither of the last two needs a δ term, and coincident labels (r = s,
+i = j) none: the commutator holds there.
 
 ### The couplings through f_ia
 
