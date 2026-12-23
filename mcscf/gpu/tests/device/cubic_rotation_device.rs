@@ -327,6 +327,7 @@ impl Step<Run> for ProbeS {
         let (dim, r) = (ci_dim(s), s.weights.len());
         let atoms = s.molecule.natoms() as usize;
         let spans = rotation::Spans::new(
+            (&mut Layout::new(), &mut Layout::new()),
             (&s.dims, atoms),
             (m, nc, a),
             (&s.alpha, &s.beta),

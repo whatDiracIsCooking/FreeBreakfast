@@ -155,8 +155,8 @@ struct Shape {
     atoms: usize,
 }
 
-/// [`second`]'s scratch on gpu0, the first tenants of the step's lease:
-/// the rotated explicit pass's
+/// [`second`]'s scratch on gpu0, the next tenants of the caller's
+/// layouts: the rotated explicit pass's
 /// ([`hessian_explicit::Spans::with_rotation`], first, where its
 /// manager's records go), the walk's ([`derivative::Spans`], runs of
 /// `most` atoms), the connection's with its rotation ([`exy::Spans`]),
@@ -224,8 +224,9 @@ pub struct Tenants<'a> {
 impl Spans {
     /// The layout for `n_atom` atoms at `(n_mo, n_core, n_act)` orbitals of
     /// the manager of `dims`, root I's one-hot `weights` over the roots of
-    /// the strings `sets`, the walks in runs of at most `most` atoms: the
-    /// step's `mem_budget`
+    /// the strings `sets`, the walks in runs of at most `most` atoms, the
+    /// next tenants of `device` and `pinned` on gpu0: the manager's passes
+    /// start past what those hold, on every GPU. The step's `mem_budget`
     /// declares [`Self::bytes`] on gpu0 and [`Self::others`] on every
     /// other GPU.
     ///
@@ -241,6 +242,7 @@ impl Spans {
         "(3 n_atom)² is a 32-bit extent"
     )]
     pub fn new(
+        (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
         (n_mo, n_core, n_act): (usize, usize, usize),
         sets: (&StringSet, &StringSet),
@@ -255,11 +257,12 @@ impl Spans {
         let dim = sets.0.count() * sets.1.count();
         let slots = Rotations::Every.slots(weights);
         let size = count + dim * n_roots + slots;
-        let explicit = hessian_explicit::Spans::new(dims, n_atom, orbitals, most).with_rotation();
-        let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(explicit.gpu0().0);
-        let _: Span<u8> = pinned.span(explicit.gpu0().1);
-        let layouts = (&mut device, &mut pinned);
+        let start = (device.bytes(), pinned.bytes());
+        let explicit =
+            hessian_explicit::Spans::past(start, dims, n_atom, orbitals, most).with_rotation();
+        let _: Span<u8> = device.span(explicit.gpu0().0 - start.0);
+        let _: Span<u8> = pinned.span(explicit.gpu0().1 - start.1);
+        let layouts = (&mut *device, &mut *pinned);
         let sizing = SigmaSpans::new(&mut Layout::new(), sets.0, sets.1)?;
         let walk = derivative::Spans::new(
             (&mut *layouts.0, &mut *layouts.1),
