@@ -15,7 +15,9 @@
 #                    arrives with `uv sync --group tools`. The driver is
 #                    experimental/aims and experimental/aims-pyscf (and the
 #                    toy, experimental/dynamics), and beside it the
-#                    relativistic prototypes, experimental/relativistic:
+#                    relativistic prototypes, experimental/relativistic,
+#                    and the host DF-RHF other prototypes are written
+#                    against, experimental/host_scf:
 #                    host-only packages outside the workspace, each checked
 #                    by hand with `cargo test --locked` and clippy in its
 #                    own directory.
