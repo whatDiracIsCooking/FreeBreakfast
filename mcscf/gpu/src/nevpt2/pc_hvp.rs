@@ -261,8 +261,10 @@
 //! d³ products are the stack's `(n d)³`, n³ the one-root product's. At two
 //! roots or more [`Rotation::Out`] with a mode dropped above the round-off
 //! cut is refused, where leaving the rotation out misses, as PC-QD refuses
-//! it beside a bra; and so, still, is a direction that moves h2e where the
-//! cut drops modes, which no check yet holds to its second difference.
+//! it beside a bra. The stack's null modes at the round-off cut, its
+//! cross-root combinations among them, stay null along h2e, which moves
+//! no metric, once a mode is skipped only on a pole: [`Rotation::Out`] is
+//! the derivative along h2e at any number of roots.
 
 use std::ops::{DerefMut, Range};
 
@@ -1383,9 +1385,8 @@ fn uniform_algebra_len(big: usize) -> usize {
 /// `Unsupported` for Sijrs (SC's, [`super::sc_hvp`]'s); `InvalidConfig`,
 /// before anything is enqueued, for a non-diagonal h or ḣ, at two roots
 /// or more [`Rotation::Out`] where the cut drops a mode above the energy's
-/// round-off cut or a direction that moves h2e where the cut drops modes,
-/// a `base`
-/// without its report or walked at another floor, or `scratch` or `host`
+/// round-off cut, a `base` without its report or walked at another floor,
+/// or `scratch` or `host`
 /// under [`uniform_hvp_scratch`]'s; the fixed walks' errors.
 ///
 /// # Panics
@@ -1563,25 +1564,6 @@ where
         .collect();
     let (mut held, mut rest) = split_at_mut(scratch, shifted_len);
     let (mut alg, mut work) = split_at_mut(&mut rest, alg_len);
-    if roots > 1 && m < big {
-        // Where the cut drops modes, an h2e that moves K off annihilating
-        // them misses its second difference under Rotation::Out (#5147).
-        let mut moves = 0.0;
-        for dot in dot_pairs.iter().filter(|x| x.h2e.len() > 0) {
-            let len = dispatch(class, dot.h2e.len())?;
-            let mut acc = part_mut(&mut work, 0, 1);
-            gpu.gemm(
-                OP_T, OP_N, 1, 1, len, 1.0, &dot.h2e, len, &dot.h2e, len, 0.0, &mut acc, 1,
-            )?;
-            moves += with_read(gpu, host, &acc, |x| x[0])?;
-        }
-        if moves > 0.0 {
-            return Err(Error::config(format!(
-                "{what}: a direction that moves h2e where the cut drops {} modes is #5147's",
-                big - m
-            )));
-        }
-    }
     let mut step = None;
     let mut metric = None;
     for (&at, &dot) in pairs.iter().zip(dot_pairs) {

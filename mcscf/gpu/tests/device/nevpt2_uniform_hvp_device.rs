@@ -13,25 +13,25 @@
 //!   vector each, and holds every pair's dm1, dm2 and dm3, which alone
 //!   build the stacked metric: the cut's null modes then stay null along
 //!   it, where `Rotation::Out` is the derivative (a metric direction lifts
-//!   them). At a class whose metric drops modes (Srs, Sij,
-//!   Sir, Sr, Si here) it holds h2e too, which the product refuses there;
-//!   Sijr and Srsi, which drop none, take it.
+//!   them), h2e moving at every class, those whose stack drops modes (Srs,
+//!   Sij, Sir, Sr, Si here) among them.
 //! - **(c) The same at a raised floor, 2e-3, with `Rotation::In`**, which
 //!   drops real modes of every class's stack but Sr's and Si's (the run
 //!   states each class's kept count against n d, its largest dropped and
 //!   smallest kept eigenvalue): a direction there moves every pair's dm1,
 //!   dm2 and dm3 too, each along itself by a seeded share, so the stacked
 //!   metric moves and the span turns while the point's symmetry zeros
-//!   stay zero; h2e is held where the cut drops modes, as at floor 0.
-//!   With the rotation out, Sijr misses its second difference by a tenth.
+//!   stay zero, h2e moving as at floor 0. With the rotation out, Sijr
+//!   misses its second difference by a tenth.
 //! - **(c) ⟨a, H a⟩ against the second difference of ⟨W̄, C⟩** along a
 //!   (`pc_effective_hamiltonian_uniform`'s class), the five-point
 //!   stencil at h, within 1e-6 of ⟨a, H a⟩'s largest term: the stencil's
 //!   truncation `h⁴ f⁽⁶⁾ / 90` and its rounding `~ 16 ε |f| / (3 h²)` are
 //!   both under it at `STEP`, and at the raised floor, whose terms are
-//!   smaller, at `RAISED_STEP`; the run prints the miss at 2h beside it,
-//!   the truncation's estimate, and asserts the kept counts constant over
-//!   the stencil.
+//!   smaller, at `RAISED_STEP`, and at floor 0 Sir's at `SIR_STEP`, whose
+//!   truncation at `STEP` is 3e-6; the run prints the miss at 2h beside
+//!   it, the truncation's estimate, and asserts the kept counts constant
+//!   over the stencil.
 //! - **(c) Both at floor 0 at `h2o_skew_cation_sto3g_sa3`**, the open-shell
 //!   cation, whose Cs-symmetric transitions leave modes with a ket's
 //!   numerators at round-off where a bra's are not: the product skips such
@@ -40,8 +40,7 @@
 //!   1e-12 of the largest term, every class, the RDMs held.
 //! - **The refusals**, one call each: a non-diagonal h and a non-diagonal
 //!   ḣ, and at three roots `Rotation::Out` at a base walked at a floor
-//!   that drops a mode above the round-off cut and h2e moving where the
-//!   cut drops modes.
+//!   that drops a mode above the round-off cut.
 //! - **At one root** (pair (0, 0) alone, h = E₀) the uniform walk's energy
 //!   is `pc::class_energies`' class energy within 1e-12 relative; the n =
 //!   1 product against `class_energy_hvp_at` is printed, not gated, at
@@ -86,6 +85,9 @@ const SEED: u64 = 4877;
 const SYMMETRY: f64 = 1e-10;
 /// The second difference's step.
 const STEP: f64 = 1e-4;
+/// Sir's step at floor 0: at [`STEP`] the stencil's truncation misses by
+/// 3e-6 of the largest term, and at half of it by a sixteenth of that.
+const SIR_STEP: f64 = 5e-5;
 /// ⟨a, H a⟩ against the second difference, of its largest term.
 const DIFFERENCE: f64 = 1e-6;
 /// The uniform walk's energy at one root against the class energy,
@@ -133,11 +135,11 @@ fn model_w(n: usize) -> Vec<f64> {
 
 /// The direction of `seed`: every field and B a unit vector of its own
 /// but every pair's dm1, dm2 and dm3, each along itself by its share of a
-/// seeded unit vector times `rdms` (0 holds them), and h2e held with
-/// `hold_h2e`; ḣ a diagonal unit vector. Along itself an RDM keeps the
-/// point's symmetry zeros, so a row the cut's span leaves at round-off
-/// stays there, where a random RDM direction lifts it.
-fn direction(seed: u64, at: &Point, (hold_h2e, rdms): (bool, f64)) -> (Point, Vec<f64>) {
+/// seeded unit vector times `rdms` (0 holds them); ḣ a diagonal unit
+/// vector. Along itself an RDM keeps the point's symmetry zeros, so a row
+/// the cut's span leaves at round-off stays there, where a random RDM
+/// direction lifts it.
+fn direction(seed: u64, at: &Point, rdms: f64) -> (Point, Vec<f64>) {
     let n = at.n;
     let mut d = Point {
         n,
@@ -156,9 +158,6 @@ fn direction(seed: u64, at: &Point, (hold_h2e, rdms): (bool, f64)) -> (Point, Ve
             let share = rdms * along[3 * pair + k];
             d.fields[f] = at.fields[f].iter().map(|x| share * x).collect();
         }
-    }
-    if hold_h2e {
-        d.fields[1] = vec![0.0; at.fields[1].len()];
     }
     let r = fd::direction(seed * 1000 + 998, n);
     let h = (0..n * n)
@@ -380,25 +379,30 @@ fn largest(terms: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn every_classs_uniform_product_is_symmetric_and_the_second_difference() {
-    symmetric_and_the_second_difference(CASE, (0.0, Rotation::Out, 0.0), STEP);
+    symmetric_and_the_second_difference(CASE, (0.0, Rotation::Out, 0.0), (STEP, SIR_STEP));
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_the_cation_every_classs_uniform_product_is_symmetric_and_the_second_difference() {
-    symmetric_and_the_second_difference(CATION, (0.0, Rotation::Out, 0.0), STEP);
+    symmetric_and_the_second_difference(CATION, (0.0, Rotation::Out, 0.0), (STEP, SIR_STEP));
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_at_a_raised_floor() {
-    symmetric_and_the_second_difference(CASE, (RAISED, Rotation::In, RDM_SHARE), RAISED_STEP);
+    symmetric_and_the_second_difference(
+        CASE,
+        (RAISED, Rotation::In, RDM_SHARE),
+        (RAISED_STEP, RAISED_STEP),
+    );
 }
 
 /// Every active class of `case` at `floor` with `rotation`, along two lines whose
 /// RDMs move by `rdms` (the module's two (c) checks): ⟨a, H b⟩ against
 /// ⟨b, H a⟩, and ⟨a, H a⟩ against the second difference of ⟨W̄, C⟩ at
-/// `step`, each class's kept count against `n d` stated.
+/// `step`, Sir's at `sir_step`, each class's kept count against `n d`
+/// stated.
 #[allow(
     clippy::too_many_lines,
     reason = "the lines, then per class its base walk, its stencil, its two products and the checks"
@@ -406,7 +410,7 @@ fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_at_a_raised_fl
 fn symmetric_and_the_second_difference(
     case: &str,
     (floor, rotation, rdms): (f64, Rotation, f64),
-    step: f64,
+    (step, sir_step): (f64, f64),
 ) {
     let ledger = ledger();
     let budget = ledger.budget("test");
@@ -415,31 +419,30 @@ fn symmetric_and_the_second_difference(
     let (c, at) = load(case);
     let n = at.n;
     let (h, w) = (model_h(case, n), model_w(n));
-    // The lines with h2e moving and held, each at its ten points.
-    let line = |hold: bool| {
-        let (a, ah) = direction(SEED, &at, (hold, rdms));
-        let (b, bh) = direction(SEED + 1, &at, (hold, rdms));
-        let stencil = |scale: f64| -> Vec<Vec<ClassEnergies>> {
-            [-2.0, -1.0, 0.0, 1.0, 2.0]
-                .iter()
-                .map(|&k| {
-                    let t = k * scale * step;
-                    let h: Vec<f64> = h.iter().zip(&ah).map(|(x, y)| x + t * y).collect();
-                    forward(&budget, &gpu, (&c, floor), &at.moved(&a, t), &h)
-                })
-                .collect()
-        };
-        let (narrow, wide) = (stencil(1.0), stencil(2.0));
-        ((a, ah), (b, bh), (narrow, wide))
+    let ((a, ah), (b, bh)) = (direction(SEED, &at, rdms), direction(SEED + 1, &at, rdms));
+    // The line's five points at a step.
+    let stencil = |step: f64| -> Vec<Vec<ClassEnergies>> {
+        [-2.0, -1.0, 0.0, 1.0, 2.0]
+            .iter()
+            .map(|&k| {
+                let t = k * step;
+                let h: Vec<f64> = h.iter().zip(&ah).map(|(x, y)| x + t * y).collect();
+                forward(&budget, &gpu, (&c, floor), &at.moved(&a, t), &h)
+            })
+            .collect()
     };
-    let lines = [line(false), line(true)];
+    // The stencils at h and 2h, and Sir's where its step is another.
+    let (narrow, wide) = (stencil(step), stencil(2.0 * step));
+    let sir = (sir_step != step).then(|| (stencil(sir_step), stencil(2.0 * sir_step)));
     for class in ACTIVE {
         let k = Class::ALL.iter().position(|&x| x == class).unwrap();
         let (_, held) = base_walk(&budget, &gpu, (&c, class, floor), &at, (&h, &w));
-        // A class whose stacked metric drops modes takes h2e held (#5147).
         let drops = !held.sigma.is_empty();
         let big = held.sigma.len().max(held.lambda.len());
-        let ((a, ah), (b, bh), (narrow, wide)) = &lines[usize::from(drops)];
+        let (step, (narrow, wide)) = match &sir {
+            Some(sir) if class == Class::Sir => (sir_step, (&sir.0, &sir.1)),
+            _ => (step, (&narrow, &wide)),
+        };
         let kept = narrow[2][0].classes[k].dropped;
         for got in narrow.iter().chain(wide) {
             assert!(
@@ -471,11 +474,11 @@ fn symmetric_and_the_second_difference(
             status.unwrap();
             (bars, h_bar)
         };
-        let (ha, hb) = (run(a, ah), run(b, bh));
+        let (ha, hb) = (run(&a, &ah), run(&b, &bh));
         let (ab, ba, aa) = (
-            paired(&hb, (a, ah)),
-            paired(&ha, (b, bh)),
-            paired(&ha, (a, ah)),
+            paired(&hb, (&a, &ah)),
+            paired(&ha, (&b, &bh)),
+            paired(&ha, (&a, &ah)),
         );
         let (ab_sum, ba_sum, aa_sum) = (
             ab.iter().sum::<f64>(),
@@ -499,13 +502,12 @@ fn symmetric_and_the_second_difference(
             "{class:?} at the floor {floor:e}, {rotation:?}: ⟨a, H b⟩ {ab_sum:.12e}, ⟨b, H a⟩ \
              {ba_sum:.12e}, skew {:.1e} of the largest term {scale:.1e}; ⟨a, H a⟩ \
              {aa_sum:.12e}, second difference {diff:.12e}, off {:.1e} (at 2h {:.1e}) of the \
-             largest term {:.1e}; {} of {big} kept{margins}, h2e {}",
+             largest term {:.1e} at the step {step:e}; {} of {big} kept{margins}",
             skew / scale,
             off / largest(&aa),
             off_wide / largest(&aa),
             largest(&aa),
             held.lambda.len(),
-            if drops { "held" } else { "moved" },
         );
         assert!(
             skew <= SYMMETRY * scale,
@@ -533,7 +535,7 @@ fn at_floor_0_the_kept_spans_rotation_is_the_product_without_it() {
     let (h, w) = (model_h(CASE, n), model_w(n));
     for class in ACTIVE {
         let (_, held) = base_walk(&budget, &gpu, (&c, class, 0.0), &at, (&h, &w));
-        let (d, dh) = direction(SEED, &at, (!held.sigma.is_empty(), 0.0));
+        let (d, dh) = direction(SEED, &at, 0.0);
         let [inside, outside] = [Rotation::In, Rotation::Out].map(|rotation| {
             let (status, bars, h_bar) = product(
                 &budget,
@@ -573,8 +575,7 @@ fn the_uniform_product_refuses_what_it_does_not_take() {
     let (c, at) = load(CASE);
     let n = at.n;
     let (h, w) = (model_h(CASE, n), model_w(n));
-    let (d, dh) = direction(SEED, &at, (true, 0.0));
-    let (moving, _) = direction(SEED, &at, (false, 0.0));
+    let (d, dh) = direction(SEED, &at, 0.0);
     let class = Class::Sr;
     let (_, held) = base_walk(&budget, &gpu, (&c, class, 0.0), &at, (&h, &w));
     let mut skewed = h.clone();
@@ -603,17 +604,6 @@ fn the_uniform_product_refuses_what_it_does_not_take() {
         )
         .0
     };
-    let along_h2e = product(
-        &budget,
-        &gpu,
-        (&c, class, 0.0, Rotation::Out),
-        &at,
-        (&h, &w),
-        (&moving, &dh),
-        &held,
-    )
-    .0;
-    refused("h2e moving where the cut drops modes", "#5147", along_h2e);
     refused(
         "a non-diagonal h",
         "#5137",
@@ -661,9 +651,9 @@ fn at_one_root_the_uniform_walk_is_the_class_energy() {
     let (c, at) = load(CASE);
     let e0 = must(&case_dir(CASE), "casci_energies").1[0];
     let one = one_root(&at);
-    let (d, _) = direction(SEED, &at, (false, 0.0));
+    let (d, _) = direction(SEED, &at, 0.0);
     let d = one_root(&d);
-    let (turning, _) = direction(SEED, &at, (false, RDM_SHARE));
+    let (turning, _) = direction(SEED, &at, RDM_SHARE);
     let turning = one_root(&turning);
     let dh = [0.0];
     let card = OnCard::new(&budget, gpu.stream(), &c, &one);

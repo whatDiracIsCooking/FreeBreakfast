@@ -714,7 +714,9 @@ The null modes are of three kinds: **structural**, operator identities null
 for every state, which never lift (L = 0); **spin**, null for every state
 of the reference's spin, kept null along a path of that spin ("Open
 shells"); and **spatial symmetry**, which a coordinate that breaks the
-symmetry lifts.
+symmetry lifts. The uniform stack's null modes, cross-root ones too,
+stay null along h2e, which moves no metric, under `pc_hvp`'s pole-only
+skip.
 
 **The floor.** Every PC part, the Lagrangian's adjoint, the products and
 term (ii)'s couplings, runs at one conditioning floor, `[hessian]
