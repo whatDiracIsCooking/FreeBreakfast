@@ -174,7 +174,8 @@ fn at_dynamic_weights_the_two_part_steps_budget_root_is_term() {
 
 /// At dynamic weights `cubic` reads `casscf_cubic_roots`, planned past
 /// `casscf_hessian_response` (and so `df_hessian`), its heap
-/// `nroots (3 n_atom)³` doubles and its scratch on gpu0's rows; at fixed
+/// `nroots (3 n_atom)³` doubles and the scalars, and its scratch on gpu0's
+/// rows; at fixed
 /// weights, of two roots or one, it is not planned.
 #[test]
 fn at_dynamic_weights_alone_cubic_reads_each_roots_third() {
@@ -187,12 +188,13 @@ fn at_dynamic_weights_alone_cubic_reads_each_roots_third() {
     assert!(reads.contains(&"casscf_hessian_response"), "{reads:?}");
     assert!(at("df_hessian") < at("casscf_cubic_roots"));
     assert!(edges[at("cubic")].1.contains(&"casscf_cubic_roots"));
-    // Two roots of water's (3 · 3)³ doubles, 11.39 KiB.
+    // Two roots of water's (3 · 3)³ doubles, then D_x E_s, D_xy E_s, a_s,
+    // a_{s,x} and a_{s,xy}: 2 (729 + 9 + 81 + 1 + 9 + 81) doubles, 14.22 KiB.
     let rows: Vec<&str> = (run.table.lines())
         .filter(|l| l.trim_start().starts_with("casscf_cubic_roots"))
         .collect();
     println!("{}", rows.join("\n"));
-    assert!(rows[0].ends_with("11.39 KiB"), "{rows:?}");
+    assert!(rows[0].ends_with("14.22 KiB"), "{rows:?}");
     assert!(
         rows.iter().any(|l| l.contains("at offset")),
         "its scratch on gpu0: {rows:?}"

@@ -23,6 +23,15 @@
 //! `residual_term`, S and the fit's rounding, `fb-mcscf`'s
 //! `root_third_dynamic_device.rs` bar plus the re-converged point's.
 //!
+//! **Check (a)** of each root's scalars, `casscf_cubic_roots`' too:
+//! D_xy E_s, a_{s,xy} and a_{s,x} against the harness's `de_xy`, `a_xy`
+//! and `a_x`, each within twice its error bar, plus the harness's vectors'
+//! error (`z_error_bar` and twice `zx_error_bar`) and three times the
+//! run's columns' (`j_inv_norm` times their largest unreduced residual)
+//! against the largest ‖G_s^y‖₁ of `df_hessian`'s roots' right-hand
+//! sides, plus the fit's rounding: `fb-mcscf`'s
+//! `root_path_dynamic_device.rs` bar plus the re-converged point's.
+//!
 //! Slow, the nightly's (`docs/testing.md`, "Slow cases"): the chain holds
 //! k = 2 at a nonzero z over every coordinate.
 
@@ -42,7 +51,7 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
     Casscf, CasscfCubicResponseStep, CasscfCubicRootsStep, CasscfHessianResponseStep, CasscfStep,
-    Config, DYNAMIC_CUBIC_TERM, DfCubic, Hessian, Run, run,
+    Config, DYNAMIC_CUBIC_TERM, DfCubic, DfHessian, Hessian, Run, run,
 };
 
 /// The harness.
@@ -204,6 +213,59 @@ fn root_is_term_matches_the_harness(beta: f64) {
     );
     assert!(off <= bar, "T_I: {:.2} of its bar", off / bar);
     each_roots_third_matches_the_harness(&run, &case, s);
+    each_roots_path_matches_the_harness(&run, &case, s);
+}
+
+/// Each root's D_xy E_s, a_{s,xy} and a_{s,x}, `casscf_cubic_roots`',
+/// against the harness's in its layouts at `s_bar`, the run's S.
+fn each_roots_path_matches_the_harness(run: &Run, case: &serde_json::Value, s_bar: f64) {
+    let n3 = 3 * run.plan.bus().shared().dims.n_atom;
+    let nx = n3 + 3;
+    let roots = run.plan.output(CasscfCubicRootsStep);
+    let cp = largest(run.plan.output(CasscfHessianResponseStep).residuals());
+    let residual = cp.max(largest(
+        run.plan.output(CasscfCubicResponseStep).zx_residuals(),
+    ));
+    let number = |key: &str| case[key].as_f64().expect(key);
+    let solves = number("j_inv_norm") * residual;
+    let vectors = number("z_error_bar") + 2.0 * number("zx_error_bar");
+    // The covector the columns' errors meet: the largest ‖G_s^y‖₁ over
+    // the roots' right-hand sides, root s's block at s one root's length.
+    let df = run.plan.output(DfHessian::<Casscf>(PhantomData));
+    let [_, o, c, t] = df.roots();
+    assert!(!o.is_empty(), "df_hessian holds every root's stacks");
+    let r = roots.a().len();
+    let mut covector = 0.0_f64;
+    for s in 0..r {
+        for y in 0..n3 {
+            let part = |v: &[f64]| {
+                let column = v.len() / r / nx;
+                (v[s * nx * column + y * column..][..column].iter())
+                    .map(|e| e.abs())
+                    .sum::<f64>()
+            };
+            covector = covector.max(part(o) + part(c) + part(t));
+        }
+    }
+    println!("max ‖G_s^y‖₁ {covector:.3e}, ‖J⁻¹‖ ρ {solves:.3e}");
+    let point = case["residual_term"].as_f64().unwrap() + s_bar;
+    for (key, got) in [
+        ("de_xy", roots.de_xy()),
+        ("a_xy", roots.a_xy()),
+        ("a_x", roots.a_x()),
+    ] {
+        let (want, error_bar) = array(case, key);
+        assert_eq!(got.len(), want.len(), "{key}'s length");
+        let bar =
+            2.0 * error_bar + (vectors + 3.0 * solves) * covector + FIT * largest(&want) + point;
+        let off = (got.iter().zip(&want)).fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
+        println!(
+            "{key}: off {off:.3e} of {:.3e}, bar {bar:.3e}, {:.3} of the bar",
+            largest(&want),
+            off / bar
+        );
+        assert!(off <= bar, "{key}: {:.2} of its bar", off / bar);
+    }
 }
 
 /// Each root's D_xyz E_s, `casscf_cubic_roots`', against the harness's

@@ -9,11 +9,14 @@
 //! 0 at root s's one-hot weights beside the converged average, over
 //! `casscf_hessian_response`'s λ^x at z = z^x = 0
 //! ([`fb_mcscf::df_cubic::response_averaged`], through
-//! `casscf_cubic_response`'s point). Each root's three passes have their
-//! own scratch on gpu0, root 1's past root 0's, since a lease carves a
-//! byte once; the host ends a body leaves for its k = 3 are one root's,
-//! reused by the next. At most two roots, as `df_hessian`'s path terms at
-//! a root's one-hot weights take.
+//! `casscf_cubic_response`'s point). Then root s's scalars eq. dw's
+//! products read: D_xy E_s, a_{s,xy} and a_{s,x} through its path
+//! (`path`'s, [`fb_mcscf::df_hessian::root_path`]), and D_x E_s and a_s
+//! on the host. Each root's passes have their own scratch on gpu0, root
+//! 1's past root 0's, since a lease carves a byte once; the host ends a
+//! body leaves for its k = 3 and its path are one root's, reused by the
+//! next. At most two roots, as `df_hessian`'s path terms at a root's
+//! one-hot weights take.
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
@@ -22,20 +25,25 @@ use fb_integrals::df_eri::EriManager;
 use fb_mcscf::df_cubic::{k3_least, response_least};
 use fb_mcscf::{derivative, exy, gradient, hessian_explicit, sa_terms};
 
+use super::response::CasscfCubicResponseStep;
 use super::{Average, average};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::gradient::space_of;
 use crate::steps::casscf::hessian::hessian_least;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::densities::Casscf;
 use crate::steps::eri::EriStep;
+use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod body;
+mod path;
 mod spans;
 use spans::{Laying, MOST_ROOTS};
 
@@ -45,10 +53,16 @@ pub struct CasscfCubicRootsStep;
 
 /// Each root's D_xyz E_s at z = 0 on the host, `(3 n_atom)³` a root at
 /// `(x 3 n_atom + y) 3 n_atom + z` past root s's `s (3 n_atom)³`,
-/// hartree/bohr³, and the atoms a run of the `df_hessian` body's walk
-/// and of the response's walks took.
+/// hartree/bohr³, each root's scalars eq. dw's products read, and the
+/// atoms a run of the `df_hessian` body's walk and of the response's
+/// walks took.
 pub struct CasscfCubicRootsOutput {
     de_xyz: HeapBuf<f64>,
+    de_x: HeapBuf<f64>,
+    de_xy: HeapBuf<f64>,
+    a: HeapBuf<f64>,
+    a_x: HeapBuf<f64>,
+    a_xy: HeapBuf<f64>,
     atoms: (usize, usize),
 }
 
@@ -57,6 +71,37 @@ impl CasscfCubicRootsOutput {
     #[must_use]
     pub fn de_xyz(&self) -> &[f64] {
         &self.de_xyz
+    }
+
+    /// Every root's D_x E_s = E_s^(x) + V_nn^x + g_s·λ^x at `s + R x`, R
+    /// the roots, hartree/bohr.
+    #[must_use]
+    pub fn de_x(&self) -> &[f64] {
+        &self.de_x
+    }
+
+    /// Every root's D_xy E_s at `s + R (x + 3 n_atom y)`, hartree/bohr².
+    #[must_use]
+    pub fn de_xy(&self) -> &[f64] {
+        &self.de_xy
+    }
+
+    /// Every root's a_s = z·g_s, z the mix's.
+    #[must_use]
+    pub fn a(&self) -> &[f64] {
+        &self.a
+    }
+
+    /// Every root's a_{s,x} = D_x a_s + z^x·g_s at `s + R x`.
+    #[must_use]
+    pub fn a_x(&self) -> &[f64] {
+        &self.a_x
+    }
+
+    /// Every root's a_{s,xy} at `s + R (x + 3 n_atom y)`.
+    #[must_use]
+    pub fn a_xy(&self) -> &[f64] {
+        &self.a_xy
     }
 
     /// The atoms a run of the body's walk took, then of the response's.
@@ -101,6 +146,9 @@ impl Step<MainBus> for CasscfCubicRootsStep {
         CasscfStep,
         HessianShellStep,
         CasscfHessianResponseStep,
+        DfHessian<Casscf>,
+        CasscfResponseStep,
+        CasscfCubicResponseStep,
     );
     type Request = ();
 
@@ -135,8 +183,8 @@ impl Step<MainBus> for CasscfCubicRootsStep {
         on.bytes(EriStep, device, pinned);
     }
 
-    /// Every root's D_xyz E_s on the heap, `nroots (3 n_atom)³` doubles;
-    /// on gpu0 every root's three passes' scratch, one past another, and
+    /// Every root's D_xyz E_s and scalars on the heap, `nroots (3 n_atom)³`
+    /// doubles and less; on gpu0 every root's passes' scratch, one past another, and
     /// one root's host ends past them (`Carry`), on every other GPU the
     /// passes' resident scratch; the manager's lock and every GPU's.
     ///
@@ -173,7 +221,13 @@ impl Step<MainBus> for CasscfCubicRootsStep {
         let mut others = (0, 0);
         for s in 0..average.weights.len() {
             let t = laying.root(s)?;
-            for o in [t.body.others(), t.third.k3.others(), t.response.0.others()] {
+            let path = t.path.0.others();
+            for o in [
+                t.body.others(),
+                t.third.k3.others(),
+                t.response.0.others(),
+                path,
+            ] {
                 others = (others.0.max(o.0), others.1.max(o.1));
             }
         }
@@ -185,9 +239,14 @@ impl Step<MainBus> for CasscfCubicRootsStep {
             budget.scratch(gpu, Kind::Pinned, others.1);
         }
         lock_eri_and_every_gpu(budget);
-        let x = 3 * dims.n_atom;
+        let (x, r) = (3 * dims.n_atom, average.weights.len());
         Ok(CasscfCubicRootsOutput {
-            de_xyz: budget.heap(average.weights.len() * x * x * x),
+            de_xyz: budget.heap(r * x * x * x),
+            de_x: budget.heap(r * x),
+            de_xy: budget.heap(r * x * x),
+            a: budget.heap(r),
+            a_x: budget.heap(r * x),
+            a_xy: budget.heap(r * x * x),
             atoms: laying.atoms,
         })
     }
@@ -196,8 +255,10 @@ impl Step<MainBus> for CasscfCubicRootsStep {
     /// state-specific body at root s (its scope `body`), root s's γ and Γ
     /// on gpu0 read back and k = 3 at the body's store (`k3`), then k = 2,
     /// 1 and 0 at root s's one-hot weights beside the average over λ^x
-    /// at z = z^x = 0 (`response`), their sum root s's D_xyz E_s. The
-    /// scopes are each root's.
+    /// at z = z^x = 0 (`response`), their sum root s's D_xyz E_s; then
+    /// the body at e_s with the mix's z (`path body`) and root s's terms
+    /// over [Λ, Z^x] (`path`), summed with E_xy on the host. The scopes
+    /// are each root's.
     ///
     /// # Errors
     /// An enqueue's, a launch's, a copy's or a read's failure, and the
