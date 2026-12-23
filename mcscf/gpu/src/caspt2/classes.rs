@@ -68,10 +68,10 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
-use super::{FockBlock, Inputs};
-use crate::nevpt2::integrals::{Counts, slab};
+use super::{FockBlock, Inputs, Shift};
+use crate::nevpt2::integrals::{Counts, ExtBlock, MoBlocks, slab};
 use crate::nevpt2::intermediates::{Intermediate, make, make_transition};
-use crate::nevpt2::pc::{self, ClassEnergy, Poles, Walk, finish_over};
+use crate::nevpt2::pc::{self, ClassEnergy, Poles, Walk, finish_shifted};
 use crate::nevpt2::sc::{self, Batch, Class, EnergyInputs};
 use crate::{OP_N, OP_T};
 
@@ -905,6 +905,59 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let shift = Shift::None;
+    shifted_class_energy(
+        gpu, class, inputs, batch, shift, host, host_info, scratch, info,
+    )
+    .map(|(energy, _)| energy)
+}
+
+/// [`class_energy`] at `shift` ([`Shift`]): the energy
+/// E_shift and the amplitudes at the shifted denominators, every pole
+/// and intruder judged there, and beside them the corrected E2, the
+/// unshifted Hylleraas value at those amplitudes. Sijrs's denominators
+/// are its `ε_r + ε_s − ε_i − ε_j`; at a shift, its slabs are read back
+/// one core orbital at a time and finished on the host. With
+/// [`Shift::None`] both are [`class_energy`]'s energy, bitwise.
+///
+/// # Errors
+/// [`class_energy`]'s.
+///
+/// # Panics
+/// [`class_energy`]'s.
+#[debug_requires(
+    inputs.dm1.len() == inputs.space.counts.act.pow(2)
+        && inputs.dm2.len() == inputs.space.counts.act.pow(4)
+        && (!needs_dm3(class) || inputs.dm3.len() == inputs.space.counts.act.pow(6))
+        && inputs.dm4f.is_none_or(|d| d.len() == inputs.space.counts.act.pow(6)),
+    "dm1 is n_act², dm2 n_act⁴, and dm3, where the class reads it, and dm4f n_act⁶"
+)]
+#[debug_requires(
+    rows_len(class, &inputs.space.counts) == 0
+        || inputs.inactive.len() == inputs.space.n_mo().pow(2),
+    "F^I is n_mo², where the class reads it"
+)]
+#[debug_requires(le!(1, info.len()), "info holds the flag")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the class, the state, the batch, the shift and the four tenants"
+)]
+#[track_caller]
+pub fn shifted_class_energy<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    inputs: &Inputs<'_>,
+    batch: Batch,
+    shift: Shift,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<(ClassEnergy, f64)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
     let c = inputs.space.counts;
     let (n, (d, extent)) = (c.act, pc::sizes(class, &c));
     let zero = ClassEnergy {
@@ -916,7 +969,7 @@ where
         g: Vec::new(),
     };
     if empty(class, &c) {
-        return Ok(zero);
+        return Ok((zero, 0.0));
     }
     held(class, inputs)?;
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
@@ -927,13 +980,17 @@ where
     fill_rows(gpu, class, inputs, &mut front, &mut rest)?;
     let (of, connected) = read_front(class, inputs, &front);
     if class == Class::Sijrs {
-        let batch = Batch::Width(plan.step);
-        let sijrs = sc::class_energy(gpu, class, &c, &inputs.blocks, &of, batch, host, &mut rest)
-            .map_err(|e| e.with_context("caspt2"))?;
-        return Ok(ClassEnergy {
-            energy: sijrs.energy,
-            ..zero
-        });
+        let energies = (of.e_core, of.e_virt);
+        let (energy, corrected) = if shift == Shift::None {
+            let batch = Batch::Width(plan.step);
+            let sijrs =
+                sc::class_energy(gpu, class, &c, &inputs.blocks, &of, batch, host, &mut rest)
+                    .map_err(|e| e.with_context("caspt2"))?;
+            (sijrs.energy, sijrs.energy)
+        } else {
+            sijrs_shifted(gpu, &c, &inputs.blocks, energies, shift, host, &mut rest)?
+        };
+        return Ok((ClassEnergy { energy, ..zero }, corrected));
     }
 
     let list = metric(class);
@@ -1019,6 +1076,8 @@ where
     let shares = pc::shares(class);
     let energies = (of.e_core, of.e_virt);
     let mut energy = 0.0;
+    let mut correction = 0.0;
+    let sigma = |d: f64| shift.sigma(d);
     let mut poles = Poles::new();
     #[allow(
         clippy::disallowed_methods,
@@ -1074,9 +1133,11 @@ where
         }
         let lambda = &solved.lambda[..];
         let (energy, poles, g) = (&mut energy, &mut poles, &mut g);
+        let shifted =
+            (shift != Shift::None).then_some((&sigma as &dyn Fn(f64) -> f64, &mut correction));
         walk.read(&part(&y, 0, shares * count), |y| {
             let mut push = |_: usize, _: usize, v: f64| g.push(v);
-            finish_over(
+            finish_shifted(
                 &c,
                 energies,
                 class,
@@ -1086,6 +1147,7 @@ where
                 energy,
                 Some(&mut push),
                 None,
+                shifted,
                 poles,
             );
         })?;
@@ -1094,12 +1156,71 @@ where
     poles
         .check(class, d)
         .map_err(|e| e.with_context("caspt2"))?;
-    Ok(ClassEnergy {
+    let energy = ClassEnergy {
         energy,
         dropped: solved.dropped,
         cut: solved.cut,
         kept: solved.kept,
         u: solved.u,
         g,
-    })
+    };
+    let corrected = energy.energy - correction;
+    Ok((energy, corrected))
+}
+
+/// Sijrs's E_shift and E2 at `shift` over the orbital energies
+/// `(e_core, e_virt)`: each core orbital i's slab `g[i, r, j, s]` built
+/// into `scratch` and read back through `host` (both `n_core n_virt²`
+/// doubles, at least, as `sc::scratch`'s at a batch of one), and with
+/// `θ = 2 g − g[i, s, j, r]` and `D = ε_r + ε_s − ε_i − ε_j`,
+/// `E_shift = −Σ g θ / D′` and `E2 = E_shift − Σ σ(D) g θ / D′²`,
+/// `D′ = D + σ(D)`.
+///
+/// # Errors
+/// A slab's or a copy's failure.
+///
+/// # Panics
+/// If `host` is not home: an earlier read failed and took it.
+#[track_caller]
+fn sijrs_shifted<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    c: &Counts,
+    blocks: &MoBlocks<Part<'_, f64>>,
+    (ec, ev): (&[f64], &[f64]),
+    shift: Shift,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(f64, f64)> {
+    let (nc, nv) = (c.core, c.virt);
+    let len = nv * nc * nv;
+    let (mut g, mut work) = split_at_mut(scratch, len);
+    let (mut energy, mut correction) = (0.0, 0.0);
+    for (i, &e_i) in ec.iter().enumerate() {
+        slab(
+            gpu,
+            c,
+            blocks,
+            ExtBlock::Sijrs,
+            i..i + 1,
+            &mut g,
+            &mut part_mut(&mut work, 0, 0),
+        )?;
+        let end = crate::home(host, "caspt2 Sijrs's");
+        let end = turn_read!(gpu.stream().download(end, &part(&g, 0, len))?)?;
+        let at = |r: usize, j: usize, s: usize| end[(r * nc + j) * nv + s];
+        for (r, &e_r) in ev.iter().enumerate() {
+            for (j, &e_j) in ec.iter().enumerate() {
+                for (s, &e_s) in ev.iter().enumerate() {
+                    let (v, theta) = (at(r, j, s), 2.0 * at(r, j, s) - at(s, j, r));
+                    let d = e_r + e_s - e_i - e_j;
+                    let sigma = shift.sigma(d);
+                    let den = d + sigma;
+                    energy -= v * theta / den;
+                    correction += sigma * v * theta / (den * den);
+                }
+            }
+        }
+        *host = Some(end);
+    }
+    Ok((energy, energy - correction))
 }
