@@ -2,7 +2,8 @@
 //! C, the host inputs and λ^x off the bus, its scratch laid out past the
 //! body's ([`spans`](spans::spans)), then [`response`]; at a state average's root z^x
 //! first ([`zx`]), the average's point beside the root's, then
-//! [`response_averaged`].
+//! [`response_averaged`], with the solve's ℍ^x and φ^x at an equal-weight
+//! block holding the root.
 
 use std::marker::PhantomData;
 
@@ -25,7 +26,7 @@ use fb_mcscf::df_cubic::{K2Average, K2Inputs, response, response_averaged};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::orbital_pairs::Pairs;
 
-use super::{CasscfCubicResponseOutput, CasscfCubicResponseStep, zx};
+use super::{Average, CasscfCubicResponseOutput, CasscfCubicResponseStep, zx};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::space_of;
@@ -92,17 +93,20 @@ pub(super) fn compute(
     });
     // z^x, before any tenant past the solve's is carved: its scratch is
     // the region the body's takes after it.
+    let mut ends = point.ends.carve(scratch);
     if let Some(s) = &average {
         let first = (&host_m1[..], &s_x[..], &h_x[..], &v_x[..]);
-        let ends = point.ends.carve(scratch);
         zx::solve(
             out,
             view,
             held,
             (s, (&space, &sets), scratch),
-            (first, ends),
+            (first, &mut ends),
         )?;
+        let largest = ends.block[1].iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        out.phi = s.eliminates().then_some(largest);
     }
+    let holds_block = body.holds_block();
     let mut tenants = body.carve(scratch);
     // The strings and M¹ to gpu0, their host ends the lease's tenants
     // until the step-end sync; then the root's γ and Γ, and the average's,
@@ -150,7 +154,7 @@ pub(super) fn compute(
     // λ^x, and at a state average z and z^x, a column a coordinate.
     let response_out = view.read(CasscfHessianResponseStep);
     let count = Pairs::new(m, nc, a)?.count();
-    let theta = r * (r - 1) / 2;
+    let theta = average.as_ref().map_or(0, Average::slots);
     let (orbital, ci, theta_x) = response_out.lambda();
     let columns = (
         &orbital[..n3 * count],
@@ -161,7 +165,7 @@ pub(super) fn compute(
     pack(&mut lambda, columns, n3);
     let [mut z, z_o, z_c] = point.z.map(|s| scratch.pinned(GPU0, s));
     let mut zx = scratch.pinned(GPU0, point.zx);
-    if average.is_some() {
+    if let Some(s) = &average {
         let multipliers = view.read_optional(super::CasscfResponseStep);
         let multipliers = multipliers
             .as_deref()
@@ -170,7 +174,14 @@ pub(super) fn compute(
         let read = (stream.download(z_o, &part(device_o, 0, count))?)
             .join(stream.download(z_c, &part(device_c, 0, dim * r))?)?;
         let (z_o, z_c) = turn_read!(read)?;
-        pack(&mut z, (&z_o, &z_c, &multipliers.theta()[..theta]), 1);
+        let (orbital, rest) = z.split_at_mut(count);
+        let (ci, theta) = rest.split_at_mut(dim * r);
+        orbital.copy_from_slice(&z_o);
+        ci.copy_from_slice(&z_c);
+        theta
+            .iter_mut()
+            .zip(s.rotating(multipliers.theta()))
+            .for_each(|(to, t)| *to = t);
         out.z_norm = z.iter().map(|v| v * v).sum::<f64>().sqrt();
         let [o, c, t] = &out.zx;
         pack(&mut zx, (o, c, t), n3);
@@ -278,12 +289,14 @@ pub(super) fn compute(
         z: &z,
         zx: &zx,
     };
+    let [coupling, phi] = &ends.block;
+    let block = holds_block.then_some((&coupling[..], &phi[..]));
     response_averaged(
         manager,
         &dims.eri,
         held,
         ci,
-        (&input, &terms, None),
+        (&input, &terms, block),
         [e2, e1, e0],
     )
 }

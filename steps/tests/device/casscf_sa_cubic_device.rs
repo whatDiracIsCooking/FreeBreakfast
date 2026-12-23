@@ -1,6 +1,6 @@
-//! `Cubic<Casscf>` at a state average's root whose weights all differ
-//! (tier 4, `docs/casscf_cubic.md`, "A state average's root", "The
-//! residuals", "The bars"), planned by the registry: `casscf_response`'s
+//! `Cubic<Casscf>` at a state average's root at fixed weights (tier 4,
+//! `docs/casscf_cubic.md`, "A state average's root", "The residuals",
+//! "The bars"), planned by the registry: `casscf_response`'s
 //! z, then `df_cubic` at the relaxed density and `casscf_cubic_response`'s
 //! z^x and groups.
 //!
@@ -16,8 +16,11 @@
 //!   the SCF from the first's files (`docs/step_files.md`, "The
 //!   round-trip tests"), and its tensor is the writer's bitwise.
 //! - **Check (a) at the harness**, slow: `casscf_cubic.json`'s
-//!   `h2o_631g_sa2_unequal`, 6-31G / cc-pVDZ-JKFIT CAS(4,4), root 1 at
-//!   (0.7, 0.3), the CASSCF started from the fixture's orbitals and CI:
+//!   `h2o_631g_sa2_unequal`, root 1 at (0.7, 0.3), `h2o_631g_sa2`, root 1
+//!   at (0.5, 0.5), an equal pair, and `h2o_631g_sa3_mixed`, root 0 at
+//!   (0.4, 0.4, 0.2), an equal-weight block beside a rotating root, each
+//!   6-31G / cc-pVDZ-JKFIT CAS(4,4) with the CASSCF started from the
+//!   fixture's orbitals and CI:
 //!   the total against the harness's `cubic` within twice its error bar,
 //!   the fit's rounding `ε κ(M) max|e|` (κ(M) = 2e6) and the convergence
 //!   term, the harness's `residual_term` plus this run's S at the
@@ -25,8 +28,9 @@
 //!
 //! The harness's case is the nightly's (`docs/testing.md`, "Slow cases"):
 //! k = 2 at a nonzero z holds eight active-space builds and Fock walks a
-//! coordinate, about 20 s of the harness's water; the gate's case is its
-//! fast representative. `casscf_sa_cubic_directional_device.rs` holds the
+//! coordinate, about 20 s of the harness's water a case; the gate's case,
+//! and at the block `casscf_sa_equal_cubic_device.rs`', are its fast
+//! representatives. `casscf_sa_cubic_directional_device.rs` holds the
 //! total against the directional reference.
 
 #![allow(
@@ -202,7 +206,7 @@ fn the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_tr
     );
 }
 
-/// Check (a) at the harness (the module's second item).
+/// Check (a) at the harness (the module's second item), at each case.
 // FULL CHAIN: a warm start: the stretched water's CASSCF starts from the
 // fixture's orbitals and CI, the start the harness's point took.
 #[test]
@@ -211,19 +215,41 @@ fn the_averaged_cubic_is_the_harnesss() {
     if common::fast_tests() {
         return;
     }
-    const CASE: &str = "h2o_631g_sa2_unequal";
     let _card = common::hold_the_card();
     let (hessian, harness) = (json("casscf_hessian.json"), json("casscf_cubic.json"));
+    for case in CASES {
+        at_the_harness(case, (&hessian, &harness));
+    }
+}
+
+/// The harness's cases at a state average, its name and its `[casscf]`
+/// roots and weights: weights that differ, an equal pair, and an
+/// equal-weight block beside a rotating root.
+const CASES: [(&str, &str); 3] = [
+    ("h2o_631g_sa2_unequal", "nroots = 2\nweights = [0.7, 0.3]\n"),
+    ("h2o_631g_sa2", "nroots = 2\nweights = [0.5, 0.5]\n"),
+    (
+        "h2o_631g_sa3_mixed",
+        "nroots = 3\nweights = [0.4, 0.4, 0.2]\n",
+    ),
+];
+
+/// Check (a) at the harness's case `name` of `casscf_hessian.json` and
+/// `casscf_cubic.json` (`files`), its `[casscf]` roots and weights
+/// `average`.
+// FULL CHAIN: a warm start: the stretched water's CASSCF starts from the
+// fixture's orbitals and CI, the start the harness's point took.
+fn at_the_harness((name, average): (&str, &str), files: (&serde_json::Value, &serde_json::Value)) {
     let named = |file: &serde_json::Value| {
         (file["cases"].as_array().unwrap().iter())
-            .find(|c| c["name"] == CASE)
+            .find(|c| c["name"] == name)
             .expect("the case")
             .clone()
     };
-    let (case, harness) = (named(&hessian), named(&harness));
-    assert_eq!(harness["root"], 1);
+    let (case, harness) = (named(files.0), named(files.1));
+    let root = harness["root"].as_u64().unwrap();
     let reference = serde_json::json!({
-        "name": CASE,
+        "name": name,
         "atoms": case["atoms"],
         "charge": 0,
         "multiplicity": 1,
@@ -247,7 +273,7 @@ fn the_averaged_cubic_is_the_harnesss() {
             start[to + n * k] = c.data[from + n * k];
         }
     }
-    let input = Path::new(env!("CARGO_TARGET_TMPDIR")).join("casscf_sa_cubic_start");
+    let input = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("casscf_sa_cubic_{name}"));
     std::fs::create_dir_all(&input).unwrap();
     fb_io::npy::write_npy(&input.join("casscf_orbitals.npy"), &[n, n], &start).unwrap();
     fb_io::npy::write_npy(&input.join("casscf_ci.npy"), &ci.shape, &ci.data).unwrap();
@@ -256,8 +282,10 @@ fn the_averaged_cubic_is_the_harnesss() {
     config
         .set_table(
             "casscf",
-            "ncas = 4\nnelecas = 4\nnroots = 2\nweights = [0.7, 0.3]\nstart = \"input\"\n\
-             conv_tol = 1e-12\nconv_tol_grad = 1e-9\n",
+            &format!(
+                "ncas = 4\nnelecas = 4\n{average}start = \"input\"\nconv_tol = 1e-12\n\
+                 conv_tol_grad = 1e-9\n"
+            ),
         )
         .unwrap();
     config
@@ -267,12 +295,12 @@ fn the_averaged_cubic_is_the_harnesss() {
         )
         .unwrap();
     config
-        .set_table("cubic", "root = 1\nwrite = false\n")
+        .set_table("cubic", &format!("root = {root}\nwrite = false\n"))
         .unwrap();
     let started = std::time::Instant::now();
     let ran = run(config, Backing::Real).unwrap();
     println!(
-        "{CASE}: the chain in {:.2} s",
+        "{name}: the chain in {:.2} s",
         started.elapsed().as_secs_f64()
     );
     let n3 = 3 * ran.plan.bus().shared().dims.n_atom;
@@ -280,9 +308,8 @@ fn the_averaged_cubic_is_the_harnesss() {
     let (tau, _) = residuals(&ran);
     let g = ran.plan.output(CasscfStep).gradient_norm();
     let z = ran.plan.output(CasscfCubicResponseStep).z_norm();
-    let h_max = largest(&read(
-        case["roots"][1]["arrays"]["hessian"].as_str().unwrap(),
-    ));
+    let at_root = &case["roots"][usize::try_from(root).unwrap()];
+    let h_max = largest(&read(at_root["arrays"]["hessian"].as_str().unwrap()));
     let term = number("residual_term");
     let s = 3.0 * (tau + g) * number("a_inv_norm") * (2.0 + z) * h_max;
     let entry = &harness["arrays"]["cubic"];
@@ -301,12 +328,12 @@ fn the_averaged_cubic_is_the_harnesss() {
         }
     }
     println!(
-        "{CASE} cubic: {gap:.2e} of max {:.3e} (bar {bar:.2e}: error bar {error_bar:.1e}, \
+        "{name} cubic: {gap:.2e} of max {:.3e} (bar {bar:.2e}: error bar {error_bar:.1e}, \
          residual term {term:.1e}, S {s:.1e} at τ {tau:.1e})",
         largest(&want)
     );
     assert!(
         largest(&want) > 0.0 && gap <= bar,
-        "check (a): off by {gap:e} (bar {bar:e})"
+        "{name}: check (a): off by {gap:e} (bar {bar:e})"
     );
 }

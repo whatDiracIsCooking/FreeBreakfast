@@ -1,10 +1,11 @@
 //! A state average's CASSCF cubic end to end (tier 4,
-//! `docs/casscf_cubic.md`, "The bars"): one chain from the SCF at the
-//! directional reference's case `sa_unequal` (`fb-mcscf`'s
-//! `casscf_cubic_directional.json`, `tools/emit/casscf_cubic_reference.py`),
-//! the skew formaldehyde, cc-pVDZ / cc-pVDZ-JKFIT SA-2 CAS(4,3) at (0.7,
-//! 0.3), root 1, at the case's own `xyz` and `config` with `[cubic] root =
-//! 1` beside them. Check (a): `Σ_z E^xyz v_z` along the case's `direction`
+//! `docs/casscf_cubic.md`, "The bars"): one chain from the SCF at each of
+//! the directional reference's cases `sa_unequal` and `sa_equal`
+//! (`fb-mcscf`'s `casscf_cubic_directional.json`,
+//! `tools/emit/casscf_cubic_reference.py`), the skew formaldehyde, cc-pVDZ
+//! / cc-pVDZ-JKFIT SA-2 CAS(4,3) at (0.7, 0.3) and at (0.5, 0.5), an
+//! eliminated pair, root 1, at the case's own `xyz` and `config` with
+//! `[cubic] root = 1` beside them. Check (a): `Σ_z E^xyz v_z` along the case's `direction`
 //! against the committed Richardson value within twice its `bound` plus
 //! "The residuals"' S, `3 (τ + ‖g‖) ‖A⁻¹‖ (2 + ‖z‖) max|H|` at the page's
 //! worked ‖A⁻¹‖ = 20 and the run's ‖z‖: τ the CP columns' and z^x's
@@ -13,7 +14,9 @@
 //! Slow, the nightly's (`docs/testing.md`, "Slow cases"), the chain from
 //! the SCF in cc-pVDZ; `casscf_sa_cubic_device.rs`'
 //! `the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_trips`
-//! is its fast representative.
+//! and `casscf_sa_equal_cubic_device.rs`'
+//! `the_equal_weight_blocks_cubic_records_its_phi_and_products` are its
+//! fast representatives.
 
 #![allow(
     clippy::disallowed_macros,
@@ -48,14 +51,22 @@ fn the_skew_formaldehydes_averaged_cubic_is_the_directional_difference() {
     if common::fast_tests() {
         return;
     }
-    const CASE: &str = "sa_unequal";
     let _card = common::hold_the_card();
+    for case in ["sa_unequal", "sa_equal"] {
+        along_the_direction(case);
+    }
+}
+
+/// Check (a) at the directional reference's case `case_name`.
+// FULL CHAIN: the end-to-end check is the chain's: the reference's CASSCF
+// converged from the SCF at its own config, and this run's must too.
+fn along_the_direction(case_name: &str) {
     let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data");
     let text = std::fs::read_to_string(data.join("casscf_cubic_directional.json")).unwrap();
     let reference: serde_json::Value = serde_json::from_str(&text).unwrap();
-    let case = &reference["cases"][CASE];
+    let case = &reference["cases"][case_name];
     assert_eq!(case["root"], 1, "root 1 of the average");
-    let dir = common::fresh_output("casscf_cubic_directional_sa_unequal");
+    let dir = common::fresh_output(&format!("casscf_cubic_directional_{case_name}"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("molecule.xyz"), case["xyz"].as_str().unwrap()).unwrap();
     let mut config = Config::parse(case["config"].as_str().unwrap(), &dir).unwrap();
@@ -66,7 +77,7 @@ fn the_skew_formaldehydes_averaged_cubic_is_the_directional_difference() {
     let started = std::time::Instant::now();
     let ran = run(config, Backing::Real).unwrap();
     println!(
-        "{CASE}: the chain in {:.2} s",
+        "{case_name}: the chain in {:.2} s",
         started.elapsed().as_secs_f64()
     );
     let cp = largest(ran.plan.output(CasscfHessianResponseStep).residuals());
@@ -80,9 +91,10 @@ fn the_skew_formaldehydes_averaged_cubic_is_the_directional_difference() {
         .map(|d| d.as_f64().unwrap())
         .collect();
     let n3 = v.len();
-    let want = fb_io::npy::read_npy(&data.join("casscf_cubic_directional_sa_unequal.npy"))
-        .unwrap()
-        .data;
+    let want =
+        fb_io::npy::read_npy(&data.join(format!("casscf_cubic_directional_{case_name}.npy")))
+            .unwrap()
+            .data;
     let out = ran.plan.output(Cubic::<Casscf>(PhantomData));
     let total = out.total();
     assert_eq!(total.len(), n3.pow(3), "the direction's coordinates");
@@ -97,7 +109,7 @@ fn the_skew_formaldehydes_averaged_cubic_is_the_directional_difference() {
     let bound = case["bound"].as_f64().unwrap();
     let bar = 2.0 * bound + s;
     println!(
-        "{CASE} Σ_z E^xyz v_z: {gap:.2e} of max {:.3e} (bar {bar:.2e}: bound {bound:.1e}, S \
+        "{case_name} Σ_z E^xyz v_z: {gap:.2e} of max {:.3e} (bar {bar:.2e}: bound {bound:.1e}, S \
          {s:.1e} at τ {tau:.1e})",
         largest(&want)
     );
