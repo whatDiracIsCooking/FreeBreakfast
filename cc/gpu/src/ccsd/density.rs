@@ -83,7 +83,10 @@ use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 ///   rows of B̃ and of Γ̃3, not undressed but contracted into the batch's
 ///   share of the commutator's virtual-occupied element, `n_act n_vir`;
 ///   the host adds the shares in task order
-///   ([`gather_lambda`](DensityPhase::gather_lambda)).
+///   ([`gather_lambda`](DensityPhase::gather_lambda)). Its tangent in
+///   the integrals, the Hessian's, is
+///   [`run_lambda_x_share`](DensityPhase::run_lambda_x_share)'s, over the
+///   same tasks.
 ///
 /// [`homogeneous`](DensityPhase::homogeneous)'s phase drops the terms that
 /// do not hold λ, the reference's and E's, from every family, so Λ1's
@@ -160,6 +163,22 @@ enum Op {
         f64,
         (usize, usize, Block),
     ),
+}
+
+/// What [`DensityPhase::densities`] makes of each batch: its rows of Γ3;
+/// its share of g1, h's term on the first batch; or its share of g1's
+/// tangent at the first-order dressed rows `rows`, in Γ3's layout, the
+/// ladder's first-order part `lad_x`, in `lad`'s, and the first-order
+/// dressed core Hamiltonian `h_x`.
+#[derive(Clone, Copy)]
+enum Batch<'a> {
+    Gamma,
+    Lambda(&'a [f64]),
+    Tangent {
+        rows: &'a [f64],
+        lad_x: &'a [f64],
+        h_x: &'a [f64],
+    },
 }
 
 // The densities' slots, in the scratch's order; `IN` holds a batch's rows
@@ -759,7 +778,8 @@ impl DensityPhase {
             scratch_len(&self.setup_ops()),
             scratch_len(&self.d_ops()),
             scratch_len(&self.batch_ops(nb)),
-            scratch_len(&self.lambda_ops(nb)),
+            scratch_len(&self.commutator(nb, (BT, G), (Z, 0.0))),
+            scratch_len(&self.one_electron(Z)),
         ];
         match scratch
             .into_iter()
@@ -1241,40 +1261,51 @@ impl DensityPhase {
         ]
     }
 
-    /// Λ1's share of a batch of `nr` rows, after
-    /// [`batch_ops`](DensityPhase::batch_ops)' first [`BLOCKS`], into `Z`'s
-    /// head as `[i, a]`: `Σ_Q (B̃_Qᵀ Γ̃3_Q − Γ̃3_Q B̃_Qᵀ)_ai`; then, the first
-    /// batch's alone, from h in `IN`'s head, `(𝒯(h)ᵀ D̃ − D̃ 𝒯(h)ᵀ)_ai`
-    /// with `𝒯(h) = x h y` through `H` into `BT` and `D̃ = F̄ + 2 O` in `H`
+    /// Λ1's commutator over a batch of `nr` rows, B̃'s rows at the head of
+    /// slot `b` and Γ̃3's at `g`'s, into `to`'s head as `[i, a]` at `beta`
+    /// on what is there: `Σ_Q (B̃_Qᵀ Γ̃3_Q − Γ̃3_Q B̃_Qᵀ)_ai`
     /// (`docs/ccsd_gradient.md`, "Λ").
-    fn lambda_ops(&self, nr: usize) -> [Op; 8] {
+    fn commutator(&self, nr: usize, (b, g): (usize, usize), (to, beta): (usize, f64)) -> [Op; 2] {
         let (o, v) = (self.n_act, self.n_vir);
-        let [occ, act, vir, all] = self.ranges();
+        let [_, act, vir, all] = self.ranges();
         let n = all.1;
-        let nn = Block::whole(&[n, n]);
         let sub = |(r0, r): (usize, usize), (c0, c): (usize, usize)| {
             Block::of(&[nr, n, n], &[0, r0, c0], &[nr, r, c])
         };
-        let s = |r, c| self.square(r, c);
-        let ov = (Z, 0, Block::whole(&[o, v]));
+        let ov = (to, 0, Block::whole(&[o, v]));
         let slot = |k| At::Slot(k, 0);
         [
             Op::Contract(
                 1.0,
                 "Qpa,Qpi->ia",
-                (slot(BT), sub(all, vir)),
-                (slot(G), sub(all, act)),
-                0.0,
+                (slot(b), sub(all, vir)),
+                (slot(g), sub(all, act)),
+                beta,
                 ov,
             ),
             Op::Contract(
                 -1.0,
                 "Qap,Qip->ia",
-                (slot(G), sub(vir, all)),
-                (slot(BT), sub(act, all)),
+                (slot(g), sub(vir, all)),
+                (slot(b), sub(act, all)),
                 1.0,
                 ov,
             ),
+        ]
+    }
+
+    /// Λ1's one-electron term, added into `to`'s head as `[i, a]`, from h
+    /// in `IN`'s head: `(𝒯(h)ᵀ D̃ − D̃ 𝒯(h)ᵀ)_ai` with `𝒯(h) = x h y`
+    /// through `H` into `BT` and `D̃ = F̄ + 2 O` in `H`; past its first
+    /// two ops, the term of a dressed matrix already in `BT`.
+    fn one_electron(&self, to: usize) -> [Op; 6] {
+        let (o, v) = (self.n_act, self.n_vir);
+        let [occ, act, vir, all] = self.ranges();
+        let nn = Block::whole(&[all.1, all.1]);
+        let s = |r, c| self.square(r, c);
+        let ov = (to, 0, Block::whole(&[o, v]));
+        let slot = |k| At::Slot(k, 0);
+        [
             Op::Contract(
                 1.0,
                 "pr,rs->ps",
@@ -1412,13 +1443,25 @@ impl DensityPhase {
             part(l2, 0, l2.len()),
         ];
         self.densities(
-            share, gpu, ring, staging, landing, store, lad, None, amplitudes, scratch, d, tasks,
+            share,
+            gpu,
+            ring,
+            staging,
+            landing,
+            store,
+            lad,
+            Batch::Gamma,
+            amplitudes,
+            scratch,
+            d,
+            tasks,
         )
     }
 
-    /// [`run_share`](DensityPhase::run_share)'s body, and with `h`
-    /// [`run_lambda_share`](DensityPhase::run_lambda_share)'s: each batch's
-    /// g1 share in place of its rows of Γ3.
+    /// [`run_share`](DensityPhase::run_share)'s body, and by `batch`
+    /// [`run_lambda_share`](DensityPhase::run_lambda_share)'s and
+    /// [`run_lambda_x_share`](DensityPhase::run_lambda_x_share)'s: each
+    /// batch's g1 share, or its tangent's, in place of its rows of Γ3.
     #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     fn densities<S, L>(
         &self,
@@ -1429,7 +1472,7 @@ impl DensityPhase {
         landing: L,
         store: [&[f64]; 3],
         lad: &[f64],
-        h: Option<&[f64]>,
+        batch: Batch<'_>,
         inputs: [Part<'_, f64>; 4],
         scratch: &mut impl DeviceSliceMut<f64>,
         d: Option<&mut [f64]>,
@@ -1508,24 +1551,64 @@ impl DensityPhase {
             stage.end([gpu.stream()])?;
             let stage = scope!(trace, "densities");
             let ops = self.batch_ops(nr);
-            let result = match h {
+            let result = match batch {
                 // Γ̃3 by blocks, its commutator with B̃ into Z; on the first
                 // batch, h's after it from h in IN, once the batch's ops
                 // have read its rows.
-                Some(h) => {
-                    let lambda = self.lambda_ops(nr);
+                Batch::Lambda(h) => {
                     exec(gpu, &ops[..BLOCKS], &mut slots, &inputs, SLOTS)?;
-                    exec(gpu, &lambda[..2], &mut slots, &inputs, SLOTS)?;
+                    let commutator = self.commutator(nr, (BT, G), (Z, 0.0));
+                    exec(gpu, &commutator, &mut slots, &inputs, SLOTS)?;
                     if p == 0 {
                         let mut host = staging.home()?;
                         host[..n * n].copy_from_slice(h);
                         let dst = &mut part_mut(slot(&mut slots, IN)?, 0, n * n);
                         staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
-                        exec(gpu, &lambda[2..], &mut slots, &inputs, SLOTS)?;
+                        exec(gpu, &self.one_electron(Z), &mut slots, &inputs, SLOTS)?;
                     }
                     Z
                 }
-                None => {
+                // Γ̃3 and B̃ by blocks; the first-order rows into IN, their
+                // commutator with Γ̃3 into OB; B̃ kept in H while Γ̃3[B̃ˣ]
+                // is the same ops over the first-order rows; its
+                // commutator with B̃ added; on the first batch, 𝒯(h)ˣ's
+                // term from IN through BT.
+                Batch::Tangent { rows, lad_x, h_x } => {
+                    exec(gpu, &ops[..BLOCKS], &mut slots, &inputs, SLOTS)?;
+                    let mut host = staging.home()?;
+                    host[..nr * n * n].copy_from_slice(&rows[q0 * n * n..][..nr * n * n]);
+                    let ladder = &mut host[nr * n * n..][..nr * v * v];
+                    for (r, row) in ladder.chunks_exact_mut(v * v).enumerate() {
+                        for (ac, x) in row.iter_mut().enumerate() {
+                            *x = lad_x[q0 + r + q * ac];
+                        }
+                    }
+                    let dst = &mut part_mut(slot(&mut slots, IN)?, 0, len);
+                    staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
+                    let block = Block::whole(&[nr, n, n]);
+                    let first = self.commutator(nr, (IN, G), (OB, 0.0));
+                    let moves = [
+                        Op::Permute(1.0, (At::Slot(BT, 0), block), 0.0, (H, 0, block)),
+                        Op::Permute(1.0, (At::Slot(IN, 0), block), 0.0, (BT, 0, block)),
+                    ];
+                    exec(gpu, &first, &mut slots, &inputs, SLOTS)?;
+                    exec(gpu, &moves, &mut slots, &inputs, SLOTS)?;
+                    exec(gpu, &ops[2..BLOCKS], &mut slots, &inputs, SLOTS)?;
+                    let second = self.commutator(nr, (H, G), (OB, 1.0));
+                    exec(gpu, &second, &mut slots, &inputs, SLOTS)?;
+                    if p == 0 {
+                        let mut host = staging.home()?;
+                        host[..n * n].copy_from_slice(h_x);
+                        let dst = &mut part_mut(slot(&mut slots, IN)?, 0, n * n);
+                        staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
+                        let nn = Block::whole(&[n, n]);
+                        let dressed = [Op::Permute(1.0, (At::Slot(IN, 0), nn), 0.0, (BT, 0, nn))];
+                        exec(gpu, &dressed, &mut slots, &inputs, SLOTS)?;
+                        exec(gpu, &self.one_electron(OB)[2..], &mut slots, &inputs, SLOTS)?;
+                    }
+                    OB
+                }
+                Batch::Gamma => {
                     exec(gpu, &ops, &mut slots, &inputs, SLOTS)?;
                     G
                 }
@@ -1640,10 +1723,108 @@ impl DensityPhase {
             landing,
             store,
             lad,
-            Some(h),
+            Batch::Lambda(h),
             amplitudes,
             scratch,
             None,
+            tasks,
+        )
+    }
+
+    /// Enqueue one GPU's share of g1's tangent in its integrals at fixed t
+    /// and λ on `gpu`'s stream and bring its shares down
+    /// (`docs/ccsd_hessian.md`, "The first-order quantities"), with
+    /// `Γ̃3[X]` the dressed Γ̃3 at X in every integral slot and `C(X, Y) =
+    /// Σ_Q (X_Qᵀ Y_Q − Y_Q X_Qᵀ)_ai`:
+    ///
+    /// ```text
+    /// g1ˣ_ia = [𝒯(h)ˣᵀ D̃ − D̃ 𝒯(h)ˣᵀ]_ai + C(B̃ˣ, Γ̃3[B̃]) + C(B̃, Γ̃3[B̃ˣ])
+    /// ```
+    ///
+    /// D̃ holding no integral. Each batch forms its rows of B̃ and Γ̃3[B̃]
+    /// as [`run_lambda_share`](DensityPhase::run_lambda_share) does, then
+    /// `Γ̃3[B̃ˣ]` by the same ops over its rows of `B̃ˣ`, each Γ̃3 before
+    /// any undressing, and contracts both into its share, the first
+    /// batch's with 𝒯(h)ˣ's term; nothing first-order outlives its batch.
+    /// [`gather_lambda`](DensityPhase::gather_lambda) adds the shares, as
+    /// g1's.
+    ///
+    /// `first` is the first-order dressed rows `B̃ˣ`, in Γ3's layout
+    /// ([`deal_batches`](DensityPhase::deal_batches)), along t1ˣ the
+    /// commutator's `𝒯(Bˣ) + [B̃, x(t1ˣ)]`; their ov block is the undressed
+    /// `Bˣ_ov`, which the dressing leaves. `lad_x` is the ladder's part at
+    /// `B̃ˣ_vv`, in `lad`'s layout
+    /// ([`run_ladder_x_share`](DensityPhase::run_ladder_x_share) without
+    /// its tangent); `h_x` is 𝒯(h)ˣ, `n_mo × n_mo` row-major. The rest are
+    /// [`run_lambda_share`](DensityPhase::run_lambda_share)'s, at t.
+    ///
+    /// # Errors
+    /// As [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
+    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(
+        eq!(store[0].len(), self.n_aux * self.n_occ() * (self.n_occ() + 1) / 2)
+            && eq!(store[1].len(), self.n_aux * self.n_vir * self.n_occ())
+            && eq!(store[2].len(), self.n_aux * self.n_vir * (self.n_vir + 1) / 2),
+        "the MO store's three blocks, every occupied orbital's"
+    )]
+    #[debug_requires(
+        eq!(first.len(), self.n_aux * self.n_mo() * self.n_mo())
+            && eq!(h_x.len(), self.n_mo() * self.n_mo()),
+        "B̃ˣ is n_aux × n_mo × n_mo, 𝒯(h)ˣ n_mo × n_mo"
+    )]
+    #[debug_requires(
+        eq!(lad.0.len(), self.n_aux * self.n_vir * self.n_vir) && eq!(lad.1.len(), lad.0.len()),
+        "lad and lad_x are n_vir × n_vir × n_aux"
+    )]
+    #[debug_requires(
+        eq!(t1.len(), self.n_act * self.n_vir)
+            && eq!(l1.len(), t1.len())
+            && eq!(t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
+            && eq!(l2.len(), t2.len()),
+        "t1 and λ1 are n_act × n_vir, t2 and λ2 n_act × n_act × n_vir × n_vir"
+    )]
+    #[debug_requires(
+        le!(self.device_len(), scratch.len())
+            && le!(self.staging_len(), HostSlice::len(&staging))
+            && le!(self.landing_len(), HostSlice::len(&landing)),
+        "the scratch, the staging and the landing hold what the phase declared"
+    )]
+    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    pub fn run_lambda_x_share<S, L>(
+        &self,
+        share: (usize, usize),
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        staging: S,
+        landing: L,
+        store: [&[f64]; 3],
+        lad: (&[f64], &[f64]),
+        first: &[f64],
+        h_x: &[f64],
+        t1: &impl DeviceSlice<f64>,
+        t2: &impl DeviceSlice<f64>,
+        l1: &impl DeviceSlice<f64>,
+        l2: &impl DeviceSlice<f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+        tasks: &mut [&mut [f64]],
+    ) -> Result<(S, L)>
+    where
+        S: HostSlice<f64> + DerefMut<Target = [f64]>,
+        L: HostSliceMut<f64> + Deref<Target = [f64]>,
+    {
+        let amplitudes = [
+            part(t1, 0, t1.len()),
+            part(t2, 0, t2.len()),
+            part(l1, 0, l1.len()),
+            part(l2, 0, l2.len()),
+        ];
+        let batch = Batch::Tangent {
+            rows: first,
+            lad_x: lad.1,
+            h_x,
+        };
+        self.densities(
+            share, gpu, ring, staging, landing, store, lad.0, batch, amplitudes, scratch, None,
             tasks,
         )
     }
