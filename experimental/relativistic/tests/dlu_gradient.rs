@@ -17,6 +17,7 @@ use fb_basis::molecule::Molecule;
 use fb_relativistic::dlu::{Decoupling, dlu_core_hamiltonian, dlu_parts};
 use fb_relativistic::dlu_gradient::dlu_gradient;
 use fb_relativistic::molecules::{self, TestMolecule};
+use fb_relativistic::x2c_gradient::x2c_gradient;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
@@ -138,8 +139,9 @@ fn atomic_x_is_refused() {
 
 /// Not gated: the DLU gradient at PySCF's converged X2C RHF density
 /// against PySCF's molecular X2C core-Hamiltonian gradient with response
-/// at the same density (`reference/dlu_gradient.py`), the approximation's
-/// size in a gradient (`notes/dlu_gradient.md`).
+/// at the same density (`reference/dlu_gradient.py`) and against the
+/// tree's `x2c_gradient` there, with the times of the two: the
+/// approximation's size in a gradient (`notes/dlu_gradient.md`).
 #[test]
 fn approximation_size_at_the_x2c_density() {
     let c = molecules::light_speed().unwrap();
@@ -160,15 +162,23 @@ fn approximation_size_at_the_x2c_density() {
             .map(|v| v.as_f64().unwrap())
             .collect();
         assert_eq!(want.len(), g.len(), "{name}");
-        let gap = g
-            .iter()
-            .zip(&want)
-            .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        let start = Instant::now();
+        let x2c = x2c_gradient(&stamp, &test.molecule, &density.data, c).unwrap();
+        let x2c_took = start.elapsed();
+        let max_gap = |a: &[f64], b: &[f64]| {
+            a.iter()
+                .zip(b)
+                .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
+        };
+        let gap = max_gap(&g, &x2c);
         println!(
-            "{name:6} max |g_DLU − g_X2C| {gap:.3e} ({:.2e} relative)  largest {:.3e}  \
-             parts {built:.2?} gradient {took:.2?}",
-            gap / largest(&want),
-            largest(&want)
+            "{name:6} max |g_DLU − g_x2c_gradient| {gap:.3e} ({:.2e} relative)  \
+             vs PySCF's X2C {:.3e}  x2c_gradient vs PySCF {:.2e}  largest {:.3e}  \
+             DLU parts {built:.2?} + gradient {took:.2?}, x2c_gradient {x2c_took:.2?}",
+            gap / largest(&x2c),
+            max_gap(&g, &want),
+            max_gap(&x2c, &want),
+            largest(&x2c)
         );
     }
 }
