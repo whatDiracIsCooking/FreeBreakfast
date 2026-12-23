@@ -482,9 +482,10 @@ const EXEMPT: [(&str, &str, &str); 29] = [
     ),
     (
         "mcscf/gpu/tests/device/nevpt2_uniform_hvp_device.rs",
-        "every_classs_uniform_product_is_symmetric_and_the_second_difference",
-        "the uniform couplings at ten points of one seeded line on a three-root CAS(4,4), \
-         seconds; a parameter difference at one point, nothing displaced (#4877)",
+        "symmetric_and_the_second_difference",
+        "the uniform couplings at ten points of two seeded lines on a three-root CAS(4,4), at \
+         floor 0 and at a raised floor, seconds; a parameter difference at one point, nothing \
+         displaced (#4877, #5136)",
     ),
     (
         "mcscf/gpu/tests/device/nevpt2_qd_uniform_adjoint_device.rs",
