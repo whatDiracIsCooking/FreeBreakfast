@@ -82,7 +82,10 @@
 //! transform of C by C, the Lagrangian's own rows its occupied block,
 //! unchanged; the manager is made at [`adjoint_least`] and the plan asks
 //! [`adjoint_fits`]. With no extra adjoint ([`Tenants::lagrangian`],
-//! [`Tenants::coupling`]) nothing changes.
+//! [`Tenants::coupling`]) nothing changes. k extra adjoints at one C share
+//! T, so [`Tenants::with_adjoints`] makes it once and runs their stores
+//! through one fit and one pass (`docs/nevpt2_gradient.md`, "The
+//! derivative pass").
 //!
 //! **A symmetric combination** of transition functionals, the
 //! Hellmann–Feynman term of `Σ_rs P_rs ⟨c_r|H|c_s⟩` at ω = 0, joins the
@@ -111,7 +114,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{
-    Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch, Store,
+    CoulombPair, Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch, Store,
 };
 
 use crate::orbital_pairs::Pairs;
@@ -279,9 +282,12 @@ fn jk_fits(dims: &EriDims, n_occ: usize, mem_per_gpu: Option<u64>) -> Status {
 }
 
 /// [`lagrangian_fits`] for [`Tenants::with_adjoint`], over
-/// [`adjoint_least`]'s calls, and the host's: the widened store and its
-/// partner, `2 n_aux n_mo²` doubles, against the host cap `host_cap` in
-/// bytes, the value the plan resolved `[resources] host_cap_mib` to.
+/// [`adjoint_least`]'s calls, and the host's: `k` adjoints' widened stores
+/// and their one partner ([`Tenants::with_adjoints`]), `(k + 1) n_aux
+/// n_mo²` doubles, against the host cap `host_cap` in bytes, the value the
+/// plan resolved `[resources] host_cap_mib` to. The least is one adjoint's
+/// at any k: the fit and the pass take the stores one at a time where the
+/// ERI buffer holds no more.
 ///
 /// ```
 /// use fb_integrals::df_eri::EriDims;
@@ -298,15 +304,19 @@ fn jk_fits(dims: &EriDims, n_occ: usize, mem_per_gpu: Option<u64>) -> Status {
 /// let (o, m) = (5, dims.n_ao);
 /// let store = (2 * dims.n_aux * m * m * size_of::<f64>()) as u64;
 /// let most = adjoint_least(&dims, &aux, (o, m), 1).0 as u64;
-/// assert!(adjoint_fits(&dims, &aux, (o, m), 1, (Some(most), store)).is_ok());
-/// assert!(adjoint_fits(&dims, &aux, (o, m), 1, (Some(most - 1), store)).is_err());
-/// let refused = adjoint_fits(&dims, &aux, (o, m), 1, (None, store - 1)).unwrap_err();
+/// assert!(adjoint_fits(&dims, &aux, (o, m), 1, (Some(most), store), 1).is_ok());
+/// assert!(adjoint_fits(&dims, &aux, (o, m), 1, (Some(most - 1), store), 1).is_err());
+/// let refused = adjoint_fits(&dims, &aux, (o, m), 1, (None, store - 1), 1).unwrap_err();
 /// assert!(refused.to_string().contains("[resources] host_cap_mib"));
+/// // Two adjoints' stores beside their one partner.
+/// let two = (3 * dims.n_aux * m * m * size_of::<f64>()) as u64;
+/// assert!(adjoint_fits(&dims, &aux, (o, m), 1, (None, two), 2).is_ok());
+/// assert!(adjoint_fits(&dims, &aux, (o, m), 1, (None, two - 1), 2).is_err());
 /// ```
 ///
 /// # Errors
 /// [`lagrangian_fits`]'s at a store of `n_mo × n_mo`, and `Unsupported`
-/// naming `[resources] host_cap_mib` when the store and its partner are
+/// naming `[resources] host_cap_mib` when the stores and their partner are
 /// past `host_cap`.
 pub fn adjoint_fits(
     dims: &EriDims,
@@ -314,6 +324,7 @@ pub fn adjoint_fits(
     (n_occ, n_mo): (usize, usize),
     n_gpus: usize,
     (mem_per_gpu, host_cap): (Option<u64>, u64),
+    k: usize,
 ) -> Status {
     fits_of(
         dims,
@@ -323,15 +334,17 @@ pub fn adjoint_fits(
         (n_gpus, mem_per_gpu),
     )?;
     jk_fits(dims, n_occ, mem_per_gpu)?;
-    let store = (2 * dims.n_aux)
-        .checked_mul(n_mo * n_mo)
+    let store = (k.checked_add(1))
+        .and_then(|blocks| blocks.checked_mul(dims.n_aux))
+        .and_then(|len| len.checked_mul(n_mo * n_mo))
         .and_then(|len| len.checked_mul(size_of::<f64>()));
     match store {
         Some(bytes) if bytes as u64 <= host_cap => Ok(()),
         _ => Err(Error::unsupported(format!(
-            "[resources] host_cap_mib: the CASSCF gradient's store over every orbital pair with \
-             an extra MO adjoint, and its partner, {n_mo} × {n_mo} orbitals over {} aux \
-             functions, take {} bytes of the host heap, past the host cap's {host_cap}; raise it",
+            "[resources] host_cap_mib: the CASSCF gradient's {k} store(s) over every orbital \
+             pair with an extra MO adjoint, and their partner, {n_mo} × {n_mo} orbitals over {} \
+             aux functions, take {} bytes of the host heap, past the host cap's {host_cap}; \
+             raise it",
             dims.n_aux,
             store.map_or_else(|| "more than a usize of".to_owned(), |b| b.to_string()),
         ))),
@@ -392,6 +405,10 @@ struct Lagrange {
     shape: (usize, usize, usize),
     /// The fit's bytes at the regions' start, which pass two's follow.
     fit: (usize, usize),
+    /// Where the pass of k adjoints' tenants start, past pass two's (laid
+    /// out at `k > 1` alone); and k.
+    run: (usize, usize),
+    k: usize,
     d_response: Span<f64>,
     d_average: Span<f64>,
     l_core: Span<f64>,
@@ -422,12 +439,12 @@ fn chunk_len((m, q, o): (usize, usize, usize)) -> usize {
 }
 
 /// The host work [`Tenants::lagrangian`] takes, in doubles, at `(n_mo, n_core,
-/// n_act, n_aux)`: γ̄, Γ̄, γ_L and Γ_L; the two left factors (`n_mo ×
-/// n_occ`); κ (`n_mo²`); the store's scratch (`n_aux n_occ²`); six fitted
-/// vectors; a one-hot mix of `n_roots`.
-fn work_len((m, nc, a, q): (usize, usize, usize, usize), n_roots: usize) -> usize {
+/// n_act, n_aux)`: six fitted vectors an adjoint of `k`; γ̄, Γ̄, γ_L and
+/// Γ_L; the two left factors (`n_mo × n_occ`); κ (`n_mo²`); the store's
+/// scratch (`n_aux n_occ²`); a one-hot mix of `n_roots`.
+fn work_len((m, nc, a, q): (usize, usize, usize, usize), (n_roots, k): (usize, usize)) -> usize {
     let o = nc + a;
-    2 * (a * a + a.pow(4)) + 2 * m * o + m * m + q * o * o + 6 * q + n_roots
+    6 * q * k + 2 * (a * a + a.pow(4)) + 2 * m * o + m * m + q * o * o + n_roots
 }
 
 /// The doubles of `F + F_L`'s device upload and work at `(n_mo, n_act)`.
@@ -482,30 +499,43 @@ impl Spans {
 
     /// The layout for [`Tenants::lagrangian`]: [`Spans::new`]'s with the manager's
     /// tenants sized for four pairs, then [`Tenants::lagrangian`]'s own, for
-    /// up to `n_roots` roots of `dim` determinants each in the full layout.
+    /// up to `n_roots` roots of `dim` determinants each in the full layout;
+    /// at `k > 1` adjoints for [`Tenants::with_adjoints`] the manager's
+    /// tenants of a pass at `4 k` pairs past those, and the densities and
+    /// fitted vectors of a pass k times over.
     #[must_use]
     pub fn lagrangian(
         dims: &EriDims,
         n_atom: usize,
         (n_mo, n_core, n_act): (usize, usize, usize),
         (n_roots, dim): (usize, usize),
+        k: usize,
     ) -> Spans {
         let (n, q) = (dims.n_ao, dims.n_aux);
-        let (m, a, o) = (n_mo, n_act, n_core + n_act);
+        let (m, a, o, k) = (n_mo, n_act, n_core + n_act, k.max(1));
         let fit = EriManager::fit_scratch(dims, (0, 0));
-        let manager = EriManager::three_center_scratch(dims, n_atom, LAGRANGIAN_PAIRS, fit);
+        let pass = EriManager::three_center_scratch(dims, n_atom, LAGRANGIAN_PAIRS, fit);
+        let (run, manager) = match k {
+            1 => (pass, pass),
+            _ => (
+                pass,
+                EriManager::three_center_scratch(dims, n_atom, LAGRANGIAN_PAIRS * k, pass),
+            ),
+        };
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(manager.0);
         let _: Span<u8> = pinned.span(manager.1);
         let d_core = device.span(n * n);
-        let d_act = device.span(n * n);
+        let d_act = device.span(k * n * n);
         let half = device.span(n * m);
         let sym = device.span(m * m);
         let gamma = device.span(a * a);
         let lagrange = Lagrange {
             shape: (n_core, n_roots, dim),
             fit,
-            d_response: device.span(n * n),
+            run,
+            k,
+            d_response: device.span(k * n * n),
             d_average: device.span(n * n),
             l_core: device.span(n * o),
             l_act: device.span(n * o),
@@ -534,7 +564,7 @@ impl Spans {
                 .unwrap_or(0),
             ),
             h_chunk: pinned.span(chunk_len((m, q, o))),
-            h_work: pinned.span(work_len((m, n_core, a, q), n_roots)),
+            h_work: pinned.span(work_len((m, n_core, a, q), (n_roots, k))),
         };
         let h_gamma = pinned.span(0);
         let h_vectors = pinned.span(0);
@@ -614,6 +644,8 @@ impl Spans {
             h_work: scratch.pinned(GPU0, l.h_work),
             fit: ResidentScratch::new(scratch, (0, 0)),
             pass: ResidentScratch::new(scratch, l.fit),
+            run: ResidentScratch::new(scratch, l.run),
+            k: l.k,
         })
     }
 }
@@ -651,9 +683,13 @@ pub struct Tenants<'a> {
     h_chunk: Option<PinnedScratch<'a, f64>>,
     h_work: PinnedScratch<'a, f64>,
     /// The manager's fit's and pass two's tenants at the regions' start,
-    /// carved by the first call and reused by every later one.
+    /// carved by the first call and reused by every later one; past them
+    /// at `k > 1` [`Tenants::with_adjoints`]' pass of k adjoints'.
     fit: ResidentScratch<'a>,
     pass: ResidentScratch<'a>,
+    run: ResidentScratch<'a>,
+    /// The adjoints [`Tenants::with_adjoints`] takes, as laid out.
+    k: usize,
 }
 
 /// A caller's extra MO adjoint, the raw partial derivatives of a
@@ -1438,6 +1474,157 @@ impl Tenants<'_> {
         )
     }
 
+    /// [`Self::with_adjoint`] of each of `adjoints` (`(mix, pairs)`, `(z_o,
+    /// z_c, Θ)` and the extra MO adjoint), adjoint j's D and W, store, three-
+    /// center term and W_PQ the j-th block of `d` and `w`, `store`, and
+    /// `into`'s, in one derivative pass (`docs/gradient.md`, "One pass for
+    /// several adjoints"): their shared partner T over C on both sides made
+    /// once into `partner`, the k stores fitted against it in one
+    /// [`EriManager::fit`], and one [`EriManager::three_center_run`] of the
+    /// k densities. Each adjoint's blocks are its own call's but for the
+    /// order of the fit's and the kernels' sums; one adjoint is
+    /// [`Self::with_adjoint`]'s call. [`Self::combination`] takes no extra
+    /// adjoint, so its partner is T over C_occ, and it joins no such pass.
+    /// The tenants are [`Spans::lagrangian`]'s at k, and every other
+    /// argument is as for [`Self::with_adjoint`].
+    ///
+    /// # Errors
+    /// As [`Self::lagrangian`]'s.
+    ///
+    /// # Panics
+    /// As [`Self::lagrangian`]'s.
+    #[debug_requires(
+        le!(1, adjoints.len()) && eq!(adjoints.len(), self.k),
+        "one adjoint at least, as many as the tenants were laid out for"
+    )]
+    #[debug_requires(
+        eq!(self.shape, (dims.n_ao, n_mo, n_act, dims.n_aux))
+            && eq!(self.roots.0, n_core)
+            && le!(solution.2.len(), self.roots.1)
+            && eq!(solution.1.len(), solution.2.len() * self.roots.2),
+        "the tenants were laid out for these dimensions, these roots' length and at least as many"
+    )]
+    #[debug_requires(
+        adjoints.iter().all(|((mix, pairs), (z_o, z_c, theta), extra)| {
+            let (nr, nv) = (solution.2.len(), n_mo - n_core - n_act);
+            mix.len() == nr
+                && pairs.is_none_or(|p| p.len() == nr * nr)
+                && z_o.len() == n_core * (n_mo - n_core) + n_act * nv
+                && z_c.len() == solution.1.len()
+                && theta.len() == nr * nr.saturating_sub(1) / 2
+                && extra.h_bar.len() == n_mo * n_mo
+                && extra.x.len() == n_mo * n_mo
+                && extra.lambda.len() == dims.n_aux * n_mo * n_mo
+        }),
+        "each adjoint's mix, pairs, multipliers and extra MO adjoint are with_adjoint's"
+    )]
+    #[debug_requires(
+        eq!(store.len(), adjoints.len() * dims.n_aux * n_mo * n_mo)
+            && eq!(partner.len(), dims.n_aux * n_mo * n_mo),
+        "the store is n_aux × n_mo × n_mo an adjoint, its partner one"
+    )]
+    #[debug_requires(
+        eq!(d.len(), adjoints.len() * dims.n_ao * dims.n_ao) && eq!(w.len(), d.len()),
+        "D and W are n_ao × n_ao an adjoint"
+    )]
+    #[debug_requires(
+        eq!(into.three_center.len(), adjoints.len() * 3 * bases.0.natoms() as usize)
+            && eq!(into.w.len(), adjoints.len() * dims.n_aux * dims.n_aux)
+            && into.exchange.is_none(),
+        "the term is n_atom × 3 and W_PQ n_aux × n_aux an adjoint, the terms fused"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager's pass, the solution, the adjoints and where each piece goes"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "each adjoint's with_adjoint arguments, as it takes them"
+    )]
+    #[track_caller]
+    pub fn with_adjoints(
+        &mut self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (c, n_mo): (Part<'_, f64>, usize),
+        (n_core, n_act): (usize, usize),
+        solution: ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, &[f64]),
+        adjoints: &[(
+            (&[f64], Option<&[f64]>),
+            (Part<'_, f64>, Part<'_, f64>, &[f64]),
+            &MoAdjoint<'_>,
+        )],
+        fock: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        (store, partner): (&mut [f64], &mut [f64]),
+        (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        into: GradientInto<'_>,
+    ) -> Status {
+        if let [(functional, multipliers, extra)] = adjoints {
+            return self.with_adjoint(
+                manager,
+                (dims, bases),
+                held,
+                (c, n_mo),
+                (n_core, n_act),
+                solution,
+                *functional,
+                *multipliers,
+                fock,
+                extra,
+                (store, partner),
+                (d, w),
+                into,
+            );
+        }
+        EriManager::derivatives_reach(dims)?;
+        let (n2, q, k) = (dims.n_ao * dims.n_ao, dims.n_aux, adjoints.len());
+        let len = store.len() / k;
+        for (j, ((mix, pairs), multipliers, extra)) in adjoints.iter().enumerate() {
+            let functional = (*mix, pairs.map_or(Combination::None, Combination::Matrix));
+            self.assemble(
+                manager,
+                (dims, bases.0),
+                held,
+                ((c, n_mo), (n_core, n_act)),
+                (solution, functional, *multipliers, fock, Some(*extra)),
+                (&mut store[j * len..(j + 1) * len], &mut *partner, j == 0),
+                (&mut part_mut(d, j * n2, n2), &mut part_mut(w, j * n2, n2)),
+                j,
+            )?;
+        }
+        let Tenants {
+            d_core,
+            d_act,
+            d_response,
+            d_average,
+            h_work,
+            fit,
+            run,
+            ..
+        } = self;
+        let GradientInto {
+            three_center,
+            w: w_pq,
+            ..
+        } = into;
+        manager.fit(dims, held, fit, usize::MAX, store, partner, w_pq)?;
+        let tenants = (&*d_core, &*d_act, &*d_response, &*d_average);
+        let pairs: Vec<_> = (0..k)
+            .map(|j| pairs_of((n2, q), tenants, j, h_work))
+            .collect();
+        for (w_j, p) in w_pq.chunks_exact_mut(q * q).zip(&pairs) {
+            add_coulomb_weight(w_j, q, &p.map(|((d, _), e)| (d, e)));
+        }
+        let coulomb: Vec<[CoulombPair<'_>; LAGRANGIAN_PAIRS]> =
+            pairs.iter().map(|p| p.map(|(pair, _)| pair)).collect();
+        let stores: Vec<(Store<'_>, &[CoulombPair<'_>])> = (store.chunks_exact(len))
+            .zip(&coulomb)
+            .map(|(slab, pairs)| (Store::new(slab, c, c, -1.0), &pairs[..]))
+            .collect();
+        manager.three_center_run(dims, bases, held, run, &stores, three_center)
+    }
+
     /// The multipliers that hold a state average's roots apart
     /// (`docs/nevpt2_gradient.md`, "The QD functional and its Lagrangian";
     /// `cpp-final:src/mcscf/gradient`'s `root_pair_multipliers`), from a
@@ -1597,7 +1784,6 @@ impl Tenants<'_> {
         clippy::too_many_arguments,
         reason = "the manager's pass, the solution, the functional, its multipliers and where each piece goes"
     )]
-    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
     #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     #[track_caller]
     fn functional(
@@ -1607,21 +1793,110 @@ impl Tenants<'_> {
         held: &mut Held<'_>,
         (c, n_mo): (Part<'_, f64>, usize),
         (n_core, n_act): (usize, usize),
-        (sets, roots, weights): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, &[f64]),
-        (mix, combination): (&[f64], Combination<'_>),
-        (z_o, z_c, theta): (Part<'_, f64>, Part<'_, f64>, &[f64]),
-        (inactive, ppaa, papa): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        solution: ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, &[f64]),
+        functional: (&[f64], Combination<'_>),
+        multipliers: (Part<'_, f64>, Part<'_, f64>, &[f64]),
+        fock: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
         extra: Option<&MoAdjoint<'_>>,
         (store, partner): (&mut [f64], &mut [f64]),
         (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         into: GradientInto<'_>,
     ) -> Status {
+        EriManager::derivatives_reach(dims)?;
+        self.assemble(
+            manager,
+            (dims, bases.0),
+            held,
+            ((c, n_mo), (n_core, n_act)),
+            (solution, functional, multipliers, fock, extra),
+            (&mut *store, &mut *partner, true),
+            (d, w),
+            0,
+        )?;
+        let (n, q) = (dims.n_ao, dims.n_aux);
+        let left = match extra {
+            Some(_) => c,
+            None => part(&c, 0, n * (n_core + n_act)),
+        };
+        let Tenants {
+            d_core,
+            d_act,
+            d_response,
+            d_average,
+            h_work,
+            fit,
+            pass,
+            ..
+        } = self;
+        // `EriManager::gradient_stores` over the tenants' resident scratch,
+        // which a body calls once: the fit in place with Wᴷ, then Wᴶ =
+        // −¼ Σ_i (v_i e_iᵀ + e_i v_iᵀ) onto it, then pass two.
+        let tenants = (&*d_core, &*d_act, &*d_response, &*d_average);
+        let pairs = pairs_of((n * n, q), tenants, 0, h_work);
+        let GradientInto {
+            three_center,
+            w: w_pq,
+            ..
+        } = into;
+        manager.fit(dims, held, fit, usize::MAX, store, partner, w_pq)?;
+        add_coulomb_weight(w_pq, q, &pairs.map(|((d, _), e)| (d, e)));
+        let coulomb = pairs.map(|(pair, _)| pair);
+        manager.three_center(
+            dims,
+            bases,
+            held,
+            pass,
+            &coulomb,
+            Store::new(store, left, c, -1.0),
+            three_center,
+            None,
+        )
+    }
+
+    /// The functional's D and W into `d` and `w`, its store into `store`
+    /// against T in `partner` (made here where `transform`, else as an
+    /// earlier call left it) and adjoint `j`'s densities and six fitted
+    /// vectors in the tenants' (`pairs_of`'s): every piece of a pass but
+    /// the fit and pass two.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the manager, the orbitals, the functional and where each piece goes"
+    )]
+    #[allow(
+        clippy::type_complexity,
+        reason = "a pass's arguments, as functional takes them"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the call, piece by piece")]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    #[track_caller]
+    fn assemble(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        ((c, n_mo), (n_core, n_act)): ((Part<'_, f64>, usize), (usize, usize)),
+        (
+            (sets, roots, weights),
+            (mix, combination),
+            (z_o, z_c, theta),
+            (inactive, ppaa, papa),
+            extra,
+        ): (
+            ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, &[f64]),
+            (&[f64], Combination<'_>),
+            (Part<'_, f64>, Part<'_, f64>, &[f64]),
+            (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+            Option<&MoAdjoint<'_>>,
+        ),
+        (store, partner, transform): (&mut [f64], &mut [f64], bool),
+        (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        j: usize,
+    ) -> Status {
         let n_roots = weights.len();
         let omega = omega_of(mix, n_roots)?;
-        EriManager::derivatives_reach(dims)?;
         let pairs = Pairs::new(n_mo, n_core, n_act)?;
         let (n, m, a, q) = (dims.n_ao, n_mo, n_act, dims.n_aux);
-        let (nc, o, dim) = (n_core, n_core + n_act, self.roots.2);
+        let (nc, o, dim, k) = (n_core, n_core + n_act, self.roots.2, self.k);
         let Tenants {
             d_core,
             d_act,
@@ -1647,19 +1922,17 @@ impl Tenants<'_> {
             h_io,
             h_chunk,
             h_work,
-            fit,
-            pass,
             ..
         } = self;
         let mut io = h_io.take().expect("the host end is home");
         // Each tenant whole, as a slice the BLAS and the copies take.
         let mut d_core = whole(d_core);
-        let mut d_act = whole(d_act);
+        let mut d_act = part_mut(d_act, j * n * n, n * n);
         let mut half = whole(half);
         let mut sym = whole(sym);
         let mut gamma_device = whole(gamma_device);
         let mut gamma2_device = whole(gamma2_device);
-        let mut d_response = whole(d_response);
+        let mut d_response = part_mut(d_response, j * n * n, n * n);
         let mut d_average = whole(d_average);
         let mut l_core = whole(l_core);
         let mut l_act = whole(l_act);
@@ -1680,15 +1953,16 @@ impl Tenants<'_> {
         let c_act = part(&c, n * nc, n * a);
         let c_occ = part(&c, 0, n * o);
 
-        let (gbar, rest) = h_work.split_at_mut(a * a);
+        let (vectors, rest) = h_work.split_at_mut(6 * q * k);
+        let vectors = &mut vectors[6 * q * j..6 * q * (j + 1)];
+        let (gbar, rest) = rest.split_at_mut(a * a);
         let (g2bar, rest) = rest.split_at_mut(a.pow(4));
         let (gl, rest) = rest.split_at_mut(a * a);
         let (g2l, rest) = rest.split_at_mut(a.pow(4));
         let (lc, rest) = rest.split_at_mut(m * o);
         let (la, rest) = rest.split_at_mut(m * o);
         let (kappa, rest) = rest.split_at_mut(m * m);
-        let (tmp, rest) = rest.split_at_mut(q * o * o);
-        let (vectors, one_hot) = rest.split_at_mut(6 * q);
+        let (tmp, one_hot) = rest.split_at_mut(q * o * o);
         let one_hot = &mut one_hot[..n_roots];
 
         let gpu = held.gpu(GPU0);
@@ -1844,7 +2118,7 @@ impl Tenants<'_> {
         // V_cL and V_aL: one J/K call of the two, each into the MO basis.
         manager.build_jk(
             dims,
-            bases.0,
+            basis,
             held,
             (
                 &[
@@ -2191,7 +2465,9 @@ impl Tenants<'_> {
             Some(_) => (c, m),
             None => (c_occ, o),
         };
-        manager.transform(dims, bases.0, held, (c, m), (left, rows), partner)?;
+        if transform {
+            manager.transform(dims, basis, held, (c, m), (left, rows), partner)?;
+        }
         let gpu = held.gpu(GPU0);
         let assembly = scope!(debug, "store assembly");
         store.fill(0.0);
@@ -2232,43 +2508,48 @@ impl Tenants<'_> {
             (&d_response, &mut *d_cl),
             (&d_average, &mut *d_sa),
         ] {
-            manager.coulomb_vector(dims, bases.0, held, part(density, 0, n * n), into)?;
+            manager.coulomb_vector(dims, basis, held, part(density, 0, n * n), into)?;
         }
         for k in 0..q {
             v1[k] = omega * d_c[k] + d_l[k] + d_cl[k];
             v3[k] = d_c[k] + d_sa[k];
         }
         drop(vectors_scope);
-        let (d_c, d_l, d_cl, d_sa, v1, v3) = (&*d_c, &*d_l, &*d_cl, &*d_sa, &*v1, &*v3);
         *h_io = Some(io);
-        // `EriManager::gradient_stores` over the tenants' resident scratch,
-        // which a body calls once: the fit in place with Wᴷ, then Wᴶ =
-        // −¼ Σ_i (v_i e_iᵀ + e_i v_iᵀ) onto it, then pass two.
-        let pairs = [
-            ((v1, part(&d_core, 0, n * n)), d_c),
-            ((d_c, part(&d_act, 0, n * n)), d_l),
-            ((v3, part(&d_response, 0, n * n)), d_cl),
-            ((d_cl, part(&d_average, 0, n * n)), d_sa),
-        ];
-        let GradientInto {
-            three_center,
-            w: w_pq,
-            ..
-        } = into;
-        manager.fit(dims, held, fit, usize::MAX, store, partner, w_pq)?;
-        add_coulomb_weight(w_pq, q, &pairs.map(|((d, _), e)| (d, e)));
-        let coulomb = pairs.map(|(pair, _)| pair);
-        manager.three_center(
-            dims,
-            bases,
-            held,
-            pass,
-            &coulomb,
-            Store::new(store, left, c, -1.0),
-            three_center,
-            None,
-        )
+        Ok(())
     }
+}
+
+/// Adjoint `j`'s four Coulomb pairs (the module's "the pairs"), each beside
+/// its own fitted vector, over the tenants' densities, D_c and `D_a^SA`
+/// shared and adjoint `j`'s `D_a^L + D_aL` and D_cL of `n2` each, and its
+/// six fitted vectors at the head of `work`: d_{D_c}, d_L, d_{D_cL},
+/// d_{D_a^SA}, then `ω d_{D_c} + d_L + d_{D_cL}` and `d_{D_c} + d_{D_a^SA}`.
+#[allow(
+    clippy::type_complexity,
+    reason = "the four tenants and the pairs, spelled out once"
+)]
+fn pairs_of<'b>(
+    (n2, q): (usize, usize),
+    (d_core, d_act, d_response, d_average): (
+        &'b DeviceScratch<'_, f64>,
+        &'b DeviceScratch<'_, f64>,
+        &'b DeviceScratch<'_, f64>,
+        &'b DeviceScratch<'_, f64>,
+    ),
+    j: usize,
+    work: &'b [f64],
+) -> [(CoulombPair<'b>, &'b [f64]); LAGRANGIAN_PAIRS] {
+    let v = &work[6 * q * j..6 * q * (j + 1)];
+    let (d_c, d_l, d_cl) = (&v[..q], &v[q..2 * q], &v[2 * q..3 * q]);
+    let (d_sa, v1, v3) = (&v[3 * q..4 * q], &v[4 * q..5 * q], &v[5 * q..]);
+    let at = j * n2;
+    [
+        ((v1, part(d_core, 0, n2)), d_c),
+        ((d_c, part(d_act, at, n2)), d_l),
+        ((v3, part(d_response, at, n2)), d_cl),
+        ((d_cl, part(d_average, 0, n2)), d_sa),
+    ]
 }
 
 /// The pairs whose symmetrized transition RDMs a functional takes: none, a

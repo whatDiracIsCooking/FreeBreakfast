@@ -877,6 +877,7 @@ impl Step<Run> for Probe {
             s.basis.natoms() as usize,
             (m, r.n_core, a),
             (nroots, dim),
+            1,
         );
         let (d, p) = grad.gpu0();
         let _: Span<u8> = device.span(d);

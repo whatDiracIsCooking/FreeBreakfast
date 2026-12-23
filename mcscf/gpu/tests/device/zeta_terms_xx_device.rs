@@ -306,7 +306,7 @@ impl Step<Run> for FoldsS {
         let (m, nc, a) = s.orbitals;
         let (dim, nr) = (ci_dim(s), s.n_roots);
         let atoms = s.basis.natoms() as usize;
-        let grad = gradient::Spans::lagrangian(&s.dims, atoms, (m, nc, a), (nr, dim));
+        let grad = gradient::Spans::lagrangian(&s.dims, atoms, (m, nc, a), (nr, dim), 1);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let (d, p) = grad.gpu0();
         let _: Span<u8> = device.span(d);

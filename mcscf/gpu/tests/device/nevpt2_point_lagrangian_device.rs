@@ -109,11 +109,17 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
             (nc + a, m),
             budget.gpus(),
             (None, u64::MAX),
+            1,
         )?;
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         // The pass's tenants first, where its manager calls take them.
-        let pass =
-            gradient::Spans::lagrangian(&s.dims, s.basis.natoms() as usize, (m, nc, a), (1, dim));
+        let pass = gradient::Spans::lagrangian(
+            &s.dims,
+            s.basis.natoms() as usize,
+            (m, nc, a),
+            (1, dim),
+            1,
+        );
         let (d, p) = pass.gpu0();
         let _: Span<u8> = device.span(d);
         let _: Span<u8> = pinned.span(p);

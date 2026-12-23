@@ -84,12 +84,13 @@ impl Pass {
     }
 
     /// The pass's tenants opening `device` and `pinned`, which must be
-    /// empty, for `roots` roots, and its buffers from `budget`.
+    /// empty, for `roots` roots and `k` adjoints a pass ([`Pass::raw`]),
+    /// and its buffers from `budget`.
     pub fn new<E>(
         s: &Shared<E>,
         budget: &Budget<'_>,
         (device, pinned): (&mut Layout, &mut Layout),
-        roots: usize,
+        (roots, k): (usize, usize),
     ) -> Result<Pass> {
         assert_eq!(
             (device.bytes(), pinned.bytes()),
@@ -105,18 +106,20 @@ impl Pass {
             (nc + a, m),
             budget.gpus(),
             (None, u64::MAX),
+            k,
         )?;
         let spans = gradient::Spans::lagrangian(
             &s.dims,
             s.basis.natoms() as usize,
             (m, nc, a),
             (roots, dim),
+            k,
         );
         let (d, p) = spans.gpu0();
         let _: Span<u8> = device.span(d);
         let _: Span<u8> = pinned.span(p);
         let dev = |len: usize| budget.device(0, len.max(1));
-        let staging = [n * n, count, roots * dim, m * m]
+        let staging = [k * n * n, k * count, k * roots * dim, m * m]
             .into_iter()
             .max()
             .unwrap_or(1);
@@ -128,12 +131,12 @@ impl Pass {
             gamma2: dev(a.pow(4)),
             rdm: dev(rdm::scratch_len(a, dim)),
             fock: dev(fock::scratch_len(n, m, a)),
-            z_o: dev(count),
-            z_c: dev(roots * dim),
-            d: dev(n * n),
-            w: dev(n * n),
+            z_o: dev(k * count),
+            z_c: dev(k * roots * dim),
+            d: dev(k * n * n),
+            w: dev(k * n * n),
             staging: Some(budget.pinned(0, staging)),
-            store: vec![f64::NAN; q * m * m],
+            store: vec![f64::NAN; k * q * m * m],
             partner: vec![f64::NAN; q * m * m],
             e_core: f64::NAN,
         })
@@ -335,6 +338,126 @@ impl Pass {
                     + metric[i]
                     + omega * nuclear[i]
                     + csf.as_ref().map_or(0.0, |c| 0.5 * c[i])
+            })
+            .collect())
+    }
+}
+
+impl Pass {
+    /// Each of `adjoints`' raw pieces, `[three_center, D, W, W_PQ]`, one
+    /// `with_adjoint` call an adjoint, or where `together` one
+    /// `with_adjoints` call of them all: an adjoint is its mix, ζ's pair
+    /// matrix, its extra MO adjoint and its `(z_o, z_c, Θ)` on the host;
+    /// F^I, ppaa and papa the point's own.
+    #[allow(
+        clippy::type_complexity,
+        reason = "an adjoint's with_adjoint arguments"
+    )]
+    #[allow(clippy::too_many_lines, reason = "the two ways, side by side")]
+    pub fn raw<E>(
+        &mut self,
+        tenants: &mut gradient::Tenants<'_>,
+        (s, manager, held): (&Shared<E>, &EriManager, &mut Held<'_>),
+        p: &SaPoint<'_, '_, '_>,
+        adjoints: &[(&[f64], &[f64], &MoAdjoint<'_>, (&[f64], &[f64], &[f64]))],
+        together: bool,
+    ) -> Result<Vec<[Vec<f64>; 4]>> {
+        let w = &s.water;
+        let (n, m, a, nc, q) = (s.dims.n_ao, w.n_mo, w.n_act, w.n_core, s.dims.n_aux);
+        let (k, n2, count) = (adjoints.len(), n * n, s.count());
+        let terms = 3 * s.basis.natoms() as usize;
+        let roots = p.weights.len() * s.dim();
+        let z_o: Vec<f64> = adjoints
+            .iter()
+            .flat_map(|x| x.3.0.iter().copied())
+            .collect();
+        let z_c: Vec<f64> = adjoints
+            .iter()
+            .flat_map(|x| x.3.1.iter().copied())
+            .collect();
+        upload(held, &mut self.staging, &z_o, &mut self.z_o)?;
+        upload(held, &mut self.staging, &z_c, &mut self.z_c)?;
+        let mut three_center = vec![f64::NAN; k * terms];
+        let mut w_pq = vec![f64::NAN; k * q * q];
+        let fock = (
+            part(&p.fock.inactive, 0, m * m),
+            p.ppaa_papa.0,
+            p.ppaa_papa.1,
+        );
+        let solution = (p.sets, part(&p.roots, 0, roots), p.weights);
+        let at = (&s.dims, (&s.basis, &s.aux));
+        let theirs: Vec<_> = (adjoints.iter().enumerate())
+            .map(|(j, (mix, pairs, extra, (_, _, theta)))| {
+                let z = (
+                    part(&self.z_o, j * count, count),
+                    part(&self.z_c, j * roots, roots),
+                    *theta,
+                );
+                ((*mix, Some(*pairs)), z, *extra)
+            })
+            .collect();
+        let big = q * m * m;
+        match together {
+            true => tenants.with_adjoints(
+                manager,
+                at,
+                held,
+                (p.c, m),
+                (nc, a),
+                solution,
+                &theirs,
+                fock,
+                (&mut self.store[..k * big], &mut self.partner[..]),
+                (
+                    &mut part_mut(&mut self.d, 0, k * n2),
+                    &mut part_mut(&mut self.w, 0, k * n2),
+                ),
+                GradientInto {
+                    three_center: &mut three_center,
+                    w: &mut w_pq,
+                    exchange: None,
+                },
+            )?,
+            false => {
+                let each = (theirs.iter().enumerate())
+                    .zip(three_center.chunks_exact_mut(terms))
+                    .zip(w_pq.chunks_exact_mut(q * q));
+                for (((j, (functional, z, extra)), three_center), w_pq) in each {
+                    tenants.with_adjoint(
+                        manager,
+                        at,
+                        held,
+                        (p.c, m),
+                        (nc, a),
+                        solution,
+                        *functional,
+                        *z,
+                        fock,
+                        extra,
+                        (&mut self.store[..big], &mut self.partner[..]),
+                        (
+                            &mut part_mut(&mut self.d, j * n2, n2),
+                            &mut part_mut(&mut self.w, j * n2, n2),
+                        ),
+                        GradientInto {
+                            three_center,
+                            w: w_pq,
+                            exchange: None,
+                        },
+                    )?;
+                }
+            }
+        }
+        let d = download(held, &mut self.staging, &self.d, k * n2)?;
+        let w_ao = download(held, &mut self.staging, &self.w, k * n2)?;
+        Ok((0..k)
+            .map(|j| {
+                [
+                    three_center[j * terms..(j + 1) * terms].to_vec(),
+                    d[j * n2..(j + 1) * n2].to_vec(),
+                    w_ao[j * n2..(j + 1) * n2].to_vec(),
+                    w_pq[j * q * q..(j + 1) * q * q].to_vec(),
+                ]
             })
             .collect())
     }

@@ -1121,7 +1121,7 @@ impl Step<Run> for AdjointS {
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let r = &s.case;
         let (m, a, o) = (r.n_mo, r.n_act, r.n_core + r.n_act);
-        gradient::adjoint_fits(&s.dims, &s.aux, (o, m), budget.gpus(), (None, u64::MAX))?;
+        gradient::adjoint_fits(&s.dims, &s.aux, (o, m), budget.gpus(), (None, u64::MAX), 1)?;
         let count = Pairs::new(m, r.n_core, a)?.count();
         let dim = s.alpha.count() * s.beta.count();
         let grad = gradient::Spans::lagrangian(
@@ -1129,6 +1129,7 @@ impl Step<Run> for AdjointS {
             s.basis.natoms() as usize,
             (m, r.n_core, a),
             (1, dim),
+            1,
         );
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let (d, p) = grad.gpu0();
@@ -1597,7 +1598,7 @@ impl Step<Run> for PairsS {
         let n = s.dims.n_ao;
         let r = &s.case;
         let (m, a, o) = (r.n_mo, r.n_act, r.n_core + r.n_act);
-        gradient::adjoint_fits(&s.dims, &s.aux, (o, m), budget.gpus(), (None, u64::MAX))?;
+        gradient::adjoint_fits(&s.dims, &s.aux, (o, m), budget.gpus(), (None, u64::MAX), 1)?;
         let count = Pairs::new(m, r.n_core, a)?.count();
         let dim = s.alpha.count() * s.beta.count();
         let grad = gradient::Spans::lagrangian(
@@ -1605,6 +1606,7 @@ impl Step<Run> for PairsS {
             s.basis.natoms() as usize,
             (m, r.n_core, a),
             (3, dim),
+            1,
         );
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let (d, p) = grad.gpu0();
