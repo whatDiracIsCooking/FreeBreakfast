@@ -117,8 +117,8 @@ impl From<electronic::Error> for Error {
 /// A dense square complex matrix, row major.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Matrix {
-    n: usize,
-    data: Vec<Complex64>,
+    pub(crate) n: usize,
+    pub(crate) data: Vec<Complex64>,
 }
 
 impl Matrix {
@@ -257,41 +257,41 @@ pub struct Record {
 /// One pair's nodes followed along a run (mode `Overlap` under quadrature):
 /// each node's carried state and the signs that put it in the bra's convention.
 #[derive(Clone, Debug)]
-struct Path<C> {
+pub(crate) struct Path<C> {
     /// The rule's node count a coordinate; a path continues only at the same counts.
-    counts: Vec<usize>,
-    carried: Vec<C>,
-    signs: Vec<Vec<f64>>,
+    pub(crate) counts: Vec<usize>,
+    pub(crate) carried: Vec<C>,
+    pub(crate) signs: Vec<Vec<f64>>,
 }
 
 /// What [`Elements::Quadrature`] adds to one end.
 #[derive(Clone, Debug)]
-struct Quad<C> {
+pub(crate) struct Quad<C> {
     /// Keyed by the pair `(i, j)`, `i ≤ j`; `(i, i)` is TBF i's own.
-    paths: HashMap<(usize, usize), Path<C>>,
+    pub(crate) paths: HashMap<(usize, usize), Path<C>>,
     /// Mode `Overlap`: the node weights at this end of each cross pair built by nodes.
-    weights: HashMap<(usize, usize), Vec<Complex64>>,
+    pub(crate) weights: HashMap<(usize, usize), Vec<Complex64>>,
     /// Mode `Overlap`, at a step's end: the step's `τ̄_IJ` along each node's path.
-    tau: HashMap<(usize, usize), Vec<f64>>,
+    pub(crate) tau: HashMap<(usize, usize), Vec<f64>>,
     /// `averaged[i][J]`: TBF i's coupling to state J averaged over `|χ_i|²`, if known.
-    averaged: Vec<Vec<Option<f64>>>,
-    fallbacks: usize,
-    unsigned: usize,
+    pub(crate) averaged: Vec<Vec<Option<f64>>>,
+    pub(crate) fallbacks: usize,
+    pub(crate) unsigned: usize,
 }
 
 /// The step-independent parts of one end's matrices.
 #[derive(Clone, Debug)]
-struct Pieces<C> {
-    s: Matrix,
+pub(crate) struct Pieces<C> {
+    pub(crate) s: Matrix,
     /// The same-state elements of `H`, zero elsewhere.
-    same: Matrix,
-    sdot: Matrix,
+    pub(crate) same: Matrix,
+    pub(crate) sdot: Matrix,
     /// Between states: the coupling element (mode `Vector`) or `S^χ_ij`
     /// (mode `Overlap`).
-    cross: Matrix,
-    smallest: f64,
-    largest_coupling: f64,
-    quad: Option<Quad<C>>,
+    pub(crate) cross: Matrix,
+    pub(crate) smallest: f64,
+    pub(crate) largest_coupling: f64,
+    pub(crate) quad: Option<Quad<C>>,
 }
 
 /// `τ̄_IJ` over a step of `dt` from its sign-fixed state overlap `U` by
@@ -349,13 +349,13 @@ impl<E> Named for Unnamed<'_, E> {
 /// TBFs, their amplitudes, and the coupling form; generic over the backend's carried state `C`.
 #[derive(Clone, Debug)]
 pub struct Basis<C> {
-    tbfs: Vec<Tbf<C>>,
-    amplitudes: Vec<Complex64>,
-    mode: Coupling,
-    elements: Elements,
+    pub(crate) tbfs: Vec<Tbf<C>>,
+    pub(crate) amplitudes: Vec<Complex64>,
+    pub(crate) mode: Coupling,
+    pub(crate) elements: Elements,
     /// The last step's end, reused as the next step's start.
-    cache: Option<Pieces<C>>,
-    record: Record,
+    pub(crate) cache: Option<Pieces<C>>,
+    pub(crate) record: Record,
 }
 
 impl<C: Clone> Basis<C> {

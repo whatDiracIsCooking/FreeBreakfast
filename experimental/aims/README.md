@@ -135,6 +135,75 @@ stopped after the second offset:
 | one width | `Vector` | 0.3429 | 83397.5 | 77364.8 |
 | one width | `Overlap` | 0.3429 | 46412.4 | 42833.7 |
 
+## Checkpoint and restart (`checkpoint`, `run::start`, `run::resume`)
+
+A run can be stopped and resumed (#5188). `run::start` is `run` writing
+into a directory (`run::Files`): a checkpoint every `every` points reached,
+and at `stop` if given, where it returns `Ended::Stopped`; `run::resume`
+reads the directory's checkpoint and runs on to the readout (or the next
+`stop`). The resumed run is the uninterrupted one to the bit.
+
+**What a checkpoint holds:** the settings and state count; the basis (every
+TBF's Gaussian, state, masses, couplings, signs, `Point` and `Carried`, the
+amplitudes, and the last step's assembled end, which the next step reuses);
+each TBF's watch of its coupling to each state (the last three `Λ`, the
+region's start) and the regions whose first child is made; the norm's
+track; the spawns and refusals so far; the evaluation cache (#5186: the
+kept evaluations, the TBFs' and children's identities); the basis of every
+point a rebuild can still go back to (from the earliest open region's
+start, the same cut as the cache's; `run` now drops the earlier ones, which
+nothing read); the output files' lengths; and the backend's own state.
+
+**The backend's part** is `electronic::Persist`, beside `Electronic`: its
+`Carried` as bytes out and in (`carried_out`, `carried_in`), and its own
+state (`state_out`, `state_in`, none by default). The bytes are opaque to
+the run and must read back to the bit. `Surrogate` writes its eigenvectors
+as their four floats' bits, and its state as the sign generator's seed,
+stream and word position, so a resumed surrogate draws the signs the
+uninterrupted one would; `run::Counted` adds its counts.
+
+**The format** (`checkpoint`) is plain text, hand-written, with no
+dependency: a header `fb-aims-checkpoint 1`, the body, and a trailer
+`end <bytes>` giving the body's length. In the body every field is its name
+then its value: a list its length then its items, an option `-` or `+` and
+the item, a map its length then its pairs sorted by key (so a checkpoint
+is deterministic), a float Rust's `{:e}` (the shortest text that reads back
+to the same bits, the infinities included), and the backend's bytes `x`
+and their hex. A file with no trailer, or whose trailer disagrees with its
+length, is refused as truncated before a field is read; a field out of
+place is refused naming it. It is written to `checkpoint.tmp`, synced,
+the latest renamed to `checkpoint.previous`, and the new one renamed to
+`checkpoint`: two generations are kept, and `run::resume` falls back to the
+previous one if the latest is refused, saying so (`run::Resumed`).
+
+**The output** (`populations.txt`, `tbfs.txt` in the same directory):
+a point is written once it is final, before the earliest open coupling
+region's start, since a rebuild may still change what comes after; the
+rest at the readout. `populations.txt` has per point `t`, the norm `c†Sc`
+and each state's population divided by it; `tbfs.txt` per point and TBF
+`t`, its index, state and classical energy, its centre, momentum and the
+adiabatic energies at its centre. Floats are `{:e}`. A checkpoint records
+the files' lengths and a resumed run cuts them back to those before
+appending, so a run stopped (or killed) after its checkpoint continues the
+same files byte for byte.
+
+`run::tests::a_resumed_run_is_the_uninterrupted_one` is the acceptance: on
+the cone at an offset of one width (one sample, seed 4962, dt = 2 to
+t = 600, direction `d`, back-propagation and repeated spawning), both
+modes, the checkpointed run (every 10 points) equals `run` to the bit; a
+run stopped one step before a first child's maximum, two or more steps into
+its region (point 247, the region from point 228 in `Vector` and 229 in
+`Overlap`; the test checks from the checkpoint that the region is open),
+and resumed by a surrogate seeded otherwise, equals it exactly (the
+amplitudes, every TBF's Gaussian, point, carried state and signs, the 13
+and 11 spawns, the refusals, the norm's drift and bound) and leaves the
+same output files byte for byte (302 and 1016 lines in `Vector`, 302 and
+886 in `Overlap`). The same stopped run with its latest checkpoint cut to
+half by hand is refused naming the file (`truncated: no trailer giving the
+body's length`), and the previous generation resumes to the same run and
+files. Without the backend's state restored, the test fails at the first
+TBF's carried state.
+
 ## The cut (`cargo run --release --locked --bin cut`)
 
 The toy's gated rows, reproduced to the printed digits by the same code path
@@ -167,12 +236,16 @@ cargo run --release --locked --bin cut
 ```
 
 Nothing in either gate builds this package; it is checked by hand only.
-`cargo test --locked`: 60 pass (59 in the library, the `cone` binary's
-one), none ignored, in about 40 s in debug on 2 cores. Three of the 59 are
+`cargo test --locked`: 65 pass (64 in the library, the `cone` binary's
+one), none ignored, in about 55 s in debug on 2 cores. Three of the 64 are
 #5183's, at unequal masses: `Pair::kinetic` against its second difference,
 a TBF past the cone at masses (2000, 500) within its Verlet estimate, and a
 child's energy within 1e-12 of its parent's along each direction. One is
-#5186's, `run::tests::kept_evaluations_are_not_repeated`.
+#5186's, `run::tests::kept_evaluations_are_not_repeated`. Five are
+#5188's: the checkpoint format's three (floats read back to the bit,
+signed zeros, subnormals and infinities among them; the fields round-trip;
+a field out of place is refused by name), the surrogate's persisted state,
+and `run::tests::a_resumed_run_is_the_uninterrupted_one`.
 
 ## Initial conditions from normal modes (`hessian`, `initial`)
 

@@ -56,13 +56,13 @@ impl From<electronic::Error> for Error {
 /// One trajectory basis function, generic over the backend's carried state `C`.
 #[derive(Clone, Debug)]
 pub struct Tbf<C> {
-    gaussian: Gaussian,
-    state: usize,
-    masses: Vec<f64>,
-    couplings: Vec<(usize, usize)>,
-    carried: C,
-    signs: Vec<f64>,
-    point: Point,
+    pub(crate) gaussian: Gaussian,
+    pub(crate) state: usize,
+    pub(crate) masses: Vec<f64>,
+    pub(crate) couplings: Vec<(usize, usize)>,
+    pub(crate) carried: C,
+    pub(crate) signs: Vec<f64>,
+    pub(crate) point: Point,
 }
 
 impl<C> Tbf<C> {

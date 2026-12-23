@@ -105,6 +105,38 @@ pub trait Electronic {
     ) -> Result<(Point, Self::Carried), Error>;
 }
 
+/// A backend whose run can be checkpointed ([`crate::run::start`],
+/// [`crate::run::resume`]): its [`Electronic::Carried`] as bytes out and
+/// bytes in, and its own state, if it has any that later calls depend on
+/// (a generator, a counter). The dynamics treats the bytes as opaque; a
+/// value read back must be the one written to the bit, since the resumed
+/// run is the uninterrupted one exactly.
+pub trait Persist: Electronic {
+    /// `carried` as bytes.
+    fn carried_out(&self, carried: &Self::Carried) -> Vec<u8>;
+
+    /// The carried state [`Persist::carried_out`] wrote as `bytes`, or why not.
+    fn carried_in(&self, bytes: &[u8]) -> Result<Self::Carried, String>;
+
+    /// The backend's own state; by default none.
+    fn state_out(&self) -> Vec<u8> {
+        vec![]
+    }
+
+    /// Restores the state [`Persist::state_out`] wrote, or says why not; by
+    /// default it takes only none.
+    fn state_in(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if bytes.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "{} bytes of state for a backend with none",
+                bytes.len()
+            ))
+        }
+    }
+}
+
 /// Whether the surrogate multiplies each eigenvector by a random sign per call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Signs {
@@ -244,6 +276,50 @@ impl<M: Diabatic> Electronic for Surrogate<M> {
             overlap,
         };
         Ok((point, Eigenvectors(v)))
+    }
+}
+
+/// The eigenvectors as their four floats' bits, row major, little endian;
+/// the state, the sign generator's seed, stream and word position (none
+/// with [`Signs::Off`]).
+impl<M: Diabatic> Persist for Surrogate<M> {
+    fn carried_out(&self, Eigenvectors(v): &Eigenvectors) -> Vec<u8> {
+        v.iter().flatten().flat_map(|x| x.to_le_bytes()).collect()
+    }
+
+    fn carried_in(&self, bytes: &[u8]) -> Result<Eigenvectors, String> {
+        if bytes.len() != 32 {
+            return Err(format!("{} bytes of eigenvectors, not 32", bytes.len()));
+        }
+        let x = |k: usize| f64::from_le_bytes(bytes[8 * k..8 * k + 8].try_into().unwrap());
+        Ok(Eigenvectors([[x(0), x(1)], [x(2), x(3)]]))
+    }
+
+    fn state_out(&self) -> Vec<u8> {
+        let Some(rng) = &self.rng else {
+            return vec![];
+        };
+        let mut out = rng.get_seed().to_vec();
+        out.extend(rng.get_stream().to_le_bytes());
+        out.extend(rng.get_word_pos().to_le_bytes());
+        out
+    }
+
+    fn state_in(&mut self, bytes: &[u8]) -> Result<(), String> {
+        match (&mut self.rng, bytes.len()) {
+            (None, 0) => Ok(()),
+            (Some(rng), 56) => {
+                let seed: [u8; 32] = bytes[..32].try_into().unwrap();
+                *rng = ChaCha8Rng::from_seed(seed);
+                rng.set_stream(u64::from_le_bytes(bytes[32..40].try_into().unwrap()));
+                rng.set_word_pos(u128::from_le_bytes(bytes[40..].try_into().unwrap()));
+                Ok(())
+            }
+            (None, n) => Err(format!(
+                "{n} bytes of sign state for a surrogate with signs off"
+            )),
+            (Some(_), n) => Err(format!("{n} bytes of sign state, not 56")),
+        }
     }
 }
 
@@ -388,6 +464,28 @@ mod tests {
         }
         // The signs were drawn: about half of the 1000 states flipped.
         assert!((300..700).contains(&flips), "{flips} flips");
+    }
+
+    /// A surrogate restored from another's state draws the same signs, and
+    /// its carried state reads back to the bit.
+    #[test]
+    fn persisted_state_continues_the_signs() {
+        let mut a = Surrogate::new(Cone::STANDARD, Signs::Seeded(15));
+        for r in geometries(6, 7) {
+            a.evaluate(&r, &Want::default(), None).unwrap();
+        }
+        let mut b = Surrogate::new(Cone::STANDARD, Signs::Seeded(99));
+        b.state_in(&a.state_out()).unwrap();
+        for r in geometries(7, 20) {
+            let (_, va) = a.evaluate(&r, &Want::default(), None).unwrap();
+            let (_, vb) = b.evaluate(&r, &Want::default(), None).unwrap();
+            assert_eq!(va, vb);
+            assert_eq!(b.carried_in(&a.carried_out(&va)).unwrap(), va);
+        }
+        assert!(b.carried_in(&[0; 31]).is_err());
+        let mut off = Surrogate::new(Cone::STANDARD, Signs::Off);
+        assert!(off.state_in(&a.state_out()).is_err());
+        assert!(off.state_in(&off.state_out()).is_ok());
     }
 
     /// The drawn signs are switchable: off, the eigenvectors are the model's own.
