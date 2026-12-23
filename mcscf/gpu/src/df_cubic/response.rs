@@ -383,9 +383,9 @@ pub fn response(
 #[debug_requires(
     eq!(block.is_some(), tenants.pad.as_ref().is_some_and(|p| p.elim.is_some()))
         && block.as_ref().is_none_or(|(coupling, phi, hxy)| {
-            let n3 = 3 * input.basis.0.natoms() as usize;
-            let n = n3 * input.point.weights.len().pow(2);
-            coupling.len() == n && phi.len() == n && hxy.len() == n3 * n
+            let (n3, r) = (3 * input.basis.0.natoms() as usize, input.point.weights.len());
+            let n = n3 * r * r;
+            coupling.len() == n && phi.len() == n && hxy.len() == r * n3 * n3
         }),
     "ℍ^x and φ^x are given at an equal-weight block holding the root, R² a coordinate each, \
      and ℍ^xy's rows (3 n_atom)² a root"
