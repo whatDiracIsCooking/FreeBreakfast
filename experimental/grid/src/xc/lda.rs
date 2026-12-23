@@ -128,7 +128,7 @@ fn pw92_rs(rs: f64, pw_a: f64) -> (f64, f64) {
     let log = (1.0 + 1.0 / d).ln();
     let pre = 1.0 + PW_ALPHA1 * rs;
     let eps = -2.0 * pw_a * pre * log;
-    let deps = -2.0 * pw_a * PW_ALPHA1 * log + 2.0 * pw_a * pre * dd / (d * (d + 1.0));
+    let deps = -2.0 * pw_a * PW_ALPHA1 * log + 2.0 * pw_a * pre * (dd / d) / (d + 1.0);
     (eps, deps)
 }
 
@@ -137,7 +137,7 @@ fn pw92_rs(rs: f64, pw_a: f64) -> (f64, f64) {
 pub(crate) fn pw92_eps(rho: f64, pw_a: f64) -> (f64, f64) {
     let rs = wigner_seitz(rho);
     let (eps, deps_drs) = pw92_rs(rs, pw_a);
-    (eps, -rs / (3.0 * rho) * deps_drs)
+    (eps, -rs / 3.0 * (deps_drs / rho))
 }
 
 /// PW92 correlation, libxc's `LDA_C_PW`; zeros at `rho <= 0`.

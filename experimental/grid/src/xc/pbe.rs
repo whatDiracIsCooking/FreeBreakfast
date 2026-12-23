@@ -44,6 +44,30 @@
 //! `σ = 0` `F = 1`, `H = 0` and every gradient term of `vrho` is a product
 //! with `x` or `y`, exactly zero; `e` and `vrho` are Slater's and the
 //! modified PW92's to the bit, and `vsigma` its finite limit.
+//!
+//! **Far from the nuclei** every value is finite at every `ρ > 0` and
+//! `σ >= 0` (`tests/xc_pbe.rs`), with no density threshold: the forms
+//! above are evaluated in variables that stay in `[0, 1]`, so no power of
+//! `ρ` or `σ` overflows and none is divided by once it underflows.
+//!
+//! - Exchange takes `w = κ / (μ x)` once `μ x > κ`:
+//!   `F = 1 + κ − κ w / (1 + w)`, `F' x = κ w / (1 + w)²`, and
+//!   `vsigma = e_x F' x / σ`.
+//! - Correlation takes `q = (β/γ) / A = expm1(−ε/γ)`, which is 0, not
+//!   `A = ∞`, where `ε` rounds to 0 (ρ ≲ 1e-28), and `t = A y`;
+//!   `H = γ ln_1p(g)`, `g = q t (1 + t) / D`, `D = 1 + t + t²`, and
+//!   `H_A dA/dε = −t³ (2 + t) (1 + q) / ((1 + g) D²)`. Once `t > 1` it takes
+//!   `u = 1/t`, `D_u = 1 + u + u²`: `g = q (1 + u) / D_u`,
+//!   `y H_y = γ q u² (2 + u) / ((1 + g) D_u²)`,
+//!   `H_A dA/dε = −(1 + 2u)(1 + q) / ((1 + g) D_u²)` and
+//!   `vsigma = ρ y H_y / σ`. As `ρ → 0` at fixed `σ > 0` (and as `σ → ∞`)
+//!   `x, t → ∞`, so `w, u → 0`, and these are the limits there.
+//! - At `σ = 0` each part's `vsigma` is its finite limit, a constant times
+//!   `ρ^{−4/3}`, which no f64 holds once `ρ^{4/3}` leaves the normal range
+//!   (`ρ ≲ 2e-231`). There it is returned as 0: such a `σ` is a
+//!   `|∇ρ|²` that underflowed (any gradient of so small a density does), and
+//!   a decaying density's true `x` and `t` there are large, where `vsigma`
+//!   is about 0.
 
 use std::f64::consts::{LN_2, PI};
 
@@ -64,17 +88,45 @@ pub fn exchange(rho: f64, sigma: f64) -> Xc {
     }
     let lda = lda::slater(rho);
     let c_x = 1.0 / (4.0 * (3.0 * PI * PI).powf(2.0 / 3.0));
-    // ρ^{8/3} = ρ² ρ^{2/3}.
     let r13 = rho.cbrt();
-    let dx_dsigma = c_x / (rho * rho * r13 * r13);
-    let x = sigma * dx_dsigma;
-    let den = PBE_KAPPA + PBE_MU * x;
-    let f = 1.0 + PBE_KAPPA * PBE_MU * x / den;
-    let df = PBE_MU * PBE_KAPPA * PBE_KAPPA / (den * den);
-    Xc {
-        e: lda.e * f,
-        vrho: lda.vrho * f - 8.0 / 3.0 * lda.e * df * x / rho,
-        vsigma: lda.e * df * dx_dsigma,
+    // ρ^{4/3}, and ρ^{8/3} as its square; either may underflow.
+    let r43 = rho * r13;
+    let r83 = r43 * r43;
+    // μ x <= κ, written so that no product with σ underflows.
+    let x_max = PBE_KAPPA / (PBE_MU * c_x);
+    if sigma <= x_max * r83 {
+        // `x = c_x σ / ρ^{8/3}` is at most κ/μ; past
+        // ρ^{8/3}'s underflow only σ = 0 is here, and x = 0.
+        let x = if sigma == 0.0 { 0.0 } else { c_x * sigma / r83 };
+        let den = PBE_KAPPA + PBE_MU * x;
+        let f = 1.0 + PBE_KAPPA * PBE_MU * x / den;
+        let df = PBE_MU * PBE_KAPPA * PBE_KAPPA / (den * den);
+        // vsigma = e_x F' c_x / ρ^{8/3} = (e_x / ρ^{4/3}) F' c_x / ρ^{4/3}:
+        // past ρ^{4/3}'s underflow, σ = 0's ρ^{−4/3} is no f64 (module doc).
+        let vsigma = if r43 < f64::MIN_POSITIVE {
+            0.0
+        } else {
+            lda.e / r43 * df * c_x / r43
+        };
+        Xc {
+            e: lda.e * f,
+            vrho: lda.vrho * f - 8.0 / 3.0 * lda.e * df * x / rho,
+            vsigma,
+        }
+    } else {
+        // μ x > κ: in `w = κ / (μ x) < 1`, which underflows to 0 where x
+        // overflows. F = 1 + κ − κ w / (1 + w), F' x = κ w / (1 + w)².
+        // ρ^{8/3}/σ as (ρ^{4/3}/σ) ρ^{4/3}, which is finite here and
+        // underflows only where w does.
+        let w = r43 / sigma * r43 * x_max;
+        let f = 1.0 + PBE_KAPPA - PBE_KAPPA * w / (1.0 + w);
+        let dfx = PBE_KAPPA * w / ((1.0 + w) * (1.0 + w));
+        Xc {
+            e: lda.e * f,
+            vrho: lda.vrho * f - 8.0 / 3.0 * lda.e * dfx / rho,
+            // ∂x/∂σ = x / σ.
+            vsigma: lda.e / sigma * dfx,
+        }
     }
 }
 
@@ -85,23 +137,54 @@ pub fn correlation(rho: f64, sigma: f64) -> Xc {
     }
     let (eps, deps) = lda::pw92_eps(rho, lda::PW_MOD_A);
     let c_c = PI / (16.0 * (3.0 * PI * PI).cbrt());
-    // ρ^{7/3} = ρ² ρ^{1/3}.
-    let dy_dsigma = c_c / (rho * rho * rho.cbrt());
-    let y = sigma * dy_dsigma;
+    let r13 = rho.cbrt();
+    // ρ^{4/3} and ρ^{7/3}; either may underflow.
+    let r43 = rho * r13;
+    let r73 = rho * r43;
     let bg = PBE_BETA / PBE_GAMMA;
-    let ex = (-eps / PBE_GAMMA).exp();
-    let a = bg / (ex - 1.0);
-    let ay = a * y;
-    let d = 1.0 + ay + ay * ay;
-    let g = bg * y * (1.0 + ay) / d;
-    let h = PBE_GAMMA * (1.0 + g).ln();
-    let pre = PBE_BETA / ((1.0 + g) * d * d);
-    let h_y = pre * (1.0 + 2.0 * ay);
-    let h_a = -pre * a * y * y * y * (2.0 + ay);
-    let da_deps = a * a * ex / PBE_BETA;
+    // q = (β/γ) / A = exp(−ε/γ) − 1 >= 0, 0 where ε rounds to 0.
+    let q = (-eps / PBE_GAMMA).exp_m1();
+    // (H, y H_y, H_A dA/dε, vsigma = ρ H_y ∂y/∂σ).
+    // t <= 1, written so that no product with σ underflows.
+    let (h, yhy, hada, vsigma) = if sigma <= q * r73 / (bg * c_c) {
+        // t = A y <= 1; past ρ^{7/3}'s underflow (or at q = 0) only σ = 0
+        // is here, and y = t = 0.
+        let (y, t) = if sigma == 0.0 {
+            (0.0, 0.0)
+        } else {
+            let y = c_c * sigma / r73;
+            (y, bg / q * y)
+        };
+        let d = 1.0 + t + t * t;
+        let g = bg * y * (1.0 + t) / d;
+        let pre = PBE_BETA / ((1.0 + g) * d * d);
+        let h_y = pre * (1.0 + 2.0 * t);
+        // ρ H_y c_c / ρ^{7/3} = H_y c_c / ρ^{4/3}: past ρ^{4/3}'s
+        // underflow, σ = 0's ρ^{−4/3} is no f64 (module doc).
+        let vsigma = if r43 < f64::MIN_POSITIVE {
+            0.0
+        } else {
+            h_y * c_c / r43
+        };
+        let hada = -t * t * t * (2.0 + t) * (1.0 + q) / ((1.0 + g) * d * d);
+        (PBE_GAMMA * g.ln_1p(), y * h_y, hada, vsigma)
+    } else {
+        // t > 1: in `u = 1/t = q / ((β/γ) y) < 1`, which underflows to 0
+        // where y overflows; σ > 0 here.
+        // ρ^{7/3}/σ as (ρ^{4/3}/σ) ρ, which is finite here and
+        // underflows only where u does.
+        let u = q * (r43 / sigma * rho) / (bg * c_c);
+        let d = 1.0 + u + u * u;
+        let g = q * (1.0 + u) / d;
+        let den = (1.0 + g) * d * d;
+        let yhy = PBE_GAMMA * q * u * u * (2.0 + u) / den;
+        let hada = -(1.0 + 2.0 * u) * (1.0 + q) / den;
+        // ∂y/∂σ = y / σ, and ρ / σ is finite wherever t > 1.
+        (PBE_GAMMA * g.ln_1p(), yhy, hada, rho / sigma * yhy)
+    };
     Xc {
         e: rho * (eps + h),
-        vrho: (eps + rho * deps) + h - 7.0 / 3.0 * y * h_y + rho * h_a * da_deps * deps,
-        vsigma: rho * h_y * dy_dsigma,
+        vrho: (eps + rho * deps) + h - 7.0 / 3.0 * yhy + rho * hada * deps,
+        vsigma,
     }
 }
