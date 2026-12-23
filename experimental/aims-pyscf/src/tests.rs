@@ -866,11 +866,12 @@ mod spawning_on_ethylene {
     use std::collections::HashSet;
     use std::time::Instant;
 
-    use fb_aims::basis::Elements;
+    use fb_aims::basis::{Coupling, Elements};
     use fb_aims::electronic::{self as aims, Electronic, Point};
     use fb_aims::gaussian::Gaussian;
     use fb_aims::initial::Widths;
-    use fb_aims::run::{self, Counted};
+    use fb_aims::run::{self, Counted, Outcome};
+    use fb_aims::spawn::Direction;
 
     use super::{backend, settings};
     use crate::electronic::SaCasscf;
@@ -941,28 +942,29 @@ mod spawning_on_ethylene {
     /// its second CH2 pyramidalised 120°, the two angles moving at 0.02 and
     /// −0.08 °/a.u.: toward the crossing near 114° and off the mirror plane
     /// along the coupling), widths from `fb_aims::initial::Widths`, run by
-    /// `fb_aims::run::run` at `spawning::settings(DT, TIME)` (mode `Vector`,
-    /// centroid elements screened at 1e-3, `Spawning::new` along `d`, the
-    /// evaluation cache on). The issue's acceptance:
+    /// `fb_aims::run::run` at `spawning::settings(DT, TIME, mode, direction)`
+    /// (centroid elements screened at 1e-3, `Spawning::new`, the evaluation
+    /// cache on), its acceptance common to both modes checked:
     ///
     /// - a child is spawned and propagated back; every child's classical
     ///   energy is its parent's within [`ENERGY_BAR`] (`β` is solved from
-    ///   the direction call's energies and the child's energy is its own
+    ///   the direction's energies and the child's energy is its own
     ///   start's: both cold- or warm-converged to the polish's 1e-10, so they
     ///   agree to about 1e-11); every back-propagation's excursion is within
     ///   its Verlet estimate `spawn::Back::verlet_bar`;
     /// - the norm's drift is within the integrator's bound `Outcome::norm_bound`;
     /// - no call is made twice (the same geometry and request from the same
     ///   carried point) across the rebuild, and `Counted` counts the calls;
-    /// - the lower state's population is above [`LOWER_BAR`] at the readout,
-    ///   and the two populations sum to the norm within 1e-12 of it.
+    /// - the two populations sum to the norm within 1e-12 of it.
     ///
-    /// `Elements::Quadrature` is refused by name before any call.
-    #[test]
-    fn a_child_is_spawned_beside_the_seam() {
-        let Some(pyscf) = backend("a_child_is_spawned_beside_the_seam") else {
-            return;
-        };
+    /// `Elements::Quadrature` is refused by name before any call. Returns
+    /// the outcome and the backend, `None` for a skipped run.
+    fn beside_the_seam(
+        test: &str,
+        mode: Coupling,
+        direction: Direction,
+    ) -> Option<(Outcome<Converged>, Counted<Logged>)> {
+        let pyscf = backend(test)?;
         let problem = ethylene::problem();
         let masses = per_coordinate(&hessian::masses(&pyscf, &problem.symbols).unwrap());
         let widths = Widths::default().per_coordinate(&problem.symbols).unwrap();
@@ -974,15 +976,15 @@ mod spawning_on_ethylene {
         let (x0, p0) = spawning::beside_seam(&masses);
         let gaussian = Gaussian::new(x0, p0, 0.0, widths);
 
+        let settings = spawning::settings(DT, TIME, mode, direction);
         let quadrature = run::Settings {
             elements: Elements::Quadrature(3),
-            ..spawning::settings(DT, TIME)
+            ..settings
         };
         let refused = spawning::basis(&mut counted, gaussian.clone(), 1, &masses, &quadrature);
         assert_eq!(refused.unwrap_err(), Error::Quadrature(3));
         assert!(counted.inner.calls.is_empty());
 
-        let settings = spawning::settings(DT, TIME);
         let began = Instant::now();
         let basis = spawning::basis(&mut counted, gaussian, 1, &masses, &settings).unwrap();
         let o = run::run(&mut counted, basis, STATES, &settings).unwrap();
@@ -1005,10 +1007,11 @@ mod spawning_on_ethylene {
         }
         let norm = o.basis.norm();
         let populations = o.basis.populations(STATES);
+        let kernels = counted.inner.inner.pyscf().calls().unwrap();
         println!(
-            "{} TBFs, {} refusals, {} overlapped, {} screened; norm {norm:.12}, drift {:.3e}, \
-             bound {:.3e}; populations {populations:?}; {} evaluations ({} with a coupling), \
-             {} retried cold; {wall:.1} s",
+            "{mode:?}, {direction:?}: {} TBFs, {} refusals, {} overlapped, {} screened; norm \
+             {norm:.12}, drift {:.3e}, bound {:.3e}; populations {populations:?}; {} evaluations \
+             ({} with a coupling), {} retried cold; PySCF {kernels:?}; {wall:.1} s",
             o.basis.tbfs().len(),
             o.refusals.len(),
             o.overlapped,
@@ -1063,13 +1066,41 @@ mod spawning_on_ethylene {
         }
         assert_eq!(counted.count.total, counted.inner.calls.len());
 
-        assert!(
-            populations[0] / norm > LOWER_BAR,
-            "lower population {:e}",
-            populations[0] / norm
-        );
         let sum: f64 = populations.iter().sum();
         assert!((sum - norm).abs() <= 1e-12 * norm, "{sum} against {norm}");
+        Some((o, counted))
+    }
+
+    /// [`beside_the_seam`] in mode `Vector` along `d` (#5190), and the
+    /// lower state's population is above [`LOWER_BAR`] at the readout.
+    #[test]
+    fn a_child_is_spawned_beside_the_seam() {
+        let Some((o, _)) = beside_the_seam(
+            "a_child_is_spawned_beside_the_seam",
+            Coupling::Vector,
+            Direction::Coupling,
+        ) else {
+            return;
+        };
+        let lower = o.basis.populations(STATES)[0] / o.basis.norm();
+        assert!(lower > LOWER_BAR, "lower population {lower:e}");
+    }
+
+    /// [`beside_the_seam`] in mode `Overlap` along the gradient difference
+    /// (#5423): neither the run nor a spawn asks for a coupling, so PySCF
+    /// runs no coupling kernel and `Counted` counts no coupling evaluation.
+    #[test]
+    fn a_child_is_spawned_beside_the_seam_in_mode_overlap() {
+        let Some((_, counted)) = beside_the_seam(
+            "a_child_is_spawned_beside_the_seam_in_mode_overlap",
+            Coupling::Overlap,
+            Direction::GradientDifference,
+        ) else {
+            return;
+        };
+        let kernels = counted.inner.inner.pyscf().calls().unwrap();
+        assert_eq!(kernels.couplings, 0, "{kernels:?}");
+        assert_eq!(counted.count.coupling, 0);
     }
 }
 
@@ -1087,6 +1118,9 @@ mod the_aims_binary {
     use fb_aims::run::{self, Ended, Files, POPULATIONS, TBFS};
     use rand::SeedableRng;
     use rand_chacha::ChaCha8Rng;
+
+    use fb_aims::basis::Coupling;
+    use fb_aims::spawn::Direction;
 
     use super::{THREADS, backend};
     use crate::Settings;
@@ -1116,8 +1150,9 @@ mod the_aims_binary {
         }
     }
 
-    /// The example parses; an unknown key, in a table or at the top, and a
-    /// value out of range are refused naming the key.
+    /// The example parses; an unknown key, in a table or at the top, a
+    /// value out of range and an unknown mode or direction are refused
+    /// naming the key.
     #[test]
     fn a_config_with_an_unknown_key_is_refused_by_name() {
         let text = example();
@@ -1138,6 +1173,37 @@ mod the_aims_binary {
         let state = text.replace("initial_state = 1", "initial_state = 2");
         let m = refusal(&state);
         assert!(m.contains("dynamics.initial_state = 2"), "{m}");
+
+        // The mode and the direction: `Vector` along `d` by default, the
+        // others by name, and an unknown name refused naming the key and
+        // the names allowed (#5423).
+        let s = c.settings();
+        assert_eq!(s.mode, Coupling::Vector);
+        assert_eq!(s.spawning.direction, Direction::Coupling);
+        let named = text.replace(
+            "dt = 10.0",
+            "dt = 10.0\nmode = \"overlap\"\ndirection = \"gradient-difference\"",
+        );
+        let s = Config::parse(&named, &examples()).unwrap().settings();
+        assert_eq!(s.mode, Coupling::Overlap);
+        assert_eq!(s.spawning.direction, Direction::GradientDifference);
+        let momentum = text.replace("dt = 10.0", "dt = 10.0\ndirection = \"momentum\"");
+        let s = Config::parse(&momentum, &examples()).unwrap().settings();
+        assert_eq!(s.spawning.direction, Direction::Momentum);
+        let mode = text.replace("dt = 10.0", "dt = 10.0\nmode = \"scalar\"");
+        let m = refusal(&mode);
+        assert!(
+            m.contains(r#"dynamics.mode = "scalar": not one of "vector", "overlap""#),
+            "{m}"
+        );
+        let direction = text.replace("dt = 10.0", "dt = 10.0\ndirection = \"d\"");
+        let m = refusal(&direction);
+        assert!(
+            m.contains(
+                r#"dynamics.direction = "d": not one of "coupling", "gradient-difference", "momentum""#
+            ),
+            "{m}"
+        );
     }
 
     /// The example's Hessian with its mode 3 turned imaginary

@@ -1,6 +1,6 @@
 # aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
-A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191): PySCF run inside the
+A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191, #5423): PySCF run inside the
 Rust process through PyO3, with no worker process and no wire format. Each
 call gives the N state energies of a state-averaged CASSCF (equal weights),
 and as asked the gradients of some states, the derivative couplings of ordered
@@ -29,7 +29,7 @@ backend", below).
 | `src/bin/probe.rs` | The timings below: `cargo run --release --locked --bin probe [threads]` |
 | `trajectory` | One TBF on one state over `SaCasscf`: `momentum` (the seeded start), `begin`, `advance`, each giving a `Record` ("One TBF") |
 | `src/bin/trajectory.rs` | One TBF on ethylene, a line per step ("One TBF") |
-| `spawning` | `fb_aims::run` over `SaCasscf`: `settings`, `basis` (one TBF, screened; `Elements::Quadrature` refused, `Error::Quadrature`) and `beside_seam`, the start ("Spawning on ethylene") |
+| `spawning` | `fb_aims::run` over `SaCasscf`: `settings` (in a mode, along a direction, `mode` and `direction` reading them by name), `basis` (one TBF, screened; `Elements::Quadrature` refused, `Error::Quadrature`) and `beside_seam`, the start ("Spawning on ethylene") |
 | `ethylene::pyramidalised` | The twisted and pyramidalised geometry the start is beside |
 | `src/bin/spawn.rs` | The spawning run, into a directory: populations and TBFs per point, checkpoints ("Spawning on ethylene") |
 | `config` | The `aims` binary's TOML file, `Config` (`parse`, `load`, `start`: sample `index` from the Hessian file), and `run`, one sample over `SaCasscf`, started or resumed ("The `aims` binary") |
@@ -576,6 +576,90 @@ average (3.4 s an evaluation). The transfer is over by t ≈ 90: the S1
 TBF has passed the crossing, `Λ` falls, and the populations change by
 under 3e-3 after.
 
+## Mode `Overlap` (`spawn --mode overlap`, `[dynamics] mode`, #5423)
+
+"Spawning on ethylene"'s run in the other coupling mode. The mode and the
+child's momentum direction are read by name, `spawning::mode` and
+`spawning::direction`: `"vector"` or `"overlap"`, and `"coupling"`,
+`"gradient-difference"` or `"momentum"`; any other name is refused naming
+the key and the names allowed (`dynamics.mode = "scalar": not one of
+"vector", "overlap"`, `--mode "scalar": …`), by `Config::parse` and by
+`spawn`'s flags, before PySCF is started. `spawning::settings(dt, time,
+mode, direction)` takes both; `[dynamics] mode` and `direction` (defaults
+`"vector"` and `"coupling"`, so the example config is unchanged) and
+`spawn --mode`, `--direction` set them. Mode `Overlap` along `d` is
+allowed: its one coupling evaluation is a spawn's direction call. Along
+the gradient difference no call asks for a coupling at all: mode
+`Overlap`'s couplings are the step overlaps' `τ̄` (`fb_aims::basis`), and
+the child's direction is `∇E_J − ∇E_I` at the spawn point. A coupling
+kernel costs about what a gradient does, so this run is the cheaper one.
+
+**The gated test**
+(`tests::spawning_on_ethylene::a_child_is_spawned_beside_the_seam_in_mode_overlap`,
+in the default run): from `spawning::beside_seam`, dt = 10 to t = 50, mode
+`Overlap`, direction `GradientDifference`, the checks of
+`a_child_is_spawned_beside_the_seam` (its shared body, `beside_the_seam`),
+and `Pyscf::calls` shows no coupling kernel and `Counted` no coupling
+evaluation. Checked (2026-12-23), debug, 2 PySCF threads, in the crate's
+whole `cargo test --locked` (18 pass, 1 ignored, 694 s):
+
+- One child: made at t = 40, on S0, joined at t = 10 (`τ̄`'s region starts
+  a step later than `Λ = |d · v|`'s, which is above `Λ_spawn` from t = 0),
+  energy error 0 (the bar 1e-8), propagated back 3 steps, excursion
+  1.214e-4 against its Verlet estimate 2.947e-4. One refusal (overlapped
+  at t = 40), 5 repeated spawns refused as overlapped, no pair screened.
+- The norm 1.000000000000, its drift 1.1e-15 against the bound 0.133.
+- Populations at t = 50: S0 0.7378, S1 0.2622 (mode `Vector`'s 0.7332,
+  0.2670).
+- 27 evaluations, none twice, none with a coupling; PySCF: 27 CASSCF
+  solves, 27 gradient kernels, 0 coupling kernels, 18 overlaps (mode
+  `Vector`'s, in the same suite: 54 evaluations, 39 coupling kernels).
+- 353 s in the suite, beside the rest of it (mode `Vector`'s 614 s there).
+
+**The longer run, by hand** (not gated): `spawn --time 150 --every 5
+--threads 2 --mode overlap --direction gradient-difference`, release,
+`OMP_NUM_THREADS=2`, alone on the container, 210 s:
+
+| t (a.u.) | S0 | S1 | norm | TBFs |
+|---|---|---|---|---|
+| 0 | 0.0000 | 1.0000 | 1.000000 | 1 |
+| 10 | 0.0000 | 1.0000 | 1.000000 | 2 |
+| 20 | 0.0047 | 0.9953 | 1.000000 | 2 |
+| 30 | 0.0692 | 0.9308 | 1.000000 | 2 |
+| 40 | 0.5092 | 0.4908 | 1.000000 | 2 |
+| 50 | 0.7378 | 0.2622 | 1.000000 | 2 |
+| 60 | 0.7915 | 0.2085 | 1.000000 | 2 |
+| 80 | 0.8152 | 0.1848 | 0.999534 | 3 |
+| 100 | 0.8194 | 0.1806 | 0.999017 | 3 |
+| 120 | 0.8199 | 0.1801 | 0.998795 | 3 |
+| 150 | 0.8199 | 0.1801 | 0.998687 | 3 |
+
+Two children, both on S0: the first at t = 40 joined at t = 10 (3 steps
+back, excursion 1.214e-4 against its estimate 2.947e-4), a repeated one
+at t = 70; energy errors 0. Four refusals (one overlapped at t = 40, three
+frustrated at t = 70 to 90), 10 repeated spawns refused as overlapped, no
+pair-end screened. The norm's drift 1.31e-3 against its bound 0.181; the
+smallest eigenvalue of `S` 0.491. 73 evaluations, none with a coupling,
+no cold retry; 14.0 s per step. Beside mode `Vector`'s table ("Spawning on
+ethylene": S0 0.8862 at t = 150, five TBFs, 182 evaluations, 129 with a
+coupling, 40.7 s per step with the test suite beside it): the transfer is
+over by t ≈ 100 in both, S0 lower by 0.066 here with one child fewer
+joining in the crossing and none after t = 70; 0.40 of the evaluations.
+
+**Decisions** (#5423):
+
+- **The names are TOML's kebab case** (`"gradient-difference"`), parsed
+  by `spawning::mode` and `spawning::direction`, which `config` (through
+  serde's `deserialize_with`) and `spawn`'s flags share, so the two
+  refuse an unknown name with one message; `Config` holds
+  `fb_aims`' own `Coupling` and `Direction`, and no new type is added.
+- **A resumed run takes its checkpoint's mode and direction**, as it takes
+  its other settings (`fb_aims::run::resume`); the file's and the flags'
+  apply to a start.
+- **The gated tests share one body**, `beside_the_seam`, which checks what
+  both modes owe; each test adds its own: mode `Vector` the lower
+  population, mode `Overlap` no coupling kernel.
+
 ## The `aims` binary (`config`, `ensemble`, `cargo run --release --locked --bin aims`, #5191)
 
 The driver as a program: one TOML file says what to run, `aims run` runs
@@ -599,13 +683,13 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 | Table | Keys |
 |---|---|
 | `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states` |
-| `[dynamics]` | `initial_state`, `dt`, `time`, `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
+| `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"` or `"overlap"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
 | `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it) |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
 
-The run is #5190's (`spawning::settings`): mode `Vector`, the elements at
-the centroid, `Spawning::new(Direction::Coupling)` at the file's threshold
-and cap, one TBF on `initial_state` with `c = 1`. Its start is
+The run is #5190's (`spawning::settings`): the file's mode (`Vector` by
+default), the elements at the centroid, `Spawning::new` along the file's
+direction (`d` by default) at its threshold and cap, one TBF on `initial_state` with `c = 1`. Its start is
 `Config::start(index)`: the Hessian's normal modes, sample `index` of
 their 0 K Wigner distribution (`NormalModes::sample(seed, index)`), the
 masses the Hessian file's. A Hessian whose atoms differ from
@@ -716,9 +800,10 @@ driver, unchanged.
 - **One directory per sample**, `output.dir/sample-<i>`, for the
   checkpoint and the output together: `fb_aims::run::Files` keeps them
   in one directory, and the ensemble's samples cannot then collide.
-- **The run's form is fixed** (mode `Vector`, centroid elements, spawning
-  along `d` with back-propagation and repeated spawns), #5190's; the file
-  sets its threshold, screen and cap. More keys can join as a run needs
+- **The run's form is fixed** (centroid elements, spawning with
+  back-propagation and repeated spawns), #5190's; the file sets its
+  threshold, screen and cap, and since #5423 its mode and direction
+  ("Mode `Overlap`"). More keys can join as a run needs
   them; an unknown one is refused, so none is silently ignored.
 - **Masses from the Hessian file**, the ones its normal modes were
   sampled with; `system.atoms` must equal its symbols.

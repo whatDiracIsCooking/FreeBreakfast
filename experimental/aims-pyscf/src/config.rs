@@ -19,10 +19,10 @@ use fb_aims::hessian::Hessian;
 use fb_aims::initial::{NormalModes, Widths};
 use fb_aims::run::{self, Counted, Ended, Files, Resumed};
 use fb_aims::spawn::{CAP, Direction, Spawning};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::electronic::SaCasscf;
-use crate::{Converged, Problem, Pyscf};
+use crate::{Converged, Problem, Pyscf, spawning};
 
 /// One configuration file, every path in it resolved against the file's
 /// directory.
@@ -54,8 +54,8 @@ pub struct System {
     pub states: usize,
 }
 
-/// The run: one TBF on `initial_state`, mode `Vector`, the elements at the
-/// centroid, spawning along the coupling with back-propagation and
+/// The run: one TBF on `initial_state`, in `mode`, the elements at the
+/// centroid, spawning along `direction` with back-propagation and
 /// repeated spawns.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -66,6 +66,14 @@ pub struct Dynamics {
     pub dt: f64,
     /// The readout time, a.u.: `round(time / dt)` steps.
     pub time: f64,
+    /// The coupling between TBFs, `"vector"` (by default) or `"overlap"`
+    /// (`spawning::mode`).
+    #[serde(default = "vector", deserialize_with = "mode")]
+    pub mode: Coupling,
+    /// The child's momentum change, along `"coupling"` (by default),
+    /// `"gradient-difference"` or `"momentum"` (`spawning::direction`).
+    #[serde(default = "coupling", deserialize_with = "direction")]
+    pub direction: Direction,
     /// `Λ_spawn`, a.u.⁻¹ (1e-3 by default).
     #[serde(default = "spawn_threshold")]
     pub spawn_threshold: f64,
@@ -109,6 +117,21 @@ pub struct Output {
     pub every: usize,
 }
 
+fn vector() -> Coupling {
+    Coupling::Vector
+}
+fn coupling() -> Direction {
+    Direction::Coupling
+}
+fn mode<'de, D: Deserializer<'de>>(d: D) -> Result<Coupling, D::Error> {
+    let name = String::deserialize(d)?;
+    spawning::mode(&name).map_err(|e| serde::de::Error::custom(format!("dynamics.mode = {e}")))
+}
+fn direction<'de, D: Deserializer<'de>>(d: D) -> Result<Direction, D::Error> {
+    let name = String::deserialize(d)?;
+    spawning::direction(&name)
+        .map_err(|e| serde::de::Error::custom(format!("dynamics.direction = {e}")))
+}
 fn spawn_threshold() -> f64 {
     1e-3
 }
@@ -226,16 +249,16 @@ impl Config {
         }
     }
 
-    /// The run's settings: mode `Vector`, the elements at the centroid,
-    /// `Spawning::new(Direction::Coupling)` at the file's threshold and cap.
+    /// The run's settings: the file's mode, the elements at the centroid,
+    /// `Spawning::new` along the file's direction at its threshold and cap.
     pub fn settings(&self) -> run::Settings {
         let d = &self.dynamics;
         run::Settings {
-            mode: Coupling::Vector,
+            mode: d.mode,
             spawning: Spawning {
                 threshold: d.spawn_threshold,
                 cap: d.cap,
-                ..Spawning::new(Direction::Coupling)
+                ..Spawning::new(d.direction)
             },
             dt: d.dt,
             time: d.time,
