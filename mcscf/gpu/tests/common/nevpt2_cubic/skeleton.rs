@@ -9,9 +9,10 @@
 //!   B_MO⟩ at the Lagrangian's extra MO adjoint (h̄, Λ), whose third
 //!   derivative is ⟨N_I, I^ABC⟩, `adjoint_xyz` at N's adjoint.
 //! - **The relaxed density** ([`Functionals::relaxed`]): E_cas + Z·g_orb +
-//!   z·g_ci at the point's root and the Lagrangian's (Z, z), electronic
-//!   (V_nn apart): the energy at the root's γ and Γ, plus at z's
-//!   transition γ_T and Γ_T (Qz against c, both orders, no core term),
+//!   z·g_ci at the point's root and the Lagrangian's (Z, z), V_nn
+//!   included, as eq. exyz's ω V_nn^xyz is: the energy at the root's γ
+//!   and Γ, plus at z's transition γ_T and Γ_T (Qz against c, both
+//!   orders, no core term),
 //!   plus Z·g_orb, the root's energy's derivative along C (1 + ε K(Z)),
 //!   the five-point stencil at max |ε K(Z)| = 0.1, exact for an energy of
 //!   degree four in C. Its third derivative is eq. exyz at the relaxed
@@ -20,6 +21,9 @@
 //!   with the integrals at R and the orbitals carried from R′, C(R′) =
 //!   C(R) M; ∂_x ∂_y over R and ∂_z over R′ is 2⟨F[I^(xy)], τ^z⟩, summed
 //!   over the three splits as `df_cubic::k3` leaves it out.
+//! - **The root share** ([`Functionals::root`]): the relaxed functional
+//!   at z and Z zero, E_cas, and its moved term: k = 3 of a
+//!   state-specific CASSCF, `DfCubic<Casscf>`'s without `[nevpt2]`.
 //!
 //! Not a difference of `adjoint_xy` or `exy` at displaced geometries:
 //! there each is the Hessian of the functional whose connection starts at
@@ -300,25 +304,33 @@ impl<'p> Functionals<'p> {
                 .collect();
             zg += w_k * at(Some(&product(&base, &step, m)), &d.root, 1.0);
         }
-        at(turn, &d.root, 1.0) + at(turn, &d.transition, 0.0) + zg / (12.0 * eps)
+        self.root(k, inputs, turn) + at(turn, &d.transition, 0.0) + zg / (12.0 * eps)
     }
 
-    /// Point `k`'s root share of the relaxed functional, E_cas − V_nn, at
-    /// `h_mo` (`n_mo²`) and `b_mo` (`[p][q][Q]`) over the orbitals.
-    pub fn root_energy(&self, k: usize, h_mo: &[f64], b_mo: &[f64]) -> f64 {
+    /// The root's share of point `k`'s relaxed functional at `inputs`'
+    /// integrals over its orbitals turned by `turn`, z and Z at zero.
+    pub fn root(&self, k: usize, inputs: &Inputs, turn: Option<&[f64]>) -> f64 {
         let w = &self.points[k].water;
         let (m, nc, o) = (w.n_mo, w.n_core, w.n_core + w.n_act);
-        let q = b_mo.len() / (m * m);
-        let (h, b) = (turned(h_mo, None, m, o), turned_b(b_mo, None, (q, m, o)));
-        energy(&h, &b, &self.relaxed[k].root, 1.0, (q, o, nc))
+        let q = inputs.b_mo.len() / (m * m);
+        let (h, b) = (
+            turned(&inputs.h_mo, turn, m, o),
+            turned_b(&inputs.b_mo, turn, (q, m, o)),
+        );
+        energy(&h, &b, &self.relaxed[k].root, 1.0, (q, o, nc)) + inputs.e_nuc
     }
 
-    /// The moved term's functional of point `k`: the integrals of `at_r`
-    /// (at R) over the orbitals C(R′) = `c_prime` (`n_ao × n_mo`).
-    pub fn moved(&self, k: usize, at_r: &Inputs, c_prime: &[f64]) -> f64 {
+    /// The moved terms' functionals of point `k`, the relaxed one's and
+    /// its root share's: the integrals of `at_r` (at R) over the orbitals
+    /// C(R′) = `c_prime` (`n_ao × n_mo`).
+    pub fn moved(&self, k: usize, at_r: &Inputs, c_prime: &[f64]) -> [f64; 2] {
         let m = self.points[k].water.n_mo;
         assert_eq!(at_r.c.len(), m * m, "C is square");
-        self.relaxed(k, at_r, Some(&solve(&at_r.c, c_prime, m)))
+        let turn = solve(&at_r.c, c_prime, m);
+        [
+            self.relaxed(k, at_r, Some(&turn)),
+            self.root(k, at_r, Some(&turn)),
+        ]
     }
 }
 
@@ -367,6 +379,7 @@ impl<'f, 'p> Grid<'f, 'p> {
             let values = (0..k)
                 .map(|k| self.f.adjoint(k, &inputs))
                 .chain((0..k).map(|k| self.f.relaxed(k, &inputs, None)))
+                .chain((0..k).map(|k| self.f.root(k, &inputs, None)))
                 .collect();
             self.evaluations += 1;
             self.cache.insert(key.clone(), At { values, inputs });
@@ -375,7 +388,7 @@ impl<'f, 'p> Grid<'f, 'p> {
     }
 
     /// Every functional at R₀ + `r`: each point's f, then each point's
-    /// relaxed functional.
+    /// relaxed functional, then its root share.
     pub fn values(&mut self, r: &[f64]) -> Vec<f64> {
         self.at(r).values.clone()
     }
@@ -385,16 +398,11 @@ impl<'f, 'p> Grid<'f, 'p> {
         &self.at(r).inputs
     }
 
-    /// V_nn at R₀ + `r`.
-    pub fn e_nuc(&mut self, r: &[f64]) -> f64 {
-        self.at(r).inputs.e_nuc
-    }
-
     /// The mixed third central difference of every functional along
     /// `d`'s three directions at step `s`: the eight corners
     /// `s (a d₀ + b d₁ + c d₂)`, a, b, c = ±1, weighted `a b c / 8 s³`.
     pub fn third(&mut self, s: f64, d: [&[f64]; 3]) -> Vec<f64> {
-        let mut sum = vec![0.0; 2 * self.f.points.len()];
+        let mut sum = vec![0.0; 3 * self.f.points.len()];
         for (a, b, c) in corners() {
             let r: Vec<f64> = (0..d[0].len())
                 .map(|i| s * (a * d[0][i] + b * d[1][i] + c * d[2][i]))
@@ -406,12 +414,13 @@ impl<'f, 'p> Grid<'f, 'p> {
         sum.iter().map(|t| t / (8.0 * s * s * s)).collect()
     }
 
-    /// Each point's moved term along `d` at step `s`: over the three
-    /// splits (d_i, d_j | d_k), the corners of the integrals at R₀ + s (a
-    /// d_i + b d_j) and the orbitals carried from R₀ + s c d_k.
+    /// Each point's moved terms along `d` at step `s`, the relaxed
+    /// functional's, then its root share's: over the three splits (d_i,
+    /// d_j | d_k), the corners of the integrals at R₀ + s (a d_i + b d_j)
+    /// and the orbitals carried from R₀ + s c d_k.
     pub fn moved(&mut self, s: f64, d: [&[f64]; 3]) -> Vec<f64> {
         let k = self.f.points.len();
-        let mut sum = vec![0.0; k];
+        let mut sum = vec![0.0; 2 * k];
         for (i, j, l) in [(0, 1, 2), (0, 2, 1), (1, 2, 0)] {
             for (a, b, c) in corners() {
                 let r: Vec<f64> = (0..d[0].len())
@@ -421,8 +430,10 @@ impl<'f, 'p> Grid<'f, 'p> {
                 let c_prime = self.at(&r_prime).inputs.c.clone();
                 let f = self.f;
                 let at_r = &self.at(&r).inputs;
-                for (k, t) in sum.iter_mut().enumerate() {
-                    *t += a * b * c * f.moved(k, at_r, &c_prime);
+                for p in 0..k {
+                    let [relaxed, root] = f.moved(p, at_r, &c_prime);
+                    sum[p] += a * b * c * relaxed;
+                    sum[k + p] += a * b * c * root;
                 }
             }
         }

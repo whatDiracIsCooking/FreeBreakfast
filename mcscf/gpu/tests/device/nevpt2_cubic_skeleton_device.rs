@@ -10,11 +10,14 @@
 //!   order: R(h) = (4 D(h) − D(2h)) / 3, its error bar |R(h) − R(2h)| +
 //!   1.375 σ / h³ (σ one evaluation's rounding at R₀, 64 ε times f's
 //!   terms' magnitudes, ⟨|h̄|, |h_MO|⟩ + ⟨|Λ|, |B_MO|⟩, for `adjoint`, whose
-//!   value is a small difference of them, and 64 ε |F| for the energies;
-//!   twice it for `relaxed`, a difference of two), then D(h), D(2h) and
-//!   D(4h).
+//!   value is a small difference of them, and 64 ε (|F − V_nn| + V_nn)
+//!   for the energies; twice it for `relaxed` and `root`, each a
+//!   difference of two), then D(h), D(2h) and D(4h).
 //!   `adjoint` is ⟨N_I, I^ABC⟩, `relaxed` k = 3 at the relaxed density
-//!   less the moved term, `relaxed_moved` the moved term.
+//!   (the moved term already taken out), `relaxed_moved` the moved term;
+//!   `root` and `root_moved` the same of the relaxed functional's root
+//!   share, z and Z at zero: `DfCubic<Casscf>`'s k = 3 at a state-specific
+//!   CASSCF.
 //! - **The ladder's ratio** (the fast case, on the committed ladders):
 //!   (D(2h) − D(4h)) / (D(h) − D(2h)) within 4 ± 0.8 wherever the spread
 //!   is past ten times its rounding, and R and its bar recomputed from the
@@ -33,8 +36,8 @@
 //!   between two Lagrangian solves, over integrals of order 10²). The fast
 //!   case fails it on a changed `point.json`, the message naming the
 //!   command. The slow case holds the values and the relaxed functional's
-//!   root share against the point's E_cas less V_nn; the generator first
-//!   holds the first difference of the functionals' sum, V_nn added, to
+//!   root share against the point's E_cas; the generator first
+//!   holds the first difference of the functionals' sum to
 //!   the point's NEVPT2 gradient ([`the_sum_is_the_gradient`]).
 //!
 //! Slow: `the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`
@@ -72,15 +75,17 @@ const SEEDS: [u64; 3] = [52_720, 52_721, 52_722];
 /// The contractions and their files' tags.
 const TAGS: [(Contraction, &str); 2] = [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")];
 /// The arrays.
-const ARRAYS: [&str; 3] = ["adjoint", "relaxed", "relaxed_moved"];
+const ARRAYS: [&str; 5] = ["adjoint", "relaxed", "relaxed_moved", "root", "root_moved"];
 /// The guard's bars by name.
-const BARS: [(&str, f64); 4] = [
+const BARS: [(&str, f64); 6] = [
     ("adjoint_pc", 1e-8),
     ("adjoint_sc", 1e-8),
     ("relaxed_pc", 1e-8),
     ("relaxed_sc", 1e-8),
+    ("root_pc", 1e-8),
+    ("root_sc", 1e-8),
 ];
-/// The root share against E_cas − V_nn, hartree: the same terms summed
+/// The root share against E_cas, hartree: the same terms summed
 /// in another order.
 const SAME: f64 = 1e-9;
 
@@ -173,13 +178,15 @@ fn atom_sums(t: &[f64], n: usize) -> f64 {
     worst
 }
 
-/// The functionals at R₀: each point's f, then its relaxed functional.
+/// The functionals at R₀: each point's f, its relaxed functional and its
+/// root share.
 fn guarded(grid: &mut Grid<'_, '_>, n3: usize) -> BTreeMap<String, Vec<f64>> {
     let values = grid.values(&vec![0.0; n3]);
     let mut guard = BTreeMap::new();
     for (k, (_, tag)) in TAGS.iter().enumerate() {
         guard.insert(format!("adjoint_{tag}"), vec![values[k]]);
         guard.insert(format!("relaxed_{tag}"), vec![values[TAGS.len() + k]]);
+        guard.insert(format!("root_{tag}"), vec![values[2 * TAGS.len() + k]]);
     }
     guard
 }
@@ -263,7 +270,7 @@ fn the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point() {
 }
 
 /// The functionals at the points against the guard, and the relaxed
-/// functional's root share against E_cas − V_nn.
+/// functional's root share against E_cas.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_functionals_at_the_point_hold_the_guard() {
@@ -277,21 +284,21 @@ fn the_functionals_at_the_point_hold_the_guard() {
     let mut grid = Grid::new(&f);
     let guard = guarded(&mut grid, n3);
     for (k, p) in points.iter().enumerate() {
-        let root = f.root_energy(k, &p.h_mo, &p.b_mo);
-        let off = (root + p.water.e_nuc - p.e_cas).abs();
+        let root = guard[&format!("root_{}", TAGS[k].1)][0];
+        let off = (root - p.e_cas).abs();
         println!(
-            "{:?}: the root share {root:+.12e} against E_cas − V_nn, {off:.2e}; the relaxed \
+            "{:?}: the root share {root:+.12e} against E_cas, {off:.2e}; the relaxed \
              functional {:+.12e}",
             p.contraction,
             guard[&format!("relaxed_{}", TAGS[k].1)][0]
         );
-        assert!(off <= SAME, "the root share misses E_cas − V_nn by {off:e}");
+        assert!(off <= SAME, "the root share misses E_cas by {off:e}");
     }
     let moved = Manifest::read(SET).hold(&guard, &BARS);
     println!("the guard moved {moved:.2e}");
 }
 
-/// The first difference of the functionals' sum, V_nn added, against
+/// The first difference of the functionals' sum against
 /// each point's NEVPT2 gradient, within twice its ladder's spread and
 /// [`SOLVES`]: every multiplier's convention in one check. The worst
 /// over its bar, each point's.
@@ -307,7 +314,7 @@ fn the_sum_is_the_gradient(grid: &mut Grid<'_, '_>, points: &[Point; 2]) -> Vec<
                 let [plus, minus] = [step * H_ADJOINT, -step * H_ADJOINT].map(|s| {
                     r[x] = s;
                     let v = grid.values(&r);
-                    v[k] + v[TAGS.len() + k] + grid.e_nuc(&r)
+                    v[k] + v[TAGS.len() + k]
                 });
                 *d = (plus - minus) / (2.0 * step * H_ADJOINT);
             }
@@ -336,7 +343,8 @@ fn the_sum_is_the_gradient(grid: &mut Grid<'_, '_>, points: &[Point; 2]) -> Vec<
 /// Every functional's third difference over the coordinates' triples, x
 /// ≤ y ≤ z filled by symmetry, then along check (a)'s directions, at step
 /// `s`, and each point's moved term the same way when `moved`:
-/// `[functional]` ([`Grid::values`]' order) and `[point]`.
+/// `[functional]` ([`Grid::values`]' order) and `[moved term]`
+/// ([`Grid::moved`]'s).
 fn rung(
     grid: &mut Grid<'_, '_>,
     s: f64,
@@ -347,8 +355,8 @@ fn rung(
     let k = TAGS.len();
     let e = |x: usize| -> Vec<f64> { (0..n3).map(|y| f64::from(u8::from(x == y))).collect() };
     let units: Vec<Vec<f64>> = (0..n3).map(e).collect();
-    let mut full = vec![vec![0.0; n3.pow(3) + 1]; 2 * k];
-    let mut terms = vec![vec![0.0; n3.pow(3) + 1]; if moved { k } else { 0 }];
+    let mut full = vec![vec![0.0; n3.pow(3) + 1]; 3 * k];
+    let mut terms = vec![vec![0.0; n3.pow(3) + 1]; if moved { 2 * k } else { 0 }];
     let mut take = |at: &[usize], d: [&[f64]; 3], grid: &mut Grid<'_, '_>| {
         for (to, v) in full.iter_mut().zip(grid.third(s, d)) {
             at.iter().for_each(|&e| to[e] = v);
@@ -411,6 +419,7 @@ fn writes_the_difference_references() {
     let guard = guarded(&mut grid, n3);
     let at_r0 = grid.inputs(&vec![0.0; n3]);
     let scales: Vec<f64> = (0..TAGS.len()).map(|k| f.adjoint_scale(k, at_r0)).collect();
+    let e_nuc = at_r0.e_nuc;
     println!("f's terms' magnitudes {scales:?}");
     let gradient = the_sum_is_the_gradient(&mut grid, &points);
     grid.clear();
@@ -430,12 +439,22 @@ fn writes_the_difference_references() {
     for (a, array) in ARRAYS.iter().enumerate() {
         for (p, (_, tag)) in TAGS.iter().enumerate() {
             let name = format!("{array}_{tag}");
+            let energy = |f: f64| (f - e_nuc).abs() + e_nuc;
             let (h, scale, from) = match a {
                 0 => (H_ADJOINT, scales[p], 0),
-                _ => (H_RELAXED, guard[&format!("relaxed_{tag}")][0], RUNGS.len()),
+                1 | 2 => (
+                    H_RELAXED,
+                    energy(guard[&format!("relaxed_{tag}")][0]),
+                    RUNGS.len(),
+                ),
+                _ => (
+                    H_RELAXED,
+                    energy(guard[&format!("root_{tag}")][0]),
+                    RUNGS.len(),
+                ),
             };
             let sigma = match a {
-                1 => 2.0 * rounding(scale),
+                1 | 3 => 2.0 * rounding(scale),
                 _ => rounding(scale),
             };
             let layers = |range: std::ops::Range<usize>| -> [Vec<f64>; 3] {
@@ -446,7 +465,11 @@ fn writes_the_difference_references() {
                         1 => (range.clone())
                             .map(|e| full[k + p][e] - moved[p][e])
                             .collect(),
-                        _ => moved[p][range.clone()].to_vec(),
+                        2 => moved[p][range.clone()].to_vec(),
+                        3 => (range.clone())
+                            .map(|e| full[2 * k + p][e] - moved[k + p][e])
+                            .collect(),
+                        _ => moved[k + p][range.clone()].to_vec(),
                     }
                 })
             };
