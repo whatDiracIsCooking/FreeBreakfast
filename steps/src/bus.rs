@@ -32,6 +32,7 @@ use serde::Deserialize;
 
 use crate::registry::{self, Entry, STEPS, StepKind, Tables};
 use crate::steps::casci::{CasciOutput, CasciStep};
+use crate::steps::caspt2::Caspt2Output;
 use crate::steps::casscf::cubic::response::CasscfCubicResponseOutput;
 use crate::steps::casscf::cubic::roots::CasscfCubicRootsOutput;
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
@@ -1075,6 +1076,7 @@ pub struct MainBus {
     pub(crate) casscf: Slot<CasscfOutput>,
     pub(crate) ccsd: Slot<CcsdOutput>,
     pub(crate) nevpt2: Slot<Nevpt2Output>,
+    pub(crate) caspt2: Slot<Caspt2Output>,
     pub(crate) nevpt2_response: Slot<Nevpt2ResponseOutput>,
     pub(crate) ccsd_lambda: Slot<CcsdLambdaOutput>,
     pub(crate) ccsd_density: Slot<CcsdDensityOutput>,
@@ -1292,6 +1294,7 @@ impl MainBus {
             casscf: Slot::new(),
             ccsd: Slot::new(),
             nevpt2: Slot::new(),
+            caspt2: Slot::new(),
             nevpt2_response: Slot::new(),
             ccsd_lambda: Slot::new(),
             ccsd_density: Slot::new(),

@@ -1,0 +1,144 @@
+//! `[caspt2]` with no device (tier 3, `docs/caspt2.md`, "Config"): the
+//! plan and the config's refusals, each an `Error` value from setup or
+//! the parse, before anything is allocated and before any SCF runs, each
+//! naming its key.
+//!
+//! - Water's CAS(4,4) under `[casscf]` plans the chain to the CASSCF and
+//!   `caspt2`, the run's method, and budgets dry.
+//! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
+//! - A `[casci]` reference, `Unsupported`, and none, `InvalidConfig`.
+//! - `multistate` and `frozen_core` past their defaults, `Unsupported`
+//!   naming each; `zeta` beside `"none"`; a negative `shift`,
+//!   `imaginary_shift` or `ipea`, and both shifts nonzero, each
+//!   `InvalidConfig` naming its key; an unknown `multistate` and an
+//!   unknown key refused by the parse at their line.
+
+use crate::common;
+
+use fb_core::error_handling::{Error, ErrorKind, Result};
+use fb_core_gpu::budget::Backing;
+use fb_steps::{Caspt2Step, Config, Run, run};
+
+/// Water in cc-pVDZ over cc-pVDZ-JKFIT, `eri` the `[eri]` table's keys
+/// and `tables` after them.
+fn text(eri: &str, tables: &str) -> String {
+    format!("[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\n{eri}{tables}")
+}
+
+/// `text`'s run on a dry budget.
+fn dry(eri: &str, tables: &str) -> Result<Run> {
+    let mut config = Config::parse(&text(eri, tables), &common::geometry(""))?;
+    config.output = None;
+    run(config, Backing::Dry)
+}
+
+/// The error of `result`, which is refused, of `kind` and naming `key`.
+fn refused(key: &str, kind: ErrorKind, result: Result<Run>) -> Error {
+    let Err(error) = result else {
+        panic!("{key} is refused");
+    };
+    println!("{key}: {error}");
+    assert_eq!(error.kind, kind, "{key}: {error}");
+    assert!(error.message.contains(key), "{key}: {error}");
+    error
+}
+
+const FITTED: &str = "aux_basis = \"cc-pvdz-jkfit\"\n";
+const CASSCF: &str = "[casscf]\nncas = 4\nnelecas = 4\n";
+
+/// The CAS(4,4) plans `caspt2` after the CASSCF and budgets dry.
+#[test]
+fn waters_caspt2_plans_and_budgets() {
+    let run = dry(FITTED, &format!("{CASSCF}[caspt2]\n")).unwrap();
+    for step in ["scf", "eri", "casscf", "caspt2"] {
+        assert!(run.table.contains(step), "{step}: {}", run.table);
+    }
+    // A dry budget allocates nothing: the roots are charged, not made.
+    assert!(run.plan.output(Caspt2Step).results().is_empty());
+}
+
+/// The conventional ERI, naming `[eri] mode`; a `[casci]` reference and
+/// none, naming the tables.
+#[test]
+fn the_conventional_eri_and_the_references_are_refused() {
+    let conventional = "mode = \"conventional\"\n";
+    let tables = format!("{CASSCF}[caspt2]\n");
+    refused(
+        "mode = \"conventional\"",
+        ErrorKind::Unsupported,
+        dry(conventional, &tables),
+    );
+    let casci = "[casci]\nncas = 4\nnelecas = 4\n[caspt2]\n";
+    refused("[casci]", ErrorKind::Unsupported, dry(FITTED, casci));
+    refused(
+        "[casscf]",
+        ErrorKind::InvalidConfig,
+        dry(FITTED, "[caspt2]\n"),
+    );
+}
+
+/// Each key past what is built, or out of range, refused naming itself.
+#[test]
+fn each_refused_key_names_itself() {
+    for (keys, key, kind) in [
+        (
+            "multistate = \"xms\"\n",
+            "multistate",
+            ErrorKind::Unsupported,
+        ),
+        (
+            "multistate = \"xdw\"\n",
+            "multistate",
+            ErrorKind::Unsupported,
+        ),
+        (
+            "multistate = \"rms\"\n",
+            "multistate",
+            ErrorKind::Unsupported,
+        ),
+        (
+            "frozen_core = true\n",
+            "frozen_core",
+            ErrorKind::Unsupported,
+        ),
+        ("frozen_core = 1\n", "frozen_core", ErrorKind::Unsupported),
+        ("zeta = 10.0\n", "zeta", ErrorKind::InvalidConfig),
+        ("shift = -0.1\n", "shift", ErrorKind::InvalidConfig),
+        (
+            "imaginary_shift = -0.1\n",
+            "imaginary_shift",
+            ErrorKind::InvalidConfig,
+        ),
+        (
+            "shift = 0.1\nimaginary_shift = 0.1\n",
+            "imaginary_shift",
+            ErrorKind::InvalidConfig,
+        ),
+        ("ipea = -0.25\n", "ipea", ErrorKind::InvalidConfig),
+    ] {
+        let tables = format!("{CASSCF}[caspt2]\n{keys}");
+        refused(key, kind, dry(FITTED, &tables));
+    }
+    for (keys, said) in [
+        ("multistate = \"ms\"\n", "unknown variant `ms`"),
+        ("level_shift = 0.1\n", "unknown field `level_shift`"),
+    ] {
+        let tables = format!("{CASSCF}[caspt2]\n{keys}");
+        let error = Config::parse(&text(FITTED, &tables), &common::geometry("")).unwrap_err();
+        let line = text(FITTED, CASSCF).matches('\n').count() + 2;
+        assert_eq!(error.kind, ErrorKind::InvalidConfig);
+        assert!(
+            error.message.contains(said) && error.message.contains(&format!(":{line}")),
+            "{keys}: {}",
+            error.message
+        );
+    }
+}
+
+/// The shifts and IPEA in range plan and budget dry.
+#[test]
+fn the_shifts_in_range_plan() {
+    for keys in ["shift = 0.2\n", "imaginary_shift = 0.2\n", "ipea = 0.25\n"] {
+        dry(FITTED, &format!("{CASSCF}[caspt2]\n{keys}")).unwrap();
+    }
+}
