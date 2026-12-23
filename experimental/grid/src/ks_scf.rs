@@ -1,18 +1,21 @@
-//! The self-consistent closed-shell Kohn-Sham energy of a pure functional,
-//! density-fitted: [`fb_host_scf::rhf::rhf`] with [`ks::vxc`] through its
+//! The self-consistent closed-shell Kohn-Sham energy of a pure functional
+//! or a hybrid, density-fitted: [`fb_host_scf::rhf::rhf`] with [`ks::vxc`] through its
 //! Fock hook, PySCF's `dft.RKS(mol).density_fit()`.
 //!
-//! **The equations.** With `D = 2 C_occ C_occᵀ`, `h = T + V`, J fitted and
-//! E_xc the quadrature of [`crate::ks`] on one molecular grid,
+//! **The equations.** With `D = 2 C_occ C_occᵀ`, `h = T + V`, J and K
+//! fitted, x the functional's fraction of exact exchange
+//! ([`crate::xc::Functional::exact_exchange`]) and E_xc its semilocal part, the
+//! quadrature of [`crate::ks`] on one molecular grid,
 //!
 //! ```text
-//! E = tr(D h) + ½ tr(D J) + E_xc[D] + E_nuc,
-//! F = ∂E/∂D = h + J + V_xc[D],   V_xc = ∂E_xc/∂D,
+//! E = tr(D h) + ½ tr(D J) − (x/4) tr(D K) + E_xc[D] + E_nuc,
+//! F = ∂E/∂D = h + J − (x/2) K + V_xc[D],   V_xc = ∂E_xc/∂D,
 //! ```
 //!
-//! so the SCF is `rhf`'s at an exchange fraction of 0
-//! ([`fb_host_scf::rhf::Options::exchange`]: no K is built) with a hook that returns
-//! `(V_xc[D], E_xc[D])` at each turn's D, the hook's contract
+//! so the SCF is `rhf`'s at the exchange fraction x
+//! ([`fb_host_scf::rhf::Options::exchange`]; a pure functional's is 0, and
+//! no K is built) with a hook that returns `(V_xc[D], E_xc[D])` at each
+//! turn's D, the hook's contract
 //! ([`fb_host_scf::hook`]) as it stands: `E_xc` is not linear in D, and
 //! `V_xc` is its derivative, not a half of anything. `ks::vxc`'s V is the
 //! exact derivative of the quadrature `ks::vxc` sums, not of the integral
@@ -30,7 +33,7 @@
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_host_scf::rhf::{Options, Scf, core_hamiltonian, rhf};
 
 use crate::ao::Ao;
@@ -43,11 +46,12 @@ use crate::xc::Functional;
 #[derive(Clone, Debug)]
 pub struct Rks {
     /// The SCF: its `energy` the total, E_xc and the nuclear repulsion
-    /// included, its `fock` `h + J + V_xc`.
+    /// included, its `fock` `h + J − (x/2) K + V_xc`, its `exchange` x.
     pub scf: Scf,
     /// The functional it ran with.
     pub functional: Functional,
-    /// `E_xc` at `scf.density`, hartree.
+    /// The semilocal `E_xc` at `scf.density`, hartree: a hybrid's exact
+    /// exchange is not in it.
     pub exc: f64,
     /// The electron count on the grid at `scf.density`, `Σ_g w_g ρ_g`.
     pub electrons: f64,
@@ -60,13 +64,11 @@ pub struct Rks {
 /// `molecule`, `basis` by name, as [`rhf`] takes them), with `functional`
 /// on the [`Scheme::Ssf`] grid of `level`.
 ///
-/// `options` is [`rhf`]'s, but for its exchange fraction, which is 0, a pure
-/// functional's: whatever `options.exchange` holds is not read.
+/// `options` is [`rhf`]'s, but for its exchange fraction, which is
+/// `functional`'s [`exact_exchange`](Functional::exact_exchange): whatever `options.exchange` holds is not read.
 ///
 /// # Errors
 ///
-/// - [`Error::config`] for a hybrid, whose exact exchange is not in this
-///   SCF;
 /// - [`MolecularGrid::new`]'s, for a level or an element without a grid;
 /// - [`ks::vxc`]'s;
 /// - [`rhf`]'s: an open shell, a metric or an eigensolve that fails, or a
@@ -79,19 +81,12 @@ pub fn rks(
     functional: Functional,
     options: &Options,
 ) -> Result<Rks> {
-    let exchange = functional.exact_exchange();
-    if exchange != 0.0 {
-        return Err(Error::config(format!(
-            "{functional:?} is a hybrid, {exchange} of exact exchange: this SCF takes a pure \
-             functional"
-        )));
-    }
     let (charges, nuclei) = nuclei(molecule);
     let grid = MolecularGrid::new(&charges, &nuclei, level, Scheme::Ssf)?;
     let ao = Ao::new(basis);
     let core = core_hamiltonian(basis, molecule);
     let options = Options {
-        exchange: 0.0,
+        exchange: functional.exact_exchange(),
         ..*options
     };
     // The last build's E_xc and N, or the first error: a hook returns no

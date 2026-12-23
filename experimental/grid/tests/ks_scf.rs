@@ -1,6 +1,6 @@
-//! `fb_grid::ks_scf` (#5884): the self-consistent DF-RKS of water,
+//! `fb_grid::ks_scf` (#5884, #5886): the self-consistent DF-RKS of water,
 //! formaldehyde and H2S in the tree's cc-pVDZ fitted in cc-pVDZ-JKFIT, on
-//! the SSF grid at levels 1 and 3, `lda,vwn` and `pbe,pbe`, against PySCF's
+//! the SSF grid at levels 1 and 3, `lda,vwn`, `pbe,pbe` and B3LYP, against PySCF's
 //! `dft.RKS(mol).density_fit` on the same grid (`ks_scf.json`).
 //!
 //! **The bars** are `fb_host_scf`'s `tests/rhf.rs`'s, at converged points,
@@ -67,6 +67,7 @@ fn matches_pyscf(name: &str, key: &str, functional: Functional) {
             "{name}: the grid is PySCF's"
         );
         assert_eq!(got.functional, functional);
+        assert_eq!(got.scf.exchange, want.exact_exchange);
 
         let energy = (got.scf.energy - want.energy).abs();
         let exc = (got.exc - want.exc).abs();
@@ -251,6 +252,11 @@ macro_rules! cases {
             }
 
             #[test]
+            fn b3lyp_matches_pyscf() {
+                matches_pyscf(stringify!($molecule), "b3lyp", Functional::B3lyp);
+            }
+
+            #[test]
             fn lda_is_stationary() {
                 is_stationary(stringify!($molecule), Functional::SlaterVwn5);
             }
@@ -259,18 +265,13 @@ macro_rules! cases {
             fn pbe_is_stationary() {
                 is_stationary(stringify!($molecule), Functional::Pbe);
             }
+
+            #[test]
+            fn b3lyp_is_stationary() {
+                is_stationary(stringify!($molecule), Functional::B3lyp);
+            }
         }
     )*};
 }
 
 cases!(water formaldehyde h2s);
-
-/// A hybrid is refused by name, not run without its exact exchange.
-#[test]
-fn a_hybrid_is_refused() {
-    let test = molecules::load("water").unwrap();
-    let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
-    let options = Options::default();
-    let error = rks(&test.molecule, &basis, &aux, 1, Functional::B3lyp, &options).unwrap_err();
-    assert!(error.to_string().contains("B3lyp is a hybrid"), "{error}");
-}

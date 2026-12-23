@@ -372,3 +372,12 @@ fn v_is_the_derivative_of_e_xc() {
 fn pbe_v_is_the_derivative_of_e_xc() {
     derivative_check(Functional::Pbe);
 }
+
+/// Check (a) for B3LYP's semilocal part: [`derivative_check`], whose
+/// truncation estimate holds as for PBE: B88's `x_s asinh x_s` is smooth in
+/// `x_s² ∝ σ / ρ^{8/3}` at σ >= 0, LYP's exponential in `ρ^{-1/3}` and
+/// VWN_RPA in `r_s` at ρ > 0.
+#[test]
+fn b3lyp_v_is_the_derivative_of_e_xc() {
+    derivative_check(Functional::B3lyp);
+}
