@@ -1,0 +1,82 @@
+* experimental/raspt2/outside/nh3_str2_ras121_sa2.input (#5475): OpenMolcas v26.10 (32a60dfd), conventional integrals (NoCD), C1.
+* Geometry tools/emit/rasscf_reference.py's STRETCHED_AMMONIA; basis data/basis/6-31g.json, its exponents and coefficients verbatim.
+* Provenance, keywords and what they fix: experimental/raspt2/outside/README.md.
+&GATEWAY
+  Title
+  issue 5475 RASPT2 outside numbers
+  NoCD
+Basis set
+N.6-31G.fb-data-basis.... / inline
+  7.0   1
+  10  3
+  0.4173511460E+04
+  0.6274579110E+03
+  0.1429020930E+03
+  0.4023432930E+02
+  0.1282021290E+02
+  0.4390437010E+01
+  0.1162636186E+02
+  0.2716279807E+01
+  0.7722183966E+00
+  0.2120314975E+00
+  0.1834772160E-02  0.0  0.0
+  0.1399462700E-01  0.0  0.0
+  0.6858655181E-01  0.0  0.0
+  0.2322408730E+00  0.0  0.0
+  0.4690699481E+00  0.0  0.0
+  0.3604551991E+00  0.0  0.0
+  0.0  -0.1149611817E+00  0.0
+  0.0  -0.1691174786E+00  0.0
+  0.0  0.1145851947E+01  0.0
+  0.0  0.0  0.1000000000E+01
+  4  2
+  0.1162636186E+02
+  0.2716279807E+01
+  0.7722183966E+00
+  0.2120314975E+00
+  0.6757974388E-01  0.0
+  0.3239072959E+00  0.0
+  0.7408951398E+00  0.0
+  0.0  0.1000000000E+01
+  N1  0.0  0.0  0.12  Angstrom
+End of basis
+Basis set
+H.6-31G.fb-data-basis.... / inline
+  1.0   0
+  4  2
+  0.1873113696E+02
+  0.2825394365E+01
+  0.6401216923E+00
+  0.1612777588E+00
+  0.3349460434E-01  0.0
+  0.2347269535E+00  0.0
+  0.8137573261E+00  0.0
+  0.0  1.0000000
+  H1  0.0  1.409  -0.3946  Angstrom
+  H2  1.4618  -0.8083  -0.5507  Angstrom
+  H3  -0.8  -0.5  -0.29  Angstrom
+End of basis
+&SEWARD
+&SCF
+&RASSCF
+  Spin = 1
+  nActEl = 4 1 1
+  Inactive = 3
+  Ras1 = 1
+  Ras2 = 2
+  Ras3 = 1
+  CIRoot = 2 2 1
+  Thrs = 1.0e-11 1.0e-7 1.0e-7
+  CIMX = 200
+  Iter = 200 100
+* case nh3_str2_ras121_sa2_xms_ipea0
+&CASPT2
+  Title
+  nh3_str2_ras121_sa2 xms ipea0
+  IPEA = 0.0
+  Frozen = 0
+  Convergence = 1.0e-10
+  MaxIter = 300
+  NoMix
+  NoOrbitals
+  XMultistate = all
