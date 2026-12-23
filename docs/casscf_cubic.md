@@ -353,6 +353,8 @@ holds"), from `fb_mcscf::df_cubic`'s layouts:
 | The k = 1 products 𝒜^z λ^y | `n_param` a pair | Never whole: a run of z against every y, dotted at once |
 | The four groups' accumulators | `(3 n_atom)³` each | Host heap; k = 3's kernel accumulators on every GPU in the step's scratch (`EriManager::cubic_scratch`), as the DF-RHF cubic's |
 
+Measured: [`measured/casscf_cubic.md`](measured/casscf_cubic.md).
+
 ## The bars
 
 Fixed by analysis, each met in one run ([`testing.md`](testing.md),
@@ -395,6 +397,6 @@ are the pieces' own cases.
 ## Out of scope
 
 Multiplicity above 1 and `[rasscf]` until the
-Hessian takes them, the NEVPT2 cubic, a semi-numerical cubic, the
-conventional path, and anharmonic frequencies past the cubic force
+Hessian takes them, [the NEVPT2 cubic](nevpt2_cubic.md), a semi-numerical cubic,
+conventional ERIs, and anharmonic frequencies past the cubic force
 constants.
