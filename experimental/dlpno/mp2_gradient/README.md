@@ -41,7 +41,7 @@ issue lands.
 | `harness` | the canonical gradient goldens and the displaced SCF goldens | the sum rule, `CᵀSC = 1`, `--check` | #5752 |
 | `residual` | the Hylleraas functional's partial derivatives | an exact stencil, seeded | #5753 |
 | `pno` | the pair-density chain and the PNO energies; the PNOs' response at a fixed count | central differences, seeded | #5754, #5755 |
-| `pao` | the projector's adjoint and the fixed-rank domain's | central differences, seeded | #5756 |
+| `pao` | the projector's adjoint and the fixed-rank domain's, complete and, for a rotation-invariant energy, with no energy denominator | central differences, seeded | #5756 |
 | `local_fit` | the exchange block's adjoint | central differences, seeded | #5757 |
 | `transform` | the sparse transformation's adjoint and the three-index density | exact stencils, seeded | #5758 |
 | `boys` | the Foster–Boys gradient, Hessian-vector product and solve | symmetry and differences of the functional | #5759 |
