@@ -189,7 +189,7 @@ const TAG: &str = "cpp-final:";
 /// so does a whole-calculation generator new to the tree whose references
 /// are no test's `_fd.json` (the dynamically weighted NEVPT2 Hessian's,
 /// the doublet's, and the uniform space's).
-const CARRIED: [(&str, &str); 48] = [
+const CARRIED: &[(&str, &str)] = &[
     (
         "mcscf/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
         "cpp-final:tools/emit/nevpt2_gradient_reference.py",
@@ -432,7 +432,7 @@ fn carried_problems(root: &Path, carried: &[(&str, &str)]) -> Vec<String> {
 
 #[test]
 fn every_carried_reference_names_its_generator() {
-    let problems = carried_problems(&workspace_root(), &CARRIED);
+    let problems = carried_problems(&workspace_root(), CARRIED);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
@@ -441,8 +441,8 @@ fn every_carried_reference_names_its_generator() {
 #[test]
 fn a_carried_reference_without_its_generator_fails() {
     let root = workspace_root();
-    assert!(carried_problems(&root, &CARRIED).is_empty());
-    let mut missing = CARRIED;
+    assert!(carried_problems(&root, CARRIED).is_empty());
+    let mut missing = CARRIED.to_vec();
     missing[0].0 = "mcscf/gpu/tests/data/nevpt2_gradient/absent.json";
     let problems = carried_problems(&root, &missing);
     assert!(
@@ -455,7 +455,7 @@ fn a_carried_reference_without_its_generator_fails() {
             .iter()
             .any(|p| p.contains("nevpt2_gradient.json: beside"))
     );
-    let mut untagged = CARRIED;
+    let mut untagged = CARRIED.to_vec();
     untagged[1].1 = "tools/qd_nevpt2_gradient";
     assert!(carried_problems(&root, &untagged)[0].contains("not cited at cpp-final:"));
     let unnamed = [(CARRIED[0].0, "cpp-final:tools/emit/no_such_reference.py")];
@@ -481,7 +481,7 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 38] = [
+const EXEMPT: &[(&str, &str, &str)] = &[
     (
         "mcscf/gpu/tests/device/nevpt2_cubic_skeleton_second_device.rs",
         "against_the_builds_and_the_difference",
