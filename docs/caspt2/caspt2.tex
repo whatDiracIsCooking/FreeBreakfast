@@ -248,6 +248,7 @@ $\delta_{rr'}\sum_w(\delta_{ik}f_{jw}K_\kappa + \delta_{jk}f_{iw}K'_\kappa)_{tw,
 $K_0 = \Gamma_{wtxy} - 2\delta_{tw}\gamma_{xy}$, $K_1 = \Gamma_{xtwy} - 2\delta_{tx}\gamma_{wy}$,
 $K'_0 = -2K_0$, $K'_1 = K_0$. Each ordered tuple is its own function
 there, and a paired class's side wraps as $\sigma_\pm = T^\T \sigma T$.
+
 \subsection{The couplings through $f_{ta}$}
 
 Of $\Fh_{ta} = \sum_{ya} f_{ya}(E_{ya} + E_{ay})$ only $E_{ya}$ maps a
@@ -263,6 +264,38 @@ $E_{yr}E_{ti}E_{ru}\ket 0 = E_{ti}E_{yu}\ket 0$, so
   \sigma^{\mathrm{Sir}}_{i r 1 tv} = \sum_y f_{yr}\,(S^{\mathrm{Si}} x)_{i,tyv},
 \end{align}
 over Si's metric, the 3-RDM.
+
+\subsection{The couplings through $f_{ia}$}
+
+Only $\sum_{jb} f_{jb} E_{bj}$ raises a class by a hole and a particle, so
+$C^{PQ}_{RS} = \sum_{jb} f_{jb} \bra 0 \Omega_R^\dagger E_{bj} \Omega_S \ket 0$
+with $Q$ the smaller class. The bra's virtual generator is moved right:
+its commutator with $E_{bj}$ leaves a core generator, $2\delta$ on the ket,
+and with $\Omega_S$'s virtual one the exchange; whatever reaches the ket
+vanishes. In the oracle's labels, Sijr's $E_{ti}E_{rj}$, Srsi's
+$E_{ri}E_{st}$, Sijrs's $E_{ri}E_{sj}$, and Sir's $E_{al}E_{tu}$
+($\kappa = 0$) and $E_{tl}E_{au}$ ($\kappa = 1$),
+\begin{align}
+  C^{\mathrm{Sijr},\mathrm{Si}}_{ijrx,\,ktuv} &=
+    (2\delta_{ik} f_{jr} - \delta_{jk} f_{ir})
+    (2\delta_{xt}\gamma_{uv} - \Gamma_{txuv}), \\
+  C^{\mathrm{Srsi},\mathrm{Sr}}_{rsix,\,atuv} &=
+    (2\delta_{sa} f_{ir} - \delta_{ra} f_{is})\, \Gamma_{xtuv}, \\
+  C^{\mathrm{Sijrs},\mathrm{Sir}}_{ijrs,\,la\kappa tu} &= c_\kappa \gamma_{tu}
+    \left(2\delta_{sa}\delta_{jl} f_{ir} - \delta_{sa}\delta_{il} f_{jr}
+        + 2\delta_{ra}\delta_{il} f_{js} - \delta_{ra}\delta_{jl} f_{is}\right),
+  \quad c = (2, -1).
+\end{align}
+For Si, for instance, moving $E_{jr}$ of the bra $E_{jr}E_{ix}$ right
+leaves $2 f_{jr}\ev{E_{ix}E_{tk}E_{uv}} - \delta_{jk} f_{ir}\ev{E_{ix}E_{ti}E_{uv}}$,
+and $\ev{E_{ix}E_{tk}E_{uv}} = \delta_{ik}(2\delta_{xt}\gamma_{uv} - \Gamma_{txuv})$
+by the metric's moves.
+Each block is an external factor times an active one, the external factor
+the larger class's metric pattern, two direct less one exchange, and Sir's
+$\kappa = 1$ coupling $-\tfrac12$ its $\kappa = 0$ one, as in its metric. So
+$\sigma$ takes the active factor $M$ into the two bases once,
+$\tilde M = U_P^\T M U_Q$, and each direction is a few contractions of
+$f_{ia}$ against the amplitudes.
 
 \section{The coupled solve}
 
