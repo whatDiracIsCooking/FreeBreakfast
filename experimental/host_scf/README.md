@@ -245,8 +245,10 @@ cc-pVDZ-JKFIT's on these molecules is smaller: 2.4e6 (water), 3.4e6
 function is `d` times PySCF's, so a density's coefficients carry to PySCF
 times `d d`, while `common.TreeMole.from_tree` divides by it (the inverse
 of `to_tree`, right for a matrix element). `jk.py` carries its densities
-with its own `pyscf_density`; through `from_tree` J and K moved by 3e-7 to
-2.6e-6 of their largest element, far past the bar.
+with `TreeMole.density_to_pyscf` (its own `pyscf_density` until #5661
+moved it into `common.py`, the goldens unchanged byte for byte); through
+`from_tree` J and K moved by 3e-7 to 2.6e-6 of their largest element, far
+past the bar.
 
 **The time** (debug, the 4-core cloud container, the tests' own clock):
 `Fit::new` 0.006 s (water), 0.024 s (formaldehyde), 0.020 s (H2S); one
@@ -254,7 +256,54 @@ with its own `pyscf_density`; through `from_tree` J and K moved by 3e-7 to
 
 ### `rhf`
 
-Filled by #5661.
+The closed-shell DF-RHF: `rhf(molecule, basis, aux, core, &options) ->
+Result<Scf>`, `F = h + J − K/2` with `J`, `K` from `jk` over a `Fit` it
+builds, `core` the one-electron Hamiltonian as the caller's column-major
+`nao × nao` matrix. `core_hamiltonian(basis, molecule)` is `T + V` from
+`fb-integrals-host`; a prototype that replaces it (X2C, a fixed external
+field) passes its own.
+
+| Item | What |
+|------|------|
+| `Options` | `tolerance` 1e-9 (the residual's largest element), `max_iterations` 100 and `diis_history` 8 (the tree's `[scf]` defaults) |
+| `Scf` | `energy` (nuclear repulsion in), `c` (`nao × nmo`), `orbital_energies`, `density`, `fock`, `occupied`, `iterations`, `fit` |
+| `core_hamiltonian(basis, molecule)` | `T + V`, column-major `nao × nao` |
+| `EIGENVALUE_FLOOR` | 1e-10, `fb-scf`'s: S's eigenvalues at or below it are dropped |
+
+The choices are the tree's SCF's: the SAD density from the compiled-in
+stamps (`fb_stamps::sad_density` over `fb_io::sad::builtin_sad_density`,
+for a basis resolved by name, as the `guess` step), its Fock matrix the
+first build; the orthogonalizer over S's eigenvalues above `fb-scf`'s
+floor, here canonical (`X = U λ^{-1/2}`, `nao × nmo`) where the tree's is
+symmetric; Pulay's DIIS on `e = Xᵀ (F D S − S D F) X` over the last 8
+pairs, the guess's kept, by the bordered solve, the newest `F` alone at a
+pivot under 1e-14 (`fb_recipes::diis_solve`'s). The loop stops when the
+residual's largest element is under `tolerance`; then `D`, `F` and the
+energy are the last build's (`F = F[D]`), `C` and `ε` that `F`'s own
+eigenpairs. A run that does not converge is `MaxIterationsExceeded`, an
+open shell `InvalidConfig`, never a panic.
+
+**A term of the caller's** has one seam (#5662): each turn takes its
+two-electron part `G` and its energy from one closure of `D`, so a hook's
+Fock term and its own energy are added there, and the residual and the
+DIIS see the full `F`.
+
+**The checks** (`tests/rhf.rs`, against `reference/rhf.py`: PySCF's
+`scf.RHF(mol).density_fit(auxbasis=…)` to `conv_tol` 1e-12 and
+`conv_tol_grad` 1e-10, which runs in 0.5 s; D carried to the tree by
+`density_to_tree`):
+
+| Molecule | ΔE (bar 1e-8 Eh) | D, of its largest (bar 1e-6) | ε, largest | builds (PySCF's cycles) | time |
+|----------|------------------|------------------------------|-----------|-------------------------|------|
+| water | 1.3e-13 | 4.4e-10 | 9.2e-10 | 16 (30) | 0.019 s |
+| formaldehyde | 3.4e-13 | 6.4e-10 | 1.5e-9 | 16 (37) | 0.056 s |
+| h2s | 2.3e-13 | 1.3e-9 | 7.6e-11 | 14 (33) | 0.037 s |
+
+The orbital energies, `|D S D / 2 − D|` (1.7e-14 at worst) and
+`|Cᵀ S C − 1|` (2.7e-14) are printed, not gated. A run held to 3 builds
+is an error, and the water cation (doublet) is refused. Times are debug
+on the 4-core cloud container, the tests' own clock, the `Fit` included;
+the whole test file runs in 0.14 s.
 
 ### `hook`
 
@@ -314,7 +363,9 @@ metric); the one-electron matrices' worst was 2.4e-15 (formaldehyde's V).
    centres, on ghost atoms): its map is found the same way.
    `TreeMole.to_tree(array, axes=...)` carries each AO axis (default: the
    last two) to the tree's order and normalization, `from_tree` back, for
-   a tree quantity PySCF must read (a density). `common.save` writes
+   a tree matrix element PySCF must read; a density goes the other way
+   (its coefficients multiply the functions), by
+   `TreeMole.density_to_pyscf` and `density_to_tree`. `common.save` writes
    column-major float64 under `reference/data/`, `common.write_json` a
    sorted JSON beside it. Keep the data small: pre-commit's large-file
    limit is 3 MB a file, and each module's own subdirectory of

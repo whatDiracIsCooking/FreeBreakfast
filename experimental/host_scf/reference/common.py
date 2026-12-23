@@ -134,8 +134,10 @@ class TreeMole:
         return out
 
     def from_tree(self, array, axes=None) -> np.ndarray:
-        """`to_tree`'s inverse: a tree array carried to PySCF's order and
-        normalization, for a tree quantity fed to PySCF (a density)."""
+        """`to_tree`'s inverse: a tree matrix element (an integral, a Fock
+        matrix) carried to PySCF's order and normalization, each AO axis
+        divided by `d`. Not for a density, whose coefficients multiply the
+        functions and so carry the other way: `density_to_pyscf`."""
         out = np.asarray(array)
         if axes is None:
             axes = (out.ndim - 2, out.ndim - 1)
@@ -146,6 +148,26 @@ class TreeMole:
             out = out / self.norms.reshape(shape)
             out = np.take(out, inverse, axis=axis)
         return out
+
+    def density_to_pyscf(self, density) -> np.ndarray:
+        """The tree's density (the last two axes AO) as PySCF's: the same
+        one-particle density over PySCF's functions, `D_p[order i, order j]
+        = d_i d_j D_t[i, j]`. A density's coefficients multiply the
+        functions, so it goes to PySCF times `d d`, where `from_tree`
+        divides a matrix element by it."""
+        density = np.asarray(density)
+        out = np.empty_like(density)
+        index = (..., *np.ix_(self.order, self.order))
+        out[index] = density * np.outer(self.norms, self.norms)
+        return out
+
+    def density_to_tree(self, density) -> np.ndarray:
+        """`density_to_pyscf`'s inverse: PySCF's density (a converged
+        `make_rdm1`) over the tree's functions, `D_t[i, j] = D_p[order i,
+        order j] / (d_i d_j)`."""
+        density = np.asarray(density)
+        picked = density[(..., *np.ix_(self.order, self.order))]
+        return picked / np.outer(self.norms, self.norms)
 
 
 def contraction_norm(
