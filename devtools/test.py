@@ -1621,23 +1621,30 @@ def slow_judge(
 
 def push_baseline(cfg: dict[str, str], preset: str, tag: str) -> dict | None:
     """The nightly record the push gate's slow-case check judges new cases
-    against: this host's latest of `preset`'s leg, else of the CUDA leg's
-    (`default`), with case times. None, and a line, when there is none or
-    it cannot be read: then no case is judged new, and none fails."""
+    against: the newer of this host's latest of `preset`'s leg and of the
+    CUDA leg's (`default`), with case times; a leg that has failed for
+    days would otherwise call every case since new. None, and a line,
+    when there is none or it cannot be read: then no case is judged new,
+    and none fails."""
     try:
         metrics = load_metrics()
         root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
         host = metrics.host_name(cfg["METRICS_HOST"])
         worktree = root / cfg["METRICS_WORKTREE"]
-        for leg in dict.fromkeys((preset, "default")):
-            record = metrics.latest_record(worktree, host, leg)
-            if record and record.get("schema", 1) >= 2:
-                say(
-                    f"{tag}: slow cases: new cases judged against the"
-                    f" {record.get('started')} night of"
-                    f" {str(record.get('commit'))[:12]} ({leg})"
-                )
-                return record
+        legs = [
+            r
+            for leg in dict.fromkeys((preset, "default"))
+            if (r := metrics.latest_record(worktree, host, leg))
+            and r.get("schema", 1) >= 2
+        ]
+        if legs:
+            record = max(legs, key=lambda r: str(r.get("started")))
+            say(
+                f"{tag}: slow cases: new cases judged against the"
+                f" {record.get('started')} night of"
+                f" {str(record.get('commit'))[:12]} ({record.get('preset')})"
+            )
+            return record
         say(
             f"{tag}: slow cases: no nightly record of host {host!r} with case"
             f" times in {worktree}: no case is judged new"

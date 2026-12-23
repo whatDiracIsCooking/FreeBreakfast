@@ -1864,8 +1864,8 @@ has it.
 **The push gate fails a new case past twice its bar.** Its run is timed
 case by case (`case_runner.py`), and a gate-set case over `PUSH_FACTOR`
 (2) times its bar, 3 s, or 10 s for a family's representative (twice
-`REPRESENTATIVE_CAP`, 5 s), is new when the host's latest nightly
-record of the push's leg (else the CUDA leg's) does not time it or timed
+`REPRESENTATIVE_CAP`, 5 s), is new when the host's newest nightly
+record, of the push's leg or the CUDA leg's, does not time it or timed
 it under the bar. The same factor holds on both cards, the gfx1200's
 slower clock inside it. Each such case runs once more alone, still
 under the card's lock, and fails the push, `slow case FAILED`, only if
