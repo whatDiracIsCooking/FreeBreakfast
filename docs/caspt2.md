@@ -352,11 +352,13 @@ multistate forms"):
   never rotated arbitrarily. Each rotated state is solved in its own
   first-order space, H0 the average's Fock and E0_Ĩ = ⟨Ĩ\|F̂\|Ĩ⟩.
 - **H_eff** = ⟨Ĩ\|H\|J̃⟩ + ½ (⟨Ĩ\|H\|Ψ1_J̃⟩ + ⟨J̃\|H\|Ψ1_Ĩ⟩), the
-  reference block Uᵀ diag(E) U, the off-diagonals from J̃'s amplitudes
+  reference block Uᵀ R U, R = ⟨I\|H\|J⟩ over the input roots (diag(E)
+  over CASSCF or CASCI roots), the off-diagonals from J̃'s amplitudes
   and the pair's transition right-hand sides (PC's transition entry over
-  `trans_rdm3`), the diagonal the state's corrected E2. Its eigenvalues
-  ascending are the energies; its eigenvectors, signed as U's, are
-  reported over the rotated and over the original roots.
+  `trans_rdm3`), class by class, both orders of a pair over the one
+  frame they were solved in, the diagonal the state's corrected E2. Its
+  eigenvalues ascending are the energies; its eigenvectors, signed as
+  U's, are reported over the rotated and over the original roots.
 - **XDW.** On the rotated states, ω_IJ = exp(−ζ (H_ĨĨ − H_J̃J̃)²) /
   Σ_K exp(−ζ (H_ĨĨ − H_K̃K̃)²), H_ĨĨ = ⟨Ĩ\|H\|Ĩ⟩. Each state's density
   D_I = Σ_J ω_IJ γ_J̃, its own Fock, canonical core and virtual and E0, and
@@ -494,6 +496,7 @@ runs at seeded random inputs unless its row says otherwise.
 | A state-specific run from committed inputs, frozen or not | the goldens | 1e-8 hartree | as the coupled total |
 | XMS U, F_IJ; H_eff and its eigenvalues | the oracle | 1e-10; 1e-8 hartree | one eigensolve; the coupled solve |
 | XMS eigenvalues under a rotation of the input roots | unrotated | 1e-8 hartree | the coupled solve |
+| One root through the multistate path | its state-specific total | 1e-12 hartree | one sum more |
 | XDW at ζ = 0 at equal weights | XMS | 1e-10 hartree | the same Fock |
 | Open shells | the open-shell goldens | 1e-8 hartree | as closed shells |
 | A step from a config | the crate's own result | 1e-10 hartree | the wrapper adds nothing |
