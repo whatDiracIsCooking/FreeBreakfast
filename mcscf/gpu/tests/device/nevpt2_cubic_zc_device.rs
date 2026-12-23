@@ -56,8 +56,8 @@ use common::nevpt2_cubic::zc::{self, At, Ladder, STEPS};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
 
-/// The set.
-const SET: &str = "zc";
+/// The set's files' prefix: the water's set is `zc`, its point's `point`.
+const PREFIX: &str = "";
 /// The guard's projections' seed.
 const WEIGHTS: u64 = 52_690;
 /// The closed form at the point against the Lagrangian's, of its largest.
@@ -88,14 +88,14 @@ fn largest(v: &[f64]) -> f64 {
     v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
-/// The committed `file`, its shape and its values in C order.
-fn read(file: &str) -> (Vec<usize>, Vec<f64>) {
+/// The committed `file` of `set`, its shape and its values in C order.
+fn read(set: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
     let at = nevpt2_cubic::path(file);
     let again = |e: &dyn std::fmt::Display| -> ! {
         panic!(
             "{}: {e}; write it with `{}`",
             at.display(),
-            nevpt2_cubic::command(SET)
+            nevpt2_cubic::command(set)
         )
     };
     let shape = fb_io::npy::read_npy_shape(&at).unwrap_or_else(|e| again(&e));
@@ -163,12 +163,22 @@ fn at_the_point(p: &Point) -> At {
 /// the committed arrays, and the guard against a changed `point.json`.
 #[test]
 fn the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point() {
-    let manifest = Manifest::read(SET);
+    the_committed_ladders_hold(PREFIX, TAGS);
+}
+
+/// The fast case over the set `<prefix>zc` and its point's
+/// `<prefix>point.json`, each contraction's ladder at its step in `tags`.
+///
+/// # Panics
+/// If a check fails.
+pub(crate) fn the_committed_ladders_hold(prefix: &str, tags: [(Contraction, &str, f64); 2]) {
+    let set = format!("{prefix}zc");
+    let manifest = Manifest::read(&set);
     manifest.stale().unwrap();
-    for (_, tag, h) in TAGS {
-        let (shape, v) = read(&format!("zc_ladder_{tag}.npy"));
+    for (_, tag, h) in tags {
+        let (shape, v) = read(&set, &format!("{prefix}zc_ladder_{tag}.npy"));
         let ladder = ladder_of(&shape, &v, h);
-        let (zshape, zcx) = read(&format!("zcx_{tag}.npy"));
+        let (zshape, zcx) = read(&set, &format!("{prefix}zcx_{tag}.npy"));
         let m2 = zshape[2];
         assert_eq!(zshape[..2], [2, shape[1]], "{tag}: zcx's layout");
         let (r, bar) = ladder.richardson();
@@ -197,18 +207,18 @@ fn the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point() {
 
     let mut doc = manifest.doc.clone();
     let point_json = (doc["inputs"].as_object().unwrap().keys())
-        .find(|k| k.ends_with("nevpt2_cubic_point/point.json"))
+        .find(|k| k.ends_with(&format!("nevpt2_cubic_point/{prefix}point.json")))
         .expect("point.json is an input")
         .clone();
     doc["inputs"][&point_json] = json!("0".repeat(64));
     let e = Manifest {
-        set: SET.to_owned(),
+        set: set.clone(),
         doc,
     }
     .stale()
     .unwrap_err();
     assert!(
-        e.contains(&nevpt2_cubic::command(SET)) && e.contains(&point_json),
+        e.contains(&nevpt2_cubic::command(&set)) && e.contains(&point_json),
         "the digest's message names point.json and the command: {e}"
     );
 }
@@ -222,9 +232,20 @@ fn the_closed_form_at_the_point_is_the_lagrangians() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let points = points();
+    the_closed_form_is_the_lagrangians_at(PREFIX, &points(), TAGS);
+}
+
+/// The slow case over the set `<prefix>zc` at `points`, under `tags`.
+///
+/// # Panics
+/// If a check fails.
+pub(crate) fn the_closed_form_is_the_lagrangians_at(
+    prefix: &str,
+    points: &[Point; 2],
+    tags: [(Contraction, &str, f64); 2],
+) {
     let mut guard = BTreeMap::new();
-    for (p, (_, tag, _)) in points.iter().zip(TAGS) {
+    for (p, (_, tag, _)) in points.iter().zip(tags) {
         let at = at_the_point(p);
         let want = &p.multipliers.zc;
         let off = (at.zc.iter().zip(want)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
@@ -244,7 +265,7 @@ fn the_closed_form_at_the_point_is_the_lagrangians() {
     let start = std::time::Instant::now();
     let one = zc::zc_at(
         &points[0],
-        TAGS[0].2,
+        tags[0].2,
         &fd::direction(WEIGHTS, points[0].coordinates()),
     );
     println!(
@@ -252,7 +273,7 @@ fn the_closed_form_at_the_point_is_the_lagrangians() {
         start.elapsed().as_secs_f64(),
         one.report.max_z
     );
-    let moved = Manifest::read(SET).hold(&guard, &BARS);
+    let moved = Manifest::read(&format!("{prefix}zc")).hold(&guard, &BARS);
     println!("the guard moved {moved:.2e}");
 }
 
@@ -265,92 +286,123 @@ fn writes_the_difference_references() {
     if !fd::writing() {
         return;
     }
-    let points = points();
-    let mut files = vec![nevpt2_cubic::path("point.json")];
-    let mut guard = BTreeMap::new();
-    let mut record = serde_json::Map::new();
-    for (p, (_, tag, h)) in points.iter().zip(TAGS) {
-        let n3 = p.coordinates();
-        let m2 = p.h_mo.len();
-        let base = at_the_point(p);
-        let len = m2 + base.f_off.len();
-        let mut rounding = base.rounding.clone();
-        rounding.resize(len, base.f_rounding);
-        let mut d = [Vec::new(), Vec::new(), Vec::new()];
-        for x in 0..n3 {
-            let start = std::time::Instant::now();
-            let e: Vec<f64> = (0..n3).map(|y| f64::from(u8::from(x == y))).collect();
-            for (k, step) in STEPS.into_iter().enumerate() {
-                let s = step * h;
-                let [plus, minus] = [s, -s].map(|s| zc::zc_at(p, s, &e));
-                let stack = |a: &At| [&a.zc[..], &a.f_off].concat();
-                let (plus, minus) = (stack(&plus), stack(&minus));
-                d[k].extend(plus.iter().zip(&minus).map(|(a, b)| (a - b) / (2.0 * s)));
+    generator::writes_the_difference_references(PREFIX, &points(), TAGS, |_, e| e.to_vec());
+}
+
+/// The generator cases' shared body, so the stencil stays in a generator.
+pub(crate) mod generator {
+    use super::{
+        At, BTreeMap, Contraction, Ladder, Manifest, Point, STEPS, WEIGHTS, at_the_point, guarded,
+        json, largest, nevpt2_cubic, point, premise, zc,
+    };
+
+    /// The generator over the set `<prefix>zc` at `points`, under `tags`, each
+    /// coordinate's line along `along(p, e_A)`.
+    ///
+    /// # Panics
+    /// If a check fails or a file cannot be written.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the ladder, its checks, then the files, in order"
+    )]
+    pub(crate) fn writes_the_difference_references(
+        prefix: &str,
+        points: &[Point; 2],
+        tags: [(Contraction, &str, f64); 2],
+        along: impl Fn(&Point, &[f64]) -> Vec<f64>,
+    ) {
+        let mut files = vec![nevpt2_cubic::path(&format!("{prefix}point.json"))];
+        let mut guard = BTreeMap::new();
+        let mut record = serde_json::Map::new();
+        for (p, (_, tag, h)) in points.iter().zip(tags) {
+            let n3 = p.coordinates();
+            let m2 = p.h_mo.len();
+            let base = at_the_point(p);
+            let len = m2 + base.f_off.len();
+            let mut rounding = base.rounding.clone();
+            rounding.resize(len, base.f_rounding);
+            let mut d = [Vec::new(), Vec::new(), Vec::new()];
+            for x in 0..n3 {
+                let start = std::time::Instant::now();
+                let e: Vec<f64> = (0..n3).map(|y| f64::from(u8::from(x == y))).collect();
+                let e = along(p, &e);
+                for (k, step) in STEPS.into_iter().enumerate() {
+                    let s = step * h;
+                    let [plus, minus] = [s, -s].map(|s| zc::zc_at(p, s, &e));
+                    let stack = |a: &At| [&a.zc[..], &a.f_off].concat();
+                    let (plus, minus) = (stack(&plus), stack(&minus));
+                    d[k].extend(plus.iter().zip(&minus).map(|(a, b)| (a - b) / (2.0 * s)));
+                }
+                println!(
+                    "{tag} coordinate {x}: {:.1} s",
+                    start.elapsed().as_secs_f64()
+                );
             }
+            let ladder = Ladder {
+                h,
+                len,
+                d,
+                rounding,
+            };
+            let ratios = ladder
+                .ratios(0..m2)
+                .unwrap_or_else(|e| panic!("{tag}: {e}"));
+            let worst = premise(&ladder, m2).unwrap_or_else(|e| panic!("{tag}: {e}"));
+            let (r, bar) = ladder.richardson();
+            let mut zcx = Vec::new();
+            for of in [&r, &bar] {
+                for x in 0..n3 {
+                    zcx.extend_from_slice(&of[x * len..x * len + m2]);
+                }
+            }
+            let max_response = largest(&zcx[..n3 * m2]);
+            let max_bar = largest(&zcx[n3 * m2..]);
             println!(
-                "{tag} coordinate {x}: {:.1} s",
-                start.elapsed().as_secs_f64()
+                "{tag}: max |z^c,A| {max_response:.3e}, its largest bar {max_bar:.2e}; {} components \
+                 resolved, the ratio farthest from 4 {:.3}, visibility {:.1e}; f's pairs at most \
+                 {worst:.2} of twice their bar",
+                ratios.resolved, ratios.worst, ratios.visibility
+            );
+            let zcx_path = nevpt2_cubic::path(&format!("{prefix}zcx_{tag}.npy"));
+            fb_io::npy::write_npy_c(&zcx_path, &[2, n3, m2], &zcx).unwrap();
+            let mut all = Vec::new();
+            for layer in &ladder.d {
+                all.extend_from_slice(layer);
+            }
+            for _ in 0..n3 {
+                all.extend_from_slice(&ladder.rounding);
+            }
+            let ladder_path = nevpt2_cubic::path(&format!("{prefix}zc_ladder_{tag}.npy"));
+            fb_io::npy::write_npy_c(&ladder_path, &[4, n3, len], &all).unwrap();
+            println!("wrote {} and {}", zcx_path.display(), ladder_path.display());
+            files.extend([zcx_path, ladder_path]);
+            guard.insert(format!("zc_{tag}"), guarded(&base));
+            record.insert(
+                tag.to_owned(),
+                json!({
+                    "h": h,
+                    "max_zc": base.report.max_z,
+                    "max_zc_response": max_response,
+                    "max_bar": max_bar,
+                    "min_gap": base.report.min_gap,
+                    "resolved": ratios.resolved,
+                    "worst_ratio": ratios.worst,
+                    "visibility": ratios.visibility,
+                    "premise": worst,
+                }),
             );
         }
-        let ladder = Ladder {
-            h,
-            len,
-            d,
-            rounding,
-        };
-        let ratios = ladder
-            .ratios(0..m2)
-            .unwrap_or_else(|e| panic!("{tag}: {e}"));
-        let worst = premise(&ladder, m2).unwrap_or_else(|e| panic!("{tag}: {e}"));
-        let (r, bar) = ladder.richardson();
-        let mut zcx = Vec::new();
-        for of in [&r, &bar] {
-            for x in 0..n3 {
-                zcx.extend_from_slice(&of[x * len..x * len + m2]);
-            }
-        }
-        let max_response = largest(&zcx[..n3 * m2]);
-        let max_bar = largest(&zcx[n3 * m2..]);
-        println!(
-            "{tag}: max |z^c,A| {max_response:.3e}, its largest bar {max_bar:.2e}; {} components \
-             resolved, the ratio farthest from 4 {:.3}, visibility {:.1e}; f's pairs at most \
-             {worst:.2} of twice their bar",
-            ratios.resolved, ratios.worst, ratios.visibility
-        );
-        let zcx_path = nevpt2_cubic::path(&format!("zcx_{tag}.npy"));
-        fb_io::npy::write_npy_c(&zcx_path, &[2, n3, m2], &zcx).unwrap();
-        let mut all = Vec::new();
-        for layer in &ladder.d {
-            all.extend_from_slice(layer);
-        }
-        for _ in 0..n3 {
-            all.extend_from_slice(&ladder.rounding);
-        }
-        let ladder_path = nevpt2_cubic::path(&format!("zc_ladder_{tag}.npy"));
-        fb_io::npy::write_npy_c(&ladder_path, &[4, n3, len], &all).unwrap();
-        println!("wrote {} and {}", zcx_path.display(), ladder_path.display());
-        files.extend([zcx_path, ladder_path]);
-        guard.insert(format!("zc_{tag}"), guarded(&base));
         record.insert(
-            tag.to_owned(),
-            json!({
-                "h": h,
-                "max_zc": base.report.max_z,
-                "max_zc_response": max_response,
-                "max_bar": max_bar,
-                "min_gap": base.report.min_gap,
-                "resolved": ratios.resolved,
-                "worst_ratio": ratios.worst,
-                "visibility": ratios.visibility,
-                "premise": worst,
-            }),
+            "ladder".to_owned(),
+            json!({"steps": STEPS, "f_pairs": "core then virtual, p > q, symmetrized"}),
+        );
+        record.insert("weights".to_owned(), json!(WEIGHTS));
+        record.insert("pc_floor".to_owned(), json!(point::PC_FLOOR));
+        Manifest::write(
+            &format!("{prefix}zc"),
+            &files,
+            &guard,
+            serde_json::Value::Object(record),
         );
     }
-    record.insert(
-        "ladder".to_owned(),
-        json!({"steps": STEPS, "f_pairs": "core then virtual, p > q, symmetrized"}),
-    );
-    record.insert("weights".to_owned(), json!(WEIGHTS));
-    record.insert("pc_floor".to_owned(), json!(point::PC_FLOOR));
-    Manifest::write(SET, &files, &guard, serde_json::Value::Object(record));
 }

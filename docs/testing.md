@@ -1648,6 +1648,8 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_coupling_device.rs`: `h6_coupling_is_the_brute_force_sc_and_pc`, `weighted_skew_formaldehyde_coupling_is_the_differences_sc_and_pc`, `the_options_total_is_the_tables_over_the_pieces`, `dynamically_weighted_pairs_at_beta_10_are_the_differences`, `at_beta_to_zero_every_piece_is_the_fixed_weight_couplings`, `doublet_sa3_pairs_are_the_differences_and_antisymmetric`, `h8_ring_sc_pieces_false_is_the_pieces_total`, `dynamically_weighted_pairs_at_beta_3_are_the_differences`; representatives `h8_ring_pc_coupling_is_the_brute_force_and_the_differences`, `qd_nevpt2_dw_nac_example`, `doublet_sa3_pairs_are_the_differences_and_antisymmetric_pc`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_b_device.rs`: `the_gradient_is_the_difference_and_zero_at_the_point`; representatives `the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_b_shares_device.rs`: `the_parts_sum_to_the_gradient_and_hold_the_guard`; representatives `the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_doublet_point_device.rs`: `the_doublets_point_is_a_stationary_minimum_and_its_tangents_are_the_difference`; representatives `the_doublets_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_doublet_zc_device.rs`: `the_doublets_closed_form_at_the_point_is_the_lagrangians`; representatives `the_doublets_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_device.rs`: `the_terms_hold_their_guard`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_f_device.rs`: `the_f_share_is_the_hessians_phi_parts_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_gcas_device.rs`: `the_g_cas_share_is_the_hessians_z_terms_plus_the_koo_product_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
@@ -2422,7 +2424,8 @@ The NEVPT2 cubic harness's sets (`mcscf/gpu/tests/common/nevpt2_cubic/`)
 are such cases, each generator's time on a GH200: `point` 4.3 s, `zc`
 25 s, `b` 27 s, `straight` 5.0 s, `responses` under 6 s, `b_shares` 27 s,
 `multiplier` 25 s, `skeleton` 1003 s, `third` 33 s and `total` 53 s,
-about 1210 s in all. Five differences are still taken each run, by
+and at the doublet `doublet_point` 3.1 s and `doublet_zc` 23 s,
+about 1240 s in all. Five differences are still taken each run, by
 decision, each a function too cheap for a reference to save anything:
 V_nn's Hessian against its gradient in `fb-basis`, a closed form over
 three atoms in microseconds, the GDM model gradient in `fb-orbital-opt`,

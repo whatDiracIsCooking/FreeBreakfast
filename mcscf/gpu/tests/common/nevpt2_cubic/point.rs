@@ -2,14 +2,16 @@
 //! "The 2n+1 form", "The one parametrization at third order"), the one
 //! every stationarity-dependent set reads.
 //!
-//! - **The case**: `scf.json`'s `h2o_skew_ccpvdz`, the skew water of
-//!   `nevpt2_gradient.json` (`tests/data/h2o_skew.xyz`), Cs (planar), cc-pVDZ /
-//!   cc-pVDZ-JKFIT (24 AOs, 116 aux functions), CAS(4,4) over the SCF's
-//!   orbitals [2, 3, 5, 6], 3 core and 17 virtual orbitals, every electron
-//!   correlated, one root, the Schwarz screen off (`water::run_on`'s
-//!   manager), so no shell pair enters or leaves between displacements.
+//! - **The case** ([`Case`]): by default [`WATER`], `scf.json`'s
+//!   `h2o_skew_ccpvdz`, the skew water of `nevpt2_gradient.json`
+//!   (`tests/data/h2o_skew.xyz`), Cs (planar), cc-pVDZ / cc-pVDZ-JKFIT (24
+//!   AOs, 116 aux functions), CAS(4,4) over the SCF's orbitals [2, 3, 5,
+//!   6], 3 core and 17 virtual orbitals; or [`DOUBLET`], the skew water
+//!   cation's lowest doublet ([`Point::on`]). Every electron correlated,
+//!   one root, the Schwarz screen off (`water::run_on`'s manager), so no
+//!   shell pair enters or leaves between displacements.
 //! - **The point** ([`Point::build`]): the one-root DF-CASSCF solved in the
-//!   run from the tree's committed point ([`START`], `nevpt2_reference`'s,
+//!   run from the case's committed point ([`START`], `nevpt2_reference`'s,
 //!   solved to |g| < 1e-11) by [`water::Sa`] at weight 1 to
 //!   [`water::SA_POINT_TOL_GRAD`], the core and the virtuals canonical over
 //!   f, in `reference_point`'s gauge ([`GAUGE`]); there the contraction's
@@ -61,29 +63,133 @@ pub const CASE: &str = "h2o_skew_ccpvdz";
 pub const START: &str = "nevpt2_points/scf_h2o_skew_ccpvdz_core3_cas4_2a2b_orbitals2-3-5-6_w1";
 /// The orbital and the fitting sets, by name.
 pub const BASES: (&str, &str) = ("cc-pvdz", "cc-pvdz-jkfit");
-/// The geometry, Å.
-const XYZ: &str = "h2o_skew.xyz";
-/// The core and active orbitals.
-const SPACE: (usize, usize) = (3, 4);
 /// PC's floor, of each metric's largest eigenvalue: `[hessian]
 /// pc_floor`'s default, the cubic's (`docs/nevpt2_cubic.md`, "Config").
 pub const PC_FLOOR: f64 = 1e-10;
+
+/// A point's case: what [`Point::on`] builds the point of.
+pub struct Case {
+    /// `scf.json`'s row, the committed start (as [`START`] names it) and
+    /// the two sets by name.
+    pub name: &'static str,
+    pub start: &'static str,
+    pub bases: (&'static str, &'static str),
+    /// The two sets' documents under the repository's `data/`.
+    documents: (&'static str, &'static str),
+    /// The geometry under `tests/data/` (Å), its charge and multiplicity.
+    geometry: (&'static str, i32, i32),
+    /// The core and active orbitals, and the active electrons of each spin.
+    space: (usize, usize),
+    electrons: (usize, usize),
+}
+
+/// The module's case, the default.
+pub const WATER: Case = Case {
+    name: CASE,
+    start: START,
+    bases: BASES,
+    documents: ("basis/cc-pVDZ.json", "aux_basis/cc-pVDZ-JKFIT.json"),
+    geometry: ("h2o_skew.xyz", 0, 1),
+    space: (3, 4),
+    electrons: water::ELECTRONS,
+};
+
+/// The doublet: `scf.json`'s `water_cation_skew_sto3g`, the skew water
+/// cation of `qd_nevpt2_open_shell.json`'s `h2o_skew_cation_sto3g_sa3`
+/// (`tests/data/water_cation_skew.xyz`), Cs, STO-3G / cc-pVDZ-JKFIT (7 AOs),
+/// CAS(5,4) at N_α = 3, N_β = 2 over the frontier orbitals, 2 core and 1
+/// virtual, one root, its lowest at M_S = ½, from `nevpt2_points/`'
+/// one-root solve of that row's DF-ROHF.
+pub const DOUBLET: Case = Case {
+    name: "water_cation_skew_sto3g",
+    start: "nevpt2_points/scf_water_cation_skew_sto3g_core2_cas4_3a2b_w1",
+    bases: ("sto-3g", "cc-pvdz-jkfit"),
+    documents: ("basis/sto-3g.json", "aux_basis/cc-pVDZ-JKFIT.json"),
+    geometry: ("water_cation_skew.xyz", 1, 2),
+    space: (2, 4),
+    electrons: (3, 2),
+};
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
 }
 
-/// The files the point is built from: the geometry, the committed start's
-/// C and root, and the two sets' documents.
+/// The water's files ([`Case::inputs`]).
 pub fn inputs() -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
-    vec![
-        data().join(XYZ),
-        data().join(format!("{START}_c.npy")),
-        data().join(format!("{START}_ci.npy")),
-        root.join("basis/cc-pVDZ.json"),
-        root.join("aux_basis/cc-pVDZ-JKFIT.json"),
-    ]
+    WATER.inputs()
+}
+
+/// The water at R₀ ([`Case::water`]).
+///
+/// # Panics
+/// [`Case::water`]'s.
+pub fn water() -> Water {
+    WATER.water()
+}
+
+impl Case {
+    /// The files the point is built from: the geometry, the committed
+    /// start's C and root, and the two sets' documents.
+    pub fn inputs(&self) -> Vec<PathBuf> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        vec![
+            data().join(self.geometry.0),
+            data().join(format!("{}_c.npy", self.start)),
+            data().join(format!("{}_ci.npy", self.start)),
+            root.join(self.documents.0),
+            root.join(self.documents.1),
+        ]
+    }
+
+    /// The case at R₀ from the committed start.
+    ///
+    /// # Panics
+    /// If a file is missing or the start's extent is not the case's.
+    pub fn water(&self) -> Water {
+        let (xyz, charge, multiplicity) = self.geometry;
+        let molecule = fb_io::xyz::read_xyz(&data().join(xyz), charge, multiplicity).unwrap();
+        let c = fb_io::npy::read_npy(&data().join(format!("{}_c.npy", self.start)))
+            .expect("the committed start")
+            .data;
+        let water = self.water_at(molecule, c);
+        assert_eq!(water.c.len(), water.n_mo.pow(2), "the start is n_ao × n_ao");
+        water
+    }
+
+    /// The orbital and the fitting sets placed on `molecule`.
+    fn bases(&self, molecule: &Molecule) -> (BasisSet, BasisSet) {
+        let place =
+            |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(molecule).unwrap();
+        (
+            place(fb_io::basis::resolve_basis(self.bases.0).unwrap()),
+            place(fb_io::basis::resolve_aux_basis(self.bases.1).unwrap()),
+        )
+    }
+
+    /// The case at `molecule` with the orbitals `c` (`n_ao × n_mo`): the AO
+    /// core Hamiltonian and V_nn there.
+    fn water_at(&self, molecule: Molecule, c: Vec<f64>) -> Water {
+        let (basis, _) = self.bases(&molecule);
+        let n = basis.nao_sphe() as usize;
+        let charges = point_charges(&molecule);
+        let h = (square(&fb_integrals_host::t_kinetic::kinetic(&basis), n).iter())
+            .zip(square(
+                &fb_integrals_host::v_potential_en::potential_en(&basis, &charges),
+                n,
+            ))
+            .map(|(t, v)| t + v)
+            .collect();
+        Water {
+            e_nuc: nuclear_repulsion_energy(&molecule),
+            molecule,
+            n_mo: n,
+            n_core: self.space.0,
+            n_act: self.space.1,
+            c,
+            h,
+            electrons: self.electrons,
+        }
+    }
 }
 
 /// The lower triangle of a symmetric matrix, packed by rows, square.
@@ -159,56 +265,9 @@ fn lower_inverse(l: &[f64], n: usize) -> Vec<f64> {
     out
 }
 
-/// The orbital and the fitting sets placed on `molecule`.
-fn bases(molecule: &Molecule) -> (BasisSet, BasisSet) {
-    let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(molecule).unwrap();
-    (
-        place(fb_io::basis::resolve_basis(BASES.0).unwrap()),
-        place(fb_io::basis::resolve_aux_basis(BASES.1).unwrap()),
-    )
-}
-
-/// The case at `molecule` with the orbitals `c` (`n_ao × n_mo`): the AO
-/// core Hamiltonian and V_nn there.
-fn water_at(molecule: Molecule, c: Vec<f64>) -> Water {
-    let (basis, _) = bases(&molecule);
-    let n = basis.nao_sphe() as usize;
-    let charges = point_charges(&molecule);
-    let h = (square(&fb_integrals_host::t_kinetic::kinetic(&basis), n).iter())
-        .zip(square(
-            &fb_integrals_host::v_potential_en::potential_en(&basis, &charges),
-            n,
-        ))
-        .map(|(t, v)| t + v)
-        .collect();
-    Water {
-        e_nuc: nuclear_repulsion_energy(&molecule),
-        molecule,
-        n_mo: n,
-        n_core: SPACE.0,
-        n_act: SPACE.1,
-        c,
-        h,
-        electrons: water::ELECTRONS,
-    }
-}
-
-/// The case at R₀ from the committed start.
-///
-/// # Panics
-/// If a file is missing or the start's extent is not the case's.
-pub fn water() -> Water {
-    let molecule = fb_io::xyz::read_xyz(&data().join(XYZ), 0, 1).unwrap();
-    let c = fb_io::npy::read_npy(&data().join(format!("{START}_c.npy")))
-        .expect("the committed start")
-        .data;
-    let water = water_at(molecule, c);
-    assert_eq!(water.c.len(), water.n_mo.pow(2), "the start is n_ao × n_ao");
-    water
-}
-
 /// The point (the module's doc), on the host.
 pub struct Point {
+    pub case: &'static Case,
     pub contraction: Contraction,
     /// R₀, the sizes, C₀ the canonical orbitals in the gauge (`n_ao ×
     /// n_mo`), h_AO and V_nn.
@@ -256,7 +315,7 @@ impl Point {
     /// # Panics
     /// If the plan fails, the Lagrangian or a CP solve among it.
     pub fn build(contraction: Contraction) -> Point {
-        Point::build_with(contraction, &[]).0
+        Point::on(&WATER, contraction, &[]).0
     }
 
     /// The point under `contraction` and the coupled CASSCF operator's
@@ -270,12 +329,30 @@ impl Point {
     /// # Panics
     /// [`Point::build`]'s, and a product's failure.
     pub fn build_with(contraction: Contraction, columns: &[Vec<f64>]) -> (Point, Vec<Vec<f64>>) {
-        let plan = water::run_on(water(), BASES, Probe, (contraction, columns.to_vec()));
+        Point::on(&WATER, contraction, columns)
+    }
+
+    /// [`Point::build_with`] at `case`'s point.
+    ///
+    /// # Panics
+    /// [`Point::build_with`]'s.
+    pub fn on(
+        case: &'static Case,
+        contraction: Contraction,
+        columns: &[Vec<f64>],
+    ) -> (Point, Vec<Vec<f64>>) {
+        let plan = water::run_on(
+            case.water(),
+            case.bases,
+            Probe,
+            (contraction, columns.to_vec()),
+        );
         let got =
             (plan.output(Probe).got.lock().expect("unpoisoned").take()).expect("the probe ran");
-        let mut water = water();
+        let mut water = case.water();
         water.c = got.c;
         let point = Point {
+            case,
             contraction,
             water,
             root: got.root,
@@ -339,7 +416,7 @@ impl Point {
             })
             .collect();
         let molecule = Molecule::new(atoms, w.molecule.charge(), w.molecule.multiplicity());
-        water_at(molecule, c)
+        self.case.water_at(molecule, c)
     }
 
     /// The inputs at R₀ + `r` (bohr, `3 A + k`) and the parameters
@@ -362,14 +439,14 @@ impl Point {
             })
             .collect();
         let molecule = Molecule::new(atoms, w.molecule.charge(), w.molecule.multiplicity());
-        let (basis, aux) = bases(&molecule);
+        let (basis, aux) = self.case.bases(&molecule);
         let s = square(&fb_integrals_host::s_overlap::overlap(&basis), n);
         let carried = mul(&w.c, (m, n), true, &mul(&s, (n, n), false, &w.c, m), m);
         let connected = mul(&w.c, (n, m), false, &inverse_sqrt(&carried, m), m);
         let c = rotated(&connected, n, m, kappa, 1.0);
 
         // O = (L₀⁻¹ M L₀⁻ᵀ)^−½ L₀⁻¹ L.
-        let (_, aux0) = bases(&w.molecule);
+        let (_, aux0) = self.case.bases(&w.molecule);
         let q = aux.nao_sphe() as usize;
         let metric = |aux: &BasisSet| square(&fb_integrals_host::df_metric::metric(aux), q);
         let l0_inv = lower_inverse(&cholesky(&metric(&aux0), q), q);
@@ -389,11 +466,11 @@ impl Point {
             q,
         );
 
-        let water = water_at(molecule, c);
+        let water = self.case.water_at(molecule, c);
         let h_mo = water::host_h_mo(n, &water.h, &water.c, m);
         let e_nuc = water.e_nuc;
         let c = water.c.clone();
-        let plan = water::run_on(water, BASES, MovedB, ());
+        let plan = water::run_on(water, self.case.bases, MovedB, ());
         let b = plan.output(MovedB).b.clone();
         let b_mo = mul(&gauge, (q, q), false, &b, m * m);
 

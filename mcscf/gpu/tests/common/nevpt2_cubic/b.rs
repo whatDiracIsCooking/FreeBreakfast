@@ -240,7 +240,7 @@ pub fn evaluate(
         })
         .collect();
     let water = points[0].water_at(&r, evals[0].c.clone());
-    let plan = water::run_on(water, point::BASES, Probe, Job { evals, values });
+    let plan = water::run_on(water, points[0].case.bases, Probe, Job { evals, values });
     let out = plan.output(Probe);
     let mut held = out.got.lock().expect("unpoisoned");
     let got = std::mem::take(&mut *held);

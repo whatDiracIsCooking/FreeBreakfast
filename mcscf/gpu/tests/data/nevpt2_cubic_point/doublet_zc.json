@@ -1,0 +1,62 @@
+{
+  "guard": {
+    "zc_pc": [
+      7.771095661382435e-7,
+      1.4473568122312972e-7,
+      -1.8272994173547296e-7,
+      3.0522843102197835e-6
+    ],
+    "zc_sc": [
+      1.7301234664022085e-7,
+      3.222333238725048e-8,
+      -4.068221187674965e-8,
+      6.795475105891434e-7
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/doublet_point.json": "76733eded793e5c9fa91ce9977672481774cef652bd6635684bc4f7e650b2b0e",
+    "tests/data/nevpt2_cubic_point/doublet_zc_ladder_pc.npy": "9b5de823bab579e0afea39acd61922d38c02061323777337de898826e6863ff6",
+    "tests/data/nevpt2_cubic_point/doublet_zc_ladder_sc.npy": "2e763597d3b7f5c3a73f271ec266fdb7ad6415b22431e3c4c0003201997cbfcd",
+    "tests/data/nevpt2_cubic_point/doublet_zcx_pc.npy": "61a12403c5b8ba682d4fa60b08e8bb41b58e9d5a6e18d22842fc089d3ec4f3e7",
+    "tests/data/nevpt2_cubic_point/doublet_zcx_sc.npy": "c8003cc1b9ab1b95120bf201cfdf88b075fc337f9904ba5230877dfa7245f78b"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_doublet_zc_device::writes_the_difference_references --test-threads=1",
+    "revision": "5fcaa692abff-dirty"
+  },
+  "record": {
+    "ladder": {
+      "f_pairs": "core then virtual, p > q, symmetrized",
+      "steps": [
+        1.0,
+        2.0,
+        4.0
+      ]
+    },
+    "pc": {
+      "h": 0.000244140625,
+      "max_bar": 3.091721748965506e-13,
+      "max_zc": 3.0522843102197835e-6,
+      "max_zc_response": 0.000017376767995543545,
+      "min_gap": 19.696420401577882,
+      "premise": 0.10377607521760579,
+      "resolved": 14,
+      "visibility": 347.18691946110204,
+      "worst_ratio": 4.250671728727997
+    },
+    "pc_floor": 1e-10,
+    "sc": {
+      "h": 0.000244140625,
+      "max_bar": 4.3716657440474443e-13,
+      "max_zc": 6.795475105891434e-7,
+      "max_zc_response": 0.00001818118878296022,
+      "min_gap": 19.69642040157737,
+      "premise": 0.08819492691294455,
+      "resolved": 10,
+      "visibility": 336.49633640363913,
+      "worst_ratio": 4.202359386088477
+    },
+    "weights": 52690
+  }
+}
