@@ -114,6 +114,7 @@ mod nevpt2_pc_qd_hvp_device;
 mod nevpt2_pc_qd_lift_device;
 mod nevpt2_pc_qd_product_symmetry_device;
 mod nevpt2_pc_second_device;
+mod nevpt2_pc_second_span_device;
 mod nevpt2_pc_uniform_lift_device;
 mod nevpt2_point_casscf_hessian_device;
 mod nevpt2_point_lagrangian_device;

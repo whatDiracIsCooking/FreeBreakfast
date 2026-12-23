@@ -5,8 +5,9 @@
 //! cubic (`docs/nevpt2_cubic.md`, "The second line tangent"). One class's is
 //! [`class_energy_second`], over
 //! [`hvp_scratch`](super::pc_hvp::hvp_scratch)'s scratch, for every class
-//! with a solve (Sijr, Srsi, Srs, Sij, Sir, Sr and Si), at the kept span
-//! held, at the caller's floor.
+//! with a solve (Sijr, Srsi, Srs, Sij, Sir, Sr and Si), at the caller's
+//! floor, the kept span's rotation at second order taken or held as the
+//! caller's [`Rotation`] says.
 //!
 //! # The three terms
 //!
@@ -68,14 +69,49 @@
 //!
 //! # The kept span
 //!
-//! U is held at the base walk's, as [`Rotation::Out`] holds it: exact where
-//! the dropped modes stay null along the line, every structural null mode
+//! [`Rotation::In`] takes the kept span's rotation at second order, as
+//! [`super::pc_hvp`]'s first order takes it ("The kept span's rotation"):
+//! along the line U(s) = U + V_n X(s), `Ẋ = Θ′` and Ẍ below, so `U̇ = V_n
+//! Θ′` and `Ü = V_n Ẍ`, and the three terms take U's motion:
+//!
+//! - **The solve**: the six even walks along ẋ walk U along `U + t U̇`
+//!   too, so their reads give `ẏ = ∂_ẋ y + U̇ᵀ b` and `∂² y` with its `2 U̇ᵀ
+//!   ḃ`, and two walks at `U ± h Ü` read `Üᵀ b` onto ÿ (y is linear in U);
+//!   `K̇′ = Uᵀ K̇ U + U̇ᵀ K U + Uᵀ K U̇`, `K̈′ = Uᵀ K̈ U + 2 (U̇ᵀ K̇ U + Uᵀ K̇
+//!   U̇) + 2 U̇ᵀ K U̇ + Üᵀ K U + Uᵀ K Ü`, and S′'s alike, `S̈′ ≠ 0` at the
+//!   point though `Ṡ′`'s share `U̇ᵀ S U` is 0.
+//! - **The bars at fixed multipliers**: those even walks give the bars'
+//!   `∂²` along (ẋ, U̇) jointly, its cross term included (the bars of
+//!   degree at most two in U, the joint line's at most seven, where the
+//!   even stencil is exact), and the two walks at `U ± h Ü` give `∂_Ü B`;
+//!   at 2μ̇, two walks at `U ± h U̇` beside the six along ẋ. Each symmetric
+//!   difference in U is exact, h the power of two nearest `‖U‖ / ‖U̇‖`, as
+//!   [`super::pc_hvp`]'s U tangent.
+//! - **The span bar**: every fixed walk carries Y at the base walk's V and
+//!   σ, so the walks give `Y[R̈]`; what V(s) and σ(s) add is
+//!
+//!   ```text
+//!   span_bar_second(R) + 2 span_bar_dot(Vᵀ Ū̇) + V_n [(Ṙ′_nn Θ) ⊘ Γ] V_kᵀ,     Ṙ′_nn = (V_nᵀ Ū) Θ′ᵀ
+//!   ```
+//!
+//!   at `Ṙ = Ū̇ Uᵀ + Ū U̇ᵀ`, `Vᵀ Ū̇ = Σ_rows (Vᵀ ḃ) ȳᵀ + Σ_rows (Vᵀ b)
+//!   ȳ̇ᵀ + Vᵀ (K̇ U + K U̇)(M + Mᵀ) + Vᵀ K U (Ṁ + Ṁᵀ)`, the leak's by walks at
+//!   U = V (one at the base, six along ẋ by the odd stencil, b of degree
+//!   at most four). `span_bar_dot` reads Ṙ only on the kept columns, where
+//!   Ū U̇ᵀ has none; the last term is its dropped columns' share, taken
+//!   once: R′_nn stays 0 along the line, so the share `span_bar_second`
+//!   leaves out at fixed R, the frame's turn of R′_nn, is minus it. The sum
+//!   goes onto S̄ by the inject walk at U = 1, as the first order's.
+//!
+//! Twelve more walks a line where the cut drops a mode, and σ̈ is never
+//! read. [`Rotation::Out`] holds U at the base walk's: exact where the
+//! dropped modes stay null along the line, every structural null mode
 //! along any line, every null mode along a line at the RDMs held, which
-//! moves no metric, and every mode where the cut drops none. The kept
-//! span's rotation at second order is not taken here. A class kept below
-//! [`KEPT`] of its metric's largest eigenvalue has no second derivative
-//! and is refused before the walk, as the Hessian's product refuses it
-//! (`docs/nevpt2_hessian.md`, "PC").
+//! moves no metric, and every mode where the cut drops none, so holding U
+//! is exact there and the drop check's and the held-span reference's. A
+//! class kept below [`KEPT`] of its metric's largest eigenvalue has no
+//! second derivative and is refused before the walk, as the Hessian's
+//! product refuses it (`docs/nevpt2_hessian.md`, "PC").
 //!
 //! Its turn at second order, `span_turn_second`'s, is in the block frame.
 //! Along S(s) = S + s Ṡ + ½ s² S̈, in S's eigenbasis `E = Vᵀ Ṡ V` and `F =
@@ -121,7 +157,8 @@
 //! No pair within a side divides, nor needs σ̈ or Q̈'s blocks within a side.
 //! It is Ẏ's derivative as Ẏ ships, which reads R only on the kept columns:
 //! along a line that keeps R V_n = 0 the true one adds `V_n [(Ṙ'_nn Θ) ⊘
-//! Γ] V_kᵀ` at the R tangent's `Ṙ'_nn = V_nᵀ Ṙ V_n`, the caller's.
+//! Γ] V_kᵀ` at the R tangent's `Ṙ'_nn = V_nᵀ Ṙ V_n`, which
+//! [`class_energy_second`] adds.
 //!
 //! # On the device, and what it holds
 //!
@@ -136,7 +173,6 @@
 //! has them on its own heap. ȳ̇ and ȳ̈ are formed from them a batch at a
 //! time, as each walk takes its rows.
 //!
-//! [`Rotation::Out`]: super::pc_hvp::Rotation::Out
 //! [`KEPT`]: super::pc_lift::KEPT
 
 use std::ops::{DerefMut, Range};
@@ -149,11 +185,14 @@ use fb_core_gpu::device::{
     split_at_mut,
 };
 
+use span::Leak;
+
 use super::integrals::{Counts, MoBlocks};
 use super::pc::{dispatch, relative_cut, shares, sizes, tuples};
 use super::pc_adjoint::{Held, HeldField, Rows, class_matrices, couplings_walk, matrices_len};
 use super::pc_hvp::{
-    Pair, Span, add, algebra_len, at_base, each_tuple, put, put_with, rows_len, scale, with_read,
+    FAR, Pair, Rotation, Span, add, algebra_len, at_base, each_tuple, norm, put, put_with,
+    rows_len, scale, span_bar_dot, with_read,
 };
 use super::pc_lift::kept_refusal;
 use super::sc::{Batch, Class, EnergyInputs};
@@ -164,7 +203,8 @@ use crate::{OP_N, OP_T};
 /// The second derivative of `class`'s bars at the state `inputs` over the MO
 /// blocks `blocks` on gpu0 along the line whose first and second tangents
 /// are `line`'s (each its blocks' and its inputs' tangents, δ's unread), the
-/// module's three terms at the kept span held: Ë of every bar
+/// module's three terms, the kept span's rotation as `rotation` says (the
+/// module's "The kept span"): Ë of every bar
 /// [`class_energy_adjoint`](super::pc_adjoint::class_energy_adjoint) gives
 /// at `floor`, added onto `bars`, and of Λ's, added onto `lambda` (Λ's
 /// layout, the frozen orbitals before the correlated frame). `base` is the
@@ -174,7 +214,8 @@ use crate::{OP_N, OP_T};
 /// slabs are walked `batch` of the batch axis at a time; `scratch` and
 /// `host` hold [`hvp_scratch`]'s doubles, `info` and `host_info` one `i32`
 /// each. It synchronizes a few times a slab, nineteen walks and four builds
-/// a call, thirteen and two when ẍ is zero.
+/// a call, thirteen and two when ẍ is zero, and twelve more walks where the
+/// kept span's rotation is taken and the cut drops a mode.
 ///
 /// [`hvp_scratch`]: super::pc_hvp::hvp_scratch
 ///
@@ -241,7 +282,7 @@ pub fn class_energy_second<B, D, H, I>(
         (&MoBlocks<D>, &EnergyInputs<'_>),
         (&MoBlocks<D>, &EnergyInputs<'_>),
     ),
-    (batch, floor): (Batch, f64),
+    (batch, floor, rotation): (Batch, f64, Rotation),
     (base, base_matrices): (&Held<B>, Part<'_, f64>),
     bars: &mut EnergyBars<'_>,
     (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
@@ -406,88 +447,16 @@ where
     ddot.fill(0.0);
     let ys = sh * rows;
 
-    // The bars at fixed multipliers: six walks along ẋ by the even stencil,
-    // whose reads give ẏ, Δ̇ and ∂²y, and six along ẍ by the odd one, whose
-    // reads give ∂_ẍ y and ∂_ẍ Δ.
-    for (along, step, even) in [(first, s1, true), (second, s2, false)] {
-        let Some(s) = step else { continue };
-        let along = [(along, 1.0)];
-        for (k, w) in LINE {
-            for sign in [1.0, -1.0] {
-                let t = sign * k * s;
-                let odd = sign * w / (2.0 * k * s);
-                let c = if even { w / (k * s).powi(2) } else { odd };
-                scale(gpu, (c, &mb, mi), &mut rm)?;
-                scale(gpu, (c, &mdb, mi), &mut rmd)?;
-                let rung = at_base(
-                    base,
-                    counts,
-                    (ub, vb),
-                    (part(&rm, 0, mm), part(&rmd, 0, mm), part(&rm, 0, 0)),
-                );
-                let reads = if even {
-                    [(odd, Some(&mut *dot)), (c, Some(&mut *ddot))]
-                } else {
-                    [(c, Some(&mut *ddot)), (0.0, None)]
-                };
-                let mut rows_of = Rung {
-                    c,
-                    y_bar: base.y_bar.host(),
-                    m,
-                    count,
-                    reads,
-                };
-                let e_core = moved(inputs.e_core, &along, t, |d| d.e_core);
-                let e_virt = moved(inputs.e_virt, &along, t, |d| d.e_virt);
-                let (at_inputs, at_blocks) = shift(
-                    gpu,
-                    &lens,
-                    (blocks, inputs),
-                    &along,
-                    t,
-                    &mut held,
-                    (&e_core, &e_virt),
-                )?;
-                couplings_walk(
-                    gpu,
-                    class,
-                    counts,
-                    &at_blocks,
-                    (&at_inputs, 1.0),
-                    &[],
-                    (batch, 0.0),
-                    (Some((&rung, None)), Some(&mut rows_of)),
-                    bars,
-                    &mut no_bars,
-                    (&mut *lambda, frozen),
-                    (None, false),
-                    (&mut *host, &mut *host_info),
-                    &mut work,
-                    info,
-                )?;
-            }
-        }
-    }
-    let centre = s1.map_or(0.0, |s| {
-        LINE.iter()
-            .map(|(k, w)| -2.0 * w / (k * s).powi(2))
-            .sum::<f64>()
-    });
-    for (x, v) in ddot[..ys].iter_mut().zip(base.y.host()) {
-        *x += centre * v;
-    }
-    for (x, v) in ddot[ys..].iter_mut().zip(base.delta.host()) {
-        *x += centre * v;
-    }
-
     // Ṡ, K̇, S̈ and K̈ by the metrics' central polarization (the module's
-    // "Exact by degree"), then sandwiched by U.
-    {
+    // "Exact by degree"); the kept span's turn from them where it is
+    // taken; then each sandwiched by U, turning with it.
+    let turned = {
         let (mut sd, mut rest) = split_at_mut(&mut tiles, d2);
         let (mut kd, mut rest) = split_at_mut(&mut rest, d2);
         let (mut sdd, mut rest) = split_at_mut(&mut rest, d2);
         let (mut kdd, mut rest) = split_at_mut(&mut rest, d2);
-        let (mut t2, _) = split_at_mut(&mut rest, d2);
+        let (mut t4, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut t5, mut t6) = split_at_mut(&mut rest, d2);
         for x in [&mut sd, &mut kd, &mut sdd, &mut kdd] {
             on.zero(x)?;
         }
@@ -538,19 +507,200 @@ where
                 add(gpu, (c0, &k0, d2i), &one, &mut kdd)?;
             }
         }
-        for (raw, to) in [
-            (&sd, &mut s1p),
-            (&kd, &mut k1p),
-            (&sdd, &mut s2p),
-            (&kdd, &mut k2p),
+        let (s0, k0) = (part(&base_matrices, 0, d2), part(&base_matrices, d2, d2));
+        let turned = if rotation == Rotation::In && m < d {
+            Some(span::turn(
+                gpu,
+                class,
+                host,
+                (part(&sd, 0, d2), part(&kd, 0, d2), part(&sdd, 0, d2)),
+                (vb, ub, mb, k0),
+                &base.sigma,
+                [
+                    &mut part_mut(&mut t4, 0, d2),
+                    &mut part_mut(&mut t5, 0, d2),
+                    &mut part_mut(&mut rm, 0, d2),
+                    &mut part_mut(&mut rmd, 0, d2),
+                ],
+                (
+                    &mut part_mut(&mut m1, 0, d2),
+                    &mut part_mut(&mut md1, 0, d2),
+                    &mut part_mut(&mut m2, 0, d2),
+                ),
+                (
+                    &mut part_mut(&mut md2, 0, d2),
+                    &mut part_mut(&mut t6, 0, d2),
+                ),
+            )?)
+        } else {
+            None
+        };
+        let moving = turned
+            .is_some()
+            .then(|| (part(&md2, 0, d * m), part(&t6, 0, d * m)));
+        for (a0, a1, a2, to1, to2) in [
+            (s0, part(&sd, 0, d2), part(&sdd, 0, d2), &mut s1p, &mut s2p),
+            (k0, part(&kd, 0, d2), part(&kdd, 0, d2), &mut k1p, &mut k2p),
         ] {
-            gpu.gemm(
-                OP_N, OP_N, di, mi, di, 1.0, raw, di, &ub, di, 0.0, &mut t2, di,
+            span::sandwich(
+                gpu,
+                (di, mi),
+                (ub, moving),
+                (a0, a1, a2),
+                [
+                    &mut part_mut(&mut t4, 0, d2),
+                    &mut part_mut(&mut t5, 0, d2),
+                    &mut part_mut(&mut rm, 0, d2),
+                    &mut part_mut(&mut rmd, 0, d2),
+                ],
+                (&mut part_mut(to1, 0, d2), &mut part_mut(to2, 0, d2)),
             )?;
-            gpu.gemm(OP_T, OP_N, mi, mi, di, 1.0, &ub, di, &t2, di, 0.0, to, mi)?;
         }
+
+        // The bars at fixed multipliers: six walks along ẋ by the even
+        // stencil, U turning with them (`U + t U̇`), whose reads give ẏ, Δ̇
+        // and ∂²y, and six along ẍ by the odd one at U, whose reads give
+        // ∂_ẍ y and ∂_ẍ Δ.
+        for (along, step, even) in [(first, s1, true), (second, s2, false)] {
+            let Some(s) = step else { continue };
+            let along = [(along, 1.0)];
+            for (k, w) in LINE {
+                for sign in [1.0, -1.0] {
+                    let t = sign * k * s;
+                    let odd = sign * w / (2.0 * k * s);
+                    let c = if even { w / (k * s).powi(2) } else { odd };
+                    scale(gpu, (c, &mb, mi), &mut rm)?;
+                    scale(gpu, (c, &mdb, mi), &mut rmd)?;
+                    let u_at = match moving {
+                        Some((u_dot, _)) if even => {
+                            gpu.geam(OP_N, OP_N, di, mi, 1.0, &ub, di, t, &u_dot, di, &mut t4, di)?;
+                            part(&t4, 0, d * m)
+                        }
+                        _ => ub,
+                    };
+                    let rung = at_base(
+                        base,
+                        counts,
+                        (u_at, vb),
+                        (part(&rm, 0, mm), part(&rmd, 0, mm), part(&rm, 0, 0)),
+                    );
+                    let reads = if even {
+                        [(odd, Some(&mut *dot)), (c, Some(&mut *ddot))]
+                    } else {
+                        [(c, Some(&mut *ddot)), (0.0, None)]
+                    };
+                    let mut rows_of = Rung {
+                        c,
+                        y_bar: base.y_bar.host(),
+                        m,
+                        count,
+                        reads,
+                    };
+                    let e_core = moved(inputs.e_core, &along, t, |d| d.e_core);
+                    let e_virt = moved(inputs.e_virt, &along, t, |d| d.e_virt);
+                    let (at_inputs, at_blocks) = shift(
+                        gpu,
+                        &lens,
+                        (blocks, inputs),
+                        &along,
+                        t,
+                        &mut held,
+                        (&e_core, &e_virt),
+                    )?;
+                    couplings_walk(
+                        gpu,
+                        class,
+                        counts,
+                        &at_blocks,
+                        (&at_inputs, 1.0),
+                        &[],
+                        (batch, 0.0),
+                        (Some((&rung, None)), Some(&mut rows_of)),
+                        bars,
+                        &mut no_bars,
+                        (&mut *lambda, frozen),
+                        (None, false),
+                        (&mut *host, &mut *host_info),
+                        &mut work,
+                        info,
+                    )?;
+                }
+            }
+        }
+
+        // U's second tangent at fixed inputs and multipliers: the bars
+        // quadratic in U, the symmetric difference along Ü is exact, its
+        // reads Üᵀ b.
+        if let Some((_, u_ddot)) = moving {
+            let u_norm = with_read(gpu, host, &ub, norm)?;
+            let ddot_norm = with_read(gpu, host, &u_ddot, norm)?;
+            if ddot_norm > 0.0 {
+                let h = (u_norm / ddot_norm).log2().round().exp2();
+                for sign in [1.0, -1.0] {
+                    let c = sign / (2.0 * h);
+                    gpu.geam(
+                        OP_N,
+                        OP_N,
+                        di,
+                        mi,
+                        1.0,
+                        &ub,
+                        di,
+                        sign * h,
+                        &u_ddot,
+                        di,
+                        &mut t4,
+                        di,
+                    )?;
+                    scale(gpu, (c, &mb, mi), &mut rm)?;
+                    scale(gpu, (c, &mdb, mi), &mut rmd)?;
+                    let at = at_base(
+                        base,
+                        counts,
+                        (part(&t4, 0, d * m), vb),
+                        (part(&rm, 0, mm), part(&rmd, 0, mm), part(&rm, 0, 0)),
+                    );
+                    let mut rows_of = Rung {
+                        c,
+                        y_bar: base.y_bar.host(),
+                        m,
+                        count,
+                        reads: [(c, Some(&mut *ddot)), (0.0, None)],
+                    };
+                    couplings_walk(
+                        gpu,
+                        class,
+                        counts,
+                        blocks,
+                        (inputs, 1.0),
+                        &[],
+                        (batch, 0.0),
+                        (Some((&at, Some(base_matrices))), Some(&mut rows_of)),
+                        bars,
+                        &mut no_bars,
+                        (&mut *lambda, frozen),
+                        (None, false),
+                        (&mut *host, &mut *host_info),
+                        &mut work,
+                        info,
+                    )?;
+                }
+            }
+        }
+        turned
+    };
+    let centre = s1.map_or(0.0, |s| {
+        LINE.iter()
+            .map(|(k, w)| -2.0 * w / (k * s).powi(2))
+            .sum::<f64>()
+    });
+    for (x, v) in ddot[..ys].iter_mut().zip(base.y.host()) {
+        *x += centre * v;
     }
-    let (s1p, k1p, s2p, k2p) = (
+    for (x, v) in ddot[ys..].iter_mut().zip(base.delta.host()) {
+        *x += centre * v;
+    }
+    let (s1q, k1q, s2q, k2q) = (
         part(&s1p, 0, mm),
         part(&k1p, 0, mm),
         part(&s2p, 0, mm),
@@ -581,10 +731,10 @@ where
                     }
                 })?;
                 for (a, to) in [
-                    (&k1p, &mut x1),
-                    (&s1p, &mut x2),
-                    (&k2p, &mut x3),
-                    (&s2p, &mut x4),
+                    (&k1q, &mut x1),
+                    (&s1q, &mut x2),
+                    (&k2q, &mut x3),
+                    (&s2q, &mut x4),
                 ] {
                     gpu.gemm(OP_N, OP_N, mi, n, mi, 1.0, a, mi, &x0, mi, 0.0, to, mi)?;
                 }
@@ -608,10 +758,10 @@ where
                     x[..len].copy_from_slice(&dot[r0..r0 + len]);
                 })?;
                 gpu.gemm(
-                    OP_N, OP_N, mi, n, mi, 1.0, &k1p, mi, &x0, mi, 0.0, &mut x5, mi,
+                    OP_N, OP_N, mi, n, mi, 1.0, &k1q, mi, &x0, mi, 0.0, &mut x5, mi,
                 )?;
                 gpu.gemm(
-                    OP_N, OP_N, mi, n, mi, 1.0, &s1p, mi, &x0, mi, 0.0, &mut x6, mi,
+                    OP_N, OP_N, mi, n, mi, 1.0, &s1q, mi, &x0, mi, 0.0, &mut x6, mi,
                 )?;
             }
             with_read(gpu, host, &part(&tiles, 2 * p, 5 * p), |x| {
@@ -642,7 +792,6 @@ where
     for x in [&mut m1, &mut md1, &mut m2, &mut md2] {
         on.zero(x)?;
     }
-    let (dot, ddot) = (&*dot, &*ddot);
     let gs: [&dyn Fn(usize) -> f64; 3] = [&g, &|at| dot[at], &|at| ddot[at]];
     let wk = |o: usize, t: usize, pair: Pair, k: usize| w_of(gs[o], (t, pair, k), (m, rows));
     let (mut core_bar, mut virt_bar) = (vec![0.0; counts.core], vec![0.0; counts.virt]);
@@ -709,9 +858,9 @@ where
                 outer(&a, &w2, 1.0, &mut md2)?;
             }
             for (s, from, to) in [
-                (&s1p, &x0, &mut x3),
-                (&s1p, &x1, &mut x4),
-                (&s2p, &x0, &mut x5),
+                (&s1q, &x0, &mut x3),
+                (&s1q, &x1, &mut x4),
+                (&s2q, &x0, &mut x5),
             ] {
                 gpu.gemm(OP_N, OP_N, mi, n, mi, 1.0, s, mi, from, mi, 0.0, to, mi)?;
             }
@@ -741,15 +890,15 @@ where
     }
 
     // The bars at the multipliers' tangent: six walks along ẋ at 2μ̇.
-    let (m1, md1) = (part(&m1, 0, mm), part(&md1, 0, mm));
+    let (m1q, md1q) = (part(&m1, 0, mm), part(&md1, 0, mm));
     if let Some(s) = s1 {
         let along = [(first, 1.0)];
         for (k, w) in LINE {
             for sign in [1.0, -1.0] {
                 let t = sign * k * s;
                 let c = 2.0 * sign * w / (2.0 * k * s);
-                scale(gpu, (c, &m1, mi), &mut rm)?;
-                scale(gpu, (c, &md1, mi), &mut rmd)?;
+                scale(gpu, (c, &m1q, mi), &mut rm)?;
+                scale(gpu, (c, &md1q, mi), &mut rmd)?;
                 let rung = at_base(
                     base,
                     counts,
@@ -795,13 +944,83 @@ where
         }
     }
 
+    // U's tangent at 2μ̇: the symmetric difference along U̇ at the base
+    // inputs, exact as at μ, U̇ = V_n Θ′ put back from Θ′.
+    if let Some(tn) = &turned {
+        let nd = tn.sp.nd;
+        let ndi = dispatch(class, nd)?;
+        let (mut ud, mut rest) = split_at_mut(&mut tiles, d2);
+        let (mut th, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut at_u, _) = split_at_mut(&mut rest, d2);
+        put(gpu, host, &mut th, &tn.theta_u)?;
+        let v_n = part(&vb, 0, d * nd);
+        gpu.gemm(
+            OP_N, OP_N, di, mi, ndi, 1.0, &v_n, di, &th, ndi, 0.0, &mut ud, di,
+        )?;
+        let u_dot = part(&ud, 0, d * m);
+        let u_norm = with_read(gpu, host, &ub, norm)?;
+        let dot_norm = with_read(gpu, host, &u_dot, norm)?;
+        if dot_norm > 0.0 {
+            let h = (u_norm / dot_norm).log2().round().exp2();
+            for sign in [1.0, -1.0] {
+                let c = sign / h;
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    di,
+                    mi,
+                    1.0,
+                    &ub,
+                    di,
+                    sign * h,
+                    &u_dot,
+                    di,
+                    &mut at_u,
+                    di,
+                )?;
+                scale(gpu, (c, &m1q, mi), &mut rm)?;
+                scale(gpu, (c, &md1q, mi), &mut rmd)?;
+                let at = at_base(
+                    base,
+                    counts,
+                    (part(&at_u, 0, d * m), vb),
+                    (part(&rm, 0, mm), part(&rmd, 0, mm), part(&rm, 0, 0)),
+                );
+                let mut rows_of = Multiplied {
+                    g: (c, &dot[..ys]),
+                    base: (0.0, &[]),
+                    class,
+                    counts,
+                    m,
+                };
+                couplings_walk(
+                    gpu,
+                    class,
+                    counts,
+                    blocks,
+                    (inputs, 1.0),
+                    &[],
+                    (batch, 0.0),
+                    (Some((&at, Some(base_matrices))), Some(&mut rows_of)),
+                    bars,
+                    &mut no_bars,
+                    (&mut *lambda, frozen),
+                    (None, false),
+                    (&mut *host, &mut *host_info),
+                    &mut work,
+                    info,
+                )?;
+            }
+        }
+    }
+
     // The base walk at μ̈ and the even stencil's centre at μ.
-    let (m2, md2) = (part(&m2, 0, mm), part(&md2, 0, mm));
+    let (m2q, md2q) = (part(&m2, 0, mm), part(&md2, 0, mm));
     gpu.geam(
-        OP_N, OP_N, mi, mi, 1.0, &m2, mi, centre, &mb, mi, &mut rm, mi,
+        OP_N, OP_N, mi, mi, 1.0, &m2q, mi, centre, &mb, mi, &mut rm, mi,
     )?;
     gpu.geam(
-        OP_N, OP_N, mi, mi, 1.0, &md2, mi, centre, &mdb, mi, &mut rmd, mi,
+        OP_N, OP_N, mi, mi, 1.0, &md2q, mi, centre, &mdb, mi, &mut rmd, mi,
     )?;
     let seeded = Held {
         core_bar,
@@ -829,6 +1048,234 @@ where
         &[],
         (batch, 0.0),
         (Some((&seeded, Some(base_matrices))), Some(&mut rows_of)),
+        bars,
+        &mut no_bars,
+        (&mut *lambda, frozen),
+        (None, false),
+        (&mut *host, &mut *host_info),
+        &mut work,
+        info,
+    )?;
+    drop(seeded);
+    let Some(tn) = turned else {
+        return Ok(());
+    };
+
+    // The span bar at second order (the module's "The kept span"): Ū's
+    // rows at the base, `Vᵀ Ū = Vᵀ K U (M + Mᵀ) + Σ_rows (Vᵀ b) ȳᵀ`, into
+    // s1p, and their tangent, `Vᵀ (K̇ U + K U̇)(M + Mᵀ) + Vᵀ K U (Ṁ + Ṁᵀ) +
+    // Σ_rows (Vᵀ ḃ) ȳᵀ + Σ_rows (Vᵀ b) ȳ̇ᵀ`, into k1p, the leak's by the
+    // walks at U = V, Vᵀ ḃ by the odd stencil along ẋ.
+    let nd = tn.sp.nd;
+    let ndi = dispatch(class, nd)?;
+    let dm = d * m;
+    let (mut t0, mut rest) = split_at_mut(&mut tiles, d2);
+    let (mut t1, mut rest) = split_at_mut(&mut rest, d2);
+    let (mut t2, mut rest) = split_at_mut(&mut rest, d2);
+    let (mut t3, mut rest) = split_at_mut(&mut rest, d2);
+    let (mut t4, mut rest) = split_at_mut(&mut rest, d2);
+    let (mut t5, mut t6) = split_at_mut(&mut rest, d2);
+    {
+        let k0 = part(&base_matrices, d2, d2);
+        gpu.gemm(
+            OP_N, OP_N, di, mi, di, 1.0, &k0, di, &ub, di, 0.0, &mut t0, di,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, di, mi, di, 1.0, &vb, di, &t0, di, 0.0, &mut t1, di,
+        )?;
+        gpu.geam(OP_N, OP_T, mi, mi, 1.0, &mb, mi, 1.0, &mb, mi, &mut t2, mi)?;
+        gpu.gemm(
+            OP_N, OP_N, di, mi, mi, 1.0, &t1, di, &t2, mi, 0.0, &mut s1p, di,
+        )?;
+        put(gpu, host, &mut k1p, &tn.early)?;
+        gpu.geam(
+            OP_N, OP_T, mi, mi, 1.0, &m1q, mi, 1.0, &m1q, mi, &mut t2, mi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, di, mi, mi, 1.0, &t1, di, &t2, mi, 1.0, &mut k1p, di,
+        )?;
+    }
+    // ȳ̇ from ġ, in g̈'s place now its walk is done.
+    <Multiplied<'_> as Rows<H>>::bars(
+        &mut Multiplied {
+            g: (1.0, &dot[..ys]),
+            base: (0.0, &[]),
+            class,
+            counts,
+            m,
+        },
+        0..count,
+        &mut ddot[..ys],
+        &mut [],
+    );
+    on.zero(&mut rm)?;
+    on.zero(&mut rmd)?;
+    let probe = Held {
+        lambda: vec![FAR; d],
+        ..at_base(
+            base,
+            counts,
+            (vb, vb),
+            (part(&rm, 0, d2), part(&rmd, 0, d2), part(&rm, 0, 0)),
+        )
+    };
+    let shifts = s1.map_or(&[][..], |_| &LINE[..]);
+    for (k, w) in std::iter::once((0.0, 0.0)).chain(shifts.iter().copied()) {
+        for sign in if k == 0.0 {
+            &[1.0][..]
+        } else {
+            &[1.0, -1.0][..]
+        } {
+            let mut rows_of = Leak {
+                class,
+                dims: (d, m, count),
+                sinks: [None, None],
+                tile: &mut s2p,
+            };
+            if k == 0.0 {
+                rows_of.sinks = [
+                    Some((1.0, base.y_bar.host(), &mut s1p)),
+                    Some((1.0, &ddot[..ys], &mut k1p)),
+                ];
+                couplings_walk(
+                    gpu,
+                    class,
+                    counts,
+                    blocks,
+                    (inputs, 1.0),
+                    &[],
+                    (batch, 0.0),
+                    (Some((&probe, Some(base_matrices))), Some(&mut rows_of)),
+                    bars,
+                    &mut no_bars,
+                    (&mut *lambda, frozen),
+                    (None, false),
+                    (&mut *host, &mut *host_info),
+                    &mut work,
+                    info,
+                )?;
+                continue;
+            }
+            let s = s1.unwrap_or(0.0);
+            let t = sign * k * s;
+            let c = sign * w / (2.0 * k * s);
+            rows_of.sinks[0] = Some((c, base.y_bar.host(), &mut k1p));
+            let along = [(first, 1.0)];
+            let e_core = moved(inputs.e_core, &along, t, |d| d.e_core);
+            let e_virt = moved(inputs.e_virt, &along, t, |d| d.e_virt);
+            let (at_inputs, at_blocks) = shift(
+                gpu,
+                &lens,
+                (blocks, inputs),
+                &along,
+                t,
+                &mut held,
+                (&e_core, &e_virt),
+            )?;
+            couplings_walk(
+                gpu,
+                class,
+                counts,
+                &at_blocks,
+                (&at_inputs, 1.0),
+                &[],
+                (batch, 0.0),
+                (Some((&probe, None)), Some(&mut rows_of)),
+                bars,
+                &mut no_bars,
+                (&mut *lambda, frozen),
+                (None, false),
+                (&mut *host, &mut *host_info),
+                &mut work,
+                info,
+            )?;
+        }
+    }
+    drop(probe);
+
+    // Ÿ at fixed R into rmd, twice `span_bar_dot` at Ṙ = Ū̇ Uᵀ + Ū U̇ᵀ,
+    // which reads Ṙ's kept columns (Ū̇'s), and once `V_n [(Ṙ′_nn Θ) ⊘ Γ]
+    // V_kᵀ`, Ṙ′_nn = (V_nᵀ Ū) Θ′ᵀ, which it does not (the module's "The
+    // kept span").
+    put(gpu, host, &mut m2, &tn.e)?;
+    put(gpu, host, &mut md1, &tn.theta)?;
+    put(gpu, host, &mut md2, &tn.s_ddot)?;
+    put(gpu, host, &mut part_mut(&mut k2p, d * nd, dm), &tn.q_kept)?;
+    let (e, theta) = (part(&m2, 0, d2), part(&md1, 0, nd * m));
+    span_bar_second(
+        gpu,
+        class,
+        host,
+        &tn.sp,
+        (&md2, vb, ub, part(&s1p, 0, dm)),
+        (e, theta, part(&k2p, 0, d2)),
+        [&mut t0, &mut t1, &mut t2, &mut t3, &mut t4, &mut t5],
+        &mut rmd,
+    )?;
+    span_bar_dot(
+        gpu,
+        class,
+        host,
+        &tn.sp,
+        (vb, ub, part(&k1p, 0, dm)),
+        (e, theta),
+        [&mut t0, &mut t1, &mut t2, &mut t3, &mut t4, &mut t5],
+        &mut md2,
+    )?;
+    add(gpu, (2.0, &part(&md2, 0, d2), d2i), &one, &mut rmd)?;
+    put(gpu, host, &mut t6, &tn.theta_u)?;
+    gpu.gemm(
+        OP_N, OP_T, ndi, ndi, mi, 1.0, &s1p, di, &t6, ndi, 0.0, &mut t0, ndi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, ndi, 1.0, &t0, ndi, &theta, ndi, 0.0, &mut t1, ndi,
+    )?;
+    let mut divided = with_read(gpu, host, &part(&t1, 0, nd * m), <[f64]>::to_vec)?;
+    tn.sp.by_gaps(&mut divided);
+    put(gpu, host, &mut t1, &divided)?;
+    let (v_n, v_k) = (part(&vb, 0, d * nd), part(&vb, d * nd, dm));
+    gpu.gemm(
+        OP_N, OP_N, di, mi, ndi, 1.0, &v_n, di, &t1, ndi, 0.0, &mut t2, di,
+    )?;
+    gpu.gemm(
+        OP_N, OP_T, di, di, mi, 1.0, &t2, di, &v_k, di, 1.0, &mut rmd, di,
+    )?;
+
+    // Onto S̄ as U M_Δ Uᵀ of a walk at U = 1 with nothing else held,
+    // symmetrized as the span bar is.
+    put_with(gpu, host, &mut t0, |x| {
+        x[..d2].fill(0.0);
+        for k in 0..d {
+            x[k + d * k] = 1.0;
+        }
+    })?;
+    on.zero(&mut rm)?;
+    let inject = Held {
+        lambda: vec![FAR; d],
+        ..at_base(
+            base,
+            counts,
+            (part(&t0, 0, d2), vb),
+            (part(&rm, 0, d2), part(&rmd, 0, d2), part(&rm, 0, 0)),
+        )
+    };
+    couplings_walk(
+        gpu,
+        class,
+        counts,
+        blocks,
+        (inputs, 1.0),
+        &[],
+        (batch, 0.0),
+        (
+            Some((&inject, Some(base_matrices))),
+            Some(&mut Leak::<PartMut<'_, f64>, _> {
+                class,
+                dims: (d, d, count),
+                sinks: [None, None],
+                tile: &mut t1,
+            }),
+        ),
         bars,
         &mut no_bars,
         (lambda, frozen),
@@ -983,10 +1430,6 @@ impl<H> Rows<H> for Multiplied<'_> {
     clippy::too_many_arguments,
     reason = "span_turn's, the span and its first order in its place"
 )]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the second line tangent's kept span takes it")
-)]
 #[track_caller]
 fn span_turn_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -1132,10 +1575,6 @@ fn span_turn_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 #[allow(
     clippy::too_many_lines,
     reason = "the one body: R′, Ġ, the four divided differences and Ÿ's blocks"
-)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the second line tangent's kept span takes it")
 )]
 #[track_caller]
 fn span_bar_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T: DeviceSliceMut<f64>>(
@@ -1401,6 +1840,8 @@ fn span_bar_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T: DeviceSli
     gpu.gemm(OP_N, OP_T, di, di, di, 1.0, &*tb, di, &v, di, 0.0, out, di)?;
     Ok(())
 }
+
+mod span;
 
 #[cfg(test)]
 mod tests;

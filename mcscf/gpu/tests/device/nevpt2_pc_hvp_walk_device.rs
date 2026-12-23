@@ -101,7 +101,7 @@ const TAKEN: fd::Taken = fd::Taken {
 /// The energy's second difference's step.
 const CURVATURE_STEP: f64 = 2e-4;
 /// The conditioning floor, `[hessian] pc_floor`'s default.
-const FLOOR: f64 = 1e-10;
+pub(crate) const FLOOR: f64 = 1e-10;
 /// ⟨weight, product⟩ against the difference, and ⟨u, HVP u⟩ against the
 /// second difference, relative to the largest term.
 const DIFFERENCE: f64 = 1e-7;
@@ -116,9 +116,9 @@ const RDMS: f64 = 1e-10;
 const CLASSES: [Class; 3] = [Class::Sir, Class::Sr, Class::Si];
 /// The raised floor the kept span's rotation is held at: it drops real
 /// modes of Sir, Sr and Si and keeps every kept spectrum gapped.
-const RAISED: f64 = 2e-3;
+pub(crate) const RAISED: f64 = 2e-3;
 /// The classes with a solve, held at [`RAISED`].
-const SOLVED: [Class; 7] = [
+pub(crate) const SOLVED: [Class; 7] = [
     Class::Sijr,
     Class::Srsi,
     Class::Srs,
@@ -128,13 +128,13 @@ const SOLVED: [Class; 7] = [
     Class::Si,
 ];
 /// A dropped mode is real past this of S's largest eigenvalue.
-const REAL: f64 = 1e-12;
+pub(crate) const REAL: f64 = 1e-12;
 /// The key of the whole walk's second differences.
 const WHOLE: &str = "whole/curvature";
 
 /// The golden's CI: its strings, its vector and the f3s' integrals, the
 /// point's h2e in chemists' order `(tu|vw)`.
-struct Ci {
+pub(crate) struct Ci {
     alpha: StringSet,
     beta: StringSet,
     c: Vec<f64>,
@@ -309,7 +309,7 @@ fn excited(ci: &Ci, x: &[f64], c: &[f64]) -> Vec<f64> {
 
 /// The direction of `seed` at `at` (the module's "The directions keep the
 /// dropped modes null"), the CI held or, with `moves`, moving along u.
-fn physical(
+pub(crate) fn physical(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     ci: &Ci,
@@ -385,7 +385,7 @@ fn physical(
 
 /// The bars of `class` at `p` at [`FLOOR`] by `class_energy_adjoint`, and
 /// its energy, kept count and cut.
-fn adjoint(
+pub(crate) fn adjoint(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     c: &Counts,
@@ -423,7 +423,7 @@ fn adjoint(
 /// The product of `class` at `p` along `d` at `batch`: Sijrs's by
 /// `sc_hvp`, every other's by its base walk at [`FLOOR`] and
 /// `class_energy_hvp_at` with the rotation out, into zeroed bars.
-fn hvp(
+pub(crate) fn hvp(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     c: &Counts,
@@ -526,13 +526,13 @@ fn key(class: Class) -> String {
 
 /// What every test starts from: the budget's ledger, the guard, the point,
 /// the CI and the two directions.
-struct Setup {
-    c: Counts,
-    at: Point,
-    ci: Ci,
+pub(crate) struct Setup {
+    pub(crate) c: Counts,
+    pub(crate) at: Point,
+    pub(crate) ci: Ci,
 }
 
-fn setup(budget: &Budget<'_>, gpu: &GpuResources) -> Setup {
+pub(crate) fn setup(budget: &Budget<'_>, gpu: &GpuResources) -> Setup {
     let (c, at) = load(&VARIANT);
     let ci = load_ci(&c);
     guard_rdms(budget, gpu, &ci, &at);
@@ -684,7 +684,7 @@ fn raised_key(class: Class) -> String {
 }
 
 /// `TAKEN`'s two directions with the CI moving.
-fn moving(budget: &Budget<'_>, gpu: &GpuResources, ci: &Ci, at: &Point) -> [Point; 2] {
+pub(crate) fn moving(budget: &Budget<'_>, gpu: &GpuResources, ci: &Ci, at: &Point) -> [Point; 2] {
     TAKEN
         .directions
         .map(|s| physical(budget, gpu, ci, (s, true), at))

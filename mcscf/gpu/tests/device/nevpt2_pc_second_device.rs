@@ -279,7 +279,7 @@ fn second(
             &card.blocks,
             &inputs,
             ((&first.blocks, &u_inputs), (&second.blocks, &a_inputs)),
-            (Batch::Budget, 0.0),
+            (Batch::Budget, 0.0, Rotation::In),
             (&b.held, part(&b.mats, 0, b.len)),
             bars,
             (lambda, 0),

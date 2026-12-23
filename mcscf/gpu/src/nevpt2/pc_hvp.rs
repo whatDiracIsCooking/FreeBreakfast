@@ -2333,7 +2333,7 @@ fn laid<'h>(
 /// The eigenvalues a probe walk holds (the rows' leak at U = V, and the
 /// span bar's derivative at U = 1): far past every Δ, so its amplitudes are
 /// round-off and no pole is met; its energy is not read.
-const FAR: f64 = 1e30;
+pub(super) const FAR: f64 = 1e30;
 
 /// The `d²` slots of the product's d² algebra on the device (the module's
 /// "On the device"): the base walk's U, V, M and M_Δ, the held sets' M and
@@ -2349,7 +2349,7 @@ pub(super) fn algebra_len(d: usize) -> usize {
 }
 
 /// The Euclidean norm.
-fn norm(x: &[f64]) -> f64 {
+pub(super) fn norm(x: &[f64]) -> f64 {
     x.iter().map(|v| v * v).sum::<f64>().sqrt()
 }
 
