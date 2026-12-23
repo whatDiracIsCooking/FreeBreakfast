@@ -683,6 +683,98 @@ again about every 4500 a.u., sooner than its child's `τ_D` of 1550 to
   uninterrupted one to the bit, and the output files are byte for byte
   the same.
 
+## Selection on the cone (`cone --selection rule`, #5430)
+
+`cargo run --release --locked --bin cone -- --selection none | energy |
+decoherence [--epsilon e]` runs, in place of the binary's rows, mode
+`Vector` along d and mode `Overlap` along the gradient difference at the
+three offsets, 50 samples, seed 4962, dt = 1 to t = 600, #4991's spawning
+(repeated), with `Settings::selection` that rule at `epsilon` (default
+1e-4, the selection tests'), its draws seeded 5430 (sample k on stream k).
+It prints the binary's columns for each row, then the selections that drew
+a run (mean) and the row's wall time; then the seeded set (`Vector` d,
+offset 0, 50 samples) under the same selection on a 1-thread and a
+4-thread pool, compared bit for bit, selections included. A rule other
+than the three, or a negative `epsilon`, is refused by name. Measured
+2026-12-23 on the 4-core cloud container, `RAYON_NUM_THREADS=2`, one
+command per rule and `epsilon`, after one another: every row ran in
+under 12 s, so the sample count is the issue's 50, and every thread check
+was identical. The `--selection none` rows are the binary's own rows
+(`Vector` d, `Overlap` ∇ΔE) to the printed digits.
+
+| offset | mode, dir | selection | lower | ± stderr | Δ grid | Δ none | 2σ combined | TBFs | evals | evals / none | sels |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 (grid 0.5812) | `Vector` d | none | 0.4291 | 0.0509 | −0.1520 | | | 10–20 | 47403 | 1 | 0 |
+| | | energy 1e-4 | 0.5311 | 0.0664 | −0.0500 | +0.1020 | 0.1673 | 1–20 | 34718 | 0.732 | 1.04 |
+| | | decoherence 1e-4 | 0.5311 | 0.0664 | −0.0500 | +0.1020 | 0.1673 | 1–20 | 34700 | 0.732 | 1.10 |
+| | `Overlap` ∇ΔE | none | 0.4768 | 0.0486 | −0.1043 | | | 2–20 | 18004 | 1 | 0 |
+| | | energy 1e-4 | 0.4271 | 0.0650 | −0.1541 | −0.0497 | 0.1623 | 1–20 | 14274 | 0.793 | 1.28 |
+| | | decoherence 1e-4 | 0.4071 | 0.0645 | −0.1741 | −0.0697 | 0.1615 | 1–20 | 14263 | 0.792 | 1.26 |
+| one width (grid 0.4234) | `Vector` d | none | 0.3429 | 0.0514 | −0.0805 | | | 10–20 | 49301 | 1 | 0 |
+| | | energy 1e-4 | 0.4042 | 0.0666 | −0.0192 | +0.0613 | 0.1683 | 1–20 | 39249 | 0.796 | 0.98 |
+| | | decoherence 1e-4 | 0.4042 | 0.0666 | −0.0192 | +0.0613 | 0.1683 | 1–20 | 39230 | 0.796 | 0.94 |
+| | `Overlap` ∇ΔE | none | 0.3824 | 0.0516 | −0.0409 | | | 2–20 | 20133 | 1 | 0 |
+| | | energy 1e-4 | 0.3580 | 0.0657 | −0.0653 | −0.0244 | 0.1671 | 1–20 | 17003 | 0.845 | 1.06 |
+| | | decoherence 1e-4 | 0.3581 | 0.0657 | −0.0653 | −0.0243 | 0.1671 | 1–20 | 16993 | 0.844 | 1.00 |
+| three widths (grid 0.0344) | `Vector` d | none | 0.0187 | 0.0090 | −0.0157 | | | 18–20 | 57064 | 1 | 0 |
+| | | energy 1e-4 | 0.0247 | 0.0202 | −0.0097 | +0.0060 | 0.0442 | 1–20 | 54570 | 0.956 | 0.22 |
+| | | decoherence 1e-4 | 0.0247 | 0.0202 | −0.0097 | +0.0060 | 0.0442 | 1–20 | 54570 | 0.956 | 0.22 |
+| | `Overlap` ∇ΔE | none | 0.0285 | 0.0121 | −0.0059 | | | 17–20 | 27470 | 1 | 0 |
+| | | energy 1e-4 | 0.0281 | 0.0206 | −0.0063 | −0.0004 | 0.0478 | 1–20 | 26599 | 0.968 | 0.16 |
+| | | decoherence 1e-4 | 0.0281 | 0.0206 | −0.0063 | −0.0004 | 0.0478 | 1–20 | 26599 | 0.968 | 0.16 |
+
+At the other two thresholds, in the same columns (lower, Δ none, evals /
+none; decoherence's are energy's to the printed digits at 1e-3, and
+within 3e-4 in lower at 1e-5):
+
+| offset | mode, dir | energy 1e-3 | energy 1e-5 |
+|---|---|---|---|
+| 0 | `Vector` d | 0.5118, +0.0827, 0.727 | 0.3650, −0.0641, 0.868 |
+| 0 | `Overlap` ∇ΔE | 0.3871, −0.0897, 0.769 | 0.3807, −0.0961, 0.907 |
+| one width | `Vector` d | 0.4242, +0.0813, 0.794 | 0.2729, −0.0700, 0.897 |
+| one width | `Overlap` ∇ΔE | 0.3017, −0.0807, 0.831 | 0.3257, −0.0567, 0.924 |
+| three widths | `Vector` d | 0.0247, +0.0060, 0.952 | 0.0247, +0.0060, 0.970 |
+| three widths | `Overlap` ∇ΔE | 0.0281, −0.0004, 0.968 | 0.0481, +0.0196, 0.983 |
+
+- **Every selected row is within twice the combined standard error of its
+  unselected row**, at all three thresholds and both rules (the issue's
+  bar, reported, not gated; the samples are shared, so the combined error
+  overstates the difference's). The largest is +0.1020 against 0.1673,
+  `Vector` d at offset 0, `epsilon` 1e-4.
+- **The populations are the selection's to leave alone, and they are,
+  but the spread grows.** A selection keeps one block, so a run's lower
+  population is near 0 or 1 after it, and the standard error rises from
+  0.051 to 0.066 at offsets 0 and one width, 1.3 times: the same
+  precision needs 1.7 times the samples.
+- **The saving is the time after the passage.** The selections come only
+  once the packet has left the intersection (the tests' t = 568 to 584),
+  so in a run read out at t = 600 they save 20–27% of the evaluations at
+  offsets 0 and one width and 3–5% at three widths, where few runs select
+  (0.16 to 0.22 a run); a run that goes on past its passage saves the rest
+  of its time at the selected size, 1 TBF in place of 10 to 20.
+- **`decoherence` is almost `energy` here.** The selections fall in the
+  last few tens of a.u. before the readout, so a child's `τ_D` has seldom
+  come due: the two agree to the printed digits at 1e-3, and differ by
+  at most 0.020 in lower (`Overlap` at offset 0, 1e-4) and 3e-4 elsewhere
+  at 1e-4 and 1e-5.
+- **`epsilon` 1e-5 keeps too much together** (5 to 9 TBFs at the least in
+  mode `Vector`, 0.87 to 0.98 of the evaluations), and 1e-3 saves little
+  more than 1e-4 (0.727 to 0.968 against 0.732 to 0.968, at most 0.014
+  apart) while moving the lower population further from the unselected
+  row at offsets 0 and one width in mode `Overlap` (−0.090 and −0.081
+  against −0.050 and −0.024).
+
+**Recommendation:** the molecular runs default to
+`Selection::Decoherence` at `epsilon` 1e-4. It is the energy rule wherever
+the decoherence time has not come, and on a molecule whose run goes on
+well past its passage it also parts a child from a parent that stay
+coupled through the rest of the basis; 1e-4 is the smallest of the three
+thresholds that brings mode `Vector` to a single TBF, at the same saving
+as 1e-3 to within 0.014. On the cone, at this readout, the saving (0.73 to 0.80 of the
+evaluations) does not pay for the spread (1.7 times the samples); a
+molecular run's own measure of it, evaluations against standard error,
+decides whether the default is on.
+
 ## The cut (`cargo run --release --locked --bin cut`)
 
 The toy's gated rows, reproduced to the printed digits by the same code path
@@ -715,11 +807,12 @@ cargo run --release --locked --bin cut
 ```
 
 Nothing in either gate builds this package; it is checked by hand only.
-`cargo test --locked`: 86 pass (85 in the library, the `cone` binary's
-one; three of them #5420's, three #5421's, three #5429's, in their
-sections above), none ignored, in debug on 4 cores in 171 s (the library,
-beside other builds on the same cores) and 8 s (the `cone` binary's),
-2026-12-23. Three of the 64 are
+`cargo test --locked`: 87 pass (85 in the library, the `cone` binary's
+two, #5430's `cone_selected_set_is_independent_of_thread_count` among
+them; three of the library's #5420's, three #5421's, three #5429's, in
+their sections above), none ignored, in debug on 4 cores in 180 s (the
+library, beside other builds on the same cores) and 28 s (the `cone`
+binary's), 2026-12-23. Three of the 64 are
 #5183's, at unequal masses: `Pair::kinetic` against its second difference,
 a TBF past the cone at masses (2000, 500) within its Verlet estimate, and a
 child's energy within 1e-12 of its parent's along each direction. One is
