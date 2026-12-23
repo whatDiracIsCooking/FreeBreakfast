@@ -5,13 +5,15 @@
 //! An atom at the origin in an uncontracted set: each shell one primitive
 //! `c r^l e^{−α r²} Y_lm`, `c` its coefficient over the normalized
 //! primitive (a basis document's, not
-//! [`ShellStamp::primitive_normalized`]'s). Every one-centre one-electron
-//! operator of a point nucleus is `δ_ll' δ_mm'` times a radial `n_l × n_l`
+//! [`ShellStamp::primitive_normalized`]'s). The nucleus is a point charge
+//! or a normalized Gaussian one at the origin ([`Nucleus`], #5646). Every
+//! one-centre one-electron operator of such a nucleus is `δ_ll' δ_mm'` times a radial `n_l × n_l`
 //! matrix over the l's exponents, the same for each of the `2l + 1` m's, so
 //! the whole X2C is done per l:
 //!
 //! - [`radial_block`]: the radial `S`, `T`, `V` and `W = p·Vp`, each in
-//!   closed form (`notes/atomic.md`, "The radial integrals").
+//!   closed form (`notes/atomic.md`, "The radial integrals" and "A Gaussian
+//!   nucleus").
 //! - [`x2c_block`]: the modified Dirac problem of dimension `2 n_l` and its
 //!   decoupling, the block's `X`, `R`, `h_X2C` and its `n_l`
 //!   positive-energy eigenvalues.
@@ -32,6 +34,20 @@ use fb_core::primitives::{double_factorial_odd, factorial};
 
 use crate::linalg::{eigh_generalized, inverse_sqrt, sqrt};
 
+/// The atom's nuclear charge distribution, of total charge `Z`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Nucleus {
+    /// A point charge, the kernel `−Z / r`.
+    Point,
+    /// The normalized Gaussian `Z (ζ/π)^{3/2} e^{−ζ r²}`, the kernel
+    /// `−Z erf(√ζ r) / r` (`crate::gaussian_nucleus`'s model, `ζ` its
+    /// [`crate::gaussian_nucleus::zeta`]).
+    Gaussian {
+        /// The exponent `ζ`, bohr⁻².
+        zeta: f64,
+    },
+}
+
 /// One l's radial one-electron matrices over its exponents, each
 /// column-major `n × n`, `n = exponents.len()`.
 #[derive(Clone, Debug)]
@@ -46,9 +62,9 @@ pub struct RadialBlock {
     pub s: Vec<f64>,
     /// The kinetic energy, `−½ ∇²`.
     pub t: Vec<f64>,
-    /// The attraction to the point nucleus, `−Z / r`.
+    /// The attraction to the nucleus, `−Z / r` for a point one.
     pub v: Vec<f64>,
-    /// `W = p·Vp = ⟨∇μ| −Z / r |∇ν⟩`.
+    /// `W = p·Vp = ⟨∇μ| V |∇ν⟩`.
     pub w: Vec<f64>,
 }
 
@@ -153,16 +169,31 @@ impl AtomicX2c {
 }
 
 /// The radial S, T, V and W of angular momentum `l` over the functions
-/// `coefficient · N(α) r^l e^{−α r²}`, `N(α)` the radial norm, of a point
+/// `coefficient · N(α) r^l e^{−α r²}`, `N(α)` the radial norm, of a
 /// nucleus of charge `z`, each in closed form (`notes/atomic.md`): with
-/// `p = α + β`, `S = (2√(αβ)/p)^{l+3/2}`, `T = S (2l+3) αβ/p`,
-/// `V = −Z S κ_l √(p/π)`, `κ_l = l! 2^{l+1}/(2l+1)!!`, and
-/// `W = V (p [l > 0] + 4(l+1) αβ/p)`, each times the two coefficients.
+/// `p = α + β`, `S = (2√(αβ)/p)^{l+3/2}`, `T = S (2l+3) αβ/p`, the point
+/// charge's `V₀ = −Z S κ_l √(p/π)`, `κ_l = l! 2^{l+1}/(2l+1)!!`, and
+/// `W = V₀ (p [l > 0] + 4(l+1) αβ/p)`, each times the two coefficients.
+/// A [`Nucleus::Gaussian`] scales each power of the radial integrals by
+/// `g_m = F_m(s) / F_m(1)`, `F_m(s) = ∫₀^s (1 − u²)^m du`,
+/// `s = √(ζ/(p + ζ))`: `V = V₀ g_l` and
+/// `W = V₀ (p [l > 0] ((2l+1) g_{l−1} − 2l g_l) + 4(l+1) αβ/p g_{l+1})`.
+/// [`Nucleus::Point`] is the point charge's arithmetic as it was.
 #[debug_requires(l >= 0, "l is an angular momentum")]
 #[debug_requires(eq!(exponents.len(), coefficients.len()), "one coefficient per exponent")]
 #[debug_requires(exponents.iter().all(|&a| a > 0.0), "every exponent is positive")]
+#[debug_requires(
+    match nucleus { Nucleus::Point => true, Nucleus::Gaussian { zeta } => zeta > 0.0 },
+    "a Gaussian nucleus's exponent is positive"
+)]
 #[must_use]
-pub fn radial_block(z: f64, l: i32, exponents: &[f64], coefficients: &[f64]) -> RadialBlock {
+pub fn radial_block(
+    z: f64,
+    l: i32,
+    exponents: &[f64],
+    coefficients: &[f64],
+    nucleus: Nucleus,
+) -> RadialBlock {
     let n = exponents.len();
     let lf = f64::from(l);
     let kappa = factorial(l) * 2.0_f64.powi(l + 1) / double_factorial_odd(2 * l + 1);
@@ -181,8 +212,22 @@ pub fn radial_block(z: f64, l: i32, exponents: &[f64], coefficients: &[f64]) -> 
             let k = i + j * n;
             s[k] = cc * overlap;
             t[k] = cc * overlap * (2.0 * lf + 3.0) * ab / p;
-            v[k] = cc * attraction;
-            w[k] = cc * attraction * (centrifugal + 4.0 * (lf + 1.0) * ab / p);
+            match nucleus {
+                Nucleus::Point => {
+                    v[k] = cc * attraction;
+                    w[k] = cc * attraction * (centrifugal + 4.0 * (lf + 1.0) * ab / p);
+                }
+                Nucleus::Gaussian { zeta } => {
+                    let [below, at, above] = screening(l, p, zeta);
+                    let centrifugal = if l > 0 {
+                        p * ((2.0 * lf + 1.0) * below - 2.0 * lf * at)
+                    } else {
+                        0.0
+                    };
+                    v[k] = cc * attraction * at;
+                    w[k] = cc * attraction * (centrifugal + 4.0 * (lf + 1.0) * ab / p * above);
+                }
+            }
         }
     }
     RadialBlock {
@@ -194,6 +239,31 @@ pub fn radial_block(z: f64, l: i32, exponents: &[f64], coefficients: &[f64]) -> 
         v,
         w,
     }
+}
+
+/// `[g_{l−1}, g_l, g_{l+1}]` of a pair of exponent sum `p` in the Gaussian
+/// nucleus of exponent `zeta`: `g_m = F_m(s) / F_m(1)`,
+/// `F_m(s) = ∫₀^s (1 − u²)^m du`, `s² = ζ/(p + ζ)`, each the ratio of
+/// `∫₀^∞ r^{2m+1} e^{−p r²} erf(√ζ r) dr` to its point limit
+/// (`notes/atomic.md`, "A Gaussian nucleus"). Both `F`s by the upward
+/// recurrence `F_m = (s (1 − s²)^m + 2m F_{m−1}) / (2m + 1)`, `F_0 = s`,
+/// every term positive, with `1 − s² = p/(p + ζ)` formed directly. `g_{−1}`
+/// (l = 0) is returned as 0: its coefficient is.
+fn screening(l: i32, p: f64, zeta: f64) -> [f64; 3] {
+    let s = (zeta / (p + zeta)).sqrt();
+    let cos2 = p / (p + zeta);
+    let (mut f, mut f1, mut power) = (s, 1.0, 1.0);
+    let mut g = vec![f / f1];
+    for m in 1..=l + 1 {
+        let mf = f64::from(m);
+        power *= cos2;
+        f = (s * power + 2.0 * mf * f) / (2.0 * mf + 1.0);
+        f1 = 2.0 * mf * f1 / (2.0 * mf + 1.0);
+        g.push(f / f1);
+    }
+    let at = usize::try_from(l).unwrap_or_default();
+    let below = if at > 0 { g[at - 1] } else { 0.0 };
+    [below, g[at], g[at + 1]]
 }
 
 /// The spin-free X2C of one radial block at speed of light `c`: the
@@ -261,13 +331,13 @@ pub fn x2c_block(radial: RadialBlock, c: f64) -> Result<X2cBlock> {
 /// The spin-free X2C of an atom of charge `z` at the origin over `shells`,
 /// each one primitive (an uncontracted set, its coefficients over the
 /// normalized primitive as a basis document gives them), at speed of light
-/// `c`: one [`x2c_block`] per l present.
+/// `c`, its nucleus `nucleus`: one [`x2c_block`] per l present.
 ///
 /// # Errors
 ///
 /// [`x2c_block`]'s, for any l.
 #[debug_requires(shells.iter().all(|s| s.nprimitives() == 1), "every shell is one primitive")]
-pub fn atomic_x2c(z: i32, shells: &[ShellStamp], c: f64) -> Result<AtomicX2c> {
+pub fn atomic_x2c(z: i32, shells: &[ShellStamp], c: f64, nucleus: Nucleus) -> Result<AtomicX2c> {
     let mut momenta: Vec<i32> = shells.iter().map(ShellStamp::angular_momentum).collect();
     momenta.sort_unstable();
     momenta.dedup();
@@ -284,7 +354,10 @@ pub fn atomic_x2c(z: i32, shells: &[ShellStamp], c: f64) -> Result<AtomicX2c> {
                     coefficients.push(shell.primitives()[0].coefficient);
                 }
             }
-            x2c_block(radial_block(f64::from(z), l, &exponents, &coefficients), c)
+            x2c_block(
+                radial_block(f64::from(z), l, &exponents, &coefficients, nucleus),
+                c,
+            )
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(AtomicX2c {

@@ -111,3 +111,75 @@ threads:
   A rerun reproduced every file byte for byte.
 - `cargo test --locked --test gaussian_nucleus` (debug): 2.8 s for the
   three tests.
+
+## The X2C and DLU with Gaussian nuclei (#5646)
+
+**What was built.** `atomic::Nucleus::{Point, Gaussian { zeta }}` on
+`atomic::radial_block` and `atomic::atomic_x2c`, the Gaussian one's V and
+W in closed form (`notes/atomic.md`, "A Gaussian nucleus"), and two
+second entry points beside milestone 103's, which keep their signatures
+and every bit of their results:
+
+- `x2c::x2c_parts_gaussian(basis, charges, c)`: `x2c_parts` with
+  `charges: &[GaussianCharge]`, V of `potential` and W folded from
+  `components`, S, T and the decoupling as before;
+- `dlu::dlu_parts_gaussian(stamp, molecule, c, decoupling)`: `dlu_parts`
+  with every nucleus `nuclei(molecule)`'s Gaussian, in each element's
+  atomic X2C (`Nucleus::Gaussian` of its ζ) and in the molecule's V and W
+  alike.
+
+**The bars and the errors** (`tests/gaussian_nucleus_x2c.rs`, HBr, HI and
+the atoms Br, I in x2c-SVPall, against
+`reference/gaussian_nucleus_x2c.py`; relative to the largest element):
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| atomic blocks' V, W vs `potential`, `pvp(components)` on the one atom | 1e-10 | 1.5e-16 (Br, V) |
+| atomic blocks at ζ × 1e12 vs `Nucleus::Point` | 1e-12 | 1.1e-14 (I, V) |
+| `x2c_parts_gaussian`'s `h` contracted (`Pᵀ h P`) vs `sfx2c1e`, `nucmod = 'G'` | 1e-8 | 2.0e-13 (HI) |
+| the same uncontracted (`xuncontract = False`) | 1e-8 | 1.1e-14 (HI) |
+| `dlu_parts_gaussian` `Dlu`, contracted, vs the generator's atom-diagonal build | 1e-8 | 3.0e-14 (HI) |
+| `dlu_parts_gaussian` `AtomicX`, contracted, vs `approx = 'atom1e'` | 1e-8 | 6.6e-14 (HI) |
+| one atom: both variants vs `x2c_parts_gaussian`, contracted and uncontracted | 1e-12 | 9.1e-14 (I, `Dlu` contracted) |
+
+The 1e-8 bar is #5452's, set against `ε · cond(S)` and the contraction's
+amplification (`notes/x2c.md`); what is seen is rounding, the same size
+as the point nucleus's cases. The generator checks first that the nuclear
+model reaches every integral PySCF's X2C reads: its decontracted molecule
+and each atom `x2c._atoms_in_mole` cuts from it carry `NUC_GAUSS`, and
+their `int1e_nuc` differs from the point charge's. The `Dlu` reference is
+`reference/dlu.py`'s `dlu_hcore`, imported, over the Gaussian-nucleus
+molecule. The one-atom identity is the issue's 1e-12 (milestone 103 saw
+6.4e-15 with a point nucleus); the largest, 9.1e-14 on I contracted,
+comes from an uncontracted difference of 3.8e-15 carried through the
+contraction `Pᵀ h P` (x2c-SVPall's I contractions are not normalized,
+`README.md`'s "Normalization").
+
+**The effect** (`reference/data/gaussian_nucleus_x2c/summary.json`; not
+gated). PySCF's RHF on contracted x2c-SVPall, `conv_tol` 1e-11, hartree:
+
+| | HBr point | HBr Gaussian | Gaussian − point | HI point | HI Gaussian | Gaussian − point |
+|---|---|---|---|---|---|---|
+| E, X2C | −2604.574646 | −2604.558556 | +0.016090 | −7112.655025 | −7112.476619 | +0.178405 |
+| E, nonrelativistic | −2558.239827 | −2558.218105 | +0.021723 | −6725.145751 | −6724.809374 | +0.336376 |
+| shift `E_X2C − E_NR` | −46.334818 | −46.340451 | −0.005633 | −387.509274 | −387.667245 | −0.157971 |
+| 1s orbital energy, X2C | −498.096184 | −498.089081 | +0.007103 | −1224.942220 | −1224.865759 | +0.076461 |
+
+The finite nucleus raises the X2C energy by 16 mEh (HBr) and 178 mEh
+(HI), and the 1s orbital energy by 7.1 and 76 mEh. The nonrelativistic
+row's change is larger than the X2C one's, so the shift's change is
+negative. That row is the nonrelativistic Hamiltonian in x2c-SVPall's
+contractions, which were made for X2C, so it is no basis-converged
+nonrelativistic number, and its finite-nucleus change is not taken as one
+(not investigated further). The X2C row and the 1s energy are the effect
+this issue asks for.
+
+**Runs** (the cloud container, 4 cores shared with sibling agents, 2
+threads):
+
+- `reference/gaussian_nucleus_x2c.py` (`OMP_NUM_THREADS=2`): HBr 1.10 s,
+  HI 1.82 s (four RHF solutions each), 4.5 s wall with the interpreter's
+  start; 244 kB under `reference/data/gaussian_nucleus_x2c/`. A rerun
+  (1.66 s, 2.06 s) rewrote every file byte for byte (`diff -r` empty).
+- `cargo test --locked --test gaussian_nucleus_x2c` (debug): 4.5 s for
+  the four tests.

@@ -14,6 +14,8 @@
 //!   (`fb-integrals-host`) and `W = p·Vp` ([`crate::pvp`]), the modified
 //!   Dirac problem of dimension `2N` and its decoupling, `X`, `R` and
 //!   `h_X2C` ([`X2cParts`]).
+//! - [`x2c_parts_gaussian`]: the same with every nucleus a Gaussian charge
+//!   (#5646), V and W from [`crate::gaussian_nucleus`].
 //! - [`x2c_core_hamiltonian`]: the two, and `h = Pᵀ h_X2C P`
 //!   ([`Uncontraction::contract`]), what PySCF's `sfx2c1e` with its default
 //!   `xuncontract` returns.
@@ -50,6 +52,7 @@ use fb_integrals_host::s_overlap::overlap;
 use fb_integrals_host::t_kinetic::kinetic;
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges, potential_en};
 
+use crate::gaussian_nucleus::{self, GaussianCharge};
 use crate::linalg::{eigh_generalized, inverse_sqrt, sqrt, unpack_lower};
 use crate::molecules::uncontracted;
 use crate::pvp::{components, pvp};
@@ -159,7 +162,8 @@ pub struct X2cParts {
     pub s: Vec<f64>,
     /// The kinetic energy, `−½ ∇²`.
     pub t: Vec<f64>,
-    /// The attraction to the point nuclei.
+    /// The attraction to the nuclei: point ones from [`x2c_parts`],
+    /// Gaussian ones from [`x2c_parts_gaussian`].
     pub v: Vec<f64>,
     /// `W = p·Vp`.
     pub w: Vec<f64>,
@@ -194,6 +198,28 @@ pub fn x2c_parts(basis: &BasisSet, charges: &[PointCharge], c: f64) -> Result<X2
     let t = unpack_lower(n, &kinetic(basis));
     let v = unpack_lower(n, &potential_en(basis, charges));
     let w = pvp(&components(basis, charges));
+    decouple(s, t, v, w, n, c)
+}
+
+/// [`x2c_parts`] with each nucleus the Gaussian charge of `charges`
+/// ([`crate::gaussian_nucleus`]): V of [`gaussian_nucleus::potential`] and
+/// `W = p·Vp` folded from [`gaussian_nucleus::components`], S, T and the
+/// decoupling as there. PySCF's `sfx2c1e` under `mol.nucmod = 'G'`.
+///
+/// # Errors
+///
+/// [`x2c_parts`]'.
+#[debug_requires(c > 0.0, "c is a speed")]
+pub fn x2c_parts_gaussian(
+    basis: &BasisSet,
+    charges: &[GaussianCharge],
+    c: f64,
+) -> Result<X2cParts> {
+    let n = basis.nao_sphe() as usize;
+    let s = unpack_lower(n, &overlap(basis));
+    let t = unpack_lower(n, &kinetic(basis));
+    let v = gaussian_nucleus::potential(basis, charges);
+    let w = pvp(&gaussian_nucleus::components(basis, charges));
     decouple(s, t, v, w, n, c)
 }
 

@@ -11,7 +11,7 @@
 //!   eigenvalues of the `2 n_l` problem to 1e-9 relative.
 
 use fb_basis::BasisStamp;
-use fb_relativistic::atomic::{AtomicX2c, X2cBlock, atomic_x2c};
+use fb_relativistic::atomic::{AtomicX2c, Nucleus, X2cBlock, atomic_x2c};
 use fb_relativistic::linalg::eigh_generalized;
 use fb_relativistic::molecules::{self, TestMolecule};
 
@@ -44,6 +44,7 @@ fn atom(name: &str) -> (TestMolecule, AtomicX2c) {
         z,
         stamp.shells_for(z).unwrap(),
         molecules::light_speed().unwrap(),
+        Nucleus::Point,
     )
     .unwrap();
     (test, x2c)
