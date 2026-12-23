@@ -1,0 +1,736 @@
+//! Molecular initial conditions: normal modes from a Hessian, a 0 K harmonic
+//! Wigner sample of them, and the frozen-Gaussian widths by element.
+//!
+//! [`NormalModes::new`] mass-weights the symmetric part of a
+//! [`Hessian`](crate::hessian::Hessian), `H_ij / √(m_i m_j)`, and diagonalizes
+//! it in the complement of the rigid motions: three translations and one
+//! rotation about each principal axis whose moment of inertia is not zero
+//! (three, or two for a linear geometry, decided by [`LINEAR`] from the
+//! inertia tensor and never by counting small eigenvalues). The rigid
+//! motions are thus dropped by construction, not by picking eigenvalues.
+//!
+//! [`NormalModes::sample`] draws each mode's normal coordinate and momentum
+//! from the ground state's Wigner distribution, normal with `σ_q = 1/√(2ω)`
+//! and `σ_p = √(ω/2)`, and takes them back to Cartesian positions
+//! `x = x₀ + M^{-½} L q` and momenta `p = M^{½} L p_q`. These carry no net
+//! linear momentum, and no angular momentum at the reference geometry (the
+//! Eckart condition), by orthogonality to the rigid motions; the angular
+//! momentum the displacement adds (second order) is removed at the sampled
+//! geometry, `p_i −= m_i ω × r_i` with `I ω = J`, so a sample does not rotate.
+//! For a linear reference only the components across its axis are removed:
+//! the axial one is the bending modes' vibrational angular momentum.
+
+use std::fmt;
+
+use rand::{RngExt, SeedableRng};
+use rand_chacha::ChaCha8Rng;
+
+use crate::gaussian::Gaussian;
+use crate::hessian::Hessian;
+
+/// A geometry is linear when its smallest principal moment of inertia is
+/// below `LINEAR` times its largest: a bend of a hundredth of a degree is
+/// far above it, a straight line written to sixteen digits far below.
+pub const LINEAR: f64 = 1e-6;
+
+/// Why a molecule's normal modes or widths were refused.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Error {
+    /// The Hessian's lengths or masses are inconsistent.
+    Shape(String),
+    /// Mode `mode` (0-based, in ascending order of `ω²`) has `ω² ≤ 0`.
+    Imaginary { mode: usize, omega_squared: f64 },
+    /// The width table holds no width for this element.
+    UnknownElement(String),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Shape(e) => write!(f, "normal modes: {e}"),
+            Error::Imaginary {
+                mode,
+                omega_squared,
+            } => write!(
+                f,
+                "normal mode {mode} has an imaginary frequency: ω² = {omega_squared:e} hartree²"
+            ),
+            Error::UnknownElement(s) => write!(f, "no frozen-Gaussian width for element {s:?}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// A molecule's vibrational normal modes about its reference geometry.
+#[derive(Clone, Debug)]
+pub struct NormalModes {
+    geometry: Vec<f64>,
+    /// One mass per atom.
+    masses: Vec<f64>,
+    /// `ω` per mode, ascending, in hartree.
+    frequencies: Vec<f64>,
+    /// The mass-weighted modes, 3N × modes, row-major: `l[i * modes + k]`.
+    l: Vec<f64>,
+    /// The reference's axis if it is linear.
+    axis: Option<[f64; 3]>,
+}
+
+/// One initial condition: Cartesian positions (bohr) and momenta.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sample {
+    /// 3N positions, atom by atom.
+    pub positions: Vec<f64>,
+    /// 3N momenta, atom by atom.
+    pub momenta: Vec<f64>,
+}
+
+impl Sample {
+    /// A zero-phase frozen Gaussian at this sample, with `widths` (one per
+    /// coordinate, the run's [`Widths::per_coordinate`]).
+    ///
+    /// # Panics
+    ///
+    /// As [`Gaussian::new`].
+    pub fn gaussian(&self, widths: &[f64]) -> Gaussian {
+        Gaussian::new(
+            self.positions.clone(),
+            self.momenta.clone(),
+            0.0,
+            widths.to_vec(),
+        )
+    }
+}
+
+impl NormalModes {
+    /// The normal modes of `hessian`; an imaginary mode is an error naming it.
+    pub fn new(hessian: &Hessian) -> Result<Self, Error> {
+        let n = hessian.symbols.len();
+        let d = 3 * n;
+        if n == 0
+            || hessian.masses.len() != n
+            || hessian.geometry.len() != d
+            || hessian.matrix.len() != d * d
+        {
+            return Err(Error::Shape(format!(
+                "{n} symbols, {} masses, {} coordinates, {} Hessian entries",
+                hessian.masses.len(),
+                hessian.geometry.len(),
+                hessian.matrix.len()
+            )));
+        }
+        if !hessian.masses.iter().all(|m| m.is_finite() && *m > 0.0) {
+            return Err(Error::Shape("a mass is not positive".into()));
+        }
+        let masses = &hessian.masses;
+        let centred = centred(&hessian.geometry, masses);
+
+        // The rigid motions, orthonormal in mass-weighted coordinates.
+        let mut rigid: Vec<Vec<f64>> = vec![];
+        let total: f64 = masses.iter().sum();
+        for c in 0..3 {
+            let mut v = vec![0.0; d];
+            for (a, m) in masses.iter().enumerate() {
+                v[3 * a + c] = (m / total).sqrt();
+            }
+            rigid.push(v);
+        }
+        let (moments, axes) = jacobi(inertia(&centred, masses), 3);
+        let largest = moments[2];
+        let mut axis = None;
+        for k in 0..3 {
+            let e = [axes[k], axes[3 + k], axes[6 + k]];
+            if moments[k] <= LINEAR * largest {
+                axis = Some(e);
+                continue;
+            }
+            let mut v = vec![0.0; d];
+            for (a, m) in masses.iter().enumerate() {
+                let w = cross(e, [centred[3 * a], centred[3 * a + 1], centred[3 * a + 2]]);
+                for c in 0..3 {
+                    v[3 * a + c] = w[c] * (m / moments[k]).sqrt();
+                }
+            }
+            rigid.push(v);
+        }
+        if largest == 0.0 {
+            axis = None;
+        }
+
+        // An orthonormal basis of their complement: the eigenvectors of
+        // the projector 1 − Σ v vᵀ with eigenvalue 1 (the others are 0).
+        let mut projector = vec![0.0; d * d];
+        for i in 0..d {
+            projector[i * d + i] = 1.0;
+        }
+        for v in &rigid {
+            for i in 0..d {
+                for j in 0..d {
+                    projector[i * d + j] -= v[i] * v[j];
+                }
+            }
+        }
+        let (ones, b) = jacobi(projector, d);
+        let keep: Vec<usize> = (0..d).filter(|&k| ones[k] > 0.5).collect();
+        let modes = keep.len();
+
+        // The mass-weighted Hessian's symmetric part, in that basis.
+        let weight: Vec<f64> = (0..d).map(|i| masses[i / 3].sqrt()).collect();
+        let h = |i: usize, j: usize| {
+            0.5 * (hessian.matrix[i * d + j] + hessian.matrix[j * d + i]) / (weight[i] * weight[j])
+        };
+        let mut hb = vec![0.0; d * modes];
+        for i in 0..d {
+            for (col, &k) in keep.iter().enumerate() {
+                hb[i * modes + col] = (0..d).map(|j| h(i, j) * b[j * d + k]).sum();
+            }
+        }
+        let mut reduced = vec![0.0; modes * modes];
+        for (r, &k) in keep.iter().enumerate() {
+            for c in 0..modes {
+                reduced[r * modes + c] = (0..d).map(|i| b[i * d + k] * hb[i * modes + c]).sum();
+            }
+        }
+        let (squares, u) = jacobi(reduced, modes);
+        if let Some(mode) = squares.iter().position(|w2| w2.is_nan() || *w2 <= 0.0) {
+            return Err(Error::Imaginary {
+                mode,
+                omega_squared: squares[mode],
+            });
+        }
+        let mut l = vec![0.0; d * modes];
+        for i in 0..d {
+            for k in 0..modes {
+                l[i * modes + k] = keep
+                    .iter()
+                    .enumerate()
+                    .map(|(r, &kb)| b[i * d + kb] * u[r * modes + k])
+                    .sum();
+            }
+        }
+        Ok(Self {
+            geometry: hessian.geometry.clone(),
+            masses: masses.clone(),
+            frequencies: squares.iter().map(|w2| w2.sqrt()).collect(),
+            l,
+            axis,
+        })
+    }
+
+    /// Each mode's `ω`, ascending, in hartree: 3N − 6 of them, or 3N − 5 for
+    /// a linear geometry.
+    pub fn frequencies(&self) -> &[f64] {
+        &self.frequencies
+    }
+
+    /// Mode `k`'s mass-weighted unit vector, 3N entries.
+    pub fn mode(&self, k: usize) -> Vec<f64> {
+        let modes = self.frequencies.len();
+        (0..self.geometry.len())
+            .map(|i| self.l[i * modes + k])
+            .collect()
+    }
+
+    /// One mass per coordinate, 3N entries, for [`crate::trajectory::Tbf`].
+    pub fn coordinate_masses(&self) -> Vec<f64> {
+        self.masses.iter().flat_map(|m| [*m; 3]).collect()
+    }
+
+    /// Whether the reference geometry is linear (by [`LINEAR`]).
+    pub fn is_linear(&self) -> bool {
+        self.axis.is_some()
+    }
+
+    /// Initial condition `index` of the set drawn with `seed`: ChaCha8 seeded
+    /// by `seed` on stream `index`, so it depends on the two alone, not on
+    /// how many samples are drawn or in what order.
+    pub fn sample(&self, seed: u64, index: u64) -> Sample {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        rng.set_stream(index);
+        let modes = self.frequencies.len();
+        let mut q = Vec::with_capacity(modes);
+        let mut pq = Vec::with_capacity(modes);
+        for w in &self.frequencies {
+            q.push(normal(&mut rng) / (2.0 * w).sqrt());
+            pq.push(normal(&mut rng) * (w / 2.0).sqrt());
+        }
+        let d = self.geometry.len();
+        let mut positions = self.geometry.clone();
+        let mut momenta = vec![0.0; d];
+        for i in 0..d {
+            let s = self.masses[i / 3].sqrt();
+            let row = &self.l[i * modes..(i + 1) * modes];
+            positions[i] += row.iter().zip(&q).map(|(l, q)| l * q).sum::<f64>() / s;
+            momenta[i] = row.iter().zip(&pq).map(|(l, p)| l * p).sum::<f64>() * s;
+        }
+        self.remove_rotation(&positions, &mut momenta);
+        Sample { positions, momenta }
+    }
+
+    /// Removes the angular momentum of `momenta` at `positions` (across the
+    /// axis only, for a linear reference).
+    fn remove_rotation(&self, positions: &[f64], momenta: &mut [f64]) {
+        let r = centred(positions, &self.masses);
+        let j = angular_momentum(&r, momenta);
+        let inertia = inertia(&r, &self.masses);
+        let omega = match self.axis {
+            None => {
+                if self.masses.len() < 2 {
+                    return;
+                }
+                let (moments, axes) = jacobi(inertia, 3);
+                let mut omega = [0.0; 3];
+                for k in 0..3 {
+                    let e = [axes[k], axes[3 + k], axes[6 + k]];
+                    let jk = dot(e, j) / moments[k];
+                    for c in 0..3 {
+                        omega[c] += jk * e[c];
+                    }
+                }
+                omega
+            }
+            Some(axis) => {
+                // ω in the plane across the axis, solving the plane's 2 × 2 block.
+                let u = unit(cross(axis, pick_across(axis)));
+                let v = cross(axis, u);
+                let apply = |x: [f64; 3]| {
+                    let mut y = [0.0; 3];
+                    for a in 0..3 {
+                        for b in 0..3 {
+                            y[a] += inertia[a * 3 + b] * x[b];
+                        }
+                    }
+                    y
+                };
+                let (iu, iv) = (apply(u), apply(v));
+                let (a, b, c) = (dot(u, iu), dot(u, iv), dot(v, iv));
+                let (ju, jv) = (dot(u, j), dot(v, j));
+                let det = a * c - b * b;
+                let (x, y) = ((c * ju - b * jv) / det, (a * jv - b * ju) / det);
+                [0, 1, 2].map(|k| x * u[k] + y * v[k])
+            }
+        };
+        for (a, m) in self.masses.iter().enumerate() {
+            let w = cross(omega, [r[3 * a], r[3 * a + 1], r[3 * a + 2]]);
+            for c in 0..3 {
+                momenta[3 * a + c] -= m * w[c];
+            }
+        }
+    }
+}
+
+/// Frozen-Gaussian widths `α` (bohr⁻², in `exp(−α (x − R)²)`) by element.
+///
+/// [`Widths::default`] is Thompson, Punwong and Martínez's table (Chem.
+/// Phys. 370, 70 (2010)) for H, C, N and O; [`Widths::set`] overrides or adds
+/// one for a run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Widths {
+    table: Vec<(String, f64)>,
+}
+
+impl Default for Widths {
+    fn default() -> Self {
+        Self {
+            table: [("H", 4.7), ("C", 22.7), ("N", 19.0), ("O", 12.2)]
+                .map(|(s, a)| (s.to_string(), a))
+                .to_vec(),
+        }
+    }
+}
+
+impl Widths {
+    /// Sets element `symbol`'s width to `alpha`.
+    ///
+    /// # Panics
+    ///
+    /// If `alpha` is not positive and finite.
+    pub fn set(&mut self, symbol: &str, alpha: f64) {
+        assert!(alpha.is_finite() && alpha > 0.0, "width {alpha:e}");
+        match self.table.iter_mut().find(|(s, _)| s == symbol) {
+            Some(entry) => entry.1 = alpha,
+            None => self.table.push((symbol.to_string(), alpha)),
+        }
+    }
+
+    /// Element `symbol`'s width, if the table has one.
+    pub fn of(&self, symbol: &str) -> Option<f64> {
+        self.table.iter().find(|(s, _)| s == symbol).map(|e| e.1)
+    }
+
+    /// One width per coordinate for atoms `symbols`: the run's widths, the
+    /// same for every TBF.
+    pub fn per_coordinate(&self, symbols: &[String]) -> Result<Vec<f64>, Error> {
+        let mut out = Vec::with_capacity(3 * symbols.len());
+        for s in symbols {
+            let a = self.of(s).ok_or_else(|| Error::UnknownElement(s.clone()))?;
+            out.extend([a; 3]);
+        }
+        Ok(out)
+    }
+}
+
+/// A standard normal deviate, by Box–Muller.
+fn normal(rng: &mut ChaCha8Rng) -> f64 {
+    let u1 = 1.0 - rng.random::<f64>();
+    let u2 = rng.random::<f64>();
+    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+}
+
+/// `x` less its centre of mass, atom by atom.
+fn centred(x: &[f64], masses: &[f64]) -> Vec<f64> {
+    let total: f64 = masses.iter().sum();
+    let mut com = [0.0; 3];
+    for (a, m) in masses.iter().enumerate() {
+        for c in 0..3 {
+            com[c] += m * x[3 * a + c] / total;
+        }
+    }
+    x.iter().enumerate().map(|(i, v)| v - com[i % 3]).collect()
+}
+
+/// The inertia tensor of centred positions `r`, row-major 3 × 3.
+fn inertia(r: &[f64], masses: &[f64]) -> Vec<f64> {
+    let mut t = vec![0.0; 9];
+    for (a, m) in masses.iter().enumerate() {
+        let x = &r[3 * a..3 * a + 3];
+        let rr = dot([x[0], x[1], x[2]], [x[0], x[1], x[2]]);
+        for i in 0..3 {
+            for j in 0..3 {
+                t[i * 3 + j] += m * (if i == j { rr } else { 0.0 } - x[i] * x[j]);
+            }
+        }
+    }
+    t
+}
+
+/// `Σ_a r_a × p_a`.
+fn angular_momentum(r: &[f64], p: &[f64]) -> [f64; 3] {
+    let mut j = [0.0; 3];
+    for (x, q) in r.chunks(3).zip(p.chunks(3)) {
+        let w = cross([x[0], x[1], x[2]], [q[0], q[1], q[2]]);
+        for c in 0..3 {
+            j[c] += w[c];
+        }
+    }
+    j
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn unit(a: [f64; 3]) -> [f64; 3] {
+    let n = dot(a, a).sqrt();
+    a.map(|x| x / n)
+}
+
+/// A Cartesian axis well away from `axis`.
+fn pick_across(axis: [f64; 3]) -> [f64; 3] {
+    let k = (0..3)
+        .min_by(|&i, &j| axis[i].abs().total_cmp(&axis[j].abs()))
+        .unwrap_or(0);
+    let mut e = [0.0; 3];
+    e[k] = 1.0;
+    e
+}
+
+/// The eigenvalues, ascending, and unit eigenvectors (column `k` of the
+/// row-major n × n result, its largest component positive) of the
+/// symmetric matrix `a`, by cyclic Jacobi rotations.
+fn jacobi(mut a: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
+    let mut v = vec![0.0; n * n];
+    for i in 0..n {
+        v[i * n + i] = 1.0;
+    }
+    let scale: f64 = a.iter().map(|x| x * x).sum();
+    for _ in 0..100 {
+        let off: f64 = (0..n)
+            .flat_map(|p| (p + 1..n).map(move |q| (p, q)))
+            .map(|(p, q)| a[p * n + q] * a[p * n + q])
+            .sum();
+        if off <= 1e-32 * scale {
+            break;
+        }
+        for p in 0..n {
+            for q in p + 1..n {
+                let apq = a[p * n + q];
+                if apq == 0.0 {
+                    continue;
+                }
+                let theta = (a[q * n + q] - a[p * n + p]) / (2.0 * apq);
+                let t = if theta.abs() > 1e150 {
+                    0.5 / theta
+                } else {
+                    theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt())
+                };
+                let c = 1.0 / (t * t + 1.0).sqrt();
+                let s = t * c;
+                for k in 0..n {
+                    let (akp, akq) = (a[k * n + p], a[k * n + q]);
+                    a[k * n + p] = c * akp - s * akq;
+                    a[k * n + q] = s * akp + c * akq;
+                }
+                for k in 0..n {
+                    let (apk, aqk) = (a[p * n + k], a[q * n + k]);
+                    a[p * n + k] = c * apk - s * aqk;
+                    a[q * n + k] = s * apk + c * aqk;
+                }
+                for k in 0..n {
+                    let (vkp, vkq) = (v[k * n + p], v[k * n + q]);
+                    v[k * n + p] = c * vkp - s * vkq;
+                    v[k * n + q] = s * vkp + c * vkq;
+                }
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| a[i * n + i].total_cmp(&a[j * n + j]));
+    let values = order.iter().map(|&k| a[k * n + k]).collect();
+    let mut vectors = vec![0.0; n * n];
+    for (col, &k) in order.iter().enumerate() {
+        let big = (0..n)
+            .map(|i| v[i * n + k])
+            .fold(0.0_f64, |m, x| if x.abs() > m.abs() { x } else { m });
+        let sign = if big < 0.0 { -1.0 } else { 1.0 };
+        for i in 0..n {
+            vectors[i * n + col] = sign * v[i * n + k];
+        }
+    }
+    (values, vectors)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A seeded random positive-definite 3N × 3N Hessian, `0.5 B Bᵀ / 3N +
+    /// 0.05`, B uniform in (−1, 1): not translation or rotation invariant,
+    /// which the projection makes irrelevant.
+    fn model(symbols: &[&str], masses: &[f64], geometry: Vec<f64>, seed: u64) -> Hessian {
+        let d = geometry.len();
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        let b: Vec<f64> = (0..d * d).map(|_| rng.random_range(-1.0..1.0)).collect();
+        let mut matrix = vec![0.0; d * d];
+        for i in 0..d {
+            for j in 0..d {
+                let bb: f64 = (0..d).map(|k| b[i * d + k] * b[j * d + k]).sum();
+                matrix[i * d + j] = 0.5 * bb / d as f64 + if i == j { 0.05 } else { 0.0 };
+            }
+        }
+        Hessian {
+            symbols: symbols.iter().map(|s| s.to_string()).collect(),
+            masses: masses.to_vec(),
+            geometry,
+            matrix,
+        }
+    }
+
+    const O: f64 = 29156.945697766;
+    const C: f64 = 21868.661757;
+    const N: f64 = 25526.042225;
+    const H: f64 = 1837.152646;
+
+    /// A bent four-atom molecule, unequal masses.
+    fn bent() -> Hessian {
+        model(
+            &["O", "C", "N", "H"],
+            &[O, C, N, H],
+            vec![
+                0.0, 0.0, 0.0, 2.3, 0.0, 0.1, 3.1, 2.0, -0.4, -1.1, -1.5, 0.7,
+            ],
+            5187,
+        )
+    }
+
+    /// The solver's pairs satisfy `A v = λ v`, orthonormally.
+    #[test]
+    fn jacobi_diagonalizes_a_symmetric_matrix() {
+        let n = 9;
+        let mut rng = ChaCha8Rng::seed_from_u64(1);
+        let mut a = vec![0.0; n * n];
+        for i in 0..n {
+            for j in 0..=i {
+                let x = rng.random_range(-1.0..1.0);
+                a[i * n + j] = x;
+                a[j * n + i] = x;
+            }
+        }
+        let (values, vectors) = jacobi(a.clone(), n);
+        for k in 0..n {
+            for i in 0..n {
+                let av: f64 = (0..n).map(|j| a[i * n + j] * vectors[j * n + k]).sum();
+                assert!((av - values[k] * vectors[i * n + k]).abs() < 1e-13);
+            }
+            for l in 0..n {
+                let vv: f64 = (0..n)
+                    .map(|i| vectors[i * n + k] * vectors[i * n + l])
+                    .sum();
+                assert!((vv - if k == l { 1.0 } else { 0.0 }).abs() < 1e-13);
+            }
+        }
+    }
+
+    /// A linear triatomic drops five rigid modes, a bent one six, whatever
+    /// the Hessian's own small eigenvalues.
+    #[test]
+    fn linear_drops_five_bent_drops_six() {
+        let line = model(
+            &["O", "C", "O"],
+            &[O, C, O],
+            vec![0.3, -0.2, -2.2, 0.3, -0.2, 0.0, 0.3, -0.2, 2.3],
+            1,
+        );
+        let modes = NormalModes::new(&line).unwrap();
+        assert!(modes.is_linear());
+        assert_eq!(modes.frequencies().len(), 4);
+        let bent = model(
+            &["O", "H", "H"],
+            &[O, H, H],
+            vec![0.0, 0.0, -0.124, 0.0, 1.43, 0.98, 0.0, -1.43, 0.98],
+            2,
+        );
+        let modes = NormalModes::new(&bent).unwrap();
+        assert!(!modes.is_linear());
+        assert_eq!(modes.frequencies().len(), 3);
+    }
+
+    /// A Hessian with a negative direction is refused, naming the mode.
+    #[test]
+    fn imaginary_mode_is_an_error() {
+        let mut h = bent();
+        // Lower the softest mode's ω² below zero: H − (ω₀² + ε) M^{½} l lᵀ M^{½}.
+        let modes = NormalModes::new(&h).unwrap();
+        let w0 = modes.frequencies()[0];
+        let l = modes.mode(0);
+        let d = h.geometry.len();
+        for i in 0..d {
+            for j in 0..d {
+                let s = (h.masses[i / 3] * h.masses[j / 3]).sqrt();
+                h.matrix[i * d + j] -= 2.0 * w0 * w0 * s * l[i] * l[j];
+            }
+        }
+        let e = NormalModes::new(&h).unwrap_err();
+        assert!(matches!(e, Error::Imaginary { mode: 0, omega_squared } if omega_squared < 0.0));
+        assert!(e.to_string().contains("normal mode 0"));
+    }
+
+    /// The acceptance run: 20000 samples of a seeded random positive-definite
+    /// Hessian at unequal masses. Each mode's position and momentum variance
+    /// is within 5 standard errors of `1/(2ω)` and `ω/2`, the standard error
+    /// of a variance σ² over n normal draws being `σ² √(2/(n − 1))`; each
+    /// cross-mode covariance (of q, p and q with p, in units of the two
+    /// σs) within 5 of its standard error `1/√n` of zero. Every sample has
+    /// net linear and angular momentum under 1e-10.
+    #[test]
+    fn wigner_sample_has_the_harmonic_moments() {
+        let h = bent();
+        let modes = NormalModes::new(&h).unwrap();
+        let w = modes.frequencies().to_vec();
+        let k = w.len();
+        assert_eq!(k, 6);
+        let d = h.geometry.len();
+        let l: Vec<Vec<f64>> = (0..k).map(|j| modes.mode(j)).collect();
+        let n = 20000;
+        // Per sample: q_j / σ_q and p_j / σ_p, 2k standardized values.
+        let mut z = vec![vec![0.0; 2 * k]; n];
+        for (s, row) in z.iter_mut().enumerate() {
+            let sample = modes.sample(42, s as u64);
+            let x = &sample.positions;
+            let p = &sample.momenta;
+            for c in 0..3 {
+                let net: f64 = (0..h.masses.len()).map(|a| p[3 * a + c]).sum();
+                assert!(net.abs() < 1e-10, "linear momentum {net:e}");
+            }
+            let j = angular_momentum(&centred(x, &h.masses), p);
+            assert!(j.iter().all(|c| c.abs() < 1e-10), "angular momentum {j:?}");
+            for m in 0..k {
+                let mut q = 0.0;
+                let mut pq = 0.0;
+                for i in 0..d {
+                    let sm = h.masses[i / 3].sqrt();
+                    q += l[m][i] * sm * (x[i] - h.geometry[i]);
+                    pq += l[m][i] * p[i] / sm;
+                }
+                row[m] = q * (2.0 * w[m]).sqrt();
+                row[k + m] = pq / (w[m] / 2.0).sqrt();
+            }
+        }
+        let nf = n as f64;
+        let mean: Vec<f64> = (0..2 * k)
+            .map(|a| z.iter().map(|r| r[a]).sum::<f64>() / nf)
+            .collect();
+        let cov = |a: usize, b: usize| {
+            z.iter()
+                .map(|r| (r[a] - mean[a]) * (r[b] - mean[b]))
+                .sum::<f64>()
+                / (nf - 1.0)
+        };
+        let variance_bound = 5.0 * (2.0 / (nf - 1.0)).sqrt();
+        let covariance_bound = 5.0 / nf.sqrt();
+        for a in 0..2 * k {
+            let v = cov(a, a);
+            assert!(
+                (v - 1.0).abs() < variance_bound,
+                "variance {a}: {v} against 1 ± {variance_bound}"
+            );
+            for b in a + 1..2 * k {
+                let c = cov(a, b);
+                assert!(
+                    c.abs() < covariance_bound,
+                    "covariance {a},{b}: {c} against 0 ± {covariance_bound}"
+                );
+            }
+        }
+    }
+
+    /// The seed and index alone fix a sample, and different indices differ.
+    #[test]
+    fn sample_depends_on_seed_and_index_alone() {
+        let modes = NormalModes::new(&bent()).unwrap();
+        let a = modes.sample(7, 3);
+        let _ = modes.sample(7, 2);
+        assert_eq!(modes.sample(7, 3), a);
+        assert_ne!(modes.sample(7, 4), a);
+        assert_ne!(modes.sample(8, 3), a);
+    }
+
+    /// The default table is the cited one; an override and an addition
+    /// take; an element with no width is refused by name; every TBF gets
+    /// the same per-coordinate widths.
+    #[test]
+    fn widths_table_and_override() {
+        let mut widths = Widths::default();
+        assert_eq!(widths.of("H"), Some(4.7));
+        assert_eq!(widths.of("C"), Some(22.7));
+        assert_eq!(widths.of("N"), Some(19.0));
+        assert_eq!(widths.of("O"), Some(12.2));
+        let symbols: Vec<String> = ["O", "H", "S"].map(String::from).to_vec();
+        assert_eq!(
+            widths.per_coordinate(&symbols),
+            Err(Error::UnknownElement("S".into()))
+        );
+        widths.set("H", 6.0);
+        widths.set("S", 16.7);
+        let per = widths.per_coordinate(&symbols).unwrap();
+        assert_eq!(per, vec![12.2, 12.2, 12.2, 6.0, 6.0, 6.0, 16.7, 16.7, 16.7]);
+        let modes = NormalModes::new(&model(
+            &["O", "H", "S"],
+            &[O, H, 58000.0],
+            vec![0.0, 0.0, 0.0, 1.8, 0.0, 0.0, -0.5, 2.6, 0.0],
+            3,
+        ))
+        .unwrap();
+        let g = modes.sample(1, 0).gaussian(&per);
+        assert_eq!(g.width, per);
+        assert_eq!(modes.sample(1, 1).gaussian(&per).width, per);
+    }
+}

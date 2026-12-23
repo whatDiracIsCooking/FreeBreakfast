@@ -8,6 +8,8 @@ pub mod basis;
 pub mod electronic;
 pub mod gaussian;
 pub mod grid;
+pub mod hessian;
+pub mod initial;
 pub mod model;
 pub mod quadrature;
 pub mod run;
