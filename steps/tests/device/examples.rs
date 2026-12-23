@@ -3432,8 +3432,15 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 const SHOWN_IN_A_COMMENT: [&str; 3] = ["input", "casscf.earlier_input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
-/// does, when its entry is dropped: none today.
-const EXAMPLE_TO_COME: [&str; 0] = [];
+/// does, when its entry is dropped: `[ccsd_hessian_amplitudes]`', planned
+/// by no config until `[ccsd]` with `[hessian]` lands, its example with it.
+// The issue that lands it: #4915.
+const EXAMPLE_TO_COME: [&str; 4] = [
+    "ccsd_hessian_amplitudes.tolerance",
+    "ccsd_hessian_amplitudes.max_iterations",
+    "ccsd_hessian_amplitudes.load",
+    "ccsd_hessian_amplitudes.write",
+];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

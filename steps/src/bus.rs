@@ -1077,6 +1077,8 @@ pub struct MainBus {
     pub(crate) ccsd_lambda: Slot<CcsdLambdaOutput>,
     pub(crate) ccsd_density: Slot<CcsdDensityOutput>,
     pub(crate) ccsd_response: Slot<CcsdResponseOutput>,
+    pub(crate) ccsd_hessian_amplitudes:
+        Slot<crate::steps::ccsd::hessian::amplitudes::CcsdHessianAmplitudesOutput>,
     pub(crate) eom: Slot<EomOutput>,
     pub(crate) eom_left: Slot<EomLeftOutput>,
     pub(crate) eom_transition: Slot<EomTransitionOutput>,
@@ -1289,6 +1291,7 @@ impl MainBus {
             ccsd_lambda: Slot::new(),
             ccsd_density: Slot::new(),
             ccsd_response: Slot::new(),
+            ccsd_hessian_amplitudes: Slot::new(),
             eom: Slot::new(),
             eom_left: Slot::new(),
             eom_transition: Slot::new(),

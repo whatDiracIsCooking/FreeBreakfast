@@ -3,4 +3,5 @@
 //! explicit pass at the gradient's store. `one_electron_hessian` over
 //! CCSD is the blanket impl at `Densities<Ccsd>`' D_rel and W.
 
+pub(crate) mod amplitudes;
 mod df;

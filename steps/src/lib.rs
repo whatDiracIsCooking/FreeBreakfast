@@ -114,6 +114,10 @@ pub use steps::ccsd::gradient::{
     CcsdDensityOutput, CcsdDensityStep, CcsdLambdaOutput, CcsdLambdaStep, CcsdResponseOutput,
     CcsdResponseStep,
 };
+pub use steps::ccsd::hessian::amplitudes::options::CcsdHessianAmplitudesTable;
+pub use steps::ccsd::hessian::amplitudes::{
+    CcsdHessianAmplitudesOutput, CcsdHessianAmplitudesStep,
+};
 pub use steps::ccsd::options::{CcsdLambdaTable, CcsdResponseTable, CcsdTable};
 pub use steps::ccsd::{CcsdOutput, CcsdStep};
 pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};

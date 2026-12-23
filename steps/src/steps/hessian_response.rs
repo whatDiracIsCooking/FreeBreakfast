@@ -278,9 +278,9 @@ impl HessianResponseOutput {
     /// U's frozen-active block, `U^x_cj = (F^(x)_cj + G(D^x)_cj − ε_j
     /// S^x_cj) / (ε_j − ε_c)` (`docs/mp2_hessian.md`, "The first-order
     /// response"), `n_frozen n_act × 3 n_atom` column-major, `U^x_cj` at
-    /// `c + n_frozen (j − n_frozen)` of column x, with `[mp2]
-    /// frozen_core`'s `n_frozen` orbitals and the `n_act` other occupied
-    /// ones. Empty unless the stacks are kept ([`Self::stacks`]) and an
+    /// `c + n_frozen (j − n_frozen)` of column x, with the run's method's
+    /// `frozen_core`, `[ccsd]`'s or `[mp2]`'s, `n_frozen` orbitals and the
+    /// `n_act` other occupied ones. Empty unless the stacks are kept ([`Self::stacks`]) and an
     /// orbital is frozen.
     #[must_use]
     pub fn frozen_active(&self) -> &[f64] {
@@ -377,13 +377,16 @@ impl HessianResponseOutput {
     }
 }
 
-/// The frozen orbitals of U's frozen-active block under `config`: `[mp2]
-/// frozen_core`'s count when a reader requests the stacks, else none.
+/// The frozen orbitals of U's frozen-active block under `config`: the
+/// run's method's `frozen_core` count, `[ccsd]`'s under `[ccsd]` and
+/// `[mp2]`'s otherwise, when a reader requests the stacks, else none.
 fn frozen(config: &Config, dims: &Dims, request: &ResponseRequest) -> usize {
-    if request.stacks {
-        config.options::<crate::Mp2Step>().frozen(dims)
-    } else {
+    if !request.stacks {
         0
+    } else if config.written::<crate::CcsdStep>() {
+        config.options::<crate::CcsdStep>().frozen(dims)
+    } else {
+        config.options::<crate::Mp2Step>().frozen(dims)
     }
 }
 
