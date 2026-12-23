@@ -251,17 +251,28 @@ hartree on `h2o_631g_cas22`. With it that case takes 124 iterations for 23, and
 (F − ⟨0|F|0⟩)|0⟩ in the CAS. S is quadratic in c, so that is the diagonal of
 Xᵀ(S[c + x] − S[c − x])X / 4: two more metrics and no higher RDM.
 
-**The macro-loop**, from the reference's c and t = 0:
+**The macro-loop**, from t = 0 and c the root of H_eff(0) = P_CAS H P_CAS of
+largest overlap with the reference's, normalised, that overlap positive:
 
 1. Build X, F and D at c; t̃ = `project`(t), t the raw amplitudes so far.
-2. Converge the amplitudes at c; E_amp = ⟨0|H̄|0⟩; t = `to_raw`(t̃).
+2. Solve for the amplitudes at c; E_amp = ⟨0|H̄|0⟩; t = `to_raw`(t̃).
 3. Diagonalise H_eff(t); take the root above, E_eig and c′.
-4. Stop when |E_eig − E_amp| < 1e-10 and ‖c′ − c‖₂ < 1e-8. Otherwise
-   c ← c′ and go to 1.
+4. Stop when |E_eig − E_amp| < 1e-10, ‖c′ − c‖₂ < 1e-8 and ‖R̃‖₂ < 1e-10.
+   Otherwise the next c is DIIS's over the last three c′, the error vector
+   c′ − c, normalised, and go to 1.
 
-A one-determinant CAS so stops after one macro-iteration. The most are 50.
-If the chosen root is complex (|Im| over 1e-10), the loop stops and says so
-in a field. `relax=False` stops after step 2.
+Step 2 need not go to 1e-10 while c moves: its tolerance is 1e-3 at first,
+then a hundredth of ‖c′ − c‖₂, between 1e-10 and 1e-3, in at most 30 updates.
+The start is a no-op where the reference is a CAS root. Where it is not,
+the update may not converge at the reference itself (on
+`h2o_631g_cas44_random` the Jacobian there has negative eigenvalues).
+`cas_root=False` starts there all the same: the cap on the updates lets c
+move on, and that case then converges too.
+
+A one-determinant CAS stops after one macro-iteration, its amplitudes
+converged to 1e-10 at once. The most are 50. If the chosen root is complex
+(|Im| over 1e-10), the loop stops and says so in a field. `relax=False` is
+step 2 alone, to 1e-10, at the reference's own c.
 
 ## Exact limits
 
@@ -375,7 +386,7 @@ class's shape (a class not in it is zero, one of size zero may be present).
 | `hbar.hbar(space, amps, c, h, g, order=None)` | H̄\|c⟩, `order` here one integer or None |
 | `hbar.energy(…)`, `hbar.raw_residual(…)` | The same arguments: a float, a dict as `amps` |
 | `hbar.heff(space, amps, h, g, order=None)` | H_eff over the CAS determinants, ci.ravel()'s order |
-| `solve.amplitudes(state, order=None, eta=1e-6)`, `solve.icmrccsd(state, order=None, eta=1e-6, relax=True)` | The solve and the macro-loop, `order` as "Truncation" has it |
+| `solve.amplitudes(state, order=None, eta=1e-6)`, `solve.icmrccsd(state, order=None, eta=1e-6, relax=True, *, cas_root=True, start=None, equations=None)` | The solve and the macro-loop, `order` as "Truncation" has it |
 | `solve.converge(state, equations, ci, eta=1e-6, start=None)` | The amplitude loop at any c; `equations` has `basis(ci, eta)`, `residual(amps, ci)`, `energy(amps, ci)` and `heff(amps)`, `solve.Determinants(state, order)` the oracle's |
 | `rdm.rdm(ci, nelec, rank, ordered)` | `ordered` False: dmn; True: Γn |
 | `wick`'s tensors | `h`, `g`, and `t_<class>` with the class's label order; Γn is `gamma<n>` with its interleaved labels |

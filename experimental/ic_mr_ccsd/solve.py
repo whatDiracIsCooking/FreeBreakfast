@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """The solve of `note/ic_mr_ccsd.md`, "The solve": the amplitude equations
-R~_k = <0|tau~_k^+ Hbar|0> = 0 at a fixed reference c.
+R~_k = <0|tau~_k^+ Hbar|0> = 0 at a fixed reference c, and the macro-loop
+that relaxes c with them.
 
-`amplitudes(state, order, eta)` solves them in determinants, `state` a
-`states.load` dict. `converge` is the loop alone. It is told what to solve
-by an object of four functions, `Determinants` the first, all of an active
-CI vector `ci` and raw amplitudes `amps`:
+`amplitudes(state, order, eta)` and `icmrccsd(state, order, eta)` do so in
+determinants, `state` a `states.load` dict. `converge` is the amplitude loop
+alone. Both loops are told what to solve by an object of four functions,
+`Determinants` the first, all of an active CI vector `ci` and raw amplitudes
+`amps`:
 
 - `basis(ci, eta)`: a `metric.Basis`;
 - `residual(amps, ci)`: the raw residual, a dict as `amps`;
@@ -20,6 +22,7 @@ one-body density: no determinant outside the CAS is in the loop.
 `energy`, the total one, e_const in it; `iterations`, the updates made;
 `history`, the residual's norm |R~| at the start and after each; `amps`,
 raw, and `t`, orthogonal, those of the last norm; `basis` and its `kept`.
+`icmrccsd` documents what it adds.
 """
 
 from __future__ import annotations
@@ -41,6 +44,18 @@ ITERATIONS = 200
 DIIS_VECTORS = 8
 # The least the preconditioner divides by, hartree.
 FLOOR = 0.1
+# The macro-loop's: its stopping rules on the two energies and on c, and the
+# most macro-iterations.
+ENERGY = 1e-10
+STEP = 1e-8
+MACRO = 50
+# While c still moves by some step, its amplitudes need |R~| under LOOSE and
+# under CLOSER times that step, in at most INNER updates.
+LOOSE = 1e-3
+CLOSER = 1e-2
+INNER = 30
+# c has few parameters: with more vectors the extrapolation fits their noise.
+DIIS_REFERENCES = 3
 
 
 class Determinants:
@@ -161,11 +176,11 @@ def denominators(state: dict, equations, ci, basis: metric.Basis) -> numpy.ndarr
 
 class Diis:
     """The combination, its coefficients adding up to one, of the last
-    `DIIS_VECTORS` vectors that has the least error."""
+    `most` vectors that has the least error."""
 
-    def __init__(self):
-        self.vectors = collections.deque(maxlen=DIIS_VECTORS)
-        self.errors = collections.deque(maxlen=DIIS_VECTORS)
+    def __init__(self, most: int):
+        self.vectors = collections.deque(maxlen=most)
+        self.errors = collections.deque(maxlen=most)
 
     def __call__(self, vector, error) -> numpy.ndarray:
         self.vectors.append(vector)
@@ -179,20 +194,30 @@ class Diis:
         return numpy.append(x, 1.0 - x.sum()) @ numpy.array(self.vectors)
 
 
-def converge(state: dict, equations, ci, eta: float = 1e-6, start=None) -> dict:
+def converge(
+    state: dict,
+    equations,
+    ci,
+    eta: float = 1e-6,
+    start=None,
+    tolerance: float = RESIDUAL,
+    most: int | None = None,
+) -> dict:
     """The amplitudes at the fixed active vector `ci`, from `start` (raw,
-    projected into the basis) or zero."""
+    projected into the basis) or zero, until |R~| < `tolerance` or after
+    `most` updates (ITERATIONS)."""
+    most = ITERATIONS if most is None else most
     basis = equations.basis(ci, eta)
     d = numpy.maximum(denominators(state, equations, ci, basis), FLOOR)
     t = numpy.zeros(basis.size) if start is None else basis.project(start)
-    diis, history = Diis(), []
+    diis, history = Diis(DIIS_VECTORS), []
     while True:
         amps = basis.to_raw(t)
         r = basis.to_orthogonal(equations.residual(amps, ci))
         history.append(float(numpy.linalg.norm(r)))
-        done = history[-1] < RESIDUAL
+        done = history[-1] < tolerance
         # A diverging solve ends where its numbers do.
-        if done or len(history) > ITERATIONS or not numpy.isfinite(history[-1]):
+        if done or len(history) > most or not numpy.isfinite(history[-1]):
             break
         t = diis(t - r / d, r / d)
     return {
@@ -210,3 +235,97 @@ def converge(state: dict, equations, ci, eta: float = 1e-6, start=None) -> dict:
 def amplitudes(state: dict, order=None, eta: float = 1e-6) -> dict:
     """The amplitudes at the state's own reference, from T = 0."""
     return converge(state, Determinants(state, order), state["ci"], eta)
+
+
+# ----------------------------------------------------------- the relaxation
+
+
+def root(matrix: numpy.ndarray, ci: numpy.ndarray) -> tuple[complex, numpy.ndarray]:
+    """H_eff's eigenvalue whose right eigenvector overlaps the most with
+    `ci`, and that vector, normalised, the overlap positive (its real part
+    where the eigenvalue is complex)."""
+    values, vectors = numpy.linalg.eig(matrix)
+    k = numpy.argmax(abs(ci.ravel() @ vectors) / numpy.linalg.norm(vectors, axis=0))
+    c = vectors[:, k].real
+    c = c / numpy.linalg.norm(c)
+    return complex(values[k]), numpy.copysign(1.0, ci.ravel() @ c) * c.reshape(ci.shape)
+
+
+def icmrccsd(
+    state: dict,
+    order=None,
+    eta: float = 1e-6,
+    relax: bool = True,
+    *,
+    cas_root: bool = True,
+    start: dict | None = None,
+    equations=None,
+) -> dict:
+    """The relaxed energy: the amplitudes at c, c the root of H_eff at those
+    amplitudes, until both stand still. `relax` False is `amplitudes`.
+
+    The first c is H_eff's root at T = 0, the CAS root of the largest overlap
+    with the state's (the state's own where that is a root); with `cas_root`
+    False it is the state's. `start`, an earlier result in the same or
+    nearly the same orbitals, gives c and the amplitudes instead.
+    `equations` replaces `Determinants(state, order)`.
+
+    The result is `amplitudes`' at the last c, with `converged` the whole
+    loop's and `iterations` every update made, and
+
+    - `ci`: that c, which `energy` = <0|Hbar|0> and `amps` belong to;
+    - `eigenvalue`: H_eff's root, total as `energy` is, None if not relaxed;
+    - `complex`: the root had |Im| over 1e-10, which ends the loop;
+    - `macro`: a dict per macro-iteration, `energy`, `eigenvalue`, `step` (the
+      norm of c's change), `iterations`, `residual`."""
+    equations = Determinants(state, order) if equations is None else equations
+    ci, amps = state["ci"], None
+    if start is not None:
+        ci, amps = start["ci"], start["amps"]
+    elif relax and cas_root and ci.size > 1:
+        ci = root(equations.heff({}), ci)[1]
+    if not relax:
+        out = converge(state, equations, ci, eta, amps)
+        extra = {"ci": ci, "eigenvalue": None, "complex": False, "macro": []}
+        return out | extra
+    # One determinant has nothing to relax.
+    tolerance, most = (LOOSE, INNER) if ci.size > 1 else (RESIDUAL, ITERATIONS)
+    macro, diis = [], Diis(DIIS_REFERENCES)
+    done = is_complex = False
+    while True:
+        out = converge(state, equations, ci, eta, amps, tolerance, most)
+        amps, residual = out["amps"], out["history"][-1]
+        row = {
+            "energy": out["energy"],
+            "eigenvalue": numpy.nan,
+            "step": numpy.nan,
+            "iterations": out["iterations"],
+            "residual": residual,
+        }
+        macro.append(row)
+        if not (numpy.isfinite(residual) and numpy.isfinite(out["energy"])):
+            break
+        value, new = root(equations.heff(amps), ci)
+        change = new - ci
+        row["eigenvalue"] = value.real + state["e_const"]
+        row["step"] = float(numpy.linalg.norm(change))
+        is_complex = abs(value.imag) > ENERGY
+        done = (
+            not is_complex
+            and abs(row["eigenvalue"] - row["energy"]) < ENERGY
+            and row["step"] < STEP
+            and residual < RESIDUAL
+        )
+        if done or is_complex or len(macro) == MACRO:
+            break
+        tolerance = max(RESIDUAL, min(LOOSE, CLOSER * row["step"]))
+        ci = diis(new.ravel(), change.ravel()).reshape(ci.shape)
+        ci = ci / numpy.linalg.norm(ci)
+    return out | {
+        "converged": done,
+        "iterations": sum(m["iterations"] for m in macro),
+        "ci": ci,
+        "eigenvalue": macro[-1]["eigenvalue"],
+        "complex": is_complex,
+        "macro": macro,
+    }
