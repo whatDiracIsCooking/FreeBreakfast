@@ -107,7 +107,7 @@ fn single(args: &[String]) -> Result<(), String> {
     let dir = config.run_dir(index);
     println!(
         "sample {index} of seed {} from {}, on state {}, mode {:?}, direction {:?}, dt {} to \
-         t = {}, {threads} PySCF threads, into {}",
+         t = {}, refinement {:?}, {threads} PySCF threads, into {}",
         config.sampling.seed,
         config.sampling.hessian.display(),
         config.dynamics.initial_state,
@@ -115,6 +115,7 @@ fn single(args: &[String]) -> Result<(), String> {
         config.dynamics.direction,
         config.dynamics.dt,
         config.dynamics.time,
+        config.dynamics.refine,
         dir.display()
     );
     let _ = fs::remove_file(dir.join(OUTCOME));
@@ -143,7 +144,8 @@ fn single(args: &[String]) -> Result<(), String> {
     let states = config.system.states;
     let text = format!(
         "populations {:?}\nnorm {:e}\nnorm_drift {:e}\nnorm_bound {:e}\ntbfs {}\nspawns {}\n\
-         refusals {}\nevaluations {}\ncoupling_evaluations {}\ncold_retries {}\nwall {wall:.1}\n",
+         refusals {}\nevaluations {}\ncoupling_evaluations {}\ncold_retries {}\n\
+         rejected_not_converged {}\nrejected_overlap {}\nrejected_energy {}\nwall {wall:.1}\n",
         outcome.populations(states),
         outcome.basis.norm(),
         outcome.norm_drift,
@@ -154,6 +156,9 @@ fn single(args: &[String]) -> Result<(), String> {
         counts.total,
         counts.coupling,
         retries,
+        outcome.rejections.not_converged,
+        outcome.rejections.overlap,
+        outcome.rejections.energy,
     );
     fs::write(dir.join(OUTCOME), &text).map_err(|e| format!("{}: {e}", dir.display()))?;
     print!("{text}");

@@ -17,6 +17,7 @@ use fb_aims::basis::{CENTROID_SCREEN, Coupling, Elements};
 use fb_aims::gaussian::Gaussian;
 use fb_aims::hessian::Hessian;
 use fb_aims::initial::{NormalModes, Widths};
+use fb_aims::refine::Refine;
 use fb_aims::run::{self, Counted, Ended, Files, Resumed};
 use fb_aims::spawn::{CAP, Direction, Spawning};
 use serde::{Deserialize, Deserializer};
@@ -88,6 +89,37 @@ pub struct Dynamics {
     /// `fb_aims::initial::Widths`' table.
     #[serde(default)]
     pub widths: BTreeMap<String, f64>,
+    /// `[dynamics.refine]`: each interval of `dt` refined when a substep is
+    /// refused (`fb_aims::refine`, #5420); absent, none.
+    #[serde(default)]
+    pub refine: Option<Refinement>,
+}
+
+/// `[dynamics.refine]`, each key `fb_aims::refine::Refine`'s and its
+/// default.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Refinement {
+    /// The most halvings, at least 1: the floor is `dt / 2^levels` (3).
+    #[serde(default = "levels")]
+    pub levels: usize,
+    /// The factor on a substep's Verlet estimate above which a TBF's energy
+    /// change refuses it (1; `inf`, never).
+    #[serde(default = "energy")]
+    pub energy: f64,
+    /// The level every interval starts at, at most `levels` (0).
+    #[serde(default = "least")]
+    pub least: usize,
+}
+
+impl From<Refinement> for Refine {
+    fn from(r: Refinement) -> Self {
+        Refine {
+            levels: r.levels,
+            energy: r.energy,
+            least: r.least,
+        }
+    }
 }
 
 /// Where the initial condition comes from.
@@ -143,6 +175,15 @@ fn cap() -> usize {
 }
 fn every() -> usize {
     5
+}
+fn levels() -> usize {
+    Refine::default().levels
+}
+fn energy() -> f64 {
+    Refine::default().energy
+}
+fn least() -> usize {
+    Refine::default().least
 }
 
 /// Why a configuration was refused or its run stopped.
@@ -233,6 +274,9 @@ impl Config {
         for (symbol, alpha) in &d.widths {
             positive(&format!("dynamics.widths.{symbol}"), *alpha)?;
         }
+        if let Some(r) = d.refine {
+            spawning::refine(r.into()).map_err(|e| format!("dynamics.refine.{e}"))?;
+        }
         Ok(())
     }
 
@@ -250,7 +294,8 @@ impl Config {
     }
 
     /// The run's settings: the file's mode, the elements at the centroid,
-    /// `Spawning::new` along the file's direction at its threshold and cap.
+    /// `Spawning::new` along the file's direction at its threshold and cap,
+    /// and the file's refinement.
     pub fn settings(&self) -> run::Settings {
         let d = &self.dynamics;
         run::Settings {
@@ -264,7 +309,7 @@ impl Config {
             time: d.time,
             elements: Elements::Centroid,
             substeps: 1,
-            refine: None,
+            refine: d.refine.map(Refine::from),
             selection: None,
         }
     }

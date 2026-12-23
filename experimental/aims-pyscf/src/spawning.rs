@@ -8,12 +8,17 @@
 //! gated test and the `spawn` binary take: a geometry beside the
 //! twisted-pyramidalised intersection and a momentum toward it. Atomic
 //! units.
+//!
+//! [`refine`] checks a step refinement (`fb_aims::refine`, #5426) the
+//! `[dynamics.refine]` table or the `spawn` binary's `--refine-*` flags
+//! give.
 
 use std::fmt;
 
 use fb_aims::basis::{Basis, CENTROID_SCREEN, Coupling, Elements};
 use fb_aims::electronic::Electronic;
 use fb_aims::gaussian::Gaussian;
+use fb_aims::refine::Refine;
 use fb_aims::run::{self, Settings};
 use fb_aims::spawn::{Direction, Spawning};
 
@@ -168,4 +173,28 @@ pub fn beside_seam(masses: &[f64]) -> (Vec<f64>, Vec<f64>) {
         }
     }
     (x, p)
+}
+
+/// `refine`, checked: `levels` at least 1, `least` at most `levels`, and
+/// `energy` positive (`inf` turns the energy trigger off).
+///
+/// # Errors
+///
+/// A value out of range, the message naming its key (`levels = 0: …`).
+pub fn refine(refine: Refine) -> Result<Refine, String> {
+    let Refine {
+        levels,
+        energy,
+        least,
+    } = refine;
+    if levels == 0 {
+        return Err("levels = 0: no halving allowed, at least 1".into());
+    }
+    if least > levels {
+        return Err(format!("least = {least}: past levels = {levels}"));
+    }
+    if energy.is_nan() || energy <= 0.0 {
+        return Err(format!("energy = {energy}: not a positive number"));
+    }
+    Ok(refine)
 }

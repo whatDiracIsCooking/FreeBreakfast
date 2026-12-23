@@ -1127,23 +1127,23 @@ mod the_aims_binary {
     use crate::config::{self, Begin, Config, Error};
     use crate::ensemble;
 
-    fn examples() -> PathBuf {
+    pub(super) fn examples() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("examples")
     }
 
-    fn example() -> String {
+    pub(super) fn example() -> String {
         fs::read_to_string(examples().join("ethylene.toml")).unwrap()
     }
 
     /// A fresh directory for `test`'s files.
-    fn scratch(test: &str) -> PathBuf {
+    pub(super) fn scratch(test: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fb-aims-pyscf-{test}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
     }
 
-    fn refusal(text: &str) -> String {
+    pub(super) fn refusal(text: &str) -> String {
         match Config::parse(text, &examples()) {
             Err(Error::Config(m)) => m,
             other => panic!("not refused: {other:?}"),
@@ -1324,7 +1324,7 @@ mod the_aims_binary {
     }
 
     /// `(t, values)` per line of the output file `name` in `dir`.
-    fn lines(dir: &Path, name: &str) -> Vec<Vec<f64>> {
+    pub(super) fn lines(dir: &Path, name: &str) -> Vec<Vec<f64>> {
         fs::read_to_string(dir.join(name))
             .unwrap()
             .lines()
@@ -1407,5 +1407,217 @@ mod the_aims_binary {
         );
         assert!(worst_energy <= 1e-8, "{worst_energy:e}");
         assert!(worst_population <= 1e-6, "{worst_population:e}");
+    }
+}
+
+/// `[dynamics.refine]` and the step refinement over `SaCasscf` (#5426;
+/// README, "Step refinement").
+mod refinement {
+    use std::fs;
+    use std::time::Instant;
+
+    use fb_aims::basis::Coupling;
+    use fb_aims::checkpoint::LATEST;
+    use fb_aims::gaussian::Gaussian;
+    use fb_aims::initial::Widths;
+    use fb_aims::refine::Refine;
+    use fb_aims::run::{self, Ended, Files, POPULATIONS, TBFS};
+    use fb_aims::spawn::Direction;
+
+    use super::the_aims_binary::{example, examples, lines, refusal, scratch};
+    use super::{THREADS, backend, settings};
+    use crate::Settings;
+    use crate::config::{self, Begin, Config};
+    use crate::electronic::SaCasscf;
+    use crate::spawning::{self, STATES};
+    use crate::trajectory::{momentum, per_coordinate};
+    use crate::{ethylene, hessian};
+
+    /// Absent, no refinement; a table, its keys over `Refine::default()`;
+    /// an unknown key, `levels = 0`, `least` past `levels` and a
+    /// non-positive `energy` refused naming the key.
+    #[test]
+    fn a_refine_table_is_read_and_checked_by_name() {
+        let text = example();
+        let c = Config::parse(&text, &examples()).unwrap();
+        assert_eq!(c.settings().refine, None);
+        let with = |table: &str| text.replace("\n[sampling]", &format!("\n{table}\n[sampling]"));
+        let s = Config::parse(&with("[dynamics.refine]"), &examples())
+            .unwrap()
+            .settings();
+        assert_eq!(s.refine, Some(Refine::default()));
+        let s = Config::parse(
+            &with("[dynamics.refine]\nlevels = 4\nenergy = inf\nleast = 1"),
+            &examples(),
+        )
+        .unwrap()
+        .settings();
+        assert_eq!(
+            s.refine,
+            Some(Refine {
+                levels: 4,
+                energy: f64::INFINITY,
+                least: 1,
+            })
+        );
+        let m = refusal(&with("[dynamics.refine]\nhalvings = 2"));
+        assert!(m.contains("unknown field `halvings`"), "{m}");
+        let m = refusal(&with("[dynamics.refine]\nlevels = 0"));
+        assert!(m.contains("dynamics.refine.levels = 0"), "{m}");
+        let m = refusal(&with("[dynamics.refine]\nleast = 4"));
+        assert!(
+            m.contains("dynamics.refine.least = 4: past levels = 3"),
+            "{m}"
+        );
+        let m = refusal(&with("[dynamics.refine]\nenergy = 0.0"));
+        assert!(m.contains("dynamics.refine.energy = 0"), "{m}");
+        let m = refusal(&with("[dynamics.refine]\nenergy = nan"));
+        assert!(m.contains("dynamics.refine.energy = NaN"), "{m}");
+    }
+
+    /// #5420's identity over the real backend: the example's sample 0 to
+    /// t = 60 at dt = 10 with `least = 1` (every interval two substeps of
+    /// 5), against the same sample at dt = 5 unrefined. At every point of
+    /// the coarse grid every TBF's classical and adiabatic energies agree
+    /// within 1e-8 hartree and the populations and norm within 1e-6: the
+    /// two runs evaluate the same geometries from the same carried points,
+    /// and differ only by PySCF's threaded sums, each point reconverged to
+    /// the polish's 1e-10 gradient and carried through the steps, the bar
+    /// of `a_resumed_pyscf_run_matches_the_uninterrupted_one`. No substep
+    /// is refused, no child is spawned (the shared points would then
+    /// differ), and the two make the same evaluations.
+    #[test]
+    fn a_refined_pyscf_run_is_the_finer_grid() {
+        if backend("a_refined_pyscf_run_is_the_finer_grid").is_none() {
+            return;
+        }
+        let root = scratch("refined");
+        let text = example().replace("time = 400.0", "time = 60.0");
+        let mut fine = Config::parse(&text, &examples()).unwrap();
+        fine.dynamics.dt = 5.0;
+        fine.output.dir = root.join("fine");
+        let refined = text.replace(
+            "\n[sampling]",
+            "\n[dynamics.refine]\nleast = 1\n\n[sampling]",
+        );
+        let mut coarse = Config::parse(&refined, &examples()).unwrap();
+        coarse.output.dir = root.join("coarse");
+        let settings = Settings {
+            threads: THREADS,
+            ..Settings::default()
+        };
+        let began = Instant::now();
+        let go = |c: &Config| {
+            let ran = config::run(c, 0, settings.clone(), Begin::Start, None).unwrap();
+            let Ended::Done(o) = ran.ended else {
+                panic!("no stop was set");
+            };
+            (o, ran.backend.count)
+        };
+        let (a, a_count) = go(&coarse);
+        let (b, b_count) = go(&fine);
+        println!(
+            "{} evaluations refined at dt = 10, {} at dt = 5; rejections {:?}; {:.1} s",
+            a_count.total,
+            b_count.total,
+            a.rejections,
+            began.elapsed().as_secs_f64()
+        );
+        assert_eq!(a.rejections.total(), 0, "{:?}", a.rejections);
+        assert!(a.spawns.is_empty() && b.spawns.is_empty());
+        assert_eq!(a_count, b_count);
+
+        let shared = |rows: Vec<Vec<f64>>| -> Vec<Vec<f64>> {
+            rows.into_iter()
+                .filter(|r| (r[0] / coarse.dynamics.dt).fract() == 0.0)
+                .collect()
+        };
+        let pa = lines(&coarse.run_dir(0), POPULATIONS);
+        let pb = shared(lines(&fine.run_dir(0), POPULATIONS));
+        assert_eq!(pa.len(), 7);
+        assert_eq!(pa.len(), pb.len());
+        let mut worst_population: f64 = 0.0;
+        for (x, y) in pa.iter().zip(&pb) {
+            assert_eq!(x[0], y[0]);
+            for (u, v) in x[1..].iter().zip(&y[1..]) {
+                worst_population = worst_population.max((u - v).abs());
+            }
+        }
+        let ta = lines(&coarse.run_dir(0), TBFS);
+        let tb = shared(lines(&fine.run_dir(0), TBFS));
+        assert_eq!(ta.len(), tb.len());
+        let d = 18;
+        let mut worst_energy: f64 = 0.0;
+        for (x, y) in ta.iter().zip(&tb) {
+            assert_eq!(x[..3], y[..3], "t, TBF and state");
+            for k in std::iter::once(3).chain(4 + 2 * d..x.len()) {
+                worst_energy = worst_energy.max((x[k] - y[k]).abs());
+            }
+        }
+        println!(
+            "at the {} shared points: worst energy difference {worst_energy:.3e} hartree, worst \
+             population or norm difference {worst_population:.3e}",
+            pa.len()
+        );
+        assert!(worst_energy <= 1e-8, "{worst_energy:e}");
+        assert!(worst_population <= 1e-6, "{worst_population:e}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Not gated (README, "Step refinement"): #5189's TBF, one on S1 from
+    /// `hessian::ethylene_s0()` with `trajectory::momentum`'s 0.01 hartree
+    /// of seed 5189, through `fb_aims::run` at dt = 10 to t = 1000 with
+    /// spawning on and refinement at `Refine::default()`. Prints the time
+    /// it reaches, the rejections by trigger, or the floor's error; its
+    /// populations and TBFs per point are in the directory it names, and
+    /// a run cut short is resumed there from its checkpoint (every 5
+    /// points) by the same command.
+    #[test]
+    #[ignore = "by hand: #5189's TBF on S1 refined, minutes of PySCF"]
+    fn one_tbf_on_s1_from_planarity_refined() {
+        let pyscf = backend("one_tbf_on_s1_from_planarity_refined").unwrap();
+        let problem = ethylene::problem();
+        let masses = per_coordinate(&hessian::masses(&pyscf, &problem.symbols).unwrap());
+        let widths = Widths::default().per_coordinate(&problem.symbols).unwrap();
+        let p0 = momentum(&masses, 0.01, 5189);
+        let gaussian = Gaussian::new(hessian::ethylene_s0(), p0, 0.0, widths);
+        let mut sa = SaCasscf::new(pyscf, problem, settings());
+        let settings = run::Settings {
+            refine: Some(Refine::default()),
+            ..spawning::settings(10.0, 1000.0, Coupling::Vector, Direction::Coupling)
+        };
+        let files = Files {
+            dir: std::env::temp_dir().join("fb-aims-pyscf-planarity"),
+            every: 5,
+            stop: None,
+        };
+        let began = Instant::now();
+        let wall = || began.elapsed().as_secs_f64();
+        let ended = if files.dir.join(LATEST).exists() {
+            println!("resuming in {}", files.dir.display());
+            run::resume(&mut sa, &files).map(|(ended, _)| ended)
+        } else {
+            println!("starting in {}", files.dir.display());
+            let basis = spawning::basis(&mut sa, gaussian, 1, &masses, &settings).unwrap();
+            run::start(&mut sa, basis, STATES, &settings, &files)
+        };
+        match ended {
+            Ok(Ended::Stopped { .. }) => unreachable!("no stop was set"),
+            Ok(Ended::Done(o)) => println!(
+                "reached t = 1000: {} TBFs, {} spawns, rejections {:?}, populations {:?}, {} \
+                 retried cold; {:.1} s",
+                o.basis.tbfs().len(),
+                o.spawns.len(),
+                o.rejections,
+                o.populations(STATES),
+                sa.retries(),
+                wall()
+            ),
+            Err(e) => println!(
+                "stopped: {e}; {} retried cold; {:.1} s",
+                sa.retries(),
+                wall()
+            ),
+        }
     }
 }
