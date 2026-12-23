@@ -36,7 +36,7 @@ One row per module of the milestone; each module's issue fills its own.
 | [`space.py`](space.py) | #5802 | The determinant space: strings over core, active and virtual orbitals with no cap (or one), E_pq, H, the CAS embedding, in PySCF's order and signs. Against `caspt2_reference.Strings` at the cap: equal entry for entry; H\|c⟩ against PySCF's: at most 2.2e-15 of the norm. H on 245,025 determinants: 0.4 s, 0.6 GB. |
 | `outside/` | #5803 | not built yet |
 | `states.py` | #5804 | not built yet |
-| `operators.py` | #5805 | not built yet |
+| [`operators.py`](operators.py) | #5805 | The manifold (classes, labels, weights), every τ_ρ\|c⟩, T, T† and e^(±T) on a state, and all ⟨c\|τ_ρ†\|x⟩ at once (`project_t`), the raw residual's form. T is split by spin into two matrices over strings and one contraction over generator pairs. On 245,025 determinants T takes 0.02 to 0.04 s, a whole e^T 0.2 to 0.4 s and `project_t` 0.01 to 0.02 s; the functions equal `caspt2_reference`'s bit for bit after `Sr`'s δ term. |
 | `rdm.py` | #5806 | not built yet |
 | `wick.py` | #5807 | not built yet |
 | `metric.py` | #5808 | not built yet |
