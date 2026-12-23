@@ -36,7 +36,7 @@
 //!   `s(ν_BA) = 1 − s(ν_AB)`, so `d s(ν_BA) = −d s(ν_AB)`;
 //! - the cell product, each factor's derivative times the others, never a
 //!   quotient by a factor that may vanish:
-//!   `dP_A = Σ_{B≠A} (Π_{C≠A,B} s(ν_AC)) d s(ν_AB)`;
+//!   `dP_A = Σ_{B≠A} O_AB d s(ν_AB)`, `O_AB = Π_{C≠A,B} s(ν_AC)`;
 //! - the weight, with `Z = Σ_B P_B`:
 //!   `dw_P = (dP_P − w_P dZ) / Z`, `dZ = Σ_A dP_A`.
 //!
@@ -47,11 +47,37 @@
 //! the same under both. Under SSF a pair at `|ν_AB| >= a` has `s` exactly
 //! 0 or 1 and `ds` exactly 0 ([`crate::ssf`]), so it contributes nothing
 //! to any derivative.
+//!
+//! **The others' product, by running products.** `O_AB` is the product of
+//! A's factors before B times that of those after it (`s(ν_AA)` taken as
+//! 1), so A's N suffix products, formed once, and a running prefix give
+//! every B's in O(1), as [`crate::becke_d2`]'s module doc takes them for
+//! its dual numbers, and no factor is divided out. One point's `dw_P` is
+//! then O(N²): the pair factors, each O(1), and per atom O(N) for its
+//! products.
+//!
+//! **Over a list of nuclei.** One per-point routine computes all of the
+//! above over a list of nuclei, the parent among them, each pair's `R_AB`
+//! and `a_AB` the whole molecule's [`Becke`]'s: the dense
+//! [`weight_d1`](crate::becke_d1::weight_d1) gives it every nucleus, and
+//! [`weight_d1_local`](crate::becke_d1::weight_d1_local) each point's
+//! neighbour list ([`crate::neighbours`]), writing the list's `3n` values
+//! in that module's layout. The two agree: every nucleus off a list is
+//! dead and meets every live nucleus in a factor of exactly 1, and every
+//! listed dead nucleus has a listed witness ([`crate::neighbours`]'s
+//! module doc), so each product, each live `O_AB`, `Z` and `w_P` are the
+//! same floats over the list as over every nucleus. A dead A's `O_AB` may
+//! differ (its only listed killer may be B), but then `ν_AB >= a` and
+//! `ds(ν_AB)` is exactly 0; every other term the dense sum adds is a
+//! product with an exact 0. So the local derivative is the dense one's
+//! listed blocks, and the dense one is exactly 0 at every unlisted
+//! nucleus.
 
 use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
 use crate::becke::{Becke, Scheme, cell, mu, nu, polynomial};
+use crate::neighbours::Neighbours;
 use crate::ssf;
 
 /// A grid point riding on its parent atom: it sits at
@@ -104,7 +130,8 @@ pub fn mu_d1(x_a: [f64; 3], x_b: [f64; 3], r_ab: f64) -> [[f64; 3]; 3] {
 /// partition by `scheme` ([`Becke::new`]'s three arguments), dense
 /// and point-major: point i's derivative along coordinate k of nucleus C is
 /// element `i * 3 * natm + 3 * C + k`. Parallel over points on the caller's
-/// rayon pool. A charge past the radii table is [`Becke::new`]'s error.
+/// rayon pool; one point is O(N²), by the running products of the module
+/// doc. A charge past the radii table is [`Becke::new`]'s error.
 ///
 /// # Panics
 ///
@@ -126,93 +153,194 @@ pub fn weight_d1(
     if natm == 0 {
         return Ok(out);
     }
+    let every: Vec<usize> = (0..natm).collect();
     out.par_chunks_mut(n3).zip(points).for_each_init(
         || Scratch::new(natm),
-        |scratch, (row, point)| point_d1(&becke, nuclei, *point, scratch, row),
+        |scratch, (row, point)| {
+            point_d1(
+                &becke,
+                nuclei,
+                &every,
+                point.parent,
+                point.offset,
+                scratch,
+                row,
+            );
+        },
     );
     Ok(out)
 }
 
-/// One point's buffers: the offsets `x_X`, the cell factors `s(ν_AB)`
-/// (row-major `natm × natm`, the diagonal 1), the products, and `dZ`.
+/// The derivative of every riding point's weight `w_parent` with respect to
+/// the coordinates of the nuclei in its list of `lists` only (built by
+/// [`Neighbours::new`] over the same nuclei, scheme and points), in
+/// [`crate::neighbours`]'s layout: point i's derivative along coordinate k
+/// of the j-th nucleus of its list is element `3 (offsets[i] + j) + k`.
+/// Each block equals [`weight_d1`]'s for that nucleus (module doc), whose
+/// other blocks are exactly 0. Parallel over points on the caller's rayon
+/// pool; one point is O(n²) in its list's length n. A charge past the
+/// radii table is [`Becke::new`]'s error.
+///
+/// # Panics
+///
+/// As [`Becke::new`]; if `lists` is not one list per point, or a list's
+/// recorded parent is not its point's parent.
+pub fn weight_d1_local(
+    charges: &[u32],
+    nuclei: &[[f64; 3]],
+    scheme: Scheme,
+    points: &[Riding],
+    lists: &Neighbours,
+) -> Result<Vec<f64>> {
+    let becke = Becke::new(charges, nuclei, scheme)?;
+    assert_eq!(lists.points(), points.len(), "one list per point");
+    assert!(
+        points
+            .iter()
+            .enumerate()
+            .all(|(i, q)| lists.list(i).get(lists.parent(i)) == Some(&q.parent)),
+        "every list's parent is its point's"
+    );
+    let mut out = vec![0.0; 3 * lists.offsets().last().copied().unwrap_or(0)];
+    let mut rows = Vec::with_capacity(points.len());
+    let mut rest = out.as_mut_slice();
+    for i in 0..points.len() {
+        let (row, tail) = rest.split_at_mut(3 * lists.list(i).len());
+        rows.push(row);
+        rest = tail;
+    }
+    let n_max = lists.n_max();
+    rows.into_par_iter().enumerate().for_each_init(
+        || Scratch::new(n_max),
+        |scratch, (i, row)| {
+            let point = points[i];
+            point_d1(
+                &becke,
+                nuclei,
+                lists.list(i),
+                lists.parent(i),
+                point.offset,
+                scratch,
+                row,
+            );
+        },
+    );
+    Ok(out)
+}
+
+/// One canonical pair (a > b, list positions): `s(ν_ab)`, its derivative
+/// in `μ_ab`, `ds/dν ν'(μ)`, and `μ_ab`'s partials ([`mu_d1`]).
+#[derive(Clone, Copy)]
+struct Pair {
+    s: f64,
+    ds: f64,
+    grad: [[f64; 3]; 3],
+}
+
+/// One point's buffers, for lists of up to `n` nuclei: the offsets `x_X`,
+/// the canonical pairs (row-major `n × n`, the entry for a > b used), the
+/// products, `dZ`, and one atom's suffix products (`n + 1`).
 struct Scratch {
     x: Vec<[f64; 3]>,
-    s: Vec<f64>,
+    pairs: Vec<Pair>,
     products: Vec<f64>,
     dz: Vec<f64>,
+    suffix: Vec<f64>,
 }
 
 impl Scratch {
-    fn new(natm: usize) -> Self {
+    fn new(n: usize) -> Self {
+        let empty = Pair {
+            s: 1.0,
+            ds: 0.0,
+            grad: [[0.0; 3]; 3],
+        };
         Self {
-            x: vec![[0.0; 3]; natm],
-            s: vec![1.0; natm * natm],
-            products: vec![1.0; natm],
-            dz: vec![0.0; 3 * natm],
+            x: vec![[0.0; 3]; n],
+            pairs: vec![empty; n * n],
+            products: vec![1.0; n],
+            dz: vec![0.0; 3 * n],
+            suffix: vec![1.0; n + 1],
         }
     }
 }
 
-/// `dw_P` of one riding point into `row` (`3 natm`), the module doc's
-/// formulas in order.
-fn point_d1(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch, row: &mut [f64]) {
-    let natm = nuclei.len();
+/// `dw_P` of one riding point over the nuclei `list`, its parent at
+/// position `parent` and its offset `offset`, into `row` (`3 n`, block j
+/// for `list[j]`): the module doc's formulas in order, the others' products
+/// by running products.
+fn point_d1(
+    becke: &Becke,
+    nuclei: &[[f64; 3]],
+    list: &[usize],
+    parent: usize,
+    offset: [f64; 3],
+    t: &mut Scratch,
+    row: &mut [f64],
+) {
+    let n = list.len();
     let [cell, cell_d1]: [fn(f64) -> f64; 2] = match becke.scheme() {
         Scheme::OriginalBecke => [cell, cell_d1],
         Scheme::Ssf => [ssf::cell, ssf::cell_d1],
     };
-    let p = point.parent;
-    let r = [0, 1, 2].map(|k| nuclei[p][k] + point.offset[k]);
-    for (x, nucleus) in t.x.iter_mut().zip(nuclei) {
-        *x = [0, 1, 2].map(|k| r[k] - nucleus[k]);
+    let p = parent;
+    let r = [0, 1, 2].map(|k| nuclei[list[p]][k] + offset[k]);
+    for (x, &c) in t.x.iter_mut().zip(list) {
+        *x = [0, 1, 2].map(|k| r[k] - nuclei[c][k]);
     }
-    // s(ν_AB) for every ordered pair, and P_A.
-    t.products.fill(1.0);
-    for a in 0..natm {
+    // s(ν_ab) and its derivative for every canonical pair, and P_a.
+    t.products[..n].fill(1.0);
+    for a in 0..n {
         for b in 0..a {
-            let m = mu(norm(t.x[a]), norm(t.x[b]), becke.distance(a, b));
-            let s = cell(nu(m, becke.adjust(a, b)));
-            t.s[a * natm + b] = s;
-            t.s[b * natm + a] = 1.0 - s;
-            t.products[a] *= s;
-            t.products[b] *= 1.0 - s;
+            let r_ab = becke.distance(list[a], list[b]);
+            let m = mu(norm(t.x[a]), norm(t.x[b]), r_ab);
+            let a_ab = becke.adjust(list[a], list[b]);
+            let v = nu(m, a_ab);
+            let pair = Pair {
+                s: cell(v),
+                ds: cell_d1(v) * nu_d1(m, a_ab),
+                grad: mu_d1(t.x[a], t.x[b], r_ab),
+            };
+            t.products[a] *= pair.s;
+            t.products[b] *= 1.0 - pair.s;
+            t.pairs[a * n + b] = pair;
         }
     }
-    let z: f64 = t.products.iter().sum();
+    let z: f64 = t.products[..n].iter().sum();
     let w = t.products[p] / z;
-    // dZ and dP_P, pair by pair: d s(ν_AB) = s'(ν) ν'(μ) dμ_AB enters P_A
-    // with the other factors of A and P_B with the other factors of B and
-    // its sign flipped.
+    // dZ and dP_P, atom by atom: dP_a = Σ_c O_ac d s(ν_ac), with O_ac the
+    // running prefix times the suffix, and d s(ν_ac) the canonical pair's,
+    // its sign flipped for a < c, through dμ at its columns a, c and P.
     row.fill(0.0);
-    t.dz.fill(0.0);
-    for a in 0..natm {
-        for b in 0..a {
-            let r_ab = becke.distance(a, b);
-            let m = mu(norm(t.x[a]), norm(t.x[b]), r_ab);
-            let a_ab = becke.adjust(a, b);
-            let ds = cell_d1(nu(m, a_ab)) * nu_d1(m, a_ab);
-            let others = |x: usize, y: usize| -> f64 {
-                (0..natm)
-                    .filter(|&c| c != x && c != y)
-                    .map(|c| t.s[x * natm + c])
-                    .product()
-            };
-            let c_a = others(a, b) * ds;
-            let c_b = -others(b, a) * ds;
-            let c_p = if p == a {
-                c_a
-            } else if p == b {
-                c_b
-            } else {
-                0.0
-            };
-            let g = mu_d1(t.x[a], t.x[b], r_ab);
-            for (column, grad) in [(a, g[0]), (b, g[1]), (p, g[2])] {
-                for k in 0..3 {
-                    t.dz[3 * column + k] += (c_a + c_b) * grad[k];
-                    row[3 * column + k] += c_p * grad[k];
+    t.dz[..3 * n].fill(0.0);
+    for a in 0..n {
+        let factor = |c: usize| -> f64 {
+            match c.cmp(&a) {
+                std::cmp::Ordering::Less => t.pairs[a * n + c].s,
+                std::cmp::Ordering::Equal => 1.0,
+                std::cmp::Ordering::Greater => 1.0 - t.pairs[c * n + a].s,
+            }
+        };
+        t.suffix[n] = 1.0;
+        for c in (0..n).rev() {
+            t.suffix[c] = factor(c) * t.suffix[c + 1];
+        }
+        let mut prefix = 1.0;
+        for c in 0..n {
+            if c != a {
+                let (x, y, sign) = if a > c { (a, c, 1.0) } else { (c, a, -1.0) };
+                let q = &t.pairs[x * n + y];
+                let coefficient = sign * q.ds * prefix * t.suffix[c + 1];
+                for (column, grad) in [(x, q.grad[0]), (y, q.grad[1]), (p, q.grad[2])] {
+                    for k in 0..3 {
+                        t.dz[3 * column + k] += coefficient * grad[k];
+                        if a == p {
+                            row[3 * column + k] += coefficient * grad[k];
+                        }
+                    }
                 }
             }
+            prefix *= factor(c);
         }
     }
     for (d, dz) in row.iter_mut().zip(&t.dz) {
