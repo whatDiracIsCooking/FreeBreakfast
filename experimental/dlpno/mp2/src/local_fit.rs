@@ -116,8 +116,9 @@ fn gather(slab: &Slab<'_>, paos: &[usize], aux: &[usize], transpose: bool) -> Ve
 }
 
 /// Each of `wanted`'s positions in `list`, `list` in any order; a missing
-/// member's is `list.len()`.
-fn positions(list: &[usize], wanted: &[usize]) -> Vec<usize> {
+/// member's is `list.len()`. `list` is duplicate-free.
+#[must_use]
+pub fn positions(list: &[usize], wanted: &[usize]) -> Vec<usize> {
     let mut sorted: Vec<(usize, usize)> = list.iter().copied().zip(0..).collect();
     sorted.sort_unstable();
     wanted
@@ -131,6 +132,7 @@ fn positions(list: &[usize], wanted: &[usize]) -> Vec<usize> {
 }
 
 /// Whether every member of `wanted` is in `list`.
-fn contains(list: &[usize], wanted: &[usize]) -> bool {
+#[must_use]
+pub fn contains(list: &[usize], wanted: &[usize]) -> bool {
     positions(list, wanted).iter().all(|&p| p < list.len())
 }
