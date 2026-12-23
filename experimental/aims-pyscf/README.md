@@ -1,6 +1,6 @@
 # aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
-A host-only experiment (milestone 97, #5181, #5182, #5185): PySCF run inside the
+A host-only experiment (milestone 97, #5181, #5182, #5185, #5189): PySCF run inside the
 Rust process through PyO3, with no worker process and no wire format. Each
 call gives the N state energies of a state-averaged CASSCF (equal weights),
 and as asked the gradients of some states, the derivative couplings of ordered
@@ -27,6 +27,8 @@ backend", below).
 | `electronic::SaCasscf` | `fb_aims::electronic::Electronic` and `Persist` over `evaluate` ("The backend") |
 | `ethylene` | The probe's and the tests' molecule: SA-2-CASSCF(2,2)/6-31G*, D2h geometry, seeded displacements |
 | `src/bin/probe.rs` | The timings below: `cargo run --release --locked --bin probe [threads]` |
+| `trajectory` | One TBF on one state over `SaCasscf`: `momentum` (the seeded start), `begin`, `advance`, each giving a `Record` ("One TBF") |
+| `src/bin/trajectory.rs` | One TBF on ethylene, a line per step ("One TBF") |
 
 Calls are made one at a time: `evaluate` holds a process-wide mutex across
 the PySCF call, since PySCF releases the GIL inside its C code. Nothing wraps
@@ -367,6 +369,78 @@ probe's 2 s; an idle machine should take about 75 s.
 The binary's `ω` for the record, cm⁻¹: 887, 1264, 1343, 1441, 1473, 1606,
 1775, 2684, 3321, 3341, 3399, 3425 (SA-CASSCF(2,2), no scaling).
 
+## One TBF (`trajectory`, `cargo run --release --locked --bin trajectory`, #5189)
+
+`fb_aims`' `Tbf` on one adiabatic state of ethylene over `SaCasscf`,
+stepped by velocity Verlet, each step's CASSCF warm from the last point
+(`Settings::carry`), with the step's overlap taken against it and the
+states' signs fixed by `Tbf`. No coupling is stored: one TBF on one
+surface needs none, so a step is one CASSCF, one gradient kernel and one
+overlap.
+
+- `trajectory::momentum(masses, kinetic, seed)`: `P_k = √m_k u_k`, `u_k`
+  uniform in `[−1, 1]` (ChaCha8, seeded), the centre of mass's momentum
+  removed, scaled to `kinetic` hartree. The angular momentum is left: a
+  rotation conserves the energy as well.
+- `begin` (a cold call, from the RHF) and `advance` (one step) return a
+  `Record`: the potential, kinetic and total energy, the CASSCF's macro
+  iterations (`SaCasscf::iterations`, the last call's, since the trait's
+  `Point` does not carry them), the wall time and the overlap's diagonal.
+- **The binary**: `--state` (1), `--dt` (10 a.u.), `--steps` (20),
+  `--kinetic` (0.01 hartree), `--seed` (5189), `--threads` (2),
+  `--geometry <file>` (18 numbers, bohr, `ethylene::geometry()`'s atom
+  order; `hessian::ethylene_s0()` without it) and `--width S=α` (an
+  element's width over `fb_aims::initial::Widths`' table, H 4.7 and C 22.7
+  bohr⁻²; the widths do not enter one TBF's motion). Masses are
+  `hessian::masses`. A line per step, then the run's drift, largest
+  excursion, iterations (and one cold call at the last geometry, for its
+  count), smallest overlap diagonal and seconds per step.
+
+**The test** (`tests::one_tbf::energy_is_conserved_on_s1_of_ethylene`, in
+the default run): from `ethylene_s0()` with the seeded 0.01 hartree on S1,
+12 steps of 10 a.u. and 24 of 5 a.u. from one cold start, 37 calls. The
+bar is velocity Verlet's leading-order excursion, `2 Δt² max|H₂|` with
+`|H₂| ≤ |vᵀ∇∇E v|/12 + ∇Eᵀ M⁻¹ ∇E/24` (as in `fb_aims`' own
+trajectory tests), the curvature along the path from the largest force
+change per step, `v̄ · Δ∇E / Δt` with `v̄` the step's mean velocity, so no
+extra call. The excursion must be within it (and at least 1e-3 of it, so
+the bar is not vacuous), the Δt = 5 excursion over the same 120 a.u.
+smaller by 3 to 5 (`dt²`: 4), and every step's overlap diagonal above 0.9
+(a smaller one fails naming the step, the state and Δt).
+
+Checked (2026-12-23), debug, `OMP_NUM_THREADS=2`, 2 PySCF threads, this
+container's `nproc` 2, load average about 1: the excursion at Δt = 10 is
+4.31e-6 hartree against the estimate 4.03e-5 (0.107 of it); at Δt = 5,
+1.10e-6 (estimate 1.04e-5); ratio 3.91. Smallest overlap diagonal
+0.99835. Cold start 4 macro iterations; warm mean 5.08 (Δt = 10) and
+5.00 (Δt = 5). 82.6 s alone; the crate's whole `cargo test --locked`,
+debug, 12 pass and 1 ignored (`ethylene_s0_hessian`) in 271 s.
+
+**The longer run, by hand** (release, `OMP_NUM_THREADS=2`, `--threads
+2`, load average 1.3 to 2.0, the container's `nproc` 2), seed 5189,
+0.01 hartree from `ethylene_s0()`, Δt = 10:
+
+| | S1, `--steps 200` | S0, `--state 0 --steps 200` |
+|---|---|---|
+| Steps taken | 20 (200 a.u.); step 21's CASSCF hit its cap, `NotConverged` | 200 (2000 a.u.) |
+| Drift (last − first total) | −2.76e-5 hartree | 4.75e-6 hartree |
+| Largest excursion | 2.76e-5 | 2.69e-5 |
+| Macro iterations, cold | 4 at the start | 4 at the start, 6 at the last geometry |
+| Macro iterations, warm mean | 7.85 (5 to step 11, then 6, …, 22, 28) | 4.93 |
+| Seconds per step | 2.24 | 2.26 (455 s in all) |
+| Smallest overlap diagonal | 0.99788 | 0.99901 |
+
+On S1 the ππ* state falls steeply from the planar S0 minimum (toward
+the twist the ππ* state is known to take; the geometry was not
+analysed here), its potential 0.046 hartree down in 200 a.u. (the kinetic energy from 0.010 to 0.056),
+and the CASSCF's iterations climb from step 12 until step 21's is capped
+at 100 macro iterations: a single adiabatic TBF on S1 from planarity
+leaves the region this backend converges in within about 5 fs. The
+gated test's 120 a.u. stay inside it (5 or 6 iterations). On S0 the
+excursion is bounded, oscillating with the motion, and warm starts take
+about the cold count: as the probe found, at a step's displacement the
+warm start saves no iterations.
+
 ## Build and run
 
 The toolchain is `~/.cargo` from rustup, or the image's `/opt/rust`.
@@ -385,6 +459,7 @@ export OMP_NUM_THREADS=2
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin probe
+cargo run --release --locked --bin trajectory -- --steps 200
 ```
 
 - **In the devcontainer**: `/opt/venv` is the image's `uv sync --frozen`

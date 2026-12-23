@@ -693,3 +693,169 @@ mod through_the_trait {
         );
     }
 }
+
+/// One TBF on S1 of ethylene from its S0 minimum (#5189, README, "One
+/// TBF"): energy conservation against Verlet's estimate, its `dt²` law, and
+/// no root flip.
+mod one_tbf {
+    use fb_aims::gaussian::Gaussian;
+    use fb_aims::initial::Widths;
+    use fb_aims::trajectory::Tbf;
+
+    use super::{backend, settings};
+    use crate::electronic::SaCasscf;
+    use crate::trajectory::{Record, advance, begin, momentum, per_coordinate};
+    use crate::{Converged, ethylene, hessian};
+
+    /// S1, the ππ* state, as the issue asks.
+    const STATE: usize = 1;
+    /// The issue's coarse step, a.u.; the halving check takes `DT / 2`.
+    const DT: f64 = 10.0;
+    /// 12 steps of `DT` and 24 of `DT / 2`, 120 a.u. each, from one cold
+    /// start: 37 calls at about 2.4 s (with the overlap and the polish; 2
+    /// PySCF threads, `nproc` 2), about 90 s, under the issue's two minutes.
+    const STEPS: usize = 12;
+    /// The seeded start's kinetic energy, hartree, and its seed.
+    const KINETIC: f64 = 0.01;
+    const SEED: u64 = 5189;
+    /// No root flip on this path: every step's `U_JJ` is above this.
+    const OVERLAP_BAR: f64 = 0.9;
+
+    /// What a step leaves for the checks: its record, the centre and the
+    /// gradient of the TBF's state.
+    struct Taken {
+        record: Record,
+        centre: Vec<f64>,
+        gradient: Vec<f64>,
+    }
+
+    fn taken(tbf: &Tbf<Converged>, record: Record) -> Taken {
+        Taken {
+            record,
+            centre: tbf.gaussian().centre.clone(),
+            gradient: tbf.point().gradient(STATE).unwrap().to_vec(),
+        }
+    }
+
+    /// `steps` steps of `dt` from `start`, its first point included.
+    fn path(
+        backend: &mut SaCasscf,
+        mut tbf: Tbf<Converged>,
+        first: &Record,
+        dt: f64,
+        steps: usize,
+    ) -> Vec<Taken> {
+        let mut out = vec![taken(&tbf, first.clone())];
+        for n in 1..=steps {
+            let record =
+                advance(backend, &mut tbf, dt).unwrap_or_else(|e| panic!("dt {dt}, step {n}: {e}"));
+            out.push(taken(&tbf, record));
+        }
+        out
+    }
+
+    /// The largest `|E_n − E_0|`.
+    fn excursion(path: &[Taken]) -> f64 {
+        let e0 = path[0].record.total();
+        path.iter()
+            .map(|t| (t.record.total() - e0).abs())
+            .fold(0.0, f64::max)
+    }
+
+    /// Velocity Verlet's leading-order excursion, `2 Δt² max|H₂|` with
+    /// `|H₂| ≤ |vᵀ∇∇E v|/12 + ∇Eᵀ M⁻¹ ∇E/24` (`fb_aims::trajectory`'s
+    /// `check_energy`; Hairer, Lubich & Wanner 2006, IX.8). The curvature
+    /// along the path is the largest force change per step: with the
+    /// step's mean velocity `v̄ = (x_{n+1} − x_n)/Δt` (exact in Verlet),
+    /// `vᵀ∇∇E v ≈ v̄ · (∇E_{n+1} − ∇E_n)/Δt`, which costs no call. Its
+    /// error is the next order in `Δt`, `(ω Δt)²` relative, about 2e-2 at
+    /// the C–H stretch's ω = 0.0155 and Δt = 10.
+    fn verlet_estimate(path: &[Taken], masses: &[f64], dt: f64) -> f64 {
+        let force = |t: &Taken| -> f64 {
+            t.gradient
+                .iter()
+                .zip(masses)
+                .map(|(g, m)| g * g / m)
+                .sum::<f64>()
+                / 24.0
+        };
+        let mut h2 = force(&path[0]);
+        for w in path.windows(2) {
+            let curvature: f64 = (0..masses.len())
+                .map(|k| {
+                    let v = (w[1].centre[k] - w[0].centre[k]) / dt;
+                    v * (w[1].gradient[k] - w[0].gradient[k]) / dt
+                })
+                .sum();
+            h2 = h2.max(curvature.abs() / 12.0 + force(&w[0]).max(force(&w[1])));
+        }
+        2.0 * dt * dt * h2
+    }
+
+    /// From the S0 minimum ([`hessian::ethylene_s0`]) with the seeded
+    /// momentum of [`KINETIC`] hartree, on S1: at Δt = 10 the total
+    /// energy's largest excursion over [`STEPS`] steps is within
+    /// [`verlet_estimate`]; at Δt = 5 over the same 120 a.u. it is smaller
+    /// by `(10/5)² = 4` to the next order (3 to 5, the issue's band); and
+    /// every step's overlap diagonal exceeds [`OVERLAP_BAR`] at both steps.
+    #[test]
+    fn energy_is_conserved_on_s1_of_ethylene() {
+        let Some(pyscf) = backend("energy_is_conserved_on_s1_of_ethylene") else {
+            return;
+        };
+        let problem = ethylene::problem();
+        let masses = per_coordinate(&hessian::masses(&pyscf, &problem.symbols).unwrap());
+        let widths = Widths::default().per_coordinate(&problem.symbols).unwrap();
+        let p0 = momentum(&masses, KINETIC, SEED);
+        let mut backend_ = SaCasscf::new(pyscf, problem, settings());
+        let gaussian = Gaussian::new(hessian::ethylene_s0(), p0, 0.0, widths);
+        let (tbf, first) = begin(&mut backend_, gaussian, STATE, &masses).unwrap();
+        assert!((first.kinetic - KINETIC).abs() <= 1e-12 * KINETIC);
+
+        let coarse = path(&mut backend_, tbf.clone(), &first, DT, STEPS);
+        let fine = path(&mut backend_, tbf, &first, DT / 2.0, 2 * STEPS);
+        for (dt, path) in [(DT, &coarse), (DT / 2.0, &fine)] {
+            for (n, t) in path.iter().enumerate().skip(1) {
+                for (j, u) in t.record.overlap.iter().enumerate() {
+                    assert!(
+                        *u > OVERLAP_BAR,
+                        "root flip: dt {dt}, step {n}, U_{j}{j} = {u} not above {OVERLAP_BAR}"
+                    );
+                }
+            }
+        }
+        let smallest = coarse
+            .iter()
+            .chain(&fine)
+            .flat_map(|t| t.record.overlap.iter().copied())
+            .fold(f64::INFINITY, f64::min);
+        let (e10, e5) = (excursion(&coarse), excursion(&fine));
+        let bar = verlet_estimate(&coarse, &masses, DT);
+        let ratio = e10 / e5;
+        let warm = |p: &[Taken]| {
+            p[1..].iter().map(|t| t.record.iterations).sum::<usize>() as f64 / (p.len() - 1) as f64
+        };
+        println!(
+            "dt {DT}: excursion {e10:.3e}, Verlet estimate {bar:.3e} ({:.3} of it); \
+             dt {}: excursion {e5:.3e}, estimate {:.3e}; ratio {ratio:.3}; \
+             smallest U_JJ {smallest:.6}; iterations cold {}, warm mean {:.2} and {:.2}",
+            e10 / bar,
+            DT / 2.0,
+            verlet_estimate(&fine, &masses, DT / 2.0),
+            first.iterations,
+            warm(&coarse),
+            warm(&fine)
+        );
+        assert!(
+            e10 <= bar,
+            "excursion {e10:e} over the Verlet estimate {bar:e}"
+        );
+        // The estimate is the excursion's own order, not a loose bound.
+        assert!(e10 >= 1e-3 * bar, "excursion {e10:e}, estimate {bar:e}");
+        assert!(
+            (3.0..=5.0).contains(&ratio),
+            "dt² law: excursions {e10:e} at dt {DT}, {e5:e} at dt {}, ratio {ratio}",
+            DT / 2.0
+        );
+    }
+}
