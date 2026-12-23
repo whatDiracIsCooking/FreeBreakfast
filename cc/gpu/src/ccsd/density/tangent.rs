@@ -1,7 +1,8 @@
 //! The densities' tangent in t at fixed B and λ: each family list's
 //! forward-mode derivative, every op with its twin over the slots' twins,
 //! and the run that enqueues it a batch at a time
-//! (`fb_cc::ccsd::hessian::density`'s body).
+//! (`fb_cc::ccsd::hessian::density`'s body), of Γ3 or of g1
+//! ([`DensityPhase::run_lambda_t_share`]'s body).
 
 use std::ops::{Deref, DerefMut};
 
@@ -12,7 +13,9 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::scope;
 
-use super::{At, DensityPhase, G, H, IN, Op, SLOTS, XM, download, exec, scratch_len, slot};
+use super::{
+    At, BLOCKS, BT, DensityPhase, G, H, IN, Op, SLOTS, XM, Z, download, exec, scratch_len, slot,
+};
 
 /// Slot `s`'s twin, its tangent, is slot `s + TWIN`; the contractions'
 /// scratch is slot `2 TWIN`.
@@ -137,10 +140,40 @@ impl DensityPhase {
         both
     }
 
-    /// The tangent's scratch at a batch of `nb` rows, in doubles; `usize::MAX`
-    /// when a contraction's extents pass its gemm's.
-    pub(crate) fn tangent_len(&self, nb: usize) -> usize {
-        let Ok(lists) = self.tangent_lists(nb) else {
+    /// g1's tangent's three lists at a batch of `nr` rows, each from every
+    /// slot that may be live where it begins: the setup's from none, the
+    /// batch's blocks and commutator, and the one-electron term the first
+    /// batch adds after them.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a list of a family's few dozen ops, small host scratch"
+    )]
+    fn lambda_lists(&self, nr: usize) -> Result<[Vec<Op>; 3]> {
+        let mut live = [false; SLOTS];
+        let setup = tangent(&self.setup_ops(), &mut live)?;
+        let ops = self.batch_ops(nr);
+        let commutator = self.commutator(nr, (BT, G), (Z, 0.0));
+        let batch: Vec<Op> = ops[..BLOCKS].iter().chain(&commutator).copied().collect();
+        let one = self.one_electron(Z);
+        let union = |a: Live, b: Live| std::array::from_fn(|s| a[s] || b[s]);
+        let mut start = live;
+        loop {
+            let mut end = start;
+            let rows = tangent(&batch, &mut end)?;
+            let mut after = end;
+            let first = tangent(&one, &mut after)?;
+            let next = union(start, after);
+            if next == start {
+                return Ok([setup, rows, first]);
+            }
+            start = next;
+        }
+    }
+
+    /// The twins' scratch at a batch of `nb` rows over `lists`, in doubles;
+    /// `usize::MAX` when a contraction's extents pass its gemm's.
+    fn twins_len(&self, nb: usize, lists: Result<[Vec<Op>; 3]>) -> usize {
+        let Ok(lists) = lists else {
             return usize::MAX;
         };
         let scratch = lists
@@ -150,6 +183,18 @@ impl DensityPhase {
             Some(scratch) => self.tangent_slots(nb).iter().sum::<usize>() + scratch,
             None => usize::MAX,
         }
+    }
+
+    /// The tangent's scratch at a batch of `nb` rows, in doubles; `usize::MAX`
+    /// when a contraction's extents pass its gemm's.
+    pub(crate) fn tangent_len(&self, nb: usize) -> usize {
+        self.twins_len(nb, self.tangent_lists(nb))
+    }
+
+    /// g1's tangent's scratch at a batch of `nb` rows, as
+    /// [`tangent_len`](DensityPhase::tangent_len).
+    pub(super) fn lambda_tangent_len(&self, nb: usize) -> usize {
+        self.twins_len(nb, self.lambda_lists(nb))
     }
 
     /// The phase over the dimensions at the widest batch the tangent's
@@ -198,12 +243,39 @@ impl DensityPhase {
     #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     pub(crate) fn tangent_share<S, L>(
         &self,
+        share: (usize, usize),
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        buffers: (S, L),
+        store: [&[f64]; 3],
+        lad: (&[f64], &[f64]),
+        inputs: [Part<'_, f64>; 6],
+        scratch: &mut impl DeviceSliceMut<f64>,
+        d: Option<&mut [f64]>,
+        tasks: &mut [&mut [f64]],
+    ) -> Result<(S, L)>
+    where
+        S: HostSlice<f64> + DerefMut<Target = [f64]>,
+        L: HostSliceMut<f64> + Deref<Target = [f64]>,
+    {
+        self.twins(
+            share, gpu, ring, buffers, store, lad, None, inputs, scratch, d, tasks,
+        )
+    }
+
+    /// [`tangent_share`](DensityPhase::tangent_share)'s body, and with `h`
+    /// g1's tangent's: each batch's share of it into its task, as
+    /// [`densities`](DensityPhase::densities)' with `h`, `d` none.
+    #[allow(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    pub(super) fn twins<S, L>(
+        &self,
         (k, n_gpus): (usize, usize),
         gpu: &GpuResources,
         ring: &ForkStream,
         (staging, landing): (S, L),
         store: [&[f64]; 3],
         (lad, lad_x): (&[f64], &[f64]),
+        h: Option<&[f64]>,
         inputs: [Part<'_, f64>; 6],
         scratch: &mut impl DeviceSliceMut<f64>,
         d: Option<&mut [f64]>,
@@ -218,7 +290,10 @@ impl DensityPhase {
         }
         let (n, v, q) = (self.n_mo(), self.n_vir, self.n_aux);
         let lens = self.tangent_slots(self.batch);
-        let len = self.tangent_len(self.batch);
+        let len = match h {
+            Some(_) => self.lambda_tangent_len(self.batch),
+            None => self.tangent_len(self.batch),
+        };
         let mut whole = part_mut(scratch, 0, len);
         let mut rest = split_at_mut(&mut whole, 0).1;
         macro_rules! cut {
@@ -244,7 +319,10 @@ impl DensityPhase {
         ]
         .map(Some);
         let cs = 2 * SLOTS;
-        let [setup, d_ops, _] = self.tangent_lists(self.batch)?;
+        let [setup, d_ops, _] = match h {
+            Some(_) => self.lambda_lists(self.batch)?,
+            None => self.tangent_lists(self.batch)?,
+        };
         let mut staging = Ring::Home(staging);
         let mut landing = Ring::<L, false>::Home(landing);
         let stage = scope!(trace, "intermediates");
@@ -257,7 +335,7 @@ impl DensityPhase {
         let dst = &mut part_mut(slot(&mut slots, XM)?, 0, n * n);
         staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
         exec(gpu, &setup, &mut slots, &inputs, cs)?;
-        if d.is_some() {
+        if d.is_some() && h.is_none() {
             exec(gpu, &d_ops, &mut slots, &inputs, cs)?;
         }
         stage.end([gpu.stream()])?;
@@ -268,7 +346,7 @@ impl DensityPhase {
             drop(stage);
         }
         let mine = self.batches().enumerate().filter(|(p, _)| p % n_gpus == k);
-        for (at, (_, (q0, nr))) in mine.enumerate() {
+        for (at, (p, (q0, nr))) in mine.enumerate() {
             let stage = scope!(trace, "rows");
             let mut host = staging.home()?;
             for r in 0..nr {
@@ -291,15 +369,35 @@ impl DensityPhase {
             staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
             stage.end([gpu.stream()])?;
             let stage = scope!(trace, "tangent");
-            let [_, _, ops] = self.tangent_lists(nr)?;
-            exec(gpu, &ops, &mut slots, &inputs, cs)?;
+            let result = match h {
+                // The blocks' and the commutator's tangents into Z's twin;
+                // on the first batch, h's term's after them from h in IN,
+                // once the batch's ops have read its rows.
+                Some(h) => {
+                    let [_, ops, one] = self.lambda_lists(nr)?;
+                    exec(gpu, &ops, &mut slots, &inputs, cs)?;
+                    if p == 0 {
+                        let mut host = staging.home()?;
+                        host[..n * n].copy_from_slice(h);
+                        let dst = &mut part_mut(slot(&mut slots, IN)?, 0, n * n);
+                        staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
+                        exec(gpu, &one, &mut slots, &inputs, cs)?;
+                    }
+                    Z + TWIN
+                }
+                None => {
+                    let [_, _, ops] = self.tangent_lists(nr)?;
+                    exec(gpu, &ops, &mut slots, &inputs, cs)?;
+                    G + TWIN
+                }
+            };
             stage.end([gpu.stream()])?;
             let len = tasks[at].len();
             landing = download(
                 gpu,
                 ring,
                 landing,
-                slots[G + TWIN].as_ref(),
+                slots[result].as_ref(),
                 len,
                 at.checked_sub(1).map(|p| &mut *tasks[p]),
             )?;
@@ -327,5 +425,7 @@ mod tests {
         assert!(setup.len() > phase.setup_ops().len());
         assert!(d.len() > phase.d_ops().len());
         assert!(batch.len() > phase.batch_ops(phase.batch()).len());
+        let [_, rows, one] = phase.lambda_lists(phase.batch()).unwrap();
+        assert!(rows.len() > BLOCKS + 2 && one.len() > 6);
     }
 }

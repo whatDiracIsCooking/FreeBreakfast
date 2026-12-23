@@ -836,7 +836,7 @@ GPUs onto one of them.
   `fb_cc::ccsd::lambda::LambdaPhase::run`,
   `fb_cc::ccsd::density::DensityPhase::ladder_terms`,
   `fb_cc::ccsd::density::DensityPhase::densities`,
-  `fb_cc::ccsd::density::DensityPhase::tangent_share`,
+  `fb_cc::ccsd::density::DensityPhase::twins`,
   `fb_cc::ccsd::density::DensityPhase::run_fock_share` and
   `fb_cc::ccsd::density::download`). A ring of one is one type,
   `fb_core_gpu::device::Ring`: its host end home or held by the
