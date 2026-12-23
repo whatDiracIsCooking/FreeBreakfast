@@ -11,11 +11,22 @@
 //! products, T, the stores, D, W and the Coulomb vectors each made the
 //! same way, summed in another order (the fit's weight over the stores,
 //! the several-density kernel's adds), so each state's gradient and the
-//! coupling are within [`BAR`], 1e-12 of their largest element.
+//! coupling differ by rounding alone, each held to a bar of its largest
+//! element. An algebraic error in the shared pass, a term missing or
+//! doubled, shows at the term's size, far above either bar.
 //!
-//! On `fb-mcscf`'s carried `h8_ring_sto3g_sa3` (SC) at `roots = [0, 2]`,
-//! three adjoints a pass, the SCF and the CASSCF loaded from its run
-//! directory.
+//! - On `fb-mcscf`'s carried `h8_ring_sto3g_sa3` (SC) at `roots = [0, 2]`,
+//!   three adjoints a pass, the SCF and the CASSCF loaded from its run
+//!   directory: within [`BAR`], 1e-12.
+//! - On decapentaene (`tests/data/decapentaene.xyz`, SA(2)-CAS(10,10) over
+//!   its π orbitals in cc-pVDZ / cc-pVDZ-JKFIT, PC) at `roots = [0, 1]`,
+//!   both plans loading one converged SCF and CASSCF of the case's own, in
+//!   a test binary, its allocation record armed: within [`DECAPENTAENE`],
+//!   1e-10. The rest of each plan's chain is recomputed, and its device
+//!   reductions are not ordered, so two identical plans in one process
+//!   already differ by 2.2e-11 of the gradient's largest element, as two
+//!   processes do (2.3e-11); the bar sits about 4.5 times over that floor. A slow case, the nightly's
+//!   (`docs/testing.md`, "Slow cases"), the ring its representative.
 
 #![allow(
     clippy::disallowed_macros,
@@ -31,8 +42,11 @@ use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, PASS_AN_ADJOINT, run};
 
 /// Each state's gradient and the coupling against the pass an adjoint's,
-/// of the largest element (the module's "The bar").
+/// of the largest element, on the ring (the module's "The bar").
 const BAR: f64 = 1e-12;
+/// [`BAR`]'s on decapentaene, over its recomputed chain's floor (the
+/// module's "The bar").
+const DECAPENTAENE: f64 = 1e-10;
 
 /// `config` run in this process and its files written, the pass shared
 /// or, where `apart`, one an adjoint.
@@ -47,10 +61,10 @@ fn ran(label: &str, config: Config, apart: bool) {
 }
 
 /// `gradient.npy` and `nac.npy` of the shared pass's run `shared`
-/// against those of the pass an adjoint's `apart`, each within [`BAR`]
-/// of its largest element.
-fn compare(shared: &Path, apart: &Path) {
-    for file in ["gradient.npy", "nac.npy"] {
+/// against those of the pass an adjoint's `apart`, each within `bar` of
+/// its largest element, both compared before either is held to it.
+fn compare(shared: &Path, apart: &Path, bar: f64) {
+    let offs = ["gradient.npy", "nac.npy"].map(|file| {
         let npy = |dir: &Path| fb_io::npy::read_npy(&dir.join(file)).unwrap();
         let (want, got) = (npy(apart), npy(shared));
         assert_eq!(want.shape, got.shape, "{file}: one shape");
@@ -58,12 +72,26 @@ fn compare(shared: &Path, apart: &Path) {
         let off = (want.data.iter().zip(&got.data)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
         println!(
             "{file} {:?}: the shared pass off a pass an adjoint by {off:.1e}, {:.1e} of its \
-             largest {scale:.3e} (bar {BAR:e})",
+             largest {scale:.3e} (bar {bar:e})",
             want.shape,
             off / scale
         );
-        assert!(off <= BAR * scale, "{file}: {off:e} off, of {scale:e}");
+        (file, off, scale)
+    });
+    for (file, off, scale) in offs {
+        assert!(off <= bar * scale, "{file}: {off:e} off, of {scale:e}");
     }
+}
+
+/// `first`, writing its files into `shared`, its pass shared, then
+/// `second`, loading them, a pass an adjoint into `apart`: [`compare`]
+/// at `bar`.
+fn shares(first: Config, mut second: Config, shared: &Path, apart: &Path, bar: f64) {
+    ran("the shared pass", first, false);
+    second.input = Some(shared.to_path_buf());
+    second.output = Some(apart.to_path_buf());
+    ran("a pass an adjoint", second, true);
+    compare(shared, apart, bar);
 }
 
 /// The carried ring at `roots = [0, 2]` beside the coupling, shared
@@ -78,22 +106,62 @@ fn h8_rings_shared_pass_is_a_pass_an_adjoint() {
     );
     let path = common::data(&format!("nevpt2_gradient/{RING}.toml"));
     let text = std::fs::read_to_string(path).unwrap();
-    let config = |response: &str, output: &Path| {
+    let config = |response: &str| {
         let tables = format!(
             "{}contraction = \"sc\"\n[nac]\nstates = [0, 1]\n[gradient]\nroots = [0, 2]\n\
              [nevpt2_response]\n{response}",
             common::from_casscf(&text)
         );
-        let mut config = common::loaded(RING, &tables);
-        config.output = Some(output.to_path_buf());
-        config
+        common::loaded(RING, &tables)
     };
-    let mut first = config("write = true\n", &shared);
+    let mut first = config("write = true\n");
+    first.output = Some(shared.clone());
     first.options_mut::<fb_steps::ScfStep>().write = Some(true);
     first.options_mut::<fb_steps::CasscfStep>().write = Some(true);
-    ran("the shared pass", first, false);
-    let mut second = config("load = true\n", &apart);
-    second.input = Some(shared.clone());
-    ran("a pass an adjoint", second, true);
-    compare(&shared, &apart);
+    shares(first, config("load = true\n"), &shared, &apart, BAR);
+}
+
+/// Decapentaene at `roots = [0, 1]` beside the coupling, shared against a
+/// pass an adjoint (the module's doc).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: one converged SA(2)-CASSCF of the case's own, which both plans load.
+fn decapentaenes_shared_pass_is_a_pass_an_adjoint() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let (converged, shared, apart) = (
+        common::fresh_output("qd_nevpt2_shared_pass_decapentaene_converged"),
+        common::fresh_output("qd_nevpt2_shared_pass_decapentaene_shared"),
+        common::fresh_output("qd_nevpt2_shared_pass_decapentaene_apart"),
+    );
+    let xyz = common::geometry("decapentaene.xyz").display().to_string();
+    // `scf` in the SCF's and the CASSCF's tables, `tables` past them.
+    let config = |scf: &str, tables: &str| {
+        common::chain_with(
+            &xyz,
+            &format!(
+                "[scf]\n{scf}[casscf]\nncas = 10\nnelecas = 10\n\
+                 active = [31, 32, 33, 34, 35, 36, 37, 42, 46, 47]\nnroots = 2\n{scf}{tables}"
+            ),
+        )
+    };
+    let mut chain = config("write = true\n", "");
+    chain.output = Some(converged.clone());
+    run(chain, Backing::Real)
+        .expect("the chain")
+        .write()
+        .expect("its files");
+    let tables = |response: &str| {
+        format!(
+            "[nevpt2]\ncontraction = \"pc\"\nquasi_degenerate = true\n[nac]\nstates = [0, 1]\n\
+             [gradient]\nroots = [0, 1]\n[nevpt2_response]\n{response}"
+        )
+    };
+    let mut first = config("load = true\nwrite = true\n", &tables("write = true\n"));
+    first.input = Some(converged);
+    first.output = Some(shared.clone());
+    let second = config("load = true\n", &tables("load = true\n"));
+    shares(first, second, &shared, &apart, DECAPENTAENE);
 }

@@ -213,10 +213,22 @@ fn a_carried_start_is_the_cold_steps_in_fewer_products_water() {
     });
 }
 
-/// Decapentaene's SA(2)-CAS(10,10) over its π orbitals in SC, its first
-/// C moved, in a test binary, its allocation record armed: [`carries`].
-/// A slow case, the nightly's (`docs/testing.md`, "Slow cases"), the
-/// water's its representative.
+/// Decapentaene's SA(2)-CAS(10,10) over its π orbitals, its first C
+/// moved, in `contraction`, in a test binary, its allocation record
+/// armed: [`carries`].
+fn decapentaene(name: &str, contraction: &str) {
+    carries(&Case {
+        name,
+        xyz: common::geometry("decapentaene.xyz"),
+        line: 2,
+        casscf: "ncas = 10\nnelecas = 10\nactive = [31, 32, 33, 34, 35, 36, 37, 42, 46, 47]\n\
+                 nroots = 2\n",
+        contraction,
+    });
+}
+
+/// [`decapentaene`] in SC. A slow case, the nightly's (`docs/testing.md`,
+/// "Slow cases"), the water's its representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene() {
@@ -224,12 +236,17 @@ fn a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    carries(&Case {
-        name: "decapentaene",
-        xyz: common::geometry("decapentaene.xyz"),
-        line: 2,
-        casscf: "ncas = 10\nnelecas = 10\nactive = [31, 32, 33, 34, 35, 36, 37, 42, 46, 47]\n\
-                 nroots = 2\n",
-        contraction: "sc",
-    });
+    decapentaene("decapentaene", "sc");
+}
+
+/// [`decapentaene`] in PC. A slow case, the nightly's (`docs/testing.md`,
+/// "Slow cases"), the water's its representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene_pc() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    decapentaene("decapentaene_pc", "pc");
 }

@@ -8,8 +8,8 @@
 //!   cc-pVDZ / cc-pVDZ-JKFIT, PC), one plan at `roots = [0, 1]` against
 //!   the two joint runs of `root = 0` and `root = 1`, each beside the same
 //!   `[nac]`, the SCF and the CASSCF loaded from one converged run, each
-//!   run the binary's, read back from its files. A slow
-//!   case, the nightly's (`docs/testing.md`, "Slow cases"):
+//!   run in a test binary, its allocation record armed, and read back from
+//!   its files. A slow case, the nightly's (`docs/testing.md`, "Slow cases"):
 //!   [`a_roots_plans_gradient_json_loads_back_byte_for_byte`] is its fast
 //!   representative.
 //! - **The load**, on `fb-mcscf`'s carried `h8_ring_sto3g_sa3` (SC) at
@@ -37,7 +37,6 @@
 use crate::common;
 
 use std::path::Path;
-use std::process::Command;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
@@ -69,23 +68,11 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
     (a.iter().zip(b)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
 }
 
-/// `text` written to `<dir>.toml` in `base` and run through the binary,
-/// which writes into `<dir>`: exit 0. The binary's allocation record is
-/// report-only, as a calculation's is.
-fn binary(base: &Path, dir: &str, text: &str) {
-    let config = base.join(format!("{dir}.toml"));
-    std::fs::write(&config, format!("output = \"{dir}\"\n{text}")).unwrap();
-    let started = std::time::Instant::now();
-    let out = Command::new(env!("CARGO_BIN_EXE_free-breakfast"))
-        .arg(&config)
-        .current_dir(base)
-        .output()
-        .expect("free-breakfast starts");
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    println!("{stdout}");
-    eprintln!("{}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(out.status.code(), Some(0), "{dir} exits 0");
-    println!("{dir}: ran in {:.1} s", started.elapsed().as_secs_f64());
+/// `text` read over `base` and run in this process, its files written
+/// into `<base>/<dir>`.
+fn written(base: &Path, dir: &str, text: &str) {
+    let config = Config::parse(&format!("output = \"{dir}\"\n{text}"), base).unwrap();
+    ran(dir, config).write().unwrap();
 }
 
 /// `<file>` of `dir`'s record.
@@ -132,8 +119,7 @@ fn products(dir: &Path, tolerance: f64) -> (Vec<f64>, Vec<f64>, Vec<f64>, f64) {
 /// `roots = [0, 1]` beside the coupling on decapentaene: each state's
 /// energy and gradient and the coupling the joint runs' of `root = 0` and
 /// `root = 1` within the module's bars, every solve under t, and the
-/// plan's `gradient.npy` two states by atoms by axes. Each run is the
-/// binary's.
+/// plan's `gradient.npy` two states by atoms by axes.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: one converged SA(2)-CASSCF of the case's own, which its three plans load.
@@ -146,7 +132,7 @@ fn decapentaenes_two_states_and_coupling_are_the_joint_runs() {
     std::fs::create_dir_all(&base).unwrap();
     let xyz = common::geometry("decapentaene.xyz");
     let molecule = format!("[molecule]\nxyz = \"{}\"\n{DECAPENTAENE}", xyz.display());
-    binary(&base, "converged", &molecule);
+    written(&base, "converged", &molecule);
     let loaded = |keys: &str| {
         let casscf = molecule.replace("[casscf]\n", "[scf]\nload = true\n[casscf]\nload = true\n");
         format!(
@@ -157,7 +143,7 @@ fn decapentaenes_two_states_and_coupling_are_the_joint_runs() {
         .unwrap()
         .options::<CasscfStep>()
         .response_tolerance;
-    binary(&base, "roots", &loaded("roots = [0, 1]\n"));
+    written(&base, "roots", &loaded("roots = [0, 1]\n"));
     let (energies, totals, coupling, ediff) = products(&base.join("roots"), tolerance);
     let g = fb_io::npy::read_npy(&base.join("roots/gradient.npy")).unwrap();
     assert_eq!(g.shape, [2, 22, 3], "the states by atoms by axes");
@@ -165,7 +151,7 @@ fn decapentaenes_two_states_and_coupling_are_the_joint_runs() {
     let bar = APART / ediff.abs();
     for root in [0, 1] {
         let dir = format!("root_{root}");
-        binary(&base, &dir, &loaded(&format!("root = {root}\n")));
+        written(&base, &dir, &loaded(&format!("root = {root}\n")));
         let (energy, total, coupled, _) = products(&base.join(&dir), tolerance);
         let (de, dg, dc) = (
             (energies[root] - energy[0]).abs(),

@@ -1720,12 +1720,13 @@ doc comment's:
 - `steps/tests/device/open_localization_device.rs`: `water_cation_ibo_p2_localizes_like_pyscf`, `water_cation_ibo_p4_localizes_like_pyscf`, `ch2_triplet_ibo_p4_localizes_like_pyscf`, `water_cation_p2_localizes_like_pyscf`, `water_cation_p4_localizes_like_pyscf`; representatives `ch2_triplet_ibo_p2_localizes_like_pyscf`, `ch2_triplet_p2_localizes_like_pyscf`.
 - `steps/tests/device/orthogonalizer_metric_files_device.rs`: `waters_loaded_orthogonalizer_gives_the_same_energy`, `waters_loaded_metric_gives_the_same_energy`; representatives `waters_loads_without_a_write_read_into_the_staging`.
 - `steps/tests/device/population_device.rs`: `the_populations_match_pyscf`; representatives `the_population_files_round_trip`.
-- `steps/tests/device/qd_nevpt2_carried_start_device.rs`: `a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene`; representatives `a_carried_start_is_the_cold_steps_in_fewer_products_water`.
+- `steps/tests/device/qd_nevpt2_carried_start_device.rs`: `a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene`, `a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene_pc`; representatives `a_carried_start_is_the_cold_steps_in_fewer_products_water`.
 - `steps/tests/device/qd_nevpt2_dw_term_p_device.rs`: `dynamic_term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w`; representatives `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`.
 - `steps/tests/device/qd_nevpt2_eigenvector_device.rs`: `h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip`; representatives `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`.
 - `steps/tests/device/qd_nevpt2_gradient_device.rs`: `dynamic_weights_keep_each_roots_solve_and_the_weight_terms`; representatives `q_and_u_each_sum_to_zero_at_beta_3_pc`.
 - `steps/tests/device/qd_nevpt2_nac_device.rs`: `h8_ring_sc_coupling_is_the_brute_force_and_the_differences`; representatives `h8_ring_pc_coupling_is_the_brute_force_and_the_differences`.
 - `steps/tests/device/qd_nevpt2_roots_sum_device.rs`: `decapentaenes_two_states_and_coupling_are_the_joint_runs`; representatives `a_roots_plans_gradient_json_loads_back_byte_for_byte`.
+- `steps/tests/device/qd_nevpt2_shared_pass_device.rs`: `decapentaenes_shared_pass_is_a_pass_an_adjoint`; representatives `h8_rings_shared_pass_is_a_pass_an_adjoint`.
 - `steps/tests/device/qd_nevpt2_term_p_device.rs`: `term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w`; representatives `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`.
 - `steps/tests/device/recorded_device.rs`: `benzenes_and_ethylenes_energies_match_the_old_paths`; representatives `waters_energy_matches_the_old_paths`.
 - `steps/tests/device/rohf_device.rs`: `fecl6_rohf_matches_pyscf`; representatives `the_water_cations_doublet_matches_pyscfs`.
