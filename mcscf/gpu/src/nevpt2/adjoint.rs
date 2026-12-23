@@ -3353,9 +3353,12 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 let w = width.min(m - at);
                 let len = column * w;
                 let batch = part(&lambda, column * at, len);
+                let down = scope!(trace, "Λ's columns down");
                 end = turn_read!(held.gpu(0).stream().download(end, &batch)?)?;
+                drop(down);
                 let (slab, d) = end.split_at_mut(width * column);
                 let into = &mut d[n * at..n * (at + w)];
+                let _back = scope!(trace, "D, Λ back-transformed against B");
                 manager.lambda(dims, basis, held, (&slab[..len], w), (c, m), into)?;
                 at += w;
             }
@@ -3367,12 +3370,14 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 let w = width.min(m - at);
                 let slab = &lambda[column * at..column * (at + w)];
                 let into = &mut end[n * at..n * (at + w)];
+                let _back = scope!(trace, "D, Λ back-transformed against B");
                 manager.lambda(dims, basis, held, (slab, w), (c, m), into)?;
                 at += w;
             }
         }
     }
     // D up.
+    let _x = scope!(trace, "D up, X and A");
     let gpu = held.gpu(0);
     let mut d = part_mut(scratch, 0, nm);
     *host = Some(turn_read!(gpu.stream().upload(&mut d, end)?)?);

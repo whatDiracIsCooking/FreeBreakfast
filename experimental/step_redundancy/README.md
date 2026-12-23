@@ -16,10 +16,11 @@ step is one run. This directory changes no workspace crate.
 | `../step_tolerances/carried_step.toml` | L-RSB's carried step, the config this directory measures |
 | `step_0.toml` | #4981's run 0 of the two-run step, which `../step_tolerances/tolerances.py` sweeps |
 | `baseline_4981.json` | #4981's rows (`redundancy.md` and `walks.md` at 38de7013b, run 0 and run 1), which the tables print beside today's |
-| `ledger.py` | Runs the path (`run`) and writes the tables (`table`, `walks`, `write`). Standard library only |
+| `ledger.py` | Runs the path (`run`) and writes the tables (`table`, `walks`, `write`, `rhs`). Standard library only |
 | [`redundancy.md`](redundancy.md) | The step's stages beside #4981's, what each port took off, and the acceptance lines |
 | [`walks.md`](walks.md) | The class walks backwards inside, the seven classes' rows (#4951) |
 | [`write.md`](write.md) | The response's write by file, and what the next start reads (#5411) |
+| [`rhs.md`](rhs.md) | The right-hand sides inside, a row a scope (#5412) |
 
 ## The path
 
@@ -56,6 +57,7 @@ bash -c '. devtools/lib.sh && with_gpu_card cuda \
 python3 experimental/step_redundancy/ledger.py table
 python3 experimental/step_redundancy/ledger.py walks
 python3 experimental/step_redundancy/ledger.py write
+python3 experimental/step_redundancy/ledger.py rhs
 ```
 
 `run` runs `converged.toml` when `runs/converged` is missing, then
@@ -65,7 +67,8 @@ again. `--lrsb <dir>` names L-RSB's inputs, the workstation's
 `261213/02_energy/out/` at `261213/LRSB_S1_trans.xyz`. Copy them by hand,
 since they are gitignored. Without it L-RSB is skipped and the tables say
 so. `table` exits 1 when one of either system's acceptance lines fails, or
-when decapentaene was not run, and `walks` the same for `walks.md`'s.
+when decapentaene was not run, and `walks` and `rhs` the same for
+`walks.md`'s and `rhs.md`'s.
 `ledger.py tree <run dir>` prints a run's scope tree. `run --only
 earlier,previous,step` makes those of the path's runs alone, which is
 what `write` reads.
@@ -289,3 +292,43 @@ them in the write. A directory written without Λ is still every file
 the missing file (`docs/step_files.md`, "Loading": all or nothing), so
 the port's refusal names the key. `docs/step_files.md`'s "There are no
 write levels" gains this one exception, with a row in the register.
+
+## The right-hand sides, inside (#5412, one H100 PCIe)
+
+[`rhs.md`](rhs.md), written by `ledger.py rhs` from `cold` and `step`,
+opens redundancy.md's stage "The right-hand sides" (each state's and
+h_PQ's `orbital source`, `z^c`, `z^c adjoint` and `right-hand side`, 15
+calls) into a row a scope. #5412 added the `trace` scopes inside
+`orbital_source` (`mcscf/gpu/src/nevpt2/adjoint.rs`) and
+`zc::adjoint_batched` (`mcscf/gpu/src/nevpt2/zc.rs`), which had none. One
+run each of `step` and `cold` on one H100 PCIe 80GB behind an x86 host,
+the card's lock held, the release binary at b9527b899 with the scopes.
+
+- **The L-RSB step's right-hand sides are 49.5 s here** (`cold` 47.6 s),
+  against the GH200's 12.7 s. The rows sum to them within 0.13 s, and the
+  QD energies are redundancy.md's within 8.2e-12 hartree.
+- **The three leading rows** of the step:
+  1. The state's `orbital source › D, Λ back-transformed against B`,
+     25.0 s over 92 calls, 0.2 s of it waits: a host loop. It is
+     `EriManager::lambda` (`integrals/gpu/src/df_eri/lambda.rs`), whose
+     host stages each aux batch's rows of Λ's slab, (Q, r, l) to (r, Q,
+     l), a strided transpose, with its kernels enqueued behind it.
+  2. h_PQ's same row, 11.0 s over 46 calls, 0.1 s waits: the same host
+     loop.
+  3. The state's `z^c adjoint › B's rows gathered, a host loop`, 3.5 s
+     over 88 calls, no waits. Beside it, its scatter of Λ^Φ onto Λ's host
+     rows is 2.7 s, also a host loop.
+- The J/K pass under `right-hand side` is 1.5 s a call pair, its `J`
+  scopes 1.2 s of it, nearly all waits. Every copy row is under 0.5 s.
+- **The leading row is not steady.** On this box, at the same plan and
+  the same 2212 syncs, the state's back-transform was 9.9 s (#5411's
+  `step` at 391cff945), 10.7 s (this tree with the scopes left out), 25.0
+  s (`step`), 24.9 s (`cold`) and 18.2 s (a rerun of `step` with the
+  scopes). Opening its scope costs a mutex and a scan of under 64 rows, 92
+  times, so the scope does not take seconds. A strided host transpose over
+  the 11.6 GB Λ is bound by memory latency, and siblings shared the box's
+  CPU. Its own split, inside `EriManager::lambda`, is outside this
+  milestone's partition and is #5878.
+
+Decapentaene: 1.46 s in both runs, its rows within 0.02 s. HIP was not
+run.
