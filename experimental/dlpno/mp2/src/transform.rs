@@ -7,8 +7,13 @@
 //!    `L(K→ν)`;
 //! 2. the first index, `(i ν|K) = Σ_{μ ∈ L(i→μ)} C_μi I_K(μ, ν)` for
 //!    `i ∈ L(K→i)`: one product with the coefficient superblock;
-//! 3. the second index, `(i μ̃|K) = Σ_{ν ∈ L(μ̃→ν)} P̃_νμ̃ (i ν|K)` for
-//!    `μ̃ ∈ L(K→μ̃) = ∪_{i ∈ L(K→i)} L_ext(i→μ̃)`: a second product;
+//! 3. the second index, `(i μ̃|K) = Σ_{ν ∈ L(K→ν)} P̃_νμ̃ (i ν|K)` for
+//!    `μ̃ ∈ L(K→μ̃) = ∪_{i ∈ L(K→i)} L_ext(i→μ̃)`: a second product. Every
+//!    PAO of the shell is cut to the same AOs, `L(K→ν) = ∪ L(μ̃→ν)`, not
+//!    each to its own `L(μ̃→ν)`: one restriction of the functions, so a
+//!    domain's near-redundant PAO combinations keep their cancellation
+//!    and `t_cut_c`'s error is not amplified by `λ^{-1/2}` (#5606;
+//!    `notes/transform.md`, "The PAO side's AOs");
 //! 4. each orbital keeps the rows of its own `L_ext(i→μ̃)`.
 //!
 //! The result is one dense [`Slab`] per LMO over its extended PAO list ×
@@ -38,7 +43,9 @@ pub struct TransformMaps<'a> {
     pub aux_to_lmo: &'a SparseMap,
     /// `L(i→μ)`: LMO `i`'s AO domain.
     pub lmo_to_ao: &'a SparseMap,
-    /// `L(μ̃→ν)`: PAO `μ̃`'s AO domain.
+    /// `L(μ̃→ν)`: PAO `μ̃`'s AO domain. Not summed over: it is required
+    /// inside `L(K→ν)` for every `μ̃ ∈ L(K→μ̃)`, the AOs every PAO of `K`
+    /// is cut to.
     pub pao_to_ao: &'a SparseMap,
     /// `L_ext(i→μ̃)`: LMO `i`'s extended PAO domain.
     pub lmo_to_pao_ext: &'a SparseMap,
@@ -82,9 +89,11 @@ impl Transformed {
 /// `nao × n_pao` `paos`), over `basis` and its fitting set `aux` (those
 /// [`Eri3::new`] took):
 ///
-/// `(i μ̃|K) = Σ_{μ ∈ L(i→μ) ∩ L(K→μ)} Σ_{ν ∈ L(μ̃→ν) ∩ L(K→ν)} C_μi P̃_νμ̃ (μν|K)`
+/// `(i μ̃|K) = Σ_{μ ∈ L(i→μ) ∩ L(K→μ)} Σ_{ν ∈ L(K→ν)} C_μi P̃_νμ̃ (μν|K)`
 ///
-/// for `μ̃ ∈ L_ext(i→μ̃)` and `K ∈ L_ext(i→K)`, the inverse of `L(K→i)`.
+/// for `μ̃ ∈ L_ext(i→μ̃)` and `K ∈ L_ext(i→K)`, the inverse of `L(K→i)`:
+/// the PAO side is cut to `L(K→ν)` as a whole, which holds every
+/// `L(μ̃→ν)` of `L(K→μ̃)`.
 /// The aux-side rows are read once per aux shell (from its first
 /// function), so each must be the same for every function of a shell, as a
 /// map closed under atoms is. One rayon task per aux shell.
@@ -118,6 +127,14 @@ impl Transformed {
         && shell_rows_agree(maps.aux_to_ao_pao, aux)
         && shell_rows_agree(maps.aux_to_lmo, aux),
     "every function of an aux shell has the same aux-side rows"
+)]
+#[debug_requires(
+    maps.aux_to_lmo
+        .chain(maps.lmo_to_pao_ext)
+        .chain(maps.pao_to_ao)
+        .union(maps.aux_to_ao_pao)
+        == *maps.aux_to_ao_pao,
+    "L(K→ν) holds L(μ̃→ν) for every μ̃ ∈ L(K→μ̃)"
 )]
 #[must_use]
 pub fn transform(
@@ -225,12 +242,12 @@ fn one_shell(
             }
         }
     }
-    // The PAO superblock, n_n × n_u: P̃_νμ̃ where ν ∈ L(μ̃→ν) ∩ L(K→ν).
+    // The PAO superblock, n_n × n_u: P̃_νμ̃ where ν ∈ L(K→ν), the same AOs
+    // for every PAO (not its own L(μ̃→ν), `notes/transform.md`).
     let mut p_sub = vec![0.0; n_n * n_u];
     for (u, &pao) in union.iter().enumerate() {
-        let domain = maps.pao_to_ao.row(pao);
         for (r, &nu) in nu_fns.iter().enumerate() {
-            if contains(k_nu, nu) && contains(domain, nu) {
+            if contains(k_nu, nu) {
                 p_sub[r + n_n * u] = paos[nu + nao * pao];
             }
         }
