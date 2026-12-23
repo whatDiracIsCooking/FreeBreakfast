@@ -1,0 +1,65 @@
+[package]
+name = "fb-host-scf"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "A density-fitted closed-shell SCF on the host, with its three-centre integrals, a Fock hook and the coupled-perturbed solver, prototyped against PySCF: the base other host prototypes are written against"
+
+[lib]
+name = "fb_host_scf"
+path = "src/lib.rs"
+
+# The whole milestone's dependency set, fixed here (#5657) so that no later
+# module touches this file or Cargo.lock. The versions are
+# experimental/relativistic's.
+[dependencies]
+# Each module's preconditions, written with fb-core's value checks.
+contracts = "0.6.11"
+# The tree's device-free crates: the molecule and its shells, the carried
+# cc-pVDZ and cc-pVDZ-JKFIT and the .npy reader, the host S, T, V, the
+# metric (P|Q), the dipole matrices, the Hermite expansion and the Boys
+# function, and the SAD stamps the SCF starts from. None links wwr or a
+# kernel library.
+fb-basis = { path = "../../basis" }
+fb-core = { path = "../../core/host" }
+fb-integrals-host = { path = "../../integrals/host" }
+fb-io = { path = "../../io" }
+fb-stamps = { path = "../../stamps" }
+# linalg: the dense symmetric and generalized-symmetric eigenproblems, the
+# Cholesky factor, the triangular solves and the products, on one thread
+# (Par::Seq); no default features, which pull a crate outside the licence
+# list (the diabatization toy's choice).
+faer = { version = "0.24", default-features = false, features = ["std"] }
+# erf and friends, for a Boys function or a closed form of a module's own.
+libm = "0.2.16"
+# The integral loops, one task per shell pair.
+rayon = "1.12"
+# molecules: reading reference/data/molecules.json and a module's JSON.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Seeded random inputs: densities, fitting vectors, rotations, charges.
+rand = "0.10"
+rand_chacha = "0.10"
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+# The debug build optimized, contracts still on: opt-level alone moves, so
+# debug-assertions and overflow-checks stay the profile's and every
+# contract runs, and since Rust neither contracts nor reassociates at any
+# opt-level no bar moves with it (the workspace's own choice for its method
+# crates, docs/build.md, "Build and test"). Decided at #5657, since no later
+# issue may edit this file: the later modules' tests build three-centre
+# tensors, finite differences of them and whole SCFs in debug. Measured
+# here: faer's generics are monomorphized in this crate, so with the
+# dependencies alone at 3 a cc-pVDZ-JKFIT eigh (n = 186) still took 0.47 s;
+# with this crate at 1 as well it takes 6 ms, a Cholesky solve over
+# formaldehyde's 741 pairs 25 ms -> 1.3 ms, a plain loop of this crate's
+# 5x faster, and fb-integrals-host's V and (P|Q) 3-4x. This crate at 3
+# measured no better than at 1. The cost: a one-time 1m45 build of the
+# dependencies at 3, and a rebuild of this crate of about 8 s.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.fb-host-scf]
+opt-level = 1
