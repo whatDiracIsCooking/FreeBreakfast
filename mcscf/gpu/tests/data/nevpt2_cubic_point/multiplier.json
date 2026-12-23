@@ -1,0 +1,118 @@
+{
+  "guard": {
+    "pc": [
+      -0.06958463016414544,
+      -0.012877127297557892
+    ],
+    "sc": [
+      -0.14153075281979366,
+      -0.013239807324611427
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/multiplier_pc.npy": "c95914572f3c1e39c248b7bbb927d8f841f3d4efaaa1c83bccd5a30646526f10",
+    "tests/data/nevpt2_cubic_point/multiplier_sc.npy": "74add6c4b0cc9bb791d6092f38166567a344041c53ed412078715b6ee316def7",
+    "tests/data/nevpt2_cubic_point/point.json": "c1e8319a6e68fb6d85cbe7a54e28e2724b25f601518ace13643771fd7579ff8d",
+    "tests/data/nevpt2_cubic_point/responses.json": "d62552e04b8eb80eae5589995998b9aa2d93af96d5c150ce15486e0821fca7ae",
+    "tests/data/nevpt2_cubic_point/responses_zx_pc.npy": "8202a4749c5ecf25c820778bc38ba741ae15f86aca0ea4ee9cb817e9c246ef2e",
+    "tests/data/nevpt2_cubic_point/responses_zx_sc.npy": "d91f869b58431865487e431491eaafdea5cc194dd602ed03abe2da5ab013353d",
+    "tests/data/nevpt2_cubic_point/zc.json": "dd1fbb072be56879f9c9160cacb3538676ecb04cfe1df6fb79d38eb3a9ad5d60",
+    "tests/data/nevpt2_cubic_point/zcx_pc.npy": "71c498d1a1b1576188f95984dff2233bd06ad9dd31ff0d91eeaae0c6f6fd14bf",
+    "tests/data/nevpt2_cubic_point/zcx_sc.npy": "73da9bbb6c23e0afccac2b0d8778efa52c57c3920bd99b03cc3f9474c92e08ad"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_multiplier_device::writes_the_difference_references --test-threads=1",
+    "revision": "e13f844be1ef-dirty"
+  },
+  "record": {
+    "layout": {
+      "columns": [
+        "value",
+        "error",
+        "difference_error",
+        "cas",
+        "cas_error",
+        "f",
+        "f_error",
+        "ratio",
+        "d_h",
+        "d_2h",
+        "d_4h"
+      ],
+      "guard": "the point's own multipliers along the pair (0, 1): g_cas's share, f's",
+      "rows": "the straight set's triples",
+      "rungs": [
+        1.0,
+        2.0,
+        4.0
+      ],
+      "seeds": [
+        52270,
+        52271,
+        52272
+      ],
+      "triples": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          2
+        ]
+      ]
+    },
+    "pc": {
+      "h": 0.001953125,
+      "path_over_bar": [
+        0.00007173990462902456,
+        0.0002836326299581832,
+        0.0008776085104690562
+      ],
+      "visibility": [
+        [
+          2.748135492739067,
+          110456.39767551405
+        ],
+        [
+          1.6496226328866426,
+          48899.37234134693
+        ],
+        [
+          2.7710215127197175,
+          52712.079585518055
+        ]
+      ]
+    },
+    "sc": {
+      "h": 0.001953125,
+      "path_over_bar": [
+        0.0002561630261630249,
+        0.0008355041882253411,
+        0.002226353910510028
+      ],
+      "visibility": [
+        [
+          29.883711316092842,
+          22022.318036962624
+        ],
+        [
+          30.222858187083038,
+          7677.629078561591
+        ],
+        [
+          52.137483103758115,
+          13182.131108814134
+        ]
+      ]
+    }
+  }
+}

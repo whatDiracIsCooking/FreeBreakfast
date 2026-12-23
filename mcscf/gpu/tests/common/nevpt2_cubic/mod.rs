@@ -26,6 +26,7 @@ use super::fd;
 
 pub mod b;
 pub mod b_shares;
+pub mod multiplier;
 pub mod point;
 pub mod responses;
 pub mod straight;
