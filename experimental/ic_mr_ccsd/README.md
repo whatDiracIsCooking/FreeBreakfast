@@ -43,7 +43,7 @@ One row per module of the milestone; each module's issue fills its own.
 | [`hbar.py`](hbar.py) | #5809 | H̄\|c⟩, exact or cut at commutator order n, the energy, the raw residual and H_eff. The series is multiplied out, n + 1 products with H at order n, and each projection leaves out the powers of T it cannot see; the terminating order equals e^(−T) H e^T to 1e-14. On 245,025 determinants a raw residual takes 0.1, 0.2 and 0.3 s at orders 1, 2 and exact; H_eff over the 400 determinants of a CAS(6,6) takes 18 s on 213,444. |
 | [`terms/metric.py`](terms/metric.py), [`terms/energy.py`](terms/energy.py) | #5810 | The generated metric (53 terms, rank 3 at most) and energy (7, 67 and 390 terms at orders 0, 1 and 2, ranks 2, 3 and 4), committed in `terms/data/` and rewritten by either module run as a script. `terms/lists.py` is what `terms/` shares: the list files, the census, the evaluation from (space, ci, h, g, amps), which needs no determinant outside the CAS. Against determinants on (2, 4, 3) with CAS(4,4): every block to 9e-16, every order to 9e-16. |
 | `solve.py`, the amplitudes | #5811 | not built yet |
-| `terms/residual.py`, orders 0 and 1 | #5812 | not built yet |
+| [`terms/residual.py`](terms/residual.py), orders 0 and 1 | #5812 | The generated raw residual, 69 terms at order 0 and 3,489 at order 1, split by the projection's operator and the amplitudes' class. The highest rank is 3 at order 0 and 4 at order 1, in `Sr` and `Si` alone; a whole regeneration takes 0.3 s. At order 1 every class equals `hbar.raw_residual` to 1.1e-14 of its norm, on a random CAS(4,4) and on `h2o_631g_cas22`. |
 | `solve.py`, the relaxation | #5813 | not built yet |
 | `terms/residual.py`, order 2 | #5814 | not built yet |
 | `terms/heff.py` | #5815 | not built yet |

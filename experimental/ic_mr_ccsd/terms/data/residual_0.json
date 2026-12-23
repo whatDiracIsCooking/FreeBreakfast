@@ -1,0 +1,83 @@
+{"kind":"gamma","blocks":{
+"ia":[
+"4 g[I1,I1,a,i]",
+"-2 g[I1,a,I1,i]",
+"2 h[a,i]",
+"2 g[T1,T2,a,i] gamma1[T1,T2]",
+"-1 g[T1,a,T2,i] gamma1[T1,T2]"],
+"it":[
+"4 g[I1,I1,i,t]",
+"-2 g[I1,i,I1,t]",
+"2 h[i,t]",
+"-2 g[I1,I1,T1,i] gamma1[T1,t]",
+"1 g[I1,T1,I1,i] gamma1[T1,t]",
+"2 g[T1,T2,i,t] gamma1[T1,T2]",
+"-1 g[T1,i,T2,t] gamma1[T1,T2]",
+"-1 h[T1,i] gamma1[T1,t]",
+"-1 g[T1,T2,T3,i] gamma2[T1,T2,T3,t]"],
+"at":[
+"2 g[I1,I1,T1,a] gamma1[T1,t]",
+"-1 g[I1,T1,I1,a] gamma1[T1,t]",
+"1 h[T1,a] gamma1[T1,t]",
+"1 g[T1,T2,T3,a] gamma2[T1,T2,T3,t]"],
+"Sijrs":[
+"4 g[i,r,j,s]",
+"-2 g[i,s,j,r]"],
+"Sijr":[
+"-2 g[i,r,j,t]",
+"4 g[i,t,j,r]",
+"-2 g[T1,i,j,r] gamma1[T1,t]",
+"1 g[T1,j,i,r] gamma1[T1,t]"],
+"Srsi":[
+"-1 g[T1,r,i,s] gamma1[T1,t]",
+"2 g[T1,s,i,r] gamma1[T1,t]"],
+"Srs":[
+"1 g[T1,r,T2,s] gamma2[T1,t,T2,u]"],
+"Sij":[
+"4 g[i,t,j,u]",
+"-2 g[i,u,j,t]",
+"1 g[T1,i,j,t] gamma1[T1,u]",
+"-2 g[T1,i,j,u] gamma1[T1,t]",
+"-2 g[T1,j,i,t] gamma1[T1,u]",
+"1 g[T1,j,i,u] gamma1[T1,t]",
+"1 g[T1,i,T2,j] gamma2[T1,t,T2,u]"],
+"Sir0":[
+"4 g[I1,I1,i,r] gamma1[t,u]",
+"-2 g[I1,i,I1,r] gamma1[t,u]",
+"-1 g[T1,r,i,t] gamma1[T1,u]",
+"2 g[T1,t,i,r] gamma1[T1,u]",
+"2 h[i,r] gamma1[t,u]",
+"2 g[T1,T2,i,r] gamma2[T1,T2,t,u]",
+"-1 g[T1,i,T2,r] gamma2[T1,T2,u,t]"],
+"Sir1":[
+"-2 g[I1,I1,i,r] gamma1[t,u]",
+"1 g[I1,i,I1,r] gamma1[t,u]",
+"2 g[T1,r,i,t] gamma1[T1,u]",
+"-1 g[T1,t,i,r] gamma1[T1,u]",
+"-1 h[i,r] gamma1[t,u]",
+"-1 g[T1,T2,i,r] gamma2[T1,T2,t,u]",
+"-1 g[T1,i,T2,r] gamma2[T1,t,u,T2]"],
+"Sr":[
+"2 g[I1,I1,T1,r] gamma2[T1,t,u,v]",
+"-1 g[I1,T1,I1,r] gamma2[T1,t,u,v]",
+"1 g[T1,r,T2,u] gamma2[T1,t,T2,v]",
+"1 h[T1,r] gamma2[T1,t,u,v]",
+"1 g[T1,T2,T3,r] gamma3[T1,T2,T3,t,u,v]"],
+"Si":[
+"4 g[I1,I1,i,t] gamma1[u,v]",
+"-2 g[I1,I1,i,u] gamma1[t,v]",
+"-2 g[I1,i,I1,t] gamma1[u,v]",
+"1 g[I1,i,I1,u] gamma1[t,v]",
+"-1 g[T1,t,i,u] gamma1[T1,v]",
+"2 g[T1,u,i,t] gamma1[T1,v]",
+"2 h[i,t] gamma1[u,v]",
+"-1 h[i,u] gamma1[t,v]",
+"-2 g[I1,I1,T1,i] gamma2[T1,t,v,u]",
+"1 g[I1,T1,I1,i] gamma2[T1,t,v,u]",
+"2 g[T1,T2,i,t] gamma2[T1,T2,u,v]",
+"-1 g[T1,T2,i,u] gamma2[T1,T2,t,v]",
+"-1 g[T1,i,T2,t] gamma2[T1,T2,v,u]",
+"-1 g[T1,i,T2,u] gamma2[T1,t,v,T2]",
+"-1 h[T1,i] gamma2[T1,t,v,u]",
+"-1 g[T1,T2,T3,i] gamma3[T1,T2,T3,t,v,u]"]
+}}
