@@ -629,7 +629,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 80, "the steps");
+        assert_eq!(steps, 81, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -696,7 +696,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 80, "the step tables the registry parses");
+        assert_eq!(parsed, 81, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
@@ -835,7 +835,10 @@ mod tests {
                 planned_rows.push(std::ptr::from_ref(found));
             }
         }
-        for r in STEPS {
+        // Planned by hand alone until the NEVPT2 cubic's sum plans it: setup
+        // refuses `[cubic]` beside `[nevpt2]` before the response (#5248).
+        let by_hand = ["nevpt2_cubic_skeleton"];
+        for r in STEPS.iter().filter(|r| !by_hand.contains(&r.name)) {
             let held = planned_rows.contains(&std::ptr::from_ref(r));
             assert!(held, "step '{}' is planned by no config", r.name);
         }
