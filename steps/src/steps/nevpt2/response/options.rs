@@ -14,7 +14,7 @@ use crate::steps::gradient::sum::Gradient;
 use crate::steps::nac::Nac;
 use crate::steps::nevpt2::Nevpt2Step;
 
-/// `[nevpt2_response]`: its `load`, `write` and `symmetry_gate`, the
+/// `[nevpt2_response]`: its `load`, `write`, `symmetry_gate` and `start`, the
 /// step's other options being `[nevpt2]`'s and `[casscf]`'s. Where the config asks for
 /// `[gradient]` beside `[nevpt2]`, setup refuses, each `InvalidConfig`
 /// naming its key (`docs/nevpt2_gradient.md`, "Config"): a `[casci]`
@@ -41,6 +41,31 @@ pub struct Nevpt2ResponseTable {
     /// false skips it, plans none of its scratch, reports its six blocks
     /// as zeros and warns once a run.
     pub symmetry_gate: bool,
+    /// Where each QD column's Z-vector starts ([`Nevpt2ResponseStart`]).
+    /// Default `"zero"`.
+    pub start: Nevpt2ResponseStart,
+}
+
+/// `[nevpt2_response] start`: where each QD column's Z-vector starts,
+/// and whether H̃ runs its probe column.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Nevpt2ResponseStart {
+    /// From zero, H̃'s ρ its own probe column's.
+    #[default]
+    Zero,
+    /// From the last MD step's: `input`'s `nevpt2_response` files and its
+    /// CASSCF's orbitals and CI, as `[casscf] start = "input"` reads them.
+    /// Each state's column and a coupling's h_PQ (with `[nac] pieces =
+    /// false` the folded one) is carried to this geometry by the MO
+    /// overlap, the roots' signs aligned by their CI overlaps, and the
+    /// record's ρ is H̃'s, so no probe column runs
+    /// (`docs/nevpt2_gradient.md`, "Config"). Setup refuses it beside
+    /// `load`, with no `input`, outside `[nevpt2] quasi_degenerate`, and
+    /// with a file missing or of another frame (another basis, space or
+    /// roots, other `[gradient] roots` or states, another coupling, or a
+    /// record without `rho`).
+    Input,
 }
 
 impl Default for Nevpt2ResponseTable {
@@ -49,6 +74,7 @@ impl Default for Nevpt2ResponseTable {
             load: false,
             write: None,
             symmetry_gate: true,
+            start: Nevpt2ResponseStart::Zero,
         }
     }
 }
@@ -62,8 +88,10 @@ impl Table for Nevpt2ResponseTable {
         self.write
     }
 
-    /// The refusals of the table's doc, in its order.
+    /// [`Nevpt2ResponseStart::Input`]'s refusals, then those of the
+    /// table's doc, in its order.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
+        super::start::check(config, dims)?;
         if super::nac::states(config).is_some() {
             coupling(config, dims)?;
         }

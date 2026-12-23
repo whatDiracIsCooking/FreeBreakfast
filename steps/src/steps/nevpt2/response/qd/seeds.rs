@@ -52,7 +52,8 @@ impl<'x> From<&'x mut [f64]> for LambdaEnd<'x, '_> {
 /// `h_bar` and its Λ in `lambda` (on the host), its rest alone,
 /// [`Tenants::qd_rest_rows`]. With `extra`, (e, s), e over the packed
 /// pairs, the one solve is the folded one, s e joined to its orbital
-/// right-hand side ([`Tenants::qd_rest_rows`]' `extra`).
+/// right-hand side ([`Tenants::qd_rest_rows`]' `extra`). From `start`, the
+/// column's (Z, z, Θ) as the entries take it, the solve starts there.
 ///
 /// # Errors
 /// The calls', and `InvalidConfig` for a `walked` with Λ on gpu0.
@@ -91,7 +92,11 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
     ),
     into: (&mut [f64], &mut [f64], &mut [f64], &mut [f64], &mut [f64]),
     dynamic: Option<&Dynamic<'_>>,
-    (walked, extra): (Option<(usize, QdAdjoint<()>)>, Option<(&[f64], f64)>),
+    (walked, extra, start): (
+        Option<(usize, QdAdjoint<()>)>,
+        Option<(&[f64], f64)>,
+        Option<(&[f64], &[f64], &[f64])>,
+    ),
 ) -> Result<QdLagrangian<()>> {
     // The walk, spelled at each call so that its closure takes the
     // Lagrangian's higher-ranked signature.
@@ -138,7 +143,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
             into,
             dynamic,
             extra,
-            None,
+            start,
         );
     }
     let lambda = match lambda {
@@ -163,7 +168,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
                 into,
                 dynamic,
                 extra,
-                None,
+                start,
             );
         }
         LambdaEnd::Device(lambda) => lambda,
@@ -190,7 +195,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
                 into,
                 d,
                 extra,
-                None,
+                start,
             )
         }
         None => lagrange.qd_lagrangian(
@@ -205,7 +210,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
             adjoint,
             into,
             extra,
-            None,
+            start,
         ),
     }
 }

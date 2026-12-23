@@ -103,8 +103,7 @@ pub(in crate::steps::nevpt2) fn numerator<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
         (h_bar, lambda, x),
         (zc, z_o, z_c),
         (host_info, info, perturbers),
-        None,
-        None,
+        (None, None, None),
     )
 }
 
@@ -114,7 +113,8 @@ pub(in crate::steps::nevpt2) fn numerator<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
 /// alone; with `fold`, (e, s, t), the folded solve
 /// (`docs/nevpt2_gradient.md`, "The coupling"): s e joined to h_PQ's
 /// orbital right-hand side, e over the packed pairs, and solved to t in
-/// place of [`Pair::tolerance`](fb_mcscf::nevpt2::nac::Pair::tolerance).
+/// place of [`Pair::tolerance`](fb_mcscf::nevpt2::nac::Pair::tolerance);
+/// from `start`, h_PQ's (Z, z, Θ), its Z-vector starts there.
 ///
 /// # Errors
 /// [`numerator`]'s.
@@ -157,8 +157,11 @@ pub(super) fn seeded<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
         &mut DeviceScratch<'_, i32>,
         &mut [f64],
     ),
-    walked: Option<QdAdjoint<()>>,
-    fold: Option<(&[f64], f64, f64)>,
+    (walked, fold, start): (
+        Option<QdAdjoint<()>>,
+        Option<(&[f64], f64, f64)>,
+        Option<(&[f64], &[f64], &[f64])>,
+    ),
 ) -> Result<Numerator> {
     let n = weights.len();
     let pq = pair(eigenvalues, eigenvectors, states, mult_ediff)?;
@@ -182,6 +185,7 @@ pub(super) fn seeded<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
         (
             walked.map(|walked| (1, walked)),
             fold.map(|(e, s, _)| (e, s)),
+            start,
         ),
     )?;
     drop(numerator);
