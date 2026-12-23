@@ -50,7 +50,9 @@ impl<'x> From<&'x mut [f64]> for LambdaEnd<'x, '_> {
 /// its arguments as those take them. With `walked`, a seed's place and
 /// answer of a [`Tenants::qd_backwards_rows`] at `w` that left its h̄ in
 /// `h_bar` and its Λ in `lambda` (on the host), its rest alone,
-/// [`Tenants::qd_rest_rows`].
+/// [`Tenants::qd_rest_rows`]. With `extra`, (e, s), e over the packed
+/// pairs, the one solve is the folded one, s e joined to its orbital
+/// right-hand side ([`Tenants::qd_rest_rows`]' `extra`).
 ///
 /// # Errors
 /// The calls', and `InvalidConfig` for a `walked` with Λ on gpu0.
@@ -89,7 +91,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
     ),
     into: (&mut [f64], &mut [f64], &mut [f64], &mut [f64], &mut [f64]),
     dynamic: Option<&Dynamic<'_>>,
-    walked: Option<(usize, QdAdjoint<()>)>,
+    (walked, extra): (Option<(usize, QdAdjoint<()>)>, Option<(&[f64], f64)>),
 ) -> Result<QdLagrangian<()>> {
     // The walk, spelled at each call so that its closure takes the
     // Lagrangian's higher-ranked signature.
@@ -135,7 +137,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
             (h_bar, lambda, x),
             into,
             dynamic,
-            None,
+            extra,
         );
     }
     let lambda = match lambda {
@@ -159,7 +161,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
                 (h_bar, lambda, x),
                 into,
                 dynamic,
-                None,
+                extra,
             );
         }
         LambdaEnd::Device(lambda) => lambda,
@@ -185,7 +187,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
                 adjoint,
                 into,
                 d,
-                None,
+                extra,
             )
         }
         None => lagrange.qd_lagrangian(
@@ -199,7 +201,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
             solve,
             adjoint,
             into,
-            None,
+            extra,
         ),
     }
 }

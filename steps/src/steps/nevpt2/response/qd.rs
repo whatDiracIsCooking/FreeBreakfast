@@ -147,7 +147,7 @@ pub(super) fn solve<'a: 'r, 'r>(
         (adjoint.0, (&mut out.lambda[..]).into(), adjoint.1),
         (&mut out.zc[..], z_o, z_c, &mut theta[..], &mut zeta[..]),
         dynamic.as_ref(),
-        walked,
+        (walked, None),
     )?;
     if let Some(kept) = out.kept.as_mut() {
         kept.set([&got.p, &got.a, &got.q, &got.u]);

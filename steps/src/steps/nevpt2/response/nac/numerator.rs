@@ -1,4 +1,4 @@
-//! `nevpt2_response`'s QD coupling's first part (`docs/nevpt2_gradient.md`,
+//! `nevpt2_response`'s QD coupling's h_PQ part (`docs/nevpt2_gradient.md`,
 //! "The coupling"): [`numerator`], h_PQ's Z-vector at a pair of QD states
 //! the caller names, over the caller's tenants and lease, which
 //! [`super::solve`] runs at `[nac] states` and another step may run a pair
@@ -16,17 +16,16 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::nevpt2::adjoint::BAt;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
-use fb_mcscf::nevpt2::nac::{Pair, pair};
+use fb_mcscf::nevpt2::nac::pair;
 use fb_mcscf::nevpt2::qd_adjoint::QdAdjoint;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use super::super::qd::seeds::{LambdaEnd, lagrangian};
 
-/// What [`numerator`] answers: the pair and h_PQ's Lagrangian with its Θ
-/// (the rotating pairs') and ζ (every pair r < s).
+/// What [`numerator`] answers: h_PQ's Lagrangian with its Θ (the rotating
+/// pairs') and ζ (every pair r < s).
 pub(in crate::steps::nevpt2) struct Numerator {
-    pub(in crate::steps::nevpt2) pq: Pair,
     pub(in crate::steps::nevpt2) got: QdLagrangian<()>,
     pub(in crate::steps::nevpt2) theta: Vec<f64>,
     pub(in crate::steps::nevpt2) zeta: Vec<f64>,
@@ -39,11 +38,11 @@ pub(in crate::steps::nevpt2) struct Numerator {
 /// and a QD state's solve shares): the pair ([`pair`],
 /// refused under `mult_ediff`'s gap and within 1e-8 of another state) and
 /// the Lagrangian at W^PQ and its
-/// [`Pair::tolerance`] ([`lagrangian`]), z^c into `zc` and the
-/// multipliers into the host ends `z_o` and `z_c`, over the caller's
-/// tenants and lease; with dynamic weights at the roots' `dynamic` solve.
-/// [`solve`]'s first part, and the h_PQ-only form another step runs a
-/// pair at a time.
+/// [`Pair::tolerance`](fb_mcscf::nevpt2::nac::Pair::tolerance)
+/// ([`lagrangian`]), z^c into `zc` and the multipliers into the host ends
+/// `z_o` and `z_c`, over the caller's tenants and lease; with dynamic
+/// weights at the roots' `dynamic` solve. [`solve`]'s h_PQ part, and the
+/// h_PQ-only form another step runs a pair at a time.
 ///
 /// # Errors
 /// The walks', [`pair`]'s and the Lagrangian's.
@@ -105,13 +104,17 @@ pub(in crate::steps::nevpt2) fn numerator<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
         (zc, z_o, z_c),
         (host_info, info, perturbers),
         None,
+        None,
     )
 }
 
 /// [`numerator`], or with `walked` h_PQ's answer of a
 /// [`Tenants::qd_backwards_rows`] at W^PQ beside QD state K's (its second
 /// seed, h̄ and Λ left in `h_bar` and `lambda`), the Lagrangian's rest
-/// alone.
+/// alone; with `fold`, (e, s, t), the folded solve
+/// (`docs/nevpt2_gradient.md`, "The coupling"): s e joined to h_PQ's
+/// orbital right-hand side, e over the packed pairs, and solved to t in
+/// place of [`Pair::tolerance`](fb_mcscf::nevpt2::nac::Pair::tolerance).
 ///
 /// # Errors
 /// [`numerator`]'s.
@@ -155,12 +158,14 @@ pub(super) fn seeded<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
         &mut [f64],
     ),
     walked: Option<QdAdjoint<()>>,
+    fold: Option<(&[f64], f64, f64)>,
 ) -> Result<Numerator> {
     let n = weights.len();
     let pq = pair(eigenvalues, eigenvectors, states, mult_ediff)?;
     let rotating = rotating_pairs(weights).filter(|&p| p).count();
     let zeros = |len: usize| -> Vec<f64> { (0..len).map(|_| 0.0).collect() };
     let (mut theta, mut zeta) = (zeros(rotating), zeros(n * (n - 1) / 2));
+    let solve_to = fold.map_or(pq.tolerance(tolerance), |(_, _, t)| t);
     let numerator = scope!(info, "h_PQ lagrangian");
     let got = lagrangian(
         lagrange,
@@ -170,17 +175,15 @@ pub(super) fn seeded<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
         (strings, (vectors, parity)),
         (weights, energies, &pq.w),
         (pc, counts, &mut *host_info, &mut *info, &mut *perturbers),
-        (&mut *relaxed, diagonal, pq.tolerance(tolerance)),
+        (&mut *relaxed, diagonal, solve_to),
         (h_bar, lambda.into(), x),
         (zc, z_o, z_c, &mut theta, &mut zeta),
         dynamic,
-        walked.map(|walked| (1, walked)),
+        (
+            walked.map(|walked| (1, walked)),
+            fold.map(|(e, s, _)| (e, s)),
+        ),
     )?;
     drop(numerator);
-    Ok(Numerator {
-        pq,
-        got,
-        theta,
-        zeta,
-    })
+    Ok(Numerator { got, theta, zeta })
 }

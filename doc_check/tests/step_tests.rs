@@ -195,6 +195,12 @@ const STAYS: &[(&str, &str)] = &[
          (`fb_steps`' carry), no method crate's",
     ),
     (
+        "qd_nevpt2_nac_device",
+        "its subject past the slow every-pair run is `nevpt2_response`'s own fold, h_PQ's \
+         Z-vector over its right-hand side and d^CAS + d^PT2's (the step's `nac::solve`), which \
+         no method crate composes, at fixed and dynamic weights",
+    ),
+    (
         "guess_orbitals_device",
         "its subject is the SCF itself (docs/testing.md, \"The steps' tests\")",
     ),

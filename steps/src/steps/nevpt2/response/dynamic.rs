@@ -6,8 +6,9 @@
 //! [`fb_mcscf::zvector::Dynamic`] over them for
 //! [`fb_mcscf::nevpt2::lagrangian::Tenants::qd_lagrangian_dynamic`], whose
 //! q, transposed solve and u make the mix ρ + q + u the derivative pass
-//! takes; of a coupling, [`Roots::correct`]: d^CAS's and d^PT2's u at
-//! their own right-hand sides and their multipliers moved by it; in a
+//! takes; of a coupling's pieces apart, [`Roots::correct`]: d^CAS's and
+//! d^PT2's u at their own right-hand sides and their multipliers moved by
+//! it (folded, h_PQ's transposed solve carries theirs); in a
 //! module of its own beside the step, and what the step keeps, [`kept`].
 
 use fb_basis::BasisSet;
