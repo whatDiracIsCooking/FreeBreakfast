@@ -23,35 +23,47 @@ pub(super) struct QdRecord {
     report: QdReport,
 }
 
-/// `q`'s part of `nevpt2_response.json`, of its first state (a run of
-/// several writes no files).
-pub(super) fn record(q: &Qd) -> QdRecord {
+/// State `k`'s slab of `buf`, one entry a state of `q`'s side by side.
+fn slab(q: &Qd, len: usize, k: usize) -> std::ops::Range<usize> {
+    let one = len / q.states.len();
+    k * one..(k + 1) * one
+}
+
+/// `q`'s state `k`'s part of `nevpt2_response.json`.
+pub(super) fn record(q: &Qd, k: usize) -> QdRecord {
     QdRecord {
-        state: q.states[0],
+        state: q.states[k],
         eigenvalues: q.eigenvalues.to_vec(),
-        mix: q.mix.to_vec(),
-        pairs: q.pairs.to_vec(),
-        theta: q.theta.to_vec(),
-        report: q.report[0],
+        mix: q.mix[slab(q, q.mix.len(), k)].to_vec(),
+        pairs: q.pairs[slab(q, q.pairs.len(), k)].to_vec(),
+        theta: q.theta[slab(q, q.theta.len(), k)].to_vec(),
+        report: q.report[k],
     }
 }
 
-/// The record's QD part `got` read back into `into`, the config's.
+/// The record's QD part `got` of state `k` read back into `into`, the
+/// config's.
 ///
 /// # Errors
 /// `InvalidConfig` naming the step's table and the file where it is
 /// another QD state, over another count of roots, or none where the config
 /// has one, or the other way round.
-pub(super) fn read_back(got: Option<QdRecord>, into: Option<&mut Qd>) -> Result<()> {
+pub(super) fn read_back(got: Option<QdRecord>, into: Option<&mut Qd>, k: usize) -> Result<()> {
     let of = |state: Option<(usize, usize)>| {
         state.map_or("no QD state".to_owned(), |(k, n)| {
             format!("QD state {k} over {n} roots")
         })
     };
     let shape = |g: &QdRecord| (g.state, g.mix.len(), g.pairs.len(), g.theta.len());
-    let want = into
-        .as_ref()
-        .map(|q| (q.states[0], q.mix.len(), q.pairs.len(), q.theta.len()));
+    let want = into.as_ref().map(|q| {
+        let one = |len: usize| slab(q, len, k).len();
+        (
+            q.states[k],
+            one(q.mix.len()),
+            one(q.pairs.len()),
+            one(q.theta.len()),
+        )
+    });
     let eigenvalues = (got.as_ref()).map(|g| g.eigenvalues.len());
     if got.as_ref().map(shape) != want || eigenvalues != into.as_ref().map(|q| q.eigenvalues.len())
     {
@@ -64,10 +76,15 @@ pub(super) fn read_back(got: Option<QdRecord>, into: Option<&mut Qd>) -> Result<
     }
     if let (Some(g), Some(q)) = (got, into) {
         q.eigenvalues.copy_from_slice(&g.eigenvalues);
-        q.mix.copy_from_slice(&g.mix);
-        q.pairs.copy_from_slice(&g.pairs);
-        q.theta.copy_from_slice(&g.theta);
-        q.report[0] = g.report;
+        let (mix, pairs, theta) = (
+            slab(q, q.mix.len(), k),
+            slab(q, q.pairs.len(), k),
+            slab(q, q.theta.len(), k),
+        );
+        q.mix[mix].copy_from_slice(&g.mix);
+        q.pairs[pairs].copy_from_slice(&g.pairs);
+        q.theta[theta].copy_from_slice(&g.theta);
+        q.report[k] = g.report;
     }
     Ok(())
 }
