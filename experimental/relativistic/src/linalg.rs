@@ -1,6 +1,6 @@
 //! The dense linear algebra every module shares: thin wrappers over faer on
-//! column-major `&[f64]`, `n × n`, the layout of a `.npy` reference and of
-//! [`unpack_lower`]'s output.
+//! column-major `&[f64]` (and, for [`eigh_hermitian`], `&[c64]`), `n × n`,
+//! the layout of a `.npy` reference and of [`unpack_lower`]'s output.
 //!
 //! The tree has no public host eigensolver (`fb_stamps`' Jacobi is
 //! private, `experimental/faer_blas_lapack` the precedent for faer), so
@@ -9,6 +9,8 @@
 //! rayon tasks around these calls.
 //!
 //! - [`eigh`]: `A = U diag(ε) Uᵀ`, ε ascending.
+//! - [`eigh_hermitian`]: `A = U diag(ε) U†` of a complex Hermitian A, ε
+//!   real and ascending (a spin-orbit Hamiltonian over the sublevels).
 //! - [`eigh_generalized`]: `A C = S C diag(ε)` with `Cᵀ S C = 1`, through
 //!   the Cholesky factor `S = L Lᵀ`: the eigenvectors `Y` of the symmetric
 //!   `L⁻¹ A L⁻ᵀ`, and `C = L⁻ᵀ Y`.
@@ -17,13 +19,13 @@
 //! - [`unpack_lower`]: `fb-integrals-host`'s packed lower triangle as the
 //!   full symmetric matrix.
 //!
-//! Only the lower triangle of a symmetric input is read.
+//! Only the lower triangle of a symmetric or Hermitian input is read.
 
 use contracts::debug_requires;
 use faer::linalg::triangular_solve::{
     solve_lower_triangular_in_place, solve_upper_triangular_in_place,
 };
-use faer::{Mat, MatRef, Par, Side};
+use faer::{Mat, MatRef, Par, Side, c64};
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::lower_index;
@@ -41,6 +43,28 @@ pub fn eigh(a: &[f64], n: usize) -> Result<(Vec<f64>, Vec<f64>)> {
         .self_adjoint_eigen(Side::Lower)
         .map_err(|e| Error::numerical(format!("eigh did not converge: {e:?}")))?;
     let values = decomposition.S().column_vector().iter().copied().collect();
+    Ok((values, to_vec(decomposition.U())))
+}
+
+/// The eigenvalues, real and ascending, and eigenvectors (column `j` for
+/// value `j`, column-major `n × n`, `U† U = 1`) of the Hermitian
+/// column-major `a`: `A U = U diag(ε)`.
+///
+/// # Errors
+///
+/// [`Error::numerical`] if faer's decomposition does not converge.
+#[debug_requires(eq!(a.len(), n * n), "a is n × n")]
+pub fn eigh_hermitian(a: &[c64], n: usize) -> Result<(Vec<f64>, Vec<c64>)> {
+    let view = MatRef::from_column_major_slice(a, n, n);
+    let decomposition = view
+        .self_adjoint_eigen(Side::Lower)
+        .map_err(|e| Error::numerical(format!("eigh_hermitian did not converge: {e:?}")))?;
+    let values = decomposition
+        .S()
+        .column_vector()
+        .iter()
+        .map(|v| v.re)
+        .collect();
     Ok((values, to_vec(decomposition.U())))
 }
 
@@ -141,7 +165,7 @@ fn lower_full(a: MatRef<'_, f64>) -> Mat<f64> {
 }
 
 /// `m`'s elements, column-major.
-fn to_vec(m: MatRef<'_, f64>) -> Vec<f64> {
+fn to_vec<T: Copy>(m: MatRef<'_, T>) -> Vec<T> {
     let mut out = Vec::with_capacity(m.nrows() * m.ncols());
     for j in 0..m.ncols() {
         out.extend(m.col(j).iter().copied());

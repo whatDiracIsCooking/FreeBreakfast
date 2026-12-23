@@ -178,16 +178,17 @@ byte for byte.
 
 ## The modules
 
-`src/lib.rs` and `Cargo.toml` (with `Cargo.lock`) are fixed for the whole
-milestone by its first issue (#5447): every module below is declared, and
-every dependency a module may use is already there. A module's issue fills
-its own `src/<module>.rs`, writes its `notes/<module>.md`, and adds its
-generator and test; it touches neither of those files.
+`src/lib.rs` and `Cargo.toml` (with `Cargo.lock`) are fixed for each
+round by its first issue (#5447 for milestone 103, #5635 for milestone
+107): every module below is declared, and every dependency a module may
+use is already there. A module's issue fills its own `src/<module>.rs`,
+writes its `notes/<module>.md`, and adds its generator and test; it
+touches neither of those files.
 
 | Module | What | Notes |
 |--------|------|-------|
-| `linalg` | `eigh`, `eigh_generalized(A, S)`, `inverse_sqrt`, `sqrt` and `unpack_lower`: thin faer wrappers on column-major `&[f64]` | below |
-| `molecules` | The fixed molecules, the carried cc-pVDZ contracted and uncontracted, and the reference readers | below |
+| `linalg` | `eigh`, `eigh_generalized(A, S)`, `inverse_sqrt`, `sqrt` and `unpack_lower`: thin faer wrappers on column-major `&[f64]`; `eigh_hermitian` on `&[c64]` (#5635) | below |
+| `molecules` | The fixed molecules, the two sets (`BasisName`: cc-pVDZ, x2c-SVPall) contracted and uncontracted, and the reference readers | below |
 | `pvp` | The scalar pVp integrals `<∇μ\|V\|∇ν>` | [notes/pvp.md](notes/pvp.md) |
 | `pvp_gradient` | pVp's nuclear derivative | [notes/pvp_gradient.md](notes/pvp_gradient.md) |
 | `atomic` | The atomic X2C blocks | [notes/atomic.md](notes/atomic.md) |
@@ -201,31 +202,77 @@ generator and test; it touches neither of those files.
 | `amfi` | Atomic mean-field spin-orbit integrals | [notes/amfi.md](notes/amfi.md) |
 | `x2c_soc` | Spin-orbit coupling under the X2C picture change | [notes/x2c_soc.md](notes/x2c_soc.md) |
 
-Every module's issue has landed; the verdict above is drawn from their notes.
+Every module of milestone 103 has landed; the verdict above is drawn from
+their notes. Milestone 107's round, declared by #5635, each an empty file
+until its issue lands:
+
+| Module | What | Issue | Notes |
+|--------|------|-------|-------|
+| `gaussian_nucleus` | V and the nine `⟨∂ₐμ\|V\|∂_bν⟩` for a Gaussian nuclear charge distribution; then in the atomic blocks and the X2C and DLU core Hamiltonians | #5636, #5646 | not yet landed |
+| `pvp_hessian` | Second nuclear derivatives of `⟨∂ₐμ\|V\|∂_bν⟩`, `p·Vp` and `pV×p`, contracted with a matrix | #5638 | not yet landed |
+| `dlu_hessian` | The DLU core Hamiltonian's nuclear Hessian, no response | #5647 | not yet landed |
+| `state_interaction` | `H_spin-free + H^SO` over every sublevel, the spin-orbit states and their splittings | #5648 | not yet landed |
+| `x2c_amfi` | The atomic two-electron spin-orbit mean field under the X2C picture change | #5640 | not yet landed |
+| `soc_integral_gradient` | A coupling's integral-derivative term at fixed densities | #5641 | not yet landed |
+| `soc_partials` | A coupling's partial derivatives by an orbital rotation and by the CI vectors | #5642 | not yet landed |
+| `soc_tangent` | A coupling's total derivative along a nuclear direction | #5649 | not yet landed |
+| `soc_adjoint` | The nuclear gradient of a coupling and of a spin-orbit level, one Z-vector solve each | #5653 | not yet landed |
+| `pvp_property` | The small-component property integrals `⟨∂ₐμ\|r_c\|∂_bν⟩` and `⟨∂ₐμ\|EFG_cd(C)\|∂_bν⟩` | #5644 | not yet landed |
+| `property` | The dipole and the EFG under the X2C and DLU picture change | #5650 | not yet landed |
+| `scalar2e` | One-centre scalar small-component two-electron integrals of an atom | #5645 | not yet landed |
+| `amf_x2c` | The atomic spin-free two-electron picture-change correction (amfX2C-style), one atom's block, then in a molecule | #5651, #5654 | not yet landed |
+
+The round's heavy elements stop at the 5th row (I): a 6th-row atom brings
+f shells into a relativistic set, past the l to which `pvp_gradient` was
+checked against PySCF (d, on Br), so none is in the round.
 
 ## The molecules and the harness
 
 `reference/data/molecules.json` is the one table both sides read: water,
-H2S, HBr, formaldehyde and thioformaldehyde at experimental equilibria,
-turned by one fixed rotation and shifted so no atom lies on an axis or a
-coordinate plane, and the atoms O and S (triplets) and Br (a doublet) at
-the origin. Bohr, with each entry's charge and multiplicity, in `order`.
-Each is run in cc-pVDZ as `data/basis/cc-pVDZ.json` carries it
-(`contracted`) and in the same set uncontracted (`uncontracted`: every
-distinct exponent of each l its own one-primitive shell of coefficient 1,
-l ascending, tightest first). `reference/data/constants.json` is PySCF's
-speed of light, `LIGHT_SPEED`, which every test reads.
+H2S, HBr, HI, formaldehyde and thioformaldehyde at experimental equilibria
+(HI's r_e 1.60916 Å, Huber and Herzberg), turned by one fixed rotation and
+shifted so no atom lies on an axis or a coordinate plane, and the atoms O
+and S (triplets) and Br and I (doublets) at the origin. Bohr, with each
+entry's charge and multiplicity, in `order`; `sets` says which molecules
+each basis set runs.
+
+A case has two axes. The set (`molecules::BasisName`, `common.mole`'s
+`basis=`): **cc-pVDZ** as `data/basis/cc-pVDZ.json` carries it (milestone
+103's eight molecules; it stops at Kr), and **x2c-SVPall** (HBr, HI and I,
+#5635), `reference/data/basis/x2c-SVPall.json`: the Basis Set Exchange's
+document for H, Br and I only, fetched with `tools/basis/bse_download.py
+x2c-SVPall --elements H,Br,I` (the container reached BSE, so PySCF's
+bundled copy was not used). Its d shells are `gto_spherical`, its s and p
+plain `gto`, so `fb_io::basis` reads it; it is read by path
+(`fb_io::basis::read_basis`), never added to `data/basis/`, and so comes
+back unnamed and has no SAD stamps. Its highest l on I is d. The form
+(`Contraction`): the document's shells (`contracted`) or the same set
+uncontracted (`uncontracted`: every distinct exponent of each l its own
+one-primitive shell of coefficient 1, l ascending, tightest first).
+`TestMolecule::basis_in(set, contraction)` places a molecule in a case,
+`basis(contraction)` in cc-pVDZ as before; a case's reference files are
+`<name>_<contraction>` in cc-pVDZ and `<name>_x2c-svpall_<contraction>` in
+x2c-SVPall (`TestMolecule::case`, `TreeMole.case`).
+`reference/data/constants.json` is PySCF's speed of light,
+`LIGHT_SPEED`, which every test reads.
 
 `tests/harness.rs` is what proves the map from PySCF to the tree: S, T and
-V of every molecule from `fb-integrals-host` against PySCF's `int1e_ovlp`,
+V of every case from `fb-integrals-host` against PySCF's `int1e_ovlp`,
 `int1e_kin` and `int1e_nuc` through `reference/common.py`, contracted and
 uncontracted, within 1e-10 of each matrix's largest element. At #5447 the
 largest error was 2.4e-15 (formaldehyde's contracted V); the uncontracted
-sets' worst was below that.
+sets' worst was below that. At #5635 x2c-SVPall's largest was 1.1e-15
+(I's contracted V; HI uncontracted, n = 112, 7.8e-16), so the tight I
+exponents (s to 2.0e6) cost no digits. The harness also asserts that
+x2c-SVPall's l_max on I (2) is within `pvp::MAX_MOMENTUM` (10) and
+`pvp_gradient::MAX_MOMENTUM` (9).
 
 `linalg`'s unit tests hold `eigh_generalized` on a seeded random symmetric
 A and positive-definite S at n = 50 to `‖A C − S C ε‖_F ≤ 1e-12 ‖A‖_F` and
-`‖Cᵀ S C − 1‖_F ≤ 1e-12` (2.8e-15 and 1.5e-14 at #5447).
+`‖Cᵀ S C − 1‖_F ≤ 1e-12` (2.8e-15 and 1.5e-14 at #5447), and
+`eigh_hermitian` on a seeded random Hermitian A at n = 48 to
+`‖A C − C ε‖_F ≤ 1e-12 ‖A‖_F` and `‖C† C − 1‖_F ≤ 1e-12` (2.9e-15 and
+1.4e-14 at #5635).
 
 ## Adding a module's reference and test
 
@@ -236,15 +283,18 @@ A and positive-definite S at n = 50 to `‖A C − S C ε‖_F ≤ 1e-12 ‖A‖
    needs:
 
    ```python
-   tree = common.mole("hbr", "uncontracted")  # TreeMole: .mol, .order, .norms
+   tree = common.mole("hi", "uncontracted", basis="x2c-SVPall")
+   # TreeMole: .mol, .order, .norms, .case ("hi_x2c-svpall_uncontracted")
    h = some_pyscf_quantity(tree.mol)  # PySCF's AO order and norms
-   common.save("<module>/hbr_uncontracted_h", tree.to_tree(h))
+   common.save(f"<module>/{tree.case}_h", tree.to_tree(h))
    ```
 
    `common.mole` builds PySCF's `Mole` from `molecules.json` over the
-   tree's basis file (never PySCF's builtin cc-pVDZ, whose contractions
-   differ), spherical, in bohr, with the entry's charge and spin;
-   `kwargs` go to `gto.M`. `TreeMole.to_tree(array, axes=...)` carries
+   tree's basis file for `basis` (`common.BASES`: `cc-pVDZ`, the default,
+   or `x2c-SVPall`; never PySCF's builtin set of the name, whose
+   contractions can differ), spherical, in bohr, with the entry's charge
+   and spin; `kwargs` go to `gto.M`. `common.molecule_names(basis)` is
+   the molecules a set runs. `TreeMole.to_tree(array, axes=...)` carries
    each AO axis (default: the last two) to the tree's order and
    normalization, `from_tree` back, for a tree quantity PySCF must read.
    `common.save` writes column-major float64 under `reference/data/`,
@@ -254,10 +304,11 @@ A and positive-definite S at n = 50 to `‖A C − S C ε‖_F ≤ 1e-12 ‖A‖
    holds its files. Print each run's time, for the PR.
 2. **The test** is `tests/<module>.rs` (or unit tests in the module). It
    reads the same molecule with `fb_relativistic::molecules::load(name)`,
-   places it with `.basis(Contraction::Uncontracted)` (primitive
-   normalized, as `fb-integrals-host` takes it), reads the reference with
-   `molecules::read_reference("<module>/hbr_uncontracted_h")` (an
-   `NpyArray`, data column-major) and `molecules::light_speed()` for c,
+   places it with `.basis_in(BasisName::X2cSvpAll, Contraction::Uncontracted)`
+   (or `.basis(contraction)` for cc-pVDZ; primitive normalized, as
+   `fb-integrals-host` takes it), reads the reference with
+   `molecules::read_reference(&format!("<module>/{}_h", test.case(set, contraction)))`
+   (an `NpyArray`, data column-major) and `molecules::light_speed()` for c,
    and holds the module's result to its issue's bar. `linalg::unpack_lower`
    turns a host integral's packed triangle into the full matrix.
 3. **The notes**, `notes/<module>.md`, the module's account: what was
@@ -268,12 +319,14 @@ A and positive-definite S at n = 50 to `‖A C − S C ε‖_F ≤ 1e-12 ‖A‖
 - **AO order**: atom by atom, each atom's shells in the document's order,
   one shell per coefficient column, each shell's `2l + 1` real solid
   harmonics `m = -l..l` (p as x, y, z), which is PySCF's order within a
-  shell. PySCF sorts an atom's shells by l; cc-pVDZ's document already is,
-  so for this milestone's sets the map is the identity, but `common.mole`
-  finds it shell by shell rather than assuming it.
+  shell. PySCF sorts an atom's shells by l; cc-pVDZ's and x2c-SVPall's
+  documents already are, so for these sets the map is the identity, but
+  `common.mole` finds it shell by shell rather than assuming it.
 - **Normalization**: the tree never renormalizes a contraction, PySCF
   scales each to norm 1, so a tree function is `d` times PySCF's, `d` the
   published contraction's norm over normalized primitives; an uncontracted
   shell has `d = 1`. cc-pVDZ's published contractions are normalized to
-  within 5e-7, which the harness's 1e-10 bar still resolves.
+  within 5e-7, which the harness's 1e-10 bar still resolves;
+  x2c-SVPall's are not normalized at all (`|d − 1|` up to 0.75 on I, 0.41
+  on Br), so its harness cases are what show the `d` scaling right.
 - **Units**: bohr and hartree; c is PySCF's `LIGHT_SPEED`, 137.03599967994.

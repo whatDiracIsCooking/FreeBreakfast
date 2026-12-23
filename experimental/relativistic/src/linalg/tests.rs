@@ -1,11 +1,13 @@
 //! [`super`]'s checks on seeded random matrices: the generalized
 //! eigenproblem's residual and S-orthonormality at n = 50 (#5447's bar),
-//! and the identities each other wrapper must keep.
+//! the Hermitian one's at n = 48 (#5635's), and the identities each other
+//! wrapper must keep.
 
+use faer::c64;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
-use super::{eigh, eigh_generalized, inverse_sqrt, sqrt, unpack_lower};
+use super::{eigh, eigh_generalized, eigh_hermitian, inverse_sqrt, sqrt, unpack_lower};
 
 const N: usize = 50;
 
@@ -139,4 +141,74 @@ fn unpack_lower_mirrors_the_triangle() {
     // (0,0) (1,0) (1,1) (2,0) (2,1) (2,2).
     let full = unpack_lower(3, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     assert_eq!(full, vec![1.0, 2.0, 4.0, 2.0, 3.0, 5.0, 4.0, 5.0, 6.0]);
+}
+
+/// The Hermitian bar's size: 48, the sublevel count of a modest
+/// state-interaction space (#5635).
+const N_HERMITIAN: usize = 48;
+
+/// A Hermitian `n × n` matrix: real and imaginary parts uniform in
+/// [-1, 1), the diagonal real.
+fn hermitian(rng: &mut ChaCha8Rng, n: usize) -> Vec<c64> {
+    let mut a = vec![c64::new(0.0, 0.0); n * n];
+    for j in 0..n {
+        a[j + j * n] = c64::new(rng.random_range(-1.0..1.0), 0.0);
+        for i in j + 1..n {
+            let x = c64::new(rng.random_range(-1.0..1.0), rng.random_range(-1.0..1.0));
+            a[i + j * n] = x;
+            a[j + i * n] = x.conj();
+        }
+    }
+    a
+}
+
+/// `x† y` (if `adjoint_x`) or `x y`, complex column-major `n × n`.
+fn complex_product(x: &[c64], y: &[c64], n: usize, adjoint_x: bool) -> Vec<c64> {
+    let mut out = vec![c64::new(0.0, 0.0); n * n];
+    for j in 0..n {
+        for i in 0..n {
+            out[i + j * n] = (0..n)
+                .map(|k| {
+                    let xik = if adjoint_x {
+                        x[k + i * n].conj()
+                    } else {
+                        x[i + k * n]
+                    };
+                    xik * y[k + j * n]
+                })
+                .sum();
+        }
+    }
+    out
+}
+
+fn complex_frobenius(x: &[c64]) -> f64 {
+    x.iter().map(|v| v.norm_sqr()).sum::<f64>().sqrt()
+}
+
+#[test]
+fn eigh_hermitian_meets_the_bar_at_n_48() {
+    let n = N_HERMITIAN;
+    let mut rng = ChaCha8Rng::seed_from_u64(5635);
+    let a = hermitian(&mut rng, n);
+    let (values, c) = eigh_hermitian(&a, n).unwrap();
+    assert!(values.windows(2).all(|w| w[0] <= w[1]), "ascending");
+
+    // ‖A C − C ε‖_F ≤ 1e-12 ‖A‖_F.
+    let mut residual = complex_product(&a, &c, n, false);
+    for (j, &e) in values.iter().enumerate() {
+        for i in 0..n {
+            residual[i + j * n] -= c[i + j * n] * e;
+        }
+    }
+    let residual = complex_frobenius(&residual) / complex_frobenius(&a);
+    // ‖C† C − 1‖_F ≤ 1e-12.
+    let mut gram = complex_product(&c, &c, n, true);
+    for i in 0..n {
+        gram[i + i * n] -= 1.0;
+    }
+    let orthonormality = complex_frobenius(&gram);
+    println!("n = {n}: residual {residual:.3e} ‖A‖, orthonormality {orthonormality:.3e}");
+    assert!(residual <= 1e-12, "residual {residual:e}");
+    assert!(orthonormality <= 1e-12, "orthonormality {orthonormality:e}");
 }
