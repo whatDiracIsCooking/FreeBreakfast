@@ -26,10 +26,11 @@ the milestone's later issues, with their literature.
 | `electronic::Electronic` | The trait: `evaluate(geometry, want, carried) -> (Point, Carried)` |
 | `electronic::Want`, `Point`, `Error` | N-state: the gradients of the wanted states, the `d_IJ` of the wanted pairs, the overlap with the carried point |
 | `electronic::Surrogate` | The model behind the trait, two states. `Signs::Seeded(seed)` multiplies each eigenvector by a random sign per call, as a real code's states arrive; `Signs::Off` keeps the model's convention. Its `Carried` is the eigenvector matrix |
-| `basis::Basis`, `basis::Coupling` | TBFs and their amplitudes, stepped by the midpoint exponential of `S⁻¹(H − iṠ)` (`note.md` §3, §5 to §8); `add` places a child with zero amplitude; `populations`, `norm`, `record` (largest centroid `|d|`, smallest eigenvalue of `S`); `Coupling::Vector` (`d` at the centroid) or `Coupling::Overlap` (`npi`, norm-preserving interpolation), or `Coupling::Hybrid` (`note.md` §10: built by `Basis::hybrid` on a caller's `rayon::ThreadPool`, its TBFs' tracked diabats in `frames`, a TBF continuing another's convention by `add_from`) |
+| `basis::Basis`, `basis::Coupling`, `basis::Elements` | TBFs and their amplitudes, stepped by the midpoint exponential of `S⁻¹(H − iṠ)` (`note.md` §3, §5 to §8); `add` places a child with zero amplitude; `populations`, `norm`, `record` (largest `|d|` evaluated, smallest eigenvalue of `S`, the quadrature's fallbacks); `Coupling::Vector` (`d`) or `Coupling::Overlap` (`npi`, norm-preserving interpolation), or `Coupling::Hybrid` (`note.md` §10: built by `Basis::hybrid` on a caller's `rayon::ThreadPool`, its TBFs' tracked diabats in `frames`, a TBF continuing another's convention by `add_from`); `with_elements`: `Elements::Centroid` (the zeroth-order saddle point, the default) or `Elements::Quadrature(n)` (#5009: Gauss–Hermite over the pair's product, at least n nodes a coordinate, modes `Vector` and `Overlap` only: mode `Hybrid` evaluates nothing between TBFs and refuses it by name), with `averaged_strength` |
+| `quadrature` | The Gauss–Hermite rule (`gauss_hermite`), its error bound on the pair's oscillation (`truncation`, `rule_size`) and a pair's real nodes and complex weights (`nodes`, `note.md` §5) |
 | `spawn` | Spawning (`note.md` §9, §11): `Spawning` (threshold, direction, back-propagation and repeated spawning, both on by `Spawning::new`), `strength` (`Λ`; in mode `Hybrid` `|G_IJ|` of the TBF's frame), `is_maximum`, `child` (the parent's point, `Carried` and signs, momentum `adjust`ed along a `Direction`: `Coupling`, at one extra evaluation, `GradientDifference` or `Momentum`, at none), `back_propagate` (with its energy against Verlet's estimate, and in mode `Hybrid` the child's frame carried back), `OVERLAP_CAP` = 0.6 |
-| `run` | The run harness of `cut` and `cone`: `run` steps a basis with spawning, keeping the basis at every point so that a back-propagated child joins where its region began and the run is rebuilt from there, and sums the integrator's bound on the norm's drift (`Outcome::norm_bound`, from `basis::Step::drift_bound`); `alone` builds one TBF's basis in any mode; `wigner` and `ensemble` sample initial TBFs from a packet's Wigner distribution, run them at once on a caller's `rayon::ThreadPool` (`pool`) and average their populations; `Counted` counts a backend's evaluations |
-| `src/bin/` | `cut` (#4961, #4991), `cone` (#4962, #5006: all three modes), `saddle` (the saddle-point probe) and `hybrid` (#5005): `cargo run --release --locked --bin <name>` |
+| `run` | The run harness of `cut` and `cone` (`Settings`: mode, spawning, step, readout, property, elements): `run` steps a basis with spawning, keeping the basis at every point so that a back-propagated child joins where its region began and the run is rebuilt from there, and sums the integrator's bound on the norm's drift (`Outcome::norm_bound`, from `basis::Step::drift_bound`); `alone` builds one TBF's basis in any mode, with its elements; `wigner` and `ensemble` sample initial TBFs from a packet's Wigner distribution, run them at once on a caller's `rayon::ThreadPool` (`pool`) and average their populations; `Counted` counts a backend's evaluations |
+| `src/bin/` | `cut` (#4961, #4991, #5009), `cone` (#4962, #5006: all three modes; #5009's quadrature rows), `saddle` (the saddle-point probe) and `hybrid` (#5005): `cargo run --release --locked --bin <name>` |
 
 Conventions: states ascending from 0; `d_IJ = ⟨φ_I|∇φ_J⟩`, so `d_JI = −d_IJ`;
 the overlap is `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`. A coupling is refused at a gap
@@ -82,22 +83,73 @@ surface to where the parent's `Λ` first passed the threshold, and the basis
 rebuilt from there. Repeated spawning is also on, but at this threshold it adds no child
 (see below).
 
-Measured (2026-12-22), direction `d`:
+The gated rows integrate the pair elements by quadrature (#5009,
+`Elements::Quadrature(7)`, `note.md` §5), and hold each coupling region
+open while the coupling averaged over the TBF's density, or the centre's,
+is above the threshold (§9). Measured
+(2026-12-23), direction `d`:
 
-| cut | grid | mode | spawning | Δ grid | stderr | verdict |
+| cut | grid | mode | quadrature | Δ grid | stderr | verdict |
+|---|---|---|---|---|---|---|
+| wide | 0.5149 | `Vector` | 0.5335 | +0.0186 | 0.0022 | PASS |
+| wide | 0.5149 | `Overlap` | 0.5277 | +0.0128 | 0.0022 | PASS |
+| narrow | 0.9738 | `Vector` | 0.9406 | −0.0332 | 0.0004 | PASS |
+| narrow | 0.9738 | `Overlap` | 0.9400 | −0.0338 | 0.0005 | PASS |
+
+The zeroth-order saddle point, `Elements::Centroid`, stays the baseline
+(the binary's `d, c0` rows; #4991, 2026-12-22, and unchanged):
+
+| cut | grid | mode | zeroth order | Δ grid | stderr | verdict |
 |---|---|---|---|---|---|---|
 | wide | 0.5149 | `Vector` | 0.4296 | −0.0853 | 0.0024 | **FAIL** |
 | wide | 0.5149 | `Overlap` | 0.4293 | −0.0856 | 0.0024 | **FAIL** |
 | narrow | 0.9738 | `Vector` | 0.9649 | −0.0089 | 0.0002 | PASS |
 | narrow | 0.9738 | `Overlap` | 0.9648 | −0.0090 | 0.0002 | PASS |
 
+**The quadrature closes the wide cut, and moves the narrow one from
+−0.009 to −0.033**, within the bar in both modes. What its own diagnosis
+rows show (not gated, direction `d`):
+
+| change from the gated row | wide `Vector` | wide `Overlap` | narrow `Vector` | narrow `Overlap` |
+|---|---|---|---|---|
+| none (at least 7 nodes) | 0.534 | 0.528 | 0.941 | 0.940 |
+| at least 15 nodes | 0.530 | 0.530 | 0.933 | 0.933 |
+| at least 31 nodes | 0.530 | 0.530 | 0.931 | 0.932 |
+| one TBF at the packet's centre | 0.530 | 0.524 | 0.939 | 0.939 |
+| region start read at the centre (measured once, not in the binary) | 0.531 | 0.525 | 0.801 | 0.797 |
+
+- **Node count:** converged to 0.002 on the wide cut at 7 nodes, and to
+  0.01 on the narrow one, whose spike (half width 0.1 bohr) makes the
+  integrands analytic only in a thin strip, where Gauss–Hermite converges
+  slowly (`note.md` §5). The converged narrow value, 0.931, is the
+  saddle probe's "both exact, child from t = 0" (0.931, below).
+- **The region's start:** read from the averaged coupling the narrow cut's
+  child joins early enough to see the coupling the TBF's density feels;
+  read at the centre, as the zeroth order does, it joins too late and gets
+  0.80. The wide cut does not care (its region is long either way).
+- **The narrow cut's −0.033 is not the elements:** with them converged the
+  two TBFs still give 0.931. The zeroth order's −0.009 there was a
+  cancellation: `saddle` gives 0.930 with the energy exact alone and 0.779
+  with the coupling exact alone. What is left is the spawning itself (one
+  child, at the parent's point, of the parent's width), not tuned here.
+- **Signs and fallbacks** (`Record`, measured once): on the cut no node's
+  sign is refused. About 93 pair-ends a run keep the centroid's element
+  because they would need more than 31 nodes. These come late, as parent and
+  child separate in momentum, where `|S^χ| ≤ 7e-4`.
+- **Run time:** `cut` took 50 s in release on one core before the rebase
+  onto #5005's pool (34 s of it the node-count rows, about 10 s the gated
+  quadrature rows; 9 s for the whole binary before #5009); on the pool it
+  takes 15 s on 4 cores, with the same numbers.
+
 The conservation bars hold in every run. Each child's classical energy equals its parent's
 within 8.3e-17 (bar 1e-10). Along its back-propagation the energy stays within
 0.50 of velocity Verlet's leading-order estimate (#4959). The norm holds
-within 1.8e-14 (bar 1e-12: one TBF per state, so `S = 1`).
+within 2.2e-14 (bar 1e-12: one TBF per state, so `S = 1`), with either
+elements.
 
-**The wide cut misses the 0.05 bar by 0.035, and the term responsible is the
-zeroth-order saddle-point (centroid) evaluation** (`note.md` §5).
+**#4991's diagnosis of the zeroth order** follows, kept as it was measured:
+there **the wide cut missed the 0.05 bar by 0.035, and the term responsible
+was the zeroth-order saddle-point (centroid) evaluation** (`note.md` §5).
 
 The grid's
 numbers are Landau–Zener's at the speed at the crossing, `v = 23.66/2000`:
@@ -149,8 +201,7 @@ Each candidate, measured
   where the passage is nearly sudden, and 0.12 on the wide one.
   Closing the gap needs the coupling and energy integrated over the pair's
   product (a first-order saddle point or a quadrature, Mignolet & Curchod
-  2018), not a different threshold. That is outside this issue: the bar is not
-  met, and the milestone decides by this verdict (#4962).
+  2018), not a different threshold. #5009 did that, above.
 
 Not gated, from the same output:
 
@@ -202,7 +253,8 @@ spawning (`Spawning::new`: `Λ_spawn = 1e-3`, back-propagation, repeated).
   a `rayon::ThreadPool` (`run::pool`), about 80 s on 4 cores, with the same
   numbers. Since #5006 the binary also runs mode `Hybrid` (section "The
   hybrid mode on the cone") and its seeded set on a 1-thread pool, about
-  3 minutes on 4 cores; the numbers below are unchanged by it.
+  3 minutes on 4 cores; the numbers below are unchanged by it. #5009's six
+  quadrature ensembles (below) add about 8 minutes, 10.6 in all.
 
 Measured (2026-12-22), lower-state population, direction `d`. The
 population bar is **reported, not gated**: #4991 closed with the wide cut's
@@ -217,6 +269,60 @@ bar unmet.
 The sampling error is large at small offsets. A sample's own y offset decides
 how close it passes, and with it whether it transfers almost all or almost
 none.
+
+**With the quadrature** (#5009, the binary's `d GH7` rows, the cut's gated
+`Elements::Quadrature(7)`; measured 2026-12-23, direction `d`), beside the
+zeroth order above:
+
+| offset | grid | `Vector` zeroth | `Vector` GH7 | Δ | `Overlap` zeroth | `Overlap` GH7 | Δ | GH7 ±stderr |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0.5812 | 0.4291 | 0.2846 | −0.297 | 0.4285 | 0.2598 | −0.321 | 0.016, 0.013 |
+| one width | 0.4234 | 0.3429 | 0.2323 | −0.191 | 0.3429 | 0.2177 | −0.206 | 0.021, 0.018 |
+| three widths | 0.0344 | 0.0187 | 0.0375 | +0.003 | 0.0189 | 0.0401 | +0.006 | 0.009, 0.010 |
+
+(Rerun after the rebase onto #5003 to #5006, with the same numbers to
+every printed digit.)
+
+**At three widths the quadrature comes closer to the grid than the zeroth
+order (Δ +0.003 and +0.006 against −0.016), but where the packet passes
+close to the intersection it moves away.** The spawn counts are the zeroth
+order's (9 to 39 a run at offset 0), every norm is within its bound, and the
+energy and back-propagation bars hold as before. What differs:
+
+- **The nodes reach the intersection.** (Even at three widths 58 000
+  pair-ends had an unsigned node, as the spawned children spread.) A node's largest `|d|` is 2542
+  bohr⁻¹ (offset 0), a node 2e-4 bohr from it, against the centroid's 22;
+  the median run's largest is 187. `d = 1/(2ρ)` is integrable in 2D but not
+  analytic, and Gauss–Hermite over it does not converge to the integral.
+- **No real gauge is single-valued around the intersection.** The
+  adiabatic states change sign around it (the geometric phase), so any real
+  sign-fixed set of nodes enclosing it has a seam where the states jump,
+  and the `δ` the jump puts into `∇` is outside every node's `d`. The
+  chain's seam lies wherever its sign fixes fall; where a step refuses
+  (`|O_KK| < 0.1`), the pair keeps the centroid's element: 70 000 pair-ends
+  over the 50 runs at offset 0 in mode `Vector` (39 000 in `Overlap`).
+  The zeroth order evaluates `d` once, at a centroid, and never sees the
+  seam.
+- The per-run spread falls (stderr 0.016 against 0.051): close passes no
+  longer transfer almost everything.
+
+So the quadrature is the right element on the cut, where the adiabatic
+states are smooth across the TBF, and an ill-posed one on the cone near the
+intersection: there the integral it approximates is not defined in a real
+adiabatic basis. It is reported, not tuned, and the zeroth-order rows stay
+the cone's baseline. The hybrid mode (#5004, "The hybrid mode on the cone")
+takes its elements through each TBF's tracked diabats instead and makes no
+evaluation between TBFs, so the quadrature does not apply to it and is
+refused there by name; a quadrature of diabatic elements, smooth through
+the intersection, is the follow-up.
+
+- **Run time with the switch on:** on #5005's pool, 4 cores, the GH7
+  ensembles take 74 to 97 s each (offset 0: `Vector` 80 s, `Overlap` 77 s;
+  one width: 74 s, 83 s; three widths: 89 s, 97 s), and `cone` 10.6
+  minutes in all. Serially on one core, before the rebase, they took 290 to
+  500 s each. A quadrature run makes about 4.8 million evaluations at
+  offset 0 against the zeroth order's 72 000 (`Vector`) and 40 000
+  (`Overlap`): 67 and 120 times as many.
 
 **The three spawn directions differ on the cone**, unlike the cut.
 
@@ -293,6 +399,15 @@ in `experimental/dynamics`, seeded and on the host. `cargo test --locked`
 gates conservation only. The population bars of #4961, #4991 and #4962 are
 estimates, reported against the grid.
 
+**#5009 (pair elements by quadrature, `Elements::Quadrature(7)`):** the
+wide cut is closed, 0.534 and 0.528 against 0.515 (Δ +0.019, +0.013), and
+the narrow cut stays within the bar, 0.941 and 0.940 against 0.974
+(Δ −0.033, −0.034). On the cone it comes closer at three widths (0.038 and
+0.040 against 0.034) but falls further from the grid at offsets 0 and one width (0.28 and 0.23 against 0.58 and 0.42), for the
+reason in "Spawning on the cone": its nodes reach the intersection, where
+no real adiabatic gauge is single-valued. The verdict below is the zeroth
+order's, the baseline, as #4962 measured it.
+
 **What agreed:**
 - **Narrow cut** (`cut`): 0.965 against the grid's 0.974 (Δ −0.009) in both
   modes, with back-propagation.
@@ -349,8 +464,14 @@ Nothing in either gate builds this package; it is checked by hand only.
 
 ## Checked (2026-12-23)
 
-`cargo test --locked`: 59 tests pass, in debug, in about 50 s on 4 cores
-(58 in the library, #5005; the `cone` binary's thread-count check, #5006). The electronic structure's, from #4956:
+`cargo test --locked`: 64 tests pass, in debug, in about 60 s on 4 cores
+(63 in the library: #5005's 58 and #5009's; the `cone` binary's
+thread-count check, #5006). #5009's: the quadrature's elements against a
+dense quadrature (`basis::tests`, the wide cut and the cone, the bar twice
+the spread of the 7-node elements from the 15- and 31-node ones), the
+rule's moments and its oscillation bound (`quadrature::tests`), the cuts'
+conservation bars with the quadrature on (`run::tests`), and the
+quadrature refused in mode `Hybrid`. The electronic structure's, from #4956:
 
 - `∇E_I` against a central difference of `E_I` (h = 1e-4) within 1e-8
   hartree/bohr, and `d_01` against a central difference of the sign-aligned

@@ -224,6 +224,62 @@ code computes the coupling once per unordered pair and fills the other triangle
 by `d_JI = −d_IJ` (or by the conjugate), and the two TBFs' signs are fixed
 consistently (below).
 
+**Beyond the saddle point: quadrature (#5009).** `Elements::Quadrature(n)`
+integrates the same terms over `χ_i* χ_j` by Gauss–Hermite quadrature, one
+`evaluate` a node; `Elements::Centroid` is the zeroth order above, kept as
+the baseline. It applies to modes `Vector` and `Overlap`; mode `Hybrid`
+(section 10) evaluates nothing between TBFs, so there is nothing to
+integrate, and the combination is refused by name. Per coordinate, with `c = a + b`, `ΔP = P_j − P_i`,
+`q = ΔP/2c` and `u = r − R_c`,
+
+```
+χ_i* χ_j = S^χ_ij √(c/π) e^{c q²} e^{−c u²} e^{iΔP u}
+⟨χ_i| f |χ_j⟩ ≈ Σ_k W_k f(r_k),  r_k = R_c + t_k/√c,  W_k = S^χ_ij e^{c q²} (w_k/√π) e^{iΔP t_k/√c}
+```
+
+with `(t_k, w_k)` the rule for `e^{−t²}`, a tensor product over the
+coordinates. The nodes are real, since a backend evaluates only real
+geometries; the oscillation stays in the weights. (Centring the rule on the
+complex `z` and dropping the shift, which real nodes cannot carry, gave the
+wide cut 0.17: the weights must be complex.) The rule integrates
+`e^{iωt}`, `ω = |ΔP|/√c`, and its error on it is at most the Poisson tail
+`Σ_{k≥n} (ω²/4)^k/k!` (Gauss–Hermite's error on `t^{2k}` lies between 0
+and `E[t^{2k}]`), so a coordinate takes the least odd count, at least
+`n`, whose tail is within 1e-3 of `e^{−ω²/4}` (`quadrature::rule_size`), up
+to 31; past that (`ω` above 5.4, where `|S^χ| ≤ 7e-4`), and below
+`|S^χ| = 1e-6`, the pair keeps the centroid's element.
+
+- **Same state:** `⟨χ_i|E_I|χ_j⟩` at the nodes; on the diagonal `R_c = R_i`
+  and `ΔP = 0`.
+- **Mode `Vector`:** the Hermitian (symmetrized) form
+  `H_ij = −(1/2m)[⟨χ_i|d·∇χ_j⟩ − ⟨∇χ_i|d χ_j⟩] = −(1/m) Σ_k W_k d_IJ(r_k)·w(r_k)`,
+  `w(r) = ½[(∂χ_j)/χ_j − conj((∂χ_i)/χ_i)] = ½[i(P_i + P_j) − 2b(r − R_j) + 2a(r − R_i)]`,
+  which at `r = R_c` and equal widths is the zeroth order's `w`. The
+  other triangle is the conjugate.
+- **Mode `Overlap`:** `H_ij = −i Σ_k W_k τ̄_k`, `τ̄_k` the step's NPI coupling
+  (section 7) along node k's own path: each node is evaluated against its
+  own carried state of the step's start, a pair's nodes followed from step
+  to step as a TBF is. A pair whose node counts changed over the step, or
+  that is new, keeps section 7's two-TBF form for that step.
+- **Signs:** the nodes are sign-fixed by a chain from the bra, as the
+  centroid is (section 6): node 0, the centroid, against the bra's carried
+  state (`|O_KK| ≥ 0.5`), each other node against its parent, the node one
+  rule step nearer the centre (`|O_KK| ≥ 0.1`). A node past its threshold
+  leaves the pair's coupling at the centroid's element, counted in
+  `Record::unsigned`: near the cone's intersection, where the adiabatic
+  states have no single-valued gauge across a TBF, the nodes do not.
+- **Why not a first-order saddle point:** the trait gives `E`, `∇E`, `d`
+  and `O` at a point, not `∇d`. On the diagonal the first-order term
+  vanishes (the density's first moment about `R_c` is zero), so the leading
+  correction there is second order, `∇∇E`; and the coupling's spike is
+  narrower than the TBF (the wide cut's half width 0.5 bohr against a 0.71
+  bohr density), where no low-order expansion holds. A quadrature needs only
+  the evaluations the trait already makes.
+- **Convergence:** `d` has poles, and `E` branch points, at `Im x = ±b` on
+  the cut, so the integrands are analytic only in a strip `|Im t| < b√c`,
+  where the rule converges as `e^{−2b√(2cn)}`, not geometrically, and not
+  monotonically. The cost is `n^D` evaluations a pair-end, against one.
+
 ## 6. The derivative-coupling term, mode `Vector` (#4960)
 
 `d_IJ(R_c)` comes from one evaluation at the centroid. Its sign is that of the
@@ -415,7 +471,15 @@ again, and the region's first child is not made twice. Without back-propagation
 spawns at each later point of the region where no TBF on the state overlaps
 the would-be child above 0.6. That child joins at that point, with no
 back-propagation. These are the forms of Ben-Nun & Martínez (2002), with the
-region's start read at the TBF's centre.
+region's start read at the TBF's centre. Under `Elements::Quadrature`
+(#5009) a region lasts while either that or the coupling averaged over the
+TBF's own density is above the threshold: `|⟨χ_i|d_IJ|χ_i⟩ · P_i/m|` (mode
+`Vector`) or `|Σ_k W_k τ̄_k|` along its density's nodes (mode `Overlap`;
+`Basis::averaged_strength`). The average starts the region earlier where
+the density reaches the coupling before the centre does; the centre's
+keeps every region the zeroth order sees, since near the cone's
+intersection the average can cancel (`d` turns about it) or be unknown
+(unsigned nodes). The maximum is still the centre's.
 
 What it measured, against the grid (README, "Spawning on the cut"):
 - Without back-propagation the child misses the half of the coupling its
@@ -424,11 +488,14 @@ What it measured, against the grid (README, "Spawning on the cut"):
   0.430 against 0.515.
 - Repeated spawning adds nothing: the back-propagated child overlaps its
   parent above 0.6 through the region.
-- The wide cut's remaining gap is section 5's zeroth-order saddle point. A
+- The wide cut's remaining gap was section 5's zeroth-order saddle point. A
   Gaussian 0.71 bohr wide (density) feels `d` and `E` averaged over its width,
   not at its centre. With both integrated exactly, the same two TBFs give 0.54
   wide and, once the child joins early enough to see the smeared coupling,
   0.93 narrow.
+- With section 5's quadrature (#5009) the cut comes to 0.53 wide and 0.94
+  narrow in both modes; read at the centre alone, the narrow cut's region
+  starts too late for the smeared coupling and gets 0.80.
 
 **The initial basis** for #4961 and #4962: an initial Gaussian of width α on
 coordinate k, centre `R_0`, momentum `P_0` has Wigner distribution

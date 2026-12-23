@@ -6,10 +6,13 @@
 //! and advances `c` by the midpoint exponential of `M = S⁻¹ (H − i Ṡ)`. The
 //! coupling between TBFs on different states is one of two forms,
 //! [`Coupling`], or in the third mode, [`Coupling::Hybrid`] (`note.md` §10),
-//! every element is taken through each TBF's tracked diabats instead. No
-//! spawning here: [`Basis::add`] and [`Basis::add_from`] place a new TBF with
-//! zero amplitude, which is all a spawn needs of the basis.
+//! every element is taken through each TBF's tracked diabats instead. In
+//! modes `Vector` and `Overlap` the pair elements are taken at the centroid
+//! or by quadrature over the pair's product, [`Elements`]. No spawning here:
+//! [`Basis::add`] and [`Basis::add_from`] place a new TBF with zero
+//! amplitude, which is all a spawn needs of the basis.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::ops::{Index, IndexMut};
 use std::sync::Arc;
@@ -19,9 +22,10 @@ use rayon::ThreadPool;
 use rayon::prelude::*;
 
 use crate::diabatic::{self, Diabats, Frame};
-use crate::electronic::{self, Electronic, Want};
+use crate::electronic::{self, Electronic, Point, Want};
 use crate::gaussian::{Gaussian, Motion, Pair};
-use crate::trajectory::{self, Tbf};
+use crate::quadrature::{self, Nodes};
+use crate::trajectory::{self, ROOT_FLIP, Tbf};
 
 /// Below this smallest eigenvalue of `S` a step is refused: `S⁻¹` would
 /// amplify rounding by more than 1e8 (`note.md` §8).
@@ -30,6 +34,24 @@ pub const ILL_CONDITIONED: f64 = 1e-8;
 /// Below this `|O_KK|` between a TBF and a centroid the centroid's sign is
 /// refused, not guessed: more than π/3 of rotation (`note.md` §6).
 pub const CENTROID_SIGN: f64 = 0.5;
+
+/// How a pair's electronic elements are integrated over `χ_i* χ_j` (`note.md` §5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Elements {
+    /// The zeroth-order saddle point: each quantity at the pair's centroid
+    /// (on the diagonal, the TBF's own point). The baseline.
+    Centroid,
+    /// Gauss–Hermite quadrature over the pair's product Gaussian, at least
+    /// this many nodes a coordinate (odd), more as the pair's momentum
+    /// difference needs ([`quadrature::rule_size`]), one evaluation a node.
+    /// A pair whose overlap is below [`SCREEN`], or that would need more
+    /// than [`quadrature::MAX_NODES`] a coordinate, keeps the centroid's element.
+    Quadrature(usize),
+}
+
+/// Below this `|S^χ_ij|` a pair keeps the centroid's element under
+/// [`Elements::Quadrature`]: its elements are that small against the others.
+pub const SCREEN: f64 = 1e-6;
 
 /// The form of the coupling between two TBFs on different states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,7 +239,7 @@ pub struct Matrices {
     /// `S_ij = δ_{I_i I_j} ⟨χ_i|χ_j⟩`; in mode [`Coupling::Hybrid`]
     /// `e_ij ⟨χ_i|χ_j⟩`, `e_ij` the electronic overlap (`note.md` §10).
     pub s: Matrix,
-    /// `H_ij` by the saddle-point evaluation and the basis's [`Coupling`].
+    /// `H_ij` by the basis's [`Elements`] and [`Coupling`].
     pub h: Matrix,
     /// `Ṡ_ij = δ_{I_i I_j} ⟨χ_i|∂_t χ_j⟩`; in mode [`Coupling::Hybrid`] with
     /// the electronic factor's derivative too.
@@ -238,16 +260,49 @@ pub struct Step {
 /// The run's measures of the near-singular terms (#4962).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Record {
-    /// The largest `|d_IJ|` a centroid evaluation returned; 0 in modes
-    /// [`Coupling::Overlap`] and [`Coupling::Hybrid`].
+    /// The largest `|d_IJ|` a centroid's or a node's evaluation returned; 0
+    /// in modes [`Coupling::Overlap`] and [`Coupling::Hybrid`].
     pub largest_coupling: f64,
     /// The smallest eigenvalue of `S` at any step's end; infinite before the first step.
     pub smallest_eigenvalue: f64,
+    /// Under [`Elements::Quadrature`]: the pair-ends above [`SCREEN`] that
+    /// kept the centroid's element because they would need more than [`quadrature::MAX_NODES`].
+    pub fallbacks: usize,
+    /// Under [`Elements::Quadrature`]: the pair-ends whose node signs could
+    /// not all be fixed (a node's `|O_KK|` below its threshold, as near the
+    /// cone's intersection), which kept the centroid's coupling element (a TBF's
+    /// own density: no averaged coupling; its energy needs no sign).
+    pub unsigned: usize,
+}
+
+/// One pair's nodes followed along a run (mode `Overlap` under quadrature):
+/// each node's carried state and the signs that put it in the bra's convention.
+#[derive(Clone, Debug)]
+struct Path<C> {
+    /// The rule's node count a coordinate; a path continues only at the same counts.
+    counts: Vec<usize>,
+    carried: Vec<C>,
+    signs: Vec<Vec<f64>>,
+}
+
+/// What [`Elements::Quadrature`] adds to one end.
+#[derive(Clone, Debug)]
+struct Quad<C> {
+    /// Keyed by the pair `(i, j)`, `i ≤ j`; `(i, i)` is TBF i's own.
+    paths: HashMap<(usize, usize), Path<C>>,
+    /// Mode `Overlap`: the node weights at this end of each cross pair built by nodes.
+    weights: HashMap<(usize, usize), Vec<Complex64>>,
+    /// Mode `Overlap`, at a step's end: the step's `τ̄_IJ` along each node's path.
+    tau: HashMap<(usize, usize), Vec<f64>>,
+    /// `averaged[i][J]`: TBF i's coupling to state J averaged over `|χ_i|²`, if known.
+    averaged: Vec<Vec<Option<f64>>>,
+    fallbacks: usize,
+    unsigned: usize,
 }
 
 /// The step-independent parts of one end's matrices.
 #[derive(Clone, Debug)]
-struct Pieces {
+struct Pieces<C> {
     s: Matrix,
     /// The same-state elements of `H`, zero elsewhere.
     same: Matrix,
@@ -260,6 +315,7 @@ struct Pieces {
     largest_coupling: f64,
     /// Mode `Hybrid`: each TBF's `Ũ` at this end; empty otherwise.
     tilde: Vec<Vec<f64>>,
+    quad: Option<Quad<C>>,
 }
 
 /// Mode `Hybrid`'s state: where the diabats come from, the pool the pair
@@ -284,8 +340,9 @@ pub struct Basis<C> {
     tbfs: Vec<Tbf<C>>,
     amplitudes: Vec<Complex64>,
     mode: Coupling,
+    elements: Elements,
     /// The last step's end, reused as the next step's start.
-    cache: Option<Pieces>,
+    cache: Option<Pieces<C>>,
     record: Record,
     /// Mode `Hybrid` only.
     hybrid: Option<Hybrid<C>>,
@@ -317,10 +374,13 @@ impl<C: Clone> Basis<C> {
             tbfs,
             amplitudes,
             mode,
+            elements: Elements::Centroid,
             cache: None,
             record: Record {
                 largest_coupling: 0.0,
                 smallest_eigenvalue: f64::INFINITY,
+                fallbacks: 0,
+                unsigned: 0,
             },
             hybrid: None,
         }
@@ -363,6 +423,52 @@ impl<C: Clone> Basis<C> {
             frames,
         });
         Ok(basis)
+    }
+
+    /// The basis with its pair elements integrated by `elements`.
+    ///
+    /// # Panics
+    ///
+    /// If a quadrature's node count is even or zero, or the basis is in mode
+    /// [`Coupling::Hybrid`] and `elements` is a quadrature: that mode
+    /// evaluates nothing between TBFs (each element is its TBFs' own energies
+    /// and tracked diabats, `note.md` §10), so there is nothing to integrate.
+    pub fn with_elements(mut self, elements: Elements) -> Self {
+        if let Elements::Quadrature(n) = elements {
+            assert!(
+                n % 2 == 1,
+                "an odd node count, so that the centroid is a node"
+            );
+            assert!(
+                self.mode != Coupling::Hybrid,
+                "Elements::Quadrature does not apply to Coupling::Hybrid"
+            );
+        }
+        self.elements = elements;
+        self.cache = None;
+        self
+    }
+
+    /// How the pair elements are integrated.
+    pub fn elements(&self) -> Elements {
+        self.elements
+    }
+
+    /// Under [`Elements::Quadrature`], TBF `tbf`'s coupling to `state`
+    /// averaged over its own density at its current point: `|⟨χ|d_IJ|χ⟩ · P/m|`
+    /// in mode `Vector`, `|Σ_k W_k τ̄_k|` over the last step in mode
+    /// `Overlap`. `None` under [`Elements::Centroid`], or before a step has
+    /// assembled the current point.
+    pub fn averaged_strength(&self, tbf: usize, state: usize) -> Option<f64> {
+        self.cache
+            .as_ref()?
+            .quad
+            .as_ref()?
+            .averaged
+            .get(tbf)?
+            .get(state)
+            .copied()
+            .flatten()
     }
 
     /// Adds `tbf` with zero amplitude (a spawned child); the basis is rebuilt from now on.
@@ -506,7 +612,7 @@ impl<C: Clone> Basis<C> {
     ) -> Result<Step, Error> {
         let start = match self.cache.take() {
             Some(p) => p,
-            None => self.pieces_now(electronic)?,
+            None => self.pieces_now(electronic, None, dt)?,
         };
         if start.smallest < ILL_CONDITIONED {
             let smallest = start.smallest;
@@ -515,7 +621,7 @@ impl<C: Clone> Basis<C> {
         }
         let saved = self.tbfs.clone();
         let saved_frames = self.hybrid.as_ref().map(|h| h.frames.clone());
-        let end = self.advance(electronic, dt);
+        let end = self.advance(electronic, dt, &start);
         let end = match end {
             Ok(end) => end,
             Err(e) => {
@@ -546,9 +652,10 @@ impl<C: Clone> Basis<C> {
             }
             (mode, _) => {
                 let tau = (mode == Coupling::Overlap).then(|| self.step_couplings(dt));
+                let node_tau = end.quad.as_ref().map(|q| &q.tau);
                 (
-                    assemble(&start, &self.tbfs, tau.as_deref()),
-                    assemble(&end, &self.tbfs, tau.as_deref()),
+                    assemble(&start, &self.tbfs, tau.as_deref(), node_tau),
+                    assemble(&end, &self.tbfs, tau.as_deref(), node_tau),
                 )
             }
         };
@@ -568,6 +675,10 @@ impl<C: Clone> Basis<C> {
             .smallest_eigenvalue
             .min(start.smallest)
             .min(end.smallest);
+        if let Some(q) = &end.quad {
+            self.record.fallbacks += q.fallbacks;
+            self.record.unsigned += q.unsigned;
+        }
         self.cache = Some(end);
         Ok(Step {
             start: start_m,
@@ -580,7 +691,8 @@ impl<C: Clone> Basis<C> {
         &mut self,
         electronic: &mut E,
         dt: f64,
-    ) -> Result<Pieces, Error> {
+        start: &Pieces<C>,
+    ) -> Result<Pieces<C>, Error> {
         let before: Vec<Vec<f64>> = self.tbfs.iter().map(|t| t.signs().to_vec()).collect();
         for (index, t) in self.tbfs.iter_mut().enumerate() {
             t.step(electronic, dt)
@@ -596,7 +708,7 @@ impl<C: Clone> Basis<C> {
             }
             h.frames = frames;
         }
-        let end = self.pieces_now(electronic)?;
+        let end = self.pieces_now(electronic, Some(start), dt)?;
         if end.smallest < ILL_CONDITIONED {
             return Err(Error::IllConditioned {
                 smallest: end.smallest,
@@ -606,13 +718,26 @@ impl<C: Clone> Basis<C> {
     }
 
     /// The step-independent parts at the TBFs' current points, by the mode.
-    fn pieces_now<E: Electronic<Carried = C>>(&self, electronic: &mut E) -> Result<Pieces, Error> {
+    /// Under quadrature `previous` is the step's start, whose node paths the end continues.
+    fn pieces_now<E: Electronic<Carried = C>>(
+        &self,
+        electronic: &mut E,
+        previous: Option<&Pieces<C>>,
+        dt: f64,
+    ) -> Result<Pieces<C>, Error> {
         match &self.hybrid {
             Some(h) => {
                 let tilde: Vec<&[f64]> = h.frames.iter().map(|f| f.tilde.as_slice()).collect();
                 Ok(hybrid_pieces(&self.tbfs, &tilde, &h.pool))
             }
-            None => pieces(&self.tbfs, self.mode, electronic),
+            None => pieces(
+                &self.tbfs,
+                self.mode,
+                self.elements,
+                electronic,
+                previous,
+                dt,
+            ),
         }
     }
 
@@ -664,12 +789,20 @@ impl Step {
     }
 }
 
-/// The step-independent parts of `S`, `H` and `Ṡ` at the TBFs' current points.
-fn pieces<C, E: Electronic<Carried = C>>(
+/// The step-independent parts of `S`, `H` and `Ṡ` at the TBFs' current
+/// points; under quadrature, `previous` is the step's start, whose node paths
+/// the end continues.
+fn pieces<C: Clone, E: Electronic<Carried = C>>(
     tbfs: &[Tbf<C>],
     mode: Coupling,
+    elements: Elements,
     electronic: &mut E,
-) -> Result<Pieces, Error> {
+    previous: Option<&Pieces<C>>,
+    dt: f64,
+) -> Result<Pieces<C>, Error> {
+    if let Elements::Quadrature(n) = elements {
+        return quadrature_pieces(tbfs, mode, n, electronic, previous, dt);
+    }
     let n = tbfs.len();
     let m = tbfs[0].mass();
     let (mut s, mut same, mut sdot, mut cross) = (
@@ -738,6 +871,7 @@ fn pieces<C, E: Electronic<Carried = C>>(
         smallest,
         largest_coupling,
         tilde: vec![],
+        quad: None,
     })
 }
 
@@ -794,7 +928,7 @@ fn hybrid_overlap<C>(tbfs: &[Tbf<C>], tilde: &[&[f64]]) -> Matrix {
 /// the nuclear `e_ij ⟨χ_i|∂_t χ_j⟩`, and `S^χ_ij` for the electronic part of
 /// `Ṡ`. One element per unordered pair, the other triangle by the conjugate,
 /// so `S` and `H` are Hermitian exactly. No backend call.
-fn hybrid_pieces<C>(tbfs: &[Tbf<C>], tilde: &[&[f64]], pool: &ThreadPool) -> Pieces {
+fn hybrid_pieces<C>(tbfs: &[Tbf<C>], tilde: &[&[f64]], pool: &ThreadPool) -> Pieces<C> {
     let n = tbfs.len();
     let m = tbfs[0].mass();
     let p = plain(tbfs, tilde);
@@ -841,6 +975,7 @@ fn hybrid_pieces<C>(tbfs: &[Tbf<C>], tilde: &[&[f64]], pool: &ThreadPool) -> Pie
         smallest,
         largest_coupling: 0.0,
         tilde: tilde.iter().map(|u| u.to_vec()).collect(),
+        quad: None,
     }
 }
 
@@ -848,19 +983,21 @@ fn hybrid_pieces<C>(tbfs: &[Tbf<C>], tilde: &[&[f64]], pool: &ThreadPool) -> Pie
 /// (`note.md` §10): `Ṡ_ij` gains `S^χ_ij [Ũ_i Ũ_jᵀ G_j]_{I_i I_j}`, the
 /// ordered-pair loop on `pool`.
 fn assemble_hybrid<C>(
-    p: &Pieces,
+    p: &Pieces<C>,
     tbfs: &[Tbf<C>],
     generators: &[&[f64]],
     pool: &ThreadPool,
 ) -> Matrices {
     let n = tbfs.len();
     let states: Vec<usize> = tbfs.iter().map(|t| t.state()).collect();
+    // The parts the parallel loop reads, free of the backend's `C`.
+    let (tilde, chi) = (&p.tilde, &p.cross);
     let electronic: Vec<Complex64> = pool.install(|| {
         (0..n * n)
             .into_par_iter()
             .map(|ab| {
                 let (a, b) = (ab / n, ab % n);
-                let (ua, ub, g) = (&p.tilde[a], &p.tilde[b], generators[b]);
+                let (ua, ub, g) = (&tilde[a], &tilde[b], generators[b]);
                 let ns = (ua.len() as f64).sqrt() as usize;
                 // [Ũ_a Ũ_bᵀ]_{I_a K} G_b[K, I_b], summed over K.
                 let x: f64 = (0..ns)
@@ -871,7 +1008,7 @@ fn assemble_hybrid<C>(
                         row * g[kk * ns + states[b]]
                     })
                     .sum();
-                p.cross[(a, b)] * x
+                chi[(a, b)] * x
             })
             .collect()
     });
@@ -944,14 +1081,359 @@ fn centroid_coupling<C, E: Electronic<Carried = C>>(
     Ok(d.iter().map(|x| sign * x).collect())
 }
 
+/// Nodes evaluated in the bra's convention: each node's point re-signed
+/// (its couplings by `σ_I σ_J`), its carried state and its signs `σ`.
+struct Evaluated<C> {
+    points: Vec<Point>,
+    /// Whether every node's sign was fixed; if not, only the energies stand.
+    signed: bool,
+    path: Path<C>,
+    /// Along a continued path: each node's sign-fixed step overlap `U`.
+    steps: Option<Vec<Vec<Vec<f64>>>>,
+}
+
+/// Evaluates `nodes` for `want` (which asks for the overlap). With no
+/// `previous` path the signs are fixed by a chain from `bra` (`note.md` §5,
+/// #5009): node 0, the centroid, against the bra's carried state as the
+/// centroid's call is ([`CENTROID_SIGN`]), each other node against its parent
+/// node, one rule step nearer ([`ROOT_FLIP`]). Given the step's start as
+/// `previous` (at the same node counts), each node is evaluated against its
+/// own carried state there, continuing its path, and its step overlap is
+/// returned. A sign past its threshold leaves the nodes unsigned, not guessed.
+fn evaluate_nodes<C: Clone, E: Electronic<Carried = C>>(
+    electronic: &mut E,
+    bra: &Tbf<C>,
+    nodes: &Nodes,
+    want: &Want,
+    previous: Option<&Path<C>>,
+) -> Result<Evaluated<C>, electronic::Error> {
+    let count = nodes.points.len();
+    let previous = previous.filter(|p| p.counts == nodes.counts);
+    let mut points = Vec::with_capacity(count);
+    let mut carried: Vec<C> = Vec::with_capacity(count);
+    let mut signs: Vec<Vec<f64>> = Vec::with_capacity(count);
+    let mut steps = previous.map(|_| Vec::with_capacity(count));
+    let mut signed = true;
+    let bra_signs = bra.signs().to_vec();
+    for k in 0..count {
+        let (against, base, threshold) = match previous {
+            Some(p) => (&p.carried[k], &p.signs[k], ROOT_FLIP),
+            None if k == 0 => (bra.carried(), &bra_signs, CENTROID_SIGN),
+            None => (
+                &carried[nodes.parent[k]],
+                &signs[nodes.parent[k]],
+                ROOT_FLIP,
+            ),
+        };
+        let (mut point, c) = electronic.evaluate(&nodes.points[k], want, Some(against))?;
+        let o = point
+            .overlap
+            .take()
+            .expect("the backend returned the wanted overlap");
+        signed &= (0..o.len()).all(|i| o[i][i].abs() >= threshold);
+        let sigma: Vec<f64> = (0..o.len()).map(|i| base[i] * o[i][i].signum()).collect();
+        if let Some(steps) = steps.as_mut() {
+            let u: Vec<Vec<f64>> = o
+                .iter()
+                .zip(base)
+                .map(|(row, bi)| row.iter().zip(&sigma).map(|(x, sj)| bi * x * sj).collect())
+                .collect();
+            steps.push(u);
+        }
+        for (i, j, d) in &mut point.couplings {
+            let s = sigma[*i] * sigma[*j];
+            d.iter_mut().for_each(|x| *x *= s);
+        }
+        points.push(point);
+        carried.push(c);
+        signs.push(sigma);
+    }
+    Ok(Evaluated {
+        points,
+        signed,
+        path: Path {
+            counts: nodes.counts.clone(),
+            carried,
+            signs,
+        },
+        steps,
+    })
+}
+
+/// `Σ_k weights[k] f(points[k])`.
+fn integrate(
+    weights: &[Complex64],
+    points: &[Point],
+    f: impl Fn(&Point) -> Complex64,
+) -> Complex64 {
+    weights.iter().zip(points).map(|(w, p)| w * f(p)).sum()
+}
+
+/// [`pieces`] under [`Elements::Quadrature`] with at least `n` nodes a coordinate.
+fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
+    tbfs: &[Tbf<C>],
+    mode: Coupling,
+    n: usize,
+    electronic: &mut E,
+    previous: Option<&Pieces<C>>,
+    dt: f64,
+) -> Result<Pieces<C>, Error> {
+    // Mode `Hybrid` assembles by `hybrid_pieces`, and `Basis::with_elements`
+    // refuses it a quadrature; its arms below are `Overlap`'s, never taken.
+    let count = tbfs.len();
+    let m = tbfs[0].mass();
+    let states = tbfs[0].point().energies.len();
+    let (mut s, mut same, mut sdot, mut cross) = (
+        Matrix::zeros(count),
+        Matrix::zeros(count),
+        Matrix::zeros(count),
+        Matrix::zeros(count),
+    );
+    let mut quad = Quad {
+        paths: HashMap::new(),
+        weights: HashMap::new(),
+        tau: HashMap::new(),
+        averaged: vec![vec![None; states]; count],
+        fallbacks: 0,
+        unsigned: 0,
+    };
+    let previous_path = |key: &(usize, usize)| {
+        previous
+            .and_then(|p| p.quad.as_ref())
+            .and_then(|q| q.paths.get(key))
+    };
+    let mut largest_coupling = 0.0_f64;
+
+    // Each TBF's own density: its potential and its averaged coupling.
+    for (i, t) in tbfs.iter().enumerate() {
+        let st = t.state();
+        let g = t.gaussian();
+        let nodes = quadrature::nodes(g, g, n).expect("a TBF's own density has ΔP = 0");
+        let others: Vec<usize> = (0..states).filter(|&j| j != st).collect();
+        let want = Want {
+            gradients: vec![],
+            couplings: match mode {
+                Coupling::Vector => others.iter().map(|&j| (st, j)).collect(),
+                Coupling::Overlap | Coupling::Hybrid => vec![],
+            },
+            overlap: true,
+        };
+        let key = (i, i);
+        // Mode `Vector` fixes every node's sign from the TBF afresh; mode
+        // `Overlap` follows each node's path, whose step overlap it needs.
+        let continued = match mode {
+            Coupling::Vector => None,
+            Coupling::Overlap | Coupling::Hybrid => previous_path(&key),
+        };
+        let evaluated = evaluate_nodes(electronic, t, &nodes, &want, continued)?;
+        let energy = integrate(&nodes.weights, &evaluated.points, |p| p.energies[st].into());
+        if evaluated.signed {
+            for &j in &others {
+                quad.averaged[i][j] = match mode {
+                    Coupling::Vector => {
+                        let v = integrate(&nodes.weights, &evaluated.points, |p| {
+                            let d = p.coupling(st, j).expect("the wanted coupling");
+                            d.iter()
+                                .zip(&g.momentum)
+                                .map(|(d, p)| d * p / m)
+                                .sum::<f64>()
+                                .into()
+                        });
+                        Some(v.norm())
+                    }
+                    Coupling::Overlap | Coupling::Hybrid => evaluated.steps.as_ref().map(|u| {
+                        nodes
+                            .weights
+                            .iter()
+                            .zip(u)
+                            .map(|(w, u)| w * npi(u, st, j, dt))
+                            .sum::<Complex64>()
+                            .norm()
+                    }),
+                };
+            }
+            quad.paths.insert(key, evaluated.path);
+        } else {
+            quad.unsigned += 1;
+        }
+        let pair = Pair::new(g, g);
+        s[(i, i)] = pair.overlap();
+        same[(i, i)] = pair.kinetic(m) + energy;
+        sdot[(i, i)] = pair.time_derivative(&t.motion());
+    }
+
+    for i in 0..count {
+        for j in i + 1..count {
+            let (ti, tj) = (&tbfs[i], &tbfs[j]);
+            let (si, sj) = (ti.state(), tj.state());
+            let (gi, gj) = (ti.gaussian(), tj.gaussian());
+            let overlap = Pair::new(gi, gj).overlap();
+            let nodes = if overlap.norm() >= SCREEN {
+                let nodes = quadrature::nodes(gi, gj, n);
+                quad.fallbacks += usize::from(nodes.is_none());
+                nodes
+            } else {
+                None
+            };
+            let key = (i, j);
+            if si == sj {
+                let energy = match &nodes {
+                    Some(nodes) => nodes
+                        .points
+                        .iter()
+                        .zip(&nodes.weights)
+                        .map(|(r, w)| {
+                            Ok(w * electronic.evaluate(r, &Want::default(), None)?.0.energies[si])
+                        })
+                        .sum::<Result<Complex64, electronic::Error>>()?,
+                    None => {
+                        let centroid = Pair::new(gi, gj).centroid();
+                        overlap
+                            * electronic
+                                .evaluate(&centroid, &Want::default(), None)?
+                                .0
+                                .energies[si]
+                    }
+                };
+                for (a, b, e) in [(i, j, energy), (j, i, energy.conj())] {
+                    let pair = Pair::new(tbfs[a].gaussian(), tbfs[b].gaussian());
+                    s[(a, b)] = pair.overlap();
+                    same[(a, b)] = pair.kinetic(m) + e;
+                    sdot[(a, b)] = pair.time_derivative(&tbfs[b].motion());
+                }
+                continue;
+            }
+            let mut by_nodes = false;
+            if let Some(nodes) = &nodes {
+                match mode {
+                    Coupling::Vector => {
+                        let want = Want {
+                            gradients: vec![],
+                            couplings: vec![(si, sj)],
+                            overlap: true,
+                        };
+                        let evaluated = evaluate_nodes(electronic, ti, nodes, &want, None)?;
+                        if evaluated.signed {
+                            // −(1/m) ⟨χ_i| d·∇ + ½∇·d |χ_j⟩, the Hermitian form:
+                            // d(r) · ½[(∂χ_j)/χ_j − conj((∂χ_i)/χ_i)].
+                            let mut h = Complex64::new(0.0, 0.0);
+                            for ((w, r), p) in nodes
+                                .weights
+                                .iter()
+                                .zip(&nodes.points)
+                                .zip(&evaluated.points)
+                            {
+                                let d = p.coupling(si, sj).expect("the wanted coupling");
+                                largest_coupling = largest_coupling
+                                    .max(d.iter().map(|x| x * x).sum::<f64>().sqrt());
+                                let dw: Complex64 = (0..r.len())
+                                    .map(|k| {
+                                        let (a, b) = (gi.width[k], gj.width[k]);
+                                        let half = 0.5
+                                            * Complex64::new(
+                                                -2.0 * b * (r[k] - gj.centre[k])
+                                                    + 2.0 * a * (r[k] - gi.centre[k]),
+                                                gi.momentum[k] + gj.momentum[k],
+                                            );
+                                        d[k] * half
+                                    })
+                                    .sum();
+                                h += w * dw;
+                            }
+                            cross[(i, j)] = -h / m;
+                            cross[(j, i)] = -h.conj() / m;
+                            by_nodes = true;
+                        }
+                    }
+                    Coupling::Overlap | Coupling::Hybrid => {
+                        let want = Want {
+                            overlap: true,
+                            ..Want::default()
+                        };
+                        let evaluated =
+                            evaluate_nodes(electronic, ti, nodes, &want, previous_path(&key))?;
+                        quad.unsigned += usize::from(!evaluated.signed);
+                        if evaluated.signed {
+                            if let Some(u) = &evaluated.steps {
+                                quad.tau
+                                    .insert(key, u.iter().map(|u| npi(u, si, sj, dt)).collect());
+                            }
+                            quad.paths.insert(key, evaluated.path);
+                            quad.weights.insert(key, nodes.weights.clone());
+                        }
+                        // Without the step's node path, the step form below stands.
+                    }
+                }
+                quad.unsigned += usize::from(mode == Coupling::Vector && !by_nodes);
+            }
+            if by_nodes {
+                continue;
+            }
+            match mode {
+                Coupling::Vector => {
+                    let centroid = Pair::new(gi, gj).centroid();
+                    let d =
+                        centroid_coupling(ti, &centroid, sj, electronic).map_err(|e| e.at(key))?;
+                    largest_coupling =
+                        largest_coupling.max(d.iter().map(|x| x * x).sum::<f64>().sqrt());
+                    for (&(a, b), sign) in [(i, j), (j, i)].iter().zip([1.0, -1.0]) {
+                        let pair = Pair::new(tbfs[a].gaussian(), tbfs[b].gaussian());
+                        let dw: Complex64 = d
+                            .iter()
+                            .zip(pair.gradient())
+                            .map(|(x, g)| sign * x * g)
+                            .sum();
+                        cross[(a, b)] = -dw / m;
+                    }
+                }
+                Coupling::Overlap | Coupling::Hybrid => {
+                    for (a, b) in [(i, j), (j, i)] {
+                        cross[(a, b)] = Pair::new(tbfs[a].gaussian(), tbfs[b].gaussian()).overlap();
+                    }
+                }
+            }
+        }
+    }
+    let smallest = smallest_eigenvalue(&s);
+    Ok(Pieces {
+        s,
+        same,
+        sdot,
+        cross,
+        smallest,
+        largest_coupling,
+        tilde: vec![],
+        quad: Some(quad),
+    })
+}
+
 /// One end's matrices; in mode `Overlap` (`tau` given) the coupling is the step's.
-fn assemble<C>(p: &Pieces, tbfs: &[Tbf<C>], tau: Option<&[Vec<Vec<f64>>]>) -> Matrices {
+fn assemble<C>(
+    p: &Pieces<C>,
+    tbfs: &[Tbf<C>],
+    tau: Option<&[Vec<Vec<f64>>]>,
+    node_tau: Option<&HashMap<(usize, usize), Vec<f64>>>,
+) -> Matrices {
     let n = tbfs.len();
     let mut h = p.same.clone();
     for a in 0..n {
         for b in 0..n {
             let (sa, sb) = (tbfs[a].state(), tbfs[b].state());
             if sa == sb {
+                continue;
+            }
+            // Under quadrature, mode `Overlap`: −i Σ_k W_k τ̄_k, the lower
+            // index the bra, the other triangle its conjugate.
+            let key = (a.min(b), a.max(b));
+            let nodes = p
+                .quad
+                .as_ref()
+                .and_then(|q| q.weights.get(&key))
+                .zip(node_tau.and_then(|t| t.get(&key)));
+            if let Some((w, t)) = nodes {
+                let element: Complex64 = Complex64::new(0.0, -1.0)
+                    * w.iter().zip(t).map(|(w, t)| w * t).sum::<Complex64>();
+                h[(a, b)] = if a < b { element } else { element.conj() };
                 continue;
             }
             h[(a, b)] = match tau {
@@ -1597,6 +2079,168 @@ mod tests {
                  |S_AB| {:e}",
                 (norm - n0).abs(),
                 step.end.s[(0, 1)].norm()
+            );
+        }
+    }
+
+    /// The quadrature's elements (#5009) against a dense quadrature of the
+    /// same integrals on the signs-off surrogate, at seeded triples: A and B on
+    /// the upper state, C on the lower, B and C in A's convention, drawn on
+    /// the wide cut across the spike and on the cone about (8, 0). The cone's
+    /// sign convention jumps on the negative x axis, where the adiabatic states
+    /// have no single-valued gauge, and the 31-node rule's nodes reach 7 bohr
+    /// from the centroid: about (8, 0) none reaches it, and the chain's signs are
+    /// the signs-off model's. The diagonals, A–B's energy element and A–C's and B–C's
+    /// coupling element (the Hermitian form), the latter mapped onto A's
+    /// convention by its `σ_0 σ_1`.
+    ///
+    /// The bar is the rule's truncation, estimated by the two finer rules:
+    /// twice the larger of `|Q_7 − Q_15|` and `|Q_7 − Q_31|`, plus 1e-12 of the
+    /// element's size for rounding, and the test asserts that estimate's
+    /// premise, that `Q_31` is within half of it of the dense value. Two, not the
+    /// next rule alone: the spike makes the integrand analytic only in a strip
+    /// `|Im t| < τ = b√c`, where Gauss–Hermite converges as `e^{−2τ√(2n)}` and
+    /// not monotonically, so one finer rule can agree with `Q_7` by chance
+    /// (seed 101's (1, 1): `|Q_7 − Q_31|` = 1e-8 against an error of 1.5e-7).
+    /// The narrow cut (τ = 0.1) is left out: there even `Q_31` is no estimate
+    /// of `Q_7`'s error (seed 200's diagonal energy is 3e-5 off at 31 nodes
+    /// and 1e-5 from `Q_7`), and the cut's `n=15` and `n=31` rows measure what
+    /// that costs the populations instead. The dense quadrature is the
+    /// trapezoid rule, whose error on an integrand analytic in a strip of
+    /// half-width τ goes as `e^{−2πτ/h}` (on the wide cut τ = 0.5 and
+    /// h = 0.002, on the cone τ ≈ 8 and h = 0.05), over ±8 bohr, where
+    /// `|χ_i χ_j|` has fallen by e^{−64}.
+    #[test]
+    fn quadrature_elements_match_a_dense_quadrature() {
+        fn dense(
+            bra: &Gaussian,
+            ket: &Gaussian,
+            h: f64,
+            half: usize,
+            mut f: impl FnMut(&[f64]) -> Complex64,
+        ) -> Complex64 {
+            let centre = Pair::new(bra, ket).centroid();
+            let d = centre.len();
+            let side = 2 * half + 1;
+            let mut total = Complex64::new(0.0, 0.0);
+            for flat in 0..side.pow(d as u32) {
+                let r: Vec<f64> = (0..d)
+                    .map(|k| {
+                        centre[k] + h * ((flat / side.pow(k as u32)) % side) as f64
+                            - h * half as f64
+                    })
+                    .collect();
+                total += bra.value(&r).conj() * ket.value(&r) * f(&r);
+            }
+            total * h.powi(d as i32)
+        }
+
+        fn check<M: Diabatic + Clone>(model: M, centre: &[f64], seed: u64, h: f64, half: usize) {
+            let mut rng = ChaCha8Rng::seed_from_u64(seed);
+            let d = centre.len();
+            let draw = |rng: &mut ChaCha8Rng| {
+                let mut p = vec![0.0; d];
+                p[0] = 20.0;
+                Gaussian::new(
+                    centre
+                        .iter()
+                        .map(|c| c + rng.random_range(-0.25..0.25))
+                        .collect(),
+                    p.iter().map(|p| p + rng.random_range(-1.0..1.0)).collect(),
+                    rng.random_range(-3.0..3.0),
+                    vec![ALPHA; d],
+                )
+            };
+            let m = model.mass();
+            let mut s = Surrogate::new(model.clone(), Signs::Seeded(seed));
+            let (ga, gb, gc) = (draw(&mut rng), draw(&mut rng), draw(&mut rng));
+            let a = Tbf::new(&mut s, ga.clone(), UPPER, m, vec![]).unwrap();
+            let b = Tbf::continuing(&mut s, gb.clone(), UPPER, m, vec![], a.carried(), a.signs())
+                .unwrap();
+            let c = Tbf::continuing(&mut s, gc.clone(), LOWER, m, vec![], a.carried(), a.signs())
+                .unwrap();
+            let elements = |n: usize, s: &mut Surrogate<M>| {
+                let amplitudes = vec![Complex64::new(1.0, 0.0); 3];
+                let mut basis = Basis::new(
+                    vec![a.clone(), b.clone(), c.clone()],
+                    amplitudes,
+                    Coupling::Vector,
+                )
+                .with_elements(Elements::Quadrature(n));
+                basis.step(s, 1e-9).unwrap().start.h
+            };
+            let (q7, q15, q31) = (
+                elements(7, &mut s),
+                elements(15, &mut s),
+                elements(31, &mut s),
+            );
+
+            let mut off = Surrogate::new(model.clone(), Signs::Off);
+            let want = Want {
+                couplings: vec![(0, 1)],
+                overlap: true,
+                ..Want::default()
+            };
+            let (p, _) = off.evaluate(&ga.centre, &want, Some(a.carried())).unwrap();
+            let o = p.overlap.unwrap();
+            let sigma: f64 = (0..2).map(|k| a.signs()[k] * o[k][k].signum()).product();
+            let plain = Want {
+                couplings: vec![(0, 1)],
+                ..Want::default()
+            };
+            let mut point = |r: &[f64]| off.evaluate(r, &plain, None).unwrap().0;
+            let tbfs = [(&a, &ga), (&b, &gb), (&c, &gc)];
+            for (i, j) in [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)] {
+                let ((ti, gi), (tj, gj)) = (tbfs[i], tbfs[j]);
+                let pair = Pair::new(gi, gj);
+                let exact = if ti.state() == tj.state() {
+                    pair.kinetic(m)
+                        + dense(gi, gj, h, half, |r| point(r).energies[ti.state()].into())
+                } else {
+                    // H_ij = −(1/m) ⟨χ_i| d_10 · ½[(∂χ_j)/χ_j − conj((∂χ_i)/χ_i)] |χ_j⟩.
+                    -sigma / m
+                        * dense(gi, gj, h, half, |r| {
+                            let p = point(r);
+                            let d01 = p.coupling(0, 1).unwrap();
+                            (0..d)
+                                .map(|k| {
+                                    -d01[k]
+                                        * 0.5
+                                        * Complex64::new(
+                                            -2.0 * gj.width[k] * (r[k] - gj.centre[k])
+                                                + 2.0 * gi.width[k] * (r[k] - gi.centre[k]),
+                                            gi.momentum[k] + gj.momentum[k],
+                                        )
+                                })
+                                .sum()
+                        })
+                };
+                let spread = (q7[(i, j)] - q15[(i, j)])
+                    .norm()
+                    .max((q7[(i, j)] - q31[(i, j)]).norm());
+                let floor = 1e-12 * exact.norm();
+                assert!(
+                    (q31[(i, j)] - exact).norm() <= 0.5 * spread + floor,
+                    "seed {seed} ({i}, {j}): the premise, Q31 {} dense {exact} spread {spread:e}",
+                    q31[(i, j)]
+                );
+                assert!(
+                    (q7[(i, j)] - exact).norm() <= 2.0 * spread + floor,
+                    "seed {seed} ({i}, {j}): Q7 {} dense {exact} bar {:e}",
+                    q7[(i, j)],
+                    2.0 * spread + floor
+                );
+            }
+        }
+
+        for seed in 0..3 {
+            check(Cut::WIDE, &[0.0], 100 + seed, 0.002, 4000);
+            check(
+                crate::model::Cone::STANDARD,
+                &[8.0, 0.0],
+                300 + seed,
+                0.05,
+                160,
             );
         }
     }

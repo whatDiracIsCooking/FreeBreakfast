@@ -9,12 +9,14 @@
 //! hybrid mode's tracked `U` turned through the intersection, with the side
 //! each path passed; the lower-state density behind the intersection, where
 //! the grid's two halves meet with the geometric phase; and the hybrid mode's
-//! seeded set on a 1-thread and a 4-thread pool, compared bit for bit.
+//! seeded set on a 1-thread and a 4-thread pool, compared bit for bit. Then
+//! direction d again in modes `Vector` and `Overlap` with the pair elements
+//! by quadrature (#5009, rows `d GH7`), beside the zeroth-order rows.
 //! `cargo run --release --locked --bin cone`.
 
 use std::sync::Arc;
 
-use fb_dynamics_toy::basis::Coupling;
+use fb_dynamics_toy::basis::{Coupling, Elements};
 use fb_dynamics_toy::electronic::{Eigenvectors, Signs, Surrogate};
 use fb_dynamics_toy::gaussian::Gaussian;
 use fb_dynamics_toy::grid::{Axis, Packet, Wavepacket};
@@ -52,6 +54,8 @@ const BAR: f64 = 0.05;
 const EPSILON: f64 = 0.05;
 const LOWER: usize = 0;
 const STATES: usize = 2;
+/// The quadrature rows' pair elements, the cut's gated choice (#5009).
+const QUADRATURE: Elements = Elements::Quadrature(7);
 
 /// The grid: x on [−12, 12) in 320 points (dx = 0.075, p to ±42), y on
 /// [−8, 8) in 128 (dy = 0.125, p to ±25); `grid::Error::Edge` refuses a run
@@ -87,6 +91,7 @@ fn settings(mode: Coupling, direction: Direction, epsilon: f64, dt: f64) -> Sett
         dt,
         time: TIME,
         property: Property::standard(epsilon),
+        elements: Elements::Centroid,
     }
 }
 
@@ -392,10 +397,10 @@ fn main() {
     // (mode, ε, direction): the three directions in each mode at ε = 0, and
     // the hybrid mode along its own direction, the gradient difference, at
     // ε = 0.05.
-    let mut rows: Vec<(Coupling, f64, Direction, &str)> = vec![];
+    let mut rows: Vec<(Coupling, f64, Direction, &str, Elements)> = vec![];
     for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Hybrid] {
         for &(d, n) in &directions {
-            rows.push((mode, 0.0, d, n));
+            rows.push((mode, 0.0, d, n, Elements::Centroid));
         }
     }
     rows.push((
@@ -403,7 +408,13 @@ fn main() {
         EPSILON,
         Direction::GradientDifference,
         "∇ΔE",
+        Elements::Centroid,
     ));
+    // #5009's quadrature, direction d; mode `Hybrid` takes none (it
+    // evaluates nothing between TBFs).
+    for mode in [Coupling::Vector, Coupling::Overlap] {
+        rows.push((mode, 0.0, Direction::Coupling, "d GH7", QUADRATURE));
+    }
     let offsets = [
         (0.0, "0"),
         (WIDTH, "one width"),
@@ -428,6 +439,7 @@ fn main() {
          drift is within the integrator's bound (note.md §8) plus 1e-12"
     );
     let mut within = true;
+    let mut within_quadrature = true;
     let mut zero = None;
     // (offset, mode, ε, direction, lower − grid) of the summary.
     let mut summary: Vec<(&str, Coupling, f64, &str, f64)> = vec![];
@@ -437,22 +449,28 @@ fn main() {
         // Each ensemble's samples at once on the pool, collected by index.
         let ensembles: Vec<_> = rows
             .iter()
-            .map(|&(mode, eps, direction, _)| {
-                ensemble(
+            .map(|&(mode, eps, direction, _, elements)| {
+                let start = std::time::Instant::now();
+                let e = ensemble(
                     &Cone::STANDARD,
                     &packet(offset),
                     SAMPLES,
                     SEED,
-                    &settings(mode, direction, eps, DT),
+                    &Settings {
+                        elements,
+                        ..settings(mode, direction, eps, DT)
+                    },
                     &pool,
-                )
+                );
+                (e, start.elapsed().as_secs_f64())
             })
             .collect();
         let (reference, w) = grid_result;
         println!("\noffset {name} (b = {offset:.3}): grid lower-state population {reference:.4}");
         println!("{HEADER}");
         let mut kept = vec![];
-        for (&(mode, eps, direction, dname), e) in rows.iter().zip(ensembles) {
+        let mut quadrature = vec![];
+        for (&(mode, eps, direction, dname, elements), (e, seconds)) in rows.iter().zip(ensembles) {
             let e = match e {
                 Ok(e) => e,
                 Err(error) => {
@@ -471,10 +489,25 @@ fn main() {
                 }
             };
             let r = summarize(&e);
+            let centroid = elements == Elements::Centroid;
+            if !centroid {
+                let (fallbacks, unsigned) = e.outcomes.iter().fold((0, 0), |(f, u), o| {
+                    let r = o.basis.record();
+                    (f + r.fallbacks, u + r.unsigned)
+                });
+                quadrature.push(format!(
+                    "{mode:?} d GH7: {seconds:.0} s; over the runs, {fallbacks} pair-ends past 31 \
+                     nodes and {unsigned} with an unsigned node kept the centroid's element"
+                ));
+            }
             let gated_row = direction == Direction::Coupling && offset != WIDTH;
             let note = if gated_row && mode != Coupling::Hybrid {
                 let ok = (r.mean - reference).abs() <= BAR;
-                within &= ok;
+                if centroid {
+                    within &= ok;
+                } else {
+                    within_quadrature &= ok;
+                }
                 if ok {
                     "  within 0.05"
                 } else {
@@ -484,12 +517,18 @@ fn main() {
                 ""
             };
             println!("{}{note}", line(mode, eps, dname, &r, reference));
+            if !centroid {
+                continue;
+            }
             summary.push((name, mode, eps, dname, r.mean - reference));
             if eps == 0.0
                 && (direction == Direction::Coupling || direction == Direction::GradientDifference)
             {
                 kept.push((mode, direction, e));
             }
+        }
+        for q in quadrature {
+            println!("{q}");
         }
         if offset == 0.0 {
             zero = Some((w, reference, kept));
@@ -606,6 +645,14 @@ fn main() {
         "\npopulation estimate (reported, not gated): |Δ grid| <= {BAR} at offsets 0 and three \
          widths with direction d in modes Vector and Overlap: {}",
         if within { "within" } else { "outside" }
+    );
+    println!(
+        "with the quadrature (d GH7): {}",
+        if within_quadrature {
+            "within"
+        } else {
+            "outside"
+        }
     );
     println!("offset 0, ε = 0, lower − grid ({reference:.4}), in this one run:");
     for dname in ["d", "∇ΔE", "P"] {

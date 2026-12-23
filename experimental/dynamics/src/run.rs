@@ -20,7 +20,7 @@ use rand_chacha::ChaCha8Rng;
 use rayon::ThreadPool;
 use rayon::prelude::*;
 
-use crate::basis::{self, Basis, Coupling};
+use crate::basis::{self, Basis, Coupling, Elements};
 use crate::diabatic::{self, Diabats, Frame};
 use crate::electronic::{self, Eigenvectors, Electronic, Point, Signs, Surrogate, Want};
 use crate::gaussian::Gaussian;
@@ -44,6 +44,12 @@ pub struct Settings {
     /// The property whose maximum gives the diabats, in mode
     /// [`Coupling::Hybrid`] ([`alone`], [`ensemble`]); unused otherwise.
     pub property: Property,
+    /// How the pair elements are integrated in modes `Vector` and `Overlap`
+    /// ([`alone`] builds the basis with them; [`Elements::Quadrature`] does
+    /// not apply to mode [`Coupling::Hybrid`]); under a quadrature a coupling
+    /// region lasts while the coupling averaged over the TBF's density
+    /// ([`Basis::averaged_strength`]) or its value at the centre is above the threshold.
+    pub elements: Elements,
 }
 
 /// Why a run stopped.
@@ -144,17 +150,29 @@ type History = Vec<Vec<Watch>>;
 
 /// Reads `Λ` at point `k` of every TBF into `history`.
 fn record<C: Clone>(history: &mut History, basis: &Basis<C>, k: usize, settings: &Settings) {
+    let averaged = matches!(settings.elements, Elements::Quadrature(_));
     for (index, (h, t)) in history.iter_mut().zip(basis.tbfs()).enumerate() {
         let frame = basis.frames().map(|f| &f[index]);
         for (j, w) in h.iter_mut().enumerate() {
             if j == t.state() {
                 continue;
             }
-            if let Some(l) = spawn::strength(t, frame, j, settings.mode, settings.dt) {
+            let at_centre = spawn::strength(t, frame, j, settings.mode, settings.dt);
+            if let Some(l) = at_centre {
                 w.values.push(l);
                 if w.values.len() > 3 {
                     w.values.remove(0);
                 }
+            }
+            // The region: under quadrature, while either the coupling averaged
+            // over the TBF's density or the centre's is above the threshold, so
+            // that the average starts a region earlier where the density
+            // reaches the coupling first, and never removes one the centre sees.
+            let gate = match (averaged, basis.averaged_strength(index, j)) {
+                (true, Some(a)) => Some(at_centre.map_or(a, |c| c.max(a))),
+                _ => at_centre,
+            };
+            if let Some(l) = gate {
                 if l > settings.spawning.threshold {
                     w.entry.get_or_insert(k);
                 } else {
@@ -216,9 +234,15 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
         spawning,
         dt,
         time,
+        elements,
         ..
     } = *settings;
     assert_eq!(basis.mode(), mode, "the settings' mode is the basis's");
+    assert_eq!(
+        basis.elements(),
+        elements,
+        "the settings' elements are the basis's"
+    );
     let mut history: History = vec![vec![Watch::default(); states]; basis.tbfs().len()];
     record(&mut history, &basis, 0, settings);
     let n0 = basis.norm();
@@ -467,7 +491,13 @@ impl<E: Electronic> Electronic for Counted<E> {
 /// `settings.mode` over `states` states: in mode [`Coupling::Hybrid`] built
 /// by `Basis::hybrid`, its diabats from `settings.property` (the
 /// surrogate's `U`, [`Diabats::new`]) and its pair loops on `pool`; in
-/// mode `Vector` storing the pairs [`couplings`] gives.
+/// mode `Vector` storing the pairs [`couplings`] gives; its pair elements
+/// by `settings.elements`.
+///
+/// # Panics
+///
+/// If `settings.elements` is a quadrature and the mode [`Coupling::Hybrid`]
+/// ([`Basis::with_elements`]).
 pub fn alone<E: Electronic<Carried = Eigenvectors>>(
     electronic: &mut E,
     gaussian: Gaussian,
@@ -483,14 +513,14 @@ pub fn alone<E: Electronic<Carried = Eigenvectors>>(
     match settings.mode {
         Coupling::Hybrid => {
             let diabats = Diabats::new(settings.property);
-            Basis::hybrid(vec![tbf], one, &[None], diabats, Arc::clone(pool)).map_err(|error| {
-                match error {
+            Basis::hybrid(vec![tbf], one, &[None], diabats, Arc::clone(pool))
+                .map(|b| b.with_elements(settings.elements))
+                .map_err(|error| match error {
                     basis::Error::Diabats { error, .. } => Error::Diabats { time: 0.0, error },
                     error => Error::Basis { time: 0.0, error },
-                }
-            })
+                })
         }
-        mode => Ok(Basis::new(vec![tbf], one, mode)),
+        mode => Ok(Basis::new(vec![tbf], one, mode).with_elements(settings.elements)),
     }
 }
 
@@ -572,13 +602,16 @@ mod tests {
 
     /// The issue's gated bars other than the population, on a reduced
     /// ensemble (4 samples, the binary's seed, dt = 2 to t = 900) so that it
-    /// runs in debug: both cuts, both modes, direction `d`.
+    /// runs in debug: both cuts, both modes, direction `d`, the pair elements
+    /// at the centroid and by quadrature (#5009).
     ///
     /// - Every child's classical energy is its parent's within the issue's
     ///   1e-10; `β` is solved from the energies at the point, so the error is
     ///   rounding in `|P|² ≈ 600`, about 1e-16 (`spawn`'s tests).
     /// - The norm `c†Sc` is conserved within #4960's 1e-12: each run holds one
-    ///   TBF per state (checked), so `S = 1`, `M` is Hermitian and the
+    ///   TBF per state (checked), so `S = 1`, `M` is Hermitian (the
+    ///   quadrature's `H` as much as the centroid's: each element below the
+    ///   diagonal is the conjugate of its mirror) and the
     ///   midpoint exponential unitary; what is left is rounding, about ε per
     ///   step over 450 steps.
     /// - The child's classical energy along its back-propagation stays within
@@ -592,34 +625,46 @@ mod tests {
             momentum: vec![20.0],
             alpha: vec![0.5],
         };
-        for cut in [Cut::WIDE, Cut::NARROW] {
-            for mode in [Coupling::Vector, Coupling::Overlap] {
-                let settings = Settings {
-                    mode,
-                    spawning: Spawning::new(Direction::Coupling),
-                    dt: 2.0,
-                    time: 900.0,
-                    property: Property::standard(0.0),
-                };
-                let e = ensemble(&cut, &packet, 4, 4961, &settings, &pool(2)).unwrap();
-                for o in &e.outcomes {
-                    assert_eq!(o.spawns.len(), 1, "{:?}", o.spawns);
-                    let s = &o.spawns[0];
-                    assert!(s.energy_error.abs() <= 1e-10, "{s:?}");
-                    assert_eq!((s.parent, s.child, s.state), (0, 1, 0));
-                    // The spawn is at the passage, x ≈ 0 near t ≈ 400.
-                    assert!((300.0..500.0).contains(&s.time), "{s:?}");
-                    assert!(s.back.steps > 0 && s.joined < s.time, "{s:?}");
-                    assert_eq!(s.joined, s.time - 2.0 * s.back.steps as f64);
-                    assert!(s.back.energy_excursion <= s.back.verlet_bar, "{s:?}");
-                    let states: Vec<usize> = o.basis.tbfs().iter().map(|t| t.state()).collect();
-                    assert_eq!(states, vec![1, 0]);
-                    assert!(o.norm_drift <= 1e-12, "{mode:?}: {:e}", o.norm_drift);
-                    assert!(o.populations(2)[0] > 0.0);
-                }
-                let total: f64 = e.populations.iter().sum();
-                assert!((total - 1.0).abs() <= 1e-12, "{total}");
+        let cases = [Cut::WIDE, Cut::NARROW].into_iter().flat_map(|cut| {
+            [Coupling::Vector, Coupling::Overlap]
+                .into_iter()
+                .flat_map(move |mode| {
+                    [Elements::Centroid, Elements::Quadrature(7)]
+                        .into_iter()
+                        .map(move |elements| (cut, mode, elements))
+                })
+        });
+        for (cut, mode, elements) in cases {
+            let settings = Settings {
+                mode,
+                spawning: Spawning::new(Direction::Coupling),
+                dt: 2.0,
+                time: 900.0,
+                property: Property::standard(0.0),
+                elements,
+            };
+            let e = ensemble(&cut, &packet, 4, 4961, &settings, &pool(2)).unwrap();
+            for o in &e.outcomes {
+                assert_eq!(o.spawns.len(), 1, "{:?}", o.spawns);
+                let s = &o.spawns[0];
+                assert!(s.energy_error.abs() <= 1e-10, "{s:?}");
+                assert_eq!((s.parent, s.child, s.state), (0, 1, 0));
+                // The spawn is at the passage, x ≈ 0 near t ≈ 400.
+                assert!((300.0..500.0).contains(&s.time), "{s:?}");
+                assert!(s.back.steps > 0 && s.joined < s.time, "{s:?}");
+                assert_eq!(s.joined, s.time - 2.0 * s.back.steps as f64);
+                assert!(s.back.energy_excursion <= s.back.verlet_bar, "{s:?}");
+                let states: Vec<usize> = o.basis.tbfs().iter().map(|t| t.state()).collect();
+                assert_eq!(states, vec![1, 0]);
+                assert!(
+                    o.norm_drift <= 1e-12,
+                    "{mode:?} {elements:?}: {:e}",
+                    o.norm_drift
+                );
+                assert!(o.populations(2)[0] > 0.0);
             }
+            let total: f64 = e.populations.iter().sum();
+            assert!((total - 1.0).abs() <= 1e-12, "{total}");
         }
     }
 
@@ -649,6 +694,7 @@ mod tests {
                 dt: 2.0,
                 time: 900.0,
                 property: Property::standard(0.0),
+                elements: Elements::Centroid,
             };
             let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(7));
             let g = Gaussian::new(
@@ -698,6 +744,7 @@ mod tests {
                 dt: 2.0,
                 time: 600.0,
                 property: Property::standard(0.0),
+                elements: Elements::Centroid,
             };
             let e = ensemble(
                 &crate::model::Cone::STANDARD,
@@ -740,6 +787,20 @@ mod tests {
         }
     }
 
+    /// Mode `Hybrid` takes no quadrature (#5009): it evaluates nothing
+    /// between TBFs, so the combination is refused by name.
+    #[test]
+    #[should_panic(expected = "Elements::Quadrature does not apply to Coupling::Hybrid")]
+    fn quadrature_is_refused_in_the_hybrid_mode() {
+        let settings = Settings {
+            elements: Elements::Quadrature(7),
+            ..hybrid(Direction::Momentum, 2.0, 0.0)
+        };
+        let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(7));
+        let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
+        let _ = alone(&mut s, g, 1, Cut::WIDE.mass(), 2, &settings, &pool(1));
+    }
+
     fn hybrid(direction: Direction, dt: f64, epsilon: f64) -> Settings {
         Settings {
             mode: Coupling::Hybrid,
@@ -747,6 +808,7 @@ mod tests {
             dt,
             time: 900.0,
             property: Property::standard(epsilon),
+            elements: Elements::Centroid,
         }
     }
 
