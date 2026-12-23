@@ -62,6 +62,7 @@
 
 mod cut;
 mod sigma;
+pub mod zeta;
 
 pub use cut::{Gpu0, OnGpu, Phases, Tenants, Work, tenants};
 pub use sigma::Sigma;

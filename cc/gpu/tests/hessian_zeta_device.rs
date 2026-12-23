@@ -1,13 +1,11 @@
-//! ζˣ = L_tt tˣ, the Λ residual's tangent in t at fixed λ
-//! (`docs/ccsd_hessian.md`, "The first-order quantities"), on a card
-//! (tier 4): g2's rows by [`lambda::run_zeta_share`] at the blocks
-//! `[B̃, x(t1ˣ)]` and their F̃ˣ, the mixed ladder over the exchanged slabs,
-//! and g1 by [`DensityPhase::run_lambda_t_share`] at the density phase's
-//! ladder part and its tangent, at seeded t1, t2, λ1, λ2, symmetric B and
-//! h with a frozen orbital, and seeded directions a and b; nothing relies
-//! on stationarity, L_tt being defined at any t and λ. The dressing, F̃
-//! and its tangent along t1ˣ are formed on the host, as the tests of
-//! g's tangent in its integrals form them (`tests/hessian_lambda_device.rs`).
+//! ζˣ = L_tt tˣ over every GPU, `fb_cc::eom::solve::Sigma::zeta`, the Λ
+//! residual's tangent in t at fixed λ (`docs/ccsd_hessian.md`, "The
+//! first-order quantities"), on a card (tier 4): a bus of one step whose
+//! body is a started sigma, `store::start`'s `B̃_vv` and ladder part, and
+//! ζ along each direction, at seeded t1, t2, λ1, λ2, symmetric B and
+//! orbital energies ε with a frozen orbital, h the core Hamiltonian
+//! whose Fock matrix is `diag(ε)`, and seeded directions a and b; nothing
+//! relies on stationarity, L_tt being defined at any t and λ.
 //!
 //! **Symmetry, 1e-11 relative**: `⟨a, L_tt b⟩` against `⟨b, L_tt a⟩`,
 //! the full sums over `[t1, t2]`, g2 being `sym(∂L/∂t2)`. Both are sums of
@@ -20,37 +18,44 @@
 //! `S(h) = [L(t + h a) − 2 L(t) + L(t − h a)] / h²` at h = 1e-3 and 2e-3,
 //! `(4 S(h) − S(2h)) / 3`, of the scalar `L = E_corr + λ1·Ω1 + λ2·Ω2`:
 //! [`ResidualPhase::energy`] and the residual phase and ladder's Ω at the
-//! blocks dressed at each point. E_corr's t1 t1 terms are the dressed
-//! reference energy's; the rest of that energy is linear in t1, which
-//! the difference does not see. The stencil leaves `h⁴` of L's sixth
-//! derivative along a, under 1e-11 here, and the scalar's rounding over
-//! `h²`: ε `|L|` over 1e-6, the stencil's weights summing to under six,
-//! about 6e-10 of `⟨a, L_tt a⟩` at a unit-scale direction, where it is
-//! of `|L|`'s order; 1e-8 leaves the sums' lengths a factor of ten.
+//! blocks dressed on the host at each point, F̃ from h. E_corr's t1 t1
+//! terms are the dressed reference energy's; the rest of that energy is
+//! linear in t1, which the difference does not see. The stencil leaves
+//! `h⁴` of L's sixth derivative along a, under 1e-11 here, and the
+//! scalar's rounding over `h²`: ε `|L|` over 1e-6, the stencil's weights
+//! summing to under six, about 6e-10 of `⟨a, L_tt a⟩` at a unit-scale
+//! direction, where it is of `|L|`'s order; 1e-8 leaves the sums' lengths
+//! a factor of ten.
 //!
 //! **Placements, 1e-12 relative**: two logical GPUs of one card, and the
-//! narrowest occupied block with both virtual slabs streamed a row at a
-//! time, the least mixed ladder and a density batch of one aux row, alone
-//! and over two GPUs, against the widest one-GPU run: the same sums in
-//! other gemm shapes. Every scratch and result starts as NaN bytes.
+//! sigma and ζ at their leasts, both slabs streamed and every phase of ζ
+//! at the narrowest its least holds, alone and over two GPUs, against the
+//! widest one-GPU run: the same sums in other gemm shapes. Every result
+//! starts as NaN.
 
 #![allow(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
-    reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
+    reason = "a test's own bus and host data: it builds its inputs on the plain heap and reads its results back, the harness waits"
 )]
 
 mod common;
 
+use std::sync::Arc;
+
 use common::{fock_blocks, turn_blocks, upload};
 use fb_cc::ccsd::Vv;
-use fb_cc::ccsd::density::DensityPhase;
-use fb_cc::ccsd::hessian::lambda;
+use fb_cc::ccsd::hessian::store;
+use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
-use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part};
+use fb_cc::eom::solve::{Context, Phases, Sigma, Tenants, Work, tenants, zeta};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream};
+use fb_core_gpu::flow::{
+    Bus, Dag, Executor, GpuStreams, Held, Locks, Placement as Gpus, Slot, Step, StepStreams, View,
+};
 
 /// `n_aux`, `n_frz`, `n_act`, `n_vir`: a frozen orbital, so every dressed
 /// block has a frozen row; three occupied orbitals, so a block of two
@@ -278,7 +283,8 @@ fn integrals(c: &Case, t1: &[f64], t1_x: &[f64]) -> (Integrals, Integrals) {
     (active(&rows, &fock), active(&rows_x, &fock_x))
 }
 
-/// The case: t, λ, B's rows and h.
+/// The case: t, λ, B's rows, the orbital energies and h, whose Fock
+/// matrix `h + G(B)` is `diag(ε)`, as the sigma reads it.
 #[derive(Clone)]
 struct Case {
     t1: Vec<f64>,
@@ -286,6 +292,7 @@ struct Case {
     l1: Vec<f64>,
     l2: Vec<f64>,
     b: Vec<f64>,
+    eps: Vec<f64>,
     h: Vec<f64>,
 }
 
@@ -298,13 +305,21 @@ struct Direction {
 impl Case {
     fn seeded() -> Case {
         let (q, _, o, v) = DIMS;
+        let (_, m) = orbitals();
+        let b = symmetric_rows(q, 113);
+        let eps = seeded(m, 127, 1.0);
+        let mut h: Vec<f64> = two_electron(&b, &b).iter().map(|g| -g).collect();
+        for (p, e) in eps.iter().enumerate() {
+            h[p * (m + 1)] += e;
+        }
         Case {
             t1: seeded(o * v, 101, 0.1),
             t2: pairs(103, 0.25),
             l1: seeded(o * v, 107, 0.5),
             l2: pairs(109, 0.25),
-            b: symmetric_rows(q, 113),
-            h: symmetric_rows(1, 127),
+            b,
+            eps,
+            h,
         }
     }
 
@@ -328,8 +343,14 @@ impl Direction {
         }
     }
 
-    /// `⟨self, [z1, z2]⟩`.
-    fn pair(&self, (z1, z2): &(Vec<f64>, Vec<f64>)) -> f64 {
+    /// The direction as a column, `[t2ˣ, t1ˣ]`.
+    fn column(&self) -> Vec<f64> {
+        [&self.t2[..], &self.t1[..]].concat()
+    }
+
+    /// `⟨self, ζ⟩`, ζ a column `[ζ2, ζ1]`.
+    fn pair(&self, zeta: &[f64]) -> f64 {
+        let (z2, z1) = zeta.split_at(self.t2.len());
         dot(&self.t1, z1) + dot(&self.t2, z2)
     }
 }
@@ -363,225 +384,248 @@ fn relative(got: &[f64], want: &[f64]) -> f64 {
     (diff / norm).sqrt()
 }
 
-/// `B̃_vv` with its virtual indices exchanged, as Λ2's ladder reads it.
-fn exchanged(phase: &LambdaPhase, vv: &[f64]) -> Vec<f64> {
-    let mut out = vec![f64::NAN; vv.len()];
-    phase.exchange(vv, &mut out);
-    out
+/// The cut at [`DIMS`].
+fn cut() -> Cut {
+    let (q, f, o, v) = DIMS;
+    Cut::extents(q, (f, o, v)).unwrap()
 }
 
-/// The phases a ζ is run at and the GPUs they are dealt over.
+/// The limits the sigma's and ζ's phases are cut within, and the GPUs.
 #[derive(Clone, Copy)]
 struct Placement {
-    lambda: LambdaPhase,
-    ladder: LadderPhase,
-    density: DensityPhase,
+    sigma: u64,
+    zeta: u64,
     n: usize,
 }
 
 /// The widest phases on one GPU.
 fn widest() -> Placement {
-    let (q, f, o, v) = DIMS;
-    let lambda = LambdaPhase::tangent(q, o, v, usize::MAX).unwrap();
-    assert!(lambda.resident() && lambda.width() == o);
     Placement {
-        lambda,
-        ladder: LadderPhase::new(2 * q, o, v, usize::MAX).unwrap(),
-        density: DensityPhase::new(q, f, o, v, usize::MAX).unwrap(),
+        sigma: u64::MAX,
+        zeta: u64::MAX,
         n: 1,
     }
 }
 
-/// ζ `(ζ1, ζ2)` at `c` along `d`, `p`'s phases dealt over the first
-/// `p.n` of `gpus`: on each GPU the density phase's ladder part and its
-/// tangent, the Λ rows and the mixed ladder; on the host the ladder parts
-/// gathered; on each GPU g1's tangent; on the host g1 and `ζ2 = t̄^lad +
-/// Ŝ^Λˣ + P Ŝ^Λˣ`.
-#[allow(clippy::too_many_lines, reason = "ζ's stages, in order")]
-fn zeta(
-    budget: &Budget<'_>,
-    gpus: &[&GpuResources],
-    p: Placement,
-    c: &Case,
-    d: &Direction,
-) -> (Vec<f64>, Vec<f64>) {
-    let (q, _, o, v) = DIMS;
-    let ring = ForkStream::new(0);
-    let (x, dx) = integrals(c, &c.t1, &d.t1);
-    // The undressed ov block holds no t1.
-    assert!(dx.blocks[1].iter().all(|&y| y == 0.0));
-    let zero_fock = vec![0.0; x.fock.len()];
-    let (u, g, _) = turn_blocks((0, o, v, q), &c.t2, &x.blocks[1], &x.fock);
-    let (u_x, _, [_, phi_oo, phi_vv]) = turn_blocks((0, o, v, q), &d.t2, &x.blocks[1], &zero_fock);
-    let (oo0, vv0) = (vec![0.0; o * o], vec![0.0; v * v]);
-    let [fx_ov, _, fx_oo, fx_vv] = fock_blocks((0, o, v), &dx.fock, &oo0, &vv0);
-    let slabs = [
-        exchanged(&p.lambda, &dx.blocks[3]),
-        exchanged(&p.lambda, &x.blocks[3]),
-    ];
-    let packed = store(&c.b);
-    let store = [&packed[0][..], &packed[1][..], &packed[2][..]];
+/// The sigma and ζ at their leasts over `n` GPUs.
+fn least(n: usize) -> Placement {
+    let c = cut();
+    Placement {
+        sigma: Phases::least(&c),
+        zeta: zeta::Phases::least(&c),
+        n,
+    }
+}
 
-    let mut lad = vec![f64::NAN; q * v * v];
-    let mut lad_x = vec![f64::NAN; q * v * v];
-    let mut slices = vec![f64::NAN; p.ladder.slices_len()];
-    let mut parts = p.density.deal_ladder(p.n, &mut lad);
-    let mut parts_x = p.density.deal_ladder(p.n, &mut lad_x);
-    let mut dealt = p.ladder.deal(p.n, &mut slices);
-    let mut shares = Vec::new();
-    for (k, gpu) in gpus.iter().enumerate().take(p.n) {
-        let stream = gpu.stream();
-        let up = |y: &[f64]| upload(budget, k, stream, y);
-        let (t2, d_u, l1, l2, d_g) = (up(&c.t2), up(&u), up(&c.l1), up(&c.l2), up(&g));
-        let (t2x, ux) = (up(&d.t2), up(&u_x));
-        let [oo, ov, vo, _] = &x.blocks;
-        let (oo, ov, vo) = (up(oo), up(ov), up(vo));
-        let (gx, ovx) = (up(&vec![0.0; g.len()]), up(&vec![0.0; dx.blocks[1].len()]));
-        let (oox, vox) = (up(&dx.blocks[0]), up(&dx.blocks[2]));
-        let (fx_ov, fx_oo, fx_vv) = (up(&fx_ov), up(&fx_oo), up(&fx_vv));
-        let (phi_oo, phi_vv) = (up(&phi_oo), up(&phi_vv));
+/// What a run reads: the case, the directions as columns, and the limits.
+struct Shared {
+    case: Case,
+    directions: Vec<Vec<f64>>,
+    placement: Placement,
+}
 
-        // The density phase's ladder part and its tangent.
-        let mut scratch = budget.device::<f64>(k, p.density.device_len());
-        stream.fill(&mut scratch, 0xFF).unwrap();
-        let staging = budget.pinned::<f64>(k, p.density.staging_len());
-        let landing = budget.pinned::<f64>(k, p.density.landing_len());
-        let (staging, landing) = (p.density)
-            .run_ladder_share(
-                (k, p.n),
-                gpu,
-                &ring,
-                staging,
-                landing,
-                &x.blocks[3],
-                &t2,
-                &l2,
-                &mut scratch,
-                &mut parts[k],
-            )
-            .unwrap();
-        drop(
-            (p.density)
-                .run_ladder_x_share(
-                    (k, p.n),
-                    gpu,
-                    &ring,
-                    staging,
-                    landing,
-                    &dx.blocks[3],
-                    Some((&x.blocks[3], part(&t2x, 0, t2x.len()))),
-                    &t2,
-                    &l2,
-                    &mut scratch,
-                    &mut parts_x[k],
-                )
-                .unwrap(),
-        );
+struct Run {
+    ledger: Ledger,
+    locks: Locks,
+    shared: Shared,
+    zeta: Slot<Formed>,
+}
 
-        // The Λ rows.
-        let phase = p.lambda;
-        let mut scratch = budget.device::<f64>(k, phase.device_len());
-        let mut rows = budget.device::<f64>(k, phase.out_len());
-        let mut out = budget.device::<f64>(k, phase.out_len());
-        for buf in [&mut scratch, &mut rows, &mut out] {
-            stream.fill(buf, 0xFF).unwrap();
+impl Bus for Run {
+    type Shared = Shared;
+    fn shared(&self) -> &Shared {
+        &self.shared
+    }
+    fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+    fn locks(&self) -> &Locks {
+        &self.locks
+    }
+}
+
+/// The step's result: ζ along each direction, `[ζ2, ζ1]`, and the cuts
+/// and host buffers of the sigma, ζ and the store's start.
+struct Formed {
+    phases: Phases,
+    zeta: zeta::Phases,
+    densities: store::Phases,
+    columns: Vec<f64>,
+    work: Work,
+    zeta_work: zeta::Work,
+    store_work: store::Work,
+}
+
+/// The sigma's tenants, then ζ's and the store's on every GPU after them.
+fn laid(c: &Cut, f: &Formed) -> (Tenants, zeta::Tenants, store::Tenants) {
+    let mut t = tenants(c, &f.phases);
+    let z = zeta::Tenants::new(c, &f.zeta, (&mut t.device, &mut t.pinned));
+    let s = store::layout(c, &f.densities, (&mut t.device, &mut t.pinned));
+    (t, z, s)
+}
+
+/// A step whose body is the sigma's start, the store's, and ζ along each
+/// direction.
+#[derive(Clone, Copy)]
+struct Zeta;
+
+impl Step<Run> for Zeta {
+    const NAME: &'static str = "zeta";
+    const STREAMS: usize = 1;
+    type Output = Formed;
+    type Reads = ();
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Formed> {
+        &bus.zeta
+    }
+
+    fn placement(_: &Shared) -> Gpus {
+        Gpus::AllGpus
+    }
+
+    fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Formed> {
+        let c = cut();
+        let at = shared.placement;
+        let phases = Phases::new(&c, at.sigma)?;
+        let z = zeta::Phases::within(&c, at.zeta)?;
+        let densities = store::Phases::within(&c, u64::MAX)?;
+        let [_, _, _, oo, vo, ov, vv, shares, vv_x, lad, lad_x] = store::lens(&c, &densities);
+        let formed = Formed {
+            phases,
+            zeta: z,
+            densities,
+            columns: vec![f64::NAN; shared.directions.len() * c.column()],
+            work: Work::budget(Work::lens(&c, &phases), budget),
+            zeta_work: zeta::Work::budget(zeta::Work::lens(&c, &z), budget),
+            store_work: store::Work {
+                oo: budget.heap(oo),
+                vo: budget.heap(vo),
+                ov: budget.heap(ov),
+                vv: budget.heap(vv),
+                shares: budget.heap(shares),
+                vv_x: budget.heap(vv_x),
+                lad: budget.heap(lad),
+                lad_x: budget.heap(lad_x),
+            },
+        };
+        let (t, _, _) = laid(&c, &formed);
+        for gpu in 0..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, t.device.bytes());
+            budget.scratch(gpu, Kind::Pinned, t.pinned.bytes());
         }
-        let staging = budget.pinned::<f64>(k, phase.staging_len());
-        drop(
-            lambda::run_zeta_share(
-                &phase,
-                (k, p.n),
-                gpu,
-                &ring,
-                staging,
-                [&x.blocks[3], &dx.blocks[3]],
-                (&t2, &d_u),
-                (&t2x, &ux),
-                (&l1, &l2),
-                (&d_g, &oo, &ov, &vo),
-                (&gx, &oox, &ovx, &vox),
-                (&fx_ov, &fx_oo, &fx_vv),
-                (&phi_oo, &phi_vv),
-                &mut scratch,
-                &mut rows,
-                &mut out,
-            )
-            .unwrap(),
-        );
-        shares.push(download(budget, k, stream, &out));
-
-        // Λ2's ladder: the mixed walk over the exchanged slabs.
-        let mut scratch = budget.device::<f64>(k, p.ladder.device_len());
-        stream.fill(&mut scratch, 0xFF).unwrap();
-        let staging = budget.pinned::<f64>(k, p.ladder.staging_len());
-        let landing = budget.pinned::<f64>(k, p.ladder.landing_len());
-        drop(
-            (p.ladder)
-                .run_mixed_share(
-                    (k, p.n),
-                    gpu,
-                    &ring,
-                    staging,
-                    landing,
-                    [Vv::Host(&slabs[0]), Vv::Host(&slabs[1])],
-                    &l2,
-                    &mut scratch,
-                    &mut dealt[k],
-                )
-                .unwrap(),
-        );
-        stream.sync().unwrap();
+        budget.locks((0..budget.gpus()).map(LockId::Gpu));
+        Ok(formed)
     }
-    drop((parts, parts_x, dealt));
 
-    // g1's tangent in t, at the gathered ladder parts.
-    let mut g1_shares = vec![f64::NAN; p.density.batch_tasks() * o * v];
-    let mut tasks = p.density.deal_lambda(p.n, &mut g1_shares);
-    for (k, gpu) in gpus.iter().enumerate().take(p.n) {
-        let stream = gpu.stream();
-        let up = |y: &[f64]| upload(budget, k, stream, y);
-        let (t1, t2, l1, l2) = (up(&c.t1), up(&c.t2), up(&c.l1), up(&c.l2));
-        let (t1x, t2x) = (up(&d.t1), up(&d.t2));
-        let mut scratch = budget.device::<f64>(k, p.density.lambda_t_len());
-        stream.fill(&mut scratch, 0xFF).unwrap();
-        let mut staging = budget.pinned::<f64>(k, p.density.staging_len());
-        let mut landing = budget.pinned::<f64>(k, p.density.landing_len());
-        staging.fill(f64::NAN);
-        landing.fill(f64::NAN);
-        drop(
-            (p.density)
-                .run_lambda_t_share(
-                    (k, p.n),
-                    gpu,
-                    &ring,
-                    staging,
-                    landing,
-                    store,
-                    (&lad, &lad_x),
-                    &c.h,
-                    (&t1, &t2),
-                    (&l1, &l2),
-                    (&t1x, &t2x),
-                    &mut scratch,
-                    &mut tasks[k],
-                )
-                .unwrap(),
-        );
-        stream.sync().unwrap();
+    fn compute(
+        out: &mut Formed,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        streams: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let shared = view.shared();
+        let case = &shared.case;
+        let c = cut();
+        let n = streams.gpus().len();
+        let gpus = (0..n).map(|k| laid(&c, out).0.carve(scratch, k)).collect();
+        let zero = laid(&c, out).0.carve_gpu0(scratch);
+        let mut on: Vec<_> = (0..n).map(|k| laid(&c, out).1.carve(scratch, k)).collect();
+        let mut on_store: Vec<_> = (0..n).map(|k| laid(&c, out).2.carve(scratch, k)).collect();
+        let rings: Vec<&ForkStream> = (streams.gpus().iter())
+            .map(|its: &GpuStreams| its.streams().first())
+            .collect::<Option<_>>()
+            .ok_or_else(|| Error::config("a ring stream a GPU"))?;
+        let packed = store(&case.b);
+        let blocks = [&packed[0][..], &packed[1][..], &packed[2][..]];
+        let Formed {
+            phases,
+            zeta,
+            densities,
+            columns,
+            work,
+            zeta_work,
+            store_work,
+        } = out;
+        let ctx = Context {
+            cut: c,
+            phases: *phases,
+            eps: &case.eps,
+            store: blocks,
+            t1: &case.t1,
+            t2: &case.t2,
+        };
+        let mut sigma = Sigma::new(&ctx, (gpus, zero), work);
+        sigma.start(held, &rings)?;
+        store::start(
+            (&c, densities),
+            (&mut held.all_gpus(), &rings),
+            &mut on_store,
+            store_work,
+            blocks,
+            (&case.t1, &case.t2),
+            (&case.l1, &case.l2),
+        )?;
+        for (d, got) in (shared.directions.iter()).zip(columns.chunks_exact_mut(c.column())) {
+            sigma.zeta(
+                held,
+                &rings,
+                (zeta, &mut on, zeta_work),
+                (&store_work.vv, &store_work.lad),
+                &case.h,
+                (&case.l1, &case.l2),
+                d,
+                got,
+            )?;
+        }
+        Ok(())
     }
-    drop(tasks);
-    let mut z1 = vec![f64::NAN; o * v];
-    p.density.gather_lambda(&g1_shares, &mut z1);
 
-    let mut rows = vec![0.0; p.lambda.out_len()];
-    p.lambda.gather(&shares, &mut rows);
-    let mut ladder = vec![f64::NAN; o * o * v * v];
-    p.ladder.gather(&slices, &mut ladder);
-    let residual = ResidualPhase::new(q, o, v, usize::MAX).unwrap();
-    let mut z = vec![f64::NAN; residual.out_len()];
-    residual.omega(&ladder, &rows, &mut z);
-    z.truncate(o * o * v * v);
-    (z1, z)
+    fn load(
+        _: &mut Formed,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+
+    fn write(
+        _: &Formed,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// ζ at `c` along each of `directions`, `at`'s phases over its logical
+/// GPUs of card 0, one column `[ζ2, ζ1]` each.
+fn zeta_of(c: &Case, directions: &[&Direction], at: Placement) -> Vec<f64> {
+    fb_cc::check_library().unwrap();
+    let devices = vec![0; at.n];
+    let caps = Caps::read(&devices, &vec![None; at.n], None, Backing::Real).unwrap();
+    let bus = Arc::new(Run {
+        ledger: Ledger::new(caps, Backing::Real, devices.clone(), true),
+        locks: Locks::new(&devices),
+        shared: Shared {
+            case: c.clone(),
+            directions: directions.iter().map(|d| d.column()).collect(),
+            placement: at,
+        },
+        zeta: Slot::new(),
+    });
+    let mut dag = Dag::new();
+    dag.add(Zeta);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    plan.output(Zeta).columns.clone()
 }
 
 /// The scalar `L = E_corr + λ1·Ω1 + λ2·Ω2` at `c`: the residual phase,
@@ -657,28 +701,25 @@ fn lagrangian(budget: &Budget<'_>, gpu: &GpuResources, c: &Case) -> f64 {
 /// scalar L along a at its 1e-8.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn ccsd_zeta_is_symmetric_and_the_lagrangians_second_difference() {
+fn ccsd_sigma_zeta_is_symmetric_and_the_lagrangians_second_difference() {
     let c = Case::seeded();
     let (a, b) = (Direction::seeded(131), Direction::seeded(137));
-    let (ledger, gpus) = cards(1);
-    let budget = ledger.budget("test");
-    let held = gpus[0].lock().unwrap();
-    let on = [&*held];
-    let (za, zb) = (
-        zeta(&budget, &on, widest(), &c, &a),
-        zeta(&budget, &on, widest(), &c, &b),
-    );
-    let (ab, ba) = (a.pair(&zb), b.pair(&za));
+    let both = zeta_of(&c, &[&a, &b], widest());
+    let (za, zb) = both.split_at(cut().column());
+    let (ab, ba) = (a.pair(zb), b.pair(za));
     let miss = (ab - ba).abs() / ab.abs();
     println!("⟨a, L_tt b⟩ = {ab:e}, ⟨b, L_tt a⟩ = {ba:e}: {miss:.1e} relative");
     assert!(ab.abs() > 1.0, "the pairing is not trivial: {ab:e}");
     assert!(miss <= SYMMETRY, "{miss:e}");
 
+    let (ledger, gpus) = cards(1);
+    let budget = ledger.budget("test");
+    let held = gpus[0].lock().unwrap();
     let l = |s: f64| lagrangian(&budget, &held, &c.moved(s, &a));
     let at = l(0.0);
     let second = |h: f64| (l(h) - 2.0 * at + l(-h)) / (h * h);
     let want = (4.0 * second(1e-3) - second(2e-3)) / 3.0;
-    let got = a.pair(&za);
+    let got = a.pair(za);
     let miss = (got - want).abs() / want.abs();
     println!(
         "⟨a, L_tt a⟩ = {got:e} against the stencil's {want:e} (L = {at:e}): {miss:.1e} relative"
@@ -690,51 +731,32 @@ fn ccsd_zeta_is_symmetric_and_the_lagrangians_second_difference() {
     assert!(miss <= STENCIL, "{miss:e}");
 }
 
-/// ζ over two logical GPUs, and at the narrowest blocks alone and over
-/// two, against the widest one-GPU run at the module head's 1e-12.
+/// ζ over two logical GPUs, and at the sigma's and ζ's leasts alone and
+/// over two, against the widest one-GPU run at the module head's 1e-12.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn ccsd_zeta_on_two_gpus_and_the_narrowest_blocks_matches_the_plain_run() {
-    let (q, f, o, v) = DIMS;
+fn ccsd_sigma_zeta_on_two_gpus_and_at_the_least_matches_the_widest_run() {
+    let (q, _, o, v) = DIMS;
     let c = Case::seeded();
     let a = Direction::seeded(131);
-    let (ledger, gpus) = cards(2);
-    let budget = ledger.budget("test");
-    let held: Vec<_> = gpus.iter().map(|gpu| gpu.lock().unwrap()).collect();
-    let guards: Vec<&GpuResources> = held.iter().map(|h| &**h).collect();
-    let flat = |(z1, z2): (Vec<f64>, Vec<f64>)| [z1, z2].concat();
-    let reference = flat(zeta(&budget, &guards, widest(), &c, &a));
-
-    let resident = 8 * LambdaPhase::resident_len(o, v);
-    let lambda = LambdaPhase::tangent(
-        q,
-        o,
-        v,
-        resident + LambdaPhase::tangent_bytes(q, o, v, 1, 1),
-    )
-    .unwrap();
-    assert_eq!(
-        (lambda.width(), lambda.vir_width()),
-        (1, 1),
-        "the least's cut"
+    let k = cut();
+    let wide = zeta::Phases::within(&k, u64::MAX).unwrap();
+    let narrow = zeta::Phases::within(&k, zeta::Phases::least(&k)).unwrap();
+    println!("ζ's widest: {wide:?}\nζ's least: {narrow:?}");
+    assert!(wide.lambda.resident() && wide.lambda.width() == o);
+    assert!(wide.density.batch() == q && wide.ladder.resident());
+    assert!(
+        narrow.lambda.vir_width() < v || narrow.density.batch() < q || !narrow.ladder.resident(),
+        "the least is narrower than the widest"
     );
-    let ladder = LadderPhase::new(2 * q, o, v, LadderPhase::least_bytes(2 * q, o, v)).unwrap();
-    assert!(!ladder.resident() && ladder.width() == 1);
-    let density = DensityPhase::new(q, f, o, v, DensityPhase::least_bytes(q, f, o, v)).unwrap();
-    assert_eq!(density.batch(), 1, "the least's batch");
-    let narrowest = |n| Placement {
-        lambda,
-        ladder,
-        density,
-        n,
-    };
-    let two = Placement { n: 2, ..widest() };
-    for (what, p) in [
-        ("the widest on two GPUs", two),
-        ("the narrowest on one GPU", narrowest(1)),
-        ("the narrowest on two GPUs", narrowest(2)),
+    assert!(!Phases::new(&k, Phases::least(&k)).unwrap().held);
+    let reference = zeta_of(&c, &[&a], widest());
+    for (what, at) in [
+        ("the widest on two GPUs", Placement { n: 2, ..widest() }),
+        ("the least on one GPU", least(1)),
+        ("the least on two GPUs", least(2)),
     ] {
-        let got = flat(zeta(&budget, &guards, p, &c, &a));
+        let got = zeta_of(&c, &[&a], at);
         let miss = relative(&got, &reference);
         println!("{what}: off the widest by {miss:.1e}");
         assert!(miss <= PLACED, "{what}: {miss:e}");
