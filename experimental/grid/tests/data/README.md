@@ -36,13 +36,14 @@ absolute); every other value, every key and every file name exactly, but
   default), the Lebedev rules, `gen_grid.nwchem_prune` over
   `radi.BRAGG_RADII`, the levels of `gen_grid.RAD_GRIDS` and `ANG_ORDER`,
   and `gen_grid.original_becke` with `radi.treutler_atomic_radii_adjust`
-  over `radi.BRAGG_RADII`.
+  over `radi.BRAGG_RADII`; `ssf` alone takes `gen_grid.stratmann` in place
+  of `original_becke`, every other piece unchanged.
 
 ## The files
 
 ### `index.json`
 
-`goldens`: the six goldens' names, each `<name>.json` here; `pyscf_version`.
+`goldens`: the seven goldens' names, each `<name>.json` here; `pyscf_version`.
 
 ### `radial`: `radial.json`, `radial.npy`
 
@@ -146,3 +147,38 @@ in the same normalisation: the generator refuses a stamp whose `trace_ds`
 is off Z by more than 1e-9 (every one is within 1.1e-14), and a level-5
 integral off Z by more than 1e-5 (every one is within 1e-10), which is what
 shows the density is the stamp's.
+
+### `ssf`: `ssf.json`, `ssf_becke_<name>_weights.npy`, `ssf_molecular_<name>_level<L>.npy`
+
+The `becke`, `molecular` and molecular `errors` cases again under
+Stratmann, Scuseria and Frisch's partition (Chem. Phys. Lett. 257, 213
+(1996)), `get_partition` with `becke_scheme=gen_grid.stratmann` and every
+other argument as above. At PySCF 2.14.0 that scheme takes
+`get_partition`'s Python path (its C one serves only `original_becke` and
+`becke_lko`), which for each pair adjusts `ν_AB` by Treutler's
+`ν + a_AB (1 − ν²)` **before** the scheme, so the pair factor is
+`s(ν) = ½ (1 − g(ν))` at the adjusted `ν`, with
+`g(ν) = (35x − 35x³ + 21x⁵ − 5x⁷) / 16`, `x = ν / a`, `a` = 0.64 (the
+header's `a`), and `g = ±1` for `|ν| ≥ a`. PySCF's `stratmann` is that cell
+function alone: none of the paper's screening is applied, and every weight
+is `P_A / Σ_B P_B`. Header keys: `becke_scheme`, `a`, `row_sum_bar`,
+`becke`, `molecular`.
+
+- `becke.cases`: the three `becke` cases, `name`, `z`, `coords_bohr`,
+  `seed`, `points_file` and `points_shape` as `becke.json` has them (the
+  points are `becke_<name>_points.npy`, not stored again), and
+  `weights_file`, `weights_shape`: (points, natm), column A atom A's
+  normalised weight, as `becke`'s. The generator refuses a row that sums
+  to 1 over the atoms worse than `row_sum_bar` (1e-14, absolute; every one
+  is within 5.6e-16).
+- `molecular.cases`: water and formaldehyde, each at `molecular.levels`
+  1, 3 and 5 (molecule outermost), `ssf_molecular_<name>_level<L>.npy`
+  the grid's weights **alone**, shape (points,), `vol × w_A` in the
+  `molecular` golden's point order: atoms in input order, each atom's
+  block its atomic grid at that level in `atomic_points`' order, moved
+  onto the nucleus (at level 3 the points are `molecular_<name>.npy`'s).
+  Each case: `name`, `z`, `coords_bohr`, `level`, `file`, `shape`,
+  `atom_counts`, `atom_offsets`, and the `errors` row's integral on this
+  grid of the superposed SAD density in the tree's cc-pVDZ (`basis_file`,
+  `stamps`; the densities `errors` describes): `electrons` (N),
+  `integral`, `error` (= `integral − N`, in float64).

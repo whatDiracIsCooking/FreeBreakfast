@@ -10,6 +10,22 @@ radius adjustment (`radi.treutler_atomic_radii_adjust` over
 `radi.BRAGG_RADII`). Each scheme is passed by name, never taken from
 `Grids`' configurable defaults, so a PySCF config file cannot move a golden.
 
+The seventh golden, `ssf`, is the same `becke` and `molecular` cases (and
+their `errors`) under Stratmann, Scuseria and Frisch's partition
+(Chem. Phys. Lett. 257, 213 (1996)), `gen_grid.stratmann`, every other
+argument unchanged. At PySCF 2.14.0 `get_partition` sends only
+`original_becke` and `becke_lko` to its C partition; any other scheme takes
+its Python path, which for each pair i > j forms
+`g = (|r - R_i| - |r - R_j|) / R_ij`, applies the radius adjustment
+**first**, `g = g + a_ij (1 - g^2)` (the `fadjust` that
+`radi.treutler_atomic_radii_adjust(mol, radi.BRAGG_RADII)` returns), and
+then `becke_scheme(g)`, multiplying P_i by (1 - g) / 2 and P_j by
+(1 + g) / 2. So the SSF step `g = (35x - 35x^3 + 21x^5 - 5x^7) / 16`,
+x = nu / 0.64, with g = -1 for nu <= -0.64 and 1 for nu >= 0.64, is taken
+at the Treutler-adjusted nu, as `fb_grid::becke` adjusts it. PySCF's
+`stratmann` is the cell function alone: no screening of the points the SSF
+paper's eq. 15 drops is applied, and every weight is P_A / sum_B P_B.
+
 The `errors` golden integrates the tree's own SAD densities: the basis is
 read from `data/basis/cc-pVDZ.json` (never PySCF's builtin cc-pVDZ) and the
 densities from `data/sad/cc-pVDZ/<Z>.npy`, both evaluated here in the tree's
@@ -73,6 +89,10 @@ RANDOM_ATOMS = 4
 RANDOM_CHOICES = [1, 6, 8]
 RANDOM_CUBE = 4.0
 MIN_SEPARATION = 1.5
+
+# The bar every stored row of SSF weights over the atoms is held to: it sums
+# to 1 to within it, absolute.
+ROW_SUM_BAR = 1e-14
 
 # The comparison bar of --check (relative), and the JSON keys it skips.
 CHECK_RTOL = 1e-12
@@ -166,8 +186,11 @@ def shells(z: int, level: int) -> dict:
     return {"n_rad": n_rad, "n_ang": n_ang, "r": r, "dr": dr, "angs": angs}
 
 
-def molecular_grid(mol: gto.Mole, level: int) -> tuple[list, list]:
-    """`get_partition` per atom, unsorted, atoms in input order."""
+def molecular_grid(
+    mol: gto.Mole, level: int, scheme=gen_grid.original_becke
+) -> tuple[list, list]:
+    """`get_partition` per atom, unsorted, atoms in input order, under the
+    partition `scheme` (`gen_grid.original_becke` or `gen_grid.stratmann`)."""
     table = gen_grid.gen_atomic_grids(
         mol,
         level=level,
@@ -179,17 +202,23 @@ def molecular_grid(mol: gto.Mole, level: int) -> tuple[list, list]:
         table,
         radii_adjust=radi.treutler_atomic_radii_adjust,
         atomic_radii=radi.BRAGG_RADII,
-        becke_scheme=gen_grid.original_becke,
+        becke_scheme=scheme,
         concat=False,
     )
 
 
-def becke_weights(z: list[int], xyz: np.ndarray, points: np.ndarray) -> np.ndarray:
-    """Every atom's normalised Becke weight at `points`, (points, natm).
+def becke_weights(
+    z: list[int],
+    xyz: np.ndarray,
+    points: np.ndarray,
+    scheme=gen_grid.original_becke,
+) -> np.ndarray:
+    """Every atom's normalised partition weight at `points`, (points, natm).
 
     `get_partition` with each atom's "grid" the points themselves and unit
     volumes, so its weight is that atom's w_A = P_A / sum_B P_B, computed by
-    PySCF's own C partition.
+    PySCF's own partition under `scheme`: its C one for `original_becke`,
+    its Python one for `stratmann`.
     """
     mol = molecule(z, xyz, labelled=True)
     table = {
@@ -201,7 +230,7 @@ def becke_weights(z: list[int], xyz: np.ndarray, points: np.ndarray) -> np.ndarr
         table,
         radii_adjust=radi.treutler_atomic_radii_adjust,
         atomic_radii=radi.BRAGG_RADII,
-        becke_scheme=gen_grid.original_becke,
+        becke_scheme=scheme,
         concat=False,
     )
     return np.stack(weights, axis=1)
@@ -468,7 +497,10 @@ def write_molecular(out: pathlib.Path) -> None:
     )
 
 
-def write_errors(out: pathlib.Path) -> None:
+def sad_densities() -> tuple[dict, dict, list[int]]:
+    """The basis document, every carried element's StampDensity, and the
+    elements H to Kr it does not carry; a stamp whose trace(D S) is off Z
+    by more than TRACE_BAR is refused."""
     document = json.loads(BASIS_JSON.read_text())
     carried = {int(z) for z in document["elements"]}
     densities = {}
@@ -480,6 +512,24 @@ def write_errors(out: pathlib.Path) -> None:
         densities[z] = StampDensity(document, z)
         if abs(densities[z].trace - z) > TRACE_BAR:
             raise SystemExit(f"Z={z}: trace(D S) = {densities[z].trace!r}")
+    return document, densities, missing
+
+
+def superposed_integral(
+    densities: dict, z: list[int], xyz: np.ndarray, coords: list, weights: list
+) -> float:
+    """sum_g w_g sum_B rho_{Z_B}(|r_g - R_B|) over a molecular grid."""
+    points = np.vstack(coords)
+    w = np.hstack(weights)
+    rho = sum(
+        densities[zb](np.linalg.norm(points - rb, axis=1))
+        for zb, rb in zip(z, xyz, strict=True)
+    )
+    return float(w @ rho)
+
+
+def write_errors(out: pathlib.Path) -> None:
+    document, densities, missing = sad_densities()
 
     atoms = []
     for z, rho in densities.items():
@@ -506,17 +556,11 @@ def write_errors(out: pathlib.Path) -> None:
         row = {"name": name, **geometry(z, xyz), "electrons": sum(z), "levels": []}
         for level in ERROR_LEVELS:
             coords, weights = molecular_grid(mol, level)
-            points = np.vstack(coords)
-            w = np.hstack(weights)
-            rho = sum(
-                densities[zb](np.linalg.norm(points - rb, axis=1))
-                for zb, rb in zip(z, xyz, strict=True)
-            )
-            integral = float(w @ rho)
+            integral = superposed_integral(densities, z, xyz, coords, weights)
             row["levels"].append(
                 {
                     "level": level,
-                    "n_points": len(w),
+                    "n_points": sum(len(w) for w in weights),
                     "integral": integral,
                     "error": integral - sum(z),
                 }
@@ -537,6 +581,77 @@ def write_errors(out: pathlib.Path) -> None:
     )
 
 
+def write_ssf(out: pathlib.Path) -> None:
+    """The `becke`, `molecular` and molecular `errors` cases under
+    `gen_grid.stratmann`: the weights at `becke`'s points, the molecular
+    grids' weights alone at ERROR_LEVELS, and each grid's error on the
+    superposed SAD density."""
+    becke_cases = []
+    for i, name in enumerate(BECKE_MOLECULES):
+        z, xyz = MOLECULES[name]()
+        seed = BECKE_SEED + i
+        points = becke_points(xyz, seed)
+        weights = becke_weights(z, xyz, points, gen_grid.stratmann)
+        worst = float(np.abs(weights.sum(axis=1) - 1.0).max())
+        if not worst <= ROW_SUM_BAR:
+            raise SystemExit(f"ssf {name}: a weight row sums to 1 within {worst!r}")
+        np.save(out / f"ssf_becke_{name}_weights.npy", weights)
+        becke_cases.append(
+            {
+                "name": name,
+                **geometry(z, xyz),
+                "seed": seed,
+                "points_file": f"becke_{name}_points.npy",
+                "points_shape": list(points.shape),
+                "weights_file": f"ssf_becke_{name}_weights.npy",
+                "weights_shape": list(weights.shape),
+            }
+        )
+
+    _, densities, _ = sad_densities()
+    grid_cases = []
+    for name in GRID_MOLECULES:
+        z, xyz = MOLECULES[name]()
+        mol = molecule(z, xyz)
+        for level in ERROR_LEVELS:
+            coords, weights = molecular_grid(mol, level, gen_grid.stratmann)
+            counts = [len(w) for w in weights]
+            data = np.hstack(weights)
+            integral = superposed_integral(densities, z, xyz, coords, weights)
+            file = f"ssf_molecular_{name}_level{level}.npy"
+            np.save(out / file, data)
+            grid_cases.append(
+                {
+                    "name": name,
+                    **geometry(z, xyz),
+                    "level": level,
+                    "file": file,
+                    "shape": list(data.shape),
+                    "atom_counts": counts,
+                    "atom_offsets": np.cumsum([0, *counts[:-1]]).tolist(),
+                    "electrons": sum(z),
+                    "integral": integral,
+                    "error": integral - sum(z),
+                }
+            )
+
+    write_json(
+        out / "ssf.json",
+        {
+            "becke_scheme": "gen_grid.stratmann",
+            "a": 0.64,
+            "row_sum_bar": ROW_SUM_BAR,
+            "becke": {"cases": becke_cases},
+            "molecular": {
+                "levels": ERROR_LEVELS,
+                "basis_file": "data/basis/cc-pVDZ.json",
+                "stamps": "data/sad/cc-pVDZ/<Z>.npy",
+                "cases": grid_cases,
+            },
+        },
+    )
+
+
 def write_all(out: pathlib.Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
     write_radial(out)
@@ -545,6 +660,7 @@ def write_all(out: pathlib.Path) -> None:
     write_becke(out)
     write_molecular(out)
     write_errors(out)
+    write_ssf(out)
     write_json(
         out / "index.json",
         {
@@ -556,6 +672,7 @@ def write_all(out: pathlib.Path) -> None:
                 "becke",
                 "molecular",
                 "errors",
+                "ssf",
             ],
         },
     )
