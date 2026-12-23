@@ -18,6 +18,14 @@
 //! substeps (`Settings::substeps`), the lower population and the norm's
 //! drift, mean and largest over the samples (README, "What the amplitude
 //! step costs").
+//!
+//! `cone --selection none | energy | decoherence [--epsilon e]` runs instead
+//! what a selection does to the ensemble (#5430): mode `Vector` along d and
+//! mode `Overlap` along the gradient difference at the three offsets, with
+//! `Settings::selection` that rule at `epsilon` (default 1e-4), each row's
+//! lower population against the grid, the final TBF count, the evaluations
+//! and the selections a run; then the seeded set with that selection on a
+//! 1-thread and a 4-thread pool (README, "Selection on the cone").
 
 use fb_aims::basis::{Coupling, Elements};
 use fb_aims::electronic::Eigenvectors;
@@ -25,6 +33,7 @@ use fb_aims::gaussian::Gaussian;
 use fb_aims::grid::{Axis, Packet, Wavepacket};
 use fb_aims::model::Cone;
 use fb_aims::run::{Ensemble, Settings, ensemble, pool};
+use fb_aims::selection::Selection;
 use fb_aims::spawn::{Direction, Spawning};
 use num_complex::Complex64;
 
@@ -52,6 +61,11 @@ const LOWER: usize = 0;
 const STATES: usize = 2;
 /// The quadrature rows' pair elements, the cut's gated choice (#5009).
 const QUADRATURE: Elements = Elements::Quadrature(7);
+/// The selection's draws' seed (`run::ensemble` puts sample k on stream k),
+/// apart from the Wigner draws' `SEED`.
+const SELECTION_SEED: u64 = 5430;
+/// `--epsilon`'s default: the selection tests' threshold (a.u. of energy).
+const EPSILON: f64 = 1e-4;
 
 /// The grid: x on [−12, 12) in 320 points (dx = 0.075, p to ±42), y on
 /// [−8, 8) in 128 (dy = 0.125, p to ±25); `grid::Error::Edge` refuses a run
@@ -121,6 +135,8 @@ struct Row {
     coupling: (f64, f64),
     /// Over the runs: the median and smallest of each run's smallest eigenvalue of `S`.
     smallest: (f64, f64),
+    /// Selections that drew a run, mean over the runs.
+    selections: f64,
 }
 
 fn median(mut v: Vec<f64>) -> f64 {
@@ -173,6 +189,12 @@ fn summarize(e: &Ensemble<Eigenvectors>) -> Row {
             median(s.clone()),
             s.iter().copied().fold(f64::INFINITY, f64::min),
         ),
+        selections: e
+            .outcomes
+            .iter()
+            .map(|o| o.selections.len() as f64)
+            .sum::<f64>()
+            / n,
     }
 }
 
@@ -249,13 +271,14 @@ fn marginal_ensemble(e: &Ensemble<Eigenvectors>, state: usize) -> Vec<f64> {
 }
 
 /// Whether two ensembles are the same bits: populations, evaluations, and
-/// each run's spawns, amplitudes and norm drift.
+/// each run's spawns, selections, amplitudes and norm drift.
 fn identical(a: &Ensemble<Eigenvectors>, b: &Ensemble<Eigenvectors>) -> bool {
     a.populations == b.populations
         && a.evaluations == b.evaluations
         && a.outcomes.len() == b.outcomes.len()
         && a.outcomes.iter().zip(&b.outcomes).all(|(x, y)| {
             x.spawns == y.spawns
+                && x.selections == y.selections
                 && x.basis.amplitudes() == y.basis.amplitudes()
                 && x.norm_drift == y.norm_drift
         })
@@ -318,10 +341,117 @@ fn substeps_rows(n: usize) {
     }
 }
 
+/// `--selection`'s rule at `epsilon`, `None` for `none`.
+fn rule(name: &str, epsilon: f64) -> Option<Option<Selection>> {
+    let (seed, stream) = (SELECTION_SEED, 0);
+    match name {
+        "none" => Some(None),
+        "energy" => Some(Some(Selection::Energy {
+            epsilon,
+            seed,
+            stream,
+        })),
+        "decoherence" => Some(Some(Selection::Decoherence {
+            epsilon,
+            seed,
+            stream,
+        })),
+        _ => None,
+    }
+}
+
+/// The `--selection` rows: mode `Vector` along d and mode `Overlap` along
+/// the gradient difference at the three offsets, under `selection`; then the
+/// seeded set under it on a 1-thread and a 4-thread pool.
+fn selection_rows(name: &str, epsilon: f64, selection: Option<Selection>) {
+    let pool = pool(0);
+    println!(
+        "{SAMPLES} samples, seed {SEED}, dt = {DT}, readout t = {TIME}, #4991's spawning \
+         (repeated), selection {name}{}",
+        match selection {
+            Some(_) => format!(" at epsilon {epsilon:e}, draws seed {SELECTION_SEED}"),
+            None => String::new(),
+        }
+    );
+    println!("sels: selections that drew a run, mean over the runs; s: the row's wall time");
+    let rows = [
+        (Coupling::Vector, Direction::Coupling, "d"),
+        (Coupling::Overlap, Direction::GradientDifference, "∇ΔE"),
+    ];
+    let offsets = [
+        (0.0, "0"),
+        (WIDTH, "one width"),
+        (3.0 * WIDTH, "three widths"),
+    ];
+    let with = |mode, direction, dt| Settings {
+        selection,
+        ..settings(mode, direction, dt)
+    };
+    for (offset, oname) in offsets {
+        let (reference, _) = grid(offset);
+        println!("\noffset {oname} (b = {offset:.3}): grid lower-state population {reference:.4}");
+        println!("{HEADER}     sels       s");
+        for (mode, direction, dname) in rows {
+            let start = std::time::Instant::now();
+            match ensemble(
+                &Cone::STANDARD,
+                &packet(offset),
+                SAMPLES,
+                SEED,
+                &with(mode, direction, DT),
+                &pool,
+            ) {
+                Ok(e) => {
+                    let r = summarize(&e);
+                    println!(
+                        "{} {:>8.2} {:>7.0}",
+                        line(mode, dname, &r, reference),
+                        r.selections,
+                        start.elapsed().as_secs_f64()
+                    );
+                }
+                Err(error) => println!("{:<8} {:<5} refused: {error}", format!("{mode:?}"), dname),
+            }
+        }
+    }
+    let same = thread_check(SAMPLES, &with(Coupling::Vector, Direction::Coupling, DT));
+    println!(
+        "\nseeded set, Vector d, offset 0, selection {name}, {SAMPLES} samples, on a 1-thread and \
+         a 4-thread pool: {}",
+        if same { "identical" } else { "DIFFERENT" }
+    );
+    assert!(same, "the seeded set depends on the pool's thread count");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let usage = || -> ! {
+        eprintln!("usage: cone [--substeps N | --selection none|energy|decoherence [--epsilon E]]");
+        std::process::exit(2);
+    };
     match args.as_slice() {
         [] => {}
+        [flag, name, rest @ ..] if flag == "--selection" => {
+            let epsilon = match rest {
+                [] => EPSILON,
+                [f, e] if f == "--epsilon" => match e.parse::<f64>() {
+                    Ok(e) if e >= 0.0 => e,
+                    _ => {
+                        eprintln!("cone: --epsilon {e}: not a non-negative number");
+                        std::process::exit(2);
+                    }
+                },
+                _ => usage(),
+            };
+            match rule(name, epsilon) {
+                Some(selection) => selection_rows(name, epsilon, selection),
+                None => {
+                    eprintln!("cone: --selection {name}: not none, energy or decoherence");
+                    std::process::exit(2);
+                }
+            }
+            return;
+        }
         [flag, n] if flag == "--substeps" => {
             match n.parse::<usize>() {
                 Ok(n) if n >= 1 => substeps_rows(n),
@@ -332,10 +462,7 @@ fn main() {
             }
             return;
         }
-        _ => {
-            eprintln!("usage: cone [--substeps N]");
-            std::process::exit(2);
-        }
+        _ => usage(),
     }
     let pool = pool(0);
     let directions = [
@@ -577,5 +704,21 @@ mod tests {
             3,
             &settings(Coupling::Vector, Direction::Coupling, 2.0),
         ));
+    }
+
+    /// The same with each selection on, at `--epsilon`'s default, and the
+    /// reduced set selects: the thread check covers the draws.
+    #[test]
+    fn cone_selected_set_is_independent_of_thread_count() {
+        for name in ["energy", "decoherence"] {
+            let s = Settings {
+                selection: rule(name, EPSILON).expect("a rule"),
+                ..settings(Coupling::Vector, Direction::Coupling, 2.0)
+            };
+            let e = ensemble(&Cone::STANDARD, &packet(0.0), 3, SEED, &s, &pool(1)).unwrap();
+            let drew: usize = e.outcomes.iter().map(|o| o.selections.len()).sum();
+            assert!(drew > 0, "{name}: the reduced set selects");
+            assert!(thread_check(3, &s), "{name}");
+        }
     }
 }
