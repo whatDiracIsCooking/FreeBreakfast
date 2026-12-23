@@ -1,0 +1,307 @@
+//! AIMS on SA-CASSCF from one configuration file (README, "The `aims`
+//! binary").
+//!
+//! ```text
+//! aims run <config> [--index I] [--threads N] [--resume] [--stop P]
+//! aims ensemble <config> --samples N [--first I] [--jobs K] [--cores C]
+//! aims average <dir>...
+//! ```
+//!
+//! `run` runs one initial condition, sample `I` (the file's
+//! `sampling.index` without `--index`), into `output.dir/sample-<I>`, from
+//! the start or, with `--resume`, from its checkpoint; at the readout it
+//! writes `outcome.txt` there. `ensemble` runs samples `I .. I + N`, one
+//! process of `aims run` each, `K` at a time with `C / K` PySCF threads each
+//! (`C` the machine's cores by default), each one's output in its
+//! directory's `log.txt`: a sample with an `outcome.txt` is skipped, one
+//! with a checkpoint resumed, so an ensemble stopped is continued by the
+//! same command. `average` prints, per point, the runs that reached it and
+//! each state's mean population and standard error, over the run
+//! directories given (a directory with no populations file stands for its
+//! `sample-*` directories).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+use fb_aims::checkpoint::LATEST;
+use fb_aims::run::{Ended, POPULATIONS};
+use fb_aims_pyscf::Settings;
+use fb_aims_pyscf::config::{self, Begin, Config};
+use fb_aims_pyscf::ensemble;
+
+/// The file a finished run leaves in its directory.
+const OUTCOME: &str = "outcome.txt";
+/// The file a run started by `ensemble` writes its output to.
+const LOG: &str = "log.txt";
+
+const USAGE: &str = "usage:
+  aims run <config> [--index I] [--threads N] [--resume] [--stop P]
+  aims ensemble <config> --samples N [--first I] [--jobs K] [--cores C]
+  aims average <dir>...";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let done = match args.first().map(String::as_str) {
+        Some("run") => single(&args[1..]),
+        Some("ensemble") => many(&args[1..]),
+        Some("average") => mean(&args[1..]),
+        _ => Err(format!("a subcommand: run, ensemble or average\n{USAGE}")),
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("aims: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// A flag and its value, `None` for a flag that takes none.
+type Flag<'a> = (&'a str, Option<&'a str>);
+
+/// The config path and the flags after it: `(flag, value)`, a value-less
+/// flag's `None`, each flag one of `known` (`name` or `name=` for one
+/// taking a value).
+fn flags<'a>(args: &'a [String], known: &[&str]) -> Result<(&'a str, Vec<Flag<'a>>), String> {
+    let (config, rest) = args
+        .split_first()
+        .ok_or_else(|| format!("no config file\n{USAGE}"))?;
+    let mut out = vec![];
+    let mut it = rest.iter();
+    while let Some(flag) = it.next() {
+        if known.contains(&flag.as_str()) {
+            out.push((flag.as_str(), None));
+        } else if known.contains(&format!("{flag}=").as_str()) {
+            let v = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
+            out.push((flag.as_str(), Some(v.as_str())));
+        } else {
+            return Err(format!("unknown flag {flag}\n{USAGE}"));
+        }
+    }
+    Ok((config, out))
+}
+
+fn number<T: std::str::FromStr>(flag: &str, value: Option<&str>) -> Result<T, String> {
+    let v = value.unwrap_or_default();
+    v.parse().map_err(|_| format!("{flag} {v}: not a number"))
+}
+
+fn single(args: &[String]) -> Result<(), String> {
+    let (path, flags) = flags(args, &["--index=", "--threads=", "--resume", "--stop="])?;
+    let config = Config::load(Path::new(path)).map_err(|e| e.to_string())?;
+    let (mut index, mut threads, mut begin, mut stop) =
+        (config.sampling.index, 2, Begin::Start, None);
+    for (flag, value) in flags {
+        match flag {
+            "--index" => index = number(flag, value)?,
+            "--threads" => threads = number(flag, value)?,
+            "--stop" => stop = Some(number(flag, value)?),
+            _ => begin = Begin::Resume,
+        }
+    }
+    if threads == 0 {
+        return Err("--threads 0".into());
+    }
+    let dir = config.run_dir(index);
+    println!(
+        "sample {index} of seed {} from {}, on state {}, dt {} to t = {}, {threads} PySCF \
+         threads, into {}",
+        config.sampling.seed,
+        config.sampling.hessian.display(),
+        config.dynamics.initial_state,
+        config.dynamics.dt,
+        config.dynamics.time,
+        dir.display()
+    );
+    let _ = fs::remove_file(dir.join(OUTCOME));
+    let settings = Settings {
+        threads,
+        ..Settings::default()
+    };
+    let began = Instant::now();
+    let ran = config::run(&config, index, settings, begin, stop).map_err(|e| e.to_string())?;
+    let wall = began.elapsed().as_secs_f64();
+    if let Some(r) = &ran.resumed {
+        println!("resumed from {}", r.from.display());
+        if let Some(refused) = &r.refused {
+            println!("  the latest was refused: {refused}");
+        }
+    }
+    let counts = ran.backend.count;
+    let retries = ran.backend.inner.retries();
+    let outcome = match ran.ended {
+        Ended::Stopped { point } => {
+            println!("stopped at point {point}, its checkpoint written; wall {wall:.1} s");
+            return Ok(());
+        }
+        Ended::Done(outcome) => outcome,
+    };
+    let states = config.system.states;
+    let text = format!(
+        "populations {:?}\nnorm {:e}\nnorm_drift {:e}\nnorm_bound {:e}\ntbfs {}\nspawns {}\n\
+         refusals {}\nevaluations {}\ncoupling_evaluations {}\ncold_retries {}\nwall {wall:.1}\n",
+        outcome.populations(states),
+        outcome.basis.norm(),
+        outcome.norm_drift,
+        outcome.norm_bound,
+        outcome.basis.tbfs().len(),
+        outcome.spawns.len(),
+        outcome.refusals.len(),
+        counts.total,
+        counts.coupling,
+        retries,
+    );
+    fs::write(dir.join(OUTCOME), &text).map_err(|e| format!("{}: {e}", dir.display()))?;
+    print!("{text}");
+    Ok(())
+}
+
+fn many(args: &[String]) -> Result<(), String> {
+    let (path, flags) = flags(args, &["--samples=", "--first=", "--jobs=", "--cores="])?;
+    let config = Config::load(Path::new(path)).map_err(|e| e.to_string())?;
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let (mut samples, mut first, mut jobs, mut cores) = (None, 0_u64, 1_usize, cores);
+    for (flag, value) in flags {
+        match flag {
+            "--samples" => samples = Some(number::<u64>(flag, value)?),
+            "--first" => first = number(flag, value)?,
+            "--jobs" => jobs = number(flag, value)?,
+            _ => cores = number(flag, value)?,
+        }
+    }
+    let samples = samples.ok_or("--samples is needed")?;
+    if jobs == 0 || cores < jobs {
+        return Err(format!(
+            "--jobs {jobs} with --cores {cores}: 1 ≤ jobs ≤ cores"
+        ));
+    }
+    let threads = cores / jobs;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    println!(
+        "samples {first} to {}, {jobs} at a time, {threads} PySCF threads each, into {}",
+        first + samples - 1,
+        config.output.dir.display()
+    );
+    let began = Instant::now();
+    let mut queue = first..first + samples;
+    let mut running: Vec<(u64, Child, Instant)> = vec![];
+    let (mut ok, mut failed, mut skipped) = (0, vec![], 0);
+    loop {
+        while running.len() < jobs {
+            let Some(index) = queue.next() else { break };
+            let dir = config.run_dir(index);
+            if dir.join(OUTCOME).exists() {
+                skipped += 1;
+                continue;
+            }
+            fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let resume = dir.join(LATEST).exists();
+            let log = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join(LOG))
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
+            let err = log.try_clone().map_err(|e| e.to_string())?;
+            let mut command = Command::new(&exe);
+            command
+                .args(["run", path, "--index", &index.to_string()])
+                .args(["--threads", &threads.to_string()])
+                .args(resume.then_some("--resume"))
+                .env("OMP_NUM_THREADS", threads.to_string())
+                .stdin(Stdio::null())
+                .stdout(log)
+                .stderr(err);
+            let child = command
+                .spawn()
+                .map_err(|e| format!("{}: {e}", exe.display()))?;
+            println!(
+                "sample {index}: {}",
+                if resume { "resumed" } else { "started" }
+            );
+            running.push((index, child, Instant::now()));
+        }
+        if running.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let mut k = 0;
+        while k < running.len() {
+            let (index, child, since) = &mut running[k];
+            match child.try_wait().map_err(|e| e.to_string())? {
+                None => k += 1,
+                Some(status) => {
+                    let wall = since.elapsed().as_secs_f64();
+                    if status.success() {
+                        ok += 1;
+                        println!("sample {index}: done in {wall:.1} s");
+                    } else {
+                        println!(
+                            "sample {index}: failed ({status}) after {wall:.1} s, see {}",
+                            config.run_dir(*index).join(LOG).display()
+                        );
+                        failed.push(*index);
+                    }
+                    running.swap_remove(k);
+                }
+            }
+        }
+    }
+    println!(
+        "{ok} done, {skipped} already done, {} failed {failed:?}; wall {:.1} s",
+        failed.len(),
+        began.elapsed().as_secs_f64()
+    );
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{} samples failed", failed.len()))
+    }
+}
+
+fn mean(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err(format!("no run directory\n{USAGE}"));
+    }
+    let mut dirs: Vec<PathBuf> = vec![];
+    for a in args {
+        let dir = PathBuf::from(a);
+        if dir.join(POPULATIONS).exists() {
+            dirs.push(dir);
+            continue;
+        }
+        let mut samples: Vec<(u64, PathBuf)> = fs::read_dir(&dir)
+            .map_err(|e| format!("{a}: {e}"))?
+            .filter_map(Result::ok)
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let index = name.strip_prefix("sample-")?.parse().ok()?;
+                Some((index, e.path()))
+            })
+            .filter(|(_, p)| p.join(POPULATIONS).exists())
+            .collect();
+        if samples.is_empty() {
+            return Err(format!(
+                "{a}: no {POPULATIONS}, and no sample-* directory with one"
+            ));
+        }
+        samples.sort();
+        dirs.extend(samples.into_iter().map(|(_, p)| p));
+    }
+    let rows = ensemble::average(&dirs)?;
+    let states = rows.first().map_or(0, |r| r.mean.len());
+    print!("# {} runs; t runs", dirs.len());
+    for s in 0..states {
+        print!(" mean[S{s}] error[S{s}]");
+    }
+    println!();
+    for r in &rows {
+        print!("{:e} {}", r.t, r.runs);
+        for (m, e) in r.mean.iter().zip(&r.error) {
+            print!(" {m:.6} {e:.6}");
+        }
+        println!();
+    }
+    Ok(())
+}

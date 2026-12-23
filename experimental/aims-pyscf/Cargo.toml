@@ -17,6 +17,10 @@ rand_chacha = "0.10"
 # The Hessian file's format and writer (src/hessian.rs), the Electronic
 # trait the backend implements (src/electronic.rs), and the tests' TBFs.
 fb-aims = { path = "../aims" }
+# The `aims` binary's configuration file (src/config.rs), unknown keys
+# refused by name (`deny_unknown_fields`).
+toml = "0.9"
+serde = { version = "1", features = ["derive"] }
 
 [build-dependencies]
 # The interpreter PyO3 links against: its library directory becomes the

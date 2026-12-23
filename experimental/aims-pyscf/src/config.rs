@@ -1,0 +1,342 @@
+//! The `aims` binary's configuration: one TOML file per ensemble, one
+//! initial condition per run of it (README, "The `aims` binary").
+//!
+//! [`Config::parse`] reads the four tables, `[system]`, `[dynamics]`,
+//! `[sampling]` and `[output]`, refusing an unknown key by name, and checks
+//! every value it can without the Hessian; [`Config::start`] reads the
+//! Hessian file, refuses a mode with `ω² ≤ 0` by name, and draws sample
+//! `index`; [`run`] runs it over [`SaCasscf`], from the start or resumed
+//! from its checkpoint. Atomic units; the draw is seeded by
+//! `sampling.seed` on stream `index` (`fb_aims::initial`).
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use fb_aims::basis::{CENTROID_SCREEN, Coupling, Elements};
+use fb_aims::gaussian::Gaussian;
+use fb_aims::hessian::Hessian;
+use fb_aims::initial::{NormalModes, Widths};
+use fb_aims::run::{self, Counted, Ended, Files, Resumed};
+use fb_aims::spawn::{CAP, Direction, Spawning};
+use serde::Deserialize;
+
+use crate::electronic::SaCasscf;
+use crate::{Converged, Problem, Pyscf};
+
+/// One configuration file, every path in it resolved against the file's
+/// directory.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub system: System,
+    pub dynamics: Dynamics,
+    pub sampling: Sampling,
+    pub output: Output,
+}
+
+/// The molecule and the state-averaged active space.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct System {
+    /// One element symbol per atom; the Hessian file's, in its order.
+    pub atoms: Vec<String>,
+    /// The orbital basis, by a name PySCF knows.
+    pub basis: String,
+    /// Active orbitals.
+    pub ncas: usize,
+    /// Active electrons.
+    pub nelecas: usize,
+    /// 2S of the states (0, singlets, by default).
+    #[serde(default)]
+    pub two_s: usize,
+    /// States averaged, with equal weights.
+    pub states: usize,
+}
+
+/// The run: one TBF on `initial_state`, mode `Vector`, the elements at the
+/// centroid, spawning along the coupling with back-propagation and
+/// repeated spawns.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Dynamics {
+    /// The state the TBF starts on, from 0.
+    pub initial_state: usize,
+    /// The time step, a.u.
+    pub dt: f64,
+    /// The readout time, a.u.: `round(time / dt)` steps.
+    pub time: f64,
+    /// `Λ_spawn`, a.u.⁻¹ (1e-3 by default).
+    #[serde(default = "spawn_threshold")]
+    pub spawn_threshold: f64,
+    /// The `|S^χ|` under which a pair makes no centroid call
+    /// (`fb_aims::basis::CENTROID_SCREEN` by default).
+    #[serde(default = "screen")]
+    pub screen: f64,
+    /// The most TBFs the basis may hold (`fb_aims::spawn::CAP` by default).
+    #[serde(default = "cap")]
+    pub cap: usize,
+    /// Frozen-Gaussian widths `α`, bohr⁻², by element, over
+    /// `fb_aims::initial::Widths`' table.
+    #[serde(default)]
+    pub widths: BTreeMap<String, f64>,
+}
+
+/// Where the initial condition comes from.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Sampling {
+    /// The Hessian file (`fb_aims::hessian`): the reference geometry, the
+    /// masses and the Hessian the Wigner sample is drawn from.
+    pub hessian: PathBuf,
+    /// The ensemble's seed.
+    pub seed: u64,
+    /// The sample this run takes (0 by default); `aims run --index`
+    /// overrides it.
+    #[serde(default)]
+    pub index: u64,
+}
+
+/// Where a run writes.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Output {
+    /// The ensemble's directory: sample `i` writes its checkpoint and its
+    /// output files into `dir/sample-<i>` ([`Config::run_dir`]).
+    pub dir: PathBuf,
+    /// A checkpoint every this many points (5 by default; 0, none).
+    #[serde(default = "every")]
+    pub every: usize,
+}
+
+fn spawn_threshold() -> f64 {
+    1e-3
+}
+fn screen() -> f64 {
+    CENTROID_SCREEN
+}
+fn cap() -> usize {
+    CAP
+}
+fn every() -> usize {
+    5
+}
+
+/// Why a configuration was refused or its run stopped.
+#[derive(Debug)]
+pub enum Error {
+    /// The file, or a value in it, refused: the message names the key.
+    Config(String),
+    /// PySCF could not be started.
+    Pyscf(crate::Error),
+    /// The run stopped.
+    Run(run::Error),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Config(e) => write!(f, "{e}"),
+            Error::Pyscf(e) => write!(f, "PySCF: {e}"),
+            Error::Run(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// A run's initial TBF: sample `index`'s Gaussian and one mass per
+/// coordinate, the Hessian file's.
+#[derive(Clone, Debug)]
+pub struct Start {
+    pub gaussian: Gaussian,
+    pub masses: Vec<f64>,
+}
+
+impl Config {
+    /// The file at `path`, its paths resolved against its directory.
+    pub fn load(path: &Path) -> Result<Self, Error> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| Error::Config(format!("{}: {e}", path.display())))?;
+        let base = path.parent().unwrap_or(Path::new(""));
+        Self::parse(&text, base).map_err(|e| match e {
+            Error::Config(m) => Error::Config(format!("{}: {m}", path.display())),
+            e => e,
+        })
+    }
+
+    /// `text`, its relative paths resolved against `base`; an unknown key
+    /// or a value out of range is refused, naming it.
+    pub fn parse(text: &str, base: &Path) -> Result<Self, Error> {
+        let mut c: Config = toml::from_str(text).map_err(|e| Error::Config(e.to_string()))?;
+        c.sampling.hessian = base.join(&c.sampling.hessian);
+        c.output.dir = base.join(&c.output.dir);
+        c.check().map_err(Error::Config)?;
+        Ok(c)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let (s, d) = (&self.system, &self.dynamics);
+        let positive = |name: &str, x: f64| {
+            if x.is_finite() && x > 0.0 {
+                Ok(())
+            } else {
+                Err(format!("{name} = {x}: not a positive number"))
+            }
+        };
+        if s.atoms.is_empty() {
+            return Err("system.atoms is empty".into());
+        }
+        if s.states < 2 {
+            return Err(format!("system.states = {}: fewer than 2", s.states));
+        }
+        if d.initial_state >= s.states {
+            return Err(format!(
+                "dynamics.initial_state = {}: not below system.states = {}",
+                d.initial_state, s.states
+            ));
+        }
+        positive("dynamics.dt", d.dt)?;
+        if !(d.time.is_finite() && d.time >= 0.0) {
+            return Err(format!("dynamics.time = {}: negative", d.time));
+        }
+        positive("dynamics.spawn_threshold", d.spawn_threshold)?;
+        if !(d.screen.is_finite() && d.screen >= 0.0) {
+            return Err(format!("dynamics.screen = {}: negative", d.screen));
+        }
+        if d.cap == 0 {
+            return Err("dynamics.cap = 0: no TBF allowed".into());
+        }
+        for (symbol, alpha) in &d.widths {
+            positive(&format!("dynamics.widths.{symbol}"), *alpha)?;
+        }
+        Ok(())
+    }
+
+    /// The system as the backend takes it.
+    pub fn problem(&self) -> Problem {
+        let s = &self.system;
+        Problem {
+            symbols: s.atoms.clone(),
+            basis: s.basis.clone(),
+            ncas: s.ncas,
+            nelecas: s.nelecas,
+            two_s: s.two_s,
+            nstates: s.states,
+        }
+    }
+
+    /// The run's settings: mode `Vector`, the elements at the centroid,
+    /// `Spawning::new(Direction::Coupling)` at the file's threshold and cap.
+    pub fn settings(&self) -> run::Settings {
+        let d = &self.dynamics;
+        run::Settings {
+            mode: Coupling::Vector,
+            spawning: Spawning {
+                threshold: d.spawn_threshold,
+                cap: d.cap,
+                ..Spawning::new(Direction::Coupling)
+            },
+            dt: d.dt,
+            time: d.time,
+            elements: Elements::Centroid,
+        }
+    }
+
+    /// Sample `index`'s directory, `output.dir/sample-<index>`.
+    pub fn run_dir(&self, index: u64) -> PathBuf {
+        self.output.dir.join(format!("sample-{index}"))
+    }
+
+    /// Sample `index` of the Hessian's 0 K Wigner distribution, seeded by
+    /// `sampling.seed`, as a zero-phase Gaussian at the file's widths. A
+    /// Hessian whose atoms are not `system.atoms`, or with a mode of
+    /// `ω² ≤ 0`, is refused naming the file (and the mode).
+    pub fn start(&self, index: u64) -> Result<Start, Error> {
+        let path = &self.sampling.hessian;
+        let named = |e: &dyn fmt::Display| {
+            Error::Config(format!("sampling.hessian = {}: {e}", path.display()))
+        };
+        let hessian = Hessian::load(path).map_err(|e| named(&e))?;
+        if hessian.symbols != self.system.atoms {
+            return Err(named(&format!(
+                "its atoms {:?} are not system.atoms {:?}",
+                hessian.symbols, self.system.atoms
+            )));
+        }
+        let modes = NormalModes::new(&hessian).map_err(|e| named(&e))?;
+        let mut widths = Widths::default();
+        for (symbol, alpha) in &self.dynamics.widths {
+            widths.set(symbol, *alpha);
+        }
+        let widths = widths
+            .per_coordinate(&self.system.atoms)
+            .map_err(|e| Error::Config(format!("dynamics.widths: {e}")))?;
+        Ok(Start {
+            gaussian: modes.sample(self.sampling.seed, index).gaussian(&widths),
+            masses: modes.coordinate_masses(),
+        })
+    }
+}
+
+/// How [`run`] begins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Begin {
+    /// From sample `index`'s initial TBF, replacing any checkpoint and
+    /// output in its directory.
+    Start,
+    /// From the checkpoint in its directory (`fb_aims::run::resume`).
+    Resume,
+}
+
+/// What [`run`] did.
+pub struct Ran {
+    pub ended: Ended<Converged>,
+    /// The checkpoint a resumed run took.
+    pub resumed: Option<Resumed>,
+    /// The backend, with its counts (`Counted::count`, `SaCasscf::retries`).
+    pub backend: Counted<SaCasscf>,
+}
+
+/// Sample `index` of `config` over [`SaCasscf`] at `settings` (PySCF's
+/// threads among them), into [`Config::run_dir`]: a checkpoint every
+/// `output.every` points and at `stop` if given.
+pub fn run(
+    config: &Config,
+    index: u64,
+    settings: crate::Settings,
+    begin: Begin,
+    stop: Option<usize>,
+) -> Result<Ran, Error> {
+    let pyscf = Pyscf::new().map_err(Error::Pyscf)?;
+    let mut backend = Counted::new(SaCasscf::new(pyscf, config.problem(), settings));
+    let files = Files {
+        dir: config.run_dir(index),
+        every: config.output.every,
+        stop,
+    };
+    let s = config.settings();
+    let states = config.system.states;
+    let (ended, resumed) = match begin {
+        Begin::Resume => {
+            let (ended, resumed) = run::resume(&mut backend, &files).map_err(Error::Run)?;
+            (ended, Some(resumed))
+        }
+        Begin::Start => {
+            let start = config.start(index)?;
+            let c = config.dynamics.initial_state;
+            let basis = run::alone(&mut backend, start.gaussian, c, &start.masses, states, &s)
+                .map_err(Error::Run)?
+                .with_screen(config.dynamics.screen);
+            (
+                run::start(&mut backend, basis, states, &s, &files).map_err(Error::Run)?,
+                None,
+            )
+        }
+    };
+    Ok(Ran {
+        ended,
+        resumed,
+        backend,
+    })
+}
