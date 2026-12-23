@@ -1,0 +1,96 @@
+* experimental/ras/hexs/outside/h2o_dexs_ci.input (#5774): OpenMolcas v26.10 (32a60dfd), conventional integrals (NoCD), C1.
+* The lowest DEXS root, CIOnly at the ground partner's orbitals.
+* Geometry tools/emit/rasci_reference.py's water, examples/water.xyz; basis data/basis/6-31g.json, its exponents and coefficients verbatim.
+* Provenance, keywords and what they fix: experimental/ras/hexs/outside/README.md.
+&GATEWAY
+  Title
+  issue 5774 HEXS outside numbers
+  NoCD
+Basis set
+O.6-31G.fb-data-basis.... / inline
+  8.0   1
+  10  3
+  0.5484671660E+04
+  0.8252349460E+03
+  0.1880469580E+03
+  0.5296450000E+02
+  0.1689757040E+02
+  0.5799635340E+01
+  0.1553961625E+02
+  0.3599933586E+01
+  0.1013761750E+01
+  0.2700058226E+00
+  0.1831074430E-02  0.0  0.0
+  0.1395017220E-01  0.0  0.0
+  0.6844507810E-01  0.0  0.0
+  0.2327143360E+00  0.0  0.0
+  0.4701928980E+00  0.0  0.0
+  0.3585208530E+00  0.0  0.0
+  0.0  -0.1107775495E+00  0.0
+  0.0  -0.1480262627E+00  0.0
+  0.0  0.1130767015E+01  0.0
+  0.0  0.0  0.1000000000E+01
+  4  2
+  0.1553961625E+02
+  0.3599933586E+01
+  0.1013761750E+01
+  0.2700058226E+00
+  0.7087426823E-01  0.0
+  0.3397528391E+00  0.0
+  0.7271585773E+00  0.0
+  0.0  0.1000000000E+01
+  O1  0.000000  0.000000  0.117300  Angstrom
+End of basis
+Basis set
+H.6-31G.fb-data-basis.... / inline
+  1.0   0
+  4  2
+  0.1873113696E+02
+  0.2825394365E+01
+  0.6401216923E+00
+  0.1612777588E+00
+  0.3349460434E-01  0.0
+  0.2347269535E+00  0.0
+  0.8137573261E+00  0.0
+  0.0  1.0000000
+  H1  0.000000  0.757200  -0.469200  Angstrom
+  H2  0.000000  -0.757200  -0.469200  Angstrom
+End of basis
+&SEWARD
+&SCF
+* stage ground
+&RASSCF
+  Alter = 1; 1 1 3
+  Spin = 1
+  nActEl = 6 1 0
+  Inactive = 2
+  Ras1 = 1
+  Ras2 = 4
+  Ras3 = 0
+  CIRoot = 1 1 1
+  Thrs = 1.0e-11 1.0e-7 1.0e-7
+  CIMX = 200
+  Iter = 200 100
+  SUPSym = 1; 1 1
+>>> COPY $Project.RasOrb $Project.ground.RasOrb
+>>> COPY $Project.JobIph $Project.ground.JobIph
+>>> COPY $Project.rasscf.h5 $Project.ground.rasscf.h5
+* stage dexs
+>>> COPY $Project.ground.RasOrb INPORB
+&RASSCF
+  LumOrb
+  Spin = 1
+  nActEl = 6 2 0
+  Inactive = 2
+  Ras1 = 1
+  Ras2 = 4
+  Ras3 = 0
+  CIRoot = 1 1 1
+  Thrs = 1.0e-11 1.0e-7 1.0e-7
+  CIMX = 200
+  Iter = 200 100
+  DEXS = 1; 1
+  CIOnly
+>>> COPY $Project.RasOrb $Project.dexs.RasOrb
+>>> COPY $Project.JobIph $Project.dexs.JobIph
+>>> COPY $Project.rasscf.h5 $Project.dexs.rasscf.h5
