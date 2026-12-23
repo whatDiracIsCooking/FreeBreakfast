@@ -6,7 +6,7 @@ use std::ops::Range;
 use fb_basis::BasisSet;
 use fb_ci::rdm;
 use fb_ci::strings::{StringSet, StringSpans};
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Span};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::one_electron_derivative::{
@@ -17,8 +17,10 @@ use fb_mcscf::df_cubic::{K3AverageSpans, K3Spans};
 use fb_mcscf::df_hessian::FirstDerivatives;
 use fb_mcscf::orbital_pairs::Pairs;
 
-use super::super::Average;
+use super::super::{Average, average};
+use crate::Nevpt2Step;
 use crate::bus::Shared;
+use crate::steps::casscf::CasscfStep;
 use crate::steps::hessian_shell::HessianShellOutput;
 use crate::steps::selection::Space;
 
@@ -152,4 +154,28 @@ impl FirstDerivatives for FromStore<'_> {
         }
         hx.iter_mut().zip(vx.iter()).for_each(|(t, v)| *t += v);
     }
+}
+
+/// The run's [`Average`] ([`average`]); beside `[nevpt2]` the one root at
+/// weight 1, whose relaxed density is the Lagrangian's (the module doc's).
+///
+/// # Errors
+/// [`average`]'s; `Unsupported` beside `[nevpt2]` over two or more roots,
+/// a QD state's k = 3 not built.
+pub(super) fn relaxed(shared: &Shared, converged: Option<&[f64]>) -> Result<Option<Average>> {
+    if !shared.config.written::<Nevpt2Step>() {
+        return average(shared, converged);
+    }
+    let roots = shared.options::<CasscfStep>().nroots;
+    if roots > 1 {
+        return Err(Error::unsupported(format!(
+            "the {} step beside [nevpt2] over {roots} roots: a QD state's k = 3 is not built",
+            "df_cubic"
+        )));
+    }
+    Ok(Some(Average {
+        weights: Vec::from([1.0]),
+        root: 0,
+        dynamic: None,
+    }))
 }

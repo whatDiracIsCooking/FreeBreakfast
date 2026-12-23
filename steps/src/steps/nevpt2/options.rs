@@ -270,7 +270,8 @@ impl Nevpt2Table {
     /// (`casscf::cubic::sum`'s `refused`). Past them an open shell,
     /// `Unsupported` at `[molecule]`'s spin line in the one shape of
     /// `docs/derivatives.md`, "The refusal", and a valid table
-    /// `Unsupported`, its steps not built. Without `[cubic]`, nothing.
+    /// `Unsupported`, its steps past `nevpt2_cubic_skeleton` not built.
+    /// Without `[cubic]`, nothing.
     fn cubic(&self, config: &Config, dims: &Dims) -> Result<()> {
         if !config.written::<Cubic<Scf>>() {
             return Ok(());
@@ -324,7 +325,8 @@ impl Nevpt2Table {
             )));
         }
         Err(Error::unsupported(format!(
-            "{at}: [cubic] beside [nevpt2]: the NEVPT2 cubic's steps are not built"
+            "{at}: [cubic] beside [nevpt2]: the NEVPT2 cubic's steps past nevpt2_cubic_skeleton, \
+             nevpt2_cubic_response and the sum cubic, are not built"
         )))
     }
 }

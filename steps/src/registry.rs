@@ -429,6 +429,7 @@ steps! {
     nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseStep,
     hessian::sum::Hessian<Casscf>,
     df_cubic::DfCubic<Casscf>,
+    nevpt2::cubic::skeleton::Nevpt2CubicSkeletonStep,
     casscf::cubic::response::CasscfCubicResponseStep,
     casscf::cubic::roots::CasscfCubicRootsStep,
     cubic::Cubic<Casscf>,

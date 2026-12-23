@@ -8,7 +8,8 @@
 //!   `root` past the QD states or other than a `[hessian] root` or
 //!   `[gradient] root` beside it; the uniform perturbers.
 //! - Past every refusal, a one-root SC or PC table and a QD state's are
-//!   `Unsupported` at `[cubic]`'s line, the NEVPT2 cubic's steps not built;
+//!   `Unsupported` at `[cubic]`'s line, the NEVPT2 cubic's steps past
+//!   `nevpt2_cubic_skeleton` not built;
 //!   an open shell is `Unsupported` at `[molecule]`'s spin line.
 
 use fb_core::error_handling::{Error, ErrorKind};
@@ -108,7 +109,8 @@ fn a_valid_table_is_unsupported_until_its_steps_are_built() {
     ] {
         let names = [
             "[cubic] beside [nevpt2]",
-            "the NEVPT2 cubic's steps are not built",
+            "the NEVPT2 cubic's steps past nevpt2_cubic_skeleton",
+            "nevpt2_cubic_response and the sum cubic, are not built",
         ];
         refused("", &tables, ErrorKind::Unsupported, "[cubic]", &names);
     }
