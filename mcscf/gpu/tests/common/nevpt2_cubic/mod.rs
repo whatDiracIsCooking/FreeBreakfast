@@ -29,6 +29,7 @@ pub mod b_shares;
 pub mod multiplier;
 pub mod point;
 pub mod responses;
+pub mod skeleton;
 pub mod straight;
 pub mod zc;
 
