@@ -126,6 +126,7 @@ mod relaxed_hessian_device;
 mod relaxed_hessian_ras_device;
 mod root_path_dynamic_device;
 mod root_rotation_device;
+mod root_third_dynamic_device;
 mod rotation;
 mod rotation_device;
 mod sa_points_device;
