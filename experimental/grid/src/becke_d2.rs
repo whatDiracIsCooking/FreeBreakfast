@@ -27,9 +27,12 @@
 //! blocks of A, B and P.
 //!
 //! **The pair factor** `σ_AB = s(ν(μ_AB))`, with `ν' = 1 − 2aμ`
-//! ([`nu_d1`](crate::becke_d1::nu_d1)), `ν'' = −2a`, `s'`
-//! ([`cell_d1`](crate::becke_d1::cell_d1)) and `s''`
-//! ([`cell_d2`](crate::becke_d2::cell_d2)):
+//! ([`nu_d1`](crate::becke_d1::nu_d1)), `ν'' = −2a`, and `s'` and `s''`
+//! the partition's [`Scheme`](crate::becke::Scheme)'s: Becke's
+//! ([`cell_d1`](crate::becke_d1::cell_d1),
+//! [`cell_d2`](crate::becke_d2::cell_d2)) or SSF's
+//! ([`crate::ssf::cell_d1`], [`crate::ssf::cell_d2`]), the only place the
+//! scheme enters:
 //! `dσ = s' ν' dμ`, `d²σ = (s'' ν'² + s' ν'') dμ dμᵀ + s' ν' d²μ`; and
 //! `σ_BA = 1 − σ_AB`, so both derivatives of `σ_BA` are those of `σ_AB`
 //! negated.
@@ -74,6 +77,7 @@ use rayon::prelude::*;
 
 use crate::becke::{Becke, Scheme, cell, mu, nu, polynomial};
 use crate::becke_d1::{Riding, cell_d1, nu_d1, polynomial_d1};
+use crate::ssf;
 
 /// `p''(x) = −3x`, the second derivative of [`polynomial`].
 pub fn polynomial_d2(x: f64) -> f64 {
@@ -134,7 +138,8 @@ pub fn mu_d2(x_a: [f64; 3], x_b: [f64; 3], r_ab: f64) -> MuD2 {
 }
 
 /// The Hessian of every riding point's weight `w_parent` with respect to
-/// the nuclear coordinates of nuclei `charges` at `nuclei` (bohr), dense
+/// the nuclear coordinates of nuclei `charges` at `nuclei` (bohr), the
+/// partition by `scheme` ([`Becke::new`]'s three arguments), dense
 /// and point-major: point i's element for coordinates p and q (each
 /// `3 C + k`) is `i * (3 natm)² + p * 3 natm + q`. Parallel over points on
 /// the caller's rayon pool. A charge past the radii table is
@@ -143,8 +148,13 @@ pub fn mu_d2(x_a: [f64; 3], x_b: [f64; 3], r_ab: f64) -> MuD2 {
 /// # Panics
 ///
 /// As [`Becke::new`]; and if a point's parent is not one of the nuclei.
-pub fn weight_d2(charges: &[u32], nuclei: &[[f64; 3]], points: &[Riding]) -> Result<Vec<f64>> {
-    let becke = Becke::new(charges, nuclei, Scheme::OriginalBecke)?;
+pub fn weight_d2(
+    charges: &[u32],
+    nuclei: &[[f64; 3]],
+    scheme: Scheme,
+    points: &[Riding],
+) -> Result<Vec<f64>> {
+    let becke = Becke::new(charges, nuclei, scheme)?;
     let natm = nuclei.len();
     check_parents(points, natm);
     let n3 = 3 * natm;
@@ -179,10 +189,11 @@ pub fn weight_d2(charges: &[u32], nuclei: &[[f64; 3]], points: &[Riding]) -> Res
 pub fn weight_d2_times(
     charges: &[u32],
     nuclei: &[[f64; 3]],
+    scheme: Scheme,
     points: &[Riding],
     b: &[f64],
 ) -> Result<Vec<f64>> {
-    let becke = Becke::new(charges, nuclei, Scheme::OriginalBecke)?;
+    let becke = Becke::new(charges, nuclei, scheme)?;
     let natm = nuclei.len();
     check_parents(points, natm);
     let n3 = 3 * natm;
@@ -306,6 +317,10 @@ impl Scratch {
 /// One riding point's offsets, canonical pairs and cell products into `t`.
 fn fill_pairs(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch) {
     let natm = nuclei.len();
+    let [cell, cell_d1, cell_d2]: [fn(f64) -> f64; 3] = match becke.scheme() {
+        Scheme::OriginalBecke => [cell, cell_d1, cell_d2],
+        Scheme::Ssf => [ssf::cell, ssf::cell_d1, ssf::cell_d2],
+    };
     let p = point.parent;
     let r = [0, 1, 2].map(|k| nuclei[p][k] + point.offset[k]);
     for (x, nucleus) in t.x.iter_mut().zip(nuclei) {

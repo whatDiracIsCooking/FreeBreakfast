@@ -133,11 +133,13 @@ fn whole_grid(case: &Case, level: usize, threads: usize) -> Result<[f64; 4]> {
         let few = case.strided(STRIDE);
         let (grid, built) = timed(|| MolecularGrid::new(z, nuclei, level, Scheme::OriginalBecke));
         built?;
-        let (d1, out) = timed(|| weight_d1(z, nuclei, &case.riding));
+        let (d1, out) = timed(|| weight_d1(z, nuclei, Scheme::OriginalBecke, &case.riding));
         out?;
-        let (d2, out) = timed(|| weight_d2_times(z, nuclei, &case.riding, &case.b));
+        let (d2, out) =
+            timed(|| weight_d2_times(z, nuclei, Scheme::OriginalBecke, &case.riding, &case.b));
         out?;
-        let (d3, out) = timed(|| weight_d3_times(z, nuclei, &few, &case.a, &case.b));
+        let (d3, out) =
+            timed(|| weight_d3_times(z, nuclei, Scheme::OriginalBecke, &few, &case.a, &case.b));
         out?;
         Ok([grid, d1, d2, d3 * STRIDE as f64])
     })
@@ -153,11 +155,12 @@ fn per_point(case: &Case) -> Result<[f64; 3]> {
         let (z, nuclei) = (&case.z, &case.nuclei);
         let few = case.strided(case.riding.len().div_ceil(SAMPLE));
         let n = few.len() as f64;
-        let (d1, out) = timed(|| weight_d1(z, nuclei, &few));
+        let (d1, out) = timed(|| weight_d1(z, nuclei, Scheme::OriginalBecke, &few));
         out?;
-        let (d2, out) = timed(|| weight_d2_times(z, nuclei, &few, &case.b));
+        let (d2, out) = timed(|| weight_d2_times(z, nuclei, Scheme::OriginalBecke, &few, &case.b));
         out?;
-        let (d3, out) = timed(|| weight_d3_times(z, nuclei, &few, &case.a, &case.b));
+        let (d3, out) =
+            timed(|| weight_d3_times(z, nuclei, Scheme::OriginalBecke, &few, &case.a, &case.b));
         out?;
         Ok([d1, d2, d3].map(|t| 1e6 * t / n))
     })

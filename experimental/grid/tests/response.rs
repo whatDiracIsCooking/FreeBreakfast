@@ -3,18 +3,35 @@
 //! difference of the functional, the Hessian-vector product against one of
 //! the gradient, and the cubic contraction against one of the Hessian
 //! product; the Hessian's symmetry; and the gradient's and the Hessian's
-//! translation invariance.
+//! translation invariance: each under both partition `Scheme`s
+//! ([`SCHEMES`]), at the original scheme's steps and bars. Under SSF the
+//! Hessian's and the cubic's differences integrate on the points clear of
+//! its switch ([`clear_grid`]); the gradient's runs on the whole grid,
+//! where its residual under SSF is at most 1.0e-12 against bars of
+//! 3.1e-12 to 4.8e-12 (printed).
 
-use fb_grid::becke::Scheme;
+use fb_grid::becke::{Scheme, mu, nu, treutler_adjust};
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::response::{cubic_times, energy, gradient, hessian_times};
+use fb_grid::ssf::A;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
 const LEVEL: usize = 1;
 
+/// The partitions every test runs under.
+const SCHEMES: [Scheme; 2] = [Scheme::OriginalBecke, Scheme::Ssf];
+
 /// The seeded random systems: (seed, atoms).
 const SYSTEMS: [(u64, usize); 4] = [(52900, 3), (52901, 3), (52902, 4), (52903, 4)];
+
+/// Every system under every scheme, scheme-major, so the original scheme's
+/// cases draw the directions they drew before SSF was added.
+fn cases() -> impl Iterator<Item = (Scheme, (u64, usize))> {
+    SCHEMES
+        .into_iter()
+        .flat_map(|scheme| SYSTEMS.into_iter().map(move |system| (scheme, system)))
+}
 
 /// A seeded random H/C/O molecule of `natm` atoms in a 4-bohr box, no two
 /// nuclei nearer than 1.8 bohr, so neighbours' Gaussians overlap.
@@ -44,14 +61,60 @@ fn direction(rng: &mut XorShiftRng, n3: usize) -> Vec<f64> {
     v.into_iter().map(|x| x / n).collect()
 }
 
-/// The grid rebuilt from its stamps at nuclei `R + t d`.
-fn grid_along(z: &[u32], nuclei: &[[f64; 3]], d: &[f64], t: f64) -> MolecularGrid {
+/// Which of `grid`'s points a difference stencil that moves each nucleus
+/// by at most `reach` may integrate on, as `tests/becke_d1.rs`'s
+/// `clear_of_switch` chooses them: under [`Scheme::OriginalBecke`] every
+/// point; under [`Scheme::Ssf`] a point is dropped if for any pair
+/// `||ν_AB| − a| <= 16 reach / (R_AB − 2 reach)`, the most `ν_AB` can move
+/// on the stencil (that file's doc derives it), so that no pair of a kept
+/// point crosses `|ν| = a`, where the weight is only C³. Chosen at the
+/// reference geometry and applied by [`MolecularGrid::restricted`] to every
+/// displaced grid, the kept points' sum is smooth on the stencil.
+fn clear_of_switch(grid: &MolecularGrid, reach: f64) -> Vec<bool> {
+    if grid.scheme == Scheme::OriginalBecke {
+        return vec![true; grid.points.len()];
+    }
+    let (z, nuclei) = (&grid.charges, &grid.nuclei);
+    let dist = |a: [f64; 3], b: [f64; 3]| -> f64 {
+        (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+    };
+    let pairs: Vec<(usize, usize, f64, f64)> = (0..nuclei.len())
+        .flat_map(|a| (0..a).map(move |b| (a, b)))
+        .map(|(a, b)| {
+            let r_ab = dist(nuclei[a], nuclei[b]);
+            let adjust = treutler_adjust(z[a], z[b]).expect("H, C, O");
+            (a, b, r_ab, adjust)
+        })
+        .collect();
+    grid.points
+        .iter()
+        .map(|&r| {
+            pairs.iter().all(|&(a, b, r_ab, adjust)| {
+                let v = nu(mu(dist(r, nuclei[a]), dist(r, nuclei[b]), r_ab), adjust);
+                (v.abs() - A).abs() > 16.0 * reach / (r_ab - 2.0 * reach)
+            })
+        })
+        .collect()
+}
+
+/// The grid by `scheme` rebuilt from its stamps at nuclei `R + t d`,
+/// restricted to the points `keep` flags.
+fn grid_along(
+    scheme: Scheme,
+    z: &[u32],
+    nuclei: &[[f64; 3]],
+    d: &[f64],
+    t: f64,
+    keep: &[bool],
+) -> MolecularGrid {
     let at: Vec<[f64; 3]> = nuclei
         .iter()
         .enumerate()
         .map(|(c, n)| [0, 1, 2].map(|k| n[k] + t * d[3 * c + k]))
         .collect();
-    MolecularGrid::new(z, &at, LEVEL, Scheme::OriginalBecke).expect("H, C, O at level 1")
+    MolecularGrid::new(z, &at, LEVEL, scheme)
+        .expect("H, C, O at level 1")
+        .restricted(keep)
 }
 
 /// The largest `|x_i − fd_i|` over the elements, `fd` the five-point
@@ -71,10 +134,9 @@ fn dot(x: &[f64], y: &[f64]) -> f64 {
     x.iter().zip(y).map(|(x, y)| x * y).sum()
 }
 
-/// `F` with the grid rebuilt from its stamps at `nuclei`.
-fn energy_at(z: &[u32], nuclei: &[[f64; 3]]) -> f64 {
-    let grid =
-        MolecularGrid::new(z, nuclei, LEVEL, Scheme::OriginalBecke).expect("H, C, O at level 1");
+/// `F` with the grid by `scheme` rebuilt from its stamps at `nuclei`.
+fn energy_at(scheme: Scheme, z: &[u32], nuclei: &[[f64; 3]]) -> f64 {
+    let grid = MolecularGrid::new(z, nuclei, LEVEL, scheme).expect("H, C, O at level 1");
     energy(&grid).expect("H, C, O")
 }
 
@@ -106,10 +168,9 @@ fn energy_at(z: &[u32], nuclei: &[[f64; 3]]) -> f64 {
 #[test]
 fn gradient_matches_central_difference() {
     let h: f64 = 1e-3;
-    for (seed, natm) in SYSTEMS {
+    for (scheme, (seed, natm)) in cases() {
         let (z, nuclei) = system(seed, natm);
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::OriginalBecke)
-            .expect("H, C, O at level 1");
+        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, scheme).expect("H, C, O at level 1");
         let f = energy(&grid).expect("H, C, O");
         let terms = gradient(&grid).expect("H, C, O");
         let total = terms.total();
@@ -119,14 +180,14 @@ fn gradient_matches_central_difference() {
             let moved = |step: f64| {
                 let mut at = nuclei.clone();
                 at[c / 3][c % 3] += step;
-                energy_at(&z, &at)
+                energy_at(scheme, &z, &at)
             };
             let fd =
                 (-moved(2.0 * h) + 8.0 * moved(h) - 8.0 * moved(-h) + moved(-2.0 * h)) / (12.0 * h);
             let error = (total[c] - fd).abs();
             assert!(
                 error <= bar,
-                "seed {seed}, coordinate {c}: |g − fd| = {error:e} over bar {bar:e} \
+                "{scheme:?}, seed {seed}, coordinate {c}: |g − fd| = {error:e} over bar {bar:e} \
                  (g = {:e}, fd = {fd:e})",
                 total[c]
             );
@@ -136,7 +197,7 @@ fn gradient_matches_central_difference() {
         }
         // Not gated: how far a gradient that ignores the grid is.
         eprintln!(
-            "seed {seed} ({z:?}): F = {f:.6e}, max |fd| = {largest:.3e}, \
+            "{scheme:?}, seed {seed} ({z:?}): F = {f:.6e}, max |fd| = {largest:.3e}, \
              max |g − fd| = {worst:.1e} (bar {bar:.1e}), \
              without the grid response {worst_explicit:.2e}"
         );
@@ -149,17 +210,16 @@ fn gradient_matches_central_difference() {
 /// not sum to zero.
 #[test]
 fn translation_invariance() {
-    for (seed, natm) in SYSTEMS {
+    for (scheme, (seed, natm)) in cases() {
         let (z, nuclei) = system(seed, natm);
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::OriginalBecke)
-            .expect("H, C, O at level 1");
+        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, scheme).expect("H, C, O at level 1");
         let f = energy(&grid).expect("H, C, O");
         let total = gradient(&grid).expect("H, C, O").total();
         for k in 0..3 {
             let sum: f64 = (0..natm).map(|c| total[3 * c + k]).sum();
             assert!(
                 sum.abs() <= 1e-10 * f.abs(),
-                "seed {seed}, direction {k}: Σ = {sum:e} against F = {f:e}"
+                "{scheme:?}, seed {seed}, direction {k}: Σ = {sum:e} against F = {f:e}"
             );
         }
     }
@@ -169,6 +229,26 @@ fn translation_invariance() {
 /// their truncation bounds take (the tests' docs).
 const H: f64 = 6e-4;
 const ELL: f64 = 0.1;
+
+/// The grid by `scheme` at `nuclei` restricted to the points
+/// [`clear_of_switch`] keeps for the Hessian's and the cubic's stencils,
+/// whose reach is `2H` (each nucleus moves by `2H |d_C| <= 2H` along a
+/// unit direction d), and the flags; the count kept is printed, and under
+/// SSF every grid keeps most of its points and drops some.
+fn clear_grid(scheme: Scheme, z: &[u32], nuclei: &[[f64; 3]]) -> (MolecularGrid, Vec<bool>) {
+    let full = MolecularGrid::new(z, nuclei, LEVEL, scheme).expect("H, C, O at level 1");
+    let keep = clear_of_switch(&full, 2.0 * H);
+    let kept = keep.iter().filter(|&&k| k).count();
+    let total = keep.len();
+    eprintln!("{scheme:?}, {z:?}: {kept} of {total} points kept");
+    if scheme == Scheme::Ssf {
+        assert!(
+            kept > total / 2 && kept < total,
+            "{scheme:?}: {kept} of {total} points kept, the margin is wrong"
+        );
+    }
+    (full.restricted(&keep), keep)
+}
 
 /// The bar on one element of a five-point difference of `g` at step `H`:
 /// truncation `K H⁴` with `K = max |g'| / 30 ℓ⁴`, plus rounding
@@ -204,29 +284,36 @@ fn five_point_bar(largest_derivative: f64, f: f64) -> f64 {
 /// truncation bound is `4.3e-11 max |H b|` and the rounding
 /// `2.2e-12 |F|`. The bar is their sum on every element, 2.2e-12 to
 /// 4.2e-12, against a residual of at most 5.2e-13 (printed).
+///
+/// Under SSF the same step and bar, on the grid restricted to the points
+/// [`clear_grid`] keeps (9778 of 10124, 15126 of 15540, 17019 of 18012 and
+/// 16683 of 18012 on the four systems, printed): on the whole grid a
+/// stencil straddles `|ν| = a` at some point, the energy is only C³ there,
+/// and the residual fell only as h (1.9e-11 at h = 6e-4, against the bar
+/// of 3.3e-12, and half that at h/2), the difference's lost order and not
+/// the product's error. On the kept points it is at most 4.6e-13 (printed).
 #[test]
 fn hessian_matches_central_difference_of_gradient() {
     let mut rng = XorShiftRng::seed_from_u64(52910);
-    for (seed, natm) in SYSTEMS {
+    for (scheme, (seed, natm)) in cases() {
         let (z, nuclei) = system(seed, natm);
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::OriginalBecke)
-            .expect("H, C, O at level 1");
+        let (grid, keep) = clear_grid(scheme, &z, &nuclei);
         let f = energy(&grid).expect("H, C, O");
         for along in 0..2 {
             let b = direction(&mut rng, 3 * natm);
             let hb = hessian_times(&grid, &b).expect("H, C, O");
             let bar = five_point_bar(largest(&hb), f);
             let worst = worst_against_five_point(&hb, H, |t| {
-                gradient(&grid_along(&z, &nuclei, &b, t))
+                gradient(&grid_along(scheme, &z, &nuclei, &b, t, &keep))
                     .expect("H, C, O")
                     .total()
             });
             assert!(
                 worst <= bar,
-                "seed {seed}, direction {along}: worst |H b − fd| = {worst:e} over bar {bar:e}"
+                "{scheme:?}, seed {seed}, direction {along}: worst |H b − fd| = {worst:e} over bar {bar:e}"
             );
             eprintln!(
-                "seed {seed}, direction {along}: max |H b| = {:.2e}, \
+                "{scheme:?}, seed {seed}, direction {along}: max |H b| = {:.2e}, \
                  worst |H b − fd| = {worst:.1e} (bar {bar:.1e})",
                 largest(&hb)
             );
@@ -241,10 +328,9 @@ fn hessian_matches_central_difference_of_gradient() {
 #[test]
 fn hessian_is_symmetric() {
     let mut rng = XorShiftRng::seed_from_u64(52911);
-    for (seed, natm) in SYSTEMS {
+    for (scheme, (seed, natm)) in cases() {
         let (z, nuclei) = system(seed, natm);
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::OriginalBecke)
-            .expect("H, C, O at level 1");
+        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, scheme).expect("H, C, O at level 1");
         for pair in 0..2 {
             let (a, b) = (direction(&mut rng, 3 * natm), direction(&mut rng, 3 * natm));
             let ha = hessian_times(&grid, &a).expect("H, C, O");
@@ -254,9 +340,12 @@ fn hessian_is_symmetric() {
             let asym = (dot(&a, &hb) - dot(&b, &ha)).abs();
             assert!(
                 asym <= 1e-10 * scale,
-                "seed {seed}, pair {pair}: |⟨a, H b⟩ − ⟨b, H a⟩| = {asym:e} against {scale:e}"
+                "{scheme:?}, seed {seed}, pair {pair}: |⟨a, H b⟩ − ⟨b, H a⟩| = {asym:e} against {scale:e}"
             );
-            eprintln!("seed {seed}, pair {pair}: asymmetry {:.1e}", asym / scale);
+            eprintln!(
+                "{scheme:?}, seed {seed}, pair {pair}: asymmetry {:.1e}",
+                asym / scale
+            );
         }
     }
 }
@@ -266,17 +355,16 @@ fn hessian_is_symmetric() {
 #[test]
 fn hessian_translation_invariance() {
     let mut rng = XorShiftRng::seed_from_u64(52912);
-    for (seed, natm) in SYSTEMS {
+    for (scheme, (seed, natm)) in cases() {
         let (z, nuclei) = system(seed, natm);
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::OriginalBecke)
-            .expect("H, C, O at level 1");
+        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, scheme).expect("H, C, O at level 1");
         let f = energy(&grid).expect("H, C, O");
         let hb = hessian_times(&grid, &direction(&mut rng, 3 * natm)).expect("H, C, O");
         for k in 0..3 {
             let sum: f64 = (0..natm).map(|c| hb[3 * c + k]).sum();
             assert!(
                 sum.abs() <= 1e-10 * f.abs(),
-                "seed {seed}, direction {k}: Σ = {sum:e} against F = {f:e}"
+                "{scheme:?}, seed {seed}, direction {k}: Σ = {sum:e} against F = {f:e}"
             );
         }
     }
@@ -299,26 +387,30 @@ fn hessian_translation_invariance() {
 /// step taken, and the bar, `4.3e-11 max |C| + 2.2e-12 |F|`, is 2.1e-12 to
 /// 3.3e-12 against a residual of at most 9e-14 (printed): the rounding
 /// bound is the loose one.
+///
+/// Under SSF the same step and bar, on [`clear_grid`]'s points, as for the
+/// Hessian above: on the whole grid the residual was 1.0e-8 at h = 6e-4
+/// against a bar of 3.2e-12, falling with h; on the kept points it is at
+/// most 1.9e-13 (printed).
 #[test]
 fn cubic_matches_central_difference_of_hessian() {
     let mut rng = XorShiftRng::seed_from_u64(52913);
-    for (seed, natm) in SYSTEMS {
+    for (scheme, (seed, natm)) in cases() {
         let (z, nuclei) = system(seed, natm);
-        let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::OriginalBecke)
-            .expect("H, C, O at level 1");
+        let (grid, keep) = clear_grid(scheme, &z, &nuclei);
         let f = energy(&grid).expect("H, C, O");
         let (a, b) = (direction(&mut rng, 3 * natm), direction(&mut rng, 3 * natm));
         let c = cubic_times(&grid, &a, &b).expect("H, C, O");
         let bar = five_point_bar(largest(&c), f);
         let worst = worst_against_five_point(&c, H, |t| {
-            hessian_times(&grid_along(&z, &nuclei, &a, t), &b).expect("H, C, O")
+            hessian_times(&grid_along(scheme, &z, &nuclei, &a, t, &keep), &b).expect("H, C, O")
         });
         assert!(
             worst <= bar,
-            "seed {seed}: worst |C(a, b) − fd| = {worst:e} over bar {bar:e}"
+            "{scheme:?}, seed {seed}: worst |C(a, b) − fd| = {worst:e} over bar {bar:e}"
         );
         eprintln!(
-            "seed {seed}: max |C| = {:.2e}, worst |C − fd| = {worst:.1e} (bar {bar:.1e})",
+            "{scheme:?}, seed {seed}: max |C| = {:.2e}, worst |C − fd| = {worst:.1e} (bar {bar:.1e})",
             largest(&c)
         );
     }
