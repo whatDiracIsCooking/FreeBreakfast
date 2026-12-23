@@ -1,0 +1,245 @@
+//! Every spherical AO of a placed basis at a list of points, with its first
+//! and second Cartesian derivatives in r, to the order the caller asks for.
+//!
+//! **The AO** is the tree's, in its order and normalisation, as
+//! `experimental/dlpno/mp2/src/doi.rs`'s `ao_values` builds it: shells in
+//! the basis's order, each shell's `2l + 1` functions together at its
+//! [`BasisSet::ao_offset_sphe`](fb_basis::BasisSet::ao_offset_sphe),
+//! m = −l..l (p as x, y, z), and AO μ of a shell of momentum l centred at
+//! A is, with `d = r − A`,
+//!
+//! ```text
+//! φ_μ(r) = R(r²) S_m(d),   R(r²) = Σ_k c_k e^{−α_k r²},   r² = |d|²,
+//! S_m(d) = Σ_terms c_tuv d_x^t d_y^u d_z^v,   t + u + v = l,
+//! ```
+//!
+//! `c_k` the contraction as the basis holds it (place it
+//! [`BasisStamp::primitive_normalized`](fb_basis::BasisStamp::primitive_normalized),
+//! as the tree places one: the contraction is not renormalised) and
+//! `c_tuv` the shell's real solid harmonic by its nonzeros,
+//! [`SolidHarmonics::column`](fb_basis::SolidHarmonics::column), the
+//! `sqrt((2l − 1)!!)` scale folded in, so that `∫ φ_μ φ_ν` is the tree's
+//! overlap. Every AO at every point: no
+//! screening, which is the port's.
+//!
+//! **The radial factor's derivatives.** `∂_i r² = 2 d_i`, so with
+//!
+//! ```text
+//! R₁ = Σ_k (−2 α_k) c_k e^{−α_k r²},   R₂ = Σ_k (4 α_k²) c_k e^{−α_k r²},
+//! ∂_i R = R₁ d_i,   ∂_i ∂_j R = R₂ d_i d_j + R₁ δ_ij,
+//! ```
+//!
+//! one exponential per primitive serves all three sums.
+//!
+//! **The harmonic's derivatives** are a polynomial's, term by term: per
+//! axis a the factor `d_a^e` has `∂ = e d_a^{e−1}` and `∂² = e (e − 1)
+//! d_a^{e−2}` (zero where the power would go negative), so a term's
+//! `∂_x ∂_y` is `c (t d_x^{t−1}) (u d_y^{u−1}) d_z^v`, and its `∂_x²` is
+//! `c t (t − 1) d_x^{t−2} d_y^u d_z^v`. Each point builds the three
+//! factors of each power through l once per shell.
+//!
+//! **The product rule** then gives
+//!
+//! ```text
+//! ∂_i φ    = R₁ d_i S + R ∂_i S,
+//! ∂_i ∂_j φ = (R₂ d_i d_j + R₁ δ_ij) S + R₁ (d_i ∂_j S + d_j ∂_i S) + R ∂_i ∂_j S,
+//! ```
+//!
+//! symmetric in i and j by construction, so six are stored.
+//!
+//! **The layout.** Component k of AO μ at point p is at `p + n (μ + nao k)`
+//! of an array of `n × nao × components(order)` (`n` the points):
+//! column-major, each component an `n × nao` block whose column μ is AO μ
+//! at every point, as `doi.rs` lays its values out, and the blocks in
+//! PySCF's `eval_ao(deriv=2)` order: value; x, y, z; xx, xy, xz, yy, yz,
+//! zz ([`components`](crate::ao::components) of them through `order`, the
+//! golden's `derivatives`).
+//! [`Ao::eval_chunk`](crate::ao::Ao::eval_chunk) fills one chunk of points
+//! into a caller's buffer, so a consumer walking a grid chunk by chunk
+//! reuses one; [`Ao::eval`](crate::ao::Ao::eval) is every point at once,
+//! its chunks on the caller's rayon pool.
+
+use fb_basis::{BasisSet, SolidHarmonics};
+use rayon::prelude::*;
+
+/// The highest derivative order evaluated.
+pub const MAX_ORDER: usize = 2;
+
+/// The second derivatives' axis pairs, in the stored order: xx, xy, xz, yy,
+/// yz, zz.
+pub const PAIRS: [(usize, usize); 6] = [(0, 0), (0, 1), (0, 2), (1, 1), (1, 2), (2, 2)];
+
+/// The points one parallel task of [`Ao::eval`] evaluates.
+const CHUNK: usize = 128;
+
+/// The components through derivative `order`: 1, 4 or 10 (value, then 3
+/// first, then 6 second derivatives).
+///
+/// # Panics
+///
+/// If `order` is past [`MAX_ORDER`].
+#[must_use]
+pub const fn components(order: usize) -> usize {
+    assert!(order <= MAX_ORDER, "the AO derivative order is 0, 1 or 2");
+    [1, 4, 10][order]
+}
+
+/// A placed basis's AOs, ready to evaluate at points: the basis and the
+/// solid harmonics of each of its momenta.
+#[derive(Clone, Debug)]
+pub struct Ao<'b> {
+    basis: &'b BasisSet,
+    /// [`SolidHarmonics::through`] the basis, at index l.
+    harmonics: Vec<SolidHarmonics>,
+}
+
+impl<'b> Ao<'b> {
+    /// `basis`'s AOs, its contraction taken as it holds it.
+    #[must_use]
+    pub fn new(basis: &'b BasisSet) -> Self {
+        Self {
+            basis,
+            harmonics: SolidHarmonics::through(basis),
+        }
+    }
+
+    /// The spherical AO count.
+    #[must_use]
+    pub fn nao(&self) -> usize {
+        self.basis.nao_sphe() as usize
+    }
+
+    /// Every AO and its derivatives through `order` at every one of
+    /// `points` (bohr), in the module doc's layout: `points.len() × nao ×`
+    /// [`components`]`(order)`. Chunks of points run in parallel on the
+    /// caller's rayon pool; each entry is one point's arithmetic, so the
+    /// result does not depend on the thread count.
+    ///
+    /// # Panics
+    ///
+    /// If `order` is past [`MAX_ORDER`].
+    #[must_use]
+    pub fn eval(&self, points: &[[f64; 3]], order: usize) -> Vec<f64> {
+        let n = points.len();
+        let nao = self.nao();
+        let ncomp = components(order);
+        let blocks: Vec<Vec<f64>> = points
+            .par_chunks(CHUNK)
+            .map(|chunk| {
+                let mut out = vec![0.0; chunk.len() * nao * ncomp];
+                self.eval_chunk(chunk, order, &mut out);
+                out
+            })
+            .collect();
+        let mut out = vec![0.0; n * nao * ncomp];
+        for (b, block) in blocks.iter().enumerate() {
+            let width = block.len() / (nao * ncomp).max(1);
+            for column in 0..nao * ncomp {
+                out[column * n + b * CHUNK..][..width]
+                    .copy_from_slice(&block[column * width..][..width]);
+            }
+        }
+        out
+    }
+
+    /// [`eval`](Self::eval) on one chunk of `points`, serially, into `out`,
+    /// `points.len() × nao ×` [`components`]`(order)` in the module doc's
+    /// layout with `n = points.len()`. Every entry is written, so `out` can
+    /// be reused from chunk to chunk without clearing.
+    ///
+    /// # Panics
+    ///
+    /// If `order` is past [`MAX_ORDER`], or `out` is not that length.
+    pub fn eval_chunk(&self, points: &[[f64; 3]], order: usize, out: &mut [f64]) {
+        let n = points.len();
+        let nao = self.nao();
+        let ncomp = components(order);
+        assert_eq!(
+            out.len(),
+            n * nao * ncomp,
+            "out is points × nao × components(order)"
+        );
+        let at = |p: usize, mu: usize, k: usize| p + n * (mu + nao * k);
+        for (s, shell) in (0u32..).zip(self.basis.shells()) {
+            let h = &self.harmonics[shell.angular_momentum() as usize];
+            let l = h.l();
+            let first = self.basis.ao_offset_sphe(s) as usize;
+            let c = shell.center();
+            // factors[e][a] = [d_a^e, e d_a^(e-1), e (e-1) d_a^(e-2)].
+            let mut factors = vec![[[0.0; 3]; 3]; l + 1];
+            for (p, point) in points.iter().enumerate() {
+                let d = [point[0] - c.x, point[1] - c.y, point[2] - c.z];
+                let r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                let (mut r0, mut r1, mut r2_sum) = (0.0, 0.0, 0.0);
+                for prim in shell.primitives() {
+                    let g = prim.coefficient * (-prim.exponent * r2).exp();
+                    r0 += g;
+                    if order >= 1 {
+                        r1 += -2.0 * prim.exponent * g;
+                    }
+                    if order >= 2 {
+                        r2_sum += 4.0 * prim.exponent * prim.exponent * g;
+                    }
+                }
+                for a in 0..3 {
+                    factors[0][a] = [1.0, 0.0, 0.0];
+                    for e in 1..=l {
+                        let below = factors[e - 1][a];
+                        let ef = e as f64;
+                        factors[e][a] = [
+                            below[0] * d[a],
+                            ef * below[0],
+                            // e (e-1) d^(e-2) = e · (the first factor of e-1).
+                            ef * below[1],
+                        ];
+                    }
+                }
+                for m in 0..h.nsph() {
+                    // S, ∂_i S, ∂_i ∂_j S over PAIRS.
+                    let mut s0 = 0.0;
+                    let mut s1 = [0.0; 3];
+                    let mut s2 = [0.0; 6];
+                    for term in h.column(m) {
+                        let e = [term.t, term.u, l - term.t - term.u];
+                        let [fx, fy, fz] = [factors[e[0]][0], factors[e[1]][1], factors[e[2]][2]];
+                        let f = [fx, fy, fz];
+                        s0 += term.c * fx[0] * fy[0] * fz[0];
+                        if order >= 1 {
+                            for (i, s) in s1.iter_mut().enumerate() {
+                                let mut v = term.c;
+                                for (a, fa) in f.iter().enumerate() {
+                                    v *= fa[usize::from(a == i)];
+                                }
+                                *s += v;
+                            }
+                        }
+                        if order >= 2 {
+                            for (s, &(i, j)) in s2.iter_mut().zip(&PAIRS) {
+                                let mut v = term.c;
+                                for (a, fa) in f.iter().enumerate() {
+                                    v *= fa[usize::from(a == i) + usize::from(a == j)];
+                                }
+                                *s += v;
+                            }
+                        }
+                    }
+                    let mu = first + m;
+                    out[at(p, mu, 0)] = r0 * s0;
+                    if order >= 1 {
+                        for i in 0..3 {
+                            out[at(p, mu, 1 + i)] = r1 * d[i] * s0 + r0 * s1[i];
+                        }
+                    }
+                    if order >= 2 {
+                        for (q, &(i, j)) in PAIRS.iter().enumerate() {
+                            let delta = if i == j { r1 } else { 0.0 };
+                            out[at(p, mu, 4 + q)] = (r2_sum * d[i] * d[j] + delta) * s0
+                                + r1 * (d[i] * s1[j] + d[j] * s1[i])
+                                + r0 * s2[q];
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
