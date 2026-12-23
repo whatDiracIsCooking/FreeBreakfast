@@ -58,6 +58,7 @@ mod lagrangian_device;
 mod nac_device;
 mod nevpt2_adjoint_device;
 mod nevpt2_b_host_device;
+mod nevpt2_builders_second_device;
 mod nevpt2_builders_streamed_device;
 mod nevpt2_coupling_device;
 mod nevpt2_cubic_point_device;
