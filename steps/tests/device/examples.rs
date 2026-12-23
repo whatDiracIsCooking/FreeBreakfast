@@ -3494,16 +3494,19 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 const SHOWN_IN_A_COMMENT: [&str; 3] = ["input", "casscf.earlier_input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
-/// does, when its entry is dropped: `[ccsd_hessian_amplitudes]`', planned
-/// by no config until `[ccsd]` with `[hessian]` lands, its example with it;
-/// `[gradient] roots`, whose run the derivative pass refuses until several
-/// states' passes land, their example with them.
+/// does, when its entry is dropped: `[ccsd_hessian_amplitudes]`' and
+/// `[ccsd_hessian_response]`', planned by no config until `[ccsd]` with
+/// `[hessian]` lands, its example with it; `[gradient] roots`, whose run
+/// the derivative pass refuses until several states' passes land, their
+/// example with them.
 // The issues that land them: #4915, #4845.
-const EXAMPLE_TO_COME: [&str; 5] = [
+const EXAMPLE_TO_COME: [&str; 7] = [
     "ccsd_hessian_amplitudes.tolerance",
     "ccsd_hessian_amplitudes.max_iterations",
     "ccsd_hessian_amplitudes.load",
     "ccsd_hessian_amplitudes.write",
+    "ccsd_hessian_response.load",
+    "ccsd_hessian_response.write",
     "gradient.roots",
 ];
 

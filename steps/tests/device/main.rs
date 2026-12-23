@@ -25,6 +25,7 @@ mod ccsd_device;
 mod ccsd_df_hessian_device;
 mod ccsd_gradient_device;
 mod ccsd_hessian_amplitudes_device;
+mod ccsd_hessian_response_device;
 mod ccsd_lambda_device;
 mod ccsd_response_device;
 mod ccsd_scopes_device;

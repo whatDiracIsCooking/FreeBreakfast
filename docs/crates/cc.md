@@ -20,4 +20,5 @@ it is its own. The reference is each item's doc comment.
 | `fb_cc::ccsd::hessian::store` | A coordinate's first-order densities over every GPU, D^(x), Γ3^(x) and Γ3_rel[X], with its cut and layout |
 | `fb_cc::ccsd::hessian::lambda` | The Λ residual's tangent in its integrals: g2's over the Λ phase, g1's over the density phase; g2's in t2; ζ's g2 rows, its tangent in t |
 | `fb_cc::ccsd::hessian::omega` | ξ, the amplitudes' residual's tangent in its integrals, the DF-CCSD Hessian's first-order right-hand side, a share over the EOM right phase |
+| `fb_cc::ccsd::hessian::response` | The DF-CCSD Hessian's response part, its terms traces of `n_mo²` stacks on the host |
 | `fb_cc::ccsd::hessian::amplitudes` | The first-order amplitudes' solve, `A t^x = −ξ^x` a column at a time over EOM's right sigma |
