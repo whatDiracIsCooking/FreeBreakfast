@@ -165,12 +165,12 @@ pub(in crate::steps::nevpt2) use qd_forward;
 /// counts (0 under SC); and the smallest perturber denominator over every
 /// state's kept perturbers, SC's `|Δ_t + H_t / N_t|`, PC's `|λ_k + Δ_t|`
 /// (`fb_mcscf::nevpt2::qd::sc_effective_hamiltonian_with_denominator`,
-/// `pc_effective_hamiltonian_with_denominator_into`).
+/// `pc_effective_hamiltonian_with_denominator_into`); none under the uniform space.
 pub(in crate::steps::nevpt2) struct Elements {
     pub(super) totals: Vec<f64>,
     pub(super) classes: Vec<[f64; 8]>,
     pub(super) dropped: Vec<[u64; 8]>,
-    pub(super) min_denominator: f64,
+    pub(super) min_denominator: Option<f64>,
 }
 
 /// The QD walk forward over `built`'s pairs and the blocks `blocks`
@@ -216,7 +216,7 @@ where
                 .map(|e| energies(&e.classes.each_ref().map(|c| c.energy)))
                 .collect(),
             dropped: got.iter().map(|_| [0; 8]).collect(),
-            min_denominator,
+            min_denominator: Some(min_denominator),
         });
     };
     let (got, min_denominator) = qd::pc_effective_hamiltonian_with_denominator_into(
@@ -241,7 +241,7 @@ where
         dropped: (got.iter())
             .map(|e| e.classes.each_ref().map(|c| c.dropped as u64))
             .collect(),
-        min_denominator,
+        min_denominator: Some(min_denominator),
     })
 }
 

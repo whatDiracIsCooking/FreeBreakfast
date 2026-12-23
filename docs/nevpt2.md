@@ -375,10 +375,9 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
   CAS(6,6) SA-3 and L-RSB's CAS(12,12) SA-3.
 - **Its poles.** A mode with a round-off numerator (one built on another
   root may sit on a pole) is skipped by the pole check and in C.
-- **It is the energy alone.** `perturbers = "uniform"` needs `contraction
-  = "pc"` and `quasi_degenerate = true`, and is refused beside
-  `[gradient]`, `[nac]` and `[hessian]` until the response steps take
-  the off-root blocks.
+- **It is the energy and `[gradient]`.** `perturbers = "uniform"`
+  needs `contraction = "pc"` and `quasi_degenerate = true`; `[nac]` and
+  `[hessian]` are refused: a coupling's W is no state's.
 
 On PSB3's loops the binary's uniform energies match the prototype's to
 1.4e-7 hartree; the fitted misfit falls from 1.2e-4 to 1.5e-9 (#4686).
@@ -528,8 +527,8 @@ and before any SCF runs; both `[casscf]` and `[casci]`, or neither; an
 unknown `contraction`; `quasi_degenerate` beside `[casci]`, naming both
 keys, or over fewer than two roots; `perturbers = "uniform"` with
 `contraction = "sc"` or without `quasi_degenerate`, naming both keys,
-and beside `[gradient]`, `[nac]` or `[hessian]`, `Unsupported` naming
-the table and the key; an unknown `perturbers`; a `frozen_core` past the
+and beside `[nac]` or `[hessian]`, `Unsupported` naming the table and
+the key; an unknown `perturbers`; a `frozen_core` past the
 reference's core; a `tile_mib` of zero; and an unknown key.
 
 ## What a run writes

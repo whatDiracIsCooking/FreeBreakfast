@@ -1,0 +1,39 @@
+# The uniform PC-QD-NEVPT2 nuclear gradient of each of PSB3's three QD
+# states at their state-averaged DF-CASSCF(6,6)/cc-pVDZ S1/S0
+# intersection, over the DF-RHF's own fit in cc-pVDZ-JKFIT: one
+# perturber space for every root, so no state divides by the CASSCF's
+# 5e-7 hartree gap (docs/nevpt2_gradient.md, "The uniform perturber
+# space"). Writes the SCF's and the CASSCF's files, as qd_nevpt2_uniform.toml
+# does; nevpt2_response.json ("perturbers": "uniform", each state's
+# H_eff eigenvalues, mix, zeta, Theta and max |tau|) and the multipliers
+# and the extra MO adjoint as .npy; and gradient.json and gradient.npy,
+# the three states' gradients one after another (n_atom x 3 each,
+# hartree/bohr); beside budget.txt and timing.json.
+
+[molecule]
+xyz = "psb3_meci.xyz"  # Angstrom, relative to this file
+charge = 1             # the iminium cation, a closed shell
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference: a [casscf] of two roots or more
+ncas = 6               # the pi space: the six frontier orbitals of the SCF, no active key
+nelecas = 6
+nroots = 3             # three singlets, equal weights (the default)
+conv_tol_grad = 1e-8   # the Lagrangian's orbital gradient is the CASSCF's: tighten it
+
+[nevpt2]               # the run's method; with [gradient] no nevpt2 energy step runs
+contraction = "pc"     # the default, and the only one the uniform space takes
+quasi_degenerate = true  # required: the uniform space is QD's
+perturbers = "uniform" # default "state_specific"; "uniform" refuses [nac] and [hessian] beside it
+
+[gradient]             # each QD state's gradient
+roots = [0, 1, 2]      # H_eff's states, eigenvalues ascending, in this order
+
+[nevpt2_response]      # load: read its files from the input; write: them, off by default
+load = false
+write = true

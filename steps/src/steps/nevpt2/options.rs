@@ -15,7 +15,6 @@ use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::{Nevpt2, Scf};
 use crate::steps::eri::EriStep;
-use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::nac::Nac;
 
@@ -34,8 +33,8 @@ use crate::steps::nac::Nac;
 /// or over fewer than two `[casscf]` roots;
 /// `perturbers = "uniform"` with `contraction = "sc"` or without
 /// `quasi_degenerate`, `InvalidConfig` naming both keys, and beside
-/// `[gradient]`, `[nac]` or `[hessian]`, `Unsupported` at that table's
-/// line naming it and the key;
+/// `[nac]` or `[hessian]`, `Unsupported` at that table's line naming it
+/// and the key;
 /// a `frozen_core` past the reference's core, `true` resolving past it
 /// among them (a 1s active), `InvalidConfig` naming `[nevpt2]
 /// frozen_core`; and,
@@ -146,8 +145,15 @@ pub enum Perturbers {
     StateSpecific,
     /// One space for every root, the union of their functions, one solve
     /// a class: H_eff's eigenvalues do not move under a rotation of the
-    /// roots. PC's QD energy alone.
+    /// roots. PC-QD's energy and its states' `[gradient]`.
     Uniform,
+}
+
+impl Perturbers {
+    /// Whether it is the default, which a record leaves out.
+    pub(crate) fn is_state_specific(&self) -> bool {
+        *self == Perturbers::StateSpecific
+    }
 }
 
 impl Nevpt2Table {
@@ -240,7 +246,6 @@ impl Table for Nevpt2Table {
                 );
             }
             let response = [
-                (Gradient::<Scf>::TABLE, config.written::<Gradient<Scf>>()),
                 (Nac::<Nevpt2>::TABLE, config.written::<Nac<Nevpt2>>()),
                 (Hessian::<Scf>::TABLE, config.written::<Hessian<Scf>>()),
             ];
@@ -248,8 +253,8 @@ impl Table for Nevpt2Table {
                 let line = config.tables.at(table).unwrap_or_default();
                 return Err(Error::unsupported(format!(
                     "{line}: [{table}] beside [nevpt2] perturbers = \"uniform\": the uniform \
-                     perturber space has the energy alone (implemented by: perturbers = \
-                     \"state_specific\")"
+                     perturber space has the energy and [gradient] alone (implemented by: \
+                     perturbers = \"state_specific\")"
                 )));
             }
         }

@@ -47,13 +47,8 @@ struct Record {
     roots: Vec<RootRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     quasi_degenerate: Option<QdRecord>,
-    #[serde(default, skip_serializing_if = "is_state_specific")]
+    #[serde(default, skip_serializing_if = "Perturbers::is_state_specific")]
     perturbers: Perturbers,
-}
-
-/// Whether `p` is the default, which the record leaves out.
-fn is_state_specific(p: &Perturbers) -> bool {
-    *p == Perturbers::StateSpecific
 }
 
 /// QD's part of `nevpt2.json`: H_eff by rows, its eigenvalues ascending

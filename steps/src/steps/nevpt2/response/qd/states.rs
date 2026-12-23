@@ -63,16 +63,19 @@ pub(in crate::steps::nevpt2::response) fn states(config: &Config) -> Vec<usize> 
 }
 
 /// The QD state's line of the step's report, in a Hessian's run its QD
-/// gap and edge gap after it.
+/// gap and edge gap after it, under the uniform perturber space max |τ|.
 pub(in crate::steps::nevpt2::response) fn line(q: &Qd, k: usize) -> String {
     let r = &q.report[k];
     let gaps = r.qd_gap.map_or(String::new(), |g| {
         let edge = r.edge_gap.map_or("none".to_owned(), |e| format!("{e:.3e}"));
         format!(", QD gap {g:.3e}, edge gap {edge}")
     });
+    let tau = r
+        .tau
+        .map_or(String::new(), |t| format!(", max |τ| of |ȳ| {t:.3e}"));
     format!(
         "nevpt2_response: QD state {} of H_eff's {:?}, mix {:?}; max |ζ| {:.3e}, root gap {:.3e}, \
-         H_eff gap {:.3e}, smallest denominator {:.3e}{gaps}",
+         H_eff gap {:.3e}, smallest denominator {}{gaps}{tau}",
         q.states[k],
         &q.eigenvalues[..],
         &q.mix[q.mix.len() / q.states.len() * k..q.mix.len() / q.states.len() * (k + 1)],
@@ -80,5 +83,6 @@ pub(in crate::steps::nevpt2::response) fn line(q: &Qd, k: usize) -> String {
         r.root_gap,
         r.heff_gap,
         r.min_denominator
+            .map_or("none".to_owned(), |d| format!("{d:.3e}"))
     )
 }

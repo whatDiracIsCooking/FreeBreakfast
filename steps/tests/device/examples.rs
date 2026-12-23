@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 61] = [
+const EXAMPLES: [&str; 62] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -99,6 +99,7 @@ const EXAMPLES: [&str; 61] = [
     "qd_nevpt2_hessian.toml",
     "qd_nevpt2_dw_hessian.toml",
     "qd_nevpt2_uniform.toml",
+    "qd_nevpt2_uniform_gradient.toml",
     "qd_nevpt2_dw_uniform.toml",
     "nevpt2_hessian.toml",
     "rasci.toml",
@@ -1554,6 +1555,96 @@ fn qd_nevpt2_uniform_example() {
             (sum - number(&root["correlation_energy"])).abs() <= 1e-12,
             "{text}"
         );
+    }
+}
+
+/// The uniform PC-QD-NEVPT2 gradient's example at PSB3's S1/S0
+/// intersection, end to end from the config: `nevpt2_response.json` PC
+/// and `"perturbers": "uniform"`, each state's max |τ| in it; the
+/// CASSCF's roots the `equal` case's of `fb-mcscf`'s
+/// `qd_nevpt2_uniform_gradient/psb3_meci_ccpvdz_sa3.json` within 1e-6
+/// hartree (two convergences at `conv_tol_grad` 1e-8, and the pair's
+/// mixing at a 5e-7 gap, which the uniform space is invariant to); and
+/// each state's `gradient.npy` slab along the case's direction within
+/// max(1e-6, twice its error estimate), `docs/nevpt2_gradient.md`'s
+/// "The bars" QD row, its sums over the atoms within 1e-8.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `qd_nevpt2_uniform_gradient_device.rs`'
+/// `the_uniform_states_gradients_are_the_references_and_load_back` is its
+/// fast representative, and [`rhf_example`] the gate's run of an example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_nevpt2_uniform_gradient_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let doubles = |v: &serde_json::Value| -> Vec<f64> {
+        (v.as_array().unwrap().iter())
+            .flat_map(|x| match x.as_array() {
+                Some(row) => row.iter().map(|y| y.as_f64().unwrap()).collect(),
+                None => Vec::from([x.as_f64().unwrap()]),
+            })
+            .collect()
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcscf/gpu/tests/data/qd_nevpt2_uniform_gradient/psb3_meci_ccpvdz_sa3.json");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let case = (json["cases"].as_array().unwrap().iter())
+        .find(|c| c["variant"] == "equal")
+        .expect("the equal-weight case");
+    let dir = ran(
+        "example_qd_nevpt2_uniform_gradient",
+        "qd_nevpt2_uniform_gradient.toml",
+    );
+    let text = std::fs::read_to_string(dir.join("nevpt2_response.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&text).expect("nevpt2_response.json");
+    println!("nevpt2_response.json: {text}");
+    assert_eq!(
+        (&record["contraction"], &record["perturbers"]),
+        (&"pc".into(), &"uniform".into())
+    );
+    let states: Vec<u64> = (record["states"].as_array().unwrap().iter())
+        .map(|s| s.as_u64().unwrap())
+        .collect();
+    assert_eq!(states, [0, 1, 2], "{text}");
+    let tau = doubles(&record["quasi_degenerate"]["tau"]);
+    assert_eq!(tau.len(), 3, "{text}");
+    let text = std::fs::read_to_string(dir.join("casscf.json")).unwrap();
+    let casscf: serde_json::Value = serde_json::from_str(&text).expect("casscf.json");
+    let roots = doubles(&casscf["energies"]);
+    for (got, want) in roots.iter().zip(doubles(&case["casscf_energies"])) {
+        println!("a CASSCF root {got:.10} against {want:.10}");
+        assert!(
+            (got - want).abs() <= 1e-6,
+            "a CASSCF root at {got}, not {want}"
+        );
+    }
+    let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
+    let atoms = json["atoms"].as_array().unwrap().len();
+    assert_eq!(g.shape, [3, atoms, 3], "the states by atoms by axes");
+    let direction = doubles(&json["direction"]);
+    let at = |k: usize, atom: usize, axis: usize| g.data[k + 3 * (atom + atoms * axis)];
+    for (k, reference) in case["pc"]["gradient"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let got: f64 = (0..atoms)
+            .flat_map(|a| (0..3).map(move |x| (a, x)))
+            .map(|(a, x)| at(k, a, x) * direction[3 * a + x])
+            .sum();
+        let want = reference["directional"].as_f64().unwrap();
+        let bar = 1e-6_f64.max(2.0 * reference["error_estimate"].as_f64().unwrap());
+        let miss = (got - want).abs();
+        println!("state {k}: d · ∇E {got:.10} against {want:.10}, |d| {miss:.1e} (bar {bar:.1e})");
+        assert!(miss <= bar, "state {k}: d · ∇E misses by {miss:e}");
+        for axis in 0..3 {
+            let sum: f64 = (0..atoms).map(|a| at(k, a, axis)).sum();
+            assert!(sum.abs() <= 1e-8, "state {k}, axis {axis}: {sum:e}");
+        }
     }
 }
 
