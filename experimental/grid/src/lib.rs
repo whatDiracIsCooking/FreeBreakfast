@@ -63,6 +63,9 @@ pub mod ks_density;
 /// fixed density matrix.
 pub mod ks;
 
+/// The self-consistent closed-shell Kohn-Sham energy, density-fitted.
+pub mod ks_scf;
+
 /// The nuclear gradient of an LDA's exchange-correlation energy at a fixed
 /// density matrix, every grid-response term included.
 pub mod ks_gradient;
