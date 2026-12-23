@@ -15,6 +15,7 @@ it is its own. The reference is each item's doc comment.
 | `fb_cc::ccsd::lambda` | The Λ phase and the Λ iteration over it, the `ccsd_lambda` step's body |
 | `fb_cc::ccsd::density` | The density phase and the densities over it, the `ccsd_density` step's body |
 | `fb_cc::ccsd::relaxation` | The DF-CCSD gradient's orbital relaxation, where it differs from the DF-MP2 gradient's |
+| `fb_cc::eom::solve` | The EOM-CCSD solve, the `eom` step's body, over the right sigma `Sigma` across every GPU, which also serves the DF-CCSD Hessian's ξ^x (`Sigma::xi`) and ζ^x (`Sigma::zeta`) |
 | `fb_cc::ccsd::hessian::density` | The first-order densities, the density phase's tangent in t by aux batch, apart from the blocks' family at a first-order B |
 | `fb_cc::ccsd::hessian::dress` | The DF-CCSD Hessian's first-order dress along B^x and t1^x, and F̃^(x) |
 | `fb_cc::ccsd::hessian::store` | A coordinate's first-order densities over every GPU, D^(x), Γ3^(x) and Γ3_rel[X], with its cut and layout |

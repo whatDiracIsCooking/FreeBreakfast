@@ -250,9 +250,10 @@ steps". After the gradient's chain ([`ccsd_gradient.md`](ccsd_gradient.md),
 "Steps"), CCSD's `df_gradient` among it, and `hessian_response`:
 
 ```text
-scf ─ mo_store ─ ccsd ─ ccsd_lambda ─ ccsd_density ─ ccsd_response ─┬─ df_gradient ─┬─ gradient ────────────────┐
-scf ─ hessian_response ─────────────────────────────────────────────┤               ├─ df_hessian ──────────────┤
-                                                                    └───────────────┴─ ccsd_hessian_amplitudes ─┴─ ccsd_hessian_response ─ hessian
+scf ─ mo_store ─ ccsd ─ ccsd_lambda ─ ccsd_density ─ ccsd_response ─┬─ df_gradient ─┬─ gradient ───────────────────────────┐
+scf ─ hessian_response ─────────────────────────────────────────────┤               ├─ df_hessian ─────────────────────────┤
+                                                                    │               └────────────┐                         │
+                                                                    └─ ccsd_hessian_amplitudes ──┴─ ccsd_hessian_response ─┴─ hessian
 ```
 
 | Step | What it does | Its reference |
