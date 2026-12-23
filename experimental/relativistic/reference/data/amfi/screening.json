@@ -1,0 +1,90 @@
+{
+  "formaldehyde": {
+    "amfi": {
+      "singlet0-triplet0": 47.6863,
+      "singlet0-triplet1": 0.0,
+      "singlet1-triplet0": 0.0,
+      "singlet1-triplet1": 44.8362,
+      "triplet0-triplet1": 61.9782
+    },
+    "amfi_C_only": {
+      "singlet0-triplet0": 76.4981,
+      "singlet0-triplet1": 0.0,
+      "singlet1-triplet0": 0.0,
+      "singlet1-triplet1": 71.6068,
+      "triplet0-triplet1": 98.9692
+    },
+    "amfi_H_only": {
+      "singlet0-triplet0": 79.7639,
+      "singlet0-triplet1": 0.0,
+      "singlet1-triplet0": 0.0,
+      "singlet1-triplet1": 70.3526,
+      "triplet0-triplet1": 97.036
+    },
+    "amfi_O_only": {
+      "singlet0-triplet0": 50.9511,
+      "singlet0-triplet1": 0.0,
+      "singlet1-triplet0": 0.0,
+      "singlet1-triplet1": 43.5821,
+      "triplet0-triplet1": 60.0453
+    },
+    "molecular_mean_field": {
+      "singlet0-triplet0": 48.3247,
+      "singlet0-triplet1": 0.0,
+      "singlet1-triplet0": 0.0,
+      "singlet1-triplet1": 44.0916,
+      "triplet0-triplet1": 60.8869
+    },
+    "one_electron": {
+      "singlet0-triplet0": 79.7634,
+      "singlet0-triplet1": 0.0,
+      "singlet1-triplet0": 0.0,
+      "singlet1-triplet1": 70.3526,
+      "triplet0-triplet1": 97.0362
+    }
+  },
+  "thioformaldehyde": {
+    "amfi": {
+      "singlet0-triplet0": 142.5371,
+      "singlet0-triplet1": 0.0,
+      "singlet1-triplet0": 0.0,
+      "singlet1-triplet1": 148.0926,
+      "triplet0-triplet1": 204.7963
+    },
+    "amfi_C_only": {
+      "singlet0-triplet0": 178.7443,
+      "singlet0-triplet1": 0.0,
+      "singlet1-triplet0": 0.0,
+      "singlet1-triplet1": 184.5741,
+      "triplet0-triplet1": 255.1752
+    },
+    "amfi_H_only": {
+      "singlet0-triplet0": 180.4239,
+      "singlet0-triplet1": 0.0,
+      "singlet1-triplet0": 0.0,
+      "singlet1-triplet1": 184.0554,
+      "triplet0-triplet1": 254.3165
+    },
+    "amfi_S_only": {
+      "singlet0-triplet0": 144.2166,
+      "singlet0-triplet1": 0.0,
+      "singlet1-triplet0": 0.0,
+      "singlet1-triplet1": 147.574,
+      "triplet0-triplet1": 203.9377
+    },
+    "molecular_mean_field": {
+      "singlet0-triplet0": 143.3309,
+      "singlet0-triplet1": 0.0,
+      "singlet1-triplet0": 0.0,
+      "singlet1-triplet1": 147.7524,
+      "triplet0-triplet1": 204.253
+    },
+    "one_electron": {
+      "singlet0-triplet0": 180.4238,
+      "singlet0-triplet1": 0.0,
+      "singlet1-triplet0": 0.0,
+      "singlet1-triplet1": 184.0554,
+      "triplet0-triplet1": 254.3166
+    }
+  }
+}
