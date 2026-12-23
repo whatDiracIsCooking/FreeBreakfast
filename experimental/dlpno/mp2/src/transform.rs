@@ -276,7 +276,8 @@ fn one_shell(
 }
 
 /// The shell of each spherical AO of `basis`.
-fn function_shells(basis: &BasisSet) -> Vec<usize> {
+#[must_use]
+pub fn function_shells(basis: &BasisSet) -> Vec<usize> {
     basis
         .shells()
         .iter()
@@ -287,7 +288,9 @@ fn function_shells(basis: &BasisSet) -> Vec<usize> {
 
 /// The sorted shells holding any function of the sorted `functions`, and
 /// every function of those shells, in order: [`Eri3::block`]'s side.
-fn shells_covering(functions: &[usize], shell_of: &[usize]) -> (Vec<usize>, Vec<usize>) {
+/// `shell_of` is [`function_shells`]'.
+#[must_use]
+pub fn shells_covering(functions: &[usize], shell_of: &[usize]) -> (Vec<usize>, Vec<usize>) {
     let mut shells: Vec<usize> = functions.iter().map(|&f| shell_of[f]).collect();
     shells.dedup();
     let mut all = Vec::new();
