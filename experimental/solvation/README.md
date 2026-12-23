@@ -191,3 +191,48 @@ sphere and at 50 (the size `matrices`' whole goldens are at):
 The smallest `F` kept is 3.2e-8 (water), 4.0e-7 (formaldehyde) and 1.2e-5
 (H2S) at 302 points; PySCF's threshold itself (`w F > 1e-16`, so F near
 2e-15) is far below any of them.
+
+### `matrices`
+
+| Item | What |
+|------|------|
+| `Method` | `CPcm`, `Cosmo`, `IefPcm`, `SsVPe`, with `scaling(ε)`, the README's `f` |
+| `Matrices::new(&surface)` | S, D (`n × n`) and A's diagonal |
+| `Matrices::k_and_r(method, ε)` | the method's K and R |
+| `Solver::new(&matrices, method, ε)` | K factored once by partially pivoted LU |
+| `Solver::solve(v)`, `solve_transpose(v)`, `adjoint(v)` | `K⁻¹ R v`; `Rᵀ K⁻ᵀ v`; `K⁻ᵀ v` |
+
+**S's diagonal is not bounded.** It is `ζ √(2/π)/F`, 6e8 on water, so a bar
+on the largest element would let every other one go. The diagonal is held
+element by element, S and D off it of the largest off-diagonal element, K
+and R row by row. For the same reason `κ(K)` is 2e8 on water and says
+nothing about the solve: `1/F` is a diagonal scaling, and K with its
+diagonal scaled to one has κ under 40 at 50 points a sphere (under 80 at
+302). A nearly switched-off point carries a charge that vanishes with F.
+
+`tests/matrices.rs`, against `reference/matrices.py` (1.3 s): whole matrices
+at 50 points a sphere; at the default 302, where one matrix passes the
+repository's 3 MB file limit, each matrix's product with a seeded vector
+from both sides, every element against the sum of its terms' magnitudes.
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| S, D, K and R at 50 points, every molecule, method and solvent | 1e-10 | 1.4e-15 |
+| `M x` and `Mᵀ x` of all fourteen matrices at 302 points | 1e-10 | 2.2e-15 |
+| `solve` at a seeded random `v` against the golden K and R | 1e-9 | 1.3e-15 |
+| IEF-PCM's charges against C-PCM's at ε = 1e12 | 1e-8 | 9.3e-13 |
+| SS(V)PE's distance from C-PCM's there, by the identity below | 1e-8 | 2.7e-12 |
+
+**SS(V)PE does not reach the conductor limit on a discretized surface.** At
+`f = 1` IEF-PCM factors, `K = (1 − X) S` and `R = −(1 − X)` with
+`X = D A/(2π)`, so its charges are C-PCM's, `q_c = −S⁻¹ v`, whatever the
+surface. SS(V)PE symmetrizes K and leaves R, so
+
+```text
+K (q − q_c) = ½ (X − S Xᵀ S⁻¹) v,
+```
+
+zero only where `X S` is symmetric: true of the continuous operators, not
+of the matrices. At a seeded random `v` the charges are 6 to 8 % of the
+largest off C-PCM's. #5667 asked for equality to 1e-8, which no
+implementation of PySCF's SS(V)PE meets; the test holds the identity.
