@@ -39,7 +39,7 @@ issue lands.
 |---|---|---|---|
 | `frozen` | the discrete choices captured at the reference, and the frozen energy in an orbital stage and a pair stage | equality with `dlpno_mp2` at the reference | #5751 |
 | `harness` | the canonical gradient goldens and the displaced SCF goldens | the sum rule, `CᵀSC = 1`, `--check` | #5752 |
-| `residual` | the Hylleraas functional's partial derivatives | an exact stencil, seeded | #5753 |
+| `residual` | the Hylleraas functional's partial derivatives, the whole virtual Fock block's among them | an exact stencil, seeded | #5753 |
 | `pno` | the pair-density chain and the PNO energies; the PNOs' response at a fixed count | central differences, seeded | #5754, #5755 |
 | `pao` | the projector's adjoint and the fixed-rank domain's, complete and, for a rotation-invariant energy, with no energy denominator | central differences, seeded | #5756 |
 | `local_fit` | the exchange block's adjoint, to the slabs and the packed metric | central differences, seeded | #5757 |
