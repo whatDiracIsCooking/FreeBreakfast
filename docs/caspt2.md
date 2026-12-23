@@ -320,18 +320,23 @@ fixed. Sijrs has no active label.
 
 ## The state-specific result
 
-Per root r of the reference, `[caspt2]` builds:
+`caspt2::state` is the body of `[caspt2]`: it reads the reference's
+(h, B) in its orbitals and its CI vectors, and per root r builds:
 
-1. **γ_r and Γ_r**, `rdm12`; dm3 by `rdm3`.
+1. **dm1, dm2 and dm3**, `trans_rdm3` of the root with itself.
 2. **The root's Fock** f = F^I + F^A(γ_r), the core and the virtuals
-   canonical over it, E0. F^I's J/K call is taken once for every root.
-3. **The MO blocks** of B over the root's canonical orbitals.
-4. **dm2f, dm3f and dm4f** over the root's f_tu.
+   canonical over it, E0. F^I, the Fock at γ = 0, is built once for every
+   root.
+3. **The MO blocks** of B over the root's canonical orbitals, B rotated
+   by the root's R and sliced.
+4. **dm4f** over the root's f_tu.
 5. **The classes** at the configured IPEA, **the coupled solve** at the
    configured shift, and the root's total, the reference's `energies[r]`
    plus E2.
 
-The reference weight is 1 / (1 + ⟨Ψ1\|Ψ1⟩).
+The reference weight is 1 / (1 + ⟨Ψ1\|Ψ1⟩). A root's result is its own:
+run beside the reference's other roots or alone, it is the same. A
+root's error, a class's refusal among them, names the root.
 
 ## The multistate forms
 

@@ -28,6 +28,8 @@
 //!   every class's amplitudes in their orthonormal coordinates, the three
 //!   coupling families both ways, and E_shift and E2 by the Hylleraas
 //!   functional.
+//! - **The state-specific result** ([`state`]): every root of a
+//!   reference through the stages above, the body of `[caspt2]`.
 //! - **XMS's model space** ([`model_dm1`], [`average_dm1`],
 //!   [`model_fock`], [`rotation`], [`rotate`]): the roots' transition
 //!   dm1, the average density at the reference's weights, F_IJ over its
@@ -89,6 +91,7 @@ pub mod sigma_ia;
 pub mod sigma_it;
 pub mod sigma_ta;
 mod solve;
+pub mod state;
 mod xms;
 
 pub use shift::Shift;
