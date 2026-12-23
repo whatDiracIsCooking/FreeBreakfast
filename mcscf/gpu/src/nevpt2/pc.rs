@@ -1943,6 +1943,29 @@ pub(super) fn finish(
 #[allow(clippy::too_many_arguments, reason = "finish's, and the bra")]
 pub(crate) fn finish_over(
     counts: &Counts,
+    energies: (&[f64], &[f64]),
+    class: Class,
+    batch: (usize, usize),
+    y: &[f64],
+    lambda: &[f64],
+    energy: &mut f64,
+    g: Option<&mut dyn FnMut(usize, usize, f64)>,
+    bra: Option<(&[f64], &mut f64)>,
+    poles: &mut Poles,
+) {
+    finish_shifted(
+        counts, energies, class, batch, y, lambda, energy, g, bra, None, poles,
+    );
+}
+
+/// [`finish_over`] with each denominator `D = λ_k + Δ_t` moved by a
+/// shift `σ(D)` where `shift` gives one (`docs/caspt2.md`, "The
+/// shifts"): the energy, the amplitudes, the bra's coupling and `poles`
+/// read `D + σ(D)`, and `c σ(D) g_tk²` (Sijr's and Srsi's
+/// `σ(D) (2 g_tk² − g_tk g_t′k)`) is added into the shift's sum.
+#[allow(clippy::too_many_arguments, reason = "finish_over's, and the shift")]
+pub(crate) fn finish_shifted(
+    counts: &Counts,
     (ec, ev): (&[f64], &[f64]),
     class: Class,
     (b0, b1): (usize, usize),
@@ -1951,6 +1974,7 @@ pub(crate) fn finish_over(
     energy: &mut f64,
     mut g: Option<&mut dyn FnMut(usize, usize, f64)>,
     mut bra: Option<(&[f64], &mut f64)>,
+    mut shift: Option<(&dyn Fn(f64) -> f64, &mut f64)>,
     poles: &mut Poles,
 ) {
     let (nc, nv, m) = (counts.core, counts.virt, lambda.len());
@@ -1970,12 +1994,23 @@ pub(crate) fn finish_over(
                 }
                 continue;
             }
-            let den = l + delta;
+            let mut den = l + delta;
+            let sigma = shift.as_ref().map(|(sigma, _)| sigma(den));
+            if let Some(sigma) = sigma {
+                den += sigma;
+            }
             *energy -= match partner {
                 Some(p) => (2.0 * yk * yk - yk * p[k]) / den,
                 None => c * yk * yk / den,
             };
             let gk = yk / den;
+            if let (Some(sigma), Some((_, sum))) = (sigma, shift.as_mut()) {
+                **sum += sigma
+                    * match partner {
+                        Some(p) => 2.0 * gk * gk - gk * p[k] / den,
+                        None => c * gk * gk,
+                    };
+            }
             if let Some(g) = g.as_deref_mut() {
                 g(t, k, gk);
             }

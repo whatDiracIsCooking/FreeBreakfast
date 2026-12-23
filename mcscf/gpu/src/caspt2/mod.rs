@@ -12,6 +12,9 @@
 //!   Fock and its energies, F^I, and the RDMs and dm4f.
 //! - **The classes** ([`classes`]): the eight, each one's metric and Fock
 //!   block and its uncoupled energy.
+//! - **The shifts** ([`Shift`]): the real or imaginary shift of the
+//!   classes' denominators and its correction, the uncoupled classes'
+//!   through [`classes::shifted_class_energy`].
 //!
 //! # The Fock
 //!
@@ -63,6 +66,9 @@ use crate::nevpt2::integrals::{Counts, MoBlocks};
 use crate::{OP_N, OP_T, canonical};
 
 pub mod classes;
+mod shift;
+
+pub use shift::Shift;
 
 /// The orbital spaces: the correlated frame of the classes, and the
 /// frozen core in front of it.
