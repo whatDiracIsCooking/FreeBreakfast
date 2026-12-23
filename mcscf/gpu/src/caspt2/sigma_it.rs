@@ -260,7 +260,7 @@ fn find(pair: (Class, Class)) -> Result<(usize, bool)> {
 }
 
 /// A class's basis size: PC's, Sijrs's 1 (its functions are their own).
-fn basis(class: Class, n: usize) -> usize {
+pub(crate) fn basis(class: Class, n: usize) -> usize {
     match class {
         Class::Sijrs => 1,
         Class::Sijr | Class::Srsi => n,
@@ -287,7 +287,7 @@ fn tuple_dims(class: Class, c: &Counts) -> ([usize; 4], usize) {
 }
 
 /// A class's tuples.
-fn tuples(class: Class, c: &Counts) -> usize {
+pub(crate) fn tuples(class: Class, c: &Counts) -> usize {
     let (dims, rank) = tuple_dims(class, c);
     dims[..rank].iter().product()
 }

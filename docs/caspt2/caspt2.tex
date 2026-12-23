@@ -343,9 +343,14 @@ Over all classes' amplitudes $y$, with $\Lambda = \mathrm{diag}(\lambda_k +
   (\Lambda + \Sigma + C)\, y = -\tilde V ,
 \end{equation}
 solved by conjugate gradients preconditioned by $(\Lambda + \Sigma)^{-1}$
-from the uncoupled amplitudes $y^0 = -(\Lambda+\Sigma)^{-1}\tilde V$. The
-energy error is quadratic in the residual $r$:
-$|E - E^\star| \le \|r\|^2 / \lambda_{\min}(\Lambda+\Sigma+C)$.
+from $y = 0$, whose first iterate is the uncoupled amplitudes
+$y^1 = -(\Lambda+\Sigma)^{-1}\tilde V$; with $C = 0$ it is the solution.
+A denominator may be negative, so $p^\T(\Lambda+\Sigma+C)p$ may be too,
+and only its vanishing ends the recurrence. The energy is the Hylleraas
+value $E_{\mathrm{shift}} = 2 y^\T\tilde V + y^\T(\Lambda+\Sigma+C)y$,
+whose error is quadratic in the residual $r$:
+$|E - E^\star| \le \|r\|^2 / \lambda_{\min}(\Lambda+\Sigma+C)$, the
+smallest eigenvalue in magnitude.
 
 \section{The shifts}\label{sec:shifts}
 

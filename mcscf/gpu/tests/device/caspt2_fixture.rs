@@ -1,6 +1,6 @@
 //! The oracle's cases of `tests/data/caspt2/` on the host and on GPU 0,
-//! shared by `caspt2_fock_device.rs`, `caspt2_classes_device.rs` and
-//! `caspt2_shift_device.rs`: the manifest, each case's f, E0, B blocks,
+//! shared by `caspt2_fock_device.rs`, `caspt2_classes_device.rs`,
+//! `caspt2_shift_device.rs` and `caspt2_solve_device.rs`: the manifest, each case's f, E0, B blocks,
 //! F^I, CI vector and dm1 to dm3 on the host, dm4f by
 //! `fb_ci::rdm::rdm4_f` over the state's f_tu, the [`Inputs`] over them,
 //! and the oracle's labels as PC's (`relabel`).
@@ -228,6 +228,27 @@ impl Case {
     /// The state's dm1 on the host, row-major `n_act²`.
     pub(crate) fn dm1(&self) -> &[f64] {
         &self.rdms[0]
+    }
+
+    /// The case with f's couplings zeroed, f_it, f_ta and f_ia and their
+    /// transposes over the whole core: the classes, which read f_tu and
+    /// the canonical energies alone, are unmoved.
+    pub(crate) fn without_couplings(mut self) -> Case {
+        let m = self.space.n_mo();
+        let (core, act) = (self.space.n_core(), self.space.counts.act);
+        let block = |p: usize| match p {
+            p if p < core => 0,
+            p if p < core + act => 1,
+            _ => 2,
+        };
+        for p in 0..m {
+            for q in 0..m {
+                if block(p) != block(q) {
+                    self.fock[p * m + q] = 0.0;
+                }
+            }
+        }
+        self
     }
 }
 
