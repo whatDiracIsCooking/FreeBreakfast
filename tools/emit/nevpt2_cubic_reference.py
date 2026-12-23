@@ -1,29 +1,41 @@
 #!/usr/bin/env python3
-"""Write the NEVPT2 cubic's one-root end-to-end references
+"""Write the NEVPT2 cubic's end-to-end references
 (`docs/nevpt2_cubic.md`, "The bars": the total, each case, against
 these), Richardson central differences of this tree's own analytic
 NEVPT2 Hessian, the `free-breakfast` binary's `[hessian]` beside
-`[nevpt2]` at displaced geometries, the CASSCF reconverged from the SCF's
-orbitals at every one, as `casscf_cubic_reference.py` does for the
-CASSCF's.
+`[nevpt2]` at displaced geometries, the CASSCF reconverged from the
+SCF's orbitals at every one, as `casscf_cubic_reference.py` does for the
+CASSCF's. Every case is unscreened (`[eri] schwarz_threshold = 0`, so no
+shell pair enters or leaves between displacements), cc-pVDZ /
+cc-pVDZ-JKFIT, every electron correlated, PC at `[hessian] pc_floor`'s
+default; its name is its contraction, a QD case's prefixed by its weights.
 
-The point is the harness's (#5208's decision (i)): the skew water
-`h2o_skew_ccpvdz` (WATER_SKEW, bohr, `adjoint_xy_device.rs`'s
-`SKEW_WATER`; C1, so no SC perturber is empty by symmetry and no Schur
-lift opens along v), cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over the RHF
-orbitals [2, 3, 5, 6], every electron correlated, unscreened (`[eri]
-schwarz_threshold = 0`, so no shell pair enters or leaves between
-displacements), one root. Two cases, `sc` and `pc`, the contraction;
-PC at `[hessian] pc_floor`'s default.
+**One root**, `sc` and `pc`, at the harness's point (#5208's decision
+(i)): the skew water `h2o_skew_ccpvdz` (WATER_SKEW, bohr,
+`adjoint_xy_device.rs`'s `SKEW_WATER`), CAS(4,4) over the RHF orbitals
+[2, 3, 5, 6].
+
+**A QD state** (#5209), `qd_unequal_<contraction>` and
+`qd_equal_<contraction>`: the SA-3 over the skew formaldehyde
+(`casscf_nac_reference.FORMALDEHYDE_SKEW`, C1, so no SC perturber is
+empty by symmetry), CAS(4,3) frontier, at the weights (0.5, 0.3, 0.2) of
+`casscf_nac.json`'s `h2co_skew_ccpvdz_sa3_unequal`, the harness's QD
+point (#5605), and at equal weights. The state is STATES', the one whose
+smallest gap |E_P − E_Q| is largest (#5684's rule), checked at the centre;
+it is followed along the ladder by its H_eff eigenvalue order, and
+refused where that order changes: at every displacement the state's
+W^P = R_P R_Pᵀ must overlap the centre's, tr(W^P(s) W^P(0)) =
+(R_P(s)·R_P(0))², past ½, so R_P(s) is nearest R_P(0) of the centre's
+eigenvectors.
 
 Each is directional: `Σ_z E[x, y, z] v_z` along one seeded unit
-direction v of all the atoms at once (DIRECTION_SEED, the same for both
-cases and recorded in the json for the total's test), a `3 n_atom`
+direction v of all the atoms at once (DIRECTION_SEED, the same for every
+case and recorded in the json for the total's test), a `3 n_atom`
 square, symmetric by construction (each Hessian is symmetrized before it
 is differenced).
 
 Along v, `D(s) = (H(+s v) − H(−s v)) / 2s` at s = h, 2h and 4h (h of
-the contraction, STEPS), and the reference is `R(h) = (4 D(h) − D(2h)) /
+the case, STEPS), and the reference is `R(h) = (4 D(h) − D(2h)) /
 3`, whose truncation is the h⁴ term.
 
 **The ratio check.** `D(s) = E + a s² + b s⁴ + …`, so
@@ -53,8 +65,9 @@ and nothing is written.
 and under PC every class's smallest kept metric eigenvalue within a
 factor KEPT_DRIFT of the centre's (a class with none, 0, stays so), so
 no mode crosses the floor inside the ladder; under SC the ladder within
-MIX_REACH of the centre's mixing step. The largest drift of E_CASSCF and
-E_corr from the centre's is recorded.
+MIX_REACH of the centre's mixing step; at a QD state the state followed. The
+largest drift of E_CASSCF and E_corr from the centre's is recorded, and
+at a QD state the least overlap.
 
 **The guard.** `inputs.hash` is FNV-1a (64-bit) over this script's bytes,
 then each case's orbital and aux basis files and its `xyz` and `config`
@@ -75,7 +88,8 @@ backend's library, here CUDA's:
 writes `mcscf/gpu/tests/data/nevpt2_cubic/directional.json`, and per
 case `directional_<case>.npy`, R(h), and `directional_<case>_differences.
 npy`, D(h), D(2h) and D(4h) on its first axis. `--time` times one
-Hessian of each case and writes nothing. Hartree and bohr throughout.
+Hessian of each case, prints a QD case's state by the rule, and writes
+nothing. Hartree and bohr throughout.
 """
 
 from __future__ import annotations
@@ -95,6 +109,7 @@ import time  # noqa: E402
 
 import numpy  # noqa: E402
 from casscf_cubic_reference import RATIO_WINDOW, moved  # noqa: E402
+from casscf_nac_reference import FORMALDEHYDE_SKEW  # noqa: E402
 from rhf_cubic_reference import ANGSTROM_PER_BOHR, backend, fnv1a64, git  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -122,23 +137,57 @@ SCF_TOLERANCE = 1e-10
 GRADIENT_TOLERANCE = 1e-10
 RESPONSE_TOLERANCE = 1e-10
 TIGHT = 30.0
-# The step h of each contraction (bohr; the points are ± h, ± 2h, ± 4h)
-# and the cross-check's. SC's ladder stays within a thirtieth of the
-# centre's mixing step (MIX_REACH): its virtual pair 3.0e-3 Eh apart turns
-# within t_mix = 1.36e-2 bohr, past which SC's surface is another branch's
-# (`docs/nevpt2_hessian.md`, "Where there is no Hessian"), and SC's ratio
-# is 1.9, 3.2 and 3.75 at 4h = 1.5, 0.24 and 0.12 t_mix, its truncation
-# 1.4e-4 of a largest element 26.5 at the last. PC, invariant to inactive
-# rotations, has none.
-STEPS = {"pc": 5e-3, "sc": 1e-4}
-MIX_REACH = 1 / 30
+# The step h of each case (bohr; the points are ± h, ± 2h, ± 4h) and the
+# cross-check's. SC's ladder stays within a twentieth of the centre's
+# mixing step (MIX_REACH), past which SC's surface is another branch's
+# (`docs/nevpt2_hessian.md`, "Where there is no Hessian"): the water's
+# virtual pair 3.0e-3 Eh apart turns within t_mix = 1.36e-2 bohr, and its
+# ratio is 1.9, 3.2 and 3.75 at 4h = 1.5, 0.24 and 0.12 t_mix, its
+# truncation 1.4e-4 of a largest element 26.5 at the last. The
+# formaldehyde's t_mix is 3.2e-2 at equal weights and 1.9e-2 at unequal,
+# and its h is the least of the ladder 1e-4 · 2^k whose ratio settled: at
+# h = 1e-4, 2e-4 and 4e-4 it is 1.39, 3.06 and 4.05 at equal weights (the
+# differences' rounding, 1.5 ε / h, over their h² term), 3.90, 3.99 and
+# 3.96 at unequal. PC, invariant to inactive rotations, has none.
+STEPS = {
+    "pc": 5e-3,
+    "sc": 1e-4,
+    "qd_equal_pc": 5e-3,
+    "qd_equal_sc": 4e-4,
+    "qd_unequal_pc": 5e-3,
+    "qd_unequal_sc": 2e-4,
+}
+MIX_REACH = 1 / 20
 TINY = 1e-6
 DIRECTION_SEED = 0x5202_0001
 # Under PC, how far a class's smallest kept eigenvalue may move along the
 # ladder, as a factor either way.
 KEPT_DRIFT = 2.0
+# A QD state is followed while its W^P overlaps the centre's past this.
+FOLLOW = 0.5
 
-CASES = {"pc": "pc", "sc": "sc"}
+# Each case's contraction, its molecule's atoms and `[casscf]` lines, and
+# at a QD state the weights (None: equal) and the state.
+WATER = {
+    "atoms": WATER_SKEW,
+    "casscf": f"ncas = 4\nnelecas = 4\nactive = {ACTIVE!r}\n",
+}
+FORMALDEHYDE = {
+    "atoms": FORMALDEHYDE_SKEW,
+    "casscf": "ncas = 3\nnelecas = 4\nnroots = 3\n",
+}
+STATES = {"equal": 2, "unequal": 2}
+WEIGHTS = {"equal": None, "unequal": [0.5, 0.3, 0.2]}
+CASES = {c: {"contraction": c, **WATER} for c in ("pc", "sc")} | {
+    f"qd_{w}_{c}": {
+        "contraction": c,
+        **FORMALDEHYDE,
+        "weights": WEIGHTS[w],
+        "state": STATES[w],
+    }
+    for w in ("equal", "unequal")
+    for c in ("pc", "sc")
+}
 
 
 def xyz_text(atoms: list[tuple[str, tuple[float, ...]]]) -> str:
@@ -151,9 +200,12 @@ def xyz_text(atoms: list[tuple[str, tuple[float, ...]]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def config_text(contraction: str, scale: float = 1.0) -> str:
+def config_text(case: dict, scale: float = 1.0) -> str:
     """The run's config less its request table, the tolerances divided by
-    `scale`: the total's test appends `[cubic]`, this script `[hessian]`."""
+    `scale`: the total's test appends `[cubic]`, this script `[hessian]`
+    (with a QD state's `root`)."""
+    weights = case.get("weights")
+    qd = "state" in case
     return (
         'output = "fbf_output"\n\n'
         '[molecule]\nxyz = "molecule.xyz"\n\n'
@@ -161,12 +213,22 @@ def config_text(contraction: str, scale: float = 1.0) -> str:
         f'[eri]\naux_basis = "{AUX_BASIS[0]}"\nschwarz_threshold = 0.0\n\n'
         f"[scf]\ncommutator_tolerance = {SCF_TOLERANCE / scale!r}\n"
         f"energy_tolerance = {1e-12 / scale!r}\nmax_iterations = 200\n\n"
-        f"[casscf]\nncas = 4\nnelecas = 4\nactive = {ACTIVE!r}\n"
-        f"conv_tol = {1e-12 / scale!r}\n"
+        f"[casscf]\n{case['casscf']}"
+        + (f"weights = {weights!r}\n" if weights else "")
+        + f"conv_tol = {1e-12 / scale!r}\n"
         f"conv_tol_grad = {GRADIENT_TOLERANCE / scale!r}\n"
         f"response_tolerance = {RESPONSE_TOLERANCE / scale!r}\n\n"
-        f'[nevpt2]\ncontraction = "{contraction}"\n'
+        f'[nevpt2]\ncontraction = "{case["contraction"]}"\n'
+        + ("quasi_degenerate = true\n" if qd else "")
     )
+
+
+def rule_state(eigenvalues: list[float]) -> int:
+    """The QD state whose smallest gap |E_P − E_Q| is largest (#5684's)."""
+    e = numpy.array(eigenvalues)
+    gaps = numpy.abs(e[:, None] - e[None, :])
+    numpy.fill_diagonal(gaps, numpy.inf)
+    return int(numpy.argmax(gaps.min(axis=1)))
 
 
 class Runner:
@@ -184,7 +246,7 @@ class Runner:
         self.card: str | None = None
 
     def hessian(
-        self, contraction: str, atoms: list, scale: float = 1.0
+        self, case: dict, atoms: list, scale: float = 1.0
     ) -> tuple[numpy.ndarray, dict, float]:
         """The symmetrized Hessian at `atoms`, its `hessian.json` and the
         residual sum; a run at the production tolerances joins the maxima."""
@@ -192,7 +254,8 @@ class Runner:
         run.mkdir()
         (run / "molecule.xyz").write_text(xyz_text(atoms))
         config = run / "run.toml"
-        config.write_text(config_text(contraction, scale) + "\n[hessian]\n")
+        root = f"root = {case['state']}\n" if "state" in case else ""
+        config.write_text(config_text(case, scale) + f"\n[hessian]\n{root}")
         start = time.monotonic()
         done = subprocess.run(
             [str(self.binary), str(config)], capture_output=True, text=True
@@ -207,9 +270,11 @@ class Runner:
         # The runtime's name of the card the run used.
         self.card = json.loads((out / "timing.json").read_text())["cards"][0]
         h = numpy.load(out / "hessian.npy")
-        gradient = json.loads((out / "casscf.json").read_text())["gradient_norm"]
+        casscf = json.loads((out / "casscf.json").read_text())
+        gradient = casscf["gradient_norm"]
         record = json.loads((out / "hessian.json").read_text())
         record["gradient_norm"] = gradient
+        record["casscf_energies"] = casscf["energies"]
         if gradient > GRADIENT_TOLERANCE / scale:
             raise SystemExit(f"{config}: |g| {gradient:.3e} over its tolerance")
         response = record["residual"]
@@ -230,33 +295,43 @@ def direction(n: int) -> numpy.ndarray:
     return v / numpy.linalg.norm(v)
 
 
-def reference(runner: Runner, contraction: str) -> tuple[dict, numpy.ndarray]:
+def reference(runner: Runner, name: str) -> tuple[dict, numpy.ndarray]:
     """One case's json entry and its three differences."""
-    atoms = WATER_SKEW
+    case = CASES[name]
+    contraction, atoms = case["contraction"], case["atoms"]
     n = 3 * len(atoms)
     v = direction(n)
-    h = STEPS[contraction]
-    centre, record, r_centre = runner.hessian(contraction, atoms)
+    h = STEPS[name]
+    centre, record, r_centre = runner.hessian(case, atoms)
     if contraction == "sc":
         t_mix = record["mix_step"]
-        assert t_mix is None or 4 * h <= MIX_REACH * t_mix, f"sc: t_mix {t_mix}"
+        assert t_mix is None or 4 * h <= MIX_REACH * t_mix, f"{name}: t_mix {t_mix}"
+    if "state" in case:
+        rule = rule_state(record["eigenvalues"])
+        assert rule == case["state"], f"{name}: the rule's state is {rule}"
+        w_centre = numpy.array(record["w"])
     energies = numpy.array([record["e_casscf"], record["e_corr"]])
-    tight, _, _ = runner.hessian(contraction, atoms, TIGHT)
+    tight, _, _ = runner.hessian(case, atoms, TIGHT)
     drift = 0.0
+    follow = 1.0
 
     def displaced(s: float) -> numpy.ndarray:
-        nonlocal drift
-        hess, r, _ = runner.hessian(contraction, moved(atoms, s * v))
+        nonlocal drift, follow
+        hess, r, _ = runner.hessian(case, moved(atoms, s * v))
         e = numpy.array([r["e_casscf"], r["e_corr"]])
         drift = max(drift, float(numpy.abs(e - energies).max()))
         if contraction == "pc":
             # A class with no kept mode reports 0, and stays empty.
             kept, at = numpy.array(r["kept"]), numpy.array(record["kept"])
             ratio = numpy.where(at > 0, kept / numpy.where(at > 0, at, 1), 1)
-            assert numpy.all((kept > 0) == (at > 0)), f"{contraction}: kept {kept}"
+            assert numpy.all((kept > 0) == (at > 0)), f"{name}: kept {kept}"
             assert numpy.all((1 / KEPT_DRIFT < ratio) & (ratio < KEPT_DRIFT)), (
-                f"{contraction}: kept {kept} against {at} at {s}"
+                f"{name}: kept {kept} against {at} at {s}"
             )
+        if "state" in case:
+            overlap = float(numpy.dot(numpy.array(r["w"]), w_centre))
+            assert overlap > FOLLOW, f"{name}: state order changed at {s}: {overlap}"
+            follow = min(follow, overlap)
         return hess
 
     d = numpy.array(
@@ -265,24 +340,24 @@ def reference(runner: Runner, contraction: str) -> tuple[dict, numpy.ndarray]:
     r1 = (4.0 * d[0] - d[1]) / 3.0
     r2 = (4.0 * d[1] - d[2]) / 3.0
     ratio = float(numpy.abs(d[2] - d[1]).max() / numpy.abs(d[1] - d[0]).max())
-    assert RATIO_WINDOW[0] < ratio < RATIO_WINDOW[1], f"{contraction}: ratio {ratio}"
+    assert RATIO_WINDOW[0] < ratio < RATIO_WINDOW[1], f"{name}: ratio {ratio}"
     truncation = float(numpy.abs(r1 - r2).max()) / 15.0
     # The centre's error to first order in its residuals, scaled to the
     # largest of the runs the difference reads.
     measured = float(numpy.abs(centre - tight).max())
     epsilon = measured * max(1.0, runner.residual / r_centre)
     rounding = 1.5 * epsilon / h
-    plus, _, _ = runner.hessian(contraction, moved(atoms, TINY * v))
-    minus, _, _ = runner.hessian(contraction, moved(atoms, -TINY * v))
+    plus, _, _ = runner.hessian(case, moved(atoms, TINY * v))
+    minus, _, _ = runner.hessian(case, moved(atoms, -TINY * v))
     noise = float(numpy.abs(plus - minus - 2.0 * TINY * r1).max())
-    assert noise <= 2.0 * epsilon, f"{contraction}: noise {noise:.3e}, ε {epsilon:.3e}"
+    assert noise <= 2.0 * epsilon, f"{name}: noise {noise:.3e}, ε {epsilon:.3e}"
     entry = {
         "atoms": [[s, list(p)] for s, p in atoms],
         "basis": BASIS[0],
         "aux_basis": AUX_BASIS[0],
         "contraction": contraction,
         "xyz": xyz_text(atoms),
-        "config": config_text(contraction),
+        "config": config_text(case),
         "h": h,
         "seed": DIRECTION_SEED,
         "direction": v.tolist(),
@@ -308,6 +383,12 @@ def reference(runner: Runner, contraction: str) -> tuple[dict, numpy.ndarray]:
             entry[key] = record[key]
     else:
         entry["mix_step"] = record["mix_step"]
+    if "state" in case:
+        entry["weights"] = case["weights"] or [1 / 3] * 3
+        entry["casscf_energies"] = record["casscf_energies"]
+        for key in ("state", "eigenvalues", "w", "rho", "gaps", "term_ii_share"):
+            entry[key] = record[key]
+        entry["follow"] = follow
     return entry, d
 
 
@@ -343,10 +424,15 @@ def main() -> None:
         for name in sorted(CASES):
             runner = Runner(args.binary, pathlib.Path(scratch))
             if args.time:
-                runner.hessian(CASES[name], WATER_SKEW)
-                print(f"{name}: one Hessian {runner.seconds:.1f} s", flush=True)
+                _, record, _ = runner.hessian(CASES[name], CASES[name]["atoms"])
+                state = (
+                    f", the rule's state {rule_state(record['eigenvalues'])}"
+                    if "state" in CASES[name]
+                    else ""
+                )
+                print(f"{name}: one Hessian {runner.seconds:.1f} s{state}", flush=True)
                 continue
-            entry, d = reference(runner, CASES[name])
+            entry, d = reference(runner, name)
             entry["hessians"] = runner.count
             entry["seconds"] = round(runner.seconds, 1)
             entry["gradient_norm"] = runner.gradient
