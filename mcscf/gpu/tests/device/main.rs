@@ -7,6 +7,7 @@ mod common;
 mod nevpt2_reference;
 
 mod adjoint_xy_device;
+mod adjoint_xyz_device;
 mod canonical_device;
 mod casci_device;
 mod casscf_dw_hessian_device;
