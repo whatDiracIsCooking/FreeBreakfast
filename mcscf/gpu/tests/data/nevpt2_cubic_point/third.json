@@ -1,0 +1,483 @@
+{
+  "guard": {
+    "ci_pc": [
+      4.2545421350216117e-16
+    ],
+    "ci_sc": [
+      -7.345959994159118e-16
+    ],
+    "e_cas_pc": [
+      -76.077824893187
+    ],
+    "e_cas_sc": [
+      -76.07782489318726
+    ],
+    "e_corr_pc": [
+      -0.149737309162279
+    ],
+    "e_corr_sc": [
+      -0.1494009529283456
+    ],
+    "l_pc": [
+      -76.22756220234922
+    ],
+    "l_sc": [
+      -76.22722584611554
+    ],
+    "orbital_pc": [
+      6.004329494672915e-14
+    ],
+    "orbital_sc": [
+      5.69007331634262e-14
+    ],
+    "phi_pc": [
+      -1.0358671318319157e-16
+    ],
+    "phi_sc": [
+      3.469928228641088e-16
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/point.json": "c1e8319a6e68fb6d85cbe7a54e28e2724b25f601518ace13643771fd7579ff8d",
+    "tests/data/nevpt2_cubic_point/third_pc.npy": "2bc31975fdf4316e855281319afd02b1847403d4d8a41b1e3a30ada5a32d38f3",
+    "tests/data/nevpt2_cubic_point/third_sc.npy": "e4f5d2867174fca873c21a33925756146de449a6bd4d07938211b016c56ceac0"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_third_device::writes_the_difference_references --test-threads=1",
+    "revision": "85e945a04968-dirty"
+  },
+  "record": {
+    "check_a_over_its_bar": {
+      "pc": 0.055217851438792195,
+      "sc": 0.06392248788542472
+    },
+    "columns": [
+      "value",
+      "error",
+      "ratio",
+      "d_h",
+      "d_2h",
+      "d_4h"
+    ],
+    "files": [
+      "third_sc.npy",
+      "third_pc.npy"
+    ],
+    "h": 0.001953125,
+    "rungs": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "sigma": {
+      "pc": [
+        1.943321779210995e-12,
+        1.0811309166056588e-12,
+        2.127895145950433e-15,
+        7.046360596957557e-13,
+        8.045033418432022e-14,
+        7.497657357930951e-14
+      ],
+      "sc": [
+        1.9625452254304013e-12,
+        1.0811309166056625e-12,
+        2.1231152363774527e-15,
+        6.994045590718983e-13,
+        1.070160866742508e-13,
+        7.287054784221219e-14
+      ]
+    },
+    "terms": [
+      "l",
+      "e_cas",
+      "e_corr",
+      "orbital",
+      "ci",
+      "phi"
+    ],
+    "triples": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        2
+      ]
+    ],
+    "visibility": {
+      "pc": [
+        {
+          "over_error": 1038.1005852174476,
+          "term": "l",
+          "triple": [
+            0,
+            0,
+            0
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 292.8335955045421,
+          "term": "e_cas",
+          "triple": [
+            0,
+            0,
+            0
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 1329.547668973584,
+          "term": "e_corr",
+          "triple": [
+            0,
+            0,
+            0
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 1720.654545166346,
+          "term": "orbital",
+          "triple": [
+            0,
+            0,
+            0
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 2683.375937723452,
+          "term": "ci",
+          "triple": [
+            0,
+            0,
+            0
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 3619.62622665335,
+          "term": "phi",
+          "triple": [
+            0,
+            0,
+            0
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 644.4034351164281,
+          "term": "l",
+          "triple": [
+            0,
+            0,
+            1
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 1071.7316624449704,
+          "term": "e_cas",
+          "triple": [
+            0,
+            0,
+            1
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 595.2217134443522,
+          "term": "e_corr",
+          "triple": [
+            0,
+            0,
+            1
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 605.6936969297066,
+          "term": "orbital",
+          "triple": [
+            0,
+            0,
+            1
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 3176.942651631008,
+          "term": "ci",
+          "triple": [
+            0,
+            0,
+            1
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 884.3795549564812,
+          "term": "phi",
+          "triple": [
+            0,
+            0,
+            1
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 594.9751496861751,
+          "term": "l",
+          "triple": [
+            0,
+            1,
+            2
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 237.95047513974902,
+          "term": "e_cas",
+          "triple": [
+            0,
+            1,
+            2
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 388.37255376006595,
+          "term": "e_corr",
+          "triple": [
+            0,
+            1,
+            2
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 2584.0581865255517,
+          "term": "orbital",
+          "triple": [
+            0,
+            1,
+            2
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 2050.73483562133,
+          "term": "ci",
+          "triple": [
+            0,
+            1,
+            2
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 1007.8424098965938,
+          "term": "phi",
+          "triple": [
+            0,
+            1,
+            2
+          ],
+          "visible": true
+        }
+      ],
+      "sc": [
+        {
+          "over_error": 1705.8361280165225,
+          "term": "l",
+          "triple": [
+            0,
+            0,
+            0
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 2731.7579415651826,
+          "term": "e_cas",
+          "triple": [
+            0,
+            0,
+            0
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 851.0882866423893,
+          "term": "e_corr",
+          "triple": [
+            0,
+            0,
+            0
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 3707.476868677094,
+          "term": "orbital",
+          "triple": [
+            0,
+            0,
+            0
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 15324.27289331235,
+          "term": "ci",
+          "triple": [
+            0,
+            0,
+            0
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 7727.059183222494,
+          "term": "phi",
+          "triple": [
+            0,
+            0,
+            0
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 451.4123869613396,
+          "term": "l",
+          "triple": [
+            0,
+            0,
+            1
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 1760.4350973274254,
+          "term": "e_cas",
+          "triple": [
+            0,
+            0,
+            1
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 311.83125353132226,
+          "term": "e_corr",
+          "triple": [
+            0,
+            0,
+            1
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 956.8822901718154,
+          "term": "orbital",
+          "triple": [
+            0,
+            0,
+            1
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 13682.730990740294,
+          "term": "ci",
+          "triple": [
+            0,
+            0,
+            1
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 2567.749610451915,
+          "term": "phi",
+          "triple": [
+            0,
+            0,
+            1
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 446.4431800397893,
+          "term": "l",
+          "triple": [
+            0,
+            1,
+            2
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 537.2348301409006,
+          "term": "e_cas",
+          "triple": [
+            0,
+            1,
+            2
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 259.3795853960758,
+          "term": "e_corr",
+          "triple": [
+            0,
+            1,
+            2
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 4869.066904027317,
+          "term": "orbital",
+          "triple": [
+            0,
+            1,
+            2
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 4996.220669558188,
+          "term": "ci",
+          "triple": [
+            0,
+            1,
+            2
+          ],
+          "visible": true
+        },
+        {
+          "over_error": 1957.519355730813,
+          "term": "phi",
+          "triple": [
+            0,
+            1,
+            2
+          ],
+          "visible": true
+        }
+      ]
+    }
+  }
+}
