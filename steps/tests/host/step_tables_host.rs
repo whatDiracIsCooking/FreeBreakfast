@@ -693,6 +693,13 @@ fn a_run_is_its_tables() {
         ),
         ("casscf_dw", format!("{scf} casscf")),
         (
+            "casscf_dw_cubic",
+            format!(
+                "{scf} hessian_shell casscf casscf_response df_hessian casscf_hessian_response \
+                 hessian df_cubic casscf_cubic_response casscf_cubic_roots cubic"
+            ),
+        ),
+        (
             "casscf_dw_gradient",
             format!(
                 "{scf} casscf casscf_response df_gradient densities one_electron_gradient gradient"

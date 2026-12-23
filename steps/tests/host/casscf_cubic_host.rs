@@ -8,8 +8,7 @@
 //!   response_tolerance` unset is the cubic's ceiling, 1e-10, and a set one
 //!   is kept. At two roots of weights that differ, equal or with an
 //!   equal-weight block, `casscf_response` too, whose z `df_cubic` and
-//!   `casscf_cubic_response` read. At dynamic weights, with `[cubic]`'s
-//!   refusal lifted (`fb_steps::DYNAMIC_CUBIC_TERM`), the two part steps
+//!   `casscf_cubic_response` read. At dynamic weights the two part steps
 //!   budget root I's term: `casscf_response` and `df_hessian` planned for
 //!   them, no refusal of their own; and `casscf_cubic_roots`, after
 //!   `casscf_hessian_response` and so after `df_hessian`, which `cubic`
@@ -17,42 +16,16 @@
 //!   rows. At fixed weights it is not planned.
 //! - Refused, each by its message: a `root` past the last, other than a
 //!   `[hessian]` or `[gradient] root` beside it, or beside `[scf]`,
-//!   `InvalidConfig` at `[cubic]`'s line; dynamic weights, until their
-//!   cubic is built, and a multiplicity above 1,
-//!   `Unsupported` in the one shape; `[rasscf]` and `[nevpt2]`, which
+//!   `InvalidConfig` at `[cubic]`'s line; dynamic weights over more than
+//!   two roots and a multiplicity above 1, `Unsupported`; `[rasscf]` and `[nevpt2]`, which
 //!   implement no cubic, `InvalidConfig` in the one shape.
 
 use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
-use std::sync::Mutex;
-use std::sync::atomic::Ordering;
 
-use fb_steps::{CasscfStep, Config, DYNAMIC_CUBIC_TERM, Run, run};
-
-/// Held by every case that reads or sets [`DYNAMIC_CUBIC_TERM`], a
-/// process-wide switch the cases share.
-static TERM: Mutex<()> = Mutex::new(());
-
-/// [`DYNAMIC_CUBIC_TERM`] set while it lives, under [`TERM`].
-struct Term(#[allow(dead_code, reason = "held for its drop")] std::sync::MutexGuard<'static, ()>);
-
-impl Term {
-    fn set() -> Term {
-        let held = TERM
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        DYNAMIC_CUBIC_TERM.store(true, Ordering::Relaxed);
-        Term(held)
-    }
-}
-
-impl Drop for Term {
-    fn drop(&mut self) {
-        DYNAMIC_CUBIC_TERM.store(false, Ordering::Relaxed);
-    }
-}
+use fb_steps::{CasscfStep, Config, Run, run};
 
 /// Water in cc-pVDZ over cc-pVDZ-JKFIT, `molecule` appended to
 /// `[molecule]` and `tables` after `[eri]`.
@@ -152,12 +125,11 @@ fn a_state_averages_cubic_plans_the_gradients_z_for_its_two_part_steps() {
     }
 }
 
-/// At dynamic weights, `[cubic]`'s refusal lifted, the plan budgets: the
+/// At dynamic weights the plan budgets: the
 /// two part steps take the dynamic weights, reading `casscf_response`'s z
 /// of the mix and `df_hessian`'s stacks.
 #[test]
 fn at_dynamic_weights_the_two_part_steps_budget_root_is_term() {
-    let _term = Term::set();
     let tables = format!("{CASSCF}nroots = 2\ndynamic_weights_beta = 3.0\n[cubic]\n");
     let run = dry("", &tables).unwrap();
     let edges = run.plan.edges();
@@ -179,7 +151,6 @@ fn at_dynamic_weights_the_two_part_steps_budget_root_is_term() {
 /// weights, of two roots or one, it is not planned.
 #[test]
 fn at_dynamic_weights_alone_cubic_reads_each_roots_third() {
-    let _term = Term::set();
     let tables = format!("{CASSCF}nroots = 2\ndynamic_weights_beta = 3.0\n[cubic]\n");
     let run = dry("", &tables).unwrap();
     let edges = run.plan.edges();
@@ -199,7 +170,6 @@ fn at_dynamic_weights_alone_cubic_reads_each_roots_third() {
         rows.iter().any(|l| l.contains("at offset")),
         "its scratch on gpu0: {rows:?}"
     );
-    drop(_term);
     for fixed in ["nroots = 2\n", ""] {
         let run = dry("", &format!("{CASSCF}{fixed}[cubic]\n")).unwrap();
         let edges = run.plan.edges();
@@ -242,23 +212,23 @@ fn a_root_past_the_last_or_another_than_the_hessians_is_refused() {
     }
 }
 
-/// Dynamic weights and an open shell, `Unsupported` in the one shape
-/// (`docs/derivatives.md`, "The refusal"); a method with no cubic,
+/// Dynamic weights over three roots, `Unsupported` naming the step, and
+/// an open shell, `Unsupported` in the one shape (`docs/derivatives.md`,
+/// "The refusal"); a method with no cubic,
 /// `InvalidConfig` in the one shape.
 #[test]
 fn what_the_casscf_cubic_does_not_take_is_refused_in_the_one_shape() {
-    let _unset = TERM
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let error = refused(
         "",
-        &format!("{CASSCF}nroots = 2\ndynamic_weights_beta = 3.0\n[cubic]\n"),
+        &format!("{CASSCF}nroots = 3\ndynamic_weights_beta = 3.0\n[cubic]\n"),
     );
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    assert_eq!(
-        error.message,
-        "config:7: [cubic]: casscf at dynamic_weights_beta = 3 has no third derivative \
-         (implemented by: casscf at nroots = 1, casscf at fixed weights)"
+    assert!(
+        error.message.contains(
+            "the casscf_cubic_roots step at [casscf] nroots = 3: a root's path terms at its \
+             one-hot weights take at most 2 roots"
+        ),
+        "{error}"
     );
     let error = refused("multiplicity = 3\n", &format!("{CASSCF}[cubic]\n"));
     assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");

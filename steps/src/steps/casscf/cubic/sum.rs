@@ -1,13 +1,16 @@
 //! `Cubic<Casscf>`, the CASSCF's `cubic`, an impl of its own beside the
 //! SCF's (`docs/casscf_cubic.md`, "Steps", "Config"), on gpu0 under its
 //! lock: the four groups' sum, `df_cubic`'s k = 3 and
-//! `casscf_cubic_response`'s k = 2, 1 and 0, its largest asymmetry, its
+//! `casscf_cubic_response`'s k = 2, 1 and 0, at dynamic weights root I's
+//! term T_I in eq. dw's sum over `casscf_cubic_roots`' roots
+//! ([`fb_mcscf::df_cubic::dynamic()`]); its largest asymmetry, its
 //! symmetrized form and its sum rule (`fb_recipes::harmonic::cubic`'s
 //! [`symmetrize`] and [`sum_rule`]), then the normal-mode constants at
 //! the `hessian` step's harmonic analysis, as `Cubic<Scf>` takes them.
 //!
 //! **Its files** are `Cubic<Scf>`'s, on by default: `cubic.npy`,
-//! `cubic.json` with `root`, at a state average `weights`,
+//! `cubic.json` with `root`, at a state average `weights` (at dynamic
+//! weights the converged ones, and `beta`),
 //! `response_residual` and `residual_estimate` beside the SCF's fields
 //! and, under `[cubic]
 //! terms`, `cubic_e3.npy` to `cubic_e0.npy` and each group's norm, whole,
@@ -19,6 +22,9 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
+use fb_mcscf::cubic::dynamic::Roots;
+use fb_mcscf::df_cubic::dynamic;
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
 
 use super::response::CasscfCubicResponseStep;
@@ -62,13 +68,19 @@ impl Step<MainBus> for Cubic<Casscf> {
 
     /// `Cubic<Scf>`'s: the harmonic analysis's and the transform's scratch
     /// on gpu0 and its lock; the tensor, the constants, the modes and the
-    /// frequencies and, under `[cubic] terms`, the four groups on the heap.
+    /// frequencies and, under `[cubic] terms`, the four groups on the heap,
+    /// and at dynamic weights the converged weights.
     ///
     /// # Errors
     /// `Cubic<Scf>`'s.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOutput> {
         let root = shared.options::<Self>().root.unwrap_or(0);
-        budgeted(shared, budget, (None, Some(root)))
+        let mut out = budgeted(shared, budget, (None, Some(root)))?;
+        let casscf = shared.options::<CasscfStep>();
+        out.dynamic = (casscf.dynamic_weights_beta)
+            .filter(|_| casscf.nroots > 1)
+            .map(|beta| (beta, budget.heap(casscf.nroots)));
+        Ok(out)
     }
 
     /// The groups' sum, its checks and its symmetrized form on the host;
@@ -87,7 +99,7 @@ impl Step<MainBus> for Cubic<Casscf> {
     ) -> Status {
         {
             let _sum = scope!("sum and symmetrize");
-            sum(out, view);
+            sum(out, view)?;
         }
         let _modes = scope!(info, "normal modes");
         let hessian = view.read(Hessian::<Casscf>(PhantomData));
@@ -128,8 +140,13 @@ impl Step<MainBus> for Cubic<Casscf> {
 }
 
 /// The four groups' sum into `out`, each group under `[cubic] terms`, its
-/// asymmetry, its symmetrized form and its sum rule.
-fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Casscf>>) {
+/// asymmetry, its symmetrized form and its sum rule; at dynamic weights
+/// the sum is root I's term T_I, and the total eq. dw's over it and each
+/// root's D_xyz E_s and scalars, with the converged weights recorded.
+///
+/// # Errors
+/// β's refusal ([`DynamicWeights::new`]).
+fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Casscf>>) -> Status {
     let k3 = view.read(DfCubic::<Casscf>(PhantomData));
     let response = view.read(CasscfCubicResponseStep);
     let groups = [k3.k3(), response.e2(), response.e1(), response.e0()];
@@ -142,8 +159,27 @@ fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Casscf>>) {
             slab.copy_from_slice(group);
         }
     }
+    if let (Some(roots), Some((beta, weights))) = (
+        view.read_optional(CasscfCubicRootsStep),
+        out.dynamic.as_mut(),
+    ) {
+        let casscf = view.read(CasscfStep);
+        weights.copy_from_slice(casscf.weights());
+        let scalars = Roots {
+            energies: casscf.energies(),
+            energy_x: roots.de_x(),
+            energy_xy: roots.de_xy(),
+            a: roots.a(),
+            a_x: roots.a_x(),
+            a_xy: roots.a_xy(),
+        };
+        let thirds: Vec<&[f64]> = roots.de_xyz().chunks_exact(x * x * x).collect();
+        let total = dynamic(DynamicWeights::new(*beta)?, &scalars, (&out.total, &thirds));
+        out.total.copy_from_slice(&total);
+    }
     out.asymmetry = symmetrize(&mut out.total, x);
     out.sum_rule = sum_rule(&out.total, x);
+    Ok(())
 }
 
 /// "The residuals"' worked `‖A⁻¹‖` (`docs/casscf_cubic.md`): the chain
@@ -171,10 +207,7 @@ fn residuals(view: &View<'_, MainBus, Cubic<Casscf>>, hessian: &[f64]) -> [f64; 
 /// `[cubic]` beside `[casscf]`, at `at`, `[cubic]`'s line
 /// (`docs/casscf_cubic.md`, "Config"): a `root` past the last root, or
 /// other than a `[hessian] root` or `[gradient] root` beside it,
-/// `InvalidConfig` at `[cubic]`'s line; then dynamic weights,
-/// `Unsupported` at `[casscf]`'s line in the one shape of
-/// `docs/derivatives.md`, "The refusal", until eq. dw's sum is built (a
-/// test build lifts it, `DYNAMIC_CUBIC_TERM`).
+/// `InvalidConfig` at `[cubic]`'s line.
 ///
 /// # Errors
 /// Those refusals.
@@ -208,17 +241,7 @@ pub(crate) fn refused(table: &CubicTable, config: &Config, at: &str) -> Result<(
             )));
         }
     }
-    let Some(beta) = casscf
-        .dynamic_weights_beta
-        .filter(|_| !super::dynamic_term())
-    else {
-        return Ok(());
-    };
-    let line = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
-    Err(Error::unsupported(format!(
-        "{line}: [cubic]: casscf at dynamic_weights_beta = {beta} has no third derivative \
-         (implemented by: casscf at nroots = 1, casscf at fixed weights)"
-    )))
+    Ok(())
 }
 
 /// `Cubic<Scf>`'s files and record, `root` in it.
@@ -227,9 +250,8 @@ impl Entry for Cubic<Casscf> {
     const KIND: StepKind = StepKind::Property;
     const METHOD: Option<&'static str> = Some(Casscf::ENERGY);
 
-    /// At dynamic weights `casscf_cubic_roots`, each root's D_xyz E_s for
-    /// eq. dw's sum, which the tensor does not take until that sum is
-    /// built: the tensor is root I's term T_I alone.
+    /// At dynamic weights `casscf_cubic_roots`, each root's D_xyz E_s and
+    /// scalars for eq. dw's sum.
     fn requests(shared: &Shared) -> Vec<&'static str> {
         let casscf = shared.options::<CasscfStep>();
         let dynamic = casscf.nroots > 1 && casscf.dynamic_weights_beta.is_some();

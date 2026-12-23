@@ -101,6 +101,10 @@ pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
             record["weights"] = json!(weights);
         }
     }
+    if let Some((beta, weights)) = &out.dynamic {
+        record["beta"] = json!(beta);
+        record["weights"] = json!(&weights[..]);
+    }
     if let Some([residual, estimate]) = out.residuals {
         record["response_residual"] = json!(residual);
         record["residual_estimate"] = json!(estimate);
