@@ -206,8 +206,10 @@ fn the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point() {
                 sigma: record[&name]["sigma"].as_f64().expect("σ"),
             };
             let (r, bar) = ladder.richardson();
+            // σ comes back through the manifest's decimal, to its last bit.
+            let same_bar = (bar.iter().zip(&layer(1))).all(|(a, b)| (a - b).abs() <= 1e-12 * b);
             assert!(
-                r == layer(0) && bar == layer(1),
+                r == layer(0) && same_bar,
                 "{name}: R and its bar from the ladder are not the committed ones"
             );
             let ratios = ladder.ratios().unwrap_or_else(|e| panic!("{name}: {e}"));
