@@ -24,16 +24,20 @@
 //!   at a state average's root ([`k3_averaged`] and z's share
 //!   [`K3Average`], formed from z by [`k3_average`] in its layout
 //!   [`K3AverageSpans`], from [`K3AverageInputs`] into
-//!   [`K3AverageInto`]).
+//!   [`K3AverageInto`]);
+//! - a dynamically weighted root's total, eq. dw over the bodies' runs a
+//!   root at a time ([`dynamic`](dynamic())), host arithmetic.
 
 #![forbid(unsafe_code)]
 
+mod dynamic;
 mod k10;
 mod k2;
 mod k3;
 mod k3_average;
 mod response;
 
+pub use dynamic::dynamic;
 pub use k2::{K2Average, K2Inputs, K2Spans, K2Tenants, k2, k2_averaged, k2_least};
 pub use k3::{K3Average, K3Inputs, K3Spans, k3, k3_averaged, k3_least};
 pub use k3_average::{K3AverageInputs, K3AverageInto, K3AverageSpans, k3_average};

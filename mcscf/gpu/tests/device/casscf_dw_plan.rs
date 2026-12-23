@@ -24,7 +24,8 @@
 //! ([`paths_at`]) [`CpS`] instead runs the whole response, and
 //! [`RootBodyS`] then [`RootPathS`] each root's `df_hessian` and response
 //! terms at its one-hot weights over [Λ, Z^x]. With roots' third
-//! derivatives ([`thirds_at`]) the CP columns alone, then at
+//! derivatives ([`thirds_at`]) the CP columns alone (at [`Thirds::Whole`]
+//! the whole response and each root's path too), then at
 //! a root s at z = 0 [`RootCubicS`] runs `casscf_cubic_response`'s
 //! groups k = 2, 1 and 0 at s's one-hot weights over the average's λ^x,
 //! [`RootStoreS`] the state-specific `df_hessian` body at root s alone for
@@ -78,7 +79,7 @@ use fb_mcscf::df_cubic::{
 use fb_mcscf::df_hessian::{
     BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpTenants, CpZ, DYNAMIC_TERMS,
     FIELD_TERMS, FirstDerivatives, HessianStacks, ResponseZ, body, cp_columns, cp_layout,
-    cp_response_with, root_path, stack_columns, total,
+    cp_response_with, path_hessian, root_path, stack_columns, total,
 };
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
@@ -153,7 +154,7 @@ pub(crate) struct Shared {
     /// `(n_mo, n_core, n_act)`.
     pub(crate) orbitals: (usize, usize, usize),
     sets: (StringSet, StringSet),
-    beta: f64,
+    pub(crate) beta: f64,
     /// The committed C, `n_ao × n_mo` in the tree's AO order, and roots,
     /// full layout, side by side.
     c: Vec<f64>,
@@ -2525,7 +2526,8 @@ pub(crate) fn paths_at(name: &str, beta: f64, (basis, harness): (&str, &str)) ->
 
 /// [`fixed_point`] at the harness `harness`'s point at the dynamic
 /// weights with roots' third derivatives, k = 2 over `coordinates`:
-/// [`CpS`] the CP columns alone, then the roots `which` names.
+/// [`CpS`] the CP columns alone, then the roots `which` names; at
+/// [`Thirds::Whole`] as [`paths_at`] too.
 pub(crate) fn thirds_at(
     name: &str,
     beta: f64,
@@ -2551,6 +2553,9 @@ pub(crate) enum Thirds {
     /// Root I's with z: [`ZxS`], [`ZCubicS`], [`RootStoreS`] at
     /// [`BODY_ROOT`] and [`ZThirdS`].
     WithZ,
+    /// Eq. dw's whole: [`Self::WithZ`]'s, every root's at z = 0 by `k3`
+    /// alone, and [`paths_at`]'s, with [`CpS`] the whole response.
+    Whole,
 }
 
 /// What [`plan`] runs past [`CpS`].
@@ -2570,7 +2575,7 @@ fn plan(
     (basis, harness): (&str, Option<(&str, Weighting)>),
     past: Past,
 ) -> Plan<Run> {
-    let paths = matches!(past, Past::Paths);
+    let paths = matches!(past, Past::Paths | Past::Thirds(_, Thirds::Whole));
     fb_core_gpu::check_library().unwrap();
     let (file, case) = case_of(name, beta);
     let atoms = (file["atoms"].as_array().expect("atoms").iter())
@@ -2708,6 +2713,14 @@ fn plan(
         Past::Thirds(_, Thirds::WithZ) => {
             dag.add(ZCubicS).add(RootStoreS::<BODY_ROOT>).add(ZThirdS);
         }
+        Past::Thirds(_, Thirds::Whole) => {
+            dag.add(ZCubicS).add(RootStoreS::<BODY_ROOT>).add(ZThirdS);
+            dag.add(RootCubicS::<BODY_ROOT>)
+                .add(RootThirdS::<BODY_ROOT, false>);
+            dag.add(RootCubicS::<AVERAGED_ROOT>)
+                .add(RootStoreS::<AVERAGED_ROOT>);
+            dag.add(RootThirdS::<AVERAGED_ROOT, false>);
+        }
         Past::Thirds(_, which) => {
             if which == Thirds::Every {
                 dag.add(RootCubicS::<BODY_ROOT>)
@@ -2768,6 +2781,69 @@ pub(crate) fn gradients_through_lambda(plan: &Plan<Run>) -> (Vec<Vec<f64>>, Vec<
         }
     }
     (through, control)
+}
+
+/// Each root's scalars eq. dw's products read, from a plan with each
+/// root's path ([`paths_at`], or [`thirds_at`] at [`Thirds::Whole`]), in
+/// `fb_mcscf::cubic::dynamic::Roots`' layouts: D_x E_s through λ^x
+/// ([`gradients_through_lambda`]), D_xy E_s, a_s = z·g_s over the mix's
+/// z_o, a_{s,x} and a_{s,xy} (`fb_mcscf::df_hessian::path_hessian`).
+pub(crate) struct Scalars {
+    pub(crate) energy_x: Vec<f64>,
+    pub(crate) energy_xy: Vec<f64>,
+    pub(crate) a: Vec<f64>,
+    pub(crate) a_x: Vec<f64>,
+    pub(crate) a_xy: Vec<f64>,
+}
+
+/// [`Scalars`] of `plan`'s roots.
+pub(crate) fn scalars(plan: &Plan<Run>) -> Scalars {
+    let s = &plan.bus().shared;
+    let (z, zx) = (&plan.output(ZS).got, plan.output(ZxS));
+    let (n3, r, count) = (3 * s.n_atom(), s.roots(), s.count());
+    let x2 = n3 * n3;
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let zero = vec![0.0; x2];
+    let bodies = [
+        &plan.output(RootBodyS::<0>).body,
+        &plan.output(RootBodyS::<1>).body,
+        &plan.output(RootBodyS::<2>).body,
+        &plan.output(RootBodyS::<3>).body,
+    ];
+    let paths = [
+        &plan.output(RootPathS::<0>).terms,
+        &plan.output(RootPathS::<1>).terms,
+    ];
+    let (mut energy_xy, mut a_xy, mut a_x) =
+        (vec![0.0; r * x2], vec![0.0; r * x2], vec![0.0; r * n3]);
+    let z_o = &z.mixes[BODY_ROOT].1[0];
+    let mut a = vec![0.0; r];
+    for root in 0..r {
+        let g_s = &z.gradients[root * count..][..count];
+        a[root] = dot(z_o, g_s);
+        let e0 = hessian(plan, bodies[2 * root], &zero);
+        let ez = hessian(plan, bodies[2 * root + 1], &zero);
+        let zx_g: Vec<f64> = (0..n3)
+            .map(|x| dot(&zx.zx[0][x * count..][..count], g_s))
+            .collect();
+        let [g, lxl, third, square] = paths[root];
+        path_hessian(
+            root,
+            (&e0, &ez),
+            [g, lxl, third, square],
+            (&zx.scalars[1], &zx_g),
+            [&mut energy_xy, &mut a_xy, &mut a_x],
+        );
+    }
+    let (through, _) = gradients_through_lambda(plan);
+    let energy_x = (0..r * n3).map(|at| through[at % r][at / r]).collect();
+    Scalars {
+        energy_x,
+        energy_xy,
+        a,
+        a_x,
+        a_xy,
+    }
 }
 
 /// The Hessian of `body`'s explicit pieces with `response`, `3 n_atom`
