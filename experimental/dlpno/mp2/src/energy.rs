@@ -1,27 +1,31 @@
 //! The DLPNO-MP2 pipeline end to end (#5534; `../README.md`, "The
-//! pipeline"): [`dlpno_mp2`] calls the modules in order and adds nothing
-//! of its own but that order, the adapters between their surfaces and the
-//! sums.
+//! pipeline"), cut into stages that each return their state (#5732):
+//! [`dlpno_mp2`] is their composition and adds nothing of its own but the
+//! order and the wall times. A higher method (`../ccsd`) calls the stages
+//! itself, with its own thresholds and more than once.
 //!
-//! 1. C and ε from the molecule's golden; [`localize`] the valence
-//!    orbitals (the LMOs, their centroids and `F_ij`);
-//! 2. [`Paos::new`], the redundant PAOs; [`doi`] `DOI(i, μ̃)` and
-//!    `DOI(i, j)` on [`doi::grid`];
-//! 3. [`prescreen`]: the pair list and `ΔE_DIP`;
-//! 4. [`Domains::new`]: every map, at that pair list;
-//! 5. [`transform()`]: the `(i μ̃|K)` slabs;
-//! 6. per pair, on rayon: the pair domain's quasi-canonical PAOs
-//!    ([`Paos::domain`]), `K^ij` ([`exchange_block`]) carried to them, the
-//!    PNOs, their energies and `ΔE_PNO(ij)` ([`pno::pair`]);
-//! 7. the PNO–PNO overlaps `S^{ij,kl} = Q^ijᵀ S̃ Q^kl` of the coupled
-//!    pairs, `Q^ij` the pair's PNOs in its redundant PAOs;
+//! 1. [`orbitals()`]: C and ε from the molecule's golden; [`localize`] the
+//!    valence orbitals (the LMOs, their centroids and `F_ij`);
+//! 2. and, in the same stage, [`Paos::new`], the redundant PAOs; [`doi`]
+//!    `DOI(i, μ̃)` and `DOI(i, j)` on [`doi::grid`]; the Coulomb metric;
+//! 3. [`pairs`]: [`prescreen`]'s pair list and `ΔE_DIP`;
+//! 4. [`domains()`]: every map ([`Domains::new`]), at a pair list;
+//! 5. [`half_transform`]: the `(i μ̃|K)` slabs ([`transform()`]);
+//! 6. [`pair_states`], per pair, on rayon: the pair domain's
+//!    quasi-canonical PAOs ([`Paos::domain`]), `K^ij` ([`exchange_block`])
+//!    carried to them, the PNOs, their energies and `ΔE_PNO(ij)`
+//!    ([`pno::pair`]);
+//! 7. [`equations`]: the PNO–PNO overlaps `S^{ij,kl} = Q^ijᵀ S̃ Q^kl` of the
+//!    coupled pairs, `Q^ij` the pair's PNOs in its redundant PAOs;
 //! 8. [`residual::solve`];
-//! 9. `E = E_iterated + ΔE_PNO + ΔE_DIP` ([`Energy::correlation`]).
+//! 9. [`assemble`]: `E = E_iterated + ΔE_PNO + ΔE_DIP`
+//!    ([`Energy::correlation`]).
 //!
 //! `notes/energy.md` is the account.
 
 use std::time::{Duration, Instant};
 
+use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
 use rayon::prelude::*;
 
@@ -30,14 +34,15 @@ use crate::domains::{Domains, Inputs};
 use crate::eri3::Eri3;
 use crate::linalg::matmul;
 use crate::local_fit::{self, exchange_block};
-use crate::localize::{self, charge_center, dipole_integrals, localize};
-use crate::molecules::TestMolecule;
-use crate::pao::{Paos, ao_atoms};
+use crate::localize::{self, Localized, charge_center, dipole_integrals, localize};
+use crate::molecules::{Golden, TestMolecule};
+use crate::pao::{self, Domain, Paos};
 use crate::pno;
-use crate::prescreen::{self, Lmos};
-use crate::residual::{self, Equations, Partner, Solver};
+use crate::prescreen::{self, Lmos, PairList};
+use crate::residual::{self, Equations, Partner, Solution, Solver};
+use crate::sparse_map::SparseMap;
 use crate::thresholds::Thresholds;
-use crate::transform::{TransformMaps, transform};
+use crate::transform::{TransformMaps, Transformed, transform};
 
 /// Wall time of each stage of [`dlpno_mp2`].
 #[derive(Clone, Copy, Debug, Default)]
@@ -134,125 +139,196 @@ impl Energy {
     }
 }
 
-/// One pair after step 6: its redundant PAOs, its PNOs in them, and the
-/// residual's inputs.
-struct PairData {
-    paos: Vec<usize>,
-    /// `Q = T d`, `paos.len() × n_pno`: the PNOs in the redundant PAOs.
-    q: Vec<f64>,
-    pno: pno::Pair,
-    aux_atoms: usize,
-    pao_atoms: usize,
+/// Steps 1 and 2, which no threshold enters: the reference, the localized
+/// orbitals, the PAOs, the differential overlaps and the Coulomb metric.
+/// Column-major arrays; occupied indices run over the valence LMOs.
+#[derive(Clone, Debug)]
+pub struct Orbitals {
+    /// The SCF golden.
+    pub golden: Golden,
+    /// The orbital basis, placed.
+    pub basis: BasisSet,
+    /// The fitting set, placed.
+    pub aux: BasisSet,
+    /// The AO dipole integrals the LMOs were localized in.
+    pub dipoles: Vec<f64>,
+    /// The LMOs, their centroids and `F_ij`.
+    pub lmos: Localized,
+    /// `F_ii`, the diagonal of `lmos.fock`, hartree.
+    pub fock_diagonal: Vec<f64>,
+    /// The redundant PAOs, `S̃` and `F̃`.
+    pub paos: Paos,
+    /// `DOI(i, μ̃)`, `nao × n`, PAO index fastest.
+    pub doi_pao: Vec<f64>,
+    /// `DOI(i, j)`, `n × n`.
+    pub doi_lmo: Vec<f64>,
+    /// The Coulomb metric `(K|L)`, packed lower triangle.
+    pub metric: Vec<f64>,
+    /// The atom of each AO, and so of each PAO.
+    pub ao_atoms: Vec<usize>,
+    /// The atom of each aux function.
+    pub aux_atoms: Vec<usize>,
+    /// Wall times of `localize`, `pao`, `doi` and, under `transform`, the
+    /// metric; the other stages zero.
+    pub timings: Timings,
 }
 
-/// The frozen-core DLPNO-MP2 correlation energy of `molecule` (its golden
-/// reference, cc-pVDZ and cc-pVDZ-JKFIT) at `thresholds`.
+impl Orbitals {
+    /// The valence LMOs.
+    #[must_use]
+    pub fn n_lmo(&self) -> usize {
+        self.lmos.n
+    }
+
+    /// AOs, and so redundant PAOs.
+    #[must_use]
+    pub fn nao(&self) -> usize {
+        self.golden.nao
+    }
+
+    /// Atoms.
+    #[must_use]
+    pub fn n_atoms(&self) -> usize {
+        self.basis.natoms() as usize
+    }
+}
+
+/// A stopwatch: each [`Clock::lap`] is the time since the last.
+struct Clock(Instant);
+
+impl Clock {
+    fn start() -> Clock {
+        Clock(Instant::now())
+    }
+
+    fn lap(&mut self) -> Duration {
+        let now = Instant::now();
+        let lap = now - self.0;
+        self.0 = now;
+        lap
+    }
+}
+
+/// Steps 1 and 2: `molecule`'s golden reference, its Foster–Boys LMOs, the
+/// PAOs, both differential overlap matrices and the Coulomb metric.
 ///
 /// # Errors
 ///
-/// A golden or basis that cannot be read, and every module's numerical
-/// failure: Foster–Boys or the residual not converging, an
-/// eigendecomposition, a local metric block that is not positive definite.
-pub fn dlpno_mp2(molecule: &TestMolecule, thresholds: &Thresholds) -> Result<Energy> {
+/// A golden or basis that cannot be read, Foster–Boys not converging, a PAO
+/// with no norm, a grid that cannot be built.
+pub fn orbitals(molecule: &TestMolecule) -> Result<Orbitals> {
     let mut timings = Timings::default();
-    let mut clock = Instant::now();
-    let mut lap = |slot: &mut Duration| {
-        let now = Instant::now();
-        *slot = now - clock;
-        clock = now;
-    };
+    let mut clock = Clock::start();
 
     // 1. The reference and the LMOs.
     let golden = molecule.golden()?;
     let basis = molecule.basis()?;
     let aux = molecule.aux_basis()?;
-    let nao = golden.nao;
     let n = golden.n_valence();
     let origin = charge_center(&molecule.molecule);
     let dipoles = dipole_integrals(&basis, origin);
     let lmos = localize(
         &dipoles,
-        nao,
+        golden.nao,
         golden.valence(),
         golden.valence_energies(),
         origin,
         &localize::Options::default(),
     )?;
     let fock_diagonal: Vec<f64> = (0..n).map(|i| lmos.fock[i + i * n]).collect();
-    lap(&mut timings.localize);
+    timings.localize = clock.lap();
 
     // 2. The PAOs and the differential overlaps.
-    let ao_atom = ao_atoms(&basis);
-    let aux_atom = ao_atoms(&aux);
-    let natoms = basis.natoms() as usize;
+    let ao_atoms = pao::ao_atoms(&basis);
+    let aux_atoms = pao::ao_atoms(&aux);
     let paos = Paos::new(
         &golden.s,
         &golden.c,
         &golden.mo_energy,
         golden.n_occupied,
-        ao_atom.clone(),
+        ao_atoms.clone(),
     )?;
-    lap(&mut timings.pao);
+    timings.pao = clock.lap();
     let grid = doi::grid(&molecule.molecule)?;
-    let doi_pao = doi(
-        &basis,
-        &grid.points,
-        &grid.weights,
-        &paos.coefficients,
-        &lmos.coefficients,
-    );
-    let doi_lmo = doi(
-        &basis,
-        &grid.points,
-        &grid.weights,
-        &lmos.coefficients,
-        &lmos.coefficients,
-    );
-    lap(&mut timings.doi);
+    let overlaps = |x: &[f64]| doi(&basis, &grid.points, &grid.weights, x, &lmos.coefficients);
+    let doi_pao = overlaps(&paos.coefficients);
+    let doi_lmo = overlaps(&lmos.coefficients);
+    timings.doi = clock.lap();
+    let metric = fb_integrals_host::df_metric::metric(&aux);
+    timings.transform = clock.lap();
+    Ok(Orbitals {
+        golden,
+        basis,
+        aux,
+        dipoles,
+        lmos,
+        fock_diagonal,
+        paos,
+        doi_pao,
+        doi_lmo,
+        metric,
+        ao_atoms,
+        aux_atoms,
+        timings,
+    })
+}
 
-    // 3. The pair list.
-    let orbitals = prescreen::orbitals(
+/// Step 3: the pair list `L(i→j)` at `thresholds` and `ΔE_DIP`, the dropped
+/// pairs' dipole estimate.
+///
+/// # Errors
+///
+/// A prescreening domain's eigendecomposition not converging.
+pub fn pairs(orbitals: &Orbitals, thresholds: &Thresholds) -> Result<PairList> {
+    let estimates = prescreen::orbitals(
         &Lmos {
-            coefficients: &lmos.coefficients,
-            centroids: &lmos.centroids,
-            fock: &fock_diagonal,
+            coefficients: &orbitals.lmos.coefficients,
+            centroids: &orbitals.lmos.centroids,
+            fock: &orbitals.fock_diagonal,
         },
-        &dipoles,
-        &paos,
-        &doi_pao,
-        natoms,
+        &orbitals.dipoles,
+        &orbitals.paos,
+        &orbitals.doi_pao,
+        orbitals.n_atoms(),
         thresholds,
     )?;
-    let pair_list = prescreen::pair_list(&orbitals, &doi_lmo, thresholds);
-    lap(&mut timings.prescreen);
+    Ok(prescreen::pair_list(
+        &estimates,
+        &orbitals.doi_lmo,
+        thresholds,
+    ))
+}
 
-    // 4. Every map.
-    let domains = Domains::new(
+/// Step 4: every sparse map at `pair_list` (symmetric, every diagonal pair
+/// in: [`pairs`]' or a sublist of it) and `thresholds`.
+#[must_use]
+pub fn domains(orbitals: &Orbitals, pair_list: &SparseMap, thresholds: &Thresholds) -> Domains {
+    Domains::new(
         &Inputs {
-            nao,
-            n_occ: n,
-            n_atoms: natoms,
-            lmo: &lmos.coefficients,
-            pao: &paos.coefficients,
-            overlap: &golden.s,
-            doi: &doi_pao,
-            pair_list: &pair_list.map,
-            ao_atoms: &ao_atom,
-            aux_atoms: &aux_atom,
+            nao: orbitals.nao(),
+            n_occ: orbitals.n_lmo(),
+            n_atoms: orbitals.n_atoms(),
+            lmo: &orbitals.lmos.coefficients,
+            pao: &orbitals.paos.coefficients,
+            overlap: &orbitals.golden.s,
+            doi: &orbitals.doi_pao,
+            pair_list,
+            ao_atoms: &orbitals.ao_atoms,
+            aux_atoms: &orbitals.aux_atoms,
         },
         thresholds,
-    );
-    lap(&mut timings.domains);
+    )
+}
 
-    // 5. (i μ̃|K).
-    let eri = Eri3::new(&basis, &aux);
-    let metric = fb_integrals_host::df_metric::metric(&aux);
-    let transformed = transform(
-        &eri,
-        &basis,
-        &aux,
-        &lmos.coefficients,
-        &paos.coefficients,
+/// Step 5: the `(i μ̃|K)` slabs over `domains`' maps.
+#[must_use]
+pub fn half_transform(orbitals: &Orbitals, domains: &Domains) -> Transformed {
+    transform(
+        &Eri3::new(&orbitals.basis, &orbitals.aux),
+        &orbitals.basis,
+        &orbitals.aux,
+        &orbitals.lmos.coefficients,
+        &orbitals.paos.coefficients,
         &TransformMaps {
             aux_to_ao_lmo: &domains.aux_lmo_ao,
             aux_to_ao_pao: &domains.aux_pao_ao,
@@ -261,7 +337,48 @@ pub fn dlpno_mp2(molecule: &TestMolecule, thresholds: &Thresholds) -> Result<Ene
             pao_to_ao: &domains.pao_ao,
             lmo_to_pao_ext: &domains.ext_pao,
         },
-    );
+    )
+}
+
+/// One pair after step 6: its domain, its exchange block there, and its
+/// PNOs. "The PAOs" of `exchange` and `pno` are the domain's
+/// quasi-canonical non-redundant ones, `m = domain.len()` of them.
+#[derive(Clone, Debug)]
+pub struct PairState {
+    /// The pair `[i, j]`, `i ≤ j`.
+    pub pair: [usize; 2],
+    /// The pair domain: its redundant PAOs (the pair map's row), the
+    /// quasi-canonical PAOs in them and their energies.
+    pub domain: Domain,
+    /// `K^ij`, the locally fitted exchange block in the PAOs, `m × m`.
+    pub exchange: Vec<f64>,
+    /// The PNOs in the PAOs, the exchange block in the PNOs, the
+    /// semicanonical pair energy in the full PAO space and `ΔE_PNO(ij)`.
+    pub pno: pno::Pair,
+    /// `Q = T d`, `domain.paos.len() × pno.pnos.len()`: the PNOs in the
+    /// redundant PAOs.
+    pub q: Vec<f64>,
+    /// The pair PAO domain's atoms, counted.
+    pub pao_atoms: usize,
+    /// The pair fitting domain's atoms, counted.
+    pub aux_atoms: usize,
+}
+
+/// Step 6, one rayon task per pair of `domains.pairs` and in its order: the
+/// pair domain's quasi-canonical PAOs, the local fit's exchange block
+/// carried to them, the semicanonical pair energy, the PNOs at
+/// `thresholds.t_cut_pno` and `ΔE_PNO`.
+///
+/// # Errors
+///
+/// An eigendecomposition not converging, or a local metric block that is
+/// not positive definite.
+pub fn pair_states(
+    orbitals: &Orbitals,
+    domains: &Domains,
+    transformed: &Transformed,
+    thresholds: &Thresholds,
+) -> Result<Vec<PairState>> {
     let slabs: Vec<local_fit::Slab<'_>> = transformed
         .slabs
         .iter()
@@ -271,17 +388,14 @@ pub fn dlpno_mp2(molecule: &TestMolecule, thresholds: &Thresholds) -> Result<Ene
             aux: &s.aux,
         })
         .collect();
-    lap(&mut timings.transform);
-
-    // 6. Per pair: quasi-canonical PAOs, K^ij, PNOs.
-    let data: Vec<PairData> = domains
+    domains
         .pairs
         .par_iter()
         .enumerate()
         .map(|(p, &[i, j])| {
             let pair_paos = domains.pair_pao.row(p);
-            let atoms = atoms_of(pair_paos, &ao_atom);
-            let domain = paos.domain(&atoms, thresholds.s_cut)?;
+            let atoms = atoms_of(pair_paos, &orbitals.ao_atoms);
+            let domain = orbitals.paos.domain(&atoms, thresholds.s_cut)?;
             if domain.paos != pair_paos {
                 return Err(Error::numerical(format!(
                     "pair ({i}, {j}): the domain's PAOs are not the pair map's row"
@@ -294,16 +408,16 @@ pub fn dlpno_mp2(molecule: &TestMolecule, thresholds: &Thresholds) -> Result<Ene
                 &slabs[j],
                 pair_paos,
                 domains.pair_aux.row(p),
-                &metric,
+                &orbitals.metric,
             )?;
             // Tᵀ K T: the exchange block in the quasi-canonical PAOs.
             let kt = matmul(&k_red, (d, d), false, &domain.transform, (d, m), false);
-            let k = matmul(&domain.transform, (d, m), true, &kt, (d, m), false);
-            let pair = pno::pair(
-                &k,
+            let exchange = matmul(&domain.transform, (d, m), true, &kt, (d, m), false);
+            let pno = pno::pair(
+                &exchange,
                 &domain.energies,
-                fock_diagonal[i],
-                fock_diagonal[j],
+                orbitals.fock_diagonal[i],
+                orbitals.fock_diagonal[j],
                 i == j,
                 thresholds.t_cut_pno,
             )?;
@@ -311,29 +425,46 @@ pub fn dlpno_mp2(molecule: &TestMolecule, thresholds: &Thresholds) -> Result<Ene
                 &domain.transform,
                 (d, m),
                 false,
-                &pair.pnos.transform,
-                (m, pair.pnos.len()),
+                &pno.pnos.transform,
+                (m, pno.pnos.len()),
                 false,
             );
-            Ok(PairData {
+            Ok(PairState {
+                pair: [i, j],
                 pao_atoms: atoms.len(),
-                aux_atoms: atoms_of(domains.pair_aux.row(p), &aux_atom).len(),
-                paos: domain.paos,
+                aux_atoms: atoms_of(domains.pair_aux.row(p), &orbitals.aux_atoms).len(),
+                domain,
+                exchange,
+                pno,
                 q,
-                pno: pair,
             })
         })
-        .collect::<Result<_>>()?;
-    lap(&mut timings.pairs);
+        .collect()
+}
 
-    // 7. The couplings and their PNO–PNO overlaps.
-    let fock = |a: usize, b: usize| lmos.fock[a + b * n];
+/// Step 7: the residual's equations over `states` ([`pair_states`]' of the
+/// same `domains`), each pair's couplings of at least `thresholds.f_cut`
+/// with their PNO–PNO overlaps.
+#[must_use]
+pub fn equations(
+    orbitals: &Orbitals,
+    domains: &Domains,
+    states: &[PairState],
+    thresholds: &Thresholds,
+) -> Equations {
+    let (n, nao) = (orbitals.n_lmo(), orbitals.nao());
+    let fock = |a: usize, b: usize| orbitals.lmos.fock[a + b * n];
     let overlap = |p: usize, q: usize| -> Vec<f64> {
-        let (a, b) = (&data[p], &data[q]);
-        let (np, nq) = (a.paos.len(), b.paos.len());
+        let (a, b) = (&states[p], &states[q]);
+        let (np, nq) = (a.domain.paos.len(), b.domain.paos.len());
         let mut block = Vec::with_capacity(np * nq);
-        for &nu in &b.paos {
-            block.extend(a.paos.iter().map(|&mu| paos.overlap[mu + nu * nao]));
+        for &nu in &b.domain.paos {
+            block.extend(
+                a.domain
+                    .paos
+                    .iter()
+                    .map(|&mu| orbitals.paos.overlap[mu + nu * nao]),
+            );
         }
         let (mp, mq) = (a.pno.pnos.len(), b.pno.pnos.len());
         let sq = matmul(&block, (np, nq), false, &b.q, (nq, mq), false);
@@ -361,31 +492,38 @@ pub fn dlpno_mp2(molecule: &TestMolecule, thresholds: &Thresholds) -> Result<Ene
             residual::Pair {
                 i,
                 j,
-                exchange: data[p].pno.exchange.clone(),
-                energies: data[p].pno.pnos.energies.clone(),
+                exchange: states[p].pno.exchange.clone(),
+                energies: states[p].pno.pnos.energies.clone(),
                 kj: partners(j, i, &|k| fock(i, k)),
                 ik: partners(i, j, &|k| fock(k, j)),
             }
         })
         .collect();
-    let equations = Equations {
+    Equations {
         n_occupied: n,
-        fock: lmos.fock.clone(),
+        fock: orbitals.lmos.fock.clone(),
         pairs,
         f_cut: thresholds.f_cut,
-    };
-    lap(&mut timings.overlaps);
+    }
+}
 
-    // 8. Iterate.
-    let solution = residual::solve(&equations, &Solver::default())?;
-    lap(&mut timings.residual);
-
-    // 9. The sums.
+/// Step 9: the sums and the counts, from every stage's state; `timings`
+/// is left at zero.
+#[must_use]
+pub fn assemble(
+    orbitals: &Orbitals,
+    pair_list: &PairList,
+    transformed: &Transformed,
+    states: &[PairState],
+    equations: &Equations,
+    solution: &Solution,
+) -> Energy {
+    let n = orbitals.n_lmo();
     let pair_energies: Vec<PairEnergy> = equations
         .pairs
         .iter()
         .zip(&solution.amplitudes)
-        .zip(&data)
+        .zip(states)
         .map(|((pair, t), d)| PairEnergy {
             pair: [pair.i, pair.j],
             energy: pno::pair_energy(&pair.exchange, t, pair.len(), pair.i == pair.j),
@@ -393,13 +531,13 @@ pub fn dlpno_mp2(molecule: &TestMolecule, thresholds: &Thresholds) -> Result<Ene
             pnos: pair.len(),
         })
         .collect();
-    let kept = data.len().max(1) as f64;
-    let mean = |f: &dyn Fn(&PairData) -> usize| data.iter().map(f).sum::<usize>() as f64 / kept;
-    Ok(Energy {
+    let kept = states.len().max(1) as f64;
+    let mean = |f: &dyn Fn(&PairState) -> usize| states.iter().map(f).sum::<usize>() as f64 / kept;
+    Energy {
         iterated: solution.energy,
         delta_e_pno: pair_energies.iter().map(|p| p.correction).sum(),
         delta_e_dip: pair_list.delta_e_dip,
-        pairs_dropped: n * (n + 1) / 2 - data.len(),
+        pairs_dropped: n * (n + 1) / 2 - states.len(),
         mean_pao_atoms: mean(&|d| d.pao_atoms),
         mean_aux_atoms: mean(&|d| d.aux_atoms),
         mean_pnos: mean(&|d| d.pno.pnos.len()),
@@ -407,7 +545,45 @@ pub fn dlpno_mp2(molecule: &TestMolecule, thresholds: &Thresholds) -> Result<Ene
         integrals: transformed.integrals,
         dense_integrals: transformed.dense_integrals,
         iterations: solution.iterations,
+        timings: Timings::default(),
+    }
+}
+
+/// The frozen-core DLPNO-MP2 correlation energy of `molecule` (its golden
+/// reference, cc-pVDZ and cc-pVDZ-JKFIT) at `thresholds`: the stage
+/// functions above, in order.
+///
+/// # Errors
+///
+/// A golden or basis that cannot be read, and every module's numerical
+/// failure: Foster–Boys or the residual not converging, an
+/// eigendecomposition, a local metric block that is not positive definite.
+pub fn dlpno_mp2(molecule: &TestMolecule, thresholds: &Thresholds) -> Result<Energy> {
+    let orbitals = orbitals(molecule)?;
+    let mut timings = orbitals.timings;
+    let mut clock = Clock::start();
+    let pair_list = pairs(&orbitals, thresholds)?;
+    timings.prescreen = clock.lap();
+    let domains = domains(&orbitals, &pair_list.map, thresholds);
+    timings.domains = clock.lap();
+    let transformed = half_transform(&orbitals, &domains);
+    timings.transform += clock.lap();
+    let states = pair_states(&orbitals, &domains, &transformed, thresholds)?;
+    timings.pairs = clock.lap();
+    let equations = equations(&orbitals, &domains, &states, thresholds);
+    timings.overlaps = clock.lap();
+    let solution = residual::solve(&equations, &Solver::default())?;
+    timings.residual = clock.lap();
+    Ok(Energy {
         timings,
+        ..assemble(
+            &orbitals,
+            &pair_list,
+            &transformed,
+            &states,
+            &equations,
+            &solution,
+        )
     })
 }
 

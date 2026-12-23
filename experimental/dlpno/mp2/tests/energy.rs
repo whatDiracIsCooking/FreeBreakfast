@@ -14,9 +14,12 @@
 //! - **the 60-bohr dimer at defaults**: every intermolecular pair dropped,
 //!   and `E(dimer_60) − 2 E(h2o)` the canonical gap plus `ΔE_DIP` to
 //!   [`EQUALITY_BAR`] (`notes/energy.md`, "The separated dimer").
+//! - **the stages composed by hand** (#5732) on `h2o_dimer` at defaults:
+//!   [`dlpno_mp2`]'s `Energy`, field for field and to the bit.
 
-use fb_dlpno_mp2::energy::{Energy, dlpno_mp2};
+use fb_dlpno_mp2::energy::{self, Energy, dlpno_mp2};
 use fb_dlpno_mp2::molecules;
+use fb_dlpno_mp2::residual::{self, Solver};
 use fb_dlpno_mp2::thresholds::Thresholds;
 
 /// Zero thresholds against the golden, and the separated dimer's gap,
@@ -145,4 +148,52 @@ fn separated_dimer_drops_every_intermolecular_pair() {
         dimer.delta_e_dip
     );
     assert!(error < EQUALITY_BAR, "|Δ| {error:e}, bar {EQUALITY_BAR:e}");
+}
+
+#[test]
+fn the_stages_compose_to_the_pipeline() {
+    let molecule = molecules::load("h2o_dimer").unwrap();
+    let thresholds = Thresholds::default();
+    let whole = dlpno_mp2(&molecule, &thresholds).unwrap();
+
+    let orbitals = energy::orbitals(&molecule).unwrap();
+    let pair_list = energy::pairs(&orbitals, &thresholds).unwrap();
+    let domains = energy::domains(&orbitals, &pair_list.map, &thresholds);
+    let transformed = energy::half_transform(&orbitals, &domains);
+    let states = energy::pair_states(&orbitals, &domains, &transformed, &thresholds).unwrap();
+    let equations = energy::equations(&orbitals, &domains, &states, &thresholds);
+    let solution = residual::solve(&equations, &Solver::default()).unwrap();
+    // Destructured, so a new field of Energy has to be compared here.
+    let Energy {
+        iterated,
+        delta_e_pno,
+        delta_e_dip,
+        pairs,
+        pairs_dropped,
+        mean_pao_atoms,
+        mean_aux_atoms,
+        mean_pnos,
+        integrals,
+        dense_integrals,
+        iterations,
+        timings: _,
+    } = energy::assemble(
+        &orbitals,
+        &pair_list,
+        &transformed,
+        &states,
+        &equations,
+        &solution,
+    );
+    assert_eq!(iterated.to_bits(), whole.iterated.to_bits());
+    assert_eq!(delta_e_pno.to_bits(), whole.delta_e_pno.to_bits());
+    assert_eq!(delta_e_dip.to_bits(), whole.delta_e_dip.to_bits());
+    assert_eq!(pairs, whole.pairs);
+    assert_eq!(pairs_dropped, whole.pairs_dropped);
+    assert_eq!(mean_pao_atoms, whole.mean_pao_atoms);
+    assert_eq!(mean_aux_atoms, whole.mean_aux_atoms);
+    assert_eq!(mean_pnos, whole.mean_pnos);
+    assert_eq!(integrals, whole.integrals);
+    assert_eq!(dense_integrals, whole.dense_integrals);
+    assert_eq!(iterations, whole.iterations);
 }
