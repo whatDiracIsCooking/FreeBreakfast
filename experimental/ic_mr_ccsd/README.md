@@ -37,7 +37,7 @@ One row per module of the milestone; each module's issue fills its own.
 | `outside/` | #5803 | not built yet |
 | `states.py` | #5804 | not built yet |
 | [`operators.py`](operators.py) | #5805 | The manifold (classes, labels, weights), every τ_ρ\|c⟩, T, T† and e^(±T) on a state, and all ⟨c\|τ_ρ†\|x⟩ at once (`project_t`), the raw residual's form. T is split by spin into two matrices over strings and one contraction over generator pairs. On 245,025 determinants T takes 0.02 to 0.04 s, a whole e^T 0.2 to 0.4 s and `project_t` 0.01 to 0.02 s; the functions equal `caspt2_reference`'s bit for bit after `Sr`'s δ term. |
-| `rdm.py` | #5806 | not built yet |
+| [`rdm.py`](rdm.py) | #5806 | The active RDMs to rank 6 in both layouts, each one product of half-rank vectors, and the map between them. PySCF's to 1.4e-14 at ranks 1 to 4, every identity of ranks 5 and 6 to 2.2e-13. Γ5 and Γ6 of CAS(6,4) take 9 ms and 0.10 s; Γn is zero past the electron count, so both are at CAS(4,4). |
 | `wick.py` | #5807 | not built yet |
 | `metric.py` | #5808 | not built yet |
 | `hbar.py` | #5809 | not built yet |
