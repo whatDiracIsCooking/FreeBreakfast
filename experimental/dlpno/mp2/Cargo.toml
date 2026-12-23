@@ -1,0 +1,57 @@
+[package]
+name = "fb-dlpno-mp2"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Closed-shell DLPNO-MP2 energies on the host, prototyped against canonical DF-MP2: the DLPNO milestone's crate"
+
+[lib]
+name = "fb_dlpno_mp2"
+path = "src/lib.rs"
+
+# The whole milestone's dependency set, fixed here (#5522) so that no later
+# module touches this file or Cargo.lock.
+[dependencies]
+# Each module's preconditions, written with fb-core's value checks.
+contracts = "0.6.11"
+# The tree's device-free crates: the molecule and its shells, the carried
+# cc-pVDZ and cc-pVDZ-JKFIT and the .npy reader, the host S, dipole and
+# Coulomb metric and the pieces a three-index integral is built from
+# (Hermite expansions, the Boys function), the SAD stamps fb-grid reads,
+# and fb-grid's molecular grid for the differential overlap integrals.
+# None links wwr or a kernel library.
+fb-basis = { path = "../../../basis" }
+fb-core = { path = "../../../core/host" }
+fb-grid = { path = "../../grid" }
+fb-integrals-host = { path = "../../../integrals/host" }
+fb-io = { path = "../../../io" }
+fb-stamps = { path = "../../../stamps" }
+# linalg: the dense symmetric and generalized-symmetric eigenproblems, the
+# Cholesky solve and the products, on one thread (Par::Seq); no default
+# features, as experimental/relativistic takes it.
+faer = { version = "0.24", default-features = false, features = ["std"] }
+# erf and friends, for a module that needs one fb-integrals-host does not
+# export.
+libm = "0.2.16"
+# Every module's parallel loops (aux shells, pairs, grid batches), on the
+# caller's pool.
+rayon = "1.12"
+# molecules: reading reference/data/molecules.json and the goldens'
+# headers, each float read back to the bit Python wrote.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Seeded random inputs: localize's random orthogonal start, and the tests'
+# matrices, coefficients and maps.
+rand = { version = "0.10", default-features = false }
+rand_xorshift = "0.5"
+
+[dev-dependencies]
+# The property tests' runner (sparse_map, domains), the workspace's.
+proptest = "1"
+
+# The end-to-end cases run the host integrals and the residual iterations.
+[profile.test]
+opt-level = 3
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../../vendor/contracts" }
