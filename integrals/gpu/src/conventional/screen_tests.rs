@@ -6,9 +6,12 @@
 //! Water in cc-pVDZ drops nothing at the default, every pair's bound
 //! being near 0.09 or more (`build_tests.rs`). Two waters 15 Å apart do:
 //! a pair of shells on different waters decays as the Gaussian product's
-//! `exp(-ab/(a+b) R²)`, near `exp(-49)` at `R` = 28 bohr for even the most
-//! diffuse, hydrogen's s of exponent 0.122 with itself, so every task
-//! with such a pair is under the threshold.
+//! `exp(-ab/(a+b) R²)`, near `exp(-49)` at `R` = 28 bohr in cc-pVDZ for
+//! even the most diffuse, hydrogen's s of exponent 0.122 with itself, and
+//! near `exp(-66)` in STO-3G, whose most diffuse is hydrogen's 0.169, so
+//! every task with such a pair is under the threshold. The gate runs the
+//! dimer in STO-3G; cc-pVDZ's, its d shells among the tasks, is slow
+//! (`docs/testing.md`, "Slow cases").
 //! The plan is one all-GPU step whose `Output` is the
 //! [`ConventionalManager`], at the least `[eri] mem_per_gpu`, on one GPU
 //! and on two logical GPUs sharing device 0's card.
@@ -28,6 +31,7 @@ use std::sync::Arc;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Backing, Budget, Cap, Caps, Lease, Ledger, LockId, ManagerId};
+use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
@@ -38,12 +42,12 @@ use crate::df_eri::EriDims;
 /// `[eri] schwarz_threshold`'s default.
 const DEFAULT_THRESHOLD: f64 = 1e-12;
 
-/// Two waters 15 Å apart in cc-pVDZ, spherical, as the pipeline places
-/// them.
-fn dimer() -> BasisSet {
+/// Two waters 15 Å apart in the carried set `name`, spherical, as the
+/// pipeline places them.
+fn dimer(name: &str) -> BasisSet {
     let xyz = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/h2o_dimer_15a.xyz");
     let molecule = fb_io::xyz::read_xyz(&xyz, 0, 1).unwrap();
-    fb_io::basis::resolve_basis("cc-pvdz")
+    fb_io::basis::resolve_basis(name)
         .unwrap()
         .primitive_normalized()
         .place(&molecule)
@@ -150,7 +154,7 @@ impl Step<Run> for Eri {
 /// tasks and their bound.
 type Built = (Slab, Vec<f64>, Vec<(usize, f64)>);
 
-/// `G` and `X` of the dimer built on `devices` at `mem_per_gpu` and
+/// `G` and `X` of `basis` built on `devices` at `mem_per_gpu` and
 /// `threshold`, each read back whole with what the screen dropped, and
 /// the budget's table.
 ///
@@ -160,8 +164,13 @@ type Built = (Slab, Vec<f64>, Vec<(usize, f64)>);
 /// `cap used` line with it, so two tables compared text for text must
 /// read nothing. The charges are what they would be under a read cap;
 /// only the cap the plan is held to is no longer the card's.
-fn built(devices: &[i32], mem_per_gpu: u64, threshold: f64) -> (Vec<Built>, String) {
-    let basis = dimer();
+fn built(
+    basis: &BasisSet,
+    devices: &[i32],
+    mem_per_gpu: u64,
+    threshold: f64,
+) -> (Vec<Built>, String) {
+    let basis = basis.clone();
     let dims = EriDims::count(&basis, None);
     let caps = Caps {
         device: vec![Cap::resolve(Some(8 << 30), None, 0); devices.len()],
@@ -217,19 +226,17 @@ fn built(devices: &[i32], mem_per_gpu: u64, threshold: f64) -> (Vec<Built>, Stri
 /// most the sum of the passes' reported bounds. Both bars carry the
 /// summation's rounding on each element the screen changed, four
 /// roundings of at most `2ε` of the slab's largest element.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_default_threshold_drops_tasks_within_the_reported_bound() {
-    let basis = dimer();
+fn drops_within_the_reported_bound(name: &str) {
+    let basis = dimer(name);
     let dims = EriDims::count(&basis, None);
     let least = ConventionalManager::least_mem_per_gpu(&dims, &basis, 2, PRODUCTS, false);
     for devices in [&[0][..], &[0, 0][..]] {
-        let (exact, exact_table) = built(devices, least, 0.0);
-        let (screened, table) = built(devices, least, DEFAULT_THRESHOLD);
+        let (exact, exact_table) = built(&basis, devices, least, 0.0);
+        let (screened, table) = built(&basis, devices, least, DEFAULT_THRESHOLD);
         assert_eq!(table, exact_table, "the threshold moves no budget");
         for ((slab, got, dropped), (_, want, nothing)) in screened.iter().zip(&exact) {
             let what = format!(
-                "{slab:?} of the dimer on {} GPU(s) at schwarz_threshold = {DEFAULT_THRESHOLD:e}",
+                "{slab:?} of the dimer in {name} on {} GPU(s) at schwarz_threshold = {DEFAULT_THRESHOLD:e}",
                 devices.len()
             );
             assert!(
@@ -266,4 +273,22 @@ fn the_default_threshold_drops_tasks_within_the_reported_bound() {
             );
         }
     }
+}
+
+/// The dimer in STO-3G: the family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_default_threshold_drops_tasks_within_the_reported_bound() {
+    drops_within_the_reported_bound("sto-3g");
+}
+
+/// The dimer in cc-pVDZ, slow ("Slow cases"): the gate runs STO-3G's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_default_threshold_drops_tasks_within_the_reported_bound_in_cc_pvdz() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    drops_within_the_reported_bound("cc-pvdz");
 }

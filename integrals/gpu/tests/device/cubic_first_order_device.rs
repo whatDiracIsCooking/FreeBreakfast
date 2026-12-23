@@ -1,7 +1,10 @@
 //! `EriManager::cubic_first_order`, the cubic's first-order explicit pass
-//! and cross terms (tier 4), on a skew water in cc-pVDZ / cc-pVDZ-JKFIT
-//! and a skew ZnH2 in def2-SVP / def2-universal-JKFIT, whose zinc carries
-//! occupied d shells and an aux ladder well past the water's, unscreened.
+//! and cross terms (tier 4), on a skew water in STO-3G and in cc-pVDZ,
+//! each over cc-pVDZ-JKFIT, and a skew ZnH2 in def2-SVP /
+//! def2-universal-JKFIT, whose zinc carries occupied d shells and an aux
+//! ladder well past the water's, unscreened. The STO-3G water is the
+//! family's representative; the other two are slow (`docs/testing.md`,
+//! "Slow cases").
 //! Each run is a plan of two steps on GPU 0, as the steps run them: one
 //! that builds the manager's B from the host's metric, and a probe.
 //!
@@ -112,12 +115,23 @@ struct Case {
 /// A water with no symmetry, bohr: `fb-integrals`' kernel tests' own.
 fn water() -> Case {
     Case {
+        sets: ("cc-pvdz", "cc-pvdz-jkfit"),
+        n_occ: 5,
+        ..small_water()
+    }
+}
+
+/// [`water`]'s molecule in STO-3G / cc-pVDZ-JKFIT, along its coordinate,
+/// at 3 seeded columns, the most of its 7 orbitals the call takes: the
+/// family's representative.
+fn small_water() -> Case {
+    Case {
         molecule: placed(
             "3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n",
             &[[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]],
         ),
-        sets: ("cc-pvdz", "cc-pvdz-jkfit"),
-        n_occ: 5,
+        sets: ("sto-3g", "cc-pvdz-jkfit"),
+        n_occ: 3,
         z: 4,
     }
 }
@@ -714,7 +728,7 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
 const TEST: &str = "cubic_first_order_device";
 
 /// What the references are taken at: the step, the seed, and as the
-/// directions the coordinate of each case, the water's then the ZnH2's.
+/// directions the coordinate of each case, the waters' then the ZnH2's.
 fn taken() -> fd::Taken {
     fd::Taken {
         h: H,
@@ -747,7 +761,11 @@ fn writes_the_difference_references() {
         return;
     }
     let mut cases = BTreeMap::new();
-    for (key, case) in [("water", water()), ("zinc_hydride", zinc_hydride())] {
+    for (key, case) in [
+        ("water_sto3g", small_water()),
+        ("water", water()),
+        ("zinc_hydride", zinc_hydride()),
+    ] {
         let m = &case.molecule;
         let (dims, _, c0, first_order) = setup(&case);
         let (n, o) = (dims.n_ao, case.n_occ);
@@ -886,17 +904,28 @@ fn check(case: &Case, key: &str) {
     }
 }
 
-/// The water: the difference along one coordinate, and the run's width.
+/// The water in STO-3G: the difference along one coordinate, and the
+/// run's width. The family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_first_order_slices_match_the_hessians_difference_at_any_run_width() {
+    check(&small_water(), "water_sto3g");
+}
+
+/// The water in cc-pVDZ, O's d shell among its shells: the same. A slow
+/// case (`docs/testing.md`, "Slow cases").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn water_in_cc_pvdz_first_order_slices_match_the_hessians_difference_at_any_run_width() {
+    if fast_tests() {
+        return;
+    }
     check(&water(), "water");
 }
 
 /// ZnH2, its 3d shells occupied: the same. A slow case (`docs/testing.md`,
 /// "Slow cases"), 121 s in debug on the RTX 3080, most of it the explicit
-/// passes' `ssd2eri3` over Zn's shells; the water, 4 s, is its family's
-/// representative.
+/// passes' `ssd2eri3` over Zn's shells.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn zinc_hydride_first_order_slices_match_the_hessians_difference_at_any_run_width() {
