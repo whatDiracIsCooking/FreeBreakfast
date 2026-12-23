@@ -202,6 +202,12 @@ const STAYS: &[(&str, &str)] = &[
          (`fb_steps`' carry), no method crate's",
     ),
     (
+        "qd_nevpt2_carried_start_device",
+        "its subject is `nevpt2_response`'s own start = \"input\", the last step's columns \
+         carried (`fb_steps`' response start), no method crate's; decapentaene a slow case \
+         beside the water",
+    ),
+    (
         "qd_nevpt2_nac_device",
         "its subject past the slow every-pair run is `nevpt2_response`'s own fold, h_PQ's \
          Z-vector over its right-hand side and d^CAS + d^PT2's (the step's `nac::solve`), which \

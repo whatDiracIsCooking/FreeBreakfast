@@ -1719,6 +1719,7 @@ doc comment's:
 - `steps/tests/device/open_localization_device.rs`: `water_cation_ibo_p2_localizes_like_pyscf`, `water_cation_ibo_p4_localizes_like_pyscf`, `ch2_triplet_ibo_p4_localizes_like_pyscf`, `water_cation_p2_localizes_like_pyscf`, `water_cation_p4_localizes_like_pyscf`; representatives `ch2_triplet_ibo_p2_localizes_like_pyscf`, `ch2_triplet_p2_localizes_like_pyscf`.
 - `steps/tests/device/orthogonalizer_metric_files_device.rs`: `waters_loaded_orthogonalizer_gives_the_same_energy`, `waters_loaded_metric_gives_the_same_energy`; representatives `waters_loads_without_a_write_read_into_the_staging`.
 - `steps/tests/device/population_device.rs`: `the_populations_match_pyscf`; representatives `the_population_files_round_trip`.
+- `steps/tests/device/qd_nevpt2_carried_start_device.rs`: `a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene`; representatives `a_carried_start_is_the_cold_steps_in_fewer_products_water`.
 - `steps/tests/device/qd_nevpt2_dw_term_p_device.rs`: `dynamic_term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w`; representatives `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`.
 - `steps/tests/device/qd_nevpt2_eigenvector_device.rs`: `h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip`; representatives `the_qd_hessian_of_h4_matches_the_reference_at_state_zero`.
 - `steps/tests/device/qd_nevpt2_gradient_device.rs`: `dynamic_weights_keep_each_roots_solve_and_the_weight_terms`; representatives `q_and_u_each_sum_to_zero_at_beta_3_pc`.

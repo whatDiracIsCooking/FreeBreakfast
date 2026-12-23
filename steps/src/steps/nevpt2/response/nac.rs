@@ -254,7 +254,7 @@ pub(super) fn solve<'a: 'r, 'r>(
                 pc,
                 (gpu, counts, (built, blocks), &pq.t),
                 (host, walk),
-                (&mut *host_info, &mut *info),
+                (&mut *host_info, &mut *info, &mut *perturbers),
                 &mut d_pt2,
             )
         }
