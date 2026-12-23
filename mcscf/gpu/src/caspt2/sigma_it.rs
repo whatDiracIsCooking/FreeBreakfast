@@ -1,0 +1,581 @@
+//! The couplings through f_it (`docs/caspt2.md`, "The couplings"): the
+//! action of F̂'s core–active block between two classes whose tuples
+//! differ by one core hole, in the classes' bases, both ways.
+//!
+//! A pair (P, Q), P the class with the extra hole, couples as
+//!
+//! ```text
+//! C^PQ_{(t_P, R), (t_Q, S)} = Σ_terms α δ(t_P, t_Q) Σ_w f_{c w} G[R, w, S]
+//! ```
+//!
+//! each term a Kronecker over the tuples, `c` the core index of P's tuple
+//! Q's lacks, and G an active tensor over P's labels R, the operator's
+//! active index w and Q's labels S, reduced to dm1, dm2 or dm3 (the page's
+//! "The couplings through f_it" has each pair's). In the classes' bases
+//! U_P and U_Q (`classes::class_energy`'s, `Uᵀ S U = 1`), the factor
+//! `H[k, w, m] = Σ_RS U_P[R, k] G[R, w, S] U_Q[S, m]` is built once a state
+//! ([`factor`]), and [`sigma`] applies it, Q's amplitudes to P's covariant
+//! residual or back:
+//!
+//! ```text
+//! σ_P[t_P, k] += Σ_terms α Σ_w f_{c w} Σ_m H[k, w, m] y_Q[t_Q, m]
+//! ```
+//!
+//! as one gemm into `W[t_Q, k, w]` and one contraction against f_it a
+//! term, the way back the contraction first. The two directions are each
+//! other's transposes, so `⟨y_P, σ_P(y_Q)⟩ = ⟨y_Q, σ_Q(y_P)⟩`.
+//!
+//! **Amplitudes** are PC's layout (`nevpt2::pc`, "The solve"): a class's
+//! tuples row-major in its walk's order, Sr's `a` and Sir's `(a, i)`, each
+//! tuple's `m` modes last. G's labels are PC's basis order, Sr's
+//! `(p, q, r)` the function `E_aq E_pr`, Sir's `(κ, t, u)` its two spin
+//! couplings. The four pairs that reach a paired class (Sij, Srs, Sijr,
+//! Srsi, Sijrs) take its ± coordinates, which [`super::classes`] does not
+//! give: they are not applied here.
+
+use std::ops::DerefMut;
+
+use contracts::debug_requires;
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core::le;
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
+};
+use fb_core_gpu::turn_read;
+use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
+
+use super::{FockBlock, Inputs};
+use crate::nevpt2::integrals::Counts;
+use crate::nevpt2::sc::Class;
+use crate::{OP_N, OP_T};
+
+/// The pairs this module applies, the class with the extra core hole
+/// first: f_it's over the unpaired classes (the module's "Amplitudes").
+pub const PAIRS: [(Class, Class); 1] = [(Class::Sir, Class::Sr)];
+
+/// What a term of G reads.
+#[derive(Clone, Copy)]
+enum Src {
+    Dm2,
+    Dm3,
+}
+
+/// `α δ[delta] src[letters]`, added into a piece of G at its factor's
+/// letters; no `delta`, a permute.
+struct Term(f64, Src, &'static str, &'static str);
+
+/// One active tensor G of a pair: its letters over G's axes, and its
+/// terms a piece (Sir's two spin couplings, where G splits).
+struct Factor {
+    out: &'static str,
+    pieces: &'static [&'static [Term]],
+}
+
+/// A pair's coupling: the factor, α, and the contraction of f_it with
+/// `W[t_Q, k, w]` into `σ_P[t_P, k]`.
+struct Coupling(usize, f64, &'static str);
+
+/// A pair of [`PAIRS`]: G's rank and the axis its pieces split (each
+/// piece `n_act` of a `2 n_act` axis), its factors and its couplings.
+struct Pair {
+    rank: usize,
+    split: Option<usize>,
+    factors: &'static [Factor],
+    couplings: &'static [Coupling],
+}
+
+/// Sr–Sir's two spin couplings over Sir's `(t, u)`, w and Sr's `(p, q,
+/// r)`.
+const SR_SIR_0: &[Term] = &[Term(-1.0, Src::Dm3, "utwxyz", "")];
+const SR_SIR_1: &[Term] = &[
+    Term(2.0, Src::Dm2, "uxyz", "tw"),
+    Term(-1.0, Src::Dm3, "wtuxyz", ""),
+    Term(1.0, Src::Dm2, "wxyz", "ut"),
+];
+/// The pairs' couplings (the page's "The couplings through f_it"), in
+/// [`PAIRS`]' order.
+const TABLE: [Pair; 1] = [Pair {
+    rank: 6,
+    split: Some(0),
+    factors: &[Factor {
+        out: "tuwyxz",
+        pieces: &[SR_SIR_0, SR_SIR_1],
+    }],
+    couplings: &[Coupling(0, 1.0, "iw,akw->aik")],
+}];
+
+/// The pair `(p, q)` of [`PAIRS`] (its index) and whether it was
+/// asked for the other way, `(q, p)`.
+///
+/// # Errors
+/// `InvalidConfig` naming the classes for a pair not in [`PAIRS`].
+fn find(pair: (Class, Class)) -> Result<(usize, bool)> {
+    PAIRS
+        .iter()
+        .enumerate()
+        .find_map(|(k, &(p, q))| {
+            if (p, q) == pair {
+                Some((k, false))
+            } else if (q, p) == pair {
+                Some((k, true))
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| {
+            Error::config(format!(
+                "caspt2 sigma_it: no f_it coupling of {:?} and {:?} is applied",
+                pair.0, pair.1
+            ))
+        })
+}
+
+/// A class's basis size: PC's.
+fn basis(class: Class, n: usize) -> usize {
+    match class {
+        Class::Sijrs => 1,
+        Class::Sijr | Class::Srsi => n,
+        Class::Srs | Class::Sij => n * n,
+        Class::Sir => 2 * n * n,
+        Class::Sr | Class::Si => n.pow(3),
+    }
+}
+
+/// A class's tuple extents in its amplitudes' order (the module's
+/// "Amplitudes"), and how many; none for a class no pair reads.
+fn tuple_dims(class: Class, c: &Counts) -> ([usize; 4], usize) {
+    match class {
+        Class::Sr => ([c.virt, 0, 0, 0], 1),
+        Class::Sir => ([c.virt, c.core, 0, 0], 2),
+        _ => ([0; 4], 0),
+    }
+}
+
+/// A class's tuples.
+fn tuples(class: Class, c: &Counts) -> usize {
+    let (dims, rank) = tuple_dims(class, c);
+    dims[..rank].iter().product()
+}
+
+/// A block of `class`'s tuples followed by `tail`.
+fn tuple_block(class: Class, c: &Counts, tail: &[usize]) -> Block {
+    let (dims, rank) = tuple_dims(class, c);
+    let mut all = [0; 6];
+    all[..rank].copy_from_slice(&dims[..rank]);
+    all[rank..rank + tail.len()].copy_from_slice(tail);
+    Block::whole(&all[..rank + tail.len()])
+}
+
+/// `rank` copies of `n`.
+fn cube(n: usize, rank: usize) -> ([usize; 6], usize) {
+    ([n; 6], rank)
+}
+
+/// The rank of what a term reads.
+fn src_rank(src: Src) -> usize {
+    match src {
+        Src::Dm2 => 4,
+        Src::Dm3 => 6,
+    }
+}
+
+/// The block of G a piece writes, `slot` its place along the split axis.
+fn piece_block(pair: &Pair, n: usize, slot: usize) -> Block {
+    let mut whole = [n; 6];
+    let mut at = [0; 6];
+    if let Some(axis) = pair.split {
+        whole[axis] = 2 * n;
+        at[axis] = slot * n;
+    }
+    let r = pair.rank;
+    Block::of(&whole[..r], &at[..r], &[n; 6][..r])
+}
+
+/// G's doubles: P's basis, w and Q's basis.
+fn g_len(p: Class, q: Class, n: usize) -> usize {
+    basis(p, n) * n * basis(q, n)
+}
+
+/// The doubles of [`factor`]'s output for `pair` over `counts`: each of
+/// the pair's active tensors at every mode kept, `d_P n_act d_Q` each.
+///
+/// ```
+/// use fb_mcscf::caspt2::sigma_it::factor_len;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::Class;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// assert_eq!(factor_len((Class::Sir, Class::Sr), &counts).unwrap(), 2 * 9 * 3 * 27);
+/// assert_eq!(factor_len((Class::Sr, Class::Sir), &counts).unwrap(), 2 * 9 * 3 * 27);
+/// assert!(factor_len((Class::Sr, Class::Srs), &counts).is_err());
+/// ```
+///
+/// # Errors
+/// `InvalidConfig` naming the classes for a pair not in [`PAIRS`].
+pub fn factor_len(pair: (Class, Class), counts: &Counts) -> Result<usize> {
+    let (k, _) = find(pair)?;
+    let (p, q) = PAIRS[k];
+    Ok(TABLE[k].factors.len() * g_len(p, q, counts.act))
+}
+
+/// The doubles of a term's contraction's scratch into a piece.
+fn term_scratch(pair: &Pair, factor: &Factor, term: &Term, n: usize) -> Result<usize> {
+    if term.3.is_empty() {
+        return Ok(0);
+    }
+    let spec = format!("{},{}->{}", term.3, term.2, factor.out);
+    let (dims, rank) = cube(n, src_rank(term.1));
+    let bytes = contract_bytes(
+        &spec,
+        &Block::whole(&[n, n]),
+        &Block::whole(&dims[..rank]),
+        &piece_block(pair, n, 0),
+    )?;
+    Ok(bytes.div_ceil(size_of::<f64>()))
+}
+
+/// The contraction of f_it against `W` (`reverse`: against `y_P`) of a
+/// coupling, at `m_p` modes of P: its spec and its three blocks.
+fn coupling_blocks(
+    (p, q): (Class, Class),
+    c: &Counts,
+    spec: &str,
+    m_p: usize,
+    reverse: bool,
+) -> (String, [Block; 2]) {
+    let n = c.act;
+    let w = tuple_block(q, c, &[m_p, n]);
+    let s = tuple_block(p, c, &[m_p]);
+    if reverse {
+        let (ops, out) = spec.split_once("->").unwrap_or((spec, ""));
+        let (f, w_letters) = ops.split_once(',').unwrap_or((ops, ""));
+        (format!("{f},{out}->{w_letters}"), [s, w])
+    } else {
+        (spec.to_owned(), [w, s])
+    }
+}
+
+/// The doubles of scratch [`factor`] and [`sigma`] take for `pair` over
+/// `counts`, at every mode kept: δ, G and G U_Q, and the
+/// most a term's contraction takes; or `W` (`n_tuples(Q) d_P n_act`) and
+/// the most a coupling's contraction takes; the larger.
+///
+/// ```
+/// use fb_mcscf::caspt2::sigma_it::{PAIRS, scratch};
+/// use fb_mcscf::nevpt2::integrals::Counts;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// for pair in PAIRS {
+///     assert!(scratch(pair, &counts).unwrap() > 0);
+/// }
+/// ```
+///
+/// # Errors
+/// `InvalidConfig` naming the classes for a pair not in [`PAIRS`], or
+/// for a contraction past the BLAS's 32-bit dispatch.
+pub fn scratch(pair: (Class, Class), counts: &Counts) -> Result<usize> {
+    let (k, _) = find(pair)?;
+    let (p, q) = PAIRS[k];
+    let table = &TABLE[k];
+    let n = counts.act;
+    let mut most = 0;
+    for factor in table.factors {
+        for piece in factor.pieces {
+            for term in piece.iter() {
+                most = most.max(term_scratch(table, factor, term, n)?);
+            }
+        }
+    }
+    let build = n * n + 2 * g_len(p, q, n) + most;
+    let m_p = basis(p, n);
+    let fock = Block::whole(&[counts.core, n]);
+    let mut most = 0;
+    for coupling in table.couplings {
+        for reverse in [false, true] {
+            let (spec, [a, out]) = coupling_blocks((p, q), counts, coupling.2, m_p, reverse);
+            let bytes = contract_bytes(&spec, &fock, &a, &out)?;
+            most = most.max(bytes.div_ceil(size_of::<f64>()));
+        }
+    }
+    // f_it is a block of f, never dense: its copy is counted above.
+    let apply = tuples(q, counts) * m_p * n + most;
+    Ok(build.max(apply))
+}
+
+/// `pair`'s factors H for the state `inputs` into the head of `out`, each
+/// `m_P × n_act × m_Q` row-major, one after another (the module's
+/// equation), over the classes' bases `u`, each `d × m` column-major as
+/// `classes::class_energy` returns them, and their `m`, `kept`, both in
+/// `pair`'s order. δ goes up through `host`, at least
+/// `n_act²` doubles; `scratch` holds [`scratch`]'s doubles.
+///
+/// # Errors
+/// `InvalidConfig` naming the classes for a pair not in [`PAIRS`], or
+/// for `scratch` under [`scratch`]'s; a copy's, a permute's, a
+/// contraction's or a gemm's failure.
+///
+/// # Panics
+/// If `host` is not home: an earlier read failed and took it.
+#[debug_requires(
+    inputs.dm2.len() == inputs.space.counts.act.pow(4)
+        && inputs.dm3.len() == inputs.space.counts.act.pow(6),
+    "dm2 is n_act⁴ and dm3 n_act⁶"
+)]
+#[debug_requires(
+    le!(kept.0, basis(pair.0, inputs.space.counts.act))
+        && le!(kept.1, basis(pair.1, inputs.space.counts.act)),
+    "each class keeps at most its basis"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the pair, the state, the two bases, and the three tenants"
+)]
+#[track_caller]
+pub fn factor<H>(
+    gpu: &GpuResources,
+    pair: (Class, Class),
+    inputs: &Inputs<'_>,
+    u: (Part<'_, f64>, Part<'_, f64>),
+    kept: (usize, usize),
+    host: &mut Option<H>,
+    out: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let (k, swapped) = find(pair)?;
+    let (m_p, m_q) = if swapped { (kept.1, kept.0) } else { kept };
+    let (p, q) = PAIRS[k];
+    let table = &TABLE[k];
+    let c = inputs.space.counts;
+    let n = c.act;
+    let need = self::scratch(pair, &c)?;
+    if scratch.len() < need {
+        return Err(Error::config(format!(
+            "caspt2 sigma_it {p:?}–{q:?}: its scratch is {} doubles, under the {need} it takes",
+            scratch.len()
+        )));
+    }
+    let (d_p, d_q) = (basis(p, n), basis(q, n));
+    if n == 0 || m_p * m_q == 0 {
+        return Ok(());
+    }
+    let (u_p, u_q) = if swapped { (u.1, u.0) } else { (u.0, u.1) };
+    let on = gpu.stream();
+    let g = g_len(p, q, n);
+    let (mut delta, mut rest) = split_at_mut(scratch, n * n);
+    let (mut gg, mut rest) = split_at_mut(&mut rest, g);
+    let (mut x, mut work) = split_at_mut(&mut rest, g);
+    let mut end = crate::home(host, "caspt2 sigma_it's");
+    for (at, to) in end[..n * n].iter_mut().enumerate() {
+        *to = f64::from(u8::from(at % (n + 1) == 0));
+    }
+    *host = Some(turn_read!(on.upload(&mut delta, end)?)?);
+    let delta = part(&delta, 0, n * n);
+    let (mi_q, mi_p, ni) = (m_q as i32, m_p as i32, n as i32);
+    let h_len = m_p * n * m_q;
+    for (f, factor) in table.factors.iter().enumerate() {
+        on.zero(&mut gg)?;
+        for (slot, piece) in factor.pieces.iter().enumerate() {
+            let to = piece_block(table, n, slot);
+            for term in piece.iter() {
+                add(
+                    gpu,
+                    inputs,
+                    &delta,
+                    term,
+                    factor.out,
+                    (&mut gg, &to),
+                    &mut work,
+                )?;
+            }
+        }
+        // X[r, m] = Σ_S G[r, S] U_Q[S, m] over r = (R, w): column-major
+        // Xᶜ = U_Qᵀ Gᶜ. Then H[k, (w, m)] = Σ_R U_P[R, k] X[R, (w, m)]:
+        // Hᶜ = Xᶜ U_P. In range: each is a class's basis or kept modes
+        // times n_act, under the classes' n_act⁶ dispatch.
+        let mut h = part_mut(out, f * h_len, h_len);
+        let rows = (d_p * n) as i32;
+        gpu.gemm(
+            OP_T, OP_N, mi_q, rows, d_q as i32, 1.0, &u_q, d_q as i32, &gg, d_q as i32, 0.0,
+            &mut x, mi_q,
+        )?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            ni * mi_q,
+            mi_p,
+            d_p as i32,
+            1.0,
+            &x,
+            ni * mi_q,
+            &u_p,
+            d_p as i32,
+            0.0,
+            &mut h,
+            ni * mi_q,
+        )?;
+    }
+    Ok(())
+}
+
+/// One term into `to`: `α δ ⊗ src` by a contraction, or `α src` by a
+/// permute, `src` the state's RDM.
+#[track_caller]
+fn add(
+    gpu: &GpuResources,
+    inputs: &Inputs<'_>,
+    delta: &impl DeviceSlice<f64>,
+    term: &Term,
+    out: &str,
+    to: (&mut impl DeviceSliceMut<f64>, &Block),
+    work: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let n = inputs.space.counts.act;
+    let Term(alpha, src, letters, delta_letters) = *term;
+    let (dims, rank) = cube(n, src_rank(src));
+    let dims = &dims[..rank];
+    let data = match src {
+        Src::Dm2 => part(&inputs.dm2, 0, n.pow(4)),
+        Src::Dm3 => part(&inputs.dm3, 0, n.pow(6)),
+    };
+    if delta_letters.is_empty() {
+        let axes: Vec<usize> = out.chars().map(|l| letters.find(l).unwrap_or(0)).collect();
+        let from = Block::whole(dims).permuted(&axes);
+        return permute(gpu, alpha, (&data, &from), 1.0, to);
+    }
+    let spec = format!("{delta_letters},{letters}->{out}");
+    contract(
+        gpu,
+        alpha,
+        &spec,
+        (delta, &Block::whole(&[n, n])),
+        (&data, &Block::whole(dims)),
+        1.0,
+        to,
+        work,
+    )
+}
+
+/// `σ_to += C y_from` for the state `inputs` (the module's equation),
+/// `pair` = (to, from) either way round a pair of [`PAIRS`]: `y_from` the
+/// from-class's amplitudes and `sigma` the to-class's, each
+/// `n_tuples × m` row-major in the module's "Amplitudes" order, `kept`
+/// their `m` as (to, from); `factors` [`factor`]'s for the pair, built at
+/// those `m`. `scratch` holds [`scratch`]'s doubles. Enqueue-only.
+///
+/// ```no_run
+/// # use fb_core_gpu::device::{GpuResources, Part, PartMut};
+/// # use fb_mcscf::caspt2::Inputs;
+/// # use fb_mcscf::caspt2::sigma_it::sigma;
+/// # use fb_mcscf::nevpt2::sc::Class;
+/// # fn go(gpu: &GpuResources, inputs: &Inputs<'_>, h: Part<'_, f64>, y_sr: Part<'_, f64>,
+/// #       y_sir: Part<'_, f64>, mut s_sir: PartMut<'_, f64>, mut s_sr: PartMut<'_, f64>,
+/// #       mut work: PartMut<'_, f64>, (m_sir, m_sr): (usize, usize)) {
+/// // Sr's amplitudes into Sir's residual, and Sir's back into Sr's.
+/// sigma(gpu, (Class::Sir, Class::Sr), inputs, &h, (m_sir, m_sr), &y_sr, &mut s_sir, &mut work).unwrap();
+/// sigma(gpu, (Class::Sr, Class::Sir), inputs, &h, (m_sr, m_sir), &y_sir, &mut s_sr, &mut work).unwrap();
+/// # }
+/// ```
+///
+/// # Errors
+/// `InvalidConfig` naming the classes for a pair not in [`PAIRS`], or
+/// for `scratch` under [`scratch`]'s; a contraction's or a gemm's failure.
+#[debug_requires(
+    le!(kept.0, basis(pair.0, inputs.space.counts.act))
+        && le!(kept.1, basis(pair.1, inputs.space.counts.act)),
+    "each class keeps at most its basis"
+)]
+#[debug_requires(
+    y_from.len() == tuples(pair.1, &inputs.space.counts) * kept.1
+        && sigma.len() == tuples(pair.0, &inputs.space.counts) * kept.0,
+    "y and σ are each class's tuples times its modes"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the pair, the state, the factors and modes, the two vectors and the scratch"
+)]
+#[track_caller]
+pub fn sigma(
+    gpu: &GpuResources,
+    pair: (Class, Class),
+    inputs: &Inputs<'_>,
+    factors: &impl DeviceSlice<f64>,
+    kept: (usize, usize),
+    y_from: &impl DeviceSlice<f64>,
+    sigma: &mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (k, reverse) = find(pair)?;
+    let (p, q) = PAIRS[k];
+    let table = &TABLE[k];
+    let c = inputs.space.counts;
+    let n = c.act;
+    let need = self::scratch(pair, &c)?;
+    if scratch.len() < need {
+        return Err(Error::config(format!(
+            "caspt2 sigma_it {p:?}–{q:?}: its scratch is {} doubles, under the {need} it takes",
+            scratch.len()
+        )));
+    }
+    // Forward, Q into P: `kept` is (m_P, m_Q); back, (m_Q, m_P).
+    let (m_p, m_q) = if reverse { (kept.1, kept.0) } else { kept };
+    let n_q = tuples(q, &c);
+    if n * m_p * m_q * n_q * tuples(p, &c) == 0 {
+        return Ok(());
+    }
+    let fock = inputs.space.block(FockBlock::CoreActive);
+    let h_len = m_p * n * m_q;
+    let (mut w, mut work) = split_at_mut(scratch, n_q * m_p * n);
+    // In range: n_q m_P n_act is the scratch's, a contraction's extent.
+    let (mi_q, kw, ti) = (m_q as i32, (m_p * n) as i32, n_q as i32);
+    for (f, _) in table.factors.iter().enumerate() {
+        let h = part(factors, f * h_len, h_len);
+        let terms = table.couplings.iter().filter(|t| t.0 == f);
+        if reverse {
+            on_zero(gpu, &mut w)?;
+            for coupling in terms {
+                let (spec, [y, v]) = coupling_blocks((p, q), &c, coupling.2, m_p, true);
+                contract(
+                    gpu,
+                    coupling.1,
+                    &spec,
+                    (&inputs.fock, &fock),
+                    (y_from, &y),
+                    1.0,
+                    (&mut w, &v),
+                    &mut work,
+                )?;
+            }
+            // σ_Q[t, m] += Σ_kw V[t, kw] H[kw, m]: column-major σᶜ += Hᶜ Vᶜ.
+            gpu.gemm(
+                OP_N, OP_N, mi_q, ti, kw, 1.0, &h, mi_q, &w, kw, 1.0, sigma, mi_q,
+            )?;
+        } else {
+            // W[t, kw] = Σ_m y_Q[t, m] H[kw, m]: column-major Wᶜ = Hᶜᵀ Yᶜ.
+            gpu.gemm(
+                OP_T, OP_N, kw, ti, mi_q, 1.0, &h, mi_q, y_from, mi_q, 0.0, &mut w, kw,
+            )?;
+            for coupling in terms {
+                let (spec, [wb, s]) = coupling_blocks((p, q), &c, coupling.2, m_p, false);
+                contract(
+                    gpu,
+                    coupling.1,
+                    &spec,
+                    (&inputs.fock, &fock),
+                    (&w, &wb),
+                    1.0,
+                    (sigma, &s),
+                    &mut work,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `buf` zeroed on `gpu`'s stream.
+fn on_zero(gpu: &GpuResources, buf: &mut impl DeviceSliceMut<f64>) -> Status {
+    gpu.stream().zero(buf)
+}

@@ -4,7 +4,7 @@
 # doc_check/tests/word_budget.rs).
 
 "build.md" = 2600
-"caspt2.md" = 4250
+"caspt2.md" = 4400
 "casscf.md" = 5400
 "casscf_cubic.md" = 4000
 "casscf_gradient.md" = 5720
@@ -45,7 +45,7 @@
 "programming_model.md" = 3100
 "rasscf.md" = 5100
 "rules.md" = 1000
-"rules/caspt2.md" = 900
+"rules/caspt2.md" = 1000
 "rules/cc.md" = 2600
 "rules/core.md" = 8200
 "rules/devtools.md" = 2700
