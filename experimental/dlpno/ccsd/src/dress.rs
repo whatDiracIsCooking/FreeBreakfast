@@ -11,7 +11,7 @@ use contracts::debug_requires;
 use fb_core::eq;
 use rayon::prelude::*;
 
-use crate::linalg::{matmul, solve_lower};
+use crate::linalg::{add, matmul, solve_lower};
 use crate::pno_integrals::{Bases, PairBlocks, Source, Space};
 
 /// A pair's Fock blocks, hartree, the creation operator's index first. k is
@@ -101,10 +101,6 @@ pub fn swapped(x: &[f64], naux: usize, p: usize) -> Vec<f64> {
         }
     }
     out
-}
-
-fn add(x: &mut [f64], scale: f64, y: &[f64]) {
-    x.iter_mut().zip(y).for_each(|(x, y)| *x += scale * y);
 }
 
 /// `blocks` and `fock` with the singles folded in.
