@@ -564,6 +564,7 @@ impl Step<Run> for ZxS {
         let n_atom = s.n_atom();
         let n3 = 3 * n_atom;
         let spans = cp_layout(
+            (&mut Layout::new(), &mut Layout::new()),
             &s.dims,
             s.orbitals,
             &s.sets,

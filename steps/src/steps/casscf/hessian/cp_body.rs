@@ -9,7 +9,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::Lease;
+use fb_core_gpu::budget::{Layout, Lease};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Held, View};
 use fb_mcscf::df_hessian::{CpInputs, CpOutput, CpStacks, CpZ, cp_columns, cp_layout, cp_response};
@@ -62,6 +62,7 @@ pub(super) fn compute(
     let most = atoms(shared);
     let at = (out.columns, (most, own(shared, most)), dims.n_atom);
     let t = cp_layout(
+        (&mut Layout::new(), &mut Layout::new()),
         &dims.eri,
         orbitals,
         &out.sets,

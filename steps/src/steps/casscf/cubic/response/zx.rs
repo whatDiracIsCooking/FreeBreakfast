@@ -97,7 +97,14 @@ pub(super) fn layout(
     let orbitals = (dims.n_ao, space.n_core, space.n_act);
     let at = (columns(shared), (most, own(shared, most)), dims.n_atom);
     let dynamic = average.dynamic.is_some();
-    cp_layout(&dims.eri, orbitals, sets, (&average.weights, dynamic), at)
+    cp_layout(
+        (&mut Layout::new(), &mut Layout::new()),
+        &dims.eri,
+        orbitals,
+        sets,
+        (&average.weights, dynamic),
+        at,
+    )
 }
 
 /// The host M¹, S^x, h^x and V^x the right-hand sides are built from.

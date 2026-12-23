@@ -2,6 +2,7 @@
 //! its block's J/K call ([`block_pass_least`]), the step's: they read
 //! `Shared`. The layout they size is `fb_mcscf::df_hessian::cp_layout`.
 
+use fb_core_gpu::budget::Layout;
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_mcscf::df_hessian::cp_layout;
 
@@ -33,6 +34,7 @@ pub(crate) fn cp_columns(shared: &Shared) -> Option<usize> {
     let bytes = |k| {
         let orbitals = (dims.n_ao, space.n_core, space.n_act);
         cp_layout(
+            (&mut Layout::new(), &mut Layout::new()),
             &dims.eri,
             orbitals,
             &sets,
