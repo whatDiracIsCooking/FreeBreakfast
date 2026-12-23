@@ -209,14 +209,16 @@ Z-vector:
 - **The coupled solve** (`fb_mcscf::coupled::Tenants::solve`), beside
   the block solve and over its right-hand sides: the unreduced system over
   (λ_o, λ_c) in the energy's rows, root r's CI rows at `2 w_r` so the
-  operator is symmetric, by one `pcg` a column whose product is
-  `RelaxedHessian::apply_coupled`, one J/K call and two sigmas a root and
-  no inner solve, every λ_c,r projected off the roots before it and its
-  CI rows after it, preconditioned by `1 / diag(H)` over the pairs and
-  `1 / (2 w_r max(|diag(H₀) − E_r|, 1e-3))` over root r's CI rows, to the
-  tolerance times `min(1, min_r 2 w_r)`, which holds the unreduced
-  residual in the block solve's coordinates to the tolerance. It takes
-  the block solve's probe, once an H̃. It refuses weights with a rotating
+  operator is symmetric, by one `pcg` a block of columns whose product is
+  `RelaxedHessian::apply_coupled` over the columns still going, two
+  sigmas a root a column and no inner solve, its J/K calls shared by the
+  block when H is lent one (`Hessian::block`), every λ_c,r projected off
+  the roots before it and its CI rows after it, preconditioned by
+  `1 / diag(H)` over the pairs and
+  `1 / (2 w_r max(|diag(H₀) − E_r|, 1e-3))` over root r's CI rows, each
+  column to its own tolerance times `min(1, min_r 2 w_r)`, which holds
+  its unreduced residual in the block solve's coordinates to that
+  tolerance. It takes the block solve's probe, once an H̃. It refuses weights with a rotating
   pair and takes no dynamic weights. It trades the block solve's inner CI
   sweeps for J/K calls, more products and far fewer sigmas, and wins
   where a sigma costs more than its share of a call.
