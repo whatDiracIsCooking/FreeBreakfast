@@ -3,8 +3,8 @@
 //! x(s) with x′(0) = ẋ and x″(0) = ẍ, forward over forward over the reverse
 //! pass of [`super::sc_adjoint`], one order past [`super::sc_hvp`], for the
 //! cubic (`docs/nevpt2_cubic.md`, "The second line tangent"). One class's is
-//! [`class_energy_second`], over [`second_scratch`]'s scratch, for Sijrs,
-//! Sijr, Srsi, Srs and Sij.
+//! [`class_energy_second`], over [`second_scratch`]'s scratch, for every
+//! class.
 //!
 //! # The three terms
 //!
@@ -44,7 +44,12 @@
 //! six along a straight line, Δ linear ([`super::sc_hvp`], "Exact by
 //! degree"), and the even stencil is exact through degree seven, the odd
 //! one through six: each derivative is the derivative, not an
-//! approximation, so it has no truncation and no generated reference. The
+//! approximation, so it has no truncation and no generated reference. Sr's,
+//! Si's and Sir's n⁶ intermediates are such blocks, each Dyall block and
+//! metric linear in the RDMs and in `f3ca` and `f3ac` times at most one of
+//! `h1e` and `h2e`: each shifted pass builds them from its own inputs and
+//! sweeps their bars back at its rung's multipliers, so the Dyall sweep's
+//! second tangent, along ẋ twice and along ẍ, is in the same passes. The
 //! curve is never walked: its second tangent enters as the straight line
 //! along ẍ, so nothing of degree past six is differenced. Each line's step
 //! is [`super::sc_hvp`]'s, for rounding alone, ẋ's and ẍ's each its own.
@@ -109,9 +114,11 @@ use super::sc::{
     Batch, Class, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, Plan, extent, fit, perturbers,
     slab_dims, walked,
 };
-use super::sc_adjoint::{EnergyBars, Report, Seed, fixed, fixed_into, reverse, sijrs_along};
+use super::sc_adjoint::{
+    EnergyBars, Report, Seed, fixed, fixed_into, onto_energies, reverse, sijrs_along,
+};
 use super::sc_hvp::{LINE, hvp_scratch, line_step, moved, shift, shifted_lens};
-use crate::{OP_N, OP_T};
+use crate::OP_N;
 
 /// The second derivative of `class`'s bars at the state `inputs` over the MO
 /// blocks `blocks` on gpu0 along the line whose first and second tangents
@@ -136,10 +143,6 @@ use crate::{OP_N, OP_T};
 ///
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
-#[debug_requires(
-    matches!(class, Class::Sijrs | Class::Sijr | Class::Srsi | Class::Srs | Class::Sij),
-    "the class is one of Sijrs, Sijr, Srsi, Srs and Sij"
-)]
 #[debug_requires(
     shaped(blocks, inputs, line.0) && shaped(blocks, inputs, line.1),
     "each tangent's fields and blocks are their inputs' lengths"
@@ -1141,7 +1144,7 @@ fn sijrs_curve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             gpu,
             (nc, nv),
             (b0, nb),
-            &gl,
+            &part(&gl, 0, len),
             &part(&ones, 0, run),
             (&mut sum_b, &mut sum_ab),
             &mut e_bar,
@@ -1161,93 +1164,4 @@ fn sijrs_curve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         energy: sums[1],
         amplitudes: Vec::new(),
     })
-}
-
-/// `p`, one slab's share of a ∂E/∂D laid `[j][i][a][b]` over the core
-/// batch `b0..b0 + nb`, summed onto the orbital energies' bars `e_bar`
-/// (core, then virtual) through the partial sums `sums` by gemms against
-/// `one`, at least `n_core × nb × n_virt` ones: `+` onto ε_a and ε_b, `−`
-/// onto ε_i and ε_j, as the reverse's own Sijrs.
-#[track_caller]
-fn onto_energies(
-    gpu: &GpuResources,
-    (nc, nv): (usize, usize),
-    (b0, nb): (usize, usize),
-    p: &impl DeviceSlice<f64>,
-    one: &impl DeviceSlice<f64>,
-    (sum_b, sum_ab): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
-    e_bar: &mut PartMut<'_, f64>,
-) -> Status {
-    let int = |extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::config(format!(
-                "nevpt2 Sijrs second tangent: a sum of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
-    };
-    let (nc32, nb32, nv32) = (int(nc)?, int(nb)?, int(nv)?);
-    let (cbv, cb) = (int(nc * nb * nv)?, int(nc * nb)?);
-    let (mut core_bar, mut virt_bar) = split_at_mut(e_bar, nc);
-    // ε_b += Σ_{j,i,a} P; S[j, i, a] = Σ_b P; ε_a += Σ_{j,i} S.
-    gpu.gemm(
-        OP_N,
-        OP_N,
-        nv32,
-        1,
-        cbv,
-        1.0,
-        p,
-        nv32,
-        one,
-        cbv,
-        1.0,
-        &mut virt_bar,
-        nv32,
-    )?;
-    let mut sb = part_mut(sum_b, 0, nc * nb * nv);
-    gpu.gemm(
-        OP_T, OP_N, cbv, 1, nv32, 1.0, p, nv32, one, nv32, 0.0, &mut sb, cbv,
-    )?;
-    let sb = part(&sb, 0, nc * nb * nv);
-    gpu.gemm(
-        OP_N,
-        OP_N,
-        nv32,
-        1,
-        cb,
-        1.0,
-        &sb,
-        nv32,
-        one,
-        cb,
-        1.0,
-        &mut virt_bar,
-        nv32,
-    )?;
-    // U[j, i] = Σ_a S; ε_i −= Σ_j U, ε_j −= Σ_i U.
-    let mut u = part_mut(sum_ab, 0, nc * nb);
-    gpu.gemm(
-        OP_T, OP_N, cb, 1, nv32, 1.0, &sb, nv32, one, nv32, 0.0, &mut u, cb,
-    )?;
-    let u = part(&u, 0, nc * nb);
-    let mut ci = part_mut(&mut core_bar, b0, nb);
-    gpu.gemm(
-        OP_N, OP_N, nb32, 1, nc32, -1.0, &u, nb32, one, nc32, 1.0, &mut ci, nb32,
-    )?;
-    gpu.gemm(
-        OP_T,
-        OP_N,
-        nc32,
-        1,
-        nb32,
-        -1.0,
-        &u,
-        nb32,
-        one,
-        nb32,
-        1.0,
-        &mut core_bar,
-        nc32,
-    )?;
-    Ok(())
 }

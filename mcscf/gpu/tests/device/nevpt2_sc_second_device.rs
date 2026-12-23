@@ -1,10 +1,11 @@
 //! `fb_mcscf::nevpt2::sc_second`'s second line tangent on GPU 0 (tier 4),
 //! on `nevpt2_sc_hvp_device.rs`'s points: N₂ cc-pVDZ's DF-CASSCF CAS(4,4),
 //! all-electron, its core and virtual orbitals mixed by the fixed rotations
-//! (Sijrs, Sijr, Srsi, Srs and Sij, every perturber populated), and the DF-RHF
-//! CAS(4,4) with dm1 scaled to two active electrons and to two active holes
-//! (Srs and Sij as one-function classes, so each η block is differentiated
-//! twice). Along seeded random tangents ẋ and ẍ, each moving every field of
+//! (Sijrs, Sijr, Srsi, Srs and Sij, every perturber populated), the DF-RHF
+//! CAS(8,8) mixed the same way (Sr, Si and Sir, every perturber populated,
+//! where the mixed CAS(4,4) leaves Si's empty), and the DF-RHF CAS(4,4) with
+//! dm1 scaled to two active electrons and to two active holes (Srs and Sij
+//! as one-function classes, so each η block is differentiated twice). Along seeded random tangents ẋ and ẍ, each moving every field of
 //! `EnergyInputs` but δ and every element of B:
 //!
 //! - **Check (a), against the difference of the first tangent**: Ë along
@@ -89,7 +90,7 @@ const ENERGY: f64 = 1e-13;
     clippy::type_complexity,
     reason = "a table: the point, its key, and each class with its step"
 )]
-const POINTS: [(usize, &str, &[(Class, f64)]); 3] = [
+const POINTS: [(usize, &str, &[(Class, f64)]); 4] = [
     (
         0,
         "cas44_casscf_mixed",
@@ -99,6 +100,15 @@ const POINTS: [(usize, &str, &[(Class, f64)]); 3] = [
             (Class::Srsi, 1.953_125e-3),
             (Class::Srs, 1.953_125e-3),
             (Class::Sij, 1.953_125e-3),
+        ],
+    ),
+    (
+        2,
+        "cas88_mixed",
+        &[
+            (Class::Sr, 1.953_125e-3),
+            (Class::Si, 1.953_125e-3),
+            (Class::Sir, 1.953_125e-3),
         ],
     ),
     (3, "cas44_two_electrons", &[(Class::Srs, 1.5625e-2)]),
@@ -260,7 +270,7 @@ fn each_classs_second_tangent_matches_the_differences() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 7);
+    assert_eq!(seen, 10);
 }
 
 /// Check (a)'s five-point differences of `sc_hvp`'s contracted tangent
