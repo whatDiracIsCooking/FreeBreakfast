@@ -4,8 +4,14 @@
 //!
 //! The reference is plain loops over `eri3`'s dense tensor, per aux function
 //! `K`: `T(i, μ̃, K) = Σ_μν C^K_μi P̃^K_νμ̃ (μν|K)`, with `C^K` zeroed outside
-//! `L(i→μ) ∩ L(K→μ)` and `P̃^K` outside `L(μ̃→ν) ∩ L(K→ν)`. At full maps
-//! that is the plain dense transformation.
+//! `L(i→μ) ∩ L(K→μ)` and `P̃^K` outside `L(K→ν)`, the same AOs for every
+//! PAO (#5606). At full maps that is the plain dense transformation.
+//!
+//! And the reason for that rule, on octane's PAOs: cut to one common AO
+//! set, a domain's orthonormal PAO combinations keep an error of a few
+//! `t_cut_c` whatever their overlap eigenvalue λ; cut each to its own
+//! `L(μ̃→ν)`, the error grows as `λ^{-1/2}`
+//! (`the_common_cut_is_not_amplified_by_redundancy`).
 //!
 //! The bar, **1e-12 relative** (`max |Δ| ≤ 1e-12 max |T|`): the module and
 //! the reference sum the same terms in different orders (two products
@@ -20,9 +26,11 @@ use std::time::Instant;
 
 use fb_basis::BasisSet;
 use fb_dlpno_mp2::eri3::Eri3;
+use fb_dlpno_mp2::linalg::matmul;
 use fb_dlpno_mp2::molecules;
-use fb_dlpno_mp2::pao::ao_atoms;
+use fb_dlpno_mp2::pao::{Paos, ao_atoms};
 use fb_dlpno_mp2::sparse_map::SparseMap;
+use fb_dlpno_mp2::thresholds::Thresholds;
 use fb_dlpno_mp2::transform::{TransformMaps, Transformed, transform};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
@@ -149,6 +157,9 @@ fn random_maps(case: &Case, rng: &mut XorShiftRng) -> Maps {
     let i_mu = per_row(case.n_lmo, 0.6);
     let pao_nu = per_row(nao, 0.6);
     let i_pao = per_row(case.n_lmo, 0.5);
+    // `transform` requires L(K→ν) ⊇ L(μ̃→ν) for every μ̃ ∈ L(K→μ̃), as the
+    // method's chain gives; the random rows are widened to it.
+    let k_nu = k_nu.union(&k_i.chain(&i_pao).chain(&pao_nu));
     Maps {
         k_mu,
         k_nu,
@@ -191,9 +202,8 @@ fn check(case: &Case, dense: &[f64], maps: &Maps, got: &Transformed) -> f64 {
             let slab = &got.slabs[i];
             let q = slab.aux.binary_search(&k).unwrap();
             for (p, &pao) in slab.paos.iter().enumerate() {
-                let domain = maps.pao_nu.row(pao);
                 reference[i][p + slab.paos.len() * q] = (0..nao)
-                    .filter(|nu| k_nu.contains(nu) && domain.contains(nu))
+                    .filter(|nu| k_nu.contains(nu))
                     .map(|nu| case.paos[nu + nao * pao] * half[nu])
                     .sum();
             }
@@ -275,6 +285,143 @@ fn water_truncated_maps_sum_exactly_their_terms() {
 #[test]
 fn butane_truncated_maps_sum_exactly_their_terms() {
     truncated_case("butane", 5534, 2);
+}
+
+/// A combination of a domain's PAOs cut to one AO set has a tail at most
+/// this many times the largest single PAO's tail beyond the same AOs
+/// (seen: 6.4 at worst, `notes/transform.md`).
+const COMMON_CUT_RATIO: f64 = 20.0;
+
+/// Cut each to its own `L(μ̃→ν)`, some draw's ratio is past this: the
+/// `λ^{-1/2}` the common cut removes (seen: 506; 252 at the default
+/// cutoff).
+const OWN_CUT_RATIO: f64 = 100.0;
+
+/// The S-norm of `nao`-long AO coefficients `e`.
+fn s_norm(s: &[f64], e: &[f64]) -> f64 {
+    let n = e.len();
+    let se = matmul(s, (n, n), false, e, (n, 1), false);
+    e.iter().zip(&se).map(|(x, y)| x * y).sum::<f64>().sqrt()
+}
+
+/// Octane's PAOs in seeded ball domains (2 to 7 bohr round an atom, as a
+/// DOI domain is), at cutoffs `t`: each quasi-canonical PAO
+/// `a = P̃_D transform_a` (S-normalized, from `Paos::domain` at the
+/// default `s_cut`, so with directions down to λ ≈ 1e-8 relative) cut to
+/// the domain's common AO set `∪_{μ̃∈D} L(μ̃→ν)` (what `transform` does:
+/// `L(K→ν)` holds that union) loses a tail within [`COMMON_CUT_RATIO`]
+/// times the largest single PAO's; cut PAO by PAO it reaches past
+/// [`OWN_CUT_RATIO`]. At the default `t_cut_c` = 1e-3 octane's common
+/// set is the whole molecule, so the looser cutoffs are the ones that
+/// cut anything.
+#[test]
+fn the_common_cut_is_not_amplified_by_redundancy() {
+    let test = molecules::load("octane").unwrap();
+    let golden = test.golden().unwrap();
+    let atoms = ao_atoms(&test.basis().unwrap());
+    let paos = Paos::new(
+        &golden.s,
+        &golden.c,
+        &golden.mo_energy,
+        golden.n_occupied,
+        atoms.clone(),
+    )
+    .unwrap();
+    let n = paos.nao;
+    let natoms = test.molecule.natoms() as usize;
+    let positions = test.molecule.positions();
+    let s_cut = Thresholds::default().s_cut;
+    let mut rng = XorShiftRng::seed_from_u64(5606);
+    let mut own_worst = 0.0_f64;
+    for t in [1e-3, 3e-2, 1e-1] {
+        // L(μ̃→ν) over atoms, as `domains` builds it: kept[atom + natoms μ̃].
+        let mut kept = vec![false; natoms * n];
+        for mu in 0..n {
+            for nu in 0..n {
+                if paos.coefficients[nu + n * mu].abs() > t {
+                    kept[atoms[nu] + natoms * mu] = true;
+                }
+            }
+        }
+        for draw in 0..8 {
+            let centre = positions[rng.random_range(0..natoms)];
+            let radius: f64 = rng.random_range(2.0..7.0);
+            let ball: Vec<usize> = (0..natoms)
+                .filter(|&a| {
+                    let p = positions[a];
+                    let d2 = (p.x - centre.x).powi(2)
+                        + (p.y - centre.y).powi(2)
+                        + (p.z - centre.z).powi(2);
+                    d2.sqrt() < radius
+                })
+                .collect();
+            let domain = paos.domain(&ball, s_cut).unwrap();
+            let common: Vec<bool> = (0..natoms)
+                .map(|a| domain.paos.iter().any(|&mu| kept[a + natoms * mu]))
+                .collect();
+            // The tails beyond the common set and beyond each PAO's own:
+            // single PAOs first, then the quasi-canonical combinations.
+            let tails = |x: &[f64]| -> (f64, f64) {
+                let mut own = vec![0.0; n];
+                let mut shared = vec![0.0; n];
+                for (&mu, &w) in domain.paos.iter().zip(x) {
+                    for nu in 0..n {
+                        let v = w * paos.coefficients[nu + n * mu];
+                        if !kept[atoms[nu] + natoms * mu] {
+                            own[nu] += v;
+                        }
+                        if !common[atoms[nu]] {
+                            shared[nu] += v;
+                        }
+                    }
+                }
+                (s_norm(&golden.s, &own), s_norm(&golden.s, &shared))
+            };
+            let d = domain.paos.len();
+            let (mut single_own, mut single_common) = (0.0_f64, 0.0_f64);
+            for p in 0..d {
+                let mut unit = vec![0.0; d];
+                unit[p] = 1.0;
+                let (own, shared) = tails(&unit);
+                single_own = single_own.max(own);
+                single_common = single_common.max(shared);
+            }
+            let (mut combined_own, mut combined_common) = (0.0_f64, 0.0_f64);
+            for x in domain.transform.chunks_exact(d) {
+                let (own, shared) = tails(x);
+                combined_own = combined_own.max(own);
+                combined_common = combined_common.max(shared);
+            }
+            let ratio = if single_common == 0.0 {
+                0.0
+            } else {
+                combined_common / single_common
+            };
+            let own_ratio = combined_own / single_own;
+            own_worst = own_worst.max(own_ratio);
+            println!(
+                "t {t:.0e} draw {draw}: {} atoms, {} kept of {d}, common set {} of {natoms} atoms; \
+                 tails: common {combined_common:.2e} ({ratio:.2} × a PAO's {single_common:.2e}), \
+                 own {combined_own:.2e} ({own_ratio:.1} × {single_own:.2e})",
+                ball.len(),
+                domain.len(),
+                common.iter().filter(|&&c| c).count()
+            );
+            if single_common == 0.0 {
+                // Nothing is cut: the combinations lose nothing either.
+                assert_eq!(combined_common, 0.0, "t {t:e} draw {draw}");
+            } else {
+                assert!(
+                    ratio <= COMMON_CUT_RATIO,
+                    "t {t:e} draw {draw}: common-cut ratio {ratio:.2}, bar {COMMON_CUT_RATIO}"
+                );
+            }
+        }
+    }
+    assert!(
+        own_worst > OWN_CUT_RATIO,
+        "the per-PAO cut's worst ratio {own_worst:.1} is not past {OWN_CUT_RATIO}: the check does not discriminate"
+    );
 }
 
 #[test]
