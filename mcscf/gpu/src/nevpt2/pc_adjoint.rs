@@ -14,8 +14,9 @@
 //! ket's with its bras beside it ("PC-QD" below).
 //! [`pc_effective_hamiltonian_adjoint_seeds`] is that walk at several W̄
 //! at once: each class's intermediates, solve, bras' T, slabs and
-//! `y` and the kept span's basis formed once, each seed's multipliers and
-//! bars its own, over [`pc_effective_hamiltonian_adjoint_seeds_scratch`]'s.
+//! `y` and the kept span's basis formed once, each seed's multipliers a
+//! sum of the batch's terms at its weights ("PC-QD" below) and its bars
+//! its own, over [`pc_effective_hamiltonian_adjoint_seeds_scratch`]'s.
 //!
 //! # The solve backwards
 //!
@@ -155,15 +156,21 @@
 //! M:           Σ_t a_t w_tᵀ, a = W̄_JJ g + Σ_I W̄_IJ g_I, and Δ a on M_Δ and ∂L/∂Δ = a·w
 //! ```
 //!
-//! At one state and W̄ = 1 every multiplier is the one-state pass's to the
-//! bit. Each bra's bars go through its slab einsums onto the slabs (and
-//! so Λ), `h1e_v`'s and its T̄ and t̄1; after the walk `∂L/∂S^(J,I) =
-//! U_J T̄_Iᵀ` and `∂L/∂S₁^(J,I) = U_J t̄1_Iᵀ`, **unsymmetrized**, go back
-//! through the class's regrouping and the transition's intermediates onto
-//! the pair (J, I)'s transition dm1, dm2 and dm3 bars, with no (I, J) /
-//! (J, I) mean. The ket's M, M_Δ and T̄ collect every bra's share and go
-//! onto its own blocks as at one state, and the kept span's rotation reads
-//! every bra's row too, `Ū += Σ_I S^(J,I) T̄_I + S₁^(J,I) t̄1_I`. A ket
+//! Each is linear in the weights, so the host walks a batch's rows once for
+//! every seed: its terms, the ket's `g` and `ȳ_own` and each bra's `g_I`
+//! and its rows on y_J, beside `w` and Δ, go up once, and a seed's `a` and
+//! `ȳ` on y_J are a gemm over them at its weights, Srsi's exchange rows its
+//! `a`, `Δ a` a dgmm and each bra's `ȳ` `−W̄_IJ w`; the couplings and
+//! `∂L/∂Δ`'s terms are summed on the host once, a seed's `∂L/∂Δ` their sum
+//! at its weights. At one state and W̄ = 1 every multiplier is the
+//! one-state pass's to the bit. Each bra's bars go through its slab einsums
+//! onto the slabs (and so Λ), `h1e_v`'s and its T̄ and t̄1; after the walk
+//! `∂L/∂S^(J,I) = U_J T̄_Iᵀ` and `∂L/∂S₁^(J,I) = U_J t̄1_Iᵀ`,
+//! **unsymmetrized**, go back through the class's regrouping and the
+//! transition's intermediates onto the pair (J, I)'s transition dm1, dm2
+//! and dm3 bars, with no (I, J) / (J, I) mean. The ket's M, M_Δ and T̄
+//! collect every bra's share and go onto its own blocks as at one state,
+//! and the kept span's rotation reads every bra's row too, `Ū += Σ_I S^(J,I) T̄_I + S₁^(J,I) t̄1_I`. A ket
 //! the energy refuses is refused with
 //! [`pc_effective_hamiltonian`](super::qd::pc_effective_hamiltonian)'s
 //! error, naming the class and the state. The bars of a ket's row of
@@ -182,8 +189,8 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{HeapBuf, widest};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, Stream,
+    part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
@@ -266,20 +273,20 @@ fn back_scratch(class: Class, n: usize) -> Result<usize> {
     })
 }
 
-/// The `(device, pinned)` doubles of scratch [`class_energy_adjoint`]
-/// takes for `class` over `counts` at `batch` ([`Batch::Budget`]'s least,
-/// a batch of one), `lwork` syevd's work at every order up to the class's
-/// basis size, `fb_core_gpu::device::syevd_lwork(1..=d, …)` as
+/// The `(device, pinned)` doubles of scratch [`class_energy_adjoint`] takes
+/// for `class` over `counts` at `batch` ([`Batch::Budget`]'s least, a batch
+/// of one), `lwork` syevd's work at every order up to the class's basis
+/// size, `fb_core_gpu::device::syevd_lwork(1..=d, …)` as
 /// [`super::pc::scratch`]'s: the class's intermediates and their bars, T,
 /// U, T̄, M and M_Δ (`d²` each), t1 and t̄1, then the largest of the
 /// intermediates' builds, the solve's, the walk's (its slabs and their
-/// bars, Si's dense `h1e_v` and its bar, `y` and `ȳ`, the weights, and
-/// their contractions) and the matrices' bars after it (four `d²`, S̄₁,
-/// then the larger of the kept span's rotation, the regrouping backwards
-/// and the intermediates' reverse); pinned, U or the largest batch's
-/// host copies, `y` and the multipliers read from it (`ȳ`, `a`, `Δ a`
-/// and `w`), and each bra's `y` and `ȳ` beside them. Sijrs's
-/// is [`sc_adjoint::adjoint_scratch`]'s.
+/// bars, Si's dense `h1e_v` and its bar, `y` and `ȳ`, the weights, the
+/// multipliers' terms, and their contractions) and the matrices' bars after
+/// it (four `d²`, S̄₁, then the larger of the kept span's rotation, the
+/// regrouping backwards and the intermediates' reverse); pinned, U or the
+/// largest batch's host copies, `y` and each bra's and the multipliers'
+/// terms read from them, `w`, Δ and a seed's weights. Sijrs's is
+/// [`sc_adjoint::adjoint_scratch`]'s.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::integrals::Counts;
@@ -403,7 +410,11 @@ fn reverse_plan(
                 &out,
             )?);
         }
-        let walk = 2 * (slabs_len + copy + y) + (3 + 2 * bras) * rows + contract;
+        // The multipliers' seed-free terms: a's and ȳ's own rows', the
+        // ket's and each bra's, Δ and a seed's weights.
+        let count = tuples(class, counts, step);
+        let terms = 2 * (1 + bras) * rows + count + 1 + bras;
+        let walk = 2 * (slabs_len + copy + y) + (3 + 2 * bras) * rows + terms + contract;
         let span = 4 * d * d + d * n1 + d + work;
         let mut after = 4 * d * d + d * n1 + build.max(back_scratch(class, n)?).max(span);
         let mut setup = 0;
@@ -423,8 +434,9 @@ fn reverse_plan(
                 + (1 + seeds) * d * n1
                 + bras * bra_len(class, n, d, seeds)
                 + after.max(solve).max(walk).max(setup),
-            // The batch's host copies: y and ȳ, each bra's y and ȳ, a, Δ a, w.
-            pinned: (d * d).max(2 * y + (2 * bras + 3) * rows),
+            // The batch's host copies: y and each bra's, the multipliers'
+            // terms and w; a fixed walk's ȳ and each bra's in y's place.
+            pinned: (d * d).max(y + bras * rows + terms + rows),
         })
     })()?;
     PLANS.with_borrow_mut(|kept| {
@@ -1865,6 +1877,13 @@ where
         .collect();
     let mut energy = 0.0;
     let mut couplings = vec![vec![0.0; nbra]; k];
+    // An own walk's seed-free sums (the module's "PC-QD"): the bras'
+    // couplings, and the orbital energies' bars a term at a time, the
+    // ket's own then each bra's, each seed's their sum at its weights.
+    let terms = 1 + nbra;
+    let mut shared_couplings = vec![0.0; nbra];
+    let mut core_terms = vec![0.0; terms * nc];
+    let mut virt_terms = vec![0.0; terms * counts.virt];
     let mut poles = Poles::new();
     let (mut core_bars, mut virt_bars) = match &fixed {
         None => (
@@ -1899,7 +1918,13 @@ where
         let (mut h1e_copy, mut rest) = split_at_mut(&mut rest, copy);
         let (mut h1e_bar, mut rest) = split_at_mut(&mut rest, copy);
         let (mut ys, mut rest) = split_at_mut(&mut rest, nbra * rows);
-        let (mut ys_bar, mut work) = split_at_mut(&mut rest, nbra * rows);
+        let (mut ys_bar, mut rest) = split_at_mut(&mut rest, nbra * rows);
+        // The seed-free terms of a and of ȳ's own rows, the ket's then
+        // each bra's, Δ, and a seed's weights on them.
+        let (mut a_terms, mut rest) = split_at_mut(&mut rest, terms * rows);
+        let (mut y_terms, mut rest) = split_at_mut(&mut rest, terms * rows);
+        let (mut delta, mut rest) = split_at_mut(&mut rest, count);
+        let (mut seed_weights, mut work) = split_at_mut(&mut rest, terms);
         on.zero(&mut y)?;
         on.zero(&mut ys)?;
         let mut at = 0;
@@ -1948,19 +1973,21 @@ where
             }
         }
         // The batch's host copies in the walk's host end (`reverse_plan`'s
-        // pinned, #4349): a seed's multipliers ȳ, a, Δ a, w and each bra's
-        // ȳ, then y and each bra's y, read once for every seed. Every copy
-        // passes through the end's head, where ȳ lies.
-        let mult = (sh + 3 + nbra) * rows;
+        // pinned, #4349): y and each bra's y, read once for every seed,
+        // then the multipliers' seed-free terms (a's, ȳ's own rows', w and
+        // Δ) and a seed's weights, each uploaded from where it lies. A
+        // download lands at the end's head, so the bras' y go down first
+        // and step aside for y.
+        let read = (sh + nbra) * rows;
+        let (y_at, w_at) = (read + terms * rows, read + 2 * terms * rows);
+        let (delta_at, weights_at) = (w_at + rows, w_at + rows + count);
         let mut end = crate::home(walk.host, "nevpt2 PC's");
         if nbra > 0 {
             end = turn_read!(on.download(end, &part(&ys, 0, nbra * rows))?)?;
-            end.copy_within(..nbra * rows, mult + sh * rows);
+            end.copy_within(..nbra * rows, sh * rows);
         }
         end = turn_read!(on.download(end, &part(&y, 0, sh * rows))?)?;
-        end.copy_within(..sh * rows, mult);
-        let (_, rest) = end.split_at_mut(mult);
-        let (yh, rest) = rest.split_at_mut(sh * rows);
+        let (yh, rest) = end.split_at_mut(sh * rows);
         let ysh = &rest[..nbra * rows];
         finish(
             counts,
@@ -1988,6 +2015,45 @@ where
         }
         if let Some(to) = batched.as_deref_mut() {
             to.read(ts.clone(), yh, ysh, &deltas(inputs, class, (b0, b1)));
+        }
+        if fixed.is_none() {
+            let (yh, rest) = end.split_at_mut(sh * rows);
+            let (ysh, rest) = rest.split_at_mut(nbra * rows);
+            let (g_h, rest) = rest.split_at_mut(rows);
+            let (gb_h, rest) = rest.split_at_mut(nbra * rows);
+            let (p_h, rest) = rest.split_at_mut(rows);
+            let (q_h, rest) = rest.split_at_mut(nbra * rows);
+            let (w_h, rest) = rest.split_at_mut(rows);
+            for (to, v) in rest[..count]
+                .iter_mut()
+                .zip(deltas(inputs, class, (b0, b1)))
+            {
+                *to = v;
+            }
+            // Sijr's bras' terms add onto a partner's rows.
+            if class == Class::Sijr {
+                q_h.fill(0.0);
+            }
+            Terms {
+                g: g_h,
+                gb: gb_h,
+                p: p_h,
+                q: q_h,
+                w: w_h,
+                ys: ysh,
+                couplings: &mut shared_couplings,
+                core_bar: &mut core_terms,
+                virt_bar: &mut virt_terms,
+            }
+            .walk(counts, inputs, class, (b0, b1), yh, &solved.lambda);
+            for (dst, from) in [
+                (&mut a_terms, read),
+                (&mut y_terms, y_at),
+                (&mut ws, w_at),
+                (&mut delta, delta_at),
+            ] {
+                end = up(on, dst, end, from)?;
+            }
         }
         *walk.host = Some(end);
         if let Some(to) = batched.as_deref_mut() {
@@ -2023,52 +2089,51 @@ where
                     walk.put(&mut ys_bar, ys_bar_of)?;
                 }
             } else {
+                // The seed's multipliers from the batch's terms at its
+                // weights: a and ȳ's own rows a gemm each over the terms,
+                // Srsi's exchange rows a itself, Δ a, and each bra's ȳ
+                // −W̄_IJ w.
                 let mut end = crate::home(walk.host, "nevpt2 PC's");
-                {
-                    let (mult_h, rest) = end.split_at_mut(mult);
-                    let (yh, rest) = rest.split_at_mut(sh * rows);
-                    let ysh = &rest[..nbra * rows];
-                    mult_h.fill(0.0);
-                    let (y_bar_h, rest) = mult_h.split_at_mut(sh * rows);
-                    let (g_h, rest) = rest.split_at_mut(rows);
-                    let (g_delta_h, rest) = rest.split_at_mut(rows);
-                    let (w_h, ys_bar_h) = rest.split_at_mut(rows);
-                    let mut back = Multipliers {
-                        weight: ket.weights[s],
-                        y_bar: y_bar_h,
-                        g: g_h,
-                        g_delta: g_delta_h,
-                        w: w_h,
-                        bras: &weights[s],
-                        ys: ysh,
-                        ys_bar: ys_bar_h,
-                        couplings: &mut couplings[s],
-                        core_bar: &mut core_bars[s],
-                        virt_bar: &mut virt_bars[s],
-                    };
-                    back.walk(counts, inputs, class, (b0, b1), yh, &solved.lambda);
-                    if report {
-                        for s in 0..sh {
-                            let from = &back.y_bar[s * rows..(s + 1) * rows];
-                            seen.y_bar[whole(s)].copy_from_slice(from);
-                        }
-                        for r in 0..nbra {
-                            let from = &back.ys_bar[r * rows..(r + 1) * rows];
-                            seen.ys_bar[whole(r)].copy_from_slice(from);
-                        }
-                    }
-                }
-                // Each multiplier up through the head, ȳ already on it.
-                let mut from = 0;
-                for dst in [&mut y_bar, &mut gs, &mut gd, &mut ws, &mut ys_bar] {
-                    let len = dst.len();
-                    if len > 0 {
-                        end.copy_within(from..from + len, 0);
-                        end = turn_read!(on.upload(dst, end)?)?;
-                    }
-                    from += len;
-                }
+                end[weights_at] = ket.weights[s];
+                end[weights_at + 1..weights_at + terms].copy_from_slice(&weights[s]);
+                end = up(on, &mut seed_weights, end, weights_at)?;
                 *walk.host = Some(end);
+                if rows > 0 {
+                    let (ri, ti) = (dispatch(class, rows)?, dispatch(class, terms)?);
+                    let of = part(&seed_weights, 0, terms);
+                    let from = part(&a_terms, 0, terms * rows);
+                    gpu.gemm(
+                        OP_N, OP_N, ri, 1, ti, 1.0, &from, ri, &of, ti, 0.0, &mut gs, ri,
+                    )?;
+                    let from = part(&y_terms, 0, terms * rows);
+                    let mut own = part_mut(&mut y_bar, 0, rows);
+                    gpu.gemm(
+                        OP_N, OP_N, ri, 1, ti, 1.0, &from, ri, &of, ti, 0.0, &mut own, ri,
+                    )?;
+                    let a = part(&gs, 0, rows);
+                    if sh == 2 {
+                        on.copy_device(&mut part_mut(&mut y_bar, rows, rows), &a)?;
+                    }
+                    let delta = part(&delta, 0, count);
+                    gpu.dgmm(crate::RIGHT, mi, ci, &a, mi, &delta, &mut gd, mi)?;
+                    let w_rows = part(&ws, 0, rows);
+                    for (r, &wb) in weights[s].iter().enumerate() {
+                        let mut to = part_mut(&mut ys_bar, r * rows, rows);
+                        gpu.geam(
+                            OP_N, OP_N, mi, ci, -wb, &w_rows, mi, 0.0, &w_rows, mi, &mut to, mi,
+                        )?;
+                    }
+                }
+                if report {
+                    for x in 0..sh {
+                        let from = part(&y_bar, x * rows, rows);
+                        walk.read(&from, |v| seen.y_bar[whole(x)].copy_from_slice(v))?;
+                    }
+                    for r in 0..nbra {
+                        let from = part(&ys_bar, r * rows, rows);
+                        walk.read(&from, |v| seen.ys_bar[whole(r)].copy_from_slice(v))?;
+                    }
+                }
                 // M += Σ_t a_t w_tᵀ and M_Δ += Σ_t Δ_t a_t w_tᵀ, each
                 // row-major count × m read column-major as its m × count
                 // transpose.
@@ -2202,6 +2267,21 @@ where
             }
         }
         b0 = b1;
+    }
+    if fixed.is_none() {
+        for s in 0..k {
+            let at = std::iter::once(ket.weights[s]).chain(weights[s].iter().copied());
+            for (j, c) in at.enumerate() {
+                let (core, virt) = (&core_terms[j * nc..][..nc], &virt_terms[j * counts.virt..]);
+                for (to, v) in core_bars[s].iter_mut().zip(core) {
+                    *to += c * v;
+                }
+                for (to, v) in virt_bars[s].iter_mut().zip(&virt[..counts.virt]) {
+                    *to += c * v;
+                }
+            }
+            couplings[s].copy_from_slice(&shared_couplings);
+        }
     }
     poles.check(class, d)?;
     if let Some((h, _)) = &fixed {
@@ -3733,26 +3813,53 @@ where
         .collect()
 }
 
-/// One read's multipliers on the host (the module's "The solve backwards"
-/// and "PC-QD"), each row-major as the read's `y`: the ket's `ȳ` (Srsi's
-/// exchange rows after its own), `a`, `Δ a` and `w`, so that
-/// `M = Σ_t a_t w_tᵀ`; each bra's `ȳ` and coupling; and `∂L/∂Δ` summed
-/// onto the orbital energies' bars. Each lies in the walk's host end,
-/// zeroed.
-struct Multipliers<'b> {
-    /// W̄_JJ, the ket's own energy's weight.
-    weight: f64,
-    y_bar: &'b mut [f64],
+/// The run of `src` from `from`, `dst.len()` doubles, up into `dst` as
+/// one row, and `src` back after it. Its errors are the copy's, and
+/// `InvalidConfig` for a run past a 32-bit count.
+#[track_caller]
+fn up<H: HostSlice<f64>>(
+    on: &Stream,
+    dst: &mut impl DeviceSliceMut<f64>,
+    src: H,
+    from: usize,
+) -> Result<H> {
+    let len = dst.len();
+    if len == 0 {
+        return Ok(src);
+    }
+    let n = i32::try_from(len).map_err(|_| {
+        Error::config(format!(
+            "nevpt2 PC reverse: a run of {len} doubles up passes a 32-bit count"
+        ))
+    })?;
+    turn_read!(on.upload_2d(dst, n, (src, from), n, (n, 1))?)
+}
+
+/// One read's multipliers' seed-free terms on the host (the module's
+/// "The solve backwards" and "PC-QD"), each row-major as the read's `y`:
+/// a seed's `a` is `W̄_JJ g + Σ_I W̄_IJ g_I` and its `ȳ`'s own rows
+/// `W̄_JJ p + Σ_I W̄_IJ q_I` (Srsi's exchange rows its `a`), its bras' `ȳ`
+/// `−W̄_IJ w`, so a seed's multipliers are a sum on the device; the bras'
+/// couplings, the same at every seed; and `∂L/∂Δ`'s terms, the ket's
+/// then each bra's, summed onto the orbital energies' bars. Each lies in
+/// the walk's host end, written once a row but Sijr's `q`, which a
+/// partner's row adds onto and so is zeroed.
+struct Terms<'b> {
+    /// The ket's own amplitudes `g = y / (λ + Δ)`.
     g: &'b mut [f64],
-    g_delta: &'b mut [f64],
+    /// Each bra's `g_I`.
+    gb: &'b mut [f64],
+    /// The ket's `ȳ` on its own rows at a unit weight.
+    p: &'b mut [f64],
+    /// Each bra's term of it.
+    q: &'b mut [f64],
     w: &'b mut [f64],
-    /// Each bra's W̄_IJ.
-    bras: &'b [f64],
     /// Each bra's `y`, the read's rows each.
     ys: &'b [f64],
-    ys_bar: &'b mut [f64],
     couplings: &'b mut [f64],
+    /// The core orbitals' bars, a term's at its index times their count.
     core_bar: &'b mut [f64],
+    /// The virtual orbitals', laid as the core's.
     virt_bar: &'b mut [f64],
 }
 
@@ -3766,7 +3873,7 @@ enum Pair {
     Exchange,
 }
 
-impl Multipliers<'_> {
+impl Terms<'_> {
     /// The read `y` of the batch `[b0, b1)` over the modes `λ`, its tuples
     /// in [`super::pc`]'s order.
     fn walk(
@@ -3781,56 +3888,65 @@ impl Multipliers<'_> {
         let (nc, nv, m) = (counts.core, counts.virt, lambda.len());
         let (ec, ev) = (inputs.e_core, inputs.e_virt);
         let rows = self.g.len();
+        // A tuple's modes a loop each: the ket's own terms, then each
+        // bra's, each sum over its modes in their order.
         let mut each = |t: usize, pair: Pair, delta: f64, virt: &[usize], core: &[usize]| {
-            let mut r_bar = 0.0;
+            let o = t * m;
+            let yo = &y[o..o + m];
+            let w_out = &mut self.w[o..o + m];
+            let (g_out, p_out) = (&mut self.g[o..o + m], &mut self.p[o..o + m]);
+            let mut own = 0.0;
             for (k, &l) in lambda.iter().enumerate() {
                 let den = l + delta;
-                let at = t * m + k;
-                let g = y[at] / den;
-                // The ket's own energy, at its weight.
-                let (w, y_bar) = match pair {
+                let g = yo[k] / den;
+                // The ket's own energy's w and ȳ, at a unit weight.
+                let (w, p) = match pair {
                     Pair::Single(c) => (c * g, -2.0 * c * g),
-                    Pair::Row(p) => {
-                        let gp = y[p * m + k] / den;
+                    Pair::Row(partner) => {
+                        let gp = y[partner * m + k] / den;
                         (2.0 * g - gp, -(4.0 * g - 2.0 * gp))
                     }
                     Pair::Exchange => {
-                        let gx = y[rows + at] / den;
-                        self.y_bar[rows + at] += self.weight * g;
+                        let gx = y[rows + o + k] / den;
                         (2.0 * g - gx, -(4.0 * g - gx))
                     }
                 };
-                self.y_bar[at] += self.weight * y_bar;
-                // Each bra's coupling −Σ y_I w, bilinear in the two rows.
-                let mut a = self.weight * g;
-                for (r, &wb) in self.bras.iter().enumerate() {
-                    let yb = self.ys[r * rows + at];
-                    let gb = yb / den;
-                    a += wb * gb;
-                    self.couplings[r] -= yb * w;
-                    self.ys_bar[r * rows + at] = -wb * w;
-                    match pair {
-                        Pair::Single(c) => self.y_bar[at] -= c * wb * gb,
-                        Pair::Row(p) => {
-                            self.y_bar[at] -= 2.0 * wb * gb;
-                            self.y_bar[p * m + k] += wb * gb;
-                        }
-                        Pair::Exchange => {
-                            self.y_bar[at] -= 2.0 * wb * gb;
-                            self.y_bar[rows + at] += wb * gb;
-                        }
-                    }
-                }
-                self.g[at] = a;
-                self.g_delta[at] = delta * a;
-                self.w[at] = w;
-                r_bar += a * w;
+                (g_out[k], w_out[k], p_out[k]) = (g, w, p);
+                own += g * w;
             }
             for &v in virt {
-                self.virt_bar[v] += r_bar;
+                self.virt_bar[v] += own;
             }
             for &i in core {
-                self.core_bar[i] -= r_bar;
+                self.core_bar[i] -= own;
+            }
+            // Each bra's coupling −Σ y_I w, bilinear in the two rows.
+            for r in 0..self.couplings.len() {
+                let at = r * rows + o;
+                let yb = &self.ys[at..at + m];
+                let mut coupling = self.couplings[r];
+                let mut bra = 0.0;
+                for (k, &l) in lambda.iter().enumerate() {
+                    let gb = yb[k] / (l + delta);
+                    self.gb[at + k] = gb;
+                    match pair {
+                        Pair::Single(c) => self.q[at + k] = -c * gb,
+                        Pair::Row(partner) => {
+                            self.q[at + k] -= 2.0 * gb;
+                            self.q[r * rows + partner * m + k] += gb;
+                        }
+                        Pair::Exchange => self.q[at + k] = -2.0 * gb,
+                    }
+                    coupling -= yb[k] * w_out[k];
+                    bra += gb * w_out[k];
+                }
+                self.couplings[r] = coupling;
+                for &v in virt {
+                    self.virt_bar[(1 + r) * nv + v] += bra;
+                }
+                for &i in core {
+                    self.core_bar[(1 + r) * nc + i] -= bra;
+                }
             }
         };
         let nb = b1 - b0;
