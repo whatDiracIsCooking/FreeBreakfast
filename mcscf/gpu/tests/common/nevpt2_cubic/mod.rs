@@ -26,6 +26,7 @@ use super::fd;
 
 pub mod b;
 pub mod point;
+pub mod straight;
 pub mod zc;
 
 /// `file` under the sets' directory, `tests/data/nevpt2_cubic_point/`.
