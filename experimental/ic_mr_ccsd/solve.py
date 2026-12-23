@@ -60,14 +60,15 @@ DIIS_REFERENCES = 3
 
 class Determinants:
     """The equations of `state` by `metric.py` and `hbar.py`, `order` as
-    the note's "Truncation" has it."""
+    the note's "Truncation" has it, `gno` and `scale` as `metric.basis`."""
 
-    def __init__(self, state: dict, order=None):
+    def __init__(self, state: dict, order=None, *, gno: bool = False, scale=None):
+        self.cut = {"gno": gno, "scale": scale}
         self.space = states.space(state)
         self.h, self.g, self.order = state["h"], state["g"], order
 
     def basis(self, ci, eta: float) -> metric.Basis:
-        return metric.basis(self.space, self.space.embed(ci), eta)
+        return metric.basis(self.space, self.space.embed(ci), eta, **self.cut)
 
     def residual(self, amps: dict, ci) -> dict:
         c = self.space.embed(ci)

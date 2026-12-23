@@ -1,0 +1,22 @@
+[
+{"order": "1", "scheme": "plain", "eta": 1e-06, "converged": true, "energies": [-7.64127184351, -3.82063592176, -3.82063592176], "error": 0.0, "kept": [62, 3, 3]},
+{"order": "1", "scheme": "gno", "eta": 1e-06, "converged": true, "energies": [-7.64127184351, -3.82063592176, -3.82063592176], "error": 0.0, "kept": [62, 3, 3]},
+{"order": "2", "scheme": "plain", "eta": 1e-06, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 1.8e-15, "kept": [62, 3, 3]},
+{"order": "2", "scheme": "gno", "eta": 1e-06, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 0.0, "kept": [62, 3, 3]},
+{"order": "exact", "scheme": "plain", "eta": 1e-06, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 5.3e-15, "kept": [62, 3, 3]},
+{"order": "exact", "scheme": "gno", "eta": 1e-06, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 3.6e-15, "kept": [62, 3, 3]},
+{"order": "exact", "scheme": "plain, absolute", "eta": 1e-06, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 5.3e-15, "kept": [62, 3, 3]},
+{"order": "exact", "scheme": "gno, absolute", "eta": 1e-06, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 3.6e-15, "kept": [62, 3, 3]},
+{"order": "exact", "scheme": "plain", "eta": 0.001, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 8.9e-15, "kept": [59, 3, 3]},
+{"order": "exact", "scheme": "gno", "eta": 0.001, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 8.9e-15, "kept": [59, 3, 3]},
+{"order": "exact", "scheme": "plain, absolute", "eta": 0.001, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 5.3e-15, "kept": [62, 3, 3]},
+{"order": "exact", "scheme": "gno, absolute", "eta": 0.001, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 3.6e-15, "kept": [62, 3, 3]},
+{"order": "exact", "scheme": "plain", "eta": 0.01, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 3.6e-15, "kept": [46, 3, 3]},
+{"order": "exact", "scheme": "gno", "eta": 0.01, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 1.8e-15, "kept": [54, 3, 3]},
+{"order": "exact", "scheme": "plain, absolute", "eta": 0.01, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 8.9e-15, "kept": [59, 3, 3]},
+{"order": "exact", "scheme": "gno, absolute", "eta": 0.01, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 8.9e-15, "kept": [59, 3, 3]},
+{"order": "exact", "scheme": "plain", "eta": 0.1, "converged": true, "energies": [-7.6412718017, -3.82063590119, -3.82063590119], "error": 6.9e-10, "kept": [30, 3, 3]},
+{"order": "exact", "scheme": "gno", "eta": 0.1, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 0.0, "kept": [34, 3, 3]},
+{"order": "exact", "scheme": "plain, absolute", "eta": 0.1, "converged": true, "energies": [-7.6412718017, -3.82063590119, -3.82063590119], "error": 6.9e-10, "kept": [40, 3, 3]},
+{"order": "exact", "scheme": "gno, absolute", "eta": 0.1, "converged": true, "energies": [-7.64127180239, -3.82063590119, -3.82063590119], "error": 0.0, "kept": [40, 3, 3]}
+]
