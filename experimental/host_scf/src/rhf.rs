@@ -40,9 +40,10 @@
 //!
 //! **A term of the caller's** enters at one place: the loop takes a
 //! turn's two-electron part `G` and its energy from one closure of `D`
-//! alone (the private `Turn`), so a density-dependent Fock term and its
-//! energy (#5662's hook) are a second addend there, and the residual and
-//! the DIIS are over the full `F`.
+//! alone (the private `Turn`), and a [`Hook`]'s matrix and energy are a
+//! second addend there, so `F = h + J − K/2 + V[D]`,
+//! `E = tr(D h) + ½ tr(D G) + E_term[D] + E_nuc`, and the residual and the
+//! DIIS are over the full `F` ([`crate::hook`] is the contract).
 
 use contracts::debug_requires;
 use faer::{Mat, MatRef};
@@ -56,6 +57,7 @@ use fb_integrals_host::v_potential_en::{point_charges, potential_en};
 use fb_io::sad::builtin_sad_density;
 use fb_stamps::{SadStampLookup, sad_density};
 
+use crate::hook::Hook;
 use crate::jk::{Fit, jk};
 use crate::linalg::{eigh, unpack_lower};
 
@@ -138,7 +140,14 @@ pub fn core_hamiltonian(basis: &BasisSet, molecule: &Molecule) -> Vec<f64> {
 /// The closed-shell DF-RHF of `molecule` in `basis`, fitted in `aux` (both
 /// placed `primitive_normalized()` on `molecule`, `basis` by name for the
 /// SAD stamps), with the one-electron Hamiltonian `core` (column-major
-/// `nao × nao`, symmetric; [`core_hamiltonian`] for `T + V`).
+/// `nao × nao`, symmetric; [`core_hamiltonian`] for `T + V`) and, if
+/// given, a caller's density-dependent term `hook`, called once per Fock
+/// build ([`crate::hook`]'s contract: its matrix is added to `F`, its
+/// number to the energy as it stands).
+///
+/// # Panics
+///
+/// If `hook` returns a matrix that is not `nao × nao`.
 ///
 /// # Errors
 ///
@@ -159,16 +168,29 @@ pub fn rhf(
     basis: &BasisSet,
     aux: &BasisSet,
     core: &[f64],
+    mut hook: Option<&mut Hook<'_>>,
     options: &Options,
 ) -> Result<Scf> {
     let fit = Fit::new(basis, aux)?;
-    let mut turn = |d: &[f64]| two_electron(&fit, d);
+    let mut turn = |d: &[f64]| {
+        let (mut g, mut energy) = two_electron(&fit, d);
+        if let Some(hook) = hook.as_mut() {
+            let (v, term) = hook(d);
+            assert_eq!(v.len(), g.len(), "the hook's matrix is nao × nao");
+            for (g, v) in g.iter_mut().zip(&v) {
+                *g += v;
+            }
+            energy += term;
+        }
+        (g, energy)
+    };
     let solved = solve(molecule, basis, core, options, &mut turn)?;
     Ok(solved.with_fit(fit))
 }
 
-/// A turn's two-electron part: from `D`, its Fock contribution `G` and its
-/// energy, which the loop adds to `h` and to `tr(D h)`.
+/// A turn's two-electron part and the hook's: from `D`, their Fock
+/// contribution and their energy, which the loop adds to `h` and to
+/// `tr(D h)`.
 type Turn<'a> = dyn FnMut(&[f64]) -> (Vec<f64>, f64) + 'a;
 
 /// `G = J − K/2` of `D` and its energy `½ tr(D G)`.

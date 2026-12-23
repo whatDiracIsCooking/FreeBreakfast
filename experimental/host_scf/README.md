@@ -256,8 +256,9 @@ past the bar.
 
 ### `rhf`
 
-The closed-shell DF-RHF: `rhf(molecule, basis, aux, core, &options) ->
-Result<Scf>`, `F = h + J − K/2` with `J`, `K` from `jk` over a `Fit` it
+The closed-shell DF-RHF: `rhf(molecule, basis, aux, core, hook,
+&options) -> Result<Scf>` (`hook` an `Option<&mut hook::Hook>`, `None`
+for the plain SCF; `### hook` below), `F = h + J − K/2` with `J`, `K` from `jk` over a `Fit` it
 builds, `core` the one-electron Hamiltonian as the caller's column-major
 `nao × nao` matrix. `core_hamiltonian(basis, molecule)` is `T + V` from
 `fb-integrals-host`; a prototype that replaces it (X2C, a fixed external
@@ -307,7 +308,81 @@ the whole test file runs in 0.14 s.
 
 ### `hook`
 
-Filled by #5662.
+What lets another prototype add a term to the SCF without touching it:
+`rhf`'s `hook` argument, an `Option<&mut Hook<'_>>`,
+
+```rust
+pub type Hook<'a> = dyn FnMut(&[f64]) -> (Vec<f64>, f64) + 'a;
+```
+
+**The contract**, the interface the solvation, relativistic and grid
+prototypes are written against:
+
+- Each Fock build calls the hook once with that build's `D` (column-major
+  `nao × nao`, symmetric, `2 C_occ C_occᵀ`). It returns the term's Fock
+  contribution `V[D]` (column-major `nao × nao`, symmetric; a wrong size
+  panics) and **its energy as the callee defines it**, `E_term[D]`. The
+  SCF adds `V` to `F = h + J − K/2` and `E_term` to
+  `tr(D h) + ½ tr(D G) + E_nuc`, nothing else; the DIIS residual is over
+  the full `F`, so the term converges with the rest, and `Scf::fock` and
+  `Scf::energy` include it.
+- **Who owns which ½: the callee, every one.** The SCF never forms
+  `tr(D V)` of a hook's matrix. A fixed field's energy is `tr(D V)` (no
+  ½), a reaction field's `½ tr(D V[D])` (a self-interaction's ½). For the
+  SCF's point to be stationary, `V` must be `∂E_term/∂D`.
+- **A nuclear part is the callee's too**: the term's constant (the
+  charges' energy with the nuclei, a reaction field's nuclear share) is
+  folded into the number it returns; there is no third argument, and the
+  SCF's `E_nuc` is the molecule's alone.
+- **A fixed one-electron term needs no hook**: it is added to `core`
+  (and its constant to the result by the caller).
+- The hook is an `FnMut`, so it may keep state between builds; it is not
+  called at an extrapolated density, only at the `D` each `F` is built
+  from.
+
+| Item | What |
+|------|------|
+| `Hook<'a>` | the callee's type, above |
+| `fixed(matrix, constant)` | a density-independent term as a hook: `V = matrix`, `E = tr(D V) + constant` |
+| `Embedding::new(basis, molecule, charges)` | point charges' `potential` (`fb_integrals_host::potential_en` over them, `nao × nao`) and `nuclear`, `Σ Z_A q_i / \|R_A − r_i\|`; no charge-charge energy, as PySCF's `qmmm.mm_charge` |
+| `Embedding::hook()` | `fixed(potential, nuclear)` |
+| `quadratic(m, n, λ)` | `V = λ M D M`, `E = λ/2 tr(D M D M)`, `M` fixed symmetric |
+| `overlap_toy(s, n, λ)` | `quadratic` in `M = S`, the issue's toy, whose response kernel `λ S δD S` #5663 takes |
+
+**The overlap toy is constant on the SCF's densities.** A closed-shell
+`D` has `(D S)² = 2 D S`, so `λ/2 tr(D S D S) = λ N` at every one, and
+`λ S D S` is `2λ` on the occupied space, zero on the virtual: it shifts the
+occupied orbital energies by `2λ` and leaves `D` the plain SCF's. Its
+checks pass, and check the seam and the ½ (`E_term = λ N` to 1e-10), but
+cannot fail on stationarity; the same checks are therefore also run on
+`quadratic` in the seeded charges' potential over its largest element,
+a term that moves `D`. A response density has an occupied-virtual block,
+so the toy's kernel is not trivial in #5663.
+
+**The checks** (`tests/hook.rs`, against `reference/hook.py`: six seeded
+point charges per molecule, each 4 to 8 bohr from the nearest atom,
+charges uniform in [-1, 1), and PySCF's `qmmm.mm_charge` over
+`scf.RHF(mol).density_fit(…)` converged as `rhf.py`'s, to 200 cycles,
+which runs in 0.6 s):
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the embedded energy of each molecule, `core + V` route and hook route, vs the golden | 1e-8 Eh | 2.2e-12 (h2s) |
+| the two routes against each other | 1e-10 Eh | 1.4e-12 (h2s) |
+| `F = h + J − K/2 + V[D]` of the returned `D`, both toys | 1e-12 | 1.4e-14 |
+| `Cᵀ (F D S − S D F) C`, both toys (nmo × the SCF's tolerance: an orthogonal turn of the SCF's residual) | 2.4e-8 to 3.8e-8 | 1.6e-9 (h2s, potential term) |
+| the central difference (step 1e-4) of the energy along a seeded unit occupied-virtual rotation `C exp(tK)`, overlap toy λ = 0.1 | 1e-7 | 3.4e-9 (h2s) |
+| the same, `quadratic` in the charges' potential, λ = 0.05 | 1e-7 | 7.1e-9 (h2s) |
+| the overlap toy's `E_term − λ N`; `E − E_plain − λ N` | 1e-10; 1e-8 | 0 to print precision |
+| the potential term's slope at the plain SCF's orbitals (the check bites) | > 1e-5 | 1.0e-4 to 7.1e-3 |
+
+| Molecule | E embedded | E_nuc,mm | builds (both routes; PySCF's cycles) |
+|----------|-----------|----------|--------------------------------------|
+| water | −76.021565981087 | +2.943050 | 17 (41) |
+| formaldehyde | −113.876185031259 | +0.767902 | 18 (55) |
+| h2s | −398.708082183372 | −5.782348 | 15 (41) |
+
+The whole test file runs in 0.8 s in debug on the 4-core cloud container.
 
 ### `cphf`
 

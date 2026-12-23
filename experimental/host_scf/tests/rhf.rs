@@ -70,7 +70,15 @@ fn energy_and_density_match_pyscf() {
         assert!(!basis.name().is_empty(), "{}", test.name);
 
         let start = Instant::now();
-        let scf = rhf(&test.molecule, &basis, &aux, &core, &Options::default()).unwrap();
+        let scf = rhf(
+            &test.molecule,
+            &basis,
+            &aux,
+            &core,
+            None,
+            &Options::default(),
+        )
+        .unwrap();
         let seconds = start.elapsed().as_secs_f64();
 
         let golden = molecules::read_json(&format!("rhf/{}.json", test.name)).unwrap();
@@ -155,7 +163,7 @@ fn too_few_iterations_is_an_error() {
         max_iterations: 3,
         ..Options::default()
     };
-    let error = rhf(&test.molecule, &basis, &aux, &core, &options).unwrap_err();
+    let error = rhf(&test.molecule, &basis, &aux, &core, None, &options).unwrap_err();
     println!("{error}");
     assert!(error.to_string().contains("did not converge"), "{error}");
 }
@@ -167,5 +175,5 @@ fn an_open_shell_is_refused() {
     let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
     let core = core_hamiltonian(&basis, &test.molecule);
     let cation = fb_basis::molecule::Molecule::new(test.molecule.atoms().to_vec(), 1, 2);
-    assert!(rhf(&cation, &basis, &aux, &core, &Options::default()).is_err());
+    assert!(rhf(&cation, &basis, &aux, &core, None, &Options::default()).is_err());
 }
