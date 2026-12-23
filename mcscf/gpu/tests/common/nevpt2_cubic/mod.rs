@@ -9,7 +9,8 @@
 //! the device binary's `nevpt2_cubic_<set>_device` ([`command`]), its files
 //! `tests/data/nevpt2_cubic_point/<set>.json`, the set's [`Manifest`], and
 //! `<set>_*.npy` ([`path`]). A later set lists `point.json` among its
-//! inputs, so writing the point again stales every set.
+//! inputs, so writing the point again stales every set. The QD points and
+//! their sets are [`qd`]'s.
 
 #![allow(
     clippy::disallowed_macros,
@@ -28,6 +29,7 @@ pub mod b;
 pub mod b_shares;
 pub mod multiplier;
 pub mod point;
+pub mod qd;
 pub mod responses;
 pub mod skeleton;
 pub mod straight;

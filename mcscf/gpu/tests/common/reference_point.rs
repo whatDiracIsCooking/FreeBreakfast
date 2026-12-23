@@ -30,6 +30,11 @@
 //!   1e-10, then [`Physical::along`] combines each input along a
 //!   coordinate's row Q (q = Σ_x Q_x R_x, every input linear in the
 //!   displacement) and hands them to `hessian_tangents::tangents`.
+//! - **Over a state average** ([`Physical::sa`]): the same at the point's
+//!   roots and weights, the walk's right-hand sides those of every root
+//!   and of Θ, the rotating pairs' (`zvector::rotating_pairs`), the block
+//!   solve over the roots with Θ, and `hessian_tangents::qd_tangents` in
+//!   place of `tangents`, ċ_r = ξ_r + Σ_s θ_sr c_s.
 
 use std::path::{Path, PathBuf};
 
@@ -48,8 +53,10 @@ use fb_integrals_host::one_electron_derivative::{
 };
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::{self, Point, Stacks};
-use fb_mcscf::nevpt2::hessian_tangents::{tangents, tangents_scratch};
-use fb_mcscf::zvector::{BlockSpans, Lambda};
+use fb_mcscf::nevpt2::hessian_tangents::{
+    qd_tangents, qd_tangents_scratch, tangents, tangents_scratch,
+};
+use fb_mcscf::zvector::{BlockSpans, Lambda, rotating_pairs};
 use serde_json::Value;
 
 use super::pyscf_rows;
@@ -197,8 +204,9 @@ pub fn one_electron<E>(s: &Shared<E>) -> (Vec<f64>, Vec<f64>) {
 /// What [`Physical::run`] reads off the point, every Cartesian
 /// coordinate's: the derivative's MO integrals (h^x and τ^x `n_mo²` a
 /// coordinate, W^x `n_aux n_mo²`), the CP columns (λ_o over the packed
-/// pairs, λ_c over the determinants), each column's products and
-/// unreduced residual.
+/// pairs, λ_c over every root's determinants, root r's at `r dim` of a
+/// coordinate, and Θ, a rotating pair each, none at one root), each
+/// column's products and unreduced residual.
 #[derive(Default)]
 pub struct Inputs {
     pub h_x: Vec<f64>,
@@ -206,13 +214,14 @@ pub struct Inputs {
     pub w: Vec<f64>,
     pub z_o: Vec<f64>,
     pub z_c: Vec<f64>,
+    pub theta: Vec<f64>,
     pub products: Vec<usize>,
     pub residuals: Vec<f64>,
 }
 
 /// The total tangent along each of a set of coordinates
 /// ([`Physical::along`]): ḣ and κ `n_mo²` a coordinate (κ column-major),
-/// Ḃ `n_aux n_mo²` in B_MO's layout, ċ the determinants.
+/// Ḃ `n_aux n_mo²` in B_MO's layout, ċ every root's determinants.
 #[derive(Default)]
 pub struct Tangent {
     pub h_dot: Vec<f64>,
@@ -224,10 +233,38 @@ pub struct Tangent {
     pub max_kappa_oo: f64,
 }
 
+impl Tangent {
+    /// Along the Cartesian direction `d` of a run of every Cartesian
+    /// coordinate's (`3 n_atom` blocks a stack, `d` one weight a block):
+    /// Σ_A d_A t_A, every input linear in the displacement.
+    pub fn along(&self, d: &[f64]) -> Tangent {
+        let n3 = d.len();
+        let combine = |from: &[f64]| -> Vec<f64> {
+            let per = from.len() / n3;
+            let mut out = vec![0.0; per];
+            for (x, w) in d.iter().enumerate() {
+                for (o, v) in out.iter_mut().zip(&from[x * per..(x + 1) * per]) {
+                    *o += w * v;
+                }
+            }
+            out
+        };
+        Tangent {
+            h_dot: combine(&self.h_dot),
+            b_dot: combine(&self.b_dot),
+            kappa: combine(&self.kappa),
+            c_dot: combine(&self.c_dot),
+            recorded: self.recorded,
+            max_kappa_oo: self.max_kappa_oo,
+        }
+    }
+}
+
 /// The tenants and buffers of the physical tangents past [`water::Sa`]'s:
 /// the derivative's walk and the block solve laid out for every atom in
-/// one run and every coordinate in one batch, `tangents`' scratch at
-/// `3 n_atom` coordinates, and on gpu0 M¹, the inputs and the stacks.
+/// one run and every coordinate in one batch, `tangents`' scratch (over a
+/// state average `qd_tangents`') at `3 n_atom` coordinates, and on gpu0
+/// M¹, the inputs and the stacks.
 pub struct Physical {
     walk: Option<derivative::Spans>,
     block: Option<BlockSpans>,
@@ -241,6 +278,8 @@ pub struct Physical {
     pub h_dot: DeviceBuf<f64>,
     pub b_dot: DeviceBuf<f64>,
     pub kappa: DeviceBuf<f64>,
+    /// ċ over a state average, `qd_tangents`' (empty at one root).
+    c_dot: DeviceBuf<f64>,
     /// The host end of every read and upload, and `tangents`'.
     pub host: Option<PinnedBuf<f64>>,
 }
@@ -261,14 +300,28 @@ pub fn least<E>(s: &Shared<E>) -> (usize, usize) {
 
 impl Physical {
     /// The tenants after what `device` and `pinned` hold, and the buffers
-    /// from `budget`.
+    /// from `budget`, at one root.
     ///
     /// # Errors
-    /// The sigma's sizing's and `tangents_scratch`'s.
+    /// [`Physical::sa`]'s.
     pub fn new<E>(
         s: &Shared<E>,
         budget: &Budget<'_>,
+        layouts: (&mut Layout, &mut Layout),
+    ) -> Result<Physical> {
+        Physical::sa(s, budget, layouts, 1)
+    }
+
+    /// [`Physical::new`] over a state average of `roots` roots.
+    ///
+    /// # Errors
+    /// The sigma's sizing's and `tangents_scratch`'s, or over a state
+    /// average `qd_tangents_scratch`'s.
+    pub fn sa<E>(
+        s: &Shared<E>,
+        budget: &Budget<'_>,
         (device, pinned): (&mut Layout, &mut Layout),
+        roots: usize,
     ) -> Result<Physical> {
         let w = &s.water;
         let f = s.functional();
@@ -276,10 +329,18 @@ impl Physical {
         let (dim, count) = (s.dim(), s.count());
         let n3 = 3 * w.molecule.natoms() as usize;
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
-        let walk =
-            derivative::Spans::new((device, pinned), &s.dims, &sizing, (m, nc, a), (1, n3 / 3));
-        let block = BlockSpans::new(device, pinned, (count, 1, dim), 1);
-        let (need, host) = tangents_scratch(&f, dim, n3)?;
+        let walk = derivative::Spans::new(
+            (device, pinned),
+            &s.dims,
+            &sizing,
+            (m, nc, a),
+            (roots, n3 / 3),
+        );
+        let block = BlockSpans::new(device, pinned, (count, roots, dim), 1);
+        let (need, host) = match roots {
+            1 => tangents_scratch(&f, dim, n3)?,
+            _ => qd_tangents_scratch(&f, dim, roots, n3)?,
+        };
         let scratch = device.span(need);
         let dev = |len: usize| budget.device(0, len.max(1));
         let (m2, qm2) = (m * m, q * m * m);
@@ -292,11 +353,12 @@ impl Physical {
             tau: dev(n3 * m2),
             w: dev(n3 * qm2),
             z_o: dev(n3 * count),
-            z_c: dev(n3 * dim),
+            z_c: dev(n3 * roots * dim),
             h_dot: dev(n3 * m2),
             b_dot: dev(n3 * qm2),
             kappa: dev(n3 * m2),
-            host: Some(budget.pinned(0, host.max(n3 * qm2).max(3 * q * q))),
+            c_dot: dev(if roots > 1 { n3 * roots * dim } else { 0 }),
+            host: Some(budget.pinned(0, host.max(n3 * qm2).max(3 * q * q).max(n3 * roots * dim))),
         })
     }
 
@@ -335,8 +397,8 @@ impl Physical {
     }
 
     /// Every Cartesian coordinate's inputs at the point `p` (the module's
-    /// "t per coordinate"): the right-hand sides and the MO integrals'
-    /// derivatives in one run of every atom, then the CP columns.
+    /// "t per coordinate", over its roots): the right-hand sides and the MO
+    /// integrals' derivatives in one run of every atom, then the CP columns.
     ///
     /// # Errors
     /// The walk's, the solve's, an upload's or a read's.
@@ -351,6 +413,10 @@ impl Physical {
         let w = &s.water;
         let (m, q) = (w.n_mo, s.dims.n_aux);
         let (dim, count) = (s.dim(), s.count());
+        let (nr, n_rot) = (
+            p.weights.len(),
+            rotating_pairs(p.weights).filter(|&r| r).count(),
+        );
         let n_atom = w.molecule.natoms() as usize;
         let n3 = 3 * n_atom;
         let (m2, qm2) = (m * m, q * m * m);
@@ -368,11 +434,12 @@ impl Physical {
             roots: p.roots,
             weights: p.weights,
         };
-        let (mut fock_x, mut rhs_o, mut rhs_c, mut ham) = (
+        let (mut fock_x, mut rhs_o, mut rhs_c, mut rhs_t, mut ham) = (
             vec![0.0; n3 * m2],
             vec![0.0; n3 * count],
-            vec![0.0; n3 * dim],
-            vec![0.0; n3],
+            vec![0.0; n3 * nr * dim],
+            vec![0.0; n3 * n_rot],
+            vec![0.0; n3 * nr * nr],
         );
         walk.run(
             manager,
@@ -387,7 +454,7 @@ impl Physical {
                 fock: &mut fock_x,
                 rhs_orbital: &mut rhs_o,
                 rhs_ci: &mut rhs_c,
-                rhs_theta: &mut [],
+                rhs_theta: &mut rhs_t,
                 hamiltonian: &mut ham,
             },
         )?;
@@ -407,7 +474,8 @@ impl Physical {
         )?;
         let mut got = Inputs {
             z_o: vec![0.0; n3 * count],
-            z_c: vec![0.0; n3 * dim],
+            z_c: vec![0.0; n3 * nr * dim],
+            theta: vec![0.0; n3 * n_rot],
             products: vec![0; n3],
             residuals: vec![0.0; n3],
             ..Inputs::default()
@@ -416,7 +484,7 @@ impl Physical {
         block.solve(
             held,
             p.relaxed,
-            (&rhs_o, &rhs_c, &[]),
+            (&rhs_o, &rhs_c, &rhs_t),
             &p.diagonal,
             water::TOLERANCE,
             None,
@@ -424,7 +492,7 @@ impl Physical {
             &mut Lambda {
                 orbital: &mut got.z_o,
                 ci: &mut got.z_c,
-                theta: &mut [],
+                theta: &mut got.theta,
                 products: &mut got.products,
                 residuals: &mut got.residuals,
             },
@@ -447,13 +515,14 @@ impl Physical {
     /// t along each of `rows` (each `3 n_atom` long, a coordinate q =
     /// Σ_x Q_x R_x) at the point `p` from the Cartesian `inputs`: each
     /// input combined on the host along the row, up, and
-    /// `hessian_tangents::tangents` over the run of `rows.len()`
-    /// coordinates under SC's rule in `scratch` ([`Physical::scratch`]'s);
-    /// the stacks on gpu0 ([`Physical`]'s
+    /// `hessian_tangents::tangents` (over a state average `qd_tangents`
+    /// at the point's weights and energies, Θ the CP columns') over the
+    /// run of `rows.len()` coordinates under SC's rule in `scratch`
+    /// ([`Physical::scratch`]'s); the stacks on gpu0 ([`Physical`]'s
     /// `h_dot`, `b_dot`, `kappa`, the rows' first) and read back.
     ///
     /// # Errors
-    /// `tangents`' and an upload's or a read's.
+    /// `tangents`' or `qd_tangents`', and an upload's or a read's.
     #[allow(
         clippy::too_many_arguments,
         reason = "the point, the inputs, the rows and the scratch"
@@ -470,6 +539,7 @@ impl Physical {
         let f = s.functional();
         let (m, q) = (f.n_mo(), f.counts.aux);
         let (dim, count) = (s.dim(), s.count());
+        let nr = p.weights.len();
         let (m2, qm2, k) = (m * m, q * m * m, rows.len());
         let combine = |from: &[f64], per: usize| -> Vec<f64> {
             let mut out = vec![0.0; k * per];
@@ -490,9 +560,51 @@ impl Physical {
             (&inputs.tau, m2, &mut self.tau),
             (&inputs.w, qm2, &mut self.w),
             (&inputs.z_o, count, &mut self.z_o),
-            (&inputs.z_c, dim, &mut self.z_c),
+            (&inputs.z_c, nr * dim, &mut self.z_c),
         ] {
             Self::up(held, &mut self.host, &combine(from, per), to)?;
+        }
+        if nr > 1 {
+            let cp = combine(
+                &inputs.theta,
+                rotating_pairs(p.weights).filter(|&r| r).count(),
+            );
+            let response = qd_tangents(
+                held.gpu(0),
+                &f,
+                (p.weights, &p.energies),
+                (p.h_mo, p.b_mo),
+                p.sets,
+                &p.roots,
+                (
+                    part(&self.h_x, 0, k * m2),
+                    part(&self.tau, 0, k * m2),
+                    part(&self.w, 0, k * qm2),
+                ),
+                (
+                    part(&self.z_o, 0, k * count),
+                    part(&self.z_c, 0, k * nr * dim),
+                    &cp,
+                    None,
+                ),
+                (0, false),
+                (
+                    &mut part_mut(&mut self.h_dot, 0, k * m2),
+                    &mut part_mut(&mut self.b_dot, 0, k * qm2),
+                    &mut part_mut(&mut self.c_dot, 0, k * nr * dim),
+                    &mut part_mut(&mut self.kappa, 0, k * m2),
+                ),
+                &mut self.host,
+                scratch,
+            )?;
+            return Ok(Tangent {
+                h_dot: Self::down(held, &mut self.host, &self.h_dot, k * m2)?,
+                b_dot: Self::down(held, &mut self.host, &self.b_dot, k * qm2)?,
+                kappa: Self::down(held, &mut self.host, &self.kappa, k * m2)?,
+                c_dot: Self::down(held, &mut self.host, &self.c_dot, k * nr * dim)?,
+                recorded: response.inactive.degenerate.len(),
+                max_kappa_oo: response.inactive.max_kappa_oo,
+            });
         }
         let response = tangents(
             held.gpu(0),

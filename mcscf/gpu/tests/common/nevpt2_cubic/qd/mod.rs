@@ -1,0 +1,6 @@
+//! The NEVPT2 cubic harness's quasi-degenerate points (`docs/nevpt2_cubic.md`,
+//! "A QD state"): one file a set, shared by the regimes, a set's regime in
+//! its name, `qd_<unequal|equal|dynamic|doublet>_<set>` (the parent's
+//! [`super::Manifest`] and [`super::path`]). The mod lines are a registry.
+
+pub mod point;

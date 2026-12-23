@@ -7,7 +7,8 @@
 //!   (`tests/data/h2o_skew.xyz`), Cs (planar), cc-pVDZ / cc-pVDZ-JKFIT (24
 //!   AOs, 116 aux functions), CAS(4,4) over the SCF's orbitals [2, 3, 5,
 //!   6], 3 core and 17 virtual orbitals; or [`DOUBLET`], the skew water
-//!   cation's lowest doublet ([`Point::on`]). Every electron correlated,
+//!   cation's lowest doublet ([`Point::on`]); [`H2CO`] is the QD points'
+//!   (`super::qd`). Every electron correlated,
 //!   one root, the Schwarz screen off (`water::run_on`'s manager), so no
 //!   shell pair enters or leaves between displacements.
 //! - **The point** ([`Point::build`]): the one-root DF-CASSCF solved in the
@@ -110,6 +111,20 @@ pub const DOUBLET: Case = Case {
     electrons: (3, 2),
 };
 
+/// The skew H₂CO: `scf.json`'s `h2co_skew_ccpvdz` (`tests/data/h2co_skew.xyz`),
+/// C₁, cc-pVDZ / cc-pVDZ-JKFIT (38 AOs), CAS(4,3) over the frontier
+/// orbitals, 6 core and 29 virtual, the QD points' (`super::qd`), from
+/// `nevpt2_points/`' SA-3 solve at weights (0.5, 0.3, 0.2).
+pub const H2CO: Case = Case {
+    name: "h2co_skew_ccpvdz",
+    start: "nevpt2_points/scf_h2co_skew_ccpvdz_core6_cas3_2a2b_w0.5-0.3-0.2",
+    bases: BASES,
+    documents: ("basis/cc-pVDZ.json", "aux_basis/cc-pVDZ-JKFIT.json"),
+    geometry: ("h2co_skew.xyz", 0, 1),
+    space: (6, 3),
+    electrons: (2, 2),
+};
+
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data")
 }
@@ -164,6 +179,69 @@ impl Case {
             place(fb_io::basis::resolve_basis(self.bases.0).unwrap()),
             place(fb_io::basis::resolve_aux_basis(self.bases.1).unwrap()),
         )
+    }
+
+    /// The orbital inputs at `at`'s R₀ + `r` (bohr, `3 A + k`) and the
+    /// orbital parameters `kappa` ([`Point::inputs_at`]'s, `at` the point's
+    /// R₀ and C₀): one plan at R for B; the root left empty.
+    ///
+    /// # Panics
+    /// If the plan fails.
+    pub fn moved(&self, at: &Water, r: &[f64], kappa: &[f64]) -> Inputs {
+        let w = at;
+        let (n, m) = (w.c.len() / w.n_mo, w.n_mo);
+        let atoms: Vec<Atom> = (w.molecule.atoms().iter().enumerate())
+            .map(|(a, atom)| Atom {
+                position: Double3 {
+                    x: atom.position.x + r[3 * a],
+                    y: atom.position.y + r[3 * a + 1],
+                    z: atom.position.z + r[3 * a + 2],
+                },
+                ..*atom
+            })
+            .collect();
+        let molecule = Molecule::new(atoms, w.molecule.charge(), w.molecule.multiplicity());
+        let (basis, aux) = self.bases(&molecule);
+        let s = square(&fb_integrals_host::s_overlap::overlap(&basis), n);
+        let carried = mul(&w.c, (m, n), true, &mul(&s, (n, n), false, &w.c, m), m);
+        let connected = mul(&w.c, (n, m), false, &inverse_sqrt(&carried, m), m);
+        let c = rotated(&connected, n, m, kappa, 1.0);
+
+        // O = (L₀⁻¹ M L₀⁻ᵀ)^−½ L₀⁻¹ L.
+        let (_, aux0) = self.bases(&w.molecule);
+        let q = aux.nao_sphe() as usize;
+        let metric = |aux: &BasisSet| square(&fb_integrals_host::df_metric::metric(aux), q);
+        let l0_inv = lower_inverse(&cholesky(&metric(&aux0), q), q);
+        let moved = metric(&aux);
+        let turned = mul(
+            &l0_inv,
+            (q, q),
+            false,
+            &mul(&moved, (q, q), false, &transpose(&l0_inv, q), q),
+            q,
+        );
+        let gauge = mul(
+            &inverse_sqrt(&turned, q),
+            (q, q),
+            false,
+            &mul(&l0_inv, (q, q), false, &cholesky(&moved, q), q),
+            q,
+        );
+
+        let water = self.water_at(molecule, c);
+        let h_mo = water::host_h_mo(n, &water.h, &water.c, m);
+        let e_nuc = water.e_nuc;
+        let c = water.c.clone();
+        let plan = water::run_on(water, self.bases, MovedB, ());
+        let b = plan.output(MovedB).b.clone();
+        let b_mo = mul(&gauge, (q, q), false, &b, m * m);
+        Inputs {
+            c,
+            h_mo,
+            b_mo,
+            root: Vec::new(),
+            e_nuc,
+        }
     }
 
     /// The case at `molecule` with the orbitals `c` (`n_ao × n_mo`): the AO
@@ -378,26 +456,7 @@ impl Point {
     /// (`n_mo²`, column-major, κ_nr + κ_oo) and ċ, and t_d = Σ_A d_A t_A,
     /// its ḣ and Ḃ, every input linear in the displacement.
     pub fn along(&self, d: &[f64]) -> Tangent {
-        let t = &self.tangents;
-        let n3 = self.coordinates();
-        let combine = |from: &[f64]| -> Vec<f64> {
-            let per = from.len() / n3;
-            let mut out = vec![0.0; per];
-            for (x, w) in d.iter().enumerate() {
-                for (o, v) in out.iter_mut().zip(&from[x * per..(x + 1) * per]) {
-                    *o += w * v;
-                }
-            }
-            out
-        };
-        Tangent {
-            h_dot: combine(&t.h_dot),
-            b_dot: combine(&t.b_dot),
-            kappa: combine(&t.kappa),
-            c_dot: combine(&t.c_dot),
-            recorded: t.recorded,
-            max_kappa_oo: t.max_kappa_oo,
-        }
+        self.tangents.along(d)
     }
 
     /// The case at R₀ + `r` (bohr, `3 A + k`) with the orbitals `c`
@@ -426,53 +485,7 @@ impl Point {
     /// # Panics
     /// If the plan fails.
     pub fn inputs_at(&self, r: &[f64], (kappa, c_dot): (&[f64], &[f64])) -> Inputs {
-        let w = &self.water;
-        let (n, m) = (w.c.len() / w.n_mo, w.n_mo);
-        let atoms: Vec<Atom> = (w.molecule.atoms().iter().enumerate())
-            .map(|(a, atom)| Atom {
-                position: Double3 {
-                    x: atom.position.x + r[3 * a],
-                    y: atom.position.y + r[3 * a + 1],
-                    z: atom.position.z + r[3 * a + 2],
-                },
-                ..*atom
-            })
-            .collect();
-        let molecule = Molecule::new(atoms, w.molecule.charge(), w.molecule.multiplicity());
-        let (basis, aux) = self.case.bases(&molecule);
-        let s = square(&fb_integrals_host::s_overlap::overlap(&basis), n);
-        let carried = mul(&w.c, (m, n), true, &mul(&s, (n, n), false, &w.c, m), m);
-        let connected = mul(&w.c, (n, m), false, &inverse_sqrt(&carried, m), m);
-        let c = rotated(&connected, n, m, kappa, 1.0);
-
-        // O = (L₀⁻¹ M L₀⁻ᵀ)^−½ L₀⁻¹ L.
-        let (_, aux0) = self.case.bases(&w.molecule);
-        let q = aux.nao_sphe() as usize;
-        let metric = |aux: &BasisSet| square(&fb_integrals_host::df_metric::metric(aux), q);
-        let l0_inv = lower_inverse(&cholesky(&metric(&aux0), q), q);
-        let moved = metric(&aux);
-        let turned = mul(
-            &l0_inv,
-            (q, q),
-            false,
-            &mul(&moved, (q, q), false, &transpose(&l0_inv, q), q),
-            q,
-        );
-        let gauge = mul(
-            &inverse_sqrt(&turned, q),
-            (q, q),
-            false,
-            &mul(&l0_inv, (q, q), false, &cholesky(&moved, q), q),
-            q,
-        );
-
-        let water = self.case.water_at(molecule, c);
-        let h_mo = water::host_h_mo(n, &water.h, &water.c, m);
-        let e_nuc = water.e_nuc;
-        let c = water.c.clone();
-        let plan = water::run_on(water, self.case.bases, MovedB, ());
-        let b = plan.output(MovedB).b.clone();
-        let b_mo = mul(&gauge, (q, q), false, &b, m * m);
+        let moved = self.case.moved(&self.water, r, kappa);
 
         // e^𝒦 c: c cos|u| + û sin|u|, u = ċ − (c·ċ) c.
         let along: f64 = self.root.iter().zip(c_dot).map(|(a, b)| a * b).sum();
@@ -487,13 +500,7 @@ impl Point {
         let root = (self.root.iter().zip(&u))
             .map(|(c, u)| cos * c + sinc * u)
             .collect();
-        Inputs {
-            c,
-            h_mo,
-            b_mo,
-            root,
-            e_nuc,
-        }
+        Inputs { root, ..moved }
     }
 }
 
