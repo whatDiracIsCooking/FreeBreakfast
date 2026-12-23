@@ -85,7 +85,64 @@ thread; a module's parallelism is its own rayon tasks. Its unit tests hold
 
 ### `three_center`
 
-Filled by #5658.
+`(μν|P)` between an orbital and an aux set, spherical on all three
+indices, by McMurchie-Davidson: the pair's Hermite expansion carried to
+its two shells' harmonics once per primitive pair, the aux shell taken
+directly in its harmonics by Hobson's theorem (as `fb-integrals-host`'s
+metric), and one loop for every class: orbital shells through g
+(`MAX_MOMENTUM`), aux shells through l = 8 (`AUX_MAX_MOMENTUM`), the
+tree's limits, Boys order 16 of the 20 its tables reach. An aux set is a
+`BasisSet` like any other, so an all-s set of arbitrary exponents and
+centres is the same call. The Boys function is `fb-integrals-host`'s
+source, symlinked into `src/three_center/` as `experimental/relativistic`'s
+`pvp` links it; the Hermite expansion and the Hermite Coulomb table are
+that crate's private ones, copied under their own names. All three are
+`pub(crate)`, with the shell data, for `three_center_gradient`.
+
+Three entry points:
+
+| Function | What |
+|----------|------|
+| `tensor_into(basis, aux, out)` | the tensor into a caller's buffer of `pair_count(nao) × naux` |
+| `contract_density(basis, aux, d)` | `v_P = Σ_μν (μν\|P) D_μν`, any column-major `nao × nao` `D` (not assumed symmetric) |
+| `contract_aux(basis, aux, q)` | `F_μν = Σ_P (μν\|P) q_P`, the column-major `nao × nao` symmetric `F` |
+
+**The layout.** The pair `(μ, ν)`, `ν <= μ`, is `k = lower_index(μ, ν) =
+μ (μ + 1) / 2 + ν`, `pair_count(nao) = nao (nao + 1) / 2` of them, and
+`(μν|P)` is at `k * naux + P`: each pair's `naux` values contiguous. That
+is the `npairs × naux` matrix row-major, which is the column-major
+`naux × npairs` block `linalg::solve_lower` takes as it is, so `jk`'s
+`B = L⁻¹ (P|μν)` is solved in place in the tensor's own buffer.
+
+**The tasks.** One rayon task per shell pair `A >= B`. The tensor's rows
+of a shell `A` are one contiguous run of the buffer, written from that
+row's pair blocks; the contractions fold each pair's block into a partial
+result and sum the partials in shell order, so no result depends on the
+thread count. Nothing is screened.
+
+**The checks** (`tests/three_center.rs`, against `reference/three_center.py`,
+which runs in 0.1 s):
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the tensor of each molecule vs `int3c2e`, of the largest element | 1e-10 | 3.0e-14 (formaldehyde) |
+| a seeded all-s set, 24 off-atom centres per molecule (exponents log-uniform in 0.05–20, at least 0.7 bohr from an atom), on ghost atoms | 1e-10 | 4.3e-14 (water) |
+| water in `three_center.py`'s own sets, orbital s–g with one contracted d, aux s through l = 8 on O and s, f, l = 8 on H (nao 56, naux 131) | 1e-10 | 2.5e-14 |
+| both contractions vs the tensor contracted at seeded random `D` (not symmetric) and `q`, of the largest element | 1e-12 | 1.5e-15 (formaldehyde's `v`) |
+
+**The time of one build** (`tensor_into`, timed by the tests' own clock in
+each build, on the 4-core cloud container; the debug build is this crate at
+opt-level 1, its dependencies at 3):
+
+| Molecule | nao | naux | debug, 1 thread | debug, 4 | release, 1 | release, 4 |
+|----------|-----|------|-----------------|----------|------------|------------|
+| water | 24 | 116 | 0.018 s | 0.005 s | 0.013 s | 0.004 s |
+| formaldehyde | 38 | 186 | 0.076 s | 0.021 s | 0.050 s | 0.017 s |
+| h2s | 28 | 158 | 0.068 s | 0.029 s | 0.076 s | 0.014 s |
+
+The debug build is as fast as the release one here, so the later
+modules' tests can build a tensor per finite-difference step freely: the
+whole test file runs in 0.23 s in debug.
 
 ### `three_center_gradient`
 
