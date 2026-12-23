@@ -2,7 +2,7 @@
 //! the README's "The cavity", "The switching function" and "What a point
 //! carries", `pyscf.solvent.pcm.gen_surface`'s `SWIG` scheme.
 
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_2_PI, PI};
 
 use contracts::debug_requires;
 use fb_basis::molecule::Molecule;
@@ -158,6 +158,11 @@ impl Surface {
         Ok(surface)
     }
 
+    /// `S_PP = ζ_P √(2/π)/F_P`, the charge at `p` with itself.
+    pub(crate) fn self_interaction(&self, p: usize) -> f64 {
+        self.zetas[p] * FRAC_2_PI.sqrt() / self.switching[p]
+    }
+
     /// The point count.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -226,6 +231,38 @@ fn switch(x: f64) -> f64 {
     } else {
         x * x * x * (10.0 - 15.0 * x + 6.0 * x * x)
     }
+}
+
+/// `∂ ln F_P/∂R_A` of `surface`'s points, `3 natoms` values per point:
+/// `h'(x_PJ)/(h(x_PJ) R_sw,J)` along `r_P − R_J` on the owner, which carries
+/// the point, and its negative on `J`.
+pub(crate) fn log_switching_gradient(
+    molecule: &Molecule,
+    surface: &Surface,
+    options: &Options,
+) -> Result<Vec<f64>> {
+    let spheres = spheres(molecule, options)?;
+    let size = 3 * spheres.len();
+    let mut out = vec![0.0; size * surface.len()];
+    for (p, row) in out.chunks_exact_mut(size).enumerate() {
+        let (point, own) = (surface.points[p], surface.owners[p]);
+        for (other, sphere) in spheres.iter().enumerate() {
+            let x = sphere.argument(point);
+            // A kept point has x > 0; h is flat past 1.
+            if other == own || x >= 1.0 {
+                continue;
+            }
+            // h'/h = 30 x² (1 − x)² / (x³ (10 − 15 x + 6 x²)).
+            let slope = 30.0 * (1.0 - x) * (1.0 - x) / (x * (10.0 - 15.0 * x + 6.0 * x * x));
+            let scale = slope / (sphere.width * distance(point, sphere.center));
+            for k in 0..3 {
+                let term = scale * (point[k] - sphere.center[k]);
+                row[3 * own + k] += term;
+                row[3 * other + k] -= term;
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `|a − b|`.
