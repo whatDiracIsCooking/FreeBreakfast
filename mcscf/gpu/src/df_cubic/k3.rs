@@ -84,8 +84,11 @@ const ROTATED_PAIRS: usize = 4;
 /// ([`EriManager::three_center_least`]), the fit's derivative transform
 /// over `(n_occ, n_occ)` and the integrals' over `(n_mo, n_mo)`
 /// ([`EriManager::transform_derivative_least`]), L's transform and the
-/// store's over `(n_occ, n_occ)`, and the Coulomb vectors. What the `eri`
-/// step makes the buffer at for a plan that calls either.
+/// store's over `(n_occ, n_occ)`, the Coulomb vectors, and
+/// [`super::k3_average`]'s walk and z_c ([`derivative::least`],
+/// [`crate::sa_terms::least`]); its active space and Fock matrices are at
+/// the ring the CASSCF's own least holds. What the `eri` step makes the
+/// buffer at for a plan that calls any of them.
 ///
 /// ```
 /// use fb_integrals::df_eri::{EriDims, EriManager};
@@ -117,6 +120,8 @@ pub fn k3_least(
         EriManager::transform_least(dims, (n_mo, n_mo)),
         EriManager::transform_least(dims, (o, o)),
         EriManager::coulomb_vector_least(dims),
+        derivative::least(dims, aux, (n_mo, n_core, n_act)),
+        crate::sa_terms::least(dims, aux, n_mo),
     ]
     .into_iter()
     .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)))
@@ -407,7 +412,8 @@ pub struct K3Inputs<'a> {
 }
 
 /// What [`k3_averaged`] reads beside [`K3Inputs`] at a state average's
-/// root: z's share of the relaxed density, on the host but K.
+/// root: z's share of the relaxed density, on the host but K, as
+/// [`super::k3_average`] forms it.
 #[derive(Clone, Copy)]
 pub struct K3Average<'a> {
     /// z_c's transition γ_T (`n_act²`) and Γ_T (`n_act⁴`), at ω = 0

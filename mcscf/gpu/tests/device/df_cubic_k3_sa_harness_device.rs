@@ -6,19 +6,18 @@
 //! orbitals (rows into the tree's AO order, `pyscf_rows`), roots and
 //! multipliers z loaded, never solved.
 //!
-//! One plan of four steps on GPU 0. The first builds the manager's B; the
-//! second forms z's share as the steps would hand it over: K, z_orb's
-//! pairs unpacked (`Pairs::unpack`); γ_T, Γ_T and F\[I^(x)\]_T, z's
-//! transition (`sa_terms::Tenants::z_c`); root I's F\[I^(x)\] and the
-//! average's, the derivative walk at the one-hot point and at the
-//! average's; and F\[I^(x)\]_SA′, the true derivative along C → C (1 + ε
-//! K), `derivative::Tenants::fock_rotated`'s with its outer index moved,
-//! `+ F^[x] K − K F^[x]` (`sa_terms_transition_device.rs`). The third is
-//! `k3_averaged` over them; the fourth composes its pieces on the same
+//! One plan of five steps on GPU 0. The first builds the manager's B; the
+//! second forms z's share as the step hands it over, `k3_average`: root
+//! I's and the average's RDMs, z_c's transition, K, F\[I^(x)\] at the
+//! average and its derivative along K. The third forms what the step
+//! takes from elsewhere and the composed pieces read: root I's
+//! F\[I^(x)\], the derivative walk at the one-hot point, L, h^(z) and W^z,
+//! and F at the base and at the average and its F′ along K, apart from
+//! `k3_averaged`'s own: `fock::build`'s generalized Fock at C (1 + t K),
+//! by the five-point stencil, exact at F's degree four in t. The fourth
+//! is `k3_averaged` over them; the fifth composes its pieces on the same
 //! inputs, `explicit::{build, fit, rotated}` and `exyz::{build,
-//! rotated}`, with F and F′ at the average formed apart: `fock::build`'s
-//! generalized Fock at C (1 + t K), by the five-point stencil, exact at
-//! F's degree four in t.
+//! rotated}`.
 //!
 //! - **Check (a), the group**: `k3_averaged`'s accumulator against the
 //!   harness's `e3`.
@@ -69,12 +68,15 @@ use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::cubic::explicit;
 use fb_mcscf::cubic::exyz::{self, Connection};
 use fb_mcscf::derivative::{self, Point, Stacks};
-use fb_mcscf::df_cubic::{K3Average, K3Inputs, K3Spans, k3_averaged, k3_least};
+use fb_mcscf::df_cubic::{
+    K3Average, K3AverageInputs, K3AverageInto, K3AverageSpans, K3Inputs, K3Spans, k3_average,
+    k3_averaged, k3_least,
+};
 use fb_mcscf::df_hessian::FirstDerivatives;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_explicit::{self, Pieces};
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::sa_terms::{self, Transition};
+use fb_mcscf::sa_terms;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{exy, gradient};
 
@@ -170,6 +172,7 @@ struct Run {
     locks: Locks,
     shared: Shared,
     eri: Slot<Eri>,
+    form: Slot<Form>,
     inputs: Slot<InputsOut>,
     k3: Slot<K3>,
     pieces: Slot<Composed>,
@@ -377,6 +380,139 @@ fn moved(c: &[f64], (n, m): (usize, usize), kappa: &[f64], t: f64) -> Vec<f64> {
     out
 }
 
+/// The two string sets' device spans.
+type Sets = (Span<u64>, Span<u64>);
+
+/// z's share from `k3_average`, on the host, and K on gpu0.
+struct Form {
+    root: (Vec<f64>, Vec<f64>),
+    average: (Vec<f64>, Vec<f64>),
+    transition: (Vec<f64>, Vec<f64>),
+    fock_x_transition: Vec<f64>,
+    fock_x: (Vec<f64>, Vec<f64>),
+    kappa: Vec<f64>,
+    on_device: DeviceBuf<f64>,
+    spans: Option<(K3AverageSpans, Sets)>,
+    staging: Option<PinnedBuf<f64>>,
+    strings: Option<PinnedBuf<u64>>,
+}
+
+#[derive(Clone, Copy)]
+struct FormS;
+
+impl Step<Run> for FormS {
+    const NAME: &'static str = "k3_average";
+    type Output = Form;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<Form> {
+        &bus.form
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = least(s, gpus);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Form> {
+        let (m, _, a) = s.orbitals;
+        let n_atom = s.n_atom();
+        let spans =
+            K3AverageSpans::new((&s.dims, n_atom), s.orbitals, &s.sets, &s.weights, n_atom)?;
+        let (alpha, beta) = &s.sets;
+        let mut device = Layout::new();
+        let _: Span<u8> = device.span(spans.bytes().0);
+        let sets = (
+            device.span(DeviceStringSet::staging_len(alpha)),
+            device.span(DeviceStringSet::staging_len(beta)),
+        );
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, spans.bytes().1);
+        lock_eri_and_every_gpu(budget);
+        let strings = DeviceStringSet::staging_len(alpha).max(DeviceStringSet::staging_len(beta));
+        let stack = 3 * n_atom * m * m;
+        Ok(Form {
+            root: (vec![f64::NAN; a * a], vec![f64::NAN; a.pow(4)]),
+            average: (vec![f64::NAN; a * a], vec![f64::NAN; a.pow(4)]),
+            transition: (vec![f64::NAN; a * a], vec![f64::NAN; a.pow(4)]),
+            fock_x_transition: vec![f64::NAN; stack],
+            fock_x: (vec![f64::NAN; stack], vec![f64::NAN; stack]),
+            kappa: Vec::new(),
+            on_device: budget.device(0, m * m),
+            spans: Some((spans, sets)),
+            staging: Some(budget.pinned(0, m * m)),
+            strings: Some(budget.pinned(0, strings)),
+        })
+    }
+
+    fn compute(
+        out: &mut Form,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let eri = view.read(EriS);
+        let (n, m) = (s.dims.n_ao, s.orbitals.0);
+        let (spans, sets) = out.spans.take().expect("laid out once");
+        let (alpha, beta) = &s.sets;
+        let mut device_sets = (
+            DeviceStringSet::new(lease.device(0, sets.0), alpha),
+            DeviceStringSet::new(lease.device(0, sets.1), beta),
+        );
+        let mut strings = out.strings.take().expect("the staging is home");
+        for (device, set) in [(&mut device_sets.0, alpha), (&mut device_sets.1, beta)] {
+            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        }
+        out.strings = Some(strings);
+        let input = K3AverageInputs {
+            basis: (&s.basis, &s.aux),
+            h_c: (part(&eri.h, 0, n * n), part(&eri.c, 0, n * m)),
+            e_nuc: s.e_nuc,
+            sets: (&device_sets.0, &device_sets.1),
+            roots: part(&eri.roots, 0, s.ci.len()),
+            weights: &s.weights,
+            root: s.root,
+            z: &s.z,
+        };
+        let Form {
+            root,
+            average,
+            transition,
+            fock_x_transition,
+            fock_x,
+            on_device,
+            ..
+        } = out;
+        k3_average(
+            &eri.manager,
+            &s.dims,
+            held,
+            (spans, lease),
+            (&s.pool, &Built(s)),
+            &input,
+            K3AverageInto {
+                root: (&mut root.0, &mut root.1),
+                transition: (&mut transition.0, &mut transition.1),
+                fock_x_transition,
+                average: (&mut average.0, &mut average.1),
+                fock_x: (&mut fock_x.0, &mut fock_x.1),
+                kappa: part_mut(on_device, 0, m * m),
+            },
+        )?;
+        out.kappa = download(held, &part(&out.on_device, 0, m * m), &mut out.staging)?;
+        Ok(())
+    }
+
+    no_files!();
+}
+
 /// What the steps hand `k3_averaged` and the composed pieces, on the host:
 /// each F\[I^(x)\] stack `3 n_atom n_mo²`, each F `n_mo²`.
 #[derive(Default)]
@@ -416,13 +552,11 @@ struct InputsOut {
     fock_scratch: DeviceBuf<f64>,
     rdm_scratch: DeviceBuf<f64>,
     moved: DeviceBuf<f64>,
-    packed: DeviceBuf<f64>,
-    kappa: DeviceBuf<f64>,
     h_x: DeviceBuf<f64>,
     tau_x: DeviceBuf<f64>,
     w_x: DeviceBuf<f64>,
     slab: Vec<f64>,
-    spans: Option<(derivative::Spans, sa_terms::Spans, common::Tables)>,
+    spans: Option<(derivative::Spans, common::Tables)>,
     staging: Option<PinnedBuf<f64>>,
     strings: Option<PinnedBuf<u64>>,
 }
@@ -433,7 +567,7 @@ struct InputsS;
 impl Step<Run> for InputsS {
     const NAME: &'static str = "inputs";
     type Output = InputsOut;
-    type Reads = (EriS,);
+    type Reads = (EriS, FormS);
     type Request = ();
 
     fn slot(bus: &Run) -> &Slot<InputsOut> {
@@ -453,7 +587,6 @@ impl Step<Run> for InputsS {
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let (m, nc, a) = s.orbitals;
         derivative::fits(&s.dims, &s.aux, (m, nc, a), None)?;
-        sa_terms::fits(&s.dims, &s.aux, m, None)?;
         let (count, dim, atoms) = (s.count(), s.dim(), s.n_atom());
         let (n3, r) = (3 * atoms, s.weights.len());
         let (alpha, beta) = &s.sets;
@@ -465,16 +598,7 @@ impl Step<Run> for InputsS {
             &sizing,
             (m, nc, a),
             (r, atoms),
-        )
-        .with_rotation((&mut device, &mut pinned));
-        let terms = sa_terms::Spans::new(
-            (&mut device, &mut pinned),
-            &s.dims,
-            (m, nc, a),
-            (dim, &s.weights),
-            (atoms, 0),
-        )?
-        .with_z((&mut device, &mut pinned), atoms);
+        );
         let tables = common::Tables::new(&mut device, &s.dims, (alpha, beta), (m, a))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
@@ -491,13 +615,11 @@ impl Step<Run> for InputsS {
             fock_scratch: dev(fock::scratch_len(n, m, a)),
             rdm_scratch: dev(rdm::scratch_len(a, dim)),
             moved: dev(n * m),
-            packed: dev(count),
-            kappa: dev(m * m),
             h_x: dev(n3 * m * m),
             tau_x: dev(n3 * m * m),
             w_x: dev(n3 * q * m * m),
             slab: vec![f64::NAN; q * a * m],
-            spans: Some((walk, terms, tables)),
+            spans: Some((walk, tables)),
             staging: Some(budget.pinned(0, most.into_iter().max().unwrap_or(0))),
             strings: Some(budget.pinned(0, strings)),
         })
@@ -505,7 +627,7 @@ impl Step<Run> for InputsS {
 
     #[allow(
         clippy::too_many_lines,
-        reason = "the point, its two RDMs and walks, z's share, then F′"
+        reason = "the point, its two RDMs and the walk, then F′"
     )]
     fn compute(
         out: &mut InputsOut,
@@ -515,11 +637,10 @@ impl Step<Run> for InputsS {
         lease: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
-        let eri = view.read(EriS);
+        let (eri, form) = (view.read(EriS), view.read(FormS));
         let manager = &eri.manager;
-        let (walk, terms, tables) = out.spans.take().expect("laid out once");
+        let (walk, tables) = out.spans.take().expect("laid out once");
         let mut walk = walk.carve(lease);
-        let mut terms = terms.carve(lease);
         let tables = tables.carve(lease, (&s.sets.0, &s.sets.1));
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let (m, nc, a) = s.orbitals;
@@ -600,13 +721,9 @@ impl Step<Run> for InputsS {
                 &mut at,
             )?;
             staging = Some(back);
-            let rdms = (
-                download(held, &part(gamma, 0, a * a), &mut staging)?,
-                download(held, &part(gamma2, 0, a.pow(4)), &mut staging)?,
-            );
-            built.push((at, rdms));
+            built.push(at);
         }
-        let [(root_fock, root_rdms), (average_fock, average_rdms)] =
+        let [root_fock, average_fock] =
             <[_; 2]>::try_from(built).unwrap_or_else(|_| unreachable!("two points"));
         got.fock_average.0 = download(held, &part(&average_fock.generalized, 0, mm), &mut staging)?;
         let integrals_at = (
@@ -622,97 +739,31 @@ impl Step<Run> for InputsS {
             roots,
             weights: &one_hot,
         };
-        let average_point = Point {
-            c,
-            h,
-            fock: &average_fock,
-            integrals: integrals_at,
-            rdms: (part(g_average, 0, a * a), part(g2_average, 0, a.pow(4))),
-            roots,
-            weights: &s.weights,
-        };
 
-        // F[I^(x)] at root I and at the average, each a walk.
+        // F[I^(x)] at root I, a walk: the K3Inputs' stack.
         let n_theta = rotating_pairs(&s.weights).filter(|&p| p).count();
         let r = s.weights.len();
-        for (point, to) in [
-            (&root_point, &mut got.fock_x_root),
-            (&average_point, &mut got.fock_x_average.0),
-        ] {
-            let per = [mm, count, s.dim() * r, n_theta, r * r];
-            let [mut fock_x, mut orb, mut ci, mut theta, mut ham] =
-                per.map(|p| vec![f64::NAN; n3 * p]);
-            walk.run(
-                manager,
-                bases,
-                held,
-                (&mut response, (&sets.0, &sets.1)),
-                0..n_atom,
-                (&sx, &hx),
-                m1,
-                point,
-                &mut Stacks {
-                    fock: &mut fock_x,
-                    rhs_orbital: &mut orb,
-                    rhs_ci: &mut ci,
-                    rhs_theta: &mut theta,
-                    hamiltonian: &mut ham,
-                },
-            )?;
-            *to = fock_x;
-        }
-
-        // z's transition at the average's point.
-        let (mut gamma_t, mut gamma2_t, mut fock_t) =
-            (vec![0.0; a * a], vec![0.0; a.pow(4)], vec![0.0; n3 * mm]);
-        terms.z_c(
+        let per = [mm, count, s.dim() * r, n_theta, r * r];
+        let [mut fock_x, mut orb, mut ci, mut theta, mut ham] = per.map(|p| vec![f64::NAN; n3 * p]);
+        walk.run(
             manager,
             bases,
             held,
-            (&mut walk, &mut response, (&sets.0, &sets.1)),
+            (&mut response, (&sets.0, &sets.1)),
+            0..n_atom,
             (&sx, &hx),
             m1,
-            &average_point,
-            (e_core, &into),
-            &s.z,
-            Transition {
-                gamma: &mut gamma_t,
-                gamma2: &mut gamma2_t,
-                fock: &mut fock_t,
+            &root_point,
+            &mut Stacks {
+                fock: &mut fock_x,
+                rhs_orbital: &mut orb,
+                rhs_ci: &mut ci,
+                rhs_theta: &mut theta,
+                hamiltonian: &mut ham,
             },
         )?;
-
-        // K, z_orb's pairs unpacked, and F[I^(x)] at the average along it,
-        // its outer index moved.
-        let mut home = staging.take().expect("home");
-        home = upload(held, &s.z[..count], &mut out.packed, home)?;
-        staging = Some(home);
-        Pairs::new(m, nc, a)?.unpack(held.gpu(0), &out.packed, &mut out.kappa)?;
-        let kappa = download(held, &part(&out.kappa, 0, mm), &mut staging)?;
-        let mut along = vec![0.0; n3 * mm];
-        walk.fock_rotated(
-            manager,
-            bases,
-            held,
-            0..n_atom,
-            &hx,
-            m1,
-            &average_point,
-            part(&out.kappa, 0, mm),
-            &mut along,
-        )?;
-        for (block, f) in along.chunks_mut(mm).zip(got.fock_x_average.0.chunks(mm)) {
-            for col in 0..m {
-                for p in 0..m {
-                    block[p + m * col] += (0..m)
-                        .map(|k| {
-                            f[p + m * k] * kappa[k + m * col] - kappa[p + m * k] * f[k + m * col]
-                        })
-                        .sum::<f64>();
-                }
-            }
-        }
-        got.fock_x_average.1 = along;
+        got.fock_x_root = fock_x;
+        let kappa = form.kappa.clone();
 
         // L, h^(z) and W^z at C.
         walk.integrals(
@@ -733,16 +784,16 @@ impl Step<Run> for InputsS {
         // F at the base, then F at the average at C (1 + t K) for the
         // stencil, the active space formed again at each.
         let base: (Vec<f64>, Vec<f64>) = (
-            root_rdms
+            form.root
                 .0
                 .iter()
-                .zip(&gamma_t)
+                .zip(&form.transition.0)
                 .map(|(x, y)| x + y)
                 .collect(),
-            root_rdms
+            form.root
                 .1
                 .iter()
-                .zip(&gamma2_t)
+                .zip(&form.transition.1)
                 .map(|(x, y)| x + y)
                 .collect(),
         );
@@ -805,11 +856,12 @@ impl Step<Run> for InputsS {
             }
         }
         got.fock_average.1 = fock_k;
-        got.root = root_rdms;
-        got.average = average_rdms;
+        got.root = form.root.clone();
+        got.average = form.average.clone();
         got.base = base;
-        got.transition = (gamma_t, gamma2_t);
-        got.fock_x_transition = fock_t;
+        got.transition = form.transition.clone();
+        got.fock_x_transition = form.fock_x_transition.clone();
+        got.fock_x_average = form.fock_x.clone();
         got.kappa = kappa;
         out.staging = staging;
         Ok(())
@@ -1343,12 +1395,13 @@ fn run() -> (Plan<Run>, serde_json::Value) {
         locks: Locks::new(&devices),
         shared,
         eri: Slot::new(),
+        form: Slot::new(),
         inputs: Slot::new(),
         k3: Slot::new(),
         pieces: Slot::new(),
     });
     let mut dag = Dag::new();
-    dag.add(EriS).add(InputsS).add(K3S).add(PiecesS);
+    dag.add(EriS).add(FormS).add(InputsS).add(K3S).add(PiecesS);
     let plan = dag.build(bus).unwrap();
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
