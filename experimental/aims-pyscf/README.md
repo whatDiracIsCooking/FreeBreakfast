@@ -1,13 +1,13 @@
 # aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
-A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190): PySCF run inside the
+A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191): PySCF run inside the
 Rust process through PyO3, with no worker process and no wire format. Each
 call gives the N state energies of a state-averaged CASSCF (equal weights),
 and as asked the gradients of some states, the derivative couplings of ordered
 pairs of states, and the state overlap with a carried point; and the
 converged orbitals and CI vectors, which start the next call or are carried
 to a later one. Plain Rust on crates.io (`pyo3`, `numpy`, `rand`,
-`rand_chacha`), with no free-breakfast code, no GPU, no CMake and no
+`rand_chacha`, and `toml` and `serde` for the `aims` binary's file), with no free-breakfast code, no GPU, no CMake and no
 submodule. Atomic units throughout; every random draw is seeded. It depends
 on `experimental/aims` by path for its Hessian file (`hessian`, below) and
 for the `Electronic` trait it implements (`electronic::SaCasscf`, "The
@@ -32,6 +32,9 @@ backend", below).
 | `spawning` | `fb_aims::run` over `SaCasscf`: `settings`, `basis` (one TBF, screened; `Elements::Quadrature` refused, `Error::Quadrature`) and `beside_seam`, the start ("Spawning on ethylene") |
 | `ethylene::pyramidalised` | The twisted and pyramidalised geometry the start is beside |
 | `src/bin/spawn.rs` | The spawning run, into a directory: populations and TBFs per point, checkpoints ("Spawning on ethylene") |
+| `config` | The `aims` binary's TOML file, `Config` (`parse`, `load`, `start`: sample `index` from the Hessian file), and `run`, one sample over `SaCasscf`, started or resumed ("The `aims` binary") |
+| `ensemble` | `average`: an ensemble's populations per point, mean and standard error ("The `aims` binary") |
+| `src/bin/aims.rs`, `examples/` | `aims run`, `aims ensemble`, `aims average`; the ethylene config and its S0 Hessian ("The `aims` binary") |
 
 Calls are made one at a time: `evaluate` holds a process-wide mutex across
 the PySCF call, since PySCF releases the GIL inside its C code. Nothing wraps
@@ -573,6 +576,165 @@ average (3.4 s an evaluation). The transfer is over by t ≈ 90: the S1
 TBF has passed the crossing, `Λ` falls, and the populations change by
 under 3e-3 after.
 
+## The `aims` binary (`config`, `ensemble`, `cargo run --release --locked --bin aims`, #5191)
+
+The driver as a program: one TOML file says what to run, `aims run` runs
+one initial condition of it, resumable from its checkpoint, `aims
+ensemble` runs many, one process each, and `aims average` averages their
+populations.
+
+```text
+aims run <config> [--index I] [--threads N] [--resume] [--stop P]
+aims ensemble <config> --samples N [--first I] [--jobs K] [--cores C]
+aims average <dir>...
+```
+
+**The file** (`config::Config`, the example `examples/ethylene.toml`):
+four tables, every key under its table, an unknown key or table refused by
+name (serde's `deny_unknown_fields`: ``unknown field `timestep`, expected
+one of `initial_state`, `dt`, …``), and every value checked before any
+call, naming the key (`dynamics.initial_state = 2: not below system.states
+= 2`). Paths are relative to the file's directory. Atomic units.
+
+| Table | Keys |
+|---|---|
+| `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states` |
+| `[dynamics]` | `initial_state`, `dt`, `time`, `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
+| `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it) |
+| `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
+
+The run is #5190's (`spawning::settings`): mode `Vector`, the elements at
+the centroid, `Spawning::new(Direction::Coupling)` at the file's threshold
+and cap, one TBF on `initial_state` with `c = 1`. Its start is
+`Config::start(index)`: the Hessian's normal modes, sample `index` of
+their 0 K Wigner distribution (`NormalModes::sample(seed, index)`), the
+masses the Hessian file's. A Hessian whose atoms differ from
+`system.atoms`, or with a mode of `ω² ≤ 0`, is refused naming the file and
+the mode (`sampling.hessian = <file>: normal mode 0 has an imaginary
+frequency: ω² = …`). `config::run` runs it over `SaCasscf` into the
+sample's directory through `fb_aims::run::start` or `resume`; the
+checkpoint, `populations.txt` and `tbfs.txt` are `fb_aims`' ("Checkpoint
+and restart" in its README), `SaCasscf`'s `Persist` the backend's part.
+
+- **`aims run`**: `--threads` is PySCF's (2 by default), `--stop P` stops
+  at point `P` after its checkpoint, `--resume` continues from it. At the
+  readout it writes `outcome.txt` (the final populations, norm, drift and
+  its bound, TBFs, spawns, refusals, evaluations, cold retries, wall time).
+- **`aims ensemble`**: samples `I .. I + N`, each an `aims run` process,
+  `K` at a time with `C / K` PySCF threads and `OMP_NUM_THREADS` each (`C`
+  the machine's cores by default), each one's output in its directory's
+  `log.txt`. A sample with an `outcome.txt` is skipped and one with a
+  checkpoint resumed, so the same command continues a stopped ensemble.
+  No thread pool wraps PySCF: a process is the unit.
+- **`aims average`** (`ensemble::average`): per point, the runs that
+  reached it, and each state's mean population and standard error
+  `s/√n` (`n − 1` in `s`; `NaN` for one run). A run that stopped early (a
+  CASSCF that did not converge) counts until it stopped; runs whose times
+  disagree are refused naming the run. A directory with no
+  `populations.txt` stands for its `sample-*` directories.
+
+**The example's Hessian**, `examples/ethylene-s0.hessian`, is the
+`hessian` binary's (`cargo run --release --locked --bin hessian --
+examples/ethylene-s0.hessian`, 76.3 s at 2 threads; asymmetry 7.28e-6,
+the same twelve `ω` as "The Hessian").
+
+**The tests** (`tests::the_aims_binary`, in the default run):
+
+- `a_resumed_pyscf_run_matches_the_uninterrupted_one`: the example's
+  sample 0 to t = 60 (6 steps of 10 a.u., a checkpoint every point), once
+  uninterrupted and once stopped at point 3 and resumed with a new
+  backend (a new `Pyscf`, the checkpoint's state restored). Every point's TBF classical and
+  adiabatic energies within 1e-8 hartree and its populations and norm
+  within 1e-6, and the same evaluation count (7). The restored start is
+  the stopped run's CASSCF to the bit, but PySCF's threaded sums differ
+  from run to run, so each point reconverges to the polish's 1e-10
+  gradient: the bars are that, carried through the steps, with orders to
+  spare. Checked (2026-12-23), debug, 2 PySCF threads: worst energy
+  difference 1.99e-13 hartree, worst population or norm 3.3e-16, 64 s.
+  One TBF from the Franck–Condon region spawns nothing in 60 a.u., so the
+  populations are 0 and 1 throughout and that half of the bar is weak;
+  the energies carry it.
+- `average_of_three_model_runs_is_their_mean`: three seeded runs on the
+  cone (`fb_aims::model::Cone::STANDARD` behind a `Surrogate`, Wigner
+  draws of seeds 5191 to 5193, dt 2 to t = 400) written by
+  `fb_aims::run::start`; `ensemble::average` of their directories equals
+  the mean of their outcomes' final populations exactly (the files' `{:e}`
+  reads back to the bits) and its standard error the one computed in the
+  test within 1e-15. A run cut short counts until it stops; a shifted time
+  is refused naming the run.
+- `a_config_with_an_unknown_key_is_refused_by_name`: a key in a table, a
+  table, a negative width and an initial state past the states.
+- `a_hessian_with_an_imaginary_mode_is_refused_by_name`: the example's
+  Hessian with mode 3 made imaginary (`H − 2ω² M^½ l lᵀ M^½`), refused
+  naming the file and mode 0; the example's own samples are fixed by
+  their index.
+
+**The ensemble, by hand** (not gated; 2026-12-23): `aims ensemble
+examples/ethylene.toml --samples 24 --jobs 2 --cores 4`, release, on this
+4-core container, 2 runs at a time with 2 PySCF threads and
+`OMP_NUM_THREADS=2` each, the crate's test suite beside it for its first
+13 minutes. The README's hour-sized ensemble did not fit this session:
+the command was stopped after 32 minutes (the session's limit on a
+background command, which killed the runs in flight), and `aims ensemble
+… --samples 10` then continued samples 0 to 9 from their checkpoints
+(19.5 minutes): about 52 minutes of wall time in all, 10 samples, each
+dt = 10 to t = 400 a.u. (40 steps, 9.7 fs) on S1 from the Wigner samples
+of the S0 Hessian.
+
+- Samples 0, 1 and 3 to 7: no spawn, one TBF, 171 to 305 s each (about
+  4.3 to 7.6 s a step; the slower ones beside the test suite). Four of
+  the nine that finished had one warm start retried cold.
+- Sample 2: 12 children on S0, the first joining at t = 300, 13 TBFs,
+  537 evaluations; S0 2.3e-4 at t = 400. Sample 9: 7 children, the first
+  joining at t = 310, 8 TBFs, 293 evaluations, 1031 s after its resume;
+  S0 0.411 at t = 400.
+- Sample 8 stopped at t = 380: the back-propagation of a child made
+  there hit the CASSCF's iteration cap, its cold retry too
+  (`NotConverged` after 101 iterations), and resuming it stopped at the
+  same place. Its points to t = 280 count in the average.
+
+`aims average examples/ethylene-runs`, every 50 a.u.:
+
+| t (a.u.) | runs | S0 | S1 |
+|---|---|---|---|
+| 0 to 250 | 10 | 0 | 1 |
+| 300 | 9 | 0.000000 ± 0.000000 | 1.000000 ± 0.000000 |
+| 350 | 9 | 0.000022 ± 0.000022 | 0.999978 ± 0.000022 |
+| 400 | 9 | 0.0457 ± 0.0457 | 0.9543 ± 0.0457 |
+
+Ten femtoseconds is the start of ethylene's S1 dynamics, not its decay:
+the transfer is one sample's (sample 9), so the standard error is the
+mean itself. A converged population curve needs a longer time and more
+samples than this container holds in an hour; the binary is that run's
+driver, unchanged.
+
+**Decisions** (#5191):
+
+- **`toml` and `serde`** for the file: one small, standard pair, and
+  `deny_unknown_fields` refuses an unknown key with its name and the
+  keys allowed, which a hand parser would have to reimplement.
+- **One directory per sample**, `output.dir/sample-<i>`, for the
+  checkpoint and the output together: `fb_aims::run::Files` keeps them
+  in one directory, and the ensemble's samples cannot then collide.
+- **The run's form is fixed** (mode `Vector`, centroid elements, spawning
+  along `d` with back-propagation and repeated spawns), #5190's; the file
+  sets its threshold, screen and cap. More keys can join as a run needs
+  them; an unknown one is refused, so none is silently ignored.
+- **Masses from the Hessian file**, the ones its normal modes were
+  sampled with; `system.atoms` must equal its symbols.
+- **"A sample index past the Hessian's modes' validity"** is read as a
+  Hessian with an imaginary mode, the issue's parenthesis: every index of
+  a valid Hessian is a valid sample (`NormalModes::sample` takes any
+  `u64`), and an invalid one has no valid index.
+- **`outcome.txt` marks a finished sample**, so `aims ensemble` is
+  idempotent: done samples skipped, stopped ones resumed. Its `wall` is
+  the last process's.
+- **The average is per point over the runs that reached it**, so a run
+  that stopped early (sample 8) still counts until it stopped, and the
+  `runs` column says how many entered each point.
+- **2 PySCF threads per run, 2 runs at a time** on the 4 cores: "Spawning
+  on ethylene" found a call slower at 4 threads than at 2 on this box.
+
 ## Build and run
 
 The toolchain is `~/.cargo` from rustup, or the image's `/opt/rust`.
@@ -593,6 +755,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin probe
 cargo run --release --locked --bin trajectory -- --steps 200
 cargo run --release --locked --bin spawn -- --time 150 --out spawn-run
+cargo run --release --locked --bin aims -- ensemble examples/ethylene.toml --samples 10 --jobs 2
+cargo run --release --locked --bin aims -- average examples/ethylene-runs
 ```
 
 - **In the devcontainer**: `/opt/venv` is the image's `uv sync --frozen`

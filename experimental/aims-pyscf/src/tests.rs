@@ -1072,3 +1072,271 @@ mod spawning_on_ethylene {
         assert!((sum - norm).abs() <= 1e-12 * norm, "{sum} against {norm}");
     }
 }
+
+/// The `aims` binary's configuration, its average, and a PySCF run stopped
+/// and resumed (README, "The `aims` binary").
+mod the_aims_binary {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use fb_aims::electronic::{Signs, Surrogate};
+    use fb_aims::grid::Packet;
+    use fb_aims::hessian::Hessian;
+    use fb_aims::initial::NormalModes;
+    use fb_aims::model::{Cone, Diabatic};
+    use fb_aims::run::{self, Ended, Files, POPULATIONS, TBFS};
+    use rand::SeedableRng;
+    use rand_chacha::ChaCha8Rng;
+
+    use super::{THREADS, backend};
+    use crate::Settings;
+    use crate::config::{self, Begin, Config, Error};
+    use crate::ensemble;
+
+    fn examples() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("examples")
+    }
+
+    fn example() -> String {
+        fs::read_to_string(examples().join("ethylene.toml")).unwrap()
+    }
+
+    /// A fresh directory for `test`'s files.
+    fn scratch(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fb-aims-pyscf-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn refusal(text: &str) -> String {
+        match Config::parse(text, &examples()) {
+            Err(Error::Config(m)) => m,
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+
+    /// The example parses; an unknown key, in a table or at the top, and a
+    /// value out of range are refused naming the key.
+    #[test]
+    fn a_config_with_an_unknown_key_is_refused_by_name() {
+        let text = example();
+        let c = Config::parse(&text, &examples()).unwrap();
+        assert_eq!(c.problem().symbols, crate::ethylene::problem().symbols);
+        assert_eq!(c.sampling.hessian, examples().join("ethylene-s0.hessian"));
+        assert_eq!(c.run_dir(7), examples().join("ethylene-runs/sample-7"));
+
+        let typo = text.replace("dt = 10.0", "dt = 10.0\ntimestep = 5.0");
+        let m = refusal(&typo);
+        assert!(m.contains("unknown field `timestep`"), "{m}");
+        let table = format!("{text}\n[solver]\nthreads = 4\n");
+        let m = refusal(&table);
+        assert!(m.contains("unknown field `solver`"), "{m}");
+        let width = text.replace("# widths = {", "widths = { O = -1.0 } # {");
+        let m = refusal(&width);
+        assert!(m.contains("dynamics.widths.O"), "{m}");
+        let state = text.replace("initial_state = 1", "initial_state = 2");
+        let m = refusal(&state);
+        assert!(m.contains("dynamics.initial_state = 2"), "{m}");
+    }
+
+    /// The example's Hessian with its mode 3 turned imaginary
+    /// (`H − 2ω² M^½ l lᵀ M^½`): sampling it is refused naming the file
+    /// and the mode, now the lowest, 0.
+    #[test]
+    fn a_hessian_with_an_imaginary_mode_is_refused_by_name() {
+        let dir = scratch("imaginary");
+        let mut hessian = Hessian::load(examples().join("ethylene-s0.hessian")).unwrap();
+        let modes = NormalModes::new(&hessian).unwrap();
+        let (l, w) = (modes.mode(3), modes.frequencies()[3]);
+        let root: Vec<f64> = modes.coordinate_masses().iter().map(|m| m.sqrt()).collect();
+        let d = l.len();
+        for i in 0..d {
+            for j in 0..d {
+                hessian.matrix[i * d + j] -= 2.0 * w * w * root[i] * l[i] * l[j] * root[j];
+            }
+        }
+        let path = dir.join("imaginary.hessian");
+        hessian.save(&path).unwrap();
+        let text = example().replace(
+            "hessian = \"ethylene-s0.hessian\"",
+            &format!("hessian = {:?}", path.to_str().unwrap()),
+        );
+        let c = Config::parse(&text, &examples()).unwrap();
+        let Err(Error::Config(m)) = c.start(0) else {
+            panic!("an imaginary mode was sampled");
+        };
+        assert!(m.contains("sampling.hessian"), "{m}");
+        assert!(m.contains(path.to_str().unwrap()), "{m}");
+        assert!(
+            m.contains("normal mode 0 has an imaginary frequency"),
+            "{m}"
+        );
+        // The example's own Hessian samples, deterministically.
+        let ok = Config::parse(&example(), &examples()).unwrap();
+        assert_eq!(ok.start(3).unwrap().gaussian, ok.start(3).unwrap().gaussian);
+        assert_ne!(ok.start(3).unwrap().gaussian, ok.start(4).unwrap().gaussian);
+    }
+
+    /// Three seeded runs on the cone (`fb_aims`' model surface, a
+    /// surrogate backend), written by `run::start`: `ensemble::average` of
+    /// their directories equals the mean of their outcomes' populations at
+    /// every state, exactly (the files' `{:e}` reads back to the bits, and
+    /// the sums are in the same order), and its error the standard error
+    /// computed here.
+    #[test]
+    fn average_of_three_model_runs_is_their_mean() {
+        let root = scratch("average");
+        let packet = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let model = Cone::STANDARD;
+        let masses = vec![model.mass(); 2];
+        let settings = run::Settings {
+            mode: fb_aims::basis::Coupling::Vector,
+            spawning: fb_aims::spawn::Spawning::new(fb_aims::spawn::Direction::Coupling),
+            dt: 2.0,
+            time: 400.0,
+            elements: fb_aims::basis::Elements::Centroid,
+        };
+        let mut finals = vec![];
+        let mut dirs = vec![];
+        for k in 0..3_u64 {
+            let mut s = Surrogate::new(model, Signs::Seeded(5191 + k));
+            let g = run::wigner(&mut ChaCha8Rng::seed_from_u64(5191 + k), &packet);
+            let basis = run::alone(&mut s, g, 1, &masses, 2, &settings).unwrap();
+            let files = Files {
+                dir: root.join(format!("sample-{k}")),
+                every: 25,
+                stop: None,
+            };
+            let Ended::Done(o) = run::start(&mut s, basis, 2, &settings, &files).unwrap() else {
+                panic!("no stop was set");
+            };
+            println!(
+                "run {k}: {} spawns, populations {:?}",
+                o.spawns.len(),
+                o.populations(2)
+            );
+            finals.push(o.populations(2));
+            dirs.push(files.dir);
+        }
+        let rows = ensemble::average(&dirs).unwrap();
+        assert_eq!(rows.len(), 201);
+        let last = rows.last().unwrap();
+        assert_eq!((last.t, last.runs), (400.0, 3));
+        for s in 0..2 {
+            let mean = (finals[0][s] + finals[1][s] + finals[2][s]) / 3.0;
+            let squares: f64 = finals.iter().map(|p| (p[s] - mean).powi(2)).sum();
+            let error = (squares / 2.0).sqrt() / 3.0_f64.sqrt();
+            assert_eq!(last.mean[s], mean, "state {s}");
+            assert!((last.error[s] - error).abs() <= 1e-15, "state {s}");
+        }
+        assert!(finals.iter().any(|p| p[0] > 1e-3), "no population moved");
+
+        // A run cut short counts until it stops; a run of another dt is refused.
+        let short = root.join("short");
+        fs::create_dir_all(&short).unwrap();
+        let text = fs::read_to_string(dirs[0].join(POPULATIONS)).unwrap();
+        let head: Vec<&str> = text.lines().take(11).collect();
+        fs::write(short.join(POPULATIONS), head.join("\n") + "\n").unwrap();
+        let rows = ensemble::average(&[dirs[1].clone(), short.clone()]).unwrap();
+        assert_eq!((rows[9].runs, rows[10].runs), (2, 1));
+        assert!(rows[10].error[0].is_nan());
+        let mut shifted: Vec<String> = text.lines().map(str::to_owned).collect();
+        let second = shifted[2].split_once(' ').unwrap().1.to_owned();
+        shifted[2] = format!("3e0 {second}");
+        fs::write(short.join(POPULATIONS), shifted.join("\n") + "\n").unwrap();
+        let m = ensemble::average(&[dirs[1].clone(), short.clone()]).unwrap_err();
+        assert!(m.contains("short") && m.contains("point 1"), "{m}");
+    }
+
+    /// `(t, values)` per line of the output file `name` in `dir`.
+    fn lines(dir: &Path, name: &str) -> Vec<Vec<f64>> {
+        fs::read_to_string(dir.join(name))
+            .unwrap()
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| l.split_whitespace().map(|x| x.parse().unwrap()).collect())
+            .collect()
+    }
+
+    /// The example's sample 0 to t = 60 (6 steps of 10 a.u.), once
+    /// uninterrupted and once stopped at point 3 (its checkpoint written)
+    /// and resumed in a new backend: at every point after the stop the TBFs'
+    /// classical and adiabatic energies agree within 1e-8 hartree and the
+    /// populations and norm within 1e-6. The restored start is the stopped
+    /// run's CASSCF to the bit (`Persist`), but PySCF's threaded sums differ
+    /// from run to run, so each point reconverges to the polish's 1e-10
+    /// orbital+CI gradient, an energy error of its square; the bars are
+    /// that difference carried through the steps' Verlet motion with a
+    /// margin of orders, not a fit to a run.
+    #[test]
+    fn a_resumed_pyscf_run_matches_the_uninterrupted_one() {
+        if backend("a_resumed_pyscf_run_matches_the_uninterrupted_one").is_none() {
+            return;
+        }
+        const STOP: usize = 3;
+        let root = scratch("resume");
+        let text = example()
+            .replace("time = 400.0", "time = 60.0")
+            .replace("every = 5", "every = 1");
+        let mut whole = Config::parse(&text, &examples()).unwrap();
+        whole.output.dir = root.join("whole");
+        let mut cut = whole.clone();
+        cut.output.dir = root.join("cut");
+        let settings = Settings {
+            threads: THREADS,
+            ..Settings::default()
+        };
+        let began = std::time::Instant::now();
+        let ran = config::run(&whole, 0, settings.clone(), Begin::Start, None).unwrap();
+        assert!(matches!(ran.ended, Ended::Done(_)));
+        let stopped = config::run(&cut, 0, settings.clone(), Begin::Start, Some(STOP)).unwrap();
+        assert!(matches!(stopped.ended, Ended::Stopped { point: STOP }));
+        let resumed = config::run(&cut, 0, settings, Begin::Resume, None).unwrap();
+        assert!(matches!(resumed.ended, Ended::Done(_)));
+        assert!(resumed.resumed.unwrap().refused.is_none());
+        println!(
+            "{} evaluations uninterrupted, {} stopped and resumed; {:.1} s",
+            ran.backend.count.total,
+            resumed.backend.count.total,
+            began.elapsed().as_secs_f64()
+        );
+        assert_eq!(ran.backend.count, resumed.backend.count);
+
+        let (pa, pb) = (
+            lines(&whole.run_dir(0), POPULATIONS),
+            lines(&cut.run_dir(0), POPULATIONS),
+        );
+        assert_eq!(pa.len(), 7);
+        assert_eq!(pa.len(), pb.len());
+        let mut worst_population: f64 = 0.0;
+        for (a, b) in pa.iter().zip(&pb) {
+            assert_eq!(a[0], b[0]);
+            for (x, y) in a[1..].iter().zip(&b[1..]) {
+                worst_population = worst_population.max((x - y).abs());
+            }
+        }
+        let (ta, tb) = (lines(&whole.run_dir(0), TBFS), lines(&cut.run_dir(0), TBFS));
+        assert_eq!(ta.len(), tb.len());
+        let d = 18;
+        let mut worst_energy: f64 = 0.0;
+        for (a, b) in ta.iter().zip(&tb) {
+            assert_eq!(a[..3], b[..3], "t, TBF and state");
+            let energies = std::iter::once(3).chain(4 + 2 * d..a.len());
+            for k in energies {
+                worst_energy = worst_energy.max((a[k] - b[k]).abs());
+            }
+        }
+        println!(
+            "after the stop at point {STOP}: worst energy difference {worst_energy:.3e} hartree, \
+             worst population or norm difference {worst_population:.3e}"
+        );
+        assert!(worst_energy <= 1e-8, "{worst_energy:e}");
+        assert!(worst_population <= 1e-6, "{worst_population:e}");
+    }
+}
