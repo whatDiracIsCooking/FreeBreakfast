@@ -187,6 +187,21 @@ f contracted against the slab axis; ⟨y_P, σ(y_Q)⟩ = ⟨y_Q, σ(y_P)⟩.
 f_ia vanishes at a converged CASSCF over its own Fock and couples a
 CASCI's, a rotated state's or a seeded point's classes.
 
+### The couplings through f_ta
+
+Of F̂_ta only E_ya maps a class into the one with a virtual fewer, and
+the reference holds no virtual electron, so E_ya Ω\|0⟩ = [E_ya, Ω]\|0⟩
+takes the virtual label to an active one: each block is the lower
+class's metric with one label through f_ta, C = S_P M, read at that
+metric's order (`caspt2.tex`, "The couplings through f_ta";
+`fb_mcscf::caspt2::sigma_ta`). Labels are the oracle's.
+
+- **Si–Sir**, over Si's dm3:
+  σ_Si[i,tuv] = Σ S_Si[tuv,t′u′v′] z[i,t′u′v′],
+  z[i,t′u′v′] = Σ_r f_t′r x[i,r,0,u′v′] + Σ_r f_u′r x[i,r,1,t′v′];
+  σ_Sir[i,r,0,uv] = Σ_y f_yr (S_Si x)[i,yuv],
+  σ_Sir[i,r,1,tv] = Σ_y f_yr (S_Si x)[i,tyv].
+
 ## The coupled solve
 
 The first-order equation over every class's amplitudes at once,

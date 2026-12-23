@@ -220,6 +220,22 @@ symmetric, $C^{QP} = (C^{PQ})^\T$. At a converged CASSCF over its own
 Fock, $f_{ia} = 0$ (the orbital gradient), and $f_{it}$, $f_{ta}$ do not
 vanish.
 
+\subsection{The couplings through $f_{ta}$}
+
+Of $\Fh_{ta} = \sum_{ya} f_{ya}(E_{ya} + E_{ay})$ only $E_{ya}$ maps a
+class into the one with a virtual fewer, and since $\ket 0$ holds no
+virtual electron, $E_{ya}\Omega\ket 0 = [E_{ya}, \Omega]\ket 0$: the
+virtual label becomes an active one, $C^{PQ} = S_P M$. For Si--Sir,
+$E_{yr}E_{ri}E_{tu}\ket 0 = E_{yi}E_{tu}\ket 0$ and
+$E_{yr}E_{ti}E_{ru}\ket 0 = E_{ti}E_{yu}\ket 0$, so
+\begin{align}
+  \sigma^{\mathrm{Si}}_{i,tuv} &= \sum_{t'u'v'} S^{\mathrm{Si}}_{tuv,t'u'v'}
+    \Big(\sum_r f_{t'r}\, x_{i r 0 u'v'} + \sum_r f_{u'r}\, x_{i r 1 t'v'}\Big), \\
+  \sigma^{\mathrm{Sir}}_{i r 0 uv} &= \sum_y f_{yr}\,(S^{\mathrm{Si}} x)_{i,yuv}, \qquad
+  \sigma^{\mathrm{Sir}}_{i r 1 tv} = \sum_y f_{yr}\,(S^{\mathrm{Si}} x)_{i,tyv},
+\end{align}
+over Si's metric, the 3-RDM.
+
 \section{The coupled solve}
 
 Over all classes' amplitudes $y$, with $\Lambda = \mathrm{diag}(\lambda_k +
