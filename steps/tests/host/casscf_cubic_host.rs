@@ -8,7 +8,10 @@
 //!   response_tolerance` unset is the cubic's ceiling, 1e-10, and a set one
 //!   is kept. At two roots of weights that differ, equal or with an
 //!   equal-weight block, `casscf_response` too, whose z `df_cubic` and
-//!   `casscf_cubic_response` read.
+//!   `casscf_cubic_response` read. At dynamic weights, with `[cubic]`'s
+//!   refusal lifted (`fb_steps::DYNAMIC_CUBIC_TERM`), the two part steps
+//!   budget root I's term: `casscf_response` and `df_hessian` planned for
+//!   them, no refusal of their own.
 //! - Refused, each by its message: a `root` past the last, other than a
 //!   `[hessian]` or `[gradient] root` beside it, or beside `[scf]`,
 //!   `InvalidConfig` at `[cubic]`'s line; dynamic weights, until their
@@ -20,7 +23,33 @@ use crate::common;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, Run, run};
+use std::sync::Mutex;
+use std::sync::atomic::Ordering;
+
+use fb_steps::{CasscfStep, Config, DYNAMIC_CUBIC_TERM, Run, run};
+
+/// Held by every case that reads or sets [`DYNAMIC_CUBIC_TERM`], a
+/// process-wide switch the cases share.
+static TERM: Mutex<()> = Mutex::new(());
+
+/// [`DYNAMIC_CUBIC_TERM`] set while it lives, under [`TERM`].
+struct Term(#[allow(dead_code, reason = "held for its drop")] std::sync::MutexGuard<'static, ()>);
+
+impl Term {
+    fn set() -> Term {
+        let held = TERM
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        DYNAMIC_CUBIC_TERM.store(true, Ordering::Relaxed);
+        Term(held)
+    }
+}
+
+impl Drop for Term {
+    fn drop(&mut self) {
+        DYNAMIC_CUBIC_TERM.store(false, Ordering::Relaxed);
+    }
+}
 
 /// Water in cc-pVDZ over cc-pVDZ-JKFIT, `molecule` appended to
 /// `[molecule]` and `tables` after `[eri]`.
@@ -120,6 +149,26 @@ fn a_state_averages_cubic_plans_the_gradients_z_for_its_two_part_steps() {
     }
 }
 
+/// At dynamic weights, `[cubic]`'s refusal lifted, the plan budgets: the
+/// two part steps take the dynamic weights, reading `casscf_response`'s z
+/// of the mix and `df_hessian`'s stacks.
+#[test]
+fn at_dynamic_weights_the_two_part_steps_budget_root_is_term() {
+    let _term = Term::set();
+    let tables = format!("{CASSCF}nroots = 2\ndynamic_weights_beta = 3.0\n[cubic]\n");
+    let run = dry("", &tables).unwrap();
+    let edges = run.plan.edges();
+    let reads = |step: &str| {
+        let (_, reads) = (edges.iter().find(|(n, _)| *n == step)).expect(step);
+        reads.clone()
+    };
+    for step in ["df_cubic", "casscf_cubic_response"] {
+        for read in ["casscf_response", "df_hessian"] {
+            assert!(reads(step).contains(&read), "{step}: {:?}", reads(step));
+        }
+    }
+}
+
 /// The refusals of `[cubic] root`, each `InvalidConfig` at `[cubic]`'s
 /// line.
 #[test]
@@ -157,6 +206,9 @@ fn a_root_past_the_last_or_another_than_the_hessians_is_refused() {
 /// `InvalidConfig` in the one shape.
 #[test]
 fn what_the_casscf_cubic_does_not_take_is_refused_in_the_one_shape() {
+    let _unset = TERM
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let error = refused(
         "",
         &format!("{CASSCF}nroots = 2\ndynamic_weights_beta = 3.0\n[cubic]\n"),

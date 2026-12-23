@@ -62,7 +62,8 @@ mod total;
 pub(crate) use fb_mcscf::df_hessian::stack_columns;
 
 pub(crate) use cp::{block_pass_least, cp_columns};
-pub(crate) use tenants::{atoms, nevpt2_refused, own, refused};
+pub(crate) use dynamic::refused as dynamic_refused;
+pub(crate) use tenants::{atoms, layout_weights, nevpt2_refused, own, refused};
 
 use fb_core_gpu::budget::Budget;
 

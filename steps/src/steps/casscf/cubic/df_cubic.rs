@@ -4,10 +4,11 @@
 //! GPU under the manager's lock. The body is [`fb_mcscf::df_cubic::k3`],
 //! over `DfHessian<Casscf>`'s store, its partner, W_PQ, D, W and F^\[x\],
 //! and `hessian_shell`'s first derivatives; this step forms the root's γ
-//! and Γ on gpu0 for it and is its wrapper. At a state average's root at
-//! fixed weights it is [`fb_mcscf::df_cubic::k3_averaged`] at
-//! the relaxed density `𝔡_I + 𝔡_z`, z's share formed from
-//! `casscf_response`'s z by [`fb_mcscf::df_cubic::k3_average`].
+//! and Γ on gpu0 for it and is its wrapper. At a state average's root it
+//! is [`fb_mcscf::df_cubic::k3_averaged`] at the relaxed density
+//! `𝔡_I + 𝔡_z`, z's share formed from `casscf_response`'s z by
+//! [`fb_mcscf::df_cubic::k3_average`]; at dynamic weights z is the mix's
+//! and the weights the converged ones, root I's share of T_I.
 //!
 //! **Its file**, off by default under `[df_cubic]`:
 //! `casscf_df_cubic_e3.npy`, the group, `(3 n_atom)³` in C order as held
@@ -29,7 +30,7 @@ use fb_mcscf::df_cubic::{
 };
 use fb_mcscf::orbital_pairs::Pairs;
 
-use super::{average, no_z};
+use super::{average, no_z, root_fock};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::casscf::CasscfStep;
@@ -91,7 +92,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, first; for a
-    /// multiplicity above 1, for dynamic weights, and
+    /// multiplicity above 1 and
     /// for a basis past the cubic or the derivative kernels
     /// ([`EriManager::cubic_reach`], [`EriManager::derivatives_reach`]).
     /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
@@ -107,7 +108,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
                 dims.n_beta
             )));
         }
-        let average = average(shared, Self::NAME)?;
+        let average = average(shared, None)?;
         EriManager::cubic_reach(&dims.eri)?;
         EriManager::derivatives_reach(&dims.eri)?;
         let (space, sets) = space_of(shared)?;
@@ -141,7 +142,12 @@ impl Step<MainBus> for DfCubic<Casscf> {
     /// root I's.
     ///
     /// # Errors
-    /// An enqueue's, a launch's or a read's failure, and [`k3`]'s.
+    /// An enqueue's, a launch's or a read's failure, and [`k3`]'s; at
+    /// dynamic weights, before any device work, `df_hessian`'s refusals of
+    /// the converged weights (`Numerical` for one under the floor, naming
+    /// the root and β; `Unsupported` for two alike, naming the pair) and
+    /// `Unsupported` where `df_hessian` walked the roots one at a time,
+    /// keeping no root I's own F^\[x\].
     fn compute(
         out: &mut DfCubicOutput,
         view: &View<'_, MainBus, Self>,
@@ -153,12 +159,12 @@ impl Step<MainBus> for DfCubic<Casscf> {
         let aux = aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
         let (space, sets) = space_of(shared)?;
-        let average = average(shared, Self::NAME)?;
+        let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
+        let average = average(shared, Some(casscf.weights()))?;
         let t = tenants(shared, (&space, &sets), average.as_ref())?;
         let (n, q) = (dims.n_ao, dims.eri.n_aux);
         let (m, n3) = (n, 3 * dims.n_atom);
         let dim = sets.0.count() * sets.1.count();
-        let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
         let (eri, metric) = (view.read(EriStep), view.read(MetricStep));
         let manager = eri.fitted()?;
         let hessian = view.read(DfHessian::<Casscf>(PhantomData));
@@ -175,6 +181,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
         };
         let (h_c, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
         if let (Some(s), Some(former)) = (&average, t.former) {
+            let fock_x = root_fock(&hessian, s, n3 * m * m, Self::NAME)?;
             drop(rdms);
             let share = scope!(info, "z's share");
             let z = view.read_optional(CasscfResponseStep);
@@ -246,7 +253,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
                 store: (&[], &[]),
                 w_pq: &[],
                 densities: &[],
-                fock_x: &hessian.fock()[..n3 * m * m],
+                fock_x,
             };
             let relaxed = K3Average {
                 transition: (&g_t, &g2_t),

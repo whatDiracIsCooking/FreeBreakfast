@@ -171,7 +171,8 @@ fn residuals(view: &View<'_, MainBus, Cubic<Casscf>>, hessian: &[f64]) -> [f64; 
 /// other than a `[hessian] root` or `[gradient] root` beside it,
 /// `InvalidConfig` at `[cubic]`'s line; then dynamic weights,
 /// `Unsupported` at `[casscf]`'s line in the one shape of
-/// `docs/derivatives.md`, "The refusal", until their cubic is built.
+/// `docs/derivatives.md`, "The refusal", until eq. dw's sum is built (a
+/// test build lifts it, `DYNAMIC_CUBIC_TERM`).
 ///
 /// # Errors
 /// Those refusals.
@@ -205,7 +206,10 @@ pub(crate) fn refused(table: &CubicTable, config: &Config, at: &str) -> Result<(
             )));
         }
     }
-    let Some(beta) = casscf.dynamic_weights_beta else {
+    let Some(beta) = casscf
+        .dynamic_weights_beta
+        .filter(|_| !super::dynamic_term())
+    else {
         return Ok(());
     };
     let line = config.tables.at(CasscfStep::TABLE).unwrap_or_default();
