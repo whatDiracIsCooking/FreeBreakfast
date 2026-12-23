@@ -54,9 +54,9 @@ const SET: &str = "straight";
 /// The ladder's first step, bohr, SC's and PC's (the module's doc).
 const H: (f64, f64) = (1.0 / 16384.0, 1.0 / 8192.0);
 /// The directions' seeds, a, b and c.
-const SEEDS: [u64; 3] = [52_270, 52_271, 52_272];
+pub(crate) const SEEDS: [u64; 3] = [52_270, 52_271, 52_272];
 /// The triples, as indices into [`SEEDS`].
-const TRIPLES: [[usize; 3]; 3] = [[0, 0, 0], [0, 0, 1], [0, 1, 2]];
+pub(crate) const TRIPLES: [[usize; 3]; 3] = [[0, 0, 0], [0, 0, 1], [0, 1, 2]];
 /// The product's share of the bar, of the set's largest |R|.
 const PRODUCT: f64 = 1e-7;
 /// SC's lines across h_MO's blocks, of their largest |ḣ|: the
@@ -80,7 +80,7 @@ fn name(c: Contraction) -> &'static str {
 /// in the molecule's plane (each atom's move less its share along the
 /// normal, then normalized), so it keeps the point's Cs symmetry and no
 /// line has an a′–a″ part.
-fn directions(p: &Point) -> [Vec<f64>; 3] {
+pub(crate) fn directions(p: &Point) -> [Vec<f64>; 3] {
     let at: Vec<[f64; 3]> = (p.water.molecule.atoms().iter())
         .map(|a| [a.position.x, a.position.y, a.position.z])
         .collect();
