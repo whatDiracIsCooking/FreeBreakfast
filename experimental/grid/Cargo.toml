@@ -24,6 +24,8 @@ fb-stamps = { path = "../../stamps" }
 rayon = "1"
 
 [dev-dependencies]
+# The names of the DF gradient's terms, which tests/ks_scf_gradient.rs prints.
+fb-integrals-host = { path = "../../integrals/host" }
 # The goldens' JSON headers (tests/data/), each float read back to the bit
 # Python wrote.
 serde_json = { version = "1", features = ["float_roundtrip"] }

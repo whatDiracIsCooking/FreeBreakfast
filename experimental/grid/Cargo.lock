@@ -327,6 +327,7 @@ dependencies = [
  "fb-basis",
  "fb-core",
  "fb-host-scf",
+ "fb-integrals-host",
  "fb-io",
  "fb-stamps",
  "proptest",
