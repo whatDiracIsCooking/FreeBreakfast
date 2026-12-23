@@ -6,7 +6,11 @@ and closed out (#5535): zero thresholds equal canonical DF-MP2, paper I's
 defaults recover 99.94–99.97% of it on the n-alkanes C4 to C16, and its
 README has the threshold sweeps, the alkane scaling, the port plan onto
 the card (each stage, where it runs and the tree crate it meets) and
-which of its modules the next prototypes take unchanged. Later
+which of its modules the next prototypes take unchanged. `mp2_gradient/`
+is that energy's analytic nuclear gradient (`fb-dlpno-mp2-gradient`, "The
+gradient" below), complete and closed out (#5766): within 2e-10 Eh/bohr of
+a finite difference at zero thresholds and at the defaults, at about five
+times one energy's cost. Later
 methods (`ccsd/` and on) are meant to take its shared machinery
 unchanged; this file is that machinery, in this tree's words, digested
 from the papers below. The papers are not in the repository.
@@ -198,7 +202,11 @@ the PAO amplitudes and subtracts those of the PNO ones.
   Carrying the whole `f̄` instead of its diagonal takes that rotation in
   full, with no `1/(e_a − e_b)`:
 
-      d̄ ← d̄ + 2 diag(ε) d f̄,    ε̄_μ += (d f̄ dᵀ)_μμ,    ē ← 0.
+      d̄ ← d̄ + 2 diag(ε) d f̄,    φ̄ += d f̄ dᵀ,    f̄ ← 0,
+
+  `φ̄` the adjoint of the domain's PAO Fock block `φ = T_Dᵀ F̃ T_D`, whose
+  value is `diag(ε)`. It is kept **whole**, not as its diagonal `ε̄`: the
+  domain's step below needs the rest.
 
   After it `dᵀ d̄` is symmetric to the residual's tolerance (the check
   that nothing is missing), and only the kept-dropped rotation is left.
@@ -211,7 +219,10 @@ response: switching the PNO response off keeps it.) Then through the
 semicanonical amplitudes, `Δ_ab = ε_a + ε_b − F_ii − F_jj`:
 
     T̄ = 2 (T̃ D̄ + D̄ T̃),   K̄_ab −= T̄_ab / Δ_ab,   w_ab = T̄_ab T_ab / Δ_ab,
-    ε̄_a −= Σ_b (w_ab + w_ba),   F̄_ii, F̄_jj += Σ_ab w_ab each.
+    φ̄ −= sym(λ Tᵀ + λᵀ T),  λ_ab = T̄_ab / Δ_ab,   F̄_ii, F̄_jj += Σ_ab w_ab each.
+
+(`φ̄`'s diagonal is `ε̄_a −= Σ_b (w_ab + w_ba)`.) `ΔE_PNO`'s `D[T]` of the
+PAO amplitudes goes to `φ̄` whole too.
 
 ### The domain, the local fit and the PAOs
 
@@ -222,9 +233,15 @@ Each in closed form:
   `Q̄^kl += S̃ Q^ij S̄`, `S̃̄ += Q^ij S̄ Q^klᵀ`; then `d̄ += T_Dᵀ Q̄`,
   `T̄_D += Q̄ dᵀ`.
 - The domain's quasi-canonical PAOs at a fixed rank, `S̃_D = V s Vᵀ`: the
-  kept-dropped rotation carries `1/(s_a − s_x)`, the normalization
-  `s_a^{-1/2}`, the Fock rediagonalization `1/(ε_a − ε_b)`. The code's
-  Löwdin step is the identity in exact arithmetic and has no derivative.
+  kept-dropped rotation carries `1/(s_a − s_x)` and the normalization
+  `s_a^{-1/2}`. The Fock rediagonalization would carry `1/(ε_a − ε_b)`,
+  which symmetry makes infinite, but the energy does not depend on which
+  orthonormal basis of the kept span it is given: with the whole `φ̄`,
+  `Tᵀ (T̄ + 2 F̃_D T φ̄)` is symmetric and that rotation drops out. The code
+  takes this route, `pao::invariant_domain_adjoint`, and checks the
+  symmetry; no energy gap is needed (`mp2_gradient/notes/pao.md`). The
+  code's Löwdin step is the identity in exact arithmetic and has no
+  derivative.
 - The local fit `K = B^i V⁻¹ B^jᵀ`, with `X_i = V⁻¹ B^iᵀ` (aux × PAO):
   `B̄^i = K̄ X_jᵀ`, `B̄^j = K̄ᵀ X_iᵀ`, `V̄ = −sym(X_i K̄ X_jᵀ)`.
 - The transformation is linear in `C_loc`, in `P̃` and in `(μν|K)`; its
