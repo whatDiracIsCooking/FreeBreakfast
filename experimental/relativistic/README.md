@@ -40,6 +40,7 @@ test` in debug unless marked.
 | [`so2e`](notes/so2e.md) | `int2e_p1vxp1` and its J, K1, K2, of the largest element | 1e-10 | 9.0e-15 (Br, K2) | Br array 0.27 s, 0.08 s release; PySCF's Br 24.9 s |
 | [`amfi`](notes/amfi.md) | the block at a random and at the stamp density; `H^SO` through `soc` | 1e-10; 1e-8 | 5.9e-15 (Br); 2.2e-13 (formaldehyde) | 1.6 s |
 | [`x2c_soc`](notes/x2c_soc.md) | unscaled `h^k` vs numpy from PySCF's `X`, `R`; at `c × 100` vs Breit–Pauli | 1e-8; 1e-3 and `max T_μμ / c²` | 6.9e-14 (H2S); 9.3e-7 (H2S) | 3.4 s |
+| [`rhf`](notes/rhf.md) (`experimental/host_scf`'s) | DF-RHF energy and density over `T + V`, X2C, `AtomicX`, `Dlu` vs PySCF's | 1e-8 hartree; 1e-6 | 1.2e-10; 6.7e-10 (H2S) | 2.3 s |
 
 The relativistic shift these are for (`notes/x2c.md`, RHF in contracted
 cc-pVDZ): −0.048663 hartree for water, −0.960149 for H2S and −24.656749
@@ -58,7 +59,9 @@ X2C density):
 | H2S | 1.9e-7 | 4.9e-7 | +8.4e-8 | +2.79e-5 | 3.73e-6 (5.3e-7) |
 | HBr | 7.4e-7 | 7.5e-7 | +1.0e-6 | +3.07e-5 | 2.69e-7 (2.6e-8) |
 
-(hartree, hartree/bohr.) `AtomicX` (PySCF's `atom1e`) keeps the molecular
+(hartree, hartree/bohr. Computed by `experimental/host_scf`'s DF-RHF over
+the crate's own core Hamiltonians, the shifts and both ΔE columns are the
+same to 1e-7 hartree: `notes/rhf.md`.) `AtomicX` (PySCF's `atom1e`) keeps the molecular
 energy to about a microhartree, `Dlu` to 20–30 microhartree: 1e-6 of HBr's
 shift, 4e-4 of water's. The DLU gradient's error is at a ~1e-5
 hartree/bohr gradient tolerance for water and well under it for H2S and

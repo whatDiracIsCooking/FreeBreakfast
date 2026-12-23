@@ -10,6 +10,8 @@
 //! truncation error is `O(h⁴)`. Bars, of the gradient's largest element:
 //! 1e-7 for the difference, 1e-10 for `Σ_A g_A = 0`.
 
+mod common;
+
 use std::time::Instant;
 
 use fb_basis::BasisStamp;
@@ -17,6 +19,7 @@ use fb_basis::molecule::Molecule;
 use fb_relativistic::dlu::{Decoupling, dlu_core_hamiltonian, dlu_parts};
 use fb_relativistic::dlu_gradient::dlu_gradient;
 use fb_relativistic::molecules::{self, TestMolecule};
+use fb_relativistic::x2c::x2c_core_hamiltonian;
 use fb_relativistic::x2c_gradient::x2c_gradient;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -137,10 +140,11 @@ fn atomic_x_is_refused() {
     assert!(error.to_string().contains("AtomicX"), "{error}");
 }
 
-/// Not gated: the DLU gradient at PySCF's converged X2C RHF density
-/// against PySCF's molecular X2C core-Hamiltonian gradient with response
-/// at the same density (`reference/dlu_gradient.py`) and against the
-/// tree's `x2c_gradient` there, with the times of the two: the
+/// Not gated: the DLU gradient at the converged X2C DF-RHF density,
+/// computed here (`common::rhf`), against PySCF's molecular X2C
+/// core-Hamiltonian gradient with response at PySCF's own
+/// (`reference/dlu_gradient.py`) and against the tree's `x2c_gradient`
+/// at the computed one, with the times of the two: the
 /// approximation's size in a gradient (`notes/dlu_gradient.md`).
 #[test]
 fn approximation_size_at_the_x2c_density() {
@@ -148,12 +152,13 @@ fn approximation_size_at_the_x2c_density() {
     let summary = molecules::read_json("dlu_gradient/summary.json").unwrap();
     for name in MOLECULES {
         let (test, stamp) = molecule(name);
-        let density = molecules::read_reference(&format!("dlu_gradient/{name}_density")).unwrap();
+        let core = x2c_core_hamiltonian(&stamp, &test.molecule, c).unwrap();
+        let density = common::rhf(&test, &core).density;
         let start = Instant::now();
         let parts = dlu_parts(&stamp, &test.molecule, c, Decoupling::Dlu).unwrap();
         let built = start.elapsed();
         let start = Instant::now();
-        let g = dlu_gradient(&parts, &test.molecule, c, &density.data).unwrap();
+        let g = dlu_gradient(&parts, &test.molecule, c, &density).unwrap();
         let took = start.elapsed();
         let want: Vec<f64> = summary[name]["x2c_gradient"]
             .as_array()
@@ -163,7 +168,7 @@ fn approximation_size_at_the_x2c_density() {
             .collect();
         assert_eq!(want.len(), g.len(), "{name}");
         let start = Instant::now();
-        let x2c = x2c_gradient(&stamp, &test.molecule, &density.data, c).unwrap();
+        let x2c = x2c_gradient(&stamp, &test.molecule, &density, c).unwrap();
         let x2c_took = start.elapsed();
         let max_gap = |a: &[f64], b: &[f64]| {
             a.iter()

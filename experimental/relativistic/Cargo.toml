@@ -43,6 +43,16 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 rand = "0.10"
 rand_chacha = "0.10"
 
+[dev-dependencies]
+# The SCF over this crate's core Hamiltonians (#5787): tests/rhf.rs and the
+# gradient comparisons' densities; links nothing.
+fb-host-scf = { path = "../host_scf" }
+
+# The dependencies optimized, contracts still on, so the tests' SCFs run in
+# milliseconds (experimental/host_scf/Cargo.toml has the measurements).
+[profile.dev.package."*"]
+opt-level = 3
+
 # The workspace's patch: its crates are built against vendor/contracts.
 [patch.crates-io]
 contracts = { path = "../../vendor/contracts" }

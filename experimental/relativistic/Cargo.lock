@@ -238,6 +238,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "fb-host-scf"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "faer",
+ "fb-basis",
+ "fb-core",
+ "fb-integrals-host",
+ "fb-io",
+ "fb-stamps",
+ "libm",
+ "rand",
+ "rand_chacha",
+ "rayon",
+ "serde_json",
+]
+
+[[package]]
 name = "fb-integrals-host"
 version = "0.1.0"
 dependencies = [
@@ -278,6 +296,7 @@ dependencies = [
  "faer",
  "fb-basis",
  "fb-core",
+ "fb-host-scf",
  "fb-integrals-host",
  "fb-io",
  "fb-one-electron-hessians",
