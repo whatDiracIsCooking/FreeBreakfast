@@ -1,19 +1,20 @@
 //! Spawning on ethylene, SA-2-CASSCF(2,2)/6-31G*: one TBF on S1 from
-//! `spawning::beside_seam`, run by `fb_aims::run::start` at the centroid
-//! (README, "Spawning on ethylene").
+//! `spawning::beside_seam`, run by `fb_aims::run::start`, its elements at
+//! the centroid or the TBFs' centres (README, "Spawning on ethylene").
 //!
 //! ```text
 //! cargo run --release --locked --bin spawn -- [--dt 10] [--time 100]
-//!     [--mode vector] [--direction coupling] [--threads 2] [--out spawn-run]
-//!     [--every 10] [--resume] [--refine-levels 3] [--refine-energy 1]
+//!     [--mode vector] [--direction coupling] [--elements centroid] [--threads 2]
+//!     [--out spawn-run] [--every 10] [--resume] [--refine-levels 3] [--refine-energy 1]
 //!     [--refine-least 0] [--refine-coupling 0] [--selection none]
 //!     [--selection-epsilon 1e-4] [--seed 5191] [--substeps 1]
 //!     [--no-repeated]
 //! ```
 //!
 //! `--mode` is `vector` or `overlap`, `--direction` `coupling`,
-//! `gradient-difference` or `momentum` (`spawning::mode`,
-//! `spawning::direction`); a resumed run takes its checkpoint's. Any
+//! `gradient-difference` or `momentum`, `--elements` `centroid` or `centres`
+//! (`spawning::mode`, `spawning::direction`, `spawning::elements`); a
+//! resumed run takes its checkpoint's. Any
 //! `--refine-*` flag refines each step (`fb_aims::refine`, #5426), the
 //! flags not given at `Refine::default()`'s values (`spawning::refine`).
 //! `--selection` is `none`, `energy` or `decoherence` at
@@ -35,7 +36,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use fb_aims::basis::Coupling;
+use fb_aims::basis::{Coupling, Elements};
 use fb_aims::gaussian::Gaussian;
 use fb_aims::initial::Widths;
 use fb_aims::refine::Refine;
@@ -52,6 +53,7 @@ struct Args {
     time: f64,
     mode: Coupling,
     direction: Direction,
+    elements: Elements,
     threads: usize,
     out: PathBuf,
     every: usize,
@@ -63,8 +65,8 @@ struct Args {
 }
 
 const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap] \
-    [--direction coupling|gradient-difference|momentum] [--threads N] [--out DIR] [--every N] \
-    [--resume] [--refine-levels N] [--refine-energy F] [--refine-least K] \
+    [--direction coupling|gradient-difference|momentum] [--elements centroid|centres] \
+    [--threads N] [--out DIR] [--every N] [--resume] [--refine-levels N] [--refine-energy F] [--refine-least K] \
     [--refine-coupling K] [--selection none|energy|decoherence] [--selection-epsilon E] \
     [--seed S] [--substeps N] [--no-repeated]";
 
@@ -74,6 +76,7 @@ fn parse() -> Result<Args, String> {
         time: 100.0,
         mode: Coupling::Vector,
         direction: Direction::Coupling,
+        elements: Elements::Centroid,
         threads: 2,
         out: PathBuf::from("spawn-run"),
         every: 10,
@@ -103,6 +106,9 @@ fn parse() -> Result<Args, String> {
             "--mode" => args.mode = spawning::mode(&value).map_err(|e| format!("{flag} {e}"))?,
             "--direction" => {
                 args.direction = spawning::direction(&value).map_err(|e| format!("{flag} {e}"))?;
+            }
+            "--elements" => {
+                args.elements = spawning::elements(&value).map_err(|e| format!("{flag} {e}"))?;
             }
             "--threads" => args.threads = value.parse().map_err(|e| bad(&e))?,
             "--out" => args.out = PathBuf::from(value),
@@ -169,6 +175,7 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let widths = Widths::default().per_coordinate(&problem.symbols)?;
     let settings = spawning::settings(args.dt, args.time, args.mode, args.direction);
     let settings = run::Settings {
+        elements: args.elements,
         refine: args.refine,
         selection: args.selection,
         substeps: args.substeps,
@@ -194,8 +201,8 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     };
     println!(
         "ethylene SA-2-CASSCF(2,2)/6-31G*, one TBF on S1 beside the seam (twist {}°, \
-         pyramidalisation {}°, at {} and {} °/a.u.), mode {:?}, direction {:?}, dt {} a.u. to \
-         t = {}, refinement {:?}, selection {:?}, {} amplitude substeps, \
+         pyramidalisation {}°, at {} and {} °/a.u.), mode {:?}, direction {:?}, elements {:?}, \
+         dt {} a.u. to t = {}, refinement {:?}, selection {:?}, {} amplitude substeps, \
          repeated spawning {}, {} PySCF threads, into {}",
         spawning::TWIST,
         spawning::PYRAMIDALISATION,
@@ -203,6 +210,7 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         spawning::PYRAMIDALISATION_RATE,
         args.mode,
         args.direction,
+        args.elements,
         args.dt,
         args.time,
         args.refine,

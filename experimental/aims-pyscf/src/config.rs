@@ -57,8 +57,8 @@ pub struct System {
     pub states: usize,
 }
 
-/// The run: one TBF on `initial_state`, in `mode`, the elements at the
-/// centroid, spawning along `direction` with back-propagation and
+/// The run: one TBF on `initial_state`, in `mode`, the pair elements by
+/// `elements`, spawning along `direction` with back-propagation and
 /// repeated spawns.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -81,9 +81,14 @@ pub struct Dynamics {
     #[serde(default = "spawn_threshold")]
     pub spawn_threshold: f64,
     /// The `|S^χ|` under which a pair makes no centroid call
-    /// (`fb_aims::basis::CENTROID_SCREEN` by default).
+    /// (`fb_aims::basis::CENTROID_SCREEN` by default); no effect under
+    /// `"centres"` elements, which make none.
     #[serde(default = "screen")]
     pub screen: f64,
+    /// The pair elements, `"centroid"` (by default) or `"centres"`
+    /// (`spawning::elements`, #5425).
+    #[serde(default = "centroid", deserialize_with = "elements")]
+    pub elements: Elements,
     /// The most TBFs the basis may hold (`fb_aims::spawn::CAP` by default).
     #[serde(default = "cap")]
     pub cap: usize,
@@ -182,6 +187,14 @@ fn direction<'de, D: Deserializer<'de>>(d: D) -> Result<Direction, D::Error> {
     let name = String::deserialize(d)?;
     spawning::direction(&name)
         .map_err(|e| serde::de::Error::custom(format!("dynamics.direction = {e}")))
+}
+fn centroid() -> Elements {
+    Elements::Centroid
+}
+fn elements<'de, D: Deserializer<'de>>(d: D) -> Result<Elements, D::Error> {
+    let name = String::deserialize(d)?;
+    spawning::elements(&name)
+        .map_err(|e| serde::de::Error::custom(format!("dynamics.elements = {e}")))
 }
 fn spawn_threshold() -> f64 {
     1e-3
@@ -329,7 +342,7 @@ impl Config {
         }
     }
 
-    /// The run's settings: the file's mode, the elements at the centroid,
+    /// The run's settings: the file's mode and elements,
     /// `Spawning::new` along the file's direction at its threshold and cap,
     /// and the file's refinement and selection (sample `sampling.index`'s,
     /// [`Config::selection`]).
@@ -348,7 +361,7 @@ impl Config {
             },
             dt: d.dt,
             time: d.time,
-            elements: Elements::Centroid,
+            elements: d.elements,
             substeps: d.substeps,
             refine: d.refine.map(Refine::from),
             selection: self.selection(self.sampling.index),
