@@ -5,7 +5,8 @@
 Writes, under `data/`:
 
 - `molecules.json`: every molecule the milestone runs, in bohr, with its
-  charge and multiplicity, in `order`, and the orbital and fitting sets'
+  charge and multiplicity, the closed shells in `order` and the open ones
+  in `open_shell`, and the orbital and fitting sets'
   names, the one table both sides read (`common.mole` and
   `common.aux_mole` here, `fb_host_scf::molecules` in Rust);
 - `harness/<name>_{s,t,v}.npy`: PySCF's `int1e_ovlp`, `int1e_kin` and
@@ -38,6 +39,9 @@ import numpy as np
 # Angstrom, in a frame of the molecule's own: (symbol, x, y, z).
 WATER_OH, WATER_ANGLE = 0.9572, 104.52
 H2S_SH, H2S_ANGLE = 1.3356, 92.11
+# Triplet methylene's and the hydroxyl radical's experimental equilibria.
+CH2_CH, CH2_ANGLE = 1.0753, 133.93
+OH = 0.96966
 # H2CO: C=O along z, the CH2 in the xz plane.
 FORMALDEHYDE = (1.2033, 1.1005, 116.18)
 
@@ -68,6 +72,13 @@ SYSTEMS = [
     ("h2s", bent("S", "H", H2S_SH, H2S_ANGLE), 0, 1),
 ]
 
+# The open shells, for the UHF: a list of their own (`open_shell`), so `order`
+# stays the closed-shell set every restricted module runs over.
+OPEN_SHELL = [
+    ("methylene", bent("C", "H", CH2_CH, CH2_ANGLE), 0, 3),
+    ("hydroxyl", [("O", 0.0, 0.0, 0.0), ("H", 0.0, 0.0, OH)], 0, 2),
+]
+
 # The fixed turn (z-y-z Euler angles, radians) and shift (bohr),
 # experimental/relativistic's.
 EULER = (0.37, 0.91, 1.43)
@@ -87,7 +98,7 @@ def rotation(alpha: float, beta: float, gamma: float) -> np.ndarray:
 def table() -> dict:
     turn = rotation(*EULER)
     molecules = {}
-    for name, atoms, charge, multiplicity in SYSTEMS:
+    for name, atoms, charge, multiplicity in SYSTEMS + OPEN_SHELL:
         entry = []
         for symbol, *xyz in atoms:
             r = turn @ (np.array(xyz) / common.ANGSTROM_PER_BOHR) + SHIFT
@@ -103,6 +114,7 @@ def table() -> dict:
         "aux_basis": common.AUX_NAME,
         "units": "bohr",
         "order": [name for name, *_ in SYSTEMS],
+        "open_shell": [name for name, *_ in OPEN_SHELL],
         "molecules": molecules,
     }
 

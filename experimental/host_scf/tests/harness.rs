@@ -67,6 +67,15 @@ fn the_table_is_the_milestone_set() {
         assert_eq!(test.aux_name, "cc-pVDZ-JKFIT");
         assert_eq!(test.molecule.multiplicity(), 1, "{}", test.name);
     }
+    let open: Vec<(String, i32)> = molecules::open_shell()
+        .unwrap()
+        .into_iter()
+        .map(|test| (test.name, test.molecule.multiplicity()))
+        .collect();
+    assert_eq!(
+        open,
+        [("methylene".to_owned(), 3), ("hydroxyl".to_owned(), 2)]
+    );
     let water = molecules::load("water").unwrap();
     let sizes = (
         water.molecule.natoms(),

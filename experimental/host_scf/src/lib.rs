@@ -6,8 +6,9 @@
 //! checked against a committed PySCF reference. `README.md` beside the
 //! manifest is the map.
 //!
-//! This file and the manifest are fixed by the crate's first issue (#5657):
-//! a later module fills its own file and never edits this list.
+//! Milestone 108 fixed this file and the manifest at its first issue
+//! (#5657); milestone 110 adds the open shell and the gradients to the list,
+//! each with its module, and leaves the manifest as it is.
 
 #![forbid(unsafe_code)]
 
@@ -20,6 +21,8 @@ pub mod three_center_gradient;
 pub mod jk;
 
 pub mod rhf;
+
+pub mod uhf;
 
 pub mod hook;
 

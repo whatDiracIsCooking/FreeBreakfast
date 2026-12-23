@@ -304,11 +304,12 @@ dependencies takes about two minutes; a rebuild of this crate about 8 s.
 
 ## The modules
 
-`src/lib.rs` and `Cargo.toml` (with `Cargo.lock`) are fixed for the whole
-milestone by its first issue (#5657): every module below is declared, and
+`src/lib.rs` and `Cargo.toml` (with `Cargo.lock`) were fixed for the whole
+of milestone 108 by its first issue (#5657): every module was declared, and
 every dependency a module may use is already there. A module's issue fills
 its own `src/<module>.rs` and its section below, and adds its generator
-and test; it touches neither of those files.
+and test. Milestone 110's modules (`uhf` and the gradients) add their line to
+`src/lib.rs` and leave the manifest alone.
 
 | Module | What | Issue |
 |--------|------|-------|
@@ -318,6 +319,7 @@ and test; it touches neither of those files.
 | `three_center_gradient` | Its nuclear derivatives, contracted | #5660 |
 | `jk` | The fitted J and K of a symmetric density | #5659 |
 | `rhf` | The closed-shell DF-RHF | #5661 |
+| `uhf` | The open-shell DF-UHF | #5677 |
 | `hook` | The Fock hook | #5662 |
 | `cphf` | The coupled-perturbed solver and the polarizability | #5663 |
 
@@ -559,6 +561,49 @@ is an error, and the water cation (doublet) is refused. Times are debug
 on the 4-core cloud container, the tests' own clock, the `Fit` included;
 the whole test file runs in 0.14 s.
 
+### `uhf`
+
+The open-shell DF-UHF: `uhf(molecule, basis, aux, core, hook, &options) ->
+Result<Uhf>`, `rhf`'s arguments and options, at the molecule's own
+multiplicity. `F_σ = h + J[D] − K[D_σ] + V[D]`, `D_σ = C_occ C_occᵀ` of each
+spin, over `rhf`'s `Fit`, `jk`, orthogonalizer, DIIS and stopping rule.
+
+| Item | What |
+|------|------|
+| `Uhf` | `energy`, `alpha` and `beta` (each a `Spin`), `s_squared` (`⟨S²⟩`), `iterations`, `fit` |
+| `Uhf::density()` | the total `D_α + D_β` |
+| `Spin` | `c`, `orbital_energies`, `density`, `fock`, `occupied` |
+
+- **The start** is the SAD density split by the occupation,
+  `D_σ = (N_σ / N) D_SAD`. At a singlet the two spins start equal and stay
+  so, so the run is the RHF's; a broken-symmetry singlet is not looked for.
+- **The DIIS** extrapolates both spins with one set of coefficients, over
+  the two Fock matrices and the two residuals side by side.
+- **The hook** is `rhf`'s own closure, called once per build with the
+  **total** density, its matrix added to both spins. A term that depends on
+  the spin density is out of scope.
+- An electron count and a multiplicity that do not fit are an
+  `InvalidConfig`.
+
+**The checks** (`tests/uhf.rs`, against `reference/uhf.py`, PySCF's
+`scf.UHF(mol).density_fit`, 1.2 s): `molecules.json`'s two open shells,
+triplet methylene and the OH radical, in vacuum and in six seeded point
+charges (drawn as `hook.py`'s) through `Embedding::hook`. A UHF has more
+than one stationary point, so the golden is the one PySCF's stability
+analysis finds no way down from; the embedded OH has another, 4.0e-3 hartree
+higher, which that analysis leaves.
+
+| Molecule | | E | ΔE (bar 1e-8) | `⟨S²⟩` | Δ (bar 1e-6) | builds |
+|----------|-|---|---------------|--------|--------------|--------|
+| methylene | vacuum | −38.926703026352 | 1.7e-13 | 2.015783 | 7.3e-10 | 16 |
+| methylene | embedded | −38.932258461019 | 2.2e-13 | 2.015190 | 1.2e-9 | 17 |
+| hydroxyl | vacuum | −75.393837460636 | 3.4e-13 | 0.754599 | 4.6e-11 | 15 |
+| hydroxyl | embedded | −75.421802488202 | 5.0e-13 | 0.754489 | 8.8e-10 | 28 |
+
+On every closed-shell molecule the singlet `uhf` is `rhf` to 1.0e-12
+hartree (H2S; the bar is 1e-9), `⟨S²⟩` zero to 5e-14. One run is 0.10 to
+0.13 s in debug on the 4-core cloud container; the test file 0.55 s.
+
 ### `hook`
 
 What lets another prototype add a term to the SCF without touching it:
@@ -729,6 +774,14 @@ Both are the tree's carried documents, `data/basis/cc-pVDZ.json` and
 | water | 3 | 24 | 116 |
 | formaldehyde | 4 | 38 | 186 |
 | h2s | 3 | 28 | 158 |
+| methylene (triplet) | 3 | 24 | 116 |
+| hydroxyl (doublet) | 2 | 19 | 93 |
+
+The last two are the open shells (#5677), at their experimental equilibria
+under the same rotation and shift. They are listed in `open_shell`, not in
+`order`, and read by `molecules::open_shell()`: `order` and
+`molecules::all()` stay the set a restricted SCF takes, here and in the
+packages that read this table.
 
 `tests/harness.rs` is what proves the map from PySCF to the tree, on both
 sets: S, T and V of every molecule from `fb-integrals-host` against

@@ -3,7 +3,7 @@
 //!
 //! `reference/data/molecules.json`, written by `reference/harness.py`, is
 //! the one table both sides read: water, formaldehyde and H2S, closed-shell
-//! singlets at `experimental/relativistic`'s geometries (turned off every
+//! singlets, and triplet methylene and the OH radical, at `experimental/relativistic`'s geometries (turned off every
 //! axis and shifted), in bohr, with the orbital set's and the fitting set's
 //! names. [`load`] gives one as an [`fb_basis::molecule::Molecule`];
 //! [`TestMolecule::basis`] places it in the carried cc-pVDZ and
@@ -94,23 +94,27 @@ pub fn read_reference(relative: &str) -> Result<NpyArray> {
     read_npy(&reference_dir().join(format!("{relative}.npy")))
 }
 
-/// Every molecule's name, in `molecules.json`'s `order`.
+/// Every closed-shell molecule's name, in `molecules.json`'s `order`.
 ///
 /// # Errors
 ///
 /// `molecules.json` cannot be read or has no `order`.
 pub fn names() -> Result<Vec<String>> {
+    listed("order")
+}
+
+/// The names under `key` of `molecules.json`.
+fn listed(key: &str) -> Result<Vec<String>> {
     let table = read_json("molecules.json")?;
-    let order = table
-        .get("order")
+    let list = table
+        .get(key)
         .and_then(Value::as_array)
-        .ok_or_else(|| Error::config("molecules.json has no order"))?;
-    order
-        .iter()
+        .ok_or_else(|| Error::config(format!("molecules.json has no {key}")))?;
+    list.iter()
         .map(|v| {
             v.as_str()
                 .map(str::to_owned)
-                .ok_or_else(|| Error::config("an order entry is not a string"))
+                .ok_or_else(|| Error::config(format!("an entry of {key} is not a string")))
         })
         .collect()
 }
@@ -179,11 +183,25 @@ pub fn load(name: &str) -> Result<TestMolecule> {
     })
 }
 
-/// Every molecule of `molecules.json`, in its order.
+/// Every closed-shell molecule of `molecules.json`, in its `order`.
 ///
 /// # Errors
 ///
 /// [`names`]' or [`load`]'s.
 pub fn all() -> Result<Vec<TestMolecule>> {
     names()?.iter().map(|name| load(name)).collect()
+}
+
+/// Every open-shell molecule of `molecules.json`, in its `open_shell` order:
+/// triplet methylene and the OH radical, for [`crate::uhf`]. A list of its
+/// own, so [`all`] stays what a closed-shell SCF takes.
+///
+/// # Errors
+///
+/// `molecules.json` cannot be read or has no `open_shell`, or [`load`]'s.
+pub fn open_shell() -> Result<Vec<TestMolecule>> {
+    listed("open_shell")?
+        .iter()
+        .map(|name| load(name))
+        .collect()
 }

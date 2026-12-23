@@ -195,8 +195,13 @@ def molecule(name: str) -> dict:
 
 
 def molecule_names() -> list[str]:
-    """Every molecule of `data/molecules.json`, in its order."""
+    """Every closed-shell molecule of `data/molecules.json`, in its order."""
     return list(load_json("molecules.json")["order"])
+
+
+def open_shell_names() -> list[str]:
+    """Every open-shell molecule of `data/molecules.json`, in its order."""
+    return list(load_json("molecules.json")["open_shell"])
 
 
 def tree_mole(
@@ -291,5 +296,13 @@ def aux_mole(name: str, **kwargs) -> TreeMole:
     """The fitting set of molecule `name`: the same atoms over the tree's
     cc-pVDZ-JKFIT, as PySCF's `auxmol` takes it (`int3c2e` over
     `mole(name).mol` and this, `int2c2e` over this). Its electron count
-    means nothing; it is made neutral and closed-shell."""
-    return tree_mole(name, _atoms(name), _document(AUX_FILE), **kwargs)
+    means nothing; it is given the molecule's charge and multiplicity."""
+    entry = molecule(name)
+    return tree_mole(
+        name,
+        _atoms(name),
+        _document(AUX_FILE),
+        charge=entry["charge"],
+        spin=entry["multiplicity"] - 1,
+        **kwargs,
+    )

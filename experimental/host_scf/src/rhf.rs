@@ -248,8 +248,7 @@ fn solve(
             "the orthogonalizer keeps {nmo} of {n} orbitals, fewer than the {occupied} occupied"
         )));
     }
-    let baked: Option<SadStampLookup> = (!basis.name().is_empty()).then_some(builtin_sad_density);
-    let mut d = sad_density(basis, molecule.atoms(), baked)?;
+    let mut d = guess(molecule, basis)?;
     let nuclear = nuclear_repulsion_energy(molecule);
     let s = view(&s, n, n).to_owned();
     let h = view(core, n, n);
@@ -287,6 +286,12 @@ fn solve(
     )))
 }
 
+/// The SAD density, by the compiled-in stamps for a basis resolved by name.
+pub(crate) fn guess(molecule: &Molecule, basis: &BasisSet) -> Result<Vec<f64>> {
+    let baked: Option<SadStampLookup> = (!basis.name().is_empty()).then_some(builtin_sad_density);
+    sad_density(basis, molecule.atoms(), baked)
+}
+
 /// The doubly occupied count of a closed-shell singlet.
 fn occupied_count(molecule: &Molecule) -> Result<usize> {
     let electrons = molecule.electron_count();
@@ -301,7 +306,7 @@ fn occupied_count(molecule: &Molecule) -> Result<usize> {
 
 /// The canonical orthogonalizer `X = U_kept λ_kept^{-1/2}`, `n × nmo`,
 /// every eigenvalue of `s` above [`EIGENVALUE_FLOOR`] kept.
-fn orthogonalizer(s: &[f64], n: usize) -> Result<Mat<f64>> {
+pub(crate) fn orthogonalizer(s: &[f64], n: usize) -> Result<Mat<f64>> {
     let (values, u) = eigh(s, n)?;
     let kept: Vec<usize> = (0..n).filter(|&j| values[j] > EIGENVALUE_FLOOR).collect();
     Ok(Mat::from_fn(n, kept.len(), |i, k| {
@@ -312,7 +317,7 @@ fn orthogonalizer(s: &[f64], n: usize) -> Result<Mat<f64>> {
 
 /// The eigenvalues, ascending, and orbitals `C = X Y` of `f` in the
 /// orthonormal basis `x`: `Xᵀ F X Y = Y ε`.
-fn roothaan(f: MatRef<'_, f64>, x: MatRef<'_, f64>) -> Result<(Vec<f64>, Mat<f64>)> {
+pub(crate) fn roothaan(f: MatRef<'_, f64>, x: MatRef<'_, f64>) -> Result<(Vec<f64>, Mat<f64>)> {
     let nmo = x.ncols();
     let fx = x.transpose() * f * x;
     // Exactly symmetric: eigh reads the lower triangle.
@@ -322,20 +327,20 @@ fn roothaan(f: MatRef<'_, f64>, x: MatRef<'_, f64>) -> Result<(Vec<f64>, Mat<f64
 }
 
 /// Pulay's DIIS over the last `cap` pairs `(F, e)`.
-struct Diis {
+pub(crate) struct Diis {
     cap: usize,
     pairs: std::collections::VecDeque<(Mat<f64>, Mat<f64>)>,
 }
 
 impl Diis {
-    fn new(cap: usize) -> Self {
+    pub(crate) fn new(cap: usize) -> Self {
         Diis {
             cap,
             pairs: std::collections::VecDeque::with_capacity(cap),
         }
     }
 
-    fn push(&mut self, f: Mat<f64>, e: Mat<f64>) {
+    pub(crate) fn push(&mut self, f: Mat<f64>, e: Mat<f64>) {
         if self.pairs.len() == self.cap {
             self.pairs.pop_front();
         }
@@ -344,7 +349,7 @@ impl Diis {
 
     /// `Σ c_i F_i`, `c` the bordered solve's of `⟨e_i, e_j⟩`; the newest
     /// `F` alone if the subspace is singular.
-    fn extrapolate(&self) -> Mat<f64> {
+    pub(crate) fn extrapolate(&self) -> Mat<f64> {
         let m = self.pairs.len();
         let mut a = vec![vec![0.0; m + 1]; m + 1];
         for i in 0..m {
@@ -423,22 +428,22 @@ fn solve_dense(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
 }
 
 /// `tr(A B) = Σ A_ij B_ij` of two symmetric column-major matrices.
-fn trace_product(a: &[f64], b: &[f64]) -> f64 {
+pub(crate) fn trace_product(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
 /// The largest absolute element.
-fn largest(a: MatRef<'_, f64>) -> f64 {
+pub(crate) fn largest(a: MatRef<'_, f64>) -> f64 {
     (0..a.ncols())
         .flat_map(|j| a.col(j).iter().copied())
         .fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
-fn view(a: &[f64], nrows: usize, ncols: usize) -> MatRef<'_, f64> {
+pub(crate) fn view(a: &[f64], nrows: usize, ncols: usize) -> MatRef<'_, f64> {
     MatRef::from_column_major_slice(a, nrows, ncols)
 }
 
-fn to_vec(m: MatRef<'_, f64>) -> Vec<f64> {
+pub(crate) fn to_vec(m: MatRef<'_, f64>) -> Vec<f64> {
     let mut out = Vec::with_capacity(m.nrows() * m.ncols());
     for j in 0..m.ncols() {
         out.extend(m.col(j).iter().copied());
