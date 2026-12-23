@@ -89,7 +89,7 @@ use fb_mcscf::nevpt2::nac::{
 };
 use fb_mcscf::nevpt2::pc;
 use fb_mcscf::nevpt2::qd::sc_effective_hamiltonian;
-use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs, class_energies_scratch};
+use fb_mcscf::nevpt2::sc::{Batch, EnergyInputs, class_energies_scratch};
 
 use crate::common::water::Contraction;
 use crate::nevpt2_nac_antisymmetry_device::solves;
@@ -368,8 +368,9 @@ fn in_blocks(c: &Counts, x: usize, y: usize) -> bool {
     (active(x) && y < nc) || (virt(x) && active(y)) || (virt(x) && y < nc)
 }
 
-/// SC's diagonal kets; PC's density walks its own.
-fn kets(budget: &Budget<'_>, gpu: &GpuResources, case: &Case) -> Vec<ClassEnergies> {
+/// SC's diagonal kets, every class's amplitudes a state's after another's,
+/// as `sc_pt2_transition_density` reads them; PC's density walks its own.
+fn kets(budget: &Budget<'_>, gpu: &GpuResources, case: &Case) -> Vec<f64> {
     let n = case.n;
     let diagonal: Vec<_> = (0..n * n)
         .map(|p| (p / n == p % n).then(|| case.inputs(p / n, p % n, false)))
@@ -388,7 +389,10 @@ fn kets(budget: &Budget<'_>, gpu: &GpuResources, case: &Case) -> Vec<ClassEnergi
         &mut work,
     )
     .unwrap();
-    (0..n).map(|k| sc[k * n + k].clone().unwrap()).collect()
+    (0..n)
+        .flat_map(|k| sc[k * n + k].clone().unwrap().classes)
+        .flat_map(|c| c.amplitudes)
+        .collect()
 }
 
 /// The tenants and the result of one density call.
@@ -436,7 +440,7 @@ fn density(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     case: &Case,
-    kets: &[ClassEnergies],
+    kets: &[f64],
     scheme: Scheme,
     pairs: &[Option<EnergyInputs<'_>>],
     t: &[f64],
@@ -764,7 +768,7 @@ fn a_malformed_t_or_ket_set_is_an_invalid_config_error() {
             );
         }
     }
-    let few = kets[..1].to_vec();
+    let few = kets[..kets.len() / n].to_vec();
     let t = one_hot(n, 0, 1);
     let err = density(
         &budget,

@@ -1745,6 +1745,8 @@ where
             )?
             .into_iter()
             .flatten()
+            .flat_map(|k| k.classes)
+            .flat_map(|c| c.amplitudes)
             .collect();
             nevpt2_nac::sc_pt2_transition_density(
                 gpu, counts, &blocks, &every, &kets, t, BATCH, host, scratch, d_pt2,

@@ -318,7 +318,8 @@ pub(super) fn backwards<'a, L: LambdaTarget>(
 /// D^PT2 at T `t` into `d_pt2`, `n_mo²` (`docs/nevpt2_gradient.md`, "The
 /// coupling") over the blocks `blocks` (`built`'s own, or the streamed
 /// source): SC's (`pc` `None`), the QD walk forward over the diagonal
-/// pairs alone, whose first-order kets
+/// pairs alone, its kets and norms in the span `perturbers` as
+/// [`forward`]'s, whose first-order kets
 /// [`fb_mcscf::nevpt2::nac::sc_pt2_transition_density`] then takes over
 /// every pair; PC's at the floor `pc` holds,
 /// [`fb_mcscf::nevpt2::nac::pc_pt2_transition_density`] over every pair,
@@ -340,7 +341,7 @@ pub(super) fn density<H, I>(
         &[f64],
     ),
     (host, scratch): (&mut Option<H>, &mut PartMut<'_, f64>),
-    (host_info, info): (&mut Option<I>, &mut DeviceScratch<'_, i32>),
+    (host_info, info, perturbers): (&mut Option<I>, &mut DeviceScratch<'_, i32>, &mut [f64]),
     d_pt2: &mut DeviceScratch<'_, f64>,
 ) -> fb_core::error_handling::Status
 where
@@ -355,25 +356,24 @@ where
         .map(|at| (at / n == at % n).then_some(all[at]))
         .collect();
     let Some(floor) = pc else {
-        let kets: Vec<_> = qd::sc_effective_hamiltonian(
+        qd::sc_effective_hamiltonian_with_denominator_into(
             gpu,
             counts,
             blocks,
             &diagonal,
-            &[],
             Batch::Budget,
+            perturbers,
             host,
             scratch,
-        )?
-        .into_iter()
-        .flatten()
-        .collect();
+        )?;
+        let per = |&c| fb_mcscf::nevpt2::sc::perturbers(c, counts);
+        let total: usize = Class::ALL.iter().map(per).sum();
         return sc_pt2_transition_density(
             gpu,
             counts,
             blocks,
             &every,
-            &kets,
+            &perturbers[..n * total],
             t,
             Batch::Budget,
             host,

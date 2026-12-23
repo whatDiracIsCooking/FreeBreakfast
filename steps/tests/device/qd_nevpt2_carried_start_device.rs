@@ -26,9 +26,6 @@
 //!   a few 1e-3 on water and 1e-2 on decapentaene in the prototype
 //!   (`experimental/zvector_solves`' `path`), against 1 from zero.
 //!
-//! Decapentaene's step is not here: its `nevpt2_response` takes a
-//! plain-heap allocation past the record a test binary arms, so it runs
-//! through the binary alone.
 
 #![allow(
     clippy::disallowed_macros,
@@ -46,13 +43,14 @@ use fb_steps::{Casscf, CasscfStep, Config, Gradient, Nac, Nevpt2, Nevpt2Response
 /// The gradient's bar, and the coupling's numerator's (the module's).
 const APART: f64 = 1e-8;
 
-/// A case: its geometry, the xyz line (0-based) of the atom moved, and
-/// its `[casscf]` lines.
+/// A case: its geometry, the xyz line (0-based) of the atom moved, its
+/// `[casscf]` lines and its contraction.
 struct Case<'a> {
     name: &'a str,
     xyz: PathBuf,
     line: usize,
     casscf: &'a str,
+    contraction: &'a str,
 }
 
 /// What a run at x₁ says: the gradient, the coupling, H_eff's spectrum,
@@ -90,8 +88,11 @@ fn step(case: &Case<'_>) -> (Step, Step, f64, f64) {
         std::fs::write(&at, lines.join("\n") + "\n").unwrap();
         at.display().to_string()
     };
-    let tables = "[nevpt2]\nquasi_degenerate = true\ncontraction = \"sc\"\n\
-                  [gradient]\nroot = 1\n[nac]\nstates = [0, 1]\n";
+    let tables = format!(
+        "[nevpt2]\nquasi_degenerate = true\ncontraction = \"{}\"\n\
+         [gradient]\nroot = 1\n[nac]\nstates = [0, 1]\n",
+        case.contraction
+    );
     let point = |k: usize, extra: &str| {
         let mut config = common::chain_with(
             &xyz(k),
@@ -208,5 +209,27 @@ fn a_carried_start_is_the_cold_steps_in_fewer_products_water() {
         xyz: std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_cs.xyz"),
         line: 3,
         casscf: "ncas = 4\nnelecas = 4\nnroots = 3\nweights = [0.5, 0.3, 0.2]\n",
+        contraction: "sc",
+    });
+}
+
+/// Decapentaene's SA(2)-CAS(10,10) over its π orbitals in SC, its first
+/// C moved, in a test binary, its allocation record armed: [`carries`].
+/// A slow case, the nightly's (`docs/testing.md`, "Slow cases"), the
+/// water's its representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    carries(&Case {
+        name: "decapentaene",
+        xyz: common::geometry("decapentaene.xyz"),
+        line: 2,
+        casscf: "ncas = 10\nnelecas = 10\nactive = [31, 32, 33, 34, 35, 36, 37, 42, 46, 47]\n\
+                 nroots = 2\n",
+        contraction: "sc",
     });
 }

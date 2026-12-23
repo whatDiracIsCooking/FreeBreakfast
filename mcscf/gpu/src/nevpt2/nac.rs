@@ -481,9 +481,12 @@ pub fn sc_scratch(counts: &Counts, states: usize, batch: Batch) -> Result<(usize
 /// row-major as [`super::qd::sc_effective_hamiltonian`] takes them,
 /// `pairs[M n + N]` bra M and ket N, every entry sharing the first given
 /// one's `h1e_v_*` and δ; of each pair only dm1 and dm2 are read, and only
-/// where `½ (T_MN − T_NM) ≠ 0`. `kets` are the n states' own
-/// [`sc::ClassEnergies`], a diagonal call's elements, whose Sr, Si and Sir
-/// amplitudes are Ψ_M⁽¹⁾'s. `t` is T, `n × n` column-major (T_MN at
+/// where `½ (T_MN − T_NM) ≠ 0`. `kets` are the n states' own amplitudes,
+/// `n · P`, as a diagonal call of
+/// [`super::qd::sc_effective_hamiltonian_with_denominator_into`] lays them
+/// at its span's head (P every class's [`sc::perturbers`], a state's
+/// after another's, its classes in [`Class::ALL`]'s order), whose Sr, Si
+/// and Sir are Ψ_M⁽¹⁾'s. `t` is T, `n × n` column-major (T_MN at
 /// `M + n N`), antisymmetric. Each class walks its slabs `batch` at a
 /// time over the MO blocks `blocks`; `scratch` and `host` hold
 /// [`sc_scratch`]'s doubles. It synchronizes once a read.
@@ -493,7 +496,7 @@ pub fn sc_scratch(counts: &Counts, states: usize, batch: Batch) -> Result<(usize
 /// use fb_core_gpu::device::GpuResources;
 /// use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 /// use fb_mcscf::nevpt2::nac::sc_pt2_transition_density;
-/// use fb_mcscf::nevpt2::sc::{Batch, ClassEnergies, EnergyInputs};
+/// use fb_mcscf::nevpt2::sc::{Batch, EnergyInputs};
 ///
 /// // Two states' coupling density at T = ½ (e_0 e_1ᵀ − e_1 e_0ᵀ).
 /// fn two_states(
@@ -501,14 +504,14 @@ pub fn sc_scratch(counts: &Counts, states: usize, batch: Batch) -> Result<(usize
 ///     counts: &Counts,
 ///     blocks: &MoBlocks<DeviceBuf<f64>>,
 ///     pairs: [Option<EnergyInputs<'_>>; 4],
-///     kets: [ClassEnergies; 2],
+///     kets: &[f64],
 ///     host: &mut Option<PinnedBuf<f64>>,
 ///     scratch: &mut DeviceBuf<f64>,
 ///     d: &mut DeviceBuf<f64>,
 /// ) -> fb_core::error_handling::Status {
 ///     let t = [0.0, -0.5, 0.5, 0.0];
 ///     sc_pt2_transition_density(
-///         gpu, counts, blocks, &pairs, &kets, &t, Batch::Budget, host, scratch, d,
+///         gpu, counts, blocks, &pairs, kets, &t, Batch::Budget, host, scratch, d,
 ///     )
 /// }
 /// ```
@@ -516,9 +519,9 @@ pub fn sc_scratch(counts: &Counts, states: usize, batch: Batch) -> Result<(usize
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for pairs not n × n for
 /// any n ≥ 1 or not sharing the first given entry's integrals, `kets` not
-/// the n states', T not `n × n`, not finite or not antisymmetric within
-/// 1e-12 of its largest element, a pair T weighs omitted, a ket's Sr, Si
-/// or Sir amplitudes not its class's perturbers, or `scratch` or `host`
+/// the n states' perturbers, T not `n × n`, not finite or not
+/// antisymmetric within 1e-12 of its largest element, a pair T weighs
+/// omitted, or `scratch` or `host`
 /// under [`sc_scratch`]'s; a slab's, a contraction's or a copy's failure.
 ///
 /// # Panics
@@ -549,7 +552,7 @@ pub fn sc_pt2_transition_density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>
     counts: &Counts,
     blocks: &impl BlockSource,
     pairs: &[Option<EnergyInputs<'_>>],
-    kets: &[sc::ClassEnergies],
+    kets: &[f64],
     t: &[f64],
     batch: Batch,
     host: &mut Option<H>,
@@ -557,8 +560,15 @@ pub fn sc_pt2_transition_density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let who = "nevpt2::sc_pt2_transition_density";
-    let (ns, a, live, first) = check(who, pairs, kets.len(), t)?;
-    let n = counts.act;
+    let per = Class::ALL.map(|c| sc::perturbers(c, counts));
+    let total: usize = per.iter().sum();
+    let (ns, a, live, first) = check(who, pairs, pairs.len().isqrt(), t)?;
+    if kets.len() != ns * total {
+        return Err(Error::config(format!(
+            "{who}: the kets are {} doubles, and the {ns} states' {total} perturbers each",
+            kets.len()
+        )));
+    }
     for class in CLASSES.into_iter().filter(|&k| has(k, counts)) {
         let (rows, cols) = block(class, counts);
         let want = if class == Class::Sir {
@@ -566,16 +576,19 @@ pub fn sc_pt2_transition_density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>
         } else {
             rows
         };
-        for (m, ket) in kets.iter().enumerate() {
-            let got = ket.classes[slot(class)].amplitudes.len();
-            if live[m] && got != want {
-                return Err(Error::config(format!(
-                    "{who}: state {m}'s {class:?} ket has {got} amplitudes, and the class \
-                     {want} perturbers"
-                )));
-            }
+        if per[slot(class)] != want {
+            return Err(Error::config(format!(
+                "{who}: {class:?} has {} perturbers, and its block of D {want} rows",
+                per[slot(class)]
+            )));
         }
     }
+    // A state's class `k` in `kets`.
+    let ket = |m: usize, k: usize| {
+        let at = m * total + per[..k].iter().sum::<usize>();
+        &kets[at..at + per[k]]
+    };
+    let n = counts.act;
     let host_len = host.as_ref().map_or(0, |h| h.len());
     let rhos = ns * rho_len(n);
     let (need, pinned) = sc_scratch(counts, ns, batch)?;
@@ -635,7 +648,7 @@ pub fn sc_pt2_transition_density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>
         let w = read(gpu, host, &part(&region, 0, ns * len))?;
         // Σ_M c^M ⊙ W^M: c a row's for Sr and Si, an element's for Sir.
         for m in (0..ns).filter(|&m| live[m]) {
-            let c = &kets[m].classes[slot(class)].amplitudes;
+            let c = ket(m, slot(class));
             let wm = &w[m * len..(m + 1) * len];
             for (k, (to, &x)) in acc.iter_mut().zip(wm).enumerate() {
                 let at = if class == Class::Sir { k } else { k / cols };
