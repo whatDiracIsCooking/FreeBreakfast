@@ -1,0 +1,44 @@
+[package]
+name = "fb-relativistic"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Spin-free X2C, DLU and spin-orbit coupling on the host, prototyped against PySCF: the relativistic milestone's crate"
+
+[lib]
+name = "fb_relativistic"
+path = "src/lib.rs"
+
+# The whole milestone's dependency set, fixed here (#5447) so that no later
+# module touches this file or Cargo.lock.
+[dependencies]
+# Each module's preconditions, written with fb-core's value checks.
+contracts = "0.6.11"
+# The tree's device-free crates: the molecule and its shells, the carried
+# cc-pVDZ and the .npy reader, the host S, T and V (and what the pVp and
+# spin-orbit integrals are checked against), and the atomic SCF behind the
+# SAD stamps. None links wwr or a kernel library.
+fb-basis = { path = "../../basis" }
+fb-core = { path = "../../core/host" }
+fb-integrals-host = { path = "../../integrals/host" }
+fb-io = { path = "../../io" }
+fb-stamps = { path = "../../stamps" }
+# linalg: the dense symmetric and generalized-symmetric eigenproblems, the
+# Cholesky factor and the products, on one thread (Par::Seq); no default
+# features, which pull a crate outside the licence list (the diabatization
+# toy's choice).
+faer = { version = "0.24", default-features = false, features = ["std"] }
+# erf, for a Boys function of a module's own (one_electron_combined's).
+libm = "0.2.16"
+# The integral loops, one task per shell pair or per atom.
+rayon = "1.12"
+# molecules: reading reference/data/molecules.json and constants.json.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Seeded random inputs: the property-style tests' matrices and densities,
+# and any module's seeded probe.
+rand = "0.10"
+rand_chacha = "0.10"
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
