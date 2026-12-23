@@ -46,7 +46,7 @@ One row per module of the milestone; each module's issue fills its own.
 | [`terms/residual.py`](terms/residual.py), orders 0 and 1 | #5812 | The generated raw residual, 69 terms at order 0 and 3,489 at order 1, split by the projection's operator and the amplitudes' class. The highest rank is 3 at order 0 and 4 at order 1, in `Sr` and `Si` alone; a whole regeneration takes 0.3 s. At order 1 every class equals `hbar.raw_residual` to 1.1e-14 of its norm, on a random CAS(4,4) and on `h2o_631g_cas22`. |
 | `solve.py`, the relaxation | #5813 | not built yet |
 | [`terms/residual.py`](terms/residual.py), order 2 | #5814 | ⟨0\|τ† [[H, T], T]\|0⟩ / 2 for every projection and every pair of T classes: 84,479 terms, generated in 7 s, the lists gzipped where large. The highest rank is 5, in `Sr` and `Si` alone, and [`results/census/`](results/census/residual.json) has every class's count, rank and naive powers at orders 0 to 2. Every class equals `hbar.raw_residual` to 1.3e-14 of its norm at CAS(4,4) and at CAS(6,4), where the rank-5 terms are not zero; one whole evaluation there takes 18 s, and 8 s once its contraction orders are known. |
-| `terms/heff.py` | #5815 | not built yet |
+| [`terms/heff.py`](terms/heff.py) | #5815 | The generated H_eff as an operator of the active space: 7, 67 and 390 terms at orders 0, 1 and 2, of body rank 2, 3 and 4 at most, dense over the CAS determinants or applied to a CI vector, with no determinant outside the CAS. Against `hbar.heff` on (2, 4, 3) with CAS(4,4) and CAS(6,4): 1.5e-15 of the norm. At `h2o_631g_cas44`'s dimensions the dense matrix takes 5 ms at order 1 and 25 ms at order 2. |
 | `truncation.py` | #5816 | not built yet |
 | `threshold.py` | #5817 | not built yet |
 | `extensivity.py` | #5819 | not built yet |
