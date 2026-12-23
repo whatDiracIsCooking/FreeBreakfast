@@ -1,11 +1,14 @@
-# host_scf — a density-fitted closed-shell SCF on the host
+# host_scf — a density-fitted SCF and its gradient on the host
 
-The host SCF milestone's crate (milestone 108): the three-centre integrals
+The host SCF milestones' crate (108, and 110 for the open shell and the
+gradients): the three-centre integrals
 `(μν|P)` between an orbital and an auxiliary basis and their nuclear
 derivatives, the fitted Coulomb and exchange matrices, the restricted
 Hartree-Fock from the SAD stamps by DIIS, a Fock hook through which another
-prototype adds a density-dependent term without touching the SCF, and the
-coupled-perturbed solver with the hook's kernel. Plain Rust over the
+prototype adds a density-dependent term without touching the SCF, the
+coupled-perturbed solver with the hook's kernel, the unrestricted
+Hartree-Fock through the same hook, and the nuclear gradients of both with
+the hook's term. Plain Rust over the
 rebuild's device-free crates (`fb-core`, `fb-basis`, `fb-io`,
 `fb-integrals-host`, `fb-stamps`), with faer for the dense linear algebra:
 no GPU, no kernel library, no CMake target. Every module is checked
@@ -19,7 +22,7 @@ carries cargo and PySCF.
 
 ## The interface
 
-What a prototype written against this crate needs (#5664): every public
+What a prototype written against this crate needs (#5664, #5682): every public
 item, the hook's contract, how far each test and module reaches here and
 how long it takes, and the manifest of a dependent. The modules' own
 sections below are the detail and the checks' numbers.
@@ -44,12 +47,14 @@ against PySCF or a finite difference.
 | `eigh_generalized` | symmetric `a`, positive-definite `s`, `n` | `ε`, `C` with `A C = S C ε`, `Cᵀ S C = 1` | contract each is `n × n`; Err `numerical` if `s` has no Cholesky factor or no convergence |
 | `cholesky` | symmetric `a`, `n` | lower `L`, `A = L Lᵀ`, upper triangle zero | contract `n × n`; Err `numerical` if not positive definite |
 | `solve_lower` | `L` (`n × n`), `n`, `b` (`n × ncols`, in place), `ncols` | `b ← L⁻¹ b` | contract both sizes |
+| `solve_lower_transpose` | as `solve_lower` | `b ← L⁻ᵀ b` | contract both sizes |
 | `inverse_sqrt` / `sqrt` | symmetric `s`, `n` | `S^{∓1/2}` by the spectrum | contract `n × n`; Err `numerical` at an eigenvalue `<= 0` / `< 0` |
 | `unpack_lower` | `n`, the packed `n (n + 1) / 2` triangle | the full symmetric `n × n` | contract the triangle's length |
 | **`molecules`** | | | `tests/harness.rs` |
 | `TestMolecule` | — | `name`, `molecule` (`fb_basis::molecule::Molecule`, bohr), `basis_name`, `aux_name` | — |
 | `TestMolecule::basis` / `aux` | — | the placed, primitive-normalized cc-pVDZ / cc-pVDZ-JKFIT `BasisSet` | Err if the set is not carried or lacks an element |
-| `load(name)`, `all()`, `names()` | a key of `molecules.json` | one `TestMolecule`, every one in `order`, the names | Err on a missing or malformed entry |
+| `load(name)`, `all()`, `names()` | a key of `molecules.json` | one `TestMolecule`, every closed-shell one in `order`, their names | Err on a missing or malformed entry |
+| `open_shell()` | — | triplet methylene and the OH radical | as `all` |
 | `reference_dir()` | — | `reference/data/` under the manifest (compile-time path) | — |
 | `read_reference(rel)` / `read_json(rel)` | a path under `reference/data/` | a column-major `NpyArray` / a `serde_json::Value` | Err if unreadable |
 | **`three_center`** | | | `tests/three_center.rs` |
@@ -67,6 +72,7 @@ against PySCF or a finite difference.
 | `CHUNK` | — | 16, the fitting functions per exchange task | — |
 | `Fit::new(basis, aux)` | both sets | `B = L⁻¹ (P\|μν)` | Err `numerical` if the metric has no Cholesky factor; `tensor_into`'s contracts |
 | `Fit::nao`, `naux`, `coefficients` | — | the counts; `B`, column-major `naux × npairs` | — |
+| `Fit::fitting_coefficients` | — | `C = (P\|Q)⁻¹ (Q\|μν)`, in `B`'s layout | — |
 | `jk(&fit, d)` | symmetric `nao × nao` `D`, lower triangle read | `(J, K)`, each exactly symmetric | contract `D`'s size |
 | **`rhf`** | | | `tests/rhf.rs` |
 | `EIGENVALUE_FLOOR` | — | 1e-10, S's eigenvalues at or below it dropped | — |
@@ -75,12 +81,24 @@ against PySCF or a finite difference.
 | `Scf::nmo` | — | the orthogonalizer's kept count | — |
 | `core_hamiltonian(basis, molecule)` | the set and its molecule | `h = T + V`, `nao × nao` | — |
 | `rhf(molecule, basis, aux, core, hook, &options)` | `core` (`nao × nao`), `Option<&mut Hook>` | `Result<Scf>` | contract `core`'s size; Err `config` (open shell), `numerical` (metric, eigensolve, too few orbitals), `max_iterations_exceeded`, the SAD guess's; panics if the hook's matrix is not `nao × nao` |
-| **`hook`** | | | `tests/hook.rs` |
+| **`rhf_gradient`** | | | `tests/rhf_gradient.rs` |
+| `NuclearGradient` | — | `total`, `terms` (six, in `fb_integrals_host::df_gradient::TERMS`' order), `hook` (`Option`), each `3 natoms` at `3 A + k`, hartree/bohr | — |
+| `rhf_gradient(molecule, basis, aux, &scf, hook)` | an `Scf` over `core_hamiltonian`, `Option<&mut GradientHook>` | `NuclearGradient` | contract the sets are the SCF's and the basis is placed on the molecule; panics if the hook's term is not `3 natoms` |
+| **`uhf`** | | | `tests/uhf.rs` |
+| `Spin` | — | one spin's `c`, `orbital_energies`, `density` (`D_σ`), `fock`, `occupied` | — |
+| `Uhf` | — | `energy`, `alpha`, `beta`, `s_squared`, `iterations`, `fit` | — |
+| `Uhf::density` | — | `D_α + D_β` | — |
+| `uhf(molecule, basis, aux, core, hook, &options)` | `rhf`'s, the molecule at its own multiplicity; the hook is called with `D_α + D_β` | `Result<Uhf>` | as `rhf`; Err `config` if the electrons and the multiplicity do not fit |
+| **`uhf_gradient`** | | | `tests/uhf_gradient.rs` |
+| `uhf_gradient(molecule, basis, aux, &scf, hook)` | a `Uhf`, else as `rhf_gradient` | `NuclearGradient` | as `rhf_gradient` |
+| **`hook`** | | | `tests/hook.rs`, `tests/hook_gradient.rs` |
 | `Hook<'a>` | `dyn FnMut(&[f64]) -> (Vec<f64>, f64)` | the callee's type ("The hook's contract") | — |
 | `fixed(matrix, constant)` | a symmetric `nao × nao`, a constant | a hook, `V = matrix`, `E = tr(D V) + constant` | the closure panics at a `D` of another size |
 | `Embedding` | — | `potential` (`nao × nao`), `nuclear` (hartree) | — |
 | `Embedding::new(basis, molecule, charges)` | `fb_integrals_host`'s `PointCharge`s | the charges' potential and their energy with the nuclei | — |
 | `Embedding::hook()` | — | `fixed(potential, nuclear)` | as `fixed` |
+| `GradientHook<'a>` | `dyn FnMut(&[f64]) -> Vec<f64>` | the callee's type of the gradient's term ("The hook's contract") | — |
+| `embedding_gradient(basis, molecule, charges, d)` | the charges, held fixed, and `D` | `Embedding`'s `∂E_term/∂R`, `3 natoms` | contract the basis is placed on the molecule, `D`'s size |
 | `quadratic(m, n, λ)` | a symmetric `n × n` `M` | a hook, `V = λ M D M`, `E = λ/2 tr(D M D M)` | contract `m` is `n × n`; the closure panics at a `D` that is not |
 | `overlap_toy(s, n, λ)` | the overlap `S` | `quadratic` in `M = S` | as `quadratic` |
 | **`cphf`** | | | `tests/cphf.rs` |
@@ -114,14 +132,48 @@ a `&mut Hook` passed to `rhf`:
   stationary, `V = ∂E_term/∂D`;
 - is not needed for a fixed one-electron term, which goes into `core`.
 
+Its term of the nuclear gradient is a second closure, a `GradientHook` passed
+to `rhf_gradient` or `uhf_gradient`: called once with the converged `D` (the
+total one), it returns `∂E_term/∂R` at that `D` held fixed, added as it
+stands. That is the whole derivative if `V = ∂E_term/∂D` and the term's own
+variables are stationary or their response is in the number; both are the
+callee's.
+
 Its linear response, `δD -> δF`, is the `cphf::Kernel` the same caller
 passes to `cphf::solve` or `polarizability` (`λ M δD M` for `quadratic`);
 without it the response is the plain SCF's, off by 0.87 to 9.4 a.u. in `α`
 on the tests' terms (`### cphf`).
 
+### The open shell and the gradients: checks, errors and times
+
+What milestone 110 added, each with the check that holds it, the largest error
+its module's section records, and one release run per molecule on the 4-core
+cloud container (the timing program's, below; W, F, S, M and O are water,
+formaldehyde, H2S, methylene and hydroxyl):
+
+| Function | The check | Bar | Largest seen | Time, seconds |
+|----------|-----------|-----|--------------|---------------|
+| `uhf` | the energy vs PySCF's DF-UHF, vacuum and embedded | 1e-8 Eh | 5.0e-13 (hydroxyl, embedded) | W 0.032, F 0.076, S 0.067, M 0.029, O 0.018 |
+| | `⟨S²⟩` vs PySCF | 1e-6 | 1.2e-9 (methylene, embedded) | |
+| | a singlet vs `rhf` | 1e-9 Eh | 1.0e-12 (h2s) | |
+| `rhf_gradient` | (a) vs the central difference of the energy | 1e-7 Eh/bohr | 1.8e-9 (h2s) | W 0.039, F 0.121, S 0.169 |
+| | vs PySCF's DF-RHF gradient | 1e-7 | 7.0e-12 (formaldehyde) | |
+| | net force and torque | 1e-9 | 3.8e-14 (formaldehyde) | |
+| `uhf_gradient` | (a) vs the central difference of the energy | 1e-7 | 1.4e-10 (methylene) | W 0.040, F 0.136, S 0.135, M 0.027, O 0.018 |
+| | vs PySCF's DF-UHF gradient | 1e-7 | 1.6e-11 (hydroxyl) | |
+| | a singlet vs `rhf_gradient` | 1e-9 | 2.2e-14 (formaldehyde) | |
+| `embedding_gradient`, by `rhf_gradient`'s hook | (a) vs the central difference of the embedded energy | 1e-7 | 2.6e-9 (h2s) | W 0.003, F 0.008, S 0.010 (the term alone, six charges) |
+| | vs PySCF's `qmmm` gradient | 1e-7 | 3.8e-11 (h2s) | |
+| | the field in `core` vs in the hook | 1e-9 | 1.5e-14 (formaldehyde) | |
+
+The hook's term of a density-dependent energy is held in
+[`experimental/solvation`](../solvation/README.md#scf) (#5681): the total
+gradient of the solvated SCF, by this crate's `rhf_gradient`, to 4.1e-9
+hartree/bohr against the difference of its energy.
+
 ### How far it reaches, and how long it takes
 
-Every test under `tests/` runs on the three molecules of `molecules.json`; the largest is
+Every restricted test under `tests/` runs on the three closed shells of `molecules.json` (the open-shell ones on its two others); the largest is
 formaldehyde (4 atoms, nao 38, naux 186), and the three-centre files add
 water in `three_center.py`'s high-l sets (nao 56, naux 131). Each test file,
 one `cargo test` run of each build on the 4-core cloud container (4
@@ -137,9 +189,14 @@ threads; debug is this crate at opt-level 1 over dependencies at 3):
 | `tests/rhf.rs` | 6 | formaldehyde | 1.7 s (box loaded; the 3 cases before #5881 0.13 s) | 0.13 s (those 3) |
 | `tests/hook.rs` | 3 | formaldehyde | 0.50 s | 0.65 s |
 | `tests/cphf.rs` | 4 | formaldehyde (108 SCFs of the differences) | 5.26 s | 4.75 s |
+| `tests/rhf_gradient.rs` | 1 | formaldehyde (120 SCFs) | 10.00 s | 6.55 s |
+| `tests/hook_gradient.rs` | 1 | formaldehyde (120 SCFs) | 10.87 s | 8.18 s |
+| `tests/uhf.rs` | 3 | formaldehyde, as a singlet | 0.54 s | 0.35 s |
+| `tests/uhf_gradient.rs` | 3 | formaldehyde, as a singlet; methylene (72 of the 96 SCFs) | 4.20 s | 2.91 s |
 
-The whole `cargo test --locked` is 45 s from a built dependency tree, the
-compiling most of it. Release is no faster than debug: the debug
+At milestone 108 the whole `cargo test --locked` was 45 s from a built
+dependency tree, the compiling most of it; the last four files (#5682's runs)
+add their own times. Release is no faster than debug: the debug
 profile already optimizes (`## Running it`), so a dependent may test in
 debug with every contract on.
 
@@ -157,7 +214,20 @@ by nothing.
 | h2s | 28 | 158 | 0.018 s | 0.016 s | 0.7 ms | 0.031 s (13) | 0.022 s |
 | benzene | 114 | 558 | 0.39 s | 0.44 s | 35 ms | 0.90 s (13) | 1.70 s |
 
-The build is `three_center::tensor_into`; `Fit::new` builds it again and
+The open shell and the gradients, by the same kind of program (#5682; one run
+each, seconds): `uhf` in vacuum from the SAD guess to 1e-9, its `Fit`
+included (on a closed shell, its singlet), and one gradient of the converged
+SCF.
+
+| Molecule | nao | naux | `uhf` (builds) | `rhf_gradient` | `uhf_gradient` | `embedding_gradient` alone |
+|----------|-----|------|----------------|----------------|----------------|----------------------------|
+| water | 24 | 116 | 0.032 (13) | 0.039 | 0.040 | 0.003 |
+| formaldehyde | 38 | 186 | 0.076 (14) | 0.121 | 0.136 | 0.008 |
+| h2s | 28 | 158 | 0.067 (13) | 0.169 | 0.135 | 0.010 |
+| methylene | 24 | 116 | 0.029 (16) | — | 0.027 | 0.003 |
+| hydroxyl | 19 | 93 | 0.018 (15) | — | 0.018 | 0.003 |
+
+In the first table, the build is `three_center::tensor_into`; `Fit::new` builds it again and
 solves the metric into it; one `jk` is at the converged density; the RHF
 is `rhf` with no hook from the SAD guess to 1e-9, its `Fit` included; the
 polarizability is `cphf::polarizability` with no kernel, the three
