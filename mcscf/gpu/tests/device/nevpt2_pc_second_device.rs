@@ -1,12 +1,12 @@
 //! `fb_mcscf::nevpt2::pc_second`'s second line tangent on GPU 0 (tier 4),
 //! on `nevpt2_pc_hvp_device.rs`'s point: N₂ cc-pVDZ's DF-CASSCF CAS(4,4),
 //! all-electron, its core and virtual orbitals mixed by the fixed
-//! rotations, where no class's cut drops a mode and each class's smallest
-//! kept metric eigenvalue is well conditioned (Srs's and Sij's 1.2e-4 of
-//! their largest), so the kept span's rotation is not in the derivative.
-//! Along seeded random tangents ẋ and ẍ, each moving every field of
-//! `EnergyInputs` but δ and every element of B, for Sijr, Srsi, Srs and
-//! Sij:
+//! rotations, where Sijr's, Srsi's, Srs's and Sij's cuts drop no mode and
+//! each class's smallest kept metric eigenvalue is well conditioned (Srs's
+//! and Sij's 1.2e-4 of their largest), so the kept span's rotation is not
+//! in the derivative. Along seeded random tangents ẋ and ẍ, each moving
+//! every field of `EnergyInputs` but δ and every element of B, for those
+//! four:
 //!
 //! - **Check (a), against the difference of the first tangent**: Ë along
 //!   the curve x + s ẋ + s²/2 ẍ, contracted with a fixed random unit weight
@@ -32,6 +32,13 @@
 //!   committed from one run, plus D(h₃)'s rounding bound `7.55 σ_E / h₃³`,
 //!   σ_E = 4 ε |E| a few ulp of the class energy.
 //!
+//! Sir, Sr and Si drop their null modes at the round-off cut, which a line
+//! moving the RDMs lifts, so theirs is check (a) alone along ẋ and ẍ with
+//! their RDM fields held (`HELD`): S stays put, its null modes stay null,
+//! and the kept span does not turn, while K, y and Δ move with every other
+//! field. Their difference is of `pc_hvp`'s product with the kept span's
+//! rotation taken.
+//!
 //! The class energy and the contraction of `pc_hvp`'s product at the
 //! undisplaced inputs are the guard, within 1e-12. Slow: each class's
 //! line is nineteen fixed walks, and the case sits in the nightly with
@@ -54,7 +61,7 @@ use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::pc::ClassEnergy;
 use fb_mcscf::nevpt2::pc_adjoint::{Held, class_energy_walk, matrices_len};
-use fb_mcscf::nevpt2::pc_hvp::{class_energy_hvp, hvp_scratch};
+use fb_mcscf::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at, hvp_scratch};
 use fb_mcscf::nevpt2::pc_second::class_energy_second;
 use fb_mcscf::nevpt2::sc::{Batch, Class};
 
@@ -92,6 +99,10 @@ const POINTS: [(Class, f64); 4] = [
     (Class::Sij, 4.882_812_5e-4),
 ];
 
+/// The classes whose cut drops their null modes at the point, check (a)'s
+/// alone along `held`'s lines.
+const HELD: [Class; 3] = [Class::Sir, Class::Sr, Class::Si];
+
 /// The fixed random unit weight the bars are contracted with, shaped as
 /// `at`.
 fn weight(at: &Point) -> Point {
@@ -113,6 +124,16 @@ fn straight(u: &Point) -> Point {
         for x in f.iter_mut() {
             *x *= RDMS;
         }
+    }
+    out
+}
+
+/// `u` with its RDM fields (dm1, dm2, dm3, f3ca and f3ac) zero: a line
+/// that moves no metric, along which a null mode stays null.
+fn held(u: &Point) -> Point {
+    let mut out = u.clone();
+    for f in &mut out.fields[5..10] {
+        f.fill(0.0);
     }
     out
 }
@@ -199,7 +220,7 @@ fn energy(
 }
 
 /// `pc_hvp`'s product of `class` at `p` along `d`, the kept span's rotation
-/// off.
+/// taken (none where the cut drops no mode).
 fn hvp(
     budget: &Budget<'_>,
     gpu: &GpuResources,
@@ -211,17 +232,16 @@ fn hvp(
     let card = OnCard::new(budget, stream, c, p);
     let dot = OnCard::new(budget, stream, c, d);
     let mut b = base(budget, gpu, c, class, (p, &card)).unwrap();
-    assert_eq!(b.energy.dropped, 0, "{class:?} drops a mode");
     let (inputs, dot_inputs) = (card.inputs(p), dot.inputs(d));
     with_bars(budget, stream, p, |bars, lambda| {
-        class_energy_hvp(
+        class_energy_hvp_at(
             gpu,
             class,
             c,
             &card.blocks,
             &inputs,
             (&dot.blocks, &dot_inputs),
-            Batch::Budget,
+            (Batch::Budget, 0.0, Rotation::In),
             (&b.held, part(&b.mats, 0, b.len)),
             bars,
             (lambda, 0),
@@ -334,6 +354,35 @@ fn each_classs_second_tangent_matches_the_differences() {
             "{class:?}: ⟨v, Ë⟩ is {off:e} off the third difference, past its bar {bar:e}"
         );
     }
+    let (u, a) = (held(&u), held(&a));
+    for class in HELD {
+        let tangent = fd::read(TEST, &TAKEN, &key(class, "tangent"));
+        let card = OnCard::new(&budget, gpu.stream(), &c, &at);
+        let forward = base(&budget, &gpu, &c, class, (&at, &card))
+            .unwrap()
+            .energy
+            .energy;
+        let product = hvp(&budget, &gpu, &c, class, (&at, &u));
+        let value: f64 = w.terms(&product).iter().sum();
+        fd::guard(TEST, &tangent, &[forward, value], GUARD);
+        let started = Instant::now();
+        let (_, bars) = second(&budget, &gpu, &c, class, (&at, &u, &a));
+        eprintln!(
+            "{class:?}: the second line tangent in {:.2} s",
+            started.elapsed().as_secs_f64()
+        );
+        let terms = w.terms(&bars);
+        let (sum, diff) = (terms.iter().sum::<f64>(), tangent.difference[0][0]);
+        let (off, big) = ((sum - diff).abs(), largest(&terms));
+        eprintln!(
+            "{class:?} (a), the RDMs held: ⟨w, Ë⟩ {sum:.12e}, difference {diff:.12e}, off \
+             {off:.1e} of the largest term {big:.1e}"
+        );
+        assert!(
+            off <= BAR * big,
+            "{class:?}: Ë is {off:e} off the difference of Ė, past {BAR:e} of {big:e}"
+        );
+    }
 }
 
 /// Check (a)'s five-point differences of `pc_hvp`'s contracted tangent
@@ -357,11 +406,13 @@ fn writes_the_difference_references() {
     let w = weight(&at);
     let (u, a) = tangents(&at);
     let mut cases = BTreeMap::new();
-    for (class, h3) in POINTS {
-        // Ė at x(s) = x + s ẋ + s²/2 ẍ along x′(s) = ẋ + s ẍ.
+    // Check (a)'s case of `class` along (ẋ, ẍ): the five-point difference
+    // of Ė at x(s) = x + s ẋ + s²/2 ẍ along x′(s) = ẋ + s ẍ, beside its
+    // ladder.
+    let differences = |class: Class, (u, a): (&Point, &Point)| -> fd::Case {
         let tangent_at = |s: f64| -> f64 {
-            let p = at.moved(&u, s).moved(&a, 0.5 * s * s);
-            let d = u.moved(&a, s);
+            let p = at.moved(u, s).moved(a, 0.5 * s * s);
+            let d = u.moved(a, s);
             w.terms(&hvp(&budget, &gpu, &c, class, (&p, &d)))
                 .iter()
                 .sum()
@@ -383,15 +434,19 @@ fn writes_the_difference_references() {
             let h = 0.5_f64.powi(e);
             eprintln!("{class:?} (a): the difference at 2^-{e} {:.12e}", five(h));
         }
-        let one = five(TAKEN.h);
+        let card = OnCard::new(&budget, gpu.stream(), &c, &at);
+        let forward = base(&budget, &gpu, &c, class, (&at, &card))
+            .unwrap()
+            .energy
+            .energy;
+        fd::Case {
+            value: vec![forward, value],
+            difference: vec![vec![five(TAKEN.h)]],
+        }
+    };
+    for (class, h3) in POINTS {
         let forward = energy(&budget, &gpu, &c, class, &at).expect("no mode is dropped");
-        cases.insert(
-            key(class, "tangent"),
-            fd::Case {
-                value: vec![forward, value],
-                difference: vec![vec![one]],
-            },
-        );
+        cases.insert(key(class, "tangent"), differences(class, (&u, &a)));
         let v = straight(&u);
         let e = |t: f64| energy(&budget, &gpu, &c, class, &at.moved(&v, t));
         let nine = |h: f64| -> Option<f64> {
@@ -421,6 +476,12 @@ fn writes_the_difference_references() {
                 value: vec![forward],
                 difference: vec![vec![one, twice]],
             },
+        );
+    }
+    for class in HELD {
+        cases.insert(
+            key(class, "tangent"),
+            differences(class, (&held(&u), &held(&a))),
         );
     }
     fd::write(TEST, &TAKEN, &cases);
