@@ -4,7 +4,9 @@
 
 #![allow(dead_code)] // Each test file uses its own part.
 
+use fb_dlpno_ccsd::dense::Block::{Occ, Vir};
 use fb_dlpno_ccsd::dense::{Amplitudes, Integrals};
+use fb_dlpno_ccsd::dress::{FockBlocks, swapped};
 use fb_dlpno_ccsd::linalg::{eigh, inverse_sqrt, matmul, par_matmul, transposed};
 use fb_dlpno_ccsd::pairs::{Pairs, classify};
 use fb_dlpno_ccsd::pno_integrals::{Bases, PairBlocks, Source, Space};
@@ -206,6 +208,28 @@ impl Case {
     }
 }
 
+/// The oracle's amplitudes `t` in the bases: `t1` per LMO in its singles
+/// space, `t2` per pair in its own.
+pub fn in_bases(case: &Case, bases: &Bases, t: &Amplitudes) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
+    let v = t.v;
+    let singles = bases.single.iter().enumerate().map(|(i, space)| {
+        let u = case.in_canonical(space);
+        matmul(&u, (v, v), true, &t.t1[v * i..][..v], (v, 1), false)
+    });
+    let doubles = bases
+        .pairs
+        .iter()
+        .zip(&bases.pair)
+        .map(|(&[i, j], space)| in_space(&case.in_canonical(space), t.pair(i, j), v));
+    (singles.collect(), doubles.collect())
+}
+
+/// `uᵀ x u`, all `v × v`.
+pub fn in_space(u: &[f64], x: &[f64], v: usize) -> Vec<f64> {
+    let half = matmul(x, (v, v), false, u, (v, v), false);
+    matmul(u, (v, v), true, &half, (v, v), false)
+}
+
 /// `aᵀ S b` of two sets of columns over the AOs.
 fn metric_product(orbitals: &Orbitals, a: &[f64], b: &[f64]) -> Vec<f64> {
     let nao = orbitals.nao();
@@ -221,16 +245,54 @@ fn metric_product(orbitals: &Orbitals, a: &[f64], b: &[f64]) -> Vec<f64> {
     matmul(a, (nao, na), true, &sb, (nao, nb), false)
 }
 
-/// `x`, naux-fastest over `(p, a)`, with a carried by `u` (`v × n`):
-/// `Σ_a x[K, p, a] u[a, b]`.
-pub fn last_index(x: &[f64], u: &[f64], v: usize) -> Vec<f64> {
-    par_matmul(x, (x.len() / v, v), false, u, (v, u.len() / v))
-}
-
-/// `[K, q, p]` of `[K, p, q]`.
-pub fn swapped(x: &[f64], naux: usize, p: usize, q: usize) -> Vec<f64> {
-    (0..p)
-        .flat_map(|a| (0..q).flat_map(move |b| x[naux * (a + p * b)..][..naux].iter()))
+/// `x`, whose last index runs over `blocks` equal parts, cut to the parts
+/// `keep`.
+fn parts(x: &[f64], blocks: usize, keep: [usize; 2]) -> Vec<f64> {
+    let size = x.len() / blocks;
+    keep.iter()
+        .flat_map(|&e| x[size * e..][..size].iter())
         .copied()
         .collect()
+}
+
+/// Pair p's blocks and Fock blocks cut from the oracle's integrals `d`
+/// (dressed or not), in p's basis: what the residual's terms take. No
+/// metric.
+pub fn oracle_blocks(
+    case: &Case,
+    bases: &Bases,
+    d: &Integrals,
+    p: usize,
+) -> (PairBlocks, FockBlocks) {
+    let (naux, o, v) = (d.naux, d.o, d.v);
+    let pair = bases.pairs[p];
+    let u = case.in_canonical(&bases.pair[p]);
+    let last = |x: &[f64]| par_matmul(x, (x.len() / v, v), false, &u, (v, v));
+    let oo = d.b_block(Occ, Occ);
+    let ov = swapped(&last(&d.b_block(Occ, Vir)), naux, o);
+    let vo = swapped(&last(&swapped(&d.b_block(Vir, Occ), naux, v)), naux, o);
+    let vv = swapped(&last(&d.b_block(Vir, Vir)), naux, v);
+    let vv = swapped(&last(&vv), naux, v);
+    let blocks = PairBlocks {
+        pair,
+        ends: pair,
+        occ: (0..o).collect(),
+        aux: (0..naux).collect(),
+        n: v,
+        metric: Vec::new(),
+        oo: parts(&oo, o, pair),
+        eo: parts(&swapped(&oo, naux, o), o, pair),
+        vo: parts(&vo, o, pair),
+        ov,
+        vv,
+    };
+    let f_vv = matmul(&d.fock_block(Vir, Vir), (v, v), false, &u, (v, v), false);
+    let f_vo = matmul(&u, (v, v), true, &d.fock_block(Vir, Occ), (v, o), false);
+    let fock = FockBlocks {
+        oo: parts(&d.fock_block(Occ, Occ), o, pair),
+        ov: matmul(&d.fock_block(Occ, Vir), (o, v), false, &u, (v, v), false),
+        vv: matmul(&u, (v, v), true, &f_vv, (v, v), false),
+        vo: parts(&f_vo, o, pair),
+    };
+    (blocks, fock)
 }
