@@ -1,0 +1,114 @@
+# energy — the pipeline end to end
+
+`src/energy.rs` (#5534), checked by `tests/energy.rs`. The digest's
+"The pipeline" (`../../README.md`) is the method. `dlpno_mp2(molecule,
+thresholds) -> Result<Energy>` calls the modules in order, and adds only
+that order, the adapters between their surfaces and the sums.
+
+## The steps
+
+1. The golden's C and ε. `localize` the valence orbitals about the
+   centre of nuclear charge (`Localized`: the LMOs, centroids, `F_ij`).
+2. `Paos::new` over every occupied orbital, core included. `doi` gives
+   `DOI(i, μ̃)` (`nao × n`, PAO index fastest, the layout `prescreen` and
+   `domains` read) and `DOI(i, j)` on `doi::grid`.
+3. `prescreen::orbitals` (with the same dipole integrals as step 1) and
+   `pair_list`: the pair list and `ΔE_DIP`.
+4. `Domains::new` at that pair list.
+5. `fb_integrals_host::df_metric::metric` and `transform`: one slab
+   `(i μ̃|K)` per LMO.
+6. Per pair, one rayon task each:
+   - `Paos::domain` on the atoms of `pair_pao`'s row. The domain's PAOs
+     are checked to be that row.
+   - `exchange_block` over `pair_pao` and `pair_aux`, carried to the
+     quasi-canonical PAOs as `Tᵀ K T`.
+   - `pno::pair`, which gives the PNOs, `dᵀ K d`, `ΔE_PNO(ij)`.
+   - `Q = T d`, the PNOs in the redundant PAOs.
+7. Each pair's partners, again one rayon task per pair. A `kj` partner
+   is k ≠ i with `{k, j}` kept; an `ik` partner is k ≠ j with `{i, k}`
+   kept. Each has the overlap `S^{ij,kl} = Q^ijᵀ S̃_{ij,kl} Q^kl`.
+8. `residual::solve` with `Solver::default()` (1e-9 on the largest
+   element).
+9. `E = E_iterated + ΔE_PNO + ΔE_DIP` (`Energy::correlation`).
+
+## Decisions
+
+- **Adapted at the call, no surface changed.** `localize` returns
+  `Localized`, while `prescreen` reads `Lmos` (borrowed arrays, with
+  `F_ii` alone). energy.rs takes `F`'s diagonal and borrows the rest.
+  `transform::Slab` owns its arrays and `local_fit::Slab` borrows them,
+  so each transformed slab is borrowed as a `local_fit::Slab`. Each
+  adapter is a field-by-field borrow, and changing either surface would
+  only move that code somewhere else.
+- **A coupling below `f_cut` is not built.** The residual skips a term
+  with `|F_ik| < f_cut`, so its partner (and that partner's overlap) is
+  left out of the lists. That gives the same equations at less cost.
+  `|F_ik|` is symmetric, so the lists stay mutual, as
+  `notes/residual.md` requires for the Hylleraas gradient.
+- **Per-pair energies** are each pair's Eq. 14 term at the converged
+  amplitudes, with its `ΔE_PNO(ij)` and PNO count (`PairEnergy`).
+- **Mean domain sizes** are per kept pair, in atoms: the pair PAO domain
+  and the pair fitting domain.
+
+## Results
+
+One run each, release (the test profile, opt-level 3), 4 rayon threads,
+on the 4-core cloud host:
+
+| Case | E − golden (Eh) | Pairs kept / dropped | PAO / fit atoms | PNOs | Iterations |
+|---|---|---|---|---|---|
+| h2o, zero | 7.4e-11 | 10 / 0 | 3 / 3 | 19 | 11 |
+| h2o_dimer, zero | 1.4e-11 | 36 / 0 | 6 / 6 | 38 | 12 |
+| butane, zero | 5.9e-11 | 91 / 0 | 14 / 14 | 89 | 11 |
+| octane, defaults | 5.27e-4 (99.9546%) | 325 / 0 | 19.06 / 12.76 | 32.43 | 10 |
+
+At zero thresholds `ΔE_PNO` is about 1e-15 and `ΔE_DIP` is 0. For
+octane at defaults, `ΔE_PNO` is −7.42e-5 and no pair is dropped. Every
+octane LMO pair either overlaps or has a dipole bound of at least 1e-6.
+The transformation computes all `nao² naux` integrals: in an
+eight-carbon chain, every aux shell's L(K→μ) and L(K→ν) still reaches
+every AO shell.
+
+### The separated dimer
+
+At defaults, h2o_dimer_60 keeps the 20 intramolecular pairs and drops
+the 16 intermolecular ones (ΔE_DIP = −3.35e-10). The gap
+`E(dimer_60) − 2 E(h2o)` is 3.746e-7. The canonical gap is 3.724e-7.
+The gap minus (canonical + ΔE_DIP) is 2.6e-9, under the 1e-8 bar.
+
+Why the bar holds: the canonical gap is the correlation correction to
+the dipole–dipole interaction (R⁻³), and it is carried by the
+intramolecular pairs. The dropped dispersion is about 1e-9.
+
+### Octane: per-stage wall time, defaults
+
+| Stage | Seconds |
+|---|---|
+| localize | 0.018 |
+| pao | 0.004 |
+| doi | 1.361 |
+| prescreen | 0.044 |
+| domains | 0.029 |
+| transform | 6.318 |
+| pairs | 2.231 |
+| overlaps | 0.330 |
+| residual | 0.654 |
+| **total** | **10.99** |
+
+The transformation dominates, as the digest expects. One evaluation
+takes about 11 s, well inside the issue's "about a minute", so octane is
+gated directly.
+
+## The t_cut_c history
+
+Before #5606, `transform` cut each PAO to its own `L(μ̃→ν)`. Octane then
+reached 100.290%, and the dimer's gap was 6.95e-6 off. The truncation
+errors in the PAOs were magnified by the near-redundant directions
+`Paos::domain` keeps above `s_cut` in a truncated domain. Measured:
+
+- `t_cut_c` with `t_cut_do`: −3.8e-3;
+- `t_cut_c` alone: −4.6e-6;
+- the same pair with `s_cut` 1e-6: +7e-5.
+
+Since #5606, every PAO of an aux shell is cut to the common `L(K→ν)`,
+and both cases pass.
