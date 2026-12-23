@@ -16,6 +16,16 @@
 //! T. J. Martínez, "SSAIMS: stochastic-selection ab initio multiple
 //! spawning", J. Phys. Chem. A 124, 6133 (2020). The run loop that calls it
 //! is [`crate::run`].
+//!
+//! [`Selection::Decoherence`] (#5428) is openfms's AIMSWISS: each spawn
+//! records a decoherence time `τ_D` from the parent's and the child's
+//! forces at the spawn point ([`decoherence_time`]), and from
+//! `t_spawn + τ_D` on the edge between that parent and child is left out of
+//! the graph ([`due`]), so that the two are separated at the first point
+//! where nothing else holds them together: Y. Lassmann and
+//! B. F. E. Curchod, "AIMSWISS—Ab initio multiple spawning with informed
+//! stochastic selections", J. Chem. Phys. 154, 211106 (2021),
+//! doi:10.1063/5.0052118.
 
 use std::collections::HashMap;
 
@@ -24,6 +34,7 @@ use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
 use crate::basis::{Basis, Matrix};
+use crate::spawn::Spawn;
 
 /// How the basis is selected ([`crate::run::Settings::selection`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,12 +47,21 @@ pub enum Selection {
         seed: u64,
         stream: u64,
     },
+    /// As [`Selection::Energy`], and from `t_spawn + τ_D` on
+    /// ([`Spawn::decoherence`]) without the edge between that spawn's parent
+    /// and child ([`due`]), until a selection puts the two in different blocks.
+    Decoherence {
+        epsilon: f64,
+        seed: u64,
+        stream: u64,
+    },
 }
 
 impl Selection {
     /// The generator of the run's draws, at its start.
     pub(crate) fn generator(&self) -> ChaCha8Rng {
-        let Selection::Energy { seed, stream, .. } = *self;
+        let (Selection::Energy { seed, stream, .. } | Selection::Decoherence { seed, stream, .. }) =
+            *self;
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         rng.set_stream(stream);
         rng
@@ -60,6 +80,67 @@ pub struct Selected {
     pub dropped: Vec<usize>,
     /// `p_α` of the kept block.
     pub probability: f64,
+    /// The due parent–child pairs ([`due`]) it put in different blocks, by
+    /// their indices before the selection: the pairs that triggered it under
+    /// [`Selection::Decoherence`], empty under [`Selection::Energy`].
+    pub separated: Vec<(usize, usize)>,
+}
+
+/// The decoherence time `τ_D = 1 / √(Σ_k (F_k^parent − F_k^child)² / (4 α_k))`
+/// of a spawn whose parent's and child's own-state forces at the spawn
+/// point are `parent` and `child` (`F = −∇E`, [`crate::gaussian::Motion::force`]),
+/// with widths `width`: infinite at equal forces.
+///
+/// # Panics
+///
+/// If `child` or `width` does not have one entry per coordinate of `parent`.
+pub fn decoherence_time(parent: &[f64], child: &[f64], width: &[f64]) -> f64 {
+    assert!(
+        child.len() == parent.len() && width.len() == parent.len(),
+        "one force and width per coordinate"
+    );
+    let rate: f64 = parent
+        .iter()
+        .zip(child)
+        .zip(width)
+        .map(|((p, c), a)| (p - c) * (p - c) / (4.0 * a))
+        .sum();
+    1.0 / rate.sqrt()
+}
+
+/// The parent–child pairs whose decoherence time has come at `time` under
+/// `rule`, by their indices in the basis now: each of `spawns` with
+/// `time ≥ Spawn::time + Spawn::decoherence` whose parent and child are
+/// both still in the basis after `selections` (a selection that separates
+/// the two drops one of them, which clears the pair). Empty under
+/// [`Selection::Energy`].
+///
+/// A spawn's indices are those of the basis it joined; the selections after
+/// its join map them on. None is at a join's time: a child joins inside a
+/// coupling region, where nothing is selected.
+pub fn due(
+    rule: &Selection,
+    spawns: &[Spawn],
+    selections: &[Selected],
+    time: f64,
+) -> Vec<(usize, usize)> {
+    if let Selection::Energy { .. } = rule {
+        return vec![];
+    }
+    spawns
+        .iter()
+        .filter(|sp| time >= sp.time + sp.decoherence)
+        .filter_map(|sp| {
+            let mut pair = (sp.parent, sp.child);
+            for x in selections.iter().filter(|x| x.time > sp.joined) {
+                pair = (
+                    x.kept.binary_search(&pair.0).ok()?,
+                    x.kept.binary_search(&pair.1).ok()?,
+                );
+            }
+            Some(pair)
+        })
+        .collect()
 }
 
 /// `c†Ac` over the indices `of`.
@@ -71,8 +152,15 @@ fn quadratic(a: &Matrix, c: &[Complex64], of: &[usize]) -> Complex64 {
 
 /// The connected components of the coupling graph of `h` and `s` at
 /// amplitudes `c`: an edge where `|H_ij − Ē S_ij| ≥ epsilon`,
-/// `Ē = Re(c†Hc) / c†Sc`. Each block ascending, the blocks by their first index.
-pub fn blocks(h: &Matrix, s: &Matrix, c: &[Complex64], epsilon: f64) -> Vec<Vec<usize>> {
+/// `Ē = Re(c†Hc) / c†Sc`, except between the two of each pair of `removed`.
+/// Each block ascending, the blocks by their first index.
+pub fn blocks(
+    h: &Matrix,
+    s: &Matrix,
+    c: &[Complex64],
+    epsilon: f64,
+    removed: &[(usize, usize)],
+) -> Vec<Vec<usize>> {
     let n = c.len();
     let all: Vec<usize> = (0..n).collect();
     let mean = quadratic(h, c, &all).re / quadratic(s, c, &all).re;
@@ -90,7 +178,11 @@ pub fn blocks(h: &Matrix, s: &Matrix, c: &[Complex64], epsilon: f64) -> Vec<Vec<
             let i = members[next];
             next += 1;
             for j in 0..n {
-                if block[j] == usize::MAX && (h[(i, j)] - mean * s[(i, j)]).norm() >= epsilon {
+                if block[j] == usize::MAX
+                    && !removed.contains(&(i, j))
+                    && !removed.contains(&(j, i))
+                    && (h[(i, j)] - mean * s[(i, j)]).norm() >= epsilon
+                {
                     block[j] = label;
                     members.push(j);
                 }
@@ -103,7 +195,7 @@ pub fn blocks(h: &Matrix, s: &Matrix, c: &[Complex64], epsilon: f64) -> Vec<Vec<
 }
 
 /// One selection of `basis`, whose `S` and `H` at its current point are `s`
-/// and `h`, at `time`: with more than one block ([`blocks`]), one uniform
+/// and `h`, at `time`, with the pairs `due` ([`due`]) out of the graph: with more than one block ([`blocks`]), one uniform
 /// draw of `rng` keeps a block with its probability, its amplitudes scaled
 /// by `√(c†Sc / c_α† S_αα c_α)`, and removes the other TBFs and their pairs'
 /// centroid histories; the basis is assembled again at its next step (as
@@ -121,14 +213,15 @@ pub fn select<C: Clone>(
     s: &Matrix,
     time: f64,
     rng: &mut ChaCha8Rng,
+    due: &[(usize, usize)],
 ) -> Option<Selected> {
-    let Selection::Energy { epsilon, .. } = *selection;
+    let (Selection::Energy { epsilon, .. } | Selection::Decoherence { epsilon, .. }) = *selection;
     let c = basis.amplitudes();
     assert!(
         h.dim() == c.len() && s.dim() == c.len(),
         "S and H of the basis's dimension"
     );
-    let blocks = blocks(h, s, c, epsilon);
+    let blocks = blocks(h, s, c, epsilon, due);
     if blocks.len() == 1 {
         return None;
     }
@@ -147,6 +240,12 @@ pub fn select<C: Clone>(
         }
     }
     let kept = blocks[chosen].clone();
+    let block = |i: usize| blocks.iter().position(|b| b.contains(&i));
+    let separated = due
+        .iter()
+        .copied()
+        .filter(|&(a, b)| block(a) != block(b))
+        .collect();
     let dropped: Vec<usize> = all.into_iter().filter(|i| !kept.contains(i)).collect();
     let scale = (norm / populations[chosen]).sqrt();
     let new: HashMap<usize, usize> = kept.iter().enumerate().map(|(k, &i)| (i, k)).collect();
@@ -163,6 +262,7 @@ pub fn select<C: Clone>(
         kept,
         dropped,
         probability: populations[chosen] / total,
+        separated,
     })
 }
 
@@ -175,7 +275,7 @@ mod tests {
     use crate::electronic::{self, Eigenvectors, Electronic, Point, Signs, Surrogate, Want};
     use crate::gaussian::Gaussian;
     use crate::grid::Packet;
-    use crate::model::{Cone, Diabatic};
+    use crate::model::{Cone, Cut, Diabatic};
     use crate::run::{self, Settings, alone, wigner};
     use crate::spawn::{Direction, Spawning};
     use crate::trajectory::Tbf;
@@ -297,7 +397,7 @@ mod tests {
         let step = basis.step(&mut s, 2.0).unwrap();
         let (h, sm) = (&step.end.h, &step.end.s);
         let epsilon = 1e-6;
-        let found = blocks(h, sm, basis.amplitudes(), epsilon);
+        let found = blocks(h, sm, basis.amplitudes(), epsilon, &[]);
         assert_eq!(found, vec![vec![0, 1], vec![2], vec![3]]);
         let c = basis.amplitudes();
         let population = |b: &[usize]| -> f64 {
@@ -323,7 +423,7 @@ mod tests {
         let mut worst = 0.0_f64;
         for _ in 0..draws {
             let mut b = basis.clone();
-            let x = select(&rule, &mut b, h, sm, 2.0, &mut rng).expect("three blocks");
+            let x = select(&rule, &mut b, h, sm, 2.0, &mut rng, &[]).expect("three blocks");
             let k = found.iter().position(|f| *f == x.kept).unwrap();
             assert_eq!(x.probability, p[k]);
             kept[k] += 1;
@@ -486,6 +586,285 @@ mod tests {
             }
             println!("{mode:?}: stopped at point {stop}, between the selections at {points:?}");
         }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The packet of `cut`'s ensemble.
+    fn cut_packet() -> Packet {
+        Packet {
+            state: 1,
+            centre: vec![-4.0],
+            momentum: vec![20.0],
+            alpha: vec![0.5],
+        }
+    }
+
+    /// The wide cut's settings of these tests: mode `Overlap`, the package's
+    /// spawning along `d` but at most two TBFs, dt = 2 to `time`, the
+    /// centroid elements. The cap keeps one parent–child pair: the parent on
+    /// the upper cone turns at |x| ≈ 10 and passes the spike again about
+    /// every 4500 a.u., less than its child's `τ_D`, and would spawn again
+    /// before the pair is due.
+    fn wide(time: f64, selection: Option<Selection>) -> Settings {
+        let st = settings(Coupling::Overlap, selection);
+        Settings {
+            time,
+            spawning: Spawning {
+                cap: 2,
+                ..st.spawning
+            },
+            ..st
+        }
+    }
+
+    /// `cut`'s ensemble's first sample (seed 4961, its surrogate's signs
+    /// from 4962) on the wide cut under `settings`.
+    fn first_sample(settings: &Settings) -> run::Outcome<Eigenvectors> {
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(4961), &cut_packet());
+        let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(4962));
+        let b = alone(&mut s, g, 1, &[Cut::WIDE.mass()], 2, settings).unwrap();
+        run::run(&mut s, b, 2, settings).unwrap()
+    }
+
+    /// `decoherence(epsilon)`, seed 5428 on stream 0.
+    fn decoherence(epsilon: f64) -> Selection {
+        Selection::Decoherence {
+            epsilon,
+            seed: 5428,
+            stream: 0,
+        }
+    }
+
+    /// `τ_D` by hand: forces (0.3, −0.1) and (−0.1, 0.2) at widths 0.5 and
+    /// 2 give `Σ ΔF²/4α = 0.16/2 + 0.09/8 = 73/800`, `τ_D = √(800/73)`,
+    /// within 1e-14; twice the force difference halves it and four times the
+    /// widths double it, each within 1e-15 relative (two roundings); equal
+    /// forces give infinity.
+    #[test]
+    fn the_decoherence_time_by_hand() {
+        let (p, c, a) = ([0.3, -0.1], [-0.1, 0.2], [0.5, 2.0]);
+        let tau = decoherence_time(&p, &c, &a);
+        let hand = (800.0_f64 / 73.0).sqrt();
+        assert!((tau - hand).abs() <= 1e-14, "{tau} against {hand}");
+        let doubled = decoherence_time(&[0.7, -0.4], &[-0.1, 0.2], &a);
+        assert!((doubled - tau / 2.0).abs() <= 1e-15 * tau, "{doubled}");
+        let wider = decoherence_time(&p, &c, &[2.0, 8.0]);
+        assert!((wider - 2.0 * tau).abs() <= 1e-15 * tau, "{wider}");
+        assert_eq!(decoherence_time(&p, &p, &a), f64::INFINITY);
+        println!("τ_D {tau} against {hand}; ×2 ΔF {doubled}, ×4 α {wider}");
+    }
+
+    /// On the wide cut (the first sample, `epsilon = 0`, so that every pair
+    /// is coupled and only the decoherence time separates the two):
+    ///
+    /// - the child's recorded `τ_D` is the formula over the model's analytic
+    ///   forces at the spawn point, `F_± = ∓κ²x/r`, `r = √(κ²x² + λ²b²)`,
+    ///   within 1e-12 relative, `x` the parent's centre at the spawn's time
+    ///   (the parent run alone to it, spawning off): the surrogate's force
+    ///   is `κ cos 2θ`, a difference of squares near `θ = π/4`, good to
+    ///   about `ε r / κ|x|`, 2e-14 here;
+    /// - the first selection is at the first grid point at or after
+    ///   `t_spawn + τ_D` (no region is open there), it separates the pair,
+    ///   and one of parent and child is left;
+    /// - `Selection::Energy` at the same `epsilon` draws nothing.
+    #[test]
+    fn the_wide_cut_separates_at_the_decoherence_time() {
+        let st = wide(9000.0, Some(decoherence(0.0)));
+        let o = first_sample(&st);
+        let sp = &o.spawns[0];
+        assert_eq!((sp.parent, sp.child, sp.state), (0, 1, 0));
+        let off = Settings {
+            time: sp.time,
+            spawning: Spawning {
+                threshold: f64::INFINITY,
+                ..st.spawning
+            },
+            selection: None,
+            ..st
+        };
+        let parent = first_sample(&off);
+        assert!(parent.spawns.is_empty());
+        let g = parent.basis.tbfs()[0].gaussian();
+        let (x, cut) = (g.centre[0], Cut::WIDE);
+        let (kappa, lambda) = (cut.cone.kappa, cut.cone.lambda);
+        let r = (kappa * kappa * x * x + lambda * lambda * cut.b * cut.b).sqrt();
+        let force = kappa * kappa * x / r;
+        let analytic = decoherence_time(&[-force], &[force], &g.width);
+        let relative = (sp.decoherence - analytic).abs() / analytic;
+        assert!(relative <= 1e-12, "{} against {analytic}", sp.decoherence);
+        let due = sp.time + sp.decoherence;
+        let x0 = &o.selections[0];
+        assert!(
+            x0.time >= due && x0.time - st.dt < due,
+            "{x0:?} due at {due}"
+        );
+        assert_eq!(x0.separated, vec![(0, 1)]);
+        assert_eq!((x0.kept.len(), x0.dropped.len()), (1, 1));
+        assert_eq!(o.spawns.iter().filter(|s| s.joined < x0.time).count(), 1);
+        let energy = Selection::Energy {
+            epsilon: 0.0,
+            seed: 5428,
+            stream: 0,
+        };
+        assert!(
+            first_sample(&wide(9000.0, Some(energy)))
+                .selections
+                .is_empty()
+        );
+        println!(
+            "spawn at t = {} (x = {x:e}), τ_D {} against {analytic} ({relative:.1e}); \
+             selected at {} for {due}, kept {:?} with p = {}",
+            sp.time, sp.decoherence, x0.time, x0.kept, x0.probability
+        );
+    }
+
+    /// The kept state's frequency: over `cut`'s ensemble's 50 samples on the
+    /// wide cut (seed 4961, dt = 2 to t = 25000, `epsilon = 0`, at most two
+    /// TBFs) each sample's first selection, if it makes one by the readout,
+    /// keeps the child with the probability of its population, so the number keeping it is within 5 standard
+    /// errors `√(Σ p_k(1 − p_k))` of `Σ p_k`, the samples' probabilities of
+    /// the child. Whether a sample selects by the readout depends on its
+    /// `τ_D` alone, not on its draw.
+    #[test]
+    fn the_child_is_kept_with_its_probability() {
+        let st = wide(25000.0, Some(decoherence(0.0)));
+        let e = run::ensemble(&Cut::WIDE, &cut_packet(), 50, 4961, &st, &run::pool(2)).unwrap();
+        let (mut kept, mut mean, mut var, mut drawn) = (0usize, 0.0, 0.0, 0usize);
+        for o in &e.outcomes {
+            let Some(x) = o.selections.first() else {
+                continue;
+            };
+            assert_eq!(x.separated, vec![(0, 1)]);
+            let child = x.kept == [1];
+            let p = if child {
+                x.probability
+            } else {
+                1.0 - x.probability
+            };
+            kept += usize::from(child);
+            mean += p;
+            var += p * (1.0 - p);
+            drawn += 1;
+        }
+        assert!(drawn >= 40, "{drawn} of 50 selected");
+        let se = var.sqrt();
+        assert!(
+            (kept as f64 - mean).abs() <= 5.0 * se,
+            "{kept} kept the child against {mean} ± {se}"
+        );
+        println!(
+            "{drawn} of 50 selected; {kept} kept the child against Σp = {mean:.3} ± {se:.3} \
+             ({:.2} standard errors)",
+            (kept as f64 - mean) / se
+        );
+    }
+
+    /// A backend whose every gradient is zero: equal forces on every state.
+    struct Flat<E>(E);
+
+    impl<E: Electronic> Electronic for Flat<E> {
+        type Carried = E::Carried;
+
+        fn evaluate(
+            &mut self,
+            geometry: &[f64],
+            want: &Want,
+            carried: Option<&Self::Carried>,
+        ) -> Result<(Point, Self::Carried), electronic::Error> {
+            let (mut point, c) = self.0.evaluate(geometry, want, carried)?;
+            for g in point.gradients.iter_mut().flatten() {
+                g.iter_mut().for_each(|x| *x = 0.0);
+            }
+            Ok((point, c))
+        }
+    }
+
+    /// Equal forces: on the cone's sample behind a backend whose gradients
+    /// are zero (both modes, `epsilon` 1e-4), every spawn's `τ_D` is
+    /// infinite, and the run under `Selection::Decoherence` is the run
+    /// under `Selection::Energy` at the same `epsilon` and seed to the bit,
+    /// selections that drop a TBF included.
+    #[test]
+    fn equal_forces_are_the_energy_selection() {
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(4961), &cut_packet());
+        let flat = |rule: Selection, mode: Coupling| {
+            let st = Settings {
+                time: 3000.0,
+                ..settings(mode, Some(rule))
+            };
+            let mut s = Flat(Surrogate::new(Cut::WIDE, Signs::Seeded(4962)));
+            let b = alone(&mut s, g.clone(), 1, &[Cut::WIDE.mass()], 2, &st).unwrap();
+            run::run(&mut s, b, 2, &st).unwrap()
+        };
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            let energy = Selection::Energy {
+                epsilon: 1e-4,
+                seed: 5428,
+                stream: 0,
+            };
+            let a = flat(energy, mode);
+            let b = flat(decoherence(1e-4), mode);
+            assert!(!a.spawns.is_empty(), "{mode:?}");
+            assert!(a.spawns.iter().all(|sp| sp.decoherence == f64::INFINITY));
+            assert!(
+                a.selections.iter().any(|x| !x.dropped.is_empty()),
+                "{mode:?}"
+            );
+            same(&a, &b);
+            println!(
+                "{mode:?}: {} spawns, {} selections, as under Energy",
+                a.spawns.len(),
+                a.selections.len()
+            );
+        }
+    }
+
+    /// Restart: the wide cut's run (as in
+    /// [`the_wide_cut_separates_at_the_decoherence_time`]) stopped between
+    /// the spawn and its selection, and resumed by a surrogate seeded
+    /// otherwise, equals the uninterrupted one to the bit, its selection
+    /// included, and their output files are byte for byte the same.
+    #[test]
+    fn a_resumed_run_keeps_its_pending_time() {
+        let st = wide(9000.0, Some(decoherence(0.0)));
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(4961), &cut_packet());
+        let root = std::env::temp_dir().join(format!("fb-aims-5428-{}", std::process::id()));
+        let fresh = || Surrogate::new(Cut::WIDE, Signs::Seeded(4962));
+        let begin =
+            |s: &mut Surrogate<Cut>| alone(s, g.clone(), 1, &[Cut::WIDE.mass()], 2, &st).unwrap();
+        let files = |name: &str, stop| run::Files {
+            dir: root.join(name),
+            every: 500,
+            stop,
+        };
+        let mut s = fresh();
+        let b = begin(&mut s);
+        let run::Ended::Done(whole) = run::start(&mut s, b, 2, &st, &files("whole", None)).unwrap()
+        else {
+            panic!("no stop");
+        };
+        same(&whole, &first_sample(&st));
+        let spawned = whole.spawns[0].time;
+        let selected = whole.selections[0].time;
+        let stop = ((spawned + selected) / 2.0 / st.dt).round() as usize;
+        let mut s = fresh();
+        let b = begin(&mut s);
+        let ended = run::start(&mut s, b, 2, &st, &files("cut", Some(stop))).unwrap();
+        assert!(matches!(ended, run::Ended::Stopped { point } if point == stop));
+        let mut other = Surrogate::new(Cut::WIDE, Signs::Seeded(1));
+        let (ended, _) = run::resume(&mut other, &files("cut", None)).unwrap();
+        let run::Ended::Done(cut) = ended else {
+            panic!("no stop");
+        };
+        same(&cut, &whole);
+        for name in [run::POPULATIONS, run::TBFS] {
+            let read = |n: &str| std::fs::read(files(n, None).dir.join(name)).unwrap();
+            assert_eq!(read("cut"), read("whole"), "{name}");
+        }
+        println!(
+            "spawned at {spawned}, stopped at t = {}, selected at {selected}",
+            stop as f64 * st.dt
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

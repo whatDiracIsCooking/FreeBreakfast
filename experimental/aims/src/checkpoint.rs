@@ -491,7 +491,8 @@ fields!(Spawn {
     child,
     state,
     energy_error,
-    back
+    back,
+    decoherence
 });
 fields!(Record {
     largest_coupling,
@@ -516,17 +517,25 @@ fields!(Selected {
     time,
     kept,
     dropped,
-    probability
+    probability,
+    separated
 });
 
 impl<C> Field<C> for Selection {
     fn put(&self, w: &mut Writer<'_, C>) {
-        let Selection::Energy {
-            epsilon,
-            seed,
-            stream,
-        } = self;
-        w.token("Energy");
+        let (tag, epsilon, seed, stream) = match self {
+            Selection::Energy {
+                epsilon,
+                seed,
+                stream,
+            } => ("Energy", epsilon, seed, stream),
+            Selection::Decoherence {
+                epsilon,
+                seed,
+                stream,
+            } => ("Decoherence", epsilon, seed, stream),
+        };
+        w.token(tag);
         w.field("epsilon", epsilon);
         w.field("seed", seed);
         w.field("stream", stream);
@@ -534,6 +543,11 @@ impl<C> Field<C> for Selection {
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         match r.token()? {
             "Energy" => Ok(Selection::Energy {
+                epsilon: r.field("epsilon")?,
+                seed: r.field("seed")?,
+                stream: r.field("stream")?,
+            }),
+            "Decoherence" => Ok(Selection::Decoherence {
                 epsilon: r.field("epsilon")?,
                 seed: r.field("seed")?,
                 stream: r.field("stream")?,

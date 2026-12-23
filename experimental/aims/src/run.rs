@@ -680,6 +680,11 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     }
                 };
                 let energy_error = child.energy() - parent.energy();
+                let decoherence = selection::decoherence_time(
+                    &parent.motion().force,
+                    &child.motion().force,
+                    &parent.gaussian().width,
+                );
                 let id = memo.child(parent_id, j, n, start);
                 memo.scope(Some(Key::Back {
                     child: id,
@@ -717,6 +722,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     state: j,
                     energy_error,
                     back,
+                    decoherence,
                 });
                 s.basis.add(child);
                 s.history.push(vec![Watch::default(); states]);
@@ -780,6 +786,11 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                                     energy_excursion: 0.0,
                                     verlet_bar: 0.0,
                                 },
+                                decoherence: selection::decoherence_time(
+                                    &parent.motion().force,
+                                    &child.motion().force,
+                                    &parent.gaussian().width,
+                                ),
                             });
                             s.basis.add(child);
                             s.history.push(vec![Watch::default(); states]);
@@ -851,8 +862,10 @@ fn select<C: Clone, E: Electronic>(
     if s.history.iter().flatten().any(|w| w.entry.is_some()) {
         return;
     }
+    let due = selection::due(rule, &s.spawns, &s.selections, time);
     let rng = s.rng.as_mut().expect("a generator with a selection");
-    let Some(selected) = selection::select(rule, &mut s.basis, &end.h, &end.s, time, rng) else {
+    let Some(selected) = selection::select(rule, &mut s.basis, &end.h, &end.s, time, rng, &due)
+    else {
         return;
     };
     let new: HashMap<usize, usize> = selected
@@ -1583,13 +1596,18 @@ pub fn ensemble<M: Diabatic + Clone + Send + Sync>(
             .map(|(k, g)| {
                 // Sample k's selections draw on stream k.
                 let settings = &Settings {
-                    selection: settings.selection.map(
-                        |Selection::Energy { epsilon, seed, .. }| Selection::Energy {
+                    selection: settings.selection.map(|rule| match rule {
+                        Selection::Energy { epsilon, seed, .. } => Selection::Energy {
                             epsilon,
                             seed,
                             stream: k as u64,
                         },
-                    ),
+                        Selection::Decoherence { epsilon, seed, .. } => Selection::Decoherence {
+                            epsilon,
+                            seed,
+                            stream: k as u64,
+                        },
+                    }),
                     ..*settings
                 };
                 let surrogate = Surrogate::new(model.clone(), Signs::Seeded(seed + 1 + k as u64));

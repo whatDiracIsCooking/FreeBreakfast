@@ -87,6 +87,10 @@ pub struct Spawn {
     pub energy_error: f64,
     /// The child's back-propagation (zero steps if none).
     pub back: Back,
+    /// `τ_D` ([`crate::selection::decoherence_time`]) from the parent's
+    /// force at [`Spawn::time`] and the child's start's, there before any
+    /// back-propagation: infinite at equal forces.
+    pub decoherence: f64,
 }
 
 /// A back-propagation's length and its classical energy against velocity

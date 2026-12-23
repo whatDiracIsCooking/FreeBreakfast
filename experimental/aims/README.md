@@ -499,6 +499,68 @@ The tests, measured 2026-12-23 (`cargo test --locked`):
   uninterrupted one to the bit, its selections included, and the output
   files are byte for byte the same.
 
+## Selection at the decoherence time (`Selection::Decoherence`, #5428)
+
+`Selection::Decoherence { epsilon, seed, stream }` is openfms's AIMSWISS
+(Y. Lassmann and B. F. E. Curchod, "AIMSWISS—Ab initio multiple spawning
+with informed stochastic selections", J. Chem. Phys. 154, 211106 (2021),
+doi:10.1063/5.0052118),
+beside SSAIMS above: the selection of `Selection::Energy`, at the same
+points, by the same draw, with one more way for a parent and its child to
+fall apart.
+
+- **`τ_D`:** each spawn records `Spawn::decoherence`,
+  `τ_D = 1 / √(Σ_k (F_k^parent − F_k^child)² / (4 α_k))`
+  (`selection::decoherence_time`), from the parent's force at the spawn
+  point and the child's start's, both already held (no evaluation is
+  added), and the widths `α_k`. The spawn time is the coupling maximum's
+  (`Spawn::time`), not the time a back-propagated child joins at. Equal
+  forces give `τ_D = ∞`. Every spawn records it, under any selection.
+- **Due:** from the first point at or after `Spawn::time + τ_D` at which a
+  selection is made (no region open), the edge between that parent and
+  child is left out of the coupling graph (`selection::due`,
+  `selection::blocks`' `removed`). If the two are still connected through
+  other TBFs, it is tried again at each later point; a selection that puts
+  them in different blocks drops one of them, which clears the pair. Every
+  child has its own time.
+- **The record and the checkpoint:** `Selected::separated` lists the due
+  pairs a selection put in different blocks, by their indices before it:
+  the pairs that triggered it. The pending times are no state of their
+  own: `selection::due` derives them from the spawns' records (each with
+  its `τ_D`) and the selections', both in the checkpoint, mapping a
+  spawn's indices on through the selections after its join (none is at a
+  join's time: a child joins inside a coupling region).
+
+The tests, measured 2026-12-23 (`cargo test --locked`), on the wide cut at
+`epsilon` 0 (every pair coupled, so only `τ_D` separates) with at most two
+TBFs (the parent on the upper cone turns at |x| ≈ 10 and passes the spike
+again about every 4500 a.u., sooner than its child's `τ_D` of 1550 to
+187000 a.u. in the ensemble):
+
+- `selection::tests::the_decoherence_time_by_hand`: forces (0.3, −0.1) and
+  (−0.1, 0.2) at widths 0.5 and 2 give `√(800/73)` within 1e-14; twice the
+  force difference halves it, four times the widths double it.
+- `selection::tests::the_wide_cut_separates_at_the_decoherence_time`: the
+  cut ensemble's first sample spawns at t = 426 (x = 4.47e-3), `τ_D`
+  7906.913369396 against 7906.913369396 from the model's analytic forces
+  (8.6e-15 relative, the bar 1e-12); the first selection is at t = 8334,
+  the first grid point after 8332.91, separates the pair and keeps one
+  (the parent, at p = 0.597). `Selection::Energy` at `epsilon` 0 draws
+  nothing.
+- `selection::tests::the_child_is_kept_with_its_probability`: over the cut
+  ensemble's 50 samples (seed 4961, dt = 2 to t = 25000), 48 select; 20
+  keep the child against `Σ p` 20.58 ± 3.43 (−0.17 standard errors, the bar 5).
+- `selection::tests::equal_forces_are_the_energy_selection`: behind a
+  backend whose gradients are zero, the first sample on the wide cut to
+  t = 3000 (both modes, `epsilon` 1e-4) spawns 5 times, each `τ_D`
+  infinite, and selects once, dropping TBFs; the run is
+  `Selection::Energy`'s to the bit.
+- `selection::tests::a_resumed_run_keeps_its_pending_time`: the wide cut's
+  run stopped at t = 4380, between its spawn (t = 426) and its selection
+  (t = 8334), and resumed by a surrogate seeded otherwise is the
+  uninterrupted one to the bit, and the output files are byte for byte
+  the same.
+
 ## The cut (`cargo run --release --locked --bin cut`)
 
 The toy's gated rows, reproduced to the printed digits by the same code path
