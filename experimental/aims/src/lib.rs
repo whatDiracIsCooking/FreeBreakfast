@@ -5,6 +5,7 @@
 //! [`model`]. The working equations are in `experimental/dynamics/note.md`.
 
 pub mod basis;
+pub mod checkpoint;
 pub mod electronic;
 pub mod gaussian;
 pub mod grid;

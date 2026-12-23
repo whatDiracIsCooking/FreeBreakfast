@@ -12,6 +12,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use num_complex::Complex64;
@@ -21,7 +24,8 @@ use rayon::ThreadPool;
 use rayon::prelude::*;
 
 use crate::basis::{self, Basis, Coupling, Elements, End, Named, Scope};
-use crate::electronic::{self, Eigenvectors, Electronic, Point, Signs, Surrogate, Want};
+use crate::checkpoint::{self, Field, Reader, Writer};
+use crate::electronic::{self, Eigenvectors, Electronic, Persist, Point, Signs, Surrogate, Want};
 use crate::gaussian::Gaussian;
 use crate::grid::Packet;
 use crate::model::Diabatic;
@@ -57,6 +61,9 @@ pub enum Error {
     Spawn { time: f64, error: trajectory::Error },
     /// A child made at `time` could not be propagated back.
     Back { time: f64, error: trajectory::Error },
+    /// A checkpoint or an output file could not be written, or no
+    /// checkpoint could be read ([`start`], [`resume`]).
+    Checkpoint(checkpoint::Error),
 }
 
 impl fmt::Display for Error {
@@ -68,6 +75,7 @@ impl fmt::Display for Error {
             Error::Back { time, error } => {
                 write!(f, "back-propagation of the child of t = {time}: {error}")
             }
+            Error::Checkpoint(e) => write!(f, "checkpoint: {e}"),
         }
     }
 }
@@ -190,7 +198,7 @@ type Id = usize;
 
 /// What a kept evaluation was for; with its place in the scope's calls, the
 /// cache's key. Every `point` is a step index, `t = point · dt`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Key {
     /// TBF `id`'s step to `point`.
     Tbf { id: Id, point: usize },
@@ -370,68 +378,135 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
 /// [`run`], its evaluations kept or (`keep` false) all made again on a rebuild.
 fn run_kept<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
-    mut basis: Basis<C>,
+    basis: Basis<C>,
     states: usize,
     settings: &Settings,
     keep: bool,
 ) -> Result<Outcome<C>, Error> {
-    let Settings {
-        mode,
-        spawning,
-        dt,
-        time,
-        elements,
-        ..
-    } = *settings;
-    assert_eq!(basis.mode(), mode, "the settings' mode is the basis's");
-    assert_eq!(
-        basis.elements(),
-        elements,
-        "the settings' elements are the basis's"
-    );
-    let mut history: History = vec![vec![Watch::default(); states]; basis.tbfs().len()];
-    record(&mut history, &basis, 0, settings);
-    let n0 = basis.norm();
-    let mut out = Outcome {
-        basis: basis.clone(),
-        spawns: vec![],
-        refusals: vec![],
-        overlapped: 0,
-        norm_drift: 0.0,
-        norm_bound: 0.0,
-    };
-    let mut first = Regions::new();
-    let mut track = Track::default();
     let mut memo = Memo::new(electronic, basis.tbfs().len(), keep);
-    let mut snapshots: Vec<Snapshot<C>> = vec![(
-        basis.clone(),
-        history.clone(),
-        first.clone(),
-        track.clone(),
-        memo.ids.clone(),
-    )];
-    let steps = (time / dt).round() as usize;
-    let mut n = 0;
-    'steps: while n < steps {
+    let mut state = State::new(basis, states, settings, &memo, None);
+    match drive(&mut memo, &mut state, 0, None, &mut |_, _| Ok(()))? {
+        Ended::Done(outcome) => Ok(*outcome),
+        Ended::Stopped { .. } => unreachable!("a run with no stop runs to the readout"),
+    }
+}
+
+/// Everything a run carries from one step to the next but its cache: what
+/// a checkpoint holds with the cache ([`start`]).
+struct State<C> {
+    states: usize,
+    settings: Settings,
+    /// The initial norm.
+    n0: f64,
+    /// The point the next step starts from.
+    n: usize,
+    basis: Basis<C>,
+    history: History,
+    first: Regions,
+    track: Track,
+    spawns: Vec<Spawn>,
+    refusals: Vec<(f64, spawn::Refusal)>,
+    /// The snapshots of points `base..`: none before the earliest point a
+    /// rebuild can go back to.
+    base: usize,
+    snapshots: Vec<Snapshot<C>>,
+    /// The points before this are final, and in the output if there is one.
+    written: usize,
+    output: Option<Output>,
+}
+
+impl<C: Clone> State<C> {
+    fn new<E: Electronic>(
+        basis: Basis<C>,
+        states: usize,
+        settings: &Settings,
+        memo: &Memo<'_, E>,
+        output: Option<Output>,
+    ) -> Self {
+        assert_eq!(
+            basis.mode(),
+            settings.mode,
+            "the settings' mode is the basis's"
+        );
+        assert_eq!(
+            basis.elements(),
+            settings.elements,
+            "the settings' elements are the basis's"
+        );
+        let mut history: History = vec![vec![Watch::default(); states]; basis.tbfs().len()];
+        record(&mut history, &basis, 0, settings);
+        let first = Regions::new();
+        let track = Track::default();
+        let snapshots = vec![(
+            basis.clone(),
+            history.clone(),
+            first.clone(),
+            track.clone(),
+            memo.ids.clone(),
+        )];
+        State {
+            states,
+            settings: *settings,
+            n0: basis.norm(),
+            n: 0,
+            basis,
+            history,
+            first,
+            track,
+            spawns: vec![],
+            refusals: vec![],
+            base: 0,
+            snapshots,
+            written: 0,
+            output,
+        }
+    }
+
+    fn snapshot(&self, point: usize) -> &Snapshot<C> {
+        &self.snapshots[point - self.base]
+    }
+}
+
+/// What [`drive`] calls to write a checkpoint.
+type Save<'s, E, C> = dyn FnMut(&Memo<'_, E>, &State<C>) -> Result<(), Error> + 's;
+
+/// Runs `s` to the readout or to `stop`, calling `save` at every point
+/// reached that is a multiple of `every` (0: never) and at `stop`.
+fn drive<C: Clone, E: Electronic<Carried = C>>(
+    memo: &mut Memo<'_, E>,
+    s: &mut State<C>,
+    every: usize,
+    stop: Option<usize>,
+    save: &mut Save<'_, E, C>,
+) -> Result<Ended<C>, Error> {
+    let settings = s.settings;
+    let Settings {
+        mode, spawning, dt, ..
+    } = settings;
+    let states = s.states;
+    let steps = (settings.time / dt).round() as usize;
+    'steps: while s.n < steps {
+        let n = s.n;
         let t = n as f64 * dt;
-        let c2: f64 = basis.amplitudes().iter().map(|c| c.norm_sqr()).sum();
+        let c2: f64 = s.basis.amplitudes().iter().map(|c| c.norm_sqr()).sum();
         memo.point = n;
-        let step = basis
-            .step_named(&mut memo, dt)
+        let step = s
+            .basis
+            .step_named(memo, dt)
             .map_err(|error| Error::Basis { time: t, error })?;
-        record(&mut history, &basis, n + 1, settings);
+        record(&mut s.history, &s.basis, n + 1, &settings);
 
         // A first child at a maximum at t_n.
-        for (i, h) in history.iter().enumerate() {
+        for (i, h) in s.history.iter().enumerate() {
             for (j, w) in h.iter().enumerate() {
                 let (Ok(last), Some(entry)) = (<[f64; 3]>::try_from(w.values.as_slice()), w.entry)
                 else {
                     continue;
                 };
-                if !spawn::is_maximum(last, spawning.threshold) || !first.insert((i, j, entry)) {
+                if !spawn::is_maximum(last, spawning.threshold) || !s.first.insert((i, j, entry)) {
                     continue;
                 }
-                let at = &snapshots[n].0;
+                let at = &s.snapshots[n - s.base].0;
                 let parent = &at.tbfs()[i];
                 let parent_id = memo.ids[i];
                 memo.scope(Some(Key::Spawn {
@@ -440,7 +515,7 @@ fn run_kept<C: Clone, E: Electronic<Carried = C>>(
                     point: n,
                 }));
                 let made = spawn::child(
-                    &mut memo,
+                    memo,
                     parent,
                     j,
                     spawning.direction,
@@ -452,7 +527,7 @@ fn run_kept<C: Clone, E: Electronic<Carried = C>>(
                 let child = match made {
                     Ok(child) => child,
                     Err(r) => {
-                        out.refusals.push((t, r));
+                        s.refusals.push((t, r));
                         continue;
                     }
                 };
@@ -467,37 +542,38 @@ fn run_kept<C: Clone, E: Electronic<Carried = C>>(
                     child: id,
                     point: n,
                 }));
-                let back = spawn::back_propagate(&mut memo, child, n - start, dt);
+                let back = spawn::back_propagate(memo, child, n - start, dt);
                 memo.scope(None);
                 let (child, back) = back.map_err(|error| Error::Back { time: t, error })?;
                 let joined = start as f64 * dt;
                 let ids;
-                (basis, history, first, track, ids) = snapshots[start].clone();
+                (s.basis, s.history, s.first, s.track, ids) = s.snapshot(start).clone();
                 memo.ids = ids;
-                first.insert((i, j, entry));
-                snapshots.truncate(start + 1);
-                out.spawns.retain(|s| s.joined <= joined);
-                out.refusals.retain(|(r, _)| *r <= joined);
-                out.spawns.push(Spawn {
+                s.first.insert((i, j, entry));
+                s.snapshots.truncate(start - s.base + 1);
+                s.spawns.retain(|sp| sp.joined <= joined);
+                s.refusals.retain(|(r, _)| *r <= joined);
+                s.spawns.push(Spawn {
                     time: t,
                     joined,
                     parent: i,
-                    child: basis.tbfs().len(),
+                    child: s.basis.tbfs().len(),
                     state: j,
                     energy_error,
                     back,
                 });
-                basis.add(child);
-                history.push(vec![Watch::default(); states]);
+                s.basis.add(child);
+                s.history.push(vec![Watch::default(); states]);
                 memo.ids.push(id);
-                snapshots[start] = (
-                    basis.clone(),
-                    history.clone(),
-                    first.clone(),
-                    track.clone(),
+                let base = s.base;
+                s.snapshots[start - base] = (
+                    s.basis.clone(),
+                    s.history.clone(),
+                    s.first.clone(),
+                    s.track.clone(),
                     memo.ids.clone(),
                 );
-                n = start;
+                s.n = start;
                 continue 'steps;
             }
         }
@@ -505,14 +581,14 @@ fn run_kept<C: Clone, E: Electronic<Carried = C>>(
         // Repeated children at t_{n+1}.
         if spawning.repeated {
             let t1 = (n + 1) as f64 * dt;
-            for i in 0..basis.tbfs().len() {
+            for i in 0..s.basis.tbfs().len() {
                 for j in 0..states {
-                    let w = &history[i][j];
+                    let w = &s.history[i][j];
                     let Some(entry) = w.entry else { continue };
-                    if !first.contains(&(i, j, entry)) {
+                    if !s.first.contains(&(i, j, entry)) {
                         continue;
                     }
-                    let parent = basis.tbfs()[i].clone();
+                    let parent = s.basis.tbfs()[i].clone();
                     let parent_id = memo.ids[i];
                     memo.scope(Some(Key::Spawn {
                         parent: parent_id,
@@ -520,22 +596,22 @@ fn run_kept<C: Clone, E: Electronic<Carried = C>>(
                         point: n + 1,
                     }));
                     let made = spawn::child(
-                        &mut memo,
+                        memo,
                         &parent,
                         j,
                         spawning.direction,
                         couplings(j, states, mode),
-                        &on(&basis, j),
+                        &on(&s.basis, j),
                     );
                     memo.scope(None);
                     let made = made.map_err(|error| Error::Spawn { time: t1, error })?;
                     match made {
                         Ok(child) => {
-                            out.spawns.push(Spawn {
+                            s.spawns.push(Spawn {
                                 time: t1,
                                 joined: t1,
                                 parent: i,
-                                child: basis.tbfs().len(),
+                                child: s.basis.tbfs().len(),
                                 state: j,
                                 energy_error: child.energy() - parent.energy(),
                                 back: spawn::Back {
@@ -544,45 +620,546 @@ fn run_kept<C: Clone, E: Electronic<Carried = C>>(
                                     verlet_bar: 0.0,
                                 },
                             });
-                            basis.add(child);
-                            history.push(vec![Watch::default(); states]);
+                            s.basis.add(child);
+                            s.history.push(vec![Watch::default(); states]);
                             let id = memo.child(parent_id, j, n + 1, n + 1);
                             memo.ids.push(id);
                         }
                         // The usual case while the last child is near.
-                        Err(spawn::Refusal::Overlapped(_)) => track.overlapped += 1,
-                        Err(r) => out.refusals.push((t1, r)),
+                        Err(spawn::Refusal::Overlapped(_)) => s.track.overlapped += 1,
+                        Err(r) => s.refusals.push((t1, r)),
                     }
                 }
             }
         }
-        let (local, m0) = step.drift_bound(track.previous.as_ref(), c2, dt);
-        track.bound += local;
-        track.previous = Some(m0);
-        track.drift = track.drift.max((basis.norm() - n0).abs());
-        snapshots.push((
-            basis.clone(),
-            history.clone(),
-            first.clone(),
-            track.clone(),
+        let (local, m0) = step.drift_bound(s.track.previous.as_ref(), c2, dt);
+        s.track.bound += local;
+        s.track.previous = Some(m0);
+        s.track.drift = s.track.drift.max((s.basis.norm() - s.n0).abs());
+        s.snapshots.push((
+            s.basis.clone(),
+            s.history.clone(),
+            s.first.clone(),
+            s.track.clone(),
             memo.ids.clone(),
         ));
         // A rebuild goes back to the start of a region whose first child is
-        // not made yet, or to a point not yet reached.
-        let open = history
+        // not made yet, or to a point not yet reached: the points before it
+        // are final.
+        let first = &s.first;
+        let open = s
+            .history
             .iter()
             .enumerate()
             .flat_map(|(i, h)| h.iter().enumerate().map(move |(j, w)| (i, j, w.entry)))
             .filter_map(|(i, j, entry)| entry.filter(|&e| !first.contains(&(i, j, e))))
             .min();
-        memo.prune(open.unwrap_or(n + 1));
-        n += 1;
+        let frontier = open.unwrap_or(n + 1);
+        memo.prune(frontier);
+        settle(s, frontier)?;
+        s.n += 1;
+        if (every > 0 && s.n.is_multiple_of(every)) || stop == Some(s.n) {
+            save(memo, s)?;
+        }
+        if stop == Some(s.n) {
+            return Ok(Ended::Stopped { point: s.n });
+        }
     }
-    out.basis = basis;
-    out.overlapped = track.overlapped;
-    out.norm_drift = track.drift;
-    out.norm_bound = track.bound;
-    Ok(out)
+    settle(s, steps + 1)?;
+    Ok(Ended::Done(Box::new(Outcome {
+        basis: s.basis.clone(),
+        spawns: s.spawns.clone(),
+        refusals: s.refusals.clone(),
+        overlapped: s.track.overlapped,
+        norm_drift: s.track.drift,
+        norm_bound: s.track.bound,
+    })))
+}
+
+/// The points before `frontier` are final: written out, and their snapshots dropped.
+fn settle<C: Clone>(s: &mut State<C>, frontier: usize) -> Result<(), Error> {
+    if frontier <= s.written {
+        return Ok(());
+    }
+    if let Some(o) = &s.output {
+        let points = s.written..frontier;
+        let snaps = &s.snapshots[s.written - s.base..frontier - s.base];
+        o.append(
+            points.zip(snaps.iter().map(|x| &x.0)),
+            &s.settings,
+            s.states,
+        )?;
+    }
+    s.written = frontier;
+    let keep_from = frontier.min(s.base + s.snapshots.len() - 1);
+    s.snapshots.drain(..keep_from - s.base);
+    s.base = keep_from;
+    Ok(())
+}
+
+/// Where a checkpointed run ([`start`], [`resume`]) writes, how often, and
+/// where it stops.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Files {
+    /// The run's directory: the checkpoint's two generations
+    /// ([`checkpoint::LATEST`], [`checkpoint::PREVIOUS`]) and the output,
+    /// [`POPULATIONS`] and [`TBFS`].
+    pub dir: PathBuf,
+    /// A checkpoint at every point reached that is a multiple of this; 0, none but at `stop`.
+    pub every: usize,
+    /// Stop when the run first reaches this point, after its checkpoint (a
+    /// batch job's slice); `None` runs to the readout.
+    pub stop: Option<usize>,
+}
+
+/// How a checkpointed run ended.
+#[derive(Clone, Debug)]
+pub enum Ended<C> {
+    /// At the readout.
+    Done(Box<Outcome<C>>),
+    /// At [`Files::stop`], its checkpoint written.
+    Stopped {
+        /// The point reached.
+        point: usize,
+    },
+}
+
+/// Which generation a resumed run took.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Resumed {
+    /// The checkpoint read.
+    pub from: PathBuf,
+    /// Why the latest generation was refused, if the previous was read.
+    pub refused: Option<checkpoint::Error>,
+}
+
+/// The output file of populations: per final point `t`, the norm `c†Sc`
+/// and each state's population divided by it.
+pub const POPULATIONS: &str = "populations.txt";
+/// The output file of TBFs: per final point and TBF, `t`, the TBF's index
+/// and state, its classical energy, centre, momentum and the adiabatic
+/// energies at its centre.
+pub const TBFS: &str = "tbfs.txt";
+
+/// The run's two output files, appended to as points become final.
+#[derive(Clone, Debug)]
+struct Output {
+    populations: PathBuf,
+    tbfs: PathBuf,
+}
+
+impl Output {
+    fn in_dir(dir: &Path) -> Self {
+        Output {
+            populations: dir.join(POPULATIONS),
+            tbfs: dir.join(TBFS),
+        }
+    }
+
+    /// New files with their headers, replacing any there.
+    fn create(&self) -> Result<(), checkpoint::Error> {
+        let header = [
+            (
+                &self.populations,
+                "# t norm populations (divided by the norm)\n",
+            ),
+            (
+                &self.tbfs,
+                "# t tbf state energy centre[D] momentum[D] energies[N]\n",
+            ),
+        ];
+        for (path, text) in header {
+            fs::write(path, text).map_err(|e| checkpoint::Error::at(path, e))?;
+        }
+        Ok(())
+    }
+
+    fn append<'a, C: Clone + 'a>(
+        &self,
+        points: impl Iterator<Item = (usize, &'a Basis<C>)>,
+        settings: &Settings,
+        states: usize,
+    ) -> Result<(), Error> {
+        let (mut pops, mut tbfs) = (String::new(), String::new());
+        for (p, b) in points {
+            let t = p as f64 * settings.dt;
+            let norm = b.norm();
+            pops.push_str(&format!("{t:e} {norm:e}"));
+            for x in b.populations(states) {
+                pops.push_str(&format!(" {:e}", x / norm));
+            }
+            pops.push('\n');
+            for (k, tbf) in b.tbfs().iter().enumerate() {
+                tbfs.push_str(&format!("{t:e} {k} {} {:e}", tbf.state(), tbf.energy()));
+                let g = tbf.gaussian();
+                for x in g
+                    .centre
+                    .iter()
+                    .chain(&g.momentum)
+                    .chain(&tbf.point().energies)
+                {
+                    tbfs.push_str(&format!(" {x:e}"));
+                }
+                tbfs.push('\n');
+            }
+        }
+        for (path, text) in [(&self.populations, pops), (&self.tbfs, tbfs)] {
+            fs::OpenOptions::new()
+                .append(true)
+                .open(path)
+                .and_then(|mut f| f.write_all(text.as_bytes()))
+                .map_err(|e| Error::Checkpoint(checkpoint::Error::at(path, e)))?;
+        }
+        Ok(())
+    }
+
+    /// The files' lengths.
+    fn lengths(&self) -> Result<[u64; 2], Error> {
+        let len = |p: &Path| {
+            fs::metadata(p)
+                .map(|m| m.len())
+                .map_err(|e| Error::Checkpoint(checkpoint::Error::at(p, e)))
+        };
+        Ok([len(&self.populations)?, len(&self.tbfs)?])
+    }
+
+    /// Cuts the files back to `lengths`, what they held at the checkpoint.
+    fn truncate(&self, lengths: [u64; 2]) -> Result<(), checkpoint::Error> {
+        for (path, len) in [&self.populations, &self.tbfs].into_iter().zip(lengths) {
+            let f = fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .map_err(|e| checkpoint::Error::at(path, e))?;
+            let had = f
+                .metadata()
+                .map_err(|e| checkpoint::Error::at(path, e))?
+                .len();
+            if had < len {
+                return Err(checkpoint::Error::at(
+                    path,
+                    format!("{had} bytes, shorter than the checkpoint's {len}"),
+                ));
+            }
+            f.set_len(len).map_err(|e| checkpoint::Error::at(path, e))?;
+        }
+        Ok(())
+    }
+}
+
+/// [`run`], writing as it goes into `files.dir`: a checkpoint every
+/// `files.every` points ([`checkpoint`]) and the output files [`POPULATIONS`]
+/// and [`TBFS`], one line per point (and TBF) once the point is final (no
+/// rebuild can go back to it), so that a run [`resume`]d from a checkpoint
+/// continues the same files. Any checkpoint and output already in the
+/// directory are replaced. A checkpoint holds every TBF (its Gaussian,
+/// state, masses, signs, `Point` and `Carried`), the amplitudes, the spawn
+/// state of every coupling region, the kept evaluations, the basis of every
+/// point a rebuild can still go back to, the settings, the record so far
+/// and `electronic`'s own state ([`Persist`]): the resumed run is the
+/// uninterrupted one to the bit.
+///
+/// # Panics
+///
+/// As [`run`].
+pub fn start<C: Clone, E: Persist<Carried = C>>(
+    electronic: &mut E,
+    basis: Basis<C>,
+    states: usize,
+    settings: &Settings,
+    files: &Files,
+) -> Result<Ended<C>, Error> {
+    let dir = &files.dir;
+    let fail = |p: &Path, e: std::io::Error| Error::Checkpoint(checkpoint::Error::at(p, e));
+    fs::create_dir_all(dir).map_err(|e| fail(dir, e))?;
+    for name in [checkpoint::LATEST, checkpoint::PREVIOUS] {
+        let p = dir.join(name);
+        if p.exists() {
+            fs::remove_file(&p).map_err(|e| fail(&p, e))?;
+        }
+    }
+    let output = Output::in_dir(dir);
+    output.create().map_err(Error::Checkpoint)?;
+    let mut memo = Memo::new(electronic, basis.tbfs().len(), true);
+    let mut state = State::new(basis, states, settings, &memo, Some(output));
+    drive(
+        &mut memo,
+        &mut state,
+        files.every,
+        files.stop,
+        &mut |m, s| save(dir, m, s),
+    )
+}
+
+/// Resumes the run whose checkpoint is in `files.dir` ([`start`]): the
+/// latest generation, or, if it is refused (truncated, or not a checkpoint),
+/// the previous one, which [`Resumed`] reports. The output files are cut
+/// back to what they held at that checkpoint and continued. `electronic`
+/// takes the state the checkpoint holds for it.
+pub fn resume<C: Clone, E: Persist<Carried = C>>(
+    electronic: &mut E,
+    files: &Files,
+) -> Result<(Ended<C>, Resumed), Error> {
+    let dir = &files.dir;
+    let latest = dir.join(checkpoint::LATEST);
+    let (loaded, resumed) = match load(electronic, &latest) {
+        Ok(l) => (
+            l,
+            Resumed {
+                from: latest,
+                refused: None,
+            },
+        ),
+        Err(refused) => {
+            let previous = dir.join(checkpoint::PREVIOUS);
+            let l = load(electronic, &previous).map_err(Error::Checkpoint)?;
+            (
+                l,
+                Resumed {
+                    from: previous,
+                    refused: Some(refused),
+                },
+            )
+        }
+    };
+    let Loaded {
+        mut state,
+        kept,
+        backend,
+        lengths,
+    } = loaded;
+    electronic
+        .state_in(&backend)
+        .map_err(|e| Error::Checkpoint(checkpoint::Error::at(&resumed.from, e)))?;
+    let output = Output::in_dir(dir);
+    output.truncate(lengths).map_err(Error::Checkpoint)?;
+    state.output = Some(output);
+    let mut memo = Memo::new(electronic, 0, true);
+    (memo.ids, memo.kept, memo.children, memo.next) = kept;
+    let ended = drive(
+        &mut memo,
+        &mut state,
+        files.every,
+        files.stop,
+        &mut |m, s| save(dir, m, s),
+    )?;
+    Ok((ended, resumed))
+}
+
+/// The cache's part of a checkpoint: the TBFs' identities, the kept
+/// evaluations, the children's identities and the next one.
+type Kept<C> = (
+    Vec<Id>,
+    HashMap<(Key, usize), (Point, C)>,
+    HashMap<(Id, usize, usize, usize), Id>,
+    Id,
+);
+
+/// A checkpoint read back.
+struct Loaded<C> {
+    state: State<C>,
+    kept: Kept<C>,
+    backend: Vec<u8>,
+    lengths: [u64; 2],
+}
+
+/// Writes the checkpoint of `s` and `memo` into `dir`.
+fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Result<(), Error> {
+    let lengths = match &s.output {
+        Some(o) => o.lengths()?,
+        None => [0, 0],
+    };
+    let inner: &E = &*memo.inner;
+    let carried = |c: &E::Carried| inner.carried_out(c);
+    let mut w = Writer::new(&carried);
+    w.field("states", &s.states);
+    w.field("settings", &s.settings);
+    w.field("n0", &s.n0);
+    w.field("point", &s.n);
+    w.field("written", &s.written);
+    w.field("populations", &lengths[0]);
+    w.field("tbfs", &lengths[1]);
+    w.name("backend");
+    w.bytes(&inner.state_out());
+    w.field("basis", &s.basis);
+    w.field("history", &s.history);
+    w.field("first", &s.first);
+    w.field("track", &s.track);
+    w.field("spawns", &s.spawns);
+    w.field("refusals", &s.refusals);
+    w.field("ids", &memo.ids);
+    let mut kept: Vec<_> = memo.kept.iter().collect();
+    kept.sort_by(|a, b| a.0.cmp(b.0));
+    w.field("kept", &kept.len());
+    for ((key, call), (point, c)) in kept {
+        w.field("key", &(*key, *call));
+        w.field("value", point);
+        w.carried(c);
+    }
+    w.field("children", &memo.children);
+    w.field("next", &memo.next);
+    w.field("base", &s.base);
+    w.field("snapshots", &s.snapshots.len());
+    for (basis, history, first, track, ids) in &s.snapshots {
+        w.field("basis", basis);
+        w.field("history", history);
+        w.field("first", first);
+        w.field("track", track);
+        w.field("ids", ids);
+    }
+    checkpoint::save(dir, &w.finish()).map_err(Error::Checkpoint)
+}
+
+/// Reads the checkpoint at `path`.
+fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, checkpoint::Error> {
+    let body = checkpoint::body(path)?;
+    let carried = |b: &[u8]| electronic.carried_in(b);
+    let mut r = Reader::new(&body, &carried);
+    let read = |r: &mut Reader<'_, E::Carried>| -> Result<Loaded<E::Carried>, String> {
+        let states = r.field("states")?;
+        let settings = r.field("settings")?;
+        let n0 = r.field("n0")?;
+        let n = r.field("point")?;
+        let written = r.field("written")?;
+        let lengths = [r.field("populations")?, r.field("tbfs")?];
+        r.name("backend")?;
+        let backend = r.bytes()?;
+        let basis = r.field("basis")?;
+        let history = r.field("history")?;
+        let first = r.field("first")?;
+        let track = r.field("track")?;
+        let spawns = r.field("spawns")?;
+        let refusals = r.field("refusals")?;
+        let ids = r.field("ids")?;
+        let count: usize = r.field("kept")?;
+        let mut kept = HashMap::with_capacity(count);
+        for _ in 0..count {
+            let key: (Key, usize) = r.field("key")?;
+            let point: Point = r.field("value")?;
+            kept.insert(key, (point, r.carried()?));
+        }
+        let children = r.field("children")?;
+        let next = r.field("next")?;
+        let base = r.field("base")?;
+        let count: usize = r.field("snapshots")?;
+        let mut snapshots = Vec::with_capacity(count);
+        for _ in 0..count {
+            snapshots.push((
+                r.field("basis")?,
+                r.field("history")?,
+                r.field("first")?,
+                r.field("track")?,
+                r.field("ids")?,
+            ));
+        }
+        r.end()?;
+        Ok(Loaded {
+            state: State {
+                states,
+                settings,
+                n0,
+                n,
+                basis,
+                history,
+                first,
+                track,
+                spawns,
+                refusals,
+                base,
+                snapshots,
+                written,
+                output: None,
+            },
+            kept: (ids, kept, children, next),
+            backend,
+            lengths,
+        })
+    };
+    read(&mut r).map_err(|e| checkpoint::Error::at(path, e))
+}
+
+impl<C> Field<C> for Settings {
+    fn put(&self, w: &mut Writer<'_, C>) {
+        w.field("mode", &self.mode);
+        w.field("spawning", &self.spawning);
+        w.field("dt", &self.dt);
+        w.field("time", &self.time);
+        w.field("elements", &self.elements);
+    }
+    fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
+        Ok(Settings {
+            mode: r.field("mode")?,
+            spawning: r.field("spawning")?,
+            dt: r.field("dt")?,
+            time: r.field("time")?,
+            elements: r.field("elements")?,
+        })
+    }
+}
+
+impl<C> Field<C> for Watch {
+    fn put(&self, w: &mut Writer<'_, C>) {
+        self.values.put(w);
+        self.entry.put(w);
+    }
+    fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
+        Ok(Watch {
+            values: Field::get(r)?,
+            entry: Field::get(r)?,
+        })
+    }
+}
+
+impl<C> Field<C> for Track {
+    fn put(&self, w: &mut Writer<'_, C>) {
+        w.field("drift", &self.drift);
+        w.field("bound", &self.bound);
+        w.field("previous", &self.previous);
+        w.field("overlapped", &self.overlapped);
+    }
+    fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
+        Ok(Track {
+            drift: r.field("drift")?,
+            bound: r.field("bound")?,
+            previous: r.field("previous")?,
+            overlapped: r.field("overlapped")?,
+        })
+    }
+}
+
+impl<C> Field<C> for Key {
+    fn put(&self, w: &mut Writer<'_, C>) {
+        let (name, a, b, c) = match *self {
+            Key::Tbf { id, point } => ("Tbf", id, point, 0),
+            Key::Pair { bra, ket, point } => ("Pair", bra, ket, point),
+            Key::Spawn {
+                parent,
+                state,
+                point,
+            } => ("Spawn", parent, state, point),
+            Key::Back { child, point } => ("Back", child, point, 0),
+        };
+        w.token(name);
+        (a, b, c).put(w);
+    }
+    fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
+        let name = r.token()?;
+        let (a, b, c): (usize, usize, usize) = Field::get(r)?;
+        match name {
+            "Tbf" => Ok(Key::Tbf { id: a, point: b }),
+            "Pair" => Ok(Key::Pair {
+                bra: a,
+                ket: b,
+                point: c,
+            }),
+            "Spawn" => Ok(Key::Spawn {
+                parent: a,
+                state: b,
+                point: c,
+            }),
+            "Back" => Ok(Key::Back { child: a, point: b }),
+            t => Err(format!("unknown key {t:?}")),
+        }
+    }
 }
 
 /// A standard normal deviate, by Box–Muller.
@@ -669,6 +1246,37 @@ impl<E: Electronic> Electronic for Counted<E> {
             self.count.coupling += 1;
         }
         self.inner.evaluate(geometry, want, carried)
+    }
+}
+
+/// The counts are state: a resumed run's counts continue the stopped run's.
+impl<E: Persist> Persist for Counted<E> {
+    fn carried_out(&self, carried: &Self::Carried) -> Vec<u8> {
+        self.inner.carried_out(carried)
+    }
+
+    fn carried_in(&self, bytes: &[u8]) -> Result<Self::Carried, String> {
+        self.inner.carried_in(bytes)
+    }
+
+    fn state_out(&self) -> Vec<u8> {
+        let mut out = (self.count.total as u64).to_le_bytes().to_vec();
+        out.extend((self.count.coupling as u64).to_le_bytes());
+        out.extend(self.inner.state_out());
+        out
+    }
+
+    fn state_in(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() < 16 {
+            return Err(format!("{} bytes of counts, not 16", bytes.len()));
+        }
+        let count = |k: usize| u64::from_le_bytes(bytes[8 * k..8 * k + 8].try_into().unwrap());
+        self.inner.state_in(&bytes[16..])?;
+        self.count = Evaluations {
+            total: count(0) as usize,
+            coupling: count(1) as usize,
+        };
+        Ok(())
     }
 }
 
@@ -1113,5 +1721,156 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every file of `dir`, by name.
+    fn files_in(dir: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut out: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (
+                    e.file_name().into_string().unwrap(),
+                    fs::read(e.path()).unwrap(),
+                )
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Two outcomes are one to the bit.
+    fn same(a: &Outcome<Eigenvectors>, b: &Outcome<Eigenvectors>) {
+        assert_eq!(a.spawns, b.spawns);
+        assert_eq!(a.refusals, b.refusals);
+        assert_eq!(a.overlapped, b.overlapped);
+        assert_eq!(a.norm_drift.to_bits(), b.norm_drift.to_bits());
+        assert_eq!(a.norm_bound.to_bits(), b.norm_bound.to_bits());
+        assert_eq!(a.basis.amplitudes(), b.basis.amplitudes());
+        assert_eq!(a.basis.tbfs().len(), b.basis.tbfs().len());
+        for (x, y) in a.basis.tbfs().iter().zip(b.basis.tbfs()) {
+            assert_eq!(x.gaussian(), y.gaussian());
+            assert_eq!(x.point(), y.point());
+            assert_eq!(x.carried(), y.carried());
+            assert_eq!(x.signs(), y.signs());
+        }
+    }
+
+    /// #5188: on the cone at an offset of one width, both modes, spawning on
+    /// (the toy's settings, dt = 2 to t = 600, one sample), a run stopped
+    /// inside an open coupling region (a region whose first child is not
+    /// made yet, so that the resumed run goes back to before the stop) and
+    /// resumed by a surrogate seeded otherwise equals the uninterrupted run
+    /// exactly: amplitudes, every TBF's Gaussian, point, carried state and
+    /// signs, the spawns, refusals, norm drift and bound, and the output
+    /// files byte for byte. The uninterrupted checkpointed run is [`run`]'s
+    /// to the bit. A checkpoint truncated by hand is refused by name and
+    /// the previous generation resumes to the same run and files.
+    #[test]
+    fn a_resumed_run_is_the_uninterrupted_one() {
+        let cone = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let model = crate::model::Cone::STANDARD;
+        let masses = vec![model.mass(); 2];
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(4962), &cone);
+        let root = std::env::temp_dir().join(format!("fb-aims-5188-{}", std::process::id()));
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            let settings = Settings {
+                mode,
+                spawning: Spawning::new(Direction::Coupling),
+                dt: 2.0,
+                time: 600.0,
+                elements: Elements::Centroid,
+            };
+            let fresh = || Surrogate::new(model, Signs::Seeded(4963));
+            let begin =
+                |s: &mut Surrogate<_>| alone(s, g.clone(), 1, &masses, 2, &settings).unwrap();
+            let dir = |name: &str| root.join(format!("{mode:?}-{name}"));
+            let files = |name: &str, stop| Files {
+                dir: dir(name),
+                every: 10,
+                stop,
+            };
+
+            let mut s = fresh();
+            let b = begin(&mut s);
+            let plain = run(&mut s, b, 2, &settings).unwrap();
+            let mut s = fresh();
+            let b = begin(&mut s);
+            let Ended::Done(whole) = start(&mut s, b, 2, &settings, &files("whole", None)).unwrap()
+            else {
+                panic!("no stop");
+            };
+            same(&whole, &plain);
+
+            // One step before a first child's maximum, two or more steps
+            // after the start of its region.
+            let s0 = whole
+                .spawns
+                .iter()
+                .find(|s| s.back.steps >= 2)
+                .expect("a child propagated back two steps or more");
+            let stop = (s0.time / settings.dt).round() as usize - 1;
+            let mut s = fresh();
+            let b = begin(&mut s);
+            let ended = start(&mut s, b, 2, &settings, &files("cut", Some(stop))).unwrap();
+            assert!(matches!(ended, Ended::Stopped { point } if point == stop));
+            let held = load(&fresh(), &dir("cut").join(checkpoint::LATEST)).unwrap();
+            let open = held.state.history.iter().enumerate().any(|(i, h)| {
+                h.iter().enumerate().any(|(j, w)| {
+                    w.entry
+                        .is_some_and(|e| e < stop && !held.state.first.contains(&(i, j, e)))
+                })
+            });
+            assert!(open, "{mode:?}: no open region at the stop, point {stop}");
+            fs::create_dir_all(dir("truncated")).unwrap();
+            for (name, bytes) in files_in(&dir("cut")) {
+                fs::write(dir("truncated").join(name), bytes).unwrap();
+            }
+
+            let other = || Surrogate::new(model, Signs::Seeded(1));
+            let (ended, resumed) = resume(&mut other(), &files("cut", None)).unwrap();
+            assert_eq!(resumed.from, dir("cut").join(checkpoint::LATEST));
+            assert_eq!(resumed.refused, None);
+            let Ended::Done(cut) = ended else {
+                panic!("no stop");
+            };
+            same(&cut, &whole);
+            let output = |name: &str| {
+                files_in(&dir(name))
+                    .into_iter()
+                    .filter(|(n, _)| n == POPULATIONS || n == TBFS)
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(output("cut"), output("whole"));
+
+            let latest = dir("truncated").join(checkpoint::LATEST);
+            let text = fs::read(&latest).unwrap();
+            fs::write(&latest, &text[..text.len() / 2]).unwrap();
+            let (ended, resumed) = resume(&mut other(), &files("truncated", None)).unwrap();
+            assert_eq!(resumed.from, dir("truncated").join(checkpoint::PREVIOUS));
+            let refused = resumed.refused.expect("the latest refused");
+            assert_eq!(refused.path, latest);
+            assert!(refused.reason.starts_with("truncated"), "{refused}");
+            let Ended::Done(truncated) = ended else {
+                panic!("no stop");
+            };
+            same(&truncated, &whole);
+            assert_eq!(output("truncated"), output("whole"));
+            let lines = output("whole")
+                .iter()
+                .map(|(_, b)| b.iter().filter(|&&c| c == b'\n').count())
+                .collect::<Vec<_>>();
+            println!(
+                "{mode:?}: {} spawns, stopped at point {stop} (region from {}), output lines {lines:?}; refused: {refused}",
+                whole.spawns.len(),
+                (s0.joined / settings.dt).round()
+            );
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
 }
