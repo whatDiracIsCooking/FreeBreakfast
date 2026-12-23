@@ -132,6 +132,7 @@ mod nevpt2_streamed_device;
 mod nevpt2_tangent_device;
 mod nevpt2_uniform_adjoint_device;
 mod nevpt2_uniform_hvp_device;
+mod nevpt2_uniform_pair_fold_device;
 mod nevpt2_uniform_properties_device;
 mod nevpt2_weight_tangents_device;
 mod nevpt2_zc;

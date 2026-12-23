@@ -96,7 +96,8 @@
 //! [`reversed_f3_adjoint`] onto (I, J)'s dm3, f3ca and f3ac bars and
 //! (tu|vw)'s, (J, I)'s dm3 bar reversed onto (I, J)'s, and (I, J)'s three
 //! by `fb_ci::rdm::trans_rdm3_f3_adjoint` onto ȳ_I, ȳ_J and (tu|vw)'s
-//! bar, which goes onto h2e's before the builders run backwards as above.
+//! bar, which goes onto h2e's before the builders run backwards as above;
+//! the fold past the traces is [`uniform_pair_fold`], a pair at a time.
 //! Only the streamed form is built: at L-RSB's
 //! CAS(12,12) SA-3 the resident one would hold Λ (`n_aux n_mo²`, 5.4 GiB)
 //! and B_cv and B_vc whole on gpu0 beside the uniform solve's scratch,
@@ -470,7 +471,7 @@ pub(super) fn reversed(
 /// `to += R from`, a dm3 bar carried by [`reversed`]'s R, its own
 /// transpose: the four passes go through `tmp` and `from`, which they
 /// overwrite, each `a⁶` long.
-fn reverse_dm3_onto(
+pub(super) fn reverse_dm3_onto(
     gpu: &GpuResources,
     a: usize,
     from: &mut PartMut<'_, f64>,
@@ -2786,23 +2787,162 @@ fn uniform_f3s_scratch(f: &Functional, n_det: usize, parity: Parity) -> Result<u
 }
 
 /// The doubles of the pairs' fold after the uniform walk over `n_det`
-/// determinants at `parity`: the more of the traces' adjoints', the f3
-/// reversal's adjoint's, the dm3 reversal's `a⁶` and, beside the bra's,
-/// the ket's and the integrals' bars, `trans_rdm3_f3_adjoint`'s tile
-/// under `f`'s cap.
+/// determinants at `parity`: the more of the traces' adjoints' and
+/// [`uniform_pair_fold_scratch`]'s.
 ///
 /// # Errors
 /// `InvalidConfig` for a trace's or an f3 reversal row's adjoint the
 /// lowering refuses.
 fn uniform_fold_scratch(f: &Functional, n_det: usize, parity: Parity) -> Result<usize> {
+    Ok(trace_scratch(f.counts.act)?.max(uniform_pair_fold_scratch(f, n_det, parity)?))
+}
+
+/// The doubles of scratch [`uniform_pair_fold`] takes over `n_det`
+/// determinants at `parity`: the more of the f3 reversal's adjoint's, the
+/// dm3 reversal's `n_act⁶` and, beside the bra's, the ket's and the
+/// integrals' bars, `trans_rdm3_f3_adjoint`'s tile under `f`'s cap.
+///
+/// ```
+/// use fb_ci::rdm::Parity;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::qd_adjoint::uniform_pair_fold_scratch;
+///
+/// let f = Functional {
+///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
+///     frozen: 0,
+///     electrons: 4,
+///     tile_bytes: TILE_BYTES,
+/// };
+/// let need = uniform_pair_fold_scratch(&f, 36, Parity::None).unwrap();
+/// assert!(need >= 4usize.pow(6) && need >= 2 * 36 + 4usize.pow(4));
+/// ```
+///
+/// # Errors
+/// `InvalidConfig` for an f3 reversal row's adjoint the lowering refuses:
+/// none of the tables' is.
+pub fn uniform_pair_fold_scratch(f: &Functional, n_det: usize, parity: Parity) -> Result<usize> {
     let a = f.counts.act;
     let tile = capped(f.tile_bytes, n_det, |w| {
         rdm3_adjoint_scratch_len(a, n_det, w, parity, true)
     });
     Ok((2 * n_det + a.pow(4) + tile)
         .max(a.pow(6))
-        .max(trace_scratch(a)?)
         .max(reversed_f3_adjoint_scratch(a)?))
+}
+
+/// One unordered pair I < J of the uniform reverse folded onto its roots
+/// and the integrals (the module's "The uniform perturber space"), its
+/// pairs' dm1 and dm2 bars already in their dm3's: (J, I)'s f3 bars
+/// `theirs.1` and `theirs.2` by [`reversed_f3_adjoint`] at `eri` and
+/// (I, J)'s transition `dm3` onto `mine` (dm3, f3ca, f3ac) and `onto.2`,
+/// (J, I)'s dm3 bar `theirs.0` reversed onto `mine`'s, then `mine` by
+/// `trans_rdm3_f3_adjoint` at `vectors` (c_I, c_J, of the swap `parity`)
+/// onto `onto.0`, `onto.1` and `onto.2`, (tu|vw)'s bar raw. `onto` is
+/// added to; `mine` and `theirs.0` are consumed, and `scratch` holds
+/// [`uniform_pair_fold_scratch`]'s doubles. Enqueue-only.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for `scratch` under its
+/// need; the reversals' and `trans_rdm3_f3_adjoint`'s failures.
+#[debug_requires(
+    eq!(eri.len(), f.counts.act.pow(4))
+        && eq!(delta.len(), f.counts.act.pow(2))
+        && eq!(dm3.len(), f.counts.act.pow(6)),
+    "eri is n_act⁴, delta n_act² and dm3 n_act⁶"
+)]
+#[debug_requires(
+    mine.iter().all(|m| m.len() == f.counts.act.pow(6))
+        && eq!(theirs.0.len(), f.counts.act.pow(6))
+        && eq!(theirs.1.len(), f.counts.act.pow(6))
+        && eq!(theirs.2.len(), f.counts.act.pow(6)),
+    "both orders' bars are n_act⁶"
+)]
+#[debug_requires(
+    eq!(onto.0.len(), vectors.0.0.len())
+        && eq!(onto.1.len(), vectors.0.1.len())
+        && eq!(onto.2.len(), f.counts.act.pow(4)),
+    "the vectors' bars are theirs and (tu|vw)'s n_act⁴"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the strings, the vectors, the point, both orders' bars, the three outputs and the work"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "(J, I)'s consumed dm3 bar beside its two read f3 bars, and the three outputs"
+)]
+#[track_caller]
+pub fn uniform_pair_fold(
+    gpu: &GpuResources,
+    f: &Functional,
+    strings: (&DeviceStringSet, &DeviceStringSet),
+    vectors: ((Part<'_, f64>, Part<'_, f64>), Parity),
+    (eri, delta, dm3): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    mine: [&mut PartMut<'_, f64>; 3],
+    theirs: (&mut PartMut<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    onto: (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    scratch: &mut PartMut<'_, f64>,
+) -> Status {
+    let ((bra, ket), parity) = vectors;
+    let a = f.counts.act;
+    let (a4, a6) = (a.pow(4), a.pow(6));
+    let n_det = strings.0.strings().len() * strings.1.strings().len();
+    let need = uniform_pair_fold_scratch(f, n_det, parity)?;
+    if scratch.len() < need {
+        return Err(Error::config(format!(
+            "nevpt2 uniform pair fold: its scratch is {} doubles, under the {need} it takes",
+            scratch.len()
+        )));
+    }
+    let [m3, mca, mac] = mine;
+    let (o3, oca, oac) = theirs;
+    let (bra_out, ket_out, eri_out) = onto;
+    {
+        let mut eri_bar = part_mut(eri_out, 0, a4);
+        reversed_f3_adjoint(
+            gpu,
+            a,
+            (eri, delta),
+            dm3,
+            (oca, oac),
+            (
+                &mut eri_bar,
+                &mut whole(m3),
+                &mut whole(mca),
+                &mut whole(mac),
+            ),
+            scratch,
+        )?;
+    }
+    {
+        let mut tmp = part_mut(scratch, 0, a6);
+        reverse_dm3_onto(gpu, a, o3, &mut tmp, m3)?;
+    }
+    let (mut bra_bar, mut rest) = split_at_mut(scratch, n_det);
+    let (mut ket_bar, mut rest) = split_at_mut(&mut rest, n_det);
+    let (mut eri_one, mut tile) = split_at_mut(&mut rest, a4);
+    trans_rdm3_f3_adjoint(
+        gpu,
+        strings,
+        (&bra, &ket),
+        (parity, parity),
+        &eri,
+        &*m3,
+        (part(mca, 0, a6), part(mac, 0, a6), Some(dm3)),
+        (&mut bra_bar, &mut ket_bar),
+        &mut eri_one,
+        &mut tile_of(f.tile_bytes, &mut tile, n_det, |w| {
+            rdm3_adjoint_scratch_len(a, n_det, w, parity, true)
+        }),
+    )?;
+    add(gpu, &bra_bar, bra_out)?;
+    add(gpu, &ket_bar, ket_out)?;
+    add(gpu, &eri_one, eri_out)
 }
 
 /// The `(device, pinned)` doubles of scratch [`qd_adjoint_uniform_streamed`]
@@ -3378,53 +3518,23 @@ where
                                 work,
                             )?;
                         }
-                        let [_, _, dm3] = qd.pair(bra, ket);
-                        reversed_f3_adjoint(
+                        let (mut y_bra, mut rest) = split_at_mut(&mut y_pairs, ket * n_det);
+                        let mut y_ket = part_mut(&mut rest, 0, n_det);
+                        uniform_pair_fold(
                             gpu,
-                            a,
-                            (eri, delta),
-                            dm3,
-                            (part(oca, 0, a6), part(oac, 0, a6)),
+                            f,
+                            strings,
+                            ((vector(bra), vector(ket)), parity),
+                            (eri, delta, qd.pair(bra, ket)[2]),
+                            [m3, mca, mac],
+                            (o3, part(oca, 0, a6), part(oac, 0, a6)),
                             (
-                                &mut whole(&mut eri_bar),
-                                &mut whole(m3),
-                                &mut whole(mca),
-                                &mut whole(mac),
+                                &mut part_mut(&mut y_bra, bra * n_det, n_det),
+                                &mut y_ket,
+                                &mut eri_bar,
                             ),
                             work,
                         )?;
-                        {
-                            let mut tmp = part_mut(work, 0, a6);
-                            reverse_dm3_onto(gpu, a, o3, &mut tmp, m3)?;
-                        }
-                        let (mut bra_bar, mut rest) = split_at_mut(work, n_det);
-                        let (mut ket_bar, mut rest) = split_at_mut(&mut rest, n_det);
-                        let (mut eri_one, mut tile) = split_at_mut(&mut rest, a4);
-                        trans_rdm3_f3_adjoint(
-                            gpu,
-                            strings,
-                            (&vector(bra), &vector(ket)),
-                            (parity, parity),
-                            &eri,
-                            &*m3,
-                            (part(mca, 0, a6), part(mac, 0, a6), Some(dm3)),
-                            (&mut bra_bar, &mut ket_bar),
-                            &mut eri_one,
-                            &mut tile_of(f.tile_bytes, &mut tile, n_det, |w| {
-                                rdm3_adjoint_scratch_len(a, n_det, w, parity, true)
-                            }),
-                        )?;
-                        add(
-                            gpu,
-                            &bra_bar,
-                            &mut part_mut(&mut y_pairs, bra * n_det, n_det),
-                        )?;
-                        add(
-                            gpu,
-                            &ket_bar,
-                            &mut part_mut(&mut y_pairs, ket * n_det, n_det),
-                        )?;
-                        add(gpu, &eri_one, &mut eri_bar)?;
                     }
                     Ok(walked)
                 },
