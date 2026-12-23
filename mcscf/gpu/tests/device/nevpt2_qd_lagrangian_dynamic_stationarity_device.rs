@@ -411,6 +411,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                                 ),
                             },
                             None,
+                            None,
                         )?;
                         println!(
                             "{key}: mix {:?}, q {:?}, u {:?}, residual {:.1e}",
@@ -429,6 +430,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                             (&mut *p.relaxed, &p.diagonal, TOLERANCE),
                             sums,
                             outputs,
+                            None,
                             None,
                         )?;
                     }

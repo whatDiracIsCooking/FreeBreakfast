@@ -429,6 +429,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                             ),
                             (&mut zc, &mut z_o, &mut z_c, &mut theta, &mut zeta),
                             None,
+                            None,
                         )?
                     };
                     let [h_bar, lambda, x] = &*sums;

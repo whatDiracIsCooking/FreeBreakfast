@@ -385,6 +385,7 @@ fn call(
             sums,
             outputs,
             None,
+            None,
         )?;
         if let Some(pair) = pair {
             let max_zeta = zeta.iter().fold(0.0_f64, |m, z| m.max(z.abs()));

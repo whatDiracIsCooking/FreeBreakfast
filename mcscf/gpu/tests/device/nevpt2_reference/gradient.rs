@@ -1622,6 +1622,7 @@ fn qd_multipliers(
             into,
             d,
             None,
+            None,
         )?,
         None => tenants.qd_lagrangian(
             manager,
@@ -1634,6 +1635,7 @@ fn qd_multipliers(
             solve,
             sums,
             into,
+            None,
             None,
         )?,
     };

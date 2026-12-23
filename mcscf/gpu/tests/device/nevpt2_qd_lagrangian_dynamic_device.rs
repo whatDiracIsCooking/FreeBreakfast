@@ -53,6 +53,10 @@
 //!   on its unreduced residual. u against the unfolded u plus
 //!   W′ᵀ Gᵀ λ_o of s e, within ‖W′‖_F ‖G‖_F times that bar: u is linear
 //!   in Z.
+//! - **A start** (`from_its_own_lambda_the_dynamic_call_takes_no_product_pc`):
+//!   at β = 3, the call again from its own (Z, z, Θ): no product of H̃
+//!   (`ResponseCounts::columns`), the unreduced residual at or under t and
+//!   λ the start.
 //!
 //! One plan a contraction, each built once for the binary. Each check's
 //! `_pc` case is the gate's and its `_sc_and_pc` case, which adds SC's
@@ -139,6 +143,10 @@ struct Outputs {
     residual: f64,
     /// Z, z and Θ in turn.
     multipliers: Vec<f64>,
+    /// The solve's products of H̃, and every product of H̃ the call ran
+    /// (`ResponseCounts::columns`), a probe's among them.
+    products: usize,
+    columns: usize,
 }
 
 /// The folded solve at β = 3: s e's λ (Z, z and Θ in turn), its u and
@@ -153,11 +161,11 @@ struct Fold {
 }
 
 /// Per contraction: fixed weights, β → 0, β = 3, β = 3 folded with s e,
-/// and s e's own solve; and the orientation's three u at β = 3:
+/// β = 3 from its own λ, and s e's own solve; and the orientation's three u at β = 3:
 /// `dynamic_response`'s, `solve_transposed`'s and `solve`'s.
 #[derive(Default)]
 struct Got {
-    runs: Vec<(Contraction, [Outputs; 4], Fold)>,
+    runs: Vec<(Contraction, [Outputs; 5], Fold)>,
     orientation: [Vec<f64>; 3],
 }
 
@@ -406,16 +414,25 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
             let contraction = s.extra;
             let e = fd::direction(EXTRA_SEEDS[0], count);
             let scale = 4.0 * fd::direction(EXTRA_SEEDS[1], 2)[0];
-            let mut four: [Outputs; 4] = Default::default();
-            for (slot, (beta, extra)) in [
-                (None, None),
-                (Some(BETA_TO_ZERO), None),
-                (Some(BETA), None),
-                (Some(BETA), Some((&e[..], scale))),
+            let mut five: [Outputs; 5] = Default::default();
+            for (slot, (beta, extra, from)) in [
+                (None, None, None),
+                (Some(BETA_TO_ZERO), None, None),
+                (Some(BETA), None, None),
+                (Some(BETA), Some((&e[..], scale)), None),
+                (Some(BETA), None, Some(2)),
             ]
             .into_iter()
             .enumerate()
             {
+                // From an earlier call's own λ, (Z, z, Θ).
+                let start = from.map(|k: usize| five[k].multipliers.clone());
+                let start = start.as_ref().map(|l| {
+                    let (o, rest) = l.split_at(count);
+                    let (c, t) = rest.split_at(nr * dim);
+                    (o, c, t)
+                });
+                let before = p.relaxed.counts().columns;
                 let (mut zc, mut z_o, mut z_c, mut theta, mut zeta) = (
                     vec![0.0; mm],
                     vec![0.0; count],
@@ -473,6 +490,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         sums,
                         outputs,
                         extra,
+                        start,
                     )?,
                     Some(beta) => tenants.qd_lagrangian_dynamic(
                         manager,
@@ -495,14 +513,16 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                             ),
                         },
                         extra,
+                        start,
                     )?,
                 };
+                let columns = p.relaxed.counts().columns - before;
                 println!(
                     "{contraction:?} at β {beta:?}: mix {:?}, q {:?}, u {:?}, residual {:.1e}, \
                      gate {:?}",
                     got.mix, got.q, got.u, got.residual, got.asymmetry
                 );
-                four[slot] = Outputs {
+                five[slot] = Outputs {
                     mix: got.mix,
                     q: got.q,
                     u: got.u,
@@ -514,6 +534,8 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                     asymmetry: got.asymmetry,
                     residual: got.residual,
                     multipliers: [z_o, z_c, theta].concat(),
+                    products: got.products,
+                    columns,
                 };
             }
 
@@ -562,7 +584,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                 rho,
                 reach: frobenius(&w_prime) * frobenius(&gradients),
             };
-            got.runs.push((contraction, four, fold));
+            got.runs.push((contraction, five, fold));
             Ok(())
         })
     }
@@ -613,7 +635,7 @@ fn off(a: &[f64], b: &[f64]) -> f64 {
 fn sums(contraction: Contraction) {
     let got = &plan(contraction).output(Probe).got;
     assert_eq!(got.runs.len(), 1);
-    for (contraction, [fixed, _, moved, _], _) in &got.runs {
+    for (contraction, [fixed, _, moved, ..], _) in &got.runs {
         let (q, u) = (moved.q.iter().sum::<f64>(), moved.u.iter().sum::<f64>());
         let largest = |x: &[f64]| x.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         println!(
@@ -691,7 +713,7 @@ fn beta_to_zero(contraction: Contraction) {
 fn folded(contraction: Contraction) {
     let got = &plan(contraction).output(Probe).got;
     assert_eq!(got.runs.len(), 1);
-    for (contraction, [.., moved, folded], fold) in &got.runs {
+    for (contraction, [.., moved, folded, _], fold) in &got.runs {
         let two = |a: &[f64], b: &[f64], c: &[f64]| {
             assert_eq!(a.len(), b.len());
             assert_eq!(b.len(), c.len());
@@ -806,5 +828,51 @@ fn at_beta_to_zero_it_is_the_fixed_weight_lagrangian_sc_and_pc() {
     }
     for contraction in [Contraction::Sc, Contraction::Pc] {
         beta_to_zero(contraction);
+    }
+}
+
+/// β = 3's call from its own λ (the module's doc) at `contraction`.
+fn started(contraction: Contraction) {
+    let got = &plan(contraction).output(Probe).got;
+    assert_eq!(got.runs.len(), 1);
+    for (contraction, [.., moved, _, started], _) in &got.runs {
+        println!(
+            "{contraction:?} at β {BETA}: from its own λ, {} products of H̃, {} in the solve, \
+             residual {:.3e}",
+            started.columns, started.products, started.residual
+        );
+        assert_eq!(
+            (started.columns, started.products),
+            (0, 0),
+            "{contraction:?}: no product of H̃"
+        );
+        assert!(
+            started.residual <= TOLERANCE,
+            "{contraction:?}: the residual {:e} past {TOLERANCE:e}",
+            started.residual
+        );
+        assert!(
+            started.multipliers == moved.multipliers,
+            "{contraction:?}: λ is not its start"
+        );
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn from_its_own_lambda_the_dynamic_call_takes_no_product_pc() {
+    started(Contraction::Pc);
+}
+
+/// The dynamic call from its own λ, SC beside PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn from_its_own_lambda_the_dynamic_call_takes_no_product_sc_and_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for contraction in [Contraction::Sc, Contraction::Pc] {
+        started(contraction);
     }
 }

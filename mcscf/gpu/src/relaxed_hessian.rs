@@ -745,6 +745,14 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         }
     }
 
+    /// The probe column's Rayleigh quotient it holds, which [`Self::probed`]
+    /// takes: `None` until a probe on it has passed, and after
+    /// [`Self::at_weights`].
+    #[must_use]
+    pub fn rho(&self) -> Option<f64> {
+        self.rho
+    }
+
     /// Its products from here at the relaxed stop when `on`
     /// (`crate::zvector`, "Inexact products"), each column's relative
     /// stop `½ √(ν / ‖x‖)` of [`Self::response_tolerance`]'s, ν the
