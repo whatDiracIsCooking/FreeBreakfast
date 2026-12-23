@@ -1,0 +1,95 @@
+{
+  "h2s_contracted": {
+    "consistent_shift": -0.033113279,
+    "first_order": -0.066226558,
+    "first_order_over_shift": 0.999995,
+    "largest_delta": 0.02709495,
+    "largest_two_component": 35.81897,
+    "nao": 28,
+    "rhf_energy_nonrelativistic": -398.694538006,
+    "rhf_energy_x2c": -399.654687209,
+    "rhf_energy_x2c_plus_delta": -399.720914073,
+    "shift": -0.066226864
+  },
+  "hbr_contracted": {
+    "bond": {
+      "r0": 2.673017603,
+      "r_min_x2c": 2.659005,
+      "r_min_x2c_plus_delta": 2.658792,
+      "r_min_x2c_plus_delta_consistent": 2.658899,
+      "r_min_x2c_plus_delta_consistent_minus_x2c": -0.000106,
+      "r_min_x2c_plus_delta_minus_x2c": -0.000213,
+      "step": 0.02
+    },
+    "consistent_shift": -0.396343385,
+    "first_order": -0.792686769,
+    "first_order_over_shift": 0.999998,
+    "largest_delta": 0.2826136,
+    "largest_two_component": 122.2008,
+    "nao": 32,
+    "rhf_energy_nonrelativistic": -2572.9702403,
+    "rhf_energy_x2c": -2597.626989084,
+    "rhf_energy_x2c_plus_delta": -2598.419677735,
+    "shift": -0.79268865
+  },
+  "hbr_uncontracted": {
+    "nao": 84,
+    "x2c_rhf": -2604.999743299,
+    "x2c_rhf_plus_delta": -2605.835924473,
+    "x2c_rhf_plus_delta_consistent": -2605.417755464
+  },
+  "hbr_x2c-svpall_contracted": {
+    "bond": {
+      "r0": 2.673017603,
+      "r_min_x2c": 2.653286,
+      "r_min_x2c_plus_delta": 2.653243,
+      "r_min_x2c_plus_delta_consistent": 2.653265,
+      "r_min_x2c_plus_delta_consistent_minus_x2c": -2.1e-05,
+      "r_min_x2c_plus_delta_minus_x2c": -4.3e-05,
+      "step": 0.02
+    },
+    "consistent_shift": -0.441971881,
+    "first_order": -0.883943759,
+    "first_order_over_shift": 0.999996,
+    "largest_delta": 0.4400044,
+    "largest_two_component": 169.68,
+    "nao": 37,
+    "rhf_energy_nonrelativistic": -2558.239827336,
+    "rhf_energy_x2c": -2604.574645534,
+    "rhf_energy_x2c_plus_delta": -2605.458592885,
+    "shift": -0.883947351
+  },
+  "hi_x2c-svpall_contracted": {
+    "bond": {
+      "r0": 3.040871691,
+      "r_min_x2c": 3.0226,
+      "r_min_x2c_plus_delta": 3.022461,
+      "r_min_x2c_plus_delta_consistent": 3.022532,
+      "r_min_x2c_plus_delta_consistent_minus_x2c": -6.8e-05,
+      "r_min_x2c_plus_delta_minus_x2c": -0.000139,
+      "step": 0.02
+    },
+    "consistent_shift": -1.747701097,
+    "first_order": -3.49540218,
+    "first_order_over_shift": 0.999998,
+    "largest_delta": 1.207348,
+    "largest_two_component": 238.9368,
+    "nao": 41,
+    "rhf_energy_nonrelativistic": -6725.145751037,
+    "rhf_energy_x2c": -7112.655024724,
+    "rhf_energy_x2c_plus_delta": -7116.150434556,
+    "shift": -3.495409832
+  },
+  "water_contracted": {
+    "consistent_shift": -0.003357898,
+    "first_order": -0.006715795,
+    "first_order_over_shift": 0.999991,
+    "largest_delta": 0.003108576,
+    "largest_two_component": 11.13064,
+    "nao": 24,
+    "rhf_energy_nonrelativistic": -76.026798697,
+    "rhf_energy_x2c": -76.07546211,
+    "rhf_energy_x2c_plus_delta": -76.082177963,
+    "shift": -0.006715854
+  }
+}
