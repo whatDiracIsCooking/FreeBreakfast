@@ -1,23 +1,30 @@
-# The carried dynamics step's config (#4969): L-RSB's MD step, the
-# PC-QD-NEVPT2 gradient of QD state 0 and the coupling <0|d1/dR>, the
-# SA(2)-CASSCF(12,12) carried from the converged run at the previous
-# geometry. It is .temp/nevpt2/rsb/sim/md_step/lrsb_carried.toml with the
-# step's [gradient] and [nac], and the two solver settings tolerances.md
-# chose from L-RSB's own rows:
+# The carried dynamics step's config (#4969, #4986): L-RSB's MD step, every
+# QD state's PC-QD-NEVPT2 gradient and the coupling <0|d1/dR> from one run of
+# the plan (#4845), the SA(2)-CASSCF(12,12) carried from the run at the
+# previous geometry. It is .temp/nevpt2/rsb/sim/md_step/lrsb_carried.toml with
+# the step's [gradient] and [nac] and these solver settings:
 #
-# - [casscf] response_tolerance = 1e-6, the loosest whose gradient (2.1e-8
-#   hartree/bohr) and coupling (8.9e-8 relative) stay under the 1e-6 bars,
-#   each Z-vector's error at or under tau ||b^x|| / mu_min: 156 products of
-#   H~ against 205 at the default 1e-10 (0.76).
-# - [nevpt2_response] symmetry_gate = false, which 1e-6 needs: the gate
-#   refuses a looser solve's X^L past its 1e-8 (decapentaene: 2.68e-8), and
-#   off it saves the three gates' stencils (docs/nevpt2_gradient.md, "The
-#   symmetry gate"). With the gate on, 1e-7 is the loosest (170 products).
+# - [casscf] response_tolerance = 1e-6 with [nevpt2_response] symmetry_gate =
+#   false, tolerances.md's choice from L-RSB's own rows (#4969): the loosest
+#   whose gradient (2.1e-8 hartree/bohr) and coupling (8.9e-8 relative) stay
+#   under the 1e-6 bars, 156 products of H~ against 205 at the default 1e-10.
+#   The gate refuses a looser solve's X^L past its 1e-8, so 1e-6 needs it off;
+#   with the gate on, 1e-7 is the loosest (170 products).
+# - [casscf] earlier_input (#4967): the start from orth(2 C1' - C0'), the
+#   orbitals extrapolated over the last two steps.
+# - [nevpt2_response] start = "input" (#4983): each QD column started from the
+#   last step's, carried here, and its rho handed to H~, so no probe column;
+#   write = true leaves this step's for the next.
+# - The block solve (`[casscf] response_solve` unset): the coupled solve
+#   (#4985) refuses start = "input", and cold it saves 0.4 s of the
+#   Z-vectors' 27.4 s where the carried start saves 10 s
+#   (../step_redundancy/redundancy.md, the step against `coupled`).
 #
-# The paths are relative to this file in the main checkout, where the
-# gitignored L-RSB inputs live.
+# The paths are relative to this file: step_redundancy's `ledger.py run
+# --lrsb` makes `previous` and `earlier`, the path's first two points, and
+# writes this step's config from this file with them.
 
-input = "../../.temp/nevpt2/rsb/sim/261213/02_energy/out"
+input = "../step_redundancy/runs/lrsb/previous"
 
 [molecule]
 xyz = "../../.temp/nevpt2/rsb/sim/md_step/lrsb_md.xyz"
@@ -37,6 +44,7 @@ nroots = 2
 start = "input"
 conv_tol_grad = 1e-7
 max_cycle = 100
+earlier_input = "../step_redundancy/runs/lrsb/earlier"
 response_tolerance = 1e-6  # the carried step's; the default is 1e-10
 
 [nevpt2]
@@ -45,10 +53,12 @@ quasi_degenerate = true
 frozen_core = false
 
 [gradient]
-root = 0
+roots = [0, 1]
 
 [nac]
 states = [0, 1]
 
 [nevpt2_response]
 symmetry_gate = false  # needed at response_tolerance 1e-6
+start = "input"
+write = true

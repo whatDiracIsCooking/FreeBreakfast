@@ -1,0 +1,49 @@
+# Decapentaene's carried step (#4986), the third point of a three-point path:
+# moved.xyz, one atom moved 0.02 bohr from converged.toml's geometry, every
+# QD state's gradient and the coupling <0|d1/dR> from one run of the plan
+# (#4845), at the carried step's settings, as
+# ../step_tolerances/carried_step.toml is L-RSB's. ledger.py run writes the
+# path's configs from this one into runs/: `earlier` (the CASSCF at the point
+# before converged's, 2 x0 - x1), `previous` (converged's geometry, its
+# response written) and `step` (this file, its input and earlier_input those
+# two), and beside it `coupled` and `cold`.
+input = "runs/previous"
+output = "runs/step"
+log_level = "debug"     # the Z-vectors' products are logged at debug
+sync_stages = true
+
+[molecule]
+xyz = "moved.xyz"
+
+[basis]
+name = "cc-pvdz"
+
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]
+ncas = 10
+nelecas = 10
+nroots = 2
+start = "input"
+earlier_input = "runs/earlier"   # #4967's extrapolated start, orth(2 C1' - C0')
+response_tolerance = 1e-6        # #4969's carried step
+
+[nevpt2]
+contraction = "pc"
+quasi_degenerate = true
+frozen_core = false
+
+[gradient]
+roots = [0, 1]
+
+[nac]
+states = [0, 1]
+
+[nevpt2_response]
+symmetry_gate = false   # needed at response_tolerance 1e-6 (#4969)
+start = "input"         # #4983: previous's rho and lambda, carried; no probe
+write = true            # the next step's start
+
+[resources]
+host_compute_threads = 8

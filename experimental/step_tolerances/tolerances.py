@@ -72,7 +72,7 @@ PRODUCTS_RATIO = 0.85
 # stand-in for what a 0.5 fs integrator needs, and the coupling's relative.
 GRADIENT_BAR = 1e-6
 COUPLING_BAR = 1e-6
-# The tightest run's QD energies against redundancy.md's run 0, hartree.
+# The tightest run's QD energies against redundancy.md's `cold`, hartree.
 ENERGY_BAR = 1e-10
 
 NS = 1e-9
@@ -454,9 +454,12 @@ def coupling_delta(a: list[float], ref: list[float]) -> tuple[float, int]:
 
 
 def redundancy_energies() -> list[float]:
-    """redundancy.md's run 0 QD energies, decapentaene's acceptance line."""
+    """redundancy.md's `cold` QD energies, decapentaene's acceptance line:
+    run 0's input (#4981's settings, cold, at 1e-10) in one run (#4986)."""
     text = (REDUNDANCY / "redundancy.md").read_text()
-    m = re.search(r"the two runs' QD energies (\[[^\]]*\]) and", text)
+    m = re.search(r"QD energies \[[^\]]*\] against `cold`'s (\[[^\]]*\])", text)
+    if m is None:
+        sys.exit("redundancy.md quotes no `cold` QD energies")
     return json.loads(m.group(1))
 
 
@@ -642,7 +645,7 @@ def table(system: System) -> tuple[list[str], list[str], bool]:
             acc.append(
                 f"- the tightest run's QD energies {ref['energies']} against "
                 "redundancy.md's "
-                f"run 0 {want}: max |ΔE| {fmt(de)} hartree against {ENERGY_BAR:.0e}: "
+                f"`cold` {want}: max |ΔE| {fmt(de)} hartree against {ENERGY_BAR:.0e}: "
                 f"{'pass' if good else 'FAIL'}"
             )
     return lines, acc, ok
