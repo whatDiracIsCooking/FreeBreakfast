@@ -16,7 +16,9 @@
 //! or as `[casci]` does (`fb_mcscf::casci` at the start's orbitals), and
 //! then each [`Variant`] of the `[nevpt2]` step's body over that one
 //! reference, the same bits: `state::Tenants::roots`, or
-//! `quasi_degenerate` at the reference's weights and energies.
+//! `quasi_degenerate` at the reference's weights and energies, by
+//! [`run_uniform`] over the uniform perturber space's tenants, each
+//! variant again over two roots turned.
 //!
 //! [`gradient`] runs the NEVPT2 nuclear gradient over the same reference.
 
@@ -375,6 +377,9 @@ struct Shared {
     /// syevd's work at every order to `order`.
     lwork: usize,
     order: usize,
+    /// [`run_uniform`]'s: the uniform perturber space, and the roots
+    /// `(i, j)` it turns by θ radians for each variant's second run.
+    uniform: Option<Option<(usize, usize, f64)>>,
 }
 
 impl Shared {
@@ -595,7 +600,11 @@ impl Step<Run> for Nevpt2S {
         };
         let dim = sigma.dim(CiLayout::Full);
         let mut variants = Vec::new();
-        for v in &s.ask.variants {
+        let runs = match s.uniform {
+            Some(Some(_)) => 2,
+            _ => 1,
+        };
+        for v in (0..runs).flat_map(|_| &s.ask.variants) {
             let spans = state::Spans::new(
                 &mut device,
                 &mut pinned,
@@ -605,9 +614,13 @@ impl Step<Run> for Nevpt2S {
                 v.pc,
                 |o| s.lwork(o),
             )?;
-            variants.push(Some(match s.ask.qd {
+            let spans = match s.ask.qd {
                 true => spans.quasi_degenerate(&mut device, &mut pinned, |o| s.lwork(o))?,
                 false => spans,
+            };
+            variants.push(Some(match s.uniform {
+                Some(_) => spans.uniform(&mut device, &mut pinned, |o| s.lwork(o))?,
+                None => spans,
             }));
         }
         budget.scratch(0, Kind::Device, device.bytes());
@@ -687,11 +700,28 @@ impl Step<Run> for Nevpt2S {
         end = (held.gpu(0).stream())
             .download(end, &part(&out.vectors, 0, dim * roots))?
             .sync()?;
-        let miss = swap_miss(&end[..dim * roots], s.alpha.count(), parity);
+        let mut miss = swap_miss(&end[..dim * roots], s.alpha.count(), parity);
         out.staging = Some(end);
 
         let mut got = Vec::new();
-        for spans in &mut out.variants {
+        let unturned = s.ask.variants.len();
+        for (k, spans) in out.variants.iter_mut().enumerate() {
+            if let (true, Some(Some((i, j, theta)))) = (k == unturned, s.uniform) {
+                let mut end = out.staging.take().expect("the staging is home");
+                end = (held.gpu(0).stream())
+                    .download(end, &part(&out.vectors, 0, dim * roots))?
+                    .sync()?;
+                let (cos, sin) = (theta.cos(), theta.sin());
+                for d in 0..dim {
+                    let (x, y) = (end[i * dim + d], end[j * dim + d]);
+                    end[i * dim + d] = cos * x + sin * y;
+                    end[j * dim + d] = cos * y - sin * x;
+                }
+                miss = miss.max(swap_miss(&end[..dim * roots], s.alpha.count(), parity));
+                let mut to = part_mut(&mut out.vectors, 0, dim * roots);
+                end = (held.gpu(0).stream()).upload(&mut to, end)?.sync()?;
+                out.staging = Some(end);
+            }
             let tenants = spans.take().expect("laid out once").carve(lease);
             let reference = state::Reference {
                 manager,
@@ -902,7 +932,29 @@ type Buffers<'b> = (
 /// # Panics
 /// If the declared parity misses the roots past [`PARITY_BAR`].
 pub fn run(ask: Ask) -> Answer {
-    let plan = plan(ask, Nevpt2S);
+    answered(planned(ask, Nevpt2S, None))
+}
+
+/// [`run`] of a QD `ask` with every variant over the uniform perturber
+/// space (`state::Spans::uniform`); with `turn`, each variant then again
+/// over roots `(i, j)` turned by θ radians, `|i′⟩ = cos θ |i⟩ + sin θ |j⟩`
+/// and `|j′⟩ = cos θ |j⟩ − sin θ |i⟩`, its answer after every unturned one.
+///
+/// # Panics
+/// [`run`]'s, and if a turn's roots are not two of the reference's.
+pub fn run_uniform(ask: Ask, turn: Option<(usize, usize, f64)>) -> Answer {
+    assert!(ask.qd, "the uniform perturber space is QD's");
+    if let Some((i, j, _)) = turn {
+        assert!(
+            i != j && i.max(j) < ask.roots(),
+            "a turn of two of the reference's roots"
+        );
+    }
+    answered(planned(ask, Nevpt2S, Some(turn)))
+}
+
+/// The plan's answer, its declared parity held against the roots.
+fn answered(plan: Plan<Run>) -> Answer {
     let answer = plan.output(Nevpt2S).answer.clone();
     let answer = answer.expect("the run's answer");
     let (parity, miss) = answer.parity;
@@ -917,6 +969,15 @@ pub fn run(ask: Ask) -> Answer {
 /// `ask`'s bus on gpu0, the manager's step and `step` beside it, budgeted
 /// and run.
 fn plan<S: Step<Run> + Copy>(ask: Ask, step: S) -> Plan<Run> {
+    planned(ask, step, None)
+}
+
+/// [`plan`] with [`Shared`]'s `uniform`.
+fn planned<S: Step<Run> + Copy>(
+    ask: Ask,
+    step: S,
+    uniform: Option<Option<(usize, usize, f64)>>,
+) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
     let y = &ask.system;
@@ -977,6 +1038,7 @@ fn plan<S: Step<Run> + Copy>(ask: Ask, step: S) -> Plan<Run> {
             beta,
             lwork,
             order,
+            uniform,
         },
         eri: Slot::new(),
         nevpt2: Slot::new(),

@@ -395,7 +395,7 @@ impl Spans {
     /// ([`pc::uniform_scratch`], each kind the whole solve's capped at
     /// [`WALK_BYTES`] but never under a batch of one, and never under the
     /// pairs' f3 reversal's, which runs in it before the solve); pinned,
-    /// its host end.
+    /// its host end, never under the model-space h's `n_act⁴`.
     ///
     /// # Errors
     /// `lwork`'s, and the solve's refusals at these counts.
@@ -424,7 +424,7 @@ impl Spans {
             pairs,
             // At least the pairs' f3 reversal's, which runs in it first.
             scratch: device.span(bound(whole.0, least.0).max(reversed_f3_scratch(a)?.max(a6))),
-            host: pinned.span(bound(whole.1, least.1)),
+            host: pinned.span(bound(whole.1, least.1).max(a4)),
         };
         if let Some(qd) = self.qd.as_mut() {
             qd.uniform = Some(uniform);
@@ -645,8 +645,9 @@ impl Tenants<'_> {
     /// the transition dm1, dm2, dm3, f3ca and f3ac of (I, J) by
     /// `trans_rdm3_f3`, and of (J, I) the RDMs reversed and the f3s by
     /// [`super::intermediates`]' reversal, over no determinant, then
-    /// [`super::qd::pc_effective_hamiltonian_uniform`]
-    /// at h = diag(E), each root's classes its diagonal element's.
+    /// [`super::qd::pc_effective_hamiltonian_uniform`] at the model
+    /// space's h whole ([`qd_adjoint::active_hamiltonian`]
+    /// over every pair), each root's classes its diagonal element's.
     ///
     /// # Errors
     /// [`Self::roots`]', `trans_rdm3`'s, the couplings' (a PC refusal
@@ -1147,15 +1148,11 @@ impl Tenants<'_> {
                     ..base
                 });
             }
-            // h = diag(E): the roots' own frame, an eigenframe.
-            let h: Vec<f64> = (0..n_roots * n_roots)
-                .map(|at| match at % (n_roots + 1) {
-                    0 => energies[at / n_roots],
-                    _ => 0.0,
-                })
-                .collect();
             let stage = scope!(info, "uniform");
             let mut host = Some(scratch.pinned(GPU0, u.host));
+            // h whole, the functional the uniform gradient differentiates.
+            let given: Vec<EnergyInputs<'_>> = pairs.iter().flatten().copied().collect();
+            let h = qd_adjoint::active_hamiltonian(gpu, &given, &mut host)?;
             let got = super::qd::pc_effective_hamiltonian_uniform(
                 gpu,
                 &counts,
