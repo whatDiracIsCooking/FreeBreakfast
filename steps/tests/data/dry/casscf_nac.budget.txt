@@ -13,30 +13,30 @@ orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
 outputs (sum)              2.36 MiB   602.25 KiB   433.15 KiB
-scratch (packed)           1.00 MiB   631.75 KiB            -
-  plain sum                2.73 MiB     1.26 MiB            -
-  lower bound              1.00 MiB   631.75 KiB            -
+scratch (packed)           1.04 MiB   456.50 KiB            -
+  plain sum                2.77 MiB     1.09 MiB            -
+  lower bound              1.04 MiB   456.50 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                291.81 KiB            -            -
-total                    131.65 MiB     1.21 MiB   433.15 KiB
+total                    131.69 MiB     1.03 MiB   433.15 KiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
-scratch device 0: packed 1.00 MiB, plain sum 2.73 MiB, lower bound 1.00 MiB (df_gradient)
+scratch device 0: packed 1.04 MiB, plain sum 2.77 MiB, lower bound 1.04 MiB (df_gradient)
   casscf                 644.00 KiB at offset 0 B
   casscf_response        546.25 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
-  df_gradient              1.00 MiB at offset 0 B
+  df_gradient              1.04 MiB at offset 0 B
   eri                    405.25 KiB at offset 0 B
   metric                  53.25 KiB at offset 0 B
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 631.75 KiB, plain sum 1.26 MiB, lower bound 631.75 KiB (df_gradient)
+scratch pinned 0: packed 456.50 KiB, plain sum 1.09 MiB, lower bound 456.50 KiB (df_gradient)
   casscf                 289.25 KiB at offset 0 B
   casscf_response        274.25 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
-  df_gradient            631.75 KiB at offset 0 B
+  df_gradient            456.50 KiB at offset 0 B
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
   metric                  53.25 KiB at offset 0 B
