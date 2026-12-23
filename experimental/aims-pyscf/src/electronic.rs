@@ -18,6 +18,7 @@ pub struct SaCasscf {
     pyscf: Pyscf,
     problem: Problem,
     settings: Settings,
+    iterations: Option<usize>,
 }
 
 impl SaCasscf {
@@ -29,6 +30,7 @@ impl SaCasscf {
             pyscf,
             problem,
             settings,
+            iterations: None,
         }
     }
 
@@ -40,6 +42,13 @@ impl SaCasscf {
     /// The system it evaluates.
     pub fn problem(&self) -> &Problem {
         &self.problem
+    }
+
+    /// The CASSCF macro iterations of the last [`Electronic::evaluate`] that
+    /// reached PySCF and returned a point (`None` before the first): the
+    /// trait's [`Point`] does not carry them.
+    pub fn iterations(&self) -> Option<usize> {
+        self.iterations
     }
 }
 
@@ -96,6 +105,7 @@ impl Electronic for SaCasscf {
         let made = self
             .pyscf
             .evaluate(&self.problem, &self.settings, geometry, &call, carried)?;
+        self.iterations = Some(made.iterations);
         let mut gradients = vec![None; states];
         for (state, gradient) in made.gradients {
             gradients[state] = Some(gradient);

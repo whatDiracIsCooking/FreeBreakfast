@@ -27,6 +27,7 @@ use pyo3::types::{PyDict, PyList};
 pub mod electronic;
 pub mod ethylene;
 pub mod hessian;
+pub mod trajectory;
 
 /// The PySCF call sequence, compiled in.
 const MODULE: &str = include_str!("sa_casscf.py");
