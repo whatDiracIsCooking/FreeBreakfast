@@ -89,7 +89,17 @@ def _polish(mc, tol, max_cycle):
     once a step fails to divide |g| by 10, the rest are exact: the Hessian
     built from n products with hop (about 1 s at n = 265) and solved by
     least squares, its zero modes cut at 1e-10 of the largest. One such
-    step took 3.8e-7 to 1.3e-12 there. Returns whether tol was reached.
+    step took 3.8e-7 to 1.3e-12 there.
+
+    A GMRES step that raises |g| is undone, and the exact steps start from
+    the point before it (#5598). Beside the seam the joint Hessian is
+    indefinite (eigenvalues -3.9e-2 and 1.4e-3 beside the two zero modes),
+    and the preconditioned GMRES step raised |g| from about 1e-6 to as much
+    as 1.5e-4; from such a point each exact step only halved |g|, or grew
+    it: at a back-propagation 3.3e-7 went to 6.6e-6, then exactly to
+    4.4e-4, 2.2e-4 and 2.4e-6, past the cap. From the point before it, one
+    or two exact steps reach 8e-11 to 3e-13. Returns whether tol was
+    reached.
     """
     mo, ci = mc.mo_coeff, list(mc.ci)
     shape = np.asarray(ci[0]).shape
@@ -97,14 +107,17 @@ def _polish(mc, tol, max_cycle):
     for _ in range(max_cycle + 1):
         g, _, hop, hdiag = newton_casscf.gen_g_hop(mc, mo, ci, mc.ao2mo(mo))
         norm = np.linalg.norm(g)
+        if last is not None and not exact and norm > last[0]:
+            norm, g, hop, mo, ci = last
+            exact = True
         if norm <= tol:
             ci, e = _ritz(mc, mo, ci, shape)
             mc.mo_coeff, mc.ci = mo, ci
             mc.fcisolver.e_states = list(e)
             mc.e_tot = float(np.mean(e))
             return True
-        exact = exact or (last is not None and norm > 0.1 * last)
-        last = norm
+        exact = exact or (last is not None and norm > 0.1 * last[0])
+        last = (norm, g, hop, mo, ci)
         n = g.size
         if exact:
             h = np.array([hop(e) for e in np.eye(n)]).T
