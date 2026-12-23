@@ -42,8 +42,11 @@
 //! An S' = S + 1 block is the Hermitian conjugate of its transpose pair's.
 //! The sublevels below `M = S` are the generator's, `S₋|S,M⟩` normalized
 //! (Condon–Shortley), the phase the Clebsch–Gordan coefficients assume.
-//! Any S is taken, the coefficients by Racah's formula; the tests hold
-//! S ∈ {0, 1} against the brute force (`tests/soc.rs`).
+//! Any S is taken, half-integer included (an odd electron count's
+//! doublets: `bra = ket = 2`, M = ½, −½, need nothing of their own), the
+//! coefficients by Racah's formula on doubled arguments; the tests hold
+//! S ∈ {0, 1} against the brute force (`tests/soc.rs`) and S = ½, with
+//! singlets and triplets again, in `tests/state_interaction.rs`.
 //!
 //! **The layout.** A state's sublevels run `M = S, S−1, …, −S`; [`block`]
 //! is `(2S+1) × (2S'+1)` and [`matrix`] is over every state's sublevels in
