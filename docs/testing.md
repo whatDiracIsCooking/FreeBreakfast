@@ -1724,6 +1724,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/solve_ras_device.rs`: `the_ammonia_cation_doublet_reaches_its_minimum`; representatives `the_ammonia_singlet_reaches_its_minimum`.
 - `mcscf/gpu/tests/device/zeta_terms_device.rs`: `zeta_lxy_on_sa3_is_ts_mixed_difference_and_holds_its_four_lines`; representatives `zeta_lxy_on_sa2_is_ts_mixed_difference`.
 - `mcscf/gpu/tests/device/zeta_terms_k0_device.rs`: `lll_is_the_third_difference_of_t_along_its_lines`; representatives `zeta_xx_blocks_on_sa2_are_ts_mixed_differences`.
+- `mcscf/gpu/tests/device/zeta_terms_third_device.rs`: `the_third_share_is_its_groups_sum_and_the_covector_pairs_as_xx`; representatives `zeta_lxy_on_sa2_is_ts_mixed_difference`, `zeta_xx_blocks_on_sa2_are_ts_mixed_differences`.
 - `mcscf/gpu/tests/device/zeta_terms_xx_r_device.rs`: `the_blocks_at_the_derivative_integrals_are_the_five_point_difference_of_xx`; representatives `k1_products_are_the_harness_a_z_b_a`, `zeta_xx_blocks_on_sa2_are_ts_mixed_differences`.
 - `mcscf/gpu/tests/device/zeta_terms_xxl_device.rs`: `lxxl_is_the_symmetrized_five_point_difference_of_lxl_on_the_lowdin_path`; representatives `zeta_lxy_on_sa2_is_ts_mixed_difference`.
 - `mcscf/gpu/tests/device/zeta_terms_xyz_device.rs`: `lxyz_is_the_five_point_difference_of_lxy_on_the_lowdin_path`; representatives `zeta_lxy_on_sa2_is_ts_mixed_difference`.

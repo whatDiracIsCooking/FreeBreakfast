@@ -198,6 +198,7 @@ mod third_derivative_device;
 mod third_derivative_z_device;
 mod zeta_terms_device;
 mod zeta_terms_k0_device;
+mod zeta_terms_third_device;
 mod zeta_terms_xx_device;
 mod zeta_terms_xx_r_device;
 mod zeta_terms_xxl_device;
