@@ -12,7 +12,10 @@
 //! its four response terms and its field block ([`SaSpans`], [`Sa`],
 //! [`FIELD_TERMS`]); with dynamic weights its CP solve's
 //! Woodbury term from λ₀^x and each root's g_s·λ^x ([`WoodburySpans`],
-//! [`Woodbury`], [`g_lambda`]); and `Hessian<Casscf>`'s host total,
+//! [`Woodbury`], [`g_lambda`]); with dynamic weights each root's path
+//! Hessian and its ε derivatives, the cubic's per-root scalars, from its
+//! root terms along given columns ([`root_path`], [`path_hessian`]); and
+//! `Hessian<Casscf>`'s host total,
 //! its parts, checks and dipole derivative ([`total`](total()),
 //! [`dipole_derivative`]). The step
 //! declares the tenants in its `mem_budget`, carves its lease and calls
@@ -25,6 +28,7 @@ mod cp;
 mod dynamic;
 mod field;
 mod mix;
+mod path;
 mod root;
 mod sa;
 mod total;
@@ -42,6 +46,7 @@ pub(crate) use cp::{Cubic, Mode, cp_pass};
 pub use dynamic::{combine, fold_run, mix_rdms};
 pub use field::{Field, FieldSpans, stack_columns};
 pub use mix::{DYNAMIC_TERMS, Mix, MixSpans};
+pub use path::{path_hessian, root_path};
 pub use root::{PointRdms, Root, RootSpans, matrices};
 pub use sa::{FIELD_TERMS, Sa, SaSpans};
 pub use total::{dipole_derivative, total};

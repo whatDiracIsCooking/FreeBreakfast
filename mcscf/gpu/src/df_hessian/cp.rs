@@ -373,13 +373,28 @@ type Share<'s> =
 
 /// What [`cp_pass`] is asked for: the Hessian's, with a caller's `share`
 /// or the CP columns alone; or the cubic's z^x
-/// (`crate::cubic::response::solve`).
+/// (`crate::cubic::response::solve`); or one root's terms along given
+/// columns (`super::root_path`).
 pub(crate) enum Mode<'m, 's> {
     /// The CP columns, then unless the flag is set a root's terms.
     Hessian(Option<&'m mut Share<'s>>, bool),
     /// At fixed λ^x, b^x into its stacks, then z^x by the block solve
     /// into `out`'s λ slabs.
     Cubic(&'m mut Cubic<'s>),
+    /// No solve: at the one-hot weights, the root's terms along given
+    /// columns.
+    Path(&'m mut Path<'s>),
+}
+
+/// The given columns Y, the first `3 n_atom` the path's Λ, and the root's
+/// terms along them: L_xλ Λ and λ^x · T(·, λ^y, z) (`3 n_atom` squared,
+/// `(x, y)` at `x 3 n_atom + y`, x a coordinate), and Yᵀ ∇²E Y (`(i, j)` at
+/// `i n_y + j`), every root-weighted piece at the one-hot weights.
+pub(crate) struct Path<'s> {
+    /// Y's orbital, CI and Θ parts, a column each.
+    pub columns: [&'s [f64]; 3],
+    /// L_xλ Λ, λ^x · T(·, λ^y, z) and Yᵀ ∇²E Y.
+    pub into: [&'s mut [f64]; 3],
 }
 
 /// The cubic's λ^x in (λ_o, λ_c, Θ) and b^x's three stacks, the energy's
@@ -426,9 +441,10 @@ pub(crate) fn cp_pass(
     out: &mut CpOutput<'_>,
     mode: Mode<'_, '_>,
 ) -> Status {
-    let (mut share, columns_only, mut cubic) = match mode {
-        Mode::Hessian(share, columns_only) => (share, columns_only, None),
-        Mode::Cubic(cubic) => (None, false, Some(cubic)),
+    let (mut share, columns_only, mut cubic, mut path) = match mode {
+        Mode::Hessian(share, columns_only) => (share, columns_only, None, None),
+        Mode::Cubic(cubic) => (None, false, Some(cubic), None),
+        Mode::Path(path) => (None, false, None, Some(path)),
     };
     let mut first = Some(first);
     let CpInputs {
@@ -546,6 +562,7 @@ pub(crate) fn cp_pass(
     let x2 = out.response.len();
     let (mut mix, hots) = t.mix.take().map(|spans| spans.carve(scratch)).unzip();
     let passes = match (&mix, averaged) {
+        _ if path.is_some() => 1,
         (None, _) if columns_only => 1,
         _ if swept => 1 + r,
         _ if cubic.is_some() => 2,
@@ -557,9 +574,10 @@ pub(crate) fn cp_pass(
     let mut along: Option<(Vec<f64>, Vec<f64>)> = None;
     for pass in 0..passes {
         // The cubic's root passes are first, its solve last.
-        let solving = match cubic {
-            Some(_) => pass + 1 == passes,
-            None => pass == 0,
+        let solving = match (&cubic, &path) {
+            (Some(_), _) => pass + 1 == passes,
+            (None, Some(_)) => false,
+            (None, None) => pass == 0,
         };
         let at: &[f64] = match (&hots, pass) {
             _ if solving => weights,
@@ -624,7 +642,55 @@ pub(crate) fn cp_pass(
             &mut responding,
         )?
         .response_tolerance(response_tolerance_for(tolerance));
-        if let (Some(cubic), Some(sa), false) = (cubic.as_mut(), sa.as_mut(), solving) {
+        if let Some(path) = path.as_mut() {
+            let (Some(sa), Some(z)) = (sa.as_mut(), z.as_ref()) else {
+                return Err(Error::config(
+                    "a root's path terms are a state average's, at casscf_response's z",
+                ));
+            };
+            // Yᵀ ∇²E Y at the one-hot weights, H at its RDMs and Fock.
+            let [y_o, y_c, y_t] = path.columns;
+            let n_y = y_o.len() / count;
+            let every = Columns::new((y_o, y_c, y_t), (count, dim * r), n_y);
+            let [lxl, third, square] = &mut path.into;
+            let mut relaxed = relaxed.at_weights(one_hot);
+            let named = (weights, one_hot);
+            sa.root_hessian(
+                held,
+                &mut relaxed,
+                (&every, out.columns),
+                named,
+                square,
+                None,
+            )?;
+            drop(relaxed);
+            // L_xλ Λ and Λᵀ T(·, Λ, z), the operator at the one-hot weights.
+            let pairs = y_t.len() / n_y;
+            let lambda = (&y_o[..n3 * count], &y_c[..n3 * dim * r], &y_t[..n3 * pairs]);
+            let lambda = Columns::new(lambda, (count, dim * r), n3);
+            let [orbital, ci, theta] = stacks.root_rhs;
+            let rhs = Rhs {
+                orbital: &orbital[..n3 * count],
+                ci: &ci[..n3 * dim * r],
+                theta: &theta[..n3 * pairs],
+                weights: one_hot,
+            };
+            if let Some(first) = first.take() {
+                first(sa.first_derivatives());
+            }
+            sa.operator_terms(
+                manager,
+                (dims, (basis, aux)),
+                (pool, origin, n_atom),
+                held,
+                (&z.z_o, &z.z_c, z.theta),
+                (c, h, strings, part(&vectors, 0, dim * r), one_hot),
+                (&lambda, out.columns),
+                &rhs,
+                (lxl, third, &mut []),
+                None,
+            )?;
+        } else if let (Some(cubic), Some(sa), false) = (cubic.as_mut(), sa.as_mut(), solving) {
             // b^x = (G_I^x + I^x z) + (∇²E_I λ^x + T(z, λ^x, ·)), as covectors.
             let [l_o, l_c, l_t] = cubic.lambda;
             let lambda = Columns::new((l_o, l_c, l_t), (count, dim * r), nx);
@@ -894,7 +960,7 @@ pub(crate) fn cp_pass(
         h_hessian = host;
         drop(pass_scope);
     }
-    if cubic.is_some() {
+    if cubic.is_some() || path.is_some() {
         return Ok(());
     }
     if columns_only {

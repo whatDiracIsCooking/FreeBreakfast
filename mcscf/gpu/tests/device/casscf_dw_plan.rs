@@ -20,7 +20,10 @@
 //! roots' z and G, each root's g_s·λ^x among its outputs; at a harness's
 //! point ([`fixed_point`]'s `harness`, the dynamic cubic's) [`cp_columns`]
 //! instead, with each root's D_x a_r, and then [`ZxS`] runs
-//! `fb_mcscf::cubic::response::solve` over its λ^x.
+//! `fb_mcscf::cubic::response::solve` over its λ^x; with each root's path
+//! ([`paths_at`]) [`CpS`] instead runs the whole response, and
+//! [`RootBodyS`] then [`RootPathS`] each root's `df_hessian` and response
+//! terms at its one-hot weights over [Λ, Z^x].
 
 #![allow(
     clippy::disallowed_macros,
@@ -48,6 +51,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals_host::df_hessian::whole_terms;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
@@ -58,7 +62,7 @@ use fb_mcscf::cubic::response::{self as cubic_response, Response as CubicRespons
 use fb_mcscf::df_hessian::{
     BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpTenants, CpZ, DYNAMIC_TERMS,
     FIELD_TERMS, FirstDerivatives, HessianStacks, ResponseZ, body, cp_columns, cp_layout,
-    cp_response_with, stack_columns,
+    cp_response_with, root_path, stack_columns, total,
 };
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
@@ -184,6 +188,10 @@ pub(crate) struct Run {
     body: Slot<Body>,
     cp: Slot<Cp>,
     zx: Slot<Zx>,
+    /// [`RootBodyS`]' runs, root s's without z at `2 s` and with it at
+    /// `2 s + 1`.
+    root_bodies: [Slot<RootBody>; 4],
+    root_paths: [Slot<RootPath>; 2],
 }
 
 impl Bus for Run {
@@ -778,9 +786,10 @@ pub(crate) struct Body {
     pub(crate) z_g_x: Vec<f64>,
     pub(crate) energy_x: Vec<f64>,
     field_connection: Vec<f64>,
-    pieces: Vec<f64>,
-    w_pq: Vec<f64>,
-    densities: Vec<f64>,
+    /// The seven pieces, W_PQ, and D and W.
+    pub(crate) pieces: Vec<f64>,
+    pub(crate) w_pq: Vec<f64>,
+    pub(crate) densities: Vec<f64>,
     spans: Option<BodySpans>,
 }
 
@@ -937,10 +946,12 @@ impl Step<Run> for BodyS {
 pub(crate) struct Cp {
     /// λ_o, λ_c, λ_Θ.
     pub(crate) lambda: [Vec<f64>; 3],
-    response: Vec<f64>,
+    /// The response and its terms by name, [`RESPONSE_TERMS`] then
+    /// [`DYNAMIC_TERMS`].
+    pub(crate) response: Vec<f64>,
     field: Vec<f64>,
     field_terms: Vec<f64>,
-    terms: Vec<f64>,
+    pub(crate) terms: Vec<f64>,
     pub(crate) products: Vec<usize>,
     /// Each CP column's unreduced residual, `G W′ Gᵀ λ_o` in.
     pub(crate) residuals: Vec<f64>,
@@ -1278,6 +1289,327 @@ impl Step<Run> for ZxS {
     no_files!();
 }
 
+/// One run of [`RootBodyS`]: root s's `df_hessian` at its one-hot
+/// weights e_s, fixed, and z's zero where the run is without it.
+pub(crate) struct RootBody {
+    pub(crate) body: Body,
+    zero: [DeviceBuf<f64>; 2],
+}
+
+/// `df_hessian` at root `RUN / 2`'s one-hot weights, both the average's
+/// and the root's, fixed and laid out over every pair the converged weights
+/// rotate; with `RUN` odd at [`BODY_ROOT`]'s mix's z, else at z = 0.
+#[derive(Clone, Copy)]
+pub(crate) struct RootBodyS<const RUN: usize>;
+
+impl<const RUN: usize> Step<Run> for RootBodyS<RUN> {
+    const NAME: &'static str = ["root_body_0", "root_body_0z", "root_body_1", "root_body_1z"][RUN];
+    type Output = RootBody;
+    type Reads = (EriS, ZS);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<RootBody> {
+        &bus.root_bodies[RUN]
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = least(s, gpus);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<RootBody> {
+        let (n, nc, a) = s.orbitals;
+        let n_atom = s.n_atom();
+        let spans = BodySpans::new(
+            (&s.dims, n_atom),
+            (nc, a),
+            &s.sets,
+            n_atom,
+            (&s.weights, false),
+        )?;
+        let (device, pinned) = spans.bytes();
+        budget.scratch(0, Kind::Device, device);
+        budget.scratch(0, Kind::Pinned, pinned);
+        lock_eri_and_every_gpu(budget);
+        let (nx, n3, r) = (stack_columns(n_atom), 3 * n_atom, s.roots());
+        let (count, dim) = (s.count(), s.dim());
+        let theta = rotating_pairs(&s.weights).filter(|&p| p).count();
+        let body = Body {
+            stacks: [
+                nx * n * n,
+                nx * count,
+                nx * dim * r,
+                nx * theta,
+                nx * count,
+                nx * dim * r,
+                nx * theta,
+            ]
+            .map(|len| vec![0.0; len]),
+            hamiltonian: vec![0.0; nx * r * r],
+            roots: [n * n, count, dim * r, r - 1].map(|len| vec![0.0; r * nx * len]),
+            z_g_x: vec![0.0; r * nx],
+            energy_x: vec![0.0; r * nx],
+            field_connection: vec![0.0; 3 * n3],
+            pieces: vec![0.0; 7 * n3 * n3],
+            w_pq: vec![0.0; s.dims.n_aux * s.dims.n_aux],
+            densities: vec![0.0; 2 * n * n],
+            spans: Some(spans),
+        };
+        Ok(RootBody {
+            body,
+            zero: [count, dim * r].map(|len| budget.device(0, len)),
+        })
+    }
+
+    fn compute(
+        out: &mut RootBody,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (eri, z) = (view.read(EriS), view.read(ZS));
+        let (n, nc, a) = s.orbitals;
+        let (n_atom, r) = (s.n_atom(), s.roots());
+        let mut one_hot = vec![0.0; r];
+        one_hot[RUN / 2] = 1.0;
+        let (_, [_, _, theta]) = &z.got.mixes[BODY_ROOT];
+        let zeros = vec![0.0; theta.len()];
+        let RootBody { body: out, zero } = out;
+        for buf in zero.iter_mut() {
+            held.gpu(0).stream().zero(buf)?;
+        }
+        let response = match RUN % 2 {
+            1 => ResponseZ {
+                device: (&z.mix_o, &z.mix_c),
+                theta,
+            },
+            _ => ResponseZ {
+                device: (&zero[0], &zero[1]),
+                theta: &zeros,
+            },
+        };
+        let Body {
+            stacks,
+            hamiltonian,
+            roots,
+            z_g_x,
+            energy_x,
+            field_connection,
+            pieces,
+            w_pq,
+            densities,
+            spans,
+        } = out;
+        let [fock, rhs_o, rhs_c, rhs_t, root_o, root_c, root_t] = stacks;
+        let [f, o, c, t] = roots;
+        let into = BodyOut {
+            stacks: HessianStacks {
+                fock,
+                rhs_orbital: rhs_o,
+                rhs_ci: rhs_c,
+                rhs_theta: rhs_t,
+                hamiltonian,
+                root_rhs: [root_o, root_c, root_t],
+                roots: [f, o, c, t],
+                n_roots: r,
+                walked: false,
+                z_g_x,
+                energy_x,
+                field_connection,
+            },
+            terms: pieces,
+            w_pq,
+            densities,
+            store: (&mut [], &mut []),
+        };
+        let input = BodyInputs {
+            basis: (&s.basis, &s.aux),
+            molecule: &s.molecule,
+            space: (nc, a),
+            sets: &s.sets,
+            most: n_atom,
+            h_c: (part(&z.h, 0, n * n), part(&z.c, 0, n * n)),
+            roots: (part(&z.roots, 0, s.dim() * r), &one_hot, &z.got.energies),
+            e_nuc: nuclear_repulsion_energy(&s.molecule),
+            origin: ORIGIN,
+            metric: part(&eri.metric, 0, s.dims.n_aux * s.dims.n_aux),
+            one_hot: &one_hot,
+            dynamic: false,
+            z: Some(response),
+            mix: None,
+        };
+        let spans = spans.take().expect("the spans are home");
+        body(
+            &eri.manager,
+            (&s.dims, n_atom),
+            held,
+            (spans, lease),
+            (&s.pool, &Built(s)),
+            &input,
+            into,
+        )
+    }
+
+    no_files!();
+}
+
+/// [`RootPathS`]' terms of root `S` over Y = [Λ, Z^x]: G_S^x·Y, L_xλ Λ,
+/// λ^x · T_S(·, λ^y, z) and Yᵀ ∇²E_S Y (`fb_mcscf::df_hessian::root_path`).
+pub(crate) struct RootPath {
+    pub(crate) terms: [Vec<f64>; 4],
+    spans: Option<CpTenants>,
+}
+
+/// `casscf_hessian_response`'s root terms of root `S` at its one-hot
+/// weights over [`CpS`]'s Λ and [`ZxS`]'s Z^x, at [`BODY_ROOT`]'s mix's z,
+/// G_S^x [`RootBodyS`]' run of root `S` with z.
+#[derive(Clone, Copy)]
+pub(crate) struct RootPathS<const S: usize>;
+
+impl<const S: usize> Step<Run> for RootPathS<S> {
+    const NAME: &'static str = ["root_path_0", "root_path_1"][S];
+    type Output = RootPath;
+    type Reads = (EriS, ZS, CpS, ZxS, RootBodyS<1>, RootBodyS<3>);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<RootPath> {
+        &bus.root_paths[S]
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = least(s, gpus);
+        on.bytes(EriS, device, pinned);
+    }
+
+    /// Every column of Y in one batch, every atom in one run.
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<RootPath> {
+        let n_atom = s.n_atom();
+        let n3 = 3 * n_atom;
+        let spans = cp_layout(
+            &s.dims,
+            s.orbitals,
+            &s.sets,
+            (&s.weights, false),
+            (2 * n3, (n_atom, n_atom), n_atom),
+        )?;
+        budget.scratch(0, Kind::Device, spans.device.bytes());
+        budget.scratch(0, Kind::Pinned, spans.pinned.bytes());
+        lock_eri_and_every_gpu(budget);
+        let x2 = n3 * n3;
+        Ok(RootPath {
+            terms: [2 * x2, x2, x2, 4 * x2].map(|len| vec![0.0; len]),
+            spans: Some(spans),
+        })
+    }
+
+    fn compute(
+        out: &mut RootPath,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (eri, z, cp, zx) = (
+            view.read(EriS),
+            view.read(ZS),
+            view.read(CpS),
+            view.read(ZxS),
+        );
+        let root = match S {
+            0 => &view.read(RootBodyS::<1>).body,
+            _ => &view.read(RootBodyS::<3>).body,
+        };
+        let (n, n_atom, r) = (s.dims.n_ao, s.n_atom(), s.roots());
+        let (count, block, n3) = (s.count(), s.dim() * r, 3 * n_atom);
+        let mut one_hot = vec![0.0; r];
+        one_hot[S] = 1.0;
+        let (v, [_, _, theta]) = &z.got.mixes[BODY_ROOT];
+        let [_, rhs_o, rhs_c, rhs_t, root_o, root_c, root_t] = &root.stacks;
+        let [z_o, z_c, z_theta] = &z.got.z;
+        // Y = [Λ, Z^x], λ^x's coordinates' columns then z^x's.
+        let [l_o, l_c, l_t] = &cp.lambda;
+        let pairs = l_t.len() / stack_columns(n_atom);
+        let joined = |l: &[f64], x: &[f64], len: usize| -> Vec<f64> {
+            l[..n3 * len]
+                .iter()
+                .chain(&x[..n3 * len])
+                .copied()
+                .collect()
+        };
+        let y = [
+            joined(l_o, &zx.zx[0], count),
+            joined(l_c, &zx.zx[1], block),
+            joined(l_t, &zx.zx[2], pairs),
+        ];
+        let x = CpInputs {
+            basis: &s.basis,
+            aux: &s.aux,
+            dims: &s.dims,
+            manager: &eri.manager,
+            e_nuc: nuclear_repulsion_energy(&s.molecule),
+            pool: &s.pool,
+            origin: ORIGIN,
+            n_atom,
+            orbitals: s.orbitals,
+            sets: &s.sets,
+            h: part(&z.h, 0, n * n),
+            c: part(&z.c, 0, n * n),
+            vectors: part(&z.roots, 0, block),
+            energies: &z.got.energies,
+            weights: &z.got.weights,
+            one_hot: &one_hot,
+            tolerance: TOLERANCE,
+            dynamic: None,
+            corrections: false,
+            stacks: CpStacks {
+                rhs: [rhs_o, rhs_c, rhs_t],
+                root_rhs: [root_o, root_c, root_t],
+                hamiltonian: &root.hamiltonian,
+                energy_x: &root.energy_x,
+                z_g_x: &root.z_g_x,
+            },
+            z: Some(CpZ {
+                z_o: part(&z.mix_o, 0, count),
+                z_c: part(&z.mix_c, 0, block),
+                theta,
+                mix: v,
+                roots: [z_o, z_c, z_theta, &z.got.gradients],
+            }),
+        };
+        let first = |(m1, s_x, hx, vx): (&mut [f64], &mut [f64], &mut [f64], &mut [f64])| {
+            let built = Built(s);
+            s.pool.install(|| {
+                built.metric_and_overlap(m1, s_x);
+                built.core(&(0..n_atom), hx, vx);
+            });
+        };
+        let RootPath { terms, spans } = out;
+        let [g, lxl, third, square] = terms;
+        let spans = spans.take().expect("the spans are home");
+        root_path(
+            x,
+            held,
+            (spans, lease),
+            first,
+            [&y[0], &y[1], &y[2]],
+            [g, lxl, third, square],
+        )
+    }
+
+    no_files!();
+}
+
 /// The plan at the committed fixed point of `name`'s case at `beta`,
 /// budgeted and run, over the orbital set `basis` and cc-pVDZ-JKFIT: the
 /// atoms from `name`, and from its case or, given a `harness`, from that
@@ -1292,6 +1624,28 @@ pub(crate) fn fixed_point(
     name: &str,
     beta: f64,
     (basis, harness): (&str, Option<(&str, Weighting)>),
+) -> Plan<Run> {
+    plan(name, beta, (basis, harness), false)
+}
+
+/// [`fixed_point`] at the harness `harness`'s point at the dynamic
+/// weights with each root's path: [`CpS`] the whole response, then
+/// [`RootBodyS`] and [`RootPathS`] at each of the two roots.
+pub(crate) fn paths_at(name: &str, beta: f64, (basis, harness): (&str, &str)) -> Plan<Run> {
+    plan(
+        name,
+        beta,
+        (basis, Some((harness, Weighting::Dynamic))),
+        true,
+    )
+}
+
+/// [`fixed_point`], and with `paths` [`paths_at`].
+fn plan(
+    name: &str,
+    beta: f64,
+    (basis, harness): (&str, Option<(&str, Weighting)>),
+    paths: bool,
 ) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
     let (file, case) = case_of(name, beta);
@@ -1400,7 +1754,7 @@ pub(crate) fn fixed_point(
             weights: floats(&case["weights"]),
             lwork,
             pool: HostPool::new(2).unwrap(),
-            columns_only: harness.is_some(),
+            columns_only: harness.is_some() && !paths,
             cubic: harness.map(|(_, weighting)| weighting),
         },
         eri: Slot::new(),
@@ -1408,11 +1762,18 @@ pub(crate) fn fixed_point(
         body: Slot::new(),
         cp: Slot::new(),
         zx: Slot::new(),
+        root_bodies: std::array::from_fn(|_| Slot::new()),
+        root_paths: std::array::from_fn(|_| Slot::new()),
     });
     let mut dag = Dag::new();
     dag.add(EriS).add(ZS).add(BodyS).add(CpS);
     if harness.is_some() {
         dag.add(ZxS);
+    }
+    if paths {
+        dag.add(RootBodyS::<0>).add(RootBodyS::<1>);
+        dag.add(RootBodyS::<2>).add(RootBodyS::<3>);
+        dag.add(RootPathS::<0>).add(RootPathS::<1>);
     }
     let plan = dag.build(bus).unwrap();
     let executor = Executor::new(2);
@@ -1456,4 +1817,33 @@ pub(crate) fn gradients_through_lambda(plan: &Plan<Run>) -> (Vec<Vec<f64>>, Vec<
         }
     }
     (through, control)
+}
+
+/// The Hessian of `body`'s explicit pieces with `response`, `3 n_atom`
+/// squared, symmetrized: `fb_mcscf::df_hessian::total` over
+/// [`whole_terms`]' host terms at the body's D, W and W_PQ.
+pub(crate) fn hessian(plan: &Plan<Run>, body: &Body, response: &[f64]) -> Vec<f64> {
+    let s = &plan.bus().shared;
+    let (n, n3) = (s.dims.n_ao, 3 * s.n_atom());
+    let x2 = n3 * n3;
+    let mut host = vec![0.0; 5 * x2];
+    {
+        let mut terms = host.chunks_exact_mut(x2);
+        let terms = std::array::from_fn(|_| terms.next().expect("a term"));
+        let (d, w) = body.densities.split_at(n * n);
+        whole_terms(
+            (&s.basis, &s.aux, &s.molecule),
+            &s.pool,
+            (d, w),
+            &[&body.w_pq],
+            terms,
+        );
+    }
+    let mut host = host.chunks_exact(x2);
+    let host = std::array::from_fn(|_| host.next().expect("a term"));
+    let mut pieces = body.pieces.chunks_exact(x2);
+    let pieces = std::array::from_fn(|_| pieces.next().expect("a piece"));
+    let mut sum = vec![0.0; x2];
+    let _ = total(n3, host, pieces, (response, &[]), &mut sum, None);
+    sum
 }
