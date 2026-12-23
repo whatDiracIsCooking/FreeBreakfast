@@ -19,7 +19,7 @@ use std::marker::PhantomData;
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, Kind, Lease};
+use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
@@ -47,7 +47,7 @@ use crate::steps::metric::MetricStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod tenants;
-use tenants::{FromStore, tenants};
+pub(super) use tenants::{FromStore, Tenants, tenants};
 
 /// The step's file (the module doc's "Its file").
 const FILE: &str = "casscf_df_cubic_e3.npy";
@@ -112,7 +112,12 @@ impl Step<MainBus> for DfCubic<Casscf> {
         EriManager::cubic_reach(&dims.eri)?;
         EriManager::derivatives_reach(&dims.eri)?;
         let (space, sets) = space_of(shared)?;
-        let t = tenants(shared, (&space, &sets), average.as_ref())?;
+        let t = tenants(
+            shared,
+            (&space, &sets),
+            average.as_ref(),
+            (&mut Layout::new(), &mut Layout::new()),
+        )?;
         budget.scratch(GPU0, Kind::Device, t.bytes.0);
         budget.scratch(GPU0, Kind::Pinned, t.bytes.1);
         let (device, pinned) = t.k3.others();
@@ -161,7 +166,12 @@ impl Step<MainBus> for DfCubic<Casscf> {
         let (space, sets) = space_of(shared)?;
         let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
         let average = average(shared, Some(casscf.weights()))?;
-        let t = tenants(shared, (&space, &sets), average.as_ref())?;
+        let t = tenants(
+            shared,
+            (&space, &sets),
+            average.as_ref(),
+            (&mut Layout::new(), &mut Layout::new()),
+        )?;
         let (n, q) = (dims.n_ao, dims.eri.n_aux);
         let (m, n3) = (n, 3 * dims.n_atom);
         let dim = sets.0.count() * sets.1.count();

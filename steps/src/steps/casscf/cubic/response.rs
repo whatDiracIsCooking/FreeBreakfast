@@ -35,6 +35,8 @@
 mod body;
 mod zx;
 
+pub(super) use body::{At, Averaged, InputSpans, PointSpans, atoms, groups, pack, past};
+
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};

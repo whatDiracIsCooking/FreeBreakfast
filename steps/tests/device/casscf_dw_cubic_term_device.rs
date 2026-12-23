@@ -17,6 +17,12 @@
 //! 2e6 for the JKFIT metric: `fb-mcscf`'s `root_i_dynamic_device.rs` bar,
 //! plus the re-converged point's.
 //!
+//! **Check (a)** of each root's D_xyz E_s at z = 0, `casscf_cubic_roots`'
+//! in the same run, which `cubic` reads at dynamic weights: each root's
+//! against the harness's `de_xyz[s]`, within twice its error bar plus the
+//! `residual_term`, S and the fit's rounding, `fb-mcscf`'s
+//! `root_third_dynamic_device.rs` bar plus the re-converged point's.
+//!
 //! Slow, the nightly's (`docs/testing.md`, "Slow cases"): the chain holds
 //! k = 2 at a nonzero z over every coordinate.
 
@@ -35,8 +41,8 @@ use std::sync::atomic::Ordering;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
-    Casscf, CasscfCubicResponseStep, CasscfHessianResponseStep, CasscfStep, Config,
-    DYNAMIC_CUBIC_TERM, DfCubic, Hessian, Run, run,
+    Casscf, CasscfCubicResponseStep, CasscfCubicRootsStep, CasscfHessianResponseStep, CasscfStep,
+    Config, DYNAMIC_CUBIC_TERM, DfCubic, Hessian, Run, run,
 };
 
 /// The harness.
@@ -154,7 +160,8 @@ fn residual_estimate(run: &Run) -> f64 {
     3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + response.z_norm()) * h
 }
 
-/// T_I at `beta` against the harness's `dw_d + dw_a`.
+/// T_I at `beta` against the harness's `dw_d + dw_a`, then each root's
+/// D_xyz E_s against its `de_xyz[s]`.
 fn root_is_term_matches_the_harness(beta: f64) {
     let _card = common::hold_the_card();
     let _term = Term::set();
@@ -196,6 +203,41 @@ fn root_is_term_matches_the_harness(beta: f64) {
         off / bar
     );
     assert!(off <= bar, "T_I: {:.2} of its bar", off / bar);
+    each_roots_third_matches_the_harness(&run, &case, s);
+}
+
+/// Each root's D_xyz E_s, `casscf_cubic_roots`', against the harness's
+/// `de_xyz[s]` at `s_bar`, the run's S.
+fn each_roots_third_matches_the_harness(run: &Run, case: &serde_json::Value, s_bar: f64) {
+    let n3 = 3 * run.plan.bus().shared().dims.n_atom;
+    let n = n3 * n3 * n3;
+    let roots = run.plan.output(CasscfCubicRootsStep);
+    let got = roots.de_xyz();
+    let r = got.len() / n;
+    assert_eq!(r, 2, "two roots' D_xyz E_s");
+    let (want, error_bar) = array(case, "de_xyz");
+    let bar =
+        2.0 * error_bar + case["residual_term"].as_f64().unwrap() + s_bar + FIT * largest(&want);
+    for s in 0..r {
+        // The harness's s + r (x + n (y + n z)) against the run's root s
+        // at (x n + y) n + z.
+        let (mut off, mut top) = (0.0_f64, 0.0_f64);
+        for at in 0..n {
+            let (x, y, z) = (at % n3, at / n3 % n3, at / (n3 * n3));
+            let w = want[s + r * at];
+            off = off.max((got[s * n + (x * n3 + y) * n3 + z] - w).abs());
+            top = top.max(w.abs());
+        }
+        println!(
+            "D_xyz E_{s}: off {off:.3e} of {top:.3e}, bar {bar:.3e}, {:.3} of the bar",
+            off / bar
+        );
+        assert!(
+            top > 0.0 && off <= bar,
+            "root {s}: {:.2} of its bar",
+            off / bar
+        );
+    }
 }
 
 /// Slow ("Slow cases").

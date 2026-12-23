@@ -100,6 +100,7 @@ pub use steps::casci::{CasciOutput, CasciStep, KeepReference, RasciStep};
 #[cfg(feature = "test-support")]
 pub use steps::casscf::cubic::DYNAMIC_CUBIC_TERM;
 pub use steps::casscf::cubic::response::{CasscfCubicResponseOutput, CasscfCubicResponseStep};
+pub use steps::casscf::cubic::roots::{CasscfCubicRootsOutput, CasscfCubicRootsStep};
 #[cfg(feature = "test-support")]
 pub use steps::casscf::gradient::PASS_AN_ADJOINT;
 pub use steps::casscf::gradient::nac::CasscfNacRecord;

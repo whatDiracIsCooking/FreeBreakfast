@@ -3682,8 +3682,11 @@ fn set_keys(prefix: &str, table: &toml::Table, keys: &mut BTreeSet<String>) {
 const SHOWN_IN_A_COMMENT: [&str; 3] = ["input", "casscf.earlier_input", "hessian.pc_floor"];
 
 /// The keys whose example a named issue adds, each set by none until it
-/// does, when its entry is dropped: none today.
-const EXAMPLE_TO_COME: [&str; 0] = [];
+/// does, when its entry is dropped: `[casscf_cubic_roots]`', planned
+/// beside `[cubic]` at dynamic weights alone, which `[cubic]` refuses
+/// until eq. dw's sum lands with its example.
+// The issue that lands them: #4755.
+const EXAMPLE_TO_COME: [&str; 2] = ["casscf_cubic_roots.load", "casscf_cubic_roots.write"];
 
 /// Every key the config accepts is set by an example
 /// (`docs/documentation.md`, "Configuration: the reference is emitted

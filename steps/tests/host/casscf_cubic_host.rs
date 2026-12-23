@@ -11,7 +11,10 @@
 //!   `casscf_cubic_response` read. At dynamic weights, with `[cubic]`'s
 //!   refusal lifted (`fb_steps::DYNAMIC_CUBIC_TERM`), the two part steps
 //!   budget root I's term: `casscf_response` and `df_hessian` planned for
-//!   them, no refusal of their own.
+//!   them, no refusal of their own; and `casscf_cubic_roots`, after
+//!   `casscf_hessian_response` and so after `df_hessian`, which `cubic`
+//!   reads, its heap each root's `(3 n_atom)³` and its scratch on gpu0's
+//!   rows. At fixed weights it is not planned.
 //! - Refused, each by its message: a `root` past the last, other than a
 //!   `[hessian]` or `[gradient] root` beside it, or beside `[scf]`,
 //!   `InvalidConfig` at `[cubic]`'s line; dynamic weights, until their
@@ -166,6 +169,42 @@ fn at_dynamic_weights_the_two_part_steps_budget_root_is_term() {
         for read in ["casscf_response", "df_hessian"] {
             assert!(reads(step).contains(&read), "{step}: {:?}", reads(step));
         }
+    }
+}
+
+/// At dynamic weights `cubic` reads `casscf_cubic_roots`, planned past
+/// `casscf_hessian_response` (and so `df_hessian`), its heap
+/// `nroots (3 n_atom)³` doubles and its scratch on gpu0's rows; at fixed
+/// weights, of two roots or one, it is not planned.
+#[test]
+fn at_dynamic_weights_alone_cubic_reads_each_roots_third() {
+    let _term = Term::set();
+    let tables = format!("{CASSCF}nroots = 2\ndynamic_weights_beta = 3.0\n[cubic]\n");
+    let run = dry("", &tables).unwrap();
+    let edges = run.plan.edges();
+    let at = |step: &str| edges.iter().position(|(n, _)| *n == step).expect(step);
+    let (_, reads) = &edges[at("casscf_cubic_roots")];
+    assert!(reads.contains(&"casscf_hessian_response"), "{reads:?}");
+    assert!(at("df_hessian") < at("casscf_cubic_roots"));
+    assert!(edges[at("cubic")].1.contains(&"casscf_cubic_roots"));
+    // Two roots of water's (3 · 3)³ doubles, 11.39 KiB.
+    let rows: Vec<&str> = (run.table.lines())
+        .filter(|l| l.trim_start().starts_with("casscf_cubic_roots"))
+        .collect();
+    println!("{}", rows.join("\n"));
+    assert!(rows[0].ends_with("11.39 KiB"), "{rows:?}");
+    assert!(
+        rows.iter().any(|l| l.contains("at offset")),
+        "its scratch on gpu0: {rows:?}"
+    );
+    drop(_term);
+    for fixed in ["nroots = 2\n", ""] {
+        let run = dry("", &format!("{CASSCF}{fixed}[cubic]\n")).unwrap();
+        let edges = run.plan.edges();
+        assert!(
+            edges.iter().all(|(n, _)| *n != "casscf_cubic_roots"),
+            "{fixed}"
+        );
     }
 }
 

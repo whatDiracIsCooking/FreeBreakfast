@@ -179,7 +179,7 @@ pub(crate) fn own(shared: &Shared, most: usize) -> usize {
 /// `(n_occ, n_mo)` among them), and the connection's transform
 /// ([`exy::least`]). None before setup's refusals of the space or a
 /// missing aux set.
-pub(super) fn hessian_least(shared: &Shared, gpus: usize) -> Option<(usize, usize)> {
+pub(crate) fn hessian_least(shared: &Shared, gpus: usize) -> Option<(usize, usize)> {
     let (Ok((space, _)), Some(aux)) = (space_of(shared), &shared.aux) else {
         return None;
     };
@@ -247,7 +247,7 @@ pub(super) fn first_derivatives(
 /// average's root's host ends `(m1, s_x, h_x, v_x)` on the host pool:
 /// [`first_derivatives`] and [`core_first`] over every atom, from
 /// `hessian_shell`'s store or built past its host cap.
-pub(super) fn every_first(
+pub(crate) fn every_first(
     shared: &Shared,
     aux: &BasisSet,
     store: &HessianShellOutput,
