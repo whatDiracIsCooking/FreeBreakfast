@@ -51,6 +51,15 @@
 //!   equal; and on `h6_631g_sa2` and `h8_sto3g_sa3_polished` roots 0
 //!   and 1 turned by 30° (every pair's RDMs and h turned), H_eff's
 //!   eigenvalues unmoved within 1e-8, the metric cut's level.
+//! - **The uniform space through the step's body**
+//!   (`nevpt2_reference::run_uniform`) on `h8_ring_sto3g_sa3_polished`:
+//!   its QD energies against `qd_nevpt2_uniform/`'s `eigenvalues` at the
+//!   QD energies' 1e-7 below, and tr C, the roots' correlation energies
+//!   summed, unmoved when roots 0 and 1 turn by 30°, within 1e-12
+//!   relative. At equal weights the state-averaged orbitals do not move
+//!   under the turn, and with the model space's h taken whole C turns as
+//!   UᵀCU, so tr C moves by rounding alone; at h = diag(E) the turned
+//!   roots' off-diagonal h is dropped, which moves it at first order.
 //!
 //! And `nevpt2::state::Tenants::quasi_degenerate`, the `[nevpt2]
 //! quasi_degenerate` step's body, over an SA-CASSCF solved in the test
@@ -1237,6 +1246,11 @@ fn qd_case(name: &str) -> serde_json::Value {
 /// space, at its weights or at its `dynamic_weights_beta`, and QD over it
 /// at `variants`.
 fn qd_run(name: &str, row: &str, variants: &[Variant]) -> nevpt2_reference::Answer {
+    nevpt2_reference::run(qd_ask(name, row, variants))
+}
+
+/// [`qd_run`]'s ask.
+fn qd_ask(name: &str, row: &str, variants: &[Variant]) -> Ask {
     let c = qd_case(name);
     let size = |key: &str| c[key].as_u64().unwrap() as usize;
     let beta = c["dynamic_weights_beta"].as_f64();
@@ -1247,7 +1261,7 @@ fn qd_run(name: &str, row: &str, variants: &[Variant]) -> nevpt2_reference::Answ
             .collect(),
     };
     let system = System::scf(row, (size("ncas"), size("nelecas")));
-    nevpt2_reference::run(Ask {
+    Ask {
         system,
         reference: Reference::Casscf {
             roots: size("nroots"),
@@ -1256,7 +1270,7 @@ fn qd_run(name: &str, row: &str, variants: &[Variant]) -> nevpt2_reference::Answ
         },
         variants: variants.to_vec(),
         qd: true,
-    })
+    }
 }
 
 /// Case `name` from `scf.json`'s row `row`, SC then PC: its QD energies
@@ -1305,6 +1319,54 @@ fn qd_reaches_the_goldens(name: &str, row: &str) {
 #[ignore = "tier 4: needs a GPU"]
 fn the_h8_rings_qd_energies_and_states_are_the_goldens() {
     qd_reaches_the_goldens("h8_ring_sto3g_sa3_polished", "h8_ring_sto3g");
+}
+
+/// tr C's bar under a turn of two roots, relative.
+const TRACE_BAR: f64 = 1e-12;
+
+/// The H₈ ring's SA3 through the step's body over the uniform perturber
+/// space: its QD energies `qd_nevpt2_uniform/`'s `eigenvalues` at
+/// [`ENERGY_BAR`], and tr C, the roots' correlation energies summed,
+/// unmoved at [`TRACE_BAR`] when roots 0 and 1 turn by 30°.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_uniform_steps_trace_holds_under_a_turn_of_two_roots() {
+    let name = "h8_ring_sto3g_sa3_polished";
+    let variants = [Variant {
+        pc: true,
+        frozen: 0,
+    }];
+    let ask = qd_ask(name, "h8_ring_sto3g", &variants);
+    let turn = (0, 1, 30f64.to_radians());
+    let answer = nevpt2_reference::run_uniform(ask, Some(turn));
+    let doc = nevpt2_reference::json("qd_nevpt2_uniform/qd_nevpt2_uniform.json");
+    let case = (doc["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == name)
+        .expect("the case");
+    let [unturned, turned] = &answer.got[..] else {
+        panic!("one variant, unturned then turned")
+    };
+    let (energies, _) = unturned.qd.as_ref().expect("QD's spectrum");
+    for (k, (got, want)) in energies
+        .iter()
+        .zip(doubles(&case["eigenvalues"]))
+        .enumerate()
+    {
+        let miss = (got - want).abs();
+        println!("{name} uniform state {k}: {got:.10} against {want:.10}, |d| {miss:.1e}");
+        assert!(
+            miss <= ENERGY_BAR,
+            "{name} uniform state {k}: |d| = {miss:e}"
+        );
+    }
+    let trace = |g: &nevpt2_reference::Got| g.correlation.iter().sum::<f64>();
+    let (before, after) = (trace(unturned), trace(turned));
+    let miss = (after - before).abs() / before.abs();
+    println!("{name} uniform tr C: {before:.15} unturned, {after:.15} turned, relative {miss:.1e}");
+    assert!(
+        miss <= TRACE_BAR,
+        "{name} uniform tr C moves by {miss:e} relative under the turn"
+    );
 }
 
 /// The skew formaldehyde's SA3 in cc-pVDZ, SC and PC.
