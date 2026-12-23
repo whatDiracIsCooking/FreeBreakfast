@@ -167,11 +167,17 @@ pub fn sphere(c: &[f64], v: &[f64], t: f64) -> Vec<f64> {
         .collect()
 }
 
-/// What one evaluation leaves: L_x ([`n_param`]'s rows), L's terms from
-/// its own pieces (`water::Terms::all`'s order), and `water::Moved`'s L
-/// terms at each of the job's local moves.
+/// What one evaluation leaves: L_x ([`n_param`]'s rows), its parts apart,
+/// L's terms from its own pieces (`water::Terms::all`'s order), and
+/// `water::Moved`'s L terms at each of the job's local moves.
 pub struct Evaluated {
     pub gradient: Vec<f64>,
+    /// L_x's three parts over the same rows, summing to it to rounding, in
+    /// the module's own frame: N's (E_corr + Φ: A and y), E_cas's (G and
+    /// the root's 2 H c′) and Z·g's (G′_Z + [K(Z), G] + G′_z on the
+    /// orbital rows; 2 (H − E) z − 4 (z·c′) (H − E) c′ + 2 H′_Z c′ the
+    /// root's), each root part projected by Q.
+    pub parts: [Vec<f64>; 3],
     pub terms: [f64; 6],
     pub values: Vec<[f64; 6]>,
 }
@@ -447,7 +453,8 @@ impl Bufs {
         download(held, &mut self.host, &self.sigma, dim)
     }
 
-    /// L_x at `e` (the module's doc) and L's terms from the same pieces.
+    /// L_x at `e` (the module's doc), its parts and L's terms from the
+    /// same pieces, no moves' values.
     #[allow(clippy::too_many_lines, reason = "L_x, term by term")]
     fn gradient<E>(
         &mut self,
@@ -457,7 +464,7 @@ impl Bufs {
         p: &mut water::Point<'_, '_, '_>,
         b_rows: &[f64],
         e: &Eval,
-    ) -> Result<(Vec<f64>, [f64; 6])> {
+    ) -> Result<Evaluated> {
         let f = s.functional();
         let w = &s.water;
         let (n, m, a, nc, q) = (s.dims.n_ao, w.n_mo, w.n_act, w.n_core, s.dims.n_aux);
@@ -628,17 +635,39 @@ impl Bufs {
                     + y_n[i]
             })
             .collect();
-        let on = dot(&raw, c);
-        let mut gradient = vec![0.0; pairs.count()];
-        for qq in 0..m {
-            for pp in qq + 1..m {
-                if let Some(at) = pairs.position(pp, qq) {
-                    gradient[at] = orbital[pp + m * qq];
+        // The rows of an orbital matrix and a root vector: the packed pairs,
+        // the root's projected by Q, then κ_oo's.
+        let rows = |orbital: &[f64], raw: &[f64]| {
+            let on = dot(raw, c);
+            let mut out = vec![0.0; pairs.count()];
+            for qq in 0..m {
+                for pp in qq + 1..m {
+                    if let Some(at) = pairs.position(pp, qq) {
+                        out[at] = orbital[pp + m * qq];
+                    }
                 }
             }
-        }
-        gradient.extend((raw.iter().zip(c)).map(|(r, c)| r - on * c));
-        gradient.extend((inactive_pairs(m, (nc, a)).iter()).map(|&(pp, qq)| orbital[pp + m * qq]));
+            out.extend((raw.iter().zip(c)).map(|(r, c)| r - on * c));
+            out.extend((inactive_pairs(m, (nc, a)).iter()).map(|&(pp, qq)| orbital[pp + m * qq]));
+            out
+        };
+        let gradient = rows(&orbital, &raw);
+        // The parts apart: N's (A, y), E_cas's (G, 2 H c′) and Z·g's.
+        let z_orbital: Vec<f64> = (0..mm)
+            .map(|at| g_z[at] + kg[at] - gk[at] + g_ci[at])
+            .collect();
+        let z_root: Vec<f64> = (0..dim)
+            .map(|i| {
+                let residual = h_c[i] - energy * c[i];
+                2.0 * (h_z[i] - energy * z[i]) - 4.0 * along * residual + 2.0 * h_zc[i]
+            })
+            .collect();
+        let cas_root: Vec<f64> = h_c.iter().map(|h| 2.0 * h).collect();
+        let parts = [
+            rows(&a_n, &y_n),
+            rows(&g0, &cas_root),
+            rows(&z_orbital, &z_root),
+        ];
 
         let ci: f64 = (0..dim)
             .map(|i| 2.0 * (h_c[i] - energy * c[i]) * z[i])
@@ -651,7 +680,12 @@ impl Bufs {
             ci,
             phi,
         ];
-        Ok((gradient, terms))
+        Ok(Evaluated {
+            gradient,
+            parts,
+            terms,
+            values: Vec::new(),
+        })
     }
 }
 
@@ -771,13 +805,12 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
         cas.run(s, manager, held, lease, |held, mut p| {
             let (b_rows, _) = manager.b_whole()?;
             for e in &s.extra.evals {
-                let (gradient, terms) = bufs.gradient(s, manager, held, &mut p, &b_rows, e)?;
+                let mut evaluated = bufs.gradient(s, manager, held, &mut p, &b_rows, e)?;
                 let mult = Multipliers {
                     z_o: &e.z_o,
                     z_c: &e.z_c,
                     zc: &e.zc,
                 };
-                let mut values = Vec::new();
                 for (k, v, t) in &s.extra.values {
                     let c = rotated(&e.c, n, m, k, *t);
                     let root = sphere(&e.root, v, *t);
@@ -792,13 +825,9 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                         at,
                         &mult,
                     )?;
-                    values.push(terms.all());
+                    evaluated.values.push(terms.all());
                 }
-                got.push(Evaluated {
-                    gradient,
-                    terms,
-                    values,
-                });
+                got.push(evaluated);
             }
             Ok(())
         })

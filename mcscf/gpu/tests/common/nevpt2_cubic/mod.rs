@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use super::fd;
 
 pub mod b;
+pub mod b_shares;
 pub mod point;
 pub mod responses;
 pub mod straight;

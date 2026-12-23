@@ -1,0 +1,156 @@
+{
+  "guard": {
+    "parts_pc": [
+      -0.008334926444999937,
+      -1.7799385631284448e-7,
+      0.008334602697840948
+    ],
+    "parts_sc": [
+      -0.009141566289870295,
+      -1.515780654120415e-7,
+      0.009141401728488596
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/b.json": "c91fa5d7645d85af1df8656f473e492dea1299042b4f8a4e64003b7a8603fc10",
+    "tests/data/nevpt2_cubic_point/b_pc.npy": "4078471ebc69dc989159928185d53e27c8d9a182e48ab99a58921dbecc801d0c",
+    "tests/data/nevpt2_cubic_point/b_sc.npy": "2686d722ff41e1452c0090b3cb98fbd6ae354ee1911e9dce357f893175f27438",
+    "tests/data/nevpt2_cubic_point/b_shares_pc.npy": "e9741858aed44fe2742622e7d0f6a0c579786b440b7848755fd4c5c9bd6b0349",
+    "tests/data/nevpt2_cubic_point/b_shares_pc_error_bar.npy": "83d961149b7c4ddd7637bf8760c7a6366006b958dbfcc3b86297cd54684f1f20",
+    "tests/data/nevpt2_cubic_point/b_shares_sc.npy": "76d1e13091cfb7f12d216ca864ff5e76541ef3f6d6562b9a6fe8e45e94a7fd3d",
+    "tests/data/nevpt2_cubic_point/b_shares_sc_error_bar.npy": "668c4587934d185cbb56c5304416ebe52a2d879978d98f1498cec8d30fd22c25",
+    "tests/data/nevpt2_cubic_point/point.json": "c1e8319a6e68fb6d85cbe7a54e28e2724b25f601518ace13643771fd7579ff8d"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_b_shares_device::writes_the_difference_references --test-threads=1",
+    "revision": "373172d70459-dirty"
+  },
+  "record": {
+    "epsilon": 5e-12,
+    "guard": {
+      "coordinate": 53470,
+      "direction": 53471,
+      "s": 0.000244140625
+    },
+    "h": 0.0001220703125,
+    "kappa_oo_from": 167,
+    "parts": [
+      "n",
+      "cas",
+      "z"
+    ],
+    "pc_floor": 1e-10,
+    "ratio": {
+      "pc": {
+        "cas": {
+          "checked": 0,
+          "range": [
+            null,
+            null
+          ]
+        },
+        "n": {
+          "checked": 274,
+          "range": [
+            3.996631596081887,
+            4.004264403205522
+          ]
+        },
+        "z": {
+          "checked": 43,
+          "range": [
+            3.9995988657577555,
+            4.00016299239604
+          ]
+        }
+      },
+      "sc": {
+        "cas": {
+          "checked": 0,
+          "range": [
+            null,
+            null
+          ]
+        },
+        "n": {
+          "checked": 203,
+          "range": [
+            3.964298765671835,
+            4.011461921126483
+          ]
+        },
+        "z": {
+          "checked": 42,
+          "range": [
+            3.998727529568165,
+            4.000253524075971
+          ]
+        }
+      }
+    },
+    "ratio_window": [
+      3.2,
+      4.8
+    ],
+    "residuals": {
+      "pc": [
+        4.1997605255621444e-11,
+        1.550030133516744e-11,
+        3.791851968673398e-11,
+        2.2256058629789122e-11,
+        3.314834791747179e-11,
+        3.176092307607931e-11,
+        2.5268230818940026e-11,
+        6.943147714084979e-11,
+        4.041898563487317e-11
+      ],
+      "sc": [
+        4.199992177382557e-11,
+        1.5500354375600782e-11,
+        3.7918990416590557e-11,
+        2.225500234916254e-11,
+        3.314904765025525e-11,
+        3.176062957600781e-11,
+        2.526815095588688e-11,
+        6.943212690459327e-11,
+        4.0416951092250606e-11
+      ]
+    },
+    "sc_cross_irrep_rows_zero": 108,
+    "shape": [
+      3,
+      306,
+      9
+    ],
+    "steps": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "sum": {
+      "pc": {
+        "bar": 1.2288e-7,
+        "to_committed_b_of_its_bar": 0.03918095355111362,
+        "to_this_runs_b": 1.1120088560905017e-9
+      },
+      "sc": {
+        "bar": 1.2288e-7,
+        "to_committed_b_of_its_bar": 0.019073963902867676,
+        "to_this_runs_b": 1.7855962628626765e-9
+      }
+    },
+    "visible": {
+      "pc": [
+        1779,
+        0,
+        1089
+      ],
+      "sc": [
+        1780,
+        0,
+        1089
+      ]
+    }
+  }
+}
