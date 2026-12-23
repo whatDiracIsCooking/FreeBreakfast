@@ -196,6 +196,15 @@
 //! stops at it; the error that names it is the caller's. The lifts are in
 //! the point's sign gauge: within one run they repeat, and nothing
 //! committed reads them.
+//!
+//! **The uniform space** ([`pc_effective_hamiltonian_uniform_hvp`],
+//! `docs/nevpt2.md`, "The uniform perturber space") has one stacked
+//! pencil a class for every pair, so its tangent is each class's
+//! [`uniform_class_hvp`] over every pair at once, then Sijrs's at tr W,
+//! then the uniform reverse's last pass, h̄ through the model space's
+//! Hamiltonian, differentiated: bilinear, so the classes' h̄ tangent
+//! through the point's RDMs and integrals and the base h̄ through the
+//! direction's.
 
 use std::ops::{Deref, DerefMut};
 
@@ -217,10 +226,12 @@ use super::integrals::{Counts, MoBlocks};
 use super::pc_adjoint::{
     Held, HeldField, HeldPool, Report as Lender, matrices_len, transition_matrices_len,
 };
-use super::pc_hvp::{Rotation, class_couplings_hvp_at, couplings_hvp_scratch};
+use super::pc_hvp::{
+    Rotation, class_couplings_hvp_at, couplings_hvp_scratch, uniform_class_hvp, uniform_hvp_scratch,
+};
 use super::pc_lift::{LIFT_OVERLAP, Lift, class_couplings_lift, kept_refusal, lift_scratch};
 use super::qd::{eight, states};
-use super::qd_adjoint::off_diagonal;
+use super::qd_adjoint::{active_hamiltonian, off_diagonal};
 use super::sc::{
     Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs, NUMERICAL_ZERO, perturbers, walked,
 };
@@ -1728,6 +1739,349 @@ where
         }
     }
     Ok(())
+}
+
+/// The `(device, pinned)` doubles of scratch
+/// [`pc_effective_hamiltonian_uniform_hvp`] takes over `counts` for
+/// `states` states at `batch`, `lwork` as [`uniform_hvp_scratch`]'s: the
+/// more of the classes' product's and Sijrs's
+/// ([`super::sc_hvp::hvp_scratch`]'s); pinned, beside those, h2e's
+/// `n_act⁴` for the model space's Hamiltonian.
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::pc_hvp::uniform_hvp_scratch;
+/// use fb_mcscf::nevpt2::qd_hvp::pc_effective_hamiltonian_uniform_hvp_scratch;
+/// use fb_mcscf::nevpt2::sc::Batch;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let (all, pinned) =
+///     pc_effective_hamiltonian_uniform_hvp_scratch(&counts, 2, Batch::Width(0), 64).unwrap();
+/// let (class, _) = uniform_hvp_scratch(&counts, 2, Batch::Width(0), 64).unwrap();
+/// assert!(all >= class && pinned >= 81);
+/// ```
+///
+/// # Errors
+/// [`uniform_hvp_scratch`]'s and [`super::sc_hvp::hvp_scratch`]'s.
+pub fn pc_effective_hamiltonian_uniform_hvp_scratch(
+    counts: &Counts,
+    states: usize,
+    batch: Batch,
+    lwork: usize,
+) -> Result<(usize, usize)> {
+    let (device, pinned) = uniform_hvp_scratch(counts, states, batch, lwork)?;
+    let (sd, sp) = super::sc_hvp::hvp_scratch(Class::Sijrs, counts, batch)?;
+    Ok((device.max(sd), pinned.max(sp).max(counts.act.pow(4))))
+}
+
+/// The tangent of the uniform PC-QD-NEVPT2's couplings' bars along each
+/// of `directions` (`docs/nevpt2.md`, "The uniform perturber space";
+/// `docs/nevpt2_hessian.md`, "The QD Hessian"): of every bar
+/// [`pc_effective_hamiltonian_uniform_adjoint`](super::qd_adjoint::pc_effective_hamiltonian_uniform_adjoint)
+/// gives for `L = Σ_MN W_MN C_MN` at `w` (n × n symmetric) over `pairs`
+/// (n × n row-major over the MO blocks `blocks` on gpu0, every entry
+/// given, a transition entry's f3ca and f3ac its pair's) at `floor`, each
+/// added onto as that reverse pass lays them. Direction u is its blocks'
+/// and every pair's entry's, in `pairs`' order, its bars
+/// `bars[u n²..(u + 1) n²]`, one set a pair, and its Λ's `lambdas.0[u]`.
+///
+/// It is the reverse pass's two parts differentiated. **The classes**:
+/// each with a solve by
+/// [`uniform_class_hvp`](super::pc_hvp::uniform_class_hvp) with the kept
+/// span's rotation ([`Rotation::In`], as PC-QD always takes it) at h =
+/// diag of [`active_hamiltonian`](super::qd_adjoint::active_hamiltonian)'s
+/// over `pairs` along the diagonal of its tangent, then Sijrs at tr W.
+/// **h̄ through h_rs**, bilinear in the active integrals and each pair's
+/// dm1 and dm2: the classes' tangent of h̄ through `pairs`' fields, and
+/// `h_bar`, the base walks' h̄, through the direction's. The off-diagonal
+/// of h and of its tangent is taken as zero: at the CASCI roots h is
+/// diag(E), and along the QD Hessian's total tangents ⟨c_s|H|c_r⟩ stays
+/// zero to first order, so the product is E\[W\]'s along a direction
+/// whose ḣ is diagonal: a turning frame's tangent is not taken.
+///
+/// `bases` is the eight base walks, in [`Class::ALL`]'s order, of
+/// [`uniform_class_walk`](super::pc_adjoint::uniform_class_walk) at
+/// `pairs`, that h and `w`, `floor` and its report on (Sijrs's and a
+/// class with no perturber's unread), and `h_bar` the h̄ they laid,
+/// summed: the walk backwards that gives the bars at the point keeps
+/// them, so no walk runs twice. **A stack kept below
+/// [`KEPT`](super::pc_lift::KEPT)** of its metric's largest eigenvalue in
+/// a class with a solve is refused before anything is enqueued, naming
+/// the class. `scratch` and `host` hold
+/// [`pc_effective_hamiltonian_uniform_hvp_scratch`]'s doubles at syevd's
+/// work over every order up to `n · max(n_act³, 2 n_act²)`, `info` and
+/// `host_info` one `i32` each.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for `pairs` not n × n
+/// for any n ≥ 1, `w` or `h_bar` not n² long, no direction, a direction
+/// not n² entries, `bars` not n² a direction, `lambdas` not one a
+/// direction or `bases` not eight; `Numerical`, before anything is
+/// enqueued, for a stack kept below [`KEPT`](super::pc_lift::KEPT);
+/// [`active_hamiltonian`](super::qd_adjoint::active_hamiltonian)'s,
+/// [`uniform_class_hvp`](super::pc_hvp::uniform_class_hvp)'s, the first
+/// class's to fail, Sijrs's walks' and a permute's.
+///
+/// # Panics
+/// If `host` or `host_info` is not home: an earlier read failed and took
+/// it.
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[debug_requires(
+    directions.iter().all(|(b, d)| {
+        b.aa.len() == blocks.aa.len()
+            && b.ca.len() == blocks.ca.len()
+            && b.va.len() == blocks.va.len()
+            && b.cv.len() == blocks.cv.len()
+            && b.vc.len() == blocks.vc.len()
+            && d.iter().zip(pairs).all(|(d, p)| {
+                d.h1e.len() == p.h1e.len()
+                    && d.h2e.len() == p.h2e.len()
+                    && d.h1e_v_sr.len() == p.h1e_v_sr.len()
+                    && d.h1e_v_si.len() == p.h1e_v_si.len()
+                    && d.h1e_v_sir.len() == p.h1e_v_sir.len()
+                    && d.dm1.len() == p.dm1.len()
+                    && d.dm2.len() == p.dm2.len()
+                    && d.dm3.len() == p.dm3.len()
+                    && d.f3ca.len() == p.f3ca.len()
+                    && d.f3ac.len() == p.f3ac.len()
+                    && d.e_core.len() == p.e_core.len()
+                    && d.e_virt.len() == p.e_virt.len()
+            })
+    }),
+    "each direction's blocks and entries are the point's lengths"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the uniform reverse's, the base walks and the directions"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "each direction's blocks and entries, as the walks take them"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the checks, then per direction h's tangent, the classes, Sijrs and h̄ through h"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    reason = "h and its tangent's diagonals and h̄'s tangent, n² doubles on the host"
+)]
+#[track_caller]
+pub fn pc_effective_hamiltonian_uniform_hvp<D, H, I>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    pairs: &[EnergyInputs<'_>],
+    w: &[f64],
+    (batch, floor): (Batch, f64),
+    (bases, h_bar): (&[Held], &[f64]),
+    directions: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
+    bars: &mut [EnergyBars<'_>],
+    (lambdas, frozen): (&mut [impl DeviceSliceMut<f64>], usize),
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    (scratch, info): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<i32>),
+) -> Status
+where
+    D: DeviceSlice<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let n = pairs.len().isqrt();
+    let (nn, m) = (pairs.len(), directions.len());
+    if n == 0
+        || n * n != nn
+        || w.len() != nn
+        || h_bar.len() != nn
+        || m == 0
+        || bars.len() != m * nn
+        || lambdas.len() != m
+        || directions.iter().any(|(_, d)| d.len() != nn)
+        || bases.len() != Class::ALL.len()
+    {
+        return Err(Error::config(format!(
+            "{UNIFORM_WHO}: n × n pairs take W and h̄ of n² and, per direction, n² entries, n² \
+             bar sets and one Λ, at least one direction, and eight base walks; given {nn} pairs, \
+             W of {}, h̄ of {}, {m} directions, {} bar sets, {} Λs and {} base walks",
+            w.len(),
+            h_bar.len(),
+            bars.len(),
+            lambdas.len(),
+            bases.len()
+        )));
+    }
+    // A stack kept below 1e-10 has no second derivative: refused before
+    // anything is enqueued.
+    for (x, &class) in Class::ALL.iter().enumerate() {
+        if class != Class::Sijrs && walked(class, counts) {
+            kept_refusal(class, &bases[x], None).map_err(|e| e.with_context(UNIFORM_WHO))?;
+        }
+    }
+    let diagonal = |x: Vec<f64>| -> Vec<f64> {
+        (0..nn)
+            .map(|at| if at % (n + 1) == 0 { x[at] } else { 0.0 })
+            .collect()
+    };
+    let h = diagonal(active_hamiltonian(gpu, pairs, host)?);
+    let refs: Vec<&EnergyInputs<'_>> = pairs.iter().collect();
+    let trace: f64 = (0..n).map(|j| w[j * (n + 1)]).sum();
+    let mut work = part_mut(scratch, 0, scratch.len());
+    for (u, &(dot_blocks, dot_entries)) in directions.iter().enumerate() {
+        let set = &mut bars[u * nn..(u + 1) * nn];
+        let lambda = &mut lambdas[u];
+        // ḣ, bilinear in the integrals and each pair's dm1 and dm2: its
+        // integrals' share at the point's RDMs and its RDMs' at the
+        // point's integrals.
+        let mut along_fields = pairs.to_vec();
+        along_fields[0].h1e = dot_entries[0].h1e;
+        along_fields[0].h2e = dot_entries[0].h2e;
+        let along_rdms: Vec<EnergyInputs<'_>> = pairs
+            .iter()
+            .zip(dot_entries)
+            .map(|(p, d)| EnergyInputs {
+                dm1: d.dm1,
+                dm2: d.dm2,
+                ..*p
+            })
+            .collect();
+        let of_fields = active_hamiltonian(gpu, &along_fields, host)?;
+        let of_rdms = active_hamiltonian(gpu, &along_rdms, host)?;
+        let h_dot = diagonal(of_fields.iter().zip(&of_rdms).map(|(a, b)| a + b).collect());
+        let dot_refs: Vec<&EnergyInputs<'_>> = dot_entries.iter().collect();
+        let mut h_bar_dot = vec![0.0; nn];
+        for (x, &class) in Class::ALL.iter().enumerate() {
+            if class == Class::Sijrs || !walked(class, counts) {
+                continue;
+            }
+            uniform_class_hvp(
+                gpu,
+                class,
+                counts,
+                blocks,
+                &refs,
+                (&h, w),
+                (dot_blocks, &dot_refs, &h_dot),
+                (batch, floor, Rotation::In),
+                &bases[x],
+                set,
+                &mut h_bar_dot,
+                (&mut *lambda, frozen),
+                (&mut *host, &mut *host_info),
+                &mut work,
+                &mut *info,
+            )
+            .map_err(|e| e.with_context(UNIFORM_WHO))?;
+        }
+        if walked(Class::Sijrs, counts) {
+            sijrs_at_trace(
+                gpu,
+                counts,
+                (blocks, &pairs[0]),
+                (dot_blocks, &dot_entries[0]),
+                (batch, trace),
+                &mut joined(&mut set[0], None),
+                (&mut *lambda, frozen),
+                host,
+                &mut work,
+            )?;
+        }
+        through_h(gpu, (&pairs[0], pairs), &h_bar_dot, set, host)?;
+        through_h(gpu, (&dot_entries[0], dot_entries), h_bar, set, host)?;
+    }
+    Ok(())
+}
+
+const UNIFORM_WHO: &str = "nevpt2::pc_effective_hamiltonian_uniform_hvp";
+
+/// `h_bar` (n × n) through h_rs = ½ (a_rs + a_sr), a_rs = ⟨h1e − ½ K,
+/// dm1_rs⟩ + ½ ⟨(tu|vw), dm2_rs⟩, `K_ps = Σ_k (pk|ks)`, added onto `bars`
+/// as the uniform reverse lays its h̄: onto the first set's h1e and h2e
+/// bars from each of `dms`' dm1 and dm2, and onto pair (r, s)'s dm1 and
+/// dm2 bars from `fields`' h1e and h2e. The map is bilinear, so at the
+/// point's `fields` and `dms` it is the reverse's last pass, and at a
+/// direction's its tangent at a fixed h̄.
+///
+/// # Errors
+/// A copy's or a permute's failure.
+///
+/// # Panics
+/// If `host` is not home: an earlier read failed and took it.
+#[allow(
+    clippy::disallowed_macros,
+    reason = "K and Σ h̄ dm1, n_act² doubles on the host"
+)]
+#[track_caller]
+fn through_h<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    (fields, dms): (&EnergyInputs<'_>, &[EnergyInputs<'_>]),
+    h_bar: &[f64],
+    bars: &mut [EnergyBars<'_>],
+    host: &mut Option<H>,
+) -> Status {
+    let n = dms.len().isqrt();
+    let a = fields.h1e.len().isqrt();
+    let h2e = read(gpu, host, &fields.h2e)?;
+    // K_ps = Σ_k h2e[p, k, k, s].
+    let k: Vec<f64> = (0..a * a)
+        .map(|ps| {
+            let (p, s) = (ps / a, ps % a);
+            (0..a).map(|x| h2e[((p * a + x) * a + x) * a + s]).sum()
+        })
+        .collect();
+    let square = Block::whole(&[a, a]);
+    let four = Block::whole(&[a; 4]);
+    let swapped = four.permuted(&[0, 2, 1, 3]);
+    let mut dm1_sum = vec![0.0; a * a];
+    for (at, pair) in dms.iter().enumerate() {
+        let e_bar = 0.5 * (h_bar[at] + h_bar[(at % n) * n + at / n]);
+        let first = &mut bars[0];
+        permute(
+            gpu,
+            e_bar,
+            (&pair.dm1, &square),
+            1.0,
+            (&mut first.h1e, &square),
+        )?;
+        permute(
+            gpu,
+            0.5 * e_bar,
+            (&pair.dm2, &swapped),
+            1.0,
+            (&mut first.h2e, &four),
+        )?;
+        let mine = &mut bars[at];
+        permute(
+            gpu,
+            e_bar,
+            (&fields.h1e, &square),
+            1.0,
+            (&mut mine.dm1, &square),
+        )?;
+        permute(
+            gpu,
+            0.5 * e_bar,
+            (&fields.h2e, &swapped),
+            1.0,
+            (&mut mine.dm2, &four),
+        )?;
+        let dm1 = read(gpu, host, &pair.dm1)?;
+        for (sum, d) in dm1_sum.iter_mut().zip(&dm1) {
+            *sum += e_bar * d;
+        }
+        let mut bar = read(gpu, host, &mine.dm1)?;
+        for (b, k) in bar.iter_mut().zip(&k) {
+            *b -= 0.5 * e_bar * k;
+        }
+        put(gpu, host, &mut mine.dm1, bar.into_iter())?;
+    }
+    let first = &mut bars[0];
+    let mut bar = read(gpu, host, &first.h2e)?;
+    for (at, b) in bar.iter_mut().enumerate() {
+        let (p, q, r, s) = (at / a.pow(3), (at / (a * a)) % a, (at / a) % a, at % a);
+        if q == r {
+            *b -= 0.5 * dm1_sum[p * a + s];
+        }
+    }
+    put(gpu, host, &mut first.h2e, bar.into_iter())
 }
 
 /// One direction's Schur lifts on every model state (the module's "PC-QD"),
