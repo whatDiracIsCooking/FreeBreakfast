@@ -198,10 +198,11 @@ uv run --group tools python tools/grid/reference_xc.py --check  # compare, 1e-12
 
 Each is `pyscf.dft.libxc.eval_xc(<code>, ..., spin=0, deriv=1)` with the
 functional alone, passed by its libxc name: `LDA_X` (Slater), `LDA_C_VWN`
-(**VWN5**; PySCF's alias `VWN` is VWN_RPA), `LDA_C_PW` (PW92), `GGA_X_PBE`
-and `GGA_C_PBE`. Unpolarised, in libxc's conventions: `e = ρ ε_xc` (an
-energy density, bohr⁻³ hartree), `vrho = ∂e/∂ρ`, and for the GGAs
-`vsigma = ∂e/∂σ` with σ = |∇ρ|².
+(**VWN5**, which PySCF 2.14.0's alias `VWN` is too: `parse_xc('lda,vwn')`
+resolves to libxc ids 1 and 7; VWN_RPA, id 8, is its `vwn3` or `vwn_rpa`),
+`LDA_C_PW` (PW92), `GGA_X_PBE` and `GGA_C_PBE`. Unpolarised, in libxc's
+conventions: `e = ρ ε_xc` (an energy density, bohr⁻³ hartree),
+`vrho = ∂e/∂ρ`, and for the GGAs `vsigma = ∂e/∂σ` with σ = |∇ρ|².
 
 `xc.json`: `pyscf_version` and `libxc_version` (2.14.0 and 7.0.0 at the
 commit that added it; neither compared), `spin` (0), `deriv` (1),

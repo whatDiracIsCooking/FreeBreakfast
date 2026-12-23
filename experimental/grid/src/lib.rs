@@ -58,3 +58,7 @@ pub mod ao;
 /// A closed-shell density, its gradient and σ at points from an AO density
 /// matrix.
 pub mod ks_density;
+
+/// The exchange-correlation energy and Kohn-Sham matrix of an LDA at a
+/// fixed density matrix.
+pub mod ks;
