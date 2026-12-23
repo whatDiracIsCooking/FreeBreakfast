@@ -41,3 +41,4 @@ pieces = true          # h_PQ, d^CAS, d^PT2 and csf in nac.json beside the total
 load = false
 write = true
 symmetry_gate = true   # false skips each Lagrangian's symmetry check (its scratch too) and warns once
+start = "zero"         # default "zero"; "input": each QD column from input's files (a run with write = true), carried here, no probe
