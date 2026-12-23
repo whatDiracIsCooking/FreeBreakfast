@@ -18,7 +18,8 @@
 //!   `[hessian]` or `[gradient] root` beside it, or beside `[scf]`,
 //!   `InvalidConfig` at `[cubic]`'s line; dynamic weights over more than
 //!   two roots and a multiplicity above 1, `Unsupported`; `[rasscf]` and `[nevpt2]`, which
-//!   implement no cubic, `InvalidConfig` in the one shape.
+//!   implement no cubic, `InvalidConfig` in the one shape; an aux shell
+//!   past the cubic kernels' l = 8, `Unsupported` naming the momentum.
 
 use crate::common;
 
@@ -256,4 +257,52 @@ fn what_the_casscf_cubic_does_not_take_is_refused_in_the_one_shape() {
             "{error}"
         );
     }
+}
+
+/// A basis past `EriManager::cubic_reach` is refused when planned,
+/// `Unsupported` naming the cubic's momentum at `[cubic]`'s line, and the
+/// energy alone is planned: ZnH2's CAS(2,2) in cc-pVDZ over
+/// `def2-universal-jkfit-l8.json` with Zn's top aux shell raised to l = 9,
+/// written beside the configs.
+#[test]
+fn a_basis_past_the_cubic_kernels_reach_is_refused() {
+    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+    let mut doc: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(data.join("def2-universal-jkfit-l8.json")).unwrap(),
+    )
+    .unwrap();
+    let zinc = doc["elements"]["30"]["electron_shells"]
+        .as_array_mut()
+        .unwrap();
+    let top = &mut zinc.last_mut().unwrap()["angular_momentum"][0];
+    assert_eq!(top.as_u64(), Some(8), "l8's top shell");
+    *top = 9.into();
+    let l9 = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("def2-universal-jkfit-l9-casscf-cubic.json");
+    std::fs::write(&l9, serde_json::to_string(&doc).unwrap()).unwrap();
+    let text = |tables: &str| {
+        format!(
+            "[molecule]\nxyz = \"znh2.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\n\
+             aux_basis = \"{}\"\n[casscf]\nncas = 2\nnelecas = 2\n{tables}",
+            l9.display()
+        )
+    };
+    let dry = |tables: &str| {
+        let mut config = Config::parse(&text(tables), &common::geometry("")).unwrap();
+        config.output = None;
+        run(config, Backing::Dry)
+    };
+    dry("").expect("the energy's plan");
+    let Err(error) = dry("[cubic]\n") else {
+        panic!("a cubic plan past the cubic kernels");
+    };
+    println!("{error}");
+    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("cubic force constants have kernels for aux shells up to l = 8, and the aux basis has one of l = 9"),
+        "{error}"
+    );
+    assert!(error.to_string().ends_with("[cubic]]"), "{error}");
 }
