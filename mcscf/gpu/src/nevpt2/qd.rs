@@ -647,8 +647,9 @@ where
 /// n entries row-major
 /// over the MO blocks `blocks` on gpu0 as [`pc_effective_hamiltonian`]
 /// takes them, every entry given, and the model-space Hamiltonian `h`,
-/// n × n row-major and symmetric (the roots' CASCI energies on its
-/// diagonal in their own frame): per class with an active index one
+/// n × n row-major and symmetric (⟨c_r|H|c_s⟩ whole,
+/// [`active_hamiltonian`](super::qd_adjoint::active_hamiltonian)'s, which
+/// at the CASCI roots is their energies on its diagonal): per class with an active index one
 /// solve over every root's span, its metric and its A = K + S (h ⊗ 1)
 /// stacked from every pair, or with `block` one a ket over its own, the
 /// conventional theory, which [`pc_effective_hamiltonian`] is. Each

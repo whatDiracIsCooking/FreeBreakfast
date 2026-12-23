@@ -489,9 +489,9 @@ const EXEMPT: [(&str, &str, &str); 29] = [
     ),
     (
         "mcscf/gpu/tests/device/nevpt2_qd_uniform_adjoint_device.rs",
-        "uniform_e_w_bars_are_the_five_point_difference_at_both_goldens",
-        "the uniform E[W] at eight points of (h, B, c) on two three-root CAS(4,4) goldens, \
-         seconds; a parameter difference at one point, nothing displaced (#4876, #5150)",
+        "uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_the_roots",
+        "the uniform E[W] at eight points of (h, B, c) on three three-root goldens, \
+         seconds; a parameter difference at one point, nothing displaced (#4876, #5150, #5159)",
     ),
     (
         "mcscf/gpu/tests/device/nevpt2_uniform_adjoint_device.rs",

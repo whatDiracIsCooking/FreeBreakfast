@@ -72,17 +72,19 @@
 //!
 //! Under `perturbers = "uniform"` (`docs/nevpt2.md`, "The uniform
 //! perturber space") a class's off-root Dyall block reads every ordered
-//! pair's transition f3ca and f3ac, and the solve the model-space h =
-//! diag(E). The forward is the builders as above, then [`uniform_f3s`],
+//! pair's transition f3ca and f3ac, and the solve the model-space h
+//! whole. The forward is the builders as above, then [`uniform_f3s`],
 //! the energy step's: (I, J), I < J, by `trans_rdm3_f3` and (J, I) by the
 //! f3 reversal from them, over the shared (tu|vw) and (I, J)'s dm3
-//! ([`QdBuilt::uniform_pairs`] the walk's inputs). **E_r is root r's active
-//! energy** over its own entry ([`active_energies`]): the CASCI energy less the core energy every
-//! root shares, which the solve's h less its mean diagonal drops, so the
-//! couplings are the step's at its CASCI energies and E's bars, h̄'s
-//! diagonal, reach (h, B, c) through the same arrays as every other bar:
-//! onto the shared h1eff's and h2e's bars and each root's own dm1's and
-//! dm2's ([`pc_effective_hamiltonian_uniform_adjoint`]).
+//! ([`QdBuilt::uniform_pairs`] the walk's inputs). **h_rs is ⟨c_r|H|c_s⟩
+//! less the core energy** every root shares, which the solve's h less its
+//! mean diagonal drops, over pair (r, s)'s entry ([`active_hamiltonian`]):
+//! at the CASCI roots diag(E), the energy step's, to the CI's residual,
+//! and off them h's frame turns with the roots', so the QD eigenvalues
+//! hold under a rotation of the roots at fixed orbitals. h̄ whole reaches
+//! (h, B, c) through the same arrays as every other bar: onto the shared
+//! h1eff's and h2e's bars and each pair's dm1's and dm2's
+//! ([`pc_effective_hamiltonian_uniform_adjoint`]).
 //!
 //! **The reverse** ([`qd_adjoint_uniform_streamed`]) holds, through the
 //! walk, every ordered pair's f3s and one bar set a pair, h1eff, h2e,
@@ -2930,13 +2932,13 @@ pub fn uniform_f3s(
     Ok(())
 }
 
-/// The model space's energies of the n × n `pairs`' roots, each root r's
-/// active energy over its own entry, `⟨h1eff − ½ K, dm1⟩ + ½ ⟨(tu|vw),
-/// dm2⟩`, `K_ps = Σ_k (pk|ks)` and dm2 `make_dm123`'s ⟨E_pq E_rs⟩, on the
-/// host through the host end: E_r less the core energy every root
-/// shares, which the uniform solve's h less its mean diagonal drops
-/// (`pc`'s "The uniform solve"), so the uniform couplings at `diag(E)`
-/// are the energy step's. It waits on the stream.
+/// The model-space Hamiltonian over the n × n `pairs`, n × n row-major:
+/// `h_rs = ½ (a_rs + a_sr)`, `a_rs = ⟨h1eff − ½ K, dm1⟩ + ½ ⟨(tu|vw),
+/// dm2⟩` over pair (r, s)'s entry, `K_ps = Σ_k (pk|ks)` and dm2
+/// `make_dm123`'s ⟨E_pq E_rs⟩, on the host through the host end:
+/// ⟨c_r|H|c_s⟩ less the core energy every root shares, which the uniform
+/// solve's h less its mean diagonal drops (`pc`'s "The uniform solve"),
+/// symmetric to the bit. It waits on the stream.
 ///
 /// # Errors
 /// `InvalidConfig` for `pairs` not n × n for any n ≥ 1, or a host end
@@ -2945,7 +2947,7 @@ pub fn uniform_f3s(
 /// # Panics
 /// If the host end is not home: an earlier read failed and took it.
 #[track_caller]
-pub fn active_energies<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub fn active_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     pairs: &[EnergyInputs<'_>],
     host: &mut Option<H>,
@@ -2955,20 +2957,20 @@ pub fn active_energies<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let room = host.as_ref().map_or(0, |h| h.len());
     if n == 0 || n * n != pairs.len() || room < a4 {
         return Err(Error::config(format!(
-            "nevpt2 uniform energies: {} pair inputs and a host end of {room} doubles, for n × n \
-             and the {a4} of h2e",
+            "nevpt2 uniform model space: {} pair inputs and a host end of {room} doubles, for n \
+             × n and the {a4} of h2e",
             pairs.len()
         )));
     }
     let a = pairs[0].h1e.len().isqrt();
     let h1e = read(gpu, host, &pairs[0].h1e)?;
     let h2e = read(gpu, host, &pairs[0].h2e)?;
-    (0..n)
-        .map(|r| {
-            let own = &pairs[r * (n + 1)];
-            let dm1 = read(gpu, host, &own.dm1)?;
-            let dm2 = read(gpu, host, &own.dm2)?;
-            let k = exchange(&h2e, a);
+    let k = exchange(&h2e, a);
+    let each: Vec<f64> = pairs
+        .iter()
+        .map(|pair| {
+            let dm1 = read(gpu, host, &pair.dm1)?;
+            let dm2 = read(gpu, host, &pair.dm2)?;
             let one: f64 = (h1e.iter().zip(&k))
                 .zip(&dm1)
                 .map(|((h, k), d)| (h - 0.5 * k) * d)
@@ -2982,7 +2984,10 @@ pub fn active_energies<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 .sum();
             Ok(one + 0.5 * two)
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok((0..n * n)
+        .map(|at| 0.5 * (each[at] + each[(at % n) * n + at / n]))
+        .collect())
 }
 
 /// `K_ps = Σ_k (pk|ks) = Σ_k h2e[p, k, k, s]`, `a × a` row-major.
@@ -3000,20 +3005,20 @@ fn exchange(h2e: &[f64], a: usize) -> Vec<f64> {
 /// C_MN`, C the couplings
 /// [`pc_effective_hamiltonian_uniform`](super::qd::pc_effective_hamiltonian_uniform)
 /// gives for `pairs` (n × n row-major over `blocks` on gpu0, every entry
-/// given, a transition entry's f3ca and f3ac its pair's) at h = diag(E),
-/// E [`active_energies`]' over the same `pairs`, and `w_bar` n × n
+/// given, a transition entry's f3ca and f3ac its pair's) at h
+/// [`active_hamiltonian`]'s over the same `pairs`, and `w_bar` n × n
 /// symmetric: each class by `pc_adjoint::uniform_class_adjoint`, its bars
 /// onto every pair's `bars` (n², the shared fields' and the orbital
-/// energies' onto the first's) and onto Λ (`lambda`), then E's, h̄'s
-/// diagonal, through each root's active energy onto the first's h1e and
-/// h2e bars and the root's own dm1 and dm2 bars. Every bar is added onto.
+/// energies' onto the first's) and onto Λ (`lambda`), then h̄ whole
+/// through each h_rs onto the first's h1e and h2e bars and pair (r, s)'s
+/// dm1 and dm2 bars. Every bar is added onto.
 /// It returns the forward's n² elements. `scratch` and `host` hold
 /// `pc_adjoint::uniform_adjoint_scratch`'s doubles, and `host` `n_act⁴`
 /// besides; `info` and `host_info` one `i32` each.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for `pairs` not n × n,
-/// `w_bar` not n² long or `bars` not one a pair; [`active_energies`]',
+/// `w_bar` not n² long or `bars` not one a pair; [`active_hamiltonian`]'s,
 /// `uniform_class_adjoint`'s, the first class's to fail, and a permute's
 /// failure.
 ///
@@ -3054,16 +3059,7 @@ where
             bars.len()
         )));
     }
-    let energies = active_energies(gpu, pairs, host)?;
-    let h: Vec<f64> = (0..n * n)
-        .map(|at| {
-            if at % (n + 1) == 0 {
-                energies[at / n]
-            } else {
-                0.0
-            }
-        })
-        .collect();
+    let h = active_hamiltonian(gpu, pairs, host)?;
     let given: Vec<&EnergyInputs<'_>> = pairs.iter().collect();
     #[allow(clippy::disallowed_macros, reason = "h̄, n² doubles on the host")]
     let mut h_bar = vec![0.0; n * n];
@@ -3087,63 +3083,70 @@ where
             info,
         )?);
     }
-    // E's bars, h̄'s diagonal, through E_r = ⟨h1e − ½ K, dm1_r⟩ + ½ Σ
-    // h2e[t, v, u, w] dm2_r[t, u, v, w].
+    // h̄ through h_rs = ½ (a_rs + a_sr), a_rs = ⟨h1e − ½ K, dm1_rs⟩ + ½ Σ
+    // h2e[t, v, u, w] dm2_rs[t, u, v, w]: pair (r, s)'s weight ½ (h̄_rs +
+    // h̄_sr).
     let a = counts.act;
     let k = exchange(&read(gpu, host, &pairs[0].h2e)?, a);
     let square = Block::whole(&[a, a]);
     let four = Block::whole(&[a; 4]);
     let swapped = four.permuted(&[0, 2, 1, 3]);
-    for r in 0..n {
-        let e_bar = h_bar[r * (n + 1)];
-        let own = &pairs[r * (n + 1)];
+    // Σ_rs weight_rs dm1_rs, the K term's onto h2e's bar.
+    #[allow(clippy::disallowed_macros, reason = "n_act² doubles on the host")]
+    let mut dm1_sum = vec![0.0; a * a];
+    for (at, pair) in pairs.iter().enumerate() {
+        let e_bar = 0.5 * (h_bar[at] + h_bar[(at % n) * n + at / n]);
         let first = &mut bars[0];
         permute(
             gpu,
             e_bar,
-            (&own.dm1, &square),
+            (&pair.dm1, &square),
             1.0,
             (&mut first.h1e, &square),
         )?;
         permute(
             gpu,
             0.5 * e_bar,
-            (&own.dm2, &swapped),
+            (&pair.dm2, &swapped),
             1.0,
             (&mut first.h2e, &four),
         )?;
-        let mine = &mut bars[r * (n + 1)];
+        let mine = &mut bars[at];
         permute(
             gpu,
             e_bar,
-            (&own.h1e, &square),
+            (&pair.h1e, &square),
             1.0,
             (&mut mine.dm1, &square),
         )?;
         permute(
             gpu,
             0.5 * e_bar,
-            (&own.h2e, &swapped),
+            (&pair.h2e, &swapped),
             1.0,
             (&mut mine.dm2, &four),
         )?;
-        // −½ ⟨K, dm1_r⟩: onto dm1_r's bar and h2e's, on the host.
-        let dm1 = read(gpu, host, &own.dm1)?;
+        // −½ ⟨K, dm1_rs⟩: onto dm1_rs's bar, on the host.
+        let dm1 = read(gpu, host, &pair.dm1)?;
+        for (sum, d) in dm1_sum.iter_mut().zip(&dm1) {
+            *sum += e_bar * d;
+        }
         let mut bar = read(gpu, host, &mine.dm1)?;
         for (b, k) in bar.iter_mut().zip(&k) {
             *b -= 0.5 * e_bar * k;
         }
         put(gpu, host, &mut mine.dm1, bar.into_iter())?;
-        let first = &mut bars[0];
-        let mut bar = read(gpu, host, &first.h2e)?;
-        for (at, b) in bar.iter_mut().enumerate() {
-            let (p, q, r, s) = (at / a.pow(3), (at / (a * a)) % a, (at / a) % a, at % a);
-            if q == r {
-                *b -= 0.5 * e_bar * dm1[p * a + s];
-            }
-        }
-        put(gpu, host, &mut first.h2e, bar.into_iter())?;
     }
+    // and onto h2e's: −½ Σ_rs weight_rs dm1_rs[p, s] δ_qr.
+    let first = &mut bars[0];
+    let mut bar = read(gpu, host, &first.h2e)?;
+    for (at, b) in bar.iter_mut().enumerate() {
+        let (p, q, r, s) = (at / a.pow(3), (at / (a * a)) % a, (at / a) % a, at % a);
+        if q == r {
+            *b -= 0.5 * dm1_sum[p * a + s];
+        }
+    }
+    put(gpu, host, &mut first.h2e, bar.into_iter())?;
     (0..n * n)
         .map(|at| {
             let classes: Vec<pc::ClassEnergy> = columns.iter().map(|of| of[at].clone()).collect();

@@ -359,8 +359,9 @@ the solve's equations are `fb_mcscf::nevpt2::pc`'s "The uniform solve".
   ⟨I|E_ik E_jt E_sr E_qp|J⟩ for real vectors, (I, J)'s f3ac reordered
   plus commutator terms of (tu|vw) and (I, J)'s dm3; f3ac likewise.
   And one call,
-  `pc_effective_hamiltonian_uniform`, over every pair at h = diag(E),
-  the roots' own frame. Per class with an active index it solves one
+  `pc_effective_hamiltonian_uniform`, over every pair at h_rs =
+  ⟨c_r|H|c_s⟩ whole (`qd_adjoint::active_hamiltonian`), diag(E) at
+  the CASCI roots, and turning with them off them. Per class with an active index it solves one
   pencil of order n d where the state-specific theory solves n of order
   d. Its diagonal elements are each root's classes, its totals C, and
   H_eff and its eigensolve are QD's step 4.

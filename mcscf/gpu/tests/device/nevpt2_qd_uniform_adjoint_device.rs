@@ -2,9 +2,10 @@
 //! `pc_effective_hamiltonian_uniform_adjoint` on GPU 0 (tier 4), the
 //! uniform PC-QD-NEVPT2's E[W] = Σ_MN W_MN C_MN run backwards
 //! (`docs/nevpt2.md`, "The uniform perturber space"), at the
-//! `qd_nevpt2_uniform/` goldens' states: `h8_sto3g_sa3_polished`'s
-//! closed-shell SA-3 and `h2o_skew_cation_sto3g_sa3`'s open-shell cation
-//! SA-3, CAS(4,4), each root its committed CASCI vector at the committed
+//! `qd_nevpt2/` goldens' states, each SA-3 at equal weights:
+//! `h8_sto3g_sa3_polished`'s and `h2co_skew_ccpvdz_sa3`'s closed shells,
+//! CAS(4,4) and CAS(4,3), and `h2o_skew_cation_sto3g_sa3`'s open-shell
+//! cation, CAS(4,4), each root its committed CASCI vector at the committed
 //! weights. The goldens commit MO blocks alone, no h over every orbital
 //! nor B_cc and B_vv, so h and B are seeded around them: B the golden
 //! blocks at their corners and seeded B_cc and B_vv of B_aa's size, h the
@@ -17,7 +18,8 @@
 //! goldens'.
 //!
 //! - **(a) ⟨h̄, ḣ⟩ + ⟨Λ, Ḃ⟩ + Σ_r ȳ_r·d_r against the five-point
-//!   difference of E[W]** along one seeded direction a case, at a seeded
+//!   difference of E[W]** along one seeded direction a case but H₂CO
+//!   (`DIFFERENCED`), at a seeded
 //!   symmetric W of trace 1 and one of trace 0: ḣ and each Ḃ_L symmetric
 //!   and unit, each root on the curve `(c_r + t d_r) / ‖c_r + t d_r‖`, d_r
 //!   a seeded direction of the roots' spin (the singlet's projector, the
@@ -26,8 +28,8 @@
 //!   the floor `FLOOR` keeps every dropped count constant over the
 //!   stencil, which the test asserts (`nevpt2_qd_functional_device.rs`'s
 //!   reason). The forward is `uniform_f3s` and
-//!   `pc_effective_hamiltonian_uniform` over `builders`' pairs at h =
-//!   diag(`active_energies`). **The bar**, 1e-7 of the largest term, is the
+//!   `pc_effective_hamiltonian_uniform` over `builders`' pairs at h
+//!   whole, `active_hamiltonian`'s. **The bar**, 1e-7 of the largest term, is the
 //!   state-specific E[W] test's at its step: the stencil's truncation, `h⁴
 //!   E⁽⁵⁾ / 30`, E⁽⁵⁾ growing as the kept metric's smallest eigenvalue to
 //!   the −5th, which the floor bounds, and its rounding, `~ ε |E| / h`;
@@ -35,9 +37,16 @@
 //!   truncation's estimate.
 //! - **The returned elements** are the forward's at the point within
 //!   `SAME` hartree, and the weights' bars one a root and finite.
-//! - **The model space's energies**: `active_energies` over the goldens'
-//!   own pair inputs differ root to root as the goldens' CASCI energies do,
-//!   within `ENERGY` hartree: E_r less the shared core energy.
+//! - **The model space's Hamiltonian**: `active_hamiltonian` over the
+//!   goldens' own pair inputs is diagonal and differs root to root as the
+//!   goldens' CASCI energies do, within `ENERGY` hartree (their CI's
+//!   convergence): E_r less the shared core energy.
+//! - **A rotation of the roots**, a seeded orthogonal R at fixed (h, B),
+//!   moves no QD eigenvalue (H_eff = h + ½ (C + Cᵀ)) by more than
+//!   `ROTATION` hartree: at equal weights γ_SA, so the builders, is
+//!   unmoved, h turns as R h Rᵀ and the union's couplings with it, so
+//!   H_eff turns and its eigenvalues are exact; the bar is the forward's
+//!   rounding, ε |E| times the pencil's conditioning, well under it.
 
 #![allow(
     clippy::disallowed_macros,
@@ -56,20 +65,30 @@ use fb_mcscf::nevpt2::pc::{self, uniform_scratch};
 use fb_mcscf::nevpt2::pc_adjoint::uniform_adjoint_scratch;
 use fb_mcscf::nevpt2::qd::pc_effective_hamiltonian_uniform;
 use fb_mcscf::nevpt2::qd_adjoint::{
-    QdAdjoint, active_energies, arrays_len, builders, pc_effective_hamiltonian_uniform_adjoint,
+    QdAdjoint, active_hamiltonian, arrays_len, builders, pc_effective_hamiltonian_uniform_adjoint,
     qd_adjoint_uniform_streamed, streamed_lens, uniform_f3s, uniform_streamed_scratch,
 };
 use fb_mcscf::nevpt2::sc::Batch;
 
+use crate::common::qd_point::rotation;
 use crate::common::qd_point::{
     OnCard, Point, RDMS, SHARED, case_dir, download, ledger, must, upload,
 };
 use crate::common::{fd, singlet, spin_square};
+use crate::nevpt2_qd_device::uniform_eigenvalues;
 
-/// The two goldens' cases, closed shell then open shell.
-const CASES: [&str; 2] = ["h8_sto3g_sa3_polished", "h2o_skew_cation_sto3g_sa3"];
+/// The goldens' cases, each SA-3 at equal weights: two closed shells
+/// and the open shell.
+const CASES: [&str; 3] = [
+    "h8_sto3g_sa3_polished",
+    "h2co_skew_ccpvdz_sa3",
+    "h2o_skew_cation_sto3g_sa3",
+];
 /// The active electrons of each spin, a case's.
-const SPINS: [(usize, usize); 2] = [(2, 2), (3, 2)];
+const SPINS: [(usize, usize); 3] = [(2, 2), (2, 2), (3, 2)];
+/// Whether a case takes (a): H₂CO's seeded line moves a union mode across
+/// `FLOOR` within the stencil, so its rotation alone is taken.
+const DIFFERENCED: [bool; 3] = [true, false, true];
 /// The seed of h's and B's seeded parts, W and the directions.
 const SEED: u64 = 4876;
 /// h's coupling off its diagonal blocks, before its unit matrix's scale.
@@ -84,8 +103,11 @@ const STEP: f64 = 3.125e-5;
 const DIFFERENCE: f64 = 1e-7;
 /// The adjoint's elements against the forward's, hartree.
 const SAME: f64 = 1e-12;
-/// The energies' differences against the goldens' CASCI ones, hartree.
+/// The energies' differences against the goldens' CASCI ones, and h's
+/// off-diagonal at their roots, hartree.
 const ENERGY: f64 = 1e-10;
+/// A QD eigenvalue's move under a rotation of the roots, hartree.
+const ROTATION: f64 = 1e-10;
 
 /// The adjoint's result, h̄, Λ and ȳ.
 type Adjoint = (
@@ -297,7 +319,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     clippy::too_many_lines,
     reason = "each case's point, its adjoint, its forward and the stencil, in order"
 )]
-fn uniform_e_w_bars_are_the_five_point_difference_at_both_goldens() {
+fn uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_the_roots() {
     fb_ci::check_library().unwrap();
     let books = ledger();
     let budget = books.budget("test");
@@ -305,7 +327,7 @@ fn uniform_e_w_bars_are_the_five_point_difference_at_both_goldens() {
     let gpu = gpu.lock().unwrap();
     let stream = gpu.stream();
 
-    for (case, &(n_alpha, n_beta)) in CASES.iter().zip(&SPINS) {
+    for ((case, &(n_alpha, n_beta)), differenced) in CASES.iter().zip(&SPINS).zip(DIFFERENCED) {
         let dir = case_dir(case);
         let (aa, _) = must(&dir, "B_aa");
         let (cv, _) = must(&dir, "B_cv");
@@ -357,15 +379,23 @@ fn uniform_e_w_bars_are_the_five_point_difference_at_both_goldens() {
             };
             let card = OnCard::new(&budget, stream, &counts, &golden);
             let mut host = Some(budget.pinned::<f64>(0, counts.act.pow(4)));
-            let got = active_energies(&gpu, &card.pairs(&golden), &mut host).unwrap();
+            let got = active_hamiltonian(&gpu, &card.pairs(&golden), &mut host).unwrap();
             for r in 1..n {
-                let miss = ((got[r] - got[0]) - (energies[r] - energies[0])).abs();
+                let miss = ((got[r * (n + 1)] - got[0]) - (energies[r] - energies[0])).abs();
                 assert!(
                     miss <= ENERGY,
                     "{case}: root {r}'s active energy above root 0's misses the CASCI \
                      energies' by {miss:.3e}, over {ENERGY:e}"
                 );
             }
+            let off = (0..n * n)
+                .filter(|at| at % (n + 1) != 0)
+                .fold(0.0_f64, |m, at| m.max(got[at].abs()));
+            println!("{case}: the goldens' h off its diagonal at most {off:.3e}");
+            assert!(
+                off <= ENERGY,
+                "{case}: the goldens' roots couple through H by {off:.3e}, over {ENERGY:e}"
+            );
         }
 
         let (h, b) = point(case, &counts);
@@ -449,7 +479,7 @@ fn uniform_e_w_bars_are_the_five_point_difference_at_both_goldens() {
         let mut host = Some(budget.pinned::<f64>(0, fd_pinned));
         let mut host_info = Some(budget.pinned::<i32>(0, 1));
         let mut info = budget.device::<i32>(0, 1);
-        let mut forward = |h: &[f64], b: &[f64], c: &[f64]| -> Vec<pc::ClassEnergies> {
+        let mut forward = |h: &[f64], b: &[f64], c: &[f64]| -> (Vec<pc::ClassEnergies>, Vec<f64>) {
             let at: [DeviceBuf<f64>; 3] = [h, b, c].map(|x| upload(&budget, stream, x));
             let mut arrays = budget.device::<f64>(0, arrays_len(&f, n).0);
             let mut f3s = budget.device::<f64>(0, 2 * n * (n - 1) * counts.act.pow(6));
@@ -476,12 +506,9 @@ fn uniform_e_w_bars_are_the_five_point_difference_at_both_goldens() {
             )
             .unwrap();
             let pairs = qd.uniform_pairs(&f3s);
-            let e = active_energies(&gpu, &pairs, &mut host).unwrap();
-            let model: Vec<f64> = (0..n * n)
-                .map(|k| if k % (n + 1) == 0 { e[k / n] } else { 0.0 })
-                .collect();
+            let model = active_hamiltonian(&gpu, &pairs, &mut host).unwrap();
             let given: Vec<_> = pairs.into_iter().map(Some).collect();
-            pc_effective_hamiltonian_uniform(
+            let got = pc_effective_hamiltonian_uniform(
                 &gpu,
                 &counts,
                 &qd.blocks(),
@@ -494,7 +521,8 @@ fn uniform_e_w_bars_are_the_five_point_difference_at_both_goldens() {
                 &mut scratch,
                 &mut info,
             )
-            .unwrap()
+            .unwrap();
+            (got, model)
         };
         let e_w = |e: &[pc::ClassEnergies], w: &[f64]| -> f64 {
             e.iter().zip(w).map(|(x, w)| w * x.total).sum()
@@ -504,7 +532,48 @@ fn uniform_e_w_bars_are_the_five_point_difference_at_both_goldens() {
                 .flat_map(|x| x.classes.iter().map(|k| k.dropped))
                 .collect()
         };
-        let at = forward(&h, &b, &c);
+        let (at, model) = forward(&h, &b, &c);
+
+        // The roots turned by a seeded orthogonal R, |r′⟩ = Σ_s R_rs |s⟩,
+        // at fixed (h, B): the QD eigenvalues unmoved.
+        {
+            let turn = rotation(SEED + 8, n);
+            let dim = n_det;
+            let turned: Vec<f64> = (0..n * dim)
+                .map(|k| {
+                    (0..n)
+                        .map(|s| turn[(k / dim) * n + s] * c[s * dim + k % dim])
+                        .sum()
+                })
+                .collect();
+            let (got, model_turned) = forward(&h, &b, &turned);
+            let (before, after) = (
+                uniform_eigenvalues(&model, &at, n),
+                uniform_eigenvalues(&model_turned, &got, n),
+            );
+            let worst = before
+                .iter()
+                .zip(&after)
+                .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+            println!(
+                "{case}: the QD eigenvalues {before:?} move by at most {worst:.3e} under a \
+                 rotation of the roots"
+            );
+            assert!(
+                worst <= ROTATION,
+                "{case}: a rotation of the roots moves a QD eigenvalue by {worst:.3e}, over \
+                 {ROTATION:e}"
+            );
+            assert_eq!(
+                dropped(&got).iter().sum::<usize>(),
+                dropped(&at).iter().sum::<usize>(),
+                "{case}: the rotation keeps the union's dropped counts"
+            );
+        }
+        if !differenced {
+            continue;
+        }
+
         let mut along = |t: f64| {
             let moved = |x: &[f64], d: &[f64]| -> Vec<f64> {
                 x.iter().zip(d).map(|(x, y)| x + t * y).collect()
@@ -514,6 +583,7 @@ fn uniform_e_w_bars_are_the_five_point_difference_at_both_goldens() {
                 &moved(&b, &b_dot),
                 &on_curve(&c, &c_dot, n, t),
             )
+            .0
         };
         let stencil: Vec<Vec<pc::ClassEnergies>> = [-2.0, -1.0, 1.0, 2.0, -4.0, -2.0, 2.0, 4.0]
             .iter()
