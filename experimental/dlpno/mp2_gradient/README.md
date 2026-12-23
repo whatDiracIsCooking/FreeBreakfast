@@ -49,7 +49,7 @@ issue lands.
 | `localize` | the adjoint through the Foster–Boys maximum, `(C_val, dipoles, F_ao) → (C_loc, F_ij)` | central differences at converged LMOs | #5761 |
 | `pairs` | the pair stage backwards | central differences of `frozen`'s pair stage, which the PNO response left out fails | #5762 |
 | `orbitals` | the orbital stage backwards, and `frozen_adjoint`, the whole reverse pass | differences of the frozen energy in the orbitals and the Fock matrix, and of the orbital stage alone | #5763 |
-| `explicit` | the integrals' adjoints contracted with their derivatives | central differences over geometries | #5764 |
+| `explicit` | the integrals' adjoints contracted with their derivatives, a term per integral | differences of the frozen energy over geometries, C held and C following, and the translation sum rule | #5764 |
 | `gradient` | the orbital response and the total | the two gates | #5765 |
 | `src/bin/` | the close-out's tables | run to completion | #5766 |
 
