@@ -109,6 +109,7 @@ mod nevpt2_nac_device;
 mod nevpt2_open_shell_device;
 mod nevpt2_pc_adjoint_device;
 mod nevpt2_pc_couplings_hvp_device;
+mod nevpt2_pc_couplings_second_device;
 mod nevpt2_pc_couplings_walk_device;
 mod nevpt2_pc_cubic_product_device;
 mod nevpt2_pc_device;
