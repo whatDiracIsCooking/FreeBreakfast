@@ -214,6 +214,61 @@ types from a direct `fb-basis`, to the tests' energy, −76.026777804.
 compile time, so a dependent reads this package's molecules wherever it
 runs; its own references are its own.
 
+## Which prototypes take their SCF from here
+
+The survey of `experimental/` (#5683), one row per directory: where its
+Hartree-Fock comes from, whether it builds in the cloud (a cargo package
+that links no GPU, kernel or system library), and whether it can take this
+crate's. Three can, each converted by its own issue of milestone 111, held
+to `### rhf`'s bars (the energy 1e-8 hartree, D 1e-6 of its largest
+element). Two of the three need a new PySCF reference: their committed
+goldens are over the exact four-centre integrals, 2e-5 hartree from the
+fitted energy on water, so the 1e-8 bar cannot hold against them.
+
+| Directory | Its SCF today | Builds in the cloud | From `fb-host-scf`? |
+|-----------|---------------|---------------------|---------------------|
+| `aims` | none | yes | No: trajectories on adiabatic states behind an `Electronic` trait, whose own implementation is the model cone. |
+| `aims-pyscf` | PySCF, in-process: the SA-CASSCF's start | yes, with a Python (its `build.rs` is the interpreter's rpath) | No: it needs an SA-CASSCF, its gradients, couplings and overlaps, all PySCF's. |
+| `blas_workspace_scaling` | none | no, `wwr-sys` | No SCF: a `dtrsm`'s workspace. |
+| `ccsd` | a `free-breakfast` device run: its MO store, `orbitals.npy`, `scf.json` | no, `wwr-sys`, `fb-core-gpu` | No: links. |
+| `conventional_eri_kernel` | none | no, kernels by `build.sh` | No SCF: four ERI kernels timed. |
+| `dag_transitive_closure` | none | no package (Python, HTML) | No SCF: a model of a DAG. |
+| `derivative_pass_share` | none, a seeded Γ | no, `fb-core-gpu` | No SCF: kernels timed. |
+| `diabatization` | none: the caller's state densities, seeded in its tests | yes | No: its densities are a CASSCF's or a CI's states'. |
+| `dlpno` | a PySCF golden (`mp2/reference/data/molecules/<name>/`): C, ε and E(RHF) of the DF-RHF over cc-pVDZ-JKFIT, the pipeline's input | yes, `dlpno/mp2` | **Yes, #5789** (`dlpno/mp2`): the same DF-RHF run by `rhf` on the six molecules, the golden its reference, then DLPNO-MP2 at zero thresholds from the computed orbitals. |
+| `dynamics` | none | yes | No SCF: a model cone. |
+| `faer_blas_lapack` | none | no, its `build.rs` links OpenBLAS | No SCF: eigensolvers timed on S and `(P\|Q)`. |
+| `full_eri_gradient` | a PySCF golden (`reference/data/<system>_density.npy`), the exact-integral RHF | no, `fb-core-gpu` | No: links, and its RHF is over the four-centre integrals, which this crate has not. |
+| `gemm` | none | no, `wwr-sys` | No SCF: a GEMM. |
+| `grid` | a PySCF golden (`tests/data/ks_<name>_dm.npy`), the converged RKS/PBE density E_xc, V_xc and their gradient are evaluated at | yes | **Yes, #5788**: a Kohn-Sham SCF, `ks::vxc` through the hook, which adds `V_xc + K/2` (a pure functional has no exact exchange). Against PySCF's DF-RKS, a new golden: the committed density is over exact J. #5594, which it waited on, is closed. |
+| `handle_ring` | none | no, `wwr-sys` | No SCF: BLAS handles. |
+| `host_scf` | itself | yes | This crate. |
+| `invariant_nevpt2` | PySCF, the start of its DF-SA-CASSCF | no package (Python) | No: Python, and a CASSCF. |
+| `mixed_precision_axpy` | none | no, `wwr-sys` | No SCF: an axpy. |
+| `mixed_precision_gemm` | none | no, `wwr-sys` | No SCF: a GEMM. |
+| `multi_gpu_dsyevd` | none | no, `wwr-sys` | No SCF: an eigensolver. |
+| `one_electron_combined` | none | yes | No SCF: integrals against `fb-integrals-host`'s. |
+| `one_electron_d3` | none, seeded matrices | yes | No SCF: derivative integrals against central differences. |
+| `one_electron_d4` | none, seeded matrices | yes | No SCF: as `one_electron_d3`. |
+| `one_electron_gradients` | none, seeded matrices | yes | No SCF: as `one_electron_d3`. |
+| `one_electron_hessians` | none, seeded matrices | yes | No SCF: as `one_electron_d3`. |
+| `optimize_df_rhf_gradient` | none | no package (`plan.html`) | No SCF: a plan. |
+| `optimize_nuclear_hessian` | a `free-breakfast` device run (`orbitals.npy`, `orbital_energies.npy`); its `probe/` runs PySCF's DF-RHF | no, `fb-core-gpu`, `fb-scf` | No: the package links, and the probe is Python. |
+| `ozaki2_int8` | none | no, `wwr-sys` | No SCF: a GEMM. |
+| `raspt2` | PySCF, the start of its RASCI and RASSCF | no package (Python) | No: Python, and a RASSCF. |
+| `rayon_npy` | none | yes | No SCF: file writes. |
+| `rayon_npy_direct` | none | yes | No SCF: file writes. |
+| `rayon_npy_mmap` | none | yes | No SCF: file writes. |
+| `rdm3_digests` | a `free-breakfast` device run's CASSCF root, beside random vectors | no, `fb-core-gpu`, `fb-ci` | No: links, and a CASSCF. |
+| `relativistic` | PySCF goldens: the RHF energies over the X2C, `AtomicX` and DLU core Hamiltonians (`reference/data/{x2c,dlu}/summary.json`), the X2C-RHF densities of its two gradient comparisons, and the RHF under `spin_states`' CASCI | yes | **Yes, #5787**: `rhf` over each core Hamiltonian, by the `core` argument, on water, H2S and HBr. Against PySCF's DF-RHF, a new golden: the committed energies are over exact integrals. The CASCI states stay golden (no CASCI here), and so does HI (no iodine in cc-pVDZ-JKFIT). |
+| `rocblas_gfx1200` | none | no, hipBLAS by `run.sh` | No SCF: two rocBLAS faults. |
+| `sad_factor` | none; the SAD stamps' atomic SCF is `fb-stamps`' | yes | No molecular SCF: it factors the guess `rhf` starts from. |
+| `scattering` | PySCF, the start of its SA-CASSCF | no package (Python) | No: Python, and a CASSCF. |
+| `step_redundancy` | `free-breakfast` device runs | no package (Python over the binary) | No: it times the binary's CASSCF on a card. |
+| `step_tolerances` | `free-breakfast` device runs | no package (Python over the binary) | No: as `step_redundancy`. |
+| `subflow` | none | yes | No SCF: a model of the step DAG. |
+| `zvector_solves` | `fb-steps` device runs' SA-CASSCF | no, `fb-core-gpu`, `fb-mcscf` | No: links, and a CASSCF. |
+
 ## Running it
 
 In this directory:
