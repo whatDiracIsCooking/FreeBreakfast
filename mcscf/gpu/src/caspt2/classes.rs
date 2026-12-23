@@ -1,19 +1,22 @@
-//! The classes whose blocks need at most the 3-RDM, Sijrs, Sijr, Srsi, Srs
-//! and Sij (`docs/caspt2.md`, "The classes"): each one's metric S and Fock
-//! block A ([`class_block`]), and its uncoupled energy and amplitudes
-//! ([`class_energy`]), over a state's [`Inputs`].
+//! The eight classes (`docs/caspt2.md`, "The classes"): each one's metric
+//! S and Fock block A ([`class_block`]), and its uncoupled energy and
+//! amplitudes ([`class_energy`]), over a state's [`Inputs`].
 //!
 //! **S, b and the walk are PC-NEVPT2's** (`nevpt2::pc`, "The solve"): the
 //! metric's intermediates by `nevpt2::intermediates::make`, its regrouping,
 //! cut and eigenbasis by PC's solve, and the right-hand side walked over
-//! the external slabs a batch at a time into `y_t = Tᵀ x_t` and finished
-//! by PC's finish, so a class's basis, its tuples' order and its weights
-//! (Sijr's and Srsi's `2 direct − exchange`, Srs's and Sij's ½) are PC's.
-//! Only K changes: the solve reads A in its place. The oracle's metric at
-//! a tuple of distinct external indices, its direct block, is 2 S for
-//! Sijr and Srsi and S for Srs and Sij; the exchange block is −½ of the
-//! direct one in each, so the ± blocks are multiples of one S and one
-//! solve serves both, which is what PC's weights sum.
+//! the external slabs a batch at a time into `y_t = Tᵀ x_t + t1ᵀ h1_t`
+//! and finished by PC's finish, so a class's basis, its tuples' order and
+//! its weights (Sijr's and Srsi's `2 direct − exchange`, Srs's and Sij's
+//! ½) are PC's. Only K changes: the solve reads A in its place. The
+//! oracle's metric at a tuple of distinct external indices, its direct
+//! block, is 2 S for Sijr and Srsi and S for the rest; the exchange block
+//! is −½ of the direct one in each paired class, so the ± blocks are
+//! multiples of one S and one solve serves both, which is what PC's
+//! weights sum. The one-body rows h1_t of Sr, Si and Sir are PC's
+//! `h1e_v_*` out of [`Inputs::inactive`]: F^I's virtual–active block less
+//! `Σ_b (rb|ba)` over B_va and B_aa, and its active–core and virtual–core
+//! blocks.
 //!
 //! **A** (`docs/caspt2.md`, "The classes") is S's RDM expression with
 //! each `⟨X⟩` replaced by `⟨X F⟩` and each constant by E0^act, less
@@ -26,14 +29,26 @@
 //! ```
 //!
 //! which is `make_transition` of S's intermediates at overlap 0 (its rows
-//! of δ alone scaled by the overlap), d1′ and d2′ in place of dm1 and dm2.
+//! of δ alone scaled by the overlap), d1′ and d2′ in place of dm1 and dm2;
+//! Sr's, Si's and Sir's S has no row of δ alone, and theirs is PC's
+//! regrouping of S over d1′, d2′ and
+//!
+//! ```text
+//! d3′ = dm4f − E0^act dm3
+//! ```
+//!
 //! The dressing `Σ_λ s_λ Σ_w f_{q_λ w} S_{P, Q[q_λ → w]}` acts on Ω_Q's
 //! active labels, S's column indices: created into (+1) by Sijr's one
-//! and Sij's two, annihilated from (−1) by Srsi's one and Srs's two. Each
-//! is one gemm over S against f_tu, its first label of two a strided
-//! batch. A is left unsymmetrized; the solve symmetrizes it. Sijrs has no
-//! active label: S is 1 a function, A is 0, and its energy is SC's over
-//! the canonical orbital energies.
+//! and Sij's two, annihilated from (−1) by Srsi's one and Srs's two. PC's
+//! column `(a, b, c)` of Sr is `E_rb E_ac`, of Si `E_bi E_ac`, so their
+//! signs are `(+, −, −)` and `(+, +, −)`; Sir's `(a, b)` in either block
+//! is `E_ri E_ab` or `E_ai E_rb`, `(+, −)`. Each label is one gemm over S
+//! against f_tu, the last plain and any other a strided batch over the
+//! columns before it. A is left unsymmetrized; the solve symmetrizes it.
+//! Sir's A keeps S's block pattern, `[2 Z, −Z; −Z, W]`, so PC's solve
+//! reads Z and W where it reads a12 and a13. Sijrs has no active label: S
+//! is 1 a function, A is 0, and its energy is SC's over the canonical
+//! orbital energies.
 //!
 //! **The denominators** are `λ_k + Δ_t`, λ A's eigenvalues over S's kept
 //! range and Δ_t the tuple's virtual less its core orbital energies, the
@@ -45,7 +60,7 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::le;
-use fb_core_gpu::budget::widest;
+use fb_core_gpu::budget::{PinnedBuf, widest};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
     syevd_lwork,
@@ -61,22 +76,27 @@ use crate::nevpt2::sc::{self, Batch, Class, EnergyInputs};
 use crate::{OP_N, OP_T};
 
 /// The metric's intermediates of a class, each after those it reads: the
-/// last is S itself, or (Srs's) S's regrouping source; Srsi's S is dm1.
+/// last is S itself, or (Srs's) S's regrouping source; Srsi's S is dm1,
+/// Sr's dm3 and Sir's dm1 and dm2, regrouped.
 fn metric(class: Class) -> &'static [Intermediate] {
     match class {
         Class::Sijr => &[Intermediate::Hdm1],
         Class::Srs => &[Intermediate::Rm2],
         Class::Sij => &[Intermediate::Dm2b, Intermediate::Hdm2],
+        Class::Si => &[Intermediate::Dm3H, Intermediate::Dm2H],
         _ => &[],
     }
 }
 
-/// The intermediate PC's solve reads as K, which here is A.
+/// The intermediate PC's solve reads as K, which here is A; Sir's reads
+/// two, Z and W (the module's "A").
 fn dyall(class: Class) -> Intermediate {
     match class {
         Class::Sijr => Intermediate::A3,
         Class::Srsi => Intermediate::K27,
         Class::Srs => Intermediate::A7,
+        Class::Sr => Intermediate::A16,
+        Class::Si => Intermediate::A22,
         _ => Intermediate::A9,
     }
 }
@@ -89,35 +109,88 @@ fn labels(class: Class) -> &'static [f64] {
         Class::Srsi => &[-1.0],
         Class::Srs => &[-1.0, -1.0],
         Class::Sij => &[1.0, 1.0],
-        _ => &[],
+        Class::Sr => &[1.0, -1.0, -1.0],
+        Class::Si => &[1.0, 1.0, -1.0],
+        Class::Sir => &[1.0, -1.0],
+        Class::Sijrs => &[],
     }
 }
 
 /// Whether A reads d2′, dm3f less E0^act dm2.
 fn reads_dm3(class: Class) -> bool {
-    matches!(class, Class::Srs | Class::Sij)
+    matches!(class, Class::Srs | Class::Sij | Class::Si | Class::Sir)
 }
 
-/// `class` is one of this module's five.
+/// Whether A reads d3′, dm4f less E0^act dm3.
+fn reads_dm4f(class: Class) -> bool {
+    matches!(class, Class::Sr | Class::Si)
+}
+
+/// Whether S, A or b reads dm3: the contracts'.
+fn needs_dm3(class: Class) -> bool {
+    reads_dm3(class) || reads_dm4f(class)
+}
+
+/// `inputs` hold what `class` reads: dm4f for Sr and Si.
 ///
 /// # Errors
-/// `InvalidConfig` naming Sr, Si or Sir, whose A reads dm4f.
-fn built(class: Class) -> Result<()> {
-    match class {
-        Class::Sijrs | Class::Sijr | Class::Srsi | Class::Srs | Class::Sij => Ok(()),
-        _ => Err(Error::config(format!(
-            "caspt2 {class:?}: its Fock block reads dm4f, which this module does not take"
-        ))),
+/// `InvalidConfig` naming the class when they hold no dm4f.
+fn held(class: Class, inputs: &Inputs<'_>) -> Result<()> {
+    if reads_dm4f(class) && inputs.space.counts.act > 0 && inputs.dm4f.is_none() {
+        return Err(Error::config(format!(
+            "caspt2 {class:?}: its Fock block reads dm4f, and the inputs hold none"
+        )));
     }
+    Ok(())
+}
+
+/// The doubles of the class's one-body rows, PC's `h1e_v_*`: Sr's
+/// `n_virt × n_act`, Si's `n_act × n_core`, Sir's `n_virt × n_core`.
+fn rows_len(class: Class, c: &Counts) -> usize {
+    match class {
+        Class::Sr => c.virt * c.act,
+        Class::Si => c.act * c.core,
+        Class::Sir => c.virt * c.core,
+        _ => 0,
+    }
+}
+
+/// The extents of B_va, B_aa and Sr's rows, which `Σ_b (rb|ba)` reads.
+fn rows_blocks(c: &Counts) -> [Block; 3] {
+    [
+        Block::whole(&[c.virt, c.act, c.aux]),
+        Block::whole(&[c.act, c.act, c.aux]),
+        Block::whole(&[c.virt, c.act]),
+    ]
+}
+
+/// The contraction of Sr's `Σ_b (rb|ba)`.
+const SR_EXCHANGE: &str = "rbq,baq->ra";
+
+/// The doubles of scratch the one-body rows take: Sr's contraction.
+///
+/// # Errors
+/// `InvalidConfig` for a contraction past the BLAS's 32-bit dispatch.
+fn rows_scratch(class: Class, c: &Counts) -> Result<usize> {
+    if class != Class::Sr || c.virt * c.act == 0 {
+        return Ok(0);
+    }
+    let [va, aa, out] = rows_blocks(c);
+    Ok(contract_bytes(SR_EXCHANGE, &va, &aa, &out)?.div_ceil(size_of::<f64>()))
 }
 
 /// The front of a class's scratch: the zeros every field of its
 /// `EnergyInputs` that nothing here reads points at
 /// (`max(n_act⁴, n_virt n_act, n_act n_core, n_virt n_core)`), δ, f_tu
-/// and d1′ (`n_act²` each), and d2′ (`n_act⁴`, Srs's and Sij's).
+/// and d1′ (`n_act²` each), d2′ (`n_act⁴`, where A reads dm3), d3′
+/// (`n_act⁶`, Sr's and Si's) and the one-body rows.
 fn front_len(class: Class, c: &Counts) -> usize {
     let n = c.act;
-    zeros_len(c) + 3 * n * n + usize::from(reads_dm3(class)) * n.pow(4)
+    zeros_len(c)
+        + 3 * n * n
+        + usize::from(reads_dm3(class)) * n.pow(4)
+        + usize::from(reads_dm4f(class)) * n.pow(6)
+        + rows_len(class, c)
 }
 
 /// The zeros of [`front_len`].
@@ -135,12 +208,21 @@ fn made_len(class: Class, n: usize) -> usize {
 
 /// The doubles building S and A takes past the made intermediates: the
 /// intermediates once more over d1′ and d2′, and the most any one's
-/// build takes.
-fn build_len(class: Class, n: usize) -> Result<usize> {
+/// build takes or, for Sr, Si and Sir, PC's regrouping of S over S₁'s
+/// `d n1`, Sir's `n_act⁴` of S₂₂ and the regrouping's own.
+fn build_len(class: Class, c: &Counts) -> Result<usize> {
+    let n = c.act;
     let most = metric(class)
         .iter()
         .try_fold(0, |most, m| Ok::<_, Error>(most.max(m.scratch(n)?)))?;
-    Ok(made_len(class, n) + most)
+    let regroup = if pc::one_body(class).is_some() {
+        let d = pc::sizes(class, c).0;
+        let s22 = usize::from(class == Class::Sir) * n.pow(4);
+        d * pc::n1(class, n) + s22 + pc::regroup_scratch(class, n)?
+    } else {
+        0
+    };
+    Ok(made_len(class, n) + most.max(regroup))
 }
 
 /// The device doubles of scratch [`class_block`] takes for `class` over
@@ -155,18 +237,17 @@ fn build_len(class: Class, n: usize) -> Result<usize> {
 /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
 /// assert_eq!(block_scratch(Class::Sijrs, &counts).unwrap(), 0);
 /// assert!(block_scratch(Class::Sij, &counts).unwrap() > block_scratch(Class::Sijr, &counts).unwrap());
+/// assert!(block_scratch(Class::Sr, &counts).unwrap() > 4_usize.pow(6));
 /// ```
 ///
 /// # Errors
-/// `InvalidConfig` for Sr, Si or Sir, whose A reads dm4f; an
-/// intermediate's refusal of its size.
+/// An intermediate's refusal of its size.
 pub fn block_scratch(class: Class, counts: &Counts) -> Result<usize> {
-    built(class)?;
     let n = counts.act;
     if class == Class::Sijrs || n == 0 {
         return Ok(0);
     }
-    Ok(front_len(class, counts) + made_len(class, n) + build_len(class, n)?)
+    Ok(front_len(class, counts) + made_len(class, n) + build_len(class, counts)?)
 }
 
 /// A class's walk at a batch: its step and its scratch.
@@ -181,6 +262,16 @@ struct Plan {
 fn empty(class: Class, c: &Counts) -> bool {
     let (d, extent) = pc::sizes(class, c);
     class != Class::Sijrs && (d == 0 || pc::tuples(class, c, extent) == 0)
+}
+
+/// The one-body rows of a batch `[b0, b0 + nb)` of `class`'s batch axis,
+/// as a block of the class's rows ([`rows_len`]).
+fn rows_block(class: Class, c: &Counts, b0: usize, nb: usize) -> Block {
+    match class {
+        Class::Sr => Block::of(&[c.virt, c.act], &[b0, 0], &[nb, c.act]),
+        Class::Si => Block::of(&[c.act, c.core], &[0, b0], &[c.act, nb]),
+        _ => Block::of(&[c.virt, c.core], &[b0, 0], &[nb, c.core]),
+    }
 }
 
 /// `class`'s walk over `c` at a batch of `width` (0 the whole extent),
@@ -210,7 +301,8 @@ fn plan(class: Class, c: &Counts, width: usize, lwork: usize) -> Result<Plan> {
             pinned: 0,
         });
     }
-    let solve = 7 * d * d + 3 * d + lwork.max(pc::regroup_scratch(class, n)?);
+    let n1 = pc::n1(class, n);
+    let solve = 7 * d * d + 3 * d + d * n1 + lwork.max(pc::regroup_scratch(class, n)?);
     let y = pc::shares(class) * pc::tuples(class, c, step) * d;
     let out = Block::whole(&pc::y_dims(class, c, step, d));
     let t = Block::whole(&pc::t_dims(class, n, d));
@@ -223,7 +315,15 @@ fn plan(class: Class, c: &Counts, width: usize, lwork: usize) -> Result<Plan> {
             .max(block.scratch(c, step))
             .max(bytes.div_ceil(size_of::<f64>()));
     }
-    let region = build_len(class, n)?.max(solve).max(y + slabs + most);
+    if let Some(spec) = pc::one_body(class) {
+        let t1 = Block::whole(&pc::t1_dims(class, n, d));
+        let bytes = contract_bytes(spec, &rows_block(class, c, 0, step), &t1, &out)?;
+        most = most.max(bytes.div_ceil(size_of::<f64>()));
+    }
+    let region = build_len(class, c)?
+        .max(solve)
+        .max(y + slabs + most)
+        .max(rows_scratch(class, c)?);
     Ok(Plan {
         step,
         device: front + made_len(class, n) + 3 * d * d + region,
@@ -234,13 +334,17 @@ fn plan(class: Class, c: &Counts, width: usize, lwork: usize) -> Result<Plan> {
 /// The `(device, pinned)` doubles of scratch [`class_energy`] takes for
 /// `class` over `counts` at `batch` ([`Batch::Budget`]'s least, a batch
 /// of one), `lwork` syevd's work at every order up to the class's basis
-/// (`n_act` for Sijr and Srsi, `n_act²` for Srs and Sij):
+/// (`n_act` for Sijr and Srsi, `n_act²` for Srs and Sij, `n_act³` for Sr
+/// and Si, `2 n_act²` for Sir):
 /// `fb_core_gpu::device::syevd_lwork(1..=d, …)`. On gpu0: the front (the
-/// zeros, δ, f_tu, d1′, d2′), the metric's intermediates, S, A and T,
-/// then the largest of their build, PC's solve and the walk (its `y`, its
-/// slabs and their contraction); pinned, U, `y` or δ. Sijrs's is the
-/// front and `sc::scratch`'s. Beside them [`class_energy`] takes one
-/// `i32` on gpu0 and one pinned, the eigensolves' flag.
+/// zeros, δ, f_tu, d1′, d2′, d3′, the one-body rows), the metric's
+/// intermediates, S, A and T, then the largest of their build, PC's solve,
+/// the walk (its `y`, its slabs and their contraction) and the one-body
+/// rows' contraction; pinned, U, `y` or δ. Sijrs's is the front and
+/// `sc::scratch`'s. Beside them [`class_energy`] takes one `i32` on gpu0
+/// and one pinned, the eigensolves' flag. Sr's and Si's `n_act⁶` d3′ and
+/// `d² = n_act⁶` matrices are counted here, so a budget that cannot hold
+/// them refuses the class before anything is allocated.
 ///
 /// ```
 /// use fb_mcscf::caspt2::classes::class_scratch;
@@ -252,18 +356,18 @@ fn plan(class: Class, c: &Counts, width: usize, lwork: usize) -> Result<Plan> {
 /// let (one, _) = class_scratch(Class::Srs, &counts, Batch::Width(1), 64).unwrap();
 /// assert!(one <= whole);
 /// assert_eq!(class_scratch(Class::Srs, &counts, Batch::Budget, 64).unwrap().0, one);
+/// let (sr, _) = class_scratch(Class::Sr, &counts, Batch::Width(0), 64).unwrap();
+/// assert!(sr > 8 * 3_usize.pow(6));
 /// ```
 ///
 /// # Errors
-/// `InvalidConfig` for Sr, Si or Sir, whose A reads dm4f, or for a
-/// contraction past the BLAS's 32-bit dispatch.
+/// `InvalidConfig` for a contraction past the BLAS's 32-bit dispatch.
 pub fn class_scratch(
     class: Class,
     counts: &Counts,
     batch: Batch,
     lwork: usize,
 ) -> Result<(usize, usize)> {
-    built(class)?;
     let width = match batch {
         Batch::Width(w) => w,
         Batch::Budget => 1,
@@ -303,10 +407,10 @@ fn fit(class: Class, c: &Counts, batch: Batch, lwork: usize, room: (usize, usize
     Ok(plan)
 }
 
-/// The front of `scratch` ([`front_len`]) filled for the state `inputs`:
-/// the zeros, δ up through `host` (at least `n_act²` doubles), f_tu out
-/// of the state's f, and d1′ and d2′ (the module's "A"), E0^act the
-/// state's.
+/// The front of `scratch` ([`front_len`]) filled for the state `inputs`,
+/// but its one-body rows ([`fill_rows`]): the zeros, δ up through `host`
+/// (at least `n_act²` doubles), f_tu out of the state's f, and d1′, d2′
+/// and d3′ (the module's "A"), E0^act the state's.
 #[track_caller]
 fn fill_front<H>(
     gpu: &GpuResources,
@@ -324,7 +428,9 @@ where
     let (mut zeros, mut rest) = split_at_mut(front, zeros_len(&c));
     let (mut delta, mut rest) = split_at_mut(&mut rest, n * n);
     let (mut f_act, mut rest) = split_at_mut(&mut rest, n * n);
-    let (mut d1, mut d2) = split_at_mut(&mut rest, n * n);
+    let (mut d1, mut rest) = split_at_mut(&mut rest, n * n);
+    let (mut d2, mut rest) = split_at_mut(&mut rest, usize::from(reads_dm3(class)) * n.pow(4));
+    let mut d3 = part_mut(&mut rest, 0, usize::from(reads_dm4f(class)) * n.pow(6));
     on.zero(&mut zeros)?;
     let mut end = crate::home(host, "caspt2's");
     for (k, to) in end[..n * n].iter_mut().enumerate() {
@@ -345,23 +451,90 @@ where
     )?;
     // d1′ = dm2 f − E0^act dm1 and d2′ = dm3 f − E0^act dm2, each a gemv
     // over f_tu: row-major dm[·, wx] is the column-major n_act² × · it
-    // reads transposed. In range: n_act⁴ is within a basis of n_act² the
-    // solve dispatches.
-    let (n2, n4) = ((n * n) as i32, n.pow(4) as i32);
+    // reads transposed; d3′ = dm4f − E0^act dm3, one geam over n_act³ ×
+    // n_act³. In range: n_act⁴ is within a basis of n_act² the solve
+    // dispatches, and n_act³ is Sr's and Si's basis.
+    let (n2, n3, n4) = ((n * n) as i32, n.pow(3) as i32, n.pow(4) as i32);
     on.copy_device(&mut d1, &inputs.dm1)?;
     gpu.gemv(OP_T, n2, n2, 1.0, &inputs.dm2, n2, &f_act, -e0_act, &mut d1)?;
     if reads_dm3(class) {
         on.copy_device(&mut d2, &inputs.dm2)?;
         gpu.gemv(OP_T, n2, n4, 1.0, &inputs.dm3, n2, &f_act, -e0_act, &mut d2)?;
     }
+    if let (true, Some(dm4f)) = (reads_dm4f(class), inputs.dm4f) {
+        gpu.geam(
+            OP_N,
+            OP_N,
+            n3,
+            n3,
+            1.0,
+            &dm4f,
+            n3,
+            -e0_act,
+            &inputs.dm3,
+            n3,
+            &mut d3,
+            n3,
+        )?;
+    }
+    Ok(())
+}
+
+/// The one-body rows at the end of a filled `front`, PC's `h1e_v_*` of
+/// `class` out of F^I (the module's "S, b and the walk"); `work` Sr's
+/// contraction's scratch ([`rows_scratch`]).
+#[track_caller]
+fn fill_rows(
+    gpu: &GpuResources,
+    class: Class,
+    inputs: &Inputs<'_>,
+    front: &mut impl DeviceSliceMut<f64>,
+    work: &mut impl DeviceSliceMut<f64>,
+) -> Result<()> {
+    let c = inputs.space.counts;
+    let len = rows_len(class, &c);
+    if len == 0 {
+        return Ok(());
+    }
+    let at = front_len(class, &c) - len;
+    let mut rows = part_mut(front, at, len);
+    let space = inputs.space;
+    // F^I is symmetric: each block read as its transpose's.
+    let (from, dims) = match class {
+        Class::Sr => (FockBlock::ActiveVirtual, [c.virt, c.act]),
+        Class::Si => (FockBlock::CoreActive, [c.act, c.core]),
+        _ => (FockBlock::CoreVirtual, [c.virt, c.core]),
+    };
+    let from = space.block(from).permuted(&[1, 0]);
+    permute(
+        gpu,
+        1.0,
+        (&inputs.inactive, &from),
+        0.0,
+        (&mut rows, &Block::whole(&dims)),
+    )?;
+    if class == Class::Sr {
+        let [va, aa, out] = rows_blocks(&c);
+        let blocks = &inputs.blocks;
+        contract(
+            gpu,
+            -1.0,
+            SR_EXCHANGE,
+            (&blocks.va, &va),
+            (&blocks.aa, &aa),
+            1.0,
+            (&mut rows, &out),
+            work,
+        )?;
+    }
     Ok(())
 }
 
 /// The state's arrays as SC's and PC's functions take them, out of a
-/// filled `front` ([`fill_front`]), and what S and A are built from: dm1,
-/// dm2 and dm3 the state's, δ the identity, the correlated core's and the
-/// virtuals' canonical energies, and every field nothing here reads the
-/// front's zeros.
+/// filled `front` ([`fill_front`], [`fill_rows`]), and what S and A are
+/// built from: dm1, dm2 and dm3 the state's, δ the identity, the
+/// correlated core's and the virtuals' canonical energies, the class's
+/// one-body rows, and every field nothing here reads the front's zeros.
 fn read_front<'f>(
     class: Class,
     inputs: &Inputs<'f>,
@@ -371,12 +544,15 @@ fn read_front<'f>(
     let n = c.act;
     let z = zeros_len(&c);
     let zeros = |len: usize| part(front, 0, len);
+    let len = rows_len(class, &c);
+    let rows = part(front, front_len(class, &c) - len, len);
+    let row = |of: Class, len: usize| if class == of { rows } else { zeros(len) };
     let of = EnergyInputs {
         h1e: zeros(n * n),
         h2e: zeros(n.pow(4)),
-        h1e_v_sr: zeros(c.virt * n),
-        h1e_v_si: zeros(n * c.core),
-        h1e_v_sir: zeros(c.virt * c.core),
+        h1e_v_sr: row(Class::Sr, c.virt * n),
+        h1e_v_si: row(Class::Si, n * c.core),
+        h1e_v_sir: row(Class::Sir, c.virt * c.core),
         dm1: inputs.dm1,
         dm2: inputs.dm2,
         dm3: inputs.dm3,
@@ -386,14 +562,15 @@ fn read_front<'f>(
         e_core: &inputs.canonical.e_core[inputs.space.frozen..],
         e_virt: &inputs.canonical.e_virt,
     };
+    let (d2_len, d3_len) = (
+        usize::from(reads_dm3(class)) * n.pow(4),
+        usize::from(reads_dm4f(class)) * n.pow(6),
+    );
     let connected = Connected {
         f_act: part(front, z + n * n, n * n),
         d1: part(front, z + 2 * n * n, n * n),
-        d2: part(
-            front,
-            z + 3 * n * n,
-            usize::from(reads_dm3(class)) * n.pow(4),
-        ),
+        d2: part(front, z + 3 * n * n, d2_len),
+        d3: part(front, z + 3 * n * n + d2_len, d3_len),
     };
     (of, connected)
 }
@@ -431,22 +608,44 @@ fn make_list(
     Ok(())
 }
 
-/// What S and A are built from, on gpu0: f_tu (`n_act²`), d1′ (`n_act²`)
-/// and d2′ (`n_act⁴`, empty where A reads none).
+/// What S and A are built from, on gpu0: f_tu (`n_act²`), d1′ (`n_act²`),
+/// d2′ (`n_act⁴`) and d3′ (`n_act⁶`), each empty where A reads none.
 struct Connected<'a> {
     f_act: Part<'a, f64>,
     d1: Part<'a, f64>,
     d2: Part<'a, f64>,
+    d3: Part<'a, f64>,
+}
+
+/// `which` of `list`'s intermediates, laid in order at the head of
+/// `made`.
+fn made_part<'m>(
+    list: &[Intermediate],
+    n: usize,
+    made: &'m impl DeviceSlice<f64>,
+    which: Intermediate,
+) -> Part<'m, f64> {
+    let at: usize = list
+        .iter()
+        .take_while(|m| **m != which)
+        .map(|m| m.len(n))
+        .sum();
+    part(made, at, which.len(n))
 }
 
 /// S and A of `class` (the module's "A"), row-major `d × d`, into `s` and
 /// `a`, and the metric's intermediates of the state into `made`, from
 /// `of` (the state's) and `connected`; `work` the builds' scratch
 /// ([`build_len`]).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the class, its two sources and its four tenants"
+)]
 #[track_caller]
 fn build(
     gpu: &GpuResources,
     class: Class,
+    counts: &Counts,
     of: &EnergyInputs<'_>,
     connected: &Connected<'_>,
     made: &mut impl DeviceSliceMut<f64>,
@@ -454,7 +653,7 @@ fn build(
     work: &mut impl DeviceSliceMut<f64>,
 ) -> Result<()> {
     let f_act = connected.f_act;
-    let n = f_act.len().isqrt();
+    let n = counts.act;
     let on = gpu.stream();
     let list = metric(class);
     let made_len: usize = list.iter().map(|m| m.len(n)).sum();
@@ -462,22 +661,35 @@ fn build(
     let (mut primed, mut rest) = split_at_mut(work, made_len);
     let over = EnergyInputs {
         dm1: connected.d1,
-        dm2: connected.d2,
+        dm2: if connected.d2.is_empty() {
+            of.dm2
+        } else {
+            connected.d2
+        },
+        dm3: if connected.d3.is_empty() {
+            of.dm3
+        } else {
+            connected.d3
+        },
         ..*of
     };
     make_list(gpu, list, n, (of, false), made, &mut rest)?;
     make_list(gpu, list, n, (&over, true), &mut primed, &mut rest)?;
-    let (made, primed) = (
-        part(&*made, made_len - last, last),
-        part(&primed, made_len - last, last),
-    );
     // S and A's first two terms, regrouped as PC's solve regroups.
     match class {
+        Class::Sr | Class::Si | Class::Sir => {
+            regroup(gpu, class, counts, of, &*made, s, &mut rest)?;
+            regroup(gpu, class, counts, &over, &primed, a, &mut rest)?;
+        }
         Class::Srsi => {
             on.copy_device(s, &of.dm1)?;
             on.copy_device(a, &connected.d1)?;
         }
         Class::Srs => {
+            let (made, primed) = (
+                part(&*made, made_len - last, last),
+                part(&primed, made_len - last, last),
+            );
             // S[pq, ab] = rm2[p, q, b, a].
             let from = Block::whole(&[n; 4]).permuted(&[0, 1, 3, 2]);
             let to = Block::whole(&[n; 4]);
@@ -485,41 +697,84 @@ fn build(
             permute(gpu, 1.0, (&primed, &from), 0.0, (a, &to))?;
         }
         _ => {
+            let (made, primed) = (
+                part(&*made, made_len - last, last),
+                part(&primed, made_len - last, last),
+            );
             on.copy_device(s, &made)?;
             on.copy_device(a, &primed)?;
         }
     }
-    // The dressing over S's columns. The last label: row-major
-    // A[·, b] += s Σ_w S[·, w] f[w, b], column-major f Sᶜ over S's
-    // d² / n_act rows. Srs's and Sij's first: per row P of S,
-    // A[P, a, b] += s Σ_w S[P, w, b] f[w, a], column-major S_Pᶜ f, a
-    // strided batch over P. In range: d² fits the dispatch (`connect`).
+    // The dressing over S's columns, a label at a time, `inner` the
+    // columns after it. The last: row-major A[·, b] += s Σ_w S[·, w]
+    // f[w, b], column-major f Sᶜ over S's d² / n_act rows. Any other: per
+    // run of the columns before it, A[·, a, ·] += s Σ_w S[·, w, ·] f[w, a],
+    // column-major S_Pᶜ f, a strided batch of d² / (n_act inner). In range:
+    // d² fits the dispatch (`connect`).
     let signs = labels(class);
     let d = s.len().isqrt();
-    let (ni, di, rows) = (n as i32, d as i32, (d * d / n) as i32);
+    let ni = n as i32;
     let s = part(&*s, 0, d * d);
-    gpu.gemm(
-        OP_N,
-        OP_N,
-        ni,
-        rows,
-        ni,
-        signs[signs.len() - 1],
-        &f_act,
-        ni,
-        &s,
-        ni,
-        1.0,
-        a,
-        ni,
-    )?;
-    if signs.len() == 2 {
-        let n2 = (n * n) as i64;
-        gpu.gemm_strided_batched(
-            OP_N, OP_N, ni, ni, ni, signs[0], &s, ni, n2, &f_act, ni, 0, 1.0, a, ni, n2, di,
-        )?;
+    for (k, &sign) in signs.iter().enumerate() {
+        let inner = n.pow((signs.len() - 1 - k) as u32);
+        if inner == 1 {
+            let rows = (d * d / n) as i32;
+            gpu.gemm(
+                OP_N, OP_N, ni, rows, ni, sign, &f_act, ni, &s, ni, 1.0, a, ni,
+            )?;
+        } else {
+            let (ii, stride, count) = (
+                inner as i32,
+                (n * inner) as i64,
+                (d * d / (n * inner)) as i32,
+            );
+            gpu.gemm_strided_batched(
+                OP_N, OP_N, ii, ni, ni, sign, &s, ii, stride, &f_act, ni, 0, 1.0, a, ii, stride,
+                count,
+            )?;
+        }
     }
     Ok(())
+}
+
+/// S of `class` by PC's regrouping over `inputs` and the metric's
+/// intermediates `from` (laid as [`metric`]'s), row-major `d × d` into
+/// `to`; `work` S₁'s `d n1`, Sir's `n_act⁴` of S₂₂ and the regrouping's
+/// own ([`build_len`]).
+#[track_caller]
+fn regroup(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    inputs: &EnergyInputs<'_>,
+    from: &impl DeviceSlice<f64>,
+    to: &mut impl DeviceSliceMut<f64>,
+    work: &mut impl DeviceSliceMut<f64>,
+) -> Result<()> {
+    let n = counts.act;
+    let d = pc::sizes(class, counts).0;
+    let s22 = usize::from(class == Class::Sir) * n.pow(4);
+    let (mut empty, mut rest) = split_at_mut(work, 0);
+    let (mut s1, mut rest) = split_at_mut(&mut rest, d * pc::n1(class, n));
+    let (mut tmp, mut rest) = split_at_mut(&mut rest, s22);
+    let (mut no_host, mut no_info) = (None::<PinnedBuf<f64>>, None::<PinnedBuf<i32>>);
+    let walk = Walk {
+        gpu,
+        counts,
+        inputs,
+        host: &mut no_host,
+        host_info: &mut no_info,
+    };
+    let list = metric(class);
+    let get = |which: Intermediate| made_part(list, n, from, which);
+    walk.regroup(
+        class,
+        &get,
+        false,
+        (&mut part_mut(to, 0, d * d), &mut empty, &mut s1),
+        &mut tmp,
+        &mut rest,
+    )
 }
 
 /// S and A of `class` for the state `inputs` (the module's "A"), each
@@ -529,17 +784,18 @@ fn build(
 /// active orbital, has no block: nothing is written.
 ///
 /// # Errors
-/// `InvalidConfig` for Sr, Si or Sir, whose A reads dm4f, or for
+/// `InvalidConfig` for Sr or Si over inputs that hold no dm4f, or for
 /// `scratch` under [`block_scratch`]'s; an intermediate's, a permute's, a
-/// copy's, a gemv's or a gemm's failure.
+/// copy's, a gemv's, a geam's or a gemm's failure.
 ///
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
 #[debug_requires(
     inputs.dm1.len() == inputs.space.counts.act.pow(2)
         && inputs.dm2.len() == inputs.space.counts.act.pow(4)
-        && (!reads_dm3(class) || inputs.dm3.len() == inputs.space.counts.act.pow(6)),
-    "dm1 is n_act², dm2 n_act⁴, and Srs's and Sij's dm3 n_act⁶"
+        && (!needs_dm3(class) || inputs.dm3.len() == inputs.space.counts.act.pow(6))
+        && inputs.dm4f.is_none_or(|d| d.len() == inputs.space.counts.act.pow(6)),
+    "dm1 is n_act², dm2 n_act⁴, and dm3, where the class reads it, and dm4f n_act⁶"
 )]
 #[debug_requires(
     le!(pc::sizes(class, &inputs.space.counts).0.pow(2), s.len())
@@ -564,6 +820,7 @@ where
     if need == 0 {
         return Ok(());
     }
+    held(class, inputs)?;
     if scratch.len() < need {
         return Err(Error::config(format!(
             "caspt2 {class:?}: its block's scratch is {} doubles, under the {need} it takes",
@@ -579,6 +836,7 @@ where
     build(
         gpu,
         class,
+        &c,
         &of,
         &connected,
         &mut made,
@@ -590,26 +848,27 @@ where
 /// `class`'s uncoupled energy, cut and amplitudes for the state `inputs`
 /// on gpu0 (the module's "The denominators"): S and A built
 /// ([`class_block`]'s), PC's solve with A in K's place, then the
-/// right-hand side walked over the external slabs of [`Inputs::blocks`],
-/// `batch` of the class's batch axis at a time, each read back through
-/// `host` and finished as PC's finish, `E = −c Σ_tk y_tk² / (λ_k + Δ_t)`
-/// (Sijr's and Srsi's `2 y_t² − y_t y_t′`). PC's [`ClassEnergy`] with K
-/// read as A: U is A's eigenbasis over S's kept range, `d × m`
-/// column-major, and `g_tk = y_tk / (λ_k + Δ_t)` the amplitudes over U's
-/// columns, the tuples in PC's order, the first-order amplitudes −g.
-/// Sijrs's is SC's energy over the canonical orbital energies alone, its
-/// U and amplitudes empty. `scratch` and `host` hold [`class_scratch`]'s
-/// doubles at syevd's work over the class's orders, which this queries on
-/// `gpu`; `info` and `host_info` one `i32` each, the eigensolves' flag.
+/// right-hand side walked over the external slabs of [`Inputs::blocks`]
+/// and the one-body rows, `batch` of the class's batch axis at a time,
+/// each read back through `host` and finished as PC's finish,
+/// `E = −c Σ_tk y_tk² / (λ_k + Δ_t)` (Sijr's and Srsi's
+/// `2 y_t² − y_t y_t′`). PC's [`ClassEnergy`] with K read as A: U is A's
+/// eigenbasis over S's kept range, `d × m` column-major, and
+/// `g_tk = y_tk / (λ_k + Δ_t)` the amplitudes over U's columns, the
+/// tuples in PC's order, the first-order amplitudes −g. Sijrs's is SC's
+/// energy over the canonical orbital energies alone, its U and amplitudes
+/// empty. `scratch` and `host` hold [`class_scratch`]'s doubles at
+/// syevd's work over the class's orders, which this queries on `gpu`;
+/// `info` and `host_info` one `i32` each, the eigensolves' flag.
 ///
 /// # Errors
-/// `InvalidConfig` for Sr, Si or Sir, whose A reads dm4f, for `scratch`
-/// or `host` under [`class_scratch`]'s, or a contraction past the BLAS's 32-bit
-/// dispatch, before anything is enqueued; `Numerical` naming the class
-/// for a failed eigensolve, a metric with no positive eigenvalue, an
-/// intruder or a denominator at round-off (PC's "Poles, not signs"); an
-/// intermediate's, a slab's, a contraction's, a copy's or a gemm's
-/// failure.
+/// `InvalidConfig` for Sr or Si over inputs that hold no dm4f, for
+/// `scratch` or `host` under [`class_scratch`]'s, or a contraction past
+/// the BLAS's 32-bit dispatch, before anything is enqueued; `Numerical`
+/// naming the class for a failed eigensolve, a metric with no positive
+/// eigenvalue, an intruder or a denominator at round-off (PC's "Poles,
+/// not signs"); an intermediate's, a slab's, a contraction's, a copy's,
+/// a geam's or a gemm's failure.
 ///
 /// # Panics
 /// If `host` or `host_info` is not home: an earlier read failed and took
@@ -617,8 +876,14 @@ where
 #[debug_requires(
     inputs.dm1.len() == inputs.space.counts.act.pow(2)
         && inputs.dm2.len() == inputs.space.counts.act.pow(4)
-        && (!reads_dm3(class) || inputs.dm3.len() == inputs.space.counts.act.pow(6)),
-    "dm1 is n_act², dm2 n_act⁴, and Srs's and Sij's dm3 n_act⁶"
+        && (!needs_dm3(class) || inputs.dm3.len() == inputs.space.counts.act.pow(6))
+        && inputs.dm4f.is_none_or(|d| d.len() == inputs.space.counts.act.pow(6)),
+    "dm1 is n_act², dm2 n_act⁴, and dm3, where the class reads it, and dm4f n_act⁶"
+)]
+#[debug_requires(
+    rows_len(class, &inputs.space.counts) == 0
+        || inputs.inactive.len() == inputs.space.n_mo().pow(2),
+    "F^I is n_mo², where the class reads it"
 )]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
 #[allow(
@@ -640,7 +905,6 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    built(class)?;
     let c = inputs.space.counts;
     let (n, (d, extent)) = (c.act, pc::sizes(class, &c));
     let zero = ClassEnergy {
@@ -654,11 +918,13 @@ where
     if empty(class, &c) {
         return Ok(zero);
     }
+    held(class, inputs)?;
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
     let host_len = host.as_ref().map_or(0, |h| h.len());
     let plan = fit(class, &c, batch, lwork, (scratch.len(), host_len))?;
     let (mut front, mut rest) = split_at_mut(scratch, front_len(class, &c));
     fill_front(gpu, class, inputs, host, &mut front)?;
+    fill_rows(gpu, class, inputs, &mut front, &mut rest)?;
     let (of, connected) = read_front(class, inputs, &front);
     if class == Class::Sijrs {
         let batch = Batch::Width(plan.step);
@@ -678,15 +944,37 @@ where
     build(
         gpu,
         class,
+        &c,
         &of,
         &connected,
         &mut made,
         (&mut s, &mut a),
         &mut region,
     )?;
+    // S is spent: Sir's Z and W (½ A's first diagonal block and its
+    // second), then t1, take its place.
+    let n4 = n.pow(4);
+    let zw = usize::from(class == Class::Sir) * 2 * n4;
+    let (mut zw_of, mut t1) = split_at_mut(&mut s, zw);
+    if class == Class::Sir {
+        let n2 = n * n;
+        let blocks = [(0, 0.5), (1, 1.0)];
+        for (x, alpha) in blocks {
+            let from = Block::of(&[2 * n2, 2 * n2], &[x * n2, x * n2], &[n2, n2]);
+            let mut to = part_mut(&mut zw_of, x * n4, n4);
+            permute(
+                gpu,
+                alpha,
+                (&a, &from),
+                0.0,
+                (&mut to, &Block::whole(&[n2, n2])),
+            )?;
+        }
+    }
+    let mut t1 = part_mut(&mut t1, 0, d * pc::n1(class, n));
 
     // PC's solve, A read where it reads K: its metric from the made
-    // intermediates (Srsi's dm1 from the state), its K from A.
+    // intermediates or the state, its K from A, Sir's from Z and W.
     let mut walk = Walk {
         gpu,
         counts: &c,
@@ -694,17 +982,16 @@ where
         host,
         host_info,
     };
-    let (made, a) = (part(&made, 0, made.len()), part(&a, 0, d * d));
-    let get = |which: Intermediate| {
-        if which == dyall(class) {
-            return a;
-        }
-        let at: usize = list
-            .iter()
-            .take_while(|m| **m != which)
-            .map(|m| m.len(n))
-            .sum();
-        part(&made, at, which.len(n))
+    let (made, a, zw_of) = (
+        part(&made, 0, made.len()),
+        part(&a, 0, d * d),
+        part(&zw_of, 0, zw),
+    );
+    let get = |which: Intermediate| match (class, which) {
+        (Class::Sir, Intermediate::A12) => part(&zw_of, 0, n4),
+        (Class::Sir, Intermediate::A13) => part(&zw_of, n4, n4),
+        _ if which == dyall(class) => a,
+        _ => made_part(list, n, &made, which),
     };
     let solved = walk
         .solve_class(
@@ -712,18 +999,23 @@ where
             &get,
             d,
             0.0,
-            (&mut t, &mut part_mut(&mut s, 0, 0)),
+            (&mut t, &mut t1),
             &mut region,
             true,
             info,
         )
         .map_err(|e| e.with_context("caspt2"))?;
 
-    // The walk: each batch's slabs contracted against T into y, read back
-    // and finished.
+    // The walk: each batch's slabs contracted against T, and its one-body
+    // rows against t1, into y, read back and finished.
     let m = solved.lambda.len();
     let td = pc::t_dims(class, n, m);
-    let tb = (part(&t, 0, d * m), Block::whole(&td));
+    let t_len = td.iter().product();
+    let tb = Block::whole(&td);
+    let t1b = (
+        part(&t1, 0, pc::n1(class, n) * m),
+        Block::whole(&pc::t1_dims(class, n, m)),
+    );
     let shares = pc::shares(class);
     let energies = (of.e_core, of.e_virt);
     let mut energy = 0.0;
@@ -740,23 +1032,44 @@ where
         let count = pc::tuples(class, &c, nb) * m;
         let out = Block::whole(&pc::y_dims(class, &c, nb, m));
         let (mut y, mut rest) = split_at_mut(&mut region, shares * count);
-        for &(block, spec, share, _) in pc::walked(class) {
+        gpu.stream().zero(&mut y)?;
+        for &(block, spec, share, half) in pc::walked(class) {
             let dims = pc::slab_dims(block, &c, nb);
             let len = dims.iter().product();
             let (mut x, mut work) = split_at_mut(&mut rest, len);
             slab(gpu, &c, &inputs.blocks, block, b0..b1, &mut x, &mut work)?;
             let x = (part(&x, 0, len), Block::whole(&dims));
+            // Sir's second block of T its second spin coupling's.
+            let tp = part(&t, half * (d / 2) * m, t_len);
             let mut ys = part_mut(&mut y, share * count, count);
-            let to = (&mut ys, &out);
             contract(
                 gpu,
                 1.0,
                 spec,
                 (&x.0, &x.1),
-                (&tb.0, &tb.1),
-                0.0,
-                to,
+                (&tp, &tb),
+                1.0,
+                (&mut ys, &out),
                 &mut work,
+            )?;
+        }
+        if let Some(spec) = pc::one_body(class) {
+            let rows = match class {
+                Class::Sr => of.h1e_v_sr,
+                Class::Si => of.h1e_v_si,
+                _ => of.h1e_v_sir,
+            };
+            let rb = rows_block(class, &c, b0, nb);
+            let mut ys = part_mut(&mut y, 0, count);
+            contract(
+                gpu,
+                1.0,
+                spec,
+                (&rows, &rb),
+                (&t1b.0, &t1b.1),
+                1.0,
+                (&mut ys, &out),
+                &mut rest,
             )?;
         }
         let lambda = &solved.lambda[..];
