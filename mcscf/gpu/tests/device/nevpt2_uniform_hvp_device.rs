@@ -2,7 +2,8 @@
 //! uniform PC-QD-NEVPT2's class product at h diagonal, on
 //! `qd_nevpt2/h8_sto3g_sa3_polished`'s inputs (three roots, CAS(4,4)), the
 //! shared point of `common::qd_point` (B and the `h1e_v` moved off their
-//! symmetric point), at h = diag(E), W̄ seeded and symmetric, floor 0:
+//! symmetric point), at h = diag(E), W̄ seeded and symmetric, at floor 0
+//! with the kept span's rotation out and at a raised floor with it in:
 //!
 //! - **(c) Every class with an active index is symmetric**: ⟨a, H b⟩ =
 //!   ⟨b, H a⟩ over seeded a and b of every pair's inputs, B and a diagonal
@@ -15,20 +16,32 @@
 //!   them). At a class whose metric drops modes (Srs, Sij,
 //!   Sir, Sr, Si here) it holds h2e too, which the product refuses there;
 //!   Sijr and Srsi, which drop none, take it.
+//! - **(c) The same at a raised floor, 2e-3, with `Rotation::In`**, which
+//!   drops real modes of every class's stack but Sr's and Si's (the run
+//!   states each class's kept count against n d, its largest dropped and
+//!   smallest kept eigenvalue): a direction there moves every pair's dm1,
+//!   dm2 and dm3 too, each along itself by a seeded share, so the stacked
+//!   metric moves and the span turns while the point's symmetry zeros
+//!   stay zero; h2e is held where the cut drops modes, as at floor 0.
+//!   With the rotation out, Sijr misses its second difference by a tenth.
 //! - **(c) ⟨a, H a⟩ against the second difference of ⟨W̄, C⟩** along a
 //!   (`pc_effective_hamiltonian_uniform`'s class), the five-point
 //!   stencil at h, within 1e-6 of ⟨a, H a⟩'s largest term: the stencil's
 //!   truncation `h⁴ f⁽⁶⁾ / 90` and its rounding `~ 16 ε |f| / (3 h²)` are
-//!   both under it at `STEP`; the run prints the miss at 2h beside it, the
-//!   truncation's estimate, and asserts the kept counts constant over the
-//!   stencil.
-//! - **The refusals**, one call each: `Rotation::In`, a
-//!   non-diagonal h and a non-diagonal ḣ, and at three roots a
-//!   base walked at a floor that drops a mode above the round-off cut
-//!   and h2e moving where the cut drops modes.
+//!   both under it at `STEP`, and at the raised floor, whose terms are
+//!   smaller, at `RAISED_STEP`; the run prints the miss at 2h beside it,
+//!   the truncation's estimate, and asserts the kept counts constant over
+//!   the stencil.
+//! - **At floor 0 `Rotation::In` is `Rotation::Out`'s product** within
+//!   1e-12 of the largest term, every class, the RDMs held.
+//! - **The refusals**, one call each: a non-diagonal h and a non-diagonal
+//!   ḣ, and at three roots `Rotation::Out` at a base walked at a floor
+//!   that drops a mode above the round-off cut and h2e moving where the
+//!   cut drops modes.
 //! - **At one root** (pair (0, 0) alone, h = E₀) the uniform walk's energy
 //!   is `pc::class_energies`' class energy within 1e-12 relative; the n =
-//!   1 product against `class_energy_hvp_at` is printed, not gated.
+//!   1 product against `class_energy_hvp_at` is printed, not gated, at
+//!   floor 0 without the rotation and at the raised floor with it.
 
 #![allow(
     clippy::disallowed_macros,
@@ -60,6 +73,9 @@ use crate::common::qd_point::{
 };
 
 const CASE: &str = "h8_sto3g_sa3_polished";
+/// The open-shell cation, Cs-symmetric transitions: modes whose own
+/// numerators are at round-off where a bra's are not.
+const CATION: &str = "h2o_skew_cation_sto3g_sa3";
 /// The directions' and W̄'s seeds.
 const SEED: u64 = 4877;
 /// ⟨a, H b⟩ against ⟨b, H a⟩, of the largest term on either side.
@@ -71,6 +87,19 @@ const DIFFERENCE: f64 = 1e-6;
 /// The uniform walk's energy at one root against the class energy,
 /// relative.
 const BLOCK: f64 = 1e-12;
+/// The raised floor the kept span's rotation is checked at, which drops
+/// real modes of the stack (`nevpt2_pc_hvp_walk_device.rs`'s).
+const RAISED: f64 = 2e-3;
+/// The RDMs' share of a direction at the raised floor: a unit vector each
+/// scaled by it, so the stacked metric moves while its modes stay on
+/// their side of the cut over the stencil.
+const RDM_SHARE: f64 = 1.0;
+/// The second difference's step at the raised floor: its terms fall to a
+/// thousandth of floor 0's (Sijr's), so the stencil's rounding `~ 16 ε
+/// |f| / (3 h²)` would take most of [`DIFFERENCE`] at [`STEP`].
+const RAISED_STEP: f64 = 2e-4;
+/// `Rotation::In` against `Rotation::Out` at floor 0, of the largest term.
+const SAME: f64 = 1e-12;
 /// The classes with an active index.
 const ACTIVE: [Class; 7] = [
     Class::Sijr,
@@ -82,9 +111,9 @@ const ACTIVE: [Class; 7] = [
     Class::Si,
 ];
 
-/// h = diag(E).
-fn model_h(n: usize) -> Vec<f64> {
-    let e = must(&case_dir(CASE), "casci_energies").1;
+/// h = diag(E) of `case`.
+fn model_h(case: &str, n: usize) -> Vec<f64> {
+    let e = must(&case_dir(case), "casci_energies").1;
     (0..n * n)
         .map(|at| if at % (n + 1) == 0 { e[at / n] } else { 0.0 })
         .collect()
@@ -99,9 +128,12 @@ fn model_w(n: usize) -> Vec<f64> {
 }
 
 /// The direction of `seed`: every field and B a unit vector of its own
-/// but every pair's dm1, dm2 and dm3, held, and h2e too with `hold_h2e`;
-/// ḣ a diagonal unit vector.
-fn direction(seed: u64, at: &Point, hold_h2e: bool) -> (Point, Vec<f64>) {
+/// but every pair's dm1, dm2 and dm3, each along itself by its share of a
+/// seeded unit vector times `rdms` (0 holds them), and h2e held with
+/// `hold_h2e`; ḣ a diagonal unit vector. Along itself an RDM keeps the
+/// point's symmetry zeros, so a row the cut's span leaves at round-off
+/// stays there, where a random RDM direction lifts it.
+fn direction(seed: u64, at: &Point, (hold_h2e, rdms): (bool, f64)) -> (Point, Vec<f64>) {
     let n = at.n;
     let mut d = Point {
         n,
@@ -113,10 +145,12 @@ fn direction(seed: u64, at: &Point, hold_h2e: bool) -> (Point, Vec<f64>) {
             .collect(),
         b: fd::direction(seed * 1000 + 999, at.b.len()),
     };
+    let along = fd::direction(seed * 1000 + 997, 3 * n * n);
     for pair in 0..n * n {
         for k in 0..3 {
             let f = at.rdm(pair / n, pair % n, k);
-            d.fields[f] = vec![0.0; at.fields[f].len()];
+            let share = rdms * along[3 * pair + k];
+            d.fields[f] = at.fields[f].iter().map(|x| share * x).collect();
         }
     }
     if hold_h2e {
@@ -139,7 +173,7 @@ fn lwork(gpu: &GpuResources, c: &Counts, roots: usize) -> usize {
 fn forward(
     budget: &Budget<'_>,
     gpu: &GpuResources,
-    c: &Counts,
+    (c, floor): (&Counts, f64),
     p: &Point,
     h: &[f64],
 ) -> Vec<ClassEnergies> {
@@ -157,7 +191,7 @@ fn forward(
         &pairs,
         (h, false),
         Batch::Width(0),
-        0.0,
+        floor,
         &mut host,
         &mut host_info,
         &mut work,
@@ -342,24 +376,52 @@ fn largest(terms: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn every_classs_uniform_product_is_symmetric_and_the_second_difference() {
+    symmetric_and_the_second_difference(CASE, (0.0, Rotation::Out, 0.0), STEP);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_the_cation_every_classs_uniform_product_is_symmetric_and_the_second_difference() {
+    symmetric_and_the_second_difference(CATION, (0.0, Rotation::Out, 0.0), STEP);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_at_a_raised_floor() {
+    symmetric_and_the_second_difference(CASE, (RAISED, Rotation::In, RDM_SHARE), RAISED_STEP);
+}
+
+/// Every active class of `case` at `floor` with `rotation`, along two lines whose
+/// RDMs move by `rdms` (the module's two (c) checks): ⟨a, H b⟩ against
+/// ⟨b, H a⟩, and ⟨a, H a⟩ against the second difference of ⟨W̄, C⟩ at
+/// `step`, each class's kept count against `n d` stated.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the lines, then per class its base walk, its stencil, its two products and the checks"
+)]
+fn symmetric_and_the_second_difference(
+    case: &str,
+    (floor, rotation, rdms): (f64, Rotation, f64),
+    step: f64,
+) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    let (c, at) = load(CASE);
+    let (c, at) = load(case);
     let n = at.n;
-    let (h, w) = (model_h(n), model_w(n));
+    let (h, w) = (model_h(case, n), model_w(n));
     // The lines with h2e moving and held, each at its ten points.
     let line = |hold: bool| {
-        let (a, ah) = direction(SEED, &at, hold);
-        let (b, bh) = direction(SEED + 1, &at, hold);
+        let (a, ah) = direction(SEED, &at, (hold, rdms));
+        let (b, bh) = direction(SEED + 1, &at, (hold, rdms));
         let stencil = |scale: f64| -> Vec<Vec<ClassEnergies>> {
             [-2.0, -1.0, 0.0, 1.0, 2.0]
                 .iter()
                 .map(|&k| {
-                    let t = k * scale * STEP;
+                    let t = k * scale * step;
                     let h: Vec<f64> = h.iter().zip(&ah).map(|(x, y)| x + t * y).collect();
-                    forward(&budget, &gpu, &c, &at.moved(&a, t), &h)
+                    forward(&budget, &gpu, (&c, floor), &at.moved(&a, t), &h)
                 })
                 .collect()
         };
@@ -369,9 +431,10 @@ fn every_classs_uniform_product_is_symmetric_and_the_second_difference() {
     let lines = [line(false), line(true)];
     for class in ACTIVE {
         let k = Class::ALL.iter().position(|&x| x == class).unwrap();
-        let (_, held) = base_walk(&budget, &gpu, (&c, class, 0.0), &at, (&h, &w));
+        let (_, held) = base_walk(&budget, &gpu, (&c, class, floor), &at, (&h, &w));
         // A class whose stacked metric drops modes takes h2e held (#5147).
         let drops = !held.sigma.is_empty();
+        let big = held.sigma.len().max(held.lambda.len());
         let ((a, ah), (b, bh), (narrow, wide)) = &lines[usize::from(drops)];
         let kept = narrow[2][0].classes[k].dropped;
         for got in narrow.iter().chain(wide) {
@@ -390,12 +453,12 @@ fn every_classs_uniform_product_is_symmetric_and_the_second_difference() {
             let f: Vec<f64> = v.iter().map(|g| value(g)).collect();
             (-f[0] + 16.0 * f[1] - 30.0 * f[2] + 16.0 * f[3] - f[4]) / (12.0 * h * h)
         };
-        let (diff, diff_wide) = (second(narrow, STEP), second(wide, 2.0 * STEP));
+        let (diff, diff_wide) = (second(narrow, step), second(wide, 2.0 * step));
         let run = |d: &Point, dh: &[f64]| {
             let (status, bars, h_bar) = product(
                 &budget,
                 &gpu,
-                (&c, class, 0.0, Rotation::Out),
+                (&c, class, floor, rotation),
                 &at,
                 (&h, &w),
                 (d, dh),
@@ -418,15 +481,26 @@ fn every_classs_uniform_product_is_symmetric_and_the_second_difference() {
         let scale = largest(&ab).max(largest(&ba));
         let skew = (ab_sum - ba_sum).abs();
         let (off, off_wide) = ((aa_sum - diff).abs(), (aa_sum - diff_wide).abs());
+        let margins = if drops {
+            let (top, nd) = (held.sigma[big - 1], big - held.lambda.len());
+            format!(
+                "; largest dropped {:.1e}, smallest kept {:.1e} of σ's largest",
+                held.sigma[nd - 1] / top,
+                held.sigma[nd] / top
+            )
+        } else {
+            String::new()
+        };
         eprintln!(
-            "{class:?}: ⟨a, H b⟩ {ab_sum:.12e}, ⟨b, H a⟩ {ba_sum:.12e}, skew {:.1e} of the \
-             largest term {scale:.1e}; ⟨a, H a⟩ {aa_sum:.12e}, second difference {diff:.12e}, \
-             off {:.1e} (at 2h {:.1e}) of the largest term {:.1e}; {kept} dropped, h2e \
-             {}",
+            "{class:?} at the floor {floor:e}, {rotation:?}: ⟨a, H b⟩ {ab_sum:.12e}, ⟨b, H a⟩ \
+             {ba_sum:.12e}, skew {:.1e} of the largest term {scale:.1e}; ⟨a, H a⟩ \
+             {aa_sum:.12e}, second difference {diff:.12e}, off {:.1e} (at 2h {:.1e}) of the \
+             largest term {:.1e}; {} of {big} kept{margins}, h2e {}",
             skew / scale,
             off / largest(&aa),
             off_wide / largest(&aa),
             largest(&aa),
+            held.lambda.len(),
             if drops { "held" } else { "moved" },
         );
         assert!(
@@ -445,6 +519,48 @@ fn every_classs_uniform_product_is_symmetric_and_the_second_difference() {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+fn at_floor_0_the_kept_spans_rotation_is_the_product_without_it() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (c, at) = load(CASE);
+    let n = at.n;
+    let (h, w) = (model_h(CASE, n), model_w(n));
+    for class in ACTIVE {
+        let (_, held) = base_walk(&budget, &gpu, (&c, class, 0.0), &at, (&h, &w));
+        let (d, dh) = direction(SEED, &at, (!held.sigma.is_empty(), 0.0));
+        let [inside, outside] = [Rotation::In, Rotation::Out].map(|rotation| {
+            let (status, bars, h_bar) = product(
+                &budget,
+                &gpu,
+                (&c, class, 0.0, rotation),
+                &at,
+                (&h, &w),
+                (&d, &dh),
+                &held,
+            );
+            status.unwrap();
+            paired(&(bars, h_bar), (&d, &dh))
+        });
+        let scale = largest(&outside);
+        let off = inside
+            .iter()
+            .zip(&outside)
+            .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+        eprintln!(
+            "{class:?}: Rotation::In against Rotation::Out at floor 0, {:.1e} of the largest term {scale:.1e}",
+            off / scale
+        );
+        assert!(
+            off <= SAME * scale,
+            "{class:?}: at floor 0 Rotation::In is {off:e} off Rotation::Out, over {SAME:e} of {scale:e}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
 fn the_uniform_product_refuses_what_it_does_not_take() {
     let ledger = ledger();
     let budget = ledger.budget("test");
@@ -452,9 +568,9 @@ fn the_uniform_product_refuses_what_it_does_not_take() {
     let gpu = gpu.lock().unwrap();
     let (c, at) = load(CASE);
     let n = at.n;
-    let (h, w) = (model_h(n), model_w(n));
-    let (d, dh) = direction(SEED, &at, true);
-    let (moving, _) = direction(SEED, &at, false);
+    let (h, w) = (model_h(CASE, n), model_w(n));
+    let (d, dh) = direction(SEED, &at, (true, 0.0));
+    let (moving, _) = direction(SEED, &at, (false, 0.0));
     let class = Class::Sr;
     let (_, held) = base_walk(&budget, &gpu, (&c, class, 0.0), &at, (&h, &w));
     let mut skewed = h.clone();
@@ -483,11 +599,6 @@ fn the_uniform_product_refuses_what_it_does_not_take() {
         )
         .0
     };
-    refused(
-        "Rotation::In",
-        "#5136",
-        call(Rotation::In, &h, &dh, 0.0, &held),
-    );
     let along_h2e = product(
         &budget,
         &gpu,
@@ -519,8 +630,8 @@ fn the_uniform_product_refuses_what_it_does_not_take() {
         "the floor drops a real mode"
     );
     refused(
-        "a floor above the round-off cut",
-        "#5136",
+        "Rotation::Out at a floor above the round-off cut",
+        "Rotation::In",
         call(Rotation::Out, &h, &dh, floor, &raised),
     );
 }
@@ -546,11 +657,14 @@ fn at_one_root_the_uniform_walk_is_the_class_energy() {
     let (c, at) = load(CASE);
     let e0 = must(&case_dir(CASE), "casci_energies").1[0];
     let one = one_root(&at);
-    let (d, _) = direction(SEED, &at, false);
+    let (d, _) = direction(SEED, &at, (false, 0.0));
     let d = one_root(&d);
+    let (turning, _) = direction(SEED, &at, (false, RDM_SHARE));
+    let turning = one_root(&turning);
     let dh = [0.0];
     let card = OnCard::new(&budget, gpu.stream(), &c, &one);
     let dot = OnCard::new(&budget, gpu.stream(), &c, &d);
+    let turn = OnCard::new(&budget, gpu.stream(), &c, &turning);
     let (dev, pinned) = class_energies_scratch(&c, Batch::Width(0), lwork(&gpu, &c, 1)).unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
     let mut info = budget.device::<i32>(0, 1);
@@ -572,28 +686,46 @@ fn at_one_root_the_uniform_walk_is_the_class_energy() {
     .unwrap();
     for class in ACTIVE {
         let k = Class::ALL.iter().position(|&x| x == class).unwrap();
-        let (uniform, held) = base_walk(&budget, &gpu, (&c, class, 0.0), &one, (&[e0], &[1.0]));
+        let (uniform, _) = base_walk(&budget, &gpu, (&c, class, 0.0), &one, (&[e0], &[1.0]));
         let conventional = conv.classes[k].energy;
         let off = (uniform - conventional).abs();
-        // The n = 1 product against the conventional one, measured.
-        let (status, ours, our_h) = product(
-            &budget,
-            &gpu,
-            (&c, class, 0.0, Rotation::Out),
-            &one,
-            (&[e0], &[1.0]),
-            (&d, &dh),
-            &held,
-        );
-        status.unwrap();
-        let theirs = conventional_product(&budget, &gpu, (&c, class), (&card, &one), (&dot, &d));
-        let ours = paired(&(ours, our_h), (&d, &dh));
-        let theirs = terms(&theirs, &d);
-        let (o, t) = (ours.iter().sum::<f64>(), theirs.iter().sum::<f64>());
+        // The n = 1 product against the conventional one, measured, at
+        // floor 0 without the rotation and at the raised floor with it.
+        for (floor, rotation, (on, along)) in [
+            (0.0, Rotation::Out, (&dot, &d)),
+            (RAISED, Rotation::In, (&turn, &turning)),
+        ] {
+            let (_, held) = base_walk(&budget, &gpu, (&c, class, floor), &one, (&[e0], &[1.0]));
+            let (status, ours, our_h) = product(
+                &budget,
+                &gpu,
+                (&c, class, floor, rotation),
+                &one,
+                (&[e0], &[1.0]),
+                (along, &dh),
+                &held,
+            );
+            status.unwrap();
+            let theirs = conventional_product(
+                &budget,
+                &gpu,
+                (&c, class, floor, rotation),
+                (&card, &one),
+                (on, along),
+            );
+            let ours = paired(&(ours, our_h), (along, &dh));
+            let theirs = terms(&theirs, along);
+            let (o, t) = (ours.iter().sum::<f64>(), theirs.iter().sum::<f64>());
+            eprintln!(
+                "{class:?} at the floor {floor:e}, {rotation:?}: ⟨d, H d⟩ uniform {o:.12e}, \
+                 conventional {t:.12e}, {:.1e} relative (not gated, #5128); {} of {} kept",
+                (o - t).abs() / largest(&theirs),
+                held.lambda.len(),
+                held.sigma.len().max(held.lambda.len())
+            );
+        }
         eprintln!(
-            "{class:?}: uniform {uniform:.12e}, conventional {conventional:.12e}, {off:.1e} off; \
-             ⟨d, H d⟩ uniform {o:.12e}, conventional {t:.12e}, {:.1e} relative (not gated, #5128)",
-            (o - t).abs() / largest(&theirs)
+            "{class:?}: uniform {uniform:.12e}, conventional {conventional:.12e}, {off:.1e} off"
         );
         assert!(
             off <= BLOCK * conventional.abs(),
@@ -603,12 +735,13 @@ fn at_one_root_the_uniform_walk_is_the_class_energy() {
     }
 }
 
-/// `class_energy_hvp_at` of the one root `p` along `d` at floor 0, its
-/// base walk's report and matrices kept, laid as the uniform product's.
+/// `class_energy_hvp_at` of the one root `p` along `d` at `floor` with
+/// `rotation`, its base walk's report and matrices kept, laid as the
+/// uniform product's.
 fn conventional_product(
     budget: &Budget<'_>,
     gpu: &GpuResources,
-    (c, class): (&Counts, Class),
+    (c, class, floor, rotation): (&Counts, Class, f64, Rotation),
     (card, p): (&OnCard, &Point),
     (dot, d): (&OnCard, &Point),
 ) -> Bars {
@@ -627,7 +760,7 @@ fn conventional_product(
             c,
             &card.blocks,
             &inputs,
-            (Batch::Width(0), 0.0),
+            (Batch::Width(0), floor),
             None,
             &mut bars[0],
             (lambda, 0),
@@ -646,7 +779,7 @@ fn conventional_product(
             &card.blocks,
             &inputs,
             (&dot.blocks, &dot_inputs),
-            (Batch::Width(0), 0.0, Rotation::Out),
+            (Batch::Width(0), floor, rotation),
             (&held, part(&mats, 0, len)),
             &mut bars[0],
             (lambda, 0),

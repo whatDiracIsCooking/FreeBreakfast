@@ -225,8 +225,8 @@
 //! [`uniform_class_hvp`] is the same product over the uniform space's one
 //! stacked pencil ([`super::pc_adjoint`], "The uniform solve backwards"),
 //! over [`uniform_hvp_scratch`]'s, at h diagonal along a diagonal ḣ, so V
-//! = 1 holds while e moves, and without the kept span's rotation: a
-//! turning frame and that rotation are refused. With U held, ket N's coupling solves
+//! = 1 holds while e moves: a turning frame is refused. With U held, ket
+//! N's coupling solves
 //! `A_N = K′ + (Δ − e_N) S′` (`K′ = Uᵀ A U`, A the stacked `K + S (h′ ⊗
 //! 1)`), so each ket's multipliers `w_N = c A_N⁻¹ y_N` (`A_N⁻¹ (2 y_N −
 //! y′_N)` of the pair forms) and `a_N = A_N⁻¹ Q_N`, `Q_N = Σ_P C̄′_PN
@@ -236,17 +236,33 @@
 //! (Δ̇ − ė_N) a wᵀ)`, the orbital energies' `Σ_N (ȧ·w + a·ẇ + aᵀ Ṡ′ w)`
 //! and `H̄′_KN`'s `−Σ (ȧ_K·w_N + a_K·ẇ_N + a_Kᵀ Ṡ′ w_N)`, which one fixed
 //! walk ([`uniform_class_walk`](super::pc_adjoint::uniform_class_walk))
-//! at the base inputs takes. The bars at fixed multipliers are the six
+//! at the base inputs takes. A mode whose numerators are at round-off is
+//! skipped only on a pole, as the reverse skips it: elsewhere its bra's
+//! numerators carry its a, and along a line its own leave round-off at
+//! first order, which ȧ and ẇ carry (skipped, Srs and Sij missed their
+//! second difference by up to all of it along h2e, and by 1e-3 of it
+//! along the metric at a raised floor). The bars at fixed multipliers are
+//! the six
 //! rungs' fixed walks, which give ẏ of every root too; h enters them
 //! linearly. Ṡ′ and K̇′ are the stack's five-point polarization at the
 //! metric step: `S (h′ ⊗ 1)` puts A at degree three along a line that
 //! moves h, which the central pair's would not differentiate exactly.
-//! At two roots or more a floor that drops a mode above the round-off cut
-//! is refused, where leaving the rotation out misses, and so is a
-//! direction that moves h2e where the cut drops modes, where the product
-//! misses its second difference
-//! (measured on `h8_sto3g_sa3_polished`'s Srs and Sij, by a third to a
-//! half, where every other field matches to 1e-7).
+//!
+//! The kept span's rotation ([`Rotation::In`]) is the one-root product's
+//! four walks over the stacked `n d × n d` pencil, V and σ the stacked
+//! metric's and Ṡ its polarization symmetrized: the probe at U = V reads
+//! every root's leak `Vᵀ b`, whose `Θ′ᵀ V_nᵀ b` joins that root's ẏ;
+//! K̇′ takes `X + Xᵀ`, `X = Θ′ᵀ V_nᵀ A U` over a build of the stack at
+//! the base inputs, A symmetrized as the pencil read it; U's two walks
+//! move every root's T with U; and the span bar's Daleckii–Krein
+//! derivative reads `Vᵀ Ū = Vᵀ A U (M + Mᵀ) + Σ_rows (Vᵀ b) ȳᵀ` over
+//! every root's rows, as the uniform reverse reads Ū. The leak's `n d × m`
+//! sum is the host's, as it reads each batch's rows. Its eigen-derivative's
+//! d³ products are the stack's `(n d)³`, n³ the one-root product's. At two
+//! roots or more [`Rotation::Out`] with a mode dropped above the round-off
+//! cut is refused, where leaving the rotation out misses, as PC-QD refuses
+//! it beside a bra; and so, still, is a direction that moves h2e where the
+//! cut drops modes, which no check yet holds to its second difference.
 
 use std::ops::{DerefMut, Range};
 
@@ -975,56 +991,18 @@ where
     // walk at U = V, and the span's shares of ẏ and K̇′.
     let span = if rotation == Rotation::In && m < d {
         let nd = d - m;
-        let ndi = dispatch(class, nd)?;
         let (s_dot, mut rest) = split_at_mut(&mut tiles, d2);
         let (_, mut rest) = split_at_mut(&mut rest, d2);
         let (mut t1, mut rest) = split_at_mut(&mut rest, d2);
         let (mut t2, _) = split_at_mut(&mut rest, d2);
-        let (v_n, v_k) = (part(&vb, 0, d * nd), part(&vb, d * nd, d * m));
-        // E = Vᵀ Ṡ V.
-        gpu.gemm(
-            OP_N, OP_N, di, di, di, 1.0, &s_dot, di, &vb, di, 0.0, &mut t1, di,
-        )?;
-        gpu.gemm(
-            OP_T, OP_N, di, di, di, 1.0, &vb, di, &t1, di, 0.0, &mut e, di,
-        )?;
-        // Θ = E_nk ⊘ Γ on the host, `nd × m`, from E's kept columns.
-        let round_off = f64::EPSILON * (d as f64).sqrt() * base.sigma[d - 1];
-        let mut gap = vec![0.0; nd * m];
-        let mut th = vec![0.0; nd * m];
-        with_read(gpu, host, &part(&e, d * nd, d * m), |x| {
-            for l in 0..m {
-                for n in 0..nd {
-                    let g = base.sigma[nd + l] - base.sigma[n];
-                    if g > round_off {
-                        gap[n + nd * l] = g;
-                        th[n + nd * l] = x[n + d * l] / g;
-                    }
-                }
-            }
-        })?;
-        put(gpu, host, &mut theta, &th)?;
-        // Θ′ = Θ V_kᵀ U and U̇ = V_n Θ′.
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, di, 1.0, &v_k, di, &ub, di, 0.0, &mut t2, mi,
-        )?;
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ndi,
-            mi,
-            mi,
-            1.0,
-            &theta,
-            ndi,
-            &t2,
-            mi,
-            0.0,
-            &mut theta_u,
-            ndi,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, di, mi, ndi, 1.0, &v_n, di, &theta_u, ndi, 0.0, &mut u_dot, di,
+        let (sp, theta_host) = span_turn(
+            gpu,
+            class,
+            host,
+            (&s_dot, vb, ub),
+            &base.sigma,
+            (&mut t1, &mut t2),
+            (&mut e, &mut theta, &mut theta_u, &mut u_dot),
         )?;
         // Vᵀ K U over the base walk's K.
         let k_base = part(&base_matrices, d2, d2);
@@ -1034,10 +1012,6 @@ where
         gpu.gemm(
             OP_T, OP_N, di, mi, di, 1.0, &vb, di, &t1, di, 0.0, &mut kvu, di,
         )?;
-        let mut theta_host = vec![0.0; nd * m];
-        with_read(gpu, host, &part(&theta_u, 0, nd * m), |x| {
-            theta_host.copy_from_slice(x);
-        })?;
         // Ū's rows' first term, `Vᵀ K U (M + Mᵀ)`; the probe adds the
         // leak's, `Σ_rows (Vᵀ b) ȳᵀ`, a batch at a time.
         gpu.geam(OP_N, OP_T, mi, mi, 1.0, &mb, mi, 1.0, &mb, mi, &mut t1, mi)?;
@@ -1096,7 +1070,7 @@ where
             &mut work,
             info,
         )?;
-        Some(Span { nd, gap })
+        Some(sp)
     } else {
         None
     };
@@ -1202,7 +1176,6 @@ where
         return Ok(());
     };
     let nd = sp.nd;
-    let ndi = dispatch(class, nd)?;
 
     // U's tangent: the bars at the base multipliers are quadratic in U, so
     // the symmetric difference along U̇ is exact; every bra's T moves with
@@ -1273,70 +1246,23 @@ where
     // and each bra's, then `Ẏ = V_n [(E_nn Ψ − Ψ E_kk − Θ R_kk) ⊘ Γ] V_kᵀ +
     // V_n Ψ Θᵀ V_nᵀ − V_k Θᵀ Ψ V_kᵀ`, onto S̄ as U M_Δ Uᵀ of a walk at U =
     // 1 with nothing else held (no bra: its T̄ is zero).
-    let (v_n, v_k) = (part(&vb, 0, d * nd), part(&vb, d * nd, d * m));
-    let (mut t0, mut rest) = split_at_mut(&mut tiles, d2);
-    let (_, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut t2, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut t3, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut dk, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut dd, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut kk, _) = split_at_mut(&mut rest, d2);
-    // R = Ū Uᵀ's columns on V_k: (Vᵀ Ū)(Uᵀ V_k), d × m.
-    gpu.gemm(
-        OP_T, OP_N, mi, mi, di, 1.0, &ub, di, &v_k, di, 0.0, &mut t0, mi,
-    )?;
-    gpu.gemm(
-        OP_N, OP_N, di, mi, mi, 1.0, &vu_bar, di, &t0, mi, 0.0, &mut t2, di,
-    )?;
-    let mut psi = vec![0.0; nd * m];
-    with_read(gpu, host, &part(&t2, 0, d * m), |r| {
-        for l in 0..m {
-            for n in 0..nd {
-                psi[n + nd * l] = r[n + d * l];
-            }
-        }
-    })?;
-    sp.by_gaps(&mut psi);
-    put(gpu, host, &mut t3, &psi)?;
-    // (E_nn Ψ − Ψ E_kk − Θ R_kk) ⊘ Γ, R_kk = V_kᵀ R V_k.
-    let e_kk = part(&e, nd + d * nd, d * m - nd);
-    let r_kk = part(&t2, nd, d * m - nd);
-    gpu.gemm(
-        OP_N, OP_N, ndi, mi, ndi, 1.0, &e, di, &t3, ndi, 0.0, &mut dk, ndi,
-    )?;
-    gpu.gemm(
-        OP_N, OP_N, ndi, mi, mi, -1.0, &t3, ndi, &e_kk, di, 1.0, &mut dk, ndi,
-    )?;
-    gpu.gemm(
-        OP_N, OP_N, ndi, mi, mi, -1.0, &theta, ndi, &r_kk, di, 1.0, &mut dk, ndi,
-    )?;
-    let mut divided = vec![0.0; nd * m];
-    with_read(gpu, host, &part(&dk, 0, nd * m), |x| {
-        divided.copy_from_slice(x)
-    })?;
-    sp.by_gaps(&mut divided);
-    put(gpu, host, &mut dk, &divided)?;
-    // Ψ Θᵀ and −Θᵀ Ψ.
-    gpu.gemm(
-        OP_N, OP_T, ndi, ndi, mi, 1.0, &t3, ndi, &theta, ndi, 0.0, &mut dd, ndi,
-    )?;
-    gpu.gemm(
-        OP_T, OP_N, mi, mi, ndi, -1.0, &theta, ndi, &t3, ndi, 0.0, &mut kk, mi,
-    )?;
-    for (k, (left, mid, right, (a, b))) in [
-        (v_n, part(&dk, 0, nd * m), v_k, (ndi, mi)),
-        (v_n, part(&dd, 0, nd * nd), v_n, (ndi, ndi)),
-        (v_k, part(&kk, 0, m * m), v_k, (mi, mi)),
-    ]
-    .into_iter()
-    .enumerate()
     {
-        let beta = if k == 0 { 0.0 } else { 1.0 };
-        gpu.gemm(
-            OP_N, OP_N, di, b, a, 1.0, &left, di, &mid, a, 0.0, &mut t0, di,
-        )?;
-        gpu.gemm(
-            OP_N, OP_T, di, di, b, 1.0, &t0, di, &right, di, beta, &mut rmd, di,
+        let (mut t0, mut rest) = split_at_mut(&mut tiles, d2);
+        let (_, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut t2, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut t3, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut dk, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut dd, mut rest) = split_at_mut(&mut rest, d2);
+        let (mut kk, _) = split_at_mut(&mut rest, d2);
+        span_bar_dot(
+            gpu,
+            class,
+            host,
+            &sp,
+            (vb, ub, part(&vu_bar, 0, d * m)),
+            (part(&e, 0, d2), part(&theta, 0, nd * m)),
+            [&mut t0, &mut t2, &mut t3, &mut dk, &mut dd, &mut kk],
+            &mut rmd,
         )?;
     }
     put_with(gpu, host, &mut vu_bar, |x| {
@@ -1389,10 +1315,11 @@ where
 /// over `counts` and `roots` states at `batch`, `lwork` as
 /// [`uniform_adjoint_scratch`]'s: every pair's shifted inputs (the first
 /// pair's with the five B blocks, the others' without), the product's
-/// algebra on the device (eight `(roots d)²` and one, d the largest
-/// class's basis) and [`uniform_adjoint_scratch`]'s, which the fixed
-/// walks, the polarization's builds of the stack and the multipliers'
-/// tiles take in turn; pinned, [`uniform_adjoint_scratch`]'s.
+/// algebra on the device (seventeen `(roots d)²` and one, d the largest
+/// class's basis, nine of them the kept span's rotation's) and
+/// [`uniform_adjoint_scratch`]'s, which the fixed walks, the builds of
+/// the stack and the multipliers' tiles take in turn; pinned,
+/// [`uniform_adjoint_scratch`]'s.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::integrals::Counts;
@@ -1432,10 +1359,11 @@ fn shifted_pairs_len(counts: &Counts, roots: usize) -> usize {
 }
 
 /// The uniform product's algebra at a stack of order `big`: U, Ṡ and Ȧ,
-/// their symmetrized copy, Ṡ′ and K̇′, Ṁ and Ṁ_Δ, `big²` each, and the
-/// one a sum by gemm reads.
+/// their symmetrized copy, Ṡ′ and K̇′, Ṁ and Ṁ_Δ, the kept span's V, E,
+/// Θ, Θ′, U̇, `Vᵀ A U` and `Vᵀ Ū` and two tiles, `big²` each, and the one
+/// a sum by gemm reads.
 fn uniform_algebra_len(big: usize) -> usize {
-    8 * big * big + 1
+    17 * big * big + 1
 }
 
 /// The tangent along `direction` (the blocks', every pair's and ḣ, each
@@ -1447,15 +1375,16 @@ fn uniform_algebra_len(big: usize) -> usize {
 /// report on. A pair's shared fields (the integrals, the `h1e_v` and
 /// the orbital energies) are its entry's own, each moved along its own
 /// direction, so a caller gives every pair the same shared tangent.
-/// `scratch` and `host` hold [`uniform_hvp_scratch`]'s doubles, `info`
-/// and `host_info` one `i32` each.
+/// The kept span's rotation is taken as `rotation` says. `scratch` and
+/// `host` hold [`uniform_hvp_scratch`]'s doubles, `info` and `host_info`
+/// one `i32` each.
 ///
 /// # Errors
 /// `Unsupported` for Sijrs (SC's, [`super::sc_hvp`]'s); `InvalidConfig`,
-/// before anything is enqueued, for [`Rotation::In`], a
-/// non-diagonal h or ḣ, at two roots or more a base walk whose cut
-/// drops a mode above the energy's round-off cut or a direction
-/// that moves h2e where the cut drops modes, a `base`
+/// before anything is enqueued, for a non-diagonal h or ḣ, at two roots
+/// or more [`Rotation::Out`] where the cut drops a mode above the energy's
+/// round-off cut or a direction that moves h2e where the cut drops modes,
+/// a `base`
 /// without its report or walked at another floor, or `scratch` or `host`
 /// under [`uniform_hvp_scratch`]'s; the fixed walks' errors.
 ///
@@ -1510,7 +1439,7 @@ fn uniform_algebra_len(big: usize) -> usize {
 )]
 #[allow(
     clippy::too_many_lines,
-    reason = "the refusals, the rungs, the polarization, the multipliers' tangent and its walk, in order"
+    reason = "the refusals, the rungs, the polarization, the kept span's rotation, the multipliers' tangent and the walks, in order"
 )]
 #[allow(
     clippy::disallowed_macros,
@@ -1548,11 +1477,6 @@ where
     if class == Class::Sijrs {
         return Err(Error::unsupported(format!(
             "{what}: Sijrs has no solve, and its product is SC's (sc_hvp)"
-        )));
-    }
-    if rotation == Rotation::In {
-        return Err(Error::config(format!(
-            "{what}: the kept span's rotation (Rotation::In) is #5136's"
         )));
     }
     let off_diagonal =
@@ -1608,10 +1532,11 @@ where
             )));
         }
         let round_off = below(relative_cut(big, 0.0));
-        if roots > 1 && dropped > round_off {
+        if roots > 1 && dropped > round_off && rotation == Rotation::Out {
             return Err(Error::config(format!(
-                "{what}: the floor {floor:e} drops {} modes above the round-off cut, where the \
-                 product without the kept span's rotation misses; that rotation is #5136's",
+                "{what}: Rotation::Out where the floor {floor:e} drops {} modes above the \
+                 round-off cut, where the product misses without the kept span's rotation \
+                 (Rotation::In)",
                 dropped - round_off
             )));
         }
@@ -1687,7 +1612,16 @@ where
     let (mut sym, mut rest) = split_at_mut(&mut rest, big2);
     let (mut s_prime, mut rest) = split_at_mut(&mut rest, big2);
     let (mut k_prime, mut rest) = split_at_mut(&mut rest, big2);
-    let (mut m_dot, mut m_delta_dot) = split_at_mut(&mut rest, big2);
+    let (mut m_dot, mut rest) = split_at_mut(&mut rest, big2);
+    let (mut m_delta_dot, mut rest) = split_at_mut(&mut rest, big2);
+    let (mut vb, mut rest) = split_at_mut(&mut rest, big2);
+    let (mut e_turn, mut rest) = split_at_mut(&mut rest, big2);
+    let (mut theta, mut rest) = split_at_mut(&mut rest, big2);
+    let (mut theta_u, mut rest) = split_at_mut(&mut rest, big2);
+    let (mut u_dot, mut rest) = split_at_mut(&mut rest, big2);
+    let (mut avu, mut rest) = split_at_mut(&mut rest, big2);
+    let (mut vu_bar, mut rest) = split_at_mut(&mut rest, big2);
+    let (mut t1, mut t2) = split_at_mut(&mut rest, big2);
     put(gpu, host, &mut one, &[1.0])?;
     put(gpu, host, &mut part_mut(&mut ub, 0, big * m), &base.u)?;
     let (one, ub) = (part(&one, 0, 1), part(&ub, 0, big * m));
@@ -1821,6 +1755,126 @@ where
             add(gpu, (c, &ab, n), &one, &mut a_dot)?;
         }
     }
+    // The kept span's rotation, where it is taken (the module's "The kept
+    // span's rotation", over the stack): Θ from Ṡ symmetrized, `Vᵀ A U`
+    // over the base stack's A, and the rows' leak by one walk at U = V,
+    // its share of every root's ẏ and its `Σ_rows (Vᵀ b) ȳᵀ` onto `Vᵀ Ū`.
+    let span = if rotation == Rotation::In && m < big {
+        let nd = big - m;
+        put(gpu, host, &mut vb, &base.v)?;
+        gpu.geam(
+            OP_N, OP_T, bigi, bigi, 0.5, &s_dot, bigi, 0.5, &s_dot, bigi, &mut sym, bigi,
+        )?;
+        let (sp, theta_host) = span_turn(
+            gpu,
+            class,
+            host,
+            (&sym, part(&vb, 0, big2), ub),
+            &base.sigma,
+            (&mut t1, &mut t2),
+            (&mut e_turn, &mut theta, &mut theta_u, &mut u_dot),
+        )?;
+        {
+            let n1 = n1(class, counts.act);
+            let (hc, _, v) = frame(h, roots);
+            let (mut sb, mut rest) = split_at_mut(&mut work, big2);
+            let (mut ab, mut rest) = split_at_mut(&mut rest, big2);
+            let (mut bb, mut rest) = split_at_mut(&mut rest, big2);
+            let (mut s1b, mut region) = split_at_mut(&mut rest, roots * big * n1);
+            stack(
+                gpu,
+                class,
+                counts,
+                pairs,
+                (&hc, &v),
+                (&mut sb, &mut ab, &mut bb, &mut s1b),
+                &mut region,
+                (&mut *host, &mut *host_info),
+            )?;
+            // A U, A symmetrized as the pencil read it, then Vᵀ A U.
+            gpu.gemm(
+                OP_N, OP_N, bigi, mi, bigi, 0.5, &ab, bigi, &ub, bigi, 0.0, &mut t1, bigi,
+            )?;
+            gpu.gemm(
+                OP_T, OP_N, bigi, mi, bigi, 0.5, &ab, bigi, &ub, bigi, 1.0, &mut t1, bigi,
+            )?;
+            gpu.gemm(
+                OP_T, OP_N, bigi, mi, bigi, 1.0, &vb, bigi, &t1, bigi, 0.0, &mut avu, bigi,
+            )?;
+        }
+        // Ū's rows' first term, `Vᵀ A U (M + Mᵀ)`.
+        put(gpu, host, &mut t2, &base.m)?;
+        gpu.geam(OP_N, OP_T, mi, mi, 1.0, &t2, mi, 1.0, &t2, mi, &mut t1, mi)?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            bigi,
+            mi,
+            mi,
+            1.0,
+            &avu,
+            bigi,
+            &t1,
+            mi,
+            0.0,
+            &mut vu_bar,
+            bigi,
+        )?;
+        // The probe at U = V reads every row's leak `Vᵀ b`, `big` a row.
+        let mut leak = vec![0.0; big * m];
+        let mut rows_of = |ts: Range<usize>, y: &[f64], y_bar: &mut [f64]| {
+            y_bar.fill(0.0);
+            if ts.is_empty() {
+                return;
+            }
+            for (set, rows) in y.chunks(ts.len() * big).enumerate() {
+                for (r, read) in rows.chunks(big).enumerate() {
+                    let at = (set * total + ts.start + r) * m;
+                    for k in 0..m {
+                        y_dot[at + k] += (0..nd)
+                            .map(|n| theta_host[n + nd * k] * read[n])
+                            .sum::<f64>();
+                        let bar = base.y_bar[at + k];
+                        for (to, x) in leak[k * big..(k + 1) * big].iter_mut().zip(read) {
+                            *to += x * bar;
+                        }
+                    }
+                }
+            }
+        };
+        let probe = Held {
+            u: base.v.clone(),
+            lambda: vec![FAR; big],
+            v: Vec::new(),
+            sigma: Vec::new(),
+            m: vec![0.0; big2],
+            m_delta: vec![0.0; big2],
+            ..none_held.clone()
+        };
+        uniform_walk(
+            gpu,
+            class,
+            counts,
+            blocks,
+            pairs,
+            (h, w_bar),
+            (batch, floor),
+            (Some(&probe), Some(&mut rows_of)),
+            false,
+            &mut *bars,
+            &mut *h_bar,
+            (&mut *lambda, frozen),
+            (&mut *host, &mut *host_info),
+            &mut work,
+            info,
+        )?;
+        put(gpu, host, &mut t1, &leak)?;
+        let n = dispatch(class, big * m)?;
+        add(gpu, (1.0, &t1, n), &one, &mut vu_bar)?;
+        Some(sp)
+    } else {
+        None
+    };
     // Ṡ′ = Uᵀ Ṡ U and K̇′ = Uᵀ Ȧ U, each symmetrized as the pencil read it.
     for (dot, to) in [(&s_dot, &mut s_prime), (&a_dot, &mut k_prime)] {
         gpu.geam(
@@ -1832,6 +1886,40 @@ where
         )?;
         gpu.gemm(
             OP_T, OP_N, mi, mi, bigi, 1.0, &ub, bigi, &z, bigi, 0.0, to, mi,
+        )?;
+    }
+    if let Some(sp) = &span {
+        // X + Xᵀ, X = Θ′ᵀ V_nᵀ A U, onto K̇′ (Ṡ′ has none: V_nᵀ S U = 0).
+        let ndi = dispatch(class, sp.nd)?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            mi,
+            mi,
+            ndi,
+            1.0,
+            &theta_u,
+            ndi,
+            &avu,
+            bigi,
+            1.0,
+            &mut k_prime,
+            mi,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            mi,
+            mi,
+            ndi,
+            1.0,
+            &avu,
+            bigi,
+            &theta_u,
+            ndi,
+            1.0,
+            &mut k_prime,
+            mi,
         )?;
     }
 
@@ -1878,10 +1966,13 @@ where
                     .fold(0.0_f64, |a, y| a.max(y.abs()));
                 for k in 0..m {
                     let partner = partner_of(pair, ket, t, k, &base.y);
-                    if !pole.live(own[k], partner, scale) {
+                    let den = base.lambda[k] - e[ket] + delta;
+                    // The reverse's rule: a mode whose numerators are at
+                    // round-off is skipped only on a pole.
+                    let size = base.lambda[k].abs() + e[ket].abs() + delta.abs();
+                    if !pole.live(own[k], partner, scale) && !pole.live(den, None, size) {
                         continue;
                     }
-                    let den = base.lambda[k] - e[ket] + delta;
                     let q: f64 = (0..roots)
                         .map(|bra| w_bar[bra * roots + ket] * base.y[row(bra, 0, t) + k])
                         .sum();
@@ -2004,7 +2095,7 @@ where
         core_bar: core_dot,
         virt_bar: virt_dot,
         h_frame: h_frame_dot,
-        ..none_held
+        ..none_held.clone()
     };
     uniform_walk(
         gpu,
@@ -2015,6 +2106,108 @@ where
         (h, w_bar),
         (batch, floor),
         (Some(&tangent), None),
+        false,
+        &mut *bars,
+        &mut *h_bar,
+        (&mut *lambda, frozen),
+        (&mut *host, &mut *host_info),
+        &mut work,
+        info,
+    )?;
+    drop(tangent);
+    let Some(sp) = span else {
+        return Ok(());
+    };
+
+    // U's tangent: the bars at the base multipliers are quadratic in U,
+    // so the symmetric difference along U̇ is exact.
+    let u_dot = with_read(gpu, host, &part(&u_dot, 0, big * m), <[f64]>::to_vec)?;
+    let dot_norm = norm(&u_dot);
+    if dot_norm > 0.0 {
+        let step = (norm(&base.u) / dot_norm).log2().round().exp2();
+        for sign in [1.0, -1.0] {
+            let c = sign / (2.0 * step);
+            let at = Held {
+                u: base
+                    .u
+                    .iter()
+                    .zip(&u_dot)
+                    .map(|(x, y)| x + sign * step * y)
+                    .collect(),
+                m: base.m.iter().map(|x| c * x).collect(),
+                m_delta: base.m_delta.iter().map(|x| c * x).collect(),
+                ..none_held.clone()
+            };
+            let mut rows_of = |ts: Range<usize>, _: &[f64], y_bar: &mut [f64]| {
+                let rows = ts.len() * m;
+                if rows == 0 {
+                    return;
+                }
+                for (r, bar) in y_bar.chunks_mut(rows).enumerate() {
+                    let from = (r * total + ts.start) * m;
+                    for (b, x) in bar.iter_mut().zip(&base.y_bar[from..from + rows]) {
+                        *b = c * x;
+                    }
+                }
+            };
+            uniform_walk(
+                gpu,
+                class,
+                counts,
+                blocks,
+                pairs,
+                (h, w_bar),
+                (batch, floor),
+                (Some(&at), Some(&mut rows_of)),
+                false,
+                &mut *bars,
+                &mut *h_bar,
+                (&mut *lambda, frozen),
+                (&mut *host, &mut *host_info),
+                &mut work,
+                info,
+            )?;
+        }
+    }
+
+    // The span bar's derivative in V and σ at fixed R = Ū Uᵀ, from Ū's
+    // rows `Vᵀ Ū = Vᵀ A U (M + Mᵀ) + Σ_rows (Vᵀ b) ȳᵀ` over every root's
+    // rows, onto S̄ as U M_Δ Uᵀ of a walk at U = 1 with nothing else held.
+    span_bar_dot(
+        gpu,
+        class,
+        host,
+        &sp,
+        (part(&vb, 0, big2), ub, part(&vu_bar, 0, big * m)),
+        (part(&e_turn, 0, big2), part(&theta, 0, sp.nd * m)),
+        [
+            &mut s_dot, &mut a_dot, &mut sym, &mut m_dot, &mut t1, &mut t2,
+        ],
+        &mut m_delta_dot,
+    )?;
+    let inject = Held {
+        u: (0..big2)
+            .map(|at| if at % (big + 1) == 0 { 1.0 } else { 0.0 })
+            .collect(),
+        lambda: vec![FAR; big],
+        v: Vec::new(),
+        sigma: Vec::new(),
+        m: vec![0.0; big2],
+        m_delta: with_read(gpu, host, &m_delta_dot, <[f64]>::to_vec)?,
+        ..none_held
+    };
+    uniform_walk(
+        gpu,
+        class,
+        counts,
+        blocks,
+        pairs,
+        (h, w_bar),
+        (batch, floor),
+        (
+            Some(&inject),
+            Some(&mut |_, _, y_bar: &mut [f64]| y_bar.fill(0.0)),
+        ),
         false,
         bars,
         h_bar,
@@ -2112,6 +2305,156 @@ impl Span {
             *v = if *g > 0.0 { *v / g } else { 0.0 };
         }
     }
+}
+
+/// The kept span's turn along `s_dot` (the module's "The kept span's
+/// rotation"), over S's eigenvectors `v` (`d × d`, the dropped first), its
+/// eigenvalues `sigma` and U (`d × m`): `E = Vᵀ Ṡ V` into `e`, `Θ = E_nk ⊘
+/// Γ` into `theta`, `Θ′ = Θ V_kᵀ U` into `theta_u` and `U̇ = V_n Θ′` into
+/// `u_dot`, through the tiles `t`; it returns the gaps and Θ′ on the host.
+#[allow(
+    clippy::disallowed_macros,
+    reason = "the gaps, Θ and Θ′ on the host, nd × m each"
+)]
+#[track_caller]
+fn span_turn<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    host: &mut Option<H>,
+    (s_dot, v, u): (&impl DeviceSlice<f64>, Part<'_, f64>, Part<'_, f64>),
+    sigma: &[f64],
+    (t1, t2): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (e, theta, theta_u, u_dot): (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+) -> Result<(Span, Vec<f64>)> {
+    let d = sigma.len();
+    let m = DeviceSlice::len(&u) / d;
+    let nd = d - m;
+    let (di, mi, ndi) = (
+        dispatch(class, d)?,
+        dispatch(class, m)?,
+        dispatch(class, nd)?,
+    );
+    let (v_n, v_k) = (part(&v, 0, d * nd), part(&v, d * nd, d * m));
+    gpu.gemm(OP_N, OP_N, di, di, di, 1.0, s_dot, di, &v, di, 0.0, t1, di)?;
+    gpu.gemm(OP_T, OP_N, di, di, di, 1.0, &v, di, &*t1, di, 0.0, e, di)?;
+    // Θ on the host from E's kept columns, a pair within σ's round-off
+    // rotating nothing.
+    let round_off = f64::EPSILON * (d as f64).sqrt() * sigma[d - 1];
+    let mut gap = vec![0.0; nd * m];
+    let mut th = vec![0.0; nd * m];
+    with_read(gpu, host, &part(&*e, d * nd, d * m), |x| {
+        for l in 0..m {
+            for n in 0..nd {
+                let g = sigma[nd + l] - sigma[n];
+                if g > round_off {
+                    gap[n + nd * l] = g;
+                    th[n + nd * l] = x[n + d * l] / g;
+                }
+            }
+        }
+    })?;
+    put(gpu, host, theta, &th)?;
+    gpu.gemm(OP_T, OP_N, mi, mi, di, 1.0, &v_k, di, &u, di, 0.0, t2, mi)?;
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, mi, 1.0, &*theta, ndi, &*t2, mi, 0.0, theta_u, ndi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, di, mi, ndi, 1.0, &v_n, di, &*theta_u, ndi, 0.0, u_dot, di,
+    )?;
+    let theta_host = with_read(gpu, host, &part(&*theta_u, 0, nd * m), <[f64]>::to_vec)?;
+    Ok((Span { nd, gap }, theta_host))
+}
+
+/// The span bar's derivative in V and σ at fixed R = Ū Uᵀ (the module's
+/// "The kept span's rotation"), from `Vᵀ Ū` (`vu_bar`, `d × m`), V and U,
+/// E and Θ as [`span_turn`] left them: `Ẏ = V_n [(E_nn Ψ − Ψ E_kk − Θ
+/// R_kk) ⊘ Γ] V_kᵀ + V_n Ψ Θᵀ V_nᵀ − V_k Θᵀ Ψ V_kᵀ` into `out` (`d × d`),
+/// through six tiles of `d²`.
+#[allow(
+    clippy::disallowed_macros,
+    reason = "Ψ and the divided differences on the host, nd × m each"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the span, its matrices, the tiles and the result"
+)]
+#[track_caller]
+fn span_bar_dot<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T: DeviceSliceMut<f64>>(
+    gpu: &GpuResources,
+    class: Class,
+    host: &mut Option<H>,
+    sp: &Span,
+    (v, u, vu_bar): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    (e, theta): (Part<'_, f64>, Part<'_, f64>),
+    [t0, t2, t3, dk, dd, kk]: [&mut T; 6],
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let nd = sp.nd;
+    let m = sp.gap.len() / nd;
+    let d = nd + m;
+    let (di, mi, ndi) = (
+        dispatch(class, d)?,
+        dispatch(class, m)?,
+        dispatch(class, nd)?,
+    );
+    let (v_n, v_k) = (part(&v, 0, d * nd), part(&v, d * nd, d * m));
+    // R = Ū Uᵀ's columns on V_k: (Vᵀ Ū)(Uᵀ V_k), d × m.
+    gpu.gemm(OP_T, OP_N, mi, mi, di, 1.0, &u, di, &v_k, di, 0.0, t0, mi)?;
+    gpu.gemm(
+        OP_N, OP_N, di, mi, mi, 1.0, &vu_bar, di, &*t0, mi, 0.0, t2, di,
+    )?;
+    let mut psi = vec![0.0; nd * m];
+    with_read(gpu, host, &part(&*t2, 0, d * m), |r| {
+        for l in 0..m {
+            for n in 0..nd {
+                psi[n + nd * l] = r[n + d * l];
+            }
+        }
+    })?;
+    sp.by_gaps(&mut psi);
+    put(gpu, host, t3, &psi)?;
+    // (E_nn Ψ − Ψ E_kk − Θ R_kk) ⊘ Γ, R_kk = V_kᵀ R V_k.
+    let e_kk = part(&e, nd + d * nd, d * m - nd);
+    let r_kk = part(&*t2, nd, d * m - nd);
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, ndi, 1.0, &e, di, &*t3, ndi, 0.0, dk, ndi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, mi, -1.0, &*t3, ndi, &e_kk, di, 1.0, dk, ndi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, ndi, mi, mi, -1.0, &theta, ndi, &r_kk, di, 1.0, dk, ndi,
+    )?;
+    let mut divided = with_read(gpu, host, &part(&*dk, 0, nd * m), <[f64]>::to_vec)?;
+    sp.by_gaps(&mut divided);
+    put(gpu, host, dk, &divided)?;
+    // Ψ Θᵀ and −Θᵀ Ψ.
+    gpu.gemm(
+        OP_N, OP_T, ndi, ndi, mi, 1.0, &*t3, ndi, &theta, ndi, 0.0, dd, ndi,
+    )?;
+    gpu.gemm(
+        OP_T, OP_N, mi, mi, ndi, -1.0, &theta, ndi, &*t3, ndi, 0.0, kk, mi,
+    )?;
+    for (k, (left, mid, right, (a, b))) in [
+        (v_n, part(&*dk, 0, nd * m), v_k, (ndi, mi)),
+        (v_n, part(&*dd, 0, nd * nd), v_n, (ndi, ndi)),
+        (v_k, part(&*kk, 0, m * m), v_k, (mi, mi)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let beta = if k == 0 { 0.0 } else { 1.0 };
+        gpu.gemm(OP_N, OP_N, di, b, a, 1.0, &left, di, &mid, a, 0.0, t0, di)?;
+        gpu.gemm(
+            OP_N, OP_T, di, di, b, 1.0, &*t0, di, &right, di, beta, out, di,
+        )?;
+    }
+    Ok(())
 }
 
 /// The doubles of the rows [`class_couplings_hvp_at`] carries from one
