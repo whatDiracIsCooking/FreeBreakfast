@@ -485,7 +485,7 @@ const EXEMPT: [(&str, &str, &str); 29] = [
         "symmetric_and_the_second_difference",
         "the uniform couplings at ten points of two seeded lines on a three-root CAS(4,4), at \
          floor 0 and at a raised floor, seconds; a parameter difference at one point, nothing \
-         displaced (#4877, #5136)",
+         displaced (#4877, #5136, #5147)",
     ),
     (
         "mcscf/gpu/tests/device/nevpt2_qd_uniform_adjoint_device.rs",
