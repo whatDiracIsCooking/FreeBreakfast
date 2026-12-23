@@ -54,3 +54,7 @@ pub mod xc;
 /// Every AO of a placed basis at points, with its first and second
 /// derivatives.
 pub mod ao;
+
+/// A closed-shell density, its gradient and σ at points from an AO density
+/// matrix.
+pub mod ks_density;
