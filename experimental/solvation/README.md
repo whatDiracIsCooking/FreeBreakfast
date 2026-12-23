@@ -411,3 +411,26 @@ the difference's integrals):
 
 The difference is host_scf's five-point one at 1e-3 bohr (its
 `three_center_gradient` section has why).
+
+### `gradient`
+
+`solvent_gradient(&pcm, d)`: `∂G/∂R` at a fixed density, the formula of
+"The scheme": `potential_gradient` at `q_sym` plus half of
+`SurfaceGradient`'s `r(p, v) − k(p, q)`. The solvated SCF is variational in
+`D`, so at a converged density this is all the solvent adds to a gradient.
+`Pcm` keeps its molecule, method, ε and options for it.
+
+`tests/gradient.rs`, 26 s in debug on four cores, most of it the
+differences' integrals:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) at a seeded random `D`, against the difference of `G`, every case (hartree/bohr, of gradients up to 15) | 1e-7 | 7.8e-10 (formaldehyde, SS(V)PE, water) |
+| at the converged densities, against `PCM.grad` (hartree/bohr) | 1e-7 | 2.2e-15 |
+| translation, of the largest element | 1e-10 | 5.1e-14 |
+| a quarter turn about z, of the largest element | 1e-10 | 5.9e-15 |
+
+The difference is `surface_gradient`'s five-point one at 1e-4 bohr, for the
+reasons given there. A general turn of the molecule is no exact symmetry
+(the Lebedev directions stay in the laboratory); the quarter turn is, the
+octahedral group mapping a Lebedev rule onto itself.
