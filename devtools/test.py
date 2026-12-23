@@ -212,7 +212,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import NamedTuple
 
@@ -1594,11 +1594,14 @@ def binary_targets(lines: list[str]) -> dict[str, list[str]]:
 
 
 def slow_judge(
-    baseline: dict | None, base: list[str]
+    baseline: dict | None,
+    base: list[str],
+    added: tuple[frozenset[str], frozenset[str]] | None = None,
 ) -> Callable[[list[str]], list[dict]]:
     """The push gate's judge for tier4_tests: from a passed run's lines,
     each new case over the push's threshold (metrics.new_over, against
-    `baseline`, the last nightly record), with `case` its libtest name and
+    `baseline`, the last nightly record, its `own` from `added`, the
+    pushed range's range_additions), with `case` its libtest name and
     `rerun` the cargo test command `base` (the run's, its crates
     selected) with its binary's target."""
     metrics = load_metrics()
@@ -1612,7 +1615,7 @@ def slow_judge(
                 "case": c["name"].split("::", 1)[1].removesuffix(" - should panic"),
                 "rerun": [*base, *targets[c["binary"]]],
             }
-            for c in metrics.new_over(cargo_cases(lines), baseline, text)
+            for c in metrics.new_over(cargo_cases(lines), baseline, text, added=added)
             if c["binary"] in targets
         ]
 
@@ -1661,18 +1664,31 @@ def slow_verdict(
     tag: str, run: Tier4Run, lines: list[str], log: Path, stats: dict | None
 ) -> int:
     """The push gate's slow-case check, printed (docs/testing.md, "Slow
-    cases"): each judged case over its threshold again on its re-time fails
-    the push, one under it is named and passes; each test binary whose
+    cases"): each judged case the pushed range adds (`own`) and over its
+    threshold again on its re-time fails the push, one under it is named
+    and passes; one it does not add is a warning, never re-timed; each
+    test binary whose
     gate-set cases sum over its budget (metrics.over_budget, over this run's
     times) is a warning. `stats` gets `slow`, the failing cases and the
     binaries over budget, for the `tier4` status. How many cases fail."""
     metrics = load_metrics()
     text = (REPO_ROOT / "docs" / "testing.md").read_text()
     failing = [
-        c for c in run.retimed if c["again"] is None or c["again"] > c["threshold"]
+        c
+        for c in run.retimed
+        if c.get("own", True) and (c["again"] is None or c["again"] > c["threshold"])
     ]
     for c in run.retimed:
         was = "untimed" if c["before"] is None else f"{c['before']:.2f}s"
+        if not c.get("own", True):
+            say(
+                f"{tag}: WARNING slow case not this push's: {c['seconds']:.2f}s,"
+                f" over {c['threshold']:g} s, the night {was}: {c['name']}"
+                " (the nightly's; the pushed range does not add it)",
+                err=True,
+                log=log,
+            )
+            continue
         again = "no time" if c["again"] is None else f"{c['again']:.2f}s"
         verdict = "FAILED" if c in failing else "under it on its re-time"
         say(
@@ -1727,6 +1743,7 @@ def cargo_tier4(
     stats: dict | None = None,
     store_commit: str | None = None,
     baseline: dict | bool = False,
+    added: tuple[frozenset[str], frozenset[str]] | None = None,
 ) -> int:
     """Tier 4, the push gate (docs/testing.md, "What runs when"):
     every test of the affected crates (affected_crates) that link the
@@ -1766,7 +1783,9 @@ def cargo_tier4(
     With `baseline` (the last nightly record, or None when there is none;
     False, the default, for no check), the push gate's slow-case check
     (slow_judge, slow_verdict): the run is timed case by case, and a pass
-    that a judged case fails is a failure, exit 1, and stores nothing."""
+    that a judged case fails is a failure, exit 1, and stores nothing.
+    Only a case `added` (the pushed range's range_additions) adds can fail
+    it; with no `added`, none can."""
     backend = backend_of_preset(preset, cfg)
     if os.environ.get("FB_RUST_DOC_ONLY") == "1":
         say(
@@ -1899,7 +1918,7 @@ def cargo_tier4(
         peaks,
         None
         if baseline is False
-        else slow_judge(baseline or None, cargo_cmd("test", *jflag, *selected)),
+        else slow_judge(baseline or None, cargo_cmd("test", *jflag, *selected), added),
     )
     lines, ignored_cases, seen = run.lines, run.ignored, run.seen
     rows, totals = cargo_counts(lines)
@@ -2179,7 +2198,8 @@ def tier4_tests(
     passed, each case `judge` names from its lines (a dict with its
     `case`, libtest's name, and `rerun`, the cargo test command that
     selects its binary) runs again alone, still holding the card
-    (retime), its time `again` in the run's `retimed`."""
+    (retime), its time `again` in the run's `retimed`; one that is not
+    the push's `own` is carried there unre-timed, `again` None."""
     build = Path(env["FB_RUST_BUILD_DIR"])
     cmd = [*test, "--", "--test-threads=1"]
     runner = peaks.runner() if peaks else case_runner_env() if judge else {}
@@ -2208,7 +2228,8 @@ def tier4_tests(
         seconds = time.monotonic() - start
         if judge and proc.returncode == 0:
             for case in judge(proc.stdout.splitlines()):
-                again = retime(case, count, env | runner, log)
+                own = case.get("own", True)
+                again = retime(case, count, env | runner, log) if own else None
                 retimed.append({**case, "again": again})
     lines = proc.stdout.splitlines()
     ignored = cargo_skips(lines)
@@ -2434,6 +2455,71 @@ def changed_files(env: dict[str, str], root: Path = REPO_ROOT) -> list[str] | No
     )
 
 
+def range_additions(
+    env: dict[str, str], root: Path = REPO_ROOT
+) -> tuple[frozenset[str], frozenset[str]] | None:
+    """What the pushed range adds, for the push gate's slow-case check
+    (metrics.added_by): the identifiers of its diff's added lines, and the
+    module names of the `.rs` files it adds. The range is changed_files':
+    PRE_COMMIT_FROM_REF...TO_REF (two dots with no merge base); by hand,
+    origin/main...HEAD and the tree's uncommitted edits, its untracked
+    files added whole. None, and a line, when git cannot read it, or it is
+    a whole history: then no case is the push's, and none fails."""
+    old, new = env.get("PRE_COMMIT_FROM_REF"), env.get("PRE_COMMIT_TO_REF")
+    hooked = env.get("PRE_COMMIT") == "1"
+    git_env = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+    if not (old and new):
+        if hooked:
+            say("push: slow cases: a whole history has no range: none is the push's")
+            return None
+        old, new = "origin/main", "HEAD"
+    diff = ["diff", "--no-ext-diff", "--no-color", "-U0"]
+    status = ["diff", "--no-ext-diff", "--name-only", "--diff-filter=A", "-z"]
+    ident = load_metrics().IDENTIFIER
+
+    def git(*args: str) -> str | None:
+        proc = subprocess.run(
+            ["git", "-C", str(root), *args],
+            env=git_env,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+        return proc.stdout if proc.returncode == 0 else None
+
+    for spec in (f"{old}...{new}", f"{old}..{new}"):
+        if (text := git(*diff, spec)) is not None:
+            break
+    else:
+        say(f"push: slow cases: cannot diff {old}...{new}: none is the push's")
+        return None
+    names = git(*status, spec) or ""
+    if not hooked:
+        text += git(*diff, "HEAD") or ""
+        names += git(*status, "HEAD") or ""
+    words = {
+        w
+        for line in text.splitlines()
+        if line.startswith("+") and not line.startswith("+++ ")
+        for w in ident.findall(line)
+    }
+    files = names.split("\0")
+    if not hooked:
+        untracked = git("ls-files", "--others", "--exclude-standard", "-z") or ""
+        for f in untracked.split("\0"):
+            if f.endswith(".rs"):
+                files.append(f)
+                with suppress(OSError):
+                    words |= set(ident.findall((root / f).read_text()))
+    modules = {
+        Path(f).parent.name if Path(f).name == "mod.rs" else Path(f).stem
+        for f in files
+        if f.endswith(".rs")
+    }
+    return frozenset(words), frozenset(modules)
+
+
 def _dirty_files(root: Path, git_env: dict[str, str]) -> list[str]:
     """The tree's tracked changes against HEAD, staged or not, and its
     untracked files git does not ignore. With the committed range from the
@@ -2560,6 +2646,7 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
             stats=stats,
             store_commit=commit,
             baseline=push_baseline(cfg, preset, "push"),
+            added=range_additions(dict(os.environ)),
         )
         if rc == 0 and "tier4" in stats:
             record_push(cfg, preset, started, stats, log)

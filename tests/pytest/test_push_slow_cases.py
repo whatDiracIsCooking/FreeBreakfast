@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -285,3 +287,98 @@ def test_the_nightly_names_the_commits_a_slow_case_came_between(
     assert gates.slow_lines(nights[-1], metrics.SLOW_BAR) == [
         f"    2.60s  {_case(fn, 0)['name']}"
     ]
+
+
+_ADDED = (frozenset({"brand_new", "use", "fn"}), frozenset({"new_module"}))
+
+
+def test_a_case_is_the_pushs_own_only_if_its_range_adds_it() -> None:
+    assert metrics.added_by(_case("brand_new", 1.0)["name"], _ADDED)
+    assert not metrics.added_by(_case("merged_today", 1.0)["name"], _ADDED)
+    # A case of a module whose file the range adds, its name written by a
+    # macro there.
+    in_new_file = f"{_BIN.removeprefix('cargo ')}::new_module::generated_case"
+    assert metrics.added_by(in_new_file, _ADDED)
+    # A module's name on an added line (a `use`) adds none of its cases.
+    use = (frozenset({"caspt2"}), frozenset())
+    assert not metrics.added_by(_case("merged_today", 1.0)["name"], use)
+    night = _night()
+    push = [_case("brand_new", 4.0), _case("merged_today", 7.8)]
+    found = metrics.new_over(push, night, _DOC, added=_ADDED)
+    assert [(n, c["own"]) for n, c in zip(_names(found), found, strict=True)] == [
+        ("merged_today", False),
+        ("brand_new", True),
+    ]
+    # With no range readable, no case is the push's.
+    assert not any(c["own"] for c in metrics.new_over(push, night, _DOC))
+
+
+def _git(repo: Path, *args: str) -> str:
+    # Without the caller's GIT_* (the pre-push hook exports GIT_DIR, #694).
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t",
+    }
+    proc = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return proc.stdout.strip()
+
+
+def test_the_range_adds_its_added_lines_names_and_its_added_files(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    tests = repo / "mcscf" / "tests" / "device"
+    tests.mkdir(parents=True)
+    (tests / "caspt2.rs").write_text("#[test]\nfn merged_today() {}\n")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    (tests / "caspt2.rs").write_text(
+        "#[test]\nfn merged_today() { let x = 1; }\n#[test]\nfn brand_new() {}\n"
+    )
+    (tests / "fresh").mkdir()
+    (tests / "fresh" / "mod.rs").write_text("cases!(generated);\n")
+    (tests / "added.rs").write_text("// a file\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "push")
+    head = _git(repo, "rev-parse", "HEAD")
+    hooked = {"PRE_COMMIT": "1", "PRE_COMMIT_FROM_REF": base}
+    words, modules = gates.range_additions(
+        hooked | {"PRE_COMMIT_TO_REF": head, "GIT_DIR": "/nowhere"}, repo
+    )
+    assert "brand_new" in words and "cases" in words
+    # An edited line names its function, but the push adds no case by it.
+    assert "merged_today" in words
+    assert modules == {"fresh", "added"}
+    # Its parent adds nothing of the push's.
+    words, _ = gates.range_additions(hooked | {"PRE_COMMIT_TO_REF": base}, repo)
+    assert words == frozenset()
+    # A range git cannot read, or a whole history, makes no case the push's.
+    bad = hooked | {"PRE_COMMIT_TO_REF": "f" * 40}
+    assert gates.range_additions(bad, repo) is None
+    assert gates.range_additions({"PRE_COMMIT": "1"}, repo) is None
+
+
+def test_a_case_the_push_does_not_add_is_a_warning_not_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setattr(gates, "load_metrics", lambda: metrics)
+    theirs = {**_retimed(None), "own": False}
+    stats: dict = {}
+    assert gates.slow_verdict("push", _run(theirs), [], tmp_path / "log", stats) == 0
+    err = capsys.readouterr().err
+    assert "WARNING slow case not this push's: 4.00s, over 3 s, the night" in err
+    assert theirs["name"] in err
+    assert stats["slow"]["cases"] == []
+    mine = {**_retimed(3.6), "own": True}
+    assert gates.slow_verdict("push", _run(theirs, mine), [], tmp_path / "log", {}) == 1

@@ -497,7 +497,7 @@ nothing; CI does.
 
 | Gate | When | Runs | Budget |
 | --- | --- | --- | --- |
-| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart, for a single crate's selection; past it, a warning. A push that changes `core/gpu/` is exempt (below). A new gate-set case past twice its bar fails it ("Slow cases") |
+| `push` | `git push`, by pre-commit's pre-push stage | tier 4 of the affected crates (their tests on the card) when the push touches a workspace path; nothing otherwise | 300 s of test run on an idle card, the build timed apart, for a single crate's selection; past it, a warning. A push that changes `core/gpu/` is exempt (below). A gate-set case the pushed range adds, past twice its bar, fails it ("Slow cases") |
 | CI | every PR and every push to main (`ci.yml`) | `lint` (with `cargo-lint`), `link-free` (tiers 1 to 3) and `test` (the fast pytest set), each a required check | a hosted runner's minutes |
 | `nightly` | a timer on this box | everything, unskipped: the whole pytest suite, and the cargo half, tiers 1 to 3 and every crate's tier 4, with its slow cases (#1459); then the other backend's compile (`cross-backend-check.sh`) | none; it has the night |
 
@@ -1870,9 +1870,14 @@ case by case (`case_runner.py`), and a gate-set case over `PUSH_FACTOR`
 `REPRESENTATIVE_CAP`, 5 s), is new when the host's newest nightly
 record, of the push's leg or the CUDA leg's, does not time it or timed
 it under the bar. The same factor holds on both cards, the gfx1200's
-slower clock inside it. Each such case runs once more alone, still
-under the card's lock, and fails the push, `slow case FAILED`, only if
-it is over again; one under on its re-time is named and passes. A
+slower clock inside it. Only a case the pushed range adds can fail it:
+its function's name is on an added line of the range's diff (the
+range tier 4 reads), or its module's file is an added one. Each such
+case runs once more alone, still under the card's lock, and fails the
+push, `slow case FAILED`, only if it is over again; one under on its
+re-time is named and passes. A new case the range does not add (merged
+since the night) is a `WARNING slow case not this push's` line, never
+a failure, and with no range readable none is the push's. A
 failed push stores no pass, and its `tier4` status says `N new slow
 case(s)`. An old case over the bar is the nightly's, as is a case of a
 binary that record did not run; with no record readable, a line says

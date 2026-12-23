@@ -606,21 +606,41 @@ def over_budget(
     return sorted(out, key=lambda b: -b["seconds"])
 
 
+# An identifier, as the push gate reads one off an added line of its range.
+IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def added_by(name: str, added: tuple[frozenset[str], frozenset[str]]) -> bool:
+    """Whether the range `added` describes adds the cargo case `name`
+    (`<crate> <target>::<module>::...::<fn>`, as a record names it):
+    `added` is the identifiers of the range's added lines and the module
+    names of the `.rs` files it adds (a file's stem, its directory's for a
+    `mod.rs`). The case's function name is among the identifiers, or one of
+    its modules is an added file's (a case a macro writes there)."""
+    words, modules = added
+    path = name.split("::")[1:]
+    return bool(path) and (path[-1] in words or bool(set(path[:-1]) & modules))
+
+
 def new_over(
     cases: list[dict],
     record: dict | None,
     testing_md: str,
     factor: float = PUSH_FACTOR,
+    added: tuple[frozenset[str], frozenset[str]] | None = None,
 ) -> list[dict]:
     """The push gate's slow-case check: each of `cases` (a push's cargo
     cases, as a record carries them) that is a gate-set case, ran over
     `factor` times its bar (SLOW_BAR, REPRESENTATIVE_CAP for its family's
-    representative) and is new: `record` (the last nightly's) does not time
-    it, or timed it under that bar. Each is the case with its `threshold`
-    and the nightly's `before` seconds (None where the record had none),
-    slowest first. A case of a binary the record did not run (a night cut
-    short, a binary new since) is not judged, nor is any with no `record`:
-    the night has not said what it holds, and the case is the nightly's."""
+    representative) and is new to the night: `record` (the last nightly's)
+    does not time it, or timed it under that bar. Each is the case with its
+    `threshold`, the nightly's `before` seconds (None where the record had
+    none) and `own`, whether the pushed range adds it (added_by, over
+    `added`; never with no `added`, a range that cannot be read): only an
+    own case can fail the push, the rest are the nightly's. Slowest first.
+    A case of a binary the record did not run (a night cut short, a binary
+    new since) is not judged, nor is any with no `record`: the night has
+    not said what it holds, and the case is the nightly's."""
     if not record:
         return []
     slow, representatives = slow_case_list(testing_md)
@@ -646,7 +666,8 @@ def new_over(
         was = before.get(case["name"])
         was = was if isinstance(was, (int, float)) else None
         if seconds > threshold and (was is None or was <= bar):
-            out.append({**case, "threshold": threshold, "before": was})
+            own = added is not None and added_by(case["name"], added)
+            out.append({**case, "threshold": threshold, "before": was, "own": own})
     return sorted(out, key=lambda c: -c["seconds"])
 
 
