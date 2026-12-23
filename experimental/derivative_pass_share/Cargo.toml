@@ -9,6 +9,10 @@ description = "The DF gradient's three-center kernels at gly5's scale: today's o
 name = "share"
 path = "src/bin/share.rs"
 
+[[bin]]
+name = "fit"
+path = "src/bin/fit.rs"
+
 [dependencies]
 # Shells, atoms and spherical harmonics.
 fb-basis = { path = "../../basis" }
@@ -22,6 +26,10 @@ fb-integrals = { path = "../../integrals/gpu" }
 fb-integrals-sys = { path = "../../integrals/sys" }
 # The molecule and the baked basis sets.
 fb-io = { path = "../../io" }
+# The metric on the host, for `fit`.
+fb-integrals-host = { path = "../../integrals/host" }
+# The Cholesky factor and trsm on the device, for `fit`.
+fb-recipes = { path = "../../recipes/gpu" }
 
 # The workspace's patch: its crates are built against vendor/contracts.
 [patch.crates-io]

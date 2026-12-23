@@ -106,8 +106,10 @@ dependencies = [
  "fb-core",
  "fb-core-gpu",
  "fb-integrals",
+ "fb-integrals-host",
  "fb-integrals-sys",
  "fb-io",
+ "fb-recipes",
 ]
 
 [[package]]
