@@ -1,0 +1,190 @@
+{
+  "active": [
+    "p_x",
+    "p_y",
+    "p_z"
+  ],
+  "basis": "x2c-SVPall uncontracted",
+  "case": "br_x2c-svpall_uncontracted",
+  "e_core": -2565.7917524584136,
+  "e_rhf": -2572.014305258757,
+  "method": "CASCI(5,3) in spherically averaged RHF orbitals",
+  "molecule": "br",
+  "nao": 74,
+  "ncas": 3,
+  "ncore": 15,
+  "operators": [
+    "pnucxp",
+    "random"
+  ],
+  "pairs": {
+    "difference": [
+      [
+        "doublet0",
+        "doublet0"
+      ],
+      [
+        "doublet0",
+        "doublet1"
+      ],
+      [
+        "doublet0",
+        "doublet2"
+      ],
+      [
+        "doublet1",
+        "doublet0"
+      ],
+      [
+        "doublet1",
+        "doublet1"
+      ],
+      [
+        "doublet1",
+        "doublet2"
+      ],
+      [
+        "doublet2",
+        "doublet0"
+      ],
+      [
+        "doublet2",
+        "doublet1"
+      ],
+      [
+        "doublet2",
+        "doublet2"
+      ]
+    ],
+    "flip": [],
+    "summed": [
+      [
+        "doublet0",
+        "doublet0"
+      ],
+      [
+        "doublet0",
+        "doublet1"
+      ],
+      [
+        "doublet0",
+        "doublet2"
+      ],
+      [
+        "doublet1",
+        "doublet0"
+      ],
+      [
+        "doublet1",
+        "doublet1"
+      ],
+      [
+        "doublet1",
+        "doublet2"
+      ],
+      [
+        "doublet2",
+        "doublet0"
+      ],
+      [
+        "doublet2",
+        "doublet1"
+      ],
+      [
+        "doublet2",
+        "doublet2"
+      ]
+    ]
+  },
+  "scf": "AtomSphAverageRHF",
+  "so_operators": [
+    "random",
+    "pnucxp"
+  ],
+  "states": [
+    {
+      "S": 0.5,
+      "energy": -2572.185147946888,
+      "label": "doublet0",
+      "multiplicity": 2,
+      "nelec": [
+        3,
+        2
+      ],
+      "shape": [
+        1,
+        3
+      ]
+    },
+    {
+      "S": 0.5,
+      "energy": -2572.185147946888,
+      "label": "doublet1",
+      "multiplicity": 2,
+      "nelec": [
+        3,
+        2
+      ],
+      "shape": [
+        1,
+        3
+      ]
+    },
+    {
+      "S": 0.5,
+      "energy": -2572.185147946888,
+      "label": "doublet2",
+      "multiplicity": 2,
+      "nelec": [
+        3,
+        2
+      ],
+      "shape": [
+        1,
+        3
+      ]
+    }
+  ],
+  "strings": {
+    "2": [
+      3,
+      5,
+      6
+    ],
+    "3": [
+      7
+    ]
+  },
+  "sublevels": [
+    {
+      "M": 0.5,
+      "S": 0.5,
+      "state": "doublet0"
+    },
+    {
+      "M": -0.5,
+      "S": 0.5,
+      "state": "doublet0"
+    },
+    {
+      "M": 0.5,
+      "S": 0.5,
+      "state": "doublet1"
+    },
+    {
+      "M": -0.5,
+      "S": 0.5,
+      "state": "doublet1"
+    },
+    {
+      "M": 0.5,
+      "S": 0.5,
+      "state": "doublet2"
+    },
+    {
+      "M": -0.5,
+      "S": 0.5,
+      "state": "doublet2"
+    }
+  ]
+}
