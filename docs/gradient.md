@@ -257,6 +257,27 @@ most of what taking it off the path would buy, with no kernel and no
 buffer of every launch's cells. What it measured is in
 [`measured/gradient.md`](measured/gradient.md), "The cells' write".
 
+### One pass for several adjoints
+
+**Adjoints at the same orbitals share one derivative pass.** A carried
+step's QD states and coupling each contract the same derivative
+integrals with a store of their own, formed against one partner, the
+transform at those orbitals. `EriManager::fit` takes the adjoints' stores
+one after the other against that partner and solves each partner chunk
+once for all of them, the stores' chunks after it, each weight but the
+first in the ERI buffer; where the buffer does not hold them it fits a
+store a call. `EriManager::three_center_run` then takes each adjoint's
+fitted store, factors and Coulomb pairs as a density of its own, Γ a
+slab of the batch per density, and `ssgeri3_d6`, the several-density form
+the MP2 Hessian's batch already launches, generates each class's
+integrals once for up to six of them. That form is the low-stack one at
+every class, (pp|d) included, whose one-density kernel is unrolled; a
+k = 1 pass keeps `ssgeri3`. Each adjoint's fit, weight and term are its
+own pass's within 1e-12 of their largest element, the same products
+summed in another order (`integrals/gpu/tests/device/three_center_run_device.rs`,
+on decapentaene and at g and l = 8). The partner's transform is the
+caller's, made once.
+
 ## The screen
 
 B's build is Schwarz-screened at `[eri] schwarz_threshold`: a dropped

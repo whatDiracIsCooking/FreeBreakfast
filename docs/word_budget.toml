@@ -31,7 +31,7 @@
 "gpu-vm.md" = 1700
 "glossary.md" = 1500
 "gpu_layer.md" = 11700
-"gradient.md" = 5400
+"gradient.md" = 5600
 "hessian.md" = 16500
 "memory.md" = 11500
 "mp2.md" = 2300
@@ -50,7 +50,7 @@
 "rules/mcscf.md" = 5200
 "rules/mp2.md" = 1700
 "rules/nevpt2.md" = 5600
-"rules/scf.md" = 2700
+"rules/scf.md" = 2750
 "rules/steps.md" = 5000
 "step.md" = 9900
 "step_files.md" = 6560

@@ -1597,6 +1597,7 @@ doc comment's:
 - `integrals/gpu/tests/device/three_center_derivative.rs`: `assembled_blocks_match_the_contracted_gradient_at_g_and_l_8`; representatives `assembled_blocks_match_the_contracted_gradient_in_cc_pvdz`.
 - `integrals/gpu/tests/device/three_center_gradient.rs`: `matches_the_difference_and_sums_to_zero_at_g_and_l_8`; representatives `matches_the_difference_and_sums_to_zero_in_cc_pvdz`.
 - `integrals/gpu/tests/device/three_center_hessian.rs`: `matches_the_difference_of_the_gradient_and_sums_to_zero_at_g_and_l_8`; representatives `matches_the_difference_of_the_gradient_and_sums_to_zero_in_cc_pvdz`.
+- `integrals/gpu/tests/device/three_center_run_device.rs`: `the_shared_pass_at_g_and_l_8_is_each_adjoints_own`; representatives `the_shared_pass_on_decapentaene_is_each_adjoints_own`.
 - `integrals/host/tests/host/df_metric_cubic.rs`: `the_metric_cubic_is_the_hessians_central_difference`; representatives `the_metric_cubic_is_symmetric_and_translationally_invariant`.
 - `integrals/host/tests/host/one_electron_hessian.rs`: `the_potential_hessian_is_the_gradients_central_difference_in_cc_pvtz`; representatives `the_potential_hessian_is_the_gradients_central_difference`.
 - `integrals/sys/tests/device/conventional.rs`: `the_passes_build_g_of_water_in_cc_pvqz_in_the_g_shells_rows`; representatives `the_passes_build_x_and_g_of_hydrogen_fluoride_in_one_batch_and_several`.
