@@ -1623,6 +1623,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_b_device.rs`: `the_gradient_is_the_difference_and_zero_at_the_point`; representatives `the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_b_shares_device.rs`: `the_parts_sum_to_the_gradient_and_hold_the_guard`; representatives `the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_device.rs`: `the_terms_hold_their_guard`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_gcas_device.rs`: `the_g_cas_share_is_the_hessians_z_terms_plus_the_koo_product_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_n_share_device.rs`: `n_share_is_the_harnesss_b_n_sc_and_pc`; representatives `n_share_packs_the_products_rows`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_point_device.rs`: `the_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_responses_device.rs`: `the_operator_is_the_hessian_and_the_solve_holds`; representatives `the_committed_responses_hold_and_the_guard_fails_on_a_changed_input`.

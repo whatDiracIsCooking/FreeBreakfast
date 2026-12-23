@@ -94,7 +94,7 @@ const STATIONARY: f64 = 1e-8;
 const BARS: [(&str, f64); 2] = [("pc", 1e-6), ("sc", 1e-6)];
 const SCHEMES: [(Contraction, &str); 2] = [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")];
 
-fn step(c: Contraction) -> f64 {
+pub(crate) fn step(c: Contraction) -> f64 {
     match c {
         Contraction::Sc => H.0,
         Contraction::Pc => H.1,
