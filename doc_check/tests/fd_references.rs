@@ -481,13 +481,20 @@ const STENCILS: [&str; 2] = ["/ (2.0 * ", "/ (12.0 * "];
 /// The divisions shaped like a difference that are taken each run, by file
 /// and function, each with its reason: by decision, a difference too cheap
 /// to commit, and the divisions of that shape that are no difference.
-const EXEMPT: [(&str, &str, &str); 35] = [
+const EXEMPT: [(&str, &str, &str); 36] = [
     (
         "mcscf/gpu/tests/device/nevpt2_cubic_skeleton_second_device.rs",
         "against_the_builds_and_the_difference",
         "the skeleton at N's adjoint turned by e^{±hκ^C}, a linear functional of the adjoint, \
          two builds a coordinate on the skew water; a parameter difference at one point, \
          nothing displaced (#5215)",
+    ),
+    (
+        "mcscf/gpu/tests/device/nevpt2_qd_uniform_tangent_device.rs",
+        "the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint",
+        "the uniform E[W]'s adjoint at eight points of two seeded lines of (h, B, c) on the \
+         STO-3G cation SA-3, and h's off-diagonal at four points of seven lines, seconds; a \
+         parameter difference at one point, nothing displaced (#4883)",
     ),
     (
         "mcscf/gpu/tests/device/nevpt2_uniform_adjoint_device.rs",
