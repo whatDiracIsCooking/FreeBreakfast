@@ -137,7 +137,14 @@ impl PointCasscfHessian {
         let (n, nc, a, q) = (s.dims.n_ao, w.n_core, w.n_act, s.dims.n_aux);
         let n_atom = w.molecule.natoms() as usize;
         let sets = (s.alpha.clone(), s.beta.clone());
-        let spans = BodySpans::new((&s.dims, n_atom), (nc, a), &sets, n_atom, (&[1.0], false))?;
+        let spans = BodySpans::new(
+            (&mut Layout::new(), &mut Layout::new()),
+            (&s.dims, n_atom),
+            (nc, a),
+            &sets,
+            n_atom,
+            (&[1.0], false),
+        )?;
         let (d, p) = spans.bytes();
         let _: Span<u8> = device.span(d);
         let _: Span<u8> = pinned.span(p);

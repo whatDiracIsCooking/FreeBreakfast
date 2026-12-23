@@ -11,6 +11,7 @@ use std::ops::Range;
 use fb_basis::BasisSet;
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::budget::Layout;
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::one_electron_derivative::{
@@ -50,6 +51,7 @@ pub(super) fn body_spans(
     let dims = &shared.dims;
     let (nc, a) = (space.n_core, space.n_act);
     let spans = BodySpans::new(
+        (&mut Layout::new(), &mut Layout::new()),
         (&dims.eri, dims.n_atom),
         (nc, a),
         sets,

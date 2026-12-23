@@ -117,19 +117,26 @@ impl BodySpans {
     /// root's, or past one a state average's root's, the explicit pass's,
     /// the connection's and the derivative's rotations laid out with
     /// [`RootSpans`], one set of RDMs and Fock matrices at fixed weights
-    /// and with `dynamic` weights one a root.
+    /// and with `dynamic` weights one a root. They are the next tenants of
+    /// `device` and `pinned` on gpu0: the explicit pass's resident scratch
+    /// starts past what those hold, on every GPU, and the two then hold
+    /// [`Self::bytes`]; [`Self::with_zeta`]'s tenants extend the spans
+    /// alone.
     ///
     /// # Errors
     /// [`Pairs::new`]'s, for a space that does not fit the orbitals, and
     /// [`SigmaSpans::new`]'s.
     #[allow(clippy::too_many_lines, reason = "one tenant a line")]
     pub fn new(
+        layouts: (&mut Layout, &mut Layout),
         (eri, n_atom): (&EriDims, usize),
         (nc, a): (usize, usize),
         sets: &(StringSet, StringSet),
         most: usize,
         (weights, dynamic): (&[f64], bool),
     ) -> Result<BodySpans> {
+        let (mut device, mut pinned) = (std::mem::take(layouts.0), std::mem::take(layouts.1));
+        let start = (device.bytes(), pinned.bytes());
         let (n, q) = (eri.n_ao, eri.n_aux);
         let m = n;
         let orbitals = (m, nc, a);
@@ -137,16 +144,15 @@ impl BodySpans {
         let count = Pairs::new(m, nc, a)?.count();
         let roots = weights.len();
         let averaged = roots > 1;
-        let explicit = hessian_explicit::Spans::new(eri, n_atom, orbitals, most);
+        let explicit = hessian_explicit::Spans::past(start, eri, n_atom, orbitals, most);
         let explicit = if averaged {
             explicit.with_rotation()
         } else {
             explicit
         };
-        let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let (d0, p0) = explicit.gpu0();
-        let _: Span<u8> = device.span(d0);
-        let _: Span<u8> = pinned.span(p0);
+        let _: Span<u8> = device.span(d0 - start.0);
+        let _: Span<u8> = pinned.span(p0 - start.1);
         let connection = exy::Spans::new((&mut device, &mut pinned), eri, n_atom, orbitals, most);
         let connection = if averaged {
             connection.with_rotation(&mut device)
@@ -185,7 +191,7 @@ impl BodySpans {
         let field = FieldSpans::new((&mut device, &mut pinned), (n, m), (true, averaged));
         let folds = averaged && dynamic;
         let h_z = [count, roots * dim].map(|len| pinned.span(if folds { len } else { 0 }));
-        Ok(BodySpans {
+        let spans = BodySpans {
             h_eff: device.span(a * a),
             eri: device.span(a4),
             ppaa: device.span(m2a2),
@@ -216,7 +222,10 @@ impl BodySpans {
             explicit,
             connection,
             derivative,
-        })
+        };
+        let _: Span<u8> = layouts.0.span(spans.device.bytes());
+        let _: Span<u8> = layouts.1.span(spans.pinned.bytes());
+        Ok(spans)
     }
 
     /// The spans with ζ's shares' tenants laid past the body's own

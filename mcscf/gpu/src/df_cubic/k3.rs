@@ -225,8 +225,10 @@ struct AverageSpans {
 impl K3Spans {
     /// The layout for `n_atom` atoms at `(n_mo, n_core, n_act)` orbitals of
     /// the manager of `dims` and the strings `sets`, the fit's transform
-    /// and the integrals' walk in runs of at most `most` atoms: the
-    /// step's `mem_budget` declares [`Self::bytes`] on gpu0 and
+    /// and the integrals' walk in runs of at most `most` atoms, the next
+    /// tenants of `device` and `pinned` on gpu0: the manager's passes start
+    /// past what those hold, on every GPU. The step's `mem_budget` declares
+    /// [`Self::bytes`], what the two hold after, on gpu0 and
     /// [`Self::others`] on every other GPU.
     ///
     /// # Errors
@@ -236,19 +238,13 @@ impl K3Spans {
         "a run is at least one atom and at most every atom"
     )]
     pub fn new(
+        layouts: (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),
         orbitals: (usize, usize, usize),
         sets: &(StringSet, StringSet),
         most: usize,
     ) -> Result<K3Spans> {
-        K3Spans::lay(
-            (&mut Layout::new(), &mut Layout::new()),
-            (dims, n_atom),
-            orbitals,
-            sets,
-            most,
-            false,
-        )
+        K3Spans::lay(layouts, (dims, n_atom), orbitals, sets, most, false)
     }
 
     /// [`Self::new`]'s layout with [`k3_averaged`]'s tenants (the type's
@@ -273,8 +269,7 @@ impl K3Spans {
         K3Spans::lay(layouts, (dims, n_atom), orbitals, sets, most, true)
     }
 
-    /// [`Self::new`]'s layout past `device` and `pinned`, and with
-    /// `average` [`Self::averaged`]'s.
+    /// [`Self::new`]'s layout, and with `average` [`Self::averaged`]'s.
     fn lay(
         (device, pinned): (&mut Layout, &mut Layout),
         (dims, n_atom): (&EriDims, usize),

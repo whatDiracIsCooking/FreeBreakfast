@@ -63,7 +63,13 @@ pub(super) fn tenants(
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let (k3, former) = match average {
         None => {
-            let k3 = K3Spans::new(at, (n, nc, a), sets, dims.n_atom)?;
+            let k3 = K3Spans::new(
+                (&mut Layout::new(), &mut Layout::new()),
+                at,
+                (n, nc, a),
+                sets,
+                dims.n_atom,
+            )?;
             let _: Span<u8> = device.span(k3.bytes().0);
             let _: Span<u8> = pinned.span(k3.bytes().1);
             (k3, None)
