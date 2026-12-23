@@ -6,6 +6,8 @@
 //!
 //! - [`densities`]: the first-order densities 𝔡^z k = 2 runs at, each a
 //!   generator on base RDMs plus transition RDMs.
+//! - [`dynamic`]: eq. dw's scalar products at dynamic weights, on the
+//!   host.
 //! - [`explicit`]: the third-derivative integrals at a gradient's fixed
 //!   densities and fitted store, `⟨I^(xyz), d⟩`.
 //! - [`exyz`]: eq. exyz's Fock terms against the connection, `2 ⟨F,
@@ -22,6 +24,7 @@
 #![forbid(unsafe_code)]
 
 pub mod densities;
+pub mod dynamic;
 pub mod explicit;
 pub mod exyz;
 pub mod k0;
