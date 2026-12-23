@@ -208,3 +208,38 @@ fn partials_are_central_differences_of_e() {
         );
     }
 }
+
+/// Every value is finite at every ρ > 0 and σ >= 0 (`pbe.rs`'s module
+/// doc, "Far from the nuclei"): a property of the closed forms, so it is
+/// checked at each point, no tolerance. ρ runs a log ladder over
+/// [1e-300, 1e3], 8 to the decade; σ is 0, `σ(s)` for `s` a log ladder over
+/// [1e-3, 1e3] (4 to the decade), and a log ladder of σ itself over
+/// [1e-320, 1e300] (one per 5 decades) with f64's smallest σ, 5e-324.
+#[test]
+fn every_value_is_finite_at_every_positive_density() {
+    let mut sigmas = vec![0.0, f64::from_bits(1)];
+    sigmas.extend((-3 * 4..=3 * 4).map(|k| f64::from(k) / 4.0));
+    let n_s = sigmas.len();
+    sigmas.extend((-64..=60).map(|k| 10f64.powi(5 * k)));
+    let mut checked = 0;
+    for k in -300 * 8..=3 * 8 {
+        let rho = 10f64.powf(f64::from(k) / 8.0);
+        for (j, &v) in sigmas.iter().enumerate() {
+            // Entries 2..n_s are log10 s; the rest are σ.
+            let sigma = if (2..n_s).contains(&j) {
+                sigma_at(rho, 10f64.powf(v))
+            } else {
+                v
+            };
+            for functional in [Functional::PbeX, Functional::PbeC, Functional::Pbe] {
+                let got = functional.eval(rho, sigma);
+                assert!(
+                    got.e.is_finite() && got.vrho.is_finite() && got.vsigma.is_finite(),
+                    "{functional:?} rho {rho:e} sigma {sigma:e}: {got:?}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    println!("finite at {checked} (functional, rho, sigma) points");
+}
