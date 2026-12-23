@@ -1,0 +1,42 @@
+diff --git a/mcscf/gpu/src/nevpt2/qd_adjoint.rs b/mcscf/gpu/src/nevpt2/qd_adjoint.rs
+index 937f065aa..57d36e873 100644
+--- a/mcscf/gpu/src/nevpt2/qd_adjoint.rs
++++ b/mcscf/gpu/src/nevpt2/qd_adjoint.rs
+@@ -2174,6 +2174,7 @@ where
+         )));
+     }
+     let stream = gpu.stream();
++    let zero_scope = scope!(trace, "zero outputs");
+     for (h_bar, lambda, y) in outs.iter_mut() {
+         stream.zero(h_bar)?;
+         match lambda {
+@@ -2186,8 +2187,12 @@ where
+     }
+     let mut bars = part_mut(bars, 0, k * bars_len);
+     stream.zero(&mut bars)?;
++    drop(zero_scope);
+     let qd = match forward {
+-        Some(epsilon) => held(f, streamed, n, arrays, epsilon)?,
++        Some(epsilon) => {
++            let _held = scope!(trace, "held arrays");
++            held(f, streamed, n, arrays, epsilon)?
++        }
+         None => {
+             let _builders = scope!("qd builders");
+             let b_mo = match (b_in, &stage) {
+@@ -2335,6 +2340,7 @@ impl Reverse<'_, '_, '_> {
+             let mut streamed_at = Vec::new();
+             let mut blocks_of: Vec<MoBlocks<PartMut<'_, f64>>> = Vec::new();
+             let mut wholes: Vec<(PartMut<'_, f64>, usize)> = Vec::new();
++            let targets_scope = scope!(trace, "walk's targets");
+             for ((chunk, out), (e_core, e_virt)) in runs
+                 .chunks_mut(per)
+                 .zip(outs.iter_mut())
+@@ -2413,6 +2419,7 @@ impl Reverse<'_, '_, '_> {
+                     }
+                 }
+             }
++            drop(targets_scope);
+             let (mut pass, mut work) = split_at_mut(scratch, handoff);
+             // A pair's bars folded onto ȳ_bra and ȳ_ket: dm1's and dm2's
+             // into dm3's (`t2`, `t3`, copies), then dm3's by

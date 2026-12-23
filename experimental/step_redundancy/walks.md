@@ -22,7 +22,9 @@ slab and drain scopes do not cover: its kernels and their host waits.
 bars' zero and the bras' weights; the pairs' hand-off is a row of its own.
 
 #4986's runs: one GH200 480GB, #4981's one H100 80GB HBM3 (`README.md`,
-"The verdict").
+"The verdict"). Each system closes on #5410's x86 column, `cold` again at
+5097e8f39 on one H100 PCIe 80GB behind an x86 host (`baseline_5410.json`),
+a mark a row.
 
 ### Decapentaene π CAS(10,10), SA(2), cc-pVDZ / cc-pVDZ-JKFIT
 
@@ -94,6 +96,52 @@ Acceptance (`ledger.py walks`' check):
 - `step`: `ket backwards`' 0.976 s is its seven classes' 0.976 s, its own 0.000 s and its hand-off's, within 0.000 s against 1.0 s: pass
 - `cold`: QD energies [-386.9621125527893, -386.7967763592577] against redundancy.md's [-386.9621125527893, -386.7967763592577]: max |ΔE| 0.00e+00 hartree against 1e-10: pass
 - `step`: QD energies [-386.9621125525372, -386.7967763591976] against redundancy.md's [-386.9621125525372, -386.7967763591976]: max |ΔE| 0.00e+00 hartree against 1e-10: pass
+
+#### The x86 host's `cold` (#5410)
+
+The x86 `cold`'s walks (`baseline_5410.json`, `redundancy.md`'s x86 column) beside the GH200's, a mark a row: device, pinned copy (the fetch's upload and the drain's download, and their waits) or host loop (the scatter onto Λ's host rows). The x86 step is the GH200's step row scaled by the row's `cold` ratio (rows under 0.05 s by the walks' ratio, 1.754): **(p)**.
+
+| Row (own time) | Mark | `cold` GH200 s | `cold` x86 s | `cold` x86 waits s | x86 / GH200 | `step` GH200 s | `step` x86 s (p) |
+|---|---|---|---|---|---|---|---|
+| ket backwards' own: the framing beside its classes | device | 0.000 | 0.000 | 0.000 | 1.75 | 0.000 | 0.000 |
+| ket backwards › sr backwards' own: its reverse | device | 0.143 | 0.174 | 0.010 | 1.22 | 0.142 | 0.173 |
+| ket backwards › sr backwards › the slab's own | device | 0.000 | 0.000 | 0.000 | 1.75 | 0.000 | 0.000 |
+| ket backwards › si backwards' own: its reverse | device | 0.142 | 0.176 | 0.008 | 1.24 | 0.141 | 0.174 |
+| ket backwards › si backwards › the slab's own | device | 0.000 | 0.000 | 0.000 | 1.75 | 0.000 | 0.000 |
+| ket backwards › sijr backwards' own: its reverse | device | 0.076 | 0.194 | 0.007 | 2.56 | 0.074 | 0.189 |
+| ket backwards › sijr backwards › the slab's own | device | 0.000 | 0.000 | 0.000 | 1.75 | 0.000 | 0.000 |
+| ket backwards › sijr backwards › slab › the fetch less its gather: upload and waits | pinned copy | 0.000 | 0.001 | 0.001 | 1.75 | 0.000 | 0.000 |
+| ket backwards › sijr backwards › the drain less its scatter: download and waits | pinned copy | 0.003 | 0.006 | 0.006 | 1.75 | 0.003 | 0.005 |
+| ket backwards › sijr backwards › bars drain › the scatter onto Λ's host rows, a host loop | host loop | 0.016 | 0.017 | 0.000 | 1.75 | 0.015 | 0.026 |
+| ket backwards › srsi backwards' own: its reverse | device | 0.315 | 0.816 | 0.052 | 2.59 | 0.307 | 0.795 |
+| ket backwards › srsi backwards › the slab's own | device | 0.001 | 0.001 | 0.000 | 1.75 | 0.001 | 0.002 |
+| ket backwards › srsi backwards › the fetch less its gather: upload and waits | pinned copy | 0.004 | 0.007 | 0.007 | 1.75 | 0.004 | 0.007 |
+| ket backwards › srsi backwards › the drain less its scatter: download and waits | pinned copy | 0.021 | 0.035 | 0.034 | 1.75 | 0.022 | 0.039 |
+| ket backwards › srsi backwards › bars drain › the scatter onto Λ's host rows, a host loop | host loop | 0.045 | 0.050 | 0.000 | 1.75 | 0.040 | 0.070 |
+| ket backwards › srs backwards' own: its reverse | device | 0.108 | 0.150 | 0.020 | 1.38 | 0.107 | 0.148 |
+| ket backwards › srs backwards › the slab's own | device | 0.000 | 0.000 | 0.000 | 1.75 | 0.000 | 0.000 |
+| ket backwards › sij backwards' own: its reverse | device | 0.028 | 0.033 | 0.007 | 1.75 | 0.027 | 0.047 |
+| ket backwards › sij backwards › the slab's own | device | 0.000 | 0.000 | 0.000 | 1.75 | 0.000 | 0.000 |
+| ket backwards › sir backwards' own: its reverse | device | 0.072 | 0.089 | 0.023 | 1.24 | 0.073 | 0.091 |
+| ket backwards › sir backwards › the slab's own | device | 0.000 | 0.000 | 0.000 | 1.75 | 0.000 | 0.000 |
+| ket backwards › sir backwards › the drain less its scatter: download and waits | pinned copy | 0.001 | 0.005 | 0.005 | 1.75 | 0.001 | 0.002 |
+| ket backwards › sir backwards › bars drain › the scatter onto Λ's host rows, a host loop | host loop | 0.018 | 0.018 | 0.000 | 1.75 | 0.017 | 0.030 |
+| ket backwards › the pairs' bars copied aside | device | 0.000 | 0.000 | 0.000 | 1.75 | 0.000 | 0.000 |
+| sijrs backwards' own: Sijrs' reverse | device | 0.051 | 0.065 | 0.051 | 1.28 | 0.051 | 0.065 |
+| sijrs backwards › the slab's own | device | 0.000 | 0.000 | 0.000 | 1.75 | 0.000 | 0.000 |
+| sijrs backwards › the drain less its scatter: download and waits | pinned copy | 0.006 | 0.010 | 0.010 | 1.75 | 0.006 | 0.011 |
+| sijrs backwards › bars drain › the scatter onto Λ's host rows, a host loop | host loop | 0.012 | 0.016 | 0.000 | 1.75 | 0.012 | 0.021 |
+| the flush's own | device | 0.000 | 0.000 | 0.000 | 1.75 | 0.000 | 0.000 |
+| bars flush › the drain less its scatter: download and waits | pinned copy | 0.000 | 0.002 | 0.001 | 1.75 | 0.000 | 0.000 |
+| bars flush › bars drain › the scatter onto Λ's host rows, a host loop | host loop | 0.007 | 0.010 | 0.000 | 1.75 | 0.007 | 0.012 |
+| rest: qd walk backwards, no scope | host loop | 0.000 | 0.000 | | | | |
+| **The class walks backwards** | | **1.070** | **1.877** | | 1.75 | **1.052** | **1.908** |
+
+By mark, `cold` on the GH200, on x86, and the x86 step (p): host loop 0.098, 0.111 and 0.160 s; pinned copy 0.035, 0.066 and 0.063 s; device 0.936, 1.700 and 1.685 s.
+
+Acceptance (the x86 column's check):
+
+- x86 `cold`: the named rows sum to the walks' 1.877 s within 0.000 s (the rest row), against 1.0 s: pass
 
 ### L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT
 
@@ -171,3 +219,55 @@ Acceptance (`ledger.py walks`' check):
 - `step`: `ket backwards`' 20.792 s is its seven classes' 20.792 s, its own 0.000 s and its hand-off's, within 0.000 s against 1.0 s: pass
 - `cold`: QD energies [-987.6063147943172, -987.5343326201798] against redundancy.md's [-987.6063147943172, -987.5343326201798]: max |ΔE| 0.00e+00 hartree against 1e-10: pass
 - `step`: QD energies [-987.6063147944519, -987.53433261982] against redundancy.md's [-987.6063147944519, -987.53433261982]: max |ΔE| 0.00e+00 hartree against 1e-10: pass
+
+#### The x86 host's `cold` (#5410)
+
+The x86 `cold`'s walks (`baseline_5410.json`, `redundancy.md`'s x86 column) beside the GH200's, a mark a row: device, pinned copy (the fetch's upload and the drain's download, and their waits) or host loop (the scatter onto Λ's host rows). The x86 step is the GH200's step row scaled by the row's `cold` ratio (rows under 0.05 s by the walks' ratio, 1.987): **(p)**.
+
+| Row (own time) | Mark | `cold` GH200 s | `cold` x86 s | `cold` x86 waits s | x86 / GH200 | `step` GH200 s | `step` x86 s (p) |
+|---|---|---|---|---|---|---|---|
+| ket backwards' own: the framing beside its classes | device | 0.000 | 0.000 | 0.000 | 1.99 | 0.000 | 0.000 |
+| ket backwards › sr backwards' own: its reverse | device | 0.318 | 0.406 | 0.043 | 1.28 | 0.318 | 0.406 |
+| ket backwards › sr backwards › the slab's own | device | 0.000 | 0.000 | 0.000 | 1.99 | 0.000 | 0.000 |
+| ket backwards › si backwards' own: its reverse | device | 0.304 | 0.379 | 0.039 | 1.25 | 0.305 | 0.380 |
+| ket backwards › si backwards › the slab's own | device | 0.000 | 0.000 | 0.000 | 1.99 | 0.000 | 0.000 |
+| ket backwards › sijr backwards' own: its reverse | device | 1.682 | 4.271 | 0.185 | 2.54 | 1.674 | 4.251 |
+| ket backwards › sijr backwards › the slab's own | device | 0.001 | 0.002 | 0.000 | 1.99 | 0.001 | 0.002 |
+| ket backwards › sijr backwards › slab › the fetch less its gather: upload and waits | pinned copy | 0.040 | 0.098 | 0.097 | 1.99 | 0.040 | 0.079 |
+| ket backwards › sijr backwards › the fetch less its gather: upload and waits | pinned copy | 0.148 | 0.276 | 0.274 | 1.86 | 0.148 | 0.276 |
+| ket backwards › sijr backwards › the drain less its scatter: download and waits | pinned copy | 0.020 | 0.095 | 0.093 | 1.99 | 0.020 | 0.040 |
+| ket backwards › sijr backwards › bars drain › the scatter onto Λ's host rows, a host loop | host loop | 0.467 | 0.762 | 0.000 | 1.63 | 0.456 | 0.744 |
+| ket backwards › srsi backwards' own: its reverse | device | 7.284 | 18.020 | 0.946 | 2.47 | 7.256 | 17.951 |
+| ket backwards › srsi backwards › the slab's own | device | 0.013 | 0.028 | 0.000 | 1.99 | 0.011 | 0.022 |
+| ket backwards › srsi backwards › slab › the fetch less its gather: upload and waits | pinned copy | 0.352 | 1.146 | 1.135 | 3.26 | 0.353 | 1.150 |
+| ket backwards › srsi backwards › the drain less its scatter: download and waits | pinned copy | 0.828 | 2.150 | 2.127 | 2.60 | 0.825 | 2.143 |
+| ket backwards › srsi backwards › bars drain › the scatter onto Λ's host rows, a host loop | host loop | 6.396 | 10.591 | 0.000 | 1.66 | 6.214 | 10.289 |
+| ket backwards › srsi backwards › the fetch less its gather: upload and waits | pinned copy | 1.076 | 2.531 | 2.497 | 2.35 | 1.073 | 2.524 |
+| ket backwards › srs backwards' own: its reverse | device | 1.072 | 1.617 | 0.344 | 1.51 | 1.053 | 1.589 |
+| ket backwards › srs backwards › the slab's own | device | 0.000 | 0.000 | 0.000 | 1.99 | 0.000 | 0.000 |
+| ket backwards › sij backwards' own: its reverse | device | 0.089 | 0.131 | 0.014 | 1.47 | 0.088 | 0.130 |
+| ket backwards › sij backwards › the slab's own | device | 0.000 | 0.000 | 0.000 | 1.99 | 0.000 | 0.000 |
+| ket backwards › sir backwards' own: its reverse | device | 0.457 | 0.736 | 0.096 | 1.61 | 0.455 | 0.733 |
+| ket backwards › sir backwards › the slab's own | device | 0.001 | 0.001 | 0.000 | 1.99 | 0.001 | 0.002 |
+| ket backwards › sir backwards › slab › the fetch less its gather: upload and waits | pinned copy | 0.014 | 0.063 | 0.063 | 1.99 | 0.014 | 0.028 |
+| ket backwards › sir backwards › the fetch less its gather: upload and waits | pinned copy | 0.043 | 0.131 | 0.129 | 1.99 | 0.044 | 0.087 |
+| ket backwards › sir backwards › the drain less its scatter: download and waits | pinned copy | 0.016 | 0.085 | 0.084 | 1.99 | 0.016 | 0.032 |
+| ket backwards › sir backwards › bars drain › the scatter onto Λ's host rows, a host loop | host loop | 0.434 | 0.698 | 0.000 | 1.61 | 0.428 | 0.689 |
+| ket backwards › the pairs' bars copied aside | device | 0.000 | 0.001 | 0.001 | 1.99 | 0.000 | 0.000 |
+| sijrs backwards' own: Sijrs' reverse | device | 0.602 | 0.852 | 0.074 | 1.42 | 0.602 | 0.852 |
+| sijrs backwards › the slab's own | device | 0.008 | 0.019 | 0.000 | 1.99 | 0.007 | 0.014 |
+| sijrs backwards › slab › the fetch less its gather: upload and waits | pinned copy | 2.407 | 3.528 | 3.519 | 1.47 | 2.408 | 3.530 |
+| sijrs backwards › the fetch less its gather: upload and waits | pinned copy | 0.599 | 1.231 | 1.216 | 2.05 | 0.598 | 1.229 |
+| sijrs backwards › the drain less its scatter: download and waits | pinned copy | 0.516 | 1.410 | 1.388 | 2.73 | 0.516 | 1.410 |
+| sijrs backwards › bars drain › the scatter onto Λ's host rows, a host loop | host loop | 4.501 | 7.742 | 0.000 | 1.72 | 4.354 | 7.489 |
+| the flush's own | device | 0.000 | 0.000 | 0.000 | 1.99 | 0.000 | 0.000 |
+| bars flush › the drain less its scatter: download and waits | pinned copy | 0.001 | 0.007 | 0.006 | 1.99 | 0.001 | 0.002 |
+| bars flush › bars drain › the scatter onto Λ's host rows, a host loop | host loop | 0.032 | 0.054 | 0.000 | 1.99 | 0.031 | 0.062 |
+| rest: qd walk backwards, no scope | host loop | 0.000 | 0.000 | | | | |
+| **The class walks backwards** | | **29.721** | **59.064** | | 1.99 | **29.310** | **58.133** |
+
+By mark, `cold` on the GH200, on x86, and the x86 step (p): host loop 11.830, 19.847 and 19.273 s; pinned copy 6.060, 12.752 and 12.529 s; device 11.831, 26.465 and 26.331 s.
+
+Acceptance (the x86 column's check):
+
+- x86 `cold`: the named rows sum to the walks' 59.064 s within 0.000 s (the rest row), against 1.0 s: pass
