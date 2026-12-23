@@ -508,6 +508,30 @@ goes to the rotation rows and ζ is zero but for weights within
 
 With W′ = 0 q and u vanish and this is the fixed-weight Lagrangian. The gate is taken at the mix v.
 
+### The uniform perturber space
+
+With `perturbers = "uniform"` ([`nevpt2.md`](nevpt2.md), "The uniform
+perturber space") E[W] is the union space's, its reference block h_rs =
+⟨c_r|H|c_s⟩ whole: E[W] = tr(W h) + Σ_MN W_MN C_MN. The reverse pass
+takes every ordered pair's f3s back through the pair's `trans_rdm3_f3`
+(`Tenants::qd_lagrangian_uniform_rows`), its ȳ the couplings' alone.
+h's off-diagonal part is zero at the roots, but not its derivative:
+Σ_{r<s} 2 W_rs ⟨c_s|H|c_r⟩ is a term of the functional, so **every pair
+takes ζ_sr = 2 W_rs**, its orbital gradient and Hellmann–Feynman term as
+above, and the whole functional's **τ_sr = c_sᵀ ȳ_r − c_rᵀ ȳ_s + 2 W_rs
+(E_s − E_r)**. At a state's W, E_K turns with no rotation of the roots
+at fixed orbitals, so τ_sr = u_Kᵀ [A_sr, H_eff] u_K = 0 at an
+eigenvector: **an equal-weight pair takes no multiplier of its own**,
+nothing divides by the CASSCF gap, and **two CASSCF roots under 1e-8
+hartree are not refused**: the uniform state gradient exists at a
+CASSCF intersection. max |τ| over those pairs, of the largest |ȳ|
+element, is reported, `QdLagrangian::tau`, under the CASSCF's
+`conv_tol_grad`. A pair of unequal weights, fixed or dynamic, is a
+rotation row, b_Θ,sr = τ_sr, and p, q, u and the mix are unchanged. A
+W not a state's is refused, `InvalidConfig`: a coupling's W^PQ has
+τ_sr = (E_Q − E_P) u_Pᵀ A_sr u_Q, so the coupling and the Hessian keep
+ζ's division and its refusal.
+
 ### The coupling
 
 With Ψ̃_P = Σ_M (|M⟩ + |Ψ⁽¹⁾_M⟩) R_MP, R H_eff's eigenvectors over the
@@ -1014,6 +1038,8 @@ keeps a factor over that.
 | The extra adjoint's part of a gradient | the difference of its closed form | 1e-7 hartree/bohr | the difference's error at h = 5e-3 |
 | The single-state SC and PC gradients from the config, every component, every electron and with a frozen core | the carried Richardson values; `nevpt2_gradient_frozen_core.json`'s (#3531) | 1e-6 hartree/bohr | above |
 | Each QD state's, fixed weights; with a frozen core; dynamic weights; open shells | the carried differences; the five-point difference of this tree's own QD energy at h = 5e-3 (#3330, no carried one differences a frozen core); #3310's; #3335's | max(1e-6, twice the error bar) | above, and a reference's own bar where larger |
+| Each uniform QD state's, at equal and dynamic weights, with a frozen core, an open shell and at PSB3's intersection | #4870's five-point differences (`qd_nevpt2_uniform_gradient/`) | max(1e-6, twice the error bar) | above |
+| The uniform eigenvalues at two roots turned by 30° at fixed orbitals; max \|τ\| at equal weights | the point's; zero | 1e-8 (#5159's); `conv_tol_grad` of max \|ȳ\| | rounding, ε \|E\|; the roots' convergence |
 | The coupling's pieces, `pieces = true` | the carried brute force and differences; #3310's; #3761's (#3337) | max(1e-6, twice the error bar), up to s_P s_Q | above |
 | D^PT2, every ordered pair | the carried brute force's ⟨Ψ⁽¹⁾_M\|E_xy\|N⟩ (`qd_nevpt2_nac/`) | 1e-6 | the input shift: the brute force was written on `cpp-final`'s fixture states, which differ from this tree's goldens by up to 8e-6 relative in an input; D is first order in them, times its largest element, 7e-2: 5.6e-7 |
 | `pieces = false` | the sum of the pieces | 1e-8 | the solves' tolerances: one folded against three apart |
