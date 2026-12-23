@@ -289,7 +289,16 @@ of a class's $A$, in the non-orthogonal basis before the solve, gains
 \end{equation}
 over $\Omega_P$'s active labels, OpenMolcas's convention (\texttt{mkbe.F90},
 \texttt{mkbg.F90}): for Si's $E_{ti}E_{uv}$, $s_P = \gamma_{tt} + \gamma_{uu}
-+ 2 - \gamma_{vv}$. It depends on the orbitals' labels, so an active
++ 2 - \gamma_{vv}$. The diagonal is that of each $\pm$ block, $S_\pm$'s: a
+paired class gains $\tfrac12\eps\, s_P\, (S_\pm)_{PP}$ on $A_\pm$'s
+diagonal (\texttt{mkbf.F90}'s $B_{F\pm}$ with the diagonals of $S_{F\pm}$,
+\texttt{mkbb}, \texttt{mkbe}, \texttt{mkbg} and \texttt{mkbh} the same),
+and Sir on each of its two diagonal blocks with the whole metric's
+diagonal (\texttt{mkbd.F90}). Over the raw tuples that is
+$\tfrac12\eps\, s_P\, S_{PQ}$ between each function and its
+like-external-swapped partner (and in Srs, Sij and Sijrs the duplicates
+$E_{pq}E_{rs} = E_{rs}E_{pq}$), $s_P$ being the same across them; the raw
+diagonal alone would shift the $+$ and $-$ functions differently. It depends on the orbitals' labels, so an active
 rotation changes the energy; the orbitals are taken as given, not rotated
 to a diagonal $f_{tu}$ as OpenMolcas's are first.
 
