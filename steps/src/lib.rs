@@ -281,7 +281,7 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// `[gradient]`, NEVPT2's the CASSCF's behind `nevpt2_response`,
 /// [`Multipoles<Scf>`](Multipoles) or `Multipoles<Mp2>` for
 /// `[multipoles]`, [`Nac<Casscf>`](Nac) or `Nac<Nevpt2>` for `[nac]`,
-/// [`Hessian<Scf>`](Hessian), `Hessian<Mp2>` or `Hessian<Casscf>` for
+/// [`Hessian<Scf>`](Hessian), `Hessian<Mp2>`, `Hessian<Ccsd>` or `Hessian<Casscf>` for
 /// `[hessian]`, NEVPT2's the CASSCF's behind `nevpt2_response`,
 /// [`Cubic<Scf>`](Cubic) for `[cubic]`; and under `[eom] properties =
 /// true`, [`EomTransitionStep`], which plans `ccsd_lambda` and

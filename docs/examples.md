@@ -30,6 +30,7 @@ A run writes its files into `fbf_output`, beside the config.
 | Closed-shell DF-MP2 analytic Hessian and harmonic frequencies over the SCF's own fit, frozen core included | `mp2_hessian.toml` |
 | Closed-shell DF-CCSD energy over the SCF's own fit through the MO store, t1-dressed, frozen core by default | `ccsd.toml` |
 | Closed-shell DF-CCSD analytic nuclear gradient over the SCF's own fit, Λ over the t1-dressed blocks, frozen core included | `ccsd_gradient.toml` |
+| Closed-shell DF-CCSD analytic Hessian and harmonic frequencies over the SCF's own fit, frozen core included | `ccsd_hessian.toml` |
 | Closed-shell DF-EOM-EE-CCSD singlet excitation energies over the DF-CCSD amplitudes, by Davidson | `eom_ccsd.toml` |
 | DF-CASCI over the RHF or ROHF orbitals, an active space by index, the lowest roots of the molecule's spin | `casci.toml` |
 | DF-RASCI: the CASCI over a restricted active space, RAS1, RAS2 and RAS3 at most `max_holes` holes in RAS1 and `max_electrons` electrons in RAS3 | `rasci.toml` |

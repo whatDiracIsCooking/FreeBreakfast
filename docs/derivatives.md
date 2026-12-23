@@ -131,7 +131,7 @@ and `Hessian<Casscf>` behind `nevpt2_response`; NEVPT2's coupling is
 **The tables fold.** `[mp2_gradient]`, `[ccsd_gradient]` and
 `[casscf_gradient]` fold into `[gradient]`, `[mp2_df_gradient]`,
 `[ccsd_df_gradient]` and `[casscf_df_gradient]` into `[df_gradient]`,
-`[mp2_df_hessian]` and `[casscf_df_hessian]` into `[df_hessian]`, `[mp2_hessian]`, `[casscf_hessian]` and `[nevpt2_hessian]` into `[hessian]`,
+`[mp2_df_hessian]` and `[casscf_df_hessian]` into `[df_hessian]`, `[mp2_hessian]`, `[ccsd_hessian]`, `[casscf_hessian]` and `[nevpt2_hessian]` into `[hessian]`,
 and `[nevpt2_nac]` into `[nac]`: each old name refused by name, the
 message giving the new one, as a moved key is ([`step.md`](step.md), "A
 key lives with its step").
@@ -320,8 +320,9 @@ so nothing first-order crosses the bus; and its group 0 term.
   past the harmonic analysis's (`derivative_tenants`, the SCF's moment
   integrals) and `derivatives`, with the polarizability; the record's
   fields their heap (`heap`, MP2's D_rel) and `fields` (MP2's
-  `z_vector`). `[scf.response] moment_derivatives` above 1 is refused
-  under MP2, by that table's check; `[hessian] moment_derivatives` is
+  `z_vector`, CCSD's `lambda_update`, `response_residual` and
+  `first_order_update`). `[scf.response] moment_derivatives` above 1 is
+  refused under MP2 and CCSD, by that table's check; `[hessian] moment_derivatives` is
   refused as a moved key, naming `[scf.response]`'s. The Hessian's ERI
   limit sizes the cross terms' least batch at the method's
   `SIDE_COLUMNS`, MP2's two under `[mp2]` with `[hessian]`, CCSD's
@@ -347,7 +348,7 @@ CASSCF's cubic is three steps of its own, `DfCubic<Casscf>`,
 | `OneElectronGradient<M>` | blanket | blanket | blanket | blanket | as the CASSCF |
 | `DfGradient<M>` | own: one `gradient` call at factors | own: two transforms and Γ, then the stores-form twin | own: `gradient_stores` | own: `EriManager::active_space`, the RDMs and the generalized Fock, then `gradient_stores` | as the CASSCF |
 | `Gradient<M>` | blanket | blanket, its hook the response residual | blanket, its hook `lambda_update` and `response_residual` | own: the root, the weights, the dynamic weights, a coupling's terms, NEVPT2's record | as the CASSCF |
-| `DfHessian<M>`, `Hessian<M>` | blanket, the hook's | blanket, the hook's | `DfHessian<Ccsd>` blanket, no sides; `Hessian<Ccsd>` none | own: `DfHessian<Casscf>`, the walk and E_xy's pieces past the hook; `Hessian<Casscf>`, the root, the weights, a state average's z, the dynamic weights' mix and the CP record in place of `cphf` | as the CASSCF, reading the NEVPT2 Hessian's own steps: `Hessian<Casscf>` behind `nevpt2_response`, NEVPT2's sum and record |
+| `DfHessian<M>`, `Hessian<M>` | blanket, the hook's | blanket, the hook's | blanket, the hooks'; `DfHessian<Ccsd>` no sides | own: `DfHessian<Casscf>`, the walk and E_xy's pieces past the hook; `Hessian<Casscf>`, the root, the weights, a state average's z, the dynamic weights' mix and the CP record in place of `cphf` | as the CASSCF, reading the NEVPT2 Hessian's own steps: `Hessian<Casscf>` behind `nevpt2_response`, NEVPT2's sum and record |
 | `Multipoles<M>` | own | own | none | none | none |
 | `Nac<M>` | none | none | none | own | own: the QD coupling |
 | `DfCubic<M>`, `Cubic<M>` | own | none | none | own: k = 3 at the root's density; the four groups' sum at the root, its record's `root` | none |

@@ -1,5 +1,6 @@
 //! `Hessian<M>`'s hook, [`HessianHook`], and the SCF's impl of it (the
-//! parent's module doc); MP2's is `mp2::hessian::sum`'s.
+//! parent's module doc); MP2's is `mp2::hessian::sum`'s, CCSD's
+//! `ccsd::hessian::sum`'s.
 
 use std::marker::PhantomData;
 

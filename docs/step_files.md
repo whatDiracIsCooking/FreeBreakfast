@@ -182,6 +182,7 @@ and fields.
 | `df_gradient` under `[ccsd]` | `ccsd_df_gradient.json`, `ccsd_three_center_gradient.npy`, `ccsd_metric_weight.npy` | no | C (`ccsd_three_center_gradient.npy`); Fortran (`ccsd_metric_weight.npy`) | `ccsd/gradient/df.rs` |
 | `ccsd_hessian_amplitudes` | `ccsd_hessian_amplitudes.json`, `ccsd_amplitudes_hessian.npy`, `ccsd_quadratic_hessian.npy`, `ccsd_first_order_y.npy`, `ccsd_rotated_stack.npy` (t^x is in none, a loaded step's unread) | no | C | `ccsd/hessian/amplitudes.rs` |
 | `ccsd_hessian_response` | `ccsd_hessian_response.npy` | no | C | `ccsd/hessian/response.rs` |
+| `hessian` under CCSD (`Hessian<Ccsd>`) | `hessian.json`, `hessian.npy` | yes | Fortran (symmetric, so its rows' order too) | `ccsd/hessian/sum.rs`, `hessian/sum.rs` |
 | `eom` | `eom.json`; `eom_r1.npy`, `eom_r2.npy` | `eom.json` yes; the vectors only under `[eom] write = true` | C | `eom/mod.rs`; `write` in `eom/options.rs` |
 | `eom_left` | `eom_left.json`; `eom_l1.npy`, `eom_l2.npy` | no: an intermediate's, all three under `[eom_left] write = true` | C | `eom/left.rs` |
 | `eom_transition` | `eom_transition.json` | no: an intermediate's, under `[eom_transition] write = true` | — | `eom/transition.rs` |

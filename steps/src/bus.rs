@@ -790,7 +790,7 @@ const CALCULATION: [(&str, &str); 10] = [
 /// A method's table of a property step that folded into the property's
 /// one table, with that table (`docs/derivatives.md`, "One registry row
 /// an instantiation"): its refusal names where it went.
-const FOLDED: [(&str, &str); 12] = [
+const FOLDED: [(&str, &str); 13] = [
     ("mp2_df_gradient", "df_gradient"),
     ("ccsd_df_gradient", "df_gradient"),
     ("mp2_gradient", "gradient"),
@@ -800,6 +800,7 @@ const FOLDED: [(&str, &str); 12] = [
     ("nevpt2_nac", "nac"),
     ("mp2_df_hessian", "df_hessian"),
     ("mp2_hessian", "hessian"),
+    ("ccsd_hessian", "hessian"),
     ("casscf_df_hessian", "df_hessian"),
     ("casscf_hessian", "hessian"),
     ("nevpt2_hessian", "hessian"),

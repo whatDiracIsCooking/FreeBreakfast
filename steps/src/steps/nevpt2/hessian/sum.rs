@@ -122,6 +122,7 @@ pub(crate) fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Hessian
         passes: 0,
         residual: 0.0,
         z_vector: None,
+        ccsd: None,
         casscf: Some(CasscfHessianRecord::beside_nevpt2(shared, budget, record)),
     })
 }

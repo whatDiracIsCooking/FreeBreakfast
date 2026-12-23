@@ -153,6 +153,13 @@ const STAYS: &[(&str, &str)] = &[
          parts (#3873)",
     ),
     (
+        "ccsd_hessian_device",
+        "measured too small to pay (the frozen-core water on one and two logical GPUs and the \
+         ammonium are slow cases; the all-electron water is the target's chain run); fixture \
+         cost: a generator row type committing U^x and t^x and an fb-cc harness composing the \
+         three parts",
+    ),
+    (
         "mp2_hessian_response_device",
         "measured too small to pay (~2.3 s: its reference case; the rest compare chain runs); \
          fixture cost: a generator row type committing U^x and an fb-mp2 harness replaying the \

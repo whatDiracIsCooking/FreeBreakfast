@@ -468,8 +468,9 @@ fn each_moved_key_parses_in_its_new_table_and_is_refused_in_its_old() {
 /// are `[df_gradient]`, and `[mp2_gradient]`, `[ccsd_gradient]` and
 /// `[casscf_gradient]` are `[gradient]`, whose `load` and `write` parse
 /// under each method, `[mp2_df_hessian]` and, under `[casscf]`,
-/// `[casscf_df_hessian]` are `[df_hessian]`, and `[mp2_hessian]` and
-/// `[casscf_hessian]` and `[nevpt2_hessian]` are `[hessian]`.
+/// `[casscf_df_hessian]` are `[df_hessian]`, and `[mp2_hessian]`,
+/// `[ccsd_hessian]`, `[casscf_hessian]` and `[nevpt2_hessian]` are
+/// `[hessian]`.
 #[test]
 fn each_folded_table_is_refused_naming_the_propertys_table() {
     for method in ["[mp2]\n", "[ccsd]\n", "[casscf]\nncas = 4\nnelecas = 4\n"] {
@@ -489,6 +490,7 @@ fn each_folded_table_is_refused_naming_the_propertys_table() {
             ("nevpt2_nac", "nac"),
             ("mp2_df_hessian", "df_hessian"),
             ("mp2_hessian", "hessian"),
+            ("ccsd_hessian", "hessian"),
             ("casscf_df_hessian", "df_hessian"),
             ("casscf_hessian", "hessian"),
             ("nevpt2_hessian", "hessian"),
@@ -756,6 +758,15 @@ fn a_run_is_its_tables() {
             format!(
                 "{scf} mo_store ccsd ccsd_lambda ccsd_density ccsd_response densities \
                  one_electron_gradient df_gradient gradient"
+            ),
+        ),
+        (
+            "ccsd_hessian",
+            format!(
+                "{scf} mo_store hessian_shell hessian_response ccsd ccsd_lambda ccsd_density \
+                 ccsd_response densities one_electron_gradient df_gradient gradient \
+                 one_electron_hessian df_hessian ccsd_hessian_amplitudes ccsd_hessian_response \
+                 hessian"
             ),
         ),
         ("conventional_rhf", scf.to_owned()),

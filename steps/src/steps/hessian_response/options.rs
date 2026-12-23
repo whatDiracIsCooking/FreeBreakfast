@@ -161,8 +161,8 @@ impl Table for HessianResponseTable {
     /// a `kept_pair_threshold` that is not a positive finite number, or
     /// set beside `explicit_orbital_hessian = true` or `mo_store_product =
     /// false`, `InvalidConfig` naming both keys; a `max_kept_pairs` of 0
-    /// or without `kept_pair_threshold`, `InvalidConfig`; under MP2's `[hessian]` a
-    /// `moment_derivatives` past 1, `Unsupported`.
+    /// or without `kept_pair_threshold`, `InvalidConfig`; under MP2's or
+    /// CCSD's `[hessian]` a `moment_derivatives` past 1, `Unsupported`.
     fn check(&self, config: &Config, _: &Dims) -> Result<()> {
         let at = config
             .tables
@@ -225,9 +225,16 @@ impl Table for HessianResponseTable {
                 self.moment_derivatives
             )));
         }
-        if crate::steps::mp2::hessian::planned(config) && self.moment_derivatives != 1 {
+        let method = (crate::steps::mp2::hessian::planned(config).then_some("[mp2]")).or(
+            (config.written::<crate::steps::ccsd::CcsdStep>()
+                && config.written::<crate::Hessian<crate::Scf>>())
+            .then_some("[ccsd]"),
+        );
+        if let Some(method) = method
+            && self.moment_derivatives != 1
+        {
             return Err(Error::unsupported(format!(
-                "{at}: [scf.response] moment_derivatives = {} under [mp2] with [hessian], \
+                "{at}: [scf.response] moment_derivatives = {} under {method} with [hessian], \
                  which forms no moment's derivative past the dipole's",
                 self.moment_derivatives
             )));
