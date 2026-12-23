@@ -88,6 +88,30 @@ Run on one CUDA card holding its lock, the binary built release:
         tools/emit/dw_qd_nevpt2_hessian_reference.py \\
         --binary target/cuda/release/free-breakfast
 
+**The uniform space** (`--uniform`, #4882; docs/nevpt2.md, "The uniform
+perturber space") writes nevpt2_hessian_uniform/h2co_skew_ccpvdz_sa3.json
+instead: the same skew H2CO SA-3 under `[nevpt2] perturbers = "uniform"`,
+PC alone (the uniform space is PC's), H . v of every QD state K = 0, 1, 2
+along the NDIRECTIONS seeded directions (`UNIFORM_VARIANTS`): `equal` at
+equal weights, `beta3` at `dynamic_weights_beta = 3`, each its own R0 and
+its own noise floor, at PC's step. At equal weights one run at a point
+gives all three states' gradients (`[gradient] roots = [0, 1, 2]`); the
+binary takes `roots` at fixed weights alone, so at beta = 3 a point runs a
+state a run, the first the chain and the others loading its SCF and
+CASSCF, as above. Either way a point's states read one CASSCF. The guard
+is the one above, H_eff's eigenvalues and each state's mix from the run's
+records, PC's dropped counts the union solve's. At R0 the QD energies are
+`qd_nevpt2_uniform/qd_nevpt2_uniform.json`'s eigenvalues of the case
+within GOLDEN_ENERGIES, its weights `qd_nevpt2.json`'s, and each state's
+analytic gradient contracted with `qd_nevpt2_uniform_gradient/`'s
+direction d that file's differenced d . grad E_K within its `error_bar`.
+A ladder that fails or an estimate over ERROR_BAR fails the run before
+anything is written. No frozen core: the Hessian refuses it.
+
+    OMP_NUM_THREADS=6 uv run --frozen --group tools python \\
+        tools/emit/dw_qd_nevpt2_hessian_reference.py --uniform \\
+        --binary target/cuda/release/free-breakfast
+
 `--time` times R0 and one displaced point's runs and writes nothing;
 `--runs DIR` keeps each run's output there and reuses one already there.
 Re-run it to regenerate; the file is never hand-edited. The card's sums
@@ -119,9 +143,17 @@ DATA = ROOT / "mcscf" / "gpu" / "tests" / "data"
 OUT = DATA / "nevpt2_hessian_dw" / "h2co_skew_ccpvdz_sa3_dw.json"
 GOLDEN = ("qd_nevpt2/qd_nevpt2.json", "h2co_skew_ccpvdz_sa3_dw")
 FIXED = "nevpt2_hessian/h2co_skew_ccpvdz_sa3.json"
+# The uniform space's file, its QD energies' golden and its gradients'.
+OUT_UNIFORM = DATA / "nevpt2_hessian_uniform" / "h2co_skew_ccpvdz_sa3.json"
+UNIFORM_GOLDEN = "qd_nevpt2_uniform/qd_nevpt2_uniform.json"
+UNIFORM_GRADIENTS = "qd_nevpt2_uniform_gradient/h2co_skew_ccpvdz_sa3.json"
 COMMAND = (
     "OMP_NUM_THREADS=8 uv run --frozen --group tools python "
     "tools/emit/dw_qd_nevpt2_hessian_reference.py"
+)
+UNIFORM_COMMAND = (
+    "OMP_NUM_THREADS=6 uv run --frozen --group tools python "
+    "tools/emit/dw_qd_nevpt2_hessian_reference.py --uniform"
 )
 
 # The case, in `dw_qd_nevpt2_derivative_reference`'s form (its helpers
@@ -174,6 +206,8 @@ MATCH = 0.99
 MIX = 0.05
 # R0's CI and orbitals against themselves.
 SELF = 1e-8
+# The uniform space's R0 QD energies against its golden's (hartree).
+GOLDEN_ENERGIES = 1e-7
 
 # Each variant: its beta, its quantities (scheme, state), its directions
 # ("random": the seeded set, its first `count`; "cartesian": e_j), whether
@@ -200,6 +234,26 @@ VARIANTS = {
         "noise_from": None,
         "r0": "zero",
     },
+}
+# The uniform space's (`--uniform`): every QD state under PC, at equal
+# weights (`beta` None) and at beta = 3, each with its R0, its noise and
+# the golden cases its R0 is checked against (`qd_nevpt2.json`'s and
+# `qd_nevpt2_uniform.json`'s name, `qd_nevpt2_uniform_gradient/`'s
+# variant).
+UNIFORM_VARIANTS = {
+    name: {
+        "beta": beta,
+        "quantities": [("pc", k) for k in range(NROOTS)],
+        "directions": ("random", NDIRECTIONS),
+        "noise_from": None,
+        "r0": name,
+        "golden": golden,
+        "gradients": name,
+    }
+    for name, beta, golden in (
+        ("equal", None, "h2co_skew_ccpvdz_sa3"),
+        ("beta3", BETA, "h2co_skew_ccpvdz_sa3_dw"),
+    )
 }
 
 
@@ -253,12 +307,26 @@ def random_directions(n: int) -> numpy.ndarray:
     return (q * numpy.sign(numpy.diag(r))[None, :]).T
 
 
-def config_text(beta: float, scheme: str, state: int, first: bool, start: bool) -> str:
+def config_text(
+    beta: float | None,
+    scheme: str,
+    state: int,
+    first: bool,
+    start: bool,
+    uniform: bool = False,
+) -> str:
     """A run's config. The first run of a point runs the chain, its CASSCF
     from `input`'s files when `start`; every other loads the first's SCF
-    and CASSCF from `input`."""
+    and CASSCF from `input`. `beta` None is equal weights; `uniform` the
+    uniform perturber space, every state's gradient in the one run."""
     load = "" if first else "load = true\n"
     begin = 'start = "input"\n' if first and start else ""
+    weights = "" if beta is None else f"dynamic_weights_beta = {beta!r}\n"
+    space = 'perturbers = "uniform"\n' if uniform else ""
+    # Every state in one run at fixed weights; the binary takes `roots`
+    # at fixed weights alone, so under dynamic weights a run a state.
+    every = uniform and beta is None
+    roots = f"roots = {list(range(NROOTS))}\n" if every else f"root = {state}\n"
     return (
         f'output = "fbf_output"\n\n'
         f'[molecule]\nxyz = "molecule.xyz"\n\n'
@@ -266,22 +334,26 @@ def config_text(beta: float, scheme: str, state: int, first: bool, start: bool) 
         f'[eri]\naux_basis = "{CASE["aux_basis"]}"\nschwarz_threshold = 0.0\n\n'
         f"[scf]\n{load}commutator_tolerance = 1e-10\nenergy_tolerance = 1e-12\n\n"
         f"[casscf]\n{load}{begin}ncas = {CASE['ncas']}\nnelecas = {CASE['nelecas']}\n"
-        f"nroots = {NROOTS}\ndynamic_weights_beta = {beta!r}\n"
+        f"nroots = {NROOTS}\n{weights}"
         f"conv_tol = {CONV_TOL!r}\nconv_tol_grad = {CONV_TOL_GRAD!r}\n"
         f"response_tolerance = {RESPONSE_TOLERANCE!r}\nmax_cycle = 200\n\n"
-        f'[nevpt2]\nquasi_degenerate = true\ncontraction = "{scheme}"\n\n'
-        f"[gradient]\nroot = {state}\n\n"
+        f'[nevpt2]\nquasi_degenerate = true\ncontraction = "{scheme}"\n{space}\n'
+        f"[gradient]\n{roots}\n"
         f"[nevpt2_response]\nwrite = true\n"
     )
 
 
 class Runner:
     """Runs the binary at a point, a run a quantity, keeping each run's
-    output under `runs` and reusing one already there."""
+    output under `runs` and reusing one already there; under the
+    `uniform` space one run a point, every state's gradient in it."""
 
-    def __init__(self, binary: pathlib.Path, runs: pathlib.Path) -> None:
+    def __init__(
+        self, binary: pathlib.Path, runs: pathlib.Path, uniform: bool = False
+    ) -> None:
         self.binary = binary
         self.runs = runs
+        self.uniform = uniform
         self.count = 0
         self.seconds = 0.0
         self.card: str | None = None
@@ -324,14 +396,18 @@ class Runner:
         where = self.runs / label
         first = None
         found = {"atoms": atoms, "gradients": {}, "states": {}}
+        if self.uniform and beta is None:
+            return self.uniform_point(where, found, beta, quantities, start)
         for scheme, state in quantities:
             name = f"{scheme}{state}"
             if first is None:
-                text = config_text(beta, scheme, state, True, start is not None)
+                text = config_text(
+                    beta, scheme, state, True, start is not None, self.uniform
+                )
                 out = self.run(where / name, atoms, text, start)
                 first = out
             else:
-                text = config_text(beta, scheme, state, False, False)
+                text = config_text(beta, scheme, state, False, False, self.uniform)
                 out = self.run(where / name, atoms, text, first.resolve())
             record = json.loads((out / "gradient.json").read_text())
             response = json.loads((out / "nevpt2_response.json").read_text())
@@ -353,6 +429,36 @@ class Runner:
         }
         return found
 
+    def uniform_point(self, where, found: dict, beta, quantities, start) -> dict:
+        """`point` under the uniform space: one PC run, named for the first
+        quantity, every QD state's gradient from it."""
+        scheme, state = quantities[0]
+        text = config_text(beta, scheme, state, True, start is not None, True)
+        out = self.run(where / f"{scheme}{state}", found["atoms"], text, start)
+        record = json.loads((out / "gradient.json").read_text())
+        response = json.loads((out / "nevpt2_response.json").read_text())
+        assert response["perturbers"] == "uniform" and record["contraction"] == "pc"
+        assert record["state"] == list(range(NROOTS))
+        qd = response["quasi_degenerate"]
+        gradients = numpy.load(out / "gradient.npy")
+        for c, k in quantities:
+            assert c == "pc"
+            found["gradients"][c, k] = gradients[k].ravel()
+            found["states"][c, k] = {
+                "eigenvalues": qd["eigenvalues"],
+                "mix": qd["mix"][k],
+                "weights": record["weights"],
+                "response_residuals": [response["residual"][k]],
+                "dropped": record["dropped"][k],
+            }
+        found |= {
+            "casscf": json.loads((out / "casscf.json").read_text()),
+            "mo": numpy.load(out / "casscf_orbitals.npy"),
+            "ci": numpy.load(out / "casscf_ci.npy"),
+            "output": out,
+        }
+        return found
+
 
 def overlaps(
     p0: dict, p: dict, ncore: int, case: dict = CASE
@@ -362,7 +468,7 @@ def overlaps(
     space (`open_shell_nevpt2_hessian_reference` passes its own)."""
     atoms = p0["atoms"]
     shells = pyscf_basis(case["basis"][1], {symbol for symbol, _ in atoms})
-    mols = [derivative.pyscf_molecule(q["atoms"], shells) for q in (p0, p)]
+    mols = [derivative.pyscf_molecule(case, q["atoms"], shells) for q in (p0, p)]
     order = tree_rows(mols[0], atoms, shells)
     contraction_norms = molecule_reference().contraction_norms
     norms = numpy.array(
@@ -465,14 +571,16 @@ def entry_of(name: str, q, ladder: numpy.ndarray, floor: float) -> dict:
     }
 
 
-def variant_case(runner: Runner, name: str, atoms, r0s: dict, noises: dict) -> dict:
-    variant = VARIANTS[name]
+def variant_case(
+    runner: Runner, name: str, atoms, r0s: dict, noises: dict, variants=VARIANTS
+) -> dict:
+    variant = variants[name]
     quantities = variant["quantities"]
     beta = variant["beta"]
     x0 = numpy.array([r for _, r in atoms])
     n = x0.size
     if variant["r0"] not in r0s:
-        every = [v for v in VARIANTS.values() if v["r0"] == variant["r0"]]
+        every = [v for v in variants.values() if v["r0"] == variant["r0"]]
         wanted = sorted({q for v in every for q in v["quantities"]})
         r0s[variant["r0"]] = runner.point(
             f"{variant['r0']}/r0", atoms, beta, wanted, None
@@ -551,7 +659,7 @@ def variant_case(runner: Runner, name: str, atoms, r0s: dict, noises: dict) -> d
     out = {
         "variant": name,
         "beta": beta,
-        "config": config_text(beta, *quantities[0], True, True),
+        "config": config_text(beta, *quantities[0], True, True, runner.uniform),
         "casscf_energies": p0["casscf"]["energies"],
         "weights": p0["casscf"]["weights"],
         "gradient_norm": p0["casscf"]["gradient_norm"],
@@ -641,6 +749,139 @@ def git(*args: str) -> str:
     ).stdout.strip()
 
 
+def uniform_checks(case: dict, variant: dict) -> dict:
+    """A uniform variant's R0 against its goldens: the QD energies
+    `qd_nevpt2_uniform.json`'s within GOLDEN_ENERGIES, the weights
+    `qd_nevpt2.json`'s within 1e-7, and each state's analytic gradient
+    along `qd_nevpt2_uniform_gradient/`'s d that file's differenced
+    d . grad E_K within its `error_bar`."""
+    uniform = json.loads((DATA / UNIFORM_GOLDEN).read_text())
+    (energies,) = [c for c in uniform["cases"] if c["name"] == variant["golden"]]
+    got = case["states"]["pc0"]["eigenvalues"]
+    energy = max(abs(a - b) for a, b in zip(got, energies["eigenvalues"], strict=True))
+    assert energy < GOLDEN_ENERGIES, f"{case['variant']}: QD energies off by {energy}"
+    goldens = json.loads((DATA / GOLDEN[0]).read_text())
+    (golden,) = [c for c in goldens["cases"] if c["name"] == variant["golden"]]
+    weights = max(
+        abs(a - b) for a, b in zip(case["weights"], golden["weights"], strict=True)
+    )
+    assert weights < 1e-7, f"{case['variant']}: weights off by {weights}"
+    reference = json.loads((DATA / UNIFORM_GRADIENTS).read_text())
+    (along,) = [c for c in reference["cases"] if c["variant"] == variant["gradients"]]
+    d = numpy.array(reference["direction"]).ravel()
+    directional = {}
+    for entry in case["quantities"]:
+        (want,) = [x for x in along["pc"]["gradient"] if x["state"] == entry["state"]]
+        miss = abs(float(numpy.array(entry["gradient"]) @ d) - want["directional"])
+        assert miss < reference["error_bar"], (
+            f"{case['variant']} state {entry['state']}: d . grad off by {miss}"
+        )
+        directional[f"pc{entry['state']}"] = miss
+    print(
+        f"{case['variant']}: R0's QD energies off the golden's by {energy:.1e}, "
+        f"weights by {weights:.1e}, d . grad by {max(directional.values()):.1e}",
+        flush=True,
+    )
+    return {
+        "golden_energies": energy,
+        "golden_weights": weights,
+        "gradient_file": UNIFORM_GRADIENTS,
+        "directional": directional,
+    }
+
+
+def uniform_main(args, atoms) -> None:
+    """`--uniform`: the uniform space's variants, checked and judged whole
+    before the file is written."""
+    began = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="uniform_qd_nevpt2_hessian_") as scratch:
+        runs = args.runs if args.runs else pathlib.Path(scratch)
+        runner = Runner(args.binary.resolve(), runs.resolve(), uniform=True)
+        if args.time:
+            equal = UNIFORM_VARIANTS["equal"]
+            p0 = runner.point("equal/r0", atoms, None, equal["quantities"], None)
+            r0 = (runner.seconds, runner.count)
+            d = random_directions(len(atoms) * 3)[0]
+            runner.point(
+                "equal/pc/d0/+4",
+                derivative.moved(atoms, (STEPS["pc"] * d).reshape(-1, 3)),
+                None,
+                equal["quantities"],
+                p0["output"].resolve(),
+            )
+            one = runner.seconds - r0[0]
+            whole = sum(
+                (1 if v["beta"] is None else NROOTS)
+                * (8 * NDIRECTIONS + 2 * NOISE_DIRECTIONS + 1)
+                for v in UNIFORM_VARIANTS.values()
+            )
+            print(
+                f"R0: {r0[0]:.1f} s; a displaced run {one:.2f} s; about {whole} "
+                f"runs: {whole * one / 60:.1f} min"
+            )
+            return
+        r0s, noises = {}, {}
+        cases = [
+            variant_case(runner, k, atoms, r0s, noises, UNIFORM_VARIANTS)
+            for k in UNIFORM_VARIANTS
+        ]
+        print(f"{runner.count} runs, {runner.seconds:.0f} s", flush=True)
+    for case in cases:
+        case["checks"] |= uniform_checks(case, UNIFORM_VARIANTS[case["variant"]])
+    failures = [f for c in cases for f in c["failures"]]
+    worst = max(c["checks"]["error_estimate"] for c in cases)
+    for f in failures:
+        print("FAILED", f, flush=True)
+    print(f"worst error estimate {worst:.2e} (bar {ERROR_BAR:.0e})", flush=True)
+    assert not failures, f"{len(failures)} ladders failed: nothing written"
+    assert worst < ERROR_BAR, f"an error estimate {worst} over {ERROR_BAR}"
+    if runner.card is None:
+        raise SystemExit("no run recorded its card: rerun without the kept runs")
+    out = {
+        "description": "Directional second derivatives H . v of the uniform "
+        "PC-QD-NEVPT2 states (one perturber space for every root) of the skew "
+        "H2CO SA-3, CAS(4,3), cc-pVDZ / cc-pVDZ-JKFIT, at equal weights and at "
+        "beta = 3, by a fourth-order central stencil at h, h/2 and h/4 over "
+        "this tree's analytic uniform gradient, every point re-converged from "
+        "R0's files through the guard; H . v the finest rung's, each element "
+        "with the ladder's error estimate. Hartree, bohr; gradients and H . v "
+        "flattened atom-major",
+        "molecule": "h2co_skew_ccpvdz_sa3",
+        "perturbers": "uniform",
+        "atoms": [[s, list(r)] for s, r in atoms],
+        "basis": CASE["basis"][0],
+        "aux_basis": CASE["aux_basis"],
+        "ncas": CASE["ncas"],
+        "nelecas": CASE["nelecas"],
+        "nroots": NROOTS,
+        "seed": SEED,
+        "steps": {"pc": STEPS["pc"]},
+        "ladders": {"pc": steps(STEPS["pc"])},
+        "displacements": {"pc": displacements(STEPS["pc"])},
+        "stencil": {"offsets": list(OFFSETS), "weights": list(WEIGHTS)},
+        "ratio_window": list(RATIO_WINDOW),
+        "floor_factor": FLOOR_FACTOR,
+        "noise_directions": NOISE_DIRECTIONS,
+        "error_bar": ERROR_BAR,
+        "conv_tol_grad": CONV_TOL_GRAD,
+        "response_tolerance": RESPONSE_TOLERANCE,
+        "match": MATCH,
+        "golden_energies": GOLDEN_ENERGIES,
+        "cases": cases,
+        "failures": failures,
+        "runs": {"count": runner.count, "seconds": round(runner.seconds, 1)},
+        "provenance": {
+            "command": UNIFORM_COMMAND,
+            "card": runner.card,
+            "backend": derivative.backend(runner.card),
+            "revision": git("rev-parse", "--short=12", "HEAD"),
+        },
+    }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(out, indent=1) + "\n")
+    print(f"wrote {args.out} in {time.monotonic() - began:.0f} s")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
@@ -650,8 +891,20 @@ def main() -> None:
     parser.add_argument(
         "--time", action="store_true", help="time one point and write nothing"
     )
-    parser.add_argument("--out", type=pathlib.Path, default=OUT, help="the file")
+    parser.add_argument("--out", type=pathlib.Path, help="the file")
+    parser.add_argument(
+        "--uniform", action="store_true", help="the uniform perturber space's file"
+    )
     args = parser.parse_args()
+    if args.uniform:
+        args.out = args.out or OUT_UNIFORM
+        goldens = json.loads((DATA / GOLDEN[0]).read_text())
+        name = UNIFORM_VARIANTS["equal"]["golden"]
+        (golden,) = [c for c in goldens["cases"] if c["name"] == name]
+        atoms = [(symbol, tuple(r)) for symbol, r in golden["atoms_bohr"]]
+        uniform_main(args, atoms)
+        return
+    args.out = args.out or OUT
     goldens = json.loads((DATA / GOLDEN[0]).read_text())
     (golden,) = [c for c in goldens["cases"] if c["name"] == GOLDEN[1]]
     assert golden["dynamic_weights_beta"] == BETA
