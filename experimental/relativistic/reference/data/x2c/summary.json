@@ -1,0 +1,34 @@
+{
+  "formaldehyde": {
+    "cond_s_uncontracted": 383.6951130401898,
+    "nao_contracted": 38,
+    "nao_uncontracted": 66,
+    "rhf_energy_nonrelativistic": -113.876411024,
+    "rhf_energy_shift": -0.062885424,
+    "rhf_energy_x2c": -113.939296448
+  },
+  "h2s": {
+    "cond_s_uncontracted": 628.819526693118,
+    "nao_contracted": 28,
+    "nao_uncontracted": 55,
+    "rhf_energy_nonrelativistic": -398.694538006,
+    "rhf_energy_shift": -0.960149203,
+    "rhf_energy_x2c": -399.654687209
+  },
+  "hbr": {
+    "cond_s_uncontracted": 846.4378647433722,
+    "nao_contracted": 32,
+    "nao_uncontracted": 84,
+    "rhf_energy_nonrelativistic": -2572.9702403,
+    "rhf_energy_shift": -24.656748785,
+    "rhf_energy_x2c": -2597.626989084
+  },
+  "water": {
+    "cond_s_uncontracted": 304.5306259420438,
+    "nao_contracted": 24,
+    "nao_uncontracted": 40,
+    "rhf_energy_nonrelativistic": -76.026798697,
+    "rhf_energy_shift": -0.048663412,
+    "rhf_energy_x2c": -76.07546211
+  }
+}
