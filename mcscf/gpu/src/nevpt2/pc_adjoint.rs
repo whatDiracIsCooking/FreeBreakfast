@@ -1087,6 +1087,21 @@ impl Report for &HeldPool {
     }
 }
 
+impl Report for Option<&HeldPool> {
+    type Buf = Pooled;
+
+    fn on(&self) -> bool {
+        self.is_some()
+    }
+
+    fn lend(&self, what: &str, len: usize) -> Result<Pooled> {
+        match self {
+            Some(pool) => <&HeldPool as Report>::lend(pool, what, len),
+            None => Ok(Pooled::default()),
+        }
+    }
+}
+
 /// The doubles of a class's S, K and S₁ held one after another: `d²`
 /// each of S and K, symmetrized, then S₁, row-major `d × n1`; none for
 /// Sijrs.
@@ -4336,7 +4351,7 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let (out, _) = uniform_walk::<Vec<f64>, _, _>(
+    let (out, _) = uniform_walk::<Vec<f64>, _, _, _>(
         gpu,
         class,
         counts,
@@ -4441,7 +4456,9 @@ where
 /// each), it writes the batch's ȳ, laid alike.
 pub(super) type UniformRows<'r> = &'r mut dyn FnMut(Range<usize>, &[f64], &mut [f64]);
 
-/// [`uniform_class_walk`]'s body, its held ȳ through `rows` when given.
+/// [`uniform_class_walk`]'s body, its held ȳ through `rows` when given,
+/// its report where `rep` is on ([`Report`]: a `Vec` each field, or a
+/// [`HeldPool`]'s slabs).
 #[allow(
     clippy::too_many_arguments,
     reason = "uniform_class_walk's, and the rows' hook"
@@ -4455,7 +4472,7 @@ pub(super) type UniformRows<'r> = &'r mut dyn FnMut(Range<usize>, &[f64], &mut [
     reason = "C, the frame's matrices, a batch's multipliers, h̄ and the report on the host, n² or a batch's rows"
 )]
 #[track_caller]
-pub(super) fn uniform_walk<B, H, I>(
+pub(super) fn uniform_walk<B, R, H, I>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
@@ -4464,19 +4481,21 @@ pub(super) fn uniform_walk<B, H, I>(
     (h, w_bar): (&[f64], &[f64]),
     (batch, floor): (Batch, f64),
     (held, mut rows_of): (Option<&Held<B>>, Option<UniformRows<'_>>),
-    report: bool,
+    rep: R,
     bars: &mut [EnergyBars<'_>],
     h_bar: &mut [f64],
     mut lambda: impl LambdaTarget,
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
-) -> Result<(Vec<ClassEnergy>, Held)>
+) -> Result<(Vec<ClassEnergy>, Held<R::Buf>)>
 where
     B: HeldField,
+    R: Report,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let report = rep.on();
     let roots = pairs.len().isqrt();
     let first = pairs[0];
     let none_all = || (0..roots * roots).map(|_| none()).collect::<Vec<_>>();
@@ -4690,8 +4709,8 @@ where
     let mut core_bar = held.map_or_else(|| vec![0.0; nc], |x| x.core_bar.clone());
     let mut virt_bar = held.map_or_else(|| vec![0.0; nv], |x| x.virt_bar.clone());
     let row_len = if report { roots * sh * total * m } else { 0 };
-    let (mut rep_y, mut rep_y_bar) = (vec![0.0; row_len], vec![0.0; row_len]);
-    let mut rep_delta = vec![0.0; if report { total } else { 0 }];
+    let (mut rep_y, mut rep_y_bar) = (rep.lend("y", row_len)?, rep.lend("ȳ", row_len)?);
+    let mut rep_delta = rep.lend("Δ", if report { total } else { 0 })?;
     let slabs_len = |nb: usize| -> usize {
         walked(class)
             .iter()
@@ -5072,7 +5091,7 @@ where
             OP_N, OP_T, bigi, bigi, mi, 1.0, &z, bigi, &u, bigi, 0.0, &mut b_bar, bigi,
         )?;
     }
-    let (mut rep_v, mut rep_sigma) = (Vec::new(), Vec::new());
+    let (mut rep_v, mut rep_sigma) = (R::Buf::default(), Vec::new());
     if solved.dropped > 0 {
         // S = V σ Vᵀ again, the pencil's metric; Ū = Σ_r B_r T̄_r + S₁_r
         // t̄1_r + A U (M + Mᵀ), the last by `span_rotation`.
@@ -5094,7 +5113,7 @@ where
                 walk.eigen(class, "stacked metric", &sigma, info)?
             };
             if report {
-                rep_v = walk.read(&vs, <[f64]>::to_vec)?;
+                rep_v = walk.read(&vs, |x| rep.hold("V", x))??;
                 rep_sigma.clone_from(&sigma);
             }
             let mut ub_m = part_mut(&mut ub, 0, big * m);
@@ -5289,19 +5308,19 @@ where
     }
     let report = if report {
         Held {
-            u: walk.read(&u, <[f64]>::to_vec)?,
+            u: walk.read(&u, |x| rep.hold("U", x))??,
             lambda: solved.lambda.clone(),
             v: rep_v,
             sigma: rep_sigma,
             y: rep_y,
             delta: rep_delta,
             y_bar: rep_y_bar,
-            m: walk.read(&part(&mgg, 0, m * m), <[f64]>::to_vec)?,
-            m_delta: walk.read(&part(&mgg_delta, 0, m * m), <[f64]>::to_vec)?,
+            m: walk.read(&part(&mgg, 0, m * m), |x| rep.hold("M", x))??,
+            m_delta: walk.read(&part(&mgg_delta, 0, m * m), |x| rep.hold("M_Δ", x))??,
             core_bar,
             virt_bar,
-            ys: Vec::new(),
-            ys_bar: Vec::new(),
+            ys: R::Buf::default(),
+            ys_bar: R::Buf::default(),
             h_frame,
         }
     } else {

@@ -454,6 +454,16 @@ reported as a diagnostic, never gated. Its share, max |term (ii)| over
 max |H|, is reported; near 1 the surface is vibronic and the frequencies
 say little.
 
+**Under `[nevpt2] perturbers = "uniform"`** ([`nevpt2.md`](nevpt2.md),
+"The uniform perturber space") the steps are the same but three.
+Term (i)'s product is `qd_pc_uniform_hessian_product` at W^P along each
+t_i, its base walks at diag h (h stays diagonal along a t_i, whose ċ
+carries θ^A); ζ_sr = 2 W_rs, E[W]'s reference block, gives ζ's shares.
+Term (ii)'s couplings are the uniform Lagrangian at W^PQ. A coordinate
+whose t* on the stacked metric is under `LIFT_BOUND` is refused
+`Numerical`, naming the coordinate, class and QD state; a degenerate
+inactive pair `Unsupported`. The table's refusals are kept.
+
 **What divides, and each one's refusal** (`nevpt2.tex`, "The divisions,
 and how hard each one bites"): the Hessian sees each small number at one
 or two powers more than the gradient.
@@ -1044,7 +1054,9 @@ pair's Θ a CP parameter of `casscf_hessian_response`'s solve and of x, an
 equal pair's θ Eq. `qd-theta`'s and its ζ a multiplier; E_ρ's rotation
 rows take 2 (ρ_r − ρ_s) at every pair. A PC-QD state's Hessian runs at
 `[hessian] pc_floor`, as one root's (#3370, #4214).
-`examples/qd_nevpt2_hessian.toml` is a QD state's at unequal weights.
+`examples/qd_nevpt2_hessian.toml` is a QD state's at unequal weights,
+`examples/qd_nevpt2_uniform_hessian.toml` one under the uniform
+perturber space.
 
 | Step | What it does | Its reference |
 |---|---|---|
@@ -1070,7 +1082,7 @@ Each file and its load are [`step_files.md`](step_files.md)'s.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[hessian]` beside `[nevpt2]` | | The SC- or PC-NEVPT2 Hessian (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[hessian] root` of a state average, at fixed or dynamic weights |
+| `[hessian]` beside `[nevpt2]` | | The SC- or PC-NEVPT2 Hessian (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[hessian] root` of a state average, at fixed or dynamic weights, under either `perturbers` |
 | `[hessian] root` | 0 | Without `quasi_degenerate`, 0 alone; with it the QD state, H_eff's eigenvalues ascending; past the last, or other than a `[gradient] root` beside it, `InvalidConfig` at its line |
 | `[hessian] coordinates` | Cartesian | From 1 to `3 n_atom` rows of `3 n_atom`, orthonormal to 1e-10: the coordinates the Hessian is taken in ("The single-state assembly"), reported in Cartesians, over the rows' span where they are fewer; give the symmetry-adapted ones at a symmetric geometry under SC, and leave out a block where there is no Hessian |
 | `[hessian] pc_floor` | 1e-10 | PC's conditioning floor, relative to each metric's largest eigenvalue, for every part and a `[gradient]` beside it; 0 the energy's round-off cut |
@@ -1122,7 +1134,9 @@ one walk leaves for the next, ẏ then ġ, and the base walks' rows they
 read, are the declared heap slabs (`pc_hessian_product_pool`), not the device's, since the
 device's peak at L-RSB is already near a 10 GiB card's while the host's
 is ample (`pc_hvp`'s "What it holds"). SC-QD's pair walks lend their
-perturber-long rows from `qd_sc_hessian_product_pool`'s slabs.
+perturber-long rows from `qd_sc_hessian_product_pool`'s slabs; the
+uniform product's base walks and hvp, from
+`qd_pc_uniform_hessian_product_pool`'s.
 
 ## The bars
 

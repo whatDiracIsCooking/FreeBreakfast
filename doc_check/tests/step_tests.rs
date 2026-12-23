@@ -107,6 +107,10 @@ const STAYS: &[(&str, &str)] = &[
          the chain's with a correction off (#4158)",
     ),
     (
+        "qd_nevpt2_uniform_hessian_device",
+        "its number is the uniform QD-NEVPT2 Hessian chain's sum, from the config (#4885)",
+    ),
+    (
         "nevpt2_open_shell_hessian_device",
         "its number is a doublet's NEVPT2 Hessian chain's sum, from the config (#3372)",
     ),

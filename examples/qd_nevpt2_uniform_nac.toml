@@ -34,7 +34,7 @@ conv_tol_grad = 1e-8   # the coupling is first order in |g| and in the weights' 
 [nevpt2]               # the run's method; with [nac] no nevpt2 energy step runs
 contraction = "pc"     # the default, and the only one the uniform space takes
 quasi_degenerate = true  # required: the uniform space and [nac] are QD's
-perturbers = "uniform" # default "state_specific"; "uniform" refuses [hessian] beside it
+perturbers = "uniform" # default "state_specific"
 
 [nac]                  # the QD states' coupling: nevpt2_response, the derivative passes and nac
 states = [0, 2]        # required: [P, Q], QD states, bra and ket, H_eff's eigenvalues ascending: d_PQ = <P|dQ/dR>

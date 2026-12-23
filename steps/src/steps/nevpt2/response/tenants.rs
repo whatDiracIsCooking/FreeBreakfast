@@ -136,7 +136,8 @@ pub(in crate::steps) fn layout(
 /// response at the roots, z every root's, the Lagrangian's QD layout with the QD walks'
 /// scratch and SC's perturbers. At one root the layout is the single state's, span for span.
 /// B and Λ are on gpu0 too, so the body may read through `h_b` as a free end (another
-/// step's pair loop takes Λ down there between its solves).
+/// step's pair loop takes Λ down there between its solves); under the uniform perturber
+/// space the Lagrangian is the streamed one, B on `h_b` and Λ on the caller's host end.
 ///
 /// # Errors
 /// `Unsupported` past a 32-bit extent; [`Pairs::new`]'s, [`SigmaSpans::new`]'s, `lwork`'s, the walk's
@@ -152,7 +153,8 @@ pub(in crate::steps) fn layout_past(
     lay(shared, space, sets, (pc, true), lwork, start)
 }
 
-/// [`layout`]'s and [`layout_past`]'s, B on gpu0 too with `on_gpu`, else the streamed Lagrangian.
+/// [`layout`]'s and [`layout_past`]'s, B on gpu0 too with `on_gpu` but under the uniform
+/// space, else the streamed Lagrangian.
 fn lay(
     shared: &Shared,
     space: &Space,
@@ -177,6 +179,10 @@ fn lay(
     let dim = sets.0.count() * sets.1.count();
     let roots = shared.options::<CasscfStep>().nroots;
     let f = functional(shared, space);
+    // The uniform space's Lagrangian is the streamed one, B and Λ on their
+    // host ends alone, [`layout_past`]'s too.
+    let uniform = super::uniform::spans(shared);
+    let device_b = on_gpu && !uniform;
     let mut parts = Parts::past(&device, &pinned);
     let (m2a2, a4) = (m * m * a * a, a.pow(4));
     let strings = StringSpans::new(&mut device, &mut pinned, sets, true);
@@ -208,23 +214,21 @@ fn lay(
     parts.mark("H̃'s response", &device, &pinned);
     let t = device.span(n * m);
     let h_mo = device.span(m * m);
-    let b_mo = on_gpu.then(|| device.span(q * m * m));
-    let group = ["h over every orbital", "h and B over every orbital"][usize::from(on_gpu)];
+    let b_mo = device_b.then(|| device.span(q * m * m));
+    let group = ["h over every orbital", "h and B over every orbital"][usize::from(device_b)];
     parts.mark(group, &device, &pinned);
     let coupling = super::nac::states(&shared.config).is_some();
     let seeds = [super::nac::seeds(&shared.config, roots), 1][usize::from(on_gpu)];
     let declared = ((&sets.0, &sets.1), super::prelude::parity(shared, sets));
-    // The uniform space's walks are `layout`'s alone: `[hessian]` refuses it.
-    let uniform = !on_gpu && super::uniform::spans(shared);
     let at = (roots, dim, declared.1);
     let walk = scratch::walk(&f, (pc, uniform), &mut lwork, at, (coupling, seeds))?;
     let walk_info = device.span(1);
     // Λ on gpu0 for `layout_past`'s caller alone; `layout`'s is the `Output`'s.
-    let adjoint = [m * m, usize::from(on_gpu) * q * m * m, m * m].map(|len| device.span(len));
-    let group = ["the sums' h̄ and X", "the sums' h̄, Λ and X"][usize::from(on_gpu)];
+    let adjoint = [m * m, usize::from(device_b) * q * m * m, m * m].map(|len| device.span(len));
+    let group = ["the sums' h̄ and X", "the sums' h̄, Λ and X"][usize::from(device_b)];
     parts.mark(group, &device, &pinned);
     let (ab, at) = ((&sets.0, &sets.1), (&dims.eri, roots));
-    let lagrangian = match on_gpu {
+    let lagrangian = match device_b {
         true => Spans::new(&mut device, &mut pinned, &f, ab, at, walk),
         false => Spans::streamed(
             &mut device,

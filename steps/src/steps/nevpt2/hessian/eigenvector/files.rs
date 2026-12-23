@@ -9,7 +9,7 @@ use super::Nevpt2EigenvectorResponseStep;
 use crate::bus::{Dims, Shared};
 use crate::files::{File, HostArray, read_back};
 use crate::steps::Entry;
-use crate::steps::nevpt2::options::Contraction;
+use crate::steps::nevpt2::options::{Contraction, Perturbers};
 
 /// `nevpt2_eigenvector_response.npy`, term (ii).
 pub(super) const TERM: &str = "nevpt2_eigenvector_response.npy";
@@ -58,6 +58,9 @@ pub(super) struct Scalars {
     /// The QD state P, `[hessian] root`.
     pub(super) state: usize,
     pub(super) contraction: Contraction,
+    /// `[nevpt2] perturbers`, left out where it is `"state_specific"`.
+    #[serde(default, skip_serializing_if = "Perturbers::is_state_specific")]
+    pub(super) perturbers: Perturbers,
     /// The largest element of Σ_Q term_Q, a diagnostic.
     pub(super) sum_rule: f64,
     /// The smallest |E_Q − E_R| over every pair of QD states.
@@ -149,7 +152,8 @@ fn record(out: &Nevpt2EigenvectorResponseOutput, _: &Shared) -> serde_json::Valu
 }
 
 /// The record read back into `out`: refused, `InvalidConfig` naming the
-/// table and the file, for another state or contraction, or over another
+/// table and the file, for another state, contraction or perturber space,
+/// or over another
 /// count of states or coordinates, or with the states' gradients where
 /// the run holds none or without them where it does.
 fn set_record(
@@ -158,7 +162,7 @@ fn set_record(
     value: serde_json::Value,
 ) -> Status {
     let r: Record = read_back::<Nevpt2EigenvectorResponseStep, _>(RECORD, value)?;
-    let of = |s: &Scalars| (s.state, s.contraction);
+    let of = |s: &Scalars| (s.state, s.contraction, s.perturbers);
     if of(&r.scalars) != of(&out.scalars)
         || r.eigenvalues.len() != out.eigenvalues.len()
         || r.eigenvectors.len() != out.eigenvectors.len()
@@ -167,7 +171,7 @@ fn set_record(
         || r.residuals.len() != out.residuals.len()
     {
         return Err(Error::config(format!(
-            "[{}] load = true: '{RECORD}' is {:?} (state, contraction) over {} states and {} \
+            "[{}] load = true: '{RECORD}' is {:?} (state, contraction, perturbers) over {} states and {} \
              components of dR and {} of the states' gradients, not the run's {:?} over {}, {} \
              and {}",
             Nevpt2EigenvectorResponseStep::TABLE,

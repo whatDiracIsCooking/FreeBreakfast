@@ -341,7 +341,7 @@ use super::pc::{shares, sizes, tuples};
 use super::pc_adjoint::{
     Held, HeldPool, Pooled, Report as Lender, class_couplings_walk_pooled, matrices_len,
     pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len, uniform_adjoint_scratch,
-    uniform_class_walk,
+    uniform_walk,
 };
 use super::pc_hvp::{Rotation, class_energy_hvp_at};
 use super::pc_lift::{LIFT_OVERLAP, Lift, class_lift, lift_scratch};
@@ -352,10 +352,10 @@ use super::qd_adjoint::{
 use super::qd_hvp::{
     PcQdLifts, QdEmptyReport, pc_effective_hamiltonian_hvp, pc_effective_hamiltonian_hvp_scratch,
     pc_effective_hamiltonian_lifts, pc_effective_hamiltonian_lifts_scratch,
-    pc_effective_hamiltonian_uniform_hvp, pc_effective_hamiltonian_uniform_hvp_scratch,
-    pc_effective_hamiltonian_uniform_lifts, pc_effective_hamiltonian_uniform_lifts_scratch,
-    sc_effective_hamiltonian_hvp_pool, sc_effective_hamiltonian_hvp_pooled,
-    sc_effective_hamiltonian_hvp_scratch,
+    pc_effective_hamiltonian_uniform_hvp, pc_effective_hamiltonian_uniform_hvp_pool,
+    pc_effective_hamiltonian_uniform_hvp_scratch, pc_effective_hamiltonian_uniform_lifts,
+    pc_effective_hamiltonian_uniform_lifts_scratch, sc_effective_hamiltonian_hvp_pool,
+    sc_effective_hamiltonian_hvp_pooled, sc_effective_hamiltonian_hvp_scratch,
 };
 use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs};
 use super::sc_adjoint::{
@@ -5633,12 +5633,55 @@ pub fn qd_pc_uniform_hessian_product_scratch(
     ))
 }
 
+/// The slabs, in doubles, of the [`HeldPool`]
+/// [`qd_pc_uniform_hessian_product`] holds its base walks' reports on and
+/// lends its hvp's from, over `counts` at `roots` roots (the module's
+/// "Uniform PC-QD"): [`pc_effective_hamiltonian_uniform_hvp_pool`]'s, then
+/// every class with a solve and a tuple its base walk's seven, at `m` kept
+/// modes of the stack's `roots · d`, charged at `m = roots · d`: U, V, M and
+/// M_Δ `(roots d)²` each, its rows, y and ȳ, `roots · shares · tuples ·
+/// roots d` each, and Δ `tuples`. A step's `mem_budget` makes each
+/// through its `Budget`; the base walks are held across the call and
+/// every slab is back by its return.
+///
+/// ```
+/// use fb_mcscf::nevpt2::hessian_product::qd_pc_uniform_hessian_product_pool;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::qd_hvp::pc_effective_hamiltonian_uniform_hvp_pool;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let hvp = pc_effective_hamiltonian_uniform_hvp_pool(&counts, 2).count();
+/// // Seven classes with a solve, seven slabs each.
+/// assert_eq!(qd_pc_uniform_hessian_product_pool(&counts, 2).count(), hvp + 7 * 7);
+/// // Sr's stack is 2 · 27 on a side.
+/// assert_eq!(qd_pc_uniform_hessian_product_pool(&counts, 2).max(), Some(54 * 54));
+/// ```
+pub fn qd_pc_uniform_hessian_product_pool(
+    counts: &Counts,
+    roots: usize,
+) -> impl Iterator<Item = usize> {
+    let hvp = pc_effective_hamiltonian_uniform_hvp_pool(counts, roots);
+    let counts = *counts;
+    let bases = (Class::ALL.into_iter())
+        .filter(|&c| c != Class::Sijrs)
+        .flat_map(move |c| {
+            let (d, extent) = sizes(c, &counts);
+            let count = tuples(c, &counts, extent);
+            let big = roots * d;
+            let rows = roots * shares(c) * count * big;
+            std::iter::repeat_n(big * big, 4)
+                .chain([rows, rows, count])
+                .filter(move |&len| len > 0 && count > 0)
+        });
+    hvp.chain(bases)
+}
+
 /// What the uniform walks hold between the walk backwards and the
 /// directions': the first chunk's base walks, a class each in
-/// [`Class::ALL`]'s order, the h̄ the last walk backwards laid, and the
-/// solver's flag.
+/// [`Class::ALL`]'s order, on the pool's slabs, the h̄ the last walk
+/// backwards laid, and the solver's flag.
 struct UniformWalks<'s, I> {
-    bases: Vec<Held>,
+    bases: Vec<Held<Pooled>>,
     h_bar: Vec<f64>,
     info: PartMut<'s, i32>,
     host_info: &'s mut Option<I>,
@@ -5649,15 +5692,19 @@ struct UniformWalks<'s, I> {
 /// at `floor` onto `bars` and Λ: each class by
 /// `pc_adjoint::uniform_class_walk` at h = diag of
 /// [`qd_adjoint::active_hamiltonian`]'s, the h
-/// [`pc_effective_hamiltonian_uniform_hvp`] takes, its report on, then h̄
-/// through h. It returns the n² elements, the base walks (none with
-/// `held` given) and the h̄ the classes laid. With `held` an earlier
+/// [`pc_effective_hamiltonian_uniform_hvp`] takes, its report on `pool`'s
+/// slabs, then h̄ through h. It returns the n² elements, the base walks
+/// (none with `held` given) and the h̄ the classes laid. With `held` an earlier
 /// call's base walks, each class is the fixed walk at them, so every
 /// chunk of directions reads one set of matrices (`docs/nevpt2_hessian.md`,
 /// "PC").
 #[allow(
     clippy::too_many_arguments,
     reason = "the uniform walk's, the held walks and PC's ends"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the elements, the pooled base walks and h̄"
 )]
 #[allow(
     clippy::disallowed_macros,
@@ -5672,8 +5719,13 @@ fn uniform_walk_back<H, I>(
     bars: &mut [EnergyBars<'_>],
     (lambda, frozen): (&mut PartMut<'_, f64>, usize),
     (host, host_info): (&mut Option<H>, &mut Option<I>),
-    (held, scratch, info): (&[Held], &mut PartMut<'_, f64>, &mut PartMut<'_, i32>),
-) -> Result<(Vec<pc::ClassEnergies>, Vec<Held>, Vec<f64>)>
+    (held, pool, scratch, info): (
+        &[Held<Pooled>],
+        &HeldPool,
+        &mut PartMut<'_, f64>,
+        &mut PartMut<'_, i32>,
+    ),
+) -> Result<(Vec<pc::ClassEnergies>, Vec<Held<Pooled>>, Vec<f64>)>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -5708,7 +5760,7 @@ where
     for (x, &class) in Class::ALL.iter().enumerate() {
         // Sijrs has no solve to hold.
         let at = (class != Class::Sijrs && !fill).then(|| &held[x]);
-        let (column, base) = uniform_class_walk(
+        let (column, base) = uniform_walk(
             gpu,
             class,
             counts,
@@ -5716,7 +5768,8 @@ where
             &refs,
             (&h, w),
             (batch, floor),
-            (at, fill),
+            (at, None),
+            fill.then_some(pool),
             bars,
             &mut h_bar,
             (&mut *lambda, frozen),
@@ -5846,9 +5899,9 @@ fn uniform_through_h<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// [`qd_adjoint()`]'s result over the uniform elements, Φ^SA, each
 /// direction's lifts and ṗ. The host end and `work` hold
 /// [`qd_pc_uniform_hessian_product_scratch`]'s, `info` and `host_info` one
-/// `i32` each, and `pool`
-/// [`super::qd_hvp::pc_effective_hamiltonian_uniform_hvp_pool`]'s slabs at the roots,
-/// every one back in it by the return; the directions are taken in chunks
+/// `i32` each, and `pool` [`qd_pc_uniform_hessian_product_pool`]'s slabs
+/// at the roots (the base walks' reports and the hvp's), every one back in
+/// it by the return; the directions are taken in chunks
 /// of the most `scratch` holds.
 ///
 /// # Errors
@@ -6038,7 +6091,7 @@ where
                         bars,
                         lambda,
                         (host, &mut **host_info),
-                        (&*bases, scratch, info),
+                        (&*bases, pool, scratch, info),
                     )?;
                     if bases.is_empty() {
                         *bases = walked;

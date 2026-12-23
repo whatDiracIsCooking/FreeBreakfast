@@ -184,8 +184,11 @@ fn quasi_degenerate_plans_over_two_roots_and_is_refused_beside_casci_or_one() {
 /// charged beyond the state-specific response's; with `contraction =
 /// "sc"` or without `quasi_degenerate` it is refused naming both keys;
 /// beside `[nac]` it plans, the coupling's tenants charged too; beside
-/// `[hessian]`, `Unsupported` at that table's line naming it and the key;
-/// an unknown value by the parse at its line.
+/// `[hessian]` it plans, the Hessian response's uniform product and the
+/// eigenvector response's streamed Lagrangian charged beyond the
+/// state-specific ones', and with a frozen core it is refused as the
+/// state-specific Hessian is, naming `frozen_core`; an unknown value by
+/// the parse at its line.
 #[test]
 fn uniform_perturbers_plan_over_pc_qd_and_are_refused_elsewhere() {
     let sa2 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
@@ -256,13 +259,27 @@ fn uniform_perturbers_plan_over_pc_qd_and_are_refused_elsewhere() {
             run.table
         );
     }
-    let tables = format!("{uniform}[hessian]\nroot = 1\n");
-    let error = refused("hessian", dry("", FITTED, &tables));
-    assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");
-    for name in ["[hessian]", "perturbers"] {
-        assert!(error.message.contains(name), "{name}: {error}");
+    // Beside `[hessian]`: the two steps the uniform space changes.
+    let row = |run: &Run, step: &str| {
+        (run.table.lines())
+            .find(|l| l.starts_with(&format!("  {step} ")))
+            .unwrap_or_else(|| panic!("{}", run.table))
+            .to_owned()
+    };
+    let hessian = "[hessian]\nroot = 1\n";
+    let state_specific = dry("", FITTED, &format!("{sa2}{qd}{hessian}")).unwrap();
+    let run = dry("", FITTED, &format!("{uniform}{hessian}")).unwrap();
+    for step in ["nevpt2_hessian_response", "nevpt2_eigenvector_response"] {
+        assert_ne!(
+            row(&run, step),
+            row(&state_specific, step),
+            "the uniform {step}'s tenants are charged: {}",
+            run.table
+        );
     }
-    assert!(error.message.contains("config:"), "at its line: {error}");
+    let tables = format!("{uniform}frozen_core = true\n{hessian}");
+    let error = refused("frozen core", dry("", FITTED, &tables));
+    assert!(error.message.contains("frozen_core"), "{error}");
     let tables = format!("{sa2}{qd}perturbers = \"both\"\n");
     let error = refused("perturbers = both", dry("", FITTED, &tables));
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");

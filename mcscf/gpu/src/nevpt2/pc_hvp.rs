@@ -290,7 +290,7 @@
 //! no metric, once a mode is skipped only on a pole: [`Rotation::Out`] is
 //! the derivative along h2e at any number of roots.
 
-use std::ops::{DerefMut, Range};
+use std::ops::{Deref, DerefMut, Range};
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -1527,7 +1527,7 @@ fn lent(
     reason = "the rungs' ẏ, a batch's multipliers and their tangent, and the tangent's held set on the host"
 )]
 #[track_caller]
-pub fn uniform_class_hvp<H, I>(
+pub fn uniform_class_hvp<B, H, I>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
@@ -1540,7 +1540,7 @@ pub fn uniform_class_hvp<H, I>(
         &[f64],
     ),
     (batch, floor, rotation): (Batch, f64, Rotation),
-    (base, pool): (&Held, &HeldPool),
+    (base, pool): (&Held<B>, &HeldPool),
     bars: &mut [EnergyBars<'_>],
     h_bar: &mut [f64],
     (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
@@ -1549,6 +1549,7 @@ pub fn uniform_class_hvp<H, I>(
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Status
 where
+    B: Deref<Target = [f64]>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
@@ -1696,7 +1697,7 @@ where
         held.u.copy_from_slice(&base.u);
         held.v.copy_from_slice(&base.v);
         for (to, from) in [(&mut held.m, &base.m), (&mut held.m_delta, &base.m_delta)] {
-            to.iter_mut().zip(from).for_each(|(t, x)| *t = c * x);
+            to.iter_mut().zip(from.iter()).for_each(|(t, x)| *t = c * x);
         }
         Ok(held)
     };

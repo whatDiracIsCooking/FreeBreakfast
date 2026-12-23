@@ -114,7 +114,8 @@ pub struct Nevpt2HessianResponseOutput {
     /// The directions a chunk of the product takes, the budget's.
     pub(super) directions: usize,
     /// Under PC, the heap slabs its product's base walks report U, V, M
-    /// and M_Δ on (`pc_hessian_product_pool`'s at its roots); under SC-QD,
+    /// and M_Δ on (`pc_hessian_product_pool`'s at its roots, under the
+    /// uniform perturber space `qd_pc_uniform_hessian_product_pool`'s); under SC-QD,
     /// the slabs its pair walks lend their rows from
     /// (`qd_sc_hessian_product_pool`'s at its roots); none under
     /// one-state SC.

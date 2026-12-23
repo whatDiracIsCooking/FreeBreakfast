@@ -26,7 +26,7 @@ use fb_mcscf::nevpt2::hessian::{
 };
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product_scratch, product_len, qd_pc_hessian_product_scratch,
-    qd_sc_hessian_product_scratch,
+    qd_pc_uniform_hessian_product_scratch, qd_sc_hessian_product_scratch,
 };
 use fb_mcscf::nevpt2::hessian_tangents::{qd_tangents_scratch, tangents_scratch};
 use fb_mcscf::nevpt2::sc::Batch;
@@ -252,19 +252,27 @@ pub(super) fn layout(
         true => qd_tangents_scratch(f, dim, r, 3 * s)?,
         false => tangents_scratch(f, dim, 3 * s)?,
     };
-    let pc = match shared.options::<Nevpt2Step>().contraction {
+    let nevpt2 = shared.options::<Nevpt2Step>();
+    // The uniform space's walks solve the roots' stacks, n times the order.
+    let uniform = quasi && !nevpt2.perturbers.is_state_specific();
+    let stacked = if uniform { r } else { 1 };
+    let table = shared.options::<crate::steps::hessian::sum::Hessian<crate::Scf>>();
+    let pc = match nevpt2.contraction {
         Contraction::Sc => None,
         Contraction::Pc => Some(Pc {
             floor: HessianTable::floor(&shared.config),
-            lwork: syevd_lwork(1..=a.pow(3).max(2 * a * a), lwork)?,
-            keyed: (shared.options::<crate::steps::hessian::sum::Hessian<crate::Scf>>())
-                .coordinates
-                .is_some(),
+            lwork: syevd_lwork(1..=stacked * a.pow(3).max(2 * a * a), lwork)?,
+            keyed: table.coordinates.is_some(),
+            uniform,
+            state: table.root.unwrap_or(0),
         }),
     };
     let limit = shared.options::<EriStep>().mem_per_gpu;
     let directions = directions(f, &sigma, (x, pc, quasi.then_some(r)), limit)?;
     let product_at = |w: usize| match pc {
+        Some(pc) if pc.uniform => {
+            qd_pc_uniform_hessian_product_scratch(f, &sigma, r, w, (BATCH, pc.lwork))
+        }
         Some(pc) if quasi => qd_pc_hessian_product_scratch(f, &sigma, r, w, (BATCH, pc.lwork)),
         Some(pc) => pc_hessian_product_scratch(f, &sigma, w, (BATCH, pc.lwork)),
         None if quasi => qd_sc_hessian_product_scratch(f, &sigma, r, w, BATCH),
@@ -278,6 +286,9 @@ pub(super) fn layout(
     };
     let (product, product_host, product_work) = product_at(directions)?;
     let (pc_len, degenerate) = match pc {
+        // Under the uniform space every direction's product and the
+        // pairing: no partners, and no degenerate pair's readings.
+        Some(pc) if pc.uniform => ([x * product_len(f, rd), x * x], (0, 0)),
         // Every direction's product and a refused pair's two, and the
         // pairing; the degenerate pairs' readings over every root.
         Some(_) if quasi => (
