@@ -109,21 +109,29 @@ and every Γ found by operator application. `SOC_IJ = √(Σ_{M,M'}
 `OPERATORS` in the generator maps a name to a function of the case's
 `TreeMole` that returns `(h^x, h^y, h^z)`: real antisymmetric **AO**
 matrices in the tree's AO order and normalization. Every registered
-operator runs over every case and writes `<case>_<op>_*`. This issue
-registers `random`, seeded per case (entries N(0, 1), then `A − Aᵀ`). A
-later issue adds its operator as one more entry, for example #5457's
+operator runs over every case and writes `<case>_<op>_*`. #5450
+registered `random`, seeded per case (entries N(0, 1), then `A − Aᵀ`).
+#5457 adds `pnucxp`, the one-electron Breit–Pauli operator with the bare
+nuclear charges:
 
 ```python
 def operator_pnucxp(tree):
-    return tuple(tree.to_tree(tree.mol.intor("int1e_pnucxp")))  # with #5457's factor/sign
+    scale = 0.5 / common.light_speed() ** 2  # α²/2
+    return tuple(scale * hk for hk in tree.to_tree(tree.mol.intor("int1e_pnucxp")))
 
 OPERATORS = {"random": operator_random, "pnucxp": operator_pnucxp}
 ```
 
-This writes `<case>_pnucxp_*` with no other change. The same checks
-(Hermitian, singlet–singlet zero, rotational invariance) then run on it. The
-factor that relates PySCF's integral to `i h` above is the adding issue's to
-state in its own note. #5459 and #5460 use the same slot.
+The factor: `H_SO = (α²/2) Σ_A Z_A (r_A × p)/r_A³ · s = (α²/2) ((∇V) × p)
+· s`, and `(∇V) × p = i pV×p` (`notes/pvp.md`), with `int1e_pnucxp` the
+real antisymmetric matrix of `pV×p`. So `h^k = (α²/2) int1e_pnucxp[k]`
+fills the slot's `i Σ h^k T^k` with no further sign, and its `hso` and
+`soc` are in hartree. It writes `<case>_pnucxp_*`; the same checks
+(Hermitian, singlet–singlet zero, rotational invariance) run on it. The
+committed files the `random` operator wrote at #5450 were kept byte for
+byte: only the new `pnucxp` files and the `operators` list of
+`<case>.json` were added (a rerun reproduces the rest to about 1e-12,
+not bitwise, as below). #5459 and #5460 use the same slot.
 
 ## The files
 
@@ -168,6 +176,13 @@ They span a 4096-dimensional Fock space and take 0.02 s.
 | spin-flip vs `addons.cre_a`/`des_b` | 1e-12 | 0 |
 | active orbitals orthonormal in the tree's basis | 1e-12 | 1.3e-14 |
 | committed files vs recomputation (`--check` only) | 1e-9 | 1.1e-12 |
+
+The rows above are `random`'s (#5450's run). With `pnucxp` added (#5457,
+the same container), its own checks are far under the same bars, the
+operator being of order 1e-4 hartree: Hermitian 4.8e-19, singlet–singlet
+zero 1.4e-20, rotation invariance 2.2e-19, `h^k` antisymmetric 8.3e-19;
+`--check` held every committed file, the kept #5450 ones included, to
+6.7e-13. The whole run took 2.6 s.
 
 One whole run takes 2 to 5 s (the bar is 5 minutes): about 1 s per case,
 mostly the RHF, and 0.02 s for the CAS(6,6) pair. Reruns agree to about
