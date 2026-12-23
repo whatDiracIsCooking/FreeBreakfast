@@ -1,0 +1,23 @@
+[package]
+name = "fb-device-lambda"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The walks' bars drain at L-RSB's and decapentaene's shapes, Srsi's and Sijrs': today's download and host scatter onto Λ's host rows against a device add onto Λ's rows held on gpu0, in one process"
+
+[[bin]]
+name = "scatter"
+path = "src/bin/scatter.rs"
+
+[dependencies]
+# The error value.
+fb-core = { path = "../../core/host" }
+# The ledger, the budget's buffers, the stream and the gemm.
+fb-core-gpu = { path = "../../core/gpu" }
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+[profile.release]
+debug = 1
