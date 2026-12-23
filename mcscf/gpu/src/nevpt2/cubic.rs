@@ -9,6 +9,9 @@
 //!   first-order adjoint, and the CI vectors' jets.
 //! - [`koo`]: eq. koo3, the κ_oo rows, what κ_oo adds to Ψ's third path
 //!   derivative and the multiplier term past their parts along (κ_nr, c).
+//! - [`eigenvalue`]: eq. qd3, a QD state's eigenvalue terms past term (i)
+//!   from the couplings and the gaps, with its gap and mixing refusals.
 
+pub mod eigenvalue;
 pub mod koo;
 pub mod rotation;
