@@ -79,23 +79,23 @@ fn the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s() {
             "the SCF and the CASSCF loaded"
         );
         let out = ran.plan.output(Nevpt2ResponseStep);
-        let (residual, products) = out.residual();
+        let (residual, products) = out.residual(0);
         println!(
             "{contraction}: E_corr {:.12}, residual {residual:.3e} in {products} products, \
              gate {:?}, z^c {:?}",
-            out.correlation_energy(),
-            out.asymmetry(),
-            out.inactive()
+            out.correlation_energy(0),
+            out.asymmetry(0),
+            out.inactive(0)
         );
         assert!(
             residual <= tolerance,
             "{contraction}: residual {residual:e}"
         );
         assert!(products > 0, "{contraction}: no product of H̃");
-        for (k, block) in out.asymmetry().iter().enumerate() {
+        for (k, block) in out.asymmetry(0).iter().enumerate() {
             assert!(*block < GATE, "{contraction}: gate block {k} at {block:e}");
         }
-        let e_corr = out.correlation_energy();
+        let e_corr = out.correlation_energy(0);
         drop(out);
         drop(ran);
         let energy = run(
@@ -141,9 +141,9 @@ fn nevpt2_response_files_round_trip() {
         ran.plan.output(Nevpt2ResponseStep),
         loaded.plan.output(Nevpt2ResponseStep),
     );
-    assert_eq!(a.class_energies(), b.class_energies());
-    assert_eq!(a.correlation_energy(), b.correlation_energy());
-    assert_eq!(a.asymmetry(), b.asymmetry());
-    assert_eq!(a.adjoint().h_bar, b.adjoint().h_bar);
-    assert_eq!(a.adjoint().lambda, b.adjoint().lambda);
+    assert_eq!(a.class_energies(0), b.class_energies(0));
+    assert_eq!(a.correlation_energy(0), b.correlation_energy(0));
+    assert_eq!(a.asymmetry(0), b.asymmetry(0));
+    assert_eq!(a.adjoint(0).h_bar, b.adjoint(0).h_bar);
+    assert_eq!(a.adjoint(0).lambda, b.adjoint(0).lambda);
 }

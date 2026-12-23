@@ -111,7 +111,7 @@ pub(super) fn compute(
     // [nevpt2] nevpt2_response's ρ + q + u.
     let mix = match (&lagrangian, &response) {
         _ if !dynamic => None,
-        (Some(l), _) => Some(l.mix()),
+        (Some(l), _) => Some(l.mix(0)),
         (None, Some(r)) => Some(r.mix()),
         (None, None) => None,
     };
@@ -133,7 +133,7 @@ pub(super) fn compute(
     let z = match (&lagrangian, &response) {
         (Some(l), _) => Some(ResponseZ {
             device: l.multipliers(),
-            theta: l.theta(),
+            theta: l.theta(0),
         }),
         (None, Some(z)) => Some(ResponseZ {
             device: z.z(),
@@ -143,7 +143,7 @@ pub(super) fn compute(
     };
     let zeta = lagrangian
         .as_ref()
-        .map(|l| zeta_of(l.pairs().unwrap_or_default(), r));
+        .map(|l| zeta_of(l.pairs(0).unwrap_or_default(), r));
     let input = BodyInputs {
         basis: (&shared.basis, aux),
         molecule: &shared.molecule,
@@ -281,7 +281,7 @@ pub(super) fn set_one_hot(
                 DfHessian::<Casscf>::NAME
             )));
         };
-        out.one_hot.copy_from_slice(lagrangian.mix());
+        out.one_hot.copy_from_slice(lagrangian.mix(0));
         return Ok(());
     }
     let at = if out.one_hot.len() > 1 {

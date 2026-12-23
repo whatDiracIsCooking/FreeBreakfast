@@ -248,11 +248,11 @@ fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
         table,
     );
     let casscf = view.read(CasscfStep);
-    record.energies = (casscf.energy(), lagrangian.correlation_energy());
-    let (max_zc, gap) = lagrangian.inactive();
-    record.multipliers = (max_zc, gap, lagrangian.residual().0);
+    record.energies = (casscf.energy(), lagrangian.correlation_energy(0));
+    let (max_zc, gap) = lagrangian.inactive(0);
+    record.multipliers = (max_zc, gap, lagrangian.residual(0).0);
     record.report = nevpt2.report();
-    record.qd = match (term_ii.as_deref(), lagrangian.state()) {
+    record.qd = match (term_ii.as_deref(), lagrangian.state(0)) {
         (Some(t), Some((state, eigenvalues, [max_zeta, _, _]))) => {
             let (_, vectors) = t.spectrum();
             let n = eigenvalues.len();
@@ -265,7 +265,7 @@ fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
                 // ρ = diag W: the Lagrangian's mix is v = ρ + q + u at
                 // dynamic weights.
                 rho: (0..n).map(|i| r[i] * r[i]).collect(),
-                dynamic: beta.map(|b| (b, casscf.weights().to_vec(), lagrangian.mix().to_vec())),
+                dynamic: beta.map(|b| (b, casscf.weights().to_vec(), lagrangian.mix(0).to_vec())),
                 eigenvalues: eigenvalues.to_vec(),
                 max_zeta,
                 term_ii_share: largest(t.term()) / largest(&out.total),

@@ -181,7 +181,7 @@ impl Step<MainBus> for Nevpt2HessianSkeletonStep {
                 part(&m1_dev, 0, 3 * q * q),
             ),
             (&s_x[..], &h_x[..]),
-            &lagrangian.adjoint(),
+            &lagrangian.adjoint(0),
             Skeleton {
                 phi: &mut phi[..],
                 density: &mut density[..],

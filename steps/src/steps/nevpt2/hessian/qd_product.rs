@@ -371,7 +371,7 @@ pub(super) fn w_of(
     lagrangian: &Nevpt2ResponseOutput,
     eigenvector: Option<&Nevpt2EigenvectorResponseOutput>,
 ) -> Result<Vec<f64>> {
-    let (Some((state, _, _)), Some(eigenvector)) = (lagrangian.state(), eigenvector) else {
+    let (Some((state, _, _)), Some(eigenvector)) = (lagrangian.state(0), eigenvector) else {
         return Err(Error::config(
             "nevpt2_hessian_response: a QD state's product takes W = R_P R_Pᵀ from \
              nevpt2_eigenvector_response's H_eff and nevpt2_response's state; one is missing",

@@ -281,7 +281,7 @@ pub(super) fn compute(
         held,
         &f,
         point_mo,
-        &lagrangian.adjoint(),
+        &lagrangian.adjoint(0),
         (&mut h_bar, &mut lambda),
         (&mut io, b_end),
         (

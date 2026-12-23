@@ -27,7 +27,7 @@ use fb_mcscf::relaxed_hessian::RelaxedHessian;
 
 use super::coupling::{Coupling, CouplingReport, HPq};
 use super::dynamic::Weighted;
-use super::files::Nevpt2ResponseOutput;
+use super::output::Nevpt2ResponseOutput;
 use super::qd::{multipliers, set};
 use super::walks::{Elements, density, qd_forward};
 use crate::bus::{Config, Shared};
@@ -391,7 +391,7 @@ pub(super) fn solve<'a: 'r, 'r>(
     // Beside a state's solve the step's report is the state's.
     if !solves_state {
         let w = (&pq.w[..], weights, energies);
-        set(out, &got, w, &zeta, (eigenvalues, pq.heff_gap), elements);
+        set(out, 0, &got, w, &zeta, (eigenvalues, pq.heff_gap), elements);
     }
     Ok(())
 }

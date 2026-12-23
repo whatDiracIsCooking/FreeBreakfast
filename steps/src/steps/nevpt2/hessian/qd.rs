@@ -156,7 +156,7 @@ pub(super) fn multipliers(
     if theta > 0 {
         let end = io.take().expect("the copies' host end is home");
         let mut at = part_mut(z, count + rd, theta);
-        *io = Some(copy_up(held, end, lagrangian.theta(), &mut at)?);
+        *io = Some(copy_up(held, end, lagrangian.theta(0), &mut at)?);
     }
     Ok(())
 }
@@ -344,7 +344,7 @@ pub(super) fn own_parts(
             (h, c, point.roots),
             active,
             (
-                lagrangian.pairs().unwrap_or_default(),
+                lagrangian.pairs(0).unwrap_or_default(),
                 weights.len(),
                 space.n_act,
             ),
@@ -362,7 +362,7 @@ pub(super) fn own_parts(
             held,
             &point,
             (sigma, reuse),
-            (lagrangian.mix(), dynamic),
+            (lagrangian.mix(0), dynamic),
             (x_o, x_c, x_t),
             (count, rows),
             df.root_rhs(),

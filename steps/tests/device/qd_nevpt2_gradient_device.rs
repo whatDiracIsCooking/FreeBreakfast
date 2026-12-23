@@ -122,14 +122,14 @@ fn state_gradient(label: &str, config: Config) -> (Vec<f64>, f64, Vec<f64>) {
     let tolerance = config.options::<CasscfStep>().response_tolerance;
     let ran = run(config, Backing::Real).expect("the gradient's run");
     let response = ran.plan.output(Nevpt2ResponseStep);
-    let (residual, products) = response.residual();
+    let (residual, products) = response.residual(0);
     println!(
         "{label}: residual {residual:.3e} in {products} products, gate {:?}, z^c {:?}",
-        response.asymmetry(),
-        response.inactive()
+        response.asymmetry(0),
+        response.inactive(0)
     );
     assert!(residual <= tolerance, "{label}: residual {residual:e}");
-    for (b, block) in response.asymmetry().iter().enumerate() {
+    for (b, block) in response.asymmetry(0).iter().enumerate() {
         assert!(*block < GATE, "{label}: gate block {b} at {block:e}");
     }
     drop(response);

@@ -13,6 +13,7 @@ mod files;
 mod keep;
 pub(in crate::steps::nevpt2) mod nac;
 pub mod options;
+mod output;
 mod parts;
 pub(in crate::steps) mod prelude;
 mod qd;
@@ -24,7 +25,6 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{device::part, scope};
-use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::adjoint::Built;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
@@ -42,11 +42,12 @@ use crate::steps::nac::Nac;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 pub(crate) use coupling::Coupling;
 pub(crate) use edge::Gaps;
-pub use files::Nevpt2ResponseOutput;
-use files::{Report, files, report};
+use files::{files, report};
 use keep::keep;
 pub(crate) use nac::{solves_state, states as coupling_states};
 pub use options::Nevpt2ResponseTable;
+pub use output::Nevpt2ResponseOutput;
+use output::Report;
 use prelude::{Point, prelude};
 pub(in crate::steps::nevpt2) use qd::{multipliers, spectrum};
 use tenants::{functional, layout};
@@ -84,10 +85,11 @@ use walks::walk_back as walk;
 /// coupling's three solves in a part of its own, `Coupling`; beside
 /// `[gradient]` too, one step solves both over one point: E\[W\]'s walk
 /// forward, H_eff and the walk backwards once, QD state K's Lagrangian
-/// first, its multipliers and adjoint kept, then the coupling's.
+/// first, its multipliers and adjoint kept, then the coupling's. Over
+/// `[gradient] roots`, each state's in the list's order on the same tenants.
 ///
 /// Its `Output` is (Z, z), z^c, the extra MO adjoint (h̄, Λ, X), the class
-/// energies and the diagnostics, and of a QD state with dynamic weights
+/// energies and the diagnostics, one a state, and of a QD state with dynamic weights
 /// every root's own solve and the weight terms p, a, q and u
 /// ([`Nevpt2ResponseOutput::roots`], [`Nevpt2ResponseOutput::weight_terms`]);
 /// the plan holds no `nevpt2` energy step.
@@ -121,20 +123,9 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     /// densities over the occupied orbitals (F^I's, H's and the gate's),
     /// B's transform of C by C and Λ's half-transform over every orbital.
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
-        let (Ok((space, _)), Some(_)) = (space(shared), &shared.aux) else {
-            return;
-        };
-        let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
-        let m = d.n_ao;
-        let calls = [
-            EriManager::active_space_least(d, (m, space.n_act), eri.ring),
-            EriManager::jk_least(d, (Some(space.n_core + space.n_act), 1), (2, eri.ring)),
-            EriManager::transform_least(d, (m, m)),
-            EriManager::lambda_least(d, (m, m)),
-        ];
-        let (device, pinned) =
-            (calls.into_iter()).fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)));
-        on.bytes(EriStep, device, pinned);
+        if let Some((device, pinned)) = prelude::least(shared) {
+            on.bytes(EriStep, device, pinned);
+        }
     }
 
     /// On the heap z^c, h̄, Λ, X, the class energies and the diagnostics
@@ -162,11 +153,11 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         lock_eri_and_every_gpu(budget);
         let count = Pairs::new(n, nc, a)?.count();
         let dim = sets.0.count() * sets.1.count();
-        let (r, qd) = qd::budget(shared, budget);
+        let (r, qd) = qd::budget(shared, budget)?;
+        let states = qd.as_ref().map_or(1, |q| q.states.len());
         let coupling = nac::budget(shared, budget, (r, dim, count, q));
-        // A coupling's multipliers and adjoint are h_PQ's, its own; the
-        // state's are empty of a coupling alone.
-        let state = usize::from(nac::solves_state(&shared.config));
+        // h_PQ's are a coupling's own: a coupling alone's states are empty.
+        let state = usize::from(nac::solves_state(&shared.config)) * states;
         Ok(Nevpt2ResponseOutput {
             contraction,
             frozen: functional(shared, &space).frozen,
@@ -176,9 +167,9 @@ impl Step<MainBus> for Nevpt2ResponseStep {
             h_bar: budget.heap(state * n * n),
             lambda: budget.heap(state * q * n * n),
             x: budget.heap(state * n * n),
-            classes: budget.heap(8),
-            dropped: budget.heap(8),
-            report: Report::default(),
+            classes: budget.heap(8 * states),
+            dropped: budget.heap(8 * states),
+            report: (0..states).map(|_| Report::default()).collect(),
             residuals: budget.heap(if t.dynamic.is_some() { r } else { 0 }),
             kept: dynamic::kept::Kept::budget(&shared.config, budget, (r, dim, count)),
             qd,
@@ -259,14 +250,15 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 let [mut h_bar, _, mut x] = t.adjoint.map(dev);
                 let (mut h_zo, mut h_zc) =
                     (scratch.pinned(GPU0, t.h_zo), scratch.pinned(GPU0, t.h_zc));
-                if let Some(k) = out.qd.as_ref().map(|q| q.state) {
+                let last = out.report.len() - 1;
+                if let Some(states) = out.qd.as_ref().map(|q| q.states.clone()) {
                     let mult_ediff = shared.options::<Nac<Nevpt2>>().mult_ediff;
                     let solves_state = nac::solves_state(&shared.config);
                     let mut dynamic =
                         (t.dynamic).map(|s| (s.carve(scratch), ((nc, a), (e_core, into))));
                     let mut edge = t.edge.map(|s| s.carve(scratch));
                     let floor = pc.then(|| crate::HessianTable::floor(&shared.config));
-                    // The QD point once, the state's and the coupling's.
+                    // The QD point once, the states' and the coupling's.
                     let spectrum = qd::spectrum(
                         &mut lagrange,
                         held,
@@ -277,16 +269,19 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     lagrange.hold_forward(); // h, B and the roots stay put until `roots.keep`
                     let mut coupling = t.coupling;
                     let mut end = (coupling.as_mut().and_then(|s| s.end.take()))
+                        .or(t.end)
                         .map(|span| scratch.pinned(GPU0, span));
                     let mut walked = None;
-                    if solves_state {
+                    // Each state on the same tenants, the last's walk beside h_PQ's seed.
+                    for (at, &k) in states.iter().enumerate().filter(|_| solves_state) {
+                        let pq = out.coupling.is_some() && at == last;
                         walked = qd::solve(
                             out,
                             &mut lagrange,
                             (manager, (&dims.eri, &shared.basis)),
                             held,
                             ((c, h), (h_mo, &mut b), roots, (weights, energies)),
-                            (floor, &counts, (k, mult_ediff), &mut dynamic),
+                            (floor, &counts, ((at, k, pq), mult_ediff), &mut dynamic),
                             &spectrum,
                             (edge.as_mut(), sigma),
                             (&mut relaxed, diagonal, tolerance),
@@ -294,14 +289,14 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             (&mut h_zo[..], &mut h_zc[..]),
                             (&mut host_info, &mut info, &mut perturbers[..]),
                         )?;
-                    }
-                    if let (Some(spans), Some(mut staged)) = (coupling, end.take()) {
-                        // Beside the state's, its multipliers and adjoint into
-                        // the `Output` before h_PQ's take the same ends.
-                        if solves_state {
-                            let ends = (h_zo, h_zc, staged);
-                            (h_zo, h_zc, staged) = keep(out, false, held, [&h_bar, &x], ends)?;
+                        // Kept into the `Output` before the next solve takes the same ends.
+                        if at < last || out.coupling.is_some() {
+                            let ends = (h_zo, h_zc, end.take().expect("an end"));
+                            let kept = keep((out, at), false, held, [&h_bar, &x], ends)?;
+                            (h_zo, h_zc, end) = (kept.0, kept.1, Some(kept.2));
                         }
+                    }
+                    if let (Some(spans), Some(staged)) = (coupling, end.take()) {
                         nac::solve(
                             out,
                             (&mut lagrange, (spans, scratch)),
@@ -350,7 +345,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     files::set(out, &got, energies[0], dropped);
                 }
                 let (coupling, h_b) = (out.coupling.is_some(), b.take().expect("B is home"));
-                keep(out, coupling, held, [&h_bar, &x], (h_zo, h_zc, h_b))?;
+                keep((out, last), coupling, held, [&h_bar, &x], (h_zo, h_zc, h_b))?;
                 drop(solve);
                 Ok(())
             },

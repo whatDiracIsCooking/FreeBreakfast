@@ -5,13 +5,14 @@
 
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
+use fb_core_gpu::device::{DeviceSlice, part_mut};
 use fb_core_gpu::turn_read;
 
 use super::Nevpt2ResponseOutput;
 
 /// The Lagrangian's Z and z up into `out` from their host ends, and the
 /// sums' h̄ and X down into it through `end`, each read waited on, the
-/// state's or, at `coupling`, h_PQ's ([`Coupling::h_pq`](super::coupling::Coupling::h_pq)); the three host
+/// `at`-th state's or, at `coupling`, h_PQ's ([`Coupling::h_pq`](super::coupling::Coupling::h_pq)); the three host
 /// ends handed back. Λ is already there, formed on the host.
 ///
 /// # Errors
@@ -21,7 +22,7 @@ use super::Nevpt2ResponseOutput;
     reason = "the three host ends, handed back as taken"
 )]
 pub(super) fn keep<'s>(
-    out: &mut Nevpt2ResponseOutput,
+    (out, at): (&mut Nevpt2ResponseOutput, usize),
     coupling: bool,
     held: &mut fb_core_gpu::flow::Held<'_>,
     adjoint: [&DeviceScratch<'_, f64>; 2],
@@ -36,16 +37,28 @@ pub(super) fn keep<'s>(
     PinnedScratch<'s, f64>,
 )> {
     let on = held.gpu(crate::steps::GPU0).stream();
-    let (to_o, to_c, h_bar, x) = match out.coupling.as_mut().filter(|_| coupling) {
+    let ranges = [out.at(&out.h_bar, at), out.at(&out.x, at)];
+    let states = out.report.len();
+    let (o, c) = (out.z_o.len() / states, out.z_c.len() / states);
+    let (mut to_o, mut to_c, h_bar, x) = match out.coupling.as_mut().filter(|_| coupling) {
         Some(k) => {
             let h = &mut k.h_pq;
-            (&mut h.z_o, &mut h.z_c, &mut h.h_bar, &mut h.x)
+            let (o, c) = (h.z_o.len(), h.z_c.len());
+            let z = (part_mut(&mut h.z_o, 0, o), part_mut(&mut h.z_c, 0, c));
+            (z.0, z.1, &mut h.h_bar[..], &mut h.x[..])
         }
-        None => (&mut out.z_o, &mut out.z_c, &mut out.h_bar, &mut out.x),
+        None => {
+            let [h_bar, x] = ranges;
+            let z = (
+                part_mut(&mut out.z_o, at * o, o),
+                part_mut(&mut out.z_c, at * c, c),
+            );
+            (z.0, z.1, &mut out.h_bar[h_bar], &mut out.x[x])
+        }
     };
-    // Waited on: the host ends are written again by a coupling's solve.
-    let z_o = turn_read!(on.upload(to_o, z_o)?)?;
-    let z_c = turn_read!(on.upload(to_c, z_c)?)?;
+    // Waited on: the host ends are written again by the next solve.
+    let z_o = turn_read!(on.upload(&mut to_o, z_o)?)?;
+    let z_c = turn_read!(on.upload(&mut to_c, z_c)?)?;
     for (from, to) in adjoint.into_iter().zip([h_bar, x]) {
         let len = to.len();
         end = turn_read!(on.download(end, &fb_core_gpu::device::part(from, 0, len))?)?;

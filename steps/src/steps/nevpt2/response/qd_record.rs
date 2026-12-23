@@ -23,15 +23,16 @@ pub(super) struct QdRecord {
     report: QdReport,
 }
 
-/// `q`'s part of `nevpt2_response.json`.
+/// `q`'s part of `nevpt2_response.json`, of its first state (a run of
+/// several writes no files).
 pub(super) fn record(q: &Qd) -> QdRecord {
     QdRecord {
-        state: q.state,
+        state: q.states[0],
         eigenvalues: q.eigenvalues.to_vec(),
         mix: q.mix.to_vec(),
         pairs: q.pairs.to_vec(),
         theta: q.theta.to_vec(),
-        report: q.report,
+        report: q.report[0],
     }
 }
 
@@ -50,7 +51,7 @@ pub(super) fn read_back(got: Option<QdRecord>, into: Option<&mut Qd>) -> Result<
     let shape = |g: &QdRecord| (g.state, g.mix.len(), g.pairs.len(), g.theta.len());
     let want = into
         .as_ref()
-        .map(|q| (q.state, q.mix.len(), q.pairs.len(), q.theta.len()));
+        .map(|q| (q.states[0], q.mix.len(), q.pairs.len(), q.theta.len()));
     let eigenvalues = (got.as_ref()).map(|g| g.eigenvalues.len());
     if got.as_ref().map(shape) != want || eigenvalues != into.as_ref().map(|q| q.eigenvalues.len())
     {
@@ -66,7 +67,7 @@ pub(super) fn read_back(got: Option<QdRecord>, into: Option<&mut Qd>) -> Result<
         q.mix.copy_from_slice(&g.mix);
         q.pairs.copy_from_slice(&g.pairs);
         q.theta.copy_from_slice(&g.theta);
-        q.report = g.report;
+        q.report[0] = g.report;
     }
     Ok(())
 }
