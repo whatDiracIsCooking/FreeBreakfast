@@ -70,6 +70,7 @@ mod nevpt2_cubic_b_shares_device;
 mod nevpt2_cubic_point_device;
 mod nevpt2_cubic_responses_device;
 mod nevpt2_cubic_rotation_device;
+mod nevpt2_cubic_skeleton_second_device;
 mod nevpt2_cubic_straight_device;
 mod nevpt2_cubic_zc_device;
 mod nevpt2_device;
