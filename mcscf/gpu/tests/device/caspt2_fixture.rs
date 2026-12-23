@@ -1,10 +1,12 @@
 //! The oracle's cases of `tests/data/caspt2/` on the host and on GPU 0,
 //! shared by `caspt2_fock_device.rs`, `caspt2_classes_device.rs`,
 //! `caspt2_shift_device.rs`, `caspt2_solve_device.rs`,
-//! `caspt2_heff_device.rs` and `caspt2_xdw_device.rs`: the manifest, each case's f, E0, B blocks,
-//! F^I, CI vector and dm1 to dm3 on the host, dm4f by
-//! `fb_ci::rdm::rdm4_f` over the state's f_tu, the [`Inputs`] over them,
-//! and the oracle's labels as PC's (`relabel`).
+//! `caspt2_heff_device.rs`, `caspt2_xdw_device.rs` and
+//! `caspt2_open_shell_device.rs`: the closed- and open-shell manifests,
+//! each case's h, B, f, E0, B blocks, F^I, CI vector and dm1 to dm3 on the
+//! host, dm4f by `fb_ci::rdm::rdm4_f` over the state's f_tu, the
+//! [`Inputs`] over them, the oracle's labels as PC's (`relabel`), and the
+//! state body over a case's committed inputs (`state`).
 
 #![allow(
     clippy::disallowed_macros,
@@ -15,9 +17,11 @@
 
 use fb_ci::rdm::{Parity, rdm4_f, rdm4_f_scratch_len};
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout as Scratch, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part};
-use fb_mcscf::caspt2::{Canonical, Inputs, Space};
+use fb_mcscf::caspt2::state::{Reference, Results, Spans};
+use fb_mcscf::caspt2::{Canonical, Inputs, Options, Shift, Space};
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::sc::Class;
 
@@ -34,11 +38,20 @@ pub(crate) const CASES: [&str; 7] = [
     "h2o_631g_cas44_casscf_fc",
 ];
 
+/// The oracle's open-shell cases (`caspt2_open_shell.json`): a doublet
+/// and a triplet.
+pub(crate) const OPEN_SHELLS: [&str; 2] = ["nh2_631g_cas33_casscf", "ch2_631g_cas44_casscf"];
+
 /// The oracle's manifest.
 pub(crate) fn manifest() -> serde_json::Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/caspt2/caspt2_cases.json"
+    manifest_of("caspt2_cases.json")
+}
+
+/// The oracle's manifest `document` under `tests/data/caspt2/`.
+fn manifest_of(document: &str) -> serde_json::Value {
+    let path = format!(
+        "{}/tests/data/caspt2/{document}",
+        env!("CARGO_MANIFEST_DIR")
     );
     let text = std::fs::read_to_string(path).expect("the manifest");
     serde_json::from_str(&text).expect("the manifest")
@@ -127,6 +140,10 @@ pub(crate) struct Case {
     /// The CI vector in `fb_ci`'s full layout, `[α][β]`, and its strings.
     pub(crate) ci: Vec<f64>,
     pub(crate) electrons: (usize, usize),
+    /// h in the oracle's orbitals, `n_mo²` row-major.
+    pub(crate) h: Vec<f64>,
+    /// B there, `[p][q][Q]` over every orbital.
+    pub(crate) b: Vec<f64>,
     /// B_aa, B_ca, B_va, B_cv and B_vc, `[x][y][Q]`, the correlated core's.
     blocks: [Vec<f64>; 5],
     rdms: [Vec<f64>; 3],
@@ -134,8 +151,19 @@ pub(crate) struct Case {
 }
 
 impl Case {
+    /// The closed-shell manifest's case `name`.
     pub(crate) fn read(name: &'static str) -> Case {
-        let manifest = manifest();
+        Case::read_in("caspt2_cases.json", name)
+    }
+
+    /// The open-shell manifest's case `name` ([`OPEN_SHELLS`]).
+    pub(crate) fn open_shell(name: &'static str) -> Case {
+        Case::read_in("caspt2_open_shell.json", name)
+    }
+
+    /// Manifest `document`'s case `name`.
+    fn read_in(document: &str, name: &'static str) -> Case {
+        let manifest = manifest_of(document);
         let c = &manifest["cases"][name];
         let inputs = format!("caspt2/{}", c["inputs_of"].as_str().unwrap_or(name));
         let fock = npy(&format!("caspt2/{name}"), "fock");
@@ -267,6 +295,8 @@ impl Case {
             ],
             rdms,
             inactive,
+            h: h1,
+            b,
             ci,
             electrons: (electrons[0], electrons[1]),
             record: c.clone(),
@@ -492,4 +522,77 @@ pub(crate) fn largest(x: &[f64], y: &[f64]) -> f64 {
         .zip(y)
         .map(|(a, b)| (a - b).abs())
         .fold(0.0, f64::max)
+}
+
+/// `fb_mcscf::caspt2::state`'s body over `case`'s committed `(h, B)` and
+/// CI vector `ci` (the full layout, one root), its reference energy
+/// `e_ref`, at `shift` and `ipea`, the solve stopped at `tolerance`.
+pub(crate) fn state(
+    gpu: &GpuResources,
+    case: &Case,
+    (ci, e_ref): (&[f64], f64),
+    (shift, ipea): (Shift, f64),
+    tolerance: f64,
+) -> Result<Results> {
+    let space = case.space;
+    let a = space.counts.act;
+    let (alpha, beta) = (
+        StringSet::new(a, case.electrons.0).unwrap(),
+        StringSet::new(a, case.electrons.1).unwrap(),
+    );
+    let dim = alpha.count() * beta.count();
+    assert_eq!(ci.len(), dim, "{}: one vector", case.name);
+    let (mut at, mut pinned) = (Scratch::new(), Scratch::new());
+    let strings = [&alpha, &beta].map(|set| at.span(DeviceStringSet::staging_len(set)));
+    let inputs = [case.h.len(), case.b.len(), dim].map(|len| at.span::<f64>(len));
+    let staging = [&alpha, &beta].map(|set| pinned.span::<u64>(DeviceStringSet::staging_len(set)));
+    let ups = [case.h.len(), case.b.len(), dim].map(|len| pinned.span::<f64>(len));
+    let spans = Spans::new(&mut at, &mut pinned, space, (dim, 1, dim), |k| {
+        gpu.syevd_lwork(k)
+    })?;
+    let ledger = ledger();
+    let budget = ledger.budget("caspt2");
+    budget.scratch(0, Kind::Device, at.bytes());
+    budget.scratch(0, Kind::Pinned, pinned.bytes());
+    ledger.finish(&["caspt2"], &[vec![]]).unwrap();
+    let lease = ledger.lease("caspt2");
+    let stream = gpu.stream();
+    let ([sa, sb], [ta, tb]) = (strings, staging);
+    let sets = [(sa, &alpha, ta), (sb, &beta, tb)].map(|(span, set, staging)| {
+        let mut copy = DeviceStringSet::new(lease.device(0, span), set);
+        let host = lease.pinned(0, staging);
+        copy.upload(stream, set, host).unwrap().sync().unwrap();
+        copy
+    });
+    let [mut h, mut b, mut c] = inputs.map(|span| lease.device(0, span));
+    for ((to, from), up) in [(&mut h, &case.h[..]), (&mut b, &case.b[..]), (&mut c, ci)]
+        .into_iter()
+        .zip(ups)
+    {
+        let mut host = lease.pinned(0, up);
+        host[..from.len()].copy_from_slice(from);
+        stream.upload(to, host).unwrap().sync().unwrap();
+    }
+    let reference = Reference {
+        h: part(&h, 0, h.len()),
+        b: part(&b, 0, b.len()),
+        vectors: part(&c, 0, c.len()),
+        parity: Parity::None,
+        energies: &[e_ref],
+    };
+    let options = Options {
+        tolerance,
+        ..Options::default()
+    };
+    let mut results = [Results::default()];
+    spans.carve(&lease).roots(
+        gpu,
+        &reference,
+        (&sets[0], &sets[1]),
+        (shift, ipea),
+        &options,
+        &mut results,
+    )?;
+    stream.sync()?;
+    Ok(results[0])
 }

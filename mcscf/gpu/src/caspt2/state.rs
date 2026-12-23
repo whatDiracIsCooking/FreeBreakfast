@@ -7,7 +7,8 @@
 //! Once, F^I = [`super::fock`] at γ = 0, over the whole core. Then per
 //! root r:
 //!
-//! 1. dm1, dm2 and dm3 by `trans_rdm3` of the root with itself;
+//! 1. dm1, dm2 and dm3 by `trans_rdm3` of the root with itself, and the
+//!    root's ⟨S²⟩ from dm2, a root not at the molecule's spin refused;
 //! 2. f = [`super::fock`] at γ_r, the core and the virtuals canonical over
 //!    it ([`super::canonicalize`], C the identity, so it leaves R), and
 //!    E0 ([`super::Canonical::e0`]); Rᵀ F^I R;
@@ -21,6 +22,12 @@
 //!
 //! An error of a root's, a class's refusal among them, carries the root
 //! (`caspt2 root r`) in its context.
+//!
+//! **Open shells** (`docs/caspt2.md`, "Open shells") take this path
+//! unchanged: the string sets are the reference's (N_α, N_β), the RDMs
+//! spin-summed, and the molecule's spin S = |N_α − N_β| / 2, the sets'.
+//! A root whose ⟨S²⟩, from its dm2, is off S(S+1) is `Unsupported`,
+//! naming its ⟨S²⟩ and the root.
 //!
 //! **The frozen core** (`docs/caspt2.md`, "Frozen core") is
 //! [`Space::frozen`]: F^I, f, the canonicalization and E0 run over the
@@ -54,6 +61,10 @@ use crate::{OP_N, OP_T};
 
 /// gpu0, where it runs.
 const GPU0: usize = 0;
+
+/// How far a root's ⟨S²⟩ may be from S(S+1): the CI solver's own slack, so
+/// every root it converged passes.
+const SPIN_SLACK: f64 = 1e-6;
 
 /// What a root reads: the reference's `(h, B)` in its orbitals (core,
 /// active, virtual), its CI vectors side by side on gpu0, their parity and
@@ -131,8 +142,8 @@ impl Spans {
     /// f_tu; and one work region, the largest of [`fock_scratch`]'s,
     /// [`canonicalize_scratch`]'s, B', `rdm3`'s and `rdm4_f`'s tiles and
     /// [`solve_scratch`]'s. Pinned: the largest of the Fock's, the
-    /// canonicalization's, the identity's and the solve's host ends, and
-    /// dm1's.
+    /// canonicalization's, the identity's, dm2's and the solve's host
+    /// ends, and dm1's.
     ///
     /// # Errors
     /// `lwork`'s, [`solve_scratch`]'s refusals at these counts, and
@@ -177,7 +188,8 @@ impl Spans {
                 solve_pinned
                     .max(fock_host_len(&space))
                     .max(m * a.max(1))
-                    .max(m * m),
+                    .max(m * m)
+                    .max(a.pow(4)),
             ),
             host_info: pinned.span(2),
             host_gamma: pinned.span(a * a),
@@ -210,7 +222,8 @@ impl Tenants<'_> {
     /// # Errors
     /// An enqueue's or a read's, the canonicalization's (`Numerical` for
     /// an eigensolve's flag), the RDMs', and [`solve`]'s: a class's
-    /// refusal, a pole or an amplitude past 1, among them. Each carries
+    /// refusal, a pole or an amplitude past 1, among them; `Unsupported`
+    /// for a root whose ⟨S²⟩ is not the molecule's S(S+1). Each carries
     /// its root in its context.
     ///
     /// # Panics
@@ -254,6 +267,11 @@ impl Tenants<'_> {
         let mut host_info = Some(scratch.pinned(GPU0, me.host_info));
         let mut gamma = Some(scratch.pinned(GPU0, me.host_gamma));
         let (h, b) = (&reference.h, &reference.b);
+        // The active electrons and the molecule's S(S+1), the sets'.
+        let (na, nb) = (sets.0.n_electrons(), sets.1.n_electrons());
+        let electrons = na + nb;
+        let two_s = na.abs_diff(nb) as f64;
+        let target = two_s / 2.0 * (two_s / 2.0 + 1.0);
         // Within an i32: `Spans::new` refuses an n_mo n_aux past one.
         let (mi, qi, mq) = (m as i32, q as i32, (m * q) as i32);
 
@@ -282,7 +300,7 @@ impl Tenants<'_> {
             let vector = part(&reference.vectors, k * me.dim, me.dim);
             let parity = reference.parity;
             let mut one = || -> Result<Results> {
-                // 1: the root's RDMs, dm1 down.
+                // 1: the root's RDMs, its spin from dm2, dm1 down.
                 let stage = scope!(info, "rdms");
                 trans_rdm3(
                     gpu,
@@ -292,6 +310,18 @@ impl Tenants<'_> {
                     (&mut dm1, &mut dm2, &mut dm3),
                     &mut work,
                 )?;
+                let down = gpu
+                    .stream()
+                    .download(crate::home(&mut host, "caspt2 state's"), &dm2)?;
+                let pairs = turn_read!(down)?;
+                let spin = spin_square(&pairs[..a.pow(4)], a, electrons);
+                host = Some(pairs);
+                if (spin - target).abs() > SPIN_SLACK {
+                    return Err(Error::unsupported(format!(
+                        "caspt2: <S^2> = {spin:.8}, not the molecule's S(S+1) = {target}: a \
+                         root of another spin"
+                    )));
+                }
                 let down = gpu
                     .stream()
                     .download(crate::home(&mut gamma, "dm1's"), &dm1)?;
@@ -469,4 +499,17 @@ impl Tenants<'_> {
         }
         Ok(())
     }
+}
+
+/// ⟨S²⟩ from `dm2` = ⟨E_pq E_rs⟩ over `n` active orbitals holding
+/// `electrons`: N − N²/4 − ½ (Σ_pq ⟨E_pq E_qp⟩ − n N).
+fn spin_square(dm2: &[f64], n: usize, electrons: usize) -> f64 {
+    let big_n = electrons as f64;
+    let exchange: f64 = (0..n * n)
+        .map(|k| {
+            let (p, q) = (k / n, k % n);
+            dm2[((p * n + q) * n + q) * n + p]
+        })
+        .sum();
+    big_n - big_n * big_n / 4.0 - 0.5 * (exchange - n as f64 * big_n)
 }
