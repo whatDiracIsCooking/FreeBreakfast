@@ -1,0 +1,32 @@
+{
+  "hbr": {
+    "nao_contracted": 37,
+    "nao_uncontracted": 81,
+    "orbital_energy_1s_x2c_gaussian": -498.089081065,
+    "orbital_energy_1s_x2c_gaussian_minus_point": 0.00710264,
+    "orbital_energy_1s_x2c_point": -498.096183705,
+    "rhf_energy_nonrelativistic_gaussian": -2558.218104662,
+    "rhf_energy_nonrelativistic_point": -2558.239827336,
+    "rhf_energy_x2c_gaussian": -2604.558555679,
+    "rhf_energy_x2c_gaussian_minus_point": 0.016089855,
+    "rhf_energy_x2c_point": -2604.574645534,
+    "rhf_shift_gaussian": -46.340451017,
+    "rhf_shift_gaussian_minus_point": -0.005632819,
+    "rhf_shift_point": -46.334818198
+  },
+  "hi": {
+    "nao_contracted": 41,
+    "nao_uncontracted": 112,
+    "orbital_energy_1s_x2c_gaussian": -1224.865758972,
+    "orbital_energy_1s_x2c_gaussian_minus_point": 0.076461142,
+    "orbital_energy_1s_x2c_point": -1224.942220114,
+    "rhf_energy_nonrelativistic_gaussian": -6724.809374493,
+    "rhf_energy_nonrelativistic_point": -6725.145751037,
+    "rhf_energy_x2c_gaussian": -7112.476619366,
+    "rhf_energy_x2c_gaussian_minus_point": 0.178405358,
+    "rhf_energy_x2c_point": -7112.655024724,
+    "rhf_shift_gaussian": -387.667244873,
+    "rhf_shift_gaussian_minus_point": -0.157971186,
+    "rhf_shift_point": -387.509273687
+  }
+}

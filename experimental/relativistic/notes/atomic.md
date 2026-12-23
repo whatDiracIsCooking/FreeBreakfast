@@ -9,8 +9,10 @@ what #5455's diagonal local unitary approximation consumes: per l, `X`,
 
 ## What was built
 
-- `radial_block(z, l, exponents, coefficients)`: the radial S, T, V and
-  `W = p·Vp` of a point nucleus, each in closed form (below).
+- `radial_block(z, l, exponents, coefficients, nucleus)`: the radial S,
+  T, V and `W = p·Vp`, each in closed form (below), of a point nucleus
+  (`Nucleus::Point`) or a normalized Gaussian one
+  (`Nucleus::Gaussian { zeta }`, #5646; "A Gaussian nucleus").
 - `x2c_block(radial, c)`: per l, the modified Dirac problem of dimension
   `2 n_l`,
 
@@ -31,7 +33,7 @@ what #5455's diagonal local unitary approximation consumes: per l, `X`,
 
   with `X` from an LU solve of `C_Lᵀ Xᵀ = C_Sᵀ`. The block keeps the
   `n_l` positive-energy eigenvalues too.
-- `atomic_x2c(z, shells, c)`: every l of an element's one-primitive
+- `atomic_x2c(z, shells, c, nucleus)`: every l of an element's one-primitive
   shells, l ascending, remembering where each shell sits in its block;
   `AtomicX2c::expand(|b| &b.h)` (or `x`, `r`, `radial.s`, ...) the AO
   block in the shells' order, `(μ, ν)` the block's `(i, j)` where μ, ν are
@@ -78,6 +80,79 @@ parts `f_α = r^l e^{−α r²}`:
   `W = V · 4αβ/p`, the `4αβ r²` of `∇f_α·∇f_β` alone.
 
 Each is then times the two coefficients (1 in an uncontracted set).
+
+## A Gaussian nucleus
+
+(#5646.) The normalized charge `Z (ζ/π)^{3/2} e^{−ζ r²}` at the origin
+attracts with `−Z erf(√ζ r)/r`, still rotationally invariant, so the
+blocks stay radial: S and T are unchanged, and V and W are the point
+charge's with the `1/r` of each radial integral replaced by
+`erf(√ζ r)/r`. Every such integral is one of
+
+```
+E(2m+1, p) = ∫₀^∞ r^{2m+1} e^{−p r²} erf(√ζ r) dr,
+```
+
+the point charge's being `G(2m+1, p) = m!/2p^{m+1}`. With
+`erf(a r)/r = (2/√π) ∫₀^a e^{−t² r²} dt`,
+
+```
+E(2m+1, p) = (2/√π) ∫₀^√ζ G(2m+2, p + t²) dt
+           = (Γ(m+3/2)/√π) ∫₀^√ζ (p + t²)^{−(m+3/2)} dt,
+```
+
+and `t = √p tan θ`, `u = sin θ` turn the last integral into
+`p^{−(m+1)} ∫₀^s (1 − u²)^m du`, `s = sin θ_max = √(ζ/(p + ζ))`. So
+
+```
+E(2m+1, p) = G(2m+1, p) g_m,   g_m = F_m(s) / F_m(1),
+F_m(s) = ∫₀^s (1 − u²)^m du,   F_m(1) = (2m)!!/(2m+1)!!,
+```
+
+the point charge's integral times a polynomial in `s` (the `Γ`s cancel
+against `F_m(1)` by `Γ(m+3/2) = (2m+1)!! √π / 2^{m+1}`), an elementary
+function of `p = α + β` and ζ. `F_m` comes from the upward recurrence
+`F_m = (s (1 − s²)^m + 2m F_{m−1}) / (2m+1)`, `F_0 = s`, by parts: every
+term positive, with `1 − s² = p/(p + ζ)` formed as written, so no
+cancellation. As `ζ → ∞`, `s → 1` and `g_m → 1`.
+
+**V** is `G(2l+1, p)`'s integral: `V = V₀ g_l`, `V₀` the point charge's.
+
+**W**'s integrand (above) has the three powers `r^{2l−1}`, `r^{2l+1}`,
+`r^{2l+3}` (`m = l−1, l, l+1`), each now with its own factor:
+
+```
+W = −Z N_α N_β (l!/2p^l) [ [l > 0] ((2l+1) g_{l−1} − 2l g_l) + 4(l+1) αβ/p² g_{l+1} ]
+  = V₀ ( p [l > 0] ((2l+1) g_{l−1} − 2l g_l) + 4(l+1) αβ/p · g_{l+1} ),
+```
+
+which at `g = 1` is the point charge's `V₀ (p [l > 0] + 4(l+1) αβ/p)`. At
+l = 0 the `r^{−1}` term's coefficient `l(2l+1)` still vanishes (its
+integral now converges, the kernel finite at the origin, but it is not
+needed).
+
+`Nucleus::Point` keeps the point charge's arithmetic as it stood: every
+bit of the blocks' V, W, `h`, X, R and energies of Br and I
+(x2c-SVPall) and O (cc-pVDZ), and of the `Dlu` and `AtomicX` `h`, V and W
+of HBr and HI, the same before and after the change (959 kB, `cmp`
+identical; a throwaway test, not committed).
+
+**The check** (`tests/gaussian_nucleus_x2c.rs`, Br and I in x2c-SVPall
+uncontracted, ζ `gaussian_nucleus::zeta`'s): the expanded V and W
+against `gaussian_nucleus::potential` and `pvp::pvp` of
+`gaussian_nucleus::components` (#5636's Hermite recurrence with
+`p → q = pζ/(p + ζ)`) on the one atom, closed form against recurrence,
+and the point limit, ζ × 1e12 against `Nucleus::Point`:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| V, W vs the recurrence (of the largest element) | 1e-10 | 1.5e-16 (Br, V) |
+| ζ × 1e12 vs the point nucleus | 1e-12 | 1.1e-14 (I, V) |
+
+The size of the effect on the blocks, `max |Gaussian − point| / max
+|point|`: V 8.0e-4 (Br), 1.1e-2 (I); W 9.5e-7, 1.7e-4, the numbers
+`notes/gaussian_nucleus.md` saw on the molecules' uncontracted V and
+`p·Vp`.
 
 ## The checks and the bars
 

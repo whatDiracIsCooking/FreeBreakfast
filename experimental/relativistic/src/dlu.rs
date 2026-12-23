@@ -21,6 +21,11 @@
 //!   (the diagonal local unitary approximation): `X` and `R` depend on no
 //!   geometry, which is what the response-free gradient (#5458) rests on.
 //!
+//! **The nucleus.** [`dlu_parts`] takes point nuclei; [`dlu_parts_gaussian`]
+//! makes every nucleus a Gaussian charge (#5646), in the atoms' blocks
+//! ([`Nucleus::Gaussian`]) and in the molecule's V and W
+//! ([`crate::gaussian_nucleus`]) alike.
+//!
 //! **For the gradient.** [`dlu_parts`] keeps each atom's `X` and `R`
 //! ([`AtomBlock`]), the molecule's `S`, `T`, `V`, `W`, the assembled
 //! block-diagonal `X` and the `R` used, and the [`Uncontraction`].
@@ -40,7 +45,8 @@ use fb_integrals_host::s_overlap::overlap;
 use fb_integrals_host::t_kinetic::kinetic;
 use fb_integrals_host::v_potential_en::{point_charges, potential_en};
 
-use crate::atomic::{AtomicX2c, atomic_x2c};
+use crate::atomic::{AtomicX2c, Nucleus, atomic_x2c};
+use crate::gaussian_nucleus::{self, GaussianCharge};
 use crate::linalg::{inverse_sqrt, sqrt, unpack_lower};
 use crate::molecules::uncontracted;
 use crate::pvp::{components, pvp};
@@ -87,7 +93,7 @@ pub struct DluParts {
     pub s: Vec<f64>,
     /// The molecule's kinetic energy, `−½ ∇²`.
     pub t: Vec<f64>,
-    /// The attraction to all the molecule's point nuclei.
+    /// The attraction to all the molecule's nuclei.
     pub v: Vec<f64>,
     /// `W = p·Vp` of all the molecule's nuclei.
     pub w: Vec<f64>,
@@ -124,18 +130,52 @@ pub fn dlu_parts(
     c: f64,
     decoupling: Decoupling,
 ) -> Result<DluParts> {
+    parts(stamp, molecule, c, decoupling, None)
+}
+
+/// [`dlu_parts`] with every nucleus a Gaussian charge,
+/// [`gaussian_nucleus::nuclei`]'s: each element's atomic X2C solved with
+/// its [`Nucleus::Gaussian`], and the molecule's V and `W = p·Vp` those of
+/// [`gaussian_nucleus::potential`] and [`gaussian_nucleus::components`].
+///
+/// # Errors
+///
+/// [`dlu_parts`]', or [`gaussian_nucleus::nuclei`]'s.
+#[debug_requires(c > 0.0, "c is a speed")]
+pub fn dlu_parts_gaussian(
+    stamp: &BasisStamp,
+    molecule: &Molecule,
+    c: f64,
+    decoupling: Decoupling,
+) -> Result<DluParts> {
+    let nuclei = gaussian_nucleus::nuclei(molecule)?;
+    parts(stamp, molecule, c, decoupling, Some(&nuclei))
+}
+
+/// [`dlu_parts`] over point nuclei (`gaussian` `None`) or the Gaussian
+/// charges `gaussian`, one per atom in the molecule's order.
+fn parts(
+    stamp: &BasisStamp,
+    molecule: &Molecule,
+    c: f64,
+    decoupling: Decoupling,
+    gaussian: Option<&[GaussianCharge]>,
+) -> Result<DluParts> {
     let uncontraction = uncontraction(stamp, molecule)?;
     let loose = uncontracted(stamp);
     let mut elements: HashMap<i32, AtomicX2c> = HashMap::new();
     let mut atoms = Vec::with_capacity(molecule.atoms().len());
     let mut offset = 0;
-    for atom in molecule.atoms() {
+    for (k, atom) in molecule.atoms().iter().enumerate() {
         let z = nuclear_charge(atom);
         if let Entry::Vacant(entry) = elements.entry(z) {
             let shells = loose
                 .shells_for(z)
                 .ok_or_else(|| Error::config(format!("basis has no shells for Z={z}")))?;
-            entry.insert(atomic_x2c(z, shells, c)?);
+            // ζ is the element's, so the first atom of it speaks for all.
+            let nucleus =
+                gaussian.map_or(Nucleus::Point, |g| Nucleus::Gaussian { zeta: g[k].zeta });
+            entry.insert(atomic_x2c(z, shells, c, nucleus)?);
         }
         let x2c = &elements[&z];
         let len = x2c.nao();
@@ -154,11 +194,21 @@ pub fn dlu_parts(
         )));
     }
     let basis = &uncontraction.basis;
-    let charges = point_charges(molecule);
     let s = unpack_lower(n, &overlap(basis));
     let t = unpack_lower(n, &kinetic(basis));
-    let v = unpack_lower(n, &potential_en(basis, &charges));
-    let w = pvp(&components(basis, &charges));
+    let (v, w) = match gaussian {
+        None => {
+            let charges = point_charges(molecule);
+            (
+                unpack_lower(n, &potential_en(basis, &charges)),
+                pvp(&components(basis, &charges)),
+            )
+        }
+        Some(nuclei) => (
+            gaussian_nucleus::potential(basis, nuclei),
+            pvp(&gaussian_nucleus::components(basis, nuclei)),
+        ),
+    };
     let x = block_diagonal(&atoms, n, |a| &a.x);
     let r = match decoupling {
         Decoupling::Dlu => block_diagonal(&atoms, n, |a| &a.r),
