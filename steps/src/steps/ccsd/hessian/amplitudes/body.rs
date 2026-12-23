@@ -1,13 +1,13 @@
 //! `ccsd_hessian_amplitudes`' body, the loop of [`CcsdHessianAmplitudesStep`]'s
 //! doc over the step's guards, its ring streams, its lease and its readers'
 //! outputs, with the host's rotations of h and B and each coordinate's row
-//! (`rows.rs`).
+//! (`rows.rs`), then ζ and Q.
 
 use std::ops::Range;
 
 use fb_cc::ccsd::hessian::amplitudes::{self, Options};
 use fb_cc::ccsd::hessian::store;
-use fb_cc::eom::solve::{Context, OnGpu, Sigma, tenants};
+use fb_cc::eom::solve::{Context, OnGpu, Sigma, tenants, zeta};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Lease, PinnedScratch};
 use fb_core_gpu::device::{ForkStream, GpuResources, Part, part};
@@ -97,6 +97,7 @@ pub(super) fn compute(
         one,
         squares,
         work,
+        zeta: zeta_work,
         densities,
         found,
         stores,
@@ -104,6 +105,7 @@ pub(super) fn compute(
         three_center,
         w,
         rows: k_a,
+        quadratic,
         stacks: [y, k],
         cut,
         sizing: z,
@@ -124,7 +126,10 @@ pub(super) fn compute(
     let mut on_store: Vec<store::OnGpu<'_>> = (0..rings.len())
         .map(|g| layout(&cut, &z, space, (q, n)).2.carve(scratch, g))
         .collect();
-    let (l, at, _) = layout(&cut, &z, space, (q, n));
+    let mut on_zeta: Vec<zeta::OnGpu<'_>> = (0..rings.len())
+        .map(|g| layout(&cut, &z, space, (q, n)).3.carve(scratch, g))
+        .collect();
+    let (l, at, _, _) = layout(&cut, &z, space, (q, n));
     let past = (l.tenants.device.bytes(), l.tenants.pinned.bytes());
     let [records_end, fit_end, _] = manager(&dims.eri, n_atom, past);
     let mut solver = l.carve(scratch);
@@ -340,13 +345,35 @@ pub(super) fn compute(
             )?;
         }
     }
-    // The part, Kᵃ + Kᵃᵀ.
+    // ζ^y on every GPU, between the sigma's turns, and Q's column y.
+    let stage = scope!("quadratic");
+    for y in 0..coords {
+        let t_y = &t_x[y * column..][..column];
+        sigma.zeta(
+            held,
+            &rings,
+            (&z.zeta, &mut on_zeta, zeta_work),
+            (&densities.vv, &densities.lad),
+            h,
+            (lambda.l1(), lambda.l2()),
+            t_y,
+            xi,
+        )?;
+        for (x, t) in t_x.chunks_exact(column).enumerate() {
+            quadratic[x * coords + y] = t.iter().zip(&**xi).map(|(a, b)| a * b).sum();
+        }
+    }
+    drop(stage);
+    // The part, Kᵃ + Kᵃᵀ + Q.
     for x in 0..coords {
         for x2 in 0..x {
             let sum = k_a[x * coords + x2] + k_a[x2 * coords + x];
             (k_a[x * coords + x2], k_a[x2 * coords + x]) = (sum, sum);
         }
         k_a[x * coords + x] *= 2.0;
+    }
+    for (part, q) in k_a.iter_mut().zip(&**quadratic) {
+        *part += q;
     }
     Ok(())
 }

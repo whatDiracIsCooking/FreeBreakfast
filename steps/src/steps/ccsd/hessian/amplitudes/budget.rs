@@ -3,7 +3,7 @@
 //! `mem_budget` documents them.
 
 use fb_cc::ccsd::hessian::store;
-use fb_cc::eom::solve::Work;
+use fb_cc::eom::solve::{Work, zeta};
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Budget, Kind};
 use fb_core_gpu::flow::Step;
@@ -45,7 +45,7 @@ pub(super) fn mem_budget(
     let z = sizing(shared, &cut)?;
     let s = z.atoms;
     let space = shared.options::<CcsdStep>().diis_space;
-    let (l, _, _) = layout(&cut, &z, space, (q, n));
+    let (l, _, _, _) = layout(&cut, &z, space, (q, n));
     let past = (l.tenants.device.bytes(), l.tenants.pinned.bytes());
     let [_, _, (device, pinned)] = manager(&dims.eri, n_atom, past);
     for gpu in 0..budget.gpus() {
@@ -62,6 +62,7 @@ pub(super) fn mem_budget(
         })?;
     let store = [oo, vo, vv];
     let lens = Work::lens(&cut, &z.sigma);
+    let zeta_lens = zeta::Work::lens(&cut, &z.zeta);
     let [d_x, g3_x, g3_beta, found @ ..] = store::lens(&cut, &z.densities);
     let (column, coords, blk) = (cut.column(), 3 * n_atom, q * n * n);
     let words = [
@@ -72,11 +73,12 @@ pub(super) fn mem_budget(
         6 * s * n * n,
         7 * n * n,
         lens.iter().sum(),
+        zeta_lens.iter().sum(),
         found.iter().sum(),
         d_x + g3_x + g3_beta,
         3 * blk,
         coords + 2 * q * q,
-        coords * coords + 2 * n * n * coords,
+        2 * coords * coords + 2 * n * n * coords,
     ]
     .iter()
     .try_fold(0_usize, |sum, len| sum.checked_add(*len));
@@ -99,6 +101,7 @@ pub(super) fn mem_budget(
         one: [budget.heap(3 * s * n * n), budget.heap(3 * s * n * n)],
         squares: [(); 7].map(|()| budget.heap(n * n)),
         work: Work::budget(lens, budget),
+        zeta: zeta::Work::budget(zeta_lens, budget),
         densities: store::Work {
             oo,
             vo,
@@ -115,6 +118,7 @@ pub(super) fn mem_budget(
         three_center: budget.heap(coords),
         w: budget.heap(2 * q * q),
         rows: budget.heap(coords * coords),
+        quadratic: budget.heap(coords * coords),
         stacks: [(); 2].map(|()| budget.heap(n * n * coords)),
         cut,
         sizing: z,
