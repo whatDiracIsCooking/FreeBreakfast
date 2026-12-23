@@ -19,8 +19,10 @@ mod pc_u;
 pub(in crate::steps) mod prelude;
 mod qd;
 mod qd_record;
+mod scratch;
 mod start;
 pub(in crate::steps) mod tenants;
+mod uniform;
 mod walks;
 
 use fb_core::error_handling::{Result, Status};
@@ -229,6 +231,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 let perturbers = if pc { u } else { t.h_perturbers };
                 let (mut perturbers, mut dropped) = (scratch.pinned(GPU0, perturbers), [0; 8]);
                 let counts = f.counts;
+                let uniform = !out.perturbers.is_state_specific();
+                let walked_as = (&counts, uniform); // a QD state's, the uniform space's or its own
                 // A Hessian's run refuses PC's thin kept classes in the walk
                 // before the Lagrangian is solved, and declares no parity.
                 let hessian =
@@ -252,7 +256,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                         &mut lagrange,
                         held,
                         ((h_mo, &mut b), roots, (weights, energies)),
-                        (floor, &counts),
+                        (floor, &counts, uniform.then_some(&f)),
                         (&mut host_info, &mut info, &mut perturbers[..]),
                     )?;
                     lagrange.hold_forward(); // h, B and the roots stay put until `roots.keep`
@@ -278,7 +282,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             (manager, (&dims.eri, &shared.basis)),
                             held,
                             ((c, h), (h_mo, &mut b), roots, (weights, energies)),
-                            (floor, &counts, ((at, k, pq), mult_ediff), &mut dynamic),
+                            (floor, walked_as, ((at, k, pq), mult_ediff), &mut dynamic),
                             &spectrum,
                             (edge.as_mut(), sigma),
                             (&mut relaxed, diagonal, tolerance, column(at)),

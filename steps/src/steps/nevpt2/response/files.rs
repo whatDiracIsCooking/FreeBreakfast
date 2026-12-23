@@ -2,8 +2,9 @@
 //! `Output` ([`Nevpt2ResponseOutput`]): `nevpt2_response.json`, the
 //! diagnostics and the class energies, which a load reads, and of a QD
 //! state its `quasi_degenerate` record (the state, H_eff's eigenvalues, the
-//! mix ρ, with dynamic weights ρ + q + u, ζ's pair matrix, Θ and the
-//! gaps, [`super::qd_record`]'s), and with dynamic weights
+//! mix ρ, with dynamic weights ρ + q + u, ζ's pair matrix, Θ, the gaps
+//! and under the uniform perturber space max |τ|, [`super::qd_record`]'s)
+//! and `"perturbers": "uniform"`, and with dynamic weights
 //! `response_residuals`, each root's Z-vector's true residual; the
 //! multipliers Z (`nevpt2_z_orbital.npy`, over the packed pairs), z
 //! (`nevpt2_z_ci.npy`, every root's full layout, root r's from `r dim`)
@@ -42,7 +43,7 @@ use crate::registry::Entry;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
 use crate::steps::gradient::sum::Gradient;
-use crate::steps::nevpt2::options::{Contraction, name};
+use crate::steps::nevpt2::options::{Contraction, Perturbers, name};
 
 /// `nevpt2_response.json`'s name.
 pub(super) const RECORD: &str = "nevpt2_response.json";
@@ -66,6 +67,8 @@ struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     states: Option<Vec<usize>>,
     contraction: Contraction,
+    #[serde(default, skip_serializing_if = "Perturbers::is_state_specific")]
+    perturbers: Perturbers,
     #[serde(default)]
     frozen_core: usize,
     #[serde(flatten)]
@@ -88,10 +91,11 @@ struct Record {
 /// The fields a record of several states holds once, by their path; each
 /// other holds a list, a state each in `[gradient] roots`' order, and
 /// `quasi_degenerate` an object of such lists.
-const ONCE: [&str; 8] = [
+const ONCE: [&str; 9] = [
     "states",
     "rho",
     "contraction",
+    "perturbers",
     "frozen_core",
     "response_residuals",
     "coupling",
@@ -114,6 +118,7 @@ fn of(out: &Nevpt2ResponseOutput, k: usize) -> serde_json::Value {
     let record = Record {
         states: None,
         contraction: out.contraction,
+        perturbers: out.perturbers,
         frozen_core: out.frozen,
         report: out.report[k],
         classes,
@@ -171,8 +176,8 @@ fn split(record: &serde_json::Value, k: usize, at: &str) -> serde_json::Value {
 
 /// `nevpt2_response.json` read back into `out`: refused, `InvalidConfig`
 /// naming the step's table and the file, where its states are not the
-/// config's `[gradient] roots`, its contraction or its frozen count is not
-/// the config's or its classes are not eight, or its QD state, root
+/// config's `[gradient] roots`, its contraction, its `[nevpt2] perturbers`
+/// or its frozen count is not the config's or its classes are not eight, or its QD state, root
 /// residuals or weight terms are not the config's.
 fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Value) -> Status {
     let table = Nevpt2ResponseStep::TABLE;
@@ -198,16 +203,18 @@ fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Val
             value.clone()
         };
         let r: Record = crate::files::read_back::<Nevpt2ResponseStep, _>(RECORD, part)?;
-        let config = (out.contraction, out.frozen);
-        if (r.contraction, r.frozen_core) != config || r.classes.len() != 8 {
+        let config = (out.contraction, out.perturbers, out.frozen);
+        if (r.contraction, r.perturbers, r.frozen_core) != config || r.classes.len() != 8 {
             return Err(Error::config(format!(
-                "[{table}] load = true: '{RECORD}' is the {:?} record of {} classes at {} frozen, \
-                 not the config's {:?} of eight at {}",
+                "[{table}] load = true: '{RECORD}' is the {:?} ({:?}) record of {} classes at {} \
+                 frozen, not the config's {:?} ({:?}) of eight at {}",
                 r.contraction,
+                r.perturbers,
                 r.classes.len(),
                 r.frozen_core,
                 config.0,
-                config.1
+                config.1,
+                config.2
             )));
         }
         qd_record::read_back(r.quasi_degenerate, out.qd.as_mut(), k)?;

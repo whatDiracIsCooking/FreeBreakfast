@@ -765,6 +765,13 @@ pieces' after it, a block a pass (#4984);
 `Output`, a state's after another's, and `gradient` sums each state's, its
 total `k × n_atom × 3` in the list's order (#4845).
 
+**Built (#4880)**: under `perturbers = "uniform"` each QD state is the
+uniform space's ("The uniform perturber space"): the streamed tenants at
+`qd_adjoint::uniform_streamed_scratch`, the forward over `uniform_f3s`
+and `pc_effective_hamiltonian_uniform` at h whole, then
+`qd_lagrangian_uniform_rows` at W. The record says `"perturbers":
+"uniform"` and each state's `tau`; a load of the other space is refused.
+
 **Built (#3334)**: of a QD coupling (`[nac] states = [P, Q]` beside
 `quasi_degenerate`, fixed weights, every electron), `nevpt2_response`
 runs E[W]'s elements forward, H_eff's eigenpairs and the pair
@@ -884,6 +891,7 @@ the fold's u in h_PQ's mix and `Roots::correct` not called. `nac.json` holds `dy
 | `[nevpt2]` with `[gradient]` | | The SC- or PC-NEVPT2 gradient (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[gradient] root` of a state average, at fixed or dynamic weights; `frozen_core` taken |
 | `[gradient] root` | 0 | Without `quasi_degenerate`, 0 alone; with it, the QD state K, H_eff's eigenvalues ascending; past the last is `InvalidConfig` naming the key |
 | `[gradient] roots` | | With `quasi_degenerate` at fixed weights, two or more distinct QD states, H_eff's eigenvalues ascending, `nevpt2_response` solving each in the list's order ("Steps"); one state is `root` |
+| `[nevpt2] perturbers = "uniform"` with `[gradient]` | | Each PC-QD state's over the uniform space ("Steps") |
 | `[nevpt2] quasi_degenerate` with `[nac]` | | The QD-NEVPT2 coupling between `[nac] states = [P, Q]`, QD states, bra and ket, at fixed or dynamic weights; beside `[gradient]` both properties in one run ("Steps") |
 | `[nac] pieces` | false | true reports h_PQ, d^CAS, d^PT2 and csf beside the total, three derivative passes; false one pass over their sum |
 | `[nac] mult_ediff`, `use_etfs` | false, false | "The coupling" |

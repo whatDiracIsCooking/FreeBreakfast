@@ -123,7 +123,7 @@ impl Nevpt2ResponseOutput {
             root_gap: r.root_gap,
             edge_gap: r.edge_gap,
             min_inactive_gap: self.report[0].min_inactive_gap,
-            min_denominator: r.min_denominator,
+            min_denominator: r.min_denominator?,
         })
     }
 }

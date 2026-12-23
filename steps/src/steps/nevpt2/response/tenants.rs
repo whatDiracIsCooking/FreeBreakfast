@@ -9,7 +9,7 @@ use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{DeviceScratch, Layout, PinnedScratch, Span};
-use fb_core_gpu::device::{Part, syevd_lwork};
+use fb_core_gpu::device::Part;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
 use fb_mcscf::fock;
@@ -17,23 +17,16 @@ use fb_mcscf::hessian::{self, host_len};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{self, Spans};
-use fb_mcscf::nevpt2::sc::Batch;
 use fb_mcscf::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host as seeds_host;
-use fb_mcscf::nevpt2::{nac, pc, pc_adjoint, sc, sc_adjoint};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 
-use super::{Nevpt2ResponseStep, parts::Parts};
+use super::{Nevpt2ResponseStep, parts::Parts, scratch};
 use crate::bus::Shared;
 use crate::steps::casscf::{CasscfStep, options::ResponseSolve};
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::selection::Space;
 use crate::steps::{GPU0, OP_N, OP_T};
-
-/// The most bytes, of each kind, a class walk's scratch takes backwards: the
-/// whole walk's where it is under this, else the widest batch under it, never
-/// under one row's, as the energy's walk is bounded (`fb_mcscf::nevpt2::state`).
-const WALK_BYTES: usize = 1 << 30;
 
 /// The functional's shape at `space`: every orbital an AO's, the lowest
 /// `[nevpt2] frozen_core` of the core frozen and the rest the walk's
@@ -54,52 +47,6 @@ pub(in crate::steps::nevpt2) fn functional(shared: &Shared, space: &Space) -> Fu
         electrons: na + nb,
         tile_bytes: options.tile_bytes(),
     }
-}
-
-/// The `(device, pinned)` doubles of the class walk's scratch backwards: the whole walk's,
-/// each kind capped at [`WALK_BYTES`] but never under a batch of one row's, so
-/// [`Batch::Budget`] fits the widest batch it holds. Over `roots` past one, QD's: the walk
-/// backwards over `seeds` and the forward one ([`fb_mcscf::nevpt2::qd`]), the more of the
-/// two, and of a `coupling` D^PT2's ([`nac::sc_scratch`], [`nac::pc_scratch`]).
-fn walk(
-    counts: &Counts,
-    pc: bool,
-    work: usize,
-    (roots, coupling, seeds): (usize, bool, usize),
-) -> Result<(usize, usize)> {
-    let qd = |batch| -> Result<(usize, usize)> {
-        let (back, forward) = match pc {
-            false => (
-                sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_scratch(counts, batch, seeds)?,
-                sc::class_energies_scratch(counts, batch)?,
-            ),
-            true => (
-                pc_adjoint::pc_effective_hamiltonian_adjoint_seeds_scratch(
-                    counts, roots, batch, work, seeds,
-                )?,
-                pc::class_energies_scratch(counts, batch, work)?,
-            ),
-        };
-        let density = match (coupling, pc) {
-            (false, _) => (0, 0),
-            (true, false) => nac::sc_scratch(counts, roots, batch)?,
-            (true, true) => nac::pc_scratch(counts)?,
-        };
-        let most = |x: [usize; 3]| x.into_iter().fold(0, usize::max);
-        Ok((
-            most([back.0, forward.0, density.0]),
-            most([back.1, forward.1, density.1]),
-        ))
-    };
-    let of = |batch| match (pc, roots > 1) {
-        (_, true) => qd(batch),
-        (false, false) => sc_adjoint::class_energies_adjoint_scratch(counts, batch),
-        (true, false) => pc_adjoint::class_energies_adjoint_scratch(counts, batch, work),
-    };
-    let (whole, least) = (of(Batch::Width(0))?, of(Batch::Budget)?);
-    let cap = WALK_BYTES / size_of::<f64>();
-    let bound = |whole: usize, least: usize| whole.min(least.max(cap));
-    Ok((bound(whole.0, least.0), bound(whole.1, least.1)))
 }
 
 /// The step's tenants of its scratch on gpu0, and their host ends: the
@@ -264,21 +211,19 @@ fn lay(
     let b_mo = on_gpu.then(|| device.span(q * m * m));
     let group = ["h over every orbital", "h and B over every orbital"][usize::from(on_gpu)];
     parts.mark(group, &device, &pinned);
-    // PC's `syevd` work at every order of its largest basis, `max(n_act³, 2 n_act²)`; 0 for SC.
-    let work = match pc {
-        false => 0,
-        true => syevd_lwork(1..=a.pow(3).max(2 * a * a), &mut lwork)?,
-    };
     let coupling = super::nac::states(&shared.config).is_some();
     let seeds = [super::nac::seeds(&shared.config, roots), 1][usize::from(on_gpu)];
-    let walk = walk(&f.counts, pc, work, (roots, coupling, seeds))?;
+    let declared = ((&sets.0, &sets.1), super::prelude::parity(shared, sets));
+    // The uniform space's walks are `layout`'s alone: `[nac]` and `[hessian]` refuse it.
+    let uniform = !on_gpu && super::uniform::spans(shared);
+    let at = (roots, dim, declared.1);
+    let walk = scratch::walk(&f, (pc, uniform), &mut lwork, at, (coupling, seeds))?;
     let walk_info = device.span(1);
     // Λ on gpu0 for `layout_past`'s caller alone; `layout`'s is the `Output`'s.
     let adjoint = [m * m, usize::from(on_gpu) * q * m * m, m * m].map(|len| device.span(len));
     let group = ["the sums' h̄ and X", "the sums' h̄, Λ and X"][usize::from(on_gpu)];
     parts.mark(group, &device, &pinned);
     let (ab, at) = ((&sets.0, &sets.1), (&dims.eri, roots));
-    let declared = (ab, super::prelude::parity(shared, sets));
     let lagrangian = match on_gpu {
         true => Spans::new(&mut device, &mut pinned, &f, ab, at, walk),
         false => Spans::streamed(

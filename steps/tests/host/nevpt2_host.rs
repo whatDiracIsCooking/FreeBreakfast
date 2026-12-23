@@ -13,11 +13,11 @@
 //!   its C and CI vectors.
 //! - `quasi_degenerate = true` over two roots planned; beside `[casci]`
 //!   refused naming both, and over one root.
-//! - `perturbers = "uniform"` planned over PC-QD, its tenants charged;
-//!   with `contraction = "sc"` or without `quasi_degenerate` refused
-//!   naming both keys; beside `[gradient]`, `[nac]` or `[hessian]`
-//!   `Unsupported` naming the table and the key; an unknown value refused
-//!   by the parse at its line.
+//! - `perturbers = "uniform"` planned over PC-QD, its tenants charged,
+//!   beside `[gradient]` the response's too; with `contraction = "sc"` or
+//!   without `quasi_degenerate` refused naming both keys; beside `[nac]`
+//!   or `[hessian]` `Unsupported` naming the table and the key; an
+//!   unknown value refused by the parse at its line.
 //! - A doublet planned and budgeted dry at either contraction, QD among
 //!   them, over `[casscf]` and over `[casci]`.
 //! - `frozen_core` resolved to a count the run reports, and a count past
@@ -180,10 +180,11 @@ fn quasi_degenerate_plans_over_two_roots_and_is_refused_beside_casci_or_one() {
 
 /// `perturbers = "uniform"` plans and budgets over PC-QD, its pairs'
 /// RDMs and the solve's scratch charged beyond the state-specific
-/// perturbers'; with `contraction = "sc"` or without `quasi_degenerate`
-/// it is refused naming both keys; beside each response table,
-/// `Unsupported` at that table's line naming it and the key; an unknown
-/// value by the parse at its line.
+/// perturbers'; beside `[gradient]` too, the response's uniform tenants
+/// charged beyond the state-specific response's; with `contraction =
+/// "sc"` or without `quasi_degenerate` it is refused naming both keys;
+/// beside `[nac]` or `[hessian]`, `Unsupported` at that table's line
+/// naming it and the key; an unknown value by the parse at its line.
 #[test]
 fn uniform_perturbers_plan_over_pc_qd_and_are_refused_elsewhere() {
     let sa2 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
@@ -226,11 +227,23 @@ fn uniform_perturbers_plan_over_pc_qd_and_are_refused_elsewhere() {
             assert!(error.message.contains(name), "{name}: {error}");
         }
     }
-    for (table, keys) in [
-        ("gradient", "root = 1\n"),
-        ("nac", "states = [0, 1]\n"),
-        ("hessian", "root = 1\n"),
-    ] {
+    // Beside `[gradient]`: the response's row, the first `nevpt2_response`.
+    let response = |run: &Run| {
+        (run.table.lines())
+            .find(|l| l.starts_with("  nevpt2_response "))
+            .unwrap_or_else(|| panic!("{}", run.table))
+            .to_owned()
+    };
+    let gradient = "[gradient]\nroots = [0, 1]\n";
+    let state_specific = response(&dry("", FITTED, &format!("{sa2}{qd}{gradient}")).unwrap());
+    let run = dry("", FITTED, &format!("{uniform}{gradient}")).unwrap();
+    assert_ne!(
+        response(&run),
+        state_specific,
+        "the uniform response's tenants are charged: {}",
+        run.table
+    );
+    for (table, keys) in [("nac", "states = [0, 1]\n"), ("hessian", "root = 1\n")] {
         let tables = format!("{uniform}[{table}]\n{keys}");
         let error = refused(table, dry("", FITTED, &tables));
         assert_eq!(error.kind, ErrorKind::Unsupported, "{error}");

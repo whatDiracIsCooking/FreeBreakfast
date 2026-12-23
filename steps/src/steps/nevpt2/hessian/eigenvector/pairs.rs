@@ -254,7 +254,7 @@ pub(super) fn couplings(
                 &mut lagrange,
                 held,
                 (integrals, ci, (weights, energies)),
-                (floor, &counts),
+                (floor, &counts, None),
                 (&mut host_info, &mut info, &mut perturbers[..]),
             )?;
             out.eigenvalues.copy_from_slice(&eigenvalues);

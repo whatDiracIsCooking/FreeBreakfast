@@ -19,7 +19,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::{device::Part, flow::Held, scope};
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::BAt;
+use fb_mcscf::nevpt2::adjoint::{BAt, Functional};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants, state};
 use fb_mcscf::nevpt2::qd::heff;
@@ -35,7 +35,7 @@ use super::edge::{Edge, refuse};
 use super::output::{Nevpt2ResponseOutput, Report};
 use super::walks::{Elements, forward, qd_forward};
 use crate::steps::GPU0;
-use seeds::{backwards, lagrangian};
+use seeds::backwards;
 
 /// QD state `k`'s Lagrangian into `out`'s `at`-th state (`docs/nevpt2_gradient.md`, "Steps") at the QD point's
 /// `spectrum`, E\[W\]'s elements and H_eff's eigenpairs ([`spectrum`]'s, which the caller runs once
@@ -45,7 +45,8 @@ use seeds::{backwards, lagrangian};
 /// after W, [`Roots::solve`](super::dynamic::Roots::solve), their residuals into the state's, and
 /// [`Tenants::qd_lagrangian_dynamic`] over them, its p, a, q and u into `out`'s kept terms, the
 /// roots left in `dynamic` for the caller to keep), its multipliers into the host ends `z_o` and
-/// `z_c` and z^c, the sums' h̄ and X into `adjoint` and Λ into `out`'s, on the host, the mix, ζ's
+/// `z_c` and z^c, the sums' h̄ and X into `adjoint` and Λ into `out`'s, on the host (`uniform`, the
+/// uniform space's, [`super::uniform::lagrangian`], its max |τ| into the state's report), the mix, ζ's
 /// pair matrix and Θ into the state's ([`multipliers`]), and the rest by [`set`]. Beside a coupling
 /// (`out`'s) and `pq`, at `[nac] mult_ediff` `mult_ediff`, E\[W\] backwards once over W and
 /// h_PQ's W^PQ first ([`backwards`]), and the state's rest alone after it; h_PQ's answer back for `nac::solve`.
@@ -82,9 +83,9 @@ pub(super) fn solve<'a: 'r, 'r>(
         ),
         (&[f64], &[f64]),
     ),
-    (pc, counts, ((at, k, pq), mult_ediff), dynamic): (
+    (pc, (counts, uniform), ((at, k, pq), mult_ediff), dynamic): (
         Option<f64>,
-        &Counts,
+        (&Counts, bool),
         ((usize, usize, bool), bool),
         &mut Option<Weighted<'_, '_>>,
     ),
@@ -108,8 +109,8 @@ pub(super) fn solve<'a: 'r, 'r>(
     // In a Hessian's run the divisions are refused here, before the
     // Lagrangian or any CP solve: the first point H_eff exists.
     let at_k = (energies, &eigenvalues[..], k);
-    let gaps = (edge.map(|e| refuse(held, e, (sigma, strings), at_k, elements.min_denominator)))
-        .transpose()?;
+    let least = elements.min_denominator.unwrap_or(f64::INFINITY);
+    let gaps = (edge.map(|e| refuse(held, e, (sigma, strings), at_k, least))).transpose()?;
     let (w, heff_gap) = state(eigenvalues, eigenvectors, k)?;
     if let Some((roots, space)) = dynamic.as_mut() {
         roots.solve(
@@ -140,7 +141,8 @@ pub(super) fn solve<'a: 'r, 'r>(
         (walked, coupling) = (Some((0, state)), Some(pq));
     }
     let (lambda, zc) = (out.at(&out.lambda, at), out.at(&out.zc, at));
-    let got = lagrangian(
+    let got = super::uniform::lagrangian(
+        uniform,
         lagrange,
         (manager, on),
         held,
@@ -149,10 +151,10 @@ pub(super) fn solve<'a: 'r, 'r>(
         (weights, energies, &w),
         (pc, counts, host_info, info, perturbers),
         (relaxed, diagonal, tolerance),
-        (adjoint.0, (&mut out.lambda[lambda]).into(), adjoint.1),
+        (adjoint.0, &mut out.lambda[lambda], adjoint.1),
         (&mut out.zc[zc], z_o, z_c, &mut theta[..], &mut zeta[..]),
         dynamic.as_ref(),
-        (walked, None, start),
+        (walked, start),
     )?;
     if let Some(kept) = out.kept.as_mut() {
         kept.set([&got.p, &got.a, &got.q, &got.u]);
@@ -177,6 +179,7 @@ pub(super) fn solve<'a: 'r, 'r>(
             &theta,
             (&mut q.pairs[pairs], &mut q.theta[theta_at]),
         );
+        q.report[at].tau = uniform.then_some(got.tau);
         if let Some(g) = gaps {
             q.report[at].qd_gap = Some(g.qd_gap);
             q.report[at].edge_gap = g.edge_gap.is_finite().then_some(g.edge_gap);
@@ -187,7 +190,9 @@ pub(super) fn solve<'a: 'r, 'r>(
 
 /// The QD point every QD functional shares (`docs/nevpt2_gradient.md`,
 /// "The QD functional and its Lagrangian"): E\[W\]'s elements [`forward`]
-/// on the tenants `lagrange`, SC's or PC's at the floor `pc`, and H_eff's
+/// on the tenants `lagrange`, SC's or PC's at the floor `pc`, or with
+/// `uniform`'s functional the uniform perturber space's
+/// ([`super::uniform::forward`]), and H_eff's
 /// eigenpairs ([`heff`]), ascending, eigenvector k at `k n`; the step runs
 /// it once, and a state's [`solve`] and a coupling's `nac::numerator` each
 /// take it, so a run of both walks forward once.
@@ -212,7 +217,7 @@ pub(in crate::steps::nevpt2) fn spectrum<'a: 'r, 'r, 'b>(
         ),
         (&[f64], &[f64]),
     ),
-    (pc, counts): (Option<f64>, &Counts),
+    (pc, counts, uniform): (Option<f64>, &Counts, Option<&Functional>),
     (host_info, info, perturbers): (
         &mut Option<PinnedScratch<'_, i32>>,
         &mut DeviceScratch<'_, i32>,
@@ -220,19 +225,26 @@ pub(in crate::steps::nevpt2) fn spectrum<'a: 'r, 'r, 'b>(
     ),
 ) -> Result<(Elements, Vec<f64>, Vec<f64>)> {
     let forward_scope = scope!(info, "qd forward");
+    let roots = (strings, (vectors, parity));
     let elements = qd_forward!(
         lagrange,
         held.gpu(GPU0),
         integrals,
-        (strings, (vectors, parity)),
+        roots,
         weights,
-        |gpu, built, blocks, host, scratch| {
-            forward(
+        |gpu, built, blocks, host, scratch| match uniform {
+            Some(f) => super::uniform::forward(
+                (gpu, f, built, blocks),
+                roots,
+                (host, scratch),
+                (&mut *host_info, &mut *info),
+            ),
+            None => forward(
                 pc,
                 (gpu, counts, built, blocks),
                 (host, scratch),
                 (&mut *host_info, &mut *info, &mut *perturbers),
-            )
+            ),
         }
     )?;
     drop(forward_scope);
@@ -365,11 +377,16 @@ pub(crate) struct QdReport {
     /// The smallest perturber denominator over every state's kept
     /// perturbers, hartree, SC's `|Δ_t + H_t / N_t|` and PC's
     /// `|λ_k + Δ_t|` (`docs/nevpt2_hessian.md`, "The QD Hessian", its "What
-    /// divides, and each one's refusal": reported, never refused).
-    pub(super) min_denominator: f64,
+    /// divides, and each one's refusal": reported, never refused); none
+    /// under the uniform perturber space, whose walk reports none.
+    pub(super) min_denominator: Option<f64>,
     /// In a Hessian's run the smallest |E_K − E_Q| over H_eff's states Q
     /// ≠ K, hartree; none outside one.
     pub(super) qd_gap: Option<f64>,
+    /// Under the uniform perturber space, max |τ_sr| over the equal-weight
+    /// pairs of the largest |ȳ| (`QdLagrangian::tau`); none otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) tau: Option<f64>,
     /// In a Hessian's run E_{n+1} − E_n, root n + 1 of the CI at the
     /// CASSCF's orbitals over its last root, hartree; none outside one,
     /// and none where the CI has no further root of the roots' spin.

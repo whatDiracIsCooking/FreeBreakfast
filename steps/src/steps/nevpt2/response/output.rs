@@ -19,7 +19,8 @@ use super::qd::Qd;
 use super::tenants::functional;
 use crate::bus::Shared;
 use crate::steps::GPU0;
-use crate::steps::nevpt2::options::Contraction;
+use crate::steps::nevpt2::Nevpt2Step;
+use crate::steps::nevpt2::options::{Contraction, Perturbers};
 use crate::steps::selection::Space;
 
 /// The NEVPT2 Lagrangian's answer, of a one-root CASSCF's state or of each
@@ -31,6 +32,9 @@ use crate::steps::selection::Space;
 /// each accessor that takes `k` reads the k-th state's.
 pub struct Nevpt2ResponseOutput {
     pub(super) contraction: Contraction,
+    /// `[nevpt2] perturbers`: a QD state's Lagrangian is the uniform
+    /// space's under [`Perturbers::Uniform`].
+    pub(super) perturbers: Perturbers,
     /// The frozen core orbitals, `[nevpt2] frozen_core`'s count.
     pub(super) frozen: usize,
     /// Z over the packed pairs, unweighted in `gen_g_hop`'s coordinates,
@@ -96,6 +100,7 @@ pub(super) fn budget(
     let state = usize::from(super::nac::solves_state(&shared.config)) * states;
     Ok(Nevpt2ResponseOutput {
         contraction,
+        perturbers: shared.options::<Nevpt2Step>().perturbers,
         frozen: functional(shared, space).frozen,
         z_o: budget.device(GPU0, state * count),
         z_c: budget.device(GPU0, state * r * dim),
