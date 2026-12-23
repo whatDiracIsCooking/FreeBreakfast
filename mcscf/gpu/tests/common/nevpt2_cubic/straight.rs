@@ -23,6 +23,10 @@
 //!   unit root: F is of degree 0 in c, so at λ = |c + γ u_c| its Hessian
 //!   at c is the one at c / λ with the directions' CI parts divided by λ.
 //!
+//! - **N's share of b^A** ([`n_share`]): `cubic_response::n_share` over
+//!   the product along every coordinate's tangent at the point, as a step
+//!   takes it.
+//!
 //! One plan per call: the manager's B over the point's orbitals and
 //! `water::Cas`'s strings and spare sigma; the inputs are the point's, on
 //! the host.
@@ -36,12 +40,14 @@
 use std::collections::HashMap;
 
 use fb_ci::rdm::Parity;
-use fb_ci::sigma::SigmaSpans;
+use fb_ci::sigma::{Sigma, SigmaSpans};
+use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_mcscf::nevpt2::adjoint::sc_adjoint;
+use fb_mcscf::nevpt2::adjoint::{Functional, sc_adjoint};
+use fb_mcscf::nevpt2::cubic_response::n_share::n_share;
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
     sc_hessian_product, sc_hessian_product_scratch,
@@ -79,24 +85,27 @@ impl Lines {
     /// The lines along the unit coordinate directions `(a, b, c)` at `p`
     /// (the module's "The lines").
     pub fn new(p: &Point, (a, b, c): (&[f64], &[f64], &[f64])) -> Lines {
-        let line = |d: &[f64]| {
-            let t = p.along(d);
-            let along: f64 = p.root.iter().zip(&t.c_dot).map(|(x, y)| x * y).sum();
-            let c = (t.c_dot.iter().zip(&p.root))
-                .map(|(d, r)| d - along * r)
-                .collect();
-            Line {
-                h: t.h_dot,
-                b: t.b_dot,
-                c,
-            }
-        };
         let dirs = [a, b, c];
         let same = [0, 1, 2].map(|k| (0..=k).find(|&j| dirs[j] == dirs[k]).unwrap_or(k));
         Lines {
-            lines: dirs.map(line),
+            lines: dirs.map(|d| line(p, d)),
             same,
         }
+    }
+}
+
+/// The line along the coordinate direction `d` at `p`: t_d, its CI part
+/// less its share along the root.
+fn line(p: &Point, d: &[f64]) -> Line {
+    let t = p.along(d);
+    let along: f64 = p.root.iter().zip(&t.c_dot).map(|(x, y)| x * y).sum();
+    let c = (t.c_dot.iter().zip(&p.root))
+        .map(|(d, r)| d - along * r)
+        .collect();
+    Line {
+        h: t.h_dot,
+        b: t.b_dot,
+        c,
     }
 }
 
@@ -120,6 +129,18 @@ enum Ask {
     Third(f64),
     /// The product's pairing's first difference at the step.
     Pairing(f64),
+    /// N's share of b^A along each of the lines, at the point.
+    Share(Vec<Line>),
+}
+
+impl Ask {
+    /// The directions the product holds at once.
+    fn width(&self) -> usize {
+        match self {
+            Ask::Share(lines) => lines.len().max(K),
+            _ => K,
+        }
+    }
 }
 
 /// The plan's extra: the point's inputs, z^c, the lines and the ask.
@@ -215,6 +236,69 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
+/// The contraction's product at `bufs`' inputs and z along the first
+/// `count` of its directions into `bufs.product`, over `dim` determinants.
+fn product(
+    held: &mut Held<'_>,
+    f: &Functional,
+    (contraction, floor, lwork): (Contraction, f64, usize),
+    (spare, sets): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    bufs: &mut Bufs,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    (count, dim): (usize, usize),
+) -> Status {
+    let (m, q) = (f.n_mo(), f.counts.aux);
+    let (m2, qm2, len) = (m * m, q * m * m, count * product_len(f, dim));
+    let gpu = held.gpu(0);
+    let integrals = (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2));
+    let directions = (
+        part(&bufs.h_dot, 0, count * m2),
+        part(&bufs.b_dot, 0, count * qm2),
+        part(&bufs.c_dot, 0, count * dim),
+    );
+    match contraction {
+        Contraction::Sc => {
+            let none = part(&bufs.h_mo, 0, 0);
+            sc_hessian_product(
+                gpu,
+                f,
+                integrals,
+                (&mut *spare, sets),
+                part(&bufs.vector, 0, dim),
+                part(&bufs.z, 0, m2),
+                BATCH,
+                directions,
+                (none, none, part(&bufs.h_mo, 0, 0)),
+                (&mut part_mut(&mut bufs.product, 0, len), false),
+                (&mut bufs.host, &mut bufs.work),
+                scratch,
+            )?;
+        }
+        Contraction::Pc => {
+            pc_hessian_product(
+                gpu,
+                f,
+                integrals,
+                (&mut *spare, sets),
+                part(&bufs.vector, 0, dim),
+                part(&bufs.z, 0, m2),
+                (BATCH, floor, lwork),
+                directions,
+                &mut part_mut(&mut bufs.product, 0, len),
+                (
+                    &mut bufs.host,
+                    &mut bufs.host_info,
+                    &mut bufs.work,
+                    &bufs.pool,
+                ),
+                scratch,
+                &mut bufs.info,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 impl Step<Run<ProbeOutput, Job>> for Probe {
     const NAME: &'static str = "straight";
     type Output = ProbeOutput;
@@ -238,6 +322,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
         let f = s.functional();
         let (m, q, dim) = (f.n_mo(), f.counts.aux, s.dim());
         let (m2, qm2) = (m * m, q * m * m);
+        let width = s.extra.ask.width();
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let cas = Cas::new(s, budget, (&mut device, &mut pinned))?;
         let spans = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
@@ -263,11 +348,11 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                 h_mo: dev(m2),
                 b_mo: dev(qm2),
                 vector: dev(dim),
-                h_dot: dev(K * m2),
-                b_dot: dev(K * qm2),
-                c_dot: dev(K * dim),
+                h_dot: dev(width * m2),
+                b_dot: dev(width * qm2),
+                c_dot: dev(width * dim),
                 z: dev(m2),
-                product: dev(K * product_len(&f, dim)),
+                product: dev(width * product_len(&f, dim)),
                 arrays: dev(f.arrays_len()),
                 bars: dev(f.arrays_len()),
                 h_bar: dev(m2),
@@ -276,7 +361,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                 w_act: dev(f.counts.act.pow(2)),
                 info: budget.device::<i32>(0, 1),
                 work: vec![0.0; work],
-                host: Some(budget.pinned(0, host.max(K * product_len(&f, dim)))),
+                host: Some(budget.pinned(0, host.max(width * product_len(&f, dim)))),
                 host_info: Some(budget.pinned::<i32>(0, 1)),
                 pool: HeldPool::new(pool),
             },
@@ -438,53 +523,15 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                         upload(held, &hd, &mut bufs.h_dot, &mut bufs.host)?;
                         upload(held, &bd, &mut bufs.b_dot, &mut bufs.host)?;
                         upload(held, &cd, &mut bufs.c_dot, &mut bufs.host)?;
-                        let gpu = held.gpu(0);
-                        let integrals = (part(&bufs.h_mo, 0, m2), part(&bufs.b_mo, 0, qm2));
-                        let directions = (
-                            part(&bufs.h_dot, 0, count * m2),
-                            part(&bufs.b_dot, 0, count * qm2),
-                            part(&bufs.c_dot, 0, count * dim),
-                        );
-                        match job.contraction {
-                            Contraction::Sc => {
-                                let none = (part(&bufs.h_mo, 0, 0), part(&bufs.h_mo, 0, 0));
-                                sc_hessian_product(
-                                    gpu,
-                                    &f,
-                                    integrals,
-                                    (&mut *p.spare, p.sets),
-                                    part(&bufs.vector, 0, dim),
-                                    part(&bufs.z, 0, m2),
-                                    BATCH,
-                                    directions,
-                                    (none.0, none.1, part(&bufs.h_mo, 0, 0)),
-                                    (&mut part_mut(&mut bufs.product, 0, len), false),
-                                    (&mut bufs.host, &mut bufs.work),
-                                    &mut scratch,
-                                )?;
-                            }
-                            Contraction::Pc => {
-                                pc_hessian_product(
-                                    gpu,
-                                    &f,
-                                    integrals,
-                                    (&mut *p.spare, p.sets),
-                                    part(&bufs.vector, 0, dim),
-                                    part(&bufs.z, 0, m2),
-                                    (BATCH, floor, s.lwork),
-                                    directions,
-                                    &mut part_mut(&mut bufs.product, 0, len),
-                                    (
-                                        &mut bufs.host,
-                                        &mut bufs.host_info,
-                                        &mut bufs.work,
-                                        &bufs.pool,
-                                    ),
-                                    &mut scratch,
-                                    &mut bufs.info,
-                                )?;
-                            }
-                        }
+                        product(
+                            held,
+                            &f,
+                            (job.contraction, floor, s.lwork),
+                            (&mut *p.spare, p.sets),
+                            bufs,
+                            &mut scratch,
+                            (count, dim),
+                        )?;
                         let product = download(held, &bufs.product, len, &mut bufs.host)?;
                         // ⟨t, product(t)⟩ over ḣ̄, Λ̇ and ẏ, each field over
                         // the directions in turn.
@@ -501,6 +548,36 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                         difference += weight * pairing / (12.0 * h);
                     }
                     got.push(difference);
+                }
+                Ask::Share(ref lines) => {
+                    upload(held, &job.h_mo, &mut bufs.h_mo, &mut bufs.host)?;
+                    upload(held, &job.b_mo, &mut bufs.b_mo, &mut bufs.host)?;
+                    upload(held, &job.root, &mut bufs.vector, &mut bufs.host)?;
+                    let stack = |pick: fn(&Line) -> &[f64]| -> Vec<f64> {
+                        lines.iter().flat_map(|l| pick(l).iter().copied()).collect()
+                    };
+                    upload(held, &stack(|l| &l.h), &mut bufs.h_dot, &mut bufs.host)?;
+                    upload(held, &stack(|l| &l.b), &mut bufs.b_dot, &mut bufs.host)?;
+                    upload(held, &stack(|l| &l.c), &mut bufs.c_dot, &mut bufs.host)?;
+                    let count = lines.len();
+                    product(
+                        held,
+                        &f,
+                        (job.contraction, floor, s.lwork),
+                        (&mut *p.spare, p.sets),
+                        bufs,
+                        &mut scratch,
+                        (count, dim),
+                    )?;
+                    let share = n_share(
+                        held.gpu(0),
+                        &f,
+                        part(&bufs.product, 0, count * product_len(&f, dim)),
+                        dim,
+                        &mut bufs.host,
+                    )?;
+                    got.extend(share.rows);
+                    got.extend(share.koo);
                 }
             }
             Ok(())
@@ -567,4 +644,26 @@ pub fn straight_third(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> Thir
 /// If the plan fails.
 pub fn pairing_difference(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> f64 {
     run(p, Lines::new(p, dirs), Ask::Pairing(h))[0]
+}
+
+/// N's share of b^A at `p` along every coordinate's tangent
+/// (`cubic_response::n_share`): its (κ_nr, c) rows and its κ_oo blocks,
+/// a coordinate's column after another.
+///
+/// # Panics
+/// If the plan fails.
+pub fn n_share_at(p: &Point) -> (Vec<f64>, Vec<f64>) {
+    let n3 = p.coordinates();
+    let lines = (0..n3)
+        .map(|x| {
+            let mut d = vec![0.0; n3];
+            d[x] = 1.0;
+            line(p, &d)
+        })
+        .collect();
+    let dirs = vec![0.0; n3];
+    let mut got = run(p, Lines::new(p, (&dirs, &dirs, &dirs)), Ask::Share(lines));
+    let m2 = p.water.n_mo.pow(2);
+    let koo = got.split_off(got.len() - n3 * m2);
+    (got, koo)
 }

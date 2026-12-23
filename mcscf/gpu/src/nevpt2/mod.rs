@@ -95,6 +95,9 @@
 //! - **E_ρ's share of the QD Hessian** ([`hessian_share`]): the CP
 //!   right-hand side at ρ against x and x's coupled product at ρ, x with
 //!   every pair's rotation, for the Hessian.
+//! - **The cubic's multiplier responses** ([`cubic_response`]): b^A's
+//!   shares and the first-order multipliers they give, one submodule a
+//!   piece, for the cubic.
 //! - **The cubic's own parts** ([`cubic`]): the NEVPT2 cubic force
 //!   constants' pieces, one submodule each, for the steps to assemble.
 //! - **The inactive multipliers** ([`zc`]): z^c, one division a core or
@@ -125,6 +128,7 @@
 pub mod adjoint;
 pub mod cubic;
 pub mod cubic_product;
+pub mod cubic_response;
 pub mod divisions;
 pub mod hessian;
 pub mod hessian_product;
