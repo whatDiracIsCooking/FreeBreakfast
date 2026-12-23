@@ -735,6 +735,149 @@ driver, unchanged.
 - **2 PySCF threads per run, 2 runs at a time** on the 4 cores: "Spawning
   on ethylene" found a call slower at 4 threads than at 2 on this box.
 
+## Beside SpawningWithBerry (#5192)
+
+The spawning run of "Spawning on ethylene" set beside the same run in
+SpawningWithBerry (`aims-berry` 0.3.1, commit `c4c2ca794e71`, 2026-08-25,
+<https://github.com/amiel-paz/SpawningWithBerry>), run with its PySCF
+provider in NAC mode. That repository has no licence: it was cloned into
+the gitignored `.temp/spawn/reference_repos/SpawningWithBerry` and run
+there, its numbers are quoted below, and none of its text or code is in
+this tree; the input written for it stays in `.temp/spawn/issue5192/`.
+Its own documents say no independent ensemble has been reproduced with
+it, so a difference below is reported with its likely source, not taken
+as either code's error.
+
+**What was run** (2026-12-23, this 4-core container, PySCF 2.14.0, numpy
+2.5.4, scipy 1.18.1, Python 3.13.14 from the repository's `.venv`, rustc
+1.97.0; every run at 2 PySCF threads and `OMP_NUM_THREADS=2`):
+
+| | This driver | SpawningWithBerry |
+|---|---|---|
+| Command | `spawn --time 150 --every 5 --threads 2 --out …` (release, this tree at `d22c74d0d`) | `python -m aims_berry.cli run aims.in` from its `src/` (`PYTHONPATH`), with the `.venv`'s interpreter; nothing installed |
+| Start | `spawning::beside_seam` | the same geometry (bohr) and momenta, written out to the bit from `beside_seam`, as a file start |
+| Method | SA-2-CASSCF(2,2)/6-31G*, equal weights, RHF start, full coupling (CSF term in) | the same; its ETF default turned off to match |
+| CASSCF tolerances | energy 1e-10, orbital gradient 1e-7, CI 1e-12, then the Newton polish to 1e-10 ("Settings") | energy 1e-10 (set; its default is 1e-8), orbital gradient PySCF's default `sqrt(conv_tol)` = 1e-5, CI PySCF's default, no polish |
+| Masses, widths | `hessian::masses`; C 22.7, H 4.7 bohr⁻² | the same, given explicitly (its own defaults differ: C 30, H 6) |
+| Step | 10 a.u. to t = 150, no step refinement | 10 a.u., the coupling step 10 too, its energy-gate refinement off (`record`) |
+| Spawning | Λ = \|d·v\| ≥ 1e-3, the child at the maximum, back-propagated, repeated spawns, at most 20 TBFs, pair screen 1e-3 | its `projected` metric (\|d·v\|) at 1e-3, the child at the maximum, back-propagated, 20 TBFs, pair screen 1e-3 |
+| Wall time | 573 s (38.2 s a step; 182 evaluations) | 247 s |
+
+The two long runs went at the same time, each on 2 of the 4 cores. A
+third, this driver with `Spawning::repeated` off (a scratch binary over
+`fb_aims_pyscf::spawning`, outside the tree), ran alone afterwards: 222 s,
+64 evaluations.
+
+**The parent**, TBF 0 on S1, at the same steps. Classical trajectories
+do not depend on the amplitudes in either code, so the comparison holds
+past the first spawn too:
+
+| t (a.u.) | max \|Δx\| (bohr) | max \|Δp\| (a.u.) | ΔE_S0 (hartree) | ΔE_S1 (hartree) | `Λ` (aims-berry) |
+|---|---|---|---|---|---|
+| 0 | 0 | 0 | +4.3e-9 | −4.3e-9 | 6.40e-3 |
+| 10 | 2.7e-10 | 7.0e-6 | +4.5e-9 | −4.5e-9 | 8.55e-3 |
+| 20 | 5.3e-8 | 3.0e-5 | +3.3e-8 | −3.3e-8 | 1.43e-2 |
+| 30 | 2.3e-7 | 4.4e-5 | +5.0e-9 | −1.2e-8 | 3.21e-2 |
+| 40 | 3.9e-7 | 4.4e-5 | +1.2e-8 | −2.5e-8 | 5.47e-2 |
+| 100 | 9.4e-7 | 1.9e-5 | −1.8e-8 | −2.7e-8 | 1.16e-3 |
+| 150 | 1.4e-6 | 2.1e-5 | −7.5e-8 | −1.2e-9 | 2.15e-4 |
+
+Δ is this driver less SpawningWithBerry. Until the first spawn (made at
+t = 40 in both) the geometries agree within 3.9e-7 bohr, the momenta
+within 4.4e-5 a.u. and the state energies within 3.3e-8 hartree; both
+classical energies drift by −9.77e-5 hartree over 150 a.u. (within
+2.5e-8 of each other). Against the two CASSCF tolerances: at t = 0, the
+same geometry, the state energies differ by ±4.3e-9 with opposite signs,
+so the averaged energy agrees (it is stationary in the orbitals; the
+energy tolerance, 1e-10 in both, bounds it) and each state's energy
+carries the reference's orbital-gradient residual at first order: 4.3e-9
+is well inside what an orbital gradient of 1e-5 permits, and far outside
+this driver's polished 1e-10. The momentum difference after one step,
+7.0e-6 a.u. over Δt = 10, is a gradient difference of about 7e-7
+hartree/bohr, again of the order a 1e-5 orbital-gradient residual leaves
+in an analytic gradient. So the parents differ by the reference's looser
+CASSCF, carried through the steps, and by nothing else seen.
+
+**The spawn**: the same in both. The coupling region opens at t = 0 (`Λ`
+6.40e-3 above 1e-3) and peaks at t = 40 (`Λ` 5.47e-2), and the one child
+of the region is made there on S0 and propagated back to t = 0. This
+driver makes it as soon as the maximum is seen (t = 50); SpawningWithBerry
+when the region closes (`Λ` under 1e-3 between t = 100 and 110) and then
+replays from t = 0. The children's momenta at t = 40, where they are made:
+
+| | This driver | SpawningWithBerry |
+|---|---|---|
+| \|Δp\| of the kick, child less parent | 1.835534 | 1.835522 |
+| cos of the angle between the kicks | 1 − 1.7e-11 | |
+| Child kinetic energy (hartree) | 0.0232823 | 0.0232823 (the parent's 0.0207473) |
+| Child energy error (hartree) | −1.6e-11 to −3.1e-13 | 0 (as it records) |
+| Child against child, max \|Δp\| at t = 10, 40, 150 | 2.7e-5, 3.7e-5, 6.3e-5 | |
+
+The issue expected the momentum rules to differ (a shift along the
+coupling against a rescaled parallel component). In this driver's code
+(`fb_aims::spawn::adjust`) and in the reference's, the change is the
+same: the momentum moved along `d̂`, by the root of the energy condition
+nearer zero. The two children agree to the parents' own difference.
+
+**Populations** of S0 (over the norm in this driver; SpawningWithBerry's
+norm is 1 to 1e-13 throughout) and the norm:
+
+| t (a.u.) | S0, this driver, one child per region | S0, this driver, repeated spawns | S0, SpawningWithBerry | norm, repeated spawns | TBFs, repeated spawns / SpawningWithBerry |
+|---|---|---|---|---|---|
+| 0 | 0.0000 | 0.0000 | 0.0000 | 1.000000 | 2 / 1 |
+| 10 | 0.0001 | 0.0001 | 0.0001 | 1.000000 | 3 / 2 |
+| 20 | 0.0025 | 0.0235 | 0.0025 | 0.999993 | 3 / 2 |
+| 30 | 0.0390 | 0.0972 | 0.0390 | 1.000059 | 3 / 2 |
+| 40 | 0.3298 | 0.3766 | 0.3297 | 1.000267 | 3 / 2 |
+| 50 | 0.7110 | 0.7331 | 0.7104 | 1.000234 | 3 / 2 |
+| 60 | 0.8158 | 0.8317 | 0.8149 | 1.000191 | 4 / 2 |
+| 80 | 0.8518 | 0.8755 | 0.8505 | 0.999402 | 4 / 2 |
+| 100 | 0.8550 | 0.8835 | 0.8535 | 0.999117 | 5 / 2 |
+| 120 | 0.8549 | 0.8855 | 0.8533 | 0.999095 | 5 / 2 |
+| 150 | 0.8548 | 0.8862 | 0.8531 | 0.999157 | 5 / 2 |
+
+(The TBF counts include the back-propagated child from t = 0; the
+reference's readable output lists its child from t = 10, as it commits it.)
+
+- **Repeated spawning is the large difference.** This driver's default
+  run adds three more S0 children while the region stays open (at t = 10,
+  60 and 90; four refused as frustrated at t = 50 to 80), and they carry
+  0.031 more population to S0 by t = 150, 0.886 against 0.853.
+  SpawningWithBerry makes one child per region. Its norm stays at 1
+  (its Cayley step takes the metric's polar factor); this driver's drifts
+  by 9.05e-4 against its bound of 0.417, and with one child per region it
+  stays at 1 within 4.4e-16, so that drift comes from the repeated
+  children's joins, not from the amplitude step.
+- **With one child per region the populations agree within 1.7e-3**
+  (largest at t = 110: 0.8551 against 0.8534; 1e-4 at t = 40). That is
+  the amplitude step: this driver takes one midpoint exponential of
+  `S⁻¹(H − iṠ)` per 10 a.u. step (`fb_aims::basis`), and
+  SpawningWithBerry splits each step into 32 to 1024 adaptive Cayley
+  substeps; the parents' 4e-5 momentum difference also enters the
+  matrix elements. Which of the two is nearer the converged amplitudes
+  was not measured here; a run of this driver at a smaller Δt would
+  tell.
+
+**Decisions** (#5192):
+
+- **The start is "Spawning on ethylene"'s**, not a Wigner sample of the
+  `aims` binary's example: from the Franck–Condon region one TBF spawns
+  nothing for hundreds of a.u. ("The `aims` binary"), and the issue asks
+  for spawn times, children and populations. The start's geometry and
+  momenta were written for the reference from `beside_seam` itself, with
+  `hessian::masses`' masses and the widths given explicitly, so the two
+  codes start from the same bits.
+- **SA-2, as this driver's run**, not the reference's own ethylene SA-3
+  example: the issue's same method.
+- **The reference's settings that would change the comparison were set
+  to this driver's**: no ETF, its energy tolerance at 1e-10, its
+  step refinement off. Its orbital-gradient tolerance was left at
+  PySCF's default, so the comparison measures the two codes as they
+  converge, and the table reports it against both tolerances.
+- **A third run with repeated spawning off**, outside the tree, to split
+  the population difference between repeated spawning and the amplitude
+  step; no file in the tree changed for it.
+
 ## Build and run
 
 The toolchain is `~/.cargo` from rustup, or the image's `/opt/rust`.
