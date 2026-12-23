@@ -1,0 +1,62 @@
+{
+  "guard": {
+    "zc_pc": [
+      -0.00016587255790927101,
+      -0.00024200328150735393,
+      -0.0002494141151867281,
+      0.001877735982539551
+    ],
+    "zc_sc": [
+      -0.00018094856976714826,
+      -0.0002065491232785539,
+      -0.00016924314620937343,
+      0.0018771941361429242
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/point.json": "c1e8319a6e68fb6d85cbe7a54e28e2724b25f601518ace13643771fd7579ff8d",
+    "tests/data/nevpt2_cubic_point/zc_ladder_pc.npy": "bb2a2d0e3108a95de2bec56589eb3723d94e6cd86a8727c451acd8c10c35efe2",
+    "tests/data/nevpt2_cubic_point/zc_ladder_sc.npy": "bd13180913078a4f56d59bce33c33d5d8f29c4a100c03085ebe68c50b522cb95",
+    "tests/data/nevpt2_cubic_point/zcx_pc.npy": "71c498d1a1b1576188f95984dff2233bd06ad9dd31ff0d91eeaae0c6f6fd14bf",
+    "tests/data/nevpt2_cubic_point/zcx_sc.npy": "73da9bbb6c23e0afccac2b0d8778efa52c57c3920bd99b03cc3f9474c92e08ad"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_zc_device::writes_the_difference_references --test-threads=1",
+    "revision": "b6cfd44d5508-dirty"
+  },
+  "record": {
+    "ladder": {
+      "f_pairs": "core then virtual, p > q, symmetrized",
+      "steps": [
+        1.0,
+        2.0,
+        4.0
+      ]
+    },
+    "pc": {
+      "h": 0.000244140625,
+      "max_bar": 4.796096630064493e-7,
+      "max_zc": 0.001877735982539551,
+      "max_zc_response": 0.0687279978637149,
+      "min_gap": 0.0029954495351398602,
+      "premise": 0.1453429960642409,
+      "resolved": 1214,
+      "visibility": 140216.93576508272,
+      "worst_ratio": 4.053903791269613
+    },
+    "pc_floor": 1e-10,
+    "sc": {
+      "h": 0.000030517578125,
+      "max_bar": 1.0363922128179841e-7,
+      "max_zc": 0.0018771941361429242,
+      "max_zc_response": 0.3978245959910775,
+      "min_gap": 0.0029954495351425248,
+      "premise": 0.10457990425783155,
+      "resolved": 94,
+      "visibility": 242.9764239229087,
+      "worst_ratio": 4.069372527506835
+    },
+    "weights": 52690
+  }
+}
