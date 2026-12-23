@@ -346,3 +346,32 @@ Header keys besides `cases`: `pyscf_version` (not compared),
 `grad_columns`, `cutoffs`, `bars`. Each case: `name`, `z`,
 `coords_bohr`, `nao`, `shells` (each `atom`, `l`, `first_ao`, `norm`),
 `trace_ds`, and the file names and shapes above.
+
+### `kohn_sham`: `kohn_sham.json`, `kohn_sham_<name>_<functional>_dm.npy`
+
+Converged closed-shell Kohn-Sham SCFs for `tests/kohn_sham.rs`, written by
+`tools/grid/reference_kohn_sham.py`, not `reference.py` (whose `--check`
+skips every `kohn_sham*` file), in a few seconds:
+
+```sh
+OMP_NUM_THREADS=1 uv run --group tools python tools/grid/reference_kohn_sham.py
+```
+
+PySCF's density-fitted RKS (`dft.RKS(mol).density_fit`) of `water` and
+`formaldehyde` for `lda_vwn` and `pbe`, over the `ks` golden's basis,
+functionals, SSF grid (at `level` 3) and AO cutoffs, J fitted in the
+tree's cc-pVDZ-JKFIT (`aux_basis_file`), converged to `conv_tol` 1e-12 in
+the energy and `conv_tol_grad` 1e-10. libxc's density threshold is its
+default. The `ks` golden's own D is over the exact J, so it is another
+density.
+
+- `kohn_sham_<name>_<functional>_dm.npy`: (nao, nao), the converged D in
+  the tree's AO order and normalisation, as `ks_<name>_dm.npy` is.
+- Each case of `cases`: `name`, `functional`, `z`, `coords_bohr`, `nao`,
+  `naux`, `n_points`, `energy` (total, hartree), `exc` (E_xc), `cycles`,
+  `dm_file`, and for `pbe` `exact_j_density_gap`, D's largest element
+  difference from `ks_<name>_dm.npy`.
+
+There is no `--check`: on one thread a rerun on the same box writes the
+same bytes (`git diff` is the check), and on more D moves by about 1e-10,
+the SCF's convergence. The bars it is held to are the test's.

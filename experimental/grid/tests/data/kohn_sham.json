@@ -1,0 +1,161 @@
+{
+ "pyscf_version": "2.14.0",
+ "basis_file": "data/basis/cc-pVDZ.json",
+ "aux_basis_file": "data/aux_basis/cc-pVDZ-JKFIT.json",
+ "becke_scheme": "gen_grid.stratmann",
+ "level": 3,
+ "conv_tol": 1e-12,
+ "conv_tol_grad": 1e-10,
+ "functionals": {
+  "lda_vwn": "lda,vwn",
+  "pbe": "pbe,pbe"
+ },
+ "cases": [
+  {
+   "name": "water",
+   "functional": "lda_vwn",
+   "z": [
+    8,
+    1,
+    1
+   ],
+   "coords_bohr": [
+    [
+     0.0,
+     0.0,
+     0.22166487441148175
+    ],
+    [
+     0.0,
+     1.4309006215206648,
+     -0.886659497645927
+    ],
+    [
+     0.0,
+     -1.4309006215206648,
+     -0.886659497645927
+    ]
+   ],
+   "nao": 24,
+   "naux": 116,
+   "n_points": 33698,
+   "energy": -75.85471627392101,
+   "exc": -8.79156977188812,
+   "cycles": 25,
+   "dm_file": "kohn_sham_water_lda_vwn_dm.npy"
+  },
+  {
+   "name": "water",
+   "functional": "pbe",
+   "z": [
+    8,
+    1,
+    1
+   ],
+   "coords_bohr": [
+    [
+     0.0,
+     0.0,
+     0.22166487441148175
+    ],
+    [
+     0.0,
+     1.4309006215206648,
+     -0.886659497645927
+    ],
+    [
+     0.0,
+     -1.4309006215206648,
+     -0.886659497645927
+    ]
+   ],
+   "nao": 24,
+   "naux": 116,
+   "n_points": 33698,
+   "energy": -76.33346952698834,
+   "exc": -9.279622152329704,
+   "cycles": 35,
+   "dm_file": "kohn_sham_water_pbe_dm.npy",
+   "exact_j_density_gap": 7.93e-05
+  },
+  {
+   "name": "formaldehyde",
+   "functional": "lda_vwn",
+   "z": [
+    6,
+    8,
+    1,
+    1
+   ],
+   "coords_bohr": [
+    [
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     2.2771199801008994
+    ],
+    [
+     1.7843375761908096,
+     0.0,
+     -1.1063361700307908
+    ],
+    [
+     -1.7843375761908096,
+     0.0,
+     -1.1063361700307908
+    ]
+   ],
+   "nao": 38,
+   "naux": 186,
+   "n_points": 47816,
+   "energy": -113.5895883910709,
+   "exc": -13.770628545006637,
+   "cycles": 42,
+   "dm_file": "kohn_sham_formaldehyde_lda_vwn_dm.npy"
+  },
+  {
+   "name": "formaldehyde",
+   "functional": "pbe",
+   "z": [
+    6,
+    8,
+    1,
+    1
+   ],
+   "coords_bohr": [
+    [
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     2.2771199801008994
+    ],
+    [
+     1.7843375761908096,
+     0.0,
+     -1.1063361700307908
+    ],
+    [
+     -1.7843375761908096,
+     0.0,
+     -1.1063361700307908
+    ]
+   ],
+   "nao": 38,
+   "naux": 186,
+   "n_points": 47816,
+   "energy": -114.37442241023324,
+   "exc": -14.57503485440331,
+   "cycles": 44,
+   "dm_file": "kohn_sham_formaldehyde_pbe_dm.npy",
+   "exact_j_density_gap": 0.000243
+  }
+ ]
+}
