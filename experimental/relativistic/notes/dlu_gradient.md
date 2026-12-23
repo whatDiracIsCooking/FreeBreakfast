@@ -66,32 +66,38 @@ and normalization, and PySCF's molecular X2C core-Hamiltonian gradient
 **with response** at it, `Σ D ⊙ ∂h_X2C`
 (`x2c.sfx2c1e_grad.hcore_grad_generator`). The test
 `approximation_size_at_the_x2c_density` prints the DLU gradient at the
-same density against it:
+same density against the tree's own molecular X2C gradient with response,
+`x2c_gradient::x2c_gradient` (#5456), and against PySCF's:
 
-| Molecule | n | N | max \|g_DLU − g_X2C\| | relative to largest | largest \|g_X2C\| |
-|----------|---|---|----------------------|---------------------|-------------------|
-| water | 24 | 40 | 1.21e-5 | 2.0e-6 | 5.91 |
-| H2S | 28 | 55 | 3.74e-6 | 5.3e-7 | 7.05 |
-| HBr | 32 | 84 | 2.7e-7 | 2.6e-8 | 10.1 |
+| Molecule | n | N | max \|g_DLU − g_X2C\| | relative to largest | largest \|g_X2C\| | x2c_gradient vs PySCF |
+|----------|---|---|----------------------|---------------------|-------------------|-----------------------|
+| water | 24 | 40 | 1.21e-5 | 2.0e-6 | 5.91 | 9.0e-10 |
+| H2S | 28 | 55 | 3.73e-6 | 5.3e-7 | 7.05 | 1.8e-9 |
+| HBr | 32 | 84 | 2.69e-7 | 2.6e-8 | 10.1 | 2.7e-9 |
 
-(hartree/bohr; the one-electron core Hamiltonian's part of the gradient
-alone, the part the decoupling changes.) Against a gradient tolerance of
-~1e-5 hartree/bohr the DLU's error is at it for water and well under it
-for H2S and HBr. That HBr's is the smallest is not explained here; a
-likely reading is that its gradient is dominated by Br's own block, which
-on one atom the DLU reproduces exactly (`notes/dlu.md`), but this was not
-checked. This compares against **PySCF's** X2C gradient; the comparison
-with the tree's own molecular X2C gradient with response (#5456) waits for
-it: it was not on `origin/main` when this note was written.
+(hartree/bohr; `g_X2C` is the tree's `x2c_gradient`. Against PySCF's
+gradient the DLU's differences are the same to the digits shown, HBr's
+2.66e-7: the tree's X2C gradient and PySCF's agree to ~1e-9, the 1e-9
+rounding of the committed PySCF gradient. These are the one-electron core
+Hamiltonian's part of the gradient alone, the part the decoupling
+changes.) Against a gradient tolerance of ~1e-5 hartree/bohr the DLU's
+error is at it for water and well under it for H2S and HBr. That HBr's is
+the smallest is not explained here; a likely reading is that its gradient
+is dominated by Br's own block, which on one atom the DLU reproduces
+exactly (`notes/dlu.md`), but this was not checked.
 
-**Timing.** The tree's DLU gradient, release, on the cloud container (4
-cores shared with sibling agents, rayon on all of them): `dlu_parts` 4–15
-ms and `dlu_gradient` 4–10 ms per molecule (water, H2S, HBr; debug 40–150
-ms each). PySCF's `sfx2c1e_grad` hcore gradient at the same density, two
-threads: 0.1–0.9 s per molecule across three runs (water 0.09–0.87 s, H2S
-0.35–0.80 s, HBr 0.40–0.65 s, first-call overheads included), a different
-program; the timing against the tree's molecular X2C gradient with
-response on H2S, which the issue asks for, waits for #5456.
+**Timing**, release, on the cloud container (4 cores shared with sibling
+agents, rayon on all of them), at the X2C density. `x2c_gradient` builds
+its own forward parts, so the DLU's like-for-like time is `dlu_parts` plus
+`dlu_gradient`. H2S over five runs: DLU 2.8–4.2 ms (`dlu_parts`) + 3.4–3.8
+ms (`dlu_gradient`) = 6.4–7.9 ms, `x2c_gradient` 12.7–15.5 ms, so the DLU
+gradient takes about half the time. In one run, water was 6.7 ms against
+8.0 ms and HBr 10.0 ms against 32.0 ms. The gap grows with `N`, which fits the
+molecular gradient's response being dense work over the `2N` problem
+that the DLU has no part of (not profiled). At these sizes both take milliseconds, and the
+derivative integrals they share are most of the DLU's time. PySCF's
+`sfx2c1e_grad` hcore gradient took 0.1–0.9 s per molecule on two threads,
+but that is a different program.
 
 ## Runs
 
@@ -115,6 +121,6 @@ release.
 - **`D` is taken whole**, not assumed symmetric: the `T` weight is written
   `X G + G Xᵀ − X G Xᵀ`, correct for any `G`, and the derivative functions
   symmetrize their matrix.
-- **The X2C comparison is PySCF's gradient with response**, so the
-  verdict's number exists before #5456 lands; the comparison and timing
-  against #5456's own gradient is a follow-up.
+- **The X2C comparison is the tree's `x2c_gradient` (#5456)**. PySCF's
+  gradient with response is kept beside it as a check, because it existed
+  before #5456 landed: the two X2C gradients agree to ~1e-9.
