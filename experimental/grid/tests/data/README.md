@@ -226,3 +226,122 @@ at these thresholds, 1e-15 and, for `GGA_C_PBE`, 1e-12). And it evaluates
 at max(σ, `sigma_threshold`²): the s = 0 rows store σ = 0 and are libxc's
 values at σ = `sigma_threshold`² (1e-40, 1e-32), off σ = 0's by `vsigma` × σ, far
 below 1e-12 relative.
+
+### `ks`: `ks.json`, `ks_<name>_*.npy`
+
+Kohn-Sham references for `water` and `formaldehyde` (the geometries above)
+in the **tree's** cc-pVDZ, written by `tools/grid/reference_ks.py`, not
+`reference.py`, under the same 1e-12 comparison:
+
+```sh
+uv run --group tools python tools/grid/reference_ks.py          # rewrite the ks* files
+uv run --group tools python tools/grid/reference_ks.py --check  # compare, 1e-12
+```
+
+`--check` compares only the `ks*` files, and **does not rerun the SCF**: it
+reads D back from the committed `ks_<name>_dm.npy` and regenerates
+everything else from it (write mode, too, computes everything from the D it
+has just written and read back), so every file holds 1e-12 whatever the
+SCF's convergence. The whole run takes seconds (`OMP_NUM_THREADS=1`).
+
+**AO order and normalisation are the tree's.** The basis is read from
+`data/basis/cc-pVDZ.json` as `reference.py`'s `basis_shells` reads it
+(shells in document order, a general contraction one shell per column) and
+handed to PySCF as an explicit basis, one PySCF shell per column; atoms in
+input order, each atom's shells in that order, each shell's 2l + 1
+functions together, m = −l..l (p as x, y, z), the real solid harmonics of
+`fb_basis::solid_harmonic_block`. Each AO is
+`Σ_k c_k N(α_k, l) e^{−α_k r²} × harmonic`, fb-basis'
+`primitive_normalized` scale with the contraction **not renormalised**;
+PySCF renormalises each contracted function to unit norm, so the tree's AO
+is PySCF's times the shell's `norm` = `sqrt(cᵀ S_prim c)` (S_prim the
+overlap of the unit-normalised primitives; the tree's diag(S) is
+`norm²`, and every `norm` here is 1 to within 5.6e-7). AO values and derivatives are PySCF's times `norm`; D is
+PySCF's divided by `norm_μ norm_ν`; V_xc is PySCF's times
+`norm_μ norm_ν`. The generator checks that conversion against its own
+closed-form evaluation of every shell (all ten derivative components, at
+every point) and refuses a difference over 1e-13 relative to the larger of
+the two values and the component's largest over the shell and points
+(`ao_closed_form_worst`; every one is within 6.1e-16).
+
+**The grid** is PySCF's default scheme, each piece passed by name as above,
+with `becke_scheme = gen_grid.stratmann` (the `ssf` golden's partition),
+built by `dft.Grids` (sorted by `arg_group_grids`, no padding:
+`alignment = 0`). The point set is the `ssf` molecular grid's at the same
+level, so `n_points` there and here agree; only the order differs, which
+moves E_xc and V_xc by rounding alone.
+
+**The gradient's scheme is SSF too.** At PySCF 2.14.0
+`grad.rks.grids_response_becke` carries `gen_grid.stratmann`'s cell
+function and its derivative (its `get_smooth_function_derivative` has a
+`stratmann` branch, with Treutler's adjustment applied before the step as
+in `get_partition`), so the gradient golden needs no fallback to
+`Scheme::OriginalBecke`: energies, potentials and gradients share one
+partition.
+
+**Cutoffs**, under `cutoffs` in the header. PySCF's AO value cutoff
+(`grids.cutoff`, default 1e-15), its density pair screening (`ni.cutoff`,
+default 1e-13), the AO mask `get_vxc_full_response` builds
+(`gen_grid.make_mask`, default 1e-15, wrapped to pass the smaller value)
+and libxc's sigma threshold (`xc_func_set_sigma_threshold`) are all set to
+1e-300, and the grid builds no AO mask (`non0tab = None`): none screens
+anything on these grids. **libxc's density threshold cannot be turned
+off**: libxc 7.0.0's PBE returns NaN at ρ ≲ 1e-27, so it is set to
+`libxc_density_threshold` = 1e-24 (from libxc's default of 1e-15) for both
+functionals, and a point below it contributes nothing to E_xc, V_xc or the
+gradient. Each energy row records the points under it
+(`below_threshold_points`) and a bound on the E_xc they drop,
+`below_threshold_bound` = `Σ_g w_g 2.273 C_x ρ_g^{4/3}` (Lieb-Oxford over
+Slater exchange, `C_x = ¾ (3/π)^{1/3}`): at most 5.2e-30 hartree, so a
+consumer computing with no threshold at all agrees with these energies to
+rounding. `dense_exc_difference` (E_xc, absolute) and
+`dense_vxc_difference` (V_xc, relative to its largest element) compare
+`nr_rks` with a dense numpy evaluation from unscreened AOs on the same
+points: every one is 0 or within 1.6e-15, so no PySCF screening is left in.
+
+**The files**, each case's names in its row of `cases`:
+
+- `ks_<name>_dm.npy`: (nao, nao), D, the converged RKS/PBE density matrix
+  (`scf`: `pbe,pbe` on the level-3 SSF grid, `conv_tol` 1e-12, PySCF's
+  default libxc thresholds), in the tree's AOs, `trace(D S)` = `trace_ds`
+  (S the tree's overlap; the generator refuses one off N by 1e-10). A fixed
+  input: nothing relies on it being stationary.
+- `ks_<name>_points.npy`: (200, 3), every `point_stride`-th point of the
+  level-1 molecular grid (`point_level`) in the `molecular` golden's
+  order (atoms in input order, each atom's block in `atomic_points`'
+  order, unsorted), from the first.
+- `ks_<name>_ao.npy`: (10, points, nao), C order, so `[k, p, μ]`: AO μ's
+  derivative k at point p, k in `derivatives` order: value, x, y, z, xx,
+  xy, xz, yy, yz, zz (PySCF's `eval_ao(deriv=2)` order).
+- `ks_<name>_rho.npy`: (points, 5), columns `rho_columns`: ρ, ∂ρ/∂x,
+  ∂ρ/∂y, ∂ρ/∂z, σ = |∇ρ|², from D at those points.
+- `ks_<name>_vxc_<functional>_level<L>.npy`: (nao, nao), V_xc from
+  `numint.nr_rks` at D, for `functionals` `lda_vwn` (`lda,vwn`: Slater +
+  VWN5, libxc 1 and 7) and `pbe` (`pbe,pbe`, libxc 101 and 130) at
+  `xc_levels` 1 and 3. Its row in `energies` (functional outermost, then
+  level): `functional`, `xc_code`, `level`, `n_points`, `electrons` (∫ρ on
+  that grid), `exc` (E_xc), the two dense differences and the threshold's
+  two numbers above, `file`, `shape`.
+- `ks_<name>_grad_<functional>.npy`: (natm, 6), columns `grad_columns`,
+  atoms in input order, at `grad_level` 1, ∂E_xc/∂R_A in hartree/bohr at
+  fixed D with the grid response (`get_vxc_full_response`, the
+  `grid_response=True` path): `weight_*`, the weight-derivative part alone,
+  `Σ_g e(r_g) ∂w_g/∂R_A` (e = ρ ε_xc, the same loop over
+  `grids_response_cc`); `xc_*`, the whole xc contribution: that, the
+  points moving with their atom, and the AOs' own derivative,
+  `2 Σ_{μ on A} Σ_ν (∂V_xc)_{μν} D_{νμ} + excsum_A` as `grad.rks` adds it.
+  Its row in `gradients`: `functional`, `xc_code`, `level`, `file`,
+  `shape`, `translation` (the largest |Σ_A xc| component; the generator
+  refuses one over `bars.translation`, 1e-10, and every one is within
+  2.7e-15), and a central difference of E_xc at fixed D (step
+  `bars.fd_step`, 1e-4 bohr, atom `fd_atom`'s axis `fd_axis`) against the
+  `xc` column, `fd_error` (refused over `bars.fd`, 1e-7; every one is within
+  2.2e-9, the difference's own h² error).
+
+Header keys besides `cases`: `pyscf_version` (not compared),
+`libxc_version` (compared: another libxc is a difference), `basis_file`,
+`becke_scheme`, `gradient_scheme`, `point_level`, `xc_levels`,
+`grad_level`, `scf`, `functionals`, `derivatives`, `rho_columns`,
+`grad_columns`, `cutoffs`, `bars`. Each case: `name`, `z`,
+`coords_bohr`, `nao`, `shells` (each `atom`, `l`, `first_ao`, `norm`),
+`trace_ds`, and the file names and shapes above.
