@@ -1,0 +1,4284 @@
+{
+ "program": "OpenMolcas",
+ "version": "v26.10",
+ "commit": "32a60dfd712fb951e66e775fd4a515b5b65a5ac3",
+ "build": "from source, tag v26.10; conda-forge gcc/gfortran 16.2.0; LINALG=Internal (reference LAPACK 04b044e0), OPENMP=OFF, MPI=OFF, HDF5=ON, CMAKE_BUILD_TYPE=Release",
+ "run": "pymolcas <name>.input, MOLCAS_NPROCS=1, OMP_NUM_THREADS=2, MOLCAS_MEM=2000",
+ "units": "hartree",
+ "references": {
+  "h2o": {
+   "scf_energy": -76.0267720534,
+   "casscf_energies": [
+    -76.07785786
+   ],
+   "natural_occupations": [
+    [
+     1.979079,
+     1.977569,
+     0.021755,
+     0.021596
+    ]
+   ]
+  },
+  "n2": {
+   "scf_energy": -108.9541280136,
+   "casscf_energies": [
+    -109.0900257
+   ],
+   "natural_occupations": [
+    [
+     1.982261,
+     1.941764,
+     1.941764,
+     0.058149,
+     0.058149,
+     0.017912
+    ]
+   ]
+  },
+  "ethylene": {
+   "scf_energy": -78.0397089815,
+   "casscf_energies": [
+    -78.05489109,
+    -77.69053883,
+    -77.50301178
+   ],
+   "natural_occupations": [
+    [
+     1.927078,
+     0.072922
+    ],
+    [
+     1.0,
+     1.0
+    ],
+    [
+     0.072922,
+     1.927078
+    ]
+   ]
+  },
+  "nh2": {
+   "scf_energy": -55.5670915331,
+   "casscf_energies": [
+    -55.57354908
+   ],
+   "natural_occupations": [
+    [
+     1.993964,
+     1.0,
+     0.006036
+    ]
+   ]
+  }
+ },
+ "cases": {
+  "h2o_ipea0": {
+   "reference": "h2o",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 17,
+   "states": [
+    {
+     "reference_energy": -76.0778578571,
+     "e2_non_variational": -0.1525231433,
+     "shift_correction": 0.0,
+     "e2_variational": -0.1525231433,
+     "total_energy": -76.2303810004,
+     "residual_norm": 0.0,
+     "reference_weight": 0.96659,
+     "class_contributions_1e-6": {
+      "VJTU": -9e-05,
+      "VJTI": -0.001566,
+      "ATVX": -0.00514,
+      "AIVX": -0.042447,
+      "VJAI": -0.005932,
+      "BVAT": -0.024206,
+      "BJAT": -0.032178,
+      "BJAI": -0.040965
+     }
+    }
+   ]
+  },
+  "h2o_ipea0_shift": {
+   "reference": "h2o",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 17,
+   "states": [
+    {
+     "reference_energy": -76.0778578571,
+     "e2_non_variational": -0.145945089,
+     "shift_correction": -0.0062611847,
+     "e2_variational": -0.1522062737,
+     "total_energy": -76.2300641308,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.96964,
+     "class_contributions_1e-6": {
+      "VJTU": -8.7e-05,
+      "VJTI": -0.001468,
+      "ATVX": -0.004847,
+      "AIVX": -0.040204,
+      "VJAI": -0.005716,
+      "BVAT": -0.023257,
+      "BJAT": -0.031072,
+      "BJAI": -0.039293
+     }
+    }
+   ]
+  },
+  "h2o_ipea0_imag": {
+   "reference": "h2o",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 17,
+   "states": [
+    {
+     "reference_energy": -76.0778578571,
+     "e2_non_variational": -0.1521870474,
+     "shift_correction": -0.00033508,
+     "e2_variational": -0.1525221274,
+     "total_energy": -76.2303799845,
+     "residual_norm": 0.0,
+     "reference_weight": 0.96676,
+     "class_contributions_1e-6": {
+      "VJTU": -9e-05,
+      "VJTI": -0.001559,
+      "ATVX": -0.005123,
+      "AIVX": -0.042313,
+      "VJAI": -0.005923,
+      "BVAT": -0.024162,
+      "BJAT": -0.032133,
+      "BJAI": -0.040885
+     }
+    }
+   ]
+  },
+  "h2o_ipea0_fc": {
+   "reference": "h2o",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 1,
+   "inactive": 2,
+   "active": 4,
+   "secondary": 17,
+   "states": [
+    {
+     "reference_energy": -76.0778578571,
+     "e2_non_variational": -0.1502089915,
+     "shift_correction": 0.0,
+     "e2_variational": -0.1502089915,
+     "total_energy": -76.2280668486,
+     "residual_norm": 0.0,
+     "reference_weight": 0.96667,
+     "class_contributions_1e-6": {
+      "VJTU": -5e-05,
+      "VJTI": -0.001389,
+      "ATVX": -0.005141,
+      "AIVX": -0.041977,
+      "VJAI": -0.005379,
+      "BVAT": -0.024206,
+      "BJAT": -0.031779,
+      "BJAI": -0.040289
+     }
+    }
+   ]
+  },
+  "h2o_ipea025": {
+   "reference": "h2o",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 17,
+   "states": [
+    {
+     "reference_energy": -76.0778578571,
+     "e2_non_variational": -0.1519413134,
+     "shift_correction": 0.0,
+     "e2_variational": -0.1519413134,
+     "total_energy": -76.2297991704,
+     "residual_norm": 0.0,
+     "reference_weight": 0.96695,
+     "class_contributions_1e-6": {
+      "VJTU": -8.8e-05,
+      "VJTI": -0.001554,
+      "ATVX": -0.005002,
+      "AIVX": -0.042114,
+      "VJAI": -0.005926,
+      "BVAT": -0.024129,
+      "BJAT": -0.032164,
+      "BJAI": -0.040964
+     }
+    }
+   ]
+  },
+  "h2o_ipea025_shift": {
+   "reference": "h2o",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 17,
+   "states": [
+    {
+     "reference_energy": -76.0778578571,
+     "e2_non_variational": -0.1454330437,
+     "shift_correction": -0.0061979544,
+     "e2_variational": -0.1516309981,
+     "total_energy": -76.2294888552,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.96994,
+     "class_contributions_1e-6": {
+      "VJTU": -8.6e-05,
+      "VJTI": -0.001458,
+      "ATVX": -0.004724,
+      "AIVX": -0.039916,
+      "VJAI": -0.00571,
+      "BVAT": -0.023188,
+      "BJAT": -0.031057,
+      "BJAI": -0.039293
+     }
+    }
+   ]
+  },
+  "h2o_ipea025_imag": {
+   "reference": "h2o",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 17,
+   "states": [
+    {
+     "reference_energy": -76.0778578571,
+     "e2_non_variational": -0.1516122869,
+     "shift_correction": -0.0003280597,
+     "e2_variational": -0.1519403466,
+     "total_energy": -76.2297982037,
+     "residual_norm": 0.0,
+     "reference_weight": 0.96712,
+     "class_contributions_1e-6": {
+      "VJTU": -8.8e-05,
+      "VJTI": -0.001547,
+      "ATVX": -0.004985,
+      "AIVX": -0.041985,
+      "VJAI": -0.005917,
+      "BVAT": -0.024086,
+      "BJAT": -0.032119,
+      "BJAI": -0.040884
+     }
+    }
+   ]
+  },
+  "n2_ipea0": {
+   "reference": "n2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 4,
+   "active": 6,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -109.0900257024,
+     "e2_non_variational": -0.168588649,
+     "shift_correction": 0.0,
+     "e2_variational": -0.168588649,
+     "total_energy": -109.2586143514,
+     "residual_norm": 0.0,
+     "reference_weight": 0.95603,
+     "class_contributions_1e-6": {
+      "VJTU": -0.002039,
+      "VJTI": -0.008241,
+      "ATVX": -0.006009,
+      "AIVX": -0.052322,
+      "VJAI": -0.0078,
+      "BVAT": -0.049297,
+      "BJAT": -0.024515,
+      "BJAI": -0.018366
+     }
+    }
+   ]
+  },
+  "n2_ipea0_shift": {
+   "reference": "n2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 4,
+   "active": 6,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -109.0900257024,
+     "e2_non_variational": -0.1599279877,
+     "shift_correction": -0.0081581245,
+     "e2_variational": -0.1680861121,
+     "total_energy": -109.2581118145,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.96081,
+     "class_contributions_1e-6": {
+      "VJTU": -0.001906,
+      "VJTI": -0.00752,
+      "ATVX": -0.005726,
+      "AIVX": -0.049434,
+      "VJAI": -0.007431,
+      "BVAT": -0.046996,
+      "BJAT": -0.023334,
+      "BJAI": -0.017581
+     }
+    }
+   ]
+  },
+  "n2_ipea0_imag": {
+   "reference": "n2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "frozen": 0,
+   "inactive": 4,
+   "active": 6,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -109.0900257024,
+     "e2_non_variational": -0.1680577636,
+     "shift_correction": -0.000528345,
+     "e2_variational": -0.1685861086,
+     "total_energy": -109.258611811,
+     "residual_norm": 0.0,
+     "reference_weight": 0.95636,
+     "class_contributions_1e-6": {
+      "VJTU": -0.00203,
+      "VJTI": -0.008171,
+      "ATVX": -0.005991,
+      "AIVX": -0.052137,
+      "VJAI": -0.00778,
+      "BVAT": -0.049171,
+      "BJAT": -0.024449,
+      "BJAI": -0.018328
+     }
+    }
+   ]
+  },
+  "n2_ipea0_fc": {
+   "reference": "n2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 2,
+   "inactive": 2,
+   "active": 6,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -109.0900257024,
+     "e2_non_variational": -0.1643470372,
+     "shift_correction": 0.0,
+     "e2_variational": -0.1643470372,
+     "total_energy": -109.2543727396,
+     "residual_norm": 0.0,
+     "reference_weight": 0.95622,
+     "class_contributions_1e-6": {
+      "VJTU": -0.00191,
+      "VJTI": -0.007815,
+      "ATVX": -0.006005,
+      "AIVX": -0.051179,
+      "VJAI": -0.006857,
+      "BVAT": -0.049283,
+      "BJAT": -0.023478,
+      "BJAI": -0.01782
+     }
+    }
+   ]
+  },
+  "n2_ipea025": {
+   "reference": "n2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 4,
+   "active": 6,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -109.0900257024,
+     "e2_non_variational": -0.1671530119,
+     "shift_correction": 0.0,
+     "e2_variational": -0.1671530119,
+     "total_energy": -109.2571787143,
+     "residual_norm": 0.0,
+     "reference_weight": 0.957,
+     "class_contributions_1e-6": {
+      "VJTU": -0.002011,
+      "VJTI": -0.008053,
+      "ATVX": -0.005865,
+      "AIVX": -0.051683,
+      "VJAI": -0.007775,
+      "BVAT": -0.04895,
+      "BJAT": -0.024453,
+      "BJAI": -0.018364
+     }
+    }
+   ]
+  },
+  "n2_ipea025_shift": {
+   "reference": "n2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 4,
+   "active": 6,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -109.0900257024,
+     "e2_non_variational": -0.1586818471,
+     "shift_correction": -0.0079894091,
+     "e2_variational": -0.1666712562,
+     "total_energy": -109.2566969585,
+     "residual_norm": 0.0,
+     "reference_weight": 0.96159,
+     "class_contributions_1e-6": {
+      "VJTU": -0.001882,
+      "VJTI": -0.007367,
+      "ATVX": -0.005598,
+      "AIVX": -0.048883,
+      "VJAI": -0.00741,
+      "BVAT": -0.046686,
+      "BJAT": -0.023276,
+      "BJAI": -0.017579
+     }
+    }
+   ]
+  },
+  "n2_ipea025_imag": {
+   "reference": "n2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "frozen": 0,
+   "inactive": 4,
+   "active": 6,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -109.0900257024,
+     "e2_non_variational": -0.1666451716,
+     "shift_correction": -0.0005055628,
+     "e2_variational": -0.1671507344,
+     "total_energy": -109.2571764367,
+     "residual_norm": 0.0,
+     "reference_weight": 0.95731,
+     "class_contributions_1e-6": {
+      "VJTU": -0.002003,
+      "VJTI": -0.007988,
+      "ATVX": -0.005849,
+      "AIVX": -0.051509,
+      "VJAI": -0.007756,
+      "BVAT": -0.048827,
+      "BJAT": -0.024388,
+      "BJAI": -0.018325
+     }
+    }
+   ]
+  },
+  "ethylene_xms_ipea0": {
+   "reference": "ethylene",
+   "type": "XMS-CASPT2",
+   "fock_operator": "state-average",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2851997445,
+     "shift_correction": 0.0,
+     "e2_variational": -0.2851997445,
+     "total_energy": -78.3400908384,
+     "residual_norm": 0.0,
+     "reference_weight": 0.90315,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.002008,
+      "ATVX": -0.005424,
+      "AIVX": -0.038656,
+      "VJAI": -0.008863,
+      "BVAT": -0.010916,
+      "BJAT": -0.057752,
+      "BJAI": -0.161581
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3330715276,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3330715276,
+     "total_energy": -78.0236103547,
+     "residual_norm": 0.0,
+     "reference_weight": 0.868,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003684,
+      "ATVX": -0.00585,
+      "AIVX": -0.070747,
+      "VJAI": -0.010467,
+      "BVAT": -0.018088,
+      "BJAT": -0.062657,
+      "BJAI": -0.161578
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.3254083904,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3254083904,
+     "total_energy": -77.8284201704,
+     "residual_norm": 0.0,
+     "reference_weight": 0.8614,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.004531,
+      "ATVX": -0.013627,
+      "AIVX": -0.053227,
+      "VJAI": -0.011962,
+      "BVAT": -0.013342,
+      "BJAT": -0.067143,
+      "BJAI": -0.161577
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.31996877,
+     null,
+     -78.02361035
+    ],
+    [
+     -0.0,
+     -78.02361035,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98984456,
+     -0.0,
+     -0.14215396
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14215396,
+     -0.0,
+     0.98984456
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.9987756,
+     -0.0,
+     0.04947011
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04947011,
+     -0.0,
+     0.9987756
+    ]
+   ],
+   "energies": [
+    -78.32989647,
+    -78.02361035,
+    -77.83861454
+   ]
+  },
+  "ethylene_xms_ipea0_shift": {
+   "reference": "ethylene",
+   "type": "XMS-CASPT2",
+   "fock_operator": "state-average",
+   "ipea": 0.0,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.265485126,
+     "shift_correction": -0.0181414263,
+     "e2_variational": -0.2836265523,
+     "total_energy": -78.3385176462,
+     "residual_norm": 0.0,
+     "reference_weight": 0.91684,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001789,
+      "ATVX": -0.004728,
+      "AIVX": -0.034536,
+      "VJAI": -0.008274,
+      "BVAT": -0.010039,
+      "BJAT": -0.053868,
+      "BJAI": -0.15225
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3059282974,
+     "shift_correction": -0.0243137285,
+     "e2_variational": -0.3302420258,
+     "total_energy": -78.0207808529,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.89161,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003248,
+      "ATVX": -0.004944,
+      "AIVX": -0.061141,
+      "VJAI": -0.009744,
+      "BVAT": -0.01645,
+      "BJAT": -0.058153,
+      "BJAI": -0.152248
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.2972961867,
+     "shift_correction": -0.0247514389,
+     "e2_variational": -0.3220476256,
+     "total_energy": -77.8250594055,
+     "residual_norm": 0.0,
+     "reference_weight": 0.88987,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003934,
+      "ATVX": -0.010658,
+      "AIVX": -0.045313,
+      "VJAI": -0.011126,
+      "BVAT": -0.011905,
+      "BJAT": -0.062115,
+      "BJAI": -0.152246
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.31839558,
+     null,
+     -78.02078085
+    ],
+    [
+     -0.0,
+     -78.02078085,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98870613,
+     -0.0,
+     -0.14986721
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14986721,
+     -0.0,
+     0.98870613
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99913095,
+     -0.0,
+     0.04168141
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04168141,
+     -0.0,
+     0.99913095
+    ]
+   ],
+   "energies": [
+    -78.32952394,
+    -78.02078085,
+    -77.83405311
+   ]
+  },
+  "ethylene_xms_ipea0_imag": {
+   "reference": "ethylene",
+   "type": "XMS-CASPT2",
+   "fock_operator": "state-average",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2833078603,
+     "shift_correction": -0.0018691064,
+     "e2_variational": -0.2851769668,
+     "total_energy": -78.3400680607,
+     "residual_norm": 0.0,
+     "reference_weight": 0.90474,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001977,
+      "ATVX": -0.005306,
+      "AIVX": -0.038063,
+      "VJAI": -0.008816,
+      "BVAT": -0.010825,
+      "BJAT": -0.057428,
+      "BJAI": -0.160893
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3294110824,
+     "shift_correction": -0.0035425631,
+     "e2_variational": -0.3329536455,
+     "total_energy": -78.0234924725,
+     "residual_norm": 0.0,
+     "reference_weight": 0.87248,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003615,
+      "ATVX": -0.005631,
+      "AIVX": -0.068739,
+      "VJAI": -0.010408,
+      "BVAT": -0.017885,
+      "BJAT": -0.062243,
+      "BJAI": -0.16089
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.320794166,
+     "shift_correction": -0.0043186592,
+     "e2_variational": -0.3251128252,
+     "total_energy": -77.8281246051,
+     "residual_norm": 0.0,
+     "reference_weight": 0.86899,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.004412,
+      "ATVX": -0.012444,
+      "AIVX": -0.051408,
+      "VJAI": -0.011893,
+      "BVAT": -0.013089,
+      "BJAT": -0.066659,
+      "BJAI": -0.160888
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.31994599,
+     null,
+     -78.02349247
+    ],
+    [
+     -0.0,
+     -78.02349247,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98962601,
+     -0.0,
+     -0.14366752
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14366752,
+     -0.0,
+     0.98962601
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99885009,
+     -0.0,
+     0.04794267
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04794267,
+     -0.0,
+     0.99885009
+    ]
+   ],
+   "energies": [
+    -78.33010125,
+    -78.02349247,
+    -77.83809142
+   ]
+  },
+  "ethylene_xms_ipea0_fc": {
+   "reference": "ethylene",
+   "type": "XMS-CASPT2",
+   "fock_operator": "state-average",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 2,
+   "inactive": 5,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2801394183,
+     "shift_correction": 0.0,
+     "e2_variational": -0.2801394183,
+     "total_energy": -78.3350305122,
+     "residual_norm": 0.0,
+     "reference_weight": 0.9034,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001984,
+      "ATVX": -0.005424,
+      "AIVX": -0.038542,
+      "VJAI": -0.008634,
+      "BVAT": -0.010916,
+      "BJAT": -0.057136,
+      "BJAI": -0.157504
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3279869766,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3279869766,
+     "total_energy": -78.0185258037,
+     "residual_norm": 0.0,
+     "reference_weight": 0.86823,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003631,
+      "ATVX": -0.00585,
+      "AIVX": -0.070651,
+      "VJAI": -0.010221,
+      "BVAT": -0.018088,
+      "BJAT": -0.062044,
+      "BJAI": -0.157501
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.3203044039,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3203044039,
+     "total_energy": -77.8233161838,
+     "residual_norm": 0.0,
+     "reference_weight": 0.86163,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.004499,
+      "ATVX": -0.013627,
+      "AIVX": -0.053105,
+      "VJAI": -0.011699,
+      "BVAT": -0.013342,
+      "BJAT": -0.066533,
+      "BJAI": -0.1575
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -7.65559528,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -7.41843242,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -7.18126956
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.31490844,
+     null,
+     -78.0185258
+    ],
+    [
+     -0.0,
+     -78.0185258,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98983959,
+     -0.0,
+     -0.14218853
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14218853,
+     -0.0,
+     0.98983959
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99877733,
+     -0.0,
+     0.04943523
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04943523,
+     -0.0,
+     0.99877733
+    ]
+   ],
+   "energies": [
+    -78.3248421,
+    -78.0185258,
+    -77.8335046
+   ]
+  },
+  "ethylene_xms_ipea025": {
+   "reference": "ethylene",
+   "type": "XMS-CASPT2",
+   "fock_operator": "state-average",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2847977973,
+     "shift_correction": 0.0,
+     "e2_variational": -0.2847977973,
+     "total_energy": -78.3396888912,
+     "residual_norm": 0.0,
+     "reference_weight": 0.90363,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.002008,
+      "ATVX": -0.005311,
+      "AIVX": -0.038352,
+      "VJAI": -0.008863,
+      "BVAT": -0.010918,
+      "BJAT": -0.057765,
+      "BJAI": -0.161581
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.320169854,
+     "shift_correction": 0.0,
+     "e2_variational": -0.320169854,
+     "total_energy": -78.0107086811,
+     "residual_norm": 0.0,
+     "reference_weight": 0.88163,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003156,
+      "ATVX": -0.005246,
+      "AIVX": -0.064342,
+      "VJAI": -0.010001,
+      "BVAT": -0.016089,
+      "BJAT": -0.059757,
+      "BJAI": -0.161578
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.3248820407,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3248820407,
+     "total_energy": -77.8278938206,
+     "residual_norm": 0.0,
+     "reference_weight": 0.86213,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.004531,
+      "ATVX": -0.013434,
+      "AIVX": -0.052903,
+      "VJAI": -0.011962,
+      "BVAT": -0.013338,
+      "BJAT": -0.067136,
+      "BJAI": -0.161577
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.31956682,
+     null,
+     -78.01070868
+    ],
+    [
+     -0.0,
+     -78.01070868,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98994037,
+     -0.0,
+     -0.14148524
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14148524,
+     -0.0,
+     0.98994037
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99874196,
+     -0.0,
+     0.05014483
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.05014483,
+     -0.0,
+     0.99874196
+    ]
+   ],
+   "energies": [
+    -78.32940005,
+    -78.01070868,
+    -77.83818267
+   ]
+  },
+  "ethylene_xms_ipea025_shift": {
+   "reference": "ethylene",
+   "type": "XMS-CASPT2",
+   "fock_operator": "state-average",
+   "ipea": 0.25,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2651770465,
+     "shift_correction": -0.0180656963,
+     "e2_variational": -0.2832427428,
+     "total_energy": -78.3381338367,
+     "residual_norm": 0.0,
+     "reference_weight": 0.91715,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001789,
+      "ATVX": -0.00464,
+      "AIVX": -0.034306,
+      "VJAI": -0.008274,
+      "BVAT": -0.010041,
+      "BJAT": -0.053877,
+      "BJAI": -0.15225
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.2958736279,
+     "shift_correction": -0.0220348605,
+     "e2_variational": -0.3179084885,
+     "total_energy": -78.0084473156,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.90076,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.002834,
+      "ATVX": -0.004519,
+      "AIVX": -0.056447,
+      "VJAI": -0.009341,
+      "BVAT": -0.014805,
+      "BJAT": -0.055679,
+      "BJAI": -0.152248
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.296919837,
+     "shift_correction": -0.0246374448,
+     "e2_variational": -0.3215572819,
+     "total_energy": -77.8245690618,
+     "residual_norm": 0.0,
+     "reference_weight": 0.89032,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003934,
+      "ATVX": -0.010531,
+      "AIVX": -0.045069,
+      "VJAI": -0.011126,
+      "BVAT": -0.011902,
+      "BJAT": -0.062111,
+      "BJAI": -0.152246
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.31801177,
+     null,
+     -78.00844732
+    ],
+    [
+     -0.0,
+     -78.00844732,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98877667,
+     -0.0,
+     -0.14940114
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14940114,
+     -0.0,
+     0.98877667
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99911119,
+     -0.0,
+     0.04215236
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04215236,
+     -0.0,
+     0.99911119
+    ]
+   ],
+   "energies": [
+    -78.32907028,
+    -78.00844732,
+    -77.83363262
+   ]
+  },
+  "ethylene_xms_ipea025_imag": {
+   "reference": "ethylene",
+   "type": "XMS-CASPT2",
+   "fock_operator": "state-average",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2829323707,
+     "shift_correction": -0.0018438999,
+     "e2_variational": -0.2847762706,
+     "total_energy": -78.3396673646,
+     "residual_norm": 0.0,
+     "reference_weight": 0.90517,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001977,
+      "ATVX": -0.005199,
+      "AIVX": -0.037781,
+      "VJAI": -0.008816,
+      "BVAT": -0.010827,
+      "BJAT": -0.057439,
+      "BJAI": -0.160893
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3173446853,
+     "shift_correction": -0.0027631933,
+     "e2_variational": -0.3201078786,
+     "total_energy": -78.0106467056,
+     "residual_norm": 0.0,
+     "reference_weight": 0.88459,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003114,
+      "ATVX": -0.005097,
+      "AIVX": -0.062929,
+      "VJAI": -0.009949,
+      "BVAT": -0.015957,
+      "BJAT": -0.059408,
+      "BJAI": -0.16089
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.3203224015,
+     "shift_correction": -0.0042681637,
+     "e2_variational": -0.3245905652,
+     "total_energy": -77.8276023451,
+     "residual_norm": 0.0,
+     "reference_weight": 0.86962,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.004412,
+      "ATVX": -0.012281,
+      "AIVX": -0.051109,
+      "VJAI": -0.011893,
+      "BVAT": -0.013086,
+      "BJAT": -0.066653,
+      "BJAI": -0.160888
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.31954529,
+     null,
+     -78.01064671
+    ],
+    [
+     -0.0,
+     -78.01064671,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.9897115,
+     -0.0,
+     -0.14307739
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14307739,
+     -0.0,
+     0.9897115
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99882132,
+     -0.0,
+     0.04853827
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04853827,
+     -0.0,
+     0.99882132
+    ]
+   ],
+   "energies": [
+    -78.32961634,
+    -78.01064671,
+    -77.83765337
+   ]
+  },
+  "ethylene_xdw_ipea0": {
+   "reference": "ethylene",
+   "type": "XDW-CASPT2",
+   "fock_operator": "dynamically weighted",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "dw_type": 1,
+   "dw_exponent": 50.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2730206709,
+     "shift_correction": 0.0,
+     "e2_variational": -0.2730206709,
+     "total_energy": -78.3279117649,
+     "residual_norm": 0.0,
+     "reference_weight": 0.91321,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001708,
+      "ATVX": -0.004211,
+      "AIVX": -0.033189,
+      "VJAI": -0.008414,
+      "BVAT": -0.009604,
+      "BJAT": -0.054592,
+      "BJAI": -0.161302
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3322675912,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3322675912,
+     "total_energy": -78.0228064183,
+     "residual_norm": 0.0,
+     "reference_weight": 0.87006,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003688,
+      "ATVX": -0.005858,
+      "AIVX": -0.069883,
+      "VJAI": -0.010447,
+      "BVAT": -0.018125,
+      "BJAT": -0.062701,
+      "BJAI": -0.161567
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.3067246376,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3067246376,
+     "total_energy": -77.8097364175,
+     "residual_norm": 0.0,
+     "reference_weight": 0.88682,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003762,
+      "ATVX": -0.009547,
+      "AIVX": -0.04469,
+      "VJAI": -0.011395,
+      "BVAT": -0.011838,
+      "BJAT": -0.064242,
+      "BJAI": -0.16125
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "dwgt": [
+    [
+     0.99733251,
+     0.00213981,
+     1.66e-06
+    ],
+    [
+     0.00266542,
+     0.80066069,
+     0.19762205
+    ],
+    [
+     2.06e-06,
+     0.1971995,
+     0.80237629
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30778969,
+     null,
+     -78.02280642
+    ],
+    [
+     -0.0,
+     -78.02280642,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98871651,
+     -0.0,
+     -0.14979873
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14979873,
+     -0.0,
+     0.98871651
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99912806,
+     -0.0,
+     0.04175061
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04175061,
+     -0.0,
+     0.99912806
+    ]
+   ],
+   "energies": [
+    -78.31901824,
+    -78.02280642,
+    -77.81862995
+   ]
+  },
+  "ethylene_xdw_ipea0_shift": {
+   "reference": "ethylene",
+   "type": "XDW-CASPT2",
+   "fock_operator": "dynamically weighted",
+   "ipea": 0.0,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "dw_type": 1,
+   "dw_exponent": 50.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.255398424,
+     "shift_correction": -0.0163486141,
+     "e2_variational": -0.2717470381,
+     "total_energy": -78.326638132,
+     "residual_norm": 0.0,
+     "reference_weight": 0.92443,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001549,
+      "ATVX": -0.003778,
+      "AIVX": -0.030116,
+      "VJAI": -0.007883,
+      "BVAT": -0.008929,
+      "BJAT": -0.051124,
+      "BJAI": -0.152019
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3055027062,
+     "shift_correction": -0.0240583197,
+     "e2_variational": -0.3295610259,
+     "total_energy": -78.020099853,
+     "residual_norm": 0.0,
+     "reference_weight": 0.89262,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003251,
+      "ATVX": -0.004959,
+      "AIVX": -0.06065,
+      "VJAI": -0.009727,
+      "BVAT": -0.016481,
+      "BJAT": -0.058195,
+      "BJAI": -0.152239
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.2836056514,
+     "shift_correction": -0.0209868718,
+     "e2_variational": -0.3045925232,
+     "total_energy": -77.8076043031,
+     "residual_norm": 0.0,
+     "reference_weight": 0.90503,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003351,
+      "ATVX": -0.008072,
+      "AIVX": -0.039132,
+      "VJAI": -0.010635,
+      "BVAT": -0.010745,
+      "BJAT": -0.059687,
+      "BJAI": -0.151984
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "dwgt": [
+    [
+     0.99733251,
+     0.00213981,
+     1.66e-06
+    ],
+    [
+     0.00266542,
+     0.80066069,
+     0.19762205
+    ],
+    [
+     2.06e-06,
+     0.1971995,
+     0.80237629
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30651606,
+     null,
+     -78.02009985
+    ],
+    [
+     -0.0,
+     -78.02009985,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98785822,
+     -0.0,
+     -0.15535807
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.15535807,
+     -0.0,
+     0.98785822
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99934711,
+     -0.0,
+     0.03612967
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.03612967,
+     -0.0,
+     0.99934711
+    ]
+   ],
+   "energies": [
+    -78.31865833,
+    -78.02009985,
+    -77.81558411
+   ]
+  },
+  "ethylene_xdw_ipea0_imag": {
+   "reference": "ethylene",
+   "type": "XDW-CASPT2",
+   "fock_operator": "dynamically weighted",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "dw_type": 1,
+   "dw_exponent": 50.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2715128008,
+     "shift_correction": -0.00149444,
+     "e2_variational": -0.2730072408,
+     "total_energy": -78.3278983348,
+     "residual_norm": 0.0,
+     "reference_weight": 0.91433,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001689,
+      "ATVX": -0.004155,
+      "AIVX": -0.032808,
+      "VJAI": -0.008374,
+      "BVAT": -0.009545,
+      "BJAT": -0.05432,
+      "BJAI": -0.160622
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3288135727,
+     "shift_correction": -0.0033592001,
+     "e2_variational": -0.3321727728,
+     "total_energy": -78.0227115999,
+     "residual_norm": 0.0,
+     "reference_weight": 0.87403,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003619,
+      "ATVX": -0.005648,
+      "AIVX": -0.068071,
+      "VJAI": -0.010388,
+      "BVAT": -0.017921,
+      "BJAT": -0.062288,
+      "BJAI": -0.160879
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.3040553818,
+     "shift_correction": -0.0026120123,
+     "e2_variational": -0.3066673941,
+     "total_energy": -77.809679174,
+     "residual_norm": 0.0,
+     "reference_weight": 0.88961,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.0037,
+      "ATVX": -0.009206,
+      "AIVX": -0.043705,
+      "VJAI": -0.011335,
+      "BVAT": -0.011696,
+      "BJAT": -0.06384,
+      "BJAI": -0.160574
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "dwgt": [
+    [
+     0.99733251,
+     0.00213981,
+     1.66e-06
+    ],
+    [
+     0.00266542,
+     0.80066069,
+     0.19762205
+    ],
+    [
+     2.06e-06,
+     0.1971995,
+     0.80237629
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30777626,
+     null,
+     -78.0227116
+    ],
+    [
+     -0.0,
+     -78.0227116,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98858653,
+     -0.0,
+     -0.15065412
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.15065412,
+     -0.0,
+     0.98858653
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99916381,
+     -0.0,
+     0.04088613
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04088613,
+     -0.0,
+     0.99916381
+    ]
+   ],
+   "energies": [
+    -78.31914057,
+    -78.0227116,
+    -77.81843694
+   ]
+  },
+  "ethylene_xdw_ipea0_fc": {
+   "reference": "ethylene",
+   "type": "XDW-CASPT2",
+   "fock_operator": "dynamically weighted",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "dw_type": 1,
+   "dw_exponent": 50.0,
+   "frozen": 2,
+   "inactive": 5,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2679798083,
+     "shift_correction": 0.0,
+     "e2_variational": -0.2679798083,
+     "total_energy": -78.3228709022,
+     "residual_norm": 0.0,
+     "reference_weight": 0.91346,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001684,
+      "ATVX": -0.004212,
+      "AIVX": -0.033082,
+      "VJAI": -0.008188,
+      "BVAT": -0.009604,
+      "BJAT": -0.053982,
+      "BJAI": -0.157227
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.327183263,
+     "shift_correction": 0.0,
+     "e2_variational": -0.327183263,
+     "total_energy": -78.0177220901,
+     "residual_norm": 0.0,
+     "reference_weight": 0.8703,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003636,
+      "ATVX": -0.005858,
+      "AIVX": -0.069786,
+      "VJAI": -0.010201,
+      "BVAT": -0.018125,
+      "BJAT": -0.062087,
+      "BJAI": -0.15749
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.30163856,
+     "shift_correction": 0.0,
+     "e2_variational": -0.30163856,
+     "total_energy": -77.8046503399,
+     "residual_norm": 0.0,
+     "reference_weight": 0.88706,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003731,
+      "ATVX": -0.009547,
+      "AIVX": -0.044572,
+      "VJAI": -0.011135,
+      "BVAT": -0.011838,
+      "BJAT": -0.063638,
+      "BJAI": -0.157178
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -7.65559528,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -7.41843242,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -7.18126956
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "dwgt": [
+    [
+     0.99733251,
+     0.00213981,
+     1.66e-06
+    ],
+    [
+     0.00266542,
+     0.80066069,
+     0.19762205
+    ],
+    [
+     2.06e-06,
+     0.1971995,
+     0.80237629
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30274883,
+     null,
+     -78.01772209
+    ],
+    [
+     -0.0,
+     -78.01772209,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98871141,
+     -0.0,
+     -0.14983243
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14983243,
+     -0.0,
+     0.98871141
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99912949,
+     -0.0,
+     0.04171655
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04171655,
+     -0.0,
+     0.99912949
+    ]
+   ],
+   "energies": [
+    -78.31398373,
+    -78.01772209,
+    -77.81353751
+   ]
+  },
+  "ethylene_xdw_ipea025": {
+   "reference": "ethylene",
+   "type": "XDW-CASPT2",
+   "fock_operator": "dynamically weighted",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "dw_type": 1,
+   "dw_exponent": 50.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2726925364,
+     "shift_correction": 0.0,
+     "e2_variational": -0.2726925364,
+     "total_energy": -78.3275836304,
+     "residual_norm": 0.0,
+     "reference_weight": 0.91358,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001708,
+      "ATVX": -0.004122,
+      "AIVX": -0.032912,
+      "VJAI": -0.008414,
+      "BVAT": -0.009605,
+      "BJAT": -0.054597,
+      "BJAI": -0.161334
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3196287694,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3196287694,
+     "total_energy": -78.0101675965,
+     "residual_norm": 0.0,
+     "reference_weight": 0.88293,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.00316,
+      "ATVX": -0.00526,
+      "AIVX": -0.063742,
+      "VJAI": -0.009982,
+      "BVAT": -0.016119,
+      "BJAT": -0.0598,
+      "BJAI": -0.161567
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.3063643738,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3063643738,
+     "total_energy": -77.8093761538,
+     "residual_norm": 0.0,
+     "reference_weight": 0.88726,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003762,
+      "ATVX": -0.009415,
+      "AIVX": -0.04441,
+      "VJAI": -0.011395,
+      "BVAT": -0.011841,
+      "BJAT": -0.064264,
+      "BJAI": -0.161276
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "dwgt": [
+    [
+     0.99733251,
+     0.00213981,
+     1.66e-06
+    ],
+    [
+     0.00266542,
+     0.80066069,
+     0.19762205
+    ],
+    [
+     2.06e-06,
+     0.1971995,
+     0.80237629
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30746156,
+     null,
+     -78.0101676
+    ],
+    [
+     -0.0,
+     -78.0101676,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98878763,
+     -0.0,
+     -0.14932855
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14932855,
+     -0.0,
+     0.98878763
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.9991081,
+     -0.0,
+     0.04222572
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04222572,
+     -0.0,
+     0.9991081
+    ]
+   ],
+   "energies": [
+    -78.31861719,
+    -78.0101676,
+    -77.81834259
+   ]
+  },
+  "ethylene_xdw_ipea025_shift": {
+   "reference": "ethylene",
+   "type": "XDW-CASPT2",
+   "fock_operator": "dynamically weighted",
+   "ipea": 0.25,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "dw_type": 1,
+   "dw_exponent": 50.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2551425983,
+     "shift_correction": -0.0162896735,
+     "e2_variational": -0.2714322718,
+     "total_energy": -78.3263233657,
+     "residual_norm": 0.0,
+     "reference_weight": 0.92469,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001549,
+      "ATVX": -0.003707,
+      "AIVX": -0.029905,
+      "VJAI": -0.007883,
+      "BVAT": -0.00893,
+      "BJAT": -0.051129,
+      "BJAI": -0.152041
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.2955740988,
+     "shift_correction": -0.0218644793,
+     "e2_variational": -0.3174385781,
+     "total_energy": -78.0079774052,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.90145,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.002837,
+      "ATVX": -0.004535,
+      "AIVX": -0.056088,
+      "VJAI": -0.009325,
+      "BVAT": -0.014831,
+      "BJAT": -0.055719,
+      "BJAI": -0.152239
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.2833345578,
+     "shift_correction": -0.0209163657,
+     "e2_variational": -0.3042509236,
+     "total_energy": -77.8072627035,
+     "residual_norm": 0.0,
+     "reference_weight": 0.90532,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003351,
+      "ATVX": -0.00798,
+      "AIVX": -0.038919,
+      "VJAI": -0.010635,
+      "BVAT": -0.010747,
+      "BJAT": -0.059701,
+      "BJAI": -0.152001
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "dwgt": [
+    [
+     0.99733251,
+     0.00213981,
+     1.66e-06
+    ],
+    [
+     0.00266542,
+     0.80066069,
+     0.19762205
+    ],
+    [
+     2.06e-06,
+     0.1971995,
+     0.80237629
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.3062013,
+     null,
+     -78.00797741
+    ],
+    [
+     -0.0,
+     -78.00797741,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98791172,
+     -0.0,
+     -0.15501752
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.15501752,
+     -0.0,
+     0.98791172
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.9993346,
+     -0.0,
+     0.03647417
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.03647417,
+     -0.0,
+     0.9993346
+    ]
+   ],
+   "energies": [
+    -78.31828838,
+    -78.00797741,
+    -77.81529769
+   ]
+  },
+  "ethylene_xdw_ipea025_imag": {
+   "reference": "ethylene",
+   "type": "XDW-CASPT2",
+   "fock_operator": "dynamically weighted",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "dw_type": 1,
+   "dw_exponent": 50.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2712050278,
+     "shift_correction": -0.001475016,
+     "e2_variational": -0.2726800438,
+     "total_energy": -78.3275711378,
+     "residual_norm": 0.0,
+     "reference_weight": 0.91466,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001689,
+      "ATVX": -0.004069,
+      "AIVX": -0.032551,
+      "VJAI": -0.008374,
+      "BVAT": -0.009546,
+      "BJAT": -0.054325,
+      "BJAI": -0.160651
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3169178051,
+     "shift_correction": -0.0026585077,
+     "e2_variational": -0.3195763128,
+     "total_energy": -78.0101151399,
+     "residual_norm": 0.0,
+     "reference_weight": 0.88564,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003118,
+      "ATVX": -0.005115,
+      "AIVX": -0.062438,
+      "VJAI": -0.009931,
+      "BVAT": -0.015986,
+      "BJAT": -0.059451,
+      "BJAI": -0.16088
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.3037254157,
+     "shift_correction": -0.0025835077,
+     "e2_variational": -0.3063089234,
+     "total_energy": -77.8093207033,
+     "residual_norm": 0.0,
+     "reference_weight": 0.89,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.0037,
+      "ATVX": -0.00909,
+      "AIVX": -0.043445,
+      "VJAI": -0.011335,
+      "BVAT": -0.011699,
+      "BJAT": -0.063859,
+      "BJAI": -0.160597
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "dwgt": [
+    [
+     0.99733251,
+     0.00213981,
+     1.66e-06
+    ],
+    [
+     0.00266542,
+     0.80066069,
+     0.19762205
+    ],
+    [
+     2.06e-06,
+     0.1971995,
+     0.80237629
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30744907,
+     null,
+     -78.01011514
+    ],
+    [
+     -0.0,
+     -78.01011514,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98865134,
+     -0.0,
+     -0.15022823
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.15022823,
+     -0.0,
+     0.98865134
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99914611,
+     -0.0,
+     0.04131656
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04131656,
+     -0.0,
+     0.99914611
+    ]
+   ],
+   "energies": [
+    -78.31874692,
+    -78.01011514,
+    -77.81814493
+   ]
+  },
+  "ethylene_rms_ipea0": {
+   "reference": "ethylene",
+   "type": "RMS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2729923069,
+     "shift_correction": 0.0,
+     "e2_variational": -0.2729923069,
+     "total_energy": -78.3278834008,
+     "residual_norm": 0.0,
+     "reference_weight": 0.91323,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001707,
+      "ATVX": -0.004209,
+      "AIVX": -0.033176,
+      "VJAI": -0.008413,
+      "BVAT": -0.009601,
+      "BJAT": -0.054584,
+      "BJAI": -0.161302
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3330715276,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3330715276,
+     "total_energy": -78.0236103547,
+     "residual_norm": 0.0,
+     "reference_weight": 0.868,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003684,
+      "ATVX": -0.00585,
+      "AIVX": -0.070747,
+      "VJAI": -0.010467,
+      "BVAT": -0.018088,
+      "BJAT": -0.062657,
+      "BJAI": -0.161578
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.3031274946,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3031274946,
+     "total_energy": -77.8061392745,
+     "residual_norm": 0.0,
+     "reference_weight": 0.8908,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003614,
+      "ATVX": -0.008916,
+      "AIVX": -0.043023,
+      "VJAI": -0.011265,
+      "BVAT": -0.011533,
+      "BJAT": -0.063589,
+      "BJAI": -0.161188
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30776133,
+     null,
+     -78.02361035
+    ],
+    [
+     -0.0,
+     -78.02361035,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98870845,
+     -0.0,
+     -0.14985192
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14985192,
+     -0.0,
+     0.98870845
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99913031,
+     -0.0,
+     0.04169685
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04169685,
+     -0.0,
+     0.99913031
+    ]
+   ],
+   "energies": [
+    -78.31908213,
+    -78.02361035,
+    -77.81494054
+   ]
+  },
+  "ethylene_rms_ipea0_shift": {
+   "reference": "ethylene",
+   "type": "RMS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2553745553,
+     "shift_correction": -0.0163447056,
+     "e2_variational": -0.2717192609,
+     "total_energy": -78.3266103548,
+     "residual_norm": 0.0,
+     "reference_weight": 0.92445,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001548,
+      "ATVX": -0.003776,
+      "AIVX": -0.030106,
+      "VJAI": -0.007882,
+      "BVAT": -0.008927,
+      "BJAT": -0.051117,
+      "BJAI": -0.152019
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3059282974,
+     "shift_correction": -0.0243137285,
+     "e2_variational": -0.3302420258,
+     "total_energy": -78.0207808529,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.89161,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003248,
+      "ATVX": -0.004944,
+      "AIVX": -0.061141,
+      "VJAI": -0.009744,
+      "BVAT": -0.01645,
+      "BJAT": -0.058153,
+      "BJAI": -0.152248
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.280819003,
+     "shift_correction": -0.0203353055,
+     "e2_variational": -0.3011543085,
+     "total_energy": -77.8041660884,
+     "residual_norm": 0.0,
+     "reference_weight": 0.90771,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003234,
+      "ATVX": -0.007624,
+      "AIVX": -0.037873,
+      "VJAI": -0.010522,
+      "BVAT": -0.0105,
+      "BJAT": -0.059133,
+      "BJAI": -0.151933
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30648828,
+     null,
+     -78.02078085
+    ],
+    [
+     -0.0,
+     -78.02078085,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98789061,
+     -0.0,
+     -0.15515199
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.15515199,
+     -0.0,
+     0.98789061
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99933955,
+     -0.0,
+     0.03633814
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.03633814,
+     -0.0,
+     0.99933955
+    ]
+   ],
+   "energies": [
+    -78.31868298,
+    -78.02078085,
+    -77.81209347
+   ]
+  },
+  "ethylene_rms_ipea0_imag": {
+   "reference": "ethylene",
+   "type": "RMS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2714851731,
+     "shift_correction": -0.001493718,
+     "e2_variational": -0.2729788911,
+     "total_energy": -78.327869985,
+     "residual_norm": 0.0,
+     "reference_weight": 0.91435,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001689,
+      "ATVX": -0.004152,
+      "AIVX": -0.032796,
+      "VJAI": -0.008373,
+      "BVAT": -0.009542,
+      "BJAT": -0.054312,
+      "BJAI": -0.160621
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3294110824,
+     "shift_correction": -0.0035425631,
+     "e2_variational": -0.3329536455,
+     "total_energy": -78.0234924725,
+     "residual_norm": 0.0,
+     "reference_weight": 0.87248,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003615,
+      "ATVX": -0.005631,
+      "AIVX": -0.068739,
+      "VJAI": -0.010408,
+      "BVAT": -0.017885,
+      "BJAT": -0.062243,
+      "BJAI": -0.16089
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.3006855567,
+     "shift_correction": -0.0023975097,
+     "e2_variational": -0.3030830664,
+     "total_energy": -77.8060948463,
+     "residual_norm": 0.0,
+     "reference_weight": 0.89319,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003559,
+      "ATVX": -0.008643,
+      "AIVX": -0.042156,
+      "VJAI": -0.011207,
+      "BVAT": -0.011406,
+      "BJAT": -0.063201,
+      "BJAI": -0.160514
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30774792,
+     null,
+     -78.02349247
+    ],
+    [
+     -0.0,
+     -78.02349247,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98859094,
+     -0.0,
+     -0.15062521
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.15062521,
+     -0.0,
+     0.98859094
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99916262,
+     -0.0,
+     0.04091536
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04091536,
+     -0.0,
+     0.99916262
+    ]
+   ],
+   "energies": [
+    -78.31919216,
+    -78.02349247,
+    -77.81477267
+   ]
+  },
+  "ethylene_rms_ipea0_fc": {
+   "reference": "ethylene",
+   "type": "RMS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 2,
+   "inactive": 5,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2679514929,
+     "shift_correction": 0.0,
+     "e2_variational": -0.2679514929,
+     "total_energy": -78.3228425868,
+     "residual_norm": 0.0,
+     "reference_weight": 0.91348,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001684,
+      "ATVX": -0.00421,
+      "AIVX": -0.033069,
+      "VJAI": -0.008187,
+      "BVAT": -0.009601,
+      "BJAT": -0.053974,
+      "BJAI": -0.157227
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3279869766,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3279869766,
+     "total_energy": -78.0185258037,
+     "residual_norm": 0.0,
+     "reference_weight": 0.86823,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003631,
+      "ATVX": -0.00585,
+      "AIVX": -0.070651,
+      "VJAI": -0.010221,
+      "BVAT": -0.018088,
+      "BJAT": -0.062044,
+      "BJAI": -0.157501
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.2980455849,
+     "shift_correction": 0.0,
+     "e2_variational": -0.2980455849,
+     "total_energy": -77.8010573648,
+     "residual_norm": 0.0,
+     "reference_weight": 0.89104,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003583,
+      "ATVX": -0.008916,
+      "AIVX": -0.042906,
+      "VJAI": -0.011005,
+      "BVAT": -0.011533,
+      "BJAT": -0.062985,
+      "BJAI": -0.157117
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -7.65559528,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -7.41843242,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -7.18126956
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30272052,
+     null,
+     -78.0185258
+    ],
+    [
+     -0.0,
+     -78.0185258,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98870317,
+     -0.0,
+     -0.14988675
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14988675,
+     -0.0,
+     0.98870317
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99913178,
+     -0.0,
+     0.04166166
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04166166,
+     -0.0,
+     0.99913178
+    ]
+   ],
+   "energies": [
+    -78.3140478,
+    -78.0185258,
+    -77.80985216
+   ]
+  },
+  "ethylene_rms_ipea025": {
+   "reference": "ethylene",
+   "type": "RMS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2726643478,
+     "shift_correction": 0.0,
+     "e2_variational": -0.2726643478,
+     "total_energy": -78.3275554417,
+     "residual_norm": 0.0,
+     "reference_weight": 0.9136,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001707,
+      "ATVX": -0.004119,
+      "AIVX": -0.0329,
+      "VJAI": -0.008413,
+      "BVAT": -0.009602,
+      "BJAT": -0.054589,
+      "BJAI": -0.161334
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.320169854,
+     "shift_correction": 0.0,
+     "e2_variational": -0.320169854,
+     "total_energy": -78.0107086811,
+     "residual_norm": 0.0,
+     "reference_weight": 0.88163,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003156,
+      "ATVX": -0.005246,
+      "AIVX": -0.064342,
+      "VJAI": -0.010001,
+      "BVAT": -0.016089,
+      "BJAT": -0.059757,
+      "BJAI": -0.161578
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.3027985503,
+     "shift_correction": 0.0,
+     "e2_variational": -0.3027985503,
+     "total_energy": -77.8058103302,
+     "residual_norm": 0.0,
+     "reference_weight": 0.89119,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003614,
+      "ATVX": -0.008795,
+      "AIVX": -0.042754,
+      "VJAI": -0.011265,
+      "BVAT": -0.011537,
+      "BJAT": -0.063615,
+      "BJAI": -0.161219
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30743337,
+     null,
+     -78.01070868
+    ],
+    [
+     -0.0,
+     -78.01070868,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98877433,
+     -0.0,
+     -0.14941661
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.14941661,
+     -0.0,
+     0.98877433
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99911185,
+     -0.0,
+     0.04213674
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04213674,
+     -0.0,
+     0.99911185
+    ]
+   ],
+   "energies": [
+    -78.31868545,
+    -78.01070868,
+    -77.81468032
+   ]
+  },
+  "ethylene_rms_ipea025_shift": {
+   "reference": "ethylene",
+   "type": "RMS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2551188549,
+     "shift_correction": -0.0162858042,
+     "e2_variational": -0.2714046591,
+     "total_energy": -78.326295753,
+     "residual_norm": 0.0,
+     "reference_weight": 0.9247,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001548,
+      "ATVX": -0.003705,
+      "AIVX": -0.029894,
+      "VJAI": -0.007882,
+      "BVAT": -0.008928,
+      "BJAT": -0.051122,
+      "BJAI": -0.152041
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.2958736279,
+     "shift_correction": -0.0220348605,
+     "e2_variational": -0.3179084885,
+     "total_energy": -78.0084473156,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.90076,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.002834,
+      "ATVX": -0.004519,
+      "AIVX": -0.056447,
+      "VJAI": -0.009341,
+      "BVAT": -0.014805,
+      "BJAT": -0.055679,
+      "BJAI": -0.152248
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.2805686351,
+     "shift_correction": -0.0202726259,
+     "e2_variational": -0.300841261,
+     "total_energy": -77.8038530409,
+     "residual_norm": 0.0,
+     "reference_weight": 0.90797,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003234,
+      "ATVX": -0.007539,
+      "AIVX": -0.037666,
+      "VJAI": -0.010522,
+      "BVAT": -0.010503,
+      "BJAT": -0.05915,
+      "BJAI": -0.151954
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30617368,
+     null,
+     -78.00844732
+    ],
+    [
+     -0.0,
+     -78.00844732,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98794029,
+     -0.0,
+     -0.15483536
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.15483536,
+     -0.0,
+     0.98794029
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99932785,
+     -0.0,
+     0.03665843
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.03665843,
+     -0.0,
+     0.99932785
+    ]
+   ],
+   "energies": [
+    -78.31831611,
+    -78.00844732,
+    -77.81183268
+   ]
+  },
+  "ethylene_rms_ipea025_imag": {
+   "reference": "ethylene",
+   "type": "RMS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "frozen": 0,
+   "inactive": 7,
+   "active": 2,
+   "secondary": 39,
+   "states": [
+    {
+     "reference_energy": -78.0548910939,
+     "e2_non_variational": -0.2711775614,
+     "shift_correction": -0.0014743075,
+     "e2_variational": -0.2726518688,
+     "total_energy": -78.3275429627,
+     "residual_norm": 0.0,
+     "reference_weight": 0.91468,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.001689,
+      "ATVX": -0.004066,
+      "AIVX": -0.032539,
+      "VJAI": -0.008373,
+      "BVAT": -0.009543,
+      "BJAT": -0.054317,
+      "BJAI": -0.16065
+     }
+    },
+    {
+     "reference_energy": -77.6905388271,
+     "e2_non_variational": -0.3173446853,
+     "shift_correction": -0.0027631933,
+     "e2_variational": -0.3201078786,
+     "total_energy": -78.0106467056,
+     "residual_norm": 0.0,
+     "reference_weight": 0.88459,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003114,
+      "ATVX": -0.005097,
+      "AIVX": -0.062929,
+      "VJAI": -0.009949,
+      "BVAT": -0.015957,
+      "BJAT": -0.059408,
+      "BJAI": -0.16089
+     }
+    },
+    {
+     "reference_energy": -77.5030117799,
+     "e2_non_variational": -0.3003830163,
+     "shift_correction": -0.0023725907,
+     "e2_variational": -0.302755607,
+     "total_energy": -77.805767387,
+     "residual_norm": 0.0,
+     "reference_weight": 0.89353,
+     "class_contributions_1e-6": {
+      "VJTU": -0.0,
+      "VJTI": -0.003559,
+      "ATVX": -0.008536,
+      "AIVX": -0.041905,
+      "VJAI": -0.011207,
+      "BVAT": -0.01141,
+      "BJAT": -0.063225,
+      "BJAI": -0.160541
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -52.67814983,
+     0.0,
+     0.09589795
+    ],
+    [
+     0.0,
+     -52.44098697,
+     -0.0
+    ],
+    [
+     0.09589795,
+     -0.0,
+     -52.20382411
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.98160023,
+     0.0,
+     0.19094763
+    ],
+    [
+     -0.0,
+     1.0,
+     -0.0
+    ],
+    [
+     -0.19094763,
+     0.0,
+     0.98160023
+    ]
+   ],
+   "h_eff": [
+    [
+     2.0,
+     3.0,
+     -0.0
+    ],
+    [
+     -78.30742089,
+     null,
+     -78.01064671
+    ],
+    [
+     -0.0,
+     -78.01064671,
+     null
+    ]
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.98865118,
+     -0.0,
+     -0.15022932
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.15022932,
+     -0.0,
+     0.98865118
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99914615,
+     -0.0,
+     0.04131546
+    ],
+    [
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     -0.04131546,
+     -0.0,
+     0.99914615
+    ]
+   ],
+   "energies": [
+    -78.31880223,
+    -78.01064671,
+    -77.81450812
+   ]
+  },
+  "nh2_ipea0": {
+   "reference": "nh2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 3,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -55.5735490789,
+     "e2_non_variational": -0.1442736665,
+     "shift_correction": 0.0,
+     "e2_variational": -0.1442736665,
+     "total_energy": -55.7178227454,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.95839,
+     "class_contributions_1e-6": {
+      "VJTU": -6.7e-05,
+      "VJTI": -0.001434,
+      "ATVX": -0.002721,
+      "AIVX": -0.018114,
+      "VJAI": -0.007384,
+      "BVAT": -0.012557,
+      "BJAT": -0.044507,
+      "BJAI": -0.057489
+     }
+    }
+   ]
+  },
+  "nh2_ipea0_shift": {
+   "reference": "nh2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 3,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -55.5735490789,
+     "e2_non_variational": -0.1361407227,
+     "shift_correction": -0.0076207558,
+     "e2_variational": -0.1437614785,
+     "total_energy": -55.7173105574,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.96329,
+     "class_contributions_1e-6": {
+      "VJTU": -6.5e-05,
+      "VJTI": -0.001326,
+      "ATVX": -0.002554,
+      "AIVX": -0.017073,
+      "VJAI": -0.006896,
+      "BVAT": -0.011948,
+      "BJAT": -0.042047,
+      "BJAI": -0.054231
+     }
+    }
+   ]
+  },
+  "nh2_ipea0_imag": {
+   "reference": "nh2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 3,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -55.5735490789,
+     "e2_non_variational": -0.1437222115,
+     "shift_correction": -0.0005479704,
+     "e2_variational": -0.1442701819,
+     "total_energy": -55.7178192608,
+     "residual_norm": 0.0,
+     "reference_weight": 0.95877,
+     "class_contributions_1e-6": {
+      "VJTU": -6.7e-05,
+      "VJTI": -0.001427,
+      "ATVX": -0.00271,
+      "AIVX": -0.01804,
+      "VJAI": -0.007351,
+      "BVAT": -0.012524,
+      "BJAT": -0.044342,
+      "BJAI": -0.057261
+     }
+    }
+   ]
+  },
+  "nh2_ipea0_fc": {
+   "reference": "nh2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 1,
+   "inactive": 2,
+   "active": 3,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -55.5735490789,
+     "e2_non_variational": -0.1421301463,
+     "shift_correction": 0.0,
+     "e2_variational": -0.1421301463,
+     "total_energy": -55.7156792251,
+     "residual_norm": 0.0,
+     "reference_weight": 0.9585,
+     "class_contributions_1e-6": {
+      "VJTU": -6e-05,
+      "VJTI": -0.001424,
+      "ATVX": -0.002722,
+      "AIVX": -0.017903,
+      "VJAI": -0.007217,
+      "BVAT": -0.012559,
+      "BJAT": -0.044024,
+      "BJAI": -0.056221
+     }
+    }
+   ]
+  },
+  "nh2_ipea025": {
+   "reference": "nh2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 3,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -55.5735490789,
+     "e2_non_variational": -0.1420481338,
+     "shift_correction": 0.0,
+     "e2_variational": -0.1420481338,
+     "total_energy": -55.7155972126,
+     "residual_norm": 0.0,
+     "reference_weight": 0.95979,
+     "class_contributions_1e-6": {
+      "VJTU": -6.5e-05,
+      "VJTI": -0.001399,
+      "ATVX": -0.002541,
+      "AIVX": -0.017364,
+      "VJAI": -0.007372,
+      "BVAT": -0.01224,
+      "BJAT": -0.043576,
+      "BJAI": -0.057491
+     }
+    }
+   ]
+  },
+  "nh2_ipea025_shift": {
+   "reference": "nh2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 3,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -55.5735490789,
+     "e2_non_variational": -0.1341871215,
+     "shift_correction": -0.0073774872,
+     "e2_variational": -0.1415646087,
+     "total_energy": -55.7151136876,
+     "residual_norm": 0.0,
+     "reference_weight": 0.96442,
+     "class_contributions_1e-6": {
+      "VJTU": -6.2e-05,
+      "VJTI": -0.001296,
+      "ATVX": -0.002396,
+      "AIVX": -0.016416,
+      "VJAI": -0.006886,
+      "BVAT": -0.011663,
+      "BJAT": -0.041236,
+      "BJAI": -0.054232
+     }
+    }
+   ]
+  },
+  "nh2_ipea025_imag": {
+   "reference": "nh2",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 3,
+   "secondary": 18,
+   "states": [
+    {
+     "reference_energy": -55.5735490789,
+     "e2_non_variational": -0.1415300152,
+     "shift_correction": -0.0005152731,
+     "e2_variational": -0.1420452883,
+     "total_energy": -55.7155943671,
+     "residual_norm": 0.0,
+     "reference_weight": 0.96013,
+     "class_contributions_1e-6": {
+      "VJTU": -6.5e-05,
+      "VJTI": -0.001393,
+      "ATVX": -0.002532,
+      "AIVX": -0.017302,
+      "VJAI": -0.00734,
+      "BVAT": -0.012209,
+      "BJAT": -0.043425,
+      "BJAI": -0.057263
+     }
+    }
+   ]
+  }
+ }
+}
