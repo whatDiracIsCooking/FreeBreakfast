@@ -1,14 +1,11 @@
 //! The QD states `nevpt2_response` solves ([`states`]), their part of the
 //! `Output` ([`budget`]) and each one's report line ([`line`]).
 
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Budget, Layout, Span};
-use fb_core_gpu::flow::Step;
 
-use super::super::Nevpt2ResponseStep;
 use super::{Qd, QdReport};
 use crate::bus::{Config, Shared};
-use crate::registry::Entry;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
 use crate::steps::gradient::sum::Gradient;
@@ -19,26 +16,12 @@ use crate::steps::hessian::sum::Hessian;
 /// each the mix and Θ a root or pair each and ζ's pair matrix `nroots²`,
 /// the last three empty of a coupling alone (h_PQ's are its own,
 /// [`super::super::solves_state`]).
-///
-/// # Errors
-/// `Unsupported` for several states beside the step's `write` or `load`,
-/// naming `[gradient] roots`: their files are not built.
 pub(in crate::steps::nevpt2::response) fn budget(
     shared: &Shared,
     budget: &Budget<'_>,
 ) -> Result<(usize, Option<Qd>)> {
     let r = shared.options::<CasscfStep>().nroots;
     let states = states(&shared.config);
-    let config = &shared.config;
-    let files =
-        config.writes(Nevpt2ResponseStep::NAME) || shared.options::<Nevpt2ResponseStep>().load;
-    if states.len() > 1 && files {
-        return Err(Error::unsupported(format!(
-            "[{}] write or load beside [gradient] roots: several QD states' files are not built \
-             (implemented by: [gradient] root)",
-            Nevpt2ResponseStep::TABLE
-        )));
-    }
     // A coupling's mix, ζ and Θ are h_PQ's, its own.
     let solved = usize::from(super::super::nac::solves_state(&shared.config)) * states.len();
     let qd = (r > 1).then(|| Qd {

@@ -13,7 +13,10 @@
 //! the aux index fastest) and X (`nevpt2_adjoint_x.npy`, `n_mo × n_mo`).
 //! Of a coupling, the `coupling` module's (h_PQ's own, beside d^CAS's and
 //! d^PT2's), alone in the state's place, the mix, ζ and Θ empty, beside
-//! `[gradient]` after QD state K's; with dynamic weights, `kept`'s.
+//! `[gradient]` after QD state K's; with dynamic weights, `kept`'s. Of
+//! several `[gradient] roots`, each state's array a trailing axis over
+//! them, and the record their `states` beside each state's field as a
+//! list ([`join`]).
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Status};
@@ -32,6 +35,8 @@ use crate::bus::{Config, Dims, Shared};
 use crate::files::File;
 use crate::registry::Entry;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::densities::Scf;
+use crate::steps::gradient::sum::Gradient;
 use crate::steps::nevpt2::options::{Contraction, name};
 
 /// `nevpt2_response.json`'s name.
@@ -49,6 +54,9 @@ struct ClassRecord {
 /// `nevpt2_response.json`.
 #[derive(Serialize, Deserialize)]
 struct Record {
+    /// Of several states, `[gradient] roots`; none of one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    states: Option<Vec<usize>>,
     contraction: Contraction,
     #[serde(default)]
     frozen_core: usize,
@@ -65,22 +73,38 @@ struct Record {
     dynamic: Option<WeightTerms>,
 }
 
-/// `nevpt2_response.json` from `out`.
-fn record(out: &Nevpt2ResponseOutput, _: &Shared) -> serde_json::Value {
+/// The fields a record of several states holds once, by their path; each
+/// other holds a list, a state each in `[gradient] roots`' order, and
+/// `quasi_degenerate` an object of such lists.
+const ONCE: [&str; 7] = [
+    "states",
+    "contraction",
+    "frozen_core",
+    "response_residuals",
+    "coupling",
+    "dynamic",
+    "quasi_degenerate.eigenvalues",
+];
+
+/// The record of state `k` of `out`'s, without `states`.
+fn of(out: &Nevpt2ResponseOutput, k: usize) -> serde_json::Value {
     let pc = out.contraction == Contraction::Pc;
-    let classes = (Class::ALL.iter().enumerate())
-        .map(|(k, &class)| ClassRecord {
+    let (classes, dropped) = (out.at(&out.classes, k), out.at(&out.dropped, k));
+    let classes = (Class::ALL.iter().zip(&out.classes[classes]))
+        .zip(&out.dropped[dropped])
+        .map(|((&class, &energy), &dropped)| ClassRecord {
             name: name(class),
-            energy: out.classes[k],
-            dropped: pc.then(|| out.dropped[k]),
+            energy,
+            dropped: pc.then_some(dropped),
         })
         .collect();
     let record = Record {
+        states: None,
         contraction: out.contraction,
         frozen_core: out.frozen,
-        report: out.report[0],
+        report: out.report[k],
         classes,
-        quasi_degenerate: out.qd.as_ref().map(qd_record::record),
+        quasi_degenerate: out.qd.as_ref().map(|q| qd_record::record(q, k)),
         response_residuals: out.residuals.to_vec(),
         coupling: out.coupling.as_ref().map(coupling::record),
         dynamic: out.kept.as_ref().map(kept::record),
@@ -88,32 +112,104 @@ fn record(out: &Nevpt2ResponseOutput, _: &Shared) -> serde_json::Value {
     serde_json::to_value(record).expect("the record is plain numbers")
 }
 
+/// `nevpt2_response.json` from `out`: of several states, each one's
+/// record joined ([`ONCE`]) beside `states`.
+fn record(out: &Nevpt2ResponseOutput, _: &Shared) -> serde_json::Value {
+    let Some(states) = (out.qd.as_ref()).and_then(|q| (q.states.len() > 1).then_some(&q.states))
+    else {
+        return of(out, 0);
+    };
+    let parts: Vec<_> = (0..states.len()).map(|k| of(out, k)).collect();
+    let mut joined = join(&parts, "");
+    joined["states"] = serde_json::Value::from(states.clone());
+    joined
+}
+
+/// The records `parts`, one a state, as one: [`ONCE`]'s fields the
+/// first's, under `at` the path so far.
+fn join(parts: &[serde_json::Value], at: &str) -> serde_json::Value {
+    let keys = parts[0].as_object().into_iter().flat_map(|o| o.keys());
+    let field = |key: &str| parts.iter().map(|p| p[key].clone()).collect::<Vec<_>>();
+    let joined = keys.map(|key| {
+        let value = match key.as_str() {
+            _ if ONCE.contains(&format!("{at}{key}").as_str()) => parts[0][key].clone(),
+            "quasi_degenerate" => join(&field(key), "quasi_degenerate."),
+            _ => serde_json::Value::Array(field(key)),
+        };
+        (key.clone(), value)
+    });
+    serde_json::Value::Object(joined.collect())
+}
+
+/// State `k`'s record out of the joined `record` ([`join`]'s inverse).
+fn split(record: &serde_json::Value, k: usize, at: &str) -> serde_json::Value {
+    let fields = record.as_object().into_iter().flatten();
+    let part = fields.map(|(key, value)| {
+        let value = match key.as_str() {
+            _ if ONCE.contains(&format!("{at}{key}").as_str()) => value.clone(),
+            "quasi_degenerate" => split(value, k, "quasi_degenerate."),
+            _ => value[k].clone(),
+        };
+        (key.clone(), value)
+    });
+    serde_json::Value::Object(part.collect())
+}
+
 /// `nevpt2_response.json` read back into `out`: refused, `InvalidConfig`
-/// naming the step's table and the file, where its contraction or its
-/// frozen count is not the config's or its classes are not eight, or its
-/// QD state, root residuals or weight terms are not the config's.
+/// naming the step's table and the file, where its states are not the
+/// config's `[gradient] roots`, its contraction or its frozen count is not
+/// the config's or its classes are not eight, or its QD state, root
+/// residuals or weight terms are not the config's.
 fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Value) -> Status {
-    let r: Record = crate::files::read_back::<Nevpt2ResponseStep, _>(RECORD, value)?;
-    let config = (out.contraction, out.frozen);
-    if (r.contraction, r.frozen_core) != config || r.classes.len() != 8 {
+    let table = Nevpt2ResponseStep::TABLE;
+    let states = value.get("states").cloned().unwrap_or_default();
+    let got: Option<Vec<usize>> = crate::files::read_back::<Nevpt2ResponseStep, _>(RECORD, states)?;
+    let want = (out.qd.as_ref()).and_then(|q| (q.states.len() > 1).then(|| q.states.clone()));
+    if got != want {
+        let of = |s: &Option<Vec<usize>>| {
+            s.as_ref()
+                .map_or("one state".to_owned(), |s| format!("states {s:?}"))
+        };
         return Err(Error::config(format!(
-            "[{}] load = true: '{RECORD}' is the {:?} record of {} classes at {} frozen, not the \
-             config's {:?} of eight at {}",
-            Nevpt2ResponseStep::TABLE,
-            r.contraction,
-            r.classes.len(),
-            r.frozen_core,
-            config.0,
-            config.1
+            "[{table}] load = true: '{RECORD}' is of {}, not the config's {} ([gradient] roots)",
+            of(&got),
+            of(&want)
         )));
     }
-    qd_record::read_back(r.quasi_degenerate, out.qd.as_mut())?;
-    kept::read_back((r.response_residuals, r.dynamic), out)?;
-    coupling::read_back(r.coupling, out.coupling.as_mut())?;
-    out.report[0] = r.report;
-    for (k, class) in r.classes.iter().enumerate() {
-        out.classes[k] = class.energy;
-        out.dropped[k] = class.dropped.unwrap_or(0);
+    let n = want.map_or(1, |s| s.len());
+    for k in 0..n {
+        let part = if n > 1 {
+            split(&value, k, "")
+        } else {
+            value.clone()
+        };
+        let r: Record = crate::files::read_back::<Nevpt2ResponseStep, _>(RECORD, part)?;
+        let config = (out.contraction, out.frozen);
+        if (r.contraction, r.frozen_core) != config || r.classes.len() != 8 {
+            return Err(Error::config(format!(
+                "[{table}] load = true: '{RECORD}' is the {:?} record of {} classes at {} frozen, \
+                 not the config's {:?} of eight at {}",
+                r.contraction,
+                r.classes.len(),
+                r.frozen_core,
+                config.0,
+                config.1
+            )));
+        }
+        qd_record::read_back(r.quasi_degenerate, out.qd.as_mut(), k)?;
+        if k == 0 {
+            kept::read_back((r.response_residuals, r.dynamic), out)?;
+            coupling::read_back(r.coupling, out.coupling.as_mut())?;
+        }
+        out.report[k] = r.report;
+        let (classes, dropped) = (out.at(&out.classes, k), out.at(&out.dropped, k));
+        for ((energy, dropped), class) in (out.classes[classes].iter_mut())
+            .zip(&mut out.dropped[dropped])
+            .zip(&r.classes)
+        {
+            *energy = class.energy;
+            *dropped = class.dropped.unwrap_or(0);
+        }
     }
     Ok(())
 }
@@ -138,40 +234,46 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutp
     if !nac::solves_state(config) {
         return files;
     }
+    // Of several states, a trailing axis over them.
+    let n = (config.options::<Gradient<Scf>>().roots.as_ref()).map_or(1, Vec::len);
+    let each = |mut shape: Vec<usize>| {
+        shape.extend((n > 1).then_some(n));
+        shape
+    };
     files.extend::<[File<Nevpt2ResponseOutput>; 6]>([
         File::device(
             "nevpt2_z_orbital.npy",
-            Vec::from([count]),
+            each(Vec::from([count])),
             |out| std::slice::from_ref(&out.z_o),
             |out| std::slice::from_mut(&mut out.z_o),
         ),
         File::device(
             "nevpt2_z_ci.npy",
-            Vec::from([dim]),
+            each(Vec::from([dim])),
             |out| std::slice::from_ref(&out.z_c),
             |out| std::slice::from_mut(&mut out.z_c),
         ),
         File::host(
             "nevpt2_inactive.npy",
-            Vec::from([m, m]),
+            each(Vec::from([m, m])),
             false,
             (|out| &out.zc, |out| &mut out.zc),
         ),
         File::host(
             "nevpt2_adjoint_h.npy",
-            Vec::from([m, m]),
+            each(Vec::from([m, m])),
             false,
             (|out| &out.h_bar, |out| &mut out.h_bar),
         ),
         File::host(
             "nevpt2_adjoint_lambda.npy",
-            Vec::from([q, m, m]),
+            each(Vec::from([q, m, m])),
             false,
             (|out| &out.lambda, |out| &mut out.lambda),
         ),
         File::host(
             "nevpt2_adjoint_x.npy",
-            Vec::from([m, m]),
+            each(Vec::from([m, m])),
             false,
             (|out| &out.x, |out| &mut out.x),
         ),

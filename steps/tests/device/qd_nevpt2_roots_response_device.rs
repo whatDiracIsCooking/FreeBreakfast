@@ -6,7 +6,10 @@
 //! its run directory), against the plans at `[gradient] root = 0` and
 //! `root = 2` in the same process. The step's QD point is built once and
 //! each state's Lagrangian solved on the same tenants, so a dry budget of
-//! the two states' plan declares the scratch of the one state's.
+//! the two states' plan declares the scratch of the one state's. Its files
+//! (`docs/step_files.md`, "Files") hold each state's slab on a trailing
+//! axis, checked against the `Output` and loaded back byte for byte, a
+//! file being bytes, with no bar.
 //!
 //! **The bars, by analysis, one run.** One functional a state over one
 //! loaded CASSCF, each Z-vector solved apart to `[casscf]
@@ -26,6 +29,9 @@
 
 use crate::common;
 
+use std::path::PathBuf;
+
+use fb_core::error_handling::{ErrorKind, Status};
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
@@ -42,14 +48,23 @@ const RING: &str = "h8_ring_sto3g_sa3";
 const NAC: &str = "contraction = \"sc\"\n[nac]\nstates = [0, 1]\n";
 
 /// The plan to `nevpt2_response` of the ring's config, the SCF and the
-/// CASSCF loaded, with `keys` in `[gradient]` after [`NAC`], budgeted on
-/// `backing`, and run where it is real, made as `run` makes it.
-fn to_response(keys: &str, backing: Backing) -> Plan<MainBus> {
+/// CASSCF loaded, with `keys` in `[gradient]` after [`NAC`], writing into
+/// `output` and with `input`, where set, the run's input, budgeted on
+/// `backing`, and run where it is real, made as `run` makes it, its output
+/// made as `run` makes it, beside the run's outcome.
+fn to_response(
+    keys: &str,
+    (output, input): (Option<PathBuf>, Option<PathBuf>),
+    backing: Backing,
+) -> (Plan<MainBus>, Status) {
     let path = common::data(&format!("nevpt2_gradient/{RING}.toml"));
     let text = std::fs::read_to_string(path).unwrap();
     let tables = format!("{}{NAC}[gradient]\n{keys}", common::from_casscf(&text));
     let mut config = common::loaded(RING, &tables);
-    config.output = None;
+    config.output = output;
+    if input.is_some() {
+        config.input = input;
+    }
     let threads = config.resources.host_task_threads + config.resources.devices.len();
     let executor = Executor::new(threads);
     let mut dag = Dag::new();
@@ -65,11 +80,23 @@ fn to_response(keys: &str, backing: Backing) -> Plan<MainBus> {
     let bus = MainBus::setup(config, backing).expect("the plan's setup");
     let plan = dag.build(bus).expect("the plan");
     plan.budget(&executor).expect("the plan's budget");
+    let mut ran = Ok(());
     if backing == Backing::Real {
+        // `run` makes the output once setup has refused one that exists.
+        if let Some(dir) = &plan.bus().shared().config.output {
+            std::fs::create_dir_all(dir).unwrap();
+        }
         let started = std::time::Instant::now();
-        plan.execute(&executor).expect("the plan's run");
+        ran = plan.execute(&executor).map(drop);
         println!("ran in {:.1} s", started.elapsed().as_secs_f64());
     }
+    (plan, ran)
+}
+
+/// [`to_response`] at `keys`, writing nothing, its run's success expected.
+fn ran(keys: &str, backing: Backing) -> Plan<MainBus> {
+    let (plan, ran) = to_response(keys, (None, None), backing);
+    ran.expect("the plan's run");
     plan
 }
 
@@ -88,14 +115,30 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
     (a.iter().zip(b)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
 }
 
+/// `nevpt2_response`'s arrays of two states, a state each on their
+/// trailing axis.
+const ARRAYS: [&str; 6] = [
+    "nevpt2_z_orbital.npy",
+    "nevpt2_z_ci.npy",
+    "nevpt2_inactive.npy",
+    "nevpt2_adjoint_h.npy",
+    "nevpt2_adjoint_lambda.npy",
+    "nevpt2_adjoint_x.npy",
+];
+
 /// `roots = [0, 2]` beside the coupling: on a dry budget the scratch of
 /// `root = 0`'s plan, then each state's top level and spectrum, and the
 /// coupling's report, the one-state plans' within the module's bars, every
-/// solve under `[casscf] response_tolerance`.
+/// solve under `[casscf] response_tolerance`. Its files, written under
+/// `[nevpt2_response] write`: each state's slab of each array the
+/// `Output`'s for that state exactly (z^c's by its largest |z^c|, the one
+/// the `Output` says of it); a second run loading them writes the record
+/// and every array again byte for byte; and they are refused loaded at
+/// `roots = [0, 1]`, naming the key and the file. A file is bytes: no bar.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_states_and_the_coupling_are_each_one_states() {
-    let dry = ["roots = [0, 2]\n", "root = 0\n"].map(|k| scratch(&to_response(k, Backing::Dry)));
+    let dry = ["roots = [0, 2]\n", "root = 0\n"].map(|k| scratch(&ran(k, Backing::Dry)));
     println!(
         "nevpt2_response's scratch: two states {:?}, one {:?}",
         dry[0], dry[1]
@@ -103,16 +146,23 @@ fn two_states_and_the_coupling_are_each_one_states() {
     assert!(!dry[0].is_empty(), "the step declares its scratch");
     assert_eq!(dry[0], dry[1], "two states' scratch is one state's");
 
-    let both = to_response("roots = [0, 2]\n", Backing::Real);
-    let tolerance = both
-        .bus()
-        .shared()
-        .config
+    let base = common::fresh_output("qd_nevpt2_roots_response");
+    let dirs = |roots: &str, dir: &str, load: bool| {
+        let keys = format!("{roots}[nevpt2_response]\nwrite = true\nload = {load}\n");
+        let input = load.then(|| base.join("written"));
+        (keys, (Some(base.join(dir)), input))
+    };
+    let (written, status) = {
+        let (keys, dirs) = dirs("roots = [0, 2]\n", "written", false);
+        to_response(&keys, dirs, Backing::Real)
+    };
+    status.expect("the writing run");
+    let tolerance = (written.bus().shared().config)
         .options::<CasscfStep>()
         .response_tolerance;
-    let both = both.output(Nevpt2ResponseStep);
+    let both = written.output(Nevpt2ResponseStep);
     for (at, root) in [0, 2].into_iter().enumerate() {
-        let alone = to_response(&format!("root = {root}\n"), Backing::Real);
+        let alone = ran(&format!("root = {root}\n"), Backing::Real);
         let alone = alone.output(Nevpt2ResponseStep);
         let (state, eigenvalues, _) = both.state(at).expect("a QD state");
         let (_, want, _) = alone.state(0).expect("a QD state");
@@ -153,5 +203,63 @@ fn two_states_and_the_coupling_are_each_one_states() {
             assert!(*r <= tolerance, "the coupling's solve {k}: residual {r:e}");
         }
         assert!(miss <= bar, "the coupling's report: |d| = {miss:e}");
+    }
+
+    let read = |file: &str| fb_io::npy::read_npy(&base.join("written").join(file)).unwrap();
+    let (z_o, z_c) = both.multipliers();
+    let (z_o, z_c) = (common::download(0, z_o), common::download(0, z_c));
+    for (k, root) in [0, 2].into_iter().enumerate() {
+        let adjoint = both.adjoint(k);
+        let zc = read("nevpt2_inactive.npy");
+        let n = zc.data.len() / 2;
+        let largest = (zc.data[k * n..(k + 1) * n].iter()).fold(0.0_f64, |m, z| m.max(z.abs()));
+        assert_eq!(largest, both.inactive(k).0, "state {root}'s z^c");
+        for (file, want) in [
+            ("nevpt2_z_orbital.npy", &z_o[..]),
+            ("nevpt2_z_ci.npy", &z_c[..]),
+            ("nevpt2_adjoint_h.npy", adjoint.h_bar),
+            ("nevpt2_adjoint_lambda.npy", adjoint.lambda),
+            ("nevpt2_adjoint_x.npy", adjoint.x),
+        ] {
+            let got = read(file);
+            assert_eq!(got.shape.last(), Some(&2), "{file}: a trailing state axis");
+            let n = got.data.len() / 2;
+            let want = if want.len() == got.data.len() {
+                &want[k * n..(k + 1) * n]
+            } else {
+                want
+            };
+            assert!(
+                got.data[k * n..(k + 1) * n] == *want,
+                "{file}: state {root}'s slab"
+            );
+        }
+    }
+    drop(both);
+    drop(written);
+
+    let (loaded, status) = {
+        let (keys, dirs) = dirs("roots = [0, 2]\n", "loaded", true);
+        to_response(&keys, dirs, Backing::Real)
+    };
+    status.expect("the loading run");
+    drop(loaded);
+    for file in ARRAYS.into_iter().chain(["nevpt2_response.json"]) {
+        let bytes = |dir: &str| std::fs::read(base.join(dir).join(file)).unwrap();
+        assert!(
+            bytes("written") == bytes("loaded"),
+            "{file}: loaded and written again"
+        );
+    }
+
+    let (_, status) = {
+        let (keys, dirs) = dirs("roots = [0, 1]\n", "refused", true);
+        to_response(&keys, dirs, Backing::Real)
+    };
+    let e = status.expect_err("a load at other roots");
+    println!("refused: {}", e.message);
+    assert_eq!(e.kind, ErrorKind::InvalidConfig);
+    for name in ["[gradient] roots", "nevpt2_response.json"] {
+        assert!(e.message.contains(name), "the refusal names {name}");
     }
 }
