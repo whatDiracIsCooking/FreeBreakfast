@@ -130,8 +130,10 @@ VJTI = B = Sij, ATVX = C = Sr, AIVX = D = Sir, VJAI = E = Sijr, BVAT = F
 = Srs, BJAT = G = Srsi, BJAI = H = Sijrs), at the 6 decimals the table
 prints. A multistate case adds `f_model_space` (⟨I\|F̂\|J⟩ over the input
 roots, F̂ with its core part), `u_xms_rotation` (its eigenvectors, the
-rotated states as columns), `h_eff` (symmetric, over the rotated
-states), `energies` (H_eff's eigenvalues ascending, 8 decimals),
+rotated states as columns), `h_eff` (over the rotated states, the
+log's "Effective Hamiltonian matrix (Symmetric)" filled out from its lower
+triangle; XDW prints an asymmetric one first, not recorded),
+`energies` (H_eff's eigenvalues ascending, 8 decimals),
 `h_eff_eigenvectors_rotated_basis` and `h_eff_eigenvectors_input_states`
 (rows as printed), and for XDW `dw_type`, `dw_exponent` and `dwgt`,
 OpenMolcas's DWGT(I, J): the weight of rotated state I in state J's
