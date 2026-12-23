@@ -42,7 +42,7 @@ use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, Span};
-use fb_core_gpu::device::part;
+use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::gradient;
@@ -231,6 +231,9 @@ pub struct Point {
     pub tangents: Tangent,
     /// The NEVPT2 nuclear gradient, `n_atom × 3`.
     pub nuclear_gradient: Vec<f64>,
+    /// f^SA = F^I + F^A at C₀, `n_mo²` column-major, its diagonal the
+    /// orbital energies ε.
+    pub f_sa: Vec<f64>,
 }
 
 /// The inputs at a moved point ([`Point::inputs_at`]).
@@ -253,12 +256,26 @@ impl Point {
     /// # Panics
     /// If the plan fails, the Lagrangian or a CP solve among it.
     pub fn build(contraction: Contraction) -> Point {
-        let plan = water::run_on(water(), BASES, Probe, contraction);
+        Point::build_with(contraction, &[]).0
+    }
+
+    /// The point under `contraction` and the coupled CASSCF operator's
+    /// products at it, the one the CP solve inverts
+    /// (`RelaxedHessian::apply_coupled` of the point's H̃, solving
+    /// nothing): each of `columns` (κ_nr over the packed pairs, then the
+    /// CI part off the root in the full layout) into its orbital rows
+    /// `H x_o + H_oc x_c` and its CI rows `P (H′(x_o) c + (H₀ − E) x_c)`,
+    /// unweighted, stacked in the same layout.
+    ///
+    /// # Panics
+    /// [`Point::build`]'s, and a product's failure.
+    pub fn build_with(contraction: Contraction, columns: &[Vec<f64>]) -> (Point, Vec<Vec<f64>>) {
+        let plan = water::run_on(water(), BASES, Probe, (contraction, columns.to_vec()));
         let got =
             (plan.output(Probe).got.lock().expect("unpoisoned").take()).expect("the probe ran");
         let mut water = water();
         water.c = got.c;
-        Point {
+        let point = Point {
             contraction,
             water,
             root: got.root,
@@ -270,7 +287,9 @@ impl Point {
             responses: got.responses,
             tangents: got.tangents,
             nuclear_gradient: got.nuclear_gradient,
-        }
+            f_sa: got.f_sa,
+        };
+        (point, got.products)
     }
 
     /// The `3 n_atom` Cartesian coordinates.
@@ -401,6 +420,10 @@ impl Point {
     }
 }
 
+/// The probe's extra: the contraction and the columns
+/// [`Point::build_with`] takes.
+type Columns = (Contraction, Vec<Vec<f64>>);
+
 /// What the probe reads off the point, on the host.
 struct Got {
     c: Vec<f64>,
@@ -413,6 +436,8 @@ struct Got {
     responses: Responses,
     tangents: Tangent,
     nuclear_gradient: Vec<f64>,
+    f_sa: Vec<f64>,
+    products: Vec<Vec<f64>>,
 }
 
 struct ProbeOutput {
@@ -422,6 +447,8 @@ struct ProbeOutput {
     lagrangian: PointLagrangian,
     /// Z, z, D and W on gpu0.
     on_gpu: [DeviceBuf<f64>; 4],
+    /// The products' x_o, x_c, y_o and y_c on gpu0.
+    columns: [DeviceBuf<f64>; 4],
     got: std::sync::Mutex<Option<Got>>,
 }
 
@@ -453,24 +480,24 @@ macro_rules! no_files {
     };
 }
 
-impl Step<Run<ProbeOutput, Contraction>> for Probe {
+impl Step<Run<ProbeOutput, Columns>> for Probe {
     const NAME: &'static str = "point";
     type Output = ProbeOutput;
     type Reads = (EriS,);
     type Request = ();
 
-    fn slot(bus: &Run<ProbeOutput, Contraction>) -> &Slot<ProbeOutput> {
+    fn slot(bus: &Run<ProbeOutput, Columns>) -> &Slot<ProbeOutput> {
         &bus.probe
     }
 
-    fn placement(_: &Shared<Contraction>) -> Placement {
+    fn placement(_: &Shared<Columns>) -> Placement {
         Placement::AllGpus
     }
 
     fn demands(
-        s: &Shared<Contraction>,
+        s: &Shared<Columns>,
         gpus: usize,
-        on: &mut Demands<'_, Run<ProbeOutput, Contraction>, Self>,
+        on: &mut Demands<'_, Run<ProbeOutput, Columns>, Self>,
     ) {
         let w = &s.water;
         let calls = [
@@ -483,7 +510,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         on.bytes(EriS, device, pinned);
     }
 
-    fn mem_budget(s: &Shared<Contraction>, budget: &Budget<'_>) -> Result<ProbeOutput> {
+    fn mem_budget(s: &Shared<Columns>, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let w = &s.water;
         let (n, m, nc, a) = (s.dims.n_ao, w.n_mo, w.n_core, w.n_act);
         let (dim, count) = (s.dim(), s.count());
@@ -512,12 +539,12 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
             .converged_to(water::SA_POINT_TOL_GRAD)
             .gauged(GAUGE);
         let physical = Physical::new(s, budget, (&mut device, &mut pinned))?;
-        let floor = match s.extra {
+        let floor = match s.extra.0 {
             Contraction::Sc => 0.0,
             Contraction::Pc => PC_FLOOR,
         };
         let lagrangian =
-            PointLagrangian::under(s, budget, (&mut device, &mut pinned), (s.extra, floor))?;
+            PointLagrangian::under(s, budget, (&mut device, &mut pinned), (s.extra.0, floor))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         water::lock_eri_and_every_gpu(budget);
@@ -527,13 +554,14 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
             physical,
             lagrangian,
             on_gpu: [count, dim, n * n, n * n].map(|len| budget.device(0, len)),
+            columns: [count, dim, count, dim].map(|len| budget.device(0, len)),
             got: std::sync::Mutex::new(None),
         })
     }
 
     fn compute(
         out: &mut ProbeOutput,
-        view: &View<'_, Run<ProbeOutput, Contraction>, Self>,
+        view: &View<'_, Run<ProbeOutput, Columns>, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
         lease: &Lease<'_>,
@@ -541,7 +569,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         let s = view.shared();
         let manager = &view.read(EriS).manager;
         let w = &s.water;
-        let (m, nc, a, dim) = (w.n_mo, w.n_core, w.n_act, s.dim());
+        let (m, nc, a, dim, count) = (w.n_mo, w.n_core, w.n_act, s.dim(), s.count());
         let n3 = 3 * w.molecule.natoms() as usize;
         let ProbeOutput {
             pass: spans,
@@ -549,6 +577,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
             physical,
             lagrangian,
             on_gpu,
+            columns,
             got,
         } = out;
         let mut tenants = spans.take().expect("laid out once").carve(lease)?;
@@ -586,6 +615,39 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                 .sync()?;
             let root = end[..dim].to_vec();
             *p.staging = Some(end);
+            let mut products = Vec::new();
+            let [x_o, x_c, y_o, y_c] = columns;
+            for v in &s.extra.1 {
+                let mut end = p.staging.take().expect("the staging is home");
+                for (from, to) in [
+                    (&v[..count], &mut *x_o),
+                    (&v[count..count + dim], &mut *x_c),
+                ] {
+                    end[..from.len()].copy_from_slice(from);
+                    end = (held.gpu(0).stream())
+                        .upload(&mut part_mut(to, 0, from.len()), end)?
+                        .sync()?;
+                }
+                p.relaxed.apply_coupled(
+                    held,
+                    1,
+                    (&part(x_o, 0, count), &part(x_c, 0, dim), &[]),
+                    (
+                        &mut part_mut(y_o, 0, count),
+                        &mut part_mut(y_c, 0, dim),
+                        &mut [],
+                    ),
+                )?;
+                let mut product = Vec::with_capacity(count + dim);
+                for (from, len) in [(&*y_o, count), (&*y_c, dim)] {
+                    end = (held.gpu(0).stream())
+                        .download(end, &part(from, 0, len))?
+                        .sync()?;
+                    product.extend_from_slice(&end[..len]);
+                }
+                *p.staging = Some(end);
+                products.push(product);
+            }
             Ok(Got {
                 c: p.host_c.to_vec(),
                 root,
@@ -597,13 +659,15 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                 responses,
                 tangents,
                 nuclear_gradient: point_lagrangian::sum((&s.basis, &s.aux, &w.molecule), &passed),
+                f_sa: p.f_sa.clone(),
+                products,
             })
         })?;
         *got.get_mut().expect("unpoisoned") = Some(point);
         Ok(())
     }
 
-    no_files!(Run<ProbeOutput, Contraction>);
+    no_files!(Run<ProbeOutput, Columns>);
 }
 
 /// B over a moved point's orbitals: the manager's rows read back whole,

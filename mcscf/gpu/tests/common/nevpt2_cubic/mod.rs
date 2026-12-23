@@ -26,6 +26,7 @@ use super::fd;
 
 pub mod b;
 pub mod point;
+pub mod responses;
 pub mod straight;
 pub mod zc;
 

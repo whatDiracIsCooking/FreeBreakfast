@@ -1,0 +1,91 @@
+{
+  "guard": {
+    "pc": [
+      66.12715649768411,
+      18.464211089414547,
+      13.058576161144773,
+      0.2119820808030723,
+      -0.06859736699278206,
+      0.04147612485621513
+    ],
+    "sc": [
+      33.62948440643087,
+      19.8925424993626,
+      14.431049613072922,
+      0.15682846721688684,
+      -0.3494802867399692,
+      -0.2674759584654109
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/b.json": "c91fa5d7645d85af1df8656f473e492dea1299042b4f8a4e64003b7a8603fc10",
+    "tests/data/nevpt2_cubic_point/b_pc.npy": "4078471ebc69dc989159928185d53e27c8d9a182e48ab99a58921dbecc801d0c",
+    "tests/data/nevpt2_cubic_point/b_pc_error_bar.npy": "f5231f7bcf6dc73c37d864935d8b586316f18833bc006a7eb50bb8a92f63edb4",
+    "tests/data/nevpt2_cubic_point/b_sc.npy": "2686d722ff41e1452c0090b3cb98fbd6ae354ee1911e9dce357f893175f27438",
+    "tests/data/nevpt2_cubic_point/b_sc_error_bar.npy": "91bb4c63dfaf2b9a276c8fce1e13dff66fafac8fff6fe65be6de1fdd8376c279",
+    "tests/data/nevpt2_cubic_point/point.json": "c1e8319a6e68fb6d85cbe7a54e28e2724b25f601518ace13643771fd7579ff8d",
+    "tests/data/nevpt2_cubic_point/responses_zcx_from_b_pc.npy": "e703cd996657749cd42da3d2e0fa8fb87cf8659f17998137bbd506a5a91ee0ef",
+    "tests/data/nevpt2_cubic_point/responses_zcx_from_b_sc.npy": "aeb87dfa0a1ea7e864e1c67bb091c76f0038a7e1244b784d468d6c320131651a",
+    "tests/data/nevpt2_cubic_point/responses_zx_pc.npy": "8202a4749c5ecf25c820778bc38ba741ae15f86aca0ea4ee9cb817e9c246ef2e",
+    "tests/data/nevpt2_cubic_point/responses_zx_sc.npy": "d91f869b58431865487e431491eaafdea5cc194dd602ed03abe2da5ab013353d",
+    "tests/data/nevpt2_cubic_point/zc.json": "dd1fbb072be56879f9c9160cacb3538676ecb04cfe1df6fb79d38eb3a9ad5d60",
+    "tests/data/nevpt2_cubic_point/zcx_pc.npy": "71c498d1a1b1576188f95984dff2233bd06ad9dd31ff0d91eeaae0c6f6fd14bf",
+    "tests/data/nevpt2_cubic_point/zcx_sc.npy": "73da9bbb6c23e0afccac2b0d8778efa52c57c3920bd99b03cc3f9474c92e08ad"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_responses_device::writes_the_difference_references --test-threads=1",
+    "revision": "37fdac6e2bb9-dirty"
+  },
+  "record": {
+    "check_c": {
+      "difference": {
+        "pc": [
+          18.46421108453069,
+          13.058576160246352
+        ],
+        "sc": [
+          19.892542499272775,
+          14.431049614601458
+        ]
+      },
+      "directions": [
+        52730,
+        52731
+      ],
+      "t": 0.0078125
+    },
+    "layout": {
+      "guard": "inverse_norm, <a, A a> per direction, zx on three seeded weights",
+      "zcx_from_b": "[2][3 n_atom][n_mo²] as zcx",
+      "zx": "[2][3 n_atom][count + dim]: value, then bar; kappa_nr in Pairs' order, the root's full layout"
+    },
+    "pc": {
+      "asymmetry": 9.015273763186541e-16,
+      "basis": 150,
+      "first_line": 0.001439278865918162,
+      "inverse_norm": 66.12715649768411,
+      "max_bar": 0.00006374534313053887,
+      "max_phi": 0.04591487221686241,
+      "max_response": 2.653569770031583,
+      "outside": 1.1140762947347022e-8,
+      "residual": 7.739298823313905e-16,
+      "symmetry_over_bar": 0.000016888293248857727,
+      "visibility": 46379.175837509145
+    },
+    "sc": {
+      "asymmetry": 6.766381103343562e-16,
+      "basis": 104,
+      "first_line": 0.004386206862654614,
+      "inverse_norm": 33.62948440643087,
+      "max_bar": 0.00002457270824076028,
+      "max_phi": 0.1762189017653739,
+      "max_response": 4.76624849812134,
+      "outside": 5.761223738529118e-9,
+      "residual": 7.373778059743214e-16,
+      "symmetry_over_bar": 6.9467463656740615e-6,
+      "visibility": 193965.12795505652
+    },
+    "weights": 52732
+  }
+}
