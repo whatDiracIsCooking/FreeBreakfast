@@ -25,13 +25,19 @@
 //! term, the way back the contraction first. The two directions are each
 //! other's transposes, so `⟨y_P, σ_P(y_Q)⟩ = ⟨y_Q, σ_Q(y_P)⟩`.
 //!
-//! **Amplitudes** are PC's layout (`nevpt2::pc`, "The solve"): a class's
-//! tuples row-major in its walk's order, Sr's `a` and Sir's `(a, i)`, each
-//! tuple's `m` modes last. G's labels are PC's basis order, Sr's
-//! `(p, q, r)` the function `E_aq E_pr`, Sir's `(κ, t, u)` its two spin
-//! couplings. The four pairs that reach a paired class (Sij, Srs, Sijr,
-//! Srsi, Sijrs) take its ± coordinates, which [`super::classes`] does not
-//! give: they are not applied here.
+//! **Amplitudes** are PC's per-tuple coordinates (`nevpt2::pc`, "The
+//! solve"): a class's tuples row-major in its walk's order, Sr's `a`, Si's
+//! `i`, Sir's `(a, i)`, Sij's `(i, j)` and Sijr's `(a, j, i)`, each tuple's
+//! `m` modes last, every ordered tuple its own. G's labels are PC's basis
+//! order, Sr's and Si's `(p, q, r)` the functions `E_aq E_pr` and
+//! `E_qi E_pr`, Sir's `(κ, t, u)` its two spin couplings.
+//!
+//! **A paired class** (Sij, Sijr) is solved in its ± coordinates
+//! ([`super::classes::Paired`]), which T maps to these: its σ is
+//! `σ_± = Tᵀ σ T`, [`Paired::to_tuples`](super::classes::Paired::to_tuples)
+//! of its amplitudes before [`sigma`] and
+//! [`Paired::to_pm`](super::classes::Paired::to_pm) of its residual after.
+//! The pairs Srs–Srsi and Srsi–Sijrs are not applied here.
 
 use std::ops::DerefMut;
 
@@ -50,14 +56,21 @@ use crate::nevpt2::sc::Class;
 use crate::{OP_N, OP_T};
 
 /// The pairs this module applies, the class with the extra core hole
-/// first: f_it's over the unpaired classes (the module's "Amplitudes").
-pub const PAIRS: [(Class, Class); 1] = [(Class::Sir, Class::Sr)];
+/// first.
+pub const PAIRS: [(Class, Class); 3] = [
+    (Class::Sir, Class::Sr),
+    (Class::Sij, Class::Si),
+    (Class::Sijr, Class::Sir),
+];
 
 /// What a term of G reads.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Src {
+    Dm1,
     Dm2,
     Dm3,
+    /// Si–Sij's `Q[u, x, y, z] = 2 δ_ux γ_yz − Γ[x, u, y, z]`.
+    Q,
 }
 
 /// `α δ[delta] src[letters]`, added into a piece of G at its factor's
@@ -84,6 +97,19 @@ struct Pair {
     couplings: &'static [Coupling],
 }
 
+/// Q's terms, over `uxyz`.
+const Q: &[Term] = &[
+    Term(2.0, Src::Dm1, "yz", "ux"),
+    Term(-1.0, Src::Dm2, "xuyz", ""),
+];
+/// Si–Sij's T over Sij's `(t, u)`, w and Si's `(p, q, r)`, the oracle's
+/// `(y, x, z)`.
+const SI_SIJ: &[Term] = &[
+    Term(2.0, Src::Q, "txyz", "uw"),
+    Term(-2.0, Src::Dm2, "wuyz", "tx"),
+    Term(1.0, Src::Dm3, "wuxtyz", ""),
+    Term(-1.0, Src::Q, "uxyz", "tw"),
+];
 /// Sr–Sir's two spin couplings over Sir's `(t, u)`, w and Sr's `(p, q,
 /// r)`.
 const SR_SIR_0: &[Term] = &[Term(-1.0, Src::Dm3, "utwxyz", "")];
@@ -92,17 +118,78 @@ const SR_SIR_1: &[Term] = &[
     Term(-1.0, Src::Dm3, "wtuxyz", ""),
     Term(1.0, Src::Dm2, "wxyz", "ut"),
 ];
+/// Sir–Sijr's K_0 and K_1 over Sijr's t, w and Sir's `(x, y)`, and
+/// K′_0 = −2 K_0 (K′_1 is K_0).
+const K0: &[Term] = &[
+    Term(1.0, Src::Dm2, "wtxy", ""),
+    Term(-2.0, Src::Dm1, "xy", "tw"),
+];
+const K1: &[Term] = &[
+    Term(1.0, Src::Dm2, "xtwy", ""),
+    Term(-2.0, Src::Dm1, "wy", "tx"),
+];
+const K0_2: &[Term] = &[
+    Term(-2.0, Src::Dm2, "wtxy", ""),
+    Term(4.0, Src::Dm1, "xy", "tw"),
+];
+
 /// The pairs' couplings (the page's "The couplings through f_it"), in
 /// [`PAIRS`]' order.
-const TABLE: [Pair; 1] = [Pair {
-    rank: 6,
-    split: Some(0),
-    factors: &[Factor {
-        out: "tuwyxz",
-        pieces: &[SR_SIR_0, SR_SIR_1],
-    }],
-    couplings: &[Coupling(0, 1.0, "iw,akw->aik")],
-}];
+const TABLE: [Pair; 3] = [
+    Pair {
+        rank: 6,
+        split: Some(0),
+        factors: &[Factor {
+            out: "tuwyxz",
+            pieces: &[SR_SIR_0, SR_SIR_1],
+        }],
+        couplings: &[Coupling(0, 1.0, "iw,akw->aik")],
+    },
+    Pair {
+        rank: 6,
+        split: None,
+        factors: &[
+            Factor {
+                out: "tuwyxz",
+                pieces: &[SI_SIJ],
+            },
+            Factor {
+                out: "utwyxz",
+                pieces: &[SI_SIJ],
+            },
+        ],
+        couplings: &[
+            Coupling(0, 1.0, "jw,ikw->ijk"),
+            Coupling(1, 1.0, "iw,jkw->ijk"),
+        ],
+    },
+    Pair {
+        rank: 4,
+        split: Some(2),
+        factors: &[
+            Factor {
+                out: "twxy",
+                pieces: &[K0, K1],
+            },
+            Factor {
+                out: "twxy",
+                pieces: &[K0_2, K0],
+            },
+        ],
+        couplings: &[
+            Coupling(0, 1.0, "jw,aikw->ajik"),
+            Coupling(1, 1.0, "iw,ajkw->ajik"),
+        ],
+    },
+];
+
+/// Whether a pair's terms read Q.
+fn reads_q(pair: &Pair) -> bool {
+    pair.factors
+        .iter()
+        .flat_map(|f| f.pieces.iter().flat_map(|p| p.iter()))
+        .any(|t| t.1 == Src::Q)
+}
 
 /// The pair `(p, q)` of [`PAIRS`] (its index) and whether it was
 /// asked for the other way, `(q, p)`.
@@ -144,9 +231,13 @@ fn basis(class: Class, n: usize) -> usize {
 /// A class's tuple extents in its amplitudes' order (the module's
 /// "Amplitudes"), and how many; none for a class no pair reads.
 fn tuple_dims(class: Class, c: &Counts) -> ([usize; 4], usize) {
+    let (i, a) = (c.core, c.virt);
     match class {
-        Class::Sr => ([c.virt, 0, 0, 0], 1),
-        Class::Sir => ([c.virt, c.core, 0, 0], 2),
+        Class::Sr => ([a, 0, 0, 0], 1),
+        Class::Si => ([i, 0, 0, 0], 1),
+        Class::Sir => ([a, i, 0, 0], 2),
+        Class::Sij => ([i, i, 0, 0], 2),
+        Class::Sijr => ([a, i, i, 0], 3),
         _ => ([0; 4], 0),
     }
 }
@@ -174,7 +265,8 @@ fn cube(n: usize, rank: usize) -> ([usize; 6], usize) {
 /// The rank of what a term reads.
 fn src_rank(src: Src) -> usize {
     match src {
-        Src::Dm2 => 4,
+        Src::Dm1 => 2,
+        Src::Dm2 | Src::Q => 4,
         Src::Dm3 => 6,
     }
 }
@@ -256,7 +348,7 @@ fn coupling_blocks(
 }
 
 /// The doubles of scratch [`factor`] and [`sigma`] take for `pair` over
-/// `counts`, at every mode kept: δ, G and G U_Q, and the
+/// `counts`, at every mode kept: δ, Q (Si–Sij's), G and G U_Q, and the
 /// most a term's contraction takes; or `W` (`n_tuples(Q) d_P n_act`) and
 /// the most a coupling's contraction takes; the larger.
 ///
@@ -286,7 +378,8 @@ pub fn scratch(pair: (Class, Class), counts: &Counts) -> Result<usize> {
             }
         }
     }
-    let build = n * n + 2 * g_len(p, q, n) + most;
+    let q_len = if reads_q(table) { n.pow(4) } else { 0 };
+    let build = n * n + q_len + 2 * g_len(p, q, n) + most;
     let m_p = basis(p, n);
     let fock = Block::whole(&[counts.core, n]);
     let mut most = 0;
@@ -317,9 +410,10 @@ pub fn scratch(pair: (Class, Class), counts: &Counts) -> Result<usize> {
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
 #[debug_requires(
-    inputs.dm2.len() == inputs.space.counts.act.pow(4)
+    inputs.dm1.len() == inputs.space.counts.act.pow(2)
+        && inputs.dm2.len() == inputs.space.counts.act.pow(4)
         && inputs.dm3.len() == inputs.space.counts.act.pow(6),
-    "dm2 is n_act⁴ and dm3 n_act⁶"
+    "dm1 is n_act², dm2 n_act⁴ and dm3 n_act⁶"
 )]
 #[debug_requires(
     le!(kept.0, basis(pair.0, inputs.space.counts.act))
@@ -364,7 +458,9 @@ where
     let (u_p, u_q) = if swapped { (u.1, u.0) } else { (u.0, u.1) };
     let on = gpu.stream();
     let g = g_len(p, q, n);
+    let q_len = if reads_q(table) { n.pow(4) } else { 0 };
     let (mut delta, mut rest) = split_at_mut(scratch, n * n);
+    let (mut qq, mut rest) = split_at_mut(&mut rest, q_len);
     let (mut gg, mut rest) = split_at_mut(&mut rest, g);
     let (mut x, mut work) = split_at_mut(&mut rest, g);
     let mut end = crate::home(host, "caspt2 sigma_it's");
@@ -373,6 +469,22 @@ where
     }
     *host = Some(turn_read!(on.upload(&mut delta, end)?)?);
     let delta = part(&delta, 0, n * n);
+    if q_len > 0 {
+        on.zero(&mut qq)?;
+        let to = Block::whole(&[n; 4]);
+        for term in Q {
+            add(
+                gpu,
+                inputs,
+                (&delta, None),
+                term,
+                "uxyz",
+                (&mut qq, &to),
+                &mut work,
+            )?;
+        }
+    }
+    let qq = part(&qq, 0, q_len);
     let (mi_q, mi_p, ni) = (m_q as i32, m_p as i32, n as i32);
     let h_len = m_p * n * m_q;
     for (f, factor) in table.factors.iter().enumerate() {
@@ -383,7 +495,7 @@ where
                 add(
                     gpu,
                     inputs,
-                    &delta,
+                    (&delta, Some(qq)),
                     term,
                     factor.out,
                     (&mut gg, &to),
@@ -421,12 +533,12 @@ where
 }
 
 /// One term into `to`: `α δ ⊗ src` by a contraction, or `α src` by a
-/// permute, `src` the state's RDM.
+/// permute, `src` the state's RDM or Q.
 #[track_caller]
 fn add(
     gpu: &GpuResources,
     inputs: &Inputs<'_>,
-    delta: &impl DeviceSlice<f64>,
+    (delta, q): (&impl DeviceSlice<f64>, Option<Part<'_, f64>>),
     term: &Term,
     out: &str,
     to: (&mut impl DeviceSliceMut<f64>, &Block),
@@ -437,6 +549,8 @@ fn add(
     let (dims, rank) = cube(n, src_rank(src));
     let dims = &dims[..rank];
     let data = match src {
+        Src::Dm1 => part(&inputs.dm1, 0, n * n),
+        Src::Q => q.unwrap_or(part(&inputs.dm2, 0, 0)),
         Src::Dm2 => part(&inputs.dm2, 0, n.pow(4)),
         Src::Dm3 => part(&inputs.dm3, 0, n.pow(6)),
     };
