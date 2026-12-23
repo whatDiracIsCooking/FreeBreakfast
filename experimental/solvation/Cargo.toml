@@ -1,0 +1,52 @@
+[package]
+name = "fb-solvation"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Implicit solvation on the host: C-PCM, IEF-PCM and SS(V)PE on a switching/Gaussian surface over experimental/host_scf, prototyped against PySCF"
+
+[lib]
+name = "fb_solvation"
+path = "src/lib.rs"
+
+# The whole milestone's dependency set, fixed here (#5665) so that no later
+# module touches this file or Cargo.lock. The versions are
+# experimental/host_scf's, whose lock this one started from.
+[dependencies]
+# Each module's preconditions, written with fb-core's value checks.
+contracts = "0.6.11"
+# The three-centre integrals and their derivatives, the DF-RHF with its
+# hook, the coupled-perturbed solver and the test molecules.
+fb-host-scf = { path = "../host_scf" }
+# The Lebedev rules of the cavity's spheres, in PySCF's point order.
+fb-grid = { path = "../grid" }
+# The types host_scf's API names (BasisSet, Molecule, Error), and the .npy
+# reader. None links wwr or a kernel library.
+fb-basis = { path = "../../basis" }
+fb-core = { path = "../../core/host" }
+fb-integrals-host = { path = "../../integrals/host" }
+fb-io = { path = "../../io" }
+# matrices: the products and the LU factor of K, on one thread; no default
+# features, host_scf's choice.
+faer = { version = "0.24", default-features = false, features = ["std"] }
+# erf, of the smeared charges' interactions.
+libm = "0.2.16"
+# The finite differences' displaced geometries, one task each.
+rayon = "1.12"
+# reference: reading reference/data/*.json.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Seeded random inputs: densities, surface vectors, directions.
+rand = "0.10"
+rand_chacha = "0.10"
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+# host_scf's profiles (its Cargo.toml has the measurements): the debug build
+# optimized, with every contract and overflow check still on.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.fb-solvation]
+opt-level = 1

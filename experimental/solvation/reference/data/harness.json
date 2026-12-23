@@ -1,0 +1,17 @@
+{
+  "formaldehyde": {
+    "area": 231.72488278152665,
+    "points": 672,
+    "switched": 336
+  },
+  "h2s": {
+    "area": 224.0035183856466,
+    "points": 553,
+    "switched": 213
+  },
+  "water": {
+    "area": 164.40160120252506,
+    "points": 556,
+    "switched": 240
+  }
+}
