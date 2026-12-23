@@ -2,8 +2,11 @@
 
 This note is the spec of milestone 104's prototype. It states what RASPT2
 means here, why the CASPT2 oracle applies to a RAS reference as written,
-what that argument leaves open, and which issue answers each open question.
-The verdict issue (#5483) brings it to its final state.
+what that argument leaves open, which issue answers each open question, and
+the answers (#5483, its final state). The numbers are
+[`../README.md`](../README.md)'s "The verdict", each read from a `results/`
+file by `verdict.py`; the text the design pages would take is
+[`design.md`](design.md).
 
 ## The definition
 
@@ -79,7 +82,8 @@ the same number.
   space. It also changes E0 and every class's A. **Question 1.**
 - **The RDMs' reach in a restricted solver.** Point 2 needs RDMs over the
   full sector. `fb-ci` builds them with intermediates confined to an
-  extended space (`docs/rasscf.md`, "The extended space": +1 hole and +1
+  extended space (`docs/rasscf.md`, "The space", its paragraph on the
+  extended space: +1 hole and +1
   electron, enough for ⟨E E⟩). dm3 and dm4f are longer products, and
   dm4f's last generator is F̂, which may leave the space. **Question 2.**
 - **The internal space.** For a CAS root, H|0⟩ has no component in the CAS
@@ -112,3 +116,41 @@ the same number.
 | 2 | How far must the extended space of `docs/rasscf.md`, "The space", reach for dm3, and for dm4f under each H0? The expectation: +1 for dm1 to dm3, dm2f and dm3f; +2 for dm4f with f whole; +1 for dm4f with f′. | #5477 |
 | 3 | What does omitting the internal excitations (active–active excitations that leave the RAS space) cost, and what are their denominators? | #5478 |
 | 4 | Which variant does OpenMolcas compute: (Fock whole or block-diagonal) × (internal space omitted or included)? | #5475 (its numbers, with provenance); #5482 (the comparison) |
+
+## The answers
+
+1. **H0: f_tu zeroed between the RAS subspaces (F̂′), the internal space
+   omitted.** That is what OpenMolcas computes: within 8e-9 hartree on
+   every IPEA-0 case, shifted, frozen-core, the doublet and XMS among
+   them; f_tu whole misses by 4.6e-3 to 1.3e-2. **For XMS, F_IJ (and so the
+   rotation) is over the whole Fock, H0 over F̂′**: OpenMolcas builds
+   ⟨I|F|J⟩ before it zeroes the blocks, and with F_IJ over F̂′ the
+   eigenvalues miss by 1.7e-3 and 4.4e-3. F̂′|0⟩ stays in the RAS space;
+   the energy is invariant to a rotation within each subspace and not
+   across them. F̂′ lowers the classes' least denominators (Si, Sr at
+   ras121: 0.41, 0.45 whole, 0.30, 0.30 block; the average 0.19, 0.22), no
+   intruder. The cut is the metric's, the same under both Focks; against
+   the CAS(4,4) control the restriction drops kept functions in Sij, Srs
+   and Sir alone.
+2. **The extended space at +1 is enough for everything `[caspt2]`
+   reads under F̂′**: dm1 to dm3, dm2f, dm3f and dm4f, to 1e-15 relative
+   on every case, a random vector of each space among them. With f whole,
+   dm4f at +1 misses (7.1e-2 on the doublet's random vector) and needs
+   +2, up to 35 times the +1 space on the dimension ladder ([10, 2, 10] at 1/1);
+   F̂′ avoids it, so `docs/rasscf.md`'s extended space does not change.
+3. **The internal space, omitted, is worth −9.4e-5 (water's RASCI) to
+   −1.9e-3 hartree (the average) under F̂′**, its least denominator 0.25
+   to 2.5, no intruder; OpenMolcas omits it, and including it misses
+   OpenMolcas by 1.1e-3 to 1.2e-3. It is reported, not built.
+4. **OpenMolcas computes block/omitted** (#5482). **Open: IPEA.** At
+   ε = 0.25 the docs' convention misses OpenMolcas's RASPT2 by 2.3e-4
+   (1.8e-4 in the subspace-wise quasi-canonical orbitals), unexplained,
+   while IPEA 0 agrees to 8e-9; a RAS IPEA run is held to the oracle
+   alone.
+
+**What the host could not check**: the classes' A and the couplings from
+RDMs. S and b from RDMs at reach 1 match the oracle to 1.9e-14 relative
+(#5479); A and the couplings have no host implementation, so the port
+tests the device ones against the goldens' determinant blocks
+(`results/goldens/`: `h0_<class>`, `sigma_<P>_<Q>`), which are their
+only check.
