@@ -170,3 +170,24 @@ the AO map, and adds PySCF's `PCM` built with every default.
 | water | 556 of 906 | 240 | 164.402 |
 | formaldehyde | 672 of 1208 | 336 | 231.725 |
 | h2s | 553 of 906 | 213 | 224.004 |
+
+### `surface`
+
+`Surface::new(molecule, &Options) -> Result<Surface>`: the kept points in
+PySCF's order, with each one's normal, `F`, area, ζ, sphere radius and
+owning atom, as plain arrays. `Options` is the points per sphere (302) and
+the radii's scale (1.2). An element without a radius, or a point count
+PySCF has no ξ for, is an error.
+
+`tests/surface.rs`, against `reference/surface.py` (0.6 s), at 302 points a
+sphere and at 50 (the size `matrices`' whole goldens are at):
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| coordinates and normals of the largest element; `F`, areas, ζ, radii element by element | 1e-12 | 1.2e-15 |
+| the kept count; the owners | equal | equal |
+| the total area against the harness's | 1e-12 | passes |
+
+The smallest `F` kept is 3.2e-8 (water), 4.0e-7 (formaldehyde) and 1.2e-5
+(H2S) at 302 points; PySCF's threshold itself (`w F > 1e-16`, so F near
+2e-15) is far below any of them.
