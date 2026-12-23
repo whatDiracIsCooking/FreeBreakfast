@@ -96,6 +96,7 @@ citation of a row names the area file and its section:
 | [`rules/cc.md`](rules/cc.md) | The DF-CCSD energy, The DF-CCSD gradient, The DF-CCSD Hessian, EOM-CCSD |
 | [`rules/mcscf.md`](rules/mcscf.md) | The CASSCF energy, The CASSCF gradient and coupling, The CASSCF Hessian, The CASSCF cubic, RASCI and RASSCF |
 | [`rules/nevpt2.md`](rules/nevpt2.md) | The NEVPT2 energy, The NEVPT2 gradient and coupling, The NEVPT2 Hessian, The NEVPT2 cubic |
+| [`rules/caspt2.md`](rules/caspt2.md) | The CASPT2 energy |
 
 ## What is not here
 
