@@ -205,6 +205,24 @@
 //! Hamiltonian, differentiated: bilinear, so the classes' h̄ tangent
 //! through the point's RDMs and integrals and the base h̄ through the
 //! direction's.
+//!
+//! Its Schur lift is [`pc_effective_hamiltonian_uniform_lifts`], per
+//! direction and class with a solve: [`class_uniform_lift`] of the stacked
+//! metric along the same root-set path, each pair (M, N)'s RDMs' first
+//! derivative the QD builders' tangent's pair and its second
+//!
+//! ```text
+//! Γ″_MN = Γ(K u_M, c_N) + Γ(c_M, K u_N) + 2 Γ(u_M, u_N),
+//! ```
+//!
+//! K u as above. The stack is every model state's, whatever W weighs it.
+//! It has **no bra overlap**: each root's right-hand side is the stacked
+//! metric's own column block (`super::pc`, "The uniform solve"), so a
+//! mode v(t) of S(t) at λ(t) reaches root M's rows as `v(t)ᵀ S(t)_{·M} =
+//! λ(t) v_M(t)`, of the lift's own order, and a dropped lifted mode costs a
+//! coupling O(λ), the single-state order, not Eq. `qd-pcfail`'s O(h). The
+//! refusal is then t*'s alone, per direction and class, the caller's, as at
+//! one root, and no direction needs a partner.
 
 use std::ops::{Deref, DerefMut};
 
@@ -213,7 +231,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut,
+    split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::scope;
 
@@ -229,7 +247,10 @@ use super::pc_adjoint::{
 use super::pc_hvp::{
     Rotation, class_couplings_hvp_at, couplings_hvp_scratch, uniform_class_hvp, uniform_hvp_scratch,
 };
-use super::pc_lift::{LIFT_OVERLAP, Lift, class_couplings_lift, kept_refusal, lift_scratch};
+use super::pc_lift::{
+    LIFT_OVERLAP, Lift, class_couplings_lift, class_uniform_lift, kept_refusal, lift_scratch,
+    uniform_lift_scratch,
+};
 use super::qd::{eight, states};
 use super::qd_adjoint::{active_hamiltonian, off_diagonal};
 use super::sc::{
@@ -2447,6 +2468,268 @@ where
 
 /// [`pc_effective_hamiltonian_lifts`]' name in its errors.
 const LIFT_WHO: &str = "nevpt2::pc_effective_hamiltonian_lifts";
+
+/// The `(device, pinned)` doubles of scratch
+/// [`pc_effective_hamiltonian_uniform_lifts`] takes over `counts` for
+/// `states` roots of `dim` determinants, `lwork` syevd's work over every
+/// order up to the stacks': every pair's second RDM derivative and one
+/// more set, the generators' U and K U, three `n × n` coefficient blocks,
+/// then the larger of `trans_rdm3`'s one-determinant tile and the largest
+/// [`uniform_lift_scratch`].
+///
+/// ```
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::pc_lift::uniform_lift_scratch;
+/// use fb_mcscf::nevpt2::qd_hvp::pc_effective_hamiltonian_uniform_lifts_scratch;
+/// use fb_mcscf::nevpt2::sc::Class;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
+/// let (device, _) = pc_effective_hamiltonian_uniform_lifts_scratch(&counts, 9, 2, 64).unwrap();
+/// assert!(device > uniform_lift_scratch(Class::Sr, &counts, 2, 64).unwrap().0);
+/// ```
+///
+/// # Errors
+/// [`uniform_lift_scratch`]'s.
+pub fn pc_effective_hamiltonian_uniform_lifts_scratch(
+    counts: &Counts,
+    dim: usize,
+    states: usize,
+    lwork: usize,
+) -> Result<(usize, usize)> {
+    let n = counts.act;
+    let (mut lift, mut pinned) = (rdm3_scratch_len(n, dim, 1, Parity::None), states * states);
+    for &class in Class::ALL.iter().filter(|&&c| c != Class::Sijrs) {
+        let (d, p) = uniform_lift_scratch(class, counts, states, lwork)?;
+        lift = lift.max(d);
+        pinned = pinned.max(p);
+    }
+    let rdms = n.pow(2) + n.pow(4) + n.pow(6);
+    Ok((
+        (states * states + 1) * rdms + 2 * dim * states + 3 * states * states + lift,
+        pinned,
+    ))
+}
+
+/// Each direction's Schur lifts over the uniform space (the module's "PC-QD",
+/// "The uniform space"), each class at its index in [`Class::ALL`]: per
+/// direction and class with a solve, [`class_uniform_lift`] of the stacked
+/// metric at `pairs` (n × n row-major, bra M, ket N, as
+/// [`pc_effective_hamiltonian_uniform_hvp`]'s) at `floor`, along the root
+/// set's path c_r(t) = e^{tK} c_r. `roots` is the model states c_r, `dim × n`
+/// column-major and orthonormal, and direction u is its n² entries' tangents
+/// in `pairs`' layout (dm1, dm2 and dm3 alone read), each pair's Γ′, and its
+/// raw ċ, laid as `roots`; each pair's Γ″ is formed here. `strings` are the
+/// CI's α and β strings. Sijrs's, a class with no perturber's, and every
+/// class of a direction that moves the root set only at round-off (each
+/// |u_r|² at most `dim ε²` of the largest |ċ_r|²) are no lift. [`Lift::lift`]
+/// and [`Lift::step`] are along the direction as given, in its own units.
+/// `scratch` and `host` hold
+/// [`pc_effective_hamiltonian_uniform_lifts_scratch`]'s doubles at syevd's
+/// work over every order up to the stacks', `info` and `host_info` one `i32`
+/// each. It synchronizes at each read back.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for `pairs` not n × n,
+/// `roots` not n vectors, a direction not n² entries or its ċ not `roots`'
+/// length, or a `scratch` or `host` under its size; [`class_uniform_lift`]'s,
+/// a stack kept below [`KEPT`](super::pc_lift::KEPT) among them, naming the
+/// class; `trans_rdm3`'s.
+///
+/// # Panics
+/// If `host` or `host_info` is not home: an earlier read failed and took
+/// it.
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the point, the roots, the directions and the tenants"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the checks, then per direction the generators, every pair's Γ″ and the classes"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "small scratch: the report and the n × n coefficient blocks per direction"
+)]
+#[track_caller]
+pub fn pc_effective_hamiltonian_uniform_lifts<H, I>(
+    gpu: &GpuResources,
+    (counts, strings): (&Counts, (&DeviceStringSet, &DeviceStringSet)),
+    pairs: &[EnergyInputs<'_>],
+    floor: f64,
+    roots: Part<'_, f64>,
+    directions: &[(&[EnergyInputs<'_>], Part<'_, f64>)],
+    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    (scratch, info): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<i32>),
+) -> Result<Vec<[Lift; 8]>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let given: Vec<Option<EnergyInputs<'_>>> = pairs.iter().copied().map(Some).collect();
+    let n = states(UNIFORM_LIFT_WHO, &given)?;
+    let dim = roots.len() / n;
+    let big = Class::ALL
+        .iter()
+        .filter(|&&c| c != Class::Sijrs)
+        .map(|&c| n * super::pc::sizes(c, counts).0)
+        .max()
+        .unwrap_or(1);
+    let lwork = syevd_lwork(1..=big.max(1), |k| gpu.syevd_lwork(k))?;
+    let (need, pinned) = pc_effective_hamiltonian_uniform_lifts_scratch(counts, dim, n, lwork)?;
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if dim * n != roots.len()
+        || dim == 0
+        || directions
+            .iter()
+            .any(|(e, c)| e.len() != n * n || c.len() != roots.len())
+        || scratch.len() < need
+        || room < pinned
+        || info.is_empty()
+    {
+        return Err(Error::config(format!(
+            "{UNIFORM_LIFT_WHO}: {n} states take {} roots' doubles and, per direction, {} \
+             entries and a ċ of the roots' length, a scratch of {need} and a host end of \
+             {pinned}; given {} roots' doubles, a scratch of {} and a host end of {room}",
+            n * dim.max(1),
+            n * n,
+            roots.len(),
+            scratch.len()
+        )));
+    }
+    let act = counts.act;
+    let lens = [act * act, act.pow(4), act.pow(6)];
+    let rdms: usize = lens.iter().sum();
+    let fits = |x: usize| {
+        i32::try_from(x).map_err(|_| {
+            Error::config(format!(
+                "{UNIFORM_LIFT_WHO}: {x} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (di, ni) = (fits(dim)?, fits(n)?);
+    let (mut second, mut rest) = split_at_mut(scratch, n * n * rdms);
+    let (mut other, mut rest) = split_at_mut(&mut rest, rdms);
+    let (mut gens, mut rest) = split_at_mut(&mut rest, dim * n);
+    let (mut ku, mut rest) = split_at_mut(&mut rest, dim * n);
+    let (mut gram, mut rest) = split_at_mut(&mut rest, n * n);
+    let (mut cu, mut rest) = split_at_mut(&mut rest, n * n);
+    let (mut coef, mut work) = split_at_mut(&mut rest, n * n);
+    let refs: Vec<&EnergyInputs<'_>> = pairs.iter().collect();
+    let mut out = Vec::with_capacity(directions.len());
+    for &(entries, c_dot) in directions {
+        // U = Ċ − C sym(Cᵀ Ċ): the generators' u_r.
+        gpu.gemm(
+            OP_T, OP_N, ni, ni, di, 1.0, &roots, di, &c_dot, di, 0.0, &mut gram, ni,
+        )?;
+        let g = read(gpu, host, &gram)?;
+        let sym = (0..n * n).map(|k| 0.5 * (g[k] + g[(k % n) * n + k / n]));
+        put(gpu, host, &mut coef, sym)?;
+        gpu.stream().copy_device(&mut gens, &c_dot)?;
+        gpu.gemm(
+            OP_N, OP_N, di, ni, ni, -1.0, &roots, di, &coef, ni, 1.0, &mut gens, di,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, ni, ni, di, 1.0, &c_dot, di, &c_dot, di, 0.0, &mut gram, ni,
+        )?;
+        let raw = read(gpu, host, &gram)?;
+        gpu.gemm(
+            OP_T, OP_N, ni, ni, di, 1.0, &roots, di, &gens, di, 0.0, &mut cu, ni,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, ni, ni, di, 1.0, &gens, di, &gens, di, 0.0, &mut gram, ni,
+        )?;
+        let (cu_h, uu_h) = (read(gpu, host, &cu)?, read(gpu, host, &gram)?);
+        let mut lifts = [NO_LIFT; 8];
+        // A direction that moves the root set only at its round-off has
+        // no path.
+        let largest = |m: &[f64]| (0..n).map(|r| m[r + r * n]).fold(0.0, f64::max);
+        if largest(&uu_h) <= f64::EPSILON.powi(2) * dim as f64 * largest(&raw) {
+            out.push(lifts);
+            continue;
+        }
+        // K U = U A − C B: A = Cᵀ U, B_rN = ξ_r·u_N = (Uᵀ U − Aᵀ A)_rN.
+        let b = (0..n * n).map(|k| {
+            let (r, col) = (k % n, k / n);
+            uu_h[k]
+                - (0..n)
+                    .map(|s| cu_h[s + r * n] * cu_h[s + col * n])
+                    .sum::<f64>()
+        });
+        put(gpu, host, &mut coef, b)?;
+        gpu.gemm(
+            OP_N, OP_N, di, ni, ni, 1.0, &gens, di, &cu, ni, 0.0, &mut ku, di,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, di, ni, ni, -1.0, &roots, di, &coef, ni, 1.0, &mut ku, di,
+        )?;
+        // Pair (M, N)'s Γ″ = Γ(K u_M, c_N) + Γ(c_M, K u_N) + 2 Γ(u_M, u_N).
+        for p in 0..n * n {
+            let _pair = scope!("pair Γ″");
+            let (m, k) = (p / n, p % n);
+            let (c_m, c_k) = (part(&roots, m * dim, dim), part(&roots, k * dim, dim));
+            let (u_m, u_k) = (part(&gens, m * dim, dim), part(&gens, k * dim, dim));
+            let (ku_m, ku_k) = (part(&ku, m * dim, dim), part(&ku, k * dim, dim));
+            let mut slot = part_mut(&mut second, p * rdms, rdms);
+            for (t, (bra, ket)) in [(&ku_m, &c_k), (&c_m, &ku_k), (&u_m, &u_k)]
+                .into_iter()
+                .enumerate()
+            {
+                let (mut g1, mut rest) = split_at_mut(&mut other, lens[0]);
+                let (mut g2, mut g3) = split_at_mut(&mut rest, lens[1]);
+                trans_rdm3(
+                    gpu,
+                    strings,
+                    (bra, ket),
+                    (Parity::None, Parity::None),
+                    (&mut g1, &mut g2, &mut g3),
+                    &mut work,
+                )?;
+                if t == 0 {
+                    gpu.stream().copy_device(&mut slot, &other)?;
+                } else {
+                    let whole = Block::whole(&[rdms]);
+                    let alpha = if t == 1 { 1.0 } else { 2.0 };
+                    permute(gpu, alpha, (&other, &whole), 1.0, (&mut slot, &whole))?;
+                }
+            }
+        }
+        let seconds: Vec<EnergyInputs<'_>> = pairs
+            .iter()
+            .enumerate()
+            .map(|(p, pair)| EnergyInputs {
+                dm1: part(&second, p * rdms, lens[0]),
+                dm2: part(&second, p * rdms + lens[0], lens[1]),
+                dm3: part(&second, p * rdms + lens[0] + lens[1], lens[2]),
+                ..*pair
+            })
+            .collect();
+        let path: Vec<(&EnergyInputs<'_>, &EnergyInputs<'_>)> =
+            entries.iter().zip(&seconds).collect();
+        for (x, &class) in Class::ALL.iter().enumerate() {
+            if class == Class::Sijrs || !walked(class, counts) {
+                continue;
+            }
+            let (lift, _) = class_uniform_lift(
+                gpu,
+                (class, counts),
+                (&refs, &path),
+                floor,
+                (&mut *host, &mut *host_info),
+                &mut work,
+                &mut *info,
+            )
+            .map_err(|e| e.with_context(UNIFORM_LIFT_WHO))?;
+            lifts[x] = lift;
+        }
+        out.push(lifts);
+    }
+    Ok(out)
+}
+
+/// [`pc_effective_hamiltonian_uniform_lifts`]' name in its errors.
+const UNIFORM_LIFT_WHO: &str = "nevpt2::pc_effective_hamiltonian_uniform_lifts";
 
 /// No null mode, so no lift.
 const NO_LIFT: Lift = Lift {
