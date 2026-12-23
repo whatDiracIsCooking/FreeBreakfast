@@ -301,6 +301,51 @@ pub fn npi(u: &[Vec<f64>], i: usize, j: usize, dt: f64) -> f64 {
     (u[i][j] - u[j][i]).atan2(u[i][i] + u[j][j]) / dt
 }
 
+/// Which end of a step a centroid's evaluation is at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum End {
+    /// The step's start, the TBFs' current points.
+    Now,
+    /// The step's end, the points the TBFs have just stepped to.
+    Next,
+}
+
+/// What the next evaluations of a [`Basis::step_named`] are for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Scope {
+    /// TBF `i`'s step to its next point.
+    Tbf(usize),
+    /// The centroid of TBFs `i < j` at one end.
+    Pair(usize, usize, End),
+}
+
+/// A backend told which TBF or pair its next evaluations are for, until
+/// told `None`: the run's cache keys its points by it.
+pub(crate) trait Named {
+    /// The scope of the evaluations that follow.
+    fn name(&mut self, scope: Option<Scope>);
+}
+
+/// A backend that ignores the names: [`Basis::step`]'s.
+struct Unnamed<'a, E>(&'a mut E);
+
+impl<E: Electronic> Electronic for Unnamed<'_, E> {
+    type Carried = E::Carried;
+
+    fn evaluate(
+        &mut self,
+        geometry: &[f64],
+        want: &Want,
+        carried: Option<&Self::Carried>,
+    ) -> Result<(Point, Self::Carried), electronic::Error> {
+        self.0.evaluate(geometry, want, carried)
+    }
+}
+
+impl<E> Named for Unnamed<'_, E> {
+    fn name(&mut self, _: Option<Scope>) {}
+}
+
 /// TBFs, their amplitudes, and the coupling form; generic over the backend's carried state `C`.
 #[derive(Clone, Debug)]
 pub struct Basis<C> {
@@ -453,9 +498,19 @@ impl<C: Clone> Basis<C> {
         electronic: &mut E,
         dt: f64,
     ) -> Result<Step, Error> {
+        self.step_named(&mut Unnamed(electronic), dt)
+    }
+
+    /// [`Basis::step`], naming to `electronic` the TBF or the pair each
+    /// evaluation at a TBF's centre or a centroid is for (the run's cache).
+    pub(crate) fn step_named<E: Electronic<Carried = C> + Named>(
+        &mut self,
+        electronic: &mut E,
+        dt: f64,
+    ) -> Result<Step, Error> {
         let start = match self.cache.take() {
             Some(p) => p,
-            None => self.pieces_now(electronic, None, dt)?,
+            None => self.pieces_now(electronic, None, dt, End::Now)?,
         };
         if start.smallest < ILL_CONDITIONED {
             let smallest = start.smallest;
@@ -507,17 +562,19 @@ impl<C: Clone> Basis<C> {
     }
 
     /// Steps every TBF and assembles the new end; on an error the caller restores.
-    fn advance<E: Electronic<Carried = C>>(
+    fn advance<E: Electronic<Carried = C> + Named>(
         &mut self,
         electronic: &mut E,
         dt: f64,
         start: &Pieces<C>,
     ) -> Result<Pieces<C>, Error> {
         for (index, t) in self.tbfs.iter_mut().enumerate() {
-            t.step(electronic, dt)
-                .map_err(|error| Error::Tbf { index, error })?;
+            electronic.name(Some(Scope::Tbf(index)));
+            let stepped = t.step(electronic, dt);
+            electronic.name(None);
+            stepped.map_err(|error| Error::Tbf { index, error })?;
         }
-        let end = self.pieces_now(electronic, Some(start), dt)?;
+        let end = self.pieces_now(electronic, Some(start), dt, End::Next)?;
         if end.smallest < ILL_CONDITIONED {
             return Err(Error::IllConditioned {
                 smallest: end.smallest,
@@ -528,11 +585,12 @@ impl<C: Clone> Basis<C> {
 
     /// The step-independent parts at the TBFs' current points, by the mode.
     /// Under quadrature `previous` is the step's start, whose node paths the end continues.
-    fn pieces_now<E: Electronic<Carried = C>>(
+    fn pieces_now<E: Electronic<Carried = C> + Named>(
         &self,
         electronic: &mut E,
         previous: Option<&Pieces<C>>,
         dt: f64,
+        end: End,
     ) -> Result<Pieces<C>, Error> {
         pieces(
             &self.tbfs,
@@ -541,6 +599,7 @@ impl<C: Clone> Basis<C> {
             electronic,
             previous,
             dt,
+            end,
         )
     }
 
@@ -595,13 +654,14 @@ impl Step {
 /// The step-independent parts of `S`, `H` and `Ṡ` at the TBFs' current
 /// points; under quadrature, `previous` is the step's start, whose node paths
 /// the end continues.
-fn pieces<C: Clone, E: Electronic<Carried = C>>(
+fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
     tbfs: &[Tbf<C>],
     mode: Coupling,
     elements: Elements,
     electronic: &mut E,
     previous: Option<&Pieces<C>>,
     dt: f64,
+    end: End,
 ) -> Result<Pieces<C>, Error> {
     if let Elements::Quadrature(n) = elements {
         return quadrature_pieces(tbfs, mode, n, electronic, previous, dt);
@@ -626,10 +686,10 @@ fn pieces<C: Clone, E: Electronic<Carried = C>>(
                 let energy = if i == j {
                     ti.potential()
                 } else {
-                    electronic
-                        .evaluate(&centroid, &Want::default(), None)?
-                        .0
-                        .energies[si]
+                    electronic.name(Some(Scope::Pair(i, j, end)));
+                    let point = electronic.evaluate(&centroid, &Want::default(), None);
+                    electronic.name(None);
+                    point?.0.energies[si]
                 };
                 for &(a, b) in orders {
                     let pair = Pair::new(tbfs[a].gaussian(), tbfs[b].gaussian());
@@ -641,8 +701,10 @@ fn pieces<C: Clone, E: Electronic<Carried = C>>(
             }
             match mode {
                 Coupling::Vector => {
-                    let d = centroid_coupling(ti, &centroid, sj, electronic)
-                        .map_err(|e| e.at((i, j)))?;
+                    electronic.name(Some(Scope::Pair(i, j, end)));
+                    let d = centroid_coupling(ti, &centroid, sj, electronic);
+                    electronic.name(None);
+                    let d = d.map_err(|e| e.at((i, j)))?;
                     largest_coupling =
                         largest_coupling.max(d.iter().map(|x| x * x).sum::<f64>().sqrt());
                     for (&(a, b), sign) in orders.iter().zip([1.0, -1.0]) {
