@@ -124,6 +124,7 @@ mod nevpt2_sc_empty_nh3_device;
 mod nevpt2_sc_hvp_device;
 mod nevpt2_sc_hvp_empty_device;
 mod nevpt2_sc_nh3_rows_device;
+mod nevpt2_sc_second_device;
 mod nevpt2_streamed_bars_device;
 mod nevpt2_streamed_device;
 mod nevpt2_tangent_device;

@@ -1,0 +1,147 @@
+{
+  "cases": {
+    "cas44_casscf_mixed/Sij/tangent": {
+      "difference": [
+        [
+          0.17192361817586033
+        ]
+      ],
+      "value": [
+        -0.004598843084421161,
+        -0.029733545307694
+      ]
+    },
+    "cas44_casscf_mixed/Sij/third": {
+      "difference": [
+        [
+          2.322931525021947,
+          2.3229325882071863
+        ]
+      ],
+      "value": [
+        -0.004598843084421161
+      ]
+    },
+    "cas44_casscf_mixed/Sijr/tangent": {
+      "difference": [
+        [
+          -0.0018407525400183922
+        ]
+      ],
+      "value": [
+        -0.007637784405220566,
+        -0.00004653768342772886
+      ]
+    },
+    "cas44_casscf_mixed/Sijr/third": {
+      "difference": [
+        [
+          0.0007507014583097771,
+          0.0007506990081310505
+        ]
+      ],
+      "value": [
+        -0.007637784405220566
+      ]
+    },
+    "cas44_casscf_mixed/Srs/tangent": {
+      "difference": [
+        [
+          0.014312538255583688
+        ]
+      ],
+      "value": [
+        -0.018841535104370175,
+        0.00355466048190543
+      ]
+    },
+    "cas44_casscf_mixed/Srs/third": {
+      "difference": [
+        [
+          -0.13283111265239617,
+          -0.13283111160853878
+        ]
+      ],
+      "value": [
+        -0.018841535104370175
+      ]
+    },
+    "cas44_casscf_mixed/Srsi/tangent": {
+      "difference": [
+        [
+          0.0007794552610294233
+        ]
+      ],
+      "value": [
+        -0.025651780260564652,
+        -0.0001625623809980301
+      ]
+    },
+    "cas44_casscf_mixed/Srsi/third": {
+      "difference": [
+        [
+          -0.0012496571502803515,
+          -0.0012496312464160533
+        ]
+      ],
+      "value": [
+        -0.025651780260564652
+      ]
+    },
+    "cas44_two_electrons/Srs/tangent": {
+      "difference": [
+        [
+          -0.0015770082395051659
+        ]
+      ],
+      "value": [
+        -0.03351857408294312,
+        0.001212046098996522
+      ]
+    },
+    "cas44_two_electrons/Srs/third": {
+      "difference": [
+        [
+          0.006528647444080586,
+          0.006528647460859816
+        ]
+      ],
+      "value": [
+        -0.03351857408294312
+      ]
+    },
+    "cas44_two_holes/Sij/tangent": {
+      "difference": [
+        [
+          12.692275278974838
+        ]
+      ],
+      "value": [
+        -0.07613638458124362,
+        -0.7372815495648479
+      ]
+    },
+    "cas44_two_holes/Sij/third": {
+      "difference": [
+        [
+          81.2381224008898,
+          81.23813469077771
+        ]
+      ],
+      "value": [
+        -0.07613638458124362
+      ]
+    }
+  },
+  "directions": [
+    52031,
+    52032
+  ],
+  "h": 0.000244140625,
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_sc_second_device::writes_the_difference_references --test-threads=1",
+    "revision": "016ce3e476bc-dirty"
+  },
+  "seed": 5203
+}
