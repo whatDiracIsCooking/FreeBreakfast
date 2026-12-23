@@ -182,3 +182,47 @@ is `P_A / Σ_B P_B`. Header keys: `becke_scheme`, `a`, `row_sum_bar`,
   grid of the superposed SAD density in the tree's cc-pVDZ (`basis_file`,
   `stamps`; the densities `errors` describes): `electrons` (N),
   `integral`, `error` (= `integral − N`, in float64).
+
+### `xc`: `xc.json`, `xc_<code>.npy`
+
+libxc's pointwise values of the five functionals `fb-grid` hand-writes, written
+by their own generator, `tools/grid/reference_xc.py`, never by
+`reference.py` (whose `--check` skips every `xc*` file; this one's compares
+only them, each element at 1e-12 relative to itself, the ladder spanning
+eleven decades):
+
+```sh
+uv run --group tools python tools/grid/reference_xc.py          # rewrite them
+uv run --group tools python tools/grid/reference_xc.py --check  # compare, 1e-12
+```
+
+Each is `pyscf.dft.libxc.eval_xc(<code>, ..., spin=0, deriv=1)` with the
+functional alone, passed by its libxc name: `LDA_X` (Slater), `LDA_C_VWN`
+(**VWN5**; PySCF's alias `VWN` is VWN_RPA), `LDA_C_PW` (PW92), `GGA_X_PBE`
+and `GGA_C_PBE`. Unpolarised, in libxc's conventions: `e = ρ ε_xc` (an
+energy density, bohr⁻³ hartree), `vrho = ∂e/∂ρ`, and for the GGAs
+`vsigma = ∂e/∂σ` with σ = |∇ρ|².
+
+`xc.json`: `pyscf_version` and `libxc_version` (2.14.0 and 7.0.0 at the
+commit that added it; neither compared), `spin` (0), `deriv` (1),
+`rho_ladder` (45 densities log-spaced from 1e-8 to 1e3, four a decade),
+`s_ladder` (21 reduced gradients 0, 0.5, ..., 10), and `functionals`, one
+case each in the order above: `code`, `libxc_id`, `libxc_name` (libxc's own
+description), `family` (`lda` or `gga`), `dens_threshold` and
+`sigma_threshold` (libxc's defaults for it, read off the initialised
+functional), `n_rho`, `n_s` (1 for an LDA), `file`, `shape`, `columns`.
+
+`xc_<code>.npy` (code lower-cased, e.g. `xc_gga_x_pbe.npy`) is
+(`n_rho` × `n_s`, columns): an LDA's columns `rho`, `e`, `vrho`, one row per
+kept density; a GGA's `rho`, `sigma`, `e`, `vrho`, `vsigma`, density-major,
+each density's `n_s` rows at s = `s_ladder`, where
+σ = (2 (3π²)^{1/3} ρ^{4/3} s)².
+
+Two of libxc's cuts shape the rows. Below `dens_threshold` it writes zeros
+(an exchange functional compares ρ/2, a spin channel's density, so its
+zeros reach 2 `dens_threshold`): a ladder density is kept only past twice the
+threshold, never written as zeros, so `n_rho` counts the kept ones (all 45
+at these thresholds, 1e-15 and, for `GGA_C_PBE`, 1e-12). And it evaluates
+at max(σ, `sigma_threshold`²): the s = 0 rows store σ = 0 and are libxc's
+values at σ = `sigma_threshold`² (1e-40, 1e-32), off σ = 0's by `vsigma` × σ, far
+below 1e-12 relative.
