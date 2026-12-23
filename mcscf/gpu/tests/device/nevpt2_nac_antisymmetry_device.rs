@@ -253,7 +253,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         let (dim, count, nr) = (s.dim(), s.count(), SA3.len());
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         // The pass's tenants first, where its manager calls take them.
-        let pass = Pass::new(s, budget, (&mut device, &mut pinned), nr)?;
+        let pass = Pass::new(s, budget, (&mut device, &mut pinned), (nr, 1))?;
         let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA3)?;
         let spans = Spans::qd(
             &mut device,

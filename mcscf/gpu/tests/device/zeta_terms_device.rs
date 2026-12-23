@@ -662,6 +662,7 @@ impl Step<Run> for PairsS {
             s.molecule.natoms() as usize,
             (m, nc, a),
             (nr, dim),
+            1,
         );
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let (d, p) = grad.gpu0();

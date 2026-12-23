@@ -341,6 +341,15 @@ The metric's part is symmetric in the aux pair because every NEVPT2
 quantity is built from (pq|rs), invariant to a rotation of the aux index.
 One pass, whatever the case.
 
+**Adjoints at one C share the pass.** The QD states' and the coupling's
+extra adjoints at one point have one partner, T over C on both sides, so
+`Tenants::with_adjoints` forms T once and each adjoint's store, D, W and
+pairs, then fits the k stores in one `EriManager::fit` and runs one
+`EriManager::three_center_run` ([`gradient.md`](gradient.md), "One pass
+for several adjoints"), each adjoint's pieces its own pass's within 1e-12
+of their largest. `Tenants::combination` takes no extra adjoint, its
+partner T over C_occ, so it stays a pass of its own.
+
 ### The QD functional and its Lagrangian
 
 For any symmetric n × n W over the roots (`nevpt2.tex` eq. `EW`):

@@ -133,7 +133,7 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
         let contraction = shared.options::<Nevpt2Step>().contraction;
         let caps = (shared.options::<EriStep>().mem_per_gpu, shared.host_cap);
         let o = space.n_core + space.n_act;
-        gradient::adjoint_fits(&d.eri, aux, (o, d.n_ao), budget.gpus(), caps)?;
+        gradient::adjoint_fits(&d.eri, aux, (o, d.n_ao), budget.gpus(), caps, 1)?;
         let t = layout(shared, contraction == Contraction::Pc, |k| {
             shared.syevd_lwork(budget, k)
         })?;

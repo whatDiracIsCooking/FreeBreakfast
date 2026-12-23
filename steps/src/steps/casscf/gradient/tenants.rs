@@ -91,7 +91,7 @@ pub(in crate::steps) fn layout(
     let count = Pairs::new(m, nc, a)?.count();
     let body = match roots {
         1 if !extra => gradient::Spans::new(&dims.eri, dims.n_atom, (m, a)),
-        _ => gradient::Spans::lagrangian(&dims.eri, dims.n_atom, (m, nc, a), (roots, dim)),
+        _ => gradient::Spans::lagrangian(&dims.eri, dims.n_atom, (m, nc, a), (roots, dim), 1),
     };
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let (d0, p0) = body.gpu0();
@@ -300,7 +300,7 @@ pub(in crate::steps::casscf) fn pass_store_len(
     let k = match shared.options::<CasscfStep>().nroots {
         _ if adjoint => {
             let caps = (limit, shared.host_cap);
-            gradient::adjoint_fits(&dims.eri, aux, (o, n), gpus, caps)?;
+            gradient::adjoint_fits(&dims.eri, aux, (o, n), gpus, caps, 1)?;
             return Ok(q * n * n);
         }
         1 => {
