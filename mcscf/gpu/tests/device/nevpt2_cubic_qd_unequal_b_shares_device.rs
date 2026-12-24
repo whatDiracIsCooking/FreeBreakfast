@@ -54,17 +54,19 @@ use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, directions, key};
 
 use common::fd;
 use common::nevpt2_cubic::qd::b as qd_b;
-use common::nevpt2_cubic::qd::b_shares::{self, PARTS, SET, TERMS};
+use common::nevpt2_cubic::qd::b_shares::{self, PARTS, TERMS};
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
 use common::nevpt2_cubic::{self, Manifest};
 
+/// The set.
+const SET: &str = "qd_unequal_b_shares";
 /// b^A's set, whose ladder this one takes.
 const B: &str = "qd_unequal_b";
 /// The guard's bar: the same arithmetic at the same inputs.
 const GUARD: f64 = 1e-9;
 /// The terms' names, `lx::Evaluated::shares`' order.
-const TERM_NAMES: [&str; 6] = ["e_cas", "e_corr", "orbital", "ci", "pairs", "phi"];
+pub(crate) const TERM_NAMES: [&str; 6] = ["e_cas", "e_corr", "orbital", "ci", "pairs", "phi"];
 
 /// The point, timed.
 fn point() -> Point {
@@ -92,7 +94,7 @@ fn committed_b(file: &str) -> Vec<f64> {
 
 /// The largest miss of the parts' sum from `b`, of `bar` (each component's
 /// allowance): at most 1 where it holds.
-fn sum_off(parts: &[Vec<f64>; 4], b: &[f64], bar: &[f64]) -> f64 {
+pub(crate) fn sum_off(parts: &[Vec<f64>; 4], b: &[f64], bar: &[f64]) -> f64 {
     (0..b.len())
         .map(|i| {
             (parts.iter().map(|p| p[i]).sum::<f64>() - b[i]).abs() / bar[i].max(f64::MIN_POSITIVE)
@@ -104,7 +106,7 @@ fn sum_off(parts: &[Vec<f64>; 4], b: &[f64], bar: &[f64]) -> f64 {
 /// `vs` against its five-point difference along v at its own step, from
 /// the values at `check_moves(vs, all)`; the largest miss over 1e-7 of the
 /// largest term's difference (at most 1 where it holds), and the misses.
-fn check_a(
+pub(crate) fn check_a(
     got: &lx::Evaluated,
     vs: &[Vec<f64>],
     (all, of): (&[f64], [usize; 6]),
@@ -137,7 +139,7 @@ fn check_a(
 }
 
 /// Each part's share at `got` dotted with each of `vs`, part by part.
-fn held(got: &lx::Evaluated, vs: &[Vec<f64>]) -> Vec<f64> {
+pub(crate) fn held(got: &lx::Evaluated, vs: &[Vec<f64>]) -> Vec<f64> {
     let parts = b_shares::parts(&got.shares);
     parts
         .iter()
@@ -146,7 +148,7 @@ fn held(got: &lx::Evaluated, vs: &[Vec<f64>]) -> Vec<f64> {
 }
 
 /// The guard's bars by name.
-fn bars() -> Vec<(String, f64)> {
+pub(crate) fn bars() -> Vec<(String, f64)> {
     CONTRACTIONS
         .iter()
         .map(|c| (format!("parts_{}", key(*c)), GUARD))
@@ -237,7 +239,7 @@ fn the_qd_unequal_shares_sum_to_b_and_the_guard_fails_on_a_changed_input() {
     }
     for c in CONTRACTIONS {
         let at = key(c);
-        let shares = b_shares::read(c);
+        let shares = b_shares::read(SET, c);
         let b = committed_b(&format!("{B}_{at}.npy"));
         let bar = committed_b(&format!("{B}_{at}_error_bar.npy"));
         assert_eq!(
@@ -394,7 +396,7 @@ fn writes_the_difference_references() {
                 "{at}: no component of {name} is ten bars clear"
             );
         }
-        let stem = b_shares::stem(qd.contraction);
+        let stem = b_shares::stem(SET, qd.contraction);
         for (file, of) in [
             (format!("{stem}.npy"), &value),
             (format!("{stem}_error_bar.npy"), &bar),
