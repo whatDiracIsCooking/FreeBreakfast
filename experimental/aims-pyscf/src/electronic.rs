@@ -53,6 +53,12 @@ impl SaCasscf {
         self.retries
     }
 
+    /// The frame of its couplings and overlaps: the settings', or a restored
+    /// checkpoint's ([`Persist::state_in`]).
+    pub fn frame(&self) -> Frame {
+        self.settings.frame
+    }
+
     /// The interpreter it calls, and so its [`Pyscf::calls`].
     pub fn pyscf(&self) -> &Pyscf {
         &self.pyscf
@@ -190,16 +196,26 @@ impl Overlaps for SaCasscf {
 /// each one's rows, columns and values; every float as its bits. The
 /// backend's own state is [`SaCasscf::retries`], one word, so that a
 /// resumed run's count continues ([`Pyscf::calls`] is a diagnostic no call
-/// reads).
+/// reads), and a byte for [`Settings::frame`], so that a resumed run's
+/// couplings and overlaps are the stopped one's whatever its settings say;
+/// a state of the word alone was written before the frame, in
+/// [`Frame::Space`].
 impl Persist for SaCasscf {
     fn state_out(&self) -> Vec<u8> {
-        (self.retries as u64).to_le_bytes().to_vec()
+        let mut out = (self.retries as u64).to_le_bytes().to_vec();
+        out.push(u8::from(self.settings.frame == Frame::Follow));
+        out
     }
 
     fn state_in(&mut self, bytes: &[u8]) -> Result<(), String> {
-        let word: [u8; 8] = bytes
-            .try_into()
-            .map_err(|_| format!("{} bytes of state, not 8", bytes.len()))?;
+        let refused = || format!("{} bytes of state, not 8 or 9", bytes.len());
+        let (&word, rest) = bytes.split_first_chunk::<8>().ok_or_else(refused)?;
+        self.settings.frame = match rest {
+            [] | [0] => Frame::Space,
+            [1] => Frame::Follow,
+            [other] => return Err(format!("a frame of {other}, not 0 or 1")),
+            _ => return Err(refused()),
+        };
         self.retries = u64::from_le_bytes(word) as usize;
         Ok(())
     }

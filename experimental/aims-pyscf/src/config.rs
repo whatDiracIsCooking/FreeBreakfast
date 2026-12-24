@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use fb_aims::basis::{CENTROID_SCREEN, Coupling, Elements};
+use fb_aims::basis::{CENTROID_SCREEN, Coupling, Elements, Propagator};
 use fb_aims::gaussian::Gaussian;
 use fb_aims::hessian::Hessian;
 use fb_aims::initial::{NormalModes, Widths};
@@ -29,7 +29,7 @@ use serde::{Deserialize, Deserializer};
 use crate::analysis::Coordinate;
 use crate::electronic::SaCasscf;
 use crate::spectrum::{Choice, Vertical};
-use crate::{Converged, Problem, Pyscf, spawning};
+use crate::{Converged, Frame, Problem, Pyscf, spawning};
 
 /// One configuration file, every path in it resolved against the file's
 /// directory.
@@ -76,8 +76,8 @@ pub struct Dynamics {
     pub dt: f64,
     /// The readout time, a.u.: `round(time / dt)` steps.
     pub time: f64,
-    /// The coupling between TBFs, `"vector"` (by default) or `"overlap"`
-    /// (`spawning::mode`).
+    /// The coupling between TBFs, `"vector"` (by default), `"overlap"` or
+    /// `"crude"` (`spawning::mode`).
     #[serde(default = "vector", deserialize_with = "mode")]
     pub mode: Coupling,
     /// The child's momentum change, along `"coupling"` (by default),
@@ -87,7 +87,8 @@ pub struct Dynamics {
     /// `Λ_spawn`, a.u.⁻¹ (1e-3 by default).
     #[serde(default = "spawn_threshold")]
     pub spawn_threshold: f64,
-    /// The `|S^χ|` under which a pair makes no centroid call
+    /// The `|S^χ|` under which a pair makes no centroid call, or in mode
+    /// `"crude"` no overlap
     /// (`fb_aims::basis::CENTROID_SCREEN` by default); no effect under
     /// `"centres"` elements, which make none.
     #[serde(default = "screen")]
@@ -119,6 +120,28 @@ pub struct Dynamics {
     /// rule; README, "What the amplitude step costs").
     #[serde(default = "substeps")]
     pub substeps: usize,
+    /// The amplitude step, `"midpoint"` (by default) or `"orthonormal"`, and
+    /// the latter's cut (`spawning::CUT` by default; `spawning::propagator`,
+    /// #6240).
+    #[serde(default = "midpoint")]
+    pub propagator: String,
+    #[serde(default)]
+    pub cut: Option<f64>,
+    /// The frame of the state overlaps and couplings, `"space"` or
+    /// `"follow"`; by default the mode's, `"follow"` in mode `"crude"`, where
+    /// `"space"` is refused (`spawning::frame`, #6240).
+    #[serde(default)]
+    pub frame: Option<String>,
+    /// Whether mode `"crude"` takes the sampling Hessian as the curvature
+    /// common to every state (it does by default; refused in any other mode,
+    /// `spawning::curvature`, #6240).
+    #[serde(default)]
+    pub curvature: Option<bool>,
+    /// What mode `"crude"` refuses an overlapping child by, `"basis"` (by
+    /// default) or `"state"` (refused in any other mode,
+    /// `spawning::refuse_by`, #6238).
+    #[serde(default)]
+    pub refuse_by: Option<String>,
 }
 
 /// `[dynamics.refine]`, each key `fb_aims::refine::Refine`'s and its
@@ -330,6 +353,9 @@ fn selection_epsilon() -> f64 {
 fn substeps() -> usize {
     4
 }
+fn midpoint() -> String {
+    "midpoint".into()
+}
 
 /// Why a configuration was refused or its run stopped.
 #[derive(Debug)]
@@ -360,6 +386,9 @@ impl std::error::Error for Error {}
 pub struct Start {
     pub gaussian: Gaussian,
     pub masses: Vec<f64>,
+    /// The common curvature, the Hessian file's matrix, D × D in
+    /// hartree/bohr² over the TBFs' own coordinates, if the run takes one.
+    pub curvature: Option<Vec<f64>>,
 }
 
 impl Config {
@@ -427,6 +456,12 @@ impl Config {
         if d.substeps == 0 {
             return Err("dynamics.substeps = 0: not at least 1".into());
         }
+        let key = |e: String| format!("dynamics.{e}");
+        spawning::propagator(&d.propagator, d.cut).map_err(key)?;
+        spawning::frame(d.frame.as_deref(), d.mode).map_err(key)?;
+        spawning::own_elements(d.mode, d.elements).map_err(key)?;
+        spawning::curvature(d.curvature, d.mode).map_err(key)?;
+        spawning::refuse_by(d.refuse_by.as_deref(), d.mode).map_err(key)?;
         self.analysis.check(s.atoms.len())?;
         if let Some([low, high]) = self.sampling.window {
             if !(low >= 0.0 && low < high && high.is_finite()) {
@@ -463,12 +498,13 @@ impl Config {
 
     /// The run's settings: the file's mode and elements,
     /// `Spawning::new` along the file's direction at its threshold and cap,
-    /// and the file's refinement and selection (sample `sampling.index`'s,
-    /// [`Config::selection`]).
+    /// its refusal rule, the file's refinement and selection (sample `sampling.index`'s,
+    /// [`Config::selection`]), and its propagator.
     ///
     /// # Panics
     ///
-    /// As [`Config::selection`].
+    /// As [`Config::selection`], or if [`Config::parse`] refuses the propagator
+    /// or the refusal rule.
     pub fn settings(&self) -> run::Settings {
         let d = &self.dynamics;
         run::Settings {
@@ -476,6 +512,8 @@ impl Config {
             spawning: Spawning {
                 threshold: d.spawn_threshold,
                 cap: d.cap,
+                span: spawning::refuse_by(d.refuse_by.as_deref(), d.mode)
+                    .expect("a rule Config::parse took"),
                 ..Spawning::new(d.direction)
             },
             dt: d.dt,
@@ -484,8 +522,23 @@ impl Config {
             substeps: d.substeps,
             refine: d.refine.map(Refine::from),
             selection: self.selection(self.sampling.index),
-            propagator: Default::default(),
+            propagator: self.propagator(),
         }
+    }
+
+    fn propagator(&self) -> Propagator {
+        let d = &self.dynamics;
+        spawning::propagator(&d.propagator, d.cut).expect("a propagator Config::parse took")
+    }
+
+    /// The frame of the backend's overlaps and couplings.
+    ///
+    /// # Panics
+    ///
+    /// If [`Config::parse`] refuses it.
+    pub fn frame(&self) -> Frame {
+        let d = &self.dynamics;
+        spawning::frame(d.frame.as_deref(), d.mode).expect("a frame Config::parse took")
     }
 
     /// Sample `index`'s selection: `dynamics.selection` at
@@ -576,9 +629,13 @@ impl Config {
         let widths = widths
             .per_coordinate(&self.system.atoms)
             .map_err(|e| Error::Config(format!("dynamics.widths: {e}")))?;
+        let d = &self.dynamics;
+        let curved = spawning::curvature(d.curvature, d.mode)
+            .map_err(|e| Error::Config(format!("dynamics.{e}")))?;
         Ok(Start {
             gaussian: modes.sample(self.sampling.seed, index).gaussian(&widths),
             masses: modes.coordinate_masses(),
+            curvature: curved.then_some(hessian.matrix),
         })
     }
 }
@@ -603,8 +660,10 @@ pub struct Ran {
 }
 
 /// Sample `index` of `config` over [`SaCasscf`] at `settings` (PySCF's
-/// threads among them), into [`Config::run_dir`]: a checkpoint every
-/// `output.every` points and at `stop` if given.
+/// threads among them; its frame is the file's), into [`Config::run_dir`]: a
+/// checkpoint every `output.every` points and at `stop` if given. A resumed
+/// run is the checkpoint's: its mode, frame, propagator, curvature and other
+/// settings, whatever the file now says.
 pub fn run(
     config: &Config,
     index: u64,
@@ -613,6 +672,10 @@ pub fn run(
     stop: Option<usize>,
 ) -> Result<Ran, Error> {
     let pyscf = Pyscf::new().map_err(Error::Pyscf)?;
+    let settings = crate::Settings {
+        frame: config.frame(),
+        ..settings
+    };
     let mut backend = Counted::new(SaCasscf::new(pyscf, config.problem(), settings));
     let files = Files {
         dir: config.run_dir(index),
@@ -626,19 +689,21 @@ pub fn run(
     let states = config.system.states;
     let (ended, resumed) = match begin {
         Begin::Resume => {
-            let (ended, resumed) = run::resume(&mut backend, &files).map_err(Error::Run)?;
+            let (ended, resumed) =
+                run::resume_overlapping(&mut backend, &files).map_err(Error::Run)?;
             (ended, Some(resumed))
         }
         Begin::Start => {
             let start = config.start(index)?;
             let c = config.dynamics.initial_state;
-            let basis = run::alone(&mut backend, start.gaussian, c, &start.masses, states, &s)
+            let mut basis = run::alone(&mut backend, start.gaussian, c, &start.masses, states, &s)
                 .map_err(Error::Run)?
                 .with_screen(config.dynamics.screen);
-            (
-                run::start(&mut backend, basis, states, &s, &files).map_err(Error::Run)?,
-                None,
-            )
+            if let Some(k) = start.curvature {
+                basis = basis.with_curvature(k);
+            }
+            let ended = run::start_overlapping(&mut backend, basis, states, &s, &files);
+            (ended.map_err(Error::Run)?, None)
         }
     };
     Ok(Ran {

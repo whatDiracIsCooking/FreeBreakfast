@@ -16,18 +16,24 @@
 //! [`selection`] reads a stochastic selection (`fb_aims::selection`,
 //! #5424, #5428) by name, for the `[dynamics] selection` key and the
 //! `spawn` binary's `--selection` flag (#5431).
+//!
+//! Mode `Crude` (#6240) is a mode like the others by name; what goes with
+//! it, or with it alone, is checked by [`frame`], [`own_elements`] and
+//! [`curvature`], and [`propagator`] reads the amplitude step of any mode.
+//! [`members`] is the swarm the `spawn` binary starts from with `--swarm`.
 
 use std::fmt;
 
-use fb_aims::basis::{Basis, CENTROID_SCREEN, Coupling, Elements};
+use fb_aims::basis::{Basis, CENTROID_SCREEN, Coupling, Elements, Propagator};
 use fb_aims::electronic::Electronic;
 use fb_aims::gaussian::Gaussian;
+use fb_aims::initial::Placement;
 use fb_aims::refine::Refine;
 use fb_aims::run::{self, Settings};
 use fb_aims::selection::Selection;
 use fb_aims::spawn::{Direction, Spawning};
 
-use crate::{Converged, ethylene};
+use crate::{Converged, Frame, ethylene};
 
 /// The states of the run: SA-2, `ethylene::problem()`'s.
 pub const STATES: usize = 2;
@@ -87,7 +93,7 @@ pub fn settings(dt: f64, time: f64, mode: Coupling, direction: Direction) -> Set
 }
 
 /// The mode named `name`: `"vector"` [`Coupling::Vector`], `"overlap"`
-/// [`Coupling::Overlap`].
+/// [`Coupling::Overlap`], `"crude"` [`Coupling::Crude`].
 ///
 /// # Errors
 ///
@@ -96,8 +102,143 @@ pub fn mode(name: &str) -> Result<Coupling, String> {
     match name {
         "vector" => Ok(Coupling::Vector),
         "overlap" => Ok(Coupling::Overlap),
-        _ => Err(format!("{name:?}: not one of \"vector\", \"overlap\"")),
+        "crude" => Ok(Coupling::Crude),
+        _ => Err(format!(
+            "{name:?}: not one of \"vector\", \"overlap\", \"crude\""
+        )),
     }
+}
+
+/// The frame of the state overlaps and couplings named `name`, `"space"`
+/// [`Frame::Space`] or `"follow"` [`Frame::Follow`]; with none, `mode`'s:
+/// [`Frame::Follow`] in mode [`Coupling::Crude`], else [`Frame::Space`].
+///
+/// # Errors
+///
+/// `"space"` in mode [`Coupling::Crude`], whose elements need the coupling
+/// that is the derivative of the overlap between two TBFs, and any other
+/// name, the message naming the key.
+pub fn frame(name: Option<&str>, mode: Coupling) -> Result<Frame, String> {
+    match name {
+        None if mode == Coupling::Crude => Ok(Frame::Follow),
+        Some("follow") => Ok(Frame::Follow),
+        Some("space") if mode == Coupling::Crude => Err("frame = \"space\": refused in mode \
+             \"crude\", whose coupling is the derivative of the overlap that follows the nuclei"
+            .into()),
+        None | Some("space") => Ok(Frame::Space),
+        Some(name) => Err(format!(
+            "frame = {name:?}: not one of \"space\", \"follow\""
+        )),
+    }
+}
+
+/// The orthonormal propagator's cut when none is given: well above what
+/// the rounding of `H` leaves in a direction at the cut, and nothing a
+/// swarm here comes near (README, "Mode `Crude`").
+pub const CUT: f64 = 1e-6;
+
+/// The propagator named `name`: `"midpoint"` [`Propagator::Midpoint`],
+/// `"orthonormal"` [`Propagator::Orthonormal`] at `cut` ([`CUT`] with none).
+///
+/// # Errors
+///
+/// Any other name, a `cut` with `"midpoint"`, which has none, or one not
+/// between 0 and 1, the message naming the key.
+pub fn propagator(name: &str, cut: Option<f64>) -> Result<Propagator, String> {
+    match (name, cut) {
+        ("midpoint", None) => Ok(Propagator::Midpoint),
+        ("midpoint", Some(cut)) => {
+            Err(format!("cut = {cut}: the \"midpoint\" propagator has none"))
+        }
+        ("orthonormal", cut) => {
+            let cut = cut.unwrap_or(CUT);
+            if cut > 0.0 && cut < 1.0 {
+                Ok(Propagator::Orthonormal { cut })
+            } else {
+                Err(format!("cut = {cut}: not between 0 and 1"))
+            }
+        }
+        _ => Err(format!(
+            "propagator = {name:?}: not one of \"midpoint\", \"orthonormal\""
+        )),
+    }
+}
+
+/// Refuses `elements` other than the default in mode [`Coupling::Crude`],
+/// whose elements are its own.
+///
+/// # Errors
+///
+/// The refusal, the message naming the key.
+pub fn own_elements(mode: Coupling, elements: Elements) -> Result<(), String> {
+    if mode == Coupling::Crude && elements != Elements::Centroid {
+        return Err(format!(
+            "elements = {:?}: refused in mode \"crude\", which has its own",
+            format!("{elements:?}").to_lowercase()
+        ));
+    }
+    Ok(())
+}
+
+/// Whether the run takes the common curvature: `asked`, or by default in
+/// mode [`Coupling::Crude`].
+///
+/// # Errors
+///
+/// Any value in another mode, whose elements have no place for one, the
+/// message naming the key.
+pub fn curvature(asked: Option<bool>, mode: Coupling) -> Result<bool, String> {
+    match asked {
+        Some(asked) if mode != Coupling::Crude => Err(format!(
+            "curvature = {asked}: refused outside mode \"crude\""
+        )),
+        asked => Ok(asked.unwrap_or(mode == Coupling::Crude)),
+    }
+}
+
+/// `Spawning::span` (#6238) by the name of what mode [`Coupling::Crude`]
+/// refuses an overlapping child by: `"basis"` (by default) its projection
+/// onto the span of every TBF, `"state"` its overlap with each TBF on its
+/// own state.
+///
+/// # Errors
+///
+/// Any name in another mode, which always refuses by the state's TBFs, and
+/// any other name, the message naming the key.
+pub fn refuse_by(name: Option<&str>, mode: Coupling) -> Result<bool, String> {
+    match name {
+        Some(name @ ("basis" | "state")) if mode != Coupling::Crude => Err(format!(
+            "refuse_by = {name:?}: refused outside mode \"crude\""
+        )),
+        None | Some("basis") => Ok(true),
+        Some("state") => Ok(false),
+        Some(name) => Err(format!(
+            "refuse_by = {name:?}: not one of \"basis\", \"state\""
+        )),
+    }
+}
+
+/// [`members`]' scale: a member's mean `ln |S^χ|` with the packet is
+/// `−scale² D/4`, −0.72 over ethylene's 18 coordinates, an overlap of about
+/// ½ where a draw at scale 1 has 0.01.
+pub const SWARM_SCALE: f64 = 0.4;
+
+/// A swarm of `n`: `packet` itself, then `n − 1` draws of its Wigner
+/// distribution at `scale` ([`Placement::Wigner`], stream 0 of `seed`). A
+/// larger swarm of the same seed and scale holds the smaller one.
+///
+/// # Panics
+///
+/// If `n` is 0 or `scale` is not positive.
+pub fn members(packet: &Gaussian, n: usize, seed: u64, scale: f64) -> Vec<Gaussian> {
+    let wigner = Placement::Wigner {
+        seed,
+        index: 0,
+        scale,
+    };
+    let mut all = vec![packet.clone()];
+    all.extend(wigner.members(packet, n - 1));
+    all
 }
 
 /// The elements named `name` (#5425): `"centroid"` [`Elements::Centroid`],
