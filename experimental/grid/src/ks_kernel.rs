@@ -49,7 +49,9 @@
 //!
 //! **Its nuclear derivatives**, the grid and the AOs moving, are in
 //! `ks_kernel/nuclear.rs`: [`gradient`](crate::ks_kernel::gradient), of
-//! `⟨X, f[Y]⟩`.
+//! `⟨X, f[Y]⟩`, and in `ks_kernel/derivative.rs`:
+//! [`derivative`](crate::ks_kernel::derivative), of the matrix `f[X]` along one
+//! direction.
 //!
 //! **As a CPHF kernel**, `δD -> δF` of [`fb_host_scf::cphf::Kernel`]:
 //!
@@ -69,11 +71,13 @@ use crate::ks_density::{self, CHUNK, Density};
 use crate::molecule::MolecularGrid;
 use crate::xc::{Functional, Xc2};
 
+mod derivative;
 mod nuclear;
 mod second;
 #[cfg(test)]
 mod tests;
 
+pub use derivative::derivative;
 pub use nuclear::gradient;
 
 /// The chunks [`KsKernel::apply`] runs in parallel before adding their
