@@ -35,7 +35,7 @@ use crate::electronic::Point;
 use crate::gaussian::Gaussian;
 use crate::refine::{Refine, Rejections, Trigger};
 use crate::selection::{Selected, Selection};
-use crate::spawn::{Back, Direction, Refusal, Spawn, Spawning};
+use crate::spawn::{Back, Direction, Refusal, Spawn, Spawning, Tested};
 use crate::trajectory::Tbf;
 
 /// The latest generation's file name in a run's directory.
@@ -416,6 +416,7 @@ named!(Trigger {
     Energy,
     Coupling
 });
+named!(Tested { Spawn, Entry, Path });
 named!(Direction {
     Coupling,
     GradientDifference,
@@ -474,6 +475,18 @@ impl<C> Field<C> for Refusal {
                 w.token("Capped");
                 n.put(w);
             }
+            Refusal::AtEntry(s) => {
+                w.token("AtEntry");
+                s.put(w);
+            }
+            Refusal::OnPath(s) => {
+                w.token("OnPath");
+                s.put(w);
+            }
+            Refusal::Apart(s) => {
+                w.token("Apart");
+                s.put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
@@ -481,6 +494,9 @@ impl<C> Field<C> for Refusal {
             "Frustrated" => Ok(Refusal::Frustrated),
             "Overlapped" => Ok(Refusal::Overlapped(f64::get(r)?)),
             "Capped" => Ok(Refusal::Capped(usize::get(r)?)),
+            "AtEntry" => Ok(Refusal::AtEntry(f64::get(r)?)),
+            "OnPath" => Ok(Refusal::OnPath(f64::get(r)?)),
+            "Apart" => Ok(Refusal::Apart(f64::get(r)?)),
             t => Err(format!("unknown Refusal {t:?}")),
         }
     }
@@ -517,7 +533,9 @@ fields!(Spawning {
     back_propagation,
     repeated,
     cap,
-    span
+    span,
+    tested,
+    parent_floor
 });
 fields!(Back {
     steps,
@@ -832,6 +850,9 @@ mod tests {
         trip(Propagator::Orthonormal { cut: 1e-7 });
         trip(Refusal::Overlapped(0.75));
         trip(Refusal::Capped(20));
+        trip(Refusal::AtEntry(0.75));
+        trip(Refusal::OnPath(0.75));
+        trip(Refusal::Apart(0.25));
         trip(HashMap::from([
             ((3usize, 1usize), vec![1.0]),
             ((0, 2), vec![]),

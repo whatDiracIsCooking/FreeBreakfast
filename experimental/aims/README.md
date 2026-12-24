@@ -91,8 +91,9 @@ it about 0.05 to 0.06 rms remains in mode `Crude`, and raising the cap from 20 t
    of 15 from −0.108 to −0.011, and 33 was not tried.
 4. Whether a cap above 60 changes the cone, most of whose swarms from 3 TBFs on
    reach it.
-5. Whether a refusal that looks at the child's next steps does better than either
-   rule, which test one instant.
+5. Whether a refusal that looks at more of the child's path than the spawn does
+   better than either rule: `Spawning::tested` and `Spawning::parent_floor` below
+   are built and not measured.
 6. Whether a second model with a bath makes the same choice of mode.
 7. The spread of a pyrazine swarm, one draw a row.
 8. A selection in mode `Crude`: its `epsilon`, and its worth past the passage.
@@ -496,6 +497,45 @@ section 7 here has the refusal and the kept points.
 
 Counts of a kept and an uncached run, and the mode on the cone beside the other
 two: `measurements.md`, "Runs in mode `Crude`".
+
+## Where a refusal looks (`Spawning::tested`, `Spawning::parent_floor`, #6832)
+
+By default a child is held to the refusal rule, `span` or the TBFs of its own
+state, at one instant, the spawn. A first child then joins at the region's start,
+where the basis may be nearer or further. `Spawning::tested` says where a first
+child is tested, by the rule in force and the same cap, 0.6:
+
+- `Tested::Spawn`, the default: at the spawn, before the back-propagation.
+- `Tested::Entry`: at the region's start alone, against the basis it would join. A
+  child the spawn's test would refuse can join.
+- `Tested::Path`: at every point of the run from the spawn back, by the largest. The
+  spawn is tested first, and a child refused there is not propagated back.
+
+A repeated child, and a first child with no back-propagation, joins where it is
+made and is tested there under each. After a first child is refused its parent
+goes on spawning repeats, tested at the spawn.
+
+`Spawning::parent_floor`, none by default, refuses a child whose overlap with its
+parent at the spawn, after the momentum change, is under it. The two share their
+centre there, so it measures the momentum change alone.
+
+The refusal names its test: `Refusal::Overlapped` at the spawn, `AtEntry`, `OnPath`
+(the largest of the path) and `Apart` (the overlap with the parent). All but the
+repeated children's `Overlapped` are listed in `Outcome::refusals`.
+
+**What it costs.** No evaluation: the tests read the points the back-propagation
+and the run hold, so a child refused at the entry or on the path costs what the
+admitted one had up to there. A child `Entry` refuses that the spawn's test would
+have refused costs its back-propagation too. In mode `Crude` under `span` the
+tests need the child's overlaps with the basis: at the region's start they are the
+ones it joins with, kept. Within the path they are the pairs and points the
+admitted child has too, but one that `Path` admits makes them twice, since run
+forward it returns to those points to rounding only.
+
+`run::tests::a_child_is_tested_where_it_is_asked_to_be` has a TBF the child crosses
+at the region's start (refused under `Entry` and `Path`) and one midway (under
+`Path` alone), with the counts; `a_resumed_run_repeats_its_refusals` the restart.
+Neither setting is measured on a model yet.
 
 ## Refused steps retried finer (`refine`, `run::Settings::refine`)
 

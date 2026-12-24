@@ -37,7 +37,7 @@ use crate::initial::Swarm;
 use crate::model::Diabatic;
 use crate::refine::{self, Floor, Halt, Refine, Rejections, Trigger};
 use crate::selection::{self, Selected, Selection};
-use crate::spawn::{self, Spawn, Spawning};
+use crate::spawn::{self, Spawn, Spawning, Tested};
 use crate::trajectory::{self, Tbf};
 
 /// The settings of one run.
@@ -353,6 +353,9 @@ enum Key {
     },
     /// A first child's back-propagation from its spawn at `point`.
     Back { child: Id, point: Tick },
+    /// The overlap of the TBF `bra` with a first child at a `point` within its
+    /// back-propagation ([`Tested::Path`]).
+    Path { bra: Id, child: Id, point: Tick },
 }
 
 impl Key {
@@ -360,7 +363,9 @@ impl Key {
     fn reached_from(&self, frontier: Tick) -> bool {
         match *self {
             Key::Tbf { point, .. } | Key::Pair { point, .. } => point >= frontier.n,
-            Key::Spawn { point, .. } | Key::Back { point, .. } => point >= frontier,
+            Key::Spawn { point, .. } | Key::Back { point, .. } | Key::Path { point, .. } => {
+                point >= frontier
+            }
         }
     }
 
@@ -373,7 +378,9 @@ impl Key {
     fn after(&self, n: usize) -> bool {
         match *self {
             Key::Tbf { point, .. } | Key::Pair { point, .. } => point > n,
-            Key::Spawn { point, .. } | Key::Back { point, .. } => point >= Tick::grid(n + 1),
+            Key::Spawn { point, .. } | Key::Back { point, .. } | Key::Path { point, .. } => {
+                point >= Tick::grid(n + 1)
+            }
         }
     }
 }
@@ -503,10 +510,16 @@ impl<'a, E: Electronic> Memo<'a, E> {
 
     /// The key of the pair `i < j` of the current basis at one end of its step.
     fn pair(&self, i: usize, j: usize, end: End) -> Key {
+        self.pair_of(self.ids[i], self.ids[j], end)
+    }
+
+    /// [`Memo::pair`] by the TBFs' identities, the ket's one that need not
+    /// have joined yet.
+    fn pair_of(&self, bra: Id, ket: Id, end: End) -> Key {
         let at = self.sub + usize::from(end == End::Next);
         Key::Pair {
-            bra: self.ids[i],
-            ket: self.ids[j],
+            bra,
+            ket,
             point: self.point,
             level: if at == 0 { 0 } else { self.level },
             at,
@@ -646,16 +659,47 @@ fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
         .collect()
 }
 
+/// What [`spawn::OVERLAP_CAP`] is held against, of a would-be child `child`
+/// on `state` in the sign `sign`: under `span` its projection onto the whole
+/// basis ([`Basis::projection`]), `overlap(k, t)` the overlap of TBF `k`'s
+/// state with the child's, asked for only where the screen keeps the pair;
+/// else its largest nuclear overlap with a TBF on `state`.
+fn reach<C: Clone>(
+    basis: &Basis<C>,
+    (child, state, sign): (&Gaussian, usize, f64),
+    span: bool,
+    mut overlap: impl FnMut(usize, &Tbf<C>) -> Result<f64, electronic::Error>,
+) -> Result<f64, electronic::Error> {
+    if !span {
+        return Ok(spawn::nearest(&on(basis, state), child));
+    }
+    let mut s = vec![];
+    for (k, t) in basis.tbfs().iter().enumerate() {
+        let chi = Pair::new(t.gaussian(), child).overlap();
+        let o = if chi.norm() < basis.screen {
+            0.0
+        } else {
+            overlap(k, t)?
+        };
+        s.push(t.signs()[t.state()] * o * sign * chi);
+    }
+    Ok(basis.projection(&s))
+}
+
+/// Whether the settings refuse a child by its projection onto the span of
+/// the basis, [`Spawning::span`], a rule of mode [`Coupling::Crude`] alone.
+fn by_span(settings: &Settings) -> bool {
+    settings.mode == Coupling::Crude && settings.spawning.span
+}
+
 /// The child of TBF `i` of `basis` on `j`, evaluated under `key`; `memo`
-/// stands at `basis`'s point. In mode [`Coupling::Crude`] under
-/// [`Spawning::span`] it is refused by
-/// its projection onto the whole basis ([`Basis::projection`]), in the others
-/// by its overlap with each TBF on `j`.
+/// stands at `basis`'s point. It is refused by [`reach`], if `tested` here,
+/// and by [`Spawning::parent_floor`].
 ///
 /// The child starts at its parent's centre, where its states are the
 /// parent's, so its overlaps with the basis are the parent's own at this
 /// point, kept since the matrices were assembled: none is made for a child
-/// before it joins.
+/// before it joins, but by [`back_reach`].
 fn offspring<C: Clone, E: Electronic<Carried = C>>(
     memo: &mut Memo<'_, E>,
     basis: &Basis<C>,
@@ -663,19 +707,21 @@ fn offspring<C: Clone, E: Electronic<Carried = C>>(
     states: usize,
     settings: &Settings,
     key: Key,
+    tested: bool,
 ) -> Result<Result<Tbf<C>, spawn::Refusal>, trajectory::Error> {
-    let (mode, direction) = (settings.mode, settings.spawning.direction);
+    let Spawning {
+        direction,
+        parent_floor,
+        ..
+    } = settings.spawning;
     let parent = &basis.tbfs()[i];
-    let pairs = couplings(j, states, mode);
+    let pairs = couplings(j, states, settings.mode);
     memo.scope(Some(key));
-    let made = if mode == Coupling::Crude && settings.spawning.span {
-        spawn::child_apart(memo, parent, j, direction, pairs, |memo, child| {
-            let mut s = vec![];
-            for (k, t) in basis.tbfs().iter().enumerate() {
-                let chi = Pair::new(t.gaussian(), child).overlap();
-                let (a, b) = (t.signs()[t.state()], parent.signs()[j]);
-                let o = match k.cmp(&i) {
-                    _ if chi.norm() < basis.screen => 0.0,
+    let made = spawn::child_apart(memo, parent, j, direction, pairs, |memo, child| {
+        if tested {
+            let as_child = (child, j, parent.signs()[j]);
+            let x = reach(basis, as_child, by_span(settings), |k, t| {
+                Ok(match k.cmp(&i) {
                     Ordering::Equal => f64::from(t.state() == j),
                     Ordering::Less => {
                         let key = memo.pair(k, i, End::Now);
@@ -685,16 +731,56 @@ fn offspring<C: Clone, E: Electronic<Carried = C>>(
                         let key = memo.pair(i, k, End::Now);
                         memo.overlap(key, parent.carried(), t.carried())?[j][t.state()]
                     }
-                };
-                s.push(a * o * b * chi);
+                })
+            })?;
+            if x > spawn::OVERLAP_CAP {
+                return Ok(Some(spawn::Refusal::Overlapped(x)));
             }
-            Ok(basis.projection(&s))
-        })
-    } else {
-        spawn::child(memo, parent, j, direction, pairs, &on(basis, j))
-    };
+        }
+        Ok(parent_floor.and_then(|floor| {
+            let x = Pair::new(parent.gaussian(), child).overlap().norm();
+            (x < floor).then_some(spawn::Refusal::Apart(x))
+        }))
+    });
     memo.scope(None);
     made
+}
+
+/// The largest [`reach`] of the child `id` over `points`, the first of them
+/// the one it would join at, where `path` holds it from the last to the first.
+///
+/// It makes no evaluation. Under [`Spawning::span`] it needs the child's
+/// overlaps with each point's basis: those at the first point are kept as the
+/// pairs' own, which the child's joining asks for. Those at the others are
+/// not: run forward again, it comes back to them to rounding only.
+fn back_reach<C: Clone, E: Electronic<Carried = C>>(
+    memo: &mut Memo<'_, E>,
+    points: &[(Tick, Option<usize>, Snapshot<C>)],
+    path: &[Tbf<C>],
+    id: Id,
+    settings: &Settings,
+) -> Result<f64, electronic::Error> {
+    let mut largest = 0.0_f64;
+    for (n, ((point, level, snapshot), child)) in points.iter().zip(path.iter().rev()).enumerate() {
+        let (basis, .., ids) = snapshot;
+        let j = child.state();
+        let as_child = (child.gaussian(), j, child.signs()[j]);
+        let x = reach(basis, as_child, by_span(settings), |k, t| {
+            let key = if n == 0 {
+                memo.stand(*point, level.unwrap_or(0));
+                memo.pair_of(ids[k], id, End::Now)
+            } else {
+                Key::Path {
+                    bra: ids[k],
+                    child: id,
+                    point: *point,
+                }
+            };
+            Ok(memo.overlap(key, t.carried(), child.carried())?[t.state()][j])
+        })?;
+        largest = largest.max(x);
+    }
+    Ok(largest)
 }
 
 /// Runs `basis` from t = 0 to the readout, spawning (`note.md` §9) on
@@ -1144,7 +1230,9 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     level: made_in,
                 };
                 memo.stand(from, made_in);
-                let made = offspring(memo, at, (i, j), states, &settings, key);
+                // Tested once back at the region's start instead.
+                let later = spawning.tested == Tested::Entry && start < from;
+                let made = offspring(memo, at, (i, j), states, &settings, key, !later);
                 let made = made.map_err(|error| Error::Spawn { time: t, error })?;
                 let child = match made {
                     Ok(child) => child,
@@ -1178,6 +1266,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     point: from,
                 }));
                 let mut rejected = Rejections::default();
+                let mut path = vec![];
                 let back = spawn::back_refined(
                     memo,
                     child,
@@ -1185,12 +1274,39 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     dt,
                     settings.refine.as_ref(),
                     &mut rejected,
+                    |t| {
+                        if spawning.tested == Tested::Path {
+                            path.push(t.clone());
+                        }
+                    },
                 );
                 memo.scope(None);
                 let (child, back) = back.map_err(|halt| match halt {
                     Halt::Failed(error) => Error::Back { time: t, error },
                     Halt::Floor(f) => Error::Floor(f),
                 })?;
+                if later {
+                    path.push(child.clone());
+                }
+                if !path.is_empty() {
+                    let first = s.snapshots.partition_point(|x| x.0 < start);
+                    let passed = &s.snapshots[first..][..path.len()];
+                    let x = back_reach(memo, passed, &path, id, &settings);
+                    let x = x.map_err(|e| Error::Spawn {
+                        time: t,
+                        error: e.into(),
+                    })?;
+                    if x > spawn::OVERLAP_CAP {
+                        let refusal = if later {
+                            spawn::Refusal::AtEntry(x)
+                        } else {
+                            spawn::Refusal::OnPath(x)
+                        };
+                        s.refusals.push((t, refusal));
+                        s.track.rejections += rejected;
+                        continue;
+                    }
+                }
                 s.back_to(memo, start);
                 s.track.rejections += rejected;
                 s.first.insert((i, j, entry));
@@ -1244,7 +1360,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                         level: s.level.unwrap_or(0),
                     };
                     memo.stand(next, s.level.unwrap_or(0));
-                    let made = offspring(memo, &s.basis, (i, j), states, &settings, key);
+                    let made = offspring(memo, &s.basis, (i, j), states, &settings, key, true);
                     let made = made.map_err(|error| Error::Spawn { time: t1, error })?;
                     match made {
                         Ok(child) => {
@@ -2070,6 +2186,10 @@ impl<C> Field<C> for Key {
                 w.token("Back");
                 (child, point).put(w);
             }
+            Key::Path { bra, child, point } => {
+                w.token("Path");
+                (bra, child, point).put(w);
+            }
         }
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
@@ -2106,6 +2226,10 @@ impl<C> Field<C> for Key {
             "Back" => {
                 let (child, point) = Field::get(r)?;
                 Ok(Key::Back { child, point })
+            }
+            "Path" => {
+                let (bra, child, point) = Field::get(r)?;
+                Ok(Key::Path { bra, child, point })
             }
             t => Err(format!("unknown key {t:?}")),
         }
@@ -2466,7 +2590,7 @@ mod tests {
     use super::*;
     use crate::electronic::{Signs, Surrogate};
     use crate::initial::{self, Placement};
-    use crate::lvc::LvcSurrogate;
+    use crate::lvc::{LvcSurrogate, Vectors};
     use crate::model::{Cut, Lvc};
     use crate::spawn::Direction;
 
@@ -3674,12 +3798,12 @@ mod tests {
             let (mut s, mut basis) = crude(Signs::Seeded(seed as u64), &places, &C);
             let mut memo = Memo::new(&mut s, Some(Overlaps::between), 3, true);
             basis.prepare_named(&mut memo).unwrap();
-            let first = offspring(&mut memo, &basis, (0, 0), 2, &settings, key(0));
+            let first = offspring(&mut memo, &basis, (0, 0), 2, &settings, key(0), true);
             basis.add(first.unwrap().unwrap());
             memo.ids.push(3);
             basis.prepare_named(&mut memo).unwrap();
             assert_eq!(memo.inner.count.overlaps, 6, "one a pair");
-            let got = offspring(&mut memo, &basis, (2, 0), 2, &settings, key(2)).unwrap();
+            let got = offspring(&mut memo, &basis, (2, 0), 2, &settings, key(2), true).unwrap();
             assert_eq!(memo.inner.count.overlaps, 6, "none for a child");
 
             let (parent, pairs) = (&basis.tbfs()[2], couplings(0, 2, Coupling::Crude));
@@ -3740,7 +3864,7 @@ mod tests {
                 point: Tick::grid(0),
                 level: 0,
             };
-            let made = offspring(&mut memo, &basis, (0, 0), 2, &settings, key).unwrap();
+            let made = offspring(&mut memo, &basis, (0, 0), 2, &settings, key, true).unwrap();
             let refused = matches!(made, Err(spawn::Refusal::Overlapped(_)));
             assert_eq!(refused, span, "{:?}", made.err());
         }
@@ -3862,7 +3986,7 @@ mod tests {
     }
 
     /// Two outcomes are one to the bit.
-    fn same(a: &Outcome<Eigenvectors>, b: &Outcome<Eigenvectors>) {
+    fn same<C: Clone + PartialEq + fmt::Debug>(a: &Outcome<C>, b: &Outcome<C>) {
         assert_eq!(a.spawns, b.spawns);
         assert_eq!(a.refusals, b.refusals);
         assert_eq!(a.overlapped, b.overlapped);
@@ -4662,5 +4786,283 @@ mod tests {
                 "{mode:?}: {refined} against {fine}"
             );
         }
+    }
+
+    /// The wide cut in x beside a free, light coordinate y (masses 2000 and
+    /// 5), dt = 2, spawning without repeats.
+    fn beside(mode: Coupling, tested: Tested) -> (LvcSurrogate, Settings) {
+        let sigma_x = vec![vec![0.0, 0.005], vec![0.005, 0.0]];
+        let sigma_z = vec![vec![0.01, 0.0], vec![0.0, -0.01]];
+        let none = vec![vec![0.0; 2]; 2];
+        let model = Lvc::new(vec![2000.0, 5.0], &none, &sigma_x, &[sigma_z, none.clone()]).unwrap();
+        let settings = Settings {
+            mode,
+            spawning: Spawning {
+                repeated: false,
+                tested,
+                ..Spawning::new(Direction::Coupling)
+            },
+            dt: 2.0,
+            time: 600.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            refine: None,
+            selection: None,
+            propagator: Default::default(),
+        };
+        (LvcSurrogate::new(model, Signs::Seeded(6832)), settings)
+    }
+
+    /// The parent of [`beside`], on the upper state towards the crossing.
+    fn parent(s: &mut LvcSurrogate, mode: Coupling) -> Tbf<Vectors> {
+        let g = Gaussian::new(vec![-3.0, 0.0], vec![20.0, 0.0], 0.0, vec![0.5, 2.0]);
+        Tbf::new(s, g, 1, &[2000.0, 5.0], couplings(1, 2, mode)).unwrap()
+    }
+
+    /// Whether nothing is refused but by the cap, which the tests below set
+    /// to end a run with the first child: its own maximum, met on the run's
+    /// last step, then costs nothing.
+    fn only_capped(o: &Outcome<Vectors>) -> bool {
+        (o.refusals.iter()).all(|(_, r)| matches!(r, spawn::Refusal::Capped(_)))
+    }
+
+    /// The first spawn of the parent alone.
+    fn alone_spawns(mode: Coupling) -> Spawn {
+        let (mut s, settings) = beside(mode, Tested::Spawn);
+        let basis = Basis::new(vec![parent(&mut s, mode)], vec![1.0.into()], mode);
+        run_overlapping(&mut s, basis, 2, &settings).unwrap().spawns[0].clone()
+    }
+
+    /// The parent, and with no amplitude a TBF on the child's state that is on
+    /// the child's own path in x, 0.5 bohr behind, and crosses it in y at the
+    /// point `after` steps from where the child joins: there they overlap by
+    /// 0.88, and 15 steps from it by under 1e-9.
+    fn crossed(
+        s: &mut LvcSurrogate,
+        settings: &Settings,
+        first: &Spawn,
+        after: usize,
+    ) -> Basis<Vectors> {
+        let (mode, dt) = (settings.mode, settings.dt);
+        let parent = parent(s, mode);
+        let mut at = parent.clone();
+        for _ in 0..(first.time / dt).round() as usize {
+            at.step(s, dt).unwrap();
+        }
+        let pairs = couplings(0, 2, mode);
+        let child = spawn::child(s, &at, 0, Direction::Coupling, pairs.clone(), &[]);
+        let back = first.back.steps - after;
+        let (child, _) = spawn::back_propagate(s, child.unwrap().unwrap(), back, dt).unwrap();
+        let g = child.gaussian();
+        let g = Gaussian::new(
+            vec![g.centre[0] - 0.5, 0.0],
+            vec![g.momentum[0], 1.0],
+            0.0,
+            g.width.clone(),
+        );
+        let other = Tbf::new(s, g, 0, &[2000.0, 5.0], pairs).unwrap();
+        let start = (first.joined / dt).round() as usize + after;
+        let (other, _) = spawn::back_propagate(s, other, start, dt).unwrap();
+        let c = vec![1.0.into(), 0.0.into()];
+        Basis::new(vec![parent, other], c, mode)
+    }
+
+    /// #6832: a TBF that crosses the child where it joins is let by at the
+    /// spawn and refuses it at the entry and over the path; one that crosses it
+    /// midway refuses it over the path alone. The run ends one step past the
+    /// spawn, before the other TBF's own maximum. Every setting has made the
+    /// same evaluations by then but for the admitted child's from where it
+    /// joined, one a step and in mode `Vector` one a centroid and point: none is
+    /// the test's. In mode `Crude`, by the span, the entry's test makes the two
+    /// overlaps the child would have joined with, and the path's two more at
+    /// each point within it.
+    #[test]
+    fn a_child_is_tested_where_it_is_asked_to_be() {
+        for (mode, span) in [
+            (Coupling::Vector, true),
+            (Coupling::Crude, false),
+            (Coupling::Crude, true),
+        ] {
+            let first = alone_spawns(mode);
+            let steps = first.back.steps;
+            assert!(steps >= 30, "{first:?}");
+            for (after, entry_refuses) in [(0, true), (steps / 2, false)] {
+                let ran = |tested, keep| {
+                    let (mut s, mut settings) = beside(mode, tested);
+                    settings.spawning.span = span;
+                    settings.spawning.cap = 3;
+                    settings.time = first.time + settings.dt;
+                    let basis = crossed(&mut s, &settings, &first, after);
+                    let mut s = Counted::new(s);
+                    let between = Some(Overlaps::between as Between<_>);
+                    let o = run_kept(&mut s, between, basis, 2, &settings, keep).unwrap();
+                    (o, s.count)
+                };
+                let (o, admitted) = ran(Tested::Spawn, true);
+                assert_eq!(o.spawns.len(), 1, "{:?}", o.refusals);
+                assert!(only_capped(&o), "{:?}", o.refusals);
+                assert_eq!(o.spawns[0].back.steps, steps);
+                // From where it joined to the end, the step past the spawn.
+                let own = steps + 1;
+                for tested in [Tested::Entry, Tested::Path] {
+                    let (o, count) = ran(tested, true);
+                    let (u, _) = ran(tested, false);
+                    assert_eq!((&o.spawns, &o.refusals), (&u.spawns, &u.refusals));
+                    assert_eq!(o.basis.amplitudes(), u.basis.amplitudes());
+                    println!(
+                        "{mode:?} span {span}, crossed {after} of {steps}, {tested:?}: {:?}, \
+                         {count:?}, admitted {admitted:?}",
+                        o.refusals
+                    );
+                    let within = match tested {
+                        Tested::Path if span && mode == Coupling::Crude => 2 * (steps - 1),
+                        _ => 0,
+                    };
+                    let pairs = if mode == Coupling::Crude { 2 } else { 0 };
+                    if tested == Tested::Entry && !entry_refuses {
+                        assert!(o.spawns.len() == 1 && only_capped(&o));
+                        assert_eq!(count, admitted);
+                        continue;
+                    }
+                    assert!(o.spawns.is_empty(), "{:?}", o.spawns);
+                    let [(t, why)] = o.refusals[..] else {
+                        panic!("{:?}", o.refusals)
+                    };
+                    assert_eq!(t, first.time);
+                    let x = match (tested, why) {
+                        (Tested::Entry, spawn::Refusal::AtEntry(x)) => x,
+                        (Tested::Path, spawn::Refusal::OnPath(x)) => x,
+                        _ => panic!("{tested:?}: {why:?}"),
+                    };
+                    assert!(x > 0.85 && x <= 1.0, "{x}");
+                    let centroids = match mode {
+                        Coupling::Vector => 2 * (own + 1),
+                        _ => 0,
+                    };
+                    assert_eq!(count.total + own + centroids, admitted.total);
+                    let joining = if mode == Coupling::Crude && span {
+                        2
+                    } else {
+                        0
+                    };
+                    assert_eq!(
+                        count.overlaps + pairs * (own + 1),
+                        admitted.overlaps + joining + within
+                    );
+                }
+            }
+        }
+    }
+
+    /// #6832: the child's momentum is changed by the gap, so its overlap with
+    /// its parent is under 0.99: refused by that floor, naming the overlap,
+    /// after the direction's evaluation and no other, and made without one.
+    #[test]
+    fn the_floor_refuses_a_child_apart_from_its_parent() {
+        let first = alone_spawns(Coupling::Vector);
+        let ran = |parent_floor, time: f64| {
+            let (mut s, mut settings) = beside(Coupling::Vector, Tested::Spawn);
+            settings.spawning.parent_floor = parent_floor;
+            settings.spawning.cap = 2;
+            settings.time = time;
+            let basis = Basis::new(
+                vec![parent(&mut s, settings.mode)],
+                vec![1.0.into()],
+                settings.mode,
+            );
+            let mut s = Counted::new(s);
+            let o = run_overlapping(&mut s, basis, 2, &settings).unwrap();
+            (o, s.count.total)
+        };
+        let end = first.time + 2.0;
+        let (o, _) = ran(None, end);
+        assert!(o.spawns.len() == 1 && only_capped(&o));
+        let (o, count) = ran(Some(0.99), end);
+        assert!(o.spawns.is_empty(), "{:?}", o.spawns);
+        let [(t, spawn::Refusal::Apart(x))] = o.refusals[..] else {
+            panic!("{:?}", o.refusals)
+        };
+        println!("overlap with the parent {x}");
+        assert!(t == first.time && x < 0.99, "{t}: {x}");
+        assert_eq!(count, (end / 2.0).round() as usize + 1);
+        let (o, _) = ran(Some(x), end);
+        assert!(o.spawns.len() == 1 && only_capped(&o), "at the floor");
+    }
+
+    /// #6832: under each setting, a run resumed from any of its checkpoints,
+    /// those before a refusal, within the region after it and past it among
+    /// them, is the uninterrupted one to the bit, its counts included, by a
+    /// backend seeded otherwise, with a coupling region's steps whole and at a
+    /// quarter. The child that joins is refused, as in
+    /// `a_child_is_tested_where_it_is_asked_to_be`, or by the floor; the other
+    /// TBF spawns after it.
+    #[test]
+    fn a_resumed_run_repeats_its_refusals() {
+        let root = std::env::temp_dir().join(format!("fb-aims-6832-{}", std::process::id()));
+        let quarter = Refine {
+            coupling: 2,
+            ..Refine::default()
+        };
+        for (mode, refine) in [Coupling::Vector, Coupling::Crude]
+            .into_iter()
+            .flat_map(|m| [None, Some(quarter)].map(|r| (m, r)))
+        {
+            let first = alone_spawns(mode);
+            for (tested, floor) in [
+                (Tested::Entry, None),
+                (Tested::Path, None),
+                (Tested::Spawn, Some(0.99)),
+            ] {
+                let (_, mut settings) = beside(mode, tested);
+                settings.spawning.parent_floor = floor;
+                settings.refine = refine;
+                let begin = |name: &str, stop| {
+                    let (mut s, _) = beside(mode, tested);
+                    let basis = crossed(&mut s, &settings, &first, 0);
+                    let mut s = Counted::new(s);
+                    let files = Files {
+                        dir: root.join(format!("{mode:?}-{}-{tested:?}-{name}", refine.is_some())),
+                        every: 0,
+                        stop,
+                    };
+                    let ended = start_overlapping(&mut s, basis, 2, &settings, &files).unwrap();
+                    (ended, s.count, files)
+                };
+                let (Ended::Done(whole), count, _) = begin("whole", None) else {
+                    panic!("no stop")
+                };
+                assert!(
+                    whole.refusals.iter().any(|(_, r)| match r {
+                        spawn::Refusal::AtEntry(_) => tested == Tested::Entry,
+                        spawn::Refusal::OnPath(_) => tested == Tested::Path,
+                        spawn::Refusal::Apart(_) => floor.is_some(),
+                        _ => false,
+                    }),
+                    "{mode:?} {tested:?}: {:?}",
+                    whole.refusals
+                );
+                let at = (first.time / settings.dt).round() as usize;
+                for stop in [at - 5, at, at + 1, at + 3, at + 20, at + 40] {
+                    let (ended, _, mut files) = begin(&format!("{stop}"), Some(stop));
+                    assert!(matches!(ended, Ended::Stopped { .. }));
+                    files.stop = None;
+                    let model = beside(mode, tested).0.model().clone();
+                    let mut other = Counted::new(LvcSurrogate::new(model, Signs::Seeded(1)));
+                    let (ended, _) = resume_overlapping(&mut other, &files).unwrap();
+                    let Ended::Done(cut) = ended else {
+                        panic!("no stop")
+                    };
+                    same(&cut, &whole);
+                    assert_eq!(other.count, count, "{mode:?} {tested:?} {stop}");
+                }
+                println!(
+                    "{mode:?} {tested:?} {floor:?}, refined {}: {:?}, {} spawns",
+                    refine.is_some(),
+                    whole.refusals,
+                    whole.spawns.len()
+                );
+            }
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
 }
