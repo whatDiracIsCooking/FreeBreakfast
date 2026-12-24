@@ -217,7 +217,7 @@ fn orbitals(rks: &Rks) -> (&[f64], &[f64]) {
 }
 
 /// `Aᵀ B` of two column-major matrices of `n` rows, a column a task.
-fn transpose_product(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
+pub(crate) fn transpose_product(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
     let column = |b: &[f64]| -> Vec<f64> {
         let dot = |a: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum();
         a.chunks_exact(n).map(dot).collect()
