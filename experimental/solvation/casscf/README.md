@@ -349,7 +349,76 @@ Not built yet (#6413).
 
 ### `qd_nevpt2`
 
-Not built yet (#6414).
+`effective(functional, point, contraction)` is `H_eff = diag(E_I + g_I) + H⁽²⁾`
+over the averaged roots, its states `W_P` and their vectors `c_P`. `H⁽²⁾` is the
+generator's `sc_qd` or `pc_qd`, symmetrized, on a `State` that `Roots` builds
+at any orbitals, CI vectors and `F̄`, `h + F̄` in it everywhere. The core and
+virtuals are canonical over the averaged density's Fock matrix; its weights,
+`fock_weights`, are an argument of their own, since dynamic weights enter
+there too. PC takes `SMOOTH_CUT` and `nevpt2`'s residual metric, by replacing
+two names of the generator for the call.
+
+`derivatives` differences all of `H⁽²⁾` at once, by `F̄` and by the orbitals and
+every root's vector, at `nevpt2_response`'s steps. The script writes them for
+`skewed_sa3`, IEF-PCM, to `data/qd_nevpt2/` (169 kB; 5 min SC, 7 min PC), and
+`read(...).of(ρ)` is `D⁽²⁾` and `∂H⁽²⁾/∂x` of a state, `ρ = c_P c_Pᵀ`, or of a
+pair of states (`Effective.mixing`).
+
+`relaxed(functional, point, ρ, second)` returns `Σ ρ_II D_I`, the transition
+densities' `Σ_{I≠J} ρ_IJ D_IJ`, `D⁽²⁾`, the source's three pieces, what reads
+`F̄` (`Σ ρ_II Δ_I + Σ_{I≠J} ρ_IJ D_IJ + D⁽²⁾`) and the multipliers, apart.
+
+`test_qd_nevpt2.py`, 13 tests, 184 s on a shared machine; `skewed_sa3` at equal
+weights unless named, the dipole's `u` general, its step 1e-5:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| `F̄ = 0`: `H_eff`'s elements, to the roots' signs, and its states against the committed `qd_nevpt2` golden, SC and PC (hartree) | 1e-8 | 7.6e-11 |
+| in the field, `h6_631g_sa2`: every class's coupling against the generator's brute force over `h + F̄` (hartree) | 1e-8 | 4.5e-14 SC, 1.9e-16 PC |
+| one root, water, against `nevpt2.total` | 1e-9 | 0 |
+| each state's relaxed dipole against the re-converged difference (a.u.) | 1e-6 | 4.2e-9 SC, 7.2e-9 PC |
+| `tr S ∂H⁽²⁾/∂F̄`, every element (electrons) | 1e-7 | 5.3e-10 |
+| the written differences along a random `dF̄`, `κ` and `dc` (hartree) | 1e-7 | 3.1e-8 SC, 2.1e-9 PC |
+
+The field moves an element of `h6_631g_sa2`'s `H⁽²⁾` by up to 6.1e-4 hartree (SC)
+and 1.1e-3 (PC), so the brute force does see `F̄`.
+
+**The parts of each dipole**, and what is missed without `K(D⁽²⁾)` (a.u.):
+
+| State | | `Σ ρ_II D_I` | `ρ_IJ D_IJ` | `D⁽²⁾` | `D_z`, orbitals | `D_z`, CI | without `K(D⁽²⁾)` |
+|---|---|---|---|---|---|---|---|
+| first | SC | -16.7517 | -6.2e-3 | 0.7445 | 0.0697 | 0.0130 | 1.6e-1 |
+| second | SC | -15.5411 | -3.5e-5 | -0.2428 | 0.0004 | 0.0079 | 5.2e-2 |
+| third | SC | -15.3419 | 6.2e-3 | -0.2477 | 0.1361 | -0.0004 | 5.3e-2 |
+| first | PC | -16.7512 | -1.1e-2 | 0.7517 | 0.0666 | 0.0084 | 1.6e-1 |
+| second | PC | -15.5411 | -3.2e-5 | -0.2459 | 0.0023 | 0.0060 | 5.3e-2 |
+| third | PC | -15.3423 | 1.1e-2 | -0.2548 | 0.1386 | -0.0060 | 5.4e-2 |
+
+**The transition densities are a choice of split.** `⟨I|H + F̄|J⟩` is zero at
+every converged point, so its total derivative, response included, is zero.
+Left out of the density and of the source together it changes the dipole by
+7e-13; left out of one of them, by 7.4e-3 on the first state. A gradient that
+takes `D_IJ` in its explicit terms takes `pair_gradient` and `K(D_IJ)` in the
+source.
+
+**A turn of two averaged roots moves the states.** `D̄` stays, and with the
+zeroth order turned too, only the contraction's choice of the kets changes.
+The largest change of a `W_P` (hartree):
+
+| Roots | | 0.01 rad | 0.1 rad | π/4 |
+|---|---|---|---|---|
+| 1, 2 | SC | 8.6e-7 | 1.7e-4 | 4.5e-3 |
+| 1, 2 | PC | 2.7e-6 | 1.9e-4 | 4.9e-3 |
+| 1, 3 | SC | 2.0e-5 | 1.5e-4 | 3.2e-3 |
+| 1, 3 | PC | 1.9e-5 | 5.3e-4 | 1.6e-2 |
+| 2, 3 | SC | 1.7e-6 | 8.9e-5 | 1.5e-3 |
+| 2, 3 | PC | 3.4e-6 | 2.7e-4 | 6.4e-3 |
+
+So the turn needs its multiplier at equal weights, which the Z-vector's solve
+gives with the rest (`nevpt2_response`, above). A source with a large part along
+a turn stops MINRES at up to 1.5 times the residual `solve.linear_solve`
+asserts; `relaxed` tightens its `MARGIN` to 1e4 for the solve, the asserted
+residual unchanged.
 
 ### `qd_nevpt2_gradient`
 
