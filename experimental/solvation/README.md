@@ -301,7 +301,7 @@ and nothing beside them.
 | `response` | `δD -> δF`, and the polarizability in solvent | #5674 |
 | `nonequilibrium` | Vertical processes and the state-averaged field | #5675 |
 | `state_averaged_gradient` | The state-averaged field's explicit nuclear derivative, as a function of two densities | #5899 |
-| | not built: #5899 | |
+| | 1.1e-10 of the largest element from `g_I`'s difference; `gradient`'s at one density, 1.3e-16 | |
 | `matrix_free` | S, D, K and R applied to a vector with nothing stored | #5905 |
 | | not built: #5905 | |
 | `iterative` | The charges by conjugate gradients and GMRES over `matrix_free` | #5906 |
@@ -787,7 +787,33 @@ What the state-averaged field adds to those Lagrangians, with
 
 ### `state_averaged_gradient`
 
-Not built: #5899.
+`explicit(&pcm, d, d_bar, nuclei)`: the explicit derivative of
+`nonequilibrium`'s section, `3 natoms` values at fixed AO densities, in the
+field of `d_bar` (`x = v − ½ v̄`, `y = v − v̄` with the nuclei; `x = y = v`
+without):
+
+`q̄·∂v + Q₀ y·∂v̄ + v̄ᵀ ∂Q₀ x`
+
+| `nuclei` | `v` | For |
+|----------|-----|-----|
+| `true` | the nuclei's and `d`'s | a root's `g_I`, `d = D_I` |
+| `false` | `d`'s alone | a response density, or a coupling's symmetrized `D_IJ` |
+
+`∂Q₀` is the symmetrized `K⁻¹R`'s, so its bilinear form is the mean of
+`pᵀ(∂R b − ∂K q)`, `p = K⁻ᵀa`, `q = K⁻¹R b`, over `(a, b) = (v̄, x)` and
+`(x, v̄)`. It is twice `gradient`'s surface work and one more
+`potential_gradient`.
+
+`tests/state_averaged_gradient.rs`, every molecule and method in water,
+seeded random densities, 88 s in debug on two threads of a shared box:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) against the difference of `state_averaged`'s `g_I`, of the largest element | 1e-7 | 1.1e-10 |
+| the form without nuclei is what a density added to the state's adds, relative | 1e-12 | 2.7e-13 |
+| at one density, against `solvent_gradient`, relative | 1e-12 | 1.3e-16 |
+| translation, of the largest element | 1e-11 | 2.6e-14 |
+| a quarter turn about z, of the largest element | 1e-10 | 6.5e-15 |
 
 ### `matrix_free`
 
