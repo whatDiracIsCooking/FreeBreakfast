@@ -123,11 +123,13 @@ use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
-    BMo, BUILDS, Build, Built, Dims, Field, From, Functional, Holds, LambdaAt, Shape, WalkOnto,
-    builders_backward, capped, frame_bars, frame_streamed, lent, other_target, put, read,
+    BMo, BUILDS, Build, Built, Dims, Field, From, Functional, Holds, LambdaAt, LambdaMo, Shape,
+    WalkOnto, builders_backward, capped, frame_bars, frame_streamed, lent, other_target, put, read,
     runs_forward, source, split, terms, tile_of, whole,
 };
-use super::integrals::{BHost, BlockSource, LambdaTarget, MoBlocks, Streamed, StreamedBars};
+use super::integrals::{
+    BHost, BlockSource, LambdaRows, LambdaTarget, MoBlocks, Streamed, StreamedBars,
+};
 use super::intermediates::{
     F3AC_REVERSED, F3CA_REVERSED, Op, einsum, quadratic, reversed_f3, reversed_f3_scratch,
 };
@@ -1504,7 +1506,7 @@ where
             WalkOnto::Whole(..) | WalkOnto::Streamed(_) => Err(other_target()),
         },
         buffers,
-        (h_bar, LambdaAt::Host(lambda), y),
+        (h_bar, LambdaAt::Rows(lambda.into()), y),
         host,
         scratch,
     )
@@ -1657,7 +1659,11 @@ where
         .iter_mut()
         .map(|(h, l, y)| {
             let (hl, yl) = (h.len(), y.len());
-            (part_mut(h, 0, hl), LambdaAt::Host(l), part_mut(y, 0, yl))
+            (
+                part_mut(h, 0, hl),
+                LambdaAt::Rows(LambdaRows::from(&mut **l)),
+                part_mut(y, 0, yl),
+            )
         })
         .collect();
     let got = adjoint_in_seeds(
@@ -1712,12 +1718,12 @@ fn each_seed<T: Clone>((walked, epsilon, each): Seeded<T>) -> Vec<QdAdjoint<T>> 
 /// `fb_mcscf::nevpt2::integrals::streamed_scratch`'s doubles); it adds
 /// onto the [`StreamedBars`] target it is handed, B_aa's, B_ca's and
 /// B_va's bars on gpu0 and B_cv's and B_vc's through the last two slots
-/// and the second end onto Λ's host rows, flushed after the walk. The
+/// and the second end onto Λ's rows, flushed after the walk. `lambda` is
+/// Λ by its rows, as [`super::adjoint::sc_adjoint_streamed`]'s. The
 /// table's terms over B_cv and B_cc run backwards first, a run
 /// of the whole core's rows at a time, their bars on the run's B_cv and
-/// B_cc added onto Λ's rows on the host; then everything is
-/// [`qd_adjoint_rows`]', B_cc's diagonal's bar added onto Λ's on the
-/// host. Each transition pair's bars are held as the walk hands them
+/// B_cc added onto Λ's rows; then everything is
+/// [`qd_adjoint_rows`]', B_cc's diagonal's bar added onto Λ's. Each transition pair's bars are held as the walk hands them
 /// over and folded onto ȳ after it (the module's "The reverse pass", step
 /// 1). `scratch` and the host end hold [`streamed_scratch`]'s doubles at
 /// `weights.len()` roots and the walk's.
@@ -1768,9 +1774,9 @@ pub fn qd_adjoint_streamed<H, T>(
         &mut PartMut<'_, f64>,
     ) -> Result<T>,
     buffers: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-    (h_bar, lambda, y): (
+    (h_bar, mut lambda, y): (
         &mut impl DeviceSliceMut<f64>,
-        &mut [f64],
+        impl LambdaMo,
         &mut impl DeviceSliceMut<f64>,
     ),
     host: &mut Option<H>,
@@ -1794,7 +1800,7 @@ where
             _ => Err(other_target()),
         },
         buffers,
-        (h_bar, LambdaAt::Host(lambda), y),
+        (h_bar, lambda.at(), y),
         host,
         Some((stage.0, stage.1, b)),
         scratch,
@@ -1807,7 +1813,7 @@ where
 /// builders once, then `walk` over every seed, handed the [`Streamed`]
 /// source, each seed's bar sets and [`StreamedBars`] target, one a seed,
 /// and the seeded hand-off; then each seed's builders backwards onto its
-/// own h̄, Λ (on the host) and ȳ (`outs`). Each of `stage`'s two bar slots
+/// own h̄, Λ (by its rows) and ȳ (`outs`). Each of `stage`'s two bar slots
 /// is carved into `outs.len()` sub-slots, seed i's bars on B_cv and B_vc
 /// in the i-th of each, so the stage's device bytes are the same at any
 /// number of seeds; the source's two slots keep their length, each run of
@@ -1849,7 +1855,7 @@ where
     reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
-pub fn qd_adjoint_streamed_seeds<H, T: Clone>(
+pub fn qd_adjoint_streamed_seeds<H, T: Clone, L: LambdaMo>(
     gpu: &GpuResources,
     f: &Functional,
     weights: &[f64],
@@ -1866,7 +1872,7 @@ pub fn qd_adjoint_streamed_seeds<H, T: Clone>(
         &mut PartMut<'_, f64>,
     ) -> Result<T>,
     buffers: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-    outs: &mut [(PartMut<'_, f64>, &mut [f64], PartMut<'_, f64>)],
+    outs: &mut [(PartMut<'_, f64>, L, PartMut<'_, f64>)],
     host: &mut Option<H>,
     stage: (&mut PartMut<'_, f64>, [&mut Option<H>; 2]),
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -1878,7 +1884,7 @@ where
         .iter_mut()
         .map(|(h, l, y)| {
             let (hl, yl) = (h.len(), y.len());
-            (part_mut(h, 0, hl), LambdaAt::Host(l), part_mut(y, 0, yl))
+            (part_mut(h, 0, hl), l.at(), part_mut(y, 0, yl))
         })
         .collect();
     let got = adjoint_in_seeds(
@@ -2123,9 +2129,9 @@ where
             )));
         }
     }
-    if streamed && !matches!(outs[0].1, LambdaAt::Host(_)) {
+    if streamed && !matches!(outs[0].1, LambdaAt::Rows(_)) {
         return Err(Error::config(
-            "nevpt2 QD streamed adjoint: Λ is whole on gpu0, not on the host",
+            "nevpt2 QD streamed adjoint: Λ is whole on gpu0, not by its rows",
         ));
     }
     let b_len = f.counts.aux * f.n_mo() * f.n_mo();
@@ -2180,8 +2186,8 @@ where
         match lambda {
             LambdaAt::Device(lambda) => stream.zero(lambda)?,
             // Streamed, the core's runs add onto Λ before its rows are formed.
-            LambdaAt::Host(lambda) if streamed => lambda.fill(0.0),
-            LambdaAt::Host(_) => {}
+            LambdaAt::Rows(lambda) if streamed => lambda.zero(gpu, f.n_mo() * f.counts.aux)?,
+            LambdaAt::Rows(_) => {}
         }
         stream.zero(y)?;
     }
@@ -2409,7 +2415,7 @@ impl Reverse<'_, '_, '_> {
                         let len = lambda.len();
                         wholes.push((part_mut(lambda, 0, len), f.frozen));
                     }
-                    LambdaAt::Host(_) => {
+                    LambdaAt::Rows(_) => {
                         blocks_of.push(frame_bars(&s, [aa_b, ca_b, va_b, cv_b, vc_b]));
                     }
                 }
@@ -2522,14 +2528,14 @@ impl Reverse<'_, '_, '_> {
                                 .into_iter()
                                 .zip(cvs.iter_mut().zip(vcs[1..].iter_mut()))
                             {
-                                let LambdaAt::Host(lambda) = lambda else {
+                                let LambdaAt::Rows(lambda) = lambda else {
                                     return Err(other_target());
                                 };
                                 targets.push(frame_streamed(
                                     &s,
                                     resident,
                                     [whole(cv), whole(vc)],
-                                    lambda,
+                                    lambda.reborrow(),
                                     bars_end,
                                 ));
                             }
@@ -3358,7 +3364,7 @@ pub fn qd_adjoint_uniform_streamed<H, T>(
     buffers: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
     (h_bar, lambda, y): (
         &mut impl DeviceSliceMut<f64>,
-        &mut [f64],
+        impl LambdaMo,
         &mut impl DeviceSliceMut<f64>,
     ),
     host: &mut Option<H>,

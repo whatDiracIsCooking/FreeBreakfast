@@ -1403,3 +1403,166 @@ fn writes_the_difference_references() {
     }
     fd::write(TEST, &TAKEN, &cases);
 }
+
+/// The streamed QD adjoint (`fb_mcscf::nevpt2::qd_adjoint::qd_adjoint_streamed`)
+/// onto Λ by its rows (`fb_mcscf::nevpt2::integrals::LambdaRows`) at each
+/// of `nevpt2_adjoint_device.rs`' four splits, as its streamed SC case:
+/// two roots at weights 0.6 and 0.4 and a state's W̄, SC's walk, at the
+/// same random inputs, all electron and with the lowest core orbital
+/// frozen; Λ, its device rows downloaded, h̄ and every root's ȳ against
+/// the all-host call within its bar, and the host's device rows never
+/// written.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_streamed_qd_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits() {
+    use fb_mcscf::nevpt2::adjoint::Functional;
+    use fb_mcscf::nevpt2::integrals::{LambdaRows, streamed_scratch};
+    use fb_mcscf::nevpt2::qd_adjoint::{self, qd_adjoint_streamed};
+
+    use crate::nevpt2_adjoint_device::{lambda_splits, same_split, split_inputs};
+
+    const AUX: usize = 10;
+    const CORE: usize = 5;
+    const ACT: usize = 4;
+    const VIRT: usize = 5;
+    const WIDTH: Batch = Batch::Width(2);
+    let books = ledger();
+    let budget = books.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let stream = gpu.stream();
+    let m = CORE + ACT + VIRT;
+    let set = StringSet::new(ACT, ACT / 2).unwrap();
+    let dim = set.count() * set.count();
+    let tables = ledger();
+    let mut at = Scratch::new();
+    let span_a = at.span(DeviceStringSet::staging_len(&set));
+    let span_b = at.span(DeviceStringSet::staging_len(&set));
+    tables.budget("tables").scratch(0, Kind::Device, at.bytes());
+    tables.finish(&["tables"], &[vec![]]).unwrap();
+    let lease = tables.lease("tables");
+    let mut alpha = DeviceStringSet::new(lease.device(0, span_a), &set);
+    let mut beta = DeviceStringSet::new(lease.device(0, span_b), &set);
+    for copy in [&mut alpha, &mut beta] {
+        let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(&set));
+        drop(copy.upload(stream, &set, staging).unwrap().sync().unwrap());
+    }
+    let (h, b, root) = split_inputs(m, AUX, CORE, ACT, dim);
+    let other = {
+        let v = fd::direction(40_723, dim);
+        let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+        v.iter().map(|x| x / norm).collect::<Vec<_>>()
+    };
+    let roots: Vec<f64> = root.iter().copied().chain(other).collect();
+    let (h_dev, roots_dev) = (upload(&budget, stream, &h), upload(&budget, stream, &roots));
+    let (n, weights) = (2, [0.6, 0.4]);
+    let u = [0.8, 0.6];
+    let w: Vec<f64> = (0..4).map(|k| u[k / 2] * u[k % 2]).collect();
+    let (whole, row) = (AUX * m * m, AUX * m);
+    let gpu = &*gpu;
+    for frozen in [0, 1] {
+        let f = Functional {
+            counts: Counts {
+                aux: AUX,
+                core: CORE - frozen,
+                act: ACT,
+                virt: VIRT,
+            },
+            frozen,
+            electrons: ACT,
+            tile_bytes: ((m + 2 * (VIRT + CORE)) * AUX + VIRT) * size_of::<f64>(),
+        };
+        let counts = f.counts;
+        let walk = sc_effective_hamiltonian_adjoint_scratch(&counts, WIDTH).unwrap();
+        let (sd, sp) = qd_adjoint::streamed_scratch(&f, n, 1, (dim, Parity::None), walk).unwrap();
+        let mut scratch = budget.device::<f64>(0, sd.max(row));
+        let mut host = Some(budget.pinned::<f64>(0, sp.max(whole)));
+        let slot = streamed_scratch(&counts, f.tile_bytes);
+        let mut stage = budget.device::<f64>(0, 4 * slot);
+        let mut stage_host = Some(budget.pinned::<f64>(0, slot));
+        let mut bars_host = Some(budget.pinned::<f64>(0, slot));
+        let mut b_end = Some(budget.pinned::<f64>(0, whole));
+        b_end.as_mut().expect("made").copy_from_slice(&b);
+        let (len, bars_len) = qd_adjoint::streamed_lens(&f, n);
+        let (mut arrays, mut bars) = (
+            budget.device::<f64>(0, len),
+            budget.device::<f64>(0, bars_len),
+        );
+        let (mut h_bar, mut y) = (
+            budget.device::<f64>(0, m * m),
+            budget.device::<f64>(0, n * dim),
+        );
+        let mut runs = Vec::new();
+        for [k1, k2] in lambda_splits(frozen + counts.core, m) {
+            let (mut d0, mut d1) = (
+                budget.device::<f64>(0, (k1 * row).max(1)),
+                budget.device::<f64>(0, (k2 * row).max(1)),
+            );
+            let mut lambda = vec![f64::NAN; whole];
+            let pieces = [
+                (k1 > 0).then(|| part_mut(&mut d0, 0, k1 * row)),
+                (k2 > 0).then(|| part_mut(&mut d1, 0, k2 * row)),
+            ];
+            qd_adjoint_streamed(
+                gpu,
+                &f,
+                &weights,
+                (part(&h_dev, 0, m * m), &mut b_end),
+                (&alpha, &beta),
+                (&part(&roots_dev, 0, n * dim), Parity::None),
+                |qd, source, energy_bars, target, transition, host, scratch| {
+                    sc_effective_hamiltonian_adjoint(
+                        gpu,
+                        &counts,
+                        source,
+                        &qd.pairs(),
+                        &w,
+                        WIDTH,
+                        energy_bars,
+                        target,
+                        transition,
+                        host,
+                        scratch,
+                    )
+                },
+                (&mut arrays, &mut bars),
+                (
+                    &mut h_bar,
+                    LambdaRows::new(pieces, &mut lambda[..], row),
+                    &mut y,
+                ),
+                &mut host,
+                (
+                    &mut part_mut(&mut stage, 0, 4 * slot),
+                    [&mut stage_host, &mut bars_host],
+                ),
+                &mut scratch,
+            )
+            .unwrap();
+            let k = k1 + k2;
+            assert!(
+                lambda[..k * row].iter().all(|v| v.is_nan()),
+                "{frozen} frozen, split {k1} + {k2}: the host's device rows are written"
+            );
+            lambda[..k1 * row].copy_from_slice(&download(&budget, stream, &part(&d0, 0, k1 * row)));
+            lambda[k1 * row..k * row].copy_from_slice(&download(
+                &budget,
+                stream,
+                &part(&d1, 0, k2 * row),
+            ));
+            runs.push((
+                [k1, k2],
+                lambda,
+                download(&budget, stream, &part(&h_bar, 0, m * m)),
+                download(&budget, stream, &part(&y, 0, n * dim)),
+            ));
+        }
+        let (_, want, want_h, want_y) = &runs[0];
+        for ([k1, k2], lambda, h_bar, y) in &runs[1..] {
+            let case = format!("QD, {frozen} frozen, split {k1} + {k2}");
+            same_split(&format!("{case}: Λ"), want, lambda);
+            same_split(&format!("{case}: h̄"), want_h, h_bar);
+            same_split(&format!("{case}: ȳ"), want_y, y);
+        }
+    }
+}

@@ -998,6 +998,30 @@ of its orbital columns where it lies. Another step's pair loop
 (`layout_past`'s caller, the Hessian's) keeps Λ whole on gpu0, through
 the whole-Λ forms (`sc_adjoint`, `qd_adjoint`, `Tenants::lagrangian`, the
 `(Λ, frozen)` target).
+**Λ by its rows** (`fb_mcscf::nevpt2::integrals::LambdaRows`): the
+host Λ's writers take it with its leading orbital rows on gpu0 in up to
+two device pieces, rows `[0, k1)` and then `[k1, k1 + k2)`, and the rest
+on the host, the host buffer Λ's whole length with its device rows never
+touched. A piece is a run of whole rows, contiguous in Λ; no device piece
+is the all-host Λ, which stays and stays tested ([`memory.md`](memory.md),
+"Batched only"). Rows, not corners: B_vc's bars land at B_cv's corner
+swapped, so the walks' drains write Λ's frozen and core rows, which the
+first piece holds. Every writer adds onto a device piece's rows on gpu0
+by a permute, `1·x + 1·Λ`, one rounded add an element as the host loop's,
+and onto the host rows as above, a run that straddles a piece's end cut
+there: E[W] backwards' zero, the walks' drains (a slot's device rows added
+in place, its download and scatter left to its host rows), the core runs'
+B_cv and B_cc bars, B_cc's diagonal, the block bars' row runs and z^c's
+Λ^Φ, a batch of each piece's aux rows. The symmetrization pairs two
+device rows on gpu0, both blocks copied into the scratch first, two host
+rows on the host, and the cross block, a device row's host columns
+against their partners in the host rows, down through the host end a
+batch of device rows at a time, symmetrized on the host and up again: the
+halvings and the add are exact wherever they run, so every split gives
+the same doubles, and the bus is crossed only when Λ is split. The
+orbital source term cuts its batches of Λ's columns at the pieces' ends,
+each device piece's batch handed to `EriManager::lambda` as the slab's
+device part and each host batch as before (`adjoint::LambdaRead`).
 **What works on it is batched**: Λ on its way to the orbital source term a
 batch of its orbital columns (Λ_L's second index, the slowest of B_MO's
 layout, so a batch is one run, and `EriManager::lambda` takes it over
