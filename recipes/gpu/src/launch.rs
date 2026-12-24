@@ -1,8 +1,8 @@
 //! The recipes' safe calls, each on a GPU's guard and its one stream
 //! (`docs/gpu_layer.md`, "The runtime"): the recipes library's kernel
 //! launches ([`inverse_sqrt`], [`mirror_triangle`], [`cast`], [`axpy`],
-//! [`jacobi`], [`hessenberg_qr`], [`orient_columns`], [`divide_t1`],
-//! [`divide_t2`]) and the tree's blocked [`trsm`] and [`cholesky`] drivers
+//! [`axpby`], [`dot`], [`column_dots`], [`jacobi`], [`hessenberg_qr`],
+//! [`orient_columns`], [`divide_t1`], [`divide_t2`]) and the tree's blocked [`trsm`] and [`cholesky`] drivers
 //! over its diagonal kernels and the guard's BLAS. A new recipe lands here.
 
 use contracts::requires;
@@ -19,7 +19,7 @@ pub mod einsum;
 
 use crate::{
     FB_CHOLESKY_TILE, FB_HESSENBERG_QR_MAX_ORDER, FB_JACOBI_MAX_ORDER, FB_TRSM_TILE,
-    fb_axpy_f32_f64, fb_cholesky_diagonal, fb_hessenberg_qr, fb_hessenberg_qr_workspace_bytes,
+    fb_cholesky_diagonal, fb_column_dots_f64, fb_hessenberg_qr, fb_hessenberg_qr_workspace_bytes,
     fb_inverse_sqrt, fb_jacobi, fb_mirror_triangle, fb_orient_columns, fb_recipes_divide_t1,
     fb_recipes_divide_t2, fb_trsm_diagonal_f64,
 };
@@ -153,34 +153,191 @@ pub fn cast<S: Cast<D>, D>(
     launch_status(S::NAME, launch)
 }
 
-/// `y ← alpha x + y` on `gpu`'s stream, `x` an `f32`: the recipes'
-/// [`fb_axpy_f32_f64`], one thread an element, each `x[i]` widened to
-/// `f64`, which is exact, and folded in by one fused multiply-add, so
+/// The precisions [`axpy`] and [`axpby`] take `x` in, `f32` and `f64`,
+/// into an `f64` `y`. Sealed: each is a launch wrapper of the recipes
+/// library, and no other precision has one.
+pub trait Axpby: axpby_sealed::Launch {}
+
+mod axpby_sealed {
+    use crate::{fb_launch_status, wwr_stream};
+
+    /// The wrapper that folds a `Self` `x` into an `f64` `y`, and its name
+    /// for a status.
+    pub trait Launch: Sized {
+        const NAME: &'static str;
+        const LAUNCH: unsafe extern "C" fn(
+            wwr_stream,
+            u64,
+            f64,
+            *const Self,
+            f64,
+            *mut f64,
+        ) -> fb_launch_status;
+    }
+}
+
+macro_rules! axpby {
+    ($($x:ty: $launch:ident),* $(,)?) => {$(
+        impl axpby_sealed::Launch for $x {
+            const NAME: &'static str = stringify!($launch);
+            const LAUNCH: unsafe extern "C" fn(
+                crate::wwr_stream,
+                u64,
+                f64,
+                *const $x,
+                f64,
+                *mut f64,
+            ) -> crate::fb_launch_status = crate::$launch;
+        }
+        impl Axpby for $x {}
+    )*};
+}
+axpby!(f32: fb_axpby_f32_f64, f64: fb_axpby_f64_f64);
+
+/// `y ← alpha x + y` on `gpu`'s stream: [`axpby`] at a `beta` of 1, so
 /// each element is rounded once, the host's
-/// `alpha.mul_add(f64::from(x[i]), y[i])` bit for bit. An empty `x`
-/// enqueues nothing.
+/// `alpha.mul_add(f64::from(x[i]), y[i])` bit for bit.
 ///
 /// # Errors
 /// The launch's failure; a fault inside the kernel surfaces at the next
 /// sync.
 #[requires(eq!(x.len(), y.len()), "x and y are one length")]
-#[requires(le!(x.len(), u32::MAX as usize), "x's length fits the launch's u32")]
 #[track_caller]
-pub fn axpy(
+pub fn axpy<X: Axpby>(
     gpu: &GpuResources,
     alpha: f64,
-    x: &impl DeviceSlice<f32>,
+    x: &impl DeviceSlice<X>,
+    y: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    launch_axpby(gpu, alpha, x, 1.0, y)
+}
+
+/// `y ← alpha x + beta y` on `gpu`'s stream, `x` an `f32` or an `f64`:
+/// the recipes' [`fb_axpby_f32_f64`] and [`fb_axpby_f64_f64`], each
+/// `x[i]` widened to `f64`, which is exact, and folded in by one fused
+/// multiply-add, `fma(alpha, x[i], beta y[i])`. A `beta` of 0 reads no
+/// `y`, so a NaN there does not survive. An empty `x` enqueues nothing.
+///
+/// Only the precisions [`Axpby`] lists build:
+///
+/// ```compile_fail,E0277
+/// use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, wwr_half};
+///
+/// fn fold(
+///     gpu: &GpuResources,
+///     x: &impl DeviceSlice<wwr_half>,
+///     y: &mut impl DeviceSliceMut<f64>,
+/// ) {
+///     fb_recipes::axpby(gpu, 1.0, x, 0.5, y).unwrap();
+/// }
+/// ```
+///
+/// # Errors
+/// The launch's failure; a fault inside the kernel surfaces at the next
+/// sync.
+#[requires(eq!(x.len(), y.len()), "x and y are one length")]
+#[track_caller]
+pub fn axpby<X: Axpby>(
+    gpu: &GpuResources,
+    alpha: f64,
+    x: &impl DeviceSlice<X>,
+    beta: f64,
+    y: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    launch_axpby(gpu, alpha, x, beta, y)
+}
+
+/// The launch [`axpy`] and [`axpby`] share, on their contracts.
+#[track_caller]
+fn launch_axpby<X: Axpby>(
+    gpu: &GpuResources,
+    alpha: f64,
+    x: &impl DeviceSlice<X>,
+    beta: f64,
     y: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
-    let count = x.len() as u32;
+    let count = x.len() as u64;
     let y = write_address(y);
     // SAFETY: `x` and `y` are `count` elements of device memory each, by
-    // the contracts, `y` with no other user, so apart from `x`, until
-    // the work enqueued here finishes (DeviceSliceMut's promise), on the
-    // guard's live stream.
-    let launch = || unsafe { fb_axpy_f32_f64(gpu.stream().raw(), count, alpha, x.as_ptr(), y) };
-    launch_status("fb_axpy_f32_f64", launch)
+    // the callers' contracts, `y` with no other user, so apart from `x`,
+    // until the work enqueued here finishes (DeviceSliceMut's promise), on
+    // the guard's live stream; the wrapper is the one `X::LAUNCH` names for
+    // `x`'s element type.
+    let launch = || unsafe { X::LAUNCH(gpu.stream().raw(), count, alpha, x.as_ptr(), beta, y) };
+    launch_status(X::NAME, launch)
+}
+
+/// `into[0] ← x · y` on `gpu`'s stream, summed in `f64` in an order
+/// fixed by the length: [`column_dots`] of one column, through the
+/// recipes' [`fb_column_dots_f64`]. The read-back is the caller's.
+///
+/// # Errors
+/// The launch's failure; a fault inside the kernel surfaces at the next
+/// sync.
+#[requires(eq!(x.len(), y.len()), "x and y are one length")]
+#[requires(eq!(into.len(), 1), "into is one slot")]
+#[track_caller]
+pub fn dot(
+    gpu: &GpuResources,
+    x: &impl DeviceSlice<f64>,
+    y: &impl DeviceSlice<f64>,
+    into: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    launch_column_dots(gpu, x.len(), (x, y), into)
+}
+
+/// `into[j] ← x_j · y_j` on `gpu`'s stream for the `into.len()` columns
+/// of order `n` of `x` and `y`, side by side: the recipes'
+/// [`fb_column_dots_f64`], one block a column, summed in `f64` in an
+/// order fixed by `n`, so a run repeats its bits, and an `n` of 0 writes
+/// zeros. `x` and `y` may be one buffer. The read-back is the caller's.
+///
+/// # Errors
+/// The launch's failure; a fault inside the kernel surfaces at the next
+/// sync.
+#[requires(eq!(x.len(), y.len()), "x and y are one length")]
+#[requires(
+    eq!(n.checked_mul(into.len()), Some(x.len())),
+    "x holds into's columns of order n"
+)]
+#[track_caller]
+pub fn column_dots(
+    gpu: &GpuResources,
+    n: usize,
+    x: &impl DeviceSlice<f64>,
+    y: &impl DeviceSlice<f64>,
+    into: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    launch_column_dots(gpu, n, (x, y), into)
+}
+
+/// The launch [`dot`] and [`column_dots`] share, on their contracts.
+#[track_caller]
+fn launch_column_dots(
+    gpu: &GpuResources,
+    n: usize,
+    (x, y): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    into: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let m = into.len() as u64;
+    let into = write_address(into);
+    // SAFETY: `x` and `y` are `n m` doubles of device memory each and
+    // `into` `m`, by the callers' contracts, `into` with no other user, so
+    // apart from both, until the work enqueued here finishes
+    // (DeviceSliceMut's promise), on the guard's live stream.
+    let launch = || unsafe {
+        fb_column_dots_f64(
+            gpu.stream().raw(),
+            n as u64,
+            m,
+            x.as_ptr(),
+            y.as_ptr(),
+            into,
+        )
+    };
+    launch_status("fb_column_dots_f64", launch)
 }
 
 /// The strict triangle opposite `fill` of the column-major n × n block

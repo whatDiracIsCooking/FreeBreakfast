@@ -3,7 +3,8 @@
 //! FFI (`docs/gpu_layer.md`, "Layering"), the library's load check, and
 //! the safe calls over them on a GPU's guard ([`fb_core_gpu::device::GpuResources`]):
 //! the kernel launches [`inverse_sqrt`], [`mirror_triangle`], [`cast`],
-//! [`axpy`], [`jacobi`], [`hessenberg_qr`], [`orient_columns`], and
+//! [`axpy`], [`axpby`], [`dot`], [`column_dots`], [`jacobi`],
+//! [`hessenberg_qr`], [`orient_columns`], and
 //! [`divide_t1`] and [`divide_t2`], amplitudes divided by their
 //! orbital-energy denominators,
 //! and the tree's blocked [`trsm`] and [`cholesky`] over its
@@ -58,9 +59,9 @@ pub mod pcg;
 
 pub use bindings::*;
 pub use launch::{
-    CHOLESKY_TILE, Cast, JACOBI_MAX_ORDER, axpy, cast, cholesky, divide_t1, divide_t2,
-    hessenberg_qr, hessenberg_qr_workspace_bytes, inverse_sqrt, jacobi, mirror_triangle,
-    orient_columns, trsm,
+    Axpby, CHOLESKY_TILE, Cast, JACOBI_MAX_ORDER, axpby, axpy, cast, cholesky, column_dots,
+    divide_t1, divide_t2, dot, hessenberg_qr, hessenberg_qr_workspace_bytes, inverse_sqrt, jacobi,
+    mirror_triangle, orient_columns, trsm,
 };
 pub use operator::LinearOperator;
 
