@@ -433,6 +433,9 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
             upload(held, &mut bufs.staging, c, &mut bufs.c)?;
             upload(held, &mut bufs.staging, roots, &mut bufs.roots)?;
             let rho = &e.rho;
+            // z's Θ, zero as its parts are: every pair's, which the body
+            // reads at weights that rotate a pair.
+            let theta_zero = vec![0.0; pairs];
             let rotating = rotating_pairs(rho).filter(|&x| x).count();
 
             // E_ρ^xy and the root's right-hand sides at ρ.
@@ -484,7 +487,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                 dynamic: false,
                 z: Some(ResponseZ {
                     device: (&bufs.z[0], &bufs.z[1]),
-                    theta: &[],
+                    theta: &theta_zero,
                 }),
                 mix: None,
             };
@@ -530,7 +533,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                 z: Some(CpZ {
                     z_o: part(&bufs.z[0], 0, count),
                     z_c: part(&bufs.z[1], 0, dim * r),
-                    theta: &[],
+                    theta: &theta_zero,
                     mix: &[],
                     roots: [&[], &[], &[], &[]],
                 }),
