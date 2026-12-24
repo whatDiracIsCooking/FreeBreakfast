@@ -55,6 +55,7 @@ the propagator, and a file names another.
 | Refusal rule, `Spawning::span` | on | on | From one TBF the two rules are within a standard error ("The engine on pyrazine"). For a swarm it is the wrong one, and the other is less wrong, not right |
 | `Spawning::cap` | 20 | 20; 40 or 60 where the evaluations can be paid | Pyrazine's samples fill it at 20, 40 and 60. From 20 to 60 the error falls by a quarter, 0.043 to 0.033 and 0.050 to 0.039, for 2.3 times the evaluations, and is not shown to have settled ("The modes at the TBFs' own centres, and the cap") |
 | `Selection` | none | none | On the cone it saves 20 to 27 % of the evaluations and needs 1.7 times the samples ("Selection on the cone") |
+| `Settings::prune` | none | none | On pyrazine it finds two dead TBFs in 30 samples and saves nothing ("Pruning dead TBFs") |
 | `Settings::substeps` | 1 | 1; 4 where the electronic step is dear | "What the amplitude step costs" |
 | Start | one TBF | independent samples | No swarm tried on pyrazine is nearer in both populations, and none converges ("Does the basis converge to the grid?") |
 
@@ -165,7 +166,7 @@ it.
 
 ```bash
 cd experimental/aims
-cargo test --locked                                # 164 tests, 10 min in debug on 2 shared cores
+cargo test --locked                                # 168 tests, 10 min in debug on 2 shared cores
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin <name>
 ```
@@ -343,7 +344,9 @@ previous one if the latest is refused, saying so (`run::Resumed`).
 same directory): a point is written once it is final, before the earliest
 open coupling region's start, since a rebuild may still change what comes
 after; the rest at the readout. `populations.txt` has per point `t`, the norm `c†Sc`
-and each state's population divided by it; `tbfs.txt` per point and TBF
+and each state's population divided by it (under `Settings::prune` one column
+more, after the norm, and its header says so: "A TBF that carries nothing is
+removed"); `tbfs.txt` per point and TBF
 `t`, its index, state and classical energy, its centre, momentum and the
 adiabatic energies at its centre. `amplitudes.txt` (#6218) has a line for
 each of `tbfs.txt`'s, in its order, after the header
@@ -719,6 +722,40 @@ ethylene it drew nothing in 150 a.u. (`experimental/aims-pyscf/README.md`,
 "Selection"). Evaluations against standard error, over an ensemble run well past
 its passage, would settle it. `measurements.md`: "Selection by coupled blocks",
 "Selection at the decoherence time", "Selection on the cone".
+
+## A TBF that carries nothing is removed (`run::Settings::prune`, #6830)
+
+A TBF with no population and no neighbour costs an evaluation a step to the end.
+`Settings::prune` is `Option<Prune>`, `None` by default (the run as before, to the
+bit), openfms's `remove_dead`; `Prune::default()` is a `population` of 1e-3 and a
+`time` of 200 a.u.
+
+- **Dead** is a Mulliken population `Re(c_i* (S c)_i)`, not divided by the norm,
+  under `population` in magnitude, and a nuclear overlap `|S^χ|` with every other
+  TBF, on any state, under `basis::CENTROID_SCREEN` (1e-3). In mode `Crude` the
+  population takes `S` across the states.
+- **When:** each TBF has a clock, read at every point of the run, that a point at
+  which it is not dead stops. It is removed at the first point of the grid more than
+  `time` after its clock began. Three things only put that off: a coupling region
+  of its own; a region of any TBF whose first child is not made yet, since the
+  back-propagation goes back to a basis that holds it; and a child joining at that
+  very point. The last TBF stays.
+- **No renormalisation.** What the norm falls by is summed in `Outcome::pruned`,
+  and `norm_drift` is that of the norm with it. It is the TBF's population, and
+  what it still overlapped the others by. `Outcome::removals` lists each removal
+  (`Removed`: the time, the TBFs kept and dropped by their index before it, the
+  norm); a `Spawn`'s indices are those before the removals after it.
+- **No evaluation** is made for it again, and none anew for the TBFs left, but for
+  the nodes at one point under `Elements::Quadrature`, which are never kept.
+- **With a selection** the selection goes first, and scales to the norm as pruned.
+- A checkpoint holds the clocks, the sum and the removals.
+
+**It buys nothing on pyrazine**, the one model with a bath: over 30 samples in mode
+`Crude` it removes two TBFs in all, and the evaluations and both populations are
+what they are without it. The model is bound, so its TBFs stay within reach of each
+other. It is for a system that comes apart, and none has been measured
+(`measurements.md`, "Pruning dead TBFs"; `bath samples --prune` runs each row
+without it and with it).
 
 ## Initial conditions from normal modes (`hessian`, `initial`)
 

@@ -296,6 +296,7 @@ mod tests {
             refine: None,
             selection,
             propagator: Default::default(),
+            prune: None,
         }
     }
 

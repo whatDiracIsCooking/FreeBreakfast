@@ -34,6 +34,7 @@ use crate::basis::{
 use crate::electronic::Point;
 use crate::gaussian::Gaussian;
 use crate::refine::{Refine, Rejections, Trigger};
+use crate::run::{Prune, Removed};
 use crate::selection::{Selected, Selection};
 use crate::spawn::{Back, Direction, Refusal, Spawn, Spawning, Tested};
 use crate::trajectory::Tbf;
@@ -578,6 +579,13 @@ fields!(Rejections {
     overlap,
     energy,
     coupling
+});
+fields!(Prune { population, time });
+fields!(Removed {
+    time,
+    kept,
+    dropped,
+    norm
 });
 
 fields!(Selected {

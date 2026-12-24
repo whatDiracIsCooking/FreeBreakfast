@@ -280,6 +280,41 @@ finished at all three (sample 21 stops at a root flip once the cap lets its TBF
 - Not run, for time: the same under `own state`, and the modes at the centres by
   `Propagator::Midpoint`.
 
+## Pruning dead TBFs (`bath samples --prune`, #6830)
+
+`Prune::default()` (a population under 1e-3 and no overlap over 1e-3 for 200 a.u.)
+against none, on pyrazine's first 30 samples in mode `Crude`, under both refusal
+rules (2026-12-24). Everything else is as in "The engine on pyrazine".
+
+```bash
+B="cargo run --release --locked --bin bath -- samples --mode crude --samples 30 --prune --threads 2 --keep DIR"
+$B --rule span     # 10 min for both rows, other work on the box
+$B --rule state    # 4 min
+```
+
+| Rule | pruned | finished | evaluations a run | overlaps a run | TBFs removed, all runs | norm removed, largest in a run | S1 | lower adiabatic |
+|---|---|---|---|---|---|---|---|---|
+| span | no | 30 | 16786 | 137578 | - | - | 0.0430 ± 0.0069 | 0.0505 ± 0.0105 |
+| span | yes | 30 | 16787 | 137578 | 2 | 1.7e-4 | 0.0429 ± 0.0069 | 0.0505 ± 0.0105 |
+| own state | no | 30 | 17170 | 145570 | - | - | 0.0453 ± 0.0072 | 0.0549 ± 0.0111 |
+| own state | yes | 30 | 17170 | 145570 | 0 | 0 | 0.0453 ± 0.0072 | 0.0549 ± 0.0111 |
+
+The populations are the rms from the frozen curve over the 63 times, with the
+jackknife's standard error. The mean curves move by less than 5e-5 (rms).
+
+- **It saves nothing here.** The two TBFs go in two samples, each at the cap of 20,
+  and a child takes each one's place: one and three evaluations more.
+- **The overlap is what keeps them.** Over the first 10 samples under `span`, read
+  every 20 a.u. (a count made once, by no binary here), 13 % of the TBFs at a point
+  hold `|c|²` under 1e-3, 1.1 % overlap no other above 1e-3, and 0.25 % are both.
+  A bound model keeps its TBFs together; one whose products part is not measured.
+
+The tests are `run::tests`' `a_dead_tbf_is_removed` (an amplitude of 1e-2 in norm 1:
+the norm falls by the population within 1e-14 at the first step past the time, in
+each mode, and the evaluations are those of the TBFs there),
+`a_tbf_that_overlaps_another_is_kept`, `a_dead_tbf_stays_where_a_region_needs_it`
+and `a_resumed_run_is_the_uninterrupted_one_across_a_removal`.
+
 ## Does the basis converge to the grid? (`converge`, #6238)
 
 One packet started as a coherent swarm of growing size, one amplitude vector,

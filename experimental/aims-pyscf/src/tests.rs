@@ -1004,6 +1004,7 @@ mod spawning_on_ethylene {
         let settings = run::Settings {
             elements,
             propagator: spawning::propagator(None, None, mode).unwrap(),
+            prune: None,
             ..spawning::settings(DT, TIME, mode, direction)
         };
         let quadrature = run::Settings {
@@ -1631,6 +1632,7 @@ mod the_aims_binary {
             refine: None,
             selection: None,
             propagator: Default::default(),
+            prune: None,
         };
         let mut finals = vec![];
         let mut dirs = vec![];

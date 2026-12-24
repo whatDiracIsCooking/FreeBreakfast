@@ -89,6 +89,7 @@ pub fn settings(dt: f64, time: f64, mode: Coupling, direction: Direction) -> Set
         refine: None,
         selection: None,
         propagator: Default::default(),
+        prune: None,
     }
 }
 

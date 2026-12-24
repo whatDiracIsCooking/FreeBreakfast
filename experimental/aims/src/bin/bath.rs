@@ -25,7 +25,9 @@
 //! A row whose run is refused says so, with its curve up to there. The
 //! `samples` takes further `--elements centres` (the modes other than `Crude`),
 //! `--cap n,...` (a row for each), `--rule span|state` (mode `Crude`'s),
-//! `--propagator midpoint`, `--samples n` (the first n), and `--keep dir`, which
+//! `--propagator midpoint`, `--samples n` (the first n), `--prune` (after each
+//! row the same one under `run::Prune`'s defaults, and what that took from the
+//! norm), and `--keep dir`, which
 //! writes each finished sample there and reads the ones it finds: a command
 //! stopped and given again goes on. After its rows come the counts, and each
 //! row beside the first over the samples that finished in both, or a row at each
@@ -44,7 +46,7 @@ use fb_aims::grid::{Axis, Packet, Wavepacket};
 use fb_aims::initial::{self, Placement};
 use fb_aims::lvc::{LvcSurrogate, Vectors};
 use fb_aims::model::Lvc;
-use fb_aims::run::{self, Counted, Settings, pool};
+use fb_aims::run::{self, Counted, Prune, Settings, pool};
 use fb_aims::spawn::{Direction, Refusal, Spawning};
 use num_complex::Complex64;
 use rand::{RngExt, SeedableRng};
@@ -283,7 +285,7 @@ fn usage() -> ! {
         "usage: bath grid frozen | adiabatic [--threads n]\n       bath starts\n       \
          bath samples | swarms [--mode crude|vector|overlap] [--threads n]\n       \
          samples also: [--elements centroid|centres] [--cap n,...] [--rule span|state]\n       \
-         [--propagator orthonormal|midpoint] [--samples n] [--keep dir]"
+         [--propagator orthonormal|midpoint] [--samples n] [--prune] [--keep dir]"
     );
     exit(2)
 }
@@ -303,6 +305,8 @@ struct Case {
     elements: Elements,
     cap: usize,
     propagator: Propagator,
+    /// Whether dead TBFs are removed, by [`Prune::default`].
+    prune: bool,
     /// The runs averaged; a swarm's is one.
     samples: u64,
 }
@@ -345,6 +349,9 @@ impl Case {
         if self.propagator == Propagator::Midpoint {
             out += ", midpoint";
         }
+        if self.prune {
+            out += ", pruned";
+        }
         out
     }
 
@@ -378,6 +385,7 @@ impl Case {
             refine: None,
             selection: None,
             propagator: self.propagator,
+            prune: self.prune.then(Prune::default),
         }
     }
 }
@@ -480,6 +488,9 @@ struct Ran {
     norm: [f64; 2],
     /// The evaluations and the overlaps of two carried points.
     calls: [usize; 2],
+    /// The TBFs removed and what the norm fell by with them; `None` in a row
+    /// that removes none.
+    pruned: Option<(usize, f64)>,
     refused: Option<String>,
 }
 
@@ -487,8 +498,9 @@ impl Ran {
     /// The run as lines: its record, what refused it, its curve.
     fn text(&self) -> String {
         let [made, near, over] = self.children;
+        let pruned = (self.pruned).map_or(String::new(), |(n, p)| format!(" {n} {p:e}"));
         let mut out = format!(
-            "{} {} {made} {near} {over} {:e} {:e} {:e} {} {}\n{}\n",
+            "{} {} {made} {near} {over} {:e} {:e} {:e} {} {}{pruned}\n{}\n",
             self.tbfs,
             u8::from(self.capped),
             self.smallest,
@@ -523,12 +535,18 @@ impl Ran {
             lost,
             evaluations,
             overlaps,
+            ref pruned @ ..,
         ] = &record[..]
         else {
             return None;
         };
         let count = |x: &str| x.parse::<usize>().ok();
         let float = |x: &str| x.parse::<f64>().ok();
+        let pruned = match *pruned {
+            [] => None,
+            [n, p] => Some((count(n)?, float(p)?)),
+            _ => return None,
+        };
         let refused = lines.next()?;
         let curve = lines
             .map(|l| {
@@ -552,6 +570,7 @@ impl Ran {
             smallest: float(smallest)?,
             norm: [float(start)?, float(lost)?],
             calls: [count(evaluations)?, count(overlaps)?],
+            pruned,
             refused: (refused != "-").then(|| refused.to_owned()),
         })
     }
@@ -655,6 +674,23 @@ fn compared(cases: &[Case], ran: &[Vec<Ran>], references: &[Vec<Row>; 2]) {
             mean(&|r| r.calls[1])
         );
     }
+    if cases.iter().any(|c| c.prune) {
+        println!("\n| run | TBFs pruned, mean | norm pruned, mean | largest |\n|---|---|---|---|");
+        for (case, runs) in cases.iter().zip(ran).filter(|(c, _)| c.prune) {
+            let of: Vec<(usize, f64)> = (runs.iter())
+                .filter(|r| r.refused.is_none())
+                .filter_map(|r| r.pruned)
+                .collect();
+            let n = of.len() as f64;
+            println!(
+                "| {} | {:.1} | {:.1e} | {:.1e} |",
+                case.name(),
+                of.iter().map(|x| x.0).sum::<usize>() as f64 / n,
+                of.iter().map(|x| x.1).sum::<f64>() / n,
+                of.iter().map(|x| x.1).fold(0.0, f64::max)
+            );
+        }
+    }
     let caps = cases.iter().any(|c| c.cap != cases[0].cap);
     let pairs: Vec<(usize, usize)> = (0..cases.len())
         .flat_map(|b| (0..b).map(move |a| (a, b)))
@@ -739,6 +775,7 @@ fn ran(model: &Lvc, case: &Case, index: u64) -> Ran {
         smallest: f64::NAN,
         norm: [0.0; 2],
         calls: [0; 2],
+        pruned: None,
         refused: None,
     };
     let mut basis = match start {
@@ -786,6 +823,8 @@ fn ran(model: &Lvc, case: &Case, index: u64) -> Ran {
             let near = (o.refusals.iter()).filter(|(_, r)| matches!(r, Refusal::Overlapped(_)));
             out.children = [o.spawns.len(), near.count(), o.overlapped];
             out.smallest = o.basis.record().smallest_eigenvalue;
+            let removed = o.removals.iter().map(|r| r.dropped.len()).sum();
+            out.pruned = case.prune.then_some((removed, o.pruned));
             out.norm[1] = o.projected.iter().fold(0.0, |sum, (_, p)| sum + p.norm);
         }
         Err(e) => {
@@ -951,6 +990,7 @@ fn each(swarm: Option<(Placement, usize)>) -> Vec<Case> {
         elements: Elements::Centroid,
         cap: swarm.map_or(SAMPLE_CAP, |_| SWARM_CAP),
         propagator: Propagator::Orthonormal { cut: CUT },
+        prune: false,
         samples: swarm.map_or(SAMPLES, |_| 1),
     };
     let crude = [true, false].map(|span| case(Coupling::Crude, span));
@@ -991,7 +1031,7 @@ fn swarms() -> Vec<Case> {
     out
 }
 
-/// The `--flag value` pairs of the command line.
+/// The `--flag value` pairs of the command line, and `--prune`, which has none.
 #[derive(Default)]
 struct Flags {
     threads: usize,
@@ -1001,14 +1041,19 @@ struct Flags {
     span: Option<bool>,
     propagator: Option<Propagator>,
     samples: Option<u64>,
+    prune: bool,
     keep: Option<PathBuf>,
 }
 
 impl Flags {
     /// `None` for a flag or a value there is none of.
     fn read(args: &[&str]) -> Option<Flags> {
-        let mut out = Flags::default();
-        for pair in args.chunks(2) {
+        let mut out = Flags {
+            prune: args.contains(&"--prune"),
+            ..Flags::default()
+        };
+        let valued: Vec<&str> = args.iter().copied().filter(|a| *a != "--prune").collect();
+        for pair in valued.chunks(2) {
             let &[flag, value] = pair else { return None };
             match (flag, value) {
                 ("--threads", n) => out.threads = n.parse().ok()?,
@@ -1044,10 +1089,12 @@ impl Flags {
             || self.span.is_some()
             || self.propagator.is_some()
             || self.samples.is_some()
+            || self.prune
             || self.keep.is_some()
     }
 
-    /// `cases` as the flags have them, a row for each cap.
+    /// `cases` as the flags have them, a row for each cap, and after each the
+    /// same one pruned.
     fn of(&self, cases: Vec<Case>) -> Vec<Case> {
         (cases.into_iter())
             .filter(|c| self.mode.is_none_or(|m| c.mode == m))
@@ -1064,6 +1111,10 @@ impl Flags {
                     samples: self.samples.unwrap_or(c.samples),
                     ..c
                 })
+            })
+            .flat_map(|c| {
+                let pruned = Case { prune: true, ..c };
+                std::iter::once(c).chain(self.prune.then_some(pruned))
             })
             .collect()
     }
@@ -1124,6 +1175,7 @@ mod tests {
                     elements: Elements::Centroid,
                     cap: SWARM_CAP,
                     propagator: Propagator::Orthonormal { cut: CUT },
+                    prune: false,
                     samples: 1,
                 };
                 let settings = Settings {
@@ -1215,7 +1267,11 @@ mod tests {
             lower: 1e-17,
             autocorrelation: Complex64::new(-0.1, 0.7),
         };
-        for refused in [None, Some("two\nlines".to_owned())] {
+        for (refused, pruned) in [
+            (None, None),
+            (None, Some((2, 1.0 / 3.0))),
+            (Some("two\nlines".to_owned()), None),
+        ] {
             let r = Ran {
                 curve: vec![row],
                 tbfs: 7,
@@ -1224,23 +1280,25 @@ mod tests {
                 smallest: 0.1,
                 norm: [1.0, 1e-9],
                 calls: [11, 13],
+                pruned,
                 refused,
             };
             let text = r.text();
             let back = Ran::read(&text).unwrap();
             assert_eq!(back.text(), text);
             assert_eq!(back.curve[0].s1.to_bits(), row.s1.to_bits());
+            assert_eq!(back.pruned, r.pruned);
             assert_eq!(back.refused.is_some(), r.refused.is_some());
         }
-        let args = "--elements centres --cap 20,40 --propagator midpoint --samples 3";
+        let args = "--elements centres --cap 20,40 --prune --propagator midpoint --samples 3";
         let args: Vec<&str> = args.split(' ').collect();
         let cases = Flags::read(&args).unwrap().of(each(None));
         let files: std::collections::HashSet<String> = cases.iter().map(|c| c.file(0)).collect();
-        assert_eq!((cases.len(), files.len()), (8, 8));
-        assert!(
-            files.contains("vector-centres-cap40-midpoint-0.txt"),
-            "{files:?}"
-        );
+        assert_eq!((cases.len(), files.len()), (16, 16));
+        for name in ["", "-pruned"] {
+            let name = format!("vector-centres-cap40-midpoint{name}-0.txt");
+            assert!(files.contains(&name), "{files:?}");
+        }
         assert!(Flags::read(&["--cap", "0"]).is_none());
     }
 }

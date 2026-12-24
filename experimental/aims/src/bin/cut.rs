@@ -108,6 +108,7 @@ fn settings(mode: Coupling, spawning: Spawning, dt: f64, elements: Elements) -> 
         refine: None,
         selection: None,
         propagator: Default::default(),
+        prune: None,
     }
 }
 

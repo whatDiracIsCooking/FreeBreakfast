@@ -110,6 +110,7 @@ fn settings(mode: Coupling, direction: Direction, dt: f64) -> Settings {
         refine: None,
         selection: None,
         propagator: Default::default(),
+        prune: None,
     }
 }
 

@@ -70,6 +70,50 @@ pub struct Settings {
     /// How a step advances the amplitudes ([`Basis::with_propagator`];
     /// [`alone`] builds the basis with it).
     pub propagator: Propagator,
+    /// When a TBF that carries and couples to nothing leaves the basis
+    /// (#6830); `None`, never.
+    pub prune: Option<Prune>,
+}
+
+/// The rule that removes a dead TBF (#6830): one whose Mulliken population
+/// `Re(c_i* (S c)_i)`, not divided by the norm, has stayed under `population`
+/// in magnitude (in mode [`Coupling::Crude`] it can be negative), and whose
+/// `|S^χ|` with every other TBF, whatever their states, under
+/// [`basis::CENTROID_SCREEN`], for more than `time` without a break. It is
+/// read at every point of the run and acted on at the grid's. A TBF in a
+/// coupling region stays until it is out, and none leaves where a rebuild may
+/// still go back (a region whose first child is not made yet) or where a child
+/// has just joined; the last TBF never leaves. The norm that goes is not
+/// divided back in: [`Outcome::pruned`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Prune {
+    /// The Mulliken population under which a TBF carries nothing.
+    pub population: f64,
+    /// How long it must have been dead, a.u.
+    pub time: f64,
+}
+
+impl Default for Prune {
+    fn default() -> Self {
+        Prune {
+            population: 1e-3,
+            time: 200.0,
+        }
+    }
+}
+
+/// The TBFs that [`Settings::prune`] removed at one point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Removed {
+    /// The time.
+    pub time: f64,
+    /// The TBFs kept, by their indices in the basis before, ascending: the
+    /// k-th is TBF k of the basis after.
+    pub kept: Vec<usize>,
+    /// The TBFs removed, likewise.
+    pub dropped: Vec<usize>,
+    /// What the norm `c†Sc` fell by.
+    pub norm: f64,
 }
 
 /// Why a run stopped.
@@ -123,7 +167,8 @@ pub struct Outcome<C> {
     /// the would-be child ([`spawn::Refusal::Overlapped`]): not listed in
     /// `refusals`, the usual case while the last child is near.
     pub overlapped: usize,
-    /// The largest `|c†Sc − c†Sc(0)|` at any step's end.
+    /// The largest `|c†Sc − c†Sc(0)|` at any step's end, `c†Sc` with what was
+    /// [`Outcome::pruned`] before it.
     pub norm_drift: f64,
     /// The integrator's leading-order bound on that drift, summed over the
     /// steps ([`basis::Step::drift_bound`], `note.md` §8): #4960's bar. With
@@ -141,6 +186,12 @@ pub struct Outcome<C> {
     /// Under [`Propagator::Orthonormal`], what each step that left out a
     /// direction under the cut left out, by the time of its end.
     pub projected: Vec<(f64, Projection)>,
+    /// What the norm fell by in all at the removals of [`Settings::prune`]:
+    /// the removed TBFs' Mulliken populations, and what little they still
+    /// overlapped the rest by, so that the norm with it is the run's own.
+    pub pruned: f64,
+    /// Those removals, in order.
+    pub removals: Vec<Removed>,
 }
 
 /// The norm's drift and its bound so far, the last step's `M_n`, the
@@ -155,6 +206,11 @@ struct Track {
     /// The projections of the interval being taken, moved to
     /// [`State::projected`] once it is accepted: empty at every point.
     projected: Vec<(f64, Projection)>,
+    /// [`Outcome::pruned`] so far.
+    pruned: f64,
+    /// Under [`Settings::prune`], per TBF, the point since which it has been
+    /// dead without a break; a child's comes with the point after its join.
+    dead: Vec<Option<Tick>>,
 }
 
 impl<C: Clone> Outcome<C> {
@@ -933,6 +989,8 @@ struct State<C> {
     selections: Vec<Selected>,
     /// [`Outcome::projected`] up to `at`.
     projected: Vec<(f64, Projection)>,
+    /// [`Outcome::removals`] so far; no rebuild goes back past one.
+    removals: Vec<Removed>,
 }
 
 impl<C: Clone> State<C> {
@@ -969,7 +1027,10 @@ impl<C: Clone> State<C> {
         let mut history: History = vec![vec![Watch::default(); states]; basis.tbfs().len()];
         record(&mut history, &basis, at, settings, settings.dt);
         let first = Regions::new();
-        let track = Track::default();
+        let mut track = Track::default();
+        if let Some(rule) = &settings.prune {
+            mark_dead(&mut track, &basis, at, rule);
+        }
         let snapshots = vec![(
             at,
             None,
@@ -999,6 +1060,7 @@ impl<C: Clone> State<C> {
             rng: settings.selection.as_ref().map(Selection::generator),
             selections: vec![],
             projected: vec![],
+            removals: vec![],
         })
     }
 
@@ -1127,7 +1189,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 let end = Tick::after(n, level, sub).time(dt);
                 track.projected.push((end, step.projected));
             }
-            track.drift = track.drift.max((basis.norm() - n0).abs());
+            track.drift = track.drift.max((basis.norm() + track.pruned - n0).abs());
             if settings.selection.is_some() {
                 at_end = Some(step.end);
             }
@@ -1404,6 +1466,10 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
             select(s, memo, rule, m, next.time(dt));
             s.prepare(memo, next)?;
         }
+        if let Some(rule) = &settings.prune {
+            prune(s, memo, rule, next);
+            s.prepare(memo, next)?;
+        }
         s.snapshots.push((
             next,
             s.level,
@@ -1465,6 +1531,8 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
         rejections: s.track.rejections,
         selections: s.selections.clone(),
         projected: s.projected.clone(),
+        pruned: s.track.pruned,
+        removals: s.removals.clone(),
     })))
 }
 
@@ -1481,31 +1549,113 @@ fn select<C: Clone, E: Electronic>(
     if open(&s.history) {
         return;
     }
-    let due = selection::due(rule, &s.spawns, &s.selections, time);
+    let due = selection::due(rule, &s.spawns, &departures(s), time);
     let rng = s.rng.as_mut().expect("a generator with a selection");
     let Some(selected) = selection::select(rule, &mut s.basis, &end.h, &end.s, time, rng, &due)
     else {
         return;
     };
-    let new: HashMap<usize, usize> = selected
-        .kept
-        .iter()
-        .enumerate()
-        .map(|(k, &i)| (i, k))
-        .collect();
-    s.history = selected
-        .kept
-        .iter()
-        .map(|&i| s.history[i].clone())
-        .collect();
-    memo.ids = selected.kept.iter().map(|&i| memo.ids[i]).collect();
+    keep(s, memo, &selected.kept);
+    s.selections.push(selected);
+}
+
+/// The TBFs not in `kept` have left the basis: they leave the watches, the
+/// regions, the identities, the clocks and the last step's `M_n`.
+fn keep<C, E: Electronic>(s: &mut State<C>, memo: &mut Memo<'_, E>, kept: &[usize]) {
+    let new: HashMap<usize, usize> = kept.iter().enumerate().map(|(k, &i)| (i, k)).collect();
+    s.history = kept.iter().map(|&i| s.history[i].clone()).collect();
+    memo.ids = kept.iter().map(|&i| memo.ids[i]).collect();
     s.first = s
         .first
         .iter()
         .filter_map(|&(i, j, e)| Some((*new.get(&i)?, j, e)))
         .collect();
     s.track.previous = None;
-    s.selections.push(selected);
+    // The TBFs with no clock yet are the last ones.
+    let dead = &s.track.dead;
+    s.track.dead = kept.iter().filter_map(|&i| dead.get(i).copied()).collect();
+}
+
+/// The selections and the removals so far in one list, by which
+/// [`selection::due`] follows a spawn's indices: at one time the selection is
+/// first, as the run makes them.
+fn departures<C>(s: &State<C>) -> Vec<Selected> {
+    let removed = s.removals.iter().map(|r| Selected {
+        time: r.time,
+        kept: r.kept.clone(),
+        dropped: r.dropped.clone(),
+        probability: 1.0,
+        separated: vec![],
+    });
+    let mut all: Vec<Selected> = s.selections.iter().cloned().chain(removed).collect();
+    all.sort_by(|a, b| a.time.total_cmp(&b.time));
+    all
+}
+
+/// Starts, keeps or stops the clock of each TBF of `basis` at `point`
+/// ([`Prune`]), and gives their Mulliken populations.
+fn mark_dead<C: Clone>(track: &mut Track, basis: &Basis<C>, point: Tick, rule: &Prune) -> Vec<f64> {
+    let (tbfs, c) = (basis.tbfs(), basis.amplitudes());
+    let shares: Vec<f64> = (basis.overlap().apply(c).iter().zip(c))
+        .map(|(x, c)| (c.conj() * x).re)
+        .collect();
+    track.dead.resize(tbfs.len(), None);
+    for (i, since) in track.dead.iter_mut().enumerate() {
+        let apart = |j: usize| {
+            let pair = Pair::new(tbfs[i].gaussian(), tbfs[j].gaussian());
+            pair.overlap().norm() < basis::CENTROID_SCREEN
+        };
+        let dead = shares[i].abs() < rule.population && (0..tbfs.len()).all(|j| j == i || apart(j));
+        *since = dead.then(|| since.unwrap_or(point));
+    }
+    shares
+}
+
+/// The clocks at `point`, and there, on the grid, the removal of the TBFs
+/// whose time has come, as [`Prune`] says. Where every region has its first
+/// child no rebuild goes back before `point`, so nothing reads them again.
+fn prune<C: Clone, E: Electronic>(
+    s: &mut State<C>,
+    memo: &mut Memo<'_, E>,
+    rule: &Prune,
+    point: Tick,
+) {
+    let shares = mark_dead(&mut s.track, &s.basis, point, rule);
+    let time = point.time(s.settings.dt);
+    let undecided = s.history.iter().enumerate().any(|(i, h)| {
+        (h.iter().enumerate()).any(|(j, w)| w.entry.is_some_and(|e| !s.first.contains(&(i, j, e))))
+    });
+    // A spawn's indices are those of the basis it joined, so that a removal
+    // at the same time would leave in doubt which came first.
+    let joined = s.spawns.iter().any(|sp| sp.joined == time);
+    if undecided || joined || !point.on_grid() {
+        return;
+    }
+    let all = 0..s.basis.tbfs().len();
+    let mut dropped: Vec<usize> = (all.clone())
+        .filter(|&i| s.track.dead[i].is_some_and(|e| time - e.time(s.settings.dt) > rule.time))
+        .filter(|&i| s.history[i].iter().all(|w| w.entry.is_none()))
+        .collect();
+    if dropped.len() == all.len() {
+        let most = (all.clone()).max_by(|&a, &b| shares[a].total_cmp(&shares[b]));
+        dropped.retain(|&i| Some(i) != most);
+    }
+    if dropped.is_empty() {
+        return;
+    }
+    let kept: Vec<usize> = all.filter(|i| !dropped.contains(i)).collect();
+    let before = s.basis.norm();
+    let overlap = s.basis.overlap().into_owned();
+    s.basis.retain(&kept, &overlap);
+    let norm = before - s.basis.norm();
+    keep(s, memo, &kept);
+    s.track.pruned += norm;
+    s.removals.push(Removed {
+        time,
+        kept,
+        dropped,
+        norm,
+    });
 }
 
 /// The points before `frontier` are final: those of the grid written out,
@@ -1517,12 +1667,12 @@ fn settle<C: Clone>(s: &mut State<C>, frontier: Tick) -> Result<(), Error> {
         s.snapshots[..before]
             .iter()
             .filter(move |x| x.0.on_grid() && x.0.n >= written)
-            .map(|x| (x.0.n, &x.2.0))
+            .map(|x| (x.0.n, &x.2.0, x.2.3.pruned))
     };
     if let Some(o) = &s.output {
         o.append(finals(), &s.settings, s.states)?;
     }
-    if let Some((n, _)) = finals().next_back() {
+    if let Some((n, ..)) = finals().next_back() {
         s.written = n + 1;
     }
     let dropped = before.min(s.snapshots.len() - 1);
@@ -1567,7 +1717,8 @@ pub struct Resumed {
 }
 
 /// The output file of populations: per final point `t`, the norm `c†Sc`
-/// and each state's population divided by it.
+/// and each state's population divided by it. Under [`Settings::prune`] what
+/// was [`Outcome::pruned`] by then stands after the norm, as the header says.
 pub const POPULATIONS: &str = "populations.txt";
 /// The output file of TBFs: per final point and TBF, `t`, the TBF's index
 /// and state, its classical energy, centre, momentum and the adiabatic
@@ -1619,12 +1770,16 @@ impl Output {
         }
     }
 
-    /// New files with their headers, replacing any there.
-    fn create(&self) -> Result<(), checkpoint::Error> {
+    /// New files with their headers, replacing any there; `pruning`, with
+    /// what was pruned beside the norm.
+    fn create(&self, pruning: bool) -> Result<(), checkpoint::Error> {
         let header = [
             (
                 &self.populations,
-                "# t norm populations (divided by the norm)\n",
+                match pruning {
+                    false => "# t norm populations (divided by the norm)\n",
+                    true => "# t norm pruned populations (divided by the norm)\n",
+                },
             ),
             (
                 &self.tbfs,
@@ -1643,16 +1798,19 @@ impl Output {
 
     fn append<'a, C: Clone + 'a>(
         &self,
-        points: impl Iterator<Item = (usize, &'a Basis<C>)>,
+        points: impl Iterator<Item = (usize, &'a Basis<C>, f64)>,
         settings: &Settings,
         states: usize,
     ) -> Result<(), Error> {
         let (mut pops, mut tbfs) = (String::new(), String::new());
         let mut amplitudes = String::new();
-        for (p, b) in points {
+        for (p, b, pruned) in points {
             let t = p as f64 * settings.dt;
             let norm = b.norm();
             pops.push_str(&format!("{t:e} {norm:e}"));
+            if settings.prune.is_some() {
+                pops.push_str(&format!(" {pruned:e}"));
+            }
             for x in b.populations(states) {
                 pops.push_str(&format!(" {:e}", x / norm));
             }
@@ -1792,7 +1950,7 @@ fn start_with<C: Clone, E: Persist<Carried = C>>(
         }
     }
     let output = Output::in_dir(dir);
-    output.create().map_err(Error::Checkpoint)?;
+    (output.create(settings.prune.is_some())).map_err(Error::Checkpoint)?;
     let mut memo = Memo::new(electronic, between, basis.tbfs().len(), true);
     let mut state = State::new(basis, states, settings, &mut memo, Some(output))?;
     drive(
@@ -1969,6 +2127,7 @@ fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Re
     w.field("rng", &s.rng);
     w.field("selections", &s.selections);
     w.field("projected", &s.projected);
+    w.field("removals", &s.removals);
     checkpoint::save(dir, &w.finish()).map_err(Error::Checkpoint)
 }
 
@@ -2055,6 +2214,7 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
         let rng = r.field("rng")?;
         let selections = r.field("selections")?;
         let projected = r.field("projected")?;
+        let removals = r.optional("removals")?.unwrap_or_default();
         r.end()?;
         Ok(Loaded {
             state: State {
@@ -2075,6 +2235,7 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
                 rng,
                 selections,
                 projected,
+                removals,
             },
             kept: (ids, kept, held, refused, children, levels, next),
             backend,
@@ -2095,6 +2256,7 @@ impl<C> Field<C> for Settings {
         w.field("refine", &self.refine);
         w.field("selection", &self.selection);
         w.field("propagator", &self.propagator);
+        w.field("prune", &self.prune);
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         Ok(Settings {
@@ -2107,6 +2269,7 @@ impl<C> Field<C> for Settings {
             refine: r.field("refine")?,
             selection: r.field("selection")?,
             propagator: r.field("propagator")?,
+            prune: r.optional("prune")?.flatten(),
         })
     }
 }
@@ -2131,6 +2294,8 @@ impl<C> Field<C> for Track {
         w.field("previous", &self.previous);
         w.field("overlapped", &self.overlapped);
         w.field("rejections", &self.rejections);
+        w.field("pruned", &self.pruned);
+        w.field("dead", &self.dead);
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         Ok(Track {
@@ -2140,6 +2305,8 @@ impl<C> Field<C> for Track {
             overlapped: r.field("overlapped")?,
             rejections: r.field("rejections")?,
             projected: vec![],
+            pruned: r.optional("pruned")?.unwrap_or_default(),
+            dead: r.optional("dead")?.unwrap_or_default(),
         })
     }
 }
@@ -2646,6 +2813,7 @@ mod tests {
                 substeps: 1,
                 refine: None,
                 selection: None,
+                prune: None,
                 propagator: Default::default(),
             };
             let e = ensemble(&cut, &packet, 4, 4961, &settings, &pool(2)).unwrap();
@@ -2702,6 +2870,7 @@ mod tests {
                 substeps: 1,
                 refine: None,
                 selection: None,
+                prune: None,
                 propagator: Default::default(),
             };
             let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(7));
@@ -2755,6 +2924,7 @@ mod tests {
                 substeps: 1,
                 refine: None,
                 selection: None,
+                prune: None,
                 propagator: Default::default(),
             };
             let e = ensemble(
@@ -2817,6 +2987,7 @@ mod tests {
                 substeps,
                 refine: None,
                 selection: None,
+                prune: None,
                 propagator: Default::default(),
             };
             let mut s = Surrogate::new(model, Signs::Seeded(4963));
@@ -2885,6 +3056,7 @@ mod tests {
             substeps,
             refine: None,
             selection: None,
+            prune: None,
             propagator,
         };
         let mut s = Surrogate::new(model, Signs::Seeded(4963));
@@ -3013,6 +3185,7 @@ mod tests {
                 substeps: 1,
                 refine: None,
                 selection: None,
+                prune: None,
                 propagator: Propagator::Orthonormal { cut },
             };
             let go = |seed| {
@@ -3073,6 +3246,7 @@ mod tests {
             substeps: 1,
             refine: None,
             selection: None,
+            prune: None,
             propagator: Default::default(),
         };
         let at = |x: f64, y: f64| Gaussian::new(vec![x, y], vec![0.0; 2], 0.0, vec![0.5; 2]);
@@ -3287,6 +3461,7 @@ mod tests {
                 substeps: 1,
                 refine,
                 selection: None,
+                prune: None,
                 propagator: Propagator::Orthonormal { cut: 1e-6 },
             };
             let ran = |keep| {
@@ -3320,6 +3495,7 @@ mod tests {
             substeps: 1,
             refine: None,
             selection: None,
+            prune: None,
             propagator: Default::default(),
         };
         let g = wigner(&mut ChaCha8Rng::seed_from_u64(4961), &packet);
@@ -3411,6 +3587,7 @@ mod tests {
                 substeps: 1,
                 refine,
                 selection: None,
+                prune: None,
                 propagator: Default::default(),
             };
             let steps = (settings.time / settings.dt).round() as usize;
@@ -3506,6 +3683,7 @@ mod tests {
                 substeps: 1,
                 refine: None,
                 selection: None,
+                prune: None,
                 propagator: Default::default(),
             };
             sampled(&Cut::WIDE, &cut, 4961, &settings, true)
@@ -3556,6 +3734,7 @@ mod tests {
             substeps: 1,
             refine: None,
             selection: None,
+            prune: None,
             propagator: Default::default(),
         };
         let go = |settings: &Settings, screen: f64| {
@@ -3737,14 +3916,14 @@ mod tests {
             propagator: Default::default(),
             refine: None,
             selection: None,
+            prune: None,
         };
         let dir = std::env::temp_dir().join(format!("fb-aims-6220-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let output = Output::in_dir(&dir);
-        output.create().unwrap();
-        output
-            .append(points.iter().enumerate(), &settings, 2)
-            .unwrap();
+        output.create(false).unwrap();
+        let points = points.iter().enumerate().map(|(p, b)| (p, b, 0.0));
+        output.append(points, &settings, 2).unwrap();
         weights_sum_to_the_populations(&dir);
         fs::remove_dir_all(&dir).unwrap();
         let s = basis.overlap();
@@ -3768,6 +3947,7 @@ mod tests {
             propagator: Default::default(),
             refine: None,
             selection: None,
+            prune: None,
         };
         let _ = run(&mut s, basis, 2, &settings);
     }
@@ -3793,6 +3973,7 @@ mod tests {
             propagator: Default::default(),
             refine: None,
             selection: None,
+            prune: None,
         };
         let key = |parent| Key::Spawn {
             parent,
@@ -3861,6 +4042,7 @@ mod tests {
                 propagator: Default::default(),
                 refine: None,
                 selection: None,
+                prune: None,
             };
             let (mut s, mut basis) = crude(Signs::Seeded(6238), &places, &one);
             basis.prepare(&mut s).unwrap();
@@ -3904,6 +4086,7 @@ mod tests {
             substeps: 1,
             refine: None,
             selection: None,
+            prune: None,
             propagator: Propagator::Orthonormal { cut },
         };
         let go = |seed| {
@@ -3948,6 +4131,7 @@ mod tests {
             propagator: Default::default(),
             refine: None,
             selection: None,
+            prune: None,
         };
         let root = std::env::temp_dir().join(format!("fb-aims-6218-{}", std::process::id()));
         let files = |name: &str, stop| Files {
@@ -4078,6 +4262,7 @@ mod tests {
                 substeps,
                 refine,
                 selection: None,
+                prune: None,
                 propagator,
             };
             let fresh = || Surrogate::new(model, Signs::Seeded(4963));
@@ -4241,6 +4426,7 @@ mod tests {
                         ..Refine::default()
                     }),
                     selection: None,
+                    prune: None,
                     propagator: Default::default(),
                 };
                 let fine = Settings {
@@ -4365,6 +4551,7 @@ mod tests {
                 ..Refine::default()
             }),
             selection: None,
+            prune: None,
             propagator: Default::default(),
         };
         let go = |bound: f64, keep: bool| {
@@ -4442,6 +4629,7 @@ mod tests {
             substeps: 1,
             refine: Some(refine),
             selection: None,
+            prune: None,
             propagator: Default::default(),
         };
         let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
@@ -4525,6 +4713,7 @@ mod tests {
             substeps: 1,
             refine: None,
             selection: None,
+            prune: None,
             propagator: Default::default(),
         };
         let cone = crate::model::Cone::STANDARD;
@@ -4592,6 +4781,7 @@ mod tests {
                     ..Refine::default()
                 }),
                 selection: None,
+                prune: None,
                 propagator: Default::default(),
             };
             let fine = Settings {
@@ -4686,6 +4876,7 @@ mod tests {
                     ..Refine::default()
                 }),
                 selection: None,
+                prune: None,
                 propagator: Default::default(),
             };
             let runs = |keep| {
@@ -4767,6 +4958,7 @@ mod tests {
                     substeps: 1,
                     refine,
                     selection: None,
+                    prune: None,
                     propagator: Default::default(),
                 };
                 let e = ensemble(&Cut::NARROW, &packet, 50, 4961, &settings, &pool).unwrap();
@@ -4816,6 +5008,7 @@ mod tests {
             substeps: 1,
             refine: None,
             selection: None,
+            prune: None,
             propagator: Default::default(),
         };
         (LvcSurrogate::new(model, Signs::Seeded(6832)), settings)
@@ -5070,6 +5263,337 @@ mod tests {
                     whole.spawns.len()
                 );
             }
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// #6830: TBFs on the wide cut, 20 bohr and more from its coupling, each
+    /// (centre, momentum, state, amplitude), in `settings`' mode.
+    fn placed(
+        s: &mut Counted<Surrogate<Cut>>,
+        tbfs: &[(f64, f64, usize, f64)],
+        settings: &Settings,
+    ) -> Basis<Eigenvectors> {
+        let mode = settings.mode;
+        let made = tbfs.iter().map(|&(r, p, state, _)| {
+            let g = Gaussian::new(vec![r], vec![p], 0.0, vec![0.5]);
+            Tbf::new(s, g, state, &[Cut::WIDE.mass()], couplings(state, 2, mode)).unwrap()
+        });
+        let c = tbfs.iter().map(|t| Complex64::new(t.3, 0.0)).collect();
+        Basis::new(made.collect(), c, mode)
+    }
+
+    fn pruning(mode: Coupling, time: f64) -> Settings {
+        Settings {
+            mode,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 2.0,
+            time: 200.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            refine: None,
+            selection: None,
+            propagator: Default::default(),
+            prune: Some(Prune {
+                time,
+                ..Prune::default()
+            }),
+        }
+    }
+
+    /// The run of `tbfs` with its basis at every point, and its evaluations.
+    type Watched = (
+        Outcome<Eigenvectors>,
+        Vec<(f64, Basis<Eigenvectors>)>,
+        Evaluations,
+    );
+    fn watched(tbfs: &[(f64, f64, usize, f64)], settings: &Settings) -> Watched {
+        let mut s = Counted::new(Surrogate::new(Cut::WIDE, Signs::Seeded(6830)));
+        let basis = placed(&mut s, tbfs, settings);
+        let mut points = vec![];
+        let mut seen = |t: f64, b: &Basis<_>| points.push((t, b.clone()));
+        let o = run_watched(&mut s, basis, 2, settings, 1, &mut seen).unwrap();
+        assert!(o.spawns.is_empty());
+        (o, points, s.count)
+    }
+
+    /// #6830: of three TBFs, two that overlap and one of amplitude 1e-2 apart
+    /// from both, in norm 1 and each mode, the third is removed at the first
+    /// step past the rule's time and not before. The norm falls by its Mulliken
+    /// population, 1e-4, to 1e-14, and with that added has not moved but by
+    /// the integrator's. No evaluation and no overlap is made for it after,
+    /// and none again for the two that stay.
+    #[test]
+    fn a_dead_tbf_is_removed() {
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
+            let settings = pruning(mode, 50.0);
+            let tbfs = [
+                (-20.0, 1.0, 0, 0.99995_f64.sqrt()),
+                // Off the mirror of the first: a pair whose centroid stands makes no call.
+                (21.0, -1.0, 0, 1e-2),
+                (-24.0, 1.0, 0, 0.0),
+            ];
+            let (o, points, count) = watched(&tbfs, &settings);
+            for (t, b) in &points {
+                assert_eq!(b.tbfs().len(), if *t <= 50.0 { 3 } else { 2 }, "t = {t}");
+            }
+            let removed = &o.removals[..];
+            let [r] = removed else { panic!("{removed:?}") };
+            assert_eq!((r.time, &r.kept, &r.dropped), (52.0, &vec![0, 2], &vec![1]));
+
+            // The population just before: it has been alone, so at its last point.
+            let (before, after) = (&points[25].1, &points[26].1);
+            let share = before.amplitudes()[1].norm_sqr();
+            assert!((share - 1e-4).abs() < 1e-12, "{share:e}");
+            let fell = before.norm() - after.norm();
+            println!("{mode:?}: population {share:e}, the norm fell by {fell:e}");
+            assert!((o.pruned - share).abs() <= 1e-14, "{:e}", o.pruned - share);
+            assert!((o.pruned - fell).abs() <= o.norm_bound + 1e-14);
+            assert_eq!(o.pruned, r.norm);
+            let kept = (o.basis.norm() + o.pruned - before.norm()).abs();
+            assert!(kept <= o.norm_bound + 1e-13, "{kept:e}");
+            assert!(o.norm_drift <= o.norm_bound + 1e-13, "{:e}", o.norm_drift);
+
+            // Three TBFs over 26 steps, then two over 74; their pairs alike,
+            // each also at the start.
+            let (steps, pairs) = (3 + 3 * 26 + 2 * 74, 3 * 27 + 74);
+            let of = match mode {
+                Coupling::Crude => (steps, pairs),
+                _ => (steps + pairs, 0),
+            };
+            assert_eq!((count.total, count.overlaps), of, "{mode:?}");
+        }
+    }
+
+    /// #6830: a TBF under the population stays while its `|S^χ|` with another
+    /// is over 1e-3, on either state (4 bohr apart, 1.8e-2), where one 6 bohr
+    /// apart (1.2e-4) goes; one that comes under the bar loses its clock, and one
+    /// that leaves is removed the rule's time after; and of TBFs all
+    /// dead the largest is left.
+    #[test]
+    fn a_tbf_that_overlaps_another_is_kept() {
+        let settings = pruning(Coupling::Crude, 50.0);
+        let one = 0.99995_f64.sqrt();
+        let left = |apart: f64, state: usize| {
+            let tbfs = [(-20.0, 0.0, 0, one), (-20.0 - apart, 0.0, state, 1e-2)];
+            // Short of where the two states' forces part the pair.
+            let settings = Settings {
+                time: 100.0,
+                ..settings
+            };
+            let (o, points, _) = watched(&tbfs, &settings);
+            for (_, b) in &points {
+                let t = b.tbfs();
+                if t.len() == 2 {
+                    let s = Pair::new(t[0].gaussian(), t[1].gaussian()).overlap();
+                    assert_eq!(s.norm() > basis::CENTROID_SCREEN, apart < 5.0);
+                    let share = mulliken(|i, j| b.overlap()[(i, j)], b.amplitudes())[1];
+                    assert!(share.abs() < 1e-3 && share != 0.0, "{share:e}");
+                }
+            }
+            o.basis.tbfs().len()
+        };
+        assert_eq!([left(4.0, 0), left(4.0, 1)], [2, 2]);
+        assert_eq!([left(6.0, 0), left(6.0, 1)], [1, 1]);
+
+        // At a relative momentum of 3 the bar is at 4.32 bohr. One comes under
+        // it from 4.34 with its clock running, the other leaves from 4.1.
+        let met = |b: &Basis<_>| {
+            let t = b.tbfs();
+            t.len() == 2
+                && Pair::new(t[0].gaussian(), t[1].gaussian()).overlap().norm()
+                    >= basis::CENTROID_SCREEN
+        };
+        let still = (-20.0, 0.0, 0, one);
+        let (o, points, _) = watched(&[still, (-24.34, 3.0, 0, 1e-2)], &settings);
+        assert!(!met(&points[0].1) && met(&points[25].1));
+        assert_eq!(o.removals, []);
+        let (o, points, _) = watched(&[still, (-24.1, -3.0, 0, 1e-2)], &settings);
+        let last = points.iter().rposition(|(_, b)| met(b)).unwrap();
+        assert!(last > 25, "{last}");
+        assert_eq!(o.removals[0].time, points[last + 1].0 + 52.0);
+
+        let settings = Settings {
+            prune: Some(Prune {
+                population: 2.0,
+                time: 50.0,
+            }),
+            ..settings
+        };
+        let three = [
+            (-20.0, 0.0, 0, 0.6),
+            (20.0, 0.0, 0, 0.7),
+            (40.0, 0.0, 0, 0.3),
+        ];
+        let (o, ..) = watched(&three, &settings);
+        assert_eq!(o.removals.len(), 1);
+        assert_eq!((o.removals[0].time, &o.removals[0].kept), (52.0, &vec![1]));
+    }
+
+    /// #6830: with its time come, a TBF stays while its own coupling region is
+    /// open, or another's whose first child is not made, or at a point a child
+    /// has joined, and goes once none of these holds; the regions, watches and
+    /// identities of the others move to their new indices.
+    #[test]
+    fn a_dead_tbf_stays_where_a_region_needs_it() {
+        let settings = pruning(Coupling::Vector, 0.0);
+        let mut s = Counted::new(Surrogate::new(Cut::WIDE, Signs::Seeded(6830)));
+        let tbfs = [(20.0, 0.0, 0, 1e-2), (-20.0, 0.0, 0, 1.0)];
+        let basis = placed(&mut s, &tbfs, &settings);
+        let mut memo = Memo::new(&mut s, None, 2, true);
+        let mut state = State::new(basis, 2, &settings, &mut memo, None).unwrap();
+        let rule = settings.prune.unwrap();
+        let entry = Tick::grid(0);
+        let mut left = |state: &mut State<_>, at: Tick| {
+            prune(state, &mut memo, &rule, at);
+            (state.basis.tbfs().len(), memo.ids.clone())
+        };
+        let (both, at) = ((2, vec![0, 1]), Tick::grid(1));
+
+        state.history[0][1].entry = Some(entry);
+        state.first.insert((0, 1, entry));
+        assert_eq!(left(&mut state, at), both, "its own region");
+        state.history[0][1].entry = None;
+        state.history[1][1].entry = Some(entry);
+        assert_eq!(left(&mut state, at), both, "another's, undecided");
+        state.first.insert((1, 1, entry));
+        let half = Tick::after(1, 1, 0);
+        assert_eq!(left(&mut state, half), both, "within an interval");
+        state.spawns.push(Spawn {
+            time: 2.0,
+            joined: 2.0,
+            parent: 1,
+            child: 2,
+            state: 1,
+            energy_error: 0.0,
+            back: spawn::Back {
+                steps: 0,
+                energy_excursion: 0.0,
+                verlet_bar: 0.0,
+            },
+            decoherence: 0.0,
+        });
+        assert_eq!(left(&mut state, at), both, "a child joined there");
+        assert_eq!(left(&mut state, Tick::grid(2)), (1, vec![1]));
+        assert_eq!(state.first, HashSet::from([(0, 1, entry)]));
+        assert_eq!(state.history.len(), 1);
+        assert_eq!(state.history[0][1].entry, Some(entry));
+        assert_eq!(state.track.dead, [None]);
+        assert_eq!(state.removals[0].dropped, [0]);
+        let all = departures(&state);
+        assert_eq!((all.len(), &all[0].kept), (1, &vec![1]));
+    }
+
+    /// #6830: the cone's sample of [`a_resumed_run_is_the_uninterrupted_one`]
+    /// with a dead TBF 30 bohr off, whose time comes inside the region of the
+    /// other's first child, so that a rebuild goes back over its clock. Stopped
+    /// before the removal and after it, and resumed, the run is the
+    /// uninterrupted one to the bit, its output files byte for byte, in every
+    /// mode; `populations.txt` has what was pruned beside the norm, the two
+    /// adding up to the first within the drift. A checkpoint with no removal's
+    /// fields is one of a run without the rule.
+    #[test]
+    fn a_resumed_run_is_the_uninterrupted_one_across_a_removal() {
+        let cone = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let model = crate::model::Cone::STANDARD;
+        let masses = vec![model.mass(); 2];
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(4962), &cone);
+        let far = Gaussian::new(vec![-30.0, 0.0], vec![0.0; 2], 0.0, vec![0.5; 2]);
+        let root = std::env::temp_dir().join(format!("fb-aims-6830-{}", std::process::id()));
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
+            let settings = Settings {
+                time: 600.0,
+                ..pruning(mode, 470.0)
+            };
+            let begin = |s: &mut Surrogate<_>, settings: &Settings| {
+                let pairs = couplings(1, 2, mode);
+                let made =
+                    [&g, &far].map(|g| Tbf::new(s, g.clone(), 1, &masses, pairs.clone()).unwrap());
+                let c = [0.99995_f64.sqrt(), 1e-2].map(|c| Complex64::new(c, 0.0));
+                Basis::new(made.into(), c.into(), settings.mode)
+            };
+            let dir = |name: &str| root.join(format!("{mode:?}-{name}"));
+            let files = |name: &str, stop| Files {
+                dir: dir(name),
+                every: 10,
+                stop,
+            };
+            let go = |name: &str, stop, settings: &Settings| {
+                let mut s = Surrogate::new(model, Signs::Seeded(4963));
+                let b = begin(&mut s, settings);
+                start_overlapping(&mut s, b, 2, settings, &files(name, stop)).unwrap()
+            };
+            let Ended::Done(whole) = go("whole", None, &settings) else {
+                panic!("no stop");
+            };
+            let r = whole.removals.first().expect("a removal");
+            let point = (r.time / settings.dt).round() as usize;
+            assert_eq!(r.dropped, [1]);
+            assert!(r.time > 472.0, "held back by the region: {r:?}");
+            println!(
+                "{mode:?}: {:?}, spawns {:?}",
+                whole.removals,
+                (whole.spawns.iter())
+                    .map(|s| (s.joined, s.time))
+                    .collect::<Vec<_>>()
+            );
+            for (name, stop) in [("before", point - 1), ("at", point), ("after", point + 15)] {
+                let ended = go(name, Some(stop), &settings);
+                assert!(matches!(ended, Ended::Stopped { point } if point == stop));
+                let mut other = Surrogate::new(model, Signs::Seeded(1));
+                let (ended, _) = resume_overlapping(&mut other, &files(name, None)).unwrap();
+                let Ended::Done(cut) = ended else {
+                    panic!("no stop");
+                };
+                same(&cut, &whole);
+                assert_eq!(cut.removals, whole.removals);
+                assert_eq!(cut.pruned.to_bits(), whole.pruned.to_bits());
+                for file in [POPULATIONS, TBFS, AMPLITUDES] {
+                    let read = |name: &str| fs::read(dir(name).join(file)).unwrap();
+                    assert_eq!(read(name), read("whole"), "{mode:?} {name} {file}");
+                }
+            }
+            let text = fs::read_to_string(dir("whole").join(POPULATIONS)).unwrap();
+            assert!(text.starts_with("# t norm pruned populations"), "{text}");
+            let rows: Vec<Vec<f64>> = (text.lines().skip(1))
+                .map(|l| l.split(' ').map(|x| x.parse().unwrap()).collect())
+                .collect();
+            assert_eq!(rows.len(), 301);
+            for row in &rows {
+                assert_eq!(row.len(), 5);
+                assert_eq!(row[2] > 0.0, row[0] >= r.time, "{row:?}");
+                assert!((row[1] + row[2] - rows[0][1]).abs() <= whole.norm_drift + 1e-14);
+            }
+
+            // Without the rule the new fields are the defaults an older
+            // checkpoint, which has none of them, is read as.
+            let without = Settings {
+                prune: None,
+                ..settings
+            };
+            let Ended::Done(plain) = go("plain", None, &without) else {
+                panic!("no stop");
+            };
+            assert_eq!((plain.pruned, plain.removals.len()), (0.0, 0));
+            go("old", Some(50), &without);
+            let body = checkpoint::body(&dir("old").join(checkpoint::LATEST)).unwrap();
+            let new = ["prune ", "pruned ", "dead ", "removals "];
+            let old: Vec<&str> = (body.lines())
+                .filter(|l| !new.iter().any(|n| l.starts_with(n)))
+                .collect();
+            assert!(old.len() + 6 <= body.lines().count());
+            checkpoint::save(&dir("old"), &old.join("\n")).unwrap();
+            let mut other = Surrogate::new(model, Signs::Seeded(1));
+            let (ended, _) = resume_overlapping(&mut other, &files("old", None)).unwrap();
+            let Ended::Done(old) = ended else {
+                panic!("no stop");
+            };
+            same(&old, &plain);
         }
         fs::remove_dir_all(&root).unwrap();
     }
