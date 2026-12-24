@@ -577,8 +577,9 @@ dynamic weights:                                                        casscf_c
   analysis.
 
 **The requests.** `nevpt2_hessian_response` keeps its coordinates'
-tangent stacks t_A and x^A and Q's rows whole on the host heap under the
-cubic's request (`KeptTangents`), never 𝔞^C ("What it holds"); a `load`
+tangent stacks t_A and x^A, Q's rows and PC's degenerate-pair records
+whole on the host heap under the cubic's request (`KeptTangents`), never
+𝔞^C ("What it holds"); a `load`
 under it is refused, the stacks in no file. Under
 `coupling_pairs` it builds each Q ≠ P's h^AB_PQ after the state's own, one
 pair at a time; `nevpt2_eigenvector_response` under `every_pair` takes

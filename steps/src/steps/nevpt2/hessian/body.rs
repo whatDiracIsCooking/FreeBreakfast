@@ -277,6 +277,7 @@ pub(super) fn compute(
             (&mut end, &mut h_work[..], &mut work),
         )?,
     };
+    out.keep_records(records);
     drop(stage);
     let stage = scope!(info, "rotation terms");
     let rotation = rotation(

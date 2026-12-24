@@ -1,15 +1,17 @@
 //! `nevpt2_cubic_response` (`docs/nevpt2_cubic.md`, "Steps", "The 2n+1
 //! form"): b^A, the multiplier responses z^c,A and (Z, z)^A and the eight
-//! parts past k = 3 of the one-root SC cubic, on gpu0 under the manager's
+//! parts past k = 3 of the one-root SC or PC cubic, on gpu0 under the manager's
 //! lock and every GPU's.
 //! The step's spec is on [`Nevpt2CubicResponseStep`]'s page.
 
 use fb_ci::strings::StringSet;
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
+use fb_mcscf::nevpt2::cubic_product::pc_cubic_product_pool;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
+use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::{adjoint_xy, derivative, df_cubic, exy, hessian_explicit, sa_terms};
 use serde_json::json;
@@ -30,12 +32,12 @@ use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::nevpt2::response::tenants::functional;
 use crate::steps::nevpt2::tenants::space;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
-use crate::{Contraction, Nevpt2Step};
 
 mod body;
 mod cartesian;
 mod output;
 mod parts;
+mod product;
 mod refusal;
 
 pub use output::Nevpt2CubicResponseOutput;
@@ -50,7 +52,7 @@ const RECORD: &str = "nevpt2_cubic_response.json";
 /// and root, along `nevpt2_hessian_response`'s coordinates and the
 /// tangents it keeps under the step's request ([`KeptTangents`]),
 ///
-/// 1. SC's mixing refusal at the kept κ and κ_nr,
+/// 1. under SC the mixing refusal at the kept κ and κ_nr,
 ///    [`mixing_step`](fb_mcscf::nevpt2::hessian::mixing_step), as the
 ///    Hessian's;
 /// 2. M¹, S^x and h^x from `hessian_shell`'s store, then the coordinates'
@@ -61,10 +63,12 @@ const RECORD: &str = "nevpt2_cubic_response.json";
 ///    weight 1 among it;
 /// 4. the Hessian's first-order product along the kept t_A at
 ///    `nevpt2_response`'s z^c, partner-free
-///    ([`sc_hessian_product`](fb_mcscf::nevpt2::hessian_product::sc_hessian_product)),
-///    a run of coordinates at a time, each run's N share
+///    ([`sc_hessian_product`](fb_mcscf::nevpt2::hessian_product::sc_hessian_product),
+///    under PC [`pc_hessian_product`](fb_mcscf::nevpt2::hessian_product::pc_hessian_product)
+///    at `[hessian] pc_floor`, one floor for every part, over the heap
+///    pool), a run of coordinates at a time, each run's N share
 ///    ([`n_share`](fb_mcscf::nevpt2::cubic_response::n_share::n_share));
-/// 5. SC's refusal of a coordinate that populates a perturber empty by
+/// 5. under SC the refusal of a coordinate that populates a perturber empty by
 ///    symmetry (`docs/nevpt2_cubic.md`, "Where there is no cubic"), past
 ///    [`POPULATED`](fb_mcscf::nevpt2::sc_hvp::POPULATED) of the
 ///    coordinates' largest population scale, every such coordinate named;
@@ -75,18 +79,23 @@ const RECORD: &str = "nevpt2_cubic_response.json";
 ///    E_cas's share the CP residual, zero;
 /// 7. z^c,A and (Z, z)^A
 ///    ([`solve`](fb_mcscf::nevpt2::cubic_response::solve::solve)), the
-///    gap refusal of a degenerate inactive pair first, each column's
+///    gap refusal of a degenerate inactive pair first (under PC past the
+///    Hessian's degenerate-pair records, each Cartesian's taken into the
+///    coordinates as Σ_x Q_ix), each column's
 ///    unreduced residual under `[casscf] response_tolerance`;
 /// 8. every first-order stack taken onto the Cartesians projected onto
 ///    the coordinates' span, P e_x with P = QᵀQ: a coordinates' stack s as
 ///    Σ_i Q_ix s_i, 𝔞^C (stage 4's product) among them, and
 ///    `casscf_hessian_response`'s CP columns λ^x as Σ_y P_xy λ_y, as the
 ///    parts' integral derivatives are the Cartesians';
-/// 9. N's adjoint at the point, SC's walk then Φ's at z^c onto it
+/// 9. N's adjoint at the point, the contraction's walk then Φ's at z^c
+///    onto it
 ///    ([`zc::adjoint`](fb_mcscf::nevpt2::zc::adjoint));
 /// 10. the eight parts ([`one_root`](fb_mcscf::nevpt2::cubic::one_root::one_root)),
-///     SC's cubic product along each line
-///     ([`sc_cubic_product`](fb_mcscf::nevpt2::cubic_product::sc_cubic_product)),
+///     the cubic product along each line
+///     ([`sc_cubic_product`](fb_mcscf::nevpt2::cubic_product::sc_cubic_product),
+///     under PC [`pc_cubic_product`](fb_mcscf::nevpt2::cubic_product::pc_cubic_product)
+///     over the pool),
 ///     b^A's shares Z's share's and E_cas's zero, k = 3 passed as zeros
 ///     and the total dropped, each part then projected by P on every
 ///     index.
@@ -163,22 +172,17 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
     /// the parts' host arrays beside them; its scratch on gpu0 (the
     /// `tenants` module's layout, the product's run of coordinates and the
     /// parts' lines the widest within `[eri] mem_per_gpu`), the parts'
-    /// skeleton's and CASSCF side's on every other GPU, the manager's lock
-    /// and every GPU's.
+    /// skeleton's and CASSCF side's on every other GPU, under PC the
+    /// products' heap pool (`pc_cubic_product_pool`'s, which holds the
+    /// Hessian's product's too), the manager's lock and every GPU's.
     ///
     /// # Errors
-    /// `Unsupported` under PC (not built) and beside `[eri] mode =
-    /// "conventional"`, and the calls' `fits`; `InvalidConfig` with no
+    /// `Unsupported` beside `[eri] mode = "conventional"`, and the calls'
+    /// `fits`; `InvalidConfig` with no
     /// `[eri]` and the layout's.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Nevpt2CubicResponseOutput> {
         let _lowerings = Lowerings::scope();
         shared.config.refuse_conventional(Self::NAME)?;
-        if shared.options::<Nevpt2Step>().contraction == Contraction::Pc {
-            return Err(Error::unsupported(format!(
-                "{}: PC-NEVPT2's cubic response is not built; use SC",
-                Self::NAME
-            )));
-        }
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space(shared)?;
         let (d, limit) = (&shared.dims.eri, shared.options::<EriStep>().mem_per_gpu);
@@ -207,6 +211,12 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
             report: Report::default(),
             work: budget.heap(t.host_work.max(1)),
             host: cartesian::Host::new(budget, (k, x), (d.n_ao, q, m, a), (count, dim)),
+            pool: HeldPool::new(match t.pc {
+                Some(_) => (pc_cubic_product_pool(&f.counts))
+                    .map(|len| budget.heap(len))
+                    .collect(),
+                None => Vec::new(),
+            }),
         })
     }
 

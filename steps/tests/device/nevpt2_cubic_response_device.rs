@@ -2,7 +2,8 @@
 //! "Steps", "The bars"): b^A, z^c,A, (Z, z)^A and the parts past k = 3 at
 //! `fb-mcscf`'s cubic
 //! harness point (`tests/data/nevpt2_cubic_point/`), the skew water in
-//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over [2, 3, 5, 6], one root, SC. The
+//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over [2, 3, 5, 6], one root, SC and
+//! PC (`[hessian] pc_floor` its default, the harness's). The
 //! SCF and the CASSCF are loaded from the `h2o_skew_ccpvdz` run directory,
 //! whose CASSCF is the point's; `nevpt2_response`, the Hessian's chain to
 //! `nevpt2_hessian_response` and the step run, through a plan built by
@@ -26,7 +27,12 @@
 //!   assembly's bar: twice the reference's bar and k = 3's (their bars
 //!   through |P| on every index and |a| |b| |v|) plus S. The rows the harness keeps alone under SC
 //!   are those its b holds: a row it zeroes moves the point out of its
-//!   irrep. The harness's point is in its own gauge, each canonical
+//!   irrep. Under PC, along the nine unit Cartesians (Q = 1, so P is no
+//!   change) and the reference's PC directions, the parts plus
+//!   `k3_relaxed_pc.npy` and `k3_adjoint_pc.npy` against `total_pc.npy`
+//!   within the same bar plus the kept span's (`total.json`'s `record.pc`,
+//!   `kept`: ε over the least kept of R(v)'s largest). The harness's point
+//!   is in its own gauge, each canonical
 //!   orbital's sign and the root's read off fixed random vectors
 //!   (`common/reference_point.rs`' `GAUGE`); the step's are the run
 //!   directory's, so each row is taken into that gauge first, an orbital
@@ -141,10 +147,11 @@ fn plane() -> Vec<Vec<f64>> {
     rows
 }
 
-/// The case's tables, SC, `[hessian] coordinates` the rows where given,
+/// The case's tables under `contraction`, `[hessian] coordinates` the rows
+/// where given,
 /// the step's table holding `files` (`write = true`, `load = true` or
 /// none).
-fn config(rows: Option<&[Vec<f64>]>, files: &str) -> Config {
+fn config(rows: Option<&[Vec<f64>]>, files: &str, contraction: &str) -> Config {
     let coordinates = rows.map_or(String::new(), |rows| {
         let each: Vec<String> = (rows.iter())
             .map(|r| {
@@ -156,7 +163,7 @@ fn config(rows: Option<&[Vec<f64>]>, files: &str) -> Config {
     });
     let tables = format!(
         "[casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\n\
-         [nevpt2]\ncontraction = \"sc\"\n[nevpt2_cubic_response]\n{files}[hessian]\n{coordinates}"
+         [nevpt2]\ncontraction = \"{contraction}\"\n[nevpt2_cubic_response]\n{files}[hessian]\n{coordinates}"
     );
     common::loaded(CASE, &tables)
 }
@@ -315,7 +322,7 @@ fn through(t: &[f64], p: &[f64], n: usize) -> Vec<f64> {
 }
 
 /// The parts' half of check (a) (the module's doc).
-fn the_parts_are_the_total(out: &fb_steps::Nevpt2CubicResponseOutput, q: &[Vec<f64>]) {
+fn the_parts_are_the_total(out: &fb_steps::Nevpt2CubicResponseOutput, q: &[Vec<f64>], tag: &str) {
     let x = q[0].len();
     let n3 = x.pow(3);
     let k3 = |set: &str| {
@@ -323,8 +330,8 @@ fn the_parts_are_the_total(out: &fb_steps::Nevpt2CubicResponseOutput, q: &[Vec<f
         assert_eq!(shape, [5, x, x, x], "{set}'s shape");
         (v[..n3].to_vec(), v[n3..2 * n3].to_vec())
     };
-    let (e3, e3_bar) = k3("k3_relaxed_sc.npy");
-    let (skeleton, skeleton_bar) = k3("k3_adjoint_sc.npy");
+    let (e3, e3_bar) = k3(&format!("k3_relaxed_{tag}.npy"));
+    let (skeleton, skeleton_bar) = k3(&format!("k3_adjoint_{tag}.npy"));
     let parts = out.parts();
     let mut total = vec![0.0; n3];
     for t in [&e3[..], &skeleton[..]]
@@ -355,7 +362,7 @@ fn the_parts_are_the_total(out: &fb_steps::Nevpt2CubicResponseOutput, q: &[Vec<f
     let bars = [e3_bar, skeleton_bar].map(|b| through(&b, &abs_p, x));
     let record: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(point("total.json")).unwrap()).unwrap();
-    let sc = &record["record"]["sc"];
+    let sc = &record["record"][tag];
     let vector = |v: &serde_json::Value| -> Vec<f64> {
         (v.as_array().unwrap().iter())
             .map(|e| e.as_f64().unwrap())
@@ -368,8 +375,8 @@ fn the_parts_are_the_total(out: &fb_steps::Nevpt2CubicResponseOutput, q: &[Vec<f
         .map(vector)
         .collect();
     let v = vector(&sc["v"]);
-    let s = sc["s"].as_f64().unwrap();
-    let (shape, reference) = array("total_sc.npy");
+    let s = sc["s"].as_f64().unwrap() + sc["kept"].as_f64().unwrap();
+    let (shape, reference) = array(&format!("total_{tag}.npy"));
     let width = shape[1];
     let abs = |d: &[f64]| d.iter().map(|e| e.abs()).collect::<Vec<f64>>();
     println!("the product's raw asymmetry {:.3e}", out.asymmetry());
@@ -406,19 +413,41 @@ fn the_parts_are_the_total(out: &fb_steps::Nevpt2CubicResponseOutput, q: &[Vec<f
 /// Check (a) (the module's doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn b_the_responses_and_the_parts_at_the_harness_point_are_its_arrays() {
+fn the_responses_and_the_parts_at_the_harness_point_are_its_arrays_sc_and_pc() {
     if fb_core_gpu::device::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
     let _card = common::hold_the_card();
-    let start = Instant::now();
-    let q = plane();
-    let config = config(Some(&q), "");
-    let tau = config.options::<CasscfStep>().response_tolerance;
-    let plan = ran(config).expect("the chain runs");
-    let seconds = start.elapsed().as_secs_f64();
-    let out = plan.output(Nevpt2CubicResponseStep);
+    let x = 3 * atoms().len();
+    let cartesians: Vec<Vec<f64>> = (0..x)
+        .map(|c| (0..x).map(|e| f64::from(u8::from(e == c))).collect())
+        .collect();
+    for contraction in ["sc", "pc"] {
+        let start = Instant::now();
+        let q = match contraction {
+            "sc" => plane(),
+            _ => cartesians.clone(),
+        };
+        let config = config(Some(&q), "", contraction);
+        let tau = config.options::<CasscfStep>().response_tolerance;
+        let plan = ran(config).expect("the chain runs");
+        let seconds = start.elapsed().as_secs_f64();
+        let out = plan.output(Nevpt2CubicResponseStep);
+        println!("{contraction}: the chain {seconds:.1} s");
+        if contraction == "sc" {
+            the_responses_are_its_arrays(&out, &q, tau);
+        }
+        the_parts_are_the_total(&out, &q, contraction);
+    }
+}
+
+/// The SC responses' half of check (a) (the module's doc).
+fn the_responses_are_its_arrays(
+    out: &fb_steps::Nevpt2CubicResponseOutput,
+    q: &[Vec<f64>],
+    tau: f64,
+) {
     let (residuals, products) = out.residuals();
     for (i, (r, p)) in residuals.iter().zip(products).enumerate() {
         println!("coordinate {i}: unreduced residual {r:.3e} after {p} products");
@@ -475,7 +504,7 @@ fn b_the_responses_and_the_parts_at_the_harness_point_are_its_arrays() {
                 out_of_irrep = out_of_irrep.max(got.abs());
                 continue;
             }
-            let (want, bar) = along(&q, (&b, &b_bar), (n_param, true), (i, r));
+            let (want, bar) = along(q, (&b, &b_bar), (n_param, true), (i, r));
             let allowed = 2.0 * bar;
             let ratio = (got - want).abs() / allowed;
             assert!(
@@ -488,7 +517,7 @@ fn b_the_responses_and_the_parts_at_the_harness_point_are_its_arrays() {
     }
     println!(
         "b^A: {checked} components, at most {worst:.2e} of twice the bar; the rows out of the \
-         irrep at most {out_of_irrep:.2e}; the chain {seconds:.1} s"
+         irrep at most {out_of_irrep:.2e}"
     );
 
     // z^c,A on the in-irrep inactive pairs, both orders.
@@ -503,7 +532,7 @@ fn b_the_responses_and_the_parts_at_the_harness_point_are_its_arrays() {
             }
             for e in [p + m * qq, qq + m * p] {
                 let got = gauge.pair(p, qq) * out.zc()[i * m2 + e];
-                let (want, bar) = along(&q, (want_zc, bar_zc), (m2, false), (i, e));
+                let (want, bar) = along(q, (want_zc, bar_zc), (m2, false), (i, e));
                 let allowed = 2.0 * bar;
                 let ratio = (got - want).abs() / allowed;
                 assert!(
@@ -534,7 +563,7 @@ fn b_the_responses_and_the_parts_at_the_harness_point_are_its_arrays() {
     for i in 0..k {
         for r in (0..per).filter(|&r| kept[r] || r >= count) {
             let got = sign(r) * out.z()[i * per + r];
-            let (want, bar) = along(&q, (want_z, bar_z), (per, false), (i, r));
+            let (want, bar) = along(q, (want_z, bar_z), (per, false), (i, r));
             let allowed = 2.0 * bar + inverse_norm * tau;
             let ratio = (got - want).abs() / allowed;
             assert!(
@@ -550,7 +579,6 @@ fn b_the_responses_and_the_parts_at_the_harness_point_are_its_arrays() {
          ({inverse_norm:.2} × {tau:e}); max |z^c,A| {:.3e}",
         out.max_zc()
     );
-    the_parts_are_the_total(&out, &q);
 }
 
 /// The SC refusal (the module's doc).
@@ -636,7 +664,7 @@ fn b_the_responses_and_the_parts_round_trip_through_their_files() {
     let _card = common::hold_the_card();
     let q = plane();
     let first = common::fresh_output("nevpt2_cubic_response_ran");
-    let mut writing = config(Some(&q), "write = true\n");
+    let mut writing = config(Some(&q), "write = true\n", "sc");
     writing.output = Some(first.clone());
     let plan = ran(writing).expect("the writing chain runs");
     let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
@@ -671,7 +699,7 @@ fn b_the_responses_and_the_parts_round_trip_through_their_files() {
         assert!(first.join(file).is_file(), "{file} written");
         std::fs::copy(first.join(file), input.join(file)).unwrap();
     }
-    let mut loading = config(Some(&q), "load = true\n");
+    let mut loading = config(Some(&q), "load = true\n", "sc");
     loading.input = Some(input);
     let plan = ran(loading).expect("the loading chain runs");
     assert!(held(&plan) == written, "the loaded step is the writer's");

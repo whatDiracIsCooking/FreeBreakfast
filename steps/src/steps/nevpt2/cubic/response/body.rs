@@ -11,12 +11,13 @@ use fb_mcscf::nevpt2::cubic_response::solve::solve;
 use fb_mcscf::nevpt2::cubic_response::source::source;
 use fb_mcscf::nevpt2::cubic_response::z_share::z_share;
 use fb_mcscf::nevpt2::hessian::{accumulate, mixing_step};
-use fb_mcscf::nevpt2::hessian_product::{product_len, sc_hessian_product};
+use fb_mcscf::nevpt2::hessian_product::product_len;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::third_derivative::ThirdDerivative;
 
-use super::super::tenants::{BATCH, Tenants, layout};
+use super::super::tenants::{Tenants, layout};
 use super::parts::{Inputs, parts};
+use super::product::{At, PcEnds, coordinate_records, hessian_product};
 use super::refusal::refusal;
 use super::{Nevpt2CubicResponseOutput, Nevpt2CubicResponseStep};
 use crate::bus::MainBus;
@@ -117,6 +118,9 @@ pub(super) fn compute(
         block,
         parts: part_spans,
         work,
+        pc,
+        info,
+        h_info,
         h_first,
         h_end,
         h_io,
@@ -128,7 +132,21 @@ pub(super) fn compute(
     let mut work = dev(work);
     let work_len = work.len();
 
-    mixing_step(kappa, kappa_nr, eps, (nc, a))?;
+    let records = pc.map(|_| coordinate_records(kept.degenerate(), rows, x));
+    if pc.is_none() {
+        mixing_step(kappa, kappa_nr, eps, (nc, a))?;
+    }
+    let pool = out.pool.clone();
+    let (mut pc_info, mut h_info) = (
+        scratch.device(GPU0, info),
+        Some(scratch.pinned(GPU0, h_info)),
+    );
+    let mut ends = pc.map(|pc| PcEnds {
+        pc,
+        pool: &pool,
+        info: &mut pc_info,
+        h_info: &mut h_info,
+    });
 
     let stage = scope!(info, "integrals");
     let [mut h_m1, mut s_x, mut h_x, mut v_x] = h_first.map(|s| scratch.pinned(GPU0, s));
@@ -209,6 +227,7 @@ pub(super) fn compute(
             let mut sigma = sigma.carve(scratch, GPU0);
             let mut zc = dev(zc);
             io = up(held, io, &lagrangian.zc[..m2], &mut zc)?;
+            let at = At::new(&f, point_mo, vector, part(&zc, 0, m2), strings);
             let [mut h_dev, mut b_dev, mut c_dev] = stacks.map(dev);
             for (host, into) in [
                 (h_dot, &mut h_dev),
@@ -243,23 +262,16 @@ pub(super) fn compute(
                         part(&b_dev, start * qm2, w * qm2),
                         part(&c_dev, start * dim, w * dim),
                     );
-                    let none = part(&h_dev, 0, 0);
-                    let own = &mut part_mut(&mut products, 0, w * len);
-                    let got = sc_hessian_product(
+                    let got = hessian_product(
                         held.gpu(GPU0),
-                        &f,
-                        point_mo,
-                        (&mut sigma, strings),
-                        vector,
-                        part(&zc, 0, m2),
-                        BATCH,
+                        at,
+                        &mut sigma,
                         directions,
-                        (none, none, none),
-                        (own, false),
+                        &mut part_mut(&mut products, 0, w * len),
                         (&mut end, &mut out.work[..]),
-                        &mut work,
+                        (&mut part_mut(&mut work, 0, work_len), ends.as_mut()),
                     )?;
-                    reports.extend(got.reports);
+                    reports.extend(got);
                     let run = part(&products, 0, w * len);
                     pt.first_order(held.gpu(GPU0), (start, w), (run, [m2, qm2, dim]))?;
                     let share = n_share(
@@ -328,7 +340,7 @@ pub(super) fn compute(
                 (&mut block, &mut relaxed),
                 (diagonal, tolerance),
                 &f,
-                (&b, eps, None),
+                (&b, eps, records.as_deref()),
                 (point_mo, vector),
                 (&mut sigma, strings),
                 (&mut end, &mut out.work[..]),
@@ -379,7 +391,7 @@ pub(super) fn compute(
                 (&mut pt, scratch),
                 (&mut relaxed, &mut sigma),
                 (&mut end, multipliers, &mut work),
-                out,
+                (out, ends.as_mut()),
             )?;
             Ok(())
         },

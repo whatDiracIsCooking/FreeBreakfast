@@ -4,6 +4,7 @@
 
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::HeapBuf;
+use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -123,6 +124,8 @@ pub struct Nevpt2HessianResponseOutput {
     /// Under [`KeptTangents`], the coordinates' tangent stacks and Q's
     /// rows ([`Nevpt2HessianResponseOutput::kept`]); none otherwise.
     pub(super) kept: Option<([HeapBuf<f64>; 5], HeapBuf<f64>)>,
+    /// [`Nevpt2HessianResponseOutput::degenerate`].
+    pub(super) degenerate: Vec<Degenerate>,
 }
 
 impl Nevpt2HessianResponseOutput {
