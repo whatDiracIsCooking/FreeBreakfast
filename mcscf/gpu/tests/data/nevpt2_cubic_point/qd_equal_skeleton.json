@@ -1,0 +1,271 @@
+{
+  "guard": {
+    "adjoint_pc": [
+      -0.2798920751444988
+    ],
+    "adjoint_sc": [
+      -0.28498666309776766
+    ],
+    "relaxed_pc": [
+      -113.54696592912926
+    ],
+    "relaxed_sc": [
+      -113.54688582493237
+    ],
+    "root_pc": [
+      -113.54696592912988
+    ],
+    "root_sc": [
+      -113.54688582493276
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic/directional.json": "22b98ee3f633ac8c5000643b4f6f7167bedf1c0b41bd603a89bb9ebb7600dfad",
+    "tests/data/nevpt2_cubic_point/qd_equal_point.json": "998eeb8fa00a5cfaf7079c3e106d68d78b1bee5d9a45cf51db7967d32dc4ab6a",
+    "tests/data/nevpt2_cubic_point/qd_equal_skeleton_adjoint_pc.npy": "ae85f440465b4a7b54dad66cb08aef2b030beaa7f2f3c0252be90e385aebd1cf",
+    "tests/data/nevpt2_cubic_point/qd_equal_skeleton_adjoint_sc.npy": "8422880e2f341fdde2c63ac0ed22bfb8e897e87d874faed7a6b90f3c9754d755",
+    "tests/data/nevpt2_cubic_point/qd_equal_skeleton_relaxed_moved_pc.npy": "5dbf500274385ab96a753aede949a5307c932ff3039c4b52589f746a28872fed",
+    "tests/data/nevpt2_cubic_point/qd_equal_skeleton_relaxed_moved_sc.npy": "70715aa8df7be0db30d5bf72999542cccb3ba7f525250c3fe0a2deb84da2b3ca",
+    "tests/data/nevpt2_cubic_point/qd_equal_skeleton_relaxed_pc.npy": "6782979b3b26cf218bcbdbc2a7b1ed57094d30e576d7b411782938edde43a5aa",
+    "tests/data/nevpt2_cubic_point/qd_equal_skeleton_relaxed_sc.npy": "527ffe6f420927cfa8f0364318a5bcbd2da2f2fe9c078332472ee2cf0032b8f4",
+    "tests/data/nevpt2_cubic_point/qd_equal_skeleton_root_moved_pc.npy": "b6581d7243dca13c59cc9d2835ed38e15d9815fe9d01949db647afa3fe7f31fc",
+    "tests/data/nevpt2_cubic_point/qd_equal_skeleton_root_moved_sc.npy": "5572da949399900d117580b04cfb83cc6ead9c8fd69cd868be940ae938a50360",
+    "tests/data/nevpt2_cubic_point/qd_equal_skeleton_root_pc.npy": "434d5c457afd6e7040a3482300961eb457845fd5c6e33a271e6899516a91fdcc",
+    "tests/data/nevpt2_cubic_point/qd_equal_skeleton_root_sc.npy": "1a19127dbe57750e280a272900e327bcf4c49f54b7ef9cd4e70b3ed42927eaa7"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_equal_skeleton_device::writes_the_difference_references --test-threads=1",
+    "revision": "5916c5b4a849-dirty"
+  },
+  "record": {
+    "adjoint_pc": {
+      "h": 0.00048828125,
+      "resolved": 5,
+      "sigma": 1.2531243280222952e-13,
+      "visible": 5,
+      "worst_ratio": 3.9320359883785936
+    },
+    "adjoint_sc": {
+      "h": 0.00048828125,
+      "resolved": 5,
+      "sigma": 1.2492563198856738e-13,
+      "visible": 5,
+      "worst_ratio": 3.9312001740394225
+    },
+    "directions_pc": {
+      "gradient_over_its_bar": 0.2757205431422434,
+      "lines": [
+        [
+          0.16358498188318893,
+          0.3111113414671468,
+          0.23769716030199878,
+          -0.37094576558795034,
+          0.39525136803478966,
+          -0.18106383681205904,
+          -0.2994723521848394,
+          -0.2733235652525142,
+          -0.06312852415650717,
+          0.4087866038282582,
+          -0.0746780147946788,
+          0.39023488309515275
+        ],
+        [
+          -0.09306762400938391,
+          -0.3607657958531735,
+          0.1552573818189015,
+          0.541185761656504,
+          0.017752800564515087,
+          -0.09796519454783598,
+          0.27043670217964977,
+          -0.4971028887914445,
+          0.19183187509628774,
+          -0.28304778171477646,
+          0.1356460610431295,
+          0.28057899522286295
+        ],
+        [
+          0.5490801376685954,
+          0.3903296026078842,
+          0.06893366713337067,
+          0.4377760187571864,
+          -0.201673688569719,
+          0.18531935091212903,
+          0.13682628928932025,
+          -0.17007293412896868,
+          -0.27846212898795686,
+          0.2808093642316363,
+          0.1332589688196603,
+          -0.23008547703662238
+        ],
+        [
+          0.22951894066664488,
+          -0.019518220686454466,
+          0.1948476049202836,
+          0.31333355267050167,
+          0.055389139007542255,
+          -0.09229071207723216,
+          -0.5926794491368647,
+          -0.10745399557363358,
+          0.02707571929299162,
+          0.3814355324337768,
+          0.445840381951085,
+          -0.30231765009342526
+        ]
+      ]
+    },
+    "directions_sc": {
+      "gradient_over_its_bar": 0.2751427005070732,
+      "lines": [
+        [
+          0.16358498188318893,
+          0.3111113414671468,
+          0.23769716030199878,
+          -0.37094576558795034,
+          0.39525136803478966,
+          -0.18106383681205904,
+          -0.2994723521848394,
+          -0.2733235652525142,
+          -0.06312852415650717,
+          0.4087866038282582,
+          -0.0746780147946788,
+          0.39023488309515275
+        ],
+        [
+          -0.09306762400938391,
+          -0.3607657958531735,
+          0.1552573818189015,
+          0.541185761656504,
+          0.017752800564515087,
+          -0.09796519454783598,
+          0.27043670217964977,
+          -0.4971028887914445,
+          0.19183187509628774,
+          -0.28304778171477646,
+          0.1356460610431295,
+          0.28057899522286295
+        ],
+        [
+          0.5490801376685954,
+          0.3903296026078842,
+          0.06893366713337067,
+          0.4377760187571864,
+          -0.201673688569719,
+          0.18531935091212903,
+          0.13682628928932025,
+          -0.17007293412896868,
+          -0.27846212898795686,
+          0.2808093642316363,
+          0.1332589688196603,
+          -0.23008547703662238
+        ],
+        [
+          0.22951894066664488,
+          -0.019518220686454466,
+          0.1948476049202836,
+          0.31333355267050167,
+          0.055389139007542255,
+          -0.09229071207723216,
+          -0.5926794491368647,
+          -0.10745399557363358,
+          0.02707571929299162,
+          0.3814355324337768,
+          0.445840381951085,
+          -0.30231765009342526
+        ]
+      ]
+    },
+    "geometries": 291,
+    "layout": "[5][rows] C order: R(h), its bar, D(h), D(2h), D(4h); a row a triple",
+    "relaxed_moved_pc": {
+      "h": 0.0078125,
+      "resolved": 5,
+      "sigma": 2.496451022454094e-12,
+      "visible": 5,
+      "worst_ratio": 4.077982880841778
+    },
+    "relaxed_moved_sc": {
+      "h": 0.0078125,
+      "resolved": 5,
+      "sigma": 2.49644988410499e-12,
+      "visible": 5,
+      "worst_ratio": 4.088616765598088
+    },
+    "relaxed_pc": {
+      "h": 0.0078125,
+      "resolved": 5,
+      "sigma": 4.992902044908188e-12,
+      "visible": 5,
+      "worst_ratio": 3.9687192006378718
+    },
+    "relaxed_sc": {
+      "h": 0.0078125,
+      "resolved": 5,
+      "sigma": 4.99289976820998e-12,
+      "visible": 5,
+      "worst_ratio": 3.968850230979988
+    },
+    "root_moved_pc": {
+      "h": 0.0078125,
+      "resolved": 5,
+      "sigma": 2.496451022454103e-12,
+      "visible": 5,
+      "worst_ratio": 4.074965419737737
+    },
+    "root_moved_sc": {
+      "h": 0.0078125,
+      "resolved": 5,
+      "sigma": 2.4964498841049954e-12,
+      "visible": 5,
+      "worst_ratio": 4.075346267652111
+    },
+    "root_pc": {
+      "h": 0.0078125,
+      "resolved": 5,
+      "sigma": 4.992902044908206e-12,
+      "visible": 5,
+      "worst_ratio": 3.968887923696867
+    },
+    "root_sc": {
+      "h": 0.0078125,
+      "resolved": 5,
+      "sigma": 4.992899768209991e-12,
+      "visible": 5,
+      "worst_ratio": 3.9689180544572777
+    },
+    "rows": "TRIPLES over (a, b, c, v): the straight set's seeded a, b, c, then v",
+    "seconds": 80.0,
+    "seeds": [
+      52270,
+      52271,
+      52272
+    ],
+    "triples": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        2
+      ],
+      [
+        0,
+        1,
+        3
+      ],
+      [
+        1,
+        2,
+        3
+      ]
+    ]
+  }
+}

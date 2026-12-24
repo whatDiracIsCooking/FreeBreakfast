@@ -66,13 +66,14 @@ const SET: &str = "qd_unequal_skeleton";
 /// the doublet's 2⁻¹² the adjoint's rounding bound 1.375 σ / h³ (σ about
 /// 2e-13) is about 0.02, past every row's spread; from 2⁻⁸ its ladder
 /// along (a, a, a) is off h² (ratio 2.5, spread 22).
-const H: (f64, f64) = (1.0 / 2048.0, 1.0 / 128.0);
+pub(crate) const H: (f64, f64) = (1.0 / 2048.0, 1.0 / 128.0);
 /// The rows, as indices into a, b, c and v: the straight set's, then two
 /// with v.
-const TRIPLES: [[usize; 3]; 5] = [STRAIGHT[0], STRAIGHT[1], STRAIGHT[2], [0, 1, 3], [1, 2, 3]];
+pub(crate) const TRIPLES: [[usize; 3]; 5] =
+    [STRAIGHT[0], STRAIGHT[1], STRAIGHT[2], [0, 1, 3], [1, 2, 3]];
 /// The guard's bars by name: h̄ and Λ, and the multipliers, move about
 /// 1e-10 between two Lagrangian solves, over integrals of order 10.
-const BARS: [(&str, f64); 6] = [
+pub(crate) const BARS: [(&str, f64); 6] = [
     ("adjoint_pc", 1e-8),
     ("adjoint_sc", 1e-8),
     ("relaxed_pc", 1e-8),
@@ -87,9 +88,9 @@ const SAME: f64 = 1e-12;
 /// R(h)'s rounding and the solves' 1e-10.
 const SOLVES: f64 = 1e-8;
 /// A visible row: |R| past ten times its bar.
-const VISIBLE: f64 = 10.0;
+pub(crate) const VISIBLE: f64 = 10.0;
 
-fn tag(c: Contraction) -> &'static str {
+pub(crate) fn tag(c: Contraction) -> &'static str {
     match c {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
@@ -135,7 +136,7 @@ fn read(file: &str) -> (Vec<usize>, Vec<f64>) {
 }
 
 /// The rows whose |R| is past [`VISIBLE`] times their bar.
-fn visible(r: &[f64], bar: &[f64]) -> usize {
+pub(crate) fn visible(r: &[f64], bar: &[f64]) -> usize {
     r.iter()
         .zip(bar)
         .filter(|(r, b)| r.abs() > VISIBLE * **b)
@@ -144,7 +145,7 @@ fn visible(r: &[f64], bar: &[f64]) -> usize {
 
 /// The functionals at R₀ by name: each contraction's f, relaxed
 /// functional and root share.
-fn guarded(grid: &mut Grid<'_, '_>, n3: usize) -> BTreeMap<String, Vec<f64>> {
+pub(crate) fn guarded(grid: &mut Grid<'_, '_>, n3: usize) -> BTreeMap<String, Vec<f64>> {
     let values = grid.values(&vec![0.0; n3]);
     let n = CONTRACTIONS.len();
     let mut out = BTreeMap::new();
@@ -212,7 +213,7 @@ fn the_qd_unequal_ladders_hold_and_the_guard_fails_on_a_changed_point() {
 }
 
 /// The root share at R₀ against E_ρ = Σ_r ρ_r E_r, each contraction's.
-fn the_root_share_is_e_rho(p: &Point, got: &BTreeMap<String, Vec<f64>>) {
+pub(crate) fn the_root_share_is_e_rho(p: &Point, got: &BTreeMap<String, Vec<f64>>) {
     for (k, c) in CONTRACTIONS.iter().enumerate() {
         let qd = &p.qd[k];
         let nr = p.weights.len();
@@ -254,7 +255,12 @@ fn the_qd_unequal_functionals_at_the_point_hold_the_guard() {
 /// relaxed functional's sum along each of `dirs` against state P's
 /// gradient along it, within twice its ladder's spread and [`SOLVES`];
 /// the worst over its bar.
-fn the_sum_is_the_gradient(grid: &mut Grid<'_, '_>, p: &Point, k: usize, dirs: &[&[f64]]) -> f64 {
+pub(crate) fn the_sum_is_the_gradient(
+    grid: &mut Grid<'_, '_>,
+    p: &Point,
+    k: usize,
+    dirs: &[&[f64]],
+) -> f64 {
     let n = CONTRACTIONS.len();
     let mut worst = 0.0_f64;
     for (e, dir) in dirs.iter().enumerate() {
