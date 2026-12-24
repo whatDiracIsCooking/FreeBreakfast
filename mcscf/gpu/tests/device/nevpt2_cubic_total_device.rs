@@ -29,9 +29,11 @@
 //! - **The report** ([`every_sets_arrays_are_visible_and_named_and_guarded`]):
 //!   each array of every set at each total's point (its [`Set`]'s lists)
 //!   against ten times its error bar, printed, or named invisible by that
-//!   total's record; every file of the sets' directory named by a row of
-//!   `tests/data/README.md`; and every set's manifest holding its inputs and
-//!   failing on a changed one.
+//!   total's record (at the water `total_pc[0]`: under PC E^abv's bar is
+//!   the multiplier term's at 2⁻⁹, `multiplier_pc[0]` itself within ten
+//!   bars, so the rows' 0.4 and 0.5 stand at two); every file of the sets'
+//!   directory named by a row of `tests/data/README.md`; and every set's
+//!   manifest holding its inputs and failing on a changed one.
 //! - **At the doublet** ([`DOUBLET_TOTAL`],
 //!   `nevpt2_cubic_doublet_total_device`): the same checks over the
 //!   `doublet_` files and `directional.json`'s `doublet_<sc|pc>`.
@@ -224,7 +226,7 @@ const ARRAYS: [(&str, &str, Layout); 14] = [
         "total",
         "total",
         Layout::Rows {
-            width: 12,
+            width: COLUMNS.len(),
             at: 0,
             terms: 1,
         },
@@ -489,7 +491,8 @@ fn split(
             vec![(file, v[..n].to_vec(), v[n..2 * n].to_vec())]
         }
         Layout::Rows { width, at, terms } => {
-            let (_, v) = load(&format!("{file}.npy"));
+            let (shape, v) = load(&format!("{file}.npy"));
+            assert_eq!(shape.last(), Some(&width), "{file}'s rows are {width} wide");
             let rows: Vec<&[f64]> = v.chunks(width).collect();
             (0..terms)
                 .map(|t| {

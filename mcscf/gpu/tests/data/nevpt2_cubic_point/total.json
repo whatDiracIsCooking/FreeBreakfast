@@ -1,7 +1,7 @@
 {
   "guard": {
     "pc": [
-      -76.2275622023492
+      -76.22756220234923
     ],
     "sc": [
       -76.22722584611523
@@ -15,8 +15,8 @@
     "tests/data/nevpt2_cubic_point/responses.json": "d62552e04b8eb80eae5589995998b9aa2d93af96d5c150ce15486e0821fca7ae",
     "tests/data/nevpt2_cubic_point/responses_zx_pc.npy": "8202a4749c5ecf25c820778bc38ba741ae15f86aca0ea4ee9cb817e9c246ef2e",
     "tests/data/nevpt2_cubic_point/responses_zx_sc.npy": "d91f869b58431865487e431491eaafdea5cc194dd602ed03abe2da5ab013353d",
-    "tests/data/nevpt2_cubic_point/total_pc.npy": "ced29a1011cdda1bd4ded8bc23ebf11dc13a73b3be7319dbf511038bcd9079c4",
-    "tests/data/nevpt2_cubic_point/total_sc.npy": "11fb2dbe167d623d5bf425f7734be440036158fed4ef6d74769b3675c1ebad3e",
+    "tests/data/nevpt2_cubic_point/total_pc.npy": "07e5297470a7d4b8f8f40f927ae973cca746c270817ba32e4fd1ca3524946c34",
+    "tests/data/nevpt2_cubic_point/total_sc.npy": "c574f972f0eddd6c99eff981474a6c2a61a2b8aee0ad352d3ff7ba8b63f8c43b",
     "tests/data/nevpt2_cubic_point/zc.json": "dd1fbb072be56879f9c9160cacb3538676ecb04cfe1df6fb79d38eb3a9ad5d60",
     "tests/data/nevpt2_cubic_point/zcx_pc.npy": "71c498d1a1b1576188f95984dff2233bd06ad9dd31ff0d91eeaae0c6f6fd14bf",
     "tests/data/nevpt2_cubic_point/zcx_sc.npy": "73da9bbb6c23e0afccac2b0d8778efa52c57c3920bd99b03cc3f9474c92e08ad"
@@ -24,13 +24,14 @@
   "provenance": {
     "card": "NVIDIA GH200 480GB",
     "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_total_device::writes_the_difference_references --test-threads=1",
-    "revision": "d8051d9f9ce8-dirty"
+    "revision": "a7d7f8a91102-dirty"
   },
   "record": {
     "invisible": [
       "b_shares_sc[1]",
       "b_shares_pc[1]",
-      "multiplier_pc[0]"
+      "multiplier_pc[0]",
+      "total_pc[0]"
     ],
     "layout": {
       "columns": [
@@ -75,42 +76,42 @@
     "pc": {
       "check_a": [
         {
-          "allowed": 0.5139536217065958,
-          "off": 0.0001682356088430481,
+          "allowed": 0.5135452907228004,
+          "off": 0.00004983765590860223,
           "pair": [
             0,
             1
           ],
           "ratios": [
             [
-              -1.396341463414634,
+              1.3027777777777778,
               false
             ],
             [
-              4.157331028087321,
+              4.157332378553923,
               true
             ]
           ],
-          "without_term": 1.9752256430410842
+          "without_term": 1.975007569514066
         },
         {
-          "allowed": 0.545934649930089,
-          "off": 0.00020505512776869406,
+          "allowed": 0.5454841987039486,
+          "off": 2.8452545904888993e-6,
           "pair": [
             1,
             2
           ],
           "ratios": [
             [
-              3.7088549337260677,
+              3.9676435877262,
               false
             ],
             [
-              3.8445397504348,
+              3.8445394359390024,
               true
             ]
           ],
-          "without_term": 1.950201642317158
+          "without_term": 1.9499937413161814
         }
       ],
       "directions": [
@@ -148,7 +149,7 @@
           -0.30195487625678624
         ]
       ],
-      "extra": 3.489873589431693e-8,
+      "extra": 3.48964332891396e-8,
       "h": [
         0.00048828125,
         0.001953125
@@ -167,7 +168,7 @@
         -0.14303857688716726,
         0.03604214375827493
       ],
-      "s": 3.2473241998664434e-8,
+      "s": 3.24709393934871e-8,
       "term_invisible": true,
       "v": [
         0.30552668112848386,
@@ -184,42 +185,42 @@
     "sc": {
       "check_a": [
         {
-          "allowed": 0.27239148641391725,
-          "off": 0.00010476653203417285,
+          "allowed": 0.2729428712754178,
+          "off": 0.00014446125100286977,
           "pair": [
             0,
             1
           ],
           "ratios": [
             [
-              3.9456570657065706,
+              4.5025432349949135,
               false
             ],
             [
-              3.958923020494873,
+              3.958922922622434,
               true
             ]
           ],
-          "without_term": 8.248789412463127
+          "without_term": 8.248540185575106
         },
         {
-          "allowed": 0.26776917445152665,
-          "off": 0.00004672007329098449,
+          "allowed": 0.26811662559531146,
+          "off": 0.00015101085766033862,
           "pair": [
             1,
             2
           ],
           "ratios": [
             [
-              4.113318710467252,
+              4.171557971014493,
               false
             ],
             [
-              3.961792553969206,
+              3.9617926435930593,
               true
             ]
           ],
-          "without_term": 16.71984219830696
+          "without_term": 16.720039926781894
         }
       ],
       "directions": [
@@ -257,7 +258,7 @@
           -0.2849667243746981
         ]
       ],
-      "extra": 1.5609061693273628e-8,
+      "extra": 1.5608966941325052e-8,
       "h": [
         0.00048828125,
         0.001953125
@@ -276,7 +277,7 @@
         -0.14303857688716726,
         0.03604214375827493
       ],
-      "s": 1.5609061693273628e-8,
+      "s": 1.5608966941325052e-8,
       "term_invisible": false,
       "v": [
         0.30322001347323774,
@@ -329,8 +330,8 @@
       "third_sc[3]": 4869.066904027317,
       "third_sc[4]": 15324.27289331235,
       "third_sc[5]": 7727.059183222494,
-      "total_pc[0]": 101.7354760317173,
-      "total_sc[0]": 147.37765323295434,
+      "total_pc[0]": 1.965274327826162,
+      "total_sc[0]": 98.90098593982982,
       "zcx_pc": 1330725848.8204494,
       "zcx_sc": 325951413.85523826
     }
