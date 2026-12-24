@@ -65,9 +65,6 @@ generator = nevpt2.quasi_degenerate
 
 # (case, method key) of the written differences.
 CASES = [("skewed_sa3", "iefpcm")]
-# `solve.MARGIN` for the multipliers: at its own 100, MINRES stops at 1.5
-# times the residual asked for on a source with a large turn of two roots.
-MARGIN = 1e4
 
 
 def _dyall(blocks: dict, rdms: dict) -> dict[str, np.ndarray]:
@@ -395,8 +392,7 @@ def relaxed(
     reader = reader + correlation.density if kernel else reader
     moving = source.field_source(functional, point, reader)
     rhs = zeroth + correlation.gradient + moving
-    with lib.temporary_env(solve, MARGIN=MARGIN):
-        found = response.multipliers(functional, point, rhs)
+    found = response.multipliers(functional, point, rhs)
     return Relaxed(own, between, correlation, zeroth, moving, reader, found)
 
 

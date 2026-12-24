@@ -52,8 +52,11 @@ STEP_RTOL = 1e-10
 # a hundred hartree): what of it may lie along a direction the operator is
 # singular in, which no step removes. A hundredth of GRADIENT.
 ROUNDING = 1e-12
-# How much tighter MINRES' own test is than the residual asked for.
+# How much tighter MINRES' own test is than the residual asked for, and how
+# often it is run on what it leaves: its test is in another norm, and a source
+# that is mostly a turn of two roots stops at up to four times that residual.
 MARGIN = 100
+REFINEMENTS = 5
 # The least curvature the preconditioner divides by, hartree.
 CURVATURE = 1e-2
 
@@ -78,15 +81,18 @@ def linear_solve(
     # directions.
     bar = max(rtol * norm, ROUNDING)
     shape = (rhs.size, rhs.size)
-    x, _ = minres(
-        LinearOperator(shape, matvec=product, dtype=float),
-        rhs,
-        M=LinearOperator(shape, matvec=precondition, dtype=float),
+    operator = LinearOperator(shape, matvec=product, dtype=float)
+    preconditioner = LinearOperator(shape, matvec=precondition, dtype=float)
+    x, left, residual = np.zeros_like(rhs), rhs, norm
+    for _ in range(REFINEMENTS):
         # Its own estimate is over |A| |x|, in the preconditioner's norm.
-        rtol=bar / norm / MARGIN,
-        maxiter=2000,
-    )
-    residual = np.linalg.norm(product(x) - rhs)
+        own = bar / residual / MARGIN
+        step, _ = minres(operator, left, M=preconditioner, rtol=own, maxiter=2000)
+        x = x + step
+        left = rhs - product(x)
+        residual = np.linalg.norm(left)
+        if residual <= bar:
+            break
     assert residual <= bar, f"MINRES: residual {residual:.1e} over {bar:.1e}"
     return x
 
