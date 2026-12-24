@@ -1659,10 +1659,12 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_cas_parts_device.rs`: `cas_and_z_terms_with_k3_are_the_nr_paths_third_sc_and_pc`, `the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc`, `the_whole_koo3_sum_is_the_whole_paths_sc_and_pc`; representatives `the_nr_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_b_device.rs`: `the_doublets_gradient_is_the_difference_and_zero_at_the_point`; representatives `the_doublets_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_b_shares_device.rs`: `the_doublets_parts_sum_to_the_gradient_and_hold_the_guard`; representatives `the_doublets_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_doublet_multiplier_device.rs`: `the_doublets_terms_hold_their_guard`; representatives `the_doublets_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_point_device.rs`: `the_doublets_point_is_a_stationary_minimum_and_its_tangents_are_the_difference`; representatives `the_doublets_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_responses_device.rs`: `the_doublets_operator_is_the_hessian_and_the_solve_holds`; representatives `the_doublets_committed_responses_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_skeleton_device.rs`: `the_doublets_functionals_at_the_point_hold_the_guard`; representatives `the_doublets_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_straight_device.rs`: `the_doublets_straight_thirds_are_the_difference_of_the_hessian_product`; representatives `the_doublets_guard_fails_on_a_changed_point`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_doublet_third_device.rs`: `the_doublets_terms_at_the_points_hold_the_guard`; representatives `the_doublets_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_zc_device.rs`: `the_doublets_closed_form_at_the_point_is_the_lagrangians`; representatives `the_doublets_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_device.rs`: `the_terms_hold_their_guard`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_f_device.rs`: `the_f_share_is_the_hessians_phi_parts_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
@@ -2472,7 +2474,7 @@ are such cases, each generator's time on a GH200: `point` 4.3 s, `zc`
 `multiplier` 25 s, `skeleton` 1003 s, `third` 33 s, `third_nr` 35 s, `third_nr_own` 33 s and `total` 53 s,
 at the doublet `doublet_point` 3.1 s, `doublet_zc` 23 s, `doublet_b`
 27 s, `doublet_straight` 4.2 s, `doublet_b_shares` 27 s,
-`doublet_responses` 4.5 s and `doublet_skeleton` 83 s, and at the QD point `qd_unequal_point` 5.5 s, `qd_unequal_lx` 5.6 s, `qd_unequal_b` 195 s, `qd_unequal_zc` 126 s, `qd_unequal_skeleton` 81 s, `qd_unequal_straight` 42 s, `qd_unequal_b_shares` 164 s and `qd_unequal_responses` 6.6 s, and at equal weights `qd_equal_point` 5.0 s, `qd_equal_zc` 128 s and `qd_equal_b` 202 s, about 2412 s in all. Five differences are still taken each run, by
+`doublet_responses` 4.5 s, `doublet_skeleton` 83 s, `doublet_third` 31 s and `doublet_multiplier` 22 s, and at the QD point `qd_unequal_point` 5.5 s, `qd_unequal_lx` 5.6 s, `qd_unequal_b` 195 s, `qd_unequal_zc` 126 s, `qd_unequal_skeleton` 81 s, `qd_unequal_straight` 42 s, `qd_unequal_b_shares` 164 s and `qd_unequal_responses` 6.6 s, and at equal weights `qd_equal_point` 5.0 s, `qd_equal_zc` 128 s and `qd_equal_b` 202 s, about 2465 s in all. Five differences are still taken each run, by
 decision, each a function too cheap for a reference to save anything:
 V_nn's Hessian against its gradient in `fb-basis`, a closed form over
 three atoms in microseconds, the GDM model gradient in `fb-orbital-opt`,
