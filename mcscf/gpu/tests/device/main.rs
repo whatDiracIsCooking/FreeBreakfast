@@ -79,6 +79,7 @@ mod nevpt2_b_pieces_device;
 mod nevpt2_builders_second_device;
 mod nevpt2_builders_streamed_device;
 mod nevpt2_coupling_device;
+mod nevpt2_cubic_assembly_device;
 mod nevpt2_cubic_b_device;
 mod nevpt2_cubic_b_shares_device;
 mod nevpt2_cubic_cas_parts_device;

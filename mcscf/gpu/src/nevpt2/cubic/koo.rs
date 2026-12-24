@@ -25,11 +25,10 @@ use fb_core::eq;
 /// the source term X_N (`n_mo²`, of N's adjoint at the point); `kappa`
 /// the coordinates' (κ_nr, κ_oo), antisymmetric on their own blocks; and
 /// `w` each coordinate's W^A = Ψ̇^A + Γ̂^A, ∇_K's antisymmetric matrix
-/// (half the packed covector on each entry) on the nonredundant block:
-/// Ψ̇^A the tangent of ∇_K Ψ along the coordinate's path (b^A's E_cas and
-/// Z shares), Γ̂^A the CASSCF operator's orbital rows at
-/// λ̂^A = (Z^A + [κ_oo^A, Z], z^A). Every matrix `n_mo²` column-major, a
-/// coordinate each.
+/// (half the packed covector on each entry) on the nonredundant block,
+/// eq. wsh's b^A_cas + b^A_Z + [M_A, G] + A_cas (Z, z)^A with
+/// M_A = κ_oo^A + ½ κ_nr^A, as `cas_parts::rows` builds it. Every matrix
+/// `n_mo²` column-major, a coordinate each.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::cubic::koo::koo_rows;
