@@ -7,9 +7,11 @@ is) and the outside programs' numbers below.
 ## caspt2_outside
 
 OpenMolcas's CASPT2 energies at fixed geometries, conventional integrals,
-for the outside comparison of `[caspt2]` (#4723; [`docs/caspt2.md`](../../docs/caspt2.md),
-"The bars": E2 and the multistate correlation energies within 2e-4 Eh).
-No test reads them yet. Made by #4701.
+for the outside comparison of `[caspt2]` ([`docs/caspt2.md`](../../docs/caspt2.md),
+"The bars": E2 and the multistate correlation energies within 2e-4 Eh),
+which `fb-mcscf`'s `tests/device/caspt2_outside_device.rs` reads over
+the DF-CASSCF references of its `tests/data/caspt2_outside/`. Made by
+#4701.
 
 ### What was run
 
@@ -92,8 +94,10 @@ default is 1e-6), `MaxIter = 300`, `NoMix` and `NoOrbitals`, and keeps
   G, E_ai E_bt, 2 − γ_tt; `mkbb.F90` B γ_tt + γ_uu; `mkbf.F90` F 4 − γ_tt
   − γ_uu; `mkba_dp.F90` A, E_ti E_uv, γ_tt + γ_uu + 2 − γ_vv;
   `mkbc_dp.F90` C, E_at E_uv, 4 − γ_tt − γ_vv + γ_uu; `mkbd.F90` D, E_ai
-  E_tu, γ_tt + 2 − γ_uu). That is the swap of the page's "IPEA" as merged
-  (2 − γ_tt for a label created into), the question #4723 settles.
+  E_tu, γ_tt + 2 − γ_uu). That is the page's "IPEA" convention, which
+  the comparison bears out where every γ_tt is near 2 or 0; at a singly
+  occupied active orbital the two miss each other by up to 2.3e-3 Eh
+  (#6637).
 - **The orbitals.** OpenMolcas first takes quasi-canonical orbitals: the
   Fock that defines H0 diagonal within the inactive, the active and the
   secondary blocks, the CI vectors transformed to match. **The active

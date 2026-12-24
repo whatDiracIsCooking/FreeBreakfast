@@ -19,6 +19,11 @@
 //! Sijrs has no active label and no term. At ε = 0 there
 //! is no term at all: nothing is read or written, and the run is the
 //! unshifted one, bitwise.
+//!
+//! **Against OpenMolcas** (`docs/caspt2.md`, "IPEA") it agrees where every
+//! γ_tt is near 2 or 0, and misses at a singly occupied active orbital,
+//! where the two conventions' s_P coincide: the term's basis, not its
+//! weights, differs there.
 
 use std::ops::DerefMut;
 
