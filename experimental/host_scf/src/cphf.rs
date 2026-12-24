@@ -109,25 +109,32 @@ pub struct Response {
     pub iterations: Vec<usize>,
 }
 
-/// The occupied-virtual space of a converged SCF.
-struct Space<'a> {
+/// The occupied-virtual space of one set of converged orbitals: a
+/// closed-shell SCF's ([`Space::of`]), or one spin's of a UHF.
+pub(crate) struct Space<'a> {
     nao: usize,
     nocc: usize,
     nvir: usize,
     occupied: MatRef<'a, f64>,
     virtual_: MatRef<'a, f64>,
+    /// The electrons an occupied orbital holds, 2 or a spin's 1.
+    occupation: f64,
     /// `ε_a − ε_i`, `nvir × nocc` column-major.
-    gaps: Vec<f64>,
+    pub(crate) gaps: Vec<f64>,
 }
 
 impl<'a> Space<'a> {
-    fn new(scf: &'a Scf) -> Space<'a> {
-        let nmo = scf.nmo();
-        let nao = scf.c.len() / nmo;
-        let nocc = scf.occupied;
+    fn of(scf: &'a Scf) -> Space<'a> {
+        Space::new(&scf.c, &scf.orbital_energies, scf.occupied, 2.0)
+    }
+
+    /// Of the orbitals `c` (column-major, one per energy of `eps`), the
+    /// first `nocc` of them holding `occupation` electrons each.
+    pub(crate) fn new(c: &'a [f64], eps: &[f64], nocc: usize, occupation: f64) -> Space<'a> {
+        let nmo = eps.len();
+        let nao = c.len() / nmo;
         let nvir = nmo - nocc;
-        let c = MatRef::from_column_major_slice(&scf.c, nao, nmo);
-        let eps = &scf.orbital_energies;
+        let c = MatRef::from_column_major_slice(c, nao, nmo);
         let mut gaps = Vec::with_capacity(nvir * nocc);
         for i in 0..nocc {
             gaps.extend((nocc..nmo).map(|a| eps[a] - eps[i]));
@@ -138,28 +145,25 @@ impl<'a> Space<'a> {
             nvir,
             occupied: c.subcols(0, nocc),
             virtual_: c.subcols(nocc, nvir),
+            occupation,
             gaps,
         }
     }
 
-    fn len(&self) -> usize {
-        self.nvir * self.nocc
-    }
-
-    /// `δD = 2 (C_vir U C_occᵀ + C_occ Uᵀ C_virᵀ)`.
-    fn density(&self, u: &[f64]) -> Vec<f64> {
+    /// `δD = n (C_vir U C_occᵀ + C_occ Uᵀ C_virᵀ)`, `n` the occupation.
+    pub(crate) fn density(&self, u: &[f64]) -> Vec<f64> {
         let u = MatRef::from_column_major_slice(u, self.nvir, self.nocc);
         let half = self.virtual_ * u * self.occupied.transpose();
         let n = self.nao;
         let mut d = Vec::with_capacity(n * n);
         for j in 0..n {
-            d.extend((0..n).map(|i| 2.0 * (half[(i, j)] + half[(j, i)])));
+            d.extend((0..n).map(|i| self.occupation * (half[(i, j)] + half[(j, i)])));
         }
         d
     }
 
     /// `C_virᵀ X C_occ` of a column-major `nao × nao` `x`.
-    fn project(&self, x: &[f64]) -> Vec<f64> {
+    pub(crate) fn project(&self, x: &[f64]) -> Vec<f64> {
         let x = MatRef::from_column_major_slice(x, self.nao, self.nao);
         to_vec((self.virtual_.transpose() * x * self.occupied).as_ref())
     }
@@ -203,7 +207,7 @@ impl<'a> Space<'a> {
 )]
 #[must_use]
 pub fn product(scf: &Scf, u: &[f64], mut kernel: Option<&mut Kernel<'_>>) -> Vec<f64> {
-    Space::new(scf).product(scf, u, &mut kernel)
+    Space::of(scf).product(scf, u, &mut kernel)
 }
 
 /// The response density `δD = 2 (C_vir U C_occᵀ + C_occ Uᵀ C_virᵀ)` of an
@@ -215,7 +219,7 @@ pub fn product(scf: &Scf, u: &[f64], mut kernel: Option<&mut Kernel<'_>>) -> Vec
 )]
 #[must_use]
 pub fn response_density(scf: &Scf, u: &[f64]) -> Vec<f64> {
-    Space::new(scf).density(u)
+    Space::of(scf).density(u)
 }
 
 /// The coupled-perturbed equations `H U = −C_virᵀ h¹ C_occ` of a converged
@@ -240,7 +244,7 @@ pub fn solve(
     kernel: Option<&mut Kernel<'_>>,
     options: &Options,
 ) -> Result<Response> {
-    let space = Space::new(scf);
+    let space = Space::of(scf);
     let right: Vec<Vec<f64>> = perturbations
         .iter()
         .map(|h| space.project(h).iter().map(|x| -x).collect())
@@ -275,15 +279,41 @@ pub fn solve_right_hand_sides(
     mut kernel: Option<&mut Kernel<'_>>,
     options: &Options,
 ) -> Result<Response> {
-    let space = Space::new(scf);
-    if let Some(gap) = space.gaps.iter().copied().find(|g| *g <= 0.0) {
+    let space = Space::of(scf);
+    let runs = conjugate_gradient(
+        &space.gaps,
+        right_hand_sides,
+        |u| space.product(scf, u, &mut kernel),
+        options,
+    )?;
+    let densities = runs.iter().map(|(x, _)| space.density(x)).collect();
+    let (solutions, iterations) = runs.into_iter().unzip();
+    Ok(Response {
+        solutions,
+        densities,
+        iterations,
+    })
+}
+
+/// The module's "The solver": the solution `x` of `H x = b` for each `b` of
+/// `right_hand_sides`, and the products it took. `product` is `H`, `gaps`
+/// its diagonal's orbital-energy differences and its preconditioner.
+///
+/// # Errors
+///
+/// [`solve_right_hand_sides`]'s.
+pub(crate) fn conjugate_gradient(
+    gaps: &[f64],
+    right_hand_sides: &[&[f64]],
+    mut product: impl FnMut(&[f64]) -> Vec<f64>,
+    options: &Options,
+) -> Result<Vec<(Vec<f64>, usize)>> {
+    if let Some(gap) = gaps.iter().copied().find(|g| *g <= 0.0) {
         return Err(Error::numerical(format!(
             "an orbital-energy difference ε_a − ε_i is {gap:e}: the SCF is not aufbau"
         )));
     }
-    let len = space.len();
-    let precondition =
-        |r: &[f64]| -> Vec<f64> { r.iter().zip(&space.gaps).map(|(r, g)| r / g).collect() };
+    let precondition = |r: &[f64]| -> Vec<f64> { r.iter().zip(gaps).map(|(r, g)| r / g).collect() };
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
     let largest = |a: &[f64]| a.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
 
@@ -304,7 +334,7 @@ pub fn solve_right_hand_sides(
             let b = b.to_vec();
             let z = precondition(&b);
             Run {
-                x: vec![0.0; len],
+                x: vec![0.0; gaps.len()],
                 r: b.clone(),
                 rz: dot(&b, &z),
                 p: z.clone(),
@@ -320,7 +350,7 @@ pub fn solve_right_hand_sides(
         for (index, run) in runs.iter_mut().enumerate().filter(|(_, run)| !run.done) {
             if largest(&run.r) < options.tolerance {
                 // The recurrence's residual: check it against the true one.
-                let hx = space.product(scf, &run.x, &mut kernel);
+                let hx = product(&run.x);
                 run.products += 1;
                 let true_r: Vec<f64> = run.b.iter().zip(&hx).map(|(b, h)| b - h).collect();
                 if largest(&true_r) < options.tolerance {
@@ -341,7 +371,7 @@ pub fn solve_right_hand_sides(
                     options.tolerance
                 )));
             }
-            let hp = space.product(scf, &run.p, &mut kernel);
+            let hp = product(&run.p);
             run.products += 1;
             let curvature = dot(&run.p, &hp);
             if curvature <= 0.0 {
@@ -365,13 +395,7 @@ pub fn solve_right_hand_sides(
         }
     }
 
-    let densities = runs.iter().map(|run| space.density(&run.x)).collect();
-    let iterations = runs.iter().map(|run| run.products).collect();
-    Ok(Response {
-        solutions: runs.into_iter().map(|run| run.x).collect(),
-        densities,
-        iterations,
-    })
+    Ok(runs.into_iter().map(|run| (run.x, run.products)).collect())
 }
 
 /// The dipole matrices `M_k = ⟨μ| r_k |ν⟩` of `basis` about the origin,
