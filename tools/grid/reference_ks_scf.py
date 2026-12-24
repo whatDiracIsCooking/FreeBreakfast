@@ -64,6 +64,8 @@ import pathlib
 import sys
 import tempfile
 import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 # Before numpy loads its BLAS: one thread to a process, the processes in
 # parallel; a caller's own setting wins.
@@ -123,6 +125,26 @@ def start() -> None:
     gen_grid.make_mask = ks.make_mask_tiny
 
 
+@dataclass(frozen=True)
+class Goldens:
+    """One set of these files: this script's, or `reference_ks_breadth.py`'s
+    for functionals of its own. `start` sets a process up, `header` is what
+    its header adds, `density_threshold` is libxc's, `differenced` are the
+    molecules whose gradients are held to the energy's difference, and
+    `translation_bar` is the bar on a gradient's sum over the atoms."""
+
+    prefix: str
+    functionals: dict[str, str]
+    start: Callable[[], None]
+    header: dict = field(default_factory=dict)
+    density_threshold: float = ks.DENS_THRESHOLD
+    differenced: tuple[str, ...] = ("water", "formaldehyde", "h2s")
+    translation_bar: float = TRANSLATION_BAR
+
+
+GOLDENS = Goldens(PREFIX, FUNCTIONALS, start)
+
+
 # ---- The system -------------------------------------------------------------
 
 
@@ -175,11 +197,15 @@ def mean_field(name: str, functional: str, level: int, displace=None):
 def converge(mf, what: str, dm0=None) -> float:
     energy = float(mf.kernel(dm0))
     if not mf.converged:
-        raise SystemExit(f"{what}: the SCF did not converge")
+        raise RuntimeError(f"{what}: the SCF did not converge")
     return energy
 
 
 # ---- The tasks, each run in a process of its own ----------------------------
+
+
+# A pool's worker that raises SystemExit is gone without a word and its task
+# never returns, so what the workers run raises RuntimeError.
 
 
 def run_scf(task) -> dict:
@@ -213,7 +239,7 @@ def evaluate(task) -> dict:
     dm = dm_tree * scale
     trace = float(np.einsum("ij,ji->", dm, mf.get_ovlp()))
     if not abs(trace - mol.nelectron) <= DM_CONSISTENCY_BAR:
-        raise SystemExit(f"{what}: trace(D S) = {trace!r}")
+        raise RuntimeError(f"{what}: trace(D S) = {trace!r}")
 
     veff = mf.get_veff(mol, dm)
     energy = float(mf.energy_tot(dm, vhf=veff))
@@ -231,14 +257,14 @@ def evaluate(task) -> dict:
     }
     if libxc.hybrid_coeff(mf.xc) == 0.0:
         if row["exact_exchange_energy"] != 0.0:
-            raise SystemExit(f"{what}: a pure functional's exact exchange")
+            raise RuntimeError(f"{what}: a pure functional's exact exchange")
     if functional == "b3lyp":
         mf.xc = CODES[ALIAS]
         alias = float(mf.energy_tot(dm, vhf=mf.get_veff(mol, dm)))
         mf.xc = CODES[functional]
         row["b3lyp_error"] = (alias - energy) / abs(energy)
         if not abs(row["b3lyp_error"]) <= B3LYP_BAR:
-            raise SystemExit(f"{what}: PySCF's b3lyp is {alias!r}, not {energy!r}")
+            raise RuntimeError(f"{what}: PySCF's b3lyp is {alias!r}, not {energy!r}")
     out = {
         "row": row,
         "nao": int(mol.nao),
@@ -261,7 +287,7 @@ def evaluate(task) -> dict:
     mo_energy, mo_coeff = occupied_orbitals(mf, dm, mf.get_hcore() + veff)
     residue = float(np.abs(2.0 * mo_coeff @ mo_coeff.T - dm).max())
     if not residue <= DM_CONSISTENCY_BAR:
-        raise SystemExit(f"{what}: D is not 2 C C^T, by {residue!r}")
+        raise RuntimeError(f"{what}: D is not 2 C C^T, by {residue!r}")
     gradient = mf.nuc_grad_method()
     gradient.grid_response = True
     gradient.auxbasis_response = True
@@ -271,8 +297,6 @@ def evaluate(task) -> dict:
     gen_grid.make_mask = ks.make_mask_tiny
     table = np.hstack([total, xc])
     translation = float(np.abs(table.sum(axis=0)).max())
-    if not translation <= TRANSLATION_BAR:
-        raise SystemExit(f"{what}: sum_A dE/dR_A = {translation!r}")
     out["gradient"] = table
     out["translation"] = translation
     return out
@@ -290,8 +314,8 @@ def displaced_energy(task) -> float:
 # ---- The goldens ------------------------------------------------------------
 
 
-def dm_name(name: str, functional: str, level: int) -> str:
-    return f"{PREFIX}_{name}_{functional}_level{level}_dm.npy"
+def dm_name(name: str, functional: str, level: int, prefix: str = PREFIX) -> str:
+    return f"{prefix}_{name}_{functional}_level{level}_dm.npy"
 
 
 def finite_differences(pool, dms: dict, gradients: dict) -> dict:
@@ -319,26 +343,35 @@ def finite_differences(pool, dms: dict, gradients: dict) -> dict:
     return out
 
 
-def write_all(out: pathlib.Path, processes: int, dm_dir: pathlib.Path | None) -> list:
+def write_all(
+    out: pathlib.Path, processes: int, dm_dir: pathlib.Path | None, goldens: Goldens
+) -> list:
     """Every file, into `out`; from the D of `dm_dir` where given, and then
     each SCF's differences from it, as lines."""
     out.mkdir(parents=True, exist_ok=True)
-    systems = geometries()
-    keys = [(n, f, level) for n in systems for f in FUNCTIONALS for level in LEVELS]
-    pairs = [(n, f) for n in systems for f in FUNCTIONALS]
-    with multiprocessing.get_context("spawn").Pool(processes, start) as pool:
+    systems, functionals = geometries(), goldens.functionals
+    keys = [(n, f, level) for n in systems for f in functionals for level in LEVELS]
+    pairs = [(n, f) for n in systems for f in functionals]
+    with multiprocessing.get_context("spawn").Pool(processes, goldens.start) as pool:
         clock = time.perf_counter()
         scfs = dict(zip(keys, pool.map(run_scf, keys, chunksize=1), strict=True))
         print(f"{len(keys)} SCFs: {time.perf_counter() - clock:.0f} s", flush=True)
         dms = {
-            key: scfs[key]["dm"] if dm_dir is None else np.load(dm_dir / dm_name(*key))
+            key: scfs[key]["dm"]
+            if dm_dir is None
+            else np.load(dm_dir / dm_name(*key, goldens.prefix))
             for key in keys
         }
         tasks = [(*key, dms[key]) for key in keys]
         points = dict(zip(keys, pool.map(evaluate, tasks, chunksize=1), strict=True))
+        for key in keys:
+            sum_a = points[key].get("translation", 0.0)
+            if not sum_a <= goldens.translation_bar:
+                raise SystemExit(f"{key}: sum_A dE/dR_A = {sum_a!r}")
         gradients = {pair: points[(*pair, GRAD_LEVEL)]["gradient"] for pair in pairs}
         clock = time.perf_counter()
-        differences = finite_differences(pool, dms, gradients)
+        held = {k: v for k, v in gradients.items() if k[0] in goldens.differenced}
+        differences = finite_differences(pool, dms, held)
         print(f"displaced SCFs: {time.perf_counter() - clock:.0f} s", flush=True)
 
     moved = []
@@ -353,10 +386,10 @@ def write_all(out: pathlib.Path, processes: int, dm_dir: pathlib.Path | None) ->
     cases = []
     for name, (z, xyz) in systems.items():
         rows = []
-        for functional in FUNCTIONALS:
+        for functional in functionals:
             for level in LEVELS:
                 key = (name, functional, level)
-                file = dm_name(*key)
+                file = dm_name(*key, goldens.prefix)
                 np.save(out / file, dms[key])
                 rows.append(
                     {
@@ -367,9 +400,9 @@ def write_all(out: pathlib.Path, processes: int, dm_dir: pathlib.Path | None) ->
                     }
                 )
         tables = []
-        for functional in FUNCTIONALS:
+        for functional in functionals:
             table = gradients[(name, functional)]
-            file = f"{PREFIX}_{name}_{functional}_level{GRAD_LEVEL}_grad.npy"
+            file = f"{goldens.prefix}_{name}_{functional}_level{GRAD_LEVEL}_grad.npy"
             np.save(out / file, table)
             tables.append(
                 {
@@ -380,10 +413,10 @@ def write_all(out: pathlib.Path, processes: int, dm_dir: pathlib.Path | None) ->
                     "translation": points[(name, functional, GRAD_LEVEL)][
                         "translation"
                     ],
-                    **differences[(name, functional)],
+                    **differences.get((name, functional), {}),
                 }
             )
-        first = points[(name, next(iter(FUNCTIONALS)), GRAD_LEVEL)]
+        first = points[(name, next(iter(functionals)), GRAD_LEVEL)]
         cases.append(
             {
                 "name": name,
@@ -397,7 +430,7 @@ def write_all(out: pathlib.Path, processes: int, dm_dir: pathlib.Path | None) ->
             }
         )
     reference.write_json(
-        out / f"{PREFIX}.json",
+        out / f"{goldens.prefix}.json",
         {
             "pyscf_version": pyscf.__version__,
             "libxc_version": libxc.libxc_version(),
@@ -408,11 +441,12 @@ def write_all(out: pathlib.Path, processes: int, dm_dir: pathlib.Path | None) ->
             "gradient_scheme": "gen_grid.stratmann",
             "levels": LEVELS,
             "grad_level": GRAD_LEVEL,
-            "functionals": FUNCTIONALS,
+            "functionals": functionals,
             "exact_exchange": {
                 name: float(libxc.hybrid_coeff(code))
-                for name, code in FUNCTIONALS.items()
+                for name, code in functionals.items()
             },
+            **goldens.header,
             "conv_tol": CONV_TOL,
             "conv_tol_grad": CONV_TOL_GRAD,
             "grad_columns": GRAD_COLUMNS,
@@ -422,14 +456,14 @@ def write_all(out: pathlib.Path, processes: int, dm_dir: pathlib.Path | None) ->
                 "non0tab": None,
                 "make_mask_cutoff": ks.TINY,
                 "small_rho_cutoff": 0,
-                "libxc_density_threshold": ks.DENS_THRESHOLD,
+                "libxc_density_threshold": goldens.density_threshold,
                 "libxc_sigma_threshold": ks.TINY,
             },
             "bars": {
                 "ao": ks.AO_BAR,
                 "trace_ds": DM_CONSISTENCY_BAR,
                 "b3lyp": B3LYP_BAR,
-                "translation": TRANSLATION_BAR,
+                "translation": goldens.translation_bar,
                 "fd_step": FD_STEP,
                 "fd": FD_BAR,
             },
@@ -451,12 +485,12 @@ def comparable(value):
     return value
 
 
-def check(processes: int) -> int:
+def check(processes: int, goldens: Goldens) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         fresh = pathlib.Path(tmp)
-        diffs = write_all(fresh, processes, OUT)
+        diffs = write_all(fresh, processes, OUT, goldens)
         wanted = {p.name for p in fresh.iterdir()}
-        have = {p.name for p in OUT.iterdir() if p.name.startswith(PREFIX)}
+        have = {p.name for p in OUT.iterdir() if p.name.startswith(goldens.prefix)}
         diffs += [f"missing: {n}" for n in sorted(wanted - have)]
         diffs += [f"extra: {n}" for n in sorted(have - wanted)]
         for name in sorted(wanted & have):
@@ -486,9 +520,9 @@ def main() -> int:
     args = parser.parse_args()
     clock = time.perf_counter()
     if args.check:
-        status = check(args.processes)
+        status = check(args.processes, GOLDENS)
     else:
-        for line in write_all(OUT, args.processes, None):
+        for line in write_all(OUT, args.processes, None, GOLDENS):
             raise SystemExit(line)
         print(f"wrote the {PREFIX}* files in {OUT}")
         status = 0

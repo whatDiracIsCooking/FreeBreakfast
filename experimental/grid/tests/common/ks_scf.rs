@@ -64,7 +64,14 @@ fn data(file: &str) -> PathBuf {
 
 /// `ks_scf.json`.
 pub fn header() -> Value {
-    let text = std::fs::read_to_string(data("ks_scf.json")).expect("the header reads");
+    header_of("ks_scf")
+}
+
+/// `<prefix>.json`: `ks_scf`'s, or `ks_breadth`'s (`common/ks_breadth.rs`),
+/// one layout.
+pub fn header_of(prefix: &str) -> Value {
+    let path = data(&format!("{prefix}.json"));
+    let text = std::fs::read_to_string(path).expect("the header reads");
     serde_json::from_str(&text).expect("the header is JSON")
 }
 
@@ -104,8 +111,12 @@ fn array(row: &Value, file: &str, shape: &str) -> NpyArray {
 
 /// The SCF of the molecule `name` under `functional` on the grid of `level`.
 pub fn scf(name: &str, functional: &str, level: usize) -> Scf {
-    let h = header();
-    let c = case(&h, name);
+    scf_of(&header(), name, functional, level)
+}
+
+/// [`scf`] of the header `h`.
+pub fn scf_of(h: &Value, name: &str, functional: &str, level: usize) -> Scf {
+    let c = case(h, name);
     let row = find(&c["scf"], |r| {
         r["functional"] == functional && r["level"] == level
     });
@@ -126,8 +137,12 @@ pub fn scf(name: &str, functional: &str, level: usize) -> Scf {
 
 /// The gradient of the molecule `name` under `functional`.
 pub fn gradient(name: &str, functional: &str) -> Gradient {
-    let h = header();
-    let c = case(&h, name);
+    gradient_of(&header(), name, functional)
+}
+
+/// [`gradient`] of the header `h`.
+pub fn gradient_of(h: &Value, name: &str, functional: &str) -> Gradient {
+    let c = case(h, name);
     let row = find(&c["gradients"], |r| r["functional"] == functional);
     assert_eq!(count(&row["level"]), GRAD_LEVEL);
     let table = array(&row, "file", "shape");
