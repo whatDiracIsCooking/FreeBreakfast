@@ -68,6 +68,10 @@ against PySCF or a finite difference.
 | `atoms_of(set)` | a `BasisSet` | each shell's atom by its grouping, `None` throughout for an ungrouped set | — |
 | `contract_product(basis, aux, aux_atoms, d, c)` | `nao × nao` `D`, `naux` `c`, one `Option<usize>` per aux shell | `Σ D_μν c_P ∂(μν\|P)/∂R` | contract the l limits, a grouped orbital set, `aux_atoms`' length and range, `D`'s and `c`'s sizes |
 | `contract_gamma(basis, aux, aux_atoms, gamma)` | `Γ` in the tensor's layout | `Σ_k,P Γ_kP ∂(k\|P)/∂R` | the same, `Γ`'s length |
+| **`three_center_derivative`** | | | `tests/three_center_derivative.rs` |
+| `derivative_into(basis, aux, aux_atoms, coordinate, out)` | a coordinate `3 A + k`, `out` in the tensor's layout | `∂(μν\|P)/∂R_x` | contract the l limits, `aux_atoms`' length and range, the coordinate, `out`'s length |
+| **`three_center_hessian`** | | | `tests/three_center_hessian.rs` |
+| `contract_product` / `contract_gamma` | as `three_center_gradient`'s | the `3N × 3N` contraction of `∂²(μν\|P)/∂R∂R'` | the same |
 | **`jk`** | | | `tests/jk.rs` |
 | `CHUNK` | — | 16, the fitting functions per exchange task | — |
 | `Fit::new(basis, aux)` | both sets | `B = L⁻¹ (P\|μν)` | Err `numerical` if the metric has no Cholesky factor; `tensor_into`'s contracts |
@@ -75,6 +79,9 @@ against PySCF or a finite difference.
 | `Fit::fitting_coefficients` | — | `C = (P\|Q)⁻¹ (Q\|μν)`, in `B`'s layout | — |
 | `jk(&fit, d)` | symmetric `nao × nao` `D`, lower triangle read | `(J, K)`, each exactly symmetric | contract `D`'s size |
 | `exchange(&fit, d)` | any `nao × nao` `D`, all of it read | `K_μν = Σ_R Σ_λσ B_R,μλ D_λσ B_R,σν`, not symmetrised | contract `D`'s size |
+| **`jk_derivative`** | | | `tests/jk_derivative.rs` |
+| `JkDerivative::new(basis, aux, &fit, d, exchange)` | symmetric `nao × nao` `D`, the exchange fraction | what every coordinate shares | contract the sets are the fit's and on one molecule, `D`'s size |
+| `JkDerivative::at(coordinate)` | `3 A + k` | `Derivative { j, k }`, `∂J` and `∂K` (`None` at a fraction of 0) | contract the coordinate |
 | **`rhf`** | | | `tests/rhf.rs` |
 | `EIGENVALUE_FLOOR` | — | 1e-10, S's eigenvalues at or below it dropped | — |
 | `Options` | — | `tolerance` 1e-9, `max_iterations` 100, `diis_history` 8, `exchange` 1 (`Default`) | contracts `diis_history >= 1`, a finite `exchange` (on `rhf`) |
@@ -85,6 +92,11 @@ against PySCF or a finite difference.
 | **`rhf_gradient`** | | | `tests/rhf_gradient.rs` |
 | `NuclearGradient` | — | `total`, `terms` (six, in `fb_integrals_host::df_gradient::TERMS`' order), `hook` (`Option`), each `3 natoms` at `3 A + k`, hartree/bohr | — |
 | `rhf_gradient(molecule, basis, aux, &scf, hook)` | an `Scf` over `core_hamiltonian`, `Option<&mut GradientHook>` | `NuclearGradient` | contract the sets are the SCF's and the basis is placed on the molecule; panics if the hook's term is not `3 natoms` |
+| **`two_electron_hessian`** | | | `tests/two_electron_hessian.rs` |
+| `two_electron_hessian(basis, aux, &fit, d, exchange)` | symmetric `D`, the exchange fraction | `TwoElectronHessian { coulomb, exchange }`, each `3N × 3N` | contract as `JkDerivative::new`, a finite fraction |
+| **`rhf_hessian`** | | | `tests/rhf_hessian.rs` |
+| `NuclearHessian` | — | `total`, `terms` (five, in `fb_integrals_host::df_hessian::TERMS`' order), each `3N × 3N`, hartree/bohr²; `iterations` | — |
+| `rhf_hessian(molecule, basis, aux, &scf, &options)` | an `Scf` over `core_hamiltonian` with no hook, `cphf::Options` | `Result<NuclearHessian>` | contract the sets are the SCF's and placed on the molecule; Err `solve_right_hand_sides`'s |
 | **`uhf`** | | | `tests/uhf.rs` |
 | `Spin` | — | one spin's `c`, `orbital_energies`, `density` (`D_σ`), `fock`, `occupied` | — |
 | `Uhf` | — | `energy`, `alpha`, `beta`, `s_squared`, `iterations`, `fit` | — |
@@ -396,6 +408,7 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `rhf` | The closed-shell DF-RHF | #5661 |
 | `rhf_gradient` | The nuclear gradient of the DF-RHF | #5678 |
 | `two_electron_hessian` | The fitted J and K energies' second nuclear derivatives at a fixed density | #6051 |
+| `rhf_hessian` | The nuclear Hessian of the DF-RHF | #6058 |
 | `uhf` | The open-shell DF-UHF | #5677 |
 | `uhf_gradient` | The nuclear gradient of the DF-UHF | #5680 |
 | `hook` | The Fock hook, and its term of the gradient | #5662, #5679 |
@@ -881,6 +894,49 @@ the steepest orbital shell's `‖∇φ‖` for the gradient's rounding.
 
 The bars are per molecule; the last two rows give the tightest. The largest
 elements are 7.8 to 13 (Coulomb) and 3.4 to 8.9 (exchange at `x` = 1).
+
+### `rhf_hessian`
+
+`rhf_hessian(molecule, basis, aux, &scf, &options) -> Result<NuclearHessian>`:
+`d²E/dR dR'`, `3N × 3N`, at a converged `Scf` and its own exchange fraction,
+the coupled-perturbed equations solved to `options` (`cphf::Options`). The
+terms are apart, by `fb_integrals_host::df_hessian::TERMS`' names. An `Scf`
+does not record a hook, so one that ran with a term gets a Hessian that
+lacks it.
+
+**How.** The fixed-density part is `fb-integrals-host`'s second derivatives
+of T, V, S and the nuclear repulsion at `D` and `W = ½ D F D`, and
+`two_electron_hessian`. The response part is one right-hand side per
+coordinate for `cphf::solve_right_hand_sides`: with `F^x` the Fock matrix's
+derivative at fixed `D` (`one_electron_derivative`'s matrices and
+`jk_derivative`'s) and `∂D_oo = −2 C_occ S^x_oo C_occᵀ` the density's change
+that keeps the orbitals orthonormal,
+
+```text
+H U = −C_virᵀ (F^x + G[∂D_oo]) C_occ + C_virᵀ S^x C_occ ε_occ,
+E_xy += Σ ∂_yD F^x − Σ ∂_yW S^x.
+```
+
+The module doc has the derivation. The matrix is not symmetrized: its
+asymmetry is the equations' residual.
+
+**The checks** (`tests/rhf_hessian.rs`, SCFs at 1e-10; the difference is the
+five-point one of `rhf_gradient` at 1e-3 bohr, each point its own SCF;
+PySCF's is `df.hessian.rhf` with `auxbasis_response = 2`,
+`reference/rhf_hessian.py`, 28 s, on water 3.6e-8 from the difference of
+PySCF's own gradient; hartree/bohr²):
+
+| Molecule, fraction | vs the difference (1e-6) | vs PySCF (1e-6) | asymmetry (1e-7) | row sums (1e-7) |
+|---|---|---|---|---|
+| water, 1 | 3.8e-9 | 3.6e-8 | 2.3e-9 | 4.3e-12 |
+| formaldehyde, 1 | 8.3e-8 | 5.2e-8 | 8.2e-9 | 2.5e-11 |
+| H2S, 1 | 2.2e-9 | 6.8e-9 | 2.7e-9 | 2.8e-10 |
+| water, 0 | 2.1e-9 | | 9.7e-10 | 3.8e-11 |
+| water, 0.2 | 8.0e-10 | | 6.9e-10 | 2.4e-11 |
+
+The largest elements are 0.32 to 0.87. A Hessian takes 99 to 159 products of
+the orbital Hessian, about 12 a coordinate. The test file ran in 39 s in
+debug on a busy 4-core container.
 
 ### `uhf`
 

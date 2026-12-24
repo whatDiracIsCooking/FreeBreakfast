@@ -63,8 +63,7 @@ fn check(name: &str) {
         assert!(distance(&here, &direct) <= 1e-13 * largest(here.iter().copied()));
         let want: Vec<Vec<f64>> = unit.iter().map(|row| scaled(row, fraction)).collect();
         let start = Instant::now();
-        let got = two_electron_hessian(&case.basis, &case.aux, &case.fit, &case.density, fraction)
-            .unwrap();
+        let got = two_electron_hessian(&case.basis, &case.aux, &case.fit, &case.density, fraction);
         let seconds = start.elapsed().as_secs_f64();
         let parts = [
             ("coulomb", &got.coulomb, 0, sizes.coulomb_energy()),
@@ -129,7 +128,7 @@ fn h2s_matches_the_difference_of_the_gradients_terms() {
 fn no_exchange_is_a_zero_term() {
     let case = case("water", 60510);
     let at = |fraction: f64| {
-        two_electron_hessian(&case.basis, &case.aux, &case.fit, &case.density, fraction).unwrap()
+        two_electron_hessian(&case.basis, &case.aux, &case.fit, &case.density, fraction)
     };
     let pure = at(0.0);
     assert!(pure.exchange.iter().all(|&x| x == 0.0));

@@ -37,14 +37,11 @@
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::eq;
-use fb_core::error_handling::Result;
-use fb_integrals_host::df_metric::metric;
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use rayon::prelude::*;
 
 use crate::jk::Fit;
 use crate::jk_derivative::FitDerivative;
-use crate::linalg::{cholesky, solve_lower, unpack_lower};
 use crate::rhf::{to_vec, view};
 use crate::rhf_gradient::{coulomb_weights, exchange_gamma, exchange_weights, pair_weighted};
 use crate::three_center_gradient::atoms_of;
@@ -65,27 +62,22 @@ pub struct TwoElectronHessian {
 /// fixed symmetric column-major `nao × nao` `density`, which need not be
 /// positive, `x` the fraction `exchange`. `basis`, `aux` and `fit` are the
 /// geometry's, both sets placed on its atoms.
-///
-/// # Errors
-///
-/// [`fb_core::error_handling::Error::numerical`] if the metric has no
-/// Cholesky factor, where [`Fit::new`] has failed already.
 #[debug_requires(eq!(fit.nao(), basis.nao_sphe() as usize), "basis is the fit's")]
 #[debug_requires(eq!(fit.naux(), aux.nao_sphe() as usize), "aux is the fit's")]
 #[debug_requires(eq!(aux.natoms(), basis.natoms()), "both sets are placed on the molecule")]
 #[debug_requires(eq!(density.len(), fit.nao() * fit.nao()), "density is nao × nao")]
 #[debug_requires(exchange.is_finite(), "the exchange fraction is finite")]
+#[must_use]
 pub fn two_electron_hessian(
     basis: &BasisSet,
     aux: &BasisSet,
     fit: &Fit,
     density: &[f64],
     exchange: f64,
-) -> Result<TwoElectronHessian> {
+) -> TwoElectronHessian {
     let first = FitDerivative::new(basis, aux, fit);
     let naux = first.naux;
     let atoms = atoms_of(aux);
-    let l = cholesky(&unpack_lower(naux, &metric(aux)), naux)?;
     // The gradient's: `−factor tr(D K[D])`.
     let factor = 0.25 * exchange;
 
@@ -99,8 +91,7 @@ pub fn two_electron_hessian(
     let mut w = vec![0.0; npairs * naux];
     for x in 0..n3 {
         first.tensor_into(x, 1.0, &mut w);
-        w.par_chunks_mut(64 * naux)
-            .for_each(|w| solve_lower(&l, naux, w, w.len() / naux));
+        w.par_chunks_mut(64 * naux).for_each(|w| fit.solve_lower(w));
         by_density.extend(to_vec(
             (view(&w, naux, npairs) * view(&packed, npairs, 1)).as_ref(),
         ));
@@ -139,7 +130,7 @@ pub fn two_electron_hessian(
             products,
         ])
     };
-    Ok(TwoElectronHessian { coulomb, exchange })
+    TwoElectronHessian { coulomb, exchange }
 }
 
 /// The terms' sum.
