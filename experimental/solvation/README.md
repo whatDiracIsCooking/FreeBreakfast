@@ -398,7 +398,7 @@ and nothing beside them.
 | `cds_gradient` | The nuclear gradient of `cds` | #5923 |
 | | 3.1e-11 of the difference, 8.1e-17 of PySCF, on the three molecules (hartree/bohr) | |
 | `frame` | The Lebedev directions under a rotation, and the energy's spread over orientations | #5924 |
-| | not built: #5924 | |
+| | atoms and frame turned together: `G` to 1.8e-15; the atoms alone: 5 to 17 μEh of range at 110 points, 2 to 3 at 302 | |
 
 ### The molecules, the solvents and the harness
 
@@ -426,8 +426,8 @@ PySCF has no ξ for, is an error.
 
 `Options` also carries `radii`, one per atom in bohr in place of the scaled
 table (`tests/harness.rs`: the table's own radii give the same surface to
-1e-15, exactly on every molecule), and `frame`, which nothing reads until
-#5924.
+1e-15, exactly on every molecule), and `frame`, the rotation of every
+sphere's directions ([`frame`](#frame)).
 
 `tests/surface.rs`, against `reference/surface.py` (0.6 s; the test is
 under 0.1 s), at 302 points a sphere and at 50 (the size `matrices`' whole goldens are at):
@@ -1341,4 +1341,48 @@ kink in the energy, and `G_CDS` has no Hessian there.
 
 ### `frame`
 
-Not built: #5924.
+`Options::frame` is a rotation, row by row, and every sphere's Lebedev
+directions are `frame n_P`; the identity is PySCF's surface, to the bit. A
+matrix that is no rotation to 1e-12, a reflection among them, is refused by
+`Surface::new`'s contract. It is a constant and does not follow the
+molecule, so no derivative has a term for it: each one reads the points and
+the normals off the `Surface`, never the rule.
+
+| Function | What |
+|----------|------|
+| `turned(molecule, &options, u)` | the atoms, about the origin, and the frame turned together |
+| `rotations(count, seed)`, `turn(&u, r)` | seeded rotations, uniform over SO(3); `u r` |
+| `spread(&options, count, seed, number)` | the lowest, the highest and the rms deviation of `number` over the molecule's orientations in a fixed frame |
+
+A molecule turned by `u` in the frame `F` is the molecule at rest in `uᵀ F`,
+turned. So `spread` turns only the frame, and a density is carried with its
+molecule by leaving it alone.
+
+`tests/frame.rs`, 24 s in debug on a shared machine, C-PCM, IEF-PCM and
+SS(V)PE in water:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| atoms and frame turned together: the area and `G` at the nuclei's potential plus seeded dipoles, 110 and 302 points, relative | 1e-12 | 1.8e-15 |
+| the kept count, the same | equal | equal |
+| the atoms alone turned, against the atoms at rest in the frame turned back | 1e-12 | in the line above |
+| the contractions of `surface_gradient`, `surface_hessian` and `double_layer_hessian` turn | 1e-11 | 5.6e-14 |
+
+**How much `G` depends on the orientation.** `G` at the vacuum density, 32
+seeded orientations, the same at each count; the range (highest less lowest)
+and in brackets the rms deviation, μEh. A measurement, not gated; the counts
+past 110 are an ignored test (127 s):
+
+| Molecule | Method | 110 a sphere | 194 | 302 | 590 |
+|----------|--------|--------------|-----|-----|-----|
+| water | C-PCM | 17.2 (3.6) | 5.6 (1.3) | 2.4 (0.6) | 1.1 (0.3) |
+| | IEF-PCM | 17.3 (3.6) | 6.0 (1.4) | 2.4 (0.6) | 1.2 (0.3) |
+| formaldehyde | C-PCM | 4.6 (1.2) | 3.7 (1.1) | 2.2 (0.5) | 1.2 (0.2) |
+| | IEF-PCM | 4.6 (1.2) | 3.7 (1.1) | 2.1 (0.5) | 1.2 (0.2) |
+| h2s | C-PCM | 13.3 (3.2) | 8.3 (1.9) | 3.4 (0.9) | 1.9 (0.4) |
+| | IEF-PCM | 13.2 (3.2) | 8.0 (1.9) | 3.3 (0.9) | 1.9 (0.4) |
+
+At 302 points that is under 4 μEh of a `G` of 4 to 9 mEh. The error the
+count itself makes is larger and of one sign, so no choice of frame removes
+it: from 110 to 590 points at rest, water's `G` falls by 58 μEh, h2s's by 40
+and formaldehyde's by 13.

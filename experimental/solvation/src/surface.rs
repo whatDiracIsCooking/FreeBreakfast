@@ -11,6 +11,8 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, lt};
 use fb_grid::lebedev;
 
+use crate::frame::{is_rotation, turn};
+
 /// PySCF's Bohr radius in angstrom (`pyscf/data/nist.py`), which its radii
 /// table is divided by; the tree's differs in the eleventh digit.
 pub(crate) const PYSCF_BOHR: f64 = 0.529_177_210_92;
@@ -81,9 +83,8 @@ pub struct Options {
     /// van der Waals table.
     pub radii: Option<Vec<f64>>,
     /// The rotation, row by row, that turns every sphere's Lebedev
-    /// directions; the identity is the laboratory frame, PySCF's. **Not
-    /// applied yet** (#5924): every surface is built in the laboratory
-    /// frame.
+    /// directions; the identity is the laboratory frame, PySCF's. A
+    /// constant: it does not follow the molecule, so no derivative sees it.
     pub frame: [[f64; 3]; 3],
 }
 
@@ -104,7 +105,8 @@ impl Default for Options {
 pub struct Surface {
     /// The points.
     pub points: Vec<[f64; 3]>,
-    /// The outward unit normals, each its point's Lebedev direction.
+    /// The outward unit normals, each its point's Lebedev direction in the
+    /// options' frame.
     pub normals: Vec<[f64; 3]>,
     /// The switching function `F_P`, in `(0, 1]`.
     pub switching: Vec<f64>,
@@ -134,6 +136,7 @@ impl Surface {
         options.radii.iter().flatten().all(|radius| *radius > 0.0),
         "the given radii are positive"
     )]
+    #[debug_requires(is_rotation(&options.frame), "the frame is a rotation")]
     pub fn new(molecule: &Molecule, options: &Options) -> Result<Surface> {
         let n = options.points_per_sphere;
         let rule = lebedev::rule(n)?;
@@ -143,6 +146,8 @@ impl Surface {
             .map(|(_, xi)| *xi)
             .ok_or_else(|| Error::config(format!("no charge width for {n} points a sphere")))?;
         let spheres = spheres(molecule, options)?;
+        let directions = rule.directions.iter().map(|d| turn(&options.frame, *d));
+        let directions: Vec<[f64; 3]> = directions.collect();
         let mut surface = Surface {
             points: Vec::new(),
             normals: Vec::new(),
@@ -153,7 +158,7 @@ impl Surface {
             owners: Vec::new(),
         };
         for (atom, own) in spheres.iter().enumerate() {
-            for (direction, weight) in rule.directions.iter().zip(&rule.weights) {
+            for (direction, weight) in directions.iter().zip(&rule.weights) {
                 let point = [0, 1, 2].map(|k| own.radius * direction[k] + own.center[k]);
                 let weight = weight * 4.0 * PI;
                 let switching: f64 = spheres
