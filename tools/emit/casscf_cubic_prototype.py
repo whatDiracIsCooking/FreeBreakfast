@@ -94,7 +94,10 @@ re-solved by Newton on F at the roots' own weights, within twice the two
 error bars plus S. Eq. exyz's terms are held to the path difference at the
 fixed-weight points alone. Gated: W''' against its difference, the
 Woodbury step, and the W'' and W''' terms each above VISIBLE error bars at
-one beta.
+one beta. The point is re-converged on every run, so the arrays whose bar
+is a closed form's (W', W'', W''', D_x E_s, w^x, eq. dw's W''' term) also
+carry `solve_bar`, their move with the point inside the solve's stopping
+tolerance (`solve_spread`, #6893), which a rerun adds to `error_bar`.
 
     OMP_NUM_THREADS=8 uv run --frozen --group tools python \\
         tools/emit/casscf_cubic_prototype.py
@@ -1432,8 +1435,11 @@ def dynamic_cubic(case: Case, conn) -> dict:
         np.abs(z).sum(),
         np.abs(zx).sum(axis=0).max() + bar(b),
     )
+    spread = solve_spread(case, jac, g, lam, z, w1, w2, w3, de_x, av, asl, b)
     return {
         "arrays": arrays,
+        "solve_bars": spread["bars"],
+        "adjoint_off": spread["adjoint_off"],
         "lambda": lam,
         "z": z_est,
         "b": b,
@@ -1445,6 +1451,117 @@ def dynamic_cubic(case: Case, conn) -> dict:
         "rho": rho,
         "checks": {"w3_vs_difference": w3_check},
         "woodbury_off": woodbury_off,
+    }
+
+
+# The re-solve's spread (#6893). The point is re-converged on every run, to
+# max |F| < POLISH_GRADIENT, so a run's point sits within
+#   d_kappa = ||J^-1||_2 sqrt(npar) POLISH_GRADIENT
+# of the solution (F = J d_kappa to first order), and each root's energy,
+# not stationary alone at SA weights, within
+#   d_E_s = ||g_s||_2 d_kappa + EVALUATION |E_s|,
+# the second term its evaluation's rounding (|E| ~ 112 hartree). The arrays
+# whose bar is a closed form's (EVALUATION of their size) but which move
+# with the point by more carry `solve_bar`, |dv/dE| d_E and |dv/dkappa|
+# d_kappa elementwise, its largest element:
+# - W', W'', W''' (functions of the energies alone): sum_s |W''_{..s}| d_E_s,
+#   sum_s |W'''_{..s}| d_E_s, and sum_s |W''''_{..s}| d_E_s, W'''' the
+#   Richardson difference of W''' (its value plus its bar).
+# - D_x E_s = e1_s + g_s . lambda^x: d(e1_s + g_s . lambda^x) = ghat_s .
+#   d_kappa + g_s . d_lambda^x, ghat_s = G_s^x + H_s lambda^x (the gradient's
+#   D_x), and d_lambda^x = -J^-1 (D_x J) d_kappa makes g_s . d_lambda^x =
+#   (D_x J^T z_s) . d_kappa with z_s = -J^-T g_s: eq. bdw's right side
+#   for z_s without its e_root term (`adjoint_rhs`, held to b^x at the
+#   root). So |d D_x E_s| <= (||ghat_s,x||_2 + ||D_x J^T z_s||_2) d_kappa.
+# - w^x = W' D_x E: sum_t (sum_s |W''_rts| d_E_s) |D_x E_t| + |W'_rt| d D_x E_t.
+# - eq. dw's W''' term sum_r a_r W'''_rstu D_x E_s D_y E_t D_z E_u: the
+#   same product rule over W''' and the three D E (a_r's spread is not
+#   propagated: it moves with z, held under its closed-form bar).
+# The device tests read `error_bar`, at the committed point with no
+# re-solve; the generator's rerun adds both runs' `solve_bar`.
+SOLVE_SPREAD = ("w1", "w2", "w3", "de_x", "w_x", "dw_w3")
+
+
+def solve_spread(case: Case, jac, g, lam, z, w1, w2, w3, de_x, av, asl, b) -> dict:
+    m, n, root = case.model, case.n, case.root
+    hots = [m.one_hot(s) for s in range(m.nroots)]
+    w = m.weights
+    gx = np.array([[case.ref.gradient(h, ints=i) for i in case.ix] for h in hots])
+    ghat = gx + asl.fine  # [s, x, p]
+    w_x = w1 @ de_x
+
+    def adjoint_rhs(zs):
+        """D_x J^T zs [x, p]: eq. bdw's b^x for zs, its e_root term left out."""
+        hz = np.array([case.gradient_jet(h, [zs]).fine for h in hots])
+        axz = np.array([case.gradient_jet(h, [zs], ints=case.ix).fine for h in hots])
+        tzl = np.array(
+            [
+                [case.gradient_jet(h, [zs, lam[:, x]]).fine for x in range(n)]
+                for h in hots
+            ]
+        )
+        a_s = g.T @ zs
+        u_x = np.einsum("rx,rs->sx", ghat @ zs, w1) + np.einsum(
+            "r,rst,tx->sx", a_s, w2, de_x
+        )
+        return (
+            np.einsum("s,sxp->xp", w1.T @ a_s, ghat)
+            + np.einsum("r,rxp->xp", w, axz + tzl)
+            + np.einsum("rx,rp->xp", w_x, hz)
+            + np.einsum("sx,ps->xp", u_x, g)
+        )
+
+    d_kappa = (
+        np.linalg.norm(np.linalg.inv(jac), 2) * math.sqrt(m.npar) * POLISH_GRADIENT
+    )
+    d_e = np.linalg.norm(g, axis=0) * d_kappa + EVALUATION * np.abs(case.energies)
+    adjoint_off = 0.0
+    d_dex = np.zeros_like(de_x)
+    for s in range(m.nroots):
+        zs = -np.linalg.solve(jac.T, g[:, s])
+        rhs = adjoint_rhs(zs)
+        if s == root:
+            adjoint_off = float(np.abs(rhs + ghat[root] - b.fine).max())
+        d_dex[s] = (
+            np.linalg.norm(ghat[s], axis=1) + np.linalg.norm(rhs, axis=1)
+        ) * d_kappa
+    w4 = gather(
+        [
+            ladder(
+                lambda q, u=u: sech2_third(
+                    case.energies + q[0] * np.eye(m.nroots)[u], case.beta
+                ),
+                [1e-3 / case.beta],
+            )
+            for u in range(m.nroots)
+        ]
+    )  # [u, r, s, t, v]
+    w4 = np.moveaxis(np.abs(w4.fine) + bar(w4), 0, 4)
+    d_w1 = np.abs(w2) @ d_e
+    d_w2 = np.abs(w3) @ d_e
+    d_w3 = w4 @ d_e
+    d_wx = d_w1 @ np.abs(de_x) + np.abs(w1) @ d_dex
+    big, d_big, a3 = np.abs(de_x), d_dex, np.abs(w3)
+    d_three = (
+        np.einsum("rstu,sx,ty,uz->rxyz", d_w3, big, big, big)
+        + np.einsum("rstu,sx,ty,uz->rxyz", a3, d_big, big, big)
+        + np.einsum("rstu,sx,ty,uz->rxyz", a3, big, d_big, big)
+        + np.einsum("rstu,sx,ty,uz->rxyz", a3, big, big, d_big)
+    )
+    d_dw_w3 = np.einsum("r,rxyz->xyz", np.abs(av), d_three)
+    bars = {
+        "w1": d_w1,
+        "w2": d_w2,
+        "w3": d_w3,
+        "de_x": d_dex,
+        "w_x": d_wx,
+        "dw_w3": d_dw_w3,
+    }
+    return {
+        "bars": {k: float(v.max()) for k, v in bars.items()},
+        "adjoint_off": adjoint_off,
+        "d_kappa": d_kappa,
+        "d_e": d_e,
     }
 
 
@@ -1735,6 +1852,15 @@ def run_dynamic(spec, out: pathlib.Path) -> tuple[dict, bool]:
     ok &= report("W''' vs the difference of W''", w3["off"], w3["bar"])
     ok &= report("z^x by Woodbury vs the direct solve", res["woodbury_off"], 1e-10)
     checks["woodbury_vs_direct"] = {"off": res["woodbury_off"], "bar": 1e-10}
+    # solve_spread's D_x J^T z at the root plus ghat_root is eq. bdw's b^x,
+    # the same sums at the same values: one evaluation's rounding of b.
+    adjoint_bar = EVALUATION * max(float(np.abs(res["b"].fine).max()), 1.0)
+    ok &= report("D_x J^T z + ghat vs b^x", res["adjoint_off"], adjoint_bar)
+    checks["adjoint_vs_b"] = {"off": res["adjoint_off"], "bar": adjoint_bar}
+    print(
+        "  the re-solve's spread: "
+        + ", ".join(f"{k} {v:.1e}" for k, v in res["solve_bars"].items())
+    )
 
     t1 = time.time()
     inv_norm = max(res["a_inv_norm"], res["j_inv_norm"])
@@ -1822,6 +1948,7 @@ def run_dynamic(spec, out: pathlib.Path) -> tuple[dict, bool]:
         "b_error_bar": bar(res["b"]),
         "arrays": {
             key: record(out, name, key, est, stem=DW_STEM)
+            | ({"solve_bar": res["solve_bars"][key]} if key in SOLVE_SPREAD else {})
             for key, est in arrays.items()
         },
         "checks": checks,
@@ -1896,7 +2023,9 @@ def main() -> None:
         "W''', each root's path scalars, the weights' jets, u and u^x, b^x by "
         "eq. bdw, z^x_0 and z^x, the four terms apart and E^xyz) and check "
         "(a)'s Hessian difference along dw_casscf_hessian.json's first "
-        "direction, each with its error bar. Bohr, hartree; [r] or [s] a root, "
+        "direction, each with its error bar (and, where a closed form's moves "
+        "with the re-solved point by more, its solve_bar, which a rerun adds). "
+        "Bohr, hartree; [r] or [s] a root, "
         "[x, y, z] at 3 atom + axis; vectors in casscf_hessian.json's layouts "
         "over the point's MO and CI bases; '<f8' Fortran-order .npy beside this "
         "file",

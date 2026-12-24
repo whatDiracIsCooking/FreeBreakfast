@@ -96,6 +96,9 @@ DW_AXES = {
 }
 # A dynamic array's error bar under this fraction of its largest element.
 DW_CEILING = 1e-4
+# The arrays whose bar is a closed form's and which move with the re-solved
+# point by more: their `solve_bar` (the generator's `solve_spread`, #6893).
+SOLVE_SPREAD = ("w1", "w2", "w3", "de_x", "w_x", "dw_w3")
 # Sanity ceilings on the solves' spreads under A's estimate: z^x's reaches
 # 7.7e-6 at the equal pair, whose ||A^-1|| is 276.
 Z_CEILING = 1e-6
@@ -251,6 +254,10 @@ def test_each_dynamic_array_has_its_shape_and_error_bar(case):
     for key, axes in DW_AXES.items():
         entry = case["arrays"][key]
         assert 0.0 < entry["error_bar"] < DW_CEILING * entry["max_abs"], key
+        if key in SOLVE_SPREAD:
+            assert 0.0 < entry["solve_bar"] < DW_CEILING * entry["max_abs"], key
+        else:
+            assert "solve_bar" not in entry, key
         if "ratio" in entry:
             assert 0.1 < entry["ratio"] < 0.4, key
         header = npy_header(DATA / entry["file"])
@@ -299,7 +306,8 @@ def test_the_dynamic_vectors_are_in_the_point_s_layouts(case):
 @pytest.mark.slow
 def test_the_generator_reproduces_the_files(tmp_path):
     """The generator rerun (about seventeen minutes at seven threads) against the
-    committed files: every array within the sum of its two error bars."""
+    committed files: every array within the sum of its two error bars, and of
+    its two solve bars where the re-solved point moves it more (#6893)."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     import numpy
 
@@ -317,7 +325,9 @@ def test_the_generator_reproduces_the_files(tmp_path):
                     ).max()
                 else:
                     off = abs(a["value"] - b["value"])
-                ratio = float(off) / (a["error_bar"] + b["error_bar"])
+                bars = a["error_bar"] + b["error_bar"]
+                bars += a.get("solve_bar", 0.0) + b.get("solve_bar", 0.0)
+                ratio = float(off) / bars
                 worst = max(worst, ratio)
                 assert ratio <= 1.0, (old["name"], key, off)
     print(f"regeneration's largest difference: {worst:.2f} of the two error bars")
