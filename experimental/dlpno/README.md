@@ -34,8 +34,17 @@ and at the defaults 1.3e-4 and 1.5e-4 from the canonical gradient on butane
 and the water dimer (`ccsd_gradient/notes/study.md`); its README has the
 study's tables, the port plan and what a (T) gradient would add.
 `ccsd_hessian/` is that energy's analytic nuclear Hessian
-(`fb-dlpno-ccsd-hessian`, "The CCSD Hessian" below), in progress (milestone
-131). `ccsdt/` is
+(`fb-dlpno-ccsd-hessian`, "The CCSD Hessian" below), complete and closed out
+(#6601): within 1.9e-9 hartree/bohr² of the canonical DF-CCSD Hessian at zero
+thresholds and within 2.4e-9 of a finite difference of the frozen gradient at
+the defaults (`ccsd_hessian/notes/hessian.md` and `hessian_vector.md`); at the
+defaults its frequencies are 3.5 cm⁻¹ RMS from the canonical ones on the water
+dimer, one soft mode 11.9 out, and 0.87 on butane. **It saves little over
+differences**: the whole matrix is 0.83 of the time of `6N` gradients on the
+dimer and 0.93 on butane, computed from one timed direction each
+(`ccsd_hessian/notes/study.md`).
+Its README has the tables, what one check does not show, and the port plan.
+`ccsdt/` is
 the closed-shell DLPNO-CCSDT energy over `mp2/` and `ccsd/` (`fb-dlpno-ccsdt`, "What CCSDT adds"
 below), complete and closed out (#6258): zero thresholds equal canonical
 DF-CCSDT on water and its dimer, the defaults recover 99.89% of it on propane,
@@ -1191,22 +1200,45 @@ set), the weak pairs', the pair densities' and `ΔE_PNO`'s, symmetrized.
 `ccsd_hessian/` (milestone 131, `fb-dlpno-ccsd-hessian`) is the analytic
 nuclear Hessian of the DLPNO-CCSD correlation energy: "The CCSD gradient"
 differentiated once more, forwards, along one nuclear direction v at a time,
-as "The Hessian" does for MP2. The notation is those two sections', and only
-what neither has is here. Every equation is written before its module; one
-found wrong is corrected here.
+as "The Hessian" does for MP2, built and closed out (#6601). The notation is
+those two sections', and only what neither has is here. Every equation was
+written before the code and is now a module's, checked by that module's test,
+and the whole passes both gates of `ccsd_hessian/README.md`, "The close-out".
+**No derivative written out was found wrong. What was said of forming some of
+them was**, each corrected below:
+
+- **The coefficients of the like-index transformations** stand on both sides
+  of J and of Γ, so those two are quadratic in them, not linear (#6580).
+- **`λ^v` is not `ccsd_gradient::lambda::solve` with another source**: that
+  function makes the energy's right-hand side itself and takes no other. The
+  loop is `amplitudes`' own, over `residual::Point::transpose` (#6595).
+- **`E_weak`'s partials' tangents** are `pno::pao_energy_tangent`, here, and
+  not a function of `mp2_hessian::pno_adjoint` (#6581).
+- **The dropped pairs are not in the pair stage backwards, and are not without
+  a solve**: `pairs_adjoint` has none of them, `hessian_vector` adds `crude`'s
+  after the orbital stage, and `crude` makes the two Boys solves of a direction
+  over again (#6589, #6596, #6597).
+- **`(dᵀ d̄)^v` is symmetric in the whole pass alone.** In the interchange's,
+  at `λ^y = 0`, nothing makes it so (#6596).
+- **`⟨F̄, G^(x)[D^v]⟩` is not `mp2_hessian::fock`'s** as it is called here, but
+  `mp2_gradient::fock_gradient`'s at `D^v` (#6597).
+
+Two were only made whole: L's share of `X̄^v` (#6590), and the interchange's
+three products with their signs (#6599).
 
 | Here | In `ccsd_hessian` |
 |---|---|
 | "The amplitudes to first order" | `amplitudes`, over `residual`; a weak pair's, `energy` |
-| "The multipliers to first order" | `lambda`, over `residual` and `energy`; a weak pair's, `energy` |
+| "The multipliers to first order" | `lambda`, over `residual`, `energy` and `amplitudes`' loop; a weak pair's, `energy`; `E_weak`'s partials, `pno` |
 | "The residual to first order, both ways" | `own_terms`, `fock`, `ring`, `ring_adjoint`, `singles`, `dress`, put together by `residual` |
 | "The fitted blocks in the symmetric K frame" | `blocks` |
 | "The spaces to first order" | `spaces`; the two cuts, `pno`; the forward pair stage as a whole, `pair_stage` |
 | "The two like-index transformations to first order" | `transform_vv`; the orbital stage as a whole, `orbital_stage` and `orbitals_adjoint` |
-| "The pair stage backwards, to first order" | `pairs_adjoint`; the dropped pairs, `crude` |
+| "The pair stage backwards, to first order" | `pairs_adjoint`; the dropped pairs, `crude`, added by `hessian_vector` |
 | "One direction" | `hessian_vector`; every coordinate, `hessian`, against `goldens` |
 | "The interchange" | `interchange` |
 | the finite differences | `harness` |
+| the frequencies against canonical, the thresholds, the cost | `dlpno_ccsd_hessian_study` |
 
 ### What is differentiated twice in CCSD
 
@@ -1249,8 +1281,11 @@ operator the Λ equations iterate, never formed. `t_ii^v` is symmetric.
     Jᵀ λ^v = −s^v,   s^v = (∂E_CCSD/∂t)^v + (Jᵀ)^v λ,
 
 `s^v` at fixed λ with everything else moving, `t^v` and `t_w^v` included. It
-is `ccsd_gradient::lambda::solve` with that source. `Λ_ii^v` is symmetric
-and the source takes `sym(t̄_ii^v)`. A weak pair's multiplier obeys
+is solved by the loop that solves for `t^v`, `Jᵀ` being
+`ccsd_gradient::residual::Point::transpose`: `ccsd_gradient::lambda::solve`
+takes no right-hand side but the energy's. `Λ_ii^v` is symmetric
+and the solve takes `sym(t̄_ii^v)`; `source` leaves it as it falls, since a
+symmetric `t_ii^x` reads that part alone. A weak pair's multiplier obeys
 `f λ_w + λ_w f − (F_ii + F_jj) λ_w = −t̄_w`, so
 
     λ_w^v = −[t̄_w^v + f^v λ_w + λ_w f^v − (F_ii^v + F_jj^v) λ_w] / Δ,
@@ -1264,7 +1299,10 @@ after `λ^v`, which `t̄_w^v` reads. Its adjoints move by the product rule,
     t̄_i^v = (2 − δ) (L[K^v] t_j + L[K] t_j^v),   and t̄_j^v likewise.
 
 `E_weak` is stationary in its own PAO amplitudes, and its partials' tangents
-are `mp2_hessian::pno_adjoint`'s.
+are `pno::pao_energy_tangent`'s, `T̃` and D the contravariant amplitudes and the
+density of its T:
+
+    K̄^v = 2 T̃^v,   φ̄^v = D^v,   F̄_ii^v = F̄_jj^v = −2 ⟨T̃^v, T⟩.
 
 ### The residual to first order, both ways
 
@@ -1282,7 +1320,8 @@ solve, no denominator. Three rules keep it short:
       M^{C,v}_k = Σ_l (S₁ t_ilᵀ S₂ E S₄ᵀ)^v,   five factors, each moved once.
 
   At a (k, l) the products up to a moved factor are shared, so `ring`'s
-  tangent is a small multiple of `ring`, not five of it. The reverse's
+  tangent is 3 times `ring`'s products with everything moving and 2 in t
+  alone, not five; the reverse's tangent is 2.6 times the reverse. The reverse's
   `M̄^{C,v} = Y^v t_jkᵀ + Y t_jk^vᵀ` is carried with `M̄^C` in the same nest.
 - **A function linear in an argument** is called again with that argument's
   tangent in its place.
@@ -1294,7 +1333,9 @@ solve, no denominator. Three rules keep it short:
 `J x`), and the tangent of `residual::Point::transpose` and `adjoint` along
 λ, t and every input. **The Coulomb vector** `X_K = Σ_mc (m c|K) t_m^c` moves
 by both factors and couples every pair to every LMO in both; its reverse
-starts from `X̄^v = 2 Σ (L⁻ᵀ j̄)^v`.
+starts from `X̄^v = 2 Σ (L⁻ᵀ j̄)^v`, in which L moves too:
+
+    X̄^v = 2 Σ L⁻ᵀ (j̄^v − L^vᵀ L⁻ᵀ j̄),   over every fitted set.
 
 ### The fitted blocks in the symmetric K frame
 
@@ -1360,7 +1401,13 @@ moves added is a difference of `Q t Qᵀ`.
 and C_K's the same, `I^v = (μν|K)^v` from `mp2_hessian::geometry`. An element
 outside a map has no first-order value. Backwards, "The two new
 transformations" is linear in each of `X̄` and `I_K`, one replaced at a time,
-and in the coefficients `C̄` is linear and Γ quadratic, as J is. `orbital_stage` is `mp2_hessian::orbital_stage`
+and in the coefficients `C̄` is linear and Γ quadratic, as J is. A function f
+at most quadratic in C has
+
+    f'(C; C^v) = [f(C + s C^v) − f(C − s C^v)] / 2s
+
+exactly at any s, so the coefficients' part is two calls of the function, not
+a mixed product written again. `orbital_stage` is `mp2_hessian::orbital_stage`
 and these two; `orbitals_adjoint` adds all three transformations' `C̄_loc^v`,
 `P̃̄^v` and `Γ^v` before the projector and the localization, each met once.
 
@@ -1378,17 +1425,25 @@ added through `mp2_hessian::pno_adjoint`, and
 each `subspace` over its own gap, one `density` for their sum, then
 `mp2_hessian::domain_adjoint`. `(dᵀ d̄)^v` and `(d_iᵀ d̄_i)^v` are symmetric
 only at converged `t^v` and `λ^v`, which is what makes them the check of
-both solves. **The dropped pairs** are a frozen MP2 problem of their own over
-the crude maps, and `crude` is `mp2_hessian`'s stages with no partner, no
-PNO and no solve, added to the rest before the geometry.
+both solves; at `λ^v` left out, the interchange's pass, they are not, and are
+reported and not held. **The dropped pairs** are a frozen MP2 problem of their
+own over the crude maps and no part of `pairs_adjoint`: `crude` is
+`mp2_hessian`'s stages, the orbital one and the localization's two solves with
+them, with no partner, no PNO and so no amplitude to solve for. Its
+`FrozenAdjoint^v` is added to `orbitals_adjoint`'s, before the orbital
+multipliers and the geometry.
 
 ### Reused from `mp2_hessian`
 
 Called as they are: `geometry` (the integrals' derivatives along v),
-`explicit` and `fock` (the final contraction), `orbital_response`, `relax`,
+`explicit` and `fock`'s second derivatives (the final contraction),
+`orbital_response`, `relax`,
 `localize`, `localize_adjoint`, `projector`, `domain`, `domain_adjoint`,
 `local_fit` (the MP2 exchange block the PNOs are made from), `transform`,
-`subspace`, `pno`, `pno_adjoint`, and `harness`'s directions and stencils.
+`subspace`, `pno`, `pno_adjoint`, `hessian`'s frequencies, and `harness`'s
+directions and stencils. `⟨F̄^v, F^(x)[D]⟩` and `⟨F̄, G^(x)[D^v]⟩` are
+`mp2_gradient::fock_gradient` twice, where `mp2_hessian` reads both from
+matrices its references hold privately.
 Everything past the pair and orbital stages sees one `FrozenAdjoint` and its
 tangent, whatever method they came from.
 
@@ -1402,9 +1457,13 @@ adjoints and their tangents in it, one pass:
 | the coupled-perturbed equations | `U^v` | `host_scf`'s `cphf` |
 | the Boys response | the LMOs' turn κ | `boys::solve` |
 | the first-order amplitudes | `t^v` | J, `residual`'s tangent in t |
-| the first-order multipliers | `λ^v` | Jᵀ, `ccsd_gradient::lambda::solve` |
+| the first-order multipliers | `λ^v` | Jᵀ, `ccsd_gradient`'s `residual::Point::transpose` |
 | the first-order Boys multipliers | the localization's `z^v` | `boys::solve` |
 | the first-order orbital multipliers | the SCF's `z^v` | `host_scf`'s `cphf` |
+
+`t^v` and `λ^v` stop at a norm of 1e-12, the Boys solves at 1e-11 of their
+right-hand sides and the two `cphf` ones at a largest element of 1e-10. Where
+pairs are dropped `crude` makes the two Boys solves again, over the same LMOs.
 
 ### The interchange
 
@@ -1422,10 +1481,18 @@ and both z's right-hand sides among them, the whole of what is left out is
     H_xy += Σ_i ⟨s_i^y, t_i^x⟩ + Σ_{p strong} ⟨s_p^y, t_p^x⟩,
 
 `s^y` the source of "The multipliers to first order"; the two z's follow as
-in `mp2_hessian::interchange`, from right-hand sides made at that `λ^y = 0`.
+in `mp2_hessian::interchange`, from right-hand sides made at that `λ^y = 0`,
+the kept and the dropped pairs' `r_loc^y` added. With the signs of "The solves
+of one direction",
+
+    H_xy = H_xy[λ^y = z_loc^y = z^y = 0]
+         + Σ_i ⟨s_i^y, t_i^x⟩ + Σ_{p strong} ⟨s_p^y, t_p^x⟩
+         − ⟨r_loc^y, κ^x⟩ + ⟨r^y, U_vo^x⟩.
+
 This is 2n + 1 in t and 2n + 2 in λ: the whole matrix takes `U^x`, κ and
 `t^x` of every coordinate, three solves each and not six, and zero-order λ
-and z.
+and z. The weak pairs' multipliers and the core-valence ones are closed forms
+and stay in the first term.
 
 ### What drops in CCSD
 
@@ -1433,7 +1500,8 @@ and z.
   L's derivative are zero at each displaced point, as `R = 0` and
   `∂L/∂t = 0` hold there. The gradient drops them and so does its derivative.
 - **The antisymmetric parts** of `dᵀ d̄`, `d_iᵀ d̄_i`, a domain's `T_Dᵀ M` and
-  M of the fitted blocks: zero along the path, computed and checked.
+  M of the fitted blocks: zero along the path, computed and checked, the first
+  three not at a `λ^v` left out.
 - **`F_ia`**, which is zero at every displaced SCF and is no input.
 - **No second-order quantity** (`t^{xy}`, `λ^{xy}`, `U^{xy}`) appears.
 
@@ -1441,8 +1509,12 @@ and z.
 
 - **The gaps are squared**, `1/(n_a − n_x)²`, and the singles spaces are cut
   deeper than any pair's: 5.9e-9 on h2o_dimer and 1.4e-9 on butane at the
-  defaults, where the MP2 Hessian's pairs meet 3.9e-8 and 2.5e-8. A
+  defaults, where the pairs' own are 3.9e-8 and 2.5e-8. A
   difference taken as the reference feels it first; 1e-3 bohr is the step.
+  And a tighter cut has smaller gaps: at `t_cut_pno` 1e-8 h2o_dimer's Hessian
+  is 3.5e-3 from canonical where the default's is 4.2e-4
+  (`ccsd_hessian/notes/study.md`), for which they are the likely cause and
+  were not shown to be it.
 - **Four solves stand on each other**: `λ^v` reads `t^v`, both read t and λ.
   An error in t at 1e-12 is one of 1e-12 over the smallest Δ in `t^v`; each
   is stopped at 1e-12.
