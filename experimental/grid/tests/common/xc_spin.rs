@@ -218,3 +218,15 @@ pub fn swapped(xc: XcSpin) -> XcSpin {
         vsigma: [bb, ab, aa],
     }
 }
+
+/// [`swapped`], of the second partials.
+pub fn swapped2(xc: XcSpin2) -> XcSpin2 {
+    let [aa, ab, bb] = xc.v2rho2;
+    let [a_aa, a_ab, a_bb, b_aa, b_ab, b_bb] = xc.v2rhosigma;
+    let [aa_aa, aa_ab, aa_bb, ab_ab, ab_bb, bb_bb] = xc.v2sigma2;
+    XcSpin2 {
+        v2rho2: [bb, ab, aa],
+        v2rhosigma: [b_bb, b_ab, b_aa, a_bb, a_ab, a_aa],
+        v2sigma2: [bb_bb, ab_bb, aa_bb, ab_ab, aa_ab, aa_aa],
+    }
+}
