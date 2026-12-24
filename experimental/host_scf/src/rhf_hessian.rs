@@ -63,6 +63,10 @@
 //! Hessian is wrong with no sign of it. The same holds for an SCF on
 //! another `core` than [`crate::rhf::core_hamiltonian`]'s, whose fixed term
 //! is passed the same way.
+//!
+//! **The response part is shared** with [`crate::uhf_hessian`]: it is written
+//! over `N` `Channel`s, each its own orbitals and Fock matrix, coupled by
+//! the `Equations` alone. Here `N = 1` and an orbital holds 2 electrons.
 
 use contracts::debug_requires;
 use faer::{Mat, MatRef};
@@ -135,69 +139,167 @@ pub fn rhf_hessian(
 ) -> Result<NuclearHessian> {
     let n3 = 3 * molecule.natoms() as usize;
     let weighted = energy_weighted(&scf.density, &scf.fock);
-    let one_electron = {
-        let t = kinetic_hessian(basis, &scf.density);
-        let v = potential_en_hessian(basis, &point_charges(molecule), &scf.density);
-        let s = overlap_hessian(basis, &weighted);
-        let tv = t.iter().zip(&v);
-        tv.zip(&s).map(|((t, v), s)| t + v - s).collect()
-    };
+    let one_electron = one_electron_hessian(molecule, basis, &scf.density, &weighted);
     let two = two_electron_hessian(basis, aux, &scf.fit, &scf.density, scf.exchange);
-    let mut first = FirstDerivatives::new(molecule, basis, aux, scf);
+    let mut first = FirstDerivatives::new(
+        molecule,
+        basis,
+        JkDerivative::new(basis, aux, &scf.fit, &scf.density, scf.exchange),
+        0.5 * scf.exchange,
+    );
     let (second, kernel) = match hook {
         Some(HessianHook { term, kernel }) => {
             let term = term(&scf.density);
             assert_eq!(term.second.len(), n3 * n3, "the hook's term is 3N × 3N");
-            first.add_potentials(&term.potentials);
+            first.add_potentials([&term.potentials]);
             (Some(term.second), kernel)
         }
         None => (None, None),
     };
-    let (response, iterations) = first.response(scf, kernel, options)?;
-    let terms = [
-        one_electron,
-        nuclear_repulsion_hessian(molecule),
-        two.coulomb,
-        two.exchange,
-        response,
-    ];
-    let total = (0..n3 * n3)
-        .map(|at| terms.iter().chain(&second).map(|t| t[at]).sum())
-        .collect();
-    Ok(NuclearHessian {
-        total,
-        terms,
-        hook: second,
-        iterations,
-    })
+    let channel = Channel {
+        c: &scf.c,
+        orbital_energies: &scf.orbital_energies,
+        density: &scf.density,
+        fock: &scf.fock,
+        occupied: scf.occupied,
+        occupation: 2.0,
+    };
+    let mut equations = Restricted {
+        scf,
+        kernel,
+        options,
+    };
+    let (response, iterations) = first.response(&[channel], &mut equations)?;
+    let nuclear = nuclear_repulsion_hessian(molecule);
+    let terms = [one_electron, nuclear, two.coulomb, two.exchange, response];
+    Ok(NuclearHessian::of_terms(terms, second, iterations))
 }
 
-/// `S^R` and `F^R` for every nuclear coordinate, each column-major
-/// `nao × nao`, one coordinate after another.
-struct FirstDerivatives {
+impl NuclearHessian {
+    /// The terms and the `hook`'s second derivative, summed.
+    pub(crate) fn of_terms(
+        terms: [Vec<f64>; 5],
+        hook: Option<Vec<f64>>,
+        iterations: Vec<usize>,
+    ) -> NuclearHessian {
+        let total = (0..terms[0].len())
+            .map(|at| terms.iter().chain(&hook).map(|t| t[at]).sum())
+            .collect();
+        NuclearHessian {
+            total,
+            terms,
+            hook,
+            iterations,
+        }
+    }
+}
+
+/// `Σ D h^RQ − Σ W S^RQ`, `W` the energy-weighted density `weighted`.
+pub(crate) fn one_electron_hessian(
+    molecule: &Molecule,
+    basis: &BasisSet,
+    density: &[f64],
+    weighted: &[f64],
+) -> Vec<f64> {
+    let t = kinetic_hessian(basis, density);
+    let v = potential_en_hessian(basis, &point_charges(molecule), density);
+    let s = overlap_hessian(basis, weighted);
+    let tv = t.iter().zip(&v);
+    tv.zip(&s).map(|((t, v), s)| t + v - s).collect()
+}
+
+/// The orbitals that respond together: a closed shell's, or one spin's of a
+/// UHF.
+pub(crate) struct Channel<'a> {
+    /// The orbitals, column-major `nao × nmo`, the occupied ones first.
+    pub(crate) c: &'a [f64],
+    pub(crate) orbital_energies: &'a [f64],
+    /// `D = n C_occ C_occᵀ`, `n` the `occupation`.
+    pub(crate) density: &'a [f64],
+    pub(crate) fock: &'a [f64],
+    pub(crate) occupied: usize,
+    /// The electrons an occupied orbital holds, 2 or a spin's 1.
+    pub(crate) occupation: f64,
+}
+
+/// The SCF's coupled-perturbed equations over its `N` channels, the caller's
+/// kernel in both parts: all the response part reads of an SCF beside its
+/// channels.
+pub(crate) trait Equations<const N: usize> {
+    /// `(G + k)[∂D]` of each channel, `∂D` a matrix for each.
+    fn fock_response(&mut self, densities: [&[f64]; N]) -> [Vec<f64>; N];
+
+    /// The solutions of `H U = b` for each `b` of `right`.
+    fn solve(&mut self, right: &[[Vec<f64>; N]]) -> Result<Solved<N>>;
+}
+
+/// Each right-hand side's response densities `δD[U]`, a matrix for each
+/// channel, and the products it took.
+pub(crate) type Solved<const N: usize> = (Vec<[Vec<f64>; N]>, Vec<usize>);
+
+/// The closed shell's [`Equations`], [`crate::cphf`]'s.
+struct Restricted<'a, 'k> {
+    scf: &'a Scf,
+    kernel: Option<&'a mut Kernel<'k>>,
+    options: &'a cphf::Options,
+}
+
+impl Equations<1> for Restricted<'_, '_> {
+    fn fock_response(&mut self, [d]: [&[f64]; 1]) -> [Vec<f64>; 1] {
+        let mut f = two_electron(&self.scf.fit, d, self.scf.exchange).0;
+        if let Some(kernel) = self.kernel.as_mut() {
+            let response = kernel(d);
+            assert_eq!(response.len(), f.len(), "the kernel's matrix is nao × nao");
+            add(&mut f, &response);
+        }
+        [f]
+    }
+
+    fn solve(&mut self, right: &[[Vec<f64>; 1]]) -> Result<Solved<1>> {
+        let right: Vec<&[f64]> = right.iter().map(|[b]| b.as_slice()).collect();
+        let kernel = self.kernel.as_deref_mut();
+        let solved = solve_right_hand_sides(self.scf, &right, kernel, self.options)?;
+        let densities = solved.densities.into_iter().map(|d| [d]).collect();
+        Ok((densities, solved.iterations))
+    }
+}
+
+/// `S^R` and each of `N` channels' `F^R` for every nuclear coordinate, each
+/// column-major `nao × nao`, one coordinate after another.
+pub(crate) struct FirstDerivatives<const N: usize> {
     /// `nao²`.
     size: usize,
     overlap: Vec<f64>,
-    fock: Vec<f64>,
+    fock: [Vec<f64>; N],
 }
 
-impl FirstDerivatives {
-    fn new(molecule: &Molecule, basis: &BasisSet, aux: &BasisSet, scf: &Scf) -> FirstDerivatives {
-        let size = scf.density.len();
+impl<const N: usize> FirstDerivatives<N> {
+    /// `F^R = h^R + ∂J − scale ∂K`, `two` with a `∂K` for each channel, or
+    /// none at no exchange.
+    pub(crate) fn new(
+        molecule: &Molecule,
+        basis: &BasisSet,
+        mut two: JkDerivative<'_>,
+        scale: f64,
+    ) -> FirstDerivatives<N> {
+        let size = (basis.nao_sphe() as usize).pow(2);
         let atoms = molecule.natoms() as usize;
         let matrices = || vec![0.0; 3 * atoms * size];
-        let (mut overlap, mut fock, mut potential) = (matrices(), matrices(), matrices());
+        let (mut overlap, mut shared, mut potential) = (matrices(), matrices(), matrices());
         overlap_derivative_into(basis, 0..atoms, &mut overlap);
-        kinetic_derivative_into(basis, 0..atoms, &mut fock);
+        kinetic_derivative_into(basis, 0..atoms, &mut shared);
         let charges = point_charges(molecule);
         potential_en_derivative_into(basis, &charges, 0..atoms, &mut potential);
-        add(&mut fock, &potential);
-        let mut two = JkDerivative::new(basis, aux, &scf.fit, &scf.density, scf.exchange);
-        for (x, f) in fock.chunks_exact_mut(size).enumerate() {
-            let g = two.at(x);
-            add(f, &g.j);
-            for (f, k) in f.iter_mut().zip(g.k.iter().flatten()) {
-                *f -= 0.5 * scf.exchange * k;
+        add(&mut shared, &potential);
+        let mut fock = std::array::from_fn(|_| shared.clone());
+        for x in 0..3 * atoms {
+            let (j, k) = two.parts(x);
+            for (channel, fock) in fock.iter_mut().enumerate() {
+                let f = &mut fock[x * size..][..size];
+                add(f, &j);
+                for (f, k) in f.iter_mut().zip(k.get(channel).into_iter().flatten()) {
+                    *f -= scale * k;
+                }
             }
         }
         FirstDerivatives {
@@ -207,94 +309,119 @@ impl FirstDerivatives {
         }
     }
 
-    /// Adds a caller's `∂V/∂R` to `F^R`.
-    fn add_potentials(&mut self, potentials: &[Vec<f64>]) {
-        let matrices = self.fock.chunks_exact_mut(self.size);
-        assert_eq!(potentials.len(), matrices.len(), "one ∂V/∂R a coordinate");
-        for (f, v) in matrices.zip(potentials) {
-            assert_eq!(v.len(), f.len(), "the hook's ∂V/∂R is nao × nao");
-            add(f, v);
+    /// Adds a caller's `∂V/∂R` of each channel to its `F^R`.
+    pub(crate) fn add_potentials(&mut self, potentials: [&[Vec<f64>]; N]) {
+        for (fock, potentials) in self.fock.iter_mut().zip(potentials) {
+            let matrices = fock.chunks_exact_mut(self.size);
+            assert_eq!(potentials.len(), matrices.len(), "one ∂V/∂R a coordinate");
+            for (f, v) in matrices.zip(potentials) {
+                assert_eq!(v.len(), f.len(), "the hook's ∂V/∂R is nao × nao");
+                add(f, v);
+            }
         }
     }
 
-    /// The response part, `3N × 3N`, with the caller's `kernel`, and the
-    /// products each coordinate took.
-    fn response(
-        &self,
-        scf: &Scf,
-        mut kernel: Option<&mut Kernel<'_>>,
-        options: &cphf::Options,
-    ) -> Result<(Vec<f64>, Vec<usize>)> {
-        let (nao, nmo, nocc) = (self.size.isqrt(), scf.nmo(), scf.occupied);
-        let c = view(&scf.c, nao, nmo);
-        let (occupied, virtual_) = (c.subcols(0, nocc), c.subcols(nocc, nmo - nocc));
-        // `(G + k)[δD]`.
-        let g = |d: &[f64], kernel: &mut Option<&mut Kernel<'_>>| {
-            let mut f = two_electron(&scf.fit, d, scf.exchange).0;
-            if let Some(kernel) = kernel.as_mut() {
-                let response = kernel(d);
-                assert_eq!(response.len(), f.len(), "the kernel's matrix is nao × nao");
-                add(&mut f, &response);
-            }
-            f
-        };
+    /// `S^R` at coordinate `x`.
+    fn overlap(&self, x: usize) -> &[f64] {
+        &self.overlap[x * self.size..][..self.size]
+    }
 
-        let coordinates = || {
-            let overlaps = self.overlap.chunks_exact(self.size);
-            overlaps.zip(self.fock.chunks_exact(self.size))
-        };
-        let mut right = Vec::new();
-        let mut occupied_parts = Vec::new();
-        for (s, f) in coordinates() {
-            let s_occupied = square(s) * occupied;
-            let s_oo = occupied.transpose() * &s_occupied;
-            let d_oo = to_vec((occupied * s_oo * occupied.transpose() * -2.0).as_ref());
-            let mut df = g(&d_oo, &mut kernel);
-            add(&mut df, f);
-            let by_fock = virtual_.transpose() * square(&df) * occupied;
-            let by_overlap = virtual_.transpose() * s_occupied;
-            let b = Mat::from_fn(nmo - nocc, nocc, |a, i| {
-                scf.orbital_energies[i] * by_overlap[(a, i)] - by_fock[(a, i)]
-            });
-            right.push(to_vec(b.as_ref()));
-            occupied_parts.push(d_oo);
+    /// Each channel's `F^R` at coordinate `x`.
+    fn fock(&self, x: usize) -> [&[f64]; N] {
+        self.fock
+            .each_ref()
+            .map(|f| &f[x * self.size..][..self.size])
+    }
+
+    /// The response part, `3N × 3N`, a sum over the `channels` that
+    /// `equations` couples, and the products each coordinate took.
+    pub(crate) fn response(
+        &self,
+        channels: &[Channel<'_>; N],
+        equations: &mut impl Equations<N>,
+    ) -> Result<(Vec<f64>, Vec<usize>)> {
+        let n3 = self.overlap.len() / self.size;
+        let mut right = Vec::with_capacity(n3);
+        let mut responses = Vec::with_capacity(n3);
+        for x in 0..n3 {
+            let s = self.overlap(x);
+            let d_oo = channels.each_ref().map(|c| c.occupied_response(s));
+            let df = self.fock_response(x, &d_oo, equations);
+            right.push(std::array::from_fn(|c| {
+                channels[c].right_hand_side(s, &df[c])
+            }));
+            responses.push(d_oo);
         }
-        let right: Vec<&[f64]> = right.iter().map(Vec::as_slice).collect();
-        let solved = solve_right_hand_sides(scf, &right, kernel.as_deref_mut(), options)?;
+        let (solved, iterations) = equations.solve(&right)?;
 
         // Column Q of the matrix: every R's integrals with Q's response.
-        let n3 = right.len();
         let mut out = vec![0.0; n3 * n3];
-        let responses = occupied_parts.iter().zip(&solved.densities);
-        for (q, ((d_oo, d_ov), (_, f))) in responses.zip(coordinates()).enumerate() {
-            let mut dd = d_oo.clone();
-            add(&mut dd, d_ov);
-            let mut df = g(&dd, &mut kernel);
-            add(&mut df, f);
-            let dw = weighted_response(
-                square(&scf.density),
-                square(&scf.fock),
-                square(&dd),
-                square(&df),
-            );
-            for (r, (s, f)) in coordinates().enumerate() {
-                out[r * n3 + q] = trace_product(&dd, f) - trace_product(&dw, s);
+        for (q, (mut dd, d_ov)) in responses.into_iter().zip(&solved).enumerate() {
+            for (dd, d_ov) in dd.iter_mut().zip(d_ov) {
+                add(dd, d_ov);
+            }
+            let df = self.fock_response(q, &dd, equations);
+            for (c, channel) in channels.iter().enumerate() {
+                let dw = channel.weighted_response(&dd[c], &df[c]);
+                for r in 0..n3 {
+                    out[r * n3 + q] += trace_product(&dd[c], self.fock(r)[c])
+                        - trace_product(&dw, self.overlap(r));
+                }
             }
         }
-        Ok((out, solved.iterations))
+        Ok((out, iterations))
+    }
+
+    /// Each channel's `∂F = F^x + (G + k)[∂D]`.
+    fn fock_response(
+        &self,
+        x: usize,
+        densities: &[Vec<f64>; N],
+        equations: &mut impl Equations<N>,
+    ) -> [Vec<f64>; N] {
+        let mut df = equations.fock_response(densities.each_ref().map(Vec::as_slice));
+        for (df, f) in df.iter_mut().zip(self.fock(x)) {
+            add(df, f);
+        }
+        df
     }
 }
 
-/// `∂W = ½ (∂D F D + D F ∂D + D ∂F D)`.
-fn weighted_response(
-    d: MatRef<'_, f64>,
-    f: MatRef<'_, f64>,
-    dd: MatRef<'_, f64>,
-    df: MatRef<'_, f64>,
-) -> Vec<f64> {
-    let by_density = dd * f * d;
-    let by_fock = d * df * d;
-    to_vec(((&by_density + by_density.transpose() + by_fock) * 0.5).as_ref())
+impl Channel<'_> {
+    /// `C_occ` and `C_vir`.
+    fn orbitals(&self) -> (MatRef<'_, f64>, MatRef<'_, f64>) {
+        let (nmo, nocc) = (self.orbital_energies.len(), self.occupied);
+        let c = view(self.c, self.c.len() / nmo, nmo);
+        (c.subcols(0, nocc), c.subcols(nocc, nmo - nocc))
+    }
+
+    /// `∂D_oo = −n C_occ S^Q_oo C_occᵀ` of the overlap's derivative `s`.
+    fn occupied_response(&self, s: &[f64]) -> Vec<f64> {
+        let (occupied, _) = self.orbitals();
+        let s_oo = occupied.transpose() * (square(s) * occupied);
+        to_vec((occupied * s_oo * occupied.transpose() * -self.occupation).as_ref())
+    }
+
+    /// `−C_virᵀ ∂F C_occ + C_virᵀ S^Q C_occ ε_occ`, column-major
+    /// `nvir × nocc`, `df = F^Q + (G + k)[∂D_oo]`.
+    fn right_hand_side(&self, s: &[f64], df: &[f64]) -> Vec<f64> {
+        let (occupied, virtual_) = self.orbitals();
+        let by_fock = virtual_.transpose() * square(df) * occupied;
+        let by_overlap = virtual_.transpose() * (square(s) * occupied);
+        let b = Mat::from_fn(virtual_.ncols(), occupied.ncols(), |a, i| {
+            self.orbital_energies[i] * by_overlap[(a, i)] - by_fock[(a, i)]
+        });
+        to_vec(b.as_ref())
+    }
+
+    /// `∂W = (1/n) (∂D F D + D F ∂D + D ∂F D)`.
+    fn weighted_response(&self, dd: &[f64], df: &[f64]) -> Vec<f64> {
+        let (d, f) = (square(self.density), square(self.fock));
+        let by_density = square(dd) * f * d;
+        let by_fock = d * square(df) * d;
+        let sum = &by_density + by_density.transpose() + by_fock;
+        to_vec((sum * (1.0 / self.occupation)).as_ref())
+    }
 }
 
 /// A column-major `nao × nao` matrix.
@@ -304,7 +431,7 @@ fn square(m: &[f64]) -> MatRef<'_, f64> {
 }
 
 /// `a += b`.
-fn add(a: &mut [f64], b: &[f64]) {
+pub(crate) fn add(a: &mut [f64], b: &[f64]) {
     for (a, b) in a.iter_mut().zip(b) {
         *a += b;
     }

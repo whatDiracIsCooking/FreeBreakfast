@@ -27,7 +27,7 @@
 //! (`fb_integrals_host::df_metric_hessian::metric_derivative_into`), which
 //! is antisymmetric.
 //!
-//! **The size.** One tensor for `C`, one for `D C`, one for the coordinate
+//! **The size.** One tensor for `C`, one for `D C` (one a spin for a UHF), one for the coordinate
 //! at hand and `4 naux²` for the metric; nothing grows with `3N`.
 
 use contracts::debug_requires;
@@ -64,8 +64,9 @@ pub struct JkDerivative<'a> {
     fitted: Vec<f64>,
     /// The density over the packed pairs, off-diagonal elements doubled.
     packed: Vec<f64>,
-    /// `D C_P`, `nao × nao` for each `P` in turn; empty with no exchange.
-    half: Vec<f64>,
+    /// `D C_P`, `nao × nao` for each `P` in turn, of each density K is taken
+    /// of; none with no exchange.
+    half: Vec<Vec<f64>>,
     /// `Z` of the coordinate at hand.
     z: Vec<f64>,
 }
@@ -87,14 +88,25 @@ impl<'a> JkDerivative<'a> {
         density: &[f64],
         exchange: f64,
     ) -> JkDerivative<'a> {
+        let exchanged: &[&[f64]] = if exchange == 0.0 { &[] } else { &[density] };
+        JkDerivative::of_densities(basis, aux, fit, density, exchanged)
+    }
+
+    /// J of the total `density`, K of each of `exchanged`: a UHF's two spins'.
+    pub(crate) fn of_densities(
+        basis: &'a BasisSet,
+        aux: &'a BasisSet,
+        fit: &Fit,
+        density: &[f64],
+        exchanged: &[&[f64]],
+    ) -> JkDerivative<'a> {
         let fit = FitDerivative::new(basis, aux, fit);
         let (nao, naux) = (fit.nao, fit.naux);
         let packed = pair_weighted(nao, density);
         let c = view(&fit.c, naux, packed.len());
         let fitted = to_vec((c * view(&packed, packed.len(), 1)).as_ref());
-        let mut half = Vec::new();
-        if exchange != 0.0 {
-            half.resize(nao * nao * naux, 0.0);
+        let half = exchanged.iter().map(|density| {
+            let mut half = vec![0.0; nao * nao * naux];
             let d = view(density, nao, nao);
             half.par_chunks_exact_mut(nao * nao)
                 .enumerate()
@@ -104,7 +116,9 @@ impl<'a> JkDerivative<'a> {
                     let slice = view(&slice, nao, nao);
                     matmul(out, Accum::Replace, d, slice, 1.0, Par::Seq);
                 });
-        }
+            half
+        });
+        let half = half.collect();
         JkDerivative {
             z: vec![0.0; fit.c.len()],
             fit,
@@ -118,12 +132,16 @@ impl<'a> JkDerivative<'a> {
     #[debug_requires(lt!(coordinate, self.fit.coordinates()), "coordinate is one of the molecule's")]
     #[must_use]
     pub fn at(&mut self, coordinate: usize) -> Derivative {
+        let (j, mut k) = self.parts(coordinate);
+        Derivative { j, k: k.pop() }
+    }
+
+    /// `∂J`, and the `∂K` of each density K is taken of, in their order.
+    pub(crate) fn parts(&mut self, coordinate: usize) -> (Vec<f64>, Vec<Vec<f64>>) {
         self.fit.tensor_into(coordinate, 0.5, &mut self.z);
         let z = &self.z;
-        Derivative {
-            j: self.coulomb(z),
-            k: (!self.half.is_empty()).then(|| self.exchange(z)),
-        }
+        let k = self.half.iter().map(|half| self.exchange(z, half));
+        (self.coulomb(z), k.collect())
     }
 
     fn coulomb(&self, z: &[f64]) -> Vec<f64> {
@@ -144,10 +162,9 @@ impl<'a> JkDerivative<'a> {
     }
 
     /// Summed by [`CHUNK`]s of fitting functions, in order, as `jk`'s K.
-    fn exchange(&self, z: &[f64]) -> Vec<f64> {
+    fn exchange(&self, z: &[f64], half: &[f64]) -> Vec<f64> {
         let (n, naux) = (self.fit.nao, self.fit.naux);
-        let partials: Vec<Mat<f64>> = self
-            .half
+        let partials: Vec<Mat<f64>> = half
             .par_chunks(CHUNK * n * n)
             .enumerate()
             .map(|(chunk, halves)| {
