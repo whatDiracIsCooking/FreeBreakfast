@@ -432,7 +432,8 @@ one-hot weights takes its own (#3361):
   × 2 ρ_r, rotation rows × 2 (ρ_r − ρ_s)).
 
 ρ is a mixture here (entries ≥ 0, summing to 1); a ρ with a negative entry
-is refused, `InvalidConfig`. And **ζ's term** joins ("The Z terms"). The
+is refused, `InvalidConfig`. A coupling's W^PQ, of trace 0, takes Σ_s ρ_s
+of the one-hot shares; a sum off 0 is refused the same way. And **ζ's term** joins ("The Z terms"). The
 product is the QD product at W along each t, the skeleton `adjoint_xy` at
 E^corr[W] + Φ^SA's adjoint, and τκ, κκ and the κ_oo rows the single
 state's at that adjoint.

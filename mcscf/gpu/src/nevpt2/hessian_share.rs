@@ -30,8 +30,14 @@
 //! rotation rows times 2 (ρ_r − ρ_s), the rows'
 //! [`RelaxedHessian::apply_coupled_with`] leaves out; the right-hand side
 //! at ρ as `derivative` writes it at those weights, an equal pair of ρ's
-//! Θ row zero. ρ must be a mixture ([`mixture`]); only the crossing forms,
-//! out of scope, take another.
+//! Θ row zero. ρ must be a mixture ([`mixture`]).
+//!
+//! **A coupling's W^PQ** = ½ (R_P R_Qᵀ + R_Q R_Pᵀ) (`docs/nevpt2_cubic.md`,
+//! "A QD state", eq. hab) is symmetric of trace 0, so ρ = diag W^PQ has
+//! entries of either sign and the core's weight Σ ρ = 0, which no
+//! operator at ρ's RDMs holds (it takes the core at weight 1). Its share
+//! is Σ_s ρ_s of the one-hot pieces' ([`coupling`]), each a mixture's,
+//! the dynamic mix's path (`docs/nevpt2_hessian.md`, "Dynamic weights").
 //!
 //! **At one-hot ρ = e_I, with x the CP columns alone**, the share is the
 //! CASSCF Hessian's root I's `exy`, `lxlambda_lambda` and `root_hessian`
@@ -90,6 +96,56 @@ pub fn mixture(rho: &[f64]) -> Status {
         )));
     }
     Ok(())
+}
+
+/// The share at a coupling's ρ (the module's "A coupling's W^PQ"):
+/// Σ_s ρ_s `piece(e_s)` over the s with ρ_s ≠ 0, `piece` the share at the
+/// one-hot ρ = e_s, `n × n`, which [`share`] gives at that root's
+/// operator. A mixture's ρ is [`share`]'s alone.
+///
+/// ```
+/// use fb_mcscf::nevpt2::hessian_share::coupling;
+///
+/// // A share linear in ρ: each piece is root s's 1 × 1 "share", s + 1.
+/// let piece = |e: &[f64]| Ok(Vec::from([e.iter().enumerate().map(|(s, w)| w * (s as f64 + 1.0)).sum()]));
+/// assert_eq!(coupling(&[0.5, 0.0, -0.5], 1, piece).unwrap(), [-1.0]);
+/// assert!(coupling(&[0.5, 0.3, 0.2], 1, piece).is_err());
+/// ```
+///
+/// # Errors
+/// `InvalidConfig` for a non-finite entry, naming it, or a sum off 0 by
+/// more than [`mixture`]'s 1e-12, naming it, before any piece; a piece's
+/// failure.
+///
+/// # Panics
+/// If a piece is not `n × n`.
+pub fn coupling(
+    rho: &[f64],
+    n: usize,
+    mut piece: impl FnMut(&[f64]) -> fb_core::error_handling::Result<Vec<f64>>,
+) -> fb_core::error_handling::Result<Vec<f64>> {
+    if let Some((r, w)) = rho.iter().enumerate().find(|(_, w)| !w.is_finite()) {
+        return Err(Error::config(format!(
+            "the QD Hessian's coupling share: ρ_{r} is {w:e}"
+        )));
+    }
+    let sum: f64 = rho.iter().sum();
+    if sum.abs() > SUM {
+        return Err(Error::config(format!(
+            "the QD Hessian's coupling share: ρ sums to {sum:e}, not 0 (a coupling's W^PQ has \
+             trace 0)"
+        )));
+    }
+    let mut got: Vec<f64> = (0..n * n).map(|_| 0.0).collect();
+    for (s, &w) in rho.iter().enumerate().filter(|(_, w)| **w != 0.0) {
+        let one_hot: Vec<f64> = (0..rho.len())
+            .map(|r| f64::from(u8::from(r == s)))
+            .collect();
+        let at = piece(&one_hot)?;
+        assert_eq!(at.len(), n * n, "root {s}'s piece is n × n");
+        got.iter_mut().zip(&at).for_each(|(g, p)| *g += w * p);
+    }
+    Ok(got)
 }
 
 /// `theta`, a value a pair that rotates at `weights` ([`rotating_pairs`])

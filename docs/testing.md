@@ -1681,6 +1681,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_one_root_functional_device.rs`: `the_functional_side_is_the_assemblys_parts_sc_and_pc`; representatives `pc_product_terms_along_one_line_are_the_straight_third`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_point_device.rs`: `the_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_product_terms_device.rs`: `pc_product_terms_are_the_straight_thirds`, `sc_product_terms_are_the_straight_thirds`, `pc_product_terms_over_two_lines_are_the_straight_thirds`; representatives `pc_product_terms_along_one_line_are_the_straight_third`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_qd_coupling_share_device.rs`: `a_couplings_share_is_the_polarization_of_its_states_mixtures`; representatives `the_cp_columns_alone_are_the_responses_columns`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_dynamic_b_device.rs`: `the_qd_dynamic_lagrangian_gradient_is_the_difference_at_the_check_geometries`; representatives `the_qd_dynamic_b_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_dynamic_point_device.rs`: `the_qd_dynamic_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_qd_dynamic_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_dynamic_scalars_device.rs`: `the_qd_dynamic_scalars_hold_their_guard`; representatives `the_qd_dynamic_scalars_guard_fails_on_a_changed_point`.
