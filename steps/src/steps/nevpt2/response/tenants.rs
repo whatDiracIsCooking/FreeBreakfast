@@ -341,7 +341,7 @@ pub(in crate::steps) fn integrals<'s, 'b, 'd: 'b>(
     let ni = n as i32;
     gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &h, ni, &c, ni, 0.0, hc, ni)?;
     gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, &c, ni, &*hc, ni, 0.0, h_mo, ni)?;
-    manager.transform(dims, basis, held, (c, n), (c, n), &mut h_b[..])?;
+    manager.transform(dims, basis, held, (c, n), (c, n), (None, &mut h_b[..]))?;
     match b_mo.into() {
         Some(b_mo) => Ok(turn_read!(held.gpu(GPU0).stream().upload(b_mo, h_b)?)?),
         None => Ok(h_b),

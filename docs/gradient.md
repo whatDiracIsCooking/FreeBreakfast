@@ -278,6 +278,14 @@ summed in another order (`integrals/gpu/tests/device/three_center_run_device.rs`
 on decapentaene and at g and l = 8). The partner's transform is the
 caller's, made once.
 
+**Their slabs in two parts.** `EriManager::transform` and
+`EriManager::fit` take each slab as its leading orbital rows on gpu0 and
+the rest on the host, `(None, host)` all on the host. The transform
+writes a batch's device rows on gpu0 by a `geam`, another GPU's through
+gpu0's pinned end; the fit solves the device columns on gpu0 alone. The
+slab and the fitted stores are the all-host call's, and each weight is,
+but for the order of its sum.
+
 ## The screen
 
 B's build is Schwarz-screened at `[eri] schwarz_threshold`: a dropped

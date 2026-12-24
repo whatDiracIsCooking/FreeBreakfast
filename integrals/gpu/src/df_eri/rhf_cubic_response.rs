@@ -544,7 +544,7 @@ impl EriManager {
         }
         {
             let mut h = stage;
-            self.transform(dims, basis, held, (c_o, o), (c_o, o), &mut h[..qoo])?;
+            self.transform(dims, basis, held, (c_o, o), (c_o, o), (None, &mut h[..qoo]))?;
             *passes += 1;
             let gpu = held.gpu(GPU0);
             let h = turn_read!(gpu.stream().upload(&mut c, h)?)?;
@@ -577,7 +577,14 @@ impl EriManager {
                 let k = zs.len();
                 let mut h = stage;
                 let lz = part(&lall, no * zs.start, no * k);
-                self.transform(dims, basis, held, (lz, k * o), (c_o, o), &mut h[..qoo * k])?;
+                self.transform(
+                    dims,
+                    basis,
+                    held,
+                    (lz, k * o),
+                    (c_o, o),
+                    (None, &mut h[..qoo * k]),
+                )?;
                 *passes += 1;
                 for zl in 0..k {
                     let y = &mut h[qoo * zl..][..qoo];

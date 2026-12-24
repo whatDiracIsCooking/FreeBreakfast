@@ -439,7 +439,7 @@ impl Step<Run> for Probe {
                 // columns, whose J and K are not read.
                 let n = s.dims.n_ao;
                 let mut host = out.h_b.take().expect("B's staging is home");
-                m.transform(&s.dims, &s.basis, held, left, right, &mut host)?;
+                m.transform(&s.dims, &s.basis, held, left, right, (None, &mut host))?;
                 out.h_b = Some(held.gpu(0).stream().upload(b, host)?.sync()?);
                 m.jk_derivative_and_transform(
                     &s.dims,

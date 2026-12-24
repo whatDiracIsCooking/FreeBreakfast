@@ -240,7 +240,7 @@ impl DfGradient {
             held,
             (part(&left, 0, n2), n),
             (c_occ, o),
-            &mut store[..len],
+            (None, &mut store[..len]),
         )?;
         let partner_width = manager.transform(
             dims,
@@ -248,7 +248,7 @@ impl DfGradient {
             held,
             (c_full, n),
             (c_occ, o),
-            &mut partner[..len],
+            (None, &mut partner[..len]),
         )?;
         drop(stage);
         // −2 Γ_Q,ia into the active-virtual block; for the Hessian, T and
@@ -269,7 +269,15 @@ impl DfGradient {
         };
         let fused = three_center_k.is_none();
         let mut resident = ResidentScratch::new(scratch, (0, 0));
-        manager.fit(dims, held, &mut resident, usize::MAX, store, &*partner, w_k)?;
+        manager.fit(
+            dims,
+            held,
+            &mut resident,
+            usize::MAX,
+            (None, store),
+            (None, &*partner),
+            w_k,
+        )?;
         // L⁻ᵀ T D̄ = S + 2 L⁻ᵀ Γ into the partner's first slab.
         if hessian {
             partner[..len].copy_from_slice(&store[..len]);

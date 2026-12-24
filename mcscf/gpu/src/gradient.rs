@@ -969,7 +969,7 @@ pub fn store(
     (store, partner): (&mut [f64], &mut [f64]),
 ) -> Status {
     let o = n_core + n_act;
-    manager.transform(dims, basis, held, (c_occ, o), (c_occ, o), partner)?;
+    manager.transform(dims, basis, held, (c_occ, o), (c_occ, o), (None, partner))?;
     store.fill(0.0);
     add_store(
         (partner, o),
@@ -1639,7 +1639,15 @@ impl Tenants<'_> {
             w: w_pq,
             ..
         } = into;
-        manager.fit(dims, held, fit, usize::MAX, store, partner, w_pq)?;
+        manager.fit(
+            dims,
+            held,
+            fit,
+            usize::MAX,
+            (None, store),
+            (None, partner),
+            w_pq,
+        )?;
         let tenants = (&*d_core, &*d_act, &*d_response, &*d_average);
         let pairs: Vec<_> = (0..k)
             .map(|j| pairs_of((n2, q), tenants, j, h_work))
@@ -1869,7 +1877,15 @@ impl Tenants<'_> {
             w: w_pq,
             ..
         } = into;
-        manager.fit(dims, held, fit, usize::MAX, store, partner, w_pq)?;
+        manager.fit(
+            dims,
+            held,
+            fit,
+            usize::MAX,
+            (None, store),
+            (None, partner),
+            w_pq,
+        )?;
         add_coulomb_weight(w_pq, q, &pairs.map(|((d, _), e)| (d, e)));
         let coulomb = pairs.map(|(pair, _)| pair);
         manager.three_center(
@@ -2497,7 +2513,7 @@ impl Tenants<'_> {
             None => (c_occ, o),
         };
         if transform {
-            manager.transform(dims, basis, held, (c, m), (left, rows), partner)?;
+            manager.transform(dims, basis, held, (c, m), (left, rows), (None, partner))?;
         }
         let gpu = held.gpu(GPU0);
         let assembly = scope!(debug, "store assembly");

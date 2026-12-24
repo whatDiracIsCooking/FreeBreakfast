@@ -839,7 +839,7 @@ impl Tenants<'_> {
 
         // 2. B over every MO pair up to gpu0; G = Λ Bᵀ over the pairs and
         //    its symmetric part.
-        manager.transform(dims, bases.0, held, (c, m), (c, m), &mut io[..qmm])?;
+        manager.transform(dims, bases.0, held, (c, m), (c, m), (None, &mut io[..qmm]))?;
         {
             let gpu = held.gpu(GPU0);
             io = turn_read!(gpu.stream().upload(&mut b, io)?)?;

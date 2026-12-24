@@ -2647,7 +2647,7 @@ impl EriManager {
             let slot = zl % slots;
             let cz = part(&first_order, no * zl, no);
             // X_Q,ij = (C_i | Q | C^z_j), the store's layout at left C.
-            self.transform(d, bases.0, held, (cz, o), (c_o, o), &mut *x)?;
+            self.transform(d, bases.0, held, (cz, o), (c_o, o), (None, &mut *x))?;
             // c^z_U and c^z_R on gpu0, into the partner's two blocks.
             let bz = part(&blocks, (z - 3 * atoms.start) * blk, blk);
             self.first_order_store(

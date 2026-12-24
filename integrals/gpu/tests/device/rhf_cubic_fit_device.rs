@@ -427,10 +427,18 @@ fn pairs(
 ) -> Result<(Vec<f64>, Vec<f64>)> {
     let (q, o) = (dims.n_aux, N_OCC);
     let mut c = vec![0.0; q * o * o];
-    eri.transform(dims, basis, held, (cp, o), (cp, o), &mut c)?;
+    eri.transform(dims, basis, held, (cp, o), (cp, o), (None, &mut c))?;
     let partner = c.clone();
     let mut wk = vec![0.0; q * q];
-    eri.fit(dims, held, f_scratch, usize::MAX, &mut c, &partner, &mut wk)?;
+    eri.fit(
+        dims,
+        held,
+        f_scratch,
+        usize::MAX,
+        (None, &mut c),
+        (None, &partner),
+        &mut wk,
+    )?;
     Ok((c, wk))
 }
 

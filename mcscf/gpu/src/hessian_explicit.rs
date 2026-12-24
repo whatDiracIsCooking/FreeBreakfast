@@ -857,7 +857,15 @@ impl Tenants<'_> {
             (gamma, gamma2, omega),
             (store, partner),
         )?;
-        manager.fit(dims, held, fit, usize::MAX, store, partner, w)?;
+        manager.fit(
+            dims,
+            held,
+            fit,
+            usize::MAX,
+            (None, store),
+            (None, partner),
+            w,
+        )?;
         gradient::add_coulomb_weight(w, q, &[(v, d_c), (d_c, d_a)]);
 
         // 4. The exchange sides' slabs, `(Q, i, p)` at `Q + n_aux (i +
@@ -1469,7 +1477,7 @@ impl Tenants<'_> {
         //    without) and (γ̄, Γ̄) with K folded in, fitted in place with
         //    its Wᴷ, then the pairs' Wᴶ onto it, the base's (d_c + d_b,
         //    d_c) in the first's merged vector.
-        manager.transform(dims, bases.0, held, (c, m), (c_occ, o), partner)?;
+        manager.transform(dims, bases.0, held, (c, m), (c_occ, o), (None, partner))?;
         store.fill(0.0);
         h_zero.fill(0.0);
         let (zero, zero2) = h_zero.split_at(a2);
@@ -1485,7 +1493,15 @@ impl Tenants<'_> {
             &k[..m * m],
             (functional, (gamma, gamma2)),
         );
-        manager.fit(dims, held, fit, usize::MAX, store, partner, w)?;
+        manager.fit(
+            dims,
+            held,
+            fit,
+            usize::MAX,
+            (None, store),
+            (None, partner),
+            w,
+        )?;
         gradient::add_coulomb_weight(w, q, &[(v1, d_c), (d_c, d_al), (v3, d_cl), (d_cl, d_sa)]);
         if base.is_some() {
             gradient::add_coulomb_weight(w, q, &[(d_c, d_b)]);

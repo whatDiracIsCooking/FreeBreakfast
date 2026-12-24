@@ -107,6 +107,7 @@ struct Run {
     eri: Slot<Eri>,
     probe: Slot<ProbeOutput>,
     fit: [Slot<FitOutput>; 2],
+    fit_parts: Slot<FitPartsOutput>,
     store: [Slot<StoreOutput>; 5],
     dens: Slot<DensOutput>,
     no_pair: Slot<NoPairOutput>,
@@ -548,6 +549,7 @@ fn run_on(
         eri: Slot::new(),
         probe: Slot::new(),
         fit: [Slot::new(), Slot::new()],
+        fit_parts: Slot::new(),
         store: std::array::from_fn(|_| Slot::new()),
         dens: Slot::new(),
         no_pair: Slot::new(),
@@ -1222,10 +1224,149 @@ impl<const ONE: bool> Step<Run> for FitProbe<ONE> {
             held,
             &mut ResidentScratch::new(scratch, (0, 0)),
             if ONE { 1 } else { usize::MAX },
-            &mut out.store,
-            &partner,
+            (None, &mut out.store),
+            (None, &partner),
             &mut out.w,
         )
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The device parts' rows of [`FitParts`], occupied orbitals of
+/// `n_vir` columns each: none, a leading run, and every one.
+const FIT_PARTS: [usize; 3] = [0, 2, N_OCC];
+
+/// The two stores of [`FitParts`] against [`store_and_partner`]'s
+/// partner: its store, and the partner plus another seeded correction,
+/// one after the other.
+fn two_stores(q: usize, m: usize) -> Vec<f64> {
+    let (store, partner) = store_and_partner(q, m);
+    let other = (partner.iter().zip(seeded(q, m, 29))).map(|(b, r)| b + 0.5 * r);
+    store.into_iter().chain(other).collect()
+}
+
+/// What [`FitParts`] leaves: at each of [`FIT_PARTS`], the two fitted
+/// stores whole and their two weights; the stores' and the partner's
+/// device parts on gpu0, and their staging.
+struct FitPartsOutput {
+    stores: Vec<Vec<f64>>,
+    w: Vec<Vec<f64>>,
+    dev_stores: DeviceBuf<f64>,
+    dev_partner: DeviceBuf<f64>,
+    staging: Option<PinnedBuf<f64>>,
+}
+
+/// A reader of the manager that fits [`two_stores`] against one partner
+/// at each of [`FIT_PARTS`]: the leading rows of both stores and of the
+/// partner up to gpu0 as the call's device parts, the rest on the host.
+#[derive(Clone, Copy)]
+struct FitParts;
+
+impl Step<Run> for FitParts {
+    const NAME: &'static str = "fit_parts";
+    type Output = FitPartsOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<FitPartsOutput> {
+        &bus.fit_parts
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<FitPartsOutput> {
+        let (q, m) = (s.dims.n_aux, fit_columns(s.dims.n_ao));
+        let (device, pinned) = EriManager::fit_scratch(&s.dims, (0, 0));
+        for gpu in 0..budget.gpus() {
+            budget.scratch(gpu, Kind::Device, device);
+            budget.scratch(gpu, Kind::Pinned, pinned);
+        }
+        lock_eri_and_every_gpu(budget);
+        Ok(FitPartsOutput {
+            stores: Vec::new(),
+            w: Vec::new(),
+            dev_stores: budget.device(0, 2 * q * m),
+            dev_partner: budget.device(0, q * m),
+            staging: Some(budget.pinned(0, 2 * q * m)),
+        })
+    }
+
+    fn compute(
+        out: &mut FitPartsOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        scratch: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (q, n) = (s.dims.n_aux, s.dims.n_ao);
+        let m = fit_columns(n);
+        let (stores, partner) = (two_stores(q, m), store_and_partner(q, m).1);
+        let mut fit = ResidentScratch::new(scratch, (0, 0));
+        for rows in FIT_PARTS {
+            // The device parts: each store's leading columns, store after
+            // store, and the partner's.
+            let c = q * rows * (n - N_OCC);
+            let mut h = out.staging.take().expect("the staging is home");
+            for z in 0..2 {
+                h[z * c..][..c].copy_from_slice(&stores[z * q * m..][..c]);
+            }
+            let stream = held.gpu(0).stream();
+            let mut h = stream
+                .upload(&mut part_mut(&mut out.dev_stores, 0, 2 * c), h)?
+                .sync()?;
+            h[..c].copy_from_slice(&partner[..c]);
+            let h = stream
+                .upload(&mut part_mut(&mut out.dev_partner, 0, c), h)?
+                .sync()?;
+            let mut host: Vec<f64> = (0..2)
+                .flat_map(|z| stores[z * q * m + c..][..q * m - c].iter().copied())
+                .collect();
+            let mut w = vec![0.0; 2 * q * q];
+            let (store_dev, partner_dev) = match rows {
+                0 => (None, None),
+                _ => (
+                    Some(part_mut(&mut out.dev_stores, 0, 2 * c)),
+                    Some(part(&out.dev_partner, 0, c)),
+                ),
+            };
+            view.read(EriS).manager.fit(
+                &s.dims,
+                held,
+                &mut fit,
+                usize::MAX,
+                (store_dev, &mut host),
+                (partner_dev, &partner[c..]),
+                &mut w,
+            )?;
+            let h = held.gpu(0).stream().download(h, &out.dev_stores)?.sync()?;
+            let whole = (0..2)
+                .flat_map(|z| [&h[z * c..][..c], &host[z * (q * m - c)..][..q * m - c]].concat())
+                .collect();
+            out.staging = Some(h);
+            out.stores.push(whole);
+            out.w.push(w);
+        }
+        Ok(())
     }
     fn load(
         _: &mut Self::Output,
@@ -1250,6 +1391,41 @@ impl<const ONE: bool> Step<Run> for FitProbe<ONE> {
 /// The fit's probe on a GPU on each device of `devices`, on water: the
 /// fitted stores, the weights, and the metric.
 fn fit_on(devices: &[i32]) -> ([Vec<f64>; 2], [Vec<f64>; 2], Vec<f64>) {
+    let (bus, metric) = fit_bus(devices);
+    let mut dag = Dag::new();
+    dag.add(EriS).add(FitProbe::<false>).add(FitProbe::<true>);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let (plain, one) = (
+        plan.output(FitProbe::<false>),
+        plan.output(FitProbe::<true>),
+    );
+    (
+        [plain.store.clone(), one.store.clone()],
+        [plain.w.clone(), one.w.clone()],
+        metric,
+    )
+}
+
+/// [`FitParts`] on a GPU on each device of `devices`, on water: at each
+/// of [`FIT_PARTS`] the two fitted stores and their two weights.
+fn fit_parts_on(devices: &[i32]) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
+    let (bus, _) = fit_bus(devices);
+    let mut dag = Dag::new();
+    dag.add(EriS).add(FitParts);
+    let plan = dag.build(bus).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let out = plan.output(FitParts);
+    (out.stores.clone(), out.w.clone())
+}
+
+/// The fits' bus on a GPU on each device of `devices`, on water, and the
+/// metric.
+fn fit_bus(devices: &[i32]) -> (Arc<Run>, Vec<f64>) {
     let m = water();
     let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
     let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
@@ -1280,26 +1456,13 @@ fn fit_on(devices: &[i32]) -> ([Vec<f64>; 2], [Vec<f64>; 2], Vec<f64>) {
         eri: Slot::new(),
         probe: Slot::new(),
         fit: [Slot::new(), Slot::new()],
+        fit_parts: Slot::new(),
         store: std::array::from_fn(|_| Slot::new()),
         dens: Slot::new(),
         no_pair: Slot::new(),
         stores: std::array::from_fn(|_| Slot::new()),
     });
-    let mut dag = Dag::new();
-    dag.add(EriS).add(FitProbe::<false>).add(FitProbe::<true>);
-    let plan = dag.build(bus).unwrap();
-    let executor = Executor::new(2);
-    plan.budget(&executor).unwrap();
-    plan.execute(&executor).unwrap();
-    let (plain, one) = (
-        plan.output(FitProbe::<false>),
-        plan.output(FitProbe::<true>),
-    );
-    (
-        [plain.store.clone(), one.store.clone()],
-        [plain.w.clone(), one.w.clone()],
-        metric,
-    )
+    (bus, metric)
 }
 
 /// The largest magnitude of `a`.
@@ -1411,6 +1574,55 @@ fn the_fit_over_a_callers_store_leaves_the_solve_and_its_metric_weight() {
             (0..q * q).all(|i| found[i] == found[i / q + q * (i % q)]),
             "{what}: the weight is symmetric"
         );
+    }
+}
+
+/// `EriManager::fit` of [`two_stores`] against one partner with the
+/// leading rows of both stores and of the partner on gpu0, a leading run
+/// of two of the five occupied orbitals' columns and then every one,
+/// against the all-host call, on one GPU and on two logical GPUs of one
+/// card, where the host columns are shared out and gpu0 alone fits the
+/// device ones.
+///
+/// - The fitted stores bitwise: a column's solve does not depend on the
+///   chunk it is solved in, nor on the GPU (the fit's own doc).
+/// - Each weight within 3.4e-8 of its Frobenius norm: the trsm's forward
+///   error at κ₂(L) with the margin of the prototype's bar
+///   (`experimental/derivative_pass_share/`, `fit`), where only the
+///   order of the sum over the columns moves.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_fit_over_two_part_stores_is_the_all_host_fit() {
+    for devices in [&[0][..], &[0, 0]] {
+        let (stores, w) = fit_parts_on(devices);
+        let (host_stores, host_w) = (&stores[0], &w[0]);
+        let q = (host_w.len() / 2).isqrt();
+        for ((rows, stores), w) in FIT_PARTS.iter().zip(&stores).zip(&w).skip(1) {
+            let what = format!("{} GPU(s), {rows} device rows", devices.len());
+            let differ = (stores.iter().zip(host_stores))
+                .filter(|(x, y)| x.to_bits() != y.to_bits())
+                .count();
+            assert_eq!(
+                differ, 0,
+                "{what}: the fitted stores are the all-host fit's bits"
+            );
+            for (z, (w, host)) in w.chunks(q * q).zip(host_w.chunks(q * q)).enumerate() {
+                let norm = host.iter().map(|x| x * x).sum::<f64>().sqrt();
+                let off = (w.iter().zip(host))
+                    .map(|(x, y)| (x - y) * (x - y))
+                    .sum::<f64>()
+                    .sqrt();
+                println!(
+                    "{what}: W_{z} off the all-host fit's by {:.2e} of its norm",
+                    off / norm
+                );
+                assert!(norm > 0.0, "{what}: W_{z} is not empty");
+                assert!(
+                    off <= 3.4e-8 * norm,
+                    "{what}: W_{z} is off by {off:e} of {norm:e}"
+                );
+            }
+        }
     }
 }
 
@@ -1618,6 +1830,7 @@ fn water_run(devices: &[i32], mem_per_gpu: Option<u64>) -> Arc<Run> {
         eri: Slot::new(),
         probe: Slot::new(),
         fit: [Slot::new(), Slot::new()],
+        fit_parts: Slot::new(),
         store: std::array::from_fn(|_| Slot::new()),
         dens: Slot::new(),
         no_pair: Slot::new(),
@@ -2292,8 +2505,8 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
                     held,
                     &mut fit,
                     usize::MAX,
-                    &mut out.store,
-                    &partner,
+                    (None, &mut out.store),
+                    (None, &partner),
                     w_k,
                 )?;
                 for (col, w) in out.w.chunks_mut(q).enumerate() {
@@ -2309,7 +2522,15 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
                     .zip(partner.chunks_exact(per))
                     .zip(out.w.chunks_exact_mut(q * q))
                 {
-                    manager.fit(&s.dims, held, &mut fit, usize::MAX, slab, of, w)?;
+                    manager.fit(
+                        &s.dims,
+                        held,
+                        &mut fit,
+                        usize::MAX,
+                        (None, slab),
+                        (None, of),
+                        w,
+                    )?;
                 }
                 None
             }

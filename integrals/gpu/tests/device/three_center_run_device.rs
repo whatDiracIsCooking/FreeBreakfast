@@ -374,7 +374,15 @@ impl Step<Run> for Probe {
             .zip(alone.three_center.chunks_exact_mut(len))
             .enumerate()
         {
-            eri.fit(dims, held, &mut fit, usize::MAX, slab, &x.partner, w)?;
+            eri.fit(
+                dims,
+                held,
+                &mut fit,
+                usize::MAX,
+                (None, slab),
+                (None, &x.partner),
+                w,
+            )?;
             let store = Store::new(&*slab, left, right, -1.0);
             eri.three_center(dims, b, held, &mut one, &pairs[z], store, term, None)?;
         }
@@ -389,8 +397,8 @@ impl Step<Run> for Probe {
             held,
             &mut fit,
             usize::MAX,
-            &mut shared.stores,
-            &x.partner,
+            (None, &mut shared.stores),
+            (None, &x.partner),
             &mut shared.w,
         )?;
         let run: Vec<_> = (shared.stores.chunks_exact(per).zip(&pairs))

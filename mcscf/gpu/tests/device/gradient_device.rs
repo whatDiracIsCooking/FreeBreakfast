@@ -1199,7 +1199,7 @@ impl Step<Run> for AdjointS {
             held,
             (c_part, m),
             (c_part, m),
-            &mut out.b,
+            (None, &mut out.b),
         )?;
 
         // E_x at C: ⟨h̄, Cᵀ h C⟩ + ½ Σ_k g_k Σ_Q u_k,Q², u_k,Q = ⟨v_k, B_Q⟩.

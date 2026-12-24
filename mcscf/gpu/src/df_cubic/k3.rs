@@ -838,8 +838,8 @@ fn body(
             held,
             &mut t.fit,
             usize::MAX,
-            &mut t.h_store,
-            &t.h_partner,
+            (None, &mut t.h_store),
+            (None, &t.h_partner),
             &mut t.h_w,
         )?;
         gradient::add_coulomb_weight(&mut t.h_w, q, &[(v, d_c), (d_c, d_a)]);
@@ -879,7 +879,7 @@ fn body(
     )?;
 
     // 6. L over (C, C), and h^(z) and W^z a run of atoms at a time.
-    manager.transform(dims, basis, held, (c, m), (c, m), &mut h_factor)?;
+    manager.transform(dims, basis, held, (c, m), (c, m), (None, &mut h_factor))?;
     turn_read!(
         held.gpu(GPU0)
             .stream()

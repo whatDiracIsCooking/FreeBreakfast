@@ -658,7 +658,7 @@ impl Step<Run> for WorkS {
         }
         let c = part(&out.c, 0, n * m);
         let mut b = vec![f64::NAN; qmm];
-        manager.transform(&s.dims, &s.basis, held, (c, m), (c, m), &mut b)?;
+        manager.transform(&s.dims, &s.basis, held, (c, m), (c, m), (None, &mut b))?;
         let h_mo = mul(&s.c, (n, m), true, &mul(&s.h, (n, n), false, &s.c, m), m);
 
         // f: ⟨h̄, h_MO⟩ + ⟨Λ, O B⟩.

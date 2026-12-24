@@ -429,8 +429,8 @@ impl Step<Run> for FitS {
             held,
             &mut ResidentScratch::new(scratch, (0, 0)),
             usize::MAX,
-            &mut h_stores,
-            &h_partner,
+            (None, &mut h_stores),
+            (None, &h_partner),
             &mut w_prod,
         )?;
         drop(h_partner);

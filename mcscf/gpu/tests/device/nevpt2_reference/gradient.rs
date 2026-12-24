@@ -1807,7 +1807,7 @@ fn point<'a, T>(
         &mut b.h_mo,
     )?;
     let mut host_b = vec![0.0; q * m * m];
-    manager.transform(&s.dims, &s.basis, held, (c, m), (c, m), &mut host_b)?;
+    manager.transform(&s.dims, &s.basis, held, (c, m), (c, m), (None, &mut host_b))?;
     upload(held, staging, &host_b, &mut b.b_mo)?;
 
     // The active space and H₀ in the sigma.

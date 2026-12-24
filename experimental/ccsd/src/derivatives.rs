@@ -411,8 +411,8 @@ impl Step<Run> for PassStep {
                     held,
                     &mut fit_scratch,
                     usize::MAX,
-                    &mut store,
-                    &s.partner,
+                    (None, &mut store),
+                    (None, &s.partner),
                     w,
                 )?;
                 fitted.extend_from_slice(&store);

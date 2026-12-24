@@ -31,6 +31,16 @@
 //!
 //! The slab starts as NaN, so an element no GPU wrote fails the case.
 //!
+//! - **The slab's parts.** In every placement the probe transforms again
+//!   with the slab's leading rows on gpu0, a leading run of two of the
+//!   four left orbitals and then all four, and the rest on the host, each
+//!   part NaN until written. Every element of the two parts, joined,
+//!   against the all-host call's slab within 1e-13 of its largest
+//!   element, `n_ao ε` at the fixture's 24 AOs: the copies and the
+//!   device rows' `geam` (`1·x + 0`) are exact, so only the card's gemm
+//!   order may differ between the calls. On two logical GPUs the second
+//!   GPU's device rows cross through the host.
+//!
 //! - **An undeclared demand trips the manager's contract.** The probe
 //!   with no demand declared makes the manager at no least, and the
 //!   transform's debug contract fails the plan on water, where the
@@ -54,7 +64,7 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::part;
+use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
@@ -62,6 +72,11 @@ use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
 /// The bar, relative to the slab's largest element.
 const BAR: f64 = 1e-12;
+/// The bar of the slab's parts against the all-host call, relative to
+/// its largest element.
+const PARTS_BAR: f64 = 1e-13;
+/// The device parts' rows, left orbitals: a leading run, and every one.
+const PARTS: [usize; 2] = [2, OCCUPIED - FROZEN];
 /// The columns left out on the left, and the occupied ones: the left block
 /// is columns `FROZEN..OCCUPIED`, the right one the rest.
 const FROZEN: usize = 1;
@@ -253,6 +268,12 @@ struct ProbeOutput {
     slab: Vec<f64>,
     /// The aux batch width the transform ran at.
     width: usize,
+    /// The slab's device part, the whole slab's room, and its staging.
+    dev: DeviceBuf<f64>,
+    h_dev: Option<PinnedBuf<f64>>,
+    /// Each of [`PARTS`]' slabs, its device part's rows then its host
+    /// part's.
+    parts: Vec<Vec<f64>>,
 }
 
 #[derive(Clone, Copy)]
@@ -289,6 +310,9 @@ impl Step<Run> for Probe {
             h_c: Some(budget.pinned(0, n * n)),
             slab: vec![f64::NAN; q * o * v],
             width: 0,
+            dev: budget.device(0, q * o * v),
+            h_dev: Some(budget.pinned(0, q * o * v)),
+            parts: Vec::new(),
         })
     }
 
@@ -312,8 +336,28 @@ impl Step<Run> for Probe {
             held,
             (part(&out.c, n * FROZEN, n * o), o),
             (part(&out.c, n * OCCUPIED, n * v), v),
-            &mut out.slab,
+            (None, &mut out.slab),
         )?;
+        // The slab's leading rows on gpu0, the rest on the host.
+        let len = s.dims.n_aux * o * v;
+        for rows in PARTS {
+            let at = s.dims.n_aux * v * rows;
+            let mut h_dev = out.h_dev.take().expect("the part's staging is home");
+            h_dev.fill(f64::NAN);
+            let h_dev = held.gpu(0).stream().upload(&mut out.dev, h_dev)?.sync()?;
+            let mut host = vec![f64::NAN; len - at];
+            eri.manager.transform(
+                &s.dims,
+                &s.basis,
+                held,
+                (part(&out.c, n * FROZEN, n * o), o),
+                (part(&out.c, n * OCCUPIED, n * v), v),
+                (Some(part_mut(&mut out.dev, 0, at)), &mut host),
+            )?;
+            let h_dev = held.gpu(0).stream().download(h_dev, &out.dev)?.sync()?;
+            out.parts.push([&h_dev[..at], &host].concat());
+            out.h_dev = Some(h_dev);
+        }
         Ok(())
     }
     fn load(
@@ -407,6 +451,8 @@ struct Found {
     /// The same run's slab summed on the host from its B.
     host: Vec<f64>,
     width: usize,
+    /// The slabs of [`PARTS`].
+    parts: Vec<Vec<f64>>,
     /// Each GPU's resident rows, and whether B's host copy is whole.
     resident: Vec<usize>,
     on_host: bool,
@@ -522,6 +568,7 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>) -> Found {
         slab: probe.slab.clone(),
         host: host_transform(dims, basis, &b, (left, right)),
         width: probe.width,
+        parts: probe.parts.clone(),
         resident: eri.manager.resident_rows().to_vec(),
         on_host,
         n_aux: q,
@@ -546,6 +593,24 @@ fn check(what: &str, found: &Found) {
     );
     assert!(largest > 1e-2, "{what}: the slab is not empty");
     assert!(off <= BAR * largest, "{what}: {off:e} of {largest:e}");
+    // The slab's parts against the all-host call's slab.
+    let top = found.slab.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    assert_eq!(found.parts.len(), PARTS.len(), "{what}: a slab a part");
+    for (rows, slab) in PARTS.iter().zip(&found.parts) {
+        assert!(
+            slab.iter().all(|v| v.is_finite()),
+            "{what}, {rows} device rows: every element of both parts is written"
+        );
+        let off = (slab.iter().zip(&found.slab)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+        println!(
+            "{what}, {rows} device rows: {:.2e} of the all-host slab",
+            off / top
+        );
+        assert!(
+            off <= PARTS_BAR * top,
+            "{what}, {rows} device rows: {off:e} of {top:e}"
+        );
+    }
 }
 
 /// At the least `[eri] mem_per_gpu`: batches of a few aux rows.

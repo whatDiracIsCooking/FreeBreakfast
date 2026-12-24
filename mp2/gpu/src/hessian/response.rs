@@ -251,8 +251,8 @@ pub fn response_part(
         held,
         &mut ResidentScratch::new(scratch, t.records),
         usize::MAX,
-        &mut out.c_gamma[..],
-        &out.zeros[..],
+        (None, &mut out.c_gamma[..]),
+        (None, &out.zeros[..]),
         &mut out.omega[..],
     )?;
     manager.lambda_derivative(
