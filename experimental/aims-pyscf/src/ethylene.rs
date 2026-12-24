@@ -97,6 +97,30 @@ pub fn pyramidalised(twist: f64, pyramidalisation: f64) -> Vec<f64> {
     x
 }
 
+/// `x` turned rigidly by `degrees` about the axis `axis` through the origin.
+///
+/// # Panics
+///
+/// If `axis` is not 3 long.
+pub fn turned(x: &[f64], axis: &[f64], degrees: f64) -> Vec<f64> {
+    let [a, b, c] = axis else {
+        panic!("an axis of {} components", axis.len());
+    };
+    let norm = (a * a + b * b + c * c).sqrt();
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let n = [a / norm, b / norm, c / norm];
+    x.chunks_exact(3)
+        .flat_map(|r| {
+            let along: f64 = n.iter().zip(r).map(|(n, r)| n * r).sum();
+            [0, 1, 2].map(|k| {
+                let (i, j) = ((k + 1) % 3, (k + 2) % 3);
+                let cross = n[i] * r[j] - n[j] * r[i];
+                cos * r[k] + sin * cross + (1.0 - cos) * along * n[k]
+            })
+        })
+        .collect()
+}
+
 /// A unit vector of `3 · natom` uniform draws, from `seed`: a direction.
 pub fn direction(seed: u64) -> Vec<f64> {
     let mut rng = ChaCha8Rng::seed_from_u64(seed);

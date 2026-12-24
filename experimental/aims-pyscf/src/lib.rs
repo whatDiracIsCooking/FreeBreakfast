@@ -84,11 +84,12 @@ pub enum Frame {
     /// In space: the raw overlap `C_aᵀ S(a, b) C_b`, which falls as the
     /// atomic orbitals move apart with their atoms, and the full coupling.
     Space,
-    /// On the nuclei: `C_aᵀ S_a^½ S_b^½ C_b`, each point's orbitals in its
-    /// own Löwdin-orthonormalised atomic orbitals, and the coupling that is
-    /// this overlap's derivative (`experimental/aims/note.md`, "Orbitals
-    /// that follow the nuclei"). Neither changes when the molecule is
-    /// translated.
+    /// On the nuclei: `C_aᵀ S_a^½ Dᵀ S_b^½ C_b`, each point's orbitals in
+    /// its own Löwdin-orthonormalised atomic orbitals, D turning their axes
+    /// by the rotation that best fits a's atoms onto b's, mass-weighted; and
+    /// the coupling that is this overlap's derivative
+    /// (`experimental/aims/note.md`, "Orbitals that follow the nuclei").
+    /// Neither changes when either molecule is translated or rotated.
     Follow,
 }
 

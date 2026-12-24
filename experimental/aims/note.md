@@ -401,7 +401,7 @@ small there. Where the states' own curvatures differ from `K` the error is
 again of second order in `r − R`, with the difference in the place of the
 curvature (README, "The crude elements").
 
-## 6. Orbitals that follow the nuclei (#6226)
+## 6. Orbitals that follow the nuclei (#6226, #6836)
 
 `experimental/aims-pyscf`, `Frame::Follow`. §1 asks for `O` between two
 centres and for `d` at each, and `d` has to be that `O`'s derivative. In a
@@ -418,31 +418,47 @@ C̄(R) = S(R)^½ C(R),        C̄†C̄ = 1
 
 the same orbitals over the Löwdin-orthonormalised atomic ones. Take those n
 functions as one set of labels at every geometry. A state is then a vector of
-the Fock space over n labels, `C̄` and the CI vector together, and
+the Fock space over n labels, `C̄` and the CI vector together.
+
+A label's centre moves with its atom, but the axes of a p or d function are the
+laboratory's, so a molecule that turns leaves them behind. Let `Q_ab` be the
+rotation that best fits a's nuclei onto b's, both centred on their mass (the
+least mass-weighted squared distance, a proper rotation), and `D(Q)` the
+orthogonal matrix that turns every shell's 2l + 1 real harmonics by Q, for
+which `S(QR) = D(Q) S(R) D(Q)†`. The labels are turned by it before the two
+points are compared:
 
 ```
-O_IJ(a, b) = ⟨φ_I(a)|φ_J(b)⟩ = the determinant overlap of the CI vectors with the MO overlap  C̄_a† C̄_b = C_a† S_a^½ S_b^½ C_b
+O_IJ(a, b) = ⟨φ_I(a)|φ_J(b)⟩ = the determinant overlap of the CI vectors with the MO overlap  C̄_a† D(Q_ab)† C̄_b = C_a† S_a^½ D(Q_ab)† S_b^½ C_b
 ```
 
-is an inner product in that one space. So
+So
 
-- `O(a, a) = 1` and `O(a, b) = O(b, a)†`;
-- `S_ij = O_{I_i I_j} S^χ_ij` of any set of TBFs is a Gram matrix, Hermitian
-  with no negative eigenvalue;
-- all of §1 holds with `Ĥ_el(r)` the matrix of the electronic Hamiltonian over
-  the labels at r, its N states' part being all that is used (below).
+- `O(a, a) = 1`, and `O(a, b) = O(b, a)†`, since `Q_ba = Q_ab†`;
+- `O` does not change when either point is moved or turned rigidly, and between
+  a molecule and its turned self it is 1;
+- `O(a, b)` of two points is a matrix of inner products, and
+  `S_ij = O_{I_i I_j} S^χ_ij` of two TBFs has no negative eigenvalue. Of three
+  or more it is a Gram matrix but for a loop: `Q_ca Q_bc Q_ab` is not 1 where
+  the three shapes differ, by an angle of second order in how far. Beside
+  ethylene's seam, for two points drawn at `S^χ` = 0.9, 0.5 and 0.1 of a third,
+  that angle has the median 0.02°, 0.15° and 0.5° (of 2000 draws), where the
+  turns themselves have 1.0°, 2.5° and 4.6°. An eigenvalue under the
+  propagator's cut (§2) for that reason is dropped with the rest. §1's
+  `Ṡ` takes `Σ_K O_IK d_KJ` for the derivative of `O_IJ` in R_j, which leaves
+  the same loop out, of first order in the centres' distance.
 
 `O` is not orthogonal: its singular values are the cosines between the two
 points' N-state spaces, under 1 by what each has outside the other's. Its
-polar factor `P` is orthogonal, but `P_ij` of three points are no inner
-products of one set of vectors, so a Gram matrix is not guaranteed, and `P`'s
+polar factor `P` is orthogonal, but the `P_ij` of three points are no inner
+products of one set of vectors, by the whole of that loss, and `P`'s
 derivative away from coincidence is not `O d`. `O` is used as it is.
 
 **Its derivative.** With `d^F_IJ = ⟨φ_I(R)|∂φ_J(R)⟩` in label space (`∂` one
 nuclear coordinate's), the CI vectors and `C̄` both move:
 
 ```
-d^F_IJ = c_I·∂c_J + Σ_pq γ_pq [C̄†∂C̄]_pq,        γ_pq = ⟨φ_I|p†q|φ_J⟩
+d^F_IJ = c_I·∂c_J + Σ_pq γ_pq [C̄†∂C̄ + C̄†(∂D†)C̄]_pq,        γ_pq = ⟨φ_I|p†q|φ_J⟩
 ```
 
 `I ≠ J`, so only active p, q have a `γ`: the core's part is `2⟨φ_I|φ_J⟩ = 0`.
@@ -454,7 +470,17 @@ rotation `C X` of the CASSCF's response, `X` antisymmetric:
 C̄†∂C̄ = X + A^F,        A^F = C†S^½(∂S^½)C − ½ C†(∂S)C = ½ C†[ S^½, ∂S^½ ]C
 ```
 
-(`∂S = S^½∂S^½ + (∂S^½)S^½`). The integral over the electrons has the same
+(`∂S = S^½∂S^½ + (∂S^½)S^½`). The labels' own turn is
+
+```
+∂D† = −∂w·G,        ∂w/∂R_A = I⁻¹ m_A (R_A − R_cm) ×
+```
+
+`w` the best fit's rotation vector and `I` the inertia tensor (the best fit to
+first order is the turn that leaves no angular momentum behind; a linear
+molecule's turn about its axis is no motion of its nuclei and is left out), and
+`G_k` the antisymmetric matrix of `−(r × ∇)_k` in each shell's harmonics, about
+the shell's own centre. The integral over the electrons has the same
 `c_I·∂c_J` and `X`, with the atomic orbitals' own motion for the rest: with
 `s_μν = ⟨μ|∂ν⟩`, `∂S = s + s†`,
 
@@ -467,12 +493,12 @@ C̄†∂C̄ = X + A^F,        A^F = C†S^½(∂S^½)C − ½ C†(∂S)C = ½ 
 
 ```
 d (full)  = d_ETF + Σ_pq γ_pq A_pq            the raw overlap's derivative
-d^F       = d_ETF + ½ Σ_pq γ_pq (C†[ S^½, ∂S^½ ]C)_pq        the followed overlap's
+d^F       = d_ETF + Σ_pq γ_pq (C†( ½[ S^½, ∂S^½ ] − S^½ (∂w·G) S^½ )C)_pq        the followed overlap's
 ```
 
 Neither of PySCF's two couplings is the followed overlap's derivative. The one
 with translation factors is short of it by the Löwdin orbitals' own turning
-among themselves.
+among themselves and by the labels' turning with the molecule.
 
 **The remainder is cheap.** With `S = u r² u†`,
 
@@ -482,8 +508,9 @@ among themselves.
 W = u ( ½ f ∘ g ) u†,        g = u†C γ C†u,        f_ab = (r_a − r_b)/(r_a + r_b),   |f| < 1
 ```
 
-one diagonalisation of `S` and one trace of `⟨∇μ|ν⟩` for every coordinate; no
-response equation, no gap in a denominator.
+one diagonalisation of `S` and one trace of `⟨∇μ|ν⟩` for every coordinate, and
+for the turn three numbers, `Σ_pq γ_pq (C̄†G_k C̄)_pq`; no response equation, no
+gap in a denominator.
 
 **The potential's rows.** They take `(E_K − E_I) d_IK`, which §1 reads as
 `⟨φ_I|∇Ĥ_el|φ_K⟩`. For states that are eigenvectors of `Ĥ_el` that is
@@ -512,7 +539,7 @@ its place,
 and `∇` does act on them. Their part of the coupling is the difference
 
 ```
-d − d^F = Σ_pq γ_pq ⟨p̄|∂q̄⟩        (p̄, q̄: the Löwdin orbitals, over the molecular ones)
+d − d^F = Σ_pq γ_pq ⟨p̄|∂q̄⟩        (p̄, q̄: the Löwdin orbitals turned with the molecule, over the molecular ones)
 ```
 
 and the frame drops `−(1/m)(d − d^F)_IJ·∇` from `H` (and its second order),
@@ -521,14 +548,19 @@ bounded at a crossing where `d^F` is not. Its sum over the atoms is
 by: in full `d` a uniform translation couples the states, which translation
 factors exist to mend (Fatehi and Subotnik). In `d^F` it does not: a translation
 leaves `S` and so the labels as they are, `Σ_A d^F_A = 0`, and `O` does not
-change when either point is translated. The rest of the difference, the
-orbitals' motion against one another, is an approximation and not an artefact.
+change when either point is translated. Nor does a rotation couple them:
+`Σ_A R_A × d^F_A = 0`, so a momentum taken along `d^F` at a spawn changes
+neither the molecule's momentum nor its angular momentum. What is dropped there
+is `−ω·⟨φ_I|L_e|φ_J⟩`, the electrons' angular momentum in a frame turning at
+`ω`, which vanishes with the molecule's rotation and is real where it rotates.
+The rest of the difference, the orbitals' motion against one another, is an
+approximation and not an artefact.
 
-Two limits of the choice. The labels keep the axes of the laboratory, so a
-rigid rotation turns p and d orbitals against their labels: `O` between a
-molecule and its rotated self is not 1. And the labels are the basis set's:
-the frame has no complete-basis limit, where Löwdin's orbitals of two
-geometries have no reason to correspond.
+Two limits of the choice. The best fit is unique but where the shape is linear
+(the smallest turn is taken) or where two turns fit equally well, as two
+geometries far apart can have it: there `Q` jumps, and `O` with it. And the
+labels are the basis set's: the frame has no complete-basis limit, where
+Löwdin's orbitals of two geometries have no reason to correspond.
 
 ## 7. Spawning and the kept overlaps in mode `Crude` (#6232)
 
