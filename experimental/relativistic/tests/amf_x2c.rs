@@ -42,7 +42,7 @@ impl Atom {
         let case = test.case(set, Contraction::Contracted);
         let density = match set {
             BasisName::CcPvdz => fb_io::sad::builtin_sad_density(&test.basis_name, z).unwrap(),
-            BasisName::X2cSvpAll => {
+            BasisName::X2cSvpAll | BasisName::X2cSvpAll2c => {
                 molecules::read_reference(&format!("amf_x2c/{case}_density"))
                     .unwrap()
                     .data

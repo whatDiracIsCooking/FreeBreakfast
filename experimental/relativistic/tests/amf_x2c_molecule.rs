@@ -39,7 +39,7 @@ fn check(name: &str, set: BasisName) {
     let start = Instant::now();
     let got = match set {
         BasisName::CcPvdz => correction(&basis, &test.molecule, c).unwrap(),
-        BasisName::X2cSvpAll => {
+        BasisName::X2cSvpAll | BasisName::X2cSvpAll2c => {
             let guess = read(&case, "guess_density", n);
             correction_at(&basis, &test.molecule, &guess, c).unwrap()
         }

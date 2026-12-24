@@ -428,15 +428,15 @@ byte for byte.
 
 `src/lib.rs` and `Cargo.toml` (with `Cargo.lock`) are fixed for each
 round by its first issue (#5447 for milestone 103, #5635 for milestone
-107): every module below is declared, and every dependency a module may
-use is already there. A module's issue fills its own `src/<module>.rs`,
-writes its `notes/<module>.md`, and adds its generator and test; it
-touches neither of those files.
+107, #6161 for milestone 122): every module below is declared, and every
+dependency a module may use is already there. A module's issue fills its
+own `src/<module>.rs`, writes its `notes/<module>.md`, and adds its
+generator and test; it touches neither of those files.
 
 | Module | What | Notes |
 |--------|------|-------|
 | `linalg` | `eigh`, `eigh_generalized(A, S)`, `inverse_sqrt`, `sqrt` and `unpack_lower`: thin faer wrappers on column-major `&[f64]`; `eigh_hermitian` on `&[c64]` (#5635) | below |
-| `molecules` | The fixed molecules, the two sets (`BasisName`: cc-pVDZ, x2c-SVPall) contracted and uncontracted, and the reference readers | below |
+| `molecules` | The fixed molecules, the three sets (`BasisName`: cc-pVDZ, x2c-SVPall, x2c-SVPall-2c) contracted and uncontracted, each one's fitting set (`TestMolecule::aux_in`), and the reference readers | below |
 | `pvp` | The scalar pVp integrals `<∇μ\|V\|∇ν>` | [notes/pvp.md](notes/pvp.md) |
 | `pvp_gradient` | pVp's nuclear derivative | [notes/pvp_gradient.md](notes/pvp_gradient.md) |
 | `atomic` | The atomic X2C blocks | [notes/atomic.md](notes/atomic.md) |
@@ -479,35 +479,86 @@ The round's heavy elements stop at the 5th row (I): a 6th-row atom brings
 f shells into a relativistic set, past the l to which `pvp_gradient` was
 checked against PySCF (d, on Br), so none is in the round.
 
+Milestone 122's round, declared by #6161, goes to the 6th row (TlH, AuH,
+Tl, Au) and to two components; the verdict above does not cover it yet:
+
+| Module | What | Issue | Notes |
+|--------|------|-------|-------|
+| `spinor_x2c` | The two-component one-electron X2C core Hamiltonian with spin-orbit coupling, point and Gaussian nuclei | #6164 | not yet landed |
+| `spinor_dlu` | The two-component X2C decoupled atom by atom, with the X2C-AMFI screening | #6171 | not yet landed |
+| `spinor_dlu_gradient` | The nuclear gradient of the two-component DLU core Hamiltonian at a complex density | #6176 | not yet landed |
+| `spinor_jk` | The fitted Coulomb and exchange matrices of a complex two-component density | #6165 | not yet landed |
+| `ghf` | The two-component SCF over a complex core Hamiltonian, with fractional occupations | #6172 | not yet landed |
+| `ghf_gradient` | The nuclear gradient of the two-component SCF | #6179 | not yet landed |
+| `spinor_ci` | A small configuration interaction over spinors | #6173 | not yet landed |
+| `soc_sa_tangent` | A coupling's and a level's derivative along a direction, over SA-CASSCF orbitals | #6174 | not yet landed |
+| `soc_sa_adjoint` | The nuclear gradient of a coupling or a level over SA-CASSCF orbitals, one Z-vector solve each | #6177 | not yet landed |
+| `gaussian_nucleus_gradient` | First nuclear derivatives of V and p·Vp for Gaussian nuclei, contracted with a matrix | #6169 | not yet landed |
+| `gaussian_nucleus_hessian` | Second nuclear derivatives of V and p·Vp for Gaussian nuclei, contracted with a matrix | #6170 | not yet landed |
+| `dlu_gaussian_derivatives` | The DLU gradient and Hessian with Gaussian nuclei | #6175 | not yet landed |
+
 ## The molecules and the harness
 
 `reference/data/molecules.json` is the one table both sides read: water,
-H2S, HBr, HI, formaldehyde and thioformaldehyde at experimental equilibria
-(HI's r_e 1.60916 Å, Huber and Herzberg), turned by one fixed rotation and
-shifted so no atom lies on an axis or a coordinate plane, and the atoms O
-and S (triplets) and Br and I (doublets) at the origin. Bohr, with each
+H2S, HBr, HI, TlH, AuH, formaldehyde and thioformaldehyde at experimental
+equilibria (Huber and Herzberg's r_e for HI, 1.60916 Å, TlH, 1.8702 Å, and
+AuH, 1.52385 Å, the last two as the NIST WebBook tabulates them), turned by
+one fixed rotation and shifted so no atom lies on an axis or a coordinate
+plane, and the atoms O and S (triplets) and Br, I, Tl and Au (doublets) at
+the origin. Bohr, with each
 entry's charge and multiplicity, in `order`; `sets` says which molecules
 each basis set runs.
 
 A case has two axes. The set (`molecules::BasisName`, `common.mole`'s
 `basis=`): **cc-pVDZ** as `data/basis/cc-pVDZ.json` carries it (milestone
-103's eight molecules; it stops at Kr), and **x2c-SVPall** (HBr, HI and I,
-#5635), `reference/data/basis/x2c-SVPall.json`: the Basis Set Exchange's
-document for H, Br and I only, fetched with `tools/basis/bse_download.py
-x2c-SVPall --elements H,Br,I` (the container reached BSE, so PySCF's
-bundled copy was not used). Its d shells are `gto_spherical`, its s and p
-plain `gto`, so `fb_io::basis` reads it; it is read by path
-(`fb_io::basis::read_basis`), never added to `data/basis/`, and so comes
-back unnamed and has no SAD stamps. Its highest l on I is d. The form
+103's eight molecules; it stops at Kr), **x2c-SVPall** (#5635; HBr, HI, I,
+and from #6161 TlH, AuH, Tl and Au) and **x2c-SVPall-2c** (#6161; the same
+and Br), which adds p and d primitives and functions to x2c-SVPall and is
+contracted for two-component use. Both are the Basis Set Exchange's
+documents for H, Br, I, Au and Tl only, in `reference/data/basis/`, fetched
+with `tools/basis/bse_download.py x2c-SVPall x2c-SVPall-2c --elements
+H,Br,I,Au,Tl` (the container reached BSE, so no bundled copy was used).
+Their d and f shells are `gto_spherical`, their s and p plain `gto`, so
+`fb_io::basis` reads them; they are read by path
+(`fb_io::basis::read_basis`), never added to `data/basis/`, and so come
+back unnamed and have no SAD stamps. The highest l is d on Br and I, f on
+Au and Tl. Functions, contracted / uncontracted:
+
+| | HBr | HI | TlH | AuH |
+|---|---|---|---|---|
+| x2c-SVPall | 37 / 81 | 41 / 112 | 67 / 189 | 71 / 191 |
+| x2c-SVPall-2c | 43 / 102 | 55 / 147 | 94 / 240 | 98 / 242 |
+
+The form
 (`Contraction`): the document's shells (`contracted`) or the same set
 uncontracted (`uncontracted`: every distinct exponent of each l its own
 one-primitive shell of coefficient 1, l ascending, tightest first).
 `TestMolecule::basis_in(set, contraction)` places a molecule in a case,
 `basis(contraction)` in cc-pVDZ as before; a case's reference files are
-`<name>_<contraction>` in cc-pVDZ and `<name>_x2c-svpall_<contraction>` in
-x2c-SVPall (`TestMolecule::case`, `TreeMole.case`).
+`<name>_<contraction>` in cc-pVDZ and `<name>_<set>_<contraction>` in the
+others, the set lowercased (`hi_x2c-svpall-2c_contracted`;
+`TestMolecule::case`, `TreeMole.case`).
 `reference/data/constants.json` is PySCF's speed of light,
 `LIGHT_SPEED`, which every test reads.
+
+**The fitting sets**, for J and K, are one per orbital set, whichever its
+form: the carried cc-pVDZ-JKFIT for cc-pVDZ (it has no g shell, so Br's
+3d exchange is 0.67 hartree off in it: `notes/rhf.md`'s
+def2-universal-JKFIT is the better one for HBr), and for the x2c sets the
+generated acCD documents `reference/data/basis/<set>-acCD.json`,
+`fb_stamps::accd::contracted_shells` of the contracted set at a candidate
+threshold of 1e-6 and a contraction threshold of 1e-4. Both sides read the
+one document: `TestMolecule::aux_in(set)` in Rust, `common.aux(name,
+basis)` (a `TreeMole`) and `common.aux_basis(name, basis)` (for PySCF's
+`density_fit(auxbasis=...)`) in Python. They hold 15 functions on H and,
+in x2c-SVPall and x2c-SVPall-2c, 170 and 181 on Br, 186 and 233 on I, 392
+and 504 on Au, 358 and 479 on Tl, through l = 4 on Br and I and 6 on Au and
+Tl. After a change of an orbital document, in this order:
+
+```bash
+cargo test --locked --test harness -- --ignored write_fitting_sets
+OMP_NUM_THREADS=2 uv run --group tools reference/molecules.py
+```
 
 `tests/harness.rs` is what proves the map from PySCF to the tree: S, T and
 V of every case from `fb-integrals-host` against PySCF's `int1e_ovlp`,
@@ -516,9 +567,24 @@ uncontracted, within 1e-10 of each matrix's largest element. At #5447 the
 largest error was 2.4e-15 (formaldehyde's contracted V); the uncontracted
 sets' worst was below that. At #5635 x2c-SVPall's largest was 1.1e-15
 (I's contracted V; HI uncontracted, n = 112, 7.8e-16), so the tight I
-exponents (s to 2.0e6) cost no digits. The harness also asserts that
-x2c-SVPall's l_max on I (2) is within `pvp::MAX_MOMENTUM` (10) and
-`pvp_gradient::MAX_MOMENTUM` (9).
+exponents (s to 2.0e6) cost no digits. At #6161 the 6th row's and the 2c
+set's largest was 4.1e-14 (AuH's uncontracted V in x2c-SVPall-2c, n = 242).
+
+It holds each generated fitting set's `(P|Q)` to PySCF's `int2c2e` at the
+same bar: the largest error is 8.0e-11 (TlH, x2c-SVPall-2c). An acCD
+function is a contraction whose terms cancel (their magnitudes sum to up to
+4.5e6 times the integral on Au), which puts either side's double-precision
+rounding just under the bar. **One class of elements is not held to `int2c2e`**: the s functions
+of two different atoms, where libcint's own primitives are good to only
+7e-14 relative and PySCF's contracted elements are off by up to 5.9e-10
+(AuH) from the closed form summed in extended precision; that closed form
+is the committed reference there (`molecules.py`'s `fitting_metric`), and
+the crate agrees with it to about 3e-12. A fitted PySCF energy carries the same
+noise. The harness also checks that every fitting metric has a Cholesky
+factor, that the committed fitting sets are what `fb_stamps::accd`
+generates, and that both x2c sets are within `pvp`, `pvp_gradient` and
+`pvp_hessian`'s `MAX_MOMENTUM` (9, 8 and 8) and `host_scf`'s orbital and
+auxiliary limits (4 and 8).
 
 `linalg`'s unit tests hold `eigh_generalized` on a seeded random symmetric
 A and positive-definite S at n = 50 to `‖A C − S C ε‖_F ≤ 1e-12 ‖A‖_F` and
@@ -544,7 +610,7 @@ A and positive-definite S at n = 50 to `‖A C − S C ε‖_F ≤ 1e-12 ‖A‖
 
    `common.mole` builds PySCF's `Mole` from `molecules.json` over the
    tree's basis file for `basis` (`common.BASES`: `cc-pVDZ`, the default,
-   or `x2c-SVPall`; never PySCF's builtin set of the name, whose
+   `x2c-SVPall` or `x2c-SVPall-2c`; never PySCF's builtin set of the name, whose
    contractions can differ), spherical, in bohr, with the entry's charge
    and spin; `kwargs` go to `gto.M`. `common.molecule_names(basis)` is
    the molecules a set runs. `TreeMole.to_tree(array, axes=...)` carries
@@ -572,8 +638,8 @@ A and positive-definite S at n = 50 to `‖A C − S C ε‖_F ≤ 1e-12 ‖A‖
 - **AO order**: atom by atom, each atom's shells in the document's order,
   one shell per coefficient column, each shell's `2l + 1` real solid
   harmonics `m = -l..l` (p as x, y, z), which is PySCF's order within a
-  shell. PySCF sorts an atom's shells by l; cc-pVDZ's and x2c-SVPall's
-  documents already are, so for these sets the map is the identity, but
+  shell. PySCF sorts an atom's shells by l; cc-pVDZ's and the x2c
+  sets' documents already are, so for these sets the map is the identity, but
   `common.mole` finds it shell by shell rather than assuming it.
 - **Normalization**: the tree never renormalizes a contraction, PySCF
   scales each to norm 1, so a tree function is `d` times PySCF's, `d` the
