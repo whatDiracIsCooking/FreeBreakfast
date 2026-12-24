@@ -5,21 +5,23 @@
 //! A [`Pcm`] is evaluated at many densities (an SCF's builds, a response's
 //! products), so it holds the tensor `(μν|P)` over the surface, a few
 //! megabytes here, instead of calling `esp`'s two direct contractions, which
-//! rebuild it: the same integrals, contracted by a matrix product.
+//! rebuild it: the same integrals, contracted by a matrix product. Where it
+//! does not fit, [`Pcm::walked`] generates it at every call, a batch of
+//! points at a time (`walk`).
 
 use contracts::debug_requires;
 use faer::MatRef;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
-use fb_core::eq;
 use fb_core::error_handling::Result;
-use fb_core::primitives::lower_index;
+use fb_core::{eq, lt};
 use fb_host_scf::linalg::unpack_lower;
 use fb_host_scf::three_center::{pair_count, tensor_into};
 
 use crate::esp::{aux_set, nuclear};
 use crate::matrices::{Matrices, Method, Solver};
 use crate::surface::{Options, Surface};
+use crate::walk::{self, pack};
 
 /// A molecule in its cavity: the surface, its factored equations and its
 /// auxiliary set, for any density of one basis.
@@ -43,15 +45,23 @@ pub struct Pcm {
     pub aux: BasisSet,
     /// The nuclei's potential on the surface.
     pub nuclear: Vec<f64>,
-    /// `(P|μν)`, column-major `n × nao (nao + 1) / 2`, the pair `ν <= μ` at
+    integrals: Integrals,
+}
+
+/// Where a [`Pcm`] has `(P|μν)` from.
+#[derive(Clone, Debug)]
+enum Integrals {
+    /// Memory: column-major `n × nao (nao + 1) / 2`, the pair `ν <= μ` at
     /// `lower_index(μ, ν)`.
-    tensor: Vec<f64>,
+    Held(Vec<f64>),
+    /// A pass a call, this many points at a time.
+    Walked(usize),
 }
 
 impl Pcm {
     /// `molecule`, with its electrons in `basis` (placed on it and
     /// primitive-normalized), in a solvent of dielectric constant
-    /// `epsilon`.
+    /// `epsilon`; `(μν|P)` is computed here and held.
     ///
     /// # Errors
     ///
@@ -63,10 +73,29 @@ impl Pcm {
         epsilon: f64,
         options: &Options,
     ) -> Result<Pcm> {
+        let mut pcm = Pcm::walked(molecule, basis, method, epsilon, options, 1)?;
+        let mut tensor = vec![0.0; pair_count(pcm.nao()) * pcm.surface.len()];
+        tensor_into(basis, &pcm.aux, &mut tensor);
+        pcm.integrals = Integrals::Held(tensor);
+        Ok(pcm)
+    }
+
+    /// [`Pcm::new`] with `(μν|P)` never held: each potential and each Fock
+    /// term is a pass over the surface, `batch` points at a time.
+    ///
+    /// # Errors
+    ///
+    /// [`Surface::new`]'s.
+    #[debug_requires(lt!(0, batch), "a batch holds a point")]
+    pub fn walked(
+        molecule: &Molecule,
+        basis: &BasisSet,
+        method: Method,
+        epsilon: f64,
+        options: &Options,
+        batch: usize,
+    ) -> Result<Pcm> {
         let surface = Surface::new(molecule, options)?;
-        let aux = aux_set(&surface);
-        let mut tensor = vec![0.0; pair_count(basis.nao_sphe() as usize) * surface.len()];
-        tensor_into(basis, &aux, &mut tensor);
         Ok(Pcm {
             molecule: molecule.clone(),
             method,
@@ -74,10 +103,10 @@ impl Pcm {
             options: options.clone(),
             solver: Solver::new(&Matrices::new(&surface), method, epsilon),
             basis: basis.clone(),
-            aux,
-            tensor,
+            aux: aux_set(&surface),
             nuclear: nuclear(molecule, &surface),
             surface,
+            integrals: Integrals::Walked(batch),
         })
     }
 
@@ -86,16 +115,17 @@ impl Pcm {
     #[debug_requires(eq!(d.len(), self.nao().pow(2)), "D is nao × nao")]
     #[must_use]
     pub fn electronic(&self, d: &[f64]) -> Vec<f64> {
-        let n = self.nao();
-        let mut packed = vec![0.0; pair_count(n)];
-        for mu in 0..n {
-            for nu in 0..mu {
-                packed[lower_index(mu, nu)] = -(d[mu + n * nu] + d[nu + n * mu]);
+        match &self.integrals {
+            Integrals::Held(tensor) => {
+                let packed = pack(&self.basis, d);
+                let packed = MatRef::from_column_major_slice(&packed, packed.len(), 1);
+                let v = self.held(tensor) * packed;
+                v.col(0).iter().copied().collect()
             }
-            packed[lower_index(mu, mu)] = -d[mu + n * mu];
+            Integrals::Walked(batch) => {
+                walk::potentials(&self.basis, &self.aux, &[d], *batch).swap_remove(0)
+            }
         }
-        let v = self.tensor() * MatRef::from_column_major_slice(&packed, packed.len(), 1);
-        v.col(0).iter().copied().collect()
     }
 
     /// The Fock term of the surface charges `q`, `−Σ_P (μν|P) q_P`
@@ -103,9 +133,17 @@ impl Pcm {
     #[debug_requires(eq!(q.len(), self.surface.len()), "one charge per surface point")]
     #[must_use]
     pub fn fock(&self, q: &[f64]) -> Vec<f64> {
-        let f = self.tensor().transpose() * MatRef::from_column_major_slice(q, q.len(), 1);
-        let packed: Vec<f64> = f.col(0).iter().map(|f| -f).collect();
-        unpack_lower(self.nao(), &packed)
+        match &self.integrals {
+            Integrals::Held(tensor) => {
+                let q = MatRef::from_column_major_slice(q, q.len(), 1);
+                let f = self.held(tensor).transpose() * q;
+                let packed: Vec<f64> = f.col(0).iter().map(|f| -f).collect();
+                unpack_lower(self.nao(), &packed)
+            }
+            Integrals::Walked(batch) => {
+                walk::focks(&self.basis, &self.aux, &[q], *batch).swap_remove(0)
+            }
+        }
     }
 
     /// The solute's potential on the surface, nuclei and electrons, at the
@@ -124,8 +162,8 @@ impl Pcm {
         self.basis.nao_sphe() as usize
     }
 
-    fn tensor(&self) -> MatRef<'_, f64> {
-        MatRef::from_column_major_slice(&self.tensor, self.surface.len(), pair_count(self.nao()))
+    fn held<'a>(&self, tensor: &'a [f64]) -> MatRef<'a, f64> {
+        MatRef::from_column_major_slice(tensor, self.surface.len(), pair_count(self.nao()))
     }
 
     /// The solvent's contribution at the density `d`: the Fock term

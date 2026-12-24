@@ -366,7 +366,7 @@ and nothing beside them.
 | `iterative` | The charges by conjugate gradients and GMRES over `matrix_free` | #5906 |
 | | within 4.1e-10 of the LU's charges at a residual of 1e-12; 51 (C-PCM) and 42 (IEF-PCM) iterations at gly5, 67 and 54 at gly20, at 1e-10 | |
 | `walk` | The potential and the Fock term of a block of densities in one pass, no tensor held | #5908 |
-| | not built: #5908 | |
+| | within 3.4e-15 of the held tensor; a pass at gly5 is 60 to 130 s for one density or for nine, in 37 MB | |
 | `point_counts` | The solvated SCF at 110, 194, 302 and 590 points a sphere: `tests/point_counts.rs`, no module | #5907 |
 | | 3.4e-11 Eh of PySCF at every count; from 590 points, 110 are 13 to 73 μEh off in the total energy and 302 are 2 to 15 | |
 | `threshold` | What a dropped surface point costs on gly5: `tests/threshold.rs`, no module | #5909 |
@@ -988,7 +988,45 @@ stored, is the faster way.
 
 ### `walk`
 
-Not built: #5908.
+| Function | What |
+|----------|------|
+| `potentials(basis, &aux, densities, batch)` | the electrons' potential of each density, one pass |
+| `focks(basis, &aux, charges, batch)` | the Fock term of each charge vector, one pass |
+| `Pcm::walked(.., batch)` | `Pcm::new` with the tensor never held: `term`, `potential` and `fock`, and so the SCF, the response and the gradient, walk |
+
+A pass is host_scf's `tensor_into` over `batch` points at a time, contracted
+with the whole block and overwritten: `8 batch nao (nao + 1)/2` bytes. A
+Fock term takes two passes, since the charges need the potential at every
+point first. `Pcm::walked` is a second constructor and not an argument, so
+`Pcm::new`'s callers stand; it still factors K (`scf`'s `Iterated` does not).
+
+`tests/walk.rs` (about a minute and a half on a shared machine), walked
+against held at a seeded density, three molecules, three methods, two
+solvents, batches of 1, 64 and one past the point count:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| `term`'s F; `response::kernel` (a batch of 64) | 1e-12 | 2.4e-15; 3.4e-15 |
+| `term`'s G | 1e-12 | equal |
+| three densities and three charge vectors in one pass against three | 1e-13 | 2.1e-15 |
+| water's solvated energies against `scf`'s golden, walked | 1e-10 Eh | 4.5e-13 |
+
+By hand, `cargo run --locked --release --example walk -- --held`: gly5, 379
+functions, 4747 points, 4 threads of a 4-core container shared at a load of
+5 to 9, so a time is good to a factor of two (the range is over two runs):
+
+| Seconds | k = 1 | 3 | 9 |
+|---|---|---|---|
+| k potentials in a pass, a batch of 64 | 62 to 92 | 61 to 94 | 63 |
+| a density | 62 to 92 | 20 to 31 | 7 |
+| k Fock terms in a pass | 78 to 90 | 65 to 75 | 88 |
+
+A batch of 16 or of 256 is no different past that noise. A walked `term` is
+two passes, 140 to 180 s, beside one `jk` of 7 to 12 s and a `Fit::new` of
+26 s. Held, the tensor is 2.7 GB and one pass to make (93 s), then 0.4 s a
+potential and 0.3 s a Fock term. The integrals are the whole cost, so a
+block of response columns is walked for the price of one; host_scf's code
+for them is a reference, neither screened nor tuned for s functions.
 
 ### `point_counts`
 
