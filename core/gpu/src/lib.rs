@@ -13,6 +13,9 @@
 //!   DAG built twice on rustflow, budget mode and execute mode, inside the
 //!   step wrapper. This crate is the one member that names rustflow.
 //!
+//! A test build has a fourth, `testing` (feature `test-support`): the
+//! ledger and the device round trips a dependent's cases are built on.
+//!
 //! The runtime has a kernel library of its own, `libfb_core_kernels.so`
 //! (`core/kernels/`), which holds no device code: on a HIP build its
 //! load-time constructor turns off rocBLAS's hipBLASLt routing
@@ -25,7 +28,7 @@
 //! `device` and `budget` are the crate's modules allowed `unsafe`, the FFI
 //! and the raw allocations, with `bindings`, the library's `extern "C"`
 //! declarations; `flow` forbids it (`docs/programming_model.md`,
-//! "Capabilities are enforced by lints").
+//! "Capabilities are enforced by lints"), and so does `testing`.
 //!
 //! The budget is not split out into a link-free crate for Miri (decided
 //! 2026-12-03): `RawBuf` holds the device, pinned and host arms in
@@ -44,6 +47,8 @@ mod bindings;
 pub mod budget;
 pub mod device;
 pub mod flow;
+#[cfg(feature = "test-support")]
+pub mod testing;
 
 pub use bindings::{FB_CORE_ABI_VERSION, fb_core_abi_version, fb_core_backend, fb_hipblaslt_off};
 

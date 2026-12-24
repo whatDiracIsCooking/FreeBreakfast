@@ -16,9 +16,10 @@ workspace = true
 # the fault seam (`device::fault`, a named GPU call made to fail, which this
 # crate's own tests have through cfg(test)) and the budget's live bytes
 # (`budget::live_bytes`, read by the leak cases, counted under cfg(test)
-# too) and the card held by one case of a test binary at a time
-# (`device::hold_the_card`). No build but a test build has any of them:
-# `tests/fault_seam.rs`.
+# too), the card held by one case of a test binary at a time
+# (`device::hold_the_card`), and the ledger and the device round trips a
+# dependent's cases are built on (`testing`). No build but a test build has
+# any of them: `tests/fault_seam.rs`.
 test-support = []
 # The profiler ranges of `scope!` (device::Range): wwr's tx layer, NVTX under
 # CUDA and rocTX under HIP (docs/diagnostics.md, "Scopes"). Off, a range is
@@ -53,6 +54,9 @@ fb-core = { workspace = true, features = ["test-support"] }
 # device::fault's tests: a launch status of a runtime code,
 # `LaunchStatus::from_code`, to stand in for a launch.
 fb-kernel-abi = { workspace = true, features = ["test-support"] }
+# tests/testing_device.rs: the crate's own `testing` module, behind the
+# feature.
+fb-core-gpu = { workspace = true, features = ["test-support"] }
 # tests/budget_properties.rs: random plans and tenancies, the contracts the
 # oracle (docs/testing.md, "Fuzzing").
 proptest.workspace = true
