@@ -6,4 +6,5 @@
 pub mod b;
 pub mod lx;
 pub mod point;
+pub mod skeleton;
 pub mod zc;
