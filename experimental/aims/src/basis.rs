@@ -169,7 +169,7 @@ pub struct Matrix {
 }
 
 impl Matrix {
-    fn zeros(n: usize) -> Self {
+    pub(crate) fn zeros(n: usize) -> Self {
         Matrix {
             n,
             data: vec![Complex64::new(0.0, 0.0); n * n],
@@ -222,7 +222,7 @@ impl Matrix {
         out
     }
 
-    fn apply(&self, v: &[Complex64]) -> Vec<Complex64> {
+    pub(crate) fn apply(&self, v: &[Complex64]) -> Vec<Complex64> {
         (0..self.n)
             .map(|i| (0..self.n).map(|j| self[(i, j)] * v[j]).sum())
             .collect()
@@ -1714,7 +1714,7 @@ fn embedding(s: &Matrix) -> Vec<f64> {
 
 /// A Hermitian matrix's eigenvalues and eigenvectors, held as its
 /// [`embedding`]'s, for functions of it.
-struct Spectrum {
+pub(crate) struct Spectrum {
     n: usize,
     /// The eigenvalues, ascending.
     values: Vec<f64>,
@@ -1724,7 +1724,7 @@ struct Spectrum {
 
 impl Spectrum {
     /// Of `a`'s Hermitian part.
-    fn new(a: &Matrix) -> Self {
+    pub(crate) fn new(a: &Matrix) -> Self {
         let half = Complex64::new(0.5, 0.0);
         let (twice, vectors) = jacobi(embedding(&a.combine(half, &a.adjoint(), half)), 2 * a.n);
         Spectrum {
@@ -1737,7 +1737,7 @@ impl Spectrum {
     }
 
     /// `f` of the matrix.
-    fn function(&self, f: impl Fn(f64) -> f64) -> Matrix {
+    pub(crate) fn function(&self, f: impl Fn(f64) -> f64) -> Matrix {
         let (n, m) = (self.n, 2 * self.n);
         let f: Vec<f64> = self.values.iter().map(|&x| f(x)).collect();
         let element = |i: usize, j: usize| -> f64 {
@@ -1760,7 +1760,7 @@ impl Spectrum {
     }
 
     /// How many eigenvalues `f` holds of.
-    fn count(&self, f: impl Fn(f64) -> bool) -> usize {
+    pub(crate) fn count(&self, f: impl Fn(f64) -> bool) -> usize {
         self.values.iter().filter(|&&x| f(x)).count()
     }
 }

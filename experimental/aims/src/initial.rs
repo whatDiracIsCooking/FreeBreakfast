@@ -23,13 +23,18 @@
 //! geometry, `p_i −= m_i ω × r_i` with `I ω = J`, so a sample does not rotate.
 //! For a linear reference only the components across its axis are removed:
 //! the axial one is the bending modes' vibrational angular momentum.
+//!
+//! [`swarm`] expands one wavepacket over several Gaussians, placed by a
+//! [`Placement`], for a coherent start ([`crate::run::swarm`]).
 
 use std::fmt;
 
+use num_complex::Complex64;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
-use crate::gaussian::Gaussian;
+use crate::basis::{Matrix, Spectrum};
+use crate::gaussian::{Gaussian, Pair};
 use crate::hessian::Hessian;
 
 /// A geometry is linear when its smallest principal moment of inertia is
@@ -40,7 +45,7 @@ pub const LINEAR: f64 = 1e-6;
 /// Boltzmann's constant, hartree per kelvin (CODATA 2018).
 pub const BOLTZMANN: f64 = 3.166_811_563_455_6e-6;
 
-/// Why a molecule's normal modes or widths were refused.
+/// Why a molecule's normal modes or widths, or a swarm, were refused.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
     /// The Hessian's lengths or masses are inconsistent.
@@ -51,6 +56,8 @@ pub enum Error {
     NoMode { mode: usize, modes: usize },
     /// The width table holds no width for this element.
     UnknownElement(String),
+    /// A swarm holds `captured` of its packet, under the `floor` asked for.
+    Captured { captured: f64, floor: f64 },
 }
 
 impl fmt::Display for Error {
@@ -67,6 +74,10 @@ impl fmt::Display for Error {
             Error::NoMode { mode, modes } => {
                 write!(f, "no normal mode {mode} to freeze: {modes} modes, from 0")
             }
+            Error::Captured { captured, floor } => write!(
+                f,
+                "the swarm holds {captured:.6} of the packet, under the floor {floor:.6}"
+            ),
             Error::UnknownElement(s) => write!(f, "no frozen-Gaussian width for element {s:?}"),
         }
     }
@@ -425,6 +436,184 @@ impl Widths {
         }
         Ok(out)
     }
+}
+
+/// Where a swarm's members sit around a packet. The first `n` members of a
+/// placement are the first `n` of any larger one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Placement {
+    /// Draws from the packet's own Wigner distribution, per coordinate
+    /// normal with standard deviations `scale/(2√α)` in position and
+    /// `scale √α` in momentum: 1 is the packet's, and less keeps the members
+    /// closer, which many coordinates need (a member at scale 1 overlaps the
+    /// packet by `e^{−D/4}` or so). ChaCha8 seeded by `seed` on stream `index`.
+    Wigner { seed: u64, index: u64, scale: f64 },
+    /// The packet itself, then the points of a square lattice of phase space
+    /// about it by their distance: a step is `spacing/√α` in position or
+    /// `2 spacing √α` in momentum, either an overlap of `exp(−spacing²/2)`
+    /// between neighbours. At one distance the order is by coordinate, each
+    /// one's position before its momentum and `+` before `−`.
+    Lattice { spacing: f64 },
+}
+
+impl Placement {
+    /// The first `n` members about `packet`, with its widths and phase.
+    ///
+    /// # Panics
+    ///
+    /// If the scale or the spacing is not positive and finite.
+    pub fn members(&self, packet: &Gaussian, n: usize) -> Vec<Gaussian> {
+        let d = packet.dim();
+        // A member `x` position and `p` momentum units from the packet per coordinate.
+        let at = |step: f64, x: &dyn Fn(usize) -> f64, p: &dyn Fn(usize) -> f64| {
+            let mut g = packet.clone();
+            for k in 0..d {
+                let a = packet.width[k].sqrt();
+                g.centre[k] += step * x(k) / (2.0 * a);
+                g.momentum[k] += step * p(k) * a;
+            }
+            g
+        };
+        let positive = |x: f64| assert!(x.is_finite() && x > 0.0, "a placement's step of {x:e}");
+        match *self {
+            Placement::Wigner { seed, index, scale } => {
+                positive(scale);
+                let mut rng = ChaCha8Rng::seed_from_u64(seed);
+                rng.set_stream(index);
+                (0..n)
+                    .map(|_| {
+                        let z: Vec<_> = (0..d)
+                            .map(|_| [normal(&mut rng), normal(&mut rng)])
+                            .collect();
+                        at(scale, &|k| z[k][0], &|k| z[k][1])
+                    })
+                    .collect()
+            }
+            Placement::Lattice { spacing } => {
+                positive(spacing);
+                let mut points = vec![];
+                for shell in 0.. {
+                    lattice_shell(shell, &mut vec![0; 2 * d], 0, n, &mut points);
+                    if points.len() == n {
+                        break;
+                    }
+                }
+                points
+                    .iter()
+                    .map(|z| {
+                        at(2.0 * spacing, &|k| z[2 * k] as f64, &|k| {
+                            z[2 * k + 1] as f64
+                        })
+                    })
+                    .collect()
+            }
+        }
+    }
+}
+
+/// Appends to `out`, up to `n` in all, the integer points of squared
+/// distance `left` in the coordinates of `point` from `k` on.
+fn lattice_shell(left: i64, point: &mut Vec<i64>, k: usize, n: usize, out: &mut Vec<Vec<i64>>) {
+    if left == 0 {
+        if out.len() < n {
+            out.push(point.clone());
+        }
+        return;
+    }
+    if k == point.len() {
+        return;
+    }
+    for m in (0..=left.isqrt()).rev() {
+        for x in if m == 0 { vec![0] } else { vec![m, -m] } {
+            if out.len() == n {
+                return;
+            }
+            point[k] = x;
+            lattice_shell(left - m * m, point, k + 1, n, out);
+        }
+    }
+    point[k] = 0;
+}
+
+/// A wavepacket expanded over several Gaussians ([`swarm`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Swarm {
+    /// The Gaussians.
+    pub members: Vec<Gaussian>,
+    /// Their amplitudes.
+    pub amplitudes: Vec<Complex64>,
+    /// The fraction of the packet the amplitudes hold, their own norm `c†Sc`.
+    pub captured: f64,
+    /// The directions of the members' span above `cut`, those the amplitudes lie in.
+    pub directions: usize,
+    /// The eigenvalue of `S` at or under which a direction is left out.
+    pub cut: f64,
+}
+
+/// `packet` projected onto the span of `members`: `c = S⁻¹ ⟨χ_i|ψ_0⟩`
+/// (`experimental/aims/note.md`, "A coherent start"), refused if they hold
+/// less than `floor` of it.
+///
+/// `S⁻¹` leaves out the directions of `S` whose eigenvalue is at most `cut`,
+/// as [`crate::basis::Propagator::Orthonormal`] will at the first step: near
+/// or exact duplicates are no refusal, and `captured` counts nothing that
+/// step would drop. With no direction left out a member that is the packet
+/// takes the whole of it; with some, the packet's projection is spread over
+/// the dependent members.
+///
+/// More members never hold less while none of their directions is left out;
+/// where the cut takes one, `captured` can fall by up to
+/// `2 √(cut ‖c‖² (1 − captured))`, `c` the smaller swarm's.
+///
+/// # Panics
+///
+/// If there are no members, one has not `packet`'s coordinates, or `cut` is
+/// not between 0 and 1, both excluded.
+pub fn swarm(
+    packet: &Gaussian,
+    members: Vec<Gaussian>,
+    cut: f64,
+    floor: f64,
+) -> Result<Swarm, Error> {
+    let n = members.len();
+    assert!(n > 0, "a swarm needs a member");
+    assert!(cut > 0.0 && cut < 1.0, "a cut of {cut:e}");
+    let mut s = Matrix::zeros(n);
+    for i in 0..n {
+        for j in 0..n {
+            s[(i, j)] = Pair::new(&members[i], &members[j]).overlap();
+        }
+    }
+    let onto: Vec<_> = members
+        .iter()
+        .map(|g| Pair::new(g, packet).overlap())
+        .collect();
+    let spectrum = Spectrum::new(&s);
+    // The root applied twice: the inverse formed as one matrix would carry
+    // rounding of `1/cut`, not of its root.
+    let inverse_root = spectrum.function(|x| if x > cut { 1.0 / x.sqrt() } else { 0.0 });
+    let mut amplitudes = inverse_root.apply(&inverse_root.apply(&onto));
+    let norm: f64 = amplitudes
+        .iter()
+        .zip(s.apply(&amplitudes))
+        .map(|(c, sc)| (c.conj() * sc).re)
+        .sum();
+    // A projection's norm is at most 1: what is over it is rounding.
+    let captured = norm.min(1.0);
+    if norm > 1.0 {
+        let scale = 1.0 / norm.sqrt();
+        amplitudes.iter_mut().for_each(|c| *c *= scale);
+    }
+    if captured < floor {
+        return Err(Error::Captured { captured, floor });
+    }
+    Ok(Swarm {
+        members,
+        amplitudes,
+        captured,
+        directions: spectrum.count(|x| x > cut),
+        cut,
+    })
 }
 
 /// `coth(ω / 2kT)`, the factor of a mode's thermal Wigner variances over the
@@ -904,5 +1093,210 @@ mod tests {
         let g = modes.sample(1, 0).gaussian(&per);
         assert_eq!(g.width, per);
         assert_eq!(modes.sample(1, 1).gaussian(&per).width, per);
+    }
+
+    fn packet(d: usize) -> Gaussian {
+        Gaussian::new(
+            (0..d).map(|k| -4.0 + k as f64).collect(),
+            (0..d).map(|k| 20.0 - 7.0 * k as f64).collect(),
+            0.3,
+            (0..d).map(|k| 0.5 + 0.7 * k as f64).collect(),
+        )
+    }
+
+    /// Swarms of 1 to 15 members in one and two coordinates: lattices from
+    /// strongly overlapping to the complete one's spacing (`√π`), and 5
+    /// seeded draws at three scales.
+    fn growing(cut: f64) -> Vec<(Gaussian, Vec<Swarm>)> {
+        let mut out = vec![];
+        for d in [1, 2] {
+            let p = packet(d);
+            let lattices = [0.3, 0.7, 1.0, 1.77].map(|spacing| Placement::Lattice { spacing });
+            let draws = (0..15).map(|k| Placement::Wigner {
+                seed: 6222,
+                index: k,
+                scale: [0.3, 1.0, 1.5][k as usize % 3],
+            });
+            for placement in lattices.into_iter().chain(draws) {
+                let all = placement.members(&p, 15);
+                let grown = (1..=15)
+                    .map(|n| {
+                        assert_eq!(placement.members(&p, n), all[..n]);
+                        swarm(&p, all[..n].to_vec(), cut, 0.0).unwrap()
+                    })
+                    .collect();
+                out.push((p.clone(), grown));
+            }
+        }
+        out
+    }
+
+    /// `Σ_ij c_i* c_j S_ij f(i, j)`'s real part.
+    fn mean(s: &Swarm, f: impl Fn(&Pair) -> Complex64) -> f64 {
+        let mut sum = Complex64::new(0.0, 0.0);
+        for (a, x) in s.amplitudes.iter().zip(&s.members) {
+            for (b, y) in s.amplitudes.iter().zip(&s.members) {
+                let pair = Pair::new(x, y);
+                sum += a.conj() * b * pair.overlap() * f(&pair);
+            }
+        }
+        sum.re
+    }
+
+    /// `(Σ|c_i|)²`: `ε` times this is the rounding of `c†Sc`.
+    fn size(s: &Swarm) -> f64 {
+        s.amplitudes.iter().map(|c| c.norm()).sum::<f64>().powi(2)
+    }
+
+    /// The captured fraction is the amplitudes' own `c†Sc` to its rounding
+    /// (80 of phase in an overlap's exponent, 1e-14 of [`size`]) and never
+    /// over 1. It does not fall as members are added while the cut takes no
+    /// direction, within the issue's 1e-12 at a cut of 1e-6, and where it
+    /// takes one by no more than [`swarm`]'s bound, which some do.
+    #[test]
+    fn the_captured_fraction_is_the_amplitudes_norm() {
+        for cut in [1e-6, 1e-4] {
+            let (mut falls, mut largest) = (0, 0.0_f64);
+            for (_, grown) in growing(cut) {
+                for (k, s) in grown.iter().enumerate() {
+                    let norm = mean(s, |_| Complex64::new(1.0, 0.0));
+                    assert!(
+                        (norm - s.captured).abs() <= 1e-14 * size(s),
+                        "{norm}: {s:?}"
+                    );
+                    assert!(s.captured <= 1.0);
+                    let Some(before) = k.checked_sub(1).map(|k| &grown[k]) else {
+                        continue;
+                    };
+                    let fall = before.captured - s.captured;
+                    if s.directions == s.members.len() {
+                        assert!(fall <= 1e-12, "{fall:e}");
+                    } else {
+                        let c2: f64 = before.amplitudes.iter().map(|c| c.norm_sqr()).sum();
+                        let bound = 2.0 * (cut * c2 * (1.0 - s.captured)).sqrt();
+                        assert!(fall <= bound + 1e-12, "{fall:e} over {bound:e}");
+                        falls += usize::from(fall > 1e-12);
+                        largest = largest.max(fall);
+                    }
+                }
+            }
+            println!("cut {cut:e}: {falls} falls, the largest {largest:e}");
+            assert!(falls > 0);
+        }
+    }
+
+    /// The means of position and momentum over the swarm, divided by its
+    /// norm `f`, lie within `√(1 − f) (Δ' + √f Δ)` of the packet's, `Δ` the
+    /// packet's spread and `Δ'` the swarm's about the packet's mean
+    /// (`note.md`, "A coherent start"), and from `f` = 0.97 up within the
+    /// issue's `2 √(1 − f) Δ`.
+    #[test]
+    fn a_swarm_s_means_approach_the_packet_s() {
+        let (mut close, mut under) = (0, 0.0_f64);
+        for (p, grown) in growing(1e-6) {
+            for s in &grown {
+                let (f, root) = (s.captured, (1.0 - s.captured).sqrt());
+                for k in 0..p.dim() {
+                    let (a, r0, p0) = (p.width[k], p.centre[k], p.momentum[k]);
+                    let r = |x: &Pair| x.position()[k] / x.overlap() - r0;
+                    let q = |x: &Pair| {
+                        -Complex64::i() * x.gradient()[k] / x.overlap() - Complex64::new(p0, 0.0)
+                    };
+                    for (off, square, spread) in [
+                        (
+                            mean(s, r),
+                            mean(s, |x| r(x).powi(2) + 0.25 / a),
+                            0.5 / a.sqrt(),
+                        ),
+                        (mean(s, q), mean(s, |x| q(x).powi(2) + a), a.sqrt()),
+                    ] {
+                        let off = (off / f).abs();
+                        // The rounding of the sum, its terms up to 30 of the mean.
+                        let noise = 3e-13 * size(s);
+                        let bound = root * ((square / f).sqrt() + f.sqrt() * spread);
+                        assert!(off <= bound + noise, "{off:e} over {bound:e} at f = {f}");
+                        if f >= 0.97 {
+                            assert!(off <= 2.0 * root * spread + noise, "{off:e} at f = {f}");
+                            close += 1;
+                        } else if off > 2.0 * root * spread {
+                            under = under.max(f);
+                        }
+                    }
+                }
+            }
+        }
+        println!("{close} means at f >= 0.97; 2 √(1 − f) Δ last passed at f = {under}");
+        assert!(close > 100);
+    }
+
+    /// A swarm holding the packet, wherever in it, puts the whole packet on
+    /// that member within the issue's 1e-10, and one holding it twice
+    /// shares it between the two and drops their difference. One that holds
+    /// under the floor is refused with what it holds.
+    #[test]
+    fn a_swarm_holding_the_packet_is_the_packet() {
+        let p = packet(2);
+        let draws = |n| {
+            Placement::Wigner {
+                seed: 6223,
+                index: 0,
+                scale: 1.0,
+            }
+            .members(&p, n)
+        };
+        for at in 0..8 {
+            let mut members = draws(7);
+            members.insert(at, p.clone());
+            let s = swarm(&p, members, 1e-8, 1.0 - 1e-10).unwrap();
+            assert_eq!(s.directions, 8);
+            for (k, c) in s.amplitudes.iter().enumerate() {
+                let expected = f64::from(k == at);
+                assert!((c - expected).norm() <= 1e-10, "{k}: {c}");
+            }
+        }
+        let mut twice = draws(3);
+        twice.extend([p.clone(), p.clone()]);
+        let s = swarm(&p, twice, 1e-8, 1.0 - 1e-10).unwrap();
+        assert_eq!(s.directions, 4);
+        for (c, expected) in s.amplitudes.iter().zip([0.0, 0.0, 0.0, 0.5, 0.5]) {
+            assert!((c - expected).norm() <= 1e-10, "{c}");
+        }
+        let held = swarm(&p, draws(1), 1e-8, 0.0).unwrap().captured;
+        assert_eq!(
+            swarm(&p, draws(1), 1e-8, 0.999),
+            Err(Error::Captured {
+                captured: held,
+                floor: 0.999
+            })
+        );
+    }
+
+    /// The lattice's first points, by shells: the packet, one step in
+    /// position and in momentum, the corners, two steps; its neighbours
+    /// overlap by `exp(−spacing²/2)`.
+    #[test]
+    fn the_lattice_grows_by_shells() {
+        let p = packet(1);
+        let a = p.width[0].sqrt();
+        let members = Placement::Lattice { spacing: 0.8 }.members(&p, 13);
+        let steps: Vec<_> = members
+            .iter()
+            .map(|g| {
+                let x = (g.centre[0] - p.centre[0]) * a / 0.8;
+                let y = (g.momentum[0] - p.momentum[0]) / (1.6 * a);
+                (x.round() as i64, y.round() as i64)
+            })
+            .collect();
+        let shells = [
+            vec![(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)],
+            vec![(1, 1), (1, -1), (-1, 1), (-1, -1)],
+            vec![(2, 0), (-2, 0), (0, 2), (0, -2)],
+        ]
+        .concat();
+        assert_eq!(steps, shells);
+        for g in &members[1..5] {
+            let s = Pair::new(&p, g).overlap().norm();
+            assert!((s - (-0.32_f64).exp()).abs() <= 1e-14, "{s}");
+        }
     }
 }

@@ -33,6 +33,7 @@ use crate::electronic::{
 };
 use crate::gaussian::{Gaussian, Pair};
 use crate::grid::Packet;
+use crate::initial::Swarm;
 use crate::model::Diabatic;
 use crate::refine::{self, Floor, Halt, Refine, Rejections, Trigger};
 use crate::selection::{self, Selected, Selection};
@@ -1991,6 +1992,110 @@ pub fn alone<C: Clone, E: Electronic<Carried = C>>(
         .with_propagator(settings.propagator))
 }
 
+/// The halvings of the way from one member of a [`swarm`] to the next
+/// before their relative signs are refused.
+const HALVINGS: usize = 5;
+
+/// `swarm`'s members on `state` with its amplitudes, as a basis in
+/// `settings`' mode, [`alone`]'s sibling for a coherent start.
+///
+/// The members share one sign convention, the first's, which every mode's
+/// elements between TBFs on different states and `S` itself need: each
+/// member continues the nearest one already placed, its states' signs fixed
+/// by their overlap with that one's as along a step, at one evaluation a
+/// member. Where a state overlaps by less than [`basis::CENTROID_SIGN`] the
+/// straight way between the two is halved, up to 5 times, with an
+/// evaluation at each point; signs still undecided are refused
+/// ([`trajectory::Error::RootFlip`]). About an intersection no convention is
+/// single-valued, and the members' is that of the straight ways taken. Being
+/// related, they also run under [`Elements::Centres`] in mode `Vector`,
+/// which [`Basis::with_elements`] refuses to several unrelated TBFs.
+///
+/// Under [`Propagator::Midpoint`] a swarm whose `S` has an eigenvalue under
+/// [`basis::ILL_CONDITIONED`] is refused at its first step.
+///
+/// # Panics
+///
+/// As [`alone`], or if the settings' cut is not the one `swarm` was
+/// expanded with: its captured fraction would not be the run's.
+pub fn swarm<C: Clone, E: Electronic<Carried = C>>(
+    electronic: &mut E,
+    swarm: &Swarm,
+    state: usize,
+    masses: &[f64],
+    states: usize,
+    settings: &Settings,
+) -> Result<Basis<C>, Error> {
+    if let Propagator::Orthonormal { cut } = settings.propagator {
+        assert_eq!(cut, swarm.cut, "the settings' cut is the swarm's");
+    }
+    let first = swarm.members[0].clone();
+    let mut basis = alone(electronic, first, state, masses, states, settings)?;
+    for g in &swarm.members[1..] {
+        let away = |t: &Tbf<C>| -> f64 {
+            let at = &t.gaussian().centre;
+            (at.iter().zip(&g.centre).zip(&g.width))
+                .map(|((a, b), w)| w * (a - b).powi(2))
+                .sum()
+        };
+        let nearest = (basis.tbfs().iter())
+            .min_by(|a, b| away(a).total_cmp(&away(b)))
+            .expect("the first member");
+        let pairs = couplings(state, states, settings.mode);
+        let mut tbf =
+            joined(electronic, nearest, g.clone(), pairs, HALVINGS).map_err(Error::Start)?;
+        // No step ends here: mode `Overlap` would read one from it.
+        tbf.point.overlap = None;
+        basis.add(tbf);
+    }
+    basis.amplitudes = swarm.amplitudes.clone();
+    Ok(basis)
+}
+
+/// A TBF at `gaussian` in `from`'s convention and on its state, storing
+/// `couplings`, by way of up to `2^halvings − 1` points between them.
+fn joined<C, E: Electronic<Carried = C>>(
+    electronic: &mut E,
+    from: &Tbf<C>,
+    gaussian: Gaussian,
+    couplings: Vec<(usize, usize)>,
+    halvings: usize,
+) -> Result<Tbf<C>, trajectory::Error> {
+    let made = Tbf::continuing(
+        electronic,
+        gaussian.clone(),
+        from.state(),
+        from.masses(),
+        couplings.clone(),
+        from.carried(),
+        from.signs(),
+    );
+    let undecided = match made {
+        Ok(tbf) => {
+            let overlap = tbf.point().overlap.as_ref().expect("a continued point's");
+            let weak = (0..overlap.len()).find(|&k| overlap[k][k] < basis::CENTROID_SIGN);
+            match weak {
+                None => return Ok(tbf),
+                Some(state) => trajectory::Error::RootFlip {
+                    state,
+                    overlap: overlap[state][state],
+                },
+            }
+        }
+        Err(e @ trajectory::Error::RootFlip { .. }) => e,
+        Err(e) => return Err(e),
+    };
+    if halvings == 0 {
+        return Err(undecided);
+    }
+    let mut middle = gaussian.clone();
+    for (x, y) in middle.centre.iter_mut().zip(&from.gaussian().centre) {
+        *x = 0.5 * (*x + y);
+    }
+    let middle = joined(electronic, from, middle, vec![], halvings - 1)?;
+    joined(electronic, &middle, gaussian, couplings, halvings - 1)
+}
+
 /// The runs of an ensemble and their mean.
 #[derive(Clone, Debug)]
 pub struct Ensemble<C> {
@@ -2073,6 +2178,7 @@ pub fn ensemble<M: Diabatic + Clone + Send + Sync>(
 mod tests {
     use super::*;
     use crate::electronic::{Signs, Surrogate};
+    use crate::initial::{self, Placement};
     use crate::model::Cut;
     use crate::spawn::Direction;
 
@@ -2454,6 +2560,134 @@ mod tests {
             );
             assert!(apart <= 1e-10 && lost <= 1e-10, "{apart:e}, lost {lost:e}");
         }
+    }
+
+    /// #6222: a swarm of 5 on the wide cut, to t = 800 with spawning, in
+    /// both modes and with the elements at the centroid and at the centres:
+    /// it starts at its captured fraction, ends with that norm within the
+    /// record, and does not depend on the signs the backend draws at each
+    /// member and point (two seeds, 1e-10: rounding), so the members'
+    /// conventions are one. The same members placed apart, each in the
+    /// convention it was drawn, are the control: two seeds disagree.
+    #[test]
+    fn a_swarm_s_members_share_one_convention() {
+        let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
+        let place = Placement::Wigner {
+            seed: 6222,
+            index: 3,
+            scale: 1.0,
+        };
+        let cut = 1e-6;
+        let five = initial::swarm(&g, place.members(&g, 5), cut, 0.9).unwrap();
+        let mass = [Cut::WIDE.mass()];
+        let cases = [Coupling::Vector, Coupling::Overlap]
+            .into_iter()
+            .flat_map(|m| [Elements::Centroid, Elements::Centres].map(|e| (m, e)));
+        for (mode, elements) in cases {
+            let settings = Settings {
+                mode,
+                spawning: Spawning::new(Direction::Coupling),
+                dt: 4.0,
+                time: 800.0,
+                elements,
+                substeps: 1,
+                refine: None,
+                selection: None,
+                propagator: Propagator::Orthonormal { cut },
+            };
+            let go = |seed| {
+                let mut s = Counted::new(Surrogate::new(Cut::WIDE, Signs::Seeded(seed)));
+                let b = swarm(&mut s, &five, 1, &mass, 2, &settings).unwrap();
+                assert_eq!(s.count.total, 5);
+                assert!((b.norm() - five.captured).abs() <= 1e-12);
+                run(&mut s, b, 2, &settings).unwrap()
+            };
+            let (a, b) = (go(1), go(2));
+            let lost: f64 = a.projected.iter().map(|(_, p)| p.norm).sum();
+            assert!((a.basis.norm() + lost - five.captured).abs() <= 1e-10);
+            let apart = |a: &[f64], b: &[f64]| (a[0] - b[0]).abs();
+            let (pa, pb) = (a.populations(2), b.populations(2));
+            println!(
+                "{mode:?} {elements:?}: held {}, {} TBFs, lower {} and {}",
+                five.captured,
+                a.basis.tbfs().len(),
+                pa[0],
+                pb[0]
+            );
+            assert!(apart(&pa, &pb) <= 1e-10, "{pa:?} {pb:?}");
+            if elements == Elements::Centroid {
+                let unrelated: Vec<_> = (1..6)
+                    .map(|seed| {
+                        let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(seed));
+                        let pairs = couplings(1, 2, mode);
+                        let tbfs = (five.members.iter())
+                            .map(|g| Tbf::new(&mut s, g.clone(), 1, &mass, pairs.clone()).unwrap())
+                            .collect();
+                        let b = Basis::new(tbfs, five.amplitudes.clone(), mode)
+                            .with_propagator(settings.propagator);
+                        run(&mut s, b, 2, &settings).unwrap().populations(2)
+                    })
+                    .collect();
+                assert!(
+                    unrelated.iter().any(|p| apart(p, &unrelated[0]) > 1e-3),
+                    "{unrelated:?}"
+                );
+            }
+        }
+    }
+
+    /// #6222: two members on either side of the cone, 3 bohr from it and
+    /// half a bohr off the line through it, where their states overlap by
+    /// 0.16: the way between is halved, and the second's coupling vector has
+    /// the sign it has at the end of 200 short steps. On the line itself the
+    /// way meets the intersection, and the swarm is refused.
+    #[test]
+    fn members_across_the_cone_are_joined_by_halves() {
+        let model = crate::model::Cone::STANDARD;
+        let settings = Settings {
+            mode: Coupling::Vector,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 2.0,
+            time: 0.0,
+            elements: Elements::Centres,
+            substeps: 1,
+            refine: None,
+            selection: None,
+            propagator: Default::default(),
+        };
+        let at = |x: f64, y: f64| Gaussian::new(vec![x, y], vec![0.0; 2], 0.0, vec![0.5; 2]);
+        let masses = [model.mass(); 2];
+        let place = |y| {
+            let (a, b) = (at(-3.0, y), at(3.0, y));
+            let two = initial::swarm(&a, vec![a.clone(), b], 1e-8, 0.9).unwrap();
+            let mut s = Counted::new(Surrogate::new(model, Signs::Seeded(6222)));
+            let placed = swarm(&mut s, &two, 1, &masses, 2, &settings);
+            (placed, s)
+        };
+        let (basis, mut s) = place(0.5);
+        let basis = basis.unwrap();
+        assert!(s.count.total > 2, "{:?}", s.count);
+        let mut t = basis.tbfs()[0].clone();
+        for k in 1..=200 {
+            let g = at(-3.0 + 6.0 * f64::from(k) / 200.0, 0.5);
+            t = joined(&mut s, &t, g, vec![(1, 0)], 0).unwrap();
+        }
+        let (d, walked) = (
+            basis.tbfs()[1].point().coupling(1, 0).unwrap(),
+            t.point().coupling(1, 0).unwrap(),
+        );
+        let apart = d
+            .iter()
+            .zip(walked)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f64::max);
+        assert!(
+            apart <= 1e-14 && d[1].abs() > 1e-2,
+            "{d:?} against {walked:?}"
+        );
+        let refused = place(0.0).0.unwrap_err();
+        println!("{refused}");
+        assert!(matches!(refused, Error::Start(_)), "{refused:?}");
     }
 
     /// One call: the geometry's bits, the request, and the carried point's bits.
