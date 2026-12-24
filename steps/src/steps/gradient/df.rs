@@ -29,7 +29,7 @@
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease};
+use fb_core_gpu::budget::{Budget, Claim, DeviceBuf, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{CrossSide, DEFAULT_MEM_PER_GPU, EriManager, GradientInto};
@@ -81,6 +81,8 @@ pub struct DfGradientOutput {
     pub(crate) d_rel: HeapBuf<f64>,
     /// MP2's barred cross side's `[C D̄, D′]` on gpu0 and d′, where kept.
     pub(crate) barred: Option<([DeviceBuf<f64>; 2], HeapBuf<f64>)>,
+    /// The CASSCF's stores' rows on gpu0 beside `nevpt2_response`: the claim, then its grant.
+    pub(crate) resident: (Option<Claim>, Option<DeviceBuf<f64>>),
     pub(crate) width: usize,
     /// The CASSCF's D then W, `2 n_ao²` a pass; empty under the others.
     pub(crate) densities: HeapBuf<f64>,
@@ -286,6 +288,7 @@ impl Step<MainBus> for DfGradient<Scf> {
             d: budget.heap(0),
             d_rel: budget.heap(0),
             barred: None,
+            resident: (None, None),
             width: 0,
             densities: budget.heap(0),
             csf_matrix: budget.heap(0),
@@ -385,12 +388,8 @@ impl Entry for DfGradient<Scf> {
             },
         )]);
         files.extend(files_of(FILES, dims));
-        files.push(File::host(
-            PAIRS,
-            Vec::from([q, n_occ, n_occ]),
-            false,
-            pairs,
-        ));
+        let pairs = File::host(PAIRS, Vec::from([q, n_occ, n_occ]), false, pairs);
+        files.push(pairs);
         files
     }
 

@@ -112,6 +112,7 @@ mod qd_nevpt2_coupling_pairs_device;
 mod qd_nevpt2_dw_term_p_device;
 mod qd_nevpt2_eigenvector_device;
 mod qd_nevpt2_extrapolated_start_device;
+mod qd_nevpt2_gamma_stores_resident_device;
 mod qd_nevpt2_gradient_and_nac_device;
 mod qd_nevpt2_gradient_device;
 mod qd_nevpt2_lambda_resident_device;

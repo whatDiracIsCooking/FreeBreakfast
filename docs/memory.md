@@ -555,7 +555,9 @@ units, each its bytes (`Budget::claim`). `Rank` declares the order, so
 no claimant picks a number: `EriRows` (B's rows), `LambdaCore` (Λ's
 leading orbital rows through the core, frozen and correlated, at every
 seed), `BMoCorners` (B in the MO basis's B_cv rows, then B_vc's),
-`BMoWhole` (B in the MO basis whole), `LambdaRest` (Λ's other rows). A claim
+`BMoWhole` (B in the MO basis whole), `GammaStores` (the CASSCF
+gradient's Γ stores and partner T^w, an orbital row of each a unit),
+`LambdaRest` (Λ's other rows). A claim
 charges nothing, so it is outside the sum and the plan is accepted or
 refused without it. In step 2, with every other charge of the gpu
 counted (the `Output`s, the packed scratch, the handle workspace),
@@ -668,7 +670,13 @@ single GPU.
   resident rows, never required whole: a run outside the grant takes the
   host route, and the bars on rows past Λ's grant go down onto Λ's host
   rows a run at a time, and what works on them is batched under a cap
-  ([`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds").
+  ([`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds"). The
+  derivative pass's Γ stores and partner, `df_gradient`'s, are whole on
+  the heap, and its claim `GammaStores`, after `BMoWhole`, makes their
+  leading orbital rows the pass's device part on gpu0, under the same
+  condition; rows past the grant take the host path
+  ([`casscf_gradient.md`](casscf_gradient.md), "The store and the
+  pairs").
 - **Width stops mattering early.** In the prototype's single-GPU build
   (`experimental/rust/df_batched`, removed after `b0935805`) the time is flat past about 20
   batches, and a width of one costs 5.6× to 11.6×. The Hessian's

@@ -224,6 +224,12 @@ const STAYS: &[(&str, &str)] = &[
          decapentaene's carried step a slow case beside the water",
     ),
     (
+        "qd_nevpt2_gamma_stores_resident_device",
+        "its subject is `DfGradient<Casscf>`'s own claim on gpu0 of the Γ stores' and partner's \
+         rows beside `nevpt2_response`, handed to the shared pass (`fb_steps`' CASSCF gradient), \
+         no method crate's; decapentaene's carried step a slow case beside the water",
+    ),
+    (
         "qd_nevpt2_lambda_resident_device",
         "its subject is `nevpt2_response`'s own Λ, a buffer a seed resident on gpu0 under its \
          two claims, its write and load (`fb_steps`' response), no method crate's; \

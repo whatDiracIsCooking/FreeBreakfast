@@ -87,7 +87,9 @@ impl Step<MainBus> for DfGradient<Casscf> {
         }
     }
 
-    /// On the heap the terms, W_PQ, D and W, the store and its partner.
+    /// On the heap the terms, W_PQ, D and W, the store and its partner;
+    /// beside `nevpt2_response` the claim on gpu0 of their leading orbital
+    /// rows (`shared::claim`).
     /// Its scratch on gpu0 (the `tenants` module's layout, the strings and
     /// [`EriManager::active_space`](fb_integrals::df_eri::EriManager::active_space)'s among it), the manager's tenants
     /// on every other GPU ([`gradient::Spans::others`]), and the files'
@@ -135,6 +137,7 @@ impl Step<MainBus> for DfGradient<Casscf> {
             d: budget.heap(0),
             d_rel: budget.heap(0),
             barred: None,
+            resident: (super::shared::claim(shared, budget, k, (q, n)), None),
             width: 0,
             densities: budget.heap(2 * n * n * passes),
             csf_matrix: budget.heap(if coupling { n * n } else { 0 }),
@@ -241,7 +244,11 @@ impl Step<MainBus> for DfGradient<Casscf> {
             super::shared::adjoint_passes(
                 (&mut body, manager, at, held),
                 (((c, m), (nc, a)), solution, fock, (nevpt2, states)),
-                ((&mut out.store[..], &mut out.partner[..]), (&mut d, &mut w)),
+                (
+                    (&mut out.store[..], &mut out.partner[..]),
+                    super::shared::rows(&mut out.resident),
+                    (&mut d, &mut w),
+                ),
                 (
                     ends,
                     (

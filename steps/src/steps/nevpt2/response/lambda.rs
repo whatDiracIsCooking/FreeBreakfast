@@ -133,8 +133,8 @@ pub(super) fn claim(
 
 /// Whether the step's claims ask for nothing at `seeds` seeds: beside
 /// `[hessian]`, `[cubic]` or the cubic's skeleton's table, or with no
-/// seed.
-pub(super) fn on_host(shared: &Shared, seeds: usize) -> bool {
+/// seed; `DfGradient<Casscf>`'s stores' claim asks for none there too.
+pub(crate) fn on_host(shared: &Shared, seeds: usize) -> bool {
     let config = &shared.config;
     config.written::<Hessian<Scf>>()
         || config.written::<Cubic<Scf>>()

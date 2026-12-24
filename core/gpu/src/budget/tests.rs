@@ -974,6 +974,96 @@ fn b_mo_claims_are_granted_in_their_ranks_and_a_short_grant_keeps_the_corners() 
     }
 }
 
+/// `df_gradient` claims the Γ stores' rows on gpu 0 beside `eri`'s rows
+/// and `nevpt2_response`'s four claims: budgeted in any order of the
+/// three steps, each is granted in its rank, the stores' after B whole
+/// and before Λ's other rows, and a short cap gives up Λ's other rows
+/// first, then the stores' last rows, granting Λ's other rows nothing
+/// though a unit's bytes would fit.
+#[test]
+fn the_stores_claim_is_granted_in_its_rank_and_a_short_cap_gives_up_lambda_rest_first() {
+    const ROW: usize = 100;
+    let unit = MIB as usize;
+    let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
+    let plan = |left: u64, order: [usize; 3]| {
+        let ledger = ledger(workspace + left, ROOMY);
+        let (mut rows, mut response, mut stores) = (None, None, None);
+        for step in order {
+            match step {
+                0 => {
+                    let e = ledger.budget("eri");
+                    rows = Some(e.claim(0, Rank::EriRows, 0, vec![(unit, 0); 2]));
+                }
+                1 => {
+                    let a = ledger.budget("nevpt2_response");
+                    let claims = [
+                        a.claim(0, Rank::LambdaRest, 2 * ROW, vec![(unit, ROW); 2]),
+                        a.claim(0, Rank::BMoCorners, 0, vec![(unit, 0); 3]),
+                        a.claim(0, Rank::BMoWhole, 0, vec![(4 * unit, 0)]),
+                        a.claim(0, Rank::LambdaCore, 0, vec![(unit, ROW); 2]),
+                    ];
+                    let lambda = a.heap_resident::<f64>(4 * ROW, Resident::Direct);
+                    response = Some((claims, lambda));
+                }
+                _ => {
+                    let g = ledger.budget("df_gradient");
+                    // Three orbital rows of 2 MiB, each adjoint's store's
+                    // row and the partner's.
+                    stores = Some(g.claim(0, Rank::GammaStores, 0, vec![(2 * unit, 0); 3]));
+                }
+            }
+        }
+        let names = ["df_gradient", "eri", "nevpt2_response"];
+        ledger.finish(&names, &[vec![], vec![], vec![]]).unwrap();
+        let (claims, lambda) = response.unwrap();
+        (
+            rows.unwrap().units(),
+            claims.each_ref().map(Claim::units),
+            stores.unwrap().units(),
+            (lambda.ranges().iter())
+                .map(|r| (r.start, r.end))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    // eri 2 MiB, Λ's core rows 2, B's corners 3, B whole 4, the stores 6
+    // and Λ's other rows 2: 19 MiB whole.
+    for order in orders {
+        assert_eq!(
+            plan(19 * MIB, order),
+            (2, [2, 3, 1, 2], 3, vec![(0, 400)]),
+            "every claim whole, {order:?}"
+        );
+        assert_eq!(
+            plan(18 * MIB, order),
+            (2, [1, 3, 1, 2], 3, vec![(0, 300)]),
+            "one of Λ's other rows given up, {order:?}"
+        );
+        assert_eq!(
+            plan(17 * MIB, order),
+            (2, [0, 3, 1, 2], 3, vec![(0, 200)]),
+            "Λ's other rows given up, the stores whole, {order:?}"
+        );
+        assert_eq!(
+            plan(16 * MIB, order),
+            (2, [0, 3, 1, 2], 2, vec![(0, 200)]),
+            "then the stores' last row, and Λ's other rows nothing though a MiB is left, {order:?}"
+        );
+        assert_eq!(
+            plan(11 * MIB, order),
+            (2, [0, 3, 1, 2], 0, vec![(0, 200)]),
+            "B whole kept, no row of the stores, {order:?}"
+        );
+    }
+}
+
 /// A [`Resident::ViaHost`] buffer's resident rows are released by its
 /// body, whether the step claims before or after it declares the buffer;
 /// the heap's sum, checked against the host cap, is the whole buffer, and the

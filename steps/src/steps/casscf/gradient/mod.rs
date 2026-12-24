@@ -47,6 +47,16 @@ pub(in crate::steps::casscf) use files::root;
 #[cfg(feature = "test-support")]
 pub static PASS_AN_ADJOINT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// The orbital rows of `DfGradient<Casscf>`'s stores and partner its
+/// claim on gpu0 asks for beside `nevpt2_response`, for the crate's own
+/// tests alone (feature `test-support`): `usize::MAX`, the default, every
+/// row; 0 none, the stores all on the host; fewer, the pass cut at that
+/// row. Without the feature it does not exist and the claim asks for
+/// every row.
+#[cfg(feature = "test-support")]
+pub static STORE_ROWS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(usize::MAX);
 pub(in crate::steps::casscf) use tenants::{pass_store_len, space_of};
 
 /// The five terms by name, in the order `Gradient<Casscf>`'s
