@@ -647,7 +647,8 @@ fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
 }
 
 /// The child of TBF `i` of `basis` on `j`, evaluated under `key`; `memo`
-/// stands at `basis`'s point. In mode [`Coupling::Crude`] it is refused by
+/// stands at `basis`'s point. In mode [`Coupling::Crude`] under
+/// [`Spawning::span`] it is refused by
 /// its projection onto the whole basis ([`Basis::projection`]), in the others
 /// by its overlap with each TBF on `j`.
 ///
@@ -667,7 +668,7 @@ fn offspring<C: Clone, E: Electronic<Carried = C>>(
     let parent = &basis.tbfs()[i];
     let pairs = couplings(j, states, mode);
     memo.scope(Some(key));
-    let made = if mode == Coupling::Crude {
+    let made = if mode == Coupling::Crude && settings.spawning.span {
         spawn::child_apart(memo, parent, j, direction, pairs, |memo, child| {
             let mut s = vec![];
             for (k, t) in basis.tbfs().iter().enumerate() {
@@ -3624,6 +3625,46 @@ mod tests {
             }
         }
         assert!(refused > 0 && made > 0, "{refused} refused, {made} made");
+    }
+
+    /// #6238: five TBFs on the upper state about the spike, whose frozen states
+    /// turn from one to the next, hold a child on the lower state in their span
+    /// above the cap, so `Spawning::span` refuses it; the other test has no
+    /// TBF on its state to refuse it by.
+    #[test]
+    fn only_the_span_refuses_a_child_alone_on_its_state() {
+        use crate::basis::tests::crude;
+        let places = [0.0, -0.4, 0.4, -0.8, 0.8].map(|x| (1, x));
+        let one = [Complex64::new(1.0, 0.0); 5];
+        for span in [true, false] {
+            let settings = Settings {
+                mode: Coupling::Crude,
+                spawning: Spawning {
+                    span,
+                    ..Spawning::new(Direction::Coupling)
+                },
+                dt: 2.0,
+                time: 100.0,
+                elements: Elements::Centroid,
+                substeps: 1,
+                propagator: Default::default(),
+                refine: None,
+                selection: None,
+            };
+            let (mut s, mut basis) = crude(Signs::Seeded(6238), &places, &one);
+            basis.prepare(&mut s).unwrap();
+            let mut memo = Memo::new(&mut s, Some(Overlaps::between), 5, true);
+            basis.prepare_named(&mut memo).unwrap();
+            let key = Key::Spawn {
+                parent: 0,
+                state: 0,
+                point: Tick::grid(0),
+                level: 0,
+            };
+            let made = offspring(&mut memo, &basis, (0, 0), 2, &settings, key).unwrap();
+            let refused = matches!(made, Err(spawn::Refusal::Overlapped(_)));
+            assert_eq!(refused, span, "{:?}", made.err());
+        }
     }
 
     /// #6232 with #6222: a swarm of 5 on the wide cut runs in mode `Crude`,

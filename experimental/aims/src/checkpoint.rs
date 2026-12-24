@@ -516,7 +516,8 @@ fields!(Spawning {
     direction,
     back_propagation,
     repeated,
-    cap
+    cap,
+    span
 });
 fields!(Back {
     steps,
