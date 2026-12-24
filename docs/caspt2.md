@@ -166,7 +166,9 @@ E0^act: dm1 → dm2f, dm2 → dm3f, dm3 → dm4f. Sijrs's A is 0.
 
 **Each class block is solved once**, PC's solve with K replaced by A,
 cut at max(1e-13, 100 ε √d) of S's largest eigenvalue, U A's eigenbasis
-there, H0 − E0 there λ_k + Δ_t. **The
+there, H0 − E0 there λ_k + Δ_t. A class whose S is exactly 0, one with
+no functions at its particle count (Srs over one active electron), is
+empty and contributes 0, where NEVPT2 refuses it. **The
 uncoupled energy** of a class is PC's finish with A for K,
 E_t = −c Σ_k (Uᵀ b_t)_k² / (λ_k + Δ_t), c PC's weight.
 
