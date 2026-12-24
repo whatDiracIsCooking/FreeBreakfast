@@ -103,7 +103,7 @@ use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 use std::collections::BTreeMap;
 
 use fb_mcscf::nevpt2::adjoint::{
-    Functional, TILE_BYTES, builders, orbital_source, sc_adjoint, sc_energy,
+    Functional, LambdaRead, TILE_BYTES, builders, orbital_source, sc_adjoint, sc_energy,
 };
 use fb_mcscf::nevpt2::integrals::{
     Counts, MoBlocks, h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch,
@@ -510,6 +510,9 @@ struct Adjoint {
     a: Vec<f64>,
     /// `⟨y|E_tu|c⟩`, `trans_rdm1`'s, `[t][u]`.
     transition: Vec<f64>,
+    /// `orbital_source`'s X and A over Λ by its rows at each of
+    /// [`lambda_splits`]', the first all on the host.
+    by_rows: Vec<([usize; 2], Vec<f64>, Vec<f64>)>,
 }
 
 /// What `sc_adjoint` under [`TILE_CAP`] read back: the class energies,
@@ -1200,7 +1203,43 @@ impl Step<Run> for Probe {
                 x: download(held, &out.x, m2, &mut out.staging)?,
                 a: download(held, &out.a, m2, &mut out.staging)?,
                 transition: download(held, &out.transition, a * a, &mut out.staging)?,
+                by_rows: Vec::new(),
             });
+            // The orbital source over Λ by its rows: its leading rows Λ's
+            // own on gpu0, the rest the host's read back.
+            let host_lambda = out.adjoints.last().expect("pushed").lambda.clone();
+            let mut by_rows = Vec::new();
+            for [k1, k2] in lambda_splits(f.frozen + counts.core, m) {
+                let row = q * m;
+                let pieces = [
+                    (k1 > 0).then(|| part(&out.lambda, 0, k1 * row)),
+                    (k2 > 0).then(|| part(&out.lambda, k1 * row, k2 * row)),
+                ];
+                orbital_source(
+                    manager,
+                    (&s.dims, &s.basis),
+                    held,
+                    &f,
+                    part(&out.c, 0, n * m),
+                    (
+                        part(&out.h_mo, 0, m2),
+                        part(&out.h_bar, 0, m2),
+                        LambdaRead::Rows(pieces, &host_lambda),
+                    ),
+                    (
+                        &mut part_mut(&mut out.x, 0, m2),
+                        &mut part_mut(&mut out.a, 0, m2),
+                    ),
+                    &mut out.staging,
+                    &mut out.scratch,
+                )?;
+                by_rows.push((
+                    [k1, k2],
+                    download(held, &out.x, m2, &mut out.staging)?,
+                    download(held, &out.a, m2, &mut out.staging)?,
+                ));
+            }
+            out.adjoints.last_mut().expect("pushed").by_rows = by_rows;
             // The orbital source again over the same h̄ and Λ, Λ down in
             // batches of its columns under the cap, and X's bar.
             {
@@ -1786,6 +1825,12 @@ fn the_orbital_source_matches_the_difference_along_the_orbitals_with_and_without
                 "frozen {fr}: A at ({x}, {y})"
             );
         }
+        // Over Λ by its rows, each split against the all-host one.
+        let ([_, _], want_x, want_a) = &adj.by_rows[0];
+        for ([k1, k2], x, a) in &adj.by_rows[1..] {
+            same_split(&format!("frozen {fr}, split {k1} + {k2}: X"), want_x, x);
+            same_split(&format!("frozen {fr}, split {k1} + {k2}: A"), want_a, a);
+        }
     }
 }
 
@@ -1877,4 +1922,223 @@ fn writes_the_difference_references() {
         );
     }
     fd::write(TEST, &TAKEN, &cases);
+}
+
+/// Λ's leading rows on gpu0 at each split of the streamed adjoints'
+/// cases, `[k1, k2]` the two device pieces' rows over `nc` frozen and
+/// core rows and `m` orbitals: all on the host; one piece of the frozen
+/// and core rows; two, the second ending inside the active rows, so a
+/// run of the block bars straddles it, and the host rest; two covering Λ.
+pub(crate) fn lambda_splits(nc: usize, m: usize) -> [[usize; 2]; 4] {
+    [[0, 0], [nc, 0], [nc, 2], [nc, m - nc]]
+}
+
+/// `got` against `want` within [`SPLIT`] of `want`'s largest element.
+pub(crate) fn same_split(what: &str, want: &[f64], got: &[f64]) {
+    assert_eq!(want.len(), got.len(), "{what}'s length");
+    let largest = want.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+    let worst = want
+        .iter()
+        .zip(got)
+        .fold(0.0_f64, |w, (a, b)| w.max((a - b).abs()));
+    println!(
+        "{what}: within {:.3e} of its largest {largest:.3e}",
+        worst / largest
+    );
+    assert!(largest > 0.0, "{what} is written");
+    assert!(
+        worst <= SPLIT * largest,
+        "{what}: {:.3e} of its largest {largest:.3e}, over {SPLIT:e}",
+        worst / largest
+    );
+}
+
+/// Λ by its rows against the all-host Λ, of Λ's largest element
+/// (`docs/nevpt2_gradient.md`, "The bars": Λ by row runs), the device
+/// adds and the symmetrization are exact, so this holds the card's
+/// run-to-run differences alone, about 2e-15.
+pub(crate) const SPLIT: f64 = 1e-13;
+
+/// The streamed SC adjoint (`sc_adjoint_streamed`) onto Λ by its rows
+/// (`fb_mcscf::nevpt2::integrals::LambdaRows`) at each of
+/// [`lambda_splits`]' four splits, the device pieces two allocations on
+/// gpu0 and the host Λ NaN-filled: Λ, its device rows downloaded, h̄ and y
+/// against the all-host call within [`SPLIT`] of their largest element,
+/// and the host's device rows never written. At random inputs on 14
+/// orbitals (5 core, 4 active, 5 virtual) and 10 aux functions, all
+/// electron and with the lowest core orbital frozen, under a tile cap of
+/// one core row, so the walk's bars drain in runs and Λ's rows are formed
+/// in runs, as `nevpt2_builders_streamed_device.rs`' streamed case runs.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_streamed_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits() {
+    use fb_core_gpu::budget::Kind;
+    use fb_mcscf::nevpt2::adjoint::sc_adjoint_streamed;
+    use fb_mcscf::nevpt2::integrals::{LambdaRows, streamed_scratch};
+
+    use common::qd_point::{download, ledger, upload};
+
+    const AUX: usize = 10;
+    const CORE: usize = 5;
+    const ACT: usize = 4;
+    const VIRT: usize = 5;
+    let books = ledger();
+    let budget = books.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let stream = gpu.stream();
+    let m = CORE + ACT + VIRT;
+    let set = StringSet::new(ACT, ACT / 2).unwrap();
+    let dim = set.count() * set.count();
+    let tables = ledger();
+    let mut at = Layout::new();
+    let span_a = at.span(DeviceStringSet::staging_len(&set));
+    let span_b = at.span(DeviceStringSet::staging_len(&set));
+    tables.budget("tables").scratch(0, Kind::Device, at.bytes());
+    tables.finish(&["tables"], &[vec![]]).unwrap();
+    let lease = tables.lease("tables");
+    let mut alpha = DeviceStringSet::new(lease.device(0, span_a), &set);
+    let mut beta = DeviceStringSet::new(lease.device(0, span_b), &set);
+    for copy in [&mut alpha, &mut beta] {
+        let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(&set));
+        drop(copy.upload(stream, &set, staging).unwrap().sync().unwrap());
+    }
+    let (h, b, root) = split_inputs(m, AUX, CORE, ACT, dim);
+    let (h_dev, root_dev) = (upload(&budget, stream, &h), upload(&budget, stream, &root));
+    let (whole, row) = (AUX * m * m, AUX * m);
+    let gpu = &*gpu;
+    for frozen in FROZEN {
+        let f = Functional {
+            counts: Counts {
+                aux: AUX,
+                core: CORE - frozen,
+                act: ACT,
+                virt: VIRT,
+            },
+            frozen,
+            electrons: ACT,
+            tile_bytes: ((m + 2 * (VIRT + CORE)) * AUX + VIRT) * size_of::<f64>(),
+        };
+        let counts = f.counts;
+        let (sd, sp) = f.streamed_scratch(dim, Parity::None).unwrap();
+        let (wd, wp) = class_energies_adjoint_scratch(&counts, Batch::Width(2)).unwrap();
+        let mut scratch = budget.device::<f64>(0, sd.max(wd).max(row));
+        let mut host = Some(budget.pinned::<f64>(0, sp.max(wp).max(whole)));
+        let slot = streamed_scratch(&counts, f.tile_bytes);
+        let mut stage = budget.device::<f64>(0, 4 * slot);
+        let mut stage_host = Some(budget.pinned::<f64>(0, slot));
+        let mut bars_host = Some(budget.pinned::<f64>(0, slot));
+        let mut b_end = Some(budget.pinned::<f64>(0, whole));
+        b_end.as_mut().expect("made").copy_from_slice(&b);
+        let (len, bars_len) = f.streamed_lens();
+        let (mut arrays, mut bars) = (
+            budget.device::<f64>(0, len),
+            budget.device::<f64>(0, bars_len),
+        );
+        let (mut h_bar, mut y) = (budget.device::<f64>(0, m * m), budget.device::<f64>(0, dim));
+        let mut runs = Vec::new();
+        for [k1, k2] in lambda_splits(frozen + counts.core, m) {
+            let (mut d0, mut d1) = (
+                budget.device::<f64>(0, (k1 * row).max(1)),
+                budget.device::<f64>(0, (k2 * row).max(1)),
+            );
+            let mut lambda = vec![f64::NAN; whole];
+            let pieces = [
+                (k1 > 0).then(|| part_mut(&mut d0, 0, k1 * row)),
+                (k2 > 0).then(|| part_mut(&mut d1, 0, k2 * row)),
+            ];
+            sc_adjoint_streamed(
+                gpu,
+                &f,
+                (part(&h_dev, 0, m * m), &mut b_end),
+                (&alpha, &beta),
+                (&part(&root_dev, 0, dim), Parity::None),
+                |built, source, energy_bars, target, host, scratch| {
+                    class_energies_adjoint(
+                        gpu,
+                        &counts,
+                        source,
+                        &built.inputs(),
+                        Batch::Width(2),
+                        energy_bars,
+                        target,
+                        host,
+                        scratch,
+                    )
+                },
+                (&mut arrays, &mut bars),
+                (
+                    &mut h_bar,
+                    LambdaRows::new(pieces, &mut lambda[..], row),
+                    &mut y,
+                ),
+                &mut host,
+                (
+                    &mut part_mut(&mut stage, 0, 4 * slot),
+                    [&mut stage_host, &mut bars_host],
+                ),
+                &mut scratch,
+            )
+            .unwrap();
+            let k = k1 + k2;
+            assert!(
+                lambda[..k * row].iter().all(|v| v.is_nan()),
+                "{frozen} frozen, split {k1} + {k2}: the host's device rows are written"
+            );
+            lambda[..k1 * row].copy_from_slice(&download(&budget, stream, &part(&d0, 0, k1 * row)));
+            lambda[k1 * row..k * row].copy_from_slice(&download(
+                &budget,
+                stream,
+                &part(&d1, 0, k2 * row),
+            ));
+            runs.push((
+                [k1, k2],
+                lambda,
+                download(&budget, stream, &part(&h_bar, 0, m * m)),
+                download(&budget, stream, &part(&y, 0, dim)),
+            ));
+        }
+        let (_, want, want_h, want_y) = &runs[0];
+        for ([k1, k2], lambda, h_bar, y) in &runs[1..] {
+            let case = format!("{frozen} frozen, split {k1} + {k2}");
+            same_split(&format!("{case}: Λ"), want, lambda);
+            same_split(&format!("{case}: h̄"), want_h, h_bar);
+            same_split(&format!("{case}: y"), want_y, y);
+        }
+    }
+}
+
+/// The streamed adjoints' random inputs over `m` orbitals and `q` aux
+/// functions, as `nevpt2_builders_streamed_device.rs`' are: h symmetric
+/// with its diagonal spread over the `core`, `act` active and virtual
+/// orbitals, each B_L symmetric over its pair, and a random unit CI
+/// vector of `dim` determinants.
+pub(crate) fn split_inputs(
+    m: usize,
+    q: usize,
+    core: usize,
+    act: usize,
+    dim: usize,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let symmetric = |seed: u64, x: usize, scale: f64| -> Vec<f64> {
+        let v = fd::direction(seed, m * m * x);
+        (0..m * m * x)
+            .map(|k| {
+                let (p, r, l) = (k / (m * x), (k / x) % m, k % x);
+                scale * 0.5 * (v[k] + v[(r * m + p) * x + l])
+            })
+            .collect()
+    };
+    let mut h = symmetric(40_720, 1, 0.05);
+    for p in 0..m {
+        h[p * m + p] += match p {
+            p if p < core => -2.0 - 0.3 * p as f64,
+            p if p < core + act => 0.1 * (p - core) as f64,
+            p => 2.0 + 0.3 * (p - core - act) as f64,
+        };
+    }
+    let v = fd::direction(40_722, dim);
+    let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let root = v.iter().map(|x| x / norm).collect();
+    (h, symmetric(40_721, q, 0.2), root)
 }

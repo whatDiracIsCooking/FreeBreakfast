@@ -854,23 +854,38 @@ pub fn adjoint_batched<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 let _onto = scope!(trace, "Λ^Φ onto Λ's rows");
                 permute(gpu, 1.0, (&prod, &packed), 1.0, (lambda, &rows_of))?;
             }
-            // Down, and onto the host Λ's aux rows [q0, q0 + nb) of each
-            // orbital pair, the reverse of B's gather.
-            LambdaAt::Host(lambda) => {
-                let down = scope!(trace, "Λ^Φ down");
-                let end = crate::home(host, "nevpt2 z^c adjoint's");
-                let end = turn_read!(stream.download(end, &part(&prod, 0, nb * mm))?)?;
-                drop(down);
-                let _scatter = scope!(trace, "Λ^Φ scattered onto Λ's host rows, a host loop");
-                for (to, from) in lambda
-                    .chunks_exact_mut(q)
-                    .zip(end[..nb * mm].chunks_exact(nb))
-                {
-                    for (t, x) in to[q0..q0 + nb].iter_mut().zip(from) {
-                        *t += x;
-                    }
+            // Onto Λ's aux rows [q0, q0 + nb) of each orbital pair: a
+            // device piece's rows by a permute, one rounded add an element
+            // as the host's; the host rows' down, the reverse of B's gather.
+            LambdaAt::Rows(lambda) => {
+                let row = m * q;
+                for j in 0..2 {
+                    let Some((at, mut piece)) = lambda.piece(j, row) else {
+                        continue;
+                    };
+                    let _onto = scope!(trace, "Λ^Φ onto Λ's device rows");
+                    let from = Block::of(&[m, m, nb], &[at.start, 0, 0], &[at.len(), m, nb]);
+                    let to = Block::of(&[at.len(), m, q], &[0, 0, q0], &[at.len(), m, nb]);
+                    permute(gpu, 1.0, (&prod, &from), 1.0, (&mut piece, &to))?;
                 }
-                *host = Some(end);
+                let k = lambda.on_device(row);
+                if k < m {
+                    let down = scope!(trace, "Λ^Φ down");
+                    let end = crate::home(host, "nevpt2 z^c adjoint's");
+                    let rest = part(&prod, k * m * nb, (m - k) * m * nb);
+                    let end = turn_read!(stream.download(end, &rest)?)?;
+                    drop(down);
+                    let _scatter = scope!(trace, "Λ^Φ scattered onto Λ's host rows, a host loop");
+                    for (to, from) in lambda.host()[k * row..]
+                        .chunks_exact_mut(q)
+                        .zip(end[..(m - k) * m * nb].chunks_exact(nb))
+                    {
+                        for (t, x) in to[q0..q0 + nb].iter_mut().zip(from) {
+                            *t += x;
+                        }
+                    }
+                    *host = Some(end);
+                }
             }
         }
         q0 += nb;

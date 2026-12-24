@@ -207,8 +207,8 @@ use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriMana
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
-    BAt, BMo, Built, Functional, LambdaAt, WalkOnto, lent, orbital_source, other_target, reverse,
-    sc_adjoint_streamed, source,
+    BAt, BMo, Built, Functional, LambdaAt, LambdaMo, WalkOnto, lent, orbital_source, other_target,
+    reverse, sc_adjoint_streamed, source,
 };
 use super::integrals::{BHost, Streamed, StreamedBars};
 use super::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
@@ -1520,9 +1520,9 @@ impl<'a> Tenants<'a> {
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
         (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-        (h_bar, lambda, x): (
+        (h_bar, mut lambda, x): (
             &mut impl DeviceSliceMut<f64>,
-            &mut [f64],
+            impl LambdaMo,
             &mut impl DeviceSliceMut<f64>,
         ),
         (inactive, z_o, z_c, theta, zeta): (
@@ -1553,7 +1553,7 @@ impl<'a> Tenants<'a> {
                 _ => Err(other_target()),
             },
             (relaxed, diagonal, tolerance),
-            (h_bar, LambdaAt::Host(lambda), x),
+            (h_bar, lambda.at(), x),
             (inactive, z_o, z_c, theta, zeta),
             (dynamic, extra, start),
         )
@@ -1664,9 +1664,9 @@ impl<'a> Tenants<'a> {
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
         (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-        (h_bar, lambda, x): (
+        (h_bar, mut lambda, x): (
             &mut impl DeviceSliceMut<f64>,
-            &mut [f64],
+            impl LambdaMo,
             &mut impl DeviceSliceMut<f64>,
         ),
         (inactive, z_o, z_c, theta, zeta): (
@@ -1707,11 +1707,7 @@ impl<'a> Tenants<'a> {
                     walk(gpu, built, pairs, source, bars, target, host, scratch)
                 },
                 (&mut self.arrays, &mut self.bars),
-                (
-                    &mut *h_bar,
-                    &mut *lambda,
-                    &mut part_mut(&mut self.y, 0, len),
-                ),
+                (&mut *h_bar, lambda.at(), &mut part_mut(&mut self.y, 0, len)),
                 &mut self.host,
                 (&mut slots, [first, second]),
                 &mut self.scratch,
@@ -1727,7 +1723,7 @@ impl<'a> Tenants<'a> {
             (weights, energies, w, omega),
             (0, backwards, true),
             (relaxed, diagonal, tolerance),
-            (h_bar, LambdaAt::Host(lambda), x),
+            (h_bar, lambda.at(), x),
             (inactive, z_o, z_c, theta, zeta),
             (dynamic, extra, start),
         )
@@ -1791,7 +1787,7 @@ impl<'a> Tenants<'a> {
             &mut Option<PinnedScratch<'a, f64>>,
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
-        (h_bar, lambdas): (&mut impl DeviceSliceMut<f64>, &mut [&mut [f64]]),
+        (h_bar, lambdas): (&mut impl DeviceSliceMut<f64>, &mut [impl LambdaMo]),
     ) -> Result<Vec<QdAdjoint<T>>> {
         if self.stage.is_none() {
             return Err(not_streamed());
@@ -1805,7 +1801,7 @@ impl<'a> Tenants<'a> {
         let mut outs: Vec<(PartMut<'_, f64>, LambdaAt<'_>)> = (hs
             .chain(h_held.as_mut().map(|h| part_mut(h, 0, mm))))
         .zip(lambdas.iter_mut())
-        .map(|(h, l)| (h, LambdaAt::Host(l)))
+        .map(|(h, l)| (h, l.at()))
         .collect();
         if outs.len() < ws.len() {
             self.h_held = h_held;
@@ -1935,9 +1931,9 @@ impl<'a> Tenants<'a> {
         (weights, energies, w): (&[f64], &[f64], &[f64]),
         (seed, backwards): (usize, QdAdjoint<T>),
         (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-        (h_bar, lambda, x): (
+        (h_bar, mut lambda, x): (
             &mut impl DeviceSliceMut<f64>,
-            &mut [f64],
+            impl LambdaMo,
             &mut impl DeviceSliceMut<f64>,
         ),
         (inactive, z_o, z_c, theta, zeta): (
@@ -1966,7 +1962,7 @@ impl<'a> Tenants<'a> {
             (weights, energies, w, omega),
             (seed, backwards, false),
             (relaxed, diagonal, tolerance),
-            (h_bar, LambdaAt::Host(lambda), x),
+            (h_bar, lambda.at(), x),
             (inactive, z_o, z_c, theta, zeta),
             (dynamic, extra, start),
         )
@@ -2101,7 +2097,7 @@ impl<'a> Tenants<'a> {
                 self.seeds
             )));
         }
-        let host = |o: &(PartMut<'_, f64>, LambdaAt<'_>)| matches!(o.1, LambdaAt::Host(_));
+        let host = |o: &(PartMut<'_, f64>, LambdaAt<'_>)| matches!(o.1, LambdaAt::Rows(_));
         if self.stage.is_some() != matches!(b, BAt::Owned(_))
             || (self.stage.is_some() && !outs.iter().all(host))
         {
@@ -2831,9 +2827,9 @@ impl<'a> Tenants<'a> {
             &[f64],
             f64,
         ),
-        (h_bar, lambda, x): (
+        (h_bar, mut lambda, x): (
             &mut impl DeviceSliceMut<f64>,
-            &mut [f64],
+            impl LambdaMo,
             &mut impl DeviceSliceMut<f64>,
         ),
         (inactive, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
@@ -2854,7 +2850,7 @@ impl<'a> Tenants<'a> {
                 _ => Err(other_target()),
             },
             (relaxed, gradient, diagonal, tolerance),
-            (h_bar, LambdaAt::Host(lambda), x),
+            (h_bar, lambda.at(), x),
             (inactive, z_o, z_c),
         )
     }
@@ -2931,7 +2927,7 @@ impl<'a> Tenants<'a> {
                     &mut self.scratch,
                 )?,
                 Some(stage) => {
-                    let (Some(b), LambdaAt::Host(at)) = (b_host.as_deref_mut(), lambda.reborrow())
+                    let (Some(b), LambdaAt::Rows(at)) = (b_host.as_deref_mut(), lambda.reborrow())
                     else {
                         return Err(on_the_host());
                     };

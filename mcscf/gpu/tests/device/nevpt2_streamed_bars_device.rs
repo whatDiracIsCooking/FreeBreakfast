@@ -247,7 +247,7 @@ fn onto_streamed(
                 part_mut(&mut va, 0, lens.va),
             ],
             slots,
-            (&mut lambda, frozen),
+            ((&mut lambda[..]).into(), frozen),
             std::cell::Cell::from_mut(host),
         );
         backward(budget, gpu, on, blocks, which, &mut bars);
@@ -402,7 +402,7 @@ fn a_run_wider_than_its_slot_is_refused_naming_the_cap() {
             part_mut(&mut va, 0, lens.va),
         ],
         slots,
-        (&mut lambda, 0),
+        ((&mut lambda[..]).into(), 0),
         std::cell::Cell::from_mut(host),
     );
     // Sijrs over one core row: Ȳ's gemm writes every core row of B_cv.

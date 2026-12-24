@@ -163,8 +163,8 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{
-    BHost, Counts, HostBlock, MoBlocks, Streamed, StreamedBars, h2e, h2e_adjoint, h2e_scratch,
-    mo_blocks_adjoint, mo_blocks_adjoint_rows, streamed_scratch,
+    BHost, Counts, HostBlock, LambdaRows, MoBlocks, Streamed, StreamedBars, h2e, h2e_adjoint,
+    h2e_scratch, meet, mo_blocks_adjoint, mo_blocks_adjoint_rows, streamed_scratch,
 };
 use super::intermediates::{einsum, einsum_scratch, quadratic, quadratic_scratch};
 use super::sc::{Batch, ClassEnergies, EnergyInputs, class_energies, class_energies_scratch};
@@ -1129,12 +1129,15 @@ impl<'b, H> std::convert::From<Part<'b, f64>> for BAt<'_, 'b, H> {
 mod seat {
     use fb_core_gpu::device::PartMut;
 
-    /// Λ whole on gpu0, or on the host.
+    use super::LambdaRows;
+
+    /// Λ whole on gpu0, or by its rows, its leading rows on gpu0 and the
+    /// rest on the host.
     pub enum LambdaAt<'a> {
         /// Whole on gpu0.
         Device(PartMut<'a, f64>),
-        /// On the host.
-        Host(&'a mut [f64]),
+        /// By its rows; with no device piece, on the host.
+        Rows(LambdaRows<'a>),
     }
 }
 pub(super) use seat::LambdaAt;
@@ -1147,16 +1150,78 @@ impl LambdaAt<'_> {
                 let len = l.len();
                 LambdaAt::Device(part_mut(l, 0, len))
             }
-            LambdaAt::Host(l) => LambdaAt::Host(l),
+            LambdaAt::Rows(l) => LambdaAt::Rows(l.reborrow()),
         }
     }
 
-    /// Λ to read, as a [`BMo`] (B_MO's layout and seats).
-    pub(super) fn read(&self) -> BMo<'_> {
+    /// Λ to read, as [`orbital_source`] takes it.
+    pub(super) fn read(&self) -> LambdaRead<'_> {
         match self {
-            LambdaAt::Device(l) => BMo::Device(part(l, 0, l.len())),
-            LambdaAt::Host(l) => BMo::Host(l),
+            LambdaAt::Device(l) => LambdaRead::Whole(BMo::Device(part(l, 0, l.len()))),
+            LambdaAt::Rows(l) => {
+                let (device, host) = l.read();
+                LambdaRead::Rows(device, host)
+            }
         }
+    }
+
+    /// Its doubles, `n_aux n_mo²`.
+    pub(super) fn len(&self) -> usize {
+        match self {
+            LambdaAt::Device(l) => l.len(),
+            LambdaAt::Rows(l) => l.len(),
+        }
+    }
+}
+
+/// Λ as [`orbital_source`] reads it, `n_aux n_mo²` in B_MO's layout:
+/// whole where a [`BMo`] lies, or by its rows ([`LambdaRows`]'), the
+/// leading rows in the device pieces on gpu0 and the rest in the host's
+/// rows past them, the host the whole Λ's length. A [`BMo`] or a `Part`
+/// is one as it is.
+///
+/// ```
+/// use fb_mcscf::nevpt2::adjoint::{BMo, LambdaRead};
+///
+/// let host = [0.0; 6];
+/// let whole = LambdaRead::from(BMo::Host(&host));
+/// let rows = LambdaRead::Rows([None, None], &host);
+/// assert!(matches!((whole, rows), (LambdaRead::Whole(_), LambdaRead::Rows(..))));
+/// ```
+#[derive(Clone, Copy)]
+pub enum LambdaRead<'a> {
+    /// Whole on gpu0, or on the host alone.
+    Whole(BMo<'a>),
+    /// Its leading rows in up to two device pieces, then the host's rows.
+    Rows([Option<Part<'a, f64>>; 2], &'a [f64]),
+}
+
+impl LambdaRead<'_> {
+    /// Its doubles, `n_aux n_mo²`.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            LambdaRead::Whole(l) => l.len(),
+            LambdaRead::Rows(_, host) => host.len(),
+        }
+    }
+
+    /// Whether it holds no double.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl<'a> std::convert::From<BMo<'a>> for LambdaRead<'a> {
+    fn from(l: BMo<'a>) -> LambdaRead<'a> {
+        LambdaRead::Whole(l)
+    }
+}
+
+impl<'a> std::convert::From<Part<'a, f64>> for LambdaRead<'a> {
+    fn from(l: Part<'a, f64>) -> LambdaRead<'a> {
+        LambdaRead::Whole(BMo::Device(l))
     }
 }
 
@@ -1207,13 +1272,23 @@ impl LambdaMo for &mut [f64] {
     }
 
     fn at(&mut self) -> LambdaAt<'_> {
-        LambdaAt::Host(self)
+        LambdaAt::Rows(LambdaRows::from(&mut **self))
+    }
+}
+
+impl LambdaMo for LambdaRows<'_> {
+    fn len(&self) -> usize {
+        LambdaRows::len(self)
+    }
+
+    fn at(&mut self) -> LambdaAt<'_> {
+        LambdaAt::Rows(self.reborrow())
     }
 }
 
 impl LambdaMo for LambdaAt<'_> {
     fn len(&self) -> usize {
-        self.read().len()
+        LambdaAt::len(self)
     }
 
     fn at(&mut self) -> LambdaAt<'_> {
@@ -1259,13 +1334,14 @@ pub(super) fn frame_bars<'r>(
 /// The frame's bars streamed ([`StreamedBars`]): B_aa's and B_va's whole
 /// and B_ca's rows past the frozen core on gpu0, over the builders' own;
 /// B_cv's and B_vc's through `slots` (the stage's, a k-th of them a seed
-/// at k seeds, or none where nothing adds onto them) onto the host Λ
-/// `lambda` through the host end `end`, which the seeds share.
+/// at k seeds, or none where nothing adds onto them) onto Λ's rows
+/// `lambda` (its host rows through the host end `end`, which the seeds
+/// share).
 pub(super) fn frame_streamed<'r, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     s: &Shape,
     [aa, ca, va]: [&'r mut PartMut<'_, f64>; 3],
     slots: [PartMut<'r, f64>; 2],
-    lambda: &'r mut [f64],
+    lambda: LambdaRows<'r>,
     end: &'r Cell<Option<H>>,
 ) -> StreamedBars<'r, H> {
     let (q, a, c) = (s.q, s.a, s.c);
@@ -1284,15 +1360,16 @@ pub(super) fn frame_streamed<'r, H: HostSliceMut<f64> + DerefMut<Target = [f64]>
     )
 }
 
-/// The builders' block bars onto the host Λ `lambda` a run of its orbital
+/// The builders' block bars onto Λ's rows `lambda` a run of its orbital
 /// rows at a time (`docs/nevpt2_gradient.md`, "What it holds"): each run
 /// zeroed at the front of `scratch`, the builders' bars over the whole
 /// core, B_cc's whole and B_vv's diagonal's, then the walk's B_vc bar over
-/// the frame, added onto it by [`mo_blocks_adjoint_rows`], and the run down
-/// through the host end into Λ's rows, which it overwrites; or,
-/// `streamed`, over the streamed builders' bars ([`Holds::Streamed`]: no
-/// B_cv's, B_vc's or B_cc's, the walk's flushed onto Λ's host rows
-/// already), each run added onto Λ's rows. The run is the widest the cap
+/// the frame, added onto it by [`mo_blocks_adjoint_rows`], and the run onto
+/// Λ's rows, which it overwrites, its device rows' by a permute on gpu0
+/// and its host rows' down through the host end; or, `streamed`, over the
+/// streamed builders' bars ([`Holds::Streamed`]: no B_cv's, B_vc's or
+/// B_cc's, the walk's flushed onto Λ's rows already), each run added onto
+/// Λ's rows. The run is the widest the cap
 /// ([`Functional::tile_bytes`]), the scratch and the host end hold.
 ///
 /// # Errors
@@ -1306,7 +1383,7 @@ pub(super) fn onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
     runs: &[PartMut<'_, f64>],
-    lambda: &mut [f64],
+    lambda: &mut LambdaRows<'_>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
     streamed: bool,
@@ -1373,36 +1450,230 @@ pub(super) fn onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             (&mut run, f.frozen),
             at,
         )?;
-        let end = crate::home(host, "nevpt2 builders backwards'");
-        let end = turn_read!(stream.download(end, &part(&run, 0, nb * row))?)?;
-        let rows = &mut lambda[p0 * row..(p0 + nb) * row];
-        match streamed {
-            true => rows
-                .iter_mut()
-                .zip(&end[..nb * row])
-                .for_each(|(l, b)| *l += b),
-            false => rows.copy_from_slice(&end[..nb * row]),
-        }
-        *host = Some(end);
+        let run = part(&run, 0, nb * row);
+        lambda.add_rows(gpu, (m, q), &run, (p0..p0 + nb, 0), host, streamed)?;
         p0 += nb;
     }
     Ok(())
 }
 
-/// `x = (x + xᵀ) / 2` over the first two axes of the host `x`,
-/// `[n][n][rest]`: each pair the same two halvings and one add as
-/// [`symmetrize`]'s, so the same doubles, exactly symmetric.
-pub(super) fn symmetrize_host(x: &mut [f64], (n, rest): (usize, usize)) {
-    for p in 0..n {
-        for r in p + 1..n {
-            let (a, b) = ((p * n + r) * rest, (r * n + p) * rest);
-            for l in 0..rest {
+/// B_cc's diagonal's bar `bar`, `[i][Q]` over the whole core's rows,
+/// added onto Λ's `(i, i)` (`(m, q)`, `n_mo × n_mo × n_aux`): onto a
+/// device piece's rows by a permute on `gpu`'s stream, one rounded add an
+/// element as the host's; onto the host's rows down through the host end.
+///
+/// # Errors
+/// `InvalidConfig` for a host end under the bar; a permute's or a read's
+/// failure.
+fn diagonal_onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    (m, q): (usize, usize),
+    bar: &Part<'_, f64>,
+    lambda: &mut LambdaRows<'_>,
+    host: &mut Option<H>,
+) -> Status {
+    let (cw, row) = (bar.len() / q.max(1), m * q);
+    let core = 0..cw;
+    for j in 0..2 {
+        let Some((at, mut piece)) = lambda.piece(j, row) else {
+            continue;
+        };
+        let on = meet(&core, &at);
+        if on.is_empty() {
+            continue;
+        }
+        // (i, i) lies (i − a) n_mo n_aux + i n_aux into the piece from row
+        // a, so the diagonal's rows are (n_mo + 1) n_aux apart.
+        let from = Block::of(&[cw, q], &[on.start, 0], &[on.len(), q]);
+        let to = Block::of(
+            &[at.len(), (m + 1) * q],
+            &[on.start - at.start, at.start * q],
+            &[on.len(), q],
+        );
+        permute(gpu, 1.0, (bar, &from), 1.0, (&mut piece, &to))?;
+    }
+    let k = lambda.on_device(row);
+    if cw <= k {
+        return Ok(());
+    }
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if room < bar.len() {
+        return Err(Error::config(format!(
+            "nevpt2 builders backwards: the host end is {room} doubles, under B_cc's diagonal's {}",
+            bar.len()
+        )));
+    }
+    let end = crate::home(host, "nevpt2 builders backwards'");
+    let end = turn_read!(gpu.stream().download(end, bar)?)?;
+    let x = lambda.host();
+    for i in k..cw {
+        let at = (i * m + i) * q;
+        x[at..at + q]
+            .iter_mut()
+            .zip(&end[i * q..(i + 1) * q])
+            .for_each(|(l, b)| *l += b);
+    }
+    *host = Some(end);
+    Ok(())
+}
+
+/// Each Λ_L of Λ by its rows symmetrized, `(Λ_L + Λ_Lᵀ) / 2` over its
+/// orbital pair (`docs/nevpt2_gradient.md`, "What it holds"), `(m, q)`
+/// `n_mo × n_mo × n_aux`: each pair the same two halvings and one add as
+/// [`symmetrize`]'s wherever its two elements lie, so the same doubles at
+/// every split, exactly symmetric. The pairs of two device rows on gpu0,
+/// both blocks copied to the head of `scratch` first, blocks of rows
+/// inside one piece as wide as two of them fit and a batch of aux rows at
+/// a time under `cap` bytes; the pairs of two host rows on the host; and
+/// the cross block, a device row's host columns against its partners in
+/// the host rows, down through the host end a batch of device rows at a
+/// time, symmetrized on the host and up again.
+///
+/// # Errors
+/// `InvalidConfig` for a scratch or a host end under one row of Λ; a
+/// permute's, a read's or a copy's failure.
+pub(super) fn symmetrize_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    lambda: &mut LambdaRows<'_>,
+    (m, q): (usize, usize),
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    cap: usize,
+) -> Status {
+    let row = m * q;
+    let k = lambda.on_device(row);
+    let x = lambda.host();
+    for p in k..m {
+        for r in p + 1..m {
+            let (a, b) = ((p * m + r) * q, (r * m + p) * q);
+            for l in 0..q {
                 let s = 0.5 * x[a + l] + 0.5 * x[b + l];
                 x[a + l] = s;
                 x[b + l] = s;
             }
         }
     }
+    if k == 0 {
+        return Ok(());
+    }
+    let room = host.as_ref().map_or(0, |h| h.len());
+    if scratch.len() < row || room < (m - k) * q {
+        return Err(Error::config(format!(
+            "nevpt2 Λ's symmetrization: the scratch is {} doubles and the host end {room}, under \
+             the {row} of one row of Λ",
+            scratch.len()
+        )));
+    }
+
+    // The device pairs: blocks of up to `nb` rows, each inside one piece.
+    let nb = (scratch.len() / 2).isqrt().clamp(1, k);
+    let k1 = lambda.piece(0, row).map_or(0, |(at, _)| at.len());
+    let (n0, n1) = (k1.div_ceil(nb), (k - k1).div_ceil(nb));
+    let block = |b: usize| -> (usize, Range<usize>) {
+        match b < n0 {
+            true => (0, b * nb..((b + 1) * nb).min(k1)),
+            false => {
+                let at = k1 + (b - n0) * nb;
+                (1, at..(at + nb).min(k))
+            }
+        }
+    };
+    for bi in 0..n0 + n1 {
+        for ci in bi..n0 + n1 {
+            let ((pb, rb), (pc, rc)) = (block(bi), block(ci));
+            let (sb, sc) = ([0, k1][pb], [0, k1][pc]);
+            let (hb, hc) = ([k1, k - k1][pb], [k1, k - k1][pc]);
+            let area = rb.len() * rc.len();
+            let width = rows(cap, 2 * area, q).min(scratch.len() / (2 * area));
+            let mut at = 0;
+            while at < q {
+                let w = width.min(q - at);
+                let (mut t1, mut t2) = split_at_mut(scratch, area * w);
+                let (bc, cb) = (
+                    Block::of(
+                        &[hb, m, q],
+                        &[rb.start - sb, rc.start, at],
+                        &[rb.len(), rc.len(), w],
+                    ),
+                    Block::of(
+                        &[hc, m, q],
+                        &[rc.start - sc, rb.start, at],
+                        &[rc.len(), rb.len(), w],
+                    ),
+                );
+                let (packed_bc, packed_cb) = (
+                    Block::whole(&[rb.len(), rc.len(), w]),
+                    Block::whole(&[rc.len(), rb.len(), w]),
+                );
+                let (_, piece) = lambda.piece(pb, row).ok_or_else(no_piece)?;
+                permute(gpu, 1.0, (&piece, &bc), 0.0, (&mut t1, &packed_bc))?;
+                if bi != ci {
+                    let (_, piece) = lambda.piece(pc, row).ok_or_else(no_piece)?;
+                    permute(gpu, 1.0, (&piece, &cb), 0.0, (&mut t2, &packed_cb))?;
+                    let (_, mut piece) = lambda.piece(pb, row).ok_or_else(no_piece)?;
+                    let from = packed_cb.permuted(&[1, 0, 2]);
+                    permute(gpu, 0.5, (&t2, &from), 0.5, (&mut piece, &bc))?;
+                    let (_, mut piece) = lambda.piece(pc, row).ok_or_else(no_piece)?;
+                    let from = packed_bc.permuted(&[1, 0, 2]);
+                    permute(gpu, 0.5, (&t1, &from), 0.5, (&mut piece, &cb))?;
+                } else {
+                    let (_, mut piece) = lambda.piece(pb, row).ok_or_else(no_piece)?;
+                    let from = packed_bc.permuted(&[1, 0, 2]);
+                    permute(gpu, 0.5, (&t1, &from), 0.5, (&mut piece, &bc))?;
+                }
+                at += w;
+            }
+        }
+    }
+
+    // The cross block: a batch of a piece's rows' host columns, down,
+    // symmetrized against their partners in the host rows, and up.
+    let rest = (m - k) * q;
+    if rest == 0 {
+        return Ok(());
+    }
+    let width = (scratch.len().min(room) / rest).max(1);
+    for j in 0..2 {
+        let Some((at, _)) = lambda.piece(j, row) else {
+            continue;
+        };
+        let mut p0 = at.start;
+        while p0 < at.end {
+            let nb = width.min(at.end - p0);
+            let cross = Block::of(&[at.len(), m, q], &[p0 - at.start, k, 0], &[nb, m - k, q]);
+            let packed = Block::whole(&[nb, m - k, q]);
+            let mut tmp = part_mut(scratch, 0, nb * rest);
+            {
+                let (_, piece) = lambda.piece(j, row).ok_or_else(no_piece)?;
+                permute(gpu, 1.0, (&piece, &cross), 0.0, (&mut tmp, &packed))?;
+            }
+            let end = crate::home(host, "nevpt2 Λ's symmetrization's");
+            let mut end = turn_read!(gpu.stream().download(end, &tmp)?)?;
+            let x = lambda.host();
+            for i in 0..nb {
+                let p = p0 + i;
+                for r in k..m {
+                    let (d, h) = ((i * (m - k) + r - k) * q, (r * m + p) * q);
+                    for l in 0..q {
+                        let s = 0.5 * end[d + l] + 0.5 * x[h + l];
+                        end[d + l] = s;
+                        x[h + l] = s;
+                    }
+                }
+            }
+            *host = Some(turn_read!(gpu.stream().upload(&mut tmp, end)?)?);
+            let (_, mut piece) = lambda.piece(j, row).ok_or_else(no_piece)?;
+            permute(gpu, 1.0, (&tmp, &packed), 0.0, (&mut piece, &cross))?;
+            p0 += nb;
+        }
+    }
+    Ok(())
+}
+
+/// The refusal of a device piece [`LambdaRows::on_device`] counted and
+/// [`LambdaRows::piece`] does not hold, which no caller makes.
+fn no_piece() -> Error {
+    Error::config("nevpt2 Λ's rows: a device piece counted is not there")
 }
 
 /// Where a core-row term's output lies against the run of rows `[j0,
@@ -1679,35 +1950,11 @@ pub(super) fn runs_forward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(())
 }
 
-/// `src` down through the host end and added onto the host Λ, `[n][x][Q]`
-/// over Λ's rows `rows` and its columns from `x0` on.
-#[track_caller]
-fn add_down<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    (m, q): (usize, usize),
-    host: &mut Option<H>,
-    src: &Part<'_, f64>,
-    lambda: &mut [f64],
-    (rows, x0): (Range<usize>, usize),
-) -> Status {
-    let end = crate::home(host, "nevpt2 builders backwards'");
-    let end = turn_read!(gpu.stream().download(end, src)?)?;
-    let line = src.len() / rows.len().max(1);
-    for (k, p) in rows.enumerate() {
-        let at = (p * m + x0) * q;
-        let to = &mut lambda[at..at + line];
-        to.iter_mut()
-            .zip(&end[k * line..(k + 1) * line])
-            .for_each(|(l, b)| *l += b);
-    }
-    *host = Some(end);
-    Ok(())
-}
-
 /// [`runs_forward`] backwards: each run's terms' adjoints from the
 /// outputs' bars in `bars` (complete before the table runs backwards),
 /// onto B_ca's and d's bars there and onto the run's B_cv and B_cc bars,
-/// which come down and are added onto the host Λ's rows, the run's.
+/// which are added onto Λ's rows, the run's ([`LambdaRows::add_rows`]'s
+/// device add or the host's).
 #[allow(clippy::too_many_arguments, reason = "the forward's, the bars and Λ")]
 #[track_caller]
 pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -1715,7 +1962,7 @@ pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     s: &Shape,
     (b, built): (&[f64], &Built<'_>),
     bars: &mut [PartMut<'_, f64>],
-    lambda: &mut [f64],
+    lambda: &mut LambdaRows<'_>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
@@ -1812,22 +2059,10 @@ pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             }
         }
         let rows = j0..j0 + n;
-        add_down(
-            gpu,
-            (m, q),
-            host,
-            &part(&cv_bar, 0, n * v * q),
-            lambda,
-            (rows.clone(), v0),
-        )?;
-        add_down(
-            gpu,
-            (m, q),
-            host,
-            &part(&cc_bar, 0, n * cw * q),
-            lambda,
-            (rows, 0),
-        )?;
+        let cv_run = part(&cv_bar, 0, n * v * q);
+        lambda.add_rows(gpu, (m, q), &cv_run, (rows.clone(), v0), host, true)?;
+        let cc_run = part(&cc_bar, 0, n * cw * q);
+        lambda.add_rows(gpu, (m, q), &cc_run, (rows, 0), host, true)?;
         j0 += n;
     }
     Ok(())
@@ -2578,7 +2813,7 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             WalkOnto::Whole(..) | WalkOnto::Streamed(_) => Err(other_target()),
         },
         (arrays, bars),
-        (h_bar, LambdaAt::Host(lambda), y),
+        (h_bar, LambdaAt::Rows(lambda.into()), y),
         host,
         None,
         scratch,
@@ -2597,7 +2832,14 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// and B_va in the arrays, the first two slots and the first end; it adds
 /// onto the [`StreamedBars`] target it is handed, B_aa's, B_ca's and
 /// B_va's bars on gpu0 and B_cv's and B_vc's through the last two slots
-/// and the second end onto Λ's host rows, flushed after the walk.
+/// and the second end onto Λ's rows, flushed after the walk. `lambda` is
+/// Λ by its rows ([`LambdaRows`], or a `&mut [f64]`, all on the host; Λ
+/// whole on gpu0 is refused): every
+/// writer adds onto a device piece's rows on gpu0 and onto the host rows
+/// on the host, and Λ_L's symmetrization pairs them across
+/// ([`LambdaRows`]'s device rows' host columns down through the host end
+/// and up again), each element taking the same rounded adds in the same
+/// order wherever its row lies.
 /// The table's terms over B_cv and B_cc run backwards first, a run of the
 /// whole core's rows at a time as [`builders_streamed`] ran them forward,
 /// their bars on the run's B_cv and B_cc down and added onto Λ's rows;
@@ -2652,9 +2894,9 @@ pub fn sc_adjoint_streamed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &mut PartMut<'_, f64>,
     ) -> Result<ClassEnergies>,
     (arrays, bars): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-    (h_bar, lambda, y): (
+    (h_bar, mut lambda, y): (
         &mut impl DeviceSliceMut<f64>,
-        &mut [f64],
+        impl LambdaMo,
         &mut impl DeviceSliceMut<f64>,
     ),
     host: &mut Option<H>,
@@ -2674,7 +2916,7 @@ pub fn sc_adjoint_streamed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             _ => Err(other_target()),
         },
         (arrays, bars),
-        (h_bar, LambdaAt::Host(lambda), y),
+        (h_bar, lambda.at(), y),
         host,
         Some((stage.0, stage.1, b)),
         scratch,
@@ -2821,9 +3063,9 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         ),
         false => (Shape::of(f), f.adjoint_scratch(1)?),
     };
-    if streamed && !matches!(lambda, LambdaAt::Host(_)) {
+    if streamed && !matches!(lambda, LambdaAt::Rows(_)) {
         return Err(Error::config(
-            "nevpt2 streamed builders backwards: Λ is whole on gpu0, not on the host",
+            "nevpt2 streamed builders backwards: Λ is whole on gpu0, not by its rows",
         ));
     }
     let b_len = f.counts.aux * f.n_mo() * f.n_mo();
@@ -2842,8 +3084,8 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     match &mut lambda {
         LambdaAt::Device(lambda) => stream.zero(lambda)?,
         // Streamed, the core's runs add onto Λ before its rows are formed.
-        LambdaAt::Host(lambda) if streamed => lambda.fill(0.0),
-        LambdaAt::Host(_) => {}
+        LambdaAt::Rows(lambda) if streamed => lambda.zero(gpu, m * q)?,
+        LambdaAt::Rows(_) => {}
     }
     let mut bars = part_mut(bars, 0, total);
     stream.zero(&mut bars)?;
@@ -2921,12 +3163,13 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         };
         let mut work = part_mut(scratch, 0, scratch.len());
         match (&mut stage, &mut lambda) {
-            (Some((slots, [end, bars_end], b)), LambdaAt::Host(lambda)) => {
+            (Some((slots, [end, bars_end], b)), LambdaAt::Rows(lambda)) => {
                 let slot = slots.len() / 4;
                 let (mut from, mut onto) = split_at_mut(*slots, 2 * slot);
                 let source = source(&s, &built, BHost::Owned(&mut **b), &mut from, end);
                 let (cv, vc) = split_at_mut(&mut onto, slot);
                 let bars_end = Cell::from_mut(&mut **bars_end);
+                let lambda = lambda.reborrow();
                 let mut target = frame_streamed(&s, [aa_b, ca_b, va_b], [cv, vc], lambda, bars_end);
                 let energies = walk(
                     &built,
@@ -2944,7 +3187,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 let onto = WalkOnto::Whole(&mut whole_lambda, f.frozen);
                 walk(&built, None, &mut energy_bars, onto, host, &mut work)?
             }
-            (_, LambdaAt::Host(_)) => {
+            (_, LambdaAt::Rows(_)) => {
                 let mut blocks = frame_bars(&s, [aa_b, ca_b, va_b, cv_b, vc_b]);
                 let onto = WalkOnto::Bars(&mut blocks);
                 walk(&built, None, &mut energy_bars, onto, host, &mut work)?
@@ -3074,7 +3317,7 @@ where
     // bars, then the output's bar onto h̄ where it started. Streamed, the
     // terms over B_cv and B_cc first, by the core's runs: their outputs'
     // bars are whole, and d's takes their share before its own term runs.
-    if let (Some(b), LambdaAt::Host(lambda)) = (b_host, &mut lambda) {
+    if let (Some(b), LambdaAt::Rows(lambda)) = (b_host, &mut lambda) {
         let _runs = scope!("core runs backwards");
         runs_backward(gpu, &s, (b, built), &mut runs[..], lambda, host, scratch)?;
     }
@@ -3147,21 +3390,11 @@ where
         }
     }
 
-    // 3. B_cc's diagonal's bar onto B_cc's diagonal; streamed, onto the
-    // host Λ's.
+    // 3. B_cc's diagonal's bar onto B_cc's diagonal; streamed, onto Λ's.
     match (&mut lambda, streamed) {
-        (LambdaAt::Host(lambda), true) => {
+        (LambdaAt::Rows(lambda), true) => {
             let bar = &runs[F::Ccd as usize];
-            let end = crate::home(host, "nevpt2 builders backwards'");
-            let end = turn_read!(gpu.stream().download(end, &part(bar, 0, cw * q))?)?;
-            for i in 0..cw {
-                let at = (i * m + i) * q;
-                lambda[at..at + q]
-                    .iter_mut()
-                    .zip(&end[i * q..(i + 1) * q])
-                    .for_each(|(l, b)| *l += b);
-            }
-            *host = Some(end);
+            diagonal_onto(gpu, (m, q), &part(bar, 0, cw * q), lambda, host)?;
         }
         _ => {
             let (bar, to) = read_write(runs, F::Ccd, F::Cc)?;
@@ -3194,7 +3427,7 @@ where
                 scratch,
             )?,
             // Streamed, B_cv's and B_vc's runs are empty: no slot.
-            LambdaAt::Host(lambda) if streamed => h2e_adjoint(
+            LambdaAt::Rows(lambda) if streamed => h2e_adjoint(
                 gpu,
                 &f.counts,
                 &built.blocks(),
@@ -3203,12 +3436,12 @@ where
                     &s,
                     [aa_b, ca_b, va_b],
                     [whole(cv_b), whole(vc_b)],
-                    lambda,
+                    lambda.reborrow(),
                     Cell::from_mut(host),
                 ),
                 scratch,
             )?,
-            LambdaAt::Host(_) => h2e_adjoint(
+            LambdaAt::Rows(_) => h2e_adjoint(
                 gpu,
                 &f.counts,
                 &built.blocks(),
@@ -3222,7 +3455,7 @@ where
     // 5. The builders' blocks onto Λ over the whole core; from the host, a
     // run of Λ's rows at a time, the walk's B_vc bar among them.
     match &mut lambda {
-        LambdaAt::Host(lambda) => onto_rows(gpu, f, &runs[..], lambda, host, scratch, streamed)?,
+        LambdaAt::Rows(lambda) => onto_rows(gpu, f, &runs[..], lambda, host, scratch, streamed)?,
         LambdaAt::Device(lambda) => {
             let whole_core = Counts {
                 core: cw,
@@ -3256,7 +3489,9 @@ where
         LambdaAt::Device(mut lambda) => {
             symmetrize(gpu, &mut lambda, (m, q), scratch, f.tile_bytes)?;
         }
-        LambdaAt::Host(lambda) => symmetrize_host(lambda, (m, q)),
+        LambdaAt::Rows(mut lambda) => {
+            symmetrize_rows(gpu, &mut lambda, (m, q), host, scratch, f.tile_bytes)?;
+        }
     }
     Ok(got)
 }
@@ -3268,12 +3503,16 @@ where
 /// C → C (1 + θ), as `fb_mcscf::gradient::MoAdjoint` takes it. `c` is the
 /// orbitals, `n_ao × n_mo` column-major on gpu0, every orbital the
 /// functional reads, a frozen core's included; `h_mo` is `Cᵀ h_AO C`,
-/// `h_bar` h̄ (`n_mo²`) and `lambda` Λ (`n_aux n_mo²` in B_MO's layout),
-/// all on gpu0, as [`sc_adjoint`] leaves them. D is `EriManager::lambda`'s,
-/// Λ brought down through the host end a batch of its orbital columns at
-/// a time (Λ_L's second index, the slowest of B_MO's layout, so a batch is
-/// one run of Λ), each batch the slab over every orbital and the batch's,
-/// against C, into the batch's columns of D; `scratch` and the host end
+/// `h_bar` h̄ (`n_mo²`), on gpu0, and `lambda` Λ (`n_aux n_mo²` in B_MO's
+/// layout, a [`LambdaRead`]), as [`sc_adjoint`] leaves them. D is
+/// `EriManager::lambda`'s over Λ a batch of its orbital columns at a time
+/// (Λ_L's second index, the slowest of B_MO's layout, Λ_L symmetric, so a
+/// batch is one run of Λ's rows), each batch the slab over every orbital
+/// and the batch's, against C, into the batch's columns of D: Λ whole on
+/// gpu0 brought down through the host end a batch at a time; Λ by its
+/// rows cut at its pieces' ends, each device piece's batches handed to the
+/// manager as the slab's device part and the host rows' read where they
+/// lie; `scratch` and the host end
 /// hold [`Functional::source_scratch`]'s doubles, the batch the widest
 /// they and the tile's cap hold. The manager is the one B_MO
 /// was transformed from, made at a least holding
@@ -3296,7 +3535,7 @@ where
     "h and h̄ are n_mo²"
 )]
 #[debug_requires(
-    eq!(Into::<BMo<'_>>::into(lambda).len(), f.n_mo() * f.n_mo() * f.counts.aux),
+    eq!(Into::<LambdaRead<'_>>::into(lambda).len(), f.n_mo() * f.n_mo() * f.counts.aux),
     "Λ is n_aux n_mo²"
 )]
 #[debug_requires(
@@ -3314,7 +3553,11 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     held: &mut Held<'_>,
     f: &Functional,
     c: Part<'_, f64>,
-    (h_mo, h_bar, lambda): (Part<'_, f64>, Part<'_, f64>, impl Into<BMo<'l>> + Copy),
+    (h_mo, h_bar, lambda): (
+        Part<'_, f64>,
+        Part<'_, f64>,
+        impl Into<LambdaRead<'l>> + Copy,
+    ),
     (x, a): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -3338,16 +3581,17 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     };
     let (ni, mi) = (blas("n_ao", n)?, blas("n_mo", m)?);
     let (column, nm) = (q * m, n * m);
-    let lambda: BMo<'l> = lambda.into();
+    let lambda: LambdaRead<'l> = lambda.into();
 
-    // Λ a batch of columns at a time, down from gpu0 or read where it
-    // lies on the host: each is the manager's slab as it lies, (Q, r, l)
-    // at Q + n_aux (r + n_mo l), every orbital r back-transformed and the
+    // Λ a batch of columns at a time, down from gpu0 where it is whole
+    // there, else on a device piece or read where it lies on the host:
+    // each is the manager's slab as it lies, (Q, r, l) at
+    // Q + n_aux (r + n_mo l), every orbital r back-transformed and the
     // batch's l free, into D's columns l, then at the end's head.
     let mut end = crate::home(host, "nevpt2 orbital source's");
     let mut at = 0;
-    match lambda {
-        BMo::Device(lambda) => {
+    let by_rows = match lambda {
+        LambdaRead::Whole(BMo::Device(lambda)) => {
             let width = rows(f.tile_bytes, column, m).min((room - nm) / column);
             while at < m {
                 let w = width.min(m - at);
@@ -3363,17 +3607,33 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 at += w;
             }
             end.copy_within(width * column..width * column + nm, 0);
+            None
         }
-        BMo::Host(lambda) => {
-            let width = rows(f.tile_bytes, column, m);
-            while at < m {
-                let w = width.min(m - at);
-                let slab = &lambda[column * at..column * (at + w)];
+        LambdaRead::Whole(BMo::Host(lambda)) => Some(([None, None], lambda)),
+        LambdaRead::Rows(device, lambda) => Some((device, lambda)),
+    };
+    if let Some((device, lambda)) = by_rows {
+        let width = rows(f.tile_bytes, column, m);
+        // Cut at the pieces' ends: a device piece's batches are the slab's
+        // device part, the manager's two-part slab with no host part.
+        for piece in device.iter().flatten() {
+            let (first, last) = (at, at + piece.len() / column);
+            while at < last {
+                let w = width.min(last - at);
+                let slab = part(piece, column * (at - first), column * w);
                 let into = &mut end[n * at..n * (at + w)];
-                let _back = scope!(trace, "D, Λ back-transformed against B");
-                manager.lambda(dims, basis, held, ((None, slab), w), (c, m), into)?;
+                let _back = scope!(trace, "D, Λ's device rows back-transformed against B");
+                manager.lambda(dims, basis, held, ((Some(slab), &[]), w), (c, m), into)?;
                 at += w;
             }
+        }
+        while at < m {
+            let w = width.min(m - at);
+            let slab = &lambda[column * at..column * (at + w)];
+            let into = &mut end[n * at..n * (at + w)];
+            let _back = scope!(trace, "D, Λ back-transformed against B");
+            manager.lambda(dims, basis, held, ((None, slab), w), (c, m), into)?;
+            at += w;
         }
     }
     // D up.
