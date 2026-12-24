@@ -17,7 +17,8 @@
 //! and [`Functional::eval3`](crate::xc::Functional::eval3) for the third; each functional's
 //! formula and derivative is its module's doc ([`crate::xc::lda`],
 //! [`crate::xc::pbe`], [`crate::xc::b88`], [`crate::xc::lyp`],
-//! [`crate::xc::tpss`], [`crate::xc::r2scan`], [`crate::xc::cam_b3lyp`]).
+//! [`crate::xc::tpss`], [`crate::xc::r2scan`], [`crate::xc::cam_b3lyp`],
+//! [`crate::xc::wb97x`]).
 //!
 //! **A meta-GGA** ([`Functional::needs_tau`](crate::xc::Functional::needs_tau)) is one of
 //! `τ = ½ Σ_i |∇φ_i|²` too, over both spins, and has one entry point,
@@ -92,6 +93,9 @@ pub mod r2scan;
 
 /// The TPSS meta-GGA: exchange, over Slater, and correlation, over PBE's.
 pub mod tpss;
+
+/// wB97X: B97's series over short-range Slater and PW92.
+pub mod wb97x;
 
 /// One point's value of a functional: the energy density and its first
 /// partials, libxc's `zk × ρ`, `vrho` and `vsigma`.
@@ -454,6 +458,9 @@ pub enum Functional {
     /// partials alone. Its exact exchange is [`Functional::exact_exchange`]
     /// and [`Functional::long_range`]'s.
     CamB3lyp,
+    /// wB97X's semilocal part, libxc's `HYB_GGA_XC_WB97X`, as
+    /// [`Functional::CamB3lyp`]'s.
+    Wb97x,
 }
 
 /// The point a meta-GGA is evaluated at, `None` below its least density (the
@@ -548,6 +555,7 @@ impl Functional {
             | Functional::R2scanC
             | Functional::R2scan => self.refuse_tau(),
             Functional::CamB3lyp => cam_b3lyp::semilocal(rho, sigma),
+            Functional::Wb97x => wb97x::semilocal(rho, sigma),
         }
     }
 
@@ -586,7 +594,7 @@ impl Functional {
             | Functional::R2scanX
             | Functional::R2scanC
             | Functional::R2scan => self.refuse_tau(),
-            Functional::CamB3lyp => self.refuse_second(),
+            Functional::CamB3lyp | Functional::Wb97x => self.refuse_second(),
         }
     }
 
@@ -625,7 +633,7 @@ impl Functional {
             | Functional::R2scanX
             | Functional::R2scanC
             | Functional::R2scan => self.refuse_tau(),
-            Functional::CamB3lyp => self.refuse_second(),
+            Functional::CamB3lyp | Functional::Wb97x => self.refuse_second(),
         }
     }
 
@@ -664,7 +672,7 @@ impl Functional {
             | Functional::R2scanX
             | Functional::R2scanC
             | Functional::R2scan => self.refuse_tau(),
-            Functional::CamB3lyp => self.refuse_second(),
+            Functional::CamB3lyp | Functional::Wb97x => self.refuse_second(),
         }
     }
 
@@ -708,19 +716,21 @@ impl Functional {
             | Functional::R2scanX
             | Functional::R2scanC
             | Functional::R2scan => self.refuse_tau(),
-            Functional::CamB3lyp => self.refuse_second(),
+            Functional::CamB3lyp | Functional::Wb97x => self.refuse_second(),
         }
     }
 
     /// The fraction `x` of exact exchange the functional is used with, the
     /// SCF's `F = h + J − (x/2) K` beside `V_xc`: 0.2 for
-    /// [`Functional::B3lyp`], 0.19 for [`Functional::CamB3lyp`], 0 for every
-    /// other. [`Functional::eval`] leaves it out.
+    /// [`Functional::B3lyp`], 0.19 for [`Functional::CamB3lyp`], 0.157706 for
+    /// [`Functional::Wb97x`], 0 for every other. [`Functional::eval`] leaves
+    /// it out.
     #[must_use]
     pub const fn exact_exchange(self) -> f64 {
         match self {
             Functional::B3lyp => 0.2,
             Functional::CamB3lyp => cam_b3lyp::EXACT,
+            Functional::Wb97x => wb97x::EXACT,
             Functional::Slater
             | Functional::Vwn5
             | Functional::Pw92
@@ -748,6 +758,7 @@ impl Functional {
     pub const fn long_range(self) -> Option<(f64, f64)> {
         match self {
             Functional::CamB3lyp => Some((cam_b3lyp::OMEGA, cam_b3lyp::LONG_RANGE)),
+            Functional::Wb97x => Some((wb97x::OMEGA, wb97x::LONG_RANGE)),
             _ => None,
         }
     }
