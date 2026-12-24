@@ -20,10 +20,10 @@
 //! is no term at all: nothing is read or written, and the run is the
 //! unshifted one, bitwise.
 //!
-//! **Against OpenMolcas** (`docs/caspt2.md`, "IPEA") it agrees where every
-//! γ_tt is near 2 or 0, and misses at a singly occupied active orbital,
-//! where the two conventions' s_P coincide: the term's basis, not its
-//! weights, differs there.
+//! **The cut** at ε ≠ 0 is OpenMolcas's, not PC's ([`super::classes`],
+//! `docs/caspt2.md`, "IPEA"): the term is diagonal in a non-orthogonal
+//! basis, so the energy moves at first order with the near-null directions
+//! the metric's cut keeps.
 
 use std::ops::DerefMut;
 

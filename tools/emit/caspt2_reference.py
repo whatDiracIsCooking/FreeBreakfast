@@ -31,7 +31,13 @@ on the raw diagonal of every other (Sir's two blocks, mkbd.F90): in the raw
 labels, 1/2 eps s_P S_PQ between each function and the others of its +-
 tuple (`ipea_matrix`). s_P is summed over the function's active labels,
 D_tt for each its operators create into and 2 - D_tt for each they
-annihilate from (docs/caspt2.md, "IPEA": OpenMolcas's convention).
+annihilate from (docs/caspt2.md, "IPEA": OpenMolcas's convention). An
+IPEA run's kept range is OpenMolcas's cut instead (`molcas_range`,
+sbdiag_ser.F90): each +- block of Sijr, Srsi, Srs and Sij, and each raw
+block of the rest, scaled by its diagonal, a function at or under 1e-10
+dropped and the scaled eigenvalues at or under 1e-8 cut, since the term,
+diagonal in a non-orthogonal basis, moves the energy at first order with
+the near-null directions the cut keeps.
 
 **The cases** (`CASES`), closed-shell singlets over this tree's
 `data/basis` and `data/aux_basis` JSON (`scf_reference.pyscf_basis`), every
@@ -358,6 +364,12 @@ MODEL_SEED = 4703
 # The kept range's floor (PC-NEVPT2's cut, docs/nevpt2.md "SC and PC").
 EPS = numpy.finfo(float).eps
 FLOOR = 1e-13
+# OpenMolcas's cut, an IPEA run's (sbdiag_ser.F90, docs/caspt2.md "IPEA"):
+# a function whose metric diagonal is at or under THRSHN (ThrsHN) is
+# dropped, and the diagonal-scaled metric's eigenvalues at or under
+# THRSHS (ThrsHS) are cut.
+THRSHN = 1e-10
+THRSHS = 1e-8
 # The coupled solve: dense up to DENSE amplitudes, MINRES past it to a
 # relative residual of SOLVE_RTOL, its measured residual a gate at
 # COUPLED_RESIDUAL (the energy's error is the residual squared over the
@@ -725,7 +737,12 @@ def oracle(
     }
     basis = class_bases(a_raw, s_raw, slices)
     plain = solve(basis, v_raw, slices)
-    ipea = class_bases(with_ipea(a_raw, SHIFTS["ipea"] * ipea_terms), s_raw, slices)
+    ipea = class_bases(
+        with_ipea(a_raw, SHIFTS["ipea"] * ipea_terms),
+        s_raw,
+        slices,
+        labels if SHIFTS["ipea"] else None,
+    )
     out["solutions"] = {
         "none": plain,
         "real": solve(basis, v_raw, slices, real=SHIFTS["real"]),
@@ -917,17 +934,98 @@ def blockwise(matrix, transform) -> tuple[sparse.csr_matrix, numpy.ndarray]:
     return out, numpy.concatenate(extra)
 
 
-def class_bases(a_raw, s_raw, slices) -> dict:
+def scaled_basis(block: numpy.ndarray) -> numpy.ndarray:
+    """OpenMolcas's kept range of a metric block (sbdiag_ser.F90): the
+    block scaled by its diagonal, a function at or under THRSHN scaled by
+    0, X = D^-1/2 V mu^-1/2 over the scaled eigenvalues mu above THRSHS."""
+    diag = numpy.diag(block).copy()
+    scale = numpy.zeros_like(diag)
+    passes = diag > THRSHN
+    scale[passes] = 1.0 / numpy.sqrt(diag[passes])
+    scaled = scale[:, None] * block * scale[None, :]
+    values, vectors = numpy.linalg.eigh(0.5 * (scaled + scaled.T))
+    keep = values > THRSHS
+    return scale[:, None] * vectors[:, keep] / numpy.sqrt(values[keep])
+
+
+def pm_functions(name: str, shape: tuple) -> list:
+    """OpenMolcas's +- functions of a paired class over its raw labels
+    (mkbb/mkbe/mkbf/mkbg.F90): per block (its like external pair, p >= q,
+    the other externals, and the sign) the columns {raw index: coefficient}
+    of X +- Y, X and Y the like externals swapped; Srs's and Sij's over
+    their active pairs t >= u (the - block t > u), the - block only where
+    the like externals differ."""
+    index = {label: k for k, label in enumerate(numpy.ndindex(*shape))}
+    blocks: dict = {}
+    for label in numpy.ndindex(*shape):
+        p, q, rest = label[0], label[1], label[2:]
+        if p < q:
+            continue
+        swapped = index[(q, p) + rest]
+        if name in ("Srs", "Sij"):
+            t, u = rest
+            if t < u:
+                continue
+            key, minus = (p, q), p != q and t != u
+        else:
+            key, minus = (p, q) + rest[:-1], p != q
+        plus = {index[label]: 1.0}
+        plus[swapped] = plus.get(swapped, 0.0) + 1.0
+        blocks.setdefault(key + ("+",), []).append(plus)
+        if minus:
+            blocks.setdefault(key + ("-",), []).append(
+                {index[label]: 1.0, swapped: -1.0}
+            )
+    return list(blocks.values())
+
+
+def molcas_range(s, name: str, shape: tuple) -> sparse.csc_matrix:
+    """A class's kept range at OpenMolcas's cut: each +- block of a paired
+    class (PAIRED but Sijrs, which has no active label), each connected
+    block of the raw metric of the rest, at `scaled_basis`."""
+    if name not in PAIRED or name == "Sijrs":
+        x, _ = blockwise(s, lambda blk: (scaled_basis(blk), numpy.zeros(0)))
+        return x.tocsc()
+    r, c, v = [], [], []
+    col = 0
+    for columns in pm_functions(name, shape):
+        rows = sorted({i for column in columns for i in column})
+        at = {i: k for k, i in enumerate(rows)}
+        coefficients = numpy.zeros((len(rows), len(columns)))
+        for j, column in enumerate(columns):
+            for i, value in column.items():
+                coefficients[at[i], j] = value
+        block = s[rows][:, rows].toarray()
+        x = coefficients @ scaled_basis(coefficients.T @ block @ coefficients)
+        rr, cc = numpy.meshgrid(rows, col + numpy.arange(x.shape[1]), indexing="ij")
+        r.append(rr.ravel())
+        c.append(cc.ravel())
+        v.append(x.ravel())
+        col += x.shape[1]
+    if not r:
+        return sparse.csc_matrix((s.shape[0], 0))
+    return sparse.csc_matrix(
+        (numpy.concatenate(v), (numpy.concatenate(r), numpy.concatenate(c))),
+        shape=(s.shape[0], col),
+    )
+
+
+def class_bases(a_raw, s_raw, slices, shapes: dict | None = None) -> dict:
     """Each class's basis (the metric's kept range, then H0 - E0 S's
-    eigenvectors there) and denominators, and A over all of them."""
+    eigenvectors there) and denominators, and A over all of them. The
+    range is PC-NEVPT2's cut, or with `shapes` (each class's label shape;
+    an IPEA run's) OpenMolcas's (`molcas_range`)."""
     bases, denominators = [], []
-    for part in slices.values():
+    for name, part in slices.items():
         s = s_raw[part, part]
         if s.shape[0] == 0:
             bases.append(sparse.csc_matrix((0, 0)))
             denominators.append(numpy.zeros(0))
             continue
-        x, _ = blockwise(s, lambda blk: (kept_basis(blk), numpy.zeros(0)))
+        if shapes is None:
+            x, _ = blockwise(s, lambda blk: (kept_basis(blk), numpy.zeros(0)))
+        else:
+            x = molcas_range(s, name, shapes[name])
         a = (x.T @ a_raw[part, part] @ x).tocsr()
         a = 0.5 * (a + a.T)
 

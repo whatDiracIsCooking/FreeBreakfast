@@ -12,9 +12,8 @@
 //! "caspt2_outside" lists them; an IPEA case runs in OpenMolcas's
 //! quasi-canonical active basis, the reference's `_ipea` frame, f_tu
 //! diagonal (the state's Fock, or ethylene's average, whose rotated
-//! states' f_tu the generator records diagonal there too). The IPEA 0.25
-//! cases at a singly occupied active orbital, NH₂'s and ethylene's under
-//! each form, are printed and not held ([`LEFT_OUT`]).
+//! states' f_tu the generator records diagonal there too), at OpenMolcas's
+//! cut (`docs/caspt2.md`, "IPEA").
 //!
 //! **The bar, by analysis, one run: 2e-4 hartree** for each state-specific
 //! E2 (the Hylleraas value, OpenMolcas's "E2 (Variational)") and each
@@ -61,17 +60,6 @@ const BAR: f64 = 2e-4;
 const FIT_ERROR: f64 = 1e-4;
 /// The residual each solve stops at, OpenMolcas's `Convergence`.
 const RESIDUAL: f64 = 1e-10;
-// Left out until #6637 settles the IPEA term's basis, which restores them
-// over the committed data.
-/// The IPEA 0.25 cases at a singly occupied active orbital, each with its
-/// shifted twins (`_shift`, `_imag`): printed, not held. The layer's IPEA
-/// misses OpenMolcas's there by up to 2.3e-3 hartree, Sir's share the most.
-const LEFT_OUT: [&str; 4] = [
-    "nh2_ipea025",
-    "ethylene_xms_ipea025",
-    "ethylene_xdw_ipea025",
-    "ethylene_rms_ipea025",
-];
 
 /// OpenMolcas's numbers.
 fn outside() -> serde_json::Value {
@@ -371,9 +359,6 @@ fn matches_openmolcas(reference: &str) {
             println!("{name}: {what} off OpenMolcas's by {miss:+.2e}");
         }
         println!("{name}: {:.2} s", started.elapsed().as_secs_f64());
-        if LEFT_OUT.iter().any(|out| name.starts_with(out)) {
-            continue;
-        }
         let held = misses
             .iter()
             .filter(|(what, _)| got.eigenvalues.is_none() || what.starts_with("eigenvalue"));

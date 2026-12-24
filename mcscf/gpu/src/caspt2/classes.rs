@@ -54,7 +54,11 @@
 //! canonical ones of [`Inputs::canonical`]. The cut is PC's,
 //! `max(1e-13, 100 ε √d)` of S's largest eigenvalue, no further floor.
 //! At an IPEA ε ≠ 0, A carries [`super::ipea`]'s term before the solve,
-//! Sir's on the solve's K, whose regrouping from Z and W cannot hold it.
+//! Sir's on the solve's K, whose regrouping from Z and W cannot hold it,
+//! and the cut is OpenMolcas's (`pc::Cut::Scaled`; `docs/caspt2.md`,
+//! "IPEA"): on S of Si, Sr, Sir, Sijr and Srsi (whose ± blocks, S and
+//! 3 S, scale alike), and on each of Srs's and Sij's ± blocks over its
+//! distinct functions, their per-tuple S keeping PC's.
 //!
 //! # The ± coordinates
 //!
@@ -123,7 +127,7 @@ use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 use super::{FockBlock, Inputs, Shift};
 use crate::nevpt2::integrals::{Counts, ExtBlock, MoBlocks, slab};
 use crate::nevpt2::intermediates::{Intermediate, make, make_transition};
-use crate::nevpt2::pc::{self, ClassEnergy, Poles, Walk, finish_shifted};
+use crate::nevpt2::pc::{self, ClassEnergy, Cut, Poles, Walk, finish_shifted};
 use crate::nevpt2::sc::{self, Batch, Class, EnergyInputs};
 use crate::{OP_N, OP_T};
 
@@ -1146,12 +1150,24 @@ where
         _ if which == dyall(class) => a,
         _ => made_part(list, n, &made, which),
     };
+    // At an IPEA ε ≠ 0 OpenMolcas's cut, each function once; Srs's and
+    // Sij's per-tuple functions keep PC's, their ± blocks taking it.
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "d multiplicities of 1, sized once"
+    )]
+    let once = vec![1.0; d];
+    let cut = if ipea != 0.0 && !scaled_pm(class, ipea) {
+        Cut::Scaled(&once)
+    } else {
+        Cut::Relative(0.0)
+    };
     let solved = walk
         .solve_class_dressed(
             class,
             &get,
             d,
-            0.0,
+            cut,
             k_diagonal.as_deref(),
             (&mut t, &mut t1),
             &mut region,
@@ -1611,7 +1627,9 @@ where
 /// [`paired`] beside [`shifted_class_energy`]'s walk at `shift`: PC's
 /// energy, its corrected E2 and every pole judged at the shifted
 /// denominators, and the ± coordinates, whose `g` are over the unshifted
-/// ones, as [`paired`]'s (the coupled solve's right-hand side).
+/// ones, as [`paired`]'s (the coupled solve's right-hand side). Srs's
+/// and Sij's energy at an IPEA ε ≠ 0 is the ± blocks', and so is its E2
+/// unshifted: their per-tuple walk keeps PC's cut (the module's "IPEA").
 #[allow(
     clippy::too_many_arguments,
     reason = "the class, the state, the batch, the shifts and the four tenants"
@@ -1637,7 +1655,7 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let (pc_energy, corrected, lambda) = run(
+    let (mut pc_energy, mut corrected, lambda) = run(
         gpu, class, inputs, batch, shift, ipea, host, host_info, scratch, info,
     )?;
     let c = inputs.space.counts;
@@ -1801,9 +1819,20 @@ where
         }
         let joint = largest[0].max(largest[1]);
         let base = pc::relative_cut(d, 0.0);
+        // At an IPEA ε ≠ 0 OpenMolcas's cut of each block over its
+        // distinct functions: (p, q) and (q, p) are one at p ≠ q.
+        let multiplicity: Vec<f64> = (0..d)
+            .map(|k| if k / n == k % n { 1.0 } else { 2.0 })
+            .collect();
+        let scaled = ipea != 0.0;
         let mut solved = Vec::new();
         for (b, sign) in signs {
-            if largest[b] <= base * joint {
+            let none = if scaled {
+                largest[b] == 0.0
+            } else {
+                largest[b] <= base * joint
+            };
+            if none {
                 solved.push(None);
                 continue;
             }
@@ -1823,18 +1852,30 @@ where
             } else {
                 "caspt2 − block"
             };
-            let one = walk
-                .solve_class(
+            let tenants = (&mut into, &mut empty_t1);
+            let one = if scaled {
+                let cut = Cut::Scaled(&multiplicity);
+                walk.solve_class_dressed(
                     class,
                     &get,
                     d,
-                    base * joint / largest[b],
-                    (&mut into, &mut empty_t1),
+                    cut,
+                    None,
+                    tenants,
                     &mut region,
                     true,
                     info,
                 )
-                .map_err(|e| e.with_context(block))?;
+            } else {
+                let floor = base * joint / largest[b];
+                walk.solve_class(class, &get, d, floor, tenants, &mut region, true, info)
+            }
+            .map_err(|e| e.with_context(block))?;
+            // A scaled block none of whose functions passes 1e-10 is empty.
+            if one.lambda.is_empty() {
+                solved.push(None);
+                continue;
+            }
             solved.push(Some(one));
         }
         let s_sym: Vec<f64> = (0..d * d)
@@ -1877,7 +1918,21 @@ where
         }
         out.g[b] = g;
     }
+    // At an IPEA ε ≠ 0 Srs's and Sij's per-tuple walk keeps PC's cut, so
+    // the class's energy is its ± blocks' (and so its E2 unshifted).
+    if scaled_pm(class, ipea) {
+        pc_energy.energy = out.energy;
+        if shift == Shift::None {
+            corrected = out.energy;
+        }
+    }
     Ok((pc_energy, corrected, out))
+}
+
+/// Whether `class` at `ipea` takes its energy from its ± blocks at
+/// OpenMolcas's cut: Srs and Sij at ε ≠ 0.
+fn scaled_pm(class: Class, ipea: f64) -> bool {
+    ipea != 0.0 && matches!(class, Class::Srs | Class::Sij)
 }
 
 /// Each correlated core orbital i's Sijrs slab `g[i, r, j, s]` built into

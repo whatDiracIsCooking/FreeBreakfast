@@ -10,10 +10,11 @@
 //!   tuple, ½ ε s_P S_PQ at Q = P, and for Srs and Sij also at Q its
 //!   active labels swapped, the partner tuple's function.
 //! - **The energies** (`ipea_energies_match_the_oracle`): each class's
-//!   `shifted_class_energy` at the IPEA, and each paired class's ± energy
-//!   by `paired`, against the oracle's IPEA uncoupled energy, within 1e-9
-//!   hartree: the cut's kept range, one floor in both, as the unshifted
-//!   bar; the term moves λ, never the cut.
+//!   `shifted_class_energy` at the IPEA but Srs's and Sij's, whose
+//!   per-tuple walk keeps PC's cut, and each paired class's ± energy by
+//!   `paired`, against the oracle's IPEA uncoupled energy, within 1e-9
+//!   hartree: the kept range at OpenMolcas's cut in both, as the
+//!   unshifted bar; the term moves λ, never the cut.
 //! - **ε = 0** (`a_zero_ipea_is_the_unshifted_run`): `ipea::add` at 0
 //!   leaves A bitwise, and `shifted_class_energy` at 0 is
 //!   `class_energy`'s energy and amplitudes bitwise, in the same run.
@@ -270,10 +271,15 @@ fn ipea_energies_match_the_oracle() {
             let want = case.record["energies"]["ipea"]["uncoupled"][format!("{class:?}")]
                 .as_f64()
                 .expect("an uncoupled energy");
-            let mut got = vec![(
-                "per-tuple",
-                energy(&budget, &gpu, class, &inputs, Some(eps)).energy,
-            )];
+            // Srs's and Sij's per-tuple walk keeps PC's cut at IPEA, so
+            // their energy there is the ± blocks' alone.
+            let mut got = Vec::new();
+            if !matches!(class, Class::Srs | Class::Sij) {
+                got.push((
+                    "per-tuple",
+                    energy(&budget, &gpu, class, &inputs, Some(eps)).energy,
+                ));
+            }
             if matches!(
                 class,
                 Class::Sijrs | Class::Sijr | Class::Srsi | Class::Srs | Class::Sij

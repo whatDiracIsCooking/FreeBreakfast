@@ -28,6 +28,8 @@
 //! of its largest eigenvalue, `d` the class's basis size and `floor` the
 //! caller's conditioning floor, 0 the round-off cut alone: there is no gap
 //! test and no sign test (the C++ README's "The conditioning floor").
+//! CASPT2 at an IPEA ε ≠ 0 cuts as OpenMolcas does instead, on S scaled by
+//! its diagonal (`Cut::Scaled`; `docs/caspt2.md`, "IPEA").
 //!
 //! **Poles, not signs.** For an excited state a perturber may lie below
 //! it, so `λ + Δ` may be negative, and the term is as well defined there.
@@ -175,6 +177,27 @@ const NOISE: f64 = 100.0;
 /// relative to S's largest eigenvalue: `max(1e-13, 100 ε √d, floor)`.
 pub(crate) fn relative_cut(d: usize, floor: f64) -> f64 {
     TAU.max(NOISE * f64::EPSILON * (d as f64).sqrt()).max(floor)
+}
+
+/// OpenMolcas's `ThrsHN`: a function whose S_PP is at or below it is
+/// dropped before the scaled cut.
+const THRSHN: f64 = 1e-10;
+/// OpenMolcas's `ThrsHS`: the scaled metric's eigenvalues at or below it
+/// are cut.
+const THRSHS: f64 = 1e-8;
+
+/// How a solve cuts S (the module's "The cut").
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Cut<'a> {
+    /// PC's, at the caller's floor.
+    Relative(f64),
+    /// OpenMolcas's (`sbdiag_ser.F90`, CASPT2's at IPEA ≠ 0): S scaled
+    /// to `D^−½ S D^−½`, `D_p = m_p S_pp` with `m` the slice (each
+    /// function's multiplicity in an over-complete basis, so the scaled
+    /// spectrum is that of the distinct functions), a function with
+    /// `D_p ≤ 1e-10` scaled by 0, the scaled eigenvalues at or below
+    /// 1e-8 cut.
+    Scaled(&'a [f64]),
 }
 
 /// One class's PC answer for one state.
@@ -1624,8 +1647,9 @@ where
         host_u: bool,
         info: &mut impl DeviceSliceMut<i32>,
     ) -> Result<Solved> {
+        let cut = Cut::Relative(floor);
         let solved =
-            self.solve_class_dressed(class, get, d, floor, None, tenants, region, host_u, info)?;
+            self.solve_class_dressed(class, get, d, cut, None, tenants, region, host_u, info)?;
         if solved.lambda.is_empty() {
             return Err(Error::numerical(format!(
                 "nevpt2 PC {class:?}: its metric has no positive eigenvalue (the largest is 0e0)"
@@ -1634,18 +1658,29 @@ where
         Ok(solved)
     }
 
-    /// [`Self::solve_class`] with `k_diagonal`, `d` doubles, added to K's
-    /// diagonal once K is symmetrized (CASPT2's IPEA term on a block whose
-    /// K is regrouped here, Sir's); `None` is [`Self::solve_class`],
-    /// bitwise, but at a metric of exactly zero, a class with no function
-    /// by its particle count, whose kept range is empty: no mode, no U.
+    /// [`Self::solve_class`] at `cut` with `k_diagonal`, `d` doubles,
+    /// added to K's diagonal once K is symmetrized (CASPT2's IPEA term on
+    /// a block whose K is regrouped here, Sir's); `None` at
+    /// [`Cut::Relative`] is [`Self::solve_class`], bitwise, but at a
+    /// metric of exactly zero, a class with no function by its particle
+    /// count, whose kept range is empty: no mode, no U. At
+    /// [`Cut::Scaled`] so is a metric none of whose functions passes
+    /// 1e-10, and the reported cut and kept values are the scaled
+    /// metric's eigenvalues.
     #[debug_requires(
         k_diagonal.is_none_or(|x| x.len() == d),
         "the diagonal holds d doubles"
     )]
+    #[debug_requires(
+        match cut {
+            Cut::Scaled(m) => m.len() == d,
+            Cut::Relative(_) => true,
+        },
+        "the multiplicities hold d"
+    )]
     #[allow(
         clippy::too_many_arguments,
-        reason = "the class, its matrices, its floor, K's diagonal and its tenants"
+        reason = "the class, its matrices, its cut, K's diagonal and its tenants"
     )]
     #[track_caller]
     pub(crate) fn solve_class_dressed<'m>(
@@ -1653,7 +1688,7 @@ where
         class: Class,
         get: &impl Fn(Intermediate) -> Part<'m, f64>,
         d: usize,
-        floor: f64,
+        cut: Cut<'_>,
         k_diagonal: Option<&[f64]>,
         (t, t1): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         region: &mut impl DeviceSliceMut<f64>,
@@ -1708,14 +1743,60 @@ where
             )?;
         }
 
-        // S = V diag(σ) Vᵀ, σ ascending, so the dropped modes are a prefix.
-        gpu.stream().copy_device(&mut v, &s_sym)?;
+        // At the scaled cut, D^−½ over the functions that pass 1e-10 and
+        // 0 elsewhere, from S's diagonal (stride d + 1) read through inv.
+        let scale: Option<Vec<f64>> = match cut {
+            Cut::Relative(_) => None,
+            Cut::Scaled(multiplicity) => {
+                let stride = dispatch(d + 1)?;
+                let mut diagonal = part_mut(&mut inv, 0, d);
+                gpu.geam(
+                    OP_N,
+                    OP_N,
+                    1,
+                    di,
+                    1.0,
+                    &s_sym,
+                    stride,
+                    0.0,
+                    &s_sym,
+                    stride,
+                    &mut diagonal,
+                    1,
+                )?;
+                let diagonal = self.read(&diagonal, <[f64]>::to_vec)?;
+                Some(
+                    diagonal
+                        .iter()
+                        .zip(multiplicity)
+                        .map(|(s, m)| {
+                            let x = s * m;
+                            if x > THRSHN { 1.0 / x.sqrt() } else { 0.0 }
+                        })
+                        .collect(),
+                )
+            }
+        };
+
+        // S, or D^−½ S D^−½, into v: S D^−½ into x, its transpose into kx,
+        // and that times D^−½ into v.
+        if let Some(scale) = &scale {
+            let mut by = part_mut(&mut inv, 0, d);
+            self.put(&mut by, scale.iter().copied())?;
+            gpu.dgmm(RIGHT, di, di, &s_sym, di, &by, &mut x, di)?;
+            gpu.geam(OP_T, OP_N, di, di, 1.0, &x, di, 0.0, &x, di, &mut kx, di)?;
+            gpu.dgmm(RIGHT, di, di, &kx, di, &by, &mut v, di)?;
+        } else {
+            gpu.stream().copy_device(&mut v, &s_sym)?;
+        }
+        // = V diag(σ) Vᵀ, σ ascending, so the dropped modes are a prefix.
         self.eigensolve(class, d, &mut v, &mut sigma, &mut work, info)?;
         let sigma = self.eigen(class, "metric", &sigma, info)?;
         let s_max = sigma[d - 1];
         if s_max == 0.0 {
             // S is exactly zero only where the class has no function by
-            // its particle count (Srs over one active electron): an empty
+            // its particle count (Srs over one active electron), and its
+            // scaled form also where no function passes 1e-10: an empty
             // kept range, no mode and no U.
             return Ok(Solved {
                 lambda: Vec::new(),
@@ -1731,12 +1812,16 @@ where
                  {s_max:e})"
             )));
         }
-        let cut = relative_cut(d, floor) * s_max;
-        let dropped = sigma.iter().take_while(|&&e| e <= cut).count();
+        // The scaled cut's eigenvalues are its own, not over the largest.
+        let (threshold, norm) = match cut {
+            Cut::Relative(floor) => (relative_cut(d, floor) * s_max, s_max),
+            Cut::Scaled(_) => (THRSHS, 1.0),
+        };
+        let dropped = sigma.iter().take_while(|&&e| e <= threshold).count();
         let m = d - dropped;
         if m == 0 {
             return Err(Error::numerical(format!(
-                "nevpt2 PC {class:?}: its cut at {cut:e} drops every mode of its metric"
+                "nevpt2 PC {class:?}: its cut at {threshold:e} drops every mode of its metric"
             )));
         }
         let mi = dispatch(m)?;
@@ -1744,10 +1829,18 @@ where
         // X = V_kept diag(σ_kept^−½), d × m column-major: V's last m
         // columns.
         let kept = &sigma[dropped..];
-        let mut inv = part_mut(&mut inv, 0, m);
-        self.put(&mut inv, kept.iter().map(|e| 1.0 / e.sqrt()))?;
+        let mut inv_kept = part_mut(&mut inv, 0, m);
+        self.put(&mut inv_kept, kept.iter().map(|e| 1.0 / e.sqrt()))?;
         let v_kept = part(&v, dropped * d, d * m);
-        gpu.dgmm(RIGHT, di, mi, &v_kept, di, &inv, &mut x, di)?;
+        gpu.dgmm(RIGHT, di, mi, &v_kept, di, &inv_kept, &mut x, di)?;
+        if let Some(scale) = &scale {
+            // X = D^−½ X: Xᵀ into kx, times D^−½ into w, back into x.
+            let mut by = part_mut(&mut inv, 0, d);
+            self.put(&mut by, scale.iter().copied())?;
+            gpu.geam(OP_T, OP_N, mi, di, 1.0, &x, di, 0.0, &x, di, &mut kx, mi)?;
+            gpu.dgmm(RIGHT, mi, di, &kx, mi, &by, &mut w, mi)?;
+            gpu.geam(OP_T, OP_N, di, mi, 1.0, &w, mi, 0.0, &kx, di, &mut x, di)?;
+        }
 
         // K′ = Xᵀ K X, m × m, then K′ = W diag(λ) Wᵀ in place.
         gpu.gemm(
@@ -1780,11 +1873,11 @@ where
             lambda,
             dropped,
             cut: if dropped > 0 {
-                sigma[dropped - 1] / s_max
+                sigma[dropped - 1] / norm
             } else {
                 0.0
             },
-            kept: sigma[dropped] / s_max,
+            kept: sigma[dropped] / norm,
             u,
         })
     }
