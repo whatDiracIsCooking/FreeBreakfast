@@ -2087,7 +2087,68 @@ So the relaxed solvent adds 12 to 24 percent and its electrons alone 4 to 7.
 
 ### `excitations`
 
-Not built yet (#6410).
+`matrices(&rks, &pcm)`: `fb_grid::ks_excitations::matrices` of a solvated
+`Rks` with the solvent's kernel, projected onto the pairs, added to A and to
+B; that crate's `tda` and `tddft` take the result. The ground state's solvent
+is in the orbital energies already. The cavity passed is the regime, as in
+`ks_response`:
+
+| Regime | The cavity | For |
+|--------|------------|-----|
+| vertical, the default choice | `ks_response::optical(&pcm, ε∞)`: `K∞`, the slow charges the ground state's | absorption, emission |
+| equilibrium | the SCF's `pcm`: `K₀` | a state that outlives the solvent's relaxation |
+
+**The corrected linear response**, a first-order state-specific energy, has
+the solvent answer the state's charge and not its transition density.
+`difference_density(&rks, x)` is TDA's unrelaxed
+`ΔD = C_vir X Xᵀ C_virᵀ − C_occ Xᵀ X C_occᵀ` and
+`state_specific_shift(&fast, &ΔD)` is `½ ΔD : K∞ : ΔD`. It is added to an
+energy with the solvent frozen, `fb_grid::ks_excitations::{matrices, tda}` on
+the solvated `Rks`, in place of the transition density's term. From
+`Nonequilibrium::vertical`, quadratic in the final density:
+
+```text
+vertical(D₀, D₀ + ΔD) − vertical(D₀, D₀) = tr F_solvent ΔD + ½ ΔD : K∞ : ΔD,
+```
+
+the first term the ground state's field, in the orbital energies. TDDFT's
+`ΔD`, with a Y in it, and the relaxed one of either are not built.
+
+`tests/excitations.rs`, 1.3 to 1.8 min in debug on two threads (the box
+shared): water and formaldehyde, `pbe,pbe` and B3LYP on the level-1 grid,
+IEF-PCM in water, ε∞ = 1.78. `reference/excitations.py` takes 4.6 min:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the six lowest TDA and TDDFT energies, both regimes, against PySCF's (hartree) | 1e-6 | 2.6e-11 |
+| their oscillator strengths, none of them degenerate to 1e-3 hartree | 1e-5 | 5.4e-11 |
+| `K∞ = 0` (`ε∞ = 1`) against the grid crate's matrices and energies on the solvated orbitals | 1e-12 | 0 |
+| the shift against `vertical`'s change less `tr F_solvent ΔD` (hartree) | 1e-10 | 1.7e-16 |
+| `ΔD`'s electrons, and its hole's | 1e-10 | passes: 0 and 1 |
+
+B3LYP, eV; "frozen" has no response of the solvent, "corrected" is it and the
+shift. Six states in ascending order in each column, so a high one need not be
+the same state across a row; these are the lowest:
+
+| Molecule | State | | vacuum | frozen | vertical | equilibrium | corrected |
+|----------|-------|-|--------|--------|----------|-------------|-----------|
+| water | 1 | TDA | 7.643 | 8.132 | 8.108 | 8.059 | 7.971 |
+| | | TDDFT | 7.615 | | 8.079 | 8.027 | |
+| | 2 | TDA | 9.485 | 10.049 | 10.045 | 10.036 | 9.831 |
+| | | TDDFT | 9.479 | | 10.039 | 10.030 | |
+| formaldehyde | 1 | TDA | 4.026 | 4.127 | 4.119 | 4.102 | 4.073 |
+| | | TDDFT | 4.003 | | 4.098 | 4.082 | |
+| | 2 | TDA | 8.083 | 8.462 | 8.354 | 8.138 | 8.137 |
+| | | TDDFT | 8.055 | | 8.336 | 8.130 | |
+
+Most of the solvent's shift is the ground state's field in the orbital
+energies. The transition density's term lowers these states by 0.004 to
+0.11 eV, the difference density's by 0.05 to 0.33. The first is large where
+the state is bright (formaldehyde's second, f 0.14) and at most 0.008 eV on the
+two dark ones, water's second and formaldehyde's first, whose moved charge the
+second still sees.
+Leaving the solvent's kernel out of B moves water's TDDFT energies by up to
+5.9e-4 hartree (`pbe,pbe`, vertical).
 
 ### `ks_hessian`
 
