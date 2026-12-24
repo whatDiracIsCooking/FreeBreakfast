@@ -66,11 +66,10 @@ use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_device::{
     KS, RATIO_WINDOW, check_coordinates, largest, numbers, unit,
 };
-use crate::nevpt2_cubic_straight_device::SEEDS;
-
 use common::fd;
 use common::nevpt2_cubic::qd::point::{DYNAMIC, Point};
 use common::nevpt2_cubic::qd::scalars::{self, At};
+use common::nevpt2_cubic::straight::SEEDS;
 use common::nevpt2_cubic::{self, Manifest};
 
 /// The set.

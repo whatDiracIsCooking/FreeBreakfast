@@ -56,21 +56,19 @@ use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
 use crate::common;
 
-use common::nevpt2_cubic::multiplier;
+use common::nevpt2_cubic::multiplier::{self, bilinear, commutator, inner};
 use common::nevpt2_cubic::point::{self, Point};
-use common::pass::{download, upload};
+use common::pass::{download, download_part, upload};
 use common::reference_point::{self, GAUGE};
 use common::water::{
     self, Cas, Contraction, EriS, Multipliers, Run, SA_POINT_TOL_GRAD, Sa, Shared,
 };
 
 use super::nevpt2_cubic_multiplier_device::step;
-use super::nevpt2_cubic_straight_device::directions;
+use crate::common::nevpt2_cubic::straight::{PAIRS, directions};
 
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];
-/// The pairs, as indices into the straight set's directions.
-pub(crate) const PAIRS: [(usize, usize); 2] = [(0, 1), (1, 2)];
 /// The analytic side's share of the bar, of the largest term or part:
 /// the CP columns' and the Z-vector's 1e-10 residuals through the parts.
 const RELATIVE: f64 = 1e-7;
@@ -436,24 +434,6 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     }
 }
 
-/// The head `len` of a device part down through `staging`.
-pub(crate) fn download_part(
-    held: &mut Held<'_>,
-    staging: &mut Option<PinnedBuf<f64>>,
-    from: &fb_core_gpu::device::Part<'_, f64>,
-    len: usize,
-) -> Result<Vec<f64>> {
-    let end = staging.take().expect("the staging is home");
-    let end = held
-        .gpu(0)
-        .stream()
-        .download(end, &part(from, 0, len))?
-        .sync()?;
-    let got = end[..len].to_vec();
-    *staging = Some(end);
-    Ok(got)
-}
-
 /// The probe's plan at the point `p`.
 fn z_terms_at(p: &Point) -> Got {
     let (r, l) = (&p.responses, &p.multipliers);
@@ -467,38 +447,6 @@ fn z_terms_at(p: &Point) -> Got {
     let plan = water::run_on(water, point::BASES, Probe, extra);
     let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
     got.expect("the probe ran")
-}
-
-/// `u`ᵀ `matrix` `v` over the `n × n` row-major `matrix`.
-pub(crate) fn bilinear(matrix: &[f64], (u, v): (&[f64], &[f64])) -> f64 {
-    let n = u.len();
-    (0..n)
-        .map(|i| u[i] * (0..n).map(|j| matrix[i * n + j] * v[j]).sum::<f64>())
-        .sum()
-}
-
-/// Σ_{p>q} A_pq B_pq over two antisymmetric `m × m` matrices.
-pub(crate) fn inner(a: &[f64], b: &[f64], m: usize) -> f64 {
-    let mut v = 0.0;
-    for q in 0..m {
-        for p in q + 1..m {
-            v += a[p + m * q] * b[p + m * q];
-        }
-    }
-    v
-}
-
-/// x y − y x over `m × m` column-major matrices.
-pub(crate) fn commutator(x: &[f64], y: &[f64], m: usize) -> Vec<f64> {
-    let mut out = vec![0.0; m * m];
-    for j in 0..m {
-        for i in 0..m {
-            out[i + m * j] = (0..m)
-                .map(|r| x[i + m * r] * y[r + m * j] - y[i + m * r] * x[r + m * j])
-                .sum();
-        }
-    }
-    out
 }
 
 /// Check (a) (the module's doc), SC and PC.

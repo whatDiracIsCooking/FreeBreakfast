@@ -514,3 +514,35 @@ impl Step<Run<ProbeOutput, Corner>> for Probe {
         Ok(())
     }
 }
+
+/// `u`ᵀ `matrix` `v` over the `n × n` row-major `matrix`.
+pub fn bilinear(matrix: &[f64], (u, v): (&[f64], &[f64])) -> f64 {
+    let n = u.len();
+    (0..n)
+        .map(|i| u[i] * (0..n).map(|j| matrix[i * n + j] * v[j]).sum::<f64>())
+        .sum()
+}
+
+/// Σ_{p>q} A_pq B_pq over two antisymmetric `m × m` matrices.
+pub fn inner(a: &[f64], b: &[f64], m: usize) -> f64 {
+    let mut v = 0.0;
+    for q in 0..m {
+        for p in q + 1..m {
+            v += a[p + m * q] * b[p + m * q];
+        }
+    }
+    v
+}
+
+/// x y − y x over `m × m` column-major matrices.
+pub fn commutator(x: &[f64], y: &[f64], m: usize) -> Vec<f64> {
+    let mut out = vec![0.0; m * m];
+    for j in 0..m {
+        for i in 0..m {
+            out[i + m * j] = (0..m)
+                .map(|r| x[i + m * r] * y[r + m * j] - y[i + m * r] * x[r + m * j])
+                .sum();
+        }
+    }
+    out
+}

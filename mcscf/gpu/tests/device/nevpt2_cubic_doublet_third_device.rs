@@ -14,8 +14,9 @@
 //! Slow: `the_doublets_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`
 //! is its fast representative.
 
+use crate::common::nevpt2_cubic::third::DOUBLET_THIRD;
 use crate::nevpt2_cubic_third_device::{
-    DOUBLET_THIRD, the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point_of,
+    the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point_of,
     the_terms_at_the_points_hold_the_guard_of, writes_the_difference_references_of,
 };
 

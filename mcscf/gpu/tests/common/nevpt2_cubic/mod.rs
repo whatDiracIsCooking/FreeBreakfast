@@ -10,7 +10,8 @@
 //! `tests/data/nevpt2_cubic_point/<set>.json`, the set's [`Manifest`], and
 //! `<set>_*.npy` ([`path`]). A later set lists `point.json` among its
 //! inputs, so writing the point again stales every set. The QD points and
-//! their sets are [`qd`]'s.
+//! their sets are [`qd`]'s; the one-root assembly and the probes it sums,
+//! which more than one device binary runs, are [`assembly`]'s.
 
 #![allow(
     clippy::disallowed_macros,
@@ -25,6 +26,7 @@ use serde_json::{Value, json};
 
 use super::fd;
 
+pub mod assembly;
 pub mod b;
 pub mod b_shares;
 pub mod multiplier;
@@ -47,6 +49,24 @@ pub fn path(file: &str) -> PathBuf {
 /// The command that writes `set`: its generator case ([`fd::command`]).
 pub fn command(set: &str) -> String {
     fd::command(&format!("nevpt2_cubic_{set}_device"))
+}
+
+/// The committed `file`, its shape and its values in C order, a missing
+/// file's message naming the multiplier set's command.
+pub fn read(file: &str) -> (Vec<usize>, Vec<f64>) {
+    read_in("multiplier", file)
+}
+
+/// [`read`], a missing file's message naming `set`'s command.
+pub fn read_in(set: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
+    let at = path(file);
+    let again = |e: &dyn std::fmt::Display| -> ! {
+        panic!("{}: {e}; write it with `{}`", at.display(), command(set))
+    };
+    let shape = fb_io::npy::read_npy_shape(&at).unwrap_or_else(|e| again(&e));
+    let mut v = vec![0.0; shape.iter().product()];
+    fb_io::npy::read_npy_c_into(&at, &shape, &mut v).unwrap_or_else(|e| again(&e));
+    (shape, v)
 }
 
 /// A set's manifest, `<set>.json`: its provenance (the command, the

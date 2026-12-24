@@ -13,7 +13,7 @@
 //!   Under SC every stack is over the unit Cartesians projected into the
 //!   plane.
 //! - **The reordering identity**: the body's total against
-//!   `nevpt2_cubic_assembly_device::assembly`'s, the same ten parts
+//!   `common::nevpt2_cubic::assembly::assembly`'s, the same ten parts
 //!   computed in other plans and summed by the same `accumulate`. Under
 //!   SC both are projected on every index (`total::in_plane`'s P), since
 //!   the parts' integral indices are the nuclear Cartesians. The bar is
@@ -71,18 +71,13 @@ use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
 use crate::common;
 
+use common::nevpt2_cubic::assembly::{PARTS, assembly, in_plane_stack, inputs, projected, split};
 use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::total::{self, Reference};
-use common::pass::upload;
+use common::pass::{download_part, upload};
 use common::reference_point::{self, GAUGE};
 use common::water::{self, BATCH, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
-
-use super::nevpt2_cubic_assembly_device::{PARTS, assembly, projected};
-use super::nevpt2_cubic_cas_parts_device::split;
-use super::nevpt2_cubic_multiplier_device::read;
-use super::nevpt2_cubic_multiplier_gcas_device::download_part;
-use super::nevpt2_cubic_one_root_casscf_device::in_plane_stack;
-use super::nevpt2_cubic_one_root_functional_device::inputs;
 
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];

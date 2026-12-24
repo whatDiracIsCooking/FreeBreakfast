@@ -18,7 +18,7 @@
 //!   `multiplier_zc` projected on every index, as the assembly projects
 //!   its own: its skeleton's A and B are the integrals' nuclear
 //!   Cartesians) against
-//!   `nevpt2_cubic_assembly_device::assembly`'s `skeleton_second`,
+//!   `common::nevpt2_cubic::assembly::assembly`'s `skeleton_second`,
 //!   `rotation`, `product` and `multiplier_zc`, the same terms in another
 //!   order, within [`SAME`] of each part's largest, under PC plus ε / kept
 //!   of it (the reference's least kept eigenvalue, the kept span's
@@ -55,18 +55,16 @@ use fb_mcscf::nevpt2::hessian_product::{
 };
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::nevpt2::zc;
-use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::common;
 
+use common::nevpt2_cubic::assembly::{PARTS, assembly, inputs, projected};
 use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::total::{self, Reference};
 use common::pass::upload;
 use common::reference_point;
 use common::water::{self, BATCH, Cas, Contraction, EriS, Run, Shared};
-
-use super::nevpt2_cubic_assembly_device::{PARTS, assembly, projected};
-use super::nevpt2_cubic_multiplier_device::read;
 
 /// The check's bar, of each part's largest: the same terms in another
 /// order through the device's reductions.
@@ -504,51 +502,6 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     ) -> Status {
         Ok(())
     }
-}
-
-/// Every coordinate's stacks at `p` and z^c,C's columns over them (the
-/// module's "The inputs", "The coordinates under SC"): ḣ, Ḃ, ċ off the
-/// root, κ the total and κ_nr; then z^c,C, `n_mo²` a coordinate.
-pub(crate) fn inputs(p: &Point, zcx: &[f64]) -> ([Vec<f64>; 5], Vec<f64>) {
-    let w = &p.water;
-    let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
-    let pairs = Pairs::new(m, nc, a).expect("the pairs");
-    let (k, m2) = (p.coordinates(), m * m);
-    let sc = p.contraction == Contraction::Sc;
-    let mut out: [Vec<f64>; 5] = Default::default();
-    for x in 0..k {
-        let mut d = vec![0.0; k];
-        d[x] = 1.0;
-        if sc {
-            d = total::in_plane(p, &d);
-        }
-        let t = p.along(&d);
-        let along: f64 = p.root.iter().zip(&t.c_dot).map(|(u, v)| u * v).sum();
-        let c: Vec<f64> = (t.c_dot.iter().zip(&p.root))
-            .map(|(u, r)| u - along * r)
-            .collect();
-        let mut nr = t.kappa.clone();
-        for qq in 0..m {
-            for pp in 0..m {
-                if pp == qq || pairs.position(pp.max(qq), pp.min(qq)).is_none() {
-                    nr[pp + m * qq] = 0.0;
-                }
-            }
-        }
-        for (o, v) in out.iter_mut().zip([&t.h_dot, &t.b_dot, &c, &t.kappa, &nr]) {
-            o.extend_from_slice(v);
-        }
-    }
-    let mut zcs = zcx[..k * m2].to_vec();
-    if sc {
-        for e in 0..m2 {
-            let row: Vec<f64> = (0..k).map(|y| zcx[y * m2 + e]).collect();
-            for (y, v) in total::in_plane(p, &row).into_iter().enumerate() {
-                zcs[y * m2 + e] = v;
-            }
-        }
-    }
-    (out, zcs)
 }
 
 /// The check (the module's doc), SC and PC.

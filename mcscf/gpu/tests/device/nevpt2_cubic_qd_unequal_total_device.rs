@@ -61,23 +61,21 @@ use std::collections::{BTreeMap, HashMap};
 use serde_json::{Value, json};
 
 use crate::common;
-use crate::nevpt2_cubic_multiplier_device::{Along, SCHEMES, read_in};
-use crate::nevpt2_cubic_multiplier_gcas_device::PAIRS;
+use crate::nevpt2_cubic_multiplier_device::{Along, SCHEMES};
 use crate::nevpt2_cubic_qd_unequal_b_device::{DELTA, sc_step};
 use crate::nevpt2_cubic_qd_unequal_straight_device::directions;
-
 use common::fd;
 use common::nevpt2_cubic::multiplier::{RUNGS, Second};
 use common::nevpt2_cubic::qd::b as qd_b;
 use common::nevpt2_cubic::qd::couplings::{self, Couplings};
 use common::nevpt2_cubic::qd::multiplier as qd_multiplier;
 use common::nevpt2_cubic::qd::point::{Point, Qd};
-use common::nevpt2_cubic::qd::responses;
 use common::nevpt2_cubic::qd::third::{Corners, TERMS};
-use common::nevpt2_cubic::qd::total;
+use common::nevpt2_cubic::qd::{responses, total};
 use common::nevpt2_cubic::skeleton::RESOLVED;
+use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::{Reference, reference_path};
-use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_cubic::{self, Manifest, read_in};
 use common::water::Contraction;
 
 /// The set.

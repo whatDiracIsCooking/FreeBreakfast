@@ -32,14 +32,12 @@ use crate::nevpt2_cubic_qd_unequal_skeleton_device::{
     BARS, H, TRIPLES, VISIBLE, guarded, tag, the_root_share_is_e_rho, the_sum_is_the_gradient,
     visible,
 };
-use crate::nevpt2_cubic_straight_device::SEEDS;
-
 use common::fd;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::skeleton::{Functionals, Grid};
 use common::nevpt2_cubic::skeleton::{ARRAYS, Ladder};
-use common::nevpt2_cubic::total;
-use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_cubic::straight::SEEDS;
+use common::nevpt2_cubic::{self, Manifest, total};
 use common::water::Contraction;
 
 /// The set.
