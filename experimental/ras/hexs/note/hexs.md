@@ -340,3 +340,51 @@ at the relaxed roots, as over DF. One thing is added: `"keep"` is the only
 variant an outside program checks, so the tree should be able to run it, as
 a test's switch, and hold it to these numbers with the factor above allowed
 for, or on a root whose f_ia is zero.
+
+## XMS over the core-excited roots
+
+`multistate.py` (#5782), numbers from `results/multistate/`.
+
+**Why the pieces fit.** A rotated state is a combination of HEXS vectors:
+zero on every other determinant, exactly, so `pt2.py`'s projector is the
+same for every state and the argument for the oracle holds state by state.
+The couplings ⟨I|H|Ψ1_J⟩ are over the variant's functions of J with H|I⟩
+whole. At one hole count F_IJ is the same over the whole Fock and the
+block-diagonal one, exactly: f_tu between the 1s and RAS2 changes the
+count, so it joins no two roots. `raspt2` had to choose there (OpenMolcas
+rotates by the whole Fock); here there is nothing to choose.
+
+**Water's four roots cannot couple.** At `h2o_631g_hexs114_sa4` the active
+space is invariant under both of the molecule's reflections, to 1e-12, and
+the four roots have the four different pairs of signs under them: one root
+of each symmetry of C2v. U is a permutation and every off-diagonal element
+of H_eff is under 1e-13. XMS there is the single-state form over the
+average's Fock. So the descent from the symmetric saddle ("The RASSCF: the
+1s is held") ends at a point that is symmetric again. What changed is which
+orbital is active: RAS2 has the oxygen's out-of-plane orbital, which the
+ground partner's does not. At the saddle the roots couple in two pairs, by
+up to 0.035 hartree in ⟨I|H|Ψ1_J⟩.
+
+**The coupling is not symmetric, and need not be.** The issue asks for
+H_eff's off-diagonal asymmetry before symmetrization within 1e-10. The
+reference block ⟨I|H|J⟩ meets it (7.1e-15). C_IJ = ⟨I|H|Ψ1_J⟩ does not,
+wherever states couple: 1.6e-3 hartree (`"keep"`) and 1.7e-3 (`"project"`)
+in ammonia, 2.4e-2 at water's saddle. Ψ1_J is solved in J's own first-order
+space at J's own E0, so C_JI is another quantity;
+[`docs/caspt2.md`](../../../../docs/caspt2.md) says "C not symmetric and
+symmetrized", and `raspt2`'s committed XMS has 1.3e-3 and 2.3e-3. The mean
+is the definition, and OpenMolcas's H_eff agrees with it within 1.4e-8.
+
+**OpenMolcas's XMS is `"keep"`, to 1.0e-8.** Its reference was reached here
+from the SCF's orbitals over the exact factor: ammonia's minimum, and for
+water the saddle (one negative eigenvalue, −0.058), finished by a Newton
+step whatever the Hessian's signs. All eight roots agree within 7.6e-9
+hartree and all eight XMS energies within 1.0e-8 (the bar 1e-6), F_IJ
+within 1.6e-7 and U within 7.3e-8 in magnitude. `"project"` is 5.7e-4 to
+1.3e-3 lower. No factor is needed: the √2 that #5783 finds on
+OpenMolcas's VJTU–VJAI element of H0 multiplies f_ia, which is zero for the
+average's Fock at the average's own stationary point (4e-15 here), and
+0.003 to 0.058 for the roots' own.
+
+**The choice of variant** is what it was for the single states. XMS shifts
+both alike, and they stay 0.43 to 1.38 millihartree apart.
