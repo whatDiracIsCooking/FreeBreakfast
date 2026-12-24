@@ -389,6 +389,7 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `molecules` | The fixed molecules, the carried cc-pVDZ and cc-pVDZ-JKFIT, and the reference readers | #5657 |
 | `three_center` | `(μν\|P)`, spherical, at any l, and its two contractions | #5658 |
 | `three_center_gradient` | Its nuclear derivatives, contracted | #5660 |
+| `three_center_derivative` | Its nuclear derivative on one coordinate, uncontracted | #6048 |
 | `jk` | The fitted J and K of a symmetric density, and the K of any | #5659, #6049 |
 | `rhf` | The closed-shell DF-RHF | #5661 |
 | `rhf_gradient` | The nuclear gradient of the DF-RHF | #5678 |
@@ -529,6 +530,44 @@ build:
 
 The test file runs in 3.1 s in debug on 4 threads (9.8 s on one), almost
 all of it the 4 × 6N tensor builds of the differences.
+
+### `three_center_derivative`
+
+`derivative_into(basis, aux, aux_atoms, coordinate, out)`: `∂(μν|P)/∂R_x`
+for one nuclear coordinate `x = 3 A + k`, in `tensor_into`'s layout
+(`pair_count(nao) × naux`), the orbital and the aux functions both moving
+with their atoms (`aux_atoms` as `three_center_gradient` takes it; a shell
+that names none stays). A caller that needs every coordinate reuses one
+buffer, 1.1 MB on formaldehyde, so nothing grows with `3N`.
+
+**How.** `three_center_gradient`'s own loops (its `Sets`: the primitive
+pairs, the one-up Hermite expansions, `∂/∂A` and `∂/∂B`), on the one axis,
+and the tensor's packing (`three_center`'s `packed_into`). With `a`, `b`,
+`c` 1 for a shell that moves with atom `A`, a triple's derivative is
+`(a - c) ∂/∂A + (b - c) ∂/∂B`, so each primitive pair has two expansions,
+against the aux shells that move and those that do not, and a triple costs
+one Hermite sum, as the integral does. A triple that is all on `A`, or not
+on it at all, is an exact zero and is skipped.
+
+**The checks** (`tests/three_center_derivative.rs`; the reference is the
+five-point difference of `tensor_into` at h = 1e-3 bohr, so no golden
+file). The difference's bar is per system, truncation plus rounding,
+`h⁴ / (30 ℓ⁴) max |∂(μν|P)| + 1.5 δ / h`, both derived in
+`tests/three_center_common/mod.rs`: `ℓ = 0.1` bohr from the shortest bond,
+`δ` from the rounding of the positions times the steepest function of
+l >= 1.
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| every element of every coordinate, water | 1.10e-9 | 2.6e-12 |
+| the same, formaldehyde | 1.34e-9 | 2.7e-12 |
+| the same, H2S | 1.74e-9 | 3.5e-12 |
+| the same, water in `three_center.py`'s sets through g and l = 8 | 9.9e-10 | 8.0e-12 |
+| contracted with a seeded random `Γ` vs `contract_gamma`, all four, every aux shell on its atom and every third one on none, of the largest element | 1e-12 | 1.4e-14 (formaldehyde) |
+
+The largest derivative is 1.9 to 2.8 on the four. One coordinate takes
+about one tensor build: 0.04 s (water) to 0.11 s (formaldehyde) in debug,
+on a cloud container that was busy with other work.
 
 ### `jk`
 

@@ -108,24 +108,13 @@ pub fn tensor_into(basis: &BasisSet, aux: &BasisSet, out: &mut [f64]) {
     if naux == 0 {
         return;
     }
-    let mut pairs: Vec<&mut [f64]> = out.chunks_exact_mut(naux).collect();
-    let bounds = (0..sets.orbital.len()).map(|sa| sets.rows(sa));
-    let rows = split_rows(&mut pairs, bounds);
-    sets.by_row(rows, |sa, row, blocks| {
-        let a = &sets.orbital[sa];
-        let base = lower_index(a.offset, 0);
-        for (sb, block) in blocks.iter().enumerate() {
-            let b = &sets.orbital[sb];
-            for ia in 0..a.nsph {
-                let cols = if sa == sb { ia + 1 } else { b.nsph };
-                for ib in 0..cols {
-                    let q = ia * b.nsph + ib;
-                    let k = lower_index(a.offset + ia, b.offset + ib) - base;
-                    row[k].copy_from_slice(&block[q * naux..(q + 1) * naux]);
-                }
-            }
-        }
-    });
+    packed_into(
+        &sets.orbital,
+        naux,
+        out,
+        || sets.scratch(),
+        |sa, sb, s| sets.pair_block(sa, sb, s),
+    );
 }
 
 /// `v_P = Σ_μν (μν|P) D_μν` over every ordered pair `(μ, ν)`, the
@@ -142,7 +131,7 @@ pub fn contract_density(basis: &BasisSet, aux: &BasisSet, density: &[f64]) -> Ve
     let sets = Sets::new(basis, aux);
     let (n, naux) = (sets.nao, sets.naux);
     let d = |mu: usize, nu: usize| density[mu + n * nu];
-    let rows = sets.by_row(vec![(); sets.orbital.len()], |sa, (), blocks| {
+    let rows = sets.fold_rows(|sa, blocks| {
         let a = &sets.orbital[sa];
         let mut partial = vec![0.0; naux];
         for (sb, block) in blocks.iter().enumerate() {
@@ -183,7 +172,7 @@ pub fn contract_density(basis: &BasisSet, aux: &BasisSet, density: &[f64]) -> Ve
 pub fn contract_aux(basis: &BasisSet, aux: &BasisSet, q: &[f64]) -> Vec<f64> {
     let sets = Sets::new(basis, aux);
     let (n, naux) = (sets.nao, sets.naux);
-    let rows = sets.by_row(vec![(); sets.orbital.len()], |_, (), blocks| {
+    let rows = sets.fold_rows(|_, blocks| {
         blocks
             .iter()
             .map(|block| {
@@ -214,6 +203,59 @@ pub fn contract_aux(basis: &BasisSet, aux: &BasisSet, q: &[f64]) -> Vec<f64> {
         }
     }
     f
+}
+
+/// The packed tensor `out` in the module's layout from its shell-pair
+/// blocks: `block(sa, sb, scratch)`, `sb <= sa`, is
+/// `(ia * nsph_b + ib) * naux + P` over the two shells' functions, `naux`
+/// at least 1. One rayon task per shell pair ([`by_row`]).
+pub(crate) fn packed_into<S>(
+    orbital: &[ShellData],
+    naux: usize,
+    out: &mut [f64],
+    scratch: impl Fn() -> S + Sync,
+    block: impl Fn(usize, usize, &mut S) -> Vec<f64> + Sync,
+) {
+    let mut pairs: Vec<&mut [f64]> = out.chunks_exact_mut(naux).collect();
+    let bounds = orbital.iter().map(|a| a.offset..a.offset + a.nsph);
+    let rows = split_rows(&mut pairs, bounds);
+    by_row(rows, scratch, block, |sa, row, blocks| {
+        let a = &orbital[sa];
+        let base = lower_index(a.offset, 0);
+        for (sb, block) in blocks.iter().enumerate() {
+            let b = &orbital[sb];
+            for ia in 0..a.nsph {
+                let cols = if sa == sb { ia + 1 } else { b.nsph };
+                for ib in 0..cols {
+                    let q = ia * b.nsph + ib;
+                    let k = lower_index(a.offset + ia, b.offset + ib) - base;
+                    row[k].copy_from_slice(&block[q * naux..(q + 1) * naux]);
+                }
+            }
+        }
+    });
+}
+
+/// `fold(sa, item, blocks)` for every orbital shell `sa`, its `item` and
+/// the `block(sa, sb, scratch)` of each `sb <= sa`, in order: one rayon
+/// task per shell pair, the folds' results in shell order.
+fn by_row<I: Send, R: Send, S>(
+    items: Vec<I>,
+    scratch: impl Fn() -> S + Sync,
+    block: impl Fn(usize, usize, &mut S) -> Vec<f64> + Sync,
+    fold: impl Fn(usize, I, &[Vec<f64>]) -> R + Sync,
+) -> Vec<R> {
+    items
+        .into_par_iter()
+        .enumerate()
+        .map(|(sa, item)| {
+            let blocks: Vec<Vec<f64>> = (0..=sa)
+                .into_par_iter()
+                .map_init(&scratch, |s, sb| block(sa, sb, s))
+                .collect();
+            fold(sa, item, &blocks)
+        })
+        .collect()
 }
 
 /// The highest angular momentum of `basis`, 0 for no shells.
@@ -305,12 +347,6 @@ impl Sets {
         }
     }
 
-    /// The orbital rows shell `sa` owns.
-    fn rows(&self, sa: usize) -> std::ops::Range<usize> {
-        let a = &self.orbital[sa];
-        a.offset..a.offset + a.nsph
-    }
-
     /// The scratch one task's pairs share.
     fn scratch(&self) -> Scratch {
         Scratch {
@@ -319,25 +355,14 @@ impl Sets {
         }
     }
 
-    /// `fold(sa, item, blocks)` for every orbital shell `sa`, its `item`
-    /// and the [`Sets::pair_block`] of each `sb <= sa`, in order: one rayon
-    /// task per shell pair, the folds' results in shell order.
-    fn by_row<I: Send, R: Send>(
-        &self,
-        items: Vec<I>,
-        fold: impl Fn(usize, I, &[Vec<f64>]) -> R + Sync + Send,
-    ) -> Vec<R> {
-        items
-            .into_par_iter()
-            .enumerate()
-            .map(|(sa, item)| {
-                let blocks: Vec<Vec<f64>> = (0..=sa)
-                    .into_par_iter()
-                    .map_init(|| self.scratch(), |s, sb| self.pair_block(sa, sb, s))
-                    .collect();
-                fold(sa, item, &blocks)
-            })
-            .collect()
+    /// [`by_row`] over the [`Sets::pair_block`]s.
+    fn fold_rows<R: Send>(&self, fold: impl Fn(usize, &[Vec<f64>]) -> R + Sync) -> Vec<R> {
+        by_row(
+            vec![(); self.orbital.len()],
+            || self.scratch(),
+            |sa, sb, s| self.pair_block(sa, sb, s),
+            |sa, (), blocks| fold(sa, blocks),
+        )
     }
 
     /// The block `(ab|P)` of orbital shells `sa` and `sb` against every aux
@@ -435,7 +460,7 @@ pub(crate) struct PrimitivePair {
     /// `exp(-a b / p |A - B|²)` times the two coefficients.
     pub(crate) kab: f64,
     /// The highest Hermite order of the pair's expansion: `la + lb` for
-    /// the integral, one more for a derivative of it.
+    /// the integral, one more for each derivative of it.
     pub(crate) order: usize,
 }
 

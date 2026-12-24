@@ -37,6 +37,8 @@
 //! partial result, summed in the shell order afterwards, so no result
 //! depends on the thread count. No pair is screened.
 
+use std::ops::Range;
+
 use contracts::debug_requires;
 use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::primitives::lower_index;
@@ -146,8 +148,17 @@ pub fn contract_gamma(
 }
 
 /// One past the highest atom `aux_atoms` names, 0 for none.
-fn atom_bound(aux_atoms: &[Option<usize>]) -> usize {
+pub(crate) fn atom_bound(aux_atoms: &[Option<usize>]) -> usize {
     aux_atoms.iter().flatten().map(|a| a + 1).max().unwrap_or(0)
+}
+
+/// The atom of each shell of the orbital set, which is grouped: a grouped
+/// set names every shell ([`BasisSet::with_atoms`] partitions them).
+pub(crate) fn orbital_atoms(basis: &BasisSet) -> Vec<usize> {
+    atoms_of(basis)
+        .into_iter()
+        .map(|a| a.unwrap_or(0))
+        .collect()
 }
 
 /// The derivative contracted with `Γ_kP = s row[P]`, `(s, row) =
@@ -158,18 +169,11 @@ fn contract<'g>(
     aux_atoms: &[Option<usize>],
     gamma: impl Fn(usize, usize) -> (f64, &'g [f64]) + Sync,
 ) -> Gradient {
-    let sets = Sets::new(basis, aux);
+    let sets = Sets::new(basis, aux, 1);
     let natoms = basis.natoms() as usize;
-    // A grouped set names every shell: `BasisSet::with_atoms` partitions
-    // them.
-    let orbital_atoms: Vec<usize> = atoms_of(basis)
-        .into_iter()
-        .map(|a| a.unwrap_or(0))
-        .collect();
+    let orbital_atoms = orbital_atoms(basis);
     let naux = sets.naux;
-    let pairs: Vec<(usize, usize)> = (0..sets.orbital.len())
-        .flat_map(|sa| (0..=sa).map(move |sb| (sa, sb)))
-        .collect();
+    let pairs = sets.shell_pairs();
     let partials: Vec<PairGradient> = pairs
         .par_iter()
         .map_init(
@@ -213,62 +217,159 @@ struct PairGradient {
     aux: Vec<f64>,
 }
 
-/// The two sets as the loops read them.
-struct Sets {
+/// The two sets as the loops of the integral's derivatives read them, for
+/// derivatives of order `up` on the orbital centres.
+pub(crate) struct Sets {
     /// The orbital shells.
-    orbital: Vec<ShellData>,
+    pub(crate) orbital: Vec<ShellData>,
     /// The aux shells.
-    aux: Vec<ShellData>,
+    pub(crate) aux: Vec<ShellData>,
     /// The solid harmonics of every momentum either set reaches, by `l`.
-    views: Vec<SolidHarmonics>,
-    /// The highest orbital momentum.
-    l_orbital: usize,
-    /// The highest aux momentum.
-    l_aux: usize,
+    pub(crate) views: Vec<SolidHarmonics>,
     /// The aux function count.
-    naux: usize,
-    /// For each derivative order `la + lb + 1`, the Hermite indices.
+    pub(crate) naux: usize,
+    /// The derivatives' order: how many momenta up on each side the pair's
+    /// expansions are built, and how many Hermite orders deeper.
+    up: usize,
+    /// The highest order the Hermite Coulomb table is filled to.
+    table_order: usize,
+    /// For each Hermite order `la + lb + up`, its indices.
     hermite: Vec<Vec<[usize; 3]>>,
 }
 
 /// The buffers one task's pairs reuse.
 #[derive(Default)]
-struct Scratch {
-    /// The pair's one-axis Hermite expansions one momentum up on each
+pub(crate) struct Scratch {
+    /// The pair's one-axis Hermite expansions `up` momenta up on each
     /// side, x then y then z.
-    e: Vec<f64>,
-    /// The six derivative expansions over the Cartesian pairs, one after
+    pub(crate) e: Vec<f64>,
+    /// The derivative expansions over the Cartesian pairs, one after
     /// another: `∂/∂A` x, y, z, then `∂/∂B`.
-    cart: Vec<f64>,
+    pub(crate) cart: Vec<f64>,
     /// [`to_harmonics`]' half-way buffer.
-    half: Vec<f64>,
-    /// The six over both shells' harmonics.
-    sph: Vec<f64>,
+    pub(crate) half: Vec<f64>,
+    /// The same expansions over both shells' harmonics.
+    pub(crate) sph: Vec<f64>,
     /// One aux shell's [`aux_hermite`].
-    w: Vec<f64>,
+    pub(crate) w: Vec<f64>,
     /// The Hermite Coulomb integrals.
-    table: HermiteCoulomb,
+    pub(crate) table: HermiteCoulomb,
 }
 
+/// A pair's one-axis expansions as [`Sets::primitive_pairs`] leaves them.
+pub(crate) struct Expansions<'e> {
+    /// The three axes' tables, one after another.
+    e: &'e [f64],
+    /// One axis's length.
+    axis: usize,
+    /// `b`'s side, `lb + up + 1`.
+    db: usize,
+    /// The Hermite side, `la + lb + 2 up + 1`.
+    d: usize,
+}
+
+impl Expansions<'_> {
+    /// `E^(ij)_t` on axis `k`, `i <= la + up`, `j <= lb + up`.
+    pub(crate) fn at(&self, k: usize, i: usize, j: usize, t: usize) -> f64 {
+        self.e[k * self.axis + (i * self.db + j) * self.d + t]
+    }
+}
+
+/// One row of `Γ` as a shell pair reads it: the place `ja * nsph_b + jb` of
+/// its function pair, its weight and its values.
+pub(crate) type GammaRow<'g> = (usize, f64, &'g [f64]);
+
 impl Sets {
-    fn new(basis: &BasisSet, aux: &BasisSet) -> Sets {
+    pub(crate) fn new(basis: &BasisSet, aux: &BasisSet, up: usize) -> Sets {
         let (lo, la) = (highest_momentum(basis), highest_momentum(aux));
         Sets {
             orbital: ShellData::all(basis),
             aux: ShellData::all(aux),
             views: (0..=lo.max(la) as i32).map(SolidHarmonics::new).collect(),
-            l_orbital: lo,
-            l_aux: la,
             naux: aux.nao_sphe() as usize,
-            hermite: (0..=2 * lo + 1).map(hermite_indices).collect(),
+            up,
+            table_order: 2 * lo + up + la,
+            hermite: (0..=2 * lo + up).map(hermite_indices).collect(),
         }
     }
 
-    fn scratch(&self) -> Scratch {
+    pub(crate) fn scratch(&self) -> Scratch {
         Scratch {
-            table: HermiteCoulomb::new(2 * self.l_orbital + 1 + self.l_aux),
+            table: HermiteCoulomb::new(self.table_order),
             ..Scratch::default()
         }
+    }
+
+    /// Every shell pair `(sa, sb)`, `sb <= sa`.
+    pub(crate) fn shell_pairs(&self) -> Vec<(usize, usize)> {
+        (0..self.orbital.len())
+            .flat_map(|sa| (0..=sa).map(move |sb| (sa, sb)))
+            .collect()
+    }
+
+    /// The Hermite indices of shell pair `(sa, sb)`'s derivatives, through
+    /// order `la + lb + up`.
+    pub(crate) fn hermite(&self, sa: usize, sb: usize) -> &[[usize; 3]] {
+        &self.hermite[self.orbital[sa].l + self.orbital[sb].l + self.up]
+    }
+
+    /// The rows of `Γ` shell pair `sa >= sb` reads: its function pairs
+    /// `(μ, ν)` with `ν <= μ`, `(weight, row) = gamma(μ, ν)`.
+    pub(crate) fn gamma_rows<'g>(
+        &self,
+        sa: usize,
+        sb: usize,
+        gamma: &impl Fn(usize, usize) -> (f64, &'g [f64]),
+    ) -> Vec<GammaRow<'g>> {
+        let (a, b) = (&self.orbital[sa], &self.orbital[sb]);
+        (0..a.nsph)
+            .flat_map(|ja| (0..b.nsph).map(move |jb| (ja, jb)))
+            .filter(|&(ja, jb)| sa != sb || jb <= ja)
+            .map(|(ja, jb)| {
+                let (weight, row) = gamma(a.offset + ja, b.offset + jb);
+                (ja * b.nsph + jb, weight, row)
+            })
+            .collect()
+    }
+
+    /// `each(pair, [xa, xb], scratch)` for every primitive pair of shells
+    /// `sa` and `sb`, its exponents `xa` and `xb`, with the pair's one-axis
+    /// expansions in the scratch ([`Sets::expansions`]).
+    pub(crate) fn primitive_pairs(
+        &self,
+        sa: usize,
+        sb: usize,
+        s: &mut Scratch,
+        mut each: impl FnMut(&PrimitivePair, [f64; 2], &mut Scratch),
+    ) {
+        let (a, b) = (&self.orbital[sa], &self.orbital[sb]);
+        let (la, lb) = (a.l + self.up, b.l + self.up);
+        let axis = (la + 1) * (lb + 1) * (la + lb + 1);
+        s.e.resize(3 * axis, 0.0);
+        let ab2 = norm2(sub(a.center, b.center));
+        for &(xa, ca) in &a.primitives {
+            for &(xb, cb) in &b.primitives {
+                let p = xa + xb;
+                let kab = (-xa * xb / p * ab2).exp() * ca * cb;
+                let at: [f64; 3] =
+                    std::array::from_fn(|k| (xa * a.center[k] + xb * b.center[k]) / p);
+                for (k, e) in s.e.chunks_exact_mut(axis).enumerate() {
+                    let (pa, pb) = (at[k] - a.center[k], at[k] - b.center[k]);
+                    hermite_expansion(la, lb, p, pa, pb, e);
+                }
+                let order = a.l + b.l + self.up;
+                each(&PrimitivePair { p, at, kab, order }, [xa, xb], s);
+            }
+        }
+    }
+
+    /// The expansions [`Sets::primitive_pairs`] left in `e` for shells `sa`
+    /// and `sb`.
+    pub(crate) fn expansions<'e>(&self, sa: usize, sb: usize, e: &'e [f64]) -> Expansions<'e> {
+        let (la, lb) = (self.orbital[sa].l + self.up, self.orbital[sb].l + self.up);
+        let (db, d) = (lb + 1, la + lb + 1);
+        let axis = (la + 1) * db * d;
+        Expansions { e, axis, db, d }
     }
 
     /// Shell pair `sa >= sb`'s share: the pairs `(μ, ν)` of the two shells
@@ -280,119 +381,85 @@ impl Sets {
         gamma: &impl Fn(usize, usize) -> (f64, &'g [f64]),
         s: &mut Scratch,
     ) -> PairGradient {
-        let (a, b) = (&self.orbital[sa], &self.orbital[sb]);
-        let (va, vb) = (&self.views[a.l], &self.views[b.l]);
-        let order = a.l + b.l + 1;
-        let hermite = &self.hermite[order];
+        let hermite = self.hermite(sa, sb);
         let nh = hermite.len();
-        let (nsa, nsb, nca, ncb) = (va.nsph(), vb.nsph(), va.ncart(), vb.ncart());
+        let sph_size = self.orbital[sa].nsph * self.orbital[sb].nsph * nh;
         let mut out = PairGradient {
             a: [0.0; 3],
             b: [0.0; 3],
             aux: vec![0.0; 3 * self.naux],
         };
-        // The expansion one momentum up on each side: `E^(ij)_t` at
-        // `(i * db + j) * d + t`.
-        let (db, d) = (b.l + 2, a.l + b.l + 3);
-        let axis = (a.l + 2) * db * d;
-        s.e.resize(3 * axis, 0.0);
-        let cart_size = nca * ncb * nh;
-        let sph_size = nsa * nsb * nh;
-        s.cart.resize(6 * cart_size, 0.0);
-        s.sph.resize(6 * sph_size, 0.0);
-        // The rows of Γ this pair reads, `(ja, jb)` with `ν <= μ`.
-        let rows: Vec<(usize, f64, &[f64])> = (0..nsa)
-            .flat_map(|ja| (0..nsb).map(move |jb| (ja, jb)))
-            .filter(|&(ja, jb)| sa != sb || jb <= ja)
-            .map(|(ja, jb)| {
-                let (weight, row) = gamma(a.offset + ja, b.offset + jb);
-                (ja * nsb + jb, weight, row)
-            })
-            .collect();
-        let ab = sub(a.center, b.center);
-        let ab2 = norm2(ab);
-        for &(xa, ca) in &a.primitives {
-            for &(xb, cb) in &b.primitives {
-                let p = xa + xb;
-                let kab = (-xa * xb / p * ab2).exp() * ca * cb;
-                let at: [f64; 3] =
-                    std::array::from_fn(|k| (xa * a.center[k] + xb * b.center[k]) / p);
-                for (k, e) in s.e.chunks_exact_mut(axis).enumerate() {
-                    let (pa, pb) = (at[k] - a.center[k], at[k] - b.center[k]);
-                    hermite_expansion(a.l + 1, b.l + 1, p, pa, pb, e);
-                }
-                self.derivative_hermite(sa, sb, xa, xb, hermite, s);
-                let pair = PrimitivePair { p, at, kab, order };
-                for c in &self.aux {
-                    aux_hermite(&self.views[c.l], c, &pair, hermite, &mut s.table, &mut s.w);
-                    for &(q, weight, row) in &rows {
-                        let e: [&[f64]; 6] =
-                            std::array::from_fn(|dir| &s.sph[dir * sph_size + q * nh..][..nh]);
-                        for (mc, w) in s.w.chunks_exact(nh).enumerate() {
-                            let point = c.offset + mc;
-                            let g = weight * row[point];
-                            let x: [f64; 6] = std::array::from_fn(|dir| {
-                                e[dir]
-                                    .iter()
-                                    .zip(w)
-                                    .fold(0.0, |acc, (x, y)| x.mul_add(*y, acc))
-                            });
-                            for k in 0..3 {
-                                out.a[k] = g.mul_add(x[k], out.a[k]);
-                                out.b[k] = g.mul_add(x[3 + k], out.b[k]);
-                                out.aux[3 * point + k] -= g * (x[k] + x[3 + k]);
-                            }
+        let rows = self.gamma_rows(sa, sb, gamma);
+        self.primitive_pairs(sa, sb, s, |pair, exponents, s| {
+            self.derivative_hermite(sa, sb, exponents, 0..3, s);
+            for c in &self.aux {
+                aux_hermite(&self.views[c.l], c, pair, hermite, &mut s.table, &mut s.w);
+                for &(q, weight, row) in &rows {
+                    let e: [&[f64]; 6] =
+                        std::array::from_fn(|dir| &s.sph[dir * sph_size + q * nh..][..nh]);
+                    for (mc, w) in s.w.chunks_exact(nh).enumerate() {
+                        let point = c.offset + mc;
+                        let g = weight * row[point];
+                        let x: [f64; 6] = std::array::from_fn(|dir| {
+                            e[dir]
+                                .iter()
+                                .zip(w)
+                                .fold(0.0, |acc, (x, y)| x.mul_add(*y, acc))
+                        });
+                        for k in 0..3 {
+                            out.a[k] = g.mul_add(x[k], out.a[k]);
+                            out.b[k] = g.mul_add(x[3 + k], out.b[k]);
+                            out.aux[3 * point + k] -= g * (x[k] + x[3 + k]);
                         }
                     }
                 }
             }
-        }
+        });
         out
     }
 
-    /// The six derivative expansions of one primitive pair (exponents `xa`,
-    /// `xb`; its one-up expansion in `s.e`) over `hermite`, carried to the
-    /// shells' harmonics into `s.sph`: direction `dir` (`∂/∂A` x, y, z,
-    /// then `∂/∂B`) at `dir * nsa * nsb * nh + (ja * nsb + jb) * nh + h`.
-    fn derivative_hermite(
+    /// The derivative expansions of one primitive pair (`exponents` `a`'s
+    /// and `b`'s; its one-up expansions in `s.e`) over the pair's Hermite
+    /// indices, carried to the shells' harmonics into `s.sph`: direction
+    /// `dir` (`∂/∂A` x, y, z, then `∂/∂B`) at `dir * nsa * nsb * nh +
+    /// (ja * nsb + jb) * nh + h`, for the directions along `axes` alone.
+    pub(crate) fn derivative_hermite(
         &self,
         sa: usize,
         sb: usize,
-        xa: f64,
-        xb: f64,
-        hermite: &[[usize; 3]],
+        [xa, xb]: [f64; 2],
+        axes: Range<usize>,
         s: &mut Scratch,
     ) {
         let (a, b) = (&self.orbital[sa], &self.orbital[sb]);
         let (va, vb) = (&self.views[a.l], &self.views[b.l]);
+        let hermite = self.hermite(sa, sb);
         let ncb = vb.ncart();
         let nh = hermite.len();
-        let (db, d) = (b.l + 2, a.l + b.l + 3);
-        let axis = (a.l + 2) * db * d;
         let cart_size = va.ncart() * ncb * nh;
         let sph_size = va.nsph() * vb.nsph() * nh;
-        let tables: [&[f64]; 3] = std::array::from_fn(|k| &s.e[k * axis..(k + 1) * axis]);
-        // `E^(ij)_t` on axis `k`.
-        let at = |k: usize, i: usize, j: usize, t: usize| tables[k][(i * db + j) * d + t];
+        s.cart.resize(6 * cart_size, 0.0);
+        s.sph.resize(6 * sph_size, 0.0);
+        let e = self.expansions(sa, sb, &s.e);
         for (ia, pa) in va.powers().iter().enumerate() {
             for (ib, pb) in vb.powers().iter().enumerate() {
                 let q = (ia * ncb + ib) * nh;
                 for (h, tuv) in hermite.iter().enumerate() {
-                    let base: [f64; 3] = std::array::from_fn(|k| at(k, pa[k], pb[k], tuv[k]));
-                    for k in 0..3 {
+                    let base: [f64; 3] = std::array::from_fn(|k| e.at(k, pa[k], pb[k], tuv[k]));
+                    for k in axes.clone() {
                         let (i, j, t) = (pa[k], pb[k], tuv[k]);
                         let lower_a = if i > 0 {
-                            i as f64 * at(k, i - 1, j, t)
+                            i as f64 * e.at(k, i - 1, j, t)
                         } else {
                             0.0
                         };
                         let lower_b = if j > 0 {
-                            j as f64 * at(k, i, j - 1, t)
+                            j as f64 * e.at(k, i, j - 1, t)
                         } else {
                             0.0
                         };
-                        let da = (2.0 * xa).mul_add(at(k, i + 1, j, t), -lower_a);
-                        let dbx = (2.0 * xb).mul_add(at(k, i, j + 1, t), -lower_b);
+                        let da = (2.0 * xa).mul_add(e.at(k, i + 1, j, t), -lower_a);
+                        let dbx = (2.0 * xb).mul_add(e.at(k, i, j + 1, t), -lower_b);
                         let others = base[(k + 1) % 3] * base[(k + 2) % 3];
                         s.cart[k * cart_size + q + h] = da * others;
                         s.cart[(3 + k) * cart_size + q + h] = dbx * others;
@@ -400,7 +467,7 @@ impl Sets {
                 }
             }
         }
-        for dir in 0..6 {
+        for dir in axes.clone().chain(axes.start + 3..axes.end + 3) {
             to_harmonics(
                 va,
                 vb,
