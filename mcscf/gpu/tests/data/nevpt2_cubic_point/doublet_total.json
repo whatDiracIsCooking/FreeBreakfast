@@ -1,0 +1,337 @@
+{
+  "guard": {
+    "pc": [
+      -74.68732607234448
+    ],
+    "sc": [
+      -74.68698189185922
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic/directional.json": "22b98ee3f633ac8c5000643b4f6f7167bedf1c0b41bd603a89bb9ebb7600dfad",
+    "tests/data/nevpt2_cubic/directional_doublet_pc.npy": "55c27d589c4c3d1c9e931c210397fa08f4ae6284f84b4a24f431b5fc5b731495",
+    "tests/data/nevpt2_cubic/directional_doublet_sc.npy": "aec3da32382a08b9b77d8ee5dc38a24a28748781fe31ed7d4e6726a59955fafe",
+    "tests/data/nevpt2_cubic_point/doublet_point.json": "9287fcbc5aabfcfa4a6cd6adc49e0b0c2deb678bf99c294df635c8e0c4c4b82c",
+    "tests/data/nevpt2_cubic_point/doublet_responses.json": "17f8f461b3e80ce119a3036819384f6d504a0bf027e651b4b736af5036bc3b78",
+    "tests/data/nevpt2_cubic_point/doublet_responses_zx_pc.npy": "c3fe03c7a7c6f6dddcd5efad1b5d08fab6387cc42d5e9ded3202a40798c3351e",
+    "tests/data/nevpt2_cubic_point/doublet_responses_zx_sc.npy": "a891ca5c642dc8d43a0073a74e8100efe911520243d263bbcc5b4c878fa0418e",
+    "tests/data/nevpt2_cubic_point/doublet_total_pc.npy": "b96ecf00708a42e8789fc87786735d265f19c4849e78821765bafd33a397e64c",
+    "tests/data/nevpt2_cubic_point/doublet_total_sc.npy": "6d0500324788c93a7834e954c8fa8cba89b6c372bb9190eca64bbe2021db6866",
+    "tests/data/nevpt2_cubic_point/doublet_zc.json": "d01d1434dca139ef857c448b0388d450caa9bff1e71a1fee03040c05a0ecf6cd",
+    "tests/data/nevpt2_cubic_point/doublet_zcx_pc.npy": "9a9130a1a387e212881325842257af657bf471923df6ad41b1c358a407b9f615",
+    "tests/data/nevpt2_cubic_point/doublet_zcx_sc.npy": "6458e038c13244725703b6e135100b93177cd5fc4ca376bdba951b7e40ca1b6e"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_doublet_total_device::writes_the_difference_references --test-threads=1",
+    "revision": "55c25bc18c11-dirty"
+  },
+  "record": {
+    "invisible": [
+      "doublet_b_shares_sc[1]",
+      "doublet_b_shares_pc[1]"
+    ],
+    "layout": {
+      "columns": [
+        "value",
+        "error",
+        "third",
+        "third_error",
+        "multiplier",
+        "multiplier_error",
+        "reference",
+        "reference_error",
+        "third_ratio",
+        "multiplier_ratio"
+      ],
+      "pairs": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ],
+      "rows": "PAIRS over the straight set's directions, then v",
+      "rungs": [
+        1.0,
+        2.0,
+        4.0
+      ],
+      "without_bars": [
+        [
+          "point_fd.npy",
+          "a five-point difference of the inputs, t_A's check, no bar"
+        ],
+        [
+          "zc_ladder_",
+          "zcx's ladder and rounding, the bar zcx's own"
+        ]
+      ]
+    },
+    "pc": {
+      "check_a": [
+        {
+          "allowed": 0.005141317868368679,
+          "off": 5.170523985298381e-6,
+          "pair": [
+            0,
+            1
+          ],
+          "ratios": [
+            [
+              4.3217736907730675,
+              false
+            ],
+            [
+              4.004083918029699,
+              false
+            ]
+          ],
+          "without_term": 0.19642661804600786
+        },
+        {
+          "allowed": 0.004915480367611385,
+          "off": 2.0506387365948342e-7,
+          "pair": [
+            1,
+            2
+          ],
+          "ratios": [
+            [
+              3.8801330798479086,
+              false
+            ],
+            [
+              4.002320719577674,
+              false
+            ]
+          ],
+          "without_term": 0.2722087936180595
+        }
+      ],
+      "directions": [
+        [
+          0.19910436699539688,
+          0.37866328555843287,
+          0.28930860335533304,
+          -0.4514896232940913,
+          0.48107272764700404,
+          -0.2203784247136176,
+          -0.3644971098689384,
+          -0.33267060837764745,
+          -0.07683568929640645
+        ],
+        [
+          -0.10260349790407734,
+          -0.39773049943717925,
+          0.1711653286479302,
+          0.5966366150729369,
+          0.01957178401082923,
+          -0.10800288221012205,
+          0.2981461265464079,
+          -0.5480369328337106,
+          0.21148730940410176
+        ],
+        [
+          0.5954038548342436,
+          0.4232601656935604,
+          0.0747493276907455,
+          0.47470944811217664,
+          -0.21868809915962698,
+          0.20095401078787264,
+          0.14836978156127928,
+          -0.18442131418797816,
+          -0.30195487625678624
+        ]
+      ],
+      "extra": 9.100297628096133e-7,
+      "h": [
+        0.001953125,
+        0.001953125
+      ],
+      "inverse_norm": 624.6465884976784,
+      "kept": 3.311457678308991e-9,
+      "max_hessian": 0.9921944982460836,
+      "reference_direction": [
+        0.30552668112848386,
+        -0.02598189574483505,
+        0.25937354836258064,
+        0.41709743063278126,
+        0.07373186614745457,
+        -0.12285380403918458,
+        -0.788951816098025,
+        -0.14303857688716726,
+        0.03604214375827493
+      ],
+      "s": 9.067183051313043e-7,
+      "term_invisible": false,
+      "v": [
+        0.30552668112848386,
+        -0.02598189574483505,
+        0.25937354836258064,
+        0.41709743063278126,
+        0.07373186614745457,
+        -0.12285380403918458,
+        -0.788951816098025,
+        -0.14303857688716726,
+        0.03604214375827493
+      ]
+    },
+    "sc": {
+      "check_a": [
+        {
+          "allowed": 0.005429151875112487,
+          "off": 3.4060764004806288e-6,
+          "pair": [
+            0,
+            1
+          ],
+          "ratios": [
+            [
+              4.360167405219104,
+              false
+            ],
+            [
+              4.000583273472369,
+              false
+            ]
+          ],
+          "without_term": 0.22629719292600936
+        },
+        {
+          "allowed": 0.005325943913348131,
+          "off": 5.054278667815382e-7,
+          "pair": [
+            1,
+            2
+          ],
+          "ratios": [
+            [
+              4.465825446898002,
+              false
+            ],
+            [
+              4.000441875574469,
+              false
+            ]
+          ],
+          "without_term": 0.31582084928344256
+        }
+      ],
+      "directions": [
+        [
+          0.2489904814925181,
+          -0.07473973791186517,
+          0.24722192479867816,
+          -0.6499187160743328,
+          0.1424706136187894,
+          -0.4403636159587542,
+          -0.4838432139200995,
+          0.01767732988420786,
+          0.016430473047578793
+        ],
+        [
+          -0.10732396981826034,
+          -0.07625756485475926,
+          0.3159385867792031,
+          0.7315374489199239,
+          0.0023669497411178686,
+          -0.13816159854188845,
+          0.391031990806239,
+          -0.12075117187486861,
+          0.40139883708200935
+        ],
+        [
+          0.681648032770235,
+          -0.01926303298255322,
+          -0.04511970497026294,
+          0.569561776736073,
+          -0.09752733230821892,
+          0.27947447654286306,
+          0.18854123914739995,
+          0.0646304358586483,
+          -0.2849667243746981
+        ]
+      ],
+      "extra": 9.00457431195066e-7,
+      "h": [
+        0.001953125,
+        0.001953125
+      ],
+      "inverse_norm": 624.6465884755773,
+      "kept": 0.0,
+      "max_hessian": 0.9923769466665916,
+      "reference_direction": [
+        0.3083767100051195,
+        -0.07826249731542168,
+        0.2504754441764114,
+        0.421559194297473,
+        0.016834018683650732,
+        -0.13987305083848117,
+        -0.7950650893645668,
+        0.015929891319546603,
+        0.07809335124466121
+      ],
+      "s": 9.00457431195066e-7,
+      "term_invisible": false,
+      "v": [
+        0.3083767100051195,
+        -0.07826249731542168,
+        0.2504754441764114,
+        0.421559194297473,
+        0.016834018683650726,
+        -0.13987305083848117,
+        -0.7950650893645668,
+        0.015929891319546616,
+        0.07809335124466121
+      ]
+    },
+    "visibility": {
+      "doublet_b_pc[0]": 278197705.03956133,
+      "doublet_b_sc[0]": 282781207.2264218,
+      "doublet_b_shares_pc[0]": 3797886.730598971,
+      "doublet_b_shares_pc[1]": 0.009085362342937423,
+      "doublet_b_shares_pc[2]": 287161420.4794169,
+      "doublet_b_shares_sc[0]": 3673328.2426007357,
+      "doublet_b_shares_sc[1]": 0.008689973878529385,
+      "doublet_b_shares_sc[2]": 282830482.914222,
+      "doublet_multiplier_pc[0]": 170.76194416613606,
+      "doublet_multiplier_sc[0]": 94.3210170397079,
+      "doublet_responses_zcx_from_b_pc": 87727.0228753058,
+      "doublet_responses_zcx_from_b_sc": 93064.70602017471,
+      "doublet_responses_zx_pc": 114651.3164743606,
+      "doublet_responses_zx_sc": 163198.10530144346,
+      "doublet_skeleton_adjoint_pc": 44945.80478095381,
+      "doublet_skeleton_adjoint_sc": 89402.79950056436,
+      "doublet_skeleton_relaxed_moved_pc": 148750.5553791276,
+      "doublet_skeleton_relaxed_moved_sc": 294772.49666535977,
+      "doublet_skeleton_relaxed_pc": 37188.60912499061,
+      "doublet_skeleton_relaxed_sc": 65805.64656216769,
+      "doublet_skeleton_root_moved_pc": 163695.9057899772,
+      "doublet_skeleton_root_moved_sc": 404824.3551536396,
+      "doublet_skeleton_root_pc": 50420.57196507545,
+      "doublet_skeleton_root_sc": 68468.18702405087,
+      "doublet_straight_pc[0]": 522.7643219440042,
+      "doublet_straight_sc[0]": 20.05763040818616,
+      "doublet_third_pc[0]": 209.47332633078622,
+      "doublet_third_pc[1]": 1498.3495313942424,
+      "doublet_third_pc[2]": 15818.004564320547,
+      "doublet_third_pc[3]": 209.6202229388391,
+      "doublet_third_pc[4]": 300.2176340238174,
+      "doublet_third_pc[5]": 861.6252649318836,
+      "doublet_third_sc[0]": 1018.9593616315157,
+      "doublet_third_sc[1]": 6354.195452791256,
+      "doublet_third_sc[2]": 373.22733553515576,
+      "doublet_third_sc[3]": 212.53744897079144,
+      "doublet_third_sc[4]": 137.35905938058383,
+      "doublet_third_sc[5]": 2063.5597780654357,
+      "doublet_total_pc[0]": 237.26558332043396,
+      "doublet_total_sc[0]": 368.86496324973854,
+      "doublet_zcx_pc": 91575857.38988036,
+      "doublet_zcx_sc": 385090325.3942795
+    }
+  }
+}

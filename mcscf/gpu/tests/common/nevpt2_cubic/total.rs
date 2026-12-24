@@ -1,8 +1,9 @@
 //! The NEVPT2 cubic harness's total along the one-root directional
 //! reference's direction (`docs/nevpt2_cubic.md`, "The 2n+1 form", eq.
 //! cubic; "The residuals"; "The bars", the total's row), SC and PC, at
-//! [`Point`]'s point: E^abv = D_abv L |_λ + Σ_(ab|v) λ^·D g, against
-//! aᵀ R(v) b of `tests/data/nevpt2_cubic/directional_<sc|pc>.npy`.
+//! a [`Point`]'s point: E^abv = D_abv L |_λ + Σ_(ab|v) λ^·D g, against
+//! aᵀ R(v) b of `tests/data/nevpt2_cubic/directional_<case><sc|pc>.npy`,
+//! the case's prefix empty at the water and `doublet_` at the doublet.
 //!
 //! - **The total** ([`total`]): [`third::path_third`]'s L along (a, b, v)
 //!   at the point's multipliers, plus λ^v·D_ab g + λ^a·D_bv g + λ^b·D_av g
@@ -131,7 +132,8 @@ pub fn in_plane(p: &Point, v: &[f64]) -> Vec<f64> {
     out
 }
 
-/// The one-root directional reference of one contraction, `tools/emit/nevpt2_cubic_reference.py`'s.
+/// The one-root directional reference of one case and contraction,
+/// `tools/emit/nevpt2_cubic_reference.py`'s.
 pub struct Reference {
     /// R(v), `n × n`, symmetric.
     pub r: Vec<f64>,
@@ -159,20 +161,30 @@ fn tag(c: Contraction) -> &'static str {
 }
 
 impl Reference {
-    /// `c`'s committed reference.
+    /// The water's committed reference under `c`.
+    ///
+    /// # Panics
+    /// [`Reference::read_case`]'s.
+    pub fn read(c: Contraction) -> Reference {
+        Reference::read_case("", c)
+    }
+
+    /// The committed reference under `c` of the case whose key and files
+    /// carry `prefix` (`directional.json`'s `<prefix><sc|pc>`).
     ///
     /// # Panics
     /// If the json or the array is missing or unreadable.
-    pub fn read(c: Contraction) -> Reference {
+    pub fn read_case(prefix: &str, c: Contraction) -> Reference {
+        let key = format!("{prefix}{}", tag(c));
         let text = std::fs::read_to_string(reference_path("directional.json"));
         let doc: Value = serde_json::from_str(&text.expect("directional.json")).unwrap();
-        let case = &doc["cases"][tag(c)];
+        let case = &doc["cases"][&key];
         let floats = |v: &Value| -> Vec<f64> {
             (v.as_array().expect("an array").iter())
                 .map(|x| x.as_f64().unwrap_or(0.0))
                 .collect()
         };
-        let array = fb_io::npy::read_npy(&reference_path(&format!("directional_{}.npy", tag(c))))
+        let array = fb_io::npy::read_npy(&reference_path(&format!("directional_{key}.npy")))
             .expect("the reference's array");
         let max_hessian = (case["hessian"].as_array().expect("the hessian").iter())
             .flat_map(&floats)
