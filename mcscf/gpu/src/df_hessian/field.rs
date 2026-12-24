@@ -13,9 +13,10 @@ use fb_basis::BasisSet;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{triangle_len, unpack_lower};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
-use fb_core_gpu::flow::{Held, triangle_len, unpack_lower_in_place};
+use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::s_overlap::overlap_into;
@@ -230,7 +231,7 @@ impl Field<'_> {
         let mut h_sd = self.h_sd.take().expect("S and D's host end is home");
         let (s, d) = h_sd.split_at_mut(n2);
         pool.install(|| overlap_into(basis, &mut s[..triangle_len(n)]));
-        unpack_lower_in_place(n, s);
+        unpack_lower(n, s);
         d[..n2].copy_from_slice(&d_ao[..n2]);
         let gpu = held.gpu(GPU0);
         self.h_sd = Some(turn_read!(
