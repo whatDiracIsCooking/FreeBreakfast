@@ -183,7 +183,7 @@ is `P_A / Σ_B P_B`. Header keys: `becke_scheme`, `a`, `row_sum_bar`,
   `stamps`; the densities `errors` describes): `electrons` (N),
   `integral`, `error` (= `integral − N`, in float64).
 
-### `xc`: `xc.json`, `xc_<code>.npy`, `xc2.json`, `xc2_<code>.npy`
+### `xc`: `xc.json`, `xc_<code>.npy`, `xc2.json`, `xc2_<code>.npy`, `xc3.json`, `xc3_<code>.npy`
 
 libxc's pointwise values of the functionals `fb-grid` hand-writes, written
 by their own generator, `tools/grid/reference_xc.py`, never by
@@ -249,10 +249,20 @@ is up to 0.375 of the value off, so those rows hold the σ → 0 limit instead,
 `4 γ β² / ρ⁴` (β = 0.0042, γ = 6), times 0.72 for `B3LYP`; the generator
 checks libxc's value at s = 1e-4 against it, within x² relative.
 
-The generator refuses a second partial off a five-point central difference
-of libxc's own first partials (relative step 1e-3, every ladder point but the
-ends of either ladder, `v2rhosigma` from both `vrho` and `vsigma`), over
-1.1e-9 of the point's energy scale; the largest is 1.2e-10, `GGA_C_PBE`'s.
+**The third partials**, `xc3.json` and `xc3_<code>.npy`, are the same at
+`deriv=3`: `rho`, `v3rho3` for an LDA, and `rho`, `sigma`, `v3rho3` = ∂³e/∂ρ³,
+`v3rho2sigma` = ∂³e/∂ρ²∂σ, `v3rhosigma2` = ∂³e/∂ρ∂σ², `v3sigma3` = ∂³e/∂σ³ for
+a GGA. `xc3.json` has `xc2.json`'s keys. Its `limit_columns_at_s0` are
+`v3rhosigma2` and `v3sigma3` of `GGA_X_B88` and `B3LYP`, where libxc's closed
+form is a difference of terms in 1/x² and 1/x⁴: those rows hold the limits
+−16 γβ²/ρ⁵ and −2^{5/3} γβ² (1 + 6γβ)/ρ^{20/3}, times 0.72 for `B3LYP`, which
+the generator checks against libxc at s = 1e-2, within 2x² relative.
+
+The generator refuses a second or third partial off a five-point central
+difference of each of libxc's own partials one order down (relative step 1e-3,
+every ladder point but the ends of either ladder, a mixed one along both
+variables), over 1.1e-9 (second) or 1.4e-9 (third) of the point's energy scale;
+the largest are 1.2e-10 and 2.1e-10, `GGA_C_PBE`'s.
 
 ### `xc_spin`: `xc_spin.json`, `xc_spin_<code>.npy`
 

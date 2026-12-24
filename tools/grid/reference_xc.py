@@ -19,8 +19,10 @@ and stored as `e = rho eps_xc`, `vrho = de/drho` and, for the GGAs,
 `vsigma = de/dsigma`: libxc's unpolarised conventions (`xc.json`,
 `xc_<code>.npy`, `deriv=1`). `xc2.json` and `xc2_<code>.npy` are the second
 partials at the same points, `deriv=2`: `v2rho2`, and for the GGAs
-`v2rhosigma` and `v2sigma2`, each checked here against central differences of
-libxc's own first partials (`check_second`).
+`v2rhosigma` and `v2sigma2`, and `xc3.json` and `xc3_<code>.npy` the third,
+`deriv=3`: `v3rho3`, and for the GGAs `v3rho2sigma`, `v3rhosigma2` and
+`v3sigma3`. Each is checked here against central differences of libxc's own
+partials one order down (`check_partials`).
 
 `xc_spin.json` and `xc_spin_<code>.npy` are the polarised evaluation, value,
 first and second partials in one array, each in libxc's order (`FIRST`,
@@ -61,6 +63,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 OUT = REPO / "experimental" / "grid" / "tests" / "data"
 PREFIX = "xc"
 PREFIX2 = "xc2"
+PREFIX3 = "xc3"
 PREFIX_SPIN = "xc_spin"
 
 # The functionals, by libxc name, and each one's family.
@@ -97,8 +100,8 @@ CUT_FACTOR = 2.0
 CHECK_RTOL = 1e-12
 UNCOMPARED = {"pyscf_version", "libxc_version"}
 
-# The central differences of `check_second`: the relative step of the five-point
-# stencil, and its error relative to the point's energy scale E (`check_second`).
+# The central differences of `check_partials`: the relative step of the five-point
+# stencil, and its error relative to the point's energy scale E.
 # Truncation is h^4 |f^(5)| / 30 for f a first partial of e. As a function of
 # rho or sigma each part of e is a combination of powers, the steepest rho^p
 # with p = -4/3 (PBE exchange's x ~ rho^(-8/3) under rho^(4/3)), whose sixth
@@ -108,12 +111,17 @@ UNCOMPARED = {"pyscf_version", "libxc_version"}
 # at rho = 1e-8, the most of any term, so 1.5 x 3.1e3 x 2.2e-16 / FD_ETA = 1.0e-9.
 FD_ETA = 1e-3
 FD_BAR = 1541.0 / 30.0 * FD_ETA**4 + 1.5 * 3.1e3 * np.finfo(float).eps / FD_ETA
+# For the third partials f is a second one, so the truncation is by the seventh
+# derivative of rho^p, 1541 |p - 6| = 11301; the rounding is the same, E carrying
+# the second partials' scale.
+FD_BAR3 = 11301.0 / 30.0 * FD_ETA**4 + 1.5 * 3.1e3 * np.finfo(float).eps / FD_ETA
 
 # B88's v2sigma2 tends to 4 gamma beta^2 / rho^4 as sigma -> 0
 # (gga_x_b88.c's beta and gamma), which libxc cannot evaluate: its closed form
 # there is a difference of terms in 1/x^2, x the reduced gradient, so at the
 # s = 0 rows' sigma_threshold^2 it is up to 0.375 of the value off. Those rows of
-# B88, and of B3LYP at its 0.72, hold the limit (`b88_v2sigma2_at_zero`).
+# B88, and of B3LYP at its 0.72, hold the limit (`b88_v2sigma2_at_zero`); so do
+# those of the two third partials with two or three sigma (`b88_third_at_zero`).
 B88_BETA = 0.0042
 B88_GAMMA = 6.0
 
@@ -154,6 +162,11 @@ FD_ROUNDING = 1.5 * 3.1e3 * np.finfo(float).eps / FD_ETA
 
 # LYP's constants (gga_c_lyp.c).
 LYP_A, LYP_B, LYP_C, LYP_D = 0.04918, 0.132, 0.2533, 0.349
+
+# The unpolarised partials' columns, by the number of their sigma; an LDA has the
+# first alone.
+SECOND_COLUMNS = ["v2rho2", "v2rhosigma", "v2sigma2"]
+THIRD_COLUMNS = ["v3rho3", "v3rho2sigma", "v3rhosigma2", "v3sigma3"]
 
 # Distinct sentinels the threshold probe sets, to find each field.
 DENS_SENTINEL = 0.1234567890123
@@ -232,16 +245,21 @@ def evaluate(code: str, family: str, rho: np.ndarray, sigma: np.ndarray):
     return rho * exc, np.asarray(vxc[0]), vsigma
 
 
+def evaluate_order(code: str, family: str, rho, sigma, order: int):
+    """The partials of e of `order` 1, 2 or 3 at each point, unpolarised, by the
+    number of their sigma, from 0 (which an LDA's stop at) to `order`."""
+    if family == "lda":
+        return (np.asarray(libxc.eval_xc(code, rho, spin=0, deriv=order)[order][0]),)
+    grad = np.sqrt(sigma)
+    inp = np.stack([rho, grad, np.zeros_like(rho), np.zeros_like(rho)])
+    partials = libxc.eval_xc(code, inp, spin=0, deriv=order)[order]
+    return tuple(np.asarray(v) for v in partials[: order + 1])
+
+
 def evaluate_second(code: str, family: str, rho: np.ndarray, sigma: np.ndarray):
     """(v2rho2, v2rhosigma, v2sigma2) at each point (the first alone for an
     LDA), unpolarised, deriv=2."""
-    if family == "lda":
-        return (np.asarray(libxc.eval_xc(code, rho, spin=0, deriv=2)[2][0]),)
-    grad = np.sqrt(sigma)
-    inp = np.stack([rho, grad, np.zeros_like(rho), np.zeros_like(rho)])
-    return tuple(
-        np.asarray(v) for v in libxc.eval_xc(code, inp, spin=0, deriv=2)[2][:3]
-    )
+    return evaluate_order(code, family, rho, sigma, 2)
 
 
 def sigma_of(rho: np.ndarray, s: np.ndarray) -> np.ndarray:
@@ -260,17 +278,19 @@ def check_threshold(code: str, family: str, dens: float) -> None:
         raise RuntimeError(f"{code}: threshold {dens} is not where libxc cuts")
 
 
-def check_second(code: str, family: str, spec: str, kept: np.ndarray) -> float:
-    """Each second partial is a central difference of a first one.
+def check_partials(code: str, family: str, spec: str, kept, order: int) -> float:
+    """Each partial of `order` (2 or 3) is a central difference of one an order
+    lower, along each variable it has.
 
     At the interior ladder points (neither end of either ladder), by the
-    five-point stencil: v2rho2 from vrho in rho; v2rhosigma from vrho in
-    sigma and from vsigma in rho; v2sigma2 from vsigma in sigma. Every error
-    is taken as an energy density (times rho^2, rho sigma or sigma^2) and
-    measured against the point's scale E = |e| + |rho vrho| + |sigma vsigma|
-    + |rho^2 v2rho2| + |rho sigma v2rhosigma| + |sigma^2 v2sigma2|, which no
-    cancellation within e removes. Returns the worst error / E.
+    five-point stencil. Every error is taken as an energy density (times rho
+    and sigma to the powers of its differentiations) and measured against the
+    point's scale E, the sum over every partial up to `order`, e among them,
+    of its magnitude so scaled, which no cancellation within e removes.
+    Returns the worst error / E.
     """
+    bar = {2: FD_BAR, 3: FD_BAR3}[order]
+    names = {2: SECOND_COLUMNS, 3: THIRD_COLUMNS}[order]
     rho = kept[1:-1]
     sigma = np.zeros_like(rho)
     if family == "gga":
@@ -278,44 +298,37 @@ def check_second(code: str, family: str, spec: str, kept: np.ndarray) -> float:
         rho = np.repeat(rho, len(s))
         sigma = sigma_of(rho, np.tile(s, len(kept) - 2))
 
-    def first(r, g):
-        _, vrho, vsigma = evaluate(spec, family, r, g)
-        return [vrho] if family == "lda" else [vrho, vsigma]
+    def scaled(k_rho, k_sigma, n):
+        """Order n's partials at relative steps, in units of the point's."""
+        at = (rho * (1.0 + k_rho * FD_ETA), sigma * (1.0 + k_sigma * FD_ETA))
+        partials = evaluate_order(spec, family, *at, n)
+        return [v * rho ** (n - m) * sigma**m for m, v in enumerate(partials)]
 
-    def difference(at):
-        """The stencil over `at(k)`, the first partials k steps away."""
-        m2, m1, p1, p2 = (at(k) for k in (-2, -1, 1, 2))
+    def difference(along_rho, along_sigma):
+        m2, m1, p1, p2 = (
+            scaled(k * along_rho, k * along_sigma, order - 1) for k in (-2, -1, 1, 2)
+        )
         return [
-            (a - 8.0 * b + 8.0 * c - d) / 12.0
+            (a - 8.0 * b + 8.0 * c - d) / (12.0 * FD_ETA)
             for a, b, c, d in zip(m2, m1, p1, p2, strict=True)
         ]
 
-    second = evaluate_second(spec, family, rho, sigma)
-    h = FD_ETA * rho
-    by_rho = [d / h for d in difference(lambda k: first(rho + k * h, sigma))]
-    e, vrho, vsigma = evaluate(spec, family, rho, sigma)
-    scale = np.abs(e) + np.abs(rho * vrho) + np.abs(rho**2 * second[0])
-    pairs = [("v2rho2 of vrho", rho**2, second[0], by_rho[0])]
+    values = scaled(0, 0, order)
+    scale = np.abs(evaluate(spec, family, rho, sigma)[0])
+    for n in range(1, order + 1):
+        scale += sum(np.abs(v) for v in scaled(0, 0, n))
+    pairs = [(m, "rho", d) for m, d in enumerate(difference(1, 0))]
     if family == "gga":
-        k_sigma = FD_ETA * sigma
-        by_sigma = [
-            d / k_sigma for d in difference(lambda k: first(rho, sigma + k * k_sigma))
-        ]
-        scale += np.abs(sigma * vsigma)
-        scale += np.abs(rho * sigma * second[1]) + np.abs(sigma**2 * second[2])
-        pairs += [
-            ("v2rhosigma of vrho", rho * sigma, second[1], by_sigma[0]),
-            ("v2rhosigma of vsigma", rho * sigma, second[1], by_rho[1]),
-            ("v2sigma2 of vsigma", sigma**2, second[2], by_sigma[1]),
-        ]
+        pairs += [(m + 1, "sigma", d) for m, d in enumerate(difference(0, 1))]
     worst = 0.0
-    for what, unit, value, fd in pairs:
-        error = np.abs(unit * (value - fd)) / scale
+    for m, by, fd in pairs:
+        error = np.abs(values[m] - fd) / scale
         i = int(np.argmax(error))
-        if not error[i] <= FD_BAR:
+        if not error[i] <= bar:
             raise RuntimeError(
-                f"{code}: {what} off by {error[i]:.1e} at rho {rho[i]}, "
-                f"sigma {sigma[i]}: {value[i]!r} vs {fd[i]!r} (bar {FD_BAR:.1e})"
+                f"{code}: {names[m]}, by {by}, off by {error[i]:.1e} at rho "
+                f"{rho[i]}, sigma {sigma[i]}: {values[m][i]!r} vs {fd[i]!r}, as "
+                f"energies (bar {bar:.1e})"
             )
         worst = max(worst, float(error[i]))
     return worst
@@ -334,6 +347,30 @@ def b88_v2sigma2_at_zero(rho: np.ndarray) -> np.ndarray:
     if (np.abs(near - limit) > x2 * limit).any():
         raise RuntimeError("B88's v2sigma2 does not tend to 4 gamma beta^2 / rho^4")
     return limit
+
+
+def b88_third_at_zero(rho: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """B88's v3rhosigma2 and v3sigma3 at sigma = 0, checked against libxc's at
+    s = 1e-2.
+
+    In z = x^2, e's gradient term is -beta 2^(1/3) (sigma / rho^(4/3)) times
+    1 - G z + G (1/6 + G) z^2 - ..., G = gamma beta: the limits are its z and
+    z^2 terms' partials. The next term's are 0.97 z and 1.8 z of them at most;
+    z = 6e-3 at s = 1e-2, where libxc's cancellation, the rounding over z^2, is
+    6e-12.
+    """
+    g = B88_GAMMA * B88_BETA
+    limits = (
+        -16.0 * B88_BETA * g / rho**5,
+        -(2.0 ** (5.0 / 3.0)) * B88_BETA * g * (1.0 + 6.0 * g) / rho ** (20.0 / 3.0),
+    )
+    sigma = sigma_of(rho, np.full_like(rho, 1e-2))
+    z = 2.0 ** (2.0 / 3.0) * sigma / rho ** (8.0 / 3.0)
+    near = evaluate_order("GGA_X_B88", "gga", rho, sigma, 3)[2:]
+    for name, a, limit in zip(THIRD_COLUMNS[2:], near, limits, strict=True):
+        if (np.abs(a - limit) > 2.0 * z * np.abs(limit)).any():
+            raise RuntimeError(f"B88's {name} does not tend to its limit at sigma = 0")
+    return limits
 
 
 # ---- The goldens -------------------------------------------------------------
@@ -372,36 +409,45 @@ def write_case(out: pathlib.Path, code: str, family: str, spec: str, header: dic
     }
 
 
-def write_second(out: pathlib.Path, spec: str, case: dict, b88: float) -> dict:
-    """Write the second partials at `case`'s rows (`write_case`'s header).
+def write_partials(
+    out: pathlib.Path, spec: str, case: dict, b88: float, order: int
+) -> dict:
+    """Write the partials of `order` (2 or 3) at `case`'s rows (`write_case`'s
+    header).
 
-    `b88` is the coefficient of B88 in `spec`, whose v2sigma2 at s = 0 libxc
-    cannot evaluate; every other part's is a finite, accurate value there.
+    `b88` is the coefficient of B88 in `spec`, whose partials with two sigma or
+    more at s = 0 libxc cannot evaluate; every other part's is a finite,
+    accurate value there.
     """
     code, family = case["code"], case["family"]
     points = np.load(out / case["file"])
     rho = points[:, 0]
     kept = rho[:: case["n_s"]]
     sigma = points[:, 1] if family == "gga" else np.zeros_like(rho)
-    second = [v.copy() for v in evaluate_second(spec, family, rho, sigma)]
-    worst = check_second(code, family, spec, kept)
-    print(f"{code}: second partials off differences by {worst:.1e} (bar {FD_BAR:.1e})")
+    partials = [v.copy() for v in evaluate_order(spec, family, rho, sigma, order)]
+    worst = check_partials(code, family, spec, kept, order)
+    print(f"{code}: order {order} partials off differences by {worst:.1e} of E")
+    prefix, names, at_zero = {
+        2: (PREFIX2, SECOND_COLUMNS, lambda r: (b88_v2sigma2_at_zero(r),)),
+        3: (PREFIX3, THIRD_COLUMNS, b88_third_at_zero),
+    }[order]
     if b88 != 0.0:
         # The rest of B3LYP's sum, Slater, VWN_RPA and LYP, is linear in sigma.
-        second[2][:: case["n_s"]] = b88 * b88_v2sigma2_at_zero(kept)
-    file = f"{PREFIX2}_{code.lower()}.npy"
+        for m, limit in enumerate(at_zero(kept), start=2):
+            partials[m][:: case["n_s"]] = b88 * limit
     if family == "lda":
-        columns, data = ["rho", "v2rho2"], np.stack([rho, *second], axis=1)
+        columns, data = ["rho", names[0]], np.stack([rho, *partials], axis=1)
     else:
-        columns = ["rho", "sigma", "v2rho2", "v2rhosigma", "v2sigma2"]
-        data = np.stack([rho, sigma, *second], axis=1)
+        columns = ["rho", "sigma", *names]
+        data = np.stack([rho, sigma, *partials], axis=1)
+    file = f"{prefix}_{code.lower()}.npy"
     np.save(out / file, data)
     return {
         **case,
         "file": file,
         "shape": list(data.shape),
         "columns": columns,
-        "limit_columns_at_s0": ["v2sigma2"] if b88 != 0.0 else [],
+        "limit_columns_at_s0": names[2:] if b88 != 0.0 else [],
     }
 
 
@@ -411,13 +457,13 @@ def check_b3lyp(spec: str) -> None:
         raise RuntimeError(f"{B3LYP_LIBXC}: not 0.2 of exact exchange")
     rho = np.repeat(RHO_LADDER, len(S_LADDER))
     sigma = sigma_of(rho, np.tile(S_LADDER, len(RHO_LADDER)))
-    ours = (
-        *evaluate(spec, "gga", rho, sigma),
-        *evaluate_second(spec, "gga", rho, sigma),
-    )
-    theirs = (
-        *evaluate(B3LYP_LIBXC, "gga", rho, sigma),
-        *evaluate_second(B3LYP_LIBXC, "gga", rho, sigma),
+    ours, theirs = (
+        (
+            *evaluate(xc, "gga", rho, sigma),
+            *evaluate_second(xc, "gga", rho, sigma),
+            *evaluate_order(xc, "gga", rho, sigma, 3),
+        )
+        for xc in (spec, B3LYP_LIBXC)
     )
     for a, b in zip(ours, theirs, strict=True):
         if (np.abs(a - b) > CHECK_RTOL * np.abs(b)).any():
@@ -668,7 +714,7 @@ def check_closed_shell(
 
     Each to CHECK_RTOL of the largest of the terms summed; at s >= 8, as an
     energy density, to CHECK_RTOL of the density's s = 0 scale E
-    (`check_second`'s): PBE correlation there is what its H leaves of eps, and
+    (`check_partials`'): PBE correlation there is what its H leaves of eps, and
     libxc rounds each of the two (up to 2.3e-12 of a value). libxc clamps the
     s = 0 rows' sigma_aa and sigma_bb each at sigma_threshold^2, so their
     sigma is twice the unpolarised row's: the golden is moved by libxc's own
@@ -733,7 +779,7 @@ def check_closed_shell(
 def check_second_spin(code: str, parts: list, kept, rho, sigma, cosine, s) -> float:
     """Each second partial is a central difference of both its first ones.
 
-    `check_second` over the spin variables, at the interior rows: neither end
+    `check_partials` over the spin variables, at the interior rows: neither end
     of either ladder, nor zeta = 0 at an angle of 0 or 180 degrees, where
     |sigma_ab| is at libxc's clamp (sigma_aa + sigma_bb) / 2 and no step past
     it is seen. The steps are FD_ETA of `units`', the scale E the sum of the
@@ -858,7 +904,7 @@ def write_spin(out: pathlib.Path, spec: str, parts: list, case: dict, second: di
 
 def write_all(out: pathlib.Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    cases, seconds, spins = [], [], []
+    cases, seconds, thirds, spins = [], [], [], []
     for code, family in FUNCTIONALS:
         xc_id = int(libxc.XC_CODES[code])
         dens, sigma_threshold, name = thresholds(xc_id)
@@ -872,7 +918,8 @@ def write_all(out: pathlib.Path) -> None:
         }
         cases.append(write_case(out, code, family, code, header))
         b88 = 1.0 if code == "GGA_X_B88" else 0.0
-        seconds.append(write_second(out, code, cases[-1], b88))
+        seconds.append(write_partials(out, code, cases[-1], b88, 2))
+        thirds.append(write_partials(out, code, cases[-1], b88, 3))
         parts = [(1.0, code)]
         spins.append(write_spin(out, code, parts, cases[-1], seconds[-1]))
     # Each component cuts at its own thresholds; the sum's are the largest.
@@ -887,7 +934,8 @@ def write_all(out: pathlib.Path) -> None:
     }
     cases.append(write_case(out, "B3LYP", "gga", spec, header))
     b88 = next(c for c, code in B3LYP if code == "GGA_X_B88")
-    seconds.append(write_second(out, spec, cases[-1], b88))
+    seconds.append(write_partials(out, spec, cases[-1], b88, 2))
+    thirds.append(write_partials(out, spec, cases[-1], b88, 3))
     spins.append(write_spin(out, spec, B3LYP, cases[-1], seconds[-1]))
     write_json(
         out / f"{PREFIX_SPIN}.json",
@@ -904,7 +952,11 @@ def write_all(out: pathlib.Path) -> None:
             "functionals": spins,
         },
     )
-    for prefix, deriv, functionals in ((PREFIX, 1, cases), (PREFIX2, 2, seconds)):
+    for prefix, deriv, functionals in (
+        (PREFIX, 1, cases),
+        (PREFIX2, 2, seconds),
+        (PREFIX3, 3, thirds),
+    ):
         write_json(
             out / f"{prefix}.json",
             {

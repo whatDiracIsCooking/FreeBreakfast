@@ -1,0 +1,300 @@
+{
+ "pyscf_version": "2.14.0",
+ "libxc_version": "7.0.0",
+ "spin": 0,
+ "deriv": 3,
+ "rho_ladder": [
+  1e-08,
+  1.7782794100389228e-08,
+  3.162277660168379e-08,
+  5.6234132519034905e-08,
+  1e-07,
+  1.7782794100389227e-07,
+  3.162277660168379e-07,
+  5.62341325190349e-07,
+  1e-06,
+  1.7782794100389227e-06,
+  3.162277660168379e-06,
+  5.623413251903491e-06,
+  9.999999999999999e-06,
+  1.778279410038923e-05,
+  3.1622776601683795e-05,
+  5.623413251903491e-05,
+  0.0001,
+  0.00017782794100389227,
+  0.00031622776601683794,
+  0.0005623413251903491,
+  0.001,
+  0.0017782794100389228,
+  0.0031622776601683794,
+  0.005623413251903491,
+  0.01,
+  0.01778279410038923,
+  0.03162277660168379,
+  0.056234132519034905,
+  0.1,
+  0.1778279410038923,
+  0.31622776601683794,
+  0.5623413251903491,
+  1.0,
+  1.7782794100389228,
+  3.1622776601683795,
+  5.62341325190349,
+  10.0,
+  17.78279410038923,
+  31.622776601683793,
+  56.23413251903491,
+  100.0,
+  177.82794100389228,
+  316.2277660168379,
+  562.341325190349,
+  1000.0
+ ],
+ "s_ladder": [
+  0.0,
+  0.5,
+  1.0,
+  1.5,
+  2.0,
+  2.5,
+  3.0,
+  3.5,
+  4.0,
+  4.5,
+  5.0,
+  5.5,
+  6.0,
+  6.5,
+  7.0,
+  7.5,
+  8.0,
+  8.5,
+  9.0,
+  9.5,
+  10.0
+ ],
+ "functionals": [
+  {
+   "code": "LDA_X",
+   "libxc_id": 1,
+   "libxc_name": "Slater exchange",
+   "family": "lda",
+   "dens_threshold": 1e-15,
+   "sigma_threshold": 1.0000000000000027e-20,
+   "n_rho": 45,
+   "n_s": 1,
+   "file": "xc3_lda_x.npy",
+   "shape": [
+    45,
+    2
+   ],
+   "columns": [
+    "rho",
+    "v3rho3"
+   ],
+   "limit_columns_at_s0": []
+  },
+  {
+   "code": "LDA_C_VWN",
+   "libxc_id": 7,
+   "libxc_name": "Vosko, Wilk & Nusair (VWN5)",
+   "family": "lda",
+   "dens_threshold": 1e-15,
+   "sigma_threshold": 1.0000000000000027e-20,
+   "n_rho": 45,
+   "n_s": 1,
+   "file": "xc3_lda_c_vwn.npy",
+   "shape": [
+    45,
+    2
+   ],
+   "columns": [
+    "rho",
+    "v3rho3"
+   ],
+   "limit_columns_at_s0": []
+  },
+  {
+   "code": "LDA_C_PW",
+   "libxc_id": 12,
+   "libxc_name": "Perdew & Wang",
+   "family": "lda",
+   "dens_threshold": 1e-15,
+   "sigma_threshold": 1.0000000000000027e-20,
+   "n_rho": 45,
+   "n_s": 1,
+   "file": "xc3_lda_c_pw.npy",
+   "shape": [
+    45,
+    2
+   ],
+   "columns": [
+    "rho",
+    "v3rho3"
+   ],
+   "limit_columns_at_s0": []
+  },
+  {
+   "code": "GGA_X_PBE",
+   "libxc_id": 101,
+   "libxc_name": "Perdew, Burke & Ernzerhof",
+   "family": "gga",
+   "dens_threshold": 1e-15,
+   "sigma_threshold": 1.0000000000000027e-20,
+   "n_rho": 45,
+   "n_s": 21,
+   "file": "xc3_gga_x_pbe.npy",
+   "shape": [
+    945,
+    6
+   ],
+   "columns": [
+    "rho",
+    "sigma",
+    "v3rho3",
+    "v3rho2sigma",
+    "v3rhosigma2",
+    "v3sigma3"
+   ],
+   "limit_columns_at_s0": []
+  },
+  {
+   "code": "GGA_C_PBE",
+   "libxc_id": 130,
+   "libxc_name": "Perdew, Burke & Ernzerhof",
+   "family": "gga",
+   "dens_threshold": 1e-12,
+   "sigma_threshold": 1.0000000000000021e-16,
+   "n_rho": 45,
+   "n_s": 21,
+   "file": "xc3_gga_c_pbe.npy",
+   "shape": [
+    945,
+    6
+   ],
+   "columns": [
+    "rho",
+    "sigma",
+    "v3rho3",
+    "v3rho2sigma",
+    "v3rhosigma2",
+    "v3sigma3"
+   ],
+   "limit_columns_at_s0": []
+  },
+  {
+   "code": "GGA_X_B88",
+   "libxc_id": 106,
+   "libxc_name": "Becke 88",
+   "family": "gga",
+   "dens_threshold": 1e-15,
+   "sigma_threshold": 1.0000000000000027e-20,
+   "n_rho": 45,
+   "n_s": 21,
+   "file": "xc3_gga_x_b88.npy",
+   "shape": [
+    945,
+    6
+   ],
+   "columns": [
+    "rho",
+    "sigma",
+    "v3rho3",
+    "v3rho2sigma",
+    "v3rhosigma2",
+    "v3sigma3"
+   ],
+   "limit_columns_at_s0": [
+    "v3rhosigma2",
+    "v3sigma3"
+   ]
+  },
+  {
+   "code": "GGA_C_LYP",
+   "libxc_id": 131,
+   "libxc_name": "Lee, Yang & Parr",
+   "family": "gga",
+   "dens_threshold": 1e-14,
+   "sigma_threshold": 2.1544346900318888e-19,
+   "n_rho": 45,
+   "n_s": 21,
+   "file": "xc3_gga_c_lyp.npy",
+   "shape": [
+    945,
+    6
+   ],
+   "columns": [
+    "rho",
+    "sigma",
+    "v3rho3",
+    "v3rho2sigma",
+    "v3rhosigma2",
+    "v3sigma3"
+   ],
+   "limit_columns_at_s0": []
+  },
+  {
+   "code": "LDA_C_VWN_RPA",
+   "libxc_id": 8,
+   "libxc_name": "Vosko, Wilk & Nusair (VWN5_RPA)",
+   "family": "lda",
+   "dens_threshold": 1e-15,
+   "sigma_threshold": 1.0000000000000027e-20,
+   "n_rho": 45,
+   "n_s": 1,
+   "file": "xc3_lda_c_vwn_rpa.npy",
+   "shape": [
+    45,
+    2
+   ],
+   "columns": [
+    "rho",
+    "v3rho3"
+   ],
+   "limit_columns_at_s0": []
+  },
+  {
+   "code": "B3LYP",
+   "components": [
+    [
+     0.08,
+     "LDA_X"
+    ],
+    [
+     0.72,
+     "GGA_X_B88"
+    ],
+    [
+     0.19,
+     "LDA_C_VWN_RPA"
+    ],
+    [
+     0.81,
+     "GGA_C_LYP"
+    ]
+   ],
+   "family": "gga",
+   "dens_threshold": 1e-14,
+   "sigma_threshold": 2.1544346900318888e-19,
+   "n_rho": 45,
+   "n_s": 21,
+   "file": "xc3_b3lyp.npy",
+   "shape": [
+    945,
+    6
+   ],
+   "columns": [
+    "rho",
+    "sigma",
+    "v3rho3",
+    "v3rho2sigma",
+    "v3rhosigma2",
+    "v3sigma3"
+   ],
+   "limit_columns_at_s0": [
+    "v3rhosigma2",
+    "v3sigma3"
+   ]
+  }
+ ]
+}
