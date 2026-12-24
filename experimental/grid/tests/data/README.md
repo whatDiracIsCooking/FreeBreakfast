@@ -478,3 +478,79 @@ Each case of `cases` also has `name`, `z`, `coords_bohr`, `nao`, `naux` and
 `shells` (as the `ks` golden's). Header keys besides: `pyscf_version` (not
 compared), `libxc_version` (compared), `becke_scheme`, `gradient_scheme`,
 `cutoffs`. `tests/common/ks_scf.rs` reads all of it.
+
+### `ks_response`: `ks_response.json`, `ks_response_<name>_<functional>_{hessian,fixed_grid_hessian}.npy`
+
+The response of the `ks_scf` golden's SCFs at level 1: polarizabilities,
+singlet excitations and nuclear Hessians, written by
+`tools/grid/reference_ks_response.py`:
+
+```sh
+uv run --group tools python tools/grid/reference_ks_response.py          # rewrite the ks_response* files
+uv run --group tools python tools/grid/reference_ks_response.py --check  # compare
+```
+
+Either mode takes about ten minutes in two one-thread processes, most of it
+the 360 displaced SCFs and their gradients.
+
+**The systems** are `ks_scf`'s: its molecules, bases, functionals (by the
+same keys), SSF grid and cutoffs, at `level` 1 (`scf_file`). **No D is stored
+here**: every response is at `ks_scf_<name>_<functional>_level1_dm.npy`.
+
+**The files.** Each case of `cases` has `name`, `z`, `coords_bohr` and
+`responses`, one row per functional, in `lda_vwn`, `pbe`, `b3lyp` order:
+
+- `energy`: the total at the stored D, hartree; `ks_scf.json`'s.
+- `pairs`: the occupied-virtual pairs, the dimension of A and B.
+- `polarizability`: 3 × 3, a.u., `α_kl = −tr(r_k δD_l)` in the field
+  `h + E · r`, by a dense solve over A + B; symmetrised.
+- `tda`, `tddft`: the lowest singlet excitation energies, ascending,
+  hartree, by a dense diagonalization of A and of
+  `(A−B)^½ (A+B) (A−B)^½`. At least `min_states` (10) of each, and on to the
+  first gap over `multiplet_gap` (1e-4), so that no multiplet is cut; every
+  row has 10.
+- `hessian_file`: (3N, 3N) (`hessian_shape`), hartree/bohr², coordinate
+  `3 A + k`; element `[i, j]` is the derivative along j of the gradient's i.
+  It is **the five-point difference of the DF-RKS gradient** with
+  `grid_response` and `auxbasis_response`, at steps `hessian_step`
+  (2e-3 bohr) and twice it, the SCF reconverged and the grid rebuilt at
+  each. As differenced, not symmetrised.
+- `fixed_grid_hessian_file`: the same shape, PySCF's analytic Hessian
+  (`auxbasis_response` 2). **Never a reference for the Hessian**: at 2.14.0
+  `hessian.rks`'s `grid_response` covers the VV10 term alone, so its
+  semilocal part holds the points and weights fixed. It is what a Hessian
+  with the grid response left out should give.
+
+What the missing grid response is worth at level 1, `grid_response_gap`, the
+largest element of the difference of the two, hartree/bohr²:
+
+| | `lda_vwn` | `pbe` | `b3lyp` |
+|---|---|---|---|
+| water | 8.3e-2 | 4.4e-2 | 1.2e-1 |
+| formaldehyde | 8.3e-2 | 4.5e-2 | 1.2e-1 |
+| h2s | 1.4 | 3.9 | 3.7 |
+
+**A and B are over the fitted integrals.** PySCF's `tdscf.rhf.get_ab`
+transforms the exact four-index integrals even for a density-fitted SCF; on
+water under `pbe` that moves the ten lowest TDA energies by up to 3.9e-5
+hartree. The generator gives it the fitting's own transformation, and holds
+the result to PySCF's fitted response (`TDDFT.gen_vind`).
+
+**The checks**, each refused past its bar in `bars`; none is compared by
+`--check`, being rounding or a residual:
+
+- `ab_error`: A and B on a seeded random vector against that response,
+  relative, 1e-10; every one is within 8.3e-16.
+- `field_error`: the polarizability, every element, against the five-point
+  difference of the SCF's dipole in a field at `field_step` (1e-3 a.u.) and
+  twice it, 1e-5; every one is within 3.1e-7.
+- `asymmetry`, `translation`: the Hessian's largest `H − Hᵀ` and its rows'
+  largest sum over the atoms, 1e-6 (gradients good to 1e-9, times the
+  rule's 1.5 over the step); every one is within 5.8e-8. By hand on water
+  under `pbe`, half the step moves no element by more than 5.7e-8.
+
+`--check` holds `energy` to 1e-12 relative, the polarizabilities and the
+excitations to `bars.response` (1e-9, the dense eigensolve's rounding), the
+Hessians to `bars.hessian` (1e-6) and `bars.fixed_grid_hessian` (1e-8, the
+coupled-perturbed residual of 1e-10), and the rest as `reference.py`'s
+`--check` does. `tests/common/ks_response.rs` reads all of it.
