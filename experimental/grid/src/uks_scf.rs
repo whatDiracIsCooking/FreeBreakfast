@@ -43,12 +43,27 @@
 //! terms carry the whole of the grid's response. So the gradient is the
 //! derivative of the energy `uks` returns, not of the grid-free one, and its
 //! sum over the atoms is zero.
+//!
+//! **The polarizability** ([`polarizability`](crate::uks_scf::polarizability))
+//! is [`fb_host_scf::ucphf`]'s, the two spins' coupled-perturbed equations at
+//! the SCF's exchange fraction with
+//! [`UksKernel::apply`](crate::uks_kernel::UksKernel::apply) as their
+//! `SpinKernel`:
+//!
+//! ```text
+//! (ε_σa − ε_σi) U_σ,ai + C_σ,virᵀ (J[δD_α + δD_β] − x K[δD_σ] + f_σ[δD_α, δD_β]) C_σ,occ
+//!     = −C_σ,virᵀ r C_σ,occ.
+//! ```
+//!
+//! The grid stands still, as in [`crate::ks_scf`]'s.
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Result;
+use fb_host_scf::cphf;
 use fb_host_scf::hook::{UhfGradientHook, UhfHook};
 use fb_host_scf::rhf::{Options, core_hamiltonian};
+use fb_host_scf::ucphf;
 use fb_host_scf::uhf::{Uhf, uhf};
 use fb_host_scf::uhf_gradient::uhf_gradient;
 
@@ -58,6 +73,7 @@ use crate::ks_scf::{Gradient, nuclei};
 use crate::molecule::MolecularGrid;
 use crate::uks;
 use crate::uks_gradient;
+use crate::uks_kernel::UksKernel;
 use crate::xc::Functional;
 
 /// A converged open-shell Kohn-Sham SCF, [`crate::ks_scf::Rks`]'s
@@ -162,4 +178,21 @@ pub fn gradient(uks: &Uks) -> Result<Gradient> {
         terms: rest.terms,
         xc,
     })
+}
+
+/// The static dipole polarizability of a converged [`Uks`], both spins'
+/// response in it, `α[k][l] = ∂μ_k/∂E_l`, atomic units (module doc). Its
+/// error is first order in the SCF's and in the response's residual,
+/// `options.tolerance`.
+///
+/// # Errors
+///
+/// [`fb_host_scf::ucphf::polarizability`]'s: the SCF is not a minimum, or
+/// the equations did not converge.
+pub fn polarizability(uks: &Uks, options: &cphf::Options) -> Result<[[f64; 3]; 3]> {
+    let ao = Ao::new(&uks.basis);
+    let densities = [&uks.scf.alpha.density[..], &uks.scf.beta.density[..]];
+    let kernel = UksKernel::new(&uks.grid, &ao, densities, uks.functional);
+    let mut apply = |da: &[f64], db: &[f64]| kernel.apply([da, db]).into();
+    ucphf::polarizability(&uks.scf, &uks.basis, Some(&mut apply), options)
 }
