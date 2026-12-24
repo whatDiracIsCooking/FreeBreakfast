@@ -5,6 +5,7 @@
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Result;
+use fb_host_scf::hook::UhfGradientHook;
 use fb_host_scf::rhf_gradient::NuclearGradient;
 use fb_host_scf::uhf_gradient::uhf_gradient;
 
@@ -29,6 +30,7 @@ pub fn solvated_uhf_gradient(
 ) -> Result<NuclearGradient> {
     let term = solvent_gradient(pcm, &solvated.scf.density())?;
     let mut hook = |_: &[f64]| term.clone();
+    let hook = Some(UhfGradientHook::Total(&mut hook));
     let scf = &solvated.scf;
-    Ok(uhf_gradient(molecule, basis, aux, scf, Some(&mut hook)))
+    Ok(uhf_gradient(molecule, basis, aux, scf, hook))
 }

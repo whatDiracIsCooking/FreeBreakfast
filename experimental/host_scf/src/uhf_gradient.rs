@@ -3,33 +3,38 @@
 //! [`uhf_gradient`] is [`crate::rhf_gradient`]'s assembly over the two spin
 //! densities: the one-electron terms and the Coulomb `Γ` at the total
 //! density `D = D_α + D_β`, the exchange energy
-//! `−½ Σ_σ tr(D_σ K[D_σ])`, so its `Γ` and `Ω` one per spin at `x = ½`,
-//! summed before the one contraction, and the energy-weighted density
-//! `W = Σ_σ D_σ F_σ D_σ`. A closed shell's `D_σ = D / 2` gives the restricted
-//! `x = ¼` and `½ D F D` back.
+//! `−(x/2) Σ_σ tr(D_σ K[D_σ])`, `x` the fraction of exact exchange the SCF
+//! converged with ([`Uhf::exchange`]), so its `Γ` and `Ω` one per spin at a
+//! factor of `x/2`, summed before the one contraction, and the
+//! energy-weighted density `W = Σ_σ D_σ F_σ D_σ`. At `x = 0` neither `Γ` nor
+//! `Ω` of the exchange is built and its term is zero. A closed shell's
+//! `D_σ = D / 2` gives the restricted `x/4` and `½ D F D` back.
 //!
-//! The caller's term is the restricted one's ([`crate::hook`], "The
-//! gradient's term"), called with the total density, as [`crate::uhf::uhf`]
-//! calls a [`crate::hook::UhfHook::Total`]. An SCF at another exchange
-//! fraction than 1 is refused.
+//! The caller's term is a [`UhfGradientHook`] ([`crate::hook`], "The
+//! gradient's term"), of the total density or of the two spin densities, as
+//! the [`crate::hook::UhfHook`] the SCF ran with. `F_σ` holds that hook's
+//! `V_σ`, so `W` carries it spin by spin.
 
-use contracts::requires;
+use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::eq;
 
-use crate::hook::GradientHook;
+use crate::hook::UhfGradientHook;
 use crate::rhf_gradient::{NuclearGradient, System, sandwich};
 use crate::uhf::Uhf;
 
 /// The nuclear gradient of `scf`, [`crate::uhf::uhf`]'s of `molecule` in
-/// `basis` and `aux`; `hook` as [`crate::rhf_gradient::rhf_gradient`]'s, at
-/// the total density. Its error is first order in the SCF's residual.
+/// `basis` and `aux`, at the exchange fraction `scf` converged with. Its error
+/// is first order in the SCF's residual.
+///
+/// `hook` is called once, with the converged densities: the derivative of
+/// whatever the SCF ran with beside [`crate::rhf::core_hamiltonian`]
+/// ([`crate::hook`]'s contract), `None` if nothing.
 ///
 /// # Panics
 ///
 /// If `hook` returns another length than `3 natoms`.
-#[requires(eq!(scf.exchange, 1.0), "the UHF's gradient takes the whole exact exchange alone")]
 #[debug_requires(eq!(scf.fit.nao(), basis.nao_sphe() as usize), "basis is the SCF's")]
 #[debug_requires(eq!(scf.fit.naux(), aux.nao_sphe() as usize), "aux is the SCF's")]
 #[debug_requires(eq!(basis.natoms(), molecule.natoms()), "basis is placed on the molecule")]
@@ -39,7 +44,7 @@ pub fn uhf_gradient(
     basis: &BasisSet,
     aux: &BasisSet,
     scf: &Uhf,
-    hook: Option<&mut GradientHook<'_>>,
+    hook: Option<UhfGradientHook<'_>>,
 ) -> NuclearGradient {
     let density = scf.density();
     let spins = [&scf.alpha, &scf.beta];
@@ -58,6 +63,9 @@ pub fn uhf_gradient(
     };
     let exchanged = spins.map(|spin| spin.density.as_slice());
     system
-        .gradient(&density, &weighted, &exchanged, 0.5)
-        .with_hook(hook, &density)
+        .gradient(&density, &weighted, &exchanged, 0.5 * scf.exchange)
+        .with_term(hook.map(|hook| match hook {
+            UhfGradientHook::Total(hook) => hook(&density),
+            UhfGradientHook::Spin(hook) => hook(&scf.alpha.density, &scf.beta.density),
+        }))
 }

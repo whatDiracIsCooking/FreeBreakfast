@@ -104,7 +104,7 @@ against PySCF or a finite difference.
 | `Uhf::density` | — | `D_α + D_β` | — |
 | `uhf(molecule, basis, aux, core, hook, &options)` | `rhf`'s, the molecule at its own multiplicity, `Option<UhfHook>` | `Result<Uhf>` | as `rhf`; Err `config` if the electrons and the multiplicity do not fit |
 | **`uhf_gradient`** | | | `tests/uhf_gradient.rs` |
-| `uhf_gradient(molecule, basis, aux, &scf, hook)` | a `Uhf` at `exchange` 1, else as `rhf_gradient` | `NuclearGradient` | as `rhf_gradient`; panics at another fraction |
+| `uhf_gradient(molecule, basis, aux, &scf, hook)` | a `Uhf` over `core_hamiltonian`, `Option<UhfGradientHook>` | `NuclearGradient` | as `rhf_gradient` |
 | **`hook`** | | | `tests/hook.rs`, `tests/hook_gradient.rs`, `tests/hook_hessian.rs` |
 | `Hook<'a>` | `dyn FnMut(&[f64]) -> (Vec<f64>, f64)` | the callee's type ("The hook's contract") | — |
 | `SpinHook<'a>` | `dyn FnMut(&[f64], &[f64]) -> (Vec<f64>, Vec<f64>, f64)` | the callee's type of a term of `(D_α, D_β)` ("The hook's contract") | — |
@@ -114,6 +114,8 @@ against PySCF or a finite difference.
 | `Embedding::new(basis, molecule, charges)` | `fb_integrals_host`'s `PointCharge`s | the charges' potential and their energy with the nuclei | — |
 | `Embedding::hook()` | — | `fixed(potential, nuclear)` | as `fixed` |
 | `GradientHook<'a>` | `dyn FnMut(&[f64]) -> Vec<f64>` | the callee's type of the gradient's term ("The hook's contract") | — |
+| `SpinGradientHook<'a>` | `dyn FnMut(&[f64], &[f64]) -> Vec<f64>` | the callee's type of a `SpinHook`'s term of the gradient, from `(D_α, D_β)` | — |
+| `UhfGradientHook<'a>` | `Total(&mut GradientHook)` or `Spin(&mut SpinGradientHook)` | what `uhf_gradient` takes | — |
 | `embedding_gradient(basis, molecule, charges, d)` | the charges, held fixed, and `D` | `Embedding`'s `∂E_term/∂R`, `3 natoms` | contract the basis is placed on the molecule, `D`'s size |
 | `HessianTerm` | — | `second` (`3N × 3N`), `potentials` (`3N` matrices `∂V/∂R_x`, `nao × nao`), at `D` held fixed | — |
 | `HessianHook<'a>` | `term` (`&mut dyn FnMut(&[f64]) -> HessianTerm`), `kernel` (`Option<&mut Kernel>`) | the callee's Hessian terms ("The hook's contract") | — |
@@ -159,9 +161,10 @@ The rules are the same, with `V_σ = ∂E_term/∂D_σ` at the other spin's
 density held fixed.
 
 Its term of the nuclear gradient is a second closure, a `GradientHook` passed
-to `rhf_gradient` or `uhf_gradient`: called once with the converged `D` (the
-total one), it returns `∂E_term/∂R` at that `D` held fixed, added as it
-stands. That is the whole derivative if `V = ∂E_term/∂D` and the term's own
+to `rhf_gradient`: called once with the converged `D`, it returns
+`∂E_term/∂R` at that `D` held fixed, added as it stands. `uhf_gradient`
+takes a `UhfGradientHook`: `Total`, the same closure at `D_α + D_β`, or
+`Spin`, a closure of `(D_α, D_β)`, both held fixed. That is the whole derivative if `V = ∂E_term/∂D` and the term's own
 variables are stationary or their response is in the number; both are the
 callee's.
 
@@ -231,7 +234,7 @@ container, 4 vCPU Intel Xeon @ 2.30GHz, nothing else running on it
 | `tests/hook_hessian.rs` | 4 | formaldehyde | 17.46 s |
 | `tests/cphf.rs` | 5 | formaldehyde | 6.84 s |
 | `tests/uhf.rs` | 5 | formaldehyde, as a singlet | 0.8 s |
-| `tests/uhf_gradient.rs` | 3 | formaldehyde, as a singlet; methylene | 2.04 s |
+| `tests/uhf_gradient.rs` | 5 | formaldehyde, as a singlet; methylene | 7.4 s |
 
 Release was no faster than debug at milestone 108: the debug
 profile already optimizes (`## Running it`), so a dependent may test in
@@ -1015,10 +1018,10 @@ either spin's orbitals, zero at the converged ones. One run is 0.10 to
 `uhf_gradient(molecule, basis, aux, &scf, hook) -> NuclearGradient`:
 `rhf_gradient`'s assembly over the two spin densities. The one-electron terms
 and the Coulomb `Γ` are at the total density, the exchange's `Γ` is summed
-over the spins, `−Σ_σ D_σ C_P D_σ`, before the one contraction, and
-`W = Σ_σ D_σ F_σ D_σ`. The hook's term is the restricted one, called with the
-total density. A `Uhf` at another exchange fraction than 1 is refused by a
-panic.
+over the spins, `−x Σ_σ D_σ C_P D_σ`, before the one contraction, and
+`W = Σ_σ D_σ F_σ D_σ`. `x` is the `Uhf`'s own exchange fraction; at 0 neither
+`Γ` nor `Ω` of the exchange is built. The hook is a `UhfGradientHook`, called
+once: `Total` with the total density, or `Spin` with `(D_α, D_β)`.
 
 **The checks** (`tests/uhf_gradient.rs`, at SCFs converged to 1e-10, against
 `reference/uhf_gradient.py`, PySCF's with the fitting set's response, 1.2 s;
@@ -1030,11 +1033,13 @@ hartree/bohr):
 | hydroxyl | 0.009094 | 1.2e-10 | 1.6e-11 | 0.12 s |
 | methylene, embedded | 0.010352 | 1.2e-10 | — | — |
 
-On every closed-shell molecule at a singlet it is `rhf_gradient` to 2.2e-14
-(formaldehyde; the bar is 1e-9). The difference is `rhf_gradient`'s
+On every closed-shell molecule at a singlet it is `rhf_gradient` at x = 1 and
+0.2 (the bar is 1e-9). Methylene at x = 0.2 and 0, and at 0.2 with the charges
+seen by the α electrons alone through the spin hooks, is held to the same
+difference and bar. The difference is `rhf_gradient`'s
 five-point one (the three-point one's truncation is 2.0e-7 on methylene), the
 times debug. The net force and torque are 1.3e-14 at worst, printed. The test
-file is 7.5 s.
+file is 7.4 s.
 
 ### `hook`
 

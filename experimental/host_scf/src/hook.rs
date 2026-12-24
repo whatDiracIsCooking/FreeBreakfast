@@ -67,6 +67,13 @@
 //!   way: `rhf_gradient` differentiates `T + V` alone.
 //!   [`embedding_gradient`] is [`Embedding`]'s.
 //!
+//! [`crate::uhf_gradient::uhf_gradient`] takes a [`UhfGradientHook`], of the
+//! same kind as the SCF's [`UhfHook`]: `Total`, the [`GradientHook`] above at
+//! `D_α + D_β`, or `Spin`, a [`SpinGradientHook`], called once with
+//! `(D_α, D_β)`, its `∂E_term/∂R` at **both held fixed**. The rules are the
+//! same, `V_σ = ∂E_term/∂D_σ` reaching the overlap term through
+//! `W = Σ_σ D_σ F_σ D_σ`.
+//!
 //! **The Hessian's terms.** [`crate::rhf_hessian::rhf_hessian`] takes the
 //! same caller's [`HessianHook`], three parts of one energy:
 //!
@@ -131,6 +138,21 @@ pub enum UhfHook<'a> {
 /// that `D` held fixed, `3 natoms` values; the module's documentation ("The
 /// gradient's term") is the contract.
 pub type GradientHook<'a> = dyn FnMut(&[f64]) -> Vec<f64> + 'a;
+
+/// A [`SpinHook`]'s part of the gradient: from the converged `D_α` and
+/// `D_β`, in that order, `∂E_term/∂R` at both held fixed, `3 natoms` values;
+/// the module's documentation ("The gradient's term") is the contract.
+pub type SpinGradientHook<'a> = dyn FnMut(&[f64], &[f64]) -> Vec<f64> + 'a;
+
+/// The term an unrestricted gradient takes, of the kind of the SCF's
+/// [`UhfHook`]; the module's documentation ("The gradient's term") is the
+/// contract.
+pub enum UhfGradientHook<'a> {
+    /// A term of the total density `D_α + D_β`.
+    Total(&'a mut GradientHook<'a>),
+    /// A term of the two spin densities.
+    Spin(&'a mut SpinGradientHook<'a>),
+}
 
 /// The term's parts of the Hessian at the converged `D` held fixed; the
 /// module's documentation ("The Hessian's terms") is the contract.

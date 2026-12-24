@@ -63,13 +63,9 @@ pub struct NuclearGradient {
 }
 
 impl NuclearGradient {
-    /// Adds the `hook`'s term at `density`, if there is one.
-    pub(crate) fn with_hook(
-        mut self,
-        hook: Option<&mut GradientHook<'_>>,
-        density: &[f64],
-    ) -> NuclearGradient {
-        self.hook = hook.map(|hook| hook(density));
+    /// Adds the hook's `term`, if there is one.
+    pub(crate) fn with_term(mut self, term: Option<Vec<f64>>) -> NuclearGradient {
+        self.hook = term;
         if let Some(term) = &self.hook {
             assert_eq!(term.len(), self.total.len(), "the hook's term is 3 natoms");
             for (total, term) in self.total.iter_mut().zip(term) {
@@ -116,7 +112,7 @@ pub fn rhf_gradient(
             &[&scf.density],
             0.25 * scf.exchange,
         )
-        .with_hook(hook, &scf.density)
+        .with_term(hook.map(|hook| hook(&scf.density)))
 }
 
 /// What every DF-SCF gradient on one geometry reads.
