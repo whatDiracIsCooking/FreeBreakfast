@@ -217,6 +217,43 @@ too, so the port does not wait for a prototype's total (#6081).
   removes; and a frame that moves with the atoms adds its own derivative to
   every gradient and Hessian term. The frame stays the laboratory's.
 
+### The third round (#6395)
+
+Milestone 128 takes up what the second round left out: the total Hessian,
+SMD's derivatives, dynamics, Kohn-Sham, and the averaged field at unequal
+and dynamic weights and under NEVPT2. The table's checks and errors are the
+verdict's to fill (#6418); until then each module's section has its own.
+
+| Module | What | Issue |
+|--------|------|-------|
+| **The total Hessian** | | |
+| [`total_hessian`](#total_hessian) | The total nuclear Hessian of the solvated DF-RHF | #6396 |
+| [`stationary`](#stationary) | Relaxed geometries and harmonic frequencies in solvent | #6404 |
+| **SMD's derivatives** | | |
+| [`smd_gradient`](#smd_gradient) | SMD's total energy and its nuclear gradient | #6397 |
+| [`cds_hessian`](#cds_hessian) | The second derivative of `cds` | #6398 |
+| [`smd_hessian`](#smd_hessian) | SMD's total nuclear Hessian | #6405 |
+| **Dynamics** | | |
+| [`dynamics`](#dynamics) | Velocity Verlet on the solvated surface | #6399 |
+| **Kohn-Sham** | | |
+| [`ks`](#ks) | The solvated DF-RKS energy | #6400 |
+| [`ks_gradient`](#ks_gradient) | The total nuclear gradient of the solvated DF-RKS | #6406 |
+| [`ks_response`](#ks_response) | The solvent's and the functional's kernel together, and the polarizability | #6407 |
+| [`excitations`](#excitations) | Singlet TDA and TDDFT energies in solvent, and the state-specific correction | #6410 |
+| [`ks_hessian`](#ks_hessian) | The total nuclear Hessian of the solvated DF-RKS | #6411 |
+| **The averaged field, in [`casscf/`](casscf/README.md)** | | |
+| `casscf/unequal` | A root's gradient and a coupling at unequal fixed weights | #6401 |
+| `casscf/dynamic` | The dynamically weighted CASSCF converged in its own averaged field | #6402 |
+| `casscf/dynamic_gradient` | A root's gradient under dynamic weights | #6408 |
+| `casscf/dynamic_coupling` | The coupling under dynamic weights | #6412 |
+| `casscf/nevpt2` | SC- and PC-NEVPT2 energies over the averaged field's Hamiltonian | #6403 |
+| `casscf/nevpt2_response` | The correlation density in the field's source, on relaxed dipoles | #6409 |
+| `casscf/nevpt2_gradient` | NEVPT2's nuclear gradient | #6413 |
+| `casscf/qd_nevpt2` | QD-NEVPT2 energies and relaxed dipoles | #6414 |
+| `casscf/qd_nevpt2_gradient` | QD-NEVPT2's nuclear gradient | #6415 |
+| `casscf/qd_nevpt2_coupling` | The coupling of two QD-NEVPT2 states | #6416 |
+| `casscf/dw_qd_nevpt2` | QD-NEVPT2's gradient under dynamic weights | #6417 |
+
 ### The port plan
 
 | Piece | Where it lands | On what | Waits on | Issue |
@@ -456,7 +493,7 @@ optimized (`Cargo.toml`'s profiles, host_scf's), its contracts on.
 ## The modules
 
 `src/lib.rs`, `Cargo.toml` and `Cargo.lock` are fixed for each round by its
-first issue (#5665, #5896). Each module below fills its own
+first issue (#5665, #5896, #6395). Each module below fills its own
 `src/<module>.rs`, its test, its generator and its section here; the line
 under a second-round module's row is what it measured.
 
@@ -513,6 +550,17 @@ under a second-round module's row is what it measured.
 | | 3.1e-11 of the difference, 8.1e-17 of PySCF, on the three molecules (hartree/bohr) | |
 | `frame` | The Lebedev directions under a rotation, and the energy's spread over orientations | #5924 |
 | | atoms and frame turned together: `G` to 1.8e-15; the atoms alone: 5 to 17 μEh of range at 110 points, 2 to 3 at 302 | |
+| `total_hessian` | The total nuclear Hessian of the solvated DF-RHF | #6396 |
+| `stationary` | Relaxed geometries and harmonic frequencies in solvent | #6404 |
+| `smd_gradient` | SMD's total energy and its nuclear gradient | #6397 |
+| `cds_hessian` | The second derivative of `cds` | #6398 |
+| `smd_hessian` | SMD's total nuclear Hessian | #6405 |
+| `dynamics` | Velocity Verlet on the solvated surface | #6399 |
+| `ks` | The solvated DF-RKS energy | #6400 |
+| `ks_gradient` | The total nuclear gradient of the solvated DF-RKS | #6406 |
+| `ks_response` | The solvent's and the functional's kernel together, and the polarizability | #6407 |
+| `excitations` | Singlet TDA and TDDFT energies in solvent, and the state-specific correction | #6410 |
+| `ks_hessian` | The total nuclear Hessian of the solvated DF-RKS | #6411 |
 
 ### The molecules, the solvents and the harness
 
@@ -1734,3 +1782,47 @@ At 302 points that is under 4 μEh of a `G` of 4 to 9 mEh. The error the
 count itself makes is larger and of one sign, so no choice of frame removes
 it: from 110 to 590 points at rest, water's `G` falls by 58 μEh, h2s's by 40
 and formaldehyde's by 13.
+
+### `total_hessian`
+
+Not built yet (#6396).
+
+### `stationary`
+
+Not built yet (#6404).
+
+### `smd_gradient`
+
+Not built yet (#6397).
+
+### `cds_hessian`
+
+Not built yet (#6398).
+
+### `smd_hessian`
+
+Not built yet (#6405).
+
+### `dynamics`
+
+Not built yet (#6399).
+
+### `ks`
+
+Not built yet (#6400).
+
+### `ks_gradient`
+
+Not built yet (#6406).
+
+### `ks_response`
+
+Not built yet (#6407).
+
+### `excitations`
+
+Not built yet (#6410).
+
+### `ks_hessian`
+
+Not built yet (#6411).

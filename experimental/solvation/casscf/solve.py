@@ -11,7 +11,8 @@ without the solvent's kernel, unless `newton` is asked for it: the gradient
 is exact either way, so the point is the same.
 
 **The points.** Run as a script this writes, for each of `common.CASES`
-under each method in water, `data/<case>_<method>.json`: each root's `E_I`
+and `common.SKEWED` (or the cases named as arguments) under each method in
+water, `data/<case>_<method>.json`: each root's `E_I`
 (`energies`), `g_I` (`field_energies`), their sum (`totals`) and the penalty
 `g_I - G(D_I)` (`penalties`), `G(Dbar)` (`solvation`) and `E_SA` (`energy`),
 hartree; and beside it `_mo.npy` (AO x MO), `_ci.npy` (alpha x beta x root,
@@ -181,8 +182,8 @@ def record(functional: field.Functional, point: field.Point) -> dict:
 
 @functools.cache
 def harness(name: str, key: str) -> tuple[field.Functional, field.Point]:
-    """The written point of `CASES[name]` under method `key`."""
-    functional = field.Functional.of(common.CASES[name], dict(common.METHODS)[key])
+    """The written point of `common.case(name)` under method `key`."""
+    functional = field.Functional.of(common.case(name), dict(common.METHODS)[key])
     stem = common.DATA / f"{name}_{key}"
     mo, ci = (np.load(f"{stem}_{part}.npy") for part in ("mo", "ci"))
     return functional, functional.at(mo, list(np.moveaxis(ci, -1, 0)))
@@ -190,7 +191,8 @@ def harness(name: str, key: str) -> tuple[field.Functional, field.Point]:
 
 def main() -> int:
     start = time.perf_counter()
-    for name, case in common.CASES.items():
+    for name in sys.argv[1:] or [*common.CASES, *common.SKEWED]:
+        case = common.case(name)
         for key, method in common.METHODS:
             functional = field.Functional.of(case, method)
             point = solve(functional, common.vacuum(name).state["mo"])
