@@ -33,6 +33,15 @@
 //! `Gradient::atoms` holds each atom's orbital-centre derivatives plus the
 //! aux derivatives of the aux shells that name it.
 //!
+//! **The operator.** [`contract_gamma_with`] takes a
+//! [`three_center::Operator`](crate::three_center::Operator): the
+//! derivatives act on the pair's expansion and on the Hermite order, so
+//! only the Hermite Coulomb table knows it. [`contract_metric_with`] is
+//! the fitting metric's own derivative under one, `Σ_PQ M_PQ ∂(P|Q)/∂R`,
+//! for the gradient of a fit in that operator: the same loop over the
+//! pairs of an aux shell `P` and the constant function 1, a shell of l = 0
+//! and exponent 0, whose derivative is 0.
+//!
 //! **The tasks.** One rayon task per shell pair `A >= B`, each its own
 //! partial result, summed in the shell order afterwards, so no result
 //! depends on the thread count. No pair is screened.
@@ -43,12 +52,14 @@ use contracts::debug_requires;
 use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::primitives::lower_index;
 use fb_core::{eq, le};
+use fb_integrals_host::df_metric_gradient::metric_gradient;
 use rayon::prelude::*;
 
 use crate::three_center::boys::MAX_ORDER;
 use crate::three_center::{
-    AUX_MAX_MOMENTUM, HermiteCoulomb, MAX_MOMENTUM, PrimitivePair, ShellData, aux_hermite,
-    hermite_expansion, hermite_indices, highest_momentum, norm2, pair_count, sub, to_harmonics,
+    AUX_MAX_MOMENTUM, HermiteCoulomb, MAX_MOMENTUM, Operator, PrimitivePair, ShellData,
+    aux_hermite, hermite_expansion, hermite_indices, highest_momentum, norm2, pair_count, sub,
+    to_harmonics,
 };
 
 // A derivative's triple asks the Boys function for order `la + lb + lc + 1`.
@@ -106,7 +117,15 @@ pub fn contract_product(
     c: &[f64],
 ) -> Gradient {
     let n = basis.nao_sphe() as usize;
-    contract(basis, aux, aux_atoms, product_rows(density, n, c))
+    let sets = Sets::new(basis, aux, 1);
+    contract(
+        &sets,
+        &sets.shell_pairs(),
+        &atoms_of(basis),
+        basis.natoms() as usize,
+        aux_atoms,
+        product_rows(density, n, c),
+    )
 }
 
 /// `Σ_k,P Γ_kP ∂(k|P)/∂R` over the packed pairs `k = lower_index(μ, ν)`,
@@ -132,8 +151,75 @@ pub fn contract_gamma(
     aux_atoms: &[Option<usize>],
     gamma: &[f64],
 ) -> Gradient {
-    let naux = aux.nao_sphe() as usize;
-    contract(basis, aux, aux_atoms, packed_rows(gamma, naux))
+    contract_gamma_with(basis, aux, aux_atoms, Operator::Coulomb, gamma)
+}
+
+/// [`contract_gamma`] of the integrals under `operator`: at
+/// [`Operator::Coulomb`] the same values to the bit.
+#[debug_requires(le!(highest_momentum(basis), MAX_MOMENTUM), "no orbital shell is past g")]
+#[debug_requires(le!(highest_momentum(aux), AUX_MAX_MOMENTUM), "no aux shell is past l = 8")]
+#[debug_requires(operator.is_valid(), "ω is finite and above 0")]
+#[debug_requires(le!(1, basis.natoms()), "the orbital set is grouped by atom")]
+#[debug_requires(eq!(aux_atoms.len(), aux.nshells() as usize), "one atom or none per aux shell")]
+#[debug_requires(
+    le!(atom_bound(aux_atoms), basis.natoms() as usize),
+    "every aux atom is one of the molecule's"
+)]
+#[debug_requires(
+    eq!(gamma.len(), pair_count(basis.nao_sphe() as usize) * aux.nao_sphe() as usize),
+    "gamma is npairs × naux"
+)]
+#[must_use]
+pub fn contract_gamma_with(
+    basis: &BasisSet,
+    aux: &BasisSet,
+    aux_atoms: &[Option<usize>],
+    operator: Operator,
+    gamma: &[f64],
+) -> Gradient {
+    let sets = Sets::new(basis, aux, 1).under(operator);
+    contract(
+        &sets,
+        &sets.shell_pairs(),
+        &atoms_of(basis),
+        basis.natoms() as usize,
+        aux_atoms,
+        packed_rows(gamma, sets.naux),
+    )
+}
+
+/// `Σ_PQ M_PQ ∂(P|Q)/∂R` of the metric under `operator` over the placed
+/// `aux`, `3 natoms` values at `3 A + k`, for the column-major
+/// `naux × naux` `m`, of which `(M + Mᵀ) / 2` alone enters. At
+/// [`Operator::Coulomb`] it is
+/// `fb_integrals_host::df_metric_gradient::metric_gradient`, that
+/// function's own values.
+#[debug_requires(le!(highest_momentum(aux), AUX_MAX_MOMENTUM), "no aux shell is past l = 8")]
+#[debug_requires(operator.is_valid(), "ω is finite and above 0")]
+#[debug_requires(le!(1, aux.natoms()), "the aux set is placed on a molecule")]
+#[debug_requires(eq!(m.len(), (aux.nao_sphe() as usize).pow(2)), "m is naux × naux")]
+#[must_use]
+pub fn contract_metric_with(aux: &BasisSet, operator: Operator, m: &[f64]) -> Vec<f64> {
+    if operator == Operator::Coulomb {
+        return metric_gradient(aux, m);
+    }
+    let sets = Sets::metric(aux).under(operator);
+    let naux = sets.naux;
+    let one = sets.aux.len();
+    let pairs: Vec<(usize, usize)> = (0..one).map(|sp| (sp, one)).collect();
+    let atoms = atoms_of(aux);
+    let mut orbital_atoms = atoms.clone();
+    orbital_atoms.push(None);
+    let gamma = |p: usize, _| (1.0, &m[p * naux..(p + 1) * naux]);
+    contract(
+        &sets,
+        &pairs,
+        &orbital_atoms,
+        aux.natoms() as usize,
+        &atoms,
+        gamma,
+    )
+    .atoms
 }
 
 /// The product form's `Γ_kP = s row[P]`, `(s, row)` per `(μ, ν)`, `ν <= μ`:
@@ -179,19 +265,19 @@ pub(crate) fn orbital_atoms(basis: &BasisSet) -> Vec<usize> {
         .collect()
 }
 
-/// The derivative contracted with `Γ_kP = s row[P]`, `(s, row) =
-/// gamma(μ, ν)` for `ν <= μ`.
+/// The derivative over the shell `pairs` contracted with `Γ_kP = s row[P]`,
+/// `(s, row) = gamma(μ, ν)`, `μ` and `ν` functions of a pair's first and
+/// second shell (`ν <= μ` within one shell), folded to `natoms` atoms by
+/// each orbital and each aux shell's.
 fn contract<'g>(
-    basis: &BasisSet,
-    aux: &BasisSet,
+    sets: &Sets,
+    pairs: &[(usize, usize)],
+    orbital_atoms: &[Option<usize>],
+    natoms: usize,
     aux_atoms: &[Option<usize>],
     gamma: impl Fn(usize, usize) -> (f64, &'g [f64]) + Sync,
 ) -> Gradient {
-    let sets = Sets::new(basis, aux, 1);
-    let natoms = basis.natoms() as usize;
-    let orbital_atoms = orbital_atoms(basis);
     let naux = sets.naux;
-    let pairs = sets.shell_pairs();
     let partials: Vec<PairGradient> = pairs
         .par_iter()
         .map_init(
@@ -205,7 +291,9 @@ fn contract<'g>(
     };
     for (&(sa, sb), partial) in pairs.iter().zip(&partials) {
         for (shell, part) in [(sa, partial.a), (sb, partial.b)] {
-            let atom = orbital_atoms[shell];
+            let Some(atom) = orbital_atoms[shell] else {
+                continue;
+            };
             for (g, x) in gradient.atoms[3 * atom..3 * atom + 3].iter_mut().zip(part) {
                 *g += x;
             }
@@ -253,6 +341,8 @@ pub(crate) struct Sets {
     table_order: usize,
     /// For each Hermite order `la + lb + up`, its indices.
     hermite: Vec<Vec<[usize; 3]>>,
+    /// The two-electron operator.
+    operator: Operator,
 }
 
 /// The buffers one task's pairs reuse.
@@ -309,12 +399,44 @@ impl Sets {
             up,
             table_order: 2 * lo + up + la,
             hermite: (0..=2 * lo + up).map(hermite_indices).collect(),
+            operator: Operator::Coulomb,
         }
+    }
+
+    /// The sets of the metric's first derivatives: `aux`'s shells, and the
+    /// constant function 1 past them, as the orbital ones.
+    fn metric(aux: &BasisSet) -> Sets {
+        let la = highest_momentum(aux);
+        let shells = ShellData::all(aux);
+        let mut orbital = shells.clone();
+        orbital.push(ShellData {
+            l: 0,
+            center: [0.0; 3],
+            primitives: vec![(0.0, 1.0)],
+            offset: 0,
+            nsph: 1,
+        });
+        Sets {
+            orbital,
+            aux: shells,
+            views: (0..=la as i32).map(SolidHarmonics::new).collect(),
+            naux: aux.nao_sphe() as usize,
+            up: 1,
+            table_order: 2 * la + 1,
+            hermite: (0..=la + 1).map(hermite_indices).collect(),
+            operator: Operator::Coulomb,
+        }
+    }
+
+    /// The sets under `operator`; [`Sets::new`]'s are the Coulomb one's.
+    pub(crate) fn under(mut self, operator: Operator) -> Sets {
+        self.operator = operator;
+        self
     }
 
     pub(crate) fn scratch(&self) -> Scratch {
         Scratch {
-            table: HermiteCoulomb::new(self.table_order),
+            table: HermiteCoulomb::new(self.table_order).under(self.operator),
             ..Scratch::default()
         }
     }
