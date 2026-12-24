@@ -127,6 +127,7 @@ mod nevpt2_cubic_qd_equal_total_device;
 mod nevpt2_cubic_qd_equal_zc_device;
 mod nevpt2_cubic_qd_n_share_device;
 mod nevpt2_cubic_qd_pairs_share_device;
+mod nevpt2_cubic_qd_solve_device;
 mod nevpt2_cubic_qd_source_device;
 mod nevpt2_cubic_qd_unequal_b_device;
 mod nevpt2_cubic_qd_unequal_b_shares_device;
