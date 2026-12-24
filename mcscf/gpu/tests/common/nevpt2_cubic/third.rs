@@ -17,11 +17,11 @@
 //! - **The first** ([`path_first`]): the central difference of L along
 //!   (d, x^d) at the same steps, the NEVPT2 nuclear gradient along d, L
 //!   being stationary in the parameters and the multipliers.
-//! - **Along κ_nr alone** ([`terms_at_nr`], [`path_third_nr`],
-//!   [`path_first_nr`]): the same with x^d's κ_oo dropped and the
-//!   multipliers' terms in the CASSCF cubic's global form
-//!   (`b::evaluate_global_nr`), the path `cas_parts::groups`' parts are
-//!   along.
+//! - **Along κ_nr alone** ([`terms_at_nr`], [`terms_at_nr_own`], each
+//!   through [`third_by`] and [`first_by`]): the same with x^d's κ_oo
+//!   dropped, the multipliers' terms in the CASSCF cubic's global form,
+//!   the path `cas_parts::groups`' parts are along, or in the own frame
+//!   (`b::evaluate_nr`).
 //! - **One evaluation's rounding** ([`rounding`]): 64 ε of each term's
 //!   scale, |E_cas| and |E_corr| for the energies, |E_cas| (the Fock's and
 //!   H₀'s) times the multiplier's 1-norm for the contractions, L's the sum.
@@ -56,7 +56,16 @@ pub fn terms_at(p: &Point, r: &[f64]) -> [f64; 6] {
 /// # Panics
 /// If the plan fails.
 pub fn terms_at_nr(p: &Point, r: &[f64]) -> [f64; 6] {
-    let mut got = b::evaluate_global_nr(&[p], (1.0, r), point::PC_FLOOR);
+    let mut got = b::evaluate_nr(&[p], (1.0, r), point::PC_FLOOR, b::Frame::Global);
+    got.pop().expect("one evaluation").terms
+}
+
+/// [`terms_at`] along κ_nr alone, in the own frame.
+///
+/// # Panics
+/// If the plan fails.
+pub fn terms_at_nr_own(p: &Point, r: &[f64]) -> [f64; 6] {
+    let mut got = b::evaluate_nr(&[p], (1.0, r), point::PC_FLOOR, b::Frame::Own);
     got.pop().expect("one evaluation").terms
 }
 
@@ -90,16 +99,11 @@ pub fn path_third(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> Third {
     third_by(p, dirs, h, terms_at)
 }
 
-/// [`path_third`] along κ_nr alone ([`terms_at_nr`]).
+/// [`path_third`] over the evaluation `at`.
 ///
 /// # Panics
-/// [`terms_at_nr`]'s.
-pub fn path_third_nr(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> Third {
-    third_by(p, dirs, h, terms_at_nr)
-}
-
-/// [`path_third`]'s body over the evaluation `at`.
-fn third_by(
+/// `at`'s.
+pub fn third_by(
     p: &Point,
     (a, b, c): (&[f64], &[f64], &[f64]),
     h: f64,
@@ -136,16 +140,11 @@ pub fn path_first(p: &Point, d: &[f64], h: f64) -> [f64; 3] {
     first_by(p, d, h, terms_at)
 }
 
-/// [`path_first`] along κ_nr alone ([`terms_at_nr`]).
+/// [`path_first`] over the evaluation `at`.
 ///
 /// # Panics
-/// [`terms_at_nr`]'s.
-pub fn path_first_nr(p: &Point, d: &[f64], h: f64) -> [f64; 3] {
-    first_by(p, d, h, terms_at_nr)
-}
-
-/// [`path_first`]'s body over the evaluation `at`.
-fn first_by(p: &Point, d: &[f64], h: f64, at: fn(&Point, &[f64]) -> [f64; 6]) -> [f64; 3] {
+/// `at`'s.
+pub fn first_by(p: &Point, d: &[f64], h: f64, at: fn(&Point, &[f64]) -> [f64; 6]) -> [f64; 3] {
     RUNGS.map(|k| {
         let s = k * h;
         let l = |s: f64| at(p, &d.iter().map(|x| s * x).collect::<Vec<f64>>())[0];

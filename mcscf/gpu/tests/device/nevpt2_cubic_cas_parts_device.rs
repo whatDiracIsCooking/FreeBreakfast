@@ -11,6 +11,13 @@
 //! the rows' recorded bars and the k = 3 array's, contracted. Both sides
 //! are along (κ_nr, c), the multipliers' terms in the global form.
 //!
+//! **The frame check**: `multiplier_z` at ½ λ_M^C
+//! (`cas_parts::frame_multipliers` at the tangents' κ_nr^C, the
+//! Lagrangian's Z and the root), contracted along the same triples,
+//! against `third_nr_own` less `third_nr`'s orbital and ci rows, Ψ^nr's
+//! own frame less the global form at the same evaluations, within twice
+//! the sum of both arrays' bars.
+//!
 //! Slow: `nevpt2_cubic_third_nr_device`'s fast case is the harness's.
 
 #![allow(
@@ -21,6 +28,7 @@
 
 use std::sync::Mutex;
 
+use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
@@ -32,6 +40,7 @@ use fb_mcscf::derivative::Point as DerivativePoint;
 use fb_mcscf::df_cubic::{self, K2Inputs, K2Spans, K10Spans};
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::nevpt2::cubic::cas_parts;
+use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::common;
 
@@ -42,8 +51,9 @@ use common::reference_point::{self, GAUGE};
 use common::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 use super::nevpt2_cubic_multiplier_gcas_device::download_part;
+use super::nevpt2_cubic_multiplier_z_device as multiplier_z;
 use super::nevpt2_cubic_straight_device::{TRIPLES, directions};
-use super::nevpt2_cubic_third_device::{THIRD_NR, rows};
+use super::nevpt2_cubic_third_device::{THIRD_NR, THIRD_NR_OWN, rows};
 
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];
@@ -371,5 +381,84 @@ fn cas_and_z_terms_with_k3_are_the_nr_paths_third_sc_and_pc() {
             "{contraction:?}: done in {:.1} s",
             start.elapsed().as_secs_f64()
         );
+    }
+}
+
+/// The frame check (the module's doc), SC and PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for contraction in [Contraction::Sc, Contraction::Pc] {
+        let start = std::time::Instant::now();
+        let p = Point::build(contraction);
+        let w = &p.water;
+        let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
+        let pairs = Pairs::new(m, nc, a).expect("the pairs");
+        let kappa_nr: Vec<f64> = (p.tangents.kappa.iter().enumerate())
+            .map(|(e, &k)| {
+                let (pp, q) = (e % (m * m) % m, e % (m * m) / m);
+                match pairs.position(pp.max(q), pp.min(q)) {
+                    Some(_) if pp != q => k,
+                    _ => 0.0,
+                }
+            })
+            .collect();
+        let sets = (
+            StringSet::new(a, w.electrons.0).expect("the α strings"),
+            StringSet::new(a, w.electrons.1).expect("the β strings"),
+        );
+        let half: Vec<f64> = cas_parts::frame_multipliers(
+            &pairs,
+            (m, nc, a),
+            &kappa_nr,
+            &p.multipliers.z_o,
+            (&p.root, (&sets.0, &sets.1)),
+        )
+        .iter()
+        .map(|v| 0.5 * v)
+        .collect();
+        let got = multiplier_z::probe_at(&p, &half);
+        println!(
+            "{contraction:?}: the point and the probe, {:.1} s",
+            start.elapsed().as_secs_f64()
+        );
+        let (own, global) = (
+            rows(&THIRD_NR_OWN, contraction),
+            rows(&THIRD_NR, contraction),
+        );
+        let dirs = directions(&p);
+        for (row, triple) in TRIPLES.iter().enumerate() {
+            let d = triple.map(|k| &dirs[k][..]);
+            let frame = along(&got.a, d);
+            let at =
+                |v: &[f64], term: usize, column: usize| v[(row * TERMS + term) * COLUMNS + column];
+            let want: f64 = [3, 4]
+                .iter()
+                .map(|&t| at(&own, t, 0) - at(&global, t, 0))
+                .sum();
+            let bar = 2.0
+                * [3, 4]
+                    .iter()
+                    .map(|&t| at(&own, t, 1) + at(&global, t, 1))
+                    .sum::<f64>();
+            let miss = (frame - want).abs();
+            println!(
+                "{contraction:?} {triple:?}: multiplier_z at ½ λ_M {frame:+.10e} against own − \
+                 global {want:+.10e} (orbital {:+.6e}, ci {:+.3e}); miss {miss:.3e}, {:.3} of \
+                 the bar {bar:.3e}",
+                at(&own, 3, 0) - at(&global, 3, 0),
+                at(&own, 4, 0) - at(&global, 4, 0),
+                miss / bar
+            );
+            assert!(
+                miss <= bar,
+                "{contraction:?} {triple:?}: the frame term {frame:e} against own − global \
+                 {want:e}, off {miss:e}, past {bar:e}"
+            );
+        }
     }
 }

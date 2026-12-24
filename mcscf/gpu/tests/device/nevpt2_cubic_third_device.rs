@@ -53,17 +53,13 @@ use common::nevpt2_cubic::third::{self, TERMS};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
 
-/// Three directions.
-type Triple<'d> = (&'d [f64], &'d [f64], &'d [f64]);
-
-/// A set of L's third differences: its name, its evaluation and its
-/// differences (`third::terms_at`'s, or `third::terms_at_nr`'s along κ_nr
-/// alone) and its ladder's first step, bohr.
+/// A set of L's third differences: its name, its evaluation
+/// (`third::terms_at`, or along κ_nr alone `third::terms_at_nr` and
+/// `third::terms_at_nr_own`), differenced by `third::third_by` and
+/// `third::first_by`, and its ladder's first step, bohr.
 pub(crate) struct Set {
     name: &'static str,
     at: fn(&Point, &[f64]) -> [f64; 6],
-    first: fn(&Point, &[f64], f64) -> [f64; 3],
-    third: fn(&Point, Triple<'_>, f64) -> third::Third,
     h: f64,
     /// Whether a row's ratio is checked where its spread is resolved
     /// (`skeleton::Ladder::ratios`' rule) rather than where its value is
@@ -75,8 +71,6 @@ pub(crate) struct Set {
 const THIRD: Set = Set {
     name: "third",
     at: third::terms_at,
-    first: third::path_first,
-    third: third::path_third,
     h: 1.0 / 512.0,
     resolved: false,
 };
@@ -86,8 +80,15 @@ const THIRD: Set = Set {
 pub(crate) const THIRD_NR: Set = Set {
     name: "third_nr",
     at: third::terms_at_nr,
-    first: third::path_first_nr,
-    third: third::path_third_nr,
+    h: 1.0 / 512.0,
+    resolved: true,
+};
+
+/// `third_nr_own`, `third_nr`'s along κ_nr alone in the own frame
+/// (`nevpt2_cubic_third_nr_device`).
+pub(crate) const THIRD_NR_OWN: Set = Set {
+    name: "third_nr_own",
+    at: third::terms_at_nr_own,
     h: 1.0 / 512.0,
     resolved: true,
 };
@@ -204,7 +205,7 @@ fn the_first_difference_is_the_gradient(
     let mut worst = 0.0_f64;
     for d in &dirs[..2] {
         let start = std::time::Instant::now();
-        let [d1, d2, d4] = (set.first)(p, d, set.h);
+        let [d1, d2, d4] = third::first_by(p, d, set.h, set.at);
         let (r1, r2) = ((4.0 * d1 - d2) / 3.0, (4.0 * d2 - d4) / 3.0);
         let want: f64 = p.nuclear_gradient.iter().zip(d).map(|(g, d)| g * d).sum();
         let error = (r1 - r2).abs() + 1.5 * sigma / set.h;
@@ -430,7 +431,7 @@ pub(crate) fn writes_the_difference_references_of(set: &Set) {
         for triple in TRIPLES {
             let [a, b, c] = triple.map(|k| &dirs[k][..]);
             let begun = std::time::Instant::now();
-            let third = (set.third)(p, (a, b, c), set.h);
+            let third = third::third_by(p, (a, b, c), set.h, set.at);
             for (term, name) in TERMS.iter().enumerate() {
                 let ladder = third.ladder(term, sigma[term]);
                 let (value, error) = ladder.richardson();

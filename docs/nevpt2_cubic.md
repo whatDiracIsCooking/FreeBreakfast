@@ -284,6 +284,27 @@ eq. koo3 is the Hessian's rows. **At a state average** the same holds
 over Ψ = E_ρ + T + (Z, {z_r}, Θ)·g_SA, T invariant and the equal pairs'
 multiplier ζ unturned (their constraint ⟨c_s|H|c_r⟩ is invariant).
 
+**Ψ^nr is in the own frame**, the one whose covariance G(C U) = Uᵀ G(C) U
+eq. koo3 is derived with, while the CASSCF cubic's parts are in the
+global form, z·∇_λ E at e^K (eq. frame, checked):
+
+```text
+Ψ^nr_own,ABC − Ψ^nr_glob,ABC = ½ Σ_(BC|A) λ_M^A·D^nr_BC g
+λ_M^A = (pack [κ_nr^A, Z], X̂_aa c₀),   X̂ c = Σ_tu X_tu E_tu c
+```
+
+X_aa the commutator's active block. Since Z·g_glob = ½ ⟨J(K) K(Z), G⟩
+and J(K) = 1 − ½ ad_K + ⅙ ad_K² − …, the difference is ¼ ⟨[K, Z], G⟩ less
+the ⅙ term, along κ_nr alone. The ⅙ term's third derivative,
+⟨[κ^A, [κ^B, Z]], D_C G⟩, is zero: G = 0 and D_C G = 0 in every block
+along the CP path. So is the commutator's inactive block's, since E_cas is
+invariant under an inactive rotation and G is zero there identically. Its
+active block is a CI multiplier, an active rotation being the CI
+transformation, ∂_X E(C e^X) = g_ci·(X̂ c). At second order the difference
+is zero (D g = 0), so the Hessian's Z terms and `multiplier_z` are
+frame-free. The ½ and its sign are measured: `multiplier_z` at ½ λ_M is
+`third_nr_own` less `third_nr` within 1.1e-7 of terms up to 0.37.
+
 ### One root, assembled
 
 ```text
@@ -587,7 +608,7 @@ record.
 | Each second tangent (the builders', the bars', the products', the rotation terms, a share at a caller's multipliers) against the five-point central difference of the Hessian's first tangent along the same line | 1e-7 relative to the largest term; under PC plus ε / kept of it | the difference's truncation and rounding; the kept span's repeatability ([`nevpt2_hessian.md`](nevpt2_hessian.md), "The bars") | #5203, #5206, #5210, #5211, #5212, #5213, #5215, #5219, #5380, #5381, #5382, #5222, #5223, #5227, #5358, #5229, #5232, #5493, #5494, #5233, #5238, #5239, #5243 |
 | ⟨d, g″(d)⟩ and each class energy | the third central difference D of E_corr + Φ (or E[W] + Φ^SA) along d, within 2 \|D(h) − D(2h)\| + 7.5 σ_E / h³ | likewise, σ_E E's rounding | #5203, #5211, #5212, #5223, #5227, #5229, #5233, #5383 |
 | The host closed forms (eqs. koo3, qd3, dw3) on seeded models in Rust | as the pytest's; without the gap-squared sums a thousand bars off, with W‴ = 0 ten | the same | #5214, #5216, #5217 |
-| Each piece against the harness's arrays at its physical point | twice the array's recorded error bar, a Richardson estimate from at least three steps with the ratio check | the fixture's own error | #5204, #5205, #5225, #5226, #5228, #5231, #5235, #5236, #5237, #5242, #5245, #5246, #5247, #5249 |
+| Each piece against the harness's arrays at its physical point | twice the array's recorded error bar, a Richardson estimate from at least three steps with the ratio check | the fixture's own error | #5204, #5205, #5225, #5226, #5228, #5231, #5235, #5236, #5237, #5242, #5245, #5246, #5247, #5249, #6425 |
 | ζ's third share against its four groups' sum; ⟨(∂²T/∂λ∂λ)·x^A, x^B⟩ against `xx`'s blocks | 1e-12 relative | round-off: each is the same terms added or contracted otherwise | #5384 |
 | (Z, z)^A, (Z, {z_r}, Θ)^A, ζ^A against the harness's dense solve | twice its error bar plus `‖A⁻¹‖ τ` | the solve's residual | #5230, #5240, #5244 |
 | h^AB_PQ along the harness's directions | the committed second difference of E[W^PQ], twice its error bar plus 1e-7 hartree/bohr² | the difference's error and the solves | #5234, #5241 |

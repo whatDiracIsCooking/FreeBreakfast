@@ -111,6 +111,7 @@ mod nevpt2_cubic_source_device;
 mod nevpt2_cubic_straight_device;
 mod nevpt2_cubic_third_device;
 mod nevpt2_cubic_third_nr_device;
+mod nevpt2_cubic_third_nr_own_device;
 mod nevpt2_cubic_total_device;
 mod nevpt2_cubic_z_share_device;
 mod nevpt2_cubic_zc_device;
