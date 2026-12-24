@@ -73,6 +73,17 @@ def test_ground_is_the_held_minimum(molecule):
     assert checks["all_pairs_least_eigenvalue"] < 0
 
 
+@pytest.mark.parametrize(
+    "name", [n for n, (_, suffix) in states.CASES.items() if suffix in states.EXCITED]
+)
+def test_excited_is_the_held_minimum(name):
+    """The HEXS RASSCF's end over the pairs optimized (#5778)."""
+    checks = states.load(name)["checks"]
+    print(f"{name}: {checks}")
+    assert checks["gradient_norm"] < GRADIENT
+    assert checks["least_eigenvalue"] > states.rasscf.LEAST_EIGENVALUE
+
+
 @pytest.mark.parametrize("name", states.CASES)
 def test_core_holes(name):
     """The 1s's occupation, 2 less the holes, and each core-excited root's
@@ -110,6 +121,10 @@ def test_one_set_of_orbitals(molecule):
         if m != molecule:
             continue
         mo = states.load(name)["mo"]
+        if states.CASES[name][1] in states.EXCITED:
+            # A minimum of its own; the 1s alone stays the partner's.
+            assert numpy.abs(mo[:, nc] - ground["mo"][:, nc]).max() < 1e-12
+            continue
         assert numpy.array_equal(mo[:, nc : nc + na], ground["mo"][:, nc : nc + na])
         d, d0 = (x[:, :nc] @ x[:, :nc].T for x in (mo, ground["mo"]))
         assert numpy.abs(d - d0).max() < 1e-12

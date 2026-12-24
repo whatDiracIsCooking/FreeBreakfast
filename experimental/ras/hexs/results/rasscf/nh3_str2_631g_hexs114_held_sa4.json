@@ -1,0 +1,64 @@
+{
+ "case": "nh3_str2_631g_hexs114_held_sa4",
+ "route": "held",
+ "weights": [
+  0.25,
+  0.25,
+  0.25,
+  0.25
+ ],
+ "pairs": 56,
+ "ground_energy": -56.0344481324149,
+ "macro_cap": 200,
+ "macro_iterations": 5,
+ "mc1step_converged": true,
+ "newton_steps": 1,
+ "descent_steps": 0,
+ "energy": -41.17844240333531,
+ "roots": [
+  -41.28122166542537,
+  -41.210373098944956,
+  -41.11660767681062,
+  -41.10556717216031
+ ],
+ "gap_to_next_root": 0.22090099474510083,
+ "gradient_norm": 4.350476840082727e-14,
+ "stationary": true,
+ "least_eigenvalue": 0.11089195455271976,
+ "negative_eigenvalues": 0,
+ "minimum": true,
+ "least_mode_pairs": [
+  [
+   3,
+   1,
+   -0.8617300491314878
+  ],
+  [
+   6,
+   1,
+   0.38212577530742203
+  ],
+  [
+   4,
+   1,
+   0.31703145315737397
+  ]
+ ],
+ "one_s_coefficient": 0.996283934322308,
+ "one_s_is_first_s": true,
+ "one_s_intact": true,
+ "ground_1s_weight": {
+  "core": 1.4321260440545428e-31,
+  "ras1": 1.000000000000003,
+  "ras2": 6.0241128670539535e-31,
+  "virtual": 1.148287778814103e-31
+ },
+ "macro_energies": [
+  -41.175751249396654,
+  -41.17844016678917,
+  -41.1784424031521,
+  -41.17844240333528,
+  -41.17844240333528
+ ],
+ "seconds": 50.20481144800033
+}

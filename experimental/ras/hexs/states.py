@@ -1,7 +1,8 @@
 """The cached references of the HEXS prototype (#5776): per molecule the
 ground partner's DF-RASSCF minimum and, at its orbitals, the core-excited
 roots, water's double-core-hole root and the control at limits that do not
-bind.
+bind; and the RASSCF minima over the core-excited roots themselves, `_ss`
+and `_sa4` (`rasscf.py`, #5778).
 
 A state is `raspt2/states.py`'s dict ("The keys" of its README) with
 `min_holes` beside the other limits, so `caspt2_reference.oracle` takes it
@@ -69,7 +70,12 @@ VARIANTS = {
     "": ("rasci", 1, 1, 4),
     "_dexs": ("rasci", 2, 2, 1),
     "_cas": ("control", 2, 0, 1),
+    "_ss": ("rasscf", 1, 1, 1),
+    "_sa4": ("rasscf", 1, 1, 4),
 }
+# The RASSCF minima over the HEXS roots, the 1s held (`rasscf.py`, #5778):
+# each its own orbitals, built by itself (`build_excited`).
+EXCITED = ("_ss", "_sa4")
 # Each case, by its molecule and its suffix; the DEXS root is water's alone.
 CASES = {
     f"{m}{v}": (m, v)
@@ -218,7 +224,7 @@ def build(molecule: str) -> tuple[dict, dict]:
     seconds["all_pairs"] = time.perf_counter() - start
     start = time.perf_counter()
     for name, (m, suffix) in CASES.items():
-        if m != molecule:
+        if m != molecule or suffix in EXCITED:
             continue
         kind, max_holes, min_holes, nroots = VARIANTS[suffix]
         case = ground.at(max_holes, min_holes, nroots)
@@ -239,6 +245,37 @@ def build(molecule: str) -> tuple[dict, dict]:
     return out, seconds
 
 
+def excited_minimum(ground: Case, case: Case, mo, g, relaxed, did: dict) -> dict:
+    """The state at a held HEXS RASSCF's end, the guard run on the pairs
+    `case` optimized; `did` is what the drivers did."""
+    quantities = rasscf.guard(case.spec["name"], g, relaxed)
+    energies, cis = rasscf.roots_at(case, mo)
+    state = reference(case, mo, cis, energies, "rasscf")
+    state["checks"] = one_s(case, mo) | {
+        "gradient_norm": quantities["gradient_norm"],
+        "least_eigenvalue": quantities["least_eigenvalue"],
+        "newton_steps": did["newton_steps"],
+        "descent_steps": did["descent_steps"],
+    }
+    everywhere = ground.at(1, 1, len(case.weights))
+    state["checks"] |= all_pairs(everywhere, mo)
+    return state
+
+
+def build_excited(name: str) -> dict:
+    """The HEXS RASSCF minimum `name`, from its ground partner's orbitals
+    with the 1s held there."""
+    from hexs.rasscf import minimize  # it imports this module
+
+    molecule, suffix = CASES[name]
+    _, max_holes, min_holes, nroots = VARIANTS[suffix]
+    ground = case_of(molecule)
+    case = ground.at(max_holes, min_holes, nroots).held()
+    start = load(f"{molecule}_ground")["mo"]
+    mo, g, relaxed, did, _ = minimize(case, start)
+    return excited_minimum(ground, case, mo, g, relaxed, did)
+
+
 def path(name: str) -> pathlib.Path:
     return CACHE / f"{name}.npz"
 
@@ -255,6 +292,8 @@ def save(name: str, state: dict) -> pathlib.Path:
 def load(name: str) -> dict:
     """The cached state; build and cache its molecule's first if it is not
     there."""
+    if not path(name).exists() and CASES[name][1] in EXCITED:
+        save(name, build_excited(name))
     if not path(name).exists():
         for other, state in build(CASES[name][0])[0].items():
             save(other, state)
@@ -285,6 +324,8 @@ def main() -> None:
     names = [args.only] if args.only else list(CASES)
     for molecule in dict.fromkeys(CASES[n][0] for n in names):
         group = [n for n in names if CASES[n][0] == molecule]
+        excited = [n for n in group if CASES[n][1] in EXCITED]
+        group = [n for n in group if n not in excited]
         if args.rebuild or not all(path(n).exists() for n in group):
             start = time.perf_counter()
             states, seconds = build(molecule)
@@ -293,6 +334,12 @@ def main() -> None:
             seconds["total"] = time.perf_counter() - start
             parts = ", ".join(f"{k} {v:.1f} s" for k, v in seconds.items())
             print(f"{molecule}: built {', '.join(states)} ({parts})", flush=True)
+        for name in excited:
+            if args.rebuild or not path(name).exists():
+                start = time.perf_counter()
+                save(name, build_excited(name))
+                seconds = time.perf_counter() - start
+                print(f"{name}: built ({seconds:.1f} s)", flush=True)
     for name in names:
         state = load(name)
         checks = ", ".join(f"{k} {v:.10g}" for k, v in state["checks"].items())
