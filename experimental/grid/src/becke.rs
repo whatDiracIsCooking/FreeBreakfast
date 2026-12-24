@@ -22,6 +22,15 @@
 //! - the cell product `P_A = Π_{B≠A} s(ν_AB)` ([`Becke::cell_products`](crate::becke::Becke::cell_products));
 //! - the weight `w_A = P_A / Σ_B P_B` ([`cell_sum`](crate::becke::cell_sum), [`Becke::weights`](crate::becke::Becke::weights)).
 //!
+//! **The density screen**, an option, off by default: at a threshold τ > 0
+//! ([`screen`](crate::becke::screen)) a nucleus with `P_A < τ Σ_B P_B`, the
+//! sum over every nucleus, is dropped, its product set to 0, and the weight
+//! is `w_A = P_A / Σ_B P_B` over the kept ones, so the weights still sum to
+//! 1. A dropped nucleus had a weight under τ and now has 0; a kept one's
+//! rises by the relative `Σ_dropped P / Σ_kept P`, under n τ for n dropped.
+//! The weight jumps where a nucleus crosses τ. At τ = 0 nothing is dropped
+//! and every weight is PySCF's.
+//!
 //! `ν_BA = −ν_AB` exactly (`μ` and `a` are both antisymmetric), so
 //! `s(ν_BA) = 1 − s(ν_AB)` under either scheme (both cell functions are
 //! `½ (1 − h(ν))` with `h` odd), which is how PySCF updates both atoms of a
@@ -85,6 +94,22 @@ pub fn treutler_adjust(z_a: u32, z_b: u32) -> Result<f64> {
 /// `Σ_B P_B`, the normaliser of one point's cell products.
 pub fn cell_sum(products: &[f64]) -> f64 {
     products.iter().sum()
+}
+
+/// The density screen at `tau` (module doc) over one point's cell products:
+/// every `P_A < tau Σ_B P_B` set to 0. At 0 the products are unchanged,
+/// those included that rounding leaves some 1e-19 below 0 (`1 − s` at a pair
+/// just inside `ν = −a`), which any positive `tau` drops.
+pub fn screen(products: &mut [f64], tau: f64) {
+    if tau == 0.0 {
+        return;
+    }
+    let floor = tau * cell_sum(products);
+    for p in products {
+        if *p < floor {
+            *p = 0.0;
+        }
+    }
 }
 
 /// A molecule's nuclei and its partition's [`Scheme`], with what the
@@ -194,6 +219,17 @@ impl Becke {
     /// partition's [`Scheme`], point-major: atom A at point i is element
     /// `i * natm + A`. Parallel over points on the caller's rayon pool.
     pub fn weights(&self, points: &[[f64; 3]]) -> Vec<f64> {
+        self.screened_weights(points, 0.0)
+    }
+
+    /// [`weights`](Self::weights) under the density screen at `tau`
+    /// (module doc).
+    ///
+    /// # Panics
+    ///
+    /// As [`check_screen`].
+    pub fn screened_weights(&self, points: &[[f64; 3]], tau: f64) -> Vec<f64> {
+        check_screen(tau, self.natm());
         let natm = self.natm();
         let mut out = vec![0.0; points.len() * natm];
         if natm == 0 {
@@ -204,6 +240,7 @@ impl Becke {
             |distances, (row, &point)| {
                 self.distances(point, distances);
                 self.cell_products(distances, row);
+                screen(row, tau);
                 let sum = cell_sum(row);
                 for w in row.iter_mut() {
                     *w /= sum;
@@ -212,6 +249,19 @@ impl Becke {
         );
         out
     }
+}
+
+/// Checks a screen's threshold for `natm` nuclei: the largest product is at
+/// least `Σ_B P_B / natm`, so under `1 / natm` one is always kept.
+///
+/// # Panics
+///
+/// If `tau` is negative, NaN, or at least `1 / natm`.
+pub fn check_screen(tau: f64, natm: usize) {
+    assert!(
+        tau >= 0.0 && tau * (natm as f64) < 1.0,
+        "the screen {tau} is in [0, 1/{natm})"
+    );
 }
 
 pub(crate) fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {

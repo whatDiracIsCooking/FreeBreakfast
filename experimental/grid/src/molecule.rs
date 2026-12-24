@@ -3,7 +3,9 @@
 //! [`AtomicGrid`](crate::atomic::AtomicGrid) moved onto its nucleus, each
 //! point's weight its stamp weight times its parent's Becke weight
 //! `w_A(r) = P_A(r) / Σ_B P_B(r)` ([`Becke`](crate::becke::Becke)), the cell
-//! products by the grid's [`Scheme`](crate::becke::Scheme).
+//! products by the grid's [`Scheme`](crate::becke::Scheme). The partition is
+//! PySCF's, unscreened, unless the grid is built by
+//! [`MolecularGrid::screened`](crate::molecule::MolecularGrid::screened).
 //!
 //! One stamp is built per distinct element, as the SAD stamps are: a
 //! molecule pays for its elements, not its atoms. The atoms are in input
@@ -24,7 +26,7 @@ use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
 use crate::atomic::AtomicGrid;
-use crate::becke::{Becke, Scheme, cell_sum};
+use crate::becke::{Becke, Scheme, cell_sum, check_screen, screen};
 use crate::becke_d1::Riding;
 
 /// A molecule's grid at one level, the points of atom A at `ranges[A]`.
@@ -34,6 +36,9 @@ pub struct MolecularGrid {
     pub level: usize,
     /// The partition's pair factor.
     pub scheme: Scheme,
+    /// The partition's density screen τ ([`crate::becke`]'s module doc), 0
+    /// for none.
+    pub screen: f64,
     /// The nuclei's charges, in input order.
     pub charges: Vec<u32>,
     /// The nuclei in bohr, in input order.
@@ -67,6 +72,31 @@ impl MolecularGrid {
     ///
     /// As [`Becke::new`]: if the two lengths differ or two nuclei coincide.
     pub fn new(charges: &[u32], nuclei: &[[f64; 3]], level: usize, scheme: Scheme) -> Result<Self> {
+        Self::screened(charges, nuclei, level, scheme, 0.0)
+    }
+
+    /// [`new`](Self::new) under the density screen at `tau`
+    /// ([`crate::becke`]'s module doc): the same points, each weight over
+    /// the nuclei kept at it; at 0 [`new`](Self::new)'s own.
+    ///
+    /// The weights' derivatives refuse a screened grid: they are the exact
+    /// partition's.
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](Self::new).
+    ///
+    /// # Panics
+    ///
+    /// As [`new`](Self::new), and [`check_screen`]'s.
+    pub fn screened(
+        charges: &[u32],
+        nuclei: &[[f64; 3]],
+        level: usize,
+        scheme: Scheme,
+        tau: f64,
+    ) -> Result<Self> {
+        check_screen(tau, nuclei.len());
         let becke = Becke::new(charges, nuclei, scheme)?;
         let mut stamps: Vec<AtomicGrid> = Vec::new();
         let mut stamp_of = Vec::with_capacity(charges.len());
@@ -119,6 +149,7 @@ impl MolecularGrid {
                             *point = [nucleus[0] + s[0], nucleus[1] + s[1], nucleus[2] + s[2]];
                             becke.distances(*point, distances);
                             becke.cell_products(distances, products);
+                            screen(products, tau);
                             *weight = volume * (products[a] / cell_sum(products));
                         },
                     );
@@ -127,6 +158,7 @@ impl MolecularGrid {
         Ok(Self {
             level,
             scheme,
+            screen: tau,
             charges: charges.to_vec(),
             nuclei: nuclei.to_vec(),
             points,
@@ -171,8 +203,17 @@ impl MolecularGrid {
     }
 
     /// Every point as it rides on its parent, and its stamp volume, in the
-    /// grid's order.
+    /// grid's order: what the weights' derivatives are taken over.
+    ///
+    /// # Panics
+    ///
+    /// If the grid is screened: those derivatives are the exact
+    /// partition's.
     pub(crate) fn riding(&self) -> (Vec<Riding>, Vec<f64>) {
+        assert!(
+            self.screen == 0.0,
+            "a screened grid's weights have no derivative here"
+        );
         let mut riding = Vec::with_capacity(self.points.len());
         let mut volumes = Vec::with_capacity(self.points.len());
         for (parent, range) in self.ranges.iter().enumerate() {
