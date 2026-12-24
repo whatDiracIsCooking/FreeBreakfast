@@ -11,12 +11,12 @@ nelecas = 2
 two_s = 0
 states = 2
 
-[dynamics]
+[dynamics]             # in mode "crude" by the orthonormal propagator, the defaults
 initial_state = 1      # S1, the vertical excitation of each S0 sample
 dt = 10.0
 time = 400.0
 spawn_threshold = 1e-3 # Λ_spawn, a.u.⁻¹
-screen = 1e-3          # |S^χ| under which a pair makes no centroid call
+screen = 1e-3          # |S^χ| under which a pair asks for no overlap
 cap = 20               # the most TBFs
 # widths = { H = 4.7, C = 22.7 }   # bohr⁻², fb_aims' table by default
 
