@@ -302,8 +302,15 @@ pub(super) fn files(
             false,
             (|out| &of(out).h_pq.h_bar, |out| &mut of_mut(out).h_pq.h_bar),
         ),
-        // The step's own: its write and load ([`super::lambda`]).
-        crate::files::own([(LAMBDA[1], Vec::from([q, n, n]))]).remove(0),
+        File::rows(
+            LAMBDA[1],
+            Vec::from([q, n, n]),
+            q * n,
+            (
+                |out| of(out).h_pq.lambda.runs().collect(),
+                |out| of_mut(out).h_pq.lambda.runs_mut().collect(),
+            ),
+        ),
         File::host(
             "nevpt2_hpq_adjoint_x.npy",
             Vec::from([n, n]),

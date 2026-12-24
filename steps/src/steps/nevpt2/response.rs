@@ -369,8 +369,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        step_files::load(out, view, held, streams, scratch)?;
-        lambda::load(out, view, held, scratch)
+        lambda::place(out);
+        step_files::load(out, view, held, streams, scratch)
     }
 
     fn write(
@@ -380,8 +380,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        step_files::write(out, view, held, streams, scratch)?;
-        lambda::write(out, view, held, scratch)
+        step_files::write(out, view, held, streams, scratch)
     }
 }
 

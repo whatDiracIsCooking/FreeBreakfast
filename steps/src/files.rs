@@ -16,17 +16,22 @@
 //! and write take it there alone, and the step's `mem_budget`, which sees
 //! the request, checks its load ([`check_kept`]).
 //!
+//! An array held as runs ([`File::rows`]), some on gpu0 and the rest on
+//! the host, is written and loaded in its runs' order, a device run a row
+//! at a time through the step's pinned staging.
+//!
 //! The `eri` step alone declares its files as its own ([`own`]), its
 //! manager's slabs behind their lock, which the generic load and write
 //! pass by: its `load` is the manager's, and its `write` writes each slab
 //! whole from the list's names and shapes.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
-use fb_core_gpu::device::{DeviceSlice, Stream};
+use fb_core_gpu::device::part_mut;
+use fb_core_gpu::device::{DeviceSlice, Part as Piece, PartMut as PieceMut, Stream, part};
 use fb_core_gpu::flow::{Held, StepStreams, View, upload};
 
 use serde::de::DeserializeOwned;
@@ -83,9 +88,36 @@ enum Part<O> {
     Text {
         put: fn(&O, &Shared, &mut dyn Write) -> Status,
     },
+    /// An array held as runs in the file's order, each a piece on gpu0
+    /// or host elements: a device run downloaded, or uploaded, `row`
+    /// elements at a time through the step's pinned staging.
+    Rows {
+        get: fn(&O) -> Vec<Run<'_>>,
+        get_mut: fn(&mut O) -> Vec<RunMut<'_>>,
+        row: usize,
+    },
     /// The step's own: its `compute` loads and writes it.
     Own,
 }
+
+/// A run of an array held as runs ([`File::rows`]), to write.
+pub(crate) enum Run<'a> {
+    /// A piece of it on gpu0.
+    Device(Piece<'a, f64>),
+    /// Elements of it on the host.
+    Host(&'a [f64]),
+}
+
+/// A run of an array held as runs ([`File::rows`]), to load.
+pub(crate) enum RunMut<'a> {
+    /// A piece of it on gpu0.
+    Device(PieceMut<'a, f64>),
+    /// Elements of it on the host.
+    Host(&'a mut [f64]),
+}
+
+/// An array's runs ([`File::rows`]): the write's and the load's.
+pub(crate) type Runs<O> = (fn(&O) -> Vec<Run<'_>>, fn(&mut O) -> Vec<RunMut<'_>>);
 
 /// A host array's two accessors of the `Output`: the write's and the
 /// load's.
@@ -155,6 +187,25 @@ impl<O> File<O> {
             name,
             shape,
             part,
+            held: None,
+        }
+    }
+
+    /// An array of the `Output` held as runs in the file's order, in
+    /// Fortran order, `get` for the write and `get_mut` for the load: a
+    /// device run moved `row` elements at a time through the step's
+    /// pinned staging ([`declare_staging`]), a host run as it lies. The
+    /// load refuses a header other than the write's.
+    pub(crate) fn rows(
+        name: &'static str,
+        shape: Vec<usize>,
+        row: usize,
+        (get, get_mut): Runs<O>,
+    ) -> File<O> {
+        File {
+            name,
+            shape,
+            part: Part::Rows { get, get_mut, row },
             held: None,
         }
     }
@@ -238,7 +289,11 @@ fn elements(shape: &[usize]) -> usize {
 fn staging<O>(files: &[File<O>]) -> (Layout, Vec<Option<Span<f64>>>) {
     let mut l = Layout::new();
     let spans = (files.iter())
-        .map(|f| matches!(f.part, Part::Device { .. }).then(|| l.span(elements(&f.shape))))
+        .map(|f| match f.part {
+            Part::Device { .. } => Some(l.span(elements(&f.shape))),
+            Part::Rows { row, .. } => Some(l.span(row)),
+            _ => None,
+        })
         .collect();
     (l, spans)
 }
@@ -408,10 +463,67 @@ pub(crate) fn load<S: Entry>(
                 })?;
                 set(out, shared, value)?;
             }
-            (Part::Device { .. } | Part::Own | Part::Text { .. }, _) => {}
+            (Part::Rows { get_mut, .. }, Some(span)) => {
+                let mut staged = scratch.pinned(GPU0, span);
+                let io =
+                    |e: std::io::Error| Error::io(format!("cannot read '{}': {e}", path.display()));
+                let mut r = std::io::BufReader::new(std::fs::File::open(&path).map_err(io)?);
+                let header = fb_io::npy::npy_header(&file.shape)?;
+                let mut got = header.clone();
+                r.read_exact(&mut got).map_err(io)?;
+                if got != header {
+                    return Err(Error::config(format!(
+                        "[{}] load = true: '{}' is not of the header its write writes",
+                        S::TABLE,
+                        path.display()
+                    )));
+                }
+                let end = end_stream::<S>(held, streams)?;
+                for run in get_mut(out) {
+                    match run {
+                        RunMut::Host(data) => take(&mut r, data).map_err(io)?,
+                        RunMut::Device(mut piece) => {
+                            for from in (0..piece.len()).step_by(staged.len().max(1)) {
+                                let len = staged.len().min(piece.len() - from);
+                                take(&mut r, &mut staged[..len]).map_err(io)?;
+                                let up =
+                                    end.upload(&mut part_mut(&mut piece, from, len), staged)?;
+                                #[allow(
+                                    clippy::disallowed_methods,
+                                    reason = "a step's load waits for each row's upload before the staging is reused (docs/programming_model.md, \"Granularity\")"
+                                )]
+                                let back = up.sync()?;
+                                staged = back;
+                            }
+                        }
+                    }
+                }
+            }
+            (Part::Device { .. } | Part::Rows { .. } | Part::Own | Part::Text { .. }, _) => {}
         }
     }
     Ok(())
+}
+
+/// `into` read from `r`, little-endian doubles, through a small stack
+/// buffer.
+fn take(r: &mut impl Read, into: &mut [f64]) -> std::io::Result<()> {
+    let mut bytes = [0; 4096];
+    for run in into.chunks_mut(bytes.len() / 8) {
+        let bytes = &mut bytes[..8 * run.len()];
+        r.read_exact(bytes)?;
+        for (x, b) in run.iter_mut().zip(bytes.as_chunks::<8>().0) {
+            *x = f64::from_le_bytes(*b);
+        }
+    }
+    Ok(())
+}
+
+/// `data` to `w`, little-endian doubles.
+fn put(w: &mut dyn Write, data: &[f64]) -> Status {
+    (data.iter())
+        .try_for_each(|v| w.write_all(&v.to_le_bytes()))
+        .map_err(|e| Error::io(e.to_string()))
 }
 
 /// Step `S`'s write: each file of its list into `output` from the part
@@ -492,7 +604,36 @@ pub(crate) fn write<S: Entry>(
             }
             (Part::Record { get, .. }, _) => write_json(&path, &get(out, shared))?,
             (Part::Text { put }, _) => write_renamed(&path, |w| put(out, shared, w))?,
-            (Part::Device { .. } | Part::Own, _) => {}
+            (Part::Rows { get, .. }, Some(span)) => {
+                let end = end_stream::<S>(held, streams)?;
+                let mut staged = scratch.pinned(GPU0, span);
+                let header = fb_io::npy::npy_header(&file.shape)?;
+                write_renamed(&path, |w| {
+                    w.write_all(&header).map_err(|e| Error::io(e.to_string()))?;
+                    for run in get(out) {
+                        let piece = match run {
+                            Run::Host(data) => {
+                                put(w, data)?;
+                                continue;
+                            }
+                            Run::Device(piece) => piece,
+                        };
+                        for at in (0..piece.len()).step_by(staged.len().max(1)) {
+                            let len = staged.len().min(piece.len() - at);
+                            let read = end.download(staged, &part(&piece, at, len))?;
+                            #[allow(
+                                clippy::disallowed_methods,
+                                reason = "a step's write reads a device array for its file after the step's last enqueue (docs/programming_model.md, \"Granularity\")"
+                            )]
+                            let back = read.sync()?;
+                            staged = back;
+                            put(w, &staged[..len])?;
+                        }
+                    }
+                    Ok(())
+                })?;
+            }
+            (Part::Device { .. } | Part::Rows { .. } | Part::Own, _) => {}
         }
     }
     Ok(())
