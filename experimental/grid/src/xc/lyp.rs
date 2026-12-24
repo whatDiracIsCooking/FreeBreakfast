@@ -55,6 +55,17 @@
 //! polynomials in `δ` and `τ` that change sign as `r` grows. Past `E`'s
 //! underflow the gradient terms are 0, `r¹¹ E` being there below 1e-280.
 //!
+//! **The third partials.** `v3rhosigma2 = v3sigma3 = 0`. `r d/dr` takes
+//! `w = δ − τ²` to `w − 2p`, `p = τ² (1 − τ)`, and `p` to `p (2 − 3τ)`; so it
+//! takes `S' = w (39 − 14δ) − 14p` to
+//! `S'' = (w − 2p)(39 − 14δ) − 14w² − 14p (2 − 3τ)`, and with
+//! `B = (8 − δ) S + S'` and `N = 2δ + δ² + τ²`,
+//!
+//! `v3rho3 = (2 a h/(27ρ²)) { τ (4 + 3τ − 3τ²)
+//!            + b C_F E [ (3 − δ) N/2 + w (1 + δ) + p ] }
+//!         − (a b/1944) σ r¹⁴ E h [ (11 − δ) B − w S + (8 − δ) S' + S'' ]`,
+//! `v3rho2sigma = (a b/648) r¹¹ E h B`.
+//!
 //! # Two spin densities
 //!
 //! With `ρ = ρ_a + ρ_b`, the fractions `u = ρ_a/ρ` and `v = ρ_b/ρ`,
@@ -135,7 +146,7 @@
 
 use std::f64::consts::PI;
 
-use super::{Xc, Xc2, XcSpin, XcSpin2, or_zero};
+use super::{Xc, Xc2, Xc3, XcSpin, XcSpin2, or_zero};
 
 // gga_c_lyp.c, lyp_values.
 const LYP_A: f64 = 0.04918;
@@ -200,6 +211,45 @@ pub fn correlation_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
         second.v2rho2 += or_zero(sigma * (w * r3 / 3.0 * ((8.0 - delta) * slope + dslope)));
     }
     (correlation(rho, sigma), second)
+}
+
+/// [`correlation_d2`] and the third partials; zeros at `rho <= 0`.
+pub fn correlation_d3(rho: f64, sigma: f64) -> (Xc, Xc2, Xc3) {
+    if rho <= 0.0 {
+        return <(Xc, Xc2, Xc3)>::default();
+    }
+    let c_f = 0.3 * (3.0 * PI * PI).powf(2.0 / 3.0);
+    let r = 1.0 / rho.cbrt();
+    let h = 1.0 / (1.0 + LYP_D * r);
+    let tau = LYP_D * r * h;
+    let delta = LYP_C * r + tau;
+    let ex = (-LYP_C * r).exp();
+    // The module doc's w and p.
+    let tt = delta - tau * tau;
+    let p = tau * tau * (1.0 - tau);
+    let n = delta * (2.0 + delta) + tau * tau;
+    let local = tau * (4.0 + 3.0 * tau * (1.0 - tau))
+        + LYP_B * c_f * ex * (0.5 * (3.0 - delta) * n + tt * (1.0 + delta) + p);
+    let mut third = Xc3 {
+        v3rho3: or_zero(2.0 * LYP_A * h * local / 27.0 / rho / rho),
+        ..Xc3::default()
+    };
+    // As in `correlation`: past E's underflow r¹⁴ may overflow.
+    if ex > 0.0 {
+        let r3 = r * r * r;
+        let w = LYP_A * LYP_B / 648.0 * (r3 * r3 * r3 * r * r) * ex * h;
+        let slope = (5.0 - delta) * (3.0 + 7.0 * delta) + 7.0 * tt;
+        let bend = 39.0 - 14.0 * delta;
+        let dslope = tt * bend - 14.0 * p;
+        let d2slope = (tt - 2.0 * p) * bend - 14.0 * (tt * tt + p * (2.0 - 3.0 * tau));
+        let b = (8.0 - delta) * slope + dslope;
+        let db = (8.0 - delta) * dslope - tt * slope + d2slope;
+        third.v3rho2sigma = or_zero(w * b);
+        third.v3rho3 =
+            or_zero(third.v3rho3 - or_zero(sigma * (w * r3 / 3.0 * ((11.0 - delta) * b + db))));
+    }
+    let (xc, xc2) = correlation_d2(rho, sigma);
+    (xc, xc2, third)
 }
 
 /// `δ` and its derivatives along the total density, `R = ρ∂/∂ρ` at fixed

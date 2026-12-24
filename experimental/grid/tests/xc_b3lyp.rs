@@ -4,12 +4,14 @@
 //! ladder; `vrho` and `vsigma` against central differences of `e` at seeded
 //! random (ρ, σ); the σ = 0 limits; and every value finite at every ρ > 0. The
 //! second partials (`Functional::eval2`) against `tests/data/xc2_*.npy` and
-//! against central differences of `vrho` and `vsigma`.
+//! against central differences of `vrho` and `vsigma`; the third
+//! (`Functional::eval3`) against `tests/data/xc3_*.npy`, against central
+//! differences of the second, and B88's near σ = 0 against its power series.
 
 use std::f64::consts::PI;
 use std::path::PathBuf;
 
-use fb_grid::xc::{Functional, Xc, Xc2, lda};
+use fb_grid::xc::{Functional, Xc, Xc2, Xc3, lda};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
@@ -544,4 +546,277 @@ fn b88_second_partials_scale_to_low_density() {
     let limit = Functional::B88.eval2(1.0, 0.0).1;
     assert_eq!(limit.v2rho2, Functional::Slater.eval2(1.0, 0.0).1.v2rho2);
     assert!(close(limit.v2sigma2, 4.0 * 6.0 * 0.0042 * 0.0042));
+}
+
+fn thirds(third: Xc3) -> [f64; 4] {
+    [
+        third.v3rho3,
+        third.v3rho2sigma,
+        third.v3rhosigma2,
+        third.v3sigma3,
+    ]
+}
+
+const THIRDS: [&str; 4] = ["v3rho3", "v3rho2sigma", "v3rhosigma2", "v3sigma3"];
+
+/// The two GGA parts and the sum, and their third goldens (VWN_RPA's is
+/// `tests/xc_lda.rs`'s).
+const THIRD: [(Functional, &str); 3] = [
+    (Functional::B88, "xc3_gga_x_b88.npy"),
+    (Functional::Lyp, "xc3_gga_c_lyp.npy"),
+    (Functional::B3lyp, "xc3_b3lyp.npy"),
+];
+
+/// `(ρ, σ, [v3rho3, v3rho2sigma, v3rhosigma2, v3sigma3])` of every row of a
+/// golden.
+fn third_golden(file: &str) -> Vec<(f64, f64, [f64; 4])> {
+    let array = fb_io::npy::read_npy(&data(file)).expect("the golden reads");
+    let n = array.shape[0];
+    assert_eq!(array.shape, [45 * 21, 6], "{file}");
+    let at = |c: usize, i: usize| array.data[c * n + i];
+    (0..n)
+        .map(|i| (at(0, i), at(1, i), [2, 3, 4, 5].map(|c| at(c, i))))
+        .collect()
+}
+
+/// As [`SUM_CANCELS`], the rows `(k, j)` and the column where one of the sum's
+/// third partials crosses zero in s: `v3rho3` at (ρ, s) = (1e-4, 8),
+/// (1e-3.75, 6) and (1e-3.5, 8), `v3rho2sigma` at (1e-4, 8.5) and
+/// (1e-3.75, 8.5).
+const SUM_CANCELS_THIRD: [(usize, usize, usize); 5] = [
+    (16, 16, 0),
+    (17, 12, 0),
+    (18, 16, 0),
+    (16, 17, 1),
+    (17, 17, 1),
+];
+
+/// The bar is [`GOLDEN_REL`] of each value itself, but for the sum's at
+/// [`SUM_CANCELS_THIRD`], where it is `GOLDEN_REL Σ_i |c_i v_i|`, its parts' bars
+/// together. The s = 0 rows are compared at σ = 0, where B88's and the sum's
+/// `v3rhosigma2` and `v3sigma3` are the limits (`tests/data/README.md`).
+#[test]
+fn third_partials_match_libxc_over_the_ladder() {
+    for (functional, file) in THIRD {
+        let (mut worst, mut ratio, mut past) = ([0.0f64; 4], [0.0f64; 4], [0; 4]);
+        for (i, (rho, sigma, value)) in third_golden(file).into_iter().enumerate() {
+            let got = thirds(functional.eval3(rho, sigma).2);
+            for c in 0..4 {
+                let mut scale = value[c].abs();
+                if functional == Functional::B3lyp
+                    && SUM_CANCELS_THIRD.contains(&(i / 21, i % 21, c))
+                {
+                    scale = components(functional)
+                        .iter()
+                        .map(|(w, f)| (w * thirds(f.eval3(rho, sigma).2)[c]).abs())
+                        .sum::<f64>();
+                }
+                let (error, bar) = ((got[c] - value[c]).abs(), GOLDEN_REL * scale);
+                assert!(
+                    error <= bar,
+                    "{file} row {i}, rho {rho} s {}: {} {} vs {}, {error:e} over bar {bar:e}",
+                    0.5 * (i % 21) as f64,
+                    THIRDS[c],
+                    got[c],
+                    value[c],
+                );
+                if value[c] != 0.0 {
+                    let rel = error / value[c].abs();
+                    worst[c] = worst[c].max(rel);
+                    ratio[c] = ratio[c].max(error / bar);
+                    past[c] += usize::from(rel > GOLDEN_REL);
+                }
+            }
+        }
+        for c in 0..4 {
+            println!(
+                "{file} {}: worst relative {:.1e}, {:.2} of its bar, {} rows past 1e-12",
+                THIRDS[c], worst[c], ratio[c], past[c]
+            );
+        }
+    }
+}
+
+/// Check (a), the third partials, at every ladder point: each against the
+/// five-point central difference of each second one it derives from, in ρ and
+/// in σ, steps `η ρ` and `η σ` (at σ = 0 the differences in ρ alone).
+///
+/// The errors, the scale `E` (the third partials' magnitudes with the rest) and
+/// the bar are the second partials' ([`FD2_ETA`]), one order up: the
+/// truncation is by the seventh derivative of `ρ^{−5/3}`,
+/// `2873 × 23/3 = 22026`, so `(22026/30) η⁴ E`, and the rounding is the same,
+/// the second partials' own terms now in `E`.
+#[test]
+fn third_partials_are_central_differences_of_the_second() {
+    for (functional, file) in THIRD {
+        let (mut worst, mut worst_ratio) = (0.0f64, 0.0f64);
+        for (rho, sigma, _) in third_golden(file) {
+            // Every partial as an energy density: below the third, and the third.
+            let scaled = |f: Functional| {
+                let (value, second, third) = f.eval3(rho, sigma);
+                let [rr, rs, ss] = partials(second);
+                let [rrr, rrs, rss, sss] = thirds(third);
+                (
+                    [
+                        value.e,
+                        value.vrho * rho,
+                        value.vsigma * sigma,
+                        rr * rho * rho,
+                        rs * rho * sigma,
+                        ss * sigma * sigma,
+                    ],
+                    [
+                        rrr * rho.powi(3),
+                        rrs * rho * rho * sigma,
+                        rss * rho * sigma * sigma,
+                        sss * sigma.powi(3),
+                    ],
+                )
+            };
+            let scale: f64 = components(functional)
+                .iter()
+                .map(|&(c, f)| {
+                    let (lower, third) = scaled(f);
+                    c * lower.iter().chain(&third).map(|v| v.abs()).sum::<f64>()
+                })
+                .sum();
+            // The second partials' logarithmic difference along (ρ, σ)'s (a, b).
+            let difference = |a: f64, b: f64| {
+                let at = |k: f64| {
+                    let r = rho * (1.0 + k * a * FD2_ETA);
+                    let g = sigma * (1.0 + k * b * FD2_ETA);
+                    let [rr, rs, ss] = partials(functional.eval2(r, g).1);
+                    [rr * rho * rho, rs * rho * sigma, ss * sigma * sigma]
+                };
+                let (m2, m1, p1, p2) = (at(-2.0), at(-1.0), at(1.0), at(2.0));
+                [0, 1, 2].map(|c| (m2[c] - 8.0 * m1[c] + 8.0 * p1[c] - p2[c]) / (12.0 * FD2_ETA))
+            };
+            let mut delta = 4.0 * scale;
+            if functional != Functional::B88 {
+                delta += 0.2533 / rho.cbrt() * scale;
+            }
+            if functional == Functional::B3lyp {
+                delta += 4.0 * 0.19 * 0.0311 * rho;
+            }
+            let bar =
+                22026.0 / 30.0 * FD2_ETA.powi(4) * scale + 1.5 * f64::EPSILON * delta / FD2_ETA;
+            let got = scaled(functional).1;
+            let (by_rho, by_sigma) = (difference(1.0, 0.0), difference(0.0, 1.0));
+            for c in 0..3 {
+                for (of, by, fd) in [(c, "rho", by_rho[c]), (c + 1, "sigma", by_sigma[c])] {
+                    let error = (got[of] - fd).abs();
+                    assert!(
+                        error <= bar,
+                        "{functional:?} rho {rho} sigma {sigma}: {} by {by} {} vs {fd}, \
+                         {error:e} over bar {bar:e}",
+                        THIRDS[of],
+                        got[of]
+                    );
+                    worst = worst.max(error / scale);
+                    worst_ratio = worst_ratio.max(error / bar);
+                }
+            }
+        }
+        println!(
+            "{functional:?}: worst central difference {worst:.1e} of E, {worst_ratio:.2} of its bar"
+        );
+    }
+}
+
+/// B88's third partials at `x <= 1`, which the ladder (x = 0, then 3.9 and up)
+/// does not reach, against the power series of `e` in `z = x² = 2^{2/3} σ/ρ^{8/3}`,
+///
+/// `e = e_x − β 2^{1/3} (σ/ρ^{4/3}) Σ_n g_n z^n`,
+/// `1/Σ_n g_n z^n = 1 + γβ z Σ_n a_n z^n`,  `asinh x/x = Σ_n a_n z^n`,
+///
+/// differentiated term by term. It converges at `z < 1`: the largest z here is
+/// 0.64, where `0.64^100 = 4e-20` is what its 100 terms leave, times a
+/// polynomial in n and `g_n`, about 1e3. The terms fall from the first, so the sum
+/// keeps all but tens of ulps: [`GOLDEN_REL`]. The points are both sides of
+/// `third_moment`'s switch at z = 0.1.
+#[test]
+fn b88_third_partials_near_sigma_zero_are_its_power_series() {
+    const N: usize = 100;
+    let (beta, gb) = (0.0042, 6.0 * 0.0042);
+    // binom(−1/2, n)/(2n + 1).
+    let mut binomial = 1.0;
+    let a: Vec<f64> = (0..N)
+        .map(|n| {
+            let n = n as f64;
+            let term = binomial / (2.0 * n + 1.0);
+            binomial *= -(2.0 * n + 1.0) / (2.0 * n + 2.0);
+            term
+        })
+        .collect();
+    let mut g = vec![1.0];
+    for n in 1..N {
+        g.push(-gb * (0..n).map(|k| a[k] * g[n - 1 - k]).sum::<f64>());
+    }
+    for rho in [1e-6f64, 0.3, 42.0] {
+        for x in [1e-9f64, 1e-3, 0.05, 0.31, 0.32, 0.6, 0.8] {
+            let sigma = (x / 2f64.cbrt() * rho * rho.cbrt()).powi(2);
+            let mut want = [Functional::Slater.eval3(rho, 0.0).2.v3rho3, 0.0, 0.0, 0.0];
+            for (n, g) in g.iter().enumerate() {
+                let m = n as f64 + 1.0;
+                let p = -(4.0 + 8.0 * n as f64) / 3.0;
+                // The term, a constant times σ^m ρ^p.
+                let c =
+                    -beta * 2f64.cbrt() * g * x.powi(2 * n as i32) * sigma / rho.powf(4.0 / 3.0);
+                want[0] += c * p * (p - 1.0) * (p - 2.0) / rho.powi(3);
+                want[1] += c * p * (p - 1.0) * m / (rho * rho * sigma);
+                want[2] += c * p * m * (m - 1.0) / (rho * sigma * sigma);
+                want[3] += c * m * (m - 1.0) * (m - 2.0) / sigma.powi(3);
+            }
+            let got = thirds(Functional::B88.eval3(rho, sigma).2);
+            for c in 0..4 {
+                assert!(
+                    (got[c] - want[c]).abs() <= GOLDEN_REL * want[c].abs(),
+                    "rho {rho} x {x}: {} {} vs {}",
+                    THIRDS[c],
+                    got[c],
+                    want[c]
+                );
+            }
+        }
+    }
+}
+
+/// The rest of `eval3` is `eval2`, the sum's third partials are its parts' at
+/// `eval`'s coefficients, a density at or below 0 gives zeros, and every third
+/// partial is finite over a coarser ladder of the second ones' points, an f64's
+/// overflow 0.
+#[test]
+fn eval3_carries_eval2_and_sums_and_is_finite() {
+    for k in -300 * 2..=3 * 2 {
+        let rho = 10f64.powf(f64::from(k) / 2.0);
+        let of_s = (-3 * 4..=3 * 4).map(|k| sigma_at(rho, 10f64.powf(f64::from(k) / 4.0)));
+        let ladder = (-64..=60).map(|k| 10f64.powi(5 * k));
+        for sigma in [0.0, f64::from_bits(1)]
+            .into_iter()
+            .chain(of_s)
+            .chain(ladder)
+        {
+            for (functional, _) in THIRD {
+                let (xc, xc2, xc3) = functional.eval3(rho, sigma);
+                assert_eq!((xc, xc2), functional.eval2(rho, sigma), "{functional:?}");
+                assert!(
+                    thirds(xc3).iter().all(|v| v.is_finite()),
+                    "{functional:?} rho {rho:e} sigma {sigma:e}: {xc3:?}"
+                );
+            }
+        }
+    }
+    for (rho, sigma) in [(1e-6, 1e-9), (0.3, 0.2), (0.3, 0.0), (42.0, 7.0)] {
+        let part = |c: f64, f: Functional| c * f.eval3(rho, sigma).2;
+        let sum = part(0.08, Functional::Slater)
+            + part(0.72, Functional::B88)
+            + part(0.19, Functional::VwnRpa)
+            + part(0.81, Functional::Lyp);
+        assert_eq!(Functional::B3lyp.eval3(rho, sigma).2, sum);
+    }
+    for (functional, _) in THIRD {
+        for rho in [0.0, -1e-14, -3.0] {
+            assert_eq!(functional.eval3(rho, 1.0), Default::default());
+        }
+    }
 }

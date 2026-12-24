@@ -78,6 +78,32 @@
 //! `f = 1/P`, `ψ = (y − γβ q)/P`, `S = γβ (L + q)/P` and
 //! `T = γβ q (1 + y² q²)/P`.
 //!
+//! **The third partials.** With `c = 1/(1 + x²)` and `U = R (1 + 3c²)/D`,
+//! `x d/dx` takes `ψ` to `−T − ψS` and `T` to `U − TS`, so
+//!
+//! `(x d/dx)³ f = f F₃`,  `F₃ = ψ (6ψ² − 6ψ + 1) − T (6ψ − 2) − U`,
+//!
+//! and with `F₂ = ψ (2ψ − 1) − T`
+//!
+//! `v3rho3 = e_x'''(ρ) + (8/27) β (√σ/ρ³) f [ 8 F₃ + 18 F₂ + 9ψ ]`,
+//! `v3rho2sigma = −(2/9) β (√σ/(ρ²σ)) f [ 4 F₃ + 7 F₂ + 3ψ ]`,
+//! `v3rhosigma2 = −(β/3) (√σ/(ρσ²)) f [ 6ψ²S + T (6ψ − 2) + U ]`,
+//! `v3sigma3 = −(β/8) (√σ/σ³) f [ 3S + 6ψS² + T (6S − 1) − U ]`.
+//!
+//! The last two brackets are `ψ − F₃` and `F₃ − 3F₂ − ψ + 3` with no 1 left
+//! to subtract, of orders `x²` and `x⁴`. At `x <= 1`, with `S`, `T` and `U` over
+//! `γβx²/D`, `s = asinh x/x + √c`, `t = √c (1 + c)` and `u = √c (1 + 3c²)`, they
+//! are `(γβx²/D) [ 6ψ²s + t (6ψ − 2) + u ]` and
+//!
+//! `(γβx⁴/D) [ (6γβ/D) s (ψs + t) + J ]`,  `J = (3s − t − u)/x²`.
+//!
+//! `J` is what is left of three terms that cancel at `x = 0`:
+//! `J = 3K + c √c (4 + 3c)`, `K = (asinh x/x − √c)/x²`, positive, whose own
+//! cancellation near 0 its series `Σ_n binom(−3/2, n) x^{2n}/(2n + 3)` replaces.
+//! So at `σ = 0`, where `s = t = 2`, `u = 4` and `J = 8`, `v3rhosigma2 =
+//! −16 γβ²/ρ⁵` and `v3sigma3 = −2^{5/3} γβ² (1 + 6γβ)/ρ^{20/3}`. Past `x = 1`,
+//! in `y`, `U = γβ q (1 + 3y⁴q⁴)/P`.
+//!
 //! # Two spin densities
 //!
 //! Each channel's term is the closed-shell form at `(2ρ_σ, 4σ_σσ)`, halved
@@ -88,7 +114,7 @@
 
 use std::f64::consts::LN_2;
 
-use super::{Xc, Xc2, XcSpin, XcSpin2, lda, or_zero, spin_scaled, spin_scaled_d2};
+use super::{Xc, Xc2, Xc3, XcSpin, XcSpin2, lda, or_zero, spin_scaled, spin_scaled_d2};
 
 // gga_x_b88.c, b88_values.
 const B88_BETA: f64 = 0.0042;
@@ -188,6 +214,113 @@ pub fn exchange_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
             v2rho2: slater.v2rho2 + or_zero(v2rho2),
             v2rhosigma: or_zero(v2rhosigma),
             v2sigma2: or_zero(v2sigma2),
+        },
+    )
+}
+
+/// `(asinh x/x − 1/√(1 + x²))/x²` from `z = x²`, `l = asinh x/x` and
+/// `rc = 1/√(1 + x²)`: by its series below `z = 0.1`, whose 16 terms leave
+/// 1e-17 of it, and above by the difference, short of 30 ulps there.
+fn third_moment(z: f64, l: f64, rc: f64) -> f64 {
+    if z > 0.1 {
+        return (l - rc) / z;
+    }
+    let (mut sum, mut term) = (0.0, 1.0);
+    for n in 0..16 {
+        let n = f64::from(n);
+        sum += term / (2.0 * n + 3.0);
+        term *= -z * (2.0 * n + 3.0) / (2.0 * n + 2.0);
+    }
+    sum
+}
+
+/// [`exchange_d2`] and the third partials; zeros at `rho <= 0`.
+pub fn exchange_d3(rho: f64, sigma: f64) -> (Xc, Xc2, Xc3) {
+    if rho <= 0.0 {
+        return <(Xc, Xc2, Xc3)>::default();
+    }
+    let gb = B88_GAMMA * B88_BETA;
+    let c13 = 2f64.cbrt();
+    let root = sigma.sqrt();
+    let r43 = rho * rho.cbrt();
+    // The module doc's brackets of v3rho3 and v3rho2sigma, from ψ, T and U.
+    let brackets = |psi: f64, t: f64, u: f64| {
+        let f2 = psi * (2.0 * psi - 1.0) - t;
+        let f3 = psi * (6.0 * psi * (psi - 1.0) + 1.0) - t * (6.0 * psi - 2.0) - u;
+        (
+            8.0 / 27.0 * (8.0 * f3 + 18.0 * f2 + 9.0 * psi),
+            2.0 / 9.0 * (4.0 * f3 + 7.0 * f2 + 3.0 * psi),
+        )
+    };
+    // As in `exchange`: x <= 1, then y = 1/x < 1.
+    let (v3rho3, v3rho2sigma, v3rhosigma2, v3sigma3) = if c13 * root <= r43 {
+        let x = if sigma == 0.0 { 0.0 } else { c13 * root / r43 };
+        let z = x * x;
+        let c = 1.0 / (1.0 + z);
+        let rc = c.sqrt();
+        let l = if x == 0.0 { 1.0 } else { x.asinh() / x };
+        let d = 1.0 + gb * z * l;
+        let psi = (1.0 - gb * z * rc) / d;
+        // S, T and U over γβx²/D.
+        let (s, t, u) = (l + rc, rc * (1.0 + c), rc * (1.0 + 3.0 * c * c));
+        let gbz = gb * z / d;
+        let (three, two) = brackets(psi, gbz * t, gbz * u);
+        let j = 3.0 * third_moment(z, l, rc) + c * rc * (4.0 + 3.0 * c);
+        // f √σ and its quotients by σ, by x = 2^{1/3} √σ/ρ^{4/3}.
+        (
+            B88_BETA * (root / rho * x / rho) / d * three / rho,
+            -B88_BETA * c13 / d * two / r43 / rho / rho,
+            -B88_BETA * 2.0 / 3.0 * gb * (6.0 * psi * psi * s + t * (6.0 * psi - 2.0) + u)
+                / (d * d)
+                / r43
+                / r43
+                / r43
+                / rho,
+            -B88_BETA * 2.0 * c13 * c13 / 8.0 * gb * (6.0 * gb / d * s * (psi * s + t) + j)
+                / (d * d)
+                / r43
+                / r43
+                / r43
+                / r43
+                / r43,
+        )
+    } else {
+        let y = r43 / (c13 * root);
+        let h = (1.0 + y * y).sqrt();
+        let l = (1.0 + h).ln() + (LN_2 / 3.0 + 0.5 * sigma.ln() - 4.0 / 3.0 * rho.ln());
+        let p = y + gb * l;
+        let q = 1.0 / h;
+        let c = y * y * q * q;
+        let psi = (y - gb * q) / p;
+        let s = gb * (l + q) / p;
+        let t = gb * q * (1.0 + c) / p;
+        let u = gb * q * (1.0 + 3.0 * c * c) / p;
+        let (three, two) = brackets(psi, t, u);
+        (
+            B88_BETA * three / p * (root / rho) / rho / rho,
+            -B88_BETA * two / p / root / rho / rho,
+            -B88_BETA / 3.0 * (6.0 * psi * psi * s + t * (6.0 * psi - 2.0) + u)
+                / p
+                / root
+                / sigma
+                / rho,
+            -B88_BETA / 8.0 * (3.0 * s + 6.0 * psi * s * s + t * (6.0 * s - 1.0) - u)
+                / p
+                / root
+                / sigma
+                / sigma,
+        )
+    };
+    let (_, _, slater) = lda::slater_d3(rho);
+    let (xc, xc2) = exchange_d2(rho, sigma);
+    (
+        xc,
+        xc2,
+        Xc3 {
+            v3rho3: or_zero(slater.v3rho3 + or_zero(v3rho3)),
+            v3rho2sigma: or_zero(v3rho2sigma),
+            v3rhosigma2: or_zero(v3rhosigma2),
+            v3sigma3: or_zero(v3sigma3),
         },
     )
 }
