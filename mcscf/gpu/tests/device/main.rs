@@ -84,6 +84,7 @@ mod nevpt2_cubic_doublet_b_device;
 mod nevpt2_cubic_doublet_b_shares_device;
 mod nevpt2_cubic_doublet_point_device;
 mod nevpt2_cubic_doublet_responses_device;
+mod nevpt2_cubic_doublet_skeleton_device;
 mod nevpt2_cubic_doublet_straight_device;
 mod nevpt2_cubic_doublet_zc_device;
 mod nevpt2_cubic_multiplier_device;

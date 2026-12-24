@@ -31,6 +31,10 @@
 //! orbitals that moves with the geometry (`adjoint_xyz_device.rs`'s doc).
 //! The functionals are polynomials in the integrals, so SC's symmetry-empty
 //! perturbers do not enter: every coordinate is differenced.
+//!
+//! [`Grid::third`] and [`Grid::moved`] take any three directions, so a
+//! point's arrays come either as the whole tensor (the water's generator)
+//! or along chosen triples alone ([`Grid::along`], the doublet's).
 
 #![allow(
     clippy::disallowed_macros,
@@ -53,7 +57,7 @@ use super::super::kappa_of;
 use super::super::pass::{download, upload};
 use super::super::water::{self, Cas, EriS, Run, Shared};
 use super::b::product;
-use super::point::{self, Inputs, Point};
+use super::point::{Inputs, Point};
 
 /// The stencil's offsets and weights, d/dε E = Σ_k w_k E(o_k ε) / (12 ε).
 const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
@@ -441,6 +445,52 @@ impl<'f, 'p> Grid<'f, 'p> {
     }
 }
 
+/// The arrays, [`Grid::along`]'s order: N's adjoint, the relaxed
+/// functional's k = 3 (its moved term taken out), the moved term, and the
+/// same two of the root share.
+pub const ARRAYS: [&str; 5] = ["adjoint", "relaxed", "relaxed_moved", "root", "root_moved"];
+
+impl Grid<'_, '_> {
+    /// The first point's [`ARRAYS`] along each of `triples`, one element a
+    /// triple: the adjoint's ladder from `h.0`, the others' from `h.1`, σ
+    /// one evaluation's rounding at R₀, 64 ε of ⟨|h̄|, |h_MO|⟩ + ⟨|Λ|,
+    /// |B_MO|⟩ for the adjoint and of |F − V_nn| + V_nn for the others,
+    /// twice it for `relaxed` and `root`, each a difference of two.
+    pub fn along(&mut self, triples: &[[&[f64]; 3]], h: (f64, f64)) -> [Ladder; 5] {
+        let (f, k) = (self.f, self.f.points.len());
+        let zero = vec![0.0; triples[0][0].len()];
+        let at_r0 = self.values(&zero);
+        let inputs = self.inputs(&zero);
+        let (scale, e_nuc) = (f.adjoint_scale(0, inputs), inputs.e_nuc);
+        let rounding = |x: f64| 64.0 * f64::EPSILON * x;
+        let energy = |x: f64| rounding((x - e_nuc).abs() + e_nuc);
+        let sigma = [
+            rounding(scale),
+            2.0 * energy(at_r0[k]),
+            energy(at_r0[k]),
+            2.0 * energy(at_r0[2 * k]),
+            energy(at_r0[2 * k]),
+        ];
+        let mut d: [[Vec<f64>; 3]; 5] = Default::default();
+        for (r, rung) in RUNGS.iter().enumerate() {
+            for &t in triples {
+                d[0][r].push(self.third(rung * h.0, t)[0]);
+                let (full, moved) = (self.third(rung * h.1, t), self.moved(rung * h.1, t));
+                d[1][r].push(full[k] - moved[0]);
+                d[2][r].push(moved[0]);
+                d[3][r].push(full[2 * k] - moved[k]);
+                d[4][r].push(moved[k]);
+            }
+        }
+        let mut d = d.into_iter();
+        std::array::from_fn(|a| Ladder {
+            h: if a == 0 { h.0 } else { h.1 },
+            d: d.next().expect("five"),
+            sigma: sigma[a],
+        })
+    }
+}
+
 /// The eight signs (a, b, c).
 fn corners() -> impl Iterator<Item = (f64, f64, f64)> {
     (0..8).map(|n| {
@@ -536,7 +586,7 @@ fn relaxed_of(p: &Point) -> Relaxed {
         .map(|(z, c)| z - along * c)
         .collect();
     let water = p.water_at(&vec![0.0; p.coordinates()], w.c.clone());
-    let plan = water::run_on(water, point::BASES, Probe, [p.root.clone(), qz]);
+    let plan = water::run_on(water, p.case.bases, Probe, [p.root.clone(), qz]);
     let [root, transition] =
         (plan.output(Probe).got.lock().expect("unpoisoned").take()).expect("the probe ran");
     let pairs = Pairs::new(m, w.n_core, w.n_act).expect("the point's pairs");
