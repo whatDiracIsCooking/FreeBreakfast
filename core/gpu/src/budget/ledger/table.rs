@@ -42,7 +42,8 @@ impl Ledger {
     /// hold. Then each scratch pool's packed peak, beside its plain sum and
     /// its lower bound, and the handle workspace. Then the remainder
     /// granted where a step claimed one
-    /// ([`Budget::claim`](crate::budget::Budget::claim)), and the totals
+    /// ([`Budget::claim`](crate::budget::Budget::claim)), summed over a
+    /// gpu's claims, and the totals
     /// against the caps. Where a step has `ViaHost` buffers, the totals
     /// follow once their resident ranges are released, and below them a
     /// line per such step: its bytes, how many are released, and why the
@@ -81,6 +82,7 @@ impl Ledger {
                 None => via.push((h.step, whole, given)),
             }
         }
+        via.sort_by_key(|v| v.0);
         let mut steps: Vec<&'static str> = rows.iter().map(|r| r.step).collect();
         steps.sort_unstable();
         steps.dedup();
@@ -145,9 +147,15 @@ impl Ledger {
             });
             if units.iter().any(|u| on_memory(&u)) {
                 line(&mut out, "remainder", &|c| match c {
-                    Column::Device(gpu) => (units.iter().filter(on_memory))
-                        .find(|u| u.gpu == gpu)
-                        .map_or_else(|| "-".to_owned(), |u| bytes(u.bytes())),
+                    Column::Device(gpu) => {
+                        let mut on = (units.iter().filter(on_memory)).filter(|u| u.gpu == gpu);
+                        match on.next() {
+                            Some(first) => {
+                                bytes(first.bytes() + on.map(|u| u.bytes()).sum::<u64>())
+                            }
+                            None => "-".to_owned(),
+                        }
+                    }
                     _ => "-".to_owned(),
                 });
             }
@@ -226,23 +234,24 @@ impl Ledger {
             }
         }
         if sealed {
-            for gpu in 0..n {
-                if let Some(u) = units.iter().filter(on_memory).find(|u| u.gpu == gpu) {
-                    // Equal units are named by their bytes.
-                    let unit = if u.units.windows(2).all(|w| w[0].0 == w[1].0) {
-                        format!(" of {} bytes", u.units[0].0)
-                    } else {
-                        String::new()
-                    };
-                    let _ = writeln!(
-                        out,
-                        "remainder device {gpu}: {} takes {} of {} units{unit}, {}",
-                        u.step,
-                        u.granted,
-                        u.units.len(),
-                        bytes(u.bytes())
-                    );
-                }
+            // The claims are kept in gpu and rank order.
+            for u in units.iter().filter(on_memory) {
+                // Equal units are named by their bytes.
+                let unit = if u.units.windows(2).all(|w| w[0].0 == w[1].0) {
+                    format!(" of {} bytes", u.units[0].0)
+                } else {
+                    String::new()
+                };
+                let _ = writeln!(
+                    out,
+                    "remainder device {}: {:?}, {} takes {} of {} units{unit}, {}",
+                    u.gpu,
+                    u.rank,
+                    u.step,
+                    u.granted,
+                    u.units.len(),
+                    bytes(u.bytes())
+                );
             }
         }
         if sealed {
@@ -277,7 +286,12 @@ impl Ledger {
             }
         }
         if sealed {
-            for h in heaps.iter().filter(|h| h.resident == Resident::Direct) {
+            // In step-name order, a step's own in its declaration order.
+            let mut direct: Vec<_> = (heaps.iter())
+                .filter(|h| h.resident == Resident::Direct)
+                .collect();
+            direct.sort_by_key(|h| h.step);
+            for h in direct {
                 let mine = || units.iter().filter(|u| u.step == h.step);
                 // A buffer whose claims make no element resident prints
                 // nothing, as a whole `Budget::heap` buffer; one with no

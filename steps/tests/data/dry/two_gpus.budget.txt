@@ -39,7 +39,7 @@ scratch device 1: packed 405.25 KiB, plain sum 458.50 KiB, lower bound 405.25 Ki
   metric                  53.25 KiB at offset 0 B
 scratch pinned 1: packed 22.00 KiB, plain sum 22.00 KiB, lower bound 22.00 KiB (eri)
   eri                     22.00 KiB at offset 0 B
-remainder device 0: eri takes 58 of 58 units of 2576 bytes, 145.91 KiB
-remainder device 1: eri takes 58 of 58 units of 2576 bytes, 145.91 KiB
+remainder device 0: EriRows, eri takes 58 of 58 units of 2576 bytes, 145.91 KiB
+remainder device 1: EriRows, eri takes 58 of 58 units of 2576 bytes, 145.91 KiB
 heap of eri: 298816 bytes, 291.81 KiB, given back by its body
 locks declared: eri: Gpu(0), eri: Gpu(1), eri: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Gpu(1), scf: Manager(Eri)

@@ -1,9 +1,11 @@
 //! Property tests of the budget, with its contracts as the oracle
 //! (`docs/testing.md`, "Fuzzing"): each property drives the ledger or an
 //! `Output` buffer's tenant records with a random sequence of calls, and
-//! asserts nothing of its own. The ledger's postconditions (each counter
-//! its rows' sum, an accepted plan within every cap), a claim's grant
-//! within the cap, the packer's postconditions under finish,
+//! asserts nothing of its own but that a plan's grants and table are the
+//! same under a shuffled budget order. The ledger's postconditions (each counter its
+//! rows' sum, an accepted plan within every cap, a claim granted a unit
+//! only with every lower rank whole), a claim's grant within the cap, the
+//! packer's postconditions under finish,
 //! and the tenant records' invariant are the checks, and the calls'
 //! always-on contracts and panics hold the rest. So the file is compiled
 //! in a debug build alone, where the debug contracts are on. Neither
@@ -19,7 +21,7 @@
 
 use std::mem::ManuallyDrop;
 
-use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger, Resident, widest};
+use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger, Rank, Resident, widest};
 use fb_core_gpu::device::HANDLE_WORKSPACE_BYTES;
 use proptest::prelude::*;
 
@@ -35,6 +37,9 @@ const WORKSPACE: u64 = HANDLE_WORKSPACE_BYTES as u64;
 
 /// The most steps a drawn plan has, and their names.
 const NAMES: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+/// The ranks a claim is drawn at.
+const RANKS: [Rank; 3] = [Rank::EriRows, Rank::LambdaCore, Rank::LambdaRest];
 
 fn cap(used: u64) -> Cap {
     Cap {
@@ -52,8 +57,9 @@ enum Call {
     Pinned(usize, usize),
     Heap(usize),
     Scratch(usize, Kind, usize),
-    /// A claim: its gpu, its run's first element and its units.
-    Claim(usize, usize, Vec<(usize, usize)>),
+    /// A claim: its gpu, its rank's index in [`RANKS`], its run's first
+    /// element and its units.
+    Claim(usize, usize, usize, Vec<(usize, usize)>),
     /// A resident heap buffer of `f64`: its elements, and how its resident
     /// rows reach the device.
     HeapResident(usize, Resident),
@@ -74,12 +80,13 @@ fn call() -> impl Strategy<Value = Call> {
             .prop_map(|(g, k, b)| Call::Scratch(g, k, b)),
         (
             gpu(),
+            0..RANKS.len(),
             0usize..1 << 20,
             // Units of no bytes, rows a limit holds, and an empty list
             // among them.
             proptest::collection::vec((0..16 * MIB, 0usize..1 << 16), 0..8)
         )
-            .prop_map(|(g, at, u)| Call::Claim(g, at, u)),
+            .prop_map(|(g, r, at, u)| Call::Claim(g, r, at, u)),
         (
             0usize..1 << 20,
             prop_oneof![Just(Resident::Direct), Just(Resident::ViaHost)]
@@ -88,14 +95,16 @@ fn call() -> impl Strategy<Value = Call> {
     ]
 }
 
-/// A drawn plan: the gpus, each one's device cap and the host cap, and
-/// each step's predecessors and calls, budgeted in step order.
+/// A drawn plan: the gpus, each one's device cap and the host cap, each
+/// step's predecessors and calls, and a second order to budget the steps
+/// in beside step order.
 #[derive(Clone, Debug)]
 struct Plan {
     gpus: usize,
     device: Vec<u64>,
     host: u64,
     steps: Vec<(Vec<usize>, Vec<Call>)>,
+    order: Vec<usize>,
 }
 
 fn plan() -> impl Strategy<Value = Plan> {
@@ -119,11 +128,13 @@ fn plan() -> impl Strategy<Value = Plan> {
             proptest::collection::vec(device.clone(), gpus),
             host.clone(),
             steps,
+            Just((0..n).collect::<Vec<_>>()).prop_shuffle(),
         )
-            .prop_map(move |(device, host, steps)| Plan {
+            .prop_map(move |(device, host, steps, order)| Plan {
                 gpus,
                 device,
                 host,
+                order,
                 steps: (steps.into_iter().enumerate())
                     .map(|(i, (mut preds, calls))| {
                         preds.retain(|&p| p < i);
@@ -136,51 +147,82 @@ fn plan() -> impl Strategy<Value = Plan> {
     })
 }
 
-/// The ledger's contracts over random plans on a dry budget: every call
-/// of a step's `mem_budget`, in a random order of kinds, then finish
-/// over a random DAG, and the reads of what it decided. A second
-/// claim of a gpu's remainder is a caller's mistake the ledger refuses,
-/// and is not drawn.
-#[test]
-fn a_plan_keeps_its_counters_and_its_caps() {
-    check("a_plan_keeps_its_counters_and_its_caps", plan(), |plan| {
-        let caps = Caps {
-            device: plan.device.iter().map(|&b| cap(b)).collect(),
-            host: cap(plan.host),
-        };
-        let ledger = Ledger::new(caps, Backing::Dry, vec![0; plan.gpus], false);
-        let mut claimed = vec![false; plan.gpus];
-        // The handles finish fills, held through it.
-        let (mut claims, mut heaps) = (Vec::new(), Vec::new());
-        for (step, (_, calls)) in NAMES.iter().zip(&plan.steps) {
-            let budget = ledger.budget(step);
-            for call in calls {
-                match *call {
-                    Call::Device(g, b) => drop(budget.device::<u8>(g % plan.gpus, b)),
-                    Call::Pinned(g, b) => drop(budget.pinned::<u8>(g % plan.gpus, b)),
-                    Call::Heap(b) => drop(budget.heap::<u8>(b)),
-                    Call::Scratch(g, kind, b) => budget.scratch(g % plan.gpus, kind, b),
-                    Call::Claim(g, at, ref units) if !claimed[g % plan.gpus] => {
-                        claimed[g % plan.gpus] = true;
-                        claims.push(budget.claim(g % plan.gpus, at, units.clone()));
-                    }
-                    Call::Claim(..) => {}
-                    Call::HeapResident(len, resident) => {
-                        heaps.push(budget.heap_resident::<f64>(len, resident));
-                    }
+/// Budget `plan` with its steps in `order` on a dry budget, each call of
+/// a step's `mem_budget` in its own order, the claims `claims` names alone,
+/// then finish over its DAG and the reads of what it decided: each gpu's
+/// remainder, each claim's units by its step and call, and the table.
+fn budget(
+    plan: &Plan,
+    order: &[usize],
+    claims: &[(usize, usize)],
+) -> (Vec<u64>, Vec<usize>, String) {
+    let caps = Caps {
+        device: plan.device.iter().map(|&b| cap(b)).collect(),
+        host: cap(plan.host),
+    };
+    let ledger = Ledger::new(caps, Backing::Dry, vec![0; plan.gpus], false);
+    // The handles finish fills, held through it.
+    let (mut held, mut heaps) = (Vec::new(), Vec::new());
+    for &i in order {
+        let budget = ledger.budget(NAMES[i]);
+        for (j, call) in plan.steps[i].1.iter().enumerate() {
+            match *call {
+                Call::Device(g, b) => drop(budget.device::<u8>(g % plan.gpus, b)),
+                Call::Pinned(g, b) => drop(budget.pinned::<u8>(g % plan.gpus, b)),
+                Call::Heap(b) => drop(budget.heap::<u8>(b)),
+                Call::Scratch(g, kind, b) => budget.scratch(g % plan.gpus, kind, b),
+                Call::Claim(g, r, at, ref units) if claims.contains(&(i, j)) => {
+                    let claim = budget.claim(g % plan.gpus, RANKS[r], at, units.clone());
+                    held.push(((i, j), claim));
+                }
+                Call::Claim(..) => {}
+                Call::HeapResident(len, resident) => {
+                    heaps.push(budget.heap_resident::<f64>(len, resident));
                 }
             }
         }
-        let names = &NAMES[..plan.steps.len()];
-        let preds: Vec<Vec<usize>> = plan.steps.iter().map(|s| s.0.clone()).collect();
-        // Refused or accepted: the postconditions hold either way.
-        let _ = ledger.finish(names, &preds);
-        for gpu in 0..plan.gpus {
-            let _ = ledger.remainder(gpu);
+    }
+    let names = &NAMES[..plan.steps.len()];
+    let preds: Vec<Vec<usize>> = plan.steps.iter().map(|s| s.0.clone()).collect();
+    // Refused or accepted: the postconditions hold either way.
+    let _ = ledger.finish(names, &preds);
+    for step in names {
+        let _ = ledger.released(step);
+    }
+    held.sort_by_key(|h| h.0);
+    (
+        (0..plan.gpus).map(|gpu| ledger.remainder(gpu)).collect(),
+        held.iter().map(|h| h.1.units()).collect(),
+        ledger.table(),
+    )
+}
+
+/// The ledger's contracts over random plans on a dry budget, budgeted in
+/// step order and again in a shuffled one, which grants the same and
+/// prints the same table. A
+/// second claim of a rank of a gpu's remainder is a caller's mistake the
+/// ledger refuses: of the drawn claims, the first in step order of each
+/// rank and gpu is made, in both orders.
+#[test]
+fn a_plan_keeps_its_counters_and_its_caps() {
+    check("a_plan_keeps_its_counters_and_its_caps", plan(), |plan| {
+        let mut ranks = Vec::new();
+        let mut claims = Vec::new();
+        for (i, (_, calls)) in plan.steps.iter().enumerate() {
+            for (j, call) in calls.iter().enumerate() {
+                if let Call::Claim(g, r, ..) = *call
+                    && !ranks.contains(&(g % plan.gpus, r))
+                {
+                    ranks.push((g % plan.gpus, r));
+                    claims.push((i, j));
+                }
+            }
         }
-        for step in names {
-            let _ = ledger.released(step);
-        }
+        let in_step_order: Vec<usize> = (0..plan.steps.len()).collect();
+        prop_assert_eq!(
+            budget(&plan, &in_step_order, &claims),
+            budget(&plan, &plan.order, &claims)
+        );
         Ok(())
     });
 }

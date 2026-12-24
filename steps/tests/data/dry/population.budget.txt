@@ -36,6 +36,6 @@ scratch pinned 0: packed 3.51 MiB, plain sum 6.72 MiB, lower bound 3.51 MiB (cor
   overlap                 89.75 KiB at offset 3.33 MiB
   population             345.75 KiB at offset 0 B
   scf                    715.50 KiB at offset 0 B
-remainder device 0: eri takes 909 of 909 units of 93248 bytes, 80.84 MiB
+remainder device 0: EriRows, eri takes 909 of 909 units of 93248 bytes, 80.84 MiB
 heap of eri: 0 bytes, 0 B, held of a slab of 84762432, its first 909 rows on a device
 locks declared: eri: Gpu(0), eri: Manager(Eri), orthogonalizer: Gpu(0), population: Gpu(0), scf: Gpu(0), scf: Manager(Eri)

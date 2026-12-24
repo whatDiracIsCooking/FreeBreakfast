@@ -8,7 +8,7 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{
-    Budget, Claim, DeviceBuf, HeapResident, Kind, Lease, LockId, ManagerId, Resident,
+    Budget, Claim, DeviceBuf, HeapResident, Kind, Lease, LockId, ManagerId, Rank, Resident,
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
@@ -453,7 +453,12 @@ impl ConventionalManager {
                 .map(|(gpu, r)| {
                     let at = pidx(r.run().start, 0);
                     let rows = r.resident_rows();
-                    budget.claim(gpu, at, rows.map(|m| (0, home(m + 1))).collect())
+                    budget.claim(
+                        gpu,
+                        Rank::EriRows,
+                        at,
+                        rows.map(|m| (0, home(m + 1))).collect(),
+                    )
                 })
                 .collect(),
             None => (rows.iter().enumerate())
@@ -464,7 +469,7 @@ impl ConventionalManager {
                             (element * grows * held.len(), home(packed))
                         })
                         .collect();
-                    budget.claim(gpu, pidx(r.run().start, 0), units)
+                    budget.claim(gpu, Rank::EriRows, pidx(r.run().start, 0), units)
                 })
                 .collect(),
         };

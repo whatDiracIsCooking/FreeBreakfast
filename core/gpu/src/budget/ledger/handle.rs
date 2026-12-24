@@ -14,7 +14,7 @@ use crate::budget::buffers::{
 };
 use crate::budget::ledger::{Column, Ledger, ResidentHeap, Row, UnitClaim, locked};
 use crate::budget::raw::{huge_pages, release_pages};
-use crate::budget::{ALIGN, Demand, Kind, LockId};
+use crate::budget::{ALIGN, Demand, Kind, LockId, Rank};
 use crate::flow::Request;
 
 /// What a step's `mem_budget` allocates through.
@@ -182,25 +182,27 @@ impl Budget<'_> {
         }
     }
 
-    /// Claim what `gpu`'s device cap leaves once every step is budgeted,
-    /// in `units` taken in order, each its device bytes and the elements
-    /// of the step's [`Budget::heap_resident`] buffers it makes resident:
-    /// finish grants the most leading units whose bytes together the cap
-    /// still holds, after every other charge of the gpu, so the grant is
-    /// the same under any budget order and on a dry budget checked against
-    /// the run's cap. A unit of no bytes is always granted: rows a limit
-    /// already holds on the device. The granted units' elements are a
-    /// resident range of each of those buffers, from element `at`, the
-    /// first of the gpu's run. Nothing is charged here, so no plan is
-    /// refused for the claim, and one step claims a gpu's remainder: two
-    /// claims would have to split it by a rule of the ledger's, and no
-    /// second claimant exists. [`Ledger::remainder`] is the grant. The
+    /// Claim, at `rank`, what `gpu`'s device cap leaves once every step is
+    /// budgeted, in `units` taken in order, each its device bytes and the
+    /// elements of the step's [`Budget::heap_resident`] buffers it makes
+    /// resident. After every other charge of the gpu, finish walks its
+    /// claims in rank order and grants each the most leading units whose
+    /// bytes together the cap still holds, but only while every lower
+    /// rank was granted whole: once one is cut short, every higher rank is
+    /// granted nothing. So the grants are the same under any budget order
+    /// and on a dry budget checked against the run's cap. A leading unit
+    /// of no bytes is granted with its claim: rows a limit already holds
+    /// on the device. The granted units' elements are a resident range of
+    /// each of those buffers, from element `at`, the first of the claim's
+    /// run. Nothing is charged here, so no plan is refused for the claim.
+    /// A step may hold several ranks of one gpu, each claim its own range
+    /// of its buffers; [`Ledger::remainder`] is the gpu's grants' sum. The
     /// returned claim is filled by finish, and the `Output` holding it
-    /// owns the memory. An empty `units` claims the gpu and is granted
+    /// owns the memory. An empty `units` claims the rank and is granted
     /// nothing.
     ///
     /// ```
-    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger, Resident};
+    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger, Rank, Resident};
     ///
     /// let cap = |bytes| Cap { written: Some(bytes), used: bytes, reading: None };
     /// // The workspace's 128 MiB and 3 MiB beside it, on each of two gpus.
@@ -210,7 +212,10 @@ impl Budget<'_> {
     /// // Rows of 100 elements, a MiB each on the device: gpu 0's run is
     /// // rows 0 to 4, gpu 1's rows 5 to 9.
     /// let unit = (1 << 20, 100);
-    /// let claims = [a.claim(0, 0, vec![unit; 5]), a.claim(1, 500, vec![unit; 5])];
+    /// let claims = [
+    ///     a.claim(0, Rank::EriRows, 0, vec![unit; 5]),
+    ///     a.claim(1, Rank::EriRows, 500, vec![unit; 5]),
+    /// ];
     /// let rows = a.heap_resident::<f64>(1000, Resident::Direct);
     /// ledger.finish(&["a"], &[vec![]]).unwrap();
     /// assert_eq!(claims.each_ref().map(|c| c.units()), [3, 3]);
@@ -220,7 +225,8 @@ impl Budget<'_> {
     /// ```
     ///
     /// # Panics
-    /// After finish, or if `gpu`'s remainder is already claimed.
+    /// After finish, or if `gpu`'s remainder is already claimed at `rank`,
+    /// naming both steps.
     #[requires(
         le!(
             (units.iter()).try_fold(0usize, |s, u| s.checked_add(u.0)).unwrap_or(usize::MAX),
@@ -229,24 +235,33 @@ impl Budget<'_> {
         "the units' bytes fit an allocation"
     )]
     #[debug_requires(lt!(gpu, self.gpus()), "the gpu is in the run")]
-    pub fn claim(&self, gpu: usize, at: usize, units: Vec<(usize, usize)>) -> Claim {
+    pub fn claim(&self, gpu: usize, rank: Rank, at: usize, units: Vec<(usize, usize)>) -> Claim {
         self.ledger.assert_open(self.step);
         let mut claims = locked(&self.ledger.claims);
-        if let Some(first) = claims.iter().find(|c| c.gpu == gpu) {
+        // Kept in gpu and rank order: finish grants in it, and the table
+        // prints it, whatever order the steps budgeted in.
+        let key = |c: &UnitClaim| (c.gpu, c.rank);
+        let i = claims.partition_point(|c| key(c) < (gpu, rank));
+        if let Some(first) = claims.get(i).filter(|c| key(c) == (gpu, rank)) {
             panic!(
-                "step '{}' claims the remainder of gpu {gpu}, which step '{}' claimed",
+                "step '{}' claims the remainder of gpu {gpu} at rank {rank:?}, which step '{}' \
+                 claimed",
                 self.step, first.step
             );
         }
         let (claim, grant) = Claim::new();
-        claims.push(UnitClaim {
-            step: self.step,
-            gpu,
-            at,
-            units: (units.into_iter()).map(|(b, e)| (b as u64, e)).collect(),
-            granted: 0,
-            grant: Some(grant),
-        });
+        claims.insert(
+            i,
+            UnitClaim {
+                step: self.step,
+                gpu,
+                rank,
+                at,
+                units: (units.into_iter()).map(|(b, e)| (b as u64, e)).collect(),
+                granted: 0,
+                grant: Some(grant),
+            },
+        );
         claim
     }
 
@@ -267,14 +282,15 @@ impl Budget<'_> {
     ///   ([`HeapResident::release_resident`]).
     ///
     /// ```
-    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger, Resident};
+    /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger, Rank, Resident};
     ///
     /// let cap = |bytes| Cap { written: Some(bytes), used: bytes, reading: None };
     /// let caps = Caps { device: vec![cap(1 << 30)], host: cap(1 << 30) };
     /// let ledger = Ledger::new(caps, Backing::Host, vec![0], false);
     /// let a = ledger.budget("a");
     /// // Two rows a limit holds on the device, and up to three more.
-    /// let _claim = a.claim(0, 0, vec![(0, 10), (0, 10), (80, 10), (80, 10), (80, 10)]);
+    /// let units = vec![(0, 10), (0, 10), (80, 10), (80, 10), (80, 10)];
+    /// let _claim = a.claim(0, Rank::EriRows, 0, units);
     /// let mut rows = a.heap_resident::<f64>(100, Resident::ViaHost);
     /// assert!(rows.is_empty(), "made by finish");
     /// ledger.finish(&["a"], &[vec![]]).unwrap();
