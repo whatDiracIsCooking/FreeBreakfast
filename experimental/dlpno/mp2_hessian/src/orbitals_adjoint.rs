@@ -8,7 +8,8 @@
 //! them.
 //! [`StageAdjoint::tangent`] is one direction: the tangents of
 //! `transform_adjoint`, `projector_adjoint` and `localize_adjoint`, in that
-//! order. `notes/orbitals_adjoint.md` is the account.
+//! order; [`StageAdjoint::right_hand_side`] stops before the last one's
+//! solve. `notes/orbitals_adjoint.md` is the account.
 
 use contracts::debug_requires;
 use fb_core::eq;
@@ -23,7 +24,7 @@ use fb_host_scf::three_center::pair_count;
 
 use crate::geometry::IntegralsTangent;
 use crate::localize::LocalizeInputTangent;
-use crate::localize_adjoint::{LocalizedAdjoint, localize_adjoint_tangent};
+use crate::localize_adjoint::{LocalizedAdjoint, Multipliers, accumulate};
 use crate::orbital_stage::{OrbitalInputsTangent, OrbitalStageTangent, transform_inputs};
 use crate::projector::{ReferenceTangent, projector_adjoint_tangent};
 use crate::transform::{TransformInputsTangent, transform_adjoint_tangent};
@@ -116,7 +117,7 @@ impl StageAdjoint {
     ///
     /// # Errors
     ///
-    /// As [`localize_adjoint_tangent`]: the LMOs are not at an isolated
+    /// As `localize_adjoint_tangent`: the LMOs are not at an isolated
     /// maximum.
     #[expect(
         clippy::too_many_arguments,
@@ -133,9 +134,76 @@ impl StageAdjoint {
         orbitals_v: &OrbitalInputsTangent<'_>,
         stage_v: &OrbitalStageTangent,
         fit_v: FitAdjoint,
-        mut paos_v: PaosAdjoint,
+        paos_v: PaosAdjoint,
         fock_v: &[f64],
     ) -> Result<FrozenAdjoint> {
+        self.along(
+            Multipliers::Solved,
+            at,
+            integrals_v,
+            orbitals_v,
+            stage_v,
+            fit_v,
+            paos_v,
+            fock_v,
+        )
+        .map(|(adjoint, _)| adjoint)
+    }
+
+    /// [`StageAdjoint::tangent`] stopped before the localization's
+    /// first-order multipliers: the same with them left out, and their
+    /// right-hand side (`localize_adjoint_right_hand_side`), a number per
+    /// rotation of two LMOs.
+    ///
+    /// # Errors
+    ///
+    /// As [`StageAdjoint::tangent`].
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the point, the inputs' and the stage's tangents, and the adjoints'"
+    )]
+    #[debug_requires(orbitals_v.matches(&at.orbitals), "orbitals_v is the orbitals'")]
+    #[debug_requires(eq!(fit_v.slabs.len(), self.slabs.len()), "one slab's adjoint per LMO")]
+    #[debug_requires(eq!(fit_v.metric.len(), at.integrals.metric.len()), "fit_v is for the metric")]
+    #[debug_requires(eq!(fock_v.len(), self.fock.len()), "fock_v is F_ij's")]
+    pub fn right_hand_side(
+        &self,
+        at: &StagePoint<'_>,
+        integrals_v: &IntegralsTangent,
+        orbitals_v: &OrbitalInputsTangent<'_>,
+        stage_v: &OrbitalStageTangent,
+        fit_v: FitAdjoint,
+        paos_v: PaosAdjoint,
+        fock_v: &[f64],
+    ) -> Result<(FrozenAdjoint, Vec<f64>)> {
+        self.along(
+            Multipliers::LeftOut,
+            at,
+            integrals_v,
+            orbitals_v,
+            stage_v,
+            fit_v,
+            paos_v,
+            fock_v,
+        )
+    }
+
+    /// Both of the above.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the point, the inputs' and the stage's tangents, and the adjoints'"
+    )]
+    fn along(
+        &self,
+        multipliers: Multipliers,
+        at: &StagePoint<'_>,
+        integrals_v: &IntegralsTangent,
+        orbitals_v: &OrbitalInputsTangent<'_>,
+        stage_v: &OrbitalStageTangent,
+        fit_v: FitAdjoint,
+        mut paos_v: PaosAdjoint,
+        fock_v: &[f64],
+    ) -> Result<(FrozenAdjoint, Vec<f64>)> {
         let StagePoint {
             frozen,
             integrals,
@@ -186,7 +254,8 @@ impl StageAdjoint {
         } = reference;
         let mut c_val = c_core.split_off(orbitals.c_core.len());
         let mut dipoles = vec![0.0; integrals.dipoles.len()];
-        localize_adjoint_tangent(
+        let right = accumulate(
+            multipliers,
             &stage.localized,
             &integrals.dipoles,
             nao,
@@ -211,7 +280,7 @@ impl StageAdjoint {
                 f_ao: &mut f_ao,
             },
         )?;
-        Ok(FrozenAdjoint {
+        let adjoint = FrozenAdjoint {
             c_core,
             c_val,
             f_ao,
@@ -219,6 +288,7 @@ impl StageAdjoint {
             dipoles,
             gamma,
             metric: fit_v.metric,
-        })
+        };
+        Ok((adjoint, right))
     }
 }

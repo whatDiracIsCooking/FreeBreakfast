@@ -6,7 +6,9 @@
 //! - [`RelaxReference`]: `relax`'s result at one geometry with its
 //!   multipliers in the orbitals, and the two-electron part's nuclear
 //!   derivatives at the relaxed `F̄`, built once and read by every direction.
-//! - [`relax_tangent`]: `F̄_response^v` and `(C W̄ Cᵀ)^v`.
+//! - [`relax_tangent`]: `F̄_response^v` and `(C W̄ Cᵀ)^v`;
+//! - [`relax_right_hand_side`]: the same with `z_vo^v` left out, and the
+//!   right-hand side it solves, for `interchange`.
 //!
 //! **The equations.** In the moving frame `C (1 + U^v)` the Fock matrix over
 //! the orbitals is `φ = ε`, `φ^v` whole in the core's, the valence's and the
@@ -27,8 +29,7 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::Result;
 use fb_dlpno_mp2::linalg::{matmul, unpack_lower};
-use fb_dlpno_mp2_gradient::gradient::{Relaxed, Z_TOLERANCE};
-use fb_host_scf::cphf;
+use fb_dlpno_mp2_gradient::gradient::Relaxed;
 use fb_integrals_host::s_overlap::overlap;
 
 use crate::orbital_response::{
@@ -149,25 +150,128 @@ pub fn relax_tangent(
     f_bar_v: &[f64],
     v: &[f64],
 ) -> Result<RelaxedTangent> {
+    let RelaxRightHandSide {
+        right,
+        mut fock_response,
+        mut overlap,
+    } = relax_right_hand_side(scf, reference, response, c_bar_v, f_bar_v, v);
+    let solved = scf.solve(&right)?;
+
+    // z_vo^v's share, linear in it: −¼ δD(z) of F̄^v, so −G[δD(z)] of Y^v,
+    // and z ε of W̄_vo^v.
+    let (blocks, density) = (Blocks::new(scf), &solved.densities[0]);
+    let (nmo, nocc) = (blocks.nmo, blocks.nocc);
+    add(&mut fock_response, -0.25, density);
+    let mut y = scf.in_orbitals(&two_electron(&scf.scf, density));
+    y.truncate(nmo * nocc);
+    y.iter_mut().for_each(|y| *y = -*y);
+    let mut z_phi = vec![0.0; nmo * nocc];
+    let columns = z_phi.chunks_exact_mut(nmo);
+    for ((column, z), e) in columns
+        .zip(solved.solutions[0].chunks_exact(nmo - nocc))
+        .zip(&scf.scf.orbital_energies)
+    {
+        add(&mut column[nocc..], *e, z);
+    }
+    let w = blocks.weighted(&y, &z_phi);
+    add(&mut overlap, 1.0, &blocks.in_aos(&w));
+    Ok(RelaxedTangent {
+        fock_response,
+        overlap,
+        iterations: solved.iterations[0],
+    })
+}
+
+/// [`relax_tangent`] stopped before its solve.
+///
+/// `z_vo^v = H⁻¹ r^v` enters the energy's second derivative along x and v as
+/// `⟨z_vo^v, B^x⟩`, `B^x` the coupled-perturbed equations' right-hand side
+/// along x, whose solution is `U_vo^x`: so as `⟨r^v, U_vo^x⟩`.
+#[derive(Clone, Debug)]
+pub struct RelaxRightHandSide {
+    /// `r^v = Y_vo^v − (φ_vv^v z − z φ_oo^v)`, `Y^v` without `z_vo^v`'s
+    /// share, `nvir × nocc`: the first-order z-vector equation is
+    /// `H z_vo^v = r^v`.
+    pub right: Vec<f64>,
+    /// [`RelaxedTangent::fock_response`] at `z_vo^v = 0`.
+    pub fock_response: Vec<f64>,
+    /// [`RelaxedTangent::overlap`] at `z_vo^v = 0`.
+    pub overlap: Vec<f64>,
+}
+
+/// The right-hand side of [`relax_tangent`]'s equation and its result
+/// without the solution, from the same arguments. Nothing is solved, so
+/// nothing can fail.
+#[debug_requires(eq!(v.len(), 3 * scf.basis.natoms() as usize), "v is 3N numbers")]
+#[debug_requires(eq!(c_bar_v.len(), scf.nao() * scf.scf.occupied), "c_bar_v is nao × occupied")]
+#[debug_requires(eq!(f_bar_v.len(), scf.scf.density.len()), "f_bar_v is nao × nao")]
+#[debug_requires(eq!(reference.a.len(), scf.scf.nmo() * scf.scf.occupied), "reference is of scf")]
+#[must_use]
+pub fn relax_right_hand_side(
+    scf: &ScfReference,
+    reference: &RelaxReference,
+    response: &OrbitalResponse,
+    c_bar_v: &[f64],
+    f_bar_v: &[f64],
+    v: &[f64],
+) -> RelaxRightHandSide {
     let blocks = Blocks::new(scf);
-    let partial = Partial::new(&blocks, reference, response, c_bar_v, f_bar_v, v);
-    let solved = cphf::solve_right_hand_sides(
-        &scf.scf,
-        &[&partial.right],
-        None,
-        &cphf::Options {
-            tolerance: Z_TOLERANCE,
-            ..cphf::Options::default()
-        },
-    )?;
-    Ok(partial.with_multipliers(
-        &blocks,
-        reference,
-        response,
-        &solved.solutions[0],
-        &solved.densities[0],
-        solved.iterations[0],
-    ))
+    let (nmo, nocc) = (blocks.nmo, blocks.nocc);
+    let (nao, turn) = (scf.nao(), &response.turn);
+    let eps = &scf.scf.orbital_energies;
+
+    // A^v = U^vᵀ A + Cᵀ C̄^v.
+    let mut a_v = matmul(turn, (nmo, nmo), true, &reference.a, (nmo, nocc), false);
+    let moved = matmul(&scf.scf.c, (nao, nmo), true, c_bar_v, (nao, nocc), false);
+    add(&mut a_v, 1.0, &moved);
+
+    // (ε_c − ε_i) z_ci^v = (A_ci − A_ic)^v − (φ_cc^v z − z φ_ii^v)_ci.
+    let phi_v = blocks.diagonal(&response.fock);
+    let mut turned = blocks.left(&phi_v, &reference.z);
+    add(&mut turned, -1.0, &blocks.right(&reference.z, &phi_v));
+    let mut z_core = vec![0.0; nmo * nocc];
+    for i in scf.n_core..nocc {
+        for c in 0..scf.n_core {
+            let at = c + nmo * i;
+            z_core[at] = (a_v[at] - a_v[i + nmo * c] - turned[at]) / (eps[c] - eps[i]);
+        }
+    }
+
+    let mut fock_response = blocks.moved(&reference.z, response);
+    add(&mut fock_response, 1.0, &blocks.in_aos(&z_core));
+    fock_response = symmetrized(&fock_response, nao);
+    fock_response.iter_mut().for_each(|f| *f = -*f);
+
+    // Y^v = A^v + 4 (Cᵀ G[F̄] C)^v over the occupied columns.
+    let mut f_v = f_bar_v.to_vec();
+    add(&mut f_v, 1.0, &fock_response);
+    let mut g_v = two_electron(&scf.scf, &f_v);
+    add(&mut g_v, 1.0, &along(&reference.g_derivatives, v));
+    let mut g_v = scf.in_orbitals(&g_v);
+    let all = (nmo, nmo);
+    let gu = matmul(&reference.g, all, false, turn, all, false);
+    add(&mut g_v, 2.0, &symmetrized(&gu, nmo));
+    let mut y = a_v;
+    add(&mut y, 4.0, &g_v[..nmo * nocc]);
+    let right = (0..nocc)
+        .flat_map(|i| nmo * i + nocc..nmo * (i + 1))
+        .map(|at| y[at] - turned[at])
+        .collect();
+
+    // (z φ_oo)^v, φ_oo = ε.
+    let mut z_phi = blocks.right(&reference.z, &phi_v);
+    let columns = z_phi.chunks_exact_mut(nmo).zip(z_core.chunks_exact(nmo));
+    for ((out, z), e) in columns.zip(eps) {
+        add(out, *e, z);
+    }
+    let w_v = blocks.weighted(&y, &z_phi);
+    let mut overlap = blocks.moved(&reference.w, response);
+    add(&mut overlap, 1.0, &blocks.in_aos(&w_v));
+    RelaxRightHandSide {
+        right,
+        fock_response,
+        overlap,
+    }
 }
 
 /// The orbitals' blocks, and the products over them.
@@ -260,119 +364,5 @@ impl<'a> Blocks<'a> {
         let right = matmul(&half, (nao, nocc), false, &c_occ_v, (nao, nocc), true);
         add(&mut out, 1.0, &right);
         out
-    }
-}
-
-/// Everything of the tangent that `z_ai^v` is not in.
-struct Partial {
-    /// `z_ci^v`, `nmo × nocc`, zero elsewhere.
-    z_core: Vec<f64>,
-    /// `F̄_response^v`.
-    fock_response: Vec<f64>,
-    /// `Y^v`, `nmo × nocc`.
-    y: Vec<f64>,
-    /// `r^v = Y_vo^v − (φ_vv^v z − z φ_oo^v)`, `nvir × nocc`: the
-    /// first-order z-vector equation is `H z_vo^v = r^v`.
-    right: Vec<f64>,
-}
-
-impl Partial {
-    fn new(
-        blocks: &Blocks<'_>,
-        reference: &RelaxReference,
-        response: &OrbitalResponse,
-        c_bar_v: &[f64],
-        f_bar_v: &[f64],
-        v: &[f64],
-    ) -> Partial {
-        let (scf, nmo, nocc) = (blocks.scf, blocks.nmo, blocks.nocc);
-        let (nao, turn) = (scf.nao(), &response.turn);
-        let eps = &scf.scf.orbital_energies;
-
-        // A^v = U^vᵀ A + Cᵀ C̄^v.
-        let mut a_v = matmul(turn, (nmo, nmo), true, &reference.a, (nmo, nocc), false);
-        let moved = matmul(&scf.scf.c, (nao, nmo), true, c_bar_v, (nao, nocc), false);
-        add(&mut a_v, 1.0, &moved);
-
-        // (ε_c − ε_i) z_ci^v = (A_ci − A_ic)^v − (φ_cc^v z − z φ_ii^v)_ci.
-        let phi_v = blocks.diagonal(&response.fock);
-        let mut turned = blocks.left(&phi_v, &reference.z);
-        add(&mut turned, -1.0, &blocks.right(&reference.z, &phi_v));
-        let mut z_core = vec![0.0; nmo * nocc];
-        for i in scf.n_core..nocc {
-            for c in 0..scf.n_core {
-                let at = c + nmo * i;
-                z_core[at] = (a_v[at] - a_v[i + nmo * c] - turned[at]) / (eps[c] - eps[i]);
-            }
-        }
-
-        let mut fock_response = blocks.moved(&reference.z, response);
-        add(&mut fock_response, 1.0, &blocks.in_aos(&z_core));
-        fock_response = symmetrized(&fock_response, nao);
-        fock_response.iter_mut().for_each(|f| *f = -*f);
-
-        // Y^v = A^v + 4 (Cᵀ G[F̄] C)^v over the occupied columns.
-        let mut f_v = f_bar_v.to_vec();
-        add(&mut f_v, 1.0, &fock_response);
-        let mut g_v = two_electron(&scf.scf, &f_v);
-        add(&mut g_v, 1.0, &along(&reference.g_derivatives, v));
-        let mut g_v = scf.in_orbitals(&g_v);
-        let all = (nmo, nmo);
-        let gu = matmul(&reference.g, all, false, turn, all, false);
-        add(&mut g_v, 2.0, &symmetrized(&gu, nmo));
-        let mut y = a_v;
-        add(&mut y, 4.0, &g_v[..nmo * nocc]);
-        let right = (0..nocc)
-            .flat_map(|i| nmo * i + nocc..nmo * (i + 1))
-            .map(|at| y[at] - turned[at])
-            .collect();
-        Partial {
-            right,
-            z_core,
-            fock_response,
-            y,
-        }
-    }
-
-    /// The tangent, `z` being `z_vo^v` and `density` its `δD(z)`.
-    fn with_multipliers(
-        mut self,
-        blocks: &Blocks<'_>,
-        reference: &RelaxReference,
-        response: &OrbitalResponse,
-        z: &[f64],
-        density: &[f64],
-        iterations: usize,
-    ) -> RelaxedTangent {
-        let (nmo, nocc) = (blocks.nmo, blocks.nocc);
-        add(&mut self.fock_response, -0.25, density);
-        let g = blocks
-            .scf
-            .in_orbitals(&two_electron(&blocks.scf.scf, density));
-        add(&mut self.y, -1.0, &g[..nmo * nocc]);
-
-        let mut z_v = self.z_core;
-        let nvir = nmo - nocc;
-        for (column, z) in z_v.chunks_exact_mut(nmo).zip(z.chunks_exact(nvir)) {
-            column[nocc..].copy_from_slice(z);
-        }
-        // (z φ_oo)^v, φ_oo = ε.
-        let mut z_phi = blocks.right(&reference.z, &blocks.diagonal(&response.fock));
-        let eps = &blocks.scf.scf.orbital_energies;
-        for (i, (out, z)) in z_phi
-            .chunks_exact_mut(nmo)
-            .zip(z_v.chunks_exact(nmo))
-            .enumerate()
-        {
-            add(out, eps[i], z);
-        }
-        let w_v = blocks.weighted(&self.y, &z_phi);
-        let mut overlap = blocks.moved(&reference.w, response);
-        add(&mut overlap, 1.0, &blocks.in_aos(&w_v));
-        RelaxedTangent {
-            fock_response: self.fock_response,
-            overlap,
-            iterations,
-        }
     }
 }
