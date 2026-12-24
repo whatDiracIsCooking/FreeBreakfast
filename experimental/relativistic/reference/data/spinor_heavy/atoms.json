@@ -1,0 +1,358 @@
+{
+  "br_uncontracted": {
+    "exact": {
+      "bare": {
+        "first_order": {
+          "levels": [
+            -2604.309199379,
+            -2604.325677096
+          ],
+          "splitting_cm": 3616.441
+        },
+        "scf": {
+          "levels": [
+            -2604.466969783,
+            -2604.485759343
+          ],
+          "splitting_cm": 4123.832
+        }
+      },
+      "screened": {
+        "first_order": {
+          "levels": [
+            -2604.310287447,
+            -2604.325133062
+          ],
+          "splitting_cm": 3258.236
+        },
+        "scf": {
+          "levels": [
+            -2604.451366416,
+            -2604.468366151
+          ],
+          "splitting_cm": 3731.011
+        }
+      }
+    },
+    "fitted": {
+      "bare": {
+        "first_order": {
+          "levels": [
+            -2603.637320626,
+            -2603.653893087
+          ],
+          "splitting_cm": 3637.235
+        },
+        "scf": {
+          "levels": [
+            -2603.795171738,
+            -2603.814042743
+          ],
+          "splitting_cm": 4141.707
+        }
+      },
+      "screened": {
+        "first_order": {
+          "levels": [
+            -2603.638414397,
+            -2603.653346202
+          ],
+          "splitting_cm": 3277.152
+        },
+        "scf": {
+          "levels": [
+            -2603.779548103,
+            -2603.796627326
+          ],
+          "splitting_cm": 3748.456
+        }
+      }
+    }
+  },
+  "br_x2c-svpall-2c_contracted": {
+    "fitted": {
+      "bare": {
+        "first_order": {
+          "levels": [
+            -2603.928853611,
+            -2603.945612402
+          ],
+          "splitting_cm": 3678.13
+        },
+        "scf": {
+          "levels": [
+            -2604.05959556,
+            -2604.07840321
+          ],
+          "splitting_cm": 4127.802
+        }
+      },
+      "screened": {
+        "first_order": {
+          "levels": [
+            -2603.92995409,
+            -2603.945062163
+          ],
+          "splitting_cm": 3315.839
+        },
+        "scf": {
+          "levels": [
+            -2604.047002508,
+            -2604.064034884
+          ],
+          "splitting_cm": 3738.175
+        }
+      }
+    }
+  },
+  "br_x2c-svpall-2c_uncontracted": {
+    "fitted": {
+      "bare": {
+        "first_order": {
+          "levels": [
+            -2604.098166814,
+            -2604.114751033
+          ],
+          "splitting_cm": 3639.815
+        },
+        "scf": {
+          "levels": [
+            -2604.254596612,
+            -2604.27348301
+          ],
+          "splitting_cm": 4145.085
+        }
+      },
+      "screened": {
+        "first_order": {
+          "levels": [
+            -2604.099262331,
+            -2604.114203274
+          ],
+          "splitting_cm": 3279.158
+        },
+        "scf": {
+          "levels": [
+            -2604.239043368,
+            -2604.256130218
+          ],
+          "splitting_cm": 3750.13
+        }
+      }
+    }
+  },
+  "i_x2c-svpall-2c_contracted": {
+    "fitted": {
+      "bare": {
+        "first_order": {
+          "levels": [
+            -7111.068933781,
+            -7111.101519866
+          ],
+          "splitting_cm": 7151.819
+        },
+        "scf": {
+          "levels": [
+            -7113.339630742,
+            -7113.377319839
+          ],
+          "splitting_cm": 8271.801
+        }
+      },
+      "screened": {
+        "first_order": {
+          "levels": [
+            -7111.070392974,
+            -7111.100790269
+          ],
+          "splitting_cm": 6671.435
+        },
+        "scf": {
+          "levels": [
+            -7113.17930467,
+            -7113.214553251
+          ],
+          "splitting_cm": 7736.169
+        }
+      }
+    }
+  },
+  "i_x2c-svpall-2c_uncontracted": {
+    "fitted": {
+      "bare": {
+        "first_order": {
+          "levels": [
+            -7111.431453754,
+            -7111.46400791
+          ],
+          "splitting_cm": 7144.812
+        },
+        "scf": {
+          "levels": [
+            -7113.767652468,
+            -7113.805676463
+          ],
+          "splitting_cm": 8345.302
+        }
+      },
+      "screened": {
+        "first_order": {
+          "levels": [
+            -7111.432913619,
+            -7111.463277978
+          ],
+          "splitting_cm": 6664.206
+        },
+        "scf": {
+          "levels": [
+            -7113.599290455,
+            -7113.634863501
+          ],
+          "splitting_cm": 7807.381
+        }
+      }
+    }
+  },
+  "i_x2c-svpall_uncontracted": {
+    "exact": {
+      "bare": {
+        "first_order": {
+          "levels": [
+            -7111.340201146,
+            -7111.372636645
+          ],
+          "splitting_cm": 7118.769
+        },
+        "scf": {
+          "levels": [
+            -7113.624340644,
+            -7113.662175553
+          ],
+          "splitting_cm": 8303.803
+        }
+      },
+      "screened": {
+        "first_order": {
+          "levels": [
+            -7111.341658772,
+            -7111.371907832
+          ],
+          "splitting_cm": 6638.901
+        },
+        "scf": {
+          "levels": [
+            -7113.457109521,
+            -7113.492499154
+          ],
+          "splitting_cm": 7767.127
+        }
+      }
+    },
+    "fitted": {
+      "bare": {
+        "first_order": {
+          "levels": [
+            -7111.338938849,
+            -7111.371367994
+          ],
+          "splitting_cm": 7117.375
+        },
+        "scf": {
+          "levels": [
+            -7113.621811325,
+            -7113.659632079
+          ],
+          "splitting_cm": 8300.696
+        }
+      },
+      "screened": {
+        "first_order": {
+          "levels": [
+            -7111.340396232,
+            -7111.370639303
+          ],
+          "splitting_cm": 6637.587
+        },
+        "scf": {
+          "levels": [
+            -7113.45466888,
+            -7113.490045095
+          ],
+          "splitting_cm": 7764.182
+        }
+      }
+    }
+  },
+  "tl_x2c-svpall-2c_contracted": {
+    "fitted": {
+      "bare": {
+        "first_order": {
+          "levels": [
+            -20232.816405163,
+            -20232.793076152
+          ],
+          "splitting_cm": 5120.126
+        },
+        "scf": {
+          "levels": [
+            -20269.760787938,
+            -20269.723968162
+          ],
+          "splitting_cm": 8081.007
+        }
+      },
+      "screened": {
+        "first_order": {
+          "levels": [
+            -20232.81565808,
+            -20232.793449693
+          ],
+          "splitting_cm": 4874.177
+        },
+        "scf": {
+          "levels": [
+            -20267.814000497,
+            -20267.778863647
+          ],
+          "splitting_cm": 7711.647
+        }
+      }
+    }
+  },
+  "tl_x2c-svpall-2c_uncontracted": {
+    "fitted": {
+      "bare": {
+        "first_order": {
+          "levels": [
+            -20233.624693702,
+            -20233.601451793
+          ],
+          "splitting_cm": 5101.009
+        },
+        "scf": {
+          "levels": [
+            -20270.921634397,
+            -20270.885681738
+          ],
+          "splitting_cm": 7890.697
+        }
+      },
+      "screened": {
+        "first_order": {
+          "levels": [
+            -20233.623948338,
+            -20233.601824476
+          ],
+          "splitting_cm": 4855.626
+        },
+        "scf": {
+          "levels": [
+            -20268.927109992,
+            -20268.89269389
+          ],
+          "splitting_cm": 7553.461
+        }
+      }
+    }
+  }
+}
