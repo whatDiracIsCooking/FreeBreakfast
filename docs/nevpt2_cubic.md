@@ -50,7 +50,7 @@ builders' second line tangent in `tangent`, `cubic_product`
 `qd_pc_cubic_product`, beside `hessian_product`), `cubic_response` (b^A,
 z^c,A, ζ^A, (Z, z)^A and μ^A) and `cubic` (`product_terms`,
 `skeleton_second`, `rotation_terms`, `koo_rows`, `multiplier_z`, `phi_parts`,
-`eigenvalue_third`, `dynamic_third`, `accumulate`). Of `fb_mcscf`:
+`eigenvalue_third`, `dynamic_third`, `n_parts`, `accumulate`). Of `fb_mcscf`:
 `adjoint_xyz` beside `adjoint_xy`, `df_cubic`'s and `cubic`'s z terms at a
 caller's multipliers, `zeta_terms`' third share. `fb-steps` holds the steps
 under `steps/src/steps/nevpt2/cubic/` ("Steps").
