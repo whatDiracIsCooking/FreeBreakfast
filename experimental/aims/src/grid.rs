@@ -401,6 +401,34 @@ impl Wavepacket {
         }
     }
 
+    /// This wavepacket started instead from `state`'s diabatic components at
+    /// each point, taken as they are and not normalized: a start that is no
+    /// [`Packet`], such as a sum of TBFs. [`Wavepacket::autocorrelation`] is
+    /// still with the packet.
+    ///
+    /// # Panics
+    ///
+    /// If a step has been taken, or `state` gives other than one component a
+    /// state.
+    pub fn starting_from(
+        mut self,
+        state: impl Fn(&[f64]) -> Vec<Complex64> + Sync,
+    ) -> Result<Wavepacket, Error> {
+        assert!(self.time == 0.0, "a start at t = {}", self.time);
+        let values: Vec<Vec<Complex64>> = (0..self.scratch.len())
+            .into_par_iter()
+            .map(|index| state(&self.point(index)))
+            .collect();
+        for (index, value) in values.iter().enumerate() {
+            assert_eq!(value.len(), self.psi.len(), "one component a state");
+            for (psi, x) in self.psi.iter_mut().zip(value) {
+                psi[index] = *x;
+            }
+        }
+        self.check_edge(0.0)?;
+        Ok(self)
+    }
+
     /// The current time; it starts at 0.
     pub fn time(&self) -> f64 {
         self.time
@@ -1408,6 +1436,26 @@ mod tests {
         assert!((s.diabatic[0] - v[0][1] * v[0][1]).abs() < 1e-12);
         assert!(s.adiabatic[0] > 1e-2, "{:?}", s.adiabatic);
         assert!((w.autocorrelation() - 1.0).norm() < 1e-12);
+    }
+
+    /// A packet's own components given back as a start, times `i/2`, run as the
+    /// packet does: a quarter of its norm, and its populations over the norm
+    /// within rounding.
+    #[test]
+    fn a_given_start_runs_as_the_packet() {
+        let new = || Wavepacket::new(&Cut::WIDE, &[CUT_AXIS], &cut_packet(), 1.0).unwrap();
+        let mut plain = new();
+        let start = plain.components().to_vec();
+        let half_i = Complex64::new(0.0, 0.5);
+        let at = |r: &[f64]| ((r[0] - CUT_AXIS.min) / CUT_AXIS.spacing()).round() as usize;
+        let mut given = new()
+            .starting_from(|r| start.iter().map(|c| half_i * c[at(r)]).collect())
+            .unwrap();
+        plain.run_to(20.0).unwrap();
+        given.run_to(20.0).unwrap();
+        let (a, b) = (plain.observe(), given.observe());
+        assert!((b.norm - 0.25).abs() < 1e-12, "{}", b.norm);
+        assert!((a.adiabatic[0] - b.adiabatic[0] / b.norm).abs() < 1e-12);
     }
 
     /// The wavepacket and everything read from it are the same to the bit on one
