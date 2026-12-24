@@ -912,7 +912,7 @@ fn b_and_zx_match_the_harness_at_unequal_weights() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_block_b_and_zx_match_the_harness_at_equal_weights() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     for name in ["h2o_631g_sa2", "h2o_631g_sa3_mixed"] {

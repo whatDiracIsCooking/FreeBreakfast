@@ -15,5 +15,7 @@ fb-core.workspace = true
 log.workspace = true
 
 [dev-dependencies]
+# The tests' seeded streams and the gates' fast switch (fb_core::testing).
+fb-core = { workspace = true, features = ["test-support"] }
 fb-io.workspace = true
 serde_json.workspace = true

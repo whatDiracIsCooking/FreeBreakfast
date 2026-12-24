@@ -971,7 +971,7 @@ fn zeta_lxy_on_sa2_is_ts_mixed_difference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn zeta_lxy_on_sa3_is_ts_mixed_difference_and_holds_its_four_lines() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

@@ -760,7 +760,7 @@ const GROUPS: [&str; 3] = ["e2", "e1", "e0"];
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn one_root_at_weight_one_is_the_state_specific_response() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let (case, point) = cases("h2o_631g");
@@ -795,7 +795,7 @@ fn one_root_at_weight_one_is_the_state_specific_response() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_average_roots_groups_are_the_harness_e2_e1_and_e0() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let (case, point) = cases("h2o_631g_sa2_unequal");
@@ -873,7 +873,7 @@ const WITH_ELIM: [(&str, &[&str]); 3] = [
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn an_equal_weight_blocks_groups_are_the_harness_with_eq_elim() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     for name in ["h2o_631g_sa2", "h2o_631g_sa3_mixed"] {

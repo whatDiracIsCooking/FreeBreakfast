@@ -68,11 +68,12 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{fast_tests, part, part_mut};
+use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };

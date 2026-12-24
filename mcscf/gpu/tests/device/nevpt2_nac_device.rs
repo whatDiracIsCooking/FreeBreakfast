@@ -82,8 +82,9 @@
 use std::path::{Path, PathBuf};
 
 use fb_core::error_handling::ErrorKind;
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, PinnedBuf};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, fast_tests, part, syevd_lwork};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, syevd_lwork};
 use fb_io::npy::read_npy;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::nac::{

@@ -461,7 +461,7 @@ fn setup<'b>(ledger: &'b fb_core_gpu::budget::Ledger, gpu: &'b GpuResources) -> 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_kets_second_tangent_with_its_bras_matches_the_difference_of_its_first() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

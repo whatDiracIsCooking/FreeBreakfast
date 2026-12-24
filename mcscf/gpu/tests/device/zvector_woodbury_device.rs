@@ -304,7 +304,7 @@ fn plan() -> &'static Plan<Run<ProbeOutput, ()>> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn reaches_the_gap_scaled_bar_past_the_roots_z_vectors() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

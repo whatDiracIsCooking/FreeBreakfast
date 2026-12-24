@@ -235,7 +235,7 @@ fn check(p: &Point, b_set: &str, read: fn(&str) -> Vec<f64>, shares_set: Option<
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_source_is_qd_unequal_b_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -250,7 +250,7 @@ fn qd_source_is_qd_unequal_b_sc_and_pc() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_source_is_qd_equal_b_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

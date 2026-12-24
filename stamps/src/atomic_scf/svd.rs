@@ -101,18 +101,11 @@ pub(crate) fn jacobi_svd(mut a: Vec<f64>, rows: usize, cols: usize) -> Svd {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fb_core::testing::Seeded;
 
     /// A reproducible matrix of uniform entries in [−1, 1), column-major.
     fn random(rows: usize, cols: usize, seed: u64) -> Vec<f64> {
-        let mut state = seed;
-        (0..rows * cols)
-            .map(|_| {
-                state = state
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1_442_695_040_888_963_407);
-                ((state >> 11) as f64 / (1u64 << 53) as f64).mul_add(2.0, -1.0)
-            })
-            .collect()
+        Seeded::lcg64(seed).uniform(rows * cols)
     }
 
     /// `U S Vᵀ` is `a` back and `V` is orthonormal, each to a few hundred

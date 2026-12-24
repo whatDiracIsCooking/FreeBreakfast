@@ -891,7 +891,7 @@ fn worst(got: &[f64], want: &[f64], bar: f64) -> (f64, usize, usize) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_rotated_pass_and_fit_are_the_derivative_along_the_generator() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let start = Instant::now();

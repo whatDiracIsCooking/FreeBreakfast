@@ -64,10 +64,11 @@ use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{DeviceSlice, fast_tests, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };

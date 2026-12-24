@@ -60,8 +60,8 @@ use std::marker::PhantomData;
 use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::device::fast_tests;
 use fb_steps::{Casscf, CasscfStep, Config, Gradient, run};
 
 /// Every term and the total, hartree/bohr.

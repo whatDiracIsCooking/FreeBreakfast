@@ -34,18 +34,18 @@ use std::path::{Path, PathBuf};
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Caps, DeviceBuf, Kind, Ledger};
 use fb_core_gpu::device::{DeviceSlice, Stream};
-/// The gates' fast switch and the card held by one case at a time,
-/// `fb-core-gpu`'s (feature `test-support`).
-#[allow(
-    unused_imports,
-    reason = "each test binary uses its own part of what the tests share"
-)]
-pub use fb_core_gpu::device::{fast_tests, hold_the_card};
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
     CasscfStart, CasscfStep, CcsdStep, Config, EriManager, EriStep, HessianResponseStep, MainBus,
     Mp2Step, Run, ScfStep, plan, run,
 };
+/// The gates' fast switch, `fb_core::testing`'s, and the card held by one
+/// case at a time, `fb-core-gpu`'s (each crate's feature `test-support`).
+#[allow(
+    unused_imports,
+    reason = "each test binary uses its own part of what the tests share"
+)]
+pub use {fb_core::testing::fast_tests, fb_core_gpu::device::hold_the_card};
 
 #[path = "../../../integrals/gpu/tests/common/centres.rs"]
 pub mod centres;

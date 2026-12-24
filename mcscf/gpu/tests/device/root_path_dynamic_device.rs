@@ -37,7 +37,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use fb_core_gpu::device::fast_tests;
+use fb_core::testing::fast_tests;
 use fb_mcscf::df_hessian::path_hessian;
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 

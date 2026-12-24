@@ -14,8 +14,9 @@
 
 use std::sync::{Mutex, MutexGuard};
 
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{ForkStream, GpuResources, Stream, fast_tests};
+use fb_core_gpu::device::{ForkStream, GpuResources, Stream};
 use fb_core_gpu::flow::fan_out;
 use fb_mp2::{PairPhase, ResponsePhase};
 

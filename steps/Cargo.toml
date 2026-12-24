@@ -83,6 +83,8 @@ name = "steps_threads"
 harness = false
 
 [dev-dependencies]
+# The gates' fast switch, `fast_tests`, read by the slow cases (fb_core::testing).
+fb-core = { workspace = true, features = ["test-support"] }
 # The step-end sync's negative control (`controls_device.rs`).
 fb-core-gpu = { workspace = true, features = ["test-support"] }
 # The negative control of the event before the fit (`src/steps/eri.rs`).

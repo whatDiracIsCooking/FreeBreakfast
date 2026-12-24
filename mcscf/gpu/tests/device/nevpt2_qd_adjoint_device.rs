@@ -433,7 +433,7 @@ fn seeded(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_two_seeds_it_is_two_one_seed_calls() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1017,7 +1017,7 @@ fn pc_key(floor: &str, name: &str) -> String {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pc_couplings_bars_match_the_difference_along_the_shared_fields_and_each_root() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1261,7 +1261,7 @@ fn pc_seeded(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pc_at_two_seeds_it_is_two_one_seed_calls() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

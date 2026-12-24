@@ -75,8 +75,9 @@ use std::collections::BTreeMap;
 
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
-use fb_core_gpu::device::{DeviceSlice, fast_tests, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::lagrangian::Spans;
 use fb_mcscf::orbital_pairs::Pairs;

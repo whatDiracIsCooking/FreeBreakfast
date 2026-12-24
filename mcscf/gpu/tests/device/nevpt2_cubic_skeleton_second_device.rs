@@ -597,7 +597,7 @@ fn against_the_builds_and_the_difference(runs: &[Range<usize>]) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k2_over_every_coordinate_is_the_single_builds_and_the_rotations_difference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

@@ -2599,7 +2599,7 @@ fn product_rect(n: usize, a: &[f64], b: &[f64], p: usize) -> Vec<f64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gly5s_kept_exchange_is_the_stores_product_within_its_screening() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     fb_recipes::check_library().unwrap();

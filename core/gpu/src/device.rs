@@ -38,8 +38,9 @@
 //!   over several devices ([`GpuResources::in_clique`]).
 //! - [`Range`]: a profiler range on this thread, behind the crate's `tx`
 //!   feature, the device view of a [`scope!`](crate::scope).
-//! - `fast_tests` and `hold_the_card`, in a test build alone: the gates'
-//!   fast switch, and the card held by one case of a test binary at a time.
+//! - `hold_the_card`, in a test build alone: the card held by one case of
+//!   a test binary at a time. The gates' fast switch is `fb_core::testing`'s
+//!   `fast_tests`.
 //! - `fault`, in a test build alone (`cfg(test)`, or the crate's
 //!   `test-support` feature): a named runtime, BLAS, solver or collective
 //!   call, or kernel launch, made to return a chosen status without being
@@ -264,15 +265,6 @@ pub fn single_thread_host_blas() {
             shutdown();
         }
     });
-}
-
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0` (`docs/testing.md`, "Slow cases").
-/// A dependent's tests alone (feature `test-support`).
-#[cfg(any(test, feature = "test-support"))]
-#[must_use]
-pub fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
 }
 
 /// The card, held by one case of a test binary at a time: a device case

@@ -1858,7 +1858,7 @@ fn against(what: &str, terms: &[f64], diff: f64) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sc_bars_match_the_difference_of_e_w_with_and_without_a_frozen_core() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1895,7 +1895,7 @@ fn sc_bars_match_the_difference_of_e_w_with_and_without_a_frozen_core() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pc_bars_match_the_difference_of_e_w_along_the_integrals_and_each_root() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1935,7 +1935,7 @@ fn pc_bars_match_the_difference_of_e_w_along_the_integrals_and_each_root() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_weight_bar_is_the_difference_of_e_w_in_that_weight() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -2010,7 +2010,7 @@ fn at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_two_seeds_it_is_two_one_seed_calls() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

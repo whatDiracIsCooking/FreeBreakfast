@@ -92,8 +92,8 @@ use std::sync::Arc;
 
 use fb_basis::molecule::nuclear_repulsion_hessian;
 use fb_core::error_handling::Result;
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Backing, widest};
-use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_integrals::df_eri::EriManager;
 use fb_integrals_host::df_metric_hessian::metric_hessian;

@@ -184,8 +184,9 @@ use std::path::{Path, PathBuf};
 
 use crate::common::water::TOLERANCE;
 use fb_core::error_handling::ErrorKind;
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{GpuResources, Part, Stream, fast_tests, part, syevd_lwork};
+use fb_core_gpu::device::{GpuResources, Part, Stream, part, syevd_lwork};
 use fb_io::npy::read_npy;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
@@ -1552,7 +1553,7 @@ fn every_state_reaches_the_richardson_values(name: &str, row: &str, active: Opti
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h6_sa2_states_are_the_richardson_values() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

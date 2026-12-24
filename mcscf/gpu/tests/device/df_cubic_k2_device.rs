@@ -655,7 +655,7 @@ fn off(x: &[f64], y: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k2_is_the_harness_e2_at_any_run_width() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let (case, point) = cases();

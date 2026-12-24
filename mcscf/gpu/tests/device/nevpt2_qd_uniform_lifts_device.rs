@@ -481,7 +481,7 @@ fn dropped(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_null_block_rises_as_half_t_squared_l() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

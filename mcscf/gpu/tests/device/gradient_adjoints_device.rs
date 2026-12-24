@@ -514,7 +514,7 @@ fn sa3_water_three_adjoints_in_one_pass_match_their_own_passes() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sa3_water_seven_adjoints_past_a_launch_match_their_own_passes() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     shared_pass(7);

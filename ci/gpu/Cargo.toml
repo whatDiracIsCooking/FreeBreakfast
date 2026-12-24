@@ -25,8 +25,8 @@ fb-kernel-abi.workspace = true
 wwr-sys.workspace = true
 
 [dev-dependencies]
-# The slow cases' switch (`device::fast_tests`).
-fb-core-gpu = { workspace = true, features = ["test-support"] }
+# The gates' fast switch, `fast_tests`, read by the slow cases (fb_core::testing).
+fb-core = { workspace = true, features = ["test-support"] }
 # `tests/data/cistring.json`, PySCF's strings and lists, and
 # `direct_spin1.json`, its integrals, roots and CI vectors.
 serde_json.workspace = true

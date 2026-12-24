@@ -713,7 +713,7 @@ fn run(part: Part) -> (Golden, Got) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nh3_sc_hessians_a1_rows_match_the_golden_and_its_a1_a2_block_is_zero() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

@@ -30,8 +30,8 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Backing, Budget, Cap, Caps, Lease, Ledger, LockId, ManagerId};
-use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };

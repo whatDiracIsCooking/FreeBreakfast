@@ -75,10 +75,10 @@ use fb_ci::rdm::{
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::ErrorKind;
 use fb_core::primitives::binomial;
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
 };
-use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut};
 use oracles::space::{RAS_SPACES, Ras};
 use oracles::{host_rdm3, host_trans_rdm1, host_trans_rdm3};

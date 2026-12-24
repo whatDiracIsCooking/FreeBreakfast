@@ -608,7 +608,7 @@ fn largest(v: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_average_roots_k1_and_k0_are_the_harness_e1_and_e0() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let case = "h2o_631g_sa2_unequal";
@@ -649,7 +649,7 @@ fn the_average_roots_k1_and_k0_are_the_harness_e1_and_e0() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn one_root_at_weight_one_is_the_state_specific_k1_and_k0() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let case = "h2o_631g";

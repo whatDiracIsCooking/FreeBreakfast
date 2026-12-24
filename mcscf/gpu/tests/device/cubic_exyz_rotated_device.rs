@@ -837,7 +837,7 @@ fn run() -> Plan<Run> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_rotated_pieces_are_the_difference_of_the_build() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let plan = run();

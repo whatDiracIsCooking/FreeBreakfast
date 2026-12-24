@@ -872,7 +872,7 @@ fn off(x: &[f64], y: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn transition_moves_with_its_orbitals_as_fock_rotated_and_is_z_c_at_the_point() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let (case, point) = cases(CASE);

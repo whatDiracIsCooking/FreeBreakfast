@@ -807,7 +807,7 @@ fn k2_at_a_nonzero_z_is_the_harness_e2_at_oxygens_z() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k2_at_a_nonzero_z_is_the_harness_e2_over_two_atoms() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     over(&[2, 4]);
@@ -817,7 +817,7 @@ fn k2_at_a_nonzero_z_is_the_harness_e2_over_two_atoms() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k2_at_a_nonzero_z_is_the_harness_e2() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let (case, point) = cases("h2o_631g_sa2_unequal");

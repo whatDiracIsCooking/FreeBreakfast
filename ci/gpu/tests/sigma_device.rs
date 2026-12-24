@@ -22,10 +22,11 @@ mod oracles;
 
 use fb_ci::sigma::{Layout, SigmaSpans, pack, unpack};
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
 };
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, fast_tests};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
 use oracles::{host_diagonal, host_rdm1, host_sigma};
 use std::f64::consts::FRAC_1_SQRT_2;
 

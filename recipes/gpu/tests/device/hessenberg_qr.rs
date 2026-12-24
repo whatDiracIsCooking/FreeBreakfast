@@ -10,8 +10,9 @@
 use crate::common;
 
 use common::{device, gpu0, host, ledger, uniform};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::Budget;
-use fb_core_gpu::device::{GpuResources, fast_tests};
+use fb_core_gpu::device::GpuResources;
 use fb_recipes::{FB_HESSENBERG_QR_MAX_ORDER, hessenberg_qr, hessenberg_qr_workspace_bytes};
 
 /// What one call gives back: `values` (2k: the real parts, then the

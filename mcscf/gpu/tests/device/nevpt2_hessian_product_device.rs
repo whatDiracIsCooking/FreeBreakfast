@@ -747,7 +747,7 @@ fn guard_value(got: &Got) -> Vec<f64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_adjoints_tangent_is_the_difference_of_the_adjoint() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1304,7 +1304,7 @@ fn pairing(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_product_on_the_sphere_is_the_rayleigh_functionals_hessian() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

@@ -304,7 +304,7 @@ fn the_dynamic_cubics_pieces_match_the_harness(beta: f64) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_dynamic_cubics_pieces_match_the_harness_at_beta_3() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     the_dynamic_cubics_pieces_match_the_harness(3.0);
@@ -326,7 +326,7 @@ fn the_dynamic_cubics_pieces_match_the_harness_at_beta_10() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn without_the_corrections_b_is_the_fixed_weights() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let control = at_the_point(3.0, Weighting::Control);

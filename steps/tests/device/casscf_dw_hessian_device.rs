@@ -92,8 +92,8 @@ use std::path::{Path, PathBuf};
 
 use std::sync::atomic::Ordering;
 
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use std::marker::PhantomData;
 

@@ -389,7 +389,7 @@ fn largest(terms: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn every_classs_uniform_product_is_symmetric_and_the_second_difference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     symmetric_and_the_second_difference(CASE, (0.0, Rotation::Out, 0.0), (STEP, SIR_STEP));
@@ -401,7 +401,7 @@ fn every_classs_uniform_product_is_symmetric_and_the_second_difference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_the_cation_every_classs_uniform_product_is_symmetric_and_the_second_difference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     symmetric_and_the_second_difference(CATION, (0.0, Rotation::Out, 0.0), (STEP, SIR_STEP));
@@ -413,7 +413,7 @@ fn at_the_cation_every_classs_uniform_product_is_symmetric_and_the_second_differ
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_at_a_raised_floor() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     symmetric_and_the_second_difference(
@@ -601,7 +601,7 @@ fn at_floor_0_the_kept_spans_rotation_is_the_product_without_it_at_three_classes
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_floor_0_the_kept_spans_rotation_is_the_product_without_it() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     at_floor_0_in_is_out(&ACTIVE);

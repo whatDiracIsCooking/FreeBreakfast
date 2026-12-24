@@ -419,7 +419,7 @@ fn largest(xs: impl Iterator<Item = f64>) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_products_match_the_difference_of_the_bars_and_are_symmetric() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -484,7 +484,7 @@ fn the_products_match_the_difference_of_the_bars_and_are_symmetric() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_product_is_linear_in_w() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -569,7 +569,7 @@ fn at_one_root_and_unit_weight_it_is_class_energies_hvp() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn with_no_empty_tuple_the_partnered_call_is_the_call() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

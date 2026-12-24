@@ -164,7 +164,7 @@ fn h2co_at_equal_weights_is_the_reference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_at_beta_3_is_the_reference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     every_state_is_the_reference("h2co_skew_ccpvdz_sa3", "beta3", "h2co_skew_ccpvdz");
@@ -175,7 +175,7 @@ fn h2co_at_beta_3_is_the_reference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_with_a_frozen_core_is_the_reference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     every_state_is_the_reference("h2co_skew_ccpvdz_sa3", "frozen", "h2co_skew_ccpvdz");
@@ -186,7 +186,7 @@ fn h2co_with_a_frozen_core_is_the_reference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cation_is_the_reference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     every_state_is_the_reference("h2o_skew_cation_sto3g_sa3", "qd", "water_cation_skew_sto3g");
@@ -197,7 +197,7 @@ fn the_water_cation_is_the_reference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn psb3_at_its_intersection_is_the_reference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

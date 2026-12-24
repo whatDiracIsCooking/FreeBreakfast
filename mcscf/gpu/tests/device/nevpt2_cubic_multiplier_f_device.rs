@@ -545,7 +545,7 @@ fn bilinear(matrix: &[f64], (u, v): (&[f64], &[f64])) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_f_share_is_the_hessians_phi_parts_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

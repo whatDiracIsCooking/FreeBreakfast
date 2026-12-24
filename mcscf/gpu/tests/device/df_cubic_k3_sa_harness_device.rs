@@ -1467,7 +1467,7 @@ fn against(harness: &serde_json::Value, key: &str, got: &[f64]) -> (f64, f64) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k3_averaged_and_its_pieces_are_the_harness_at_the_state_average() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     check("h2o_631g_sa2_unequal");
@@ -1481,7 +1481,7 @@ fn k3_averaged_and_its_pieces_are_the_harness_at_the_state_average() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k3_averaged_and_its_pieces_are_the_harness_at_an_equal_pair() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     check("h2o_631g_sa2");
@@ -1496,7 +1496,7 @@ fn k3_averaged_and_its_pieces_are_the_harness_at_an_equal_pair() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k3_averaged_and_its_pieces_are_the_harness_at_an_equal_block() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     check("h2o_631g_sa3_mixed");

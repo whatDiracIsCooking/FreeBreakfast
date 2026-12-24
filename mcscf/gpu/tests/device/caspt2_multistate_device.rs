@@ -22,8 +22,9 @@
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Kind, Layout};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, fast_tests, part};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, part};
 use fb_mcscf::casci;
 use fb_mcscf::caspt2::multistate::{Results, Spans};
 use fb_mcscf::caspt2::state::Reference;

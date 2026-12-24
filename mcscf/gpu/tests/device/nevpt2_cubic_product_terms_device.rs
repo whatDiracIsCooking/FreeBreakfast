@@ -393,7 +393,7 @@ fn pc_product_terms_along_one_line_are_the_straight_third() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pc_product_terms_over_two_lines_are_the_straight_thirds() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     product_terms_are_the_straight_thirds(Contraction::Pc, 2);
@@ -403,7 +403,7 @@ fn pc_product_terms_over_two_lines_are_the_straight_thirds() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pc_product_terms_are_the_straight_thirds() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     product_terms_are_the_straight_thirds(Contraction::Pc, 3);
@@ -413,7 +413,7 @@ fn pc_product_terms_are_the_straight_thirds() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sc_product_terms_are_the_straight_thirds() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     product_terms_are_the_straight_thirds(Contraction::Sc, 3);

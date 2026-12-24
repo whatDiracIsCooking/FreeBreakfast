@@ -555,7 +555,7 @@ fn along_one_direction_the_uniform_product_is_the_second_difference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_uniform_product_is_symmetric_and_the_second_difference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     symmetric_and_the_second_difference(CASE, (FLOOR, 0.0), STEP, true);
@@ -567,7 +567,7 @@ fn the_uniform_product_is_symmetric_and_the_second_difference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_the_cation_the_uniform_product_is_symmetric_and_the_second_difference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     symmetric_and_the_second_difference(CATION, (FLOOR, 0.0), STEP, true);
@@ -579,7 +579,7 @@ fn at_the_cation_the_uniform_product_is_symmetric_and_the_second_difference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_uniform_product_moving_the_rdms_is_symmetric_and_the_second_difference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     symmetric_and_the_second_difference(CASE, (RAISED, 1.0), RAISED_STEP, true);

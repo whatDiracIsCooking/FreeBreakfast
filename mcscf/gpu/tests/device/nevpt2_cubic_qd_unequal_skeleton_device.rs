@@ -232,7 +232,7 @@ pub(crate) fn the_root_share_is_e_rho(p: &Point, got: &BTreeMap<String, Vec<f64>
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_unequal_functionals_at_the_point_hold_the_guard() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

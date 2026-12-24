@@ -75,7 +75,7 @@ fn a_failed_gemm_is_the_callers_result_naming_the_call_and_the_code() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_failed_allocation_aborts_naming_wwr_malloc() {
-    if crate::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let name = "device::fault::tests::allocation_child";

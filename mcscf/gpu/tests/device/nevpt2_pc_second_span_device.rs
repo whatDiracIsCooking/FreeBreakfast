@@ -157,7 +157,7 @@ fn lines(d: &[Point; 2]) -> [(&Point, &Point); 2] {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_kept_spans_rotation_at_second_order_matches_the_difference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

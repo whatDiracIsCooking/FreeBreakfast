@@ -31,7 +31,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use fb_core_gpu::device::fast_tests;
+use fb_core::testing::fast_tests;
 
 use crate::casscf_dw_plan::{CpS, TOLERANCE, Thirds, ZCubicS, ZThirdS, ZxS, case_of, thirds_at};
 

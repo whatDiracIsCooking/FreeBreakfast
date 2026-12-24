@@ -39,6 +39,8 @@ log.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+# The gates' fast switch, `fast_tests`, read by the slow cases (fb_core::testing).
+fb-core = { workspace = true, features = ["test-support"] }
 # EDIIS's model energy and the CPHF's system over real J/K calls
 # (`ediis_device.rs`, `cphf_device.rs`): the water's geometry and
 # bases, its basis sets by name and its committed orbitals, the fit's

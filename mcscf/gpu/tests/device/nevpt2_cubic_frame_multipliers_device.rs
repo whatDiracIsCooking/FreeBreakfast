@@ -101,7 +101,7 @@ fn commutator(kappa: &[f64], zk: &[f64], m: usize) -> Vec<f64> {
     reason = "the inputs, one plan, then the two checks"
 )]
 fn over_a_state_average_the_frame_is_the_difference_of_e_sa() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

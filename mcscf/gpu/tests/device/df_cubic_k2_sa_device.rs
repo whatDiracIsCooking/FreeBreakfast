@@ -795,7 +795,7 @@ fn k2_first_order_values_are_the_harness_g_xy_a() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn k2_at_one_root_is_the_state_specific() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let (case, point) = cases("h2o_631g");

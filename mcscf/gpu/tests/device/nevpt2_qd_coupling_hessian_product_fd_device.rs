@@ -37,7 +37,7 @@ const W_PQ: [f64; 4] = [-0.48, 0.14, 0.14, 0.48];
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_a_couplings_w_the_qd_product_is_the_difference_of_the_adjoint() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -52,7 +52,7 @@ fn at_a_couplings_w_the_qd_product_is_the_difference_of_the_adjoint() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_a_couplings_w_the_qd_pc_product_is_the_difference_of_the_adjoint() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

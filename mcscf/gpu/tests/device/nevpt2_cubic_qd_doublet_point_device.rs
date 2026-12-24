@@ -289,7 +289,7 @@ fn spin(p: &Point) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_doublet_point_is_a_stationary_minimum_and_its_tangents_are_the_difference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

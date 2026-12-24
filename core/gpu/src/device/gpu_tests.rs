@@ -272,7 +272,7 @@ fn a_batch_at_alpha_and_beta_zero_zeroes_c_reading_nothing() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_gemm_past_two_to_the_21_columns_is_the_hosts() {
-    if crate::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let gpu = gpu0();

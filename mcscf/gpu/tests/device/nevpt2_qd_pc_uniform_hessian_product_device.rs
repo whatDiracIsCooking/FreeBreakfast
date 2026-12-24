@@ -337,7 +337,7 @@ fn dot(x: &[f64], y: &[f64]) -> f64 {
     reason = "the point, its directions, the product, the gradient along each and the checks, in order"
 )]
 fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

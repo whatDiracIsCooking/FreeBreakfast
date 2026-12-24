@@ -91,7 +91,7 @@ fn along(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn cas_and_z_terms_with_k3_are_the_nr_paths_third_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -155,7 +155,7 @@ fn cas_and_z_terms_with_k3_are_the_nr_paths_third_sc_and_pc() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -235,7 +235,7 @@ fn the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc() {
 #[ignore = "tier 4: needs a GPU"]
 #[allow(clippy::too_many_lines, reason = "the parts, then each triple's sum")]
 fn the_whole_koo3_sum_is_the_whole_paths_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

@@ -744,7 +744,7 @@ fn the_whole_calls_bars_match_the_difference_of_the_energy() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_classs_bars_match_the_difference_of_its_energy() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -772,7 +772,7 @@ fn each_classs_bars_match_the_difference_of_its_energy() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_class_in_batches_of_three_is_itself_whole() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
