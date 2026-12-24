@@ -833,6 +833,14 @@ fn a_run_is_its_tables() {
             ),
         ),
         ("nevpt2_open_shell", format!("{scf} casscf nevpt2")),
+        (
+            "nevpt2_pc_cubic",
+            format!(
+                "{scf} hessian_shell casscf nevpt2_response df_hessian \
+                 casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
+                 hessian df_cubic nevpt2_cubic_skeleton nevpt2_cubic_response cubic"
+            ),
+        ),
         ("overlap", "overlap".to_owned()),
         ("population", format!("{scf} population")),
         ("qd_nevpt2", format!("{scf} casscf nevpt2")),

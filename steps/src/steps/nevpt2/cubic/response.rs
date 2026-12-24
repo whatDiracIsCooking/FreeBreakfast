@@ -100,8 +100,10 @@ const RECORD: &str = "nevpt2_cubic_response.json";
 ///     and the total dropped, each part then projected by P on every
 ///     index.
 ///
-/// The Hessian's conditioning refusal stands before it: its product walks
-/// the same tangents. Its `Output` is b^A, z^c,A and (Z, z)^A, every
+/// The Hessian's refusals stand before it: its product walks the same
+/// tangents, and under PC its kept floor and Schur lift are read in its
+/// own steps, the lift along each t_A's CI part u; the lifts of stage
+/// 10's lines are not read. Its `Output` is b^A, z^c,A and (Z, z)^A, every
 /// coordinate's, and the eight parts, the cubic over the
 /// coordinates' span in Cartesians (all of it under no `[hessian]
 /// coordinates`; [`Nevpt2CubicResponseOutput::parts`]), on the heap, with each column's residual and products,

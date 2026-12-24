@@ -7,18 +7,19 @@
 //!   `quasi_degenerate`; `[cubic] root` other than 0 without it; with it a
 //!   `root` past the QD states or other than a `[hessian] root` or
 //!   `[gradient] root` beside it; the uniform perturbers.
-//! - Past every refusal, a one-root PC table and a QD state's are
-//!   `Unsupported` at `[cubic]`'s line, not built; an open shell is
-//!   `Unsupported` at `[molecule]`'s spin line.
-//! - One root's SC table plans the Hessian's steps, `df_cubic`,
+//! - Past every refusal, a QD state's table is `Unsupported` at
+//!   `[cubic]`'s line, not built; an open shell is `Unsupported` at
+//!   `[molecule]`'s spin line.
+//! - One root's SC and PC tables plan the Hessian's steps, `df_cubic`,
 //!   `nevpt2_cubic_skeleton`, `nevpt2_cubic_response` and the sum
 //!   `cubic`, no `nevpt2` energy step, and `[casscf] response_tolerance` stays at the cubic's
 //!   ceiling of 1e-10 unset, a set value kept (`docs/nevpt2_cubic.md`,
-//!   "Steps", "The residuals").
+//!   "Steps", "The residuals"); PC's at the one floor, `[hessian]
+//!   pc_floor`'s 1e-10 unset, a set value kept ("Config").
 
 use fb_core::error_handling::{Error, ErrorKind};
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, run};
+use fb_steps::{CasscfStep, Config, HessianTable, run};
 
 use crate::common;
 
@@ -28,6 +29,8 @@ const CASSCF: &str = "[casscf]\nncas = 4\nnelecas = 4\n";
 const SA2: &str = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
 /// SC-NEVPT2 of one root.
 const SC: &str = "[nevpt2]\ncontraction = \"sc\"\n";
+/// PC-NEVPT2 of one root.
+const PC: &str = "[nevpt2]\ncontraction = \"pc\"\n";
 /// PC-QD-NEVPT2.
 const QD: &str = "[nevpt2]\nquasi_degenerate = true\n";
 
@@ -102,26 +105,13 @@ fn each_refusal_names_its_keys_at_the_cubics_line() {
 }
 
 /// Past every refusal a table not built reaches its `Unsupported` line:
-/// one root's PC cubic, a QD state's beside its Hessian's root; a
-/// doublet's at `[molecule]`'s spin line.
+/// a QD state's beside its Hessian's root; a doublet's at `[molecule]`'s
+/// spin line.
 #[test]
 fn a_valid_table_is_unsupported_until_its_steps_are_built() {
-    let cases: [(String, &[&str]); 2] = [
-        (
-            format!("{CASSCF}[nevpt2]\nfrozen_core = 0\n[cubic]\nterms = true\n"),
-            &[
-                "contraction = \"pc\"",
-                "implemented by: contraction = \"sc\"",
-            ],
-        ),
-        (
-            format!("{SA2}{QD}[hessian]\nroot = 1\n[cubic]\nroot = 1\n"),
-            &["quasi_degenerate = true", "a QD state's cubic"],
-        ),
-    ];
-    for (tables, names) in cases {
-        refused("", &tables, ErrorKind::Unsupported, "[cubic]", names);
-    }
+    let tables = format!("{SA2}{QD}[hessian]\nroot = 1\n[cubic]\nroot = 1\n");
+    let names = ["quasi_degenerate = true", "a QD state's cubic"];
+    refused("", &tables, ErrorKind::Unsupported, "[cubic]", &names);
     let doublet = "charge = 1\nmultiplicity = 2\n";
     let tables = format!("[casscf]\nncas = 4\nnelecas = 5\n{SC}[cubic]\n");
     let names = ["[cubic]: nevpt2 at multiplicity = 2 has no third derivative"];
@@ -134,18 +124,37 @@ fn a_valid_table_is_unsupported_until_its_steps_are_built() {
     );
 }
 
-/// One root's SC cubic plans its steps after the Hessian's, the sum
-/// reading them, and the response tolerance's ceiling (the module's last
-/// item).
+/// One root's SC and PC cubics plan their steps after the Hessian's, the
+/// sum reading them, the response tolerance's ceiling and PC's floor (the
+/// module's last item).
 #[test]
-fn one_roots_sc_cubic_plans_its_steps_after_the_hessians() {
-    let text = |casscf: &str| {
+fn one_roots_sc_and_pc_cubics_plan_their_steps_after_the_hessians() {
+    let text = |casscf: &str, nevpt2: &str| {
         format!(
             "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{casscf}{SC}[cubic]\n"
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{casscf}{nevpt2}[cubic]\n"
         )
     };
-    let mut config = Config::parse(&text(CASSCF), &common::geometry("")).unwrap();
+    for nevpt2 in [SC, PC] {
+        plans_after_the_hessians(&text(CASSCF, nevpt2));
+    }
+    let set = format!("{CASSCF}response_tolerance = 1e-8\n");
+    let config = Config::parse(&text(&set, SC), &common::geometry("")).unwrap();
+    let tolerance = config.options::<CasscfStep>().response_tolerance;
+    assert_eq!(tolerance, 1e-8, "set: as given");
+    let floor = |extra: &str| {
+        let text = format!("{}{extra}", text(CASSCF, PC));
+        HessianTable::floor(&Config::parse(&text, &common::geometry("")).unwrap())
+    };
+    assert_eq!(floor(""), 1e-10, "unset: [hessian] pc_floor's default");
+    assert_eq!(floor("[hessian]\npc_floor = 1e-8\n"), 1e-8, "set: as given");
+}
+
+/// The dry plan of `text`: the steps of
+/// [`one_roots_sc_and_pc_cubics_plan_their_steps_after_the_hessians`], the
+/// cubic's reads, and the response tolerance at its ceiling.
+fn plans_after_the_hessians(text: &str) {
+    let mut config = Config::parse(text, &common::geometry("")).unwrap();
     config.output = None;
     let run = run(config, Backing::Dry).expect("the plan");
     let edges = run.plan.edges();
@@ -181,8 +190,4 @@ fn one_roots_sc_cubic_plans_its_steps_after_the_hessians() {
     let shared = fb_core_gpu::flow::Bus::shared(&**run.plan.bus());
     let tolerance = shared.config.options::<CasscfStep>().response_tolerance;
     assert_eq!(tolerance, 1e-10, "unset: the cubic's ceiling");
-    let set = format!("{CASSCF}response_tolerance = 1e-8\n");
-    let config = Config::parse(&text(&set), &common::geometry("")).unwrap();
-    let tolerance = config.options::<CasscfStep>().response_tolerance;
-    assert_eq!(tolerance, 1e-8, "set: as given");
 }
