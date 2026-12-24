@@ -36,7 +36,8 @@ backend", below).
 | `config` | The `aims` binary's TOML file, `Config` (`parse`, `load`, `start`: sample `index` from the Hessian file), and `run`, one sample over `SaCasscf`, started or resumed ("The `aims` binary") |
 | `ensemble` | `average`: an ensemble's populations per point, mean and standard error ("The `aims` binary") |
 | `analysis` | `report`: internal coordinates by state, the spawns' places and the lifetime, from the output files ("Analysis") |
-| `src/bin/aims.rs`, `examples/` | `aims run`, `aims ensemble`, `aims average`, `aims analyze`; the ethylene config and its S0 Hessian ("The `aims` binary") |
+| `spectrum` | `Pyscf::transition_dipoles`, `vertical` (a geometry's excitation energies and oscillator strengths), `band` and `report` ("Spectrum") |
+| `src/bin/aims.rs`, `examples/` | `aims run`, `aims ensemble`, `aims average`, `aims analyze`, `aims spectrum`; the ethylene config and its S0 Hessian ("The `aims` binary") |
 
 Calls are made one at a time: `evaluate` holds a process-wide mutex across
 the PySCF call, since PySCF releases the GIL inside its C code. Nothing wraps
@@ -697,6 +698,7 @@ aims run <config> [--index I] [--threads N] [--resume] [--stop P]
 aims ensemble <config> --samples N [--first I] [--jobs K] [--cores C]
 aims average <dir>...
 aims analyze <config> [<dir>...]     # "Analysis"
+aims spectrum <config> --samples N [--first I] [--threads T] [--broadening W]   # "Spectrum"
 ```
 
 **The file** (`config::Config`, the example `examples/ethylene.toml`):
@@ -712,7 +714,7 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 | `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"` or `"overlap"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3; no effect under `"centres"`), `elements` (`"centroid"` or `"centres"`; `"centroid"`), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
 | `[dynamics.refine]` | `levels` (3, at least 1), `energy` (1; `inf`, off), `least` (0, at most `levels`), `coupling` (0, none; at most `levels`): `fb_aims::refine::Refine`'s, absent by default (no refinement; "Step refinement") |
 | `[dynamics]`, selection | `selection` (`"none"`, `"energy"` or `"decoherence"`; `"none"`), `selection_epsilon` (1e-4): `fb_aims::selection`'s, drawn on the sample's stream ("Selection") |
-| `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it), `temperature` (kelvin; 0), `frozen` (the normal modes left at their minimum, from 0 in ascending frequency; none) |
+| `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it), `temperature` (kelvin; 0), `frozen` (the normal modes left at their minimum, from 0 in ascending frequency; none), `window` (`[low, high]`, hartree; absent, every sample is taken) and `strength` (1): "Spectrum" |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
 | `[analysis]` | optional, read by `aims analyze` alone: `bonds`, `angles`, `dihedrals`, `pyramidalisations` (lists of atom indices from 0), `histogram` (bins; 0, none), `resamples` (1000), `seed` (0): "Analysis" |
 
@@ -970,6 +972,77 @@ error's):
 
 So below about 40 runs the reported error is a little small in its tails,
 and a lifetime with no delay comes out up to 6 % short.
+
+## Spectrum (`spectrum`, `aims spectrum`, `[sampling] window`, #6230)
+
+**The transition dipole** (`Pyscf::transition_dipoles`):
+`μ_IJ = −⟨φ_I|Σ r|φ_J⟩`, a.u., from PySCF's spin-summed transition density
+of the point's own CI vectors and the active orbitals' position integrals.
+The core and the nuclei enter only times `⟨φ_I|φ_J⟩ = 0`, so it does not
+depend on the origin; it changes sign with either CI vector, its square
+does not. A state whose `⟨S²⟩` is not the problem's is refused by name: its
+dipole to the others is 0 by spin, and it would pass for a dark state.
+
+**What it is not**: it holds no orbital response. In a field F along k the
+fixed field-free pair has the Hamiltonian `[[0, −Fμ], [−Fμ, Δ + Fδ]]` up to
+a shift, so its gap `g(F)` gives `μ²` from energies alone, at any F:
+
+    4μ² = [g(F)² + g(−F)² − 2Δ²] / 2F² − ([g(F)² − g(−F)²] / 4FΔ)²
+
+This is the unrelaxed `μ²`, and the check below. The same formula over the
+energies of the SA-CASSCF *solved again* in the field is another quantity:
+its second order holds the orbitals' response and the mixing with every
+other state of the active space, for both states. At the same geometry it
+gives −0.50 and −0.49 at F = 4e-3 and 2e-3 along z, where `μ_z²` is 1.026:
+it is no square, and no check of one.
+
+**`aims spectrum`** solves samples `I .. I + N` cold at their starting
+geometries (one CASSCF each, no gradient) and prints, for each and each
+excited state J, `E_J − E_0` and the oscillator strength
+`f = ⅔ (E_J − E_0) |μ_0J|²`; with a window, whether it takes the sample.
+Then the band, the nuclear-ensemble sum
+
+    S(E) = (1/n) Σ_samples Σ_J f_0J g(E − (E_J − E_0))
+
+with `g` a Gaussian of integral 1 and standard deviation `--broadening`
+(hartree; 2e-3, or 0.054 eV, by default; a choice, not a computed width),
+on a grid of four points a deviation reaching six past the outermost
+lines. Its integral is the samples' mean total strength; the absorption
+cross section is `2π²α S(E)` bohr². A sample whose CASSCF does not converge
+is left out by name.
+
+**The window** (`Config::choice`): sample `i` is taken if its energy from
+the ground state to `dynamics.initial_state` is in `window`, ends included,
+and a uniform draw is under `f / strength`. The draw is ChaCha8's by
+`seed` on stream `i`, 2⁴⁰ words past the start, where the sample's own
+deviates and its selections do not reach. So the choice rests on the seed,
+the index and the sample alone, not on how many are tried, and a sample
+taken is the one it is without a window. A strength above `strength` in
+the window stops the run by name: its share would be cut to 1.
+`aims spectrum` marks such a sample `above-sampling.strength`, so its table
+is where to choose `strength`: near the largest `f` in the window wastes
+the fewest samples.
+
+`aims run` solves the excitation before a start and, if the sample is not
+taken, writes `rejected.txt` in its directory and stops; `aims ensemble
+--samples N` tries N indices, not N taken ones, counts those rejected and
+skips them when run again (delete the directories after changing the window).
+`aims average` and `aims analyze` read the runs alone.
+
+**Checked** (`cargo test --locked --lib spectrum::`, 5 tests, 2026-12-24):
+
+| Check | Bar | Measured |
+|---|---|---|
+| `μ_k²` against the fixed pair's energies at F = 0.05, ethylene twisted 30° (seed 6230) | 1.0e-10, 50 times the energies' rounding `Δ ε\|E\| / F²` | 7.1e-13, 2.5e-13, 1.1e-13 (x, y, z) |
+| `μ` with the molecule moved by (10, −7, 3) bohr | 1e-9 | 9.0e-12 |
+| `μ²` with a CI vector's sign changed | the same bits | the same |
+| The band's integral over the mean strength, less 1 | 2e-9, the Gaussian's tails | 2.7e-11 at most, 3 seeded ensembles |
+| The share taken of 4000 made-up samples | 5 standard errors | 1.2 at most (968 taken, 1000 expected) |
+
+A window's choices are the same when made again, singly or together, and
+a start is `NormalModes::sample`'s to the bit with a window and without.
+By hand, sample 0 of `examples/ethylene.toml` has
+`E_1 − E_0` = 0.359518 hartree and f = 0.2453.
 
 ## Step refinement (`[dynamics.refine]`, `spawn --refine-*`, #5426)
 

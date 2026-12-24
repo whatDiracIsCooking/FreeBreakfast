@@ -9,7 +9,7 @@ count of each kind of PySCF call made, which no call reads. Atomic units.
 
 import numpy as np
 from pyscf import gto, lib, mcscf, scf
-from pyscf.fci import addons, direct_spin1
+from pyscf.fci import addons, direct_spin1, spin_op
 from pyscf.mcscf import newton_casscf
 from scipy.sparse.linalg import LinearOperator, gmres
 
@@ -233,6 +233,25 @@ def _overlap(mol, mc, symbols, basis, nelec, carried):
         ]
     )
     return np.ascontiguousarray(np.linalg.det(s_cc) ** 2 * o), float(core_active)
+
+
+def transition_dipoles(symbols, basis, ncas, nelec, geometry, mo, ci, pairs):
+    """<S²> of each state, and <φ_I|μ|φ_J> with μ = -Σr for each (I, J), I != J.
+
+    The spin-summed transition density of the CI vectors with the active
+    orbitals' position integrals. The doubly occupied core and the nuclei
+    enter only times <φ_I|φ_J> = 0, and so does a move of the origin.
+    """
+    mol = _molecule(symbols, geometry, basis)
+    ncore = (mol.nelectron - sum(nelec)) // 2
+    act = mo[:, ncore : ncore + ncas]
+    r = act.T @ mol.intor_symmetric("int1e_r") @ act
+    spins = [spin_op.spin_square(c, ncas, nelec)[0] for c in ci]
+    dipoles = [
+        -np.einsum("xpq,pq->x", r, direct_spin1.trans_rdm1(ci[i], ci[j], ncas, nelec))
+        for i, j in pairs
+    ]
+    return np.array(spins), np.array(dipoles).reshape(-1, 3)
 
 
 def evaluate(
