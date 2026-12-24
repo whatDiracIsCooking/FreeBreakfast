@@ -1930,7 +1930,46 @@ largest there is 5.1e-9.
 
 ### `smd_hessian`
 
-Not built yet (#6405).
+`hessian(molecule, &basis, &aux, &Smd, &cphf::Options) ->
+Result<NuclearHessian>`: `total_hessian::hessian` of an `smd_gradient::Smd`,
+and `cds_hessian::free_energy_hessian`, which the orbitals' response does not
+see. `hook` is SMD's explicit share, both terms; `total` is not symmetrized.
+A geometry that `cds_hessian` refuses is an error here too, before any work.
+
+`tests/smd_hessian.rs`, 90 s in debug on two threads (the box shared), at SCFs
+converged to 1e-10 and a response residual of 1e-8, against
+`reference/smd_hessian.py` (2 to 4 min):
+
+| Check | Bar, hartree/bohr² | Water in water | Formaldehyde in water | H2S in toluene |
+|-------|--------------------|----------------|-----------------------|----------------|
+| (a) three columns against the difference of `smd_gradient::gradient`, five-point at 1e-3 bohr | 1e-6 | 2.2e-9 | 7.7e-8 | 3.1e-8 |
+| (c) symmetry, as it stands | 1e-8 | 1.2e-9 | 4.7e-9 | 2.0e-9 |
+| the sums over the atoms | 1e-8 | 2.7e-11 | 2.1e-11 | 9.2e-10 |
+| PySCF's, the electrostatic part | 1e-6 | 3.8e-8 | 2.1e-8 | 7.5e-9 |
+| PySCF's `G_CDS` part, which it differences | 1.1 of its own error | 2.07e-11 | 1.77e-10 | 6.58e-9 |
+| its own error, from the golden | | 2.07e-11 | 1.77e-10 | 6.58e-9 |
+| the largest element: the total; SMD's explicit share; `G_CDS`'s | | 0.70; 3.6e-2; 4.0e-4 | 0.73; 4.2e-2; 4.3e-3 | 0.32; 1.6e-2; 1.2e-3 |
+
+PySCF's is a two-point difference of its gradient at 1e-4 bohr. The golden's
+`cds_error` is that against five points at the same step, which are closer by
+four digits; the closed form is as far from PySCF's as those are, so the
+distance is PySCF's truncation.
+
+**The point count** (`what_the_point_count_costs_and_changes`, by hand, 70 s;
+debug, two threads, the peak resident memory over what the SCF holds):
+
+| Molecule | Points at 302 / 590 a sphere | `solvent_hessian`, s | its memory, MiB | the whole Hessian, s | 302 changes the matrix by, hartree/bohr² |
+|----------|------------------------------|----------------------|-----------------|----------------------|------------------------------------------|
+| water | 585 / 1093 | 1.1 / 2.1 | 7 / 22 | 2.6 / 5.3 | 3.1e-4 |
+| formaldehyde | 699 / 1282 | 2.6 / 5.6 | 12 / 35 | 8.7 / 15.5 | 2.9e-4 |
+| h2s (toluene) | 441 / 799 | 2.3 / 3.2 | 5 / 13 | 4.8 / 6.5 | 2.4e-4 |
+
+The memory is two or so dense matrices over the points, so it grows as their
+square, 3 times here; the time, as the points. On these molecules neither is a
+reason for fewer. What 302 points change is nearly as much as `G_CDS`'s whole
+part on water, and 2.4e-5 to 2.7e-5 hartree in the energy (H2S 8e-6), so the
+two counts are not to be mixed: a Hessian at 302 is not the derivative of a
+gradient at 590.
 
 ### `dynamics`
 
