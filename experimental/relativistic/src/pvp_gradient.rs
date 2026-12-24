@@ -34,6 +34,15 @@
 //! `pV×p` component's antisymmetric in use, but neither is assumed). One
 //! rayon task per bra shell, no pair screened.
 //!
+//! **The nuclear model.** `pass` is the sum behind both, over point
+//! charges or, given an exponent for each, over normalized Gaussian ones
+//! (`crate::gaussian_nucleus_gradient`): a nucleus's `R_tuv` is then taken
+//! at `coulomb_exponent`'s `q` in place of `p`, and nothing else
+//! changes. The width does not move with the geometry, so the derivatives
+//! above, and the translation invariance, are the point charge's. V itself,
+//! neither side differentiated by the operator, is the pass's tenth
+//! component.
+//!
 //! **The Boys function** is `pvp`'s: the same linked source,
 //! `src/pvp/boys.rs`, compiled into this module by `#[path]` (`pvp`'s own
 //! `mod boys` is private to it).
@@ -57,7 +66,7 @@ use fb_integrals_host::v_potential_en::PointCharge;
 use rayon::prelude::*;
 use sources::boys::{MAX_ORDER, boys};
 
-use crate::pvp::index;
+use crate::pvp::{NINE, UNDIFFERENTIATED};
 
 /// The highest angular momentum the gradients take: a pair of shells asks
 /// the Boys function for order `la + lb + 3`.
@@ -81,8 +90,7 @@ pub const MAX_MOMENTUM: usize = (MAX_ORDER - 3) / 2;
 #[debug_requires(eq!(m.len(), square(basis)), "m is n × n")]
 #[must_use]
 pub fn pvp_gradient(basis: &BasisSet, charges: &[PointCharge], m: &[f64]) -> Vec<f64> {
-    let terms: Vec<Term> = (0..3).map(|a| (index(a, a), 1.0, m)).collect();
-    contracted(basis, charges, &terms)
+    pass(basis, charges, None, &pvp_terms(m))
 }
 
 /// `sum_c sum_μν M^c_μν ∂/∂R_A (pV×p)_c,μν` of `basis` in the field of
@@ -113,16 +121,49 @@ pub fn pvxp_gradient(
     let mut terms: Vec<Term> = Vec::new();
     for ((a, b), m) in [(1, 2), (2, 0), (0, 1)].into_iter().zip(m) {
         if let Some(m) = m {
-            terms.push((index(a, b), 1.0, m));
-            terms.push((index(b, a), -1.0, m));
+            terms.push(((a, b), 1.0, m));
+            terms.push(((b, a), -1.0, m));
         }
     }
-    contracted(basis, charges, &terms)
+    pass(basis, charges, None, &terms)
 }
 
-/// One matrix of the contraction: component `index(a, b)` of `G`, a
-/// factor and the `n × n` matrix it is weighted by.
-type Term<'m> = (usize, f64, &'m [f64]);
+/// One matrix of the contraction: the operator's derivative pair
+/// `(a, b)` of `G_ab`, axes in `0..3`, or `(UNDIFFERENTIATED,
+/// UNDIFFERENTIATED)` for V; a factor; and the `n × n` matrix it is
+/// weighted by.
+pub(crate) type Term<'m> = ((usize, usize), f64, &'m [f64]);
+
+/// `p·Vp`'s terms, `G_xx + G_yy + G_zz` each weighted by `m`.
+pub(crate) fn pvp_terms(m: &[f64]) -> [Term<'_>; 3] {
+    std::array::from_fn(|a| ((a, a), 1.0, m))
+}
+
+/// The derivative pairs a [`Term`] may name: `G`'s nine at
+/// [`crate::pvp::index`], then V.
+const COMPONENTS: [(usize, usize); 10] = {
+    let mut all = [(UNDIFFERENTIATED, UNDIFFERENTIATED); 10];
+    let mut c = 0;
+    while c < NINE.len() {
+        all[c] = NINE[c];
+        c += 1;
+    }
+    all
+};
+
+/// The exponent a nucleus's Hermite Coulomb integrals are taken at, for a
+/// pair of exponent `p`, and the factor on its charge: `(p, 1)` for a
+/// point (`None`), and for a normalized Gaussian charge of exponent `ζ`
+/// `(q, sqrt(q / p))`, `q = p ζ / (p + ζ)` (`crate::gaussian_nucleus`).
+pub(crate) fn coulomb_exponent(p: f64, zeta: Option<f64>) -> (f64, f64) {
+    match zeta {
+        None => (p, 1.0),
+        Some(zeta) => {
+            let q = p * zeta / (p + zeta);
+            (q, (q / p).sqrt())
+        }
+    }
+}
 
 /// `n²` of `basis`.
 fn square(basis: &BasisSet) -> usize {
@@ -140,9 +181,37 @@ fn highest_momentum(basis: &BasisSet) -> usize {
         .unwrap_or(0)
 }
 
-/// `sum_terms factor sum_μν M_μν ∂/∂R_A G_c(μ, ν)`, `3 n_atom` at
-/// `3 A + k`.
-fn contracted(basis: &BasisSet, charges: &[PointCharge], terms: &[Term]) -> Vec<f64> {
+/// `sum_terms factor sum_μν M_μν ∂/∂R_A G_ab(μ, ν)`, `3 n_atom` at
+/// `3 A + k`, in the field of `charges`: points with `zeta` `None`, and
+/// with `Some(zeta)` normalized Gaussian charges, `zeta[C]` charge `C`'s
+/// exponent, fixed as the nucleus moves ([`crate::pvp::pass`]'s argument).
+/// Point charges take exactly the arithmetic [`pvp_gradient`] always has.
+#[debug_requires(
+    le!(highest_momentum(basis), MAX_MOMENTUM),
+    "no shell is past MAX_MOMENTUM"
+)]
+#[debug_requires(
+    eq!(charges.len(), basis.natoms() as usize),
+    "one charge per atom of basis"
+)]
+#[debug_requires(
+    zeta.is_none_or(|zeta| zeta.len() == charges.len()),
+    "one exponent per charge"
+)]
+#[debug_requires(
+    terms.iter().all(|&(ab, _, _)| COMPONENTS.contains(&ab)),
+    "each term is one of G's nine or V"
+)]
+#[debug_requires(
+    terms.iter().all(|&(_, _, m)| m.len() == square(basis)),
+    "each m is n × n"
+)]
+pub(crate) fn pass(
+    basis: &BasisSet,
+    charges: &[PointCharge],
+    zeta: Option<&[f64]>,
+    terms: &[Term],
+) -> Vec<f64> {
     let natoms = basis.natoms() as usize;
     let mut atom_of = vec![0; basis.shells().len()];
     for atom in 0..natoms {
@@ -159,7 +228,15 @@ fn contracted(basis: &BasisSet, charges: &[PointCharge], terms: &[Term]) -> Vec<
             let mut g = vec![0.0; 3 * natoms];
             let mut pair = PairScratch::new(highest_momentum(basis));
             for sb in 0..basis.shells().len() {
-                pair.shell_pair(basis, [sa, sb], &views, charges, terms, &atom_of, &mut g);
+                pair.shell_pair(
+                    basis,
+                    [sa, sb],
+                    &views,
+                    (charges, zeta),
+                    terms,
+                    &atom_of,
+                    &mut g,
+                );
             }
             g
         })
@@ -179,9 +256,9 @@ struct PairScratch {
     /// Each axis's nine tables `T^(na, nb)` at
     /// `((3 na + nb)(la + 1) + i)(lb + 1) + j) d + t`, `d = la + lb + 4`.
     tables: [Vec<f64>; 3],
-    /// Each component's Cartesian weights, `ncart_a × ncart_b` at
+    /// Each of [`COMPONENTS`]' Cartesian weights, `ncart_a × ncart_b` at
     /// `ia ncart_b + ib`.
-    weights: [Vec<f64>; 9],
+    weights: [Vec<f64>; 10],
     /// The six Hermite cubes, bra's `k` at `k`, ket's at `3 + k`, each
     /// `d³` at `(t d + u) d + v`, zero past `t + u + v = la + lb + 3`
     /// where `r` is not written.
@@ -208,14 +285,15 @@ impl PairScratch {
         }
     }
 
-    /// Shells `pair = [sa, sb]`'s part of the gradient, added into `g`.
+    /// Shells `pair = [sa, sb]`'s part of the gradient, added into `g`;
+    /// the charges and their exponents as [`pass`] takes them.
     #[allow(clippy::too_many_arguments)]
     fn shell_pair(
         &mut self,
         basis: &BasisSet,
         [sa, sb]: [usize; 2],
         views: &[SolidHarmonics],
-        charges: &[PointCharge],
+        (charges, zeta): (&[PointCharge], Option<&[f64]>),
         terms: &[Term],
         atom_of: &[usize],
         g: &mut [f64],
@@ -272,7 +350,7 @@ impl PairScratch {
                             if w == 0.0 {
                                 continue;
                             }
-                            let (da, db) = (c / 3, c % 3);
+                            let (da, db) = COMPONENTS[c];
                             for side in 0..2 {
                                 for k in 0..3 {
                                     // Each axis's derivative counts: the
@@ -315,9 +393,10 @@ impl PairScratch {
                     if atom_c == atom_a && atom_c == atom_b {
                         continue;
                     }
-                    hermite_coulomb(order, p, sub(at, charge.position), &mut self.f, &mut self.r);
+                    let (q, factor) = coulomb_exponent(p, zeta.map(|zeta| zeta[atom_c]));
+                    hermite_coulomb(order, q, sub(at, charge.position), &mut self.f, &mut self.r);
                     let r = &self.r[..cube];
-                    let scale = -charge.charge * weight;
+                    let scale = -charge.charge * factor * weight;
                     let dot = |s: usize| -> f64 {
                         self.x[s * cube..(s + 1) * cube]
                             .iter()
@@ -359,31 +438,28 @@ impl PairScratch {
         [sa, sb]: [usize; 2],
         [va, vb]: [&SolidHarmonics; 2],
         terms: &[Term],
-    ) -> [bool; 9] {
+    ) -> [bool; 10] {
         let n = basis.nao_sphe() as usize;
         let row0 = basis.ao_offset_sphe(sa as u32) as usize;
         let col0 = basis.ao_offset_sphe(sb as u32) as usize;
         let (nca, ncb) = (va.ncart(), vb.ncart());
-        let mut active = [false; 9];
-        for &(c, _, _) in terms {
-            active[c] = true;
-        }
-        for (c, weights) in self.weights.iter_mut().enumerate() {
-            if active[c] {
-                weights[..nca * ncb].fill(0.0);
+        let active = COMPONENTS.map(|ab| terms.iter().any(|&(of, _, _)| of == ab));
+        for ((weights, on), ab) in self.weights.iter_mut().zip(active).zip(COMPONENTS) {
+            if !on {
+                continue;
             }
-        }
-        for &(c, factor, m) in terms {
-            let weights = &mut self.weights[c];
-            for mu in 0..va.nsph() {
-                for nu in 0..vb.nsph() {
-                    let value = factor * m[row0 + mu + n * (col0 + nu)];
-                    if value == 0.0 {
-                        continue;
-                    }
-                    for ta in va.column(mu) {
-                        for tb in vb.column(nu) {
-                            weights[ta.index * ncb + tb.index] += ta.c * tb.c * value;
+            weights[..nca * ncb].fill(0.0);
+            for &(_, factor, m) in terms.iter().filter(|&&(of, _, _)| of == ab) {
+                for mu in 0..va.nsph() {
+                    for nu in 0..vb.nsph() {
+                        let value = factor * m[row0 + mu + n * (col0 + nu)];
+                        if value == 0.0 {
+                            continue;
+                        }
+                        for ta in va.column(mu) {
+                            for tb in vb.column(nu) {
+                                weights[ta.index * ncb + tb.index] += ta.c * tb.c * value;
+                            }
                         }
                     }
                 }
