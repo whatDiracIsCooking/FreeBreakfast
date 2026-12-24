@@ -303,7 +303,7 @@ and nothing beside them.
 | `state_averaged_gradient` | The state-averaged field's explicit nuclear derivative, as a function of two densities | #5899 |
 | | 1.1e-10 of the largest element from `g_I`'s difference; `gradient`'s at one density, 1.3e-16 | |
 | `matrix_free` | S, D, K and R applied to a vector with nothing stored | #5905 |
-| | not built: #5905 | |
+| | within 3.6e-15 of the stored matrices, row by row; one `K x` at gly5 is 0.1 s (C-PCM) and 0.3 s (IEF-PCM) | |
 | `iterative` | The charges by conjugate gradients and GMRES over `matrix_free` | #5906 |
 | | not built: #5906 | |
 | `walk` | The potential and the Fock term of a block of densities in one pass, no tensor held | #5908 |
@@ -817,7 +817,38 @@ seeded random densities, 88 s in debug on two threads of a shared box:
 
 ### `matrix_free`
 
-Not built: #5905.
+`Operator::new(&surface, method, ε)`, then products with a vector, each one
+or two passes over the `n²` pairs on the rayon pool, holding a few vectors:
+
+| Function | What |
+|----------|------|
+| `s(x)`, `d(x)`, `d_transpose(x)` | `S x`, `D x`, `Dᵀ x` |
+| `k(x)`, `k_transpose(x)` | `K x`, `Kᵀ x`: `(1 − X) S` and `S (1 − Xᵀ)` factor by factor, `X = f D A/(2π)`; SS(V)PE's is the half sum of the two |
+| `r(x)`, `r_transpose(x)` | `R x`, `Rᵀ x` |
+| `k_diagonal()` | K's diagonal |
+
+A row is summed by one thread, so a product is the same on any number.
+
+`tests/matrix_free.rs` (2 s) against `Matrices`' stored matrices at a
+seeded vector, an element against the sum of its terms' magnitudes; three
+molecules, four methods, two solvents:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| every product, 50 and 302 points a sphere | 1e-12 | 3.6e-15 |
+| `⟨y, M x⟩ = ⟨Mᵀ y, x⟩`, K and R, 302 points | 1e-12 | 8.4e-15 |
+
+By hand, release, 4 threads of a 4-core container, the nuclei's potential,
+water (ε = 78.3553). The machine was shared, its load 5 to 7, so a time is
+good to a factor of two; the range is over the runs:
+
+| Seconds | gly5, 4747 points | gly10, 8903 points |
+|---------|------|------|
+| `K x`, C-PCM | 0.06 to 0.16 | 0.2 to 0.4 |
+| `K x`, IEF-PCM | 0.33 to 0.42 | 0.6 to 1.1 |
+| `K x`, SS(V)PE | 0.24 to 0.65 | 0.8 to 1.5 |
+| `Matrices::new` | 0.6 to 0.7 | |
+| K and its LU, C-PCM / IEF-PCM | 1.6 to 1.9 / 5.2 to 5.6 | |
 
 ### `iterative`
 
