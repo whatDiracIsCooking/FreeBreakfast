@@ -22,11 +22,13 @@
 //! - The smallest t* of each direction's lifts is printed: the stencil's
 //!   2h is far under it.
 
+use std::collections::BTreeMap;
+
 use common::fd;
 use common::water::Contraction;
 
 use crate::common;
-use crate::nevpt2_qd_hessian_product_fd_device::{TAKEN, check, generate};
+use crate::nevpt2_qd_hessian_product_fd_device::{TAKEN, W, check, generate};
 
 const TEST: &str = "nevpt2_qd_pc_hessian_product_fd_device";
 
@@ -41,7 +43,11 @@ fn the_qd_pc_product_is_the_difference_of_the_adjoint() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    check(TEST, Contraction::Pc, &fd::read(TEST, &TAKEN, "qd"));
+    check(
+        TEST,
+        (Contraction::Pc, W, None),
+        &fd::read(TEST, &TAKEN, "qd"),
+    );
 }
 
 /// The generator: the five-point difference over PC's pair walk at the
@@ -52,5 +58,6 @@ fn writes_the_difference_references() {
     if !fd::writing() {
         return;
     }
-    generate(TEST, Contraction::Pc);
+    let case = generate(Contraction::Pc, W);
+    fd::write(TEST, &TAKEN, &BTreeMap::from([("qd".to_owned(), case)]));
 }

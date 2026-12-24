@@ -54,8 +54,9 @@
 //!   report: the product is then the derivative the difference takes.
 //!
 //! The probe, its check ([`check`]) and its generator ([`generate`]) take
-//! the pair walk as a parameter: `nevpt2_qd_pc_hessian_product_fd_device.rs`
-//! runs them over PC's, into its own reference.
+//! the pair walk and W as parameters: `nevpt2_qd_pc_hessian_product_fd_device.rs`
+//! runs them over PC's, and `nevpt2_qd_coupling_hessian_product_fd_device.rs`
+//! at a coupling's trace-0 W^PQ, each into its own reference.
 
 #![allow(
     clippy::disallowed_macros,
@@ -104,9 +105,12 @@ pub(crate) const TAKEN: fd::Taken = fd::Taken {
     seed: 40_900,
     directions: [40_901, 40_902],
 };
-/// The state average's weights, and W = R Rᵀ at R = (0.8, 0.6).
+/// The state average's weights.
 const SA2: [f64; 2] = [0.5, 0.5];
-const W: [f64; 4] = [0.64, 0.48, 0.48, 0.36];
+/// A state's W = R_P R_Pᵀ at R_P = (0.8, 0.6), PC's
+/// (`nevpt2_qd_pc_hessian_product_fd_device.rs`) too, and the coupling's
+/// control (`nevpt2_qd_coupling_hessian_product_fd_device.rs`).
+pub(crate) const W: [f64; 4] = [0.64, 0.48, 0.48, 0.36];
 /// The directions of the run: two (ḣ, Ḃ, 0), one (0, 0, {u_r}) and one
 /// (ḣ, Ḃ, {u_r}).
 const K: usize = 4;
@@ -442,6 +446,8 @@ struct Got {
     cd: Vec<f64>,
     base: Held3,
     product: Vec<Held3>,
+    /// The product along every direction at the control W, if any.
+    control: Vec<Held3>,
     reports: Vec<QdEmptyReport>,
     /// PC's: each direction's lifts, and every element's dropped counts at
     /// the point.
@@ -494,22 +500,23 @@ struct ProbeOutput {
 #[derive(Clone, Copy)]
 struct Probe;
 
-/// The bus's extra: whether to take the difference, and the pair walk:
-/// SC's, or PC's at [`SA_PC_FLOOR`].
-type Write = (bool, Contraction);
+/// The bus's extra: whether to take the difference, the pair walk (SC's,
+/// or PC's at [`SA_PC_FLOOR`]), the W the adjoint, its difference and the
+/// product take, and a control W the product is taken at besides.
+type Write = (bool, Contraction, [f64; 4], Option<[f64; 4]>);
 
-/// `qd_adjoint` over `contraction`'s pair walk at `W` (PC's at
+/// `qd_adjoint` over `contraction`'s pair walk at `w` (PC's at
 /// [`SA_PC_FLOOR`]), then `zc::adjoint` at the weights onto it, at
 /// `(h_mo, b_mo)` and the raw roots `vectors`: h̄, Λ and every root's ȳ
 /// left in `bufs`; it returns every pair walk element's class energies,
 /// their dropped counts (PC's; none for SC) and Φ^SA.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the walk, the point, the roots, the buffers and the scratch"
+    reason = "the walk and W, the point, the roots, the buffers and the scratch"
 )]
 fn adjoint(
     gpu: &GpuResources,
-    contraction: Contraction,
+    (contraction, w): (Contraction, &[f64]),
     f: &Functional,
     (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
     (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
@@ -534,7 +541,7 @@ fn adjoint(
                 &counts,
                 &qd.blocks(),
                 &qd.pairs(),
-                &W,
+                w,
                 BATCH,
                 bars,
                 lambda,
@@ -551,7 +558,7 @@ fn adjoint(
                 &counts,
                 &qd.blocks(),
                 &qd.pairs(),
-                &W,
+                w,
                 BATCH,
                 SA_PC_FLOOR,
                 bars,
@@ -748,7 +755,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
             let contraction = s.extra.1;
             let (energies, dropped, phi) = adjoint(
                 gpu,
-                contraction,
+                (contraction, &s.extra.2),
                 &f,
                 integrals,
                 (&mut *p.spare, p.sets),
@@ -761,73 +768,84 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
             got.phi = phi;
             got.base = held3(gpu, bufs, (&host_h, &host_b), (m, q, ny))?;
 
-            // The product along every direction.
-            let none = part(&bufs.h_dot, 0, 0);
-            let len = K * product_len(&f, ny);
-            let directions = (
-                part(&bufs.h_dot, 0, K * m2),
-                part(&bufs.b_dot, 0, K * qm2),
-                part(&bufs.c_dot, 0, K * ny),
-                None,
-            );
-            match contraction {
-                Contraction::Sc => {
-                    let result = qd_sc_hessian_product(
-                        gpu,
-                        &f,
-                        integrals,
-                        (&mut *p.spare, p.sets),
-                        (&SA2, part(&inputs.vectors, 0, ny)),
-                        (&W, part(&bufs.z, 0, m2)),
-                        BATCH,
-                        directions,
-                        (none, none, none),
-                        &mut part_mut(&mut bufs.product, 0, len),
-                        (&mut bufs.host, &mut bufs.work, &bufs.pool),
-                        &mut scratch,
-                    )?;
-                    got.reports = result.reports;
+            // The product along every direction, at W and at the control.
+            let (w, control) = (s.extra.2, s.extra.3);
+            for (leg, w) in [Some(w), control].into_iter().flatten().enumerate() {
+                let none = part(&bufs.h_dot, 0, 0);
+                let len = K * product_len(&f, ny);
+                let directions = (
+                    part(&bufs.h_dot, 0, K * m2),
+                    part(&bufs.b_dot, 0, K * qm2),
+                    part(&bufs.c_dot, 0, K * ny),
+                    None,
+                );
+                match contraction {
+                    Contraction::Sc => {
+                        let result = qd_sc_hessian_product(
+                            gpu,
+                            &f,
+                            integrals,
+                            (&mut *p.spare, p.sets),
+                            (&SA2, part(&inputs.vectors, 0, ny)),
+                            (&w, part(&bufs.z, 0, m2)),
+                            BATCH,
+                            directions,
+                            (none, none, none),
+                            &mut part_mut(&mut bufs.product, 0, len),
+                            (&mut bufs.host, &mut bufs.work, &bufs.pool),
+                            &mut scratch,
+                        )?;
+                        if leg == 0 {
+                            got.reports = result.reports;
+                        }
+                    }
+                    Contraction::Pc => {
+                        let result = qd_pc_hessian_product(
+                            gpu,
+                            &f,
+                            integrals,
+                            (&mut *p.spare, p.sets),
+                            (&SA2, part(&inputs.vectors, 0, ny)),
+                            (&w, part(&bufs.z, 0, m2)),
+                            (BATCH, SA_PC_FLOOR, s.lwork),
+                            directions,
+                            (none, none, none),
+                            &mut part_mut(&mut bufs.product, 0, len),
+                            (
+                                &mut bufs.host,
+                                &mut bufs.host_info,
+                                &mut bufs.work,
+                                &bufs.pool,
+                            ),
+                            &mut scratch,
+                            &mut bufs.info,
+                        )?;
+                        if leg == 0 {
+                            got.lifts = result.lifts;
+                        }
+                    }
                 }
-                Contraction::Pc => {
-                    let result = qd_pc_hessian_product(
+                let offsets = [0, m2, m2 + qm2, m2 + qm2 + ny, 2 * m2 + qm2 + ny];
+                let field = |bufs: &mut Bufs, i: usize, k: usize, size: usize| {
+                    download(
                         gpu,
-                        &f,
-                        integrals,
-                        (&mut *p.spare, p.sets),
-                        (&SA2, part(&inputs.vectors, 0, ny)),
-                        (&W, part(&bufs.z, 0, m2)),
-                        (BATCH, SA_PC_FLOOR, s.lwork),
-                        directions,
-                        (none, none, none),
-                        &mut part_mut(&mut bufs.product, 0, len),
-                        (
-                            &mut bufs.host,
-                            &mut bufs.host_info,
-                            &mut bufs.work,
-                            &bufs.pool,
-                        ),
-                        &mut scratch,
-                        &mut bufs.info,
-                    )?;
-                    got.lifts = result.lifts;
+                        &bufs.product,
+                        (K * offsets[i] + k * size, size),
+                        &mut bufs.host,
+                    )
+                };
+                for k in 0..K {
+                    let h = field(bufs, 0, k, m2)?;
+                    let l = field(bufs, 1, k, qm2)?;
+                    let y = field(bufs, 2, k, ny)?;
+                    let x = field(bufs, 3, k, m2)?;
+                    let a = field(bufs, 4, k, m2)?;
+                    let held = Held3::of(&h, &y, &l, (&x, &a));
+                    match leg {
+                        0 => got.product.push(held),
+                        _ => got.control.push(held),
+                    }
                 }
-            }
-            let offsets = [0, m2, m2 + qm2, m2 + qm2 + ny, 2 * m2 + qm2 + ny];
-            let field = |bufs: &mut Bufs, i: usize, k: usize, size: usize| {
-                download(
-                    gpu,
-                    &bufs.product,
-                    (K * offsets[i] + k * size, size),
-                    &mut bufs.host,
-                )
-            };
-            for k in 0..K {
-                let h = field(bufs, 0, k, m2)?;
-                let l = field(bufs, 1, k, qm2)?;
-                let y = field(bufs, 2, k, ny)?;
-                let x = field(bufs, 3, k, m2)?;
-                let a = field(bufs, 4, k, m2)?;
-                got.product.push(Held3::of(&h, &y, &l, (&x, &a)));
             }
             got.roots = roots.clone();
             got.cd = cd.clone();
@@ -847,7 +865,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
                 upload(gpu, &cs, &mut inputs.c_s, &mut bufs.host)?;
                 let (_, moved, _) = adjoint(
                     gpu,
-                    contraction,
+                    (contraction, &s.extra.2),
                     &f,
                     (part(&inputs.h_s, 0, m2), part(&inputs.b_s, 0, qm2)),
                     (&mut *p.spare, p.sets),
@@ -923,11 +941,43 @@ fn extents(t: &Held3) -> (usize, usize, usize, usize) {
     (t.h.len(), t.y.len(), t.lambda.len(), t.x.len())
 }
 
-/// Every check of `contraction`'s product against `test`'s committed
-/// difference `reference` (its `qd` case), over one run (the module's
-/// doc).
-pub(crate) fn check(test: &str, contraction: Contraction, reference: &fd::Case) {
-    let plan = water::run(Probe, (false, contraction));
+/// Each of `t`'s outputs against direction `k`'s difference `d`, with its
+/// scale: ḣ̄, ẏ (by [`root_set_y`] at the run's base ȳ), Λ̇, Ẋ and Ȧ, each its
+/// worst element of its largest, then Λ̇'s contraction of its term scale.
+fn misses(got: &Got, dim: usize, k: usize, t: &Held3, d: &[f64]) -> Vec<(&'static str, f64, f64)> {
+    let (nh, ny, nl, nx) = extents(t);
+    let x0 = nh + ny + nl + 1;
+    let y = root_set_y(
+        &d[nh..nh + ny],
+        &got.base.y,
+        &got.roots,
+        &got.cd[k * ny..(k + 1) * ny],
+        dim,
+    );
+    vec![
+        ("ḣ̄", worst(&t.h, &d[..nh]), largest(&t.h)),
+        ("ẏ", worst(&t.y, &y), largest(&t.y)),
+        ("Λ̇", worst(&t.lambda, &d[nh + ny..nh + ny + nl]), t.largest),
+        ("Ẋ", worst(&t.x, &d[x0..x0 + nx]), largest(&t.x)),
+        ("Ȧ", worst(&t.a, &d[x0 + nx..x0 + 2 * nx]), largest(&t.a)),
+        (
+            "Λ̇'s contraction",
+            (t.contraction - d[nh + ny + nl]).abs(),
+            t.scale,
+        ),
+    ]
+}
+
+/// Every check of `contraction`'s product at `w` against `test`'s
+/// committed difference `reference`, over one run (the module's doc); with
+/// a `control` W, the product there too, which must miss the difference by
+/// more than ten bars somewhere.
+pub(crate) fn check(
+    test: &str,
+    (contraction, w, control): (Contraction, [f64; 4], Option<[f64; 4]>),
+    reference: &fd::Case,
+) {
+    let plan = water::run(Probe, (false, contraction, w, control));
     let dim = plan.bus().shared.dim();
     let got = &plan.output(Probe).got;
     let moved = fd::guard(test, reference, &guard_value(got), GUARD);
@@ -951,28 +1001,9 @@ pub(crate) fn check(test: &str, contraction: Contraction, reference: &fd::Case) 
         println!("direction {k}: the smallest t* over every ket and class is {step:.3e}");
     }
     for k in 0..K {
-        let t = &got.product[k];
-        let d = &reference.difference[k];
-        let (nh, ny, nl, nx) = extents(t);
-        let x0 = nh + ny + nl + 1;
-        let y = root_set_y(
-            &d[nh..nh + ny],
-            &got.base.y,
-            &got.roots,
-            &got.cd[k * ny..(k + 1) * ny],
-            dim,
-        );
-        let parts = [
-            ("ḣ̄", &t.h[..], &d[..nh], largest(&t.h)),
-            ("ẏ", &t.y[..], &y[..], largest(&t.y)),
-            ("Λ̇", &t.lambda[..], &d[nh + ny..nh + ny + nl], t.largest),
-            ("Ẋ", &t.x[..], &d[x0..x0 + nx], largest(&t.x)),
-            ("Ȧ", &t.a[..], &d[x0 + nx..x0 + 2 * nx], largest(&t.a)),
-        ];
-        for (what, analytic, difference, scale) in parts {
-            let off = worst(analytic, difference);
+        for (what, off, scale) in misses(got, dim, k, &got.product[k], &reference.difference[k]) {
             println!(
-                "direction {k}: {what} off the difference by {off:.2e} of its largest \
+                "direction {k}: {what} off the difference by {off:.2e} of its scale \
                  {scale:.3e} ({:.1e})",
                 off / scale
             );
@@ -982,27 +1013,28 @@ pub(crate) fn check(test: &str, contraction: Contraction, reference: &fd::Case) 
                 DIFFERENCE * scale
             );
         }
-        let off = (t.contraction - d[nh + ny + nl]).abs();
-        println!(
-            "direction {k}: Λ̇'s contraction {:.6e} off by {off:.2e} of its scale {:.3e} ({:.1e})",
-            t.contraction,
-            t.scale,
-            off / t.scale
-        );
+    }
+    if control.is_some() {
+        let bars = (0..K)
+            .flat_map(|k| misses(got, dim, k, &got.control[k], &reference.difference[k]))
+            .fold(0.0_f64, |most, (_, off, scale)| {
+                most.max(off / (DIFFERENCE * scale))
+            });
+        println!("at the control W the product misses the difference by {bars:.1e} bars");
         assert!(
-            off <= DIFFERENCE * t.scale,
-            "direction {k}: Λ̇'s contraction is {off:e} off, past {:e}",
-            DIFFERENCE * t.scale
+            bars > 10.0,
+            "at the control W the product misses by {bars:e} bars, not past ten: the leg does \
+             not tell the W apart"
         );
     }
 }
 
-/// The generator of `test`'s reference over `contraction`'s pair walk:
-/// the five-point difference of `qd_adjoint` plus `zc::adjoint`, and of X
-/// and A, along each direction at `TAKEN.h`, its ladder against `h / 2`
-/// printed, and the guard's quantity.
-pub(crate) fn generate(test: &str, contraction: Contraction) {
-    let plan = water::run(Probe, (true, contraction));
+/// The reference of `contraction`'s product at `w`: the five-point
+/// difference of `qd_adjoint` plus `zc::adjoint` there, and of X and A,
+/// along each direction at `TAKEN.h`, its ladder against `h / 2` printed,
+/// and the guard's quantity.
+pub(crate) fn generate(contraction: Contraction, w: [f64; 4]) -> fd::Case {
+    let plan = water::run(Probe, (true, contraction, w, None));
     let got = &plan.output(Probe).got;
     for k in 0..K {
         let (d, half) = (&got.difference[k], &got.half[k]);
@@ -1024,15 +1056,10 @@ pub(crate) fn generate(test: &str, contraction: Contraction) {
             );
         }
     }
-    let mut cases = BTreeMap::new();
-    cases.insert(
-        "qd".to_owned(),
-        fd::Case {
-            value: guard_value(got),
-            difference: got.difference.clone(),
-        },
-    );
-    fd::write(test, &TAKEN, &cases);
+    fd::Case {
+        value: guard_value(got),
+        difference: got.difference.clone(),
+    }
 }
 
 /// Every check of SC-QD's product, over one run (the module's doc).
@@ -1046,7 +1073,11 @@ fn the_qd_product_is_the_difference_of_the_adjoint() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    check(TEST, Contraction::Sc, &fd::read(TEST, &TAKEN, "qd"));
+    check(
+        TEST,
+        (Contraction::Sc, W, None),
+        &fd::read(TEST, &TAKEN, "qd"),
+    );
 }
 
 /// The generator of SC-QD's reference ([`generate`]).
@@ -1056,5 +1087,6 @@ fn writes_the_difference_references() {
     if !fd::writing() {
         return;
     }
-    generate(TEST, Contraction::Sc);
+    let case = generate(Contraction::Sc, W);
+    fd::write(TEST, &TAKEN, &BTreeMap::from([("qd".to_owned(), case)]));
 }
