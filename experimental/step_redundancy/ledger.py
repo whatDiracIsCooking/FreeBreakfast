@@ -370,6 +370,19 @@ def node(step: dict, path: tuple[str, ...]) -> dict | None:
 def measure(timing: dict) -> list[tuple[int, float]]:
     """(calls, seconds) for each of ROWS in one run; seconds are self:
     the node's total (a step's run) less the rows' nodes nested in it."""
+    return measure_by(timing, "total")
+
+
+def step_blocked(step: dict) -> int:
+    """A step's time blocked in a sync, in ns: its top scopes' (a sync
+    outside every scope is not recorded, so a step with none has 0)."""
+    return sum(c["blocked"] for c in step.get("scopes", []))
+
+
+def measure_by(timing: dict, key: str) -> list[tuple[int, float]]:
+    """measure's rows at `key`: "total" for the seconds, "blocked" for the
+    seconds blocked in a sync (#6010), each its own, the nested rows' out."""
+    whole = (lambda st: st["run"]) if key == "total" else step_blocked
     steps = {s["name"]: s for s in timing["steps"]}
     named = {s for _, s, _ in ROWS} - {"scf*"}
     unknown = set(steps) - named - set(SCF_STEPS)
@@ -378,20 +391,20 @@ def measure(timing: dict) -> list[tuple[int, float]]:
     out = []
     for _, name, path in ROWS:
         if name == "scf*":
-            out.append((1, sum(steps[s]["run"] for s in SCF_STEPS) * NS))
+            out.append((1, sum(whole(steps[s]) for s in SCF_STEPS) * NS))
             continue
         st = steps.get(name)
         if st is None:
             out.append((0, 0.0))
             continue
         if path is None:
-            out.append((1, st["run"] * NS))
+            out.append((1, whole(st) * NS))
             continue
         here = node(st, path) if path else st
         if here is None:
             out.append((0, 0.0))
             continue
-        total = st["run"] if not path else here["total"]
+        total = whole(st) if not path else here[key]
         nested = [
             p
             for _, n2, p in ROWS
@@ -406,7 +419,7 @@ def measure(timing: dict) -> list[tuple[int, float]]:
             for p in nested
             if not any(len(q) < len(p) and p[: len(q)] == q for q in nested)
         ]
-        sub = sum(node(st, p)["total"] for p in nested if node(st, p) is not None)
+        sub = sum(node(st, p)[key] for p in nested if node(st, p) is not None)
         calls = 1 if not path else here["count"]
         out.append((calls, (total - sub) * NS))
     return out
@@ -818,6 +831,17 @@ def pass_split(timing: dict) -> dict | None:
     }
     named = sum(s for _, _, s in gamma + fit) + out["kernels"][1]
     out["rest"] = out["total"] - named
+    # Each row's seconds blocked in a sync (#6010), in pass_table's order
+    # below its two totals: the Γ build's pieces, the fit's, the kernels and
+    # the rest.
+    blocked = {n: c["blocked"] * NS for n, c in pieces}
+    kernels_w = kernels["blocked"] * NS if kernels else 0.0
+    out["waits"] = [
+        *(blocked[n] for n, _, _ in gamma),
+        *(blocked[n] for n, _, _ in fit),
+        kernels_w,
+        here["blocked"] * NS - sum(blocked.values()) - kernels_w,
+    ]
     return out
 
 
@@ -986,44 +1010,43 @@ def acceptance(checks: dict) -> list[str]:
 
 # ---------------------------------------------------------------- the x86 column
 
-# #5410: `cold` at 5097e8f39 (#4986's commit) on an x86 host with one H100
-# PCIe 80GB, beside #4986's GH200 run. Its timing.json, QD energies,
-# gradients, coupling and Z-vector calls are baseline_5410.json, which
-# `table --x86 DIR` writes from DIR's `cold` runs (DIR/cold, DIR/lrsb/cold).
-# The GH200's columns are read from the section `table` or `walks` writes
-# (from runs/, or the committed page's section when runs/ holds none), so
-# the column needs no GH200 run on the box.
-X86 = HERE / "baseline_5410.json"
+# #6010: the path's four runs (`earlier`, `previous`, `step`, `cold`) at one
+# commit + scopes_5410.patch (without its scopes L-RSB's rest row is 1.5 s,
+# over the 1 s line, #5410) on an x86 host with one H100 PCIe 80GB, one
+# run each, the box otherwise idle. `step`'s and `cold`'s timing.json, QD
+# energies, gradients, coupling and Z-vector calls are baseline_6010.json,
+# which `table --x86 DIR --commit C` writes from DIR's runs (DIR/{cold,step},
+# DIR/lrsb/{cold,step}), with the host it ran on. The GH200's columns are
+# read from the section `table` or `walks` writes (from runs/, or the
+# committed page's section when runs/ holds none), so the column needs no
+# GH200 run on the box.
+X86 = HERE / "baseline_6010.json"
+X86_RUNS = ("cold", "step")
+# The x86 column before #6010 (#5410): `cold` alone at 5097e8f39, L-RSB's
+# with scopes_5410.patch, and the step projected from it, the GH200's step
+# row by row at `cold`'s x86 / GH200 ratios. baseline_5410.json is kept as
+# its record; its projection, (runs s, `execute` s) (p), is what the
+# measured step is read against.
+X86_PROJECTED = {"decapentaene": (8.779, 9.261), "lrsb": (203.914, 216.349)}
 X86_COMMIT = "5097e8f39"
-# L-RSB's `cold` ran with scopes_5410.patch on that commit: trace scopes
-# only, over E[W] backwards' host work before its walk, which the GH200's
-# run holds in its rest row. Decapentaene's ran at the commit alone.
 X86_PATCH = HERE / "scopes_5410.patch"
-X86_BINARY = {
-    "decapentaene": X86_COMMIT,
-    "lrsb": f"{X86_COMMIT} + {X86_PATCH.name}",
-}
-# Acceptance (#5410): the same binary and inputs, so the QD energies are the
-# GH200's within the CASSCF's conv_tol_grad stopping bar, 1e-9 hartree, and
-# the gradients within 1e-8 hartree/bohr (response_tolerance 1e-10 with two
-# orders of margin).
-X86_ENERGY_BAR = 1e-9
-X86_GRADIENT_BAR = 1e-8
-# The coupling's bar (#5936): within 1e-8 of its largest component, the
-# gradients' margin over response_tolerance 1e-10, its sign aligned.
-X86_COUPLING_BAR = 1e-8
 # #4986 kept no `gradient.npy`, so #5936 ran the GH200's `cold` again at
 # 5097e8f39 + scopes_5410.patch (one GH200 480GB, under the card's lock):
 # its QD energies, gradients and coupling are baseline_5936.json, which
-# `table --gh200 DIR` writes from DIR's `cold` runs, and the x86 column's
-# acceptance holds the x86's against them.
+# `table --gh200 DIR` writes from DIR's `cold` runs. The x86 `cold` is read
+# against them, not gated: #6010's binary is another commit.
 GH200 = HERE / "baseline_5936.json"
-# A row the GH200's `cold` spends under this is scaled by the runs' ratio,
-# not its own: a ratio of two near-zero timings is noise.
+# A ratio is printed only for a row the GH200 spends this much on: a ratio
+# of two near-zero timings is noise.
 X86_RATIO_FLOOR_S = 0.05
-# The carried L-RSB step's writes on this x86 H100 PCIe (#5411, write.md,
-# at 391cff945): the projected wall time takes them for the GH200's.
-X86_WRITE_S = 12.641
+# Neither port that changes the step's rows had merged at #6010's commit:
+# #5977 (`[nevpt2_response] write_lambda`, the step's write of Λ) and #6009
+# (the CI response's two host maps in memory order).
+X86_UNMERGED = (
+    "Neither #5977 (`[nevpt2_response] write_lambda`: the step still writes "
+    "Λ's two files, in its writes row) nor #6009 (the CI response's two host "
+    "maps in memory order, inside the Z-vector rows) had merged at this commit."
+)
 
 DEVICE, PINNED, HOST, MIXED = "device", "pinned copy", "host loop", "mixed"
 # Each stage row's mark: device (its seconds are the device's, synced under
@@ -1127,38 +1150,105 @@ def section(text: str, name: str) -> str | None:
     body = text[at:]
     end = body.find("\n### ", 1)
     body = body if end < 0 else body[: end + 1]
-    cut = body.find(X86_HEAD)
+    cut = body.find(X86_PREFIX)
     return (body if cut < 0 else body[:cut]).rstrip("\n") + "\n"
 
 
-X86_HEAD = "#### The x86 host's `cold` (#5410)"
+X86_PREFIX = "#### The x86 host's "
+X86_HEAD = X86_PREFIX + "step, measured (#6010)"
 
 
-def write_x86(runs: Path) -> None:
-    """baseline_5410.json from `runs`' `cold` runs, each system's."""
+def host_info() -> dict:
+    """This box: its CPU, cores, memory, NUMA nodes and each NVIDIA card's
+    PCIe link (sysfs: the link's current speed and width, and its max)."""
+    cpu = next(
+        line.split(":", 1)[1].strip()
+        for line in Path("/proc/cpuinfo").read_text().splitlines()
+        if line.startswith("model name")
+    )
+    mem = next(
+        int(line.split()[1])
+        for line in Path("/proc/meminfo").read_text().splitlines()
+        if line.startswith("MemTotal:")
+    )
+    nodes = sorted(Path("/sys/devices/system/node").glob("node[0-9]*"))
+    links = []
+    for d in sorted(Path("/sys/bus/pci/devices").iterdir()):
+        if (d / "vendor").read_text().strip() != "0x10de":
+            continue
+        if not (d / "class").read_text().startswith("0x03"):
+            continue
+
+        def get(f: str, d=d) -> str:
+            return (d / f).read_text().strip()
+
+        links.append(
+            {
+                "device": d.name,
+                "current": f"{get('current_link_speed')} x{get('current_link_width')}",
+                "max": f"{get('max_link_speed')} x{get('max_link_width')}",
+                "numa_node": int(get("numa_node")),
+            }
+        )
+    return {
+        "cpu": cpu,
+        "cores": len([c for c in Path("/sys/devices/system/cpu").glob("cpu[0-9]*")]),
+        "memory_gib": round(mem / 2**20, 1),
+        "numa_nodes": len(nodes),
+        "pcie": links,
+    }
+
+
+# PCIe's per-lane rate by generation, GT/s, to name a link's generation.
+PCIE_GEN = {"2.5": 1, "5.0": 2, "8.0": 3, "16.0": 4, "32.0": 5, "64.0": 6}
+
+
+def host_line(h: dict) -> str:
+    links = []
+    for link in h["pcie"]:
+        rate = link["max"].split()[0]
+        width = link["max"].split()[-1]
+        links.append(
+            f"PCIe Gen{PCIE_GEN.get(rate, '?')} {width}, {rate} GT/s a lane "
+            f"(its max; sysfs read {link['current']} when the baseline was "
+            "written)"
+        )
+    return (
+        f"{h['cpu']}, {h['cores']} cores, {h['memory_gib']:.0f} GiB, "
+        f"{h['numa_nodes']} NUMA node{'s' if h['numa_nodes'] != 1 else ''}; "
+        f"the card on {', '.join(links)}"
+    )
+
+
+def write_x86(runs: Path, commit: str) -> None:
+    """baseline_6010.json from `runs`' `cold` and `step` runs, each
+    system's, and this box's host."""
     out = {
-        "issue": 5410,
-        "commit": X86_COMMIT,
+        "issue": 6010,
+        "commit": commit,
         "patch": X86_PATCH.name,
         "patch_sha256": hashlib.sha256(X86_PATCH.read_bytes()).hexdigest(),
+        "host": host_info(),
         "systems": {},
     }
     for system, _, into in SYSTEMS:
-        run = runs / into.relative_to(RUNS) / "cold"
-        if not (run / "timing.json").exists():
-            sys.exit(f"{run}: no timing.json")
-        probe, calls = zvector_calls(run.parent / "cold.log")
-        timing = load(run)
-        out["card"] = f"{timing['cards'][0]} (x86)"
-        out["systems"][system] = {
-            "binary": X86_BINARY[system],
-            "eigenvalues": qd_energies(run),
-            "gradient": read_npy(run / "gradient.npy"),
-            "nac": read_npy(run / "nac.npy"),
-            "probe": probe,
-            "calls": calls,
-            "timing": timing,
-        }
+        got = {}
+        for n in X86_RUNS:
+            run = runs / into.relative_to(RUNS) / n
+            if not (run / "timing.json").exists():
+                sys.exit(f"{run}: no timing.json")
+            probe, calls = zvector_calls(run.parent / f"{n}.log")
+            timing = load(run)
+            out["card"] = f"{timing['cards'][0]} (x86)"
+            got[n] = {
+                "eigenvalues": qd_energies(run),
+                "gradient": read_npy(run / "gradient.npy"),
+                "nac": read_npy(run / "nac.npy"),
+                "probe": probe,
+                "calls": calls,
+                "timing": timing,
+            }
+        out["systems"][system] = got
     X86.write_text(json.dumps(out, indent=1) + "\n")
     print(f"wrote {X86}")
 
@@ -1186,37 +1276,56 @@ def write_gh200(runs: Path) -> None:
     print(f"wrote {GH200}")
 
 
-def x86_rows(x: dict) -> list[tuple[str, float]]:
-    """The x86 `cold`'s stage rows, the main table's labels and order (the
-    "" rows joined above, each Z-vector row followed by its probe row)."""
+def x86_rows(x: dict) -> list[tuple[str, float, float]]:
+    """An x86 run's stage rows, the main table's labels and order (the ""
+    rows joined above, each Z-vector row followed by its probe row): label,
+    own s, own s blocked in a sync."""
     rows: list[list] = []
-    for (label, _, _), (c, s) in zip(ROWS, measure(x["timing"]), strict=True):
+    t = x["timing"]
+    for (label, _, _), (c, s), (_, w) in zip(
+        ROWS, measure(t), measure_by(t, "blocked"), strict=True
+    ):
         if label == "":
             rows[-1][1] += c
             rows[-1][2] += s
+            rows[-1][3] += w
         else:
-            rows.append([label, c, s])
-    counts = [c for label, c, _ in rows if label in ZROWS]
+            rows.append([label, c, s, w])
+    counts = [c for label, c, _, _ in rows if label in ZROWS]
     if sum(counts) != len(x["calls"]):
-        sys.exit(f"x86 cold: {sum(counts)} Z-vector scopes but {len(x['calls'])}")
+        sys.exit(f"x86: {sum(counts)} Z-vector scopes but {len(x['calls'])} calls")
     out, first, done = [], 0, False
-    for label, c, s in rows:
-        out.append((label, s))
+    for label, c, s, w in rows:
+        out.append((label, s, w))
         if label in ZROWS:
             own = sum(x["calls"][first : first + c])
             first += c
             share = 0.0
             if x["probe"] and own and not done:
-                share, done = s * x["probe"] / (x["probe"] + own), True
-            out.append((PROBE, share))
+                share, done = x["probe"] / (x["probe"] + own), True
+            out.append((PROBE, s * share, w * share))
     return out
 
 
+def run_totals(t: dict) -> tuple[float, float, float]:
+    """A run's steps' runs, their writes and `execute`, in seconds."""
+    return (
+        sum(s["run"] for s in t["steps"]) * NS,
+        sum(s["write"] for s in t["steps"]) * NS,
+        t["execute"] * NS,
+    )
+
+
+def ratio_cell(x: float, gh: float) -> str:
+    return f"{x / gh:.2f}" if gh >= X86_RATIO_FLOOR_S else ""
+
+
 def x86_table(name: str, system: str, body: str) -> tuple[list[str], list[str]]:
-    """The x86 `cold`'s column beside the GH200's, a mark a row, the step's
-    rows scaled row by row by `cold`'s ratio (p), and its acceptance."""
-    x = json.loads(X86.read_text())["systems"][system]
-    t = x["timing"]
+    """The x86 path's `cold` and `step` beside the GH200's, a mark a row,
+    each row's seconds and its seconds blocked in a sync, and the
+    acceptance."""
+    b = json.loads(X86.read_text())
+    cold, step = (b["systems"][system][n] for n in X86_RUNS)
     head, got = md_table(body, "| Stage | #4981 s (run 0 + run 1) |")
     ci, si = head.index("`cold` s"), head.index("`step` s")
     ends = ("The steps'", "`execute`")
@@ -1224,11 +1333,13 @@ def x86_table(name: str, system: str, body: str) -> tuple[list[str], list[str]]:
     page = [s for s in page if not s[0].startswith(ends)]
     # The page's order: the steps' runs, their writes, `execute`.
     totals = [r for r in got if r[0].startswith(ends)]
-    mine = x86_rows(x)
-    # A row the page lacks is one of #5410's scopes: the GH200's run holds
-    # its time in its rest row, so its GH200 cells are 0.
+    mc, ms = x86_rows(cold), x86_rows(step)
+    if [r[0] for r in mc] != [r[0] for r in ms]:
+        sys.exit(f"{name}: the x86 `cold`'s rows are not its `step`'s")
+    # A row the page lacks is one of #5410's scopes, which this commit has
+    # not: 0 in every column.
     stage, at = [], 0
-    for label, _ in mine:
+    for label, _, _ in mc:
         if at < len(page) and page[at][0] == label:
             stage.append(page[at])
             at += 1
@@ -1239,188 +1350,192 @@ def x86_table(name: str, system: str, body: str) -> tuple[list[str], list[str]]:
     if at != len(page):
         sys.exit(f"{name}: the page's rows are not the ledger's ROWS")
     run_gh, write_gh, exe_gh = ((seconds(r[ci]), seconds(r[si])) for r in totals)
-    run_x = sum(s["run"] for s in t["steps"]) * NS
-    exe_x = t["execute"] * NS
-    whole = run_x / run_gh[0]
-
-    def ratio(cold_gh: float, cold_x: float) -> float:
-        return cold_x / cold_gh if cold_gh >= X86_RATIO_FLOOR_S else whole
-
+    (rc, wc, ec), (rs, ws, es) = (run_totals(x["timing"]) for x in (cold, step))
     p_head, p_gh = md_table(body, "| Row | `cold` calls |")
     pc, ps = p_head.index("`cold` s"), p_head.index("`step` s")
-    _, p_x = md_table("\n".join(pass_table([t])[0]), "| Row | `cold` calls |")
+    ts = [cold["timing"], step["timing"]]
+    _, p_x = md_table("\n".join(pass_table(ts)[0]), "| Row | `cold` calls |")
     if [r[0] for r in p_gh] != [r[0] for r in p_x]:
         sys.exit(f"{name}: the page's pass rows are not pass_table's")
+    p_w = [pass_split(t)["waits"] for t in ts]
     lines = [
         X86_HEAD,
         "",
-        f"`cold` again on one {json.loads(X86.read_text())['card']}, the release "
-        f"binary at {x['binary']} (#4986's commit), one run under the card's "
-        "lock (`baseline_5410.json`), beside the GH200's `cold` above. "
-        + (
-            f"{X86_PATCH.name} adds trace scopes alone (no arithmetic) over "
-            "E[W] backwards' host work before its walk: its rows "
-            "(`E[W] backwards' …`) are 0 in the GH200's column, whose rest "
-            "row holds their time, so each of them and the rest row is "
-            "projected from the GH200's rest row at its share of the x86's. "
-            if X86_PATCH.name in x["binary"]
-            else ""
-        )
-        + "A row's mark "
-        "says what its seconds are: device (synced under `sync_stages`), "
-        "pinned copy (a wait on a host-device copy), host loop, or mixed "
-        "(opened below, or in walks.md). The x86 step is the GH200's step "
-        "row scaled by that row's `cold` ratio (rows under "
-        f"{X86_RATIO_FLOOR_S} s in the GH200's `cold` by the runs' ratio, "
-        f"{whole:.3f}), so it is projected, **(p)**.",
+        f"The path again on one {b['card']}, the release binary at "
+        f"{b['commit']} + {b['patch']} (trace scopes alone, no arithmetic, "
+        "over E[W] backwards' host work before its walk, whose rows the "
+        "GH200's run holds in its rest row: 0 in its columns), one run each "
+        "of `earlier`, `previous`, `step` and "
+        "`cold` under the card's lock with no build or other job on the box "
+        "(`baseline_6010.json`), beside the GH200's `cold` and `step` above "
+        f"(#4986, at 5097e8f39). The host: {host_line(b['host'])}. "
+        "A row's mark says what its seconds are: device (synced under "
+        "`sync_stages`), pinned copy (a wait on a host-device copy), host "
+        "loop, or mixed (opened below, or in walks.md). Waits are the row's "
+        "own seconds blocked in a sync (`blocked` in `timing.json`); a step "
+        "with no scope (the SCF's, `densities`, the one-electron gradient) "
+        "records none. The ratio is printed for rows the GH200's step spends "
+        f"{X86_RATIO_FLOOR_S} s or more on. {X86_UNMERGED}",
         "",
-        "| Stage | Mark | `cold` GH200 s | `cold` x86 s | x86 / GH200 "
-        "| `step` GH200 s | `step` x86 s (p) |",
-        "|---|---|---|---|---|---|---|",
+        "| Stage | Mark | `cold` GH200 s | `cold` x86 s | `cold` x86 waits s "
+        "| `step` GH200 s | `step` x86 s | `step` x86 waits s "
+        "| `step` x86 / GH200 |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     host = {HOST: [0.0, 0.0], PINNED: [0.0, 0.0]}
-    step_p = 0.0
-    # #5410's scopes split the GH200's `rest: E[W] backwards` on x86 alone:
-    # each of their rows and the rest row is projected from the GH200's
-    # rest row, at its share of it.
-    split = ("E[W] backwards'", "rest: E[W] backwards")
-    rest_gh = next((c, st) for lb, c, st in stage if lb == split[1])
-    for (label, cold_gh, step_gh), (_, cold_x) in zip(stage, mine, strict=True):
+    host_rows = []  # the x86 step's host loops and pinned copies: (s, label, mark)
+    waits = [0.0, 0.0]
+    for (label, cold_gh, step_gh), (_, cx, cw), (_, sx, sw) in zip(
+        stage, mc, ms, strict=True
+    ):
         mark = stage_mark(label)
-        r = ratio(cold_gh, cold_x)
-        if label.startswith(split) and rest_gh[0] >= X86_RATIO_FLOOR_S:
-            r = cold_x / rest_gh[0]
-            step_gh = rest_gh[1] if label == split[1] else 0.0
-            projected = rest_gh[1] * r
-        else:
-            projected = step_gh * r
         probe = label == PROBE
         if not probe:
-            step_p += projected
+            waits[0] += cw
+            waits[1] += sw
             if mark in host:
-                host[mark][0] += cold_gh
-                host[mark][1] += cold_x
+                host[mark][0] += step_gh
+                host[mark][1] += sx
+                host_rows.append((sx, label, mark))
         lines.append(
             f"| {'  ' if probe else ''}{label} | {mark} | {cold_gh:.3f} "
-            f"| {cold_x:.3f} | {r:.2f} | {step_gh:.3f} | {projected:.3f} |"
+            f"| {cx:.3f} | {cw:.3f} | {step_gh:.3f} | {sx:.3f} | {sw:.3f} "
+            f"| {ratio_cell(sx, step_gh)} |"
         )
         if label.startswith("The derivative pass,"):
-            for g, m in zip(p_gh, p_x, strict=True):
-                if g[0].startswith(("The pass", "The Γ build", "The fit")):
-                    continue
+            rows = [
+                (g, m)
+                for g, m in zip(p_gh, p_x, strict=True)
+                if not g[0].startswith(("The pass", "The Γ build", "The fit"))
+            ]
+            for (g, m), cw2, sw2 in zip(rows, p_w[0], p_w[1], strict=True):
                 pm = pass_mark(g[0])
-                cg, cx, sg = seconds(g[pc]), seconds(m[pc]), seconds(g[ps])
-                rr = ratio(cg, cx)
+                cg, cx2, sg, sx2 = (seconds(v) for v in (g[pc], m[pc], g[ps], m[ps]))
                 if pm in host:
-                    host[pm][0] += cg
-                    host[pm][1] += cx
+                    host[pm][0] += sg
+                    host[pm][1] += sx2
+                    host_rows.append((sx2, f"the pass › {g[0]}", pm))
                 lines.append(
-                    f"|   {g[0]} | {pm} | {cg:.3f} | {cx:.3f} | {rr:.2f} "
-                    f"| {sg:.3f} | {sg * rr:.3f} |"
+                    f"|   {g[0]} | {pm} | {cg:.3f} | {cx2:.3f} | {cw2:.3f} "
+                    f"| {sg:.3f} | {sx2:.3f} | {sw2:.3f} | {ratio_cell(sx2, sg)} |"
                 )
-    walks_host = x86_walk_host(name, system)
-    for mark, (a, b) in walks_host.items():
-        host[mark][0] += a
-        host[mark][1] += b
-    overhead = exe_gh[1] - run_gh[1] - write_gh[1]
-    write_p = X86_WRITE_S if system == "lrsb" else write_gh[1]
-    exe_p = step_p + write_p + overhead
+    # The right-hand sides' stage rows are marked device, but rhs.md opens
+    # them into host loops and copies: the x86 step's are counted from its
+    # rows (the GH200's run has not those scopes).
+    response = {s["name"]: s for s in step["timing"]["steps"]}["nevpt2_response"]
+    rhs_host = 0.0
+    for row in rhs_rows(response)[0]:
+        kind = KIND.get(row["path"][-1], "")
+        mark = HOST if kind.startswith("a host") else PINNED
+        if kind.startswith(("a host", "a copy")):
+            host[mark][1] += row["own"]
+            rhs_host += row["own"]
+            host_rows.append((row["own"], " › ".join(row["path"]), mark))
+    walk_gh, walk_x = x86_walk_host(name, system)
+    for mark, s in walk_gh.items():
+        host[mark][0] += s
+    for s, label, mark in walk_x:
+        host[mark][1] += s
+        host_rows.append((s, f"the class walks › {label}", mark))
     lines += [
-        f"| **The steps' runs, summed** | | **{run_gh[0]:.3f}** | **{run_x:.3f}** "
-        f"| {whole:.2f} | **{run_gh[1]:.3f}** | **{step_p:.3f}** |",
+        f"| **The steps' runs, summed** | | **{run_gh[0]:.3f}** | **{rc:.3f}** "
+        f"| {waits[0]:.3f} | **{run_gh[1]:.3f}** | **{rs:.3f}** | {waits[1]:.3f} "
+        f"| {rs / run_gh[1]:.2f} |",
+        f"| The steps' writes (`write`, outside their runs) | | {write_gh[0]:.3f} "
+        f"| {wc:.3f} | | {write_gh[1]:.3f} | {ws:.3f} | "
+        f"| {ratio_cell(ws, write_gh[1])} |",
         f"| **`execute`, the run's wall time** | | **{exe_gh[0]:.3f}** "
-        f"| **{exe_x:.3f}** | {exe_x / exe_gh[0]:.2f} | **{exe_gh[1]:.3f}** "
-        f"| **{exe_p:.3f}** |",
+        f"| **{ec:.3f}** | | **{exe_gh[1]:.3f}** | **{es:.3f}** | "
+        f"| {es / exe_gh[1]:.2f} |",
         "",
-        "The host side of `cold`, the rows marked host loop or pinned copy "
-        "(the stage rows, the pass's rows above and walks.md's rows inside "
-        "the class walks backwards): "
+        "The host side of the step, the rows marked host loop or pinned copy "
+        "(the stage rows, the pass's rows above, walks.md's rows inside "
+        "the class walks backwards and, on x86 alone, rhs.md's inside the "
+        "right-hand sides, whose stage rows are marked device): "
         f"host loops {host[HOST][0]:.3f} s on the GH200 and {host[HOST][1]:.3f} s "
         f"on x86, pinned copies {host[PINNED][0]:.3f} s and {host[PINNED][1]:.3f} s, "
         f"together {host[HOST][0] + host[PINNED][0]:.3f} s and "
-        f"{host[HOST][1] + host[PINNED][1]:.3f} s.",
-        "",
-        f"The step on x86 (p): {step_p:.3f} s of runs, and {exe_p:.3f} s of wall "
-        f"time with its writes ("
-        + (
-            f"{X86_WRITE_S:.3f} s, #5411's on this card at 391cff945, for the "
-            f"GH200's {write_gh[1]:.3f} s"
-            if system == "lrsb"
-            else f"the GH200's {write_gh[1]:.3f} s"
-        )
-        + f") and the GH200's {overhead:+.3f} s of `execute` outside its runs "
-        f"and writes, against the target's {TARGET_S:.0f} s: "
-        f"{exe_p - TARGET_S:+.3f} s (p).",
+        f"{host[HOST][1] + host[PINNED][1]:.3f} s, {rhs_host:.3f} s of it "
+        "rhs.md's. Its largest rows on x86:",
         "",
     ]
-    acc = x86_acceptance(name, system, body, x, run_x, mine)
+    for s, label, mark in sorted(host_rows, reverse=True)[:5]:
+        lines.append(f"- {label} ({mark}): {s:.3f} s")
+    proj_run, proj_exe = X86_PROJECTED[system]
+    lines += [
+        "",
+        f"**The step on x86, measured: {rs:.3f} s of runs and {es:.3f} s of "
+        f"wall time** (`execute`, its writes {ws:.3f} s), against #5410's "
+        f"projection, {proj_run:.3f} s and {proj_exe:.3f} s (p): "
+        f"{es - proj_exe:+.3f} s, and against the target's {TARGET_S:.0f} s: "
+        f"{es - TARGET_S:+.3f} s.",
+        "",
+    ]
+    acc = x86_acceptance(system, cold, step, (mc, ms), (rc, rs))
     return [*lines, "Acceptance (the x86 column's check):", "", *acc, ""], acc
 
 
-def x86_acceptance(name, system, body, x, run_x, mine) -> list[str]:
-    rest = sum(s for label, s in mine if label.startswith("rest:"))
-    rows = sum(s for label, s in mine if label != PROBE)
-    gap = abs(run_x - (rows - rest))
-    out = [
-        f"- x86 `cold`: the named rows sum to the steps' runs within {gap:.3f} s "
-        f"(the rest rows), against {SUM_BAR_S} s: "
-        + ("pass" if gap <= SUM_BAR_S else "FAIL")
-    ]
-    m = re.search(r"against `cold`'s (\[[^\]]*\])", body)
-    if m is None:
-        sys.exit(f"{name}: the page quotes no `cold` QD energies")
-    gh = json.loads(m.group(1))
-    de = largest_delta(x["eigenvalues"], gh)
-    out.append(
-        f"- x86 `cold`'s QD energies {x['eigenvalues']} against the GH200's "
-        f"{gh}: max |ΔE| {de:.2e} hartree against {X86_ENERGY_BAR:.0e}: "
-        + ("pass" if de <= X86_ENERGY_BAR else "FAIL")
-    )
-    gh200 = json.loads(GH200.read_text())["systems"] if GH200.exists() else {}
-    if system not in gh200:
+def x86_acceptance(system, cold, step, rows, runs) -> list[str]:
+    out = []
+    for n, mine, run_x in zip(X86_RUNS, rows, runs, strict=True):
+        rest = sum(s for label, s, _ in mine if label.startswith("rest:"))
+        named = sum(s for label, s, _ in mine if label != PROBE)
+        gap = abs(run_x - (named - rest))
         out.append(
-            "- x86 `cold`'s gradients against the GH200's, bar "
-            f"{X86_GRADIENT_BAR:.0e} hartree/bohr: not checked, #4986 kept no "
-            "`gradient.npy` (runs/ is gitignored and its box is gone); "
-            "`baseline_5410.json` keeps this run's, max |g| "
-            f"{max(abs(v) for v in x['gradient']):.6e}, for the next host's"
+            f"- x86 `{n}`: the named rows sum to the steps' runs within {gap:.3f} s "
+            f"(the rest rows), against {SUM_BAR_S} s: "
+            + ("pass" if gap <= SUM_BAR_S else "FAIL")
         )
-        return out
-    g = gh200[system]
-    de = largest_delta(x["eigenvalues"], g["eigenvalues"])
+    de = largest_delta(step["eigenvalues"], cold["eigenvalues"])
     out.append(
-        f"- x86 `cold`'s QD energies against #5936's GH200 `cold`'s "
-        f"{g['eigenvalues']}: max |ΔE| {de:.2e} hartree against "
-        f"{X86_ENERGY_BAR:.0e}: " + ("pass" if de <= X86_ENERGY_BAR else "FAIL")
+        f"- x86 `step`'s QD energies {step['eigenvalues']} against x86 `cold`'s "
+        f"{cold['eigenvalues']}: max |ΔE| {de:.2e} hartree, not gated (the "
+        "CASSCFs stop at two points within conv_tol_grad)"
     )
-    dg = largest_delta(x["gradient"], g["gradient"])
+    dg = largest_delta(step["gradient"], cold["gradient"])
     out.append(
-        "- x86 `cold`'s gradients, both states, against #5936's GH200 "
-        f"`cold`'s (`baseline_5936.json`): max |Δg| {dg:.2e} hartree/bohr "
-        f"against {X86_GRADIENT_BAR:.0e}: "
-        + ("pass" if dg <= X86_GRADIENT_BAR else "FAIL")
+        "- x86 `step`'s gradients, both states, against x86 `cold`'s: max |Δg| "
+        f"{dg:.2e} hartree/bohr against {GRADIENT_BAR:.0e}: "
+        + ("pass" if dg <= GRADIENT_BAR else "FAIL")
     )
-    d, d0 = x["nac"], g["nac"]
+    out.append(coupling_line("x86 `step`'s", "x86 `cold`'s", step, cold, COUPLING_BAR))
+    gh200 = json.loads(GH200.read_text())["systems"] if GH200.exists() else {}
+    if system in gh200:
+        g = gh200[system]
+        de = largest_delta(cold["eigenvalues"], g["eigenvalues"])
+        dg = largest_delta(cold["gradient"], g["gradient"])
+        out.append(
+            "- x86 `cold` against #5936's GH200 `cold` (`baseline_5936.json`, "
+            f"5097e8f39 + {X86_PATCH.name}), not gated, another commit: max "
+            f"|ΔE| {de:.2e} hartree, max |Δg| {dg:.2e} hartree/bohr"
+        )
+        out.append(coupling_line("x86 `cold`'s", "the GH200's", cold, g, None))
+    return out
+
+
+def coupling_line(who: str, ref: str, x: dict, y: dict, bar) -> str:
+    d, d0 = x["nac"], y["nac"]
     scale = max(abs(v) for v in d0)
     # Each run's CASSCF picks its own roots' signs: the coupling's overall
     # sign is the run's gauge.
     sign = 1.0 if sum(a * b for a, b in zip(d, d0, strict=True)) >= 0 else -1.0
     dd = largest_delta([sign * v for v in d], d0) / scale
-    out.append(
-        "- x86 `cold`'s coupling against #5936's GH200 `cold`'s, its sign "
-        f"aligned ({'same' if sign > 0 else 'flipped'}): largest |Δ| "
-        f"{dd:.2e} of the GH200's largest component, {scale:.4e}, against "
-        f"{X86_COUPLING_BAR:.0e}: " + ("pass" if dd <= X86_COUPLING_BAR else "FAIL")
+    line = (
+        f"- {who} coupling against {ref}, its sign aligned "
+        f"({'same' if sign > 0 else 'flipped'}): largest |Δ| {dd:.2e} of "
+        f"{ref} largest component, {scale:.4e}"
     )
-    return out
+    if bar is None:
+        return line + ", not gated"
+    return line + f", against {bar:.0e}: " + ("pass" if dd <= bar else "FAIL")
 
 
 def x86_walk_rows(x: dict) -> list[tuple[str, float, float]]:
-    """The x86 `cold`'s walks rows: label (walks_table's), own s, waits s."""
+    """An x86 run's walks rows: label (walks_table's), own s, waits s."""
     steps = {s["name"]: s for s in x["timing"]["steps"]}
     root = node(steps["nevpt2_response"], WALKS)
     if root is None:
-        sys.exit(f"x86 cold: no {' > '.join(WALKS)} scope")
+        sys.exit(f"x86: no {' > '.join(WALKS)} scope")
     out = []
     for row in walk_rows(root):
         p = row["path"]
@@ -1438,92 +1553,106 @@ def walks_section(name: str) -> str:
     return body
 
 
-def x86_walk_host(name: str, system: str) -> dict:
-    """walks.md's rows' host loops and pinned copies, the GH200's `cold`
-    and the x86's: {mark: [GH200 s, x86 s]}."""
-    x = json.loads(X86.read_text())["systems"][system]
+def x86_walk_host(name: str, system: str) -> tuple[dict, list]:
+    """walks.md's host loops and pinned copies in the step: the GH200's
+    {mark: s}, and the x86's rows (s, label, mark)."""
+    x = json.loads(X86.read_text())["systems"][system]["step"]
     head, got = md_table(walks_section(name), "| Row (own time) |")
-    ci = head.index("`cold` s")
-    gh = {r[0]: seconds(r[ci]) for r in got}
-    out = {HOST: [0.0, 0.0], PINNED: [0.0, 0.0]}
+    si = head.index("`step` s")
+    gh_rows = {r[0]: seconds(r[si]) for r in got}
+    gh = {HOST: 0.0, PINNED: 0.0}
+    for label, s in gh_rows.items():
+        mark = walk_mark(label)
+        if mark in gh and not label.startswith(("rest:", "The class walks")):
+            gh[mark] += s
+    rows = []
     for label, own, _ in x86_walk_rows(x):
         mark = walk_mark(label)
-        if mark in out:
-            out[mark][0] += gh.get(label, 0.0)
-            out[mark][1] += own
-    return out
+        if mark in gh:
+            rows.append((own, label, mark))
+    return gh, rows
 
 
 def x86_walks(name: str, system: str, body: str) -> tuple[list[str], list[str]]:
-    """walks.md's x86 column: the x86 `cold`'s walks beside the GH200's,
-    a mark a row, the step's rows scaled by `cold`'s ratio (p)."""
-    x = json.loads(X86.read_text())["systems"][system]
+    """walks.md's x86 column: the x86 path's `cold` and `step` walks beside
+    the GH200's, a mark a row, each row's seconds and its waits."""
+    b = json.loads(X86.read_text())
+    cold, step = (b["systems"][system][n] for n in X86_RUNS)
     head, got = md_table(body, "| Row (own time) |")
     ci, si = head.index("`cold` s"), head.index("`step` s")
     gh = {r[0]: (seconds(r[ci]), seconds(r[si])) for r in got}
-    mine = x86_walk_rows(x)
-    missing = [label for label, _, _ in mine if label not in gh]
-    if missing:
-        sys.exit(f"{name}: walks.md has no rows {missing}")
+    mine = [{lb: (s, w) for lb, s, w in x86_walk_rows(x)} for x in (cold, step)]
+    labels = list(mine[0]) + [lb for lb in mine[1] if lb not in mine[0]]
     total = "The class walks backwards"
+    rest_label = "rest: qd walk backwards, no scope"
     wall_gh = gh[total]
-    steps = {s["name"]: s for s in x["timing"]["steps"]}
-    wall_x = node(steps["nevpt2_response"], WALKS)["total"] * NS
-    whole = wall_x / wall_gh[0]
+    walls = [
+        node({s["name"]: s for s in x["timing"]["steps"]}["nevpt2_response"], WALKS)
+        for x in (cold, step)
+    ]
+    wall_x = [w["total"] * NS for w in walls]
     lines = [
         X86_HEAD,
         "",
-        "The x86 `cold`'s walks (`baseline_5410.json`, `redundancy.md`'s x86 "
-        "column) beside the GH200's, a mark a row: device, pinned copy (the "
-        "fetch's upload and the drain's download, and their waits) or host "
-        "loop (the scatter onto Λ's host rows). The x86 step is the GH200's "
-        "step row scaled by the row's `cold` ratio (rows under "
-        f"{X86_RATIO_FLOOR_S} s by the walks' ratio, {whole:.3f}): **(p)**.",
+        f"The x86 path's `cold` and `step` walks (`baseline_6010.json` at "
+        f"{b['commit']} + {b['patch']}, `redundancy.md`'s x86 column) beside "
+        "the GH200's, a "
+        "mark a row: device, pinned copy (the fetch's upload and the drain's "
+        "download, and their waits) or host loop (the scatter onto Λ's host "
+        "rows). Waits are the row's own seconds blocked in a sync. A row the "
+        "GH200's section has not is blank there.",
         "",
         "| Row (own time) | Mark | `cold` GH200 s | `cold` x86 s | `cold` x86 "
-        "waits s | x86 / GH200 | `step` GH200 s | `step` x86 s (p) |",
-        "|---|---|---|---|---|---|---|---|",
+        "waits s | `step` GH200 s | `step` x86 s | `step` x86 waits s "
+        "| `step` x86 / GH200 |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
-    sums = {HOST: [0.0, 0.0, 0.0], PINNED: [0.0, 0.0, 0.0], DEVICE: [0.0, 0.0, 0.0]}
-    named, step_p = 0.0, 0.0
-    for label, own, waits in mine:
+    sums = {HOST: [0.0, 0.0], PINNED: [0.0, 0.0], DEVICE: [0.0, 0.0]}
+    named, waits = [0.0, 0.0], [0.0, 0.0]
+    none = (0.0, 0.0)
+    for label in labels:
         mark = walk_mark(label)
-        cold_gh, step_gh = gh[label]
-        r = own / cold_gh if cold_gh >= X86_RATIO_FLOOR_S else whole
-        named += own
-        step_p += step_gh * r
-        for k, v in enumerate((cold_gh, own, step_gh * r)):
-            sums[mark][k] += v
+        (cx, cw), (sx, sw) = (m.get(label, none) for m in mine)
+        g = gh.get(label)
+        named[0] += cx
+        named[1] += sx
+        waits[0] += cw
+        waits[1] += sw
+        sums[mark][0] += g[1] if g else 0.0
+        sums[mark][1] += sx
+        gc, gs = (f"{v:.3f}" for v in g) if g else ("", "")
         lines.append(
-            f"| {label} | {mark} | {cold_gh:.3f} | {own:.3f} | {waits:.3f} "
-            f"| {r:.2f} | {step_gh:.3f} | {step_gh * r:.3f} |"
+            f"| {label} | {mark} | {gc} | {cx:.3f} | {cw:.3f} | {gs} | {sx:.3f} "
+            f"| {sw:.3f} | {ratio_cell(sx, g[1]) if g else ''} |"
         )
-    rest = wall_x - named
+    rest = [w - n for w, n in zip(wall_x, named, strict=True)]
+    rest_gh = gh.get(rest_label, none)
     lines += [
-        f"| rest: qd walk backwards, no scope | {HOST} | "
-        f"{gh.get('rest: qd walk backwards, no scope', (0.0, 0.0))[0]:.3f} "
-        f"| {rest:.3f} | | | | |",
-        f"| **{total}** | | **{wall_gh[0]:.3f}** | **{wall_x:.3f}** | "
-        f"| {whole:.2f} | **{wall_gh[1]:.3f}** | **{step_p:.3f}** |",
+        f"| {rest_label} | {HOST} | {rest_gh[0]:.3f} | {rest[0]:.3f} | "
+        f"| {rest_gh[1]:.3f} | {rest[1]:.3f} | | |",
+        f"| **{total}** | | **{wall_gh[0]:.3f}** | **{wall_x[0]:.3f}** "
+        f"| {waits[0]:.3f} | **{wall_gh[1]:.3f}** | **{wall_x[1]:.3f}** "
+        f"| {waits[1]:.3f} | {wall_x[1] / wall_gh[1]:.2f} |",
         "",
-        "By mark, `cold` on the GH200, on x86, and the x86 step (p): "
-        + "; ".join(
-            f"{mark} {a:.3f}, {b:.3f} and {c:.3f} s" for mark, (a, b, c) in sums.items()
-        )
+        "By mark, the step on the GH200 and on x86: "
+        + "; ".join(f"{mark} {a:.3f} and {c:.3f} s" for mark, (a, c) in sums.items())
         + ".",
         "",
     ]
     acc = [
-        f"- x86 `cold`: the named rows sum to the walks' {wall_x:.3f} s within "
-        f"{abs(rest):.3f} s (the rest row), against {SUM_BAR_S} s: "
-        + ("pass" if abs(rest) <= SUM_BAR_S else "FAIL")
+        f"- x86 `{n}`: the named rows sum to the walks' {w:.3f} s within "
+        f"{abs(r):.3f} s (the rest row), against {SUM_BAR_S} s: "
+        + ("pass" if abs(r) <= SUM_BAR_S else "FAIL")
+        for n, w, r in zip(X86_RUNS, wall_x, rest, strict=True)
     ]
     return [*lines, "Acceptance (the x86 column's check):", "", *acc, ""], acc
 
 
 def cmd_table(args: argparse.Namespace) -> None:
     if args.x86:
-        write_x86(Path(args.x86).resolve())
+        if not args.commit:
+            sys.exit("table --x86 DIR needs --commit, the runs' binary's commit")
+        write_x86(Path(args.x86).resolve(), args.commit)
     if args.gh200:
         write_gh200(Path(args.gh200).resolve())
     page = HERE / "redundancy.md"
@@ -1586,11 +1715,12 @@ carried or probed already runs none.
 card's lock held, the release binary at 5097e8f39. #4981's and #4860's
 numbers are one H100 80GB HBM3 behind an x86 host, so a saving against
 them holds the card's change with the ports'; `cold` is this card's
-like-for-like reference. Each system closes on #5410's x86 column: `cold`
-again at 5097e8f39 on one H100 PCIe 80GB behind an x86 host
-(`baseline_5410.json`), a mark a row, and the step projected onto that
-host row by row (p). With no runs in `runs/`, `table` keeps a system's
-section as the page holds it and writes the x86 column beside it."""
+like-for-like reference. Each system closes on #6010's x86 column: the
+path again at one commit on one H100 PCIe 80GB behind an x86 host
+(`baseline_6010.json`), its `cold` and `step` a mark a row, each row's
+seconds and its seconds blocked in a sync. With no runs in `runs/`,
+`table` keeps a system's section as the page holds it and writes the x86
+column beside it."""
 
 
 # ---------------------------------------------------------------- walks.md
@@ -1981,9 +2111,9 @@ slab and drain scopes do not cover: its kernels and their host waits.
 bars' zero and the bras' weights; the pairs' hand-off is a row of its own.
 
 #4986's runs: one GH200 480GB, #4981's one H100 80GB HBM3 (`README.md`,
-"The verdict"). Each system closes on #5410's x86 column, `cold` again at
-5097e8f39 on one H100 PCIe 80GB behind an x86 host (`baseline_5410.json`),
-a mark a row."""
+"The verdict"). Each system closes on #6010's x86 column, the path again
+at one commit on one H100 PCIe 80GB behind an x86 host
+(`baseline_6010.json`), its `cold` and `step` a mark a row."""
 
 
 # ---------------------------------------------------------------- write.md
@@ -2510,12 +2640,13 @@ pass's under `right-hand side` are the J/K call's own. A trace scope times
 the host, so a device contraction's row is its enqueue, and its device
 time lands in the next copy's waits.
 
-#5412's runs: one H100 PCIe 80GB behind an x86 host, the card's lock held,
-the release binary at b9527b899 with #5412's scopes, one run each of
-`step` and `cold`; `earlier` and `previous` are #5411's, at 391cff945.
-L-RSB's `step` is #5878's instead, at 9abaf68d4 with the four `trace`
-scopes inside `gpu_lambda` (`integrals/gpu/src/df_eri/lambda.rs`), one
-run, the load average 3.7 at its start and 2.2 at its end.
+#6010's runs: one H100 PCIe 80GB behind an x86 host, the card's lock held
+and no build or other job on the box, the release binary at 5f4ac8b14 +
+`scopes_5410.patch`, one run each of the path's `earlier`, `previous`,
+`step` and `cold` (`baseline_6010.json`, redundancy.md's x86 column), the
+load average 1.46 at its start and 1.02 at its end. That commit holds
+#5412's scopes and #5878's four `trace` scopes inside `gpu_lambda`
+(`integrals/gpu/src/df_eri/lambda.rs`).
 redundancy.md's 12.7 s for L-RSB's step is #4986's GH200's, and the
 acceptance applies its form, the rows summing to the total within the rest
 row's 1 s, to this card's total.
@@ -2559,7 +2690,7 @@ The two levers, bounded, not built:
   is a bound it can only approach. It needs no device room.
 
 The spread #5412 saw (that row 9.9 to 25.0 s over five runs) is the
-staging loop's: in this run the loop is 96 % of the row and every other
+staging loop's: in #6010's run the loop is 95 % of the row and every other
 piece together is under 0.7 s, so a swing of seconds can lie nowhere else.
 What swings the loop (siblings' memory traffic, the pages Λ lies on) one
 run does not say."""
@@ -2601,8 +2732,9 @@ def main() -> None:
     tab.add_argument(
         "--x86",
         metavar="DIR",
-        help="write baseline_5410.json from DIR's `cold` runs first (#5410)",
+        help="write baseline_6010.json from DIR's `cold` and `step` runs first (#6010)",
     )
+    tab.add_argument("--commit", help="with --x86: the runs' binary's commit")
     tab.add_argument(
         "--gh200",
         metavar="DIR",

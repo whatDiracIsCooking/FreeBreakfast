@@ -14,12 +14,13 @@ pass's under `right-hand side` are the J/K call's own. A trace scope times
 the host, so a device contraction's row is its enqueue, and its device
 time lands in the next copy's waits.
 
-#5412's runs: one H100 PCIe 80GB behind an x86 host, the card's lock held,
-the release binary at b9527b899 with #5412's scopes, one run each of
-`step` and `cold`; `earlier` and `previous` are #5411's, at 391cff945.
-L-RSB's `step` is #5878's instead, at 9abaf68d4 with the four `trace`
-scopes inside `gpu_lambda` (`integrals/gpu/src/df_eri/lambda.rs`), one
-run, the load average 3.7 at its start and 2.2 at its end.
+#6010's runs: one H100 PCIe 80GB behind an x86 host, the card's lock held
+and no build or other job on the box, the release binary at 5f4ac8b14 +
+`scopes_5410.patch`, one run each of the path's `earlier`, `previous`,
+`step` and `cold` (`baseline_6010.json`, redundancy.md's x86 column), the
+load average 1.46 at its start and 1.02 at its end. That commit holds
+#5412's scopes and #5878's four `trace` scopes inside `gpu_lambda`
+(`integrals/gpu/src/df_eri/lambda.rs`).
 redundancy.md's 12.7 s for L-RSB's step is #4986's GH200's, and the
 acceptance applies its form, the rows summing to the total within the rest
 row's 1 s, to this card's total.
@@ -63,7 +64,7 @@ The two levers, bounded, not built:
   is a bound it can only approach. It needs no device room.
 
 The spread #5412 saw (that row 9.9 to 25.0 s over five runs) is the
-staging loop's: in this run the loop is 96 % of the row and every other
+staging loop's: in #6010's run the loop is 95 % of the row and every other
 piece together is under 0.7 s, so a swing of seconds can lie nowhere else.
 What swings the loop (siblings' memory traffic, the pages Λ lies on) one
 run does not say.
@@ -72,150 +73,174 @@ run does not say.
 
 | Row (own time) | What it is | `cold` calls | `cold` s | `cold` waits s | `step` calls | `step` s | `step` waits s |
 |---|---|---|---|---|---|---|---|
-| the state's orbital source › D, Λ back-transformed against B | a host loop: `EriManager::lambda`, the J/K call's shape, whose host stages each aux batch's rows of Λ's slab, (Q, r, l) to (r, Q, l), and B's rows that are not resident, its gathers and two gemms enqueued behind them | 8 | 0.595 | 0.022 | 8 | 0.619 | 0.022 |
+| the state's orbital source › D, Λ back-transformed against B | a host loop: `EriManager::lambda`, the J/K call's shape, whose host stages each aux batch's rows of Λ's slab, (Q, r, l) to (r, Q, l), and B's rows that are not resident, its gathers and two gemms enqueued behind them | 8 | 0.005 | 0.000 | 8 | 0.004 | 0.000 |
+| the state's orbital source › D, Λ back-transformed against B › waits | the ring's syncs: the tables, each batch's uploads behind the batch before, and Λ down (#5878) | 32 | 0.022 | 0.022 | 32 | 0.023 | 0.023 |
+| the state's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop | a host loop: each aux batch's rows of every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned staging (#5878) | 16 | 0.561 | 0.000 | 16 | 0.602 | 0.000 |
+| the state's orbital source › D, Λ back-transformed against B › uploads | copies enqueued: the slab's rows and B's (#5878) | 16 | 0.001 | 0.000 | 16 | 0.001 | 0.000 |
 | the state's orbital source › D up, X and A | a copy, two gemms and a permute | 4 | 0.000 | 0.000 | 4 | 0.000 | 0.000 |
 | the state's z^c |  | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 |
 | the state's z^c adjoint › γ and D | the roots' γ, a copy down and up, D on the host | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 |
-| the state's z^c adjoint › B's rows gathered, a host loop | a host loop | 6 | 0.122 | 0.000 | 6 | 0.125 | 0.000 |
-| the state's z^c adjoint › B's rows up | a copy | 6 | 0.012 | 0.011 | 6 | 0.013 | 0.011 |
-| the state's z^c adjoint › the batch's contractions | a device contraction, enqueued | 6 | 0.002 | 0.000 | 6 | 0.003 | 0.000 |
-| the state's z^c adjoint › Λ^Φ down | a copy, the batch's contractions' device time in its waits | 6 | 0.022 | 0.022 | 6 | 0.021 | 0.021 |
-| the state's z^c adjoint › Λ^Φ scattered onto Λ's host rows, a host loop | a host loop | 6 | 0.107 | 0.000 | 6 | 0.109 | 0.000 |
+| the state's z^c adjoint › B's rows gathered, a host loop | a host loop | 6 | 0.120 | 0.000 | 6 | 0.121 | 0.000 |
+| the state's z^c adjoint › B's rows up | a copy | 6 | 0.012 | 0.011 | 6 | 0.012 | 0.011 |
+| the state's z^c adjoint › the batch's contractions | a device contraction, enqueued | 6 | 0.002 | 0.000 | 6 | 0.002 | 0.000 |
+| the state's z^c adjoint › Λ^Φ down | a copy, the batch's contractions' device time in its waits | 6 | 0.022 | 0.022 | 6 | 0.022 | 0.022 |
+| the state's z^c adjoint › Λ^Φ scattered onto Λ's host rows, a host loop | a host loop | 6 | 0.105 | 0.000 | 6 | 0.101 | 0.000 |
 | the state's z^c adjoint › 𝒲 and Φ down, the sigma's operator | a copy, the operator on the host | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 |
 | the state's z^c adjoint › y^c | a sigma, a device contraction | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 |
 | the state's right-hand side › broadcast | the J/K pass | 6 | 0.005 | 0.004 | 6 | 0.005 | 0.005 |
 | the state's right-hand side › contract | the J/K pass | 6 | 0.001 | 0.000 | 6 | 0.001 | 0.000 |
-| the state's right-hand side › contract › rows of B | the J/K pass | 12 | 0.005 | 0.003 | 12 | 0.005 | 0.003 |
+| the state's right-hand side › contract › rows of B | the J/K pass | 12 | 0.004 | 0.003 | 12 | 0.005 | 0.003 |
 | the state's right-hand side › contract › half-transform | the J/K pass | 8 | 0.001 | 0.001 | 8 | 0.001 | 0.001 |
-| the state's right-hand side › contract › J | the J/K pass | 456 | 0.044 | 0.040 | 456 | 0.045 | 0.040 |
+| the state's right-hand side › contract › J | the J/K pass | 456 | 0.043 | 0.041 | 456 | 0.043 | 0.040 |
 | the state's right-hand side › contract › K | the J/K pass | 8 | 0.001 | 0.001 | 8 | 0.001 | 0.001 |
-| the state's right-hand side › reduce | the J/K pass | 6 | 0.001 | 0.000 | 6 | 0.001 | 0.000 |
-| the state's right-hand side › transform | the J/K pass | 2 | 0.008 | 0.002 | 2 | 0.008 | 0.002 |
-| h_PQ's orbital source › D, Λ back-transformed against B | a host loop: `EriManager::lambda`, the J/K call's shape, whose host stages each aux batch's rows of Λ's slab, (Q, r, l) to (r, Q, l), and B's rows that are not resident, its gathers and two gemms enqueued behind them | 4 | 0.319 | 0.011 | 4 | 0.289 | 0.011 |
+| the state's right-hand side › reduce | the J/K pass | 6 | 0.000 | 0.000 | 6 | 0.000 | 0.000 |
+| the state's right-hand side › transform | the J/K pass | 2 | 0.007 | 0.002 | 2 | 0.007 | 0.002 |
+| h_PQ's orbital source › D, Λ back-transformed against B | a host loop: `EriManager::lambda`, the J/K call's shape, whose host stages each aux batch's rows of Λ's slab, (Q, r, l) to (r, Q, l), and B's rows that are not resident, its gathers and two gemms enqueued behind them | 4 | 0.002 | 0.000 | 4 | 0.002 | 0.000 |
+| h_PQ's orbital source › D, Λ back-transformed against B › waits | the ring's syncs: the tables, each batch's uploads behind the batch before, and Λ down (#5878) | 16 | 0.012 | 0.012 | 16 | 0.011 | 0.011 |
+| h_PQ's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop | a host loop: each aux batch's rows of every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned staging (#5878) | 8 | 0.273 | 0.000 | 8 | 0.293 | 0.000 |
+| h_PQ's orbital source › D, Λ back-transformed against B › uploads | copies enqueued: the slab's rows and B's (#5878) | 8 | 0.000 | 0.000 | 8 | 0.000 | 0.000 |
 | h_PQ's orbital source › D up, X and A | a copy, two gemms and a permute | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 |
 | h_PQ's z^c |  | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 |
 | h_PQ's z^c adjoint › γ and D | the roots' γ, a copy down and up, D on the host | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 |
-| h_PQ's z^c adjoint › B's rows gathered, a host loop | a host loop | 3 | 0.059 | 0.000 | 3 | 0.059 | 0.000 |
+| h_PQ's z^c adjoint › B's rows gathered, a host loop | a host loop | 3 | 0.058 | 0.000 | 3 | 0.059 | 0.000 |
 | h_PQ's z^c adjoint › B's rows up | a copy | 3 | 0.006 | 0.006 | 3 | 0.006 | 0.006 |
 | h_PQ's z^c adjoint › the batch's contractions | a device contraction, enqueued | 3 | 0.001 | 0.000 | 3 | 0.001 | 0.000 |
 | h_PQ's z^c adjoint › Λ^Φ down | a copy, the batch's contractions' device time in its waits | 3 | 0.011 | 0.011 | 3 | 0.011 | 0.011 |
-| h_PQ's z^c adjoint › Λ^Φ scattered onto Λ's host rows, a host loop | a host loop | 3 | 0.053 | 0.000 | 3 | 0.048 | 0.000 |
+| h_PQ's z^c adjoint › Λ^Φ scattered onto Λ's host rows, a host loop | a host loop | 3 | 0.047 | 0.000 | 3 | 0.052 | 0.000 |
 | h_PQ's z^c adjoint › 𝒲 and Φ down, the sigma's operator | a copy, the operator on the host | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 |
 | h_PQ's z^c adjoint › y^c | a sigma, a device contraction | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 |
 | h_PQ's right-hand side › broadcast | the J/K pass | 6 | 0.002 | 0.002 | 6 | 0.003 | 0.003 |
 | h_PQ's right-hand side › contract | the J/K pass | 6 | 0.001 | 0.000 | 6 | 0.001 | 0.000 |
-| h_PQ's right-hand side › contract › rows of B | the J/K pass | 12 | 0.005 | 0.003 | 12 | 0.004 | 0.003 |
+| h_PQ's right-hand side › contract › rows of B | the J/K pass | 12 | 0.004 | 0.003 | 12 | 0.005 | 0.003 |
 | h_PQ's right-hand side › contract › half-transform | the J/K pass | 8 | 0.001 | 0.001 | 8 | 0.001 | 0.001 |
-| h_PQ's right-hand side › contract › J | the J/K pass | 456 | 0.044 | 0.040 | 456 | 0.043 | 0.041 |
+| h_PQ's right-hand side › contract › J | the J/K pass | 456 | 0.043 | 0.041 | 456 | 0.043 | 0.040 |
 | h_PQ's right-hand side › contract › K | the J/K pass | 8 | 0.001 | 0.001 | 8 | 0.001 | 0.001 |
-| h_PQ's right-hand side › reduce | the J/K pass | 6 | 0.001 | 0.000 | 6 | 0.000 | 0.000 |
-| h_PQ's right-hand side › transform | the J/K pass | 2 | 0.008 | 0.002 | 2 | 0.007 | 0.002 |
-| rest: the roots' own, no scope under them | | | 0.021 | | | 0.020 | |
-| **The right-hand sides** | | 15 | **1.463** | | 15 | **1.455** | |
+| h_PQ's right-hand side › reduce | the J/K pass | 6 | 0.000 | 0.000 | 6 | 0.000 | 0.000 |
+| h_PQ's right-hand side › transform | the J/K pass | 2 | 0.007 | 0.002 | 2 | 0.007 | 0.002 |
+| rest: the roots' own, no scope under them | | | 0.018 | | | 0.018 | |
+| **The right-hand sides** | | 15 | **1.401** | | 15 | **1.468** | |
 
 The three rows that lead in the step, what each is:
 
-- the state's orbital source › D, Λ back-transformed against B: 0.619 s, 0.022 s of it waits, over 8 calls. a host loop: `EriManager::lambda`, the J/K call's shape, whose host stages each aux batch's rows of Λ's slab, (Q, r, l) to (r, Q, l), and B's rows that are not resident, its gathers and two gemms enqueued behind them.
-- h_PQ's orbital source › D, Λ back-transformed against B: 0.289 s, 0.011 s of it waits, over 4 calls. a host loop: `EriManager::lambda`, the J/K call's shape, whose host stages each aux batch's rows of Λ's slab, (Q, r, l) to (r, Q, l), and B's rows that are not resident, its gathers and two gemms enqueued behind them.
-- the state's z^c adjoint › B's rows gathered, a host loop: 0.125 s, 0.000 s of it waits, over 6 calls. a host loop.
+- the state's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop: 0.602 s, 0.000 s of it waits, over 16 calls. a host loop: each aux batch's rows of every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned staging (#5878).
+- h_PQ's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop: 0.293 s, 0.000 s of it waits, over 8 calls. a host loop: each aux batch's rows of every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned staging (#5878).
+- the state's z^c adjoint › B's rows gathered, a host loop: 0.121 s, 0.000 s of it waits, over 6 calls. a host loop.
 
 Acceptance (`ledger.py rhs`' check):
 
-- `cold`: the named rows sum to the right-hand sides' 1.463 s within 0.021 s (the rest row), against 1.0 s: pass
-- `step`: the named rows sum to the right-hand sides' 1.455 s within 0.020 s (the rest row), against 1.0 s: pass
-- `cold`: QD energies [-386.96211255278865, -386.796776359259] against redundancy.md's [-386.9621125527893, -386.7967763592577]: max |ΔE| 1.31e-12 hartree against 1e-10: pass
-- `step`: QD energies [-386.9621125525369, -386.79677635919865] against redundancy.md's [-386.9621125525372, -386.7967763591976]: max |ΔE| 1.02e-12 hartree against 1e-10: pass
+- `cold`: the named rows sum to the right-hand sides' 1.401 s within 0.018 s (the rest row), against 1.0 s: pass
+- `step`: the named rows sum to the right-hand sides' 1.468 s within 0.018 s (the rest row), against 1.0 s: pass
+- `cold`: QD energies [-386.9621125527882, -386.7967763592589] against redundancy.md's [-386.9621125527893, -386.7967763592577]: max |ΔE| 1.19e-12 hartree against 1e-10: pass
+- `step`: QD energies [-386.9621125525372, -386.79677635919717] against redundancy.md's [-386.9621125525372, -386.7967763591976]: max |ΔE| 4.55e-13 hartree against 1e-10: pass
 
 ### Decapentaene π CAS(10,10), SA(2), cc-pVDZ / cc-pVDZ-JKFIT: the leading row, split
 
-the state's: this run's binary has no #5878 scopes.
+| the state's `D, Λ back-transformed against B` | calls | s | waits s |
+|---|---|---|---|
+| the row | 8 | **0.630** | 0.023 |
+| › Λ's slab staged, a host loop | 16 | 0.602 | 0.000 |
+| › B's packed rows staged, a host copy | 0 | 0.000 | 0.000 |
+| › uploads | 16 | 0.001 | 0.000 |
+| › waits | 32 | 0.023 | 0.023 |
+| › rest: the gathers and gemms enqueued, the forks and joins, Λ's sum into D | | 0.004 | 0.000 |
 
-h_PQ's: this run's binary has no #5878 scopes.
+the state's loop moves 4 orbital sources × n_aux 976 × n_mo² (200²) doubles, 1.25 GB, at 2.08 GB/s. Its floors: the host's contiguous copy at 9.25 GB/s, 0.135 s, and the link at 64 GB/s, 0.020 s. Of the loop's 0.602 s, the transpose on the device takes at most 0.467 s off on this host Λ and 0.583 s on a pinned or device Λ; the blocked transpose at most 0.467 s.
+
+| h_PQ's `D, Λ back-transformed against B` | calls | s | waits s |
+|---|---|---|---|
+| the row | 4 | **0.306** | 0.011 |
+| › Λ's slab staged, a host loop | 8 | 0.293 | 0.000 |
+| › B's packed rows staged, a host copy | 0 | 0.000 | 0.000 |
+| › uploads | 8 | 0.000 | 0.000 |
+| › waits | 16 | 0.011 | 0.011 |
+| › rest: the gathers and gemms enqueued, the forks and joins, Λ's sum into D | | 0.002 | 0.000 |
+
+h_PQ's loop moves 2 orbital sources × n_aux 976 × n_mo² (200²) doubles, 0.62 GB, at 2.13 GB/s. Its floors: the host's contiguous copy at 9.25 GB/s, 0.068 s, and the link at 64 GB/s, 0.010 s. Of the loop's 0.293 s, the transpose on the device takes at most 0.225 s off on this host Λ and 0.283 s on a pinned or device Λ; the blocked transpose at most 0.225 s.
 
 ### L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT
 
 | Row (own time) | What it is | `cold` calls | `cold` s | `cold` waits s | `step` calls | `step` s | `step` waits s |
 |---|---|---|---|---|---|---|---|
-| the state's orbital source › D, Λ back-transformed against B | a host loop: `EriManager::lambda`, the J/K call's shape, whose host stages each aux batch's rows of Λ's slab, (Q, r, l) to (r, Q, l), and B's rows that are not resident, its gathers and two gemms enqueued behind them | 92 | 24.889 | 0.238 | 92 | 0.305 | 0.000 |
+| the state's orbital source › D, Λ back-transformed against B | a host loop: `EriManager::lambda`, the J/K call's shape, whose host stages each aux batch's rows of Λ's slab, (Q, r, l) to (r, Q, l), and B's rows that are not resident, its gathers and two gemms enqueued behind them | 92 | 0.208 | 0.000 | 92 | 0.219 | 0.000 |
+| the state's orbital source › D, Λ back-transformed against B › waits | the ring's syncs: the tables, each batch's uploads behind the batch before, and Λ down (#5878) | 2208 | 0.382 | 0.378 | 2208 | 0.372 | 0.368 |
+| the state's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop | a host loop: each aux batch's rows of every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned staging (#5878) | 2024 | 10.208 | 0.000 | 2024 | 10.897 | 0.000 |
+| the state's orbital source › D, Λ back-transformed against B › uploads | copies enqueued: the slab's rows and B's (#5878) | 2024 | 0.035 | 0.000 | 2024 | 0.040 | 0.000 |
 | the state's orbital source › D up, X and A | a copy, two gemms and a permute | 4 | 0.000 | 0.000 | 4 | 0.000 | 0.000 |
 | the state's z^c |  | 2 | 0.002 | 0.000 | 2 | 0.002 | 0.000 |
 | the state's z^c adjoint › γ and D | the roots' γ, a copy down and up, D on the host | 2 | 0.008 | 0.007 | 2 | 0.008 | 0.007 |
-| the state's z^c adjoint › B's rows gathered, a host loop | a host loop | 88 | 3.449 | 0.000 | 88 | 3.361 | 0.000 |
-| the state's z^c adjoint › B's rows up | a copy | 88 | 0.224 | 0.209 | 88 | 0.224 | 0.209 |
-| the state's z^c adjoint › the batch's contractions | a device contraction, enqueued | 88 | 0.028 | 0.000 | 88 | 0.029 | 0.000 |
-| the state's z^c adjoint › Λ^Φ down | a copy, the batch's contractions' device time in its waits | 88 | 0.499 | 0.497 | 88 | 0.498 | 0.496 |
-| the state's z^c adjoint › Λ^Φ scattered onto Λ's host rows, a host loop | a host loop | 88 | 2.626 | 0.000 | 88 | 2.682 | 0.000 |
+| the state's z^c adjoint › B's rows gathered, a host loop | a host loop | 88 | 3.077 | 0.000 | 88 | 3.172 | 0.000 |
+| the state's z^c adjoint › B's rows up | a copy | 88 | 0.222 | 0.210 | 88 | 0.223 | 0.210 |
+| the state's z^c adjoint › the batch's contractions | a device contraction, enqueued | 88 | 0.026 | 0.000 | 88 | 0.027 | 0.000 |
+| the state's z^c adjoint › Λ^Φ down | a copy, the batch's contractions' device time in its waits | 88 | 0.501 | 0.500 | 88 | 0.501 | 0.499 |
+| the state's z^c adjoint › Λ^Φ scattered onto Λ's host rows, a host loop | a host loop | 88 | 2.462 | 0.000 | 88 | 2.523 | 0.000 |
 | the state's z^c adjoint › 𝒲 and Φ down, the sigma's operator | a copy, the operator on the host | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 |
 | the state's z^c adjoint › y^c | a sigma, a device contraction | 2 | 0.001 | 0.000 | 2 | 0.001 | 0.000 |
 | the state's right-hand side › broadcast | the J/K pass | 6 | 0.086 | 0.086 | 6 | 0.085 | 0.085 |
-| the state's right-hand side › contract | the J/K pass | 6 | 0.005 | 0.000 | 6 | 0.006 | 0.000 |
-| the state's right-hand side › contract › rows of B | the J/K pass | 156 | 0.074 | 0.064 | 156 | 0.077 | 0.064 |
-| the state's right-hand side › contract › half-transform | the J/K pass | 88 | 0.026 | 0.025 | 88 | 0.027 | 0.025 |
-| the state's right-hand side › contract › J | the J/K pass | 10784 | 1.191 | 1.113 | 10784 | 1.205 | 1.108 |
-| the state's right-hand side › contract › K | the J/K pass | 88 | 0.022 | 0.021 | 88 | 0.023 | 0.021 |
-| the state's right-hand side › reduce | the J/K pass | 6 | 0.001 | 0.001 | 6 | 0.002 | 0.000 |
-| the state's right-hand side › transform | the J/K pass | 2 | 0.099 | 0.036 | 2 | 0.095 | 0.036 |
-| h_PQ's orbital source › D, Λ back-transformed against B | a host loop: `EriManager::lambda`, the J/K call's shape, whose host stages each aux batch's rows of Λ's slab, (Q, r, l) to (r, Q, l), and B's rows that are not resident, its gathers and two gemms enqueued behind them | 46 | 9.539 | 0.148 | 46 | 0.125 | 0.000 |
+| the state's right-hand side › contract | the J/K pass | 6 | 0.005 | 0.000 | 6 | 0.005 | 0.000 |
+| the state's right-hand side › contract › rows of B | the J/K pass | 156 | 0.074 | 0.064 | 156 | 0.076 | 0.064 |
+| the state's right-hand side › contract › half-transform | the J/K pass | 88 | 0.026 | 0.025 | 88 | 0.026 | 0.025 |
+| the state's right-hand side › contract › J | the J/K pass | 10784 | 1.195 | 1.108 | 10784 | 1.190 | 1.106 |
+| the state's right-hand side › contract › K | the J/K pass | 88 | 0.023 | 0.021 | 88 | 0.022 | 0.021 |
+| the state's right-hand side › reduce | the J/K pass | 6 | 0.001 | 0.000 | 6 | 0.001 | 0.000 |
+| the state's right-hand side › transform | the J/K pass | 2 | 0.091 | 0.037 | 2 | 0.092 | 0.037 |
+| h_PQ's orbital source › D, Λ back-transformed against B | a host loop: `EriManager::lambda`, the J/K call's shape, whose host stages each aux batch's rows of Λ's slab, (Q, r, l) to (r, Q, l), and B's rows that are not resident, its gathers and two gemms enqueued behind them | 46 | 0.101 | 0.000 | 46 | 0.108 | 0.000 |
+| h_PQ's orbital source › D, Λ back-transformed against B › waits | the ring's syncs: the tables, each batch's uploads behind the batch before, and Λ down (#5878) | 1104 | 0.193 | 0.191 | 1104 | 0.187 | 0.185 |
+| h_PQ's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop | a host loop: each aux batch's rows of every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned staging (#5878) | 1012 | 4.967 | 0.000 | 1012 | 5.645 | 0.000 |
+| h_PQ's orbital source › D, Λ back-transformed against B › uploads | copies enqueued: the slab's rows and B's (#5878) | 1012 | 0.017 | 0.000 | 1012 | 0.020 | 0.000 |
 | h_PQ's orbital source › D up, X and A | a copy, two gemms and a permute | 2 | 0.000 | 0.000 | 2 | 0.000 | 0.000 |
 | h_PQ's z^c |  | 1 | 0.001 | 0.000 | 1 | 0.001 | 0.000 |
-| h_PQ's z^c adjoint › γ and D | the roots' γ, a copy down and up, D on the host | 1 | 0.004 | 0.004 | 1 | 0.004 | 0.004 |
-| h_PQ's z^c adjoint › B's rows gathered, a host loop | a host loop | 44 | 1.565 | 0.000 | 44 | 1.669 | 0.000 |
-| h_PQ's z^c adjoint › B's rows up | a copy | 44 | 0.111 | 0.105 | 44 | 0.112 | 0.105 |
-| h_PQ's z^c adjoint › the batch's contractions | a device contraction, enqueued | 44 | 0.013 | 0.000 | 44 | 0.014 | 0.000 |
-| h_PQ's z^c adjoint › Λ^Φ down | a copy, the batch's contractions' device time in its waits | 44 | 0.251 | 0.250 | 44 | 0.249 | 0.248 |
-| h_PQ's z^c adjoint › Λ^Φ scattered onto Λ's host rows, a host loop | a host loop | 44 | 1.248 | 0.000 | 44 | 1.326 | 0.000 |
+| h_PQ's z^c adjoint › γ and D | the roots' γ, a copy down and up, D on the host | 1 | 0.004 | 0.003 | 1 | 0.004 | 0.004 |
+| h_PQ's z^c adjoint › B's rows gathered, a host loop | a host loop | 44 | 1.506 | 0.000 | 44 | 1.566 | 0.000 |
+| h_PQ's z^c adjoint › B's rows up | a copy | 44 | 0.111 | 0.105 | 44 | 0.111 | 0.105 |
+| h_PQ's z^c adjoint › the batch's contractions | a device contraction, enqueued | 44 | 0.013 | 0.000 | 44 | 0.013 | 0.000 |
+| h_PQ's z^c adjoint › Λ^Φ down | a copy, the batch's contractions' device time in its waits | 44 | 0.251 | 0.250 | 44 | 0.251 | 0.250 |
+| h_PQ's z^c adjoint › Λ^Φ scattered onto Λ's host rows, a host loop | a host loop | 44 | 1.206 | 0.000 | 44 | 1.254 | 0.000 |
 | h_PQ's z^c adjoint › 𝒲 and Φ down, the sigma's operator | a copy, the operator on the host | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 |
 | h_PQ's z^c adjoint › y^c | a sigma, a device contraction | 1 | 0.000 | 0.000 | 1 | 0.000 | 0.000 |
-| h_PQ's right-hand side › broadcast | the J/K pass | 6 | 0.042 | 0.042 | 6 | 0.043 | 0.042 |
-| h_PQ's right-hand side › contract | the J/K pass | 6 | 0.006 | 0.000 | 6 | 0.006 | 0.000 |
-| h_PQ's right-hand side › contract › rows of B | the J/K pass | 156 | 0.078 | 0.064 | 156 | 0.075 | 0.064 |
-| h_PQ's right-hand side › contract › half-transform | the J/K pass | 88 | 0.027 | 0.025 | 88 | 0.026 | 0.025 |
-| h_PQ's right-hand side › contract › J | the J/K pass | 10784 | 1.202 | 1.111 | 10784 | 1.196 | 1.110 |
-| h_PQ's right-hand side › contract › K | the J/K pass | 88 | 0.022 | 0.021 | 88 | 0.022 | 0.021 |
-| h_PQ's right-hand side › reduce | the J/K pass | 6 | 0.002 | 0.000 | 6 | 0.002 | 0.000 |
-| h_PQ's right-hand side › transform | the J/K pass | 2 | 0.097 | 0.035 | 2 | 0.097 | 0.037 |
-| the state's orbital source › D, Λ back-transformed against B › waits | the ring's syncs: the tables, each batch's uploads behind the batch before, and Λ down (#5878) | 0 | 0.000 | 0.000 | 2208 | 0.292 | 0.286 |
-| the state's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop | a host loop: each aux batch's rows of every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned staging (#5878) | 0 | 0.000 | 0.000 | 2024 | 15.704 | 0.000 |
-| the state's orbital source › D, Λ back-transformed against B › uploads | copies enqueued: the slab's rows and B's (#5878) | 0 | 0.000 | 0.000 | 2024 | 0.066 | 0.000 |
-| h_PQ's orbital source › D, Λ back-transformed against B › waits | the ring's syncs: the tables, each batch's uploads behind the batch before, and Λ down (#5878) | 0 | 0.000 | 0.000 | 1104 | 0.175 | 0.173 |
-| h_PQ's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop | a host loop: each aux batch's rows of every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned staging (#5878) | 0 | 0.000 | 0.000 | 1012 | 5.675 | 0.000 |
-| h_PQ's orbital source › D, Λ back-transformed against B › uploads | copies enqueued: the slab's rows and B's (#5878) | 0 | 0.000 | 0.000 | 1012 | 0.023 | 0.000 |
-| rest: the roots' own, no scope under them | | | 0.126 | | | 0.127 | |
-| **The right-hand sides** | | 15 | **47.566** | | 15 | **35.659** | |
+| h_PQ's right-hand side › broadcast | the J/K pass | 6 | 0.043 | 0.043 | 6 | 0.043 | 0.043 |
+| h_PQ's right-hand side › contract | the J/K pass | 6 | 0.007 | 0.000 | 6 | 0.006 | 0.000 |
+| h_PQ's right-hand side › contract › rows of B | the J/K pass | 156 | 0.077 | 0.064 | 156 | 0.074 | 0.064 |
+| h_PQ's right-hand side › contract › half-transform | the J/K pass | 88 | 0.026 | 0.025 | 88 | 0.026 | 0.025 |
+| h_PQ's right-hand side › contract › J | the J/K pass | 10784 | 1.205 | 1.103 | 10784 | 1.193 | 1.106 |
+| h_PQ's right-hand side › contract › K | the J/K pass | 88 | 0.023 | 0.021 | 88 | 0.022 | 0.021 |
+| h_PQ's right-hand side › reduce | the J/K pass | 6 | 0.001 | 0.000 | 6 | 0.001 | 0.000 |
+| h_PQ's right-hand side › transform | the J/K pass | 2 | 0.092 | 0.036 | 2 | 0.093 | 0.037 |
+| rest: the roots' own, no scope under them | | | 0.121 | | | 0.123 | |
+| **The right-hand sides** | | 15 | **28.600** | | 15 | **30.226** | |
 
 The three rows that lead in the step, what each is:
 
-- the state's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop: 15.704 s, 0.000 s of it waits, over 2024 calls. a host loop: each aux batch's rows of every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned staging (#5878).
-- h_PQ's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop: 5.675 s, 0.000 s of it waits, over 1012 calls. a host loop: each aux batch's rows of every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned staging (#5878).
-- the state's z^c adjoint › B's rows gathered, a host loop: 3.361 s, 0.000 s of it waits, over 88 calls. a host loop.
+- the state's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop: 10.897 s, 0.000 s of it waits, over 2024 calls. a host loop: each aux batch's rows of every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned staging (#5878).
+- h_PQ's orbital source › D, Λ back-transformed against B › Λ's slab staged, a host loop: 5.645 s, 0.000 s of it waits, over 1012 calls. a host loop: each aux batch's rows of every (r, l) column of the slab, (Q, r, l) to (r, Q, l) in the pinned staging (#5878).
+- the state's z^c adjoint › B's rows gathered, a host loop: 3.172 s, 0.000 s of it waits, over 88 calls. a host loop.
 
 Acceptance (`ledger.py rhs`' check):
 
-- `cold`: the named rows sum to the right-hand sides' 47.566 s within 0.126 s (the rest row), against 1.0 s: pass
-- `step`: the named rows sum to the right-hand sides' 35.659 s within 0.127 s (the rest row), against 1.0 s: pass
-- `cold`: QD energies [-987.6063147943139, -987.5343326201777] against redundancy.md's [-987.6063147943172, -987.5343326201798]: max |ΔE| 3.30e-12 hartree against 1e-10: pass
-- `step`: QD energies [-987.6063147944498, -987.5343326198183] against redundancy.md's [-987.6063147944519, -987.53433261982]: max |ΔE| 2.16e-12 hartree against 1e-10: pass
+- `cold`: the named rows sum to the right-hand sides' 28.600 s within 0.121 s (the rest row), against 1.0 s: pass
+- `step`: the named rows sum to the right-hand sides' 30.226 s within 0.123 s (the rest row), against 1.0 s: pass
+- `cold`: QD energies [-987.6063147943127, -987.5343326201735] against redundancy.md's [-987.6063147943172, -987.5343326201798]: max |ΔE| 6.37e-12 hartree against 1e-10: pass
+- `step`: QD energies [-987.6063147944689, -987.5343326198004] against redundancy.md's [-987.6063147944519, -987.53433261982]: max |ΔE| 1.97e-11 hartree against 1e-10: pass
 
 ### L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT: the leading row, split
 
 | the state's `D, Λ back-transformed against B` | calls | s | waits s |
 |---|---|---|---|
-| the row | 92 | **16.367** | 0.286 |
-| › Λ's slab staged, a host loop | 2024 | 15.704 | 0.000 |
+| the row | 92 | **11.528** | 0.368 |
+| › Λ's slab staged, a host loop | 2024 | 10.897 | 0.000 |
 | › B's packed rows staged, a host copy | 0 | 0.000 | 0.000 |
-| › uploads | 2024 | 0.066 | 0.000 |
-| › waits | 2208 | 0.292 | 0.286 |
-| › rest: the gathers and gemms enqueued, the forks and joins, Λ's sum into D | | 0.305 | 0.000 |
+| › uploads | 2024 | 0.040 | 0.000 |
+| › waits | 2208 | 0.372 | 0.368 |
+| › rest: the gathers and gemms enqueued, the forks and joins, Λ's sum into D | | 0.219 | 0.000 |
 
-the state's loop moves 4 orbital sources × n_aux 2578 × n_mo² (530²) doubles, 23.17 GB, at 1.48 GB/s. Its floors: the host's contiguous copy at 9.25 GB/s, 2.505 s, and the link at 64 GB/s, 0.362 s. Of the loop's 15.704 s, the transpose on the device takes at most 13.199 s off on this host Λ and 15.342 s on a pinned or device Λ; the blocked transpose at most 13.199 s.
+the state's loop moves 4 orbital sources × n_aux 2578 × n_mo² (530²) doubles, 23.17 GB, at 2.13 GB/s. Its floors: the host's contiguous copy at 9.25 GB/s, 2.505 s, and the link at 64 GB/s, 0.362 s. Of the loop's 10.897 s, the transpose on the device takes at most 8.392 s off on this host Λ and 10.535 s on a pinned or device Λ; the blocked transpose at most 8.392 s.
 
 | h_PQ's `D, Λ back-transformed against B` | calls | s | waits s |
 |---|---|---|---|
-| the row | 46 | **5.997** | 0.173 |
-| › Λ's slab staged, a host loop | 1012 | 5.675 | 0.000 |
+| the row | 46 | **5.959** | 0.185 |
+| › Λ's slab staged, a host loop | 1012 | 5.645 | 0.000 |
 | › B's packed rows staged, a host copy | 0 | 0.000 | 0.000 |
-| › uploads | 1012 | 0.023 | 0.000 |
-| › waits | 1104 | 0.175 | 0.173 |
-| › rest: the gathers and gemms enqueued, the forks and joins, Λ's sum into D | | 0.125 | 0.000 |
+| › uploads | 1012 | 0.020 | 0.000 |
+| › waits | 1104 | 0.187 | 0.185 |
+| › rest: the gathers and gemms enqueued, the forks and joins, Λ's sum into D | | 0.108 | 0.000 |
 
-h_PQ's loop moves 2 orbital sources × n_aux 2578 × n_mo² (530²) doubles, 11.59 GB, at 2.04 GB/s. Its floors: the host's contiguous copy at 9.25 GB/s, 1.253 s, and the link at 64 GB/s, 0.181 s. Of the loop's 5.675 s, the transpose on the device takes at most 4.422 s off on this host Λ and 5.494 s on a pinned or device Λ; the blocked transpose at most 4.422 s.
+h_PQ's loop moves 2 orbital sources × n_aux 2578 × n_mo² (530²) doubles, 11.59 GB, at 2.05 GB/s. Its floors: the host's contiguous copy at 9.25 GB/s, 1.253 s, and the link at 64 GB/s, 0.181 s. Of the loop's 5.645 s, the transpose on the device takes at most 4.392 s off on this host Λ and 5.464 s on a pinned or device Λ; the blocked transpose at most 4.392 s.

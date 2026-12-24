@@ -16,9 +16,10 @@ step is one run. This directory changes no workspace crate.
 | `../step_tolerances/carried_step.toml` | L-RSB's carried step, the config this directory measures |
 | `step_0.toml` | #4981's run 0 of the two-run step, which `../step_tolerances/tolerances.py` sweeps |
 | `baseline_4981.json` | #4981's rows (`redundancy.md` and `walks.md` at 38de7013b, run 0 and run 1), which the tables print beside today's |
-| `baseline_5410.json` | #5410's x86 `cold` at 5097e8f39 (one H100 PCIe 80GB): its `timing.json`, QD energies, gradients, coupling and Z-vector calls, which each system's x86 column reads |
+| `baseline_5410.json` | #5410's x86 `cold` at 5097e8f39 (one H100 PCIe 80GB): its `timing.json`, QD energies, gradients, coupling and Z-vector calls, which the x86 column read until #6010; its projection of the step is the measured step's reference |
+| `baseline_6010.json` | #6010's x86 `cold` and `step` at one commit + `scopes_5410.patch` (one H100 PCIe 80GB, the box idle): each run's `timing.json`, QD energies, gradients, coupling and Z-vector calls, and the host, which each system's x86 column reads |
 | `baseline_5936.json` | #5936's GH200 `cold` at 5097e8f39 + `scopes_5410.patch` (one GH200 480GB): each system's QD energies, gradients and coupling, which the x86 column's acceptance holds the x86's against |
-| `scopes_5410.patch` | Trace scopes alone over E[W] backwards' host work before its walk, applied to 5097e8f39 for L-RSB's x86 `cold` (`git apply` in a checkout of that commit); the baseline names it and its sha256 |
+| `scopes_5410.patch` | Trace scopes alone over E[W] backwards' host work before its walk, applied to 5097e8f39 for L-RSB's x86 `cold` and to #6010's commit for its path (`git apply` in a checkout of that commit); each baseline names it and its sha256 |
 | `ledger.py` | Runs the path (`run`) and writes the tables (`table`, `walks`, `write`, `rhs`). Standard library only |
 | [`redundancy.md`](redundancy.md) | The step's stages beside #4981's, what each port took off, and the acceptance lines |
 | [`walks.md`](walks.md) | The class walks backwards inside, the seven classes' rows (#4951) |
@@ -73,11 +74,16 @@ so. `table` exits 1 when one of either system's acceptance lines fails, or
 when decapentaene was neither run nor on the page, and `walks` and `rhs`
 the same for `walks.md`'s and `rhs.md`'s; the x86 column's lines count
 among `table`'s and `walks`'.
-`table --x86 <runs dir>` first writes `baseline_5410.json` from that
-directory's `cold` runs (`cold/`, `lrsb/cold/`), the x86 host's (#5410:
-`run --only cold --lrsb …` with `--binary` built at 5097e8f39). A system
-whose runs `runs/` does not hold keeps its section as the page has it, so
-the x86 column is written beside the GH200's on a box without #4986's runs.
+`table --x86 <runs dir> --commit <sha>` first writes `baseline_6010.json`
+from that directory's `cold` and `step` runs (`cold/`, `step/`,
+`lrsb/cold/`, `lrsb/step/`) and this box's host (#6010: `run --only
+earlier,previous,step,cold --lrsb …` with `--binary` built at `<sha>` +
+`scopes_5410.patch`). A system whose runs `runs/` does not hold keeps its
+section as the page has it, so the x86 column is written beside the
+GH200's on a box without #4986's runs. `walks` reads `runs/` the same way,
+and `rhs` reads only `runs/`, so #6010's order is `rhs` with the runs in
+`runs/`, then the runs moved out of it, then `table --x86 <there>` and
+`walks`.
 `table --gh200 <runs dir>` first writes `baseline_5936.json` the same way
 from a GH200's `cold` runs (#5936), whose arrays the x86 column's
 gradients and coupling are checked against.
@@ -238,7 +244,7 @@ ran, so the host rows carry that load. HIP was not run.
 
 `cold` again at #4986's commit on one H100 PCIe 80GB behind an x86 host,
 one run under the card's lock (`baseline_5410.json`, each system's last
-table in `redundancy.md` and `walks.md`, a mark a row). L-RSB's binary is
+table in `redundancy.md` and `walks.md` until #6010, a mark a row). L-RSB's binary is
 5097e8f39 with `scopes_5410.patch`, trace scopes alone over E[W]
 backwards' host work before its walk. Without them its rest row was
 1.42 s, over the 1 s line, and 1.47 s of it is the zero of the outputs
@@ -261,6 +267,50 @@ GH200 480GB at the same binary (`baseline_5936.json`, 137.6 s of
 within 3.6e-12 hartree/bohr (decapentaene 3.3e-12) against the 1e-8 bar,
 and the coupling within 7.1e-11 of its largest component (decapentaene
 3.3e-11) against 1e-8.
+
+## The x86 step, measured (#6010, one H100 PCIe)
+
+#5410's x86 step was a projection. #6010 measures it: the path's four
+runs (`run --only earlier,previous,step,cold --lrsb …`) at 5f4ac8b14 +
+`scopes_5410.patch`, one run each, under the card's lock with no build
+or other job on the box (`baseline_6010.json`; the box lock's load
+average 1.46 at the start and 1.02 at the end). The binary is main's with
+#5410's trace scopes, since without them L-RSB's `rest: E[W] backwards`
+is about 1.5 s, over the 1 s line. **The host:** an Intel Xeon Platinum
+8480+, 26 cores (one thread each), 221 GiB, one NUMA node, the card on
+PCIe Gen5 x16 (32 GT/s a lane, as sysfs reads its link). Neither #5977
+(Λ's two files skipped) nor #6009 (the CI response's host maps in memory
+order) had merged at that commit, so the step still writes Λ (its writes
+row, 12.0 s).
+
+- **The L-RSB step on x86 is 187.7 s of runs and 199.2 s of wall time**
+  (`execute`, its writes 12.0 s), against #5410's 203.9 s and 216.3 s
+  (p): 17.2 s under the projection, and 79.2 s over the 120 s target.
+  `cold` is 231.7 s here, against #5410's 258.6 s, which ran beside
+  sibling builds. Decapentaene's step is 9.8 s.
+- **Its host side is 81.5 s**: host loops 56.0 s and pinned copies 25.5
+  s. Of that, 26.5 s is rhs.md's rows inside the right-hand sides, whose
+  stage rows are marked device. The largest host rows:
+  1. The state's `orbital source › D, Λ back-transformed against B ›
+     Λ's slab staged`, 10.9 s (h_PQ's same loop is 5.6 s), at 2.1 GB/s.
+     #5412 saw 9.9 to 25.0 s for the whole row. Here, on an idle box,
+     the row is 11.5 s.
+  2. Srsi's scatter onto Λ's host rows in the class walks, 9.8 s.
+  3. Sijrs' same scatter, 7.2 s.
+  Then come the fit's own scope (6.2 s, pinned) and the store's assembly
+  (5.6 s).
+- **Waits.** Every row has its seconds blocked in a sync beside its
+  total (redundancy.md's and walks.md's x86 tables). The step's are 53.0
+  s of its 187.7 s. The Z-vectors hold 12.7 s of them, the class walks
+  14.4 s and the CASSCF 10.8 s. The host loops' waits are near 0 (the store's
+  assembly 0.15 s): they are the host's own time.
+- Acceptance: in both runs the named rows sum to the steps' runs within
+  0.34 s (the walks within 0.000 s). The step's gradients are `cold`'s
+  within 2.7e-8 hartree/bohr, and its coupling within 7.6e-8 of the
+  largest component, against #4969's 1e-6 (decapentaene 1.7e-7 and
+  7.5e-8). Not gated, because it is another commit: x86 `cold` is #5936's
+  GH200 `cold` within 2.8e-12 hartree and 1.2e-12 hartree/bohr. HIP was
+  not run.
 
 ## The class walks backwards, inside
 
@@ -391,7 +441,7 @@ made on one H100 PCIe 80 GB behind an x86 host. In the table, "bound" is
 the row's GH200 seconds before the milestone, and "measured" is its saving
 on the H100 PCIe. The GH200 saving is projected (p): the H100 saving
 divided by the row's x86 / GH200 ratio in #5410's `cold` column
-(`redundancy.md`'s and `walks.md`'s x86 tables). That ratio mixes the host
+(`baseline_5410.json`, those tables' x86 column until #6010). That ratio mixes the host
 with the card (HBM2e against HBM3), as #5410 says. Where a prototype ran
 at seeded inputs, its "before" is its own and need not equal the
 production row.
@@ -469,13 +519,14 @@ the savings measured or projected above. The right-hand sides' lever
 
 | | GH200 | x86 H100 PCIe |
 |---|---|---|
-| The step today | 107.6 s (#4986, measured) | 216.3 s (p) (#5410's projection) |
+| The step today | 107.6 s (#4986, measured) | 199.2 s (#6010, measured; #5410 projected 216.3 s (p)) |
 | The four ports' savings | 24.7 s (p) | 40.8 s (p) |
-| **The step with the ports in** | **82.9 s (p)** | **175.6 s (p)** |
-| With #5414's straight-path bound in place of #5415's | 80.1 s (p) | 170.2 s (p) |
+| **The step with the ports in** | **82.9 s (p)** | **158.4 s (p)** |
+| With #5414's straight-path bound in place of #5415's | 80.1 s (p) | 153.0 s (p) |
 
 Against the 120 s target, the GH200 step would be 37.1 s (p) under. The
-x86 step would be 55.6 s (p) over. Its host rows are about twice the
+x86 step would be 38.4 s (p) over, from #6010's measured step (55.6 s
+(p) from #5410's projection). Its host rows are about twice the
 GH200's, and its device rows are 1.5–2× slower too. The two Z-vector
 starts are projected as alternatives, not summed: whether they stack is
 #5982's extra row.
