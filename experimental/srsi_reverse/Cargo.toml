@@ -1,0 +1,29 @@
+[package]
+name = "fb-srsi-reverse"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Srsi's reverse walk on the device: finish's energy and poles over a batch of y where the einsum leaves it, against the host's download and finish"
+
+[[bin]]
+name = "finish"
+path = "src/bin/finish.rs"
+
+[dependencies]
+# The error value.
+fb-core = { path = "../../core/host" }
+# The ledger's buffers, the stream and its copies, and the launch status.
+fb-core-gpu = { path = "../../core/gpu" }
+# The launch status's type, which the kernels' C ABI returns.
+fb-kernel-abi = { path = "../../core/kernel_abi" }
+# The stream handle's type alone: every call goes through fb-core-gpu.
+wwr-sys = { path = "../../deps/WarpWraps/src/capi/wwr-sys", default-features = false, features = [
+    "runtime_api",
+] }
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+[profile.release]
+debug = 1
