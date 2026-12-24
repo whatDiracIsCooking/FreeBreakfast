@@ -1912,7 +1912,41 @@ C-PCM).
 
 ### `ks_gradient`
 
-Not built yet (#6406).
+`gradient(&pcm, &SolvatedRks) -> Result<Gradient>`: host_scf's `rhf_gradient`
+at the functional's exchange fraction, its hook the sum of
+`fb_grid::ks_gradient::gradient` and `gradient`'s `solvent_gradient`. The
+solvated energy is stationary in `D`, so the solvent adds its explicit term to
+`fb_grid::ks_scf::gradient`'s and nothing else. The parts are apart: `terms`
+(`rhf_gradient`'s six), `xc` (explicit, riding, weight) and `solvent`.
+
+`tests/ks_gradient.rs`, 3 to 4 min in debug on two threads, at SCFs converged to
+1e-10 on the level-1 grid: `lda,vwn`, `pbe,pbe` and B3LYP in water, IEF-PCM on
+the three molecules and C-PCM on water. Hartree/bohr;
+`reference/ks_gradient.py` takes 4 min:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) every component against the difference of `solvated_rks`' energy | 1e-7 | 3.9e-9 (h2s) |
+| against PySCF's, `grid_response` and `auxbasis_response` set | 1e-7 | 2.3e-11 (formaldehyde) |
+| the sum over the atoms | 1e-9 | 4.0e-14 |
+
+The difference is `scf`'s five-point one over displacements of 5e-4 and 1e-3
+bohr, the grid rebuilt at each; none moves a surface point in or out of the
+kept set, which the test asserts.
+
+The largest component of the total and, in brackets, of the solvent's term:
+
+| Molecule | `lda,vwn` | `pbe,pbe` | B3LYP |
+|----------|-----------|-----------|-------|
+| water, C-PCM | 0.02129 (0.00731) | 0.02161 (0.00651) | 0.01434 (0.00678) |
+| water | 0.02128 (0.00727) | 0.02160 (0.00647) | 0.01432 (0.00675) |
+| formaldehyde | 0.01766 (0.00722) | 0.02128 (0.00636) | 0.01050 (0.00685) |
+| h2s | 0.01718 (0.00592) | 0.01581 (0.00530) | 0.01115 (0.00507) |
+
+The solvent's term is what `fb_grid::ks_scf::gradient` misses on a solvated
+`Rks`. The sum over the atoms does not see it missing: the term is
+translation invariant on its own (9.9e-15 still, on water in C-PCM), nor the weights'
+derivatives, 0.66 hartree/bohr there; the difference and PySCF see both.
 
 ### `ks_response`
 
