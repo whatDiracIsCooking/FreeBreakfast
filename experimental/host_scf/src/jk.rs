@@ -1,4 +1,5 @@
-//! The fitted Coulomb and exchange matrices of a symmetric density.
+//! The fitted Coulomb and exchange matrices of a symmetric density, and the
+//! exchange matrix of any.
 //!
 //! **The fit.** With the three-centre tensor `(P|μν)` (`three_center`) and
 //! the metric `(P|Q) = L Lᵀ` (`fb-integrals-host`'s `df_metric`), the
@@ -21,6 +22,12 @@
 //! triangle is read (as `linalg` reads a symmetric input), so a density
 //! symmetric to rounding is the same as its exactly symmetric lower half.
 //!
+//! **A nonsymmetric density**, a transition density `C_occ X C_virᵀ` of an
+//! excitation's `A` and `B` matrices, has [`exchange`]: the same sum with
+//! all of `D` read and the result not symmetrised, so `K[Dᵀ] = K[D]ᵀ` and
+//! `K` is symmetric only when `D` is. J needs no such entry:
+//! `(μν|λσ)` is symmetric in λσ, so `J[D] = J[(D + Dᵀ) / 2]`.
+//!
 //! **The layout** of `B` is the tensor's: pair `k = lower_index(μ, ν)`,
 //! `ν <= μ`, and fitting function `R` at `k * naux + R`, the column-major
 //! `naux × npairs` block `linalg::solve_lower` solves in place, so the fit
@@ -29,7 +36,7 @@
 //! **The tasks.** `J` is two matrix-vector products. `K` is summed over
 //! the fitting functions in fixed chunks of [`CHUNK`], one rayon task per
 //! chunk, the partial sums added in chunk order, so neither result depends
-//! on the thread count. `K` is returned as `(K + Kᵀ) / 2`, exactly
+//! on the thread count. [`jk`]'s `K` is returned as `(K + Kᵀ) / 2`, exactly
 //! symmetric, and `J` is symmetric by construction.
 
 use contracts::debug_requires;
@@ -44,7 +51,7 @@ use rayon::prelude::*;
 use crate::linalg::{cholesky, solve_lower, solve_lower_transpose, unpack_lower};
 use crate::three_center::{pair_count, tensor_into};
 
-/// The fitting functions one task of [`jk`]'s exchange sums.
+/// The fitting functions one task of [`jk`]'s and [`exchange`]'s sum takes.
 pub const CHUNK: usize = 16;
 
 /// The fitted three-centre tensor `B = L⁻¹ (P|μν)` of one geometry, `L`
@@ -132,7 +139,7 @@ impl std::fmt::Debug for Fit {
 #[debug_requires(eq!(density.len(), fit.nao * fit.nao), "density is nao × nao")]
 #[must_use]
 pub fn jk(fit: &Fit, density: &[f64]) -> (Vec<f64>, Vec<f64>) {
-    (coulomb(fit, density), exchange(fit, density))
+    (coulomb(fit, density), symmetric_exchange(fit, density))
 }
 
 /// [`jk`]'s J alone, `J = Bᵀ (B d)`, `d` the density's lower triangle packed with its
@@ -163,11 +170,40 @@ pub fn coulomb(fit: &Fit, density: &[f64]) -> Vec<f64> {
     out
 }
 
-/// `K = Σ_R B_R D B_R`, `B_R` the fitting function `R`'s symmetric
-/// `nao × nao` slice, summed by [`CHUNK`]s in order.
-fn exchange(fit: &Fit, density: &[f64]) -> Vec<f64> {
-    let (n, naux) = (fit.nao, fit.naux);
+/// The fitted exchange matrix `K_μν = Σ_R Σ_λσ B_R,μλ D_λσ B_R,σν` of any
+/// column-major `nao × nao` `density` (`D_λσ` at `λ + nao σ`), column-major
+/// `nao × nao`: every element of `density` is read, and `K` is returned as
+/// summed, not symmetrised.
+#[debug_requires(eq!(density.len(), fit.nao * fit.nao), "density is nao × nao")]
+#[must_use]
+pub fn exchange(fit: &Fit, density: &[f64]) -> Vec<f64> {
+    let n = fit.nao;
+    let k = exchange_sum(fit, MatRef::from_column_major_slice(density, n, n));
+    let mut out = Vec::with_capacity(n * n);
+    for j in 0..n {
+        out.extend(k.col(j).iter().copied());
+    }
+    out
+}
+
+/// [`jk`]'s K: of `density`'s lower triangle, symmetrised.
+fn symmetric_exchange(fit: &Fit, density: &[f64]) -> Vec<f64> {
+    let n = fit.nao;
     let d = Mat::from_fn(n, n, |i, j| density[i.max(j) + n * i.min(j)]);
+    let k = exchange_sum(fit, d.as_ref());
+    let mut out = vec![0.0; n * n];
+    for j in 0..n {
+        for i in 0..n {
+            out[i + n * j] = 0.5 * (k[(i, j)] + k[(j, i)]);
+        }
+    }
+    out
+}
+
+/// `Σ_R B_R D B_R`, `B_R` the fitting function `R`'s symmetric `nao × nao`
+/// slice, summed by [`CHUNK`]s in order.
+fn exchange_sum(fit: &Fit, d: MatRef<'_, f64>) -> Mat<f64> {
+    let (n, naux) = (fit.nao, fit.naux);
     let functions: Vec<usize> = (0..naux).collect();
     let partials: Vec<Mat<f64>> = functions
         .par_chunks(CHUNK)
@@ -177,7 +213,7 @@ fn exchange(fit: &Fit, density: &[f64]) -> Vec<f64> {
                 let slice = Mat::from_fn(n, n, |i, j| {
                     fit.b[lower_index(i.max(j), i.min(j)) * naux + r]
                 });
-                let left = &slice * &d;
+                let left = &slice * d;
                 sum += &left * &slice;
             }
             sum
@@ -187,11 +223,5 @@ fn exchange(fit: &Fit, density: &[f64]) -> Vec<f64> {
     for partial in &partials {
         k += partial;
     }
-    let mut out = vec![0.0; n * n];
-    for j in 0..n {
-        for i in 0..n {
-            out[i + n * j] = 0.5 * (k[(i, j)] + k[(j, i)]);
-        }
-    }
-    out
+    k
 }
