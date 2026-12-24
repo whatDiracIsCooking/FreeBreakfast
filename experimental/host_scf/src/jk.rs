@@ -118,6 +118,12 @@ impl Fit {
         c
     }
 
+    /// `X ← L⁻¹ X` in place, `x` column-major `naux × ncols`: `B`'s solve,
+    /// of another tensor.
+    pub(crate) fn solve_lower(&self, x: &mut [f64]) {
+        solve_lower(&self.l, self.naux, x, x.len() / self.naux);
+    }
+
     fn matrix(&self) -> MatRef<'_, f64> {
         MatRef::from_column_major_slice(&self.b, self.naux, pair_count(self.nao))
     }

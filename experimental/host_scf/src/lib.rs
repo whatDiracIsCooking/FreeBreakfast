@@ -29,6 +29,8 @@ pub mod rhf_gradient;
 
 pub mod two_electron_hessian;
 
+pub mod rhf_hessian;
+
 pub mod uhf;
 
 pub mod uhf_gradient;

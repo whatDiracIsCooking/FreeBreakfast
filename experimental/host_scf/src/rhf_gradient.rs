@@ -102,8 +102,7 @@ pub fn rhf_gradient(
     scf: &Scf,
     hook: Option<&mut GradientHook<'_>>,
 ) -> NuclearGradient {
-    let mut weighted = sandwich(&scf.density, &scf.fock);
-    weighted.iter_mut().for_each(|w| *w *= 0.5);
+    let weighted = energy_weighted(&scf.density, &scf.fock);
     let system = System {
         molecule,
         basis,
@@ -240,6 +239,13 @@ pub(crate) fn exchange_gamma(fit: &Fit, densities: &[&[f64]], factor: f64, x: &[
 
 fn nuclear_len(molecule: &Molecule) -> usize {
     3 * molecule.natoms() as usize
+}
+
+/// A closed shell's energy-weighted density, `W = ½ D F D`.
+pub(crate) fn energy_weighted(density: &[f64], fock: &[f64]) -> Vec<f64> {
+    let mut weighted = sandwich(density, fock);
+    weighted.iter_mut().for_each(|w| *w *= 0.5);
+    weighted
 }
 
 /// `D M D` of two symmetric column-major `n × n` matrices: `Γ`'s, and the

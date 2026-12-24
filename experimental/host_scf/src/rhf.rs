@@ -212,7 +212,7 @@ type Turn<'a> = dyn FnMut(&[f64]) -> (Vec<f64>, f64) + 'a;
 
 /// `G = J − (x/2) K` of `D`, `x` the exchange fraction, and its energy
 /// `½ tr(D G)`; at `x = 0` `G = J` and K is not built.
-fn two_electron(fit: &Fit, d: &[f64], x: f64) -> (Vec<f64>, f64) {
+pub(crate) fn two_electron(fit: &Fit, d: &[f64], x: f64) -> (Vec<f64>, f64) {
     let g: Vec<f64> = if x == 0.0 {
         coulomb(fit, d)
     } else {
