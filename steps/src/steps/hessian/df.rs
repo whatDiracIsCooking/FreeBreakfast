@@ -79,11 +79,10 @@ pub struct DfHessian<M>(pub PhantomData<M>);
 /// three-center term `Σ Γ d²(mn|P)` over `Γᴶ + Γᴷ`, or over `Γᴶ` with
 /// exchange's apart under `[hessian] terms`; and the cross terms,
 /// Coulomb's `g^xᵀ M⁻¹ g^y` and exchange's `−2 Σ_ij R^xᵀ_ij M⁻¹ R^y_ij`.
-/// `DfHessian<Casscf>` fills the CASSCF's fields past them in their
-/// place, each empty under the others: E_xy's device pieces, W_PQ, D and
-/// W, the first-order stacks, the field's connection, beside a QD
-/// `[nevpt2]` ζ's shares, and the gradient's store and partner, in no
-/// file (their accessors' module, `casscf::hessian`, says each).
+/// `DfHessian<Casscf>` fills the CASSCF's fields past them, each empty
+/// under the others: E_xy's pieces, W_PQ, D and W, the stacks, the
+/// field's connection, beside a QD `[nevpt2]` ζ's shares and the coupling
+/// pairs', the gradient's store and partner (`casscf::hessian` says each).
 pub struct DfHessianOutput {
     pub(crate) three_center: HeapBuf<f64>,
     pub(crate) exchange: Option<HeapBuf<f64>>,
@@ -108,6 +107,7 @@ pub struct DfHessianOutput {
     pub(crate) store: HeapBuf<f64>,
     pub(crate) partner: HeapBuf<f64>,
     pub(crate) atoms: usize,
+    pub(crate) coupling: Option<crate::steps::casscf::hessian::Coupling>,
 }
 
 impl DfHessianOutput {

@@ -108,6 +108,7 @@ pub use steps::casscf::gradient::STORE_ROWS;
 pub use steps::casscf::gradient::nac::CasscfNacRecord;
 pub use steps::casscf::gradient::response::{CasscfResponseOutput, CasscfResponseStep};
 pub use steps::casscf::gradient::sum::CasscfGradientRecord;
+pub use steps::casscf::hessian::CouplingPairs;
 pub use steps::casscf::hessian::response::{
     CasscfHessianResponseOutput, CasscfHessianResponseStep,
 };

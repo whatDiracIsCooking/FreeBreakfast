@@ -585,6 +585,8 @@ under it is refused, the stacks in no file. Under
 pair at a time, from `nevpt2_eigenvector_response`'s multipliers, adjoint
 and densities kept under `coupling_pairs`; under `every_pair` that
 step adds each state's gradient.
+`df_hessian` and `nevpt2_hessian_skeleton` take `CouplingPairs` for
+each pair's term (i) parts, at its kept multipliers and adjoint.
 Without them both run as today. A QD state's refusals come before the
 plan's other steps past the CASSCF, as the Hessian's. Each body is
 `fb_mcscf::nevpt2::cubic`'s, the step its wrapper

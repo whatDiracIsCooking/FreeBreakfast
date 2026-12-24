@@ -18,6 +18,7 @@ use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{derivative, exy, gradient, hessian_explicit};
 
 use super::body::{self, set_one_hot};
+use super::coupling::{self, CouplingPairs};
 use super::hessian_files::hessian_files;
 use super::tenants::{atoms, body_spans, hessian_least, layout_weights};
 use super::{TERMS, beside_qd, stack_columns};
@@ -35,6 +36,7 @@ use crate::steps::hessian::df::{DfHessian, DfHessianOutput};
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
+use crate::steps::nevpt2::hessian::eigenvector::{Nevpt2EigenvectorResponseStep, PairRequest};
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
@@ -60,8 +62,9 @@ impl Step<MainBus> for DfHessian<Casscf> {
         HessianShellStep,
         Option<CasscfResponseStep>,
         Option<Nevpt2ResponseStep>,
+        Option<Nevpt2EigenvectorResponseStep>,
     );
-    type Request = ();
+    type Request = CouplingPairs;
 
     fn slot(bus: &MainBus) -> &Slot<DfHessianOutput> {
         &bus.df_hessian
@@ -71,8 +74,17 @@ impl Step<MainBus> for DfHessian<Casscf> {
         Placement::AllGpus
     }
 
-    /// Its calls' least of the ERI buffer, the `tenants` module's.
+    /// Its calls' least of the ERI buffer, the `tenants` module's; at
+    /// [`CouplingPairs`] `nevpt2_eigenvector_response`'s
+    /// [`PairRequest::coupling_pairs`].
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
+        if on.requested().0 {
+            let pairs = PairRequest {
+                every_pair: false,
+                coupling_pairs: true,
+            };
+            on.request(Some(Nevpt2EigenvectorResponseStep), pairs);
+        }
         if let Some((device, pinned)) = hessian_least(shared, gpus) {
             on.bytes(EriStep, device, pinned);
         }
@@ -95,7 +107,8 @@ impl Step<MainBus> for DfHessian<Casscf> {
     /// [`hessian_explicit::fits`]', [`exy::fits`]' and at a state average
     /// [`gradient::lagrangian_fits`]' (a basis past the derivative kernels
     /// and a set `[eri] mem_per_gpu` under a call's least, naming the
-    /// key); the store and its partner past the host cap.
+    /// key); the store and its partner past the host cap; at
+    /// [`CouplingPairs`] beside no QD `[nevpt2]` or with dynamic weights.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<DfHessianOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
@@ -170,7 +183,7 @@ impl Step<MainBus> for DfHessian<Casscf> {
             (true, false) => one.map(|len| r * len),
             (true, true) => one,
         };
-        let out = DfHessianOutput {
+        let mut out = DfHessianOutput {
             terms: budget.heap(TERMS.len() * n3 * n3),
             w_pq: budget.heap(q * q),
             densities: budget.heap(2 * n * n),
@@ -192,6 +205,11 @@ impl Step<MainBus> for DfHessian<Casscf> {
             atoms: most,
             ..DfHessianOutput::empty(budget)
         };
+        // At the request every pair's parts beside the state's.
+        if budget.request::<CouplingPairs>().0 {
+            coupling::refused(qd, dynamic)?;
+            out.coupling = Some(coupling::new(budget, &out, every, (count, dim * r)));
+        }
         // A load of every root's stacks where they are held, not walked.
         files::check_kept::<Self>(&out, shared)?;
         Ok(out)
@@ -235,6 +253,8 @@ impl Step<MainBus> for DfHessian<Casscf> {
     /// `integrals`, `derivative`, `field`, `explicit` and `connection`, a
     /// state average's root's `explicit` holding `z_c`, `connection` and
     /// `z_o`, and beside a QD `[nevpt2]` `zeta`.
+    /// At [`CouplingPairs`] each pair's parts first, the `coupling`
+    /// module's.
     ///
     /// # Errors
     /// `Numerical` for a pair of equal weights under 1e-8 hartree apart
