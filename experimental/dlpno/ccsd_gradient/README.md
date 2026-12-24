@@ -55,7 +55,7 @@ the forward is `../ccsd`'s, or `../mp2`'s through `../mp2_gradient`.
 | `energy` | the strong pairs' energies' partials, the Λ equations' right-hand side among them, and the weak pairs' amplitudes backwards | an exact stencil for the first, four-point differences for the second, seeded | #6215 |
 | `orbitals` | the orbital stage backwards, over all three transformations, to `mp2_gradient`'s `FrozenAdjoint` | differences of `frozen`'s orbital stage at converged LMOs, argument by argument; equality with `mp2_gradient`'s without the like-index sets | #6217 |
 | `crude` | the dropped pairs' energy and its derivative | equality with `classify`'s; four-point differences of it in every argument; zeros with no pair dropped | #6219 |
-| `residual` | the whole residual's transpose, and its integrals' adjoints | four-point differences of `Equations::residual`, seeded | #6221 |
+| `residual` | the whole residual's transpose, and the adjoint of everything it reads, each undressed set's to a sink | four-point differences of `Equations::residual`, seeded, input by input, on `tests/common/`'s system, h2o and h2o_dimer | #6221 |
 | `lambda` | the Λ equations in the pair spaces | differences of the re-solved strong energy; a solve with a source | #6223 |
 | `pairs` | the pair stage backwards | differences of `frozen`'s pair stage, which the PNO response left out fails | #6225 |
 | `gradient` | the whole, with its terms by name | the two gates; the translation sum rule | #6227 |
