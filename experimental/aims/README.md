@@ -222,6 +222,15 @@ adiabatic and diabatic populations, and `Wavepacket::autocorrelation` is
 a point, and a grid over `grid::MEMORY_CAP`, 4 GiB, is refused with its size
 before anything is allocated.
 
+`Wavepacket::with_field(dipole, pulse)` propagates under a light pulse (#6829):
+the potential is `W(r) − dipole × ε(t)`, `dipole` one symmetric N × N matrix in
+the diabatic basis at every r (Condon) and `ε` a `field::Pulse`, a carrier of
+one frequency under a constant or a sin² envelope. Each potential step takes `ε`
+at its midpoint, which keeps the split's second order. The adiabatic states and
+the energy a `Snapshot` reports stay the field-free model's. It takes no more
+memory, but while `ε` changes every step makes the potential's exponential again
+at every point.
+
 Its checks and timings: `measurements.md`, "The linear-vibronic model and the grid".
 
 ## Pyrazine on the grid (`bath grid`, `models/pyrazine.toml`)

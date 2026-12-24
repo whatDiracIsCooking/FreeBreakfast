@@ -36,6 +36,8 @@ interval are each held to an identity or an order by a test.
 | 3 oscillators after one period, 32 and 64 steps: distance from the start | 6.176e-2, 1.525e-2 (ratio 4.05) | 1 % of the splitting error's closed form, 6.167e-2 and 1.524e-2 |
 | 4 oscillators, the same | 1.0860e-1, 2.6805e-2 (ratio 4.05) | 1 % of 1.0851e-1 and 2.6797e-2 |
 | 3 states on 3 axes and 2 on 4, uncoupled axes: populations, moments, energy, autocorrelation against the axes alone | within the bar | 1e-10 |
+| A static field on two flat surfaces 0.02 apart, `V` = 0.008, 200 steps of 5: upper population (up to 0.39) against Rabi's formula | 3.0e-14 | 1e-10 |
+| The wide cut under a resonant sin² pulse over 200: upper population at dt = 4, 2, 1 | 0.13009, 0.13065, 0.13079: ratio of the changes 3.99 | 3.5 to 4.5 |
 
 Two states on four axes, one run of 4 threads on a container shared with other
 builds (load 8 on 4 cores, so an upper bound, and no measure of the scaling):
