@@ -201,21 +201,21 @@ impl Terms {
 }
 
 /// What every chunk reads.
-struct Walk<'a> {
-    grid: &'a MolecularGrid,
-    riding: &'a [Riding],
-    volumes: &'a [f64],
-    atom_of: Vec<usize>,
-    ao: Ao<'a>,
-    dm: &'a [f64],
-    functional: Functional,
+pub(crate) struct Walk<'a> {
+    pub(crate) grid: &'a MolecularGrid,
+    pub(crate) riding: &'a [Riding],
+    pub(crate) volumes: &'a [f64],
+    pub(crate) atom_of: Vec<usize>,
+    pub(crate) ao: Ao<'a>,
+    pub(crate) dm: &'a [f64],
+    pub(crate) functional: Functional,
 }
 
 /// The change of the density at a chunk's points.
-struct Change {
-    rho: Vec<f64>,
+pub(crate) struct Change {
+    pub(crate) rho: Vec<f64>,
     /// Of ∇ρ; empty for an LDA.
-    grad: Vec<[f64; 3]>,
+    pub(crate) grad: Vec<[f64; 3]>,
 }
 
 impl Change {
@@ -397,7 +397,7 @@ impl Walk<'_> {
 
     /// The density's change at a chunk's `n` points along each nuclear
     /// coordinate, through the AOs on that nucleus alone.
-    fn density_changes(&self, values: &[f64], phi_d: &[f64], n: usize) -> Vec<Change> {
+    pub(crate) fn density_changes(&self, values: &[f64], phi_d: &[f64], n: usize) -> Vec<Change> {
         let (nao, gga) = (self.ao.nao(), order(self.functional) > 0);
         let column = |mu: usize, c: usize| &values[n * (mu + nao * c)..][..n];
         let mut out: Vec<Change> = (0..3 * self.grid.nuclei.len())
@@ -434,7 +434,13 @@ impl Walk<'_> {
 
     /// `M^k`, column-major `nao × nao`, of a chunk's points, `wv` their
     /// `w vrho` and `wu` their `w u` (empty for an LDA).
-    fn ao_change(&self, values: &[f64], k: usize, wv: &[f64], wu: &[[f64; 3]]) -> Vec<f64> {
+    pub(crate) fn ao_change(
+        &self,
+        values: &[f64],
+        k: usize,
+        wv: &[f64],
+        wu: &[[f64; 3]],
+    ) -> Vec<f64> {
         let (n, nao) = (wv.len(), self.ao.nao());
         let column = |mu: usize, c: usize| &values[n * (mu + nao * c)..][..n];
         let gga = !wu.is_empty();
