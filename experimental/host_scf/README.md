@@ -395,6 +395,7 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `jk_derivative` | Their nuclear derivatives as matrices, at a fixed density | #6052 |
 | `rhf` | The closed-shell DF-RHF | #5661 |
 | `rhf_gradient` | The nuclear gradient of the DF-RHF | #5678 |
+| `two_electron_hessian` | The fitted J and K energies' second nuclear derivatives at a fixed density | #6051 |
 | `uhf` | The open-shell DF-UHF | #5677 |
 | `uhf_gradient` | The nuclear gradient of the DF-UHF | #5680 |
 | `hook` | The Fock hook, and its term of the gradient | #5662, #5679 |
@@ -841,6 +842,45 @@ At an exchange fraction (#5885), the same two bars, `rhf_gradient.py`'s
 
 `tests/common/mod.rs` holds what the gradients' tests share: the displaced
 molecule, the central difference and the invariances.
+
+### `two_electron_hessian`
+
+`two_electron_hessian(basis, aux, fit, density, exchange)`: the `3N × 3N`
+second derivatives of `½ tr(D J[D])` and `−(x/4) tr(D K[D])` with `D`'s
+elements held fixed, `x` any fraction of exact exchange, apart in a
+`TwoElectronHessian { coulomb, exchange }`, the second signed and scaled as
+it adds. At `x = 0` it is zero and nothing of it is built.
+
+**How.** Each energy is one quadratic form `½ s ⟨A, M⁻¹ A⟩` of
+`A = (P|μν)` over `M = (P|Q)`, so with `C = M⁻¹ A` and `G_x = A_x − M_x C`
+
+```text
+E_xy = s ⟨C, A_xy⟩ − ½ s ⟨C, M_xy C⟩ + s ⟨G_x, M⁻¹ G_y⟩
+```
+
+The first two terms are `rhf_gradient`'s own `Γ` and `Ω` against the second
+derivatives (`three_center_hessian`, `fb-integrals-host`'s
+`metric_hessian`); the third, with `W_x = L⁻¹ G_x`, is the Gram matrix of
+the first ones, the fitting coefficients' response included. The exchange
+holds all `3N` tensors `W_x`, 13 MB on formaldehyde; the Coulomb part
+`naux` numbers a coordinate.
+
+**The checks** (`tests/two_electron_hessian.rs`; a seeded random symmetric
+`D`, `x` = 1 and 0.2; the reference is the five-point difference of
+`rhf_gradient`'s Coulomb and exchange terms, the fit rebuilt at each
+geometry, h = 1e-3 bohr). The bars are `jk_derivative`'s, with one factor of
+the steepest orbital shell's `‖∇φ‖` for the gradient's rounding.
+
+| Check (Coulomb; exchange at `x` = 1; at 0.2) | Bar | Largest seen |
+|-------|-----|--------------|
+| vs the difference, water | 4.8e-8; 1.6e-8; 3.2e-9 | 1.1e-10; 3.3e-11; 6.5e-12 |
+| the same, formaldehyde | 5.4e-8; 3.0e-8; 6.1e-9 | 8.3e-11; 6.5e-11; 1.3e-11 |
+| the same, H2S | 2.1e-7; 7.4e-8; 1.5e-8 | 4.1e-10; 1.7e-10; 3.5e-11 |
+| asymmetry, the three molecules | 5.5e-12; 2.1e-12; 4.2e-13 | 8.9e-16; 2.5e-13; 5.6e-14 |
+| rows' sums over the atoms | 5.5e-12; 2.1e-12; 4.2e-13 | 3.3e-14; 3.7e-13; 1.3e-13 |
+
+The bars are per molecule; the last two rows give the tightest. The largest
+elements are 7.8 to 13 (Coulomb) and 3.4 to 8.9 (exchange at `x` = 1).
 
 ### `uhf`
 
