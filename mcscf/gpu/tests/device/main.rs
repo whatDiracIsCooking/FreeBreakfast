@@ -116,6 +116,7 @@ mod nevpt2_cubic_qd_equal_b_shares_device;
 mod nevpt2_cubic_qd_equal_couplings_device;
 mod nevpt2_cubic_qd_equal_point_device;
 mod nevpt2_cubic_qd_equal_responses_device;
+mod nevpt2_cubic_qd_equal_share_device;
 mod nevpt2_cubic_qd_equal_skeleton_device;
 mod nevpt2_cubic_qd_equal_straight_device;
 mod nevpt2_cubic_qd_equal_zc_device;
