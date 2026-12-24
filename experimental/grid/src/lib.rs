@@ -125,6 +125,10 @@ pub mod ks_excitations;
 /// Kohn-Sham SCF: TDA and full TDDFT, dense over both spins' pairs.
 pub mod uks_excitations;
 
+/// Grimme's D3 dispersion energy with Becke-Johnson damping, of the nuclei
+/// alone.
+pub mod dispersion;
+
 /// The inputs of the unit tests, the ones `tests/` takes.
 #[cfg(test)]
 #[path = "../tests/common/fixed_density.rs"]
