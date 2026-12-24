@@ -106,15 +106,7 @@ pub fn contract_product(
     c: &[f64],
 ) -> Gradient {
     let n = basis.nao_sphe() as usize;
-    let d = |mu: usize, nu: usize| density[mu + n * nu];
-    contract(basis, aux, aux_atoms, |mu, nu| {
-        let weight = if mu == nu {
-            d(mu, mu)
-        } else {
-            d(mu, nu) + d(nu, mu)
-        };
-        (weight, c)
-    })
+    contract(basis, aux, aux_atoms, product_rows(density, n, c))
 }
 
 /// `Σ_k,P Γ_kP ∂(k|P)/∂R` over the packed pairs `k = lower_index(μ, ν)`,
@@ -141,10 +133,36 @@ pub fn contract_gamma(
     gamma: &[f64],
 ) -> Gradient {
     let naux = aux.nao_sphe() as usize;
-    contract(basis, aux, aux_atoms, |mu, nu| {
+    contract(basis, aux, aux_atoms, packed_rows(gamma, naux))
+}
+
+/// The product form's `Γ_kP = s row[P]`, `(s, row)` per `(μ, ν)`, `ν <= μ`:
+/// `D_μν + D_νμ` (`D_μμ` on the diagonal) and `c`.
+pub(crate) fn product_rows<'g>(
+    density: &'g [f64],
+    n: usize,
+    c: &'g [f64],
+) -> impl Fn(usize, usize) -> (f64, &'g [f64]) + Sync {
+    let d = move |mu: usize, nu: usize| density[mu + n * nu];
+    move |mu, nu| {
+        let weight = if mu == nu {
+            d(mu, mu)
+        } else {
+            d(mu, nu) + d(nu, mu)
+        };
+        (weight, c)
+    }
+}
+
+/// A packed `gamma`'s rows, as [`product_rows`] gives the product form's.
+pub(crate) fn packed_rows<'g>(
+    gamma: &'g [f64],
+    naux: usize,
+) -> impl Fn(usize, usize) -> (f64, &'g [f64]) + Sync {
+    move |mu, nu| {
         let k = lower_index(mu, nu);
         (1.0, &gamma[k * naux..(k + 1) * naux])
-    })
+    }
 }
 
 /// One past the highest atom `aux_atoms` names, 0 for none.
@@ -269,7 +287,8 @@ pub(crate) struct Expansions<'e> {
 }
 
 impl Expansions<'_> {
-    /// `E^(ij)_t` on axis `k`, `i <= la + up`, `j <= lb + up`.
+    /// `E^(ij)_t` on axis `k`, `i <= la + up`, `j <= lb + up`,
+    /// `t <= la + lb + 2 up`; 0 past `t = i + j`.
     pub(crate) fn at(&self, k: usize, i: usize, j: usize, t: usize) -> f64 {
         self.e[k * self.axis + (i * self.db + j) * self.d + t]
     }
