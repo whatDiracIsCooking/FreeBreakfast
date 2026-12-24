@@ -55,7 +55,7 @@ cc-pVDZ (`notes/dlu.md`, HBr +3.07e-5): 7e-8 of HI's shift. The DLU
 gradient's error grows from HBr to HI, 1.4e-7 to 3.3e-6 hartree/bohr, so
 cc-pVDZ's trend (water 1.21e-5, H2S 3.73e-6, HBr 2.69e-7, shrinking as
 the heavy atom dominates) does not continue to I; still under a ~1e-5
-hartree/bohr gradient tolerance by a factor 3. Not explained here.
+hartree/bohr gradient tolerance by a factor 3. `notes/heavy6.md` explains it.
 
 The tree's `x2c_gradient` agrees with PySCF's committed gradient to
 2.3e-9 (HBr) and 3.8e-10 (HI), the 1e-9 rounding of the committed values,

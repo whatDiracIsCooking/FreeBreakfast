@@ -1,13 +1,15 @@
 # relativistic — spin-free X2C and spin-orbit coupling, on the host
 
-The relativistic milestones' prototypes (103 and 107): the spin-free
+The relativistic milestones' prototypes (103, 107 and 122): the spin-free
 exact two-component (X2C) one-electron Hamiltonian, its diagonal local
 unitary (DLU) approximation and their nuclear gradients and the DLU's
 Hessian, a Gaussian nucleus, the spin-orbit couplings (one- and
 two-electron, atomic mean-field, and under the X2C picture change), the
 spin-orbit states and the nuclear gradient of a coupling and of a level,
-the picture-changed dipole and field gradient, and the atomic spin-free
-two-electron picture-change correction. Plain Rust over the rebuild's device-free crates
+the picture-changed dipole and field gradient, the atomic spin-free
+two-electron picture-change correction, spin-orbit coupling in a
+two-component SCF, and the couplings' gradient over orbitals shared by
+singlets and triplets. Plain Rust over the rebuild's device-free crates
 (`fb-core`, `fb-basis`, `fb-io`, `fb-integrals-host`, `fb-stamps`), with
 faer for the dense eigenproblems: no GPU, no kernel library, no CMake
 target. Every module is checked against a committed PySCF reference.
@@ -16,7 +18,7 @@ A cargo package of its own outside the workspace (`fb-relativistic`), so
 neither gate builds it. It is developed in the `gpu-combined` cloud
 environment (`devtools/gpu-combined.sh`), which carries cargo and PySCF.
 
-## The verdict (#5461, #5655)
+## The verdict (#5461, #5655, #6181)
 
 Every prototype met its bar or, where a bar as written could not be met,
 the note says why and what holds instead; the measurements below say what
@@ -27,7 +29,10 @@ stamps, and a `[soc]` step whose default operator is AMFI. Milestone
 states, X2C-AMFI as the `[soc]` operator under the relativistic core
 Hamiltonian, the nuclear gradient of a coupling and of a level, and the
 picture-changed field gradient; the two-electron scalar correction is
-not ported. Every number in this section is quoted from the module's
+not ported. Milestone 122's is in [its own section](#milestone-122-what-is-new):
+it adds the CASSCF averaged over two spins with its couplings' gradient and
+the two-component SCF with its gradient, and needs no port for the Gaussian
+nucleus' derivatives. Every number in this section is quoted from the module's
 `notes/<module>.md`; none is new. Times are the cloud container's (4
 cores shared with sibling agents, no GPU, PySCF on 2 threads), `cargo
 test` in debug unless marked.
@@ -70,6 +75,31 @@ test` in debug unless marked.
 | [`scalar2e`](notes/scalar2e.md) | the three classes and their J, J^bra, K vs PySCF, of the largest element | 1e-10 | 8.1e-14 (S's `(SS\|LL)` J) | 19.3 s; PySCF's I 197.5 s |
 | [`amf_x2c`](notes/amf_x2c.md) | `ΔG` vs numpy; the rate `c × 10` over `c × 100` | 1e-8; 100 ± 5 | 2.4e-13 (I); 99.964 (S) | I 60.0 s |
 | its molecule (#5654) | `Δ` vs the assembly; `E[h+Δ] − E[h]` over `⟨D, Δ⟩` | 1e-12; 1 ± 0.05 | 2.4e-13 (HI); 0.999991 (water) | 1 min 49 s |
+| **Milestone 122** | | | | |
+| [`spinor_x2c`](notes/spinor_x2c.md) | two-component `h` vs PySCF's `GHF.x2c1e`; `pV×p = 0` vs `x2c`; time reversal | 1e-8; 1e-10; 1e-12 | 2.1e-12 (HI, Gaussian); 3.5e-11 (HI, Gaussian); 1.1e-15 | 5 s |
+| [`spinor_dlu`](notes/spinor_dlu.md) | `h` vs numpy from PySCF's atoms, bare; screened; time reversal | 1e-8; 1e-8; 1e-12 | 3.1e-12 (HI); 7.0e-15 (HBr); 4.6e-16 | 3 s |
+| [`spinor_dlu_gradient`](notes/spinor_dlu_gradient.md) | vs a central difference, bare or screened; spin-free vs `dlu_gradient` | 1e-7; 1e-11 | 2.2e-10 (HI); 1.1e-16 | 23 s |
+| [`spinor_jk`](notes/spinor_jk.md) | fitted J and K of a complex density vs PySCF; a closed-shell pair vs `host_scf` | 1e-10; 1e-13 | 1.4e-13 (water, K); 0 | 35 s |
+| [`ghf`](notes/ghf.md) | the energy vs PySCF's GHF; the worst spinor energy; Kramers pairs | 1e-8; 1e-6; 1e-8 hartree | 2.0e-9 (HI); 4.7e-8 (HI); 2.4e-10 | 27–51 s |
+| the same on TlH | the energy vs PySCF | none | 2.6e-6: the set's conditioning, not the SCF's | by hand |
+| [`ghf_gradient`](notes/ghf_gradient.md) | vs a difference of the energy; spin-free core vs `rhf_gradient`; two-electron part at a random density | 1e-6; 1e-9; 1e-7 | 5.3e-7 (HI); 1.0e-11; 7.2e-11 | 170–483 s; HI by hand, 27 min |
+| its sum rules | translation; rotation, formaldehyde and HBr, of the largest element | 1e-8 | 4e-11; 3.7e-9 | |
+| its rotation sum on HI | in hartree, **not** of the largest element, where it misses 1e-8 at 3.2e-7: rounding in `spinor_dlu`'s atom solve, not the gradient | 1e-8 hartree | 6.2e-10 hartree | by hand |
+| [`spinor_ci`](notes/spinor_ci.md) | every level vs a Fock-space matrix, HBr | 1e-10 hartree | 8.6e-12 | 0.3 s |
+| [`spinor_heavy`](notes/spinor_heavy.md) (no module) | vs PySCF's GHF: the ²P splittings of Br and I; of Tl; HBr's energies; its spinor energies | 0.5 cm⁻¹; 0.5 cm⁻¹; 1e-8; 1e-6 hartree | 5.4e-4; 4.6e-2; 7.7e-10; 1.7e-8 | 102–155 s; Tl by hand, 13 min |
+| its HI, TlH, AuH | the energies vs PySCF | none | 5.5e-8; 8.9e-5; 1.1e-4: over the molecular decoupling, a different amount at each distance | by hand, 52 min |
+| [`sa_harness`](notes/sa_harness.md) (no module) | SA-CASSCF points over two singlets and two triplets: the gradient's norm; the differenced `dE_I/dt` vs PySCF's | 1e-10; 1e-6 | 2.2e-13; 1.0e-8 | 206 s a write |
+| [`sa_response`](notes/sa_response.md) (no module) | the forward responses vs the harness, `dC/dt`, `dc_I/dt`, `dE_I/dt`; transposed vs forward | 1e-6; 1e-9 | 1.1e-10, 4.5e-10, 4.5e-8; 1.4e-11 | 160 s a write |
+| [`soc_sa_tangent`](notes/soc_sa_tangent.md) | (a) vs the harness' totals: couplings; levels | 1e-6 | 3.4e-10; 1.0e-8 | 2.7 s |
+| [`soc_sa_adjoint`](notes/soc_sa_adjoint.md) | (b) vs the tangent, `T + V`; the rotation sum rule | 1e-8 | 2.0e-11; 3.0e-11 | 6.4 s with the next; `--adjoint` 49 s |
+| its DLU core and X2C-AMFI (#6180) | (a) the tangent vs the totals; (b) vs the tangent | 1e-6; 1e-8 | 9.4e-8; 6.8e-9 (the lowest level; the couplings 2.7e-10) | |
+| [`gaussian_nucleus_gradient`](notes/gaussian_nucleus_gradient.md) | V and `p·Vp` vs a central difference; the point limit | 1e-7; 1e-11 | 5.3e-10; 4.8e-15 | 10.2 s |
+| [`gaussian_nucleus_hessian`](notes/gaussian_nucleus_hessian.md) | vs the second difference; the point limit | 1e-6; 1e-10 | 5.4e-9; 6.4e-13 (both HBr) | 53 s |
+| [`dlu_gaussian_derivatives`](notes/dlu_gaussian_derivatives.md) | the DLU gradient; its Hessian; both vs a difference | 1e-7; 1e-6 | 1.4e-10; 1.1e-12 (both HBr) | 4–5 s |
+| [`heavy6`](notes/heavy6.md) (no module) | TlH, AuH: `p·Vp`, `pV×p`; `x2c`, `dlu`; `dlu_gradient` vs the difference | 1e-10; 1e-8; 1e-7 | 1.3e-12; 6.5e-12; 3.7e-10 | 149 s |
+| [`so2e`](notes/so2e.md)'s `contract` (#6163) | vs `one_center`; a synthetic atom with f shells vs PySCF | 1e-13; 1e-10 | 3.9e-15; 2.3e-15 | I 39.5 s → 0.75 s, 3.5 GB → 17 MB |
+| [`x2c_amfi`](notes/x2c_amfi.md) on Au and Tl (#6168) | the blocks vs numpy | 1e-8 | 7.1e-10 (Au); 3.3e-10 (Tl) | 1.2 s, 1.0 s a block |
+| [`x2c`](notes/x2c.md), [`dlu`](notes/dlu.md) on Au and Tl (#6427) | molecular X2C; `AtomicX`; `Dlu`, vs PySCF | 1e-8 | 1.4e-9; 3.3e-12; 1.5e-12 | |
 
 The relativistic shift these are for (`notes/x2c.md`, RHF in contracted
 cc-pVDZ): −0.048663 hartree for water, −0.960149 for H2S and −24.656749
@@ -143,7 +173,8 @@ x2c-SVPall, point nuclei, as the cc-pVDZ table above):
 The DLU gradient's error grows from HBr to HI, 1.4e-7 to 3.3e-6
 hartree/bohr, so cc-pVDZ's trend (water 1.21e-5, H2S 3.73e-6, HBr 2.69e-7)
 does not continue to I; still under a ~1e-5 hartree/bohr gradient
-tolerance by a factor 3. **Not explained** (#5637). In release the DLU
+tolerance by a factor 3. #6167 explains it: HBr's is a cancellation
+([below](#milestone-122-what-is-new)). In release the DLU
 pair took 15.8 ms against `x2c_gradient`'s 28.2 ms (HBr, N 81) and
 31.6 ms against 70.9 ms (HI, N 112). The DLU Hessian
 (`notes/dlu_hessian.md`, release) took 7.9, 17.4 and 28.4 ms for water,
@@ -190,8 +221,9 @@ field removes 10.0 % and 7.0 %, so Boettger's Br 4p factor, milestone
 103's open question, screens too little, by about half. Against
 experiment the X2C-AMFI splittings are 18 % (Br) and 27 % (I) low: a
 CASCI(5,3) in nonrelativistic orbitals and a double-zeta set miss the p
-shell's relaxation under spin-orbit coupling; the comparison between
-operators in the same states is what the table is for. The spin-orbit
+shell's relaxation under spin-orbit coupling (#6178 bears it out,
+[below](#milestone-122-what-is-new)); the comparison between operators in
+the same states is what the table is for. The spin-orbit
 levels themselves (`notes/state_interaction.md`) keep Hund's case (c):
 the ³Π spread Ω = 2 to the 0⁺ level is 2366 cm⁻¹ for HBr (cc-pVDZ
 contracted, bare Breit–Pauli) and 4638.5 for HI (uncontracted).
@@ -240,6 +272,182 @@ within what the three-point fit resolves. For Br⁻ (uncontracted cc-pVDZ)
 the first-order correction moves the X2C energy 0.442 of the 0.523
 hartree to the four-component DHF; 0.081 remains.
 
+### Milestone 122: what is new
+
+Three things: spin-orbit coupling inside the SCF, the couplings' gradient
+over orbitals shared by singlets and triplets, and the reach to the 6th row
+and to a finite nucleus' derivatives. The decisions, each with its number:
+
+| Question | Answer |
+|----------|--------|
+| Is spin-orbit coupling in the SCF worth a port, and from which element on? | **Yes** (#6668, #6670 and #6671). For the ²P splitting from Br, the lightest tested; for a closed-shell bond from the 6th row (`notes/spinor_heavy.md`) |
+| Which contraction does it need? | x2c-SVPall-2c, used contracted: uncontracting it moves the SCF's splittings from 3738.2 to 3750.1 cm⁻¹ (Br), 7736.2 to 7807.4 (I) and 7711.7 to 7553.5 (Tl). The spin-free x2c-SVPall contraction was not run (`notes/spinor_heavy.md`) |
+| Is the couplings' gradient over shared orbitals ready to port? | **Yes**, in three steps (#6462 to #6464): `fb-mcscf` has the solve for one spin and needs a CI sector a spin |
+| Do the X2C operators get a `[soc]` gradient? | **Yes**, X2C-AMFI under the DLU: its total derivative is now checked |
+| Do the Gaussian nucleus' derivatives matter? | **No** for a geometry or a frequency through I: 1.35e-5 bohr and 0.005 cm⁻¹ on HI (`notes/dlu_gaussian_derivatives.md`). No port of their own |
+| How far into the 6th row does the DLU gradient hold? | To Tl. Plan with 1e-5 hartree/bohr for HBr, HI and TlH, and **5e-5 for AuH**, past a 1e-5 tolerance (`notes/heavy6.md`) |
+
+**Spin-orbit coupling in the SCF** (`spinor_x2c`, `spinor_dlu`, `spinor_jk`,
+`ghf`, `spinor_ci`, `ghf_gradient`). A general Hartree–Fock over complex
+spinors, on the two-component X2C Hamiltonian decoupled atom by atom and
+screened by the X2C-AMFI blocks.
+
+- **No Kramers restriction is needed** for closed shells with a wide gap:
+  from an even guess the density's time-reversal-odd part is at most
+  3.4e-9, and a polarized guess reaches the same energy within 4.3e-11
+  hartree (`notes/ghf.md`).
+- **The cost over an RHF** is one Coulomb and six exchange builds an
+  iteration (`notes/spinor_jk.md`). On TlH, 94 functions, the 15 Fock builds
+  took 3.0–6.7 s beside 276–319 s for the fit, `h` and the RHF, in debug
+  (`notes/ghf.md`).
+- **The atom-by-atom decoupling** moves an element of `h` by at most
+  4.6e-4 (HBr), 1.2e-3 (HI) and 4.5e-3 hartree (TlH)
+  (`notes/spinor_dlu.md`).
+- **Its gradient is exact for its energy** to 5.3e-7 of the largest element
+  (HI), bare or screened. Followed to zero in x2c-SVPall-2c, it puts r_e at
+  3.0290 bohr bare and 3.0284 screened for HI (1.6029 and 1.6025 Å), and at
+  3.5159 and 3.5203 for TlH (1.8605 and 1.8629 Å)
+  (`notes/ghf_gradient.md`). The energy fits below give 3.0289 and 3.0282,
+  3.5158 and 3.5219 (`notes/spinor_heavy.md`): bare the same to 1e-4 bohr,
+  screened not for TlH. The likely source is the screening's density, the
+  nonrelativistic SAD in `tests/ghf_gradient.rs` and the atom's own spin-free
+  X2C run in the fits: the first screens too little in the contracted 2c set
+  (3.6 % against 4.6 % for Tl 6p, `notes/x2c_amfi.md`). Not tested by
+  exchanging the two.
+- **The Hamiltonian is not quite rotation invariant.** An atom's `X` and `R`
+  should be `a + b L·σ` between two shells of one l. `spinor_dlu` solves the
+  atom as one matrix, and rounding leaves I's off that by 2.6e-7 and 6.8e-7.
+  HI's energy then depends on its orientation, by 6.2e-10 hartree in the
+  gradient's rotation sum; with `X` and `R` projected it is 2.2e-14
+  (`notes/ghf_gradient.md`).
+
+**The first order against the SCF** (`notes/spinor_heavy.md`; the ²P
+splitting, cm⁻¹, screened, x2c-SVPall-2c uncontracted, the first order in
+spin-free X2C orbitals):
+
+| | first order | SCF | experiment |
+|---|---|---|---|
+| Br | 3279.2 | 3750.1 | 3685.24 |
+| I | 6664.2 | 7807.4 | 7603.15 |
+| Tl | 4855.6 | 7553.5 | 7792.7 |
+
+The first order is 11 %, 12 % and 38 % low; the SCF is within 2 %, 3 % and
+3 %, with no correlation and double-zeta sets, so the agreement is no bar.
+**Most of what the first order misses is not higher order.** It is the
+orbitals' response, linear in the coupling, which a first order with response
+would carry. What is left for the SCF alone is 2 %, 5 % and 20 % of the
+first-order splitting for Br, I and Tl. In uncontracted cc-pVDZ, Br's
+two numbers are 18.9 and 17.5 cm⁻¹ above the milestone's trial: the error of
+a fitting set made for the contracted functions. I's are within 2.9 of it.
+
+**Closed-shell hydrides**, x2c-SVPall-2c contracted, screened, against the
+spin-free X2C (the cubic through four energies 0.05 bohr apart; PySCF's
+numbers, over the molecule's decoupling):
+
+| | HBr | HI | AuH | TlH |
+|---|---|---|---|---|
+| r_e, bohr | 2.6552 | 3.0282 | 2.9359 | 3.5219 |
+| Δr_e, bohr | +0.0008 | +0.0049 | −0.0233 | −0.0534 |
+| Δk | −0.3 % | −1.6 % | +0.3 % | +2.7 % |
+| energy lowering, hartree | 0.04444 | 1.10475 | 17.84871 | 21.56031 |
+| atom by atom, its error in r_e, bohr | 4.3e-5 | 8.3e-5 | −2.3e-4 | 8.9e-5 |
+| atom by atom, its error in the energy, hartree | 2.8e-5 | 2.7e-5 | 9.6e-6 | 9.9e-6 |
+
+The first order gives a closed shell none of this. The lowering is nearly all
+the core's. **For a heavy molecule's geometry the atom-by-atom decoupling is
+the one to use**: its error is at least fourteen times below what coupling does
+to the same r_e or k (five times for AuH's k), and an atom's `X` and `R` are
+the same at every distance. The crate's molecular energies are off PySCF's
+by up to 8.9e-5 (TlH) and 1.1e-4 hartree (AuH), differently at each
+distance, which puts TlH's k at 0.0581 for 0.0816. The likely cause is
+rounding at `cond(S)` = 4e12; it was not isolated (#6665).
+
+**The orbitals matter before any of that** (`notes/x2c_amfi.md`, the
+one-electron X2C splitting `(2l + 1) ζ / 2`, cm⁻¹). The second round's table
+used nonrelativistic ones:
+
+| Shell | nonrelativistic orbitals | spin-free X2C orbitals | the mean field removes, nonrelativistic / X2C orbitals |
+|-------|------|------|------|
+| Br 4p, x2c-SVPall uncontracted | 3377.9 | 3651.9 | 10.1 % / 9.7 % |
+| I 5p, x2c-SVPall uncontracted | 5970.5 | 7247.2 | 7.0 % / 6.4 % |
+| Tl 6p, x2c-SVPall-2c uncontracted | 3328.1 | 5274.6 | 5.3 % / 4.3 % |
+| Tl 6p, contracted | 8935.2 | 5294.0 | 4.4 % / 3.6 % |
+| Au 5d, x2c-SVPall-2c uncontracted | 13465.6 | 14032.2 | 17.6 % / 16.9 % |
+| Au 5d, contracted | 17653.1 | 14212.4 | 16.1 % / 15.6 % |
+
+(At a nonrelativistic density.) **To first order**, then: relativistic
+orbitals are not optional in the 6th row (+58 % on Tl), and with them the
+contracted 2c set agrees with the uncontracted one (5294.0 against 5274.6),
+where nonrelativistic orbitals in it are far off (8935.2). The p
+shells' screening keeps falling with Z, a little slower than 1/Z; a d
+shell's does not follow it. In the contracted 2c set the blocks want an X2C
+density: a nonrelativistic one screens 1 to 2 points too little.
+
+**Couplings over shared orbitals** (`soc_sa_tangent`, `soc_sa_adjoint`).
+SA-CASSCF(4,3) over two singlets and two triplets of formaldehyde and
+thioformaldehyde. One Z-vector solve gives the whole gradient of a coupling
+or a level, as over the CASCI in RHF orbitals. The scalar's own pieces do not
+know which orbitals they are over; only the solve changes. The core
+Hamiltonian enters by the solve and by its derivative alone, so the DLU's
+takes the place of `∂T + ∂V`. On thioformaldehyde, AMFI over `T + V` against
+X2C-AMFI over the DLU (`notes/soc_sa_adjoint.md`):
+
+| | (S₀, T₁), `T + V` | DLU | (S₁, T₂), `T + V` | DLU |
+|---|---|---|---|---|
+| coupling, cm⁻¹ | 171.27 | 168.73 | 164.68 | 162.18 |
+| `dSOC/dR`, C along x, cm⁻¹/bohr | −13.34 | −13.04 | −16.95 | −16.61 |
+
+The coupling falls by 1.5 % and the gradient's norm by 2.3 % and 1.9 %; the
+missing two-electron term matters far more (215.15 and 204.49 cm⁻¹ without
+it). `notes/soc_sa_adjoint.md` maps the solve onto `fb-mcscf`'s Z-vector
+term by term and lists the five things that lacks for two spins.
+
+**The DLU in the 6th row** (`notes/heavy6.md`; contracted x2c-SVPall, as the
+HBr and HI table above):
+
+| Molecule | relativistic RHF shift | ΔE `Dlu` | max \|Δg\| `Dlu` at r_e | \|Δg\| to plan with |
+|----------|------|------|------|------|
+| HBr | −46.334818 | +2.78e-5 | 1.41e-7 | 1e-5 |
+| HI | −387.509274 | +2.73e-5 | 3.34e-6 | 1e-5 |
+| TlH | −3928.671089 | +9.0e-6 | 6.1e-8 | 1e-5 |
+| AuH | −3481.601087 | +7.2e-6 | 3.47e-5 | 5e-5 |
+
+This settles the second round's open question. The error does not follow Z.
+It is the slope of the decoupling's energy error along the bond, and that
+passes through zero close to HBr's and TlH's bond lengths: 0.3 bohr either
+side of r_e HBr's is 1e-5, as large as HI's. So the small numbers at r_e are
+cancellations. AuH's is not near a zero.
+
+**The Gaussian nucleus' derivatives** (`notes/dlu_gaussian_derivatives.md`;
+Gaussian less point, each at its own SCF density):
+
+| | HBr | HI |
+|---|---|---|
+| energy, hartree | +1.609e-2 | +1.784e-1 |
+| gradient along the bond, hartree/bohr | +1.15e-6 | +2.96e-6 |
+| bond length, bohr | −4.0e-6 | −1.35e-5 |
+| harmonic wavenumber, cm⁻¹ | −0.004 | −0.005 |
+
+The energy's change is the atom's own. Nearly all of the gradient's comes
+through the density: with the Gaussian Hamiltonian and the *point* charges'
+derivative integrals it is wrong by 1.0e-8 hartree/bohr (HI). The nuclear
+repulsion keeps the point formula, exact for any molecule.
+
+**Gold and thallium cost the X2C digits, and got them back**
+(`notes/x2c.md`, `notes/x2c_amfi.md`). Their uncontracted p sets are all but
+dependent, `cond(S)` 6.6e12 (Au) and 4.2e12 (Tl), and `R` formed as a product
+of dense matrices put the molecular `h` 2.6e-7 and 9.8e-8 of its largest
+element off PySCF, past the 1e-8 bar. In S's eigenbasis it is 1.4e-9 and
+6.0e-10, and the X2C-AMFI blocks 7.1e-10 and 3.3e-10 (from 7.8e-8 and
+2.5e-8). #6168 found it and mended the atomic blocks; the molecule's modules
+were #6427, filed and fixed inside the milestone. #5537 has to form `R` so.
+
+**The full suite on the merged tree**: `cargo test --locked` passes 175 tests,
+none failed, 12 ignored, in 399 s on 4 cores in debug, after a build of 35 s.
+Clippy with `-D warnings` and `cargo fmt --check` are clean. The 12 ignored
+are run by hand (long cases, a note's measurements, the writer of the fitting
+sets) and were not part of that run.
+
 ### The port plan
 
 | Piece | Destination | Waits on | Issue |
@@ -260,6 +468,13 @@ hartree to the four-component DHF; 0.081 remains.
 | X2C-AMFI (`x2c_amfi`) and its stamp | a `[soc]` operator, the default under `relativistic = "dlu"`; its blocks baked by `fb-stamps` under `data/x2c_amfi/` beside `data/amfi/` | #5537, #5538, #5544 | [#5971](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5971) |
 | the picture-changed field gradient (`pvp_property::field_gradient`, `property`) | its integrals a module of `fb-integrals-host`; a `[field_gradient]` property step in `fb-steps` | #5536, #5541 | [#5972](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5972) |
 | a coupling's and a level's nuclear gradient (`soc_partials`, `soc_integral_gradient`, `soc_tangent`, `soc_adjoint`) | a `[soc]` gradient over the CASCI in RHF orbitals, its response by `fb-scf`'s `cphf`, `fb-ci`'s sigma and RDMs and `fb-mcscf`'s `gradient` pass | #5540, #5543, #5970 | [#5973](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5973) |
+| **Milestone 122** | | | |
+| a CASSCF averaged over several spins (`sa_harness`) | `fb-mcscf`'s optimizer, a second CI sector; `[casscf]` | — | [#6462](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/6462) |
+| its Z-vector and gradient (`sa_response`, `soc_sa_adjoint`'s map) | `fb-mcscf`'s `relaxed_hessian`, `zvector` and `gradient`, a sector a spin | #6462 | [#6463](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/6463) |
+| couplings, levels and their gradient over it, with the X2C-AMFI operator (`soc_sa_tangent`, `soc_sa_adjoint`) | the `[soc]` step and its gradient | #5542, #5971, #5973, #6463 | [#6464](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/6464) |
+| the two-component DLU core Hamiltonian, screened by the X2C-AMFI blocks (`spinor_dlu`) | `fb-stamps`' two-component `X`, `R` an element; the core Hamiltonian's step in `fb-steps` | #5536, #5537, #5541, #5971 | [#6668](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/6668) |
+| the two-component SCF (`ghf`, `spinor_jk`) | a `[ghf]` step over `fb-scf`, closed shells | #6668 | [#6670](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/6670) |
+| its nuclear gradient (`ghf_gradient`, `spinor_dlu_gradient`) | the gradient steps under `[ghf]` | #5540, #5542, #6668, #6670 | [#6671](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/6671) |
 
 **DLU or the response gradient: the DLU.** The DLU gradient is the exact
 gradient of its own energy with no eigenproblem differentiated; its
@@ -271,7 +486,7 @@ grows with `N`.
 Milestone 107 kept it: on HBr and HI in x2c-SVPall the energy stays
 within 2.78e-5 and 2.73e-5 hartree, but the gradient's error grows from
 HBr to HI, 1.41e-7 to 3.34e-6 hartree/bohr, so the trend does not
-continue to I (not explained, `notes/heavy.md`); still under a ~1e-5
+continue to I (`notes/heavy6.md` says why); still under a ~1e-5
 hartree/bohr gradient tolerance by a factor 3, at 31.6 ms against
 70.9 ms (HI, release).
 And the forward DLU needs no molecular eigenproblem at all, only each
@@ -299,8 +514,8 @@ under `data/` by #5538, which `amfi` left to the port.
   reads the core: the X2C energy by +0.016090 hartree (HBr) and +0.178405
   (HI), the 1s orbital energy by +0.007103 and +0.076461. It changes the
   valence spin-orbit coupling in the fifth digit, so the `[soc]` step
-  keeps point nuclei. Its derivatives are not built (`notes/gaussian_nucleus.md`,
-  `notes/dlu_hessian.md`), so a gradient or a Hessian with it is refused.
+  keeps point nuclei. Its derivatives were not built then, so #5968 refuses
+  a gradient or a Hessian with it; milestone 122 built them.
 - **The DLU Hessian: ported (#5969).** Second-derivative integrals only,
   no response, checked to 8.4e-12 against the difference of the gradient,
   and in release 13–25 times cheaper than that difference. It carries
@@ -329,8 +544,8 @@ under `data/` by #5538, which `amfi` left to the port.
   each state's CI Z-vector, and `fb-mcscf`'s `gradient` pass for the
   two-electron derivative. Operators `breit_pauli` and `amfi` only (the
   AMFI blocks do not move); the X2C operators' integral term is checked
-  (6.3e-9, HBr) but their total derivative is not, so they are refused
-  there.
+  (6.3e-9, HBr, `notes/soc_integral_gradient.md`) but their total derivative
+  was not, so they are refused there; milestone 122 checked X2C-AMFI's.
 - **The picture-changed properties: the field gradient ported (#5972),
   the dipole not.** The untransformed EFG operator is 2.75 % to 8.15 % off
   at the halogen, the dipole's picture-change error ~1e-6 a.u.; the DLU
@@ -361,6 +576,50 @@ third Boys copy and `experimental/one_electron_hessians`; and #5971
 takes #5538's `so2e` port rather than another copy of the radial
 integrals.
 
+**Milestone 122's pieces.**
+
+- **The CASSCF over several spins and its couplings' gradient: ported**
+  (#6462 to #6464), in the order of what blocks what. There are no
+  orbitals shared by singlets and triplets in the workspace, so the
+  optimizer comes first; then the Z-vector and the gradient's densities take
+  a CI sector a spin; then `[soc]` reads the states. #5973 stays as it is,
+  over the CASCI in RHF orbitals: the scalar's pieces are written once there.
+- **The X2C-AMFI operator's gradient: with #6464**, and #5973 need no longer
+  refuse it once #5542 and #5971 are in (a comment there says so). Checked
+  to 9.4e-8 against the differenced totals and 6.8e-9 against the tangent
+  (`notes/soc_sa_adjoint.md`).
+- **The two-component SCF and its gradient: ported** (#6668, #6670 and #6671), for
+  the bonds of the 6th row: −0.0233 bohr in AuH and −0.0534 in TlH, against
+  +0.0049 in HI (`notes/spinor_heavy.md`). The port is of closed shells; the
+  atoms' splittings, which argue for it from Br on, need fractional
+  occupations and `spinor_ci`, and those stay here. Two things to do
+  otherwise than the prototype:
+  - solve `spinor_dlu`'s atom per κ, or project `X` and `R` onto
+    `a + b L·σ`, so that the energy does not depend on the molecule's
+    orientation (`notes/ghf_gradient.md`);
+  - take the screening at an X2C density in a contracted 2c set, where the
+    nonrelativistic SAD of #5971's blocks removes 3.6 % of Tl 6p's splitting
+    for 4.6 % (`notes/x2c_amfi.md`).
+- **The Gaussian nucleus' derivatives: no port of their own.** They are worth
+  1.35e-5 bohr on HI's bond (`notes/dlu_gaussian_derivatives.md`). When
+  #5540's and #5969's passes exist, one exponent and one factor a nucleus
+  makes them exact, so #5968 then lifts its refusal rather than keep it (a
+  comment there says so).
+- **The DLU to the 6th row: nothing to add.** #5541 and #5542 stand; their
+  error on AuH, 5e-5 hartree/bohr, is documented, not mended
+  (`notes/heavy6.md`). `AtomicX`'s, 1.12e-5 there, would cost the molecule's
+  `R` and its response.
+- **The atomic X2C (#5537): `R` in S's eigenbasis**, as `atomic` forms it
+  since #6168, not as a product of dense matrices (`notes/x2c_amfi.md`).
+- **The AMFI blocks (#5538): over `so2e::contract`**, not `one_center`: for I
+  0.75 s and 17 MB against 39.5 s and 3.5 GB, the same to 3.9e-15
+  (`notes/so2e.md`).
+
+Not filed, and kept here: `spinor_x2c` (the molecular decoupling, what
+`spinor_dlu` is measured against); `spinor_ci`; and the references with no
+module (`sa_harness`, `sa_response`, `heavy6`), which move under
+`tests/data/` as the ports need.
+
 ### What was not done, and stays out
 
 - **The two-electron picture change beyond its spin-free Coulomb part**:
@@ -371,19 +630,31 @@ integrals.
   HI's had not converged after 612 s, and I⁻'s in uncontracted x2c-SVPall
   converges near −4658.6 hartree, which is not a Dirac–Hartree–Fock energy
   of iodine (`notes/amf_x2c.md`; not investigated).
-- **Finite nuclei beyond the energy**: the Gaussian nucleus reaches V, the
-  nine, the atomic blocks and the X2C and DLU `h`; no derivative of its
-  integrals is built, so `dlu_gradient` and `dlu_hessian` are the point
-  nucleus's. No other nuclear model.
+- **Finite nuclei**: the Gaussian model alone, its derivatives of V and
+  `p·Vp` but not `pV×p`'s. Nothing heavier than I was measured:
+  `gaussian_nucleus::mass_number` has no Au or Tl
+  (`notes/dlu_gaussian_derivatives.md`).
 - **Property operators beyond the dipole and the field gradient**
   (hyperfine, the g-tensor), the spin-dependent part of the picture
   change of a property, and any property gradient.
 - **DKH**: no Douglas–Kroll–Hess Hamiltonian of any order.
-- **The 6th row**: a 6th-row atom brings f shells into a relativistic
-  set, past the l to which `pvp_gradient` was checked against PySCF.
+- **Intersystem crossing in [`experimental/aims`](../aims/README.md)**: the
+  consumer of the shared-orbital couplings and their gradient. It runs one
+  spin's states with the nonadiabatic coupling between them; hops between
+  singlets and triplets by `s_IJ` are its own work, and it needs #6464 for
+  a real molecule.
+- **Two components past the SCF**: no CASSCF or correlation over spinors
+  beyond the small CI, whose orbitals are the caller's; no two-component
+  Hessian; no SCF gradient with Gaussian nuclei or fractional occupations
+  (`notes/ghf_gradient.md`); no open-shell molecule (fractional occupations
+  are an atom's average, and their energy is no state's, `notes/ghf.md`).
+- **The first order with orbital response**, which would recover much of what
+  the first order misses (`notes/spinor_heavy.md`): not built, so not ported.
+- **The 6th row beyond Tl and Au**, and any bond of theirs but to H
+  (`notes/heavy6.md`). `fb_stamps::sad_density` does not converge for Tl
+  over the uncontracted 2c set (`notes/spinor_dlu.md`).
 - Measured and not explained, or not met, inside the round and named in
-  its notes: the DLU gradient's error growing from HBr to HI (1.41e-7 to
-  3.34e-6 hartree/bohr, `notes/heavy.md`); `pvp_hessian`'s H2S `p·Vp`
+  its notes: `pvp_hessian`'s H2S `p·Vp`
   check, rounding-limited at 5.8e-8 against its 1e-7 (a quieter reference
   differencing only the moved atom's terms is the idea); PySCF's CASCI
   gradient missing the adjoint's `dE_I` by 7.9e-6 of the largest, its
@@ -392,14 +663,25 @@ integrals.
   the quantity's own anharmonicity (`notes/soc_harness.md`); and
   `property`'s raw `c × 1e4` limit, 2.4e-7 on HI's EFG delta against
   1e-7, the physical `1/c²` term (`notes/property.md`).
+- From milestone 122: the crate's molecular two-component decoupling is not
+  smooth in the distance for TlH and AuH, its cause not isolated (#6665);
+  `host_scf`'s contracted three-centre integrals take 12 min for Tl where the
+  uncontracted take 18 s (#6666); Br's fitted splittings have no
+  exact-integral run beside them in the crate
+  (`notes/spinor_heavy.md`); TlH's two-component `h` is 4.5e-9 of its largest
+  element from PySCF's, some 1e-5 hartree, which the 2c set's `cond(S)` of
+  4.2e12 sets for both programs, so its SCF energy has no bar
+  (`notes/spinor_x2c.md`, `notes/ghf.md`); the rotation between two states
+  of one spin is zero by symmetry at the committed shared-orbital points,
+  and was tried only off them, uncommitted (`notes/soc_sa_tangent.md`);
+  `sa_harness.py --check` can miss its 1e-9 on another processor, by
+  2.0e-8 on energy totals (`notes/sa_harness.md`); and uncontracted
+  `p·Vp` Hessians lose digits to cancellation, 1.5e-10 on HBr
+  (`notes/gaussian_nucleus_hessian.md`).
 - Ideas, not needed by any bar: a refit of SNSO's `Q(p)` against
   X2C-AMFI (3.5 at Br, 3.7 at I here) over more elements and relativistic
-  orbitals; `so2e::one_center` contracting at the density as it forms the
-  integrals, where it now holds I's 2.9 GB array; the spin–spin part of a
-  triplet's zero-field splitting; the X2C operators' total `[soc]`
-  gradient and the gradient over the state-averaged CASSCF (the same
-  right-hand sides into `fb-mcscf`'s `zvector`); and a literature value
-  for thioformaldehyde.
+  orbitals; the spin–spin part of a triplet's zero-field splitting; and a
+  literature value for thioformaldehyde.
 
 ## Running it
 
@@ -475,27 +757,35 @@ references: `heavy` (#5637, [notes/heavy.md](notes/heavy.md)),
 `soc_harness` (#5643, [notes/soc_harness.md](notes/soc_harness.md)) and
 `soc_heavy` (#5652, [notes/soc_heavy.md](notes/soc_heavy.md)).
 
-The round's heavy elements stop at the 5th row (I): a 6th-row atom brings
-f shells into a relativistic set, past the l to which `pvp_gradient` was
-checked against PySCF (d, on Br), so none is in the round.
+That round's heavy elements stop at the 5th row (I), before the f shells
+of a relativistic 6th-row set.
 
 Milestone 122's round, declared by #6161, goes to the 6th row (TlH, AuH,
-Tl, Au) and to two components; the verdict above does not cover it yet:
+Tl, Au) and to two components:
 
 | Module | What | Issue | Notes |
 |--------|------|-------|-------|
-| `spinor_x2c` | The two-component one-electron X2C core Hamiltonian with spin-orbit coupling, point and Gaussian nuclei | #6164 | not yet landed |
-| `spinor_dlu` | The two-component X2C decoupled atom by atom, with the X2C-AMFI screening | #6171 | not yet landed |
-| `spinor_dlu_gradient` | The nuclear gradient of the two-component DLU core Hamiltonian at a complex density | #6176 | not yet landed |
-| `spinor_jk` | The fitted Coulomb and exchange matrices of a complex two-component density | #6165 | not yet landed |
-| `ghf` | The two-component SCF over a complex core Hamiltonian, with fractional occupations | #6172 | not yet landed |
-| `ghf_gradient` | The nuclear gradient of the two-component SCF | #6179 | not yet landed |
-| `spinor_ci` | A small configuration interaction over spinors | #6173 | not yet landed |
-| `soc_sa_tangent` | A coupling's and a level's derivative along a direction, over SA-CASSCF orbitals | #6174 | not yet landed |
-| `soc_sa_adjoint` | The nuclear gradient of a coupling or a level over SA-CASSCF orbitals, one Z-vector solve each | #6177 | not yet landed |
-| `gaussian_nucleus_gradient` | First nuclear derivatives of V and p·Vp for Gaussian nuclei, contracted with a matrix | #6169 | not yet landed |
-| `gaussian_nucleus_hessian` | Second nuclear derivatives of V and p·Vp for Gaussian nuclei, contracted with a matrix | #6170 | not yet landed |
-| `dlu_gaussian_derivatives` | The DLU gradient and Hessian with Gaussian nuclei | #6175 | not yet landed |
+| `spinor_x2c` | The two-component one-electron X2C core Hamiltonian with spin-orbit coupling, point and Gaussian nuclei | #6164 | [notes/spinor_x2c.md](notes/spinor_x2c.md) |
+| `spinor_dlu` | The two-component X2C decoupled atom by atom, with the X2C-AMFI screening | #6171 | [notes/spinor_dlu.md](notes/spinor_dlu.md) |
+| `spinor_dlu_gradient` | The nuclear gradient of the two-component DLU core Hamiltonian at a complex density | #6176 | [notes/spinor_dlu_gradient.md](notes/spinor_dlu_gradient.md) |
+| `spinor_jk` | The fitted Coulomb and exchange matrices of a complex two-component density | #6165 | [notes/spinor_jk.md](notes/spinor_jk.md) |
+| `ghf` | The two-component SCF over a complex core Hamiltonian, with fractional occupations | #6172 | [notes/ghf.md](notes/ghf.md) |
+| `ghf_gradient` | The nuclear gradient of the two-component SCF | #6179 | [notes/ghf_gradient.md](notes/ghf_gradient.md) |
+| `spinor_ci` | A small configuration interaction over spinors | #6173 | [notes/spinor_ci.md](notes/spinor_ci.md) |
+| `soc_sa_tangent` | A coupling's and a level's derivative along a direction, over SA-CASSCF orbitals | #6174 | [notes/soc_sa_tangent.md](notes/soc_sa_tangent.md) |
+| `soc_sa_adjoint` | The nuclear gradient of a coupling or a level over SA-CASSCF orbitals, one Z-vector solve each; then under the DLU core Hamiltonian with X2C-AMFI | #6177, #6180 | [notes/soc_sa_adjoint.md](notes/soc_sa_adjoint.md) |
+| `gaussian_nucleus_gradient` | First nuclear derivatives of V and p·Vp for Gaussian nuclei, contracted with a matrix | #6169 | [notes/gaussian_nucleus_gradient.md](notes/gaussian_nucleus_gradient.md) |
+| `gaussian_nucleus_hessian` | Second nuclear derivatives of V and p·Vp for Gaussian nuclei, contracted with a matrix | #6170 | [notes/gaussian_nucleus_hessian.md](notes/gaussian_nucleus_hessian.md) |
+| `dlu_gaussian_derivatives` | The DLU gradient and Hessian with Gaussian nuclei | #6175 | [notes/dlu_gaussian_derivatives.md](notes/dlu_gaussian_derivatives.md) |
+
+Its other issues built no module. `sa_harness` (#6162,
+[notes/sa_harness.md](notes/sa_harness.md)), `sa_response` (#6166,
+[notes/sa_response.md](notes/sa_response.md)), `heavy6` (#6167,
+[notes/heavy6.md](notes/heavy6.md)) and `spinor_heavy` (#6178,
+[notes/spinor_heavy.md](notes/spinor_heavy.md)) are notes beside its
+references. `so2e`'s `contract` (#6163), `x2c_amfi` on
+Au and Tl (#6168) and `R` in S's eigenbasis in `x2c`, `dlu` and
+`x2c_gradient` (#6427) are changes to the modules above, in their notes.
 
 ## The molecules and the harness
 
