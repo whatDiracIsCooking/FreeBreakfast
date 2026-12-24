@@ -2,7 +2,7 @@
 """Write fb-grid's pointwise XC goldens (experimental/grid/tests/data/xc*).
 
 Every file is libxc's unpolarised evaluation, through PySCF's
-`pyscf.dft.libxc.eval_xc` at `deriv=1`, of one of the functionals the
+`pyscf.dft.libxc.eval_xc`, of one of the functionals the
 hand-written Rust ones are held to: Slater exchange (`LDA_X`), VWN5
 (`LDA_C_VWN`), PW92 (`LDA_C_PW`), PBE exchange (`GGA_X_PBE`), PBE correlation
 (`GGA_C_PBE`), Becke 88 exchange (`GGA_X_B88`), Lee-Yang-Parr correlation
@@ -16,7 +16,11 @@ gradients s from 0 to 10, where
     s = |grad rho| / (2 (3 pi^2)^(1/3) rho^(4/3)),   sigma = |grad rho|^2,
 
 and stored as `e = rho eps_xc`, `vrho = de/drho` and, for the GGAs,
-`vsigma = de/dsigma`: libxc's unpolarised conventions.
+`vsigma = de/dsigma`: libxc's unpolarised conventions (`xc.json`,
+`xc_<code>.npy`, `deriv=1`). `xc2.json` and `xc2_<code>.npy` are the second
+partials at the same points, `deriv=2`: `v2rho2`, and for the GGAs
+`v2rhosigma` and `v2sigma2`, each checked here against central differences of
+libxc's own first partials (`check_second`).
 
 libxc skips a point whose rho is below the functional's density threshold,
 writing zeros (an exchange functional compares rho / 2, a spin channel's
@@ -51,6 +55,7 @@ from pyscf.dft import libxc
 REPO = pathlib.Path(__file__).resolve().parents[2]
 OUT = REPO / "experimental" / "grid" / "tests" / "data"
 PREFIX = "xc"
+PREFIX2 = "xc2"
 
 # The functionals, by libxc name, and each one's family.
 FUNCTIONALS = [
@@ -85,6 +90,26 @@ CUT_FACTOR = 2.0
 # The comparison bar of --check (relative), and the JSON keys it skips.
 CHECK_RTOL = 1e-12
 UNCOMPARED = {"pyscf_version", "libxc_version"}
+
+# The central differences of `check_second`: the relative step of the five-point
+# stencil, and its error relative to the point's energy scale E (`check_second`).
+# Truncation is h^4 |f^(5)| / 30 for f a first partial of e. As a function of
+# rho or sigma each part of e is a combination of powers, the steepest rho^p
+# with p = -4/3 (PBE exchange's x ~ rho^(-8/3) under rho^(4/3)), whose sixth
+# derivative is |p (p - 1) ... (p - 5)| = 1541 times e / rho^6: 1541/30 = 51.4
+# FD_ETA^4 = 5.1e-11. Rounding is 1.5 (the stencil's weights, 18/12) times the
+# first partials' own over the step: PW92's log(1 + 1/D) loses D ulps, D = 3.1e3
+# at rho = 1e-8, the most of any term, so 1.5 x 3.1e3 x 2.2e-16 / FD_ETA = 1.0e-9.
+FD_ETA = 1e-3
+FD_BAR = 1541.0 / 30.0 * FD_ETA**4 + 1.5 * 3.1e3 * np.finfo(float).eps / FD_ETA
+
+# B88's v2sigma2 tends to 4 gamma beta^2 / rho^4 as sigma -> 0
+# (gga_x_b88.c's beta and gamma), which libxc cannot evaluate: its closed form
+# there is a difference of terms in 1/x^2, x the reduced gradient, so at the
+# s = 0 rows' sigma_threshold^2 it is up to 0.375 of the value off. Those rows of
+# B88, and of B3LYP at its 0.72, hold the limit (`b88_v2sigma2_at_zero`).
+B88_BETA = 0.0042
+B88_GAMMA = 6.0
 
 # Distinct sentinels the threshold probe sets, to find each field.
 DENS_SENTINEL = 0.1234567890123
@@ -162,6 +187,18 @@ def evaluate(code: str, family: str, rho: np.ndarray, sigma: np.ndarray):
     return rho * exc, np.asarray(vxc[0]), vsigma
 
 
+def evaluate_second(code: str, family: str, rho: np.ndarray, sigma: np.ndarray):
+    """(v2rho2, v2rhosigma, v2sigma2) at each point (the first alone for an
+    LDA), unpolarised, deriv=2."""
+    if family == "lda":
+        return (np.asarray(libxc.eval_xc(code, rho, spin=0, deriv=2)[2][0]),)
+    grad = np.sqrt(sigma)
+    inp = np.stack([rho, grad, np.zeros_like(rho), np.zeros_like(rho)])
+    return tuple(
+        np.asarray(v) for v in libxc.eval_xc(code, inp, spin=0, deriv=2)[2][:3]
+    )
+
+
 def sigma_of(rho: np.ndarray, s: np.ndarray) -> np.ndarray:
     return (2.0 * (3.0 * np.pi**2) ** (1.0 / 3.0) * rho ** (4.0 / 3.0) * s) ** 2
 
@@ -176,6 +213,82 @@ def check_threshold(code: str, family: str, dens: float) -> None:
     e, vrho, _ = evaluate(code, family, rho, np.zeros_like(rho))
     if not (e[0] == 0.0 and vrho[0] == 0.0 and vrho[1] != 0.0):
         raise RuntimeError(f"{code}: threshold {dens} is not where libxc cuts")
+
+
+def check_second(code: str, family: str, spec: str, kept: np.ndarray) -> float:
+    """Each second partial is a central difference of a first one.
+
+    At the interior ladder points (neither end of either ladder), by the
+    five-point stencil: v2rho2 from vrho in rho; v2rhosigma from vrho in
+    sigma and from vsigma in rho; v2sigma2 from vsigma in sigma. Every error
+    is taken as an energy density (times rho^2, rho sigma or sigma^2) and
+    measured against the point's scale E = |e| + |rho vrho| + |sigma vsigma|
+    + |rho^2 v2rho2| + |rho sigma v2rhosigma| + |sigma^2 v2sigma2|, which no
+    cancellation within e removes. Returns the worst error / E.
+    """
+    rho = kept[1:-1]
+    sigma = np.zeros_like(rho)
+    if family == "gga":
+        s = S_LADDER[1:-1]
+        rho = np.repeat(rho, len(s))
+        sigma = sigma_of(rho, np.tile(s, len(kept) - 2))
+
+    def first(r, g):
+        _, vrho, vsigma = evaluate(spec, family, r, g)
+        return [vrho] if family == "lda" else [vrho, vsigma]
+
+    def difference(at):
+        """The stencil over `at(k)`, the first partials k steps away."""
+        m2, m1, p1, p2 = (at(k) for k in (-2, -1, 1, 2))
+        return [
+            (a - 8.0 * b + 8.0 * c - d) / 12.0
+            for a, b, c, d in zip(m2, m1, p1, p2, strict=True)
+        ]
+
+    second = evaluate_second(spec, family, rho, sigma)
+    h = FD_ETA * rho
+    by_rho = [d / h for d in difference(lambda k: first(rho + k * h, sigma))]
+    e, vrho, vsigma = evaluate(spec, family, rho, sigma)
+    scale = np.abs(e) + np.abs(rho * vrho) + np.abs(rho**2 * second[0])
+    pairs = [("v2rho2 of vrho", rho**2, second[0], by_rho[0])]
+    if family == "gga":
+        k_sigma = FD_ETA * sigma
+        by_sigma = [
+            d / k_sigma for d in difference(lambda k: first(rho, sigma + k * k_sigma))
+        ]
+        scale += np.abs(sigma * vsigma)
+        scale += np.abs(rho * sigma * second[1]) + np.abs(sigma**2 * second[2])
+        pairs += [
+            ("v2rhosigma of vrho", rho * sigma, second[1], by_sigma[0]),
+            ("v2rhosigma of vsigma", rho * sigma, second[1], by_rho[1]),
+            ("v2sigma2 of vsigma", sigma**2, second[2], by_sigma[1]),
+        ]
+    worst = 0.0
+    for what, unit, value, fd in pairs:
+        error = np.abs(unit * (value - fd)) / scale
+        i = int(np.argmax(error))
+        if not error[i] <= FD_BAR:
+            raise RuntimeError(
+                f"{code}: {what} off by {error[i]:.1e} at rho {rho[i]}, "
+                f"sigma {sigma[i]}: {value[i]!r} vs {fd[i]!r} (bar {FD_BAR:.1e})"
+            )
+        worst = max(worst, float(error[i]))
+    return worst
+
+
+def b88_v2sigma2_at_zero(rho: np.ndarray) -> np.ndarray:
+    """B88's v2sigma2 at sigma = 0, checked against libxc's at s = 1e-4.
+
+    There x = 7.8e-4, where the limit's correction is of relative order x^2
+    (6e-7) and libxc's cancellation of order the rounding over x^2 (4e-10).
+    """
+    limit = 4.0 * B88_GAMMA * B88_BETA**2 / rho**4
+    sigma = sigma_of(rho, np.full_like(rho, 1e-4))
+    x2 = 2.0 ** (2.0 / 3.0) * sigma / rho ** (8.0 / 3.0)
+    near = evaluate_second("GGA_X_B88", "gga", rho, sigma)[2]
+    if (np.abs(near - limit) > x2 * limit).any():
+        raise RuntimeError("B88's v2sigma2 does not tend to 4 gamma beta^2 / rho^4")
+    return limit
 
 
 # ---- The goldens -------------------------------------------------------------
@@ -214,14 +327,53 @@ def write_case(out: pathlib.Path, code: str, family: str, spec: str, header: dic
     }
 
 
+def write_second(out: pathlib.Path, spec: str, case: dict, b88: float) -> dict:
+    """Write the second partials at `case`'s rows (`write_case`'s header).
+
+    `b88` is the coefficient of B88 in `spec`, whose v2sigma2 at s = 0 libxc
+    cannot evaluate; every other part's is a finite, accurate value there.
+    """
+    code, family = case["code"], case["family"]
+    points = np.load(out / case["file"])
+    rho = points[:, 0]
+    kept = rho[:: case["n_s"]]
+    sigma = points[:, 1] if family == "gga" else np.zeros_like(rho)
+    second = [v.copy() for v in evaluate_second(spec, family, rho, sigma)]
+    worst = check_second(code, family, spec, kept)
+    print(f"{code}: second partials off differences by {worst:.1e} (bar {FD_BAR:.1e})")
+    if b88 != 0.0:
+        # The rest of B3LYP's sum, Slater, VWN_RPA and LYP, is linear in sigma.
+        second[2][:: case["n_s"]] = b88 * b88_v2sigma2_at_zero(kept)
+    file = f"{PREFIX2}_{code.lower()}.npy"
+    if family == "lda":
+        columns, data = ["rho", "v2rho2"], np.stack([rho, *second], axis=1)
+    else:
+        columns = ["rho", "sigma", "v2rho2", "v2rhosigma", "v2sigma2"]
+        data = np.stack([rho, sigma, *second], axis=1)
+    np.save(out / file, data)
+    return {
+        **case,
+        "file": file,
+        "shape": list(data.shape),
+        "columns": columns,
+        "limit_columns_at_s0": ["v2sigma2"] if b88 != 0.0 else [],
+    }
+
+
 def check_b3lyp(spec: str) -> None:
     """The components' sum is libxc's own B3LYP, 0.2 of exact exchange."""
     if libxc.hybrid_coeff(B3LYP_LIBXC) != 0.2:
         raise RuntimeError(f"{B3LYP_LIBXC}: not 0.2 of exact exchange")
     rho = np.repeat(RHO_LADDER, len(S_LADDER))
     sigma = sigma_of(rho, np.tile(S_LADDER, len(RHO_LADDER)))
-    ours = evaluate(spec, "gga", rho, sigma)
-    theirs = evaluate(B3LYP_LIBXC, "gga", rho, sigma)
+    ours = (
+        *evaluate(spec, "gga", rho, sigma),
+        *evaluate_second(spec, "gga", rho, sigma),
+    )
+    theirs = (
+        *evaluate(B3LYP_LIBXC, "gga", rho, sigma),
+        *evaluate_second(B3LYP_LIBXC, "gga", rho, sigma),
+    )
     for a, b in zip(ours, theirs, strict=True):
         if (np.abs(a - b) > CHECK_RTOL * np.abs(b)).any():
             raise RuntimeError(f"{spec} is not {B3LYP_LIBXC}")
@@ -229,7 +381,7 @@ def check_b3lyp(spec: str) -> None:
 
 def write_all(out: pathlib.Path) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    cases = []
+    cases, seconds = [], []
     for code, family in FUNCTIONALS:
         xc_id = int(libxc.XC_CODES[code])
         dens, sigma_threshold, name = thresholds(xc_id)
@@ -242,6 +394,8 @@ def write_all(out: pathlib.Path) -> None:
             "sigma_threshold": sigma_threshold,
         }
         cases.append(write_case(out, code, family, code, header))
+        b88 = 1.0 if code == "GGA_X_B88" else 0.0
+        seconds.append(write_second(out, code, cases[-1], b88))
     # Each component cuts at its own thresholds; the sum's are the largest.
     spec = " + ".join(f"{c}*{code}" for c, code in B3LYP) + ","
     check_b3lyp(spec)
@@ -253,18 +407,21 @@ def write_all(out: pathlib.Path) -> None:
         "sigma_threshold": max(sigma for _, sigma, _ in parts),
     }
     cases.append(write_case(out, "B3LYP", "gga", spec, header))
-    write_json(
-        out / f"{PREFIX}.json",
-        {
-            "pyscf_version": pyscf.__version__,
-            "libxc_version": libxc.libxc_version(),
-            "spin": 0,
-            "deriv": 1,
-            "rho_ladder": RHO_LADDER.tolist(),
-            "s_ladder": S_LADDER.tolist(),
-            "functionals": cases,
-        },
-    )
+    b88 = next(c for c, code in B3LYP if code == "GGA_X_B88")
+    seconds.append(write_second(out, spec, cases[-1], b88))
+    for prefix, deriv, functionals in ((PREFIX, 1, cases), (PREFIX2, 2, seconds)):
+        write_json(
+            out / f"{prefix}.json",
+            {
+                "pyscf_version": pyscf.__version__,
+                "libxc_version": libxc.libxc_version(),
+                "spin": 0,
+                "deriv": deriv,
+                "rho_ladder": RHO_LADDER.tolist(),
+                "s_ladder": S_LADDER.tolist(),
+                "functionals": functionals,
+            },
+        )
 
 
 # ---- --check -----------------------------------------------------------------

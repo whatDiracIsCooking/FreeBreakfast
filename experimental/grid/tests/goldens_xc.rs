@@ -1,6 +1,7 @@
 //! Every pointwise XC golden of `tests/data/` (written by
 //! `tools/grid/reference_xc.py`) loads, and each array's dimensions are the
-//! ones `xc.json` states: its `shape` and `columns`, `n_rho` × `n_s` rows,
+//! ones its header, `xc.json` (the first partials) or `xc2.json` (the second),
+//! states: its `shape` and `columns`, `n_rho` × `n_s` rows,
 //! each kept density past twice the functional's threshold, in the ladder's
 //! order. `tests/data/README.md` is the layout.
 
@@ -26,12 +27,55 @@ fn floats(v: &Value) -> Vec<f64> {
         .collect()
 }
 
+fn header(file: &str) -> Value {
+    let text = std::fs::read_to_string(data(file)).expect("the header reads");
+    serde_json::from_str(&text).expect("the header is JSON")
+}
+
 #[test]
 fn every_functional_matches_its_header() {
-    let text = std::fs::read_to_string(data("xc.json")).expect("the header reads");
-    let h: Value = serde_json::from_str(&text).expect("the header is JSON");
+    check(
+        "xc.json",
+        1,
+        &["rho", "e", "vrho"],
+        &["rho", "sigma", "e", "vrho", "vsigma"],
+    );
+}
+
+#[test]
+fn every_functional_s_second_partials_match_their_header() {
+    check(
+        "xc2.json",
+        2,
+        &["rho", "v2rho2"],
+        &["rho", "sigma", "v2rho2", "v2rhosigma", "v2sigma2"],
+    );
+}
+
+/// The second partials' rows are the first's: the same `rho` and `sigma`,
+/// to the bit.
+#[test]
+fn the_second_partials_are_at_the_first_s_points() {
+    let (first, second) = (header("xc.json"), header("xc2.json"));
+    let cases = |h: &Value| h["functionals"].as_array().expect("functionals").clone();
+    for (a, b) in cases(&first).iter().zip(&cases(&second)) {
+        let points = |f: &Value| {
+            let name = f["file"].as_str().expect("a file name");
+            let array = fb_io::npy::read_npy(&data(name)).expect("the golden reads");
+            let n = if f["family"] == "gga" { 2 } else { 1 };
+            array.data[..n * array.shape[0]].to_vec()
+        };
+        assert_eq!(a["code"], b["code"]);
+        assert_eq!(points(a), points(b), "{}", a["code"]);
+    }
+}
+
+/// Each case of the header `file` at `deriv`, whose arrays' columns are
+/// `lda` or `gga` by family.
+fn check(file: &str, deriv: u64, lda: &[&str], gga: &[&str]) {
+    let h = header(file);
     assert_eq!(h["spin"], 0);
-    assert_eq!(h["deriv"], 1);
+    assert_eq!(h["deriv"], deriv);
     let rho_ladder = floats(&h["rho_ladder"]);
     let s_ladder = floats(&h["s_ladder"]);
     let functionals = h["functionals"].as_array().expect("functionals");
@@ -56,8 +100,8 @@ fn every_functional_matches_its_header() {
     for f in functionals {
         let family = f["family"].as_str().expect("a family");
         let (columns, n_s) = match family {
-            "lda" => (vec!["rho", "e", "vrho"], 1),
-            "gga" => (vec!["rho", "sigma", "e", "vrho", "vsigma"], s_ladder.len()),
+            "lda" => (lda, 1),
+            "gga" => (gga, s_ladder.len()),
             other => panic!("unknown family {other}"),
         };
         let named: Vec<&str> = f["columns"]
