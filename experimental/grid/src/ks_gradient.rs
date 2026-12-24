@@ -87,7 +87,7 @@
 //! terms take the same `t_μk`, so they cancel over C under any mask.
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use rayon::prelude::*;
 
 use crate::ao::{Ao, PAIRS};
@@ -109,7 +109,8 @@ const GROUP: usize = 64;
 ///
 /// # Errors
 ///
-/// [`weight_term`]'s.
+/// [`weight_term`]'s, and for a meta-GGA, whose τ terms are not written,
+/// refused by name.
 ///
 /// # Panics
 ///
@@ -151,6 +152,11 @@ pub fn gradient_masked(
     let ao = Ao::new(basis);
     let nao = ao.nao();
     assert_eq!(dm.len(), nao * nao, "dm is nao × nao");
+    if functional.needs_tau() {
+        return Err(Error::unsupported(format!(
+            "ks_gradient: {functional:?} is a meta-GGA, and its tau terms are not written"
+        )));
+    }
     // Each AO's atom, and each point's parent.
     let atom_of = ao.atoms();
     let mut parent = vec![0; grid.points.len()];

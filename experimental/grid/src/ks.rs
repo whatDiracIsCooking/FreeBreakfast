@@ -16,7 +16,13 @@
 //! `∂∇ρ/∂D_μν = ∇φ_μ φ_ν + φ_μ ∇φ_ν`, so `σ = ∇ρ · ∇ρ` gives
 //! `∂σ/∂D_μν = 2 ∇ρ · (∇φ_μ φ_ν + φ_μ ∇φ_ν)`; and the chain rule,
 //! `∂e/∂D_μν = vrho ∂ρ/∂D_μν + vsigma ∂σ/∂D_μν`, at each point. An LDA's
-//! `vsigma` is 0 and its V the first term alone.
+//! `vsigma` is 0 and its V the first term alone. A meta-GGA's `e(ρ, σ, τ)`
+//! adds `vtau ∂τ/∂D_μν` with `vtau = ∂e/∂τ`, and `τ = ½ Σ_μν D_μν ∇φ_μ ·
+//! ∇φ_ν` gives
+//!
+//! ```text
+//! V_μν += Σ_g w_g ½ vtau_g ∇φ_μ · ∇φ_ν.
+//! ```
 //!
 //! **Chunk by chunk.** The points are walked in chunks of
 //! [`CHUNK`](crate::ks_density::CHUNK). Each chunk evaluates its AO block
@@ -33,7 +39,8 @@
 //! ```
 //!
 //! whose `μν` entry is the GGA's sum above at the chunk's points (the ½
-//! because both halves carry the vrho term). The upper triangle is
+//! because both halves carry the vrho term); a meta-GGA's the GGA's and,
+//! axis by axis, `(∂_kφ)ᵀ (½ w vtau ∂_kφ)`. The upper triangle is
 //! mirrored from the lower at the end, so V is symmetric exactly.
 //!
 //! **Order and threads.** Chunks run in parallel on the caller's rayon
@@ -49,13 +56,13 @@
 //! ([`crate::ks_density`], "The surviving AOs"), and the chunk's product is
 //! a triangle over them, scattered into V's.
 
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
-use crate::ao::Ao;
+use crate::ao::{Ao, components};
 use crate::ks_density::{self, Blocks, CHUNK, Density, Kept};
 use crate::molecule::MolecularGrid;
-use crate::xc::{Functional, Xc};
+use crate::xc::{Functional, XcTau};
 
 /// The chunks [`vxc`] runs in parallel before adding their sums, so that
 /// it holds at most this many partial matrices.
@@ -76,7 +83,7 @@ pub struct Vxc {
 /// The derivative order of the density `functional` takes: 0 (ρ) for an
 /// LDA, 1 (ρ, ∇ρ and σ) for a GGA and for a meta-GGA, whose τ
 /// ([`Functional::needs_tau`]) takes no more of the AOs. [`chunk`]'s AO
-/// block reaches at least [`components`](crate::ao::components) of it.
+/// block reaches at least [`components`] of it.
 #[must_use]
 pub const fn order(functional: Functional) -> usize {
     match functional {
@@ -100,12 +107,23 @@ pub const fn order(functional: Functional) -> usize {
     }
 }
 
+/// The `n × nao` products with D that [`chunk`] leaves in its buffer: φD,
+/// and for a meta-GGA the three of ∇φD after it.
+#[must_use]
+pub const fn products(functional: Functional) -> usize {
+    if functional.needs_tau() {
+        components(1)
+    } else {
+        1
+    }
+}
+
 /// N, E_xc and V of `functional` at `dm` (`nao × nao`, symmetric, either
 /// index order) on `grid`, chunk by chunk (module doc).
 ///
 /// # Errors
 ///
-/// For a meta-GGA, refused by name.
+/// None yet: every [`Functional`] is written.
 ///
 /// # Panics
 ///
@@ -114,7 +132,7 @@ pub fn vxc(grid: &MolecularGrid, ao: &Ao<'_>, dm: &[f64], functional: Functional
     vxc_masked(grid, ao, dm, functional, None)
 }
 
-/// [`vxc`] with each chunk's work over the AOs whose values, and for a GGA
+/// [`vxc`] with each chunk's work over the AOs whose values, and past an LDA
 /// first derivatives, can exceed `cutoff` in it ([`Ao::screen`]); at `None`
 /// over every AO, [`vxc`] itself.
 ///
@@ -134,11 +152,6 @@ pub fn vxc_masked(
 ) -> Result<Vxc> {
     let nao = ao.nao();
     assert_eq!(dm.len(), nao * nao, "dm is nao × nao");
-    if functional.needs_tau() {
-        return Err(Error::unsupported(format!(
-            "ks::vxc: {functional:?} is a meta-GGA, and its V's tau term is not written"
-        )));
-    }
     let blocks = Blocks::new(ao, order(functional), cutoff);
     let ranges: Vec<std::ops::Range<usize>> = (0..grid.points.len())
         .step_by(CHUNK)
@@ -160,14 +173,14 @@ pub fn vxc_masked(
                     let n = points.len();
                     let kept = blocks.eval(points, values);
                     let (nao, dm) = (kept.len(), kept.restrict(dm, sub));
-                    phi_d.resize(n * nao, 0.0);
+                    phi_d.resize(n * nao * products(functional), 0.0);
                     let (density, xc) = chunk(values, n, nao, dm, functional, phi_d);
                     let electrons = weights.iter().zip(&density.rho).map(|(w, r)| w * r).sum();
                     let exc = weights.iter().zip(&xc).map(|(w, x)| w * x.e).sum();
                     // B column by column into φD's buffer, which ρ no
                     // longer needs: an LDA's w vrho φ, a GGA's
                     // ½ w vrho φ + 2 w vsigma ∇ρ·∇φ (module doc).
-                    let b = phi_d;
+                    let (b, grad) = phi_d.split_at_mut(n * nao);
                     let gga = order(functional) > 0;
                     let phi = &values[..n * nao];
                     for (nu, column) in b.chunks_exact_mut(n.max(1)).take(nao).enumerate() {
@@ -189,6 +202,15 @@ pub fn vxc_masked(
                     add_lower(phi, b, n, nao, &mut v);
                     if gga {
                         add_lower(b, phi, n, nao, &mut v);
+                    }
+                    // A meta-GGA's ½ w vtau ∂_kφ, into ∇φD's buffer.
+                    for (k, scaled) in grad.chunks_exact_mut((n * nao).max(1)).enumerate() {
+                        let grad_phi = &values[n * nao * (k + 1)..][..n * nao];
+                        for (i, out) in scaled.iter_mut().enumerate() {
+                            let p = i % n;
+                            *out = 0.5 * weights[p] * xc[p].vtau * grad_phi[i];
+                        }
+                        add_lower(grad_phi, scaled, n, nao, &mut v);
                     }
                     (electrons, exc, kept, v)
                 },
@@ -214,11 +236,13 @@ pub(crate) fn mirror(v: &mut [f64], nao: usize) {
 }
 
 /// One chunk of `n` points' density through [`order`]`(functional)` and
-/// `functional` at each point, from their AOs already evaluated:
+/// `functional` at each point (`vtau` 0 but for a meta-GGA), from their AOs
+/// already evaluated:
 /// `ao_chunk` in [`crate::ao`]'s layout for these `n` points, of any AO
-/// order whose [`components`](crate::ao::components) reach `components(order(functional))`;
-/// `phi_d` (`n × nao`) is left holding φD as [`ks_density::chunk`] leaves
-/// it. Serial. The per-point values a chunked consumer of the functional
+/// order whose [`components`] reach `components(order(functional))`;
+/// `phi_d` (`n × nao ×` [`products`]`(functional)`) is left holding φD as
+/// [`ks_density::chunk`] leaves it, and a meta-GGA's ∇φD as
+/// [`ks_density::chunk_with_tau`] does. Serial. The per-point values a chunked consumer of the functional
 /// takes (V's product, an xc gradient's `w vrho` and the weight term's
 /// `e`).
 ///
@@ -233,11 +257,15 @@ pub fn chunk(
     dm: &[f64],
     functional: Functional,
     phi_d: &mut [f64],
-) -> (Density, Vec<Xc>) {
-    let order = order(functional);
-    let density = ks_density::chunk(ao_chunk, n, nao, order, dm, phi_d);
+) -> (Density, Vec<XcTau>) {
+    let density = if functional.needs_tau() {
+        ks_density::chunk_with_tau(ao_chunk, n, nao, dm, phi_d)
+    } else {
+        ks_density::chunk(ao_chunk, n, nao, order(functional), dm, phi_d)
+    };
+    let at = |of: &[f64], p: usize| of.get(p).copied().unwrap_or(0.0);
     let xc = (0..n)
-        .map(|p| functional.eval(density.rho[p], density.sigma.get(p).copied().unwrap_or(0.0)))
+        .map(|p| functional.eval_tau(density.rho[p], at(&density.sigma, p), at(&density.tau, p)))
         .collect();
     (density, xc)
 }

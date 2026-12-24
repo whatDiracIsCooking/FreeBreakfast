@@ -4,7 +4,8 @@
 //! symmetric and independent of the thread count; and check (a) for each,
 //! at a seeded random `D = C Cᵀ` and seeded random symmetric δD on a
 //! seeded random molecule, `⟨V, δD⟩` against a central difference of E_xc
-//! along δD.
+//! along δD, and for TPSS exchange, whose V has the τ term, the same on
+//! water and formaldehyde.
 //! And [`vxc_masked`] against it at a cutoff of 1e-10, on the three small
 //! molecules and on the timing lattice's 24 atoms, to the bars of
 //! `common/mask_bar.rs`, the same on one thread, and timed at 48 atoms.
@@ -17,7 +18,7 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::types::Double3;
 use fb_grid::ao::Ao;
 use fb_grid::becke::Scheme;
-use fb_grid::ks::{chunk, order, vxc, vxc_masked};
+use fb_grid::ks::{chunk, order, products, vxc, vxc_masked};
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::xc::Functional;
 use rand::{RngExt, SeedableRng};
@@ -203,8 +204,8 @@ fn pbe_matches_nr_rks() {
 }
 
 /// One thread and the caller's pool give the same N, E_xc and V to the
-/// bit (water, level 1), for an LDA and a GGA: the chunks are added in
-/// point order whatever runs them.
+/// bit (water, level 1), for an LDA, a GGA and a meta-GGA: the chunks are
+/// added in point order whatever runs them.
 #[test]
 fn the_result_does_not_depend_on_the_thread_count() {
     let h = header();
@@ -218,7 +219,7 @@ fn the_result_does_not_depend_on_the_thread_count() {
         .num_threads(1)
         .build()
         .expect("a pool");
-    for functional in [Functional::SlaterVwn5, Functional::Pbe] {
+    for functional in [Functional::SlaterVwn5, Functional::Pbe, Functional::TpssX] {
         let pooled = vxc(&grid, &ao, &dm, functional).expect("V_xc");
         let alone = single
             .install(|| vxc(&grid, &ao, &dm, functional))
@@ -250,7 +251,8 @@ fn system(seed: u64, natm: usize) -> (Vec<u32>, Vec<[f64; 3]>) {
 
 /// Check (a): `⟨V, δD⟩ = Σ_μν V_μν δD_μν` against the central difference
 /// of E_xc along δD, at `D = C Cᵀ` and a symmetric δD, both seeded random,
-/// on a seeded random molecule's level-1 SSF grid, of `functional`.
+/// on the molecule's level-1 SSF grid, of `functional`; V symmetric
+/// exactly.
 ///
 /// **The inputs.** C is `nao × 2 nao`, entries uniform in [−1, 1] over
 /// `sqrt(2 nao)`: D is then positive definite with its eigenvalues roughly
@@ -273,17 +275,19 @@ fn system(seed: u64, natm: usize) -> (Vec<u32>, Vec<[f64; 3]>) {
 /// (φD)_ν`, rounds by at most `2 nao ε · 2 G_g` with
 /// `G_g = Σ |D_μν| |φ_μ| |∇φ_ν|`, so σ by `2 |∇ρ| · 4 nao ε G` to first
 /// order, carried by `|vsigma|`: δE gains `ε · 2 nao Σ w |vsigma| 4 |∇ρ| G`
-/// (0 for an LDA, whose vsigma is 0). The bar is `|D(2h) − D(h)| + δE / h`;
+/// (0 for an LDA, whose vsigma is 0). A meta-GGA's e moves with τ as well:
+/// `½ Σ_ν ∇φ_ν · (∇φD)_ν` rounds by at most `2 nao ε · ½ T_g` with `T_g =
+/// Σ |D_μν| |∇φ_μ| |∇φ_ν|`, carried by `|vtau|`: δE gains
+/// `ε · 2 nao Σ w |vtau| ½ T`. The bar is `|D(2h) − D(h)| + δE / h`;
 /// a wrong V (a missing factor 2, the upper triangle left out, a
 /// transposed product, the σ term's mirror half dropped) is off by
 /// O(|⟨V, δD⟩|).
-fn derivative_check(functional: Functional) {
+fn derivative_check(functional: Functional, charges: &[u32], nuclei: &[[f64; 3]]) {
     const H: f64 = 1e-4;
-    let (charges, nuclei) = system(55930, 3);
-    let basis = basis(&charges, &nuclei);
+    let basis = basis(charges, nuclei);
     let ao = Ao::new(&basis);
     let nao = ao.nao();
-    let grid = MolecularGrid::new(&charges, &nuclei, 1, Scheme::Ssf).expect("the grid");
+    let grid = MolecularGrid::new(charges, nuclei, 1, Scheme::Ssf).expect("the grid");
     let mut rng = XorShiftRng::seed_from_u64(55931);
     let m = 2 * nao;
     let c: Vec<f64> = (0..nao * m)
@@ -305,6 +309,11 @@ fn derivative_check(functional: Functional) {
     }
 
     let at = vxc(&grid, &ao, &dm, functional).expect("V_xc");
+    for mu in 0..nao {
+        for nu in 0..mu {
+            assert_eq!(at.matrix[mu + nao * nu], at.matrix[nu + nao * mu]);
+        }
+    }
     let want: f64 = at.matrix.iter().zip(&delta).map(|(v, d)| v * d).sum();
     let energy = |t: f64| {
         let shifted: Vec<f64> = dm.iter().zip(&delta).map(|(d, e)| d + t * e).collect();
@@ -317,7 +326,7 @@ fn derivative_check(functional: Functional) {
     let n = grid.points.len();
     let gga = order(functional) > 0;
     let phi = ao.eval(&grid.points, order(functional));
-    let mut phi_d = vec![0.0; n * nao];
+    let mut phi_d = vec![0.0; n * nao * products(functional)];
     let (density, xc) = chunk(&phi, n, nao, &dm, functional, &mut phi_d);
     assert!(
         density.rho.iter().all(|&r| r >= 0.0),
@@ -350,6 +359,9 @@ fn derivative_check(functional: Functional) {
             let norm = grad.iter().map(|x| x * x).sum::<f64>().sqrt();
             sum_v += grid.weights[p] * xc[p].vsigma.abs() * 4.0 * norm * pair(&f, &g);
         }
+        if functional.needs_tau() {
+            sum_v += grid.weights[p] * xc[p].vtau.abs() * 0.5 * pair(&g, &g);
+        }
     }
     let delta_e = f64::EPSILON * (n as f64 * sum_e + 2.0 * nao as f64 * sum_v);
     let bar = (d2 - d1).abs() + delta_e / H;
@@ -370,7 +382,8 @@ fn derivative_check(functional: Functional) {
 /// Check (a) for `lda,vwn`: [`derivative_check`].
 #[test]
 fn v_is_the_derivative_of_e_xc() {
-    derivative_check(Functional::SlaterVwn5);
+    let (z, nuclei) = system(55930, 3);
+    derivative_check(Functional::SlaterVwn5, &z, &nuclei);
 }
 
 /// Check (a) for `pbe,pbe`: [`derivative_check`], whose truncation estimate
@@ -380,7 +393,8 @@ fn v_is_the_derivative_of_e_xc() {
 /// variation `δσ = 2 ∇ρ · δ∇ρ + h |δ∇ρ|²` beside ρ's.
 #[test]
 fn pbe_v_is_the_derivative_of_e_xc() {
-    derivative_check(Functional::Pbe);
+    let (z, nuclei) = system(55930, 3);
+    derivative_check(Functional::Pbe, &z, &nuclei);
 }
 
 /// Check (a) for B3LYP's semilocal part: [`derivative_check`], whose
@@ -389,7 +403,21 @@ fn pbe_v_is_the_derivative_of_e_xc() {
 /// VWN_RPA in `r_s` at ρ > 0.
 #[test]
 fn b3lyp_v_is_the_derivative_of_e_xc() {
-    derivative_check(Functional::B3lyp);
+    let (z, nuclei) = system(55930, 3);
+    derivative_check(Functional::B3lyp, &z, &nuclei);
+}
+
+/// Check (a) for TPSS exchange on water and formaldehyde:
+/// [`derivative_check`], whose truncation estimate holds as for PBE: e is
+/// smooth in ρ, σ and τ where `σ < 8ρτ`, and a positive definite D, as
+/// `D ± 2h δD` is (`2h ||δD|| ≲ 4e-4` against eigenvalues past 0.06), keeps
+/// every point there.
+#[test]
+fn tpss_exchange_v_is_the_derivative_of_e_xc() {
+    for name in ["water", "formaldehyde"] {
+        let (z, nuclei) = fixed_density::molecule(name);
+        derivative_check(Functional::TpssX, &z, &nuclei);
+    }
 }
 
 /// The AO cutoff the masked path is held at.
@@ -453,7 +481,7 @@ fn a_masked_v_is_the_dense_one_on_the_lattice() {
     let basis = lattice::cc_pvdz(&z, &nuclei).expect("the basis places");
     let grid = MolecularGrid::new(&z, &nuclei, 1, Scheme::Ssf).expect("the grid");
     let grid = mask_bar::one_chunk_in(8, &grid);
-    for functional in [Functional::SlaterVwn5, Functional::Pbe] {
+    for functional in [Functional::SlaterVwn5, Functional::Pbe, Functional::TpssX] {
         check_masked("24 atoms", &grid, &basis, functional);
     }
 }
