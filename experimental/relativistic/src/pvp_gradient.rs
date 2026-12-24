@@ -141,7 +141,7 @@ pub(crate) fn pvp_terms(m: &[f64]) -> [Term<'_>; 3] {
 
 /// The derivative pairs a [`Term`] may name: `G`'s nine at
 /// [`crate::pvp::index`], then V.
-const COMPONENTS: [(usize, usize); 10] = {
+pub(crate) const COMPONENTS: [(usize, usize); 10] = {
     let mut all = [(UNDIFFERENTIATED, UNDIFFERENTIATED); 10];
     let mut c = 0;
     while c < NINE.len() {
