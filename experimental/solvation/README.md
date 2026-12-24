@@ -327,7 +327,7 @@ and nothing beside them.
 | `hessian` | The second derivative of `G` at a fixed density | #5916 |
 | | not built: #5916 | |
 | `fock_derivative` | The nuclear derivative of the solvent's Fock term at a fixed density | #5918 |
-| | not built: #5918 | |
+| | 8.7e-12 of the difference, 4.9e-14 of PySCF | |
 | `uhf` | The solvated unrestricted Hartree-Fock | #5919 |
 | | not built: #5919 | |
 | `uhf_gradient` | The total gradient of the solvated UHF | #5920 |
@@ -969,7 +969,32 @@ Not built: #5916.
 
 ### `fock_derivative`
 
-Not built: #5918.
+`fock_derivative(&pcm, d)`: `∂F[D]` of `Pcm::term` at a fixed symmetric
+density, `3 natoms` symmetric `nao × nao` matrices one after the other: the
+solvent's term of a nuclear coupled-perturbed right-hand side, whose product
+is `response::kernel`. With `q = K⁻¹ R v` and `p = K⁻ᵀ v`,
+
+```text
+∂q     = K⁻¹ (∂R v − ∂K q) + K⁻¹ R ∂v
+∂p     = K⁻ᵀ (∂v − ∂Kᵀ p)
+∂q_sym = ½ (∂q + ∂Rᵀ p + Rᵀ ∂p)
+∂F_μν  = −∂(μν|P) q_sym,P − (μν|P) ∂q_sym,P
+```
+
+`esp_derivative` gives `∂v` and the first term, `surface_derivative` the
+open forms, and `Solver::inverse` (`K⁻¹ b`, `b` not under `R`) is new in
+`matrices` for the first line.
+
+`tests/fock_derivative.rs`, 86 s in debug on two threads, 68 of them the
+difference:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) at a seeded density, the three methods in water, against the difference of `Pcm::term`'s `F`, five-point at 1e-4 bohr | 1e-7 | 8.7e-12 |
+| at the converged densities, every method and solvent, against `analytical_grad_vmat` | 1e-8 | 4.9e-14 |
+
+`reference/fock_derivative.py` takes 28 s and writes the packed triangles,
+0.8 MB.
 
 ### `uhf`
 
