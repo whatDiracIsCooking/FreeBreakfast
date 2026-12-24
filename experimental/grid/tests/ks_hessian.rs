@@ -1,0 +1,357 @@
+//! `fb_grid::ks_hessian` in the tree's cc-pVDZ, `lda,vwn`, on
+//! `tests/ks_gradient.rs`'s seeded random molecules at its seeded random `D
+//! = C Cᵀ`, level 1, under both partition schemes: check (a), the product
+//! against the five-point central difference of `ks_gradient::gradient`
+//! along seeded directions, the grid and the AOs rebuilt at every displaced
+//! geometry and D's elements unchanged, and the product at a held grid
+//! against the difference of the explicit term with the basis alone moving;
+//! check (c), `⟨a, H b⟩ = ⟨b, H a⟩`, and `H b = 0` and `Σ_C (H b)_C = 0` at a
+//! uniform translation; many directions at once the same bits as one; the
+//! same on one thread; and a GGA refused by name.
+
+use fb_basis::BasisSet;
+use fb_grid::ao::Ao;
+use fb_grid::becke::Scheme;
+use fb_grid::ks::order;
+use fb_grid::ks_density;
+use fb_grid::ks_gradient::gradient;
+use fb_grid::ks_hessian::{GridResponse, hessian_products, hessian_times};
+use fb_grid::molecule::MolecularGrid;
+use fb_grid::response::Gradient;
+use fb_grid::xc::Functional;
+use rand::{RngExt, SeedableRng};
+use rand_xorshift::XorShiftRng;
+
+#[path = "common/clear_grid.rs"]
+mod clear_grid;
+mod common;
+#[path = "common/fixed_density.rs"]
+mod fixed_density;
+
+use clear_grid::{clear_grid, grid_along};
+use common::{five_point, system};
+use fixed_density::{basis, density_matrix};
+
+const LEVEL: usize = 1;
+
+/// `lda,vwn`, the LDA every case takes.
+const LDA: Functional = Functional::SlaterVwn5;
+
+const SCHEMES: [Scheme; 2] = [Scheme::OriginalBecke, Scheme::Ssf];
+
+/// The differences' steps (bohr, along a unit direction), the grid moving
+/// and held ([`central_difference_check`]).
+const H: f64 = 2e-3;
+const H_HELD: f64 = 2.5e-4;
+
+/// One of `tests/ks_gradient.rs`'s seeded molecules, at its seeded D.
+struct Case {
+    z: Vec<u32>,
+    nuclei: Vec<[f64; 3]>,
+    basis: BasisSet,
+    dm: Vec<f64>,
+}
+
+fn case(seed: u64, natm: usize) -> Case {
+    let (z, nuclei) = system(seed, natm);
+    let basis = basis(&z, &nuclei);
+    let dm = density_matrix(seed, Ao::new(&basis).nao());
+    Case {
+        z,
+        nuclei,
+        basis,
+        dm,
+    }
+}
+
+impl Case {
+    fn grid(&self, scheme: Scheme) -> MolecularGrid {
+        MolecularGrid::new(&self.z, &self.nuclei, LEVEL, scheme).expect("H, C, O at level 1")
+    }
+
+    /// The basis at nuclei `R + t b`.
+    fn basis_along(&self, b: &[f64], t: f64) -> BasisSet {
+        let at: Vec<[f64; 3]> = (self.nuclei.iter().zip(b.chunks_exact(3)))
+            .map(|(r, b)| [0, 1, 2].map(|k| r[k] + t * b[k]))
+            .collect();
+        basis(&self.z, &at)
+    }
+}
+
+/// A seeded random unit 3N-vector.
+fn direction(rng: &mut XorShiftRng, n3: usize) -> Vec<f64> {
+    let v: Vec<f64> = (0..n3).map(|_| rng.random_range(-1.0..1.0)).collect();
+    let n = dot(&v, &v).sqrt();
+    v.into_iter().map(|x| x / n).collect()
+}
+
+fn dot(x: &[f64], y: &[f64]) -> f64 {
+    x.iter().zip(y).map(|(x, y)| x * y).sum()
+}
+
+fn largest(x: &[f64]) -> f64 {
+    x.iter().fold(0.0, |m, v| m.max(v.abs()))
+}
+
+/// The rounding `δg` of one component of `ks_gradient::gradient` on `grid`
+/// (the check's doc).
+fn gradient_rounding(functional: Functional, grid: &MolecularGrid, case: &Case) -> f64 {
+    let ao = Ao::new(&case.basis);
+    let nao = ao.nao();
+    let points = grid.points.len();
+    let (mut energy, mut terms, mut partials) = (0.0, 0.0, 0.0);
+    let abs_dm: Vec<f64> = case.dm.iter().map(|d| d.abs()).collect();
+    for start in (0..points).step_by(ks_density::CHUNK) {
+        let range = start..(start + ks_density::CHUNK).min(points);
+        let n = range.len();
+        let phi = ao.eval(&grid.points[range.clone()], 1);
+        let mut phi_d = vec![0.0; n * nao];
+        let rho = ks_density::chunk(&phi, n, nao, order(functional), &case.dm, &mut phi_d).rho;
+        // |φ| |D|, whose contractions are M_g and G_g.
+        let size: Vec<f64> = phi[..n * nao].iter().map(|x| x.abs()).collect();
+        let mut size_d = vec![0.0; n * nao];
+        let m = ks_density::chunk(&size, n, nao, 0, &abs_dm, &mut size_d).rho;
+        for (p, i) in range.enumerate() {
+            let g: f64 = (0..nao)
+                .map(|mu| {
+                    let d = [1, 2, 3].map(|c| phi[p + n * (mu + nao * c)].powi(2));
+                    d.iter().sum::<f64>().sqrt() * size_d[p + n * mu]
+                })
+                .sum();
+            let (xc, xc2) = functional.eval2(rho[p], 0.0);
+            let w = grid.weights[i];
+            energy += w * xc.e.abs();
+            terms += w * 2.0 * xc.vrho.abs() * g;
+            partials += w * 2.0 * xc2.v2rho2.abs() * m[p] * g;
+        }
+    }
+    f64::EPSILON
+        * ((points as f64).sqrt() * (energy + terms)
+            + (2.0 * nao as f64).sqrt() * (terms + partials))
+}
+
+/// `hb` against the five-point difference at step `h` of `g`, `g(t)` the
+/// gradient at `R + t b`; fails on an element past its bar, `|D(2h) − D(h)|
+/// + 3 δg / h` ([`central_difference_check`]).
+fn check_difference(what: &str, hb: &[f64], delta_g: f64, h: f64, g: impl Fn(f64) -> Vec<f64>) {
+    const STENCIL: [f64; 6] = [-4.0, -2.0, -1.0, 1.0, 2.0, 4.0];
+    let gradients = STENCIL.map(|t| g(t * h));
+    let (mut worst, mut least_bar, mut most_bar) = (0.0f64, f64::INFINITY, 0.0f64);
+    for (i, x) in hb.iter().enumerate() {
+        // Each gradient once, read back by the stencils at h and 2h.
+        let at = |step: f64| {
+            let t = (step / h).round();
+            gradients[STENCIL.iter().position(|&s| s == t).expect("a point")][i]
+        };
+        let (fd, fd2) = (five_point(h, at), five_point(2.0 * h, at));
+        let bar = (fd2 - fd).abs() + 3.0 * delta_g / h;
+        let error = (x - fd).abs();
+        assert!(
+            error <= bar,
+            "{what}, coordinate {i}: |H b − fd| = {error:e} over bar {bar:e} (H b = {x:e}, fd = \
+             {fd:e})"
+        );
+        worst = worst.max(error);
+        least_bar = least_bar.min(bar);
+        most_bar = most_bar.max(bar);
+    }
+    println!(
+        "{what}: max |H b| = {:.2e}, worst |H b − fd| = {worst:.1e} (bars {least_bar:.1e} to \
+         {most_bar:.1e}, δg {delta_g:.1e})",
+        largest(hb)
+    );
+}
+
+/// Check (a) for `functional` on one system, for one seeded unit direction
+/// under each scheme; and the held grid's product on the same.
+///
+/// **The step and the bar** are `tests/ks_gradient.rs`'s, one derivative
+/// up. The five-point difference at step h is `D(h) = H b + K h⁴ + O(h⁶) +
+/// r(h)`, `|r(h)| <= 1.5 δg / h`.
+///
+/// - Truncation, from the difference itself: `D(2h) − D(h) = 15 K h⁴ +
+///   r(2h) − r(h)`. The bar takes `|D(2h) − D(h)|` whole, 15 times
+///   `|K h⁴|`, which covers the `O(h⁶)` left out while h⁴ rules.
+/// - Rounding: a component of the gradient sums over the points the weight
+///   term's `v e dW`, of the size of `w |e|` over a bohr as
+///   `tests/response.rs` takes it, and `2 w vrho ∇φ_μ (φD)_μ`, of the size
+///   of `T_g = 2 w |vrho| G_g`, `G_g = Σ_μν |∇φ_μ| |D_μν| |φ_ν|`: a random
+///   walk over the points, `sqrt(n) ε Σ_g (w |e| + T_g)`. Each point's own
+///   two nested sums of nao terms round by `sqrt(2 nao) ε`, of `T_g`, and
+///   of ρ's `M_g = Σ_μν |φ_μ D_μν φ_ν|`, which `v2rho2` carries into vrho:
+///   `sqrt(2 nao) ε Σ_g (T_g + 2 w |v2rho2| M_g G_g)`
+///   ([`gradient_rounding`]).
+///
+/// So `bar = |D(2h) − D(h)| + 3 δg / h`, h = 2e-3 as there. Under SSF the
+/// points are those [`clear_grid`] keeps for the stencil's reach, 4 h:
+/// across `|ν| = a` the energy is only C³, its gradient's difference
+/// quotient without an h⁴ term (`tests/response.rs`).
+///
+/// **The held grid**: the explicit term of `gradient` on the undisplaced
+/// grid with only the basis at `R + t b` is the gradient a held grid has,
+/// smooth in the basis's motion wherever the points are; the same bar. The
+/// step is shorter: a point no longer rides with the AOs of its own atom,
+/// so the difference resolves their cores, down to `1 / sqrt(2 α)` = 6.5e-3
+/// bohr of O's steepest primitive (α = 1.2e4), where h = 2e-3 is no small
+/// step (its residual was 3e-5, K ≈ 2e6 E_h bohr⁻⁶). `K h⁴ + 1.5 δg / h` is
+/// least at `h⁵ = 1.5 δg / 4K`, h ≈ 2e-4 for δg ≈ 2e-12; the step taken is
+/// 2.5e-4.
+fn central_difference_check(functional: Functional, seed: u64, natm: usize) {
+    let mut rng = XorShiftRng::seed_from_u64(60560 + seed);
+    let case = case(seed, natm);
+    for scheme in SCHEMES {
+        let b = direction(&mut rng, 3 * natm);
+        let (grid, keep) = clear_grid(scheme, &case.z, &case.nuclei, LEVEL, 4.0 * H);
+        let along = |basis: &BasisSet, grid: &MolecularGrid| {
+            gradient(grid, basis, &case.dm, functional).expect("the gradient")
+        };
+        let hb = hessian_times(&grid, &case.basis, &case.dm, functional, &b).expect("H b");
+        let delta_g = gradient_rounding(functional, &grid, &case);
+        check_difference(
+            &format!("{functional:?}, {scheme:?}, seed {seed}"),
+            &hb,
+            delta_g,
+            H,
+            |t| {
+                let grid = grid_along(scheme, &case.z, &case.nuclei, LEVEL, &b, t, &keep);
+                along(&case.basis_along(&b, t), &grid).total()
+            },
+        );
+
+        let held = &hessian_products(
+            &grid,
+            &case.basis,
+            &case.dm,
+            functional,
+            GridResponse::Fixed,
+            &[&b],
+        )
+        .expect("H b")[0];
+        assert_eq!(largest(&held.riding), 0.0);
+        assert_eq!(largest(&held.weight), 0.0);
+        check_difference(
+            &format!("{functional:?}, {scheme:?}, seed {seed}, held grid"),
+            &held.explicit,
+            delta_g,
+            H_HELD,
+            |t| along(&case.basis_along(&b, t), &grid).explicit,
+        );
+        let gap: Vec<f64> = hb.iter().zip(held.total()).map(|(x, y)| x - y).collect();
+        // Not gated: what the grid's response is worth here.
+        println!("  the grid's response reaches {:.1e}", largest(&gap));
+    }
+}
+
+/// Check (c) for `functional` on one system, on the whole grid under each
+/// scheme.
+///
+/// `⟨a, H b⟩ = ⟨b, H a⟩` to 1e-10 of `‖H a‖ + ‖H b‖`, `tests/response.rs`'s
+/// bar, for a seeded pair of unit directions, the grid's response in and
+/// out: the two products are computed apart, each from its own sums, so
+/// the symmetry is not built in. `H b = 0` at a uniform unit translation
+/// b, and `Σ_C (H b)_C = 0` per axis at the seeded one: both hold term by
+/// term at each point, up to the rounding of terms no larger than the ones
+/// a seeded b's product sums, so to 1e-10 of `‖H a‖ + ‖H b‖` too.
+///
+/// Taken with two others or alone, a direction's product is the same to the
+/// bit.
+fn symmetry_check(functional: Functional, seed: u64, natm: usize) {
+    let mut rng = XorShiftRng::seed_from_u64(60561 + seed);
+    let case = case(seed, natm);
+    for scheme in SCHEMES {
+        let grid = case.grid(scheme);
+        let (a, b) = (direction(&mut rng, 3 * natm), direction(&mut rng, 3 * natm));
+        let axis = direction(&mut rng, 3);
+        let shift: Vec<f64> = (0..3 * natm)
+            .map(|c| axis[c % 3] / (natm as f64).sqrt())
+            .collect();
+        let products = |response: GridResponse, directions: &[&[f64]]| -> Vec<Gradient> {
+            hessian_products(
+                &grid,
+                &case.basis,
+                &case.dm,
+                functional,
+                response,
+                directions,
+            )
+            .expect("H b")
+        };
+        for response in [GridResponse::Full, GridResponse::Fixed] {
+            let what = format!("{functional:?}, {scheme:?}, seed {seed}, {response:?}");
+            let all = products(response, &[&a, &b, &shift]);
+            let [ha, hb, ht] = [0, 1, 2].map(|i| all[i].total());
+            let scale = dot(&ha, &ha).sqrt() + dot(&hb, &hb).sqrt();
+            let asymmetry = (dot(&a, &hb) - dot(&b, &ha)).abs();
+            assert!(
+                asymmetry <= 1e-10 * scale,
+                "{what}: |⟨a, H b⟩ − ⟨b, H a⟩| = {asymmetry:e} against {scale:e}"
+            );
+            if response == GridResponse::Fixed {
+                println!("{what}: asymmetry {:.1e}", asymmetry / scale);
+                continue;
+            }
+            assert_eq!(all[1], products(response, &[&b])[0], "{what}: b alone");
+            let drift = largest(&ht);
+            let sum = (0..3)
+                .map(|k| hb.iter().skip(k).step_by(3).sum::<f64>().abs())
+                .fold(0.0, f64::max);
+            assert!(
+                drift <= 1e-10 * scale && sum <= 1e-10 * scale,
+                "{what}: H b = {drift:e} at a translation, Σ_C (H b)_C = {sum:e}, against {scale:e}"
+            );
+            println!(
+                "{what}: asymmetry {:.1e}, H b at a translation {:.1e}, Σ_C {:.1e}, of {scale:.2e}",
+                asymmetry / scale,
+                drift / scale,
+                sum / scale
+            );
+        }
+    }
+}
+
+/// One test per system: a debug run of one is tens of seconds.
+macro_rules! systems {
+    ($($name:ident: $check:ident($functional:expr, $seed:expr, $natm:expr);)*) => {
+        $(#[test] fn $name() { $check($functional, $seed, $natm); })*
+    };
+}
+
+// `tests/ks_gradient.rs`'s seeded molecules, (seed, atoms).
+systems! {
+    lda_matches_central_difference_52900: central_difference_check(LDA, 52900, 3);
+    lda_matches_central_difference_52901: central_difference_check(LDA, 52901, 3);
+    lda_matches_central_difference_52902: central_difference_check(LDA, 52902, 4);
+    lda_matches_central_difference_52903: central_difference_check(LDA, 52903, 4);
+    lda_is_symmetric_and_invariant_52900: symmetry_check(LDA, 52900, 3);
+    lda_is_symmetric_and_invariant_52901: symmetry_check(LDA, 52901, 3);
+    lda_is_symmetric_and_invariant_52902: symmetry_check(LDA, 52902, 4);
+    lda_is_symmetric_and_invariant_52903: symmetry_check(LDA, 52903, 4);
+}
+
+/// One thread and the caller's pool give the same three terms to the bit:
+/// the chunks are added in point order whatever runs them.
+#[test]
+fn the_result_does_not_depend_on_the_thread_count() {
+    let case = case(52900, 3);
+    let grid = case.grid(Scheme::Ssf);
+    let b = direction(&mut XorShiftRng::seed_from_u64(60562), 9);
+    let run = || {
+        hessian_products(&grid, &case.basis, &case.dm, LDA, GridResponse::Full, &[&b]).expect("H b")
+    };
+    let single = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("a pool")
+        .install(run);
+    assert_eq!(run(), single);
+}
+
+/// A GGA is refused by name.
+#[test]
+fn a_gga_is_unsupported() {
+    let case = case(52900, 3);
+    let grid = case.grid(Scheme::Ssf);
+    let error =
+        hessian_times(&grid, &case.basis, &case.dm, Functional::Pbe, &[0.0; 9]).expect_err("a GGA");
+    assert!(error.to_string().contains("Pbe"), "{error}");
+}

@@ -74,3 +74,7 @@ pub mod ks_gradient;
 /// The exchange-correlation response matrix of a trial density at a fixed
 /// ground-state density matrix.
 pub mod ks_kernel;
+
+/// The nuclear Hessian of an LDA's exchange-correlation energy at a fixed
+/// density matrix times a direction, every grid-response term included.
+pub mod ks_hessian;
