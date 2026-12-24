@@ -56,7 +56,7 @@ pub fn free_energy_gradient(molecule: &Molecule, solvent: &Solvent) -> Result<Ve
 /// The cap is `u · x > c`, so per unit of the angle φ about it the exposed
 /// side gains `δc − δu · x` at the boundary point `x`: with
 /// `∂c/∂d = 1/r − c/d`, and `δu` the displacement across `u` over `d`.
-fn solid_angle_slope(circle: &Circle, radius: f64) -> [f64; 3] {
+pub(crate) fn solid_angle_slope(circle: &Circle, radius: f64) -> [f64; 3] {
     let (mut length, mut cosine, mut sine) = (0.0, 0.0, 0.0);
     for (start, arc) in &circle.arcs {
         let (end, start) = ((start + arc).sin_cos(), start.sin_cos());

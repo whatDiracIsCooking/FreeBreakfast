@@ -151,7 +151,7 @@ impl Circle {
         }
     }
 
-    fn at(&self, angle: f64) -> [f64; 3] {
+    pub(crate) fn at(&self, angle: f64) -> [f64; 3] {
         let (sin, cos) = angle.sin_cos();
         let [a, b] = self.plane;
         [0, 1, 2].map(|k| self.cosine * self.axis[k] + self.sine * (cos * a[k] + sin * b[k]))
@@ -278,18 +278,18 @@ pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 
 /// A bond's switch, `exp(Δ/(r − r₀ − Δ))` under `r₀ + Δ` and 0 past it.
 #[derive(Clone, Copy, Debug)]
-struct Switch {
-    r0: f64,
-    width: f64,
+pub(crate) struct Switch {
+    pub(crate) r0: f64,
+    pub(crate) width: f64,
 }
 
 impl Switch {
-    const fn new(r0: f64, width: f64) -> Switch {
+    pub(crate) const fn new(r0: f64, width: f64) -> Switch {
         Switch { r0, width }
     }
 
     /// Its value and slope at `r`.
-    fn at(self, r: f64) -> (f64, f64) {
+    pub(crate) fn at(self, r: f64) -> (f64, f64) {
         let x = r - self.r0 - self.width;
         if x < 0.0 {
             let t = (self.width / x).exp();
@@ -302,7 +302,7 @@ impl Switch {
 
 /// The switch of a carbon's bond to `element`, by which nitrogen's tension
 /// counts what else its carbon holds.
-fn carbon_bond(element: Element) -> Option<Switch> {
+pub(crate) fn carbon_bond(element: Element) -> Option<Switch> {
     let r0 = match element {
         Element::H => 1.55,
         Element::C | Element::N | Element::O | Element::F => 1.84,
@@ -316,7 +316,7 @@ fn carbon_bond(element: Element) -> Option<Switch> {
 }
 
 /// One term `coefficient · Σ T(r)` over the atoms of `element`.
-type Bond = (Element, Switch, f64);
+pub(crate) type Bond = (Element, Switch, f64);
 
 /// The tension coefficients in one solvent, cal/(mol Å²): the published
 /// parameters (Marenich, Cramer and Truhlar, J. Phys. Chem. B 113, 6378
@@ -327,11 +327,11 @@ pub(crate) struct Coefficients {
     /// Each element's own.
     atoms: Vec<(Element, f64)>,
     /// Those linear in the bonds' switches, by the atom that bears them.
-    bonds: Vec<(Element, Bond)>,
+    pub(crate) bonds: Vec<(Element, Bond)>,
     /// Carbon's in its nitrogens, squared.
-    carbon_nitrogen: f64,
+    pub(crate) carbon_nitrogen: f64,
     /// Nitrogen's in its carbons, by what else each holds.
-    nitrogen_carbon: f64,
+    pub(crate) nitrogen_carbon: f64,
     /// `σ_M`, every atom's.
     pub(crate) molecular: f64,
 }
