@@ -1008,6 +1008,38 @@ element for a run, and `Widths::per_coordinate(symbols)` is the run's one
 width vector, the same for every TBF; an element with none is
 `Error::UnknownElement`.
 
+**A swarm** (`initial::swarm`, `run::swarm`, #6222; `note.md`, "A coherent
+start"): one packet expanded over several TBFs that interfere, in place of
+one TBF with `c = 1`. `Placement::members(packet, n)` places them, as seeded
+draws from the packet's Wigner distribution (`scale` times as wide) or as a
+phase-space lattice grown by shells from the packet itself; the first n are
+the first n of a larger set. `initial::swarm(packet, members, cut, floor)`
+gives `c = S⁻¹⟨χ_i|ψ_0⟩` and the fraction of the packet they hold, and
+refuses one under `floor` (`Error::Captured`). Directions of `S` under `cut`,
+the propagator's cut, are left out and not counted. `run::swarm` makes the
+basis, as `run::alone` does for one TBF; it relates the members' signs, one
+evaluation a member and more where two states overlap by under ½, so
+`Elements::Centres` takes a swarm in mode `Vector` too.
+
+In many coordinates a full draw holds almost nothing of the packet: its
+overlap with it is about `e^{−D/4}`, 0.01 at 18 coordinates. There put the
+packet in the list, or draw at a smaller scale.
+
+Measured 2026-12-24 over 38 placements of 1 to 15 members in one and two
+coordinates, a member added at a time
+(`cargo test --release --locked --lib -- --nocapture captured swarm_s`):
+
+| cut | additions at which the fraction fell by over 1e-12 | largest fall |
+|---|---|---|
+| 1e-6 | 57 of 532 | 4.9e-5 |
+| 1e-4 | 79 of 532 | 1.9e-3 |
+
+Every fall is at a direction under the cut, and inside the bound the note
+gives; with none under it the fraction does not fall. The means of position
+and momentum are within `2 √(1 − f)` of the packet's spread wherever the
+fraction `f` is 0.97 or more (1270 means); below that some are not, the
+last at `f` = 0.926, and the note's own bound holds for all.
+
 **Tests** (11, in `cargo test --locked`): the file round-trips bit for bit
 and refuses malformed text by line; the Jacobi solver; a linear triatomic
 drops five rigid modes, a bent one six; an imaginary mode is refused by

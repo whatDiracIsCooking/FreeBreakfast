@@ -260,6 +260,61 @@ the real symmetric embedding `[[Re, −Im], [Im, Re]]`, whose functions are the
 embeddings of the functions, so its doubled eigenvalues need no sorting into
 complex eigenvectors.
 
+## 3. A coherent start (#6222)
+
+`src/initial.rs`, `swarm`. One wavepacket `ψ_0`, a Gaussian on one state,
+is expanded over several Gaussians `χ_i` on that state, which then
+interfere; samples averaged over runs do not. The best expansion in the
+least-squares sense is the projection `Pψ_0` onto their span:
+
+```
+c = S⁻¹ s,        s_i = ⟨χ_i|ψ_0⟩,        S_ij = ⟨χ_i|χ_j⟩
+f = c†Sc = s†S⁻¹s = ‖Pψ_0‖² ≤ 1
+```
+
+`f` is the fraction of the packet captured, and the norm the run starts with.
+This `S` is the nuclear one: in the crude form (§1) the run's `S` carries the
+electronic overlaps too, and its norm at the start departs from `f` as they
+do from 1.
+
+**Under the cut.** `S⁻¹ = Σ' u_k u_k† / λ_k` over `λ_k > cut`, the span the
+propagator (§2) keeps, so `f` counts nothing its first step would drop, and
+no expansion inside that span holds more. A member equal to the packet then
+takes all of it (`c = e_0`) if no direction is dropped, and otherwise
+shares it with those it depends on.
+
+**Adding a member** makes the span larger and `f` no smaller, if the cut
+takes nothing. If it does the kept spans are not nested, and `f` can fall.
+Let `φ = Pψ_0` be the smaller swarm's, `f` its norm, and `P'` the projector
+of the larger one. The larger drops from `φ` the part `δ = Σ λ'|u'†c|² ≤
+cut ‖c‖²` over the directions it leaves out, so
+
+```
+√(f f') ≥ |⟨P'φ|ψ_0⟩| = |⟨φ|ψ_0⟩ − ⟨(1 − P')φ|(1 − P')ψ_0⟩| ≥ f − √δ √(1 − f')
+f − f' ≤ 2 ( f − √(f f') ) ≤ 2 √( cut ‖c‖² (1 − f') )
+```
+
+the first by Cauchy–Schwarz, with `‖P'φ‖² ≤ f`.
+
+**What the fraction says of a mean.** Let `φ = Pψ_0/√f`, so `⟨φ|ψ_0⟩ = √f`,
+and `A' = A − ⟨A⟩_ψ`. As `⟨ψ_0|A'|ψ_0⟩ = 0`,
+
+```
+⟨A'⟩_φ = ⟨φ − √f ψ_0|A'|φ⟩ + √f ⟨ψ_0|A'|φ − √f ψ_0⟩
+|⟨A⟩_φ − ⟨A⟩_ψ| ≤ √(1 − f) ( ‖A'φ‖ + √f Δ_ψ A )
+```
+
+since `‖φ − √f ψ_0‖ = √(1 − f)`. The simpler `2 √(1 − f) Δ_ψ A` needs the
+swarm's spread about the packet's mean, `‖A'φ‖`, to be no more than about the
+packet's own. A small part far away makes it more: it is a bound near
+`f = 1` for members near the packet, not in general.
+
+**Signs.** `S_ij = S^χ_ij` holds only if the two TBFs' states are the same
+function with the same sign, and the derivative couplings between a TBF and
+another's child need the other states' signs too. `run::swarm` fixes each
+member's signs from the nearest member's by the diagonal of their state
+overlap, by way of points between them where it is under ½.
+
 ## Literature
 
 - D. V. Makhov, W. J. Glover, T. J. Martínez and D. V. Shalashilin, "Ab
