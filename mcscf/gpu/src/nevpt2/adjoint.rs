@@ -3359,7 +3359,7 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 let (slab, d) = end.split_at_mut(width * column);
                 let into = &mut d[n * at..n * (at + w)];
                 let _back = scope!(trace, "D, Λ back-transformed against B");
-                manager.lambda(dims, basis, held, (&slab[..len], w), (c, m), into)?;
+                manager.lambda(dims, basis, held, ((None, &slab[..len]), w), (c, m), into)?;
                 at += w;
             }
             end.copy_within(width * column..width * column + nm, 0);
@@ -3371,7 +3371,7 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 let slab = &lambda[column * at..column * (at + w)];
                 let into = &mut end[n * at..n * (at + w)];
                 let _back = scope!(trace, "D, Λ back-transformed against B");
-                manager.lambda(dims, basis, held, (slab, w), (c, m), into)?;
+                manager.lambda(dims, basis, held, ((None, slab), w), (c, m), into)?;
                 at += w;
             }
         }

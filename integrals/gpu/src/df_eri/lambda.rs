@@ -1,5 +1,5 @@
 //! A three-index density against AO B across every GPU: its layout, its
-//! batch width and [`EriManager::lambda`], a caller's host slab over two
+//! batch width and [`EriManager::lambda`], a caller's slab over two
 //! blocks of orbitals contracted with B's rows through the factor of one
 //! block, the other block's index left free (`docs/mp2_gradient.md`, "The
 //! Lagrangian"). A sibling of the orbital-block transform
@@ -9,14 +9,17 @@
 
 use std::ops::Range;
 use std::sync::PoisonError;
+#[cfg(feature = "test-support")]
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use contracts::requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{LockId, ManagerId};
+use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId, PinnedTenant};
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, Pending, Stream, part, part_mut,
+    wwr_blas_operation,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
@@ -29,6 +32,34 @@ use super::pass::pair_columns;
 use super::{EriDims, EriManager, GPU0};
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
+const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+
+/// The aux rows the blocked host loop copies a pass, down every `r` of a
+/// free orbital: its writes stay on as many lines a pass, its reads are
+/// runs of as many doubles.
+const BLOCK_ROWS: usize = 8;
+
+/// The test's cap on the bytes a GPU's slab of the host part takes on the
+/// card, unset `usize::MAX`, and the host parts up whole since it was set
+/// ([`EriManager::cap_lambda_slab`]).
+#[cfg(feature = "test-support")]
+static SLAB_CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
+#[cfg(feature = "test-support")]
+static SLABS_UP: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether a GPU's slab of the host part, `bytes` on the card, is within
+/// the test's cap; a host part up whole is counted when it is.
+#[cfg(feature = "test-support")]
+fn within_cap(bytes: usize) -> bool {
+    let within = bytes <= SLAB_CAP.load(Ordering::Relaxed);
+    SLABS_UP.fetch_add(usize::from(within), Ordering::Relaxed);
+    within
+}
+
+#[cfg(not(feature = "test-support"))]
+fn within_cap(_: usize) -> bool {
+    true
+}
 
 /// The ERI buffer and its staging during the call, at aux batches of at
 /// most `rows` rows: the gather weights (the J/K call's first region,
@@ -159,8 +190,19 @@ impl EriManager {
         }
     }
 
-    /// A three-index density against AO B: for a host slab `G` over two
-    /// blocks of orbitals and the factor `F` of its first block,
+    /// Cap the bytes a GPU's slab of [`Self::lambda`]'s host part may take
+    /// of the ERI buffer, for every call in the process after it, `None`
+    /// uncapped: a test's way to the blocked host loop at the batch width
+    /// the slab's room would run at. Returns how many GPUs' host parts
+    /// went up whole since the cap before, the way each call took.
+    #[cfg(feature = "test-support")]
+    pub fn cap_lambda_slab(bytes: Option<usize>) -> usize {
+        SLAB_CAP.store(bytes.unwrap_or(usize::MAX), Ordering::Relaxed);
+        SLABS_UP.swap(0, Ordering::Relaxed)
+    }
+
+    /// A three-index density against AO B: for a slab `G` over two blocks
+    /// of orbitals and the factor `F` of its first block,
     ///
     /// ```text
     /// Λ_ml = Σ_Q Σ_n B_Q,mn (Σ_r G_Q,rl F_nr)
@@ -168,18 +210,20 @@ impl EriManager {
     ///
     /// with `B_Q` row `Q` of B as a square matrix, left in `into` on the
     /// host, `n_ao × n_l` column-major; the aux batch width it ran at is
-    /// returned, in rows of B, a measurement. `slab` is `G`,
-    /// `n_aux × n_r × n_l`, element `(Q, r, l)` at `Q + n_aux (r + n_r l)`,
-    /// and `factor` is `F`, `n_ao × n_r` column-major on gpu0. It is named
-    /// by its blocks, not by what they are. A DF-MP2 gradient calls it
-    /// twice (`docs/mp2_gradient.md`, "The Lagrangian"): Λ° from Γ as it is
-    /// laid out, `n_r = n_vir` against `C_vir`, and Λᵛ from a transposed
-    /// copy of Γ, `n_r = n_act` against `C_act`. It takes no lock: the GPU
-    /// guards and the manager's come in `held`, as for [`Self::build_jk`];
-    /// `dims` and `basis` are the ones the manager was made and built for.
-    /// It reads the slab and the factor and writes every element of
-    /// `into`, and keeps nothing of the caller's. The resident rows of B
-    /// stay held: nothing of the manager's is released.
+    /// returned, in rows of B, a measurement. `G` is `n_aux × n_r × n_l`,
+    /// element `(Q, r, l)` at `Q + n_aux (r + n_r l)`, in two parts: its
+    /// first `l_dev` free orbitals `device` on gpu0, none when `None`, and
+    /// the rest `host`, each part laid out as the whole, `l` counted from
+    /// the part's first. `factor` is `F`, `n_ao × n_r` column-major on
+    /// gpu0. It is named by its blocks, not by what they are. A DF-MP2
+    /// gradient calls it twice (`docs/mp2_gradient.md`, "The Lagrangian"):
+    /// Λ° from Γ as it is laid out, `n_r = n_vir` against `C_vir`, and Λᵛ
+    /// from a transposed copy of Γ, `n_r = n_act` against `C_act`. It takes
+    /// no lock: the GPU guards and the manager's come in `held`, as for
+    /// [`Self::build_jk`]; `dims` and `basis` are the ones the manager was
+    /// made and built for. It reads the slab and the factor and writes
+    /// every element of `into`, and keeps nothing of the caller's. The
+    /// resident rows of B stay held: nothing of the manager's is released.
     ///
     /// # The pass
     ///
@@ -191,17 +235,22 @@ impl EriManager {
     /// 0. **The factor crosses through the host**, on several GPUs: it is
     ///    downloaded from gpu0 behind the caller's work and its one host
     ///    end uploaded to every other GPU, as a J/K call's densities are.
-    ///    Each GPU's Λ is zeroed.
+    ///    Each GPU's Λ is zeroed. **The host part goes up whole** where
+    ///    its rows of the GPU's share fit the ERI buffer beside the batch:
+    ///    a run of each `(r, l)` column at a time, copied into the pinned
+    ///    staging by turns and up behind the copy before.
     /// 1. **The gather.** A batch's packed rows are spread into squares
     ///    `B_Q` by the J/K call's gather on the GPU's first ring stream:
     ///    its rows resident on that GPU ([`Self::resident_rows`], the first
     ///    of its share, made whole there first on several GPUs if no
     ///    reader has, "The host copy", on [`EriManager`]) where they lie,
     ///    the rest uploaded first from the host copy.
-    /// 2. **The slab's rows go up**, the host copying the batch's rows of
-    ///    every `(r, l)` column into its pinned staging with the aux index
-    ///    in the middle, `(r, Q, l)` at `r + n_r (Q + rows l)`, so each
-    ///    free orbital's `n_r × rows` matrix is one column-major run.
+    /// 2. **The slab's rows**, with the aux index in the middle,
+    ///    `(r, Q, l)` at `r + n_r (Q + rows l)`, so each free orbital's
+    ///    `n_r × rows` matrix is one column-major run: a device permute a
+    ///    free orbital (`geam`, its `rows × n_r` block transposed) from the
+    ///    device part and from the host part up whole; else the host part's
+    ///    by the host, blocked, into the pinned staging and up.
     /// 3. **Two gemms** on the GPU's stream. A strided-batched one, a
     ///    free orbital `l` each: `H_l = F G_l`, `n_ao × rows`, which leaves
     ///    `(n, Q, l)` at `n + n_ao (Q + rows l)`, the batch's `F G_Q`
@@ -217,14 +266,19 @@ impl EriManager {
     /// whether they lay there or went up, so Λ depends on which rows are
     /// resident not at all, and on the batch width and the number of GPUs
     /// only through the order the aux sum is taken in: each element is a
-    /// sum over `n_aux n_ao` terms, to that rounding.
+    /// sum over `n_aux n_ao` terms, to that rounding. **The slab's parts**
+    /// change no double of a batch's rows, a copy and a permute's `1·x + 0`
+    /// alike, so Λ is the same bits at any `l_dev`, by either way up.
     ///
     /// # Errors
     /// A launch's, a copy's or the library's failure. `Unsupported`,
     /// naming `[eri] mem_per_gpu` and the bytes, before anything is
     /// enqueued, when no batch of one aux row fits the ERI buffer and its
     /// staging: the manager was not made with [`Self::lambda_least`].
-    /// [`Self::lambda_fits`] asks the same of a plan.
+    /// [`Self::lambda_fits`] asks the same of a plan. `Unsupported`, before
+    /// anything is enqueued, for a device part on several GPUs: B's rows
+    /// resident on a GPU past gpu0 are nowhere gpu0 reaches, and the device
+    /// part's rows of their share do not yet cross to it.
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
@@ -232,8 +286,8 @@ impl EriManager {
     /// held across the call that fills the resident rows and gives the
     /// host copy back.
     #[requires(
-        fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
-        "n_ao² is a 32-bit extent"
+        fits_i32!(dims.n_ao.checked_mul(dims.n_ao)) && fits_i32!(dims.n_aux),
+        "n_ao² and n_aux are 32-bit extents"
     )]
     #[requires(
         le!(1, n_r) && le!(n_r, dims.n_ao) && eq!(factor.len(), dims.n_ao * n_r),
@@ -245,10 +299,13 @@ impl EriManager {
     )]
     #[requires(
         eq!(
-            Some(slab.len()),
+            Some(device.as_ref().map_or(0, DeviceSlice::len) + host.len()),
             dims.n_aux.checked_mul(n_r).and_then(|len| len.checked_mul(n_l))
+        ) && eq!(
+            device.as_ref().map_or(0, DeviceSlice::len) % (dims.n_aux * n_r).max(1),
+            0
         ),
-        "the slab is n_aux × n_r × n_l"
+        "the slab is n_aux × n_r × n_l, its device part whole free orbitals"
     )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
@@ -265,18 +322,26 @@ impl EriManager {
         dims: &EriDims,
         basis: &BasisSet,
         held: &mut Held<'_>,
-        (slab, n_l): (&[f64], usize),
+        ((device, host), n_l): ((Option<Part<'_, f64>>, &[f64]), usize),
         (factor, n_r): (Part<'_, f64>, usize),
         into: &mut [f64],
     ) -> Result<usize> {
         let d = dims;
         let n = d.n_ao;
+        let l_dev = device.as_ref().map_or(0, DeviceSlice::len) / (d.n_aux * n_r);
         let mut state = self
             .state
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
+        if l_dev > 0 && n_gpus > 1 {
+            return Err(Error::unsupported(format!(
+                "a three-index density against B with {l_dev} of its {n_l} free orbitals on \
+                 gpu0, over {n_gpus} GPUs: the other GPUs' rows of the device part would cross \
+                 through the host, which is not built; pass the slab on the host"
+            )));
+        }
         let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
         let Some(width) = batch_width(d, (n_r, n_l), self.jk_width, room) else {
             let least = Self::lambda_least(d, (n_r, n_l));
@@ -291,8 +356,9 @@ impl EriManager {
         let l = lambda_layout(d, width, (n_r, n_l));
         // The tenants of this call may lie where the last call's did,
         // which a GPU's stream may still read, and gpu0's stream holds the
-        // caller's work on the factor: every GPU's first ring stream is
-        // forked behind that work before it reads it or writes the buffer.
+        // caller's work on the factor and the slab's device part: every
+        // GPU's first ring stream is forked behind that work before it
+        // reads it or writes the buffer.
         for (gpu, st) in gpus.iter().zip(state.iter()) {
             st.ring[0].fork_from(gpu.stream())?;
         }
@@ -312,8 +378,8 @@ impl EriManager {
         // are its resident ones; the rest are in the host copy.
         let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
         {
-            let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
-            let b: &[f64] = &host;
+            let b_host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
+            let b: &[f64] = &b_host;
             let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
                 .zip(&shares)
                 .collect();
@@ -326,7 +392,7 @@ impl EriManager {
                     (b, share.clone(), on_card),
                     gpu,
                     st,
-                    (slab, n_l),
+                    (device, host, n_l),
                     (factor, n_r),
                 )
             })?;
@@ -343,14 +409,92 @@ impl EriManager {
     }
 }
 
+/// The host part's rows of `share`, `(Q, r, l)` at `Q + n_aux (r + n_r l)`
+/// in `host`, up into `dst` with the share's length as the leading
+/// dimension: as many whole columns' runs of the share's rows as a host end
+/// holds at a time, copied into the two `ends` by turns, each up behind
+/// the copy into the other; the ends are home when it returns.
+fn slab_up(
+    up: &Stream,
+    (host, q, share): (&[f64], usize, &Range<usize>),
+    dst: &mut DeviceTenant<f64>,
+    ends: [PinnedTenant<f64>; 2],
+) -> Result<[PinnedTenant<f64>; 2]> {
+    let s = share.len();
+    let columns = host.len() / q;
+    let mut ends = ends.map(Some);
+    let mut copies: [Option<Pending<'_, PinnedTenant<f64>>>; 2] = [None, None];
+    let (mut c0, mut turn) = (0, 0);
+    while c0 < columns {
+        let mut end = match copies[turn].take() {
+            Some(copy) => ring_wait!(copy)?,
+            None => ends[turn]
+                .take()
+                .expect("a host end is home before its first copy"),
+        };
+        let k = (end.len() / s).min(columns - c0);
+        for (c, to) in (c0..c0 + k).zip(end.chunks_mut(s)) {
+            to.copy_from_slice(&host[q * c + share.start..][..s]);
+        }
+        copies[turn] = Some(up.upload(&mut part_mut(dst, s * c0, s * k), end)?);
+        (c0, turn) = (c0 + k, 1 - turn);
+    }
+    for (end, copy) in ends.iter_mut().zip(copies) {
+        if let Some(copy) = copy {
+            *end = Some(ring_wait!(copy)?);
+        }
+    }
+    Ok(ends.map(|end| end.expect("both host ends are home")))
+}
+
+/// The host part's rows `p0..p0 + rows` of its free orbitals `cols`,
+/// `(Q, r, l)` at `Q + n_aux (r + n_r l)` in `host`, into `to` as
+/// `(r, Q, l)` at `r + n_r (Q + rows (l - cols.start))`: [`BLOCK_ROWS`]
+/// rows at a time down every `r` of a free orbital.
+fn stage_blocked(
+    host: &[f64],
+    (q, n_r): (usize, usize),
+    (p0, rows): (usize, usize),
+    cols: Range<usize>,
+    to: &mut [f64],
+) {
+    for (l, to) in cols.zip(to.chunks_mut(n_r * rows)) {
+        let of_l = &host[q * n_r * l..][..q * n_r];
+        for q0 in (0..rows).step_by(BLOCK_ROWS) {
+            let q1 = (q0 + BLOCK_ROWS).min(rows);
+            for (ir, column) in of_l.chunks(q).enumerate() {
+                for (iq, x) in column[p0 + q0..p0 + q1].iter().enumerate() {
+                    to[ir + n_r * (q0 + iq)] = *x;
+                }
+            }
+        }
+    }
+}
+
+/// The batch's rows `p0..p0 + rows` of a slab's free orbital `l` on the
+/// card, `(Q, r)` at `at + Q + ld r`, into `to` as `(r, Q)` at `r + n_r Q`:
+/// one `geam`, `1·x + 0`, on the GPU's stream.
+fn permute(
+    gpu: &GpuResources,
+    slab: &impl DeviceSlice<f64>,
+    (at, ld): (usize, usize),
+    (n_r, rows): (usize, usize),
+    to: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let a = part(slab, at, ld * (n_r - 1) + rows);
+    let (ri, r, ldi) = (n_r as i32, rows as i32, ld as i32);
+    gpu.geam(OP_T, OP_T, ri, r, 1.0, &a, ldi, 0.0, &a, ldi, to, ri)
+}
+
 /// The call on one GPU, over its `share` of B's rows, the first `on_card`
-/// of them resident on it and the rest read from `b`, the host copy:
-/// batches of `rows_max` rows, each gathered into squares, its resident
-/// rows where they lie and the rest up first, its rows of `slab` up
-/// beside them, back-transformed by the factor and contracted with the
-/// squares into the GPU's Λ by two gemms; Λ is brought down into this
-/// GPU's pinned staging at the end, where the caller reads it. gpu0 reads
-/// the caller's factor, every other GPU its copy in `l`.
+/// of them resident on it and the rest read from `b`, the host copy. Batches of `rows_max` rows, each gathered into squares, its
+/// resident rows where they lie and the rest up first, its rows of the
+/// slab permuted on the card or staged up beside them, back-transformed
+/// by the factor and contracted with the squares into the GPU's Λ by two
+/// gemms; Λ is brought down into this GPU's pinned staging at the end,
+/// where the caller reads it. gpu0 reads the caller's factor and the
+/// slab's device part, every other GPU its copy of the factor in `l` and
+/// no device part.
 #[allow(clippy::too_many_lines, reason = "the pass, step for step")]
 fn gpu_lambda(
     (d, basis): (&EriDims, &BasisSet),
@@ -358,11 +502,23 @@ fn gpu_lambda(
     (b, share, on_card): (&[f64], Range<usize>, usize),
     gpu: &GpuResources,
     st: &mut GpuState,
-    (slab, n_l): (&[f64], usize),
+    (device, host, n_l): (Option<Part<'_, f64>>, &[f64], usize),
     (factor, n_r): (Part<'_, f64>, usize),
 ) -> Status {
     let (n, q, n_col) = (d.n_ao, d.n_aux, d.n_col);
     let (n2, pairs) = (n * n, n_r * n_l);
+    let l_dev = n_l - host.len() / (q * n_r);
+    // The host part up whole, its rows of the share, where they fit the
+    // ERI buffer beside the batch and a run of each column fits either
+    // host end.
+    let s_len = share.len();
+    let slab_len = s_len * n_r * (n_l - l_dev);
+    let mut with_slab = Regions(l.r.0.clone());
+    let at_slab = with_slab.add::<f64>(slab_len);
+    let fits =
+        slab_len > 0 && with_slab.bytes() <= st.buf.len() && s_len <= rows_max * n_col.min(pairs);
+    let whole = fits && within_cap(slab_len * size_of::<f64>());
+
     let ring: &ForkStream = &st.ring[0];
     let up = ring.stream();
     let (buf, pinned, resident) = (&mut st.buf, &mut st.pinned, &st.resident);
@@ -374,6 +530,7 @@ fn gpu_lambda(
     let mut lambda = buf.tenant(&l.r.span::<f64>(l.lambda, n * n_l));
     let t_dev = buf.tenant(&l.r.span::<i32>(l.tables, 2 * n_col));
     let copy = (gpu.gpu() != GPU0).then(|| buf.tenant(&l.r.span::<f64>(l.factor, n * n_r)));
+    let mut slab_dev = whole.then(|| buf.tenant(&with_slab.span::<f64>(at_slab, slab_len)));
     let factor = match &copy {
         Some(copy) => part(copy, 0, n * n_r),
         None => factor,
@@ -396,6 +553,14 @@ fn gpu_lambda(
     // Λ from zero, on the ring stream, which the first batch's gemms wait
     // for.
     up.zero(&mut lambda)?;
+    // The host part up whole on the ring stream, which the first batch's
+    // permutes wait for, through both host ends before any batch takes
+    // them.
+    if let Some(dst) = slab_dev.as_mut() {
+        let _staged = scope!(trace, "Λ's slab staged, a host loop");
+        let ends = [h_g.take(), h_packed.take()].map(|end| end.expect("the host ends are home"));
+        [h_g, h_packed] = slab_up(up, (host, q, &share), dst, ends)?.map(Some);
+    }
 
     // The extents the BLAS takes: `lambda`'s contracts hold n_ao², and so
     // each of these, to an i32, and a batch's rows are cut to hold their
@@ -403,7 +568,7 @@ fn gpu_lambda(
     let (ni, li, ri) = (n as i32, n_l as i32, n_r as i32);
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, its rows of the
-    // slab up, then the two gemms into Λ.
+    // slab staged up or permuted on the card, then the two gemms into Λ.
     let mut p0 = share.start;
     while p0 < share.end {
         let rows = rows_max.min(share.end - p0);
@@ -440,27 +605,40 @@ fn gpu_lambda(
         } else {
             None
         };
-        // The slab's rows of this batch, (Q, r, l) at Q + n_aux (r + n_r
-        // l), to (r, Q, l) at r + n_r (Q + rows l).
-        let mut rows_of_g = h_g.take().expect("the slab's host end is home");
-        {
-            let _staged = scope!(trace, "Λ's slab staged, a host loop");
-            for (of_l, to) in (slab.chunks(q * n_r)).zip(rows_of_g.chunks_mut(rows * n_r)) {
-                for (ir, column) in of_l.chunks(q).enumerate() {
-                    for (iq, x) in column[p0..p0 + rows].iter().enumerate() {
-                        to[ir + n_r * iq] = *x;
-                    }
-                }
+        // The host part's rows of this batch staged by the host where it
+        // is not on the card, (Q, r, l) at Q + n_aux (r + n_r l) to
+        // (r, Q, l) at r + n_r (Q + rows l), after the device part's free
+        // orbitals.
+        let g_up = if l_dev < n_l && slab_dev.is_none() {
+            let mut rows_of_g = h_g.take().expect("the slab's host end is home");
+            let len = rows * n_r * (n_l - l_dev);
+            {
+                let _staged = scope!(trace, "Λ's slab staged, a host loop");
+                let cols = 0..n_l - l_dev;
+                stage_blocked(host, (q, n_r), (p0, rows), cols, &mut rows_of_g[..len]);
             }
-        }
-        let g_up = {
             let _up = scope!(trace, "uploads");
-            up.upload(&mut part_mut(&mut g, 0, rows * pairs), rows_of_g)?
+            let at = rows * n_r * l_dev;
+            Some(up.upload(&mut part_mut(&mut g, at, len), rows_of_g)?)
+        } else {
+            None
         };
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
-        // H_l = F G_l, n × rows a free orbital l: (n, Q, l) at n + n_ao (Q
-        // + rows l).
+        // The rows on the card, the device part's and the host part's
+        // up whole, permuted into theirs on the GPU's stream.
+        for lf in 0..n_l {
+            let to = &mut part_mut(&mut g, n_r * rows * lf, n_r * rows);
+            if lf < l_dev {
+                let device = device.expect("the device part's rows are gpu0's");
+                permute(gpu, &device, (q * n_r * lf + p0, q), (n_r, rows), to)?;
+            } else if let Some(slab) = &slab_dev {
+                let at = s_len * n_r * (lf - l_dev) + p0 - share.start;
+                permute(gpu, slab, (at, s_len), (n_r, rows), to)?;
+            }
+        }
+        // H_l = F G_l, n × rows a free orbital l: (n, Q, l) at n + n_ao
+        // (Q + rows l).
         gpu.gemm_strided_batched(
             OP_N,
             OP_N,
@@ -501,14 +679,15 @@ fn gpu_lambda(
         // the compute, so the room is free; the host ends come home.
         ring.fork_from(gpu.stream())?;
         let _waits = scope!(trace, "waits");
-        h_g = Some(match packed_up {
-            Some(packed_up) => {
+        match (g_up, packed_up) {
+            (Some(g_up), Some(packed_up)) => {
                 let (rows_of_g, packed) = ring_wait!(g_up.join(packed_up)?)?;
-                h_packed = Some(packed);
-                rows_of_g
+                (h_g, h_packed) = (Some(rows_of_g), Some(packed));
             }
-            None => ring_wait!(g_up)?,
-        });
+            (Some(g_up), None) => h_g = Some(ring_wait!(g_up)?),
+            (None, Some(packed_up)) => h_packed = Some(ring_wait!(packed_up)?),
+            (None, None) => {}
+        }
         p0 += rows;
     }
     drop(gather);

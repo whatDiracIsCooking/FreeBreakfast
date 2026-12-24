@@ -146,13 +146,20 @@ pub fn first_order_y(
             exchanged[q * (i + a * b)..][..q].copy_from_slice(&gx[q * (b + v * i)..][..q]);
         }
     }
-    manager.lambda(dims, basis, held, (gx, a), (c_vir, v), &mut lambda[..n * a])?;
+    manager.lambda(
+        dims,
+        basis,
+        held,
+        ((None, gx), a),
+        (c_vir, v),
+        &mut lambda[..n * a],
+    )?;
     carry_back(n, &c[..n * n], &lambda[..n * a], &mut y[..n * a]);
     manager.lambda(
         dims,
         basis,
         held,
-        (exchanged, v),
+        ((None, exchanged), v),
         (c_act, a),
         &mut lambda[..n * v],
     )?;
@@ -733,7 +740,7 @@ pub fn amplitudes_part(
                 eri,
                 basis,
                 held,
-                (&out.gamma_t[..], v),
+                ((None, &out.gamma_t[..]), v),
                 (factor_o, a),
                 &mut out.lambda[..n * v],
             )?;
@@ -937,7 +944,7 @@ pub fn amplitudes_part(
             eri,
             basis,
             held,
-            (&out.gamma_t[..], v),
+            ((None, &out.gamma_t[..]), v),
             (factor_o, a),
             &mut out.lambda[..n * v],
         )?;

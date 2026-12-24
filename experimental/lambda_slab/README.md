@@ -150,3 +150,56 @@ engine's reads of lines still dirty in other cores' caches cost it.
   or a thread of its own and allows rayon in `fb-integrals-host` alone;
   way 3's scoped threads would be a new spawn inside `EriManager::lambda`.
   Not proposed.
+
+## The call at L-RSB's dimensions (#5979)
+
+`src/bin/call.rs` times `EriManager::lambda` itself once #5979 has given
+it a two-part slab. B is built over L-RSB's molecule (`lrsb_md.xyz`,
+cc-pVDZ / cc-pVDZ-JKFIT: 530 AOs, 2578 aux) with the key unset, so every
+row is resident, as in the carried step. One seeded Λ is walked as
+`orbital_source` walks it, six sources of 23 calls: 138 calls of 24
+columns, aux batches of 118 rows. The ways:
+
+- the host part by the blocked host loop (the test-support cap
+  `EriManager::cap_lambda_slab(Some(0))`);
+- the host part up whole and permuted on the card;
+- the device part, Λ on gpu0, permuted on the card.
+
+Each call is timed whole: it returns with its Λ home, and its gathers
+and gemms are the same calls in every way. Every call's Λ is held to the
+blocked loop's, bit for bit.
+
+```sh
+cd experimental/lambda_slab
+FB_RUST_BUILD_DIR=$PWD/../../build-cuda cargo build --release --locked --bin call
+cd ../..
+bash -c '. devtools/lib.sh && with_gpu_card cuda \
+    experimental/lambda_slab/target/release/call .temp/nevpt2/rsb/sim/md_step/lrsb_md.xyz'
+```
+
+The run was on the same card, through `quiet-run.sh`, one run, at
+#5979's branch. The load average was 1.06 at its start, and the run was
+followed by `../step_redundancy/rhs.md`'s step under the same lock, 1.11
+at the end. In every way, 0 elements were off the blocked loop's bits.
+
+| Way | Calls | Call s | Staging s, over the device part's | The prototype's way, s |
+|---|---|---|---|---|
+| the host part, the blocked host loop | 138 | 11.571 | 8.804 | 2. blocked loop: 10.818 |
+| the host part, up whole and permuted on the card | 138 | 7.831 | 5.064 | 4. slab up and permute: 4.621 |
+| the device part, Λ on gpu0, permuted on the card | 138 | 2.767 | — | 5. permute alone: 0.336 |
+
+Today's loop, way 1 above, took 16.591 s of staging. The device part's
+calls, 2.767 s, are the gathers, gemms and permutes alone, so staging
+over them is the host part's cost.
+
+- **The host part up whole costs 5.06 s against the prototype's 4.62 s.**
+  `Stream::upload` takes its host end by value, so the call cannot hand
+  the borrowed heap Λ to one pageable copy as way 4 did. It copies each
+  column's run of the share's rows into the two pinned host ends by
+  turns, each going up behind the copy into the other, at 6.9 GB/s. The
+  remaining 0.4 s would need either an upload from a borrowed slice that
+  waits before it returns, or a Λ that is pinned.
+- **The blocked fallback costs 8.80 s against way 2's 10.82 s:** the same
+  loop, 8 aux rows a pass down every `r`.
+- **The device part saves the slab's staging whole** (#5980's port): 5.06 s
+  on this walk against the host part up whole, 8.80 s against the fallback.

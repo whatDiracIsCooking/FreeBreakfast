@@ -148,7 +148,7 @@ impl Lagrangian {
             dims,
             basis,
             held,
-            (gamma, a),
+            ((None, gamma), a),
             (part(c_device, n * o, n * v), v),
             lambda_o,
         )?;
@@ -158,7 +158,7 @@ impl Lagrangian {
             dims,
             basis,
             held,
-            (gamma_t, v),
+            ((None, gamma_t), v),
             (part(c_device, n * frozen, n * a), a),
             lambda_v,
         )?;
