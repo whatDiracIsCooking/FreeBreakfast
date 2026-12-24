@@ -125,14 +125,14 @@ fn contraction(walk: &Walk<'_>) -> Result<Vec<f64>> {
 
 /// A number with its derivatives along `a`, along `b` and along both (module
 /// doc): `[x, x[a], x[b], x[a,b]]`.
-type Jet = [f64; 4];
+pub(crate) type Jet = [f64; 4];
 
 /// `(xy)[a,b]`.
 fn product_ab(x: Jet, y: Jet) -> f64 {
     x[3] * y[0] + x[1] * y[2] + x[2] * y[1] + x[0] * y[3]
 }
 
-fn product(x: Jet, y: Jet) -> Jet {
+pub(crate) fn product(x: Jet, y: Jet) -> Jet {
     [
         x[0] * y[0],
         x[1] * y[0] + x[0] * y[1],
@@ -181,7 +181,7 @@ fn product3(x: [Jet; 3], y: [Jet; 3]) -> Jet {
 
 /// A value of each AO at each of a chunk's points, components as
 /// [`crate::ao`] lays them out, and its derivatives: a [`Jet`] of arrays.
-type Blocks = [Vec<f64>; 4];
+pub(crate) type Blocks = [Vec<f64>; 4];
 
 /// What every chunk reads.
 pub(crate) struct Walk<'a> {
@@ -323,15 +323,15 @@ struct Weights<'w> {
 pub(crate) struct Chunk<'w> {
     walk: &'w Walk<'w>,
     parent: usize,
-    n: usize,
+    pub(crate) n: usize,
     weights: Weights<'w>,
     /// The AOs through [`Walk::through`].
-    ao: Blocks,
+    pub(crate) ao: Blocks,
     phi_d: Blocks,
     /// e at each point.
     e: Vec<Jet>,
     /// `w vrho` at each point.
-    wv: Vec<Jet>,
+    pub(crate) wv: Vec<Jet>,
     /// `w u` at each point; empty for an LDA.
     wu: Vec<[Jet; 3]>,
 }
@@ -551,11 +551,11 @@ fn moved(
 }
 
 /// Column `column` of each of `x`'s four, `n` values.
-fn columns(x: &Blocks, n: usize, column: usize) -> [&[f64]; 4] {
+pub(crate) fn columns(x: &Blocks, n: usize, column: usize) -> [&[f64]; 4] {
     [0, 1, 2, 3].map(|i| &x[i][n * column..][..n])
 }
 
-fn at(x: [&[f64]; 4], p: usize) -> Jet {
+pub(crate) fn at(x: [&[f64]; 4], p: usize) -> Jet {
     x.map(|x| x[p])
 }
 
