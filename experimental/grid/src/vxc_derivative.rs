@@ -149,7 +149,7 @@ pub fn vxc_derivative(
         grid,
         riding: &riding,
         volumes: &volumes,
-        atom_of: atoms_of_aos(basis, nao),
+        atom_of: ao.atoms(),
         ao,
         dm,
         functional,
@@ -188,20 +188,6 @@ pub fn vxc_derivative(
         riding,
         weight,
     })
-}
-
-/// Each AO's atom.
-fn atoms_of_aos(basis: &BasisSet, nao: usize) -> Vec<usize> {
-    let mut atom_of = vec![0; nao];
-    for atom in 0..basis.natoms() {
-        let first = basis.atom_shell_offset(atom);
-        for s in first..first + basis.atom_shell_count(atom) {
-            let start = basis.ao_offset_sphe(s) as usize;
-            let width = basis.shells()[s as usize].function_count_sphe() as usize;
-            atom_of[start..start + width].fill(atom as usize);
-        }
-    }
-    atom_of
 }
 
 /// The explicit, riding and weight terms' lower triangles, each `3N`

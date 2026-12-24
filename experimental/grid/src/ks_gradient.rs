@@ -126,15 +126,7 @@ pub fn gradient(
     let nao = ao.nao();
     assert_eq!(dm.len(), nao * nao, "dm is nao × nao");
     // Each AO's atom, and each point's parent.
-    let mut atom_of = vec![0; nao];
-    for atom in 0..basis.natoms() {
-        let first = basis.atom_shell_offset(atom);
-        for s in first..first + basis.atom_shell_count(atom) {
-            let start = basis.ao_offset_sphe(s) as usize;
-            let width = basis.shells()[s as usize].function_count_sphe() as usize;
-            atom_of[start..start + width].fill(atom as usize);
-        }
-    }
+    let atom_of = ao.atoms();
     let mut parent = vec![0; grid.points.len()];
     for (atom, range) in grid.ranges.iter().enumerate() {
         parent[range.clone()].fill(atom);

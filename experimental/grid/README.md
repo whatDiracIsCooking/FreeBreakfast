@@ -63,6 +63,7 @@ derivation:
 | `ks_kernel` | the xc response matrix of a trial density, `f_xc[δD]`, the linear change of `ks::vxc`'s V at a ground-state D with the grid and the AOs fixed: an LDA's `φᵀ (w v2rho2 δρ φ)`, a GGA's (and a hybrid's semilocal part's) `φᵀB + Bᵀφ` through all three second partials, `δσ = 2 ∇ρ·δ∇ρ`; the ground state's partials held (`KsKernel::new`), the AOs evaluated again per chunk at each trial density (`KsKernel::apply`), which is `fb_host_scf::cphf`'s `Kernel` | `tests/ks_kernel.rs`, a central difference of V along a random δD on water and formaldehyde at a random `D = C Cᵀ`; `⟨a, f[b]⟩ = ⟨b, f[a]⟩`; the same bits on one thread |
 | `vxc_derivative` | `ks::vxc`'s matrix differentiated by every nuclear coordinate at a fixed D, the xc part of a nuclear perturbation's right-hand side: `3N` symmetric matrices in three terms, explicit (the AOs moving with their atoms, and ρ through them: a fixed grid's derivative), riding (the points on their parents) and weight (over each chunk's neighbour lists) (`vxc_derivative`, `VxcDerivative::total`), of an LDA, a GGA or a hybrid's semilocal part | `tests/vxc_derivative.rs`, a five-point difference of V with the grid and the AOs rebuilt, `lda,vwn` and `pbe,pbe` on water under both schemes and formaldehyde under SSF (the points clear of its switch), B3LYP on water, at a random `D = C Cᵀ`; the sum over the atoms, zero; the same bits on one thread |
 | `ks_scf` | the self-consistent closed-shell DF-RKS of a pure functional or a hybrid: `fb_host_scf::rhf` at the functional's fraction of exact exchange with `ks::vxc` through its Fock hook, on one SSF grid (`rks`), returning the `Scf` with E_xc, the electron count and the grid; and its nuclear gradient with the grid's and the fitting set's whole response, `fb_host_scf::rhf_gradient` with `ks_gradient::gradient` as its hook's term (`gradient`); and its static polarizability, `fb_host_scf::cphf` with `ks_kernel` as its `Kernel` (`polarizability`) | `tests/ks_scf.rs`, PySCF's `dft.RKS(mol).density_fit()` on water, formaldehyde and H2S, `lda,vwn`, `pbe,pbe` and B3LYP at levels 1 and 3; the energy's central difference along a seeded orbital rotation, zero at the converged orbitals and `⟨F, δD⟩` at the Hartree-Fock ones; `tests/ks_scf_gradient.rs`, the gradient against PySCF's with `grid_response` and `auxbasis_response` at level 1, against a five-point difference of the energy along seeded directions, and its translation invariance; `tests/ks_polarizability.rs`, the polarizability against PySCF's and a difference of the dipole in a finite field |
+| `ks_scf::hessian` | the nuclear Hessian of `ks_scf`'s energy, the derivative of its gradient with the grid's and the fitting set's whole response: `fb_host_scf::rhf_hessian` with `ks_hessian` over the 3N unit directions, `vxc_derivative` and `ks_kernel` as its hook's three parts; or with the grid held (`GridResponse::Fixed`), PySCF's analytic one | `tests/ks_scf_hessian.rs`, on water, formaldehyde and H2S, `lda,vwn`, `pbe,pbe` and B3LYP at level 1: seeded products against a five-point difference of `ks_scf::gradient`, every element against `ks_response`'s difference of PySCF's gradient, symmetry and translation invariance, and the held grid's against PySCF's analytic Hessian |
 | `ks_excitations` | the singlet excitations of a converged `ks_scf::Rks`, dense over the occupied-virtual pairs: `A` and `B` over the SCF's fitted integrals, `ks_kernel` and the scaled exchange of the nonsymmetric transition densities (`matrices`), the Tamm-Dancoff states (`tda`) and the full linear response's by `(A−B)^½ (A+B) (A−B)^½` (`tddft`), each with X, Y, the transition dipoles and the oscillator strengths; no iterative solver, no triplets | `tests/ks_excitations.rs`, PySCF's dense TDA and TDDFT energies on `ks_scf`'s nine level-1 cases; the TDDFT states' sum against the golden polarizability; the symmetry of `A` and `B`; the equations' and the normalisation's residuals |
 | `ks_gradient` | an LDA's or a GGA's E_xc gradient at a fixed D (D's elements fixed, the AOs riding on their atoms), every grid-response term, as `response::Gradient`'s three: the explicit `−2 Σ w t` over each atom's AOs, `t = vrho ∇φ (φD) + ∇∇φ u (φD) + ∇φ (u · ∇φD)` with `u = 2 vsigma ∇ρ`, the points riding on their parents (`w (vrho ∇ρ + ∇∇ρ u)`), and `response::weight_term` at `e`; per chunk `ks::chunk` on an AO block one order past the density's, a GGA's `u · ∇φ D` one more product with D, the chunks added in point order (`gradient`) | `tests/ks_gradient.rs`, `ks`'s `grid_response=True` `lda,vwn` and `pbe,pbe` gradient goldens, weight term and total, on water and formaldehyde under SSF; on `tests/response.rs`'s seeded molecules at a random `D = C Cᵀ`, under both schemes, for each functional, the gradient against a five-point difference of E_xc with the grid and AOs rebuilt, and its translation invariance; the same on one thread |
 | `ks_hessian` | an LDA's or a GGA's E_xc Hessian (a hybrid's semilocal part) at a fixed D times a direction, the derivative of `ks_gradient::gradient`'s total along it, every grid-response term, split into the gradient's three; many directions over one evaluation of each chunk's AOs, φD, functional and weights (`hessian_products`), or with the grid held (`GridResponse::Fixed`) | `tests/ks_hessian.rs`, `lda,vwn` and `pbe,pbe`, on `tests/ks_gradient.rs`'s seeded molecules at a random `D = C Cᵀ`, under both schemes: a five-point difference of the gradient with the grid and AOs rebuilt (SSF's on the points clear of its switch), and of its explicit term at a held grid; `⟨a, H b⟩ = ⟨b, H a⟩`, zero at a uniform translation; the same bits on one thread and among other directions |
@@ -234,6 +235,32 @@ other cases running beside it; the two solves take 0.3 s at most:
 | H2S | `lda,vwn` | 171 | 0.230600 | 0.230023 | 4.2e-12 | 4.2e-12 | 1.8e-10 | 6.6 |
 | H2S | `pbe,pbe` | 171 | 0.229239 | 0.228769 | 9.4e-12 | 9.6e-12 | 3.6e-10 | 6.3 |
 | H2S | B3LYP | 171 | 0.230575 | 0.230174 | 6.8e-12 | 6.9e-12 | 4.7e-11 | 16.7 |
+
+## The Kohn-Sham Hessian, against PySCF
+
+`ks_scf::hessian` (#6065) at level 1, hartree/bohr², SCFs converged to 1e-10
+and responses to 1e-8 (`tests/ks_scf_hessian.rs`): the largest error of its
+product with three seeded unit directions against the five-point difference
+of `ks_scf::gradient` along them (2e-3 bohr, each point its own SCF and
+grid; bar 1e-6); the largest error of an element against the same
+difference of PySCF's gradient (`tests/data/README.md`, "`ks_response`";
+1e-6); the largest `H − Hᵀ` and sum of a row over the atoms (1e-7); and the
+products of the orbital Hessian a coordinate took. With the points and
+weights held (`GridResponse::Fixed`) it is PySCF's analytic Hessian (1e-5),
+and what that leaves out is the last column, larger than the largest
+element of H2S's whole Hessian:
+
+| molecule | functional | largest element | against the difference | against PySCF | asymmetry | row sums | products | held grid, against PySCF | the grid's response |
+|---|---|---:|---:|---:|---:|---:|---|---:|---:|
+| water | `lda,vwn` | 0.6871 | 5.5e-8 | 5.7e-8 | 1.9e-9 | 3.2e-9 | 9 | 1.8e-9 | 8.3e-2 |
+| water | `pbe,pbe` | 0.6764 | 5.7e-8 | 6.0e-8 | 2.1e-9 | 1.6e-9 | 9 | 2.1e-9 | 4.4e-2 |
+| water | B3LYP | 0.6779 | 4.7e-8 | 4.7e-8 | 2.5e-9 | 2.5e-9 | 9 to 10 | 2.8e-9 | 1.2e-1 |
+| formaldehyde | `lda,vwn` | 0.6546 | 5.2e-8 | 1.1e-7 | 8.5e-9 | 1.1e-8 | 10 to 11 | 8.3e-9 | 8.3e-2 |
+| formaldehyde | `pbe,pbe` | 0.6555 | 5.6e-8 | 1.2e-7 | 4.7e-9 | 6.6e-9 | 10 to 11 | 4.6e-9 | 4.5e-2 |
+| formaldehyde | B3LYP | 0.6642 | 4.8e-8 | 9.4e-8 | 8.4e-9 | 1.1e-8 | 11 | 7.8e-9 | 1.2e-1 |
+| H2S | `lda,vwn` | 0.3045 | 2.9e-9 | 1.5e-8 | 1.9e-9 | 2.5e-9 | 10 | 2.3e-9 | 1.4e0 |
+| H2S | `pbe,pbe` | 0.3030 | 3.2e-9 | 1.6e-8 | 1.8e-9 | 3.5e-9 | 10 | 2.7e-9 | 3.9e0 |
+| H2S | B3LYP | 0.3030 | 3.2e-9 | 1.4e-8 | 4.5e-9 | 5.3e-9 | 10 to 11 | 4.9e-9 | 3.7e0 |
 
 ## One atom: the density integrates to Z
 

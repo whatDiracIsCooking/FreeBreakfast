@@ -184,7 +184,7 @@ pub fn hessian_products<B: AsRef<[f64]> + Sync>(
             "a direction is one value per nuclear coordinate"
         );
     }
-    let atom_of = atoms_of_aos(basis, nao);
+    let atom_of = ao.atoms();
     let (riding, volumes) = grid.riding();
 
     let zero = || Gradient {
@@ -232,20 +232,6 @@ pub fn hessian_products<B: AsRef<[f64]> + Sync>(
         }
     }
     Ok(sums)
-}
-
-/// Each AO's atom in `basis`.
-fn atoms_of_aos(basis: &BasisSet, nao: usize) -> Vec<usize> {
-    let mut atom_of = vec![0; nao];
-    for atom in 0..basis.natoms() {
-        let first = basis.atom_shell_offset(atom);
-        for s in first..first + basis.atom_shell_count(atom) {
-            let start = basis.ao_offset_sphe(s) as usize;
-            let width = basis.shells()[s as usize].function_count_sphe() as usize;
-            atom_of[start..start + width].fill(atom as usize);
-        }
-    }
-    atom_of
 }
 
 /// `out[p + n μ] = Σ_ν x[p + n ν] D_νμ` over the columns `ν` that `moves`
