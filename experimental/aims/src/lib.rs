@@ -6,6 +6,7 @@
 
 pub mod basis;
 pub mod checkpoint;
+pub mod crude;
 pub mod electronic;
 pub mod gaussian;
 pub mod grid;
