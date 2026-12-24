@@ -4979,7 +4979,7 @@ struct PcQdWalks<'s, I> {
     reason = "the n² elements of eight classes, the forward's answer"
 )]
 #[track_caller]
-fn pc_qd_walk_back<H, I>(
+pub(super) fn pc_qd_walk_back<H, I>(
     gpu: &GpuResources,
     counts: &Counts,
     qd: &QdBuilt<'_>,

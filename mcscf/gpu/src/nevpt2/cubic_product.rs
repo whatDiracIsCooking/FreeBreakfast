@@ -5,7 +5,8 @@
 //! of the orbital source term, one order past [`super::hessian_product`],
 //! for the cubic's N‴ by polarization. [`sc_cubic_product`] is SC's, over
 //! [`sc_cubic_product_scratch`]'s scratch, and [`pc_cubic_product`] PC's,
-//! over [`pc_cubic_product_scratch`]'s and [`pc_cubic_product_pool`]'s.
+//! over [`pc_cubic_product_scratch`]'s and [`pc_cubic_product_pool`]'s;
+//! [`qd_sc_cubic_product`] and [`qd_pc_cubic_product`] a QD state's.
 //!
 //! # The line on the bars
 //!
@@ -97,6 +98,23 @@
 //! [`QdEmptyReport`] along the line and the bars' second tangent's
 //! [`QdSecondEmpty`].
 //!
+//! # PC-QD
+//!
+//! [`qd_pc_cubic_product`] is SC-QD's pair walk for pair walk, as
+//! [`qd_pc_hessian_product`](super::hessian_product::qd_pc_hessian_product)
+//! is [`qd_sc_hessian_product`](super::hessian_product::qd_sc_hessian_product)'s,
+//! over [`qd_pc_cubic_product_scratch`]'s scratch and
+//! [`qd_pc_cubic_product_pool`]'s slabs: the walk backwards each ket's
+//! classes with a solve with its bras at the caller's floor, each report on
+//! the pool and its S, K and S₁ and its bras' transition metrics kept; Ė
+//! by [`pc_effective_hamiltonian_hvp`] over those base walks, the line's
+//! Schur lifts on every model state taken first; and Ë by
+//! [`pc_effective_hamiltonian_second`] over them, the kept span's rotation
+//! taken. The passes, Φ^SA's share and X and A are SC-QD's. The cubic takes
+//! no partners, so a block the line's own lifts refuse is refused
+//! (`docs/nevpt2_cubic.md`, "Where there is no cubic"), before the line's
+//! second-order walk.
+//!
 //! # Empty perturbers
 //!
 //! A cubic has no ray's limit: a coordinate that populates an empty
@@ -142,20 +160,26 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{Built, Field, Functional, Shape, cut, read, sc_adjoint, symmetrize};
 use super::hessian_product::{
-    adjoint_tangent, class_lifts, pc_hessian_product_pool, pc_walks, phi_tangent,
+    adjoint_tangent, class_lifts, pc_hessian_product_pool, pc_qd_walk_back, pc_walks, phi_tangent,
     phi_tangent_scratch, product_len, qd_adjoint_tangent, qd_adjoint_tangent_scratch,
     qd_orthonormal, source_tangent, store_len,
 };
 use super::integrals::{Counts, MoBlocks};
-use super::pc_adjoint::{Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len};
+use super::pc_adjoint::{
+    Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len,
+    pc_effective_hamiltonian_adjoint_scratch,
+};
 use super::pc_hvp::{Rotation, class_energy_hvp_at};
-use super::pc_lift::{Lift, kept_refusal};
+use super::pc_lift::{LIFT_OVERLAP, Lift, kept_refusal};
 use super::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, off_diagonal};
 use super::qd_hvp::{
-    QdEmptyReport, sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_scratch,
+    PcQdLifts, QdEmptyReport, pc_effective_hamiltonian_hvp, pc_effective_hamiltonian_hvp_scratch,
+    pc_effective_hamiltonian_lifts, pc_effective_hamiltonian_lifts_scratch,
+    sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_scratch,
 };
 use super::qd_second::{
-    QdSecondEmpty, sc_effective_hamiltonian_second, sc_effective_hamiltonian_second_scratch,
+    QdSecondEmpty, pc_effective_hamiltonian_second, pc_effective_hamiltonian_second_scratch,
+    sc_effective_hamiltonian_second, sc_effective_hamiltonian_second_scratch,
 };
 use super::sc::{Batch, Class, ClassEnergies, ClassEnergy, EnergyInputs};
 use super::sc_adjoint::{
@@ -1424,6 +1448,32 @@ fn qd_held_len(f: &Functional, n: usize, n_det: usize) -> usize {
         + 1
 }
 
+/// The `(device, pinned, host work)` doubles of the QD line's scratch at
+/// `f`'s shape over `roots` roots and the sigma `sigma` lays out: its held
+/// head beside the most of [`qd_adjoint_tangent_scratch`]'s at the pair
+/// walks' `walks`, the bars' second tangent's `second`, the builders'
+/// second tangent's ([`Functional::tangent_scratch`]), a seeded pass's and
+/// Φ^SA's at the roots ([`zc::adjoint_scratch`]), which take the rest in
+/// turn; the host end the most of theirs, and the host work Φ^SA's.
+fn qd_line_scratch(
+    f: &Functional,
+    sigma: &SigmaSpans,
+    roots: usize,
+    walks: (usize, usize),
+    (sd, sp): (usize, usize),
+) -> Result<(usize, usize, usize)> {
+    let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
+    let (td, tp) = qd_adjoint_tangent_scratch(f, roots, n_det, walks)?;
+    let (bd, bp) = f.tangent_scratch(n_det)?;
+    let (pd, pp) = qd_adjoint::adjoint_scratch(f, n_det, (0, 0))?;
+    let zc = zc::adjoint_scratch(f, roots, sigma);
+    Ok((
+        qd_held_len(f, roots, n_det) + td.max(sd).max(bd).max(pd).max(zc.0),
+        tp.max(sp).max(bp).max(pp).max(zc.1),
+        zc.2,
+    ))
+}
+
 /// The `(device, pinned, host work)` doubles of scratch
 /// [`qd_sc_cubic_product`] takes at `f`'s shape over `roots` roots, the
 /// sigma `sigma` lays out and the walks' `batch`: its held head beside the
@@ -1465,19 +1515,10 @@ pub fn qd_sc_cubic_product_scratch(
     roots: usize,
     batch: Batch,
 ) -> Result<(usize, usize, usize)> {
-    let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
     let (ad, ap) = sc_effective_hamiltonian_adjoint_scratch(&f.counts, batch)?;
     let (hd, hp) = sc_effective_hamiltonian_hvp_scratch(&f.counts, batch)?;
-    let (td, tp) = qd_adjoint_tangent_scratch(f, roots, n_det, (ad.max(hd), ap.max(hp)))?;
-    let (sd, sp) = sc_effective_hamiltonian_second_scratch(&f.counts, batch, 0)?;
-    let (bd, bp) = f.tangent_scratch(n_det)?;
-    let (pd, pp) = qd_adjoint::adjoint_scratch(f, n_det, (0, 0))?;
-    let zc = zc::adjoint_scratch(f, roots, sigma);
-    Ok((
-        qd_held_len(f, roots, n_det) + td.max(sd).max(bd).max(pd).max(zc.0),
-        tp.max(sp).max(bp).max(pp).max(zc.1),
-        zc.2,
-    ))
+    let second = sc_effective_hamiltonian_second_scratch(&f.counts, batch, 0)?;
+    qd_line_scratch(f, sigma, roots, (ad.max(hd), ap.max(hp)), second)
 }
 
 /// SC-QD-NEVPT2's second line tangent of E\[W\] + Φ^SA's adjoint at the
@@ -1544,12 +1585,7 @@ pub fn qd_sc_cubic_product_scratch(
 )]
 #[allow(
     clippy::too_many_lines,
-    reason = "the first tangents with the bars kept, Φ^SA's, the bars' second tangent, the passes, and X and A, in order"
-)]
-#[allow(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "the bars' sets' lengths and orbital energies' bars, a few doubles a set and orbital"
+    reason = "the three pair walks' closures: the walk backwards, its second order and the bars' second tangent"
 )]
 #[track_caller]
 pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -1565,20 +1601,513 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdScCubicProduct> {
+    let counts = f.counts;
+    let (adjoint, phi, report, empty) = qd_line_product(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (sigma, strings),
+        (weights, vectors),
+        (z, QD_WHO),
+        line,
+        product,
+        (host, work),
+        scratch,
+        (
+            |qd: &QdBuilt<'_>,
+             sets: &mut [EnergyBars<'_>],
+             lambda: (&mut PartMut<'_, f64>, usize),
+             transition: &mut Handoff<'_>,
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                sc_effective_hamiltonian_adjoint(
+                    gpu,
+                    &counts,
+                    &qd.blocks(),
+                    &qd.pairs(),
+                    w,
+                    batch,
+                    sets,
+                    lambda,
+                    |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| transition(bra, ket, got),
+                    host,
+                    scratch,
+                )
+            },
+            |x: &QdBuilt<'_>,
+             along: &QdBuilt<'_>,
+             sets: &mut [EnergyBars<'_>],
+             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
+             transition: &mut Handoff<'_>,
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                let (blocks, pairs) = (along.blocks(), along.pairs());
+                let (_, mut got) = sc_effective_hamiltonian_hvp_partnered(
+                    gpu,
+                    &counts,
+                    &x.blocks(),
+                    &x.pairs(),
+                    w,
+                    batch,
+                    &[(&blocks, &pairs[..])],
+                    &[],
+                    sets,
+                    (std::slice::from_mut(lambda), frozen),
+                    |_, bra, ket, got| transition(bra, ket, got),
+                    host,
+                    scratch,
+                )?;
+                got.pop()
+                    .ok_or_else(|| Error::config(format!("{QD_WHO}: the walk reported no line")))
+            },
+            |v: &QdBuilt<'_>,
+             (first, second): (&QdBuilt<'_>, &QdBuilt<'_>),
+             sets: &mut [EnergyBars<'_>],
+             lambda: (&mut PartMut<'_, f64>, usize),
+             transition: &mut Handoff<'_>,
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                let (dot_blocks, dot_pairs) = (first.blocks(), first.pairs());
+                let (ddot_blocks, ddot_pairs) = (second.blocks(), second.pairs());
+                sc_effective_hamiltonian_second(
+                    gpu,
+                    &counts,
+                    &v.blocks(),
+                    &v.pairs(),
+                    w,
+                    batch,
+                    ((&dot_blocks, &dot_pairs), (&ddot_blocks, &ddot_pairs)),
+                    sets,
+                    lambda,
+                    transition,
+                    host,
+                    scratch,
+                )
+                .map(|(_, empty)| empty)
+            },
+        ),
+    )?;
+    Ok(QdScCubicProduct {
+        adjoint,
+        phi,
+        report,
+        empty,
+    })
+}
+
+/// What [`qd_pc_cubic_product`] returns beside the product.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct QdPcCubicProduct {
+    /// [`qd_adjoint()`](super::qd_adjoint::qd_adjoint)'s at the point: PC's
+    /// pair walk's n² elements at the floor, ε_SA, γ̄_SA and the weights'
+    /// bars.
+    pub adjoint: QdAdjoint<Vec<pc::ClassEnergies>>,
+    /// Φ^SA = ⟨z, f^SA⟩ at the point.
+    pub phi: f64,
+    /// The line's Schur lifts on every model state, as
+    /// [`qd_pc_hessian_product`](super::hessian_product::qd_pc_hessian_product)
+    /// reports a direction's.
+    pub lifts: PcQdLifts,
+}
+
+/// [`qd_pc_cubic_product`]'s name in its errors.
+const QD_PC_WHO: &str = "nevpt2::qd_pc_cubic_product";
+
+/// The `(device, pinned, host work)` doubles of scratch
+/// [`qd_pc_cubic_product`] takes at `f`'s shape over `roots` roots, the
+/// sigma `sigma` lays out, the walks' `batch` and `lwork` syevd's work at
+/// every order up to the largest basis, as
+/// [`qd_pc_hessian_product_scratch`](super::hessian_product::qd_pc_hessian_product_scratch)
+/// takes them: every root's base walks' S, K and S₁ and its bras'
+/// transition metrics (one store, ket after ket) before
+/// [`qd_sc_cubic_product_scratch`]'s with PC's pair walks and lifts in
+/// SC's places, the bars' second tangent
+/// [`pc_effective_hamiltonian_second_scratch`]'s. The caller adds one
+/// `i32` on the device and one pinned.
+///
+/// ```
+/// use fb_ci::sigma::SigmaSpans;
+/// use fb_ci::strings::StringSet;
+/// use fb_core_gpu::budget::Layout;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mcscf::nevpt2::cubic_product::qd_pc_cubic_product_scratch;
+/// use fb_mcscf::nevpt2::hessian_product::qd_pc_hessian_product_scratch;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+/// use fb_mcscf::nevpt2::sc::Batch;
+///
+/// let set = StringSet::new(4, 2).unwrap();
+/// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
+/// let cubic = qd_pc_cubic_product_scratch(&f, &sigma, 2, (Batch::Width(0), 64)).unwrap();
+/// let hessian = qd_pc_hessian_product_scratch(&f, &sigma, 2, 1, (Batch::Width(0), 64)).unwrap();
+/// // The bars' Taylor line holds every ordered pair's transition bars three times.
+/// assert!(cubic.0 > hessian.0 + 3 * 2 * 4usize.pow(6));
+/// assert_eq!(cubic.2, hessian.2);
+/// ```
+///
+/// # Errors
+/// The walks' scratch's and [`qd_sc_cubic_product_scratch`]'s.
+pub fn qd_pc_cubic_product_scratch(
+    f: &Functional,
+    sigma: &SigmaSpans,
+    roots: usize,
+    (batch, lwork): (Batch, usize),
+) -> Result<(usize, usize, usize)> {
+    let c = &f.counts;
+    let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
+    let (ad, ap) = pc_effective_hamiltonian_adjoint_scratch(c, roots, batch, lwork)?;
+    let (hd, hp) = pc_effective_hamiltonian_hvp_scratch(c, roots, batch, lwork)?;
+    let (ld, lp) = pc_effective_hamiltonian_lifts_scratch(c, n_det, roots, lwork)?;
+    let second = pc_effective_hamiltonian_second_scratch(c, roots, batch, lwork, 0)?;
+    let walks = (ad.max(hd).max(ld), ap.max(hp).max(lp));
+    let (device, pinned, work) = qd_line_scratch(f, sigma, roots, walks, second)?;
+    Ok((roots * store_len(c, roots) + device, pinned, work))
+}
+
+/// The slabs, in doubles, of the [`HeldPool`] [`qd_pc_cubic_product`]
+/// holds its base walks' reports on over `counts` at `roots` roots:
+/// [`pc_hessian_product_pool`]'s at the roots, and a second of its last,
+/// the rows a class's second tangent carries two of, as
+/// [`pc_cubic_product_pool`]'s at one root.
+///
+/// ```
+/// use fb_mcscf::nevpt2::cubic_product::{pc_cubic_product_pool, qd_pc_cubic_product_pool};
+/// use fb_mcscf::nevpt2::hessian_product::pc_hessian_product_pool;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+///
+/// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
+/// let hessian: Vec<usize> = pc_hessian_product_pool(&counts, 2).collect();
+/// let cubic: Vec<usize> = qd_pc_cubic_product_pool(&counts, 2).collect();
+/// assert_eq!(cubic.len(), hessian.len() + 1);
+/// assert_eq!(cubic[cubic.len() - 2..], [2 * 25 * 16 + 25; 2]);
+/// assert!(qd_pc_cubic_product_pool(&counts, 1).eq(pc_cubic_product_pool(&counts)));
+/// ```
+pub fn qd_pc_cubic_product_pool(counts: &Counts, roots: usize) -> impl Iterator<Item = usize> {
+    let rows = pc_hessian_product_pool(counts, roots).last();
+    pc_hessian_product_pool(counts, roots).chain(rows)
+}
+
+/// PC-QD-NEVPT2's second line tangent of E\[W\] + Φ^SA's adjoint, as
+/// [`qd_sc_cubic_product`]'s with PC's pair walks in SC's places (the
+/// module's "PC-QD"), every pair at the conditioning floor `floor`
+/// (`[hessian] pc_floor`): the point, W, z, the line and `product` are as
+/// there. It returns [`qd_adjoint()`](super::qd_adjoint::qd_adjoint)'s
+/// result over PC's elements, Φ^SA and the line's lifts. The host end and
+/// `work` hold [`qd_pc_cubic_product_scratch`]'s, and so does `scratch`;
+/// `info` and `host_info` one `i32` each, and `pool`
+/// [`qd_pc_cubic_product_pool`]'s slabs at the roots, every one back in it
+/// by the return.
+///
+/// # Errors
+/// `InvalidConfig`, before anything is enqueued, for a scratch under the
+/// base walks' store and its held head or an extent past the BLAS's 32-bit
+/// dispatch, and before the adjoint runs for two roots whose overlap is
+/// more than 1e-10 from δ_rs; then the walks' (a class the energy refuses,
+/// `InvalidConfig` for a `pool` with no free slab to hold a field), the
+/// lifts' (`Numerical` for a ket kept below
+/// [`KEPT`](super::pc_lift::KEPT), naming the state), **`Numerical` for a
+/// line whose lifts refuse a block** (`docs/nevpt2_cubic.md`, "Where there
+/// is no cubic": a ket's null modes past
+/// [`LIFT_OVERLAP`] units of first-order
+/// overlap with another state along it, the cubic taking no partners),
+/// naming every block with its coupling, class and t*, before the line's
+/// second-order walk; and [`qd_sc_cubic_product`]'s past its walks.
+///
+/// # Panics
+/// [`qd_adjoint_tangent`]'s; if the host end is not home: an earlier read
+/// failed and took it.
+#[debug_requires(eq!(f.frozen, 0), "the product is all-electron")]
+#[debug_requires(le!(0.0, floor), "the floor is not negative")]
+#[debug_requires(le!(1, info.len()), "info holds the flag")]
+#[debug_requires(
+    eq!(h_mo.len(), f.n_mo() * f.n_mo()) && eq!(z.len(), f.n_mo() * f.n_mo()),
+    "h and z are n_mo²"
+)]
+#[debug_requires(
+    eq!(b_mo.len(), f.counts.aux * f.n_mo() * f.n_mo()),
+    "B is n_aux n_mo²"
+)]
+#[debug_requires(
+    le!(1, weights.len())
+        && eq!(vectors.len(), weights.len() * sigma.dim(fb_ci::sigma::Layout::Full))
+        && eq!(w.len(), weights.len() * weights.len()),
+    "a vector a weight, and W n × n"
+)]
+#[debug_requires(
+    (0..weights.len()).all(|i| (0..i).all(|j| {
+        w[i * weights.len() + j] == w[j * weights.len() + i]
+    })),
+    "W is symmetric"
+)]
+#[debug_requires(
+    eq!(line.0.len(), h_mo.len()) && eq!(line.1.len(), b_mo.len()) && eq!(line.2.len(), vectors.len()),
+    "ḣ, Ḃ and every ċ_r are h's, B's and the roots' lengths"
+)]
+#[debug_requires(
+    eq!(product.len(), product_len(f, vectors.len())),
+    "product is one direction's"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "qd_sc_cubic_product's, with the floor, the pool and the solver's flag"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the three pair walks' closures: the walk backwards, the lifts and its second order, and the bars' second tangent"
+)]
+#[track_caller]
+pub fn qd_pc_cubic_product<H, I>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    (weights, vectors): (&[f64], Part<'_, f64>),
+    (w, z): (&[f64], Part<'_, f64>),
+    (batch, floor): (Batch, f64),
+    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    product: &mut impl DeviceSliceMut<f64>,
+    (host, host_info, work, pool): (&mut Option<H>, &mut Option<I>, &mut [f64], &HeldPool),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<QdPcCubicProduct>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let counts = f.counts;
+    let held = weights.len() * store_len(&counts, weights.len());
+    if scratch.len() < held {
+        return Err(Error::config(format!(
+            "{QD_PC_WHO}: the scratch is {} doubles, under the {held} the base walks' store holds",
+            scratch.len()
+        )));
+    }
+    let (store, mut rest) = split_at_mut(scratch, held);
+    let walks = RefCell::new((
+        store,
+        Vec::<Held<Pooled>>::new(),
+        part_mut(info, 0, 1),
+        host_info,
+    ));
+    let c_dot = line.2;
+    let (adjoint, phi, lifts, ()) = qd_line_product(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (sigma, strings),
+        (weights, vectors),
+        (z, QD_PC_WHO),
+        line,
+        product,
+        (host, work),
+        &mut rest,
+        (
+            |qd: &QdBuilt<'_>,
+             sets: &mut [EnergyBars<'_>],
+             lambda: (&mut PartMut<'_, f64>, usize),
+             transition: &mut Handoff<'_>,
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                let mut held = walks.borrow_mut();
+                let (store, bases, info, host_info) = &mut *held;
+                let (elements, walked) = pc_qd_walk_back(
+                    gpu,
+                    &counts,
+                    qd,
+                    (w, batch, floor),
+                    sets,
+                    lambda,
+                    transition,
+                    (host, &mut **host_info, pool),
+                    (&[], store, scratch, info),
+                )
+                .map_err(|e| e.with_context(QD_PC_WHO))?;
+                *bases = walked;
+                Ok(elements)
+            },
+            |x: &QdBuilt<'_>,
+             along: &QdBuilt<'_>,
+             sets: &mut [EnergyBars<'_>],
+             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
+             transition: &mut Handoff<'_>,
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                let mut held = walks.borrow_mut();
+                let (store, bases, info, host_info) = &mut *held;
+                let (pairs, entries) = (x.pairs(), along.pairs());
+                // The Schur lift on every model state along the line,
+                // before its walk; with no partner, the line is its own.
+                let lifts = pc_effective_hamiltonian_lifts(
+                    gpu,
+                    (&counts, strings),
+                    &pairs,
+                    (&bases[..], floor),
+                    vectors,
+                    &[(&entries[..], c_dot)],
+                    (&mut *host, &mut **host_info),
+                    (&mut *scratch, &mut *info),
+                )?
+                .pop()
+                .ok_or_else(|| Error::config(format!("{QD_PC_WHO}: the lifts gave no line")))?;
+                let blocks = lifts.refused(&lifts);
+                if !blocks.is_empty() {
+                    let named: Vec<String> = blocks
+                        .iter()
+                        .map(|b| {
+                            format!(
+                                "the coupling ({}, {})'s {:?}, ket {}'s null modes lifting with \
+                                 t* {:.3e}",
+                                b.bra, b.ket, b.class, b.ket, b.steps[0]
+                            )
+                        })
+                        .collect();
+                    return Err(Error::numerical(format!(
+                        "{QD_PC_WHO}: the line has no cubic on {} block(s), each ket's null \
+                         modes past {LIFT_OVERLAP} units of first-order overlap with the bra \
+                         along it, with no partner (Eq. qd-pcfail): {}",
+                        blocks.len(),
+                        named.join("; ")
+                    )));
+                }
+                let len = store.len();
+                pc_effective_hamiltonian_hvp(
+                    gpu,
+                    &counts,
+                    &x.blocks(),
+                    &pairs,
+                    w,
+                    (batch, floor),
+                    (&bases[..], part(&*store, 0, len)),
+                    &[(&along.blocks(), &entries[..])],
+                    sets,
+                    (std::slice::from_mut(lambda), frozen),
+                    |_, j, i, got| transition(j, i, got),
+                    (&mut *host, &mut **host_info),
+                    (&mut *scratch, &mut *info),
+                )?;
+                Ok(lifts)
+            },
+            |v: &QdBuilt<'_>,
+             (first, second): (&QdBuilt<'_>, &QdBuilt<'_>),
+             sets: &mut [EnergyBars<'_>],
+             lambda: (&mut PartMut<'_, f64>, usize),
+             transition: &mut Handoff<'_>,
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                let mut held = walks.borrow_mut();
+                let (store, bases, info, host_info) = &mut *held;
+                let (dot_blocks, dot_pairs) = (first.blocks(), first.pairs());
+                let (ddot_blocks, ddot_pairs) = (second.blocks(), second.pairs());
+                let len = store.len();
+                pc_effective_hamiltonian_second(
+                    gpu,
+                    &counts,
+                    &v.blocks(),
+                    &v.pairs(),
+                    w,
+                    (batch, floor),
+                    (&bases[..], part(&*store, 0, len)),
+                    (
+                        (&dot_blocks, &dot_pairs[..]),
+                        (&ddot_blocks, &ddot_pairs[..]),
+                    ),
+                    sets,
+                    lambda,
+                    transition,
+                    (host, &mut **host_info),
+                    (scratch, info),
+                )
+            },
+        ),
+    )?;
+    Ok(QdPcCubicProduct {
+        adjoint,
+        phi,
+        lifts,
+    })
+}
+
+/// The QD second line tangent's one body over the pair walks `walks` (the
+/// module's "A QD state"): the pair walk backwards, its second order along
+/// the line and the bars' second tangent along the builders' first and
+/// second tangents onto zeroed sets and Λ̈, each handed every ordered
+/// pair's transition bars' hand-off, which keeps them. It returns
+/// [`qd_adjoint()`](super::qd_adjoint::qd_adjoint)'s result, Φ^SA, the
+/// second order's along the line and the bars' second tangent's; `who`
+/// names the product in its errors.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the public products', and the walks"
+)]
+#[allow(
+    clippy::too_many_lines,
+    reason = "the first tangents with the bars kept, Φ^SA's, the bars' second tangent, the passes, and X and A, in order"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the three walks' closures, their arguments spelled out once"
+)]
+#[allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "the bars' sets' lengths and orbital energies' bars, a few doubles a set and orbital"
+)]
+#[track_caller]
+fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    (weights, vectors): (&[f64], Part<'_, f64>),
+    (z, who): (Part<'_, f64>, &str),
+    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    product: &mut impl DeviceSliceMut<f64>,
+    (host, work): (&mut Option<H>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    (walk, mut hvp, second): (
+        impl FnOnce(
+            &QdBuilt<'_>,
+            &mut [EnergyBars<'_>],
+            (&mut PartMut<'_, f64>, usize),
+            &mut Handoff<'_>,
+            &mut Option<H>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<T>,
+        impl FnMut(
+            &QdBuilt<'_>,
+            &QdBuilt<'_>,
+            &mut [EnergyBars<'_>],
+            (&mut PartMut<'_, f64>, usize),
+            &mut Handoff<'_>,
+            &mut Option<H>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<R>,
+        impl FnOnce(
+            &QdBuilt<'_>,
+            (&QdBuilt<'_>, &QdBuilt<'_>),
+            &mut [EnergyBars<'_>],
+            (&mut PartMut<'_, f64>, usize),
+            &mut Handoff<'_>,
+            &mut Option<H>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<S>,
+    ),
+) -> Result<(QdAdjoint<T>, f64, R, S)> {
     let (m, q, a, n) = (f.n_mo(), f.counts.aux, f.counts.act, weights.len());
     let (m2, bq, ny) = (m * m, q * m * m, vectors.len());
     let n_det = ny / n;
     let held = qd_held_len(f, n, n_det);
     if scratch.len() < held {
         return Err(Error::config(format!(
-            "{QD_WHO}: the scratch is {} doubles, under the {held} its head holds",
+            "{who}: the scratch is {} doubles, under the {held} its head holds",
             scratch.len()
         )));
     }
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
-                "{QD_WHO}: {what} of {extent} is past the BLAS's 32-bit dispatch"
+                "{who}: {what} of {extent} is past the BLAS's 32-bit dispatch"
             ))
         })
     };
@@ -1589,7 +2118,6 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         blas("n_mo²", m2)?,
         blas("n_aux n_mo²", bq)?,
     );
-    let counts = f.counts;
     let stream = gpu.stream();
     let (outputs, (arrays, bars_len)) = (qd_outputs_len(f, n), qd_adjoint::arrays_len(f, n));
     let (tl, pairs) = (transition_len(a), n * (n - 1));
@@ -1626,7 +2154,7 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         inner_product(gpu, (x, v, len), &mut dot, host)
     };
 
-    qd_orthonormal(gpu, &vectors, (n32, d32), &mut gram, host, QD_WHO)?;
+    qd_orthonormal(gpu, &vectors, (n32, d32), &mut gram, host, who)?;
     let (h_dot, b_dot, c_dot) = line;
     let (whole_m, whole_b, whole_c) = (
         Block::whole(&[m2]),
@@ -1654,54 +2182,28 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
              transition: &mut Handoff<'_>,
              host: &mut Option<H>,
              scratch: &mut PartMut<'_, f64>| {
-                let walked = sc_effective_hamiltonian_adjoint(
-                    gpu,
-                    &counts,
-                    &qd.blocks(),
-                    &qd.pairs(),
-                    w,
-                    batch,
-                    sets,
-                    lambda,
-                    |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| {
-                        keep_transition(gpu, (n, bra, ket), got, &mut p0)?;
-                        transition(bra, ket, got)
-                    },
-                    host,
-                    scratch,
-                )?;
+                let mut kept = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
+                    keep_transition(gpu, (n, bra, ket), got, &mut p0)?;
+                    transition(bra, ket, got)
+                };
+                let walked = walk(qd, sets, lambda, &mut kept, host, scratch)?;
                 lens = keep_sets(gpu, sets, &mut e0, &mut host0)?;
                 Ok(walked)
             },
             |x: &QdBuilt<'_>,
              along: &QdBuilt<'_>,
              sets: &mut [EnergyBars<'_>],
-             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
+             lambda: (&mut PartMut<'_, f64>, usize),
              transition: &mut Handoff<'_>,
              host: &mut Option<H>,
              scratch: &mut PartMut<'_, f64>| {
-                let (blocks, pairs) = (along.blocks(), along.pairs());
-                let (_, mut got) = sc_effective_hamiltonian_hvp_partnered(
-                    gpu,
-                    &counts,
-                    &x.blocks(),
-                    &x.pairs(),
-                    w,
-                    batch,
-                    &[(&blocks, &pairs[..])],
-                    &[],
-                    sets,
-                    (std::slice::from_mut(lambda), frozen),
-                    |_, bra, ket, got| {
-                        keep_transition(gpu, (n, bra, ket), got, &mut p1)?;
-                        transition(bra, ket, got)
-                    },
-                    host,
-                    scratch,
-                )?;
+                let mut kept = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
+                    keep_transition(gpu, (n, bra, ket), got, &mut p1)?;
+                    transition(bra, ket, got)
+                };
+                let got = hvp(x, along, sets, lambda, &mut kept, host, scratch)?;
                 keep_sets(gpu, sets, &mut e1, &mut host1)?;
-                got.pop()
-                    .ok_or_else(|| Error::config(format!("{QD_WHO}: the walk reported no line")))
+                Ok(got)
             },
         ),
         (
@@ -1717,7 +2219,7 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     )?;
     let report = reports
         .pop()
-        .ok_or_else(|| Error::config(format!("{QD_WHO}: the line took no walk")))?;
+        .ok_or_else(|| Error::config(format!("{who}: the line took no walk")))?;
 
     // The step: the power of two nearest an eighth of the smallest of
     // ‖h‖ / ‖ḣ‖, ‖B‖ / ‖Ḃ‖ and ‖C‖ / ‖Ċ‖.
@@ -1824,9 +2326,6 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             host,
             &mut work_d,
         )?;
-        let (first, second) = (&firsts[0].qd, &seconds[0].qd);
-        let (dot_blocks, dot_pairs) = (first.blocks(), first.pairs());
-        let (ddot_blocks, ddot_pairs) = (second.blocks(), second.pairs());
         let runs: Vec<usize> = lens.iter().flat_map(|l| l[..10].to_vec()).collect();
         let mut hosts = host2.iter_mut();
         crate::cut(
@@ -1841,7 +2340,7 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] =
                             <&mut [PartMut<'_, f64>; 10]>::try_from(r)
                                 .map_err(|_| {
-                                    Error::config(format!("{QD_WHO}: a set is not ten fields"))
+                                    Error::config(format!("{who}: a set is not ten fields"))
                                 })?
                                 .each_mut()
                                 .map(|x| {
@@ -1864,21 +2363,18 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         })
                     })
                     .collect::<Result<_>>()?;
-                sc_effective_hamiltonian_second(
-                    gpu,
-                    &counts,
-                    &v.qd.blocks(),
-                    &v.qd.pairs(),
-                    w,
-                    batch,
-                    ((&dot_blocks, &dot_pairs), (&ddot_blocks, &ddot_pairs)),
+                let mut kept = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
+                    keep_transition(gpu, (n, bra, ket), got, &mut p2)
+                };
+                second(
+                    &v.qd,
+                    (&firsts[0].qd, &seconds[0].qd),
                     &mut sets,
                     (&mut lambda_out, 0),
-                    |bra, ket, got| keep_transition(gpu, (n, bra, ket), got, &mut p2),
+                    &mut kept,
                     host,
                     &mut work_d,
                 )
-                .map(|(_, empty)| empty)
             },
         )?
     };
@@ -1994,12 +2490,7 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (part(&h_out, 0, m2), part(&lambda_out, 0, bq)),
         (&mut x_out, &mut a_out),
     )?;
-    Ok(QdScCubicProduct {
-        adjoint,
-        phi,
-        report,
-        empty,
-    })
+    Ok((adjoint, phi, report, empty))
 }
 
 /// One ordered pair's transition bars `got` (dm1, dm2, dm3) of `n` roots
