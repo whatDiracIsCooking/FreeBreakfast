@@ -74,6 +74,7 @@ against PySCF or a finite difference.
 | `Fit::nao`, `naux`, `coefficients` | — | the counts; `B`, column-major `naux × npairs` | — |
 | `Fit::fitting_coefficients` | — | `C = (P\|Q)⁻¹ (Q\|μν)`, in `B`'s layout | — |
 | `jk(&fit, d)` | symmetric `nao × nao` `D`, lower triangle read | `(J, K)`, each exactly symmetric | contract `D`'s size |
+| `exchange(&fit, d)` | any `nao × nao` `D`, all of it read | `K_μν = Σ_R Σ_λσ B_R,μλ D_λσ B_R,σν`, not symmetrised | contract `D`'s size |
 | **`rhf`** | | | `tests/rhf.rs` |
 | `EIGENVALUE_FLOOR` | — | 1e-10, S's eigenvalues at or below it dropped | — |
 | `Options` | — | `tolerance` 1e-9, `max_iterations` 100, `diis_history` 8, `exchange` 1 (`Default`) | contracts `diis_history >= 1`, a finite `exchange` (on `rhf`) |
@@ -186,7 +187,7 @@ threads; debug is this crate at opt-level 1 over dependencies at 3):
 | `tests/harness.rs` | 2 | formaldehyde | 0.02 s | 0.01 s |
 | `tests/three_center.rs` | 4 | formaldehyde; water high l | 0.22 s | 0.26 s |
 | `tests/three_center_gradient.rs` | 3 | formaldehyde; water high l (4 × 6N tensors each) | 3.00 s | 3.87 s |
-| `tests/jk.rs` | 2 | formaldehyde | 0.09 s | 0.11 s |
+| `tests/jk.rs` | 4 | formaldehyde | 0.28 s (box shared) | 0.11 s (the 2 cases before #6049) |
 | `tests/rhf.rs` | 5 | formaldehyde | 1.7 s (box loaded; the 3 cases before #5881 0.13 s) | 0.13 s (those 3) |
 | `tests/hook.rs` | 3 | formaldehyde | 0.50 s | 0.65 s |
 | `tests/cphf.rs` | 5 | formaldehyde (180 SCFs of the differences) | 7.7 s (box shared) | 4.75 s (the 4 cases before #6046) |
@@ -388,7 +389,7 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `molecules` | The fixed molecules, the carried cc-pVDZ and cc-pVDZ-JKFIT, and the reference readers | #5657 |
 | `three_center` | `(μν\|P)`, spherical, at any l, and its two contractions | #5658 |
 | `three_center_gradient` | Its nuclear derivatives, contracted | #5660 |
-| `jk` | The fitted J and K of a symmetric density | #5659 |
+| `jk` | The fitted J and K of a symmetric density, and the K of any | #5659, #6049 |
 | `rhf` | The closed-shell DF-RHF | #5661 |
 | `rhf_gradient` | The nuclear gradient of the DF-RHF | #5678 |
 | `uhf` | The open-shell DF-UHF | #5677 |
@@ -542,6 +543,7 @@ solve:
 |----------|------|
 | `Fit::new(basis, aux)` | `B`; an error, never a panic, if the metric has no Cholesky factor |
 | `jk(&fit, d)` | `(J, K)`, `J = Bᵀ (B d)`, `K = Σ_R B_R D B_R`, each column-major `nao × nao` and exactly symmetric |
+| `exchange(&fit, d)` | `K_μν = Σ_R Σ_λσ B_R,μλ D_λσ B_R,σν` of any `D`, all of it read and `K` as summed (#6049) |
 
 The closed-shell convention is the caller's (`F = h + J − K/2`). The
 density is any symmetric matrix, not an occupied-orbital factor (a
@@ -549,6 +551,11 @@ coupled-perturbed or open-shell density is not positive), and only its
 lower triangle is read, as `linalg` reads a symmetric input. `K` is
 summed over the fitting functions in chunks of 16, one rayon task each,
 the partials added in order, so no result depends on the thread count.
+
+**A nonsymmetric density**, a transition density of an excitation's `A`
+and `B` matrices, goes to `exchange`: `jk` would read its lower triangle
+alone. `K[Dᵀ] = K[D]ᵀ`. J has no such entry, since `J[D]` is `J` of
+`(D + Dᵀ) / 2`.
 
 **The checks** (`tests/jk.rs`, against `reference/jk.py`, which runs in
 0.1 s): PySCF's `df.DF(mol, auxbasis).get_jk` at two seeded random
@@ -559,6 +566,9 @@ written beside them.
 |-------|-----|--------------|
 | J and K of each molecule and density vs `get_jk`, of the largest element | 1e-8 | 3.2e-13 (water's J) |
 | a density whose upper triangle is NaN gives the same J and K, bit for bit | exact | — |
+| `exchange` at three seeded nonsymmetric densities on water vs the explicit `Σ_λσ (μλ\|σν) D_λσ` over `Fit::coefficients`, per element | `m ε S`, the two sums' roundings (`m = 2 naux + nao² + 2 nao + 1`) times the sum of absolute values: at most 3.5e-12 | 7.6e-3 of the bar; 2.1e-15 of K's largest |
+| `K[Dᵀ]` vs `K[D]ᵀ`, of the largest element | 1e-12 | 4.0e-16 (water) |
+| `exchange` at a symmetric `D` vs `jk`'s K, of the largest element | 1e-12 | 1.6e-16 (water) |
 
 The bar is `κ(P|Q) ε` at the issue's κ ≈ 1e8; the test prints each κ, and
 cc-pVDZ-JKFIT's on these molecules is smaller: 2.4e6 (water), 3.4e6
@@ -575,7 +585,7 @@ past the bar.
 
 **The time** (debug, the 4-core cloud container, the tests' own clock):
 `Fit::new` 0.006 s (water), 0.024 s (formaldehyde), 0.020 s (H2S); one
-`jk` call 1 ms or less on each. The whole test file runs in 0.09 s.
+`jk` call 1 ms or less on each. The whole test file runs in 0.3 s.
 
 ### `rhf`
 
