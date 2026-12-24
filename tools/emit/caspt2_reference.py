@@ -102,6 +102,7 @@ import argparse
 import functools
 import itertools
 import json
+import math
 import pathlib
 import sys
 
@@ -270,6 +271,18 @@ OPEN_MULTI_CASES = {
     },
 }
 OPEN_MULTI_MANIFEST_FILE = "caspt2_open_shell_multistate.json"
+# The random roots (#6717): a multistate case's committed roots each plus
+# RANDOM_ROOTS_NOISE times a seeded random singlet, orthonormalized, over
+# its committed h1 and b: not eigenstates of its Hamiltonian, near enough
+# to them to meet no intruder. Through XMS unshifted, each class's C_IJ
+# recorded. The roots are drawn once and committed: a regeneration reads
+# them back.
+RANDOM_ROOTS_CASES = {"h2o_skew_631g_cas44_random2": "h2o_skew_631g_cas44_sa2"}
+RANDOM_ROOTS_SEED = 6717
+RANDOM_ROOTS_NOISE = 0.3
+RANDOM_ROOTS_MANIFEST_FILE = "caspt2_random_roots.json"
+# The per-class couplings' sum against the whole C_IJ: one sum's rounding.
+ZERO_SUM = 1e-14
 # The forms each multistate case runs: (form, zeta). RMS reads no zeta.
 FORMS = {
     "xms": ("xms", None),
@@ -1750,6 +1763,108 @@ def multi_case(name: str) -> tuple[dict, dict]:
     return arrays, record
 
 
+def random_roots_case(name: str) -> tuple[dict, dict]:
+    """One random-roots case's arrays and record: the source case's
+    committed h1, b and record, its roots moved off the eigenstates (the
+    committed ones when present, else drawn at RANDOM_ROOTS_SEED and
+    orthonormalized),
+    equal weights, and XMS unshifted with each class's coupling C_IJ =
+    <I|H|Psi1_J> per ordered pair (`assemble`'s, split by class)."""
+    source = RANDOM_ROOTS_CASES[name]
+    record = json.loads((DATA / MULTI_MANIFEST_FILE).read_text())["cases"][source]
+    arrays = {k: numpy.load(DATA / source / f"{k}.npy") for k in ("h1", "b", "ci")}
+    nelec = tuple(record["nelecas"])
+    na = record["nact"]
+    shape = (math.comb(na, nelec[0]), math.comb(na, nelec[1]))
+    committed = DATA / name / "ci.npy"
+    if committed.exists():
+        cis = list(numpy.load(committed))
+    else:
+        rng = numpy.random.default_rng(RANDOM_ROOTS_SEED)
+        cis = []
+        for root in arrays["ci"]:
+            x = root + RANDOM_ROOTS_NOISE * random_singlet(shape, na, nelec, rng)
+            for y in cis:
+                x = x - numpy.vdot(y, x) * y
+            cis.append(x / numpy.linalg.norm(x))
+    ref = {
+        "h": arrays["h1"],
+        "b": arrays["b"],
+        # The committed orbitals are the source's: the identity over them.
+        "mo": numpy.eye(arrays["h1"].shape[0]),
+        "ci": cis[0],
+        "ncore": record["ncore"],
+        "nact": na,
+        "nfrozen": record["nfrozen"],
+        "nelectron": 2 * record["ncore"] + sum(nelec),
+        "nelecas": nelec,
+        "e_nuc": record["e_nuc"],
+    }
+    n, w = len(cis), [0.5, 0.5]
+    result = multistate(ref, cis, w, {"xms": FORMS["xms"]})
+    xms = result["forms"]["xms"]
+    states = [st for _, st in result["passes"]]
+    classes = {}
+    for k in CLASSES:
+        c = numpy.zeros((n, n))
+        for i, j in itertools.product(range(n), repeat=2):
+            if i != j:
+                sol, sl = states[j]["solutions"]["none"], states[j]["slices"][k]
+                c[i, j] = float(sol["raw"][sl] @ states[j]["others"][i]["phi_h"][sl])
+        classes[k] = c.tolist()
+    total = sum(numpy.array(v) for v in classes.values())
+    off = ~numpy.eye(n, dtype=bool)
+    coupling = numpy.array(xms["shifts"]["none"]["coupling"])
+    checks = {"classes_sum": float(numpy.abs(total - coupling)[off].max())}
+    assert checks["classes_sum"] < ZERO_SUM, f"{name}: {checks}"
+    gammas = [density(c, record["ncore"], na, ref["h"].shape[0], nelec) for c in cis]
+    d = sum(x * g for x, g in zip(w, gammas, strict=True))
+    base = canonical(ref, d)
+    out = {
+        key: record[key]
+        for key in ("ncore", "nact", "nelecas", "nvirt", "naux", "e_nuc", "nfrozen")
+    } | {
+        "source": source,
+        "nroots": n,
+        "weights": w,
+        "model_fock": result["model_fock"].tolist(),
+        "rotation": result["rotation"].tolist(),
+        "coupling": coupling.tolist(),
+        "coupling_classes": classes,
+        "checks": checks,
+    }
+    print(f"{name}: per class C {classes}, checks {checks}")
+    arrays = {
+        "h1": base["h"],
+        "b": base["b"],
+        "ci": numpy.array(cis),
+        "fock_xms": result["fock"]["xms"],
+    }
+    return arrays, out
+
+
+def random_roots(args) -> None:
+    """caspt2_random_roots.json: RANDOM_ROOTS_CASES' per-class couplings."""
+    manifest = {
+        "description": "XMS couplings of two roots moved off a state "
+        "average's by seeded random singlets (not Hamiltonian eigenstates) "
+        "by the determinant-space "
+        "oracle (tools/emit/caspt2_reference.py): per case the directory of "
+        "h1, b (canonical over the roots' average), ci and fock_xms, and "
+        "here its space, F_IJ, U and unshifted C_IJ = <I|H|Psi1_J>, whole "
+        "and per class (hartree)",
+        "provenance": provenance()
+        | {"command": COMMAND + f" --document {RANDOM_ROOTS_MANIFEST_FILE}"},
+        "seeds": {"roots": RANDOM_ROOTS_SEED, "noise": RANDOM_ROOTS_NOISE},
+        "cases": {},
+    }
+    for name in [args.only] if args.only else list(RANDOM_ROOTS_CASES):
+        arrays, record = random_roots_case(name)
+        write_case(args.out, name, arrays)
+        manifest["cases"][name] = record
+    write_manifest(args.out / RANDOM_ROOTS_MANIFEST_FILE, manifest)
+
+
 def geometry(molecules) -> dict:
     return {
         key: [
@@ -2004,6 +2119,7 @@ DOCUMENTS = {
     MULTI_MANIFEST_FILE: (MULTI_CASES, multi),
     OPEN_MANIFEST_FILE: (OPEN_CASES, open_single),
     OPEN_MULTI_MANIFEST_FILE: (OPEN_MULTI_CASES, open_multi),
+    RANDOM_ROOTS_MANIFEST_FILE: (RANDOM_ROOTS_CASES, random_roots),
 }
 
 

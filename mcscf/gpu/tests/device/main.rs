@@ -12,6 +12,7 @@ mod adjoint_xyz_device;
 mod canonical_device;
 mod casci_device;
 mod caspt2_classes_device;
+mod caspt2_couplings_device;
 mod caspt2_fock_device;
 mod caspt2_heff_device;
 mod caspt2_ipea_device;

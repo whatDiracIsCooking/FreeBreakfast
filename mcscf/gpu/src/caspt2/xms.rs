@@ -495,9 +495,11 @@ where
 /// The solve `solution` as PC's coupling reads a ket (the module's "The
 /// couplings"): each class's U and its amplitudes as PC's g over PC's
 /// per-tuple coordinates, `−x` for Sr, Si and Sir, and of a paired class
-/// `−c⁻¹ T z`, c PC's weight (½ for Srs and Sij, 1 for Sijr and Srsi);
-/// a class with no mode kept one zero mode, whose coupling is 0; Sijrs's
-/// nothing, its coupling ⟨I|J⟩ = 0 times its energy.
+/// `−c⁻¹ T z`, c PC's weight (½ for Srs and Sij, 1 for Sijr and Srsi),
+/// Srs's and Sij's each tuple's at its exchange partner's place, where
+/// PC's walk holds it; a class with no mode kept one zero mode, whose
+/// coupling is 0; Sijrs's nothing, its coupling ⟨I|J⟩ = 0 times its
+/// energy.
 #[allow(
     clippy::disallowed_macros,
     reason = "a class's ket, sized once, as ClassEnergy's g is"
@@ -514,12 +516,24 @@ fn ket(solution: &Solution, c: &Counts) -> pc::ClassEnergies {
             Some(pm) => {
                 let plus = pm.pairs(0) * pm.lambda[0].len();
                 let w = pm.to_tuples([&x[..plus], &x[plus..]]);
-                let scale = if matches!(class, Class::Srs | Class::Sij) {
-                    -2.0
-                } else {
-                    -1.0
+                let g = match class {
+                    // T's tuples are the oracle's, and PC's walk holds
+                    // Srs's and Sij's tuple (a, b) at its partner's place
+                    // (`classes::paired`'s right-hand side): each tuple's
+                    // modes go to its partner's.
+                    Class::Srs | Class::Sij => {
+                        let e = if class == Class::Srs { c.virt } else { c.core };
+                        let m = pm.m;
+                        (0..w.len())
+                            .map(|k| {
+                                let t = k / m;
+                                -2.0 * w[((t % e) * e + t / e) * m + k % m]
+                            })
+                            .collect()
+                    }
+                    _ => w.iter().map(|w| -w).collect(),
                 };
-                (s.u.clone(), w.iter().map(|w| scale * w).collect())
+                (s.u.clone(), g)
             }
             None => (s.u.clone(), x.iter().map(|x| -x).collect()),
         };

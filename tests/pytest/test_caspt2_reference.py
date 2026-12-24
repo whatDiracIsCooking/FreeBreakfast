@@ -37,6 +37,7 @@ MANIFEST = strict((DATA / "caspt2_cases.json").read_text())
 MULTI = strict((DATA / "caspt2_multistate.json").read_text())
 OPEN = strict((DATA / "caspt2_open_shell.json").read_text())
 OPEN_MULTI = strict((DATA / "caspt2_open_shell_multistate.json").read_text())
+RANDOM_ROOTS = strict((DATA / "caspt2_random_roots.json").read_text())
 
 # name: (ncore, nfrozen, nact, nvirt, naux)
 CASES = {
@@ -432,3 +433,15 @@ def test_each_open_shell_multistate_case_met_its_gates(name):
 def test_each_open_shell_multistate_case_has_the_readme_arrays(name):
     c, nf, a, v, naux, n, *_ = OPEN_MULTI_CASES[name]
     check_multi_arrays(OPEN_MULTI["cases"][name], name, (c, nf, a, v, naux, n))
+
+
+def test_the_random_roots_manifest_records_its_generator_and_gate():
+    command = RANDOM_ROOTS["provenance"]["command"]
+    assert "caspt2_reference.py" in command
+    assert "--document caspt2_random_roots.json" in command
+    assert list(RANDOM_ROOTS["cases"]) == ["h2o_skew_631g_cas44_random2"]
+    c = RANDOM_ROOTS["cases"]["h2o_skew_631g_cas44_random2"]
+    assert c["checks"]["classes_sum"] < 1e-14
+    assert list(c["coupling_classes"]) == list(CLASSES)
+    for name in ("h1", "b", "ci", "fock_xms"):
+        assert (DATA / "h2o_skew_631g_cas44_random2" / f"{name}.npy").is_file()
