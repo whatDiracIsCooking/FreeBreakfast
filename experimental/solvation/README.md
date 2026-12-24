@@ -1916,7 +1916,52 @@ Not built yet (#6406).
 
 ### `ks_response`
 
-Not built yet (#6407).
+`kernel(&KsKernel, &pcm, delta)`: `f_xc[δD] + K_solvent[δD]`, the change of
+`ks::term`'s matrix, as host_scf's `cphf::Kernel`; `polarizability(&rks, &pcm,
+&cphf::Options)` is `cphf::polarizability` with it. Both take the cavity that
+answers, which is the whole of the choice between two regimes:
+
+| The field | The cavity | What answers |
+|-----------|------------|--------------|
+| static | the SCF's `pcm` | the relaxed solvent, `K₀` at ε |
+| too quick for the solvent's nuclei | `optical(&pcm, ε∞)`, `pcm` with its equations at ε∞ = n² (water's 1.78) | the solvent's electrons, `K∞`; the slow charges stay the ground state's, already in the orbitals |
+
+An excitation takes the solvent's half alone, `response::kernel` at
+`optical`'s cavity or at `pcm`, beside `ks_excitations::matrices`, which has
+`f_xc` in it. The field is the one at the solute: no cavity-field factor.
+
+`tests/ks_response.rs`, 3.6 min in debug on two threads (the box shared):
+`lda,vwn`, `pbe,pbe` and B3LYP on the level-1 grid, IEF-PCM in water, the
+three molecules, both regimes; `reference/ks_response.py` takes 4 min:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (c) `⟨a, K b⟩ = ⟨b, K a⟩` at seeded random symmetric densities, relative | 1e-10 | 8.2e-14 |
+| (a) against the difference of `ks::term`'s matrix, five-point at 1e-3, relative | 1e-7 | 9.2e-11 |
+| `K∞` against `Nonequilibrium::vertical`'s Fock term, its slow charges frozen, relative | 1e-10 | 1.0e-15 |
+| the polarizability against PySCF's (a.u.) | 1e-5 | 1.0e-7 |
+| the polarizability against the five-point difference of the solvated dipole in a field of 1e-3, every element (a.u.) | 1e-5 | 2.3e-7 |
+
+(a) and (c) are at a positive definite `D`, as `ks`'s. The optical
+polarizability's difference is of SCFs whose slow charges are frozen at the
+field-free density, `Nonequilibrium::vertical` as their hook.
+
+The mean polarizability, a.u., all three on the solvated orbitals; "frozen"
+is `fb_grid::ks_scf::polarizability`, which leaves the solvent out:
+
+| Molecule | Functional | static | optical | frozen |
+|----------|------------|--------|---------|--------|
+| water | `lda,vwn` | 5.698 | 5.279 | 5.075 |
+| | `pbe,pbe` | 5.800 | 5.367 | 5.155 |
+| | B3LYP | 5.696 | 5.276 | 5.071 |
+| formaldehyde | `lda,vwn` | 15.913 | 14.094 | 13.246 |
+| | `pbe,pbe` | 15.848 | 14.039 | 13.195 |
+| | B3LYP | 15.420 | 13.698 | 12.890 |
+| h2s | `lda,vwn` | 18.123 | 15.723 | 14.661 |
+| | `pbe,pbe` | 18.078 | 15.686 | 14.629 |
+| | B3LYP | 17.990 | 15.615 | 14.565 |
+
+So the relaxed solvent adds 12 to 24 percent and its electrons alone 4 to 7.
 
 ### `excitations`
 
