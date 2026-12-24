@@ -1,13 +1,16 @@
 //! XMS's couplings and H_eff on GPU 0 (tier 4; `docs/caspt2.md`, "The
-//! multistate forms", "The bars"), at every case of
+//! multistate forms", "Open shells", "The bars"), at every case of
 //! `caspt2_multistate.json`: the skewed water SA-2 at equal and dynamic
 //! weights and with its O 1s frozen, and the LiH SA-3 at equal and dynamic
-//! weights, each rotated state's inputs `caspt2_fixture.rs`'s over the
+//! weights; and at `caspt2_open_shell_multistate.json`'s two-root XMS
+//! doublet, the LiH cation's SA-2 CAS(1,2) over its (N_α, N_β) = (1, 0)
+//! strings. Each rotated state's inputs are `caspt2_fixture.rs`'s over the
 //! oracle's XMS Fock and `(h, B)`, U `caspt2::rotation`'s of the oracle's
 //! F_IJ.
 //!
 //! - **H_eff** (`water_heff_matches_the_oracle`,
-//!   `lih_heff_matches_the_oracle`): unshifted, at the manifest's
+//!   `lih_heff_matches_the_oracle`, `doublet_heff_matches_the_oracle`,
+//!   the doublet's bars the closed shells'): unshifted, at the manifest's
 //!   real and imaginary shifts and at its IPEA, each rotated state solved
 //!   to a residual of 1e-10, every C_IJ (`caspt2::couplings`, each ordered
 //!   pair over the one XMS frame; its diagonal
@@ -43,14 +46,17 @@
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch};
-use fb_core_gpu::device::{GpuResources, Stream, fast_tests, part, syevd_lwork};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout as Scratch};
+use fb_core_gpu::device::{GpuResources, fast_tests, part, syevd_lwork};
 use fb_mcscf::caspt2::{
-    EffectiveHamiltonian, Inputs, Options, Shift, Solution, couplings, couplings_scratch,
-    effective_hamiltonian, model_fock, rotation, solve, solve_scratch,
+    EffectiveHamiltonian, Inputs, Shift, Solution, couplings, couplings_scratch,
+    effective_hamiltonian, model_fock, rotation,
 };
 
-use crate::caspt2_fixture::{Case, OnCard, largest, ledger};
+use crate::caspt2_fixture::{
+    Case, OnCard, device, largest, largest_basis, ledger, manifest_of, numbers, runs, solved,
+    strings,
+};
 use crate::nevpt2_reference::npy;
 
 /// Every multistate case of the oracle's.
@@ -61,6 +67,12 @@ const CASES: [&str; 5] = [
     "lih_631g_cas22_sa3",
     "lih_631g_cas22_sa3_dw",
 ];
+/// The closed shells' multistate manifest.
+const MULTISTATE: &str = "caspt2_multistate.json";
+/// The open shells' multistate manifest.
+const OPEN_SHELL: &str = "caspt2_open_shell_multistate.json";
+/// The open-shell manifest's two-root XMS doublet, the LiH cation's.
+const DOUBLET: &str = "lih_cation_631g_cas12_sa2";
 /// C_IJ, H_eff and its eigenvalues against the oracle's, hartree.
 const HEFF: f64 = 1e-8;
 /// The reference block and U against the oracle's.
@@ -71,24 +83,6 @@ const RESIDUAL: f64 = 1e-10;
 const ONE_STATE: f64 = 1e-12;
 /// The input roots' rotation.
 const SEED: u64 = 4715;
-
-/// The multistate manifest.
-fn manifest() -> serde_json::Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/caspt2/caspt2_multistate.json"
-    );
-    let text = std::fs::read_to_string(path).expect("the manifest");
-    serde_json::from_str(&text).expect("the manifest")
-}
-
-/// A manifest array of numbers, nested lists flattened row by row.
-fn numbers(v: &serde_json::Value) -> Vec<f64> {
-    match v {
-        serde_json::Value::Array(items) => items.iter().flat_map(numbers).collect(),
-        x => vec![x.as_f64().expect("a number")],
-    }
-}
 
 /// `a b` of two `n × n` row-major matrices, `a` read transposed with
 /// `transpose`.
@@ -103,81 +97,6 @@ fn product(n: usize, a: &[f64], b: &[f64], transpose: bool) -> Vec<f64> {
     (0..n * n)
         .map(|ij| (0..n).map(|k| at(ij / n, k) * b[k * n + ij % n]).sum())
         .collect()
-}
-
-/// `data` uploaded into a device buffer.
-fn device(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> {
-    let mut d = budget.device::<f64>(0, data.len());
-    let mut p = budget.pinned::<f64>(0, data.len());
-    p.copy_from_slice(data);
-    drop(stream.upload(&mut d, p).unwrap().sync().unwrap());
-    d
-}
-
-/// The device copy of `set` in `table` on GPU 0, synced.
-fn strings<'a>(
-    budget: &Budget<'_>,
-    stream: &Stream,
-    table: DeviceScratch<'a, u64>,
-    set: &StringSet,
-) -> DeviceStringSet<'a> {
-    let mut copy = DeviceStringSet::new(table, set);
-    let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(set));
-    drop(copy.upload(stream, set, staging).unwrap().sync().unwrap());
-    copy
-}
-
-/// The coupled solve of `inputs` at `at`, stopping at [`RESIDUAL`].
-fn solved(
-    budget: &Budget<'_>,
-    gpu: &GpuResources,
-    inputs: &Inputs<'_>,
-    at: (Shift, f64),
-) -> Solution {
-    let n = inputs.space.counts.act;
-    let lwork = syevd_lwork(1..=largest_basis(n), |k| gpu.syevd_lwork(k)).unwrap();
-    let (device, pinned) = solve_scratch(&inputs.space, lwork).unwrap();
-    let mut work = budget.device::<f64>(0, device.max(1));
-    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
-    let mut info = budget.device::<i32>(0, 1);
-    let mut host_info = Some(budget.pinned::<i32>(0, 1));
-    let options = Options {
-        tolerance: RESIDUAL,
-        ..Options::default()
-    };
-    let got = solve(
-        gpu,
-        inputs,
-        at,
-        &options,
-        &mut host,
-        &mut host_info,
-        &mut work,
-        &mut info,
-    )
-    .unwrap();
-    assert!(got.residual <= RESIDUAL, "a residual of {:e}", got.residual);
-    got
-}
-
-/// The largest class basis over `n` active orbitals, at least 1.
-fn largest_basis(n: usize) -> usize {
-    n.pow(3).max(2 * n * n).max(1)
-}
-
-/// The shifts of a case's record: `(key, shift, ipea)`.
-fn runs(c: &serde_json::Value) -> [(&'static str, Shift, f64); 4] {
-    let value = |key: &str| c["shifts"][key].as_f64().expect("a shift");
-    [
-        ("none", Shift::None, 0.0),
-        ("real", Shift::new(value("real"), 0.0).unwrap(), 0.0),
-        (
-            "imaginary",
-            Shift::new(0.0, value("imaginary")).unwrap(),
-            0.0,
-        ),
-        ("ipea", Shift::None, value("ipea")),
-    ]
 }
 
 /// XMS's H_eff of case `name` (record `c`) over the input roots `roots`
@@ -243,7 +162,7 @@ fn xms(
             let started = std::time::Instant::now();
             let solutions: Vec<Solution> = inputs
                 .iter()
-                .map(|x| solved(budget, gpu, x, (shift, ipea)))
+                .map(|x| solved(budget, gpu, x, (shift, ipea), RESIDUAL))
                 .collect();
             let mut coupling = vec![0.0; n * n];
             for i in 0..n {
@@ -293,22 +212,28 @@ fn water_heff_matches_the_oracle() {
     if fast_tests() {
         return;
     }
-    heff_matches_the_oracle(&CASES[..3]);
+    heff_matches_the_oracle(MULTISTATE, &CASES[..3]);
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lih_heff_matches_the_oracle() {
-    heff_matches_the_oracle(&CASES[3..]);
+    heff_matches_the_oracle(MULTISTATE, &CASES[3..]);
 }
 
-/// The module's "H_eff" check over `cases`.
-fn heff_matches_the_oracle(cases: &[&'static str]) {
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn doublet_heff_matches_the_oracle() {
+    heff_matches_the_oracle(OPEN_SHELL, &[DOUBLET]);
+}
+
+/// The module's "H_eff" check over manifest `document`'s `cases`.
+fn heff_matches_the_oracle(document: &str, cases: &[&'static str]) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    let manifest = manifest();
+    let manifest = manifest_of(document);
     for &name in cases {
         let c = &manifest["cases"][name];
         let n = c["nroots"].as_u64().expect("nroots") as usize;
@@ -427,7 +352,7 @@ fn heff_is_invariant_to_a_rotation_of_the_roots() {
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    let manifest = manifest();
+    let manifest = manifest_of(MULTISTATE);
     for name in CASES {
         let c = &manifest["cases"][name];
         let n = c["nroots"].as_u64().expect("nroots") as usize;
@@ -484,7 +409,7 @@ fn one_state_is_the_state_specific_total() {
     let inputs = card.inputs(&case);
     let e_ref = case.record["e_ref"].as_f64().expect("e_ref");
     for (key, shift, ipea) in runs(&case.record) {
-        let got = solved(&budget, &gpu, &inputs, (shift, ipea));
+        let got = solved(&budget, &gpu, &inputs, (shift, ipea), RESIDUAL);
         let model = model_fock(&case.canonical, case.dm1(), 1);
         let (_, u) = rotation(&model, 1).unwrap();
         let one = effective_hamiltonian(&[e_ref], &u, &[got.e2]);

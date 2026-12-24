@@ -1,0 +1,3 @@
+eri: B is 69 aux x 72 pair columns on the host, built in 3 pair batches of at most 30 columns; J/K calls in aux batches of 69
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 11 AOs
+casscf: CAS(1, 2) over a core of 1, 1 alpha and 0 beta active electrons; E = 0.0000000000 Eh, |g| = 0.000e0; 0 macro iterations, 0 Hessian products, 0 J/K calls

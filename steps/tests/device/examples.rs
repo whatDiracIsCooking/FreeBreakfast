@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 68] = [
+const EXAMPLES: [&str; 69] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -89,6 +89,7 @@ const EXAMPLES: [&str; 68] = [
     "caspt2_casci.toml",
     "xms_caspt2.toml",
     "xdw_caspt2_dw.toml",
+    "caspt2_doublet.toml",
     "nevpt2_gradient.toml",
     "nevpt2_casci.toml",
     "nevpt2_open_shell.toml",
@@ -1478,6 +1479,24 @@ fn xdw_caspt2_dw_example() {
     let dir = ran("example_xdw_caspt2_dw", "xdw_caspt2_dw.toml");
     energy_at_bar(&dir, WATER_ENERGY);
     multistate_record(&dir, "xdw", Some(50.0));
+}
+
+/// The open-shell CASPT2 example, XMS over the LiH cation's two lowest
+/// doublets: `caspt2.json`'s two rotated states and H_eff
+/// ([`multistate_record`]). The values are `caspt2_doublet_device.rs`' to
+/// check, over this example.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `caspt2_doublet_device.rs`' `the_doublet_example_is_the_oracles` is its
+/// fast representative, and [`rhf_example`] the gate's run of an example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn caspt2_doublet_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_caspt2_doublet", "caspt2_doublet.toml");
+    multistate_record(&dir, "xms", None);
 }
 
 /// The NEVPT2 example: its SCF energy at the DF-RHF's bar, and

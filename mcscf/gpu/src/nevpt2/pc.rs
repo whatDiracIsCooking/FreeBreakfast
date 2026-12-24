@@ -1605,7 +1605,9 @@ where
     /// and t1, row-major `n1 × m`; `region` the rest of the scratch. It
     /// reads σ and λ back, and U too with `host_u`; without it the
     /// returned U is empty and U stays in `region` at [`u_at`]`(d)`, the
-    /// d·m doubles a host copy would put on the plain heap.
+    /// d·m doubles a host copy would put on the plain heap. A metric of
+    /// exactly zero, which [`Self::solve_class_dressed`] keeps as an empty
+    /// range, is refused here.
     #[allow(
         clippy::too_many_arguments,
         reason = "the class, its matrices, its floor and its tenants"
@@ -1622,13 +1624,21 @@ where
         host_u: bool,
         info: &mut impl DeviceSliceMut<i32>,
     ) -> Result<Solved> {
-        self.solve_class_dressed(class, get, d, floor, None, tenants, region, host_u, info)
+        let solved =
+            self.solve_class_dressed(class, get, d, floor, None, tenants, region, host_u, info)?;
+        if solved.lambda.is_empty() {
+            return Err(Error::numerical(format!(
+                "nevpt2 PC {class:?}: its metric has no positive eigenvalue (the largest is 0e0)"
+            )));
+        }
+        Ok(solved)
     }
 
     /// [`Self::solve_class`] with `k_diagonal`, `d` doubles, added to K's
     /// diagonal once K is symmetrized (CASPT2's IPEA term on a block whose
     /// K is regrouped here, Sir's); `None` is [`Self::solve_class`],
-    /// bitwise.
+    /// bitwise, but at a metric of exactly zero, a class with no function
+    /// by its particle count, whose kept range is empty: no mode, no U.
     #[debug_requires(
         k_diagonal.is_none_or(|x| x.len() == d),
         "the diagonal holds d doubles"
@@ -1703,7 +1713,19 @@ where
         self.eigensolve(class, d, &mut v, &mut sigma, &mut work, info)?;
         let sigma = self.eigen(class, "metric", &sigma, info)?;
         let s_max = sigma[d - 1];
-        if s_max.is_nan() || s_max <= 0.0 {
+        if s_max == 0.0 {
+            // S is exactly zero only where the class has no function by
+            // its particle count (Srs over one active electron): an empty
+            // kept range, no mode and no U.
+            return Ok(Solved {
+                lambda: Vec::new(),
+                dropped: d,
+                cut: 0.0,
+                kept: 0.0,
+                u: Vec::new(),
+            });
+        }
+        if s_max.is_nan() || s_max < 0.0 {
             return Err(Error::numerical(format!(
                 "nevpt2 PC {class:?}: its metric has no positive eigenvalue (the largest is \
                  {s_max:e})"

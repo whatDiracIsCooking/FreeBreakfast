@@ -22,8 +22,10 @@
 //!   corrected E2), H_eff and its eigenvalues within 1e-8 hartree, the
 //!   coupled solve's bar, as XMS's (`caspt2_heff_device.rs`); the
 //!   eigenvectors within n 1e-8 over the least gap.
-//! - **ζ = 0 is XMS** (`water_xdw_at_zeta_zero_is_xms` and its two
-//!   siblings, a case each): at the three equal-weight cases, XMS (D the reference weights' average over the
+//! - **ζ = 0 is XMS** (`water_xdw_at_zeta_zero_is_xms` and its three
+//!   siblings, a case each): at the three equal-weight cases and at
+//!   `caspt2_open_shell_multistate.json`'s doublet, the LiH cation's SA-2
+//!   CAS(1,2) (`docs/caspt2.md`, "Open shells"), XMS (D the reference weights' average over the
 //!   input roots) and XDW at ζ = 0 (every D_I the equal average over the
 //!   rotated states) through this one path, every shift: H_eff and its
 //!   eigenvalues within 1e-10 hartree, the same Fock to rounding, so the
@@ -41,16 +43,19 @@
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch};
-use fb_core_gpu::device::{GpuResources, Stream, fast_tests, part, syevd_lwork};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout as Scratch};
+use fb_core_gpu::device::{GpuResources, fast_tests, part, syevd_lwork};
 use fb_mcscf::caspt2::xdw::weights;
 use fb_mcscf::caspt2::{
-    EffectiveHamiltonian, Inputs, Options, Shift, Solution, average_dm1, canonicalize,
-    canonicalize_scratch, couplings, couplings_scratch, effective_hamiltonian, fock, fock_host_len,
-    fock_scratch, rotation, solve, solve_scratch,
+    EffectiveHamiltonian, Inputs, Shift, Solution, average_dm1, canonicalize, canonicalize_scratch,
+    couplings, couplings_scratch, effective_hamiltonian, fock, fock_host_len, fock_scratch,
+    rotation,
 };
 
-use crate::caspt2_fixture::{Case, OnCard, largest, ledger, read};
+use crate::caspt2_fixture::{
+    Case, OnCard, device, largest, largest_basis, ledger, manifest_of, numbers, read, runs, solved,
+    strings,
+};
 use crate::nevpt2_reference::npy;
 
 /// Every multistate case of the oracle's, the water's first.
@@ -67,6 +72,11 @@ const EQUAL: [&str; 3] = [
     "h2o_skew_631g_cas44_sa2_fc",
     "lih_631g_cas22_sa3",
 ];
+/// The closed shells' multistate manifest.
+const MULTISTATE: &str = "caspt2_multistate.json";
+/// `caspt2_open_shell_multistate.json`'s two-root XMS doublet, at equal
+/// weights.
+const DOUBLET: &str = "lih_cation_631g_cas12_sa2";
 /// C_IJ, H_eff and its eigenvalues against the oracle's, hartree.
 const HEFF: f64 = 1e-8;
 /// The reference block against the oracle's.
@@ -77,99 +87,6 @@ const OMEGA: f64 = 1e-8;
 const ZETA0: f64 = 1e-10;
 /// The residual each rotated state's solve stops at.
 const RESIDUAL: f64 = 1e-10;
-
-/// The multistate manifest.
-fn manifest() -> serde_json::Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/data/caspt2/caspt2_multistate.json"
-    );
-    let text = std::fs::read_to_string(path).expect("the manifest");
-    serde_json::from_str(&text).expect("the manifest")
-}
-
-/// A manifest array of numbers, nested lists flattened row by row.
-fn numbers(v: &serde_json::Value) -> Vec<f64> {
-    match v {
-        serde_json::Value::Array(items) => items.iter().flat_map(numbers).collect(),
-        x => vec![x.as_f64().expect("a number")],
-    }
-}
-
-/// `data` uploaded into a device buffer.
-fn device(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> {
-    let mut d = budget.device::<f64>(0, data.len());
-    let mut p = budget.pinned::<f64>(0, data.len());
-    p.copy_from_slice(data);
-    drop(stream.upload(&mut d, p).unwrap().sync().unwrap());
-    d
-}
-
-/// The device copy of `set` in `table` on GPU 0, synced.
-fn strings<'a>(
-    budget: &Budget<'_>,
-    stream: &Stream,
-    table: DeviceScratch<'a, u64>,
-    set: &StringSet,
-) -> DeviceStringSet<'a> {
-    let mut copy = DeviceStringSet::new(table, set);
-    let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(set));
-    drop(copy.upload(stream, set, staging).unwrap().sync().unwrap());
-    copy
-}
-
-/// The largest class basis over `n` active orbitals, at least 1.
-fn largest_basis(n: usize) -> usize {
-    n.pow(3).max(2 * n * n).max(1)
-}
-
-/// The coupled solve of `inputs` at `at`, stopping at [`RESIDUAL`].
-fn solved(
-    budget: &Budget<'_>,
-    gpu: &GpuResources,
-    inputs: &Inputs<'_>,
-    at: (Shift, f64),
-) -> Solution {
-    let n = inputs.space.counts.act;
-    let lwork = syevd_lwork(1..=largest_basis(n), |k| gpu.syevd_lwork(k)).unwrap();
-    let (device, pinned) = solve_scratch(&inputs.space, lwork).unwrap();
-    let mut work = budget.device::<f64>(0, device.max(1));
-    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
-    let mut info = budget.device::<i32>(0, 1);
-    let mut host_info = Some(budget.pinned::<i32>(0, 1));
-    let options = Options {
-        tolerance: RESIDUAL,
-        ..Options::default()
-    };
-    let got = solve(
-        gpu,
-        inputs,
-        at,
-        &options,
-        &mut host,
-        &mut host_info,
-        &mut work,
-        &mut info,
-    )
-    .unwrap();
-    assert!(got.residual <= RESIDUAL, "a residual of {:e}", got.residual);
-    got
-}
-
-/// The shifts of a case's record: `(key, shift, ipea)`.
-fn runs(c: &serde_json::Value) -> [(&'static str, Shift, f64); 4] {
-    let value = |key: &str| c["shifts"][key].as_f64().expect("a shift");
-    [
-        ("none", Shift::None, 0.0),
-        ("real", Shift::new(value("real"), 0.0).unwrap(), 0.0),
-        (
-            "imaginary",
-            Shift::new(0.0, value("imaginary")).unwrap(),
-            0.0,
-        ),
-        ("ipea", Shift::None, value("ipea")),
-    ]
-}
 
 /// `n` states' γ (`n_act²` each) as [`fb_mcscf::caspt2::model_dm1`] lays
 /// them, `[I][J]`, its off-diagonal pairs zero: what `average_dm1` reads.
@@ -348,7 +265,7 @@ fn form(
             let started = std::time::Instant::now();
             let solutions: Vec<Solution> = inputs
                 .iter()
-                .map(|x| solved(budget, gpu, x, (shift, ipea)))
+                .map(|x| solved(budget, gpu, x, (shift, ipea), RESIDUAL))
                 .collect();
             let mut coupling = vec![0.0; n * n];
             for i in 0..n {
@@ -434,7 +351,7 @@ fn matches_the_oracle(cases: &[&'static str], key: &str) {
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    let manifest = manifest();
+    let manifest = manifest_of(MULTISTATE);
     for &name in cases {
         let c = &manifest["cases"][name];
         let n = c["nroots"].as_u64().expect("nroots") as usize;
@@ -524,28 +441,35 @@ fn matches_the_oracle(cases: &[&'static str], key: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_xdw_at_zeta_zero_is_xms() {
-    zeta_zero_is_xms(EQUAL[0]);
+    zeta_zero_is_xms(MULTISTATE, EQUAL[0]);
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn frozen_water_xdw_at_zeta_zero_is_xms() {
-    zeta_zero_is_xms(EQUAL[1]);
+    zeta_zero_is_xms(MULTISTATE, EQUAL[1]);
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lih_xdw_at_zeta_zero_is_xms() {
-    zeta_zero_is_xms(EQUAL[2]);
+    zeta_zero_is_xms(MULTISTATE, EQUAL[2]);
 }
 
-/// The module's "ζ = 0 is XMS" check at case `name`.
-fn zeta_zero_is_xms(name: &'static str) {
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn doublet_xdw_at_zeta_zero_is_xms() {
+    zeta_zero_is_xms("caspt2_open_shell_multistate.json", DOUBLET);
+}
+
+/// The module's "ζ = 0 is XMS" check at manifest `document`'s case
+/// `name`.
+fn zeta_zero_is_xms(document: &str, name: &'static str) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    let manifest = manifest();
+    let manifest = manifest_of(document);
     let c = &manifest["cases"][name];
     let at = runs(c);
     let xms = form(&budget, &gpu, (name, c), None, &at);

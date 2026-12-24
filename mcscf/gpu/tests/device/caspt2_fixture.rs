@@ -1,12 +1,13 @@
 //! The oracle's cases of `tests/data/caspt2/` on the host and on GPU 0,
-//! shared by `caspt2_fock_device.rs`, `caspt2_classes_device.rs`,
-//! `caspt2_shift_device.rs`, `caspt2_solve_device.rs`,
-//! `caspt2_heff_device.rs`, `caspt2_xdw_device.rs` and
-//! `caspt2_open_shell_device.rs`: the closed- and open-shell manifests,
-//! each case's h, B, f, E0, B blocks, F^I, CI vector and dm1 to dm3 on the
-//! host, dm4f by `fb_ci::rdm::rdm4_f` over the state's f_tu, the
-//! [`Inputs`] over them, the oracle's labels as PC's (`relabel`), and the
-//! state body over a case's committed inputs (`state`).
+//! shared by the `caspt2_*_device.rs` modules: the closed- and
+//! open-shell manifests (`manifest_of`), each case's h, B, f, E0, B
+//! blocks, F^I, CI vector and dm1 to dm3 on the host, dm4f by
+//! `fb_ci::rdm::rdm4_f` over the state's f_tu, the [`Inputs`] over them,
+//! the oracle's labels as PC's (`relabel`), a reference's roots on the host
+//! ([`Raw`]) and the state body over them (`state`), and the pieces'
+//! common steps: a manifest's shifts (`runs`), its arrays (`numbers`), a
+//! device copy of an array or a string set (`device`, `strings`) and the
+//! coupled solve (`solved`).
 
 #![allow(
     clippy::disallowed_macros,
@@ -18,10 +19,12 @@
 use fb_ci::rdm::{Parity, rdm4_f, rdm4_f_scratch_len};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout as Scratch, Ledger};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part};
+use fb_core_gpu::budget::{
+    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
+};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, syevd_lwork};
 use fb_mcscf::caspt2::state::{Reference, Results, Spans};
-use fb_mcscf::caspt2::{Canonical, Inputs, Options, Shift, Space};
+use fb_mcscf::caspt2::{Canonical, Inputs, Options, Shift, Solution, Space, solve, solve_scratch};
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::sc::Class;
 
@@ -48,7 +51,7 @@ pub(crate) fn manifest() -> serde_json::Value {
 }
 
 /// The oracle's manifest `document` under `tests/data/caspt2/`.
-fn manifest_of(document: &str) -> serde_json::Value {
+pub(crate) fn manifest_of(document: &str) -> serde_json::Value {
     let path = format!(
         "{}/tests/data/caspt2/{document}",
         env!("CARGO_MANIFEST_DIR")
@@ -384,7 +387,7 @@ fn ci_count(n: usize, electrons: usize) -> usize {
 }
 
 /// `data` uploaded into a device buffer, at least one double long.
-fn device(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> {
+pub(crate) fn device(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> {
     let mut d = budget.device::<f64>(0, data.len().max(1));
     let mut p = budget.pinned::<f64>(0, data.len().max(1));
     p[..data.len()].copy_from_slice(data);
@@ -465,15 +468,9 @@ fn dm4f(budget: &Budget<'_>, gpu: &GpuResources, case: &Case) -> DeviceBuf<f64> 
     tables.budget("tables").scratch(0, Kind::Device, at.bytes());
     tables.finish(&["tables"], &[vec![]]).unwrap();
     let lease = tables.lease("tables");
-    let strings = |table, set: &StringSet| {
-        let mut copy = DeviceStringSet::new(table, set);
-        let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(set));
-        drop(copy.upload(stream, set, staging).unwrap().sync().unwrap());
-        copy
-    };
     let sets = (
-        strings(lease.device(0, spans.0), &alpha),
-        strings(lease.device(0, spans.1), &beta),
+        strings(budget, stream, lease.device(0, spans.0), &alpha),
+        strings(budget, stream, lease.device(0, spans.1), &beta),
     );
     let (c, f) = (
         device(budget, stream, &case.ci),
@@ -524,30 +521,227 @@ pub(crate) fn largest(x: &[f64], y: &[f64]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// `fb_mcscf::caspt2::state`'s body over `case`'s committed `(h, B)` and
-/// CI vector `ci` (the full layout, one root), its reference energy
-/// `e_ref`, at `shift` and `ipea`, the solve stopped at `tolerance`.
+/// A manifest array of numbers, nested lists flattened row by row.
+pub(crate) fn numbers(v: &serde_json::Value) -> Vec<f64> {
+    match v {
+        serde_json::Value::Array(items) => items.iter().flat_map(numbers).collect(),
+        x => vec![x.as_f64().expect("a number")],
+    }
+}
+
+/// The shifts of a case's record: `(key, shift, ipea)`, unshifted, at the
+/// real and the imaginary shift and at the IPEA shift.
+pub(crate) fn runs(c: &serde_json::Value) -> [(&'static str, Shift, f64); 4] {
+    let value = |key: &str| c["shifts"][key].as_f64().expect("a shift");
+    [
+        ("none", Shift::None, 0.0),
+        ("real", Shift::new(value("real"), 0.0).unwrap(), 0.0),
+        (
+            "imaginary",
+            Shift::new(0.0, value("imaginary")).unwrap(),
+            0.0,
+        ),
+        ("ipea", Shift::None, value("ipea")),
+    ]
+}
+
+/// The device copy of `set` in `table` on GPU 0, synced.
+pub(crate) fn strings<'a>(
+    budget: &Budget<'_>,
+    stream: &Stream,
+    table: DeviceScratch<'a, u64>,
+    set: &StringSet,
+) -> DeviceStringSet<'a> {
+    let mut copy = DeviceStringSet::new(table, set);
+    let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(set));
+    drop(copy.upload(stream, set, staging).unwrap().sync().unwrap());
+    copy
+}
+
+/// The largest class basis over `n` active orbitals, at least 1.
+pub(crate) fn largest_basis(n: usize) -> usize {
+    n.pow(3).max(2 * n * n).max(1)
+}
+
+/// The coupled solve of `inputs` at `at`, stopping at `tolerance`, which
+/// it reaches.
+pub(crate) fn solved(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    inputs: &Inputs<'_>,
+    at: (Shift, f64),
+    tolerance: f64,
+) -> Solution {
+    let n = inputs.space.counts.act;
+    let lwork = syevd_lwork(1..=largest_basis(n), |k| gpu.syevd_lwork(k)).unwrap();
+    let (device, pinned) = solve_scratch(&inputs.space, lwork).unwrap();
+    let mut work = budget.device::<f64>(0, device.max(1));
+    let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
+    let mut info = budget.device::<i32>(0, 1);
+    let mut host_info = Some(budget.pinned::<i32>(0, 1));
+    let options = Options {
+        tolerance,
+        ..Options::default()
+    };
+    let got = solve(
+        gpu,
+        inputs,
+        at,
+        &options,
+        &mut host,
+        &mut host_info,
+        &mut work,
+        &mut info,
+    )
+    .unwrap();
+    assert!(
+        got.residual <= tolerance,
+        "a residual of {:e}",
+        got.residual
+    );
+    got
+}
+
+/// A reference on the host: its space, `(h, B)` in its orbitals, its
+/// roots side by side in the full layout, their energies and electrons.
+pub(crate) struct Raw {
+    pub(crate) space: Space,
+    pub(crate) h: Vec<f64>,
+    pub(crate) b: Vec<f64>,
+    pub(crate) ci: Vec<f64>,
+    pub(crate) energies: Vec<f64>,
+    pub(crate) electrons: (usize, usize),
+}
+
+impl Raw {
+    /// `case`'s one root, its reference energy the record's `e_ref`.
+    pub(crate) fn of(case: &Case) -> Raw {
+        Raw {
+            space: case.space,
+            h: case.h.clone(),
+            b: case.b.clone(),
+            ci: case.ci.clone(),
+            energies: vec![case.record["e_ref"].as_f64().expect("e_ref")],
+            electrons: case.electrons,
+        }
+    }
+
+    /// Multistate manifest `document`'s case `name`, its roots and their
+    /// CASSCF energies, its inputs `inputs_of`'s where it names one.
+    pub(crate) fn multistate(document: &str, name: &str) -> Raw {
+        let c = &manifest_of(document)["cases"][name];
+        let size = |key: &str| c[key].as_u64().expect(key) as usize;
+        let (frozen, n_core) = (size("nfrozen"), size("ncore"));
+        let space = Space {
+            counts: Counts {
+                aux: size("naux"),
+                core: n_core - frozen,
+                act: size("nact"),
+                virt: size("nvirt"),
+            },
+            frozen,
+        };
+        let electrons: Vec<usize> = (c["nelecas"].as_array().expect("nelecas").iter())
+            .map(|x| x.as_u64().expect("a count") as usize)
+            .collect();
+        let energies: Vec<f64> = numbers(&c["casscf_energies"]);
+        let dir = format!("caspt2/{}", c["inputs_of"].as_str().unwrap_or(name));
+        let (n, a) = (energies.len(), space.counts.act);
+        let (na, nb) = (ci_count(a, electrons[0]), ci_count(a, electrons[1]));
+        let rows = na * nb;
+        let ci = npy(&dir, "ci");
+        assert_eq!(ci.len(), n * rows, "{dir}: one vector a root");
+        // ci's npy is (r, I_α, I_β) in Fortran order.
+        let ci = (0..n * rows)
+            .map(|k| {
+                let (r, ia, ib) = (k / rows, (k % rows) / nb, k % nb);
+                ci[r + n * (ia + na * ib)]
+            })
+            .collect();
+        // h1 is symmetric and B's npy is (Q, p, q) in Fortran order: both
+        // row-major as they stand, B `[p][q][Q]`.
+        Raw {
+            space,
+            h: npy(&dir, "h1"),
+            b: npy(&dir, "b"),
+            ci,
+            energies,
+            electrons: (electrons[0], electrons[1]),
+        }
+    }
+
+    /// The reference with root `k` alone.
+    pub(crate) fn root(&self, k: usize) -> Raw {
+        let rows = self.ci.len() / self.energies.len();
+        Raw {
+            ci: self.ci[k * rows..(k + 1) * rows].to_vec(),
+            energies: vec![self.energies[k]],
+            h: self.h.clone(),
+            b: self.b.clone(),
+            ..*self
+        }
+    }
+
+    /// The reference in the orbitals turned by `w` (`n_mo²` row-major,
+    /// orthogonal): h and every B_Q to Wᵀ X W.
+    pub(crate) fn turned(&self, w: &[f64]) -> Raw {
+        let (m, q) = (self.space.n_mo(), self.space.counts.aux);
+        let turn = |x: &dyn Fn(usize, usize) -> f64| -> Vec<f64> {
+            let mut t = vec![0.0; m * m];
+            for p in 0..m {
+                for s in 0..m {
+                    t[p * m + s] = (0..m).map(|r| x(p, r) * w[r * m + s]).sum();
+                }
+            }
+            let mut out = vec![0.0; m * m];
+            for p in 0..m {
+                for s in 0..m {
+                    out[p * m + s] = (0..m).map(|r| w[r * m + p] * t[r * m + s]).sum();
+                }
+            }
+            out
+        };
+        let h = turn(&|p, s| self.h[p * m + s]);
+        let mut b = vec![0.0; m * m * q];
+        for big_q in 0..q {
+            let bq = turn(&|p, s| self.b[(p * m + s) * q + big_q]);
+            for (k, x) in bq.into_iter().enumerate() {
+                b[k * q + big_q] = x;
+            }
+        }
+        Raw {
+            h,
+            b,
+            ci: self.ci.clone(),
+            energies: self.energies.clone(),
+            ..*self
+        }
+    }
+}
+
+/// `fb_mcscf::caspt2::state`'s body over `raw`'s committed `(h, B)` and
+/// roots at `shift` and `ipea`, each root's solve stopped at `tolerance`.
 pub(crate) fn state(
     gpu: &GpuResources,
-    case: &Case,
-    (ci, e_ref): (&[f64], f64),
+    raw: &Raw,
     (shift, ipea): (Shift, f64),
     tolerance: f64,
-) -> Result<Results> {
-    let space = case.space;
+) -> Result<Vec<Results>> {
+    let space = raw.space;
     let a = space.counts.act;
+    let roots = raw.energies.len();
     let (alpha, beta) = (
-        StringSet::new(a, case.electrons.0).unwrap(),
-        StringSet::new(a, case.electrons.1).unwrap(),
+        StringSet::new(a, raw.electrons.0).unwrap(),
+        StringSet::new(a, raw.electrons.1).unwrap(),
     );
     let dim = alpha.count() * beta.count();
-    assert_eq!(ci.len(), dim, "{}: one vector", case.name);
+    assert_eq!(raw.ci.len(), roots * dim, "one vector a root");
     let (mut at, mut pinned) = (Scratch::new(), Scratch::new());
     let strings = [&alpha, &beta].map(|set| at.span(DeviceStringSet::staging_len(set)));
-    let inputs = [case.h.len(), case.b.len(), dim].map(|len| at.span::<f64>(len));
+    let inputs = [raw.h.len(), raw.b.len(), raw.ci.len()].map(|len| at.span::<f64>(len));
     let staging = [&alpha, &beta].map(|set| pinned.span::<u64>(DeviceStringSet::staging_len(set)));
-    let ups = [case.h.len(), case.b.len(), dim].map(|len| pinned.span::<f64>(len));
-    let spans = Spans::new(&mut at, &mut pinned, space, (dim, 1, dim), |k| {
+    let ups = [raw.h.len(), raw.b.len(), raw.ci.len()].map(|len| pinned.span::<f64>(len));
+    let spans = Spans::new(&mut at, &mut pinned, space, (dim, roots, dim), |k| {
         gpu.syevd_lwork(k)
     })?;
     let ledger = ledger();
@@ -565,7 +759,7 @@ pub(crate) fn state(
         copy
     });
     let [mut h, mut b, mut c] = inputs.map(|span| lease.device(0, span));
-    for ((to, from), up) in [(&mut h, &case.h[..]), (&mut b, &case.b[..]), (&mut c, ci)]
+    for ((to, from), up) in [(&mut h, &raw.h), (&mut b, &raw.b), (&mut c, &raw.ci)]
         .into_iter()
         .zip(ups)
     {
@@ -578,13 +772,13 @@ pub(crate) fn state(
         b: part(&b, 0, b.len()),
         vectors: part(&c, 0, c.len()),
         parity: Parity::None,
-        energies: &[e_ref],
+        energies: &raw.energies,
     };
     let options = Options {
         tolerance,
         ..Options::default()
     };
-    let mut results = [Results::default()];
+    let mut results = vec![Results::default(); roots];
     spans.carve(&lease).roots(
         gpu,
         &reference,
@@ -594,5 +788,5 @@ pub(crate) fn state(
         &mut results,
     )?;
     stream.sync()?;
-    Ok(results[0])
+    Ok(results)
 }

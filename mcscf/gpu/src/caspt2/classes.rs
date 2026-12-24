@@ -1047,7 +1047,7 @@ where
 {
     let c = inputs.space.counts;
     let (n, (d, extent)) = (c.act, pc::sizes(class, &c));
-    let zero = ClassEnergy {
+    let zero = || ClassEnergy {
         energy: 0.0,
         dropped: 0,
         cut: 0.0,
@@ -1056,7 +1056,7 @@ where
         g: Vec::new(),
     };
     if empty(class, &c) {
-        return Ok((zero, 0.0, Vec::new()));
+        return Ok((zero(), 0.0, Vec::new()));
     }
     held(class, inputs)?;
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
@@ -1077,7 +1077,7 @@ where
         } else {
             sijrs_shifted(gpu, &c, &inputs.blocks, energies, shift, host, &mut rest)?
         };
-        return Ok((ClassEnergy { energy, ..zero }, corrected, Vec::new()));
+        return Ok((ClassEnergy { energy, ..zero() }, corrected, Vec::new()));
     }
 
     let list = metric(class);
@@ -1159,6 +1159,11 @@ where
             info,
         )
         .map_err(|e| e.with_context("caspt2"))?;
+    // A metric of exactly zero, no function by the class's particle count
+    // (Srs over one active electron), is an empty class, as the oracle's.
+    if solved.lambda.is_empty() {
+        return Ok((zero(), 0.0, Vec::new()));
+    }
 
     // The walk: each batch's slabs contracted against T, and its one-body
     // rows against t1, into y, read back and finished.
@@ -1652,7 +1657,8 @@ where
         core: c.core,
         virt: c.virt,
     };
-    if class != Class::Sijrs && empty(class, &c) {
+    // An empty class, or one whose metric is exactly zero ([`run`]'s).
+    if class != Class::Sijrs && (empty(class, &c) || lambda.is_empty()) {
         return Ok((pc_energy, corrected, out));
     }
     // The walk's front, made intermediates, S and A stand where it left
