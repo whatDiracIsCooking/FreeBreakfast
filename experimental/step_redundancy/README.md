@@ -583,3 +583,216 @@ starts are projected as alternatives, not summed: whether they stack is
   (`baseline_5936.json`, "The x86 host's column" above).
 
 HIP was not run in any of the milestone's issues.
+
+## The x86 round (milestone 118, #6016)
+
+Milestone 118 asked whether the carried L-RSB step can reach 120 s on
+one H100 PCIe 80 GB behind an x86 host. This section reads the
+milestone's pages and milestone 100's above, and names one porting
+round. Nothing new was run for it. HIP was not run in any of the
+milestone's issues.
+
+**The base is #6010's measured step: 199.2 s of wall time** (`execute`
+199.169 s; its runs 187.711 s, its writes 12.001 s, `redundancy.md`'s x86
+column), not #5410's 216.3 s (p). Every saving below is counted against
+that run's rows, by one rule. A port takes off the production rows it
+replaces, less their waits, and puts back the prototype's measured
+device time. The waits stay, because they are GPU work queued ahead,
+which still runs. Where a prototype's "before" is not the production
+row, the production row is what goes. The walks' fetches are the one
+exception (see their row). No port is built, and each prototype ran in
+its own process at seeded inputs, so every saving is (p).
+
+**The Λ staging loop is not steady, and the answer does not rest on it.**
+The state's `D, Λ back-transformed against B` row was 11.53 s (#6010's
+`step`), 10.83 s (#6010's `cold`), 10.34 s (#6014's `step`) and 23.56 s
+(#6014's `cold`) over four runs on a quiet box. That is 10.3–23.6 s, and
+the staging loop is 95 % of the row (`rhs.md`). #5412 saw 9.9–25.0 s
+beside sibling jobs. The projection uses #6010's `step`: the state's loop
+10.897 s and h_PQ's 5.645 s, 16.542 s. #5979 with #5980 removes the loop,
+so the projected step is the same at any point of the swing. Only the
+base and the saving move, by the same seconds.
+
+### A row a lever
+
+"Rows replaced" are #6010's `step` rows (`redundancy.md`, `walks.md`,
+`rhs.md`), and #6014's `step` for the host maps (`solves.md`). "Measured"
+is the prototype's own before and after, on this card.
+
+| Lever | Measured by | Rows replaced in #6010's step, s | Measured, s | Counted, s | Port | Verdict |
+|---|---|---|---|---|---|---|
+| Λ's two files not written | #5411 (`write.md`) | the writes, 12.001 | 12.560 of the write's 12.641 | 11.92 (p): the writes less the other files' 0.08 | #5977 | keep |
+| Λ's slab staged on the device | #6011 (`../lambda_slab/`) | the two staging loops, 10.897 + 5.645 = 16.542 | today's loop 16.591; Λ on gpu0 and a device permute 0.336; the call's slab up whole and permuted (way 4) 4.621 | 16.21 (p) with Λ on gpu0 (#5980); 11.93 (p) by way 4 on a host Λ | #5979 | revise |
+| Λ resident, the walks' drains a device add | #5413, #5417 (`../device_lambda/scatter.md`) | Srsi's and Sijrs' scatter onto Λ's host rows, 9.805 + 7.164 = 16.969, no waits | 9.341 → 0.265, seeded drains | 16.70 (p) | #5980 | revise |
+| The Γ store, its fit and pass two on gpu0 | #5746–#5748 (`../derivative_pass_share/`) | the store's assembly 5.605, the fit's scope 6.193, pass two's rows up 5.496, its Γ gemms 0.297 and launches 2.617: 20.208 | 21.254 → 4.918 (p), three runs | 15.29 (p) | #5981 | revise |
+| B in the MO basis resident on gpu0 | #6013 (`../device_lambda/fetch.md`) | the walks' fetch rows 9.004 (8.962 of it waits), z^c's gathers and ups 5.072 | fetches 1.887 → 0.175, z^c 4.801 → 0.029 | 6.48 (p) | #6147 | new |
+| Srsi's `finish` and terms on the device | #6012, #6015 (`../srsi_reverse/`) | `srsi backwards' own` 15.890, 0.952 of it waits | 18.676 → 0.847 | 14.09 (p) | #5106 | revise |
+| The CI response's host maps in memory order | #6014 (`solves.md`), #6009 | `Integrals::adjoint` 12.83 and `derivative` 4.78 in the Z-vectors and the CASSCF | 160 → 10.5 and 38.5 → 28.5 ms a call (#6009, another CPU) | 13.23 (p): 10.32 in the Z-vectors, 2.91 in the CASSCF | #6009 | keep |
+| The Z-vector start extrapolated, on a Verlet path | #5982 (`../zvector_solves/extrapolated.md`) | the two Z-vector rows, 18.341 + 10.122 = 28.463; 18.14 (p) after #6009 | 25.51 → 19.43, −23.8 % | 4.32 (p) after #6009; 6.78 (p) before it | #6076 | keep |
+| The coupled PCG from the carried start | #5415, #5982 | the same Z-vector rows | 1.77 + 2.43 over two columns; from the extrapolated start, 19.90 against the block solve's 19.43 | 0: it loses to #6076 once both are in | #5978 | close |
+| fp32 J/K in the coupled Z-vector solve | #6024 (`../zvector_solves/fp32_jk.md`) | the Z-vectors' card time, 13.2 (#6014: J/K 2.7 + 1.5, waits 5.8 + 3.2) | slower: 16.24 → 17.73 s at k = 1 and 16.37 → 18.88 s at k = 2 (66 → 69 and 67 → 70 products) | 0: about 0.2 s (p) a Z-vector pair at best, ported | no port | — |
+| The fetch and drain on a side stream | #4661, #6013 | the walks' fetch rows, 9.004 | bus time 1.887 of them | 0: the drains are #5980's, the fetches the B port's | #4661 | close |
+| `[nevpt2] tile_mib` 512 or 1024 | #4896 | — | none: 256 is fastest | 0 | no port | — |
+| Threads in the staging loop | #6011, way 3 | — | 8 threads 7.463, against way 4's 4.621 on one | 0 | no port | — |
+
+**The rows:**
+
+- **#5977.** The other nine unread files stay in the write, 0.08 s
+  (`write.md`).
+- **#5979 and #6011.** Way 5 is #5979's device part. Its 0.336 s permute
+  covers all six sources' 3036 batches. The saving needs Λ made on gpu0,
+  which is #5980's, so it lands with #5980. Way 4 is the host part's best
+  path: 3.6× on one thread, no rule touched, 262.3 MB (250.2 MiB) of
+  slab beside the ERI buffer's batch. It is worth 11.93 s (p) before
+  #5980, and on a card short of Λ's rows. The blocked one-thread loop
+  (1.53×) is the fallback where that slab does not fit. Threads break
+  `docs/programming_model.md`'s "CPU workers" rule and lose to way 4
+  anyway.
+- **#5980.** The seeded before (9.341 s) is under the production rows,
+  so the production scatter is what goes, and the prototype's device add
+  (0.265 s) comes in. The drains' downloads (3.746 s, nearly all waits)
+  are left in. Not counted, since no prototype timed them: Sijr's, Sir's
+  and the flush's scatter (1.418 s), E[W] backwards' zero of Λ's rows
+  (1.452 s), and the z^c adjoint's scatter of Λ^Φ (3.777 s) with its
+  download (0.752 s). #5980 makes each a device operation, a bound of
+  7.4 s more.
+- **#5981.** The production pass-two rows are counted whole, because
+  #5748's after (3.179 s) includes the unchanged gemms and launches. The
+  after is with Λ on the card. With Λ uploaded it is 6.901 s (p), worth
+  13.31 s (p).
+- **B in the MO basis (#6013).** The fetch rows are 99.5 % waits on GPU
+  work queued ahead of the copy (PR 5007's finding on the 3080). A
+  resident B takes only their bus time, so the measured 1.711 s is
+  counted, not the rows. z^c's before (4.801 s) is its production row
+  within 0.3 s, and its 4.772 s is counted. Without device memory, one
+  `Stream::upload_2d` from B's host end takes z^c's 4.801 s to 1.059 s.
+  That is the port's path for a B outside the grant. No issue held this
+  lever, so it is filed (#6147).
+- **#5106 (#6012, #6015).** The harness's host part (18.676 s) is over
+  the production row, so the row is what goes: its 15.890 s less its
+  0.952 s of waits, with the two kernels' 0.847 s back. #6015's terms
+  kernel is #5106's terms pass, so no other port is needed.
+- **#6009.** #6014's `step` ran 91ae47a86, whose crates differ from
+  #6010's only in `df_cubic`. Each map's rows are scaled by #6009's ratio
+  on its own CPU: the adjoint keeps 6.6 % and the derivative 74 %.
+  #6010's rows hold these maps unscoped, inside the Z-vector and CASSCF
+  rows.
+- **#6076 and #5978 do not stack.** From the same extrapolated start, the
+  coupled PCG is 0.47 s slower than the block solve: 79 coupled products
+  and 158 J/K passes against 44 products and 100 passes (#5982). So the
+  round takes #6076, the larger alone (6.78 s (p) against #5415's 3.0 s
+  (p)) and the one that survives the other. Its −23.8 % is taken on the
+  Z-vectors left after #6009, because it saves whole products and #6009
+  makes each one cheaper.
+- **#6024** (`../zvector_solves/fp32_jk.md`, PR 6146): no port, and no
+  fp32 sigma. fp32 J/K in the coupled solve, from the carried start, is
+  1.5–2.5 s slower than `coupled_carried`'s fp64 on L-RSB. The restart
+  costs 3 more products, and fp32 cuts only `H x_o`, from 54 to 39 ms
+  of a 233–255 ms product. In the crate, the 15 ms on 62–63 fp32
+  products against the 3 extra fp64 ones would save about 0.2 s (p) a
+  Z-vector pair, against the issue's 7 s bound. An fp32 sigma would be at least 1.316 ms
+  against the fp64 one's 1.543 ms (85 %), because its gathers move
+  scattered 32-byte sectors in either precision. B's fp32 copy would
+  take 1.356 GiB of gpu0. It gives no reason to prefer the coupled solve,
+  so #5978 stays closed.
+- **#4661.** Its drain half went to #5980 and its fetch half to the B
+  port, which takes the fetches' bus time with no second stream. What it
+  could still hide is under 0.2 s.
+
+### The step with every port in
+
+| | x86 H100 PCIe, s |
+|---|---|
+| The step, measured (#6010, `execute`) | 199.17 |
+| #5977, Λ's files | −11.92 (p) |
+| #5979, Λ's slab on the device (with #5980) | −16.21 (p) |
+| #5980, the drains as a device add | −16.70 (p) |
+| #5981, the Γ store, fit and pass two | −15.29 (p) |
+| #6147, B in the MO basis resident | −6.48 (p) |
+| #5106, Srsi's `finish` and terms | −14.09 (p) |
+| #6009, the host maps | −13.23 (p) |
+| #6076, the extrapolated start | −4.32 (p) |
+| #6024, fp32 J/K | 0: no port |
+| **The step with every port in** | **100.92 (p)** |
+
+**The answer: 120 s is reachable on this card, at 100.9 s (p), 19.1 s
+(p) under.** #6024 adds nothing to it. Each overlap is counted once:
+
+- #6011's way 5 is #5979.
+- #6013's rows are the fetches' and z^c's gathers. #5980 takes the
+  drains and z^c's scatter, and #5981 takes the store, so no row is in
+  two levers. They share only gpu0's memory, which `sizing.md` holds
+  together.
+- #6012 and #6015 are one row, #5106.
+- #6014's host maps are #6009.
+- #6076 is taken in place of #5978, after #6009.
+- #6024's fp32 J/K counts 0, so it overlaps no Z-vector lever.
+
+**#5980 is the one port the answer cannot lose.** Without it, #5979 falls
+back to way 4 (11.93 s (p)) and #5981 to Λ uploaded (13.31 s (p)), and
+the step is 123.9 s (p), 3.9 s (p) over. With #5980 in, any one other
+port can stay out and the step is still under 120 s. The largest miss is
+#5979's, at 117.1 s (p). The uncounted rows #5980 also moves are 7.4 s
+more, which is headroom.
+
+**What is left, largest first** (p), from #6010's rows less the round:
+
+| Row | Left, s | Bound by |
+|---|---|---|
+| The class walks backwards | 22.14 (p) | the card: the classes' own reverses (about 9.4), the fetches' waits on queued work (7.3), the drains' download waits (3.7). Host: Sijr's, Sir's and the flush's scatter (1.4), #5980's uncounted rows |
+| The CASSCF | 14.06 (p) | the card: 10.76 s of waits, its J/K pass and CI |
+| The two Z-vectors | 13.82 (p) | the card: 12.68 s of waits (#6014: J/K and the CI solve's reads). #6024's fp32 J/K does not pay here |
+| The right-hand sides | 9.25 (p) | mixed: the z^c adjoint's Λ^Φ scatter, 3.8 host (#5980, uncounted); the J/K pass's 3.0 and the downloads' waits, the card |
+| The derivative pass | 8.09 (p) | the card: the three-centre launches 2.62, T^w's transform 2.20, #5981's device pieces |
+| E[W]'s walk forward | 7.19 | the card |
+| The builders backwards | 5.35 | the card |
+| The one-electron gradient | 3.94 | the host: a loop, 2.98× the GH200's. No issue, under 5 % of the step |
+
+With the round in, the step is card-bound. Its host time left is
+#5980's uncounted writers and the one-electron gradient, about 11 s.
+
+### The porting round
+
+**The shared design: Λ, B and the Γ store on gpu0, one claim order.**
+#5980 makes claims on a GPU's remainder ranked (`docs/memory.md`,
+"Finish"), and all three ports claim from that one order. A claim is
+granted in rank, and a short card gives claims up in the reverse.
+`sizing.md`'s shed order (#6013) is the reverse read: fewest seconds a
+GiB first.
+
+1. `eri`'s B rows. Every J/K call reads them.
+2. Λ's cv + vc corners at every seed, 4.32 GiB: the drains' rows,
+   16.70 s (p).
+3. B_cv and B_vc in the MO basis, 1.44 GiB: the walks' fetches, 1.71 s.
+4. The rest of B in the MO basis, 3.96 GiB: z^c's last 1.03 s over its
+   2D upload.
+5. The Γ stores and T^w, 21.58 GiB (#5981, 0.76 s a GiB): their aux
+   rows. Rows outside the grant keep today's host path.
+6. Λ's other rows, 11.87 GiB: the orbital sources' columns on the device
+   (#5979). Outside the grant, they take way 4 from the host Λ.
+
+At L-RSB every claim fits on an 80 GB card: 53.33 GiB, 22.31 GiB under
+its 75.65 GiB cap (`sizing.md`, "Every resident claim at once"). #6024's
+fp32 B (1.356 GiB) is not claimed, since it has no port. A rank is a
+property of the claim, not of the order steps budget in, so the grant
+does not depend on that order. Λ's two ranks are
+two claims of `nevpt2_response`'s.
+
+**The order.** One PR at a time where files are shared. The first four
+can start at once:
+
+| # | Port | After | Files it shares with the round |
+|---|---|---|---|
+| 1 | #5977, `write_lambda` | — | `steps/src/steps/nevpt2/response/files.rs` (#6076, #5980) |
+| 2 | #6009, the host maps in memory order | — | — |
+| 3 | #5106, Srsi's `finish` and terms kernels | — | `experimental/step_redundancy/walks.md` (#5980) |
+| 4 | #5979, `EriManager::lambda`'s two-part slab and way 4 | — | `docs/nevpt2_gradient.md` (#5980, #6076) |
+| 5 | #6076, the extrapolated start | #5977 (files) | `response/files.rs`, `docs/nevpt2_gradient.md` |
+| 6 | #5980, Λ resident, ranked claims | #5979 | `core/gpu/src/budget/`, `docs/memory.md` and `docs/rules/core.md` (#6147, #5981); `mcscf/gpu/src/nevpt2/integrals.rs` and `zc.rs` (#6147); `response/files.rs` |
+| 7 | #6147, B in the MO basis resident | #5980 | `integrals.rs`, `zc.rs`, the budget, `docs/memory.md` |
+| 8 | #5981, the Γ store on gpu0 | #5980, #6147 (the budget and `docs/memory.md`) | `integrals/gpu/src/df_eri/`, the budget |
+
+Closed by the round: #5978 (superseded by #6076) and #4661 (superseded
+by #5980 and #6147). #6024 has no port to order. Each port's L-RSB acceptance runs the ledger here,
+so the ports that quote `walks.md` or `redundancy.md` also take this
+directory one at a time.
