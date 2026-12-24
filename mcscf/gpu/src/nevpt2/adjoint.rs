@@ -1124,6 +1124,144 @@ impl<'b, H> std::convert::From<Part<'b, f64>> for BAt<'_, 'b, H> {
     }
 }
 
+/// B's pinned host end, B over every orbital from its head as [`BAt`]'s
+/// owned B, with B's two resident pieces on gpu0 beside it
+/// (`docs/nevpt2_gradient.md`, "What it holds"). A bare host end converts
+/// with nothing resident.
+///
+/// ```
+/// use fb_core_gpu::budget::PinnedBuf;
+/// use fb_mcscf::nevpt2::adjoint::BPieces;
+///
+/// let mut end: Option<PinnedBuf<f64>> = None;
+/// let b = BPieces::from(&mut end);
+/// assert!(b.resident.iter().all(Option::is_none));
+/// ```
+pub struct BPieces<'r, 'b, H> {
+    /// B's pinned host end, home again whenever a read returns.
+    pub end: &'r mut Option<H>,
+    /// The corners store, then B whole. The corners store is B_cv's `n_c`
+    /// rows, `n_v n_aux` doubles each, then B_vc's `n_v` rows, `n_c n_aux`
+    /// doubles each, packed `[x][y][Q]`: a leading count of those rows, so
+    /// a short piece keeps B_cv's before any of B_vc's, and a streamed run
+    /// whose rows all lie in it is copied from it on gpu0. B whole is
+    /// `[p][q][Q]`, [`BMo`]'s layout, from which z^c copies its batches.
+    pub resident: [Option<Part<'b, f64>>; 2],
+}
+
+impl<'b, H> BPieces<'_, 'b, H> {
+    /// The same pieces for a shorter borrow of the host end.
+    pub fn reborrow(&mut self) -> BPieces<'_, 'b, H> {
+        BPieces {
+            end: &mut *self.end,
+            resident: self.resident,
+        }
+    }
+}
+
+impl<'r, H> std::convert::From<&'r mut Option<H>> for BPieces<'r, '_, H> {
+    fn from(end: &'r mut Option<H>) -> Self {
+        BPieces {
+            end,
+            resident: [None, None],
+        }
+    }
+}
+
+/// B as a reader that may take its pieces reads it: lent as a [`BMo`], or
+/// B's pinned host end with its resident pieces ([`BPieces`]). A [`BAt`]
+/// converts, its owned host end with nothing resident.
+///
+/// ```
+/// use fb_core_gpu::budget::PinnedBuf;
+/// use fb_mcscf::nevpt2::adjoint::BRead;
+///
+/// let host = [0.0; 6];
+/// let lent: BRead<'_, '_, PinnedBuf<f64>> = BRead::from(&host[..]);
+/// assert_eq!(lent.len(), 6);
+/// ```
+pub enum BRead<'r, 'b, H> {
+    /// Lent, on gpu0 or the host.
+    Lent(BMo<'b>),
+    /// B's pinned host end and its resident pieces.
+    Owned(BPieces<'r, 'b, H>),
+}
+
+impl<'b, H: DerefMut<Target = [f64]>> BRead<'_, 'b, H> {
+    /// The same B for a shorter borrow.
+    pub fn reborrow(&mut self) -> BRead<'_, 'b, H> {
+        match self {
+            BRead::Lent(b) => BRead::Lent(*b),
+            BRead::Owned(b) => BRead::Owned(b.reborrow()),
+        }
+    }
+
+    /// B lent, its first `len` doubles of the host end where it is owned.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for a host end away or under `len` doubles.
+    pub fn lent(&self, len: usize) -> Result<BMo<'_>> {
+        match self {
+            BRead::Lent(b) => Ok(*b),
+            BRead::Owned(b) => Ok(BMo::Host(lent(b.end, len)?)),
+        }
+    }
+
+    /// The doubles it holds: lent B's, or the host end's, none while away.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            BRead::Lent(b) => b.len(),
+            BRead::Owned(b) => b.end.as_deref().map_or(0, <[f64]>::len),
+        }
+    }
+
+    /// Whether it holds no double.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl<'b, H> std::convert::From<BMo<'b>> for BRead<'_, 'b, H> {
+    fn from(b: BMo<'b>) -> Self {
+        BRead::Lent(b)
+    }
+}
+
+impl<'b, H> std::convert::From<Part<'b, f64>> for BRead<'_, 'b, H> {
+    fn from(b: Part<'b, f64>) -> Self {
+        BRead::Lent(BMo::Device(b))
+    }
+}
+
+impl<'b, H> std::convert::From<&'b [f64]> for BRead<'_, 'b, H> {
+    fn from(b: &'b [f64]) -> Self {
+        BRead::Lent(BMo::Host(b))
+    }
+}
+
+impl<'r, 'b, H> std::convert::From<BPieces<'r, 'b, H>> for BRead<'r, 'b, H> {
+    fn from(b: BPieces<'r, 'b, H>) -> Self {
+        BRead::Owned(b)
+    }
+}
+
+impl<'r, H> std::convert::From<&'r mut Option<H>> for BRead<'r, '_, H> {
+    fn from(b: &'r mut Option<H>) -> Self {
+        BRead::Owned(b.into())
+    }
+}
+
+impl<'r, 'b, H> std::convert::From<BAt<'r, 'b, H>> for BRead<'r, 'b, H> {
+    fn from(b: BAt<'r, 'b, H>) -> Self {
+        match b {
+            BAt::Lent(b) => BRead::Lent(b),
+            BAt::Owned(b) => BRead::Owned(b.into()),
+        }
+    }
+}
+
 /// Where Λ lies, public in a private module so [`LambdaMo`] is this
 /// module's own to implement.
 mod seat {
@@ -2824,7 +2962,8 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// (`docs/nevpt2_gradient.md`, "What it holds"): `b` is B's pinned host
 /// end, B over every orbital from its head in [`BMo::Host`]'s layout,
 /// which the walk's fetch hands to its copies by value ([`BHost::Owned`])
-/// and which is home again when this returns, the arrays are
+/// and which is home again when this returns, with B's resident pieces
+/// beside it ([`BPieces`], a run in its corners store copied on gpu0), the arrays are
 /// [`builders_streamed`]' and the bars [`Functional::streamed_lens`]'
 /// second count. `stage` is four device slots and two pinned ends, each
 /// [`streamed_scratch`]'s doubles. The walk reads B_cv and B_vc from B's
@@ -2849,16 +2988,13 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ///
 /// # Errors
 /// [`sc_adjoint_rows`]', the scratch and host end against
-/// [`Functional::streamed_scratch`]'s at one determinant.
+/// [`Functional::streamed_scratch`]'s at one determinant, and
+/// `InvalidConfig` for B's host end away or under `n_aux n_mo²`.
 ///
 /// # Panics
 /// [`sc_adjoint`]'s.
 #[debug_requires(eq!(h_bar.len(), f.n_mo() * f.n_mo()), "h̄ is n_mo²")]
-#[debug_requires(
-    eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux)
-        && le!(lambda.len(), b.as_ref().map_or(0, |h| h.len())),
-    "Λ is n_aux n_mo² and B's host end holds B"
-)]
+#[debug_requires(eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux), "Λ is n_aux n_mo²")]
 #[debug_requires(eq!(y.len(), vector.len()), "y is the vector's length")]
 #[debug_requires(
     le!(f.streamed_lens().0, arrays.len()) && le!(f.streamed_lens().1, bars.len()),
@@ -2879,10 +3015,10 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     reason = "the walk's closure, its arguments spelled out once"
 )]
 #[track_caller]
-pub fn sc_adjoint_streamed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub fn sc_adjoint_streamed<'r, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]> + 'r>(
     gpu: &GpuResources,
     f: &Functional,
-    (h_mo, b): (Part<'_, f64>, &mut Option<H>),
+    (h_mo, b): (Part<'_, f64>, impl Into<BPieces<'r, 'b, H>>),
     strings: (&DeviceStringSet, &DeviceStringSet),
     (vector, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
@@ -2918,18 +3054,19 @@ pub fn sc_adjoint_streamed<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         (arrays, bars),
         (h_bar, lambda.at(), y),
         host,
-        Some((stage.0, stage.1, b)),
+        Some((stage.0, stage.1, b.into())),
         scratch,
     )
 }
 
 /// The streamed walk's source over `built`'s B_aa, B_ca (past the frozen
-/// core) and B_va, B_cv and B_vc at their corners of the host B `b`, and
-/// the two halves of `slots` with the pinned end `end`.
+/// core) and B_va, B_cv and B_vc at their corners of the host B `b`, or of
+/// its corners store where it holds a run, and the two halves of `slots`
+/// with the pinned end `end`.
 pub(super) fn source<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     s: &Shape,
     built: &'a Built<'_>,
-    b: BHost<'a, H>,
+    b: BPieces<'a, 'a, H>,
     slots: &'a mut PartMut<'_, f64>,
     end: &'a mut Option<H>,
 ) -> Streamed<'a, H> {
@@ -2941,10 +3078,11 @@ pub(super) fn source<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let half = slots.len() / 2;
     let (s0, s1) = split_at_mut(slots, half);
     let line = m * q;
+    let corners = b.resident[0];
     Streamed::new(
         [get(F::Aa, 0), get(F::Ca, s.f * a * q), get(F::Va, 0)],
         (
-            b,
+            BHost::Owned(b.end),
             [
                 HostBlock {
                     at: s.f * line + (s.cw + a) * q,
@@ -2959,6 +3097,7 @@ pub(super) fn source<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         [s0, s1],
         end,
     )
+    .with_corners(corners)
 }
 
 /// [`sc_adjoint`]'s and [`sc_adjoint_rows`]' body: the walk onto the whole
@@ -3052,7 +3191,11 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &mut impl DeviceSliceMut<f64>,
     ),
     host: &mut Option<H>,
-    mut stage: Option<(&mut PartMut<'_, f64>, [&mut Option<H>; 2], &mut Option<H>)>,
+    mut stage: Option<(
+        &mut PartMut<'_, f64>,
+        [&mut Option<H>; 2],
+        BPieces<'_, '_, H>,
+    )>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(ClassEnergies, Vec<f64>)> {
     let streamed = stage.is_some();
@@ -3102,7 +3245,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     // The forward, and the walk backwards onto the frame's bars.
     let b_mo = match (b_in, &stage) {
         (Some(b_mo), _) => b_mo,
-        (None, Some((_, _, b))) => BMo::Host(lent(b, b_len)?),
+        (None, Some((_, _, b))) => BMo::Host(lent(b.end, b_len)?),
         (None, None) => return Err(Error::config("nevpt2 builders backwards: no B")),
     };
     let built = build(
@@ -3166,7 +3309,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             (Some((slots, [end, bars_end], b)), LambdaAt::Rows(lambda)) => {
                 let slot = slots.len() / 4;
                 let (mut from, mut onto) = split_at_mut(*slots, 2 * slot);
-                let source = source(&s, &built, BHost::Owned(&mut **b), &mut from, end);
+                let source = source(&s, &built, b.reborrow(), &mut from, end);
                 let (cv, vc) = split_at_mut(&mut onto, slot);
                 let bars_end = Cell::from_mut(&mut **bars_end);
                 let lambda = lambda.reborrow();
@@ -3198,7 +3341,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     // The builders backwards; the RDMs' bars onto y and (tu|vw)'s, B
     // home again from the walk's fetches.
     let b_host = match &stage {
-        Some((_, _, b)) => Some(lent(b, b_len)?),
+        Some((_, _, b)) => Some(lent(b.end, b_len)?),
         None => None,
     };
     builders_backward(

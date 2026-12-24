@@ -207,10 +207,10 @@ use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriMana
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
-    BAt, BMo, Built, Functional, LambdaAt, LambdaMo, WalkOnto, lent, orbital_source, other_target,
-    reverse, sc_adjoint_streamed, source,
+    BMo, BPieces, BRead, Built, Functional, LambdaAt, LambdaMo, WalkOnto, lent, orbital_source,
+    other_target, reverse, sc_adjoint_streamed, source,
 };
-use super::integrals::{BHost, Streamed, StreamedBars};
+use super::integrals::{Streamed, StreamedBars};
 use super::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
 use super::sc::{ClassEnergies, EnergyInputs};
 use super::sc_adjoint::EnergyBars;
@@ -1048,10 +1048,11 @@ impl<'a> Tenants<'a> {
     }
 
     /// [`Self::qd_forward`] over the streamed tenants ([`Spans::streamed`]'s):
-    /// [`qd_adjoint::builders_streamed`] over B on its host end (`b_mo`,
-    /// `[p][q][Q]` over every orbital), then the walk, handed the
-    /// [`Streamed`] source it reads the blocks through: B_aa, B_ca and B_va
-    /// in the arrays, B_cv and B_vc from `b_mo` through the tenants' stage.
+    /// [`qd_adjoint::builders_streamed`] over B on its host end (`b`,
+    /// `[p][q][Q]` over every orbital, with its pieces: [`BPieces`]), then
+    /// the walk, handed the [`Streamed`] source it reads the blocks through:
+    /// B_aa, B_ca and B_va in the arrays, B_cv and B_vc from `b` through the
+    /// tenants' stage.
     ///
     /// # Errors
     /// `InvalidConfig` for tenants not the streamed layout;
@@ -1063,19 +1064,21 @@ impl<'a> Tenants<'a> {
     #[debug_requires(self.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
     #[debug_requires(
         eq!(roots.len(), self.roots * self.dim)
-            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && le!(self.f.counts.aux * self.f.n_mo() * self.f.n_mo(), b.as_ref().map_or(0, |h| h.len())),
-        "the roots a CI vector each, h n_mo², and B's host end holds B, n_aux n_mo²"
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo()),
+        "the roots a CI vector each and h n_mo²"
     )]
     #[allow(
         clippy::type_complexity,
         reason = "the walk's closure, its arguments spelled out once"
     )]
     #[track_caller]
-    pub fn qd_forward_rows<T>(
+    pub fn qd_forward_rows<'r, 'b, T>(
         &mut self,
         gpu: &GpuResources,
-        (h_mo, b): (Part<'_, f64>, &mut Option<PinnedScratch<'a, f64>>),
+        (h_mo, b): (
+            Part<'_, f64>,
+            impl Into<BPieces<'r, 'b, PinnedScratch<'a, f64>>>,
+        ),
         (strings, (roots, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),
@@ -1088,12 +1091,16 @@ impl<'a> Tenants<'a> {
             &mut Option<PinnedScratch<'a, f64>>,
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
-    ) -> Result<T> {
+    ) -> Result<T>
+    where
+        'a: 'r,
+    {
         let Some(stage) = self.stage.as_mut() else {
             return Err(not_streamed());
         };
+        let b: BPieces<'_, '_, _> = b.into();
         let b_len = self.f.counts.aux * self.f.n_mo() * self.f.n_mo();
-        let at = inputs_at((h_mo, BMo::Host(lent(b, b_len)?)), strings, roots);
+        let at = inputs_at((h_mo, BMo::Host(lent(b.end, b_len)?)), strings, roots);
         let held = (self.forward.as_ref())
             .filter(|was| was.held && was.at == at && was.weights == weights)
             .map(|was| was.epsilon.clone());
@@ -1106,7 +1113,7 @@ impl<'a> Tenants<'a> {
                     gpu,
                     &self.f,
                     weights,
-                    (h_mo, lent(b, b_len)?),
+                    (h_mo, lent(b.end, b_len)?),
                     strings,
                     (&roots, parity),
                     &mut self.arrays,
@@ -1126,7 +1133,7 @@ impl<'a> Tenants<'a> {
         let len = stage.slots.len() / 2;
         let mut slots = part_mut(&mut stage.slots, 0, len);
         let [end, _] = &mut stage.ends;
-        let source = source(&qd.built.shape, &qd.built, BHost::Owned(b), &mut slots, end);
+        let source = source(&qd.built.shape, &qd.built, b, &mut slots, end);
         let _walk = scope!("walk forward");
         let len = self.scratch.len();
         walk(
@@ -1273,7 +1280,7 @@ impl<'a> Tenants<'a> {
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, BAt::Lent(b_mo.into())),
+            (c, h_ao, h_mo, BRead::Lent(b_mo.into())),
             (strings, (roots, parity)),
             (weights, energies, w),
             |gpu, built, _, bars, onto, handoff, host, scratch| match onto {
@@ -1404,7 +1411,7 @@ impl<'a> Tenants<'a> {
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, BAt::Lent(b_mo.into())),
+            (c, h_ao, h_mo, BRead::Lent(b_mo.into())),
             (strings, (roots, parity)),
             (weights, energies, w),
             |gpu, built, _, bars, onto, handoff, host, scratch| match onto {
@@ -1425,7 +1432,8 @@ impl<'a> Tenants<'a> {
     /// and B_cc never on gpu0, as [`Self::lagrangian_rows`] is
     /// [`Self::lagrangian`], over the streamed tenants
     /// ([`Spans::streamed`]'s): E\[W\] backwards by
-    /// [`qd_adjoint::qd_adjoint_streamed`] over B on its host end, the walk
+    /// [`qd_adjoint::qd_adjoint_streamed`] over B on its host end with its
+    /// pieces ([`BPieces`]), the walk
     /// handed the [`Streamed`] source and the [`StreamedBars`] target, Λ
     /// into `lambda` (`n_aux n_mo²` on the host) a run of its rows at a
     /// time, z^c's Λ^Φ onto it a batch of aux rows at a time, and the
@@ -1448,9 +1456,8 @@ impl<'a> Tenants<'a> {
         eq!(roots.len(), self.roots * self.dim)
             && eq!(c.len(), dims.n_ao * self.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
-            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && le!(self.f.counts.aux * self.f.n_mo() * self.f.n_mo(), b.as_ref().map_or(0, |h| h.len())),
-        "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao², h n_mo², and B's host end holds B, n_aux n_mo²"
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo()),
+        "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao² and h n_mo²"
     )]
     #[debug_requires(eq!(relaxed.weights, weights), "H̃ is at the weights")]
     #[debug_requires(eq!(diagonal.len(), self.count), "diag(H) is over the packed pairs")]
@@ -1493,7 +1500,7 @@ impl<'a> Tenants<'a> {
         "a start is laid out as Z, z and Θ"
     )]
     #[track_caller]
-    pub fn qd_lagrangian_rows<T>(
+    pub fn qd_lagrangian_rows<'r, 'b, T>(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
@@ -1502,7 +1509,7 @@ impl<'a> Tenants<'a> {
             Part<'_, f64>,
             Part<'_, f64>,
             Part<'_, f64>,
-            &mut Option<PinnedScratch<'a, f64>>,
+            impl Into<BPieces<'r, 'b, PinnedScratch<'a, f64>>>,
         ),
         (strings, (roots, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
@@ -1535,7 +1542,10 @@ impl<'a> Tenants<'a> {
         dynamic: Option<&Dynamic<'_>>,
         extra: Option<(&[f64], f64)>,
         start: Option<(&[f64], &[f64], &[f64])>,
-    ) -> Result<QdLagrangian<T>> {
+    ) -> Result<QdLagrangian<T>>
+    where
+        'a: 'r,
+    {
         if self.stage.is_none() {
             return Err(not_streamed());
         }
@@ -1543,7 +1553,7 @@ impl<'a> Tenants<'a> {
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, BAt::Owned(b)),
+            (c, h_ao, h_mo, BRead::Owned(b.into())),
             (strings, (roots, parity)),
             (weights, energies, w),
             |gpu, built, source, bars, onto, handoff, host, scratch| match (onto, source) {
@@ -1592,9 +1602,8 @@ impl<'a> Tenants<'a> {
         eq!(roots.len(), self.roots * self.dim)
             && eq!(c.len(), dims.n_ao * self.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
-            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && le!(self.f.counts.aux * self.f.n_mo() * self.f.n_mo(), b.as_ref().map_or(0, |h| h.len())),
-        "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao², h n_mo², and B's host end holds B, n_aux n_mo²"
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo()),
+        "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao² and h n_mo²"
     )]
     #[debug_requires(eq!(relaxed.weights, weights), "H̃ is at the weights")]
     #[debug_requires(eq!(diagonal.len(), self.count), "diag(H) is over the packed pairs")]
@@ -1637,7 +1646,7 @@ impl<'a> Tenants<'a> {
         reason = "the walk's closure, its arguments spelled out once"
     )]
     #[track_caller]
-    pub fn qd_lagrangian_uniform_rows<T>(
+    pub fn qd_lagrangian_uniform_rows<'r, 'b, T>(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
@@ -1646,7 +1655,7 @@ impl<'a> Tenants<'a> {
             Part<'_, f64>,
             Part<'_, f64>,
             Part<'_, f64>,
-            &mut Option<PinnedScratch<'a, f64>>,
+            impl Into<BPieces<'r, 'b, PinnedScratch<'a, f64>>>,
         ),
         (strings, (roots, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
@@ -1679,12 +1688,16 @@ impl<'a> Tenants<'a> {
         dynamic: Option<&Dynamic<'_>>,
         extra: Option<(&[f64], f64)>,
         start: Option<(&[f64], &[f64], &[f64])>,
-    ) -> Result<QdLagrangian<T>> {
+    ) -> Result<QdLagrangian<T>>
+    where
+        'a: 'r,
+    {
         self.refuse_coupled(weights, dynamic.is_some(), start.is_some())?;
         let omega = uniform_w(w, weights)?;
         let f = self.f;
+        let mut b: BPieces<'_, '_, _> = b.into();
         let b_len = f.counts.aux * f.n_mo() * f.n_mo();
-        let at = inputs_at((h_mo, BMo::Host(lent(b, b_len)?)), strings, roots);
+        let at = inputs_at((h_mo, BMo::Host(lent(b.end, b_len)?)), strings, roots);
         // The uniform adjoint builds the arrays again: at a held forward's
         // inputs to the same values, which keeps its note.
         let note = (self.forward.take()).filter(|was| was.held && was.at == at);
@@ -1700,7 +1713,7 @@ impl<'a> Tenants<'a> {
                 gpu,
                 &f,
                 weights,
-                (h_mo, &mut *b),
+                (h_mo, b.reborrow()),
                 strings,
                 (&roots, parity),
                 |built, pairs, source, bars, target, host, scratch| {
@@ -1718,7 +1731,7 @@ impl<'a> Tenants<'a> {
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, BMo::Host(lent(b, b_len)?)),
+            (c, h_ao, h_mo, BRead::Owned(b)),
             (strings, roots),
             (weights, energies, w, omega),
             (0, backwards, true),
@@ -1755,9 +1768,8 @@ impl<'a> Tenants<'a> {
     #[debug_requires(eq!(ws.len(), lambdas.len()), "a Λ a seed")]
     #[debug_requires(
         eq!(roots.len(), self.roots * self.dim)
-            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && le!(self.f.counts.aux * self.f.n_mo() * self.f.n_mo(), b.as_ref().map_or(0, |h| h.len())),
-        "the roots a CI vector each, h n_mo², and B's host end holds B, n_aux n_mo²"
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo()),
+        "the roots a CI vector each and h n_mo²"
     )]
     #[debug_requires(
         h_bar.len() == self.f.n_mo() * self.f.n_mo() && lambdas.iter().all(|l| l.len() == self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
@@ -1768,10 +1780,13 @@ impl<'a> Tenants<'a> {
         reason = "the walk's closure, its arguments spelled out once"
     )]
     #[track_caller]
-    pub fn qd_backwards_rows<T: Clone>(
+    pub fn qd_backwards_rows<'r, 'b, T: Clone>(
         &mut self,
         held: &mut Held<'_>,
-        (h_mo, b): (Part<'_, f64>, &mut Option<PinnedScratch<'a, f64>>),
+        (h_mo, b): (
+            Part<'_, f64>,
+            impl Into<BPieces<'r, 'b, PinnedScratch<'a, f64>>>,
+        ),
         (strings, (roots, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),
@@ -1788,7 +1803,10 @@ impl<'a> Tenants<'a> {
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
         (h_bar, lambdas): (&mut impl DeviceSliceMut<f64>, &mut [impl LambdaMo]),
-    ) -> Result<Vec<QdAdjoint<T>>> {
+    ) -> Result<Vec<QdAdjoint<T>>>
+    where
+        'a: 'r,
+    {
         if self.stage.is_none() {
             return Err(not_streamed());
         }
@@ -1813,7 +1831,7 @@ impl<'a> Tenants<'a> {
         }
         let got = self.backwards(
             held,
-            (h_mo, BAt::Owned(b)),
+            (h_mo, BRead::Owned(b.into())),
             (strings, (roots, parity)),
             weights,
             |gpu, built, source, sets, ontos, handoff, host, scratch| {
@@ -1855,7 +1873,8 @@ impl<'a> Tenants<'a> {
     /// The rest of [`Self::qd_lagrangian_rows`] at one seed `w` after
     /// [`Self::qd_backwards_rows`] (the module's "The QD Lagrangian in the
     /// W form", steps 3 to 7): `(seed, backwards)` the seed's place among
-    /// that call's `ws` and its answer, `lambda` the seed's Λ it left and
+    /// that call's `ws` and its answer, `lambda` the seed's Λ it left, `b`
+    /// B lent or its pinned host end with its pieces ([`BRead`]), and
     /// `h_bar` the first seed's h̄ (the second's copied into it from the
     /// tenants first); every other argument and the answer
     /// [`Self::qd_lagrangian_rows`]'. Over one seed the two calls are
@@ -1876,9 +1895,8 @@ impl<'a> Tenants<'a> {
         eq!(roots.len(), self.roots * self.dim)
             && eq!(c.len(), dims.n_ao * self.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
-            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(b_mo.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
-        "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo()),
+        "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao² and h n_mo²"
     )]
     #[debug_requires(eq!(relaxed.weights, weights), "H̃ is at the weights")]
     #[debug_requires(eq!(diagonal.len(), self.count), "diag(H) is over the packed pairs")]
@@ -1921,12 +1939,17 @@ impl<'a> Tenants<'a> {
         "a start is laid out as Z, z and Θ"
     )]
     #[track_caller]
-    pub fn qd_rest_rows<T>(
+    pub fn qd_rest_rows<'r, 'b, T>(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (c, h_ao, h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, &[f64]),
+        (c, h_ao, h_mo, b): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            impl Into<BRead<'r, 'b, PinnedScratch<'a, f64>>>,
+        ),
         (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         (weights, energies, w): (&[f64], &[f64], &[f64]),
         (seed, backwards): (usize, QdAdjoint<T>),
@@ -1946,7 +1969,10 @@ impl<'a> Tenants<'a> {
         dynamic: Option<&Dynamic<'_>>,
         extra: Option<(&[f64], f64)>,
         start: Option<(&[f64], &[f64], &[f64])>,
-    ) -> Result<QdLagrangian<T>> {
+    ) -> Result<QdLagrangian<T>>
+    where
+        'a: 'r,
+    {
         self.refuse_coupled(weights, dynamic.is_some(), start.is_some())?;
         let omega = check_w(w, weights)?;
         if let Some(h_held) = self.h_held.as_ref().filter(|_| seed > 0) {
@@ -1957,7 +1983,7 @@ impl<'a> Tenants<'a> {
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, BMo::Host(b_mo)),
+            (c, h_ao, h_mo, b.into()),
             (strings, roots),
             (weights, energies, w, omega),
             (seed, backwards, false),
@@ -1989,7 +2015,7 @@ impl<'a> Tenants<'a> {
             Part<'_, f64>,
             Part<'_, f64>,
             Part<'_, f64>,
-            BAt<'_, '_, PinnedScratch<'a, f64>>,
+            BRead<'_, '_, PinnedScratch<'a, f64>>,
         ),
         (strings, (roots, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
@@ -2044,12 +2070,11 @@ impl<'a> Tenants<'a> {
             gamma_bar,
             weight_bars,
         };
-        let b_mo = b.lent(self.f.counts.aux * self.f.n_mo() * self.f.n_mo())?;
         self.rest(
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, b_mo),
+            (c, h_ao, h_mo, b),
             (strings, roots),
             (weights, energies, w, omega),
             (0, backwards, false),
@@ -2071,7 +2096,7 @@ impl<'a> Tenants<'a> {
     fn backwards<T>(
         &mut self,
         held: &mut Held<'_>,
-        (h_mo, b): (Part<'_, f64>, BAt<'_, '_, PinnedScratch<'a, f64>>),
+        (h_mo, b): (Part<'_, f64>, BRead<'_, '_, PinnedScratch<'a, f64>>),
         (strings, (roots, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),
@@ -2098,7 +2123,7 @@ impl<'a> Tenants<'a> {
             )));
         }
         let host = |o: &(PartMut<'_, f64>, LambdaAt<'_>)| matches!(o.1, LambdaAt::Rows(_));
-        if self.stage.is_some() != matches!(b, BAt::Owned(_))
+        if self.stage.is_some() != matches!(b, BRead::Owned(_))
             || (self.stage.is_some() && !outs.iter().all(host))
         {
             return Err(on_the_host());
@@ -2138,8 +2163,8 @@ impl<'a> Tenants<'a> {
             None => (None, None),
         };
         let (b_mo, owner) = match b {
-            BAt::Lent(b_mo) => (Some(b_mo), None),
-            BAt::Owned(owner) => (None, Some(owner)),
+            BRead::Lent(b_mo) => (Some(b_mo), None),
+            BRead::Owned(owner) => (None, Some(owner)),
         };
         let stage = slots
             .as_mut()
@@ -2181,7 +2206,7 @@ impl<'a> Tenants<'a> {
     )]
     #[allow(clippy::too_many_lines, reason = "the module's steps, in order")]
     #[track_caller]
-    fn rest<'b, T>(
+    fn rest<T>(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
@@ -2190,7 +2215,7 @@ impl<'a> Tenants<'a> {
             Part<'_, f64>,
             Part<'_, f64>,
             Part<'_, f64>,
-            impl Into<BMo<'b>> + Copy,
+            BRead<'_, '_, PinnedScratch<'a, f64>>,
         ),
         (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
         (weights, energies, w, omega): (&[f64], &[f64], &[f64], f64),
@@ -2726,7 +2751,7 @@ impl<'a> Tenants<'a> {
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, (Some(b_mo.into()), None)),
+            (c, h_ao, h_mo, BRead::Lent(b_mo.into())),
             (strings, (vector, parity)),
             |gpu, built, _, bars, onto, host, scratch| match onto {
                 WalkOnto::Whole(lambda, frozen) => {
@@ -2743,12 +2768,13 @@ impl<'a> Tenants<'a> {
     /// [`Self::lagrangian`] with Λ on the host, never whole on gpu0, and
     /// B_cv, B_vc and B_cc never there either (`docs/nevpt2_gradient.md`,
     /// "What it holds"), over the streamed tenants ([`Spans::streamed`]'s):
-    /// E_corr backwards by [`sc_adjoint_streamed`] over B on its host end
-    /// (`b_mo`'s [`BMo::Host`]), the walk handed the [`Streamed`] source
+    /// E_corr backwards by [`sc_adjoint_streamed`] over B's pinned host end
+    /// and its resident pieces (`b`, a [`BPieces`]), the walk handed the [`Streamed`] source
     /// it reads the blocks through and the [`StreamedBars`] target, Λ
     /// into `lambda` (`n_aux n_mo²` on the host, B's layout) a run of its
     /// rows at a time; z^c's Λ^Φ added onto it a batch of aux rows at a
-    /// time; and [`orbital_source`] reading it a batch of columns at a time
+    /// time, each batch of B copied from B whole or the host end
+    /// ([`zc::adjoint_batched`]); and [`orbital_source`] reading it a batch of columns at a time
     /// where it lies. Everything else is [`Self::lagrangian`]'s.
     ///
     /// # Errors
@@ -2761,9 +2787,8 @@ impl<'a> Tenants<'a> {
     #[debug_requires(
         eq!(c.len(), dims.n_ao * self.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
-            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && le!(self.f.counts.aux * self.f.n_mo() * self.f.n_mo(), b.as_ref().map_or(0, |h| h.len())),
-        "C is n_ao × n_mo, h_AO n_ao², h n_mo², and B's host end holds B, n_aux n_mo²"
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo()),
+        "C is n_ao × n_mo, h_AO n_ao² and h n_mo²"
     )]
     #[debug_requires(eq!(vector.len(), self.dim), "the root is the CI dimension long")]
     #[debug_requires(eq!(self.roots, 1), "the tenants are laid out for one root")]
@@ -2797,7 +2822,7 @@ impl<'a> Tenants<'a> {
         reason = "the walk's closure, its arguments spelled out once"
     )]
     #[track_caller]
-    pub fn lagrangian_rows(
+    pub fn lagrangian_rows<'r, 'b>(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
@@ -2806,7 +2831,7 @@ impl<'a> Tenants<'a> {
             Part<'_, f64>,
             Part<'_, f64>,
             Part<'_, f64>,
-            &mut Option<PinnedScratch<'a, f64>>,
+            impl Into<BPieces<'r, 'b, PinnedScratch<'a, f64>>>,
         ),
         (strings, (vector, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
@@ -2833,7 +2858,10 @@ impl<'a> Tenants<'a> {
             &mut impl DeviceSliceMut<f64>,
         ),
         (inactive, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
-    ) -> Result<Lagrangian> {
+    ) -> Result<Lagrangian>
+    where
+        'a: 'r,
+    {
         if self.stage.is_none() {
             return Err(not_streamed());
         }
@@ -2841,7 +2869,7 @@ impl<'a> Tenants<'a> {
             manager,
             (dims, basis),
             held,
-            (c, h_ao, h_mo, (None, Some(b))),
+            (c, h_ao, h_mo, BRead::Owned(b.into())),
             (strings, (vector, parity)),
             |gpu, built, source, bars, onto, host, scratch| match (onto, source) {
                 (WalkOnto::Streamed(target), Some(source)) => {
@@ -2866,16 +2894,16 @@ impl<'a> Tenants<'a> {
     )]
     #[allow(clippy::too_many_lines, reason = "the module's steps, in order")]
     #[track_caller]
-    fn single<'b>(
+    fn single(
         &mut self,
         manager: &EriManager,
         (dims, basis): (&EriDims, &BasisSet),
         held: &mut Held<'_>,
-        (c, h_ao, h_mo, (b_mo, mut b_host)): (
+        (c, h_ao, h_mo, mut b): (
             Part<'_, f64>,
             Part<'_, f64>,
             Part<'_, f64>,
-            (Option<BMo<'b>>, Option<&mut Option<PinnedScratch<'a, f64>>>),
+            BRead<'_, '_, PinnedScratch<'a, f64>>,
         ),
         (strings, (vector, parity)): (
             (&DeviceStringSet, &DeviceStringSet),
@@ -2915,7 +2943,13 @@ impl<'a> Tenants<'a> {
                 None => reverse(
                     gpu,
                     &f,
-                    (h_mo, b_mo.ok_or_else(on_the_host)?),
+                    (
+                        h_mo,
+                        match &b {
+                            BRead::Lent(b_mo) => *b_mo,
+                            BRead::Owned(_) => return Err(on_the_host()),
+                        },
+                    ),
                     strings,
                     (&vector, parity),
                     |built, bars, onto, host, scratch| {
@@ -2927,7 +2961,7 @@ impl<'a> Tenants<'a> {
                     &mut self.scratch,
                 )?,
                 Some(stage) => {
-                    let (Some(b), LambdaAt::Rows(at)) = (b_host.as_deref_mut(), lambda.reborrow())
+                    let (BRead::Owned(b), LambdaAt::Rows(at)) = (b.reborrow(), lambda.reborrow())
                     else {
                         return Err(on_the_host());
                     };
@@ -2975,16 +3009,10 @@ impl<'a> Tenants<'a> {
         self.host = Some(turn_read!(stream.upload(&mut self.z, end)?)?);
 
         // 3. Φ backwards, added onto E_corr's: corr + Φ field by field.
-        let b_len = f.counts.aux * mm;
-        let b_mo = match (b_mo, &b_host) {
-            (Some(b_mo), _) => b_mo,
-            (None, Some(b)) => BMo::Host(&b.as_deref().ok_or_else(on_the_host)?[..b_len]),
-            (None, None) => return Err(on_the_host()),
-        };
         let phi = zc::adjoint_batched(
             held.gpu(GPU0),
             &f,
-            (h_mo, b_mo),
+            (h_mo, b),
             (&mut self.sigma, strings),
             (&[1.0], vector),
             part(&self.z, 0, mm),
