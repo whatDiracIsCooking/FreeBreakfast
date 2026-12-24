@@ -306,7 +306,7 @@ metric of the shifted doubles cut absolutely at 2η. This section is the plan
 | Step | Rule | Threshold | Default |
 |---|---|---|---|
 | natural orbitals | occupation at least the cutoff | `ccsd.mp2.t_cut_pno` | 1e-7 |
-| V(i) and V(A) | the same, the cutoff × this | `ccsd.singles_pno_scale` | 0.03 |
+| V(i), V(A) and V(ij) | the same, the cutoff × this | `ccsd.singles_pno_scale` | 0.03 |
 | region | first-order pair energy with the active space at least the cutoff | `t_cut_active` | 1e-4 Eh |
 | metric | eigenvalue over 2η, absolute; not a local cutoff | `eta` | 1e-4 |
 

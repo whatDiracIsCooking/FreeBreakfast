@@ -53,16 +53,16 @@ that is not finite, and a complex root, are errors.
 ## Updates
 
 At the defaults but for `t_cut_active`, from the first-order amplitudes to 1e-10.
-Seconds in the optimized test build, 4 threads of a shared 4-core cloud box, load
-2 to 3:
+Seconds of a release build, 4 threads of a shared 4-core cloud box with other
+solves on it, load 6 to 12:
 
 | | `t_cut_active` | LMOs in the region | c fixed | c relaxed (macro) | Seconds, fixed and relaxed |
 |---|---|---|---|---|---|
-| `butene` | 1e-4 | 11 of 11 | 22 | 30 (7) | 5.0, 8.2 |
-| | 1e-3 | 5 of 11 | 18 | 25 (7) | 3.0, 5.4 |
-| `hexene` | 0 | 17 of 17 | 24 | 32 (7) | 23.0, 37.3 |
-| | 1e-4 | 11 of 17 | 22 | 30 (7) | 14.9, 25.2 |
-| | 1e-3 | 5 of 17 | 18 | 26 (7) | 8.9, 16.6 |
+| `butene` | 1e-4 | 11 of 11 | 24 | 32 (7) | 13.5, 26.7 |
+| | 1e-3 | 5 of 11 | 18 | 27 (7) | 7.5, 13.6 |
+| `hexene` | 0 | 17 of 17 | 25 | 33 (7) | 66.5, 103.4 |
+| | 1e-4 | 11 of 17 | 24 | 32 (7) | 48.8, 60.8 |
+| | 1e-3 | 5 of 17 | 18 | 27 (7) | 24.3, 47.5 |
 
 **Leaving LMOs out does not cost updates.** Planning's trial at order 1 took 13
 to 15 with every LMO in the region and 22 to 32 with some left out. That code is
@@ -71,7 +71,9 @@ with one denominator a family, the mean over its keys and functions, `butene`
 at fixed c takes 28 updates with 5 LMOs in, for 18, and 28 with all, for 22. Here
 d is each key's own, at the LMO's F_ii and in the key's own orbitals, so
 leaving a key out changes no other's. The mean F_ii in place of each LMO's own
-changes nothing (22 and 18).
+changes nothing (22 and 18). These trials, and the 22 and 18 they are held to,
+are from before V(ij) was made larger (#6638), which costs two updates with every
+LMO in.
 
 In complete spaces, relaxed: `h2o_sym` 51 (9), `h2o_str` 56 (9), `ethylene_90`
 19 (2), `h2o_cas00` 19 (1). `ethylene_90`'s second macro-iteration is only to

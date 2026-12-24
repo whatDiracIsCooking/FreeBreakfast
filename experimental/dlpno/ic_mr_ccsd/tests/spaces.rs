@@ -6,10 +6,11 @@
 //! - **at the defaults** on `butene` every space is orthonormal, within the
 //!   region's virtual orbitals and within that of a lower cutoff, and the
 //!   closed-shell equations run in them;
+//! - **near a cutoff of zero** V(ij) is still whole;
 //! - without active orbitals the closed-shell equations are ccsd's own.
 
 use fb_dlpno_ccsd::energy::{Amplitudes, Equations};
-use fb_dlpno_ccsd::linalg::{eigh, matmul};
+use fb_dlpno_ccsd::linalg::{add, eigh, matmul};
 use fb_dlpno_ccsd::pairs::{Pairs, classify};
 use fb_dlpno_ccsd::pno_integrals::Space as Virtuals;
 use fb_dlpno_ccsd::transform_vv::{PairIntegrals, transform_vv};
@@ -166,8 +167,13 @@ fn the_densities_are_the_dense_ones(case: &Case) {
             [i, j] => i + j * (j + 1) / 2,
             _ => unreachable!("at most a pair"),
         };
-        let there = &read(class).data[nv * nv * key..][..nv * nv];
-        let off = density.iter().zip(there).map(|(a, b)| (a - b).abs());
+        let golden = |class: &str| read(class).data[nv * nv * key..][..nv * nv].to_vec();
+        let mut there = golden(class);
+        if class == "Sijr" {
+            // V(ij)'s has PNO(ij)'s in it.
+            add(&mut there, 1.0, &golden("Sijrs"));
+        }
+        let off = density.iter().zip(&there).map(|(a, b)| (a - b).abs());
         let off = off.fold(0.0, f64::max);
         let electrons: f64 = there.iter().step_by(nv + 1).sum();
         println!("{class:5} {lmos:?}: {electrons:.3e} electrons, off {off:.1e}");
@@ -252,7 +258,7 @@ fn at_the_defaults_the_spaces_are_nested_and_the_closed_shell_part_runs() {
         for (part, density) in spaces.parts.iter().zip(&whole) {
             // A one-virtual space of singles at 0.03 of the cutoff.
             let least = match part.key.family() {
-                Family::Sir | Family::Sr => 0.03 * t_cut_pno,
+                Family::Sir | Family::Sr | Family::Sijr => 0.03 * t_cut_pno,
                 _ => t_cut_pno,
             };
             let (occupations, _) = eigh(density, density.len().isqrt()).unwrap();
@@ -335,4 +341,22 @@ fn without_active_orbitals_the_equations_are_ccsds() {
     let made = made.unwrap();
     assert_eq!(made.bases.single, own.bases.single);
     assert_eq!(made.bases.pair, own.bases.pair);
+}
+
+/// V(ij) has every orbital of PNO(ij) near a cutoff of zero. `Sijr`'s own
+/// density, of a rank of at most four here, has 2 to 4 of the 39.
+#[test]
+fn near_zero_a_pairs_space_is_not_less_than_its_pnos() {
+    let mut thresholds = MrThresholds::zero();
+    thresholds.ccsd.mp2.t_cut_pno = 1e-14;
+    let case = Case::new("ethylene_90", thresholds);
+    let spaces = case.spaces(1e-14);
+    for state in &case.pairs.states {
+        let [i, j] = state.pair;
+        let lmos = if i == j { vec![i] } else { vec![i, j] };
+        let part = spaces.part(Family::Sijr, &lmos).unwrap();
+        let (n, pnos) = (part.virtuals.len(), state.pno.pnos.len());
+        assert!(n >= pnos, "V({i}, {j}) has {n} of the {pnos} PNOs");
+        assert_eq!(n, case.golden.n_virtual);
+    }
 }

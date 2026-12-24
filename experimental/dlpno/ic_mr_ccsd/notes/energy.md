@@ -58,12 +58,13 @@ that; what is to be matched between two geometries is the curve's to decide
 | the kept counts of the three, every class | equal | equal |
 | their first-order energies, every class, hartree | 1e-9 | passed |
 | `h2o_cas00` against `dlpno_ccsd`, which makes its own DF-RHF, at `zero()` | 1e-9 | +6.2e-12 |
-| the same at the defaults | 1e-9 | +2.7e-12 |
+| `h2o_sym` and `h2o_str` at `zero()` but `t_cut_pno` = 1e-14, against `reference/dense.py` | 1e-8 | 4.6e-12, −1.3e-12 |
+| `h2o_cas00` against `dlpno_ccsd` at the defaults | 1e-9 | +2.7e-12 |
 | `ethylene_h2o_60` less ethylene and water, at the defaults, against the dense difference, hartree | 1e-7 | +3.2e-9 |
-| `butadiene` at the defaults, of the dense correlation energy | 99.7 to 100.1% | 99.930% |
+| `butadiene` at the defaults, of the dense correlation energy | 99.7 to 100.1% | 99.964% |
 
 At 60 bohr the difference is −6.32e-8 hartree, the dense one −6.64e-8; each of
-the three energies is off its dense one by up to 7.4e-5, and that cancels. The
+the three energies is off its dense one by up to 5.7e-5, and that cancels. The
 region is ethylene's five LMOs in both.
 
 **The band for `butadiene` is an estimate**: planning's 6-31G run at order 1 had
@@ -81,26 +82,27 @@ cc-pVDZ, CAS(4,4), 9 LMOs, all in the region, 69 virtual orbitals. Hartree:
 
 | | Local | Dense |
 |---|---|---|
-| E_CCSD | −0.3243311 | −0.3246447 |
-| E_active | −0.2120833 | −0.2123740 |
+| E_CCSD | −0.3243464 | −0.3246447 |
+| E_active | −0.2122590 | −0.2123740 |
 | E_weak, 4 of 45 pairs | −0.0001289 | |
-| ΔE_PNO | −0.0001006 | |
+| ΔE_PNO | −0.0000917 | |
 | ΔE_crude, ΔE_DIP, ΔE_active | 0 | |
-| E_corr | −0.5366439 | −0.5370188 |
+| E_corr | −0.5368260 | −0.5370188 |
 
-The error is +3.7e-4. Without ΔE_PNO 99.911% is recovered. Of ΔE_PNO −7.2e-5 is
-the strong pairs', −1.8e-5 `Srsi`'s, −9.0e-6 `Sijr`'s and −1.1e-6 `Srs`'s.
+The error is +1.9e-4; before V(ij) had PNO(ij)'s density (#6638, `spaces.md`) it
+was +3.7e-4, 99.930%. Without ΔE_PNO 99.947% is recovered. Of ΔE_PNO −7.2e-5 is
+the strong pairs', −1.8e-5 `Srsi`'s, −7e-8 `Sijr`'s and −1.1e-6 `Srs`'s.
 
 Orbitals of a space, mean and least to most: PNO(ij) 26.6 (17 to 32), V(i) 45.4
-(40 to 55), V(A) 69, V(ij) 2.8 (1 to 4), W(i) 40.1 (37 to 47), W(A) 59.
+(40 to 55), V(A) 69, V(ij) 44.9 (31 to 57), W(i) 40.1 (37 to 47), W(A) 59.
 
-|⟨c|c⁰⟩| is 0.997944, the dense 0.997935. `Sir` keeps functions down to an
-eigenvalue of 2.08e-4 and drops one at 1.56e-4, on both sides of 2η, the
+|⟨c|c⁰⟩| is 0.997940, the dense 0.997935. `Sir` keeps functions down to an
+eigenvalue of 2.07e-4 and drops one at 1.56e-4, on both sides of 2η, the
 nearest of any class.
 
-One run: 235 s, of which the iterations 215 (33 updates in 8 macro-iterations, 41
-evaluations: closed-shell 18, active 188), first order 5.1, the programs 3.7,
-the pairs 3.7. Optimized test build, 4 threads of a shared 4-core cloud box
-**with other solves on it** (load 6 at the start, 10 at the end), so these
+One run: 216 s, of which the iterations 200 (34 updates in 8 macro-iterations, 42
+evaluations: closed-shell 17, active 175), first order 4.4, the pairs 3.3, the
+programs 2.9. Optimized test build, 4 threads of a shared 4-core cloud box
+**with other solves on it** (load 6 to 12), so these
 are not an idle box's seconds. The active part's program held 2.7 GB at most, 0.70 GB of
 it fixed; ccsd's blocks are 0.24 GB and the region's B 22 MB.

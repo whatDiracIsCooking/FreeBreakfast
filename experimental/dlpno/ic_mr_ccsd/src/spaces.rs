@@ -9,7 +9,7 @@
 //! | Space | Classes | Density | Cut at `t_cut_pno` × |
 //! |---|---|---|---|
 //! | PNO(ij) | `Sijrs` | ccsd's own | 1 |
-//! | V(ij) | `Sijr` | of `Sijr`, both orders of i and j | 1 |
+//! | V(ij) | `Sijr` | of `Sijr`, both orders of i and j, and PNO(ij)'s | `singles_pno_scale` |
 //! | W(i) | `Srsi` | of `Srsi` | 1 |
 //! | W(A) | `Srs` | of `Srs` | 1 |
 //! | V(i) | `ia`, `Sir` | of the two, and the pair (i, i)'s | `singles_pno_scale` |
@@ -69,7 +69,7 @@ impl Spaces {
             let family = part.key.family();
             let scale = match family.virtuals() {
                 0 => return Ok(part.clone()),
-                _ if matches!(family, Family::Sir | Family::Sr) => thresholds.singles_pno_scale,
+                _ if family.virtuals() == 1 => thresholds.singles_pno_scale,
                 _ => 1.0,
             };
             let domain = &part.virtuals;
@@ -171,8 +171,11 @@ pub fn densities(
         .par_iter()
         .map(|part| {
             let mut out = density(basis, part);
-            if part.key.family() == Family::Sir {
-                add(&mut out, 1.0, &of_diagonal_pair(orbitals, pairs, part));
+            if matches!(part.key.family(), Family::Sir | Family::Sijr) {
+                // A pair that was left out has none.
+                if let Some(of_pair) = of_closed_pair(orbitals, pairs, part) {
+                    add(&mut out, 1.0, &of_pair);
+                }
             }
             out
         })
@@ -210,19 +213,18 @@ fn density(basis: &Basis, part: &Part) -> Vec<f64> {
     out
 }
 
-/// The closed-shell density of the pair (i, i), i the LMO of `part`, over the
-/// orbitals of `part`.
-fn of_diagonal_pair(orbitals: &Orbitals, pairs: &Pairs, part: &Part) -> Vec<f64> {
-    let i = part.lmos[0];
-    let at = pairs.domains.pair(i, i).expect("a diagonal pair is kept");
-    let state = &pairs.states[at];
-    let (domain, f) = (&state.domain, orbitals.fock_diagonal[i]);
-    let t = amplitudes(&state.exchange, &domain.energies, f, f);
-    let density = pair_density(&t, domain.len(), true);
+/// The closed-shell density of the pair of LMOs of `part`, (i, i) of one,
+/// over the orbitals of `part`; `None` of a pair that is not kept.
+fn of_closed_pair(orbitals: &Orbitals, pairs: &Pairs, part: &Part) -> Option<Vec<f64>> {
+    let state = &pairs.states[pairs.domains.pair(part.lmos[0], *part.lmos.last()?)?];
+    let (domain, [i, j]) = (&state.domain, state.pair);
+    let f = &orbitals.fock_diagonal;
+    let t = amplitudes(&state.exchange, &domain.energies, f[i], f[j]);
+    let density = pair_density(&t, domain.len(), i == j);
     let paos = &orbitals.paos;
     let space = Virtuals::new(paos, domain.paos.clone(), domain.transform.clone());
     let into = part.virtuals.overlap(&space, paos);
-    carried(2, &into, domain.len(), &density)
+    Some(carried(2, &into, domain.len(), &density))
 }
 
 /// The array `x` of a key, with each of its `labels` virtual labels, 0 to 2,
