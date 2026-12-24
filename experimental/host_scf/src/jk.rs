@@ -135,10 +135,12 @@ pub fn jk(fit: &Fit, density: &[f64]) -> (Vec<f64>, Vec<f64>) {
     (coulomb(fit, density), exchange(fit, density))
 }
 
-/// `J = Bᵀ (B d)`, `d` the density's lower triangle packed with its
+/// [`jk`]'s J alone, `J = Bᵀ (B d)`, `d` the density's lower triangle packed with its
 /// off-diagonal elements doubled (`(μν)` and `(νμ)` are one pair). What
 /// `rhf` builds alone when no exchange enters its Fock matrix.
-pub(crate) fn coulomb(fit: &Fit, density: &[f64]) -> Vec<f64> {
+#[debug_requires(eq!(density.len(), fit.nao * fit.nao), "density is nao × nao")]
+#[must_use]
+pub fn coulomb(fit: &Fit, density: &[f64]) -> Vec<f64> {
     let n = fit.nao;
     let mut packed = Mat::<f64>::zeros(pair_count(n), 1);
     for nu in 0..n {
