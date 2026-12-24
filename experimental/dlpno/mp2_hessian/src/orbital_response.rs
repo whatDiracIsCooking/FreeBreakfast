@@ -11,6 +11,9 @@
 //! `../README.md`, "The forward tangents", is the method,
 //! `notes/orbital_response.md` the account.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::eq;
@@ -42,6 +45,9 @@ pub struct ScfReference {
     pub aux: BasisSet,
     /// `F^(x)[D]` for each of the `3N` coordinates x, `nao × nao` each.
     fock_derivatives: Vec<f64>,
+    /// The equations [`ScfReference::solve`] has solved, a clone's among
+    /// them.
+    solves: Arc<AtomicUsize>,
 }
 
 impl ScfReference {
@@ -68,6 +74,7 @@ impl ScfReference {
             basis,
             aux,
             fock_derivatives: fock,
+            solves: Arc::default(),
         })
     }
 
@@ -83,6 +90,32 @@ impl ScfReference {
     #[debug_requires(eq!(v.len(), 3 * self.basis.natoms() as usize), "v is 3N numbers")]
     pub fn fock_derivative(&self, v: &[f64]) -> Vec<f64> {
         along(&self.fock_derivatives, v)
+    }
+
+    /// `H X = right`, H the coupled-perturbed operator, `nvir × nocc`, to
+    /// `gradient::Z_TOLERANCE`: the one way this crate's response equations
+    /// are solved, so that they can be counted.
+    ///
+    /// # Errors
+    ///
+    /// As `fb_host_scf::cphf::solve_right_hand_sides`.
+    pub(crate) fn solve(&self, right: &[f64]) -> Result<cphf::Response> {
+        let options = cphf::Options {
+            tolerance: Z_TOLERANCE,
+            ..cphf::Options::default()
+        };
+        let solved = cphf::solve_right_hand_sides(&self.scf, &[right], None, &options)?;
+        let count = solved.solutions.len();
+        self.solves.fetch_add(count, Ordering::Relaxed);
+        Ok(solved)
+    }
+
+    /// How many response equations were solved with this reference so far:
+    /// [`orbital_response`]'s and `relax_tangent`'s, one a direction each.
+    /// The gradient's own z-vector is not among them.
+    #[must_use]
+    pub fn solves(&self) -> usize {
+        self.solves.load(Ordering::Relaxed)
     }
 
     /// `F^(x)[D]` for each of the `3N` coordinates x in turn.
@@ -194,15 +227,7 @@ pub fn orbital_response(
         .flat_map(|i| (nocc..nmo).map(move |a| (a, i)))
         .map(|(a, i)| eps[i] * s[a + nmo * i] - f[a + nmo * i])
         .collect();
-    let solved = cphf::solve_right_hand_sides(
-        scf,
-        &[&right],
-        None,
-        &cphf::Options {
-            tolerance: Z_TOLERANCE,
-            ..cphf::Options::default()
-        },
-    )?;
+    let solved = reference.solve(&right)?;
     add(&mut density, 1.0, &solved.densities[0]);
     add(&mut f_ao, 1.0, &two_electron(scf, &solved.densities[0]));
     let f = reference.in_orbitals(&f_ao);

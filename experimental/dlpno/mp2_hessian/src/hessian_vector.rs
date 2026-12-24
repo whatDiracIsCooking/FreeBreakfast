@@ -24,7 +24,7 @@ use fb_dlpno_mp2_gradient::frozen::{
     Frozen, Integrals, OrbitalInputs, OrbitalStage, PairStage, ao_fock, orbital_stage, pair_stage,
 };
 use fb_dlpno_mp2_gradient::gradient::{RESIDUAL_TOLERANCE, relax};
-use fb_dlpno_mp2_gradient::orbitals::orbitals_adjoint;
+use fb_dlpno_mp2_gradient::orbitals::{FrozenAdjoint, orbitals_adjoint};
 use fb_dlpno_mp2_gradient::pairs::{PnoResponse, pairs_adjoint};
 use fb_integrals_host::s_overlap_gradient::overlap_gradient;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
@@ -32,11 +32,11 @@ use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use crate::explicit::{ExplicitHessian, explicit_gradient_tangent, explicit_hessian};
 use crate::fock::{fock_gradient_tangent, fock_hessian};
 use crate::geometry::IntegralsTangent;
-use crate::orbital_response::{ScfReference, orbital_response};
-use crate::orbital_stage::{OrbitalInputsTangent, orbital_stage_tangent};
+use crate::orbital_response::{OrbitalResponse, ScfReference, orbital_response};
+use crate::orbital_stage::{OrbitalInputsTangent, OrbitalStageTangent, orbital_stage_tangent};
 use crate::orbitals_adjoint::{StageAdjoint, StagePoint};
 use crate::pair_stage::{PairInputsTangent, pair_stage_tangent};
-use crate::pairs_adjoint::{PairDiagnostics, pairs_adjoint_tangent};
+use crate::pairs_adjoint::{PairDiagnostics, PairsAdjointTangent, pairs_adjoint_tangent};
 use crate::pno::add;
 use crate::relax::{RelaxReference, relax_tangent};
 
@@ -172,7 +172,7 @@ impl<'a> HessianReference<'a> {
         }
     }
 
-    fn stage_point(&self) -> StagePoint<'_> {
+    pub(crate) fn stage_point(&self) -> StagePoint<'_> {
         StagePoint {
             frozen: self.frozen,
             integrals: &self.integrals,
@@ -233,27 +233,43 @@ impl HessianVector {
     }
 }
 
-/// `H v` at `reference`'s frozen choices.
-///
-/// # Errors
-///
-/// As the stages' tangents: an occupation, an overlap eigenvalue or a pair
-/// of LMOs degenerate where a solve divides by the gap, or a first-order
-/// equation not solved to its tolerance.
-#[debug_requires(eq!(v.len(), reference.coordinates()), "v is 3N numbers")]
-pub fn hessian_vector(reference: &HessianReference<'_>, v: &[f64]) -> Result<HessianVector> {
-    let mut clock = Clock::start();
+/// A direction's tangents through the pair stage backwards: what comes
+/// before either set of first-order multipliers.
+pub(crate) struct Forward {
+    /// The integrals'.
+    pub integrals_v: IntegralsTangent,
+    /// The SCF's.
+    pub response: OrbitalResponse,
+    /// The orbital stage's.
+    pub stage_v: OrbitalStageTangent,
+    /// The first-order residual equations' updates.
+    pub amplitudes: usize,
+    /// The pair stage's adjoints'.
+    pub reverse_v: PairsAdjointTangent,
+}
+
+/// `OrbitalInputs` along v.
+pub(crate) fn orbitals_along(response: &OrbitalResponse) -> OrbitalInputsTangent<'_> {
+    OrbitalInputsTangent {
+        c_core: &response.c_core,
+        c_val: &response.c_val,
+        f_ao: &response.f_ao,
+    }
+}
+
+/// The first half of [`hessian_vector`], up to the pair stage backwards.
+pub(crate) fn forward(
+    reference: &HessianReference<'_>,
+    v: &[f64],
+    clock: &mut Clock,
+) -> Result<Forward> {
     let (frozen, integrals, stage) = (reference.frozen, &reference.integrals, &reference.stage);
     let integrals_v = IntegralsTangent::new(integrals, frozen.origin, v);
     clock.lap("integrals");
     let response = orbital_response(&reference.scf, &integrals_v.overlap, v)?;
     clock.lap("orbital response");
     let orbitals = reference.orbitals();
-    let orbitals_v = OrbitalInputsTangent {
-        c_core: &response.c_core,
-        c_val: &response.c_val,
-        f_ao: &response.f_ao,
-    };
+    let orbitals_v = orbitals_along(&response);
     let stage_v = orbital_stage_tangent(
         frozen,
         integrals,
@@ -275,10 +291,72 @@ pub fn hessian_vector(reference: &HessianReference<'_>, v: &[f64]) -> Result<Hes
     let reverse_v =
         pairs_adjoint_tangent(frozen, &stage.inputs, &reference.pairs, &inputs_v, &pairs_v)?;
     clock.lap("pair stage backwards");
+    Ok(Forward {
+        amplitudes: pairs_v.solution.iterations,
+        integrals_v,
+        response,
+        stage_v,
+        reverse_v,
+    })
+}
+
+/// Its last step: the adjoints' tangents contracted with the integrals'
+/// derivatives, `fock_response` and `overlap` being `RelaxedTangent`'s.
+pub(crate) fn contracted(
+    reference: &HessianReference<'_>,
+    response: &OrbitalResponse,
+    adjoint_v: &FrozenAdjoint,
+    fock_response: &[f64],
+    overlap: &[f64],
+    v: &[f64],
+) -> (ExplicitGradient, Vec<f64>, Vec<f64>) {
+    let integrals = &reference.integrals;
+    let explicit = explicit_gradient_tangent(
+        integrals,
+        reference.frozen.origin,
+        adjoint_v,
+        &reference.explicit,
+        v,
+    );
+    let mut f_bar_v = adjoint_v.f_ao.clone();
+    add(&mut f_bar_v, 1.0, fock_response);
+    let fock = fock_gradient_tangent(
+        &reference.fock,
+        reference.scf.fock_derivatives(),
+        reference.relax.two_electron_derivatives(),
+        &response.density,
+        &f_bar_v,
+        v,
+    );
+    let n = v.len();
+    let mut energy_weighted = overlap_gradient(&integrals.basis, overlap);
+    let still = &reference.energy_weighted;
+    let still = matmul(still, (n, n), false, v, (n, 1), false);
+    add(&mut energy_weighted, 1.0, &still);
+    (explicit, fock, energy_weighted)
+}
+
+/// `H v` at `reference`'s frozen choices.
+///
+/// # Errors
+///
+/// As the stages' tangents: an occupation, an overlap eigenvalue or a pair
+/// of LMOs degenerate where a solve divides by the gap, or a first-order
+/// equation not solved to its tolerance.
+#[debug_requires(eq!(v.len(), reference.coordinates()), "v is 3N numbers")]
+pub fn hessian_vector(reference: &HessianReference<'_>, v: &[f64]) -> Result<HessianVector> {
+    let mut clock = Clock::start();
+    let Forward {
+        integrals_v,
+        response,
+        stage_v,
+        amplitudes,
+        reverse_v,
+    } = forward(reference, v, &mut clock)?;
     let adjoint_v = reference.stage_adjoint.tangent(
         &reference.stage_point(),
         &integrals_v,
-        &orbitals_v,
+        &orbitals_along(&response),
         &stage_v,
         reverse_v.fit,
         reverse_v.paos,
@@ -295,39 +373,30 @@ pub fn hessian_vector(reference: &HessianReference<'_>, v: &[f64]) -> Result<Hes
     )?;
     clock.lap("orbital multipliers");
 
-    let explicit =
-        explicit_gradient_tangent(integrals, frozen.origin, &adjoint_v, &reference.explicit, v);
-    let mut f_bar_v = adjoint_v.f_ao;
-    add(&mut f_bar_v, 1.0, &relaxed.fock_response);
-    let fock = fock_gradient_tangent(
-        &reference.fock,
-        reference.scf.fock_derivatives(),
-        reference.relax.two_electron_derivatives(),
-        &response.density,
-        &f_bar_v,
+    let (explicit, fock, energy_weighted) = contracted(
+        reference,
+        &response,
+        &adjoint_v,
+        &relaxed.fock_response,
+        &relaxed.overlap,
         v,
     );
-    let n = v.len();
-    let mut energy_weighted = overlap_gradient(&integrals.basis, &relaxed.overlap);
-    let still = &reference.energy_weighted;
-    let still = matmul(still, (n, n), false, v, (n, 1), false);
-    add(&mut energy_weighted, 1.0, &still);
     clock.lap("integral derivatives");
 
     let mut out = HessianVector {
-        total: vec![0.0; n],
+        total: vec![0.0; v.len()],
         explicit,
         fock,
         energy_weighted,
         iterations: Iterations {
             orbitals: response.iterations,
-            amplitudes: pairs_v.solution.iterations,
+            amplitudes,
             multipliers: relaxed.iterations,
         },
         diagnostics: reverse_v.diagnostics,
         seconds: clock.laps,
     };
-    let mut total = vec![0.0; n];
+    let mut total = vec![0.0; v.len()];
     for (_, term) in out.terms() {
         add(&mut total, 1.0, term);
     }
@@ -336,20 +405,20 @@ pub fn hessian_vector(reference: &HessianReference<'_>, v: &[f64]) -> Result<Hes
 }
 
 /// The wall time of each stage.
-struct Clock {
+pub(crate) struct Clock {
     last: Instant,
-    laps: Vec<(&'static str, f64)>,
+    pub laps: Vec<(&'static str, f64)>,
 }
 
 impl Clock {
-    fn start() -> Clock {
+    pub fn start() -> Clock {
         Clock {
             last: Instant::now(),
             laps: Vec::new(),
         }
     }
 
-    fn lap(&mut self, stage: &'static str) {
+    pub fn lap(&mut self, stage: &'static str) {
         let now = Instant::now();
         let seconds = now.duration_since(self.last).as_secs_f64();
         self.laps.push((stage, seconds));

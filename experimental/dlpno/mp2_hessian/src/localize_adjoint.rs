@@ -12,7 +12,8 @@
 //! ([`hessian_vector_tangent`]). The rest is the product rule over the
 //! adjoint's closed-form lines.
 //!
-//! `notes/localize_adjoint.md` is the account.
+//! [`localize_adjoint_right_hand_side`] stops before that solve, for
+//! `interchange`. `notes/localize_adjoint.md` is the account.
 
 use contracts::debug_requires;
 use fb_core::eq;
@@ -63,6 +64,15 @@ pub fn hessian_vector_tangent(d: &[f64], d_v: &[f64], n: usize, z: &[f64]) -> Ve
         .collect()
 }
 
+/// Whether an adjoint's tangent solves for its first-order multipliers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Multipliers {
+    /// Solved for, and their share in the result.
+    Solved,
+    /// Left at zero: the right-hand side alone is wanted.
+    LeftOut,
+}
+
 /// The derivative along v of
 /// `localize_adjoint(localized, dipoles, nao, f_ao, bar.c_loc, bar.fock, out)`:
 /// the arguments move by `inputs_v`, `localized` with them by `localized_v`,
@@ -108,6 +118,99 @@ pub fn localize_adjoint_tangent(
     bar_v: &LocalizedAdjoint<'_>,
     out_v: &mut LocalizeAdjoint<'_>,
 ) -> Result<()> {
+    accumulate(
+        Multipliers::Solved,
+        localized,
+        dipoles,
+        nao,
+        f_ao,
+        inputs_v,
+        localized_v,
+        bar,
+        bar_v,
+        out_v,
+    )
+    .map(|_| ())
+}
+
+/// [`localize_adjoint_tangent`] stopped before its solve: `out_v` gains the
+/// same with `z^v` left out, and what is returned is the right-hand side
+/// `r^v = −(Λ_ji − Λ_ij)^v − H^v z`, a number per rotation.
+///
+/// `z^v = H⁻¹ r^v` enters the energy's second derivative along x and v as
+/// `⟨z^v, 4 Q^x⟩`, `4 Q^x` the condition's derivative along x at fixed U,
+/// and `H κ^x = −4 Q^x`: so as `−⟨r^v, κ^x⟩`, κ^x being
+/// `LocalizedTangent::turn`.
+///
+/// # Errors
+///
+/// As [`localize_adjoint_tangent`]: z itself is still solved for.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "localize_adjoint's arguments, each with its tangent"
+)]
+#[debug_requires(eq!(dipoles.len(), 3 * nao * nao), "dipoles are three nao × nao")]
+#[debug_requires(eq!(f_ao.len(), nao * nao), "f_ao is nao × nao")]
+#[debug_requires(eq!(inputs_v.dipoles.len(), dipoles.len()), "M^v is the dipoles'")]
+#[debug_requires(eq!(inputs_v.f_ao.len(), f_ao.len()), "F_ao^v is F_ao's")]
+#[debug_requires(
+    eq!(localized_v.coefficients.len(), localized.coefficients.len()),
+    "localized_v is localized's"
+)]
+#[debug_requires(eq!(bar.c_loc.len(), localized.coefficients.len()), "C̄_loc is C_loc's")]
+#[debug_requires(eq!(bar.fock.len(), localized.fock.len()), "F̄_ij is F_ij's")]
+#[debug_requires(eq!(bar_v.c_loc.len(), bar.c_loc.len()), "C̄_loc^v is C̄_loc's")]
+#[debug_requires(eq!(bar_v.fock.len(), bar.fock.len()), "F̄_ij^v is F̄_ij's")]
+#[debug_requires(eq!(out_v.c_val.len(), bar.c_loc.len()), "out_v.c_val is nao × n")]
+#[debug_requires(eq!(out_v.dipoles.len(), dipoles.len()), "out_v.dipoles is the dipoles'")]
+#[debug_requires(eq!(out_v.f_ao.len(), f_ao.len()), "out_v.f_ao is F_ao's")]
+#[debug_requires(
+    is_stationary(localized, dipoles, nao),
+    "the localization is converged"
+)]
+pub fn localize_adjoint_right_hand_side(
+    localized: &Localized,
+    dipoles: &[f64],
+    nao: usize,
+    f_ao: &[f64],
+    inputs_v: &LocalizeInputTangent<'_>,
+    localized_v: &LocalizedTangent,
+    bar: &LocalizedAdjoint<'_>,
+    bar_v: &LocalizedAdjoint<'_>,
+    out_v: &mut LocalizeAdjoint<'_>,
+) -> Result<Vec<f64>> {
+    accumulate(
+        Multipliers::LeftOut,
+        localized,
+        dipoles,
+        nao,
+        f_ao,
+        inputs_v,
+        localized_v,
+        bar,
+        bar_v,
+        out_v,
+    )
+}
+
+/// Both of the above: `out_v` gains the tangent, with `z^v`'s share or
+/// without, and `z^v`'s right-hand side is returned.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "localize_adjoint's arguments, each with its tangent"
+)]
+pub(crate) fn accumulate(
+    multipliers: Multipliers,
+    localized: &Localized,
+    dipoles: &[f64],
+    nao: usize,
+    f_ao: &[f64],
+    inputs_v: &LocalizeInputTangent<'_>,
+    localized_v: &LocalizedTangent,
+    bar: &LocalizedAdjoint<'_>,
+    bar_v: &LocalizedAdjoint<'_>,
+    out_v: &mut LocalizeAdjoint<'_>,
+) -> Result<Vec<f64>> {
     let n = localized.n;
     let (aa, an, nn) = ((nao, nao), (nao, n), (n, n));
     let (c, c_v) = (&localized.coefficients, &localized_v.coefficients);
@@ -144,7 +247,10 @@ pub fn localize_adjoint_tangent(
     let z = boys::solve(&d, n, &unbalanced(&lambda, n), SOLVE_TOLERANCE)?;
     let mut right = unbalanced(&lambda_v, n);
     add(&mut right, -1.0, &hessian_vector_tangent(&d, d_v, n, &z));
-    let z_v = boys::solve(&d, n, &right, SOLVE_TOLERANCE)?;
+    let z_v = match multipliers {
+        Multipliers::Solved => boys::solve(&d, n, &right, SOLVE_TOLERANCE)?,
+        Multipliers::LeftOut => vec![0.0; right.len()],
+    };
 
     // C̄ += 2 M^x C D̄^x and M̄^x += C D̄^x Cᵀ, D̄ linear in z and in D.
     let d_bar = dipoles_adjoint(&z, &d, n);
@@ -178,7 +284,7 @@ pub fn localize_adjoint_tangent(
     add(&mut c_bar_v, 1.0, &turned);
     let c_val_bar_v = matmul(&c_bar_v, an, false, &localized.unitary, nn, true);
     add(out_v.c_val, 1.0, &c_val_bar_v);
-    Ok(())
+    Ok(right)
 }
 
 /// `Λ_ij − Λ_ji` per rotation i < j: minus what the turn
