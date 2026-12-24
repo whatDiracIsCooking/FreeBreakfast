@@ -6,9 +6,10 @@ Writes, under `data/`:
 
 - `molecules.json`: every molecule the milestone runs, in bohr, with its
   charge and multiplicity, the closed shells in `order` and the open ones
-  in `open_shell`, and the orbital and fitting sets'
-  names, the one table both sides read (`common.mole` and
-  `common.aux_mole` here, `fb_host_scf::molecules` in Rust);
+  in `open_shell` (`open_shell_ks` for the Kohn-Sham of
+  `experimental/grid`), and the orbital and fitting sets' names, the one
+  table both sides read (`common.mole` and `common.aux_mole` here,
+  `fb_host_scf::molecules` in Rust);
 - `harness/<name>_{s,t,v}.npy`: PySCF's `int1e_ovlp`, `int1e_kin` and
   `int1e_nuc` of each in cc-pVDZ, and `harness/<name>_metric.npy`, its
   `int2c2e` in cc-pVDZ-JKFIT, in the tree's AO order and normalization,
@@ -18,7 +19,8 @@ Writes, under `data/`:
 The geometries are `experimental/relativistic`'s (#5447): experimental
 equilibria in angstrom, converted with the tree's Bohr radius, then turned
 by one fixed rotation and shifted, so no atom lies on a coordinate axis or
-plane and every Cartesian component of a later gradient is reached.
+plane and every Cartesian component of a later gradient is reached (`BOHR`'s
+are given where they stand).
 
 Nothing run-dependent is written, so a rerun regenerates every file byte
 for byte. From the worktree root:
@@ -79,6 +81,23 @@ OPEN_SHELL = [
     ("hydroxyl", [("O", 0.0, 0.0, 0.0), ("H", 0.0, 0.0, OH)], 0, 2),
 ]
 
+# The open shells of experimental/grid's Kohn-Sham, where hydroxyl's does not
+# converge: methylene above and the NH2 radical, given in bohr as they stand.
+# A third list (`open_shell_ks`), so the two above stay the UHF's and the RHF's.
+OPEN_SHELL_KS = ["methylene", "nh2"]
+BOHR = [
+    (
+        "nh2",
+        [
+            ("N", 0.11, -0.23, 0.17),
+            ("H", 1.62, 0.95, 0.31),
+            ("H", -1.31, 1.02, -0.12),
+        ],
+        0,
+        2,
+    ),
+]
+
 # The fixed turn (z-y-z Euler angles, radians) and shift (bohr),
 # experimental/relativistic's.
 EULER = (0.37, 0.91, 1.43)
@@ -109,12 +128,19 @@ def table() -> dict:
             "charge": charge,
             "multiplicity": multiplicity,
         }
+    for name, atoms, charge, multiplicity in BOHR:
+        molecules[name] = {
+            "atoms": [[symbol, list(xyz)] for symbol, *xyz in atoms],
+            "charge": charge,
+            "multiplicity": multiplicity,
+        }
     return {
         "basis": common.BASIS_NAME,
         "aux_basis": common.AUX_NAME,
         "units": "bohr",
         "order": [name for name, *_ in SYSTEMS],
         "open_shell": [name for name, *_ in OPEN_SHELL],
+        "open_shell_ks": OPEN_SHELL_KS,
         "molecules": molecules,
     }
 

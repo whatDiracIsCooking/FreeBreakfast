@@ -167,9 +167,12 @@ def pyscf_molecule(name: str, shells: dict) -> tuple[gto.Mole, list]:
     return tree_molecule(name, *reference.MOLECULES[name](), shells)
 
 
-def tree_molecule(name: str, z, xyz, shells: dict) -> tuple[gto.Mole, list]:
+def tree_molecule(
+    name: str, z, xyz, shells: dict, spin: int = 0
+) -> tuple[gto.Mole, list]:
     """The molecule in the tree's basis, each BSE column its own shell, and
-    the tree's shells in AO order: (atom, l, exps, coefs, s, first AO)."""
+    the tree's shells in AO order: (atom, l, exps, coefs, s, first AO).
+    `spin` is N_alpha - N_beta."""
     basis = {
         elements.ELEMENTS[q]: [
             [l_val, *([float(e), float(c)] for e, c in zip(ex, co, strict=True))]
@@ -179,7 +182,7 @@ def tree_molecule(name: str, z, xyz, shells: dict) -> tuple[gto.Mole, list]:
     }
     atoms = [[elements.ELEMENTS[q], tuple(r)] for q, r in zip(z, xyz, strict=True)]
     mol = gto.Mole()
-    mol.build(atom=atoms, unit="Bohr", basis=basis, cart=False, verbose=0)
+    mol.build(atom=atoms, unit="Bohr", basis=basis, cart=False, spin=spin, verbose=0)
     layout = []
     first = 0
     for atom, q in enumerate(z):

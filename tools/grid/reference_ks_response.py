@@ -406,19 +406,22 @@ def off(a, b, bar: float, where: str) -> list[str]:
     return [] if worst <= bar else [f"{where}: off by {worst!r}, over {bar!r}"]
 
 
-def split(value, where: str = ""):
-    """A header without its responses and errors, and the responses by path."""
+def split(value, where: str = "", held=RESPONSES, uncompared=UNCOMPARED):
+    """A header without its responses (`held`) and errors, and the responses
+    by path."""
     if isinstance(value, list):
-        parts = [split(v, f"{where}[{i}]") for i, v in enumerate(value)]
+        parts = [
+            split(v, f"{where}[{i}]", held, uncompared) for i, v in enumerate(value)
+        ]
         return [p for p, _ in parts], {k: v for _, r in parts for k, v in r.items()}
     if not isinstance(value, dict):
         return value, {}
     plain, responses = {}, {}
     for key, v in value.items():
-        if key in RESPONSES:
+        if key in held:
             responses[f"{where}.{key}"] = v
-        elif key not in UNCOMPARED:
-            plain[key], inner = split(v, f"{where}.{key}")
+        elif key not in uncompared:
+            plain[key], inner = split(v, f"{where}.{key}", held, uncompared)
             responses.update(inner)
     return plain, responses
 

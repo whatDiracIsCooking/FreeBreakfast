@@ -1281,12 +1281,16 @@ Both are the tree's carried documents, `data/basis/cc-pVDZ.json` and
 | h2s | 3 | 28 | 158 |
 | methylene (triplet) | 3 | 24 | 116 |
 | hydroxyl (doublet) | 2 | 19 | 93 |
+| nh2 (doublet) | 3 | 24 | 116 |
 
-The last two are the open shells (#5677), at their experimental equilibria
+Methylene and hydroxyl are the open shells (#5677), at their experimental equilibria
 under the same rotation and shift. They are listed in `open_shell`, not in
 `order`, and read by `molecules::open_shell()`: `order` and
 `molecules::all()` stay the set a restricted SCF takes, here and in the
-packages that read this table.
+packages that read this table. A third list, `open_shell_ks`, is
+`experimental/grid`'s Kohn-Sham radicals (#6270), methylene and nh2, where
+hydroxyl's unrestricted Kohn-Sham does not converge; no test here runs it,
+and `molecules::load("nh2")` reads the NH2 radical.
 
 `tests/harness.rs` is what proves the map from PySCF to the tree, on both
 sets: S, T and V of every molecule from `fb-integrals-host` against
