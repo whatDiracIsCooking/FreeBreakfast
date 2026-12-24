@@ -709,7 +709,7 @@ the key and the names allowed (`dynamics.mode = "scalar": not one of
 "vector", "overlap", "crude"`, `--mode "scalar": …`), by `Config::parse` and by
 `spawn`'s flags, before PySCF is started. `spawning::settings(dt, time,
 mode, direction)` takes both; `[dynamics] mode` and `direction` (defaults
-`"vector"` and `"coupling"`, so the example config is unchanged) and
+`"crude"` and `"coupling"`) and
 `spawn --mode`, `--direction` set them. Mode `Overlap` along `d` is
 allowed: its one coupling evaluation is a spawn's direction call. Along
 the gradient difference no call asks for a coupling at all: mode
@@ -808,16 +808,26 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 | Table | Keys |
 |---|---|
 | `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states` |
-| `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"`, `"overlap"` or `"crude"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3; no effect under `"centres"`), `elements` (`"centroid"` or `"centres"`; `"centroid"`), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
+| `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"`, `"overlap"` or `"crude"`; `"crude"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3; no effect under `"centres"`), `elements` (`"centroid"` or `"centres"`; `"centroid"`; any but the default refused in mode `"crude"`), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
 | `[dynamics.refine]` | `levels` (3, at least 1), `energy` (1; `inf`, off), `least` (0, at most `levels`), `coupling` (0, none; at most `levels`): `fb_aims::refine::Refine`'s, absent by default (no refinement; "Step refinement") |
-| `[dynamics]`, crude | `propagator` (`"midpoint"` or `"orthonormal"`; `"midpoint"`) and `cut` (`spawning::CUT`, 1e-6; refused with the midpoint) in any mode, `frame` (`"space"` or `"follow"`; the mode's, `"follow"` in mode `"crude"`, which refuses `"space"`), and in mode `"crude"` alone `curvature` (`true`: the sampling Hessian) and `refuse_by` (`"basis"` or `"state"`; `"basis"`): "Mode `Crude`" |
+| `[dynamics]`, crude | `propagator` (`"midpoint"` or `"orthonormal"`; the mode's, `"orthonormal"` in mode `"crude"`, else `"midpoint"`) and `cut` (`spawning::CUT`, 1e-6; refused with the midpoint) in any mode, `frame` (`"space"` or `"follow"`; the mode's, `"follow"` in mode `"crude"`, which refuses `"space"`), and in mode `"crude"` alone `curvature` (`true`: the sampling Hessian) and `refuse_by` (`"basis"` or `"state"`; `"basis"`): "Mode `Crude`" |
 | `[dynamics]`, selection | `selection` (`"none"`, `"energy"` or `"decoherence"`; `"none"`), `selection_epsilon` (1e-4): `fb_aims::selection`'s, drawn on the sample's stream ("Selection") |
 | `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it), `temperature` (kelvin; 0), `frozen` (the normal modes left at their minimum, from 0 in ascending frequency; none), `window` (`[low, high]`, hartree; absent, every sample is taken) and `strength` (1): "Spectrum" |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
 | `[analysis]` | optional, read by `aims analyze` alone: `bonds`, `angles`, `dihedrals`, `pyramidalisations` (lists of atom indices from 0), `histogram` (bins; 0, none), `resamples` (1000), `seed` (0): "Analysis" |
 
-The run is #5190's (`spawning::settings`): the file's mode (`Vector` by
-default), its elements (at the centroid by default, "At the centres"), `Spawning::new` along the file's
+**The defaults are mode `"crude"` by the orthonormal propagator** since
+2026-12-24 (#6246), on what `fb_aims` measured against a grid (its README, "The
+defaults, and what to use"); on ethylene there is no exact answer to choose by.
+They were mode `"vector"` by the midpoint, which every table of `aims run` and
+`aims ensemble` in this README was made with: `mode = "vector"` in `[dynamics]`
+gives them again. A file that sets `elements = "centres"` has to name its mode
+now, or is refused. `spawn`'s own defaults are as they were, so its commands
+here stand.
+
+The run is #5190's (`spawning::settings`): the file's mode (`Crude` by
+default), its elements (in the other modes at the centroid by default, "At the
+centres"), `Spawning::new` along the file's
 direction (`d` by default) at its threshold and cap, one TBF on `initial_state` with `c = 1`. Its start is
 `Config::start(index)`: the Hessian's normal modes, sample `index` of
 their harmonic Wigner distribution at `temperature`, `frozen` modes at
@@ -855,7 +865,8 @@ checkpoint, `populations.txt`, `tbfs.txt` and `amplitudes.txt` are
 examples/ethylene-s0.hessian`, 76.3 s at 2 threads; asymmetry 7.28e-6,
 the same twelve `ω` as "The Hessian").
 
-**The tests** (`tests::the_aims_binary`, in the default run):
+**The tests** (`tests::the_aims_binary`, in the default run; the example's
+runs in mode `"vector"` but where a test names another):
 
 - `a_resumed_pyscf_run_matches_the_uninterrupted_one`: the example's
   sample 0 to t = 60 (6 steps of 10 a.u., a checkpoint every point), once
@@ -887,7 +898,8 @@ the same twelve `ω` as "The Hessian").
   their index.
 
 **The ensemble, by hand** (not gated; 2026-12-23): `aims ensemble
-examples/ethylene.toml --samples 24 --jobs 2 --cores 4`, release, on this
+examples/ethylene.toml --samples 24 --jobs 2 --cores 4`, in mode `"vector"`,
+then the default, release, on this
 4-core container, 2 runs at a time with 2 PySCF threads and
 `OMP_NUM_THREADS=2` each, the crate's test suite beside it for its first
 13 minutes. The README's hour-sized ensemble did not fit this session:
@@ -962,8 +974,8 @@ call to there needed, and from that checkpoint with the fix, 28 and 23
 minutes for the last 120 a.u. The table above is the ensemble as it was
 run, before the fix.
 
-To rerun it: `aims run examples/ethylene.toml --index 8`, then with
-`--resume` after a stop.
+To rerun it: `aims run examples/ethylene.toml --index 8`, with `mode =
+"vector"` and `substeps = 1` in the file, then with `--resume` after a stop.
 
 Ten femtoseconds is the start of ethylene's S1 dynamics, not its decay:
 the transfer is one sample's (sample 9), so the standard error is the
@@ -1492,7 +1504,7 @@ resumed run takes its checkpoint's of both), and the configuration's
 refused naming the key, a value that is not a count by serde naming it,
 and a misspelt key as unknown (`tests::the_aims_binary::
 a_config_s_substeps_are_at_least_one`). The cone's rows are in
-`experimental/aims/README.md`, "What the amplitude step costs".
+`experimental/aims/measurements.md`, "What the amplitude step costs".
 
 **What was run** (2026-12-23, the 4-core cloud container, PySCF 2.14.0,
 2 PySCF threads, `OMP_NUM_THREADS=2`, one PySCF run at a time, each its
@@ -1559,7 +1571,7 @@ every n), beside SpawningWithBerry's column as quoted there:
   example configuration's runs change with it after the first spawn
   (before it one TBF has `S = 1` and every count is the same step); the
   tables of "The `aims` binary" were measured at 1, and `substeps = 1`
-  in `[dynamics]` reproduces them. `spawn --substeps` stays 1 by default,
+  in `[dynamics]`, with `mode = "vector"`, reproduces them. `spawn --substeps` stays 1 by default,
   so the tables of "Spawning on ethylene" and "Beside SpawningWithBerry"
   stay reproducible as written.
 
@@ -1577,8 +1589,7 @@ affordable); …`), as `spawning::basis` refuses `Elements::Quadrature`, and
 any other name is refused naming the names allowed (`dynamics.elements =
 "centre": not one of "centroid", "centres"`, `--elements "centre": …`).
 `Config::parse` and `spawn`'s flags refuse both before PySCF is started.
-`[dynamics] elements` (default `"centroid"`, so the example config is
-unchanged) and `spawn --elements` set the elements. Under `"centres"` the
+`[dynamics] elements` (default `"centroid"`) and `spawn --elements` set the elements. Under `"centres"` the
 `screen` key has no effect: the screen skips a pair's centroid call, and
 no pair makes one.
 
@@ -1718,16 +1729,19 @@ TBF's own centre. Checked (2026-12-24), debug, 2 PySCF threads,
 beside other work on the 4 cores:
 
 - The first child: made at t = 40 on S0, joined at t = 0, energy error
-  −1.3e-13 hartree (the bar 1e-8), 4 steps back, excursion 2.213e-4 against
+  −2.1e-13 hartree (the bar 1e-8), 4 steps back, excursion 2.213e-4 against
   its Verlet estimate 4.554e-4; a repeated child at t = 10, energy error
-  −6.0e-13; 2 refusals, 4 repeated spawns refused as overlapped.
-- The norm 0.9410, its drift 5.90e-2 against the bound 0.392.
-- Populations at t = 50 over the norm: S0 0.7392, S1 0.2608.
-- 38 evaluations (28 with a coupling), 16 overlaps, none twice; 321 s.
+  −3.7e-13; 2 refusals, 4 repeated spawns refused as overlapped.
+- The norm 1 within 1.6e-15, by the orthonormal propagator, the mode's default
+  (#6246; the bar 1e-12, nothing being projected out). By the midpoint it was
+  0.9410, its drift 5.90e-2 against the bound 0.392.
+- Populations at t = 50: S0 0.7512, S1 0.2488 (0.7392 and 0.2608 of the norm by
+  the midpoint).
+- 38 evaluations (28 with a coupling), 16 overlaps, none twice; 342 s.
 
 `tests::the_aims_binary::a_resumed_crude_run_takes_its_checkpoint_s_settings`
-stops a run of the example at point 1 and resumes it by a file that names
-none of the settings: the mode, the frame, the cut and the curvature are the
+stops a run of the example at point 1 and resumes it by a file that names mode `"vector"` and
+none of the other settings: the mode, the frame, the cut and the curvature are the
 stopped run's, and the energies, populations and evaluation count the
 uninterrupted run's.
 
@@ -1762,7 +1776,8 @@ it from t = 30 to t = 60, where mode `Vector` loses 0.09 % and mode `Overlap`
 and changes most there; the loss was not followed to smaller `dt`. The
 orthonormal propagator is unitary and keeps the norm to 5e-14 here. The
 populations are over the norm, so they do not show the loss: a run in this
-mode at such a step should take `propagator = "orthonormal"`.
+mode at such a step should take `propagator = "orthonormal"`, which is its
+default in `[dynamics]`; `spawn` asks for it by `--propagator`.
 
 Beside the other modes at t = 150 (their sections' runs):
 
@@ -1789,7 +1804,8 @@ distribution at scale 0.4 (`spawning::SWARM_SCALE`), seed 6240, the swarm of
 packet is a member, so the captured fraction is 1 whatever the draws, and
 the others start with no amplitude: they are room to move into. Mode
 `Crude` ran with `K` and `refuse_by = "state"`, which takes a swarm nearer the
-grid than `"basis"` does on pyrazine's model (`fb_aims`' README, #6243).
+grid than `"basis"` does on pyrazine's model
+(`experimental/aims/measurements.md`, "The engine on pyrazine").
 
 The seed's draws overlap the packet by `|S^χ|` 0.500, 0.491, 0.569 and
 0.492, and every direction is above the cut. Mode `Vector` at the centres

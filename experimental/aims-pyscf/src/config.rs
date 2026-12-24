@@ -76,9 +76,9 @@ pub struct Dynamics {
     pub dt: f64,
     /// The readout time, a.u.: `round(time / dt)` steps.
     pub time: f64,
-    /// The coupling between TBFs, `"vector"` (by default), `"overlap"` or
-    /// `"crude"` (`spawning::mode`).
-    #[serde(default = "vector", deserialize_with = "mode")]
+    /// The coupling between TBFs, `"vector"`, `"overlap"` or `"crude"` (by
+    /// default, #6246; `spawning::mode`).
+    #[serde(default = "crude", deserialize_with = "mode")]
     pub mode: Coupling,
     /// The child's momentum change, along `"coupling"` (by default),
     /// `"gradient-difference"` or `"momentum"` (`spawning::direction`).
@@ -120,11 +120,12 @@ pub struct Dynamics {
     /// rule; README, "What the amplitude step costs").
     #[serde(default = "substeps")]
     pub substeps: usize,
-    /// The amplitude step, `"midpoint"` (by default) or `"orthonormal"`, and
-    /// the latter's cut (`spawning::CUT` by default; `spawning::propagator`,
-    /// #6240).
-    #[serde(default = "midpoint")]
-    pub propagator: String,
+    /// The amplitude step, `"midpoint"` or `"orthonormal"`, and the latter's
+    /// cut (`spawning::CUT` by default); by default the mode's,
+    /// `"orthonormal"` in mode `"crude"`, else `"midpoint"`
+    /// (`spawning::propagator`, #6240).
+    #[serde(default)]
+    pub propagator: Option<String>,
     #[serde(default)]
     pub cut: Option<f64>,
     /// The frame of the state overlaps and couplings, `"space"` or
@@ -294,8 +295,8 @@ impl Analysis {
     }
 }
 
-fn vector() -> Coupling {
-    Coupling::Vector
+fn crude() -> Coupling {
+    Coupling::Crude
 }
 fn coupling() -> Direction {
     Direction::Coupling
@@ -352,9 +353,6 @@ fn selection_epsilon() -> f64 {
 }
 fn substeps() -> usize {
     4
-}
-fn midpoint() -> String {
-    "midpoint".into()
 }
 
 /// Why a configuration was refused or its run stopped.
@@ -457,7 +455,7 @@ impl Config {
             return Err("dynamics.substeps = 0: not at least 1".into());
         }
         let key = |e: String| format!("dynamics.{e}");
-        spawning::propagator(&d.propagator, d.cut).map_err(key)?;
+        spawning::propagator(d.propagator.as_deref(), d.cut, d.mode).map_err(key)?;
         spawning::frame(d.frame.as_deref(), d.mode).map_err(key)?;
         spawning::own_elements(d.mode, d.elements).map_err(key)?;
         spawning::curvature(d.curvature, d.mode).map_err(key)?;
@@ -528,7 +526,8 @@ impl Config {
 
     fn propagator(&self) -> Propagator {
         let d = &self.dynamics;
-        spawning::propagator(&d.propagator, d.cut).expect("a propagator Config::parse took")
+        spawning::propagator(d.propagator.as_deref(), d.cut, d.mode)
+            .expect("a propagator Config::parse took")
     }
 
     /// The frame of the backend's overlaps and couplings.

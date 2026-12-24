@@ -23,10 +23,17 @@
 //! the runs; `swarms`, the packet expanded over several TBFs
 //! (`initial::swarm`), one amplitude vector. Every setting is a constant below.
 //! A row whose run is refused says so, with its curve up to there. The
+//! `samples` takes further `--elements centres` (the modes other than `Crude`),
+//! `--cap n,...` (a row for each), `--rule span|state` (mode `Crude`'s),
+//! `--propagator midpoint`, `--samples n` (the first n), and `--keep dir`, which
+//! writes each finished sample there and reads the ones it finds: a command
+//! stopped and given again goes on. After its rows come the counts, and each
+//! row beside the first over the samples that finished in both, or a row at each
+//! cap beside the others over those that finished at all ([`Compared`]). The
 //! populations are the wavefunction's own ([`populations`]), not the engine's
 //! shares, so that all modes are read as the grid is.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::time::Instant;
 
@@ -37,7 +44,7 @@ use fb_aims::grid::{Axis, Packet, Wavepacket};
 use fb_aims::initial::{self, Placement};
 use fb_aims::lvc::{LvcSurrogate, Vectors};
 use fb_aims::model::Lvc;
-use fb_aims::run::{self, Settings, pool};
+use fb_aims::run::{self, Counted, Settings, pool};
 use fb_aims::spawn::{Direction, Refusal, Spawning};
 use num_complex::Complex64;
 use rand::{RngExt, SeedableRng};
@@ -98,6 +105,7 @@ const MODES: [Coupling; 3] = [Coupling::Crude, Coupling::Vector, Coupling::Overl
 const UPPER: usize = 1;
 
 /// One time of a curve.
+#[derive(Clone, Copy)]
 struct Row {
     time: f64,
     /// The population of diabatic S1.
@@ -273,7 +281,9 @@ fn starts() {
 fn usage() -> ! {
     eprintln!(
         "usage: bath grid frozen | adiabatic [--threads n]\n       bath starts\n       \
-         bath samples | swarms [--mode crude|vector|overlap] [--threads n]"
+         bath samples | swarms [--mode crude|vector|overlap] [--threads n]\n       \
+         samples also: [--elements centroid|centres] [--cap n,...] [--rule span|state]\n       \
+         [--propagator orthonormal|midpoint] [--samples n] [--keep dir]"
     );
     exit(2)
 }
@@ -289,12 +299,18 @@ struct Case {
     /// Mode `Crude`'s refusal rule ([`Spawning::span`]).
     span: bool,
     dt: f64,
+    /// The pair elements; mode `Crude` has its own whatever this says.
+    elements: Elements,
+    cap: usize,
+    propagator: Propagator,
+    /// The runs averaged; a swarm's is one.
+    samples: u64,
 }
 
 impl Case {
     fn name(&self) -> String {
         let start = match self.swarm {
-            None => format!("{SAMPLES} samples"),
+            None => format!("{} samples", self.samples),
             Some((Placement::Lattice { .. }, n)) => format!("lattice {n}"),
             Some((Placement::Wigner { .. }, n)) => format!("Wigner {n}"),
         };
@@ -310,25 +326,58 @@ impl Case {
         } else {
             format!(", dt = {}", self.dt)
         };
-        format!("`{:?}`, {start}{rule}{plain}{step}", self.mode)
+        format!(
+            "`{:?}`, {start}{rule}{plain}{step}{}",
+            self.mode,
+            self.chosen()
+        )
+    }
+
+    /// What of the case is not the table's own setting.
+    fn chosen(&self) -> String {
+        let mut out = String::new();
+        if self.elements == Elements::Centres && self.mode != Coupling::Crude {
+            out += ", centres";
+        }
+        if self.swarm.is_none() && self.cap != SAMPLE_CAP {
+            out += &format!(", cap {}", self.cap);
+        }
+        if self.propagator == Propagator::Midpoint {
+            out += ", midpoint";
+        }
+        out
+    }
+
+    /// A sample's file in `--keep`'s directory: every setting that is not a
+    /// constant of this file, so a change of a constant wants a new directory.
+    fn file(&self, index: u64) -> String {
+        let rule = match (self.mode, self.span) {
+            (Coupling::Crude, true) => "-span",
+            (Coupling::Crude, false) => "-state",
+            _ => "",
+        };
+        let chosen = self.chosen().replace(", ", "-").replace(' ', "");
+        format!("{:?}{rule}{chosen}-{index}.txt", self.mode).to_lowercase()
     }
 
     fn settings(&self) -> Settings {
-        let cap = self.swarm.map_or(SAMPLE_CAP, |_| SWARM_CAP);
         Settings {
             mode: self.mode,
             spawning: Spawning {
-                cap,
+                cap: self.cap,
                 span: self.span,
                 ..Spawning::new(Direction::Coupling)
             },
             dt: self.dt,
             time: EVERY * ROWS as f64,
-            elements: Elements::Centroid,
+            elements: match self.mode {
+                Coupling::Crude => Elements::Centroid,
+                _ => self.elements,
+            },
             substeps: 1,
             refine: None,
             selection: None,
-            propagator: Propagator::Orthonormal { cut: CUT },
+            propagator: self.propagator,
         }
     }
 }
@@ -429,7 +478,234 @@ struct Ran {
     smallest: f64,
     /// The norm at the start and what was projected out of it.
     norm: [f64; 2],
+    /// The evaluations and the overlaps of two carried points.
+    calls: [usize; 2],
     refused: Option<String>,
+}
+
+impl Ran {
+    /// The run as lines: its record, what refused it, its curve.
+    fn text(&self) -> String {
+        let [made, near, over] = self.children;
+        let mut out = format!(
+            "{} {} {made} {near} {over} {:e} {:e} {:e} {} {}\n{}\n",
+            self.tbfs,
+            u8::from(self.capped),
+            self.smallest,
+            self.norm[0],
+            self.norm[1],
+            self.calls[0],
+            self.calls[1],
+            self.refused.as_deref().unwrap_or("-").replace('\n', " ")
+        );
+        for r in &self.curve {
+            let c = r.autocorrelation;
+            out += &format!(
+                "{:e} {:e} {:e} {:e} {:e}\n",
+                r.time, r.s1, r.lower, c.re, c.im
+            );
+        }
+        out
+    }
+
+    /// [`Ran::text`]'s run, `None` if `text` is none.
+    fn read(text: &str) -> Option<Ran> {
+        let mut lines = text.lines();
+        let record: Vec<&str> = lines.next()?.split(' ').collect();
+        let &[
+            tbfs,
+            capped,
+            made,
+            near,
+            over,
+            smallest,
+            start,
+            lost,
+            evaluations,
+            overlaps,
+        ] = &record[..]
+        else {
+            return None;
+        };
+        let count = |x: &str| x.parse::<usize>().ok();
+        let float = |x: &str| x.parse::<f64>().ok();
+        let refused = lines.next()?;
+        let curve = lines
+            .map(|l| {
+                let x: Option<Vec<f64>> = l.split(' ').map(float).collect();
+                match x?[..] {
+                    [time, s1, lower, re, im] => Some(Row {
+                        time,
+                        s1,
+                        lower,
+                        autocorrelation: Complex64::new(re, im),
+                    }),
+                    _ => None,
+                }
+            })
+            .collect::<Option<_>>()?;
+        Some(Ran {
+            curve,
+            tbfs: count(tbfs)?,
+            capped: count(capped)? == 1,
+            children: [count(made)?, count(near)?, count(over)?],
+            smallest: float(smallest)?,
+            norm: [float(start)?, float(lost)?],
+            calls: [count(evaluations)?, count(overlaps)?],
+            refused: (refused != "-").then(|| refused.to_owned()),
+        })
+    }
+}
+
+/// [`ran`], or the run `keep` holds of it; a run made is written there whole or
+/// not at all.
+fn kept_or_ran(model: &Lvc, case: &Case, index: u64, keep: Option<&Path>) -> Ran {
+    let Some(dir) = keep.filter(|_| case.swarm.is_none()) else {
+        return ran(model, case, index);
+    };
+    let path = dir.join(case.file(index));
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        return Ran::read(&text).unwrap_or_else(|| fail(format!("{}: no run", path.display())));
+    }
+    let out = ran(model, case, index);
+    let half = path.with_extension("half");
+    std::fs::write(&half, out.text())
+        .and_then(|()| std::fs::rename(&half, &path))
+        .unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
+    out
+}
+
+/// Two rows over the same samples, one population: each one's error to its own
+/// reference and how far they are apart.
+struct Compared {
+    /// The root mean square over the times of the mean curve less the grid's.
+    error: [f64; 2],
+    /// Its jackknife standard error over the samples.
+    spread: [f64; 2],
+    /// The jackknife standard error of the second error less the first, sample
+    /// by sample.
+    paired: f64,
+    /// The root mean square over the times of the second mean curve less the
+    /// first, and of the standard error of that mean difference.
+    change: [f64; 2],
+}
+
+/// The standard error of a statistic from its leave-one-out values.
+fn jackknife(left: &[f64]) -> f64 {
+    let n = left.len() as f64;
+    let m = left.iter().sum::<f64>() / n;
+    ((n - 1.0) / n * left.iter().map(|x| (x - m).powi(2)).sum::<f64>()).sqrt()
+}
+
+fn rms(x: impl ExactSizeIterator<Item = f64>) -> f64 {
+    let n = x.len() as f64;
+    (x.map(|x| x * x).sum::<f64>() / n).sqrt()
+}
+
+/// `curves[k][sample][time]` against `reference[k][time]`, two samples or more.
+fn compare(curves: [&[Vec<f64>]; 2], reference: [&[f64]; 2]) -> Compared {
+    let n = curves[0].len();
+    let sums = curves.map(|c| -> Vec<f64> {
+        (0..reference[0].len())
+            .map(|t| c.iter().map(|x| x[t]).sum())
+            .collect()
+    });
+    let error = |k: usize, left: Option<usize>| {
+        let m = (n - usize::from(left.is_some())) as f64;
+        rms((0..sums[k].len()).map(|t| {
+            let out = left.map_or(0.0, |i| curves[k][i][t]);
+            (sums[k][t] - out) / m - reference[k][t]
+        }))
+    };
+    let left = [0, 1].map(|k| (0..n).map(|i| error(k, Some(i))).collect::<Vec<_>>());
+    let paired: Vec<f64> = left[0].iter().zip(&left[1]).map(|(a, b)| b - a).collect();
+    let moved = |t: usize| {
+        let d = |i: usize| curves[1][i][t] - curves[0][i][t];
+        let m = (0..n).map(d).sum::<f64>() / n as f64;
+        let v = (0..n).map(|i| (d(i) - m).powi(2)).sum::<f64>();
+        [m, (v / (n * (n - 1)) as f64).sqrt()]
+    };
+    let times = 0..sums[0].len();
+    Compared {
+        error: [error(0, None), error(1, None)],
+        spread: [jackknife(&left[0]), jackknife(&left[1])],
+        paired: jackknife(&paired),
+        change: [0, 1].map(|k| rms(times.clone().map(|t| moved(t)[k]))),
+    }
+}
+
+/// `samples`' counts a run, then its rows compared ([`Compared`]): at several
+/// caps every two of them over the samples that finished at all, else each beside
+/// the first over those that finished in both.
+fn compared(cases: &[Case], ran: &[Vec<Ran>], references: &[Vec<Row>; 2]) {
+    println!("\n| run | finished | at the cap | TBFs, mean | evaluations | overlaps |");
+    println!("|---|---|---|---|---|---|");
+    for (case, runs) in cases.iter().zip(ran) {
+        let whole: Vec<&Ran> = runs.iter().filter(|r| r.refused.is_none()).collect();
+        let mean = |f: &dyn Fn(&Ran) -> usize| {
+            whole.iter().map(|r| f(r)).sum::<usize>() as f64 / whole.len() as f64
+        };
+        println!(
+            "| {} | {} | {} | {:.1} | {:.0} | {:.0} |",
+            case.name(),
+            whole.len(),
+            whole.iter().filter(|r| r.capped).count(),
+            mean(&|r| r.tbfs),
+            mean(&|r| r.calls[0]),
+            mean(&|r| r.calls[1])
+        );
+    }
+    let caps = cases.iter().any(|c| c.cap != cases[0].cap);
+    let pairs: Vec<(usize, usize)> = (0..cases.len())
+        .flat_map(|b| (0..b).map(move |a| (a, b)))
+        .filter(|&(a, _)| caps || a == 0)
+        .collect();
+    println!(
+        "\n| a | b | samples | population | error of a | error of b | b less a | errors combined | \
+         paired | change | its error |"
+    );
+    println!("|{}", "---|".repeat(11));
+    for (a, b) in pairs {
+        let finished = |k: usize, i: usize| ran[k].get(i).is_some_and(|r| r.refused.is_none());
+        let common: Vec<usize> = (0..ran[a].len().min(ran[b].len()))
+            .filter(|&i| match caps {
+                true => (0..cases.len()).all(|k| finished(k, i)),
+                false => finished(a, i) && finished(b, i),
+            })
+            .collect();
+        if common.len() < 2 {
+            continue;
+        }
+        type Of = fn(&Row) -> f64;
+        let populations: [(&str, Of); 2] = [("S1", |r| r.s1), ("lower", |r| r.lower)];
+        for (name, of) in populations {
+            let curves = [a, b].map(|k| -> Vec<Vec<f64>> {
+                (common.iter())
+                    .map(|&i| ran[k][i].curve.iter().map(of).collect())
+                    .collect()
+            });
+            let own = [a, b].map(|k| -> Vec<f64> {
+                let start = usize::from(cases[k].mode != Coupling::Crude);
+                references[start].iter().map(of).collect()
+            });
+            let c = compare([&curves[0], &curves[1]], [&own[0], &own[1]]);
+            println!(
+                "| {} | {} | {} | {name} | {:.4} ± {:.4} | {:.4} ± {:.4} | {:+.4} | {:.4} | {:.4} | {:.4} | {:.4} |",
+                cases[a].name(),
+                cases[b].name(),
+                common.len(),
+                c.error[0],
+                c.spread[0],
+                c.error[1],
+                c.spread[1],
+                c.error[1] - c.error[0],
+                c.spread[0].hypot(c.spread[1]),
+                c.paired,
+                c.change[0],
+                c.change[1]
+            );
+        }
+    }
 }
 
 /// `case`'s run, a sample's its `index`-th.
@@ -437,7 +713,10 @@ fn ran(model: &Lvc, case: &Case, index: u64) -> Ran {
     let settings = case.settings();
     let p = excited();
     let packet = Gaussian::new(p.centre.clone(), p.momentum.clone(), 0.0, p.alpha.clone());
-    let mut backend = LvcSurrogate::new(model.clone(), Signs::Seeded(SEED + index));
+    let mut backend = Counted::new(LvcSurrogate::new(
+        model.clone(),
+        Signs::Seeded(SEED + index),
+    ));
     let masses = model.masses();
     let start = match case.swarm {
         None => {
@@ -459,6 +738,7 @@ fn ran(model: &Lvc, case: &Case, index: u64) -> Ran {
         children: [0; 3],
         smallest: f64::NAN,
         norm: [0.0; 2],
+        calls: [0; 2],
         refused: None,
     };
     let mut basis = match start {
@@ -516,6 +796,7 @@ fn ran(model: &Lvc, case: &Case, index: u64) -> Ran {
             out.refused = Some(e.to_string());
         }
     }
+    out.calls = [backend.count.total, backend.count.overlaps];
     out
 }
 
@@ -531,7 +812,7 @@ fn range(n: impl Iterator<Item = usize> + Clone) -> String {
 
 /// The rows of `cases`: what each run left and how far it is from both curves,
 /// then the curves themselves at every tenth time.
-fn engine(cases: &[Case]) {
+fn engine(cases: &[Case], keep: Option<&Path>) {
     let model = Lvc::read(&models("pyrazine.toml")).unwrap_or_else(|e| fail(e));
     let references = [("frozen", kept("frozen")), ("adiabatic", kept("adiabatic"))];
     println!(
@@ -543,15 +824,14 @@ fn engine(cases: &[Case]) {
     let ran: Vec<Vec<Ran>> = (cases.par_iter())
         .map(|case| {
             let clock = Instant::now();
-            let count = case.swarm.map_or(SAMPLES, |_| 1);
-            let one = |index| ran(&model, case, index);
-            let runs = (0..count).into_par_iter().map(one).collect();
+            let one = |index| kept_or_ran(&model, case, index, keep);
+            let runs = (0..case.samples).into_par_iter().map(one).collect();
             let s = clock.elapsed().as_secs_f64();
             eprintln!("{}: {s:.0} s", case.name());
             runs
         })
         .collect();
-    for (case, runs) in cases.iter().zip(ran) {
+    for (case, runs) in cases.iter().zip(&ran) {
         // The runs that reached the readout; if none did, a lone run's curve.
         let whole: Vec<&Ran> = runs.iter().filter(|r| r.refused.is_none()).collect();
         let used = if whole.is_empty() && runs.len() == 1 {
@@ -654,6 +934,10 @@ fn engine(cases: &[Case]) {
             }
         }
     }
+    if cases[0].swarm.is_none() {
+        let [(_, frozen), (_, adiabatic)] = references;
+        compared(cases, &ran, &[frozen, adiabatic]);
+    }
 }
 
 /// The modes' rows of one start, mode `Crude`'s under both refusal rules.
@@ -664,6 +948,10 @@ fn each(swarm: Option<(Placement, usize)>) -> Vec<Case> {
         curved: true,
         span,
         dt: STEP,
+        elements: Elements::Centroid,
+        cap: swarm.map_or(SAMPLE_CAP, |_| SWARM_CAP),
+        propagator: Propagator::Orthonormal { cut: CUT },
+        samples: swarm.map_or(SAMPLES, |_| 1),
     };
     let crude = [true, false].map(|span| case(Coupling::Crude, span));
     let others = [Coupling::Vector, Coupling::Overlap].map(|mode| case(mode, true));
@@ -703,37 +991,106 @@ fn swarms() -> Vec<Case> {
     out
 }
 
+/// The `--flag value` pairs of the command line.
+#[derive(Default)]
+struct Flags {
+    threads: usize,
+    mode: Option<Coupling>,
+    elements: Option<Elements>,
+    caps: Vec<usize>,
+    span: Option<bool>,
+    propagator: Option<Propagator>,
+    samples: Option<u64>,
+    keep: Option<PathBuf>,
+}
+
+impl Flags {
+    /// `None` for a flag or a value there is none of.
+    fn read(args: &[&str]) -> Option<Flags> {
+        let mut out = Flags::default();
+        for pair in args.chunks(2) {
+            let &[flag, value] = pair else { return None };
+            match (flag, value) {
+                ("--threads", n) => out.threads = n.parse().ok()?,
+                ("--mode", name) => {
+                    let named = |m: &Coupling| format!("{m:?}").eq_ignore_ascii_case(name);
+                    out.mode = Some(MODES.into_iter().find(named)?);
+                }
+                ("--elements", "centroid") => out.elements = Some(Elements::Centroid),
+                ("--elements", "centres") => out.elements = Some(Elements::Centres),
+                ("--cap", list) => {
+                    let caps: Option<Vec<usize>> =
+                        list.split(',').map(|n| n.parse().ok()).collect();
+                    out.caps = caps.filter(|c| c.iter().all(|&n| n > 0))?;
+                }
+                ("--rule", "span") => out.span = Some(true),
+                ("--rule", "state") => out.span = Some(false),
+                ("--propagator", "orthonormal") => {
+                    out.propagator = Some(Propagator::Orthonormal { cut: CUT });
+                }
+                ("--propagator", "midpoint") => out.propagator = Some(Propagator::Midpoint),
+                ("--samples", n) => out.samples = Some(n.parse().ok().filter(|&n| n > 0)?),
+                ("--keep", dir) => out.keep = Some(dir.into()),
+                _ => return None,
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether a flag of `samples` alone was given.
+    fn only_samples(&self) -> bool {
+        self.elements.is_some()
+            || !self.caps.is_empty()
+            || self.span.is_some()
+            || self.propagator.is_some()
+            || self.samples.is_some()
+            || self.keep.is_some()
+    }
+
+    /// `cases` as the flags have them, a row for each cap.
+    fn of(&self, cases: Vec<Case>) -> Vec<Case> {
+        (cases.into_iter())
+            .filter(|c| self.mode.is_none_or(|m| c.mode == m))
+            .filter(|c| c.mode != Coupling::Crude || self.span.is_none_or(|span| c.span == span))
+            .flat_map(|c| {
+                let caps = match &self.caps[..] {
+                    [] => vec![c.cap],
+                    caps => caps.to_vec(),
+                };
+                caps.into_iter().map(move |cap| Case {
+                    cap,
+                    elements: self.elements.unwrap_or(c.elements),
+                    propagator: self.propagator.unwrap_or(c.propagator),
+                    samples: self.samples.unwrap_or(c.samples),
+                    ..c
+                })
+            })
+            .collect()
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let (command, threads) = match args[..] {
-        [ref command @ .., "--threads", n] => (command, n.parse().ok()),
-        ref command => (command, Some(0)),
+    let named = args.iter().position(|a| a.starts_with("--"));
+    let (command, rest) = args.split_at(named.unwrap_or(args.len()));
+    let Some(flags) = Flags::read(rest) else {
+        usage()
     };
-    let (command, mode) = match *command {
-        [ref command @ .., "--mode", name] => {
-            let named = |m: &Coupling| format!("{m:?}").eq_ignore_ascii_case(name);
-            (command, Some(MODES.into_iter().find(named)))
+    if let Some(dir) = &flags.keep {
+        std::fs::create_dir_all(dir).unwrap_or_else(|e| fail(format!("{}: {e}", dir.display())));
+    }
+    let run =
+        |cases| pool(flags.threads).install(|| engine(&flags.of(cases), flags.keep.as_deref()));
+    match command {
+        ["samples"] => run(each(None)),
+        _ if flags.only_samples() => usage(),
+        ["swarms"] => run(swarms()),
+        _ if flags.mode.is_some() => usage(),
+        ["grid", start @ ("frozen" | "adiabatic")] => {
+            pool(flags.threads).install(|| grid(start));
         }
-        ref command => (command, None),
-    };
-    let of = |cases: Vec<Case>, mode: Option<Coupling>| -> Vec<Case> {
-        (cases.into_iter())
-            .filter(|c| mode.is_none_or(|m| c.mode == m))
-            .collect()
-    };
-    match (command, threads) {
-        ([which @ ("samples" | "swarms")], Some(n)) if mode != Some(None) => {
-            let all = if *which == "samples" {
-                each(None)
-            } else {
-                swarms()
-            };
-            pool(n).install(|| engine(&of(all, mode.flatten())));
-        }
-        _ if mode.is_some() => usage(),
-        (["grid", start @ ("frozen" | "adiabatic")], Some(n)) => pool(n).install(|| grid(start)),
-        (["starts"], Some(_)) => starts(),
+        ["starts"] => starts(),
         _ => usage(),
     }
 }
@@ -764,6 +1121,10 @@ mod tests {
                     curved: false,
                     span: true,
                     dt: 10.0,
+                    elements: Elements::Centroid,
+                    cap: SWARM_CAP,
+                    propagator: Propagator::Orthonormal { cut: CUT },
+                    samples: 1,
                 };
                 let settings = Settings {
                     time: 800.0,
@@ -820,5 +1181,66 @@ mod tests {
                 "{mode:?}: a population to compare, {exact:?}"
             );
         }
+    }
+
+    /// Four samples by hand, two times: the errors, the jackknife as the
+    /// standard error of a mean where the statistic is one, and the change.
+    #[test]
+    fn two_rows_are_compared_over_their_samples() {
+        // The first is 0.1 over its grid in the mean, the second 0.3, at both
+        // times, so an error is the mean's distance and its jackknife the
+        // mean's standard error.
+        let apart = [-0.03, -0.01, 0.01, 0.03];
+        let first: Vec<Vec<f64>> = apart.iter().map(|d| vec![0.5 + d, 0.6 + d]).collect();
+        let second: Vec<Vec<f64>> = apart.iter().map(|d| vec![0.7 - d, 0.8 - d]).collect();
+        let c = compare([&first, &second], [&[0.4, 0.5], &[0.4, 0.5]]);
+        let se = (apart.iter().map(|d| d * d).sum::<f64>() / 12.0).sqrt();
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-14, "{a} for {b}");
+        near(c.error[0], 0.1);
+        near(c.error[1], 0.3);
+        near(c.spread[0], se);
+        near(c.spread[1], se);
+        near(c.paired, 2.0 * se);
+        near(c.change[0], 0.2);
+        near(c.change[1], 2.0 * se);
+    }
+
+    /// A sample kept is the sample run, to the bit, refused or not, and what the
+    /// flags choose is in its file's name.
+    #[test]
+    fn a_kept_sample_reads_back() {
+        let row = Row {
+            time: 80.0,
+            s1: 1.0 / 3.0,
+            lower: 1e-17,
+            autocorrelation: Complex64::new(-0.1, 0.7),
+        };
+        for refused in [None, Some("two\nlines".to_owned())] {
+            let r = Ran {
+                curve: vec![row],
+                tbfs: 7,
+                capped: true,
+                children: [1, 2, 3],
+                smallest: 0.1,
+                norm: [1.0, 1e-9],
+                calls: [11, 13],
+                refused,
+            };
+            let text = r.text();
+            let back = Ran::read(&text).unwrap();
+            assert_eq!(back.text(), text);
+            assert_eq!(back.curve[0].s1.to_bits(), row.s1.to_bits());
+            assert_eq!(back.refused.is_some(), r.refused.is_some());
+        }
+        let args = "--elements centres --cap 20,40 --propagator midpoint --samples 3";
+        let args: Vec<&str> = args.split(' ').collect();
+        let cases = Flags::read(&args).unwrap().of(each(None));
+        let files: std::collections::HashSet<String> = cases.iter().map(|c| c.file(0)).collect();
+        assert_eq!((cases.len(), files.len()), (8, 8));
+        assert!(
+            files.contains("vector-centres-cap40-midpoint-0.txt"),
+            "{files:?}"
+        );
+        assert!(Flags::read(&["--cap", "0"]).is_none());
     }
 }

@@ -866,7 +866,7 @@ mod spawning_on_ethylene {
     use std::collections::HashSet;
     use std::time::Instant;
 
-    use fb_aims::basis::{Coupling, Elements};
+    use fb_aims::basis::{Coupling, Elements, Propagator};
     use fb_aims::electronic::{self as aims, Electronic, Overlaps, Point};
     use fb_aims::gaussian::Gaussian;
     use fb_aims::initial::Widths;
@@ -958,7 +958,8 @@ mod spawning_on_ethylene {
     /// −0.08 °/a.u.: toward the crossing near 114° and off the mirror plane
     /// along the coupling), widths from `fb_aims::initial::Widths`, run by
     /// `fb_aims::run::run_overlapping` at `spawning::settings(DT, TIME, mode, direction)`
-    /// over a backend in the mode's frame (`spawning::frame`),
+    /// by the mode's propagator (`spawning::propagator`) over a backend in its
+    /// frame (`spawning::frame`),
     /// with `elements` (centroid elements screened at 1e-3, `Spawning::new`,
     /// the evaluation cache on), its acceptance common to every run checked:
     ///
@@ -968,7 +969,8 @@ mod spawning_on_ethylene {
     ///   start's: both cold- or warm-converged to the polish's 1e-10, so they
     ///   agree to about 1e-11); every back-propagation's excursion is within
     ///   its Verlet estimate `spawn::Back::verlet_bar`;
-    /// - the norm's drift is within the integrator's bound `Outcome::norm_bound`;
+    /// - the norm's drift is within the integrator's bound `Outcome::norm_bound`,
+    ///   and 1e-12 for rounding under the orthonormal propagator, whose bound is 0;
     /// - no call is made twice (the same geometry and request from the same
     ///   carried point) across the rebuild, no overlap of two points either,
     ///   and `Counted` counts the calls;
@@ -1001,6 +1003,7 @@ mod spawning_on_ethylene {
 
         let settings = run::Settings {
             elements,
+            propagator: spawning::propagator(None, None, mode).unwrap(),
             ..spawning::settings(DT, TIME, mode, direction)
         };
         let quadrature = run::Settings {
@@ -1071,8 +1074,14 @@ mod spawning_on_ethylene {
                 s.back.verlet_bar
             );
         }
+        // The orthonormal step's bound is what it projected out, here 0, so
+        // 1e-12 is allowed for rounding; the midpoint's bound is held as it is.
+        let rounding = match settings.propagator {
+            Propagator::Orthonormal { .. } => 1e-12,
+            Propagator::Midpoint => 0.0,
+        };
         assert!(
-            o.norm_drift <= o.norm_bound,
+            o.norm_drift <= o.norm_bound + rounding,
             "norm drift {:e} over its bound {:e}",
             o.norm_drift,
             o.norm_bound
@@ -1258,6 +1267,11 @@ mod the_aims_binary {
         fs::read_to_string(examples().join("ethylene.toml")).unwrap()
     }
 
+    /// The example in mode `"vector"`, whose propagator is the midpoint.
+    pub(super) fn vector_example() -> String {
+        example().replace("dt = 10.0", "mode = \"vector\"\ndt = 10.0")
+    }
+
     /// A fresh directory for `test`'s files.
     pub(super) fn scratch(test: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fb-aims-pyscf-{test}-{}", std::process::id()));
@@ -1297,11 +1311,11 @@ mod the_aims_binary {
         let m = refusal(&state);
         assert!(m.contains("dynamics.initial_state = 2"), "{m}");
 
-        // The mode and the direction: `Vector` along `d` by default, the
+        // The mode and the direction: `Crude` along `d` by default, the
         // others by name, and an unknown name refused naming the key and
         // the names allowed (#5423).
         let s = c.settings();
-        assert_eq!(s.mode, Coupling::Vector);
+        assert_eq!(s.mode, Coupling::Crude);
         assert_eq!(s.spawning.direction, Direction::Coupling);
         let named = text.replace(
             "dt = 10.0",
@@ -1332,6 +1346,7 @@ mod the_aims_binary {
         // `"quadrature"` and an unknown name refused naming the key, all
         // before any PySCF call (#5425).
         assert_eq!(c.settings().elements, Elements::Centroid);
+        let text = vector_example();
         let centres = text.replace("dt = 10.0", "dt = 10.0\nelements = \"centres\"");
         let s = Config::parse(&centres, &examples()).unwrap().settings();
         assert_eq!(s.elements, Elements::Centres);
@@ -1381,10 +1396,14 @@ mod the_aims_binary {
         let text = example();
         let with = |keys: &str| text.replace("dt = 10.0", &format!("dt = 10.0\n{keys}"));
         let parsed = |keys: &str| Config::parse(&with(keys), &examples()).unwrap();
-        let plain = parsed("");
+        let plain = parsed("mode = \"vector\"");
+        assert_eq!(parsed(""), parsed("mode = \"crude\""));
         assert_eq!(plain.frame(), Frame::Space);
         assert_eq!(plain.start(0).unwrap().curvature, None);
-        assert_eq!(parsed("frame = \"follow\"").frame(), Frame::Follow);
+        assert_eq!(
+            parsed("mode = \"vector\"\nframe = \"follow\"").frame(),
+            Frame::Follow
+        );
 
         let crude = parsed("mode = \"crude\"");
         assert_eq!(crude.settings().mode, Coupling::Crude);
@@ -1402,7 +1421,7 @@ mod the_aims_binary {
 
         for (keys, refused) in [
             (
-                "refuse_by = \"state\"",
+                "mode = \"vector\"\nrefuse_by = \"state\"",
                 "dynamics.refuse_by = \"state\": refused outside mode \"crude\"",
             ),
             (
@@ -1418,11 +1437,11 @@ mod the_aims_binary {
                 "dynamics.frame = \"lab\": not one of \"space\", \"follow\"",
             ),
             (
-                "mode = \"crude\"\nelements = \"centres\"",
+                "elements = \"centres\"",
                 "dynamics.elements = \"centres\": refused in mode \"crude\"",
             ),
             (
-                "curvature = true",
+                "mode = \"vector\"\ncurvature = true",
                 "dynamics.curvature = true: refused outside mode \"crude\"",
             ),
         ] {
@@ -1431,8 +1450,9 @@ mod the_aims_binary {
         }
     }
 
-    /// `[dynamics] propagator` and `cut` (#6240), of any mode: the midpoint
-    /// by default, the orthonormal one at the cut given or `spawning::CUT`,
+    /// `[dynamics] propagator` and `cut` (#6240), of any mode: by default the
+    /// mode's, the orthonormal one in mode `"crude"` and the midpoint in the
+    /// others; the orthonormal one at the cut given or `spawning::CUT`,
     /// and a cut out of (0, 1), one for the midpoint and an unknown name
     /// refused naming the key.
     #[test]
@@ -1443,10 +1463,15 @@ mod the_aims_binary {
             let c = Config::parse(&with(keys), &examples()).unwrap();
             c.settings().propagator
         };
-        assert_eq!(read(""), Propagator::Midpoint);
         let cut = crate::spawning::CUT;
+        assert_eq!(read(""), Propagator::Orthonormal { cut });
+        assert_eq!(read("cut = 1e-4"), Propagator::Orthonormal { cut: 1e-4 });
+        assert_eq!(read("propagator = \"midpoint\""), Propagator::Midpoint);
+        for mode in ["vector", "overlap"] {
+            assert_eq!(read(&format!("mode = {mode:?}")), Propagator::Midpoint);
+        }
         assert_eq!(
-            read("propagator = \"orthonormal\""),
+            read("mode = \"vector\"\npropagator = \"orthonormal\""),
             Propagator::Orthonormal { cut }
         );
         assert_eq!(
@@ -1454,7 +1479,10 @@ mod the_aims_binary {
             Propagator::Orthonormal { cut: 1e-4 }
         );
         for (keys, refused) in [
-            ("cut = 1e-4", "dynamics.cut = 0.0001: the \"midpoint\""),
+            (
+                "mode = \"vector\"\ncut = 1e-4",
+                "dynamics.cut = 0.0001: the \"midpoint\"",
+            ),
             (
                 "propagator = \"orthonormal\"\ncut = 1.0",
                 "dynamics.cut = 1: not between 0 and 1",
@@ -1488,7 +1516,7 @@ mod the_aims_binary {
     }
 
     /// A run in mode `"crude"` stopped at point 1 and resumed from a file
-    /// that says nothing of it, in the default mode, is still the stopped
+    /// that says nothing of it, in mode `"vector"`, is still the stopped
     /// one: its mode, frame, propagator and curvature are the checkpoint's,
     /// and its populations, energies and evaluations the uninterrupted
     /// run's within
@@ -1505,7 +1533,8 @@ mod the_aims_binary {
         whole.output.dir = root.join("whole");
         let mut cut = whole.clone();
         cut.output.dir = root.join("cut");
-        let mut silent = Config::parse(&short, &examples()).unwrap();
+        let mut silent = Config::parse(&vector_example(), &examples()).unwrap();
+        silent.dynamics.time = whole.dynamics.time;
         silent.output.dir = root.join("cut");
         let settings = Settings {
             threads: THREADS,
@@ -1682,7 +1711,7 @@ mod the_aims_binary {
         }
         const STOP: usize = 3;
         let root = scratch("resume");
-        let text = example()
+        let text = vector_example()
             .replace("time = 400.0", "time = 60.0")
             .replace("every = 5", "every = 1");
         let mut whole = Config::parse(&text, &examples()).unwrap();
@@ -1756,7 +1785,7 @@ mod refinement {
     use fb_aims::run::{self, Ended, Files, POPULATIONS, TBFS};
     use fb_aims::spawn::Direction;
 
-    use super::the_aims_binary::{example, examples, lines, refusal, scratch};
+    use super::the_aims_binary::{example, examples, lines, refusal, scratch, vector_example};
     use super::{THREADS, backend, settings};
     use crate::Settings;
     use crate::config::{self, Begin, Config};
@@ -1830,7 +1859,7 @@ mod refinement {
             return;
         }
         let root = scratch("refined");
-        let text = example().replace("time = 400.0", "time = 60.0");
+        let text = vector_example().replace("time = 400.0", "time = 60.0");
         let mut fine = Config::parse(&text, &examples()).unwrap();
         fine.dynamics.dt = 5.0;
         fine.output.dir = root.join("fine");
@@ -1973,7 +2002,7 @@ mod selection {
     use rand::SeedableRng;
     use rand_chacha::ChaCha8Rng;
 
-    use super::the_aims_binary::{example, examples, refusal, scratch};
+    use super::the_aims_binary::{example, examples, refusal, scratch, vector_example};
     use crate::config::Config;
     use crate::spawning::SELECTION_EPSILON;
 
@@ -2038,7 +2067,7 @@ mod selection {
     #[test]
     fn a_resumed_selected_model_run_is_the_uninterrupted_one() {
         let root = scratch("selection");
-        let text = example()
+        let text = vector_example()
             .replace("dt = 10.0", "dt = 2.0\nselection = \"energy\"")
             .replace("time = 400.0", "time = 600.0")
             .replace(

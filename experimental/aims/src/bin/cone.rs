@@ -16,7 +16,7 @@
 //! `cone --substeps n` runs instead the amplitude step's cost (#5427):
 //! mode `Vector` along d at offsets 0 and one width, at `n` amplitude
 //! substeps (`Settings::substeps`), the lower population and the norm's
-//! drift, mean and largest over the samples (README, "What the amplitude
+//! drift, mean and largest over the samples (measurements.md, "What the amplitude
 //! step costs").
 //!
 //! `cone --selection none | energy | decoherence [--epsilon e]` runs instead
@@ -25,12 +25,12 @@
 //! `Settings::selection` that rule at `epsilon` (default 1e-4), each row's
 //! lower population against the grid, the final TBF count, the evaluations
 //! and the selections a run; then the seeded set with that selection on a
-//! 1-thread and a 4-thread pool (README, "Selection on the cone").
+//! 1-thread and a 4-thread pool (measurements.md, "Selection on the cone").
 //!
 //! `cone --crude [--offset 0 | 1 | 3]` runs instead mode `Crude` beside the
 //! other two (#6232), each along d and along the gradient difference, at the
-//! three offsets or the one of that many widths: the binary's columns and the
-//! overlaps a run (README, "Mode `Crude` on the cone").
+//! three offsets or the one of that many widths, each beside the grid of its
+//! mode's own start: the binary's columns and the overlaps a run (measurements.md, "Mode `Crude` on the cone").
 
 use fb_aims::basis::{Coupling, Elements};
 use fb_aims::electronic::Eigenvectors;
@@ -115,8 +115,27 @@ fn settings(mode: Coupling, direction: Direction, dt: f64) -> Settings {
 
 /// The grid's lower-state population and its lower-state density at the readout.
 fn grid(offset: f64) -> (f64, Wavepacket) {
-    let cone = Cone::STANDARD;
-    let mut w = Wavepacket::new(&cone, &axes(), &packet(offset), DT).expect("the grid's packet");
+    read(Wavepacket::new(
+        &Cone::STANDARD,
+        &axes(),
+        &packet(offset),
+        DT,
+    ))
+}
+
+/// [`grid`]'s from the start mode `Crude`'s first TBF stands for, one state over
+/// the whole packet ([`Wavepacket::frozen`]).
+fn grid_frozen(offset: f64) -> (f64, Wavepacket) {
+    read(Wavepacket::frozen(
+        &Cone::STANDARD,
+        &axes(),
+        &packet(offset),
+        DT,
+    ))
+}
+
+fn read(w: Result<Wavepacket, fb_aims::grid::Error>) -> (f64, Wavepacket) {
+    let mut w = w.expect("the grid's packet");
     w.run_to(TIME).expect("the grid's run stays off the edge");
     let s = w.observe();
     (s.adiabatic[LOWER] / s.norm, w)
@@ -439,10 +458,18 @@ fn crude_rows(offsets: &[f64]) {
     println!("overlaps: those between two carried points, mean over the runs; s: the wall time");
     for widths in offsets {
         let offset = widths * WIDTH;
-        let (reference, _) = grid(offset);
-        println!("\noffset {widths} widths: grid lower-state population {reference:.4}");
+        let ((follows, _), (frozen, _)) = (grid(offset), grid_frozen(offset));
+        println!(
+            "\noffset {widths} widths: grid lower-state population {follows:.4}, and {frozen:.4} \
+             from the frozen start, mode Crude's own"
+        );
         println!("{HEADER} overlaps       s");
         for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
+            let reference = if mode == Coupling::Crude {
+                frozen
+            } else {
+                follows
+            };
             for (direction, dname) in [
                 (Direction::Coupling, "d"),
                 (Direction::GradientDifference, "∇ΔE"),

@@ -139,12 +139,23 @@ pub const CUT: f64 = 1e-6;
 
 /// The propagator named `name`: `"midpoint"` [`Propagator::Midpoint`],
 /// `"orthonormal"` [`Propagator::Orthonormal`] at `cut` ([`CUT`] with none).
+/// With no name, `mode`'s: the orthonormal one in mode [`Coupling::Crude`],
+/// where the midpoint loses norm as `S` changes (README, "Mode `Crude`"), else
+/// the midpoint.
 ///
 /// # Errors
 ///
 /// Any other name, a `cut` with `"midpoint"`, which has none, or one not
 /// between 0 and 1, the message naming the key.
-pub fn propagator(name: &str, cut: Option<f64>) -> Result<Propagator, String> {
+pub fn propagator(
+    name: Option<&str>,
+    cut: Option<f64>,
+    mode: Coupling,
+) -> Result<Propagator, String> {
+    let name = name.unwrap_or(match mode {
+        Coupling::Crude => "orthonormal",
+        _ => "midpoint",
+    });
     match (name, cut) {
         ("midpoint", None) => Ok(Propagator::Midpoint),
         ("midpoint", Some(cut)) => {

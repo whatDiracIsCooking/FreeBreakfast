@@ -188,7 +188,7 @@ fn parse() -> Result<Args, String> {
     args.selection =
         spawning::selection(&selection, epsilon, args.seed, 0).map_err(|e| format!("--{e}"))?;
     let flag = |e: String| format!("--{e}");
-    args.propagator = spawning::propagator(&propagator, cut).map_err(flag)?;
+    args.propagator = spawning::propagator(Some(&propagator), cut, args.mode).map_err(flag)?;
     args.frame = spawning::frame(frame.as_deref(), args.mode).map_err(flag)?;
     spawning::own_elements(args.mode, args.elements).map_err(flag)?;
     spawning::curvature(args.curvature.as_ref().map(|_| true), args.mode).map_err(flag)?;
