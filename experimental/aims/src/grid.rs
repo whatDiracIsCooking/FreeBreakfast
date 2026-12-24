@@ -1,13 +1,16 @@
-//! The numerically exact reference: a two-component wavepacket on a grid,
-//! propagated by the Strang split operator in the model's diabatic basis.
+//! The numerically exact reference: a wavepacket of N components on a grid of
+//! one to four coordinates, propagated by the Strang split operator in the
+//! model's diabatic basis, the model any [`Lvc`] (a [`crate::model::Cone`] or a
+//! [`crate::model::Cut`] among them).
 //!
-//! One step of length `dt` is half a kinetic step in momentum space, the 2×2
-//! potential step `exp(−i W(r) dt)` in closed form at each grid point, and half
-//! a kinetic step (Feit, Fleck & Steiger 1982). The FFTs are `rustfft`'s. The
-//! grid is periodic: [`Axis`] holds `n` points `min + j·dx`, `dx = (max − min)/n`,
-//! and a run whose packet puts more than [`EDGE_POPULATION`] in the outer
-//! [`EDGE_FRACTION`] of any axis is refused, since a wrapped packet is a wrong
-//! reference.
+//! One step of length `dt` is half a kinetic step in momentum space, the N×N
+//! potential step `exp(−i W(r) dt)` from `W`'s eigenvectors at each grid point,
+//! and half a kinetic step (Feit, Fleck & Steiger 1982). The two half steps
+//! between consecutive potential steps are taken as one. The FFTs are
+//! `rustfft`'s. The grid is periodic: [`Axis`] holds `n` points `min + j·dx`,
+//! `dx = (max − min)/n`, and a run whose packet puts more than
+//! [`EDGE_POPULATION`] in the outer [`EDGE_FRACTION`] of any axis is refused,
+//! since a wrapped packet is a wrong reference.
 //!
 //! The initial state is a Gaussian on one adiabatic state (`note.md` §1's `χ`
 //! with `γ = 0`) times that state's eigenvector, its sign aligned at every point
@@ -16,15 +19,34 @@
 //! ray from the intersection pointing away from the centre, where a packet whose
 //! centre is d from the intersection has a density below `exp(−2α d²)`.
 //!
-//! Points are stored row-major: in 2D the index of `(x_i, y_j)` is `i·n_y + j`.
+//! Points are stored row-major, the last coordinate fastest: in 2D the index of
+//! `(x_i, y_j)` is `i·n_y + j`. The work runs on the caller's `rayon` pool; every
+//! sum is taken over blocks of a fixed size and the blocks added in order, so no
+//! result depends on the number of threads.
 
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
 
 use num_complex::Complex64;
+use rayon::prelude::*;
 use rustfft::{Fft, FftPlanner};
 
-use crate::model::{Diabatic, Mat2, diagonalize};
+use crate::initial::jacobi;
+use crate::model::{Lvc, diagonalize};
+
+/// The most coordinates a grid takes.
+pub const MAX_AXES: usize = 4;
+
+/// The most memory, in bytes, a grid may take ([`bytes`]): 4 GiB, which holds
+/// two states on 80⁴ points.
+pub const MEMORY_CAP: u128 = 4 << 30;
+
+/// The points a block of a point-wise loop holds.
+const BLOCK: usize = 4096;
+
+/// The lines a kinetic step gathers at once: one task's work.
+const LINES: usize = 32;
 
 /// The outer fraction of each axis, at either end, that the packet must stay out of.
 pub const EDGE_FRACTION: f64 = 0.05;
@@ -69,7 +91,7 @@ impl Axis {
 /// The initial wavepacket: a Gaussian of `note.md` §1 on one adiabatic state.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Packet {
-    /// The adiabatic state, 0 (lower) or 1 (upper).
+    /// The adiabatic state, from 0 in ascending energy.
     pub state: usize,
     /// The centre, one entry per coordinate.
     pub centre: Vec<f64>,
@@ -80,7 +102,7 @@ pub struct Packet {
     pub alpha: Vec<f64>,
 }
 
-/// What the grid reports at one time. Every expectation is over both components.
+/// What the grid reports at one time. Every expectation is over all components.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     /// The time.
@@ -89,12 +111,12 @@ pub struct Snapshot {
     pub norm: f64,
     /// `⟨ψ|T + W|ψ⟩` of the grid Hamiltonian.
     pub energy: f64,
-    /// `⟨ψ|p_k²/2m|ψ⟩`, one entry per coordinate.
+    /// `⟨ψ|p_k²/2m_k|ψ⟩`, one entry per coordinate.
     pub kinetic: Vec<f64>,
-    /// The adiabatic populations, `Σ_r |c_I(r)ᵀ ψ(r)|² dV`, lower first.
-    pub adiabatic: [f64; 2],
+    /// The adiabatic populations, `Σ_r |c_I(r)ᵀ ψ(r)|² dV`, ascending in energy.
+    pub adiabatic: Vec<f64>,
     /// The diabatic populations, `Σ_r |ψ_c(r)|² dV`.
-    pub diabatic: [f64; 2],
+    pub diabatic: Vec<f64>,
     /// `⟨r_k⟩ / ⟨ψ|ψ⟩`.
     pub mean: Vec<f64>,
     /// `⟨r_k²⟩ / ⟨ψ|ψ⟩ − mean_k²`.
@@ -104,11 +126,11 @@ pub struct Snapshot {
 /// Why a grid run was refused.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
-    /// The grid's dimension is not the model's, or not 1 or 2.
+    /// The grid's dimension is not the model's, or not 1 to [`MAX_AXES`].
     Dimension { model: usize, grid: usize },
     /// An axis with fewer than 4 points, or bounds that are not finite with `max > min`.
     Axis { axis: usize },
-    /// The packet's state is not 0 or 1, a vector has the wrong length, or a width is not positive.
+    /// The packet's state is not one of the model's, a vector has the wrong length, or a width is not positive.
     Packet,
     /// The time step is not positive and finite.
     Step { dt: f64 },
@@ -116,7 +138,15 @@ pub enum Error {
     Time { time: f64, now: f64, dt: f64 },
     /// The packet reached the grid's edge.
     Edge { time: f64, population: f64 },
+    /// The grid would take `bytes` of memory, over [`MEMORY_CAP`].
+    Memory {
+        points: Vec<usize>,
+        states: usize,
+        bytes: u128,
+    },
 }
+
+const GIB: f64 = (1u64 << 30) as f64;
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -135,56 +165,81 @@ impl fmt::Display for Error {
                 f,
                 "population {population:e} in the grid's outer edge at t = {time}"
             ),
+            Error::Memory {
+                points,
+                states,
+                bytes,
+            } => write!(
+                f,
+                "a grid of {points:?} points on {states} states takes {:.1} GiB, over the cap of {:.1}",
+                *bytes as f64 / GIB,
+                MEMORY_CAP as f64 / GIB
+            ),
         }
     }
 }
 
 impl std::error::Error for Error {}
 
-/// The FFT plans of one axis, forward and inverse.
-struct Plans {
-    forward: Arc<dyn Fft<f64>>,
-    inverse: Arc<dyn Fft<f64>>,
+/// The memory a grid of `states` states on `axes` takes: at each point, 16
+/// bytes for each component, for the kinetic step's scratch and for each
+/// element of the symmetric potential step.
+pub fn bytes(states: usize, axes: &[Axis]) -> u128 {
+    let points = axes
+        .iter()
+        .fold(1, |p: u128, a| p.saturating_mul(a.n as u128));
+    let n = states as u128;
+    points
+        .saturating_mul(16)
+        .saturating_mul(n + 1 + n * (n + 1) / 2)
 }
 
-/// A two-component wavepacket on a 1D or 2D grid, stepped by the Strang split operator.
+/// One axis of the kinetic step.
+struct Line {
+    forward: Arc<dyn Fft<f64>>,
+    inverse: Arc<dyn Fft<f64>>,
+    /// `p_k²` at each FFT index.
+    wavenumber2: Vec<f64>,
+    /// `exp(−i p_k² dt / 4m_k) / n` at each FFT index: half a kinetic step, and
+    /// the FFT pair's normalization.
+    half: Vec<Complex64>,
+    /// The same for a whole step.
+    whole: Vec<Complex64>,
+}
+
+/// An N-component wavepacket on a grid, stepped by the Strang split operator.
 pub struct Wavepacket {
+    model: Lvc,
     axes: Vec<Axis>,
-    mass: f64,
+    packet: Packet,
+    /// What the initial Gaussian is multiplied by to be normalized on the grid.
+    scale: f64,
     dt: f64,
     time: f64,
     /// The volume element `Π dx_k`.
     dv: f64,
     /// The diabatic components, row-major.
-    psi: [Vec<Complex64>; 2],
-    /// `W(r)` at each point.
-    w: Vec<Mat2>,
-    /// The model's eigenvectors at each point, `v[component][state]`.
-    vectors: Vec<Mat2>,
-    /// `p_k²` at each FFT index, one vector per axis (the full product grid's are sums).
-    wavenumber2: Vec<Vec<f64>>,
-    /// `exp(−i k² dt / 4m)` at each FFT index of the full grid: half a kinetic step.
-    half_kinetic: Vec<Complex64>,
-    /// `exp(−i W dt)` at each point, `[u00, u01, u11]` (symmetric).
-    potential: Vec<[Complex64; 3]>,
-    /// The indices of the points in the outer edge.
-    edge: Vec<usize>,
-    plans: Vec<Plans>,
+    psi: Vec<Vec<Complex64>>,
+    /// `exp(−i W dt)` at each point, one vector per element `(a, b ≥ a)` in the
+    /// order (0, 0), (0, 1), …, (1, 1), ….
+    potential: Vec<Vec<Complex64>>,
+    lines: Vec<Line>,
     scratch: Vec<Complex64>,
-    transpose: Vec<Complex64>,
 }
 
 impl Wavepacket {
     /// `packet` on `axes`, under `model`, to be stepped by `dt`. Refused if the
-    /// initial packet already reaches the edge.
-    pub fn new<M: Diabatic>(
+    /// initial packet already reaches the edge, or, before anything is
+    /// allocated, if the grid is over [`MEMORY_CAP`].
+    pub fn new<M: Clone + Into<Lvc>>(
         model: &M,
         axes: &[Axis],
         packet: &Packet,
         dt: f64,
     ) -> Result<Wavepacket, Error> {
-        let dim = axes.len();
-        if dim != model.dim() || !(1..=2).contains(&dim) {
+        let model: Lvc = model.clone().into();
+        let (dim, n) = (axes.len(), model.states());
+        if dim != model.dim() || !(1..=MAX_AXES).contains(&dim) {
             return Err(Error::Dimension {
                 model: model.dim(),
                 grid: dim,
@@ -196,7 +251,7 @@ impl Wavepacket {
                 return Err(Error::Axis { axis: k });
             }
         }
-        if packet.state > 1
+        if packet.state >= n
             || packet.centre.len() != dim
             || packet.momentum.len() != dim
             || packet.alpha.len() != dim
@@ -207,134 +262,110 @@ impl Wavepacket {
         if !(dt > 0.0 && dt.is_finite()) {
             return Err(Error::Step { dt });
         }
+        let bytes = bytes(n, axes);
+        if bytes > MEMORY_CAP {
+            return Err(Error::Memory {
+                points: axes.iter().map(|a| a.n).collect(),
+                states: n,
+                bytes,
+            });
+        }
 
-        let mass = model.mass();
         let points: usize = axes.iter().map(|a| a.n).product();
-        let dv: f64 = axes.iter().map(Axis::spacing).product();
-        let coordinates = |index: usize| -> Vec<f64> {
-            match axes {
-                [a] => vec![a.point(index)],
-                [a, b] => vec![a.point(index / b.n), b.point(index % b.n)],
-                _ => unreachable!("dimension checked above"),
-            }
-        };
-
-        let mut w = Vec::with_capacity(points);
-        let mut vectors = Vec::with_capacity(points);
-        for index in 0..points {
-            let wr = model.w(&coordinates(index));
-            vectors.push(diagonalize(&wr).1);
-            w.push(wr);
-        }
-
-        // The initial state: the Gaussian times the aligned eigenvector of `state`.
-        let s = packet.state;
-        let centre_vector = diagonalize(&model.w(&packet.centre)).1;
-        let mut psi = [
-            vec![Complex64::new(0.0, 0.0); points],
-            vec![Complex64::new(0.0, 0.0); points],
-        ];
-        for index in 0..points {
-            let r = coordinates(index);
-            let mut exponent = Complex64::new(0.0, 0.0);
-            for (k, rk) in r.iter().enumerate() {
-                let u = rk - packet.centre[k];
-                exponent += Complex64::new(-packet.alpha[k] * u * u, packet.momentum[k] * u);
-            }
-            let g = exponent.exp();
-            let v = &vectors[index];
-            let dot = v[0][s] * centre_vector[0][s] + v[1][s] * centre_vector[1][s];
-            let sign = if dot < 0.0 { -1.0 } else { 1.0 };
-            psi[0][index] = g * (sign * v[0][s]);
-            psi[1][index] = g * (sign * v[1][s]);
-        }
-        let norm: f64 = psi.iter().flatten().map(Complex64::norm_sqr).sum::<f64>() * dv;
-        let scale = 1.0 / norm.sqrt();
-        for c in psi.iter_mut().flatten() {
-            *c *= scale;
-        }
-
-        let wavenumber2: Vec<Vec<f64>> = axes
-            .iter()
-            .map(|a| {
-                (0..a.n)
-                    .map(|j| {
-                        let k = a.wavenumber(j);
-                        k * k
-                    })
-                    .collect()
-            })
-            .collect();
-        let half_kinetic = (0..points)
-            .map(|index| {
-                let k2: f64 = match &wavenumber2[..] {
-                    [a] => a[index],
-                    [a, b] => a[index / b.len()] + b[index % b.len()],
-                    _ => unreachable!("dimension checked above"),
-                };
-                Complex64::new(0.0, -k2 * dt / (4.0 * mass)).exp()
-            })
-            .collect();
-        let potential = w.iter().map(|wr| potential_step(wr, dt)).collect();
-
-        let mut edge = Vec::new();
-        let band = |a: &Axis, j: usize| {
-            let nb = (EDGE_FRACTION * a.n as f64).ceil() as usize;
-            j < nb || j >= a.n - nb
-        };
-        for index in 0..points {
-            let outer = match axes {
-                [a] => band(a, index),
-                [a, b] => band(a, index / b.n) || band(b, index % b.n),
-                _ => unreachable!("dimension checked above"),
-            };
-            if outer {
-                edge.push(index);
-            }
-        }
+        let zeros = || vec![Complex64::new(0.0, 0.0); points];
+        let mut potential: Vec<_> = (0..n * (n + 1) / 2).map(|_| zeros()).collect();
+        blocks(&mut potential)
+            .into_par_iter()
+            .enumerate()
+            .for_each(|(block, mut u)| {
+                let mut r = vec![0.0; dim];
+                for i in 0..u[0].len() {
+                    coordinates(axes, block * BLOCK + i, &mut r);
+                    for (u, x) in u.iter_mut().zip(potential_step(&model.w(&r), n, dt)) {
+                        u[i] = x;
+                    }
+                }
+            });
 
         let mut planner = FftPlanner::new();
-        let plans: Vec<Plans> = axes
+        let lines = axes
             .iter()
-            .map(|a| Plans {
-                forward: planner.plan_fft_forward(a.n),
-                inverse: planner.plan_fft_inverse(a.n),
+            .zip(model.masses())
+            .map(|(a, m)| {
+                let wavenumber2: Vec<f64> = (0..a.n).map(|j| a.wavenumber(j).powi(2)).collect();
+                let phase = |dt: f64| {
+                    wavenumber2
+                        .iter()
+                        .map(|k2| Complex64::from_polar(1.0 / a.n as f64, -k2 * dt / (2.0 * m)))
+                        .collect()
+                };
+                Line {
+                    forward: planner.plan_fft_forward(a.n),
+                    inverse: planner.plan_fft_inverse(a.n),
+                    half: phase(0.5 * dt),
+                    whole: phase(dt),
+                    wavenumber2,
+                }
             })
             .collect();
-        let scratch_len = plans
-            .iter()
-            .flat_map(|p| {
-                [
-                    p.forward.get_inplace_scratch_len(),
-                    p.inverse.get_inplace_scratch_len(),
-                ]
-            })
-            .max()
-            .unwrap_or(0);
 
-        let packet = Wavepacket {
+        let mut out = Wavepacket {
             axes: axes.to_vec(),
-            mass,
+            packet: packet.clone(),
+            scale: 1.0,
             dt,
             time: 0.0,
-            dv,
-            psi,
-            w,
-            vectors,
-            wavenumber2,
-            half_kinetic,
+            dv: axes.iter().map(Axis::spacing).product(),
+            psi: (0..n).map(|_| zeros()).collect(),
             potential,
-            edge,
-            plans,
-            scratch: vec![Complex64::new(0.0, 0.0); scratch_len],
-            transpose: if dim == 2 {
-                vec![Complex64::new(0.0, 0.0); points]
-            } else {
-                Vec::new()
-            },
+            lines,
+            scratch: zeros(),
+            model,
         };
-        packet.check_edge()?;
-        Ok(packet)
+        let mut psi = std::mem::take(&mut out.psi);
+        let start = out.start();
+        blocks(&mut psi)
+            .into_par_iter()
+            .enumerate()
+            .for_each(|(block, mut psi)| {
+                let mut r = vec![0.0; dim];
+                for i in 0..psi[0].len() {
+                    coordinates(axes, block * BLOCK + i, &mut r);
+                    for (psi, x) in psi.iter_mut().zip(start(&r)) {
+                        psi[i] = x;
+                    }
+                }
+            });
+        drop(start);
+        out.psi = psi;
+        let norm = out.sum(1, |i, _, sums| {
+            sums[0] += out.psi.iter().map(|c| c[i].norm_sqr()).sum::<f64>();
+        });
+        out.scale = 1.0 / norm[0].sqrt();
+        let scale = out.scale;
+        for c in &mut out.psi {
+            c.par_iter_mut().for_each(|z| *z *= scale);
+        }
+        out.check_edge(0.0)?;
+        Ok(out)
+    }
+
+    /// The initial state's components at a point.
+    fn start(&self) -> impl Fn(&[f64]) -> Vec<Complex64> + Sync + '_ {
+        let (n, s) = (self.model.states(), self.packet.state);
+        let centre = decompose(&self.model.w(&self.packet.centre), n).1;
+        move |r| {
+            let mut exponent = Complex64::new(0.0, 0.0);
+            for (k, rk) in r.iter().enumerate() {
+                let u = rk - self.packet.centre[k];
+                let p = self.packet.momentum[k];
+                exponent += Complex64::new(-self.packet.alpha[k] * u * u, p * u);
+            }
+            let v = decompose(&self.model.w(r), n).1;
+            let dot: f64 = (0..n).map(|c| v[c * n + s] * centre[c * n + s]).sum();
+            let g = exponent.exp() * (self.scale * if dot < 0.0 { -1.0 } else { 1.0 });
+            (0..n).map(|c| g * v[c * n + s]).collect()
+        }
     }
 
     /// The current time; it starts at 0.
@@ -349,32 +380,26 @@ impl Wavepacket {
 
     /// The coordinates of point `index` (row-major).
     pub fn point(&self, index: usize) -> Vec<f64> {
-        match &self.axes[..] {
-            [a] => vec![a.point(index)],
-            [a, b] => vec![a.point(index / b.n), b.point(index % b.n)],
-            _ => unreachable!("dimension checked at construction"),
-        }
+        let mut r = vec![0.0; self.axes.len()];
+        coordinates(&self.axes, index, &mut r);
+        r
     }
 
     /// The diabatic components at each point, row-major.
-    pub fn components(&self) -> &[Vec<Complex64>; 2] {
+    pub fn components(&self) -> &[Vec<Complex64>] {
         &self.psi
     }
 
-    /// One Strang step, `T/2 · V · T/2`; refused if the packet then reaches the edge.
+    /// One Strang step, `T/2 · V · T/2`; refused if the packet reaches the edge
+    /// ([`Wavepacket::run_to`]).
     pub fn step(&mut self) -> Result<(), Error> {
-        self.kinetic_half();
-        for (index, u) in self.potential.iter().enumerate() {
-            let (a, b) = (self.psi[0][index], self.psi[1][index]);
-            self.psi[0][index] = u[0] * a + u[1] * b;
-            self.psi[1][index] = u[1] * a + u[2] * b;
-        }
-        self.kinetic_half();
-        self.time += self.dt;
-        self.check_edge()
+        self.advance(1)
     }
 
-    /// Steps to `time`, which must be a whole number of steps at or after the current time.
+    /// Steps to `time`, which must be a whole number of steps at or after the
+    /// current time. The edge is checked at every step's middle, where the
+    /// potential step acts, and at `time`; a packet that was refused there is
+    /// left mid-step and is good for nothing more.
     pub fn run_to(&mut self, time: f64) -> Result<(), Error> {
         let span = (time - self.time) / self.dt;
         let steps = span.round();
@@ -385,185 +410,354 @@ impl Wavepacket {
                 dt: self.dt,
             });
         }
-        let start = self.time;
-        for n in 1..=steps as usize {
-            self.step()?;
-            // Times as multiples of dt from the start, so a long run does not drift.
-            self.time = start + n as f64 * self.dt;
+        self.advance(steps as usize)
+    }
+
+    fn advance(&mut self, steps: usize) -> Result<(), Error> {
+        if steps == 0 {
+            return Ok(());
         }
-        Ok(())
+        // Times as multiples of dt from the start, so a long run does not drift.
+        let start = self.time;
+        self.kinetic(|line| &line.half);
+        for n in 1..=steps {
+            self.potential();
+            self.check_edge(start + (n as f64 - 0.5) * self.dt)?;
+            if n < steps {
+                self.kinetic(|line| &line.whole);
+            }
+        }
+        self.kinetic(|line| &line.half);
+        self.time = start + steps as f64 * self.dt;
+        self.check_edge(self.time)
     }
 
     /// The observables at the current time.
-    pub fn observe(&mut self) -> Snapshot {
-        let dim = self.axes.len();
-        let points = self.w.len();
-        let mut diabatic = [0.0; 2];
-        let mut adiabatic = [0.0; 2];
-        let mut potential = 0.0;
-        let mut first = vec![0.0; dim];
-        let mut second = vec![0.0; dim];
-        for index in 0..points {
-            let (a, b) = (self.psi[0][index], self.psi[1][index]);
-            let (pa, pb) = (a.norm_sqr(), b.norm_sqr());
-            diabatic[0] += pa;
-            diabatic[1] += pb;
-            let v = &self.vectors[index];
-            for (state, pop) in adiabatic.iter_mut().enumerate() {
-                *pop += (a * v[0][state] + b * v[1][state]).norm_sqr();
-            }
-            let w = &self.w[index];
-            potential += w[0][0] * pa + w[1][1] * pb + 2.0 * w[0][1] * (a.conj() * b).re;
-            let r = self.point(index);
-            for k in 0..dim {
-                first[k] += r[k] * (pa + pb);
-                second[k] += r[k] * r[k] * (pa + pb);
-            }
-        }
-        let norm = (diabatic[0] + diabatic[1]) * self.dv;
-
-        // ⟨p_k²⟩ by Parseval: Σ_r |ψ|² dV = (dV/N) Σ_k |ψ̃|².
-        let mut kinetic = vec![0.0; dim];
-        for c in 0..2 {
-            let mut buffer = self.psi[c].clone();
-            self.fft(&mut buffer, false);
-            for (index, z) in buffer.iter().enumerate() {
+    pub fn observe(&self) -> Snapshot {
+        let (dim, n) = (self.axes.len(), self.model.states());
+        // Per point: the N diabatic and N adiabatic populations, ⟨W⟩, r and r².
+        let sums = self.sum(2 * n + 1 + 2 * dim, |index, r, sums| {
+            let w = self.model.w(r);
+            let v = decompose(&w, n).1;
+            let mut density = 0.0;
+            for a in 0..n {
+                let z = self.psi[a][index];
                 let p = z.norm_sqr();
-                match &self.wavenumber2[..] {
-                    [a] => kinetic[0] += a[index] * p,
-                    [a, b] => {
-                        kinetic[0] += a[index / b.len()] * p;
-                        kinetic[1] += b[index % b.len()] * p;
-                    }
-                    _ => unreachable!("dimension checked at construction"),
+                density += p;
+                sums[a] += p;
+                sums[n + a] += self.on_state(index, &v, a);
+                sums[2 * n] += w[a * n + a] * p;
+                for b in a + 1..n {
+                    sums[2 * n] += 2.0 * w[a * n + b] * (z.conj() * self.psi[b][index]).re;
                 }
             }
-        }
-        let fft_scale = self.dv / points as f64 / (2.0 * self.mass);
-        for t in &mut kinetic {
-            *t *= fft_scale;
-        }
-
-        let mean: Vec<f64> = first.iter().map(|f| f * self.dv / norm).collect();
-        let variance = second
-            .iter()
-            .zip(&mean)
-            .map(|(s, m)| s * self.dv / norm - m * m)
-            .collect();
+            for (k, x) in r.iter().enumerate() {
+                sums[2 * n + 1 + k] += x * density;
+                sums[2 * n + 1 + dim + k] += x * x * density;
+            }
+        });
+        let diabatic = sums[..n].to_vec();
+        let norm: f64 = diabatic.iter().sum();
+        let kinetic: Vec<f64> = (0..dim).map(|k| self.kinetic_energy(k)).collect();
+        let (first, second) = sums[2 * n + 1..].split_at(dim);
+        let mean: Vec<f64> = first.iter().map(|f| f / norm).collect();
         Snapshot {
             time: self.time,
             norm,
-            energy: kinetic.iter().sum::<f64>() + potential * self.dv,
+            energy: kinetic.iter().sum::<f64>() + sums[2 * n],
             kinetic,
-            adiabatic: adiabatic.map(|p| p * self.dv),
-            diabatic: diabatic.map(|p| p * self.dv),
+            adiabatic: sums[n..2 * n].to_vec(),
+            diabatic,
+            variance: second
+                .iter()
+                .zip(&mean)
+                .map(|(s, m)| s / norm - m * m)
+                .collect(),
             mean,
-            variance,
         }
     }
 
+    /// The autocorrelation function `⟨ψ(0)|ψ(t)⟩` at the current time. The
+    /// initial state is made again point by point, not kept.
+    pub fn autocorrelation(&self) -> Complex64 {
+        let start = self.start();
+        let sums = self.sum(2, |index, r, sums| {
+            for (a, psi) in start(r).iter().zip(&self.psi) {
+                let z = a.conj() * psi[index];
+                sums[0] += z.re;
+                sums[1] += z.im;
+            }
+        });
+        Complex64::new(sums[0], sums[1])
+    }
+
     /// The density on adiabatic `state` at each point, `|c_I(r)ᵀ ψ(r)|²`, row-major.
+    ///
+    /// # Panics
+    ///
+    /// If the model has no such state.
     pub fn adiabatic_density(&self, state: usize) -> Vec<f64> {
-        self.vectors
-            .iter()
-            .enumerate()
-            .map(|(index, v)| {
-                (self.psi[0][index] * v[0][state] + self.psi[1][index] * v[1][state]).norm_sqr()
+        let n = self.model.states();
+        assert!(state < n, "state {state} of {n}");
+        (0..self.scratch.len())
+            .into_par_iter()
+            .map(|index| {
+                let v = decompose(&self.model.w(&self.point(index)), n).1;
+                self.on_state(index, &v, state)
             })
             .collect()
     }
 
-    fn check_edge(&self) -> Result<(), Error> {
-        let population: f64 = self
-            .edge
-            .iter()
-            .map(|&i| self.psi[0][i].norm_sqr() + self.psi[1][i].norm_sqr())
-            .sum::<f64>()
-            * self.dv;
-        if population > EDGE_POPULATION {
-            Err(Error::Edge {
-                time: self.time,
-                population,
+    /// `|c_Iᵀ ψ|²` at point `index`, whose eigenvectors are `v`.
+    fn on_state(&self, index: usize, v: &[f64], state: usize) -> f64 {
+        let n = self.psi.len();
+        (0..n)
+            .map(|c| self.psi[c][index] * v[c * n + state])
+            .sum::<Complex64>()
+            .norm_sqr()
+    }
+
+    /// `Σ_r f dV` for `terms` functions at once, `f` adding a point's to its sums.
+    fn sum<F>(&self, terms: usize, f: F) -> Vec<f64>
+    where
+        F: Fn(usize, &[f64], &mut [f64]) + Sync,
+    {
+        let points = self.scratch.len();
+        let blocks: Vec<Vec<f64>> = (0..points.div_ceil(BLOCK))
+            .into_par_iter()
+            .map(|block| {
+                let (mut sums, mut r) = (vec![0.0; terms], vec![0.0; self.axes.len()]);
+                for index in block * BLOCK..points.min((block + 1) * BLOCK) {
+                    coordinates(&self.axes, index, &mut r);
+                    f(index, &r, &mut sums);
+                }
+                sums
             })
+            .collect();
+        (0..terms)
+            .map(|t| blocks.iter().map(|b| b[t]).sum::<f64>() * self.dv)
+            .collect()
+    }
+
+    /// Refuses, as of `time`, a packet with too much population in the edge.
+    fn check_edge(&self, time: f64) -> Result<(), Error> {
+        let bands: Vec<Range<usize>> = self
+            .axes
+            .iter()
+            .map(|a| {
+                let outer = (EDGE_FRACTION * a.n as f64).ceil() as usize;
+                outer..a.n - outer
+            })
+            .collect();
+        let (last, rest) = bands.split_last().expect("at least one axis");
+        let row = self.axes[rest.len()].n;
+        let rows: Vec<f64> = (0..self.scratch.len() / row)
+            .into_par_iter()
+            .with_min_len(BLOCK.div_ceil(row))
+            .map(|i| {
+                let mut index = i;
+                let mut inside = true;
+                for (a, band) in self.axes.iter().zip(rest).rev() {
+                    inside &= band.contains(&(index % a.n));
+                    index /= a.n;
+                }
+                self.psi
+                    .iter()
+                    .map(|c| {
+                        let c = &c[i * row..(i + 1) * row];
+                        let outer = if inside {
+                            [&c[..last.start], &c[last.end..]]
+                        } else {
+                            [c, &[]]
+                        };
+                        outer
+                            .iter()
+                            .flat_map(|c| c.iter())
+                            .map(Complex64::norm_sqr)
+                            .sum::<f64>()
+                    })
+                    .sum()
+            })
+            .collect();
+        let population = rows.iter().sum::<f64>() * self.dv;
+        if population > EDGE_POPULATION {
+            Err(Error::Edge { time, population })
         } else {
             Ok(())
         }
     }
 
-    fn kinetic_half(&mut self) {
-        let points = self.w.len() as f64;
-        for c in 0..2 {
-            let mut buffer = std::mem::take(&mut self.psi[c]);
-            self.fft(&mut buffer, false);
-            for (z, f) in buffer.iter_mut().zip(&self.half_kinetic) {
-                *z *= f;
+    /// The potential step: `ψ_a ← Σ_b U_ab ψ_b` at each point.
+    fn potential(&mut self) {
+        let n = self.psi.len();
+        let potential = &self.potential;
+        blocks(&mut self.psi)
+            .into_par_iter()
+            .enumerate()
+            .for_each_init(
+                || vec![vec![Complex64::new(0.0, 0.0); BLOCK]; n],
+                |old, (block, mut psi)| {
+                    let len = psi[0].len();
+                    for (old, psi) in old.iter_mut().zip(&mut psi) {
+                        old[..len].copy_from_slice(psi);
+                        psi.fill(Complex64::new(0.0, 0.0));
+                    }
+                    let mut elements = potential.iter();
+                    for a in 0..n {
+                        for b in a..n {
+                            let u = elements.next().expect("n(n + 1)/2 elements");
+                            let u = &u[block * BLOCK..block * BLOCK + len];
+                            add_product(psi[a], u, &old[b]);
+                            if b > a {
+                                add_product(psi[b], u, &old[a]);
+                            }
+                        }
+                    }
+                },
+            );
+    }
+
+    /// A kinetic step: along each axis in turn, every line's FFT, `phase` and
+    /// the inverse. A pass moves the axis it works on from first to last, so
+    /// that its lines are contiguous; one pass per axis restores the order.
+    fn kinetic(&mut self, phase: impl Fn(&Line) -> &Vec<Complex64>) {
+        for psi in &mut self.psi {
+            for line in &self.lines {
+                let phase = phase(line);
+                let n = phase.len();
+                let (from, to) = (&*psi, &mut self.scratch);
+                to.par_chunks_mut(LINES * n).enumerate().for_each_init(
+                    || line.scratch(),
+                    |scratch, (task, lines)| {
+                        gather(from, n, task * LINES, lines);
+                        line.forward.process_with_scratch(lines, scratch);
+                        for z in lines.chunks_exact_mut(n) {
+                            for (z, f) in z.iter_mut().zip(phase) {
+                                *z *= f;
+                            }
+                        }
+                        line.inverse.process_with_scratch(lines, scratch);
+                    },
+                );
+                std::mem::swap(psi, &mut self.scratch);
             }
-            self.fft(&mut buffer, true);
-            for z in &mut buffer {
-                *z /= points;
-            }
-            self.psi[c] = buffer;
         }
     }
 
-    /// The unnormalized FFT over every axis, in place.
-    fn fft(&mut self, buffer: &mut [Complex64], inverse: bool) {
-        let pick = |p: &Plans| {
-            if inverse {
-                Arc::clone(&p.inverse)
-            } else {
-                Arc::clone(&p.forward)
-            }
-        };
-        match &self.axes[..] {
-            [_] => pick(&self.plans[0]).process_with_scratch(buffer, &mut self.scratch),
-            [a, b] => {
-                // Rows (y, contiguous), then columns (x) through a transpose.
-                pick(&self.plans[1]).process_with_scratch(buffer, &mut self.scratch);
-                let (nx, ny) = (a.n, b.n);
-                for i in 0..nx {
-                    for j in 0..ny {
-                        self.transpose[j * nx + i] = buffer[i * ny + j];
-                    }
-                }
-                pick(&self.plans[0]).process_with_scratch(&mut self.transpose, &mut self.scratch);
-                for i in 0..nx {
-                    for j in 0..ny {
-                        buffer[i * ny + j] = self.transpose[j * nx + i];
-                    }
-                }
-            }
-            _ => unreachable!("dimension checked at construction"),
+    /// `⟨ψ|p_k²/2m_k|ψ⟩` by Parseval along the axis: `Σ_r |ψ|² = Σ_k |ψ̃|² / n`.
+    fn kinetic_energy(&self, axis: usize) -> f64 {
+        let line = &self.lines[axis];
+        let n = self.axes[axis].n;
+        // The axes after this one, and the points one step along it skips.
+        let stride: usize = self.axes[axis + 1..].iter().map(|a| a.n).product();
+        let per_slab = stride.div_ceil(LINES);
+        let slabs = self.scratch.len() / (stride * n);
+        let mut total = 0.0;
+        for psi in &self.psi {
+            let tasks: Vec<f64> = (0..slabs * per_slab)
+                .into_par_iter()
+                .map_init(
+                    || (line.scratch(), vec![Complex64::new(0.0, 0.0); LINES * n]),
+                    |(scratch, lines), task| {
+                        let slab = task / per_slab;
+                        let from = &psi[slab * stride * n..(slab + 1) * stride * n];
+                        let first = task % per_slab * LINES;
+                        let lines = &mut lines[..LINES.min(stride - first) * n];
+                        gather(from, n, first, lines);
+                        line.forward.process_with_scratch(lines, scratch);
+                        lines
+                            .chunks_exact(n)
+                            .flat_map(|z| z.iter().zip(&line.wavenumber2))
+                            .map(|(z, k2)| k2 * z.norm_sqr())
+                            .sum()
+                    },
+                )
+                .collect();
+            total += tasks.iter().sum::<f64>();
+        }
+        total * self.dv / (n as f64 * 2.0 * self.model.masses()[axis])
+    }
+}
+
+impl Line {
+    fn scratch(&self) -> Vec<Complex64> {
+        let len = self
+            .forward
+            .get_inplace_scratch_len()
+            .max(self.inverse.get_inplace_scratch_len());
+        vec![Complex64::new(0.0, 0.0); len]
+    }
+}
+
+/// The lines `first`, `first + 1`, … along the first axis, of `n` points, of
+/// the row-major `from`, each contiguous in `lines`.
+fn gather(from: &[Complex64], n: usize, first: usize, lines: &mut [Complex64]) {
+    let count = lines.len() / n;
+    for (j, row) in from.chunks_exact(from.len() / n).enumerate() {
+        for (i, x) in row[first..first + count].iter().enumerate() {
+            lines[i * n + j] = *x;
         }
     }
 }
 
-/// `exp(−i W dt)` of a real symmetric 2×2 `W` in closed form, `[u00, u01, u11]`.
-///
-/// With `W = a·1 + h σz + c σx` and `ρ = √(h² + c²)`,
-/// `exp(−i W dt) = e^{−i a dt} (cos ρdt · 1 − i sin(ρdt)/ρ · (h σz + c σx))`.
-fn potential_step(w: &Mat2, dt: f64) -> [Complex64; 3] {
-    let a = 0.5 * (w[0][0] + w[1][1]);
-    let h = 0.5 * (w[0][0] - w[1][1]);
-    let c = w[0][1];
-    let rho = h.hypot(c);
-    let cos = (rho * dt).cos();
-    // sin(ρ dt)/ρ, which tends to dt as ρ → 0.
-    let sinc = if rho * dt < 1e-8 {
-        dt
-    } else {
-        (rho * dt).sin() / rho
-    };
-    let phase = Complex64::new(0.0, -a * dt).exp();
-    [
-        phase * Complex64::new(cos, -sinc * h),
-        phase * Complex64::new(0.0, -sinc * c),
-        phase * Complex64::new(cos, sinc * h),
-    ]
+/// `to ← to + u x`, element by element.
+fn add_product(to: &mut [Complex64], u: &[Complex64], x: &[Complex64]) {
+    for ((to, u), x) in to.iter_mut().zip(u).zip(x) {
+        *to += u * x;
+    }
+}
+
+/// Every vector's `i`-th block of [`BLOCK`] points together, for each i.
+fn blocks(vectors: &mut [Vec<Complex64>]) -> Vec<Vec<&mut [Complex64]>> {
+    let mut out = vec![];
+    for vector in vectors {
+        for (i, block) in vector.chunks_mut(BLOCK).enumerate() {
+            if i == out.len() {
+                out.push(vec![]);
+            }
+            out[i].push(block);
+        }
+    }
+    out
+}
+
+/// The coordinates of point `index` (row-major) of `axes`.
+fn coordinates(axes: &[Axis], mut index: usize, r: &mut [f64]) {
+    for (r, a) in r.iter_mut().zip(axes).rev() {
+        *r = a.point(index % a.n);
+        index /= a.n;
+    }
+}
+
+/// The energies, ascending, and the eigenvectors, row-major with states as
+/// columns, of the N × N `w`: for two states the closed form [`diagonalize`],
+/// whose choice at a degenerate point the grid's populations keep, for more a
+/// cyclic Jacobi.
+fn decompose(w: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+    match *w {
+        [a, b, c, d] => {
+            let (e, v) = diagonalize(&[[a, b], [c, d]]);
+            (e.to_vec(), v.concat())
+        }
+        _ => jacobi(w.to_vec(), n),
+    }
+}
+
+/// `exp(−i W dt) = Σ_I c_I exp(−i E_I dt) c_Iᵀ` of a real symmetric N × N `w`:
+/// its elements `(a, b ≥ a)`, row by row.
+fn potential_step(w: &[f64], n: usize, dt: f64) -> impl Iterator<Item = Complex64> {
+    let (e, v) = decompose(w, n);
+    let phases: Vec<Complex64> = e.iter().map(|e| Complex64::cis(-e * dt)).collect();
+    (0..n)
+        .flat_map(move |a| (a..n).map(move |b| (a, b)))
+        .map(move |(a, b)| {
+            let terms = phases.iter().enumerate();
+            terms.map(|(i, p)| p * (v[a * n + i] * v[b * n + i])).sum()
+        })
 }
 
 /// Runs `packet` from t = 0 and reports at each of `times` (ascending, whole numbers of `dt`).
-pub fn run<M: Diabatic>(
+pub fn run<M: Clone + Into<Lvc>>(
     model: &M,
     axes: &[Axis],
     packet: &Packet,
@@ -776,7 +970,7 @@ mod tests {
         };
         let times: Vec<f64> = (0..=8).map(|i| 100.0 * i as f64).collect();
         let snaps = run(&cut, &[CUT_AXIS], &cut_packet(), 1.0, &times).unwrap();
-        let d0 = snaps[0].diabatic;
+        let d0 = snaps[0].diabatic.clone();
         // At x < 0 the upper state of the uncoupled cut is diabat 1.
         assert!(d0[1] > 1.0 - 1e-6, "{d0:?}");
         for s in &snaps {
@@ -825,7 +1019,8 @@ mod tests {
     /// state's sign jump, on the ray x > 0, y = 0, sits where the density is
     /// below e⁻¹⁶): norm within 1e-10 (as on the cut) and energy within
     /// [`strang_bar`]; the populations sum to the norm, and the lower-state
-    /// density sums to the lower population.
+    /// density sums to the lower population. At the end that is the two-state
+    /// grid's, as [`populations_are_the_two_state_grids`] has it.
     #[test]
     fn cone_passage_conserves_norm_and_energy() {
         let cone = Cone::STANDARD;
@@ -863,25 +1058,339 @@ mod tests {
             let lower: f64 = wp.adiabatic_density(0).iter().sum::<f64>() * dv;
             assert!((lower - s.adiabatic[0]).abs() < 1e-12);
         }
+        let error = (wp.observe().adiabatic[0] - 0.4966195998637701).abs();
+        println!("cone, offset 0.5: {error:e}");
+        assert!(error < 1e-10, "{error:e}");
     }
 
-    /// The closed-form potential step is `exp(−i W dt)`: unitary, and its
-    /// eigenvalues are `exp(−i E_I dt)` on the model's eigenvectors (1e-14, rounding).
+    /// The potential step's elements are `exp(−i W dt)`'s, against its power
+    /// series to 30 terms (`‖W dt‖ < 0.2`, so the rest is under 1e-40), for two
+    /// states, for three, and where all are degenerate. Bar 1e-14, rounding.
     #[test]
     fn potential_step_is_the_exponential() {
-        let w: Mat2 = [[0.03, 0.007], [0.007, -0.01]];
         let dt = 3.0;
-        let u = potential_step(&w, dt);
-        let (e, v) = diagonalize(&w);
-        for state in 0..2 {
-            let (a, b) = (v[0][state], v[1][state]);
-            let ua = u[0] * a + u[1] * b;
-            let ub = u[1] * a + u[2] * b;
-            let phase = Complex64::new(0.0, -e[state] * dt).exp();
-            assert!((ua - phase * a).norm() < 1e-14 && (ub - phase * b).norm() < 1e-14);
+        for (n, w) in [
+            (2, vec![0.03, 0.007, 0.007, -0.01]),
+            (2, vec![0.02, 0.0, 0.0, 0.02]),
+            (
+                3,
+                vec![0.03, 0.007, 0.0, 0.007, -0.01, 0.02, 0.0, 0.02, 0.01],
+            ),
+            (3, vec![0.02, 0.0, 0.0, 0.0, 0.02, 0.0, 0.0, 0.0, 0.02]),
+        ] {
+            let mut term: Vec<Complex64> = (0..n * n)
+                .map(|i| Complex64::from(if i % (n + 1) == 0 { 1.0 } else { 0.0 }))
+                .collect();
+            let mut series = term.clone();
+            for k in 1..=30 {
+                term = (0..n * n)
+                    .map(|i| {
+                        let w = (0..n).map(|m| term[i / n * n + m] * w[m * n + i % n]);
+                        w.sum::<Complex64>() * Complex64::new(0.0, -dt / k as f64)
+                    })
+                    .collect();
+                for (s, t) in series.iter_mut().zip(&term) {
+                    *s += t;
+                }
+            }
+            let want = (0..n).flat_map(|a| (a..n).map(move |b| a * n + b));
+            let step: Vec<Complex64> = potential_step(&w, n, dt).collect();
+            assert_eq!(step.len(), n * (n + 1) / 2);
+            for (u, i) in step.iter().zip(want) {
+                assert!((u - series[i]).norm() < 1e-14, "{w:?}: {u} {}", series[i]);
+            }
         }
-        let zero = potential_step(&[[0.02, 0.0], [0.0, 0.02]], dt);
+        // At a degenerate point it is a phase, to 1e-15.
+        let zero: Vec<Complex64> = potential_step(&[0.02, 0.0, 0.0, 0.02], 2, dt).collect();
         assert!((zero[0] - Complex64::new(0.0, -0.06).exp()).norm() < 1e-15);
         assert!(zero[1].norm() < 1e-15);
+    }
+
+    /// The lower-state populations are those the two-state grid of one or two
+    /// axes gave before it took an `Lvc` (at 716dcd8, printed in full), within
+    /// #6224's 1e-10: both cuts at t = 900, and the cone at t = 500 straight
+    /// through the intersection, which is one of its points
+    /// ([`cone_passage_conserves_norm_and_energy`] holds it at an offset).
+    #[test]
+    fn populations_are_the_two_state_grids() {
+        for (cut, want) in [
+            (Cut::WIDE, 0.5149003191799758),
+            (Cut::NARROW, 0.9737609884644857),
+        ] {
+            let s = &run(&cut, &[CUT_AXIS], &cut_packet(), 1.0, &[900.0]).unwrap()[0];
+            let error = (s.adiabatic[0] - want).abs();
+            println!("{cut:?}: {error:e}");
+            assert!(error < 1e-10, "{cut:?}: {}", s.adiabatic[0]);
+        }
+        let axis = |half: f64, n| Axis {
+            min: -half,
+            max: half,
+            n,
+        };
+        let packet = Packet {
+            state: 1,
+            centre: vec![-4.0, 0.0],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let axes = [axis(10.0, 240), axis(6.0, 64)];
+        let s = &run(&Cone::STANDARD, &axes, &packet, 2.0, &[500.0]).unwrap()[0];
+        let error = (s.adiabatic[0] - 0.5798417446325315).abs();
+        println!("cone: {error:e}");
+        assert!(error < 1e-10, "cone: {}", s.adiabatic[0]);
+    }
+
+    /// The wide cut with a third state 1 hartree above and uncoupled is the
+    /// wide cut, through the N-state eigensolver: #6224's 1e-10 again.
+    #[test]
+    fn an_uncoupled_third_state_changes_nothing() {
+        let two = Lvc::from(Cut::WIDE);
+        let widen = |m: &[f64], last: f64| {
+            vec![
+                vec![m[0], m[1], 0.0],
+                vec![m[2], m[3], 0.0],
+                vec![0.0, 0.0, last],
+            ]
+        };
+        let three = Lvc::new(
+            two.masses().to_vec(),
+            &[two.k().to_vec()],
+            &widen(two.w0(), 1.0),
+            &[widen(&two.w1()[0], 0.0)],
+        )
+        .unwrap();
+        let s = &run(&three, &[CUT_AXIS], &cut_packet(), 1.0, &[900.0]).unwrap()[0];
+        assert!((s.adiabatic[0] - 0.5149003191799758).abs() < 1e-10);
+        assert!(s.adiabatic[2] < 1e-20, "{:?}", s.adiabatic);
+    }
+
+    /// Harmonic oscillators of masses `1/ω_k` and force constants `ω_k` on one
+    /// state: `D` coordinates that do not couple, in the units of `ω_0`.
+    fn oscillators(omegas: &[f64]) -> Lvc {
+        let k: Vec<Vec<f64>> = (0..omegas.len())
+            .map(|i| {
+                let mut row = vec![0.0; omegas.len()];
+                row[i] = omegas[i];
+                row
+            })
+            .collect();
+        Lvc::new(
+            omegas.iter().map(|w| 1.0 / w).collect(),
+            &k,
+            &[vec![0.0]],
+            &vec![vec![vec![0.0]]; omegas.len()],
+        )
+        .unwrap()
+    }
+
+    /// Three and four oscillators of different masses, their frequencies whole
+    /// multiples `j_k` of ω, come back to their start, times `(−1)^Σj_k`, after
+    /// one period `T = 2π/ω`, within the splitting error.
+    ///
+    /// A Strang step of an oscillator is exactly one of another, of frequency
+    /// `ω̃ = (2/dt) asin(ω dt/2)`, so after T coordinate k is `δ_k = (ω̃_k − ω_k) T`
+    /// ahead, and the distance `‖ψ(T) ∓ ψ(0)‖` is that of `Σ_k δ_k (n_k + ½)`:
+    /// for a coherent state of `n̄_k` quanta, `√((Σ δ_k (n̄_k + ½))² + Σ δ_k² n̄_k)`.
+    /// The oscillators' own states differ from the grid's by a squeeze of
+    /// `(ω_k dt)²/16`, 1e-2 at 32 steps of the fastest, which enters squared; 1 %
+    /// is the bar. `δ_k` falls 4 times per halving of
+    /// `dt`, to 2 % for the asin's next order. The norm stays within 1e-10.
+    #[test]
+    fn oscillators_return_after_one_period() {
+        // ±5.33 bohr at 18 points: p to ±5.3, and the packet (σ = 0.71, a
+        // centre within 0.4) is six σ inside the edge band and Nyquist.
+        let axis = Axis {
+            min: -5.33,
+            max: 5.33,
+            n: 18,
+        };
+        let omega = 0.01;
+        let period = std::f64::consts::TAU / omega;
+        for multiples in [&[1.0, 2.0, 1.0][..], &[1.0, 2.0, 1.0, 2.0]] {
+            let dim = multiples.len();
+            let omegas: Vec<f64> = multiples.iter().map(|j| j * omega).collect();
+            let packet = Packet {
+                state: 0,
+                centre: vec![0.3; dim],
+                momentum: vec![0.2; dim],
+                alpha: vec![0.5; dim],
+            };
+            let quanta = 0.5 * (0.3_f64.powi(2) + 0.2_f64.powi(2));
+            let sign = if multiples.iter().sum::<f64>() % 2.0 == 0.0 {
+                1.0
+            } else {
+                -1.0
+            };
+            let mut distances = vec![];
+            for steps in [32, 64] {
+                let dt = period / steps as f64;
+                let mut w =
+                    Wavepacket::new(&oscillators(&omegas), &vec![axis; dim], &packet, dt).unwrap();
+                assert!((w.autocorrelation() - 1.0).norm() < 1e-12);
+                w.run_to(period).unwrap();
+                let s = w.observe();
+                assert!((s.norm - 1.0).abs() < 1e-10, "norm {}", s.norm);
+                let distance = (2.0 - 2.0 * sign * w.autocorrelation().re).sqrt();
+                let (mut linear, mut spread) = (0.0, 0.0);
+                for w in &omegas {
+                    let delta = ((2.0 / dt) * (0.5 * w * dt).asin() - w) * period;
+                    linear += delta * (quanta + 0.5);
+                    spread += delta * delta * quanta;
+                }
+                let want = (linear * linear + spread).sqrt();
+                println!("D = {dim}, {steps} steps: {distance:.4e} against {want:.4e}");
+                assert!((distance - want).abs() < 0.01 * want);
+                distances.push(distance);
+            }
+            let ratio = distances[0] / distances[1];
+            println!("D = {dim}: ratio {ratio:.4}");
+            assert!((ratio - 4.0).abs() < 0.08, "{ratio}");
+        }
+    }
+
+    /// A light packet crossing coupled states in `x`, with an oscillator on each
+    /// other axis: the model, the axes and the packet of `x` at place `at` of `dim`.
+    fn crossing(states: usize, dim: usize, at: usize) -> (Lvc, Vec<Axis>, Packet) {
+        // The oscillators' packets are their own ground state displaced.
+        let bath = Axis {
+            min: -4.0,
+            max: 4.0,
+            n: 16,
+        };
+        let mut axes = vec![bath; dim];
+        axes[at] = Axis {
+            min: -12.0,
+            max: 12.0,
+            n: 80,
+        };
+        let mut packet = Packet {
+            state: 1,
+            centre: vec![0.2; dim],
+            momentum: vec![0.1; dim],
+            alpha: vec![1.0; dim],
+        };
+        (packet.centre[at], packet.momentum[at], packet.alpha[at]) = (-3.0, 5.0, 0.5);
+        // Each axis at its own frequency and mass, `m ω = 2`.
+        let omega = |i: usize| 0.01 * (1 + i) as f64;
+        let masses = (0..dim)
+            .map(|i| if i == at { 50.0 } else { 2.0 / omega(i) })
+            .collect();
+        let mut k = vec![vec![0.0; dim]; dim];
+        for (i, row) in k.iter_mut().enumerate() {
+            row[i] = if i == at { 0.0 } else { 2.0 * omega(i) };
+        }
+        let zero = vec![vec![0.0; states]; states];
+        let mut w0 = zero.clone();
+        for i in 1..states {
+            w0[i][i - 1] = 0.02;
+            w0[i - 1][i] = 0.02;
+        }
+        let mut slope = zero.clone();
+        (slope[0][0], slope[1][1]) = (0.02, -0.02);
+        let mut w1 = vec![zero; dim];
+        w1[at] = slope;
+        (Lvc::new(masses, &k, &w0, &w1).unwrap(), axes, packet)
+    }
+
+    /// The crossing beside two and three oscillators is the crossing alone: the
+    /// Hamiltonian is a sum over the axes and so is each step's splitting, so on
+    /// the grid itself the populations are the one-axis run's, each axis's
+    /// moments its own, the energy the sum and the autocorrelation the product
+    /// of the axes' alone. Bar 1e-10, rounding, and #6224's for the norm.
+    #[test]
+    fn uncoupled_axes_factor_out() {
+        let (dt, t) = (4.0, 48.0);
+        for (states, dim, at) in [(3, 3, 1), (2, 4, 2)] {
+            let (model, axes, packet) = crossing(states, dim, at);
+            let mut w = Wavepacket::new(&model, &axes, &packet, dt).unwrap();
+            w.run_to(t).unwrap();
+            let s = w.observe();
+            let (mut energy, mut overlap) = (0.0, Complex64::from(1.0));
+            for (k, axis) in axes.iter().enumerate() {
+                let (alone, mut one) = if k == at {
+                    let (x, _, _) = crossing(states, 1, 0);
+                    (x, packet.clone())
+                } else {
+                    // `m ω = 2`, so `K = 4/m`.
+                    let m = model.masses()[k];
+                    let zero = [vec![0.0]];
+                    let one = Lvc::new(vec![m], &[vec![4.0 / m]], &zero, &[zero.to_vec()]);
+                    (one.unwrap(), packet.clone())
+                };
+                one.state = if k == at { 1 } else { 0 };
+                (one.centre, one.momentum, one.alpha) = (
+                    vec![packet.centre[k]],
+                    vec![packet.momentum[k]],
+                    vec![packet.alpha[k]],
+                );
+                let mut one = Wavepacket::new(&alone, &[*axis], &one, dt).unwrap();
+                one.run_to(t).unwrap();
+                let o = one.observe();
+                energy += o.energy;
+                overlap *= one.autocorrelation();
+                assert!((s.mean[k] - o.mean[0]).abs() < 1e-10);
+                assert!((s.variance[k] - o.variance[0]).abs() < 1e-10);
+                assert!((s.kinetic[k] - o.kinetic[0]).abs() < 1e-10);
+                if k == at {
+                    println!("{states} states, {dim} axes: {:?}", o.adiabatic);
+                    assert!(o.adiabatic.iter().all(|&p| p > 1e-2));
+                    let pairs = s.adiabatic.iter().chain(&s.diabatic);
+                    for (a, b) in pairs.zip(o.adiabatic.iter().chain(&o.diabatic)) {
+                        assert!((a - b).abs() < 1e-10, "{a} against {b}");
+                    }
+                }
+            }
+            assert!((s.norm - 1.0).abs() < 1e-10);
+            assert!((s.energy - energy).abs() < 1e-10);
+            let c = w.autocorrelation();
+            assert!((c - overlap).norm() < 1e-10, "{c} against {overlap}");
+        }
+    }
+
+    /// The wavepacket and everything read from it are the same to the bit on one
+    /// thread and on four.
+    #[test]
+    fn a_run_is_independent_of_the_thread_count() {
+        let (model, axes, packet) = crossing(3, 3, 1);
+        let go = |threads| {
+            crate::run::pool(threads).install(|| {
+                let mut w = Wavepacket::new(&model, &axes, &packet, 2.0).unwrap();
+                w.run_to(20.0).unwrap();
+                let density = w.adiabatic_density(1);
+                (w.observe(), w.autocorrelation(), density, w.psi)
+            })
+        };
+        assert!(go(1) == go(4));
+    }
+
+    /// The memory is counted, and a grid over the cap refused with its size
+    /// before it is allocated: 128⁴ points on three states would be 40 GiB.
+    #[test]
+    fn a_grid_over_the_memory_cap_is_refused() {
+        let grid = |n| {
+            vec![
+                Axis {
+                    min: -4.0,
+                    max: 4.0,
+                    n,
+                };
+                4
+            ]
+        };
+        // Three components, a scratch and six elements, 16 bytes each.
+        assert_eq!(bytes(3, &grid(32)), 32_u128.pow(4) * 160);
+        assert!(bytes(3, &grid(usize::MAX)) > MEMORY_CAP);
+        let (model, _, packet) = crossing(3, 4, 0);
+        let refused = Wavepacket::new(&model, &grid(128), &packet, 1.0).err();
+        let error = Error::Memory {
+            points: vec![128; 4],
+            states: 3,
+            bytes: 128_u128.pow(4) * 160,
+        };
+        assert_eq!(refused.as_ref(), Some(&error));
+        assert_eq!(
+            error.to_string(),
+            "a grid of [128, 128, 128, 128] points on 3 states takes 40.0 GiB, over the cap of 4.0"
+        );
     }
 }
