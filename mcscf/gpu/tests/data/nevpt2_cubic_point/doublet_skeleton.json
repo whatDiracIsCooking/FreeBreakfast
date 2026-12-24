@@ -1,0 +1,242 @@
+{
+  "guard": {
+    "adjoint_pc": [
+      -0.05948981221019492
+    ],
+    "adjoint_sc": [
+      -0.06387052632241114
+    ],
+    "relaxed_pc": [
+      -74.66970022576007
+    ],
+    "relaxed_sc": [
+      -74.66970022576196
+    ],
+    "root_pc": [
+      -74.66970022576103
+    ],
+    "root_sc": [
+      -74.669700225761
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic/directional.json": "22b98ee3f633ac8c5000643b4f6f7167bedf1c0b41bd603a89bb9ebb7600dfad",
+    "tests/data/nevpt2_cubic_point/doublet_point.json": "9287fcbc5aabfcfa4a6cd6adc49e0b0c2deb678bf99c294df635c8e0c4c4b82c",
+    "tests/data/nevpt2_cubic_point/doublet_skeleton_adjoint_pc.npy": "58091b3b9fd4335de74a7a53d35ea57f408741b4a8c8e019c43480b62f73f807",
+    "tests/data/nevpt2_cubic_point/doublet_skeleton_adjoint_sc.npy": "4a66e5b8c085b07cf39434a6ae34b17876a8689bfcaa9d5c3b7b7e7267885769",
+    "tests/data/nevpt2_cubic_point/doublet_skeleton_relaxed_moved_pc.npy": "ce2f29143e6a5a89c405a2d6d70be11be86ab7b30aed421782405d10965e74d4",
+    "tests/data/nevpt2_cubic_point/doublet_skeleton_relaxed_moved_sc.npy": "12978645e43cf7efcb5fb76970aeae1dfaf76dcb0e9ff5e67bc19eb249127e8e",
+    "tests/data/nevpt2_cubic_point/doublet_skeleton_relaxed_pc.npy": "723d312680b7fb6c931623bb5453d4874325f9cb22738d4408275ed084c7ed22",
+    "tests/data/nevpt2_cubic_point/doublet_skeleton_relaxed_sc.npy": "5ad0e028c09e2cf106bd1e03e80aabb73f300f1a8927de452028e0dc427529f0",
+    "tests/data/nevpt2_cubic_point/doublet_skeleton_root_moved_pc.npy": "316f87209894b27a2f4a6455fe8a2303a0233d4aad740158553b6f528baf6925",
+    "tests/data/nevpt2_cubic_point/doublet_skeleton_root_moved_sc.npy": "72e78b5720c38c6a23f4702e52be139cec0c85239dec22e6952122af27be14a6",
+    "tests/data/nevpt2_cubic_point/doublet_skeleton_root_pc.npy": "e24e3380e9528f8c1ab1a5927333b77b91aefd2e32bdc99936391b1de75d1ddb",
+    "tests/data/nevpt2_cubic_point/doublet_skeleton_root_sc.npy": "38328827c810c7a3d632d31b1c606fd4772b9c03ad6d2e7da72734310a8ee12b"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_doublet_skeleton_device::writes_the_difference_references --test-threads=1",
+    "revision": "c91d7f882ed0-dirty"
+  },
+  "record": {
+    "adjoint_pc": {
+      "h": 0.000244140625,
+      "resolved": 3,
+      "sigma": 5.38546092087575e-15,
+      "visible": 5,
+      "worst_ratio": 3.928982065766546
+    },
+    "adjoint_sc": {
+      "h": 0.000244140625,
+      "resolved": 4,
+      "sigma": 5.793685183088692e-15,
+      "visible": 5,
+      "worst_ratio": 4.163243608152118
+    },
+    "directions_pc": {
+      "gradient_over_its_bar": 0.5184550961561322,
+      "lines": [
+        [
+          0.19910436699539688,
+          0.37866328555843287,
+          0.28930860335533304,
+          -0.4514896232940913,
+          0.48107272764700404,
+          -0.2203784247136176,
+          -0.3644971098689384,
+          -0.33267060837764745,
+          -0.07683568929640645
+        ],
+        [
+          -0.10260349790407734,
+          -0.39773049943717925,
+          0.1711653286479302,
+          0.5966366150729369,
+          0.01957178401082923,
+          -0.10800288221012205,
+          0.2981461265464079,
+          -0.5480369328337106,
+          0.21148730940410176
+        ],
+        [
+          0.5954038548342436,
+          0.4232601656935604,
+          0.0747493276907455,
+          0.47470944811217664,
+          -0.21868809915962698,
+          0.20095401078787264,
+          0.14836978156127928,
+          -0.18442131418797816,
+          -0.30195487625678624
+        ],
+        [
+          0.30552668112848386,
+          -0.02598189574483505,
+          0.25937354836258064,
+          0.41709743063278126,
+          0.07373186614745457,
+          -0.12285380403918458,
+          -0.788951816098025,
+          -0.14303857688716726,
+          0.03604214375827493
+        ]
+      ]
+    },
+    "directions_sc": {
+      "gradient_over_its_bar": 0.46332546586374634,
+      "lines": [
+        [
+          0.2489904814925181,
+          -0.07473973791186517,
+          0.24722192479867816,
+          -0.6499187160743328,
+          0.1424706136187894,
+          -0.4403636159587542,
+          -0.4838432139200995,
+          0.01767732988420786,
+          0.016430473047578793
+        ],
+        [
+          -0.10732396981826034,
+          -0.07625756485475926,
+          0.3159385867792031,
+          0.7315374489199239,
+          0.0023669497411178686,
+          -0.13816159854188845,
+          0.391031990806239,
+          -0.12075117187486861,
+          0.40139883708200935
+        ],
+        [
+          0.681648032770235,
+          -0.01926303298255322,
+          -0.04511970497026294,
+          0.569561776736073,
+          -0.09752733230821892,
+          0.27947447654286306,
+          0.18854123914739995,
+          0.0646304358586483,
+          -0.2849667243746981
+        ],
+        [
+          0.3083767100051195,
+          -0.07826249731542168,
+          0.2504754441764114,
+          0.421559194297473,
+          0.016834018683650726,
+          -0.13987305083848117,
+          -0.7950650893645668,
+          0.015929891319546616,
+          0.07809335124466121
+        ]
+      ]
+    },
+    "geometries": 608,
+    "layout": "[5][rows] C order: R(h), its bar, D(h), D(2h), D(4h); a row a triple",
+    "relaxed_moved_pc": {
+      "h": 0.0078125,
+      "resolved": 3,
+      "sigma": 1.3231796496052872e-12,
+      "visible": 5,
+      "worst_ratio": 3.566434819467458
+    },
+    "relaxed_moved_sc": {
+      "h": 0.0078125,
+      "resolved": 3,
+      "sigma": 1.323179649605311e-12,
+      "visible": 5,
+      "worst_ratio": 3.7700597352276395
+    },
+    "relaxed_pc": {
+      "h": 0.0078125,
+      "resolved": 3,
+      "sigma": 2.6463592992105745e-12,
+      "visible": 5,
+      "worst_ratio": 3.71874527064521
+    },
+    "relaxed_sc": {
+      "h": 0.0078125,
+      "resolved": 5,
+      "sigma": 2.646359299210622e-12,
+      "visible": 5,
+      "worst_ratio": 4.113768733517721
+    },
+    "root_moved_pc": {
+      "h": 0.0078125,
+      "resolved": 3,
+      "sigma": 1.3231796496052982e-12,
+      "visible": 5,
+      "worst_ratio": 3.9859533635630617
+    },
+    "root_moved_sc": {
+      "h": 0.0078125,
+      "resolved": 3,
+      "sigma": 1.3231796496052977e-12,
+      "visible": 5,
+      "worst_ratio": 4.00991806570084
+    },
+    "root_pc": {
+      "h": 0.0078125,
+      "resolved": 3,
+      "sigma": 2.6463592992105963e-12,
+      "visible": 5,
+      "worst_ratio": 3.990847660007095
+    },
+    "root_sc": {
+      "h": 0.0078125,
+      "resolved": 5,
+      "sigma": 2.6463592992105955e-12,
+      "visible": 5,
+      "worst_ratio": 4.144280039721947
+    },
+    "rows": "TRIPLES over (a, b, c, v): the straight set's seeded a, b, c, then v",
+    "seconds": 83.0,
+    "triples": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        2
+      ],
+      [
+        0,
+        1,
+        3
+      ],
+      [
+        1,
+        2,
+        3
+      ]
+    ]
+  }
+}
