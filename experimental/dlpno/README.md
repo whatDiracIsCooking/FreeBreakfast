@@ -11,8 +11,16 @@ is that energy's analytic nuclear gradient (`fb-dlpno-mp2-gradient`, "The
 gradient" below), complete and closed out (#5766): within 2e-10 Eh/bohr of
 a finite difference at zero thresholds and at the defaults, at about five
 times one energy's cost. `mp2_hessian/` is the same energy's analytic nuclear
-Hessian (`fb-dlpno-mp2-hessian`, "The Hessian" below), in progress
-(milestone 120). `ccsd/` is the closed-shell DLPNO-CCSD energy
+Hessian (`fb-dlpno-mp2-hessian`, "The Hessian" below), complete and closed
+out (#6121): within 8e-10 hartree/bohr² of canonical DF-MP2 at zero
+thresholds and 4e-8 of the gradient's finite difference at the defaults, its
+largest element at the defaults 4.8e-4 from zero thresholds on the water
+dimer and 1.2e-4 on butane, the whole matrix 0.60 to 0.63 of the time of `6N`
+gradients on both (`mp2_hessian/notes/study.md`). Two things the study asked
+for were not met: planning's figures are not all reproduced, and octane's
+matrix does not fit in 15 GB, so its cost is not known. Its README has the
+port plan and what of it the canonical Hessian already has.
+`ccsd/` is the closed-shell DLPNO-CCSD energy
 over the same machinery (`fb-dlpno-ccsd`, "What CCSD adds" below), complete and closed out (#5744):
 zero thresholds equal canonical DF-CCSD, the defaults recover 99.88% of it on
 butane and 99.85% on octane, and its README has the threshold sweeps, the
@@ -561,7 +569,10 @@ differentiated as `φ` or `f`. The denominators left are `n_a − n_x` and
 
 A check therefore compares what the frame drops out of: `T_D T_Dᵀ`,
 `T_D φ T_Dᵀ`, `d dᵀ`, `d f dᵀ`, `Q T^ij Qᵀ`, and the pair stage's outputs,
-which are adjoints of frame-free inputs.
+which are adjoints of frame-free inputs. Over a molecule's redundant PAOs it
+compares them between two of the reference's `S̃`: `T_D` and Q reach
+`s^{-1/2}` along a domain's near-null combinations, and a difference carries
+its rounding there (`mp2_hessian/notes/pair_stage.md`).
 
 ### The forward tangents
 
@@ -677,8 +688,14 @@ the right-hand sides are new:
 The two multipliers' solves can be spared when every direction's `U^v` and κ
 are at hand: what is linear in `z^y` sums to `⟨z^y, B^x⟩`, `B^x` the
 coupled-perturbed right-hand side, and `z^y = H⁻¹ r^y`, so it is
-`⟨r^y, U^x⟩`. That is `interchange`, the 2n+1 form of
-`docs/mp2_hessian.md`, for the whole matrix.
+`⟨r^y, U^x⟩`. The LMOs' turn solves `H κ^x = −4 Q^x`, so the Boys
+multipliers' part has the other sign:
+
+    H_xy = H_xy[z^y = z_loc^y = 0] + ⟨r^y, U_vo^x⟩ − ⟨r_loc^y, κ^x⟩.
+
+That is `interchange`, the 2n+1 form of `docs/mp2_hessian.md`, for the whole
+matrix: `3N` orbital solves and not `6N`. The core-valence multipliers are a
+division and stay.
 
 ### What drops
 
@@ -690,7 +707,8 @@ coupled-perturbed right-hand side, and `z^y = H⁻¹ r^y`, so it is
 - **The antisymmetric part of `dᵀ d̄`**, and of a domain's `T_Dᵀ M`. After
   the `f̄` step each is zero at every point of the path, so its derivative is
   too: nothing answers to a rotation of the kept space. It is computed and
-  checked, not used.
+  checked, not used, relative to the gradient's own terms as well as the
+  tangent's: along a translation the tangent's are rounding.
 - **Every term in a condition that holds at each displaced point**: `R = 0`,
   `Q_ij = 0`, `F_ai = 0` and `F_ci = 0`. The gradient's formulas drop them,
   and the derivative of such a term is zero as well, not only its value.
