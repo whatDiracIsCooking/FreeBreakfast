@@ -15,11 +15,12 @@
 //! Energies compare by magnitude; diagonal pairs are always strong.
 //! `notes/pairs.md` is the account.
 
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use fb_dlpno_mp2::domains::Domains;
 use fb_dlpno_mp2::energy::{self, Orbitals, PairState};
 use fb_dlpno_mp2::pno;
 use fb_dlpno_mp2::sparse_map::SparseMap;
+use fb_dlpno_mp2::thresholds::Thresholds;
 use fb_dlpno_mp2::transform::Transformed;
 
 use crate::thresholds::CcsdThresholds;
@@ -97,11 +98,31 @@ impl Pairs {
     }
 }
 
+/// mp2's [`energy::domains`], none of them empty: a pair of LMOs with no
+/// fitting function or no PAO has energy zero, and would be dropped as if it
+/// were weak.
+fn domains(orbitals: &Orbitals, pairs: &SparseMap, cut: &Thresholds) -> Result<Domains> {
+    let domains = energy::domains(orbitals, pairs, cut);
+    for (name, cutoff, map) in [
+        ("t_cut_do", cut.t_cut_do, &domains.lmo_pao),
+        ("t_cut_mkn", cut.t_cut_mkn, &domains.lmo_aux),
+    ] {
+        if let Some(i) = (0..map.n_rows()).find(|&i| map.row(i).is_empty()) {
+            return Err(Error::config(format!(
+                "{name} = {cutoff:e} leaves LMO {i} an empty domain (the crude pass's cutoffs are \
+                 the fine ones times crude_do_scale and crude_mkn_scale)"
+            )));
+        }
+    }
+    Ok(domains)
+}
+
 /// The pairs of `orbitals` classified at `thresholds`.
 ///
 /// # Errors
 ///
-/// mp2's stages': an eigendecomposition not converging, or a local metric
+/// Thresholds that leave an LMO without PAOs or fitting functions in either
+/// pass, and mp2's stages': an eigendecomposition not converging, or a local metric
 /// block that is not positive definite.
 pub fn classify(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Pairs> {
     let n = orbitals.n_lmo();
@@ -114,7 +135,7 @@ pub fn classify(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Pair
 
     let crude_energies: Vec<([usize; 2], f64)> = {
         let crude = thresholds.crude();
-        let domains = energy::domains(orbitals, &survivors.map, &crude);
+        let domains = domains(orbitals, &survivors.map, &crude)?;
         let transformed = energy::half_transform(orbitals, &domains);
         energy::pair_states(orbitals, &domains, &transformed, &crude)?
             .iter()
@@ -138,7 +159,7 @@ pub fn classify(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Pair
         }
     }
 
-    let domains = energy::domains(orbitals, &SparseMap::from_lists(n, &lists), fine);
+    let domains = domains(orbitals, &SparseMap::from_lists(n, &lists), fine)?;
     let transformed = energy::half_transform(orbitals, &domains);
     let states = energy::pair_states(orbitals, &domains, &transformed, fine)?;
     let strong = states

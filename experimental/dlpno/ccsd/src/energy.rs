@@ -367,6 +367,27 @@ pub struct PairEnergy {
     pub pnos: usize,
 }
 
+/// What the pipeline holds, bytes: each is a stored quantity's elements at
+/// 8 bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Storage {
+    /// The fine pass's `(i μ̃|K)` slabs.
+    pub half: usize,
+    /// `(μ̃ ν̃|K)`, packed.
+    pub pao_pairs: usize,
+    /// `(i j|K)`, packed.
+    pub lmo_pairs: usize,
+    /// Every pair's fitted blocks, the diagonal pairs' second set in the
+    /// singles spaces with them.
+    pub blocks: usize,
+    /// Those blocks' metric factors.
+    pub metrics: usize,
+    /// The overlaps between spaces.
+    pub overlaps: usize,
+    /// The doubles of every kept pair.
+    pub doubles: usize,
+}
+
 /// Each stage's wall time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Timings {
@@ -424,6 +445,8 @@ pub struct Energy {
     pub residual: f64,
     /// Each stage's wall time.
     pub timings: Timings,
+    /// What it held.
+    pub storage: Storage,
 }
 
 impl Energy {
@@ -480,6 +503,13 @@ pub fn correlate(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Ene
     timings.pairs = lap();
     let like = transform_vv(orbitals, &pairs.domains);
     timings.transform = lap();
+    let slabs = &pairs.transformed.slabs;
+    let mut storage = Storage {
+        half: 8 * slabs.iter().map(|s| s.values.len()).sum::<usize>(),
+        pao_pairs: 8 * like.pao.stored(),
+        lmo_pairs: 8 * like.lmo.stored(),
+        ..Storage::default()
+    };
     let equations = Equations::new(orbitals, &pairs, &like, thresholds)?;
     drop(like);
     timings.blocks = lap();
@@ -496,6 +526,14 @@ pub fn correlate(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Ene
     };
     let solution = equations.solve(start)?;
     timings.iterations = lap();
+    for (blocks, _) in equations.pairs.iter().chain(&equations.singles) {
+        let [of, metric] = blocks.stored();
+        storage.blocks += 8 * of;
+        storage.metrics += 8 * metric;
+    }
+    let between = equations.between_singles.iter().flatten();
+    storage.overlaps = 8 * (equations.bases.stored() + between.map(Vec::len).sum::<usize>());
+    storage.doubles = 8 * solution.amplitudes.t2.iter().map(Vec::len).sum::<usize>();
 
     let kept: Vec<PairEnergy> = pairs
         .states
@@ -538,5 +576,6 @@ pub fn correlate(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Ene
         iterations: solution.iterations,
         residual: solution.residual,
         timings,
+        storage,
     })
 }

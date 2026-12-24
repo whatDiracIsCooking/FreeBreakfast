@@ -156,6 +156,13 @@ pub struct PairBlocks {
 }
 
 impl PairBlocks {
+    /// The elements stored, the metric's factor apart: `[blocks, metric]`.
+    #[must_use]
+    pub fn stored(&self) -> [usize; 2] {
+        let blocks = [&self.ov, &self.oo, &self.eo, &self.vv, &self.vo];
+        [blocks.iter().map(|b| b.len()).sum(), self.metric.len()]
+    }
+
     /// The fitting functions.
     #[must_use]
     pub fn naux(&self) -> usize {
@@ -322,6 +329,13 @@ pub struct Bases {
 }
 
 impl Bases {
+    /// The elements of every overlap stored.
+    #[must_use]
+    pub fn stored(&self) -> usize {
+        let of = |m: &HashMap<_, Vec<f64>>| m.values().map(Vec::len).sum::<usize>();
+        of(&self.pair_pair) + of(&self.single_pair)
+    }
+
     /// The lists and overlaps of `pairs` (sorted, `i ≤ j`, every diagonal
     /// pair in) with their spaces `pair` and the LMOs' singles spaces
     /// `single`.

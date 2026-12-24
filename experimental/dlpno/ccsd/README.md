@@ -98,6 +98,147 @@ At the default thresholds octane recovers 99.85% of its canonical energy
 (`notes/energy.md`). `tests/energy.rs`' band for it,
 99.7% to 100.1%, is an estimate: paper II reports 99.91% on average.
 
+## Sweeps and scaling
+
+One run each on the cloud box, 4 cores and 4 rayon threads, no GPU, release,
+nothing else running (#5743); seconds are of that box, not a benchmark.
+Nothing here is gated. Energies in hartree.
+
+### Octane, one threshold at a time
+
+`cargo run --release --locked --bin dlpno_ccsd_sweeps`: canonical DF-CCSD is
+−1.2748739407 Eh; every other threshold is at its default. The seconds leave
+out the SCF and the orbitals, which no threshold enters.
+
+| t_cut_pno | E_corr (Eh) | Recovery | E − canonical | E_weak | ΔE_PNO | ΔE_crude | ΔE_DIP | Strong / weak / dropped / prescreened | PNOs strong / weak | Singles | Seconds |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1e-6 | −1.27218459 | 99.789% | 2.69e-3 | −1.36e-3 | −2.92e-3 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 16.4 / 5.3 | 34.5 | 30.3 |
+| 3.33e-7 | −1.27296957 | 99.851% | 1.90e-3 | −1.36e-3 | −1.22e-3 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.9 / 7.1 | 40.5 | 36.8 |
+| 1e-7 | −1.27361322 | 99.901% | 1.26e-3 | −1.36e-3 | −4.48e-4 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 29.0 / 10.8 | 46.8 | 50.1 |
+| 1e-8 | −1.27435289 | 99.959% | 5.21e-4 | −1.36e-3 | −5.18e-5 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 45.7 / 23.8 | 59.7 | 90.8 |
+| 1e-9 | −1.27447894 | 99.969% | 3.95e-4 | −1.36e-3 | −5.55e-6 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 63.9 / 47.8 | 75.0 | 178.9 |
+
+**Read.** The PNO cutoff holds most of the error: at 1e-8 the
+default's 1.90e-3 is down to 5.2e-4, for 2.5 times the time. `ΔE_PNO` corrects
+the pair energies' truncation and not that of the couplings between pairs, so
+what is left falls more slowly than `ΔE_PNO` does.
+
+| t_cut_pairs | E_corr (Eh) | Recovery | E − canonical | E_weak | ΔE_PNO | ΔE_crude | ΔE_DIP | Strong / weak / dropped / prescreened | PNOs strong / weak | Singles | Seconds |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1e-3 | −1.26923613 | 99.558% | 5.64e-3 | −6.89e-2 | −3.78e-4 | −1.66e-3 | 0.00e0 | 73 / 117 / 135 / 0 | 26.8 / 18.9 | 40.5 | 29.4 |
+| 1e-4 | −1.27296957 | 99.851% | 1.90e-3 | −1.36e-3 | −1.22e-3 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.9 / 7.1 | 40.5 | 36.8 |
+| 1e-5 | −1.27306149 | 99.858% | 1.81e-3 | −2.93e-4 | −1.33e-3 | −1.37e-5 | 0.00e0 | 237 / 61 / 27 / 0 | 19.0 / 3.4 | 40.5 | 47.1 |
+| 1e-6 | −1.27310996 | 99.862% | 1.76e-3 | −1.41e-5 | −1.38e-3 | 0.00e0 | 0.00e0 | 298 / 27 / 0 / 0 | 15.8 / 0.1 | 40.5 | 53.7 |
+
+**Read.** 1e-4 is where this stops mattering: tighter gains 1.4e-4 at most.
+At 1e-3 more than half of the correlated pairs go to MP2 and the error
+triples.
+
+| t_cut_pairs_mp2 / t_cut_pairs | E_corr (Eh) | Recovery | E − canonical | E_weak | ΔE_PNO | ΔE_crude | ΔE_DIP | Strong / weak / dropped / prescreened | PNOs strong / weak | Singles | Seconds |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | −1.27330057 | 99.877% | 1.57e-3 | 0.00e0 | −1.22e-3 | −1.66e-3 | 0.00e0 | 190 / 0 / 135 / 0 | 21.9 / 0.0 | 40.5 | 31.1 |
+| 0.1 | −1.27296957 | 99.851% | 1.90e-3 | −1.36e-3 | −1.22e-3 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.9 / 7.1 | 40.5 | 36.8 |
+| 0.01 | −1.27293592 | 99.848% | 1.94e-3 | −1.65e-3 | −1.22e-3 | −1.37e-5 | 0.00e0 | 190 / 108 / 27 / 0 | 21.9 / 5.0 | 40.5 | 45.5 |
+
+**Read.** This prototype's own choice, and the result hardly sees it: 3e-5 Eh
+between 0.1 and 0.01. At 1 no pair is weak and the energy is nearer canonical
+only because the crude energies, over smaller domains, overbind.
+
+| t_cut_do | E_corr (Eh) | Recovery | E − canonical | E_weak | ΔE_PNO | ΔE_crude | ΔE_DIP | Strong / weak / dropped / prescreened | PNOs strong / weak | Singles | Seconds |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.02 | −1.27191337 | 99.768% | 2.96e-3 | −1.36e-3 | −1.21e-3 | −2.86e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.9 / 7.1 | 39.8 | 33.1 |
+| 0.01 | −1.27296957 | 99.851% | 1.90e-3 | −1.36e-3 | −1.22e-3 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.9 / 7.1 | 40.5 | 36.8 |
+| 5e-3 | −1.27307151 | 99.859% | 1.80e-3 | −1.36e-3 | −1.22e-3 | −3.05e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.9 / 7.1 | 40.6 | 40.6 |
+
+**Read.** Twice as loose costs 1.1e-3, twice as tight gains 1.0e-4: the default
+is on the flat part.
+
+| t_cut_mkn | E_corr (Eh) | Recovery | E − canonical | E_weak | ΔE_PNO | ΔE_crude | ΔE_DIP | Strong / weak / dropped / prescreened | PNOs strong / weak | Singles | Seconds |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.01 | −1.27309214 | 99.860% | 1.78e-3 | −1.36e-3 | −1.23e-3 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.8 / 7.1 | 35.3 | 27.8 |
+| 1e-3 | −1.27296957 | 99.851% | 1.90e-3 | −1.36e-3 | −1.22e-3 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.9 / 7.1 | 40.5 | 36.8 |
+| 1e-4 | −1.27296715 | 99.850% | 1.91e-3 | −1.36e-3 | −1.22e-3 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.9 / 7.1 | 41.8 | 44.8 |
+
+**Read.** The fitting domains are converged at the default: ten times tighter
+moves the energy by 2.4e-6. The crude pass's cutoff stays at its own 0.1 here;
+at 1 no atom reaches it, every fitting domain is empty, and `correlate` is an
+error (`tests/pairs.rs`).
+
+| singles_pno_scale | E_corr (Eh) | Recovery | E − canonical | E_weak | ΔE_PNO | ΔE_crude | ΔE_DIP | Strong / weak / dropped / prescreened | PNOs strong / weak | Singles | Seconds |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | −1.27288469 | 99.844% | 1.99e-3 | −1.36e-3 | −1.22e-3 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.9 / 7.1 | 24.2 | 32.8 |
+| 0.03 | −1.27296957 | 99.851% | 1.90e-3 | −1.36e-3 | −1.22e-3 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.9 / 7.1 | 40.5 | 36.8 |
+| 1e-3 | −1.27301433 | 99.854% | 1.86e-3 | −1.36e-3 | −1.22e-3 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.9 / 7.1 | 58.7 | 40.4 |
+
+**Read.** The larger singles spaces matter little here, 1.3e-4 over the whole
+range; the tightest adds a tenth to the time.
+
+| preset | E_corr (Eh) | Recovery | E − canonical | E_weak | ΔE_PNO | ΔE_crude | ΔE_DIP | Strong / weak / dropped / prescreened | PNOs strong / weak | Singles | Seconds |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Loose | −1.26747972 | 99.420% | 7.39e-3 | −6.88e-2 | −2.80e-3 | −1.62e-3 | 0.00e0 | 73 / 117 / 135 / 0 | 19.0 / 8.1 | 28.2 | 20.8 |
+| Normal | −1.27296957 | 99.851% | 1.90e-3 | −1.36e-3 | −1.22e-3 | −3.03e-4 | 0.00e0 | 190 / 47 / 88 / 0 | 21.9 / 7.1 | 40.5 | 36.8 |
+| Tight | −1.27434593 | 99.959% | 5.28e-4 | −2.94e-4 | −1.90e-4 | −1.39e-5 | 0.00e0 | 237 / 61 / 27 / 0 | 32.7 / 6.9 | 52.8 | 81.1 |
+
+**Read.** Loose is wrong by 7.4e-3, most of it the pairs it leaves to MP2; Tight
+reaches the accuracy of `t_cut_pno` = 1e-8 in a little less time.
+
+### All-trans n-alkanes at the defaults
+
+`cargo run --release --locked --bin dlpno_ccsd_scaling`. C12's and C16's
+geometries come from mp2's `reference/alkanes.py` (`molecules.json`, which it
+writes first; the binary runs its own SCF and needs nothing else). Their
+canonical DF-CCSD is past an hour on the box and was not run.
+
+| Alkane | AOs | E_corr (Eh) | Canonical (Eh) | Recovery | E_weak | ΔE_PNO | ΔE_crude | ΔE_DIP | Iterations |
+|---|---|---|---|---|---|---|---|---|---|
+| C4 | 106 | −0.65010501 | −0.65088194 | 99.881% | −2.78e-4 | −4.96e-4 | 0.00e0 | 0.00e0 | 15 |
+| C8 | 202 | −1.27296957 | −1.27487394 | 99.851% | −1.36e-3 | −1.22e-3 | −3.03e-4 | 0.00e0 | 15 |
+| C12 | 298 | −1.89561677 | not run | — | −2.42e-3 | −1.94e-3 | −6.60e-4 | −1.16e-6 | 15 |
+| C16 | 394 | −2.51826032 | not run | — | −3.48e-3 | −2.65e-3 | −1.02e-3 | −3.90e-6 | 16 |
+
+| Alkane | Strong | Weak | Dropped | Prescreened | PNOs strong / weak | Singles | PAOs / pair | Aux / pair |
+|---|---|---|---|---|---|---|---|---|
+| C4 | 82 | 9 | 0 | 0 | 22.5 / 7.4 | 38.7 | 101 | 407 |
+| C8 | 190 | 47 | 88 | 0 | 21.9 / 7.1 | 40.5 | 140 | 495 |
+| C12 | 298 | 83 | 290 | 32 | 21.8 / 7.2 | 41.9 | 150 | 564 |
+| C16 | 406 | 119 | 506 | 194 | 21.7 / 7.2 | 42.4 | 155 | 587 |
+
+**Read.** Each four carbons add 108 strong pairs and about 36 weak ones: the kept
+pairs are linear from C4 on, and the PNOs per pair do not grow. The domains
+still do, slowly, and the dropped and prescreened pairs take the quadratic
+rest.
+
+| Alkane | orbitals | pairs | transform | blocks | iterations | total | (SCF) |
+|---|---|---|---|---|---|---|---|
+| C4 | 0.36 | 1.89 | 0.82 | 1.18 | 4.89 | **9.15** | 0.80 |
+| C8 | 1.66 | 12.50 | 5.98 | 7.81 | 16.60 | **44.55** | 7.10 |
+| C12 | 4.44 | 43.97 | 21.28 | 17.84 | 33.32 | **120.84** | 31.68 |
+| C16 | 10.27 | 89.26 | 45.12 | 24.13 | 50.68 | **219.45** | 82.52 |
+
+**Read.** The iterations are not the bottleneck past C8. At C16 the two
+SC-LMP2 passes are 41% of the time and the transformation 21%, and neither
+is linear yet: a pair's PAO and fitting domains still grow at these lengths.
+
+| Alkane (GB) | `(i μ̃\|K)` | `(μ̃ ν̃\|K)` | `(i j\|K)` | pair blocks | metric factors | overlaps | doubles |
+|---|---|---|---|---|---|---|---|
+| C4 | 0.006 | 0.023 | 0.000 | 0.319 | 0.137 | 0.024 | 0.000 |
+| C8 | 0.034 | 0.160 | 0.002 | 1.011 | 0.515 | 0.106 | 0.001 |
+| C12 | 0.070 | 0.513 | 0.004 | 1.882 | 1.075 | 0.196 | 0.001 |
+| C16 | 0.108 | 1.038 | 0.006 | 2.722 | 1.599 | 0.286 | 0.002 |
+
+**Read.** The pair blocks with their metric factors are 4.3 GB of C16's 5.8,
+and linear past C8. `(μ̃ ν̃|K)` grows faster than anything else stored and is
+dropped once the blocks are made.
+
+| Wall time ~ N_AO^k | k, fitted over C8 and up | k, the last two alone |
+|---|---|---|
+| total | 2.40 | 2.14 |
+| one iteration | 1.59 | 1.27 |
+
+**Read.** The total is between quadratic and cubic and one iteration below
+quadratic. An exponent from two lengths and one run each is rough: an earlier
+run of the same code gave 2.43 and 1.72 in the last column.
+
 ## Conventions
 
 mp2's (its README, "Conventions"): atomic units, column-major arrays, the

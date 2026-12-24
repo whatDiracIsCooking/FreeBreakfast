@@ -8,6 +8,7 @@
 //! - **The 60-bohr dimer at defaults**: no intermolecular pair is strong,
 //!   and what they are kept at adds up to the golden semicanonical sum
 //!   within [`FAR_BAR`].
+//! - **An empty domain** is an error, not a pair of energy zero.
 //! - **The partition**: at seeded random thresholds, every pair is in exactly one
 //!   class, on the side of each cutoff its energy says.
 
@@ -117,6 +118,17 @@ fn the_separated_dimer_has_no_strong_intermolecular_pair() {
         pairs.n_strong()
     );
     assert!((sum - want).abs() < FAR_BAR);
+}
+
+/// #5743's sweep: ten times the default `t_cut_mkn` is a crude cutoff of 1,
+/// past the population a bond has on one atom, and octane lost every
+/// off-diagonal pair at energy zero.
+#[test]
+fn an_empty_domain_is_an_error() {
+    let mut thresholds = CcsdThresholds::default();
+    thresholds.crude_mkn_scale = 3.0 / thresholds.mp2.t_cut_mkn;
+    let error = classify(&DIMER, &thresholds).unwrap_err().to_string();
+    assert!(error.contains("t_cut_mkn = 3e0 leaves LMO"), "{error}");
 }
 
 static DIMER: LazyLock<Orbitals> = LazyLock::new(|| orbitals("h2o_dimer"));
