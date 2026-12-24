@@ -59,7 +59,8 @@ measured.
     uv run --group tools python tools/grid/reference_ks.py --check  # compare
 
 `--check` regenerates every `ks*` file but
-`reference_ks_scf.py`'s `ks_scf*` into a temporary directory and
+`reference_ks_scf.py`'s `ks_scf*` and `reference_ks_response.py`'s
+`ks_response*` into a temporary directory and
 compares it with the committed one at 1e-12 relative (`reference.py`'s
 comparison). The SCF is not rerun: D is read back from the committed
 `ks_<name>_dm.npy`, and in write mode everything is computed from the D
@@ -607,9 +608,9 @@ def check() -> int:
         fresh = pathlib.Path(tmp)
         write_all(fresh, OUT)
         wanted = {p.name for p in fresh.iterdir()}
-        # ks_scf* is reference_ks_scf.py's: not compared here.
+        # Those two generators' files are not compared here.
         have = {p.name for p in OUT.iterdir() if p.name.startswith(PREFIX)}
-        have = {n for n in have if not n.startswith("ks_scf")}
+        have = {n for n in have if not n.startswith(("ks_scf", "ks_response"))}
         diffs = [f"missing: {n}" for n in sorted(wanted - have)]
         diffs += [f"extra: {n}" for n in sorted(have - wanted)]
         for name in sorted(wanted & have):
