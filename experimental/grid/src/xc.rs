@@ -58,7 +58,7 @@ pub mod b88;
 /// The LDA functionals: Slater exchange, VWN5, VWN_RPA and PW92 correlation.
 pub mod lda;
 
-/// Lee-Yang-Parr correlation, closed-shell.
+/// Lee-Yang-Parr correlation.
 pub mod lyp;
 
 /// The PBE GGA: exchange and correlation, over Slater and PW92.
