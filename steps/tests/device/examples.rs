@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 70] = [
+const EXAMPLES: [&str; 71] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -91,6 +91,7 @@ const EXAMPLES: [&str; 70] = [
     "xdw_caspt2_dw.toml",
     "caspt2_doublet.toml",
     "raspt2.toml",
+    "xms_raspt2.toml",
     "nevpt2_gradient.toml",
     "nevpt2_casci.toml",
     "nevpt2_open_shell.toml",
@@ -1560,6 +1561,39 @@ fn raspt2_example() {
     let weight = number(&root["weight"]);
     assert!(0.0 < weight && weight < 1.0, "{json}");
     assert!(number(&root["residual"]) <= 1e-8, "{json}");
+}
+
+/// The XMS-RASPT2 example over the state-averaged `[rasscf]`: its SCF
+/// energy `rasscf_df.json`'s at the DF-RHF's bar, `rasscf.json`'s two
+/// roots, and `caspt2.json`'s two rotated states and H_eff
+/// ([`multistate_record`]). The values are `caspt2_ras_xms_device.rs`' to
+/// check, over this example.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `caspt2_ras_xms_device.rs`' `the_xms_raspt2_example_is_the_goldens` is
+/// its fast representative, and [`rhf_example`] the gate's run of an
+/// example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn xms_raspt2_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/rasscf_df.json");
+    let reference: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let case = (reference["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == "nh3_str2_631g_ras121_sa2")
+        .expect("the example's ammonia is in the reference");
+    let dir = ran("example_xms_raspt2", "xms_raspt2.toml");
+    let read = |file: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap()
+    };
+    let (scf, rasscf) = (read("scf.json"), read("rasscf.json"));
+    let miss = (scf["energy"].as_f64().unwrap() - case["scf_energy"].as_f64().unwrap()).abs();
+    assert!(miss <= ENERGY_BAR, "the SCF's |dE| = {miss:e}");
+    assert_eq!(rasscf["energies"].as_array().unwrap().len(), 2, "{rasscf}");
+    multistate_record(&dir, "xms", None);
 }
 
 /// The NEVPT2 example: its SCF energy at the DF-RHF's bar, and

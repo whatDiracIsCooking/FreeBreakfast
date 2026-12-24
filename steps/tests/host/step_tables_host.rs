@@ -911,6 +911,7 @@ fn a_run_is_its_tables() {
         ("two_gpus", scf.to_owned()),
         ("xdw_caspt2_dw", format!("{scf} casscf caspt2")),
         ("xms_caspt2", format!("{scf} casscf caspt2")),
+        ("xms_raspt2", format!("{scf} rasscf caspt2")),
     ];
     let mut names: Vec<String> = std::fs::read_dir(&examples)
         .unwrap()

@@ -54,6 +54,7 @@ A run writes its files into `fbf_output`, beside the config.
 | Derivative coupling ⟨P\|∂Q/∂R⟩ between two SC- or PC-QD-NEVPT2 states of a state-averaged or dynamically weighted DF-CASSCF, closed or open shell, h_PQ, d^CAS and d^PT2 apart or summed, with `mult_ediff` and `use_etfs`; beside a QD state's gradient in one run, one Lagrangian point for both | `qd_nevpt2_nac.toml`, `qd_nevpt2_dw_nac.toml`, `qd_nevpt2_gradient_nac.toml`, `qd_nevpt2_uniform_nac.toml` |
 | The state-specific, fully internally contracted CASPT2 of every root of a DF-CASSCF or a DF-CASCI over the SCF's own fit, with the real and imaginary shifts and the IPEA shift, frozen core optional | `caspt2.toml`, `caspt2_casci.toml` |
 | The state-specific RASPT2 of a DF-RASSCF's root, H0 over the active Fock zeroed between the RAS subspaces, the internal space omitted | `raspt2.toml` |
+| XMS-RASPT2 of a state-averaged DF-RASSCF's two roots at equal weights, U over the average's Fock whole, H0 over it zeroed between the RAS subspaces, H_eff over the rotated roots | `xms_raspt2.toml` |
 | XMS-CASPT2 of a state-averaged DF-CASSCF's two roots at equal weights, closed or open shell, and XDW-CASPT2 over a dynamically weighted one, H_eff over the rotated roots | `xms_caspt2.toml`, `caspt2_doublet.toml`, `xdw_caspt2_dw.toml` |
 | RHF stability check, singlet and triplet | `stability.toml` |
 | Multipole moments of the SCF density through the octupole | `multipoles.toml` |

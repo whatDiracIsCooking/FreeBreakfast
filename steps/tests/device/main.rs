@@ -11,6 +11,7 @@ mod caspt2_device;
 mod caspt2_doublet_device;
 mod caspt2_outside_ras_device;
 mod caspt2_ras_device;
+mod caspt2_ras_xms_device;
 mod caspt2_xdw_device;
 mod caspt2_xms_device;
 mod casscf_coupled_device;

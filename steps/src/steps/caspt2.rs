@@ -2,7 +2,7 @@
 //! "The multistate forms", "Where it runs and what it holds"): the
 //! state-specific CASPT2 of every root of a `[casscf]`, a `[casci]`, a
 //! `[rasscf]` or a `[rasci]`, or with `multistate` the XMS, XDW or RMS of
-//! a `[casscf]`'s or a `[casci]`'s roots together, over the SCF's fitted
+//! its roots together, over the SCF's fitted
 //! ERI, its body `fb_mcscf::caspt2::state`'s or `multistate`'s. This module is private, so rustdoc
 //! publishes no page for this header; the spec is on [`Caspt2Step`]'s
 //! page.
@@ -57,11 +57,14 @@ use tenants::{Body, Over, layout, space};
 /// dm4f, the classes at `ipea` and the coupled solve at the shifts, the
 /// lowest canonical core orbitals frozen (`docs/caspt2.md`, "Frozen
 /// core"). Root r's total is the reference's `energies[r]` plus E2. With
-/// `multistate` the body is [`fb_mcscf::caspt2::multistate`]'s instead:
-/// the roots rotated by XMS's U, each rotated state solved in its frame,
-/// XMS's average at the `[casscf]`'s weights, fixed or dynamic, or a
-/// `[casci]`'s equal ones, or XDW's or RMS's own, and H_eff over them
-/// (`docs/caspt2.md`, "The multistate forms"). A class's refusal is the
+/// `multistate` the body is [`fb_mcscf::caspt2::multistate`]'s instead,
+/// over a RAS reference with its spec
+/// ([`fb_mcscf::caspt2::multistate::Spans::restricted`]): the roots
+/// rotated by XMS's U, each rotated state solved in its frame, XMS's
+/// average at the `[casscf]`'s or the `[rasscf]`'s weights, fixed or
+/// dynamic, or a `[casci]`'s or a `[rasci]`'s equal ones, or XDW's or
+/// RMS's own, and H_eff over them (`docs/caspt2.md`, "The multistate
+/// forms"). A class's refusal is the
 /// step's error, naming the root or the rotated state.
 ///
 /// | Exploit | Answer |
@@ -172,7 +175,7 @@ impl Step<MainBus> for Caspt2Step {
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, and past a
-    /// 32-bit extent, and for `multistate` over a RAS reference;
+    /// 32-bit extent;
     /// `InvalidConfig` with no `[eri]`, for the reference's refusals, and
     /// for the body's at these counts.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Caspt2Output> {
@@ -296,8 +299,8 @@ impl Step<MainBus> for Caspt2Step {
                 )?;
             }
             (Body::Multistate(body), Some(m)) => {
-                // A `[casci]`'s weights are equal (`docs/caspt2.md`, "The
-                // four references").
+                // A `[casci]`'s or a `[rasci]`'s weights are equal
+                // (`docs/caspt2.md`, "The four references").
                 match weights {
                     Some(w) => m.weights.copy_from_slice(w),
                     None => m.weights.fill(1.0 / roots as f64),

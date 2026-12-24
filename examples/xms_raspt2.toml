@@ -1,0 +1,36 @@
+# The XMS-RASPT2 of ammonia with two N-H bonds stretched, its two lowest
+# singlets in 6-31G over their state-averaged DF-RASSCF at equal weights,
+# the DF-RHF's own fit in cc-pVDZ-JKFIT: raspt2.toml's space, four
+# electrons in four frontier orbitals split one, two and one, at most one
+# hole in RAS1 and one electron in RAS3. XMS's rotation U is over the
+# average's Fock with f_tu whole; each rotated state's H0 is that Fock
+# zeroed between the RAS subspaces, the internal space omitted. Writes
+# the SCF's and the RASSCF's files, as rasscf_sa.toml does, then
+# caspt2.json: U, each rotated state's reference energy, E0, eight class
+# shares, E2 and total, and H_eff by rows, its eigenvalues (the energies)
+# and its eigenvectors over the rotated and the original roots.
+
+[molecule]
+xyz = "ammonia_stretched.xyz"   # Angstrom, relative to this file
+
+[basis]
+name = "6-31g"
+
+[eri]                  # required: RASPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # the start's orbitals: a tight SCF
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[rasscf]               # the reference: a multistate form needs two roots or more
+ras = [1, 2, 1]
+nelecas = 4
+max_holes = 1
+max_electrons = 1
+nroots = 2
+weights = [0.5, 0.5]   # XMS's average; dynamic weights are read the same way
+conv_tol_grad = 1e-12  # each root's energy is first order in the orbitals: tighten the RASSCF
+
+[caspt2]               # the run's method, over the state average's roots together
+multistate = "xms"     # default "none"; "xms", "xdw" or "rms"; over a [rasci], its roots at equal weights
