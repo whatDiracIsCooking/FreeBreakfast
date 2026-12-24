@@ -184,7 +184,7 @@ fn reaches_the_richardson_values(file: &str, name: &str, contraction: &str) -> G
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_sc_and_pc_gradients_are_the_richardson_values() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -221,7 +221,7 @@ fn formaldehyde_sc_and_pc_gradients_are_the_richardson_values() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_sc_and_pc_gradients_with_a_frozen_core_are_the_richardson_values() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -244,7 +244,7 @@ fn water_sc_and_pc_gradients_with_a_frozen_core_are_the_richardson_values() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_s_casscf_reaches_its_committed_point() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

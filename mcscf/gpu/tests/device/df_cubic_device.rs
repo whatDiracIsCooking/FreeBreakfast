@@ -975,7 +975,7 @@ fn run() -> Plan<Run> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_groups_and_the_cubic_are_the_harness() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let plan = run();

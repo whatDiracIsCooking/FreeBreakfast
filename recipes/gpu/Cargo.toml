@@ -47,6 +47,8 @@ log.workspace = true
 wwr-sys.workspace = true
 
 [dev-dependencies]
+# The gates' fast switch, `fast_tests`, read by the slow cases (fb_core::testing).
+fb-core = { workspace = true, features = ["test-support"] }
 # The fault seam, so a test fails a BLAS call inside the DIIS ring's step
 # (docs/gpu_layer.md, "The runtime").
 fb-core-gpu = { workspace = true, features = ["test-support"] }

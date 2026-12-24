@@ -414,7 +414,7 @@ fn the_parts_are_the_total(out: &fb_steps::Nevpt2CubicResponseOutput, q: &[Vec<f
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_responses_and_the_parts_at_the_harness_point_are_its_arrays_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -588,7 +588,7 @@ fn the_responses_are_its_arrays(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sc_refuses_the_ammonias_a2_coordinate_and_names_it_alone() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -657,7 +657,7 @@ const FILES: [&str; 12] = [
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn b_the_responses_and_the_parts_round_trip_through_their_files() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

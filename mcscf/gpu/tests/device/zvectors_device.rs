@@ -1241,7 +1241,7 @@ fn check_all(plan: &Plan<Run>) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn stretched_water_lambda_matches_the_fixture() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

@@ -252,7 +252,7 @@ fn ratios(p: &Point, share: &QdPairsShare, shares: &b_shares::Shares) -> Vec<f64
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn qd_pairs_share_is_the_harnesss_pairs_part_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

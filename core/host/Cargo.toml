@@ -16,6 +16,9 @@ workspace = true
 # Miri leg's self-check runs (docs/testing.md, "Sanitizers"). No gate
 # passes it, so no gate builds or runs that case.
 planted-ub = []
+# `testing`, for a dependent's tests alone, which its dev-dependency turns
+# on: the seeded streams and fills, the comparers and `fast_tests`.
+test-support = []
 
 [[test]]
 name = "planted_ub"

@@ -83,7 +83,7 @@ fn worst(p: &Point, got: &Source, (b, bar): (&[f64], &[f64]), kept: &[bool]) -> 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn source_is_the_harnesss_b_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

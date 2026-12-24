@@ -1078,7 +1078,7 @@ fn the_symmetric_direction_lifts_nothing_on_any_ket() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_thin_kept_ket_is_refused_naming_its_state() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

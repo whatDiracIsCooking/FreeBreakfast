@@ -73,8 +73,9 @@
 use fb_ci::rdm::scratch_len;
 use fb_ci::sigma::Layout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Kind, Layout as Scratch};
-use fb_core_gpu::device::{GpuResources, fast_tests};
+use fb_core_gpu::device::GpuResources;
 use fb_mcscf::casci;
 use fb_mcscf::caspt2::{
     Canonical, Shift, Space, average_dm1, block_diagonal, fock, fock_host_len, fock_scratch,

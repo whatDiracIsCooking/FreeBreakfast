@@ -11,7 +11,7 @@
 use crate::common;
 
 use common::{device, gpu0, host, ledger, uniform};
-use fb_core_gpu::device::fast_tests;
+use fb_core::testing::fast_tests;
 use fb_core_gpu::device::{
     wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode, wwr_half,
 };

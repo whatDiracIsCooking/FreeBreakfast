@@ -50,8 +50,9 @@
               not a task"
 )]
 
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::Budget;
-use fb_core_gpu::device::{GpuResources, fast_tests, syevd_lwork};
+use fb_core_gpu::device::{GpuResources, syevd_lwork};
 use fb_mcscf::caspt2::Inputs;
 use fb_mcscf::caspt2::classes::{
     Paired, block_scratch, class_block, class_energy, class_scratch, paired,

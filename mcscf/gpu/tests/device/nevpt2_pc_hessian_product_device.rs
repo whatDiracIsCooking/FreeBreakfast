@@ -647,7 +647,7 @@ fn pairing(got: &Got, (a, b): (usize, usize), (m2, qm2, dim): (usize, usize, usi
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pcs_product_is_the_difference_of_its_adjoint_and_symmetric() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

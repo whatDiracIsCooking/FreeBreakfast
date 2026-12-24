@@ -390,7 +390,7 @@ fn check(p: &Point, prefix: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_solve_at_unequal_weights_is_the_harnesss_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -405,7 +405,7 @@ fn the_qd_solve_at_unequal_weights_is_the_harnesss_sc_and_pc() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_solve_at_equal_weights_is_the_harnesss_with_zeta_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

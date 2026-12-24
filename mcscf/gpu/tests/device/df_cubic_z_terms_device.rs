@@ -889,7 +889,7 @@ fn the_z_terms_at_one_root_but_a_xy_zeta_are_the_harness_arrays() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_z_terms_at_one_root_are_the_harness_arrays() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     z_terms_are_the_harness_arrays("h2o_631g", true);
@@ -899,7 +899,7 @@ fn the_z_terms_at_one_root_are_the_harness_arrays() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_z_terms_at_two_roots_are_the_harness_arrays() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     z_terms_are_the_harness_arrays("h2o_631g_sa2_unequal", true);

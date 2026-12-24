@@ -87,8 +87,9 @@ use std::time::Instant;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{ErrorKind, Result, Status};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{DeviceSlice, fast_tests, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::hessian_tangents::{

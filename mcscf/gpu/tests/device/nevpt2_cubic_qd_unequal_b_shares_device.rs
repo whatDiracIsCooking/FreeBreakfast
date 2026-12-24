@@ -189,7 +189,7 @@ fn fresh(p: &Point, qd: &Qd, hs: &[f64], vs: &[Vec<f64>]) -> (f64, Vec<f64>) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_unequal_shares_are_their_terms_differences_and_hold_the_guard() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

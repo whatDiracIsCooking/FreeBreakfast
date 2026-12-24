@@ -189,7 +189,7 @@ fn key(point: &str, class: Class, check: &str) -> String {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_classs_second_tangent_matches_the_differences() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

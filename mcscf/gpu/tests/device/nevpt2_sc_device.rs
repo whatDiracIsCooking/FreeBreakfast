@@ -353,7 +353,7 @@ fn run(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn eight_classes_are_pyscfs_whole_and_in_batches_of_three() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -423,7 +423,7 @@ const PAST: usize = 4096;
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_footprint_bounds_the_peak_and_the_budget_gives_the_whole_runs_energies() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

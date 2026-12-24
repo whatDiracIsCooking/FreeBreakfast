@@ -508,7 +508,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_functional_side_is_the_assemblys_parts_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

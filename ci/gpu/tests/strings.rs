@@ -9,7 +9,7 @@
 
 use fb_ci::strings::{Class, Replacement, Space, StringSet};
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::device::fast_tests;
+use fb_core::testing::fast_tests;
 
 /// Every shape `(n, N)` with n up to `most`.
 fn shapes(most: usize) -> impl Iterator<Item = (usize, usize)> {

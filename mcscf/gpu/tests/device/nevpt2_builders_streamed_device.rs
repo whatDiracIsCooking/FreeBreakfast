@@ -111,7 +111,7 @@ fn same(case: &str, what: &str, want: &[f64], got: &[f64]) {
 )]
 /// Slow: `nevpt2_streamed_bars_device.rs`' `the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs` is its fast representative.
 fn builders_by_core_rows_are_the_resident_builders() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

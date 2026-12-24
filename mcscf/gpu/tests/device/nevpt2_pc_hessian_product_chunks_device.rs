@@ -427,7 +427,7 @@ fn checks(got: &Got, (m2, qm2, dim): (usize, usize, usize), what: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn every_chunk_reads_one_store() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -626,7 +626,7 @@ impl Step<Run<QdOutput, ()>> for QdProbe {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn every_qd_chunk_reads_one_store() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

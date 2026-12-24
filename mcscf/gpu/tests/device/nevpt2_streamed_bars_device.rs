@@ -368,7 +368,7 @@ fn the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs_frozen_1() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     streamed_bars_are_the_whole_lambda(&FROZEN);

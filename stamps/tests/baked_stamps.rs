@@ -16,6 +16,7 @@
 
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::{BasisSet, BasisStamp, Shell};
+use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
 use fb_io::basis::resolve_basis;
 use fb_io::sad::builtin_sad_density;
@@ -104,12 +105,6 @@ fn expect_baked_matches_computed(name: &str, keep: impl Fn(i32) -> bool) {
             "{name} Z={z}: |baked - computed| reaches {worst:e}, past {BAR:e}"
         );
     }
-}
-
-/// Whether the gates' fast mode is on: `FREE_BREAKFAST_FAST_TESTS` set,
-/// non-empty and not starting with `0`, as `FBF_SKIP_IF_FAST_TESTS` reads it.
-fn fast_tests() -> bool {
-    std::env::var("FREE_BREAKFAST_FAST_TESTS").is_ok_and(|v| !v.is_empty() && !v.starts_with('0'))
 }
 
 #[test]

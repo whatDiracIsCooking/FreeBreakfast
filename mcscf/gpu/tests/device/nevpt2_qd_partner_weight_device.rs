@@ -379,7 +379,7 @@ impl Step<Run<Output, bool>> for Probe {
     reason = "the checks, in the module doc's order"
 )]
 fn at_the_symmetric_point_the_weight_slot_is_the_difference_with_partners_in_play() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

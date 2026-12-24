@@ -27,10 +27,11 @@ mod oracles;
 use fb_ci::rdm::{rdm12, scratch_len, trans_rdm1, trans_rdm12};
 use fb_ci::sigma::Layout;
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
 };
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, fast_tests};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream};
 use oracles::space::{host_trans_rdm1_space, host_trans_rdm12_space};
 use oracles::{host_rdm12, host_trans_rdm1, host_trans_rdm12};
 use std::f64::consts::FRAC_1_SQRT_2;

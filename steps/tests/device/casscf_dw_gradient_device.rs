@@ -51,8 +51,8 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::device::fast_tests;
 use fb_steps::{Casscf, CasscfResponseStep, CasscfStep, Config, Gradient, Nac, Run, run};
 
 /// `[casscf] conv_tol_grad`: the gradient is first order in it.

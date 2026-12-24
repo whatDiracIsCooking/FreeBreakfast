@@ -49,9 +49,9 @@ use std::path::{Path, PathBuf};
 
 use common::{SENTINEL, device, filled, ledger, pinned, read, refusal};
 use fb_basis::BasisSet;
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::Stream;
-use fb_core_gpu::device::fast_tests;
 use fb_integrals_sys::{
     FB_CONVENTIONAL_PAIR_FIELDS, FB_CONVENTIONAL_ROLE_FIELDS, FB_CONVENTIONAL_TASK_FIELDS,
     G_PASSES, PairIndex, Pass, RECORD_F64_FIELDS, RECORD_I32_FIELDS, Term, X_PASSES, ao_offset_at,

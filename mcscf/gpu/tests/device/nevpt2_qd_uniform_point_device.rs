@@ -135,7 +135,7 @@ fn h2co_with_a_frozen_core_is_the_reference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn psb3_at_its_intersection_is_the_reference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     the_forward_is_the_reference("psb3_meci_ccpvdz_sa3", "equal", "psb3_meci_ccpvdz");

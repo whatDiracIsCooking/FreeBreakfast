@@ -17,6 +17,7 @@
 )]
 
 use fb_basis::BasisSet;
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Backing, Caps, Ledger};
 use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_integrals::df_eri::for_each_pair;
@@ -349,17 +350,10 @@ pub fn centres(basis: &BasisSet, aux: &BasisSet, gamma: &[f64]) -> [Centres; 2] 
     })
 }
 
-/// `len` seeded numbers in ±½.
+/// `len` seeded numbers in ±½ (xorshift64).
 fn seeded(seed: u64, len: usize) -> Vec<f64> {
-    let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-    (0..len)
-        .map(|_| {
-            s ^= s << 13;
-            s ^= s >> 7;
-            s ^= s << 17;
-            (s >> 11) as f64 / (1u64 << 53) as f64 - 0.5
-        })
-        .collect()
+    let mut stream = Seeded::xorshift64(seed);
+    (0..len).map(|_| 0.5 * stream.next_f64()).collect()
 }
 
 /// `D = 2 C Cᵀ` of `c`, `n × o`.

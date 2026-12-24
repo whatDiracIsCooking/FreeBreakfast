@@ -235,7 +235,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     reason = "the probe's run, then each contraction's rows"
 )]
 fn qd_z_share_is_the_harnesss_z_part_sc_and_pc() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

@@ -374,7 +374,7 @@ fn pairing(got: &Got, (a, b): (usize, usize), (m2, qm2, ny): (usize, usize, usiz
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_pc_product_is_symmetric_at_unequal_weights_and_a_thin_kept() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

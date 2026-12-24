@@ -19,5 +19,7 @@ libm.workspace = true
 rayon.workspace = true
 
 [dev-dependencies]
+# The tests' comparers and the gates' fast switch (fb_core::testing).
+fb-core = { workspace = true, features = ["test-support"] }
 fb-io.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }

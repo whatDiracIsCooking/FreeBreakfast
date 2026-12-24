@@ -720,7 +720,7 @@ fn largest(x: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_second_order_term_is_the_harnesss_elim_second() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     for name in CASES {

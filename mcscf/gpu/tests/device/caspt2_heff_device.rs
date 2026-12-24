@@ -46,8 +46,9 @@
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout as Scratch};
-use fb_core_gpu::device::{GpuResources, fast_tests, part, syevd_lwork};
+use fb_core_gpu::device::{GpuResources, part, syevd_lwork};
 use fb_mcscf::caspt2::{
     EffectiveHamiltonian, Inputs, Shift, Solution, couplings, couplings_scratch,
     effective_hamiltonian, model_fock, rotation,

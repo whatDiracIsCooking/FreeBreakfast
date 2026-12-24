@@ -54,8 +54,8 @@ use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_cc::eom::solve::{Context, Phases, Sigma, Tenants, Work, tenants};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, Span};
-use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, GpuStreams, Held, Locks, Placement, Slot, Step, StepStreams, View,

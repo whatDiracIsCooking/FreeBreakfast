@@ -64,9 +64,9 @@ use common::{cut, fd};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::ErrorKind;
+use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
-use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{

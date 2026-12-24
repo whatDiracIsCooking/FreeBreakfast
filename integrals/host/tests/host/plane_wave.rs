@@ -24,6 +24,7 @@ use common::{BAR, basis, data, geometry, same_bits_on_one_and_eight_threads};
 use fb_basis::BasisSet;
 use fb_core::constants::BOHR_PER_ANGSTROM;
 use fb_core::primitives::{factorial, lower_index};
+use fb_core::testing::max_abs_diff;
 use fb_integrals_host::plane_wave::{plane_wave, plane_wave_into, plane_wave_via_cartesian};
 use fb_integrals_host::r_moment::{components, moment_into};
 use fb_integrals_host::s_overlap::overlap;
@@ -32,13 +33,6 @@ const DIR: &str = "plane_wave";
 
 fn max_abs(v: &[f64]) -> f64 {
     v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
-fn max_diff(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len(), "the length");
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
 }
 
 /// The reference's scattering vectors, `reference.py`'s `S_POINTS`, which
@@ -65,8 +59,8 @@ fn check(xyz: &str, basis_name: &str, stem: &str) {
     let mut out = vec![f64::NAN; want.len()];
     plane_wave_into(&basis, &s, &mut out);
     let (worst, worst_via) = (
-        max_diff(&out, &want),
-        max_diff(&plane_wave_via_cartesian(&basis, &s), &want),
+        max_abs_diff(&out, &want),
+        max_abs_diff(&plane_wave_via_cartesian(&basis, &s), &want),
     );
     println!(
         "{stem}: max |ref| {scale:.4}, max |got - ref| {worst:.1e}, via cartesian {worst_via:.1e}"
@@ -105,7 +99,7 @@ fn at_zero_the_cos_part_is_the_overlap_and_the_sin_part_is_zero() {
     let basis = basis("co.xyz", "cc-pvtz");
     let w = plane_wave(&basis, &[[0.0; 3]]);
     let (cos, sin) = w.split_at(w.len() / 2);
-    let worst = max_diff(cos, &overlap(&basis));
+    let worst = max_abs_diff(cos, &overlap(&basis));
     assert!(worst <= 1e-14, "cos against S: {worst:e}");
     assert!(sin.iter().all(|&v| v == 0.0), "sin is zero");
 }
@@ -161,7 +155,10 @@ fn at_small_s_the_series_is_the_moments() {
         .zip(&r2)
         .map(|(o, b)| o - b / 2.0)
         .collect();
-    let (worst_sin, worst_cos) = (max_diff(sin, &series_sin), max_diff(cos, &series_cos));
+    let (worst_sin, worst_cos) = (
+        max_abs_diff(sin, &series_sin),
+        max_abs_diff(cos, &series_cos),
+    );
     println!(
         "sin: max |s·r| {:.1e}, off {worst_sin:.1e}; cos: max |(s·r)²| / 2 {:.1e}, off {worst_cos:.1e}",
         max_abs(&r1),
@@ -199,7 +196,7 @@ fn minus_s_and_a_translation_turn_the_parts() {
         let (cos, sin) = here.split_at(tri);
         let (cos_m, sin_m) = there.split_at(tri);
         let negated: Vec<f64> = sin_m.iter().map(|x| -x).collect();
-        let (even, odd) = (max_diff(cos, cos_m), max_diff(sin, &negated));
+        let (even, odd) = (max_abs_diff(cos, cos_m), max_abs_diff(sin, &negated));
         assert!(
             even <= 1e-15 && odd <= 1e-15,
             "s {i}: cos {even:e}, sin {odd:e}"
@@ -243,7 +240,10 @@ fn minus_s_and_a_translation_turn_the_parts() {
             .map(|(c, s)| c * sin_t + s * cos_t)
             .collect();
         let (got_cos, got_sin) = there.split_at(tri);
-        let (worst_cos, worst_sin) = (max_diff(got_cos, &want_cos), max_diff(got_sin, &want_sin));
+        let (worst_cos, worst_sin) = (
+            max_abs_diff(got_cos, &want_cos),
+            max_abs_diff(got_sin, &want_sin),
+        );
         assert!(
             worst_cos <= 1e-13 && worst_sin <= 1e-13,
             "s {i}: cos {worst_cos:e}, sin {worst_sin:e}"

@@ -43,7 +43,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use fb_core_gpu::device::fast_tests;
+use fb_core::testing::fast_tests;
 use fb_core_gpu::flow::Plan;
 use fb_mcscf::df_hessian::stack_columns;
 

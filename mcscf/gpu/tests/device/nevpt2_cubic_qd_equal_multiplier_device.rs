@@ -161,7 +161,7 @@ fn the_committed_qd_equal_terms_hold_and_the_guard_fails_on_a_changed_input() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_equal_terms_hold_their_guard() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

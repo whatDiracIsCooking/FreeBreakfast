@@ -48,7 +48,10 @@ fb-integrals-host.workspace = true
 fb-io.workspace = true
 # The kernel tests' committed finite-difference references (tests/common/fd.rs).
 serde_json.workspace = true
-# The gates' fast switch, `device::fast_tests`, read by the slow cases.
+# The tests' seeded streams and the gates' fast switch, `fast_tests`, read
+# by the slow cases (fb_core::testing).
+fb-core = { workspace = true, features = ["test-support"] }
+# The card held by one case at a time (`device::hold_the_card`).
 fb-core-gpu = { workspace = true, features = ["test-support"] }
 # The crate's own test hooks for its device cases (B read back whole by
 # `b_whole`), which only a test build turns on.

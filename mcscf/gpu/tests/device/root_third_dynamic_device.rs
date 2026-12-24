@@ -32,7 +32,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use fb_core_gpu::device::fast_tests;
+use fb_core::testing::fast_tests;
 
 use crate::casscf_dw_plan::{
     AVERAGED_ROOT, BODY_ROOT, CpS, RootCubicS, RootThirdS, TOLERANCE, Thirds, case_of, thirds_at,

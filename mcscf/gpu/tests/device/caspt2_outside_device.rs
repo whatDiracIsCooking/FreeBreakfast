@@ -49,8 +49,9 @@ use std::path::Path;
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Kind, Layout};
-use fb_core_gpu::device::{GpuResources, fast_tests, part};
+use fb_core_gpu::device::{GpuResources, part};
 use fb_mcscf::caspt2::state::Reference;
 use fb_mcscf::caspt2::{CLASSES, Options, Shift, Space, multistate, state};
 use fb_mcscf::nevpt2::integrals::Counts;

@@ -40,7 +40,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use fb_core_gpu::device::fast_tests;
+use fb_core::testing::fast_tests;
 
 use crate::casscf_dw_plan::{
     CpS, TOLERANCE, ZS, case_of, fixed_point, gradients_through_lambda, rows,

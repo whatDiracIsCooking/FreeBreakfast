@@ -1430,7 +1430,7 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1645,7 +1645,7 @@ fn along_w_alone_the_qd_product_is_the_difference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_product_is_symmetric_and_its_weight_slot_the_difference() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let plan = water::run(Probe, Write::Whole);

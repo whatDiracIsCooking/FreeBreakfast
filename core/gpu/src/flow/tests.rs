@@ -894,7 +894,7 @@ impl<const I: usize> Step<Pair> for OnGpu0<I> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_steps_on_one_gpu_lock_never_run_at_once_and_without_the_semaphores_they_do() {
-    if crate::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     for semaphores in [true, false] {
