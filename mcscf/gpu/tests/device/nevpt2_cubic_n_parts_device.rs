@@ -83,20 +83,20 @@ const THIRD: (usize, usize, [usize; 2]) = (0, 1, [2, 5]);
 
 /// The plan's extra: the point's inputs and z^c, and every coordinate's
 /// tangents (ḣ, Ḃ, ċ off the root, κ the total).
-struct Extra {
-    contraction: Contraction,
-    h_mo: Vec<f64>,
-    b_mo: Vec<f64>,
-    root: Vec<f64>,
-    zc: Vec<f64>,
-    stacks: [Vec<f64>; 4],
+pub(crate) struct Extra {
+    pub(crate) contraction: Contraction,
+    pub(crate) h_mo: Vec<f64>,
+    pub(crate) b_mo: Vec<f64>,
+    pub(crate) root: Vec<f64>,
+    pub(crate) zc: Vec<f64>,
+    pub(crate) stacks: [Vec<f64>; 4],
 }
 
 /// What the probe saw: the parts, N's adjoint (h̄, Λ) and the product's
 /// asymmetry.
 #[derive(Default)]
-struct Got {
-    parts: [Vec<f64>; 3],
+pub(crate) struct Got {
+    pub(crate) parts: [Vec<f64>; 3],
     adjoint: [Vec<f64>; 2],
     asymmetry: f64,
     seconds: f64,
@@ -128,16 +128,16 @@ struct Bufs {
     pools: [HeldPool; 2],
 }
 
-struct ProbeOutput {
+pub(crate) struct ProbeOutput {
     cas: Cas,
     skeleton: Option<adjoint_xy::Spans>,
     scratch: Option<[Span<f64>; 3]>,
     bufs: Bufs,
-    got: Mutex<Option<Got>>,
+    pub(crate) got: Mutex<Option<Got>>,
 }
 
 #[derive(Clone, Copy)]
-struct Probe;
+pub(crate) struct Probe;
 
 impl Step<Run<ProbeOutput, Extra>> for Probe {
     const NAME: &'static str = "n_parts";
@@ -552,7 +552,7 @@ fn normal(p: &Point) -> [f64; 3] {
 
 /// Every coordinate's stacks at `p` (the module's "The inputs", "The
 /// coordinates under SC"): ḣ, Ḃ, ċ off the root and κ the total.
-fn stacks(p: &Point) -> [Vec<f64>; 4] {
+pub(crate) fn stacks(p: &Point) -> [Vec<f64>; 4] {
     let k = p.coordinates();
     let normal = normal(p);
     let mut out: [Vec<f64>; 4] = Default::default();

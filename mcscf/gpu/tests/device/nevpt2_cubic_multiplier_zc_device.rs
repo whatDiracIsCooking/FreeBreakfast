@@ -100,8 +100,8 @@ struct Extra {
 /// pairings at z and at zero, τκ + κκ, `n × n`, and the skeleton's
 /// tensor over the splits at coordinate 0).
 #[derive(Default)]
-struct Got {
-    a: Vec<f64>,
+pub(crate) struct Got {
+    pub(crate) a: Vec<f64>,
     block: Vec<f64>,
     skeleton: Vec<f64>,
     products: [Vec<f64>; 2],
@@ -605,7 +605,7 @@ fn stacks(p: &Point) -> [Vec<f64>; 5] {
 
 /// The probe's plan at `p`, at the committed z^c,C `zcx` (`[2][3
 /// n_atom][n_mo²]`, value then bar).
-fn probe_at(p: &Point, zcx: &[f64]) -> Got {
+pub(crate) fn probe_at(p: &Point, zcx: &[f64]) -> Got {
     let (n, m2) = (p.coordinates(), p.h_mo.len());
     let mut seeded = fd::direction(SEED, m2);
     // z as the multipliers are: symmetric, off the diagonal, on the core's

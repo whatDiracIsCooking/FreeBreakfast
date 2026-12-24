@@ -84,9 +84,9 @@ struct Extra {
 
 /// What the probe saw: the root, `cas` and `z_terms`.
 #[derive(Default)]
-struct Got {
+pub(crate) struct Got {
     root: Vec<f64>,
-    parts: [Vec<f64>; 2],
+    pub(crate) parts: [Vec<f64>; 2],
 }
 
 /// gpu0's buffers: the metric and M¹, the active space's four, and the
@@ -281,7 +281,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 }
 
 /// The probe's plan at the point `p`.
-fn probe_at(p: &Point) -> Got {
+pub(crate) fn probe_at(p: &Point) -> Got {
     let r = &p.responses;
     let (x, count, dim) = (p.coordinates(), p.multipliers.z_o.len(), p.root.len());
     let size = count + dim;
@@ -475,7 +475,7 @@ fn the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc() {
 }
 
 /// κ's stack split into (κ_nr, κ_oo) at `pairs`, `n_mo²` a coordinate.
-fn split(kappa: &[f64], pairs: &Pairs, m: usize) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn split(kappa: &[f64], pairs: &Pairs, m: usize) -> (Vec<f64>, Vec<f64>) {
     let (mut nr, mut oo) = (kappa.to_vec(), kappa.to_vec());
     for (e, (n, o)) in nr.iter_mut().zip(oo.iter_mut()).enumerate() {
         let (pp, q) = (e % (m * m) % m, e % (m * m) / m);
