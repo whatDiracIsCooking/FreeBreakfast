@@ -798,8 +798,8 @@ above:
     Keeping them trades that for `n nao` values a component over the whole
     grid, so it is a choice for small molecules only;
   - **the xc kernel is the next prototype**: `f_xc[δD]`, which the next
-    bullet needs, as `fb_host_scf::cphf`'s `Kernel`. That solver takes no
-    exchange fraction but 1 today, so it needs the scaled exchange too.
+    bullet needs, as `fb_host_scf::cphf`'s `Kernel`. That solver scales the
+    exchange by the SCF's own fraction already.
 - **What a real functional's Hessian and cubic need next**, as later
   milestones: the functionals' higher partials, `v2rho2`, `v2rhosigma`
   and `v2sigma2` for the Hessian and the third partials for the cubic

@@ -1,11 +1,12 @@
 //! `fb_host_scf::cphf` (#5663): the coupled-perturbed solver and the
-//! polarizability, by three checks.
+//! polarizability, by four checks.
 //!
 //! - **(c) The product is symmetric**: `⟨a, H b⟩ = ⟨b, H a⟩` at seeded
 //!   random occupied-virtual vectors, 1e-10 relative, without a kernel (the
 //!   plain SCF), with the overlap toy's `λ S δD S` (the SCF run with
 //!   `hook::overlap_toy`), and with `hook::quadratic`'s `λ M δD M` in the
-//!   seeded charges' potential (#5662's term that moves `D`).
+//!   seeded charges' potential (#5662's term that moves `D`); and with no
+//!   hook at the exchange fractions x = 0 and 0.2 (#6046).
 //! - **(a) The polarizability is the dipole's derivative**: against the
 //!   central difference of `μ_k = −tr(D M_k)` under a finite field
 //!   `core + E_l M_l` (step h = 1e-3 a.u., the SCFs to 1e-10), every
@@ -19,12 +20,20 @@
 //!   toy shifts the occupied orbital energies by `2λ`, which its kernel
 //!   cancels exactly; the quadratic term moves `D`. With each, the
 //!   solution without the kernel misses the finite difference by far more
-//!   than the bar, so the kernel's check bites.
+//!   than the bar, so the kernel's check bites. The same again with no hook
+//!   at x = 0 and x = 0.2, a scaled-exchange Hartree-Fock: there the
+//!   solution at the other of the two fractions is the one that must miss
+//!   (at the whole exchange the product is not even positive definite at
+//!   the x = 0 orbitals).
+//! - **A right-hand side of the caller's**: `−C_virᵀ h¹ C_occ` formed here
+//!   and given to `solve_right_hand_sides` returns `solve`'s `U`, `δD` and
+//!   product counts bit for bit.
 //! - **The golden**: the plain polarizability of every molecule against
 //!   PySCF's DF-RHF one (`reference/cphf.py`), 1e-6 a.u. per element.
 
 use std::time::Instant;
 
+use faer::MatRef;
 use fb_host_scf::cphf::{self, Kernel, dipole_matrices, polarizability, product};
 use fb_host_scf::hook::{Embedding, Hook, overlap_toy, quadratic};
 use fb_host_scf::linalg::unpack_lower;
@@ -63,13 +72,23 @@ fn charges(golden: &serde_json::Value) -> Vec<PointCharge> {
         .collect()
 }
 
-/// The three terms the checks run with.
+/// The terms the checks run with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Term {
     Plain,
     OverlapToy,
     Quadratic,
+    /// No hook, at this fraction of the exact exchange.
+    Exchange(f64),
 }
+
+const TERMS: [Term; 5] = [
+    Term::Plain,
+    Term::OverlapToy,
+    Term::Quadratic,
+    Term::Exchange(0.0),
+    Term::Exchange(0.2),
+];
 
 /// A molecule's set-up: its bases, `h`, and the term's `M` and `λ`.
 struct Setup {
@@ -90,7 +109,7 @@ impl Setup {
         let core = core_hamiltonian(&basis, &test.molecule);
         let kind = term;
         let term = match term {
-            Term::Plain => None,
+            Term::Plain | Term::Exchange(_) => None,
             Term::OverlapToy => Some((unpack_lower(n, &overlap(&basis)), OVERLAP_LAMBDA)),
             Term::Quadratic => {
                 let golden = molecules::read_json(&format!("hook/{}.json", test.name)).unwrap();
@@ -122,6 +141,10 @@ impl Setup {
         };
         let options = rhf::Options {
             tolerance: SCF_TOLERANCE,
+            exchange: match self.kind {
+                Term::Exchange(x) => x,
+                _ => 1.0,
+            },
             ..rhf::Options::default()
         };
         let (mol, basis, aux) = (&self.test.molecule, &self.basis, &self.aux);
@@ -171,7 +194,7 @@ fn largest_difference(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> f64 {
 #[test]
 fn the_product_is_symmetric() {
     let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-    for term in [Term::Plain, Term::OverlapToy, Term::Quadratic] {
+    for term in TERMS {
         let mut worst = (0.0_f64, String::new());
         for test in molecules::all().unwrap() {
             let setup = Setup::new(test, term);
@@ -204,7 +227,7 @@ fn the_product_is_symmetric() {
                 "{term:?} {}: ⟨a, Hb⟩ − ⟨b, Ha⟩ is {relative:e} relative",
                 setup.test.name
             );
-            if term != Term::Plain {
+            if setup.term.is_some() {
                 assert!(moved > 1e-3, "{term:?}: the kernel moved H b by {moved:e}");
             }
             if relative > worst.0 {
@@ -222,7 +245,7 @@ fn dipole(scf: &Scf, m: &[Vec<f64>; 3]) -> [f64; 3] {
 
 #[test]
 fn the_polarizability_is_the_dipoles_field_derivative() {
-    for term in [Term::Plain, Term::OverlapToy, Term::Quadratic] {
+    for term in TERMS {
         let mut worst = (0.0_f64, String::new());
         for test in molecules::all().unwrap() {
             let start = Instant::now();
@@ -246,11 +269,20 @@ fn the_polarizability_is_the_dipoles_field_derivative() {
             }
             let three_point_error = largest_difference(&alpha, &three_point);
             let error = largest_difference(&alpha, &finite);
-            let without = (term != Term::Plain)
-                .then(|| largest_difference(&setup.alpha(&scf, false), &finite));
+            // The wrong response: the kernel left out, or the other fraction.
+            let wrong = match term {
+                Term::Plain => None,
+                Term::OverlapToy | Term::Quadratic => Some(setup.alpha(&scf, false)),
+                Term::Exchange(x) => {
+                    let mut other = scf.clone();
+                    other.exchange = 0.2 - x;
+                    Some(setup.alpha(&other, false))
+                }
+            };
+            let without = wrong.map(|alpha| largest_difference(&alpha, &finite));
             println!(
                 "{:?} {:13} α diag {:.6} {:.6} {:.6}  |α − FD| {error:.1e}  \
-                 (three-point {three_point_error:.1e})  without the kernel {}  \
+                 (three-point {three_point_error:.1e})  the wrong response {}  \
                  CPHF {solved:.3} s, all {:.2} s",
                 term,
                 setup.test.name,
@@ -268,8 +300,8 @@ fn the_polarizability_is_the_dipoles_field_derivative() {
             if let Some(without) = without {
                 assert!(
                     without > 1e2 * FIELD_BAR,
-                    "{term:?} {}: α without the kernel is only {without:e} off, so the check \
-                     does not bite",
+                    "{term:?} {}: the wrong response's α is only {without:e} off, so the \
+                     check does not bite",
                     setup.test.name
                 );
             }
@@ -313,6 +345,50 @@ fn the_polarizability_matches_pyscf() {
         }
     }
     println!("largest |α − golden|: {:.1e} ({})", worst.0, worst.1);
+}
+
+/// `−C_virᵀ h¹ C_occ` in the solver's own association, so that the two
+/// entries start from the same bits.
+#[test]
+fn a_right_hand_side_of_the_callers_is_solves() {
+    for term in [Term::Plain, Term::Quadratic, Term::Exchange(0.2)] {
+        for test in molecules::all().unwrap() {
+            let setup = Setup::new(test, term);
+            let scf = setup.scf(None);
+            let (n, nocc) = (setup.n, scf.occupied);
+            let c = MatRef::from_column_major_slice(&scf.c, n, scf.nmo());
+            let (occ, vir) = c.split_at_col(nocc);
+            let dipoles = dipole_matrices(&setup.basis);
+            let right: Vec<Vec<f64>> = dipoles
+                .iter()
+                .map(|h| {
+                    let h = MatRef::from_column_major_slice(h, n, n);
+                    let b = vir.transpose() * h * occ;
+                    (0..nocc)
+                        .flat_map(|i| (0..vir.ncols()).map(move |a| (a, i)))
+                        .map(|(a, i)| -b[(a, i)])
+                        .collect()
+                })
+                .collect();
+            let perturbations: Vec<&[f64]> = dipoles.iter().map(Vec::as_slice).collect();
+            let right: Vec<&[f64]> = right.iter().map(Vec::as_slice).collect();
+            let options = cphf::Options::default();
+            let (mut one, mut two) = (setup.kernel(), setup.kernel());
+            let one = one.as_mut().map(|k| k as &mut Kernel<'_>);
+            let two = two.as_mut().map(|k| k as &mut Kernel<'_>);
+            let want = cphf::solve(&scf, &perturbations, one, &options).unwrap();
+            let got = cphf::solve_right_hand_sides(&scf, &right, two, &options).unwrap();
+            let bits = |v: &[Vec<f64>]| -> Vec<Vec<u64>> {
+                v.iter()
+                    .map(|v| v.iter().map(|x| x.to_bits()).collect())
+                    .collect()
+            };
+            let name = &setup.test.name;
+            assert_eq!(bits(&got.solutions), bits(&want.solutions), "{name}");
+            assert_eq!(bits(&got.densities), bits(&want.densities), "{name}");
+            assert_eq!(got.iterations, want.iterations, "{name}");
+        }
+    }
 }
 
 #[test]

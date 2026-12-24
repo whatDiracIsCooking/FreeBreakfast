@@ -23,7 +23,6 @@ use std::time::Instant;
 
 use faer::{Mat, MatRef};
 use fb_basis::molecule::nuclear_repulsion_energy;
-use fb_host_scf::cphf;
 use fb_host_scf::jk::jk;
 use fb_host_scf::linalg::unpack_lower;
 use fb_host_scf::molecules;
@@ -388,25 +387,4 @@ fn the_fock_matrix_is_the_energys_derivative_at_an_exchange_fraction() {
             }
         }
     }
-}
-
-/// The coupled-perturbed solver is Hartree-Fock's: an SCF at another
-/// fraction is refused by name.
-#[test]
-fn the_response_of_an_exchange_fraction_is_refused() {
-    let test = molecules::load("water").unwrap();
-    let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
-    let core = core_hamiltonian(&basis, &test.molecule);
-    let options = Options {
-        exchange: EXCHANGE,
-        ..Options::default()
-    };
-    let scf = rhf(&test.molecule, &basis, &aux, &core, None, &options).unwrap();
-    let [x, _, _] = cphf::dipole_matrices(&basis);
-    let error = cphf::solve(&scf, &[&x], None, &cphf::Options::default()).unwrap_err();
-    println!("{error}");
-    assert!(
-        error.to_string().contains("exchange fraction of 0.2"),
-        "{error}"
-    );
 }
