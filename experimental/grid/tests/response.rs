@@ -15,7 +15,7 @@
 //! `weight_term` at seeded random per-point values against the dense
 //! `weight_d1` rows, and its translation invariance, under both schemes.
 
-use fb_grid::becke::{Scheme, mu, nu, treutler_adjust};
+use fb_grid::becke::Scheme;
 use fb_grid::becke_d1::{Riding, weight_d1};
 use fb_grid::becke_d2::weight_d2_times;
 use fb_grid::becke_d3::weight_d3_times;
@@ -23,12 +23,14 @@ use fb_grid::molecule::MolecularGrid;
 use fb_grid::response::{
     Gradient, cubic_times, energy, exponent, functional_d, gradient, hessian_times, weight_term,
 };
-use fb_grid::ssf::A;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
+#[path = "common/clear_grid.rs"]
+mod clear_grid;
 mod common;
 
+use clear_grid::{clear_grid, grid_along};
 use common::{five_point, system};
 
 const LEVEL: usize = 1;
@@ -52,62 +54,6 @@ fn direction(rng: &mut XorShiftRng, n3: usize) -> Vec<f64> {
     let v: Vec<f64> = (0..n3).map(|_| rng.random_range(-1.0..1.0)).collect();
     let n = v.iter().map(|x| x * x).sum::<f64>().sqrt();
     v.into_iter().map(|x| x / n).collect()
-}
-
-/// Which of `grid`'s points a difference stencil that moves each nucleus
-/// by at most `reach` may integrate on, as `tests/becke_d1.rs`'s
-/// `clear_of_switch` chooses them: under [`Scheme::OriginalBecke`] every
-/// point; under [`Scheme::Ssf`] a point is dropped if for any pair
-/// `||ν_AB| − a| <= 16 reach / (R_AB − 2 reach)`, the most `ν_AB` can move
-/// on the stencil (that file's doc derives it), so that no pair of a kept
-/// point crosses `|ν| = a`, where the weight is only C³. Chosen at the
-/// reference geometry and applied by [`MolecularGrid::restricted`] to every
-/// displaced grid, the kept points' sum is smooth on the stencil.
-fn clear_of_switch(grid: &MolecularGrid, reach: f64) -> Vec<bool> {
-    if grid.scheme == Scheme::OriginalBecke {
-        return vec![true; grid.points.len()];
-    }
-    let (z, nuclei) = (&grid.charges, &grid.nuclei);
-    let dist = |a: [f64; 3], b: [f64; 3]| -> f64 {
-        (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
-    };
-    let pairs: Vec<(usize, usize, f64, f64)> = (0..nuclei.len())
-        .flat_map(|a| (0..a).map(move |b| (a, b)))
-        .map(|(a, b)| {
-            let r_ab = dist(nuclei[a], nuclei[b]);
-            let adjust = treutler_adjust(z[a], z[b]).expect("H, C, O");
-            (a, b, r_ab, adjust)
-        })
-        .collect();
-    grid.points
-        .iter()
-        .map(|&r| {
-            pairs.iter().all(|&(a, b, r_ab, adjust)| {
-                let v = nu(mu(dist(r, nuclei[a]), dist(r, nuclei[b]), r_ab), adjust);
-                (v.abs() - A).abs() > 16.0 * reach / (r_ab - 2.0 * reach)
-            })
-        })
-        .collect()
-}
-
-/// The grid by `scheme` rebuilt from its stamps at nuclei `R + t d`,
-/// restricted to the points `keep` flags.
-fn grid_along(
-    scheme: Scheme,
-    z: &[u32],
-    nuclei: &[[f64; 3]],
-    d: &[f64],
-    t: f64,
-    keep: &[bool],
-) -> MolecularGrid {
-    let at: Vec<[f64; 3]> = nuclei
-        .iter()
-        .enumerate()
-        .map(|(c, n)| [0, 1, 2].map(|k| n[k] + t * d[3 * c + k]))
-        .collect();
-    MolecularGrid::new(z, &at, LEVEL, scheme)
-        .expect("H, C, O at level 1")
-        .restricted(keep)
 }
 
 /// The largest `|x_i − fd_i|` over the elements, `fd` the five-point
@@ -221,26 +167,6 @@ fn translation_invariance() {
 const H: f64 = 6e-4;
 const ELL: f64 = 0.1;
 
-/// The grid by `scheme` at `nuclei` restricted to the points
-/// [`clear_of_switch`] keeps for the Hessian's and the cubic's stencils,
-/// whose reach is `2H` (each nucleus moves by `2H |d_C| <= 2H` along a
-/// unit direction d), and the flags; the count kept is printed, and under
-/// SSF every grid keeps most of its points and drops some.
-fn clear_grid(scheme: Scheme, z: &[u32], nuclei: &[[f64; 3]]) -> (MolecularGrid, Vec<bool>) {
-    let full = MolecularGrid::new(z, nuclei, LEVEL, scheme).expect("H, C, O at level 1");
-    let keep = clear_of_switch(&full, 2.0 * H);
-    let kept = keep.iter().filter(|&&k| k).count();
-    let total = keep.len();
-    eprintln!("{scheme:?}, {z:?}: {kept} of {total} points kept");
-    if scheme == Scheme::Ssf {
-        assert!(
-            kept > total / 2 && kept < total,
-            "{scheme:?}: {kept} of {total} points kept, the margin is wrong"
-        );
-    }
-    (full.restricted(&keep), keep)
-}
-
 /// The bar on one element of a five-point difference of `g` at step `H`:
 /// truncation `K H⁴` with `K = max |g'| / 30 ℓ⁴`, plus rounding
 /// `1.5 δg / H` with `δg = 4 ε |F|`.
@@ -288,14 +214,14 @@ fn hessian_matches_central_difference_of_gradient() {
     let mut rng = XorShiftRng::seed_from_u64(52910);
     for (scheme, (seed, natm)) in cases() {
         let (z, nuclei) = system(seed, natm);
-        let (grid, keep) = clear_grid(scheme, &z, &nuclei);
+        let (grid, keep) = clear_grid(scheme, &z, &nuclei, LEVEL, 2.0 * H);
         let f = energy(&grid).expect("H, C, O");
         for along in 0..2 {
             let b = direction(&mut rng, 3 * natm);
             let hb = hessian_times(&grid, &b).expect("H, C, O");
             let bar = five_point_bar(largest(&hb), f);
             let worst = worst_against_five_point(&hb, H, |t| {
-                gradient(&grid_along(scheme, &z, &nuclei, &b, t, &keep))
+                gradient(&grid_along(scheme, &z, &nuclei, LEVEL, &b, t, &keep))
                     .expect("H, C, O")
                     .total()
             });
@@ -388,13 +314,14 @@ fn cubic_matches_central_difference_of_hessian() {
     let mut rng = XorShiftRng::seed_from_u64(52913);
     for (scheme, (seed, natm)) in cases() {
         let (z, nuclei) = system(seed, natm);
-        let (grid, keep) = clear_grid(scheme, &z, &nuclei);
+        let (grid, keep) = clear_grid(scheme, &z, &nuclei, LEVEL, 2.0 * H);
         let f = energy(&grid).expect("H, C, O");
         let (a, b) = (direction(&mut rng, 3 * natm), direction(&mut rng, 3 * natm));
         let c = cubic_times(&grid, &a, &b).expect("H, C, O");
         let bar = five_point_bar(largest(&c), f);
         let worst = worst_against_five_point(&c, H, |t| {
-            hessian_times(&grid_along(scheme, &z, &nuclei, &a, t, &keep), &b).expect("H, C, O")
+            hessian_times(&grid_along(scheme, &z, &nuclei, LEVEL, &a, t, &keep), &b)
+                .expect("H, C, O")
         });
         assert!(
             worst <= bar,

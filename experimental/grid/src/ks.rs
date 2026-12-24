@@ -165,12 +165,17 @@ pub fn vxc(grid: &MolecularGrid, ao: &Ao<'_>, dm: &[f64], functional: Functional
             out.matrix.iter_mut().zip(v).for_each(|(s, p)| *s += p);
         }
     }
+    mirror(&mut out.matrix, nao);
+    Ok(out)
+}
+
+/// The upper triangle of `v` (`nao × nao`) copied from its lower.
+pub(crate) fn mirror(v: &mut [f64], nao: usize) {
     for nu in 0..nao {
         for mu in nu + 1..nao {
-            out.matrix[nu + nao * mu] = out.matrix[mu + nao * nu];
+            v[nu + nao * mu] = v[mu + nao * nu];
         }
     }
-    Ok(out)
 }
 
 /// One chunk of `n` points' density through [`order`]`(functional)` and
@@ -206,7 +211,7 @@ pub fn chunk(
 /// and `b` each `n × nao` (column ν at `n ν`), each entry one dot product
 /// over the points in their order. A symmetrised product `aᵀb + bᵀa` is
 /// two calls with the operands swapped.
-fn add_lower(a: &[f64], b: &[f64], n: usize, nao: usize, v: &mut [f64]) {
+pub(crate) fn add_lower(a: &[f64], b: &[f64], n: usize, nao: usize, v: &mut [f64]) {
     for nu in 0..nao {
         let b_nu = &b[n * nu..][..n];
         for mu in nu..nao {
