@@ -1,0 +1,192 @@
+{
+  "active": [
+    "pi",
+    "n",
+    "pi*"
+  ],
+  "basis": "cc-pVDZ",
+  "check_step": 0.004,
+  "contraction": "contracted",
+  "directions": 3,
+  "e_core": -432.7484504401902,
+  "e_nuc": 44.770764008705946,
+  "hamiltonian": "nr",
+  "level_sets": {
+    "amfi": [
+      [
+        0
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        3
+      ],
+      [
+        4
+      ],
+      [
+        5,
+        6
+      ],
+      [
+        7
+      ]
+    ],
+    "pnucxp": [
+      [
+        0
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        3
+      ],
+      [
+        4
+      ],
+      [
+        5,
+        6
+      ],
+      [
+        7
+      ]
+    ]
+  },
+  "method": "SA-CASSCF(4,3), equal weights over two singlets and two triplets",
+  "molecule": "thioformaldehyde",
+  "nao": 42,
+  "ncas": 3,
+  "ncore": 10,
+  "nmo": 42,
+  "occupations": [
+    1.6891400596581096,
+    1.4997507239227372,
+    0.8111092164191535
+  ],
+  "operators": [
+    "pnucxp",
+    "amfi"
+  ],
+  "pairs": [
+    [
+      "singlet0",
+      "triplet0"
+    ],
+    [
+      "singlet1",
+      "triplet1"
+    ]
+  ],
+  "seed": 5643,
+  "states": [
+    {
+      "S": 0,
+      "energy": -436.55381656979864,
+      "label": "singlet0",
+      "nelec": [
+        2,
+        2
+      ],
+      "shape": [
+        3,
+        3
+      ]
+    },
+    {
+      "S": 0,
+      "energy": -436.47029901010694,
+      "label": "singlet1",
+      "nelec": [
+        2,
+        2
+      ],
+      "shape": [
+        3,
+        3
+      ]
+    },
+    {
+      "S": 1,
+      "energy": -436.4796585759189,
+      "label": "triplet0",
+      "nelec": [
+        3,
+        1
+      ],
+      "shape": [
+        1,
+        3
+      ]
+    },
+    {
+      "S": 1,
+      "energy": -436.439372673755,
+      "label": "triplet1",
+      "nelec": [
+        3,
+        1
+      ],
+      "shape": [
+        1,
+        3
+      ]
+    }
+  ],
+  "steps": [
+    0.002,
+    0.001
+  ],
+  "sublevels": [
+    {
+      "M": 0,
+      "S": 0,
+      "state": "singlet0"
+    },
+    {
+      "M": 0,
+      "S": 0,
+      "state": "singlet1"
+    },
+    {
+      "M": 1,
+      "S": 1,
+      "state": "triplet0"
+    },
+    {
+      "M": 0,
+      "S": 1,
+      "state": "triplet0"
+    },
+    {
+      "M": -1,
+      "S": 1,
+      "state": "triplet0"
+    },
+    {
+      "M": 1,
+      "S": 1,
+      "state": "triplet1"
+    },
+    {
+      "M": 0,
+      "S": 1,
+      "state": "triplet1"
+    },
+    {
+      "M": -1,
+      "S": 1,
+      "state": "triplet1"
+    }
+  ],
+  "weights": [
+    0.25,
+    0.25,
+    0.25,
+    0.25
+  ]
+}
