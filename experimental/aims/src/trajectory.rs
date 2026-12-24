@@ -310,7 +310,7 @@ fn fix_signs(mut point: Point, signs: &[f64]) -> Result<(Point, Vec<f64>), Error
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::electronic::{Eigenvectors, Signs, Surrogate};
     use crate::model::{Cone, Cut, Diabatic};
@@ -395,8 +395,8 @@ mod tests {
         a.iter().zip(b).map(|(x, y)| x * y).sum()
     }
 
-    /// Velocity Verlet's energy excursion against its leading-order estimate
-    /// (`note.md` §4; Hairer, Lubich & Wanner 2006, IX.8): with the mass
+    /// Velocity Verlet's energy excursion at step `dt` against its
+    /// leading-order estimate (`note.md` §4; Hairer, Lubich & Wanner 2006, IX.8): with the mass
     /// matrix `M = diag(m_k)` and `v = M⁻¹P`, the shadow Hamiltonian differs
     /// from `H` by `Δt² H₂`, with `|H₂| ≤ |vᵀ∇∇E v|/12 + ∇Eᵀ M⁻¹ ∇E/24`
     /// (at one mass, `|Pᵀ∇∇E P|/(12m²) + |∇E|²/(24m)`), so
@@ -404,12 +404,12 @@ mod tests {
     /// `(Δt v/ρ)² ≈ 2e-3` at ρ ≥ 0.5 (at `m_y = 500` the y speed is up to 4
     /// times the one-mass path's, and ρ stays above 0.5 less). `vᵀ∇∇E v` is a
     /// central difference of the gradient along `v̂`, h = 1e-5 (truncation
-    /// `(h/ρ)²` relative, 4e-10).
-    fn check_energy<M: Diabatic + Clone>(model: M, points: &[Tbf<Eigenvectors>]) {
+    /// `(h/ρ)²` relative, 4e-10) of `probe`, the TBF's own surfaces.
+    pub(crate) fn check_energy<E: Electronic>(mut probe: E, dt: f64, points: &[Tbf<E::Carried>]) {
         let h = 1e-5;
-        let mut probe = Surrogate::new(model, Signs::Off);
+        let state = points[0].state();
         let want = Want {
-            gradients: vec![UPPER],
+            gradients: vec![state],
             ..Want::default()
         };
         let mut h2 = 0.0_f64;
@@ -424,7 +424,7 @@ mod tests {
                     .map(|(r, v)| r + sign * h * v / norm)
                     .collect();
                 let (point, _) = probe.evaluate(&q, &want, None).unwrap();
-                point.gradient(UPPER).unwrap().to_vec()
+                point.gradient(state).unwrap().to_vec()
             };
             let (gp, gm) = (grad(1.0), grad(-1.0));
             let curvature: f64 = (0..v.len())
@@ -432,11 +432,11 @@ mod tests {
                 .sum::<f64>()
                 * norm
                 * norm;
-            let g = t.point().gradient(UPPER).unwrap();
+            let g = t.point().gradient(state).unwrap();
             let g2: f64 = g.iter().zip(m).map(|(g, m)| g * g / m).sum();
             h2 = h2.max(curvature.abs() / 12.0 + g2 / 24.0);
         }
-        let bar = 2.0 * DT * DT * h2;
+        let bar = 2.0 * dt * dt * h2;
         let e0 = points[0].energy();
         let excursion = points
             .iter()
@@ -456,7 +456,7 @@ mod tests {
         let (mut s, t) = wide(Signs::Seeded(21));
         let points = path(&mut s, t, DT);
         assert!(points.last().unwrap().gaussian().centre[0] > 3.5);
-        check_energy(Cut::WIDE, &points);
+        check_energy(Surrogate::new(Cut::WIDE, Signs::Off), DT, &points);
     }
 
     #[test]
@@ -472,7 +472,7 @@ mod tests {
         let min = rho.iter().cloned().fold(f64::INFINITY, f64::min);
         assert!((min - 0.5).abs() <= 1e-9, "closest approach {min}");
         assert!((rho[STEPS / 2] - 0.5).abs() <= 1e-9);
-        check_energy(Cone::STANDARD, &points);
+        check_energy(Surrogate::new(Cone::STANDARD, Signs::Off), DT, &points);
     }
 
     /// The cone's path at a different mass on each coordinate, (2000, 500):
@@ -485,7 +485,7 @@ mod tests {
         let points = path(&mut s, t, DT);
         let x = |t: &Tbf<Eigenvectors>| t.gaussian().centre[0];
         assert!(x(&points[0]) < -1.0 && x(points.last().unwrap()) > 1.0);
-        check_energy(Cone::STANDARD, &points);
+        check_energy(Surrogate::new(Cone::STANDARD, Signs::Off), DT, &points);
     }
 
     /// (a) Sign tracking: with the surrogate's random signs the stored `d_01`

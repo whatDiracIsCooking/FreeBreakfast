@@ -5,7 +5,7 @@ adiabatic: trajectory basis functions (TBFs) on adiabatic states, coupled by
 `Coupling::Vector` (the nonadiabatic coupling vector `d_IJ` at the pair's
 centroid, or over a Gauss–Hermite quadrature) or `Coupling::Overlap` (the
 step overlap by norm-preserving interpolation). Plain Rust on crates.io
-(`num-complex`, `rand`, `rand_chacha`, `rustfft`, `rayon`), with no
+(`num-complex`, `rand`, `rand_chacha`, `rustfft`, `rayon`, `serde`, `toml`), with no
 free-breakfast code, no GPU, no CMake, no submodule and no Python. Atomic
 units throughout; every random draw is seeded.
 
@@ -14,8 +14,9 @@ of milestones 94 and 96) at its head, 58b1064, for milestone 97, which drives
 it from a real electronic-structure code. The crate links nothing and knows
 no Python: electronic structure is the `electronic::Electronic` trait, and
 `electronic::Surrogate`, over the toy's two-state linear-vibronic cone
-(`model::Cone`, and its 1D cuts `model::Cut::WIDE` and `Cut::NARROW`), is its
-only implementation here. `experimental/dynamics` is unchanged and stays
+(`model::Cone`, and its 1D cuts `model::Cut::WIDE` and `Cut::NARROW`), and
+`lvc::LvcSurrogate`, over a linear-vibronic model of N states ("A
+linear-vibronic model of N states" below), are its implementations here. `experimental/dynamics` is unchanged and stays
 those milestones' record.
 
 The working equations are the toy's,
@@ -82,6 +83,32 @@ first coordinate's mass, and the coupling's node sums are divided by each
 coordinate's mass after the sum, so that at one mass in one coordinate the
 arithmetic is the toy's operation for operation: the `cut` binary's 78
 printed lines are identical to its run before the change.
+
+## A linear-vibronic model of N states (`model::Lvc`, `lvc::LvcSurrogate`)
+
+`model::Lvc` is `W(r) = ½ rᵀ K r · 1 + W0 + Σ_k r_k W1_k` over N diabatic
+states and D coordinates, a mass per coordinate (#6212), built in code by
+`Lvc::new`, from a `Cone`, or from a TOML file by `Lvc::read`: `masses` (D),
+`k` (D × D), `w0` (N × N) and `w1` (D matrices N × N), atomic units, every
+matrix written whole and exactly symmetric, an unknown key refused. The
+type's documentation has an example file, and how a published model in
+dimensionless coordinates is written as one.
+
+`lvc::LvcSurrogate` is it behind `Electronic`, `Overlaps` and `Persist`, with
+`Surrogate`'s random signs, over the cyclic Jacobi of `initial`. It is driven
+through `run::alone` and `run::run` with `Lvc::masses`; `run::ensemble` and
+`grid` take a two-state `Diabatic` of one mass, which it is not. Its checks,
+2026-12-24 (`cargo test --release --locked --lib lvc -- --nocapture`):
+
+| Check | Measured | Bar |
+|---|---|---|
+| `Cone` as an `Lvc` against `Surrogate<Cone>`, 400 seeded pairs of points: energies | 2.1e-17 | 1e-13 |
+| … gradients | 6.9e-18 | 1e-13 |
+| … couplings | 3.3e-16 | 1e-13 |
+| … overlaps | 3.3e-16 | 1e-13 |
+| N = 3, D = 4, 100 points: gradients against central differences of the energies | at most 0.06 of the bar | the difference's truncation bound |
+| … `d_IJ` (up to 0.59) against central differences of the overlap | at most 0.03 of the bar | the difference's truncation bound |
+| One TBF at masses (2000, 500, 1000, 4000), 400 steps of 2: energy excursion | 5.1e-7 | 1.7e-6, its Verlet estimate |
 
 ## Evaluations kept across a rebuild
 
