@@ -1,0 +1,30 @@
+# The SCF of casscf_nac.json's h2co_skew_ccpvdz_sa3 and its SA-3 CASSCF(4e,3o)
+# at weights (0.5, 0.3, 0.2), frontier, fb-mcscf's QD cubic point
+# (tests/common/nevpt2_cubic/point.rs's H2CO), written into
+# h2co_skew_ccpvdz_sa3_weighted/ by
+#   cargo run -p fb-steps --release --bin free-breakfast -- steps/tests/data/runs/h2co_skew_ccpvdz_sa3_weighted.toml
+# (provenance.json beside it has the card and the revision).
+output = "h2co_skew_ccpvdz_sa3_weighted"
+[molecule]
+xyz = "h2co_skew_ccpvdz_sa3.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "cc-pvdz"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+# The CASSCF its downstream cases load (the coupling pairs'), written,
+# converged tighter than any case's tolerances.
+[casscf]
+ncas = 3
+nelecas = 4
+nroots = 3
+weights = [0.5, 0.3, 0.2]
+conv_tol = 1e-12
+conv_tol_grad = 1e-10
+write = true

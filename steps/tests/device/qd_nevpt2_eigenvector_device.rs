@@ -25,7 +25,7 @@
 //! - **The files round-trip**: a run that loads the step's files from the
 //!   first run's directory holds the same doubles.
 //!
-//! **Under [`EveryPair`]**, a plan built to the step alone ([`to_step`]):
+//! **Under [`PairRequest::every_pair`]**, a plan built to the step alone ([`to_step`]):
 //! every pair's h_PQ against the same references at the same bars, and
 //! each state's h_QQ against `qd_nevpt2_gradient/`'s Richardson values of
 //! that state's SC gradient (the data README's "`qd_nevpt2_gradient/`")
@@ -50,9 +50,9 @@ use std::path::Path;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan};
 use fb_steps::{
-    CasscfStep, Config, CoreHamiltonianStep, EriStep, EveryPair, GuessStep, MainBus, MetricStep,
-    Nevpt2EigenvectorResponseStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep, ScfStep,
-    run,
+    CasscfStep, Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep,
+    Nevpt2EigenvectorResponseStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep,
+    PairRequest, ScfStep, run,
 };
 
 /// A compared value's least bar, hartree/bohr.
@@ -87,7 +87,7 @@ fn loaded(input: Option<&Path>, output: &Path) -> Config {
 }
 
 /// What one run leaves: the roots, every pair's h_PQ, every state's h_QQ
-/// (under [`EveryPair`]), term (ii), dR_P, H_eff's spectrum and the
+/// (under [`PairRequest::every_pair`]), term (ii), dR_P, H_eff's spectrum and the
 /// residuals.
 #[derive(Debug, PartialEq)]
 struct Got {
@@ -127,7 +127,7 @@ fn got(plan: &Plan<MainBus>) -> Got {
 }
 
 /// [`loaded`]'s plan at `input` and `output` built to the step alone,
-/// its readers' [`EveryPair`] requested, run; `label` naming it.
+/// its readers' [`PairRequest::every_pair`] requested, run; `label` naming it.
 fn to_step(label: &str, input: Option<&Path>, output: &Path) -> Got {
     let config = loaded(input, output);
     let executor =
@@ -143,7 +143,13 @@ fn to_step(label: &str, input: Option<&Path>, output: &Path) -> Got {
         .add(CasscfStep)
         .add(Nevpt2ResponseStep)
         .add(Nevpt2EigenvectorResponseStep)
-        .request(Nevpt2EigenvectorResponseStep, EveryPair(true));
+        .request(
+            Nevpt2EigenvectorResponseStep,
+            PairRequest {
+                every_pair: true,
+                coupling_pairs: false,
+            },
+        );
     let bus = MainBus::setup(config, Backing::Real).expect("the plan's setup");
     // `run` makes the fresh output directory after setup; a plan built by
     // hand does not.
@@ -250,7 +256,7 @@ fn h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip() {
     assert_eq!(loaded, got, "the step's files read back");
 }
 
-/// Under [`EveryPair`] on `h2co_skew_ccpvdz_sa3` at SC: every pair's h_PQ
+/// Under [`PairRequest::every_pair`] on `h2co_skew_ccpvdz_sa3` at SC: every pair's h_PQ
 /// against the carried differences, each state's h_QQ against its QD
 /// gradient's, and the step's files read back. Two runs of the plan to
 /// the step alone, no Hessian behind it: about 4 s on a GH200 in debug,
