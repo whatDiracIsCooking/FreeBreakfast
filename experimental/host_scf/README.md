@@ -132,6 +132,10 @@ against PySCF or a finite difference.
 | `solve_right_hand_sides(scf, right_hand_sides, kernel, &options)` | the `b`s of `H U = b`, each `nvir × nocc` | `Result<Response>` | contract each `b`'s length; Err `numerical` (a gap or curvature `<= 0`), `max_iterations_exceeded`; panics as `product` |
 | `dipole_matrices(basis)` | the set | `[M_x, M_y, M_z]` about the origin | — |
 | `polarizability(scf, basis, kernel, &options)` | the SCF's set | `Result<[[f64; 3]; 3]>`, `α[k][l]`, a.u. | contract `basis` is the SCF's; `solve`'s |
+| **`ucphf`** | | | `tests/ucphf.rs` |
+| `SpinKernel<'a>` | `dyn FnMut(&[f64], &[f64]) -> (Vec<f64>, Vec<f64>)` | `(δD_α, δD_β) -> (δF_α, δF_β)`, the hook term's response | — |
+| `Response` | — | `cphf`'s, each solution and density a pair `[α, β]` | — |
+| `product`, `response_density`, `solve`, `solve_right_hand_sides`, `polarizability` | `cphf`'s of a `Uhf`, each vector or matrix a pair `[α, β]`, `Option<&mut SpinKernel>`, `cphf::Options` | `cphf`'s | `cphf`'s |
 
 No item takes or returns a GPU type, and nothing in the crate is
 `unsafe` (`#![forbid(unsafe_code)]`).
@@ -439,6 +443,7 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `uhf_gradient` | The nuclear gradient of the DF-UHF | #5680 |
 | `hook` | The Fock hook, and its term of the gradient | #5662, #5679 |
 | `cphf` | The coupled-perturbed solver and the polarizability | #5663 |
+| `ucphf` | The unrestricted coupled-perturbed solver and the polarizability | #6274 |
 
 ### `linalg`
 
@@ -1267,6 +1272,46 @@ to two products is an error.
 (In the molecules' turned frames, so `α` is full; atomic units.) The
 whole test file runs in 6.8 s in debug on the 4-core cloud container, the
 finite differences' 180 SCFs nearly all of it.
+
+### `ucphf`
+
+`cphf` over the two spins of a converged `Uhf`: one occupied-virtual block a
+spin, `δD_σ = C_vir U_σ C_occᵀ + C_occ U_σᵀ C_virᵀ` (an occupied orbital
+holds one electron, so no 2), and
+
+```text
+(H U)_σ = (ε_a − ε_i) U_σ + C_virᵀ (J[δD_α + δD_β] − x K[δD_σ] + k_σ[δD_α, δD_β]) C_occ
+```
+
+`x` the SCF's (`Uhf::exchange`) and `k` the caller's `SpinKernel`, the linear
+response of the `UhfHook` term the SCF ran with. For a `Spin` term it is
+`Σ_τ (∂V_σ/∂D_τ) δD_τ`, summed over both spins by the callee; for a `Total`
+one with the restricted kernel `k`, `k[δD_α + δD_β]` for both. As in `cphf`, a
+missing kernel is a wrong response that nothing detects.
+
+`product`, `response_density`, `solve`, `solve_right_hand_sides` and
+`polarizability` are `cphf`'s with every vector or matrix a pair `[α, β]`. The
+solver is `cphf`'s own conjugate gradient, `Options` and errors, over the two
+blocks laid end to end.
+
+**The checks** (`tests/ucphf.rs`, the SCFs to 1e-10, the difference and its
+bar `tests/cphf.rs`'):
+
+| Check | Bar |
+|-------|-----|
+| `⟨A, H B⟩ − ⟨B, H A⟩` at seeded random `A`, `B`, relative | 1e-10 |
+| `α` against the five-point difference: triplet methylene at x = 1 and 0.2, hydroxyl at x = 1 in vacuum and with its hole pinned by a point charge, the hydrogen atom (an empty β block) | 1e-5 a.u. |
+| the same on methylene at x = 0.2 with a spin hook quadratic in `D_α − D_β` and its kernel | 1e-5; without the kernel off by > 1e-3 |
+| a singlet's `α` against `cphf`'s, at x = 1 and 0.2 and with a hook of the total density | 1e-7 |
+| the caller's right-hand sides against `solve` | bitwise |
+
+**The hydroxyl's hole is degenerate** about the bond, so `H` has a zero
+eigenvalue, to which a uniform field's right-hand side is orthogonal, and `α`
+is the one at the orientation the SCF stopped at, held there. A finite field
+across the bond turns the hole to the orientation it prefers, however weak the
+field, so the vacuum difference is not that `α`: it is the bond's value along
+the bond, and the larger of the two transverse ones across it, which is what
+the vacuum check holds. With the hole pinned all nine elements are held.
 
 ## The molecules and the harness
 
