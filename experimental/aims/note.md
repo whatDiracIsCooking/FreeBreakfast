@@ -315,6 +315,34 @@ another's child need the other states' signs too. `run::swarm` fixes each
 member's signs from the nearest member's by the diagonal of their state
 overlap, by way of points between them where it is under ½.
 
+## 4. The crude elements in the basis (#6220)
+
+`Coupling::Crude` of `src/basis.rs`: section 1's `S`, `H` and `Ṡ` at both
+ends of a step, for every pair, same-state ones too. The amplitude steps of
+toy §8 and section 2 take them as they are, since they ask only for
+Hermitian `S` and `H` and `dS/dt = Ṡ + Ṡ†`.
+
+- **The step's ends.** All three belong to a point, `Ṡ`'s electronic part
+  too: it is `d·Ṙ` at the TBF's centre, not a step's mean as in mode
+  `Overlap`. So the matrices at a step's end are the next step's start
+  whole, and a pair takes one state overlap a step.
+- **Signs.** The backend's overlap of two points is in the signs each
+  point's evaluation returned. With TBF i's signs `s⁽ⁱ⁾` (toy §4),
+  `O_KL = s⁽ⁱ⁾_K ⟨φ_K(R_i)|φ_L(R_j)⟩ s⁽ʲ⁾_L`. No sign is guessed from a
+  diagonal, so no pair is refused for turning too far, and initial TBFs need
+  not share a convention. An amplitude is that of its TBF's own convention.
+- **Populations.** `S` couples the states, so state J's is the Mulliken share
+  `N_J = Σ_{i on J} Re c_i* (S c)_i`, over `c†Sc` when normalized, as in toy
+  §10. It needs the pairs' overlaps, so a basis keeps the `S` of its last
+  assembly, and one of several TBFs has none before its first
+  (`Basis::prepare`).
+- **The screen.** A pair with `|S^χ_ij|` under it has all three elements 0,
+  those of two functions apart: `H_ij` is as small as `S_ij` times an energy, and
+  leaving out both keeps the zero of energy out of the error. Crossing the
+  threshold moves `c†Sc` by `2 |c_i* S_ij c_j|`, which no step's bound has.
+- **What is refused.** `Elements` other than the default: there is no
+  centroid and no integral left to approximate.
+
 ## Literature
 
 - D. V. Makhov, W. J. Glover, T. J. Martínez and D. V. Shalashilin, "Ab

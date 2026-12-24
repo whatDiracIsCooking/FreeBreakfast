@@ -31,7 +31,7 @@ use crate::checkpoint::{self, Field, Reader, Writer};
 use crate::electronic::{
     self, Eigenvectors, Electronic, Overlaps, Persist, Point, Signs, Surrogate, Want,
 };
-use crate::gaussian::{Gaussian, Pair};
+use crate::gaussian::Gaussian;
 use crate::grid::Packet;
 use crate::initial::Swarm;
 use crate::model::Diabatic;
@@ -170,11 +170,12 @@ impl<C: Clone> Outcome<C> {
 }
 
 /// The pairs `(I, J)`, J ≠ I, whose `d_IJ` a TBF on `state` stores: every
-/// other state in mode [`Coupling::Vector`], whose criterion reads them; none
+/// other state in mode [`Coupling::Vector`], whose criterion reads them, and
+/// in mode [`Coupling::Crude`], whose elements do too; none
 /// in mode [`Coupling::Overlap`], which asks for no coupling vector.
 pub fn couplings(state: usize, states: usize, mode: Coupling) -> Vec<(usize, usize)> {
     match mode {
-        Coupling::Vector => (0..states)
+        Coupling::Vector | Coupling::Crude => (0..states)
             .filter(|&j| j != state)
             .map(|j| (state, j))
             .collect(),
@@ -467,7 +468,7 @@ impl<'a, E: Electronic> Memo<'a, E> {
     }
 }
 
-impl<E: Electronic> Named for Memo<'_, E> {
+impl<E: Electronic<Carried: Clone>> Named for Memo<'_, E> {
     fn name(&mut self, scope: Option<Scope>) {
         let key = scope.map(|s| match s {
             Scope::Tbf(i) => Key::Tbf {
@@ -592,7 +593,8 @@ fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
 ///
 /// # Panics
 ///
-/// If `settings`' mode, elements, substeps or propagator are not `basis`'s.
+/// If `settings`' mode, elements, substeps or propagator are not `basis`'s,
+/// or the mode is [`Coupling::Crude`], which a run does not take yet.
 pub fn run<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
     basis: Basis<C>,
@@ -660,6 +662,10 @@ impl<C: Clone> State<C> {
         memo: &Memo<'_, E>,
         output: Option<Output>,
     ) -> Self {
+        assert!(
+            basis.mode() != Coupling::Crude,
+            "a run does not take mode Crude yet: Basis::step_overlapping steps it"
+        );
         assert_eq!(
             basis.mode(),
             settings.mode,
@@ -1347,16 +1353,9 @@ impl Output {
                 }
                 tbfs.push('\n');
             }
-            let overlap = |i: usize, j: usize| {
-                let (a, b) = (&b.tbfs()[i], &b.tbfs()[j]);
-                if a.state() == b.state() {
-                    Pair::new(a.gaussian(), b.gaussian()).overlap()
-                } else {
-                    Complex64::ZERO
-                }
-            };
+            let s = b.overlap();
             let c = b.amplitudes();
-            for (k, weight) in mulliken(overlap, c).iter().enumerate() {
+            for (k, weight) in mulliken(|i, j| s[(i, j)], c).iter().enumerate() {
                 amplitudes.push_str(&format!(
                     "{t:e} {k} {} {:e} {:e} {weight:e}\n",
                     b.tbfs()[k].state(),
@@ -3159,6 +3158,63 @@ mod tests {
         );
     }
 
+    /// #6220: of a basis in mode `Crude`, whose `S` couples the states, the
+    /// weights of `amplitudes.txt` sum to `populations.txt`'s values and to 1
+    /// at every point written.
+    #[test]
+    fn crude_weights_take_the_coupled_overlap() {
+        use crate::basis::tests::{AMPLITUDES as C, THREE, crude};
+        let (mut s, mut basis) = crude(Signs::Seeded(6223), &THREE, &C);
+        basis.prepare(&mut s).unwrap();
+        let mut points = vec![basis.clone()];
+        for _ in 0..50 {
+            basis.step_overlapping(&mut s, 2.0).unwrap();
+            points.push(basis.clone());
+        }
+        let settings = Settings {
+            mode: Coupling::Crude,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 2.0,
+            time: 100.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            propagator: Default::default(),
+            refine: None,
+            selection: None,
+        };
+        let dir = std::env::temp_dir().join(format!("fb-aims-6220-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let output = Output::in_dir(&dir);
+        output.create().unwrap();
+        output
+            .append(points.iter().enumerate(), &settings, 2)
+            .unwrap();
+        weights_sum_to_the_populations(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+        let s = basis.overlap();
+        assert!(s[(0, 1)].norm() > 1e-3, "S couples the states");
+    }
+
+    /// Mode `Crude` is refused by name in a run, until it takes one.
+    #[test]
+    #[should_panic(expected = "a run does not take mode Crude yet")]
+    fn a_run_refuses_mode_crude() {
+        use crate::basis::tests::{AMPLITUDES as C, THREE, crude};
+        let (mut s, basis) = crude(Signs::Off, &THREE[..1], &C);
+        let settings = Settings {
+            mode: Coupling::Crude,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 2.0,
+            time: 100.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            propagator: Default::default(),
+            refine: None,
+            selection: None,
+        };
+        let _ = run(&mut s, basis, 2, &settings);
+    }
+
     /// A directory from before `amplitudes.txt` (#6218), made by hand from a
     /// stopped run's by dropping the file and its length in the checkpoint,
     /// resumes to the uninterrupted run and its other two files, and writes
@@ -3821,7 +3877,7 @@ mod tests {
                 // calls' signs otherwise.
                 let signs = match mode {
                     Coupling::Vector => Signs::Seeded(5430),
-                    Coupling::Overlap => Signs::Off,
+                    _ => Signs::Off,
                 };
                 let mut s = Surrogate::new(model, signs);
                 let b = alone(&mut s, g.clone(), 1, &masses, 2, settings).unwrap();

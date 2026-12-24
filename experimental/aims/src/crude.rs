@@ -14,6 +14,7 @@
 use num_complex::Complex64;
 
 use crate::gaussian::{Gaussian, Motion, Pair};
+use crate::trajectory::Tbf;
 
 /// What one TBF knows of the electronic Hamiltonian at its centre, borrowed
 /// from the TBF: all in its own sign convention.
@@ -43,7 +44,25 @@ pub struct Elements {
     pub sdot: Complex64,
 }
 
-impl Expansion<'_> {
+impl<'a> Expansion<'a> {
+    /// What `tbf` holds at its current point.
+    ///
+    /// # Panics
+    ///
+    /// If it does not hold its own state's gradient.
+    pub(crate) fn of<C>(tbf: &'a Tbf<C>) -> Self {
+        let point = tbf.point();
+        Expansion {
+            gaussian: tbf.gaussian(),
+            state: tbf.state(),
+            energies: &point.energies,
+            gradient: point
+                .gradient(tbf.state())
+                .expect("a TBF holds its own gradient"),
+            couplings: &point.couplings,
+        }
+    }
+
     /// `d_IK`, K ≠ I.
     fn coupling(&self, k: usize) -> &[f64] {
         self.couplings

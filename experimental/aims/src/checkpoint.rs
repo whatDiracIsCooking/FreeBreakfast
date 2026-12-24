@@ -405,7 +405,11 @@ macro_rules! named {
         }
     };
 }
-named!(Coupling { Vector, Overlap });
+named!(Coupling {
+    Vector,
+    Overlap,
+    Crude
+});
 named!(Trigger {
     NotConverged,
     Overlap,
@@ -759,7 +763,8 @@ carrying!(Basis {
     cache,
     record,
     substeps,
-    propagator
+    propagator,
+    coupled
 });
 
 #[cfg(test)]
@@ -820,6 +825,7 @@ mod tests {
         trip(Complex64::new(-0.0, 1e-300));
         trip(Elements::Quadrature(7));
         trip(Elements::Centres);
+        trip(Coupling::Crude);
         trip(Propagator::Midpoint);
         trip(Propagator::Orthonormal { cut: 1e-7 });
         trip(Refusal::Overlapped(0.75));
