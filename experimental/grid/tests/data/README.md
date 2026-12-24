@@ -264,6 +264,30 @@ every ladder point but the ends of either ladder, a mixed one along both
 variables), over 1.1e-9 (second) or 1.4e-9 (third) of the point's energy scale;
 the largest are 1.2e-10 and 2.1e-10, `GGA_C_PBE`'s.
 
+**The meta-GGAs**, `xc.json`'s `mgga` section and `xc_mgga_*.npy`: value and
+first partials of `MGGA_X_TPSS`, `MGGA_C_TPSS`, `MGGA_X_R2SCAN` and
+`MGGA_C_R2SCAN`, columns `rho`, `sigma`, `tau`, `e`, `vrho`, `vsigma`,
+`vtau` = ∂e/∂τ, with τ = ½ Σ_i |∇φ_i|² over both spins, as libxc takes it. The
+section has the ladder, `rho` (every other density of `rho_ladder`), `s` (0 to
+5) and `alpha` (0 to 5), α = (τ − τ_W)/τ_unif, `τ_W = σ/(8ρ)`,
+`τ_unif = (3/10)(3π²)^{2/3} ρ^{5/3}`; the rows are density-major, then s, then
+α, **without (s, α) = (0, 0)**, where τ is 0 and τ_W/τ is 0/0. At α = 0 τ is
+τ_W (1 + 2⁻⁴⁹): libxc clamps at τ_W >= τ, where TPSS's partials jump. Each case
+in its `functionals` has the keys above and `parameters`, libxc's external
+ones by name. libxc's own rounding is past 1e-13 of some values where terms
+cancel: `vtau` of `MGGA_X_TPSS` at (0, 1), whose exact value is 0; `vtau` of
+`MGGA_C_TPSS` and `MGGA_C_R2SCAN`; and all of `MGGA_C_TPSS` at s = 5.
+
+**The range-separated hybrids**, its `rsh` section and `xc_rsh_*.npy`: the
+semilocal parts of `HYB_GGA_XC_CAM_B3LYP` and `HYB_GGA_XC_WB97X` at the GGAs'
+rows, columns and thresholds. Each case has `omega`, `alpha` and `beta` in libxc's
+convention (α of exact exchange at every range, β more of its erfc(ωr)/r
+part), `parameters`, and `components`: CAM-B3LYP's `[coefficient, code]`
+pairs, 0.35 `GGA_X_B88` + 0.46 `GGA_X_ITYH` + 0.19 `LDA_C_VWN` +
+0.81 `GGA_C_LYP`, which the generator checks libxc to sum, and none for wB97X,
+one functional of its own. The section's last case is that `GGA_X_ITYH`, B88
+attenuated, alone, at CAM-B3LYP's ω = 0.33 (libxc's default for it is 0.2).
+
 ### `xc_spin`: `xc_spin.json`, `xc_spin_<code>.npy`
 
 The same functionals' **polarised** values, from the same generator: libxc's

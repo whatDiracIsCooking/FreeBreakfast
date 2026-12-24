@@ -3,7 +3,8 @@
 //! ones its header, `xc.json` (the first partials), `xc2.json` (the second) or
 //! `xc3.json` (the third), states: its `shape` and `columns`, `n_rho` × `n_s` rows,
 //! each kept density past twice the functional's threshold, in the ladder's
-//! order. The polarised arrays' header is `xc_spin.json`, and every row's
+//! order. `xc.json`'s two further sections, the meta-GGAs' and the
+//! range-separated hybrids', are held to their own ladders. The polarised arrays' header is `xc_spin.json`, and every row's
 //! densities and gradients are the ones its rule gives. `tests/data/README.md`
 //! is the layout.
 
@@ -165,6 +166,114 @@ fn check(file: &str, deriv: u64, lda: &[&str], gga: &[&str]) {
         }
         assert!(array.data.iter().all(|x| x.is_finite()), "{name}");
     }
+}
+
+/// A case's array, held to its header's `shape` and to `columns`, every value
+/// finite; first axis fastest, column `c` at `c * rows`.
+fn table(f: &Value, columns: &[&str]) -> (usize, Vec<f64>) {
+    let name = f["file"].as_str().expect("a file name");
+    let array = fb_io::npy::read_npy(&data(name)).expect("the golden reads");
+    let shape: Vec<usize> = f["shape"]
+        .as_array()
+        .expect("a shape")
+        .iter()
+        .map(usize_of)
+        .collect();
+    assert_eq!(array.shape, shape, "{name}");
+    assert_eq!(shape[1], columns.len(), "{name}");
+    assert_eq!(strings(&f["columns"]), columns, "{name}");
+    assert!(array.data.iter().all(|x| x.is_finite()), "{name}");
+    (shape[0], array.data)
+}
+
+/// The meta-GGAs' rows are ρ × s × α without (s, α) = (0, 0): ρ to the bit, σ
+/// and τ to 1e-14, and τ above the von Weizsäcker bound `σ/(8ρ)`.
+#[test]
+fn every_meta_gga_matches_its_header() {
+    let h = header("xc.json");
+    let ladder = floats(&h["rho_ladder"]);
+    let section = &h["mgga"];
+    let functionals = section["functionals"].as_array().expect("functionals");
+    assert_eq!(
+        codes(functionals),
+        [
+            "MGGA_X_TPSS",
+            "MGGA_C_TPSS",
+            "MGGA_X_R2SCAN",
+            "MGGA_C_R2SCAN"
+        ]
+    );
+    let rho = floats(&section["rho"]);
+    assert!(rho.iter().eq(ladder.iter().step_by(2)));
+    let (s, alpha) = (floats(&section["s"]), floats(&section["alpha"]));
+    assert_eq!((s[0], alpha[0], alpha[7]), (0.0, 0.0, 5.0));
+    assert!(alpha.contains(&1.0));
+    let mut points = Vec::new();
+    for &r in &rho {
+        for &s in &s {
+            let of_s = alpha.iter().filter(|&&a| s > 0.0 || a > 0.0);
+            points.extend(of_s.map(|&a| (r, s, a)));
+        }
+    }
+    let k_f2 = (3.0 * std::f64::consts::PI.powi(2)).powf(2.0 / 3.0);
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-14 * b.abs();
+    for f in functionals {
+        assert_eq!(f["family"], "mgga");
+        assert!(rho[0] > 2.0 * f["dens_threshold"].as_f64().expect("a threshold"));
+        let (rows, data) = table(f, &["rho", "sigma", "tau", "e", "vrho", "vsigma", "vtau"]);
+        assert_eq!(rows, points.len());
+        for (i, &(r, s, a)) in points.iter().enumerate() {
+            let [got_rho, sigma, tau] = [0, 1, 2].map(|c| data[c * rows + i]);
+            assert_eq!(got_rho, r);
+            let bound = sigma / (8.0 * r);
+            assert!(close(sigma, 4.0 * k_f2 * (r.powf(4.0 / 3.0) * s).powi(2)));
+            assert!(close(tau, bound + a * 0.3 * k_f2 * r.powf(5.0 / 3.0)));
+            assert!(tau > bound, "{} row {i}", f["code"]);
+        }
+    }
+}
+
+/// The range-separated hybrids' semilocal parts, and CAM-B3LYP's attenuated
+/// B88 alone, are at the GGAs' rows, to the bit, with their (ω, α, β).
+#[test]
+fn every_range_separated_hybrid_matches_its_header() {
+    let h = header("xc.json");
+    let functionals = h["rsh"]["functionals"].as_array().expect("functionals");
+    assert_eq!(
+        codes(functionals),
+        ["HYB_GGA_XC_CAM_B3LYP", "HYB_GGA_XC_WB97X", "GGA_X_ITYH"]
+    );
+    let gga = fb_io::npy::read_npy(&data("xc_gga_x_b88.npy")).expect("the golden reads");
+    for f in functionals {
+        assert_eq!(f["family"], "gga");
+        let (rows, data) = table(f, &["rho", "sigma", "e", "vrho", "vsigma"]);
+        assert_eq!(data[..2 * rows], gga.data[..2 * gga.shape[0]]);
+    }
+    let split = |f: &Value| ["omega", "alpha", "beta"].map(|k| f[k].as_f64().expect(k));
+    let [cam, wb97x, ityh] = [0, 1, 2].map(|i| &functionals[i]);
+    assert_eq!(split(cam), [0.33, 0.65, -0.46]);
+    assert_eq!(split(wb97x), [0.3, 1.0, -0.842294]);
+    assert_eq!(ityh["omega"], cam["omega"]);
+    let components: Vec<(f64, &str)> = cam["components"]
+        .as_array()
+        .expect("components")
+        .iter()
+        .map(|c| {
+            (
+                c[0].as_f64().expect("a weight"),
+                c[1].as_str().expect("a code"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        components,
+        [
+            (0.35, "GGA_X_B88"),
+            (0.46, "GGA_X_ITYH"),
+            (0.19, "LDA_C_VWN"),
+            (0.81, "GGA_C_LYP")
+        ]
+    );
 }
 
 /// A polarised GGA golden's columns, libxc's component order; an LDA's are

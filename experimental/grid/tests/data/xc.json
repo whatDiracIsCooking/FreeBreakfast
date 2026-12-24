@@ -280,5 +280,284 @@
     "vsigma"
    ]
   }
- ]
+ ],
+ "mgga": {
+  "rho": [
+   1e-08,
+   3.162277660168379e-08,
+   1e-07,
+   3.162277660168379e-07,
+   1e-06,
+   3.162277660168379e-06,
+   9.999999999999999e-06,
+   3.1622776601683795e-05,
+   0.0001,
+   0.00031622776601683794,
+   0.001,
+   0.0031622776601683794,
+   0.01,
+   0.03162277660168379,
+   0.1,
+   0.31622776601683794,
+   1.0,
+   3.1622776601683795,
+   10.0,
+   31.622776601683793,
+   100.0,
+   316.2277660168379,
+   1000.0
+  ],
+  "s": [
+   0.0,
+   0.5,
+   1.0,
+   2.0,
+   3.0,
+   5.0
+  ],
+  "alpha": [
+   0.0,
+   0.25,
+   0.5,
+   1.0,
+   1.5,
+   2.25,
+   3.0,
+   5.0
+  ],
+  "functionals": [
+   {
+    "code": "MGGA_X_TPSS",
+    "libxc_id": 202,
+    "libxc_name": "Tao, Perdew, Staroverov & Scuseria",
+    "family": "mgga",
+    "dens_threshold": 1e-15,
+    "sigma_threshold": 1.0000000000000027e-20,
+    "parameters": {
+     "b": 0.4,
+     "c": 1.59096,
+     "e": 1.537,
+     "kappa": 0.804,
+     "mu": 0.21951,
+     "BLOC_a": 2.0,
+     "BLOC_b": 0.0
+    },
+    "file": "xc_mgga_x_tpss.npy",
+    "shape": [
+     1081,
+     7
+    ],
+    "columns": [
+     "rho",
+     "sigma",
+     "tau",
+     "e",
+     "vrho",
+     "vsigma",
+     "vtau"
+    ]
+   },
+   {
+    "code": "MGGA_C_TPSS",
+    "libxc_id": 231,
+    "libxc_name": "Tao, Perdew, Staroverov & Scuseria",
+    "family": "mgga",
+    "dens_threshold": 1e-15,
+    "sigma_threshold": 1.0000000000000027e-20,
+    "parameters": {
+     "beta": 0.06672455060314922,
+     "d": 2.8,
+     "C0_c0": 0.53,
+     "C0_c1": 0.87,
+     "C0_c2": 0.5,
+     "C0_c3": 2.26
+    },
+    "file": "xc_mgga_c_tpss.npy",
+    "shape": [
+     1081,
+     7
+    ],
+    "columns": [
+     "rho",
+     "sigma",
+     "tau",
+     "e",
+     "vrho",
+     "vsigma",
+     "vtau"
+    ]
+   },
+   {
+    "code": "MGGA_X_R2SCAN",
+    "libxc_id": 497,
+    "libxc_name": "Re-regularized SCAN exchange by Furness et al",
+    "family": "mgga",
+    "dens_threshold": 1e-11,
+    "sigma_threshold": 2.1544346900318875e-15,
+    "parameters": {
+     "c1": 0.667,
+     "c2": 0.8,
+     "d": 1.24,
+     "k1": 0.065,
+     "eta": 0.001,
+     "dp2": 0.361
+    },
+    "file": "xc_mgga_x_r2scan.npy",
+    "shape": [
+     1081,
+     7
+    ],
+    "columns": [
+     "rho",
+     "sigma",
+     "tau",
+     "e",
+     "vrho",
+     "vsigma",
+     "vtau"
+    ]
+   },
+   {
+    "code": "MGGA_C_R2SCAN",
+    "libxc_id": 498,
+    "libxc_name": "Re-regularized SCAN correlation by Furness et al",
+    "family": "mgga",
+    "dens_threshold": 1e-15,
+    "sigma_threshold": 1.0000000000000027e-20,
+    "parameters": {
+     "eta": 0.001
+    },
+    "file": "xc_mgga_c_r2scan.npy",
+    "shape": [
+     1081,
+     7
+    ],
+    "columns": [
+     "rho",
+     "sigma",
+     "tau",
+     "e",
+     "vrho",
+     "vsigma",
+     "vtau"
+    ]
+   }
+  ]
+ },
+ "rsh": {
+  "functionals": [
+   {
+    "code": "HYB_GGA_XC_CAM_B3LYP",
+    "libxc_id": 433,
+    "libxc_name": "CAM version of B3LYP",
+    "family": "gga",
+    "dens_threshold": 1e-14,
+    "sigma_threshold": 2.1544346900318888e-19,
+    "omega": 0.33,
+    "alpha": 0.65,
+    "beta": -0.46,
+    "components": [
+     [
+      0.35,
+      "GGA_X_B88"
+     ],
+     [
+      0.46,
+      "GGA_X_ITYH"
+     ],
+     [
+      0.19,
+      "LDA_C_VWN"
+     ],
+     [
+      0.81,
+      "GGA_C_LYP"
+     ]
+    ],
+    "parameters": {
+     "ac": 0.81,
+     "alpha": 0.65,
+     "beta": -0.46,
+     "omega": 0.33
+    },
+    "file": "xc_rsh_cam_b3lyp.npy",
+    "shape": [
+     945,
+     5
+    ],
+    "columns": [
+     "rho",
+     "sigma",
+     "e",
+     "vrho",
+     "vsigma"
+    ]
+   },
+   {
+    "code": "HYB_GGA_XC_WB97X",
+    "libxc_id": 464,
+    "libxc_name": "wB97X range-separated functional",
+    "family": "gga",
+    "dens_threshold": 1e-14,
+    "sigma_threshold": 2.1544346900318888e-19,
+    "omega": 0.3,
+    "alpha": 1.0,
+    "beta": -0.842294,
+    "components": [],
+    "parameters": {
+     "cx0": 0.842294,
+     "cx1": 0.726479,
+     "cx2": 1.0476,
+     "cx3": -5.70635,
+     "cx4": 13.2794,
+     "css0": 1.0,
+     "css1": -4.33879,
+     "css2": 18.2308,
+     "css3": -31.743,
+     "css4": 17.2901,
+     "cos0": 1.0,
+     "cos1": 2.37031,
+     "cos2": -11.3995,
+     "cos3": 6.58405,
+     "cos4": -3.78132,
+     "alpha": 1.0,
+     "beta": -0.842294,
+     "omega": 0.3
+    },
+    "file": "xc_rsh_wb97x.npy",
+    "shape": [
+     945,
+     5
+    ],
+    "columns": [
+     "rho",
+     "sigma",
+     "e",
+     "vrho",
+     "vsigma"
+    ]
+   },
+   {
+    "code": "GGA_X_ITYH",
+    "libxc_id": 529,
+    "libxc_name": "Short-range recipe for B88 functional - erf",
+    "family": "gga",
+    "dens_threshold": 1e-14,
+    "sigma_threshold": 2.1544346900318888e-19,
+    "omega": 0.33,
+    "file": "xc_rsh_gga_x_ityh.npy",
+    "shape": [
+     945,
+     5
+    ],
+    "columns": [
+     "rho",
+     "sigma",
+     "e",
+     "vrho",
+     "vsigma"
+    ]
+   }
+  ]
+ }
 }

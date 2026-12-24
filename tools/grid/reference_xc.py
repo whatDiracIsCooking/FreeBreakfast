@@ -24,6 +24,13 @@ partials at the same points, `deriv=2`: `v2rho2`, and for the GGAs
 `v3sigma3`. Each is checked here against central differences of libxc's own
 partials one order down (`check_partials`).
 
+`xc.json` has two more sections, value and first partials alone
+("The meta-GGAs and the range-separated hybrids" below): `mgga`, TPSS's and
+r2SCAN's exchange and correlation (`xc_mgga_*.npy`), over a (rho, s, alpha)
+ladder and with `vtau = de/dtau`; and `rsh`, the semilocal parts of CAM-B3LYP
+and wB97X and the attenuated B88 of the first (`xc_rsh_*.npy`), over the GGAs'
+ladder.
+
 `xc_spin.json` and `xc_spin_<code>.npy` are the polarised evaluation, value,
 first and second partials in one array, each in libxc's order (`FIRST`,
 `SECOND`), over total density, spin polarisation, reduced gradient and the
@@ -168,6 +175,36 @@ LYP_A, LYP_B, LYP_C, LYP_D = 0.04918, 0.132, 0.2533, 0.349
 SECOND_COLUMNS = ["v2rho2", "v2rhosigma", "v2sigma2"]
 THIRD_COLUMNS = ["v3rho3", "v3rho2sigma", "v3rhosigma2", "v3sigma3"]
 
+# The meta-GGAs, and their ladder: every other density, s, and
+#
+#     alpha = (tau - tau_W) / tau_unif,  tau_W = sigma / (8 rho),
+#     tau_unif = (3/10) (3 pi^2)^(2/3) rho^(5/3),
+#
+# from a one-orbital density's 0 through a uniform one's 1. s = 0 at alpha = 0
+# is left out: there tau = 0 and tau_W / tau is 0 / 0. s stops at 5: at 10
+# correlation is what H leaves of eps, and libxc's own rounding of TPSS's is
+# past 1e-12 of it.
+MGGAS = ["MGGA_X_TPSS", "MGGA_C_TPSS", "MGGA_X_R2SCAN", "MGGA_C_R2SCAN"]
+MGGA_S = [0.0, 0.5, 1.0, 2.0, 3.0, 5.0]
+MGGA_ALPHA = [0.0, 0.25, 0.5, 1.0, 1.5, 2.25, 3.0, 5.0]
+MGGA_RHO_STRIDE = 2
+# At alpha = 0 tau is tau_W (1 + this), 8 ulps: on libxc's side of tau_W / tau = 1
+# whatever the rounding of the two. At or past 1 it clamps, and TPSS's
+# derivatives are then either branch's.
+TAU_ABOVE = 2.0**-49
+
+# The range-separated hybrids, by libxc name; and CAM-B3LYP's components,
+# with its attenuated B88 (`GGA_X_ITYH`) at this omega and not libxc's
+# default, 0.2, for it alone.
+RSHS = ["HYB_GGA_XC_CAM_B3LYP", "HYB_GGA_XC_WB97X"]
+CAM_OMEGA = 0.33
+CAM_B3LYP = [
+    (0.35, "GGA_X_B88"),
+    (0.46, "GGA_X_ITYH"),
+    (0.19, "LDA_C_VWN"),
+    (0.81, "GGA_C_LYP"),
+]
+
 # Distinct sentinels the threshold probe sets, to find each field.
 DENS_SENTINEL = 0.1234567890123
 SIGMA_SENTINEL = 0.9876543210987
@@ -185,6 +222,14 @@ _itrf.xc_func_get_info.argtypes = (ctypes.c_void_p,)
 _itrf.xc_func_get_info.restype = ctypes.c_void_p
 _itrf.xc_func_info_get_name.argtypes = (ctypes.c_void_p,)
 _itrf.xc_func_info_get_name.restype = ctypes.c_char_p
+_itrf.xc_num_aux_funcs.argtypes = (ctypes.c_void_p,)
+_itrf.xc_aux_func_ids.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+_itrf.xc_aux_func_weights.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+_itrf.xc_func_set_ext_params.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+_itrf.xc_func_info_get_n_ext_params.argtypes = (ctypes.c_void_p,)
+for _what, _type in (("name", ctypes.c_char_p), ("default_value", ctypes.c_double)):
+    _get = getattr(_itrf, f"xc_func_info_get_ext_params_{_what}")
+    _get.argtypes, _get.restype = (ctypes.c_void_p, ctypes.c_int), _type
 
 # ---- libxc's own view of a functional -----------------------------------------
 
@@ -468,6 +513,165 @@ def check_b3lyp(spec: str) -> None:
     for a, b in zip(ours, theirs, strict=True):
         if (np.abs(a - b) > CHECK_RTOL * np.abs(b)).any():
             raise RuntimeError(f"{spec} is not {B3LYP_LIBXC}")
+
+
+# ---- The meta-GGAs and the range-separated hybrids ---------------------------
+
+
+def aux_components(xc_id: int) -> list[tuple[float, int]]:
+    """A mixed functional's (weight, libxc id) pairs; none for one of its own."""
+    func = _initialised(xc_id)
+    n = max(_itrf.xc_num_aux_funcs(func), 0)
+    ids, weights = np.zeros(n, dtype=np.int32), np.zeros(n)
+    if n > 0:
+        _itrf.xc_aux_func_ids(func, ids.ctypes.data)
+        _itrf.xc_aux_func_weights(func, weights.ctypes.data)
+    _release(func)
+    return [(float(w), int(i)) for w, i in zip(weights, ids, strict=True)]
+
+
+def parameters(xc_id: int) -> dict[str, float]:
+    """libxc's external parameters of a functional, at their defaults."""
+    func = _initialised(xc_id)
+    info = _itrf.xc_func_get_info(func)
+    values = {
+        _itrf.xc_func_info_get_ext_params_name(info, i)
+        .decode()
+        .lstrip("_"): _itrf.xc_func_info_get_ext_params_default_value(info, i)
+        for i in range(_itrf.xc_func_info_get_n_ext_params(info))
+    }
+    _release(func)
+    return values
+
+
+def attenuated_b88(rho: np.ndarray, sigma: np.ndarray, omega: float):
+    """(e, vrho, vsigma) of `GGA_X_ITYH`, B88 by erfc(omega r) / r alone."""
+    n = len(rho)
+    arrays = [rho.copy(), sigma.copy(), *(np.zeros(n) for _ in range(3))]
+    func = _initialised(int(libxc.XC_CODES["GGA_X_ITYH"]))
+    _itrf.xc_func_set_ext_params(func, np.array([omega]).ctypes.data)
+    _itrf.xc_gga_exc_vxc(
+        ctypes.c_void_p(func),
+        ctypes.c_size_t(n),
+        *(x.ctypes.data_as(ctypes.POINTER(ctypes.c_double)) for x in arrays),
+    )
+    _release(func)
+    return rho * arrays[2], arrays[3], arrays[4]
+
+
+def ladder_header(code: str, family: str) -> dict:
+    """The case's names and thresholds; every ladder density must be past them."""
+    xc_id = int(libxc.XC_CODES[code])
+    dens, sigma_threshold, name = thresholds(xc_id)
+    if not RHO_LADDER[0] > CUT_FACTOR * dens:
+        raise RuntimeError(f"{code}: cuts the ladder at {dens}")
+    return {
+        "code": code,
+        "libxc_id": xc_id,
+        "libxc_name": name,
+        "family": family,
+        "dens_threshold": dens,
+        "sigma_threshold": sigma_threshold,
+    }
+
+
+def write_table(out: pathlib.Path, header: dict, columns: dict) -> dict:
+    data = np.stack(list(columns.values()), axis=1)
+    if not np.isfinite(data).all():
+        raise RuntimeError(f"{header['code']}: a value is not finite")
+    np.save(out / header["file"], data)
+    return {**header, "shape": list(data.shape), "columns": list(columns)}
+
+
+def write_mggas(out: pathlib.Path) -> dict:
+    """The meta-GGAs' arrays, density-major, then s, then alpha; the section."""
+    kept = RHO_LADDER[::MGGA_RHO_STRIDE]
+    rows = [
+        (r, s, a)
+        for r in kept
+        for s in MGGA_S
+        for a in MGGA_ALPHA
+        if s > 0.0 or a > 0.0
+    ]
+    rho, s, alpha = np.array(rows).T
+    sigma = sigma_of(rho, s)
+    tau = sigma / (8.0 * rho) * (1.0 + TAU_ABOVE)
+    unif = 0.3 * (3.0 * np.pi**2) ** (2.0 / 3.0) * rho ** (5.0 / 3.0)
+    tau = np.where(alpha == 0.0, tau, sigma / (8.0 * rho) + alpha * unif)
+    if not (sigma / (8.0 * rho * tau) < 1.0).all():
+        raise RuntimeError("tau is at or below the von Weizsaecker bound")
+    zero = np.zeros_like(rho)
+    inp = np.stack([rho, np.sqrt(sigma), zero, zero, tau])
+    cases = []
+    for code in MGGAS:
+        exc, (vrho, vsigma, _, vtau) = libxc.eval_xc(code, inp, spin=0, deriv=1)[:2]
+        header = ladder_header(code, "mgga")
+        header |= {"parameters": parameters(header["libxc_id"])}
+        header |= {"file": f"{PREFIX}_{code.lower()}.npy"}
+        columns = {"rho": rho, "sigma": sigma, "tau": tau, "e": rho * exc}
+        columns |= {"vrho": vrho, "vsigma": vsigma, "vtau": vtau}
+        cases.append(write_table(out, header, columns))
+    return {
+        "rho": kept.tolist(),
+        "s": MGGA_S,
+        "alpha": MGGA_ALPHA,
+        "functionals": cases,
+    }
+
+
+def check_cam_b3lyp(components, omega: float, points, values, ityh) -> None:
+    """libxc's `components` of CAM-B3LYP are `CAM_B3LYP`, and `values` at
+    `points` (rho, sigma) their sum, `ityh` B88's attenuated at its omega."""
+    ours = np.array([(w, libxc.XC_CODES[c]) for w, c in CAM_B3LYP])
+    if omega != CAM_OMEGA or not np.allclose(components, ours, rtol=1e-15, atol=0.0):
+        raise RuntimeError(f"CAM-B3LYP is not {CAM_B3LYP} at omega {CAM_OMEGA}")
+    parts = [
+        (w, ityh if c == "GGA_X_ITYH" else evaluate(c, c[:3].lower(), *points))
+        for w, c in CAM_B3LYP
+    ]
+    for i, value in enumerate(values):
+        terms = [w * v[i] for w, v in parts if v[i] is not None]
+        scale = sum(np.abs(x) for x in terms)
+        if (np.abs(sum(terms) - value) > CHECK_RTOL * scale).any():
+            raise RuntimeError(f"CAM-B3LYP is not the sum of {CAM_B3LYP}")
+
+
+def write_rshs(out: pathlib.Path) -> dict:
+    """The range-separated hybrids' semilocal parts, and CAM-B3LYP's attenuated
+    B88, at the GGAs' rows; the section."""
+    rho = np.repeat(RHO_LADDER, len(S_LADDER))
+    sigma = sigma_of(rho, np.tile(S_LADDER, len(RHO_LADDER)))
+
+    def table(header, values):
+        names = ("rho", "sigma", "e", "vrho", "vsigma")
+        columns = dict(zip(names, (rho, sigma, *values), strict=True))
+        return write_table(out, header, columns)
+
+    ityh = attenuated_b88(rho, sigma, CAM_OMEGA)
+    cases = []
+    for code in RSHS:
+        header = ladder_header(code, "gga")
+        # libxc's: alpha of exact exchange at every range and beta more of its
+        # erfc(omega r) / r part.
+        omega, alpha, beta = libxc.rsh_coeff(code)
+        components = aux_components(header["libxc_id"])
+        header |= {
+            "omega": omega,
+            "alpha": alpha,
+            "beta": beta,
+            "components": [],
+            "parameters": parameters(header["libxc_id"]),
+            "file": f"{PREFIX}_rsh_{code.removeprefix('HYB_GGA_XC_').lower()}.npy",
+        }
+        values = evaluate(code, "gga", rho, sigma)
+        if components:
+            check_cam_b3lyp(components, omega, (rho, sigma), values, ityh)
+            header["components"] = [[w, c] for w, c in CAM_B3LYP]
+        cases.append(table(header, values))
+    header = ladder_header("GGA_X_ITYH", "gga")
+    header |= {"omega": CAM_OMEGA, "file": f"{PREFIX}_rsh_gga_x_ityh.npy"}
+    cases.append(table(header, ityh))
+    return {"functionals": cases}
 
 
 # ---- The spin-polarised goldens ----------------------------------------------
@@ -952,10 +1156,11 @@ def write_all(out: pathlib.Path) -> None:
             "functionals": spins,
         },
     )
-    for prefix, deriv, functionals in (
-        (PREFIX, 1, cases),
-        (PREFIX2, 2, seconds),
-        (PREFIX3, 3, thirds),
+    more = {"mgga": write_mggas(out), "rsh": write_rshs(out)}
+    for prefix, deriv, functionals, sections in (
+        (PREFIX, 1, cases, more),
+        (PREFIX2, 2, seconds, {}),
+        (PREFIX3, 3, thirds, {}),
     ):
         write_json(
             out / f"{prefix}.json",
@@ -967,6 +1172,7 @@ def write_all(out: pathlib.Path) -> None:
                 "rho_ladder": RHO_LADDER.tolist(),
                 "s_ladder": S_LADDER.tolist(),
                 "functionals": functionals,
+                **sections,
             },
         )
 
