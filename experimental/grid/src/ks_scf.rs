@@ -1,5 +1,5 @@
-//! The self-consistent closed-shell Kohn-Sham energy of a pure functional
-//! or a hybrid, and its nuclear gradient and Hessian, density-fitted:
+//! The self-consistent closed-shell Kohn-Sham energy of a pure functional,
+//! a meta-GGA among them, or a hybrid, and its nuclear gradient and Hessian, density-fitted:
 //! [`fb_host_scf::rhf::rhf`] with [`ks::vxc`] through its Fock hook, PySCF's `dft.RKS(mol).density_fit()`.
 //!
 //! **The equations.** With `D = 2 C_occ C_occᵀ`, `h = T + V`, J and K
@@ -85,10 +85,14 @@
 //! riding and weight terms out of both, which is what PySCF's analytic
 //! Hessian computes: not the derivative of any gradient here, and not
 //! translation invariant.
+//!
+//! **A meta-GGA** has the energy and the gradient alone: its second partials
+//! are not written, so the polarizability and the Hessian are errors that
+//! name it.
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use fb_host_scf::cphf;
 use fb_host_scf::hook::{HessianHook, HessianTerm};
 use fb_host_scf::rhf::{Options, Scf, core_hamiltonian, rhf};
@@ -225,6 +229,17 @@ pub fn gradient(rks: &Rks) -> Result<Gradient> {
     })
 }
 
+/// An error naming the functional where it is a meta-GGA, for `what`, which
+/// takes the kernel f_xc.
+fn refuse_meta_gga(functional: Functional, what: &str) -> Result<()> {
+    if functional.needs_tau() {
+        return Err(Error::unsupported(format!(
+            "ks_scf::{what}: {functional:?} is a meta-GGA, whose second partials are not written"
+        )));
+    }
+    Ok(())
+}
+
 /// The static dipole polarizability of a converged [`Rks`], `α[k][l] =
 /// ∂μ_k/∂E_l`, atomic units (module doc). Its error is first order in the
 /// SCF's and in the response's residual, `options.tolerance`.
@@ -235,9 +250,11 @@ pub fn gradient(rks: &Rks) -> Result<Gradient> {
 ///
 /// # Errors
 ///
-/// [`fb_host_scf::cphf::polarizability`]'s: the SCF is not a minimum, or
-/// the equations did not converge.
+/// - a meta-GGA, refused by name;
+/// - [`fb_host_scf::cphf::polarizability`]'s: the SCF is not a minimum, or
+///   the equations did not converge.
 pub fn polarizability(rks: &Rks, options: &cphf::Options) -> Result<[[f64; 3]; 3]> {
+    refuse_meta_gga(rks.functional, "polarizability")?;
     let ao = Ao::new(&rks.basis);
     let kernel = KsKernel::new(&rks.grid, &ao, &rks.scf.density, rks.functional);
     let mut apply = |d: &[f64]| kernel.apply(d);
@@ -290,11 +307,13 @@ pub struct Hessian {
 ///
 /// # Errors
 ///
+/// - a meta-GGA, refused by name;
 /// - [`hessian_products`]' and [`vxc_derivative`]'s;
 /// - [`rhf_hessian`]'s: the SCF is not a minimum, or a coordinate's
 ///   equations did not converge.
 pub fn hessian(rks: &Rks, options: &HessianOptions) -> Result<Hessian> {
     let (grid, basis, functional) = (&rks.grid, &rks.basis, rks.functional);
+    refuse_meta_gga(functional, "hessian")?;
     let density = &rks.scf.density;
     let n3 = 3 * grid.nuclei.len();
     let units: Vec<Vec<f64>> = (0..n3)
