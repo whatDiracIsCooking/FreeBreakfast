@@ -25,7 +25,10 @@ that record's own error estimate, or nothing is written
 (`checks.gradient_guard`, the largest miss over the estimate).
 
 **The differences.** Along `casscf_nac_reference.direction`'s
-displacement (the file's) and a second seeded by DIRECTION_SEED, Newton
+displacement (read from the source file) and a second seeded by
+DIRECTION_SEED (read from this file when it is in the tree, both checked
+to their seeds to SEED_AGREEMENT: the normalization rounds differently
+across platforms), Newton
 is re-converged at R0 + k h d, k = -2, -1, 1, 2, from R0's orbitals
 (Lowdin) and CI with R0's dynamic Jacobian A + G W' G^T, to max |F| <
 1e-11 (the weights are the roots' sech^2 at every point by construction),
@@ -107,11 +110,30 @@ START_AGREEMENT = 1e-9
 GRADIENT_BAR = 1e-10
 
 
-def directions() -> list[np.ndarray]:
-    """The source file's direction, then one seeded by DIRECTION_SEED."""
-    first = nac.direction(NAC_CASE)
+# How far a direction read from a committed file may be from its seed's
+# recomputation: the normalization's rounding, a few ulp of a unit vector's
+# components, which differs across platforms (aarch64's is 1.1e-16 off the
+# x86-written source file's, #6779).
+SEED_AGREEMENT = 1e-15
+
+
+def directions(source: dict) -> list[np.ndarray]:
+    """The source file's direction, then one seeded by DIRECTION_SEED, both
+    read from committed files: the second from this tool's own output when
+    it is in the tree, so a rerun on another platform takes the same bits.
+    Each is checked against its seed's recomputation to SEED_AGREEMENT."""
+    first = np.array(source["direction"])
+    assert np.abs(first - nac.direction(NAC_CASE)).max() < SEED_AGREEMENT
     d = np.random.default_rng(DIRECTION_SEED).standard_normal(first.shape)
-    return [first, d / np.linalg.norm(d)]
+    second = d / np.linalg.norm(d)
+    committed = DATA / f"{STEM}.json"
+    if committed.is_file():
+        doc = json.loads(committed.read_text())
+        if doc.get("direction_seed") == DIRECTION_SEED:
+            read = np.array(doc["cases"][0]["directions"][1]["direction"])
+            assert np.abs(read - second).max() < SEED_AGREEMENT
+            second = read
+    return [first, second]
 
 
 def pyscf_orbitals(geom, c_tree: np.ndarray) -> np.ndarray:
@@ -192,7 +214,7 @@ def beta_reference(source: dict, record: dict, step: float) -> dict:
     n_atom = len(CASE["atoms"])
     found = []
     worst_f = 0.0
-    for j, d in enumerate(directions()):
+    for j, d in enumerate(directions(source)):
         grads = {}
         for k in (-2, -1, 1, 2):
             t1 = time.perf_counter()
@@ -264,7 +286,6 @@ def main() -> None:
     began = time.perf_counter()
 
     source = json.loads((DATA / SOURCE).read_text())
-    assert np.abs(np.array(source["direction"]) - directions()[0]).max() == 0
     by_beta = {c["beta"]: c for c in source["cases"]}
     written = [beta_reference(source, by_beta[b], args.step) for b in betas]
     doc = {
