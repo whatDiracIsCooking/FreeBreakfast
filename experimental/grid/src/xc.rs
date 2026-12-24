@@ -16,7 +16,17 @@
 //! [`Functional::eval2`](crate::xc::Functional::eval2) beside it for the second partials
 //! and [`Functional::eval3`](crate::xc::Functional::eval3) for the third; each functional's
 //! formula and derivative is its module's doc ([`crate::xc::lda`],
-//! [`crate::xc::pbe`], [`crate::xc::b88`], [`crate::xc::lyp`]).
+//! [`crate::xc::pbe`], [`crate::xc::b88`], [`crate::xc::lyp`],
+//! [`crate::xc::tpss`]).
+//!
+//! **A meta-GGA** ([`Functional::needs_tau`](crate::xc::Functional::needs_tau)) is one of
+//! `τ = ½ Σ_i |∇φ_i|²` too, over both spins, and has one entry point,
+//! [`Functional::eval_tau`](crate::xc::Functional::eval_tau) ([`XcTau`](crate::xc::XcTau)), closed-shell and with first
+//! partials alone; every other refuses it by name. `σ <= 8ρτ` for any
+//! orbitals (Cauchy and Schwarz: `τ_W = σ/(8ρ)` is the τ of one orbital),
+//! so a `σ` past it is rounding and is taken at it, as libxc does, and a
+//! `τ` below 1e-200 is 0. A density below 1e-60 gives zeros, where
+//! `ρ^{8/3}` nears an f64's end: its `e` is below 1e-79.
 //!
 //! **Spin-polarised** ([`Functional::eval_spin`](crate::xc::Functional::eval_spin),
 //! [`XcSpin`](crate::xc::XcSpin)), a functional is one of `ρ_a`, `ρ_b`, `σ_aa = |∇ρ_a|²`,
@@ -74,6 +84,9 @@ pub mod lyp;
 /// The PBE GGA: exchange and correlation, over Slater and PW92.
 pub mod pbe;
 
+/// The TPSS meta-GGA: exchange, over Slater.
+pub mod tpss;
+
 /// One point's value of a functional: the energy density and its first
 /// partials, libxc's `zk × ρ`, `vrho` and `vsigma`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -108,6 +121,20 @@ impl std::ops::Add for Xc {
             vsigma: self.vsigma + other.vsigma,
         }
     }
+}
+
+/// One point's value of a functional of `ρ`, `σ` and `τ`: [`Xc`]'s three and
+/// libxc's `vtau`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct XcTau {
+    /// `e = ρ ε_xc`, the energy per volume.
+    pub e: f64,
+    /// `∂e/∂ρ`.
+    pub vrho: f64,
+    /// `∂e/∂σ`, `σ = |∇ρ|²`; 0 for an LDA.
+    pub vsigma: f64,
+    /// `∂e/∂τ`, `τ = ½ Σ_i |∇φ_i|²`; 0 but for a meta-GGA.
+    pub vtau: f64,
 }
 
 /// One point's second partials of a functional's energy density
@@ -392,11 +419,64 @@ pub enum Functional {
     /// `0.08 Slater + 0.72 B88 + 0.19 VWN_RPA + 0.81 LYP`. The other 0.2 of
     /// its exchange is exact ([`Functional::exact_exchange`]).
     B3lyp,
+    /// TPSS exchange, libxc's `MGGA_X_TPSS`.
+    TpssX,
+}
+
+/// The point a meta-GGA is evaluated at, `None` below its least density (the
+/// module doc): `τ` at least 0, `σ` at most `8ρτ`.
+fn meta_gga_point(rho: f64, sigma: f64, tau: f64) -> Option<(f64, f64, f64)> {
+    if rho < 1e-60 {
+        return None;
+    }
+    let tau = if tau < 1e-200 { 0.0 } else { tau };
+    let most = 8.0 * rho * tau;
+    Some((rho, if sigma > most { most } else { sigma }, tau))
 }
 
 impl Functional {
+    /// Whether the functional is a meta-GGA, one of `τ`, which
+    /// [`Functional::eval_tau`] alone evaluates.
+    #[must_use]
+    pub const fn needs_tau(self) -> bool {
+        matches!(self, Functional::TpssX)
+    }
+
+    /// The panic of every entry point but [`Functional::eval_tau`] for a
+    /// meta-GGA.
+    fn refuse_tau(self) -> ! {
+        panic!("{self:?} is a meta-GGA, which takes tau: Functional::eval_tau evaluates it")
+    }
+
+    /// The functional at one point's `rho`, `sigma = |∇ρ|² >= 0` and
+    /// `tau = ½ Σ_i |∇φ_i|²`. One that is no meta-GGA ignores `tau`: it is
+    /// [`Functional::eval`]'s value with `vtau` 0.
+    pub fn eval_tau(self, rho: f64, sigma: f64, tau: f64) -> XcTau {
+        let meta_gga = |of: fn(f64, f64, f64) -> XcTau| {
+            meta_gga_point(rho, sigma, tau)
+                .map_or_else(XcTau::default, |(rho, sigma, tau)| of(rho, sigma, tau))
+        };
+        match self {
+            Functional::TpssX => meta_gga(tpss::exchange),
+            _ => {
+                let Xc { e, vrho, vsigma } = self.eval(rho, sigma);
+                let vtau = 0.0;
+                XcTau {
+                    e,
+                    vrho,
+                    vsigma,
+                    vtau,
+                }
+            }
+        }
+    }
+
     /// The functional at one point's `rho` and `sigma = |∇ρ|² >= 0` (an
     /// LDA ignores `sigma`); zeros at `rho <= 0`.
+    ///
+    /// # Panics
+    ///
+    /// For a meta-GGA ([`Functional::needs_tau`]).
     pub fn eval(self, rho: f64, sigma: f64) -> Xc {
         match self {
             Functional::Slater => lda::slater(rho),
@@ -415,11 +495,16 @@ impl Functional {
                     + 0.19 * lda::vwn_rpa(rho)
                     + 0.81 * lyp::correlation(rho, sigma)
             }
+            Functional::TpssX => self.refuse_tau(),
         }
     }
 
     /// [`Functional::eval`]'s value and the second partials, at the same
     /// `rho` and `sigma`; zeros at `rho <= 0`.
+    ///
+    /// # Panics
+    ///
+    /// For a meta-GGA.
     pub fn eval2(self, rho: f64, sigma: f64) -> (Xc, Xc2) {
         match self {
             Functional::Slater => lda::slater_d2(rho),
@@ -443,11 +528,16 @@ impl Functional {
                 (0.19, lda::vwn_rpa_d2(rho)),
                 (0.81, lyp::correlation_d2(rho, sigma)),
             ]),
+            Functional::TpssX => self.refuse_tau(),
         }
     }
 
     /// [`Functional::eval2`]'s value and second partials, and the third, at the
     /// same `rho` and `sigma`; zeros at `rho <= 0`.
+    ///
+    /// # Panics
+    ///
+    /// For a meta-GGA.
     pub fn eval3(self, rho: f64, sigma: f64) -> (Xc, Xc2, Xc3) {
         match self {
             Functional::Slater => lda::slater_d3(rho),
@@ -471,12 +561,17 @@ impl Functional {
                 (0.19, lda::vwn_rpa_d3(rho)),
                 (0.81, lyp::correlation_d3(rho, sigma)),
             ]),
+            Functional::TpssX => self.refuse_tau(),
         }
     }
 
     /// The functional at one point's spin densities `rho = [ρ_a, ρ_b]` and
     /// `sigma = [σ_aa, σ_ab, σ_bb]` (an LDA ignores `sigma`). A channel at or
     /// below 0 is empty (the module doc); zeros when both are.
+    ///
+    /// # Panics
+    ///
+    /// For a meta-GGA, unless both channels are empty.
     pub fn eval_spin(self, rho: [f64; 2], sigma: [f64; 3]) -> XcSpin {
         let Some((rho, sigma)) = occupied(rho, sigma) else {
             return XcSpin::default();
@@ -498,11 +593,16 @@ impl Functional {
                     + 0.19 * lda::vwn_rpa_spin(rho)
                     + 0.81 * lyp::correlation_spin(rho, sigma)
             }
+            Functional::TpssX => self.refuse_tau(),
         }
     }
 
     /// [`Functional::eval_spin`]'s value and the second partials, at the same
     /// `rho` and `sigma`; zeros when both channels are empty.
+    ///
+    /// # Panics
+    ///
+    /// For a meta-GGA, unless both channels are empty.
     pub fn eval_spin2(self, rho: [f64; 2], sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
         let Some((rho, sigma)) = occupied(rho, sigma) else {
             return <(XcSpin, XcSpin2)>::default();
@@ -530,6 +630,7 @@ impl Functional {
                 (0.19, lda::vwn_rpa_spin_d2(rho)),
                 (0.81, lyp::correlation_spin_d2(rho, sigma)),
             ]),
+            Functional::TpssX => self.refuse_tau(),
         }
     }
 
@@ -550,7 +651,8 @@ impl Functional {
             | Functional::Pbe
             | Functional::B88
             | Functional::Lyp
-            | Functional::VwnRpa => 0.0,
+            | Functional::VwnRpa
+            | Functional::TpssX => 0.0,
         }
     }
 }
