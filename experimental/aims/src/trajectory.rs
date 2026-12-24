@@ -212,7 +212,8 @@ impl<C> Tbf<C> {
     }
 
     /// The current point in the TBF's convention: the energies, the gradient
-    /// of its state, `d_IJ` for each stored pair, and as `overlap` the step's
+    /// of its state, `d_IJ` for each stored pair, the potential coupling if
+    /// the backend has one, and as `overlap` the step's
     /// `U_IJ = ⟨φ_I(R_n)|φ_J(R_{n+1})⟩` (positive diagonal; `None` at a
     /// [`Tbf::new`] point, which has no previous one).
     pub fn point(&self) -> &Point {
@@ -276,6 +277,7 @@ fn want(state: usize, couplings: &[(usize, usize)], overlap: bool) -> Want {
         gradients: vec![state],
         couplings: couplings.to_vec(),
         overlap,
+        potential: true,
     }
 }
 
@@ -301,10 +303,7 @@ fn fix_signs(mut point: Point, signs: &[f64]) -> Result<(Point, Vec<f64>), Error
         .zip(signs)
         .map(|(row, si)| row.iter().zip(&next).map(|(o, sj)| si * o * sj).collect())
         .collect();
-    for (i, j, d) in &mut point.couplings {
-        let s = next[*i] * next[*j];
-        d.iter_mut().for_each(|x| *x *= s);
-    }
+    point.sign(&next);
     point.overlap = Some(fixed);
     Ok((point, next))
 }

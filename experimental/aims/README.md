@@ -113,7 +113,8 @@ it about 0.05 to 0.06 rms remains in mode `Crude`, and raising the cap from 20 t
 
 **A step**, M TBFs on N states, P_s pairs on one state and P_x on two, less the
 pairs under the screen. An evaluation is one call of `evaluate`, so one CASSCF;
-with every interval in 2^k substeps all of it is times 2^k:
+with every interval in 2^k substeps all of it is times 2^k (a backend with a
+potential coupling adds P_x evaluations in `Overlap`, `Centroid`):
 
 | Mode, elements | Evaluations | Couplings at a TBF | at a pair | Gradients | `between` |
 |---|---|---|---|---|---|
@@ -164,7 +165,7 @@ it.
 
 ```bash
 cd experimental/aims
-cargo test --locked                                # 149 tests, 10 min in debug on 2 shared cores
+cargo test --locked                                # 164 tests, 10 min in debug on 2 shared cores
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin <name>
 ```
@@ -796,3 +797,27 @@ packet in the list, or draw at a smaller scale.
 
 What the samples and the swarms were checked against: `measurements.md`, "Initial
 conditions".
+
+## A potential coupling between states (`Point::potential`, #6828)
+
+A backend may leave states undiagonalised against each other and return what
+couples them as a potential: `Want::potential` asks, and `Point::potential` is
+`W_IJ` in hartree, real, symmetric and zero on the diagonal, or `None`, as every
+backend but the one below answers. In modes `Vector` and `Overlap` a pair of
+TBFs on two states then has `⟨χ_i|W_IJ|χ_j⟩` in `H` beside its derivative
+coupling, by the run's `Elements` (`note.md`, "A potential coupling between
+states").
+
+- **The model:** `LvcSurrogate::with_blocks` takes a partition of the diabatic
+  states, diagonalises `W` inside each block, and returns the rest as the
+  potential. A state keeps its number where two blocks' energies cross, so the
+  energies ascend within a block only. A block of one state is that diabatic state.
+- **No `d_IJ` across blocks:** `Electronic::derivative_coupled` says which pairs
+  have one, and the pair elements ask for no other. One asked for all the same is
+  refused, `electronic::Error::AcrossBlocks`; the pairs a TBF stores are its
+  maker's choice, and `run::couplings` still lists every other state.
+- **What it asks:** under `Centroid` a pair on two states is one evaluation in
+  mode `Overlap` too, where it was none; one skipped by the screen takes the mean
+  of the two centres. Under `Centres` none.
+- **Mode `Crude`** with a potential is refused, `basis::Error::CrudePotential`.
+- **Not here:** the potential makes no child, its gradient no force, and it is not in time.

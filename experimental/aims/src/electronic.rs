@@ -5,6 +5,12 @@
 //! a pair is `d_IJ = ⟨φ_I|∇φ_J⟩`, so `d_JI = −d_IJ`; it changes sign with
 //! either state's sign. The state overlap against a carried point is
 //! `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`.
+//!
+//! A backend may leave blocks of states undiagonalised against each other (two
+//! spins). Two states of different blocks have no `d_IJ`
+//! ([`Electronic::derivative_coupled`]) but a potential, `W_IJ =
+//! ⟨φ_I|Ĥ_el|φ_J⟩` ([`Point::potential`]), and the energies ascend within a
+//! block, not over all states.
 
 use std::fmt;
 
@@ -22,6 +28,9 @@ pub struct Want {
     pub couplings: Vec<(usize, usize)>,
     /// Whether the state overlap with the carried point is wanted.
     pub overlap: bool,
+    /// Whether the potential coupling between the states is wanted; a backend
+    /// that has none returns none.
+    pub potential: bool,
 }
 
 impl Want {
@@ -67,7 +76,7 @@ impl Want {
 /// One evaluation's result: the energies of all N states and what [`Want`] asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Point {
-    /// The N adiabatic energies, ascending.
+    /// The N adiabatic energies, ascending within each block of states.
     pub energies: Vec<f64>,
     /// `gradients[I]` is `∇E_I` if state I's gradient was wanted.
     pub gradients: Vec<Option<Vec<f64>>>,
@@ -75,6 +84,10 @@ pub struct Point {
     pub couplings: Vec<(usize, usize, Vec<f64>)>,
     /// `overlap[I][J] = ⟨φ_I(R_carried)|φ_J(R)⟩`, if wanted.
     pub overlap: Option<Vec<Vec<f64>>>,
+    /// `potential[I][J] = W_IJ`, hartree, if wanted and the backend has one:
+    /// real, symmetric, of zero diagonal (the energies are apart). It changes
+    /// sign with either state's sign.
+    pub potential: Option<Vec<Vec<f64>>>,
 }
 
 impl Point {
@@ -90,6 +103,18 @@ impl Point {
             .find(|(a, b, _)| (*a, *b) == (i, j))
             .map(|(_, _, d)| d.as_slice())
     }
+
+    /// Each state I multiplied by `signs[I]`: the couplings and the potential
+    /// follow. The overlap, which has another point's states too, does not.
+    pub(crate) fn sign(&mut self, signs: &[f64]) {
+        for (i, j, d) in &mut self.couplings {
+            let s = signs[*i] * signs[*j];
+            d.iter_mut().for_each(|x| *x *= s);
+        }
+        for (row, si) in self.potential.iter_mut().flatten().zip(signs) {
+            row.iter_mut().zip(signs).for_each(|(x, sj)| *x *= si * sj);
+        }
+    }
 }
 
 /// Why an evaluation was refused.
@@ -103,6 +128,9 @@ pub enum Error {
     Pair { state: usize },
     /// The overlap was wanted with no carried point.
     NoCarried,
+    /// A derivative coupling was wanted between states of two blocks, which
+    /// have a potential instead.
+    AcrossBlocks { i: usize, j: usize },
     /// A coupling was wanted between two states closer than the surrogate resolves.
     Degenerate { i: usize, j: usize, gap: f64 },
     /// The backend's electronic structure stopped at its iteration cap.
@@ -123,6 +151,11 @@ impl fmt::Display for Error {
             }
             Error::Pair { state } => write!(f, "coupling of state {state} with itself wanted"),
             Error::NoCarried => write!(f, "state overlap wanted with no carried point"),
+            Error::AcrossBlocks { i, j } => write!(
+                f,
+                "derivative coupling of states {i} and {j} wanted across two blocks, \
+                 which a potential couples"
+            ),
             Error::Degenerate { i, j, gap } => {
                 write!(
                     f,
@@ -155,6 +188,13 @@ pub trait Electronic {
         want: &Want,
         carried: Option<&Self::Carried>,
     ) -> Result<(Point, Self::Carried), Error>;
+
+    /// Whether states I and J, I ≠ J, have a `d_IJ`: not if they are of two
+    /// blocks. The dynamics asks for no `d_IJ` of a pair this denies. A
+    /// wrapper passes its backend's answer on.
+    fn derivative_coupled(&self, _i: usize, _j: usize) -> bool {
+        true
+    }
 }
 
 /// A backend that can overlap the states of any two points it carried. Its
@@ -350,6 +390,7 @@ impl<M: Diabatic> Electronic for Surrogate<M> {
             gradients,
             couplings,
             overlap,
+            potential: None,
         };
         Ok((point, Eigenvectors(v)))
     }
@@ -412,7 +453,7 @@ mod tests {
         Want {
             gradients: vec![0, 1],
             couplings: vec![(0, 1)],
-            overlap: false,
+            ..Want::default()
         }
     }
 

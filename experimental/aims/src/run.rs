@@ -647,6 +647,10 @@ impl<E: Electronic<Carried: Clone>> Electronic for Memo<'_, E> {
         }
         made
     }
+
+    fn derivative_coupled(&self, i: usize, j: usize) -> bool {
+        self.inner.derivative_coupled(i, j)
+    }
 }
 
 /// The TBFs of `basis` on `state`.
@@ -2324,6 +2328,10 @@ impl<E: Electronic> Electronic for Counted<E> {
             self.count.coupling += 1;
         }
         self.inner.evaluate(geometry, want, carried)
+    }
+
+    fn derivative_coupled(&self, i: usize, j: usize) -> bool {
+        self.inner.derivative_coupled(i, j)
     }
 }
 

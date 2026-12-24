@@ -5,6 +5,10 @@
 //! derivatives are Hellmann–Feynman's, `∇_k E_I = (K r)_k + c_Iᵀ W1_k c_I` and
 //! `d_IJ,k = c_Iᵀ W1_k c_J / (E_J − E_I)`: the harmonic part is common to every
 //! state, so it couples none.
+//!
+//! [`LvcSurrogate::with_blocks`] diagonalises `W` inside blocks of the
+//! diabatic states alone. What `W` has between two blocks, in their
+//! eigenstates, is [`Point::potential`].
 
 use rand::RngExt;
 use rand_chacha::ChaCha8Rng;
@@ -26,6 +30,8 @@ pub struct Vectors(pub Vec<f64>);
 #[derive(Clone, Debug)]
 pub struct LvcSurrogate {
     model: Lvc,
+    /// The blocks' diabatic states, each block ascending; one block of all by default.
+    blocks: Vec<Vec<usize>>,
     rng: Option<ChaCha8Rng>,
 }
 
@@ -33,9 +39,29 @@ impl LvcSurrogate {
     /// The surrogate of `model`, its signs as `signs` says.
     pub fn new(model: Lvc, signs: Signs) -> Self {
         LvcSurrogate {
+            blocks: vec![(0..model.states()).collect()],
             model,
             rng: signs.generator(),
         }
+    }
+
+    /// The surrogate with `W` diagonalised only inside each of `blocks`, a
+    /// partition of the diabatic states. A block's eigenstates take its
+    /// diabatic states' numbers, ascending in energy among them, so a state
+    /// keeps its number where the blocks' energies cross; a block of one state
+    /// is that diabatic state. Refused if the blocks are no partition.
+    pub fn with_blocks(mut self, blocks: &[Vec<usize>]) -> Result<Self, String> {
+        let mut all = blocks.concat();
+        all.sort_unstable();
+        if !all.iter().copied().eq(0..self.model.states()) || blocks.iter().any(Vec::is_empty) {
+            return Err(format!(
+                "blocks {blocks:?} are no partition of {} states",
+                self.model.states()
+            ));
+        }
+        self.blocks = blocks.to_vec();
+        self.blocks.iter_mut().for_each(|b| b.sort_unstable());
+        Ok(self)
     }
 
     /// The model it evaluates.
@@ -52,6 +78,30 @@ impl LvcSurrogate {
                 x[p * n + i] * my
             })
             .sum()
+    }
+
+    /// The energies and the eigenvectors of the blocks of `w`, N × N each.
+    fn diagonalize(&self, w: Vec<f64>) -> (Vec<f64>, Vec<f64>) {
+        let n = self.model.states();
+        if self.blocks.len() == 1 {
+            return jacobi(w, n);
+        }
+        let (mut energies, mut v) = (vec![0.0; n], vec![0.0; n * n]);
+        for block in &self.blocks {
+            let m = block.len();
+            let inside = (block.iter())
+                .flat_map(|p| block.iter().map(move |q| p * n + q))
+                .map(|pq| w[pq])
+                .collect();
+            let (e, u) = jacobi(inside, m);
+            for (a, &p) in block.iter().enumerate() {
+                energies[p] = e[a];
+                for (b, &q) in block.iter().enumerate() {
+                    v[p * n + q] = u[a * m + b];
+                }
+            }
+        }
+        (energies, v)
     }
 
     /// `O_IJ = ⟨a_I|b_J⟩`, or a refusal if either is another model's.
@@ -84,7 +134,8 @@ impl Electronic for LvcSurrogate {
         let n = self.model.states();
         want.check(geometry, self.model.dim(), n, carried.is_some())?;
 
-        let (energies, mut v) = jacobi(self.model.w(geometry), n);
+        let w = self.model.w(geometry);
+        let (energies, mut v) = self.diagonalize(w.clone());
         if let Some(rng) = &mut self.rng {
             let flips: Vec<bool> = (0..n).map(|_| rng.random()).collect();
             for row in v.chunks_mut(n) {
@@ -108,12 +159,25 @@ impl Electronic for LvcSurrogate {
         }
         let mut couplings = Vec::with_capacity(want.couplings.len());
         for &(i, j) in &want.couplings {
+            if !self.derivative_coupled(i, j) {
+                return Err(Error::AcrossBlocks { i, j });
+            }
             let gap = energies[j] - energies[i];
             if gap.abs() < DEGENERATE_GAP {
                 return Err(Error::Degenerate { i, j, gap });
             }
             couplings.push((i, j, element(i, j).into_iter().map(|x| x / gap).collect()));
         }
+        let potential = (want.potential && self.blocks.len() > 1).then(|| {
+            let element = |i: usize, j: usize| match self.derivative_coupled(i, j) {
+                true => 0.0,
+                // Of (i, j) and (j, i) one is computed, so that W is symmetric.
+                false => self.bilinear(&v, i.min(j), &w, &v, i.max(j)),
+            };
+            (0..n)
+                .map(|i| (0..n).map(|j| element(i, j)).collect())
+                .collect()
+        });
         let v = Vectors(v);
         let overlap = match (want.overlap, carried) {
             (true, Some(c)) => Some(self.overlap(c, &v)?),
@@ -124,8 +188,13 @@ impl Electronic for LvcSurrogate {
             gradients,
             couplings,
             overlap,
+            potential,
         };
         Ok((point, v))
+    }
+
+    fn derivative_coupled(&self, i: usize, j: usize) -> bool {
+        self.blocks.iter().any(|b| b.contains(&i) && b.contains(&j))
     }
 }
 
@@ -216,6 +285,7 @@ mod tests {
                 .flat_map(|i| (0..N).filter(move |&j| j != i).map(move |j| (i, j)))
                 .collect(),
             overlap,
+            ..Want::default()
         }
     }
 
@@ -229,6 +299,7 @@ mod tests {
             gradients: vec![0, 1],
             couplings: vec![(0, 1), (1, 0)],
             overlap,
+            ..Want::default()
         };
         let mut worst = [0.0_f64; 4];
         for k in [Cone::STANDARD.k, 0.002] {
@@ -338,6 +409,130 @@ mod tests {
         }
         println!("largest fraction of each bar {worst:?}, |d| up to {largest:e}");
         assert!(largest > 0.1, "the couplings are not zero: {largest:e}");
+    }
+
+    /// The blocks {0, 2} and {1} at 100 seeded points, random signs: the energies,
+    /// gradients and couplings of states 0 and 2 are the two-state model's of
+    /// those diabats and state 1's the one-state model's, to the bit; with `V`
+    /// the eigenvectors, `V (E + potential) Vᵀ` is `W` within 1e-15 (rounding
+    /// of numbers under 0.2), and the potential is exactly symmetric, zero on the
+    /// diagonal and inside the block, and not zero between them.
+    #[test]
+    fn blocks_leave_the_rest_of_w_as_the_potential() {
+        let whole = model(1);
+        let part = |states: &[usize]| {
+            let rows = |m: &[f64]| -> Vec<Vec<f64>> {
+                let row = |&p: &usize| states.iter().map(|&q| m[p * N + q]).collect();
+                states.iter().map(row).collect()
+            };
+            let k: Vec<_> = whole.k().chunks(D).map(<[f64]>::to_vec).collect();
+            let w1: Vec<_> = whole.w1().iter().map(|m| rows(m)).collect();
+            let model = Lvc::new(whole.masses().to_vec(), &k, &rows(whole.w0()), &w1);
+            LvcSurrogate::new(model.unwrap(), Signs::Off)
+        };
+        let (mut two, mut one) = (part(&[0, 2]), part(&[1]));
+        let blocks = [vec![2, 0], vec![1]];
+        let mut off = LvcSurrogate::new(whole.clone(), Signs::Off)
+            .with_blocks(&blocks)
+            .unwrap();
+        let mut s = LvcSurrogate::new(whole.clone(), Signs::Seeded(8))
+            .with_blocks(&blocks)
+            .unwrap();
+        let want = |gradients: &[usize], couplings: &[(usize, usize)]| Want {
+            gradients: gradients.to_vec(),
+            couplings: couplings.to_vec(),
+            overlap: false,
+            potential: true,
+        };
+        let mut rng = ChaCha8Rng::seed_from_u64(6828);
+        let (mut worst, mut largest) = (0.0_f64, 0.0_f64);
+        for _ in 0..100 {
+            let r = point(&mut rng, D, 2.0);
+            let (p, _) = off
+                .evaluate(&r, &want(&[0, 1, 2], &[(0, 2)]), None)
+                .unwrap();
+            let (a, _) = two.evaluate(&r, &want(&[0, 1], &[(0, 1)]), None).unwrap();
+            let (b, _) = one.evaluate(&r, &want(&[0], &[]), None).unwrap();
+            assert!(a.potential.is_none() && b.potential.is_none(), "one block");
+            assert_eq!(p.energies, [a.energies[0], b.energies[0], a.energies[1]]);
+            assert_eq!(p.gradient(0), a.gradient(0));
+            assert_eq!(p.gradient(1), b.gradient(0));
+            assert_eq!(p.gradient(2), a.gradient(1));
+            assert_eq!(p.coupling(0, 2), a.coupling(0, 1));
+
+            let (p, Vectors(v)) = s.evaluate(&r, &want(&[], &[]), None).unwrap();
+            let w = whole.w(&r);
+            let potential = p.potential.unwrap();
+            assert_eq!((potential[0][2], potential[1][1]), (0.0, 0.0));
+            for i in 0..N {
+                for j in 0..N {
+                    assert_eq!(potential[i][j].to_bits(), potential[j][i].to_bits());
+                    let back: f64 = (0..N * N)
+                        .map(|kl| (kl / N, kl % N))
+                        .map(|(k, l)| {
+                            let e = if k == l {
+                                p.energies[k]
+                            } else {
+                                potential[k][l]
+                            };
+                            v[i * N + k] * e * v[j * N + l]
+                        })
+                        .sum();
+                    worst = worst.max((back - w[i * N + j]).abs());
+                }
+            }
+            largest = largest.max(potential[0][1].abs().max(potential[1][2].abs()));
+        }
+        println!("W back within {worst:e}, |W_IJ| up to {largest:e}");
+        assert!(worst <= 1e-15, "{worst:e}");
+        assert!(largest > 1e-3, "{largest:e}");
+    }
+
+    /// A `d_IJ` across two blocks is refused by name, one inside a block is
+    /// not; a potential not wanted is not returned; one block of every state is
+    /// the default to the bit; blocks that are no partition are refused.
+    #[test]
+    fn a_coupling_across_blocks_is_refused() {
+        let make = |blocks: &[Vec<usize>]| {
+            LvcSurrogate::new(model(1), Signs::Seeded(9)).with_blocks(blocks)
+        };
+        let mut s = make(&[vec![0, 2], vec![1]]).unwrap();
+        let want = |pair| Want {
+            couplings: vec![pair],
+            ..Want::default()
+        };
+        for (i, j) in [(0, 1), (1, 0), (2, 1)] {
+            assert!(!s.derivative_coupled(i, j));
+            let e = s.evaluate(&[0.0; D], &want((i, j)), None).unwrap_err();
+            assert_eq!(e, Error::AcrossBlocks { i, j });
+            let text =
+                format!("derivative coupling of states {i} and {j} wanted across two blocks");
+            assert!(e.to_string().contains(&text), "{e}");
+        }
+        assert!(s.derivative_coupled(0, 2));
+        let (p, _) = s.evaluate(&[0.0; D], &want((0, 2)), None).unwrap();
+        assert_eq!(p.potential, None);
+
+        let all = Want {
+            potential: true,
+            ..everything(false)
+        };
+        let mut plain = LvcSurrogate::new(model(1), Signs::Seeded(9));
+        let mut whole = make(&[vec![0, 1, 2]]).unwrap();
+        let at = [0.3, -0.2, 0.1, 0.4];
+        let (p, v) = whole.evaluate(&at, &all, None).unwrap();
+        assert_eq!(p.potential, None);
+        assert_eq!(plain.evaluate(&at, &all, None).unwrap(), (p, v));
+
+        for bad in [
+            vec![vec![0, 1]],
+            vec![vec![0, 1], vec![1, 2]],
+            vec![vec![0, 1, 2, 3]],
+            vec![vec![0, 1, 2], vec![]],
+        ] {
+            let e = make(&bad).unwrap_err();
+            assert!(e.contains("no partition of 3 states"), "{e}");
+        }
     }
 
     /// One TBF on the middle state of the four-coordinate model, 400 steps of 2
