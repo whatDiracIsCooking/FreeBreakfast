@@ -5,11 +5,16 @@
 //!
 //! Its second partials ([`Xc2`](crate::xc::Xc2)) are `v2rho2 = ∂²e/∂ρ²`,
 //! `v2rhosigma = ∂²e/∂ρ∂σ` and `v2sigma2 = ∂²e/∂σ²` (the last two 0 for an
-//! LDA).
+//! LDA). Its third ([`Xc3`](crate::xc::Xc3)) are `v3rho3 = ∂³e/∂ρ³`,
+//! `v3rho2sigma = ∂³e/∂ρ²∂σ`, `v3rhosigma2 = ∂³e/∂ρ∂σ²` and
+//! `v3sigma3 = ∂³e/∂σ³`, the plain derivatives in the two variables, with no
+//! factor for `σ`'s own dependence on `∇ρ`: a caller takes that by the chain
+//! rule ([`Xc3`](crate::xc::Xc3)'s doc).
 //!
 //! [`Functional`](crate::xc::Functional) names each functional and each sum of them a calculation
 //! takes, and [`Functional::eval`](crate::xc::Functional::eval) is the one entry point, with
-//! [`Functional::eval2`](crate::xc::Functional::eval2) beside it for the second partials; each functional's
+//! [`Functional::eval2`](crate::xc::Functional::eval2) beside it for the second partials
+//! and [`Functional::eval3`](crate::xc::Functional::eval3) for the third; each functional's
 //! formula and derivative is its module's doc ([`crate::xc::lda`],
 //! [`crate::xc::pbe`], [`crate::xc::b88`], [`crate::xc::lyp`]).
 //!
@@ -44,15 +49,18 @@
 //! **A density at or below 0 gives zeros.** A grid point may carry a zero
 //! or a tiny negative density (the density matrix's rounding, far from
 //! every nucleus), where `ρ^{1/3}` and `r_s` have no meaning; every
-//! functional returns `e = vrho = vsigma = 0` there, its second partials 0 too. Above 0 no threshold
+//! functional returns `e = vrho = vsigma = 0` there, its second and third partials 0 too. Above 0 no threshold
 //! cuts, unlike libxc's `dens_threshold` (1e-15): a caller screens.
 //!
-//! **A second partial past the largest f64 is returned as 0.** At σ of the
+//! **A second or third partial past the largest f64 is returned as 0.** At σ of the
 //! order of `ρ^{8/3}` a GGA's `v2rhosigma` goes as `ρ^{−7/3}` and its
 //! `v2sigma2` as `ρ^{−4}`, which no f64 holds at `ρ ≲ 1e-132` and
 //! `ρ ≲ 1e-77`. What a caller contracts them with there, products of two of
 //! `∇ρ·∇δρ` and `δρ`, is no larger than `σ²` and `σρ`, and the energies
-//! `v2sigma2 σ²` and `v2rhosigma σρ` are of the order of `e`, below 1e-102.
+//! `v2sigma2 σ²` and `v2rhosigma σρ` are of the order of `e`, below 1e-102. The
+//! third partials go as `ρ^{−5/3}`, `ρ^{−10/3}`, `ρ^{−5}` and `ρ^{−20/3}`, the
+//! last past an f64 at `ρ ≲ 1e-46`, and the products of three they are
+//! contracted with are as small.
 
 /// Becke 88 exchange, over Slater.
 pub mod b88;
@@ -134,6 +142,56 @@ impl std::ops::Add for Xc2 {
             v2rho2: self.v2rho2 + other.v2rho2,
             v2rhosigma: self.v2rhosigma + other.v2rhosigma,
             v2sigma2: self.v2sigma2 + other.v2sigma2,
+        }
+    }
+}
+
+/// One point's third partials of a functional's energy density ([`Xc::e`]),
+/// libxc's `v3rho3`, `v3rho2sigma`, `v3rhosigma2` and `v3sigma3`.
+///
+/// They are the coefficients of a third derivative in `(ρ, σ)`: with `ρ_X`,
+/// `ρ_XY` the derivatives of `ρ` along two perturbations and `σ_X`, `σ_XY`
+/// those of `σ`, `σ_X = 2 ∇ρ·∇ρ_X` and
+/// `σ_XY = 2 (∇ρ_X·∇ρ_Y + ∇ρ·∇ρ_XY)`,
+///
+/// `∂²vrho/∂X∂Y   = v3rho3 ρ_X ρ_Y + v3rho2sigma (ρ_X σ_Y + σ_X ρ_Y)
+///                + v3rhosigma2 σ_X σ_Y + v2rho2 ρ_XY + v2rhosigma σ_XY`,
+/// `∂²vsigma/∂X∂Y = v3rho2sigma ρ_X ρ_Y + v3rhosigma2 (ρ_X σ_Y + σ_X ρ_Y)
+///                + v3sigma3 σ_X σ_Y + v2rhosigma ρ_XY + v2sigma2 σ_XY`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Xc3 {
+    /// `∂³e/∂ρ³`.
+    pub v3rho3: f64,
+    /// `∂³e/∂ρ²∂σ`; 0 for an LDA.
+    pub v3rho2sigma: f64,
+    /// `∂³e/∂ρ∂σ²`; 0 for an LDA.
+    pub v3rhosigma2: f64,
+    /// `∂³e/∂σ³`; 0 for an LDA.
+    pub v3sigma3: f64,
+}
+
+impl std::ops::Mul<Xc3> for f64 {
+    type Output = Xc3;
+
+    fn mul(self, xc: Xc3) -> Xc3 {
+        Xc3 {
+            v3rho3: self * xc.v3rho3,
+            v3rho2sigma: self * xc.v3rho2sigma,
+            v3rhosigma2: self * xc.v3rhosigma2,
+            v3sigma3: self * xc.v3sigma3,
+        }
+    }
+}
+
+impl std::ops::Add for Xc3 {
+    type Output = Xc3;
+
+    fn add(self, other: Xc3) -> Xc3 {
+        Xc3 {
+            v3rho3: self.v3rho3 + other.v3rho3,
+            v3rho2sigma: self.v3rho2sigma + other.v3rho2sigma,
+            v3rhosigma2: self.v3rhosigma2 + other.v3rhosigma2,
+            v3sigma3: self.v3sigma3 + other.v3sigma3,
         }
     }
 }
@@ -291,6 +349,22 @@ where
         })
 }
 
+/// [`weighted`] with the third partials, a sum past the largest f64 0 as each
+/// part is (the module doc).
+fn weighted_d3<const N: usize>(parts: [(f64, (Xc, Xc2, Xc3)); N]) -> (Xc, Xc2, Xc3) {
+    let (xc, xc2, third) = parts.into_iter().fold(
+        <(Xc, Xc2, Xc3)>::default(),
+        |(a, b, c), (w, (x, x2, x3))| (a + w * x, b + w * x2, c + w * x3),
+    );
+    let third = Xc3 {
+        v3rho3: or_zero(third.v3rho3),
+        v3rho2sigma: or_zero(third.v3rho2sigma),
+        v3rhosigma2: or_zero(third.v3rhosigma2),
+        v3sigma3: or_zero(third.v3sigma3),
+    };
+    (xc, xc2, third)
+}
+
 /// A functional, or a sum of them, as a calculation names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Functional {
@@ -369,6 +443,32 @@ impl Functional {
                 (0.19, lda::vwn_rpa_d2(rho)),
                 (0.81, lyp::correlation_d2(rho, sigma)),
             ]),
+        }
+    }
+
+    /// [`Functional::eval2`]'s value and second partials, and the third, at the
+    /// same `rho` and `sigma`; zeros at `rho <= 0`.
+    ///
+    /// # Panics
+    ///
+    /// For a GGA, whose third partials are not written.
+    pub fn eval3(self, rho: f64, sigma: f64) -> (Xc, Xc2, Xc3) {
+        match self {
+            Functional::Slater => lda::slater_d3(rho),
+            Functional::Vwn5 => lda::vwn5_d3(rho),
+            Functional::Pw92 => lda::pw92_d3(rho),
+            Functional::SlaterVwn5 => {
+                weighted_d3([(1.0, lda::slater_d3(rho)), (1.0, lda::vwn5_d3(rho))])
+            }
+            Functional::VwnRpa => lda::vwn_rpa_d3(rho),
+            Functional::PbeX
+            | Functional::PbeC
+            | Functional::Pbe
+            | Functional::B88
+            | Functional::Lyp
+            | Functional::B3lyp => {
+                panic!("{self:?} has no third partials at rho {rho}, sigma {sigma}")
+            }
         }
     }
 

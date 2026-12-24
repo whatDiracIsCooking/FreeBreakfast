@@ -1,6 +1,6 @@
 //! The local-density functionals, unpolarised, each a function of `ρ` alone,
 //! and spin-polarised ("Two spin densities", below), of `ρ_a` and `ρ_b`: so
-//! `vsigma`, `v2rhosigma` and `v2sigma2` are 0. Each returns zeros at
+//! `vsigma` and every higher partial in `σ` are 0. Each returns zeros at
 //! `ρ <= 0` ([`crate::xc`]).
 //!
 //! Correlation is written in the Wigner-Seitz radius
@@ -8,7 +8,15 @@
 //! functional `e = ρ ε(r_s)` has
 //!
 //! `vrho = ε + ρ dε/dρ = ε − (r_s/3) dε/dr_s`,
-//! `v2rho2 = −(r_s/(3ρ)) d vrho/dr_s = (r_s/(9ρ)) (r_s d²ε/dr_s² − 2 dε/dr_s)`.
+//! `v2rho2 = −(r_s/(3ρ)) d vrho/dr_s = (r_s/(9ρ)) (r_s d²ε/dr_s² − 2 dε/dr_s)`,
+//!
+//! and with `∂_l = ρ∂/∂ρ = −(1/3) r_s d/dr_s`, `v2rho2 = (∂_l + ∂_l²) ε / ρ` and
+//!
+//! `v3rho3 = (∂_l³ − ∂_l) ε / ρ²`,
+//!
+//! whose two terms never cancel: `−∂_l ε > 0`, and `∂_l³ ε` is at most a ninth
+//! of `∂_l ε` as `ρ → 0`, where `ε ∝ ρ^{1/3}`, and nothing beside it as
+//! `ρ → ∞`, where `ε` goes as `ln ρ`.
 //!
 //! The constants are libxc 7.0.0's, cited by its source file, so its
 //! values are met to rounding (`tests/xc_lda.rs`).
@@ -16,7 +24,7 @@
 //! **Slater exchange** (`lda_x.c`, `LDA_X`, α = 1):
 //!
 //! `e = −(3/4) (3/π)^{1/3} ρ^{4/3}`,  `vrho = (4/3) e / ρ`,
-//! `v2rho2 = −(1/3) (3/π)^{1/3} ρ^{−2/3}`.
+//! `v2rho2 = −(1/3) (3/π)^{1/3} ρ^{−2/3}`, `v3rho3 = (2/9) (3/π)^{1/3} ρ^{−5/3}`.
 //!
 //! **VWN5 correlation** (`lda_c_vwn.c`, `LDA_C_VWN`, the paramagnetic
 //! fit). With `x = √r_s`, `X(x) = x² + b x + c`, `Q = √(4c − b²)`,
@@ -40,7 +48,14 @@
 //! `v2rho2 = (x/(36ρ)) (x d²ε/dx² − 5 dε/dx)`.
 //!
 //! `b x₀ < 0 < x − x₀` in both fits, so every term of `v2rho2` is negative
-//! and none cancels at any `ρ`.
+//! and none cancels at any `ρ`. The third derivative is taken in
+//! `θ = x d/dx = −6 ∂_l`. With `W = c − b x₀ x/(x − x₀)` and
+//! `m = θ ln X = x (2x + b)/X`,
+//!
+//! `θε = (2A/X) W`,  `v3rho3 = (36 θε − θ³ε) / (216 ρ²)`,
+//! `θ³ε = (2A/X) [ θ²W − 2m θW + (m² − θm) W ]`,
+//! `θW = b x₀² x/(x − x₀)²`,  `θ²W = −b x₀² x (x + x₀)/(x − x₀)³`,
+//! `θm = x (4x + b)/X − m²`.
 //!
 //! **VWN's RPA parametrisation** (`lda_c_vwn_rpa.c`, `LDA_C_VWN_RPA`, the
 //! paramagnetic fit to the random-phase energies): VWN5's form and `A`,
@@ -68,7 +83,15 @@
 //! `d²ε/dr_s² = −2A [ 2α₁ L' + (1 + α₁ r_s) L'' ]`,
 //!
 //! taken as `r_s dε/dr_s` and `r_s² d²ε/dr_s²`, whose `r_s D'/D` and
-//! `r_s² D''/D` stay of order 1 at every `ρ`.
+//! `r_s² D''/D` stay of order 1 at every `ρ`. The third derivative is taken in
+//! `θ = r_s d/dr_s = −3 ∂_l`, under which each term of `D` is its own multiple:
+//! with `c_n = θⁿD/D`, `v = D/(D + 1)`, and `L_n = θⁿL`,
+//!
+//! `L₁ = −c₁/(D + 1)`,  `L₂ = [ (1 + v) c₁² − c₂ ] / (D + 1)`,
+//! `L₃ = [ 3 (1 + v) c₁c₂ − c₃ − 2 (1 + v + v²) c₁³ ] / (D + 1)`,
+//! `θε = −2A [ α₁r_s L + (1 + α₁r_s) L₁ ]`,
+//! `θ³ε = −2A [ α₁r_s (L + 3L₁ + 3L₂) + (1 + α₁r_s) L₃ ]`,
+//! `v3rho3 = (9 θε − θ³ε) / (27 ρ²)`.
 //!
 //! **PW92, modified** (`lda_c_pw.c`, `LDA_C_PW_MOD`): the same `G` with
 //! `A = 0.0310907`, the digits PBE correlation (`gga_c_pbe.c`) builds on;
@@ -137,7 +160,7 @@
 
 use std::f64::consts::PI;
 
-use super::{Xc, Xc2, XcSpin, XcSpin2, occupied, spin_scaled};
+use super::{Xc, Xc2, Xc3, XcSpin, XcSpin2, occupied, or_zero, spin_scaled};
 
 /// The Wigner-Seitz radius of a density, `(3 / (4π ρ))^{1/3}`.
 fn wigner_seitz(rho: f64) -> f64 {
@@ -160,6 +183,20 @@ fn with_v2rho2(xc: Xc, v2rho2: f64) -> (Xc, Xc2) {
         Xc2 {
             v2rho2,
             ..Xc2::default()
+        },
+    )
+}
+
+/// An LDA's value and second partial with its one third partial,
+/// `ρ² v3rho3 = scaled`.
+fn with_v3rho3((xc, xc2): (Xc, Xc2), rho: f64, scaled: f64) -> (Xc, Xc2, Xc3) {
+    (
+        xc,
+        xc2,
+        Xc3 {
+            // Divided by ρ twice: ρ² underflows where the quotient is an f64.
+            v3rho3: or_zero(scaled / rho / rho),
+            ..Xc3::default()
         },
     )
 }
@@ -191,6 +228,15 @@ pub fn slater_d2(rho: f64) -> (Xc, Xc2) {
     with_v2rho2(slater(rho), -4.0 / 9.0 * cx / (r13 * r13))
 }
 
+/// [`slater_d2`] and its third partial; zeros at `rho <= 0`.
+pub fn slater_d3(rho: f64) -> (Xc, Xc2, Xc3) {
+    if rho <= 0.0 {
+        return <(Xc, Xc2, Xc3)>::default();
+    }
+    let cx = 0.75 * (3.0 / PI).cbrt();
+    with_v3rho3(slater_d2(rho), rho, 8.0 / 27.0 * cx * rho.cbrt())
+}
+
 // vwn.mpl, the paramagnetic A of both fits.
 const VWN_A: f64 = 0.0310907;
 
@@ -219,6 +265,16 @@ pub fn vwn5_d2(rho: f64) -> (Xc, Xc2) {
 /// [`vwn_rpa`] and its second partial; zeros at `rho <= 0`.
 pub fn vwn_rpa_d2(rho: f64) -> (Xc, Xc2) {
     vwn_d2_at(rho, VWN_RPA_FIT)
+}
+
+/// [`vwn5_d2`] and its third partial; zeros at `rho <= 0`.
+pub fn vwn5_d3(rho: f64) -> (Xc, Xc2, Xc3) {
+    vwn_d3_at(rho, VWN5_FIT)
+}
+
+/// [`vwn_rpa_d2`] and its third partial; zeros at `rho <= 0`.
+pub fn vwn_rpa_d3(rho: f64) -> (Xc, Xc2, Xc3) {
+    vwn_d3_at(rho, VWN_RPA_FIT)
 }
 
 /// VWN's form at one fit's `(b, c, x₀)`; zeros at `rho <= 0`.
@@ -291,6 +347,26 @@ fn vwn_d2_at(rho: f64, fit: [f64; 3]) -> (Xc, Xc2) {
     )
 }
 
+/// [`vwn_d2_at`] and its third partial; zeros at `rho <= 0`.
+fn vwn_d3_at(rho: f64, fit: [f64; 3]) -> (Xc, Xc2, Xc3) {
+    if rho <= 0.0 {
+        return <(Xc, Xc2, Xc3)>::default();
+    }
+    let [b, c, x0] = fit;
+    let x = wigner_seitz(rho).sqrt();
+    let big_x = x * x + b * x + c;
+    let from = x - x0;
+    // The module doc's W, θW and θ²W, and m and θm.
+    let w = c - b * x0 * x / from;
+    let dw = b * x0 * x0 * x / (from * from);
+    let d2w = -dw * (x + x0) / from;
+    let m = x * (2.0 * x + b) / big_x;
+    let dm = x * (4.0 * x + b) / big_x - m * m;
+    let third = d2w - 2.0 * m * dw + (m * m - dm) * w;
+    let scaled = 2.0 * VWN_A / big_x * (36.0 * w - third) / 216.0;
+    with_v3rho3(vwn_d2_at(rho, fit), rho, scaled)
+}
+
 // lda_c_pw.c, LDA_C_PW's paramagnetic column (pp = 1), and LDA_C_PW_MOD's
 // A (its other parameters are LDA_C_PW's).
 const PW_A: f64 = 0.031091;
@@ -356,6 +432,27 @@ fn pw92_rs_d2(rs: f64, fit: PwFit) -> (f64, f64) {
     )
 }
 
+/// PW92's `(r_s d/dr_s)³ G` of one column.
+fn pw92_theta3(rs: f64, fit: PwFit) -> f64 {
+    let [b1, b2, b3, b4] = fit.beta;
+    let r12 = rs.sqrt();
+    let terms = [b1 * r12, b2 * rs, b3 * rs * r12, b4 * rs * rs].map(|t| 2.0 * fit.a * t);
+    let d: f64 = terms.iter().sum();
+    // c_n = θⁿD/D, D's terms going as r_s^{1/2}, ..., r_s².
+    let c = |n: i32| {
+        let power = |i: usize| (0.5 * (i + 1) as f64).powi(n);
+        (0..4).map(|i| power(i) * terms[i]).sum::<f64>() / d
+    };
+    let (c1, c2, c3) = (c(1), c(2), c(3));
+    let v = d / (d + 1.0);
+    let l = (1.0 / d).ln_1p();
+    let l1 = -c1 / (d + 1.0);
+    let l2 = ((1.0 + v) * c1 * c1 - c2) / (d + 1.0);
+    let l3 = (3.0 * (1.0 + v) * c1 * c2 - c3 - 2.0 * (1.0 + v + v * v) * c1 * c1 * c1) / (d + 1.0);
+    let linear = fit.alpha1 * rs;
+    -2.0 * fit.a * (linear * (l + 3.0 * (l1 + l2)) + (1.0 + linear) * l3)
+}
+
 /// PW92's `ε_c` per particle and its `∂ε_c/∂ρ` at `rho > 0` and the
 /// fit's `A` (`pw_a`, `PW_MOD_A` for the pieces PBE correlation is built on).
 pub(crate) fn pw92_eps(rho: f64, pw_a: f64) -> (f64, f64) {
@@ -376,6 +473,33 @@ pub fn pw92_d2(rho: f64) -> (Xc, Xc2) {
     }
     let (deps, d2eps) = pw92_rs_d2(wigner_seitz(rho), pw_paramagnetic(PW_A));
     with_v2rho2(pw92(rho), (d2eps - 2.0 * deps) / (9.0 * rho))
+}
+
+/// [`pw92_d2`] and its third partial; zeros at `rho <= 0`.
+pub fn pw92_d3(rho: f64) -> (Xc, Xc2, Xc3) {
+    pw92_d3_at(rho, PW_A, pw92_d2(rho))
+}
+
+/// [`pw92_mod`] and its second and third partials; zeros at `rho <= 0`.
+pub fn pw92_mod_d3(rho: f64) -> (Xc, Xc2, Xc3) {
+    if rho <= 0.0 {
+        return <(Xc, Xc2, Xc3)>::default();
+    }
+    let (_, deps, d2eps) = pw92_log_partials(rho, PW_MOD_A);
+    let second = with_v2rho2(pw92_mod(rho), (deps + d2eps) / rho);
+    pw92_d3_at(rho, PW_MOD_A, second)
+}
+
+/// PW92's `second` value and partial at the fit's `A` with the third; zeros at
+/// `rho <= 0`.
+fn pw92_d3_at(rho: f64, pw_a: f64, second: (Xc, Xc2)) -> (Xc, Xc2, Xc3) {
+    if rho <= 0.0 {
+        return <(Xc, Xc2, Xc3)>::default();
+    }
+    let rs = wigner_seitz(rho);
+    let fit = pw_paramagnetic(pw_a);
+    let scaled = (9.0 * pw92_rs_d2(rs, fit).0 - pw92_theta3(rs, fit)) / 27.0;
+    with_v3rho3(second, rho, scaled)
 }
 
 /// PW92's `ε_c` and its `ρ∂/∂ρ` and `(ρ∂/∂ρ)²` at `rho > 0` and the fit's

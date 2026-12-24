@@ -3,11 +3,12 @@
 //! the golden's whole ρ ladder, and each `vrho` against a central
 //! difference of its `e` at seeded random densities. The second partials
 //! (`Functional::eval2`), of VWN_RPA too, against `tests/data/xc2_lda_*.npy`
-//! and against a central difference of `vrho`.
+//! and against a central difference of `vrho`; the third (`Functional::eval3`)
+//! against `tests/data/xc3_lda_*.npy` and a central difference of `v2rho2`.
 
 use std::path::PathBuf;
 
-use fb_grid::xc::{Functional, Xc, Xc2};
+use fb_grid::xc::{Functional, Xc, Xc2, Xc3, lda};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
@@ -254,5 +255,131 @@ fn every_second_partial_is_finite_at_every_positive_density() {
                 "{functional:?} {rho:e}: {got}"
             );
         }
+    }
+}
+
+/// Every LDA's third golden, `SECOND`'s order.
+const THIRD: [(Functional, &str); 4] = [
+    (Functional::Slater, "xc3_lda_x.npy"),
+    (Functional::Vwn5, "xc3_lda_c_vwn.npy"),
+    (Functional::Pw92, "xc3_lda_c_pw.npy"),
+    (Functional::VwnRpa, "xc3_lda_c_vwn_rpa.npy"),
+];
+
+/// [`GOLDEN_REL`]: `v3rho3 = (∂_l³ − ∂_l) ε / ρ²`'s two terms do not cancel
+/// (`lda.rs`'s module doc). What cancels most is within PW92's `θ³ε` as
+/// `r_s → ∞`, whose terms sum to 27 times it, itself a ninth of the other: a
+/// few ulps.
+#[test]
+fn each_v3rho3_matches_libxc_over_the_ladder() {
+    for (functional, file) in THIRD {
+        let array = fb_io::npy::read_npy(&data(file)).expect("the golden reads");
+        assert_eq!(array.shape, [45, 2], "{file}");
+        let (rhos, golden) = array.data.split_at(45);
+        let mut worst = 0.0f64;
+        for (&rho, &golden) in rhos.iter().zip(golden) {
+            let got = functional.eval3(rho, 0.0).2;
+            let r = rel(got.v3rho3, golden);
+            assert!(
+                r <= GOLDEN_REL,
+                "{functional:?} rho {rho}: v3rho3 {} vs {golden} ({r:.1e})",
+                got.v3rho3
+            );
+            assert_eq!(
+                (got.v3rho2sigma, got.v3rhosigma2, got.v3sigma3),
+                (0.0, 0.0, 0.0)
+            );
+            worst = worst.max(r);
+        }
+        println!("{functional:?}: worst v3rho3 {worst:.1e}");
+    }
+}
+
+/// An LDA's value and partials to the third at a density.
+type Form = fn(f64) -> (Xc, Xc2, Xc3);
+
+/// Every LDA's third partials, the modified PW92's (no functional of its own)
+/// with them.
+fn third_forms() -> Vec<(&'static str, Form)> {
+    vec![
+        ("Slater", |r| Functional::Slater.eval3(r, 0.0)),
+        ("Vwn5", |r| Functional::Vwn5.eval3(r, 0.0)),
+        ("Pw92", |r| Functional::Pw92.eval3(r, 0.0)),
+        ("VwnRpa", |r| Functional::VwnRpa.eval3(r, 0.0)),
+        ("pw92_mod", lda::pw92_mod_d3),
+    ]
+}
+
+/// Check (a), the third partial: `v3rho3` against the five-point central
+/// difference of `v2rho2` at the ladder's densities, step `h = η ρ`.
+///
+/// The bar, by analysis, an error in `v3rho3`:
+///
+/// - truncation `h⁴ |v2rho2⁽⁵⁾| / 30`. `v2rho2` is powers `ρ^q`, from
+///   `q = −1/3` (the second-order term at low density) through Slater's
+///   `−2/3` and the high-density logarithm's `−1` to `−4/3`, its next order.
+///   `|ρ⁴ f⁽⁵⁾ / f'| = |(q − 1)(q − 2)(q − 3)(q − 4)|` is at most `−4/3`'s, 180:
+///   `6 η⁴ |v3rho3|`.
+/// - rounding `1.5 δ / h` (the weights' absolute sum, 18/12), `δ` that of
+///   `v2rho2`: 4 ε_mach of the terms it sums, at most 5 times it (PW92's
+///   `r_s² ε''` as `r_s → ∞`): 20 ε_mach.
+#[test]
+fn v3rho3_is_the_central_difference_of_v2rho2() {
+    let ladder: Vec<f64> = second_golden()[..45].iter().map(|r| r.1).collect();
+    for (name, form) in third_forms() {
+        let (mut worst, mut worst_ratio) = (0.0f64, 0.0f64);
+        for &rho in &ladder {
+            let h = FD2_ETA * rho;
+            let v = |k: f64| form(rho + k * h).1.v2rho2;
+            let fd = (v(-2.0) - 8.0 * v(-1.0) + 8.0 * v(1.0) - v(2.0)) / (12.0 * h);
+            let got = form(rho).2.v3rho3;
+            let bar =
+                6.0 * FD2_ETA.powi(4) * got.abs() + 1.5 * 20.0 * f64::EPSILON * v(0.0).abs() / h;
+            let error = (fd - got).abs();
+            assert!(
+                error <= bar,
+                "{name} rho {rho}: v3rho3 {got} vs {fd}, {error:e} over bar {bar:e}"
+            );
+            worst = worst.max(error / got.abs());
+            worst_ratio = worst_ratio.max(error / bar);
+        }
+        println!(
+            "{name}: worst central difference {worst:.1e} relative, {worst_ratio:.2} of its bar"
+        );
+    }
+}
+
+/// The rest of `eval3` is `eval2`, a sum's third partials are its parts', a
+/// density at or below 0 gives zeros, and every third partial is finite at
+/// every ρ > 0, positive where an f64 holds it (`ρ^{−5/3}` at ρ >= 1e-180).
+#[test]
+fn eval3_carries_eval2_and_sums_and_is_finite() {
+    for functional in THIRD
+        .map(|(f, _)| f)
+        .into_iter()
+        .chain([Functional::SlaterVwn5])
+    {
+        for k in -300 * 8..=3 * 8 {
+            let rho = 10f64.powf(f64::from(k) / 8.0);
+            let (xc, xc2, xc3) = functional.eval3(rho, 0.0);
+            assert_eq!((xc, xc2), functional.eval2(rho, 0.0));
+            assert!(
+                xc3.v3rho3.is_finite() && (xc3.v3rho3 > 0.0 || rho < 1e-180),
+                "{functional:?} {rho:e}: {xc3:?}"
+            );
+        }
+        for rho in [0.0, -0.0, -1e-14, -3.0] {
+            assert_eq!(functional.eval3(rho, 1.0), Default::default());
+        }
+    }
+    for rho in [1e-6, 0.3, 42.0] {
+        let third = |f: Functional| f.eval3(rho, 0.0).2;
+        assert_eq!(
+            third(Functional::SlaterVwn5),
+            third(Functional::Slater) + third(Functional::Vwn5)
+        );
+        let (xc, xc2, _) = lda::pw92_mod_d3(rho);
+        assert_eq!(xc, lda::pw92_mod(rho));
+        assert!(rel(xc2.v2rho2, Functional::Pw92.eval2(rho, 0.0).1.v2rho2) < 1e-4);
     }
 }
