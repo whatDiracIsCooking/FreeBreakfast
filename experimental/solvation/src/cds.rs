@@ -76,7 +76,7 @@ impl Geometry {
     }
 
     /// Every atom's accessible area, square angstrom.
-    fn areas(&self) -> Vec<f64> {
+    pub(crate) fn areas(&self) -> Vec<f64> {
         (0..self.radii.len())
             .map(|k| self.radii[k].powi(2) * solid_angle(self.circles(k).as_deref()))
             .collect()
@@ -100,6 +100,8 @@ impl Geometry {
             }
             let axis = [0, 1, 2].map(|x| (position[x] - center[x]) / d);
             circles.push(Circle::new(
+                atom,
+                d,
                 axis,
                 (r * r + d * d - other * other) / (2.0 * r * d),
             ));
@@ -115,7 +117,11 @@ impl Geometry {
 /// sphere covers: the directions at angle `acos(cosine)` from `axis`.
 #[derive(Clone, Debug)]
 pub(crate) struct Circle {
-    /// The unit vector towards that sphere's centre.
+    /// The atom that sphere is about.
+    pub(crate) atom: usize,
+    /// Its distance, angstrom.
+    pub(crate) distance: f64,
+    /// The unit vector towards it.
     pub(crate) axis: [f64; 3],
     pub(crate) cosine: f64,
     pub(crate) sine: f64,
@@ -127,7 +133,7 @@ pub(crate) struct Circle {
 }
 
 impl Circle {
-    fn new(axis: [f64; 3], cosine: f64) -> Circle {
+    fn new(atom: usize, distance: f64, axis: [f64; 3], cosine: f64) -> Circle {
         // The coordinate axis the least along `axis`, made orthogonal to it.
         let least = (0..3).fold(0, |m, k| if axis[k].abs() < axis[m].abs() { k } else { m });
         let along = axis[least];
@@ -135,6 +141,8 @@ impl Circle {
         let norm = dot(&first, &first).sqrt();
         let first = first.map(|x| x / norm);
         Circle {
+            atom,
+            distance,
             axis,
             cosine,
             sine: ((1.0 - cosine) * (1.0 + cosine)).sqrt(),
