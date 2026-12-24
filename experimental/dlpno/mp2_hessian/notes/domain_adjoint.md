@@ -30,7 +30,9 @@ of the gradient's, and is frame-free.
 
 The returned **asymmetry** is the antisymmetric part of
 `(Tᵀ M)^v = (Tᵀ T̄)^v + (2 Tᵀ F̃_D T φ̄)^v` over the largest element of its two
-terms: rounding for an invariant energy. It sees a missing off-diagonal
+terms and of the same two undifferentiated: rounding for an invariant energy,
+along a translation too, where the tangent's own terms are rounding
+(`notes/pairs_adjoint.md`, "The guards"). It sees a missing off-diagonal
 `φ̄^v_ab` only times `ε_a − ε_b`, so not at all between two exactly degenerate
 PAOs: there it is no check on `φ̄^v`.
 

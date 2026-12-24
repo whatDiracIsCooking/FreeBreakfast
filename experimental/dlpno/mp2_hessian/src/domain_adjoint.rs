@@ -32,9 +32,11 @@ use crate::pno::{add, over_gaps, symmetrized};
 ///
 /// Returns the largest element of the antisymmetric part of
 /// `(Tᵀ M)^v = (Tᵀ T̄)^v + (2 Tᵀ F̃_D T φ̄)^v` over the largest of its two
-/// terms: zero to rounding for an energy that a rotation of the domain's
-/// PAOs leaves alone, and an error of the result otherwise, so the caller
-/// asserts it.
+/// terms and of the same two undifferentiated: zero to rounding for an
+/// energy that a rotation of the domain's PAOs leaves alone, and an error of
+/// the result otherwise, so the caller asserts it. The undifferentiated
+/// terms are there for a v the energy does not see, a translation: every
+/// tangent is then rounding, and has no size of its own to be held to.
 #[debug_requires(eq!(paos_v[0].len(), paos.nao * paos.nao), "S̃^v is nao × nao")]
 #[debug_requires(eq!(paos_v[1].len(), paos.nao * paos.nao), "F̃^v is nao × nao")]
 #[debug_requires(domain.paos.iter().all(|&mu| lt!(mu, paos.nao)), "the domain is of these PAOs")]
@@ -82,7 +84,10 @@ pub fn invariant_domain_adjoint_tangent(
     let inside = |a: &[f64], b: &[f64]| matmul(a, dm, true, b, dm, false);
     let first_v = plus(inside(t_v, transform_bar[0]), &inside(t, transform_bar[1]));
     let second_v = plus(inside(t_v, &of_fock), &inside(t, &of_fock_v));
-    let scale = max_abs(&first_v).max(max_abs(&second_v));
+    let (first, second) = (inside(t, transform_bar[0]), inside(t, &of_fock));
+    let scale = [&first_v, &second_v, &first, &second]
+        .iter()
+        .fold(0.0_f64, |s, term| s.max(max_abs(term)));
     let total_v = plus(first_v, &second_v);
     let (big_m, big_m_v) = (
         plus(of_fock, transform_bar[0]),
@@ -90,7 +95,7 @@ pub fn invariant_domain_adjoint_tangent(
     );
 
     // Inside the span: −½ T sym(Tᵀ M) Tᵀ.
-    let at = symmetrized(&inside(t, &big_m), m);
+    let at = symmetrized(&plus(first, &second), m);
     let at_v = symmetrized(&total_v, m);
     let mut overlap_out = congruence_tangent([t, t_v], [&at, &at_v], dm);
     overlap_out.iter_mut().for_each(|x| *x *= -0.5);
