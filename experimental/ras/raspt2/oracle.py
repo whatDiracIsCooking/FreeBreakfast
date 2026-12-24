@@ -64,9 +64,12 @@ ACROSS = ("nh3_str2_631g_ras121", "h2o_631g_ras222")
 
 def subspaces(state: dict) -> list[int]:
     """The RAS subspaces' sizes the space's restriction makes: `ras`, or
-    the whole active space as one subspace when neither limit binds."""
+    the whole active space as one subspace when no limit binds. A lower
+    limit on RAS1's holes (`min_holes`, `hexs`' states) binds above 0."""
     n1, _, n3 = state["ras"]
-    if state["max_holes"] >= 2 * n1 and state["max_electrons"] >= 2 * n3:
+    lower = state.get("min_holes", 0) > 0
+    upper = state["max_holes"] < 2 * n1 or state["max_electrons"] < 2 * n3
+    if not (lower or upper):
         return [state["nact"]]
     return list(state["ras"])
 
