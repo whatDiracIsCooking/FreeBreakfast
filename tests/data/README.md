@@ -175,8 +175,8 @@ RAS1, RAS2, RAS3 and secondary blocks apart; its first-order space has
 no internal excitation; IPEA reads γ_tt in those orbitals. So an IPEA
 case is compared in that frame, `fb-mcscf`'s `nh3_str2_ras121_ipea`, and
 an IPEA-0 case, invariant to a rotation within a subspace, through the
-step (`fb-steps`' `tests/device/caspt2_outside_ras_device.rs`). The XMS
-case is data until the step runs it (#6509).
+step (`fb-steps`' `tests/device/caspt2_outside_ras_device.rs`), the XMS
+case among them.
 
 ### Rerunning
 

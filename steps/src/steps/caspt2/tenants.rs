@@ -5,7 +5,7 @@
 
 use fb_ci::rdm::{Parity, rdm3_scratch_len, rdm4_f_scratch_len};
 use fb_ci::strings::{Space as CiSpace, StringSet};
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Layout, Span};
 use fb_mcscf::caspt2::state::Spans;
 use fb_mcscf::caspt2::{Space, multistate};
@@ -125,12 +125,11 @@ fn tile(a: usize, dim: usize) -> usize {
 
 /// [`Tenants`] over the reference, `lwork` syevd's work at an order on
 /// gpu0, the body the multistate one with `multistate`, and over a RAS
-/// reference [`Spans::restricted`]'s.
+/// reference [`Spans::restricted`]'s or [`multistate::Spans::restricted`]'s.
 ///
 /// # Errors
-/// [`Spans::new`]'s, [`Spans::restricted`]'s and
-/// [`multistate::Spans::new`]'s; `Unsupported` for `multistate` over a
-/// RAS reference, which setup refuses first.
+/// [`Spans::new`]'s, [`Spans::restricted`]'s, [`multistate::Spans::new`]'s
+/// and [`multistate::Spans::restricted`]'s.
 pub(super) fn layout(
     shared: &Shared,
     over: &Over,
@@ -187,11 +186,14 @@ pub(super) fn layout(
             (dim, roots, width),
             lwork,
         )?),
-        (_, Some(_)) => {
-            return Err(Error::unsupported(
-                "caspt2: the multistate forms over a RAS reference are not built",
-            ));
-        }
+        (_, Some((spec, _, _))) => Body::Multistate(multistate::Spans::restricted(
+            at.0,
+            at.1,
+            body_space,
+            spec,
+            (roots, width),
+            lwork,
+        )?),
     };
     Ok(Tenants {
         device,

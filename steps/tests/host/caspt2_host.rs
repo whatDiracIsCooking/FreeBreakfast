@@ -8,9 +8,9 @@
 //!   the reference and `caspt2`, the run's method, and budgets dry.
 //! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
 //! - Two references, none, and `[casci] load = true` or `[rasci] load =
-//!   true`, `InvalidConfig` naming the tables; a multistate form over a
-//!   RAS reference, `Unsupported` naming `multistate`; and `[nevpt2]`
-//!   beside `[rasscf]`, naming both tables.
+//!   true`, `InvalidConfig` naming the tables; a multistate form over one
+//!   root of a RAS reference, naming `multistate`; and `[nevpt2]` beside
+//!   `[rasscf]`, naming both tables.
 //! - A multistate form over one root, `zeta` beside `"none"`, `"xms"`
 //!   or `"rms"` (RMS reads no ζ), a negative `zeta`, a `frozen_core` past the reference's core (a count,
 //!   or `true` over a 1s active), a negative `shift`, `imaginary_shift`
@@ -18,8 +18,9 @@
 //!   key; an unknown `multistate` and an unknown key refused by the parse
 //!   at their line.
 //! - The shifts and IPEA in range, `frozen_core` as `[mp2]` spells it,
-//!   and each multistate form over two roots of a `[casscf]`, fixed or
-//!   dynamic, and of a `[casci]`, plan.
+//!   and each multistate form over two roots of a `[casscf]` or a
+//!   `[rasscf]`, fixed or dynamic, and of a `[casci]` or a `[rasci]`,
+//!   plan.
 
 use crate::common;
 
@@ -103,15 +104,29 @@ fn the_conventional_eri_and_the_references_are_refused() {
 }
 
 /// Water's [2, 2, 2] under `[rasscf]`, and its two roots under `[rasci]`,
-/// plan `caspt2` after the reference and budget dry.
+/// plan `caspt2` after the reference and budget dry; and each multistate
+/// form over two roots of a `[rasscf]`, fixed or dynamic, and of a
+/// `[rasci]`.
 #[test]
 fn waters_raspt2_plans_over_either_ras_reference() {
-    for (reference, step) in [
-        (format!("[rasscf]\n{RAS}"), "rasscf"),
-        (format!("[rasci]\n{RAS}nroots = 2\n"), "rasci"),
+    let two = "nroots = 2\n";
+    let dynamic = "nroots = 2\ndynamic_weights_beta = 3.0\n";
+    let mut cases = Vec::from([
+        (format!("[rasscf]\n{RAS}[caspt2]\n"), "rasscf"),
+        (format!("[rasci]\n{RAS}{two}[caspt2]\n"), "rasci"),
+    ]);
+    for (reference, step, roots) in [
+        ("rasscf", "rasscf", two),
+        ("rasscf", "rasscf", dynamic),
+        ("rasci", "rasci", two),
     ] {
-        let run = dry(FITTED, &format!("{reference}[caspt2]\n"))
-            .unwrap_or_else(|e| panic!("{step}: {e}"));
+        for form in ["xms", "xdw", "rms"] {
+            let keys = format!("[{reference}]\n{RAS}{roots}[caspt2]\nmultistate = \"{form}\"\n");
+            cases.push((keys, step));
+        }
+    }
+    for (tables, step) in cases {
+        let run = dry(FITTED, &tables).unwrap_or_else(|e| panic!("{tables}: {e}"));
         for step in ["scf", "eri", step, "caspt2"] {
             assert!(run.table.contains(step), "{step}: {}", run.table);
         }
@@ -120,9 +135,9 @@ fn waters_raspt2_plans_over_either_ras_reference() {
 }
 
 /// Beside a RAS reference: a second reference, CAS or RAS, naming both
-/// tables; `[rasci] load = true`, naming it; a multistate form,
-/// `Unsupported` naming `multistate`; and `[nevpt2]` beside `[rasscf]`,
-/// still refused naming both tables.
+/// tables; `[rasci] load = true`, naming it; a multistate form over one
+/// root, naming `multistate`; and `[nevpt2]` beside `[rasscf]`, still
+/// refused naming both tables.
 #[test]
 fn the_ras_references_refusals_name_their_tables() {
     let (rasscf, rasci) = (format!("[rasscf]\n{RAS}"), format!("[rasci]\n{RAS}"));
@@ -142,9 +157,9 @@ fn the_ras_references_refusals_name_their_tables() {
         dry(FITTED, &loaded),
     );
     assert!(error.message.contains("[rasci]"), "{error}");
-    for form in ["xms", "xdw", "rms"] {
-        let tables = format!("{rasscf}nroots = 2\n[caspt2]\nmultistate = \"{form}\"\n");
-        refused("multistate", ErrorKind::Unsupported, dry(FITTED, &tables));
+    for (reference, form) in [(&rasscf, "xms"), (&rasci, "xdw"), (&rasscf, "rms")] {
+        let tables = format!("{reference}[caspt2]\nmultistate = \"{form}\"\n");
+        refused("multistate", ErrorKind::InvalidConfig, dry(FITTED, &tables));
     }
     let tables = format!("{rasscf}[nevpt2]\n");
     let error = refused("[nevpt2]", ErrorKind::InvalidConfig, dry(FITTED, &tables));

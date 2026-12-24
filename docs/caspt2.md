@@ -544,8 +544,8 @@ a multistate form over one root; `zeta` given with `"none"`, `"xms"` or
 `"rms"`, or negative or not finite; `shift` and `imaginary_shift` both
 nonzero; a negative shift, imaginary shift or IPEA; a `frozen_core` past
 the core; and an unknown key, each naming its key. A multistate form
-beside a `[rasscf]` or a `[rasci]` is refused `Unsupported` naming
-`multistate` until the step runs them over a RAS reference (#6509).
+beside a state-averaged `[rasscf]`, fixed or dynamic, or a multi-root
+`[rasci]` runs over its RAS roots as over a CAS reference's.
 With `multistate` the step's body is `fb_mcscf::caspt2::multistate`'s,
 the state-specific stages once a rotated state.
 

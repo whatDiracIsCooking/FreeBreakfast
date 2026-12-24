@@ -20,8 +20,7 @@ use crate::steps::eri::EriStep;
 /// `[eri] mode = "conventional"`, `Unsupported`; more than one reference
 /// or none, naming the four tables, and `[casci] load = true` or `[rasci]
 /// load = true`, whose files hold no CI vectors, `InvalidConfig`; a
-/// `multistate` form over a RAS reference, whose multistate forms are not
-/// built, `Unsupported`; a `multistate` form over one root, and `zeta` given
+/// `multistate` form over one root, and `zeta` given
 /// beside `"none"`, `"xms"` or `"rms"`, which read none, or negative or
 /// non-finite, `InvalidConfig`; a
 /// `frozen_core` past the reference's core, `true` resolving past it
@@ -199,12 +198,6 @@ impl Table for Caspt2Table {
         let over = super::tenants::space(config, dims)?;
         let (space, roots) = (&over.space, over.roots);
         let spelled = serde_json::to_value(self.multistate).unwrap_or_default();
-        if self.multistate != Multistate::None && over.ras.is_some() {
-            return Err(Error::unsupported(format!(
-                "{at}: [caspt2] multistate = {spelled} over a RAS reference: its multistate \
-                 forms are not built; set multistate = \"none\""
-            )));
-        }
         if self.multistate != Multistate::None && roots < 2 {
             return refused(&format!(
                 "multistate = {spelled} over one root: the multistate forms take a reference of \
