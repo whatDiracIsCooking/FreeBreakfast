@@ -48,6 +48,12 @@ pub struct LikePairs {
 }
 
 impl LikePairs {
+    /// The elements stored.
+    #[must_use]
+    pub fn stored(&self) -> usize {
+        self.shells.iter().map(|s| s.values.len()).sum()
+    }
+
     /// `(p q|K)` for p and q in `members` and K in `aux`, both lists of
     /// global indices in any order: `members.len()² × aux.len()`, p
     /// fastest. An element outside `K`'s list is zero.
