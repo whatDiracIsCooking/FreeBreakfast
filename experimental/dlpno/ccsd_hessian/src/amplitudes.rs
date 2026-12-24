@@ -146,8 +146,10 @@ fn zeros(bases: &Bases) -> Amplitudes {
 pub(crate) struct Iterated {
     /// The solution, a weak pair's zeros.
     pub(crate) x: Amplitudes,
+    /// `s + A x` as `operator` returns it, a weak pair's in it if it has one.
+    pub(crate) left: Amplitudes,
     pub(crate) iterations: usize,
-    /// The norm of `s + A x` over the singles and the strong pairs' doubles.
+    /// The norm of `left` over the singles and the strong pairs' doubles.
     pub(crate) residual: f64,
 }
 
@@ -177,12 +179,13 @@ pub(crate) fn iterate(
             to.zip(of_x.t1.iter().chain(&of_x.t2))
                 .for_each(|(x, y)| add(x, 1.0, y));
         }
-        let r = strong(equations, left);
+        let r = strong(equations, left.clone());
         let norm = r.t1.iter().chain(&r.t2).flatten().map(|x| x * x);
         let norm = norm.sum::<f64>().sqrt();
         if norm <= residual {
             return Ok(Iterated {
                 x,
+                left,
                 iterations,
                 residual: norm,
             });

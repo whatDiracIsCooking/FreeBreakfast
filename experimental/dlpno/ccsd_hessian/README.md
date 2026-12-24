@@ -60,7 +60,7 @@ line until its issue lands; then it has its own code, its test and its
 | `orbitals_adjoint` | the orbital stage backwards, to first order | differences at displaced points; `mp2_hessian`'s without the like-index sets | #6592 |
 | `pair_stage` | the pair stage to first order, up to the residual's inputs | differences at displaced points; the pairing with the adjoint | #6593 |
 | `amplitudes` | `t^v`, the first-order amplitude equations | differences of the re-solved t; the solve's own residual | #6594 |
-| `lambda` | `λ^v`, the first-order multipliers | differences of the re-solved λ; the solve's own residual | #6595 |
+| `lambda` | `λ^v`, the first-order multipliers, and their source alone | differences of the re-solved λ; the solve's own residual | #6595 |
 | `pairs_adjoint` | the pair stage backwards, to first order | differences of `pairs::pairs_adjoint`, which a response left out fails | #6596 |
 | `hessian_vector` | one direction, `H v`, its terms by name | the gate at the defaults; symmetry and the translations | #6597 |
 | `hessian` | the whole matrix, and the frequencies with the DF-RHF Hessian | the gate at zero thresholds; frequencies against the golden's | #6598 |
