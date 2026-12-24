@@ -711,7 +711,61 @@ gives with the rest (`nevpt2_response`, above).
 
 ### `qd_nevpt2_gradient`
 
-Not built yet (#6415).
+`assemble(functional, point, ρ, second, derivative)` is `d tr ρ H_eff/dR` at a
+held symmetric `ρ`: `c_P c_Pᵀ` for a state's gradient, and a mix of trace zero
+(`Effective.mixing(P, Q)`) for a coupling's numerator, where the nuclei leave
+with the trace. It is `nevpt2_gradient.assemble` at `mixture(...)`'s reference
+state, the roots' `ρ_II` and the pairs' `ρ_IJ` summed, with `D⁽²⁾` and
+`∂H⁽²⁾/∂x` `qd_nevpt2`'s. `h2_derivatives` differences the whole `H⁽²⁾` over
+displaced integrals at a fixed AO `F̄` and fixed vectors, SC and PC in one sweep
+of about 10 s, once for every `ρ`.
+
+`test_qd_nevpt2_gradient.py`, 8 tests, 261 s on a shared machine; `skewed_sa3`,
+equal weights, IEF-PCM, SC and PC. The two directions are seeded and free of
+rigid motion, the step 3e-5 bohr, the states matched by overlap:
+
+| Check (hartree/bohr) | Bar | Largest seen |
+|-------|-----|--------------|
+| each state's gradient against the difference | 1e-6 | 1.2e-8 SC, 1.0e-8 PC |
+| `ρ` of trace zero, the first and third states, against `tr ρ H_eff`'s | 1e-6 | 1.3e-7 SC, 3.0e-10 PC |
+| one averaged root, water, against `nevpt2_gradient` | 1e-8 | 3.2e-11 |
+| the sum over the atoms, every state | 1e-6 | 5.7e-10 |
+| `ρ_IJ ⟨I\|H + F̄\|J⟩` left out of every term | 1e-8 | 5.2e-11 |
+
+Without `K(D⁽²⁾)` in the source the first state is missed by 1.5e-2, the other
+two by 5.0e-3 to 5.2e-3.
+
+**The terms' sizes**: the largest element of each, hartree/bohr (the script
+prints them). "root" has the pairs in it:
+
+| State | | vacuum: root | H⁽²⁾ | `z` | `explicit`: `Σ ρ_IJ D_IJ` | `D⁽²⁾` | `D_z` | overlap: `K` of the root's | `K(D⁽²⁾)` | `K(D_z)` | total |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| first | SC | 2.4e-2 | 1.7e-1 | 1.3e-1 | 1.3e-2 | 4.1e-3 | 7.7e-4 | 2.6e-3 | 2.2e-3 | 3.7e-4 | 2.5e-2 |
+| second | SC | 1.7e-1 | 8.4e-2 | 7.2e-2 | 6.2e-3 | 1.2e-3 | 8.5e-4 | 7.3e-4 | 7.7e-4 | 6.7e-5 | 1.6e-1 |
+| third | SC | 2.6e-1 | 1.2e-1 | 9.8e-2 | 4.8e-3 | 9.0e-4 | 7.3e-4 | 2.0e-3 | 8.0e-4 | 4.0e-4 | 2.7e-1 |
+| first | PC | 2.4e-2 | 1.7e-1 | 1.3e-1 | 1.3e-2 | 4.1e-3 | 8.3e-4 | 2.6e-3 | 2.3e-3 | 3.2e-4 | 2.7e-2 |
+| second | PC | 1.7e-1 | 8.3e-2 | 7.2e-2 | 6.2e-3 | 1.2e-3 | 8.3e-4 | 7.3e-4 | 7.8e-4 | 7.1e-5 | 1.6e-1 |
+| third | PC | 2.6e-1 | 1.1e-1 | 9.7e-2 | 4.8e-3 | 9.1e-4 | 7.2e-4 | 2.0e-3 | 8.2e-4 | 3.7e-4 | 2.7e-1 |
+
+The pairs' share of the three "root" columns, and the turn's:
+
+| State | | vacuum | `explicit` | overlap | the turn's multipliers |
+|---|---|---|---|---|---|
+| first | SC | 4.2e-3 | 4.2e-5 | 3.0e-5 | 6.9e-3 |
+| second | SC | 2.4e-4 | 4.0e-6 | 2.7e-6 | 2.5e-4 |
+| third | SC | 4.3e-3 | 4.3e-5 | 3.1e-5 | 6.4e-3 |
+| first | PC | 7.3e-3 | 7.3e-5 | 5.2e-5 | 7.6e-3 |
+| second | PC | 2.5e-4 | 4.5e-6 | 2.8e-6 | 3.1e-4 |
+| third | PC | 7.4e-3 | 7.4e-5 | 5.3e-5 | 1.1e-2 |
+
+**Two transition densities, kept apart.** `ρ_IJ D_IJ` is `H_eff`'s own mix, in
+`mixture`'s second value. The other is the turn's multiplier's, `H⁽²⁾`'s slope
+along the turn of two averaged roots over their gap. It is in the CI's share of
+`D_z`, with no equation of its own: the turn, `c_J` in I's row and `-c_I` in
+J's, has no density in `D̄` at equal weights (6e-17), so no `K` answers it, and
+the operator takes it to the gap times its symmetric partner, whose density is
+`4 w D_IJ` (to 1e-16) and whose share of `z` is that multiplier. The last column
+above is what the gradient moves by when `∂H⁽²⁾/∂x` is projected off the roots.
 
 ### `qd_nevpt2_coupling`
 
