@@ -31,6 +31,23 @@
 //! counter): it is an `FnMut`, called in the loop's order, once per build.
 //! It is not called at a density the loop does not build `F` from.
 //!
+//! **The open shell's two kinds of term.** [`crate::uhf::uhf`] takes a
+//! [`UhfHook`], either
+//!
+//! - [`UhfHook::Total`], the [`Hook`] above, called with the total density
+//!   `D = D_α + D_β`, its one matrix added to both spins' Fock matrices: a
+//!   term of the charge density (a reaction field, an embedding); or
+//! - [`UhfHook::Spin`], a [`SpinHook`], for a term that sees the spins apart
+//!   (a spin-polarized functional): from `(D_α, D_β)` it returns
+//!   `(V_α, V_β, E_term)`, and `V_σ` is added to `F_σ` alone.
+//!
+//! A spin hook's contract is the one above, spin by spin: called once per
+//! build, every ½ and constant its own, and for the SCF's point to be
+//! stationary `V_σ = ∂E_term/∂D_σ`, **the other spin's density held fixed**.
+//! `D_σ = C_σ,occ C_σ,occᵀ` is singly occupied, so no ½ comes from the
+//! occupation. A term of `D_α + D_β` alone has `V_α = V_β = V`, and is the
+//! same SCF by either kind.
+//!
 //! **The gradient's term.** [`crate::rhf_gradient::rhf_gradient`] takes the
 //! same caller's [`GradientHook`], called once, at the converged `D`:
 //!
@@ -93,6 +110,22 @@ use crate::linalg::unpack_lower;
 /// (`nao × nao`, symmetric) and its energy `E_term[D]`, nuclear part
 /// included; the module's documentation is the contract.
 pub type Hook<'a> = dyn FnMut(&[f64]) -> (Vec<f64>, f64) + 'a;
+
+/// A caller's term of the two spin densities: from the turn's `D_α` and
+/// `D_β`, in that order, `(V_α, V_β, E_term)`, `V_σ = ∂E_term/∂D_σ` the
+/// contribution to `F_σ` (`nao × nao`, symmetric); the module's
+/// documentation ("The open shell's two kinds of term") is the contract.
+pub type SpinHook<'a> = dyn FnMut(&[f64], &[f64]) -> (Vec<f64>, Vec<f64>, f64) + 'a;
+
+/// The term an unrestricted SCF takes; the module's documentation ("The
+/// open shell's two kinds of term") is the contract.
+pub enum UhfHook<'a> {
+    /// A term of the total density `D_α + D_β`, the same matrix for both
+    /// spins.
+    Total(&'a mut Hook<'a>),
+    /// A term of the two spin densities, a matrix for each spin.
+    Spin(&'a mut SpinHook<'a>),
+}
 
 /// The term's part of the gradient: from the converged `D`, `∂E_term/∂R` at
 /// that `D` held fixed, `3 natoms` values; the module's documentation ("The
