@@ -10,10 +10,14 @@ which of its modules the next prototypes take unchanged. `mp2_gradient/`
 is that energy's analytic nuclear gradient (`fb-dlpno-mp2-gradient`, "The
 gradient" below), complete and closed out (#5766): within 2e-10 Eh/bohr of
 a finite difference at zero thresholds and at the defaults, at about five
-times one energy's cost. Later
-methods (`ccsd/` and on) are meant to take its shared machinery
-unchanged; this file is that machinery, in this tree's words, digested
-from the papers below. The papers are not in the repository.
+times one energy's cost. `ccsd/` is the closed-shell DLPNO-CCSD energy
+over the same machinery (`fb-dlpno-ccsd`, "What CCSD adds" below), complete and closed out (#5744):
+zero thresholds equal canonical DF-CCSD, the defaults recover 99.88% of it on
+butane and 99.85% on octane, and its README has the threshold sweeps, the
+alkane scaling, the port plan and what a (T) needs. Later methods are meant to
+take the shared machinery unchanged; this file is that machinery, in this
+tree's words, digested from the papers below. The papers are not in the
+repository.
 
 ## The papers
 
@@ -22,7 +26,7 @@ from the papers below. The papers are not in the repository.
   structure methods. I. An efficient and simple linear scaling local MP2
   method that uses an intermediate basis of pair natural orbitals",
   J. Chem. Phys. 143, 034108 (2015). The method `mp2/` builds, and the
-  source of every threshold default below.
+  source of every threshold default below but CCSD's own.
 - **Paper II**: C. Riplinger, P. Pinski, U. Becker, E. F. Valeev, F. Neese,
   "Sparse maps — A systematic infrastructure for reduced-scaling electronic
   structure methods. II. Linear scaling domain based pair natural orbital
@@ -136,6 +140,54 @@ and the energy is canonical DF-MP2 over the same fitting set.
 8. **Solve** the local MP2 residual equations in the PNOs (Eq. 13), the
    pairs coupled through `F_ik` and the PNO–PNO overlaps, by Jacobi
    updates with DIIS; the energy (Eq. 14) plus `ΔE_PNO` plus `ΔE_DIP`.
+
+## What CCSD adds
+
+`ccsd/` (milestone 112, `fb-dlpno-ccsd`) is the closed-shell DLPNO-CCSD
+energy of paper II over the same machinery. Its `notes/equations.md` has the
+equations, its README the results.
+
+- **Pair classes.** CCSD is spent only where MP2 is not enough. After the
+  dipole prescreening, a **crude** semicanonical MP2 pass over small domains
+  drops the pairs below `t_cut_pairs_mp2`, keeping their crude energies
+  (`ΔE_crude`). A **fine** pass over the plain domains sorts the rest: weak
+  pairs keep the MP2 energy, strong ones go to CCSD. Maps, integrals and
+  PNOs are built once, over strong and weak together, because the weak
+  pairs' fixed amplitudes enter the strong pairs' residuals.
+- **Singles spaces.** LMO i's singles live in the diagonal pair ii's PNOs
+  at a tighter cutoff, `singles_pno_scale × t_cut_pno`, a space of their
+  own that no pair's contains.
+- **More integral classes.** `(μ̃ ν̃|K)` and `(i j|K)` beside `(i μ̃|K)`, by
+  the same transformation, K outermost, and the same maps.
+- **A pair's blocks.** Over the pair's PNOs, its interacting occupied list
+  (every k with a kept pair to i or j) and its fitting domain:
+  `B_kc`, `B_ac`, and `B_ke`, `B_ae` for e an end of the pair, each with
+  `L⁻¹` of the local metric applied. Four-index integrals are products of
+  these and are not stored.
+- **The T1-dressed residual.** The singles are folded into the blocks and
+  the Fock matrix once an iteration, and the doubles equation keeps its CCD
+  form: a one-index group with the hole–hole ladder (`r2_fock`), the
+  particle–particle ladder (`r2_ladder`) and the ring terms (`r2_ring`). The
+  Coulomb part of the dressing is long-ranged and is one vector over the
+  global fitting set.
+- **Which pair's space holds an integral** is a choice the exact theory
+  does not see and the truncated one does. Amplitudes are carried by
+  PNO–PNO overlaps into the space the integral was built in: exchange-type
+  integrals `(kc|ld)` in PNO(kl), `(ai|kc)` in PNO(ik), and the
+  Coulomb-type `(ki|ac)` in the target pair's PNO(ij). The last in PNO(ik)
+  costs ten times the error (`ccsd/notes/r2_ring.md`).
+
+| Step | Rule | Threshold | Default |
+|---|---|---|---|
+| strong pairs | crude and fine pair energies both at least the cutoff | `t_cut_pairs` | 1e-4 Eh |
+| crude pass | below the cutoff a pair is dropped at its crude energy | `t_cut_pairs_mp2` | `t_cut_pairs`/10 |
+| prescreening | as above, tied to `t_cut_pairs` | `t_cut_pre` | `t_cut_pairs`/100 |
+| PNOs | as above, CCSD's own default | `t_cut_pno` | 3.33e-7 |
+| singles spaces | pair ii's PNOs at this × `t_cut_pno` | `singles_pno_scale` | 0.03 |
+| crude domains | the crude pass's `t_cut_do`, `t_cut_mkn`, × the fine ones | `crude_do_scale`, `crude_mkn_scale` | 2, 100 |
+
+At `CcsdThresholds::zero()` the energy is canonical DF-CCSD over the same
+fitting set.
 
 ## The gradient
 
