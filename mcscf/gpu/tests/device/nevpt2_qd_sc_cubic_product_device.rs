@@ -70,9 +70,9 @@ const TAKEN: fd::Taken = fd::Taken {
     directions: [52_331, 52_332],
 };
 /// The roots' weights.
-const WEIGHTS: [f64; 2] = [0.6, 0.4];
+pub(crate) const WEIGHTS: [f64; 2] = [0.6, 0.4];
 /// The odd stencil's step for Φ^SA's first tangent, exact at any step.
-const PHI_STEP: f64 = 0.125;
+pub(crate) const PHI_STEP: f64 = 0.125;
 
 /// A unit singlet from `seed`, orthogonal to each of `against`.
 fn singlet(seed: u64, against: &[&[f64]]) -> Vec<f64> {
@@ -89,7 +89,7 @@ fn singlet(seed: u64, against: &[&[f64]]) -> Vec<f64> {
 
 /// The seeded point: one-root's h and B, its root and a second orthogonal
 /// to it.
-fn point() -> Point {
+pub(crate) fn point() -> Point {
     let mut p = one_root();
     let second = singlet(TAKEN.seed * 100 + 7, &[&p.c]);
     p.c.extend(second);
@@ -97,14 +97,14 @@ fn point() -> Point {
 }
 
 /// W: seeded, symmetric, of order one.
-fn w() -> Vec<f64> {
+pub(crate) fn w() -> Vec<f64> {
     let r = fd::direction(TAKEN.seed + 40, 4);
     let off = 0.5 * r[1];
     vec![0.8 + 0.3 * r[0], off, off, 0.5 + 0.3 * r[3]]
 }
 
 /// Line `k` of `TAKEN`'s: (ḣ, Ḃ, {ċ_r}), or (0, 0, {ċ_r}).
-fn line(k: usize, at: &Point) -> Point {
+pub(crate) fn line(k: usize, at: &Point) -> Point {
     let base = crate::nevpt2_sc_cubic_product_device::line(0, &one_root());
     let n_det = at.c.len() / 2;
     let seed = TAKEN.directions[k];

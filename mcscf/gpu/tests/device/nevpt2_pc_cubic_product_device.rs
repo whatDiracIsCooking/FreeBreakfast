@@ -77,7 +77,7 @@ const SPREAD: f64 = 2.0;
 /// The SC case's point with its core and virtual orbital energies
 /// [`SPREAD`] further from the active ones: at the SC case's own, Sir's
 /// λ + Δ is 6e-3 and PC refuses its intruder.
-fn pc_point() -> Point {
+pub(crate) fn pc_point() -> Point {
     let mut p = point();
     let c = functional().counts;
     let m = functional().n_mo();
@@ -92,7 +92,7 @@ fn pc_point() -> Point {
 }
 
 /// syevd's work at every order up to the largest PC basis.
-fn lwork(gpu: &GpuResources, c: &Counts) -> usize {
+pub(crate) fn lwork(gpu: &GpuResources, c: &Counts) -> usize {
     let d = c.act.pow(3).max(2 * c.act.pow(2));
     syevd_lwork(1..=d, |k| gpu.syevd_lwork(k)).unwrap()
 }
