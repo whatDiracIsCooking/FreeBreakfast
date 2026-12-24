@@ -87,7 +87,7 @@ says what each file is. `cas44_weak` is the one that loses singles to the cut.
 uv run --group tools --python 3.13 python experimental/dlpno/ic_mr_ccsd/reference/active.py [--check]
 ```
 
-## `<case>/dense.json`, `h2o_sym/random/` — `reference/dense.py` (#6317)
+## `<case>/dense.json`, `h2o_sym/random/`, `ethylene_90/densities/` — `reference/dense.py` (#6317)
 
 The dense method the local one converges to (`../../notes/method.md`), over
 the orbitals above. Energies in hartree.
@@ -115,6 +115,15 @@ in it; and `heff`, over the CAS determinants, without the constant (the nuclear
 repulsion and the frozen core's own energy) that `random_energy` has. A class's axes are `../../notes/plan.md`'s, so `t_Sijrs` is
 half of the closed-shell `t_ij^rs`. `heff[row, column]` numbers a determinant
 β string fastest; for a singlet's equal spins α fastest is the same matrix.
+
+`ethylene_90/densities/` (#6324) is `<1|E_rr'|1>` of the amplitudes of
+`first_order`, by class, `[r, r', key]`: one density an LMO (`Srsi`, `Sir`),
+a pair i ≤ j at i + j (j + 1)/2 (`Sijrs`, `Sijr`) or one in all (`Srs`, `Sr`).
+`Sir`'s has `ia`'s and the pair (i, i)'s in it, `Sr`'s `at`'s and `Srs`'. r
+and r' are the case's own virtual orbitals, `c.npy`'s. `lmos` has the
+Foster–Boys orbitals, a column each over its core ones. So another program
+turns its densities by the overlap of its virtual orbitals with `c.npy`'s and
+finds each LMO by its overlap, whose sign does not matter.
 
 Regenerate, or check against determinants, PySCF and the committed files, from
 the worktree root (by default `--check` runs the water cases and

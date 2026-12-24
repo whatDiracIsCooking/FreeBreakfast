@@ -63,8 +63,8 @@ pub struct Part {
     pub key: Key,
     /// Its LMOs: none, one, or two, the lower first.
     pub lmos: Vec<usize>,
-    /// The quasi-canonical orbitals of its LMOs' region; their Fock matrix is
-    /// diagonal.
+    /// The quasi-canonical orbitals of its LMOs' region, or of the space
+    /// `crate::spaces` cut from them; their Fock matrix is diagonal.
     pub virtuals: Virtuals,
     /// R⁰, raw.
     pub residual: Vec<Vec<f64>>,
@@ -194,17 +194,59 @@ impl FirstOrder {
     /// The energy of [`FirstOrder::parts`] by class, hartree.
     #[must_use]
     pub fn energies(&self) -> BTreeMap<Class, f64> {
-        let mut out = BTreeMap::new();
-        for part in &self.parts {
-            for (&class, energy) in part.key.family().classes().iter().zip(&part.energies) {
-                *out.entry(class).or_default() += energy;
-            }
-        }
-        out
+        by_class(&self.parts)
     }
 }
 
+/// The energy of `parts` by class, hartree.
+pub(crate) fn by_class(parts: &[Part]) -> BTreeMap<Class, f64> {
+    let mut out = BTreeMap::new();
+    for part in parts {
+        for (&class, energy) in part.key.family().classes().iter().zip(&part.energies) {
+            *out.entry(class).or_default() += energy;
+        }
+    }
+    out
+}
+
 impl Part {
+    /// `family` at the LMOs `lmos`, over orbitals whose Fock matrix is
+    /// diagonal: the amplitudes and the energies of the raw `residual` there.
+    /// `core` are every LMO's `F_ii`.
+    pub(crate) fn new(
+        basis: &Basis,
+        core: &[f64],
+        family: Family,
+        lmos: &[usize],
+        virtuals: Virtuals,
+        residual: Vec<Vec<f64>>,
+    ) -> Part {
+        // One LMO is both labels of a family that has two.
+        let lmo = |k: usize| lmos[k % lmos.len()];
+        let core_labels: Vec<usize> = (0..family.cores()).map(lmo).collect();
+        let n = if family.virtuals() > 0 {
+            virtuals.len()
+        } else {
+            0
+        };
+        let key = Key::new(family, &core_labels, n);
+        let of_core: Vec<f64> = core_labels.iter().map(|&i| core[i]).collect();
+        let diagonal = virtuals.fock.iter().step_by(virtuals.len() + 1);
+        let of_virtuals: Vec<f64> = diagonal.copied().take(n).collect();
+        let r = basis.to_orthogonal(&key, &residual);
+        let d = basis.denominators(&key, &of_core, &of_virtuals);
+        let t: Vec<f64> = r.iter().zip(d).map(|(r, d)| -r / d.max(FLOOR)).collect();
+        let products: Vec<f64> = t.iter().zip(&r).map(|(t, r)| t * r).collect();
+        Part {
+            key,
+            lmos: lmos.to_vec(),
+            virtuals,
+            residual,
+            amplitudes: basis.to_raw(&key, &t),
+            energies: basis.sums(&key, &products),
+        }
+    }
+
     /// Its energy, hartree.
     #[must_use]
     pub fn energy(&self) -> f64 {
@@ -251,39 +293,22 @@ impl Run<'_> {
             virtuals: region.virtuals.len(),
         };
         let residual = self.residual(&region, sizes)?;
-        let diagonal = |space| {
-            let at = region.range(space);
-            at.map(|p| region.fock[p * (region.n() + 1)])
-                .collect::<Vec<f64>>()
-        };
-        let (f_core, f_virtual) = (diagonal(Space::Core), diagonal(Space::Virtual));
+        let energies = &self.regions.casscf.orbitals.fock_diagonal;
         let part = |&family: &Family| {
             let core: Vec<usize> = (0..family.cores()).map(|k| k % lmos.len()).collect();
-            let virtuals = if family.virtuals() > 0 {
-                sizes.virtuals
-            } else {
-                0
-            };
-            let key = Key::new(family, &core, virtuals);
             let cut = |class: &Class| {
                 let whole = &residual[class.name()];
                 let places = Key::places(*class, &core, sizes);
                 places.into_iter().map(|at| whole[at]).collect()
             };
-            let residual: Vec<Vec<f64>> = family.classes().iter().map(cut).collect();
-            let energies: Vec<f64> = core.iter().map(|&i| f_core[i]).collect();
-            let r = self.basis.to_orthogonal(&key, &residual);
-            let d = (self.basis).denominators(&key, &energies, &f_virtual[..virtuals]);
-            let t: Vec<f64> = r.iter().zip(d).map(|(r, d)| -r / d.max(FLOOR)).collect();
-            let products: Vec<f64> = t.iter().zip(&r).map(|(t, r)| t * r).collect();
-            Part {
-                key,
-                lmos: lmos.to_vec(),
-                virtuals: region.virtuals.clone(),
-                residual,
-                amplitudes: self.basis.to_raw(&key, &t),
-                energies: self.basis.sums(&key, &products),
-            }
+            Part::new(
+                self.basis,
+                energies,
+                family,
+                lmos,
+                region.virtuals.clone(),
+                family.classes().iter().map(cut).collect(),
+            )
         };
         Ok(families.iter().map(part).collect())
     }

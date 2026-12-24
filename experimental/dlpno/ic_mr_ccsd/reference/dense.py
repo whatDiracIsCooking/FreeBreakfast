@@ -11,14 +11,16 @@ metric is of the doubles normal-ordered to the reference, cut absolutely at
 Writes, under `data/<case>/` (`data/README.md` has the fields), `dense.json`:
 the closed-shell CCSD alone, the energy at the CASSCF's own CI vector and the
 relaxed one. For `RANDOM` also `random/`: a seeded random CI vector and
-amplitudes, and the raw residual and H_eff there.
+amplitudes, and the raw residual and H_eff there. For `DENSITIES` also
+`densities/`: the first-order densities the local method's spaces are cut from.
 
 From the worktree root, every case or the named ones:
 
     OMP_NUM_THREADS=2 uv run --group tools --python 3.13 python \\
         experimental/dlpno/ic_mr_ccsd/reference/dense.py [--check] [name ...]
 
-`--first-order` makes that part of the committed files alone (#6322), in seconds.
+`--first-order` makes that part of the committed files alone (#6322, #6324), in
+seconds.
 `--check` writes nothing. It holds `closed.py` to determinants, the energies
 of `h2o_sym` and `h2o_str` and the arrays of `random/` to a determinant run
 of the same equations and
@@ -30,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import itertools
 import json
 import pathlib
 import sys
@@ -63,6 +66,7 @@ ETA = 1e-4
 SHIFTED = {"gno": True, "scale": 2.0}
 SEED = 6317
 RANDOM = "h2o_sym"
+DENSITIES = "ethylene_90"
 CHECKED = ("h2o_sym", "h2o_str", "h2o_cas00", "ethylene_90")
 IN_DETERMINANTS = ("h2o_sym", "h2o_str")
 BAR = 1e-9  # hartree, on every energy
@@ -264,7 +268,8 @@ class FirstOrder(Dense):
 
 def localized(name: str, state: dict, data: pathlib.Path = DATA) -> dict:
     """`state` over the Foster-Boys orbitals of its core ones, `../../mp2`'s:
-    sweeps of 2 x 2 rotations until none is over 1e-12."""
+    sweeps of 2 x 2 rotations until none is over 1e-12. `u` has them, a column
+    each over the core orbitals."""
     header = common.load_json(f"{name}/reference.json", data)
     tree, nc = common.mole(name, data), state["nc"]
     c = tree.coefficients_from_tree(numpy.load(data / name / "c.npy"))
@@ -288,21 +293,71 @@ def localized(name: str, state: dict, data: pathlib.Path = DATA) -> dict:
     whole[:nc, :nc] = u
     b = whole.T @ state["b"] @ whole
     return state | {
+        "u": u,
         "h": whole.T @ state["h"] @ whole,
         "b": b,
         "g": numpy.tensordot(b, b, axes=(0, 0)),
     }
 
 
-def first_order(name: str, state: dict) -> dict:
-    """The energy of t = -R/d in every class, hartree: R the orthogonal
-    residual at no amplitudes, d the solver's denominators, in LMOs."""
-    state = localized(name, state)
+def divided(state: dict) -> tuple:
+    """The basis, the orthogonal residual at no amplitudes and the solver's
+    denominators."""
     ci, equations = state["ci"], FirstOrder(state)
     basis = equations.basis(ci, ETA)
     r = basis.to_orthogonal(equations.residual({}, ci))
-    d = numpy.maximum(solve.denominators(state, equations, ci, basis), solve.FLOOR)
+    d = solve.denominators(state, equations, ci, basis)
+    return basis, r, numpy.maximum(d, solve.FLOOR)
+
+
+def first_order(name: str, state: dict) -> dict:
+    """The energy of t = -R/d in every class, hartree: R the orthogonal
+    residual at no amplitudes, d the solver's denominators, in LMOs."""
+    basis, r, d = divided(localized(name, state))
     return {cls: -float(r[at] @ (r / d)[at]) for cls, at in basis.slices.items()}
+
+
+def densities(name: str, state: dict) -> dict:
+    """The densities the local method's spaces are cut from, over the case's
+    own virtual orbitals: `lmos`, the Foster-Boys orbitals in its core ones,
+    and by class `[r, r', key]`, <1|E_rr'|1> = sum t S t of the first-order
+    amplitudes, a key one LMO, a pair i <= j at i + j (j + 1) / 2, or none.
+    `Sir`'s has `ia`'s and the pair (i, i)'s in it, `Sr`'s `at`'s and `Srs`'."""
+    state = localized(name, state)
+    basis, r, d = divided(state)
+    t = basis.to_raw(-r / d)
+    flat = metric.flatten(basis.space, t)
+    s_t = numpy.zeros_like(flat)
+    for block in basis.blocks:
+        s_t[block.raw] += flat[block.raw] @ block.s
+    s_t = metric.unflatten(basis.space, s_t)
+
+    def density(cls: str, lmos: tuple) -> numpy.ndarray:
+        """Of the operators at these LMOs, in every order of them."""
+        out = 0.0
+        labels = operators.LABELS[cls]
+        for order in set(itertools.permutations(lmos)):
+            core = iter(order)
+            at = tuple(next(core) if x in "ij" else slice(None) for x in labels)
+            for axis, _ in enumerate(x for x in labels if x in "ars"):
+                bra, ket = (
+                    numpy.moveaxis(x[cls][at], axis, 0).reshape(state["nv"], -1)
+                    for x in (t, s_t)
+                )
+                out = out + bra @ ket.T
+        return out
+
+    one = [(i,) for i in range(state["nc"])]
+    two = [(i, j) for j in range(state["nc"]) for i in range(j + 1)]
+    keys = {"Sijrs": two, "Sijr": two, "Srsi": one, "Srs": [()], "Sir": one, "Sr": [()]}
+    out = {cls: [density(cls, at) for at in lmos] for cls, lmos in keys.items()}
+    for i in range(state["nc"]):
+        out["Sir"][i] += density("ia", (i,)) + density("Sijrs", (i, i))
+    out["Sr"][0] += density("at", ()) + out["Srs"][0]
+    arrays = {cls: numpy.stack(x, axis=-1) for cls, x in out.items()}
+    return {"lmos": state["u"]} | {
+        cls: 0.5 * (x + x.transpose(1, 0, 2)) for cls, x in arrays.items()
+    }
 
 
 # ----------------------------------------------------------- the random point
@@ -346,12 +401,20 @@ def write(name: str) -> None:
     common.write_json(f"{name}/dense.json", out, DATA)
     for key, a in arrays.items():
         common.save(f"{name}/random/{key}", a, DATA)
+    write_densities(name)
+
+
+def write_densities(name: str) -> None:
+    if name == DENSITIES:
+        for key, a in densities(name, load(name)).items():
+            common.save(f"{name}/densities/{key}", a, DATA)
 
 
 def add_first_order(name: str) -> None:
     out = common.load_json(f"{name}/dense.json", DATA)
     out["first_order"] = first_order(name, load(name))
     common.write_json(f"{name}/dense.json", out, DATA)
+    write_densities(name)
 
 
 # ------------------------------------------------------------------ the check
@@ -448,6 +511,10 @@ def compare(name: str, bars: Bars) -> None:
         bars(f"{name}: random/, {len(misses)} arrays", max(misses), ARRAY_BAR)
 
     state = load(name)
+    if name == DENSITIES:
+        for key, a in densities(name, state).items():
+            miss = relative(a, numpy.load(DATA / name / "densities" / f"{key}.npy"))
+            bars(f"{name}: densities/{key}", miss, ARRAY_BAR)
     if arrays:
         check_random(name, state, arrays, made["random_energy"], bars)
     if name in IN_DETERMINANTS:
