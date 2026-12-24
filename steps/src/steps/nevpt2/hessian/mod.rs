@@ -58,6 +58,8 @@
 
 pub mod eigenvector;
 pub mod files;
+#[cfg(test)]
+pub(crate) mod kept_tests;
 pub mod response;
 pub mod skeleton;
 pub mod sum;

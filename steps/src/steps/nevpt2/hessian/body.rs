@@ -27,7 +27,7 @@ use super::product::{Product, product};
 use super::qd;
 use super::qd_product::{report, w_of};
 use super::response::Nevpt2HessianResponseStep;
-use super::tenants::{copy_up, down, layout, up};
+use super::tenants::{copy_up, down, keep, layout, up};
 use super::terms::{l_ab, mix, pair, rotation, third};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
@@ -225,6 +225,8 @@ pub(super) fn compute(
         &mut work,
     )?;
     let records = std::mem::take(&mut found.degenerate);
+    let stacks = [&h_dot, &b_dot, &c_dot, &kappa, &kappa_nr];
+    keep(held, &mut io, stacks, out, q_rows.rows())?;
     let h_kappa = down(held, scratch.pinned(GPU0, t.h_kappa), &kappa_nr, k * m2)?;
     let home = io.take().expect("the copies' host end is home");
     let h_total = down(held, home, &kappa, k * m2)?;

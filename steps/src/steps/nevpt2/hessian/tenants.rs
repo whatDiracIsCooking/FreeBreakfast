@@ -46,7 +46,7 @@ use attribution::{Attribution, Composite, Measured, balanced};
 
 mod attribution;
 mod copies;
-pub(super) use copies::{copy_up, down, up};
+pub(super) use copies::{copy_up, down, keep, up};
 
 /// The one root's weight.
 pub(super) const WEIGHTS: [f64; 1] = [1.0];

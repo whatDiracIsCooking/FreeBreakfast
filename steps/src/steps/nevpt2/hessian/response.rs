@@ -3,7 +3,7 @@
 //! the manager's lock and every GPU's. The step's spec is on
 //! [`Nevpt2HessianResponseStep`]'s page.
 
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
@@ -17,8 +17,9 @@ use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 use serde_json::json;
 
 use super::body;
+use super::coordinates::coordinates;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
-pub use super::files::Nevpt2HessianResponseOutput;
+pub use super::files::{KeptTangents, Nevpt2HessianResponseOutput};
 use super::files::{PARTS, Report};
 use super::tenants::layout;
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -155,7 +156,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         CasscfHessianResponseStep,
         Option<Nevpt2EigenvectorResponseStep>,
     );
-    type Request = ();
+    type Request = KeptTangents;
 
     fn slot(bus: &MainBus) -> &Slot<Nevpt2HessianResponseOutput> {
         &bus.nevpt2_hessian_response
@@ -198,7 +199,8 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// (`pc_hessian_product_pool`'s at the roots, one or a QD state's;
     /// under the uniform perturber space `qd_pc_uniform_hessian_product_pool`'s);
     /// under SC-QD, the pair walks' rows, a slab each
-    /// (`qd_sc_hessian_product_pool`'s at the QD state's roots).
+    /// (`qd_sc_hessian_product_pool`'s at the QD state's roots); under
+    /// [`KeptTangents`] the kept stacks and Q on the heap.
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
@@ -243,11 +245,20 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
                 .collect(),
             (None, None) => Vec::new(),
         };
+        let kept = budget.request::<KeptTangents>().0.then(|| {
+            let (k, rd) = (
+                coordinates(shared)?.0.k(),
+                roots * sets.0.count() * sets.1.count(),
+            );
+            let column = [m * m, d.n_aux * m * m, rd, m * m, m * m];
+            Ok((column.map(|l| budget.heap(k * l)), budget.heap(k * x)))
+        });
         Ok(Nevpt2HessianResponseOutput {
             parts: budget.heap(PARTS.len() * x * x),
             report: Report::default(),
             directions: t.directions,
             pool: HeldPool::new(slabs),
+            kept: kept.transpose()?,
         })
     }
 
@@ -275,6 +286,9 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         body::compute(out, view, held, scratch)
     }
 
+    /// # Errors
+    /// `Unsupported` under [`KeptTangents`], whose stacks are in no file;
+    /// a file's.
     fn load(
         out: &mut Nevpt2HessianResponseOutput,
         view: &View<'_, MainBus, Self>,
@@ -282,6 +296,12 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
+        if out.kept.is_some() {
+            return Err(Error::unsupported(format!(
+                "{}: its tangents' stacks, which the NEVPT2 cubic reads, are in no file; run it",
+                Self::NAME
+            )));
+        }
         files::load(out, view, held, streams, scratch)
     }
 
