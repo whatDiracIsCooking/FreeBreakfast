@@ -234,7 +234,83 @@ at β = 10. Without the `δw` terms the Hessian misses by 9.2e-4 (β = 3) and
 
 ### `dynamic_gradient`
 
-Not built yet (#6408).
+**The derivation**, which the port takes. `E_r` is root r's whole `E_r + g_r`,
+`x` the orbitals and every CI vector, `g = ∂E_SA/∂x` at fixed weights. Two
+conditions hold at every geometry,
+
+    g(x, w) = 0,   w = W(E(x, w))
+
+so a function `F(x, w)` has the Lagrangian `F + z·g + y·(W(E) − w)`, one
+multiplier a weight. With `J_rs = ∂W_r/∂E_s`, `u = Jᵀ y`, and at the other
+variable fixed `s = ∂F/∂x`, `p_r = ∂F/∂w_r`, stationarity in `x` and in `w` is
+
+    H z + Σ_r u_r b_r = −s
+    (1 − Jᵀ M) u − Jᵀ b z = Jᵀ p
+
+- `H`: `hessian_vector`'s, `K(δD̄)` at fixed weights in it.
+- `b_r = ∂⟨r|H + F̄|r⟩/∂x|_F̄ + C[K(D_r)]`: root r's gradient, and the field its
+  weight brings. It is `∂g/∂w_r` in the second line and `∂E_r/∂x` in the first,
+  whose own kernel term is `C[K(D_r − D̄)]`: `Σ u = 0`, since `J`'s rows sum to
+  zero, drops the `D̄`.
+- `M_rs = ∂E_r/∂w_s = tr D_r K(D_s)`, less a part common to every r.
+- `p_r = tr K(D_I − D̄) D_r` for `F = E_I + g_I`, and `tr K(d) D_r` for any `F`
+  that reads `F̄` as `tr d F̄`. A part common to every r drops, `J`'s columns
+  summing to zero.
+
+`K(Σ_r δw_r D_r)`, the weights' motion of the field, is in three of these: the
+second line's `b`, `M` and `p`. In the vacuum `b_r` is the root's gradient,
+`M` and `p` are zero, and what is left is
+[`casscf_gradient.md`](../../../docs/casscf_gradient.md)'s "Dynamic weights". Then
+
+    dF/dR = the derivative at fixed x and w of  F + z·g + Σ_r u_r E_r
+
+that is `gradient.py`'s expression at the converged weights and this `z`, and
+`Σ_r u_r` of each root's own, its state term, `explicit` and the overlap's
+`K(D_r − D̄)`.
+
+**By elimination**, `z_0 = −H⁻¹ s` and one fixed-weight Z-vector a root,
+`z_r = −H⁻¹ b_r`:
+
+    A_rs = M_rs + b_r·z_s
+    (1 − Jᵀ A) u = Jᵀ (p + b z_0),   z = z_0 + Σ_r u_r z_r
+
+so a run needs the roots' Z-vectors once and one more a function.
+
+| Function | What |
+|----------|------|
+| `Response(state)` | the rows, `J`, `M` at a `dynamic.State` |
+| `.bordered(s, p)`, `.eliminated(s, p)` | `z` and `u` for any source: one dense system of `nroots` more unknowns, or the elimination over `unequal.multipliers` |
+| `.by_weights(d)` | `tr K(d) D_r`, a `p` |
+| `.energies_derivative(u)` | `Σ_r u_r ∂_R E_r`, what is added to the fixed-weight derivative at `z` |
+| `root_gradient(response, root, how)` | root I's gradient |
+
+`test_dynamic_gradient.py`, 16 tests in 293 s on a shared box; `dynamic`'s four
+points, every root:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) against the five-point difference of the re-converged `E_I + g_I`, 5e-4 bohr (hartree/bohr) | 1e-6 | 9.0e-10 |
+| (b) the weights' block, `δx → δw` against its adjoint, relative | 1e-10 | 9.9e-15 |
+| (b) the same with `H`: the whole operator | 1e-10 | 8.5e-15 |
+| bordered against eliminated (hartree/bohr) | 1e-9 | 2.6e-12 |
+| β = 0 against `gradient.root_gradient` (hartree/bohr) | 1e-9 | 1.3e-12 bordered, 4.3e-16 eliminated |
+| translation (hartree/bohr) | 1e-10 | 5.1e-14 |
+
+What a dropped term misses by, along the difference's direction (the largest of
+the twelve elements in brackets), IEF-PCM, hartree/bohr. The first row is
+tested to be over ten times the bar at every root; the others are by hand:
+
+| Dropped | β = 3, roots 0, 1, 2 | β = 10, roots 0, 1, 2 |
+|---------|---------------------|----------------------|
+| `K(Σ δw_r D_r)` in all three places | 2.6e-5, 1.3e-4, 3.8e-4 (6.7e-4) | 2.6e-4, 2.1e-3, 7.0e-4 (4.5e-3) |
+| in `p` alone | 1.4e-5, 1.1e-4, 3.4e-4 (6.1e-4) | 1.3e-4, 1.1e-3, 7.6e-4 (2.4e-3) |
+| in `b` alone | 1.4e-5, 1.9e-5, 6.5e-6 (3.3e-5) | 6.0e-5, 5.0e-4, 5.2e-4 (1.1e-3) |
+| in `M` alone | 1.3e-6, 6.7e-6, 3.1e-5 (5.4e-5) | 6.5e-5, 5.4e-4, 9.4e-4 (2.0e-3) |
+| `K(D_r)` in the first line's `b` | 1.5e-6, 7.1e-5, 2.7e-4 (8.0e-4) | 7.8e-5, 6.5e-4, 1.1e-3 (3.2e-3) |
+| the weights' response whole, `u = 0` | 1.3e-3, 1.1e-3, 1.0e-2 (1.8e-2) | 5.2e-3, 4.3e-2, 7.6e-2 (0.16) |
+
+`M` at β = 3 is 1.3 times the bar on the first root: small, and not to be
+dropped.
 
 ### `dynamic_coupling`
 
