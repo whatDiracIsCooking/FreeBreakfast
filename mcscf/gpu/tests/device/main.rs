@@ -105,6 +105,7 @@ mod nevpt2_cubic_one_root_device;
 mod nevpt2_cubic_one_root_functional_device;
 mod nevpt2_cubic_point_device;
 mod nevpt2_cubic_product_terms_device;
+mod nevpt2_cubic_qd_dynamic_point_device;
 mod nevpt2_cubic_qd_equal_b_device;
 mod nevpt2_cubic_qd_equal_point_device;
 mod nevpt2_cubic_qd_equal_zc_device;

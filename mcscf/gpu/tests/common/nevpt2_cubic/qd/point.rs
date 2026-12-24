@@ -1,7 +1,8 @@
-//! The NEVPT2 cubic harness's SA-3 QD points at fixed weights
-//! (`docs/nevpt2_cubic.md`, "A QD state", "The one parametrization at
-//! third order"): the unequal one every `qd_unequal_*` set reads and the
-//! equal one every `qd_equal_*` set reads.
+//! The NEVPT2 cubic harness's SA-3 QD points (`docs/nevpt2_cubic.md`, "A
+//! QD state", "The one parametrization at third order", "Dynamic
+//! weights"): at fixed weights the unequal one every `qd_unequal_*` set
+//! reads and the equal one every `qd_equal_*` set reads, and at dynamic
+//! weights the one every `qd_dynamic_*` set reads.
 //!
 //! - **The case**: [`H2CO`], the skew H₂CO of `qd_nevpt2.json`, C₁,
 //!   CAS(4,3), the SA-3 at [`UNEQUAL`], `casscf_nac.json`'s
@@ -9,7 +10,10 @@
 //!   pair each, no equal-weight θ), or at [`EQUAL`], every pair an equal
 //!   one: no Θ, θ_sr the CP columns' rotation of each pair (`qd_tangents`'
 //!   block over the diagonal E_r − E_s, in ċ_r = ξ_r + Σ_s θ_sr c_s), and
-//!   ζ_sr each pair's multiplier.
+//!   ζ_sr each pair's multiplier. Or at [`DYNAMIC`]'s β
+//!   ([`Point::dynamic`]), the weights moving with the roots' energies, ω
+//!   = w(E): the SA solved at its own dynamic weights
+//!   ([`water::Sa::dynamic`]), every pair rotating and ζ zero.
 //! - **The point** ([`Point::on`]): the SA-3 DF-CASSCF solved in the run
 //!   from the case's committed start by [`water::Sa`] at the weights to
 //!   [`water::SA_POINT_TOL_GRAD`], the roots the solver's own lowest, the
@@ -17,14 +21,22 @@
 //!   gauge ([`GAUGE`]), the Schwarz screen off (`water::run_on`'s
 //!   manager); there the CP columns x^A over x = (κ_nr, {ξ_r}, Θ, κ_oo)
 //!   and the total tangents t_A of every Cartesian coordinate
-//!   ([`Physical::sa`], `qd_tangents`).
+//!   ([`Physical::sa`], `qd_tangents`). At dynamic weights the columns
+//!   are the dynamically weighted CP's ([`Physical::run_dynamic`], over
+//!   each root's orbital gradient G at its one-hot weights,
+//!   [`water::QdMoved::cas_gradient`], and its Z-vector by
+//!   `fb_mcscf::dynamic_response` to [`TOLERANCE`]), and t_A carries the
+//!   weights' slot ω^A = ẇ^A = W′ D_A E.
 //! - **The QD state** ([`Qd`], SC's and PC's): H_eff = E δ + ½ (C + Cᵀ)
 //!   by `Tenants::qd_forward` over the contraction's QD walk forward, PC's
 //!   at [`PC_FLOOR`]; its vectors R (`qd::heff`), state P the state whose
 //!   smallest gap |E_P − E_Q| is largest, and W^P = R_P R_Pᵀ
 //!   (`lagrangian::state`).
 //! - **Term (i)'s Lagrangian L[W^P]** (`docs/nevpt2_cubic.md`, "A QD
-//!   state"): `Tenants::qd_lagrangian` at W^P over the walk backwards at
+//!   state"): `Tenants::qd_lagrangian` (at dynamic weights
+//!   `Tenants::qd_lagrangian_dynamic`, Woodbury's term over the roots' G
+//!   and Z-vectors, μ_r = −b_r, and the mix v = ρ + q + u) at W^P over the
+//!   walk backwards at
 //!   the same floor, its multipliers (Z, {z_r}, Θ), z^c and the extra MO
 //!   adjoint; L's terms at the point and PC's dropped counts by
 //!   [`water::QdMoved`] at the floor; the Z-vector source's norm ‖(b_o,
@@ -33,7 +45,9 @@
 //!   Lagrangian's mix, Θ every pair and the adjoint, then `sum`.
 //! - **L[W^P] at a moved point** ([`Point::lagrangian`]): `QdMoved` at
 //!   R = R₀ + r over the bus's h_AO and V_nn there, the multipliers held,
-//!   PC at [`PC_FLOOR`], a dropped count other than the point's refused.
+//!   PC at [`PC_FLOOR`], a dropped count other than the point's refused;
+//!   at dynamic weights `QdMoved::lagrangian_dynamic`, every weight read
+//!   at w(E) of the roots' energies there.
 //! - **The one parametrization** ([`Point::inputs_at`]): the one-root
 //!   point's orbitals and B ([`Case::moved`]), and the roots by the root
 //!   set's exponential ([`turned`]).
@@ -52,13 +66,15 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_mcscf::dynamic_response;
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::gradient::{self, MoAdjoint};
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::lagrangian::{Spans, state};
 use fb_mcscf::nevpt2::qd::{self, heff};
 use fb_mcscf::nevpt2::qd_adjoint::QdBuilt;
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::zvector::rotating_pairs;
+use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use super::super::super::point_lagrangian;
 use super::super::super::reference_point::{self, GAUGE, Inputs as Responses, Physical, Tangent};
@@ -72,6 +88,8 @@ use super::super::point::{Case, H2CO, Inputs, PC_FLOOR};
 pub const UNEQUAL: [f64; 3] = [0.5, 0.3, 0.2];
 /// The fixed equal weights.
 pub const EQUAL: [f64; 3] = [1.0 / 3.0; 3];
+/// The dynamic weights' β, Eh⁻¹ (`dynamic_weights_beta`).
+pub const DYNAMIC: f64 = 3.0;
 /// The contractions, in the order [`Point::qd`] holds them.
 pub const CONTRACTIONS: [Contraction; 2] = [Contraction::Sc, Contraction::Pc];
 
@@ -101,7 +119,8 @@ pub struct Qd {
     pub h_bar: Vec<f64>,
     pub lambda: Vec<f64>,
     pub x: Vec<f64>,
-    /// The derivative pass's mix, diag W^P.
+    /// The derivative pass's mix, diag W^P (at dynamic weights v = ρ + q +
+    /// u).
     pub mix: Vec<f64>,
     /// The Z-vector's unreduced residual, the products of H̃ it took, the
     /// gate's six blocks and τ (`QdLagrangian`'s).
@@ -135,7 +154,10 @@ impl Qd {
 /// The point (the module's doc), on the host.
 pub struct Point {
     pub case: &'static Case,
+    /// The weights, at dynamic weights w(E) at the point, and the dynamic
+    /// weights' function (none at fixed).
     pub weights: Vec<f64>,
+    pub dynamic: Option<DynamicWeights>,
     /// R₀, the sizes, C₀ the canonical orbitals in the gauge (`n_ao ×
     /// n_mo`), h_AO and V_nn.
     pub water: Water,
@@ -168,14 +190,34 @@ impl Point {
     /// # Panics
     /// If the plan fails, the solve, the CP solve or a Lagrangian among it.
     pub fn on(case: &'static Case, weights: &[f64]) -> Point {
-        let plan = water::run_on(case.water(), case.bases, Probe, weights.to_vec());
+        Point::weighted(case, weights, None)
+    }
+
+    /// The point at `case` and the dynamic weights at β = `beta` (Eh⁻¹)
+    /// over three roots, solved on from the case's start ([`Point::on`]'s
+    /// otherwise).
+    ///
+    /// # Panics
+    /// [`Point::on`]'s, and for a β `DynamicWeights` refuses.
+    pub fn on_dynamic(case: &'static Case, beta: f64) -> Point {
+        let dynamic = DynamicWeights::new(beta).expect("a positive β");
+        Point::weighted(case, &EQUAL, Some(dynamic))
+    }
+
+    fn weighted(case: &'static Case, weights: &[f64], dynamic: Option<DynamicWeights>) -> Point {
+        let extra = Weighting {
+            weights: weights.to_vec(),
+            dynamic,
+        };
+        let plan = water::run_on(case.water(), case.bases, Probe, extra);
         let got =
             (plan.output(Probe).got.lock().expect("unpoisoned").take()).expect("the probe ran");
         let mut water = case.water();
         water.c = got.c;
         Point {
             case,
-            weights: weights.to_vec(),
+            weights: got.weights,
+            dynamic,
             water,
             roots: got.roots,
             h_mo: got.h_mo,
@@ -203,6 +245,14 @@ impl Point {
     /// [`Point::on`]'s.
     pub fn equal() -> Point {
         Point::on(&H2CO, &EQUAL)
+    }
+
+    /// The point at [`H2CO`] and the dynamic weights at [`DYNAMIC`].
+    ///
+    /// # Panics
+    /// [`Point::on_dynamic`]'s.
+    pub fn dynamic() -> Point {
+        Point::on_dynamic(&H2CO, DYNAMIC)
     }
 
     /// The `3 n_atom` Cartesian coordinates.
@@ -260,6 +310,7 @@ impl Point {
         let water = self.water_at(r, at[0].0.clone());
         let job = Job {
             weights: self.weights.clone(),
+            dynamic: self.dynamic,
             contraction: qd.contraction,
             w: qd.w.clone(),
             multipliers: [&qd.z_o, &qd.z_c, &qd.zc, &qd.theta, &qd.zeta].map(|v| v.to_vec()),
@@ -412,6 +463,7 @@ fn download(
 /// What the probe reads off the point, on the host.
 struct Got {
     c: Vec<f64>,
+    weights: Vec<f64>,
     roots: Vec<f64>,
     h_mo: Vec<f64>,
     b_mo: Vec<f64>,
@@ -435,6 +487,15 @@ struct Bufs {
     host_info: Option<PinnedBuf<i32>>,
 }
 
+/// At dynamic weights: the roots' Z-vector solves' tenants, and on gpu0
+/// their orbital gradients G and Z-vectors' z_o and z_c.
+struct Roots {
+    spans: Option<dynamic_response::Spans>,
+    gradients: DeviceBuf<f64>,
+    z_o: DeviceBuf<f64>,
+    z_c: DeviceBuf<f64>,
+}
+
 struct ProbeOutput {
     pass: Option<gradient::Spans>,
     sa: Sa,
@@ -442,31 +503,39 @@ struct ProbeOutput {
     spans: Option<Spans>,
     moved: QdMoved,
     bufs: Bufs,
+    roots: Option<Roots>,
     got: std::sync::Mutex<Option<Got>>,
+}
+
+/// The probe's extra: the weights (at dynamic weights the solve's
+/// start's, counting the roots) and the dynamic weights' function.
+struct Weighting {
+    weights: Vec<f64>,
+    dynamic: Option<DynamicWeights>,
 }
 
 /// The point's probe, at the weights its extra holds.
 #[derive(Clone, Copy)]
 struct Probe;
 
-impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
+impl Step<Run<ProbeOutput, Weighting>> for Probe {
     const NAME: &'static str = "qd_point";
     type Output = ProbeOutput;
     type Reads = (EriS,);
     type Request = ();
 
-    fn slot(bus: &Run<ProbeOutput, Vec<f64>>) -> &Slot<ProbeOutput> {
+    fn slot(bus: &Run<ProbeOutput, Weighting>) -> &Slot<ProbeOutput> {
         &bus.probe
     }
 
-    fn placement(_: &Shared<Vec<f64>>) -> Placement {
+    fn placement(_: &Shared<Weighting>) -> Placement {
         Placement::AllGpus
     }
 
     fn demands(
-        s: &Shared<Vec<f64>>,
+        s: &Shared<Weighting>,
         gpus: usize,
-        on: &mut Demands<'_, Run<ProbeOutput, Vec<f64>>, Self>,
+        on: &mut Demands<'_, Run<ProbeOutput, Weighting>, Self>,
     ) {
         let w = &s.water;
         let calls = [
@@ -479,11 +548,11 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
         on.bytes(EriS, device, pinned);
     }
 
-    fn mem_budget(s: &Shared<Vec<f64>>, budget: &Budget<'_>) -> Result<ProbeOutput> {
+    fn mem_budget(s: &Shared<Weighting>, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let w = &s.water;
         let f = s.functional();
         let (n, m, nc, a, q) = (s.dims.n_ao, w.n_mo, w.n_core, w.n_act, s.dims.n_aux);
-        let (dim, count, nr) = (s.dim(), s.count(), s.extra.len());
+        let (dim, count, nr) = (s.dim(), s.count(), s.extra.weights.len());
         gradient::adjoint_fits(
             &s.dims,
             &s.aux,
@@ -504,10 +573,14 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
         let (d, p) = pass.gpu0();
         let _: Span<u8> = device.span(d);
         let _: Span<u8> = pinned.span(p);
-        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &s.extra)?
+        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &s.extra.weights)?
             .started_at(s.water.c.clone())
             .converged_to(water::SA_POINT_TOL_GRAD)
             .gauged(GAUGE);
+        let sa = match s.extra.dynamic {
+            Some(dynamic) => sa.dynamic(dynamic),
+            None => sa,
+        };
         let physical = Physical::sa(s, budget, (&mut device, &mut pinned), nr)?;
         let (one, walks) = (water::walks_scratch(s)?, water::qd_walks_scratch(s, nr)?);
         let spans = Spans::qd(
@@ -519,10 +592,21 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
             (one.0.max(walks.0), one.1.max(walks.1)),
             false,
         )?;
+        let roots = (s.extra.dynamic.is_some()).then(|| Roots {
+            spans: Some(dynamic_response::Spans::new(
+                &mut device,
+                &mut pinned,
+                count,
+                nr,
+            )),
+            gradients: budget.device(0, count * nr),
+            z_o: budget.device(0, count * nr),
+            z_c: budget.device(0, nr * nr * dim),
+        });
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         water::lock_eri_and_every_gpu(budget);
-        let host = [q * m * m, nr * dim, n * n, count]
+        let host = [q * m * m, nr * nr * dim, n * n, count * nr]
             .into_iter()
             .max()
             .unwrap_or(1);
@@ -541,6 +625,7 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
                 host: Some(budget.pinned(0, host)),
                 host_info: Some(budget.pinned::<i32>(0, 1)),
             },
+            roots,
             got: std::sync::Mutex::new(None),
         })
     }
@@ -551,7 +636,7 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
     )]
     fn compute(
         out: &mut ProbeOutput,
-        view: &View<'_, Run<ProbeOutput, Vec<f64>>, Self>,
+        view: &View<'_, Run<ProbeOutput, Weighting>, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
         lease: &Lease<'_>,
@@ -563,7 +648,7 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
         let (m, nc, a, q) = (w.n_mo, w.n_core, w.n_act, s.dims.n_aux);
         let (mm, dim, count) = (w.n_mo * w.n_mo, s.dim(), s.count());
         let n3 = 3 * w.molecule.natoms() as usize;
-        let nr = s.extra.len();
+        let nr = s.extra.weights.len();
         let pairs = Pairs::new(m, nc, a)?;
         let ProbeOutput {
             pass,
@@ -572,21 +657,75 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
             spans,
             moved,
             bufs,
+            roots: dynamic_roots,
             got,
         } = out;
         let mut passing = pass.take().expect("laid out once").carve(lease)?;
         let mut tenants = spans.take().expect("laid out once").carve(lease);
+        let mut solves =
+            (dynamic_roots.as_mut()).map(|r| r.spans.take().expect("laid out once").carve(lease));
         let mut scratch = lease.device(0, physical.scratch());
         let point = sa.run(s, manager, held, lease, |held, mut p| {
-            let responses = physical.run(s, manager, held, lease, &mut p)?;
+            let roots = download(held, &p.roots, nr * dim, &mut bufs.host)?;
+            let c0 = p.host_c.to_vec();
+            let (b_rows, _) = manager.b_whole()?;
+            let energies = p.energies.clone();
+
+            // At dynamic weights: G, each root's orbital gradient at its
+            // one-hot weights, and the roots' Z-vectors.
+            let mut root_theta = vec![0.0; nr * nr * (nr - 1) / 2];
+            if let (Some(r), Some(solves)) = (dynamic_roots.as_mut(), solves.as_mut()) {
+                let mut gradients = Vec::with_capacity(count * nr);
+                for k in 0..nr {
+                    let mut e_k = vec![0.0; nr];
+                    e_k[k] = 1.0;
+                    gradients.extend(moved.cas_gradient(
+                        s,
+                        manager,
+                        held,
+                        &mut p,
+                        &b_rows,
+                        (&c0, &roots),
+                        (&e_k, &[]),
+                    )?);
+                }
+                let mut end = bufs.host.take().expect("the staging is home");
+                end[..count * nr].copy_from_slice(&gradients);
+                end = (held.gpu(0).stream())
+                    .upload(&mut part_mut(&mut r.gradients, 0, count * nr), end)?
+                    .sync()?;
+                bufs.host = Some(end);
+                solves.solve(
+                    held,
+                    &mut *p.relaxed,
+                    (&part(&r.gradients, 0, count * nr), &p.diagonal),
+                    TOLERANCE,
+                    (
+                        &mut part_mut(&mut r.z_o, 0, count * nr),
+                        &mut part_mut(&mut r.z_c, 0, nr * nr * dim),
+                    ),
+                    &mut root_theta,
+                )?;
+            }
+            let roots_dynamic = (s.extra.dynamic)
+                .zip(dynamic_roots.as_ref())
+                .map(|(dw, r)| Dynamic {
+                    weights: (dw, &energies),
+                    gradients: part(&r.gradients, 0, count * nr),
+                    z: (
+                        part(&r.z_o, 0, count * nr),
+                        part(&r.z_c, 0, nr * nr * dim),
+                        &root_theta,
+                    ),
+                });
+
+            let responses =
+                physical.run_dynamic(s, manager, held, lease, &mut p, roots_dynamic.as_ref())?;
             let identity: Vec<Vec<f64>> = (0..n3)
                 .map(|x| (0..n3).map(|y| f64::from(u8::from(x == y))).collect())
                 .collect();
             let tangents = physical.along(s, held, &p, &responses, &identity, &mut scratch)?;
-            let roots = download(held, &p.roots, nr * dim, &mut bufs.host)?;
             let weights = p.weights.to_vec();
-            let c0 = p.host_c.to_vec();
-            let (b_rows, _) = manager.b_whole()?;
             let rotating: Vec<bool> = rotating_pairs(&weights).collect();
             let mut qds = Vec::new();
             for contraction in CONTRACTIONS {
@@ -633,39 +772,72 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
                 let lagrangian = {
                     let b = &mut *bufs;
                     let (host_info, info) = (&mut b.host_info, &mut b.info);
-                    tenants.qd_lagrangian(
-                        manager,
-                        (&s.dims, &s.basis),
-                        held,
-                        (p.c, p.h_ao, p.h_mo, p.b_mo),
-                        (p.sets, (p.roots, Parity::None)),
-                        (&weights, &p.energies, &w_p),
-                        |gpu, built, bars, lambda, handoff, host, scratch| {
-                            water::qd_walk_at(
-                                PC_FLOOR,
-                                contraction,
-                                gpu,
-                                &f,
-                                &w_p,
-                                built,
-                                bars,
-                                lambda,
-                                handoff,
-                                host,
-                                scratch,
-                                (host_info, info),
-                            )
-                        },
-                        (&mut *p.relaxed, &p.diagonal, TOLERANCE),
-                        (
-                            &mut part_mut(&mut b.h_bar, 0, mm),
-                            &mut part_mut(&mut b.lambda, 0, q * mm),
-                            &mut part_mut(&mut b.x, 0, mm),
-                        ),
-                        (&mut zc, &mut z_o, &mut z_c, &mut theta, &mut zeta),
-                        None,
-                        None,
-                    )?
+                    // The walk, spelled at each call so that its closure
+                    // takes each call's signature.
+                    macro_rules! walk {
+                        () => {
+                            |gpu, built, bars, lambda, handoff, host, scratch| {
+                                water::qd_walk_at(
+                                    PC_FLOOR,
+                                    contraction,
+                                    gpu,
+                                    &f,
+                                    &w_p,
+                                    built,
+                                    bars,
+                                    lambda,
+                                    handoff,
+                                    host,
+                                    scratch,
+                                    (host_info, info),
+                                )
+                            }
+                        };
+                    }
+                    let point = (p.c, p.h_ao, p.h_mo, p.b_mo);
+                    let sums = (
+                        &mut part_mut(&mut b.h_bar, 0, mm),
+                        &mut part_mut(&mut b.lambda, 0, q * mm),
+                        &mut part_mut(&mut b.x, 0, mm),
+                    );
+                    let outputs = (
+                        &mut zc[..],
+                        &mut z_o[..],
+                        &mut z_c[..],
+                        &mut theta[..],
+                        &mut zeta[..],
+                    );
+                    match &roots_dynamic {
+                        Some(dynamic) => tenants.qd_lagrangian_dynamic(
+                            manager,
+                            (&s.dims, &s.basis),
+                            held,
+                            point,
+                            (p.sets, (p.roots, Parity::None)),
+                            (&weights, &p.energies, &w_p),
+                            walk!(),
+                            (&mut *p.relaxed, &p.diagonal, TOLERANCE),
+                            sums,
+                            outputs,
+                            dynamic,
+                            None,
+                            None,
+                        )?,
+                        None => tenants.qd_lagrangian(
+                            manager,
+                            (&s.dims, &s.basis),
+                            held,
+                            point,
+                            (p.sets, (p.roots, Parity::None)),
+                            (&weights, &p.energies, &w_p),
+                            walk!(),
+                            (&mut *p.relaxed, &p.diagonal, TOLERANCE),
+                            sums,
+                            outputs,
+                            None,
+                            None,
+                        )?,
+                    }
                 };
                 let h_bar = download(held, &bufs.h_bar, mm, &mut bufs.host)?;
                 let lambda = download(held, &bufs.lambda, q * mm, &mut bufs.host)?;
@@ -723,17 +895,31 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
                     theta: &theta,
                     zeta: &zeta,
                 };
-                let (terms, dropped) = moved.lagrangian(
-                    s,
-                    manager,
-                    held,
-                    &mut p,
-                    &b_rows,
-                    contraction,
-                    (&c0, &roots),
-                    &w_p,
-                    &mult,
-                )?;
+                let (terms, dropped) = match s.extra.dynamic {
+                    Some(dynamic) => moved.lagrangian_dynamic(
+                        s,
+                        manager,
+                        held,
+                        &mut p,
+                        &b_rows,
+                        contraction,
+                        (&c0, &roots),
+                        &w_p,
+                        &mult,
+                        dynamic,
+                    )?,
+                    None => moved.lagrangian(
+                        s,
+                        manager,
+                        held,
+                        &mut p,
+                        &b_rows,
+                        contraction,
+                        (&c0, &roots),
+                        &w_p,
+                        &mult,
+                    )?,
+                };
 
                 // State P's gradient: ζ's pair matrix and Θ every pair.
                 let (mut pair_matrix, mut every) = (vec![0.0; nr * nr], vec![0.0; zeta.len()]);
@@ -799,10 +985,11 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
             }
             Ok(Got {
                 c: c0,
+                weights,
                 roots,
                 h_mo: p.host_h.to_vec(),
                 b_mo: p.host_b.to_vec(),
-                energies: p.energies.clone(),
+                energies,
                 gradient_norm: p.gradient.iter().map(|g| g * g).sum::<f64>().sqrt(),
                 responses,
                 tangents,
@@ -818,7 +1005,7 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
 
     fn load(
         _: &mut Self::Output,
-        _: &View<'_, Run<ProbeOutput, Vec<f64>>, Self>,
+        _: &View<'_, Run<ProbeOutput, Weighting>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
         _: &Lease<'_>,
@@ -828,7 +1015,7 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
 
     fn write(
         _: &Self::Output,
-        _: &View<'_, Run<ProbeOutput, Vec<f64>>, Self>,
+        _: &View<'_, Run<ProbeOutput, Weighting>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
         _: &Lease<'_>,
@@ -837,10 +1024,12 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
     }
 }
 
-/// [`Point::lagrangian`]'s plan's extra: the weights, the contraction,
-/// W^P, the multipliers (Z, z, z^c, Θ, ζ) and the moves.
+/// [`Point::lagrangian`]'s plan's extra: the weights, the dynamic
+/// weights' function, the contraction, W^P, the multipliers (Z, z, z^c,
+/// Θ, ζ) and the moves.
 struct Job {
     weights: Vec<f64>,
+    dynamic: Option<DynamicWeights>,
     contraction: Contraction,
     w: Vec<f64>,
     multipliers: [Vec<f64>; 5],
@@ -914,17 +1103,31 @@ impl Step<Run<MovedOutput, Job>> for MovedProbe {
         sa.run(s, manager, held, lease, |held, mut p| {
             let (b_rows, _) = manager.b_whole()?;
             for (c, roots) in &job.at {
-                let (terms, dropped) = moved.lagrangian(
-                    s,
-                    manager,
-                    held,
-                    &mut p,
-                    &b_rows,
-                    job.contraction,
-                    (c, roots),
-                    &job.w,
-                    &mult,
-                )?;
+                let (terms, dropped) = match job.dynamic {
+                    Some(dynamic) => moved.lagrangian_dynamic(
+                        s,
+                        manager,
+                        held,
+                        &mut p,
+                        &b_rows,
+                        job.contraction,
+                        (c, roots),
+                        &job.w,
+                        &mult,
+                        dynamic,
+                    )?,
+                    None => moved.lagrangian(
+                        s,
+                        manager,
+                        held,
+                        &mut p,
+                        &b_rows,
+                        job.contraction,
+                        (c, roots),
+                        &job.w,
+                        &mult,
+                    )?,
+                };
                 got.push((terms.all(), dropped));
             }
             Ok(())

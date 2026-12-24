@@ -35,11 +35,19 @@
 //!   and of Θ, the rotating pairs' (`zvector::rotating_pairs`), the block
 //!   solve over the roots with Θ, and `hessian_tangents::qd_tangents` in
 //!   place of `tangents`, ċ_r = ξ_r + Σ_s θ_sr c_s.
+//! - **At dynamic weights** ([`Physical::run_dynamic`];
+//!   `docs/nevpt2_hessian.md`, "Dynamic weights": the responses): the
+//!   orbital rows gain Σ_rs W′_rs E_s^(x) g_r, E_s^(x) the walk's H̃^x
+//!   diagonal plus V_nn^x (`df_hessian`'s `combine`), the block solve
+//!   takes Woodbury's term over the roots' G and Z-vectors, and each
+//!   root's dE_s/dx = E_s^(x) + g_s·λ^x gives the weight slot ẇ^x = W′
+//!   dE/dx (`weight_tangents`), which [`Physical::along`] hands to
+//!   `qd_tangents`.
 
 use std::path::{Path, PathBuf};
 
 use fb_basis::molecule::atom::{Atom, Element};
-use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
+use fb_basis::molecule::{Molecule, nuclear_repulsion_energy, nuclear_repulsion_gradient};
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::Result;
 use fb_core::types::Double3;
@@ -53,10 +61,11 @@ use fb_integrals_host::one_electron_derivative::{
 };
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::{self, Point, Stacks};
+use fb_mcscf::dynamic_hessian::right_hand_side;
 use fb_mcscf::nevpt2::hessian_tangents::{
-    qd_tangents, qd_tangents_scratch, tangents, tangents_scratch,
+    qd_tangents, qd_tangents_scratch, tangents, tangents_scratch, weight_tangents,
 };
-use fb_mcscf::zvector::{BlockSpans, Lambda, rotating_pairs};
+use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
 use serde_json::Value;
 
 use super::pyscf_rows;
@@ -217,6 +226,11 @@ pub struct Inputs {
     pub theta: Vec<f64>,
     pub products: Vec<usize>,
     pub residuals: Vec<f64>,
+    /// At dynamic weights ([`Physical::run_dynamic`]; empty at fixed),
+    /// each root's dE_s/dx = E_s^(x) + V_nn^x + g_s·λ^x and the weight
+    /// slot ẇ^x, `R × 3 n_atom` at `s + R x` each.
+    pub total: Vec<f64>,
+    pub w_dot: Vec<f64>,
 }
 
 /// The total tangent along each of a set of coordinates
@@ -228,6 +242,9 @@ pub struct Tangent {
     pub b_dot: Vec<f64>,
     pub kappa: Vec<f64>,
     pub c_dot: Vec<f64>,
+    /// At dynamic weights the weight slot ẇ, `R` a coordinate (empty at
+    /// fixed).
+    pub w_dot: Vec<f64>,
     /// PC's recorded pairs (none under SC), and the largest |κ_oo|.
     pub recorded: usize,
     pub max_kappa_oo: f64,
@@ -254,6 +271,11 @@ impl Tangent {
             b_dot: combine(&self.b_dot),
             kappa: combine(&self.kappa),
             c_dot: combine(&self.c_dot),
+            w_dot: if self.w_dot.is_empty() {
+                Vec::new()
+            } else {
+                combine(&self.w_dot)
+            },
             recorded: self.recorded,
             max_kappa_oo: self.max_kappa_oo,
         }
@@ -410,6 +432,31 @@ impl Physical {
         lease: &Lease<'_>,
         p: &mut SaPoint<'_, '_, '_>,
     ) -> Result<Inputs> {
+        self.run_dynamic(s, manager, held, lease, p, None)
+    }
+
+    /// [`Physical::run`] at dynamic weights (the module's "At dynamic
+    /// weights") when `dynamic` gives W′'s function at the point's
+    /// energies, the roots' G and their Z-vectors: the W′ term on the
+    /// right-hand sides, Woodbury's in the solve, and dE/dx and ẇ^x in the
+    /// inputs.
+    ///
+    /// # Errors
+    /// [`Physical::run`]'s, and `weight_tangents`' for a converged weight
+    /// under its floor.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the walk, the W′ term, the solve, then the weight slot"
+    )]
+    pub fn run_dynamic<E>(
+        &mut self,
+        s: &Shared<E>,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        lease: &Lease<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+        dynamic: Option<&Dynamic<'_>>,
+    ) -> Result<Inputs> {
         let w = &s.water;
         let (m, q) = (w.n_mo, s.dims.n_aux);
         let (dim, count) = (s.dim(), s.count());
@@ -480,6 +527,30 @@ impl Physical {
             residuals: vec![0.0; n3],
             ..Inputs::default()
         };
+        // At dynamic weights: E_s^(x) + V_nn^x, G, and Σ_rs W′_rs E_s^(x) g_r
+        // on the orbital rows.
+        let at_dynamic = match dynamic {
+            Some(d) => {
+                let vnn = nuclear_repulsion_gradient(&w.molecule);
+                let energy_x: Vec<f64> = (0..nr * n3)
+                    .map(|at| {
+                        let (r, x) = (at % nr, at / nr);
+                        ham[x * nr * nr + r + nr * r] + vnn[x]
+                    })
+                    .collect();
+                let g = Self::down(held, &mut self.host, &d.gradients, nr * count)?;
+                let coefficients = right_hand_side(d.weights.0, d.weights.1, &energy_x);
+                for x in 0..n3 {
+                    let rows = &mut rhs_o[x * count..(x + 1) * count];
+                    for (r, g_r) in g.chunks_exact(count).enumerate() {
+                        let c = coefficients[r + nr * x];
+                        rows.iter_mut().zip(g_r).for_each(|(to, g)| *to += c * g);
+                    }
+                }
+                Some((d.weights, energy_x, g))
+            }
+            None => None,
+        };
         let mut block = self.block.take().expect("laid out once").carve(lease);
         block.solve(
             held,
@@ -487,7 +558,7 @@ impl Physical {
             (&rhs_o, &rhs_c, &rhs_t),
             &p.diagonal,
             water::TOLERANCE,
-            None,
+            dynamic,
             None,
             &mut Lambda {
                 orbital: &mut got.z_o,
@@ -500,6 +571,17 @@ impl Physical {
         got.h_x = Self::down(held, &mut self.host, &self.h_x, n3 * m2)?;
         got.tau = Self::down(held, &mut self.host, &self.tau, n3 * m2)?;
         got.w = Self::down(held, &mut self.host, &self.w, n3 * qm2)?;
+        if let Some(((weights, energies), energy_x, g)) = at_dynamic {
+            got.total = (0..nr * n3)
+                .map(|at| {
+                    let (r, x) = (at % nr, at / nr);
+                    let (g_r, l) = (&g[r * count..][..count], &got.z_o[x * count..][..count]);
+                    energy_x[at] + g_r.iter().zip(l).map(|(u, v)| u * v).sum::<f64>()
+                })
+                .collect();
+            got.w_dot = vec![0.0; nr * n3];
+            weight_tangents(Some(weights), energies, &got.total, &mut got.w_dot)?;
+        }
         Ok(got)
     }
 
@@ -516,7 +598,8 @@ impl Physical {
     /// Σ_x Q_x R_x) at the point `p` from the Cartesian `inputs`: each
     /// input combined on the host along the row, up, and
     /// `hessian_tangents::tangents` (over a state average `qd_tangents`
-    /// at the point's weights and energies, Θ the CP columns') over the
+    /// at the point's weights and energies, Θ the CP columns' and, from
+    /// [`Physical::run_dynamic`]'s inputs, the weight slot ẇ) over the
     /// run of `rows.len()` coordinates under SC's rule in `scratch`
     /// ([`Physical::scratch`]'s); the stacks on gpu0 ([`Physical`]'s
     /// `h_dot`, `b_dot`, `kappa`, the rows' first) and read back.
@@ -569,6 +652,7 @@ impl Physical {
                 &inputs.theta,
                 rotating_pairs(p.weights).filter(|&r| r).count(),
             );
+            let w_dot = (!inputs.w_dot.is_empty()).then(|| combine(&inputs.w_dot, nr));
             let response = qd_tangents(
                 held.gpu(0),
                 &f,
@@ -585,7 +669,7 @@ impl Physical {
                     part(&self.z_o, 0, k * count),
                     part(&self.z_c, 0, k * nr * dim),
                     &cp,
-                    None,
+                    w_dot.as_deref(),
                 ),
                 (0, false),
                 (
@@ -602,6 +686,7 @@ impl Physical {
                 b_dot: Self::down(held, &mut self.host, &self.b_dot, k * qm2)?,
                 kappa: Self::down(held, &mut self.host, &self.kappa, k * m2)?,
                 c_dot: Self::down(held, &mut self.host, &self.c_dot, k * nr * dim)?,
+                w_dot: w_dot.unwrap_or_default(),
                 recorded: response.inactive.degenerate.len(),
                 max_kappa_oo: response.inactive.max_kappa_oo,
             });
@@ -632,6 +717,7 @@ impl Physical {
             b_dot: Self::down(held, &mut self.host, &self.b_dot, k * qm2)?,
             kappa: Self::down(held, &mut self.host, &self.kappa, k * m2)?,
             c_dot: combine(&inputs.z_c, dim),
+            w_dot: Vec::new(),
             recorded: response.degenerate.len(),
             max_kappa_oo: response.max_kappa_oo,
         })
