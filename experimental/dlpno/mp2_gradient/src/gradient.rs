@@ -227,7 +227,7 @@ pub fn scf(molecule: &TestMolecule, reference: &Golden) -> Result<Scf> {
         fock: ao_fock(reference),
         occupied: reference.n_occupied,
         iterations: 0,
-        // Hartree-Fock: the whole exchange, as `cphf` requires.
+        // Hartree-Fock: the whole exchange, which `cphf` reads here.
         exchange: 1.0,
         fit: Fit::new(&molecule.basis()?, &molecule.aux_basis()?)?,
     })

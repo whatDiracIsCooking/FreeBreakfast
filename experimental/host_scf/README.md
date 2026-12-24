@@ -105,9 +105,10 @@ against PySCF or a finite difference.
 | `Kernel<'a>` | `dyn FnMut(&[f64]) -> Vec<f64>` | `δD -> δF`, the hook term's response | — |
 | `Options` | — | `tolerance` 1e-8, `max_iterations` 100 (`Default`) | — |
 | `Response` | — | `solutions` (each `U`, `nvir × nocc`), `densities` (each `δD`), `iterations` | — |
-| `product(scf, u, kernel)` | `U` (`nvir × nocc`), `Option<&mut Kernel>` | `H U` | contracts `u`'s length, `scf.exchange` 1; panics if the kernel's matrix is not `nao × nao` |
+| `product(scf, u, kernel)` | `U` (`nvir × nocc`), `Option<&mut Kernel>` | `H U` | contract `u`'s length; panics if the kernel's matrix is not `nao × nao` |
 | `response_density(scf, u)` | `U` | `δD`, `nao × nao` | contract `u`'s length |
-| `solve(scf, perturbations, kernel, &options)` | symmetric `nao × nao` `h¹`s | `Result<Response>` | contract each `h¹`'s size; Err `config` (`scf.exchange` not 1), `numerical` (a gap or curvature `<= 0`), `max_iterations_exceeded`; panics as `product` |
+| `solve(scf, perturbations, kernel, &options)` | symmetric `nao × nao` `h¹`s | `Result<Response>` | contract each `h¹`'s size; else as `solve_right_hand_sides` |
+| `solve_right_hand_sides(scf, right_hand_sides, kernel, &options)` | the `b`s of `H U = b`, each `nvir × nocc` | `Result<Response>` | contract each `b`'s length; Err `numerical` (a gap or curvature `<= 0`), `max_iterations_exceeded`; panics as `product` |
 | `dipole_matrices(basis)` | the set | `[M_x, M_y, M_z]` about the origin | — |
 | `polarizability(scf, basis, kernel, &options)` | the SCF's set | `Result<[[f64; 3]; 3]>`, `α[k][l]`, a.u. | contract `basis` is the SCF's; `solve`'s |
 
@@ -186,9 +187,9 @@ threads; debug is this crate at opt-level 1 over dependencies at 3):
 | `tests/three_center.rs` | 4 | formaldehyde; water high l | 0.22 s | 0.26 s |
 | `tests/three_center_gradient.rs` | 3 | formaldehyde; water high l (4 × 6N tensors each) | 3.00 s | 3.87 s |
 | `tests/jk.rs` | 2 | formaldehyde | 0.09 s | 0.11 s |
-| `tests/rhf.rs` | 6 | formaldehyde | 1.7 s (box loaded; the 3 cases before #5881 0.13 s) | 0.13 s (those 3) |
+| `tests/rhf.rs` | 5 | formaldehyde | 1.7 s (box loaded; the 3 cases before #5881 0.13 s) | 0.13 s (those 3) |
 | `tests/hook.rs` | 3 | formaldehyde | 0.50 s | 0.65 s |
-| `tests/cphf.rs` | 4 | formaldehyde (108 SCFs of the differences) | 5.26 s | 4.75 s |
+| `tests/cphf.rs` | 5 | formaldehyde (180 SCFs of the differences) | 7.7 s (box shared) | 4.75 s (the 4 cases before #6046) |
 | `tests/rhf_gradient.rs` | 1 | formaldehyde (120 SCFs) | 10.00 s | 6.55 s |
 | `tests/hook_gradient.rs` | 1 | formaldehyde (120 SCFs) | 10.87 s | 8.18 s |
 | `tests/uhf.rs` | 3 | formaldehyde, as a singlet | 0.54 s | 0.35 s |
@@ -620,8 +621,8 @@ DIIS see the full `F`.
 Fock matrix `F = h + J − (x/2) K` and the energy
 `tr(D h) + ½ tr(D J) − (x/4) tr(D K)`, what a Kohn-Sham functional keeps of
 the exact exchange; its own term comes by the hook. At x = 0 no K is
-built. The `Scf` records its x, and `cphf` refuses any but 1: that
-response needs the exchange-correlation kernel, which is not built.
+built. The `Scf` records its x, and `cphf` takes its response at that x; the
+exchange-correlation kernel's part is the caller's (`### cphf`).
 
 **The checks** (`tests/rhf.rs`, against `reference/rhf.py`: PySCF's
 `scf.RHF(mol).density_fit(auxbasis=…)` to `conv_tol` 1e-12 and
@@ -893,12 +894,17 @@ with the response density `δD = 2 (C_vir U C_occᵀ + C_occ Uᵀ C_virᵀ)`
 (symmetric, not positive: what `jk` already takes), and
 
 ```text
-H U = −C_virᵀ h¹ C_occ,   H U = (ε_a − ε_i) U + C_virᵀ (J − K/2 + k)[δD] C_occ
+H U = −C_virᵀ h¹ C_occ,   H U = (ε_a − ε_i) U + C_virᵀ (J − (x/2) K + k)[δD] C_occ
 ```
 
-`k` the caller's `Kernel`, `δD -> δF`, the linear response of the hook
-term the SCF ran with (`λ M δD M` for `hook::quadratic`, the same
-closure's matrix); without a hook there is none.
+`x` the SCF's own exchange fraction (`Scf::exchange`, 1 for
+Hartree-Fock; no K is built at 0) and `k` the caller's `Kernel`,
+`δD -> δF`, the linear response of the hook term the SCF ran with
+(`λ M δD M` for `hook::quadratic`, the same closure's matrix); without a
+hook there is none. For a Kohn-Sham SCF it is the exchange-correlation
+kernel `f_xc[δD]`: an `Scf` does not record that it had a hook, so
+without the kernel the solver converges to the wrong response and says
+nothing.
 
 | Item | What |
 |------|------|
@@ -907,6 +913,7 @@ closure's matrix); without a hook there is none.
 | `product(scf, u, kernel)` | `H U` |
 | `response_density(scf, u)` | `δD` of `U` |
 | `solve(scf, perturbations, kernel, &options) -> Result<Response>` | `Response`: `solutions` (each `U`), `densities` (each `δD`), `iterations` |
+| `solve_right_hand_sides(scf, right_hand_sides, kernel, &options)` | the same from the `b` of `H U = b` (each `nvir × nocc`, its sign as it stands), for a perturbation that moves the overlap, whose right-hand side holds `ε_i C_virᵀ S¹ C_occ` beside `h¹`'s (#6046); `solve` projects and calls it |
 | `dipole_matrices(basis)` | `fb_integrals_host::r_moment`'s dipole matrices about the origin, x, y, z |
 | `polarizability(scf, basis, kernel, &options)` | `α[k][l] = −tr(M_k δD_l)`, `δD_l` the response to `h¹ = M_l` (a field `E` enters as `h + E · r`) |
 
@@ -936,6 +943,19 @@ its largest element (λ = 0.05), a term that moves `D`:
 | the same `α` without the kernel (the check bites) | > 1e-3 | —, 2.5 to 9.4, 0.87 to 3.5 |
 | the plain `α` against the golden, per element | 1e-6 a.u. | 2.3e-8 (h2s) |
 
+With no hook at the exchange fractions x = 0 and 0.2, a scaled-exchange
+Hartree-Fock (#6046), the same checks and bars:
+
+| Check | Bar | Largest seen: x = 0, x = 0.2 |
+|-------|-----|------------------------------|
+| the product's relative asymmetry | 1e-10 | 3.2e-15, 1.2e-15 (formaldehyde) |
+| `α` against the five-point difference | 1e-5 a.u. | 4.3e-7 (h2s), 5.0e-7 (formaldehyde) |
+| the same `α` at the other of the two fractions (the check bites) | > 1e-3 | 4.0 to 7.4, 1.5 to 3.7 |
+| `−C_virᵀ h¹ C_occ` through `solve_right_hand_sides` against `solve`: `U`, `δD`, products (plain, quadratic, x = 0.2) | bitwise | equal |
+
+The bite is not at the whole exchange: at the x = 0 orbitals of water that
+product has a negative curvature, which the solver reports.
+
 **The finite difference is the five-point one**, `(8 (μ(h) − μ(−h)) −
 (μ(2h) − μ(−2h))) / 12h` at the issue's step. The three-point one's
 error is `γ h² / 6`, `γ` the second hyperpolarizability, and on these
@@ -957,8 +977,8 @@ to two products is an error.
 | h2s | 13.909006 | 17.895791 | 12.207289 | 13, 13, 13 | 0.023 s |
 
 (In the molecules' turned frames, so `α` is full; atomic units.) The
-whole test file runs in 6 s in debug on the 4-core cloud container, the
-finite differences' 108 SCFs nearly all of it.
+whole test file runs in 8 s in debug on the 4-core cloud container, the
+finite differences' 180 SCFs nearly all of it.
 
 ## The molecules and the harness
 
