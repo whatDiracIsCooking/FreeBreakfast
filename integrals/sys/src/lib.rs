@@ -29,6 +29,7 @@
 mod bindings;
 mod conventional;
 mod mmd_records;
+mod pack_lower;
 mod packed_gather;
 mod three_center_cubic;
 mod three_center_derivative;
@@ -36,7 +37,6 @@ mod three_center_gradient;
 mod three_center_hessian;
 mod three_center_spherical;
 mod transpose_squares;
-mod unpack_lower;
 
 pub use bindings::*;
 pub use conventional::{
@@ -47,6 +47,7 @@ pub use mmd_records::{
     RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, ket_at, mmd_records,
     rank_at, rec_begin_at, record_bound, shells_len, tables_len,
 };
+pub use pack_lower::pack_lower;
 pub use packed_gather::{GatherTables, Gathered, gather_tables, packed_gather};
 pub use three_center_cubic::{three_center_cubic_class, three_center_cubic_stack};
 pub use three_center_derivative::{three_center_derivative_class, three_center_derivative_stack};
@@ -54,7 +55,6 @@ pub use three_center_gradient::{three_center_gradient_class, three_center_gradie
 pub use three_center_hessian::{three_center_hessian_class, three_center_hessian_stack};
 pub use three_center_spherical::three_center_spherical_class;
 pub use transpose_squares::transpose_squares;
-pub use unpack_lower::{pack_lower, unpack_lower};
 
 use fb_kernel_abi::Backend;
 

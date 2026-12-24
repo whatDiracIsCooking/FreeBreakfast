@@ -163,14 +163,7 @@ fn upload_metric(
     scratch: &Lease<'_>,
     staged: PinnedScratch<'_, f64>,
 ) -> Status {
-    upload_triangle(
-        streams,
-        scratch,
-        q,
-        &mut out.gpus,
-        staged,
-        |s, n, tri, dst| fb_integrals_sys::unpack_lower(s, n, tri, dst),
-    )
+    upload_triangle(streams, scratch, q, &mut out.gpus, staged)
 }
 
 /// `metric.npy`, one file for every GPU's copy, from (P|Q)'s host copy.

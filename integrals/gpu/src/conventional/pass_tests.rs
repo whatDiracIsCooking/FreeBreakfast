@@ -37,7 +37,8 @@ use std::path::Path;
 
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
-use fb_integrals_sys::{pack_lower, unpack_lower};
+use fb_core_gpu::launch::unpack_lower;
+use fb_integrals_sys::pack_lower;
 
 use super::pass::{pass, pass_layout};
 use super::pidx;

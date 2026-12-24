@@ -7,9 +7,10 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core::primitives::{triangle_len, unpack_lower};
 
-use crate::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use crate::device::{ForkStream, Stream, upload_each};
+use crate::budget::{DeviceBuf, Layout, Lease, PinnedScratch, Span};
+use crate::device::{ForkStream, upload_each};
 use crate::flow::StepStreams;
+use crate::launch;
 
 /// A host step's staging, one layout for `mem_budget`'s declaration and
 /// the body's carving: `len` doubles, the host end of its upload
@@ -107,13 +108,13 @@ pub fn upload(
 /// triangle in the step's device scratch (a [`staging`] of
 /// [`triangle_len`]`(n)` on each GPU) under one `Pending`, as [`upload`]'s,
 /// then written out as the full symmetric matrix into `dsts[gpu]` on the
-/// same stream there by `unpack`, the kernel a caller launches
-/// (`fb_integrals_sys::unpack_lower`), so no host unpack is on the path.
+/// same stream there ([`launch::unpack_lower`]), so no host unpack is on
+/// the path.
 /// On a host-backed plan each buffer's host memory takes the triangle and
 /// unpacks it in place ([`unpack_lower`]).
 ///
 /// # Errors
-/// An enqueue's failure, `unpack`'s; `InvalidConfig` for a GPU of `dsts`
+/// An enqueue's failure, the unpack's launch's; `InvalidConfig` for a GPU of `dsts`
 /// the step has no stream on whose buffer is not host-backed, or one with
 /// no stream after one with a stream.
 #[debug_requires(le!(triangle_len(n), staged.len()), "staged holds the triangle")]
@@ -123,7 +124,6 @@ pub fn upload_triangle(
     n: usize,
     dsts: &mut [DeviceBuf<f64>],
     staged: PinnedScratch<'_, f64>,
-    unpack: impl Fn(&Stream, usize, &DeviceScratch<'_, f64>, &mut DeviceBuf<f64>) -> Status,
 ) -> Status {
     let len = triangle_len(n);
     let (hosts, devices) = by_stream(streams, dsts)?;
@@ -140,7 +140,7 @@ pub fn upload_triangle(
         triangles.iter_mut().map(|(s, tri, _)| (*s, tri)),
     )?);
     for (s, tri, dst) in &mut triangles {
-        unpack(s.stream(), n, tri, dst)?;
+        launch::unpack_lower(s.stream(), n, tri, *dst)?;
     }
     Ok(())
 }

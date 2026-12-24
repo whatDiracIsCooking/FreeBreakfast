@@ -126,9 +126,8 @@ fn allocation_child() {
 /// A launch the seam refuses is the caller's `Err`, the launch
 /// wrapper's refusal naming the kernel, and the launch is never made:
 /// the closure that would have enqueued it does not run. The launch is a
-/// stand-in, `launch_status` called as a binding crate's safe wrapper
-/// calls it, since this crate launches no kernel of its own; no device
-/// is touched. Catches a launch whose status the seam does not reach (the
+/// stand-in, `launch_status` called as a safe wrapper calls it, so no
+/// device is touched. Catches a launch whose status the seam does not reach (the
 /// `launch_status` every kernel binding calls), or one made although
 /// its fault stood in for it.
 #[test]

@@ -269,7 +269,7 @@ holding `unsafe` may become a module of a neighbour
 ([`testing.md`](testing.md), "Selection: the workspace graph is the
 selection graph"). The list is in two tiers:
 
-- **Core:** `fb-core::log`, `fb-core-gpu::device`, `fb-core-gpu::budget`, `fb-core-gpu::bindings`.
+- **Core:** `fb-core::log`, `fb-core-gpu::device`, `fb-core-gpu::budget`, `fb-core-gpu::bindings`, `fb-core-gpu::launch`.
 - **Bindings:** `fb-integrals-sys`, `fb-localization-sys`, `fb-recipes::bindings`, `fb-recipes::launch`, `fb-mp2::bindings`, `fb-mp2::launch`, `fb-ci::bindings`, `fb-ci::launch`, `fb-cc::bindings`, `fb-cc::launch`.
 
 What each listed crate or module holds is its crate's doc. A method crate
