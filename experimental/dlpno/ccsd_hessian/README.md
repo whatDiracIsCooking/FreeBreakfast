@@ -53,7 +53,7 @@ line until its issue lands; then it has its own code, its test and its
 | `ring` | the ring terms' tangent, the couplings and a pair's parts | exact stencils, seeded, the linear and the quadratic part apart and together | #6584 |
 | `ring_adjoint` | the tangent of the ring terms backwards | the same, of `ring_term_adjoint` and `parts_adjoint` | #6585 |
 | `singles` | the singles residual, tangent and reverse tangent | exact stencils, seeded, each step and the two composed | #6586 |
-| `energy` | the tangents of the strong pairs' energy partials, and of the weak pairs' amplitudes and multipliers | an exact stencil for the first, four-point differences for the second, seeded | #6587 |
+| `energy` | the tangents of the strong pairs' energy partials, and of the weak pairs' amplitudes and multipliers | an exact stencil for the first, a six-point difference for the second, seeded | #6587 |
 | `crude` | the dropped pairs' energy derivative to first order | four-point differences of `crude_adjoint`; zeros with no pair dropped | #6589 |
 | `residual` | the whole residual's tangent, and its transpose's | four-point differences of `Equations::residual` and `residual::Point`, seeded, input by input | #6590 |
 | `orbital_stage` | the orbital stage to first order, the three transformations | differences over displaced SCFs; the pairing with the adjoint | #6591 |
