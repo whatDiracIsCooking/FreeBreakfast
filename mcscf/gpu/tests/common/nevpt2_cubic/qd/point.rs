@@ -1,11 +1,15 @@
-//! The NEVPT2 cubic harness's SA-3 QD point at fixed unequal weights
+//! The NEVPT2 cubic harness's SA-3 QD points at fixed weights
 //! (`docs/nevpt2_cubic.md`, "A QD state", "The one parametrization at
-//! third order"), the one every `qd_unequal_*` set reads.
+//! third order"): the unequal one every `qd_unequal_*` set reads and the
+//! equal one every `qd_equal_*` set reads.
 //!
 //! - **The case**: [`H2CO`], the skew H₂CO of `qd_nevpt2.json`, C₁,
 //!   CAS(4,3), the SA-3 at [`UNEQUAL`], `casscf_nac.json`'s
 //!   `h2co_skew_ccpvdz_sa3_unequal`'s weights, every pair rotating (Θ a
-//!   pair each, no equal-weight θ).
+//!   pair each, no equal-weight θ), or at [`EQUAL`], every pair an equal
+//!   one: no Θ, θ_sr the CP columns' rotation of each pair (`qd_tangents`'
+//!   block over the diagonal E_r − E_s, in ċ_r = ξ_r + Σ_s θ_sr c_s), and
+//!   ζ_sr each pair's multiplier.
 //! - **The point** ([`Point::on`]): the SA-3 DF-CASSCF solved in the run
 //!   from the case's committed start by [`water::Sa`] at the weights to
 //!   [`water::SA_POINT_TOL_GRAD`], the roots the solver's own lowest, the
@@ -66,6 +70,8 @@ use super::super::point::{Case, H2CO, Inputs, PC_FLOOR};
 
 /// The fixed unequal weights.
 pub const UNEQUAL: [f64; 3] = [0.5, 0.3, 0.2];
+/// The fixed equal weights.
+pub const EQUAL: [f64; 3] = [1.0 / 3.0; 3];
 /// The contractions, in the order [`Point::qd`] holds them.
 pub const CONTRACTIONS: [Contraction; 2] = [Contraction::Sc, Contraction::Pc];
 
@@ -189,6 +195,14 @@ impl Point {
     /// [`Point::on`]'s.
     pub fn unequal() -> Point {
         Point::on(&H2CO, &UNEQUAL)
+    }
+
+    /// The point at [`H2CO`] and [`EQUAL`].
+    ///
+    /// # Panics
+    /// [`Point::on`]'s.
+    pub fn equal() -> Point {
+        Point::on(&H2CO, &EQUAL)
     }
 
     /// The `3 n_atom` Cartesian coordinates.

@@ -77,14 +77,14 @@ use common::water::{self, Contraction};
 const SET: &str = "qd_unequal_point";
 /// The difference's step, bohr, and its directions' seeds: the one-root
 /// point's.
-const H: f64 = 1.0 / 8192.0;
-const DIRECTIONS: [u64; 2] = [52_080, 52_081];
+pub(crate) const H: f64 = 1.0 / 8192.0;
+pub(crate) const DIRECTIONS: [u64; 2] = [52_080, 52_081];
 /// The guard's projections' seed.
-const WEIGHTS: u64 = 56_050;
+pub(crate) const WEIGHTS: u64 = 56_050;
 /// Each block of t_d against the difference, of its largest element.
-const BAR: f64 = 1e-7;
+pub(crate) const BAR: f64 = 1e-7;
 /// The inputs at R₀ against the point's, of each block's largest.
-const ZERO: f64 = 1e-12;
+pub(crate) const ZERO: f64 = 1e-12;
 /// The guard's bars by name: the point's, then each contraction's
 /// ([`QD_BARS`]) under its prefix.
 const BARS: [(&str, f64); 5] = [
@@ -111,16 +111,16 @@ const QD_BARS: [(&str, f64); 7] = [
 /// directions' seeds: κ's at the seed, ċ's coordinate weights at the
 /// seed + 1.
 const STEP: f64 = 0.000_061_035_156_25;
-const PARAMETERS: [u64; 2] = [56_060, 56_062];
+pub(crate) const PARAMETERS: [u64; 2] = [56_060, 56_062];
 /// L's derivative along a parameter direction, of the source's norm.
-const STATIONARY: f64 = 1e-7;
+pub(crate) const STATIONARY: f64 = 1e-7;
 /// L at the point against E_P, Eh: the multipliers' terms at the SA
 /// solve's ‖g_SA‖ and the roots' residuals, under the Z-vector's
 /// tolerance.
-const AT_E_P: f64 = water::TOLERANCE;
+pub(crate) const AT_E_P: f64 = water::TOLERANCE;
 
 /// Every bar by name.
-fn bars() -> Vec<(String, f64)> {
+pub(crate) fn bars() -> Vec<(String, f64)> {
     let mut all: Vec<(String, f64)> = BARS.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect();
     for c in CONTRACTIONS {
         all.extend(QD_BARS.iter().map(|(k, v)| (format!("{}_{k}", key(c)), *v)));
@@ -129,7 +129,7 @@ fn bars() -> Vec<(String, f64)> {
 }
 
 /// The contraction's prefix.
-fn key(c: Contraction) -> &'static str {
+pub(crate) fn key(c: Contraction) -> &'static str {
     match c {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
@@ -137,7 +137,7 @@ fn key(c: Contraction) -> &'static str {
 }
 
 /// The guard's values at the point.
-fn guard(p: &Point) -> BTreeMap<String, Vec<f64>> {
+pub(crate) fn guard(p: &Point) -> BTreeMap<String, Vec<f64>> {
     let t = &p.tangents;
     let n3 = p.coordinates();
     let mut projections = Vec::new();
@@ -186,7 +186,7 @@ fn guard(p: &Point) -> BTreeMap<String, Vec<f64>> {
 /// of unit Frobenius norm over every pair, and ċ the roots' part of x^u,
 /// u `seed + 1`'s coordinate weights, of unit norm: a seeded combination
 /// of the CP columns' root tangents, singlets that turn every pair.
-fn parameter(p: &Point, seed: u64) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn parameter(p: &Point, seed: u64) -> (Vec<f64>, Vec<f64>) {
     let m = p.water.n_mo;
     let v = fd::direction(seed, m * m);
     let mut k = vec![0.0; m * m];
@@ -206,7 +206,11 @@ fn parameter(p: &Point, seed: u64) -> (Vec<f64>, Vec<f64>) {
 
 /// The point moved by `t` along `(kappa, c_dot)`: C₀ e^{t κ} and
 /// e^{t 𝒦} over the roots (`turned`).
-fn moved_by(p: &Point, (kappa, c_dot): (&[f64], &[f64]), t: f64) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn moved_by(
+    p: &Point,
+    (kappa, c_dot): (&[f64], &[f64]),
+    t: f64,
+) -> (Vec<f64>, Vec<f64>) {
     let (m, n) = (p.water.n_mo, p.water.c.len() / p.water.n_mo);
     let scaled: Vec<f64> = c_dot.iter().map(|x| t * x).collect();
     (
@@ -218,7 +222,7 @@ fn moved_by(p: &Point, (kappa, c_dot): (&[f64], &[f64]), t: f64) -> (Vec<f64>, V
 /// h_MO, B_MO's rows p ≤ q (B_Q is symmetric in its orbital pair, so they
 /// are the whole of it, and the committed difference fits the hook's cap)
 /// and the roots, one after the other.
-fn stacked(h: &[f64], b: &[f64], c: &[f64]) -> Vec<f64> {
+pub(crate) fn stacked(h: &[f64], b: &[f64], c: &[f64]) -> Vec<f64> {
     let m = h.len().isqrt();
     let q = b.len() / h.len();
     let rows = (0..m).flat_map(|p| (p..m).map(move |r| p * m + r));
@@ -231,13 +235,13 @@ fn stacked(h: &[f64], b: &[f64], c: &[f64]) -> Vec<f64> {
 }
 
 /// The stacked blocks' lengths at `n_mo²` h and `n_aux n_mo²` B.
-fn lens(h: usize, b: usize, c: usize) -> [usize; 3] {
+pub(crate) fn lens(h: usize, b: usize, c: usize) -> [usize; 3] {
     let m = h.isqrt();
     [h, b / h * m * (m + 1) / 2, c]
 }
 
 /// The five-point central difference of the inputs along (d, x^d).
-fn difference(p: &Point, d: &[f64]) -> Vec<f64> {
+pub(crate) fn difference(p: &Point, d: &[f64]) -> Vec<f64> {
     let x = p.along(d);
     let mut out: Vec<f64> = Vec::new();
     for (o, weight) in [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)] {
@@ -266,7 +270,7 @@ fn point() -> Point {
 }
 
 /// Each block of `t` against `want`, of its largest element.
-fn blocks(t: &[f64], want: &[f64], lens: [usize; 3]) -> [f64; 3] {
+pub(crate) fn blocks(t: &[f64], want: &[f64], lens: [usize; 3]) -> [f64; 3] {
     let mut at = 0;
     lens.map(|len| {
         let (t, w) = (&t[at..at + len], &want[at..at + len]);
