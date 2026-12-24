@@ -1284,8 +1284,8 @@ moves added is a difference of `Q t Qᵀ`.
 
 and C_K's the same, `I^v = (μν|K)^v` from `mp2_hessian::geometry`. An element
 outside a map has no first-order value. Backwards, "The two new
-transformations" is linear in each of `X̄`, `I_K` and the coefficients, and
-one is replaced at a time. `orbital_stage` is `mp2_hessian::orbital_stage`
+transformations" is linear in each of `X̄` and `I_K`, one replaced at a time,
+and in the coefficients `C̄` is linear and Γ quadratic, as J is. `orbital_stage` is `mp2_hessian::orbital_stage`
 and these two; `orbitals_adjoint` adds all three transformations' `C̄_loc^v`,
 `P̃̄^v` and `Γ^v` before the projector and the localization, each met once.
 
