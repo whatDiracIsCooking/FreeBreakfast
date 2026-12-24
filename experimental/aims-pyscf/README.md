@@ -119,6 +119,16 @@ most, the cold RHF at 1e-12, one thread. Why each is tighter than PySCF's:
   call left (4.4e-7, then 1.1e-4, and exactly 6.4e-5, 2.0e-4 and 9.9e-5
   before the fix; 2.7e-11 in one exact step after it). The cap and the
   tolerance are unchanged.
+- **The orbital step cap is held once the energy has settled**
+  (`_hold_step_cap`, #6214). PySCF's `max_stepsize_scheduler` multiplies
+  its cap on an orbital step by 0.3 after every macro iteration whose
+  energy did not fall by more than `conv_tol`, against a rise. Where the
+  averaged energy is soft, the energy settles to `conv_tol` long before
+  the gradient reaches `conv_tol_grad`, and the cap then shrinks under
+  the step still to take: the CASSCF stands still to its iteration cap
+  ("Sample 8's stall"). A change within `conv_tol` now leaves the cap
+  where it is; a larger rise shrinks it as before. No tolerance and no
+  iteration cap changed.
 - With PySCF's default `ah_start_tol` (2.5) the orbital gradient stalled at
   4e-7 to 7e-7 at some geometries and the run hit its cap; at 1e-4 they
   converged in 5. Below about 5e-8 it stalls whatever the settings (a step
@@ -795,10 +805,9 @@ of the S0 Hessian.
   537 evaluations; S0 2.3e-4 at t = 400. Sample 9: 7 children, the first
   joining at t = 310, 8 TBFs, 293 evaluations, 1031 s after its resume;
   S0 0.411 at t = 400.
-- Sample 8 stopped at t = 380: the back-propagation of a child made
-  there hit the CASSCF's iteration cap, its cold retry too
-  (`NotConverged` after 101 iterations), and resuming it stopped at the
-  same place. Its points to t = 280 count in the average.
+- Sample 8 stopped at a back-propagation from t = 380, and its points to
+  t = 280 count in the average. That was a stall of PySCF's CASSCF, since
+  fixed: "Sample 8's stall".
 
 `aims average examples/ethylene-runs`, every 50 a.u.:
 
@@ -808,6 +817,53 @@ of the S0 Hessian.
 | 300 | 9 | 0.000000 ± 0.000000 | 1.000000 ± 0.000000 |
 | 350 | 9 | 0.000022 ± 0.000022 | 0.999978 ± 0.000022 |
 | 400 | 9 | 0.0457 ± 0.0457 | 0.9543 ± 0.0457 |
+
+**Sample 8's stall** (#6214; 2026-12-24, this container shared with other
+work, 2 PySCF threads): on `main` with #5598's fix the sample stopped
+where it had, so the cause was not #5598's. Every call was captured as it
+was made: the child of t = 380, propagated back from there on S0, was
+refused at t = 290, warm and then cold, each after its 100 macro
+iterations. What was wrong there is the solver, not the states:
+
+- **One solution, and it is smooth.** The averaged energy's least
+  curvature over the joint orbital and CI variables (beside its two zero
+  modes, and one negative one that turns S1 toward S0 alone, which breaks
+  the two states' orthogonality) falls along the back-propagation:
+
+  | t (a.u.) | 380 | 360 | 340 | 320 | 310 | 300 | 290 |
+  |---|---|---|---|---|---|---|---|
+  | least curvature | 0.088 | 0.094 | 0.089 | 0.057 | 0.035 | 0.0102 | 0.0075 |
+  | macro iterations, warm | 2 | 5 | 5 | 5 | 7 | 28 | refused |
+
+  It stays positive: a minimum. At t = 290 the soft mode mixes the third
+  singlet into S1 with an orbital rotation. Orbitals and CI vectors kicked along
+  it by ±0.1, ±0.3 and ±0.6 (up to 6.7e-3 hartree up) all returned to the
+  same averaged energy within 3e-13 hartree, and the warm and cold
+  starts meet (the test below), so no second solution was found to cross
+  here. S0 is at −77.93834747 and S1 at
+  −77.72295579 hartree, 0.215 apart.
+- **The stall.** The soft mode makes |g| fall only 9% a macro iteration.
+  The energy's fall passes under `conv_tol` (1e-10) near iteration 29,
+  with |g| at 9e-6, and from there PySCF's scheduler cut the step cap by
+  0.3 each time: 2e-2 to 3.5e-8 by iteration 40, under the step still to
+  take, and |g| stood at 2.4e-6 to the end.
+- **Fixed** by holding the cap ("Settings"): the same call converges in
+  44 iterations warm and 43 cold, at the existing tolerances.
+- **The test**, `sample_8::the_refused_call_converges_warm_and_cold`: the
+  captured geometry, warm from the carried geometry's own point and cold,
+  with no cold retry and the same energies within 1e-8 hartree. Before
+  the fix it fails with `NotConverged { iterations: 101 }`.
+
+**The run now reaches its readout, t = 400**: 16 TBFs from 15 children (8
+spawns refused), 615 evaluations, no cold retry, S0 2.4e-4, norm drift
+6.1e-5 against its bound 3.7e-3. It ran from the start in pieces under 30
+minutes with `every = 1`: to t = 280 on the code before the fix, which no
+call to there needed, and from that checkpoint with the fix, 28 and 23
+minutes for the last 120 a.u. The table above is the ensemble as it was
+run, before the fix.
+
+To rerun it: `aims run examples/ethylene.toml --index 8`, then with
+`--resume` after a stop.
 
 Ten femtoseconds is the start of ethylene's S1 dynamics, not its decay:
 the transfer is one sample's (sample 9), so the standard error is the
@@ -838,7 +894,7 @@ driver, unchanged.
   idempotent: done samples skipped, stopped ones resumed. Its `wall` is
   the last process's.
 - **The average is per point over the runs that reached it**, so a run
-  that stopped early (sample 8) still counts until it stopped, and the
+  that stopped early (as sample 8 did) still counts until it stopped, and the
   `runs` column says how many entered each point.
 - **2 PySCF threads per run, 2 runs at a time** on the 4 cores: "Spawning
   on ethylene" found a call slower at 4 threads than at 2 on this box.
@@ -979,9 +1035,9 @@ PySCF run at a time):
   (the negative substep), refused at its floor `dt / 8` by `SaCasscf`'s
   `NotConverged` after its cold retry. It does **not** pass t = 380; its
   points reach t = 280, as the unrefined run's did. Refinement to
-  `dt / 8` does not mend this stall; whether it is the one #5598 is
-  about (a run-to-run `NotConverged` in a back-propagation) was not
-  established here.
+  `dt / 8` does not mend this stall. It was the CASSCF's, not the
+  step's, and is fixed since (#6214, "Sample 8's stall"); this refined
+  run was not repeated.
 
 **Decisions** (#5426):
 

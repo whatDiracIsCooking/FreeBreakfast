@@ -44,6 +44,29 @@ def _start(mol, symbols, basis, start, carry):
     return c0 @ (v * w**-0.5) @ v.T
 
 
+def _hold_step_cap(mc):
+    """Keeps PySCF's orbital step cap when the energy has settled (#6214).
+
+    PySCF's max_stepsize_scheduler multiplies the cap by 0.3 after each
+    macro iteration whose energy did not fall by more than conv_tol,
+    against a rise. Where the least curvature of the averaged energy is
+    small (7.5e-3 at #5191's sample 8), the energy settles to conv_tol while
+    the orbital gradient is still 1e-5 and falls 9% an iteration; the cap
+    then shrinks each time, under the step still to take (from 3.9e-7 to
+    3.5e-8 about iteration 40), and |g| stands at 2.4e-6 to the iteration
+    cap, warm or cold. A change within conv_tol is no rise: the cap stays,
+    and the same call converges in 43. A larger rise still shrinks it.
+    """
+    scheduler = mc.max_stepsize_scheduler
+
+    def held(envs):
+        if abs(envs["de"]) <= mc.conv_tol and "max_stepsize" in envs:
+            return envs["max_stepsize"]
+        return scheduler(envs)
+
+    mc.max_stepsize_scheduler = held
+
+
 def _ritz(mc, mo, ci, shape):
     """The CI vectors rotated among themselves to diagonalise H, and their energies.
 
@@ -250,6 +273,7 @@ def evaluate(
     mc.ah_start_tol = settings["ah_start_tol"]
     mc.ah_max_cycle = settings["ah_max_cycle"]
     mc.fcisolver.conv_tol = settings["ci_conv_tol"]
+    _hold_step_cap(mc)
     iterations = [0]
 
     def count(env):
