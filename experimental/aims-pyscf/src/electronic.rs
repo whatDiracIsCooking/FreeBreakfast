@@ -158,6 +158,7 @@ impl Electronic for SaCasscf {
             gradients,
             couplings: made.couplings,
             overlap,
+            potential: None,
         };
         Ok((point, made.converged))
     }

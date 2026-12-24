@@ -556,6 +556,50 @@ geometries have no reason to correspond.
   for a child, its own new ones, so that the norm, the populations and the
   next refusal read the whole `S`.
 
+## 8. A potential coupling between states (#6828)
+
+Toy §1 takes states that diagonalise `Ĥ_el(r)`. A backend may diagonalise it
+only inside blocks of states (two spins, or a spectator left diabatic). Then
+two states of one block have a `d_IJ` and no potential between them, and two
+of different blocks a potential
+
+```
+W_IJ(r) = ⟨φ_I(r)|Ĥ_el(r)|φ_J(r)⟩ = W_JI(r),        real, W_II = 0
+```
+
+(the diagonal is `E_I`), while their `d_IJ` is zero, or is left out if the
+blocks' states are not of fixed separate spaces. As the sum of two operators,
+the pair's element of `H` is the sum of two: the derivative one of toy §6 or
+§7, zero across blocks, and
+
+```
+H^W_ij = ⟨χ_i|W_{I_i I_j}|χ_j⟩
+```
+
+taken at zeroth order, as `E_I` is on one state (toy §5):
+
+| `Elements` | `H^W_ij` | exact for |
+|---|---|---|
+| `Centroid` | `S^χ_ij W_IJ(R_c)` | a constant `W`; a linear one at one momentum |
+| `Centres` | `S^χ_ij ½ [W_IJ(R_i) + W_IJ(R_j)]` | a constant `W`; a linear one at one momentum and equal widths |
+| `Quadrature(n)` | `Σ_k W_k W_IJ(r_k)` | a linear `W` at one momentum; else to the rule's error in `e^{iωt}` |
+
+For a linear `W = w_0 + w·r` the integral is `w_0 S^χ_ij + S^χ_ij w·z`, `z` the
+pair's complex centre (toy §2). `R_c` is its real part, so the centroid
+leaves out `i S^χ_ij Σ_k w_k ΔP_k/2c_k`: the price of a real geometry, and
+zero at one momentum. No gradient of `W` is asked for.
+
+- **Hermitian:** `H^W_ji = (H^W_ij)*`, as `W` is real and symmetric and `R_c`,
+  the mean and the nodes are the pair's.
+- **`S` and `Ṡ` gain nothing.** The states stay orthogonal at each r, and `W`
+  moves none of them.
+- **Signs.** `W_IJ` changes with the sign of either state, as `d_IJ` does, and
+  is put in the bra's convention by the same overlaps (toy §6).
+- **The motion** is still on `E_I`: a potential exerts no force on a TBF.
+- **Mode `Crude`** has no such element. Its rows (§1) expand `Ĥ_el` to first
+  order about a centre, and the potential's row would need `∇W`; at zeroth order
+  beside first it would be neither form. It is refused.
+
 ## Literature
 
 - D. V. Makhov, W. J. Glover, T. J. Martínez and D. V. Shalashilin, "Ab

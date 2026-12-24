@@ -502,15 +502,20 @@ impl<C> Field<C> for Refusal {
     }
 }
 
-/// A struct written as its fields, each by name.
+/// A struct written as its fields, each by name; those after a `;` are
+/// options a checkpoint written before them does not have.
 macro_rules! fields {
-    ($t:ty { $($f:ident),* }) => {
+    ($t:ty { $($f:ident),* $(; $($o:ident),*)? }) => {
         impl<C> Field<C> for $t {
             fn put(&self, w: &mut Writer<'_, C>) {
                 $(w.field(stringify!($f), &self.$f);)*
+                $($(w.field(stringify!($o), &self.$o);)*)?
             }
             fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
-                Ok(Self { $($f: r.field(stringify!($f))?),* })
+                Ok(Self {
+                    $($f: r.field(stringify!($f))?,)*
+                    $($($o: r.optional(stringify!($o))?.flatten(),)*)?
+                })
             }
         }
     };
@@ -525,7 +530,8 @@ fields!(Point {
     energies,
     gradients,
     couplings,
-    overlap
+    overlap;
+    potential
 });
 fields!(Spawning {
     threshold,
@@ -649,15 +655,19 @@ impl<C> Field<C> for ChaCha8Rng {
     }
 }
 
-/// A struct written as its fields, by name, some of them the backend's `C`.
+/// [`fields`] of a struct some of whose fields are the backend's `C`.
 macro_rules! carrying {
-    ($t:ident { $($f:ident),* }) => {
+    ($t:ident { $($f:ident),* $(; $($o:ident),*)? }) => {
         impl<C> Field<C> for $t<C> {
             fn put(&self, w: &mut Writer<'_, C>) {
                 $(w.field(stringify!($f), &self.$f);)*
+                $($(w.field(stringify!($o), &self.$o);)*)?
             }
             fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
-                Ok($t { $($f: r.field(stringify!($f))?),* })
+                Ok($t {
+                    $($f: r.field(stringify!($f))?,)*
+                    $($($o: r.optional(stringify!($o))?.flatten(),)*)?
+                })
             }
         }
     };
@@ -720,7 +730,8 @@ carrying!(Pieces {
     largest_coupling,
     quad,
     centroids,
-    screened
+    screened;
+    potential
 });
 
 impl<C> Field<C> for basis::Centroid<C> {
@@ -730,6 +741,7 @@ impl<C> Field<C> for basis::Centroid<C> {
         w.carried(&self.carried);
         w.field("signs", &self.signs);
         w.field("value", &self.value);
+        w.field("potential", &self.potential);
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         let geometry = r.field("geometry")?;
@@ -739,6 +751,7 @@ impl<C> Field<C> for basis::Centroid<C> {
             carried,
             signs: r.field("signs")?,
             value: r.field("value")?,
+            potential: r.optional("potential")?.flatten(),
         })
     }
 }
@@ -857,6 +870,29 @@ mod tests {
             ((3usize, 1usize), vec![1.0]),
             ((0, 2), vec![]),
         ]));
+    }
+
+    /// A point with a potential reads back, and one written before points had
+    /// any reads as one without.
+    #[test]
+    fn a_points_potential_is_an_option_to_the_reader() {
+        let mut point = Point {
+            energies: vec![0.5, -0.25],
+            gradients: vec![Some(vec![1.0]), None],
+            couplings: vec![],
+            overlap: None,
+            potential: Some(vec![vec![0.0, 0.1], vec![0.1, 0.0]]),
+        };
+        trip(point.clone());
+        point.potential = None;
+        let none = |_: &()| vec![];
+        let mut w = Writer::new(&none);
+        w.field("value", &point);
+        let body = w.finish();
+        let before = body.strip_suffix("\npotential -").unwrap();
+        let unit = |_: &[u8]| Ok(());
+        let back: Point = Reader::new(before, &unit).field("value").unwrap();
+        assert_eq!(back, point);
     }
 
     /// A field out of place is refused by its name.

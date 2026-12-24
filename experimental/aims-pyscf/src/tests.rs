@@ -329,7 +329,7 @@ mod through_the_trait {
             let want = aims::Want {
                 gradients: vec![0, 1],
                 couplings: vec![(0, 1)],
-                overlap: false,
+                ..aims::Want::default()
             };
             let before = calls(&s);
             let (centre, carried) = s.evaluate(&x, &want, None).unwrap();
