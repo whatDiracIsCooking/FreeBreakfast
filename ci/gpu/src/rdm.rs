@@ -55,7 +55,13 @@
 //! ([`fb_ci_rdm_gather_d`](crate::fb_ci_rdm_gather_d) over the space's
 //! rows), and a target outside the space reads zero. The assembly and the
 //! conventions are unchanged, and [`scratch_len`] is over the extended
-//! space's rows. The symmetric layout is not over a space.
+//! space's rows. The symmetric layout is not over a space. [`trans_rdm3`]
+//! takes a space the same way, Φ, R and L2 over the extended space's rows
+//! and dm1 over the space's: ⟨I|E E E|J⟩ is a sum through the K one hop
+//! from the ket and the J one hop from the bra, both in it. [`rdm3`] and
+//! [`trans_rdm3_f3`] refuse one, an f3 being four generators, two past the
+//! space on a side, more than one hole and electron hold; so do the
+//! adjoints, which are not built over a space.
 //!
 //! **[`Layout::Symmetric`] halves the gather and the syrk.** For a vector
 //! symmetric under the swap of the two strings, over one set for both

@@ -120,19 +120,24 @@ fb_launch_status fb_ci_rdm3_gather(wwr_stream stream, bool folded, bool wedge, i
 /// mirror's row is its own times sigma. The one-hop gathers' rows
 /// (fb_ci_rdm3_gather_b's W through Phi~ = Phi consume^T, and
 /// fb_ci_rdm3_gather_l2's L2). One warp a determinant, each element's sum in
-/// link order; a link outside its set or the orbitals is skipped.
+/// link order; a link outside its set or the orbitals is skipped. With a
+/// space (sigma/sigma.h's fb_ci_space; NULL the plain layouts above), J runs
+/// over its row space's rows, row_dimension x n^2, each placed by its block,
+/// and c is over its read space, an I it does not hold read as zero.
 /// alpha_links holds n_alpha alpha_per words and beta_links n_beta beta_per;
 /// every pointer is a device pointer, and phi overlaps none of the others.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
 /// or past 16, an n_alpha or n_beta below 1, folded over n_alpha other than
-/// n_beta, n_alpha n_beta past INT32_MAX, a negative alpha_per or beta_per,
-/// or a null pointer; otherwise the launch's status. Launch errors only: a
-/// fault inside the kernel surfaces at the next synchronization.
+/// n_beta, or over a space, a space whose tables are absent or whose counts
+/// are out of range, n_alpha n_beta past INT32_MAX, a negative alpha_per or
+/// beta_per, or a null pointer; otherwise the launch's status. Launch errors
+/// only: a fault inside the kernel surfaces at the next synchronization.
 fb_launch_status fb_ci_rdm3_gather_phi(wwr_stream stream, bool folded, int32_t n, int32_t n_alpha,
                                        int32_t n_beta, const uint64_t *alpha_links,
                                        int32_t alpha_per, const uint64_t *beta_links,
-                                       int32_t beta_per, const double *c, double *phi);
+                                       int32_t beta_per, const fb_ci_space *space, const double *c,
+                                       double *phi);
 
 /// One set's pair index, on stream: index[string n^2 + p n + q] = s (J + 1)
 /// for the string's link a+_p a_q |string> = s |J>, and 0 where it has none,
@@ -166,21 +171,26 @@ fb_launch_status fb_ci_rdm3_pair_index(wwr_stream stream, int32_t n, int32_t cou
 /// (fb_ci_rdm3_gather_phi's folded Phi through the consume), a J below the
 /// triangle read at its mirror's row times sigma. One warp a column, each
 /// element's sum in link order;
-/// a link outside its set or the orbitals is skipped. alpha_links holds
-/// n_alpha alpha_per words and beta_links n_beta beta_per; every pointer is a
-/// device pointer, and b overlaps none of the others.
+/// a link outside its set or the orbitals is skipped. With a space, R alone
+/// at parity 0: K runs over its row space's rows, each placed by its block,
+/// and c is over its read space, a J it does not hold read as zero.
+/// alpha_links holds n_alpha alpha_per words and beta_links n_beta
+/// beta_per; every pointer is a device pointer, and b overlaps none of the
+/// others.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
 /// or past 16, an n_alpha or n_beta below 1, a parity other than -1, 0 or 1,
-/// a fold over n_alpha other than n_beta, a negative alpha_per, beta_per,
-/// begin or width, columns that end past the vector's, or a null pointer
-/// (phi_tilde's only with with_w); nothing for no width; otherwise the
-/// launch's status. Launch errors only.
+/// a fold over n_alpha other than n_beta, a space with with_w or a fold, or
+/// whose tables are absent or whose counts are out of range, a negative
+/// alpha_per, beta_per, begin or width, columns that end past the vector's
+/// (the row space's), or a null pointer (phi_tilde's only with with_w);
+/// nothing for no width; otherwise the launch's status. Launch errors only.
 fb_launch_status fb_ci_rdm3_gather_b(wwr_stream stream, int32_t parity, bool with_w, int32_t n,
                                      int32_t n_alpha, int32_t n_beta, const uint64_t *alpha_links,
                                      int32_t alpha_per, const uint64_t *beta_links,
-                                     int32_t beta_per, int32_t begin, int32_t width,
-                                     const double *c, const double *phi_tilde, double *b);
+                                     int32_t beta_per, const fb_ci_space *space, int32_t begin,
+                                     int32_t width, const double *c, const double *phi_tilde,
+                                     double *b);
 
 /// The one-hop L2 of columns begin to begin + width - 1, on stream, in
 /// doubles: with wedge, over the pair wedge's rows alone,
@@ -195,18 +205,22 @@ fb_launch_status fb_ci_rdm3_gather_b(wwr_stream stream, int32_t parity, bool wit
 /// n_alpha x n^2 and n_beta x n^2; an entry naming no string of its set is
 /// none. parity folds as fb_ci_rdm3_gather_b's, each off-diagonal row scaled
 /// by sqrt(2), phi the folded Phi read as its phi_tilde is. One thread an
-/// element, written once. Every pointer is a device pointer, and l2
-/// overlaps none of the others.
+/// element, written once. With a space, at parity 0, K runs over its row
+/// space's rows, each placed by its block, and phi is over its read space,
+/// a J it does not hold read as zero. Every pointer is a device pointer, and
+/// l2 overlaps none of the others.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
 /// or past 16, an n_alpha or n_beta below 1, a parity other than -1, 0 or 1,
-/// a fold over n_alpha other than n_beta, a negative begin or width, columns
-/// that end past the vector's, or a null pointer; nothing for no width;
-/// otherwise the launch's status. Launch errors only.
+/// a fold over n_alpha other than n_beta, a space with a fold, or whose
+/// tables are absent or whose counts are out of range, a negative begin or
+/// width, columns that end past the vector's (the row space's), or a null
+/// pointer; nothing for no width; otherwise the launch's status. Launch
+/// errors only.
 fb_launch_status fb_ci_rdm3_gather_l2(wwr_stream stream, int32_t parity, bool wedge, int32_t n,
                                       int32_t n_alpha, int32_t n_beta, const double *alpha_index,
-                                      const double *beta_index, int32_t begin, int32_t width,
-                                      const double *phi, double *l2);
+                                      const double *beta_index, const fb_ci_space *space,
+                                      int32_t begin, int32_t width, const double *phi, double *l2);
 
 /// The n^6 tensor x, row-major and overwritten, of tensor `tensor` (0 to
 /// tensors - 1) of the one-hop digest's Out, on stream, in doubles: out is
