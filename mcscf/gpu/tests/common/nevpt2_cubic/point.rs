@@ -76,15 +76,15 @@ pub struct Case {
     pub start: &'static str,
     pub bases: (&'static str, &'static str),
     /// The two sets' documents under the repository's `data/`.
-    documents: (&'static str, &'static str),
+    pub(super) documents: (&'static str, &'static str),
     /// The geometry under `tests/data/` (Å), its charge and multiplicity.
-    geometry: (&'static str, i32, i32),
+    pub(super) geometry: (&'static str, i32, i32),
     /// The core and active orbitals, and the active electrons of each spin.
-    space: (usize, usize),
-    electrons: (usize, usize),
+    pub(super) space: (usize, usize),
+    pub(super) electrons: (usize, usize),
     /// Whether the start's active orbitals are turned into σ's irreps
     /// ([`Case::water`]): a Cs point whose active space holds both.
-    adapted: bool,
+    pub(super) adapted: bool,
 }
 
 /// The module's case, the default.
