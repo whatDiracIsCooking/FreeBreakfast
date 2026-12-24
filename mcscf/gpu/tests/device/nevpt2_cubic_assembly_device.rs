@@ -155,7 +155,7 @@ pub(crate) fn assembly(p: &Point) -> Assembly {
         (m, nc, a),
         &half,
         &p.multipliers.z_o,
-        (&p.root, (&sets.0, &sets.1)),
+        (&p.root, &[1.0], (&sets.0, &sets.1)),
     );
     let (_, zx) = read(&format!("responses_zx_{tag}.npy"));
     let lambda = &zx[..n * size];

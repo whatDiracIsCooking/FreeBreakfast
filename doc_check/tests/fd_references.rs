@@ -755,6 +755,12 @@ const EXEMPT: &[(&str, &str, &str)] = &[
         "eigenvalues",
         "a Jacobi rotation's angle, cot 2θ = (a_qq − a_pp) / (2 a_pq), no difference",
     ),
+    (
+        "mcscf/gpu/tests/device/nevpt2_cubic_frame_multipliers_device.rs",
+        "over_a_state_average_the_frame_is_the_difference_of_e_sa",
+        "a difference at one point at seeded inputs: E_SA at seeded roots along two orbital \
+         lines, eight evaluations in one plan at the unequal QD point, seconds (#6905)",
+    ),
 ];
 
 /// Each division of `code` ([`code_only`]) shaped like a difference, by

@@ -173,6 +173,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             (&s.dims, n_atom),
             (m, w.n_core, a),
             &sets,
+            &[1.0],
             n_atom,
         )?;
         budget.scratch(0, Kind::Device, device.bytes());
