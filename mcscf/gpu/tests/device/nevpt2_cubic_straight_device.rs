@@ -59,18 +59,18 @@ pub(crate) const SEEDS: [u64; 3] = [52_270, 52_271, 52_272];
 /// The triples, as indices into [`SEEDS`].
 pub(crate) const TRIPLES: [[usize; 3]; 3] = [[0, 0, 0], [0, 0, 1], [0, 1, 2]];
 /// The product's share of the bar, of the set's largest |R|.
-const PRODUCT: f64 = 1e-7;
+pub(crate) const PRODUCT: f64 = 1e-7;
 /// SC's lines across h_MO's blocks, of their largest |ḣ|: the
 /// tangents' own 1e-10 solve.
 const SYMMETRIC: f64 = 1e-10;
 /// The ladder's ratio, 4 within a fifth.
 const RATIO: (f64, f64) = (4.0, 0.8);
 /// A row's columns.
-const COLUMNS: [&str; 6] = ["value", "error", "ratio", "d_h", "d_2h", "d_4h"];
+pub(crate) const COLUMNS: [&str; 6] = ["value", "error", "ratio", "d_h", "d_2h", "d_4h"];
 /// The guard's bars by name.
 const BARS: [(&str, f64); 2] = [("e_corr_pc", 1e-9), ("e_corr_sc", 1e-9)];
 
-fn name(c: Contraction) -> &'static str {
+pub(crate) fn name(c: Contraction) -> &'static str {
     match c {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
@@ -162,7 +162,7 @@ fn guard(sc: &Point, pc: &Point) -> BTreeMap<String, Vec<f64>> {
 }
 
 /// The committed rows of `c`'s array in the set `<prefix>straight`.
-fn rows(prefix: &str, c: Contraction) -> Vec<Third> {
+pub(crate) fn rows(prefix: &str, c: Contraction) -> Vec<Third> {
     let at = nevpt2_cubic::path(&format!("{prefix}straight_{}.npy", name(c)));
     let again = |e: &dyn std::fmt::Display| -> ! {
         panic!(
@@ -210,7 +210,7 @@ fn step(c: Contraction, h: (f64, f64)) -> f64 {
 /// Whether the row's ladder settles at 4 within a fifth, or its spread is
 /// under D(h)'s rounding bound, where the ladder cannot show its order
 /// (the module's doc).
-fn settled(t: &Third, h: f64) -> bool {
+pub(crate) fn settled(t: &Third, h: f64) -> bool {
     (t.ratio - RATIO.0).abs() <= RATIO.1
         || (t.ladder[0] - t.ladder[1]).abs() <= straight::SIGMA_E / h.powi(3)
 }
