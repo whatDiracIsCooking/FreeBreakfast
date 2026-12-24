@@ -86,8 +86,7 @@ Canonical DF-CCSDT (PySCF 2.14, `reference/ccsdt.py`) for `h2o`, `h2o_dimer`,
 shared 4-core, 15 GB box, so the whole run would have passed the 4-hour limit
 set for it. `goldens::load(name)` reads the energies and
 `goldens::molecule(name)` the molecule with its SCF golden, propane's from
-this crate's own `reference/data/`. Propane's run is not finished: it has
-its SCF golden and no DF-CCSDT energies yet. `reference/data/README.md` has the rest.
+this crate's own `reference/data/`. `reference/data/README.md` has the rest.
 
 ## Conventions
 

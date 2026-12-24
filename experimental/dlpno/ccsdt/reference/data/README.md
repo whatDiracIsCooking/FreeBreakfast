@@ -1,8 +1,7 @@
 # reference/data — the DF-CCSDT goldens
 
 Written by `reference/ccsdt.py` (#6234), read by `fb_dlpno_ccsdt::goldens`.
-One directory for each of `h2o`, `h2o_dimer`, `h2o_dimer_60` and `propane`
-(whose run is not finished: it has its SCF golden and no `golden.json` yet):
+One directory for each of `h2o`, `h2o_dimer`, `h2o_dimer_60` and `propane`:
 
 - `<name>/golden.json`: `n_valence`, `n_virtual`, `naux`; the canonical
   frozen-core correlation energies over cc-pVDZ-JKFIT, `e_corr_df_ccsdt`,

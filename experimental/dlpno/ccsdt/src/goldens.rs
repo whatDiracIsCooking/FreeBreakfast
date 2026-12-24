@@ -15,7 +15,7 @@ use fb_io::npy::read_npy;
 use serde_json::Value;
 
 /// The molecules that have a golden, the smallest first.
-pub const NAMES: [&str; 3] = ["h2o", "h2o_dimer", "h2o_dimer_60"];
+pub const NAMES: [&str; 4] = ["h2o", "h2o_dimer", "h2o_dimer_60", "propane"];
 
 /// The converged closed-shell amplitudes in the canonical orbitals,
 /// column-major (first index fastest).
@@ -74,7 +74,7 @@ pub fn reference_dir() -> PathBuf {
         .join("data")
 }
 
-/// The molecule `name`, one of [`NAMES`] or `propane`, with its SCF golden: `fb_dlpno_mp2`'s,
+/// The molecule `name` of [`NAMES`] with its SCF golden: `fb_dlpno_mp2`'s,
 /// or for `propane`, which that crate does not have, this crate's own under
 /// [`reference_dir`].
 ///
