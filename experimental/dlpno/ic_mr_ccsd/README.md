@@ -59,7 +59,8 @@ line until its issue lands; then it has its own code, its test and its
 | `energy` | the pipeline end to end | the dense method at zero thresholds; `dlpno_ccsd` with no active space | #6327 |
 
 The dense method they are held to is `reference/closed.py` and
-`reference/dense.py` (#6317), over `../../ic_mr_ccsd`.
+`reference/dense.py` (#6317), over `../../ic_mr_ccsd`; `notes/method.md` says
+which equations it solves, how far they were checked, and its energies.
 
 ## The thresholds
 

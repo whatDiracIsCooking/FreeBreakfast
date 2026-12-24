@@ -1,0 +1,56 @@
+{
+  "closed_shell_ccsd": {
+    "correlation": -0.02521455274264351,
+    "iterations": 10,
+    "seconds": 0.0
+  },
+  "eta": 0.0001,
+  "fixed": {
+    "active": -0.04601671364318115,
+    "closed_shell": -0.02347819169684108,
+    "correlation": -0.06949490534002223,
+    "energy": -75.89303047337272,
+    "iterations": 24,
+    "kept": {
+      "Si": 32,
+      "Sij": 36,
+      "Sijr": 96,
+      "Sijrs": 78,
+      "Sir": 360,
+      "Sr": 96,
+      "Srs": 300,
+      "Srsi": 288,
+      "at": 24,
+      "ia": 12,
+      "it": 8
+    },
+    "macro_iterations": 1,
+    "overlap": 0.9999999999999999,
+    "seconds": 125.0
+  },
+  "name": "h2o_str",
+  "order": 2,
+  "relaxed": {
+    "active": -0.04733732241889912,
+    "closed_shell": -0.023372050391982514,
+    "correlation": -0.07070937281088163,
+    "energy": -75.89424494084358,
+    "iterations": 36,
+    "kept": {
+      "Si": 32,
+      "Sij": 33,
+      "Sijr": 96,
+      "Sijrs": 78,
+      "Sir": 360,
+      "Sr": 96,
+      "Srs": 279,
+      "Srsi": 288,
+      "at": 24,
+      "ia": 12,
+      "it": 8
+    },
+    "macro_iterations": 9,
+    "overlap": 0.9987393625574836,
+    "seconds": 126.6
+  }
+}

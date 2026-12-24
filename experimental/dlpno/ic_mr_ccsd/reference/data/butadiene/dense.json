@@ -1,0 +1,56 @@
+{
+  "closed_shell_ccsd": {
+    "correlation": -0.3423958667505992,
+    "iterations": 15,
+    "seconds": 28.3
+  },
+  "eta": 0.0001,
+  "fixed": {
+    "active": -0.21090384231832154,
+    "closed_shell": -0.32470684810399525,
+    "correlation": -0.5356106904223168,
+    "energy": -155.52174355186878,
+    "iterations": 24,
+    "kept": {
+      "Si": 144,
+      "Sij": 531,
+      "Sijr": 22356,
+      "Sijrs": 193131,
+      "Sir": 17388,
+      "Sr": 1104,
+      "Srs": 30981,
+      "Srsi": 171396,
+      "at": 276,
+      "ia": 621,
+      "it": 36
+    },
+    "macro_iterations": 1,
+    "overlap": 1.0,
+    "seconds": 1696.9
+  },
+  "name": "butadiene",
+  "order": 2,
+  "relaxed": {
+    "active": -0.21237403981007003,
+    "closed_shell": -0.324644722979118,
+    "correlation": -0.537018762789188,
+    "energy": -155.52315162423565,
+    "iterations": 28,
+    "kept": {
+      "Si": 144,
+      "Sij": 531,
+      "Sijr": 22356,
+      "Sijrs": 193131,
+      "Sir": 16767,
+      "Sr": 1104,
+      "Srs": 30981,
+      "Srsi": 171396,
+      "at": 276,
+      "ia": 621,
+      "it": 36
+    },
+    "macro_iterations": 8,
+    "overlap": 0.9979345839815353,
+    "seconds": 2316.1
+  }
+}

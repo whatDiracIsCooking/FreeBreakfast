@@ -1,0 +1,56 @@
+{
+  "closed_shell_ccsd": {
+    "correlation": -0.5308891078333481,
+    "iterations": 16,
+    "seconds": 29.3
+  },
+  "eta": 0.0001,
+  "fixed": {
+    "active": -0.06433722146358634,
+    "closed_shell": -0.5243637219045806,
+    "correlation": -0.5887009433681669,
+    "energy": -234.69322660077935,
+    "iterations": 25,
+    "kept": {
+      "Si": 0,
+      "Sij": 153,
+      "Sijr": 30634,
+      "Sijrs": 406351,
+      "Sir": 2703,
+      "Sr": 0,
+      "Srs": 1431,
+      "Srsi": 95506,
+      "at": 106,
+      "ia": 901,
+      "it": 34
+    },
+    "macro_iterations": 1,
+    "overlap": 1.0,
+    "seconds": 640.4
+  },
+  "name": "hexene",
+  "order": 2,
+  "relaxed": {
+    "active": -0.06498353155993819,
+    "closed_shell": -0.5242796040235128,
+    "correlation": -0.589263135583451,
+    "energy": -234.69378879299464,
+    "iterations": 25,
+    "kept": {
+      "Si": 0,
+      "Sij": 153,
+      "Sijr": 30634,
+      "Sijrs": 406351,
+      "Sir": 2703,
+      "Sr": 0,
+      "Srs": 1431,
+      "Srsi": 95506,
+      "at": 106,
+      "ia": 901,
+      "it": 34
+    },
+    "macro_iterations": 7,
+    "overlap": 0.9992691048921598,
+    "seconds": 1800.7
+  }
+}
