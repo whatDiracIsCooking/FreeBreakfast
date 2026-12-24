@@ -156,14 +156,14 @@ fn contract<'g>(
 }
 
 /// The aux shells of one atom, or those that name none.
-struct AuxGroup {
-    atom: Option<usize>,
-    shells: Vec<usize>,
+pub(crate) struct AuxGroup {
+    pub(crate) atom: Option<usize>,
+    pub(crate) shells: Vec<usize>,
 }
 
 impl AuxGroup {
     /// The groups `aux_atoms` makes, by atom, `None` first.
-    fn all(aux_atoms: &[Option<usize>]) -> Vec<AuxGroup> {
+    pub(crate) fn all(aux_atoms: &[Option<usize>]) -> Vec<AuxGroup> {
         let mut groups = std::collections::BTreeMap::<Option<usize>, Vec<usize>>::new();
         for (shell, &atom) in aux_atoms.iter().enumerate() {
             groups.entry(atom).or_default().push(shell);
