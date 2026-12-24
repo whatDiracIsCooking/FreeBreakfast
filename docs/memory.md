@@ -657,9 +657,13 @@ single GPU.
   B_vc on the host, streamed through two slots, and B_aa, B_ca and B_va
   whole on gpu0, `n_aux n_act` times an orbital count; its O(N⁴) slabs a
   batch at a time, never required whole ([`nevpt2.md`](nevpt2.md), "Where
-  it runs and what it holds"). Its gradient holds B and Λ on the host and
-  the walk's bars on B_cv and B_vc go down onto Λ's host rows a run at a
-  time; what works on them is batched under a cap
+  it runs and what it holds"). Its gradient holds B on the host and Λ a
+  buffer a seed, its leading orbital rows resident on gpu0 under two
+  ranked claims, `LambdaCore` (the core rows, which the walk's bars on
+  B_cv and B_vc are added onto there) then `LambdaRest` (the rest, which
+  the orbital source reads), and none in a Hessian's or a cubic's plan;
+  the bars on rows past the grant go down onto Λ's host rows a run at a
+  time, and what works on them is batched under a cap
   ([`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds").
 - **Width stops mattering early.** In the prototype's single-GPU build
   (`experimental/rust/df_batched`, removed after `b0935805`) the time is flat past about 20

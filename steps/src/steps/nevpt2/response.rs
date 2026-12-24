@@ -11,6 +11,7 @@ pub(in crate::steps::nevpt2) mod dynamic;
 mod edge;
 mod files;
 mod keep;
+pub(crate) mod lambda;
 pub(in crate::steps::nevpt2) mod nac;
 pub mod options;
 mod output;
@@ -26,15 +27,13 @@ mod uniform;
 mod walks;
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::{device::part, scope};
+use fb_core_gpu::{budget::Budget, budget::Lease, device::part, scope};
 use fb_mcscf::nevpt2::adjoint::Built;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
 
-use super::Nevpt2Step;
-use super::{options::Contraction, tenants::space};
+use super::{Nevpt2Step, options::Contraction, tenants::space};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self as step_files, File};
 use crate::steps::casscf::CasscfStep;
@@ -131,11 +130,11 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         }
     }
 
-    /// On the heap z^c, h̄, Λ, X, the class energies and the diagnostics
-    /// (of a QD state with dynamic weights the roots' solves and weight
-    /// terms among them),
-    /// Λ formed there, never whole on gpu0; on gpu0 Z and z. Its scratch on gpu0 (the `tenants` module's
-    /// layout), the files' staging, the manager's lock and every GPU's.
+    /// On the heap z^c, h̄, X, the class energies and the diagnostics (of a
+    /// QD state with dynamic weights the roots' solves and weight terms
+    /// among them); Λ a seed, its leading rows on gpu0 under two claims
+    /// (the `lambda` module's); on gpu0 Z and z. Its scratch on gpu0 (the
+    /// `tenants` module's layout), the files' staging, the manager's lock and every GPU's.
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, and past a
@@ -183,6 +182,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     ) -> Status {
         let (shared, _lowerings) = (view.shared(), Lowerings::scope());
         let dims = &shared.dims;
+        lambda::place(out);
         let (space, sets) = space(shared)?;
         let pc = out.contraction == Contraction::Pc;
         let mut t = layout(shared, &space, &sets, pc, |k| held.gpu(GPU0).syevd_lwork(k))?;
@@ -238,9 +238,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 let hessian =
                     (shared.config).written::<crate::steps::hessian::sum::Hessian<crate::Scf>>();
                 roots.1.1 = prelude::parity(shared, &sets);
-                // Λ on the host, the `Output`'s (`layout`'s leaves it no span
-                // on gpu0).
-                let [mut h_bar, _, mut x] = t.adjoint.map(dev);
+                let [mut h_bar, _, mut x] = t.adjoint.map(dev); // Λ the `Output`'s
                 let (mut h_zo, mut h_zc) =
                     (scratch.pinned(GPU0, t.h_zo), scratch.pinned(GPU0, t.h_zc));
                 let last = out.report.len() - 1;
@@ -346,7 +344,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             )
                         },
                         (&mut relaxed, gradient, diagonal, tolerance),
-                        (&mut h_bar, &mut out.lambda[..], &mut x),
+                        (&mut h_bar, out.lambda[0].rows(), &mut x),
                         (&mut out.zc[..], &mut h_zo[..], &mut h_zc[..]),
                     )?;
                     files::set(out, &got, energies[0], dropped);
@@ -371,7 +369,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        step_files::load(out, view, held, streams, scratch)
+        step_files::load(out, view, held, streams, scratch)?;
+        lambda::load(out, view, held, scratch)
     }
 
     fn write(
@@ -381,7 +380,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        step_files::write(out, view, held, streams, scratch)
+        step_files::write(out, view, held, streams, scratch)?;
+        lambda::write(out, view, held, scratch)
     }
 }
 

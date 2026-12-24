@@ -52,7 +52,8 @@ pub(super) const RECORD: &str = "nevpt2_response.json";
 pub(super) const Z_ORBITAL: &str = "nevpt2_z_orbital.npy";
 pub(super) const Z_CI: &str = "nevpt2_z_ci.npy";
 /// Λ's two files, a state's and h_PQ's: `n_aux n_mo²` a column, B's size
-/// class, which `[nevpt2_response] write_lambda = false` leaves unwritten.
+/// class, which `[nevpt2_response] write_lambda = false` leaves unwritten;
+/// the step's own, which [`super::lambda`] writes and loads.
 pub(super) const LAMBDA: [&str; 2] = ["nevpt2_adjoint_lambda.npy", "nevpt2_hpq_adjoint_lambda.npy"];
 
 /// One class in the record.
@@ -327,12 +328,7 @@ fn every(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutput>> {
             false,
             (|out| &out.h_bar, |out| &mut out.h_bar),
         ),
-        File::host(
-            LAMBDA[0],
-            each(Vec::from([q, m, m])),
-            false,
-            (|out| &out.lambda, |out| &mut out.lambda),
-        ),
+        crate::files::own([(LAMBDA[0], each(Vec::from([q, m, m])))]).remove(0),
         File::host(
             "nevpt2_adjoint_x.npy",
             each(Vec::from([m, m])),

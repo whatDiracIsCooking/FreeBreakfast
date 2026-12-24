@@ -10,18 +10,18 @@ gradient                          -            -         88 B
 guess                      4.50 KiB            -            -
 metric                   105.12 KiB            -            -
 nac                               -            -        264 B
-nevpt2_response            6.34 KiB            -     1.06 MiB
+nevpt2_response            6.34 KiB            -    36.39 KiB
 one_electron_gradient             -            -        504 B
 orthogonalizer             4.50 KiB            -            -
 overlap                    4.50 KiB            -            -
 scf                        9.19 KiB            -     9.19 KiB
-outputs (sum)              2.37 MiB   602.25 KiB     2.84 MiB
-scratch (packed)           3.37 MiB     1.54 MiB            -
-  plain sum                5.86 MiB     2.41 MiB            -
-  lower bound              3.37 MiB     1.54 MiB            -
+outputs (sum)              2.37 MiB   602.25 KiB     1.82 MiB
+scratch (packed)           3.37 MiB     1.56 MiB            -
+  plain sum                5.86 MiB     2.43 MiB            -
+  lower bound              3.37 MiB     1.56 MiB            -
 blas workspace           128.00 MiB            -            -
-remainder                291.81 KiB            -            -
-total                    134.03 MiB     2.13 MiB     2.84 MiB
+remainder                  1.30 MiB            -            -
+total                    135.05 MiB     2.15 MiB     1.82 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
@@ -35,7 +35,7 @@ scratch device 0: packed 3.37 MiB, plain sum 5.86 MiB, lower bound 3.37 MiB (nev
   orthogonalizer           9.25 KiB at offset 53.25 KiB
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
-scratch pinned 0: packed 1.54 MiB, plain sum 2.41 MiB, lower bound 1.54 MiB (nevpt2_response)
+scratch pinned 0: packed 1.56 MiB, plain sum 2.43 MiB, lower bound 1.56 MiB (nevpt2_response)
   casscf                 289.25 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   densities                9.00 KiB at offset 0 B
@@ -43,10 +43,14 @@ scratch pinned 0: packed 1.54 MiB, plain sum 2.41 MiB, lower bound 1.54 MiB (nev
   eri                     22.00 KiB at offset 0 B
   guess                    4.50 KiB at offset 58.00 KiB
   metric                  53.25 KiB at offset 0 B
-  nevpt2_response          1.54 MiB at offset 0 B
+  nevpt2_response          1.56 MiB at offset 0 B
   orthogonalizer              256 B at offset 62.50 KiB
   overlap                  2.50 KiB at offset 58.00 KiB
   scf                      9.75 KiB at offset 0 B
 remainder device 0: EriRows, eri takes 116 of 116 units of 2576 bytes, 291.81 KiB
+remainder device 0: LambdaCore, nevpt2_response takes 3 of 3 units of 44544 bytes, 130.50 KiB
+remainder device 0: LambdaRest, nevpt2_response takes 21 of 21 units of 44544 bytes, 913.50 KiB
 heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
+heap of nevpt2_response: 0 bytes, 0 B, held of a slab of 534528, its first 24 rows on a device
+heap of nevpt2_response: 0 bytes, 0 B, held of a slab of 534528, its first 24 rows on a device
 locks declared: casscf: Gpu(0), casscf: Manager(Eri), df_gradient: Gpu(0), df_gradient: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), nevpt2_response: Gpu(0), nevpt2_response: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)

@@ -115,7 +115,7 @@ pub(in crate::steps) struct PreludeSpans {
 }
 
 /// `nevpt2_response`'s own [`Tenants`], from the region's start, B on its
-/// host end alone, Λ on the host (`docs/nevpt2_gradient.md`, "What it holds").
+/// host end alone, Λ the `Output`'s (`docs/nevpt2_gradient.md`, "What it holds").
 ///
 /// # Errors
 /// [`layout_past`]'s.

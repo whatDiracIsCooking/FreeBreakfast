@@ -36,6 +36,7 @@ use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
+use fb_core_gpu::device::DeviceSlice;
 use fb_steps::{Casscf, CasscfStep, Gradient, Nac, Nevpt2, Nevpt2ResponseStep, run};
 
 /// Λ's two files, which the write leaves out.
@@ -114,13 +115,12 @@ fn carries_without_lambda(case: &Case<'_>) {
         )
         .unwrap();
     let ran = run(first, Backing::Real).unwrap_or_else(|e| panic!("{} x0: {e}", case.name));
-    let state = ran
-        .plan
-        .output(Nevpt2ResponseStep)
-        .adjoint(0)
-        .lambda
-        .1
-        .len();
+    // Λ's doubles, its device rows' and its host rows'.
+    let state = {
+        let response = ran.plan.output(Nevpt2ResponseStep);
+        let (device, host) = response.adjoint(0).lambda;
+        host.len() + device.iter().flatten().map(|p| p.len()).sum::<usize>()
+    };
     drop(ran);
     for file in LAMBDA {
         assert!(!lean.join(file).exists(), "{file} is not written");
