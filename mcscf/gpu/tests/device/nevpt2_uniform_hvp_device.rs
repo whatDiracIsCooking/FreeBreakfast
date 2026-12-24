@@ -37,7 +37,9 @@
 //!   numerators at round-off where a bra's are not: the product skips such
 //!   a mode only on a pole, as the reverse does.
 //! - **At floor 0 `Rotation::In` is `Rotation::Out`'s product** within
-//!   1e-12 of the largest term, every class, the RDMs held.
+//!   1e-12 of the largest term, every class, the RDMs held; the gate's
+//!   case at Sijr, Sir and Sr, every class slow (`docs/testing.md`, "Slow
+//!   cases").
 //! - **The refusal**: at three roots `Rotation::Out` at a base walked at
 //!   a floor that drops a mode above the round-off cut.
 //! - **At one root** (pair (0, 0) alone, h = E₀) the uniform walk's energy
@@ -546,9 +548,9 @@ fn symmetric_and_the_second_difference(
     }
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn at_floor_0_the_kept_spans_rotation_is_the_product_without_it() {
+/// At floor 0, `Rotation::In` against `Rotation::Out` at each of
+/// `classes`.
+fn at_floor_0_in_is_out(classes: &[Class]) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -556,7 +558,7 @@ fn at_floor_0_the_kept_spans_rotation_is_the_product_without_it() {
     let (c, at) = load(CASE);
     let n = at.n;
     let (h, w) = (model_h(CASE, n), model_w(n));
-    for class in ACTIVE {
+    for &class in classes {
         let (_, held) = base_walk(&budget, &gpu, (&c, class, 0.0), &at, (&h, &w));
         let (d, dh) = direction(SEED, &at, 0.0);
         let [inside, outside] = [Rotation::In, Rotation::Out].map(|rotation| {
@@ -586,6 +588,23 @@ fn at_floor_0_the_kept_spans_rotation_is_the_product_without_it() {
             "{class:?}: at floor 0 Rotation::In is {off:e} off Rotation::Out, over {SAME:e} of {scale:e}"
         );
     }
+}
+
+/// At Sijr, Sir and Sr, three inactive indices, two and one, the gate's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_floor_0_the_kept_spans_rotation_is_the_product_without_it_at_three_classes() {
+    at_floor_0_in_is_out(&[Class::Sijr, Class::Sir, Class::Sr]);
+}
+
+/// Every class, slow ("Slow cases"): the gate runs three.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_floor_0_the_kept_spans_rotation_is_the_product_without_it() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
+    at_floor_0_in_is_out(&ACTIVE);
 }
 
 #[test]

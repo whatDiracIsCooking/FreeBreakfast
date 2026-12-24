@@ -25,6 +25,9 @@
 //! it. PSB3's degenerate pair turns freely between solves, and the uniform
 //! eigenvalues do not move with it (`docs/nevpt2.md`, "The uniform
 //! perturber space").
+//!
+//! PSB3's case is slow (`docs/testing.md`, "Slow cases"): its SA-CASSCF
+//! solved from the SCF, 3.5 s; the H₂CO and cation cases are the gate's.
 
 #![allow(
     clippy::disallowed_macros,
@@ -128,9 +131,13 @@ fn h2co_with_a_frozen_core_is_the_reference() {
     the_forward_is_the_reference("h2co_skew_ccpvdz_sa3", "frozen", "h2co_skew_ccpvdz");
 }
 
+/// Slow ("Slow cases"): its SA-CASSCF solved from the SCF.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn psb3_at_its_intersection_is_the_reference() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     the_forward_is_the_reference("psb3_meci_ccpvdz_sa3", "equal", "psb3_meci_ccpvdz");
 }
 

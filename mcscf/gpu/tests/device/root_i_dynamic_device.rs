@@ -16,10 +16,11 @@
 //! entry sums k = 2's three splits, so k = 2 and k = 0 over a set of
 //! coordinates give every entry whose three indices are in the set.
 //!
-//! The gate runs β = 10 with k = 2 and k = 0 over coordinates 2 and 4,
-//! the carbon's z and the oxygen's y, and checks the `2³` entries over
-//! them. The whole tensors at β = 3 and 10
-//! are slow, the nightly's (`docs/testing.md`, "Slow cases").
+//! The gate runs β = 10 with k = 2 and k = 0 over coordinate 2, the
+//! carbon's z, and checks its one entry (2, 2, 2). Coordinates 2 and 4,
+//! the carbon's z and the oxygen's y, and the `2³` entries over them, and
+//! the whole tensors at β = 3 and 10 are slow, the nightly's
+//! (`docs/testing.md`, "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,
@@ -112,7 +113,17 @@ fn root_is_term_matches_the_harness(beta: f64, coordinates: &[usize]) {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+fn root_is_term_matches_the_harness_at_beta_10_at_one_coordinate() {
+    root_is_term_matches_the_harness(10.0, &[2]);
+}
+
+/// Slow ("Slow cases"): the gate runs β = 10 at one coordinate.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
 fn root_is_term_matches_the_harness_at_beta_10_over_two_coordinates() {
+    if fast_tests() {
+        return;
+    }
     root_is_term_matches_the_harness(10.0, &[2, 4]);
 }
 

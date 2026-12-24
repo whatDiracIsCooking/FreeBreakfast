@@ -30,6 +30,9 @@
 //!   B_cv against a slot of one: an `InvalidConfig` naming the slot's rows
 //!   and the cap, read on the host.
 //!
+//! The gate's case walks at one frozen orbital; all-electron beside it is
+//! slow (`docs/testing.md`, "Slow cases").
+//!
 //! Measured on the gfx1200 (HIP): one slot within 2.7e-16 of Λ's largest
 //! element, three runs or more within 1.0e-16, h2e's adjoint bit for bit;
 //! 5 s.
@@ -292,9 +295,8 @@ fn same(what: &str, want: &[f64], got: &[f64]) {
     );
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs() {
+/// One slot a block and three runs or more a block, at each of `frozen`.
+fn streamed_bars_are_the_whole_lambda(frozen: &[usize]) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -308,7 +310,7 @@ fn the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs() {
     assert_eq!(whole_len, c.lens().cv, "a slot holds B_cv whole");
     let mut one = Staging::new(&budget, whole_len);
     for which in [Walk::Sc, Walk::Pc, Walk::H2e] {
-        for frozen in FROZEN {
+        for &frozen in frozen {
             let want = onto_whole(&budget, &gpu, on, &card.blocks, (which, frozen));
             let got = onto_streamed(&budget, &gpu, on, &card.blocks, (which, frozen), &mut one);
             same(&format!("{which:?} frozen {frozen}, one slot"), &want, &got);
@@ -342,7 +344,7 @@ fn the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs() {
     );
     let mut runs = Staging::new(&budget, len);
     for which in [Walk::Sc, Walk::Pc, Walk::H2e] {
-        for frozen in FROZEN {
+        for &frozen in frozen {
             let want = onto_whole(&budget, &gpu, on, &source, (which, frozen));
             let got = onto_streamed(&budget, &gpu, on, &source, (which, frozen), &mut runs);
             same(
@@ -352,6 +354,24 @@ fn the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs() {
             );
         }
     }
+}
+
+/// At one frozen orbital, the gate's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs_frozen_1() {
+    streamed_bars_are_the_whole_lambda(&[1]);
+}
+
+/// All-electron and at one frozen orbital, slow ("Slow cases"): the gate
+/// runs one frozen orbital.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
+    streamed_bars_are_the_whole_lambda(&FROZEN);
 }
 
 #[test]
