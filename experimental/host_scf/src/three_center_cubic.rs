@@ -138,7 +138,7 @@ pub(crate) type Monomial = [[usize; 2]; 3];
 
 /// A polynomial in the two gradients' components, each monomial's
 /// coefficient.
-type Polynomial = BTreeMap<Monomial, f64>;
+pub(crate) type Polynomial = BTreeMap<Monomial, f64>;
 
 /// What the triples of one pair of orbital atoms read: for each aux group,
 /// polynomials in the two gradients.
@@ -156,7 +156,7 @@ impl Polynomials {
     /// doc), `T_i` in their place where `A = B`.
     fn gradient_of(on: [usize; 2], groups: &[AuxGroup], along: [&[f64]; 2]) -> Polynomials {
         let gradients = if on[0] == on[1] { 1 } else { 2 };
-        Polynomials::new(on, groups, along, |c, both| {
+        Polynomials::new(on, groups, &along, |c, both| {
             (0..3 * gradients)
                 .map(|at| {
                     // On the aux shells' own atom the two terms are equal and
@@ -174,7 +174,7 @@ impl Polynomials {
     pub(crate) fn new(
         on: [usize; 2],
         groups: &[AuxGroup],
-        along: [&[f64]; 2],
+        along: &[&[f64]],
         each: impl Fn(Option<usize>, &Polynomial) -> Vec<Polynomial>,
     ) -> Polynomials {
         let same_atom = on[0] == on[1];
@@ -217,7 +217,7 @@ impl Polynomials {
 
 /// `polynomial` times the linear form `linear`, by axis and gradient. A
 /// factor of 0 makes no monomial.
-fn times(polynomial: &Polynomial, linear: &[[f64; 2]; 3]) -> Polynomial {
+pub(crate) fn times(polynomial: &Polynomial, linear: &[[f64; 2]; 3]) -> Polynomial {
     let mut out = Polynomial::new();
     for (monomial, x) in polynomial {
         for (axis, factors) in linear.iter().enumerate() {

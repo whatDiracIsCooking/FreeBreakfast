@@ -62,7 +62,7 @@ pub struct Fit {
     naux: usize,
     b: Vec<f64>,
     /// The metric's lower Cholesky factor, `naux × naux`.
-    l: Vec<f64>,
+    pub(crate) l: Vec<f64>,
 }
 
 impl Fit {

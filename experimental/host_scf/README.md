@@ -77,6 +77,9 @@ against PySCF or a finite difference.
 | `contract_product` / `contract_gamma` | as `three_center_gradient`'s | the `3N × 3N` contraction of `∂²(μν\|P)/∂R∂R'` | the same |
 | **`three_center_cubic`** | | | `tests/three_center_cubic.rs` |
 | `contract_gamma(basis, aux, gamma, a, b)` | `Γ` in the tensor's layout, two `3N` directions | `Σ_k,P Γ_kP ∂³(k\|P)/∂R∂a∂b`, `3N` values | contract the l limits, both sets on one molecule, `Γ`'s and the directions' lengths |
+| **`directional`** | | | `tests/directional.rs` |
+| `three_center_along_into(basis, aux, along, out)` | one or two `3N` directions, `out` in the tensor's layout | `(μν\|P)`'s derivative along them | contract the l limits, both sets on one molecule, the directions' count and lengths, `out`'s length |
+| `metric_along(aux, along)` | one or two `3N` directions | `(P\|Q)`'s derivative along them, `naux × naux` | contract the l limit, a grouped set, the directions' count and lengths |
 | **`jk`** | | | `tests/jk.rs` |
 | `CHUNK` | — | 16, the fitting functions per exchange task | — |
 | `Fit::new(basis, aux)` | both sets | `B = L⁻¹ (P\|μν)` | Err `numerical` if the metric has no Cholesky factor; `tensor_into`'s contracts |
@@ -99,6 +102,8 @@ against PySCF or a finite difference.
 | `rhf_gradient(molecule, basis, aux, &scf, hook)` | an `Scf` over `core_hamiltonian`, `Option<&mut GradientHook>` | `NuclearGradient` | contract the sets are the SCF's and the basis is placed on the molecule; panics if the hook's term is not `3 natoms` |
 | **`two_electron_hessian`** | | | `tests/two_electron_hessian.rs` |
 | `two_electron_hessian(basis, aux, &fit, d, exchange)` | symmetric `D`, the exchange fraction | `TwoElectronHessian { coulomb, exchange }`, each `3N × 3N` | contract as `JkDerivative::new`, a finite fraction |
+| **`two_electron_cubic`** | | | `tests/two_electron_cubic.rs` |
+| `two_electron_cubic(basis, aux, &fit, d, exchange, a, b)` | symmetric `D`, the exchange fraction, two `3N` directions | the two energies' third derivative along them, `3N` values | contract as `two_electron_hessian`, the directions' lengths |
 | **`rhf_hessian`** | | | `tests/rhf_hessian.rs` |
 | `NuclearHessian` | — | `total`, `terms` (five, in `fb_integrals_host::df_hessian::TERMS`' order), `hook` (`Option`), each `3N × 3N`, hartree/bohr²; `iterations` | — |
 | `rhf_hessian(molecule, basis, aux, &scf, hook, &options)` | an `Scf` over `core_hamiltonian`, `Option<HessianHook>`, `cphf::Options` | `Result<NuclearHessian>` | contract the sets are the SCF's and placed on the molecule; Err `solve_right_hand_sides`'s; panics if a part of the hook's term or its kernel's matrix has another size |
@@ -446,11 +451,13 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `three_center_derivative` | Its nuclear derivative on one coordinate, uncontracted | #6048 |
 | `three_center_hessian` | Its second nuclear derivatives, contracted | #6047 |
 | `three_center_cubic` | Its third nuclear derivative along two directions, contracted | #6518 |
+| `directional` | The derivatives of `(μν\|P)` and of the metric along one or two directions, uncontracted | #6531 |
 | `jk` | The fitted J and K of a symmetric density, and the K of any | #5659, #6049 |
 | `jk_derivative` | Their nuclear derivatives as matrices, at a fixed density | #6052 |
 | `rhf` | The closed-shell DF-RHF | #5661 |
 | `rhf_gradient` | The nuclear gradient of the DF-RHF | #5678 |
 | `two_electron_hessian` | The fitted J and K energies' second nuclear derivatives at a fixed density | #6051 |
+| `two_electron_cubic` | Their third along two directions | #6531 |
 | `rhf_hessian` | The nuclear Hessian of the DF-RHF | #6058 |
 | `uhf` | The open-shell DF-UHF | #5677 |
 | `uhf_gradient` | The nuclear gradient of the DF-UHF | #5680 |

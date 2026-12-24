@@ -21,6 +21,8 @@ pub mod three_center_derivative;
 pub mod three_center_gradient;
 pub mod three_center_hessian;
 
+pub mod directional;
+
 pub mod jk;
 pub mod jk_derivative;
 
@@ -29,6 +31,8 @@ pub mod rhf;
 pub mod rhf_gradient;
 
 pub mod two_electron_hessian;
+
+pub mod two_electron_cubic;
 
 pub mod rhf_hessian;
 
