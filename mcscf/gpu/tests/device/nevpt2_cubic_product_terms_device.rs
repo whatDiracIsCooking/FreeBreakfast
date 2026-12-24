@@ -17,9 +17,9 @@
 //!   1e-7 of its largest element.
 //! - **The guard** (`straight.json`): the points' E_corr, within its bars.
 //!
-//! The push gate runs PC over (a, b), four lines; SC and PC over (a, b, c),
-//! nine lines each, are slow, the nightly's (`docs/testing.md`, "Slow
-//! cases"). Each line's seconds are printed: n² lines at n = 3 n_atom is
+//! The push gate runs PC along a, one line, N‴(t_a, t_a, t_a); PC over
+//! (a, b), four lines, and SC and PC over (a, b, c), nine lines each, are
+//! slow, the nightly's (`docs/testing.md`, "Slow cases"). Each line's seconds are printed: n² lines at n = 3 n_atom is
 //! the whole cubic's cost.
 
 #![allow(
@@ -381,10 +381,22 @@ fn product_terms_are_the_straight_thirds(c: Contraction, n: usize) {
     }
 }
 
-/// The push gate's: PC over (a, b), four lines.
+/// The push gate's: PC along a, one line.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn pc_product_terms_along_one_line_are_the_straight_third() {
+    product_terms_are_the_straight_thirds(Contraction::Pc, 1);
+}
+
+/// Slow ("Slow cases"): PC over (a, b), four lines;
+/// `pc_product_terms_along_one_line_are_the_straight_third` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pc_product_terms_over_two_lines_are_the_straight_thirds() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
     product_terms_are_the_straight_thirds(Contraction::Pc, 2);
 }
 
