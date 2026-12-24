@@ -129,6 +129,7 @@ pub struct NuclearHessian {
 #[debug_requires(eq!(scf.fit.naux(), aux.nao_sphe() as usize), "aux is the SCF's")]
 #[debug_requires(eq!(basis.natoms(), molecule.natoms()), "basis is placed on the molecule")]
 #[debug_requires(eq!(aux.natoms(), molecule.natoms()), "aux is placed on the molecule")]
+#[debug_requires(scf.long_range.is_none(), "the SCF ran without a long-range exchange")]
 pub fn rhf_hessian(
     molecule: &Molecule,
     basis: &BasisSet,

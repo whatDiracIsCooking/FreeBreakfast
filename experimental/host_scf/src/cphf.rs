@@ -205,6 +205,7 @@ impl<'a> Space<'a> {
     eq!(u.len(), (scf.nmo() - scf.occupied) * scf.occupied),
     "u is nvir × nocc"
 )]
+#[debug_requires(scf.long_range.is_none(), "the SCF ran without a long-range exchange")]
 #[must_use]
 pub fn product(scf: &Scf, u: &[f64], mut kernel: Option<&mut Kernel<'_>>) -> Vec<f64> {
     Space::of(scf).product(scf, u, &mut kernel)
@@ -238,6 +239,7 @@ pub fn response_density(scf: &Scf, u: &[f64]) -> Vec<f64> {
     perturbations.iter().all(|h| h.len() == scf.density.len()),
     "every perturbation is nao × nao"
 )]
+#[debug_requires(scf.long_range.is_none(), "the SCF ran without a long-range exchange")]
 pub fn solve(
     scf: &Scf,
     perturbations: &[&[f64]],
@@ -273,6 +275,7 @@ pub fn solve(
     right_hand_sides.iter().all(|b| b.len() == (scf.nmo() - scf.occupied) * scf.occupied),
     "every right-hand side is nvir × nocc"
 )]
+#[debug_requires(scf.long_range.is_none(), "the SCF ran without a long-range exchange")]
 pub fn solve_right_hand_sides(
     scf: &Scf,
     right_hand_sides: &[&[f64]],
@@ -425,6 +428,7 @@ pub fn dipole_matrices(basis: &BasisSet) -> [Vec<f64>; 3] {
     eq!((basis.nao_sphe() as usize).pow(2), scf.density.len()),
     "basis is the SCF's"
 )]
+#[debug_requires(scf.long_range.is_none(), "the SCF ran without a long-range exchange")]
 pub fn polarizability(
     scf: &Scf,
     basis: &BasisSet,

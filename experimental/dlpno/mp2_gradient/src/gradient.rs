@@ -230,6 +230,7 @@ pub fn scf(molecule: &TestMolecule, reference: &Golden) -> Result<Scf> {
         // Hartree-Fock: the whole exchange, which `cphf` reads here.
         exchange: 1.0,
         fit: Fit::new(&molecule.basis()?, &molecule.aux_basis()?)?,
+        long_range: None,
     })
 }
 

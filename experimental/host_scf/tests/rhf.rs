@@ -388,3 +388,66 @@ fn the_fock_matrix_is_the_energys_derivative_at_an_exchange_fraction() {
         }
     }
 }
+
+/// `(α, β, ω)` of the long-range golden's row, and its energy.
+fn long_range_row(row: &serde_json::Value) -> [f64; 4] {
+    ["alpha", "beta", "omega", "energy"].map(|key| row[key].as_f64().unwrap())
+}
+
+/// `F = h + J − ½ (α K + β K_lr(ω))` against PySCF's density-fitted RKS of
+/// `α*HF + β*LR_HF(ω)` (#6534), at the bars above, whose fit in the
+/// attenuated metric drops the directions PySCF's does.
+#[test]
+fn the_long_range_exchange_matches_pyscf() {
+    for name in ["water", "formaldehyde"] {
+        let test = molecules::load(name).unwrap();
+        let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
+        let core = core_hamiltonian(&basis, &test.molecule);
+        let golden = molecules::read_json(&format!("rhf/{name}_long_range.json")).unwrap();
+        let rows = golden["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        for (i, row) in rows.iter().enumerate() {
+            let [exchange, beta, omega, energy] = long_range_row(row);
+            let options = Options {
+                exchange,
+                long_range: Some((omega, beta)),
+                ..Options::default()
+            };
+            let scf = rhf(&test.molecule, &basis, &aux, &core, None, &options).unwrap();
+            let d = molecules::read_reference(&format!("rhf/{name}_long_range_d{i}")).unwrap();
+            let energy_error = (scf.energy - energy).abs();
+            let density_error = relative_error(&scf.density, &d.data);
+            println!(
+                "{name:13} α {exchange} β {beta} ω {omega}  E {:.12}  ΔE {energy_error:.2e}  D \
+                 {density_error:.2e}  {} builds (PySCF's {})",
+                scf.energy, scf.iterations, row["cycles"]
+            );
+            assert!(energy_error <= ENERGY_BAR, "{name}: {energy_error:e}");
+            assert!(density_error <= DENSITY_BAR, "{name}: {density_error:e}");
+        }
+    }
+}
+
+/// At β = 0 no `K_lr` is built and every result is the plain SCF's to the
+/// bit.
+#[test]
+fn a_zero_long_range_fraction_changes_nothing() {
+    let test = molecules::load("water").unwrap();
+    let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
+    let core = core_hamiltonian(&basis, &test.molecule);
+    let run = |long_range| {
+        let options = Options {
+            exchange: 0.19,
+            long_range,
+            ..Options::default()
+        };
+        rhf(&test.molecule, &basis, &aux, &core, None, &options).unwrap()
+    };
+    let (plain, zero) = (run(None), run(Some((0.33, 0.0))));
+    assert!(zero.long_range.is_none());
+    assert_eq!(plain.energy.to_bits(), zero.energy.to_bits());
+    let bits = |x: &[f64]| x.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(&plain.density), bits(&zero.density));
+    assert_eq!(bits(&plain.fock), bits(&zero.fock));
+    assert_eq!(bits(&plain.c), bits(&zero.c));
+}

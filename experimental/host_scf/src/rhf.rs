@@ -53,6 +53,14 @@
 //! **The exchange fraction** x enters `G` alone: `G = J − (x/2) K`, so the
 //! energy is `tr(D h) + ½ tr(D J) − (x/4) tr(D K) + E_term + E_nuc`. At
 //! x = 0, a pure functional's, no K is built.
+//!
+//! **A long-range exchange**, a range-separated hybrid's: with
+//! [`Options::long_range`] = `(ω, β)`, `G = J − ½ (x K + β K_lr)`, `K_lr` the
+//! exchange of `erf(ω r) / r`, fitted in the same set over that operator's
+//! own integrals and metric ([`Fit::with_operator`]). So x is the
+//! short-range fraction of exact exchange and `x + β` the long-range one,
+//! PySCF's `x*HF + β*LR_HF(ω)`. At `None` and at β = 0 nothing of it is
+//! built.
 
 use contracts::debug_requires;
 use faer::{Mat, MatRef};
@@ -67,8 +75,9 @@ use fb_io::sad::builtin_sad_density;
 use fb_stamps::{SadStampLookup, sad_density};
 
 use crate::hook::Hook;
-use crate::jk::{Fit, coulomb, jk};
+use crate::jk::{Fit, coulomb, jk, symmetric_exchange};
 use crate::linalg::{eigh, unpack_lower};
+use crate::three_center::Operator;
 
 /// The eigenvalues of S at or below which a direction is dropped:
 /// `fb_scf::EIGENVALUE_FLOOR` (a GPU crate this one cannot depend on).
@@ -93,6 +102,9 @@ pub struct Options {
     /// The fraction x of exact exchange in `F = h + J − (x/2) K` and its
     /// energy. Default 1, Hartree-Fock; at 0 no K is built.
     pub exchange: f64,
+    /// `(ω, β)` of the long-range exchange `−(β/2) K_lr` of `erf(ω r) / r`
+    /// beside it. Default `None`; [`rhf`] alone takes it.
+    pub long_range: Option<(f64, f64)>,
 }
 
 impl Default for Options {
@@ -102,8 +114,20 @@ impl Default for Options {
             max_iterations: 100,
             diis_history: 8,
             exchange: 1.0,
+            long_range: None,
         }
     }
+}
+
+/// The long-range exchange an SCF was built with.
+#[derive(Clone, Debug)]
+pub struct LongRange {
+    /// The `ω` of `erf(ω r) / r`, bohr⁻¹.
+    pub omega: f64,
+    /// The fraction β of its exchange.
+    pub beta: f64,
+    /// The fit `K_lr` was built through.
+    pub fit: Fit,
 }
 
 /// A converged closed-shell SCF. Every matrix is column-major; `nao` is
@@ -130,6 +154,9 @@ pub struct Scf {
     pub exchange: f64,
     /// The fit `F` was built through, for a later response.
     pub fit: Fit,
+    /// The long-range exchange beside it, [`Options::long_range`]'s; `None`
+    /// at a β of 0 too. The gradient takes it, no response does.
+    pub long_range: Option<LongRange>,
 }
 
 impl Scf {
@@ -180,6 +207,10 @@ pub fn core_hamiltonian(basis: &BasisSet, molecule: &Molecule) -> Vec<f64> {
 )]
 #[debug_requires(options.diis_history >= 1, "the DIIS keeps one pair at least")]
 #[debug_requires(options.exchange.is_finite(), "the exchange fraction is finite")]
+#[debug_requires(
+    options.long_range.is_none_or(|(omega, beta)| omega.is_finite() && omega > 0.0 && beta.is_finite()),
+    "the long-range ω is finite and above 0, its fraction finite"
+)]
 pub fn rhf(
     molecule: &Molecule,
     basis: &BasisSet,
@@ -189,8 +220,23 @@ pub fn rhf(
     options: &Options,
 ) -> Result<Scf> {
     let fit = Fit::new(basis, aux)?;
+    let long_range = match options.long_range {
+        Some((omega, beta)) if beta != 0.0 => Some(LongRange {
+            omega,
+            beta,
+            fit: Fit::with_operator(basis, aux, Operator::LongRange { omega })?,
+        }),
+        _ => None,
+    };
     let mut turn = |d: &[f64]| {
         let (mut g, mut energy) = two_electron(&fit, d, options.exchange);
+        if let Some(LongRange { beta, fit, .. }) = &long_range {
+            let k = symmetric_exchange(fit, d);
+            for (g, k) in g.iter_mut().zip(&k) {
+                *g -= 0.5 * beta * k;
+            }
+            energy -= 0.25 * beta * trace_product(d, &k);
+        }
         if let Some(hook) = hook.as_mut() {
             let (v, term) = hook(d);
             assert_eq!(v.len(), g.len(), "the hook's matrix is nao × nao");
@@ -202,7 +248,7 @@ pub fn rhf(
         (g, energy)
     };
     let solved = solve(molecule, basis, core, options, &mut turn)?;
-    Ok(solved.with_fit(fit, options.exchange))
+    Ok(solved.with_fit(fit, options.exchange, long_range))
 }
 
 /// A turn's two-electron part and the hook's: from `D`, their Fock
@@ -223,7 +269,7 @@ pub(crate) fn two_electron(fit: &Fit, d: &[f64], x: f64) -> (Vec<f64>, f64) {
     (g, energy)
 }
 
-/// [`Scf`] less its fit and exchange fraction, which [`rhf`] adds.
+/// [`Scf`] less its fits and exchange fraction, which [`rhf`] adds.
 struct Solved {
     energy: f64,
     c: Vec<f64>,
@@ -235,7 +281,7 @@ struct Solved {
 }
 
 impl Solved {
-    fn with_fit(self, fit: Fit, exchange: f64) -> Scf {
+    fn with_fit(self, fit: Fit, exchange: f64, long_range: Option<LongRange>) -> Scf {
         Scf {
             energy: self.energy,
             c: self.c,
@@ -246,6 +292,7 @@ impl Solved {
             iterations: self.iterations,
             exchange,
             fit,
+            long_range,
         }
     }
 }
