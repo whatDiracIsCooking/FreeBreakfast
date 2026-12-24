@@ -227,9 +227,12 @@ fn scan(path: &Path, text: &str, root: &Path) -> Vec<Citation> {
     };
     // A quoted name at p: (name, end).
     let quote_at = |p: usize| -> Option<(String, usize)> {
+        if b[p] != b'"' {
+            return None;
+        }
         let len = text[p + 1..].find('"')?;
         let raw = &text[p + 1..p + 1 + len];
-        (b[p] == b'"' && len < 200 && !raw.contains("\n\n")).then(|| (squeeze(raw), p + len + 2))
+        (len < 200 && !raw.contains("\n\n")).then(|| (squeeze(raw), p + len + 2))
     };
     // After a list element ending at e, the start of the next one.
     let next = |e: usize| -> Option<usize> {
@@ -450,6 +453,16 @@ fn rust_comments_cite_from_the_crate_root_across_lines() {
               let s = \"(`docs/b.md`, \\\"Not a comment\\\")\";\n";
     let f = check_fake(&[("src/x.rs", rs), ("docs/b.md", "## Two words\n")]);
     assert_eq!(f, ["src/x.rs:2: `docs/b.md`, \"Gone\": no such heading"]);
+}
+
+#[test]
+fn a_multibyte_character_after_a_list_is_no_panic() {
+    let rs = "// (`docs/b.md`, \"Two\", \u{39b} more)\n";
+    let f = check_fake(&[("src/x.rs", rs), ("docs/b.md", "## Two\n")]);
+    assert!(f.is_empty(), "{f:?}");
+    let rs = "// (`docs/b.md`, \"Gone\", \u{39b} more)\n";
+    let f = check_fake(&[("src/x.rs", rs), ("docs/b.md", "## Two\n")]);
+    assert_eq!(f, ["src/x.rs:1: `docs/b.md`, \"Gone\": no such heading"]);
 }
 
 #[test]
