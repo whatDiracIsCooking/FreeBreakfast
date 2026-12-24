@@ -1,6 +1,6 @@
-//! The NEVPT2 cubic harness's z^c,A at the fixed-weight QD points, unequal
-//! and equal by one code path (`docs/nevpt2_cubic.md`, "The 2n+1 form",
-//! eq. zcx, "A QD state"), SC and PC: term (i)'s inactive multipliers at
+//! The NEVPT2 cubic harness's z^c,A at the QD points, unequal, equal and
+//! dynamic by one code path (`docs/nevpt2_cubic.md`, "The 2n+1 form", eq.
+//! zcx, "A QD state", "Dynamic weights"), SC and PC: term (i)'s inactive multipliers at
 //! f^SA (eq. zcx at ε = diag f^SA), the QD sibling of the one-root
 //! [`zc`](super::super::zc), whose [`At`] and
 //! [`Ladder`](super::super::zc::Ladder) it fills.
@@ -15,7 +15,10 @@
 //!   host, F^I + F^A over B at γ_SA (`rdm12` at the weights).
 //! - **Along a coordinate** ([`zc_at`]): at `Point::inputs_at(s d, s x^d)`,
 //!   κ_oo^d and every root's ċ included, so f^SA's inactive blocks stay
-//!   diagonal to first order, eq. zcx's premise.
+//!   diagonal to first order, eq. zcx's premise. At dynamic weights the
+//!   weights ride the line too, ω = w + s ẇ^d (linear along the
+//!   first-order path, eq. dw3), so ε_SA, γ_SA and f^SA are taken at ω
+//!   ([`evaluate_weighted`]).
 
 #![allow(
     clippy::disallowed_macros,
@@ -91,11 +94,31 @@ fn inactive_fock(
 ///
 /// # Panics
 /// If a library call fails.
+pub fn evaluate(p: &Point, qd: &Qd, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<At> {
+    let at: Vec<_> = (inputs.iter())
+        .map(|&(h, b, roots)| (h, b, roots, &p.weights[..]))
+        .collect();
+    evaluate_weighted(p, qd, &at)
+}
+
+/// [`evaluate`] at each input's own weights, `(h_MO, B_MO, roots,
+/// weights)`: ε_SA, γ_SA and f^SA at them, W^P `qd`'s.
+///
+/// # Panics
+/// [`evaluate`]'s.
 #[allow(
     clippy::too_many_lines,
     reason = "the buffers, then the evaluation, in order"
 )]
-pub fn evaluate(p: &Point, qd: &Qd, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<At> {
+#[allow(
+    clippy::type_complexity,
+    reason = "an input's four host arrays, as `evaluate`'s three"
+)]
+pub fn evaluate_weighted(
+    p: &Point,
+    qd: &Qd,
+    inputs: &[(&[f64], &[f64], &[f64], &[f64])],
+) -> Vec<At> {
     let w = &p.water;
     let (m, nc, a, nr) = (w.n_mo, w.n_core, w.n_act, p.weights.len());
     let (m2, nv) = (m * m, m - nc - a);
@@ -165,7 +188,7 @@ pub fn evaluate(p: &Point, qd: &Qd, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<
     let mut arrays = budget.device::<f64>(0, arrays_len);
     let mut bars = budget.device::<f64>(0, bars_len);
 
-    let mut one = |(h, b, roots): (&[f64], &[f64], &[f64])| -> Result<At> {
+    let mut one = |(h, b, roots, weights): (&[f64], &[f64], &[f64], &[f64])| -> Result<At> {
         for (from, to) in [(h, &mut h_mo), (b, &mut b_mo), (roots, &mut vectors)] {
             let mut end = host.take().expect("the host end is home");
             end[..from.len()].copy_from_slice(from);
@@ -178,7 +201,7 @@ pub fn evaluate(p: &Point, qd: &Qd, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<
         let adjoint = qd_adjoint::qd_adjoint(
             &gpu,
             &f,
-            &p.weights,
+            weights,
             (part(&h_mo, 0, m2), part(&b_mo, 0, q * m2)),
             (&sets.0, &sets.1),
             (&part(&vectors, 0, nr * dim), Parity::None),
@@ -211,7 +234,7 @@ pub fn evaluate(p: &Point, qd: &Qd, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<
             &gpu,
             (&sets.0, &sets.1),
             CiLayout::Full,
-            &p.weights,
+            weights,
             &part(&vectors, 0, nr * dim),
             &mut part_mut(&mut gamma, 0, a * a),
             &mut part_mut(&mut gamma2, 0, a.pow(4)),
@@ -274,8 +297,8 @@ pub fn evaluate(p: &Point, qd: &Qd, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<
         .collect()
 }
 
-/// z^c and f^SA at R₀ + `s d` and the parameters `s x^d` (the module's
-/// "Along a coordinate").
+/// z^c and f^SA at R₀ + `s d` and the parameters `s x^d`, at dynamic
+/// weights the weights w + s ẇ^d (the module's "Along a coordinate").
 ///
 /// # Panics
 /// [`evaluate`]'s, and `Point::inputs_at`'s.
@@ -284,7 +307,14 @@ pub fn zc_at(p: &Point, qd: &Qd, s: f64, d: &[f64]) -> At {
     let scale = |v: &[f64]| v.iter().map(|x| s * x).collect::<Vec<f64>>();
     let r = scale(d);
     let at = p.inputs_at(&r, (&scale(&x.kappa), &scale(&x.c_dot)));
-    evaluate(p, qd, &[(&at.h_mo, &at.b_mo, &at.root)])
+    let weights: Vec<f64> = if x.w_dot.is_empty() {
+        p.weights.clone()
+    } else {
+        (p.weights.iter().zip(&x.w_dot))
+            .map(|(w, d)| w + s * d)
+            .collect()
+    };
+    evaluate_weighted(p, qd, &[(&at.h_mo, &at.b_mo, &at.root, &weights)])
         .pop()
         .expect("one")
 }

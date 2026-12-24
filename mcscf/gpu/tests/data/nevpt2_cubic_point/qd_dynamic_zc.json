@@ -1,0 +1,101 @@
+{
+  "guard": {
+    "zc_pc": [
+      -0.001724308613432622,
+      -0.0007880464291918998,
+      -0.0006748771601041621,
+      0.030636975189755167
+    ],
+    "zc_sc": [
+      -0.0010181963174392531,
+      -0.0005643910390481494,
+      0.00010228251642985425,
+      0.013794385707794843
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_dynamic_point.json": "14c449d4934c8c50be030098ded7132bae211fc1422104f6a95d462629986b84",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_zc_ladder_pc.npy": "9e2ade95fb8d780541c6d56d966b434c65f5ce7eebe88dd08473edb7cbe43e09",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_zc_ladder_sc.npy": "012b9491421c82670907b8d0c42414a896576dd21ebd3b4ac763a9981156c05a",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_zcx_pc.npy": "7b2c373c5eb99167a5e9fbd2dd82def44ef6f9efa62d3ddcbf6a9dc00e4a0b57",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_zcx_sc.npy": "93e1cfe3be380b99a39ddd07d3566ec348e7481982c94a9d208e53c6eb126533"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_dynamic_zc_device::writes_the_difference_references --test-threads=1",
+    "revision": "f97cc48ee2df-dirty"
+  },
+  "record": {
+    "control": {
+      "coordinate": 2,
+      "fixed": 0.004587895516831253,
+      "h": 0.0001220703125,
+      "riding": 1.2119602241789096e-6
+    },
+    "ladder": {
+      "f_pairs": "core then virtual, p > q, symmetrized",
+      "steps": [
+        1.0,
+        2.0,
+        4.0
+      ]
+    },
+    "pc": {
+      "h": 0.0001220703125,
+      "max_bar": 3.673939837136945e-7,
+      "max_zc": 0.030636975189755167,
+      "max_zc_response": 0.3455905958971588,
+      "min_gap": 0.004312471792670136,
+      "premise": 0.07080203257990053,
+      "resolved": 750,
+      "state": 2,
+      "visibility": 2345.1608746990582,
+      "worst_ratio": 4.075058129425529
+    },
+    "pc_floor": 1e-10,
+    "sc": {
+      "h": 0.00006103515625,
+      "max_bar": 8.246615332451701e-7,
+      "max_zc": 0.013794385707794843,
+      "max_zc_response": 0.3121456271968768,
+      "min_gap": 0.004312471792670136,
+      "premise": 0.10248139447995251,
+      "resolved": 212,
+      "state": 2,
+      "visibility": 196.57353824245024,
+      "worst_ratio": 3.701798129190905
+    },
+    "sc_widths": {
+      "of": "the least √(2 N / N″) over every root's own SC norms along the coordinate's line, its perturber's index in QdMoved::own_norms' order",
+      "perturber": [
+        2463,
+        3198,
+        10150,
+        12789,
+        10150,
+        10150,
+        3198,
+        3198,
+        3198,
+        10150,
+        10150,
+        10150
+      ],
+      "w": [
+        0.012261172406468243,
+        0.0030046675711734414,
+        0.004181143183323415,
+        0.015092826825842526,
+        0.004123199480961554,
+        0.003862893009833705,
+        0.0224898031014231,
+        0.006255923535620408,
+        0.007612376678838111,
+        0.013899712254812782,
+        0.0042294105057532234,
+        0.002256865664953377
+      ]
+    },
+    "weights": 52690
+  }
+}
