@@ -18,6 +18,11 @@
 //! smooth all the way round the cone's intersection; the aligned one jumps on the
 //! ray from the intersection pointing away from the centre, where a packet whose
 //! centre is d from the intersection has a density below `exp(−2α d²)`.
+//! [`Wavepacket::frozen`] starts instead from the Gaussian times the eigenvector
+//! at its centre, one constant vector: a vertical excitation, and what a TBF that
+//! carries its state frozen at its centre stands for (`experimental/aims/note.md`
+//! §1). The two are different states wherever the eigenvector turns under the
+//! packet.
 //!
 //! Points are stored row-major, the last coordinate fastest: in 2D the index of
 //! `(x_i, y_j)` is `i·n_y + j`. The work runs on the caller's `rayon` pool; every
@@ -212,6 +217,8 @@ pub struct Wavepacket {
     model: Lvc,
     axes: Vec<Axis>,
     packet: Packet,
+    /// Whether the start's electronic state is the centre's at every point.
+    frozen: bool,
     /// What the initial Gaussian is multiplied by to be normalized on the grid.
     scale: f64,
     dt: f64,
@@ -237,7 +244,28 @@ impl Wavepacket {
         packet: &Packet,
         dt: f64,
     ) -> Result<Wavepacket, Error> {
-        let model: Lvc = model.clone().into();
+        Self::build(model.clone().into(), axes, packet, false, dt)
+    }
+
+    /// As [`Wavepacket::new`], but the start's electronic state is the
+    /// eigenvector at the packet's centre at every point, and not each point's
+    /// own.
+    pub fn frozen<M: Clone + Into<Lvc>>(
+        model: &M,
+        axes: &[Axis],
+        packet: &Packet,
+        dt: f64,
+    ) -> Result<Wavepacket, Error> {
+        Self::build(model.clone().into(), axes, packet, true, dt)
+    }
+
+    fn build(
+        model: Lvc,
+        axes: &[Axis],
+        packet: &Packet,
+        frozen: bool,
+        dt: f64,
+    ) -> Result<Wavepacket, Error> {
         let (dim, n) = (axes.len(), model.states());
         if dim != model.dim() || !(1..=MAX_AXES).contains(&dim) {
             return Err(Error::Dimension {
@@ -312,6 +340,7 @@ impl Wavepacket {
         let mut out = Wavepacket {
             axes: axes.to_vec(),
             packet: packet.clone(),
+            frozen,
             scale: 1.0,
             dt,
             time: 0.0,
@@ -361,9 +390,13 @@ impl Wavepacket {
                 let p = self.packet.momentum[k];
                 exponent += Complex64::new(-self.packet.alpha[k] * u * u, p * u);
             }
+            let g = exponent.exp() * self.scale;
+            if self.frozen {
+                return (0..n).map(|c| g * centre[c * n + s]).collect();
+            }
             let v = decompose(&self.model.w(r), n).1;
             let dot: f64 = (0..n).map(|c| v[c * n + s] * centre[c * n + s]).sum();
-            let g = exponent.exp() * (self.scale * if dot < 0.0 { -1.0 } else { 1.0 });
+            let g = g * if dot < 0.0 { -1.0 } else { 1.0 };
             (0..n).map(|c| g * v[c * n + s]).collect()
         }
     }
@@ -1345,6 +1378,36 @@ mod tests {
             let c = w.autocorrelation();
             assert!((c - overlap).norm() < 1e-10, "{c} against {overlap}");
         }
+    }
+
+    /// The frozen start is one constant vector: each component is the first
+    /// times the ratio of the centre's eigenvector (1e-14, rounding), so on the
+    /// cone, whose states turn under the packet, it is not all on the upper
+    /// state; its own autocorrelation starts at 1.
+    #[test]
+    fn the_frozen_start_is_a_constant_state() {
+        let axis = Axis {
+            min: -6.0,
+            max: 6.0,
+            n: 48,
+        };
+        let packet = Packet {
+            state: 1,
+            centre: vec![-1.0, 0.5],
+            momentum: vec![1.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let cone = Cone::STANDARD;
+        let w = Wavepacket::frozen(&cone, &[axis; 2], &packet, 1.0).unwrap();
+        let v = diagonalize(&crate::model::Diabatic::w(&cone, &packet.centre)).1;
+        for (a, b) in w.psi[0].iter().zip(&w.psi[1]) {
+            assert!((a * v[1][1] - b * v[0][1]).norm() < 1e-14);
+        }
+        let s = w.observe();
+        assert!((s.norm - 1.0).abs() < 1e-12);
+        assert!((s.diabatic[0] - v[0][1] * v[0][1]).abs() < 1e-12);
+        assert!(s.adiabatic[0] > 1e-2, "{:?}", s.adiabatic);
+        assert!((w.autocorrelation() - 1.0).norm() < 1e-12);
     }
 
     /// The wavepacket and everything read from it are the same to the bit on one

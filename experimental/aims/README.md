@@ -144,6 +144,75 @@ builds (load 8 on 4 cores, so an upper bound, and no measure of the scaling):
 | 48⁴ | 0.51 GB | 2.7 s | 0.50 s | 1.2 s | 1.1 s |
 | 64⁴ | 1.61 GB | 7.4 s | 1.4 s | 3.6 s | 3.5 s |
 
+## Pyrazine on the grid (`bath grid`, `models/pyrazine.toml`)
+
+The two-state, four-mode linear-vibronic model of pyrazine's S1 and S2, the
+model with a bath that the cone is not (#6243). Its parameters are typed, in eV
+as printed, from Table I of X. Feng, H. H. S. Chan and D. P. Tew,
+[arXiv:2506.08609v3](https://arxiv.org/abs/2506.08609), who take them from
+Krempl et al. (1994) and Worth, Meyer and Cederbaum (1996); those two were not
+opened. `Lvc::read` takes such a table with `unit = "eV"` and `omega` in place
+of `masses` and `k`. The packet is the ground state's Gaussian at Q = 0.
+
+**Two starts.** `grid::Wavepacket::new` starts on the upper adiabatic state,
+which follows r; `Wavepacket::frozen` starts on that state's eigenvector at the
+packet's centre, one constant vector, here diabatic S2. The second is the
+literature's vertical excitation and what a mode `Crude` TBF stands for; the
+first is what a TBF of modes `Vector` and `Overlap` stands for. Each mode is set
+against its own.
+
+```bash
+cargo run --release --locked --bin bath -- grid frozen --threads 2     # 24 min
+cargo run --release --locked --bin bath -- grid adiabatic --threads 2  # 15 min
+cargo run --release --locked --bin bath -- starts                      # the table below
+```
+
+The curves are kept in `models/pyrazine-grid-frozen.txt` and
+`pyrazine-grid-adiabatic.txt`, 63 rows over 120 fs. The largest change under
+each refinement, 2026-12-24, bar 1e-3 on the populations:
+
+| Start | Refinement | S1 | lower adiabatic | C(t) | over |
+|---|---|---|---|---|---|
+| frozen, 64 × 36 × 30 × 54, dt = 20 | half the step | 8.6e-4 | 2.9e-4 | 3.7e-3 | 120 fs |
+| | 84 × 48 × 40 × 72 points | 4.2e-10 | 7.3e-4 | 1.5e-10 | 120 fs |
+| adiabatic, 80 × 46 × 38 × 68, dt = 20 | half the step | 2.3e-4 | 3.0e-4 | 9.7e-4 | 23 fs |
+| | 108 × 62 × 50 × 90 points | 1.8e-7 | 1.2e-6 | 2.9e-7 | 3.9 fs |
+
+The frozen curve kept is the half-step run, the adiabatic one the base run. The
+lower adiabatic population converges slower in the points than S1 because the
+adiabatic states are not smooth at the intersection.
+
+**The adiabatic curve is the weaker reference.** Its start's state jumps behind
+the intersection seam, 3.2 from the centre, so its momenta fall off only as a
+power and some reach the edge of any box. In the frozen start's box the edge
+check (1e-8) refuses it at 3.6 fs (let go on, it has 1e-7 there by 15 fs); in a box a
+quarter wider at the same spacing it passes for the whole 120 fs, and up to
+23 fs the populations in the two boxes agree to six decimals. More points in
+the wider box hold more of those momenta and are refused at 5.1 fs, so past
+3.9 fs its convergence in the points is not shown.
+
+| t (fs) | S1: frozen | adiabatic | lower: frozen | adiabatic | \|C\|: frozen | adiabatic |
+|---|---|---|---|---|---|---|
+| 0.0 | 0.0000 | 0.0191 | 0.0191 | 0.0000 | 1.0000 | 1.0000 |
+| 19.4 | 0.3582 | 0.3427 | 0.5851 | 0.5707 | 0.0264 | 0.0286 |
+| 38.7 | 0.7573 | 0.7503 | 0.8536 | 0.8478 | 0.0494 | 0.0504 |
+| 58.1 | 0.8515 | 0.8514 | 0.9299 | 0.9271 | 0.1406 | 0.1438 |
+| 77.4 | 0.7407 | 0.7352 | 0.9240 | 0.9211 | 0.0137 | 0.0122 |
+| 96.8 | 0.7495 | 0.7431 | 0.8983 | 0.8945 | 0.0907 | 0.0946 |
+| 116.1 | 0.8023 | 0.7957 | 0.9150 | 0.9112 | 0.0444 | 0.0496 |
+| largest difference | 0.0463 (at 1.9 fs; 0.0143 past 23 fs) | | 0.0265 (at 1.9 fs; 0.0093 past 23 fs) | | 0.0405 (of C) | |
+
+On the cone and the cuts the two starts end closer, their lower populations at
+the binaries' own readouts:
+
+| Model | \|⟨adiabatic\|frozen⟩\| at t = 0 | adiabatic | frozen |
+|---|---|---|---|
+| wide cut, t = 900 | 0.99992 | 0.5149 | 0.5149 (+1.6e-5) |
+| narrow cut, t = 900 | 1.00000 | 0.9738 | 0.9738 (−5.5e-6) |
+| cone, offset 0, t = 600 | 0.99597 | 0.5812 | 0.5869 |
+| cone, one width | 0.99609 | 0.4234 | 0.4271 |
+| cone, three widths | 0.99688 | 0.0344 | 0.0395 |
+
 ## Evaluations kept across a rebuild
 
 A coupling region's first child goes back to the region's start, and the

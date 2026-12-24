@@ -165,7 +165,8 @@ pub fn diagonalize(w: &Mat2) -> ([f64; 2], Mat2) {
 ///
 /// A published model in dimensionless coordinates `q_k` of frequency `ω_k`
 /// (`½ Σ_k ω_k (p_k² + q_k²)`) is one with `r = q`, `masses[k] = 1/ω_k` and
-/// `K = diag(ω_k)`, its energies in hartree.
+/// `K = diag(ω_k)`. The file takes it as printed: `omega` in place of `masses`
+/// and `k`, and with `unit = "eV"` every energy (`omega`, `w0`, `w1`) in eV.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lvc {
     states: usize,
@@ -175,12 +176,17 @@ pub struct Lvc {
     w1: Vec<Vec<f64>>,
 }
 
+/// One hartree in electronvolts (CODATA 2018).
+pub const HARTREE_IN_EV: f64 = 27.211386245988;
+
 /// The file's tables, as written.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LvcFile {
-    masses: Vec<f64>,
-    k: Vec<Vec<f64>>,
+    unit: Option<String>,
+    omega: Option<Vec<f64>>,
+    masses: Option<Vec<f64>>,
+    k: Option<Vec<Vec<f64>>>,
     w0: Vec<Vec<f64>>,
     w1: Vec<Vec<Vec<f64>>>,
 }
@@ -242,8 +248,33 @@ impl Lvc {
 
     /// The model `text` describes, in the TOML format above; an unknown key is refused.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let file: LvcFile = toml::from_str(text).map_err(|e| e.to_string())?;
-        Lvc::new(file.masses, &file.k, &file.w0, &file.w1)
+        let mut file: LvcFile = toml::from_str(text).map_err(|e| e.to_string())?;
+        match (file.unit.as_deref(), &mut file.omega) {
+            (None, _) => {}
+            (Some("eV"), Some(omega)) => {
+                let w1 = file.w1.iter_mut().flatten();
+                let rows = file.w0.iter_mut().chain(w1);
+                for x in rows.chain([omega]).flatten() {
+                    *x /= HARTREE_IN_EV;
+                }
+            }
+            (Some("eV"), None) => return Err("unit = \"eV\" goes with omega".into()),
+            (Some(unit), _) => return Err(format!("unit {unit:?} is not \"eV\"")),
+        }
+        let (masses, k) = match (file.omega, file.masses, file.k) {
+            (Some(omega), None, None) => {
+                let row = |i: usize| {
+                    let mut row = vec![0.0; omega.len()];
+                    row[i] = omega[i];
+                    row
+                };
+                let k = (0..omega.len()).map(row).collect();
+                (omega.iter().map(|w| 1.0 / w).collect(), k)
+            }
+            (None, Some(masses), Some(k)) => (masses, k),
+            _ => return Err("either omega, or masses and k".into()),
+        };
+        Lvc::new(masses, &k, &file.w0, &file.w1)
     }
 
     /// The model in the file at `path` ([`Lvc::parse`]).
@@ -402,6 +433,24 @@ mod tests {
         }
     }
 
+    /// `omega` in eV is masses `1/ω`, `K = diag(ω)` and every energy in hartree:
+    /// `W` at (2, −1) in eV by hand, `½ (0.2·4 + 0.1·1) = 0.45` on the diagonal.
+    #[test]
+    fn lvc_reads_frequencies_in_ev() {
+        let model = Lvc::parse(
+            "unit = 'eV'
+            omega = [0.2, 0.1]
+            w0 = [[-0.5, 0], [0, 0.5]]
+            w1 = [[[0.1, 0], [0, -0.1]], [[0, 0.3], [0.3, 0]]]",
+        )
+        .unwrap();
+        let ev = HARTREE_IN_EV;
+        assert_eq!(model.masses(), [1.0 / (0.2 / ev), 1.0 / (0.1 / ev)]);
+        for (x, want) in model.w(&[2.0, -1.0]).iter().zip([0.15, -0.3, -0.3, 0.75]) {
+            assert!((x * ev - want).abs() <= 1e-15, "{x} against {want} eV");
+        }
+    }
+
     /// Each malformed model is refused, naming what is wrong.
     #[test]
     fn lvc_refusals() {
@@ -412,7 +461,10 @@ mod tests {
             ("[1e-3, 5e-2]", "[1e-3, inf]", "w0[1][1]"),
             ("[0, -1e-2]", "[0]", "w1[0] is not 2 by 2"),
             ("w0 =", "w2 = 1\n w0 =", "unknown field"),
-            ("masses = [2000, 500]", "", "missing field"),
+            ("masses = [2000, 500]", "", "either omega, or masses and k"),
+            ("masses = [2000, 500]", "omega = [1, 1]", "either omega"),
+            ("masses =", "unit = 'eV'\n masses =", "goes with omega"),
+            ("masses =", "unit = 'cm-1'\n masses =", "not \"eV\""),
         ] {
             assert!(TEXT.contains(from));
             let e = Lvc::parse(&TEXT.replace(from, to)).unwrap_err();
