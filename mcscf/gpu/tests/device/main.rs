@@ -106,6 +106,7 @@ mod nevpt2_cubic_qd_unequal_b_device;
 mod nevpt2_cubic_qd_unequal_b_shares_device;
 mod nevpt2_cubic_qd_unequal_lx_device;
 mod nevpt2_cubic_qd_unequal_point_device;
+mod nevpt2_cubic_qd_unequal_responses_device;
 mod nevpt2_cubic_qd_unequal_skeleton_device;
 mod nevpt2_cubic_qd_unequal_straight_device;
 mod nevpt2_cubic_qd_unequal_zc_device;

@@ -1,0 +1,88 @@
+{
+  "guard": {
+    "pc": [
+      36.358520239103875,
+      19.00969184482414,
+      19.819029972202806,
+      0.20581066655980815,
+      -0.022744146255272588,
+      0.037852645244620245
+    ],
+    "sc": [
+      36.358520239103875,
+      19.00969184482414,
+      19.819029972202806,
+      0.21113044806942194,
+      0.053502672481542494,
+      0.062113476395124864
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_unequal_b.json": "9680eb116358c08315db139adfe12fb4d76f7b50182b153e5e43dcfa38abfa26",
+    "tests/data/nevpt2_cubic_point/qd_unequal_b_pc.npy": "53c1e73c4457b408732211dc148def137c84047dde3ce7648204a89c3f2119fc",
+    "tests/data/nevpt2_cubic_point/qd_unequal_b_pc_error_bar.npy": "a82137e938f233608d439f49e58c78c8f6939ce2760b9b95eddc4e86cab3d5ad",
+    "tests/data/nevpt2_cubic_point/qd_unequal_b_sc.npy": "dc71590cc8e90234ad064a1180a5e62fa76ed6e09f89d7760fbe2b1c7c0b2ec7",
+    "tests/data/nevpt2_cubic_point/qd_unequal_b_sc_error_bar.npy": "08c60375c61f6e9cb77eafa518d7abba0f9d2c2ab0d6f17c6896038b46f4dbe0",
+    "tests/data/nevpt2_cubic_point/qd_unequal_point.json": "a39e75702ae7780ad1dafe08f1d2071f00ea7af7880f3eac2fb144ac069d57d7",
+    "tests/data/nevpt2_cubic_point/qd_unequal_responses_zcx_from_b_pc.npy": "cbdf032c02da6afdb83b9c3425850b2b75e0d2ed244307bc058db2154fc70519",
+    "tests/data/nevpt2_cubic_point/qd_unequal_responses_zcx_from_b_sc.npy": "8e8dd0ead3b78595b014a675742f1590ce011524e5833f5156a8359198c58ff5",
+    "tests/data/nevpt2_cubic_point/qd_unequal_responses_zx_pc.npy": "8ac81f45c1606234ae3e4f8416d745a0525cdcc9a786ecd0d0f0f2a3c793091a",
+    "tests/data/nevpt2_cubic_point/qd_unequal_responses_zx_sc.npy": "2d986e74d965a59c4d5b95cb6dd243246cb17efe1197a737de5d40d7b650ca60",
+    "tests/data/nevpt2_cubic_point/qd_unequal_zc.json": "44f41ff4bcc69b69205100d6469f19b822e2511b29d9c1550bce251434ed31c1",
+    "tests/data/nevpt2_cubic_point/qd_unequal_zcx_pc.npy": "d204c57d19c041acda10243f4ad038518821062d8905154b65442a996775048f",
+    "tests/data/nevpt2_cubic_point/qd_unequal_zcx_sc.npy": "c22fb9cdf0c831ad8345d1d80098860500b457906f7df8e649e8e459d7aba34a"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_unequal_responses_device::writes_the_difference_references --test-threads=1",
+    "revision": "466ba9b1311c-dirty"
+  },
+  "record": {
+    "check_c": {
+      "at_2t": [
+        19.00969184549467,
+        19.819029972461674
+      ],
+      "difference": [
+        19.009691845004756,
+        19.819029967261788
+      ],
+      "directions": [
+        52730,
+        52731
+      ],
+      "t": 0.0078125
+    },
+    "layout": {
+      "guard": "inverse_norm, <a, A a> per direction, zx on three seeded weights",
+      "zcx_from_b": "[2][3 n_atom][n_mo²] as qd_unequal_zcx",
+      "zx": "[2][3 n_atom][n_cas]: value, then bar; kappa_nr in Pairs' order, each root's full layout, each rotating pair"
+    },
+    "operator": {
+      "asymmetry": 1.6111354617614763e-15,
+      "basis": 291,
+      "inverse_norm": 36.358520239103875,
+      "rows": 309,
+      "symmetry_over_bar": 0.00007131503192672567
+    },
+    "pc": {
+      "first_line": 0.0005486002425942756,
+      "max_bar": 0.0008253415435484041,
+      "max_phi": 0.05986082173144491,
+      "max_response": 5.947912520854363,
+      "outside": 3.3156004819790024e-10,
+      "residual": 1.4625495071989052e-15,
+      "visibility": 7325.064123579781
+    },
+    "sc": {
+      "first_line": 0.014366631183587613,
+      "max_bar": 0.00018712358532667879,
+      "max_phi": 0.05626273427292893,
+      "max_response": 7.703138581708391,
+      "outside": 5.936529854796388e-10,
+      "residual": 1.288215299374074e-15,
+      "visibility": 51660.22398866993
+    },
+    "weights": 52732
+  }
+}
