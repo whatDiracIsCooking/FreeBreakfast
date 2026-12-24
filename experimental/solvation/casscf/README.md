@@ -424,7 +424,93 @@ nothing by symmetry in formaldehyde, at most 3.5e-7 a.u. of the dipole in
 
 ### `nevpt2_gradient`
 
-Not built yet (#6413).
+`assemble(functional, point, reference, second, derivative)` is
+`d(E_I + g_I + E2_I)/dR` with every term apart, at the source, `D⁽²⁾` and
+`∂E2/∂x` of `nevpt2_response`. The vacuum's own derivative of E2, at a fixed AO
+matrix `F̄`, a fixed vector and orbitals that follow the overlap, is a
+five-point difference of `nevpt2` over displaced integrals
+(`e2_derivatives`, 4 to 8 s a molecule, every root and contraction in one sweep;
+its closed form is [`nevpt2_gradient.md`](../../../docs/nevpt2_gradient.md)'s).
+The solvent's terms are closed forms: `explicit` at `D_I` with the nuclei and
+at `D⁽²⁾` and `D_z` without, `K(Δ_I + D⁽²⁾)` in the source, and
+`K(Δ_I + D⁽²⁾ + D_z)` in the overlap's term. The assembly is linear in the
+state: `Reference` is a root's vacuum gradient, density, `Δ_I` and source, or a
+mixture's, and `displaced_derivative` differences any array of the integrals,
+which is what QD-NEVPT2 passes it.
+
+`test_nevpt2_gradient.py`, 10 tests, 264 s on a shared machine, IEF-PCM,
+SC and PC on every root (PC at `SMOOTH_CUT`). The two directions are seeded and
+orthogonal to every translation and rotation; the points are re-converged to
+1e-11:
+
+| Check (hartree/bohr) | Bar | Largest seen |
+|-------|-----|--------------|
+| the gradient against the difference: formaldehyde, 2 roots | 1e-6 | 6.6e-9 |
+| the same, `skewed_sa3`, 3 roots | 1e-6 | 1.0e-8 |
+| the same, water | 1e-6 | 4.5e-9 |
+| the sum over the atoms, every root | 1e-6 | 7.5e-10 |
+| E2's own derivative, steps of 1e-5 and 3e-5, water | 1e-7 | 1.0e-10 |
+| with no E2, `gradient.root_gradient` | 1e-10 | 1.4e-16 |
+
+**What each dropped `D⁽²⁾` term misses** along the two directions, the larger,
+hartree/bohr. All are over ten times the bar but two of water's PC, which are
+over the bar alone. The test runs water's and formaldehyde's rows; the skewed
+ones are the same test's with its case added, a minute more. The last column is a term `gradient` has too, dropped here.
+
+| Root | | `K(D⁽²⁾)` in the source | `explicit` at `D⁽²⁾` | `K(D⁽²⁾)` in the overlap's | `K(D_z)` in the overlap's |
+|------|---|---|---|---|---|
+| water | SC | 4.4e-5 | 1.4e-4 | 4.5e-5 | 7.2e-5 |
+| water | PC | 8.3e-6 | 3.9e-5 | 2.4e-6 | 3.0e-5 |
+| formaldehyde, first | SC | 6.8e-4 | 4.7e-4 | 1.4e-4 | 2.6e-4 |
+| formaldehyde, first | PC | 6.7e-4 | 5.0e-4 | 1.4e-4 | 2.5e-4 |
+| formaldehyde, second | SC | 4.3e-4 | 2.4e-4 | 1.4e-4 | 8.1e-6 |
+| formaldehyde, second | PC | 3.8e-4 | 2.3e-4 | 1.3e-4 | 3.4e-5 |
+| `skewed_sa3`, first | SC | 9.1e-3 | 3.2e-3 | 1.2e-3 | 1.9e-4 |
+| `skewed_sa3`, first | PC | 9.2e-3 | 3.2e-3 | 1.2e-3 | 1.6e-4 |
+| `skewed_sa3`, second | SC | 2.8e-3 | 7.2e-4 | 3.2e-4 | 8.6e-5 |
+| `skewed_sa3`, second | PC | 2.8e-3 | 7.3e-4 | 3.2e-4 | 9.2e-5 |
+| `skewed_sa3`, third | SC | 2.5e-3 | 9.8e-4 | 3.5e-4 | 1.8e-4 |
+| `skewed_sa3`, third | PC | 2.6e-3 | 1.0e-3 | 3.6e-4 | 1.7e-4 |
+
+**The terms' sizes, the table the port reads**: the largest element of each,
+hartree/bohr, SC (`nevpt2_gradient.py` prints it, PC too, close to
+these but for water's smallest, 9.5e-5, 4.9e-5, 6.1e-6 and 8.0e-5). The vacuum's are the CASSCF root's, E2's
+own and the Lagrange terms at `z`, all over `h + F̄`:
+
+| Root | vacuum: root | E2 | `z` | `explicit`: `D_I` | `D⁽²⁾` | `D_z` | overlap: `K(Δ_I)` | `K(D⁽²⁾)` | `K(D_z)` | total |
+|------|---|---|---|---|---|---|---|---|---|---|
+| water | 1.3e-2 | 3.1e-2 | 3.2e-2 | 9.1e-3 | 3.6e-4 | 3.2e-4 | 0 | 1.3e-4 | 2.0e-4 | 2.0e-2 |
+| formaldehyde, first | 3.5e-2 | 9.7e-2 | 1.2e-1 | 9.2e-3 | 8.6e-4 | 1.3e-3 | 3.4e-4 | 1.7e-4 | 4.4e-4 | 1.7e-2 |
+| formaldehyde, second | 2.1e-1 | 7.6e-2 | 1.2e-1 | 6.2e-3 | 3.0e-4 | 1.3e-3 | 3.4e-4 | 1.9e-4 | 5.6e-5 | 1.6e-1 |
+| `skewed_sa3`, first | 2.5e-2 | 1.7e-1 | 1.2e-1 | 1.3e-2 | 4.5e-3 | 6.1e-4 | 2.6e-3 | 2.5e-3 | 2.3e-4 | 3.1e-2 |
+| `skewed_sa3`, second | 1.7e-1 | 7.8e-2 | 6.9e-2 | 6.2e-3 | 1.2e-3 | 8.6e-4 | 7.3e-4 | 7.6e-4 | 7.7e-5 | 1.6e-1 |
+| `skewed_sa3`, third | 2.6e-1 | 1.1e-1 | 9.5e-2 | 4.8e-3 | 8.7e-4 | 7.1e-4 | 1.9e-3 | 7.6e-4 | 3.6e-4 | 2.7e-1 |
+
+Water has one state, so `Δ_I` is zero, and `z`, zero for its CASSCF gradient,
+is E2's alone.
+
+**The turn of two averaged roots** is again answered in the same solve. Its
+component of the source, between `skewed_sa3`'s first and third roots, is worth
+1.4e-3 (SC) and 2.0e-3 (PC) of the first's gradient along these directions and
+1.4e-3 and 2.3e-3 of the third's; it is zero by symmetry in formaldehyde.
+
+**The re-converged step is 3e-5 bohr.** How far the difference is from the
+gradient, the larger of the two directions:
+
+| Root | | 3e-4 | 1e-4 | 3e-5 | 1e-5 |
+|------|---|---|---|---|---|
+| water | SC | 1.2e-5 | 3.4e-7 | 4.5e-9 | 8.2e-9 |
+| water | PC | 1.5e-10 | 2.5e-9 | 1.4e-9 | 7.0e-9 |
+| formaldehyde, first | SC | 2.0e-7 | 1.3e-8 | 6.4e-9 | 1.8e-8 |
+| formaldehyde, first | PC | 3.5e-10 | 4.0e-10 | 6.6e-9 | 1.8e-8 |
+| formaldehyde, second | SC | 7.4e-10 | 6.6e-10 | 5.7e-9 | 1.9e-8 |
+| formaldehyde, second | PC | 4.3e-10 | 7.0e-10 | 5.9e-9 | 1.9e-8 |
+| `skewed_sa3`, largest of three | SC | 5.9e-9 | 4.2e-9 | 1.0e-8 | 5.2e-9 |
+| `skewed_sa3`, largest of three | PC | 8.2e-10 | 4.3e-9 | 5.3e-9 | 1.9e-9 |
+
+SC's truncation is the turn of two close canonical orbitals; what is left at the
+small steps is `E_I + g_I`'s rounding over the step. The difference of E2 over
+the integrals alone takes `nevpt2_response`'s step, 3.5e-6 on formaldehyde.
 
 ### `qd_nevpt2`
 
