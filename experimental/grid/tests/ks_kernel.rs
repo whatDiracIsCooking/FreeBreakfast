@@ -23,6 +23,9 @@ const LEVEL: usize = 1;
 /// `lda,vwn`, the LDA every case takes.
 const LDA: Functional = Functional::SlaterVwn5;
 
+/// `pbe,pbe`, the GGA every case takes.
+const PBE: Functional = Functional::Pbe;
+
 const EPS: f64 = f64::EPSILON;
 
 /// A molecule's basis, its level-1 SSF grid and a seeded random D.
@@ -49,12 +52,17 @@ fn largest(x: impl IntoIterator<Item = f64>) -> f64 {
     x.into_iter().fold(0.0, |m, v| m.max(v.abs()))
 }
 
+fn norm(x: [f64; 3]) -> f64 {
+    x.iter().map(|x| x * x).sum::<f64>().sqrt()
+}
+
 /// Sums over the grid of the magnitudes the rounding bounds take.
 struct Magnitudes {
     /// The largest `Σ_g w (|δv| φ_μ² + |δu| (φ_μ² + |∇φ_μ|²))` over μ, `δv`
     /// and `δu` one rounding ε of `vrho` and of `2 vsigma ∇ρ`.
     potential: f64,
-    /// `Σ_g w Σ |f| X_a X_b`, the form `⟨a, f[b]⟩` with every term's
+    /// `Σ_g w` of the quadratic form of the second partials (and a GGA's
+    /// `2 vsigma δ∇ρ·δ∇ρ`) in the terms' magnitudes, the form `⟨a, f[b]⟩` with every term's
     /// magnitude.
     form: f64,
 }
@@ -66,32 +74,62 @@ fn magnitudes(case: &Case, functional: Functional, a: &[f64], b: &[f64]) -> Magn
     let phi = ao.eval(&case.grid.points, order(functional));
     let mut phi_d = vec![0.0; n * nao];
     let (density, xc) = chunk(&phi, n, nao, &case.dm, functional, &mut phi_d);
-    // M_X = Σ_μν |X_μν φ_μ φ_ν| at each point: |ρ|'s terms.
-    let size = |x: &[f64]| -> Vec<f64> {
-        let mut out = vec![0.0; n];
-        for nu in 0..nao {
-            for mu in 0..nao {
-                let d = x[mu + nao * nu].abs();
-                for (p, out) in out.iter_mut().enumerate() {
-                    *out += d * (phi[p + n * mu] * phi[p + n * nu]).abs();
-                }
-            }
+    // At each point M_X = Σ_μν |X_μν φ_μ φ_ν| and G_X = 2 Σ_μν |X_μν| |∇φ_μ|
+    // |φ_ν|: the terms of |ρ| and of |∇ρ|.
+    let gga = order(functional) > 0;
+    let slope = |p: usize, mu: usize| {
+        if gga {
+            norm([1, 2, 3].map(|k| phi[p + n * (mu + nao * k)]))
+        } else {
+            0.0
         }
-        out
+    };
+    let size = |x: &[f64]| -> Vec<[f64; 2]> {
+        (0..n)
+            .map(|p| {
+                let mut out = [0.0; 2];
+                for nu in 0..nao {
+                    let half: f64 = (0..nao)
+                        .map(|mu| (x[mu + nao * nu] * phi[p + n * mu]).abs())
+                        .sum();
+                    out[0] += half * phi[p + n * nu].abs();
+                    out[1] += 2.0 * half * slope(p, nu);
+                }
+                out
+            })
+            .collect()
     };
     let (m_d, m_a, m_b) = (size(&case.dm), size(a), size(b));
     let mut diagonal = vec![0.0; nao];
     let mut form = 0.0;
     for p in 0..n {
         let (w, rho) = (case.grid.weights[p], density.rho[p]);
-        let second = functional.eval2(rho, 0.0).1;
+        let (grad, sigma) = if gga {
+            (norm(density.grad[p]), density.sigma[p])
+        } else {
+            (0.0, 0.0)
+        };
+        let second = functional.eval2(rho, sigma).1;
+        let [f_rr, f_rs, f_ss] = [second.v2rho2, second.v2rhosigma, second.v2sigma2].map(f64::abs);
+        let vsigma = xc[p].vsigma.abs();
         let r_s = (3.0 / (4.0 * std::f64::consts::PI * rho)).cbrt();
         let own = xc[p].vrho.abs() + 0.0311 * (1.0 + 0.2137 * r_s);
-        let dv = 8.0 * own + second.v2rho2.abs() * 2.0 * nao as f64 * m_d[p] + sum_ops(n) * own;
+        let u = 2.0 * vsigma * grad;
+        // One rounding of ρ and of ∇ρ, 2 nao ε of their terms, and σ's.
+        let [d_rho, d_grad] = m_d[p].map(|m| 2.0 * nao as f64 * m);
+        let d_sigma = 2.0 * grad * d_grad;
+        let dv = (8.0 + sum_ops(n)) * own + f_rr * d_rho + f_rs * d_sigma;
+        let du = (8.0 + sum_ops(n)) * u
+            + 2.0 * grad * (f_rs * d_rho + f_ss * d_sigma)
+            + 2.0 * vsigma * d_grad;
         for (mu, d) in diagonal.iter_mut().enumerate() {
-            *d += w * dv * phi[p + n * mu].powi(2);
+            let square = phi[p + n * mu].powi(2);
+            *d += w * (dv * square + du * (square + slope(p, mu).powi(2)));
         }
-        form += w * second.v2rho2.abs() * m_a[p] * m_b[p];
+        let ([a, ga], [b, gb]) = (m_a[p], m_b[p]);
+        let (sa, sb) = (2.0 * grad * ga, 2.0 * grad * gb);
+        form +=
+            w * (f_rr * a * b + f_rs * (a * sb + sa * b) + f_ss * sa * sb + 2.0 * vsigma * ga * gb);
     }
     Magnitudes {
         potential: largest(diagonal),
@@ -124,7 +162,12 @@ fn sum_ops(n: usize) -> f64 {
 ///   each `vrho` by a few ulps of its terms (8 are taken), its size and
 ///   `A (1 + α₁ r_s)`, which PW92's and VWN's logarithms cancel from. By
 ///   `2|φ_μ φ_ν| <= φ_μ² + φ_ν²` the largest element is bounded by the
-///   largest diagonal one ([`Magnitudes::potential`]).
+///   largest diagonal one ([`Magnitudes::potential`]). A GGA's ∇ρ and σ
+///   round as ρ does, carried by the other second partials and by `vsigma`,
+///   and its `δu · ∇(φ_μ φ_ν)` is bounded by `|δu| (φ_μ² + |∇φ_μ|²)`.
+///
+/// PBE's `e` is smooth in ρ > 0 and σ >= 0, so its series in h is the LDA's
+/// in kind, σ's own change `2h ∇ρ·δ∇ρ + h² |δ∇ρ|²` in it.
 ///
 /// So `bar = max |D(2h) − D(h)| + 2 δV / h`, at h = 1e-3. A missing term or a
 /// factor 2 is off by the size of `f[δD]` itself (printed).
@@ -133,7 +176,7 @@ fn difference_check(name: &str, seed: u64, functional: Functional) {
     let case = case(name, seed);
     let ao = Ao::new(&case.basis);
     let dd = symmetric(seed + 1, case.nao);
-    let kernel = KsKernel::new(&case.grid, &ao, &case.dm, functional).expect("the kernel");
+    let kernel = KsKernel::new(&case.grid, &ao, &case.dm, functional);
     let got = kernel.apply(&dd);
     let at = |t: f64| {
         let dm: Vec<f64> = case
@@ -178,7 +221,7 @@ fn symmetry_check(name: &str, seed: u64, functional: Functional) {
     let case = case(name, seed);
     let ao = Ao::new(&case.basis);
     let (a, b) = (symmetric(seed + 2, case.nao), symmetric(seed + 3, case.nao));
-    let kernel = KsKernel::new(&case.grid, &ao, &case.dm, functional).expect("the kernel");
+    let kernel = KsKernel::new(&case.grid, &ao, &case.dm, functional);
     // The trace column by column, so a term passes 2 nao additions.
     let form = |x: &[f64], y: &[f64]| -> f64 {
         x.chunks_exact(case.nao)
@@ -207,9 +250,43 @@ fn formaldehyde_lda_is_the_derivative_of_v_xc() {
 }
 
 #[test]
+fn water_pbe_is_the_derivative_of_v_xc() {
+    difference_check("water", 60590, PBE);
+}
+
+#[test]
+fn formaldehyde_pbe_is_the_derivative_of_v_xc() {
+    difference_check("formaldehyde", 60591, PBE);
+}
+
+/// B3LYP's semilocal part, by its partials alone.
+#[test]
+fn water_b3lyp_is_the_derivative_of_v_xc() {
+    difference_check("water", 60592, Functional::B3lyp);
+}
+
+#[test]
 fn lda_is_symmetric() {
     symmetry_check("water", 60552, LDA);
     symmetry_check("formaldehyde", 60553, LDA);
+}
+
+#[test]
+fn pbe_is_symmetric() {
+    symmetry_check("water", 60593, PBE);
+    symmetry_check("formaldehyde", 60594, PBE);
+}
+
+/// `f[D]` along D itself is finite: a grid's far points, where a GGA's
+/// second partials are largest, meet a change as small.
+#[test]
+fn the_kernel_is_finite_along_the_density_itself() {
+    let case = case("water", 60595);
+    let ao = Ao::new(&case.basis);
+    for functional in [LDA, PBE, Functional::B3lyp] {
+        let f = KsKernel::new(&case.grid, &ao, &case.dm, functional).apply(&case.dm);
+        assert!(f.iter().all(|x| x.is_finite()), "{functional:?}");
+    }
 }
 
 /// One thread and the caller's pool give the same bits, and the matrix is
@@ -219,12 +296,8 @@ fn the_result_does_not_depend_on_the_thread_count() {
     let case = case("water", 60554);
     let ao = Ao::new(&case.basis);
     let dd = symmetric(60555, case.nao);
-    for functional in [LDA] {
-        let apply = || {
-            KsKernel::new(&case.grid, &ao, &case.dm, functional)
-                .expect("the kernel")
-                .apply(&dd)
-        };
+    for functional in [LDA, PBE] {
+        let apply = || KsKernel::new(&case.grid, &ao, &case.dm, functional).apply(&dd);
         let pooled = apply();
         let single = rayon::ThreadPoolBuilder::new()
             .num_threads(1)
@@ -238,15 +311,4 @@ fn the_result_does_not_depend_on_the_thread_count() {
             }
         }
     }
-}
-
-/// A GGA is refused by name.
-#[test]
-fn a_gga_is_unsupported() {
-    let case = case("water", 60556);
-    let ao = Ao::new(&case.basis);
-    let error = KsKernel::new(&case.grid, &ao, &case.dm, Functional::Pbe)
-        .err()
-        .expect("not written");
-    assert!(error.to_string().contains("Pbe"), "{error}");
 }
