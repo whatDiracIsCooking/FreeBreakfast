@@ -95,6 +95,7 @@ mod nevpt2_cubic_multiplier_zc_device;
 mod nevpt2_cubic_n_share_device;
 mod nevpt2_cubic_point_device;
 mod nevpt2_cubic_product_terms_device;
+mod nevpt2_cubic_qd_unequal_b_device;
 mod nevpt2_cubic_qd_unequal_lx_device;
 mod nevpt2_cubic_qd_unequal_point_device;
 mod nevpt2_cubic_responses_device;

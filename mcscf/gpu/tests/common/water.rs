@@ -2473,6 +2473,58 @@ impl QdMoved {
         )
     }
 
+    /// Each root's own SC norms N_k at `(c, roots)` (as
+    /// [`QdMoved::lagrangian`] takes them): the root's own entry of
+    /// `qd_adjoint::builders` walked as a transition (`sc::transition_norms`),
+    /// every class's packed norms in `Class::ALL`'s order, root after root.
+    pub fn own_norms<E>(
+        &mut self,
+        s: &Shared<E>,
+        held: &mut Held<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+        b_rows: &[f64],
+        (c, roots): (&[f64], &[f64]),
+    ) -> Result<Vec<f64>> {
+        use fb_mcscf::nevpt2::qd_adjoint;
+        use fb_mcscf::nevpt2::sc::{Class, perturbers, transition_norms};
+        let f = s.functional();
+        let (m, q) = (f.n_mo(), f.counts.aux);
+        let (dim, nr) = (s.dim(), self.roots);
+        self.upload(s, held, b_rows, c, roots)?;
+        let gpu = held.gpu(0);
+        let built = qd_adjoint::builders(
+            gpu,
+            &f,
+            p.weights,
+            (part(&self.h_mo, 0, m * m), part(&self.b_mo, 0, q * m * m)),
+            p.sets,
+            (&part(&self.vectors, 0, nr * dim), Parity::None),
+            &mut self.arrays,
+            &mut self.host,
+            &mut self.scratch,
+        )?;
+        let (blocks, pairs) = (built.blocks(), built.pairs());
+        let mut out = Vec::new();
+        for r in 0..nr {
+            for class in Class::ALL {
+                let mut into = vec![0.0; perturbers(class, &f.counts)];
+                transition_norms(
+                    gpu,
+                    class,
+                    &f.counts,
+                    &blocks,
+                    &pairs[r * nr + r],
+                    BATCH,
+                    &mut into,
+                    &mut self.host,
+                    &mut self.scratch,
+                )?;
+                out.extend(into);
+            }
+        }
+        Ok(out)
+    }
+
     /// [`QdMoved::lagrangian`] with the weights moving with the roots
     /// (`docs/nevpt2_gradient.md`, "Dynamic weights"): the roots'
     /// energies E_r at C′ first, then w(E) by `dynamic`, then every term

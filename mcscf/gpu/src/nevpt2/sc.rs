@@ -711,7 +711,7 @@ pub fn class_energy_into<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// [`class_energy`]'s.
 #[allow(clippy::too_many_arguments, reason = "class_energy's")]
 #[track_caller]
-pub(super) fn transition_norms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub fn transition_norms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
