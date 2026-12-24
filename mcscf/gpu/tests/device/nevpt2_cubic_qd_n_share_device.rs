@@ -41,6 +41,7 @@ use fb_mcscf::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint, zc};
 use fb_mcscf::orbital_pairs::Pairs;
 
 use crate::common;
+use crate::nevpt2_cubic_qd_unequal_b_shares_device::SET;
 
 use common::nevpt2_cubic::b::inactive_pairs;
 use common::nevpt2_cubic::point::PC_FLOOR;
@@ -521,7 +522,7 @@ fn qd_n_share_is_the_harnesss_n_part_sc_and_pc() {
         let start = std::time::Instant::now();
         let share = n_share_at(&p, qd);
         println!("{c:?}: the share, {:.1} s", start.elapsed().as_secs_f64());
-        let shares = b_shares::read(c);
+        let shares = b_shares::read(SET, c);
         let [rows, n3] = shares.shape;
         assert_eq!(rows, n_param, "{c:?}: the shares' rows");
         assert_eq!(
