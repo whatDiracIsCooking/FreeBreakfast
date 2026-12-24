@@ -1,17 +1,20 @@
-# host_scf — a density-fitted SCF, its gradient and its Hessian on the host
+# host_scf — a density-fitted SCF, its gradient, its Hessian and its cubic on the host
 
 The host SCF milestones' crate (108, 110 for the open shell and the
-gradients, 119 for the Hessian, and 126 for the open shell's response and
-Hessian): the three-centre integrals
-`(μν|P)` between an orbital and an auxiliary basis and their first and
-second nuclear derivatives, the fitted Coulomb and exchange matrices, the restricted
+gradients, 119 for the Hessian, 126 for the open shell's response and
+Hessian, and 130 for the closed shell's cubic and the long-range exchange):
+the three-centre integrals
+`(μν|P)` between an orbital and an auxiliary basis and their first to
+third nuclear derivatives, the values and the first derivatives under
+`erf(ω r)/r` too, the fitted Coulomb and exchange matrices, the restricted
 Hartree-Fock from the SAD stamps by DIIS, a Fock hook through which another
 prototype adds a density-dependent term without touching the SCF, the
 coupled-perturbed solver with the hook's kernel, the unrestricted
 Hartree-Fock through the same hook or one of the two spin densities, with
 its own coupled-perturbed solver, the nuclear gradients of both with
-the hook's term, and their nuclear Hessians with the hook's second
-derivatives and kernel. Plain Rust over the
+the hook's term, their nuclear Hessians with the hook's second
+derivatives and kernel, and the restricted energy's third nuclear derivatives
+along two directions with the hook's own. Plain Rust over the
 rebuild's device-free crates (`fb-core`, `fb-basis`, `fb-io`,
 `fb-integrals-host`, `fb-stamps`), with faer for the dense linear algebra:
 no GPU, no kernel library, no CMake target. Every module is checked
@@ -217,6 +220,12 @@ fixed, and the same `Kernel`, or `None` if `V` does not depend on `D`.
 `Spin`, a `SpinHessianHook`, whose closure of `(D_α, D_β)` returns the
 matrices `∂V_σ/∂R_x` for each spin and whose kernel is a `SpinKernel`.
 
+Its terms of the nuclear cubic are a `CubicHook` passed to `rhf_cubic`, for
+the closed shell alone: the term's third derivative and its potential's first
+and second at that `D` held fixed, the potential's second derivatives against
+a change of `D`, and the kernel with its derivatives by `D` and by the nuclei
+(`hook`'s module doc, "The cubic's terms").
+
 ### The open shell and the gradients: checks, errors and times
 
 What milestone 110 added, each with the check that holds it, the largest error
@@ -243,6 +252,31 @@ The hook's term of a density-dependent energy is held in
 [`experimental/solvation`](../solvation/README.md#scf) (#5681): the total
 gradient of the solvated SCF, by this crate's `rhf_gradient`, to 4.1e-9
 hartree/bohr against the difference of its energy.
+
+### The cubic and the long-range exchange: checks and errors
+
+What milestone 130 added, each with its check and the largest error `cargo
+test --locked --test <file> -- --nocapture` printed for it, in debug; the
+bars of the differences are each test's own, derived from its step:
+
+| Function | The check | Bar | Largest seen |
+|----------|-----------|-----|--------------|
+| `three_center_cubic::contract_gamma` | vs a difference of the second derivatives' contraction (`three_center_cubic`) | 3.7e-9 to 1.9e-6 | 1.5e-11 (water, high l) |
+| `directional`, along two directions | vs a difference (`directional`) | 6.4e-10, 2.7e-9 | 1.2e-12 (water, high l) |
+| `one_electron_second` | `h` vs a difference (`one_electron_second`) | 4.0e-8 to 1.2e-6 | 4.8e-11 (h2s) |
+| `jk_derivative::second` | J and K vs a difference of the first derivatives (`jk_derivative`) | 1.3e-8 to 7.7e-8 | 9.8e-12 (water, K) |
+| `jk_gradient_pair` | vs a difference (`jk_derivative`) | 6.2e-8 to 2.9e-7 | 5.2e-11 (formaldehyde) |
+| `two_electron_cubic` | vs a difference of `two_electron_hessian`'s product (`two_electron_cubic`) | 5.1e-7 to 3.6e-6 | 1.0e-10 (formaldehyde) |
+| `rhf_cubic` | vs the committed difference of `rhf_hessian`'s product (`rhf_cubic`) | 1e-7 hartree/bohr³ | 4.6e-9 (formaldehyde) |
+| | under a hook, vs the difference under the same hook | 1e-7 | 4.3e-9 (water, `quadratic`) |
+| `rhf`, `Options::long_range` | the energy vs PySCF's (`rhf`) | 1e-8 Eh | 5.1e-13 (water, formaldehyde) |
+| | `D`, of its largest element | 1e-6 | 7.1e-10 (formaldehyde) |
+| `rhf_gradient`, a long-range SCF | vs the central difference of the energy (`rhf_gradient`) | 1e-7 Eh/bohr | 6.8e-9 (water) |
+| | net force | 1e-9 | 1.9e-14 (formaldehyde) |
+
+The hook's cubic of a density functional is
+[`experimental/grid`](../grid/README.md#the-kohn-sham-cubic-against-differences-of-the-hessian)'s,
+held there to the same bar.
 
 ### How far it reaches, and how long it takes
 
@@ -274,6 +308,39 @@ container, 4 vCPU Intel Xeon @ 2.30GHz, nothing else running on it
 | `tests/cphf.rs` | 5 | formaldehyde | 6.84 s |
 | `tests/uhf.rs` | 5 | formaldehyde, as a singlet | 0.8 s |
 | `tests/uhf_gradient.rs` | 5 | formaldehyde, as a singlet; methylene | 7.4 s |
+
+At milestone 130 one `cargo test --locked` took 128 s, 107 passed, under the
+same conditions (its own container, 4 vCPU Intel Xeon). The table above is
+milestone 119's; each file's time now, the new ones among them:
+
+| Test file | Tests | debug |
+|-----------|------:|------:|
+| `src/lib.rs` | 7 | 0.29 s |
+| `tests/cphf.rs` | 5 | 5.47 s |
+| `tests/directional.rs` | 2 | 0.31 s |
+| `tests/harness.rs` | 2 | 0.01 s |
+| `tests/hook.rs` | 3 | 0.36 s |
+| `tests/hook_gradient.rs` | 1 | 4.29 s |
+| `tests/hook_hessian.rs` | 4 | 12.53 s |
+| `tests/jk.rs` | 4 | 0.11 s |
+| `tests/jk_derivative.rs` | 7 | 8.52 s |
+| `tests/one_electron_second.rs` | 1 | 0.08 s |
+| `tests/rhf.rs` | 7 | 0.43 s |
+| `tests/rhf_cubic.rs` | 6 | 24.47 s |
+| `tests/rhf_gradient.rs` | 3 | 10.52 s |
+| `tests/rhf_hessian.rs` | 5 | 12.24 s |
+| `tests/three_center.rs` | 6 | 0.18 s |
+| `tests/three_center_cubic.rs` | 1 | 0.60 s |
+| `tests/three_center_derivative.rs` | 2 | 3.40 s |
+| `tests/three_center_gradient.rs` | 4 | 4.36 s |
+| `tests/three_center_hessian.rs` | 2 | 12.44 s |
+| `tests/two_electron_cubic.rs` | 3 | 3.51 s |
+| `tests/two_electron_hessian.rs` | 4 | 10.20 s |
+| `tests/ucphf.rs` | 9 | 1.51 s |
+| `tests/uhf.rs` | 5 | 0.52 s |
+| `tests/uhf_gradient.rs` | 5 | 2.94 s |
+| `tests/uhf_hessian.rs` | 5 | 5.34 s |
+| `tests/uhf_hook_hessian.rs` | 4 | 2.89 s |
 
 Release was no faster than debug at milestone 108: the debug
 profile already optimizes (`## Running it`), so a dependent may test in

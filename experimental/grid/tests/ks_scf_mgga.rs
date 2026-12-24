@@ -28,6 +28,8 @@ mod golden;
 const ENERGY_BAR: f64 = 1e-8;
 const DENSITY_BAR: f64 = 1e-6;
 const GRADIENT_BAR: f64 = 1e-7;
+/// `tests/ks_scf_gradient.rs`'s.
+const FORCE_BAR: f64 = 1e-9;
 
 fn converged(name: &str, level: usize, functional: Functional) -> Rks {
     let test = molecules::load(name).unwrap();
@@ -74,6 +76,15 @@ fn check_gradient(name: &str, key: &str, got: &Rks) {
         assert_eq!(ours.len(), 3 * want.len());
         assert!(error <= GRADIENT_BAR, "{name} {key}: {what}");
     }
+    let largest = |x: &mut dyn Iterator<Item = f64>| x.fold(0.0_f64, |m, x| m.max(x.abs()));
+    let total = &ours.total;
+    let force = largest(&mut (0..3).map(|k| total.iter().skip(k).step_by(3).sum()));
+    println!(
+        "{name} {key}: its largest component {:.6}, its sum over the atoms {force:.1e}, bar \
+         {FORCE_BAR:.1e}",
+        largest(&mut total.iter().copied())
+    );
+    assert!(force <= FORCE_BAR, "{name} {key}: the sum over the atoms");
 }
 
 fn check(key: &str, functional: Functional) {
