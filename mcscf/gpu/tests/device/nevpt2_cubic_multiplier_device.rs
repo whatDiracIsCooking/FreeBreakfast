@@ -76,7 +76,7 @@ pub(crate) struct Set {
 }
 
 /// The set (the module's doc).
-const MULTIPLIER: Set = Set {
+pub(crate) const MULTIPLIER: Set = Set {
     name: "multiplier",
     case: &WATER,
     prefix: "",
@@ -94,7 +94,7 @@ pub(crate) const DOUBLET_MULTIPLIER: Set = Set {
 };
 
 impl Set {
-    fn step(&self, c: Contraction) -> f64 {
+    pub(crate) fn step(&self, c: Contraction) -> f64 {
         match c {
             Contraction::Sc => self.h.0,
             Contraction::Pc => self.h.1,

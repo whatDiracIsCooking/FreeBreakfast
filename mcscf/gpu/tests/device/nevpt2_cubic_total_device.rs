@@ -27,10 +27,14 @@
 //!   columns and the reference), and L at each point within [`GUARD`],
 //!   which the slow case recomputes.
 //! - **The report** ([`every_sets_arrays_are_visible_and_named_and_guarded`]):
-//!   each array of every set ([`ARRAYS`]) against ten times its error bar,
-//!   printed; every file of the sets' directory named by a row of
+//!   each array of every set at each total's point (its [`Set`]'s lists)
+//!   against ten times its error bar, printed, or named invisible by that
+//!   total's record; every file of the sets' directory named by a row of
 //!   `tests/data/README.md`; and every set's manifest holding its inputs and
 //!   failing on a changed one.
+//! - **At the doublet** ([`DOUBLET_TOTAL`],
+//!   `nevpt2_cubic_doublet_total_device`): the same checks over the
+//!   `doublet_` files and `directional.json`'s `doublet_<sc|pc>`.
 //!
 //! Slow: `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
@@ -46,24 +50,76 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::common;
-use crate::nevpt2_cubic_multiplier_device::{columns, step};
+use crate::nevpt2_cubic_multiplier_device::{
+    self as multiplier, DOUBLET_MULTIPLIER, MULTIPLIER, columns,
+};
 use crate::nevpt2_cubic_multiplier_gcas_device::PAIRS;
 use crate::nevpt2_cubic_straight_device::directions;
 use crate::nevpt2_cubic_third_device::across_irreps;
 
 use common::fd;
 use common::nevpt2_cubic::multiplier::RUNGS;
-use common::nevpt2_cubic::point::Point;
+use common::nevpt2_cubic::point::{Case, DOUBLET, Point, WATER};
 use common::nevpt2_cubic::third;
 use common::nevpt2_cubic::total::{self, Reference};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
 
-/// The set.
-const SET: &str = "total";
-/// L's third difference's least step along v, bohr, SC's and PC's (the
-/// module's "The steps").
-const H_THIRD: (f64, f64) = (1.0 / 2048.0, 1.0 / 2048.0);
+/// A total: its name, its case and its point's files' prefix, L's third
+/// difference's least step along v (bohr, SC's and PC's), the multiplier
+/// set whose step the term takes, and the report's lists at its point:
+/// the sets, their arrays with a bar and the arrays without.
+pub(crate) struct Set {
+    name: &'static str,
+    case: &'static Case,
+    prefix: &'static str,
+    h: (f64, f64),
+    multiplier: &'static multiplier::Set,
+    sets: &'static [&'static str],
+    arrays: &'static [(&'static str, &'static str, Layout)],
+    without_bars: &'static [(&'static str, &'static str)],
+}
+
+/// The set (the module's doc, "The steps").
+const TOTAL: Set = Set {
+    name: "total",
+    case: &WATER,
+    prefix: "",
+    h: (1.0 / 2048.0, 1.0 / 2048.0),
+    multiplier: &MULTIPLIER,
+    sets: &SETS,
+    arrays: &ARRAYS,
+    without_bars: &WITHOUT_BARS,
+};
+
+/// `doublet_total`, the set at `point::DOUBLET`'s point
+/// (`nevpt2_cubic_doublet_total_device`), L's step `doublet_third`'s and
+/// the term's `doublet_multiplier`'s: the doublet's κ_oo is far smaller
+/// than the water's.
+pub(crate) const DOUBLET_TOTAL: Set = Set {
+    name: "doublet_total",
+    case: &DOUBLET,
+    prefix: "doublet_",
+    h: (1.0 / 512.0, 1.0 / 512.0),
+    multiplier: &DOUBLET_MULTIPLIER,
+    sets: &DOUBLET_SETS,
+    arrays: &DOUBLET_ARRAYS,
+    without_bars: &DOUBLET_WITHOUT_BARS,
+};
+
+/// The totals the report covers.
+const TOTALS: [&Set; 2] = [&TOTAL, &DOUBLET_TOTAL];
+
+impl Set {
+    fn step(&self, c: Contraction) -> (f64, f64) {
+        let third = match c {
+            Contraction::Sc => self.h.0,
+            Contraction::Pc => self.h.1,
+        };
+        (third, self.multiplier.step(c))
+    }
+}
+
 /// The ladder's ratio, 4 within a fifth.
 const RATIO: (f64, f64) = (4.0, 0.8);
 /// A row's columns.
@@ -92,7 +148,7 @@ const VISIBLE: f64 = 10.0;
 const ETA: f64 = f64::EPSILON;
 const SCHEMES: [(Contraction, &str); 2] = [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")];
 
-/// The sets, each with a manifest `<set>.json`.
+/// The water's sets, each with a manifest `<set>.json`.
 const SETS: [&str; 10] = [
     "point",
     "zc",
@@ -124,7 +180,7 @@ enum Layout {
     },
 }
 
-/// Every set's arrays with a bar, `<file>_<tag>`, by set, and their
+/// The water's arrays with a bar, `<file>_<tag>`, by set, and their
 /// layouts.
 const ARRAYS: [(&str, &str, Layout); 14] = [
     ("b", "b", Layout::Beside { parts: 1 }),
@@ -175,13 +231,113 @@ const ARRAYS: [(&str, &str, Layout); 14] = [
     ),
 ];
 
-/// The arrays with no bar of their own, and why.
+/// The water's arrays with no bar of their own, and why.
 const WITHOUT_BARS: [(&str, &str); 2] = [
     (
         "point_fd.npy",
         "a five-point difference of the inputs, t_A's check, no bar",
     ),
     ("zc_ladder_", "zcx's ladder and rounding, the bar zcx's own"),
+];
+
+/// The doublet's sets.
+const DOUBLET_SETS: [&str; 10] = [
+    "doublet_point",
+    "doublet_zc",
+    "doublet_b",
+    "doublet_straight",
+    "doublet_responses",
+    "doublet_b_shares",
+    "doublet_multiplier",
+    "doublet_skeleton",
+    "doublet_third",
+    "doublet_total",
+];
+
+/// The doublet's arrays with a bar, as [`ARRAYS`].
+const DOUBLET_ARRAYS: [(&str, &str, Layout); 14] = [
+    ("doublet_b", "doublet_b", Layout::Beside { parts: 1 }),
+    (
+        "doublet_b_shares",
+        "doublet_b_shares",
+        Layout::Beside { parts: 3 },
+    ),
+    ("doublet_zc", "doublet_zcx", Layout::Halves),
+    ("doublet_responses", "doublet_responses_zx", Layout::Halves),
+    (
+        "doublet_responses",
+        "doublet_responses_zcx_from_b",
+        Layout::Halves,
+    ),
+    (
+        "doublet_skeleton",
+        "doublet_skeleton_adjoint",
+        Layout::Fifths,
+    ),
+    (
+        "doublet_skeleton",
+        "doublet_skeleton_relaxed",
+        Layout::Fifths,
+    ),
+    (
+        "doublet_skeleton",
+        "doublet_skeleton_relaxed_moved",
+        Layout::Fifths,
+    ),
+    ("doublet_skeleton", "doublet_skeleton_root", Layout::Fifths),
+    (
+        "doublet_skeleton",
+        "doublet_skeleton_root_moved",
+        Layout::Fifths,
+    ),
+    (
+        "doublet_straight",
+        "doublet_straight",
+        Layout::Rows {
+            width: 6,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "doublet_multiplier",
+        "doublet_multiplier",
+        Layout::Rows {
+            width: 11,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "doublet_third",
+        "doublet_third",
+        Layout::Rows {
+            width: 6,
+            at: 0,
+            terms: 6,
+        },
+    ),
+    (
+        "doublet_total",
+        "doublet_total",
+        Layout::Rows {
+            width: COLUMNS.len(),
+            at: 0,
+            terms: 1,
+        },
+    ),
+];
+
+/// The doublet's arrays with no bar of their own, as [`WITHOUT_BARS`].
+const DOUBLET_WITHOUT_BARS: [(&str, &str); 2] = [
+    (
+        "doublet_point_fd.npy",
+        "a five-point difference of the inputs, t_A's check, no bar",
+    ),
+    (
+        "doublet_zc_ladder_",
+        "zcx's ladder and rounding, the bar zcx's own",
+    ),
 ];
 
 /// The committed `file` under `dir`: its shape and its values in C order.
@@ -199,14 +355,10 @@ fn read_in(at: &std::path::Path, set: &str) -> (Vec<usize>, Vec<f64>) {
     (shape, v)
 }
 
-fn read(file: &str) -> (Vec<usize>, Vec<f64>) {
-    read_in(&nevpt2_cubic::path(file), SET)
-}
-
-/// The point under `c`, timed.
-fn point(c: Contraction) -> Point {
+/// `case`'s point under `c`, timed.
+fn point(case: &'static Case, c: Contraction) -> Point {
     let start = std::time::Instant::now();
-    let p = Point::build(c);
+    let p = Point::on(case, c, &[]).0;
     println!("the {c:?} point: {:.1} s", start.elapsed().as_secs_f64());
     p
 }
@@ -233,13 +385,21 @@ fn check_a(row: &[f64], extra: f64) -> (f64, f64, f64) {
 /// the guard fails on a changed input.
 #[test]
 fn the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input() {
-    let manifest = Manifest::read(SET);
+    the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input_of(&TOTAL);
+}
+
+/// The fast case's checks over `set`.
+pub(crate) fn the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input_of(
+    set: &Set,
+) {
+    let manifest = Manifest::read(set.name);
     manifest.stale().unwrap();
     let record = &manifest.doc["record"];
     for (c, tag) in SCHEMES {
-        let (shape, v) = read(&format!("{SET}_{tag}.npy"));
+        let file = format!("{}_{tag}.npy", set.name);
+        let (shape, v) = read_in(&nevpt2_cubic::path(&file), set.name);
         assert_eq!(shape, [PAIRS.len(), COLUMNS.len()], "{tag}'s shape");
-        let reference = Reference::read(c);
+        let reference = Reference::read_case(set.prefix, c);
         let at = &record[tag];
         let dirs: Vec<Vec<f64>> = (at["directions"].as_array().unwrap().iter())
             .map(floats)
@@ -276,8 +436,12 @@ fn the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_inpu
             );
         }
     }
-    let command = nevpt2_cubic::command(SET);
-    for input in ["point.json", "responses.json", "directional.json"] {
+    let command = nevpt2_cubic::command(set.name);
+    let (point, responses) = (
+        format!("{}point.json", set.prefix),
+        format!("{}responses.json", set.prefix),
+    );
+    for input in [point.as_str(), responses.as_str(), "directional.json"] {
         let mut doc = manifest.doc.clone();
         let key = (doc["inputs"].as_object().unwrap().keys())
             .find(|k| k.ends_with(&format!("/{input}")))
@@ -285,7 +449,7 @@ fn the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_inpu
             .clone();
         doc["inputs"][&key] = json!("0".repeat(64));
         let e = Manifest {
-            set: SET.to_owned(),
+            set: set.name.to_owned(),
             doc,
         }
         .stale()
@@ -353,11 +517,11 @@ fn visibility(value: &[f64], bar: &[f64]) -> f64 {
     })
 }
 
-/// Every array's visibility, by name.
-fn visibilities() -> Vec<(String, f64)> {
+/// Every array's visibility at `set`'s point, by name.
+fn visibilities(set: &Set) -> Vec<(String, f64)> {
     let mut out = Vec::new();
     for (_, tag) in SCHEMES {
-        for array in ARRAYS {
+        for &array in set.arrays {
             for (n, v, b) in split(array, tag) {
                 out.push((n, visibility(&v, &b)));
             }
@@ -388,20 +552,24 @@ fn expand(pattern: &str) -> Vec<String> {
 /// failing on a changed input.
 #[test]
 fn every_sets_arrays_are_visible_and_named_and_guarded() {
-    let invisible: Vec<String> = (Manifest::read(SET).doc["record"]["invisible"].as_array())
+    for set in TOTALS {
+        let invisible: Vec<String> = (Manifest::read(set.name).doc["record"]["invisible"]
+            .as_array())
         .map(|v| v.iter().map(|x| x.as_str().unwrap().to_owned()).collect())
         .unwrap_or_default();
-    for (name, seen) in visibilities() {
-        let named = invisible.contains(&name);
-        println!(
-            "{name}: visible at {seen:.1e} bars{}",
-            if named { " (named invisible)" } else { "" }
-        );
-        assert!(
-            seen > VISIBLE || named,
-            "{name}: no component is past {VISIBLE} times its bar ({seen:e}) and the record does \
-             not name it"
-        );
+        for (name, seen) in visibilities(set) {
+            let named = invisible.contains(&name);
+            println!(
+                "{name}: visible at {seen:.1e} bars{}",
+                if named { " (named invisible)" } else { "" }
+            );
+            assert!(
+                seen > VISIBLE || named,
+                "{name}: no component is past {VISIBLE} times its bar ({seen:e}) and {}'s \
+                 record does not name it",
+                set.name
+            );
+        }
     }
     let dir = nevpt2_cubic::path("");
     let readme = std::fs::read_to_string(
@@ -424,16 +592,18 @@ fn every_sets_arrays_are_visible_and_named_and_guarded() {
             named.contains(file),
             "{file}: no row of tests/data/README.md names it"
         );
-        let reported = ARRAYS.iter().any(|(_, n, _)| {
-            SCHEMES
-                .iter()
-                .any(|(_, t)| file.starts_with(&format!("{n}_{t}")))
-        }) || WITHOUT_BARS.iter().any(|(p, _)| file.starts_with(p));
+        let reported = TOTALS.iter().any(|set| {
+            set.arrays.iter().any(|(_, n, _)| {
+                SCHEMES
+                    .iter()
+                    .any(|(_, t)| file.starts_with(&format!("{n}_{t}")))
+            }) || set.without_bars.iter().any(|(p, _)| file.starts_with(p))
+        });
         if file.ends_with(".npy") && !reported {
             println!("{file}: not in the report's arrays");
         }
     }
-    for set in SETS {
+    for set in TOTALS.iter().flat_map(|t| t.sets.iter().copied()) {
         let manifest = Manifest::read(set);
         manifest.stale().unwrap();
         assert!(
@@ -466,10 +636,15 @@ fn the_totals_guard_holds() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let manifest = Manifest::read(SET);
+    the_totals_guard_holds_of(&TOTAL);
+}
+
+/// The slow case's guard over `set`.
+pub(crate) fn the_totals_guard_holds_of(set: &Set) {
+    let manifest = Manifest::read(set.name);
     let mut guard = BTreeMap::new();
     for (c, tag) in SCHEMES {
-        guard.insert(tag.to_owned(), guarded(&point(c)));
+        guard.insert(tag.to_owned(), guarded(&point(set.case, c)));
     }
     let moved = manifest.hold(&guard, &[("sc", GUARD), ("pc", GUARD)]);
     println!("the guard moved {moved:.2e}");
@@ -481,31 +656,36 @@ fn the_totals_guard_holds() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn writes_the_difference_references() {
+    writes_the_difference_references_of(&TOTAL);
+}
+
+/// The generator over `set`.
+pub(crate) fn writes_the_difference_references_of(set: &Set) {
     if !fd::writing() {
         return;
     }
     let begun = std::time::Instant::now();
+    let prefix = set.prefix;
     let mut files: Vec<_> = ["point.json", "responses.json", "zc.json"]
-        .map(nevpt2_cubic::path)
+        .map(|f| nevpt2_cubic::path(&format!("{prefix}{f}")))
         .to_vec();
     files.push(total::reference_path("directional.json"));
-    let responses = Manifest::read("responses").doc;
+    let responses = Manifest::read(&format!("{prefix}responses")).doc;
     let mut guard = BTreeMap::new();
     let mut record = serde_json::Map::new();
     for (c, tag) in SCHEMES {
-        let p = point(c);
-        let h = (
-            match c {
-                Contraction::Sc => H_THIRD.0,
-                Contraction::Pc => H_THIRD.1,
-            },
-            step(c),
-        );
-        for file in [format!("responses_zx_{tag}.npy"), format!("zcx_{tag}.npy")] {
+        let p = point(set.case, c);
+        let h = set.step(c);
+        for file in [
+            format!("{prefix}responses_zx_{tag}.npy"),
+            format!("{prefix}zcx_{tag}.npy"),
+        ] {
             files.push(nevpt2_cubic::path(&file));
         }
-        files.push(total::reference_path(&format!("directional_{tag}.npy")));
-        let reference = Reference::read(c);
+        files.push(total::reference_path(&format!(
+            "directional_{prefix}{tag}.npy"
+        )));
+        let reference = Reference::read_case(prefix, c);
         let dirs = directions(&p);
         let v = match c {
             Contraction::Sc => total::in_plane(&p, &reference.direction),
@@ -519,7 +699,7 @@ fn writes_the_difference_references() {
                 "SC's v breaks the symmetry: {across:e}"
             );
         }
-        let cols = columns("", tag);
+        let cols = columns(prefix, tag);
         let along = [&dirs[0], &dirs[1], &dirs[2], &v].map(|d| cols.along(&p, d));
         let inverse_norm = responses["record"][tag]["inverse_norm"].as_f64().unwrap();
         let s = total::residual_estimate(&p, inverse_norm, reference.max_hessian);
@@ -583,7 +763,7 @@ fn writes_the_difference_references() {
                 "without_term": without, "ratios": ratios}));
             all.extend(row);
         }
-        let at = nevpt2_cubic::path(&format!("{SET}_{tag}.npy"));
+        let at = nevpt2_cubic::path(&format!("{}_{tag}.npy", set.name));
         fb_io::npy::write_npy_c(&at, &[PAIRS.len(), COLUMNS.len()], &all).unwrap();
         println!("wrote {}", at.display());
         files.push(at);
@@ -607,7 +787,7 @@ fn writes_the_difference_references() {
     }
     let mut seen = serde_json::Map::new();
     let mut invisible = Vec::new();
-    for (name, v) in visibilities() {
+    for (name, v) in visibilities(set) {
         if v <= VISIBLE {
             invisible.push(name.clone());
         }
@@ -625,6 +805,6 @@ fn writes_the_difference_references() {
             "without_bars": WITHOUT_BARS,
         }),
     );
-    Manifest::write(SET, &files, &guard, Value::Object(record));
+    Manifest::write(set.name, &files, &guard, Value::Object(record));
     println!("the generator: {:.1} s", begun.elapsed().as_secs_f64());
 }
