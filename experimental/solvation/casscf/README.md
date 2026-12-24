@@ -841,4 +841,56 @@ mixed over the states it is `d^PT2` once more. The first-order sum would have
 
 ### `dw_qd_nevpt2`
 
-Not built yet (#6417).
+`gradient(response, contraction, ρ, second, derivative)` is `d tr ρ H_eff/dR`
+at a `dynamic_gradient.Response` and a held `ρ = c_P c_Pᵀ`. It is that module's
+bordered system with `qd_nevpt2_gradient`'s source, and
+
+    p_r = ∂W_P/∂w_r = tr K(d) D_r + ∂(tr ρ H⁽²⁾)/∂w_r|_F̄
+    d = Σ ρ_II Δ_I + Σ_{I≠J} ρ_IJ D_IJ + D⁽²⁾
+
+at fixed orbitals and CI. The second term, `fock_share`, is the vacuum's `q`:
+the weights in the averaged density whose Fock matrix makes the core and
+virtuals canonical. It is a five-point difference of `H⁽²⁾`, step 1e-3 of a
+weight, 1 s a state. The gradient is `qd_nevpt2_gradient`'s expression at the
+system's `z`, plus `Σ u_r ∂_R E_r`. `z` is not solved for again: at β = 10, PC,
+MINRES stopped at 4.9e-9 over its bar of 3.3e-9 on a source without the
+field's share.
+
+The script writes `qd_nevpt2.derivatives` at `dynamic`'s points to
+`data/dw_qd_nevpt2/` (212 kB; 4 to 5 min a point and contraction).
+
+`test_dw_qd_nevpt2.py`, 10 tests, 280 s on a shared machine; `dynamic`'s IEF-PCM
+points, β = 3 and 10, SC and PC, all three states. The direction is seeded and
+free of rigid motion, the step 3e-5 bohr, the states matched by overlap:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| each state's gradient against the re-converged difference (hartree/bohr) | 1e-6 | 4.3e-8 SC, 8.8e-9 PC |
+| `∂W_P/∂w_r` against the difference at fixed orbitals and CI (relative) | 1e-7 | 4.2e-8 SC, 3.8e-8 PC |
+| β = 0 against `qd_nevpt2_gradient` (hartree/bohr) | 1e-8 | 6.0e-11 |
+| the sum over the atoms, every state (hartree/bohr) | 1e-6 | 7.6e-10 |
+
+The weights' step is 4e-4. At 1e-3 the third weight of β = 10, 1.3e-4, leaves
+1e-9 hartree of truncation, 2.2e-6 of the first state's; at 3e-4 it is 3e-12. The
+difference holds `ρ` and takes in `ρ_IJ ⟨I|H + F̄|J⟩`, zero at the point, which
+moves with `F̄`; the eigenvalues of `H_eff` alone would leave it out.
+
+**What is missed without each term**, along the direction, hartree/bohr:
+
+| β | State | | `K(Σ δw_r D_r)` everywhere | `tr K(d) D_r` alone | `fock_share` | every `δw` |
+|---|---|---|---|---|---|---|
+| 3 | first | SC | 2.4e-5 | 4.2e-5 | 6.6e-5 | 3.3e-4 |
+| 3 | second | SC | 6.9e-5 | 4.1e-5 | 1.9e-5 | 8.1e-4 |
+| 3 | third | SC | 1.2e-4 | 9.1e-5 | 1.1e-4 | 7.4e-3 |
+| 3 | first | PC | 1.9e-5 | 6.2e-5 | 7.6e-5 | 1.1e-4 |
+| 3 | second | PC | 6.8e-5 | 4.7e-5 | 1.7e-5 | 8.5e-4 |
+| 3 | third | PC | 1.9e-4 | 3.3e-5 | 9.1e-5 | 8.4e-3 |
+| 10 | first | SC | 3.7e-4 | 4.1e-4 | 1.6e-4 | 2.2e-3 |
+| 10 | second | SC | 2.1e-3 | 1.7e-3 | 4.0e-4 | 1.5e-2 |
+| 10 | third | SC | 2.7e-4 | 2.2e-4 | 5.4e-4 | 3.7e-2 |
+| 10 | first | PC | 3.5e-4 | 5.8e-4 | 1.4e-4 | 3.2e-3 |
+| 10 | second | PC | 2.1e-3 | 1.8e-3 | 3.9e-4 | 1.3e-2 |
+| 10 | third | PC | 2.7e-4 | 6.0e-4 | 2.4e-5 | 5.8e-2 |
+
+The first column's is in the test. The last is `qd_nevpt2_gradient` as it is, at
+the converged weights. Every one is over ten times the bar.
