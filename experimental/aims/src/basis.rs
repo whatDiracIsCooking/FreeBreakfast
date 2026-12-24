@@ -25,7 +25,7 @@ use crate::electronic::{self, Electronic, Overlaps, Point, Want};
 use crate::gaussian::Pair;
 use crate::initial::jacobi;
 use crate::quadrature::{self, Nodes};
-use crate::trajectory::{self, ROOT_FLIP, Tbf};
+use crate::trajectory::{self, Flip, ROOT_FLIP, Tbf, exchanged, relabel};
 
 /// Below this smallest eigenvalue of `S` a step is refused: `S⁻¹` would
 /// amplify rounding by more than 1e8 (`note.md` §8).
@@ -556,6 +556,7 @@ pub struct Basis<C> {
     pub(crate) coupled: Option<Matrix>,
     /// Mode `Crude`'s common curvature ([`Basis::with_curvature`]), D × D.
     pub(crate) curvature: Option<Vec<f64>>,
+    pub(crate) flip: Flip,
 }
 
 impl<C: Clone> Basis<C> {
@@ -590,6 +591,7 @@ impl<C: Clone> Basis<C> {
             propagator: Propagator::Midpoint,
             coupled: None,
             curvature: None,
+            flip: Flip::Refuse,
         }
     }
 
@@ -705,6 +707,22 @@ impl<C: Clone> Basis<C> {
     /// How a step advances the amplitudes.
     pub fn propagator(&self) -> Propagator {
         self.propagator
+    }
+
+    /// The basis whose steps handle a root flip as `flip` says, a TBF's and a
+    /// centroid's. Under [`Flip::Follow`] a TBF that went whole into another
+    /// state is one on that state from the step's end on, with its amplitude.
+    /// In mode [`Coupling::Crude`] its electronic function, and so `S`, is
+    /// continuous through that. In the others the function follows r and `S`
+    /// is 0 between states, so `S`'s elements with the other TBFs jump.
+    pub fn with_flip(mut self, flip: Flip) -> Self {
+        self.flip = flip;
+        self
+    }
+
+    /// How a step handles a root flip.
+    pub fn flip(&self) -> Flip {
+        self.flip
     }
 
     /// The basis whose pairs skip their centroid call under
@@ -997,9 +1015,20 @@ impl<C: Clone> Basis<C> {
 
         let tau = (self.mode == Coupling::Overlap).then(|| self.step_couplings(dt));
         let node_tau = end.quad.as_ref().map(|q| &q.tau);
+        let states = |tbfs: &[Tbf<C>]| tbfs.iter().map(|t| t.state()).collect::<Vec<_>>();
+        let (from, to) = (states(&saved), states(&self.tbfs));
+        // The step's couplings by the labels the states have at its start.
+        let before = tau.clone().map(|mut tau| {
+            for (tau, pair) in tau.iter_mut().zip(from.iter().zip(&to)) {
+                let (&i, &j) = pair;
+                tau.swap(i, j);
+                tau.iter_mut().for_each(|row| row.swap(i, j));
+            }
+            tau
+        });
         let (start_m, end_m) = (
-            assemble(&start, &self.tbfs, tau.as_deref(), node_tau),
-            assemble(&end, &self.tbfs, tau.as_deref(), node_tau),
+            assemble(&start, &from, before.as_deref(), node_tau),
+            assemble(&end, &to, tau.as_deref(), node_tau),
         );
         let c = &self.amplitudes;
         let (c, projected) = match self.propagator {
@@ -1050,12 +1079,29 @@ impl<C: Clone> Basis<C> {
         dt: f64,
         start: &Pieces<C>,
     ) -> Result<Pieces<C>, Error> {
+        let mut flipped = vec![];
         for (index, t) in self.tbfs.iter_mut().enumerate() {
+            let state = t.state();
             electronic.name(Some(Scope::Tbf(index)));
-            let stepped = t.step(electronic, dt);
+            let stepped = t.step_with(electronic, dt, self.flip);
             electronic.name(None);
             stepped.map_err(|error| Error::Tbf { index, error })?;
+            if t.state() != state {
+                flipped.push(index);
+            }
         }
+        // A pair's history is on its two states and in its bra's convention:
+        // one with a flipped TBF starts again from its bra.
+        let mut kept = Cow::Borrowed(start);
+        if !flipped.is_empty() {
+            let keeps = |(i, j): &(usize, usize)| !flipped.contains(i) && !flipped.contains(j);
+            let start = kept.to_mut();
+            start.centroids.retain(|pair, _| keeps(pair));
+            if let Some(quad) = &mut start.quad {
+                quad.paths.retain(|pair, _| keeps(pair));
+            }
+        }
+        let start = &*kept;
         let end = self.pieces_now(electronic, Some(start), &start.centroids, dt, End::Next)?;
         if self.refuses(end.smallest) {
             return Err(Error::IllConditioned {
@@ -1081,7 +1127,7 @@ impl<C: Clone> Basis<C> {
         }
         pieces(
             &self.tbfs,
-            (self.mode, self.elements, self.screen),
+            (self.mode, self.elements, self.screen, self.flip),
             electronic,
             previous,
             history,
@@ -1344,7 +1390,7 @@ fn crude_elsewhere() -> ! {
 }
 
 /// The step-independent parts of `S`, `H` and `Ṡ` at the TBFs' current
-/// points, by `(mode, elements, screen)`; under quadrature, `previous` is
+/// points, by `(mode, elements, screen, flip)`; under quadrature, `previous` is
 /// the step's start, whose node paths the end continues.
 ///
 /// Under the centroid each evaluated pair's call starts from its centroid's
@@ -1359,7 +1405,7 @@ fn crude_elsewhere() -> ! {
 /// from its two TBFs' own points ([`centres_coupling`]).
 fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
     tbfs: &[Tbf<C>],
-    (mode, elements, screen): (Coupling, Elements, f64),
+    (mode, elements, screen, flip): (Coupling, Elements, f64, Flip),
     electronic: &mut E,
     previous: Option<&Pieces<C>>,
     history: &Centroids<C>,
@@ -1367,7 +1413,7 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
     end: End,
 ) -> Result<Pieces<C>, Error> {
     if let Elements::Quadrature(n) = elements {
-        return quadrature_pieces(tbfs, mode, n, electronic, previous, dt);
+        return quadrature_pieces(tbfs, (mode, flip), n, electronic, previous, dt);
     }
     let n = tbfs.len();
     let m = tbfs[0].masses();
@@ -1457,8 +1503,9 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
                                     carried: &c.carried,
                                     signs: &c.signs,
                                     threshold: ROOT_FLIP,
+                                    flip,
                                 },
-                                None => Reference::bra(ti),
+                                None => Reference::bra(ti, flip),
                             };
                             electronic.name(Some(Scope::Pair(i, j, end)));
                             let made = centroid_coupling(
@@ -1575,15 +1622,18 @@ struct Reference<'a, C> {
     signs: &'a [f64],
     /// The least `|O_KK|` taken as a sign.
     threshold: f64,
+    /// Whether a state that went whole into another is continued by it.
+    flip: Flip,
 }
 
 impl<'a, C> Reference<'a, C> {
     /// The bra's own point, at [`CENTROID_SIGN`] (`note.md` §6).
-    fn bra(bra: &'a Tbf<C>) -> Self {
+    fn bra(bra: &'a Tbf<C>, flip: Flip) -> Self {
         Reference {
             carried: bra.carried(),
             signs: bra.signs(),
             threshold: CENTROID_SIGN,
+            flip,
         }
     }
 }
@@ -1593,7 +1643,8 @@ impl<'a, C> Reference<'a, C> {
 /// signs. The call
 /// carries `from`'s `Carried`, and the centroid's state K is `s_K sign(O_KK)`
 /// times the backend's, `s` `from`'s signs; states I and J must overlap
-/// `from`'s by its threshold.
+/// `from`'s by its threshold. Under [`Flip::Follow`] a state that went whole
+/// into another between the two points is the other here, `O_KL` for `O_KK`.
 fn centroid_coupling<C, E: Electronic<Carried = C>>(
     (i, j): (usize, usize),
     from: Reference<'_, C>,
@@ -1609,16 +1660,22 @@ fn centroid_coupling<C, E: Electronic<Carried = C>>(
         .overlap
         .take()
         .expect("the backend returned the wanted overlap");
+    let pair = match from.flip {
+        Flip::Refuse => None,
+        Flip::Follow => [i, j].iter().find_map(|&k| Some((k, exchanged(&o, k)?))),
+    };
     for k in [i, j] {
-        if o[k][k].abs() < from.threshold {
+        let x = o[relabel(k, pair)][k];
+        if x.abs() < from.threshold {
             return Err(CentroidError::Sign {
                 state: k,
-                overlap: o[k][k],
+                overlap: x,
             });
         }
     }
     let signs: Vec<f64> = (0..o.len())
-        .map(|k| from.signs[k] * o[k][k].signum())
+        .map(|k| (relabel(k, pair), k))
+        .map(|(l, k)| from.signs[l] * o[l][k].signum())
         .collect();
     point.sign(&signs);
     let value = if derivative {
@@ -1758,7 +1815,7 @@ fn integrate(
 /// [`pieces`] under [`Elements::Quadrature`] with at least `n` nodes a coordinate.
 fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
     tbfs: &[Tbf<C>],
-    mode: Coupling,
+    (mode, flip): (Coupling, Flip),
     n: usize,
     electronic: &mut E,
     previous: Option<&Pieces<C>>,
@@ -1966,7 +2023,7 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
             // No node: the centroid's `d_IJ` and `W_IJ`.
             let mut d = vec![];
             if derivative || (potential.is_some() && !potential_done) {
-                let (from, centroid) = (Reference::bra(ti), Pair::new(gi, gj).centroid());
+                let (from, centroid) = (Reference::bra(ti, flip), Pair::new(gi, gj).centroid());
                 let made = centroid_coupling((si, sj), from, &centroid, derivative, electronic)
                     .map_err(|e| e.at(key))?;
                 if let Some(h) = potential.as_mut() {
@@ -2035,19 +2092,19 @@ fn node_potential<C>(
     }
 }
 
-/// One end's matrices; in mode `Overlap` (`tau` given) the derivative
-/// coupling is the step's. The potential's elements join `H` last.
+/// One end's matrices, the TBFs on `states` there; in mode `Overlap` (`tau`
+/// given) the derivative coupling is the step's. The potential's elements join `H` last.
 fn assemble<C>(
     p: &Pieces<C>,
-    tbfs: &[Tbf<C>],
+    states: &[usize],
     tau: Option<&[Vec<Vec<f64>>]>,
     node_tau: Option<&HashMap<(usize, usize), Vec<f64>>>,
 ) -> Matrices {
-    let n = tbfs.len();
+    let n = states.len();
     let mut h = p.same.clone();
     for a in 0..n {
         for b in 0..n {
-            let (sa, sb) = (tbfs[a].state(), tbfs[b].state());
+            let (sa, sb) = (states[a], states[b]);
             if sa == sb {
                 continue;
             }
@@ -3418,7 +3475,7 @@ pub(crate) mod tests {
             .unwrap();
             let tbfs = [a, b];
             let mut at = |elements| {
-                let modes = (Coupling::Vector, elements, 0.0);
+                let modes = (Coupling::Vector, elements, 0.0, Flip::Refuse);
                 let none = HashMap::new();
                 pieces(
                     &tbfs,

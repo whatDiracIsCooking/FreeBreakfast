@@ -10,7 +10,8 @@
 //! [`interval`] does it. A substep
 //! is refused by the backend's [`electronic::Error::NotConverged`] (after its
 //! own retry, for a backend that has one), by an overlap diagonal under
-//! [`ROOT_FLIP`] (a TBF's step or a centroid's history), or by a TBF whose
+//! [`ROOT_FLIP`] (a TBF's step or a centroid's history, where it is not
+//! followed, [`crate::trajectory::Flip`]), or by a TBF whose
 //! classical energy changes over the substep by more than
 //! [`Refine::energy`] times velocity Verlet's leading-order estimate
 //! ([`estimate`]). On a refusal the interval's start is restored, the

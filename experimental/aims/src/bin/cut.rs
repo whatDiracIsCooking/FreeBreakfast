@@ -123,6 +123,7 @@ fn settings(mode: Coupling, spawning: Spawning, dt: f64, elements: Elements) -> 
         selection: None,
         propagator: Default::default(),
         prune: None,
+        flip: Default::default(),
     }
 }
 

@@ -522,6 +522,7 @@ impl Config {
             selection: self.selection(self.sampling.index),
             propagator: self.propagator(),
             prune: None,
+            flip: Default::default(),
         }
     }
 

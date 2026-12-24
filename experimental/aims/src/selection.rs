@@ -297,6 +297,7 @@ mod tests {
             selection,
             propagator: Default::default(),
             prune: None,
+            flip: Default::default(),
         }
     }
 
