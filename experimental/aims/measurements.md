@@ -315,6 +315,36 @@ each mode, and the evaluations are those of the TBFs there),
 `a_tbf_that_overlaps_another_is_kept`, `a_dead_tbf_stays_where_a_region_needs_it`
 and `a_resumed_run_is_the_uninterrupted_one_across_a_removal`.
 
+## Selection in mode `Crude` (`bath samples --selection`, #6841)
+
+Whether a selection is worth its samples past the passage: pyrazine's first 30
+samples over 120 fs in mode `Crude`, the refusal by the span, the cap 20,
+everything else as in "The engine on pyrazine". Seven rows, one a command:
+
+```bash
+B="cargo run --release --locked --bin bath -- samples --mode crude --rule span --samples 30 --threads 3 --keep DIR"
+$B                                             # none
+$B --selection energy --epsilon 1e-5           # and 1e-4, 1e-3
+$B --selection decoherence --epsilon BEST
+$B --prune                                     # pruning alone
+$B --prune --selection BEST                    # pruning with the best selection
+```
+
+**Written before a row was run:**
+
+- **A lever pays** if the evaluations it saves outweigh the samples it adds:
+  evaluations × the variance ratio under 1, both beside the row with none over the
+  samples that finish in both. The variance is the samples' own, summed over the 63
+  times, of each population; the product must be under 1 in both. Its jackknife
+  standard error is given.
+- **A default changes** only if a row pays, by more than that error in both, and its
+  error from the grid is not the larger by more than twice the paired standard error.
+- **The best selection** is the row whose larger product of the two is the smallest;
+  `Decoherence` takes the best `epsilon` of the three. If no row draws, 1e-3, the
+  one the mode's tests use.
+- **Overlaps** are counted and not in the criterion: an evaluation is the cost on a
+  real backend.
+
 ## Does the basis converge to the grid? (`converge`, #6238)
 
 One packet started as a coherent swarm of growing size, one amplitude vector,
