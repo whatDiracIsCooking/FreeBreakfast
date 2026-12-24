@@ -83,7 +83,7 @@ fn point() -> Point {
 }
 
 /// The directions a, b and c: each seed's unit direction.
-fn directions(p: &Point) -> [Vec<f64>; 3] {
+pub(crate) fn directions(p: &Point) -> [Vec<f64>; 3] {
     SEEDS.map(|seed| fd::direction(seed, p.coordinates()))
 }
 
