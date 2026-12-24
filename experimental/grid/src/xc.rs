@@ -270,12 +270,6 @@ fn spin_scaled_d2(
     )
 }
 
-/// The body of a spin-polarised form that is not built yet: a panic naming
-/// it. The function that calls it keeps its signature when it is built.
-fn unsupported(form: &str) -> ! {
-    panic!("unsupported: {form} is not built yet")
-}
-
 /// `v`, or 0 where its magnitude is past the largest f64 (the module doc); a
 /// NaN stays one.
 fn or_zero(v: f64) -> f64 {
@@ -381,10 +375,6 @@ impl Functional {
     /// The functional at one point's spin densities `rho = [ρ_a, ρ_b]` and
     /// `sigma = [σ_aa, σ_ab, σ_bb]` (an LDA ignores `sigma`). A channel at or
     /// below 0 is empty (the module doc); zeros when both are.
-    ///
-    /// # Panics
-    ///
-    /// Where the functional's module has not built its form yet, naming it.
     pub fn eval_spin(self, rho: [f64; 2], sigma: [f64; 3]) -> XcSpin {
         let Some((rho, sigma)) = occupied(rho, sigma) else {
             return XcSpin::default();
@@ -411,10 +401,6 @@ impl Functional {
 
     /// [`Functional::eval_spin`]'s value and the second partials, at the same
     /// `rho` and `sigma`; zeros when both channels are empty.
-    ///
-    /// # Panics
-    ///
-    /// Where the functional's module has not built its form yet, naming it.
     pub fn eval_spin2(self, rho: [f64; 2], sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
         let Some((rho, sigma)) = occupied(rho, sigma) else {
             return <(XcSpin, XcSpin2)>::default();
