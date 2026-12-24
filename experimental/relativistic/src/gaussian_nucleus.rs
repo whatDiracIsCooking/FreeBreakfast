@@ -99,7 +99,7 @@ pub fn nuclei(molecule: &Molecule) -> Result<Vec<GaussianCharge>> {
 
 /// The point charges and the exponents of `charges`, as the pass takes
 /// them.
-fn split(charges: &[GaussianCharge]) -> (Vec<PointCharge>, Vec<f64>) {
+pub(crate) fn split(charges: &[GaussianCharge]) -> (Vec<PointCharge>, Vec<f64>) {
     charges.iter().map(|g| (g.charge, g.zeta)).unzip()
 }
 
