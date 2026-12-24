@@ -63,6 +63,7 @@ use crate::steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2Step};
 use crate::steps::multipoles::MultipolesOutput;
 use crate::steps::nac::NacOutput;
 use crate::steps::nevpt2::Nevpt2Output;
+use crate::steps::nevpt2::cubic::response::Nevpt2CubicResponseOutput;
 use crate::steps::nevpt2::cubic::skeleton::Nevpt2CubicSkeletonOutput;
 use crate::steps::nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseOutput;
 use crate::steps::nevpt2::hessian::files::{
@@ -1098,6 +1099,7 @@ pub struct MainBus {
     pub(crate) nevpt2_hessian_skeleton: Slot<Nevpt2HessianSkeletonOutput>,
     pub(crate) nevpt2_eigenvector_response: Slot<Nevpt2EigenvectorResponseOutput>,
     pub(crate) nevpt2_cubic_skeleton: Slot<Nevpt2CubicSkeletonOutput>,
+    pub(crate) nevpt2_cubic_response: Slot<Nevpt2CubicResponseOutput>,
     pub(crate) hessian: Slot<HessianOutput>,
     pub(crate) cubic: Slot<CubicOutput>,
     pub(crate) mp2_pairs: Slot<Mp2PairsOutput>,
@@ -1318,6 +1320,7 @@ impl MainBus {
             nevpt2_hessian_skeleton: Slot::new(),
             nevpt2_eigenvector_response: Slot::new(),
             nevpt2_cubic_skeleton: Slot::new(),
+            nevpt2_cubic_response: Slot::new(),
             hessian: Slot::new(),
             cubic: Slot::new(),
             mp2_pairs: Slot::new(),

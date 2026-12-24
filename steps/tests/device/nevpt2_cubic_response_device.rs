@@ -1,0 +1,533 @@
+//! `nevpt2_cubic_response` on a card (tier 4, `docs/nevpt2_cubic.md`,
+//! "Steps", "The bars"): b^A, z^c,A and (Z, z)^A at `fb-mcscf`'s cubic
+//! harness point (`tests/data/nevpt2_cubic_point/`), the skew water in
+//! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over [2, 3, 5, 6], one root, SC. The
+//! SCF and the CASSCF are loaded from the `h2o_skew_ccpvdz` run directory,
+//! whose CASSCF is the point's; `nevpt2_response`, the Hessian's chain to
+//! `nevpt2_hessian_response` and the step run, through a plan built by
+//! hand: `[cubic]` beside `[nevpt2]` plans nothing yet past setup.
+//!
+//! - **Check (a)**: along the water's six in-plane coordinates (`[hessian]
+//!   coordinates`, two orthonormal in-plane directions an atom: the point
+//!   is Cs, and an in-plane line keeps every orbital in its irrep, so b's
+//!   rows across the irreps zero, as the harness's SC arrays hold), each
+//!   output against the harness's Cartesian array taken along the same
+//!   rows, Σ_x Q_ix R_x, its bar Σ_x |Q_ix| bar_x: b^A against `b_sc.npy`
+//!   within twice its error bar; z^c,A against `zcx_sc.npy` within twice
+//!   its bar on the inactive pairs; (Z, z)^A against `responses_zx_sc.npy`
+//!   within twice its bar plus ‖A⁻¹‖ τ (`responses.json`'s record), each
+//!   column's residual under τ. The rows the harness keeps alone under SC
+//!   are those its b holds: a row it zeroes moves the point out of its
+//!   irrep. The harness's point is in its own gauge, each canonical
+//!   orbital's sign and the root's read off fixed random vectors
+//!   (`common/reference_point.rs`' `GAUGE`); the step's are the run
+//!   directory's, so each row is taken into that gauge first, an orbital
+//!   pair's by its two orbitals' signs and a determinant's by the root's
+//!   sign and the parity of its flipped active orbitals.
+//! - **The SC refusal**: a triatomic stays planar along every line, so no
+//!   coordinate of the water empties a perturber; the refusal is the Cs
+//!   ammonia's (`tests/data/nevpt2_hessian/nh3_cs_sto3g.toml`, CAS(2,2),
+//!   STO-3G), along its golden's first A′ coordinate and the A″ one every
+//!   refused pair of its Hessian holds (`nevpt2_sc_nh3_refusal_device.rs`):
+//!   one breaking coordinate has no pair for the Hessian to refuse, and the
+//!   step refuses, `Numerical`, naming it and not the A′ one, before its
+//!   solves (`docs/nevpt2_cubic.md`, "Where there is no cubic").
+//!
+//! The plan's budget holds at its peak: the ledger's own check, on every
+//! run.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own configs, plans and host checks, outside any step's body; the harness waits"
+)]
+
+use crate::common;
+
+use std::marker::PhantomData;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
+
+use fb_steps::{
+    Casscf, CasscfHessianResponseStep, CasscfStep, Config, CoreHamiltonianStep, DfHessian, EriStep,
+    GuessStep, HessianShellStep, MainBus, MetricStep, Nevpt2CubicResponseStep,
+    Nevpt2HessianResponseStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep, ScfStep,
+};
+
+/// The run directory the SCF and the CASSCF load from.
+const CASE: &str = "h2o_skew_ccpvdz";
+/// The harness's gauge: the orbitals' seed and the root's.
+const GAUGE: [u64; 2] = [40_310, 40_311];
+/// The core orbitals.
+const NC: usize = 3;
+/// The active orbitals, over two α and two β electrons.
+const NA: usize = 4;
+const ELECTRONS: usize = 2;
+
+/// `fb-mcscf`'s harness point's file `file`.
+fn point(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcscf/gpu/tests/data/nevpt2_cubic_point")
+        .join(file)
+}
+
+/// The harness array `name` in C order, and its shape.
+fn array(name: &str) -> (Vec<usize>, Vec<f64>) {
+    let file = point(name);
+    let shape = fb_io::npy::read_npy_shape(&file).unwrap();
+    let mut a = vec![0.0; shape.iter().product()];
+    fb_io::npy::read_npy_c_into(&file, &shape, &mut a).unwrap();
+    (shape, a)
+}
+
+/// The water's atoms, from the run's geometry.
+fn atoms() -> Vec<[f64; 3]> {
+    let xyz = std::fs::read_to_string(common::runs().join(format!("{CASE}.xyz"))).unwrap();
+    (xyz.lines().skip(2))
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let v: Vec<f64> = (l.split_whitespace().skip(1))
+                .map(|t| t.parse().unwrap())
+                .collect();
+            [v[0], v[1], v[2]]
+        })
+        .collect()
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn unit(a: [f64; 3]) -> [f64; 3] {
+    let norm = a.iter().map(|v| v * v).sum::<f64>().sqrt();
+    a.map(|v| v / norm)
+}
+
+/// The water's in-plane rows, two orthonormal directions an atom.
+fn plane() -> Vec<Vec<f64>> {
+    let at = atoms();
+    let e1 = unit(sub(at[1], at[0]));
+    let normal = unit(cross(e1, sub(at[2], at[0])));
+    let e2 = unit(cross(normal, e1));
+    let x = 3 * at.len();
+    let mut rows = Vec::new();
+    for atom in 0..at.len() {
+        for e in [e1, e2] {
+            let mut row = vec![0.0; x];
+            row[3 * atom..3 * atom + 3].copy_from_slice(&e);
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+/// The case's tables, SC, `[hessian] coordinates` the rows where given,
+/// the step's table holding `files` (`write = true`, `load = true` or
+/// none).
+fn config(rows: Option<&[Vec<f64>]>, files: &str) -> Config {
+    let coordinates = rows.map_or(String::new(), |rows| {
+        let each: Vec<String> = (rows.iter())
+            .map(|r| {
+                let values: Vec<String> = r.iter().map(|v| format!("{v:?}")).collect();
+                format!("[{}]", values.join(", "))
+            })
+            .collect();
+        format!("coordinates = [{}]\n", each.join(", "))
+    });
+    let tables = format!(
+        "[casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\n\
+         [nevpt2]\ncontraction = \"sc\"\n[nevpt2_cubic_response]\n{files}[hessian]\n{coordinates}"
+    );
+    common::loaded(CASE, &tables)
+}
+
+/// The chain to the step, by hand, run on the card: the plan, or the
+/// run's error.
+// FULL CHAIN: `[cubic]` beside `[nevpt2]` plans no step past setup yet, so
+// the plan is built by hand over `common::loaded`'s config.
+fn ran(config: Config) -> Result<Plan<MainBus>, String> {
+    let executor = Executor::new(config.resources.host_task_threads);
+    let mut dag = Dag::new();
+    dag.add(OverlapStep)
+        .add(CoreHamiltonianStep)
+        .add(GuessStep)
+        .add(OrthogonalizerStep)
+        .add(MetricStep)
+        .add(EriStep)
+        .add(ScfStep)
+        .add(CasscfStep)
+        .add(Nevpt2ResponseStep)
+        .add(HessianShellStep)
+        .add(DfHessian::<Casscf>(PhantomData))
+        .add(CasscfHessianResponseStep)
+        .add(Nevpt2HessianResponseStep)
+        .add(Nevpt2CubicResponseStep);
+    let bus: Arc<MainBus> = MainBus::setup(config, Backing::Real).expect("setup");
+    if let Some(dir) = &bus.shared().config.output {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let plan = dag.build(bus).expect("the plan builds");
+    plan.budget(&executor).expect("the plan budgets");
+    plan.execute(&executor).map_err(|e| e.to_string())?;
+    Ok(plan)
+}
+
+/// The sign of `v`'s projection on the fixed random vector of `seed`, the
+/// harness's gauge rule (`common/water.rs`' `gauge_sign`).
+fn gauge_sign(seed: u64, v: &[f64]) -> f64 {
+    let along: f64 = (common::fd::direction(seed, v.len()).iter())
+        .zip(v)
+        .map(|(r, x)| r * x)
+        .sum();
+    assert!(
+        along.abs() >= 1e-6,
+        "a projection of {along:e} reads no sign"
+    );
+    along.signum()
+}
+
+/// The step's frame taken into the harness's: each orbital's sign, and
+/// each determinant's, the root's sign times the parity of its flipped
+/// active orbitals.
+struct Gauge {
+    orbital: Vec<f64>,
+    determinant: Vec<f64>,
+}
+
+impl Gauge {
+    /// The run directory's orbitals and root in the harness's gauge.
+    fn read() -> Gauge {
+        let dir = common::runs().join(CASE);
+        let c = fb_io::npy::read_npy(&dir.join("casscf_orbitals.npy")).unwrap();
+        let n = c.shape[0];
+        let orbital: Vec<f64> = (c.data.chunks_exact(n))
+            .map(|column| gauge_sign(GAUGE[0], column))
+            .collect();
+        let flipped = (0..NA)
+            .filter(|&t| orbital[NC + t] < 0.0)
+            .fold(0_u64, |bits, t| bits | 1 << t);
+        // Every string of the electrons in the active orbitals, ascending,
+        // the CI's order (PySCF's `cistring`'s).
+        let parity: Vec<f64> = (0_u64..1 << NA)
+            .filter(|s| s.count_ones() as usize == ELECTRONS)
+            .map(|s| {
+                if (s & flipped).count_ones() % 2 == 1 {
+                    -1.0
+                } else {
+                    1.0
+                }
+            })
+            .collect();
+        let ci = fb_io::npy::read_npy(&dir.join("casscf_ci.npy"))
+            .unwrap()
+            .data;
+        let nb = parity.len();
+        let mut determinant: Vec<f64> = (0..ci.len())
+            .map(|i| parity[i / nb] * parity[i % nb])
+            .collect();
+        let turned: Vec<f64> = ci.iter().zip(&determinant).map(|(c, p)| c * p).collect();
+        let root = gauge_sign(GAUGE[1], &turned);
+        determinant.iter_mut().for_each(|d| *d *= root);
+        Gauge {
+            orbital,
+            determinant,
+        }
+    }
+
+    /// An orbital pair's sign.
+    fn pair(&self, p: usize, q: usize) -> f64 {
+        self.orbital[p] * self.orbital[q]
+    }
+}
+
+/// The harness's Cartesian array `reference` (value then bar, each `[x][row]`
+/// or `[row][x]` by `rows_first`) taken along the k rows of `q`: the
+/// value and the bar of `row` at coordinate `i`.
+fn along(
+    q: &[Vec<f64>],
+    (value, bar): (&[f64], &[f64]),
+    (rows, rows_first): (usize, bool),
+    (i, row): (usize, usize),
+) -> (f64, f64) {
+    let x = q[i].len();
+    let at = |c: usize| {
+        if rows_first {
+            row * x + c
+        } else {
+            c * rows + row
+        }
+    };
+    let want = (0..x).map(|c| q[i][c] * value[at(c)]).sum();
+    let bar = (0..x).map(|c| q[i][c].abs() * bar[at(c)]).sum();
+    (want, bar)
+}
+
+/// Check (a) (the module's doc).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn b_and_the_responses_at_the_harness_point_are_its_arrays() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let start = Instant::now();
+    let q = plane();
+    let config = config(Some(&q), "");
+    let tau = config.options::<CasscfStep>().response_tolerance;
+    let plan = ran(config).expect("the chain runs");
+    let seconds = start.elapsed().as_secs_f64();
+    let out = plan.output(Nevpt2CubicResponseStep);
+    let (residuals, products) = out.residuals();
+    for (i, (r, p)) in residuals.iter().zip(products).enumerate() {
+        println!("coordinate {i}: unreduced residual {r:.3e} after {p} products");
+        assert!(
+            *r <= tau,
+            "coordinate {i}'s residual {r:e} past τ = {tau:e}"
+        );
+    }
+    let gauge = Gauge::read();
+    let m = gauge.orbital.len();
+    let m2 = m * m;
+    // The packed pairs' orbitals: for q in a space, p over every later
+    // space's orbitals, q outer (`fb_mcscf::orbital_pairs`' order).
+    let occupied = NC + NA;
+    let packed: Vec<(usize, usize)> = (0..occupied)
+        .flat_map(|qq| {
+            let from = if qq < NC { NC } else { occupied };
+            (from..m).map(move |p| (p, qq))
+        })
+        .collect();
+    let count = packed.len();
+    let dim = gauge.determinant.len();
+    let per = count + dim;
+    let space = |p: usize| (p >= NC) as usize + (p >= NC + NA) as usize;
+    let inactive: Vec<(usize, usize)> = (0..m)
+        .flat_map(|qq| (qq + 1..m).map(move |p| (p, qq)))
+        .filter(|&(p, qq)| space(p) == space(qq) && space(p) != 1)
+        .collect();
+    let sign = |row: usize| match row {
+        r if r < count => gauge.pair(packed[r].0, packed[r].1),
+        r if r < per => gauge.determinant[r - count],
+        r => gauge.pair(inactive[r - per].0, inactive[r - per].1),
+    };
+    let k = q.len();
+
+    // b^A, the rows the harness's b holds.
+    let (shape, b) = array("b_sc.npy");
+    let (_, b_bar) = array("b_sc_error_bar.npy");
+    let (n_param, x) = (shape[0], shape[1]);
+    assert_eq!(n_param, per + inactive.len(), "b's rows");
+    let kept: Vec<bool> = (0..n_param)
+        .map(|r| (0..x).any(|c| b[r * x + c] != 0.0))
+        .collect();
+    let (mut worst, mut checked, mut out_of_irrep) = (0.0_f64, 0, 0.0_f64);
+    for i in 0..k {
+        let column = &out.b()[i * (per + m2)..(i + 1) * (per + m2)];
+        for r in 0..n_param {
+            let got = sign(r)
+                * match r < per {
+                    true => column[r],
+                    false => column[per + inactive[r - per].0 + m * inactive[r - per].1],
+                };
+            if !kept[r] {
+                out_of_irrep = out_of_irrep.max(got.abs());
+                continue;
+            }
+            let (want, bar) = along(&q, (&b, &b_bar), (n_param, true), (i, r));
+            let allowed = 2.0 * bar;
+            let ratio = (got - want).abs() / allowed;
+            assert!(
+                ratio <= 1.0,
+                "b^A row {r}, coordinate {i}: {got:e} against {want:e}, bar {bar:e}"
+            );
+            worst = worst.max(ratio);
+            checked += 1;
+        }
+    }
+    println!(
+        "b^A: {checked} components, at most {worst:.2e} of twice the bar; the rows out of the \
+         irrep at most {out_of_irrep:.2e}; the chain {seconds:.1} s"
+    );
+
+    // z^c,A on the in-irrep inactive pairs, both orders.
+    let (shape, zcx) = array("zcx_sc.npy");
+    assert_eq!(shape, [2, x, m2], "zcx's layout");
+    let (want_zc, bar_zc) = zcx.split_at(x * m2);
+    let (mut worst, mut checked, mut at) = (0.0_f64, 0, (0.0, 0.0, 0.0));
+    for i in 0..k {
+        for (o, &(p, qq)) in inactive.iter().enumerate() {
+            if !kept[per + o] {
+                continue;
+            }
+            for e in [p + m * qq, qq + m * p] {
+                let got = gauge.pair(p, qq) * out.zc()[i * m2 + e];
+                let (want, bar) = along(&q, (want_zc, bar_zc), (m2, false), (i, e));
+                let allowed = 2.0 * bar;
+                let ratio = (got - want).abs() / allowed;
+                assert!(
+                    ratio <= 1.0,
+                    "z^c,A ({p}, {qq}), coordinate {i}: {got:e} against {want:e}, bar {bar:e}"
+                );
+                if ratio > worst {
+                    (worst, at) = (ratio, (got, want, bar));
+                }
+                checked += 1;
+            }
+        }
+    }
+    println!(
+        "z^c,A: {checked} components, at most {worst:.2e} of twice the bar ({:.6e} against \
+         {:.6e}, bar {:.2e})",
+        at.0, at.1, at.2
+    );
+
+    // (Z, z)^A, the in-irrep orbital rows and every root row.
+    let (shape, zx) = array("responses_zx_sc.npy");
+    assert_eq!(shape, [2, x, per], "zx's layout");
+    let (want_z, bar_z) = zx.split_at(x * per);
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(point("responses.json")).unwrap()).unwrap();
+    let inverse_norm = record["record"]["sc"]["inverse_norm"].as_f64().unwrap();
+    let (mut worst, mut checked) = (0.0_f64, 0);
+    for i in 0..k {
+        for r in (0..per).filter(|&r| kept[r] || r >= count) {
+            let got = sign(r) * out.z()[i * per + r];
+            let (want, bar) = along(&q, (want_z, bar_z), (per, false), (i, r));
+            let allowed = 2.0 * bar + inverse_norm * tau;
+            let ratio = (got - want).abs() / allowed;
+            assert!(
+                ratio <= 1.0,
+                "(Z, z)^A row {r}, coordinate {i}: {got:e} against {want:e}, allowed {allowed:e}"
+            );
+            worst = worst.max(ratio);
+            checked += 1;
+        }
+    }
+    println!(
+        "(Z, z)^A: {checked} components, at most {worst:.2e} of twice the bar plus ‖A⁻¹‖ τ \
+         ({inverse_norm:.2} × {tau:e}); max |z^c,A| {:.3e}",
+        out.max_zc()
+    );
+}
+
+/// The SC refusal (the module's doc).
+// FULL CHAIN: the ammonia's SCF and CASSCF in STO-3G take a fraction of a
+// second, and it has this one case here: a run directory's guard, about
+// 0.6 s, costs what it would save.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn sc_refuses_the_ammonias_a2_coordinate_and_names_it_alone() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let dir = common::data("nevpt2_hessian");
+    let golden: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../mcscf/gpu/tests/data/nevpt2_hessian/nh3_cs_sto3g.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let irreps = &golden["coordinates"]["irreps"];
+    assert_eq!(
+        (irreps[0].as_str(), irreps[8].as_str()),
+        (Some("A'"), Some("A''"))
+    );
+    let vectors = &golden["coordinates"]["vectors"];
+    let row = |i: usize| -> Vec<f64> {
+        (vectors[i].as_array().unwrap().iter())
+            .map(|v| v.as_f64().unwrap())
+            .collect()
+    };
+    let text = std::fs::read_to_string(dir.join("nh3_cs_sto3g.toml")).unwrap();
+    let text = format!(
+        "{text}[hessian]\ncoordinates = [{:?}, {:?}]\n",
+        row(0),
+        row(8)
+    );
+    let config = Config::parse(&text, &dir).unwrap();
+    let Err(message) = ran(config) else {
+        panic!("SC refuses the A″ coordinate");
+    };
+    println!("{message}");
+    assert!(
+        message.contains("nevpt2_cubic_response: under SC, coordinate 1 (")
+            && !message.contains("coordinate 0")
+            && message.contains("populate a perturber empty by symmetry")
+            && message.contains("use PC"),
+        "{message}"
+    );
+}
+
+/// The step's files.
+const FILES: [&str; 4] = [
+    "nevpt2_cubic_response.json",
+    "nevpt2_cubic_response_b.npy",
+    "nevpt2_cubic_response_zc.npy",
+    "nevpt2_cubic_response_z.npy",
+];
+
+/// The round trip (`docs/step_files.md`, "The round-trip tests"): the
+/// first run writes the step's files, a second plan loads it from them
+/// beside the run directory's, and each loaded array and scalar is the
+/// writer's bitwise.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn b_and_the_responses_round_trip_through_their_files() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let q = plane();
+    let first = common::fresh_output("nevpt2_cubic_response_ran");
+    let mut writing = config(Some(&q), "write = true\n");
+    writing.output = Some(first.clone());
+    let plan = ran(writing).expect("the writing chain runs");
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    let held = |plan: &Plan<MainBus>| {
+        let out = plan.output(Nevpt2CubicResponseStep);
+        let (residuals, products) = out.residuals();
+        (
+            [
+                bits(out.b()),
+                bits(out.zc()),
+                bits(out.z()),
+                bits(residuals),
+            ],
+            (products.to_vec(), out.max_zc().to_bits()),
+        )
+    };
+    let written = held(&plan);
+    drop(plan);
+    let input = common::fresh_output("nevpt2_cubic_response_input");
+    std::fs::create_dir_all(&input).unwrap();
+    for entry in std::fs::read_dir(common::runs().join(CASE)).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, input.join(path.file_name().unwrap())).unwrap();
+    }
+    for file in FILES {
+        assert!(first.join(file).is_file(), "{file} written");
+        std::fs::copy(first.join(file), input.join(file)).unwrap();
+    }
+    let mut loading = config(Some(&q), "load = true\n");
+    loading.input = Some(input);
+    let plan = ran(loading).expect("the loading chain runs");
+    assert!(held(&plan) == written, "the loaded step is the writer's");
+}
