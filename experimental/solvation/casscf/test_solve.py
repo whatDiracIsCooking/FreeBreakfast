@@ -116,3 +116,20 @@ def test_the_kernel_in_the_step_reaches_the_same_point(name):
     print(f"{name}: {len(slow) - 1} steps, {len(fast) - 1} with the kernel")
     assert abs(without.energy - with_kernel.energy) < STARTS
     assert len(fast) < len(slow)
+
+
+def test_the_turn_of_two_roots_is_solved_to_its_bar():
+    """A source that is the turn alone, where one run of MINRES stops at 3e-10
+    of it, and one with an orbital part a tenth its size (#6414)."""
+    functional, point = solve.harness("skewed_sa3", "iefpcm")
+    c, _, d = point.ci
+    none = np.zeros_like(functional.hcore)
+    turn = functional.pack(none, [d, 0 * c, -c]) / np.sqrt(2)
+    hessian = solve.HessianVector(functional, point)
+    kappa, ci = functional.split(field.random_direction(functional, point, SEED))
+    rest = functional.pack(kappa, [0 * v for v in ci])
+    for rhs in (turn, turn + 0.1 * rest):
+        z = solve.linear_solve(hessian, hessian, rhs)
+        left = np.linalg.norm(hessian(z) - rhs) / np.linalg.norm(rhs)
+        print(f"{left:.1e}")
+        assert left < 1.01 * solve.STEP_RTOL

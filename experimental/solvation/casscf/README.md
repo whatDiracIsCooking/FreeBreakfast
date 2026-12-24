@@ -562,7 +562,7 @@ and 1.1e-3 (PC), so the brute force does see `F̄`.
 **The transition densities are a choice of split.** `⟨I|H + F̄|J⟩` is zero at
 every converged point, so its total derivative, response included, is zero.
 Left out of the density and of the source together it changes the dipole by
-7e-13; left out of one of them, by 7.4e-3 on the first state. A gradient that
+8e-11; left out of one of them, by 7.4e-3 on the first state. A gradient that
 takes `D_IJ` in its explicit terms takes `pair_gradient` and `K(D_IJ)` in the
 source.
 
@@ -580,10 +580,7 @@ The largest change of a `W_P` (hartree):
 | 2, 3 | PC | 3.4e-6 | 2.7e-4 | 6.4e-3 |
 
 So the turn needs its multiplier at equal weights, which the Z-vector's solve
-gives with the rest (`nevpt2_response`, above). A source with a large part along
-a turn stops MINRES at up to 1.5 times the residual `solve.linear_solve`
-asserts; `relaxed` tightens its `MARGIN` to 1e4 for the solve, the asserted
-residual unchanged.
+gives with the rest (`nevpt2_response`, above).
 
 ### `qd_nevpt2_gradient`
 
