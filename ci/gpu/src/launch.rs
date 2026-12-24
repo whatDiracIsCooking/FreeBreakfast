@@ -6,3 +6,4 @@
 pub(crate) mod rdm;
 pub(crate) mod sigma;
 pub(crate) mod solver;
+pub(crate) mod srsi;

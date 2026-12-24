@@ -1201,6 +1201,31 @@ impl Poles {
         self.largest = self.largest.max(den.abs());
     }
 
+    /// The round-off level of a numerator in the uniform walk, `None` in
+    /// every other.
+    pub(super) fn dead(&self) -> Option<f64> {
+        self.dead
+    }
+
+    /// A batch's poles formed on the device, [`fb_ci::srsi::finish`]'s
+    /// fields: its nearest and its strongest `(λ + Δ, g)` and its largest
+    /// `|λ + Δ|`, taken as [`Poles::add`] takes a mode's.
+    pub(super) fn merge(&mut self, nearest: (f64, f64), strongest: (f64, f64), largest: f64) {
+        if nearest.0.is_nan() || nearest.0.abs() < self.nearest.0.abs() {
+            self.nearest = nearest;
+        }
+        if strongest.1.is_nan() || strongest.1.abs() > self.strongest.1.abs() {
+            self.strongest = strongest;
+        }
+        self.largest = self.largest.max(largest);
+    }
+
+    /// The smallest `|λ + Δ|`, the largest `|g|` and the largest `|λ + Δ|`.
+    #[cfg(test)]
+    pub(super) fn bounds(&self) -> (f64, f64, f64) {
+        (self.nearest.0.abs(), self.strongest.1.abs(), self.largest)
+    }
+
     /// The C++'s `pc_intruder_check` over a basis of `d`: a denominator at
     /// round-off, at most `100 ε √d` of the largest, or an amplitude past
     /// 1 in magnitude, is `Numerical` naming the class.
