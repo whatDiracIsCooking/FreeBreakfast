@@ -4,30 +4,27 @@
 //! 1. `fb_dlpno_ccsd::energy::converge`: the pairs, their spaces and blocks,
 //!    DLPNO-CCSD's amplitudes;
 //! 2. [`t0`]: the triples, their classes and spaces, where T3 starts;
-//! 3. [`Equations::new`]: every triple's blocks;
+//! 3. [`Equations::new`]: the triples' blocks, as many as `store` may hold;
 //! 4. [`Equations::solve`]: T1, the strong pairs' T2 and T3 together;
 //! 5. the energy and its corrections, [`Energy`].
 //!
 //! [`dlpno_ccsdt`] is all of it and [`correlate`] the same over orbitals
 //! already made. `notes/energy.md` is the account.
 
-use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use contracts::debug_requires;
+use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
-use fb_core::{eq, lt};
-use fb_dlpno_ccsd::dress::{self as ccsd_dress, FockBlocks, coulomb};
-use fb_dlpno_ccsd::energy::{self as ccsd, Amplitudes, DIIS};
+use fb_dlpno_ccsd::dress::{self as ccsd_dress, coulomb};
+use fb_dlpno_ccsd::energy::{self as ccsd, Amplitudes};
 use fb_dlpno_ccsd::linalg::add;
 use fb_dlpno_ccsd::pno_integrals::Source;
 use fb_dlpno_ccsd::r2_fock;
 use fb_dlpno_mp2::energy::{self as mp2, Orbitals};
 use fb_dlpno_mp2::molecules::TestMolecule;
-use fb_dlpno_mp2::residual::extrapolate;
 use rayon::prelude::*;
 
-use crate::blocks::{TripleBlocks, blocks};
 use crate::dense::remove_symmetric;
 use crate::dress::dress;
 use crate::feedback::{self, Parts};
@@ -38,30 +35,16 @@ use crate::quadratic::{intermediates, quadratic_term};
 use crate::ring::ring_term;
 use crate::source_hole::source_hole_term;
 use crate::source_particle::source_particle_term;
+use crate::store::{History, Store, bytes_in, bytes_of};
 use crate::t0::{T0, t0};
 use crate::thresholds::CcsdtThresholds;
 use crate::triples::Triples;
 
+pub use crate::store::Limits;
+
 /// The triples whose parts of the singles and doubles residuals are held at
 /// once. A constant, so that the sums do not depend on the threads.
 const CHUNK: usize = 256;
-
-/// What a run may hold.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Limits {
-    /// The triples' blocks, bytes. A run that needs more is an error, until
-    /// `store` (#6255) rebuilds what does not fit.
-    pub blocks: usize,
-}
-
-impl Default for Limits {
-    /// 6 GB of blocks.
-    fn default() -> Self {
-        Limits {
-            blocks: 6_000_000_000,
-        }
-    }
-}
 
 /// Where [`Equations::solve`] stops: every condition has to hold.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,7 +94,8 @@ impl Iterate {
 }
 
 /// The steps of a triple in an iteration, the order of [`Terms`].
-pub const TERMS: [&str; 10] = [
+pub const TERMS: [&str; 11] = [
+    "rebuild",
     "dress",
     "doubles",
     "source_particle",
@@ -147,7 +131,7 @@ pub struct IterationTimings {
 
 /// The triples' equations of one molecule at one set of thresholds, over
 /// DLPNO-CCSD's.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Equations<'a> {
     /// CCSD's: the pairs, the spaces of the singles and doubles.
     pub ccsd: &'a ccsd::Equations,
@@ -155,70 +139,37 @@ pub struct Equations<'a> {
     pub overlaps: &'a Overlaps<'a>,
     /// Per kept pair, weak ones too, `(ia|jb)` in its PNOs.
     exchange: Vec<Vec<f64>>,
-    /// Per triple, its undressed blocks and SCF Fock blocks. Read them through [`Equations::blocks`].
-    blocks: Vec<(TripleBlocks, FockBlocks)>,
-}
-
-/// The bytes of triple `t`'s blocks, their metric factor with them.
-fn block_bytes(overlaps: &Overlaps<'_>, t: usize) -> usize {
-    let (n, no) = (overlaps.spaces[t].len(), overlaps.occ[t].len());
-    let naux = overlaps.triples.triples[t].aux.len();
-    8 * naux * (n * no + 6 * no + n * n + 3 * n + naux)
+    /// Per triple, its undressed blocks: the one place the iterations take
+    /// them from.
+    pub store: Store<'a>,
+    /// The bytes the DIIS vectors may take.
+    history: usize,
 }
 
 impl<'a> Equations<'a> {
-    /// The equations of the triples of `overlaps`, every block made.
-    /// `lmo_fock` is the LMOs' Fock matrix, `n_lmo × n_lmo`, hartree.
+    /// The equations of the triples of `overlaps`, the blocks that fit
+    /// `limits` made. `lmo_fock` is the LMOs' Fock matrix, `n_lmo × n_lmo`,
+    /// hartree.
     ///
     /// # Errors
     ///
-    /// [`Error::unsupported`] when the blocks need more than `limits`, and a
-    /// metric block that is not positive definite.
+    /// A metric block that is not positive definite.
     #[debug_requires(overlaps.spaces.iter().all(|s| !s.is_empty()), "every triple has a space")]
     pub fn new(
-        source: &Source<'_>,
+        source: Source<'a>,
         ccsd: &'a ccsd::Equations,
         overlaps: &'a Overlaps<'a>,
-        lmo_fock: &[f64],
+        lmo_fock: &'a [f64],
         limits: &Limits,
     ) -> Result<Equations<'a>> {
-        let all = 0..overlaps.triples.len();
-        let bytes: usize = all.clone().map(|t| block_bytes(overlaps, t)).sum();
-        if bytes > limits.blocks {
-            return Err(Error::unsupported(format!(
-                "the blocks of {} triples need {:.1} GB and the limit is {:.1} GB: \
-                 rebuilding what does not fit is #6255",
-                overlaps.triples.len(),
-                bytes as f64 / 1e9,
-                limits.blocks as f64 / 1e9,
-            )));
-        }
-        let made = |t| blocks(source, overlaps, t, lmo_fock);
+        let [blocks, history] = limits.now();
         Ok(Equations {
             ccsd,
             overlaps,
             exchange: ccsd.pairs.par_iter().map(|(b, _)| b.exchange()).collect(),
-            blocks: all.into_par_iter().map(made).collect::<Result<_>>()?,
+            store: Store::new(source, overlaps, lmo_fock, blocks)?,
+            history,
         })
-    }
-
-    /// Triple `t`'s undressed blocks: the one place the iterations take them
-    /// from.
-    ///
-    /// # Errors
-    ///
-    /// None while every block is held; one made again could fail in its
-    /// metric.
-    #[debug_requires(lt!(t, self.blocks.len()), "t is a triple")]
-    pub fn blocks(&self, t: usize) -> Result<Cow<'_, (TripleBlocks, FockBlocks)>> {
-        Ok(Cow::Borrowed(&self.blocks[t]))
-    }
-
-    /// The bytes the blocks hold, and their metric factors.
-    #[must_use]
-    pub fn stored(&self) -> [usize; 2] {
-        let of = |which: usize| self.blocks.iter().map(move |(b, _)| 8 * b.stored()[which]);
-        [of(0).sum(), of(1).sum()]
     }
 
     /// The three residuals at `t`, a weak pair's empty, and the time each
@@ -226,7 +177,7 @@ impl<'a> Equations<'a> {
     ///
     /// # Errors
     ///
-    /// [`Equations::blocks`]'s.
+    /// [`Store::blocks`]'s.
     #[debug_requires(eq!(t.t3.len(), self.overlaps.triples.len()), "each triple has its amplitudes")]
     pub fn residual(&self, t: &Iterate, timings: &mut IterationTimings) -> Result<Iterate> {
         let mut clock = Instant::now();
@@ -259,39 +210,41 @@ impl<'a> Equations<'a> {
             f_cut: ccsd.f_cut,
         };
         let one = |at: usize| -> Result<(Vec<f64>, Parts, Terms)> {
-            let own = self.blocks(at)?;
-            let to = overlaps.target(at);
             let mut terms = Terms::default();
             let mut clock = Instant::now();
             let mut lap = |term: usize| {
                 terms[term] += std::mem::replace(&mut clock, Instant::now()).elapsed();
             };
-            let (blocks, fock) = dress(overlaps, at, &to, &own.0, &own.1, t1, &x);
+            let own = self.store.blocks(at)?;
             lap(0);
+            let to = overlaps.target(at);
+            let (blocks, fock) = dress(overlaps, at, &to, &own.0, &own.1, t1, &x);
+            drop(own);
+            lap(1);
             let doubles = overlaps.doubles_in(at, &to, t2);
             let summed = doubles.spin_summed();
-            lap(1);
-            let mut sum = source_particle_term(&blocks, &doubles);
             lap(2);
-            add(&mut sum, 1.0, &source_hole_term(&blocks, &fock, &doubles));
+            let mut sum = source_particle_term(&blocks, &doubles);
             lap(3);
+            add(&mut sum, 1.0, &source_hole_term(&blocks, &fock, &doubles));
+            lap(4);
             let coupled =
                 pairs_coupling::term(overlaps, at, &to, &blocks, &fock, &doubles, &iterate);
             add(&mut sum, 1.0, &coupled);
-            lap(4);
-            add(&mut sum, 1.0, &pp_term(&blocks, &doubles, &t.t3[at]));
             lap(5);
+            add(&mut sum, 1.0, &pp_term(&blocks, &doubles, &t.t3[at]));
+            lap(6);
             let ring = ring_term(overlaps, at, &to, &blocks, &doubles, &summed, &t.t3);
             add(&mut sum, 1.0, &ring);
-            lap(6);
+            lap(7);
             let quadratic = quadratic_term(overlaps, at, &to, &doubles, t2, &v);
             add(&mut sum, 1.0, &quadratic);
-            lap(7);
-            let sum = remove_symmetric(&sum, to.len());
             lap(8);
+            let sum = remove_symmetric(&sum, to.len());
+            lap(9);
             let t3 = &t.t3[at];
             let back = feedback::parts(overlaps, at, &to, &blocks, &fock, t3, &ccsd.strong);
-            lap(9);
+            lap(10);
             Ok((sum, back, terms))
         };
         for start in (0..t.t3.len()).step_by(CHUNK) {
@@ -351,21 +304,25 @@ impl<'a> Equations<'a> {
     /// # Errors
     ///
     /// [`Error::max_iterations_exceeded`] after `solver`'s updates, and
-    /// [`Equations::blocks`]'s.
+    /// [`Store::blocks`]'s.
     pub fn solve(&self, start: Iterate, solver: &Solver) -> Result<Solution> {
         let (n_lmo, strong) = (self.ccsd.bases.n_lmo, &self.ccsd.strong);
         // What is extrapolated: the weak pairs' doubles are constants.
-        let varied = |x: Iterate| -> Vec<Vec<f64>> {
+        let varied = |x: Iterate| -> [Vec<Vec<f64>>; 2] {
             let t2 = x.pairs.t2.into_iter().zip(strong);
             let t2 = t2.filter(|(_, strong)| **strong).map(|(x, _)| x);
-            x.pairs.t1.into_iter().chain(t2).chain(x.t3).collect()
+            [x.pairs.t1.into_iter().chain(t2).collect(), x.t3]
         };
+        let of_strong = start.pairs.t2.iter().zip(strong).filter(|(_, s)| **s);
+        let of_strong: usize = of_strong.map(|(x, _)| 8 * x.len()).sum();
+        let pairs = bytes_in(&start.pairs.t1) + of_strong;
+        let mut history = History::new(self.history, pairs, bytes_in(&start.t3));
         let mut timings = IterationTimings::default();
         let mut t = start;
         let mut energy = self.ccsd.energy(&t.pairs);
         let mut change = f64::INFINITY;
-        let mut history = Vec::new();
         for iterations in 0..solver.max_iterations {
+            history.make_room();
             let r = self.residual(&t, &mut timings)?;
             let residual @ [pairs, triples] = r.norms();
             if pairs <= solver.singles_doubles
@@ -377,19 +334,20 @@ impl<'a> Equations<'a> {
                     iterations,
                     residual,
                     timings,
+                    vectors: history.vectors(),
+                    history: history.peak(),
                 });
             }
             let clock = Instant::now();
-            history.push((varied(self.updated(&t, &r)), varied(r)));
-            if history.len() > DIIS {
-                history.remove(0);
-            }
-            let mut new = extrapolate(&mut history).into_iter();
+            let update = varied(self.updated(&t, &r));
+            t.t3 = Vec::new();
+            let [new, t3] = history.next(update, varied(r));
+            t.t3 = t3;
+            let mut new = new.into_iter();
             t.pairs.t1 = new.by_ref().take(n_lmo).collect();
             for (x, _) in t.pairs.t2.iter_mut().zip(strong).filter(|(_, s)| **s) {
                 *x = new.next().unwrap_or_default();
             }
-            t.t3 = new.collect();
             let last = std::mem::replace(&mut energy, self.ccsd.energy(&t.pairs));
             change = (energy - last).abs();
             timings.update += clock.elapsed();
@@ -413,6 +371,10 @@ pub struct Solution {
     pub residual: [f64; 2],
     /// Where the time went.
     pub timings: IterationTimings,
+    /// [`History::vectors`],
+    pub vectors: usize,
+    /// and [`History::peak`].
+    pub history: usize,
 }
 
 /// One kept triple.
@@ -434,16 +396,28 @@ pub struct TripleEnergy {
     pub aux: usize,
 }
 
-/// What the triples hold, bytes; the pairs' is `ccsd::Storage`.
+/// What the triples hold, bytes, and what [`crate::store`] chose; the pairs'
+/// is `ccsd::Storage`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Storage {
-    /// Every triple's undressed blocks.
+    /// The triples whose blocks are held,
+    pub held: usize,
+    /// and the ones whose are rebuilt in every iteration, one a thread. The
+    /// time is the term `rebuild` of [`Terms`].
+    pub rebuilt: usize,
+    /// The held blocks, their metric factors and Fock blocks with them.
     pub blocks: usize,
-    /// Those blocks' metric factors, which the dressing reads.
-    pub metrics: usize,
+    /// What holding every triple's would take.
+    pub blocks_wanted: usize,
+    /// The most blocks at once, held and rebuilt.
+    pub blocks_peak: usize,
     /// The triples amplitudes.
     pub t3: usize,
-    /// The longest DIIS history: updates and residuals of all three.
+    /// The DIIS vectors the triples are extrapolated over; 0 when they take
+    /// their Jacobi updates.
+    pub vectors: usize,
+    /// The longest DIIS history: updates and residuals of what is
+    /// extrapolated.
     pub history: usize,
 }
 
@@ -452,7 +426,7 @@ pub struct Storage {
 pub struct Timings {
     /// The triples' list and domains, and [`t0`].
     pub t0: Duration,
-    /// The triples' blocks.
+    /// The held triples' blocks.
     pub blocks: Duration,
     /// Every iteration,
     pub iterations: Duration,
@@ -534,8 +508,7 @@ impl Energy {
 ///
 /// # Errors
 ///
-/// A basis that cannot be read, every stage's numerical failure, and a run
-/// past the limits.
+/// A basis that cannot be read, and every stage's numerical failure.
 pub fn dlpno_ccsdt(molecule: &TestMolecule, thresholds: &CcsdtThresholds) -> Result<Energy> {
     correlate(&mp2::orbitals(molecule)?, thresholds, &Limits::default())
 }
@@ -571,7 +544,7 @@ pub fn correlate(
 
     let overlaps = Overlaps::new(&orbitals.paos, bases, &t0.triples, &t0.spaces);
     let fock = &orbitals.lmos.fock;
-    let equations = Equations::new(&source, &c.equations, &overlaps, fock, limits)?;
+    let equations = Equations::new(source, &c.equations, &overlaps, fock, limits)?;
     timings.blocks = lap();
 
     let start = Iterate {
@@ -582,20 +555,20 @@ pub fn correlate(
     timings.iterations = lap();
     timings.steps = solution.timings;
 
-    let Iterate { pairs, t3 } = &solution.amplitudes;
-    let bytes = |x: &[Vec<f64>]| 8 * x.iter().map(Vec::len).sum::<usize>();
-    let strong = pairs.t2.iter().zip(&c.equations.strong);
-    let strong = strong.filter(|(_, s)| **s).map(|(x, _)| 8 * x.len());
-    let varied = bytes(&pairs.t1) + strong.sum::<usize>() + bytes(t3);
-    let [blocks, metrics] = equations.stored();
+    let store = &equations.store;
+    let all = 0..overlaps.triples.len();
     let storage = Storage {
-        blocks,
-        metrics,
-        t3: bytes(t3),
-        history: 2 * varied * solution.iterations.min(DIIS),
+        held: store.held(),
+        rebuilt: all.len() - store.held(),
+        blocks: store.bytes(),
+        blocks_wanted: all.map(|t| bytes_of(&overlaps, t)).sum(),
+        blocks_peak: store.peak(),
+        t3: bytes_in(&solution.amplitudes.t3),
+        vectors: solution.vectors,
+        history: solution.history,
     };
     Ok(Energy {
-        e_strong: c.equations.energy(pairs),
+        e_strong: c.equations.energy(&solution.amplitudes.pairs),
         e_weak: c.energy.e_weak,
         delta_e_pno: c.energy.delta_e_pno,
         delta_e_crude: c.energy.delta_e_crude,

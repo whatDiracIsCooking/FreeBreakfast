@@ -15,13 +15,11 @@
 //!   [`RECOVERY_CEILING`] of the golden. The band is `../ccsd`'s, an
 //!   estimate and no analysis.
 //! - **triples with no TNO** are skipped, their (T0) energy in `ΔE_TNO`.
-//! - **the limit**: a run whose blocks would pass it is an error.
 
 use fb_dlpno_ccsd::energy::dlpno_ccsd;
-use fb_dlpno_ccsdt::energy::{Energy, Limits, TERMS, correlate, dlpno_ccsdt};
+use fb_dlpno_ccsdt::energy::{Energy, TERMS, dlpno_ccsdt};
 use fb_dlpno_ccsdt::goldens;
 use fb_dlpno_ccsdt::thresholds::CcsdtThresholds;
-use fb_dlpno_mp2::energy::orbitals;
 
 /// Zero thresholds against the golden, hartree.
 const EQUALITY_BAR: f64 = 1e-8;
@@ -93,12 +91,14 @@ fn report(name: &str, e: &Energy, golden: f64) {
         .collect();
     let mb = |x: usize| x as f64 / 1e6;
     eprintln!(
-        "  threads (s): {}\n  MB: blocks {:.1}, metrics {:.1}, t3 {:.1}, history {:.1}",
+        "  threads (s): {}\n  MB: blocks {:.1}, t3 {:.1}, history {:.1} ({} vectors); {} triples held, {} rebuilt",
         terms.join(", "),
         mb(e.storage.blocks),
-        mb(e.storage.metrics),
         mb(e.storage.t3),
         mb(e.storage.history),
+        e.storage.vectors,
+        e.storage.held,
+        e.storage.rebuilt,
     );
 }
 
@@ -181,12 +181,4 @@ fn the_separated_dimer_has_the_canonical_gap() {
     let error = (gap - canonical).abs();
     eprintln!("dimer_60: gap {gap:.4e}, canonical {canonical:.4e}, |Δ| {error:.2e}");
     assert!(error < GAP_BAR, "|Δ| {error:e}, bar {GAP_BAR:e}");
-}
-
-#[test]
-fn a_run_past_the_limit_names_the_issue() {
-    let orbitals = orbitals(&goldens::molecule("h2o").unwrap()).unwrap();
-    let limits = Limits { blocks: 1000 };
-    let error = correlate(&orbitals, &CcsdtThresholds::default(), &limits).unwrap_err();
-    assert!(error.to_string().contains("#6255"), "{error}");
 }

@@ -8,7 +8,8 @@ it, `correlate` the same over orbitals already made and within `Limits`.
 2. `Triples::new` and `t0::t0`: the triples, the dropped ones, the spaces,
    where T3 starts. A triple whose iterated space is empty has no amplitudes
    and is taken out here; its (T0) energy is in `ΔE_TNO`.
-3. `Equations::new`: every kept triple's undressed blocks.
+3. `Equations::new`: the kept triples' undressed blocks, as many as `store`
+   may hold.
 4. `Equations::solve`: T1, the strong pairs' T2 and T3 together.
 5. `Energy`:
 
@@ -38,13 +39,12 @@ triples' (over i ≤ j ≤ k) and 1e-10 Eh in the energy.
 
 ## Memory
 
-`Equations::blocks(t)` is the one place the iterations take a triple's blocks
-from. It lends a held one today; its type also allows one made on the spot,
-for #6255. Until then a run whose blocks would pass `Limits::blocks`, 6 GB by
-default, is an error that names #6255, raised before any is made. The metric
-factors are held too: the dressing fits its Coulomb vector with them.
-
-After the blocks the DIIS history is the largest, 16 times T3.
+`Equations::store` is the one place the iterations take a triple's blocks from,
+and `store::History` holds the DIIS vectors. Both are under a cap, `Limits`,
+which changes the time and not the answer (`store.md`). `Energy::storage` says
+what was chosen: triples held and rebuilt, bytes, T3 vectors; the time of the
+rebuilds is the term `rebuild` of `Terms`. The metric factors are held with the
+blocks: the dressing fits its Coulomb vector with them.
 
 ## Against canonical DF-CCSDT
 
