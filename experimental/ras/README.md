@@ -8,7 +8,7 @@ and no build of this tree, and are on neither gate.
 | Prototype | What |
 |---|---|
 | [`raspt2/`](raspt2/README.md) | RASPT2 (milestone 104): the CASPT2 of `docs/caspt2.md` over a RAS reference, by the determinant-space oracle; complete, with its verdict, goldens and the port's proposed design text. |
-| `hexs/` | HEXS, the core-hole projection of a RAS wavefunction (milestone 114). To come: #5775 makes the directory. |
+| [`hexs/`](hexs/README.md) | HEXS, the core-hole projection of a RAS wavefunction (milestone 114): a lower limit on RAS1's holes, `min_holes`, over the same string-class blocks. In progress. |
 
 ## Running
 
