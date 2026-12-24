@@ -6,6 +6,7 @@
 pub mod b;
 pub mod b_shares;
 pub mod lx;
+pub mod multiplier;
 pub mod point;
 pub mod responses;
 pub mod skeleton;

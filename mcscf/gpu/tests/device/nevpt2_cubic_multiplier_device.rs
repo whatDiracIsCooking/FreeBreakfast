@@ -102,9 +102,9 @@ impl Set {
     }
 }
 /// The ladder's ratio, 4 within a fifth.
-const RATIO: (f64, f64) = (4.0, 0.8);
+pub(crate) const RATIO: (f64, f64) = (4.0, 0.8);
 /// A row's columns.
-const COLUMNS: [&str; 11] = [
+pub(crate) const COLUMNS: [&str; 11] = [
     "value",
     "error",
     "difference_error",
@@ -120,12 +120,13 @@ const COLUMNS: [&str; 11] = [
 /// The path's first difference, of the term's scale, past its own bar:
 /// the CP columns' and the Z-vector's 1e-10 residuals through g's
 /// Jacobian.
-const STATIONARY: f64 = 1e-8;
+pub(crate) const STATIONARY: f64 = 1e-8;
 /// The guard's bars by name: the point re-solved to |g| 1e-11 moves its
 /// multipliers and the path by about 1e-10 of their size, the term by
 /// less than its rounding over h².
-const BARS: [(&str, f64); 2] = [("pc", 1e-6), ("sc", 1e-6)];
-const SCHEMES: [(Contraction, &str); 2] = [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")];
+pub(crate) const BARS: [(&str, f64); 2] = [("pc", 1e-6), ("sc", 1e-6)];
+pub(crate) const SCHEMES: [(Contraction, &str); 2] =
+    [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")];
 
 /// The water's step under `c` (the module's doc).
 pub(crate) fn step(c: Contraction) -> f64 {
@@ -138,7 +139,7 @@ pub(crate) fn read(file: &str) -> (Vec<usize>, Vec<f64>) {
 }
 
 /// [`read`], a missing file's message naming `set`'s command.
-fn read_in(set: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
+pub(crate) fn read_in(set: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
     let at = nevpt2_cubic::path(file);
     let again = |e: &dyn std::fmt::Display| -> ! {
         panic!(
@@ -155,10 +156,10 @@ fn read_in(set: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
 
 /// λ^d and its bar along the Cartesian direction `d`, owned.
 pub(crate) struct Along {
-    z_o: Vec<f64>,
-    z_c: Vec<f64>,
-    zc: Vec<f64>,
-    bar: [Vec<f64>; 3],
+    pub(crate) z_o: Vec<f64>,
+    pub(crate) z_c: Vec<f64>,
+    pub(crate) zc: Vec<f64>,
+    pub(crate) bar: [Vec<f64>; 3],
 }
 
 impl Along {
@@ -245,7 +246,7 @@ fn point(case: &'static Case, c: Contraction) -> Point {
 }
 
 /// The pairs the triples take, each once, as index pairs i ≤ j.
-fn pairs() -> Vec<(usize, usize)> {
+pub(crate) fn pairs() -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     for [i, j, k] in TRIPLES {
         for pair in [(i, j), (j, k), (i, k)] {
@@ -279,13 +280,13 @@ fn triples(
 
 /// Whether the sum's ladder settles at 4 within a fifth, or its spread is
 /// under ten times its rounding (the module's "The ladder").
-fn settled(t: &Term) -> bool {
+pub(crate) fn settled(t: &Term) -> bool {
     let (ratio, resolved) = t.ratio(2);
     !resolved || (ratio - RATIO.0).abs() <= RATIO.1
 }
 
 /// A term's row of [`COLUMNS`].
-fn row(t: &Term) -> Vec<f64> {
+pub(crate) fn row(t: &Term) -> Vec<f64> {
     let (value, error) = t.richardson(2);
     let (cas, cas_error) = t.richardson(0);
     let (f, f_error) = t.richardson(1);
@@ -310,7 +311,7 @@ fn row(t: &Term) -> Vec<f64> {
 }
 
 /// The guard's values: the point's own term along (0, 1), each share's R.
-fn guarded(t: &Term) -> Vec<f64> {
+pub(crate) fn guarded(t: &Term) -> Vec<f64> {
     vec![t.richardson(0).0, t.richardson(1).0]
 }
 
