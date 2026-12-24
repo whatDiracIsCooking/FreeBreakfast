@@ -26,11 +26,10 @@ many small products ("What it costs"). The second is measured before the
 solver is written. The first is the method's, and the port inherits it.
 
 **The three choices were measured apart.** The order was chosen, and the
-curves were run, at the plain relative cut with η = 1e-6. The recommended
-order has not been run with the recommended cut. `icmrccsd`'s default is
-still that old cut, because every committed result was made with it; the port
-takes the recommended one, and its reference generator is the first to run
-the two together.
+curves were run, at the plain relative cut with η = 1e-6. The two were first
+run together by milestone 127 ("What is not settled").
+`icmrccsd`'s default is still that old cut, because every committed result
+here was made with it; the port takes the recommended one.
 
 ## The order
 
@@ -284,12 +283,21 @@ not known, and the port measures it before it builds the solver.
 - **The third commutator** was only run in determinants. The note's bound
   gives it Γ6 in `Sr` and `Si`, its lists are not generated, and which
   classes of it matter is not known.
-- **The recommended order and cut have not run together**, and the curves of
-  "How good it is" were run with neither. The truncation's misses and the
-  errors against FCI may both move by what the cut moves.
+- **The recommended order and cut together were held to the exact order at two
+  points only**, in milestone 127: water in CAS(4,4) near its equilibrium and
+  stretched, at the CASSCF's minimum. With the one cut on both sides order (2,
+  2) is within 1e-4 of the exact order at both
+  ([`method.md`](../../dlpno/ic_mr_ccsd/notes/method.md), "Results"). The eight
+  cases of "The order" are at the old cut, and **the curves of "How good it is"
+  were run with neither**: no error against FCI is known for the pair.
 - **The kinks remain**, and with them the choice of η: one curve decided it.
-- **The chosen cut has not run in the contracted layer.** `contracted.py`
-  takes the plain, relative one.
+  Milestone 127's two curves, a twisted and a stretched double bond in CAS(2,2),
+  keep the same functions at every point, so they say nothing of it.
+- **The chosen cut has run in the contracted layer**, which milestone 127
+  settled: its dense method is `contracted.py`'s residual with the shifted,
+  absolute cut in place of the plain one, equal to determinants on the same two
+  points and run up to butadiene in cc-pVDZ and CAS(4,4). `contracted.py` by
+  itself still takes the plain, relative one.
 - **Singlets, one state, the energy.** No open shell, no several states, no
   triples, no gradient. No intruder was looked for; the pole of "The cut"
   was met on a benchmark curve.

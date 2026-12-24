@@ -37,13 +37,18 @@ study's tables, the port plan and what a (T) gradient would add.
 (`fb-dlpno-ccsd-hessian`, "The CCSD Hessian" below), in progress (milestone
 131). `ccsdt/` is
 the closed-shell DLPNO-CCSDT energy over `mp2/` and `ccsd/` (`fb-dlpno-ccsdt`, "What CCSDT adds"
-below), in progress (milestone 125). `ic_mr_ccsd/` is a local internally
-contracted multireference CCSD energy over the same two
-(`fb-dlpno-ic-mr-ccsd`, "What a multireference adds" below), in progress
-(milestone 127). Later methods are meant to
-take the shared machinery unchanged; this file is that machinery, in this
-tree's words, digested from the papers below. The papers are not in the
-repository.
+below), in progress (milestone 125).
+`ic_mr_ccsd/` is a local internally contracted multireference CCSD energy over
+the same two (`fb-dlpno-ic-mr-ccsd`, "What a multireference adds" below),
+complete and closed out (#6332): zero thresholds equal the dense method, which
+no outside program has confirmed, and the defaults recover 99.91 to 99.96% of it
+on butadiene, butene and hexene. Along a stretched double bond they are not good
+enough: an orbital leaving the active region makes a jump of 0.16 millihartree.
+The active region stays at 11 orbitals in the 1-alkenes from C4 to C12, and is
+still 85% of an iteration there. Its README has the sweeps, the curves and the
+port plan. Later methods are meant to take the shared machinery unchanged; this
+file is that machinery, in this tree's words, digested from the papers below.
+The papers are not in the repository.
 
 ## The papers
 
@@ -283,8 +288,8 @@ fitting set.
 singlet over a CASSCF reference, its CI vector c relaxed. The dense method is
 [`../ic_mr_ccsd`](../ic_mr_ccsd/README.md)'s recommended icMRCCSD: the second
 commutator in the residual, the energy and the effective Hamiltonian, and the
-metric of the shifted doubles cut absolutely at 2η. This section is the plan
-(#6310); #6332 corrects it to what was built.
+metric of the shifted doubles cut absolutely at 2η. Its README has how good it
+is and where it is not.
 
 - **The split.** The residual is `ccsd/`'s, over every pair of the molecule at
   the CASSCF's generalised Fock matrix F⁰, plus an **active part**, every term
@@ -293,15 +298,34 @@ metric of the shifted doubles cut absolutely at 2η. This section is the plan
   the dense method above.
 - **The region.** The active part exists only for the LMOs near the active
   space, those whose first-order pair energy with it is at least
-  `t_cut_active`. Their number does not grow with the molecule. The
-  first-order energies of the rest are kept (`ΔE_active`).
+  `t_cut_active` in magnitude: 11 of them in the 1-alkenes from C4 to C12. The
+  first-order energies of the rest are kept (`ΔE_active`). A pair with an end
+  outside the region takes no active part.
 - **How the active part is made.** Dense, by one executor from the generated
-  term lists, over one virtual basis of the region.
-- **Which space holds what.** The amplitudes live in natural orbitals, one
-  space for each class and key, and are carried into the region's basis and
-  out. A single and the double projected off it share one space: V(i) for LMO
-  i's, V(A) for the active space's. The active orbitals are never localized or
-  truncated.
+  term lists, over one virtual basis of the region, its integrals from a B
+  fitted over the region's own lists, under a cap on memory.
+- **What joins the two.** One set of singles, and the region's `Sir` is also
+  given the singles' closed-shell residual that comes from outside the region:
+  the plain double overlaps the single, so without it the energy moves by what
+  the region leaves out.
+- **The active orbitals** are never localized or truncated.
+
+The amplitudes live in natural orbitals, a space for each LMO, pair or the
+active space alone, and are carried into the region's basis and out. A space is
+cut from first-order densities. **A class whose own density cannot span its
+space takes another's beside it**; without that no cutoff but zero gives the
+orbitals back (`ic_mr_ccsd/notes/spaces.md`):
+
+| Space | Classes | Density |
+|---|---|---|
+| PNO(ij) | `Sijrs` | `ccsd/`'s own |
+| V(ij) | `Sijr` | its own, and PNO(ij)'s |
+| W(i) | `Srsi` | its own |
+| W(A) | `Srs` | its own |
+| V(i) | `ia`, `Sir` | their own, and the pair (i, i)'s |
+| V(A) | `at`, `Sr` | their own, and W(A)'s |
+
+A single and the double projected off it share one space, V(i) or V(A).
 
 | Step | Rule | Threshold | Default |
 |---|---|---|---|
@@ -309,6 +333,10 @@ metric of the shifted doubles cut absolutely at 2η. This section is the plan
 | V(i), V(A) and V(ij) | the same, the cutoff × this | `ccsd.singles_pno_scale` | 0.03 |
 | region | first-order pair energy with the active space at least the cutoff | `t_cut_active` | 1e-4 Eh |
 | metric | eigenvalue over 2η, absolute; not a local cutoff | `eta` | 1e-4 |
+
+The rest are `ccsd/`'s. The presets move `t_cut_active` with `t_cut_pairs`:
+1e-3, 1e-4 and 1e-5 for Loose, Normal (the defaults) and Tight, `t_cut_pno`
+1e-6, 1e-7 and 1e-8. For a curve take `t_cut_pno` 1e-8 and `t_cut_active` 1e-5.
 
 At `MrThresholds::zero()`, which keeps `eta`, the energy is the dense method's
 over the same fitting set. It covers singlets, one state, energies and at most

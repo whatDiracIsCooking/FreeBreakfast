@@ -129,7 +129,8 @@ them and is no faster: 1-hexene in cc-pVDZ, (11, 2, 119), six evaluations and on
 Both read the region's B. The second test runs its complete side under the cap.
 
 Seconds at the default thresholds, optimized test build, 4 threads of a shared
-4-core cloud box, load 2 when it began:
+4-core cloud box, load 2 when it began. They are from before V(ij) was made
+larger (#6638) and were not made again:
 
 | | `butene` | `hexene` |
 |---|---|---|
