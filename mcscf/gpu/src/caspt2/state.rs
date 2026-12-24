@@ -43,6 +43,7 @@
 
 use contracts::debug_requires;
 use fb_ci::rdm::{Parity, rdm3_scratch_len, rdm4_f, rdm4_f_scratch_len, trans_rdm3};
+use fb_ci::solver::SPIN_SLACK;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
@@ -61,10 +62,6 @@ use crate::{OP_N, OP_T};
 
 /// gpu0, where it runs.
 const GPU0: usize = 0;
-
-/// How far a root's ⟨S²⟩ may be from S(S+1): the CI solver's own slack, so
-/// every root it converged passes.
-const SPIN_SLACK: f64 = 1e-6;
 
 /// What a root reads: the reference's `(h, B)` in its orbitals (core,
 /// active, virtual), its CI vectors side by side on gpu0, their parity and

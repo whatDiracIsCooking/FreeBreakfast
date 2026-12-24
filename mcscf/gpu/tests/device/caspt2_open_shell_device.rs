@@ -29,10 +29,10 @@
 )]
 
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::device::{GpuResources, syevd_lwork};
-use fb_mcscf::caspt2::{CLASSES, Options, Shift, solve, solve_scratch};
+use fb_core_gpu::device::GpuResources;
+use fb_mcscf::caspt2::{CLASSES, Shift};
 
-use crate::caspt2_fixture::{Case, OPEN_SHELLS, OnCard, ledger, state};
+use crate::caspt2_fixture::{Case, OPEN_SHELLS, OnCard, Raw, ledger, runs, solved, state};
 
 /// E0 against the oracle's.
 const E0: f64 = 1e-10;
@@ -43,21 +43,6 @@ const UNCOUPLED: f64 = 1e-9;
 /// The solve's stop for the bars above.
 const RESIDUAL: f64 = 1e-10;
 
-/// The manifest's four runs of `case`: each key, its shift and its IPEA.
-fn shifts(case: &Case) -> [(&'static str, Shift, f64); 4] {
-    let value = |key: &str| case.record["shifts"][key].as_f64().expect("a shift");
-    [
-        ("none", Shift::None, 0.0),
-        ("real", Shift::new(value("real"), 0.0).unwrap(), 0.0),
-        (
-            "imaginary",
-            Shift::new(0.0, value("imaginary")).unwrap(),
-            0.0,
-        ),
-        ("ipea", Shift::None, value("ipea")),
-    ]
-}
-
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn open_shell_totals_match_the_goldens() {
@@ -65,10 +50,11 @@ fn open_shell_totals_match_the_goldens() {
     let gpu = gpu.lock().unwrap();
     for name in OPEN_SHELLS {
         let case = Case::open_shell(name);
-        let e_ref = case.record["e_ref"].as_f64().expect("e_ref");
-        for (key, shift, ipea) in shifts(&case) {
-            let got = state(&gpu, &case, (&case.ci, e_ref), (shift, ipea), RESIDUAL)
-                .unwrap_or_else(|e| panic!("{name} {key}: {e}"));
+        let raw = Raw::of(&case);
+        let e_ref = raw.energies[0];
+        for (key, shift, ipea) in runs(&case.record) {
+            let got = state(&gpu, &raw, (shift, ipea), RESIDUAL)
+                .unwrap_or_else(|e| panic!("{name} {key}: {e}"))[0];
             let want = &case.record["energies"][key];
             let of = |which: &str| want[which].as_f64().expect("a coupled total");
             println!(
@@ -104,30 +90,8 @@ fn open_shell_uncoupled_class_energies_match_the_goldens() {
         let case = Case::open_shell(name);
         let card = OnCard::new(&budget, &gpu, &case);
         let inputs = card.inputs(&case);
-        let n = case.space.counts.act;
-        let largest = n.pow(3).max(2 * n * n).max(1);
-        let lwork = syevd_lwork(1..=largest, |k| gpu.syevd_lwork(k)).unwrap();
-        let (device, pinned) = solve_scratch(&case.space, lwork).unwrap();
-        let mut work = budget.device::<f64>(0, device.max(1));
-        let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
-        let mut info = budget.device::<i32>(0, 1);
-        let mut host_info = Some(budget.pinned::<i32>(0, 1));
-        let options = Options {
-            tolerance: RESIDUAL,
-            ..Options::default()
-        };
-        for (key, shift, ipea) in shifts(&case) {
-            let solution = solve(
-                &gpu,
-                &inputs,
-                (shift, ipea),
-                &options,
-                &mut host,
-                &mut host_info,
-                &mut work,
-                &mut info,
-            )
-            .unwrap_or_else(|e| panic!("{name} {key}: {e}"));
+        for (key, shift, ipea) in runs(&case.record) {
+            let solution = solved(&budget, &gpu, &inputs, (shift, ipea), RESIDUAL);
             let want = &case.record["energies"][key];
             for (solved, class) in solution.classes.iter().zip(CLASSES) {
                 assert_eq!(solved.class, class);
@@ -160,7 +124,12 @@ fn a_root_of_another_spin_is_refused() {
     // c[α][β] antisymmetric under the swap: the triplet's M_S = 0 component.
     let s = std::f64::consts::FRAC_1_SQRT_2;
     let triplet = [0.0, s, -s, 0.0];
-    let refused = state(&gpu, &case, (&triplet, 0.0), (Shift::None, 0.0), RESIDUAL)
+    let raw = Raw {
+        ci: triplet.to_vec(),
+        energies: vec![0.0],
+        ..Raw::of(&case)
+    };
+    let refused = state(&gpu, &raw, (Shift::None, 0.0), RESIDUAL)
         .expect_err("a triplet in a singlet's reference is refused");
     let message = refused.to_string();
     println!("{message}");

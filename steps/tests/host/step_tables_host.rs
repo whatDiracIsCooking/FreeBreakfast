@@ -685,6 +685,7 @@ fn a_run_is_its_tables() {
         ("casci", format!("{scf} casci")),
         ("caspt2", format!("{scf} casscf caspt2")),
         ("caspt2_casci", format!("{scf} casci caspt2")),
+        ("caspt2_doublet", format!("{scf} casscf caspt2")),
         ("casscf", format!("{scf} casscf")),
         (
             "casscf_cubic",

@@ -99,7 +99,7 @@ const PENALTY: f64 = 1.0;
 const FLOOR: f64 = 1e-3;
 
 /// How far a root's ⟨S²⟩ may be from S(S+1).
-const SPIN_SLACK: f64 = 1e-6;
+pub const SPIN_SLACK: f64 = 1e-6;
 
 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;

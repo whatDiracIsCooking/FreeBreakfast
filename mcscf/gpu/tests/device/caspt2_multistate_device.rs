@@ -28,9 +28,7 @@ use fb_mcscf::caspt2::multistate::{Results, Spans};
 use fb_mcscf::caspt2::state::Reference;
 use fb_mcscf::caspt2::{Options, Shift};
 
-use crate::caspt2_fixture::{largest, ledger};
-use crate::caspt2_state_device::Raw;
-use crate::nevpt2_reference::json;
+use crate::caspt2_fixture::{Raw, largest, ledger, manifest_of, numbers};
 
 /// Every multistate case of the oracle's.
 const CASES: [&str; 5] = [
@@ -46,14 +44,6 @@ const HEFF: f64 = 1e-8;
 const ROTATION: f64 = 1e-10;
 /// The residual each rotated state's solve stops at.
 const RESIDUAL: f64 = 1e-10;
-
-/// A manifest array of numbers, nested lists flattened row by row.
-fn numbers(v: &serde_json::Value) -> Vec<f64> {
-    match v {
-        serde_json::Value::Array(items) => items.iter().flat_map(numbers).collect(),
-        x => vec![x.as_f64().expect("a number")],
-    }
-}
 
 /// The entry over `raw` at `weights` and `zeta`, unshifted.
 fn run(gpu: &GpuResources, raw: &Raw, form: (&[f64], Option<f64>)) -> Results {
@@ -149,10 +139,10 @@ fn lih_every_form_matches_the_goldens() {
 fn every_form_matches_the_goldens(cases: &[&str]) {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    let manifest = json("caspt2/caspt2_multistate.json");
+    let manifest = manifest_of("caspt2_multistate.json");
     for &name in cases {
         let c = &manifest["cases"][name];
-        let raw = Raw::multistate(name);
+        let raw = Raw::multistate("caspt2_multistate.json", name);
         let weights = numbers(&c["weights"]);
         for form in ["xms", "xdw50", "xdw5", "rms"] {
             let want = &c["forms"][form];
