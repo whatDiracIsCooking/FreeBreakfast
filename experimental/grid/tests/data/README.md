@@ -277,6 +277,9 @@ in its `functionals` has the keys above and `parameters`, libxc's external
 ones by name. libxc's own rounding is past 1e-13 of some values where terms
 cancel: `vtau` of `MGGA_X_TPSS` at (0, 1), whose exact value is 0; `vtau` of
 `MGGA_C_TPSS` and `MGGA_C_R2SCAN`; and all of `MGGA_C_TPSS` at s = 5.
+They are evaluated with libxc's zeta threshold at 1e-60, as `xc_spin`'s empty
+channels: `MGGA_C_TPSS` holds PBE correlation at ζ = 1, up to 7e-11 off at the
+default.
 
 **The range-separated hybrids**, its `rsh` section and `xc_rsh_*.npy`: the
 semilocal parts of `HYB_GGA_XC_CAM_B3LYP` and `HYB_GGA_XC_WB97X` at the GGAs'

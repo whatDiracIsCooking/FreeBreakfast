@@ -1,4 +1,4 @@
-//! TPSS exchange, unpolarised: a function of `ρ`, `σ = |∇ρ|²` and `τ`,
+//! TPSS exchange and correlation, unpolarised: each a function of `ρ`, `σ = |∇ρ|²` and `τ`,
 //! returning `e` and its three first partials in closed form
 //! ([`crate::xc`]). It is given `ρ > 0`, `τ >= 0` and `0 <= σ <= 8ρτ`
 //! ([`crate::xc`], "A meta-GGA").
@@ -39,10 +39,32 @@
 //! and `vsigma` has its limit at `σ = 0`, where the other two `dr` are 0. At
 //! `τ = 0`, where `σ` is 0 too, `z` is taken as 0, as at every other
 //! `σ = 0`.
+//!
+//! **Correlation** (`mgga_c_tpss.c`, `MGGA_C_TPSS`, `d = 2.8`, `C = 0.53`, the
+//! unpolarised `C(ζ, ξ)`, and PBE's own `β`). Over PBE correlation
+//! ([`crate::xc::pbe`]), as energies per volume: `A = ρ ε(ρ, σ)`, the
+//! unpolarised one, and `B = max(A, P)`, `P` what the two spins'
+//! `ρ_s ε(ρ_s, 0, σ_ss)` sum to, each spin alone and so fully polarised,
+//! twice the spin-polarised form at `ρ_a = ρ/2`, `σ_aa = σ/4`:
+//!
+//! `R = (1 + C z²) A − (1 + C) z² B`,  `e = R (1 + d z³ R/ρ)`.
+//!
+//! `B`'s partials are the larger one's, which jump where the two cross. With
+//! `G = 1 + 2 d z³ R/ρ = ∂e/∂R`, and at fixed `z`
+//!
+//! `R_x = (1 + C z²) A_x − (1 + C) z² B_x`,  `x = ρ, σ`,
+//! `E_z = 2z [C A − (1 + C) B] G + 3 d z² R²/ρ`,
+//!
+//! `vrho = R_ρ G − d z³ (R/ρ)² − E_z z/ρ`,
+//! `vsigma = R_σ G + E_z z/σ`,  `vtau = −E_z z/τ`.
+//!
+//! `e` falls to 0 with `1 − z` where `B = A`, and `A` and `P` with `σ`, PBE's
+//! `ε + H`; both are taken from the spin-polarised form, in which that sum
+//! does not cancel (its module's doc).
 
 use std::f64::consts::PI;
 
-use super::{XcTau, lda};
+use super::{XcSpin, XcTau, lda, pbe};
 
 // mgga_x_tpss.c, TPSS's own parameters, and util.mpl's MU_GE.
 const KAPPA: f64 = 0.804;
@@ -51,6 +73,10 @@ const B: f64 = 0.40;
 const C: f64 = 1.59096;
 const H: f64 = 1.537;
 const MU_GE: f64 = 10.0 / 81.0;
+
+// mgga_c_tpss.c, TPSS's own parameters.
+const D: f64 = 2.8;
+const C0: f64 = 0.53;
 
 /// TPSS exchange, libxc's `MGGA_X_TPSS`.
 pub(crate) fn exchange(rho: f64, sigma: f64, tau: f64) -> XcTau {
@@ -103,5 +129,36 @@ pub(crate) fn exchange(rho: f64, sigma: f64, tau: f64) -> XcTau {
                 ),
         vsigma: lda.e * along(p_s, z_s, r_s, -5.0 / 3.0 * p_s),
         vtau: lda.e * along(0.0, -z * per_tau, -r_z * per_tau, per_unif),
+    }
+}
+
+/// TPSS correlation, libxc's `MGGA_C_TPSS`, over PBE's.
+pub(crate) fn correlation(rho: f64, sigma: f64, tau: f64) -> XcTau {
+    let per_tau = if tau > 0.0 { 1.0 / tau } else { 0.0 };
+    let z_s = per_tau / (8.0 * rho);
+    let z = z_s * sigma;
+    let (half, quarter) = (0.5 * rho, 0.25 * sigma);
+    // Each spin-polarised value as [e, ∂e/∂ρ, ∂e/∂σ] of the total density.
+    let both = pbe::correlation_spin([half, half], [quarter; 3]);
+    let both = [
+        both.e,
+        both.vrho[0],
+        0.25 * (both.vsigma[0] + both.vsigma[1] + both.vsigma[2]),
+    ];
+    let XcSpin { e, vrho, vsigma } = pbe::correlation_spin([half, 0.0], [quarter, 0.0, 0.0]);
+    let alone = [2.0 * e, vrho[0], 0.5 * vsigma[0]];
+    let larger = if alone[0] > both[0] { alone } else { both };
+    let zz = z * z;
+    let (of_both, of_larger) = (1.0 + C0 * zz, (1.0 + C0) * zz);
+    let [r, r_rho, r_sigma] = std::array::from_fn(|i| of_both * both[i] - of_larger * larger[i]);
+    let per_rho = r / rho;
+    let gain = 1.0 + 2.0 * D * zz * z * per_rho;
+    let along_z =
+        2.0 * z * (C0 * both[0] - (1.0 + C0) * larger[0]) * gain + 3.0 * D * zz * per_rho * r;
+    XcTau {
+        e: r * (1.0 + D * zz * z * per_rho),
+        vrho: r_rho * gain - D * zz * z * per_rho * per_rho - along_z * z / rho,
+        vsigma: r_sigma * gain + along_z * z_s,
+        vtau: -along_z * z * per_tau,
     }
 }

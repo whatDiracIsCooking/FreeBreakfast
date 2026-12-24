@@ -84,7 +84,7 @@ pub mod lyp;
 /// The PBE GGA: exchange and correlation, over Slater and PW92.
 pub mod pbe;
 
-/// The TPSS meta-GGA: exchange, over Slater.
+/// The TPSS meta-GGA: exchange, over Slater, and correlation, over PBE's.
 pub mod tpss;
 
 /// One point's value of a functional: the energy density and its first
@@ -135,6 +135,19 @@ pub struct XcTau {
     pub vsigma: f64,
     /// `∂e/∂τ`, `τ = ½ Σ_i |∇φ_i|²`; 0 but for a meta-GGA.
     pub vtau: f64,
+}
+
+impl std::ops::Add for XcTau {
+    type Output = XcTau;
+
+    fn add(self, other: XcTau) -> XcTau {
+        XcTau {
+            e: self.e + other.e,
+            vrho: self.vrho + other.vrho,
+            vsigma: self.vsigma + other.vsigma,
+            vtau: self.vtau + other.vtau,
+        }
+    }
 }
 
 /// One point's second partials of a functional's energy density
@@ -421,6 +434,10 @@ pub enum Functional {
     B3lyp,
     /// TPSS exchange, libxc's `MGGA_X_TPSS`.
     TpssX,
+    /// TPSS correlation, libxc's `MGGA_C_TPSS`.
+    TpssC,
+    /// `tpss,tpss`: TPSS exchange plus TPSS correlation.
+    Tpss,
 }
 
 /// The point a meta-GGA is evaluated at, `None` below its least density (the
@@ -439,7 +456,10 @@ impl Functional {
     /// [`Functional::eval_tau`] alone evaluates.
     #[must_use]
     pub const fn needs_tau(self) -> bool {
-        matches!(self, Functional::TpssX)
+        matches!(
+            self,
+            Functional::TpssX | Functional::TpssC | Functional::Tpss
+        )
     }
 
     /// The panic of every entry point but [`Functional::eval_tau`] for a
@@ -458,6 +478,8 @@ impl Functional {
         };
         match self {
             Functional::TpssX => meta_gga(tpss::exchange),
+            Functional::TpssC => meta_gga(tpss::correlation),
+            Functional::Tpss => meta_gga(tpss::exchange) + meta_gga(tpss::correlation),
             _ => {
                 let Xc { e, vrho, vsigma } = self.eval(rho, sigma);
                 let vtau = 0.0;
@@ -495,7 +517,7 @@ impl Functional {
                     + 0.19 * lda::vwn_rpa(rho)
                     + 0.81 * lyp::correlation(rho, sigma)
             }
-            Functional::TpssX => self.refuse_tau(),
+            Functional::TpssX | Functional::TpssC | Functional::Tpss => self.refuse_tau(),
         }
     }
 
@@ -528,7 +550,7 @@ impl Functional {
                 (0.19, lda::vwn_rpa_d2(rho)),
                 (0.81, lyp::correlation_d2(rho, sigma)),
             ]),
-            Functional::TpssX => self.refuse_tau(),
+            Functional::TpssX | Functional::TpssC | Functional::Tpss => self.refuse_tau(),
         }
     }
 
@@ -561,7 +583,7 @@ impl Functional {
                 (0.19, lda::vwn_rpa_d3(rho)),
                 (0.81, lyp::correlation_d3(rho, sigma)),
             ]),
-            Functional::TpssX => self.refuse_tau(),
+            Functional::TpssX | Functional::TpssC | Functional::Tpss => self.refuse_tau(),
         }
     }
 
@@ -593,7 +615,7 @@ impl Functional {
                     + 0.19 * lda::vwn_rpa_spin(rho)
                     + 0.81 * lyp::correlation_spin(rho, sigma)
             }
-            Functional::TpssX => self.refuse_tau(),
+            Functional::TpssX | Functional::TpssC | Functional::Tpss => self.refuse_tau(),
         }
     }
 
@@ -630,7 +652,7 @@ impl Functional {
                 (0.19, lda::vwn_rpa_spin_d2(rho)),
                 (0.81, lyp::correlation_spin_d2(rho, sigma)),
             ]),
-            Functional::TpssX => self.refuse_tau(),
+            Functional::TpssX | Functional::TpssC | Functional::Tpss => self.refuse_tau(),
         }
     }
 
@@ -652,7 +674,9 @@ impl Functional {
             | Functional::B88
             | Functional::Lyp
             | Functional::VwnRpa
-            | Functional::TpssX => 0.0,
+            | Functional::TpssX
+            | Functional::TpssC
+            | Functional::Tpss => 0.0,
         }
     }
 }
