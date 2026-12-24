@@ -16,7 +16,12 @@
 //! one, at bra = ket against `rdm3_adjoint`, and its refusals. And
 //! `fb_ci::rdm::trans_rdm3_f3_adjoint`: against `trans_rdm3_f3` by
 //! duality, bilinear in the vectors and linear in `(tu|vw)`, and its
-//! refusals.
+//! refusals. And `trans_rdm3` over a RAS space (`docs/rasscf.md`, "The
+//! space"), the RASPT2 goldens' four typed in from their specs with seeded
+//! vectors: against the CAS sector's operator products on the embedded
+//! vectors (`oracles::space::embed`), at limits that do not bind against
+//! the CAS path, the planted reach-0 dm2's miss, and the other builds'
+//! refusal of a space.
 //!
 //! The goldens are `fb-mcscf`'s, `mcscf/gpu/tests/data/nevpt2/` (that
 //! directory's README has their layout), read here by path from this
@@ -67,7 +72,7 @@ use fb_ci::rdm::{
     Parity, rdm3, rdm3_adjoint, rdm3_adjoint_scratch_len, rdm3_scratch_len, trans_rdm3,
     trans_rdm3_adjoint, trans_rdm3_f3, trans_rdm3_f3_adjoint,
 };
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::ErrorKind;
 use fb_core::primitives::binomial;
 use fb_core_gpu::budget::{
@@ -199,16 +204,23 @@ fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<
     stream.download(host, d).unwrap().sync().unwrap().to_vec()
 }
 
-/// The device copy of `set` in `table` on GPU 0, synced.
+/// The device copy of `set` in `table` on GPU 0, with the tables of
+/// `spaces`, a restricted space and its extended one, when it is their α
+/// set, synced.
 fn strings<'a>(
     budget: &Budget<'_>,
     stream: &Stream,
     table: DeviceScratch<'a, u64>,
     set: &StringSet,
+    spaces: Option<(&Space, &Space)>,
 ) -> DeviceStringSet<'a> {
     let mut copy = DeviceStringSet::new(table, set);
     let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(set));
-    drop(copy.upload(stream, set, staging).unwrap().sync().unwrap());
+    let pending = match spaces {
+        Some(spaces) => copy.upload_space(stream, set, spaces, staging),
+        None => copy.upload(stream, set, staging),
+    };
+    drop(pending.unwrap().sync().unwrap());
     copy
 }
 
@@ -266,8 +278,8 @@ fn run_as(
     let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
     let tables = tables(&at);
     let lease = tables.lease("tables");
-    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
-    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha, None);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
     let n6 = alpha.n_orbitals().pow(6);
     let (cd, eri_d) = (device(budget, stream, c), device(budget, stream, eri));
@@ -584,14 +596,27 @@ fn the_folded_builds_match_the_full_walk() {
             let what = format!("trans_rdm3 {name}, width {width}");
             let (_, want) = run_trans(&budget, &gpu, sets, (bra, ket), scratch);
             let folded = trans_scratch(n, n_tri, width);
-            let (got_tiles, got) =
-                run_trans_as(&budget, &gpu, sets, (bra, ket), (parity, parity), folded);
+            let (got_tiles, got) = run_trans_as(
+                &budget,
+                &gpu,
+                (sets, None),
+                (bra, ket),
+                (parity, parity),
+                folded,
+            );
             assert_eq!(got_tiles, tiles(n_tri), "{what}");
             check(&what, &got, &want, ["dm1", "dm2", "dm3"]);
         }
         let what = format!("trans_rdm3 even, odd, width {width}");
         let opposite = (Parity::Even, Parity::Odd);
-        let (got_tiles, got) = run_trans_as(&budget, &gpu, sets, (&even, &odd), opposite, scratch);
+        let (got_tiles, got) = run_trans_as(
+            &budget,
+            &gpu,
+            (sets, None),
+            (&even, &odd),
+            opposite,
+            scratch,
+        );
         assert_eq!(got_tiles, tiles(n_det), "{what}");
         for (g, name) in got.iter().zip(["dm1", "dm2", "dm3"]) {
             let top = g.iter().fold(0.0_f64, |t, x| t.max(x.abs()));
@@ -691,17 +716,18 @@ fn run_trans(
     scratch: usize,
 ) -> Run {
     let none = (Parity::None, Parity::None);
-    run_trans_as(budget, gpu, sets, vectors, none, scratch)
+    run_trans_as(budget, gpu, (sets, None), vectors, none, scratch)
 }
 
 /// [`trans_rdm3`] of `bra` and `ket`, declared `parity`, over `alpha` and
-/// `beta`, at a scratch of `scratch` doubles, the outputs filled with NaN's
+/// `beta`, and over `spaces`, a restricted space and its extended one, when
+/// given, at a scratch of `scratch` doubles, the outputs filled with NaN's
 /// bytes first, so a refusal shows them untouched: the tile count, or the
 /// refusal, and dm1, dm2 and dm3 as they are after it.
 fn run_trans_as(
     budget: &Budget<'_>,
     gpu: &GpuResources,
-    (alpha, beta): (&StringSet, &StringSet),
+    ((alpha, beta), spaces): ((&StringSet, &StringSet), Option<(&Space, &Space)>),
     (bra, ket): (&[f64], &[f64]),
     parity: (Parity, Parity),
     scratch: usize,
@@ -713,8 +739,8 @@ fn run_trans_as(
     let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
     let tables = tables(&at);
     let lease = tables.lease("tables");
-    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
-    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha, spaces);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
     let n = alpha.n_orbitals();
     let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
@@ -841,8 +867,8 @@ fn run_trans_f3(
     let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
     let tables = tables(&at);
     let lease = tables.lease("tables");
-    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
-    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha, None);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
     let n = alpha.n_orbitals();
     let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
@@ -1172,8 +1198,8 @@ fn run_adjoint(
     let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
     let tables = tables(&at);
     let lease = tables.lease("tables");
-    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
-    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha, None);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
     let (cd, eri_d) = (device(budget, stream, c), device(budget, stream, eri));
     let dm3_bar = device(budget, stream, dm3_bar);
@@ -1538,8 +1564,8 @@ fn run_trans_adjoint(
     let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
     let tables = tables(&at);
     let lease = tables.lease("tables");
-    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
-    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha, None);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
     let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
     let dm3_bar = device(budget, stream, dm3_bar);
@@ -1869,7 +1895,8 @@ fn the_folded_adjoints_match_the_full_walk() {
         );
         let dm3 = |(b, k): (&[f64], &[f64])| {
             let scratch = trans_scratch(n, n_tri, n_det);
-            let (tiles, [_, _, dm3]) = run_trans_as(&budget, &gpu, sets, (b, k), both, scratch);
+            let (tiles, [_, _, dm3]) =
+                run_trans_as(&budget, &gpu, (sets, None), (b, k), both, scratch);
             assert_eq!(tiles, Ok(1), "trans_rdm3 {name}");
             dm3
         };
@@ -1924,8 +1951,8 @@ fn run_trans_f3_adjoint(
     let span_b = (!one).then(|| at.span(DeviceStringSet::staging_len(beta)));
     let tables = tables(&at);
     let lease = tables.lease("tables");
-    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha);
-    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta));
+    let dev_a = strings(budget, stream, lease.device(0, span_a), alpha, None);
+    let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
     let (bra_d, ket_d) = (device(budget, stream, bra), device(budget, stream, ket));
     let eri_d = device(budget, stream, eri);
@@ -2102,4 +2129,272 @@ fn trans_rdm3_f3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vect
     let (tiles, _) =
         run_trans_f3_adjoint(&budget, &gpu, sets, (&bra, &ket), &eri, &bars, None, least);
     assert_eq!(tiles, Ok(n_det), "the least scratch");
+}
+
+/// A RAS space's spec: n, (N_α, N_β), `ras = [n1, n2, n3]` and
+/// (`max_holes`, `max_electrons`).
+type RasSpec = (usize, (usize, usize), [usize; 3], (usize, usize));
+
+/// The four RAS spaces of the RASPT2 goldens, typed in from their specs. The first three bind; the last, at limits RAS1's one
+/// orbital and RAS3's one cannot reach, does not.
+const RAS_SPACES: [RasSpec; 4] = [
+    (4, (2, 2), [1, 2, 1], (1, 1)),
+    (4, (2, 1), [1, 1, 2], (1, 1)),
+    (6, (3, 3), [2, 2, 2], (2, 2)),
+    (4, (2, 2), [1, 2, 1], (2, 2)),
+];
+
+/// A RAS space: its two sets, built at one more hole and electron than its
+/// limits, the space and its extended space over them, and the CAS
+/// sector's sets of the same orbitals and electrons.
+struct Ras {
+    alpha: StringSet,
+    beta: StringSet,
+    space: Space,
+    extended: Space,
+    cas: (StringSet, StringSet),
+}
+
+impl Ras {
+    /// One of [`RAS_SPACES`].
+    fn new((n, (na, nb), [n1, _, n3], (holes, electrons)): RasSpec) -> Self {
+        let set = |e| StringSet::restricted(n, e, n1, n3, holes + 1, electrons + 1).unwrap();
+        let (alpha, beta) = (set(na), set(nb));
+        let space = Space::new(&alpha, &beta, holes, electrons).unwrap();
+        let extended = Space::new(&alpha, &beta, holes + 1, electrons + 1).unwrap();
+        let cas = (
+            StringSet::new(n, na).unwrap(),
+            StringSet::new(n, nb).unwrap(),
+        );
+        Ras {
+            alpha,
+            beta,
+            space,
+            extended,
+            cas,
+        }
+    }
+
+    /// The sets and the spaces, as [`run_trans_as`] takes them.
+    fn device(&self) -> ((&StringSet, &StringSet), Option<(&Space, &Space)>) {
+        (
+            (&self.alpha, &self.beta),
+            Some((&self.space, &self.extended)),
+        )
+    }
+
+    /// The sets and the space, as the oracles take them.
+    fn oracle(&self) -> (&StringSet, &StringSet, &Space) {
+        (&self.alpha, &self.beta, &self.space)
+    }
+
+    /// `c`, a vector of the space, in the CAS sector's full layout.
+    fn embed(&self, c: &[f64]) -> Vec<f64> {
+        oracles::space::embed(self.oracle(), (&self.cas.0, &self.cas.1), c)
+    }
+}
+
+/// Over the three binding RAS spaces: the transition dm1, dm2 and dm3 of two
+/// seeded random unit vectors of the space, in both orders, and of one with
+/// itself, within 1e-12 of the largest element of the host's operator
+/// products over the whole CAS sector on the embedded vectors
+/// (`host_trans_rdm1`, `host_trans_rdm3`), in one tile and at seven
+/// extended rows a tile. The bar: each element is a sum of O(1) products
+/// over at most 400 determinants, summed by the tiles' gemm in one order and
+/// by the oracle in another, so ~1e-15 a term (`experimental/ras/raspt2/
+/// rdm.py` measured 7.8e-16); an intermediate the extended space missed
+/// would miss by O(0.1), as the planted case shows.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm3_over_a_ras_space_matches_the_cas_sectors_products() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for spec in &RAS_SPACES[..3] {
+        let ras = Ras::new(*spec);
+        let n = spec.0;
+        let (dim, ext) = (ras.space.dimension(), ras.extended.dimension());
+        let mut state = 5699 + (spec.2[0] * 100 + spec.2[2] * 10 + spec.1.1) as u64;
+        let b = unit(dim, &mut state);
+        let k = unit(dim, &mut state);
+        for (bra, ket, order) in [(&b, &k, "b, k"), (&k, &b, "k, b"), (&b, &b, "b, b")] {
+            let (fb, fk) = (ras.embed(bra), ras.embed(ket));
+            let (cas_a, cas_b) = (&ras.cas.0, &ras.cas.1);
+            let dm1 = host_trans_rdm1(cas_a, cas_b, &fb, &fk);
+            let (dm2, dm3) = host_trans_rdm3(cas_a, cas_b, &fb, &fk);
+            for width in [ext, 7] {
+                let scratch = trans_scratch(n, ext, width);
+                let none = (Parity::None, Parity::None);
+                let (tiles, got) =
+                    run_trans_as(&budget, &gpu, ras.device(), (bra, ket), none, scratch);
+                let what = format!("{spec:?} ({order}), width {width}");
+                assert_eq!(tiles, Ok(ext.div_ceil(width.min(ext))), "{what}");
+                for ((g, w), name) in got
+                    .iter()
+                    .zip([&dm1, &dm2, &dm3])
+                    .zip(["dm1", "dm2", "dm3"])
+                {
+                    let err = relative(g, w);
+                    assert!(
+                        err < 1e-12,
+                        "{what}: {name} off the CAS sector's by {err:e}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// At limits that do not bind, [1, 2, 1] at two holes and two electrons
+/// with (2, 2) electrons: the RAS path, its sets of five classes and its
+/// space of many blocks, within 1e-12 of the largest element of the CAS
+/// path's dm1, dm2 and dm3 over the same two seeded vectors, each in its
+/// own layout. The space holds every determinant, so the two are the same
+/// sums over other row orders, roundoff apart.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm3_over_a_ras_space_that_does_not_bind_is_the_cas_paths() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let spec = RAS_SPACES[3];
+    let ras = Ras::new(spec);
+    let n = spec.0;
+    let cas_det = ras.cas.0.count() * ras.cas.1.count();
+    let (dim, ext) = (ras.space.dimension(), ras.extended.dimension());
+    assert_eq!((dim, ext), (cas_det, cas_det), "the limits do not bind");
+    assert!(ras.space.blocks().len() > 1, "the RAS path, not one block");
+    let mut state = 56_990;
+    let (b, k) = (unit(dim, &mut state), unit(dim, &mut state));
+    let none = (Parity::None, Parity::None);
+    let (tiles, got) = run_trans_as(
+        &budget,
+        &gpu,
+        ras.device(),
+        (&b, &k),
+        none,
+        trans_scratch(n, ext, ext),
+    );
+    assert_eq!(tiles, Ok(1));
+    let cas = ((&ras.cas.0, &ras.cas.1), None);
+    let (fb, fk) = (ras.embed(&b), ras.embed(&k));
+    let scratch = trans_scratch(n, cas_det, cas_det);
+    let (cas_tiles, want) = run_trans_as(&budget, &gpu, cas, (&fb, &fk), none, scratch);
+    assert_eq!(cas_tiles, Ok(1));
+    for ((g, w), name) in got.iter().zip(&want).zip(["dm1", "dm2", "dm3"]) {
+        let err = relative(g, w);
+        assert!(err < 1e-12, "{name} off the CAS path's by {err:e}");
+    }
+}
+
+/// Planted: on [1, 2, 1] at one hole and one electron, dm2 with its
+/// intermediate cut to the space itself, reach 0
+/// (`oracles::space::host_trans_dm2_within_the_space`), misses the device's
+/// dm2 of a seeded random vector by more than 1e-2 of its largest element
+/// (`experimental/ras/raspt2/rdm.py` measured 0.26 on its vector), ten
+/// orders past the bar the extended space meets: the reach the rows take is
+/// what holds the result, and nothing in the crate can switch it off.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn dm2_with_its_intermediate_within_the_space_misses() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let spec = RAS_SPACES[0];
+    let ras = Ras::new(spec);
+    let (dim, ext) = (ras.space.dimension(), ras.extended.dimension());
+    let mut state = 56_991;
+    let c = unit(dim, &mut state);
+    let none = (Parity::None, Parity::None);
+    let scratch = trans_scratch(spec.0, ext, ext);
+    let (tiles, [_, dm2, _]) = run_trans_as(&budget, &gpu, ras.device(), (&c, &c), none, scratch);
+    assert_eq!(tiles, Ok(1));
+    let fc = ras.embed(&c);
+    let cas = (&ras.cas.0, &ras.cas.1);
+    let within = oracles::space::host_trans_dm2_within_the_space(ras.oracle(), cas, &fc, &fc);
+    let miss = relative(&within, &dm2);
+    assert!(miss > 1e-2, "reach 0 misses by only {miss:e}");
+}
+
+/// Over a restricted space the builds [`trans_rdm3`] alone covers refuse:
+/// `rdm3` and `trans_rdm3_adjoint` are `Unsupported`, before anything is
+/// enqueued, their outputs keeping their NaNs.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_f3_builds_and_the_adjoints_refuse_a_ras_space() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let stream = gpu.stream();
+    let ras = Ras::new(RAS_SPACES[0]);
+    let ((alpha, beta), spaces) = ras.device();
+    let mut at = Scratch::new();
+    let span_a = at.span(DeviceStringSet::staging_len(alpha));
+    let tables = tables(&at);
+    let lease = tables.lease("tables");
+    let dev = strings(&budget, stream, lease.device(0, span_a), alpha, spaces);
+    assert_eq!(alpha.count(), beta.count(), "one copy for both spins");
+    let n = alpha.n_orbitals();
+    let (dim, ext) = (ras.space.dimension(), ras.extended.dimension());
+    let mut state = 56_992;
+    let c = device(&budget, stream, &unit(dim, &mut state));
+    let eri = device(&budget, stream, &random_eri(n, &mut state));
+    let mut out = [0; 3].map(|_| budget.device::<f64>(0, n.pow(6)));
+    let mut bars = [0; 2].map(|_| budget.device::<f64>(0, dim));
+    for o in &mut out {
+        stream.fill(o, 0xff).unwrap();
+    }
+    for o in &mut bars {
+        stream.fill(o, 0xff).unwrap();
+    }
+    let len = rdm3_scratch_len(n, ext, ext, Parity::None).max(rdm3_adjoint_scratch_len(
+        n,
+        ext,
+        ext,
+        Parity::None,
+        false,
+    ));
+    let mut work = budget.device::<f64>(0, len);
+    let [dm3, f3ca, f3ac] = &mut out;
+    let got = rdm3(
+        &gpu,
+        (&dev, &dev),
+        (&c, Parity::None),
+        &eri,
+        dm3,
+        f3ca,
+        f3ac,
+        &mut work,
+    );
+    assert_eq!(got.map_err(|e| e.kind), Err(ErrorKind::Unsupported), "rdm3");
+    let [bra_bar, ket_bar] = &mut bars;
+    let none = (Parity::None, Parity::None);
+    let got = trans_rdm3_adjoint(
+        &gpu,
+        (&dev, &dev),
+        (&c, &c),
+        none,
+        &*dm3,
+        (bra_bar, ket_bar),
+        &mut work,
+    );
+    assert_eq!(
+        got.map_err(|e| e.kind),
+        Err(ErrorKind::Unsupported),
+        "trans_rdm3_adjoint"
+    );
+    for (o, name) in out
+        .iter()
+        .chain(&bars)
+        .zip(["dm3", "f3ca", "f3ac", "bra_bar", "ket_bar"])
+    {
+        assert!(
+            read(&budget, stream, o).iter().all(|x| x.is_nan()),
+            "{name} was written"
+        );
+    }
 }

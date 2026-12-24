@@ -88,6 +88,12 @@
 //! `width` wide. At one vector for both, dm3
 //! is [`rdm3`]'s to roundoff.
 //!
+//! **Over a restricted space** [`trans_rdm3`] alone is built: Φ and R gather
+//! the extended space's rows from the space's vectors through its lookup,
+//! L2 the extended space's rows from Φ through the extended space's, and
+//! dm1 is the bra's D over the space's rows against the ket. Nothing folds
+//! there.
+//!
 //! **Its adjoint**, [`trans_rdm3_adjoint`], gives dm3's bars on the bra and
 //! on the ket apart, the build run backwards over the pair wedge: dm3's bar
 //! once through [`fb_ci_rdm3_rebuild_adjoint`](crate::fb_ci_rdm3_rebuild_adjoint)
@@ -443,6 +449,8 @@ pub fn trans_rdm3_counts(
 /// triangle elements; anything else walks every determinant.
 ///
 /// # Errors
+/// `Unsupported` over a restricted space, whose tables `alpha` carries,
+/// which [`trans_rdm3`] alone is built over;
 /// `InvalidConfig` for a vector whose length is not `n_α n_β`;
 /// `Unsupported` for more than 16 orbitals, the one-hop kernels' bound, and
 /// for a scratch under [`rdm3_scratch_len`]`(n, n_α n_β, 1, parity)`, a tile of one
@@ -484,6 +492,20 @@ pub fn rdm3(
     )
 }
 
+/// `Unsupported` naming `what` when `alpha` carries a restricted space's
+/// tables: over a space [`trans_rdm3`] alone is built, the f3s reaching
+/// past its extended space's one more hole and electron, and no adjoint
+/// built over one.
+fn not_over_a_space(what: &str, alpha: &DeviceStringSet) -> Status {
+    match alpha.dimensions() {
+        Some([dim, _]) => Err(Error::unsupported(format!(
+            "{what}: over a restricted space of {dim} determinants, which only trans_rdm3 is \
+             built over"
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// [`rdm3`] between the bra and the ket of `vectors`, declared `parity`:
 /// with the transition dm1 and dm2 of `outputs`' first, which then names a
 /// transition, the ket's Φ̃ and R and the bra's Φ and L2, dm1 and dm2 into
@@ -516,6 +538,7 @@ fn build(
     } else {
         "rdm3"
     };
+    not_over_a_space(what, alpha)?;
     let n = alpha.n_orbitals();
     let (nn, n4, rows) = (n * n, n.pow(4), wedge_rows(n));
     let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
@@ -568,7 +591,7 @@ fn build(
 
     // Φ̃ is the ket's and Φ the bra's: a transition gathers the ket's Φ
     // first, for Φ̃, and then the bra's over it.
-    launch::gather_phi(gpu, folded, n, (alpha, beta), ket, &mut phi)?;
+    launch::gather_phi(gpu, folded, n, (alpha, beta), None, ket, &mut phi)?;
     // The consume's copy lives in Out's region until Φ̃ is written.
     let mut consume = part_mut(&mut out, 0, n4);
     launch::consume_eri(gpu, n, eri, &mut consume)?;
@@ -580,7 +603,7 @@ fn build(
         OP_T, OP_N, nn32, d32, nn32, 1.0, &consume, nn32, &phi, nn32, 0.0, &mut tilde, nn32,
     )?;
     if transition {
-        launch::gather_phi(gpu, folded, n, (alpha, beta), bra, &mut phi)?;
+        launch::gather_phi(gpu, folded, n, (alpha, beta), None, bra, &mut phi)?;
     }
     gpu.stream().zero(&mut out)?;
     launch::pair_index(gpu, n, alpha, &mut alpha_index)?;
@@ -602,6 +625,7 @@ fn build(
             (sigma, true),
             n,
             (alpha, beta),
+            None,
             (begin, count),
             (ket, &tilde),
             &mut bt,
@@ -611,6 +635,7 @@ fn build(
             (sigma, true),
             n,
             (alpha, beta),
+            None,
             (begin, count),
             (&alpha_index, &beta_index),
             &phi,
@@ -690,6 +715,8 @@ fn build(
 /// `parity` as [`trans_rdm3`]'s.
 ///
 /// # Errors
+/// `Unsupported` over a restricted space, whose tables `alpha` carries,
+/// which [`trans_rdm3`] alone is built over;
 /// `InvalidConfig` for a bra or a ket whose length is not `n_α n_β`;
 /// `Unsupported` for more than 16 orbitals, the one-hop kernels' bound, and
 /// for a scratch under [`rdm3_scratch_len`]`(n, n_α n_β, 1, parity)`, a tile of one
@@ -761,11 +788,25 @@ pub fn trans_rdm3_f3(
 /// [`fb_ci_rdm3_rebuild`](crate::fb_ci_rdm3_rebuild). Returns the number of
 /// tiles. It does not synchronize.
 ///
+/// Over a restricted space, whose tables `alpha` carries
+/// ([`DeviceStringSet::upload_space`]), the vectors are the space's, in its
+/// block order, and Φ, R and L2 run over the **extended space**'s rows
+/// (`docs/rasscf.md`, "The space"): ⟨I|E_pq E_rs E_tu|J⟩ is a sum over
+/// the K one hop from the ket and the J one hop from the bra, each in the
+/// extended space, so its rows miss no term. dm1 is
+/// [`fb_ci_rdm_gather_d`](crate::fb_ci_rdm_gather_d)'s D of the bra over
+/// the space's rows against the ket, a chunk at a time in the tile's room,
+/// as [`trans_rdm1`](super::trans_rdm1) takes it; the rest is unchanged, and
+/// `n_det` of [`rdm3_scratch_len`] and [`trans_rdm3_counts`] is the extended
+/// space's dimension. A copy with no space's tables takes the plain path,
+/// unchanged.
+///
 /// # Errors
-/// `InvalidConfig` for a bra or a ket whose length is not `n_α n_β`;
+/// `InvalidConfig` for a bra or a ket whose length is not `n_α n_β`, or
+/// over a restricted space its dimension;
 /// `Unsupported` for more than 16 orbitals, the one-hop kernels' bound, and
 /// for a scratch that holds its fixed regions and no tile of one
-/// determinant, which [`rdm3_scratch_len`]`(n, n_α n_β, 1, parity)` does; each
+/// determinant, which [`rdm3_scratch_len`]`(n, n_det, 1, parity)` does; each
 /// before anything is enqueued, the outputs untouched. Then the failure of
 /// an enqueue, a launch, a gemm or the gemv.
 ///
@@ -773,7 +814,7 @@ pub fn trans_rdm3_f3(
 /// one parity, even or odd, for both over one set for both spins walks the
 /// triangle alone (the module's "Over the spin-swap triangle"); anything
 /// else walks every determinant, opposite parities among them, whose
-/// transition RDMs come out zero.
+/// transition RDMs come out zero. Over a restricted space nothing folds.
 #[debug_requires(
     eq!(alpha.n_orbitals(), beta.n_orbitals()) && le!(1, alpha.n_orbitals()),
     "the sets span the same orbitals"
@@ -801,12 +842,18 @@ pub fn trans_rdm3(
     let n = alpha.n_orbitals();
     let (nn, rows) = (n * n, wedge_rows(n));
     let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
-    let n_det = n_alpha * n_beta;
+    // The vectors' rows and Φ's: every determinant, or over a restricted
+    // space the space's and the extended space's.
+    let space = alpha.dimensions();
+    let [n_vec, n_det] = space.unwrap_or([n_alpha * n_beta; 2]);
     for (what, v) in [("bra", bra.len()), ("ket", ket.len())] {
-        if v != n_det {
+        if v != n_vec {
+            let over = match space {
+                Some(_) => "the restricted space's".to_string(),
+                None => format!("{n_alpha} × {n_beta}"),
+            };
             return Err(Error::config(format!(
-                "trans_rdm3: the {what} holds {v} doubles, but {n_alpha} × {n_beta} determinants \
-                 are {n_det}"
+                "trans_rdm3: the {what} holds {v} doubles, but {over} determinants are {n_vec}"
             )));
         }
     }
@@ -815,10 +862,16 @@ pub fn trans_rdm3(
             "trans_rdm3: {n} orbitals, past the one-hop kernels' {ONE_HOP_MAX_ORBITALS}"
         )));
     }
-    let folded = folds(alpha, beta, parity);
+    let folded = space.is_none() && folds(alpha, beta, parity);
     let columns = walked(n_det, folded);
     let sigma = sigma(folded, parity.0);
     let fixed = trans_fixed(n, n_det, folded);
+    // Over a space Φ and R gather the extended space's rows from the
+    // space's vectors, and L2 the extended space's rows from Φ.
+    let (from_vector, from_phi) = match space {
+        Some(_) => (Some((1, 0)), Some((1, 1))),
+        None => (None, None),
+    };
     if scratch.len() < fixed + nn + rows {
         return Err(Error::unsupported(format!(
             "trans_rdm3: a tile of one determinant over {n} orbitals and {n_det} determinants \
@@ -835,7 +888,7 @@ pub fn trans_rdm3(
     let (mut alpha_index, mut beta_index) = split_at_mut(&mut index, nn * n_alpha);
 
     gpu.stream().zero(&mut out)?;
-    launch::gather_phi(gpu, folded, n, (alpha, beta), bra, &mut phi)?;
+    launch::gather_phi(gpu, folded, n, (alpha, beta), from_vector, bra, &mut phi)?;
     launch::pair_index(gpu, n, alpha, &mut alpha_index)?;
     if !folded {
         launch::pair_index(gpu, n, beta, &mut beta_index)?;
@@ -857,6 +910,7 @@ pub fn trans_rdm3(
             (sigma, false),
             n,
             (alpha, beta),
+            from_vector,
             (begin, count),
             (ket, &phi),
             &mut rt,
@@ -866,6 +920,7 @@ pub fn trans_rdm3(
             (sigma, true),
             n,
             (alpha, beta),
+            from_phi,
             (begin, count),
             (&alpha_index, &beta_index),
             &phi,
@@ -879,8 +934,25 @@ pub fn trans_rdm3(
         tiles += 1;
     }
     // dm1[pq] = Σ_K ⟨I|E_pq|K⟩ ket[K] over the bra's Φ, dm2 traced from
-    // Out's dm3, and dm3 rebuilt from Out with dm2.
-    if folded {
+    // Out's dm3, and dm3 rebuilt from Out with dm2. Over a space Φ's rows
+    // are the extended space's, so dm1 takes the bra's D over the space's
+    // rows against the ket, a chunk at a time in the tile's room, at least
+    // one row's n² + P.
+    if space.is_some() {
+        gpu.stream().zero(dm1)?;
+        let chunk = (rest.len() / nn).min(n_vec);
+        let sets = (alpha, beta);
+        super::add_gamma(
+            gpu,
+            sets,
+            false,
+            (n_vec, chunk),
+            1.0,
+            (bra, ket),
+            &mut rest,
+            dm1,
+        )?;
+    } else if folded {
         folded_dm1(gpu, (n, n_alpha, sigma), &phi, ket, dm1)?;
     } else {
         gpu.gemv(OP_N, nn32, n_det as i32, 1.0, &phi, nn32, ket, 0.0, dm1)?;
@@ -1010,6 +1082,8 @@ pub fn rdm3_adjoint_scratch_len(
 /// wrong bar.
 ///
 /// # Errors
+/// `Unsupported` over a restricted space, whose tables `alpha` carries,
+/// which [`trans_rdm3`] alone is built over;
 /// `InvalidConfig` for a vector whose length is not `n_α n_β`;
 /// `Unsupported` for more than 16 orbitals, the one-hop kernels' bound,
 /// and for a scratch under
@@ -1058,6 +1132,7 @@ pub fn rdm3_adjoint(
     let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
     let n_det = n_alpha * n_beta;
     let f3 = f3_bars.is_some();
+    not_over_a_space("rdm3_adjoint", alpha)?;
     if vector.len() != n_det {
         return Err(Error::config(format!(
             "rdm3_adjoint: the vector holds {} doubles, but {n_alpha} × {n_beta} determinants \
@@ -1153,6 +1228,8 @@ pub fn rdm3_adjoint(
 /// every determinant.
 ///
 /// # Errors
+/// `Unsupported` over a restricted space, whose tables `alpha` carries,
+/// which [`trans_rdm3`] alone is built over;
 /// `InvalidConfig` for a bra or a ket whose length is not `n_α n_β`;
 /// `Unsupported` for more than 16 orbitals, the one-hop kernels' bound, and
 /// for a scratch under
@@ -1202,6 +1279,7 @@ pub fn trans_rdm3_f3_adjoint(
     let n = alpha.n_orbitals();
     let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
     let n_det = n_alpha * n_beta;
+    not_over_a_space("trans_rdm3_f3_adjoint", alpha)?;
     for (what, v) in [("bra", bra.len()), ("ket", ket.len())] {
         if v != n_det {
             return Err(Error::config(format!(
@@ -1404,13 +1482,13 @@ fn one_hop_adjoint<'y>(
     }
     // Φ̃ = Φ consumeᵀ of the ket, then the bra's Φ over the ket's, and the
     // pair indices, as the build makes them.
-    launch::gather_phi(gpu, folded, n, (alpha, beta), ket, &mut phi)?;
+    launch::gather_phi(gpu, folded, n, (alpha, beta), None, ket, &mut phi)?;
     launch::consume_eri(gpu, n, eri, &mut consume)?;
     gpu.gemm(
         OP_T, OP_N, nn32, d32, nn32, 1.0, &consume, nn32, &phi, nn32, 0.0, &mut tilde, nn32,
     )?;
     if transition {
-        launch::gather_phi(gpu, folded, n, (alpha, beta), bra, &mut phi)?;
+        launch::gather_phi(gpu, folded, n, (alpha, beta), None, bra, &mut phi)?;
     }
     launch::pair_index(gpu, n, alpha, &mut alpha_index)?;
     if !folded {
@@ -1436,6 +1514,7 @@ fn one_hop_adjoint<'y>(
             (sigma, true),
             n,
             (alpha, beta),
+            None,
             tile,
             (ket, &tilde),
             &mut bt,
@@ -1445,6 +1524,7 @@ fn one_hop_adjoint<'y>(
             (sigma, true),
             n,
             (alpha, beta),
+            None,
             tile,
             (&alpha_index, &beta_index),
             &phi,
@@ -1532,7 +1612,7 @@ fn one_hop_adjoint<'y>(
     let ket_phi = match bra_bar.as_mut() {
         Some(bra_bar) => {
             launch::gather_phi_adjoint(gpu, folded, n, (alpha, beta), &phi_bar, &mut **bra_bar)?;
-            launch::gather_phi(gpu, folded, n, (alpha, beta), ket, &mut tilde)?;
+            launch::gather_phi(gpu, folded, n, (alpha, beta), None, ket, &mut tilde)?;
             &tilde
         }
         None => &phi,
@@ -1677,6 +1757,8 @@ fn one_hop_adjoint<'y>(
 /// determinant.
 ///
 /// # Errors
+/// `Unsupported` over a restricted space, whose tables `alpha` carries,
+/// which [`trans_rdm3`] alone is built over;
 /// `InvalidConfig` for a bra or a ket whose length is not `n_α n_β`;
 /// `Unsupported` for a scratch under
 /// [`rdm3_adjoint_scratch_len`]`(n, n_det, 1, parity, false)`, a tile of one determinant;
@@ -1703,6 +1785,7 @@ pub fn trans_rdm3_adjoint(
     let n = alpha.n_orbitals();
     let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
     let n_det = n_alpha * n_beta;
+    not_over_a_space("trans_rdm3_adjoint", alpha)?;
     for (what, v) in [("bra", bra.len()), ("ket", ket.len())] {
         if v != n_det {
             return Err(Error::config(format!(
@@ -1999,7 +2082,7 @@ mod tests {
             let y = random(rows * nn, &mut state);
             let (cd, yd) = (device(&budget, stream, &c), device(&budget, stream, &y));
             let mut phi = budget.device::<f64>(0, rows * nn);
-            launch::gather_phi(&gpu, folded, n, sets, &cd, &mut phi).unwrap();
+            launch::gather_phi(&gpu, folded, n, sets, None, &cd, &mut phi).unwrap();
             let mut c_bar = budget.device::<f64>(0, n_det);
             stream.zero(&mut c_bar).unwrap();
             launch::gather_phi_adjoint(&gpu, folded, n, sets, &yd, &mut c_bar).unwrap();
@@ -2025,6 +2108,7 @@ mod tests {
                     (parity, with_w),
                     n,
                     sets,
+                    None,
                     (begin, width),
                     (&cd, &td),
                     &mut b,
@@ -2072,6 +2156,7 @@ mod tests {
                     (parity, wedge),
                     n,
                     sets,
+                    None,
                     (begin, width),
                     (&ia, &beta_index),
                     &pd,
@@ -2210,7 +2295,7 @@ mod tests {
             let (bra, ket) = (random(n_det, &mut state), random(n_det, &mut state));
             let (bd, kd) = (device(&budget, stream, &bra), device(&budget, stream, &ket));
             let mut phi = budget.device::<f64>(0, n_det * nn);
-            launch::gather_phi(&gpu, false, n, sets, &bd, &mut phi).unwrap();
+            launch::gather_phi(&gpu, false, n, sets, None, &bd, &mut phi).unwrap();
             let mut dm1 = budget.device::<f64>(0, nn);
             let (nn32, d32) = (nn as i32, n_det as i32);
             gpu.gemv(OP_N, nn32, d32, 1.0, &phi, nn32, &kd, 0.0, &mut dm1)

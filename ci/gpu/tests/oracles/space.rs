@@ -9,7 +9,10 @@
 //! P H P c, or on the RDMs between two vectors of the space.
 //!
 //! The integrals are the parent module's; a vector is over the space's
-//! elements.
+//! elements. [`embed`] puts one in the whole CAS sector, where the parent
+//! module's oracles take it, the space's RDMs being those of the embedded
+//! vectors; [`host_trans_dm2_within_the_space`] is dm2 with its
+//! intermediate cut to the space itself, the planted miss.
 
 use fb_ci::strings::{Space, StringSet};
 
@@ -266,4 +269,61 @@ pub fn host_spin_square_space(
         }
     }
     s2c
+}
+
+/// `c`, a vector of the space over `alpha` and `beta`, embedded in the
+/// whole CAS sector over `cas`, the unrestricted sets of the same orbitals
+/// and electrons: each determinant of the space at its CAS element, found
+/// by its strings' CAS addresses, and zero at every other.
+pub fn embed(
+    (alpha, beta, space): (&StringSet, &StringSet, &Space),
+    cas: (&StringSet, &StringSet),
+    c: &[f64],
+) -> Vec<f64> {
+    let mut full = vec![0.0; cas.0.count() * cas.1.count()];
+    for ka in 0..alpha.count() {
+        for kb in 0..beta.count() {
+            if let Some(k) = space.element(ka, kb) {
+                let a = cas.0.address(alpha.strings()[ka]).unwrap();
+                let b = cas.1.address(beta.strings()[kb]).unwrap();
+                full[a * cas.1.count() + b] = c[k];
+            }
+        }
+    }
+    full
+}
+
+/// The planted miss: `dm2[pq, rs] = (E_qp bra)·P (E_rs ket)` with P the
+/// projector onto the space itself, at its own limits and no wider, the
+/// intermediate the extended space exists to avoid; `bra` and `ket` the
+/// space's vectors [`embed`]ded in `cas`'s full layout, `n⁴` row-major as
+/// [`host_trans_rdm3`](super::host_trans_rdm3)'s dm2. It differs from the
+/// whole sector's product wherever an intermediate determinant one hop
+/// from the space carries weight.
+pub fn host_trans_dm2_within_the_space(
+    (alpha, beta, space): (&StringSet, &StringSet, &Space),
+    cas: (&StringSet, &StringSet),
+    bra: &[f64],
+    ket: &[f64],
+) -> Vec<f64> {
+    let n = cas.0.n_orbitals();
+    let nn = n * n;
+    let ones = vec![1.0; space.dimension()];
+    let inside = embed((alpha, beta, space), cas, &ones);
+    let e_bra = super::apply_all(cas.0, cas.1, bra);
+    let e_ket = super::apply_all(cas.0, cas.1, ket);
+    let mut dm2 = vec![0.0; nn * nn];
+    for p in 0..n {
+        for q in 0..n {
+            for rs in 0..nn {
+                dm2[(p * n + q) * nn + rs] = e_bra[q * n + p]
+                    .iter()
+                    .zip(&e_ket[rs])
+                    .zip(&inside)
+                    .map(|((x, y), m)| x * y * m)
+                    .sum();
+            }
+        }
+    }
+    dm2
 }

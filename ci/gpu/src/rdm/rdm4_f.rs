@@ -127,7 +127,7 @@ pub fn rdm4_f(
     // The vector's Φ sits where trans_rdm3 gathers its bra's, at the same
     // rows, so it fits that region.
     let mut phi = part_mut(&mut rest, 0, nn * walked(n_det, folded));
-    launch::gather_phi(gpu, folded, n, (alpha, beta), vector, &mut phi)?;
+    launch::gather_phi(gpu, folded, n, (alpha, beta), None, vector, &mut phi)?;
     if folded {
         folded_ket(gpu, (n, n_alpha, sigma(folded, parity)), &phi, f, &mut ket)?;
     } else {

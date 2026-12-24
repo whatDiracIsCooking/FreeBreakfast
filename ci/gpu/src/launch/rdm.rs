@@ -209,35 +209,50 @@ pub(crate) const ONE_HOP_MAX_ORBITALS: usize = 16;
 
 /// `Φ[J, pq] = ⟨c|E_pq|J⟩` of every determinant of the full-layout `c` into
 /// `phi`, `n_det × n²` row-major, or `folded`, the triangle's rows alone,
-/// overwritten (`fb_ci_rdm3_gather_phi`). Enqueue-only.
+/// overwritten (`fb_ci_rdm3_gather_phi`). Over a restricted space (`space`,
+/// [`gather_pairs`]'s), J runs over the rows of space `space.0` of
+/// `alpha`'s tables and `c` is over space `space.1`. Enqueue-only.
 ///
 /// # Errors
-/// The launch's failure; a fault inside the kernel surfaces at the next
-/// sync.
+/// The launch's failure, or its refusal (a fold over a space); a fault
+/// inside the kernel surfaces at the next sync.
 #[requires(
     le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
     "one to 16 orbitals"
 )]
 #[requires(fits_i32!(rows(false, alpha, beta)), "the determinants fit a 32-bit index")]
-#[requires(le!(rows(false, alpha, beta), c.len()), "c holds the vector")]
-#[requires(le!(rows(folded, alpha, beta) * n * n, phi.len()), "phi holds Φ")]
+#[requires(
+    le!(rows_over(false, alpha, beta, space.map(|s| s.1)), c.len()),
+    "c holds the vector"
+)]
+#[requires(
+    le!(rows_over(folded, alpha, beta, space.map(|s| s.0)) * n * n, phi.len()),
+    "phi holds Φ"
+)]
 #[track_caller]
 pub(crate) fn gather_phi(
     gpu: &GpuResources,
     folded: bool,
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    space: Option<(usize, usize)>,
     c: &impl DeviceSlice<f64>,
     phi: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let phi = write_address(phi);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
-    // SAFETY: `c` holds the vector over the two sets' counts and `phi` its
-    // Φ (the contracts); each table holds its count's lists, and the kernel
-    // skips a link outside its set or the n orbitals, so no index passes
-    // those counts. `phi` has no other user until the work enqueued here
-    // finishes (DeviceSliceMut's promise), so it is apart from what it reads.
+    let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
+    let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    // SAFETY: `c` holds the vector over the two sets' counts, or over the
+    // read space's dimension, and `phi` its Φ over the rows (the
+    // contracts); each table holds its count's lists, and the kernel skips
+    // a link outside its set or the n orbitals, and a row or a target the
+    // space's tables do not place within its dimensions, so no index passes
+    // those counts. `tables` outlives the call, and its arrays are the two
+    // copies' live device memory. `phi` has no other user until the work
+    // enqueued here finishes (DeviceSliceMut's promise), so it is apart from
+    // what it reads.
     let launch = || unsafe {
         fb_ci_rdm3_gather_phi(
             gpu.stream().raw(),
@@ -249,6 +264,7 @@ pub(crate) fn gather_phi(
             per(alpha),
             links_b.as_ptr(),
             per(beta),
+            at,
             c.as_ptr(),
             phi,
         )
@@ -303,12 +319,15 @@ pub(crate) fn pair_index(
 /// `Φ̃ = Φ consumeᵀ` (`n_det × n²`), and without, R alone, `n²`, of the
 /// full-layout `c`, `phi_tilde` unread. `parity` 0 walks every
 /// determinant; 1 or −1, the vectors' swap parity, folds as
-/// [`gather_r_l2`] does, over a folded Φ̃ ([`gather_phi`]'s). Enqueue-only.
+/// [`gather_r_l2`] does, over a folded Φ̃ ([`gather_phi`]'s). Over a
+/// restricted space (`space`, [`gather_pairs`]'s), R alone, the columns are
+/// the rows of space `space.0` of `alpha`'s tables and `c` is over space
+/// `space.1`. Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (columns past the vector's, a fold
-/// over two sets of different counts); a fault inside the kernel surfaces
-/// at the next sync.
+/// over two sets of different counts, W or a fold over a space); a fault
+/// inside the kernel surfaces at the next sync.
 #[requires(
     le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
     "one to 16 orbitals"
@@ -317,10 +336,13 @@ pub(crate) fn pair_index(
     fits_i32!(begin.checked_add(width)),
     "the columns' end fits a 32-bit index"
 )]
-#[requires(le!(rows(false, alpha, beta), c.len()), "c holds the vector")]
 #[requires(
-    le!(rows(parity != 0, alpha, beta) * n * n, phi_tilde.len()),
-    "phi_tilde holds Φ̃"
+    le!(rows_over(false, alpha, beta, space.map(|s| s.1)), c.len()),
+    "c holds the vector"
+)]
+#[requires(
+    le!(rows_over(parity != 0, alpha, beta, space.map(|s| s.0)) * n * n, phi_tilde.len()),
+    "phi_tilde holds Φ̃ over the columns' rows"
 )]
 #[requires(
     le!(width * n * n * if with_w { 3 } else { 1 }, b.len()),
@@ -333,6 +355,7 @@ pub(crate) fn gather_b(
     (parity, with_w): (i32, bool),
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    space: Option<(usize, usize)>,
     (begin, width): (usize, usize),
     (c, phi_tilde): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
     b: &mut impl DeviceSliceMut<f64>,
@@ -340,12 +363,16 @@ pub(crate) fn gather_b(
     let _current = ScopedDevice::new(gpu.physical());
     let b = write_address(b);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
-    // SAFETY: `c` holds the vector, `phi_tilde` its Φ̃ and `b` the tile's
-    // rows (the contracts); each table holds its count's lists, and the
-    // kernel skips a link outside its set or the n orbitals, so no index
-    // passes those counts. `b` has no
-    // other user until the work enqueued here finishes, so it is apart from
-    // what it reads.
+    let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
+    let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    // SAFETY: `c` holds the vector, over the read space's dimension over a
+    // space, `phi_tilde` its Φ̃ where W is read and `b` the tile's rows (the
+    // contracts); each table holds its count's lists, and the kernel skips
+    // a link outside its set or the n orbitals, and a column or a target
+    // the space's tables do not place within its dimensions, and the
+    // wrapper columns past the vector's rows, so no index passes those
+    // counts. `tables` outlives the call. `b` has no other user until the
+    // work enqueued here finishes, so it is apart from what it reads.
     let launch = || unsafe {
         fb_ci_rdm3_gather_b(
             gpu.stream().raw(),
@@ -358,6 +385,7 @@ pub(crate) fn gather_b(
             per(alpha),
             links_b.as_ptr(),
             per(beta),
+            at,
             begin as i32,
             width as i32,
             c.as_ptr(),
@@ -373,12 +401,14 @@ pub(crate) fn gather_b(
 /// pair wedge's rows `(pq) ≥ (rs)`, rs-major within a column, and without
 /// every pair's, pq-major, from `phi` ([`gather_phi`]'s) through the two
 /// sets' pair indices ([`pair_index`]'s) (`fb_ci_rdm3_gather_l2`). `parity`
-/// as [`gather_b`]'s. Enqueue-only.
+/// as [`gather_b`]'s. Over a restricted space (`space`, [`gather_pairs`]'s)
+/// the columns are the rows of space `space.0` of `alpha`'s tables and Φ is
+/// over space `space.1`'s. Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (columns past the vector's, a fold
-/// over two sets of different counts); a fault inside the kernel surfaces
-/// at the next sync.
+/// over two sets of different counts or over a space); a fault inside the
+/// kernel surfaces at the next sync.
 #[requires(
     le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
     "one to 16 orbitals"
@@ -392,7 +422,10 @@ pub(crate) fn gather_b(
         && le!(beta.strings().len() * n * n, index.1.len()),
     "the indices hold the sets'"
 )]
-#[requires(le!(rows(parity != 0, alpha, beta) * n * n, phi.len()), "phi holds Φ")]
+#[requires(
+    le!(rows_over(parity != 0, alpha, beta, space.map(|s| s.1)) * n * n, phi.len()),
+    "phi holds Φ"
+)]
 #[requires(le!(width * l2_rows(n, wedge), l2.len()), "l2 holds the tile's L2")]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
@@ -401,6 +434,7 @@ pub(crate) fn gather_l2(
     (parity, wedge): (i32, bool),
     n: usize,
     (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    space: Option<(usize, usize)>,
     (begin, width): (usize, usize),
     index: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
     phi: &impl DeviceSlice<f64>,
@@ -408,11 +442,15 @@ pub(crate) fn gather_l2(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let l2 = write_address(l2);
-    // SAFETY: the indices hold the sets' entries, `phi` the vector's Φ and
-    // `l2` the tile's L2 (the contracts); an entry naming no string of its
-    // set is none, so no index passes the counts. `l2` has no other user
-    // until the work enqueued here finishes, so it is apart from what it
-    // reads.
+    let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
+    let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+    // SAFETY: the indices hold the sets' entries, `phi` the vector's Φ over
+    // the read space's rows over a space, and `l2` the tile's L2 (the
+    // contracts); an entry naming no string of its set is none, and a
+    // column or a J the space's tables do not place within its dimensions
+    // is skipped, so no index passes the counts. `tables` outlives the
+    // call. `l2` has no other user until the work enqueued here finishes,
+    // so it is apart from what it reads.
     let launch = || unsafe {
         fb_ci_rdm3_gather_l2(
             gpu.stream().raw(),
@@ -423,6 +461,7 @@ pub(crate) fn gather_l2(
             beta.strings().len() as i32,
             index.0.as_ptr(),
             index.1.as_ptr(),
+            at,
             begin as i32,
             width as i32,
             phi.as_ptr(),
