@@ -321,7 +321,7 @@ and nothing beside them.
 | `double_layer_hessian` | The second derivative of D, contracted | #5913 |
 | | 3.3e-11 of the difference, symmetric to 2.2e-16 | |
 | `esp_derivative` | The derivative of the potential at every point, and of the Fock term as matrices | #5914 |
-| | not built: #5914 | |
+| | 8.5e-12 of the difference, 8.8e-15 of `esp_gradient` | |
 | `esp_hessian` | The second derivative of the potential, contracted | #5915 |
 | | not built: #5915 | |
 | `hessian` | The second derivative of `G` at a fixed density | #5916 |
@@ -910,7 +910,36 @@ in debug on two threads:
 
 ### `esp_derivative`
 
-Not built: #5914.
+One block a coordinate, laid out as `surface_derivative`'s:
+
+| Function | What |
+|----------|------|
+| `potential(molecule, basis, &surface, d)` | `∂v_P`, `3 natoms × n`: nuclei and electrons |
+| `nuclear(molecule, &surface)` | its nuclear part |
+| `fock(basis, &surface, q)` | `∂F_μν = −∂(μν\|P) q_P`, `3 natoms` symmetric `nao × nao` matrices, the functions and the points both moving |
+
+They take the surface and not `esp`'s auxiliary set, which is a function of
+it. host_scf's derivatives are contracted on every side and its pieces are
+private, so the open loop is `src/esp_derivative/smeared.rs`: the nuclear
+attraction's McMurchie-Davidson sum with the Boys argument's `p` replaced by
+`p ζ²/(p + ζ²)`. A derivative acts on the pair's Hermite expansion, to any
+order, and `esp_hessian` takes the same loop one order up. The Boys function
+is `fb-integrals-host`'s source by a link, as in host_scf.
+
+`potential` contracts `D` with the expansions before the points and `fock`
+the points before the functions, so each costs about one closed gradient:
+0.15 and 0.12 s on water against `potential_gradient`'s 0.13 s (debug, two
+threads, the box shared).
+
+`tests/esp_derivative.rs`, seeded random `D` and `q`, 31 s in debug on two
+threads, nearly all of it the difference's integrals:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) `potential` against the difference of `esp`'s, five-point at 1e-3 bohr | 1e-7 | 1.7e-12 |
+| (a) `fock` against that of `esp::fock` | 1e-7 | 8.5e-12 |
+| `Σ_P q_P ∂v_P` is `potential_gradient`, `Σ D_μν ∂F_μν` its electronic part | 1e-12 | 8.8e-15 |
+| translation | 1e-11 | 1.3e-15 |
 
 ### `esp_hessian`
 
