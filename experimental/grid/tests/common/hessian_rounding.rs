@@ -1,5 +1,6 @@
-//! The rounding of one component of `ks_hessian::hessian_times`, which a
-//! central difference of it divides by its step. A test takes this file by
+//! The rounding of one component of `ks_hessian::hessian_times`, and of one
+//! element of `vxc_derivative`'s matrices contracted with a direction, which
+//! a central difference of either divides by its step. A test takes this file by
 //! path:
 //!
 //! ```ignore
@@ -7,6 +8,9 @@
 //! mod hessian_rounding;
 //! let delta = hessian_rounding::hessian_rounding(functional, &grid, &basis, &dm);
 //! ```
+
+// Each test binary that takes this file reads the part it needs.
+#![allow(dead_code)]
 
 use fb_basis::BasisSet;
 use fb_grid::ao::{Ao, components};
@@ -49,12 +53,82 @@ pub fn hessian_rounding(
     basis: &BasisSet,
     dm: &[f64],
 ) -> f64 {
+    let (mut value, mut nested) = (0.0, 0.0);
+    let nao = each_point(functional, grid, basis, dm, |point| {
+        let c = [point.s[1], point.s[2], point.s[3]];
+        let e = sizes_of(functional, point, c);
+        value += point.w * e[..4].iter().sum::<f64>();
+        nested += point.w * e[4..].iter().sum::<f64>();
+    });
+    f64::EPSILON * ((grid.points.len() as f64).sqrt() * value + (2.0 * nao as f64).sqrt() * nested)
+}
+
+/// `δV'`, the same estimate of one element `μν`, the largest, of
+/// `functional`'s `Σ_C b_C · dV/dR_C`. The element is `∂²E_xc/∂b ∂D_μν`, so
+/// D_μν takes the place of the coordinate c: its ρ[c] is `φ_μ φ_ν` and its
+/// ∇ρ[c] `∇(φ_μ φ_ν)`, and the derivatives along b and τ theirs. The
+/// weight's derivative along b alone is taken.
+pub fn matrix_rounding(
+    functional: Functional,
+    grid: &MolecularGrid,
+    basis: &BasisSet,
+    dm: &[f64],
+) -> f64 {
+    let size = dm.len();
+    let (mut value, mut nested) = (vec![0.0; size], vec![0.0; size]);
+    let nao = each_point(functional, grid, basis, dm, |point| {
+        // Linear in the sizes of φ_μ φ_ν and its first two derivatives.
+        let of = [0, 1, 2].map(|k| {
+            let mut c = [0.0; 3];
+            c[k] = 1.0;
+            let e = sizes_of(functional, point, c);
+            [e[1] + e[3], e[5] + e[7]].map(|x| point.w * x)
+        });
+        let nao = point.phi.len();
+        for (nu, y) in point.phi.iter().enumerate() {
+            for (mu, x) in point.phi.iter().enumerate().skip(nu) {
+                let products = [
+                    x[0] * y[0],
+                    x[1] * y[0] + x[0] * y[1],
+                    x[2] * y[0] + 2.0 * x[1] * y[1] + x[0] * y[2],
+                ];
+                for (c, of) in products.iter().zip(of) {
+                    value[mu + nao * nu] += c * of[0];
+                    nested[mu + nao * nu] += c * of[1];
+                }
+            }
+        }
+    });
+    let (points, nested_ops) = ((grid.points.len() as f64).sqrt(), (2.0 * nao as f64).sqrt());
+    (value.iter().zip(&nested))
+        .map(|(v, n)| f64::EPSILON * (points * v + nested_ops * n))
+        .fold(0.0, f64::max)
+}
+
+/// One point as the estimates take it.
+struct Point {
+    w: f64,
+    rho: f64,
+    sigma: f64,
+    /// `S_k` ([`hessian_rounding`]), `S_3` a GGA's.
+    s: [f64; 4],
+    /// `|φ_μ|`, `|∇φ_μ|` and `|∇∇φ_μ|` of each AO.
+    phi: Vec<[f64; 3]>,
+}
+
+/// `take` at each point of `grid`; the AO count.
+fn each_point(
+    functional: Functional,
+    grid: &MolecularGrid,
+    basis: &BasisSet,
+    dm: &[f64],
+    mut take: impl FnMut(&Point),
+) -> usize {
     let ao = Ao::new(basis);
     let nao = ao.nao();
     let gga = order(functional) > 0;
     let top = 2 + order(functional);
     let abs_dm: Vec<f64> = dm.iter().map(|d| d.abs()).collect();
-    let (mut value, mut nested) = (0.0, 0.0);
     for (points, weights) in (grid.points.chunks(CHUNK)).zip(grid.weights.chunks(CHUNK)) {
         let n = points.len();
         let phi = ao.eval(points, top);
@@ -94,29 +168,44 @@ pub fn hessian_rounding(
                 s[3] = 2.0 * (pair(0, 3) + 3.0 * pair(1, 2));
             }
             let sigma = density.sigma.get(p).copied().unwrap_or(0.0);
-            let e = sizes_of(functional, density.rho[p], sigma, s);
-            value += w.abs() * e[..4].iter().sum::<f64>();
-            nested += w.abs() * e[4..].iter().sum::<f64>();
+            take(&Point {
+                w: w.abs(),
+                rho: density.rho[p],
+                sigma,
+                s,
+                phi: (0..nao)
+                    .map(|mu| [0, 1, 2].map(|k| sizes[k][p + n * mu]))
+                    .collect(),
+            });
         }
     }
-    f64::EPSILON * ((grid.points.len() as f64).sqrt() * value + (2.0 * nao as f64).sqrt() * nested)
+    nao
 }
 
 /// The sizes of e and of its derivatives along each subset of {c, b, τ}, the
-/// bits 1, 2 and 4 of the index, `s` the sizes `S_k` ([`hessian_rounding`]).
-fn sizes_of(functional: Functional, rho: f64, sigma: f64, s: [f64; 4]) -> [f64; 8] {
-    let (x, x2, x3) = functional.eval3(rho, sigma);
+/// bits 1, 2 and 4 of the index, at `point`; `c` the sizes of ρ[c] and of
+/// its first two derivatives in space.
+fn sizes_of(functional: Functional, point: &Point, c: [f64; 3]) -> [f64; 8] {
+    let (x, x2, x3) = functional.eval3(point.rho, point.sigma);
     let [r, g] = [0, 1].map(|up: usize| {
         let mut size = [0.0; 8];
         for (set, size) in size.iter_mut().enumerate().skip(1) {
-            let along: usize = (set & 1) + (set >> 1 & 1);
-            let factor = if set & 2 > 0 { 2f64.sqrt() } else { 1.0 };
-            *size = factor * s.get(up + along).copied().unwrap_or(0.0);
+            let (b, factor) = if set & 2 > 0 {
+                (1, 2f64.sqrt())
+            } else {
+                (0, 1.0)
+            };
+            *size = factor
+                * if set & 1 > 0 {
+                    c[up + b]
+                } else {
+                    point.s[up + b]
+                };
         }
         size
     });
     let mut g = g;
-    g[0] = sigma.sqrt();
+    g[0] = point.sigma.sqrt();
     // σ = ∇ρ·∇ρ along each set, over its splits in two.
     let mut q = [0.0; 8];
     for (set, q) in q.iter_mut().enumerate().skip(1) {

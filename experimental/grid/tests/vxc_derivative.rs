@@ -4,25 +4,37 @@
 //! difference of `ks::vxc`'s, D's elements unchanged and the grid and the
 //! AOs rebuilt at each displaced geometry, under both partition schemes
 //! (under SSF on the points clear of its switch); the matrices' sum over the
-//! atoms, zero; and the result independent of the thread count.
+//! atoms, zero; and the result independent of the thread count. And
+//! `second`, an LDA's, on `tests/response.rs`'s seeded molecules under SSF:
+//! check (a) against the five-point central difference of the first
+//! derivative's matrices contracted with `b`, along `a`; its symmetry in the
+//! two directions; and a GGA refused by name.
 
 use fb_basis::BasisSet;
+use fb_core::error_handling::ErrorKind;
 use fb_grid::ao::{Ao, PAIRS};
 use fb_grid::becke::Scheme;
 use fb_grid::becke_d1::{Riding, weight_d1};
 use fb_grid::ks::{chunk, order, vxc};
 use fb_grid::ks_density::CHUNK;
 use fb_grid::molecule::MolecularGrid;
-use fb_grid::vxc_derivative::vxc_derivative;
+use fb_grid::vxc_derivative::{second, vxc_derivative};
 use fb_grid::xc::Functional;
+use rand::{RngExt, SeedableRng};
+use rand_xorshift::XorShiftRng;
 
 #[path = "common/clear_grid.rs"]
 mod clear_grid;
+mod common;
 #[path = "common/fixed_density.rs"]
 mod fixed_density;
+#[path = "common/hessian_rounding.rs"]
+mod hessian_rounding;
 
 use clear_grid::{clear_grid, grid_along};
+use common::{five_point, system};
 use fixed_density::{basis, density_matrix, molecule};
+use hessian_rounding::matrix_rounding;
 
 const LEVEL: usize = 1;
 
@@ -325,6 +337,108 @@ fn formaldehyde_pbe() {
 #[test]
 fn water_b3lyp() {
     check("water", 60612, Scheme::Ssf, Functional::B3lyp);
+}
+
+/// Check (a) of `second` for `functional` on one of `tests/response.rs`'s
+/// seeded molecules under SSF, at one seeded pair of unit directions.
+///
+/// **The step and the bar** are [`check`]'s, one derivative up: `bar = max
+/// |D(2h) − D(h)| + 3 δV' / h`, δV' the rounding of one element of the first
+/// derivative's matrix contracted with b ([`matrix_rounding`]), on the
+/// points clear of the switch for the stencil's reach, 4 h. The step is
+/// `tests/ks_hessian.rs`'s for one more derivative of the same energy, 2e-3.
+///
+/// `V[a,b] = V[b,a]` to 1e-10 of its largest element, that file's bar on the
+/// Hessian's symmetry: the weights' second derivative is taken along `b` and
+/// dotted with `a`, so it is not built in.
+fn check_second(functional: Functional, seed: u64, natm: usize) {
+    const H: f64 = 2e-3;
+    const STENCIL: [f64; 6] = [-4.0, -2.0, -1.0, 1.0, 2.0, 4.0];
+    let (z, nuclei) = system(seed, natm);
+    let set = basis(&z, &nuclei);
+    let dm = density_matrix(seed, Ao::new(&set).nao());
+    let mut rng = XorShiftRng::seed_from_u64(65440 + seed);
+    let [a, b] = [0; 2].map(|_| {
+        let v: Vec<f64> = (0..3 * natm).map(|_| rng.random_range(-1.0..1.0)).collect();
+        let size = norm(&v);
+        v.into_iter().map(|x| x / size).collect::<Vec<f64>>()
+    });
+    let (grid, keep) = clear_grid(Scheme::Ssf, &z, &nuclei, LEVEL, 4.0 * H);
+    let of = |a: &[f64], b: &[f64]| second(&grid, &set, &dm, functional, a, b).expect("V[a,b]");
+    let ab = of(&a, &b);
+    let contracted = STENCIL.map(|t| {
+        let at: Vec<[f64; 3]> = (nuclei.iter().zip(a.chunks_exact(3)))
+            .map(|(r, a)| [0, 1, 2].map(|k| r[k] + t * H * a[k]))
+            .collect();
+        let grid = grid_along(Scheme::Ssf, &z, &nuclei, LEVEL, &a, t * H, &keep);
+        let first = vxc_derivative(&grid, &basis(&z, &at), &dm, functional)
+            .expect("the derivative")
+            .total();
+        let mut sum = vec![0.0; dm.len()];
+        for (first, b) in first.iter().zip(&b) {
+            sum.iter_mut().zip(first).for_each(|(s, v)| *s += b * v);
+        }
+        sum
+    });
+    let difference = |h: f64| -> Vec<f64> {
+        (0..dm.len())
+            .map(|i| {
+                five_point(h, |step| {
+                    let t = (step / H).round();
+                    contracted[STENCIL.iter().position(|&s| s == t).expect("a point")][i]
+                })
+            })
+            .collect()
+    };
+    let (fd, fd2) = (difference(H), difference(2.0 * H));
+    let off = |x: &[f64], y: &[f64]| largest(x.iter().zip(y).map(|(x, y)| x - y));
+    let delta = matrix_rounding(functional, &grid, &set, &dm);
+    let (error, bar) = (off(&ab, &fd), off(&fd2, &fd) + 3.0 * delta / H);
+    let size = largest(ab.iter().copied());
+    let asymmetry = off(&ab, &of(&b, &a)) / size;
+    println!(
+        "{functional:?}, seed {seed}: max |V''| = {size:.2e}, |V'' − fd| = {error:.1e}, bar \
+         {bar:.1e} (δV' {delta:.1e}); asymmetry {asymmetry:.1e}"
+    );
+    assert!(
+        error <= bar,
+        "{functional:?}, seed {seed}: {error:e} over {bar:e}"
+    );
+    assert!(
+        asymmetry <= 1e-10,
+        "{functional:?}, seed {seed}: V[a,b] − V[b,a] is {asymmetry:e} of its size"
+    );
+}
+
+#[test]
+fn second_lda_52900() {
+    check_second(LDA, 52900, 3);
+}
+
+#[test]
+fn second_lda_52901() {
+    check_second(LDA, 52901, 3);
+}
+
+#[test]
+fn second_lda_52902() {
+    check_second(LDA, 52902, 4);
+}
+
+#[test]
+fn second_lda_52903() {
+    check_second(LDA, 52903, 4);
+}
+
+#[test]
+fn second_refuses_a_gga_by_name() {
+    let (z, nuclei) = molecule("water");
+    let set = basis(&z, &nuclei);
+    let dm = density_matrix(60572, Ao::new(&set).nao());
+    let grid = MolecularGrid::new(&z, &nuclei, 0, Scheme::Ssf).expect("the grid");
+    let error = second(&grid, &set, &dm, PBE, &[0.0; 9], &[0.0; 9]).expect_err("a GGA");
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(error.to_string().contains("Pbe"), "{error}");
 }
 
 /// One thread and the caller's pool give the same three terms to the bit,

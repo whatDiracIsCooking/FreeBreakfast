@@ -69,16 +69,30 @@
 //! depend on the thread count; the lower triangles alone are summed and
 //! mirrored, so every matrix is symmetric exactly. The result is `3 × 3N`
 //! matrices, and so is what a chunk of a group holds.
+//!
+//! **The second derivative** along two directions `a` and `b`, an LDA's
+//! alone ([`second`](crate::vxc_derivative::second)), is
+//! [`crate::ks_cubic`]'s: every factor carried with its derivatives along
+//! `a`, along `b` and along both, and the `[a,b]` part of V's own formula
+//! read off,
+//!
+//! ```text
+//! V[a,b] = φᵀ B[a,b] + φ[a]ᵀ B[b] + φ[b]ᵀ B[a] + φ[a,b]ᵀ B,      B = w vrho φ,
+//! ```
+//!
+//! one matrix, for four products of a chunk's `n × nao` arrays. No matrix is
+//! formed for a coordinate.
 
 use std::ops::Range;
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use rayon::prelude::*;
 
 use crate::ao::{Ao, PAIRS, components};
 use crate::becke_d1::{Riding, weight_d1_local};
-use crate::ks::{self, order};
+use crate::ks::{self, add_lower, order};
+use crate::ks_cubic::{self, Blocks, Chunk, at, columns, product};
 use crate::ks_density::{self, CHUNK, Density};
 use crate::ks_kernel::{Gga, add_potential};
 use crate::molecule::MolecularGrid;
@@ -190,6 +204,67 @@ pub fn vxc_derivative(
     })
 }
 
+/// The second derivative of `functional`'s V_xc at `dm` (`nao × nao`,
+/// symmetric, either index order, its elements fixed) along the nuclear
+/// displacements `a` and `b`, every grid-response term included: the
+/// derivative along `a` of [`vxc_derivative`]'s total contracted with `b`,
+/// `nao × nao`, symmetric exactly (module doc).
+///
+/// # Errors
+///
+/// `Unsupported` for a GGA; [`Neighbours::new`]'s.
+///
+/// # Panics
+///
+/// As [`vxc_derivative`], or if `a` or `b` is not one value per nuclear
+/// coordinate.
+pub fn second(
+    grid: &MolecularGrid,
+    basis: &BasisSet,
+    dm: &[f64],
+    functional: Functional,
+    a: &[f64],
+    b: &[f64],
+) -> Result<Vec<f64>> {
+    if order(functional) > 0 {
+        return Err(Error::unsupported(format!(
+            "fb_grid::vxc_derivative::second: {functional:?} is a GGA; an LDA's alone is written"
+        )));
+    }
+    let walk = ks_cubic::Walk::new(grid, basis, dm, functional, false, 0, a, b);
+    let mut sum = vec![0.0; dm.len()];
+    walk.each_chunk(
+        GROUP,
+        |chunk| {
+            let mut v = vec![0.0; dm.len()];
+            add_second(chunk, &mut v);
+            Ok(v)
+        },
+        |part| sum.iter_mut().zip(part).for_each(|(s, p)| *s += p),
+    )?;
+    ks::mirror(&mut sum, dm.len().isqrt());
+    Ok(sum)
+}
+
+/// `chunk`'s `V[a,b]` (module doc) into `v`'s lower triangle.
+fn add_second(chunk: &Chunk<'_>, v: &mut [f64]) {
+    let (n, nao) = (chunk.n, v.len().isqrt());
+    let mut b: Blocks = [0; 4].map(|_| vec![0.0; n * nao]);
+    for nu in 0..nao {
+        let phi = columns(&chunk.ao, n, nu);
+        for (p, &wv) in chunk.wv.iter().enumerate() {
+            let value = product(wv, at(phi, p));
+            for (b, x) in b.iter_mut().zip(value) {
+                b[p + n * nu] = x;
+            }
+        }
+    }
+    // The four pairs whose derivatives make [a,b].
+    for (phi, b) in chunk.ao.iter().zip(b.iter().rev()) {
+        add_lower(&phi[..n * nao], b, n, nao, v);
+    }
+}
+
 /// The explicit, riding and weight terms' lower triangles, each `3N`
 /// matrices `nao × nao` one after another.
 struct Terms([Vec<f64>; 3]);
@@ -266,11 +341,11 @@ impl Potential {
 }
 
 /// The component of an AO block that holds `∂_k∂_jφ`.
-fn second(k: usize, j: usize) -> usize {
-    let pair = (k.min(j), k.max(j));
+fn pair(k: usize, j: usize) -> usize {
+    let axes = (k.min(j), k.max(j));
     4 + PAIRS
         .iter()
-        .position(|&p| p == pair)
+        .position(|&p| p == axes)
         .expect("every pair is stored")
 }
 
@@ -422,7 +497,7 @@ impl Walk<'_> {
                     }
                 }
                 for k in 0..3 {
-                    let (d, h) = (column(mu, 1 + k), column(mu, second(k, j)));
+                    let (d, h) = (column(mu, 1 + k), column(mu, pair(k, j)));
                     for (p, out) in out[3 * a + k].grad.iter_mut().enumerate() {
                         out[j] -= 2.0 * (h[p] * pd[p] + d[p] * slope_d[p]);
                     }
@@ -448,7 +523,7 @@ impl Walk<'_> {
         let mut along = vec![0.0; if gga { n * nao } else { 0 }];
         for (mu, along) in along.chunks_exact_mut(n).enumerate() {
             for j in 0..3 {
-                for ((a, h), wu) in along.iter_mut().zip(column(mu, second(k, j))).zip(wu) {
+                for ((a, h), wu) in along.iter_mut().zip(column(mu, pair(k, j))).zip(wu) {
                     *a += wu[j] * h;
                 }
             }
