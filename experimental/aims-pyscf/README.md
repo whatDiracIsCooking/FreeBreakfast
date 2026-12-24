@@ -700,15 +700,16 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 | `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"` or `"overlap"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3; no effect under `"centres"`), `elements` (`"centroid"` or `"centres"`; `"centroid"`), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
 | `[dynamics.refine]` | `levels` (3, at least 1), `energy` (1; `inf`, off), `least` (0, at most `levels`), `coupling` (0, none; at most `levels`): `fb_aims::refine::Refine`'s, absent by default (no refinement; "Step refinement") |
 | `[dynamics]`, selection | `selection` (`"none"`, `"energy"` or `"decoherence"`; `"none"`), `selection_epsilon` (1e-4): `fb_aims::selection`'s, drawn on the sample's stream ("Selection") |
-| `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it) |
+| `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it), `temperature` (kelvin; 0), `frozen` (the normal modes left at their minimum, from 0 in ascending frequency; none) |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
 
 The run is #5190's (`spawning::settings`): the file's mode (`Vector` by
 default), its elements (at the centroid by default, "At the centres"), `Spawning::new` along the file's
 direction (`d` by default) at its threshold and cap, one TBF on `initial_state` with `c = 1`. Its start is
 `Config::start(index)`: the Hessian's normal modes, sample `index` of
-their 0 K Wigner distribution (`NormalModes::sample(seed, index)`), the
-masses the Hessian file's. A Hessian whose atoms differ from
+their harmonic Wigner distribution at `temperature`, `frozen` modes at
+their minimum (`NormalModes::sample(seed, index)`), the masses the Hessian
+file's; a frozen mode past the mode count is refused. A Hessian whose atoms differ from
 `system.atoms`, or with a mode of `ω² ≤ 0`, is refused naming the file and
 the mode (`sampling.hessian = <file>: normal mode 0 has an imaginary
 frequency: ω² = …`). `config::run` runs it over `SaCasscf` into the

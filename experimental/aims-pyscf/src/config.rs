@@ -159,6 +159,13 @@ pub struct Sampling {
     /// overrides it.
     #[serde(default)]
     pub index: u64,
+    /// The ensemble's temperature, kelvin (0 by default).
+    #[serde(default)]
+    pub temperature: f64,
+    /// The normal modes left at their minimum, from 0 in ascending
+    /// frequency (none by default).
+    #[serde(default)]
+    pub frozen: Vec<usize>,
 }
 
 /// Where a run writes.
@@ -326,6 +333,12 @@ impl Config {
         if d.substeps == 0 {
             return Err("dynamics.substeps = 0: not at least 1".into());
         }
+        let t = self.sampling.temperature;
+        if !(t.is_finite() && t >= 0.0) {
+            return Err(format!(
+                "sampling.temperature = {t}: not a temperature in kelvin"
+            ));
+        }
         Ok(())
     }
 
@@ -387,10 +400,12 @@ impl Config {
         self.output.dir.join(format!("sample-{index}"))
     }
 
-    /// Sample `index` of the Hessian's 0 K Wigner distribution, seeded by
-    /// `sampling.seed`, as a zero-phase Gaussian at the file's widths. A
-    /// Hessian whose atoms are not `system.atoms`, or with a mode of
-    /// `ω² ≤ 0`, is refused naming the file (and the mode).
+    /// Sample `index` of the Hessian's Wigner distribution at
+    /// `sampling.temperature`, the modes of `sampling.frozen` at their
+    /// minimum, seeded by `sampling.seed`, as a zero-phase Gaussian at the
+    /// file's widths. A Hessian whose atoms are not `system.atoms`, or with a
+    /// mode of `ω² ≤ 0`, is refused naming the file (and the mode), and a
+    /// frozen mode past the mode count naming the key and the mode.
     pub fn start(&self, index: u64) -> Result<Start, Error> {
         let path = &self.sampling.hessian;
         let named = |e: &dyn fmt::Display| {
@@ -403,7 +418,13 @@ impl Config {
                 hessian.symbols, self.system.atoms
             )));
         }
-        let modes = NormalModes::new(&hessian).map_err(|e| named(&e))?;
+        let modes = NormalModes::new(&hessian)
+            .map_err(|e| named(&e))?
+            .at_temperature(self.sampling.temperature)
+            .frozen(&self.sampling.frozen)
+            .map_err(|e| {
+                Error::Config(format!("sampling.frozen = {:?}: {e}", self.sampling.frozen))
+            })?;
         let mut widths = Widths::default();
         for (symbol, alpha) in &self.dynamics.widths {
             widths.set(symbol, *alpha);
@@ -481,4 +502,68 @@ pub fn run(
         resumed,
         backend,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The example with `keys` in its `[sampling]` table.
+    fn sampling(keys: &str) -> Result<Config, Error> {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+        let text = std::fs::read_to_string(examples.join("ethylene.toml")).unwrap();
+        Config::parse(
+            &text.replace("\n[sampling]\n", &format!("\n[sampling]\n{keys}\n")),
+            &examples,
+        )
+    }
+
+    fn refusal<T>(got: Result<T, Error>) -> String {
+        match got {
+            Err(Error::Config(m)) => m,
+            Err(e) => panic!("another error: {e}"),
+            Ok(_) => panic!("not refused"),
+        }
+    }
+
+    /// `sampling.temperature` and `sampling.frozen` (#6216): 0 K and none by
+    /// default, each reaching the sample; a temperature that is none is
+    /// refused at the parse, a mode past ethylene's 12 at the start, both
+    /// naming the key.
+    #[test]
+    fn a_config_s_temperature_and_frozen_modes_reach_its_sample() {
+        let start = |keys: &str| sampling(keys).unwrap().start(3).unwrap().gaussian;
+        let c = sampling("").unwrap();
+        assert_eq!(c.sampling.temperature, 0.0);
+        assert!(c.sampling.frozen.is_empty());
+        let hessian = Hessian::load(&c.sampling.hessian).unwrap();
+        let modes = NormalModes::new(&hessian).unwrap();
+        let ground = start("");
+        let sample = modes.sample(5191, 3);
+        assert_eq!(
+            (&ground.centre, &ground.momentum),
+            (&sample.positions, &sample.momenta)
+        );
+        assert_eq!(start("temperature = 0.0"), ground);
+
+        let warm = start("temperature = 300.0\nfrozen = [0, 11]");
+        let sample = modes
+            .at_temperature(300.0)
+            .frozen(&[0, 11])
+            .unwrap()
+            .sample(5191, 3);
+        assert_eq!(
+            (&warm.centre, &warm.momentum),
+            (&sample.positions, &sample.momenta)
+        );
+        assert_ne!(warm, ground);
+
+        for bad in ["-1.0", "nan", "inf"] {
+            let m = refusal(sampling(&format!("temperature = {bad}")));
+            assert!(m.contains("sampling.temperature = "), "{m}");
+        }
+        let m = refusal(sampling("frozen = [12]").unwrap().start(0));
+        assert!(m.contains("sampling.frozen = [12]"), "{m}");
+        assert!(m.contains("no normal mode 12 to freeze: 12 modes"), "{m}");
+    }
 }
