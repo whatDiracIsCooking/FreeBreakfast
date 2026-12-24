@@ -12,15 +12,16 @@
 //! `run` runs one initial condition, sample `I` (the file's
 //! `sampling.index` without `--index`), into `output.dir/sample-<I>`, from
 //! the start or, with `--resume`, from its checkpoint; at the readout it
-//! writes `outcome.txt` there, the selections that drew listed in it.
+//! writes `outcome.txt` there, the selections that drew listed in it, and
+//! under `[dynamics.prune]` the removals.
 //! `ensemble` runs samples `I .. I + N`, one
 //! process of `aims run` each, `K` at a time with `C / K` PySCF threads each
 //! (`C` the machine's cores by default), each one's output in its
 //! directory's `log.txt`: a sample with an `outcome.txt` is skipped, one
 //! with a checkpoint resumed, so an ensemble stopped is continued by the
 //! same command. `average` prints, per point, the runs that reached it and
-//! each state's mean population and standard error, over the run
-//! directories given (a directory with no populations file stands for its
+//! each state's mean population and standard error, and with a run that
+//! prunes the mean norm and what was pruned, over the run directories given (a directory with no populations file stands for its
 //! `sample-*` directories). `analyze` prints, over the same directories
 //! (`output.dir` with none given), the file's `[analysis]` coordinates by
 //! point and state, where each spawn happened, and the initial state's
@@ -158,6 +159,16 @@ fn single(args: &[String]) -> Result<(), String> {
             config.settings().spawning.span
         );
     }
+    let d = &config.dynamics;
+    let s = config.settings();
+    if (s.spawning.tested, s.spawning.parent_floor, s.flip) != Default::default()
+        || s.prune.is_some()
+    {
+        println!(
+            "a first child tested {:?}, parent floor {:?}, root flips {:?}, pruning {:?}",
+            d.tested, d.parent_floor, d.flip, d.prune
+        );
+    }
     let _ = fs::remove_file(dir.join(OUTCOME));
     let settings = Settings {
         threads,
@@ -216,6 +227,20 @@ fn single(args: &[String]) -> Result<(), String> {
             "selection t {:e} kept {:?} dropped {:?} probability {:e} separated {:?}\n",
             x.time, x.kept, x.dropped, x.probability, x.separated
         );
+    }
+    // The run's own columns: a resumed one prunes as its checkpoint says.
+    let prunes = ensemble::populations(&dir)?
+        .first()
+        .is_some_and(|x| x.pruned.is_some());
+    if prunes {
+        text += &format!(
+            "pruned {:e}\nremovals {}\n",
+            outcome.pruned,
+            outcome.removals.len()
+        );
+        for r in &outcome.removals {
+            text += &format!("{}\n", analysis::removal_line(r));
+        }
     }
     fs::write(dir.join(OUTCOME), &text).map_err(|e| format!("{}: {e}", dir.display()))?;
     print!("{text}");
@@ -446,11 +471,18 @@ fn mean(args: &[String]) -> Result<(), String> {
     for s in 0..states {
         print!(" mean[S{s}] error[S{s}]");
     }
+    let prunes = rows.iter().any(|r| r.pruned.is_some());
+    if prunes {
+        print!(" norm pruned");
+    }
     println!();
     for r in &rows {
         print!("{:e} {}", r.t, r.runs);
         for (m, e) in r.mean.iter().zip(&r.error) {
             print!(" {m:.6} {e:.6}");
+        }
+        if prunes {
+            print!(" {:.6} {:.6e}", r.norm, r.pruned.unwrap_or(0.0));
         }
         println!();
     }

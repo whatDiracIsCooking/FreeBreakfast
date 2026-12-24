@@ -20,6 +20,8 @@
 //! Mode `Crude` (#6240) is a mode like the others by name; what goes with
 //! it, or with it alone, is checked by [`frame`], [`own_elements`] and
 //! [`curvature`], and [`propagator`] reads the amplitude step of any mode.
+//! [`tested`], [`parent_floor`], [`flip`] and [`prune`] read the engine's
+//! settings of those names (#6846), in any mode.
 //! [`members`] is the swarm the `spawn` binary starts from with `--swarm`.
 
 use std::fmt;
@@ -29,9 +31,10 @@ use fb_aims::electronic::Electronic;
 use fb_aims::gaussian::Gaussian;
 use fb_aims::initial::Placement;
 use fb_aims::refine::Refine;
-use fb_aims::run::{self, Settings};
+use fb_aims::run::{self, Prune, Settings};
 use fb_aims::selection::Selection;
-use fb_aims::spawn::{Direction, Spawning};
+use fb_aims::spawn::{Direction, Spawning, Tested};
+use fb_aims::trajectory::Flip;
 
 use crate::{Converged, Frame, ethylene};
 
@@ -230,6 +233,68 @@ pub fn refuse_by(name: Option<&str>, mode: Coupling) -> Result<bool, String> {
             "refuse_by = {name:?}: not one of \"basis\", \"state\""
         )),
     }
+}
+
+/// Where a first child is held to the refusal rule (#6832), by name:
+/// `"spawn"` [`Tested::Spawn`], `"entry"` [`Tested::Entry`], `"path"`
+/// [`Tested::Path`].
+///
+/// # Errors
+///
+/// Any other name, the message naming it and the names allowed.
+pub fn tested(name: &str) -> Result<Tested, String> {
+    match name {
+        "spawn" => Ok(Tested::Spawn),
+        "entry" => Ok(Tested::Entry),
+        "path" => Ok(Tested::Path),
+        _ => Err(format!(
+            "{name:?}: not one of \"spawn\", \"entry\", \"path\""
+        )),
+    }
+}
+
+/// What a step does with a state that exchanges whole (#6833), by name:
+/// `"refuse"` [`Flip::Refuse`], `"follow"` [`Flip::Follow`].
+///
+/// # Errors
+///
+/// Any other name, the message naming it and the names allowed.
+pub fn flip(name: &str) -> Result<Flip, String> {
+    match name {
+        "refuse" => Ok(Flip::Refuse),
+        "follow" => Ok(Flip::Follow),
+        _ => Err(format!("{name:?}: not one of \"refuse\", \"follow\"")),
+    }
+}
+
+/// `Spawning::parent_floor` (#6832), checked: an overlap, between 0, which
+/// refuses nothing, and 1, which refuses every child.
+///
+/// # Errors
+///
+/// A value not between them, the message naming the key.
+pub fn parent_floor(floor: Option<f64>) -> Result<Option<f64>, String> {
+    match floor {
+        Some(x) if !(x > 0.0 && x < 1.0) => Err(format!("parent_floor = {x}: not between 0 and 1")),
+        floor => Ok(floor),
+    }
+}
+
+/// `prune` (#6830), checked: `population` between 0 and 1, the run's norm,
+/// and `time` not negative.
+///
+/// # Errors
+///
+/// A value out of range, the message naming its key (`population = 0: …`).
+pub fn prune(prune: Prune) -> Result<Prune, String> {
+    let Prune { population, time } = prune;
+    if !(population > 0.0 && population < 1.0) {
+        return Err(format!("population = {population}: not between 0 and 1"));
+    }
+    if !(time.is_finite() && time >= 0.0) {
+        return Err(format!("time = {time}: not zero or positive"));
+    }
+    Ok(prune)
 }
 
 /// [`members`]' scale: a member's mean `ln |S^χ|` with the packet is

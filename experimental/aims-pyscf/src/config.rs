@@ -19,9 +19,10 @@ use fb_aims::gaussian::Gaussian;
 use fb_aims::hessian::Hessian;
 use fb_aims::initial::{NormalModes, Widths};
 use fb_aims::refine::Refine;
-use fb_aims::run::{self, Counted, Ended, Files, Resumed};
+use fb_aims::run::{self, Counted, Ended, Files, Prune, Resumed};
 use fb_aims::selection::Selection;
-use fb_aims::spawn::{CAP, Direction, Spawning};
+use fb_aims::spawn::{CAP, Direction, Spawning, Tested};
+use fb_aims::trajectory::Flip;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Deserializer};
@@ -143,6 +144,48 @@ pub struct Dynamics {
     /// `spawning::refuse_by`, #6238).
     #[serde(default)]
     pub refuse_by: Option<String>,
+    /// Where a first child is held to that rule, `"spawn"` (by default),
+    /// `"entry"` or `"path"` (`spawning::tested`, #6832).
+    #[serde(default, deserialize_with = "tested")]
+    pub tested: Tested,
+    /// The overlap with its parent under which a child is refused; absent,
+    /// none is (`spawning::parent_floor`, #6832).
+    #[serde(default)]
+    pub parent_floor: Option<f64>,
+    /// What a step does with a state that exchanges whole with another,
+    /// `"refuse"` (by default) or `"follow"` (`spawning::flip`, #6833).
+    #[serde(default, deserialize_with = "flip")]
+    pub flip: Flip,
+    /// `[dynamics.prune]`: a TBF that carries and couples to nothing is
+    /// removed (`fb_aims::run::Prune`, #6830); absent, none is.
+    #[serde(default)]
+    pub prune: Option<Pruning>,
+}
+
+/// `[dynamics.prune]`, each key `fb_aims::run::Prune`'s and its default.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Pruning {
+    /// The Mulliken population under which a TBF carries nothing (1e-3).
+    pub population: f64,
+    /// How long it must have been dead, a.u. (200).
+    pub time: f64,
+}
+
+impl Default for Pruning {
+    fn default() -> Self {
+        let Prune { population, time } = Prune::default();
+        Pruning { population, time }
+    }
+}
+
+impl From<Pruning> for Prune {
+    fn from(p: Pruning) -> Self {
+        Prune {
+            population: p.population,
+            time: p.time,
+        }
+    }
 }
 
 /// `[dynamics.refine]`, each key `fb_aims::refine::Refine`'s and its
@@ -318,6 +361,14 @@ fn elements<'de, D: Deserializer<'de>>(d: D) -> Result<Elements, D::Error> {
     spawning::elements(&name)
         .map_err(|e| serde::de::Error::custom(format!("dynamics.elements = {e}")))
 }
+fn tested<'de, D: Deserializer<'de>>(d: D) -> Result<Tested, D::Error> {
+    let name = String::deserialize(d)?;
+    spawning::tested(&name).map_err(|e| serde::de::Error::custom(format!("dynamics.tested = {e}")))
+}
+fn flip<'de, D: Deserializer<'de>>(d: D) -> Result<Flip, D::Error> {
+    let name = String::deserialize(d)?;
+    spawning::flip(&name).map_err(|e| serde::de::Error::custom(format!("dynamics.flip = {e}")))
+}
 fn spawn_threshold() -> f64 {
     1e-3
 }
@@ -460,6 +511,10 @@ impl Config {
         spawning::own_elements(d.mode, d.elements).map_err(key)?;
         spawning::curvature(d.curvature, d.mode).map_err(key)?;
         spawning::refuse_by(d.refuse_by.as_deref(), d.mode).map_err(key)?;
+        spawning::parent_floor(d.parent_floor).map_err(key)?;
+        if let Some(p) = d.prune {
+            spawning::prune(p.into()).map_err(|e| format!("dynamics.prune.{e}"))?;
+        }
         self.analysis.check(s.atoms.len())?;
         if let Some([low, high]) = self.sampling.window {
             if !(low >= 0.0 && low < high && high.is_finite()) {
@@ -496,7 +551,7 @@ impl Config {
 
     /// The run's settings: the file's mode and elements,
     /// `Spawning::new` along the file's direction at its threshold and cap,
-    /// its refusal rule, the file's refinement and selection (sample `sampling.index`'s,
+    /// its refusal rule and where it looks, its root flips and pruning, the file's refinement and selection (sample `sampling.index`'s,
     /// [`Config::selection`]), and its propagator.
     ///
     /// # Panics
@@ -512,6 +567,8 @@ impl Config {
                 cap: d.cap,
                 span: spawning::refuse_by(d.refuse_by.as_deref(), d.mode)
                     .expect("a rule Config::parse took"),
+                tested: d.tested,
+                parent_floor: d.parent_floor,
                 ..Spawning::new(d.direction)
             },
             dt: d.dt,
@@ -521,8 +578,8 @@ impl Config {
             refine: d.refine.map(Refine::from),
             selection: self.selection(self.sampling.index),
             propagator: self.propagator(),
-            prune: None,
-            flip: Default::default(),
+            prune: d.prune.map(Prune::from),
+            flip: d.flip,
             field: None,
         }
     }

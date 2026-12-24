@@ -10,6 +10,8 @@
 //!     [--selection-epsilon 1e-4] [--seed 5191] [--substeps 1]
 //!     [--no-repeated] [--propagator midpoint] [--cut 1e-6] [--frame F]
 //!     [--curvature HESSIAN] [--refuse-by basis] [--swarm 1] [--swarm-scale 0.4] [--stop P]
+//!     [--tested spawn] [--parent-floor X] [--flip refuse] [--prune-population 1e-3]
+//!     [--prune-time 200]
 //! ```
 //!
 //! `--mode` is `vector`, `overlap` or `crude`, `--direction` `coupling`,
@@ -35,6 +37,11 @@
 //! run takes its checkpoint's of all these. `--stop P` stops at point P
 //! after its checkpoint.
 //!
+//! `--tested` (`spawn`, `entry` or `path`), `--parent-floor` (none by
+//! default) and `--flip` (`refuse` or `follow`) are `spawning::tested`,
+//! `parent_floor` and `flip`; either `--prune-*` flag removes TBFs that carry
+//! nothing, the other at `Prune::default()`'s value (`spawning::prune`).
+//!
 //! The run writes into `--out`: `populations.txt` (per point `t`, the norm
 //! and each state's population over it), `tbfs.txt` and `amplitudes.txt`
 //! (per point and TBF) and a checkpoint every `--every` points; `--resume`
@@ -53,9 +60,10 @@ use fb_aims::gaussian::{Gaussian, Pair};
 use fb_aims::hessian::Hessian;
 use fb_aims::initial::{self, Widths};
 use fb_aims::refine::Refine;
-use fb_aims::run::{self, Counted, Ended, Files};
+use fb_aims::run::{self, Counted, Ended, Files, Prune};
 use fb_aims::selection::Selection;
-use fb_aims::spawn::{Direction, Spawning};
+use fb_aims::spawn::{Direction, Spawning, Tested};
+use fb_aims::trajectory::Flip;
 use fb_aims_pyscf::electronic::SaCasscf;
 use fb_aims_pyscf::spawning::{self, STATES};
 use fb_aims_pyscf::trajectory::per_coordinate;
@@ -83,6 +91,10 @@ struct Args {
     swarm_scale: f64,
     seed: u64,
     stop: Option<usize>,
+    tested: Tested,
+    parent_floor: Option<f64>,
+    flip: Flip,
+    prune: Option<Prune>,
 }
 
 const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap|crude] \
@@ -90,7 +102,8 @@ const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap|cru
     [--threads N] [--out DIR] [--every N] [--resume] [--refine-levels N] [--refine-energy F] [--refine-least K] \
     [--refine-coupling K] [--selection none|energy|decoherence] [--selection-epsilon E] \
     [--seed S] [--substeps N] [--no-repeated] [--propagator midpoint|orthonormal] [--cut C] \
-    [--frame space|follow] [--curvature HESSIAN] [--refuse-by basis|state] [--swarm N] [--swarm-scale X] [--stop P]";
+    [--frame space|follow] [--curvature HESSIAN] [--refuse-by basis|state] [--swarm N] [--swarm-scale X] [--stop P] \
+    [--tested spawn|entry|path] [--parent-floor X] [--flip refuse|follow] [--prune-population X] [--prune-time T]";
 
 fn parse() -> Result<Args, String> {
     let mut args = Args {
@@ -115,6 +128,10 @@ fn parse() -> Result<Args, String> {
         swarm_scale: spawning::SWARM_SCALE,
         seed: 5191,
         stop: None,
+        tested: Tested::default(),
+        parent_floor: None,
+        flip: Flip::default(),
+        prune: None,
     };
     let (mut selection, mut epsilon) = ("none".to_owned(), spawning::SELECTION_EPSILON);
     let (mut propagator, mut cut, mut frame) = ("midpoint".to_owned(), None, None);
@@ -168,6 +185,18 @@ fn parse() -> Result<Args, String> {
             "--swarm" => args.swarm = value.parse().map_err(|e| bad(&e))?,
             "--swarm-scale" => args.swarm_scale = value.parse().map_err(|e| bad(&e))?,
             "--stop" => args.stop = Some(value.parse().map_err(|e| bad(&e))?),
+            "--tested" => {
+                args.tested = spawning::tested(&value).map_err(|e| format!("{flag} {e}"))?;
+            }
+            "--parent-floor" => args.parent_floor = Some(value.parse().map_err(|e| bad(&e))?),
+            "--flip" => args.flip = spawning::flip(&value).map_err(|e| format!("{flag} {e}"))?,
+            "--prune-population" => {
+                args.prune.get_or_insert_default().population =
+                    value.parse().map_err(|e| bad(&e))?;
+            }
+            "--prune-time" => {
+                args.prune.get_or_insert_default().time = value.parse().map_err(|e| bad(&e))?;
+            }
             "--substeps" => match value.parse() {
                 Ok(n) if n >= 1 => args.substeps = n,
                 Ok(_) => return Err(format!("{flag} {value}: not at least 1")),
@@ -194,6 +223,11 @@ fn parse() -> Result<Args, String> {
     spawning::curvature(args.curvature.as_ref().map(|_| true), args.mode).map_err(flag)?;
     args.span = spawning::refuse_by(refuse_by.as_deref(), args.mode)
         .map_err(|e| flag(e).replace("refuse_by", "refuse-by"))?;
+    spawning::parent_floor(args.parent_floor)
+        .map_err(|e| flag(e).replace("parent_floor", "parent-floor"))?;
+    if let Some(p) = args.prune {
+        spawning::prune(p).map_err(|e| format!("--prune-{e}"))?;
+    }
     if args.swarm == 0 {
         return Err("--swarm 0: no TBF".to_owned());
     }
@@ -265,10 +299,13 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         selection: args.selection,
         substeps: args.substeps,
         propagator: args.propagator,
-        prune: None,
+        prune: args.prune,
+        flip: args.flip,
         spawning: Spawning {
             repeated: !args.no_repeated,
             span: args.span,
+            tested: args.tested,
+            parent_floor: args.parent_floor,
             ..settings.spawning
         },
         ..settings
@@ -314,6 +351,12 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
          initial TBFs",
         args.propagator, args.frame, args.curvature, args.span, args.swarm
     );
+    if (args.tested, args.parent_floor, args.flip, args.prune) != Default::default() {
+        println!(
+            "a first child tested {:?}, parent floor {:?}, root flips {:?}, pruning {:?}",
+            args.tested, args.parent_floor, args.flip, args.prune
+        );
+    }
     let began = Instant::now();
     let ended = if args.resume {
         let (ended, resumed) = run::resume_overlapping(&mut counted, &files)?;
@@ -370,6 +413,19 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "selected: t {}: kept {:?}, dropped {:?}, probability {:.6}, separated {:?}",
             x.time, x.kept, x.dropped, x.probability, x.separated
+        );
+    }
+    for r in &outcome.removals {
+        println!(
+            "removed: t {}: kept {:?}, dropped {:?}, norm {:.6e}",
+            r.time, r.kept, r.dropped, r.norm
+        );
+    }
+    if !outcome.removals.is_empty() {
+        println!(
+            "pruned {:.6e}; with the norm {:.12}",
+            outcome.pruned,
+            outcome.basis.norm() + outcome.pruned
         );
     }
     let record = outcome.basis.record();

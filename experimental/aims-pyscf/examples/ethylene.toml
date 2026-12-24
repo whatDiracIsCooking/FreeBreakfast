@@ -19,6 +19,12 @@ spawn_threshold = 1e-3 # Λ_spawn, a.u.⁻¹
 screen = 1e-3          # |S^χ| under which a pair asks for no overlap
 cap = 20               # the most TBFs
 # widths = { H = 4.7, C = 22.7 }   # bohr⁻², fb_aims' table by default
+# tested = "spawn"     # where a first child's overlap is tested; "entry", "path"
+# parent_floor = 0.5   # the least overlap of a child with its parent; none by default
+# flip = "refuse"      # a state that exchanges whole within a step; "follow"
+# [dynamics.prune]     # remove a TBF that carries nothing; not by default
+# population = 1e-3    # under this
+# time = 200.0         # for longer than this
 
 [sampling]
 # Written by `cargo run --release --locked --bin hessian -- examples/ethylene-s0.hessian`.
