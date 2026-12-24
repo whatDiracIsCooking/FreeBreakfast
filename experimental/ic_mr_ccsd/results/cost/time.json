@@ -1,0 +1,72 @@
+{
+"acceptance": "water's residual time goes as nv^0.27, to be within 0.5 of 4: NOT MET",
+"slopes": {
+"water": {"seconds": 0.27, "multiplications": 2.4, "leading_power": 4, "leading_seconds": 3.46},
+"random": {"seconds": 2.21, "multiplications": 2.86, "leading_power": 4, "leading_seconds": 4.24},
+"leading_alone": 4.7},
+"water": [
+{
+"basis": "6-31g",
+"naux": 116,
+"energy": -76.11830438,
+"nv": 7,
+"seconds": 0.0254,
+"by_virtual_power": {
+"0": {"products": 408, "multiplications": 74130, "seconds": 0.00346},
+"1": {"products": 688, "multiplications": 376747, "seconds": 0.00641},
+"2": {"products": 418, "multiplications": 808010, "seconds": 0.00388},
+"3": {"products": 89, "multiplications": 587559, "seconds": 0.000869},
+"4": {"products": 3, "multiplications": 45619, "seconds": 3.24e-05}}},
+{
+"basis": "6-31gstar",
+"naux": 116,
+"energy": -76.20376224,
+"nv": 12,
+"seconds": 0.0249,
+"by_virtual_power": {
+"0": {"products": 408, "multiplications": 74130, "seconds": 0.00331},
+"1": {"products": 688, "multiplications": 645852, "seconds": 0.00579},
+"2": {"products": 418, "multiplications": 2374560, "seconds": 0.00406},
+"3": {"products": 89, "multiplications": 2960064, "seconds": 0.00102},
+"4": {"products": 3, "multiplications": 393984, "seconds": 8.23e-05}}},
+{
+"basis": "cc-pVDZ",
+"naux": 116,
+"energy": -76.23898487,
+"nv": 18,
+"seconds": 0.0333,
+"by_virtual_power": {
+"0": {"products": 408, "multiplications": 74130, "seconds": 0.00353},
+"1": {"products": 688, "multiplications": 968778, "seconds": 0.00652},
+"2": {"products": 418, "multiplications": 5342760, "seconds": 0.00478},
+"3": {"products": 89, "multiplications": 9990216, "seconds": 0.00164},
+"4": {"products": 3, "multiplications": 1994544, "seconds": 0.00093}}}],
+"random": [
+{
+"nv": 19,
+"seconds": 0.0327,
+"by_virtual_power": {
+"0": {"products": 408, "multiplications": 74130, "seconds": 0.00472},
+"1": {"products": 688, "multiplications": 1022599, "seconds": 0.00835},
+"2": {"products": 418, "multiplications": 5952890, "seconds": 0.00648},
+"3": {"products": 89, "multiplications": 11749467, "seconds": 0.00244},
+"4": {"products": 3, "multiplications": 2476099, "seconds": 0.00148}}},
+{
+"nv": 37,
+"seconds": 0.0754,
+"by_virtual_power": {
+"0": {"products": 412, "multiplications": 74226, "seconds": 0.00356},
+"1": {"products": 714, "multiplications": 2048505, "seconds": 0.00828},
+"2": {"products": 369, "multiplications": 16033728, "seconds": 0.00737},
+"3": {"products": 83, "multiplications": 54857199, "seconds": 0.0148},
+"4": {"products": 3, "multiplications": 35609059, "seconds": 0.0187}}},
+{
+"nv": 73,
+"seconds": 0.64,
+"by_virtual_power": {
+"0": {"products": 418, "multiplications": 74610, "seconds": 0.0033},
+"1": {"products": 731, "multiplications": 4047485, "seconds": 0.00826},
+"2": {"products": 372, "multiplications": 62876871, "seconds": 0.0249},
+"3": {"products": 73, "multiplications": 393296187, "seconds": 0.115},
+"4": {"products": 3, "multiplications": 539566579, "seconds": 0.444}}}],
+"leading_alone": [{"nv": 45, "seconds": 0.0397}, {"nv": 65, "seconds": 0.297}, {"nv": 95, "seconds": 1.33}]}

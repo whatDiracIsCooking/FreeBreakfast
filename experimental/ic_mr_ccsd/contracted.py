@@ -210,7 +210,7 @@ class Residual:
         self.space, self.h, self.g = space, h, g
         self.plan = _plan(space, order)
         self.lengths = {"c": space.nc, "a": space.na, "v": space.nv}
-        self.ci, self.kept = None, {}
+        self.ci, self.kept, self.blocks = None, {}, None
 
     def __call__(self, ci: numpy.ndarray, amps: dict) -> dict:
         if self.ci is None or not numpy.array_equal(ci, self.ci):
@@ -218,7 +218,10 @@ class Residual:
         every = {c: numpy.zeros(op.shape(self.space, c)) for c in op.CLASSES} | amps
         inputs = lists.Inputs(self.space, self.ci, self.h, self.g, every)
         self.rdms = inputs.rdms
+        checked = self.blocks.checked & {"h", "g"} if self.blocks else set()
         self.blocks = wick._Evaluator(inputs.tensors, self.space)
+        # h and g are the object's own: their symmetry is checked once.
+        self.blocks.checked |= checked
         self.seen: dict = {}
         out = {c: numpy.zeros(op.shape(self.space, c)) for c in op.CLASSES}
         for cls, k, deltas, terms in self.plan:
