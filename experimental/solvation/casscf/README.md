@@ -151,7 +151,86 @@ The *source* couplings and that gradient are tested; the rest is by hand.
 
 ### `dynamic`
 
-Not built yet (#6402).
+`dynamic.harness(key, beta)` reads a written point back as a `State`: the
+`functional` at the converged weights, the `point`, `beta`, `weights` and
+`totals` (`E_I + g_I`), and `wanted`, the weights its energies give. `CASE` is
+`skewed_sa3`, `BETAS` 3 and 10 Eh⁻¹.
+
+| Function | What |
+|----------|------|
+| `weights(beta, E)`, `weights_derivative(beta, E)` | `W(E)` and `J_rs = ∂W_r/∂E_s`, whose rows and columns sum to zero; at three roots not symmetric |
+| `solve(functional, beta, mo, ci)` | the point from another weighting's, coupled |
+| `reset_weights(..)` | the same by fixed-weight points |
+| `follow(state, shift)` | the point at a displaced geometry, the roots `state`'s by overlap and sign |
+| `weight_rows(functional, point)` | `b_r`, the gradient's derivative by `w_r`: root r's gradient at a fixed `F̄` and `C[K(D_r)]` |
+| `CoupledHessian(state)` | the gradient's derivative along points whose weights are their own, and `weight_changes(x)`, `δw` |
+
+**The step.** The weights are a function of the orbitals and the CI: at each
+point `w = W(E(w))` is solved for, `E_r + g_r` moving with `w` by
+`M_rs = v_r·Q v_s`, on the potentials alone. So the coupled Newton has no
+unknown of its own for them, and its operator is
+
+    H x + Σ_r δw_r b_r,   δw = (1 − J M)⁻¹ J b x
+
+`b_r` is also the derivative of `E_r + g_r` by the point, and `M` by the
+weights, but for a part common to every root, which `J` drops: the bordered
+system's two off-diagonal blocks are `b` and `−J b`. The operator is not
+symmetric, so the step is GMRES's. After each step the CI is diagonalized again
+in the new field: at β = 10 the third root's rows are 1.4e-4 of the first's,
+and left to Newton its vector went to a higher root.
+
+**Newton alone goes to a saddle.** From the equal weights' point at β = 3 it
+converges in 6 steps to a point stationary to 1e-10, its weights its own, and
+its first root 41 millihartree too high; the orbital Hessian with the CI's
+response eliminated has −1.0e-2 for its least eigenvalue there
+(`curvature`; 4.9e-2 at β = 3's written points, 4.2e-2 at β = 10's). A small
+gradient does not show it. Both solvers therefore first `descend`, trust-region
+steps over that Hessian, until a step is interior and short. `follow` does
+not: a neighbour's point is near enough.
+
+**Steps** (descent and then Newton), the same for C-PCM and IEF-PCM:
+
+| | β = 3 | β = 10 |
+|---|---|---|
+| coupled, from the vacuum's point (equal weights) | 3 + 4 | 4 + 5 |
+| coupled, from equal weights' point in the field | 3 + 4 | 4 + 4 |
+| weights reset, settings of the weights | 11 | 20 |
+| weights reset, steps in all, from the vacuum's | 3 + 17 | 4 + 30 |
+| weights reset, from equal weights' | 3 + 18 | 3 + 31 |
+
+Each reset divides the weights' error by 11.8 at β = 3 and by 3.0 at 10.
+
+The points (hartree; C-PCM's within 5.4e-5 of these):
+
+| IEF-PCM | `E_I + g_I` | Weights |
+|---|---|---|
+| β = 3 | −113.9077495, −113.7585499, −113.4480144 | 0.48830, 0.40220, 0.10950 |
+| β = 10 | −113.9139718, −113.7419087, −113.4022798 | 0.89253, 0.10734, 1.28e-4 |
+
+`(mn|P)` is held (8 MB), so a product takes 18 ms and `follow` 2 to 4 s. The
+five-point difference of its totals along a seeded unit displacement does not
+change in the eighth decimal from a step of 5e-3 to 5e-4 bohr; the
+three-point's error at 5e-4 is 2e-8 (β = 3) to 4e-8 (β = 10).
+
+`test_dynamic.py`, 37 tests, 6 minutes on a shared box, a minute and a half of it
+the vacuum CASSCF; `dynamic.py` 7 minutes:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the gradient at the written points, fixed weights (hartree) | 1e-8 | 6.4e-14 |
+| `\|w − W(E)\|` there | 1e-10 | 2.6e-14 |
+| the gaps against `H + F̄`'s eigenvalue gaps (hartree) | 1e-10 | 1.4e-14 |
+| the two solvers and the two starts, every `E_I + g_I` (hartree) | 1e-9 | 5.0e-11 |
+| β = 0 against the equal weights' point (hartree) | 1e-9 | 3.3e-12 |
+| ε = 1 against `tools/emit`'s vacuum energies, β = 3 (hartree) | 1e-8 | 9.5e-13 |
+| the same, β = 10 (its weights 9.7e-10 off) | 1e-8 | 2.2e-10 |
+| `CoupledHessian` against the gradient's difference, relative | 1e-7 | 3.9e-11 |
+| `δw` against the weights' difference, relative | 1e-7 | 3.5e-8 |
+| `follow` against `solve` at a geometry 5e-3 bohr away (hartree) | 1e-9 | 1.7e-13 |
+
+The differences are five-point at 1e-4: a central one at 1e-5 had `δw` to 2.0e-7
+at β = 10. Without the `δw` terms the Hessian misses by 9.2e-4 (β = 3) and
+6.7e-5 (β = 10).
 
 ### `dynamic_gradient`
 
