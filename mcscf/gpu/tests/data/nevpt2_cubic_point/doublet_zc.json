@@ -1,29 +1,29 @@
 {
   "guard": {
     "zc_pc": [
-      7.771095661382435e-7,
-      1.4473568122312972e-7,
-      -1.8272994173547296e-7,
-      3.0522843102197835e-6
+      7.771095662242836e-7,
+      1.4473568123915463e-7,
+      -1.8272994175570452e-7,
+      3.052284310557727e-6
     ],
     "zc_sc": [
-      1.7301234664022085e-7,
-      3.222333238725048e-8,
-      -4.068221187674965e-8,
-      6.795475105891434e-7
+      1.7301234665426783e-7,
+      3.22233323898667e-8,
+      -4.068221188005265e-8,
+      6.795475106443162e-7
     ]
   },
   "inputs": {
-    "tests/data/nevpt2_cubic_point/doublet_point.json": "76733eded793e5c9fa91ce9977672481774cef652bd6635684bc4f7e650b2b0e",
-    "tests/data/nevpt2_cubic_point/doublet_zc_ladder_pc.npy": "9b5de823bab579e0afea39acd61922d38c02061323777337de898826e6863ff6",
-    "tests/data/nevpt2_cubic_point/doublet_zc_ladder_sc.npy": "2e763597d3b7f5c3a73f271ec266fdb7ad6415b22431e3c4c0003201997cbfcd",
-    "tests/data/nevpt2_cubic_point/doublet_zcx_pc.npy": "61a12403c5b8ba682d4fa60b08e8bb41b58e9d5a6e18d22842fc089d3ec4f3e7",
-    "tests/data/nevpt2_cubic_point/doublet_zcx_sc.npy": "c8003cc1b9ab1b95120bf201cfdf88b075fc337f9904ba5230877dfa7245f78b"
+    "tests/data/nevpt2_cubic_point/doublet_point.json": "9287fcbc5aabfcfa4a6cd6adc49e0b0c2deb678bf99c294df635c8e0c4c4b82c",
+    "tests/data/nevpt2_cubic_point/doublet_zc_ladder_pc.npy": "ed10d96e4ab8a9df9b48714e0767dcf15579a686e4cc07dd07b171187c44d35e",
+    "tests/data/nevpt2_cubic_point/doublet_zc_ladder_sc.npy": "eeac9c20b63c358023fb7f0c1d7a9df1ad9d9b9fe158ce64a165a4012ef3daa4",
+    "tests/data/nevpt2_cubic_point/doublet_zcx_pc.npy": "9a9130a1a387e212881325842257af657bf471923df6ad41b1c358a407b9f615",
+    "tests/data/nevpt2_cubic_point/doublet_zcx_sc.npy": "6458e038c13244725703b6e135100b93177cd5fc4ca376bdba951b7e40ca1b6e"
   },
   "provenance": {
     "card": "NVIDIA GH200 480GB",
     "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_doublet_zc_device::writes_the_difference_references --test-threads=1",
-    "revision": "5fcaa692abff-dirty"
+    "revision": "e275a022a6a0-dirty"
   },
   "record": {
     "ladder": {
@@ -36,26 +36,26 @@
     },
     "pc": {
       "h": 0.000244140625,
-      "max_bar": 3.091721748965506e-13,
-      "max_zc": 3.0522843102197835e-6,
-      "max_zc_response": 0.000017376767995543545,
-      "min_gap": 19.696420401577882,
-      "premise": 0.10377607521760579,
+      "max_bar": 3.242809692391105e-13,
+      "max_zc": 3.052284310557727e-6,
+      "max_zc_response": 0.00001737676799288956,
+      "min_gap": 19.696420401577374,
+      "premise": 0.10306782640725842,
       "resolved": 14,
-      "visibility": 347.18691946110204,
-      "worst_ratio": 4.250671728727997
+      "visibility": 347.2049177771834,
+      "worst_ratio": 4.296491308250212
     },
     "pc_floor": 1e-10,
     "sc": {
       "h": 0.000244140625,
-      "max_bar": 4.3716657440474443e-13,
-      "max_zc": 6.795475105891434e-7,
-      "max_zc_response": 0.00001818118878296022,
-      "min_gap": 19.69642040157737,
-      "premise": 0.08819492691294455,
+      "max_bar": 4.1218977338181274e-13,
+      "max_zc": 6.795475106443162e-7,
+      "max_zc_response": 0.00001818118877323677,
+      "min_gap": 19.696420401577292,
+      "premise": 0.09388041429222409,
       "resolved": 10,
-      "visibility": 336.49633640363913,
-      "worst_ratio": 4.202359386088477
+      "visibility": 336.5991288561611,
+      "worst_ratio": 4.129740552496885
     },
     "weights": 52690
   }

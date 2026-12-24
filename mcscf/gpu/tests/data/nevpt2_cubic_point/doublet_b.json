@@ -1,0 +1,150 @@
+{
+  "guard": {
+    "directional_pc": [
+      -0.0001748862112314126,
+      -0.00019177414579203225
+    ],
+    "directional_sc": [
+      -0.00007503930441647488,
+      -0.0000748767066159464
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/doublet_b_pc.npy": "2ea648179b6a78691b5521609da5c49fe4d6fdc224daa490caa1f5624fd492c1",
+    "tests/data/nevpt2_cubic_point/doublet_b_pc_error_bar.npy": "58708b7db320034b7c3806e3fc6c8b3eae01e6c2f54d07ab8fc49585531994fb",
+    "tests/data/nevpt2_cubic_point/doublet_b_sc.npy": "5ac9bee4511258294981e6bddbc2d8054792da0c01c3562c93fd195cf9283045",
+    "tests/data/nevpt2_cubic_point/doublet_b_sc_error_bar.npy": "cdc4af4a1612dc503187958ceecd73019a37d83bc8e1d2387685e20638685f70",
+    "tests/data/nevpt2_cubic_point/doublet_point.json": "9287fcbc5aabfcfa4a6cd6adc49e0b0c2deb678bf99c294df635c8e0c4c4b82c"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_doublet_b_device::writes_the_difference_references --test-threads=1",
+    "revision": "25bc05ec6e3c-dirty"
+  },
+  "record": {
+    "check_a": {
+      "bar": 1e-7,
+      "coordinate": 52100,
+      "difference": {
+        "pc": [
+          [
+            -0.0001748864616577824,
+            -5.80446794629097e-7,
+            -0.004900883251046177,
+            0.013007158188933136,
+            -0.008311088360403156,
+            0.00003050753455120706
+          ],
+          [
+            -0.0001917749953766664,
+            1.9475507239500682e-7,
+            -0.005452264665833203,
+            -0.0034885926791300135,
+            0.00872488659755989,
+            0.000024001107145060273
+          ]
+        ],
+        "sc": [
+          [
+            -0.00007503984961658716,
+            -2.2263266146183015e-7,
+            -0.009628384472044142,
+            0.020245432663788074,
+            -0.010701897836031904,
+            0.000010032770214634193
+          ],
+          [
+            -0.00007487735711038112,
+            2.286474530895551e-7,
+            -0.008583297335959136,
+            -0.004887435288635619,
+            0.013388670395106798,
+            6.956813737248952e-6
+          ]
+        ]
+      },
+      "directions": [
+        52101,
+        52102
+      ],
+      "errors": {
+        "pc": {
+          "rounding": 5.43421956192701e-10,
+          "truncation": [
+            5.29720512022477e-12,
+            1.7801073020040074e-11
+          ]
+        },
+        "sc": {
+          "rounding": 5.434194568643437e-10,
+          "truncation": [
+            5.457353181938473e-11,
+            1.2319081671939657e-13
+          ]
+        }
+      },
+      "pc_floor": 0.00001,
+      "s": 0.001953125,
+      "stencil": 7,
+      "t": 0.000030517578125,
+      "terms": [
+        "l",
+        "e_cas",
+        "e_corr",
+        "orbital",
+        "ci",
+        "phi"
+      ]
+    },
+    "epsilon": 5e-12,
+    "h": 0.0009765625,
+    "layout": {
+      "columns": "3 A + k",
+      "rows": {
+        "kappa_nr": 14,
+        "kappa_oo": [
+          [
+            1,
+            0
+          ]
+        ],
+        "root": 24
+      },
+      "sc_cross_irrep_rows_zero": 15,
+      "shape": [
+        39,
+        9
+      ]
+    },
+    "pc_floor": 1e-10,
+    "ratio": {
+      "pc": {
+        "checked": 280,
+        "range": [
+          3.8603514564372134,
+          4.050657133809812
+        ]
+      },
+      "sc": {
+        "checked": 138,
+        "range": [
+          3.962994057574623,
+          4.029470147419029
+        ]
+      }
+    },
+    "ratio_window": [
+      3.2,
+      4.8
+    ],
+    "steps": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "visible": {
+      "pc": 351,
+      "sc": 216
+    }
+  }
+}

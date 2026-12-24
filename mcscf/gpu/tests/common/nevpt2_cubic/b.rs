@@ -47,6 +47,7 @@ use std::sync::Mutex;
 
 use fb_ci::rdm::{self, Parity};
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
+use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
@@ -89,13 +90,17 @@ pub fn n_param(p: &Point) -> usize {
     pairs.count() + p.root.len() + inactive_pairs(w.n_mo, (w.n_core, w.n_act)).len()
 }
 
-/// The rows that rotate an orbital of one irrep into the other's: the
-/// point is Cs (planar), its orbitals a′ or a″ by h_MO's blocks at the
-/// point (an entry past 1e-9 joins two orbitals), the active ones all a′.
-/// SC's E_corr is not differentiable along such a row: it populates
-/// perturbers empty by symmetry (`docs/nevpt2_gradient.md`, "Perturbers
-/// empty by symmetry"), so SC's checks and its array keep the other rows
-/// alone.
+/// The rows that move the point out of its irrep: those that rotate an
+/// orbital of one irrep into the other's, and the root's over determinants
+/// of the other irrep than its own. The point is Cs (planar), its orbitals
+/// a′ or a″ by h_MO's blocks at the point (an entry past 1e-9 joins two
+/// orbitals); a determinant's irrep is the parity of its electrons in the
+/// active orbitals outside the first active one's irrep, the root's that of
+/// its largest component (the water's active orbitals are all a′, so none
+/// of its root rows is one). SC's E_corr is not differentiable along such a
+/// row: it populates perturbers empty by symmetry
+/// (`docs/nevpt2_gradient.md`, "Perturbers empty by symmetry"), so SC's
+/// checks and its array keep the other rows alone.
 pub fn cross_irrep(p: &Point) -> Vec<bool> {
     let w = &p.water;
     let (m, h) = (w.n_mo, &p.h_mo);
@@ -126,7 +131,28 @@ pub fn cross_irrep(p: &Point) -> Vec<bool> {
             }
         }
     }
-    let at = pairs.count() + p.root.len();
+    let (alpha, beta) = (
+        StringSet::new(w.n_act, w.electrons.0).expect("the point's strings"),
+        StringSet::new(w.n_act, w.electrons.1).expect("the point's strings"),
+    );
+    let other: u64 = (0..w.n_act)
+        .filter(|&k| irrep[w.n_core + k] != irrep[w.n_core])
+        .map(|k| 1 << k)
+        .sum();
+    let parity: Vec<u32> = (alpha.strings().iter())
+        .flat_map(|a| {
+            (beta.strings().iter())
+                .map(move |b| ((a & other).count_ones() + (b & other).count_ones()) % 2)
+        })
+        .collect();
+    let largest = (0..p.root.len())
+        .max_by(|&i, &j| p.root[i].abs().total_cmp(&p.root[j].abs()))
+        .expect("a root");
+    let count = pairs.count();
+    for (k, &d) in parity.iter().enumerate() {
+        cross[count + k] = d != parity[largest];
+    }
+    let at = count + p.root.len();
     for (k, &(pp, q)) in inactive_pairs(m, (w.n_core, w.n_act)).iter().enumerate() {
         cross[at + k] = irrep[pp] != irrep[q];
     }
