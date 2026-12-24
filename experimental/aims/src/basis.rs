@@ -6,19 +6,22 @@
 //! and advances `c` by the midpoint exponential of `M = S⁻¹ (H − i Ṡ)`, or
 //! by [`Basis::with_substeps`]'s substeps of `M` interpolated across the step,
 //! or by a unitary step in the orthonormal coordinates of `S`, [`Propagator`]. The
-//! coupling between TBFs on different states is one of two forms,
+//! coupling between TBFs on different states is one of three forms,
 //! [`Coupling`], and the pair elements are taken at the centroid, from the
-//! two TBFs' own centres, or by quadrature over the pair's product, [`Elements`]. No spawning here:
+//! two TBFs' own centres, or by quadrature over the pair's product, [`Elements`]
+//! (mode [`Coupling::Crude`] has its own, [`crate::crude`]). No spawning here:
 //! [`Basis::add`] places a new TBF with zero amplitude, which is all a spawn
 //! needs of the basis.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::ops::{Index, IndexMut};
 
 use num_complex::Complex64;
 
-use crate::electronic::{self, Electronic, Point, Want};
+use crate::crude::{self, Expansion};
+use crate::electronic::{self, Electronic, Overlaps, Point, Want};
 use crate::gaussian::Pair;
 use crate::initial::jacobi;
 use crate::quadrature::{self, Nodes};
@@ -72,6 +75,14 @@ pub enum Coupling {
     /// `−(i/2) S^χ (τ̄⁽ⁱ⁾_IJ + τ̄⁽ʲ⁾_IJ)`, from each TBF's step overlap by
     /// norm-preserving interpolation; no coupling vector is asked for (`note.md` §7).
     Overlap,
+    /// Every element, same-state ones too, by [`crate::crude`]: each TBF's
+    /// electronic function is its state frozen at its own centre, and a pair
+    /// takes the state overlap between its two centres
+    /// (`experimental/aims/note.md` §1). `S` couples the states. A TBF stores
+    /// its coupling to every other state; no pair is evaluated, and no two
+    /// TBFs need a shared sign convention. Stepped by
+    /// [`Basis::step_overlapping`].
+    Crude,
 }
 
 /// How a step advances the amplitudes.
@@ -110,7 +121,8 @@ pub enum Error {
         index: usize,
         error: trajectory::Error,
     },
-    /// The backend refused a centroid evaluation.
+    /// The backend refused a pair's call: a centroid's or a node's
+    /// evaluation, or in mode [`Coupling::Crude`] the overlap of two TBFs' points.
     Electronic(electronic::Error),
     /// At the centroid of TBFs `pair`, `state` overlaps its reference by
     /// `overlap`: the first TBF's point, below [`CENTROID_SIGN`] in
@@ -129,7 +141,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Tbf { index, error } => write!(f, "TBF {index}: {error}"),
-            Error::Electronic(e) => write!(f, "centroid evaluation refused: {e}"),
+            Error::Electronic(e) => write!(f, "pair refused: {e}"),
             Error::CentroidSign {
                 pair,
                 state,
@@ -205,6 +217,17 @@ impl Matrix {
         self.data.iter().map(|x| x.norm()).fold(0.0, f64::max)
     }
 
+    /// One row and column more, the identity's.
+    fn grown(&self) -> Self {
+        let mut m = Matrix::identity(self.n + 1);
+        for i in 0..self.n {
+            for j in 0..self.n {
+                m[(i, j)] = self[(i, j)];
+            }
+        }
+        m
+    }
+
     fn mul(&self, other: &Matrix) -> Matrix {
         let n = self.n;
         let mut out = Matrix::zeros(n);
@@ -274,7 +297,8 @@ impl IndexMut<(usize, usize)> for Matrix {
 /// `S`, `H` and `Ṡ` at one end of a step, and `S`'s smallest eigenvalue.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Matrices {
-    /// `S_ij = δ_{I_i I_j} ⟨χ_i|χ_j⟩`.
+    /// `S_ij = δ_{I_i I_j} ⟨χ_i|χ_j⟩`; in mode [`Coupling::Crude`]
+    /// `O_{I_i I_j}` for the `δ`, and `Ṡ`'s and `H`'s are [`crude::Elements`]'.
     pub s: Matrix,
     /// `H_ij` by the basis's [`Elements`] and [`Coupling`].
     pub h: Matrix,
@@ -301,8 +325,8 @@ pub struct Step {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Record {
     /// The largest `|d_IJ|` a centroid's or a node's evaluation returned, or
-    /// under [`Elements::Centres`] a pair's element took; 0 in mode
-    /// [`Coupling::Overlap`].
+    /// under [`Elements::Centres`] a pair's element took; 0 in modes
+    /// [`Coupling::Overlap`] and [`Coupling::Crude`].
     pub largest_coupling: f64,
     /// The smallest eigenvalue of `S` at any step's end; infinite before the first step.
     pub smallest_eigenvalue: f64,
@@ -315,7 +339,8 @@ pub struct Record {
     /// own density: no averaged coupling; its energy needs no sign).
     pub unsigned: usize,
     /// Under [`Elements::Centroid`]: the pairs at a step's end that skipped
-    /// their centroid call, `|S^χ_ij|` below [`Basis::with_screen`]'s threshold.
+    /// their centroid call, or in mode [`Coupling::Crude`] their overlap,
+    /// `|S^χ_ij|` below [`Basis::with_screen`]'s threshold.
     pub screened: usize,
 }
 
@@ -368,8 +393,8 @@ pub(crate) struct Pieces<C> {
     /// The same-state elements of `H`, zero elsewhere.
     pub(crate) same: Matrix,
     pub(crate) sdot: Matrix,
-    /// Between states: the coupling element (mode `Vector`) or `S^χ_ij`
-    /// (mode `Overlap`).
+    /// Between states: the element of `H` (modes `Vector` and `Crude`) or
+    /// `S^χ_ij` (mode `Overlap`).
     pub(crate) cross: Matrix,
     pub(crate) smallest: f64,
     pub(crate) largest_coupling: f64,
@@ -407,9 +432,22 @@ pub(crate) enum Scope {
 
 /// A backend told which TBF or pair its next evaluations are for, until
 /// told `None`: the run's cache keys its points by it.
-pub(crate) trait Named {
-    /// The scope of the evaluations that follow.
+pub(crate) trait Named: Electronic {
+    /// The scope of the calls that follow.
     fn name(&mut self, scope: Option<Scope>);
+
+    /// [`Overlaps::between`] for the pair last named, bra's point first.
+    /// Refused unless the implementation has a backend that gives it, so
+    /// that every other mode steps over any [`Electronic`].
+    fn between(
+        &mut self,
+        _: &Self::Carried,
+        _: &Self::Carried,
+    ) -> Result<Vec<Vec<f64>>, electronic::Error> {
+        Err(electronic::Error::Backend(
+            "mode Crude needs the overlap of two points (Basis::step_overlapping)".to_string(),
+        ))
+    }
 }
 
 /// A backend that ignores the names: [`Basis::step`]'s.
@@ -428,8 +466,36 @@ impl<E: Electronic> Electronic for Unnamed<'_, E> {
     }
 }
 
-impl<E> Named for Unnamed<'_, E> {
+impl<E: Electronic> Named for Unnamed<'_, E> {
     fn name(&mut self, _: Option<Scope>) {}
+}
+
+/// [`Unnamed`] with the backend's overlaps: [`Basis::step_overlapping`]'s.
+struct Overlapping<'a, E>(&'a mut E);
+
+impl<E: Electronic> Electronic for Overlapping<'_, E> {
+    type Carried = E::Carried;
+
+    fn evaluate(
+        &mut self,
+        geometry: &[f64],
+        want: &Want,
+        carried: Option<&Self::Carried>,
+    ) -> Result<(Point, Self::Carried), electronic::Error> {
+        self.0.evaluate(geometry, want, carried)
+    }
+}
+
+impl<E: Overlaps> Named for Overlapping<'_, E> {
+    fn name(&mut self, _: Option<Scope>) {}
+
+    fn between(
+        &mut self,
+        a: &Self::Carried,
+        b: &Self::Carried,
+    ) -> Result<Vec<Vec<f64>>, electronic::Error> {
+        self.0.between(a, b)
+    }
 }
 
 /// TBFs, their amplitudes, and the coupling form; generic over the backend's carried state `C`.
@@ -450,6 +516,10 @@ pub struct Basis<C> {
     /// The amplitude step's substeps ([`Basis::with_substeps`]); 1, the midpoint exponential.
     pub(crate) substeps: usize,
     pub(crate) propagator: Propagator,
+    /// Mode `Crude`, while `cache` is empty: `S` at the current points as
+    /// last assembled, an added TBF's rows those of a function apart. The
+    /// populations read it, where an added TBF still has no amplitude.
+    pub(crate) coupled: Option<Matrix>,
 }
 
 impl<C: Clone> Basis<C> {
@@ -482,6 +552,7 @@ impl<C: Clone> Basis<C> {
             },
             substeps: 1,
             propagator: Propagator::Midpoint,
+            coupled: None,
         }
     }
 
@@ -492,7 +563,9 @@ impl<C: Clone> Basis<C> {
     /// If a quadrature's node count is even or zero; under
     /// [`Elements::Centres`] in mode [`Coupling::Vector`], if the basis holds
     /// more than one TBF: nothing relates two initial TBFs' sign conventions,
-    /// which that mode's coupling element averages.
+    /// which that mode's coupling element averages; or in mode
+    /// [`Coupling::Crude`], whose elements are its own, if `elements` is not
+    /// the default [`Elements::Centroid`].
     pub fn with_elements(mut self, elements: Elements) -> Self {
         if let Elements::Quadrature(n) = elements {
             assert!(
@@ -508,8 +581,12 @@ impl<C: Clone> Basis<C> {
              nothing relates their sign conventions",
             self.tbfs.len()
         );
+        assert!(
+            self.mode != Coupling::Crude || elements == Elements::Centroid,
+            "mode Crude has its own elements: {elements:?} does not apply"
+        );
         self.elements = elements;
-        self.cache = None;
+        self.forget();
         self
     }
 
@@ -573,7 +650,9 @@ impl<C: Clone> Basis<C> {
     /// back over the threshold starts again from its bra. Counted in
     /// [`Record::screened`]; no effect under [`Elements::Quadrature`],
     /// which screens at [`SCREEN`], or [`Elements::Centres`], which makes no
-    /// pair call.
+    /// pair call. In mode [`Coupling::Crude`] the call skipped is the
+    /// overlap's, and the pair's `S`, `H` and `Ṡ` are all 0, as those of two
+    /// functions apart.
     ///
     /// # Panics
     ///
@@ -584,8 +663,32 @@ impl<C: Clone> Basis<C> {
             "a screen of {threshold:e}"
         );
         self.screen = threshold;
-        self.cache = None;
+        self.forget();
         self
+    }
+
+    /// Drops the matrices at the current points, but for the `S` that mode
+    /// `Crude`'s populations read.
+    fn forget(&mut self) {
+        let dropped = self.cache.take();
+        if self.mode == Coupling::Crude
+            && let Some(p) = dropped
+        {
+            self.coupled = Some(p.s);
+        }
+    }
+
+    /// Assembles the matrices at the TBFs' current points, which the next
+    /// step then starts from. In mode [`Coupling::Crude`]
+    /// [`Basis::populations`] and [`Basis::norm`] need it of a basis of
+    /// several TBFs that has not been stepped; the other modes and a basis
+    /// already assembled have nothing to do.
+    pub fn prepare<E: Overlaps<Carried = C>>(&mut self, electronic: &mut E) -> Result<(), Error> {
+        if self.mode == Coupling::Crude && self.cache.is_none() {
+            let backend = &mut Overlapping(electronic);
+            self.cache = Some(self.crude_pieces(backend, End::Now)?);
+        }
+        Ok(())
     }
 
     /// Under [`Elements::Quadrature`], TBF `tbf`'s coupling to `state`
@@ -616,9 +719,13 @@ impl<C: Clone> Basis<C> {
             self.tbfs[0].masses(),
             "the same masses for every TBF"
         );
+        self.forget();
+        if self.mode == Coupling::Crude && self.coupled.is_none() && self.tbfs.len() == 1 {
+            self.coupled = Some(Matrix::identity(1));
+        }
+        self.coupled = self.coupled.take().map(|s| s.grown());
         self.tbfs.push(tbf);
         self.amplitudes.push(Complex64::new(0.0, 0.0));
-        self.cache = None;
     }
 
     /// The TBFs, in the order of the amplitudes.
@@ -642,13 +749,34 @@ impl<C: Clone> Basis<C> {
     }
 
     /// The norm `c† S c`.
+    ///
+    /// # Panics
+    ///
+    /// As [`Basis::populations`].
     pub fn norm(&self) -> f64 {
         self.populations(self.states()).iter().sum::<f64>()
     }
 
-    /// `Σ_{i,j on J} c_i* S_ij c_j` for each state J below `states`, not divided by the norm.
+    /// `Σ_{i,j on J} c_i* S_ij c_j` for each state J below `states`, not
+    /// divided by the norm. In mode [`Coupling::Crude`], where `S` couples the
+    /// states, the Mulliken share `Σ_{i on J} Re c_i* (S c)_i`, which is the
+    /// same sum where it does not; a share can be slightly negative.
+    ///
+    /// # Panics
+    ///
+    /// In mode [`Coupling::Crude`], if `S` of several TBFs has not been
+    /// assembled ([`Basis::prepare`]).
     pub fn populations(&self, states: usize) -> Vec<f64> {
         let mut out = vec![0.0; states];
+        if self.mode == Coupling::Crude {
+            let sc = self.coupled().apply(&self.amplitudes);
+            for ((t, c), x) in self.tbfs.iter().zip(&self.amplitudes).zip(sc) {
+                if t.state() < states {
+                    out[t.state()] += (c.conj() * x).re;
+                }
+            }
+            return out;
+        }
         for (i, ti) in self.tbfs.iter().enumerate() {
             for (j, tj) in self.tbfs.iter().enumerate() {
                 if ti.state() == tj.state() && ti.state() < states {
@@ -660,6 +788,34 @@ impl<C: Clone> Basis<C> {
         out
     }
 
+    /// `S` at the current points, 0 between states but in mode
+    /// [`Coupling::Crude`]; panics as [`Basis::populations`].
+    pub(crate) fn overlap(&self) -> Cow<'_, Matrix> {
+        if self.mode == Coupling::Crude {
+            return self.coupled();
+        }
+        let mut s = Matrix::zeros(self.tbfs.len());
+        for (i, a) in self.tbfs.iter().enumerate() {
+            for (j, b) in self.tbfs.iter().enumerate() {
+                if a.state() == b.state() {
+                    s[(i, j)] = Pair::new(a.gaussian(), b.gaussian()).overlap();
+                }
+            }
+        }
+        Cow::Owned(s)
+    }
+
+    /// Mode `Crude`'s `S` at the current points; one TBF's is 1.
+    fn coupled(&self) -> Cow<'_, Matrix> {
+        let n = self.tbfs.len();
+        let known = self.cache.as_ref().map(|p| &p.s).or(self.coupled.as_ref());
+        match known.filter(|s| s.n == n) {
+            Some(s) => Cow::Borrowed(s),
+            None if n == 1 => Cow::Owned(Matrix::identity(1)),
+            None => panic!("mode Crude: S of {n} TBFs is not assembled (Basis::prepare)"),
+        }
+    }
+
     fn states(&self) -> usize {
         self.tbfs.iter().map(|t| t.state() + 1).max().unwrap_or(0)
     }
@@ -667,7 +823,9 @@ impl<C: Clone> Basis<C> {
     /// One step of `dt`: every TBF moves (`note.md` §4), then `c` advances by
     /// `exp(−i Δt ½ (M_n + M_{n+1})) c` with `M = S⁻¹ (H − i Ṡ)` (§8), or by
     /// [`Basis::with_substeps`]'s substeps, or by [`Basis::with_propagator`]'s
-    /// step. On an error the basis is left as it was.
+    /// step. On an error the basis is left as it was; in mode
+    /// [`Coupling::Crude`] a basis of several TBFs always gives one here,
+    /// and is stepped by [`Basis::step_overlapping`].
     ///
     /// # Panics
     ///
@@ -680,6 +838,23 @@ impl<C: Clone> Basis<C> {
         dt: f64,
     ) -> Result<Step, Error> {
         self.step_named(&mut Unnamed(electronic), dt)
+    }
+
+    /// [`Basis::step`] over a backend with [`Overlaps`], in any mode. In mode
+    /// [`Coupling::Crude`] each pair takes one overlap at the step's end, and
+    /// one at its start where [`Basis::prepare`] or the last step has not
+    /// left it.
+    ///
+    /// # Panics
+    ///
+    /// As [`Basis::step`], and in mode [`Coupling::Crude`] if a TBF does not
+    /// store its coupling to every other state ([`crate::run::couplings`]).
+    pub fn step_overlapping<E: Overlaps<Carried = C>>(
+        &mut self,
+        electronic: &mut E,
+        dt: f64,
+    ) -> Result<Step, Error> {
+        self.step_named(&mut Overlapping(electronic), dt)
     }
 
     /// [`Basis::step`], naming to `electronic` the TBF or the pair each
@@ -790,6 +965,9 @@ impl<C: Clone> Basis<C> {
         dt: f64,
         end: End,
     ) -> Result<Pieces<C>, Error> {
+        if self.mode == Coupling::Crude {
+            return self.crude_pieces(electronic, end);
+        }
         pieces(
             &self.tbfs,
             (self.mode, self.elements, self.screen),
@@ -799,6 +977,72 @@ impl<C: Clone> Basis<C> {
             dt,
             end,
         )
+    }
+
+    /// Mode `Crude`'s matrices at the TBFs' current points
+    /// ([`crude::elements`]): one overlap a pair, named to `electronic` as
+    /// the pair's, unless the screen skips it.
+    fn crude_pieces<E: Electronic<Carried = C> + Named>(
+        &self,
+        electronic: &mut E,
+        end: End,
+    ) -> Result<Pieces<C>, Error> {
+        let n = self.tbfs.len();
+        let (mut s, mut same, mut sdot, mut cross) = (
+            Matrix::zeros(n),
+            Matrix::zeros(n),
+            Matrix::zeros(n),
+            Matrix::zeros(n),
+        );
+        let mut screened = 0;
+        for i in 0..n {
+            for j in i..n {
+                let (ti, tj) = (&self.tbfs[i], &self.tbfs[j]);
+                let (si, sj) = (ti.state(), tj.state());
+                let states = 0..ti.signs().len();
+                // `O` in the two TBFs' conventions: the bra's row, the ket's column.
+                let (row, column): (Vec<f64>, Vec<f64>) = if i == j {
+                    let unit = |k| f64::from(k == si);
+                    states.map(|k| (unit(k), unit(k))).unzip()
+                } else {
+                    let chi = Pair::new(ti.gaussian(), tj.gaussian()).overlap();
+                    if chi.norm() < self.screen {
+                        screened += 1;
+                        continue;
+                    }
+                    electronic.name(Some(Scope::Pair(i, j, end)));
+                    let o = electronic.between(ti.carried(), tj.carried());
+                    electronic.name(None);
+                    let o = o?;
+                    let (a, b) = (ti.signs(), tj.signs());
+                    states
+                        .map(|k| (a[si] * o[si][k] * b[k], a[k] * o[k][sj] * b[sj]))
+                        .unzip()
+                };
+                let (bra, ket, m) = (Expansion::of(ti), Expansion::of(tj), ti.masses());
+                let e = crude::elements(bra, ket, &row, &column, m, &tj.motion());
+                let h = if si == sj { &mut same } else { &mut cross };
+                (s[(i, j)], h[(i, j)], sdot[(i, j)]) = (e.s, e.h, e.sdot);
+                if i != j {
+                    // S and H are Hermitian; Ṡ is not.
+                    (s[(j, i)], h[(j, i)]) = (e.s.conj(), e.h.conj());
+                    let back = crude::elements(ket, bra, &column, &row, m, &ti.motion());
+                    sdot[(j, i)] = back.sdot;
+                }
+            }
+        }
+        let smallest = smallest_eigenvalue(&s);
+        Ok(Pieces {
+            s,
+            same,
+            sdot,
+            cross,
+            smallest,
+            largest_coupling: 0.0,
+            quad: None,
+            centroids: Centroids::new(),
+            screened,
+        })
     }
 
     /// Per TBF, the step's `τ̄_IJ` for every pair of states.
@@ -975,6 +1219,11 @@ impl Step {
     }
 }
 
+/// [`pieces`] and [`quadrature_pieces`] are not called in mode `Crude`.
+fn crude_elsewhere() -> ! {
+    unreachable!("mode Crude is assembled by Basis::crude_pieces")
+}
+
 /// The step-independent parts of `S`, `H` and `Ṡ` at the TBFs' current
 /// points, by `(mode, elements, screen)`; under quadrature, `previous` is
 /// the step's start, whose node paths the end continues.
@@ -1114,6 +1363,7 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
                         cross[(a, b)] = -dw;
                     }
                 }
+                Coupling::Crude => crude_elsewhere(),
                 Coupling::Overlap => {
                     for &(a, b) in orders {
                         cross[(a, b)] = Pair::new(tbfs[a].gaussian(), tbfs[b].gaussian()).overlap();
@@ -1372,6 +1622,7 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
             gradients: vec![],
             couplings: match mode {
                 Coupling::Vector => others.iter().map(|&j| (st, j)).collect(),
+                Coupling::Crude => crude_elsewhere(),
                 Coupling::Overlap => vec![],
             },
             overlap: true,
@@ -1381,6 +1632,7 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
         // `Overlap` follows each node's path, whose step overlap it needs.
         let continued = match mode {
             Coupling::Vector => None,
+            Coupling::Crude => crude_elsewhere(),
             Coupling::Overlap => previous_path(&key),
         };
         let evaluated = evaluate_nodes(electronic, t, &nodes, &want, continued)?;
@@ -1400,6 +1652,7 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
                         });
                         Some(v.norm())
                     }
+                    Coupling::Crude => crude_elsewhere(),
                     Coupling::Overlap => evaluated.steps.as_ref().map(|u| {
                         nodes
                             .weights
@@ -1504,6 +1757,7 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
                             by_nodes = true;
                         }
                     }
+                    Coupling::Crude => crude_elsewhere(),
                     Coupling::Overlap => {
                         let want = Want {
                             overlap: true,
@@ -1547,6 +1801,7 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
                         cross[(a, b)] = -dw;
                     }
                 }
+                Coupling::Crude => crude_elsewhere(),
                 Coupling::Overlap => {
                     for (a, b) in [(i, j), (j, i)] {
                         cross[(a, b)] = Pair::new(tbfs[a].gaussian(), tbfs[b].gaussian()).overlap();
@@ -1808,11 +2063,12 @@ fn smallest_eigenvalue(s: &Matrix) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::electronic::{Eigenvectors, Signs, Surrogate};
     use crate::gaussian::Gaussian;
     use crate::model::{Cut, Diabatic};
+    use crate::run::{Counted, Evaluations};
     use rand::{RngExt, SeedableRng};
     use rand_chacha::ChaCha8Rng;
 
@@ -2075,6 +2331,251 @@ mod tests {
         }
         assert!(basis.record().smallest_eigenvalue < 0.1);
         (worst, estimate)
+    }
+
+    /// Mode `Crude` on the wide cut from t = 0: a TBF for each `(state, x)` of
+    /// `at` at P = 20, each placed alone, so that no two share a sign
+    /// convention, their amplitudes `amplitudes` on the model's own
+    /// continuous states whatever signs the backend drew.
+    pub(crate) fn crude(
+        signs: Signs,
+        at: &[(usize, f64)],
+        amplitudes: &[Complex64],
+    ) -> (Counted<Surrogate<Cut>>, Basis<Eigenvectors>) {
+        let mut s = Counted::new(Surrogate::new(Cut::WIDE, signs));
+        let m = [Cut::WIDE.mass()];
+        let (mut tbfs, mut c) = (vec![], vec![]);
+        for (&(state, x), a) in at.iter().zip(amplitudes) {
+            let pairs = crate::run::couplings(state, 2, Coupling::Crude);
+            let t = Tbf::new(&mut s, gaussian(x, 20.0), state, &m, pairs).unwrap();
+            let own = crate::model::diagonalize(&Cut::WIDE.w(&[x])).1;
+            c.push(a * (own[0][state] * t.carried().0[0][state]).signum());
+            tbfs.push(t);
+        }
+        (s, Basis::new(tbfs, c, Coupling::Crude))
+    }
+
+    /// Two TBFs on the upper state and one on the lower, all overlapping, close
+    /// enough to the spike (half width 0.5 bohr) to reach it before the
+    /// surfaces have parted their momenta, 0.02 a.u. an a.u. of time.
+    pub(crate) const THREE: [(usize, f64); 3] = [(UPPER, -1.2), (LOWER, -1.0), (UPPER, -0.8)];
+    pub(crate) const AMPLITUDES: [Complex64; 3] = [
+        Complex64::new(0.8, 0.0),
+        Complex64::new(0.0, 0.6),
+        Complex64::new(-0.3, 0.1),
+    ];
+
+    /// `S`, `H` and `Ṡ` between `i` and `j` integrated in the cut's diabatic
+    /// basis, where a linear `W`'s integral is `W(0) S^χ + W' ⟨x⟩`, and a
+    /// state moves as its mixing angle does: `v̇ = θ' ẋ (−v_1, v_0)` for
+    /// either state, `θ = ½ atan2(λb, κx)`.
+    fn closed(i: &Tbf<Eigenvectors>, j: &Tbf<Eigenvectors>) -> [Complex64; 3] {
+        let cut = Cut::WIDE;
+        let pair = Pair::new(i.gaussian(), j.gaussian());
+        let (chi, x) = (pair.overlap(), pair.position()[0]);
+        let vector = |t: &Tbf<Eigenvectors>| {
+            [0, 1].map(|a| t.signs()[t.state()] * t.carried().0[a][t.state()])
+        };
+        let (u, v) = (vector(i), vector(j));
+        let (w0, w1) = (cut.w(&[0.0]), cut.grad_w(&[0.0])[0]);
+        let (z, c) = (
+            cut.cone.kappa * j.gaussian().centre[0],
+            cut.cone.lambda * cut.b,
+        );
+        let turning = -0.5 * cut.cone.kappa * c / (z * z + c * c) * j.motion().velocity[0];
+        let dot = u[0] * v[0] + u[1] * v[1];
+        let mut h = dot * pair.kinetic(&[cut.mass()]);
+        for a in 0..2 {
+            for b in 0..2 {
+                h += u[a] * v[b] * (w0[a][b] * chi + w1[a][b] * x);
+            }
+        }
+        let rate = turning * (u[1] * v[0] - u[0] * v[1]);
+        let sdot = dot * pair.time_derivative(&j.motion()) + rate * chi;
+        [dot * chi, h, sdot]
+    }
+
+    /// The cut's `W` is linear, so in mode `Crude` every element at both ends
+    /// of every step of the passage, `Ṡ`'s among them, is the closed-form
+    /// integral ([`closed`]) within 1e-12 (#6220; rounding, the elements of
+    /// order 0.1 and `S`'s of 1), the backend's signs random. Each TBF makes
+    /// one evaluation a step and each pair one overlap a step's end, the
+    /// first start's among them: no centroid is evaluated.
+    #[test]
+    fn crude_elements_are_exact_on_the_cut() {
+        const STEPS: usize = 400;
+        for at in [&THREE[..2], &THREE] {
+            let (mut s, mut basis) = crude(Signs::Seeded(6220), at, &AMPLITUDES);
+            let n = at.len();
+            let mut worst = 0.0_f64;
+            for _ in 0..STEPS {
+                let before = basis.tbfs().to_vec();
+                let step = basis.step_overlapping(&mut s, 2.0).unwrap();
+                for (m, tbfs) in [(&step.start, &before[..]), (&step.end, basis.tbfs())] {
+                    for (i, j) in (0..n).flat_map(|i| (0..n).map(move |j| (i, j))) {
+                        let made = [m.s[(i, j)], m.h[(i, j)], m.sdot[(i, j)]];
+                        for (x, y) in made.iter().zip(closed(&tbfs[i], &tbfs[j])) {
+                            worst = worst.max((x - y).norm());
+                        }
+                    }
+                }
+            }
+            println!("{n} TBFs: worst {worst:e}, {:?}", s.count);
+            assert!(worst <= 1e-12, "{worst:e}");
+            let pairs = n * (n - 1) / 2;
+            let count = Evaluations {
+                total: n * (STEPS + 1),
+                coupling: n * (STEPS + 1),
+                overlaps: pairs * (STEPS + 1),
+            };
+            assert_eq!(s.count, count);
+        }
+    }
+
+    /// Mode `Crude`'s norm through the passage: under the midpoint exponential
+    /// its drift is within the sum of [`Step::drift_bound`] and falls by 4
+    /// when Δt halves (within 10%, as [`norm_drift_is_within_the_integrators_estimate`]);
+    /// under the orthonormal step it is rounding, the 1e-12 over 160 steps of
+    /// [`the_orthonormal_step_is_second_order_and_unitary`] here over 400, so
+    /// `dS/dt = Ṡ + Ṡ†` is all either needs of the coupled `S`.
+    #[test]
+    fn crude_norm_drift_is_the_integrators() {
+        let passage = |dt: f64, propagator| {
+            let (mut s, basis) = crude(Signs::Seeded(6221), &THREE, &AMPLITUDES);
+            let mut basis = basis.with_propagator(propagator);
+            basis.prepare(&mut s).unwrap();
+            let n0 = basis.norm();
+            let (mut drift, mut bound, mut previous) = (0.0_f64, 0.0, None);
+            for _ in 0..(800.0 / dt) as usize {
+                let c2 = basis.amplitudes().iter().map(|x| x.norm_sqr()).sum();
+                let step = basis.step_overlapping(&mut s, dt).unwrap();
+                let (local, m0) = step.drift_bound(previous.as_ref(), c2, dt);
+                bound += local;
+                previous = Some(m0);
+                drift = drift.max((basis.norm() - n0).abs());
+            }
+            (drift, bound)
+        };
+        let drifts = [2.0, 1.0, 0.5].map(|dt| {
+            let (drift, bound) = passage(dt, Propagator::Midpoint);
+            println!("Δt = {dt}: drift {drift:e}, bound {bound:e}");
+            assert!(drift <= bound, "{drift:e} against {bound:e}");
+            drift
+        });
+        for w in drifts.windows(2) {
+            let ratio = w[0] / w[1];
+            assert!((ratio - 4.0).abs() <= 0.4, "order: ratio {ratio}");
+        }
+        let (drift, _) = passage(2.0, Propagator::Orthonormal { cut: 1e-8 });
+        println!("orthonormal: drift {drift:e}");
+        assert!(drift <= 2.5e-12, "{drift:e}");
+    }
+
+    /// Mode `Crude`'s populations through the passage do not depend on the
+    /// signs the backend draws at each call, within 1e-12 (#6220), the
+    /// initial TBFs sharing no convention.
+    #[test]
+    fn crude_populations_do_not_see_the_signs() {
+        let go = |signs| {
+            let (mut s, mut basis) = crude(signs, &THREE, &AMPLITUDES);
+            (0..400)
+                .map(|_| {
+                    basis.step_overlapping(&mut s, 2.0).unwrap();
+                    basis.populations(2)
+                })
+                .collect::<Vec<_>>()
+        };
+        let plain = go(Signs::Off);
+        let lower = || plain.iter().map(|p| p[LOWER]);
+        let (least, most) = (
+            lower().fold(f64::MAX, f64::min),
+            lower().fold(f64::MIN, f64::max),
+        );
+        println!("lower population between {least:.4} and {most:.4}");
+        assert!(most - least > 0.05, "a passage moves the populations");
+        for seed in 0..4 {
+            let mut worst = 0.0_f64;
+            for (a, b) in plain
+                .iter()
+                .flatten()
+                .zip(go(Signs::Seeded(seed)).iter().flatten())
+            {
+                worst = worst.max((a - b).abs());
+            }
+            println!("seed {seed}: apart by {worst:e}");
+            assert!(worst <= 1e-12, "{worst:e}");
+        }
+    }
+
+    /// Mode `Crude`'s screen: a pair under it makes no overlap call and its
+    /// elements are 0, a pair over it is the unscreened one, and the count is
+    /// recorded.
+    #[test]
+    fn the_crude_screen_skips_the_overlap() {
+        let far = [(UPPER, -4.0), (LOWER, -3.8), (UPPER, 4.0)];
+        let step = |screen| {
+            let (mut s, basis) = crude(Signs::Off, &far, &AMPLITUDES);
+            let mut basis = basis.with_screen(screen);
+            let step = basis.step_overlapping(&mut s, 2.0).unwrap();
+            (step, s.count.overlaps, basis.record().screened)
+        };
+        let (all, calls, none) = step(0.0);
+        assert_eq!((calls, none), (6, 0));
+        let (near, calls, screened) = step(CENTROID_SCREEN);
+        assert_eq!((calls, screened), (2, 2));
+        for (a, b) in [(&all.start, &near.start), (&all.end, &near.end)] {
+            for (x, y) in [(&a.s, &b.s), (&a.h, &b.h), (&a.sdot, &b.sdot)] {
+                assert_eq!((x[(0, 1)], x[(1, 0)]), (y[(0, 1)], y[(1, 0)]));
+                assert_eq!(y[(0, 2)].norm() + y[(2, 1)].norm(), 0.0);
+                assert!(x[(0, 2)].norm() > 0.0);
+            }
+        }
+    }
+
+    /// Mode `Crude` over a backend whose overlaps the step cannot reach, a
+    /// basis of several TBFs: refused by name, the basis as it was. A TBF
+    /// added with no amplitude leaves the norm and the populations, and
+    /// [`Basis::prepare`] saves the next step its start's overlaps.
+    #[test]
+    fn crude_needs_the_overlaps_and_keeps_its_populations() {
+        let (mut s, mut basis) = crude(Signs::Seeded(6222), &THREE, &AMPLITUDES);
+        let e = basis.step(&mut s, 2.0).unwrap_err().to_string();
+        assert!(e.contains("mode Crude needs the overlap"), "{e}");
+        assert_eq!(basis.tbfs()[0].gaussian().centre, vec![-1.2]);
+        basis.prepare(&mut s).unwrap();
+        let before = (basis.norm(), basis.populations(2));
+        assert!((before.1.iter().sum::<f64>() - before.0).abs() < 1e-15);
+        // Mulliken: Re c_i* (S c)_i, against the closed-form S.
+        let mut lower = 0.0;
+        for (j, c) in basis.amplitudes().iter().enumerate() {
+            let x = closed(&basis.tbfs()[1], &basis.tbfs()[j])[0];
+            lower += (basis.amplitudes()[1].conj() * x * c).re;
+        }
+        assert!((lower - before.1[LOWER]).abs() < 1e-14);
+        basis.step_overlapping(&mut s, 2.0).unwrap();
+        assert_eq!(s.count.overlaps, 6);
+        let before = (basis.norm(), basis.populations(2));
+        basis.add(basis.tbfs()[0].clone().with_momentum(vec![22.0]));
+        assert_eq!((basis.norm(), basis.populations(2)), before);
+        basis.prepare(&mut s).unwrap();
+        assert_eq!(s.count.overlaps, 12);
+        assert!((basis.norm() - before.0).abs() < 1e-15);
+
+        // One TBF needs no assembly, nor does it with a child just added.
+        let (_, mut one) = crude(Signs::Off, &THREE[..1], &AMPLITUDES);
+        let norm = one.norm();
+        assert!((norm - 0.64).abs() < 1e-15);
+        one.add(one.tbfs()[0].clone().with_momentum(vec![22.0]));
+        assert_eq!(one.norm(), norm);
+    }
+
+    /// Mode `Crude`'s elements are its own: any [`Elements`] but the default
+    /// is refused by name.
+    #[test]
+    #[should_panic(expected = "mode Crude has its own elements: Centres does not apply")]
+    fn crude_refuses_other_elements() {
+        let (_, basis) = crude(Signs::Off, &THREE, &AMPLITUDES);
+        let _ = basis.with_elements(Elements::Centres);
     }
 
     /// The norm with a non-trivial `S`, at Δt = 2 and 1: within the

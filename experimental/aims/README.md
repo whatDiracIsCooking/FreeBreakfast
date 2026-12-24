@@ -420,6 +420,39 @@ function, and a direction that goes under the cut and comes back, the norm
 falling by what is recorded alone. Rerun with
 `cargo test --release --locked --lib -- --nocapture orthonormal duplicated under_the_cut propagators`.
 
+## The crude elements (`Coupling::Crude`, #6220)
+
+The third coupling mode, `note.md` sections 1 and 3 here: every pair element
+from what its two TBFs hold at their own centres (energies, own gradient,
+couplings to every other state) and one state overlap between them,
+`electronic::Overlaps::between`. No centroid is evaluated. `S` couples the
+states, so the populations are Mulliken shares, and no two TBFs need a
+shared sign convention.
+
+- `Basis::step_overlapping` steps it, over a backend with `Overlaps`; it
+  steps the other modes too. `Basis::step`, which takes any `Electronic`,
+  refuses the mode for a basis of several TBFs.
+- `Basis::prepare` assembles the first point, which the norm and the
+  populations of several initial TBFs need; its overlaps are the first
+  step's.
+- `Basis::with_screen` skips a pair's overlap call. Any `Elements` but the
+  default is refused, and `run` refuses the mode until #6232.
+
+Three TBFs on the wide cut (`basis::tests::THREE`), two on the upper state,
+t = 800 at Δt = 2, every state's sign random at each call (2026-12-24):
+
+| | |
+|---|---|
+| evaluations a TBF, a step | 1 |
+| overlaps a pair, a step's end | 1 |
+| largest error of an element of `S`, `H` or `Ṡ` against the closed-form integral | 2.2e-16 |
+| populations, random signs against none | equal |
+| norm drift, `Propagator::Midpoint`, Δt = 2, 1, 0.5 | 1.3e-4, 3.2e-5, 8.1e-6 |
+| its bound, `Step::drift_bound` | 1.6e-2, 4.0e-3, 1.0e-3 |
+| norm drift, `Propagator::Orthonormal`, cut 1e-8, Δt = 2 | 9.3e-13 |
+
+Rerun with `cargo test --release --locked --lib -- --nocapture crude`.
+
 ## What the amplitude step costs (`cone --substeps n`, #5427)
 
 `cargo run --release --locked --bin cone -- --substeps n` runs, in place

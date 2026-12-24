@@ -125,9 +125,10 @@ pub enum Refusal {
 
 /// `Λ_IJ` of `tbf` (on I) towards `state` J at its current point
 /// (`note.md` §9): `|τ̄_IJ|` over the step that ended there in mode
-/// [`Coupling::Overlap`] and `|Σ_k d_IJ,k P_k/m_k|` in mode [`Coupling::Vector`].
+/// [`Coupling::Overlap`] and `|Σ_k d_IJ,k P_k/m_k|` in modes
+/// [`Coupling::Vector`] and [`Coupling::Crude`].
 /// `None` where the point does not carry it: in mode `Overlap` a point with
-/// no step behind it, in mode `Vector` a TBF that does not store `d_IJ`.
+/// no step behind it, in the others a TBF that does not store `d_IJ`.
 pub fn strength<C>(tbf: &Tbf<C>, state: usize, mode: Coupling, dt: f64) -> Option<f64> {
     let i = tbf.state();
     match mode {
@@ -135,7 +136,7 @@ pub fn strength<C>(tbf: &Tbf<C>, state: usize, mode: Coupling, dt: f64) -> Optio
             let u = tbf.point().overlap.as_ref()?;
             Some(npi(u, i, state, dt).abs())
         }
-        Coupling::Vector => {
+        Coupling::Vector | Coupling::Crude => {
             let d = tbf.point().coupling(i, state)?;
             let dv: f64 = d
                 .iter()
