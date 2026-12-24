@@ -1,6 +1,6 @@
 # equations — the triples of closed-shell CCSDT, T1-dressed and density-fitted
 
-What `src/dense.rs` evaluates (#6237) and every TNO-basis module is checked
+What `src/dense.rs` evaluates (#6237, #6242) and every TNO-basis module is checked
 against. The notation, the dressing and the singles' and doubles' own
 equations are `../../ccsd/notes/equations.md`'s. Orbitals are orthonormal and
 otherwise arbitrary: i to o occupied, a to h virtual, and no Fock block is
@@ -105,6 +105,60 @@ and `hh`, and one ½ of the ¼, undo what `S` counts twice: `t_ijk^dbc` and
 Each term is covariant under separate rotations of the occupied and of the
 virtual orbitals.
 
+## The triples in the singles and doubles residuals
+
+**`feedback`** (`dense::feedback`, #6242) is added to ccsd's two residuals.
+PySCF's `r1r2_add_t3_`; each line is a function.
+
+    x̂^abc = 4 x^abc + x^bca + x^cab − 2 x^bac − 2 x^cba − 2 x^acb
+
+    feedback_singles    R_i^a   += ½ Σ_jkbc (jb|kc) t̂_ijk^abc
+    feedback_fock       R_ij^ab += P[ ½ Σ_kc F̃_kc t̃_kij^cab ]
+    feedback_particle   R_ij^ab += P[ Σ_kcd (bc|kd)~ t̃_kij^dac ]
+    feedback_hole       R_ij^ab += −P[ Σ_klc (kj|lc)~ t̃_lik^cab ]
+
+`x̂` is `dense::fully_spin_summed`, PySCF's "P3_422". It is one combination
+whichever pair comes first, so `t̂_kij^cab = t̂_ijk^abc`, and it is zero for a
+totally symmetric x. `P` adds the same with (a, i) and (b, j) exchanged, and
+every function returns its term with `P` applied. The bracket of
+`feedback_fock` is its own partner, so that term is `Σ_kc F̃_kc t̃_kij^cab`.
+
+The energy is ccsd's expression at the CCSDT singles and doubles; the triples
+have no term of their own in it.
+
+## The (T0) energy
+
+`dense::t0_energy`, over **undressed** integrals and given singles and
+doubles. The virtual Fock block is made diagonal first, so the result does
+not depend on the virtuals passed in; the off-diagonal `F_ij` are left out.
+
+    W_ijk^abc = Π S[ Σ_d (ad|bj) t_ik^dc − Σ_l (ai|lj) t_lk^bc ]
+    V_ijk^abc = (ai|bj) t_k^c + (ai|ck) t_j^b + (bj|ck) t_i^a
+    Δ_ijk^abc = F_aa + F_bb + F_cc − F_ii − F_jj − F_kk
+    t_ijk^abc = −W_ijk^abc / Δ_ijk^abc
+
+    E_ijk = (2 − δ_ij − δ_jk) Σ_abc t_ijk^abc Ẑ_ijk^abc,   Z = W + V,   i ≤ j ≤ k
+    E_T0  = Σ_{i ≤ j ≤ k} E_ijk
+
+`W` is the two source terms with neither the dressing nor any T2 · T2 part.
+`V` enters the energy and not the amplitudes. The weight counts the orders of
+ijk: over all ordered triples the factor is ⅓, and a triple has six orders,
+or three when two of its orbitals are the same. For i = j = k, `W` is zero.
+As the hat drops a totally symmetric part, `E_ijk` is the same with or
+without `Π` on `W`; `t` is not.
+
+In canonical orbitals `E_T0` is the standard (T) (PySCF's `ccsd_t_slow.py`,
+whose loop over a ≥ b ≥ c this rewrites over i ≤ j ≤ k). Its Fock term
+`F_kc t_ij^ab` is left out, being zero over the SCF's orbitals.
+
+## The solver
+
+`dense::solve`: ccsd's Jacobi updates and DIIS over the last 8, on all three
+amplitudes together, with `t_ijk^abc −= R_ijk^abc / Δ_ijk^abc`. It starts from
+the converged CCSD amplitudes and no triples, and it stops on the norm of all
+three residuals over every ordered pair and triple. DIIS holds, and weighs,
+the triples i ≤ j ≤ k alone, for memory.
+
 ## The code
 
 A contraction is one matrix product, with its index letters written out:
@@ -128,3 +182,20 @@ to 1.8e-2 (`source_hole`), so the first check sees each of them. It sees only
 their sum: once, by hand, each term was also compared with PySCF's own
 functions run on that term's intermediates alone, on `h2o` at random
 amplitudes and a random Fock matrix, and agreed to 8e-16 relative.
+
+`tests/dense_solve.rs`:
+
+| Check | Error | Bar |
+|---|---|---|
+| `h2o`'s R1, R2, R3 at the golden amplitudes, max norm | 1.2e-12, 3.6e-11, 6.7e-12 | 1e-7 |
+| E(CCSDT), `h2o`, canonical / LMOs (Eh) | 5.3e-12 / 1.1e-11 | 1e-8 |
+| E(CCSDT), `h2o_dimer`, canonical / LMOs (Eh) | 1.1e-10 / 6.3e-11 | 1e-8 |
+| E((T)), `h2o` / `h2o_dimer`, canonical (Eh) | 3.5e-11 / 1.8e-11 | 1e-8 |
+| a triple's (T0) energy in rotated virtuals, relative | 1.8e-15 | 1e-10 |
+| T3 held at zero against ccsd's solve (Eh) | 0 | 1e-9 |
+
+The solve takes 16 and 20 updates for `h2o`, 17 and 20 for `h2o_dimer`
+(canonical, LMOs). The dimer's takes about 4 minutes of user time and 2.1 GB,
+on two threads of the 4-core cloud box, so only its LMO case runs by default.
+At the golden amplitudes the feedback terms' largest elements are 1.7e-3
+(`singles`), 5.4e-6 (`fock`), 2.3e-3 (`particle`) and 2.3e-3 (`hole`).

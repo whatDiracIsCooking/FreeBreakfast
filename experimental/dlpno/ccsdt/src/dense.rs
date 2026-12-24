@@ -13,6 +13,11 @@
 //!   **[`assembled`]**: summed over the six simultaneous permutations of
 //!   (a, i), (b, j), (c, k), and less its totally symmetric part. The seven
 //!   add up to [`triples_residual`];
+//! - [`feedback_singles`], [`feedback_fock`], [`feedback_particle`],
+//!   [`feedback_hole`]: what the triples add to ccsd's two residuals, from
+//!   dressed integrals too, and [`feedback`], their sum;
+//! - [`t0_energy`]: the semicanonical (T0) energy, triple by triple;
+//! - [`residuals`], [`solve`]: assembled over **undressed** integrals;
 //! - [`assembled`], [`symmetrized`], [`remove_symmetric`] and
 //!   [`spin_summed`]: those steps on their own. The last two take one
 //!   triple's `v × v × v` block as well as all of them.
@@ -22,8 +27,10 @@
 
 use contracts::debug_requires;
 use fb_core::eq;
-use fb_dlpno_ccsd::dense::{Amplitudes, Block, Integrals};
-use fb_dlpno_ccsd::linalg::{add, par_matmul, transposed};
+use fb_core::error_handling::{Error, Result};
+use fb_dlpno_ccsd::dense::{self as ccsd, Amplitudes, Block, Integrals};
+use fb_dlpno_ccsd::linalg::{add, eigh, par_matmul, transposed};
+use fb_dlpno_mp2::residual::extrapolate;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 use rayon::prelude::*;
@@ -59,10 +66,22 @@ impl Triples {
     #[must_use]
     pub fn from_golden(o: usize, v: usize, t3: &[f64]) -> Triples {
         let vvv = v.pow(3);
-        let blocks = transposed(t3, (t3.len() / vvv.max(1), vvv));
+        Triples::from_sorted(o, v, &transposed(t3, (t3.len() / vvv.max(1), vvv)))
+    }
+
+    /// The blocks of i ≤ j ≤ k alone, in the order of
+    /// [`crate::goldens::triple_index`].
+    fn sorted(&self) -> Vec<f64> {
+        sorted_triples(self.o)
+            .flat_map(|[i, j, k]| self.block(i, j, k).iter().copied())
+            .collect()
+    }
+
+    /// Every ordered triple from [`Triples::sorted`]'s blocks.
+    fn from_sorted(o: usize, v: usize, blocks: &[f64]) -> Triples {
+        let vvv = v.pow(3);
         let mut out = Triples::zeros(o, v);
-        let sorted = (0..o).flat_map(|i| (i..o).flat_map(move |j| (j..o).map(move |k| [i, j, k])));
-        for ([i, j, k], block) in sorted.zip(blocks.chunks_exact(vvv.max(1))) {
+        for ([i, j, k], block) in sorted_triples(o).zip(blocks.chunks_exact(vvv.max(1))) {
             for c in 0..v {
                 for b in 0..v {
                     for a in 0..v {
@@ -107,6 +126,11 @@ impl Triples {
         }
         Triples { t3: x, ..*self }
     }
+}
+
+/// The triples i ≤ j ≤ k of `o` orbitals, k fastest.
+fn sorted_triples(o: usize) -> impl Iterator<Item = [usize; 3]> {
+    (0..o).flat_map(move |i| (i..o).flat_map(move |j| (j..o).map(move |k| [i, j, k])))
 }
 
 /// Seeded random amplitudes with elements of the order of `scale`:
@@ -337,6 +361,12 @@ fn block_of(label: char) -> Block {
     if label < 'i' { Block::Vir } else { Block::Occ }
 }
 
+/// `(pq|rs)` of the four labels `pqrs`.
+fn eri(d: &Integrals, labels: &str) -> Vec<f64> {
+    let mut blocks = labels.chars().map(block_of);
+    d.four_index(std::array::from_fn(|_| blocks.next().unwrap_or(Block::Occ)))
+}
+
 /// What every term reads: dressed integrals by label, the doubles as `t_ij^ab`
 /// = `"abij"` and `u = 2 t_ij^ab − t_ij^ba`.
 struct Terms<'a> {
@@ -356,11 +386,9 @@ impl<'a> Terms<'a> {
         Terms { d, t, u, l }
     }
 
-    /// `(pq|rs)~` of the labels `pqrs`.
+    /// [`eri`] of the integrals.
     fn eri(&self, labels: &str) -> Vec<f64> {
-        let mut blocks = labels.chars().map(block_of);
-        let four = std::array::from_fn(|_| blocks.next().unwrap_or(Block::Occ));
-        self.d.four_index(four)
+        eri(self.d, labels)
     }
 
     /// `x += scale Σ (integral) (amplitude)`, `x` of the labels `out`.
@@ -369,38 +397,43 @@ impl<'a> Terms<'a> {
         add(x, scale, &term);
     }
 
-    /// `scale Σ a b` as `out`, a raw contribution.
-    fn raw(&self, scale: f64, a: (&str, &[f64]), b: (&str, &[f64])) -> Triples {
-        let mut t3 = self.l.contract(a, b, "abcijk");
-        t3.par_iter_mut().for_each(|x| *x *= scale);
-        Triples {
-            o: self.d.o,
-            v: self.d.v,
-            t3,
-        }
+    /// The sum of raw contributions that `terms` adds to, [`assembled`].
+    fn assembled(&self, terms: impl FnOnce(&Self, &mut Triples)) -> Triples {
+        let mut raw = Triples::zeros(self.d.o, self.d.v);
+        terms(self, &mut raw);
+        assembled(&raw)
+    }
+
+    /// `raw += scale Σ a b`.
+    fn raw(&self, raw: &mut Triples, scale: f64, a: (&str, &[f64]), b: (&str, &[f64])) {
+        let term = self.l.contract(a, b, "abcijk");
+        raw.t3
+            .par_iter_mut()
+            .zip(&term)
+            .for_each(|(x, y)| *x += scale * y);
     }
 
     /// `Σ_d W^ab_dj t_ik^dc` of a particle intermediate, labels `abdj`.
-    fn over_particle(&self, w: &[f64]) -> Triples {
-        self.raw(1.0, ("abdj", w), ("dcik", self.t))
+    fn over_particle(&self, raw: &mut Triples, w: &[f64]) {
+        self.raw(raw, 1.0, ("abdj", w), ("dcik", self.t));
     }
 
     /// `−Σ_l W^al_ij t_lk^bc` of a hole intermediate, labels `alij`.
-    fn over_hole(&self, w: &[f64]) -> Triples {
-        self.raw(-1.0, ("alij", w), ("bclk", self.t))
+    fn over_hole(&self, raw: &mut Triples, w: &[f64]) {
+        self.raw(raw, -1.0, ("alij", w), ("bclk", self.t));
     }
 
-    fn source_particle(&self) -> Triples {
+    fn source_particle(&self, raw: &mut Triples) {
         let (t, u) = (self.t, &self.u);
         let mut w = self.l.permuted("adbj", &self.eri("adbj"), "abdj");
         self.add(&mut w, "abdj", 1.0, "lead", ("eblj", u));
         self.add(&mut w, "abdj", -1.0, "ldae", ("eblj", t));
         self.add(&mut w, "abdj", -1.0, "ldbe", ("eajl", t));
         self.add(&mut w, "abdj", 1.0, "ldmj", ("ablm", t));
-        self.over_particle(&w)
+        self.over_particle(raw, &w);
     }
 
-    fn source_hole(&self) -> Triples {
+    fn source_hole(&self, raw: &mut Triples) {
         let (t, u, l) = (self.t, &self.u, self.l);
         let mut w = l.permuted("ailj", &self.eri("ailj"), "alij");
         let f = self.d.fock_block(Block::Occ, Block::Vir);
@@ -409,33 +442,31 @@ impl<'a> Terms<'a> {
         self.add(&mut w, "alij", -1.0, "mjld", ("dami", t));
         self.add(&mut w, "alij", -1.0, "mild", ("dajm", t));
         self.add(&mut w, "alij", 1.0, "adle", ("deij", t));
-        self.over_hole(&w)
+        self.over_hole(raw, &w);
     }
 
-    fn fock(&self, t3: &Triples) -> Triples {
+    fn fock(&self, t3: &Triples, raw: &mut Triples) {
         let mut a = self.d.fock_block(Block::Vir, Block::Vir);
         self.add(&mut a, "ad", -1.0, "lekd", ("aekl", &self.u));
         let mut g = self.d.fock_block(Block::Occ, Block::Occ);
         self.add(&mut g, "li", 1.0, "ldkc", ("cdki", &self.u));
-        let mut out = self.raw(0.5, ("ad", &a), ("dbcijk", &t3.t3));
-        let hole = self.raw(-0.5, ("li", &g), ("abcljk", &t3.t3));
-        add(&mut out.t3, 1.0, &hole.t3);
-        out
+        self.raw(raw, 0.5, ("ad", &a), ("dbcijk", &t3.t3));
+        self.raw(raw, -0.5, ("li", &g), ("abcljk", &t3.t3));
     }
 
-    fn pp(&self, t3: &Triples) -> Triples {
+    fn pp(&self, t3: &Triples, raw: &mut Triples) {
         let mut w = self.l.permuted("adbe", &self.eri("adbe"), "abde");
         self.add(&mut w, "abde", 1.0, "ldme", ("ablm", self.t));
-        self.raw(0.5, ("abde", &w), ("decijk", &t3.t3))
+        self.raw(raw, 0.5, ("abde", &w), ("decijk", &t3.t3));
     }
 
-    fn hh(&self, t3: &Triples) -> Triples {
+    fn hh(&self, t3: &Triples, raw: &mut Triples) {
         let mut w = self.l.permuted("limj", &self.eri("limj"), "lmij");
         self.add(&mut w, "lmij", 1.0, "ldme", ("deij", self.t));
-        self.raw(0.5, ("lmij", &w), ("abclmk", &t3.t3))
+        self.raw(raw, 0.5, ("lmij", &w), ("abclmk", &t3.t3));
     }
 
-    fn ring(&self, t3: &Triples) -> Triples {
+    fn ring(&self, t3: &Triples, raw: &mut Triples) {
         let l = self.l;
         let coulomb = l.permuted("liad", &self.eri("liad"), "ladi");
         let mut x = l.permuted("ldai", &self.eri("ldai"), "ladi");
@@ -447,25 +478,21 @@ impl<'a> Terms<'a> {
         let mut y = coulomb;
         self.add(&mut y, "ladi", -1.0, "mdle", ("eaim", self.t));
         let tilde = spin_summed(&t3.t3, t3.v);
-        let mut out = self.raw(0.25, ("ladi", &x), ("dbcljk", &tilde));
+        self.raw(raw, 0.25, ("ladi", &x), ("dbcljk", &tilde));
         drop(tilde);
-        let same = self.raw(-0.5, ("ladi", &y), ("dbcjlk", &t3.t3));
-        add(&mut out.t3, 1.0, &same.t3);
-        let crossed = self.raw(-1.0, ("lbdi", &y), ("dacjlk", &t3.t3));
-        add(&mut out.t3, 1.0, &crossed.t3);
-        out
+        self.raw(raw, -0.5, ("ladi", &y), ("dbcjlk", &t3.t3));
+        self.raw(raw, -1.0, ("lbdi", &y), ("dacjlk", &t3.t3));
     }
 
-    fn quadratic(&self, t3: &Triples) -> Triples {
+    fn quadratic(&self, t3: &Triples, raw: &mut Triples) {
         let (tilde, l) = (spin_summed(&t3.t3, t3.v), self.l);
         let k = self.eri("ldme");
         let mut particle = l.contract(("ldme", &k), ("ebamjl", &tilde), "abdj");
         particle.iter_mut().for_each(|x| *x = -*x);
         let hole = l.contract(("ldme", &k), ("eadmij", &tilde), "alij");
         drop(tilde);
-        let mut out = self.over_particle(&particle);
-        add(&mut out.t3, 1.0, &self.over_hole(&hole).t3);
-        out
+        self.over_particle(raw, &particle);
+        self.over_hole(raw, &hole);
     }
 }
 
@@ -474,7 +501,7 @@ impl<'a> Terms<'a> {
 /// T3 part ([`quadratic_term`]).
 #[must_use]
 pub fn source_particle_term(d: &Integrals, t: &Amplitudes) -> Triples {
-    assembled(&Terms::new(d, t).source_particle())
+    Terms::new(d, t).assembled(Terms::source_particle)
 }
 
 /// The term `source_hole` at dressed integrals `d`, [`assembled`]: the
@@ -482,7 +509,7 @@ pub fn source_particle_term(d: &Integrals, t: &Amplitudes) -> Triples {
 /// T3 part ([`quadratic_term`]).
 #[must_use]
 pub fn source_hole_term(d: &Integrals, t: &Amplitudes) -> Triples {
-    assembled(&Terms::new(d, t).source_hole())
+    Terms::new(d, t).assembled(Terms::source_hole)
 }
 
 /// The term `fock` at dressed integrals `d`, [`assembled`]: the one-index
@@ -490,7 +517,7 @@ pub fn source_hole_term(d: &Integrals, t: &Amplitudes) -> Triples {
 #[debug_requires(eq!([t3.o, t3.v], [d.o, d.v]), "the triples are over the integrals' orbitals")]
 #[must_use]
 pub fn fock_term(d: &Integrals, t: &Amplitudes, t3: &Triples) -> Triples {
-    assembled(&Terms::new(d, t).fock(t3))
+    Terms::new(d, t).assembled(|terms, raw| terms.fock(t3, raw))
 }
 
 /// The term `pp` at dressed integrals `d`, [`assembled`]: the
@@ -498,7 +525,7 @@ pub fn fock_term(d: &Integrals, t: &Amplitudes, t3: &Triples) -> Triples {
 #[debug_requires(eq!([t3.o, t3.v], [d.o, d.v]), "the triples are over the integrals' orbitals")]
 #[must_use]
 pub fn pp_term(d: &Integrals, t: &Amplitudes, t3: &Triples) -> Triples {
-    assembled(&Terms::new(d, t).pp(t3))
+    Terms::new(d, t).assembled(|terms, raw| terms.pp(t3, raw))
 }
 
 /// The term `hh` at dressed integrals `d`, [`assembled`]: the hole–hole
@@ -506,7 +533,7 @@ pub fn pp_term(d: &Integrals, t: &Amplitudes, t3: &Triples) -> Triples {
 #[debug_requires(eq!([t3.o, t3.v], [d.o, d.v]), "the triples are over the integrals' orbitals")]
 #[must_use]
 pub fn hh_term(d: &Integrals, t: &Amplitudes, t3: &Triples) -> Triples {
-    assembled(&Terms::new(d, t).hh(t3))
+    Terms::new(d, t).assembled(|terms, raw| terms.hh(t3, raw))
 }
 
 /// The term `ring` at dressed integrals `d`, [`assembled`]: the
@@ -514,7 +541,7 @@ pub fn hh_term(d: &Integrals, t: &Amplitudes, t3: &Triples) -> Triples {
 #[debug_requires(eq!([t3.o, t3.v], [d.o, d.v]), "the triples are over the integrals' orbitals")]
 #[must_use]
 pub fn ring_term(d: &Integrals, t: &Amplitudes, t3: &Triples) -> Triples {
-    assembled(&Terms::new(d, t).ring(t3))
+    Terms::new(d, t).assembled(|terms, raw| terms.ring(t3, raw))
 }
 
 /// The term `quadratic` at dressed integrals `d`, [`assembled`]: the T3 parts
@@ -523,7 +550,7 @@ pub fn ring_term(d: &Integrals, t: &Amplitudes, t3: &Triples) -> Triples {
 #[debug_requires(eq!([t3.o, t3.v], [d.o, d.v]), "the triples are over the integrals' orbitals")]
 #[must_use]
 pub fn quadratic_term(d: &Integrals, t: &Amplitudes, t3: &Triples) -> Triples {
-    assembled(&Terms::new(d, t).quadratic(t3))
+    Terms::new(d, t).assembled(|terms, raw| terms.quadratic(t3, raw))
 }
 
 /// The whole triples residual at dressed integrals `d`: the seven terms'
@@ -531,17 +558,311 @@ pub fn quadratic_term(d: &Integrals, t: &Amplitudes, t3: &Triples) -> Triples {
 #[debug_requires(eq!([t3.o, t3.v], [d.o, d.v]), "the triples are over the integrals' orbitals")]
 #[must_use]
 pub fn triples_residual(d: &Integrals, t: &Amplitudes, t3: &Triples) -> Triples {
-    let terms = Terms::new(d, t);
-    let mut raw = terms.source_particle();
-    add(&mut raw.t3, 1.0, &terms.source_hole().t3);
-    for term in [
-        Terms::fock,
-        Terms::pp,
-        Terms::hh,
-        Terms::ring,
-        Terms::quadratic,
-    ] {
-        add(&mut raw.t3, 1.0, &term(&terms, t3).t3);
+    Terms::new(d, t).assembled(|terms, raw| {
+        terms.source_particle(raw);
+        terms.source_hole(raw);
+        terms.fock(t3, raw);
+        terms.pp(t3, raw);
+        terms.hh(t3, raw);
+        terms.ring(t3, raw);
+        terms.quadratic(t3, raw);
+    })
+}
+
+/// `4 x + x^bca + x^cab − 2 x^bac − 2 x^cba − 2 x^acb` of each `v × v × v`
+/// block of `x`: the closed-shell combination summed over the spins of all
+/// three pairs. Zero for a totally symmetric block.
+#[debug_requires(v == 0 || x.len().is_multiple_of(v.pow(3)), "x is whole blocks")]
+#[must_use]
+pub fn fully_spin_summed(x: &[f64], v: usize) -> Vec<f64> {
+    each_block(x, v, |x, p| {
+        4.0 * x[p[0]] - 2.0 * (x[p[1]] + x[p[2]] + x[p[3]]) + x[p[4]] + x[p[5]]
+    })
+}
+
+/// What the triples add to the singles residual `R_i^a`, at `a + v i`:
+/// `½ Σ_jkbc (jb|kc)` against [`fully_spin_summed`] triples. No dressing
+/// changes its integral.
+#[debug_requires(eq!([t3.o, t3.v], [d.o, d.v]), "the triples are over the integrals' orbitals")]
+#[must_use]
+pub fn feedback_singles(d: &Integrals, t3: &Triples) -> Vec<f64> {
+    let l = Labelled { o: d.o, v: d.v };
+    let g = eri(d, "jbkc");
+    let t = fully_spin_summed(&t3.t3, t3.v);
+    let mut r = l.contract(("jbkc", &g), ("abcijk", &t), "ai");
+    r.iter_mut().for_each(|x| *x *= 0.5);
+    r
+}
+
+/// `scale (X_ij^ab + X_ji^ba)` of `X_ij^ab = Σ f t̃`, `X` in
+/// [`Amplitudes::t2`]'s layout.
+fn doubles_feedback(t3: &Triples, scale: f64, f: (&str, &[f64]), t: &str) -> Vec<f64> {
+    let l = Labelled { o: t3.o, v: t3.v };
+    let x = l.contract(f, (t, &spin_summed(&t3.t3, t3.v)), "abij");
+    let mut r = l.permuted("baji", &x, "abij");
+    r.iter_mut()
+        .zip(&x)
+        .for_each(|(r, x)| *r = scale * (*r + x));
+    r
+}
+
+/// What the triples add to the doubles residual through the dressed Fock
+/// matrix, `P[½ Σ_kc F̃_kc t̃_kij^cab]`, in [`Amplitudes::t2`]'s layout. `P`,
+/// the sum with (a, i) and (b, j) exchanged, is applied.
+#[debug_requires(eq!([t3.o, t3.v], [d.o, d.v]), "the triples are over the integrals' orbitals")]
+#[must_use]
+pub fn feedback_fock(d: &Integrals, t3: &Triples) -> Vec<f64> {
+    let f = d.fock_block(Block::Occ, Block::Vir);
+    doubles_feedback(t3, 0.5, ("kc", &f), "cabkij")
+}
+
+/// What the triples add to the doubles residual through a particle's
+/// integrals, `P[Σ_kcd (bc|kd)~ t̃_kij^dac]`, `P` applied, in
+/// [`Amplitudes::t2`]'s layout.
+#[debug_requires(eq!([t3.o, t3.v], [d.o, d.v]), "the triples are over the integrals' orbitals")]
+#[must_use]
+pub fn feedback_particle(d: &Integrals, t3: &Triples) -> Vec<f64> {
+    doubles_feedback(t3, 1.0, ("bckd", &eri(d, "bckd")), "dackij")
+}
+
+/// What the triples add to the doubles residual through a hole's integrals,
+/// `P[−Σ_klc (kj|lc)~ t̃_lik^cab]`, `P` applied, in [`Amplitudes::t2`]'s
+/// layout.
+#[debug_requires(eq!([t3.o, t3.v], [d.o, d.v]), "the triples are over the integrals' orbitals")]
+#[must_use]
+pub fn feedback_hole(d: &Integrals, t3: &Triples) -> Vec<f64> {
+    doubles_feedback(t3, -1.0, ("kjlc", &eri(d, "kjlc")), "cablik")
+}
+
+/// All that the triples add to `fb_dlpno_ccsd::dense`'s residuals at dressed
+/// integrals `d`: [`feedback_singles`], and the sum of the other three.
+#[must_use]
+pub fn feedback(d: &Integrals, t3: &Triples) -> Amplitudes {
+    let mut t2 = feedback_fock(d, t3);
+    add(&mut t2, 1.0, &feedback_particle(d, t3));
+    add(&mut t2, 1.0, &feedback_hole(d, t3));
+    Amplitudes {
+        o: d.o,
+        v: d.v,
+        t1: feedback_singles(d, t3),
+        t2,
     }
-    assembled(&raw)
+}
+
+/// The three residuals at **undressed** `integrals`: ccsd's with
+/// [`feedback`], and [`triples_residual`].
+#[debug_requires(eq!([t3.o, t3.v], [integrals.o, integrals.v]), "the triples are over the integrals' orbitals")]
+#[must_use]
+pub fn residuals(integrals: &Integrals, t: &Amplitudes, t3: &Triples) -> (Amplitudes, Triples) {
+    let d = ccsd::dress(integrals, &t.t1);
+    let mut r = ccsd::residuals(integrals, t);
+    let more = feedback(&d, t3);
+    add(&mut r.t1, 1.0, &more.t1);
+    add(&mut r.t2, 1.0, &more.t2);
+    (r, triples_residual(&d, t, t3))
+}
+
+/// [`t0_energy`]'s answer.
+#[derive(Clone, Debug)]
+pub struct T0 {
+    /// `E_ijk` of i ≤ j ≤ k at [`crate::goldens::triple_index`], hartree, the
+    /// other orders of ijk counted in it: the (T0) energy is their sum.
+    pub energies: Vec<f64>,
+    /// `t_ijk^abc = −W_ijk^abc / Δ_ijk^abc` in the integrals' own orbitals,
+    /// without its totally symmetric part.
+    pub amplitudes: Triples,
+}
+
+/// The semicanonical (T0) energy at **undressed** `integrals` and the singles
+/// and doubles `t`. For i ≤ j ≤ k, with the virtual Fock block diagonal,
+///
+/// - `W = Π S[Σ_d (ad|bj) t_ik^dc − Σ_l (ai|lj) t_lk^bc]`, the source with
+///   neither dressing nor any T2 · T2 part, `Π S` as in [`assembled`];
+/// - `V = (ai|bj) t_k^c + (ai|ck) t_j^b + (bj|ck) t_i^a`;
+/// - `Δ = F_aa + F_bb + F_cc − F_ii − F_jj − F_kk` and `t = −W / Δ`;
+/// - `E_ijk = (2 − δ_ij − δ_jk) Σ_abc t^abc Z^abc`, `Z` the
+///   [`fully_spin_summed`] `W + V`; zero for i = j = k.
+///
+/// The off-diagonal `F_ij` are left out, so the energy is the standard (T)
+/// only in canonical occupied orbitals. The virtuals may be any: they are
+/// made canonical here. `F_ia` is taken to be zero.
+///
+/// # Errors
+///
+/// The virtual Fock block's eigendecomposition does not converge.
+#[debug_requires(eq!([t.o, t.v], [integrals.o, integrals.v]), "the amplitudes are over the integrals' orbitals")]
+pub fn t0_energy(integrals: &Integrals, t: &Amplitudes) -> Result<T0> {
+    let (o, v) = (integrals.o, integrals.v);
+    let (e_vir, u) = eigh(&integrals.fock_block(Block::Vir, Block::Vir), v)?;
+    let mut identity = vec![0.0; o * o];
+    (0..o).for_each(|i| identity[i + o * i] = 1.0);
+    let integrals = integrals.rotated(&identity, &u);
+    let t = t.rotated(&identity, &u);
+    let e_occ = |i: usize| integrals.fock[i + (o + v) * i];
+
+    let terms = Terms::new(&integrals, &t);
+    let w = terms.assembled(|terms, raw| {
+        let particle = terms.l.permuted("adbj", &terms.eri("adbj"), "abdj");
+        terms.over_particle(raw, &particle);
+        let hole = terms.l.permuted("ailj", &terms.eri("ailj"), "alij");
+        terms.over_hole(raw, &hole);
+    });
+    // (ai|bj) as the block of ij.
+    let k = terms.l.permuted("aibj", &terms.eri("aibj"), "abij");
+
+    let vvv = v.pow(3);
+    let mut blocks = vec![0.0; n_triples(o) * vvv];
+    let triples: Vec<[usize; 3]> = sorted_triples(o).collect();
+    let energies = blocks
+        .par_chunks_exact_mut(vvv.max(1))
+        .zip(&triples)
+        .map(|(t3, &[i, j, k_])| {
+            let w = w.block(i, j, k_);
+            let pair = |a: usize, i: usize, b: usize, j: usize| k[a + v * (b + v * (i + o * j))];
+            let single = |a: usize, i: usize| t.t1[a + v * i];
+            let mut z = w.to_vec();
+            for c in 0..v {
+                for b in 0..v {
+                    for a in 0..v {
+                        let at = a + v * (b + v * c);
+                        z[at] += pair(a, i, b, j) * single(c, k_)
+                            + pair(a, i, c, k_) * single(b, j)
+                            + pair(b, j, c, k_) * single(a, i);
+                        let gap = e_vir[a] + e_vir[b] + e_vir[c] - e_occ(i) - e_occ(j) - e_occ(k_);
+                        t3[at] = -w[at] / gap;
+                    }
+                }
+            }
+            let weight = f64::from(2 - u8::from(i == j) - u8::from(j == k_));
+            let z = fully_spin_summed(&z, v);
+            weight * t3.iter().zip(&z).map(|(t, z)| t * z).sum::<f64>()
+        })
+        .collect();
+    let back = transposed(&u, (v, v));
+    Ok(T0 {
+        energies,
+        amplitudes: Triples::from_sorted(o, v, &blocks).rotated(&identity, &back),
+    })
+}
+
+/// The amplitudes [`solve`] relaxes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    /// Singles and doubles, the triples held at zero.
+    Ccsd,
+    /// All three.
+    Ccsdt,
+}
+
+/// [`solve`]'s answer.
+#[derive(Clone, Debug)]
+pub struct Solution {
+    /// The converged singles and doubles.
+    pub amplitudes: Amplitudes,
+    /// The converged triples.
+    pub triples: Triples,
+    /// `fb_dlpno_ccsd::dense::energy` at them, hartree: the triples have no
+    /// term of their own in it.
+    pub energy: f64,
+    /// The Jacobi updates made, a CCSDT run's CCSD start not counted.
+    pub iterations: usize,
+    /// The three residuals' norm there.
+    pub residual: f64,
+}
+
+/// The CCSDT amplitudes at undressed `integrals`: Jacobi updates over the
+/// Fock diagonal, extrapolated by DIIS over 8 on all three
+/// amplitudes together, until the norm of the three residuals is at most
+/// `tolerance`. CCSD starts from zero, CCSDT from the converged CCSD
+/// amplitudes and no triples.
+///
+/// # Errors
+///
+/// [`Error::max_iterations_exceeded`] after 100 updates.
+pub fn solve(integrals: &Integrals, method: Method, tolerance: f64) -> Result<Solution> {
+    const MAX_ITERATIONS: usize = 100;
+    const DIIS: usize = 8;
+    let (o, v, n) = (integrals.o, integrals.v, integrals.n());
+    // The gap of an (orbital, virtual) pair, at a + v i.
+    let gap: Vec<f64> = (0..o * v)
+        .map(|at| {
+            let (a, i) = (o + at % v, at / v);
+            integrals.fock[a + n * a] - integrals.fock[i + n * i]
+        })
+        .collect();
+    let gap = |a: usize, i: usize| gap[a + v * i];
+    let sorted: Vec<[usize; 3]> = sorted_triples(o).collect();
+    // The doubles alone converge first: their iteration costs nothing beside
+    // the triples'.
+    let mut t = match method {
+        Method::Ccsd => Amplitudes {
+            o,
+            v,
+            t1: vec![0.0; o * v],
+            t2: vec![0.0; o * o * v * v],
+        },
+        Method::Ccsdt => solve(integrals, Method::Ccsd, tolerance)?.amplitudes,
+    };
+    let mut t3 = Triples::zeros(o, v);
+    let mut history = Vec::new();
+    for iterations in 0..=MAX_ITERATIONS {
+        let (r, r3) = match method {
+            Method::Ccsd => (ccsd::residuals(integrals, &t), Triples::zeros(o, v)),
+            Method::Ccsdt => residuals(integrals, &t, &t3),
+        };
+        let squares = |x: &[f64]| x.iter().map(|x| x * x).sum::<f64>();
+        let norm = (squares(&r.t1) + squares(&r.t2) + squares(&r3.t3)).sqrt();
+        if norm <= tolerance {
+            return Ok(Solution {
+                energy: ccsd::energy(integrals, &t),
+                amplitudes: t,
+                triples: t3,
+                iterations,
+                residual: norm,
+            });
+        }
+        for i in 0..o {
+            for a in 0..v {
+                t.t1[a + v * i] -= r.t1[a + v * i] / gap(a, i);
+            }
+        }
+        for j in 0..o {
+            for i in 0..o {
+                for b in 0..v {
+                    for a in 0..v {
+                        let at = a + v * (b + v * (i + o * j));
+                        t.t2[at] -= r.t2[at] / (gap(a, i) + gap(b, j));
+                    }
+                }
+            }
+        }
+        // The history keeps i ≤ j ≤ k alone: 850 MB and not 3.6 GB for the
+        // water dimer.
+        let (mut next, r3) = (t3.sorted(), r3.sorted());
+        drop(t3);
+        let blocks = next
+            .par_chunks_exact_mut(v.pow(3).max(1))
+            .zip(r3.par_chunks_exact(v.pow(3).max(1)));
+        blocks.zip(&sorted).for_each(|((next, r), &[i, j, k])| {
+            for c in 0..v {
+                for b in 0..v {
+                    for a in 0..v {
+                        let at = a + v * (b + v * c);
+                        next[at] -= r[at] / (gap(a, i) + gap(b, j) + gap(c, k));
+                    }
+                }
+            }
+        });
+        history.push((vec![t.t1, t.t2, next], vec![r.t1, r.t2, r3]));
+        if history.len() > DIIS {
+            history.remove(0);
+        }
+        let mut blocks = extrapolate(&mut history).into_iter();
+        t.t1 = blocks.next().unwrap_or_default();
+        t.t2 = blocks.next().unwrap_or_default();
+        t3 = Triples::from_sorted(o, v, &blocks.next().unwrap_or_default());
+    }
+    Err(Error::max_iterations_exceeded(format!(
+        "the dense CCSDT residual is above {tolerance:e} after {MAX_ITERATIONS} updates"
+    )))
 }
