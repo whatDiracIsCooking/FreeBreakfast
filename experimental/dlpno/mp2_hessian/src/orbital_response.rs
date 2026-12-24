@@ -85,6 +85,11 @@ impl ScfReference {
         along(&self.fock_derivatives, v)
     }
 
+    /// `F^(x)[D]` for each of the `3N` coordinates x in turn.
+    pub(crate) fn fock_derivatives(&self) -> &[f64] {
+        &self.fock_derivatives
+    }
+
     /// `Cᵀ X C` over every orbital, `nmo × nmo`, of a `nao × nao` X.
     pub(crate) fn in_orbitals(&self, x: &[f64]) -> Vec<f64> {
         let (nao, shape) = (self.nao(), (self.nao(), self.scf.nmo()));
