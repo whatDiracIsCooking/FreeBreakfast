@@ -8,14 +8,16 @@ central difference of `ccsd_hessian_dense.py`'s dense analytic gradient
 (`ccsd_gradient_dense.py`'s, at that script's tolerances: the SCF at
 `conv_tol` 1e-12 Eh and `conv_tol_grad` 1e-11, the amplitudes and Λ to an
 update of 1e-12, the Z-vector a dense solve), every displaced SCF started
-from the central density. The cases, each over cc-pVDZ / cc-pVDZ-JKFIT in
-the tree's own documents:
+from the central density. The cases, each over cc-pVDZ-JKFIT and in the
+tree's own documents:
 
-- `h2o_ccpvdz`, `h2o_ccpvdz_fc`: the dense script's skew water
-  (`experimental/ccsd/water_skew.xyz`), every electron and the oxygen 1s
-  frozen;
+- `h2o_sto3g`: the dense script's skew water
+  (`experimental/ccsd/water_skew.xyz`) in STO-3G, every electron, the
+  device tests' light case;
+- `h2o_ccpvdz`, `h2o_ccpvdz_fc`: the same water in cc-pVDZ, every
+  electron and the oxygen 1s frozen;
 - `nh4_ccpvdz`: `fb-cc`'s fixture `ccsd_nh4_ccpvdz`, the ammonium cation
-  of `steps/tests/data/runs/nh4_ccpvdz.xyz`, every electron.
+  of `steps/tests/data/runs/nh4_ccpvdz.xyz` in cc-pVDZ, every electron.
 
 Per case the file carries, hartree and bohr, x = 3 A + k:
 
@@ -128,6 +130,7 @@ from mp2_hessian_reference import harmonic  # noqa: E402
 # Last: the module sets OMP_NUM_THREADS=1 for its own runs, which binds
 # nothing once numpy's BLAS and PySCF's OpenMP have started.
 from rhf_cubic_reference import ANGSTROM_PER_BOHR, fnv1a64, git  # noqa: E402
+from scf_reference import pyscf_basis  # noqa: E402
 
 OUT = HERE / "ccsd_hessian.json"
 COMMAND = (
@@ -162,11 +165,16 @@ def read_xyz(path: str) -> list:
     ]
 
 
-# (name, xyz, atoms, charge, frozen, whether t^x is written)
+# The orbital sets, each its data/basis file; the fit is cc-pVDZ-JKFIT's.
+BASES = {"cc-pvdz": "cc-pVDZ.json", "sto-3g": "sto-3g.json"}
+AUX = ("cc-pvdz-jkfit", "../aux_basis/cc-pVDZ-JKFIT.json")
+
+# (name, xyz, atoms, charge, frozen, whether t^x is written, orbital set)
 CASES = [
-    ("h2o_ccpvdz", WATER_XYZ, hd.ATOMS, 0, 0, True),
-    ("h2o_ccpvdz_fc", WATER_XYZ, hd.ATOMS, 0, 1, True),
-    ("nh4_ccpvdz", NH4_XYZ, read_xyz(NH4_XYZ), 1, 0, False),
+    ("h2o_sto3g", WATER_XYZ, hd.ATOMS, 0, 0, False, "sto-3g"),
+    ("h2o_ccpvdz", WATER_XYZ, hd.ATOMS, 0, 0, True, "cc-pvdz"),
+    ("h2o_ccpvdz_fc", WATER_XYZ, hd.ATOMS, 0, 1, True, "cc-pvdz"),
+    ("nh4_ccpvdz", NH4_XYZ, read_xyz(NH4_XYZ), 1, 0, False, "cc-pvdz"),
 ]
 # What computes the numbers, hashed in this order.
 INPUTS = [
@@ -175,16 +183,32 @@ INPUTS = [
     "steps/tests/data/ccsd_gradient_dense.py",
     "steps/tests/data/mp2_hessian_dense.py",
     "data/basis/cc-pVDZ.json",
+    "data/basis/sto-3g.json",
     "data/aux_basis/cc-pVDZ-JKFIT.json",
     WATER_XYZ,
     NH4_XYZ,
 ]
 
 
-def converge(atoms: list, charge: int, dm0=None):
-    """The dense scripts' DF-RHF at `atoms` (bohr) in cc-pVDZ /
-    cc-pVDZ-JKFIT at `charge`."""
-    return mh.converge(atoms, dm0, {"basis": "cc-pvdz", "charge": charge})
+def converge(atoms: list, charge: int, basis: str, dm0=None):
+    """The dense scripts' DF-RHF at `atoms` (bohr) in `basis` /
+    cc-pVDZ-JKFIT at `charge`, as `mp2_hessian_dense.converge` makes it."""
+    symbols = {symbol for symbol, _ in atoms}
+    mol = pyscf.gto.M(
+        atom=atoms,
+        unit="Bohr",
+        basis=pyscf_basis(BASES[basis], symbols),
+        charge=charge,
+        cart=False,
+        verbose=0,
+    )
+    mf = pyscf.scf.RHF(mol).density_fit(auxbasis=pyscf_basis(AUX[1], symbols))
+    mf.conv_tol = mh.CONV_TOL
+    mf.conv_tol_grad = mh.CONV_TOL_GRAD
+    mf.max_cycle = mh.MAX_CYCLE
+    mf.kernel(dm0=dm0)
+    assert mf.converged
+    return mf
 
 
 def relaxed_dipole(pt: hd.Point) -> np.ndarray:
@@ -195,10 +219,10 @@ def relaxed_dipole(pt: hd.Point) -> np.ndarray:
     return nuclear - np.einsum("kmn,mn->k", pt.sy.ints.r, d_rel)
 
 
-def evaluate(atoms: list, charge: int, frozen: int, dm0) -> tuple:
+def evaluate(atoms: list, charge: int, frozen: int, basis: str, dm0) -> tuple:
     """`ccsd_hessian_dense.gradient` at `charge` (flat) and the relaxed
     dipole, from one point."""
-    pt = hd.Point(converge(atoms, charge, dm0), frozen)
+    pt = hd.Point(converge(atoms, charge, basis, dm0), frozen)
     return cg.gradient_terms(pt.sy, pt.rs)[1].ravel(), relaxed_dipole(pt)
 
 
@@ -292,11 +316,11 @@ def coefficients(pt: hd.Point, exact: np.ndarray) -> dict:
     return out
 
 
-def reference(name, xyz, atoms, charge, frozen, amplitudes) -> tuple[dict, dict]:
+def reference(name, xyz, atoms, charge, frozen, amplitudes, basis) -> tuple[dict, dict]:
     """The case's document and its found values."""
     start = time.monotonic()
     n = 3 * len(atoms)
-    mf = converge(atoms, charge)
+    mf = converge(atoms, charge, basis)
     dm0 = mf.make_rdm1()
     pt = hd.Point(mf, frozen)
     g0 = cg.gradient_terms(pt.sy, pt.rs)[1]
@@ -310,8 +334,8 @@ def reference(name, xyz, atoms, charge, frozen, amplitudes) -> tuple[dict, dict]
         h = np.zeros((n, n))
         mu = np.zeros((n, 3))
         for x in range(n):
-            gp, mp = evaluate(hd.displaced(atoms, x, step), charge, frozen, dm0)
-            gm, mm = evaluate(hd.displaced(atoms, x, -step), charge, frozen, dm0)
+            gp, mp = evaluate(hd.displaced(atoms, x, step), charge, frozen, basis, dm0)
+            gm, mm = evaluate(hd.displaced(atoms, x, -step), charge, frozen, basis, dm0)
             h[x] = (gp - gm) / (2.0 * step)
             mu[x] = (mp - mm) / (2.0 * step)
         plain.append(h)
@@ -356,8 +380,8 @@ def reference(name, xyz, atoms, charge, frozen, amplitudes) -> tuple[dict, dict]
         "name": name,
         "xyz": xyz,
         "atoms": [[s, list(c)] for s, c in atoms],
-        "basis": "cc-pvdz",
-        "aux_basis": "cc-pvdz-jkfit",
+        "basis": basis,
+        "aux_basis": AUX[0],
         "charge": charge,
         "frozen": frozen,
         "n_mo": pt.sy.n,
@@ -401,10 +425,12 @@ def reference(name, xyz, atoms, charge, frozen, amplitudes) -> tuple[dict, dict]
 
 def time_one() -> None:
     total = 0.0
-    for name, _, atoms, charge, frozen, _ in CASES:
-        mf = converge(atoms, charge)
+    for name, _, atoms, charge, frozen, _, basis in CASES:
+        mf = converge(atoms, charge, basis)
         start = time.monotonic()
-        evaluate(hd.displaced(atoms, 0, STEPS[0]), charge, frozen, mf.make_rdm1())
+        evaluate(
+            hd.displaced(atoms, 0, STEPS[0]), charge, frozen, basis, mf.make_rdm1()
+        )
         one = time.monotonic() - start
         count = 2 * len(STEPS) * 3 * len(atoms)
         total += one * count
