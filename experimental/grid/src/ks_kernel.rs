@@ -175,27 +175,9 @@ impl<'a> KsKernel<'a> {
             .eval_chunk(&self.grid.points[range.clone()], order, values);
         let change = ks_density::chunk(values, n, nao, order, dd, phi_d);
         let (wv, wu) = self.potential(range, &change);
-        // B into φ δD's buffer, which δρ no longer needs: an LDA's w δvrho φ,
-        // a GGA's ½ w δvrho φ + w δu·∇φ.
-        let (gga, block) = (order > 0, n * nao);
-        let phi = &values[..block];
-        let scale = if gga { 0.5 } else { 1.0 };
-        for (nu, b) in phi_d.chunks_exact_mut(n).enumerate() {
-            for ((b, phi), wv) in b.iter_mut().zip(&phi[n * nu..]).zip(&wv) {
-                *b = scale * wv * phi;
-            }
-            for k in 0..if gga { 3 } else { 0 } {
-                let d = &values[block * (k + 1) + n * nu..][..n];
-                for ((b, d), wu) in b.iter_mut().zip(d).zip(&wu) {
-                    *b += wu[k] * d;
-                }
-            }
-        }
         let mut v = vec![0.0; nao * nao];
-        add_lower(phi, phi_d, n, nao, &mut v);
-        if gga {
-            add_lower(phi_d, phi, n, nao, &mut v);
-        }
+        // φ δD's buffer, which δρ no longer needs, takes B.
+        add_potential(values, n, nao, &wv, &wu, phi_d, &mut v);
         v
     }
 
@@ -220,5 +202,39 @@ impl<'a> KsKernel<'a> {
                 (w * d_vrho, wu)
             })
             .unzip()
+    }
+}
+
+/// `Σ_p [ wv φ_μ φ_ν + wu · ∇(φ_μ φ_ν) ]` over a chunk's `n` points added to
+/// `v`'s lower triangle, [`ks::vxc`]'s contraction: `φᵀB` for an LDA, whose
+/// `wu` is empty, with `B = wv φ`, and `φᵀB + Bᵀφ` for a GGA with
+/// `B = ½ wv φ + wu · ∇φ`. `values` is the chunk's AO block, through first
+/// derivatives at least for a GGA; `b` (`n × nao`) takes B.
+pub(crate) fn add_potential(
+    values: &[f64],
+    n: usize,
+    nao: usize,
+    wv: &[f64],
+    wu: &[[f64; 3]],
+    b: &mut [f64],
+    v: &mut [f64],
+) {
+    let (gga, block) = (!wu.is_empty(), n * nao);
+    let phi = &values[..block];
+    let scale = if gga { 0.5 } else { 1.0 };
+    for (nu, b) in b.chunks_exact_mut(n).enumerate() {
+        for ((b, phi), wv) in b.iter_mut().zip(&phi[n * nu..]).zip(wv) {
+            *b = scale * wv * phi;
+        }
+        for k in 0..if gga { 3 } else { 0 } {
+            let d = &values[block * (k + 1) + n * nu..][..n];
+            for ((b, d), wu) in b.iter_mut().zip(d).zip(wu) {
+                *b += wu[k] * d;
+            }
+        }
+    }
+    add_lower(phi, b, n, nao, v);
+    if gga {
+        add_lower(b, phi, n, nao, v);
     }
 }
