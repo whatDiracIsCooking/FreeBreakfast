@@ -10,10 +10,15 @@
 //! A warm start that stalls at the macro-iteration cap is retried once
 //! cold, from the RHF, the overlap still taken against the carried point
 //! ([`SaCasscf::retries`], README, "Spawning on ethylene").
+//!
+//! [`Overlaps::between`] is the overlap of orbitals that follow the nuclei,
+//! and needs [`Settings::frame`] set to [`Frame::Follow`], so that the
+//! couplings the TBFs store are its derivative (README, "Orbitals that
+//! follow the nuclei").
 
-use fb_aims::electronic::{self, Electronic, Persist, Point, Want};
+use fb_aims::electronic::{self, Electronic, Overlaps, Persist, Point, Want};
 
-use crate::{Converged, Error, Matrix, Problem, Pyscf, Settings};
+use crate::{Converged, Error, Frame, Matrix, Overlap, Problem, Pyscf, Settings};
 
 /// The system and every setting, the trait's backend: one SA-CASSCF call
 /// per [`Electronic::evaluate`].
@@ -23,6 +28,7 @@ pub struct SaCasscf {
     settings: Settings,
     iterations: Option<usize>,
     retries: usize,
+    between: Option<Overlap>,
 }
 
 impl SaCasscf {
@@ -36,6 +42,7 @@ impl SaCasscf {
             settings,
             iterations: None,
             retries: 0,
+            between: None,
         }
     }
 
@@ -61,6 +68,12 @@ impl SaCasscf {
     /// trait's [`Point`] does not carry them.
     pub fn iterations(&self) -> Option<usize> {
         self.iterations
+    }
+
+    /// The last [`Overlaps::between`] with its singular values, which the
+    /// trait's matrix does not carry (`None` before the first).
+    pub fn last_between(&self) -> Option<&Overlap> {
+        self.between.as_ref()
     }
 }
 
@@ -133,10 +146,7 @@ impl Electronic for SaCasscf {
         for (state, gradient) in made.gradients {
             gradients[state] = Some(gradient);
         }
-        let overlap = made.overlap.map(|o| {
-            let m = o.states;
-            m.data.chunks_exact(m.cols).map(<[f64]>::to_vec).collect()
-        });
+        let overlap = made.overlap.map(|o| rows(&o.states));
         let point = Point {
             energies: made.energies,
             gradients,
@@ -144,6 +154,34 @@ impl Electronic for SaCasscf {
             overlap,
         };
         Ok((point, made.converged))
+    }
+}
+
+fn rows(m: &Matrix) -> Vec<Vec<f64>> {
+    m.data.chunks_exact(m.cols).map(<[f64]>::to_vec).collect()
+}
+
+/// The overlap as it is: not orthogonal, by what each point's N states have
+/// outside the other's ([`Overlap::singular`]). In any frame but
+/// [`Frame::Follow`] it is refused, since the couplings of that frame's
+/// points are another overlap's derivative.
+impl Overlaps for SaCasscf {
+    fn between(
+        &mut self,
+        a: &Converged,
+        b: &Converged,
+    ) -> Result<Vec<Vec<f64>>, electronic::Error> {
+        if self.settings.frame != Frame::Follow {
+            return Err(electronic::Error::Backend(
+                "the overlap of two points needs Settings::frame = Frame::Follow, \
+                 the frame whose couplings are its derivative"
+                    .to_owned(),
+            ));
+        }
+        let made = self.pyscf.between(&self.problem, Frame::Follow, a, b)?;
+        let states = rows(&made.states);
+        self.between = Some(made);
+        Ok(states)
     }
 }
 

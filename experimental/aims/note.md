@@ -401,6 +401,135 @@ small there. Where the states' own curvatures differ from `K` the error is
 again of second order in `r − R`, with the difference in the place of the
 curvature (README, "The crude elements").
 
+## 6. Orbitals that follow the nuclei (#6226)
+
+`experimental/aims-pyscf`, `Frame::Follow`. §1 asks for `O` between two
+centres and for `d` at each, and `d` has to be that `O`'s derivative. In a
+molecule the integral over the electrons is a poor `O`: a core orbital sits on
+its nucleus, so the overlap falls as the nuclei part whatever the states do.
+This section takes another, and derives its `d`.
+
+**The overlap.** Let `S(R)` be the overlap of the n atomic orbitals at `R`,
+`C(R)` the molecular orbitals over them, and
+
+```
+C̄(R) = S(R)^½ C(R),        C̄†C̄ = 1
+```
+
+the same orbitals over the Löwdin-orthonormalised atomic ones. Take those n
+functions as one set of labels at every geometry. A state is then a vector of
+the Fock space over n labels, `C̄` and the CI vector together, and
+
+```
+O_IJ(a, b) = ⟨φ_I(a)|φ_J(b)⟩ = the determinant overlap of the CI vectors with the MO overlap  C̄_a† C̄_b = C_a† S_a^½ S_b^½ C_b
+```
+
+is an inner product in that one space. So
+
+- `O(a, a) = 1` and `O(a, b) = O(b, a)†`;
+- `S_ij = O_{I_i I_j} S^χ_ij` of any set of TBFs is a Gram matrix, Hermitian
+  with no negative eigenvalue;
+- all of §1 holds with `Ĥ_el(r)` the matrix of the electronic Hamiltonian over
+  the labels at r, its N states' part being all that is used (below).
+
+`O` is not orthogonal: its singular values are the cosines between the two
+points' N-state spaces, under 1 by what each has outside the other's. Its
+polar factor `P` is orthogonal, but `P_ij` of three points are no inner
+products of one set of vectors, so a Gram matrix is not guaranteed, and `P`'s
+derivative away from coincidence is not `O d`. `O` is used as it is.
+
+**Its derivative.** With `d^F_IJ = ⟨φ_I(R)|∂φ_J(R)⟩` in label space (`∂` one
+nuclear coordinate's), the CI vectors and `C̄` both move:
+
+```
+d^F_IJ = c_I·∂c_J + Σ_pq γ_pq [C̄†∂C̄]_pq,        γ_pq = ⟨φ_I|p†q|φ_J⟩
+```
+
+`I ≠ J`, so only active p, q have a `γ`: the core's part is `2⟨φ_I|φ_J⟩ = 0`.
+By `C†SC = 1`, `C̄†∂C̄` is antisymmetric. Split `C`'s change into the one that
+keeps the orbitals orthonormal and turns nothing, `−½ C (C†∂S C)`, and the
+rotation `C X` of the CASSCF's response, `X` antisymmetric:
+
+```
+C̄†∂C̄ = X + A^F,        A^F = C†S^½(∂S^½)C − ½ C†(∂S)C = ½ C†[ S^½, ∂S^½ ]C
+```
+
+(`∂S = S^½∂S^½ + (∂S^½)S^½`). The integral over the electrons has the same
+`c_I·∂c_J` and `X`, with the atomic orbitals' own motion for the rest: with
+`s_μν = ⟨μ|∂ν⟩`, `∂S = s + s†`,
+
+```
+⟨p|∂q⟩ = X + A,        A = C†sC − ½ C†(∂S)C = ½ C†( s − s† )C
+```
+
+`Σ γ_pq A_pq` is PySCF's CSF term, the one its translation factors
+(`use_etfs`) leave out, and `c_I·∂c_J + Σ γ_pq X_pq` the rest. So
+
+```
+d (full)  = d_ETF + Σ_pq γ_pq A_pq            the raw overlap's derivative
+d^F       = d_ETF + ½ Σ_pq γ_pq (C†[ S^½, ∂S^½ ]C)_pq        the followed overlap's
+```
+
+Neither of PySCF's two couplings is the followed overlap's derivative. The one
+with translation factors is short of it by the Löwdin orbitals' own turning
+among themselves.
+
+**The remainder is cheap.** With `S = u r² u†`,
+
+```
+(u†∂S^½u)_ab = (u†∂S u)_ab / (r_a + r_b)
+½ Σ_pq γ_pq (C†[S^½, ∂S^½]C)_pq = Σ_μν W_μν ∂S_μν,
+W = u ( ½ f ∘ g ) u†,        g = u†C γ C†u,        f_ab = (r_a − r_b)/(r_a + r_b),   |f| < 1
+```
+
+one diagonalisation of `S` and one trace of `⟨∇μ|ν⟩` for every coordinate; no
+response equation, no gap in a denominator.
+
+**The potential's rows.** They take `(E_K − E_I) d_IK`, which §1 reads as
+`⟨φ_I|∇Ĥ_el|φ_K⟩`. For states that are eigenvectors of `Ĥ_el` that is
+Hellmann–Feynman; an SA-CASSCF's are so only inside their active space, in
+either frame. What the rows need holds without it. Let the N states at r stand
+for `Ĥ_el(r)`, and read them from centre R by the overlap in use:
+
+```
+W_IK(r) = Σ_L O_IL(R, r) E_L(r) O_KL(R, r)
+∇W_IK at r = R:   δ_IK ∇E_I + d_IK E_K + E_I d_KI = δ_IK ∇E_I + (E_K − E_I) d_IK
+```
+
+whatever `O` is, if `d` is its derivative at coincidence. So `d^F` goes in the
+numerator and in `Ṡ` alike, and `∇E_I` is of no frame. With the full `d` in
+its place,
+
+- a row is off by `(E_K − E_I) (r − R)·(d − d^F)_IK`, of the first order that
+  the row claims to hold. It vanishes with the gap: `d − d^F` has no gap in a
+  denominator, so the coupling's direction at a crossing is the same;
+- `Ṡ` is off by `−S^χ Σ_K O_{I_i K} (d − d^F)_{I_j K}·Ṙ_j`, whatever the gap.
+  In `Ṡ + Ṡ†` two TBFs at one point keep `S^χ (d − d^F)_{I_i I_j}·(Ṙ_j − Ṙ_i)`
+  of it, zero only at one velocity, which a child and its parent do not have.
+  That is no part of `dS/dt`, and the norm drifts by it.
+
+**What the frame leaves out.** The functions behind the labels move with r,
+and `∇` does act on them. Their part of the coupling is the difference
+
+```
+d − d^F = Σ_pq γ_pq ⟨p̄|∂q̄⟩        (p̄, q̄: the Löwdin orbitals, over the molecular ones)
+```
+
+and the frame drops `−(1/m)(d − d^F)_IJ·∇` from `H` (and its second order),
+bounded at a crossing where `d^F` is not. Its sum over the atoms is
+`−⟨φ_I|∇_e|φ_J⟩`, the electrons' momentum in a frame they are carried along
+by: in full `d` a uniform translation couples the states, which translation
+factors exist to mend (Fatehi and Subotnik). In `d^F` it does not: a translation
+leaves `S` and so the labels as they are, `Σ_A d^F_A = 0`, and `O` does not
+change when either point is translated. The rest of the difference, the
+orbitals' motion against one another, is an approximation and not an artefact.
+
+Two limits of the choice. The labels keep the axes of the laboratory, so a
+rigid rotation turns p and d orbitals against their labels: `O` between a
+molecule and its rotated self is not 1. And the labels are the basis set's:
+the frame has no complete-basis limit, where Löwdin's orbitals of two
+geometries have no reason to correspond.
+
 ## 7. Spawning and the kept overlaps in mode `Crude` (#6232)
 
 - **When a child is refused.** Toy §9 refuses a child that a TBF of its own
@@ -442,3 +571,6 @@ curvature (README, "The crude elements").
 - L. Joubert-Doriol and A. F. Izmaylov, "Variational nonadiabatic dynamics in
   the moving crude adiabatic representation: Further merging of nuclear
   dynamics and electronic structure", J. Chem. Phys. 148, 114102 (2018).
+- S. Fatehi and J. E. Subotnik, "Derivative couplings with built-in
+  electron-translation factors: application to benzene", J. Phys. Chem.
+  Lett. 3, 2039 (2012).

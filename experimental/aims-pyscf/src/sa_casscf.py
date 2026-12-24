@@ -1,5 +1,6 @@
 """One state-averaged CASSCF point: the N state energies, the asked states'
-gradients, derivative couplings and the state overlap with a carried point.
+gradients, derivative couplings and the state overlap with a carried point,
+and (between) the state overlap of two carried points with no CASSCF.
 
 Compiled into fb-aims-pyscf with include_str! and called through PyO3. It
 makes no decision: the Rust caller passes every setting, and the start
@@ -178,8 +179,42 @@ def _gradients(mc, states):
     return [found[state] for state in states]
 
 
-def _couplings(mc, pairs):
-    """d_IJ = <φ_I|∇φ_J> for each asked (I, J), the full coupling (CSF term in).
+def _root_overlap(mol):
+    """S^½ of mol's AOs, with S's eigenvalues' roots and its eigenvectors."""
+    w, u = np.linalg.eigh(mol.intor_symmetric("int1e_ovlp"))
+    r = np.sqrt(w)
+    return (u * r) @ u.T, r, u
+
+
+def _frame_term(mc, lo, hi):
+    """What the followed overlap's derivative has beside PySCF's coupling
+    with its translation factors on (experimental/aims/note.md, "Orbitals
+    that follow the nuclei"):
+
+        ½ Σ_pq γ_pq (C^T [S^½, ∂S^½] C)_pq,   γ_pq = <φ_lo|p†q|φ_hi>, active.
+
+    With S = u r² u^T, ∂S^½ is ∂S_ab / (r_a + r_b) in S's eigenvectors, so
+    the commutator is f_ab ∂S_ab with f_ab = (r_a - r_b)/(r_a + r_b): one
+    trace of ∂S with a symmetric matrix, and no division by a gap.
+    """
+    mol, nc, na = mc.mol, mc.ncore, mc.ncas
+    _, r, u = _root_overlap(mol)
+    # trans_rdm1(bra, ket)[p, q] = <bra|q†p|ket>.
+    gamma = direct_spin1.trans_rdm1(mc.ci[lo], mc.ci[hi], na, mc.nelecas).T
+    c = u.T @ mc.mo_coeff[:, nc : nc + na]
+    f = np.subtract.outer(r, r) / np.add.outer(r, r)
+    w = u @ (0.5 * f * (c @ gamma @ c.T)) @ u.T
+    # <∂μ/∂R|ν> = -<∇μ|ν> for R the centre of μ, and ∂S is that and its transpose.
+    ds = -mol.intor("int1e_ipovlp", comp=3)
+    t = np.einsum("xmn,mn->mx", ds, w + w.T)
+    return np.array([t[p0:p1].sum(axis=0) for _, _, p0, p1 in mol.aoslice_by_atom()])
+
+
+def _couplings(mc, pairs, frame):
+    """d_IJ = <φ_I|∇φ_J> for each asked (I, J), the derivative of the frame's
+    state overlap: in frame "space" the full coupling (CSF term in); in frame
+    "follow" the one with the translation factors on (CSF term out), plus
+    _frame_term.
 
     PySCF's kernel(state=(I, J)) returns <φ_I|∇φ_J>, the opposite of its
     docstring (#667); the order was fixed against a central difference of
@@ -193,21 +228,22 @@ def _couplings(mc, pairs):
         lo, hi = min(i, j), max(i, j)
         if (lo, hi) not in found:
             CALLS["coupling"] += 1
-            d = nac.kernel(state=(lo, hi), use_etfs=False, mult_ediff=False)
+            d = nac.kernel(state=(lo, hi), use_etfs=frame == "follow", mult_ediff=False)
             if not nac.converged:
                 raise RuntimeError(
                     "the coupling's Lagrange multipliers did not converge"
                 )
+            if frame == "follow":
+                d = d + _frame_term(mc, lo, hi)
             found[(lo, hi)] = np.ascontiguousarray(d)
         d = found[(lo, hi)]
         out.append(d if (i, j) == (lo, hi) else -d)
     return out
 
 
-def _overlap(mol, mc, symbols, basis, nelec, carried):
-    """O_IJ = <φ_I(carried)|φ_J(here)> and the core–active block's largest element.
+def _states(s_mo, nc, na, nelec, bra, ket):
+    """O_IJ over two points' CI vectors, from their MO overlap s_mo.
 
-    The MO overlap between the two points is S = C_carriedᵀ S(carried, here) C.
     Every determinant of either point holds the same doubly occupied core, so
     each determinant overlap is det(S_cc) det(T[P, Q]) per spin, P and Q the
     occupied active orbitals, with T = S_aa − S_ac S_cc⁻¹ S_ca the Schur
@@ -216,9 +252,6 @@ def _overlap(mol, mc, symbols, basis, nelec, carried):
     factor det(S_cc)², one determinant per spin.
     """
     CALLS["overlap"] += 1
-    old = _molecule(symbols, carried["geometry"], basis)
-    s_mo = carried["mo"].T @ gto.intor_cross("int1e_ovlp", old, mol) @ mc.mo_coeff
-    nc, na = mc.ncore, mc.ncas
     core, act = slice(0, nc), slice(nc, nc + na)
     s_cc = s_mo[core, core]
     t = s_mo[act, act] - s_mo[act, core] @ np.linalg.solve(s_cc, s_mo[core, act])
@@ -226,13 +259,39 @@ def _overlap(mol, mc, symbols, basis, nelec, carried):
         np.abs(s_mo[core, act]).max(initial=0.0),
         np.abs(s_mo[act, core]).max(initial=0.0),
     )
-    o = np.array(
-        [
-            [addons.overlap(bra, ket, na, nelec, s=t) for ket in mc.ci]
-            for bra in carried["ci"]
-        ]
-    )
-    return np.ascontiguousarray(np.linalg.det(s_cc) ** 2 * o), float(core_active)
+    o = np.array([[addons.overlap(b, k, na, nelec, s=t) for k in ket] for b in bra])
+    o = np.ascontiguousarray(np.linalg.det(s_cc) ** 2 * o)
+    return {
+        "states": o,
+        "core_active": float(core_active),
+        "singular": np.linalg.svd(o, compute_uv=False),
+    }
+
+
+def _mo_overlap(a, c_a, b, c_b, frame):
+    """The MO overlap of molecules a and b's orbitals.
+
+    Frame "space": C_aᵀ S(a, b) C_b, the orbitals where they are. "follow":
+    C_aᵀ S_a^½ S_b^½ C_b, each point's orbitals in its own Löwdin-orthonormal
+    AOs and those taken as one set, so that an orbital moving with its atom
+    keeps its overlap.
+    """
+    if frame == "follow":
+        return c_a.T @ _root_overlap(a)[0] @ _root_overlap(b)[0] @ c_b
+    return c_a.T @ gto.intor_cross("int1e_ovlp", a, b) @ c_b
+
+
+def _spins(nelecas, two_s):
+    na = (nelecas + two_s) // 2
+    return na, nelecas - na
+
+
+def between(symbols, basis, ncas, nelecas, two_s, frame, a, b):
+    """The state overlap of two converged points, O_IJ = <φ_I(a)|φ_J(b)>."""
+    at_a, at_b = (_molecule(symbols, p["geometry"], basis) for p in (a, b))
+    s_mo = _mo_overlap(at_a, a["mo"], at_b, b["mo"], frame)
+    nc = (at_a.nelectron - nelecas) // 2
+    return _states(s_mo, nc, ncas, _spins(nelecas, two_s), a["ci"], b["ci"])
 
 
 def transition_dipoles(symbols, basis, ncas, nelec, geometry, mo, ci, pairs):
@@ -280,8 +339,7 @@ def evaluate(
     else:
         mo0 = _start(mol, symbols, basis, start, settings["carry"])
         ci0 = list(start["ci"])
-    na = (nelecas + two_s) // 2
-    nelec = (na, nelecas - na)
+    nelec = _spins(nelecas, two_s)
     mc = mcscf.CASSCF(mf, ncas, nelec)
     mc = mc.state_average_([1.0 / nstates] * nstates)
     mc.fix_spin_(ss=0.25 * two_s * (two_s + 2))
@@ -307,11 +365,14 @@ def evaluate(
     gradients = []
     if converged:
         gradients = _gradients(mc, states)
-    nacs, overlap, core_active = [], None, 0.0
+    nacs, overlap = [], None
     if converged:
-        nacs = _couplings(mc, couplings)
+        frame = settings["frame"]
+        nacs = _couplings(mc, couplings, frame)
         if carried is not None:
-            overlap, core_active = _overlap(mol, mc, symbols, basis, nelec, carried)
+            old = _molecule(symbols, carried["geometry"], basis)
+            s_mo = _mo_overlap(old, carried["mo"], mol, mc.mo_coeff, frame)
+            overlap = _states(s_mo, mc.ncore, ncas, nelec, carried["ci"], mc.ci)
     return {
         "converged": converged,
         "iterations": iterations[0],
@@ -319,7 +380,6 @@ def evaluate(
         "gradients": gradients,
         "couplings": nacs,
         "overlap": overlap,
-        "core_active": core_active,
         "mo": np.ascontiguousarray(mc.mo_coeff),
         "ci": [np.ascontiguousarray(c) for c in mc.ci],
     }
