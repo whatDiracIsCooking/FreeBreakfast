@@ -160,10 +160,48 @@
 //! there at any `σ > 0`, and `vrho_a` has the factor `1 − ζ`. At `ζ = 0`,
 //! `φ = 1`, `κ = 0` and `∂ε/∂ζ = 0`, and what is left is the closed-shell
 //! form.
+//!
+//! **The second partials of exchange** scale as the first: `2 v2rho2`,
+//! `4 v2rhosigma` and `8 v2sigma2` at `(2ρ_a, 4σ_aa)`, 0 across the channels.
+//!
+//! **The second partials of correlation.** With subscripts partials of
+//! `ψ = e/ρ = W M(a, η)`, `W = γφ³`, in `l = ln ρ` and `ζ`, and of `M`, whose
+//! are the second partials' above,
+//!
+//! `a_l = −ε_l/W`,  `a_ζ = −ε_ζ/W − 3κ a`,  `W a_ll = −ε_ll`,
+//! `W a_lζ = −ε_lζ − 3κ W a_l`,
+//! `W a_ζζ = −ε_ζζ − 6κ W a_ζ − (3φ''/φ + 6κ²) W a`,
+//!
+//! and in `ψ`'s the terms in `M_a a_l` and `M_a a_ζ` cancel, and `M` and
+//! `a M_a` meet in `E` alone:
+//!
+//! `ψ_l = −M_a ε_l − (7/3) W M_η`,
+//! `ψ_ll = −M_a ε_ll + W [ (49/9) M_ηη − (14/3) a_l M_ηa + a_l² M_aa ]`,
+//! `ψ_lζ = −M_a ε_lζ + W [ κ ((14/3) M_ηη − 7 M_η) + a_l a_ζ M_aa
+//!        − (2κ a_l + (7/3) a_ζ) M_ηa ]`,
+//! `ψ_ζζ = −M_a ε_ζζ + W [ κ² (6E − 10 M_η + 4 M_ηη) + a_ζ² M_aa
+//!        − 4κ a_ζ M_ηa + (φ''/φ)(3E − 2M_η) ]`,
+//! `φ'' = −[ (1 + ζ)^{−4/3} + (1 − ζ)^{−4/3} ] / 9`.
+//!
+//! `v2rho2` is `ψ`'s as an LDA's is `ε`'s ([`crate::xc::lda`], "The second
+//! partials"), and by the total `σ` alone
+//!
+//! `v2rhosigma_a = (W/σ) [ M_η − (7/3) M_ηη + a_l M_ηa
+//!                + (1 − ζ)(3κ M_η − 2κ M_ηη + a_ζ M_ηa) ]`,
+//! `v2sigma2 = −(Wρ/σ²)(M_η − M_ηη)`,
+//!
+//! `v2rhosigma_b` with `−(1 + ζ)` for `1 − ζ`, times 2 for each `σ_ab` in a
+//! partial. The two forms in `t` are the closed shell's, their factor
+//! `q t/σ = (β/γ) c_c/(φ² ρ^{7/3})`. In an empty channel every negative power
+//! of `1 − ζ` is taken as 0, as `κ`'s is. At `σ > 0` that drops what diverges:
+//! from `φ''`, `v2rho2_bb` as `(1 − ζ)^{−4/3}` and `v2rho2_ab` as
+//! `(1 − ζ)^{−1/3}`, and from `κ`, `v2rhosigma_b`. In a channel
+//! short of empty the first may pass the largest f64, and is then 0
+//! ([`crate::xc`]).
 
 use std::f64::consts::{LN_2, PI};
 
-use super::{Xc, Xc2, XcSpin, XcSpin2, lda, or_zero, spin_scaled, unsupported};
+use super::{Xc, Xc2, XcSpin, XcSpin2, lda, or_zero, spin_scaled, spin_scaled_d2};
 
 // gga_x_pbe.c, PBE's own parameters.
 const PBE_KAPPA: f64 = 0.8040;
@@ -327,6 +365,81 @@ pub fn exchange_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
     )
 }
 
+/// The partials of the module doc's `M(a, η)`, with a factor of `q t` taken
+/// out of each in `η` once `t <= 1`.
+struct MPartials {
+    /// `M_η`, over `q t` at `t <= 1`.
+    y: f64,
+    /// `M_ηη`, the same.
+    yy: f64,
+    /// `M_ηa`, the same.
+    ya: f64,
+    /// `M_a`.
+    a: f64,
+    /// `M_aa`.
+    aa: f64,
+    /// `M_η − M_ηη`, over `(q t)²` at `t <= 1`.
+    curve: f64,
+    /// `D`, or `D_u` past `t = 1`.
+    d: f64,
+    /// `1 + g`.
+    g1: f64,
+}
+
+impl MPartials {
+    /// At `t <= 1`, from `q` and `q t`.
+    fn up_to_one(q: f64, qt: f64) -> Self {
+        let t = qt / q;
+        let d = 1.0 + t + t * t;
+        let (d2, d3, d4) = (d * d, d * d * d, d * d * d * d);
+        let g = qt * (1.0 + t) / d;
+        let (g1, g2) = (1.0 + g, (1.0 + g) * (1.0 + g));
+        let s = 4.0 + t * (7.0 + 4.0 * t);
+        // t / q × 6 (1 + t) / D³.
+        let tq = t / q * 6.0 * (1.0 + t) / d3;
+        let y = (1.0 + 2.0 * t) / (d2 * g1);
+        MPartials {
+            y,
+            yy: ((1.0 + t * (3.0 - t * (3.0 + 4.0 * t))) / d3 - qt * t * t * s / d4) / g2,
+            ya: (1.0 + q) * t * (tq + t * t * s / d4) / g2,
+            a: -((1.0 + t * (2.0 + 3.0 * t)) / d2 + y * g1 * qt) / g1,
+            aa: -(1.0 + q)
+                * t
+                * t
+                * (tq + (t * (4.0 + t * (13.0 + t * (16.0 + 9.0 * t))) + qt * t * s) / d4)
+                / g2,
+            curve: (tq + (1.0 + t * (4.0 + t * (10.0 + t * (12.0 + 6.0 * t)))) / d4) / g2,
+            d,
+            g1,
+        }
+    }
+
+    /// At `t > 1`, from `q` and `v = u/q`, `u = 1/t`.
+    fn past_one(q: f64, v: f64) -> Self {
+        let u = q * v;
+        let d = 1.0 + u + u * u;
+        let (d2, d3, d4) = (d * d, d * d * d, d * d * d * d);
+        let g = q * (1.0 + u) / d;
+        let (g1, g2) = (1.0 + g, (1.0 + g) * (1.0 + g));
+        let uu = u * u;
+        let s = 4.0 + u * (7.0 + 4.0 * u);
+        let six = 6.0 * (1.0 + u) / d3;
+        let y = q * uu * (2.0 + u) / (d2 * g1);
+        MPartials {
+            y,
+            yy: q * uu * ((u * (u * (u + 3.0) - 3.0) - 4.0) / d3 - q * s / d4) / g2,
+            ya: (1.0 + q) * uu * (six + q * s / d4) / g2,
+            a: -(uu * (3.0 + u * (2.0 + u)) / d2 + y * g1) / g1,
+            aa: -(1.0 + q)
+                * (u * v * six + uu * (9.0 + u * (16.0 + u * (13.0 + 4.0 * u)) + q * s) / d4)
+                / g2,
+            curve: q * uu * (six + q * (6.0 + u * (12.0 + u * (10.0 + u * (4.0 + u)))) / d4) / g2,
+            d,
+            g1,
+        }
+    }
+}
+
 /// [`correlation`] and its second partials; zeros at `rho <= 0`.
 pub fn correlation_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
     if rho <= 0.0 {
@@ -350,56 +463,21 @@ pub fn correlation_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
         } else {
             bg * (c_c * sigma / r73)
         };
-        let t = qt / q;
         // qt / σ.
         let slope = bg * c_c / r73;
-        let d = 1.0 + t + t * t;
-        let (d2, d3, d4) = (d * d, d * d * d, d * d * d * d);
-        let g = qt * (1.0 + t) / d;
-        let (g1, g2) = (1.0 + g, (1.0 + g) * (1.0 + g));
-        let s = 4.0 + t * (7.0 + 4.0 * t);
-        // t / q × 6 (1 + t) / D³.
-        let tq = t / q * 6.0 * (1.0 + t) / d3;
-        // M_η, M_ηη and M_ηa over q t.
-        let me = (1.0 + 2.0 * t) / (d2 * g1);
-        let mee = ((1.0 + t * (3.0 - t * (3.0 + 4.0 * t))) / d3 - qt * t * t * s / d4) / g2;
-        let mea = (1.0 + q) * t * (tq + t * t * s / d4) / g2;
-        let ma = -((1.0 + t * (2.0 + 3.0 * t)) / d2 + me * g1 * qt) / g1;
-        let maa = -(1.0 + q)
-            * t
-            * t
-            * (tq + (t * (4.0 + t * (13.0 + t * (16.0 + 9.0 * t))) + qt * t * s) / d4)
-            / g2;
-        // (M_η − M_ηη) / (q t)².
-        let curve = (tq + (1.0 + t * (4.0 + t * (10.0 + t * (12.0 + 6.0 * t)))) / d4) / g2;
+        let m = MPartials::up_to_one(q, qt);
         (
-            bracket([qt * me, qt * mee, qt * mea, ma, maa]),
-            PBE_GAMMA * (me - 7.0 / 3.0 * mee + a1 * mea) * slope,
-            -PBE_GAMMA * curve * rho * slope * slope,
+            bracket([qt * m.y, qt * m.yy, qt * m.ya, m.a, m.aa]),
+            PBE_GAMMA * (m.y - 7.0 / 3.0 * m.yy + a1 * m.ya) * slope,
+            -PBE_GAMMA * m.curve * rho * slope * slope,
         )
     } else {
         // t > 1: in u = 1/t < 1, and v = u/q; σ > 0 here.
-        let v = r43 / sigma * rho / (bg * c_c);
-        let u = q * v;
-        let d = 1.0 + u + u * u;
-        let (d2, d3, d4) = (d * d, d * d * d, d * d * d * d);
-        let g = q * (1.0 + u) / d;
-        let (g1, g2) = (1.0 + g, (1.0 + g) * (1.0 + g));
-        let uu = u * u;
-        let s = 4.0 + u * (7.0 + 4.0 * u);
-        let six = 6.0 * (1.0 + u) / d3;
-        let me = q * uu * (2.0 + u) / (d2 * g1);
-        let mee = q * uu * ((u * (u * (u + 3.0) - 3.0) - 4.0) / d3 - q * s / d4) / g2;
-        let mea = (1.0 + q) * uu * (six + q * s / d4) / g2;
-        let ma = -(uu * (3.0 + u * (2.0 + u)) / d2 + me * g1) / g1;
-        let maa = -(1.0 + q)
-            * (u * v * six + uu * (9.0 + u * (16.0 + u * (13.0 + 4.0 * u)) + q * s) / d4)
-            / g2;
-        let curve = q * uu * (six + q * (6.0 + u * (12.0 + u * (10.0 + u * (4.0 + u)))) / d4) / g2;
+        let m = MPartials::past_one(q, r43 / sigma * rho / (bg * c_c));
         (
-            bracket([me, mee, mea, ma, maa]),
-            PBE_GAMMA * (me - 7.0 / 3.0 * mee + a1 * mea) / sigma,
-            -PBE_GAMMA * (rho / sigma) * curve / sigma,
+            bracket([m.y, m.yy, m.ya, m.a, m.aa]),
+            PBE_GAMMA * (m.y - 7.0 / 3.0 * m.yy + a1 * m.ya) / sigma,
+            -PBE_GAMMA * (rho / sigma) * m.curve / sigma,
         )
     };
     (
@@ -419,8 +497,8 @@ pub(crate) fn exchange_spin(rho: [f64; 2], sigma: [f64; 3]) -> XcSpin {
 }
 
 /// [`exchange_spin`] and its second partials.
-pub(crate) fn exchange_spin_d2(_rho: [f64; 2], _sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
-    unsupported("spin-polarised PBE exchange's second partials")
+pub(crate) fn exchange_spin_d2(rho: [f64; 2], sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
+    spin_scaled_d2(rho, sigma, exchange_d2)
 }
 
 /// What spin-polarised correlation takes from the densities alone: the LDA
@@ -441,9 +519,8 @@ struct SpinBase {
 }
 
 impl SpinBase {
-    fn new(rho: [f64; 2]) -> Self {
-        let p = lda::Polarization::new(rho);
-        let lda = lda::pw92_mod_spin_eps(p);
+    /// Over the LDA's value at `p`.
+    fn new(p: lda::Polarization, lda: lda::SpinEps) -> Self {
         let (up, down) = (p.up.cbrt(), p.down.cbrt());
         let inverse = |root: f64| if root > 0.0 { 1.0 / root } else { 0.0 };
         let phi = 0.5 * (up * up + down * down);
@@ -464,6 +541,7 @@ impl SpinBase {
 /// [`correlation`], spin-polarised, at a point [`super::Functional::eval_spin`]
 /// has emptied the channels of.
 pub(crate) fn correlation_spin(rho: [f64; 2], [aa, ab, bb]: [f64; 3]) -> XcSpin {
+    let p = lda::Polarization::new(rho);
     let SpinBase {
         p,
         lda,
@@ -472,7 +550,7 @@ pub(crate) fn correlation_spin(rho: [f64; 2], [aa, ab, bb]: [f64; 3]) -> XcSpin 
         gamma,
         a,
         q,
-    } = SpinBase::new(rho);
+    } = SpinBase::new(p, lda::pw92_mod_spin_eps(p));
     // Summed so that the two channels may be exchanged to the bit.
     let sigma = (aa + bb + 2.0 * ab).max(0.0);
     let c_c = PI / (16.0 * (3.0 * PI * PI).cbrt());
@@ -532,6 +610,112 @@ pub(crate) fn correlation_spin(rho: [f64; 2], [aa, ab, bb]: [f64; 3]) -> XcSpin 
 }
 
 /// [`correlation_spin`] and its second partials.
-pub(crate) fn correlation_spin_d2(_rho: [f64; 2], _sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
-    unsupported("spin-polarised PBE correlation's second partials")
+pub(crate) fn correlation_spin_d2(rho: [f64; 2], sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
+    let p = lda::Polarization::new(rho);
+    let lda::SpinEps2 {
+        first,
+        rho_drho2,
+        rho_drho_dzeta,
+        dzeta2,
+    } = lda::pw92_mod_spin_eps_d2(p);
+    let SpinBase {
+        phi,
+        kappa,
+        gamma,
+        a,
+        q,
+        ..
+    } = SpinBase::new(p, first);
+    let [aa, ab, bb] = sigma;
+    let total = (aa + bb + 2.0 * ab).max(0.0);
+    let c_c = PI / (16.0 * (3.0 * PI * PI).cbrt());
+    let phi2 = phi * phi;
+    let r43 = p.rho * p.rho.cbrt();
+    let r73 = p.rho * r43;
+    let bg = PBE_BETA / PBE_GAMMA;
+    // a's partials, in l = ln ρ and in ζ.
+    let a_l = -first.rho_drho / gamma;
+    let a_z = -first.dzeta / gamma - 3.0 * kappa * a;
+    // v2rhosigma's sums, σ v2rhosigma_a_aa = γφ³ (both + (1 − ζ) turn), from
+    // (M_η, M_ηη, M_ηa).
+    let mixed = |y: f64, yy: f64, ya: f64| {
+        (
+            y - 7.0 / 3.0 * yy + a_l * ya,
+            3.0 * kappa * y - 2.0 * kappa * yy + a_z * ya,
+        )
+    };
+    // The partials M_η, M_ηη, M_ηa, M_a and M_aa, E, `mixed` with its factor
+    // of 1/σ as a slope over a divisor, and v2sigma2; as in
+    // `correlation_d2`, t <= 1, then u = 1/t < 1.
+    let ([y, yy, ya, ma, maa], excess, (both, turn), (slope, by), v2sigma2) =
+        if total <= q * phi2 * r73 / (bg * c_c) {
+            let qt = if total == 0.0 {
+                0.0
+            } else {
+                bg * (c_c * total / r73) / phi2
+            };
+            let slope = bg * c_c / r73 / phi2;
+            let m = MPartials::up_to_one(q, qt);
+            let t = qt / q;
+            let la = t * t * t * (2.0 + t) * (1.0 + q) / (m.g1 * m.d * m.d);
+            (
+                [qt * m.y, qt * m.yy, qt * m.ya, m.a, m.aa],
+                (qt * (1.0 + t) / m.d).ln_1p() - a * la,
+                mixed(m.y, m.yy, m.ya),
+                (slope, 1.0),
+                -gamma * m.curve * p.rho * slope * slope,
+            )
+        } else {
+            let v = r43 / total * p.rho * phi2 / (bg * c_c);
+            let m = MPartials::past_one(q, v);
+            let u = q * v;
+            (
+                [m.y, m.yy, m.ya, m.a, m.aa],
+                -(q * u * u / (m.d * m.g1)).ln_1p() - a * m.a,
+                mixed(m.y, m.yy, m.ya),
+                (1.0, total),
+                -gamma * (p.rho / total) * m.curve / total,
+            )
+        };
+    // e/ρ's partials in ln ρ and ζ, but for φ''.
+    let k2 = kappa * kappa;
+    let per_rho = lda::SpinEps2 {
+        first: lda::SpinEps {
+            rho_drho: -ma * first.rho_drho - 7.0 / 3.0 * gamma * y,
+            ..first
+        },
+        rho_drho2: -ma * rho_drho2
+            + gamma * (49.0 / 9.0 * yy - 14.0 / 3.0 * a_l * ya + a_l * a_l * maa),
+        rho_drho_dzeta: -ma * rho_drho_dzeta
+            + gamma
+                * (kappa * (14.0 / 3.0 * yy - 7.0 * y) + a_l * a_z * maa
+                    - (2.0 * kappa * a_l + 7.0 / 3.0 * a_z) * ya),
+        dzeta2: -ma * dzeta2
+            + gamma
+                * (k2 * (6.0 * excess - 10.0 * y + 4.0 * yy) + a_z * a_z * maa
+                    - 4.0 * kappa * a_z * ya),
+    };
+    // φ''s term, γφ² φ'' (3E − 2M_η), into (1 − ζ)², −(1 + ζ)(1 − ζ) and
+    // (1 + ζ)². The factors go in one at a time: (1 − ζ)^{−4/3} may overflow.
+    let bend = -PBE_GAMMA * phi2 * (3.0 * excess - 2.0 * y) / 9.0;
+    let power = |x: f64| {
+        let r = x.cbrt();
+        if r == 0.0 { 0.0 } else { 1.0 / (r * r) }
+    };
+    let (of_up, of_down) = (power(p.up), power(p.down));
+    let square = |x: f64| bend * (x * of_up) * (x * of_up) + bend * (x * of_down) * (x * of_down);
+    let cross = (p.up * of_up) * (p.down * of_up) + (p.up * of_down) * (p.down * of_down);
+    let bends = [square(p.down), -bend * cross, square(p.up)];
+    let smooth = per_rho.xc2(p).v2rho2;
+    // v2rhosigma along σ_aa and σ_bb; along σ_ab it is twice that.
+    let up_aa = gamma * (both + p.down * turn) * slope / by;
+    let down_aa = gamma * (both - p.up * turn) * slope / by;
+    (
+        correlation_spin(rho, sigma),
+        XcSpin2 {
+            v2rho2: std::array::from_fn(|i| or_zero(smooth[i] + bends[i] / p.rho)),
+            v2rhosigma: [up_aa, 2.0 * up_aa, up_aa, down_aa, 2.0 * down_aa, down_aa].map(or_zero),
+            v2sigma2: [1.0, 2.0, 1.0, 4.0, 2.0, 1.0].map(|w| or_zero(w * v2sigma2)),
+        },
+    )
 }

@@ -484,7 +484,7 @@ pub(crate) struct SpinEps2 {
 
 impl SpinEps2 {
     /// The second partials of `e = ρ ε`.
-    fn xc2(self, p: Polarization) -> XcSpin2 {
+    pub(crate) fn xc2(self, p: Polarization) -> XcSpin2 {
         let common = self.first.rho_drho + self.rho_drho2;
         let (mixed, curve) = (self.rho_drho_dzeta, self.dzeta2);
         XcSpin2 {

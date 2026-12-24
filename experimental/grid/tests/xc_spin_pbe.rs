@@ -2,7 +2,10 @@
 //! 7.0.0's polarised values (`tests/data/xc_spin_gga_*.npy`) over the goldens'
 //! whole (ρ, ζ, s, cosine) ladder, an empty channel included; the five first
 //! partials against central differences of `e`; the closed-shell limit; and
-//! the σ = 0 limit, the LDAs'.
+//! the σ = 0 limit, the LDAs'. The fifteen second partials
+//! (`Functional::eval_spin2`) against the same goldens, against central
+//! differences of the first, each mixed one from both sides, and in the
+//! closed-shell limit against `Functional::eval2`.
 
 #[path = "common/xc_spin.rs"]
 mod xc_spin;
@@ -12,7 +15,9 @@ use std::f64::consts::{LN_2, PI};
 use fb_grid::xc::{Functional, XcSpin, lda};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
-use xc_spin::{FIRST, closed_shell, difference, first, golden, rel, swapped};
+use xc_spin::{
+    FIRST, Row, SECOND, closed_shell, difference, first, golden, rel, second, swapped, swapped2,
+};
 
 /// The three functionals and their goldens.
 const CASES: [(Functional, &str); 3] = [
@@ -137,6 +142,9 @@ fn pbe_is_exchange_plus_correlation() {
     ] {
         let sum = Functional::PbeX.eval_spin(rho, sigma) + Functional::PbeC.eval_spin(rho, sigma);
         assert_eq!(Functional::Pbe.eval_spin(rho, sigma), sum);
+        let sum2 =
+            Functional::PbeX.eval_spin2(rho, sigma).1 + Functional::PbeC.eval_spin2(rho, sigma).1;
+        assert_eq!(Functional::Pbe.eval_spin2(rho, sigma), (sum, sum2));
     }
 }
 
@@ -191,7 +199,7 @@ fn equal_spin_densities_give_the_closed_shell() {
 /// At σ = 0 every gradient term is a product with it, exactly zero, so `e` and
 /// `vrho` are the LDA's: exchange's to the bit, correlation's in the order its
 /// terms are summed, 1e-14; down to a channel 1e-30 of the other, where `κ`
-/// is 1e10.
+/// is 1e10. So is `v2rho2`, correlation's to the bit.
 #[test]
 fn sigma_zero_is_the_lda() {
     let mut rng = XorShiftRng::seed_from_u64(62750);
@@ -203,8 +211,18 @@ fn sigma_zero_is_the_lda() {
             for exchange in [Functional::PbeX, Functional::B88] {
                 let got = exchange.eval_spin(rho, [0.0; 3]);
                 assert_eq!((got.e, got.vrho), (slater.e, slater.vrho), "{rho:?}");
+                let got = exchange.eval_spin2(rho, [0.0; 3]).1.v2rho2;
+                let want = Functional::Slater.eval_spin2(rho, [0.0; 3]).1.v2rho2;
+                for c in 0..3 {
+                    assert!(rel(got[c], want[c]) <= 1e-14, "{rho:?}: {got:?} {want:?}");
+                }
             }
             let got = first(Functional::PbeC.eval_spin(rho, [0.0; 3]));
+            assert_eq!(
+                Functional::PbeC.eval_spin2(rho, [0.0; 3]).1.v2rho2,
+                lda::pw92_mod_spin_d2(rho).1.v2rho2,
+                "{rho:?}"
+            );
             let want = first(lda::pw92_mod_spin(rho));
             for c in 0..3 {
                 assert!(
@@ -323,11 +341,17 @@ fn partials_are_central_differences_of_e() {
 fn channels_empty_and_exchange() {
     for (functional, code) in CASES {
         let at = |rho, sigma| functional.eval_spin(rho, sigma);
+        let at2 = |rho, sigma| functional.eval_spin2(rho, sigma);
         for empty in [0.0, -0.0, -1e-14, -3.0] {
             let one = at([0.3, 0.0], [0.2, 0.0, 0.0]);
             assert_eq!(at([0.3, empty], [0.2, 0.1, 0.7]), one, "{code}");
             assert_eq!(at([empty, 0.3], [0.7, 0.1, 0.2]), swapped(one), "{code}");
             assert_eq!(at([empty, -1.0], [0.7, 0.1, 0.2]), XcSpin::default());
+            let one = at2([0.3, 0.0], [0.2, 0.0, 0.0]);
+            let other = (swapped(one.0), swapped2(one.1));
+            assert_eq!(at2([0.3, empty], [0.2, 0.1, 0.7]), one, "{code}");
+            assert_eq!(at2([empty, 0.3], [0.7, 0.1, 0.2]), other, "{code}");
+            assert_eq!(at2([empty, -1.0], [0.7, 0.1, 0.2]), Default::default());
         }
         for row in golden(code) {
             let ([a, b], [aa, ab, bb]) = (row.rho, row.sigma);
@@ -337,11 +361,19 @@ fn channels_empty_and_exchange() {
                 "{code} row {}",
                 row.index
             );
+            let (xc, xc2) = at2([a, b], [aa, ab, bb]);
+            assert_eq!(xc, at([a, b], [aa, ab, bb]), "{code} row {}", row.index);
+            assert_eq!(
+                at2([b, a], [bb, ab, aa]),
+                (swapped(xc), swapped2(xc2)),
+                "{code} row {}",
+                row.index
+            );
         }
     }
 }
 
-/// Every value is finite at every density and gradient (`pbe.rs`'s and
+/// Every value and second partial is finite at every density and gradient (`pbe.rs`'s and
 /// `b88.rs`'s module docs, "Far from the nuclei"): each channel over a log
 /// ladder of [1e-300, 1e3], one per 3 decades, and empty; its σ at `s` of 0
 /// and a ladder of [1e-3, 1e3], and σ itself from f64's smallest to 1e10
@@ -367,9 +399,12 @@ fn every_value_is_finite_at_every_positive_density() {
                     for cosine in [1.0, 0.0, -1.0] {
                         let sigma = [aa, cosine * (aa.sqrt() * bb.sqrt()), bb];
                         for (functional, code) in CASES {
-                            let got = functional.eval_spin([a, b], sigma);
+                            let got = functional.eval_spin2([a, b], sigma);
                             assert!(
-                                first(got).iter().all(|v| v.is_finite()),
+                                first(got.0)
+                                    .iter()
+                                    .chain(&second(got.1))
+                                    .all(|v| v.is_finite()),
                                 "{code} {a:e} {b:e} {sigma:?}: {got:?}"
                             );
                             checked += 1;
@@ -380,4 +415,373 @@ fn every_value_is_finite_at_every_positive_density() {
         }
     }
     println!("finite at {checked} (functional, rho, sigma) points");
+}
+
+/// The rounding of `gga_c_pbe.c`'s second partials by [`SECOND`], a bound in
+/// absolute terms: [`cancellation`] for the chain rule through `(a, η, ζ)`
+/// taken as libxc takes it, of `ψ = ε + W h`, `h = ln(1 + g)` a quotient's,
+/// where `pbe.rs` sums `M = h − a` in terms that do not cancel. It is each
+/// term's size, the subscripts' partials in magnitude, times one relative
+/// rounding `r`:
+///
+/// - `r = ε_mach (4 + 1/(1 − ζ) + A (1 + α₁ r_s)/E)`: four roundings a term;
+///   `1 − ζ` taken as a difference; and PW92's logarithm, its argument
+///   rounded beside 1 (`tests/xc_spin_lda.rs`'s `rounding`), whose error is
+///   relative to `E = |ε|`, the closed shell's, and passes into `a`, `q` and
+///   `t` at order 1.
+/// - `ε`, `ε_l` and `ε_ll` are at most `E`, `ε_ζ` and `ε_lζ`
+///   `(10 ζ³ f + 1.5 f') E`, `ε_ζζ` `(2.5 (12 ζ² f + 8 ζ³ f') + 1.5 f'') E`
+///   (the same place).
+/// - `g = q G(t)`, `G = t (1 + t)/D`: the terms of the quotient's first and
+///   second derivative in `ln t` are at most 4 and 20 together
+///   (`tests/xc_pbe.rs`'s `second_bar`), and as every one has a factor `t`,
+///   4 and 20 times `m = min(t, 1)`. With `q_a = 1 + q`,
+///   `t_a = −t (1 + q)/q` and `p = (1 + q)/(1 + g)`,
+///   `h_η: 4 q m/(1 + g)`,  `h_ηη: 20 q m/(1 + g) + h_η²`,
+///   `h_a: 5 p m`,  `h_ηa: 24 p m + h_η h_a`,
+///   `h_aa: 5 p m + 24 p m (1 + q)/q + h_a²`,
+///   where a product's two factors are one of these sizes and the value
+///   itself (`h_a <= 1`).
+fn cancellation2(row: &Row, sigma: [f64; 3]) -> [f64; 15] {
+    let n = row.rho[0] + row.rho[1];
+    let [up, down] = row.rho.map(|r| 2.0 * r / n);
+    let z = row.zeta();
+    let power = |x: f64, p: f64| if x > 0.0 { x.powf(p) } else { 0.0 };
+    let pair = |p: f64| (power(up, p), power(down, p));
+    let ((u43, d43), (u13, d13)) = (pair(4.0 / 3.0), pair(1.0 / 3.0));
+    let ((u23, d23), (um13, dm13)) = (pair(2.0 / 3.0), pair(-1.0 / 3.0));
+    let ((um23, dm23), (um43, dm43)) = (pair(-2.0 / 3.0), pair(-4.0 / 3.0));
+    // The LDA's sizes and r.
+    let eps = lda::pw92_mod(n).e.abs() / n;
+    let rs = (3.0 / (4.0 * PI * n)).cbrt();
+    let r = f64::EPSILON * (4.0 + power(down, -1.0) + 0.0311 * (1.0 + 0.2137 * rs) / eps);
+    let norm = 2f64.powf(4.0 / 3.0) - 2.0;
+    let f = (u43 + d43 - 2.0) / norm;
+    let df = 4.0 / 3.0 * (u13 - d13) / norm;
+    let d2f = 4.0 / 9.0 * (um23 + dm23) / norm;
+    let eps_z = (10.0 * z.powi(3) * f + 1.5 * df) * eps;
+    let eps_zz = (2.5 * (12.0 * z * z * f + 8.0 * z.powi(3) * df) + 1.5 * d2f) * eps;
+    // The spin factor's.
+    let phi = 0.5 * (u23 + d23);
+    let k = (um13 - dm13).abs() / (3.0 * phi);
+    let bend = (um43 + dm43) / (9.0 * phi);
+    let w = GAMMA * phi.powi(3);
+    // a's.
+    let a = eps / w;
+    let az = eps_z / w + 3.0 * k * a;
+    let alz = eps_z / w + 3.0 * k * a;
+    let azz = eps_zz / w + 6.0 * k * az + (3.0 * bend + 6.0 * k * k) * a;
+    // h's.
+    let q = (-lda::pw92_mod_spin(row.rho).e / n / w).exp_m1();
+    let sigma = total(sigma);
+    let y = PI / (16.0 * (3.0 * PI * PI).cbrt()) * sigma / (phi * phi * n.powf(7.0 / 3.0));
+    let t = BETA / GAMMA * y / q;
+    let d = 1.0 + t + t * t;
+    let g1 = 1.0 + q * t * (1.0 + t) / d;
+    let (m, p) = (t.min(1.0), (1.0 + q) / g1);
+    let value = q * t * (1.0 + 2.0 * t) / (d * d * g1);
+    let h = g1.ln() + (g1 - 1.0) / g1;
+    let hy = 4.0 * q * m / g1;
+    let hyy = 20.0 * q * m / g1 + hy * value;
+    let ha = 5.0 * p * m;
+    let hya = 24.0 * p * m + hy + ha * value;
+    let haa = ha + 24.0 * p * m * (1.0 + q) / q + ha;
+    // e/ρ's.
+    let l = eps + w * (ha * a + 7.0 / 3.0 * hy);
+    let ll = eps + w * (haa * a * a + 14.0 / 3.0 * hya * a + 49.0 / 9.0 * hyy + ha * a);
+    let lz = eps_z
+        + w * (3.0 * k * (ha * a + 7.0 / 3.0 * hy)
+            + haa * a * az
+            + hya * (2.0 * k * a + 7.0 / 3.0 * az)
+            + 14.0 / 3.0 * k * hyy
+            + ha * alz);
+    let zz = eps_zz
+        + w * ((3.0 * bend + 6.0 * k * k) * h
+            + 6.0 * k * (ha * az + 2.0 * k * hy)
+            + haa * az * az
+            + 4.0 * k * hya * az
+            + 4.0 * k * k * hyy
+            + ha * azz
+            + (2.0 * bend + 6.0 * k * k) * hy);
+    let both = hy + 7.0 / 3.0 * hyy + a * hya;
+    let turn = 3.0 * k * hy + 2.0 * k * hyy + az * hya;
+    let over = |v: f64, by: f64| if sigma > 0.0 { v / by } else { 0.0 };
+    let by_a = over(w * (both + down * turn), sigma);
+    let by_b = over(w * (both + up * turn), sigma);
+    let curve = over(w * n * (hyy + hy), sigma * sigma);
+    [
+        (l + ll + 2.0 * down * lz + down * down * zz) / n,
+        (l + ll + 2.0 * z * lz + up * down * zz) / n,
+        (l + ll + 2.0 * up * lz + up * up * zz) / n,
+        by_a,
+        2.0 * by_a,
+        by_a,
+        by_b,
+        2.0 * by_b,
+        by_b,
+        curve,
+        2.0 * curve,
+        curve,
+        4.0 * curve,
+        2.0 * curve,
+        curve,
+    ]
+    .map(|v| r * v)
+}
+
+/// The bar is [`REL`] of each value itself, or for correlation
+/// [`cancellation2`] where that is more. The s = 0 rows are compared at σ = 0,
+/// Becke 88's limit (`tests/data/README.md`), but for correlation's at the σ
+/// they hold, a total of twice `sigma_threshold²` (1e-32).
+#[test]
+fn each_second_partial_matches_libxc_over_the_ladder() {
+    for (functional, code) in CASES {
+        let rows = golden(code);
+        let (mut worst, mut ratio, mut past) = ([0.0f64; 15], [0.0f64; 15], [0; 15]);
+        for row in &rows {
+            let sigma = match (functional, row.i_s, row.is_empty_beta()) {
+                (Functional::PbeC, 0, false) => [1e-32, 0.0, 1e-32],
+                (Functional::PbeC, 0, true) => [2e-32, 0.0, 0.0],
+                _ => row.sigma,
+            };
+            let got = second(functional.eval_spin2(row.rho, sigma).1);
+            let looser = match functional {
+                Functional::PbeC => cancellation2(row, sigma),
+                _ => [0.0; 15],
+            };
+            for c in 0..15 {
+                let want = row.second[c];
+                let bar = (REL * want.abs()).max(looser[c]);
+                let error = (got[c] - want).abs();
+                assert!(
+                    error <= bar,
+                    "{code} row {}, {:?} s {} cosine {}: {} {} vs {want}, {error:e} over bar {bar:e}",
+                    row.index,
+                    row.rho,
+                    row.s(),
+                    row.i_cosine,
+                    SECOND[c],
+                    got[c]
+                );
+                worst[c] = worst[c].max(rel(got[c], want));
+                past[c] += usize::from(rel(got[c], want) > REL);
+                if bar > 0.0 {
+                    ratio[c] = ratio[c].max(error / bar);
+                }
+            }
+        }
+        for c in 0..15 {
+            println!(
+                "{code} {}: worst relative {:.1e}, {:.2} of its bar, {} of {} rows past 1e-12",
+                SECOND[c],
+                worst[c],
+                ratio[c],
+                past[c],
+                rows.len()
+            );
+        }
+    }
+}
+
+/// Check (a), the second partials: every one against the five-point central
+/// difference of a first partial at every golden row, each mixed one from
+/// both sides, 25 `(∂e/∂v, y)` pairs, with the steps `h = η y` and the
+/// variables' scales of [`partials_are_central_differences_of_e`]. A pair of
+/// an empty channel's variable has none, and at `σ = 0` only `ρ_a` and `ρ_b`
+/// are stepped.
+///
+/// The bar, an error in the second partial, with that test's `E`, exchange's
+/// that of the channel of `v`:
+///
+/// - truncation `h⁴ |∂⁵f/∂y⁵| / 30`, `f = ∂e/∂v`. `e` is analytic on the
+///   bidisc of radii `v/4` and `y/4` (`x/2` in all where `v` and `y` are one
+///   variable, or both move the total `σ`), so by Cauchy
+///   `|f| <= 4 M / v` there and the truncation is at most
+///   `(120/30) 4⁵ × 4 η⁴ M / (v y)`, `M <= 5E` `e`'s modulus on the bidisc:
+///   exchange's arguments and moduli are within that test's disc, and
+///   correlation's `|e|`, evaluated as there (48 × 48 points a pair), is at
+///   most `1.35 E` with the centre's value for its mean. At `σ = 0`, `f =
+///   vsigma_v` is in `ρ` a power `ρ^{−4/3}`, by `φ` for correlation: `|f|`
+///   itself stands for `E/v`, its `128 × 4` below the 81920 taken.
+/// - rounding `1.5 δ / h`, `δ` 4 ulps of `f`'s terms. Exchange's are at most
+///   `4 E/v` (`vrho`'s, `(4/3 + 8/3) E/ρ`). Correlation's LDA terms are
+///   `30 T`, `T` that test's `E` and logarithm (`tests/xc_spin_lda.rs`'s
+///   `v2rho2_is_the_central_difference_of_vrho`), and the spin factor's
+///   `γφ³ κ (1 ± ζ)(3E_M − 2M_η)`, `κ (1 ± ζ) <= 1` at the golden's `ζ` and
+///   the module's `E_M` and `M_η` at most `|a|`, `5 T`: `40 T/v` with
+///   the rest. The stepped argument is itself rounded, half an ulp of `y`,
+///   which `y` times the second partial takes to `f`.
+///
+/// `η = 1.5e-4` is near the least of the sum, `8.2e4 η⁴ + 5e-14/η`, for
+/// correlation.
+const FD2_ETA: f64 = 1.5e-4;
+
+/// [`SECOND`]'s place of the second partial in variables `v` and `y` of
+/// `ρ_a, ρ_b, σ_aa, σ_ab, σ_bb`.
+const PLACE: [[usize; 5]; 5] = [
+    [0, 1, 3, 4, 5],
+    [1, 2, 6, 7, 8],
+    [3, 6, 9, 10, 11],
+    [4, 7, 10, 12, 13],
+    [5, 8, 11, 13, 14],
+];
+
+#[test]
+fn second_partials_are_central_differences_of_the_first() {
+    for (functional, code) in CASES {
+        let correlation = functional == Functional::PbeC;
+        let (mut worst, mut checked) = ([0.0f64; 15], [0; 15]);
+        for row in golden(code) {
+            let rho = row.rho[0] + row.rho[1];
+            let (value, xc2) = functional.eval_spin2(row.rho, row.sigma);
+            let (value, got) = (first(value), second(xc2));
+            let [aa, ab, bb] = row.sigma;
+            // E by the variable's channel, and the scales of σ.
+            let (energies, terms, scales) = if correlation {
+                let rs = (3.0 / (4.0 * PI * rho)).cbrt();
+                let sigma = total(row.sigma);
+                let sigma = if sigma <= 1e-10 * (aa + bb + 2.0 * ab.abs()) {
+                    0.0
+                } else {
+                    sigma
+                };
+                let energy = lda::pw92_mod(rho).e.abs();
+                let fit = rho * 0.0311 * (1.0 + 0.2137 * rs);
+                (
+                    [energy; 5],
+                    40.0 * (energy + fit),
+                    [sigma, 0.5 * sigma, sigma],
+                )
+            } else {
+                let a = functional.eval_spin([row.rho[0], 0.0], [aa, 0.0, 0.0]).e;
+                let b = functional.eval_spin([0.0, row.rho[1]], [0.0, 0.0, bb]).e;
+                ([a, b, a, 0.0, b].map(f64::abs), 0.0, [aa, 0.0, bb])
+            };
+            let x = [row.rho[0], row.rho[1], scales[0], scales[1], scales[2]];
+            let empty = |v: usize| row.is_empty_beta() && [1, 3, 4].contains(&v);
+            for y in 0..5 {
+                if x[y] == 0.0 || empty(y) {
+                    continue;
+                }
+                let h = FD2_ETA * x[y];
+                let fd = difference(row.rho, row.sigma, y, h, |r, s| {
+                    first(functional.eval_spin(r, s))
+                });
+                for v in (0..5).filter(|&v| !empty(v)) {
+                    let c = PLACE[v][y];
+                    // f's scale and its terms'.
+                    let (size, rounded) = if x[v] == 0.0 {
+                        let f = value[v + 1].abs();
+                        (f, 40.0 * f)
+                    } else {
+                        let size = energies[v] / x[v];
+                        (size, (4.0 * size).max(terms / x[v]))
+                    };
+                    let argument = 0.5 * f64::EPSILON * got[c].abs() * x[y];
+                    let bar = 81920.0 * FD2_ETA.powi(4) * size / x[y]
+                        + 1.5 * (4.0 * f64::EPSILON * rounded + argument) / h;
+                    let error = (fd[v + 1] - got[c]).abs();
+                    assert!(
+                        error <= bar,
+                        "{code} row {}, {:?} {:?}: {} by {y} of {v}, {} vs {}, \
+                         {error:e} over bar {bar:e}",
+                        row.index,
+                        row.rho,
+                        row.sigma,
+                        SECOND[c],
+                        got[c],
+                        fd[v + 1]
+                    );
+                    if bar > 0.0 {
+                        worst[c] = worst[c].max(error / bar);
+                    }
+                    checked[c] += 1;
+                }
+            }
+        }
+        // By the first partials' counts of each variable's rows; a mixed
+        // partial by both of its variables.
+        let (all, polarised) = (23 * 210, 23 * 189);
+        let [s_aa, s_ab, s_bb] = if correlation {
+            let s = 23 * (20 * 3 * 3 - 20);
+            [s + 23 * 20, s, s]
+        } else {
+            [23 * 200, 0, 23 * 180]
+        };
+        // Of σ_aa's rows, those that are not at ζ = 1.
+        let s_a = s_aa - 23 * 20;
+        let expected = [
+            all,
+            2 * polarised,
+            polarised,
+            all + s_aa,
+            polarised + s_ab,
+            polarised + s_bb,
+            polarised + s_a,
+            polarised + s_ab,
+            polarised + s_bb,
+            s_aa,
+            s_a + s_ab,
+            s_a + s_bb,
+            s_ab,
+            s_ab + s_bb,
+            s_bb,
+        ];
+        assert_eq!(checked, expected, "{code}");
+        println!("{code}: worst central differences over their bars {worst:.2?}");
+    }
+}
+
+/// At `ρ_a = ρ_b` and `σ_aa = σ_ab = σ_bb` the singlet combinations, the
+/// second partials along `δρ_a = δρ_b = δρ/2` and `δσ_xy = δσ/4`, are the
+/// closed shell's: `(v2rho2_aa + v2rho2_ab)/2`, the sum of `v2rhosigma` over 8
+/// and that of `v2sigma2`, its three mixed ones twice, over 16. The bar is
+/// [`REL`], or 16 ulps of the partials summed, a few roundings of each: they
+/// hold `±ψ_ζζ`, which the sum cancels.
+#[test]
+fn equal_spin_densities_give_the_closed_shell_kernel() {
+    let mut rng = XorShiftRng::seed_from_u64(6279);
+    for (functional, code) in CASES {
+        let mut worst = [0.0f64; 3];
+        for i in 0..500 {
+            let rho = 10f64.powf(rng.random_range(-8.0..3.0));
+            let s = if i % 10 == 0 {
+                0.0
+            } else {
+                rng.random_range(0.0..10.0)
+            };
+            let sigma = sigma_at(rho, s);
+            let (_, got) = functional.eval_spin2([rho / 2.0; 2], [sigma / 4.0; 3]);
+            let (_, want) = functional.eval2(rho, sigma);
+            let [aa, ab, bb] = got.v2rho2;
+            assert_eq!(aa, bb, "{code} rho {rho} s {s}");
+            let magnitudes = |v: &[f64]| v.iter().map(|v| v.abs()).sum::<f64>();
+            let ss = got.v2sigma2;
+            for (c, (got, terms, want)) in [
+                ((aa + ab) / 2.0, aa.abs() + ab.abs(), want.v2rho2),
+                (
+                    got.v2rhosigma.iter().sum::<f64>() / 8.0,
+                    magnitudes(&got.v2rhosigma) / 8.0,
+                    want.v2rhosigma,
+                ),
+                (
+                    (ss[0] + ss[3] + ss[5] + 2.0 * (ss[1] + ss[2] + ss[4])) / 16.0,
+                    magnitudes(&ss) / 8.0,
+                    want.v2sigma2,
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let error = (got - want).abs();
+                let bar = (REL * want.abs()).max(16.0 * f64::EPSILON * terms);
+                assert!(
+                    error <= bar,
+                    "{code} rho {rho} s {s}: {c}, {got} vs {want}, {error:e} over bar {bar:e}"
+                );
+                worst[c] = worst[c].max(error / bar);
+            }
+        }
+        println!("{code}: worst against the closed shell, over the bar {worst:.2?}");
+    }
 }

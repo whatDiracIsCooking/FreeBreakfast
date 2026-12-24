@@ -83,11 +83,12 @@
 //! Each channel's term is the closed-shell form at `(2ρ_σ, 4σ_σσ)`, halved
 //! ([`crate::xc`], the spin scaling): there
 //! `x = 2^{1/3} 2|∇ρ_σ| / (2ρ_σ)^{4/3} = |∇ρ_σ|/ρ_σ^{4/3}`, Becke's own. No
-//! term is of both, so `vsigma_ab = 0`.
+//! term is of both, so `vsigma_ab = 0`, and so are the second partials across
+//! the channels; `v2sigma2_aa_aa` is `2γβ²/ρ_a⁴` at `σ_aa = 0`.
 
 use std::f64::consts::LN_2;
 
-use super::{Xc, Xc2, XcSpin, XcSpin2, lda, or_zero, spin_scaled, unsupported};
+use super::{Xc, Xc2, XcSpin, XcSpin2, lda, or_zero, spin_scaled, spin_scaled_d2};
 
 // gga_x_b88.c, b88_values.
 const B88_BETA: f64 = 0.0042;
@@ -198,6 +199,6 @@ pub(crate) fn exchange_spin(rho: [f64; 2], sigma: [f64; 3]) -> XcSpin {
 }
 
 /// [`exchange_spin`] and its second partials.
-pub(crate) fn exchange_spin_d2(_rho: [f64; 2], _sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
-    unsupported("spin-polarised Becke 88 exchange's second partials")
+pub(crate) fn exchange_spin_d2(rho: [f64; 2], sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
+    spin_scaled_d2(rho, sigma, exchange_d2)
 }
