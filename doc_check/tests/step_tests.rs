@@ -212,6 +212,12 @@ const STAYS: &[(&str, &str)] = &[
          in PC slow cases beside the water",
     ),
     (
+        "qd_nevpt2_write_lambda_device",
+        "its subject is `nevpt2_response`'s own write, `write_lambda = false`, and the carried \
+         start from it (`fb_steps`' files), no method crate's; decapentaene a slow case beside \
+         the water",
+    ),
+    (
         "qd_nevpt2_nac_device",
         "its subject past the slow every-pair run is `nevpt2_response`'s own fold, h_PQ's \
          Z-vector over its right-hand side and d^CAS + d^PT2's (the step's `nac::solve`), which \

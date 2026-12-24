@@ -19,7 +19,15 @@ the rules a write and a load keep.
 Every step implements both, with no exceptions and no list of loadable
 steps. Each step's table takes the same two booleans, `load` and `write`.
 There are no write levels, only each step's default, which follows its
-kind ([`step.md`](step.md), "Targets and intermediates").
+kind ([`step.md`](step.md), "Targets and intermediates"), and one
+exception: `[nevpt2_response] write_lambda = false` writes the step's
+files but Λ's two (`nevpt2_adjoint_lambda.npy`,
+`nevpt2_hpq_adjoint_lambda.npy`). Λ is a store, `n_aux n_mo²` a column,
+B's size class, nearly all of the step's write, and the next step's
+`start = "input"` reads none of it, so a dynamics run's carried step
+skips it. A load from a directory written so is refused at setup naming
+the key ("Loading", all or nothing), and the key false beside `load` is
+refused, since a loaded step writes what it read.
 
 ## Config
 
@@ -138,9 +146,10 @@ holds (`orbitals.npy`), not for the code's symbol; scalars and reports in
 `<step>.json`. The same set is what the step writes and what a load reads,
 but a text report for other programs (`localization.molden`), built from
 the `Output` and the run's setup, which is written and never read back,
-so a load neither needs it nor reads it. Names are fixed by the step,
-which is why a load needs no path. B (`b.npy`), the fitted tensor's name
-in the literature, is the one symbol among the names, and `G` and `X`
+so a load neither needs it nor reads it, and the response's Λ under
+`write_lambda = false` ("The idea"), which a load is refused without.
+Names are fixed by the step, which is why a load needs no path. B
+(`b.npy`), the fitted tensor's name in the literature, is the one symbol among the names, and `G` and `X`
 the conventional slabs' ([`conventional_eri.md`](conventional_eri.md),
 "The tensors"). A row's notes that name a source under
 `steps/src/steps/` point at the doc comments holding its files' shapes
@@ -199,7 +208,7 @@ and fields.
 | `rasscf` | `rasscf.json`, `rasscf_orbitals.npy`, `rasscf_orbital_energies.npy`, `rasscf_ci.npy`, `rasscf_rdm1.npy` | yes | as `casscf`'s | `casscf.rs`, `casscf/rasscf.rs`, `casscf/record.rs` |
 | `nevpt2` | `nevpt2.json` | yes | none | `nevpt2.rs`, `nevpt2/options.rs`, its `Record` |
 | `caspt2` | `caspt2.json` | yes | none | `caspt2.rs`, `caspt2/record.rs`, its `Record` |
-| `nevpt2_response` | `nevpt2_response.json`, `nevpt2_z_orbital.npy`, `nevpt2_z_ci.npy`, `nevpt2_inactive.npy`, `nevpt2_adjoint_h.npy`, `nevpt2_adjoint_lambda.npy`, `nevpt2_adjoint_x.npy`; of a QD state with dynamic weights `nevpt2_roots_z_orbital.npy`, `nevpt2_roots_z_ci.npy`, `nevpt2_roots_z_theta.npy`, `nevpt2_roots_gradient.npy`; of a QD coupling, beside the record, `nevpt2_hpq_z_orbital.npy`, `nevpt2_hpq_z_ci.npy`, `nevpt2_hpq_inactive.npy`, `nevpt2_hpq_adjoint_h.npy`, `nevpt2_hpq_adjoint_lambda.npy`, `nevpt2_hpq_adjoint_x.npy`, `nevpt2_nac_z_orbital.npy`, `nevpt2_nac_z_ci.npy`, `nevpt2_nac_motion.npy` | no, `[nevpt2_response] write` | Fortran; of several `[gradient] roots` each state's array a trailing state axis in their order, the record their `states` and each state's field a list, a load at other `roots` refused; the record's `rho`, H̃'s, once, and with the arrays each QD column's λ, a later step's start (`Nevpt2ResponseOutput::carried`) | `nevpt2/response/files.rs`, its `Record`; `qd_record.rs`, `qd.rs`, `coupling.rs`, `dynamic.rs` beside it |
+| `nevpt2_response` | `nevpt2_response.json`, `nevpt2_z_orbital.npy`, `nevpt2_z_ci.npy`, `nevpt2_inactive.npy`, `nevpt2_adjoint_h.npy`, `nevpt2_adjoint_lambda.npy`, `nevpt2_adjoint_x.npy`; of a QD state with dynamic weights `nevpt2_roots_z_orbital.npy`, `nevpt2_roots_z_ci.npy`, `nevpt2_roots_z_theta.npy`, `nevpt2_roots_gradient.npy`; of a QD coupling, beside the record, `nevpt2_hpq_z_orbital.npy`, `nevpt2_hpq_z_ci.npy`, `nevpt2_hpq_inactive.npy`, `nevpt2_hpq_adjoint_h.npy`, `nevpt2_hpq_adjoint_lambda.npy`, `nevpt2_hpq_adjoint_x.npy`, `nevpt2_nac_z_orbital.npy`, `nevpt2_nac_z_ci.npy`, `nevpt2_nac_motion.npy` | no, `[nevpt2_response] write`; with `write_lambda = false` all but `nevpt2_adjoint_lambda.npy` and `nevpt2_hpq_adjoint_lambda.npy` ("The idea") | Fortran; of several `[gradient] roots` each state's array a trailing state axis in their order, the record their `states` and each state's field a list, a load at other `roots` refused; the record's `rho`, H̃'s, once, and with the arrays each QD column's λ, a later step's start (`Nevpt2ResponseOutput::carried`) | `nevpt2/response/files.rs`, its `Record`; `qd_record.rs`, `qd.rs`, `coupling.rs`, `dynamic.rs` beside it |
 | `casscf_response` | `casscf_response.json`, `casscf_z_orbital.npy`, `casscf_z_ci.npy`; with dynamic weights `casscf_roots_z_orbital.npy`, `casscf_roots_z_ci.npy`, `casscf_roots_z_theta.npy`, `casscf_roots_gradient.npy` | no | Fortran | `casscf/gradient/response.rs`, `casscf/gradient/files.rs`, its `Record` |
 | `df_gradient` under `[casscf]` | `casscf_three_center_gradient.npy`, `casscf_metric_weight.npy`, `casscf_densities.npy`, a pass's after another's, the QD states' then a coupling's; of a coupling `casscf_csf_matrix.npy` | no | C (`casscf_three_center_gradient.npy`); Fortran (`casscf_metric_weight.npy`, `casscf_densities.npy`, `casscf_csf_matrix.npy`) | `casscf/gradient/df.rs`, `casscf/gradient/files.rs` |
 | `df_hessian` under `[casscf]` | `casscf_explicit_hessian.npy`, `casscf_hessian_metric_weight.npy`, `casscf_hessian_densities.npy`, `casscf_fock_derivative.npy`, `casscf_rhs_orbital.npy`, `casscf_rhs_ci.npy`, `casscf_hamiltonian_derivative.npy`, `casscf_field_connection.npy`; of a state average's root `casscf_rhs_theta.npy`, `casscf_root_rhs_orbital.npy`, `casscf_root_rhs_ci.npy`, `casscf_root_rhs_theta.npy`; with dynamic weights `casscf_roots_fock_derivative.npy`, `casscf_roots_rhs_orbital.npy`, `casscf_roots_rhs_ci.npy`, `casscf_roots_rhs_theta.npy`, `casscf_energy_derivative.npy`, `casscf_roots_z_rhs.npy`; beside a QD `[nevpt2]` `casscf_zeta_skeleton.npy`, `casscf_zeta_mixed.npy` | no | C (`casscf_explicit_hessian.npy`, `casscf_field_connection.npy`, `casscf_zeta_skeleton.npy`); Fortran (the others) | `casscf/hessian/mod.rs` |

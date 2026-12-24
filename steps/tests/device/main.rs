@@ -113,6 +113,7 @@ mod qd_nevpt2_term_p_device;
 mod qd_nevpt2_uniform_gradient_device;
 mod qd_nevpt2_uniform_hessian_device;
 mod qd_nevpt2_uniform_nac_device;
+mod qd_nevpt2_write_lambda_device;
 mod rasci_device;
 mod rasscf_device;
 mod recorded_device;

@@ -1822,6 +1822,7 @@ doc comment's:
 - `steps/tests/device/qd_nevpt2_shared_pass_device.rs`: `decapentaenes_shared_pass_is_a_pass_an_adjoint`; representatives `h8_rings_shared_pass_is_a_pass_an_adjoint`.
 - `steps/tests/device/qd_nevpt2_term_p_device.rs`: `term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w`; representatives `the_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`.
 - `steps/tests/device/qd_nevpt2_uniform_hessian_device.rs`: `the_uniform_states_hessians_match_the_differences_at_equal_weights`, `the_uniform_states_hessians_match_the_differences_at_dynamic_weights`, `the_uniform_doublets_hessians_match_the_differences`; representatives `the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`.
+- `steps/tests/device/qd_nevpt2_write_lambda_device.rs`: `a_step_without_lambda_carries_as_a_full_write_decapentaene`; representatives `a_step_without_lambda_carries_as_a_full_write_water`.
 - `steps/tests/device/recorded_device.rs`: `benzenes_and_ethylenes_energies_match_the_old_paths`; representatives `waters_energy_matches_the_old_paths`.
 - `steps/tests/device/rohf_device.rs`: `fecl6_rohf_matches_pyscf`; representatives `the_water_cations_doublet_matches_pyscfs`.
 - `steps/tests/device/rohf_unwritten_device.rs`: `the_water_cation_writing_nothing_matches_pyscfs`; representatives `the_water_cations_doublet_matches_pyscfs`.

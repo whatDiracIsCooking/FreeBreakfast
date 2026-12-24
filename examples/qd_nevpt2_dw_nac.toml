@@ -42,3 +42,4 @@ load = false
 write = true
 symmetry_gate = true   # false skips each Lagrangian's symmetry check (its scratch too) and warns once
 start = "zero"         # default "zero"; "input": each QD column from input's files (a run with write = true), carried here, no probe
+write_lambda = true    # false: write every file but the two Λ stores, which no start reads; a load from such a run is refused

@@ -368,3 +368,63 @@ fn a_plan_past_the_device_cap_names_tile_mib_and_zero_is_refused() {
         assert!(error.context.iter().any(|c| c.contains(named)), "{error}");
     }
 }
+
+/// `[nevpt2_response] load = true` from an `input` without Λ's files, as
+/// a run with `write_lambda = false` leaves it (`docs/step_files.md`,
+/// "The idea", "Loading"), is refused at setup, `InvalidConfig` naming
+/// the missing file and `write_lambda`: an empty `input` names h_PQ's
+/// Λ, one holding it the state's. `write_lambda = false` beside `load`
+/// is refused naming both keys; beside `write = false` it is taken.
+#[test]
+fn a_load_without_lambda_is_refused_naming_write_lambda() {
+    let dir = common::fresh_output("nevpt2_response_write_lambda_host");
+    std::fs::create_dir_all(&dir).unwrap();
+    let tables = |response: &str| {
+        format!(
+            "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n[nevpt2]\nquasi_degenerate = true\n\
+             [gradient]\nroot = 1\n[nac]\nstates = [0, 1]\n[nevpt2_response]\n{response}"
+        )
+    };
+    let loading = |response: &str| {
+        let text = format!(
+            "input = \"{}\"\n[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{}",
+            dir.display(),
+            tables(response)
+        );
+        let mut config = Config::parse(&text, &common::geometry("")).unwrap();
+        config.output = None;
+        run(config, Backing::Dry)
+    };
+    for (present, missing) in [
+        (None, "nevpt2_hpq_adjoint_lambda.npy"),
+        (
+            Some("nevpt2_hpq_adjoint_lambda.npy"),
+            "nevpt2_adjoint_lambda.npy",
+        ),
+    ] {
+        if let Some(file) = present {
+            std::fs::write(dir.join(file), b"").unwrap();
+        }
+        let error = refused(missing, loading("load = true\n"));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        let file = dir.join(missing).display().to_string();
+        for name in [
+            "[nevpt2_response] load = true",
+            &file,
+            "write_lambda = false",
+        ] {
+            assert!(error.message.contains(name), "{name}: {error}");
+        }
+    }
+    let error = refused(
+        "beside load",
+        loading("load = true\nwrite_lambda = false\n"),
+    );
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    for name in ["write_lambda = false", "load = true"] {
+        assert!(error.message.contains(name), "{name}: {error}");
+    }
+    dry(&tables("write = false\nwrite_lambda = false\n")).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
