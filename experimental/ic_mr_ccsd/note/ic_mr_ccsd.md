@@ -165,6 +165,15 @@ default η = 1e-6. Both halves matter:
 - *Before the projection.* Where the doubles are wholly redundant S̃22 is
   round-off, and a cut relative to its own largest eigenvalue would keep it.
 
+**The default does not stand** (`threshold.py`, #5817): η = 1e-5 is the one to
+use, or 1e-4 with the shifted doubles' absolute cut of "Size consistency". No
+η makes the energy smooth. A large one cuts functions that matter: at 1e-4 a
+crossing moves water's stretch by 2.0e-4 hartree, at 1e-5 by 2.5e-5. A small
+one keeps a function whose metric eigenvalue goes to zero on the way, and there
+the energy has a pole: at 1e-6 and below, with no kept count changed, 8.8e-5 in
+one step of 0.05. The code's default is still 1e-6, which the other modules'
+results are at.
+
 A class whose largest raw eigenvalue is under 1e-12 keeps nothing (an empty
 or full active shell). With X the whole matrix (raw labels by kept
 operators), Xᵀ S X = 1; the maps are
