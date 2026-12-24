@@ -110,3 +110,7 @@ pub mod uks_vxc_derivative;
 /// The singlet excitation energies of a converged Kohn-Sham SCF: TDA and
 /// full TDDFT, dense over the occupied-virtual pairs.
 pub mod ks_excitations;
+
+/// The spin-conserving excitation energies of a converged open-shell
+/// Kohn-Sham SCF: TDA and full TDDFT, dense over both spins' pairs.
+pub mod uks_excitations;
