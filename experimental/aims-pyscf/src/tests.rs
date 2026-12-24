@@ -1742,7 +1742,7 @@ mod selection {
     use fb_aims::electronic::{Signs, Surrogate};
     use fb_aims::grid::Packet;
     use fb_aims::model::{Cone, Diabatic};
-    use fb_aims::run::{self, Ended, Files, POPULATIONS, TBFS};
+    use fb_aims::run::{self, AMPLITUDES, Ended, Files, POPULATIONS, TBFS};
     use fb_aims::selection::Selection;
     use rand::SeedableRng;
     use rand_chacha::ChaCha8Rng;
@@ -1896,7 +1896,7 @@ mod selection {
             assert_eq!(x.point(), y.point());
             assert_eq!(x.carried(), y.carried());
         }
-        for name in [POPULATIONS, TBFS] {
+        for name in [POPULATIONS, TBFS, AMPLITUDES] {
             let read = |dir: &std::path::Path| fs::read(dir.join(name)).unwrap();
             assert_eq!(read(&cut), read(&config.run_dir(k)), "{name}");
         }

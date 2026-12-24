@@ -581,7 +581,7 @@ mod tests {
                 panic!("no stop");
             };
             same(&cut, &whole);
-            for name in [run::POPULATIONS, run::TBFS] {
+            for name in [run::POPULATIONS, run::TBFS, run::AMPLITUDES] {
                 let read = |n: &str| std::fs::read(files(n, None).dir.join(name)).unwrap();
                 assert_eq!(read("cut"), read("whole"), "{mode:?} {name}");
             }
@@ -858,7 +858,7 @@ mod tests {
             panic!("no stop");
         };
         same(&cut, &whole);
-        for name in [run::POPULATIONS, run::TBFS] {
+        for name in [run::POPULATIONS, run::TBFS, run::AMPLITUDES] {
             let read = |n: &str| std::fs::read(files(n, None).dir.join(name)).unwrap();
             assert_eq!(read("cut"), read("whole"), "{name}");
         }

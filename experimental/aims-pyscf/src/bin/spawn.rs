@@ -25,8 +25,9 @@
 //! region); a resumed run takes its checkpoint's of both too.
 //!
 //! The run writes into `--out`: `populations.txt` (per point `t`, the norm
-//! and each state's population over it), `tbfs.txt` (per point and TBF) and
-//! a checkpoint every `--every` points; `--resume` continues the run there.
+//! and each state's population over it), `tbfs.txt` and `amplitudes.txt`
+//! (per point and TBF) and a checkpoint every `--every` points; `--resume`
+//! continues the run there.
 //! At the end it prints the spawns and refusals, the norm against its bound,
 //! the populations, the evaluations made (`fb_aims::run::Counted`), the
 //! warm starts retried cold, the substeps refused by trigger, the

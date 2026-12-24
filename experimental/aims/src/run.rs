@@ -31,7 +31,7 @@ use crate::checkpoint::{self, Field, Reader, Writer};
 use crate::electronic::{
     self, Eigenvectors, Electronic, Overlaps, Persist, Point, Signs, Surrogate, Want,
 };
-use crate::gaussian::Gaussian;
+use crate::gaussian::{Gaussian, Pair};
 use crate::grid::Packet;
 use crate::model::Diabatic;
 use crate::refine::{self, Floor, Halt, Refine, Rejections, Trigger};
@@ -1212,7 +1212,7 @@ fn settle<C: Clone>(s: &mut State<C>, frontier: Tick) -> Result<(), Error> {
 pub struct Files {
     /// The run's directory: the checkpoint's two generations
     /// ([`checkpoint::LATEST`], [`checkpoint::PREVIOUS`]) and the output,
-    /// [`POPULATIONS`] and [`TBFS`].
+    /// [`POPULATIONS`], [`TBFS`] and [`AMPLITUDES`].
     pub dir: PathBuf,
     /// A checkpoint at every point reached that is a multiple of this; 0, none but at `stop`.
     pub every: usize,
@@ -1249,19 +1249,49 @@ pub const POPULATIONS: &str = "populations.txt";
 /// and state, its classical energy, centre, momentum and the adiabatic
 /// energies at its centre.
 pub const TBFS: &str = "tbfs.txt";
+/// The output file of amplitudes, its first line [`AMPLITUDES_HEADER`]: per
+/// final point and TBF, in [`TBFS`]' order, `t`, the TBF's index and state,
+/// the real and imaginary parts of its amplitude `c_i` (not divided by the
+/// norm) and its Mulliken weight `Re(c_i* (S c)_i) / c†Sc`. An observable at
+/// the TBFs' centres is averaged with the weights, which sum to 1 at a
+/// point and, over a state's TBFs, to the state's population.
+pub const AMPLITUDES: &str = "amplitudes.txt";
+/// [`AMPLITUDES`]' first line, without its newline: the format's name and
+/// version, then its fields. A reader refuses any other.
+pub const AMPLITUDES_HEADER: &str = "# fb-aims-amplitudes 1: t tbf state c_re c_im weight";
 
-/// The run's two output files, appended to as points become final.
+/// The Mulliken weights `Re(c_i* (S c)_i) / c†Sc` of amplitudes `c` over the
+/// whole of the overlap matrix `s`, which may couple the states.
+fn mulliken(s: impl Fn(usize, usize) -> Complex64, c: &[Complex64]) -> Vec<f64> {
+    let shares: Vec<f64> = (0..c.len())
+        .map(|i| {
+            (0..c.len())
+                .map(|j| (c[i].conj() * s(i, j) * c[j]).re)
+                .sum()
+        })
+        .collect();
+    let norm: f64 = shares.iter().sum();
+    shares.iter().map(|x| x / norm).collect()
+}
+
+/// The run's output files, appended to as points become final.
 #[derive(Clone, Debug)]
 struct Output {
     populations: PathBuf,
     tbfs: PathBuf,
+    /// `None` in a run resumed from a checkpoint older than the file.
+    amplitudes: Option<PathBuf>,
 }
+
+/// The files' lengths, [`Output::amplitudes`]' if there is one.
+type Lengths = ([u64; 2], Option<u64>);
 
 impl Output {
     fn in_dir(dir: &Path) -> Self {
         Output {
             populations: dir.join(POPULATIONS),
             tbfs: dir.join(TBFS),
+            amplitudes: Some(dir.join(AMPLITUDES)),
         }
     }
 
@@ -1280,6 +1310,10 @@ impl Output {
         for (path, text) in header {
             fs::write(path, text).map_err(|e| checkpoint::Error::at(path, e))?;
         }
+        if let Some(path) = &self.amplitudes {
+            fs::write(path, format!("{AMPLITUDES_HEADER}\n"))
+                .map_err(|e| checkpoint::Error::at(path, e))?;
+        }
         Ok(())
     }
 
@@ -1290,6 +1324,7 @@ impl Output {
         states: usize,
     ) -> Result<(), Error> {
         let (mut pops, mut tbfs) = (String::new(), String::new());
+        let mut amplitudes = String::new();
         for (p, b) in points {
             let t = p as f64 * settings.dt;
             let norm = b.norm();
@@ -1311,8 +1346,27 @@ impl Output {
                 }
                 tbfs.push('\n');
             }
+            let overlap = |i: usize, j: usize| {
+                let (a, b) = (&b.tbfs()[i], &b.tbfs()[j]);
+                if a.state() == b.state() {
+                    Pair::new(a.gaussian(), b.gaussian()).overlap()
+                } else {
+                    Complex64::ZERO
+                }
+            };
+            let c = b.amplitudes();
+            for (k, weight) in mulliken(overlap, c).iter().enumerate() {
+                amplitudes.push_str(&format!(
+                    "{t:e} {k} {} {:e} {:e} {weight:e}\n",
+                    b.tbfs()[k].state(),
+                    c[k].re,
+                    c[k].im
+                ));
+            }
         }
-        for (path, text) in [(&self.populations, pops), (&self.tbfs, tbfs)] {
+        let files = [(&self.populations, pops), (&self.tbfs, tbfs)];
+        let third = self.amplitudes.as_ref().map(|p| (p, amplitudes));
+        for (path, text) in files.into_iter().chain(third) {
             fs::OpenOptions::new()
                 .append(true)
                 .open(path)
@@ -1322,19 +1376,26 @@ impl Output {
         Ok(())
     }
 
-    /// The files' lengths.
-    fn lengths(&self) -> Result<[u64; 2], Error> {
+    fn lengths(&self) -> Result<Lengths, Error> {
         let len = |p: &Path| {
             fs::metadata(p)
                 .map(|m| m.len())
                 .map_err(|e| Error::Checkpoint(checkpoint::Error::at(p, e)))
         };
-        Ok([len(&self.populations)?, len(&self.tbfs)?])
+        Ok((
+            [len(&self.populations)?, len(&self.tbfs)?],
+            self.amplitudes.as_deref().map(len).transpose()?,
+        ))
     }
 
-    /// Cuts the files back to `lengths`, what they held at the checkpoint.
-    fn truncate(&self, lengths: [u64; 2]) -> Result<(), checkpoint::Error> {
-        for (path, len) in [&self.populations, &self.tbfs].into_iter().zip(lengths) {
+    /// Cuts the files back to `lengths`, what they held at the checkpoint;
+    /// without amplitudes there, none are written on.
+    fn truncate(&mut self, (two, third): Lengths) -> Result<(), checkpoint::Error> {
+        if third.is_none() {
+            self.amplitudes = None;
+        }
+        let files = [&self.populations, &self.tbfs].into_iter().zip(two);
+        for (path, len) in files.chain(self.amplitudes.iter().zip(third)) {
             let f = fs::OpenOptions::new()
                 .write(true)
                 .open(path)
@@ -1356,8 +1417,8 @@ impl Output {
 }
 
 /// [`run`], writing as it goes into `files.dir`: a checkpoint every
-/// `files.every` points ([`checkpoint`]) and the output files [`POPULATIONS`]
-/// and [`TBFS`], one line per point (and TBF) once the point is final (no
+/// `files.every` points ([`checkpoint`]) and the output files [`POPULATIONS`],
+/// [`TBFS`] and [`AMPLITUDES`], one line per point (and TBF) once the point is final (no
 /// rebuild can go back to it), so that a run [`resume`]d from a checkpoint
 /// continues the same files. Any checkpoint and output already in the
 /// directory are replaced. A checkpoint holds every TBF (its Gaussian,
@@ -1402,7 +1463,8 @@ pub fn start<C: Clone, E: Persist<Carried = C>>(
 /// Resumes the run whose checkpoint is in `files.dir` ([`start`]): the
 /// latest generation, or, if it is refused (truncated, or not a checkpoint),
 /// the previous one, which [`Resumed`] reports. The output files are cut
-/// back to what they held at that checkpoint and continued. `electronic`
+/// back to what they held at that checkpoint and continued; one written
+/// before [`AMPLITUDES`] was goes on without that file. `electronic`
 /// takes the state the checkpoint holds for it.
 pub fn resume<C: Clone, E: Persist<Carried = C>>(
     electronic: &mut E,
@@ -1439,7 +1501,7 @@ pub fn resume<C: Clone, E: Persist<Carried = C>>(
     electronic
         .state_in(&backend)
         .map_err(|e| Error::Checkpoint(checkpoint::Error::at(&resumed.from, e)))?;
-    let output = Output::in_dir(dir);
+    let mut output = Output::in_dir(dir);
     output.truncate(lengths).map_err(Error::Checkpoint)?;
     state.output = Some(output);
     let mut memo = Memo::new(electronic, 0, true);
@@ -1478,14 +1540,14 @@ struct Loaded<C> {
     state: State<C>,
     kept: Kept<C>,
     backend: Vec<u8>,
-    lengths: [u64; 2],
+    lengths: Lengths,
 }
 
 /// Writes the checkpoint of `s` and `memo` into `dir`.
 fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Result<(), Error> {
     let lengths = match &s.output {
         Some(o) => o.lengths()?,
-        None => [0, 0],
+        None => ([0, 0], None),
     };
     let inner: &E = &*memo.inner;
     let carried = |c: &E::Carried| inner.carried_out(c);
@@ -1496,8 +1558,11 @@ fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Re
     w.field("at", &s.at);
     w.field("level", &s.level);
     w.field("written", &s.written);
-    w.field("populations", &lengths[0]);
-    w.field("tbfs", &lengths[1]);
+    w.field("populations", &lengths.0[0]);
+    w.field("tbfs", &lengths.0[1]);
+    if let Some(n) = &lengths.1 {
+        w.field("amplitudes", n);
+    }
     w.name("backend");
     w.bytes(&inner.state_out());
     w.field("basis", &s.basis);
@@ -1548,7 +1613,8 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
         let at = r.field("at")?;
         let level = r.field("level")?;
         let written = r.field("written")?;
-        let lengths = [r.field("populations")?, r.field("tbfs")?];
+        let two = [r.field("populations")?, r.field("tbfs")?];
+        let lengths = (two, r.optional("amplitudes")?);
         r.name("backend")?;
         let backend = r.bytes()?;
         let basis = r.field("basis")?;
@@ -2794,6 +2860,132 @@ mod tests {
         out
     }
 
+    /// #6218: at every point of `dir`'s files the weights of `amplitudes.txt`
+    /// sum over each state's TBFs to `populations.txt`'s value, and over all
+    /// to 1, within the issue's 1e-12, and its rows are `tbfs.txt`'s.
+    fn weights_sum_to_the_populations(dir: &Path) {
+        let rows = |name| -> Vec<Vec<f64>> {
+            let text = fs::read_to_string(dir.join(name)).unwrap();
+            if name == AMPLITUDES {
+                assert_eq!(text.lines().next(), Some(AMPLITUDES_HEADER));
+            }
+            text.lines()
+                .skip(1)
+                .map(|l| l.split(' ').map(|x| x.parse().unwrap()).collect())
+                .collect()
+        };
+        let (amplitudes, tbfs) = (rows(AMPLITUDES), rows(TBFS));
+        assert_eq!(amplitudes.len(), tbfs.len());
+        for (a, b) in amplitudes.iter().zip(&tbfs) {
+            assert_eq!((a.len(), &a[..3]), (6, &b[..3]));
+        }
+        let mut left = amplitudes.as_slice();
+        let mut worst: f64 = 0.0;
+        for point in rows(POPULATIONS) {
+            let n = left.partition_point(|a| a[0] <= point[0]);
+            let (here, rest) = left.split_at(n);
+            left = rest;
+            let sum = |state: Option<usize>| -> f64 {
+                here.iter()
+                    .filter(|a| state.is_none_or(|s| a[2] == s as f64))
+                    .map(|a| a[5])
+                    .sum()
+            };
+            worst = worst.max((sum(None) - 1.0).abs());
+            for (state, population) in point[2..].iter().enumerate() {
+                worst = worst.max((sum(Some(state)) - population).abs());
+            }
+        }
+        assert!(left.is_empty());
+        println!("weights against the populations: {worst:e}");
+        assert!(worst <= 1e-12, "{worst:e}");
+    }
+
+    /// Over an overlap matrix that couples two states, the weights are the
+    /// closed form's and sum to 1: `c = (1, i)/√2`, `S₀₁ = 0.3 − 0.4i` give
+    /// `c†Sc = 1.4` and equal shares `(1 + 0.4)/2`, and with `c = (2, i)`,
+    /// shares `4 + 0.8` and `1 + 0.8`.
+    #[test]
+    fn mulliken_weights_take_the_whole_overlap() {
+        let s = |i: usize, j: usize| match (i, j) {
+            (0, 1) => Complex64::new(0.3, -0.4),
+            (1, 0) => Complex64::new(0.3, 0.4),
+            _ => Complex64::ONE,
+        };
+        let close = |c: [Complex64; 2], want: [f64; 2]| {
+            for (got, want) in mulliken(s, &c).iter().zip(want) {
+                assert!((got - want).abs() < 1e-15, "{got} against {want}");
+            }
+        };
+        let r = std::f64::consts::FRAC_1_SQRT_2;
+        close([Complex64::new(r, 0.0), Complex64::new(0.0, r)], [0.5, 0.5]);
+        close(
+            [Complex64::new(2.0, 0.0), Complex64::I],
+            [4.8 / 6.6, 1.8 / 6.6],
+        );
+    }
+
+    /// A directory from before `amplitudes.txt` (#6218), made by hand from a
+    /// stopped run's by dropping the file and its length in the checkpoint,
+    /// resumes to the uninterrupted run and its other two files, and writes
+    /// no amplitudes, nor their length in its own checkpoints.
+    #[test]
+    fn a_run_older_than_the_amplitudes_resumes_without_them() {
+        let settings = Settings {
+            mode: Coupling::Vector,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 2.0,
+            time: 40.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            propagator: Default::default(),
+            refine: None,
+            selection: None,
+        };
+        let root = std::env::temp_dir().join(format!("fb-aims-6218-{}", std::process::id()));
+        let files = |name: &str, stop| Files {
+            dir: root.join(name),
+            every: 5,
+            stop,
+        };
+        let begin = |s: &mut Surrogate<_>| {
+            let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
+            alone(s, g, 1, &[Cut::WIDE.mass()], 2, &settings).unwrap()
+        };
+        let mut finals = vec![];
+        for (name, stop) in [("whole", None), ("old", Some(10))] {
+            let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(6218));
+            let b = begin(&mut s);
+            finals.push(start(&mut s, b, 2, &settings, &files(name, stop)).unwrap());
+        }
+        let old = root.join("old");
+        fs::remove_file(old.join(AMPLITUDES)).unwrap();
+        let body = checkpoint::body(&old.join(checkpoint::LATEST)).unwrap();
+        let without: Vec<&str> = body
+            .lines()
+            .filter(|l| l.split(' ').count() != 2 || !l.starts_with("amplitudes "))
+            .collect();
+        assert_eq!(without.len() + 1, body.lines().count());
+        checkpoint::save(&old, &without.join("\n")).unwrap();
+
+        let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(1));
+        let (ended, resumed) = resume(&mut s, &files("old", None)).unwrap();
+        assert_eq!(resumed.refused, None);
+        let (Ended::Done(whole), Ended::Done(ended)) = (&finals[0], &ended) else {
+            panic!("no stop");
+        };
+        same(ended, whole);
+        for name in [POPULATIONS, TBFS] {
+            let read = |dir: &str| fs::read(root.join(dir).join(name)).unwrap();
+            assert_eq!(read("old"), read("whole"), "{name}");
+        }
+        assert!(!old.join(AMPLITUDES).exists());
+        let last = load(&s, &old.join(checkpoint::LATEST)).unwrap();
+        assert_eq!(last.lengths.1, None);
+        assert!(last.state.at > Tick::grid(10));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     /// Two outcomes are one to the bit.
     fn same(a: &Outcome<Eigenvectors>, b: &Outcome<Eigenvectors>) {
         assert_eq!(a.spawns, b.spawns);
@@ -2945,10 +3137,12 @@ mod tests {
             let output = |name: &str| {
                 files_in(&dir(name))
                     .into_iter()
-                    .filter(|(n, _)| n == POPULATIONS || n == TBFS)
+                    .filter(|(n, _)| [POPULATIONS, TBFS, AMPLITUDES].contains(&n.as_str()))
                     .collect::<Vec<_>>()
             };
             assert_eq!(output("cut"), output("whole"));
+            assert_eq!(output("whole").len(), 3);
+            weights_sum_to_the_populations(&dir("whole"));
 
             let latest = dir("truncated").join(checkpoint::LATEST);
             let text = fs::read(&latest).unwrap();
