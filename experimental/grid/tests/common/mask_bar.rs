@@ -191,7 +191,8 @@ pub fn in_one_chunk_in(stride: usize, points: usize) -> Vec<bool> {
 /// ```text
 /// |δt_μ| <= b [ |vrho| P_μ + |u| √3 (P_μ + Q_μ) ]                  μ lost
 ///         + b R_μ [ |vrho| |∇φ_μ| + |u| (|∇∇φ_μ| + √3 |∇φ_μ|) ]      ν lost
-///         + δvrho |∇φ_μ| P_μ + δu (|∇∇φ_μ| P_μ + |∇φ_μ| Q_μ),
+///         + δvrho |∇φ_μ| P_μ + δu (|∇∇φ_μ| P_μ + |∇φ_μ| Q_μ)
+///         + ½ |vtau| √3 b (Q_μ + R_μ |∇∇φ_μ|) + ½ δvtau |∇∇φ_μ| Q_μ,
 /// ```
 ///
 /// the matrix norm of `∇∇φ` taken as its nine entries' and b on each
@@ -240,7 +241,8 @@ pub fn gradient(
                 let lost = r.vrho * pm + r.u * sqrt3 * (pm + qm);
                 let partner = row * (r.vrho * d1 + r.u * (d2 + sqrt3 * d1));
                 let moved = r.d_vrho * d1 * pm + r.d_u * (d2 * pm + d1 * qm);
-                bar += 2.0 * r.w * (cutoff * (lost + partner) + moved);
+                let tau = 0.5 * (cutoff * sqrt3 * r.vtau * (qm + row * d2) + r.d_vtau * d2 * qm);
+                bar += 2.0 * r.w * (cutoff * (lost + partner) + moved + tau);
             }
         }
     }
