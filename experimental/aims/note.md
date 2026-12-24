@@ -614,6 +614,36 @@ zero at one momentum. No gradient of `W` is asked for.
   order about a centre, and the potential's row would need `∇W`; at zeroth order
   beside first it would be neither form. It is refused.
 
+## 9. A field (#6840)
+
+In the dipole approximation `Ĥ_el(r, t) = Ĥ_el(r) − Σ_c μ̂_c ε_c(t)`. The states
+stay those of the field-free `Ĥ_el(r)`, so `S` and `Ṡ` gain nothing, and with
+`μ_IJ(r) = Σ_c p_c ⟨φ_I|μ̂_c|φ_J⟩` along a polarisation `p` and `ε_c = p_c ε`
+
+```
+H_ij(t) = H_ij − ε(t) D_ij,        D_ij = ⟨χ_i|μ_{I_i I_j}|χ_j⟩
+```
+
+with `D` taken as `H^W` is in §8, for a pair on one state too. `H(t)` is Hermitian
+at every t, as `D` is and `ε` is real.
+
+- **The step.** Substep j of n over a step from t to `t + Δt`, its midpoint at
+  `s_j = (j + ½)/n`, takes `H` and `D` interpolated linearly between the step's
+  ends at `s_j` and `ε` at `t + s_j Δt` itself. `D` changes with the nuclei and `ε`
+  with the carrier, so interpolating their product would leave an error of
+  `ω²Δt²/8` in `ε`, which no substep reduces. The local error is the midpoint
+  exponential's, of order `(Δt/n)³`, and `D`'s interpolation is `H`'s.
+- **In the orthonormal coordinates** (§2) `D` is carried as `H` is, by the same
+  roots and the same `T`; the step is then unitary under a field too.
+- **Two TBFs at one centre** on flat surfaces stay one Gaussian, and the two
+  amplitudes are Rabi's two-level problem exactly.
+- **The child.** Absorption changes the state and not the nuclei: the photon's
+  momentum is negligible, so the child has its parent's position and momentum, and
+  the gap is the photon's. On its own surface it then parts from its parent. Set
+  equal at the envelope's top and taken back to where the pulse begins to
+  couple, it is near its parent through the whole pulse; set equal at the
+  start it has left by the top.
+
 ## Literature
 
 - D. V. Makhov, W. J. Glover, T. J. Martínez and D. V. Shalashilin, "Ab

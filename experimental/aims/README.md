@@ -183,14 +183,14 @@ it.
 
 ```bash
 cd experimental/aims
-cargo test --locked                                # 190 tests, 10 min in debug on 2 shared cores
+cargo test --locked                                # 199 tests, 10 min in debug on 2 shared cores
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin <name>
 ```
 
 | Binary | What it runs |
 |---|---|
-| `cut` | the 1D cuts against the grid, gated: its 78 lines are the toy's; `--model crossing`, two diabats a potential couples |
+| `cut` | the 1D cuts against the grid, gated: its 78 lines are the toy's; `--model crossing`, two diabats a potential couples; `--field`, the wide cut under a pulse |
 | `cone` | the 2D cone; `--substeps`, `--selection`, `--crude` |
 | `saddle` | the toy's saddle-point rows |
 | `bath` | pyrazine, or another model by `--model`: `grid`, `starts`, `samples`, `swarms`; `family` draws the family |
@@ -966,7 +966,7 @@ states").
   mode `Overlap` too, where it was none; one skipped by the screen takes the mean
   of the two centres. Under `Centres` none.
 - **Mode `Crude`** with a potential is refused, `basis::Error::CrudePotential`.
-- **Not here:** its gradient makes no force, and it is not in time.
+- **Not here:** its gradient makes no force.
 
 ## Children made by a potential (`Spawning::potential_threshold`, #6839)
 
@@ -999,3 +999,35 @@ start, and refused by the same tests. A pair with a `d_IJ` keeps `Λ` and
   population back (`run::tests::children_beside_the_first_fill_what_it_leaves_out`),
   and no setting makes them. The table: `measurements.md`, "A crossing by a potential".
 - **Not here:** an ab initio spin-orbit coupling, a triplet's components, mode `Crude`.
+
+## Under a light pulse (`Settings::field`, #6840)
+
+`Settings::field` is a `field::Pulse` and its polarisation, one number per
+component of the backend's dipoles, from the run's t = 0. `H` gains
+`−Σ_c ε_c(t) ⟨χ_i|μ^c_IJ|χ_j⟩` on every pair of TBFs, on one state too, by the
+run's `Elements`; each amplitude substep reads `ε` at its own midpoint
+(`note.md`, "A field"). `None`, the default, is no field.
+
+- **The dipoles:** `Want::dipoles` asks, and `Point::dipoles` is one symmetric
+  N × N matrix per component, in e·bohr. `LvcSurrogate::with_dipole` gives a model
+  constant ones between its diabatic states. A component with a field and no
+  dipole is refused, `basis::Error::NoDipole`.
+- **No force:** the dipole's gradient is left out, on the diagonal as off it
+  (Condon), so the TBFs move on the field-free energies.
+- **Children:** with `Spawning::potential_threshold` a TBF makes one child per state
+  by the pulse, at the maximum of `|Σ_c μ^c_IJ ε_c|` with the carrier left out,
+  its region where that over `|E_I − E_J|` is above the threshold. The child has its
+  parent's position and momentum there, with no energy match: the gap is the
+  photon's, and is the spawn's `energy_error`. The threshold is one number for a
+  potential and for a field.
+- **Back-propagation is needed.** By `Spawning::back_propagation`, the default, the
+  child joins at its region's start. Without it, joining at the top, it misses
+  the pulse's first half: on the wide cut the upper population is 0.034 where the
+  grid has 0.131, and 0.123 with it (`measurements.md`, "A pulse on the wide cut").
+- **What it asks:** under `Centroid` every pair not under the screen is an
+  evaluation, in mode `Overlap` pairs on two states too; under `Centres` none.
+- **dt resolves the carrier,** or `Settings::substeps` does: `Refine::coupling`
+  does not follow the field, and `norm_bound` reads it at the steps' ends only.
+- **A state followed through an exchange** (`Settings::flip`) keeps the pulse's
+  region and its one child, by the new label.
+- **Mode `Crude`** under a field is refused, `basis::Error::CrudePotential`.

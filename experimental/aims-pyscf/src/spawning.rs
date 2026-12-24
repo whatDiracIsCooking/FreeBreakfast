@@ -91,6 +91,7 @@ pub fn settings(dt: f64, time: f64, mode: Coupling, direction: Direction) -> Set
         propagator: Default::default(),
         prune: None,
         flip: Default::default(),
+        field: None,
     }
 }
 

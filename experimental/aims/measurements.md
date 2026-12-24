@@ -833,6 +833,44 @@ lines, is identical to the toy's `cut` run at 58b1064 on the same day.
 With #5186's cache it is unchanged: the 78 lines are identical to the run
 of the crate before it.
 
+### A pulse on the wide cut (`cut --field`, #6840)
+
+`cargo run --release --locked --bin cut -- --field --threads 3`, 2026-12-24,
+27 s of CPU on a container shared with other runs. The wide cut from its lower state at
+x = −4, a unit dipole between its two diabatic states, a sin² pulse of 0.01 a.u.
+over t = 0 to 200 at ω = 0.0806, the gap at x = −4; 50 samples, seed 4961, dt = 1.
+The upper adiabatic population at the pulse's end, where the grid has 0.1308. The bar is
+3 standard errors plus 0.03, on the threshold 0.02. Modes `Vector` and `Overlap`,
+under `Centroid` and under `Centres`, agree in every printed digit of the
+population, so a row is all four:
+
+| `potential_threshold` | the child joins | AIMS | stderr | Δ grid | verdict |
+|---|---|---|---|---|---|
+| 0.005 | at its region's start | 0.1266 | 0.0060 | −0.0042 | not gated |
+| **0.02** | at its region's start | 0.1233 | 0.0057 | −0.0075 | PASS |
+| 0.05 | at its region's start | 0.1224 | 0.0052 | −0.0084 | not gated |
+| 0.1 | at its region's start | 0.0806 | 0.0023 | −0.0502 | not gated: outside the bar |
+| 0.02 | at the envelope's top | 0.0341 | 0.0013 | −0.0967 | not gated: outside the bar |
+
+The last row is #6840's rule as it was written, with no back-propagation; the
+other was settled on after it missed the bar on this pulse. Each
+sample makes one child. At 0.1 the region starts late in the pulse's rise.
+
+After the crossing at x = 0, t = 900, `Elements::Quadrature(7)` and direction
+`d` as in the table above, not gated:
+
+| | grid | `Vector` | Δ grid | `Overlap` | Δ grid |
+|---|---|---|---|---|---|
+| with the pulse | 0.3800 | 0.3365 ± 0.0047 | −0.0435 | 0.3293 ± 0.0046 | −0.0507 |
+| with none | 0.3594 | 0.3127 ± 0.0062 | −0.0467 | 0.3036 ± 0.0062 | −0.0558 |
+
+The crossing from the lower state is short of the grid by as much without a pulse.
+
+The amplitude step alone (`cargo test --release --locked --lib rabi -- --nocapture`):
+one TBF on each of two flat surfaces at one centre under a constant field,
+against Rabi's formula, is 6.7e-9 off at most, of a population up to 0.26, in both
+modes and both propagators. The bar is 1e-8.
+
 ## A crossing by a potential (`cut --model crossing`, #6839)
 
 ```bash

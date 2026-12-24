@@ -1002,6 +1002,7 @@ mod tests {
             propagator: Default::default(),
             prune: None,
             flip: Default::default(),
+            field: None,
         };
         let (mut dirs, mut runs, mut found) = (vec![], vec![], 0);
         for k in 0..4_u64 {

@@ -82,6 +82,10 @@ pub struct Spawning {
     /// The threshold of a pair of states that [`electronic::Point::potential`]
     /// couples, dimensionless: a maximum of `|W_IJ| / |E_I − E_J|` below this
     /// makes no child. `None`, the default: a potential makes none at all.
+    ///
+    /// Of a field too ([`crate::run::Settings::field`]), `W_IJ` then
+    /// `Σ_c μ^c_IJ ε_c` with the carrier left out: with it a TBF makes a child
+    /// a state by the pulse ([`crate::run::run`]).
     pub potential_threshold: Option<f64>,
 }
 
@@ -131,7 +135,8 @@ pub struct Spawn {
     pub child: usize,
     /// The child's state.
     pub state: usize,
-    /// The child's classical energy less the parent's at the spawn.
+    /// The child's classical energy less the parent's at the spawn; of a child
+    /// made under a field ([`crate::run::Settings::field`]) the gap, the photon's.
     pub energy_error: f64,
     /// The child's back-propagation (zero steps if none).
     pub back: Back,
@@ -295,7 +300,14 @@ pub fn child<C, E: Electronic<Carried = C>>(
         let largest = nearest(others, child);
         Ok((largest > OVERLAP_CAP).then_some(Refusal::Overlapped(largest)))
     };
-    child_apart(electronic, parent, state, direction, couplings, refuse)
+    child_apart(
+        electronic,
+        parent,
+        state,
+        Some(direction),
+        couplings,
+        refuse,
+    )
 }
 
 /// The largest `|S^χ|` of `child` with one of `others`, 0 with none.
@@ -306,12 +318,13 @@ pub(crate) fn nearest(others: &[&Gaussian], child: &Gaussian) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// [`child`], refused where `refuse` of its Gaussian says so.
+/// [`child`], refused where `refuse` of its Gaussian says so. With no
+/// direction its momentum is its parent's and its energy not matched.
 pub(crate) fn child_apart<C, E: Electronic<Carried = C>>(
     electronic: &mut E,
     parent: &Tbf<C>,
     state: usize,
-    direction: Direction,
+    direction: Option<Direction>,
     couplings: Vec<(usize, usize)>,
     refuse: impl FnOnce(&mut E, &Gaussian) -> Result<Option<Refusal>, electronic::Error>,
 ) -> Result<Result<Tbf<C>, Refusal>, trajectory::Error> {
@@ -319,18 +332,12 @@ pub(crate) fn child_apart<C, E: Electronic<Carried = C>>(
     let g = parent.gaussian();
     let masses = parent.masses();
     let place = |electronic: &mut E, couplings: Vec<(usize, usize)>| {
-        Tbf::continuing(
-            electronic,
-            g.clone(),
-            state,
-            masses,
-            couplings,
-            parent.carried(),
-            parent.signs(),
-        )
+        parent.followed(electronic, g.clone(), state, couplings)
     };
-    let (u, excess, start) = match direction {
-        Direction::Coupling => {
+    let along = |u: Option<Vec<f64>>, excess| adjust(&g.momentum, &u?, masses, excess);
+    let (momentum, start) = match direction {
+        None => (Some(g.momentum.clone()), None),
+        Some(Direction::Coupling) => {
             // The direction's sign does not matter (`β u` is even in `u`),
             // so no carried point is needed.
             let want = Want {
@@ -340,9 +347,9 @@ pub(crate) fn child_apart<C, E: Electronic<Carried = C>>(
             let (point, _) = electronic.evaluate(&g.centre, &want, None)?;
             let d = point.coupling(i, state).expect("the wanted coupling");
             let excess = point.energies[i] - point.energies[state];
-            (unit(d), excess, None)
+            (along(unit(d), excess), None)
         }
-        Direction::GradientDifference | Direction::Momentum => {
+        Some(direction) => {
             let start = place(electronic, couplings.clone())?;
             let u = if direction == Direction::Momentum {
                 unit(&g.momentum)
@@ -359,10 +366,10 @@ pub(crate) fn child_apart<C, E: Electronic<Carried = C>>(
                 unit(&diff)
             };
             let excess = parent.potential() - start.potential();
-            (u, excess, Some(start))
+            (along(u, excess), Some(start))
         }
     };
-    let Some(momentum) = u.and_then(|u| adjust(&g.momentum, &u, masses, excess)) else {
+    let Some(momentum) = momentum else {
         return Ok(Err(Refusal::Frustrated));
     };
     let gaussian = Gaussian::new(g.centre.clone(), momentum.clone(), g.phase, g.width.clone());

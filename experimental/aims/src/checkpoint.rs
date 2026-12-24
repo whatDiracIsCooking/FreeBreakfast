@@ -32,6 +32,7 @@ use crate::basis::{
     self, Basis, Coupling, Elements, Matrix, Pieces, Projection, Propagator, Quad, Record,
 };
 use crate::electronic::Point;
+use crate::field::{Envelope, Light, Pulse};
 use crate::gaussian::Gaussian;
 use crate::refine::{Refine, Rejections, Trigger};
 use crate::run::{Prune, Removed};
@@ -504,6 +505,37 @@ impl<C> Field<C> for Refusal {
     }
 }
 
+impl<C> Field<C> for Envelope {
+    fn put(&self, w: &mut Writer<'_, C>) {
+        match self {
+            Envelope::Constant => w.token("Constant"),
+            Envelope::SinSquared { duration } => {
+                w.token("SinSquared");
+                duration.put(w);
+            }
+        }
+    }
+    fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
+        match r.token()? {
+            "Constant" => Ok(Envelope::Constant),
+            "SinSquared" => Ok(Envelope::SinSquared {
+                duration: r.parse()?,
+            }),
+            t => Err(format!("unknown Envelope {t:?}")),
+        }
+    }
+}
+
+/// The three components of a vector.
+impl<C> Field<C> for [f64; 3] {
+    fn put(&self, w: &mut Writer<'_, C>) {
+        self.iter().for_each(|x| x.put(w));
+    }
+    fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
+        Ok([r.parse()?, r.parse()?, r.parse()?])
+    }
+}
+
 /// A struct written as its fields, each by name; those after a `;` are
 /// options a checkpoint written before them does not have.
 macro_rules! fields {
@@ -533,7 +565,8 @@ fields!(Point {
     gradients,
     couplings,
     overlap;
-    potential
+    potential,
+    dipoles
 });
 fields!(Spawning {
     threshold,
@@ -590,6 +623,18 @@ fields!(Removed {
     norm
 });
 
+fields!(Pulse {
+    amplitude,
+    envelope,
+    omega,
+    centre,
+    phase
+});
+fields!(Light {
+    pulse,
+    polarisation,
+    time
+});
 fields!(Selected {
     time,
     kept,
@@ -742,7 +787,8 @@ carrying!(Pieces {
     quad,
     centroids,
     screened;
-    potential
+    potential,
+    dipole
 });
 
 impl<C> Field<C> for basis::Centroid<C> {
@@ -753,6 +799,7 @@ impl<C> Field<C> for basis::Centroid<C> {
         w.field("signs", &self.signs);
         w.field("value", &self.value);
         w.field("potential", &self.potential);
+        w.field("dipole", &self.dipole);
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         let geometry = r.field("geometry")?;
@@ -763,6 +810,7 @@ impl<C> Field<C> for basis::Centroid<C> {
             signs: r.field("signs")?,
             value: r.field("value")?,
             potential: r.optional("potential")?.flatten(),
+            dipole: r.optional("dipole")?.flatten(),
         })
     }
 }
@@ -809,7 +857,8 @@ carrying!(Basis {
     propagator,
     coupled,
     curvature;
-    flip
+    flip,
+    light
 });
 
 #[cfg(test)]
@@ -882,30 +931,41 @@ mod tests {
             potential_threshold: Some(0.1),
             ..Spawning::new(Direction::Momentum)
         });
+        for envelope in [Envelope::Constant, Envelope::SinSquared { duration: 50.0 }] {
+            let pulse = Pulse {
+                amplitude: 0.01,
+                envelope,
+                omega: 0.1,
+                centre: 25.0,
+                phase: -0.5,
+            };
+            trip(Some((pulse, [0.0, -0.6, 0.8])));
+        }
         trip(HashMap::from([
             ((3usize, 1usize), vec![1.0]),
             ((0, 2), vec![]),
         ]));
     }
 
-    /// A point with a potential reads back, and one written before points had
-    /// any reads as one without.
+    /// A point with a potential and dipoles reads back, and one written before
+    /// points had any reads as one without.
     #[test]
-    fn a_points_potential_is_an_option_to_the_reader() {
+    fn a_points_potential_and_dipoles_are_options_to_the_reader() {
         let mut point = Point {
             energies: vec![0.5, -0.25],
             gradients: vec![Some(vec![1.0]), None],
             couplings: vec![],
             overlap: None,
             potential: Some(vec![vec![0.0, 0.1], vec![0.1, 0.0]]),
+            dipoles: Some(vec![vec![vec![0.5, 0.1], vec![0.1, -0.5]]; 2]),
         };
         trip(point.clone());
-        point.potential = None;
+        (point.potential, point.dipoles) = (None, None);
         let none = |_: &()| vec![];
         let mut w = Writer::new(&none);
         w.field("value", &point);
         let body = w.finish();
-        let before = body.strip_suffix("\npotential -").unwrap();
+        let before = body.strip_suffix("\npotential -\ndipoles -").unwrap();
         let unit = |_: &[u8]| Ok(());
         let back: Point = Reader::new(before, &unit).field("value").unwrap();
         assert_eq!(back, point);
