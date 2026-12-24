@@ -47,14 +47,14 @@
 //! computed, and nothing here marks a contaminated one. The spin-flip states
 //! are another problem.
 
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_host_scf::cphf::dipole_matrices;
 use fb_host_scf::jk::{coulomb, exchange};
-use fb_host_scf::linalg::{eigh, sqrt};
+use fb_host_scf::linalg::eigh;
 use fb_host_scf::uhf::Spin;
 
 use crate::ao::Ao;
-use crate::ks_excitations::{Excitations, transpose_product};
+use crate::ks_excitations::{Excitations, full_response, transpose_product};
 use crate::uks_kernel::UksKernel;
 use crate::uks_scf::Uks;
 
@@ -149,38 +149,14 @@ pub fn tda(uks: &Uks, matrices: &Matrices) -> Result<Excitations> {
 ///
 /// # Errors
 ///
-/// [`eigh`]'s, and [`Error::numerical`] if `A − B` or `A + B` is not
-/// positive definite: the SCF is not a stable minimum.
+/// [`eigh`]'s, and
+/// [`Error::numerical`](fb_core::error_handling::Error::numerical) if
+/// `A − B` or `A + B` is not positive definite: the SCF is not a stable
+/// minimum.
 pub fn tddft(uks: &Uks, matrices: &Matrices) -> Result<Excitations> {
     let Matrices { pairs, a, b } = matrices;
-    let n = pairs[0] + pairs[1];
-    let sum: Vec<f64> = a.iter().zip(b).map(|(a, b)| a + b).collect();
-    let difference: Vec<f64> = a.iter().zip(b).map(|(a, b)| a - b).collect();
-    let root = sqrt(&difference, n)?;
-    let (squares, z) = eigh(
-        &transpose_product(&root, &transpose_product(&sum, &root, n), n),
-        n,
-    )?;
-    if let Some(square) = squares.iter().find(|s| **s <= 0.0) {
-        return Err(Error::numerical(format!(
-            "the square of an excitation energy is {square:e}: the SCF is not a stable minimum"
-        )));
-    }
-    let energies: Vec<f64> = squares.iter().map(|s| s.sqrt()).collect();
-    // X + Y = ω^(−½) S Z, then X − Y = ω^(−1) (A + B) (X + Y).
-    let mut plus = transpose_product(&root, &z, n);
-    for (plus, omega) in plus.chunks_exact_mut(n).zip(&energies) {
-        plus.iter_mut().for_each(|p| *p /= omega.sqrt());
-    }
-    let mut minus = transpose_product(&sum, &plus, n);
-    for (minus, omega) in minus.chunks_exact_mut(n).zip(&energies) {
-        minus.iter_mut().for_each(|m| *m /= omega);
-    }
-    let half = |sign: f64| -> Vec<f64> {
-        let both = plus.iter().zip(&minus);
-        both.map(|(p, m)| 0.5 * (p + sign * m)).collect()
-    };
-    Ok(states(uks, energies, half(1.0), half(-1.0)))
+    let (energies, x, y) = full_response(a, b, pairs[0] + pairs[1])?;
+    Ok(states(uks, energies, x, y))
 }
 
 /// The states with their transition dipoles and strengths.
