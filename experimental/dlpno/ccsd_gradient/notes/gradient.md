@@ -38,7 +38,7 @@ derivative.
   as in `../mp2_gradient`.
 - **The multipliers stop at 1e-12**, as the amplitudes do. `pairs` refuses
   what is not converged: with λ left at zero h2o_dimer is an error, an
-  asymmetry of 0.18.
+  asymmetry of about 0.2.
 
 ## Results
 

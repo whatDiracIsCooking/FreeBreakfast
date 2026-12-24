@@ -1079,8 +1079,8 @@ set), the weak pairs', the pair densities' and `ΔE_PNO`'s, symmetrized.
   The symmetry of `dᵀ d̄` and of the domain's rotation is what sees it;
   M's does not.
 - **Singles spaces cut deeper.** Their `1/(n_a − n_x)` is at smaller
-  occupations than a pair's: planning's smallest gaps at the defaults are
-  5.9e-9 on h2o_dimer and 1.4e-9 on butane, against the pairs' 5.3e-8 and
+  occupations than a pair's: the smallest gaps at the defaults are
+  5.9e-9 on h2o_dimer and 1.4e-9 on butane, against the pairs' 3.9e-8 and
   2.5e-8.
 - **More to step.** Beside a map, a rank and a count, a pair's class can
   change with the geometry, and the DLPNO surface steps there.

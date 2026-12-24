@@ -80,4 +80,5 @@ at each point:
 | `dlpno_ccsd`, the same three parts | −0.008515059 | −0.008318063 | 2.0e-4 |
 
 A pair's PNO count goes from 19 to 18 between −2e-3 and −4e-3 bohr, a step of
-the energy of 4.7e-6 Eh. Of twelve seeds eight cross a count within 4e-3 bohr.
+the energy of 4.7e-6 Eh. Of the seeds 0 to 11 eight cross a count within
+4e-3 bohr; `study.md` scans 1 to 12, and the twelfth makes nine.

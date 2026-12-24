@@ -59,7 +59,7 @@ the forward is `../ccsd`'s, or `../mp2`'s through `../mp2_gradient`.
 | `lambda` | the Λ equations in the pair spaces, and the weak pairs' multipliers at their solution | differences of the re-solved strong energy, in the blocks, `F_ij` and the weak pairs' K; a solve with a source | #6223 |
 | `pairs` | the pair stage backwards, from converged t and λ to the three integral sets, the metric, `S̃`, `F̃` and `F_ij` | differences of `frozen`'s pair stage, input by input, which the PNO response left out fails; a loose solve is refused | #6225 |
 | `gradient` | the whole, with its terms by name, each solve's iterations and a wall time a stage | gate 1 against `goldens`; gate 2 against differences of the frozen energy, which any response left out fails; the translation sum rule | #6227 |
-| `src/bin/` | `dlpno_ccsd_gradient_study`: the truncation error, what each response is worth, and the cost | run to completion in release | #6229 |
+| `src/bin/` | `dlpno_ccsd_gradient_study`: the truncation error, what each response is worth, the cost, and the unfrozen energy's steps | run to completion in release, a part at a time; its tables are `notes/study.md` | #6229 |
 
 ## Conventions
 
