@@ -31,18 +31,21 @@
 //! `k <= l`, bra-ket on every `k, l`), once; each nucleus then costs a dot
 //! product of each cube with its `R_tuv`.
 //!
-//! **The nucleus's blocks by translation.** A nucleus `C`'s term depends
-//! on `A - C` and `B - C` alone, so `∂/∂C = -(∂/∂A + ∂/∂B)` on it. Each
-//! term is written in the coordinates that actually move, so no block is
-//! a cancellation of larger ones: with three atoms, the bra-nucleus block
-//! is minus (bra-bra + bra-ket), the ket-nucleus one minus (ket-bra +
-//! ket-ket), the nucleus-nucleus one all four; with the nucleus on the
-//! bra's atom the term is a function of `B - C` alone, its ket-ket block
-//! `F` landing `+F` on the ket's atom, `-F` across and `+F` on the
-//! nucleus's (on the ket's atom, the bra-bra block likewise); with the bra
-//! and the ket on one atom, `F` is the four blocks summed; one atom for
-//! all three moves rigidly and is skipped. Every such block's rows sum
-//! to zero over the atoms, which is the translation sum rule term by term.
+//! **The nucleus's blocks by translation.** A nucleus `C`'s term
+//! depends on `A - C` and `B - C` alone, so `∂/∂C = -(∂/∂A + ∂/∂B)` on
+//! it. Each term is written in the coordinates that actually move, so
+//! the one-centre terms never enter: with three atoms, the bra-nucleus
+//! block is minus (bra-bra + bra-ket), the ket-nucleus one minus
+//! (ket-bra + ket-ket), the nucleus-nucleus one all four; with the
+//! nucleus on the bra's atom the term is a function of `B - C` alone,
+//! its ket-ket block `F` landing `+F` on the ket's atom, `-F` across
+//! and `+F` on the nucleus's (on the ket's atom, the bra-bra block
+//! likewise); with the bra and the ket on one atom, `F` is the four
+//! blocks summed, which on a tight pair cancel from far above it
+//! (`notes/gaussian_nucleus_hessian.md`, "The point limit"); one atom
+//! for all three moves rigidly and is skipped. Every such block's rows
+//! sum to zero over the atoms, which is the translation sum rule term
+//! by term.
 //!
 //! **The shell pairs.** Every ordered pair, both orders, with no use of
 //! `M`'s symmetry, as [`crate::pvp_gradient`]: one rayon task per bra

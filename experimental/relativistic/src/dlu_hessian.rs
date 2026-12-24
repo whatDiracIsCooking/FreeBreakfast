@@ -14,29 +14,32 @@
 //!
 //! and its Hessian is the same three weights contracted with the
 //! second-derivative integrals: `experimental/one_electron_hessians`'
-//! [`potential_hessian`] and [`kinetic_hessian`], and
-//! [`crate::pvp_hessian::pvp_hessian`] for `W`. `S` does not enter,
-//! nothing is solved and no weight is differentiated.
-//! [`Decoupling::AtomicX`] is refused: its `R` is the molecule's.
+//! `potential_hessian` and [`kinetic_hessian`], and
+//! [`crate::pvp_hessian::pvp_hessian`] for `W`, or, for `parts` with
+//! Gaussian nuclei, V's and `W`'s of
+//! [`crate::gaussian_nucleus_hessian`]
+//! ([`crate::dlu_gaussian_derivatives`]). `S` does not enter, nothing
+//! is solved and no weight is differentiated. [`Decoupling::AtomicX`]
+//! is refused: its `R` is the molecule's.
 
 use contracts::debug_requires;
 use faer::{Mat, MatRef};
 use fb_basis::molecule::Molecule;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
-use fb_integrals_host::v_potential_en::point_charges;
-use fb_one_electron_hessians::{kinetic_hessian, potential_hessian};
+use fb_one_electron_hessians::kinetic_hessian;
 
 use crate::dlu::{Decoupling, DluParts};
-use crate::pvp_hessian::pvp_hessian;
+use crate::dlu_gaussian_derivatives::nuclear_hessian;
 
 /// `Σ_μν D_μν ∂²h_μν/∂R_Ak ∂R_Bl` of the DLU core Hamiltonian `parts`
-/// holds ([`crate::dlu::dlu_parts`] with [`Decoupling::Dlu`]) on
-/// `molecule`, the molecule `parts` was built on, at speed of light `c`:
-/// the symmetric `3 n_atom × 3 n_atom` matrix, `(3 A + k, 3 B + l)` at
-/// `(3 A + k) 3 n_atom + 3 B + l`. `d` is column-major `n × n` over the
-/// contracted functions, any real matrix (only its symmetric part
-/// counts).
+/// holds ([`crate::dlu::dlu_parts`] or
+/// [`crate::dlu::dlu_parts_gaussian`] with [`Decoupling::Dlu`], the
+/// nuclei those of `parts`) on `molecule`, the molecule `parts` was
+/// built on, at speed of light `c`: the symmetric `3 n_atom × 3 n_atom`
+/// matrix, `(3 A + k, 3 B + l)` at `(3 A + k) 3 n_atom + 3 B + l`. `d`
+/// is column-major `n × n` over the contracted functions, any real
+/// matrix (only its symmetric part counts).
 ///
 /// # Errors
 ///
@@ -61,13 +64,11 @@ pub fn dlu_hessian(parts: &DluParts, molecule: &Molecule, c: f64, d: &[f64]) -> 
     }
     let [m_v, m_t, m_w] = weights(parts, c, d);
     let basis = &parts.uncontraction.basis;
-    let charges = point_charges(molecule);
-    let mut h = potential_hessian(basis, &charges, &m_v);
-    for (h, (t, w)) in h.iter_mut().zip(
-        kinetic_hessian(basis, &m_t)
-            .into_iter()
-            .zip(pvp_hessian(basis, &charges, &m_w)),
-    ) {
+    let [mut h, w] = nuclear_hessian(parts, molecule, [&m_v, &m_w]);
+    for (h, (t, w)) in h
+        .iter_mut()
+        .zip(kinetic_hessian(basis, &m_t).into_iter().zip(w))
+    {
         *h += t + w;
     }
     Ok(h)
