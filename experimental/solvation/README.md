@@ -256,6 +256,63 @@ so C-PCM, where `p = −q/f`, needs the charges alone, and the other two
 need `p` as well. The kept set is taken as fixed; the points move rigidly
 with their atom.
 
+**SMD** (`solvent/smd.py`; Marenich, Cramer and Truhlar, J. Phys. Chem. B
+113, 6378 (2009)). The solvation free energy is the electrostatic `G` above
+plus a function `G_CDS` of the geometry alone.
+
+*The electrostatics* (`SMD.build`) are IEF-PCM's, with three changes. The
+spheres are `smd_radii`'s, not scaled: H 1.20, C 1.85, N 1.89, F 1.73,
+Si 2.47, P 2.12, S 2.49, Cl 2.38, Br 2.60 and I 2.74 Å (bromine's the later
+SMD18's), O `1.52 + 1.8 max(0, 0.43 − α)` with `α` the solvent's acidity,
+and `VDW` for the rest. The Lebedev rule is the 590-point one (`sasa_ng`).
+`ε` is the solvent table's (`solvent_db`, which also carries `n`, `α`, `β`,
+`γ`, `φ`, `ψ`): 78.355 for water, where this package's PCM runs take
+78.3553. The SCF adds `G` and the constant `G_CDS`
+(`scf_summary["e_solvent"]`, `["e_cds"]`).
+
+*The non-electrostatic term* (`SMD.get_cds`) is `get_cds_legacy`, the
+compiled `mnsol_interface` of `lib/solvent/mnsol.F`, a Fortran routine taken
+from NWChem; the wheel ships only its binary, and this is read from the
+source at the tag v2.14.0. With `A_K` atom K's solvent-accessible area,
+
+```text
+G_CDS = Σ_K (σ_K + σ_M) A_K / 1000,   cal/(mol Å²) times Å², so kcal/mol,
+```
+
+divided by 627.509451. The lengths are in ångström by the routine's own
+bohr, 0.52917724924 Å.
+
+- **The areas are exact**, not a quadrature: the area of the part of sphere
+  K outside every other, a sum over the arcs of its intersection circles.
+  The radii are Mantina's and Truhlar's van der Waals ones plus 0.4 Å (H
+  1.20, C 1.70, O 1.52, S 1.80 before it), not the electrostatics'. Where
+  four spheres share a point to 1e-11 it grows sphere K by 4e-11 and starts
+  over.
+- **The tensions.** `T(r; r₀, Δ) = exp(Δ/(r − r₀ − Δ))` for `r < r₀ + Δ`,
+  else 0, is a bond's switch, and `σ_K` is by K's element, sums over the
+  other atoms of the element named:
+
+  ```text
+  H:              σ_H + σ_HC Σ_C T(1.55, 0.3) + σ_HO Σ_O T(1.55, 0.3)
+  C:              σ_C + σ_CC Σ_C T(1.84, 0.3) + σ_CN (Σ_N T(1.84, 0.3))²
+  N:              σ_N + σ_NC (Σ_C T(1.84, 0.3) B_C²)^1.3 + σ_NC3 Σ_C T(1.225, 0.065)
+  O:              σ_O + σ_OC Σ_C T(1.33, 0.1) + σ_ON Σ_N T(1.5, 0.3)
+                      + σ_OO Σ_O T(1.8, 0.3) + σ_OP Σ_P T(2.1, 0.3)
+  F Si S Cl Br:   σ_Z;   any other: 0
+  B_C = Σ_L T(r_CL; r₀, 0.3) over every atom L but C and the nitrogen,
+        r₀ = H 1.55, C N O F 1.84, P S 2.20, Cl 2.10, Br 2.30, I 2.60
+  ```
+
+  In water the coefficients are numbers of their own and `σ_M = 0`. In any
+  other solvent each is `a n + b α + c β`, and
+  `σ_M = 0.35 γ − 4.19 φ² − 6.68 ψ²`. The numbers are in `src/cds.rs`. The
+  source has switches for more pairs (C-C at 1.27 Å, H-N-N, H-O-H, N-C=O,
+  O-S, O-Si, S-S, S-P), all with zero coefficients.
+
+`solvent/smd_experiment.py` is a Python form of the same tensions over
+another area, the sum of a 590-point switched surface's `A_P`; nothing calls
+it, and its `get_cds` reads an attribute (`_solvent`) `SMD` does not have.
+
 ## Running it
 
 In this directory:
@@ -333,7 +390,7 @@ and nothing beside them.
 | `uhf_gradient` | The total gradient of the solvated UHF | #5920 |
 | | not built: #5920 | |
 | `smd` | SMD's radii and solvent table, and its electrostatics as IEF-PCM on them | #5921 |
-| | not built: #5921 | |
+| | 1.1e-15 of PySCF's surface, 8.7e-13 Eh of its electrostatic energy | |
 | `cds` | SMD's cavity-dispersion-solvent-structure term, and the SMD total energy | #5922 |
 | | not built: #5922 | |
 | `cds_gradient` | The nuclear gradient of `cds` | #5923 |
@@ -1157,7 +1214,36 @@ Not built: #5920.
 
 ### `smd`
 
-Not built: #5921.
+`solvents() -> Result<Vec<Solvent>>` is `solvent_db`'s rows of water and
+toluene (`reference/data/smd_solvents.json`), `radius(element, α)` SMD's
+sphere radius in bohr, and `options(molecule, &solvent) -> Result<Options>`
+the cavity: `Pcm::new(.., IefPcm, solvent.epsilon, &options)` is SMD's
+electrostatics. An element with neither an SMD radius nor a van der Waals
+one is an error, where PySCF takes 1.999999 Å.
+
+`tests/smd.rs`, against `reference/smd.py` (64 s; the test is 3.4 s in
+debug), every molecule in both solvents:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the radii of the 40 elements through xenon that have one | 1e-15 | passes |
+| each atom's kept count; each area and ζ | equal; 1e-12 | equal; 1.1e-15 |
+| the total energy less the non-electrostatic term | 1e-8 Eh | 8.7e-13 |
+| `G` | 1e-8 Eh | 1.9e-11 |
+| the dipole moment | 1e-6 a.u. | 1.0e-9 |
+
+| Molecule | Solvent | Points of 590 a sphere | `G`, mEh | the default IEF-PCM's (`scf`) |
+|----------|---------|------------------------|----------|-------------------------------|
+| water | water | 1093 | −17.086 | −10.959 |
+| | toluene | 636 | −2.797 | −4.924 |
+| formaldehyde | water | 1282 | −15.632 | −9.925 |
+| | toluene | 1222 | −3.691 | −4.191 |
+| h2s | water | 799 | −4.550 | −5.731 |
+| | toluene | 799 | −1.897 | −2.413 |
+
+Oxygen's sphere is what moves: 1.52 Å in water against the default's
+1.824, and 2.294 in toluene, where it leaves water's hydrogens 46 points of
+their 1180.
 
 ### `cds`
 
