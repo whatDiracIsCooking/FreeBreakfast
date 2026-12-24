@@ -1,0 +1,89 @@
+{
+  "guard": {
+    "e_corr_pc": [
+      -0.41666579215664945
+    ],
+    "e_corr_sc": [
+      -0.405190521295313
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_dynamic_point.json": "14c449d4934c8c50be030098ded7132bae211fc1422104f6a95d462629986b84",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_straight_pc.npy": "34aeb39e4781b7daf3a527bd1163806ab70f7d9cd8a4f30207acc1ebd73da23a",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_straight_sc.npy": "2c94a0cce00803035c95bc98d896d6873c2f1510d8d4564ca287854d92daaed9"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_dynamic_straight_device::writes_the_difference_references --test-threads=1",
+    "revision": "17716e8b87b9-dirty"
+  },
+  "record": {
+    "case": "h2co_skew_ccpvdz",
+    "columns": [
+      "value",
+      "error",
+      "ratio",
+      "d_h",
+      "d_2h",
+      "d_4h"
+    ],
+    "epsilon_g": 1e-12,
+    "files": [
+      "qd_dynamic_straight_sc.npy",
+      "qd_dynamic_straight_pc.npy"
+    ],
+    "h": {
+      "pc": [
+        0.0000152587890625,
+        0.0000152587890625,
+        0.0000152587890625
+      ],
+      "sc": [
+        0.0001220703125,
+        0.0001220703125,
+        0.0001220703125
+      ]
+    },
+    "rungs": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "sc_widths": {
+      "of": "the least √(2 N / N″) over every root's own SC norms along the triple's lines and straight::spanned's",
+      "w": [
+        0.001150904681819023,
+        0.0011007026205569826,
+        0.0013388482776801182
+      ]
+    },
+    "seeds": [
+      52270,
+      52271,
+      52272
+    ],
+    "sigma_e": 2e-15,
+    "triples": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        2
+      ]
+    ],
+    "weights": [
+      0.4885643750050124,
+      0.40551797382194615,
+      0.10591765117304151
+    ]
+  }
+}
