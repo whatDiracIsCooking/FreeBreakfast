@@ -36,6 +36,7 @@ use fb_mcscf::nevpt2::cubic_response::z_share::ZShare;
 use fb_mcscf::third_derivative::{Spans, ThirdDerivative};
 
 use crate::common;
+use crate::nevpt2_cubic_qd_unequal_b_shares_device as unequal;
 
 use common::nevpt2_cubic::b::inactive_pairs;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
@@ -283,7 +284,7 @@ fn qd_z_share_is_the_harnesss_z_part_sc_and_pc() {
                         .sum();
                     l.max(d.abs())
                 });
-        let shares_z = b_shares::read(contraction);
+        let shares_z = b_shares::read(unequal::SET, contraction);
         let [n_param, n3] = shares_z.shape;
         let per = n_param - oo;
         assert_eq!(
