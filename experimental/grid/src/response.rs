@@ -510,7 +510,7 @@ fn add_in_order(sum: &mut [f64], parts: &[Vec<f64>]) {
 /// [`Neighbours`]' layout, three per listed nucleus, `x` a 3N-vector, of
 /// which the listed blocks are read; the dense dot product, the exact
 /// zeros off the list left out.
-fn listed_dot(list: &[usize], row: &[f64], x: &[f64]) -> f64 {
+pub(crate) fn listed_dot(list: &[usize], row: &[f64], x: &[f64]) -> f64 {
     list.iter()
         .zip(row.chunks_exact(3))
         .flat_map(|(&c, r)| r.iter().zip(&x[3 * c..3 * c + 3]).map(|(r, x)| r * x))
