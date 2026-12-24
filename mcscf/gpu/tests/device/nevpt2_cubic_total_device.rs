@@ -27,7 +27,7 @@
 //!   columns and the reference), and L at each point within [`GUARD`],
 //!   which the slow case recomputes.
 //! - **The report** ([`every_sets_arrays_are_visible_and_named_and_guarded`]):
-//!   each array of every set at each total's point (its [`Set`]'s lists)
+//!   each array of every set at each point (its [`Report`]'s lists)
 //!   against ten times its error bar, printed, or named invisible by that
 //!   total's record (at the water `total_pc[0]`: under PC E^abv's bar is
 //!   the multiplier term's at 2⁻⁹, `multiplier_pc[0]` itself within ten
@@ -37,6 +37,10 @@
 //! - **At the doublet** ([`DOUBLET_TOTAL`],
 //!   `nevpt2_cubic_doublet_total_device`): the same checks over the
 //!   `doublet_` files and `directional.json`'s `doublet_<sc|pc>`.
+//! - **At the unequal-weight QD point** (the report alone, [`REPORTS`]'
+//!   third): the `qd_unequal_` sets' arrays, each invisible one named with
+//!   its reason here ([`QD_UNEQUAL_INVISIBLE`]) and held to its own set's
+//!   recorded visibility, since `qd_unequal_total.json` names none.
 //!
 //! Slow: `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
@@ -68,18 +72,35 @@ use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
 
 /// A total: its name, its case and its point's files' prefix, L's third
-/// difference's least step along v (bohr, SC's and PC's), the multiplier
-/// set whose step the term takes, and the report's lists at its point:
-/// the sets, their arrays with a bar and the arrays without.
+/// difference's least step along v (bohr, SC's and PC's) and the
+/// multiplier set whose step the term takes.
 pub(crate) struct Set {
     name: &'static str,
     case: &'static Case,
     prefix: &'static str,
     h: (f64, f64),
     multiplier: &'static multiplier::Set,
+}
+
+/// The report's lists at one point: the total whose record's `invisible`
+/// names arrays, the sets, their arrays with a bar, the arrays without,
+/// and the arrays named invisible by their own set's record.
+struct Report {
+    total: &'static str,
     sets: &'static [&'static str],
     arrays: &'static [(&'static str, &'static str, Layout)],
     without_bars: &'static [(&'static str, &'static str)],
+    invisible: &'static [Invisible],
+}
+
+/// An array named invisible by its set's record: its name, the set, the
+/// JSON pointer into the record of the array's largest |value| over its
+/// bar, and why the bar is past it.
+struct Invisible {
+    name: &'static str,
+    set: &'static str,
+    at: &'static str,
+    why: &'static str,
 }
 
 /// The set (the module's doc, "The steps").
@@ -89,9 +110,6 @@ const TOTAL: Set = Set {
     prefix: "",
     h: (1.0 / 2048.0, 1.0 / 2048.0),
     multiplier: &MULTIPLIER,
-    sets: &SETS,
-    arrays: &ARRAYS,
-    without_bars: &WITHOUT_BARS,
 };
 
 /// `doublet_total`, the set at `point::DOUBLET`'s point
@@ -104,13 +122,33 @@ pub(crate) const DOUBLET_TOTAL: Set = Set {
     prefix: "doublet_",
     h: (1.0 / 512.0, 1.0 / 512.0),
     multiplier: &DOUBLET_MULTIPLIER,
-    sets: &DOUBLET_SETS,
-    arrays: &DOUBLET_ARRAYS,
-    without_bars: &DOUBLET_WITHOUT_BARS,
 };
 
-/// The totals the report covers.
-const TOTALS: [&Set; 2] = [&TOTAL, &DOUBLET_TOTAL];
+/// The points the report covers: the water's, the doublet's and the
+/// unequal-weight QD point's.
+static REPORTS: [Report; 3] = [
+    Report {
+        total: "total",
+        sets: &SETS,
+        arrays: &ARRAYS,
+        without_bars: &WITHOUT_BARS,
+        invisible: &[],
+    },
+    Report {
+        total: "doublet_total",
+        sets: &DOUBLET_SETS,
+        arrays: &DOUBLET_ARRAYS,
+        without_bars: &DOUBLET_WITHOUT_BARS,
+        invisible: &[],
+    },
+    Report {
+        total: "qd_unequal_total",
+        sets: &QD_UNEQUAL_SETS,
+        arrays: &QD_UNEQUAL_ARRAYS,
+        without_bars: &QD_UNEQUAL_WITHOUT_BARS,
+        invisible: &QD_UNEQUAL_INVISIBLE,
+    },
+];
 
 impl Set {
     fn step(&self, c: Contraction) -> (f64, f64) {
@@ -119,6 +157,12 @@ impl Set {
             Contraction::Pc => self.h.1,
         };
         (third, self.multiplier.step(c))
+    }
+
+    /// The report's lists at the total's point.
+    fn report(&self) -> &'static Report {
+        (REPORTS.iter().find(|r| r.total == self.name))
+            .unwrap_or_else(|| panic!("{} has a report", self.name))
     }
 }
 
@@ -342,6 +386,168 @@ const DOUBLET_WITHOUT_BARS: [(&str, &str); 2] = [
     ),
 ];
 
+/// The unequal-weight QD point's sets (`qd_unequal_lx` has no array).
+const QD_UNEQUAL_SETS: [&str; 12] = [
+    "qd_unequal_point",
+    "qd_unequal_zc",
+    "qd_unequal_lx",
+    "qd_unequal_b",
+    "qd_unequal_straight",
+    "qd_unequal_responses",
+    "qd_unequal_b_shares",
+    "qd_unequal_multiplier",
+    "qd_unequal_skeleton",
+    "qd_unequal_third",
+    "qd_unequal_couplings",
+    "qd_unequal_total",
+];
+
+/// The unequal-weight QD point's arrays with a bar, as [`ARRAYS`]: b^A's
+/// four shares (n, ρ, z, the pairs), `qd::third::TERMS`' seven terms, and
+/// the total's couplings along v, values then bars.
+const QD_UNEQUAL_ARRAYS: [(&str, &str, Layout); 15] = [
+    ("qd_unequal_b", "qd_unequal_b", Layout::Beside { parts: 1 }),
+    (
+        "qd_unequal_b_shares",
+        "qd_unequal_b_shares",
+        Layout::Beside { parts: 4 },
+    ),
+    ("qd_unequal_zc", "qd_unequal_zcx", Layout::Halves),
+    (
+        "qd_unequal_responses",
+        "qd_unequal_responses_zx",
+        Layout::Halves,
+    ),
+    (
+        "qd_unequal_responses",
+        "qd_unequal_responses_zcx_from_b",
+        Layout::Halves,
+    ),
+    (
+        "qd_unequal_skeleton",
+        "qd_unequal_skeleton_adjoint",
+        Layout::Fifths,
+    ),
+    (
+        "qd_unequal_skeleton",
+        "qd_unequal_skeleton_relaxed",
+        Layout::Fifths,
+    ),
+    (
+        "qd_unequal_skeleton",
+        "qd_unequal_skeleton_relaxed_moved",
+        Layout::Fifths,
+    ),
+    (
+        "qd_unequal_skeleton",
+        "qd_unequal_skeleton_root",
+        Layout::Fifths,
+    ),
+    (
+        "qd_unequal_skeleton",
+        "qd_unequal_skeleton_root_moved",
+        Layout::Fifths,
+    ),
+    (
+        "qd_unequal_straight",
+        "qd_unequal_straight",
+        Layout::Rows {
+            width: 6,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "qd_unequal_multiplier",
+        "qd_unequal_multiplier",
+        Layout::Rows {
+            width: 11,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "qd_unequal_third",
+        "qd_unequal_third",
+        Layout::Rows {
+            width: 6,
+            at: 0,
+            terms: 7,
+        },
+    ),
+    (
+        "qd_unequal_total",
+        "qd_unequal_total",
+        Layout::Rows {
+            width: 10,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "qd_unequal_total",
+        "qd_unequal_total_couplings",
+        Layout::Halves,
+    ),
+];
+
+/// The unequal-weight QD point's arrays with no bar of their own, as
+/// [`WITHOUT_BARS`].
+const QD_UNEQUAL_WITHOUT_BARS: [(&str, &str); 4] = [
+    (
+        "qd_unequal_point_fd.npy",
+        "a five-point difference of the inputs, t_A's check, no bar",
+    ),
+    (
+        "qd_unequal_zc_ladder_",
+        "zcx's ladder and rounding, the bar zcx's own",
+    ),
+    (
+        "qd_unequal_couplings_first_",
+        "the first differences' ladder, each rung's; the bar the record's σ through the \
+         Richardson step, which the total's couplings carry",
+    ),
+    (
+        "qd_unequal_couplings_second_",
+        "the second differences' ladder, each rung's; the bar the record's σ through the \
+         Richardson step, which the total's couplings carry",
+    ),
+];
+
+/// The unequal-weight QD point's arrays within ten bars, each with its
+/// record's visibility.
+const QD_UNEQUAL_INVISIBLE: [Invisible; 4] = [
+    Invisible {
+        name: "qd_unequal_third_sc[0]",
+        set: "qd_unequal_third",
+        at: "/visibility/sc/7/over_error",
+        why: "L whole at E^corr's SC step, 2⁻¹⁵ or 2⁻¹⁴ under the least SC width, where \
+              E_ρ's 114 Eh rounding over h³ is its bar; its six terms, each at its own step, \
+              are visible",
+    },
+    Invisible {
+        name: "qd_unequal_multiplier_pc[0]",
+        set: "qd_unequal_multiplier",
+        at: "/pc/visibility/0/0",
+        why: "the committed λ^d's bars through |R_ab g| dominate the term's; over the \
+              difference's own bar, the record's next visibility, it is visible",
+    },
+    Invisible {
+        name: "qd_unequal_total_sc[0]",
+        set: "qd_unequal_total",
+        at: "/sc/rows/0/visibility",
+        why: "E_P^abv's bar is the multiplier term's, the committed λ^d's bars through \
+              |R_ab g|; the record's rows name the term and eq. qd3's invisible",
+    },
+    Invisible {
+        name: "qd_unequal_total_pc[0]",
+        set: "qd_unequal_total",
+        at: "/pc/rows/0/visibility",
+        why: "E_P^abv's bar is the multiplier term's, the committed λ^d's bars through \
+              |R_ab g|; the record's rows name the term and eq. qd3's invisible",
+    },
+];
+
 /// The committed `file` under `dir`: its shape and its values in C order.
 fn read_in(at: &std::path::Path, set: &str) -> (Vec<usize>, Vec<f64>) {
     let again = |e: &dyn std::fmt::Display| -> ! {
@@ -521,7 +727,7 @@ fn visibility(value: &[f64], bar: &[f64]) -> f64 {
 }
 
 /// Every array's visibility at `set`'s point, by name.
-fn visibilities(set: &Set) -> Vec<(String, f64)> {
+fn visibilities(set: &Report) -> Vec<(String, f64)> {
     let mut out = Vec::new();
     for (_, tag) in SCHEMES {
         for &array in set.arrays {
@@ -555,13 +761,33 @@ fn expand(pattern: &str) -> Vec<String> {
 /// failing on a changed input.
 #[test]
 fn every_sets_arrays_are_visible_and_named_and_guarded() {
-    for set in TOTALS {
-        let invisible: Vec<String> = (Manifest::read(set.name).doc["record"]["invisible"]
+    for set in &REPORTS {
+        let invisible: Vec<String> = (Manifest::read(set.total).doc["record"]["invisible"]
             .as_array())
         .map(|v| v.iter().map(|x| x.as_str().unwrap().to_owned()).collect())
         .unwrap_or_default();
-        for (name, seen) in visibilities(set) {
-            let named = invisible.contains(&name);
+        let seen_all = visibilities(set);
+        for named in set.invisible {
+            let seen = (seen_all.iter().find(|(n, _)| n == named.name))
+                .unwrap_or_else(|| panic!("{} is an array of the report", named.name))
+                .1;
+            let recorded = (Manifest::read(named.set).doc["record"].pointer(named.at))
+                .and_then(Value::as_f64)
+                .unwrap_or_else(|| panic!("{}'s record holds {}", named.set, named.at));
+            println!(
+                "{}: named invisible by {}'s {} at {recorded:.2e} bars: {}",
+                named.name, named.set, named.at, named.why
+            );
+            assert!(
+                (recorded - seen).abs() <= 1e-12 * seen && seen <= VISIBLE,
+                "{}: {}'s record has {recorded:e} bars at {}, the array {seen:e}",
+                named.name,
+                named.set,
+                named.at
+            );
+        }
+        for (name, seen) in seen_all {
+            let named = invisible.contains(&name) || set.invisible.iter().any(|i| i.name == name);
             println!(
                 "{name}: visible at {seen:.1e} bars{}",
                 if named { " (named invisible)" } else { "" }
@@ -570,7 +796,7 @@ fn every_sets_arrays_are_visible_and_named_and_guarded() {
                 seen > VISIBLE || named,
                 "{name}: no component is past {VISIBLE} times its bar ({seen:e}) and {}'s \
                  record does not name it",
-                set.name
+                set.total
             );
         }
     }
@@ -595,7 +821,7 @@ fn every_sets_arrays_are_visible_and_named_and_guarded() {
             named.contains(file),
             "{file}: no row of tests/data/README.md names it"
         );
-        let reported = TOTALS.iter().any(|set| {
+        let reported = REPORTS.iter().any(|set| {
             set.arrays.iter().any(|(_, n, _)| {
                 SCHEMES
                     .iter()
@@ -606,7 +832,7 @@ fn every_sets_arrays_are_visible_and_named_and_guarded() {
             println!("{file}: not in the report's arrays");
         }
     }
-    for set in TOTALS.iter().flat_map(|t| t.sets.iter().copied()) {
+    for set in REPORTS.iter().flat_map(|t| t.sets.iter().copied()) {
         let manifest = Manifest::read(set);
         manifest.stale().unwrap();
         assert!(
@@ -790,7 +1016,7 @@ pub(crate) fn writes_the_difference_references_of(set: &Set) {
     }
     let mut seen = serde_json::Map::new();
     let mut invisible = Vec::new();
-    for (name, v) in visibilities(set) {
+    for (name, v) in visibilities(set.report()) {
         if v <= VISIBLE {
             invisible.push(name.clone());
         }
