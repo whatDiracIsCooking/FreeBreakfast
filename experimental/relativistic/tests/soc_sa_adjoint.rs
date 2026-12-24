@@ -2,12 +2,12 @@
 //! spin-orbit coupling and of a spin-orbit level over SA-CASSCF orbitals
 //! shared by two singlets and two triplets, one Z-vector solve each.
 //!
-//! At `sa_harness`' `nr` points, formaldehyde and thioformaldehyde,
+//! At `sa_harness`' `nr` points (`T + V`), formaldehyde and thioformaldehyde,
 //! Breit–Pauli and AMFI, for `s_IJ` of (S₀, T₁) and (S₁, T₂) and every
 //! level set (a degenerate set by its trace):
 //!
 //! - **The right-hand sides** are this side's; the generator reads them
-//!   from `reference/data/soc_sa_adjoint/<m>_nr_rhs.json`. Recomputed and
+//!   from `reference/data/soc_sa_adjoint/<m>_<ham>_rhs.json`. Recomputed and
 //!   held to the committed file, 1e-9 of the target's largest element over
 //!   the orbital and CI parts, the weights of their own largest.
 //!   `FB_SOC_SA_ADJOINT_WRITE=1` writes the file instead (then run
@@ -21,29 +21,39 @@
 //!   gradient's largest element.
 //! - Printed and not gated, since (b) and `tests/soc_sa_tangent.rs`' check
 //!   (a) imply it: the gradient against the differenced totals.
+//!
+//! At its `dlu` points (#6180), the DLU core Hamiltonian and the X2C-AMFI
+//! operator, the same, and first:
+//!
+//! - **The point**: the couplings and the levels against the harness's,
+//!   1e-8 relative and 1e-9 hartree.
+//! - **Check (a)**: `soc_sa_tangent`'s `dX/dt` at the `dlu` responses
+//!   against the differenced totals, 1e-6 of each target's largest.
 
 use std::time::Instant;
 
-use fb_basis::BasisSet;
+use fb_basis::{BasisSet, BasisStamp};
+use fb_relativistic::dlu::{Decoupling, DluParts, dlu_parts};
 use fb_relativistic::linalg::unpack_lower;
-use fb_relativistic::molecules::{self, Contraction, TestMolecule};
+use fb_relativistic::molecules::{self, BasisName, Contraction, TestMolecule};
 use fb_relativistic::soc_adjoint::{Adjoint, Multipliers, state_interaction};
 use fb_relativistic::soc_integral_gradient::Operator;
 use fb_relativistic::soc_partials::Coupling;
-use fb_relativistic::soc_sa_adjoint::gradient;
+use fb_relativistic::soc_sa_adjoint::{CoreHamiltonian, gradient};
 use fb_relativistic::soc_sa_tangent::{self, Response, Terms};
 use fb_relativistic::soc_tangent::Point;
 use fb_relativistic::spin_rdm::CiVector;
-use fb_relativistic::{amfi, soc};
+use fb_relativistic::x2c_soc::Scaling;
+use fb_relativistic::{amfi, soc, x2c_amfi};
 use serde_json::{Value, json};
 
 const RHS_BAR: f64 = 1e-9;
 const TANGENT_BAR: f64 = 1e-8;
+const VALUE_BAR: f64 = 1e-8;
+const LEVEL_BAR: f64 = 1e-9;
+const TOTALS_BAR: f64 = 1e-6;
 const SUM_RULE_BAR: f64 = 1e-8;
 const OUT: &str = "soc_sa_adjoint";
-
-/// The `nr` Hamiltonian's operators.
-const OPERATORS: [&str; 2] = ["pnucxp", "amfi"];
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
@@ -115,13 +125,16 @@ struct Harness {
     moves: Vec<Along>,
     test: TestMolecule,
     basis: BasisSet,
+    stamp: BasisStamp,
+    /// The DLU core's parts, under `dlu`.
+    parts: Option<DluParts>,
     light_speed: f64,
     meta: Value,
 }
 
 impl Harness {
-    fn load(name: &str) -> Self {
-        let stem = format!("{name}_nr");
+    fn load(name: &str, ham: &str) -> Self {
+        let stem = format!("{name}_{ham}");
         let files = format!("sa_harness/{stem}");
         let meta: Value = molecules::read_json(&format!("{files}.json")).unwrap();
         let int = |key: &str| usize::try_from(meta[key].as_u64().unwrap()).unwrap();
@@ -156,6 +169,10 @@ impl Harness {
             .collect();
         let test = molecules::load(name).unwrap();
         let basis = test.basis(Contraction::Contracted).unwrap();
+        let stamp = BasisName::CcPvdz.stamp().unwrap();
+        let light_speed = molecules::light_speed().unwrap();
+        let parts = (ham == "dlu")
+            .then(|| dlu_parts(&stamp, &test.molecule, light_speed, Decoupling::Dlu).unwrap());
         assert_eq!(basis.nao_sphe() as usize, int("nao"));
         assert_eq!(int("nmo"), int("nao"));
         Self {
@@ -167,7 +184,9 @@ impl Harness {
             moves,
             test,
             basis,
-            light_speed: molecules::light_speed().unwrap(),
+            parts,
+            stamp,
+            light_speed,
             labels,
             stem,
             meta,
@@ -175,12 +194,21 @@ impl Harness {
     }
 
     /// The operator `op` and its AO triple.
-    fn operator(&self, op: &str) -> (Operator<'static>, [Vec<f64>; 3]) {
+    fn operator(&self, op: &str) -> (Operator<'_>, [Vec<f64>; 3]) {
         let charges = soc::nuclear_charges(&self.test.molecule, &[]);
         match op {
             "pnucxp" => (
                 Operator::BreitPauli { effective: &[] },
                 soc::breit_pauli(&self.basis, &charges, self.light_speed),
+            ),
+            "x2c_amfi" => (
+                // The atoms' two-electron blocks do not move.
+                Operator::X2c {
+                    stamp: &self.stamp,
+                    decoupling: Decoupling::Dlu,
+                    scaling: Scaling::Bare,
+                },
+                x2c_amfi::operator(&self.stamp, &self.test.molecule, self.light_speed).unwrap(),
             ),
             _ => (
                 Operator::Amfi,
@@ -199,6 +227,18 @@ impl Harness {
             orbitals: &self.orbitals,
             ncore: self.ncore,
         }
+    }
+
+    fn core(&self) -> CoreHamiltonian<'_> {
+        self.parts
+            .as_ref()
+            .map_or(CoreHamiltonian::Nonrelativistic, CoreHamiltonian::Dlu)
+    }
+
+    /// The Hamiltonian's operators.
+    fn operators(&self) -> Vec<String> {
+        let names = self.meta["operators"].as_array().unwrap().iter();
+        names.map(|v| v.as_str().unwrap().to_owned()).collect()
     }
 
     /// The levels' degenerate sets under `op`.
@@ -329,12 +369,14 @@ fn check_target(harness: &Harness, point: &Point<'_>, target: &Target) {
     let g = gradient(
         &target.scalar,
         point,
+        harness.core(),
         &Multipliers {
             density: &unpack_lower(nmo, &file("density")),
             overlap: &unpack_lower(nmo, &file("overlap")),
             generator: &file("generator"),
         },
-    );
+    )
+    .unwrap();
     let (force, torque) = sum_rules(&g, &harness.test);
     hold(&format!("{label}: translation"), force, SUM_RULE_BAR);
     hold(&format!("{label}: rotation"), torque, SUM_RULE_BAR);
@@ -350,6 +392,13 @@ fn check_target(harness: &Harness, point: &Point<'_>, target: &Target) {
         .map(|m| m.terms(&target.scalar, point).total())
         .collect();
     let scale = largest(&want);
+    if harness.parts.is_some() {
+        hold(
+            &format!("{label}: check (a), the tangent vs the differenced totals"),
+            distance(&want, &target.totals) / largest(&target.totals),
+            TOTALS_BAR,
+        );
+    }
     println!(
         "{label}: vs the differenced totals {:.2e} (not gated)",
         distance(&got, &target.totals) / largest(&target.totals)
@@ -361,10 +410,34 @@ fn check_target(harness: &Harness, point: &Point<'_>, target: &Target) {
     );
 }
 
-fn check_molecule(name: &str) {
+/// The couplings and the levels under `op` against the harness's, so the
+/// AO triple and the states are the ones it differenced.
+fn check_values(harness: &Harness, op: &str, point: &Point<'_>) {
+    let nao = harness.basis.nao_sphe() as usize;
+    let committed = |what: &str| read(&format!("sa_harness/{}_{op}_{what}", harness.stem));
+    let label = format!("{} {op}", harness.stem);
+    let soc: Vec<f64> = harness
+        .pairs
+        .iter()
+        .map(|&pair| {
+            let [bra, ket] = pair.map(|s| &harness.states[s]);
+            Coupling::new(&harness.orbitals, nao, harness.ncore, point.h_ao, bra, ket)
+                .value()
+                .sqrt()
+        })
+        .collect();
+    let error = distance(&soc, &committed("soc")) / largest(&soc);
+    hold(&format!("{label}: SOC"), error, VALUE_BAR);
+    let si = state_interaction(point, &harness.states, &harness.energies).unwrap();
+    let error = distance(si.levels(), &committed("levels"));
+    hold(&format!("{label}: levels, hartree"), error, LEVEL_BAR);
+}
+
+fn check_molecule(name: &str, ham: &str) {
     let started = Instant::now();
-    let harness = Harness::load(name);
-    let operators = OPERATORS.map(|op| (op, harness.operator(op)));
+    let harness = Harness::load(name, ham);
+    let names = harness.operators();
+    let operators: Vec<_> = names.iter().map(|op| (op, harness.operator(op))).collect();
     let points: Vec<_> = operators
         .iter()
         .map(|(op, (operator, h))| {
@@ -391,24 +464,39 @@ fn check_molecule(name: &str) {
         .zip(entries)
         .fold(0.0_f64, |m, (t, entry)| m.max(rhs_error(t, entry)));
     hold(
-        &format!("{name}: right-hand sides vs committed"),
+        &format!("{}: right-hand sides vs committed", harness.stem),
         error,
         RHS_BAR,
     );
+    if harness.parts.is_some() {
+        for (op, (point, _)) in names.iter().zip(&points) {
+            check_values(&harness, op, point);
+        }
+    }
     for (point, list) in &points {
         for target in list {
             check_target(&harness, point, target);
         }
     }
-    println!("{name}: {:.3} s", started.elapsed().as_secs_f64());
+    println!("{name} {ham}: {:.3} s", started.elapsed().as_secs_f64());
 }
 
 #[test]
 fn adjoint_matches_the_tangent_on_formaldehyde() {
-    check_molecule("formaldehyde");
+    check_molecule("formaldehyde", "nr");
 }
 
 #[test]
 fn adjoint_matches_the_tangent_on_thioformaldehyde() {
-    check_molecule("thioformaldehyde");
+    check_molecule("thioformaldehyde", "nr");
+}
+
+#[test]
+fn dlu_tangent_and_adjoint_match_the_harness_on_formaldehyde() {
+    check_molecule("formaldehyde", "dlu");
+}
+
+#[test]
+fn dlu_tangent_and_adjoint_match_the_harness_on_thioformaldehyde() {
+    check_molecule("thioformaldehyde", "dlu");
 }
