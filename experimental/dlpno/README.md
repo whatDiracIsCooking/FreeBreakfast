@@ -16,8 +16,10 @@ Hessian (`fb-dlpno-mp2-hessian`, "The Hessian" below), in progress
 over the same machinery (`fb-dlpno-ccsd`, "What CCSD adds" below), complete and closed out (#5744):
 zero thresholds equal canonical DF-CCSD, the defaults recover 99.88% of it on
 butane and 99.85% on octane, and its README has the threshold sweeps, the
-alkane scaling, the port plan and what a (T) needs. `ccsdt/` is the
-closed-shell DLPNO-CCSDT energy over both (`fb-dlpno-ccsdt`, "What CCSDT adds"
+alkane scaling, the port plan and what a (T) needs. `ccsd_gradient/` is that
+energy's analytic nuclear gradient (`fb-dlpno-ccsd-gradient`, "The CCSD
+gradient" below), in progress (milestone 123). `ccsdt/` is the
+closed-shell DLPNO-CCSDT energy over `mp2/` and `ccsd/` (`fb-dlpno-ccsdt`, "What CCSDT adds"
 below), in progress (milestone 125). Later methods are meant to
 take the shared machinery unchanged; this file is that machinery, in this
 tree's words, digested from the papers below. The papers are not in the
@@ -645,6 +647,390 @@ coupled-perturbed right-hand side, and `z^y = H⁻¹ r^y`, so it is
   the step.
 - **It is the frozen energy's Hessian.** Between two geometries whose maps,
   counts or ranks differ the DLPNO surface steps, and no Hessian sees that.
+
+## The CCSD gradient
+
+`ccsd_gradient/` (milestone 123, `fb-dlpno-ccsd-gradient`) is the analytic
+nuclear gradient of the DLPNO-CCSD correlation energy, `ccsd/`'s pipeline
+differentiated in reverse. The notation is "The gradient"'s, and only what
+CCSD adds to that section is here. K, L are fitting functions, k, l, m
+LMOs, a to d orbitals of the space at hand; p and q are kept pairs `[i, j]`,
+`i ≤ j`, stored once; e is one of a pair's two ends; `x^e` is a pair's
+matrix with end e's orbital first (x or `xᵀ`); `u = 2t − tᵀ` for a doubles
+block and `L[K] = 2K − Kᵀ` for an exchange block. Every equation below is
+held by the module that implements it; one found wrong is corrected here.
+While this was written, everything from the spaces, the integral sets, the
+metric, the LMO Fock matrix and the amplitudes to L was checked in one piece
+against complex steps of a Python transcription of `ccsd/`'s residual and
+energy on random data (four LMOs, two pairs missing, one weak, cut domains
+and slabs): 3e-14 relative in every input. The weak pairs, the two cuts and
+the new transformations were checked apart, the first and the last the same
+way, the cuts by a four-point difference (5e-12).
+
+### What is differentiated in CCSD
+
+`E_frozen = E_CCSD + E_weak + ΔE_PNO + ΔE_crude`, `ccsd/`'s own sum less
+`ΔE_DIP`, as a function of what "The gradient" lists. Frozen at the
+reference geometry, beside every map, rank and pair PNO count: each pair's
+class (strong, weak, dropped), each LMO's singles count, the crude pass's
+maps, and the dipoles' origin. **`f_cut` is 0**: `ccsd/` decides it on `G_kj`,
+which holds the doubles, so it could switch inside a difference, and it
+saves no work there. The SCF's own gradient is not included.
+
+`F_ia` is zero by Brillouin's theorem at every displaced SCF too. `ccsd/`
+never forms it, so it is no input and has no adjoint.
+
+### The Lagrangian
+
+    L = E_frozen + Σ_i ⟨λ_i, R_i⟩ + Σ_{p strong} ⟨Λ_p, R_p⟩
+
+`R_i` over i's singles space, `R_p` over p's PNOs, each strong pair's one
+stored residual met once. (So an off-diagonal `Λ_p` is twice the `λ_ij^ab` of
+a sum over ordered pairs.) `∂L/∂λ = 0` is the amplitude equations; the Λ
+equations are `∂L/∂t = 0`:
+
+    ∂E_CCSD/∂t + Jᵀ λ = 0,   J = ∂R/∂t of the truncated residual,
+
+over the singles and the strong pairs' doubles. `Jᵀ` is **the exact
+transpose of the truncated PNO residual**, every carry between spaces and
+every choice of the space that holds an integral included, never the
+canonical Λ equations projected into the PNOs: the two agree only in
+complete spaces, and only the first makes `∂L/∂x` the derivative of
+`E_frozen`. J is not symmetric, so unlike MP2's amplitudes these need a
+solve of their own. Its diagonal is the amplitudes', so
+`λ −= (∂L/∂t) / Δ` is the same Jacobi step, `Δ` being `f_aa − F_ii` or
+`f_aa + f_bb − F_ii − F_jj`.
+
+**A diagonal pair's `t_ii` is symmetric**, and the forward code reads it as
+such in more than one way (`fock`'s `particle` and `hole` count one order of
+it). Only the symmetric part of `t̄_ii` has a meaning: a check moves
+`t_ii` symmetrically, the Λ equations take `sym(t̄_ii)`, and `Λ_ii` is
+symmetric.
+
+**No other amplitude needs a solve.** Each is semicanonical, a division:
+
+- a weak pair's `t_w = −k / Δ` in its PNOs is read by the strong residuals.
+  Its multiplier is `λ_w = −t̄_w / Δ`, "The weak pairs" below;
+- `E_weak`, `ΔE_PNO` and `ΔE_crude` are sums of semicanonical pair energies,
+  each stationary in its own amplitudes (the Hylleraas functional of one
+  uncoupled pair), so `2 T̃`, `D[T]` and `−⟨T̃, T⟩` are their whole partials.
+
+At the solution every integral, Fock and overlap adjoint is a partial of L at
+fixed t and λ. **One reverse function per forward one, used twice**: for
+`t̄` in the iterations, and for everything else in one pass after them.
+
+### The energy backwards
+
+`E_p = (2 − δ_ij) ⟨τ, L[K]⟩`, `τ = t_p + t_i t_jᵀ`, K the pair's
+**undressed** `(ia|jb)` and `t_i`, `t_j` the singles carried into p:
+
+    t̄_p += (2 − δ) L[K],   t̄_i += (2 − δ) L[K] t_j,   t̄_j += (2 − δ) L[K]ᵀ t_i,
+    K̄ = (2 − δ) L[τ].
+
+Wherever `K = B_iᵀ B_j` (`B_i` the matrix `B^K_ic`, K by c), an exchange
+block's adjoint goes back by
+
+    B̄_i += B_j K̄ᵀ,   B̄_j += B_i K̄.
+
+### The carries
+
+With `S = S^{p,q}`, the two maps every coupling is made of:
+
+    Y = S x S^{q,p}:           x̄ = Sᵀ Ȳ S,            S̄ = Ȳ S xᵀ + Ȳᵀ S x
+    Y = S^{p,q} X S^{r,p}:     X̄ = S^{q,p} Ȳ S^{p,r},  S̄^{p,q} = Ȳ S^{p,r} Xᵀ,  S̄^{p,r} = Ȳᵀ S^{p,q} X
+
+An overlap's adjoint is kept once a pair of spaces: what is found for
+`S^{q,p}` is transposed into `S^{p,q}`'s. A space's overlap with itself is
+the identity at every geometry and has no adjoint.
+A block read as `x^e` hands its adjoint back turned the same way, and
+wherever u is read, `t̄ += 2 ū − ūᵀ`.
+
+The singles: `t_k` in pair p is `S^{k,p}ᵀ t_k`, in i's singles space
+`S^{i,k} t_k`. So `t̄_k += S^{k,p} t̄_k^{(p)}`, `S̄^{k,p} += t_k (t̄_k^{(p)})ᵀ`;
+and `t̄_k += S^{i,k}ᵀ t̄_k^{(i)}`, `S̄^{i,k} += t̄_k^{(i)} t_kᵀ`.
+
+### The residual backwards
+
+The forward makes two passes, `parts` of every pair (its dressed blocks
+read once) and then the couplings. The reverse makes them in the opposite
+order: every strong pair's `Λ_p` and every `λ_i` through the couplings, onto
+every pair's parts; then, a pair at a time, its parts and its own terms onto
+the dressed blocks, and those through the dressing. Blocks are dressed (B̃,
+F̃) unless said otherwise; `B_kc` is the same either way. `Λ = Λ_p`.
+
+**`ladder`**, `R = Σ_K B̃^K t B̃^Kᵀ`, `B̃^K` the matrix `B̃^K_ac`:
+
+    t̄ += Σ_K B̃^Kᵀ Λ B̃^K,   B̃̄^K += Λ B̃^K tᵀ + Λᵀ B̃^K t.
+
+**`ring`, the exchange part.** With `I^e_ac,k = Σ_K B̃^K_ac B̃^K_ke` and
+`t_ek`, e's orbital first, carried into p's space, the forward is
+`R = h⁰ + (h¹)ᵀ`, `f = 1 − e`,
+
+    h^e_ab = −Σ_kc I^e_ac,k t_fk^bc − Σ_kc I^f_ac,k t_ek^cb.
+
+Backwards, over both e, `Λ⁰ = Λ`, `Λ¹ = Λᵀ`:
+
+    Ī^e_ac,k −= Σ_b Λ^e_ab t_fk^bc,         Ī^f_ac,k −= Σ_b Λ^e_ab t_ek^cb,
+    t̄_fk^bc −= Σ_a Λ^e_ab I^e_ac,k,         t̄_ek^cb −= Σ_a Λ^e_ab I^f_ac,k,
+    B̃̄_ac += Σ_ke Ī^e_ac,k B̃_ke,            B̃̄_ke += Σ_ac Ī^e_ac,k B̃_ac,
+
+the `t̄_ek` through the carry. A diagonal pair runs both e over its one
+orbital, as the forward does.
+
+**`fock`, the couplings.** `R = driving + t Aᵀ + A t + Σ_q S (c₀ t_q +
+c₁ t_qᵀ) Sᵀ` with `A = F̃_vv − Σ_q S particle_q Sᵀ`, q = kl over p's
+neighbours, and `G_ke = F̃_ke + g_k,e`, `g = hole_fock`:
+
+    c₀ = W_kl − [k = i] G_l,j − [l = j] G_k,i,
+    c₁ = W_lk − [l = i] G_k,j − [k = j] G_l,i,   absent for k = l.
+
+Backwards, with `Z = Sᵀ Λ S` (one carry a pair) and `x = c₀ t_q + c₁ t_qᵀ`:
+
+    driving‾ += Λ,   t̄_p += Λ A + Aᵀ Λ,   Ā = Λᵀ t_p + Λ t_pᵀ,   F̃̄_vv += Ā,
+    particle‾_q −= Sᵀ Ā S,   S̄ −= Ā S particle_qᵀ + Āᵀ S particle_q,
+    t̄_q += c₀ Z + c₁ Zᵀ,     S̄ += Λ S xᵀ + Λᵀ S x,
+    c̄₀ = ⟨Z, t_q⟩,   c̄₁ = ⟨Zᵀ, t_q⟩,
+    W̄_kl += c̄₀,   W̄_lk += c̄₁,   each Ḡ of a bracket −= its c̄,
+    F̃̄_ke += Ḡ_ke,   ḡ_k,e += Ḡ_ke;
+
+then `hole_fock` backwards, once every strong pair is in:
+`hole‾_p[k, e] += ḡ_k,e` for every k of p's list, weak pairs too.
+
+**`fock`, one pair's parts**, `K = (ia|jb)`, `v_e` and `o_e` the matrices
+`B̃^K_ae` and `B̃^K_ke` of end e:
+
+- `driving = v_iᵀ v_j`: `v̄_i += v_j driving‾ᵀ`, `v̄_j += v_i driving‾`;
+- `W = o_iᵀ o_j + Σ_Kcd t_cd B_kc B_ld`: `ō_i += o_j W̄ᵀ`, `ō_j += o_i W̄`,
+  `t̄_cd += Σ W̄_kl B_kc B_ld`, `B̄_kc += Σ_ld W̄_kl t_cd B_ld`,
+  `B̄_ld += Σ_kc W̄_kl t_cd B_kc`;
+- `particle = u Kᵀ`, and `+ uᵀ K` for i ≠ j; with P̄ its adjoint:
+  `ū += P̄ K`, `K̄ += P̄ᵀ u`, and for i ≠ j `ū += K P̄ᵀ`, `K̄ += u P̄`;
+- `hole`, for `G_kj` the sum `Σ_Kd B_kd z_d`, `z = B_i u`; with h̄ its
+  adjoint and `H^K_d = Σ_k h̄_k B^K_kd`: `B̄_kd += h̄_k z_d`,
+  `B̄_i += H uᵀ`, `ū += B_iᵀ H`. For i ≠ j, `G_ki`'s is the same with `B_j`
+  for `B_i` and `uᵀ` for u, so `ū += Hᵀ B_j`. (i = j has the first alone.)
+
+**`ring`, the couplings.** The linear part of k, `R += ½ S₁ D S₂ uᵀ S₃ᵀ` with
+`D = D⁰(ik)`, `u = u_jk` (j first), `S₁ = S^{p,ik}`, `S₂ = S^{ik,jk}`,
+`S₃ = S^{p,jk}`, and its partner, i and j exchanged and the result
+transposed. With `Ȳ = ½ Λ` (`½ Λᵀ` for the partner) and `Z = S₁ᵀ Ȳ S₃`:
+
+    D̄ += Z u S₂ᵀ,   ū += Zᵀ D S₂,   S̄₂ += Dᵀ Z u,
+    S̄₁ += Ȳ S₃ (D S₂ uᵀ)ᵀ,   S̄₃ += Ȳᵀ S₁ D S₂ uᵀ.
+
+The quadratic part is `½ Q + Qᵀ + ½ Σ_k M^D_k u_jkᵀ S₃ᵀ`,
+`Q = Σ_k M^C_k t_jk S₃ᵀ`, t and u of jk with j first, and the forward's sums
+over l at fixed k, over PNO(p) by PNO(jk), t and u of il with i first,
+`E = (kc|ld)` in PNO(kl) with k first:
+
+    M^C_k = Σ_l S₁ t_ilᵀ S₂ E S₄ᵀ,   M^D_k = Σ_l S₁ u_il S₂ L[E]ᵀ S₄ᵀ,
+    S₁ = S^{p,il},   S₂ = S^{il,kl},   S₄ = S^{jk,kl}.
+
+The adjoint runs the same nest backwards. **At each k**, with
+`Q̄ = ½ Λ + Λᵀ`, `Y = Q̄ S₃` and `Y′ = ½ Λ S₃`:
+
+    t̄_jk += (M^C)ᵀ Y,   ū_jk += Y′ᵀ M^D,   S̄₃ += Q̄ᵀ M^C t_jk + ½ Λᵀ M^D u_jkᵀ,
+    M̄^C = Y t_jkᵀ,     M̄^D = Y′ u_jk;
+
+**then at each l**, with `x = S₁ᵀ M̄^C S₄`, `y = S₁ᵀ M̄^D S₄`,
+`m = t_ilᵀ S₂ E`, `m′ = u_il S₂ L[E]ᵀ` and `N = S₂ᵀ u_ilᵀ y`:
+
+    t̄_il += S₂ E xᵀ,   ū_il += y L[E] S₂ᵀ,   Ē += S₂ᵀ t_il x + 2 Nᵀ − N,
+    S̄₂ += t_il x Eᵀ + u_ilᵀ y L[E],
+    S̄₁ += M̄^C S₄ mᵀ + M̄^D S₄ m′ᵀ,   S̄₄ += (M̄^C)ᵀ S₁ m + (M̄^D)ᵀ S₁ m′.
+
+No third occupied sum appears: `M^C_k` and `M^D_k` are the forward's, made
+first, and `M̄^C`, `M̄^D` are carried once a (k, l).
+
+**`ring`, one pair's parts.** `D⁰_e = 2 v_eᵀ B_k`, k the other end:
+`v̄_e += 2 B_k D̄_eᵀ`, `B̄_k += 2 v_e D̄_e`; and `(ia|jb)`, its `Ē` turned back
+to i first and added to `fock`'s K̄.
+
+**`r1`.** `R_i = F̃_ai + Σ_p S^{i,p} r_p[:, i]`, `F̃_ai` from the **second**
+set of blocks, the diagonal pair's in i's singles space:
+
+    F̃̄_ai = λ_i in that set (end 0 alone),
+    r̄_p[:, i] = S^{i,p}ᵀ λ_i,   S̄^{i,p} += λ_i r_p[:, i]ᵀ.
+
+One pair's `r`, per end e = i with the other end k (once for a diagonal
+pair), through `M^K_d = Σ_c B^K_kc u^e_dc`:
+
+    r[:, i] += Σ_Kd B̃_ad M_d + Σ_c u^e_ac F̃_kc,     r[a, m] −= Σ_K M_a B̃_em, every m.
+
+Backwards, `ρ = r̄[:, i]`:
+
+    M̄_d = Σ_a B̃_ad ρ_a − Σ_m B̃_em r̄[d, m],
+    B̃̄_ad += ρ_a M_d,   B̃̄_em −= Σ_a M_a r̄[a, m],   F̃̄_kc += Σ_a ρ_a u^e_ac,
+    B̄_kc += Σ_d M̄_d u^e_dc,   ū^e_dc += Σ_K M̄_d B_kc + ρ_d F̃_kc.
+
+### The dressing backwards
+
+`dress` maps a pair's undressed B, its SCF Fock blocks `F_ke` and `F_ac`,
+the singles `t_k^a` in its space and `j = L⁻¹ 2X|_{ij}` to B̃ and F̃. With
+`W_kl = Σ_c B_kc t_l^c` and `V_ak = Σ_c B_ac t_k^c`, and F′ the Fock blocks
+with the mean field in, the reverse is its three steps backwards, W, V and
+F′ formed again. A B without a tilde is undressed, `B_ke` is the block `oo`
+and `B_ae` the block `vo`. An adjoint starts as the dressed quantity's and
+ends as the undressed one's; each line reads the ones above it.
+
+3. The creation indices:
+
+       t̄_k^a −= Σ_e F̄_ae F̃_ke + Σ_c F̄_ac F′_kc + Σ_Ke B̄_ae B̃_ke + Σ_Kc B̄_ac B_kc,
+       F̄_ke −= Σ_a t_k^a F̄_ae,   F̄_kc −= Σ_a t_k^a F̄_ac,
+       B̄_ke −= Σ_a t_k^a B̄_ae,   B̄_kc −= Σ_a t_k^a B̄_ac;
+
+2. the annihilation indices, e the orbital of that end:
+
+       t̄_e^c += Σ_a F̄_ae F′_ac + Σ_k F̄_ke F′_kc,
+       F̄_ac += Σ_e F̄_ae t_e^c,   F̄_kc += Σ_e F̄_ke t_e^c,
+       W̄_ke += B̄_ke,   W̄_el += B̄_el (the block `eo`),   V̄_ae += B̄_ae;
+
+1. the mean field, `F′_pq = F_pq + Σ_K j_K B_pq − exchange`:
+
+       j̄_K = Σ F̄_pq B_pq over the four blocks,   B̄_pq += j F̄_pq in each,
+       W̄_kl −= Σ_c F̄_kc B_lc + Σ_e F̄_ke B_le,
+       V̄_al −= Σ_c F̄_ac B_lc + Σ_e F̄_ae B_le,
+       B̄_lc −= Σ_k F̄_kc W_kl + Σ_a F̄_ac V_al,
+       B̄_le −= Σ_k F̄_ke W_kl + Σ_a F̄_ae V_al,
+       B̄_kc += Σ_l W̄_kl t_l^c,   B̄_ac += Σ_l V̄_al t_l^c,
+       t̄_l^c += Σ_Kk W̄_kl B_kc + Σ_Ka V̄_al B_ac.
+
+The forward returns its arguments when every single is zero; the adjoint
+must not, since `t̄` is not zero there. What is left of `F̄_ke` is
+`F̄_{k,e}` of the LMO Fock matrix (symmetrized at the end), of `F̄_ac` the
+space's `f̄`; `F_kc` and `F_ae` are zero before the dressing and their
+adjoints are dropped.
+
+**The Coulomb vector.** `X̄_K += 2 (L⁻ᵀ j̄)_K` of every pair and of every
+second set, summed over the whole fitting set; then
+`t̄_m^c += Σ_K (m c|K) X̄_K` and `(m c|K)‾ += t_m^c X̄_K` in m's singles space
+(`singles_slabs`, no fit). It couples every pair to every LMO, in the
+iterations too.
+
+### The fitted blocks
+
+A pair's undressed blocks are `B = L⁻¹ I`, I the unfitted `(K|pq)`,
+`V = L Lᵀ` the metric's block, and `j = L⁻¹ x`, `x = 2X|_{ij}`. A change of L is
+
+    dL = L Φ(L⁻¹ dV L⁻ᵀ),   Φ the lower triangle with half the diagonal,
+
+which would cost a derivative of the Cholesky factor. It is not needed: every
+use of B and j contracts K with K, so L (the Lagrangian) does not change
+when all of a set's blocks and its j are rotated in K together. Then
+`M = Σ B̄ Bᵀ + j̄ jᵀ`, over every block of the set, is symmetric, and
+`⟨M, Φ(s)⟩ = ½ ⟨M, s⟩` for a symmetric s:
+
+    Ī = L⁻ᵀ B̄,   x̄ = L⁻ᵀ j̄,   V̄ = −½ L⁻ᵀ M L⁻¹.
+
+M's antisymmetric part, relative, is a check that no block was left out.
+It is zero for each pair's set apart, whatever t and λ are. For a strong
+pair the energy's share of `B̄_kc` is in it (invariant by itself).
+
+`eo` and `vo` are copies of `oo` and of `ov`'s two ends, so after M their
+adjoints are added into those. Then, Q the space's orbitals over its PAOs
+and J^K the matrix `(μ̃ ν̃|K)`:
+
+    I_kc = Σ_μ̃ (k μ̃|K) Q_μ̃c:    (k μ̃|K)‾ += Σ_c Q_μ̃c Ī_kc,   Q̄_μ̃c += Σ_kK (k μ̃|K) Ī_kc
+    I_ac = (Qᵀ J^K Q)_ac:        (μ̃ ν̃|K)‾ += (Q sym(Ī^K) Qᵀ)_μ̃ν̃,   Q̄ += 2 Σ_K J^K Q sym(Ī^K)
+    I_ke = (k e|K):              (k e|K)‾ += Ī_ke
+
+and `singles_slabs`' values as the first, with no fit. Both like-index sets
+are packed: an off-diagonal element takes the sum of both orders. An element
+outside a map is a zero of the forward and takes nothing.
+
+### The spaces' adjoints
+
+A space, a pair's or an LMO's, is its Q, and everything it touches is
+`f = Qᵀ F̃ Q`, `S^{x,y} = Q_xᵀ S̃ Q_y` and the integrals above:
+
+    Q̄ += 2 F̃ Q sym(f̄),                          F̃̄ += Q sym(f̄) Qᵀ,
+    Q̄_x += S̃ Y_x,   Y_x = Σ_y Q_y (S̄^{x,y})ᵀ,     S̃̄ += ½ Σ_x sym(Q_x Y_xᵀ),
+
+each stored overlap met once from each of its two ends, transposed at the
+second (`mp2_gradient/notes/pairs.md`, "The overlaps"): one product with S̃ a
+space. f is carried **whole**; no denominator lies inside a kept space.
+
+### The weak pairs
+
+`t̄_w` is what the strong pairs' couplings, the singles residual and its own
+parts leave. `t_w` solves `k + f t + t f − (F_ii + F_jj) t = 0` in the
+weak pair's PNOs, `k = dᵀ K d` the exchange block the PNOs were made from,
+so `λ_w = −t̄_w / Δ` and
+
+    k̄ += λ_w,   f̄ += sym(λ_w tᵀ + λ_wᵀ t),   F̄_ii −= ⟨λ_w, t⟩,   F̄_jj −= ⟨λ_w, t⟩.
+
+(`pno::density`'s last step in the PNOs; its λ is `−λ_w`.) `E_weak` is the
+PAO half of `pno::correction` alone: `2 T̃`, `D[T]`, `−⟨T̃, T⟩` of the PAO
+amplitudes. A weak pair with no PNO has no `t_w` and keeps `E_weak`.
+
+### Two cuts of one density
+
+A pair's `Q = T_D d`. LMO i's singles space is `Q_i = T_D d_i`: the
+**same** domain and the same density D as the diagonal pair ii's, kept to a
+larger count. For each, `d̄ = T_Dᵀ Q̄`; for the pair's, `pno::exchange` of
+`k̄` (a weak pair's `λ_w`), `pno::correction` (a strong pair's) and
+`pno::absorb_fock` of their `f̄` are added. The f̄ of the residual's own Fock blocks is
+already in Q̄ and F̃̄ ("The spaces' adjoints") and must not pass
+through `absorb_fock` again. Then
+
+- `dᵀ d̄` and `d_iᵀ d̄_i` are each symmetric, the check that the space's every
+  use is in. It holds at converged t and λ only: a rotation of a space with
+  its amplitudes and multipliers fixed is no invariance of L;
+- `D̄ = subspace(D, d, d̄) + subspace(D, d_i, d̄_i)`, each over its own gap
+  `n_a − n_x`, and **one** `pno::density` takes the sum, being linear in it;
+- `T̄_D = Q̄ dᵀ + Q̄_i d_iᵀ + K T_D k̄ᵀ + Kᵀ T_D k̄`, k̄ here the adjoint of the
+  domain's block `T_Dᵀ K T_D`.
+
+### The two new transformations
+
+`(μ̃ ν̃|K) = P̃_Kᵀ I_K P̃_K` and `(i j|K) = C_Kᵀ I_K C_K`, `I_K` the AO block
+and `P̃_K`, `C_K` the coefficients cut to the shell's lists. With `X̄^K` the
+set's adjoint as a full symmetric matrix (**half** of a packed off-diagonal
+element, which holds both orders, in each place):
+
+    P̃̄ += 2 I_K P̃_K X̄^K,   C̄_loc += 2 I_K C_K X̄^K, on the elements not cut,
+    Γ_K += P̃_K X̄^K P̃_Kᵀ + C_K X̄^K C_Kᵀ,
+
+Γ packed again as the sum of both orders. All three add into the `C̄_loc`,
+`P̃̄` and Γ that `mp2_gradient::transform::transform_adjoint` fills for
+`(i μ̃|K)`: one Γ, one projector's adjoint, one localization's.
+
+### The dropped pairs
+
+A dropped pair's energy is its semicanonical one in the whole PAO domain of
+the **crude** maps: no PNO, no coupling. So `ΔE_crude` is a frozen MP2
+problem of its own over the crude maps and the dropped pairs, with its own
+`(i μ̃|K)`: per pair `k̄ = 2 T̃`, `φ̄ = D[T]`, `F̄_ii`, `F̄_jj −= ⟨T̃, T⟩`,
+`T̄_D = K T_D k̄ᵀ + Kᵀ T_D k̄`, then the MP2 gradient's stages as they stand,
+and the result is added to the rest's before the geometry is met.
+
+### What is unchanged
+
+Called as they are, all in `mp2_gradient`:
+
+| Function | What |
+|---|---|
+| `pno::{exchange, correction, absorb_fock, subspace, density}` | a pair's chain, twice `subspace` for a diagonal pair |
+| `pao::invariant_domain_adjoint` | the domain, from `T̄_D` and the whole `φ̄` |
+| `local_fit::exchange_block_adjoint` | the MP2 exchange block K the PNOs are made from: a second reader of the slabs and the metric beside the fitted blocks |
+| `transform::transform_adjoint` | `(i μ̃\|K)` |
+| `pao::projector_adjoint`, `localize::localize_adjoint` | the PAOs and the Foster–Boys maximum, once each, after all three transformations |
+| `explicit::explicit_gradient`, `gradient::relax`, `fock_gradient` | the geometry and the orbital response, from the same `FrozenAdjoint` |
+
+`F̄_ij` is the sum of the dressings' (`F̄_ke` of every pair and every second
+set), the weak pairs', the pair densities' and `ΔE_PNO`'s, symmetrized.
+
+### The hazards of CCSD's gradient
+
+- **Converged t and λ.** L's derivative is first order in both residuals.
+  The symmetry of `dᵀ d̄` and of the domain's rotation is what sees it;
+  M's does not.
+- **Singles spaces cut deeper.** Their `1/(n_a − n_x)` is at smaller
+  occupations than a pair's: planning's smallest gaps at the defaults are
+  5.9e-9 on h2o_dimer and 1.4e-9 on butane, against the pairs' 5.3e-8 and
+  2.5e-8.
+- **More to step.** Beside a map, a rank and a count, a pair's class can
+  change with the geometry, and the DLPNO surface steps there.
 
 ## PNO → TNO → QNO
 
