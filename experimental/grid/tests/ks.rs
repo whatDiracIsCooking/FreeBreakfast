@@ -5,6 +5,9 @@
 //! at a seeded random `D = C Cᵀ` and seeded random symmetric δD on a
 //! seeded random molecule, `⟨V, δD⟩` against a central difference of E_xc
 //! along δD.
+//! And [`vxc_masked`] against it at a cutoff of 1e-10, on the three small
+//! molecules and on the timing lattice's 24 atoms, to the bars of
+//! `common/mask_bar.rs`, the same on one thread, and timed at 48 atoms.
 
 use std::path::{Path, PathBuf};
 
@@ -14,12 +17,19 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::types::Double3;
 use fb_grid::ao::Ao;
 use fb_grid::becke::Scheme;
-use fb_grid::ks::{chunk, order, vxc};
+use fb_grid::ks::{chunk, order, vxc, vxc_masked};
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::xc::Functional;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 use serde_json::Value;
+
+#[path = "common/fixed_density.rs"]
+mod fixed_density;
+#[path = "../src/bin/lattice/mod.rs"]
+mod lattice;
+#[path = "common/mask_bar.rs"]
+mod mask_bar;
 
 fn data(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -380,4 +390,96 @@ fn pbe_v_is_the_derivative_of_e_xc() {
 #[test]
 fn b3lyp_v_is_the_derivative_of_e_xc() {
     derivative_check(Functional::B3lyp);
+}
+
+/// The AO cutoff the masked path is held at.
+const CUTOFF: f64 = 1e-10;
+
+/// The dense and the masked `vxc` of `functional` at a seeded random
+/// `D = C Cᵀ`: N, E_xc and every element of V to `mask_bar`'s bars, V
+/// symmetric exactly, and the masked one the same on one thread to the bit.
+fn check_masked(name: &str, grid: &MolecularGrid, basis: &BasisSet, functional: Functional) {
+    let ao = Ao::new(basis);
+    let nao = ao.nao();
+    let dm = fixed_density::density_matrix(65380, nao);
+    let dense = vxc(grid, &ao, &dm, functional).expect("V_xc");
+    let run = || vxc_masked(grid, &ao, &dm, functional, Some(CUTOFF)).expect("V_xc");
+    let masked = run();
+    let [bar_n, bar_e, bar_v] =
+        mask_bar::energy_and_matrix(&mask_bar::reach(grid, &ao, &dm, functional, CUTOFF), CUTOFF);
+    let (error_n, error_e) = (
+        (masked.electrons - dense.electrons).abs(),
+        (masked.exc - dense.exc).abs(),
+    );
+    let differences = masked.matrix.iter().zip(&dense.matrix);
+    let error_v = differences.fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+    println!(
+        "{name} {functional:?}: N off {error_n:.1e} (bar {bar_n:.1e}), E_xc {:.4} off \
+         {error_e:.1e} (bar {bar_e:.1e}), V off {error_v:.1e} (bar {bar_v:.1e})",
+        dense.exc
+    );
+    assert!(error_n <= bar_n, "{name}: N");
+    assert!(error_e <= bar_e, "{name}: E_xc");
+    assert!(error_v <= bar_v, "{name}: V");
+    for mu in 0..nao {
+        for nu in 0..mu {
+            assert_eq!(masked.matrix[mu + nao * nu], masked.matrix[nu + nao * mu]);
+        }
+    }
+    let serial = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .expect("a pool")
+        .install(run);
+    assert_eq!(serial, masked, "{name}: one thread");
+}
+
+#[test]
+fn a_masked_v_is_the_dense_one_on_the_small_molecules() {
+    for name in ["water", "formaldehyde", "h2s"] {
+        let (z, nuclei) = fixed_density::molecule(name);
+        let basis = fixed_density::basis(&z, &nuclei);
+        let grid = MolecularGrid::new(&z, &nuclei, 1, Scheme::Ssf).expect("the grid");
+        for functional in [Functional::SlaterVwn5, Functional::Pbe] {
+            check_masked(name, &grid, &basis, functional);
+        }
+    }
+}
+
+/// On one chunk in eight of the 24-atom lattice's level-1 grid.
+#[test]
+fn a_masked_v_is_the_dense_one_on_the_lattice() {
+    let (z, nuclei) = lattice::lattice([4, 3, 2], &mut lattice::Stream(5291));
+    let basis = lattice::cc_pvdz(&z, &nuclei).expect("the basis places");
+    let grid = MolecularGrid::new(&z, &nuclei, 1, Scheme::Ssf).expect("the grid");
+    let grid = mask_bar::one_chunk_in(8, &grid);
+    for functional in [Functional::SlaterVwn5, Functional::Pbe] {
+        check_masked("24 atoms", &grid, &basis, functional);
+    }
+}
+
+/// One `vxc` at 48 atoms, dense and masked, over `FB_VXC_CHUNKS` in the
+/// environment's one chunk in that many of the level-1 grid (32 without
+/// it), printed: no bar on a time. `cargo test --release --test ks
+/// forty_eight -- --nocapture` with it at 1 is the whole grid.
+#[test]
+fn a_vxc_at_forty_eight_atoms_timed() {
+    let stride = std::env::var("FB_VXC_CHUNKS").map_or(32, |s| s.parse().expect("a count"));
+    let (z, nuclei) = lattice::lattice([4, 4, 3], &mut lattice::Stream(5291));
+    let basis = lattice::cc_pvdz(&z, &nuclei).expect("the basis places");
+    let grid = MolecularGrid::new(&z, &nuclei, 1, Scheme::Ssf).expect("the grid");
+    let grid = mask_bar::one_chunk_in(stride, &grid);
+    let ao = Ao::new(&basis);
+    let dm = fixed_density::symmetric(65381, ao.nao());
+    for functional in [Functional::SlaterVwn5, Functional::Pbe] {
+        let time = |cutoff| {
+            lattice::timed(|| vxc_masked(&grid, &ao, &dm, functional, cutoff).expect("V_xc")).0
+        };
+        let (dense, masked) = (time(None), time(Some(CUTOFF)));
+        println!(
+            "48 atoms, {} points, {functional:?}: dense {dense:.3} s, masked {masked:.3} s, {:.2}×",
+            grid.points.len(),
+            dense / masked
+        );
+    }
 }

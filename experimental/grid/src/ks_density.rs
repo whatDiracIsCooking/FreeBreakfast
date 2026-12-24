@@ -10,8 +10,7 @@
 //!
 //! the second form of ∇ρ by D's symmetry, and τ with the ½ (libxc's and
 //! PySCF's), so that `∫τ` is the kinetic energy `trace(D T)`. D is the total density matrix,
-//! both spins (its `trace(D S)` is N), and is taken as given: no SCF, no
-//! screening, every AO at every point.
+//! both spins (its `trace(D S)` is N), and is taken as given: no SCF.
 //!
 //! **One product serves both.** With `(φD)_ν = Σ_μ φ_μ D_μν` at a point,
 //! `ρ = Σ_ν φ_ν (φD)_ν` and `∇ρ = 2 Σ_ν ∇φ_ν (φD)_ν`: one `n × nao` by
@@ -35,10 +34,20 @@
 //! `points × AOs` beyond one chunk's. Each entry is one point's
 //! arithmetic in a fixed order, so the result does not depend on the
 //! thread count or on the chunking.
+//!
+//! **The surviving AOs.** Every AO enters at every point, unless a caller
+//! gives a cutoff ([`density_masked`](crate::ks_density::density_masked)
+//! here, `ks::vxc_masked` and the rest by the same blocks): then each
+//! chunk's AO block is over its [`Mask`](crate::ao::Mask)'s `n_kept` AOs
+//! alone, and D's submatrix over them is copied out, so that `φD` costs
+//! `n n_kept²`; [`chunk`](crate::ks_density::chunk) takes the two as it
+//! takes the whole block and D. The terms left out are those of the pairs
+//! with an AO, and each of its derivatives, below the cutoff at every point
+//! of the chunk.
 
 use rayon::prelude::*;
 
-use crate::ao::{Ao, components};
+use crate::ao::{Ao, Mask, Screen, components};
 
 /// The points one parallel task of [`density`] evaluates.
 pub const CHUNK: usize = 128;
@@ -70,13 +79,36 @@ pub struct Density {
 /// If `order` is past [`MAX_ORDER`], or `dm` is not `nao × nao`.
 #[must_use]
 pub fn density(ao: &Ao<'_>, dm: &[f64], points: &[[f64; 3]], order: usize) -> Density {
+    density_masked(ao, dm, points, order, None)
+}
+
+/// [`density`] with each chunk's work over the AOs whose values or
+/// derivatives through `order` can exceed `cutoff` in it
+/// ([`Ao::screen`]); at `None` over every AO, [`density`] itself.
+///
+/// # Panics
+///
+/// As [`density`], or if `cutoff` is not positive.
+#[must_use]
+pub fn density_masked(
+    ao: &Ao<'_>,
+    dm: &[f64],
+    points: &[[f64; 3]],
+    order: usize,
+    cutoff: Option<f64>,
+) -> Density {
     assert!(
         order <= MAX_ORDER,
         "the density's derivative order is 0 or 1"
     );
-    walk(ao, dm, points, order, 1, |values, n, phi_d| {
-        chunk(values, n, ao.nao(), order, dm, phi_d)
-    })
+    walk(
+        ao,
+        dm,
+        points,
+        (order, 1),
+        cutoff,
+        |values, n, nao, dm, phi_d| chunk(values, n, nao, order, dm, phi_d),
+    )
 }
 
 /// [`density`] at order 1 with τ beside it.
@@ -86,35 +118,33 @@ pub fn density(ao: &Ao<'_>, dm: &[f64], points: &[[f64; 3]], order: usize) -> De
 /// If `dm` is not `nao × nao`.
 #[must_use]
 pub fn density_with_tau(ao: &Ao<'_>, dm: &[f64], points: &[[f64; 3]]) -> Density {
-    walk(ao, dm, points, 1, components(1), |values, n, phi_d| {
-        chunk_with_tau(values, n, ao.nao(), dm, phi_d)
-    })
+    walk(ao, dm, points, (1, components(1)), None, chunk_with_tau)
 }
 
-/// `chunk(values, n, products)` over the chunks of `points`, `values` their
-/// AO block through `order` and `products` a buffer of `n × nao × blocks`,
+/// `chunk(values, n, nao, dm, products)` over the chunks of `points`,
+/// `values` their AO block through `order` over the `nao` AOs `cutoff`
+/// keeps, `dm` D over those and `products` a buffer of `n × nao × blocks`,
 /// joined in their order.
 fn walk(
     ao: &Ao<'_>,
     dm: &[f64],
     points: &[[f64; 3]],
-    order: usize,
-    blocks: usize,
-    chunk: impl Fn(&[f64], usize, &mut [f64]) -> Density + Sync,
+    (order, blocks): (usize, usize),
+    cutoff: Option<f64>,
+    chunk: impl Fn(&[f64], usize, usize, &[f64], &mut [f64]) -> Density + Sync,
 ) -> Density {
     let nao = ao.nao();
     assert_eq!(dm.len(), nao * nao, "dm is nao × nao");
-    let ncomp = components(order);
+    let screened = Blocks::new(ao, order, cutoff);
     let parts: Vec<Density> = points
         .par_chunks(CHUNK)
         .map_init(
-            || (Vec::new(), Vec::new()),
-            |(values, products): &mut (Vec<f64>, Vec<f64>), points| {
+            || (Vec::new(), Vec::new(), Vec::new()),
+            |(values, products, sub), points| {
                 let n = points.len();
-                values.resize(n * nao * ncomp, 0.0);
-                products.resize(n * nao * blocks, 0.0);
-                ao.eval_chunk(points, order, values);
-                chunk(values, n, products)
+                let kept = screened.eval(points, values);
+                products.resize(n * kept.len() * blocks, 0.0);
+                chunk(values, n, kept.len(), kept.restrict(dm, sub), products)
             },
         )
         .collect();
@@ -126,6 +156,87 @@ fn walk(
         out.tau.extend(part.tau);
     }
     out
+}
+
+/// A grid's AO blocks chunk by chunk, every AO or each chunk's surviving
+/// ones (module doc, "The surviving AOs").
+pub(crate) struct Blocks<'a> {
+    ao: &'a Ao<'a>,
+    order: usize,
+    screen: Option<Screen>,
+}
+
+impl<'a> Blocks<'a> {
+    /// `ao`'s blocks through derivative `order`, each chunk's over the AOs
+    /// that exceed `cutoff` in it, or over every AO at `None`.
+    pub(crate) fn new(ao: &'a Ao<'a>, order: usize, cutoff: Option<f64>) -> Self {
+        Self {
+            ao,
+            order,
+            screen: cutoff.map(|cutoff| ao.screen(order, cutoff)),
+        }
+    }
+
+    /// The block of one chunk of `points` into `values`, resized to it, and
+    /// the AOs it is over.
+    pub(crate) fn eval(&self, points: &[[f64; 3]], values: &mut Vec<f64>) -> Kept {
+        let mask = self.screen.as_ref().map(|screen| screen.mask(points));
+        let kept = Kept {
+            nao: self.ao.nao(),
+            mask,
+        };
+        values.resize(points.len() * kept.len() * components(self.order), 0.0);
+        match &kept.mask {
+            None => self.ao.eval_chunk(points, self.order, values),
+            Some(mask) => self.ao.eval_chunk_masked(points, self.order, mask, values),
+        }
+        kept
+    }
+}
+
+/// The AOs one chunk's block is over.
+pub(crate) struct Kept {
+    /// The basis's count.
+    nao: usize,
+    /// The surviving ones; every AO at `None`.
+    mask: Option<Mask>,
+}
+
+impl Kept {
+    /// How many there are.
+    pub(crate) fn len(&self) -> usize {
+        self.mask.as_ref().map_or(self.nao, |m| m.aos().len())
+    }
+
+    /// `m` (`nao × nao`) over these AOs, in `sub` where that is a
+    /// submatrix.
+    pub(crate) fn restrict<'m>(&self, m: &'m [f64], sub: &'m mut Vec<f64>) -> &'m [f64] {
+        let Some(mask) = &self.mask else {
+            return m;
+        };
+        sub.clear();
+        for &nu in mask.aos() {
+            let column = &m[self.nao * nu..][..self.nao];
+            sub.extend(mask.aos().iter().map(|&mu| column[mu]));
+        }
+        sub
+    }
+
+    /// Adds `part`'s lower triangle, over these AOs, to `v`'s (`nao ×
+    /// nao`): the AOs ascend, so a lower entry lands on a lower one.
+    pub(crate) fn scatter_lower(&self, part: &[f64], v: &mut [f64]) {
+        let Some(mask) = &self.mask else {
+            v.iter_mut().zip(part).for_each(|(s, p)| *s += p);
+            return;
+        };
+        let kept = mask.aos();
+        for (j, &nu) in kept.iter().enumerate() {
+            let column = &mut v[self.nao * nu..][..self.nao];
+            for (&mu, p) in kept.iter().zip(&part[kept.len() * j..]).skip(j) {
+                column[mu] += p;
+            }
+        }
+    }
 }
 
 /// The density of `dm` through `order` at one chunk of `n` points, from
