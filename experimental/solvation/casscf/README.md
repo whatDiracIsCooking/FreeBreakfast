@@ -55,4 +55,4 @@ edits its own line and nothing beside it.
 | `gradient` | Each root's nuclear gradient | #5903 |
 | | Each root's gradient is the five-point difference (5e-4 bohr, estimate at most 4.6e-8) of the re-converged `E_I + g_I` to 5.9e-10 hartree/bohr (bar 1e-6), every case and method. On formaldehyde it misses by 6.9e-5 without `K` in the Z-vector's operator, 4.7e-5 without the CI source, and 2.4e-4 without the overlap's derivative through `D̄`. The atoms sum to under 4.9e-14. 14 tests in 211 s on a shared box; `gradient.py` 31 s | |
 | `coupling` | The nonadiabatic coupling between two roots | #5904 |
-| | not built: #5904 | |
+| | Formaldehyde's ⟨I\|dJ/dR⟩ is the five-point difference of the overlaps to 3.1e-9 bohr⁻¹ (bar 1e-6), both orders, C-PCM and IEF-PCM; antisymmetric to 7.8e-16. Without `K(D_IJ)` on the right-hand side it misses by 7.3e-4, and the overlap's derivative through `D̄` is 6.7e-4 of its 4.4e-2. The Z-vector is solved off every averaged root. With no solvent its parts are PySCF's to 1.7e-14. 9 tests in 233 s on a shared box | |

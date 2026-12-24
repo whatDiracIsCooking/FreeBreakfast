@@ -843,7 +843,9 @@ What the state-averaged field adds to those Lagrangians, with
 - **A coupling's numerator** ⟨I|∂(H + F̄)|J⟩ has the same terms with the
   symmetrized transition density `D_IJ` for both `D_I` and `Δ_I` and no
   nuclei: `q̄·∂v_IJ + q[v_IJ]·∂v̄ + v̄ᵀ ∂Q₀ v_IJ`, and `K(D_IJ)` on the
-  right-hand side.
+  right-hand side and, with `D_z`, in the overlap's term. At equal weights
+  the operator is singular along the turn of two roots into each other, which
+  is the gap's to divide: the Z-vector is solved off every averaged root.
 - **NEVPT2** in this reference field (the solvent answers the CASSCF
   density, not the correlated one) reads `D̄` through `F̄` alone, so its
   unrelaxed correlation density `D⁽²⁾` joins the source: `K(Δ_I + D⁽²⁾)`,
