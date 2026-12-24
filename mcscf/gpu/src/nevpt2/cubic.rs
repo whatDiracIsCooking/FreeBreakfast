@@ -11,6 +11,9 @@
 //!   derivative and the multiplier term past their parts along (κ_nr, c).
 //! - [`eigenvalue`]: eq. qd3, a QD state's eigenvalue terms past term (i)
 //!   from the couplings and the gaps, with its gap and mixing refusals.
+//! - [`product`]: N‴ over every triple, `product_terms`, by polarization
+//!   of a caller's second line tangent along t_A and t_A ± t_B, with SC's
+//!   refusal of a coordinate that populates an empty perturber.
 //! - [`skeleton_second`]: k = 2 of N, `adjoint_xy`'s build at each
 //!   coordinate's first-order adjoint and its one-index term.
 //! - [`dynamic`]: eq. dw3, the dynamic weights' W′, W″ and W‴ products
@@ -19,5 +22,6 @@
 pub mod dynamic;
 pub mod eigenvalue;
 pub mod koo;
+pub mod product;
 pub mod rotation;
 pub mod skeleton_second;
