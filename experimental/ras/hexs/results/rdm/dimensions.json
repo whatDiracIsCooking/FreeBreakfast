@@ -1,0 +1,3252 @@
+[
+ {
+  "ras": [
+   1,
+   2,
+   2
+  ],
+  "max_holes": 1,
+  "max_electrons": 1,
+  "min_holes": 1,
+  "nelec": [
+   2,
+   2
+  ],
+  "ras+0": {
+   "dimension": 36,
+   "alpha_strings": 9,
+   "beta_strings": 9
+  },
+  "ras+1": {
+   "dimension": 87,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "ras+2": {
+   "dimension": 99,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "0,0": {
+   "dimension": 24,
+   "alpha_strings": 9,
+   "beta_strings": 9
+  },
+  "0,1": {
+   "dimension": 36,
+   "alpha_strings": 9,
+   "beta_strings": 9
+  },
+  "1,0": {
+   "dimension": 71,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "1,1": {
+   "dimension": 87,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "2,0": {
+   "dimension": 83,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "2,1": {
+   "dimension": 99,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  }
+ },
+ {
+  "ras": [
+   1,
+   2,
+   2
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 1,
+  "nelec": [
+   2,
+   2
+  ],
+  "ras+0": {
+   "dimension": 87,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "ras+1": {
+   "dimension": 99,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "ras+2": {
+   "dimension": 100,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "0,0": {
+   "dimension": 71,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "0,1": {
+   "dimension": 87,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "1,0": {
+   "dimension": 83,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "1,1": {
+   "dimension": 99,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "2,0": {
+   "dimension": 84,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "2,1": {
+   "dimension": 100,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  }
+ },
+ {
+  "ras": [
+   1,
+   2,
+   2
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 2,
+  "nelec": [
+   2,
+   2
+  ],
+  "ras+0": {
+   "dimension": 87,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "ras+1": {
+   "dimension": 99,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "ras+2": {
+   "dimension": 100,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "0,0": {
+   "dimension": 27,
+   "alpha_strings": 6,
+   "beta_strings": 6
+  },
+  "0,1": {
+   "dimension": 71,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "0,2": {
+   "dimension": 87,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "1,0": {
+   "dimension": 35,
+   "alpha_strings": 6,
+   "beta_strings": 6
+  },
+  "1,1": {
+   "dimension": 83,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "1,2": {
+   "dimension": 99,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "2,0": {
+   "dimension": 36,
+   "alpha_strings": 6,
+   "beta_strings": 6
+  },
+  "2,1": {
+   "dimension": 84,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "2,2": {
+   "dimension": 100,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  }
+ },
+ {
+  "ras": [
+   1,
+   2,
+   2
+  ],
+  "max_holes": 2,
+  "max_electrons": 3,
+  "min_holes": 1,
+  "nelec": [
+   2,
+   2
+  ],
+  "ras+0": {
+   "dimension": 99,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "ras+1": {
+   "dimension": 100,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "ras+2": {
+   "dimension": 100,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "0,0": {
+   "dimension": 83,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "0,1": {
+   "dimension": 99,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "1,0": {
+   "dimension": 84,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "1,1": {
+   "dimension": 100,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "2,0": {
+   "dimension": 84,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "2,1": {
+   "dimension": 100,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  }
+ },
+ {
+  "ras": [
+   1,
+   2,
+   2
+  ],
+  "max_holes": 2,
+  "max_electrons": 3,
+  "min_holes": 2,
+  "nelec": [
+   2,
+   2
+  ],
+  "ras+0": {
+   "dimension": 99,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "ras+1": {
+   "dimension": 100,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "ras+2": {
+   "dimension": 100,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "0,0": {
+   "dimension": 35,
+   "alpha_strings": 6,
+   "beta_strings": 6
+  },
+  "0,1": {
+   "dimension": 83,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "0,2": {
+   "dimension": 99,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "1,0": {
+   "dimension": 36,
+   "alpha_strings": 6,
+   "beta_strings": 6
+  },
+  "1,1": {
+   "dimension": 84,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "1,2": {
+   "dimension": 100,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "2,0": {
+   "dimension": 36,
+   "alpha_strings": 6,
+   "beta_strings": 6
+  },
+  "2,1": {
+   "dimension": 84,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  },
+  "2,2": {
+   "dimension": 100,
+   "alpha_strings": 10,
+   "beta_strings": 10
+  }
+ },
+ {
+  "ras": [
+   2,
+   2,
+   2
+  ],
+  "max_holes": 1,
+  "max_electrons": 1,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 60,
+   "alpha_strings": 14,
+   "beta_strings": 14
+  },
+  "ras+1": {
+   "dimension": 236,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "ras+2": {
+   "dimension": 372,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "0,0": {
+   "dimension": 48,
+   "alpha_strings": 14,
+   "beta_strings": 14
+  },
+  "0,1": {
+   "dimension": 60,
+   "alpha_strings": 14,
+   "beta_strings": 14
+  },
+  "1,0": {
+   "dimension": 220,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "1,1": {
+   "dimension": 236,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "2,0": {
+   "dimension": 356,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "2,1": {
+   "dimension": 372,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  }
+ },
+ {
+  "ras": [
+   2,
+   2,
+   2
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 236,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "ras+1": {
+   "dimension": 372,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "ras+2": {
+   "dimension": 400,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "0,0": {
+   "dimension": 220,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "0,1": {
+   "dimension": 236,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "1,0": {
+   "dimension": 356,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "1,1": {
+   "dimension": 372,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "2,0": {
+   "dimension": 384,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "2,1": {
+   "dimension": 400,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  }
+ },
+ {
+  "ras": [
+   2,
+   2,
+   2
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 2,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 236,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "ras+1": {
+   "dimension": 372,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "ras+2": {
+   "dimension": 400,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "0,0": {
+   "dimension": 132,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "0,1": {
+   "dimension": 220,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "0,2": {
+   "dimension": 236,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "1,0": {
+   "dimension": 260,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "1,1": {
+   "dimension": 356,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "1,2": {
+   "dimension": 372,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "2,0": {
+   "dimension": 288,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "2,1": {
+   "dimension": 384,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "2,2": {
+   "dimension": 400,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  }
+ },
+ {
+  "ras": [
+   2,
+   2,
+   2
+  ],
+  "max_holes": 3,
+  "max_electrons": 3,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 372,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "ras+1": {
+   "dimension": 400,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "ras+2": {
+   "dimension": 400,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "0,0": {
+   "dimension": 356,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "0,1": {
+   "dimension": 372,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "1,0": {
+   "dimension": 384,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "1,1": {
+   "dimension": 400,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "2,0": {
+   "dimension": 384,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "2,1": {
+   "dimension": 400,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  }
+ },
+ {
+  "ras": [
+   2,
+   2,
+   2
+  ],
+  "max_holes": 3,
+  "max_electrons": 3,
+  "min_holes": 2,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 372,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "ras+1": {
+   "dimension": 400,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "ras+2": {
+   "dimension": 400,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "0,0": {
+   "dimension": 260,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "0,1": {
+   "dimension": 356,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "0,2": {
+   "dimension": 372,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "1,0": {
+   "dimension": 288,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "1,1": {
+   "dimension": 384,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "1,2": {
+   "dimension": 400,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "2,0": {
+   "dimension": 288,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "2,1": {
+   "dimension": 384,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  },
+  "2,2": {
+   "dimension": 400,
+   "alpha_strings": 20,
+   "beta_strings": 20
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   4
+  ],
+  "max_holes": 1,
+  "max_electrons": 1,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 692,
+   "alpha_strings": 50,
+   "beta_strings": 50
+  },
+  "ras+1": {
+   "dimension": 3100,
+   "alpha_strings": 80,
+   "beta_strings": 80
+  },
+  "ras+2": {
+   "dimension": 5580,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "0,0": {
+   "dimension": 464,
+   "alpha_strings": 50,
+   "beta_strings": 50
+  },
+  "0,1": {
+   "dimension": 692,
+   "alpha_strings": 50,
+   "beta_strings": 50
+  },
+  "1,0": {
+   "dimension": 2544,
+   "alpha_strings": 80,
+   "beta_strings": 80
+  },
+  "1,1": {
+   "dimension": 3100,
+   "alpha_strings": 80,
+   "beta_strings": 80
+  },
+  "2,0": {
+   "dimension": 4832,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "2,1": {
+   "dimension": 5580,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   4
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 3100,
+   "alpha_strings": 80,
+   "beta_strings": 80
+  },
+  "ras+1": {
+   "dimension": 5580,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "ras+2": {
+   "dimension": 6800,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "0,0": {
+   "dimension": 2544,
+   "alpha_strings": 80,
+   "beta_strings": 80
+  },
+  "0,1": {
+   "dimension": 3100,
+   "alpha_strings": 80,
+   "beta_strings": 80
+  },
+  "1,0": {
+   "dimension": 4832,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "1,1": {
+   "dimension": 5580,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "2,0": {
+   "dimension": 6016,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "2,1": {
+   "dimension": 6800,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   4
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 2,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 3100,
+   "alpha_strings": 80,
+   "beta_strings": 80
+  },
+  "ras+1": {
+   "dimension": 5580,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "ras+2": {
+   "dimension": 6800,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "0,0": {
+   "dimension": 976,
+   "alpha_strings": 52,
+   "beta_strings": 52
+  },
+  "0,1": {
+   "dimension": 2544,
+   "alpha_strings": 80,
+   "beta_strings": 80
+  },
+  "0,2": {
+   "dimension": 3100,
+   "alpha_strings": 80,
+   "beta_strings": 80
+  },
+  "1,0": {
+   "dimension": 2160,
+   "alpha_strings": 56,
+   "beta_strings": 56
+  },
+  "1,1": {
+   "dimension": 4832,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "1,2": {
+   "dimension": 5580,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "2,0": {
+   "dimension": 2928,
+   "alpha_strings": 56,
+   "beta_strings": 56
+  },
+  "2,1": {
+   "dimension": 6016,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "2,2": {
+   "dimension": 6800,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   4
+  ],
+  "max_holes": 2,
+  "max_electrons": 3,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 5580,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "ras+1": {
+   "dimension": 6800,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "ras+2": {
+   "dimension": 7040,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "0,0": {
+   "dimension": 4832,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "0,1": {
+   "dimension": 5580,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "1,0": {
+   "dimension": 6016,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "1,1": {
+   "dimension": 6800,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "2,0": {
+   "dimension": 6256,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "2,1": {
+   "dimension": 7040,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   4
+  ],
+  "max_holes": 2,
+  "max_electrons": 3,
+  "min_holes": 2,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 5580,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "ras+1": {
+   "dimension": 6800,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "ras+2": {
+   "dimension": 7040,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "0,0": {
+   "dimension": 2160,
+   "alpha_strings": 56,
+   "beta_strings": 56
+  },
+  "0,1": {
+   "dimension": 4832,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "0,2": {
+   "dimension": 5580,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "1,0": {
+   "dimension": 2928,
+   "alpha_strings": 56,
+   "beta_strings": 56
+  },
+  "1,1": {
+   "dimension": 6016,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "1,2": {
+   "dimension": 6800,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "2,0": {
+   "dimension": 3120,
+   "alpha_strings": 56,
+   "beta_strings": 56
+  },
+  "2,1": {
+   "dimension": 6256,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  },
+  "2,2": {
+   "dimension": 7040,
+   "alpha_strings": 84,
+   "beta_strings": 84
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   4
+  ],
+  "max_holes": 1,
+  "max_electrons": 1,
+  "min_holes": 1,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 1156,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "ras+1": {
+   "dimension": 8788,
+   "alpha_strings": 185,
+   "beta_strings": 185
+  },
+  "ras+2": {
+   "dimension": 25300,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "0,0": {
+   "dimension": 928,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "0,1": {
+   "dimension": 1156,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "1,0": {
+   "dimension": 8232,
+   "alpha_strings": 185,
+   "beta_strings": 185
+  },
+  "1,1": {
+   "dimension": 8788,
+   "alpha_strings": 185,
+   "beta_strings": 185
+  },
+  "2,0": {
+   "dimension": 24552,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "2,1": {
+   "dimension": 25300,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   4
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 1,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 8788,
+   "alpha_strings": 185,
+   "beta_strings": 185
+  },
+  "ras+1": {
+   "dimension": 25300,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "ras+2": {
+   "dimension": 38815,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "0,0": {
+   "dimension": 8232,
+   "alpha_strings": 185,
+   "beta_strings": 185
+  },
+  "0,1": {
+   "dimension": 8788,
+   "alpha_strings": 185,
+   "beta_strings": 185
+  },
+  "1,0": {
+   "dimension": 24552,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "1,1": {
+   "dimension": 25300,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "2,0": {
+   "dimension": 38031,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "2,1": {
+   "dimension": 38815,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   4
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 2,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 8788,
+   "alpha_strings": 185,
+   "beta_strings": 185
+  },
+  "ras+1": {
+   "dimension": 25300,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "ras+2": {
+   "dimension": 38815,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "0,0": {
+   "dimension": 5096,
+   "alpha_strings": 185,
+   "beta_strings": 185
+  },
+  "0,1": {
+   "dimension": 8232,
+   "alpha_strings": 185,
+   "beta_strings": 185
+  },
+  "0,2": {
+   "dimension": 8788,
+   "alpha_strings": 185,
+   "beta_strings": 185
+  },
+  "1,0": {
+   "dimension": 19208,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "1,1": {
+   "dimension": 24552,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "1,2": {
+   "dimension": 25300,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "2,0": {
+   "dimension": 31855,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "2,1": {
+   "dimension": 38031,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "2,2": {
+   "dimension": 38815,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   4
+  ],
+  "max_holes": 3,
+  "max_electrons": 3,
+  "min_holes": 1,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 25300,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "ras+1": {
+   "dimension": 38815,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "ras+2": {
+   "dimension": 43295,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "0,0": {
+   "dimension": 24552,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "0,1": {
+   "dimension": 25300,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "1,0": {
+   "dimension": 38031,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "1,1": {
+   "dimension": 38815,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "2,0": {
+   "dimension": 42511,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "2,1": {
+   "dimension": 43295,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   4
+  ],
+  "max_holes": 3,
+  "max_electrons": 3,
+  "min_holes": 2,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 25300,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "ras+1": {
+   "dimension": 38815,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "ras+2": {
+   "dimension": 43295,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "0,0": {
+   "dimension": 19208,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "0,1": {
+   "dimension": 24552,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "0,2": {
+   "dimension": 25300,
+   "alpha_strings": 209,
+   "beta_strings": 209
+  },
+  "1,0": {
+   "dimension": 31855,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "1,1": {
+   "dimension": 38031,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "1,2": {
+   "dimension": 38815,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "2,0": {
+   "dimension": 36239,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "2,1": {
+   "dimension": 42511,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  },
+  "2,2": {
+   "dimension": 43295,
+   "alpha_strings": 210,
+   "beta_strings": 210
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   6
+  ],
+  "max_holes": 1,
+  "max_electrons": 1,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 996,
+   "alpha_strings": 70,
+   "beta_strings": 70
+  },
+  "ras+1": {
+   "dimension": 6400,
+   "alpha_strings": 145,
+   "beta_strings": 145
+  },
+  "ras+2": {
+   "dimension": 15800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "0,0": {
+   "dimension": 672,
+   "alpha_strings": 70,
+   "beta_strings": 70
+  },
+  "0,1": {
+   "dimension": 996,
+   "alpha_strings": 70,
+   "beta_strings": 70
+  },
+  "1,0": {
+   "dimension": 5320,
+   "alpha_strings": 145,
+   "beta_strings": 145
+  },
+  "1,1": {
+   "dimension": 6400,
+   "alpha_strings": 145,
+   "beta_strings": 145
+  },
+  "2,0": {
+   "dimension": 14000,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "2,1": {
+   "dimension": 15800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   6
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 6400,
+   "alpha_strings": 145,
+   "beta_strings": 145
+  },
+  "ras+1": {
+   "dimension": 15800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "ras+2": {
+   "dimension": 23825,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "0,0": {
+   "dimension": 5320,
+   "alpha_strings": 145,
+   "beta_strings": 145
+  },
+  "0,1": {
+   "dimension": 6400,
+   "alpha_strings": 145,
+   "beta_strings": 145
+  },
+  "1,0": {
+   "dimension": 14000,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "1,1": {
+   "dimension": 15800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "2,0": {
+   "dimension": 21800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "2,1": {
+   "dimension": 23825,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   6
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 2,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 6400,
+   "alpha_strings": 145,
+   "beta_strings": 145
+  },
+  "ras+1": {
+   "dimension": 15800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "ras+2": {
+   "dimension": 23825,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "0,0": {
+   "dimension": 2080,
+   "alpha_strings": 100,
+   "beta_strings": 100
+  },
+  "0,1": {
+   "dimension": 5320,
+   "alpha_strings": 145,
+   "beta_strings": 145
+  },
+  "0,2": {
+   "dimension": 6400,
+   "alpha_strings": 145,
+   "beta_strings": 145
+  },
+  "1,0": {
+   "dimension": 6560,
+   "alpha_strings": 120,
+   "beta_strings": 120
+  },
+  "1,1": {
+   "dimension": 14000,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "1,2": {
+   "dimension": 15800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "2,0": {
+   "dimension": 11600,
+   "alpha_strings": 120,
+   "beta_strings": 120
+  },
+  "2,1": {
+   "dimension": 21800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "2,2": {
+   "dimension": 23825,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   6
+  ],
+  "max_holes": 2,
+  "max_electrons": 3,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 15800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "ras+1": {
+   "dimension": 23825,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "ras+2": {
+   "dimension": 26825,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "0,0": {
+   "dimension": 14000,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "0,1": {
+   "dimension": 15800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "1,0": {
+   "dimension": 21800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "1,1": {
+   "dimension": 23825,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "2,0": {
+   "dimension": 24800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "2,1": {
+   "dimension": 26825,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   6
+  ],
+  "max_holes": 2,
+  "max_electrons": 3,
+  "min_holes": 2,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 15800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "ras+1": {
+   "dimension": 23825,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "ras+2": {
+   "dimension": 26825,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "0,0": {
+   "dimension": 6560,
+   "alpha_strings": 120,
+   "beta_strings": 120
+  },
+  "0,1": {
+   "dimension": 14000,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "0,2": {
+   "dimension": 15800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "1,0": {
+   "dimension": 11600,
+   "alpha_strings": 120,
+   "beta_strings": 120
+  },
+  "1,1": {
+   "dimension": 21800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "1,2": {
+   "dimension": 23825,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "2,0": {
+   "dimension": 14000,
+   "alpha_strings": 120,
+   "beta_strings": 120
+  },
+  "2,1": {
+   "dimension": 24800,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  },
+  "2,2": {
+   "dimension": 26825,
+   "alpha_strings": 165,
+   "beta_strings": 165
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   6
+  ],
+  "max_holes": 1,
+  "max_electrons": 1,
+  "min_holes": 1,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 1668,
+   "alpha_strings": 110,
+   "beta_strings": 110
+  },
+  "ras+1": {
+   "dimension": 18490,
+   "alpha_strings": 360,
+   "beta_strings": 360
+  },
+  "ras+2": {
+   "dimension": 77290,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "0,0": {
+   "dimension": 1344,
+   "alpha_strings": 110,
+   "beta_strings": 110
+  },
+  "0,1": {
+   "dimension": 1668,
+   "alpha_strings": 110,
+   "beta_strings": 110
+  },
+  "1,0": {
+   "dimension": 17410,
+   "alpha_strings": 360,
+   "beta_strings": 360
+  },
+  "1,1": {
+   "dimension": 18490,
+   "alpha_strings": 360,
+   "beta_strings": 360
+  },
+  "2,0": {
+   "dimension": 75490,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "2,1": {
+   "dimension": 77290,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   6
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 1,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 18490,
+   "alpha_strings": 360,
+   "beta_strings": 360
+  },
+  "ras+1": {
+   "dimension": 77290,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "ras+2": {
+   "dimension": 162450,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "0,0": {
+   "dimension": 17410,
+   "alpha_strings": 360,
+   "beta_strings": 360
+  },
+  "0,1": {
+   "dimension": 18490,
+   "alpha_strings": 360,
+   "beta_strings": 360
+  },
+  "1,0": {
+   "dimension": 75490,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "1,1": {
+   "dimension": 77290,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "2,0": {
+   "dimension": 160425,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "2,1": {
+   "dimension": 162450,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   6
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 2,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 18490,
+   "alpha_strings": 360,
+   "beta_strings": 360
+  },
+  "ras+1": {
+   "dimension": 77290,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "ras+2": {
+   "dimension": 162450,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "0,0": {
+   "dimension": 10930,
+   "alpha_strings": 360,
+   "beta_strings": 360
+  },
+  "0,1": {
+   "dimension": 17410,
+   "alpha_strings": 360,
+   "beta_strings": 360
+  },
+  "0,2": {
+   "dimension": 18490,
+   "alpha_strings": 360,
+   "beta_strings": 360
+  },
+  "1,0": {
+   "dimension": 60610,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "1,1": {
+   "dimension": 75490,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "1,2": {
+   "dimension": 77290,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "2,0": {
+   "dimension": 140025,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "2,1": {
+   "dimension": 160425,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "2,2": {
+   "dimension": 162450,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   6
+  ],
+  "max_holes": 3,
+  "max_electrons": 3,
+  "min_holes": 1,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 77290,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "ras+1": {
+   "dimension": 162450,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "ras+2": {
+   "dimension": 220050,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "0,0": {
+   "dimension": 75490,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "0,1": {
+   "dimension": 77290,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "1,0": {
+   "dimension": 160425,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "1,1": {
+   "dimension": 162450,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "2,0": {
+   "dimension": 218025,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "2,1": {
+   "dimension": 220050,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   6
+  ],
+  "max_holes": 3,
+  "max_electrons": 3,
+  "min_holes": 2,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 77290,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "ras+1": {
+   "dimension": 162450,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "ras+2": {
+   "dimension": 220050,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "0,0": {
+   "dimension": 60610,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "0,1": {
+   "dimension": 75490,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "0,2": {
+   "dimension": 77290,
+   "alpha_strings": 480,
+   "beta_strings": 480
+  },
+  "1,0": {
+   "dimension": 140025,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "1,1": {
+   "dimension": 160425,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "1,2": {
+   "dimension": 162450,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "2,0": {
+   "dimension": 196425,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "2,1": {
+   "dimension": 218025,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  },
+  "2,2": {
+   "dimension": 220050,
+   "alpha_strings": 495,
+   "beta_strings": 495
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   8
+  ],
+  "max_holes": 1,
+  "max_electrons": 1,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 1300,
+   "alpha_strings": 90,
+   "beta_strings": 90
+  },
+  "ras+1": {
+   "dimension": 10900,
+   "alpha_strings": 230,
+   "beta_strings": 230
+  },
+  "ras+2": {
+   "dimension": 34420,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "0,0": {
+   "dimension": 880,
+   "alpha_strings": 90,
+   "beta_strings": 90
+  },
+  "0,1": {
+   "dimension": 1300,
+   "alpha_strings": 90,
+   "beta_strings": 90
+  },
+  "1,0": {
+   "dimension": 9120,
+   "alpha_strings": 230,
+   "beta_strings": 230
+  },
+  "1,1": {
+   "dimension": 10900,
+   "alpha_strings": 230,
+   "beta_strings": 230
+  },
+  "2,0": {
+   "dimension": 30848,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "2,1": {
+   "dimension": 34420,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   8
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 10900,
+   "alpha_strings": 230,
+   "beta_strings": 230
+  },
+  "ras+1": {
+   "dimension": 34420,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "ras+2": {
+   "dimension": 62980,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "0,0": {
+   "dimension": 9120,
+   "alpha_strings": 230,
+   "beta_strings": 230
+  },
+  "0,1": {
+   "dimension": 10900,
+   "alpha_strings": 230,
+   "beta_strings": 230
+  },
+  "1,0": {
+   "dimension": 30848,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "1,1": {
+   "dimension": 34420,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "2,0": {
+   "dimension": 58624,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "2,1": {
+   "dimension": 62980,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   8
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 2,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 10900,
+   "alpha_strings": 230,
+   "beta_strings": 230
+  },
+  "ras+1": {
+   "dimension": 34420,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "ras+2": {
+   "dimension": 62980,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "0,0": {
+   "dimension": 3600,
+   "alpha_strings": 164,
+   "beta_strings": 164
+  },
+  "0,1": {
+   "dimension": 9120,
+   "alpha_strings": 230,
+   "beta_strings": 230
+  },
+  "0,2": {
+   "dimension": 10900,
+   "alpha_strings": 230,
+   "beta_strings": 230
+  },
+  "1,0": {
+   "dimension": 14800,
+   "alpha_strings": 220,
+   "beta_strings": 220
+  },
+  "1,1": {
+   "dimension": 30848,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "1,2": {
+   "dimension": 34420,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "2,0": {
+   "dimension": 32720,
+   "alpha_strings": 220,
+   "beta_strings": 220
+  },
+  "2,1": {
+   "dimension": 58624,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "2,2": {
+   "dimension": 62980,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   8
+  ],
+  "max_holes": 2,
+  "max_electrons": 3,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 34420,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "ras+1": {
+   "dimension": 62980,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "ras+2": {
+   "dimension": 78660,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "0,0": {
+   "dimension": 30848,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "0,1": {
+   "dimension": 34420,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "1,0": {
+   "dimension": 58624,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "1,1": {
+   "dimension": 62980,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "2,0": {
+   "dimension": 74304,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "2,1": {
+   "dimension": 78660,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  }
+ },
+ {
+  "ras": [
+   1,
+   4,
+   8
+  ],
+  "max_holes": 2,
+  "max_electrons": 3,
+  "min_holes": 2,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 34420,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "ras+1": {
+   "dimension": 62980,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "ras+2": {
+   "dimension": 78660,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "0,0": {
+   "dimension": 14800,
+   "alpha_strings": 220,
+   "beta_strings": 220
+  },
+  "0,1": {
+   "dimension": 30848,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "0,2": {
+   "dimension": 34420,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "1,0": {
+   "dimension": 32720,
+   "alpha_strings": 220,
+   "beta_strings": 220
+  },
+  "1,1": {
+   "dimension": 58624,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "1,2": {
+   "dimension": 62980,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "2,0": {
+   "dimension": 45264,
+   "alpha_strings": 220,
+   "beta_strings": 220
+  },
+  "2,1": {
+   "dimension": 74304,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  },
+  "2,2": {
+   "dimension": 78660,
+   "alpha_strings": 286,
+   "beta_strings": 286
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   8
+  ],
+  "max_holes": 1,
+  "max_electrons": 1,
+  "min_holes": 1,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 2180,
+   "alpha_strings": 142,
+   "beta_strings": 142
+  },
+  "ras+1": {
+   "dimension": 31800,
+   "alpha_strings": 595,
+   "beta_strings": 595
+  },
+  "ras+2": {
+   "dimension": 175080,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "0,0": {
+   "dimension": 1760,
+   "alpha_strings": 142,
+   "beta_strings": 142
+  },
+  "0,1": {
+   "dimension": 2180,
+   "alpha_strings": 142,
+   "beta_strings": 142
+  },
+  "1,0": {
+   "dimension": 30020,
+   "alpha_strings": 595,
+   "beta_strings": 595
+  },
+  "1,1": {
+   "dimension": 31800,
+   "alpha_strings": 595,
+   "beta_strings": 595
+  },
+  "2,0": {
+   "dimension": 171508,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "2,1": {
+   "dimension": 175080,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   8
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 1,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 31800,
+   "alpha_strings": 595,
+   "beta_strings": 595
+  },
+  "ras+1": {
+   "dimension": 175080,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "ras+2": {
+   "dimension": 473725,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "0,0": {
+   "dimension": 30020,
+   "alpha_strings": 595,
+   "beta_strings": 595
+  },
+  "0,1": {
+   "dimension": 31800,
+   "alpha_strings": 595,
+   "beta_strings": 595
+  },
+  "1,0": {
+   "dimension": 171508,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "1,1": {
+   "dimension": 175080,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "2,0": {
+   "dimension": 469369,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "2,1": {
+   "dimension": 473725,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   8
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 2,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 31800,
+   "alpha_strings": 595,
+   "beta_strings": 595
+  },
+  "ras+1": {
+   "dimension": 175080,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "ras+2": {
+   "dimension": 473725,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "0,0": {
+   "dimension": 18980,
+   "alpha_strings": 595,
+   "beta_strings": 595
+  },
+  "0,1": {
+   "dimension": 30020,
+   "alpha_strings": 595,
+   "beta_strings": 595
+  },
+  "0,2": {
+   "dimension": 31800,
+   "alpha_strings": 595,
+   "beta_strings": 595
+  },
+  "1,0": {
+   "dimension": 139412,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "1,1": {
+   "dimension": 171508,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "1,2": {
+   "dimension": 175080,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "2,0": {
+   "dimension": 417561,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "2,1": {
+   "dimension": 469369,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "2,2": {
+   "dimension": 473725,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   8
+  ],
+  "max_holes": 3,
+  "max_electrons": 3,
+  "min_holes": 1,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 175080,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "ras+1": {
+   "dimension": 473725,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "ras+2": {
+   "dimension": 778365,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "0,0": {
+   "dimension": 171508,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "0,1": {
+   "dimension": 175080,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "1,0": {
+   "dimension": 469369,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "1,1": {
+   "dimension": 473725,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "2,0": {
+   "dimension": 774009,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "2,1": {
+   "dimension": 778365,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  }
+ },
+ {
+  "ras": [
+   2,
+   4,
+   8
+  ],
+  "max_holes": 3,
+  "max_electrons": 3,
+  "min_holes": 2,
+  "nelec": [
+   4,
+   4
+  ],
+  "ras+0": {
+   "dimension": 175080,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "ras+1": {
+   "dimension": 473725,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "ras+2": {
+   "dimension": 778365,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "0,0": {
+   "dimension": 139412,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "0,1": {
+   "dimension": 171508,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "0,2": {
+   "dimension": 175080,
+   "alpha_strings": 931,
+   "beta_strings": 931
+  },
+  "1,0": {
+   "dimension": 417561,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "1,1": {
+   "dimension": 469369,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "1,2": {
+   "dimension": 473725,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "2,0": {
+   "dimension": 715929,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "2,1": {
+   "dimension": 774009,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  },
+  "2,2": {
+   "dimension": 778365,
+   "alpha_strings": 1001,
+   "beta_strings": 1001
+  }
+ },
+ {
+  "ras": [
+   1,
+   2,
+   10
+  ],
+  "max_holes": 1,
+  "max_electrons": 1,
+  "min_holes": 1,
+  "nelec": [
+   2,
+   2
+  ],
+  "ras+0": {
+   "dimension": 148,
+   "alpha_strings": 33,
+   "beta_strings": 33
+  },
+  "ras+1": {
+   "dimension": 1359,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "ras+2": {
+   "dimension": 4059,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "0,0": {
+   "dimension": 104,
+   "alpha_strings": 33,
+   "beta_strings": 33
+  },
+  "0,1": {
+   "dimension": 148,
+   "alpha_strings": 33,
+   "beta_strings": 33
+  },
+  "1,0": {
+   "dimension": 1215,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "1,1": {
+   "dimension": 1359,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "2,0": {
+   "dimension": 3915,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "2,1": {
+   "dimension": 4059,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  }
+ },
+ {
+  "ras": [
+   1,
+   2,
+   10
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 1,
+  "nelec": [
+   2,
+   2
+  ],
+  "ras+0": {
+   "dimension": 1359,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "ras+1": {
+   "dimension": 4059,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "ras+2": {
+   "dimension": 6084,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "0,0": {
+   "dimension": 1215,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "0,1": {
+   "dimension": 1359,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "1,0": {
+   "dimension": 3915,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "1,1": {
+   "dimension": 4059,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "2,0": {
+   "dimension": 5940,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "2,1": {
+   "dimension": 6084,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  }
+ },
+ {
+  "ras": [
+   1,
+   2,
+   10
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 2,
+  "nelec": [
+   2,
+   2
+  ],
+  "ras+0": {
+   "dimension": 1359,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "ras+1": {
+   "dimension": 4059,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "ras+2": {
+   "dimension": 6084,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "0,0": {
+   "dimension": 531,
+   "alpha_strings": 66,
+   "beta_strings": 66
+  },
+  "0,1": {
+   "dimension": 1215,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "0,2": {
+   "dimension": 1359,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "1,0": {
+   "dimension": 2331,
+   "alpha_strings": 66,
+   "beta_strings": 66
+  },
+  "1,1": {
+   "dimension": 3915,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "1,2": {
+   "dimension": 4059,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "2,0": {
+   "dimension": 4356,
+   "alpha_strings": 66,
+   "beta_strings": 66
+  },
+  "2,1": {
+   "dimension": 5940,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "2,2": {
+   "dimension": 6084,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  }
+ },
+ {
+  "ras": [
+   1,
+   2,
+   10
+  ],
+  "max_holes": 2,
+  "max_electrons": 3,
+  "min_holes": 1,
+  "nelec": [
+   2,
+   2
+  ],
+  "ras+0": {
+   "dimension": 4059,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "ras+1": {
+   "dimension": 6084,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "ras+2": {
+   "dimension": 6084,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "0,0": {
+   "dimension": 3915,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "0,1": {
+   "dimension": 4059,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "1,0": {
+   "dimension": 5940,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "1,1": {
+   "dimension": 6084,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "2,0": {
+   "dimension": 5940,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "2,1": {
+   "dimension": 6084,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  }
+ },
+ {
+  "ras": [
+   1,
+   2,
+   10
+  ],
+  "max_holes": 2,
+  "max_electrons": 3,
+  "min_holes": 2,
+  "nelec": [
+   2,
+   2
+  ],
+  "ras+0": {
+   "dimension": 4059,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "ras+1": {
+   "dimension": 6084,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "ras+2": {
+   "dimension": 6084,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "0,0": {
+   "dimension": 2331,
+   "alpha_strings": 66,
+   "beta_strings": 66
+  },
+  "0,1": {
+   "dimension": 3915,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "0,2": {
+   "dimension": 4059,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "1,0": {
+   "dimension": 4356,
+   "alpha_strings": 66,
+   "beta_strings": 66
+  },
+  "1,1": {
+   "dimension": 5940,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "1,2": {
+   "dimension": 6084,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "2,0": {
+   "dimension": 4356,
+   "alpha_strings": 66,
+   "beta_strings": 66
+  },
+  "2,1": {
+   "dimension": 5940,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  },
+  "2,2": {
+   "dimension": 6084,
+   "alpha_strings": 78,
+   "beta_strings": 78
+  }
+ },
+ {
+  "ras": [
+   2,
+   2,
+   10
+  ],
+  "max_holes": 1,
+  "max_electrons": 1,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 252,
+   "alpha_strings": 54,
+   "beta_strings": 54
+  },
+  "ras+1": {
+   "dimension": 4236,
+   "alpha_strings": 244,
+   "beta_strings": 244
+  },
+  "ras+2": {
+   "dimension": 26196,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "0,0": {
+   "dimension": 208,
+   "alpha_strings": 54,
+   "beta_strings": 54
+  },
+  "0,1": {
+   "dimension": 252,
+   "alpha_strings": 54,
+   "beta_strings": 54
+  },
+  "1,0": {
+   "dimension": 4092,
+   "alpha_strings": 244,
+   "beta_strings": 244
+  },
+  "1,1": {
+   "dimension": 4236,
+   "alpha_strings": 244,
+   "beta_strings": 244
+  },
+  "2,0": {
+   "dimension": 26052,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "2,1": {
+   "dimension": 26196,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  }
+ },
+ {
+  "ras": [
+   2,
+   2,
+   10
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 4236,
+   "alpha_strings": 244,
+   "beta_strings": 244
+  },
+  "ras+1": {
+   "dimension": 26196,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "ras+2": {
+   "dimension": 74896,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "0,0": {
+   "dimension": 4092,
+   "alpha_strings": 244,
+   "beta_strings": 244
+  },
+  "0,1": {
+   "dimension": 4236,
+   "alpha_strings": 244,
+   "beta_strings": 244
+  },
+  "1,0": {
+   "dimension": 26052,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "1,1": {
+   "dimension": 26196,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "2,0": {
+   "dimension": 74752,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "2,1": {
+   "dimension": 74896,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  }
+ },
+ {
+  "ras": [
+   2,
+   2,
+   10
+  ],
+  "max_holes": 2,
+  "max_electrons": 2,
+  "min_holes": 2,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 4236,
+   "alpha_strings": 244,
+   "beta_strings": 244
+  },
+  "ras+1": {
+   "dimension": 26196,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "ras+2": {
+   "dimension": 74896,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "0,0": {
+   "dimension": 2724,
+   "alpha_strings": 244,
+   "beta_strings": 244
+  },
+  "0,1": {
+   "dimension": 4092,
+   "alpha_strings": 244,
+   "beta_strings": 244
+  },
+  "0,2": {
+   "dimension": 4236,
+   "alpha_strings": 244,
+   "beta_strings": 244
+  },
+  "1,0": {
+   "dimension": 22884,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "1,1": {
+   "dimension": 26052,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "1,2": {
+   "dimension": 26196,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "2,0": {
+   "dimension": 71584,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "2,1": {
+   "dimension": 74752,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "2,2": {
+   "dimension": 74896,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  }
+ },
+ {
+  "ras": [
+   2,
+   2,
+   10
+  ],
+  "max_holes": 3,
+  "max_electrons": 3,
+  "min_holes": 1,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 26196,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "ras+1": {
+   "dimension": 74896,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "ras+2": {
+   "dimension": 118096,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "0,0": {
+   "dimension": 26052,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "0,1": {
+   "dimension": 26196,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "1,0": {
+   "dimension": 74752,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "1,1": {
+   "dimension": 74896,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "2,0": {
+   "dimension": 117952,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "2,1": {
+   "dimension": 118096,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  }
+ },
+ {
+  "ras": [
+   2,
+   2,
+   10
+  ],
+  "max_holes": 3,
+  "max_electrons": 3,
+  "min_holes": 2,
+  "nelec": [
+   3,
+   3
+  ],
+  "ras+0": {
+   "dimension": 26196,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "ras+1": {
+   "dimension": 74896,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "ras+2": {
+   "dimension": 118096,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "0,0": {
+   "dimension": 22884,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "0,1": {
+   "dimension": 26052,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "0,2": {
+   "dimension": 26196,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "1,0": {
+   "dimension": 71584,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "1,1": {
+   "dimension": 74752,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "1,2": {
+   "dimension": 74896,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "2,0": {
+   "dimension": 114784,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "2,1": {
+   "dimension": 117952,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  },
+  "2,2": {
+   "dimension": 118096,
+   "alpha_strings": 364,
+   "beta_strings": 364
+  }
+ }
+]
