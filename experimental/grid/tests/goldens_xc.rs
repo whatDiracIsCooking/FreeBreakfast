@@ -1,7 +1,7 @@
 //! Every pointwise XC golden of `tests/data/` (written by
 //! `tools/grid/reference_xc.py`) loads, and each array's dimensions are the
-//! ones its header, `xc.json` (the first partials) or `xc2.json` (the second),
-//! states: its `shape` and `columns`, `n_rho` × `n_s` rows,
+//! ones its header, `xc.json` (the first partials), `xc2.json` (the second) or
+//! `xc3.json` (the third), states: its `shape` and `columns`, `n_rho` × `n_s` rows,
 //! each kept density past twice the functional's threshold, in the ladder's
 //! order. The polarised arrays' header is `xc_spin.json`, and every row's
 //! densities and gradients are the ones its rule gives. `tests/data/README.md`
@@ -82,13 +82,32 @@ fn every_functional_s_second_partials_match_their_header() {
     );
 }
 
-/// The second partials' rows are the first's: the same `rho` and `sigma`,
-/// to the bit.
 #[test]
-fn the_second_partials_are_at_the_first_s_points() {
-    let (first, second) = (header("xc.json"), header("xc2.json"));
+fn every_functional_s_third_partials_match_their_header() {
+    check(
+        "xc3.json",
+        3,
+        &["rho", "v3rho3"],
+        &[
+            "rho",
+            "sigma",
+            "v3rho3",
+            "v3rho2sigma",
+            "v3rhosigma2",
+            "v3sigma3",
+        ],
+    );
+}
+
+/// The second and third partials' rows are the first's: the same `rho` and
+/// `sigma`, to the bit.
+#[test]
+fn the_higher_partials_are_at_the_first_s_points() {
+    let first = header("xc.json");
     let cases = |h: &Value| h["functionals"].as_array().expect("functionals").clone();
-    for (a, b) in cases(&first).iter().zip(&cases(&second)) {
+    let higher = ["xc2.json", "xc3.json"].map(|h| cases(&header(h)));
+    let pairs = higher.iter().flat_map(|h| cases(&first).into_iter().zip(h));
+    for (a, b) in pairs {
         let points = |f: &Value| {
             let name = f["file"].as_str().expect("a file name");
             let array = fb_io::npy::read_npy(&data(name)).expect("the golden reads");
@@ -96,7 +115,7 @@ fn the_second_partials_are_at_the_first_s_points() {
             array.data[..n * array.shape[0]].to_vec()
         };
         assert_eq!(a["code"], b["code"]);
-        assert_eq!(points(a), points(b), "{}", a["code"]);
+        assert_eq!(points(&a), points(b), "{}", a["code"]);
     }
 }
 
