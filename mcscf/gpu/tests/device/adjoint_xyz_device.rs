@@ -570,7 +570,7 @@ impl Step<Run> for WorkS {
             (&sx, &hx),
             &MoAdjoint {
                 h_bar: &s.h_bar,
-                lambda: &s.lambda,
+                lambda: ([None, None], &s.lambda),
                 x: &x,
             },
             (&mut out.phi, &mut work),

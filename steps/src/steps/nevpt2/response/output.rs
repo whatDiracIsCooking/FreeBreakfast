@@ -346,7 +346,7 @@ impl Nevpt2ResponseOutput {
     pub fn adjoint(&self, k: usize) -> fb_mcscf::gradient::MoAdjoint<'_> {
         fb_mcscf::gradient::MoAdjoint {
             h_bar: &self.h_bar[self.at(&self.h_bar, k)],
-            lambda: &self.lambda[self.at(&self.lambda, k)],
+            lambda: ([None, None], &self.lambda[self.at(&self.lambda, k)]),
             x: &self.x[self.at(&self.x, k)],
         }
     }

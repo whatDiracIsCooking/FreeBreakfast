@@ -226,7 +226,7 @@ pub fn skeleton_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             &MoAdjoint {
                 h_bar: &down[..m2],
                 x: &down[m2..2 * m2],
-                lambda: &down[2 * m2..],
+                lambda: ([None, None], &down[2 * m2..]),
             },
             Skeleton {
                 phi: &mut *phi,

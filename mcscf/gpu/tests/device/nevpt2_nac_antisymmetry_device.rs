@@ -442,7 +442,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                     let numerated = started.elapsed();
                     let extra = MoAdjoint {
                         h_bar: &h_bar,
-                        lambda: &lambda,
+                        lambda: ([None, None], &lambda),
                         x: &x,
                     };
                     let h = pass.gradient(

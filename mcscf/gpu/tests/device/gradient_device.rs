@@ -1278,12 +1278,12 @@ impl Step<Run> for AdjointS {
             None,
             Some(gradient::MoAdjoint {
                 h_bar: &zeros.0,
-                lambda: &zeros.1,
+                lambda: ([None, None], &zeros.1),
                 x: &zeros.0,
             }),
             Some(gradient::MoAdjoint {
                 h_bar: &h_bar,
-                lambda: &lambda,
+                lambda: ([None, None], &lambda),
                 x: &x,
             }),
         ];
@@ -1787,7 +1787,7 @@ impl Step<Run> for PairsS {
         let zeros = (vec![0.0; m * m], vec![0.0; q * m * m]);
         let zero = gradient::MoAdjoint {
             h_bar: &zeros.0,
-            lambda: &zeros.1,
+            lambda: ([None, None], &zeros.1),
             x: &zeros.0,
         };
         let weights = &PAIR_WEIGHTS[0][..];

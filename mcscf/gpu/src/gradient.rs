@@ -694,9 +694,9 @@ pub struct Tenants<'a> {
 
 /// A caller's extra MO adjoint, the raw partial derivatives of a
 /// functional `E_x(h, B)` at fixed C (`docs/nevpt2_gradient.md`,
-/// "Conventions", "The derivative pass"), all on the host:
-/// [`Tenants::with_adjoint`] adds its terms to the Lagrangian's D, W and
-/// store.
+/// "Conventions", "The derivative pass"), on the host but Λ's leading
+/// rows: [`Tenants::with_adjoint`] adds its terms to the Lagrangian's D, W
+/// and store.
 pub struct MoAdjoint<'a> {
     /// h̄ = ∂E_x/∂h_MO, `n_mo × n_mo` column-major, symmetric.
     pub h_bar: &'a [f64],
@@ -705,12 +705,33 @@ pub struct MoAdjoint<'a> {
     /// basis ([`EriManager::transform`]'s), each Λ_Q symmetric. E_x is
     /// invariant to a rotation of the aux index, as every functional of
     /// `(pq|rs) = Σ_Q B_Q,pq B_Q,rs` is, so the fit's symmetrized metric
-    /// weight is its.
-    pub lambda: &'a [f64],
+    /// weight is its. In two parts, by orbital row y (`n_aux n_mo`
+    /// elements): its leading rows on gpu0, in order, in up to two pieces,
+    /// none when both are `None`, and the rest on the host, each part
+    /// laid out as the whole, y counted from the part's first row.
+    pub lambda: ([Option<Part<'a, f64>>; 2], &'a [f64]),
     /// X, `n_mo × n_mo` column-major: E_x moves by `Σ θ_xy X_xy` along
     /// `C → C (1 + θ)`, `X = 2 h h̄ + 2 Σ_Q B_Q Λ_Q`; its symmetric part
     /// alone is read.
     pub x: &'a [f64],
+}
+
+impl MoAdjoint<'_> {
+    /// Λ's elements, its device pieces' and its host part's.
+    fn lambda_len(&self) -> usize {
+        self.lambda
+            .0
+            .iter()
+            .flatten()
+            .map(DeviceSlice::len)
+            .sum::<usize>()
+            + self.lambda.1.len()
+    }
+
+    /// Whether each device piece of Λ is whole rows of `row` elements.
+    fn whole_rows(&self, row: usize) -> bool {
+        (self.lambda.0.iter().flatten()).all(|piece| piece.len() % row.max(1) == 0)
+    }
 }
 
 /// D and W on gpu0, then the store, its partner, the pairs and one
@@ -1414,18 +1435,27 @@ impl Tenants<'_> {
     #[debug_requires(
         eq!(extra.h_bar.len(), n_mo * n_mo)
             && eq!(extra.x.len(), n_mo * n_mo)
-            && eq!(extra.lambda.len(), dims.n_aux * n_mo * n_mo),
-        "h̄ and X are n_mo², Λ n_aux × n_mo × n_mo"
+            && eq!(extra.lambda_len(), dims.n_aux * n_mo * n_mo)
+            && extra.whole_rows(dims.n_aux * n_mo),
+        "h̄ and X are n_mo², Λ n_aux × n_mo × n_mo, its device pieces whole rows"
     )]
     #[debug_requires(
         (0..n_mo * n_mo).all(|at| {
             let swapped = at / n_mo + n_mo * (at % n_mo);
             extra.h_bar[at] == extra.h_bar[swapped]
-                && (0..dims.n_aux).all(|k| {
-                    extra.lambda[k + dims.n_aux * at] == extra.lambda[k + dims.n_aux * swapped]
+        }) && {
+            let (host, row) = (extra.lambda.1, dims.n_aux * n_mo);
+            let first = n_mo - host.len() / row.max(1);
+            (first..n_mo).all(|y| {
+                (first..n_mo).all(|x| {
+                    (0..dims.n_aux).all(|k| {
+                        host[k + dims.n_aux * x + row * (y - first)]
+                            == host[k + dims.n_aux * y + row * (x - first)]
+                    })
                 })
-        }),
-        "h̄ and each Λ_Q are symmetric"
+            })
+        },
+        "h̄ and each Λ_Q are symmetric, Λ's over its host rows"
     )]
     #[debug_requires(
         eq!(store.len(), dims.n_aux * n_mo * n_mo) && eq!(partner.len(), store.len()),
@@ -1514,7 +1544,8 @@ impl Tenants<'_> {
                 && theta.len() == nr * nr.saturating_sub(1) / 2
                 && extra.h_bar.len() == n_mo * n_mo
                 && extra.x.len() == n_mo * n_mo
-                && extra.lambda.len() == dims.n_aux * n_mo * n_mo
+                && extra.lambda_len() == dims.n_aux * n_mo * n_mo
+                && extra.whole_rows(dims.n_aux * n_mo)
         }),
         "each adjoint's mix, pairs, multipliers and extra MO adjoint are with_adjoint's"
     )]
@@ -2477,7 +2508,7 @@ impl Tenants<'_> {
         let mut kappa_occ = part_mut(&mut l_core, 0, m * o);
         io = turn_read!(gpu.stream().upload(&mut kappa_occ, io)?)?;
         let ends = h_chunk.take().expect("the host end is home");
-        let ends = widened_on_device(
+        let mut ends = widened_on_device(
             gpu,
             (partner, store, rows),
             tmp,
@@ -2486,12 +2517,29 @@ impl Tenants<'_> {
             ((gl, g2l, omega), (gbar, g2bar)),
             (&mut wide, &mut chunk, ends),
         )?;
-        *h_chunk = Some(ends);
+        // −½ Λ: its device rows down through the end a run at a time,
+        // then its host rows.
         if let Some(extra) = extra {
-            for (s, l) in store.iter_mut().zip(extra.lambda) {
+            let (pieces, host) = extra.lambda;
+            let mut at = 0;
+            for piece in pieces.iter().flatten() {
+                for from in (0..piece.len()).step_by(ends.len().max(1)) {
+                    let len = ends.len().min(piece.len() - from);
+                    ends = turn_read!(gpu.stream().download(ends, &part(piece, from, len))?)?;
+                    for (s, l) in store[at + from..at + from + len]
+                        .iter_mut()
+                        .zip(&ends[..len])
+                    {
+                        *s -= 0.5 * l;
+                    }
+                }
+                at += piece.len();
+            }
+            for (s, l) in store[at..].iter_mut().zip(host) {
                 *s -= 0.5 * l;
             }
         }
+        *h_chunk = Some(ends);
         drop(assembly);
 
         // The fitted vectors: d_{D_c}, d_L of D_a^L + D_aL, d_{D_cL}, d_{D_a^SA},

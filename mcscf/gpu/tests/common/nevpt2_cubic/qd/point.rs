@@ -748,7 +748,7 @@ impl Step<Run<ProbeOutput, Vec<f64>>> for Probe {
                             (&z_o, &z_c, &every),
                             &MoAdjoint {
                                 h_bar: &h_bar,
-                                lambda: &lambda,
+                                lambda: ([None, None], &lambda),
                                 x: &x,
                             },
                         ),

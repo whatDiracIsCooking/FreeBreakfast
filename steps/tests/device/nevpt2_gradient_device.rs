@@ -145,5 +145,5 @@ fn nevpt2_response_files_round_trip() {
     assert_eq!(a.correlation_energy(0), b.correlation_energy(0));
     assert_eq!(a.asymmetry(0), b.asymmetry(0));
     assert_eq!(a.adjoint(0).h_bar, b.adjoint(0).h_bar);
-    assert_eq!(a.adjoint(0).lambda, b.adjoint(0).lambda);
+    assert_eq!(a.adjoint(0).lambda.1, b.adjoint(0).lambda.1);
 }

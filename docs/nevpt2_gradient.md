@@ -345,6 +345,17 @@ The metric's part is symmetric in the aux pair because every NEVPT2
 quantity is built from (pq|rs), invariant to a rotation of the aux index.
 One pass, whatever the case.
 
+**Λ comes in two parts** (`MoAdjoint::lambda`): its leading orbital rows
+on gpu0, in up to two pieces as the step's claims grant them, and the
+rest on the host. The store's assembly takes the device rows down
+through the pass's pinned end a run at a time and subtracts them on the
+host, the host rows as before: the same doubles, so the pass is the
+all-host one's. That crossing is once a pass, 16.19 GiB at L-RSB with Λ
+whole on gpu0, about 5 s (p), until the store is assembled on gpu0 and
+reads them in place. The Hessian's and the cubic's skeletons
+(`adjoint_xy`, `adjoint_xyz`) take Λ on the host alone, and their plans
+make no row of it resident.
+
 **Adjoints at one C share the pass.** The QD states' and the coupling's
 extra adjoints at one point have one partner, T over C on both sides, so
 `Tenants::with_adjoints` forms T once and each adjoint's store, D, W and
