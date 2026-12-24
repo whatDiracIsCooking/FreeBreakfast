@@ -43,6 +43,9 @@ pub struct Pairs {
     pub delta_e_dip: f64,
     /// The pairs the crude pass left out.
     pub dropped: Vec<Dropped>,
+    /// The crude pass's maps, over the prescreening's survivors: what the
+    /// dropped pairs' energies were made over.
+    pub crude: Domains,
     /// The fine maps, over the pairs kept: `domains.pairs`, strong and weak
     /// together, is the order of `states` and `strong`.
     pub domains: Domains,
@@ -133,11 +136,11 @@ pub fn classify(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Pair
         .filter(|[i, j]| survivors.map.row(*i).binary_search(j).is_err())
         .collect();
 
+    let cut = thresholds.crude();
+    let crude = domains(orbitals, &survivors.map, &cut)?;
     let crude_energies: Vec<([usize; 2], f64)> = {
-        let crude = thresholds.crude();
-        let domains = domains(orbitals, &survivors.map, &crude)?;
-        let transformed = energy::half_transform(orbitals, &domains);
-        energy::pair_states(orbitals, &domains, &transformed, &crude)?
+        let transformed = energy::half_transform(orbitals, &crude);
+        energy::pair_states(orbitals, &crude, &transformed, &cut)?
             .iter()
             .map(|p| (p.pair, p.pno.energy_pao))
             .collect()
@@ -174,6 +177,7 @@ pub fn classify(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Pair
         prescreened,
         delta_e_dip: survivors.delta_e_dip,
         dropped,
+        crude,
         domains,
         transformed,
         states,

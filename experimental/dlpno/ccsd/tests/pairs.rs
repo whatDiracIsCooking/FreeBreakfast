@@ -131,6 +131,24 @@ fn an_empty_domain_is_an_error() {
     assert!(error.contains("t_cut_mkn = 3e0 leaves LMO"), "{error}");
 }
 
+/// The crude maps are those of the dropped pairs' energies: mp2's stages over
+/// them give each energy again, to the bit.
+#[test]
+fn the_dropped_energies_are_the_crude_maps() {
+    let thresholds = CcsdThresholds::with_pairs(1e-3);
+    let pairs = classify(&DIMER, &thresholds).unwrap();
+    let half = energy::half_transform(&DIMER, &pairs.crude);
+    let crude = energy::pair_states(&DIMER, &pairs.crude, &half, &thresholds.crude()).unwrap();
+    assert_eq!(pairs.dropped.len(), 9);
+    assert_eq!(crude.len(), pairs.states.len() + pairs.dropped.len());
+    for dropped in &pairs.dropped {
+        let [i, j] = dropped.pair;
+        let state = &crude[pairs.crude.pair(i, j).unwrap()];
+        assert_eq!(state.pno.energy_pao.to_bits(), dropped.energy.to_bits());
+        assert!(pairs.domains.pair(i, j).is_none());
+    }
+}
+
 static DIMER: LazyLock<Orbitals> = LazyLock::new(|| orbitals("h2o_dimer"));
 
 /// Each class on its side of the cutoffs, and the four a partition.

@@ -1,8 +1,9 @@
 # energy — the pipeline end to end
 
-`src/energy.rs` (#5742), checked by `tests/energy.rs`. `dlpno_ccsd` takes a
-molecule; `correlate` takes orbitals already made, which no threshold
-enters.
+`src/energy.rs` (#5742), checked by `tests/energy.rs` and
+`tests/equations.rs`. `dlpno_ccsd` takes a molecule; `correlate` takes
+orbitals already made, which no threshold enters; `converge` is `correlate`
+with the state it ends in.
 
 ## The equations
 
@@ -25,7 +26,32 @@ diagonals of the pair's and the singles space's Fock blocks (both canonical
 by construction) and `F_ii`, then mp2's DIIS over the last 8 updates of the
 singles and the strong doubles together. The weak doubles are constants: they
 stay at SC-LMP2 and are read by the strong pairs' residuals. It stops at a
-residual norm of 1e-9 with the energy's last change at most 1e-10 Eh.
+residual norm of 1e-9 with the energy's last change at most 1e-10 Eh, the
+default `Solver`.
+
+## What a caller can open
+
+For the gradient's forward energy and its reverse pass, and for a triples
+correction (#6197). No energy moved: h2o_dimer's and butane's at the defaults
+are the same to the bit as before.
+
+- **`Equations::from_spaces`** builds the equations from the pairs, their
+  classes, each pair's and each LMO's `Space`, the integrals (`Source`: the
+  metric and the three sets), `S̃`, `F_ij` and `f_cut`. It reads no threshold
+  and no `Orbitals`, so a frozen choice of spaces or a seeded system of no
+  molecule serves as well. `Equations::new` chooses the spaces and calls it.
+- **`Solver`** has the two tolerances and the updates. From `converge`'s
+  amplitudes h2o_dimer reaches 1e-12 in 7 updates more.
+- **`converge`** returns the energy, the classified pairs, `(μ̃ ν̃|K)` and
+  `(i j|K)`, the `Equations` and the amplitudes. It holds the two sets
+  through the iterations, which `correlate` dropped before them (23 MB on
+  butane).
+- **`transform_like`** is `transform_vv` over any tensor, coefficients and
+  maps; `Pairs::crude` the maps the dropped pairs' energies were made over.
+- What the residual's two passes hand each other (`FockParts`, `RingParts`,
+  `SinglesSlab`), the overlaps and the neighbour lists are public fields. The
+  overlaps are in ordered maps, so that a pass over all of them has one
+  order.
 
 ## The energy
 

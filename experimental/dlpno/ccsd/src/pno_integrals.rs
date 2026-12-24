@@ -13,7 +13,7 @@
 //!
 //! `notes/pno_integrals.md` is the account.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use contracts::debug_requires;
 use fb_core::eq;
@@ -22,7 +22,7 @@ use fb_dlpno_mp2::energy::{Orbitals, PairState};
 use fb_dlpno_mp2::local_fit::metric_block;
 use fb_dlpno_mp2::pao::Paos;
 use fb_dlpno_mp2::pno;
-use fb_dlpno_mp2::transform::Transformed;
+use fb_dlpno_mp2::transform::Slab;
 use rayon::prelude::*;
 
 use crate::linalg::{cholesky, matmul, solve_lower, transposed};
@@ -88,8 +88,9 @@ impl Space {
 }
 
 /// The rows `rows` and columns `columns` of the column-major `x` of `ld`
-/// rows.
-fn gathered(x: &[f64], ld: usize, rows: &[usize], columns: &[usize]) -> Vec<f64> {
+/// rows: a space's `S̃` and `F̃` out of the molecule's.
+#[must_use]
+pub fn gathered(x: &[f64], ld: usize, rows: &[usize], columns: &[usize]) -> Vec<f64> {
     let mut out = Vec::with_capacity(rows.len() * columns.len());
     for &c in columns {
         out.extend(rows.iter().map(|&r| x[r + ld * c]));
@@ -203,10 +204,10 @@ impl PairBlocks {
 /// The integrals [`PairBlocks`] are cut from.
 #[derive(Clone, Copy, Debug)]
 pub struct Source<'a> {
-    /// The LMOs, the PAOs and the metric.
-    pub orbitals: &'a Orbitals,
-    /// `(i μ̃|K)`.
-    pub half: &'a Transformed,
+    /// The Coulomb metric `(K|L)`, packed lower triangle.
+    pub metric: &'a [f64],
+    /// `(i μ̃|K)`, one slab per LMO.
+    pub slabs: &'a [Slab],
     /// `(μ̃ ν̃|K)` and `(i j|K)`.
     pub like: &'a PairIntegrals,
 }
@@ -215,10 +216,10 @@ impl Source<'_> {
     /// LMO i's `(i c|K)` in `space`, over the slab's own aux functions:
     /// `(aux, values)`, `values` at `c + space.len() K`. A PAO outside the
     /// slab counts as zero.
-    #[debug_requires(i < self.half.slabs.len(), "i is an LMO")]
+    #[debug_requires(i < self.slabs.len(), "i is an LMO")]
     #[must_use]
     pub fn slab(&self, i: usize, space: &Space) -> (&[usize], Vec<f64>) {
-        let slab = &self.half.slabs[i];
+        let slab = &self.slabs[i];
         let (np, n) = (space.paos.len(), space.len());
         let at: Vec<_> = space
             .paos
@@ -251,7 +252,7 @@ impl Source<'_> {
     ) -> Result<PairBlocks> {
         let (nk, n, no) = (aux.len(), space.len(), occ.len());
         let np = space.paos.len();
-        let metric = cholesky(&metric_block(&self.orbitals.metric, aux), nk)
+        let metric = cholesky(&metric_block(self.metric, aux), nk)
             .map_err(|e| e.with_context(format!("pair ({}, {})", pair[0], pair[1])))?;
         let fitted = |mut b: Vec<f64>| {
             solve_lower(&metric, nk, false, &mut b);
@@ -321,18 +322,19 @@ pub struct Bases {
     /// Per LMO, its singles space.
     pub single: Vec<Space>,
     /// Pair p's [`Bases::neighbours`].
-    neighbours: Vec<Vec<usize>>,
-    /// `S^{p,q}` for p < q neighbours in either sense.
-    pair_pair: HashMap<(usize, usize), Vec<f64>>,
+    pub neighbours: Vec<Vec<usize>>,
+    /// `S^{p,q}`, `n_p × n_q`, for p < q neighbours in either sense.
+    pub pair_pair: BTreeMap<(usize, usize), Vec<f64>>,
     /// `S^{i,p}`, LMO i's singles space against pair p's, for i in p's list.
-    single_pair: HashMap<(usize, usize), Vec<f64>>,
+    /// `n_i × n_p`.
+    pub single_pair: BTreeMap<(usize, usize), Vec<f64>>,
 }
 
 impl Bases {
     /// The elements of every overlap stored.
     #[must_use]
     pub fn stored(&self) -> usize {
-        let of = |m: &HashMap<_, Vec<f64>>| m.values().map(Vec::len).sum::<usize>();
+        let of = |m: &BTreeMap<_, Vec<f64>>| m.values().map(Vec::len).sum::<usize>();
         of(&self.pair_pair) + of(&self.single_pair)
     }
 

@@ -10,15 +10,20 @@
 //!    pair and summing the residual's terms;
 //! 6. the energy and its corrections, [`Energy`].
 //!
-//! [`dlpno_ccsd`] is all of it, [`correlate`] steps 2 to 6. `notes/energy.md`
-//! is the account.
+//! [`dlpno_ccsd`] is all of it, [`correlate`] steps 2 to 6, and [`converge`]
+//! those with the state they end in. [`Equations::from_spaces`] is step 4 at
+//! spaces and integrals the caller chose. `notes/energy.md` is the account.
 
 use std::time::{Duration, Instant};
 
+use contracts::debug_requires;
+use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_dlpno_mp2::energy::{self, Orbitals};
 use fb_dlpno_mp2::molecules::TestMolecule;
+use fb_dlpno_mp2::pao::Paos;
 use fb_dlpno_mp2::residual::extrapolate;
+use fb_dlpno_mp2::sparse_map::SparseMap;
 use rayon::prelude::*;
 
 use crate::dress::{FockBlocks, SinglesSlab, coulomb, dress, singles_slabs};
@@ -29,17 +34,32 @@ use crate::thresholds::CcsdThresholds;
 use crate::transform_vv::{PairIntegrals, transform_vv};
 use crate::{r1, r2_fock, r2_ladder, r2_ring};
 
-/// The residual's norm at which the iteration stops.
-const RESIDUAL_TOLERANCE: f64 = 1e-9;
-
-/// The energy's change in the last update at which it stops, hartree.
-const ENERGY_TOLERANCE: f64 = 1e-10;
-
 /// The updates DIIS extrapolates over.
-const DIIS: usize = 8;
+pub const DIIS: usize = 8;
 
-/// The updates before the iteration is given up.
-const MAX_ITERATIONS: usize = 60;
+/// Where [`Equations::solve`] stops.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Solver {
+    /// The residual's norm, over the singles and the strong pairs' doubles,
+    /// is at most this,
+    pub residual: f64,
+    /// and the energy's change in the last update at most this, hartree.
+    pub energy: f64,
+    /// The most updates; needing more is
+    /// [`Error::max_iterations_exceeded`].
+    pub max_iterations: usize,
+}
+
+impl Default for Solver {
+    /// A residual of 1e-9, an energy change of 1e-10 Eh, 60 updates.
+    fn default() -> Self {
+        Solver {
+            residual: 1e-9,
+            energy: 1e-10,
+            max_iterations: 60,
+        }
+    }
+}
 
 /// Every LMO's singles `t_i^a`, in its singles space, and every kept pair's
 /// doubles `t_ij^ab` at `a + n b` in its own.
@@ -53,28 +73,58 @@ pub struct Amplitudes {
 
 /// The amplitude equations of one molecule at one set of thresholds:
 /// everything that does not change with the iterations.
+///
+/// [`Equations::from_spaces`] makes one from plain data, a molecule's or a
+/// seeded one. A field may be replaced, to move that input alone. Some hold
+/// what another does too, and move together:
+///
+/// - [`Equations::exchange`] is made of the pair's `ov`, and a pair's `eo`
+///   and `vo` are its `oo` and the ends of its `ov`;
+/// - the Fock blocks' `oo` are `F_ij`'s elements, as
+///   [`Equations::fock_diagonal`] is, and their `vv` the space's own block;
+/// - [`Equations::between_singles`] has `S^{i,k}` and its transpose.
 #[derive(Clone, Debug)]
 pub struct Equations {
     /// The spaces and overlaps.
     pub bases: Bases,
-    /// Whether each pair is strong.
-    strong: Vec<bool>,
+    /// Whether each pair is strong. A weak pair has no residual: its doubles
+    /// are constants of the others'.
+    pub strong: Vec<bool>,
     /// Per pair, its undressed blocks and SCF Fock blocks.
-    pairs: Vec<(PairBlocks, FockBlocks)>,
+    pub pairs: Vec<(PairBlocks, FockBlocks)>,
     /// Per LMO i, the diagonal pair's blocks in i's singles space.
-    singles: Vec<(PairBlocks, FockBlocks)>,
+    pub singles: Vec<(PairBlocks, FockBlocks)>,
     /// Per LMO i, `S^{i,k}` against LMO k's singles space, for every k of
     /// `singles[i]`'s occupied list, `n_i × n_k`.
-    between_singles: Vec<Vec<Vec<f64>>>,
+    pub between_singles: Vec<Vec<Vec<f64>>>,
     /// The singles' slabs, for the Coulomb part of the dressing.
-    slabs: Vec<SinglesSlab>,
-    /// Each strong pair's `(ia|jb)`; empty for a weak one.
-    exchange: Vec<Vec<f64>>,
-    /// `F_ii`, hartree.
-    fock_diagonal: Vec<f64>,
+    pub slabs: Vec<SinglesSlab>,
+    /// Each strong pair's `(ia|jb)`, [`PairBlocks::exchange`] of its blocks,
+    /// which [`Equations::pair_energy`] reads; empty for a weak one.
+    pub exchange: Vec<Vec<f64>>,
+    /// `F_ii`, hartree: the update's denominators alone.
+    pub fock_diagonal: Vec<f64>,
     /// The fitting functions of the molecule.
-    naux: usize,
-    f_cut: f64,
+    pub naux: usize,
+    /// An off-diagonal `G_kj` below this is skipped (`r2_fock::fock_term`),
+    /// hartree.
+    pub f_cut: f64,
+}
+
+/// What [`Equations::from_spaces`] is given of the pairs: their classes and
+/// every space, however they were chosen.
+#[derive(Clone, Debug)]
+pub struct Spaces<'a> {
+    /// The kept pairs `[i, j]`, `i ≤ j`, sorted, every diagonal one in.
+    pub pairs: Vec<[usize; 2]>,
+    /// Whether each is strong.
+    pub strong: Vec<bool>,
+    /// Pair to its fitting domain.
+    pub aux: &'a SparseMap,
+    /// Each pair's space. A weak pair's may be empty.
+    pub pair: Vec<Space>,
+    /// Each LMO's singles space.
+    pub single: Vec<Space>,
 }
 
 /// [`Equations::solve`]'s answer.
@@ -90,7 +140,8 @@ pub struct Solution {
 
 impl Equations {
     /// The equations of the classified `pairs`, from the fine pass's
-    /// integrals and `like`.
+    /// integrals and `like`: [`Equations::from_spaces`] in the pairs' PNOs
+    /// and each diagonal pair's [`singles_space`].
     ///
     /// # Errors
     ///
@@ -103,29 +154,67 @@ impl Equations {
         thresholds: &CcsdThresholds,
     ) -> Result<Equations> {
         let paos = &orbitals.paos;
-        let source = Source {
-            orbitals,
-            half: &pairs.transformed,
-            like,
-        };
-        let spaces = pairs
+        let pair = pairs
             .states
             .par_iter()
             .map(|s| Space::new(paos, s.domain.paos.clone(), s.q.clone()))
             .collect();
         let singles_cut = thresholds.singles_pno_scale * thresholds.mp2.t_cut_pno;
-        let single: Vec<Space> = pairs
+        let single = pairs
             .states
             .par_iter()
             .filter(|s| s.pair[0] == s.pair[1])
             .map(|s| singles_space(orbitals, s, singles_cut))
             .collect::<Result<_>>()?;
-        let bases = Bases::new(paos, pairs.domains.pairs.clone(), spaces, single);
+        Equations::from_spaces(
+            &Source {
+                metric: &orbitals.metric,
+                slabs: &pairs.transformed.slabs,
+                like,
+            },
+            paos,
+            &orbitals.lmos.fock,
+            Spaces {
+                pairs: pairs.domains.pairs.clone(),
+                strong: pairs.strong.clone(),
+                aux: &pairs.domains.pair_aux,
+                pair,
+                single,
+            },
+            thresholds.mp2.f_cut,
+        )
+    }
 
+    /// The equations in the given `spaces`, from the integrals of `source`,
+    /// `S̃` of `paos` and the LMOs' Fock matrix `fock` (`F_ij`, `n_lmo²`,
+    /// hartree). No threshold is read, and of `paos` neither the
+    /// coefficients nor `F̃`: each [`Space`] brings its own Fock block.
+    ///
+    /// # Errors
+    ///
+    /// A metric block that is not positive definite.
+    #[debug_requires(eq!(spaces.strong.len(), spaces.pairs.len()), "each pair has its class")]
+    #[debug_requires(eq!(spaces.aux.n_rows(), spaces.pairs.len()), "each pair has its fitting domain")]
+    #[debug_requires(eq!(fock.len(), spaces.single.len().pow(2)), "fock is n_lmo × n_lmo")]
+    #[debug_requires(eq!(source.slabs.len(), spaces.single.len()), "each LMO has its slab")]
+    pub fn from_spaces(
+        source: &Source<'_>,
+        paos: &Paos,
+        fock: &[f64],
+        spaces: Spaces<'_>,
+        f_cut: f64,
+    ) -> Result<Equations> {
+        let Spaces {
+            pairs,
+            strong,
+            aux,
+            pair,
+            single,
+        } = spaces;
+        let bases = Bases::new(paos, pairs, pair, single);
         let built = |p: usize, space: &Space| -> Result<(PairBlocks, FockBlocks)> {
-            let aux = pairs.domains.pair_aux.row(p);
-            let blocks = source.blocks(bases.pairs[p], space, &bases.occ[p], aux)?;
-            let fock = FockBlocks::scf(&blocks, space, &orbitals.lmos.fock);
+            let blocks = source.blocks(bases.pairs[p], space, &bases.occ[p], aux.row(p))?;
+            let fock = FockBlocks::scf(&blocks, space, fock);
             Ok((blocks, fock))
         };
         let blocks: Vec<_> = (0..bases.pairs.len())
@@ -150,21 +239,40 @@ impl Equations {
             .collect();
         let exchange = blocks
             .iter()
-            .zip(&pairs.strong)
+            .zip(&strong)
             .map(|((b, _), &strong)| if strong { b.exchange() } else { Vec::new() })
             .collect();
         Ok(Equations {
-            strong: pairs.strong.clone(),
+            strong,
             pairs: blocks,
             singles,
             between_singles,
-            slabs: singles_slabs(&source, &bases),
+            slabs: singles_slabs(source, &bases),
             exchange,
-            fock_diagonal: orbitals.fock_diagonal.clone(),
-            naux: orbitals.aux_atoms.len(),
-            f_cut: thresholds.mp2.f_cut,
+            fock_diagonal: fock.iter().step_by(bases.n_lmo + 1).copied().collect(),
+            naux: source.like.pao.shell_of.len(),
+            f_cut,
             bases,
         })
+    }
+
+    /// The singles `t1` of LMO i's interacting occupied list, each carried
+    /// into i's singles space by [`Equations::between_singles`]: `t_k^a` at
+    /// `a + n k`, k the position in the list. [`Bases::singles_in_pair`]'s
+    /// twin.
+    #[must_use]
+    pub fn singles_in_single(&self, i: usize, t1: &[Vec<f64>]) -> Vec<f64> {
+        let (blocks, _) = &self.singles[i];
+        let n = blocks.n;
+        blocks
+            .occ
+            .iter()
+            .zip(&self.between_singles[i])
+            .flat_map(|(&k, s)| {
+                let m = t1[k].len();
+                matmul(s, (n, m), false, &t1[k], (m, 1), false)
+            })
+            .collect()
     }
 
     /// Both residuals at `t`: [`Amplitudes`]' shape, a weak pair's empty.
@@ -230,18 +338,9 @@ impl Equations {
             .par_iter()
             .enumerate()
             .map(|(i, (blocks, fock))| {
-                let n = blocks.n;
-                let here: Vec<f64> = blocks
-                    .occ
-                    .iter()
-                    .zip(&self.between_singles[i])
-                    .flat_map(|(&k, s)| {
-                        let m = t.t1[k].len();
-                        matmul(s, (n, m), false, &t.t1[k], (m, 1), false)
-                    })
-                    .collect();
+                let here = self.singles_in_single(i, &t.t1);
                 let (_, f) = dress(blocks, fock, &here, &x);
-                r1::singles_residual(bases, i, &singles, &f.vo[..n])
+                r1::singles_residual(bases, i, &singles, &f.vo[..blocks.n])
             })
             .collect();
         Amplitudes { t1, t2 }
@@ -264,14 +363,19 @@ impl Equations {
         if i == j { energy } else { 2.0 * energy }
     }
 
-    /// The strong pairs' energies summed, hartree.
-    fn energy(&self, t: &Amplitudes) -> f64 {
+    /// The strong pairs' energies summed, `E_CCSD`, hartree.
+    #[must_use]
+    pub fn energy(&self, t: &Amplitudes) -> f64 {
         (0..self.strong.len()).map(|p| self.pair_energy(p, t)).sum()
     }
 
-    /// `t` after one Jacobi update against `r`: each element over the
-    /// diagonal of its Fock blocks.
-    fn updated(&self, t: &Amplitudes, r: &Amplitudes) -> Amplitudes {
+    /// `t` after one Jacobi update against `r`: `t − r / Δ` with
+    /// `Δ = f_aa − F_ii` for the singles and `f_aa + f_bb − F_ii − F_jj` for
+    /// the doubles, the diagonals of the spaces' Fock blocks. A pair whose
+    /// residual is empty, as [`Equations::residual`] leaves a weak one's, is
+    /// unchanged.
+    #[must_use]
+    pub fn updated(&self, t: &Amplitudes, r: &Amplitudes) -> Amplitudes {
         let mut next = t.clone();
         let diagonal = |space: &Space| -> Vec<f64> {
             space
@@ -301,23 +405,24 @@ impl Equations {
     }
 
     /// The amplitudes from `start`: Jacobi updates with DIIS over the
-    /// singles and the strong pairs' doubles, until the residual's norm is
-    /// at most 1e-9 and the energy's last change at most 1e-10 Eh.
+    /// singles and the strong pairs' doubles, until both of `solver`'s
+    /// tolerances are met. No energy change is known before the first
+    /// update, so a finite [`Solver::energy`] takes at least one.
     ///
     /// # Errors
     ///
-    /// [`Error::max_iterations_exceeded`] after 60 updates.
-    pub fn solve(&self, start: Amplitudes) -> Result<Solution> {
+    /// [`Error::max_iterations_exceeded`] after `solver`'s updates.
+    pub fn solve(&self, start: Amplitudes, solver: &Solver) -> Result<Solution> {
         let mut t = start;
         let mut energy = self.energy(&t);
         let mut change = f64::INFINITY;
         let mut history = Vec::new();
         let n_lmo = self.bases.n_lmo;
-        for iterations in 0..MAX_ITERATIONS {
+        for iterations in 0..solver.max_iterations {
             let r = self.residual(&t);
             let square = |r: &[Vec<f64>]| r.iter().flatten().map(|x| x * x).sum::<f64>();
             let residual = (square(&r.t1) + square(&r.t2)).sqrt();
-            if residual <= RESIDUAL_TOLERANCE && change <= ENERGY_TOLERANCE {
+            if residual <= solver.residual && change <= solver.energy {
                 return Ok(Solution {
                     amplitudes: t,
                     iterations,
@@ -345,7 +450,8 @@ impl Equations {
             change = (energy - last).abs();
         }
         Err(Error::max_iterations_exceeded(format!(
-            "the DLPNO-CCSD residual is above {RESIDUAL_TOLERANCE:e} after {MAX_ITERATIONS} updates"
+            "the DLPNO-CCSD residual is above {:e} after {} updates",
+            solver.residual, solver.max_iterations
         )))
     }
 }
@@ -490,6 +596,33 @@ pub fn dlpno_ccsd(molecule: &TestMolecule, thresholds: &CcsdThresholds) -> Resul
 ///
 /// As [`dlpno_ccsd`], past the orbitals.
 pub fn correlate(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Energy> {
+    Ok(converge(orbitals, thresholds)?.energy)
+}
+
+/// [`converge`]'s energy and the state it ends in: what a gradient or a
+/// triples correction starts from.
+#[derive(Clone, Debug)]
+pub struct Converged {
+    /// The energy and its parts.
+    pub energy: Energy,
+    /// The classified pairs, their domains and `(i μ̃|K)`.
+    pub pairs: Pairs,
+    /// `(μ̃ ν̃|K)` and `(i j|K)`.
+    pub like: PairIntegrals,
+    /// The spaces, the overlaps and every pair's blocks.
+    pub equations: Equations,
+    /// The converged amplitudes, a weak pair's its semicanonical ones.
+    pub amplitudes: Amplitudes,
+}
+
+/// [`correlate`] with its state, at [`Solver::default`]'s tolerances;
+/// [`Equations::solve`] from [`Converged::amplitudes`] goes on to tighter
+/// ones.
+///
+/// # Errors
+///
+/// As [`correlate`].
+pub fn converge(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Converged> {
     let made = &orbitals.timings;
     let mut timings = Timings {
         scf: made.scf,
@@ -511,7 +644,6 @@ pub fn correlate(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Ene
         ..Storage::default()
     };
     let equations = Equations::new(orbitals, &pairs, &like, thresholds)?;
-    drop(like);
     timings.blocks = lap();
     let start = Amplitudes {
         t1: equations
@@ -524,7 +656,7 @@ pub fn correlate(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Ene
             .map(|p| pairs.amplitudes(orbitals, p))
             .collect(),
     };
-    let solution = equations.solve(start)?;
+    let solution = equations.solve(start, &Solver::default())?;
     timings.iterations = lap();
     for (blocks, _) in equations.pairs.iter().chain(&equations.singles) {
         let [of, metric] = blocks.stored();
@@ -554,7 +686,7 @@ pub fn correlate(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Ene
         .collect();
     let mean = |sizes: &[usize]| sizes.iter().sum::<usize>() as f64 / sizes.len().max(1) as f64;
     let sizes = |f: &dyn Fn(usize) -> usize| (0..kept.len()).map(f).collect::<Vec<_>>();
-    Ok(Energy {
+    let energy = Energy {
         e_strong: kept.iter().filter(|p| p.strong).map(|p| p.energy).sum(),
         e_weak: pairs.e_weak(),
         delta_e_pno: pairs.delta_e_pno(),
@@ -577,5 +709,12 @@ pub fn correlate(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Ene
         residual: solution.residual,
         timings,
         storage,
+    };
+    Ok(Converged {
+        energy,
+        pairs,
+        like,
+        equations,
+        amplitudes: solution.amplitudes,
     })
 }

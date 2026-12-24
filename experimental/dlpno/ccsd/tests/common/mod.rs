@@ -148,8 +148,8 @@ impl Case {
 
     pub fn source(&self) -> Source<'_> {
         Source {
-            orbitals: &self.orbitals,
-            half: &self.pairs.transformed,
+            metric: &self.orbitals.metric,
+            slabs: &self.pairs.transformed.slabs,
             like: &self.like,
         }
     }
