@@ -70,8 +70,8 @@ use crate::common::fd;
 use crate::nevpt2_pc_cubic_product_device::{lwork, pc_point};
 use crate::nevpt2_qd_sc_cubic_product_device::{PHI_STEP, WEIGHTS, line, point, w};
 use crate::nevpt2_sc_cubic_product_device::{
-    BAR, BATCH, GUARD, NAMES, Point, download, functional, key, largest, ledger, multipliers, set,
-    upload, worst,
+    BAR, BATCH, GUARD, NAMES, Point, dot, download, functional, key, largest, ledger, multipliers,
+    set, upload, worst,
 };
 
 const TEST: &str = "nevpt2_qd_pc_cubic_product_device";
@@ -89,13 +89,13 @@ const TAKEN: fd::Taken = fd::Taken {
 /// this one, a mode of a ket's class crosses it within 2⁻¹⁰ along a line;
 /// here every ket's dropped counts hold to 2⁻¹⁰ along both, past the
 /// ladder's 4h.
-const FLOOR: f64 = 5e-3;
+pub(crate) const FLOOR: f64 = 5e-3;
 /// Each lift against the Hessian's, absolute: both relative to S's largest
 /// eigenvalue.
 const LIFTS: f64 = 1e-12;
 
 /// The SC-QD case's point with the PC case's orbital energies.
-fn qd_pc_point() -> Point {
+pub(crate) fn qd_pc_point() -> Point {
     let mut p = point();
     p.h = pc_point().h;
     p
@@ -103,7 +103,7 @@ fn qd_pc_point() -> Point {
 
 /// What one evaluation asks for.
 #[derive(Clone, Copy, PartialEq)]
-enum Ask {
+pub(crate) enum Ask {
     /// The second line tangent.
     Cubic,
     /// The raw first tangent along the line.
@@ -113,15 +113,17 @@ enum Ask {
 }
 
 /// One evaluation: the five outputs, E\[W\] and Φ^SA, every ket's classes'
-/// dropped counts and the least kept, and the line's lifts (none for the
-/// first tangent).
-struct Eval {
-    outputs: [Vec<f64>; 5],
-    energy: f64,
-    phi: f64,
-    dropped: Vec<usize>,
-    kept: f64,
-    lifts: Option<PcQdLifts>,
+/// dropped counts and the least kept, the line's lifts (none for the
+/// first tangent), and p's line tangent, p̈ the cubic's and ṗ the first
+/// tangent's with Φ^SA's share (none for the Hessian's lifts).
+pub(crate) struct Eval {
+    pub(crate) outputs: [Vec<f64>; 5],
+    pub(crate) energy: f64,
+    pub(crate) phi: f64,
+    pub(crate) dropped: Vec<usize>,
+    pub(crate) kept: f64,
+    pub(crate) lifts: Option<PcQdLifts>,
+    pub(crate) p: Vec<f64>,
 }
 
 /// Each ket's classes with a solve, its dropped counts and the least kept
@@ -152,12 +154,18 @@ fn energy(elements: &[ClassEnergies], w: &[f64]) -> f64 {
     elements.iter().zip(w).map(|(e, w)| w * e.total).sum()
 }
 
-/// `ask` at `at` along `d`.
+/// `ask` at `at` and the weights `weights` along `d` and `w_dot`, the
+/// weight slot (the Hessian's lifts take none).
 #[allow(
     clippy::too_many_lines,
     reason = "the harness, then one of three calls"
 )]
-fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
+pub(crate) fn evaluate(
+    at: &Point,
+    d: &Point,
+    ask: Ask,
+    (weights, w_dot): (&[f64], Option<&[f64]>),
+) -> Eval {
     let heap = ledger();
     let budget = heap.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -203,7 +211,7 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
     let w = w();
     let integrals = (part(&h, 0, m2), part(&b, 0, bq));
     let (vectors, zp) = (part(&c, 0, ny), part(&z, 0, m2));
-    let line = (part(&hd, 0, m2), part(&bd, 0, bq), part(&cd, 0, ny), None);
+    let line = (part(&hd, 0, m2), part(&bd, 0, bq), part(&cd, 0, ny), w_dot);
     let len = product_len(&f, ny);
     let mut product = budget.device::<f64>(0, len);
     let mut info = budget.device::<i32>(0, 1);
@@ -221,14 +229,14 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
             let count = slabs.len();
             let pool = HeldPool::new(slabs.into_iter().map(|len| budget.heap(len)).collect());
             let ends = (&mut host, &mut host_info, &mut work[..], &pool);
-            let (elements, phi, lifts) = match ask {
+            let (elements, phi, lifts, p) = match ask {
                 Ask::Cubic => {
                     let got = qd_pc_cubic_product(
                         &gpu,
                         &f,
                         integrals,
                         (&mut sigma, strings),
-                        (&WEIGHTS, vectors),
+                        (weights, vectors),
                         (&w, zp),
                         (BATCH, FLOOR),
                         line,
@@ -238,7 +246,7 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
                         &mut info,
                     )
                     .unwrap();
-                    (got.adjoint.walked, got.phi, got.lifts)
+                    (got.adjoint.walked, got.phi, got.lifts, got.p_ddot)
                 }
                 _ => {
                     let none = part(&hd, 0, 0);
@@ -247,7 +255,7 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
                         &f,
                         integrals,
                         (&mut sigma, strings),
-                        (&WEIGHTS, vectors),
+                        (weights, vectors),
                         (&w, zp),
                         (BATCH, FLOOR, lwork),
                         (line.0, line.1, line.2, None),
@@ -258,13 +266,21 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
                         &mut info,
                     )
                     .unwrap();
-                    (got.adjoint.walked, got.phi, got.lifts.remove(0))
+                    (got.adjoint.walked, got.phi, got.lifts.remove(0), Vec::new())
                 }
             };
             assert_eq!(pool.free(), count, "every slab is back in the pool");
             let (dropped, kept) = walked(&elements);
             let all = download(&budget, stream, &part(&product, 0, len));
-            (all, energy(&elements, &w), phi, dropped, kept, Some(lifts))
+            (
+                all,
+                energy(&elements, &w),
+                phi,
+                dropped,
+                kept,
+                Some(lifts),
+                p,
+            )
         }
         Ask::Tangent => {
             let (ad, ap) =
@@ -287,18 +303,26 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
             // Each ket's base walks at the point, their bars dropped, as
             // the pair walk's second order reads them.
             let bases: RefCell<Option<Bases>> = RefCell::new(None);
+            // The roots' dm1 and their tangents, as the walks are handed them.
+            let own = |pairs: &[EnergyInputs<'_>]| -> Vec<Vec<f64>> {
+                (0..n)
+                    .map(|r| download(&budget, stream, &pairs[r * n + r].dm1))
+                    .collect()
+            };
+            let (gammas, gamma_dots) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
             let mut hvp_info = budget.device::<i32>(0, 1);
             let mut hvp_host_info = Some(budget.pinned::<i32>(0, 1));
-            let (base, _, _) = qd_adjoint_tangent(
+            let (base, _, p_dot) = qd_adjoint_tangent(
                 &gpu,
                 &f,
-                &WEIGHTS,
+                weights,
                 integrals,
                 strings,
                 &vectors,
-                (line.0, line.1, line.2, None),
+                line,
                 (
                     |qd, sets, lambda, transition, host, scratch| {
+                        *gammas.borrow_mut() = own(&qd.pairs());
                         let elements = pc_effective_hamiltonian_adjoint(
                             &gpu,
                             &counts,
@@ -418,6 +442,7 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
                         let (bases, store, _, _) = held.as_ref().unwrap();
                         let len = fb_core_gpu::device::DeviceSlice::len(store);
                         let (blocks, entries) = (along.blocks(), along.pairs());
+                        *gamma_dots.borrow_mut() = own(&entries);
                         pc_effective_hamiltonian_hvp(
                             &gpu,
                             &counts,
@@ -448,7 +473,8 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
                 let (_, _, dropped, kept) = held.as_ref().unwrap();
                 (dropped.clone(), *kept)
             };
-            // Φ^SA's adjoint onto E[W]'s and its tangent onto theirs.
+            // Φ^SA's adjoint onto E[W]'s and its tangent onto theirs, the
+            // weights moved with the rung, 𝒲's tangent by the same stencil.
             let mut w_act = budget.device::<f64>(0, a * a);
             let mut sink = budget.device::<f64>(0, m2);
             let phi = zc::adjoint(
@@ -456,18 +482,24 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
                 &f,
                 integrals,
                 (&mut sigma, strings),
-                (&WEIGHTS, vectors),
+                (weights, vectors),
                 zp,
                 (a0, a1, a2, &mut w_act),
                 (&mut host, &mut work),
                 &mut scratch,
             )
             .unwrap();
+            let w_now = download(&budget, stream, &part(&w_act, 0, a * a));
+            let mut w_tangent = vec![0.0; a * a];
             for (k, weight) in [(1.0, 2.0 / 3.0), (2.0, -1.0 / 12.0)] {
                 for sign in [1.0, -1.0] {
                     let s = sign * k * PHI_STEP;
                     let moved = at.moved(d, s);
                     let (bs, cs) = (up(&moved.b), up(&moved.c));
+                    let ws: Vec<f64> = match w_dot {
+                        Some(wd) => weights.iter().zip(wd).map(|(w, d)| w + s * d).collect(),
+                        None => weights.to_vec(),
+                    };
                     let zs: Vec<f64> = multipliers()
                         .iter()
                         .map(|x| sign * weight / PHI_STEP * x)
@@ -478,15 +510,21 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
                         &f,
                         (integrals.0, part(&bs, 0, bq)),
                         (&mut sigma, strings),
-                        (&WEIGHTS, part(&cs, 0, ny)),
+                        (&ws, part(&cs, 0, ny)),
                         part(&zs, 0, m2),
                         (&mut sink, &mut lt, &mut yt, &mut w_act),
                         (&mut host, &mut work),
                         &mut scratch,
                     )
                     .unwrap();
+                    let got = download(&budget, stream, &part(&w_act, 0, a * a));
+                    w_tangent.iter_mut().zip(got).for_each(|(t, x)| *t += x);
                 }
             }
+            let (gammas, gamma_dots) = (gammas.borrow(), gamma_dots.borrow());
+            let p: Vec<f64> = (0..n)
+                .map(|r| p_dot[r] + dot(&w_tangent, &gammas[r]) + dot(&w_now, &gamma_dots[r]))
+                .collect();
             source_tangent(
                 &gpu,
                 &f,
@@ -498,10 +536,10 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
             )
             .unwrap();
             let all = download(&budget, stream, &part(&product, 0, len));
-            (all, energy, phi, dropped, kept, None)
+            (all, energy, phi, dropped, kept, None, p)
         }
     };
-    let (all, energy, phi, dropped, kept, lifts) = got;
+    let (all, energy, phi, dropped, kept, lifts, p) = got;
     let mut from = 0;
     let outputs = [m2, bq, ny, m2, m2].map(|l| {
         from += l;
@@ -514,6 +552,7 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
         dropped,
         kept,
         lifts,
+        p,
     }
 }
 
@@ -538,7 +577,7 @@ fn check(k: usize) {
     let d = line(k, &at);
     let reference = fd::read(TEST, &TAKEN, &key(k));
     let started = Instant::now();
-    let got = evaluate(&at, &d, Ask::Cubic);
+    let got = evaluate(&at, &d, Ask::Cubic, (&WEIGHTS, None));
     eprintln!(
         "line {k}: the second line tangent in {:.2} s; dropped {:?}, kept {:.2e}",
         started.elapsed().as_secs_f64(),
@@ -564,8 +603,12 @@ fn check(k: usize) {
     // they share the path where every ċ_r is off the roots' span.
     let off = off_the_roots(&at, &d);
     let (own, hessian) = (
-        evaluate(&at, &off, Ask::Cubic).lifts.unwrap(),
-        evaluate(&at, &off, Ask::Hessian).lifts.unwrap(),
+        evaluate(&at, &off, Ask::Cubic, (&WEIGHTS, None))
+            .lifts
+            .unwrap(),
+        evaluate(&at, &off, Ask::Hessian, (&WEIGHTS, None))
+            .lifts
+            .unwrap(),
     );
     for (ket, (a, b)) in own.lifts.iter().zip(&hessian.lifts).enumerate() {
         for (c, (a, b)) in a.iter().zip(b).enumerate() {
@@ -614,7 +657,7 @@ fn writes_the_difference_references() {
     for k in 0..2 {
         let d = line(k, &at);
         let started = Instant::now();
-        let base = evaluate(&at, &d, Ask::Tangent);
+        let base = evaluate(&at, &d, Ask::Tangent, (&WEIGHTS, None));
         eprintln!(
             "line {k}: one first tangent in {:.2} s; dropped {:?}, kept {:.2e}",
             started.elapsed().as_secs_f64(),
@@ -622,7 +665,7 @@ fn writes_the_difference_references() {
             base.kept
         );
         let tangent = |s: f64| -> Vec<f64> {
-            let got = evaluate(&at.moved(&d, s), &d, Ask::Tangent);
+            let got = evaluate(&at.moved(&d, s), &d, Ask::Tangent, (&WEIGHTS, None));
             assert_eq!(
                 got.dropped, base.dropped,
                 "line {k}: the cut moved at s = {s:e}"
