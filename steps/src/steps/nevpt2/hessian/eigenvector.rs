@@ -2,8 +2,9 @@
 //! Hessian", "Steps"; `docs/nevpt2_cubic.md`, "Steps"):
 //! term (ii) of a QD state's Hessian, every coupling h_PQ through the
 //! gradient's coupling path one pair at a time and the closed forms on
-//! the host, and under [`EveryPair`] each state's gradient h_QQ through
-//! the same path. The step's spec is on
+//! the host, under [`PairRequest::every_pair`] each state's gradient h_QQ
+//! through the same path, and under [`PairRequest::coupling_pairs`] each
+//! pair's multipliers, adjoint and densities kept. The step's spec is on
 //! [`Nevpt2EigenvectorResponseStep`]'s page.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default:
@@ -12,9 +13,13 @@
 //! each in C order; and `nevpt2_eigenvector_response.json`, whose
 //! `state`, `contraction`, `perturbers` (where it is `"uniform"`), `eigenvalues`, `eigenvectors` (R, column Q at
 //! `Q n`), `dr`, `residuals`, `sum_rule`, `qd_gap` and `largest` a load
-//! reads, and under [`EveryPair`] `gradients`, every h_QQ, `n × 3 n_atom`
-//! in C order. A record of another state, contraction or perturber space, over another
-//! count of states or atoms, or of another request, is refused.
+//! reads, and under [`PairRequest::every_pair`] `gradients`, every h_QQ,
+//! `n × 3 n_atom` in C order. Under [`PairRequest::coupling_pairs`] the
+//! record says so, and each kept quantity is a file of its own,
+//! `nevpt2_pair_<name>.npy`, a pair's row after another in row order, C
+//! order, `<name>` a field of [`CouplingPair`]. A record of
+//! another state, contraction or perturber space, over another count of
+//! states or atoms, or of another request, is refused.
 
 mod files;
 mod pairs;
@@ -29,8 +34,8 @@ use fb_mcscf::gradient;
 use fb_mcscf::nevpt2::hessian::eigenvector_response;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 
-pub use files::Nevpt2EigenvectorResponseOutput;
 use files::Scalars;
+pub use files::{CouplingPair, Nevpt2EigenvectorResponseOutput};
 use pairs::{couplings, layout};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -64,7 +69,11 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    ([`fb_mcscf::nac::numerator`]), every h_PQ kept on the host in the
 ///    sign of the first pair's R (s_P s_Q, R_P's and R_Q's signs against
 ///    it, applied to each later pair's);
-/// 3. under [`EveryPair`], for each state Q in H_eff's order, h_QQ the
+///    and under [`PairRequest::coupling_pairs`] the pair's multipliers,
+///    the pass's adjoint and its densities kept on the host
+///    ([`Nevpt2EigenvectorResponseOutput::pair`]), the term (i) at W^PQ
+///    of `nevpt2_hessian_response`'s couplings reads;
+/// 3. under [`PairRequest::every_pair`], for each state Q in H_eff's order, h_QQ the
 ///    same way at W^Q = R_Q R_Qᵀ (the pair (Q, Q), its Z-vector at
 ///    `[casscf] response_tolerance`, the core on at tr W^Q = 1), plus the
 ///    nuclear repulsion's gradient: the QD gradient of state Q;
@@ -93,7 +102,7 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
     // `nevpt2_response` for the order alone: its table of divisions
     // refuses the QD Hessian before this step's pairs run (#4464).
     type Reads = (EriStep, CoreHamiltonianStep, CasscfStep, Nevpt2ResponseStep);
-    type Request = EveryPair;
+    type Request = PairRequest;
 
     fn slot(bus: &MainBus) -> &Slot<Nevpt2EigenvectorResponseOutput> {
         &bus.nevpt2_eigenvector_response
@@ -125,9 +134,11 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
         on.bytes(EriStep, device, pinned);
     }
 
-    /// On the heap term (ii), every pair's h_PQ, under [`EveryPair`]
-    /// every state's h_QQ, dR_P, H_eff's spectrum and the residuals, a
-    /// pair's then a state's. Its scratch on gpu0 (the `pairs` module's
+    /// On the heap term (ii), every pair's h_PQ, under
+    /// [`PairRequest::every_pair`] every state's h_QQ, dR_P, H_eff's
+    /// spectrum and the residuals, a pair's then a state's, and under
+    /// [`PairRequest::coupling_pairs`] each pair's kept quantities past
+    /// them. Its scratch on gpu0 (the `pairs` module's
     /// layout), the pass's manager tenants on every other GPU, the files'
     /// staging, the manager's lock and every GPU's.
     ///
@@ -159,11 +170,11 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
         step_files::declare_staging::<Self>(shared, budget);
         lock_eri_and_every_gpu(budget);
         let (n, k) = (shared.options::<CasscfStep>().nroots, 3 * d.n_atom);
-        let (pairs, states) = (
-            n * (n - 1) / 2,
-            n * usize::from(budget.request::<EveryPair>().0),
-        );
-        Ok(Nevpt2EigenvectorResponseOutput {
+        let request = budget.request::<PairRequest>();
+        let (pairs, states) = (n * (n - 1) / 2, n * usize::from(request.every_pair));
+        let kept = pairs * usize::from(request.coupling_pairs);
+        let lens = files::kept_lens(&shared.config, d)?;
+        let out = Nevpt2EigenvectorResponseOutput {
             term: budget.heap(k * k),
             couplings: budget.heap(pairs * k),
             dr: budget.heap(n * k),
@@ -171,18 +182,22 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
             eigenvalues: budget.heap(n),
             eigenvectors: budget.heap(n * n),
             residuals: budget.heap(pairs + states),
+            kept: lens.map(|len| budget.heap(kept * len)),
             scalars: Scalars {
                 state: state(&shared.config),
                 contraction,
                 perturbers: shared.options::<Nevpt2Step>().perturbers,
+                coupling_pairs: request.coupling_pairs,
                 ..Scalars::default()
             },
-        })
+        };
+        step_files::check_kept::<Self>(&out, shared)?;
+        Ok(out)
     }
 
     /// The class doc's stages; its scopes `point`, `the pass's prelude`,
     /// with dynamic weights `the roots' Z-vectors`, `h_PQ` a pair, under
-    /// [`EveryPair`] `h_QQ` a state, and `term (ii)`.
+    /// [`PairRequest::every_pair`] `h_QQ` a state, and `term (ii)`.
     ///
     /// # Errors
     /// `InvalidConfig` with no `[eri]`; the preludes', each pair's solve's
@@ -254,26 +269,33 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
 }
 
 /// What a reader asks of `nevpt2_eigenvector_response`
-/// (`docs/nevpt2_cubic.md`, "Steps"): with `true` every state's
-/// gradient h_QQ beside every pair's h_PQ, the full h_A eq. qd3 reads
-/// ([`Nevpt2EigenvectorResponseOutput::gradients`]). Folded by union;
-/// absent, the step is as without a reader.
+/// (`docs/nevpt2_cubic.md`, "Steps", "A QD state"), each part folded by
+/// union; absent, the step is as without a reader, bytes and files
+/// included.
 ///
 /// ```
 /// use fb_core_gpu::flow::Request;
-/// use fb_steps::EveryPair;
+/// use fb_steps::PairRequest;
 ///
-/// let mut folded = EveryPair::default();
-/// folded.fold(EveryPair(true));
-/// folded.fold(EveryPair(false));
-/// assert_eq!(folded, EveryPair(true));
+/// let mut folded = PairRequest::default();
+/// folded.fold(PairRequest { every_pair: true, coupling_pairs: false });
+/// folded.fold(PairRequest { every_pair: false, coupling_pairs: true });
+/// assert_eq!(folded, PairRequest { every_pair: true, coupling_pairs: true });
 /// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct EveryPair(pub bool);
+pub struct PairRequest {
+    /// Every state's gradient h_QQ beside every pair's h_PQ, the full h_A
+    /// eq. qd3 reads ([`Nevpt2EigenvectorResponseOutput::gradients`]).
+    pub every_pair: bool,
+    /// Each pair's multipliers, adjoint and densities, which h^AB_PQ's
+    /// term (i) at W^PQ reads ([`Nevpt2EigenvectorResponseOutput::pair`]).
+    pub coupling_pairs: bool,
+}
 
-impl fb_core_gpu::flow::Request for EveryPair {
+impl fb_core_gpu::flow::Request for PairRequest {
     fn fold(&mut self, other: Self) {
-        self.0 |= other.0;
+        self.every_pair |= other.every_pair;
+        self.coupling_pairs |= other.coupling_pairs;
     }
 }
 
@@ -305,7 +327,7 @@ impl Entry for Nevpt2EigenvectorResponseStep {
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2EigenvectorResponseOutput>> {
         let n = config.options::<CasscfStep>().nroots;
-        files::files(dims, n * n.saturating_sub(1) / 2)
+        files::files(config, dims, n * n.saturating_sub(1) / 2)
     }
 
     fn lines(out: &Nevpt2EigenvectorResponseOutput, _: &Shared) -> Vec<String> {

@@ -116,8 +116,9 @@ pub(super) fn layout(
 /// ([`multipliers`]), the pass ([`fb_mcscf::gradient::Tenants::with_adjoint`])
 /// and D and W down ([`passes::download`]), and h_PQ on the host pool
 /// ([`fb_mcscf::nac::numerator`]), every pair in the sign of the one R;
+/// and where `out` keeps them its multipliers, adjoint and densities;
 /// then where `out` holds the states' gradients
-/// ([`EveryPair`](super::EveryPair)) each state Q's the same way at the
+/// ([`PairRequest::every_pair`](super::PairRequest::every_pair)) each state Q's the same way at the
 /// pair (Q, Q), W^Q, plus the nuclear repulsion's gradient; H_eff's
 /// spectrum and each solve's residual into `out`.
 ///
@@ -377,6 +378,9 @@ pub(super) fn couplings(
                     h_pq.iter_mut().zip(nuclear).for_each(|(h, v)| *h += v);
                 }
                 out.residuals[at_pair] = got.residual;
+                let multipliers = [&h_zo[..], &h_zc[..], &zc[..], &pairs[..], &theta[..]];
+                let adjoint = [&h_bar[..], &lambda[..], &x[..], &densities[..]];
+                out.keep(at_pair, multipliers, adjoint, [&three_center, &w_pq]);
                 drop(label);
             }
             Ok(())

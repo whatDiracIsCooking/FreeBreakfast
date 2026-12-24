@@ -141,6 +141,21 @@ fn h2nb_with_its_sa2_casscf_holds() {
     holds("h2nb_sto3g_sa2");
 }
 
+/// The skew formaldehyde's SA-3 CAS(4e,3o) at weights (0.5, 0.3, 0.2),
+/// `fb-mcscf`'s QD cubic point. A slow case: only
+/// `qd_nevpt2_coupling_pairs_device.rs`'s slow case reads it;
+/// `the_skew_formaldehyde_with_its_sa3_casscf_holds` is its fast
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_weighted_skew_formaldehyde_holds() {
+    if common::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    holds("h2co_skew_ccpvdz_sa3_weighted");
+}
+
 /// The ammonium cation, `gradient.json`'s.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

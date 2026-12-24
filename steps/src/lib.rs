@@ -168,7 +168,7 @@ pub use steps::nevpt2::cubic::skeleton::{Nevpt2CubicSkeletonOutput, Nevpt2CubicS
 #[cfg(feature = "test-support")]
 pub use steps::nevpt2::hessian::WEIGHT_SLOT_OFF;
 pub use steps::nevpt2::hessian::eigenvector::{
-    EveryPair, Nevpt2EigenvectorResponseOutput, Nevpt2EigenvectorResponseStep,
+    CouplingPair, Nevpt2EigenvectorResponseOutput, Nevpt2EigenvectorResponseStep, PairRequest,
 };
 pub use steps::nevpt2::hessian::files::Report as Nevpt2HessianReport;
 pub use steps::nevpt2::hessian::response::{
