@@ -3192,6 +3192,101 @@ pub fn phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     .map(drop)
 }
 
+/// The `(device, host end, host work)` doubles [`qd_phi_tangent`] takes
+/// over `roots` roots of the sigma `sigma` lays out: [`phi_tangent`]'s
+/// held head over every root's determinants beside
+/// [`zc::adjoint_scratch`]'s at the roots.
+///
+/// ```
+/// use fb_ci::sigma::SigmaSpans;
+/// use fb_ci::strings::StringSet;
+/// use fb_core_gpu::budget::Layout;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mcscf::nevpt2::hessian_product::{phi_tangent_scratch, qd_phi_tangent_scratch};
+/// use fb_mcscf::nevpt2::integrals::Counts;
+///
+/// let set = StringSet::new(4, 2).unwrap();
+/// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
+/// assert_eq!(qd_phi_tangent_scratch(&f, &sigma, 1), phi_tangent_scratch(&f, &sigma));
+/// assert!(qd_phi_tangent_scratch(&f, &sigma, 3).0 > phi_tangent_scratch(&f, &sigma).0);
+/// ```
+#[must_use]
+pub fn qd_phi_tangent_scratch(
+    f: &Functional,
+    sigma: &SigmaSpans,
+    roots: usize,
+) -> (usize, usize, usize) {
+    let (device, host, work) = zc::adjoint_scratch(f, roots, sigma);
+    let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
+    (phi_held(f, roots * n_det) + device, host, work)
+}
+
+/// Φ^SA's share of the QD product at fixed weights (the module's "The QD
+/// product"): [`phi_tangent`] at `weights` over the roots `vectors`, each
+/// root's `n_det` side by side, each direction's u every root's (`k n
+/// n_det`, raw), added onto direction k's Λ̇ and ẏ in `product`; returns
+/// each direction's 𝒲̇ (`k n_act²`, [`zc::adjoint`]'s layout). `scratch`,
+/// the host end and `work` hold [`qd_phi_tangent_scratch`]'s.
+///
+/// # Errors
+/// [`phi_tangent`]'s.
+///
+/// # Panics
+/// [`phi_tangent`]'s.
+#[debug_requires(eq!(f.frozen, 0), "the product is all-electron")]
+#[debug_requires(
+    eq!(h_mo.len(), f.n_mo() * f.n_mo()) && eq!(z.len(), f.n_mo() * f.n_mo()),
+    "h and z are n_mo²"
+)]
+#[debug_requires(
+    eq!(b_mo.len(), f.counts.aux * f.n_mo() * f.n_mo()),
+    "B is n_aux n_mo²"
+)]
+#[debug_requires(
+    le!(1, weights.len()) && eq!(vectors.len() % weights.len(), 0),
+    "every root is one length"
+)]
+#[debug_requires(
+    eq!(directions.0.len() % b_mo.len(), 0)
+        && eq!(directions.1.len() * b_mo.len(), directions.0.len() * vectors.len()),
+    "Ḃ and u are whole directions"
+)]
+#[debug_requires(
+    eq!(product.0.len(), directions.0.len()) && eq!(product.1.len(), directions.1.len()),
+    "Λ̇ and ẏ are a direction's each"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "zc::adjoint's, the directions and the product"
+)]
+#[track_caller]
+pub fn qd_phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    (weights, vectors): (&[f64], Part<'_, f64>),
+    z: Part<'_, f64>,
+    directions: (Part<'_, f64>, Part<'_, f64>),
+    product: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (host, work): (&mut Option<H>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Vec<f64>> {
+    phi_tangent_at(
+        gpu,
+        f,
+        (h_mo, b_mo),
+        (sigma, strings),
+        (weights, vectors),
+        z,
+        (directions.0, directions.1, None),
+        product,
+        (host, work),
+        scratch,
+    )
+}
+
 /// [`phi_tangent`] over a state average (the module's "The QD product"):
 /// Φ^SA's share at `weights` over the roots `vectors`, stacked root r at
 /// `r n_det`, each direction's u every root's (`k n n_det`) and, with a
