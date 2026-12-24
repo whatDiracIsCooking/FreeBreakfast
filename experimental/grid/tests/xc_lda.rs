@@ -144,7 +144,7 @@ fn second_golden() -> Vec<(Functional, f64, f64)> {
 }
 
 fn eval2(functional: Functional, rho: f64) -> (Xc, Xc2) {
-    functional.eval2(rho, 0.0).expect("an LDA is written")
+    functional.eval2(rho, 0.0)
 }
 
 /// [`GOLDEN_REL`], for the same reason: VWN's `v2rho2` is a sum of

@@ -30,8 +30,6 @@
 //! `∇ρ·∇δρ` and `δρ`, is no larger than `σ²` and `σρ`, and the energies
 //! `v2sigma2 σ²` and `v2rhosigma σρ` are of the order of `e`, below 1e-102.
 
-use fb_core::error_handling::Result;
-
 /// Becke 88 exchange, over Slater.
 pub mod b88;
 
@@ -187,14 +185,8 @@ impl Functional {
 
     /// [`Functional::eval`]'s value and the second partials, at the same
     /// `rho` and `sigma`; zeros at `rho <= 0`.
-    ///
-    /// # Errors
-    ///
-    /// [`Unsupported`](fb_core::error_handling::ErrorKind::Unsupported),
-    /// naming the part, for a functional whose second partials are not
-    /// written: [`Functional::B88`], [`Functional::Lyp`] and [`Functional::B3lyp`].
-    pub fn eval2(self, rho: f64, sigma: f64) -> Result<(Xc, Xc2)> {
-        Ok(match self {
+    pub fn eval2(self, rho: f64, sigma: f64) -> (Xc, Xc2) {
+        match self {
             Functional::Slater => lda::slater_d2(rho),
             Functional::Vwn5 => lda::vwn5_d2(rho),
             Functional::Pw92 => lda::pw92_d2(rho),
@@ -207,16 +199,16 @@ impl Functional {
                 (1.0, pbe::exchange_d2(rho, sigma)),
                 (1.0, pbe::correlation_d2(rho, sigma)),
             ]),
-            Functional::B88 => b88::exchange_d2(rho, sigma)?,
-            Functional::Lyp => lyp::correlation_d2(rho, sigma)?,
+            Functional::B88 => b88::exchange_d2(rho, sigma),
+            Functional::Lyp => lyp::correlation_d2(rho, sigma),
             Functional::VwnRpa => lda::vwn_rpa_d2(rho),
             Functional::B3lyp => weighted([
                 (0.08, lda::slater_d2(rho)),
-                (0.72, b88::exchange_d2(rho, sigma)?),
+                (0.72, b88::exchange_d2(rho, sigma)),
                 (0.19, lda::vwn_rpa_d2(rho)),
-                (0.81, lyp::correlation_d2(rho, sigma)?),
+                (0.81, lyp::correlation_d2(rho, sigma)),
             ]),
-        })
+        }
     }
 
     /// The fraction `x` of exact exchange the functional is used with, the
