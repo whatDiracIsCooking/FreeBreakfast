@@ -18,7 +18,10 @@
 //! too; [`pcg`], the lockstep preconditioned conjugate gradient on gpu0
 //! over a block of right-hand sides, likewise; and [`LinearOperator`],
 //! the product an iterative solver on gpu0 is handed, which a closure of
-//! its signature already is.
+//! its signature already is; and [`symmetric`], the symmetric matrix
+//! functions over the guard's eigensolver, the inverse square root with
+//! its floor-or-drop [`Cut`](symmetric::Cut), Löwdin's orthonormalization
+//! and the generalized eigenproblem, likewise.
 //!
 //! Forked: [`inverse_sqrt`] from `cpp-final:src/recipes/orthogonalize`,
 //! [`mirror_triangle`] from `cpp-final:src/recipes/symmetrize`, and
@@ -56,6 +59,7 @@ pub mod harmonic;
 mod launch;
 mod operator;
 pub mod pcg;
+pub mod symmetric;
 
 pub use bindings::*;
 pub use launch::{

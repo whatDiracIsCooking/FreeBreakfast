@@ -20,3 +20,4 @@ mod launch;
 mod linear_operator;
 mod orient_columns;
 mod pcg_flexible;
+mod symmetric;

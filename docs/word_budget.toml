@@ -16,7 +16,7 @@
 "crates.md" = 1100
 "crates/basis.md" = 300
 "crates/cc.md" = 400
-"crates/core.md" = 548
+"crates/core.md" = 581
 "crates/integrals.md" = 300
 "crates/mcscf.md" = 200
 "crates/mp2.md" = 200
