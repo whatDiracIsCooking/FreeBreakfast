@@ -396,7 +396,7 @@ and nothing beside them.
 | `cds` | SMD's cavity-dispersion-solvent-structure term, and the SMD total energy | #5922 |
 | | 6.1e-18 Eh of PySCF's term on the three molecules, 7.7e-13 on gly5 | |
 | `cds_gradient` | The nuclear gradient of `cds` | #5923 |
-| | not built: #5923 | |
+| | 3.1e-11 of the difference, 8.1e-17 of PySCF, on the three molecules (hartree/bohr) | |
 | `frame` | The Lebedev directions under a rotation, and the energy's spread over orientations | #5924 |
 | | not built: #5924 | |
 
@@ -1292,7 +1292,42 @@ bar.
 
 ### `cds_gradient`
 
-Not built: #5923.
+`free_energy_gradient(molecule, &smd::Solvent) -> Result<Vec<f64>>`,
+`3 natoms` values in hartree/bohr. An exposed region changes only as its
+boundary moves, so no vertex is differentiated: with neighbour J's circle on
+sphere K at the angle `acos c` about the unit vector `u` to it, `d` away,
+and `φ` over that circle's exposed arcs,
+
+```text
+∂Ω_K/∂R_J = u (1/r_K − c/d) ∫dφ − (√(1 − c²)/d) ∫ (e₁ cos φ + e₂ sin φ) dφ
+```
+
+and K takes the negative of the sum. The tensions' slopes, in the bond
+lengths, come with the tensions from `cds`.
+
+`tests/cds_gradient.rs`, against `reference/cds_gradient.py` (8.1 s; the
+test is 5.7 s in debug), in both solvents:
+
+| Check | Bar, hartree/bohr | Largest seen |
+|-------|-------------------|--------------|
+| (a) the five-point difference of `G_CDS` at 1e-3 bohr, the three molecules | 1e-7 | 3.1e-11 |
+| `get_cds_legacy`'s derivative: the three molecules; gly5; `cds`' clusters | 1e-7 | 8.1e-17; 2.3e-11; 2.6e-10 |
+| with `solvent_gradient` on `smd`'s surface, `SMD.grad` at a fixed density | 1e-7 | 3.6e-15 |
+| translation; a quarter turn | 1e-11; 1e-10 | 1.2e-19; 3.3e-19 |
+
+The clusters' distance is the routine's own: its gradient takes one switch
+width, nitrogen's inner one, as a single-precision 0.30 where its energy has
+the double. Where nitrogen's term is zero (toluene, `α = 0`) they agree to
+2.3e-16.
+
+The largest component is 4.7e-4, 9.2e-4 and 4.5e-4 hartree/bohr in water
+(water, formaldehyde, H2S), 6 to 8 % of `G`'s.
+
+**The gradient jumps where two accessible spheres first touch**: a cap opens
+at a finite rate, `∂Ω/∂d = 2π (1/r_K − 1/d)` at `d = r_K + r_J`. It is
+PySCF's as well: two carbons in water go from 0 to 1.4e-3 hartree/bohr at
+4.2 Å. An optimization that carries a contact across that distance meets a
+kink in the energy, and `G_CDS` has no Hessian there.
 
 ### `frame`
 

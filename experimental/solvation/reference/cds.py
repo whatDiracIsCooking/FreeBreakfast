@@ -110,6 +110,12 @@ def cluster(rng, size: int) -> list:
     return atoms
 
 
+def gly5():
+    rows = [line.split() for line in GLY5.read_text().splitlines()[2:] if line.strip()]
+    atoms = [(row[0], [float(x) for x in row[1:4]]) for row in rows]
+    return bare(atoms, "angstrom")
+
+
 def main() -> int:
     start = time.perf_counter()
     molecules = {}
@@ -131,9 +137,7 @@ def main() -> int:
         print(f"cluster {i}: {len(atoms)} atoms", clusters[-1]["water"])
     common.write_json("cds/clusters.json", {"clusters": clusters})
 
-    rows = [line.split() for line in GLY5.read_text().splitlines()[2:] if line.strip()]
-    atoms = [(row[0], [float(x) for x in row[1:4]]) for row in rows]
-    common.write_json("cds/gly5.json", values(bare(atoms, "angstrom")))
+    common.write_json("cds/gly5.json", values(gly5()))
     print(f"cds.py: {time.perf_counter() - start:.1f} s")
     return 0
 
