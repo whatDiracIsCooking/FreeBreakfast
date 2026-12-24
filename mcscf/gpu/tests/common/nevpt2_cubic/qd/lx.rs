@@ -1,7 +1,7 @@
-//! The NEVPT2 cubic harness's L[W^P]_x at the unequal-weight QD point
+//! The NEVPT2 cubic harness's L[W^P]_x at the fixed-weight QD points
 //! (`docs/nevpt2_cubic.md`, "A QD state", term (i)'s Lagrangian), SC and
 //! PC, PC at [`PC_FLOOR`]: the gradient over the parameters x = (κ_nr,
-//! {ξ_r}, Θ, κ_oo) of
+//! {ξ_r}, Θ; θ; κ_oo) of
 //!
 //! ```text
 //! L = E_ρ + Z·g_SA + Σ_r 2 w_r z_r·(H − E_r) c_r + Σ_{r<s} p_sr ⟨c_s|H|c_r⟩
@@ -12,8 +12,9 @@
 //! sibling of `b.rs`'s `lagrangian_gradient`.
 //!
 //! **The rows** ([`n_param`]): κ_nr over `Pairs`' packed order, each root's
-//! full layout side by side, a row a rotating pair r < s, then κ_oo over
-//! `b::inactive_pairs`. Each orbital row is the packed ∂L/∂κ_pq (p > q)
+//! full layout side by side, a row a pair r < s (Θ_sr where the pair
+//! rotates, the equal-weight θ_sr where its weights are equal), then κ_oo
+//! over `b::inactive_pairs`. Each orbital row is the packed ∂L/∂κ_pq (p > q)
 //! along C′ e^K, each root's along ξ_r (c_r → c_r + ξ_r, ξ_r off every
 //! root: Q g_r, Q = 1 − Σ_s c_s c_sᵀ, g_r = ∂L/∂c_r over the roots taken
 //! apart), and the pair's along θ_sr, c_r → c_r + θ c_s, c_s → c_s − θ
@@ -75,15 +76,15 @@ const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -
 const REACH: f64 = 0.1;
 
 /// The rows' blocks: κ_nr's packed pairs, the roots' full layouts, the
-/// rotating pairs and κ_oo's pairs.
+/// pairs r < s (Θ or θ each) and κ_oo's pairs.
 pub fn blocks(p: &Point) -> [usize; 4] {
     let w = &p.water;
     let pairs = Pairs::new(w.n_mo, w.n_core, w.n_act).expect("the point's pairs");
-    let rotating = rotating_pairs(&p.weights).filter(|&r| r).count();
+    let nr = p.weights.len();
     [
         pairs.count(),
         p.roots.len(),
-        rotating,
+        nr * (nr - 1) / 2,
         inactive_pairs(w.n_mo, (w.n_core, w.n_act)).len(),
     ]
 }
@@ -112,15 +113,12 @@ pub fn moved_along(
     let mut k = kappa_of(&pairs, m, &v[..count]);
     let mut rest = v[count..].iter();
     let ci: Vec<f64> = rest.by_ref().take(len).copied().collect();
-    let mut rotates = rotating_pairs(&p.weights);
     let mut theta = vec![0.0; nr * nr];
     for r in 0..nr {
         for s in r + 1..nr {
-            if rotates.next() == Some(true) {
-                let x = *rest.next().expect("a row a rotating pair");
-                theta[s + nr * r] = x;
-                theta[r + nr * s] = -x;
-            }
+            let x = *rest.next().expect("a row a pair");
+            theta[s + nr * r] = x;
+            theta[r + nr * s] = -x;
         }
     }
     for (&(pp, q), x) in inactive_pairs(m, (w.n_core, w.n_act)).iter().zip(rest) {
@@ -665,7 +663,7 @@ impl Bufs {
             })
             .collect();
 
-        // The rows: κ_nr, each root's Q g_r, τ_sr a rotating pair, κ_oo.
+        // The rows: κ_nr, each root's Q g_r, τ_sr a pair, κ_oo.
         let mut out = vec![0.0; pairs.count()];
         for qq in 0..m {
             for pp in qq + 1..m {
@@ -685,12 +683,9 @@ impl Bufs {
             }
             out.extend(projected);
         }
-        let mut rotates = rotating_pairs(weights);
         for r in 0..nr {
             for s_ in r + 1..nr {
-                if rotates.next() == Some(true) {
-                    out.push(dot(root(s_), &g[r]) - dot(root(r), &g[s_]));
-                }
+                out.push(dot(root(s_), &g[r]) - dot(root(r), &g[s_]));
             }
         }
         out.extend((inactive_pairs(m, (nc, a)).iter()).map(|&(pp, qq)| orbital[pp + m * qq]));

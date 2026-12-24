@@ -74,10 +74,10 @@ pub(crate) const KS: [f64; 3] = [1.0, 2.0, 4.0];
 /// 2⁻¹⁷, a tenth of the least w `docs/measured/nevpt2_cubic.md` records,
 /// so N's quadratic in s (`docs/nevpt2_cubic.md`, "The bars") is what it
 /// reads.
-const DELTA: f64 = 1.0 / 131_072.0;
+pub(crate) const DELTA: f64 = 1.0 / 131_072.0;
 /// Check (a)'s coordinates' seeds: each the largest component of its
 /// seeded direction.
-const CHECK: [u64; 2] = [56_090, 56_091];
+pub(crate) const CHECK: [u64; 2] = [56_090, 56_091];
 /// A contraction's steps along v, each of L's terms' among them (E_cas,
 /// E_corr, Z, z, Θ ζ, z^c) and E_cas's ladder's next one: E_corr 2⁻¹⁵ and
 /// the rest 2⁻¹¹ (`qd_unequal_lx`'s), E_cas under SC 2⁻⁸ (next 2⁻⁹), under
@@ -197,7 +197,7 @@ pub(crate) fn coordinate_widths(p: &Point) -> Vec<(f64, usize)> {
 }
 
 /// The least SC width along each of `vs` at R₀ + `s e`.
-fn direction_widths(p: &Point, (s, e): (f64, &[f64]), vs: &[Vec<f64>]) -> Vec<f64> {
+pub(crate) fn direction_widths(p: &Point, (s, e): (f64, &[f64]), vs: &[Vec<f64>]) -> Vec<f64> {
     let (r, (c, roots)) = qd_b::displaced(p, (s, e));
     let mut at = vec![(c.clone(), roots.clone())];
     for v in vs {
@@ -219,14 +219,14 @@ fn direction_widths(p: &Point, (s, e): (f64, &[f64]), vs: &[Vec<f64>]) -> Vec<f6
 }
 
 /// The guard's bars by name.
-fn bars() -> Vec<(String, f64)> {
+pub(crate) fn bars() -> Vec<(String, f64)> {
     CONTRACTIONS
         .iter()
         .map(|c| (format!("directional_{}", key(*c)), GUARD))
         .collect()
 }
 
-fn named(all: &[(String, f64)]) -> Vec<(&str, f64)> {
+pub(crate) fn named(all: &[(String, f64)]) -> Vec<(&str, f64)> {
     all.iter().map(|(k, v)| (k.as_str(), *v)).collect()
 }
 
@@ -353,18 +353,18 @@ fn the_qd_unequal_b_guard_fails_on_a_changed_point() {
 
 /// One contraction's ladder over every coordinate: R(h), its bar, the
 /// ratios' range and count, and the components ten bars clear.
-struct Ladder {
-    value: Vec<f64>,
-    bar: Vec<f64>,
-    ratios: (f64, f64, usize),
-    visible: usize,
+pub(crate) struct Ladder {
+    pub(crate) value: Vec<f64>,
+    pub(crate) bar: Vec<f64>,
+    pub(crate) ratios: (f64, f64, usize),
+    pub(crate) visible: usize,
 }
 
 /// Check (a) at one coordinate and direction: ⟨b^A, v⟩, its bar, and the
 /// difference of L's terms along v, R(h) each, with its spread over the
 /// ladder in k and E_cas's over its steps along v (`g_next`, E_cas's at
 /// its next step).
-fn check_a(
+pub(crate) fn check_a(
     ladder: &Ladder,
     (x, n3): (usize, usize),
     v: &[f64],
