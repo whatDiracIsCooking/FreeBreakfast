@@ -1689,6 +1689,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_equal_couplings_device.rs`: `the_qd_equal_couplings_are_the_numerators`; representatives `the_qd_equal_couplings_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_equal_point_device.rs`: `the_qd_equal_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_qd_equal_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_equal_responses_device.rs`: `the_qd_equal_operator_is_the_hessian_and_the_solve_holds`; representatives `the_committed_qd_equal_responses_hold_and_the_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_qd_equal_share_device.rs`: `the_equal_points_share_is_symmetric_the_roots_response_at_one_hot_and_moves`; representatives `the_cp_columns_alone_are_the_responses_columns`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_equal_skeleton_device.rs`: `the_qd_equal_functionals_at_the_point_hold_the_guard`; representatives `the_qd_equal_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_equal_straight_device.rs`: `qd_equal_straight_thirds_are_the_difference_of_the_raw_hessian`; representatives `the_qd_equal_straight_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_equal_zc_device.rs`: `the_qd_equal_closed_form_at_the_point_is_the_lagrangians`; representatives `the_qd_equal_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.

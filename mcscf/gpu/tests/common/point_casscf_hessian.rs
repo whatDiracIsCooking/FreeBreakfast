@@ -56,7 +56,7 @@ const PARTS: [&str; 2] = ["exy", "response"];
 
 /// The host's first derivatives, built over the molecule's atoms as
 /// `fb-steps` builds them past its store's host cap.
-struct Built<'a, E>(&'a Shared<E>);
+pub(crate) struct Built<'a, E>(pub(crate) &'a Shared<E>);
 
 impl<E: Sync> FirstDerivatives for Built<'_, E> {
     fn metric_and_overlap(&self, m1: &mut [f64], s_x: &mut [f64]) {
