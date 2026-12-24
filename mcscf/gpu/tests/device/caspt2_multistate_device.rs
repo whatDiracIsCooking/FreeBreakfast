@@ -23,7 +23,7 @@
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Kind, Layout};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, fast_tests, part};
 use fb_mcscf::caspt2::multistate::{Results, Spans};
 use fb_mcscf::caspt2::state::Reference;
 use fb_mcscf::caspt2::{Options, Shift};
@@ -127,9 +127,14 @@ fn run(gpu: &GpuResources, raw: &Raw, form: (&[f64], Option<f64>)) -> Results {
 }
 
 /// The water's three cases at every form through the entry.
+///
+/// Slow ("Slow cases"): the gate runs every form at the LiH cases.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_every_form_matches_the_goldens() {
+    if fast_tests() {
+        return;
+    }
     every_form_matches_the_goldens(&CASES[..3]);
 }
 
