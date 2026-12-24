@@ -39,6 +39,18 @@
 //! the same product of two tensors twice, from four of `directional`'s
 //! derivatives and one solve; nothing is built for each coordinate.
 //!
+//! **The gradient between two densities** ([`jk_gradient_pair`]), each
+//! held fixed and neither symmetric, is the number `⟨A, J[B]⟩ − (x/2) ⟨A,
+//! K[B]⟩` differentiated: with `Σ_P tr(Aᵀ X_P B Y_P)` for `K`'s part,
+//!
+//! ```text
+//! Γ_P = A (C·B)_P + B (C·A)_P − (x/2) (Aᵀ C_P B + B C_P Aᵀ),
+//! ∂ = Σ_P,μν Γ_P,μν ∂(P|μν) + Σ_PQ Ω_PQ ∂(P|Q),   Ω_PQ = −½ Σ_μν Γ_P,μν C_Q,μν,
+//! ```
+//!
+//! `rhf_gradient`'s contractions, twice its two-electron term at
+//! `A = B = D`.
+//!
 //! **The size.** One tensor for `C`, one for `D C` (one a spin for a UHF), one for the coordinate
 //! at hand and `4 naux²` for the metric; nothing grows with `3N`.
 
@@ -48,6 +60,7 @@ use faer::{Accum, Mat, MatMut, Par};
 use fb_basis::BasisSet;
 use fb_core::primitives::lower_index;
 use fb_core::{eq, lt};
+use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use rayon::prelude::*;
 
@@ -57,7 +70,7 @@ use crate::rhf::{to_vec, view};
 use crate::rhf_gradient::{aux_slice, pair_weighted};
 use crate::rhf_hessian::add;
 use crate::three_center_derivative::derivative_into;
-use crate::three_center_gradient::atoms_of;
+use crate::three_center_gradient::{atoms_of, contract_gamma};
 
 /// `∂J[D]/∂R_x` and `∂K[D]/∂R_x`, each column-major `nao × nao` and
 /// symmetric.
@@ -184,6 +197,65 @@ pub fn second(
         add(k, other);
     }
     sum
+}
+
+/// The nuclear gradient of `⟨a, J[b]⟩ − (x/2) ⟨a, K[b]⟩ = Σ_μν a_μν (J[b] −
+/// (x/2) K[b])_μν`, `x` the fraction `exchange`, `J` and `K` the fitted
+/// ones ([`crate::jk::exchange`]'s `K` for a nonsymmetric `b`), at the two
+/// column-major `nao × nao` matrices held fixed, either of them
+/// nonsymmetric: `3N` values, `3 A + k`. At a fraction of 0 no exchange is
+/// built. `basis`, `aux` and `fit` are the geometry's, both sets placed on
+/// its atoms.
+#[debug_requires(eq!(fit.nao(), basis.nao_sphe() as usize), "basis is the fit's")]
+#[debug_requires(eq!(fit.naux(), aux.nao_sphe() as usize), "aux is the fit's")]
+#[debug_requires(eq!(aux.natoms(), basis.natoms()), "both sets are placed on the molecule")]
+#[debug_requires(eq!(a.len(), fit.nao() * fit.nao()), "a is nao × nao")]
+#[debug_requires(eq!(b.len(), fit.nao() * fit.nao()), "b is nao × nao")]
+#[must_use]
+pub fn jk_gradient_pair(
+    basis: &BasisSet,
+    aux: &BasisSet,
+    fit: &Fit,
+    a: &[f64],
+    b: &[f64],
+    exchange: f64,
+) -> Vec<f64> {
+    let (n, naux) = (fit.nao(), fit.naux());
+    let c = fit.fitting_coefficients();
+    let (by_a, by_b) = (pair_weighted(n, a), pair_weighted(n, b));
+    let npairs = by_a.len();
+    let coefficients = view(&c, naux, npairs);
+    let fitted = |packed: &[f64]| to_vec((coefficients * view(packed, npairs, 1)).as_ref());
+    let (fitted_a, fitted_b) = (fitted(&by_a), fitted(&by_b));
+    // Γ_P over the packed pairs, one task per fitting function.
+    let columns: Vec<Vec<f64>> = (0..naux)
+        .into_par_iter()
+        .map(|p| {
+            let pairs = by_a.iter().zip(&by_b);
+            let mut gamma: Vec<f64> = pairs
+                .map(|(a, b)| a * fitted_b[p] + b * fitted_a[p])
+                .collect();
+            if exchange != 0.0 {
+                let slice = aux_slice(n, naux, &c, p);
+                let (a, b, slice) = (view(a, n, n), view(b, n, n), view(&slice, n, n));
+                let sum = a.transpose() * slice * b + b * slice * a.transpose();
+                for (g, x) in gamma
+                    .iter_mut()
+                    .zip(pair_weighted(n, &to_vec(sum.as_ref())))
+                {
+                    *g -= 0.5 * exchange * x;
+                }
+            }
+            gamma
+        })
+        .collect();
+    let gamma: Vec<f64> = (0..npairs * naux)
+        .map(|at| columns[at % naux][at / naux])
+        .collect();
+    let omega = view(&gamma, naux, npairs) * coefficients.transpose() * -0.5;
+    let mut out = contract_gamma(basis, aux, &atoms_of(aux), &gamma).atoms;
+    add(&mut out, &metric_gradient(aux, &to_vec(omega.as_ref())));
+    out
 }
 
 /// `Uᵀ V + Vᵀ U` of two tensors in the tensor's layout, in a fitted

@@ -3,7 +3,9 @@
 //! difference of `jk::jk` with the fit rebuilt at each displaced geometry,
 //! and `½ tr(D ∂J)` and `−¼ tr(D ∂K)` against `rhf_gradient`'s Coulomb and
 //! exchange terms; and the second derivatives along two seeded random
-//! directions (#6519) against the difference of the first; on the three
+//! directions (#6519) against the difference of the first; the gradient
+//! between two different densities (#6522) against the difference of
+//! `⟨A, J[B]⟩` and `⟨A, K[B]⟩`, and at one density; on the three
 //! molecules. No reference file is read but
 //! the molecules.
 
@@ -15,10 +17,11 @@ mod two_electron_common;
 use std::time::Instant;
 
 use common::{STEP, displaced, distance, largest};
-use fb_host_scf::jk::{Fit, jk};
-use fb_host_scf::jk_derivative::{Derivative, JkDerivative, second};
-use rand::SeedableRng;
+use fb_host_scf::jk::{Fit, coulomb, exchange, jk};
+use fb_host_scf::jk_derivative::{Derivative, JkDerivative, jk_gradient_pair, second};
+use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
+use rayon::prelude::*;
 use three_center_common::{
     direction, displaced_along, dot, element_rounding, five_point, rounding, steepest, truncation,
 };
@@ -208,5 +211,93 @@ fn the_second_derivatives_match_the_difference_of_the_first() {
         }
         let pure = at(0.0);
         assert_eq!((&pure.j, pure.k), (&got.j, None), "{name}");
+    }
+}
+
+/// `⟨A, J[B]⟩ − (x/2) ⟨A, K[B]⟩` differentiated at a seeded symmetric `A`
+/// and a seeded nonsymmetric `B`, and with the two exchanged, against the
+/// five-point difference of the same number from `jk` over displaced
+/// geometries.
+///
+/// The bar is truncation plus rounding, as [`check_difference`]'s: `δ` is a
+/// contraction with a matrix of elements up to 1 and random signs, so
+/// `nao` times an element of J's or K's rounding ([`Sizes`], whose density
+/// is `A`, of `B`'s size).
+#[test]
+fn the_pair_gradient_matches_the_difference_of_the_contractions() {
+    for name in ["water", "formaldehyde", "h2s"] {
+        let case = case(name, 6522);
+        let n = case.fit.nao();
+        let mut rng = ChaCha8Rng::seed_from_u64(65220);
+        let symmetric = &case.density;
+        let transition: Vec<f64> = (0..n * n).map(|_| rng.random_range(-1.0..1.0)).collect();
+        let eta = element_rounding(&case.test, &case.basis, &case.aux);
+        let sizes = Sizes::new(&case);
+        for (label, a, b) in [
+            ("symmetric A", symmetric, &transition),
+            ("symmetric B", &transition, symmetric),
+        ] {
+            // `⟨A, J[B]⟩` and `⟨A, K[B]⟩`, over the coordinates.
+            let parts: Vec<Vec<f64>> = (0..3 * case.test.molecule.atoms().len())
+                .into_par_iter()
+                .map(|x| {
+                    five_point(STEP, |by| {
+                        let moved = displaced(&case.test, x, by);
+                        let (basis, aux) = (moved.basis().unwrap(), moved.aux().unwrap());
+                        let fit = Fit::new(&basis, &aux).unwrap();
+                        let half: Vec<f64> = (0..n * n)
+                            .map(|at| 0.5 * (b[at] + b[at % n * n + at / n]))
+                            .collect();
+                        vec![dot(a, &coulomb(&fit, &half)), dot(a, &exchange(&fit, b))]
+                    })
+                })
+                .collect();
+            for fraction in [0.0, 0.2, 1.0] {
+                let start = Instant::now();
+                let got = jk_gradient_pair(&case.basis, &case.aux, &case.fit, a, b, fraction);
+                let seconds = start.elapsed().as_secs_f64();
+                let want: Vec<f64> = parts
+                    .iter()
+                    .map(|part| part[0] - 0.5 * fraction * part[1])
+                    .collect();
+                let size = sizes.coulomb() + 0.5 * fraction * sizes.exchange();
+                let bar = truncation(STEP, largest(want.iter().copied()))
+                    + rounding(STEP, eta * n as f64 * size);
+                let error = distance(&got, &want);
+                println!(
+                    "{name:13} {label} x {fraction} max {:.2e}  worst {error:.2e}, bar {bar:.2e}  \
+                     {seconds:.3} s",
+                    largest(want)
+                );
+                assert!(error <= bar, "{name}, {label}, {fraction}: {error:e}");
+            }
+        }
+    }
+}
+
+/// At `A = B = D` it is twice `rhf_gradient`'s two-electron term, the
+/// gradient of `½ (⟨D, J[D]⟩ − (x/2) ⟨D, K[D]⟩)`, to 1e-12 of its largest
+/// element (the issue's bar).
+#[test]
+fn the_pair_gradient_of_one_density_is_the_gradients_term() {
+    const BAR: f64 = 1e-12;
+    for name in ["water", "formaldehyde", "h2s"] {
+        let Case {
+            test,
+            basis,
+            aux,
+            fit,
+            density,
+        } = &case(name, 65221);
+        for fraction in [0.0, 0.2, 1.0] {
+            let got = jk_gradient_pair(basis, aux, fit, density, density, fraction);
+            let half: Vec<f64> = got.iter().map(|g| 0.5 * g).collect();
+            let terms = gradient_terms(test, density, fraction);
+            let (coulomb, exchange) = terms.split_at(got.len());
+            let want: Vec<f64> = coulomb.iter().zip(exchange).map(|(j, k)| j + k).collect();
+            let error = distance(&half, &want) / largest(want);
+            println!("{name:13} x {fraction} {error:.1e}");
+            assert!(error <= BAR, "{name}, {fraction}: {error:e}");
+        }
     }
 }
