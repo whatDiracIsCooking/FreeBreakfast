@@ -42,7 +42,7 @@ use record::{RECORD, record, report, set_record};
 use tenants::{Body, layout, space};
 
 /// The state-specific CASPT2 (`[caspt2]`), the run's method over a
-/// `[casscf]` or a `[casci]` (`docs/caspt2.md`, "The two references"):
+/// `[casscf]` or a `[casci]` (`docs/caspt2.md`, "The four references"):
 /// `caspt2`, an all-GPU step that reaches the other GPUs through the
 /// [`EriManager`] alone, under its lock and every GPU's, the rest on gpu0
 /// (`docs/caspt2.md`, "Where it runs and what it holds"). It builds the
@@ -287,7 +287,7 @@ impl Step<MainBus> for Caspt2Step {
             }
             (Body::Multistate(body), Some(m)) => {
                 // A `[casci]`'s weights are equal (`docs/caspt2.md`, "The
-                // two references").
+                // four references").
                 match weights {
                     Some(w) => m.weights.copy_from_slice(w),
                     None => m.weights.fill(1.0 / roots as f64),
