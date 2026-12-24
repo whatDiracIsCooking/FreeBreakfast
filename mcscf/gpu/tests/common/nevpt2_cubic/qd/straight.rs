@@ -1,6 +1,6 @@
-//! N‴ along straight input lines at the unequal-weight QD point
-//! (`docs/nevpt2_cubic.md`, "The correlation energy's third derivative",
-//! eq. nabc's last term, "A QD state"), SC and PC: the symmetric trilinear
+//! N‴ along straight input lines at a fixed-weight QD point, unequal or
+//! equal (`docs/nevpt2_cubic.md`, "The correlation energy's third
+//! derivative", eq. nabc's last term, "A QD state"), SC and PC: the symmetric trilinear
 //! form of F = E^corr\[W^P\] + Φ^SA at the point's fixed z^c over the
 //! inputs I = (h_MO, B_MO, the roots), every root straight and raw, not
 //! normalized: E\[W\]'s raw CI vectors.
@@ -12,7 +12,8 @@
 //!   adjoint onto it by `zc::adjoint` at the weights; under SC each root's
 //!   own norms read off the builders on the way (`sc::transition_norms`).
 //! - **The lines** ([`lines`]): t_a = Σ_A a_A t_A over the point's
-//!   tangents (`Point::along`), ċ every root's as the tangents carry it.
+//!   tangents (`Point::along`), ċ every root's as the tangents carry it,
+//!   at equal weights the pairs' rotation θ among it.
 //! - **The third** ([`straight_third`]): the one-root's mixed third
 //!   central difference over I + α t_a + β t_b + γ t_c, the eight corners
 //!   at s = h, 2h and 4h, coincident corners taken once; R = D(h) + (D(h)

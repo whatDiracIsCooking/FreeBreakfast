@@ -68,7 +68,7 @@ const PREFIX: &str = "qd_unequal_";
 /// The steps are 2⁻ⁿ from n = 13, the water's PC step, down to n = 17.
 const FROM: (i32, i32) = (13, 17);
 /// The guard's bars by name.
-const BARS: [(&str, f64); 2] = [("e_corr_pc", 1e-9), ("e_corr_sc", 1e-9)];
+pub(crate) const BARS: [(&str, f64); 2] = [("e_corr_pc", 1e-9), ("e_corr_sc", 1e-9)];
 
 fn set() -> String {
     format!("{PREFIX}straight")
@@ -88,7 +88,7 @@ pub(crate) fn directions(p: &Point) -> [Vec<f64>; 3] {
 }
 
 /// E^corr\[W^P\] at the point under each contraction.
-fn guard(p: &Point) -> BTreeMap<String, Vec<f64>> {
+pub(crate) fn guard(p: &Point) -> BTreeMap<String, Vec<f64>> {
     (p.qd.iter())
         .map(|qd| {
             (
@@ -102,7 +102,11 @@ fn guard(p: &Point) -> BTreeMap<String, Vec<f64>> {
 /// A triple's step under `qd`'s contraction (the module's "The steps"),
 /// SC's least width along its lines (infinite under PC), its third and
 /// check (a)'s difference there.
-fn step(p: &Point, qd: &Qd, dirs: (&[f64], &[f64], &[f64])) -> (f64, f64, Third, (f64, f64)) {
+pub(crate) fn step(
+    p: &Point,
+    qd: &Qd,
+    dirs: (&[f64], &[f64], &[f64]),
+) -> (f64, f64, Third, (f64, f64)) {
     let (first, w) = match qd.contraction {
         Contraction::Pc => (2.0_f64.powi(-FROM.0), f64::INFINITY),
         Contraction::Sc => {
@@ -138,7 +142,7 @@ fn step(p: &Point, qd: &Qd, dirs: (&[f64], &[f64], &[f64])) -> (f64, f64, Third,
 }
 
 /// Check (a) on one row (the module's doc): its miss and its bar.
-fn check_a(t: &Third, (product, own): (f64, f64), scale: f64) -> (f64, f64) {
+pub(crate) fn check_a(t: &Third, (product, own): (f64, f64), scale: f64) -> (f64, f64) {
     (
         (product - t.value).abs(),
         2.0 * t.error + own + PRODUCT * scale,
