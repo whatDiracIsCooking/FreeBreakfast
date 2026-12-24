@@ -42,6 +42,31 @@ matrix, symmetrized; `masses`, each atom's in daltons.
 `../../../mp2_hessian/reference/data/README.md` has the layout, and why
 neither geometry is a stationary point.
 
+## butane, not a gate
+
+`hessian/butane.json` and `frequencies/butane.json` are by hand once (#6600),
+by `reference/symmetric.py`, for `dlpno_ccsd_hessian_study` to be read
+against. No test reads them and `hessian.py --check` does not make them again.
+The layouts are the ones above, with `"gate": false` and
+
+- `gradients`: how many were computed, 28 where `hessian.py` would take 169;
+- `four_point`: the two coordinates done at both steps, and the most that
+  moves an element; every other is the plain difference at the first step;
+- `four_points_move`, in the frequencies' file: the same of a frequency, cm⁻¹.
+
+The rest of the matrix is from the point group, C2h, and from the translations
+and rotations, by least squares, so `sum_rule` is imposed and measures only
+that fit. What is known of the matrix's error:
+
+| | butane | h2o, against its golden | h2o_dimer, against its golden |
+|---|---|---|---|
+| Hessian, Eh/bohr² | asymmetry 4.7e-9; four points 1.3e-8 | 8.7e-9 | 1.6e-8 |
+| gradient, Eh/bohr | 3.3e-11 from `../../../ccsd_gradient`'s golden | 1.9e-13 | 1.6e-12 |
+| frequencies, cm⁻¹ | four points 3.0e-5 | 2.5e-5 | 7.1e-4 |
+
+The last two columns are `symmetric.py --compare`'s. Butane took 80 minutes
+with one worker of one thread, beside other jobs.
+
 ## Regenerating
 
 From the worktree root, 26 minutes with one worker of one thread (`--workers`). A stopped run started again goes
