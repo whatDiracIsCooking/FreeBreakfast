@@ -45,6 +45,14 @@
 //!   The widest run's B is its own build's, so that comparison carries
 //!   the two builds' rounding too, inside the same bar.
 //!
+//! - **The slab's parts.** Λ° with none, two and every free orbital of
+//!   the slab on gpu0 and the rest on the host, the host part up whole and
+//!   by the blocked host loop (`EriManager::cap_lambda_slab`), one plan on
+//!   one GPU at one batch width: each the bits of the all-host call by the
+//!   host loop, and within the bar of the host's sum; on two logical GPUs
+//!   of one card the host part's two ways within the bar and the same
+//!   bits, and a device part refused.
+//!
 //! Both Λ start as NaN, so an element the call did not write fails the
 //! case.
 
@@ -60,7 +68,7 @@ use std::sync::{Arc, OnceLock};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -145,6 +153,7 @@ struct Run {
     shared: Shared,
     eri: Slot<Eri>,
     probe: Slot<ProbeOutput>,
+    parts: Slot<PartsOutput>,
 }
 
 impl Bus for Run {
@@ -325,7 +334,7 @@ impl Step<Run> for Probe {
             &s.dims,
             &s.basis,
             held,
-            (&s.slab[0], o),
+            ((None, &s.slab[0]), o),
             (virt, v),
             &mut out.lambda[0],
         )?;
@@ -334,7 +343,7 @@ impl Step<Run> for Probe {
             &s.dims,
             &s.basis,
             held,
-            (&s.slab[1], v),
+            ((None, &s.slab[1]), v),
             (active, o),
             &mut out.lambda[1],
         )?;
@@ -348,6 +357,126 @@ impl Step<Run> for Probe {
             (part(&out.c, n * FROZEN, n * o * STACK), o, STACK),
             &mut out.stack,
         )?;
+        Ok(())
+    }
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// The parts' run on gpu0: the orbitals and the whole slab as Γ is laid
+/// out, from which each call's device part is its first free orbitals.
+struct PartsOutput {
+    c: DeviceBuf<f64>,
+    slab: DeviceBuf<f64>,
+    h_c: Option<PinnedBuf<f64>>,
+    h_slab: Option<PinnedBuf<f64>>,
+    /// Λ° a call of [`PARTS`], NaN until written.
+    lambda: Vec<Vec<f64>>,
+    /// The aux batch width each call ran at, the GPUs whose host part
+    /// went up whole, and whether the call was refused `Unsupported`.
+    widths: Vec<usize>,
+    up: Vec<usize>,
+    refused: Vec<bool>,
+}
+
+/// The calls of the parts' run, Λ° each: the free orbitals on gpu0, and
+/// the test's cap on the host part's slab on the card, `Some(0)` the
+/// blocked host loop. The first is the all-host call by the host's loop,
+/// the reference.
+const PARTS: [(usize, Option<usize>); 5] = [
+    (0, Some(0)),
+    (0, None),
+    (2, None),
+    (2, Some(0)),
+    (OCCUPIED - FROZEN, None),
+];
+
+#[derive(Clone, Copy)]
+struct Parts;
+
+impl Step<Run> for Parts {
+    const NAME: &'static str = "parts";
+    type Output = PartsOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<PartsOutput> {
+        &bus.parts
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<PartsOutput> {
+        let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+        let (o, v) = s.blocks();
+        EriManager::lambda_fits(&s.dims, (v, o), s.mem_per_gpu)?;
+        lock_eri_and_every_gpu(budget);
+        Ok(PartsOutput {
+            c: budget.device(0, n * n),
+            slab: budget.device(0, q * v * o),
+            h_c: Some(budget.pinned(0, n * n)),
+            h_slab: Some(budget.pinned(0, q * v * o)),
+            lambda: vec![vec![f64::NAN; n * o]; PARTS.len()],
+            widths: vec![0; PARTS.len()],
+            up: vec![0; PARTS.len()],
+            refused: vec![false; PARTS.len()],
+        })
+    }
+
+    fn compute(
+        out: &mut PartsOutput,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+        let (o, v) = s.blocks();
+        let stream = held.gpu(0).stream();
+        let mut h_c = out.h_c.take().expect("C's staging is home");
+        h_c.copy_from_slice(&s.c);
+        out.h_c = Some(stream.upload(&mut out.c, h_c)?.sync()?);
+        let mut h_slab = out.h_slab.take().expect("the slab's staging is home");
+        h_slab.copy_from_slice(&s.slab[0]);
+        out.h_slab = Some(stream.upload(&mut out.slab, h_slab)?.sync()?);
+        let eri = view.read(EriS);
+        let column = q * v;
+        for (k, &(l_dev, cap)) in PARTS.iter().enumerate() {
+            EriManager::cap_lambda_slab(cap);
+            let device = (l_dev > 0).then(|| part(&out.slab, 0, column * l_dev));
+            match eri.manager.lambda(
+                &s.dims,
+                &s.basis,
+                held,
+                ((device, &s.slab[0][column * l_dev..]), o),
+                (part(&out.c, n * OCCUPIED, n * v), v),
+                &mut out.lambda[k],
+            ) {
+                Ok(width) => out.widths[k] = width,
+                Err(e) if e.kind == ErrorKind::Unsupported => out.refused[k] = true,
+                Err(e) => return Err(e),
+            }
+            out.up[k] = EriManager::cap_lambda_slab(None);
+        }
         Ok(())
     }
     fn load(
@@ -502,9 +631,9 @@ fn host_lambda(
     out
 }
 
-/// The plan for molecule `name` on a GPU on each device of `devices` at
+/// The bus for molecule `name` on a GPU on each device of `devices` at
 /// `[eri] mem_per_gpu`.
-fn run_on(name: &str, devices: &[i32], mem_per_gpu: Option<u64>) -> Found {
+fn bus_on(name: &str, devices: &[i32], mem_per_gpu: Option<u64>) -> Arc<Run> {
     let (basis, aux, dims) = bases(name);
     let (n, q) = (dims.n_ao, dims.n_aux);
     let (o, v) = blocks(&dims);
@@ -537,21 +666,32 @@ fn run_on(name: &str, devices: &[i32], mem_per_gpu: Option<u64>) -> Found {
         }
     }
     let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
-    let bus = Arc::new(Run {
+    Arc::new(Run {
         ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
         locks: Locks::new(devices),
         shared: Shared {
-            basis: basis.clone(),
+            basis,
             aux,
             dims,
             metric,
-            c: c.clone(),
+            c,
             slab: [gamma, transposed],
             mem_per_gpu,
         },
         eri: Slot::new(),
         probe: Slot::new(),
-    });
+        parts: Slot::new(),
+    })
+}
+
+/// The plan for molecule `name` on a GPU on each device of `devices` at
+/// `[eri] mem_per_gpu`.
+fn run_on(name: &str, devices: &[i32], mem_per_gpu: Option<u64>) -> Found {
+    let bus = bus_on(name, devices, mem_per_gpu);
+    let s = &bus.shared;
+    let (basis, c) = (s.basis.clone(), s.c.clone());
+    let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+    let (o, v) = s.blocks();
     let mut dag = Dag::new();
     dag.add(EriS).add(Probe);
     let plan = dag.build(bus.clone()).unwrap();
@@ -560,7 +700,6 @@ fn run_on(name: &str, devices: &[i32], mem_per_gpu: Option<u64>) -> Found {
     plan.execute(&executor).unwrap();
     let probe = plan.output(Probe);
     let eri = plan.output(EriS);
-    let s = &bus.shared;
     let on_host = eri.manager.b().is_some();
     let (b, _) = eri.manager.b_whole().expect("B is read back");
     let active = &c[n * FROZEN..n * OCCUPIED];
@@ -723,4 +862,128 @@ fn two_gpus_of_one_card_give_the_host_sum() {
     let found = run_on("h2o", &[0, 0], Some(limit_holding(&dims, 2, half)));
     check("two logical GPUs", "h2o", &found);
     assert_eq!(found.resident, [half, half], "half of each share");
+}
+
+/// What the parts' run left: Λ° a call of [`PARTS`] and its width and
+/// slabs up.
+struct PartsFound {
+    lambda: Vec<Vec<f64>>,
+    widths: Vec<usize>,
+    up: Vec<usize>,
+    n_aux: usize,
+}
+
+/// The parts' run on the water on a GPU on each device of `devices` at
+/// `[eri] mem_per_gpu`: every call within the bar of the host's sum,
+/// `n_aux n_ao ε` of its largest element, at one width.
+fn parts_on(devices: &[i32], mem_per_gpu: u64) -> PartsFound {
+    let bus = bus_on("h2o", devices, Some(mem_per_gpu));
+    let mut dag = Dag::new();
+    dag.add(EriS).add(Parts);
+    let plan = dag.build(bus.clone()).unwrap();
+    let executor = Executor::new(2);
+    plan.budget(&executor).unwrap();
+    plan.execute(&executor).unwrap();
+    let parts = plan.output(Parts);
+    let s = &bus.shared;
+    let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+    let (b, _) = plan.output(EriS).manager.b_whole().expect("B is read back");
+    let host = host_lambda(&s.dims, &s.basis, &b, &s.slab[0], &s.c[n * OCCUPIED..]);
+    let largest = host.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let bar = (q * n) as f64 * f64::EPSILON;
+    let several = devices.len() > 1;
+    for (k, lambda) in parts.lambda.iter().enumerate() {
+        assert_eq!(
+            parts.refused[k],
+            several && PARTS[k].0 > 0,
+            "{:?} on {devices:?}: a device part is refused on several GPUs alone",
+            PARTS[k]
+        );
+        if parts.refused[k] {
+            continue;
+        }
+        let off = lambda
+            .iter()
+            .zip(&host)
+            .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
+        println!(
+            "the slab's parts on {devices:?}, {:?}: batches of {} rows of {q}, host parts up \
+             whole {}, against the host {:.2e} of max |Λ| = {largest:.3e}, bar {bar:.2e}",
+            PARTS[k],
+            parts.widths[k],
+            parts.up[k],
+            off / largest
+        );
+        assert!(
+            lambda.iter().all(|x| x.is_finite()),
+            "{:?}: every element is written",
+            PARTS[k]
+        );
+        assert!(
+            largest > 1e-2 && off <= bar * largest,
+            "{:?}: {off:e} of {largest:e}",
+            PARTS[k]
+        );
+    }
+    assert!(
+        (parts.widths.iter().zip(&parts.refused)).all(|(w, no)| *no || *w == parts.widths[0]),
+        "one width: {:?}",
+        parts.widths
+    );
+    PartsFound {
+        lambda: parts.lambda.clone(),
+        widths: parts.widths.clone(),
+        up: parts.up.clone(),
+        n_aux: q,
+    }
+}
+
+/// The elements of `x` off `y`'s bits.
+fn off_bits(x: &[f64], y: &[f64]) -> usize {
+    x.iter()
+        .zip(y)
+        .filter(|(x, y)| x.to_bits() != y.to_bits())
+        .count()
+}
+
+/// The slab in two parts, on one GPU at batches of several aux rows, every
+/// row streamed: Λ° with none, two and every free orbital on gpu0, the
+/// host part up whole and by the blocked host loop, each the bits of the
+/// all-host call by the host loop, a copy and a permute's `1·x + 0`
+/// changing no double of a batch's rows, and within the bar of the host's
+/// sum; each call took the way asked of it.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_slabs_parts_give_the_all_host_calls_bits() {
+    let (_, _, dims) = bases("h2o");
+    let found = parts_on(&[0], limit_holding(&dims, 1, 1) - 1);
+    assert!(
+        2 * found.widths[0] <= found.n_aux,
+        "several batches: {:?} of {}",
+        found.widths,
+        found.n_aux
+    );
+    assert_eq!(found.up, [0, 1, 1, 0, 0], "each call's way up");
+    for (k, lambda) in found.lambda.iter().enumerate() {
+        let differ = off_bits(lambda, &found.lambda[0]);
+        assert_eq!(
+            differ, 0,
+            "{:?}: elements off the all-host call's bits",
+            PARTS[k]
+        );
+    }
+}
+
+/// And on two logical GPUs of one card, each with half its share
+/// resident: the all-host call by either way up within the bar of the
+/// host's sum and the same bits, and a device part refused `Unsupported`,
+/// since gpu0 reaches none of B's rows resident on the other GPU.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_slabs_parts_on_two_gpus_of_one_card_give_the_host_sum() {
+    let (_, _, dims) = bases("h2o");
+    let found = parts_on(&[0, 0], limit_holding(&dims, 2, dims.n_aux / 4));
+    assert_eq!(found.up, [0, 2, 0, 0, 0], "each call's way up on each GPU");
+    let differ = off_bits(&found.lambda[0], &found.lambda[1]);
+    assert_eq!(differ, 0, "{:?} against {:?}", PARTS[0], PARTS[1]);
 }

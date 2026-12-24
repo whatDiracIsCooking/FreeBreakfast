@@ -3,17 +3,29 @@ name = "fb-lambda-slab"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "EriManager::lambda's slab staging at L-RSB's shapes, five ways: today's host loop, a blocked one, the blocked one on scoped threads, the call's slab up whole and a device permute, and Λ on gpu0 with the permute alone, in one process"
+description = "EriManager::lambda's slab staging at L-RSB's shapes, five ways: today's host loop, a blocked one, the blocked one on scoped threads, the call's slab up whole and a device permute, and Λ on gpu0 with the permute alone, in one process; and the call itself, its slab's two parts, at L-RSB's dimensions"
 
 [[bin]]
 name = "slab"
 path = "src/bin/slab.rs"
 
+[[bin]]
+name = "call"
+path = "src/bin/call.rs"
+
 [dependencies]
 # The error value.
 fb-core = { path = "../../core/host" }
-# The ledger, the budget's buffers, the stream and the geam.
+# The ledger, the budget's buffers, the stream and the geam; the flow
+# (`call`'s plan of two steps).
 fb-core-gpu = { path = "../../core/gpu" }
+# `call`: the molecule and the two bases, the metric on the host, the ERI
+# manager and its test-support cap on the host part's slab, and the xyz and
+# the bases' tables.
+fb-basis = { path = "../../basis" }
+fb-integrals = { path = "../../integrals/gpu", features = ["test-support"] }
+fb-integrals-host = { path = "../../integrals/host" }
+fb-io = { path = "../../io" }
 
 # The workspace's patch: its crates are built against vendor/contracts.
 [patch.crates-io]

@@ -244,3 +244,55 @@ the state's loop moves 4 orbital sources × n_aux 2578 × n_mo² (530²) doubles
 | › rest: the gathers and gemms enqueued, the forks and joins, Λ's sum into D | | 0.108 | 0.000 |
 
 h_PQ's loop moves 2 orbital sources × n_aux 2578 × n_mo² (530²) doubles, 11.59 GB, at 2.05 GB/s. Its floors: the host's contiguous copy at 9.25 GB/s, 1.253 s, and the link at 64 GB/s, 0.181 s. Of the loop's 5.645 s, the transpose on the device takes at most 4.392 s off on this host Λ and 5.464 s on a pinned or device Λ; the blocked transpose at most 4.392 s.
+
+## The staging rows after #5979
+
+#5979 gives `EriManager::lambda` a slab in two parts, its leading free
+orbitals on gpu0 and the rest on the host. On the host part, each GPU's
+rows of its share go up whole into the ERI buffer before the batches,
+copied a run of each column at a time into the two pinned host ends by
+turns, each up behind the copy into the other. Each batch's rows are then
+permuted on the card, one `geam` a free orbital. Where that slab does not
+fit beside the batch, the host part falls back to a blocked host loop
+(8 aux rows a pass). The carried step's Λ is a host Λ, so these rows are
+the host part's.
+The scope keeps its name, `Λ's slab staged, a host loop`, so this page's
+tables still find it. On the host part it now holds the copies into the
+pinned ends, their uploads and their waits.
+
+The run: the same H100 PCIe 80GB, the release binary at #5979's branch,
+through the milestone's `quiet-run.sh` (the card's lock held, no build or
+other job on the box), one run each of L-RSB's `step` and `cold`. The path's
+`earlier` and `previous` are #6010's: the call's result is the same bits,
+so the points it hands on are too. The load average was 1.06 at its
+start and 1.11 at its end. Its `rhs` acceptance lines all pass: the rows
+sum within 0.119 s (`step`) and 0.114 s (`cold`), and the QD energies are
+within 1.76e-11 hartree of redundancy.md's.
+
+L-RSB's `step`, `orbital source › D, Λ back-transformed against B`:
+
+| Row | #6010 calls | #6010 s | #6010 waits s | #5979 calls | #5979 s | #5979 waits s |
+|---|---|---|---|---|---|---|
+| the state's row | 92 | 11.528 | 0.368 | 92 | 5.323 | 1.772 |
+| › Λ's slab staged | 2024 | **10.897** | 0.000 | 92 | **3.519** | 0.230 |
+| › uploads | 2024 | 0.040 | 0.000 | 0 | 0.000 | 0.000 |
+| › waits | 2208 | 0.372 | 0.368 | 2208 | 1.542 | 1.541 |
+| h_PQ's row | 46 | 5.959 | 0.185 | 46 | 2.639 | 0.891 |
+| › Λ's slab staged | 1012 | **5.645** | 0.000 | 46 | **1.738** | 0.116 |
+| › uploads | 1012 | 0.020 | 0.000 | 0 | 0.000 | 0.000 |
+| › waits | 1104 | 0.187 | 0.185 | 1104 | 0.775 | 0.775 |
+
+- **The bar** (#5979's acceptance): on a host Λ, the two staging rows
+  together under 6 s. They are 16.542 s before and **5.257 s** after: pass.
+  The slab moves 34.76 GB at 6.61 GB/s, against one thread's contiguous
+  copy at 9.25 GB/s (3.758 s).
+- **The rows whole**: 17.487 s before and 7.962 s after, 9.53 s off the
+  step. The right-hand sides take 30.226 s before and 19.997 s after
+  (`step`). The waits grow by 1.76 s: the batches' gathers, permutes and
+  gemms used to run on the device under the host loop, and the host now
+  waits for them behind Λ's way down.
+- **What the host part still pays.** `Stream::upload` takes its host end
+  by value (`HostSlice`), so a borrowed heap Λ cannot go to the copy engine
+  whole as `../lambda_slab/`'s way 4 did. It crosses through the pinned ends
+  instead, at the host's copy rate. `../lambda_slab/README.md`, "The call
+  at L-RSB's dimensions", times the call's three ways in one process.

@@ -988,7 +988,11 @@ the whole-Λ forms (`sc_adjoint`, `qd_adjoint`, `Tenants::lagrangian`, the
 **What works on it is batched**: Λ on its way to the orbital source term a
 batch of its orbital columns (Λ_L's second index, the slowest of B_MO's
 layout, so a batch is one run, and `EriManager::lambda` takes it over
-those columns alone), and z^c's two products, D B^L and z B^L and then
+those columns alone, its leading columns on gpu0 and the rest on the
+host: each batch's rows of the device part permuted on the card, the
+host part's up whole into the ERI buffer and permuted where they fit
+beside the batch, else by a blocked host loop, to the same bits), and
+z^c's two products, D B^L and z B^L and then
 D B^L z, a batch of aux rows (`fb_mcscf::nevpt2::zc::adjoint_batched`).
 The whole-Λ forms' copy of Λ for its symmetrization on gpu0 is batched
 too, a batch of aux rows at a time; the step's layout declares none, as
