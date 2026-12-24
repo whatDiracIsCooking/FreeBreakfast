@@ -349,6 +349,35 @@ finished at all three (sample 21 stops at a root flip once the cap lets its TBF
 - Not run, for time: the same under `own state`, and the modes at the centres by
   `Propagator::Midpoint`.
 
+## The choice of mode on the family (`bath samples --model`, #6842)
+
+Whether four more models with a bath make pyrazine's choice of mode: the drawn
+ones of "The family's grids", 50 Wigner samples each to 120 fs, the cap 20,
+everything else as in "The engine on pyrazine". Twelve rows, one a command, and a
+last one that reads the kept samples of a model and sets its rows side by side:
+
+```bash
+B="cargo run --release --locked --bin bath -- samples --samples 50 --threads 3 --keep DIR"
+$B --model models/family/0.toml --mode crude --rule span          # and 1, 2, 3
+$B --model models/family/0.toml --mode vector --elements centres  # and overlap
+$B --model models/family/0.toml --rule span --elements centres    # the tables below
+```
+
+**Written before a row was run:**
+
+- **A margin** is the other mode's rms error from its own start's grid less
+  `Crude`'s from its own, over the samples that finished in both, in one population;
+  its standard error is the two jackknife errors combined, as on pyrazine. The
+  paired one is given beside it and decides nothing.
+- **A model sides with `Crude`** over another mode if both margins, S1's and the
+  lower state's, exceed two standard errors, **against it** if either is under
+  minus two, and **is undecided** otherwise. It sides with `Crude` as a whole if it does over
+  `Vector` and over `Overlap`, and against it if it does against either.
+- **Lost samples.** A sample whose TBF's state turns whole in a step is refused, and
+  that is a sample that meets the intersection. The comparison is over those both
+  modes finished, so it says nothing of the hard ones. How many each mode lost is
+  given, and `Crude`'s error with and without the samples the other lost.
+
 ## Pruning dead TBFs (`bath samples --prune`, #6830)
 
 `Prune::default()` (a population under 1e-3 and no overlap over 1e-3 for 200 a.u.)
