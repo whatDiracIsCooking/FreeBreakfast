@@ -18,10 +18,11 @@
 //! |δ∂_kρ|  <= 2 b Σ_ν R_ν (|φ_ν| + |∂_kφ_ν|),
 //! ```
 //!
-//! either factor of `D_μν φ_μ φ_ν` or of `2 D_μν ∂_kφ_μ φ_ν` the lost one.
-//! The functional's own changes, `δe`, `δvrho` and `δu` (`u = 2 vsigma
-//! ∇ρ`), are its largest differences over the four corners of the box
-//! `ρ ± |δρ|`, `|∇ρ| ± |δ∇ρ|`, exact to first order, twice for what is past
+//! either factor of `D_μν φ_μ φ_ν` or of `2 D_μν ∂_kφ_μ φ_ν` the lost one,
+//! and for a meta-GGA `|δτ| <= b Σ_k Σ_ν R_ν |∂_kφ_ν|`.
+//! The functional's own changes, `δe`, `δvrho`, `δu` (`u = 2 vsigma
+//! ∇ρ`) and `δvtau`, are its largest differences over the corners of the box
+//! `ρ ± |δρ|`, `|∇ρ| ± |δ∇ρ|`, `τ ± |δτ|`, exact to first order, twice for what is past
 //! it. Where ρ itself is not far above δρ the box is not small, but there
 //! every AO is of the size of `sqrt(ρ / λ_min(D))`, and the products below
 //! vanish with it.
@@ -31,7 +32,7 @@
 
 use fb_grid::ao::{Ao, components};
 use fb_grid::becke_d1::{Riding, weight_d1};
-use fb_grid::ks::{chunk, order};
+use fb_grid::ks::{chunk, order, products};
 use fb_grid::ks_density::{self, CHUNK, density};
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::xc::Functional;
@@ -43,6 +44,9 @@ pub struct Reach {
     /// `|vrho|` and `|u|` at the dense density.
     pub vrho: f64,
     pub u: f64,
+    /// `|vtau|`, 0 but for a meta-GGA, and its change's bound.
+    pub vtau: f64,
+    pub d_vtau: f64,
     /// The largest `|φ_μ|` and `|∇φ_μ|` (0 for an LDA) over the AOs.
     pub phi: f64,
     pub grad_phi: f64,
@@ -73,7 +77,7 @@ pub fn reach(
     for (points, weights) in grid.points.chunks(CHUNK).zip(grid.weights.chunks(CHUNK)) {
         let n = points.len();
         let values = ao.eval(points, order(functional));
-        phi_d.resize(n * nao, 0.0);
+        phi_d.resize(n * nao * products(functional), 0.0);
         let (density, xc) = chunk(&values, n, nao, dm, functional, &mut phi_d);
         for p in 0..n {
             // Per component, Σ_ν R_ν |·| and the largest |·|.
@@ -100,13 +104,22 @@ pub fn reach(
             };
             let x = xc[p];
             let u = 2.0 * x.vsigma.abs() * g;
+            let (tau, d_tau) = if functional.needs_tau() {
+                (density.tau[p], cutoff * (sums[1] + sums[2] + sums[3]))
+            } else {
+                (0.0, 0.0)
+            };
             let (mut d_e, mut d_vrho, mut d_u) = (0.0_f64, 0.0_f64, 0.0_f64);
-            for (s, t) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            let mut d_vtau = 0.0_f64;
+            let signs = [1.0, -1.0];
+            let corners = signs.iter().flat_map(|s| signs.map(|t| (*s, t)));
+            for ((s, t), r) in corners.flat_map(|st| signs.map(|r| (st, r))) {
                 let (rho, g_at) = (
                     (density.rho[p] + s * d_rho).max(0.0),
                     (g + t * d_grad).max(0.0),
                 );
-                let y = functional.eval(rho, g_at * g_at);
+                let y = functional.eval_tau(rho, g_at * g_at, (tau + r * d_tau).max(0.0));
+                d_vtau = d_vtau.max((y.vtau - x.vtau).abs());
                 d_e = d_e.max((y.e - x.e).abs());
                 d_vrho = d_vrho.max((y.vrho - x.vrho).abs());
                 d_u = d_u.max((2.0 * y.vsigma * g_at - 2.0 * x.vsigma * g).abs());
@@ -115,6 +128,8 @@ pub fn reach(
                 w: weights[p],
                 vrho: x.vrho.abs(),
                 u,
+                vtau: x.vtau.abs(),
+                d_vtau: 2.0 * d_vtau,
                 phi: tops[0],
                 grad_phi: norm(&|k| tops[k]),
                 d_rho,
@@ -133,7 +148,8 @@ pub fn reach(
 /// of `δe`, and of
 ///
 /// ```text
-/// δvrho φ² + 2 δu |∇φ| φ + b [ |vrho| φ + |u| (√3 φ + |∇φ|) ],
+/// δvrho φ² + 2 δu |∇φ| φ + b [ |vrho| φ + |u| (√3 φ + |∇φ|) ]
+///     + ½ δvtau |∇φ|² + b ½ |vtau| √3 |∇φ|,
 /// ```
 ///
 /// φ and `|∇φ|` the largest at the point: the kept terms' change, and an
@@ -145,7 +161,8 @@ pub fn energy_and_matrix(reach: &[Reach], cutoff: f64) -> [f64; 3] {
         let moved = r.d_vrho * r.phi * r.phi + 2.0 * r.d_u * r.grad_phi * r.phi;
         bars[0] += r.w * r.d_rho;
         bars[1] += r.w * r.d_e;
-        bars[2] += r.w * (moved + lost);
+        let tau = 0.5 * r.grad_phi * (r.d_vtau * r.grad_phi + cutoff * 3.0_f64.sqrt() * r.vtau);
+        bars[2] += r.w * (moved + lost + tau);
     }
     bars
 }
