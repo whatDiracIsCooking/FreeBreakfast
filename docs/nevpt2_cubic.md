@@ -594,6 +594,16 @@ record.
 | The sum over atoms on each index | zero, 1e-7 hartree/bohr³ | translational invariance at the device bar | #5248 |
 | The references' ladders | the ratio settles at 4 within the policy's tolerance | the stencil's order | #5202, #5208, #5209, #5221, #5224 |
 | A refusal | its message, at a planted point, running no CP solve where the plan orders it before them | the plan's order | #5218, #5226, #5231, #5250, #5253, #5257 |
+| L[W^P]_x at a moved QD point, term by term, each share against its term's five-point difference | 1e-7 of the term's largest share; under SC at 2t under the point's least w | the truncation (below) and the rounding of the term alone | #5986 |
+
+**SC's near-null perturbers.** A perturber whose function nearly
+vanishes, Y₀ + s Y₁ along a line, has N_k ≈ |Y₀ + s Y₁|², and H_k/N_k in
+c_k turns over w = √(2 N_k / N_k″), read off the point's norms. N_k c_k
+barely shows it; a QD coupling Σ_t T̄_t c_t^J carries it. Across a
+feature of curvature A a five-point difference truncates at about
+A t⁴ / (30 w³) while 2t < w, so an SC step keeps 2t under the point's
+least w: 1.31e-4 bohr at the skew H₂CO SA-3 point, t = 2⁻¹⁴, 3e-8 of the
+largest term ([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md)).
 
 ## What the equations were checked against
 
