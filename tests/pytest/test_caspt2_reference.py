@@ -6,12 +6,15 @@ recorded gate misses, each case's arrays to the README's names and shapes,
 with the standard library alone; and (the `tools` group, so CI's fast tier
 skips it) the generator rerun on the smallest state-specific case, the
 smallest two-root case and the doublet against the committed energies,
-every one to 1e-9 hartree (the doublet's split in two, its test says why).
+every one to 1e-9 hartree (the doublet's split in two, its test says why),
+and `random_singlet` the seed's alone, whichever basis of the singlets
+`eigh` returns (#6695).
 """
 
 from __future__ import annotations
 
 import ast
+import importlib.util
 import json
 import math
 from pathlib import Path
@@ -468,3 +471,56 @@ def test_the_random_roots_manifest_records_its_generator_and_gate():
     assert list(c["coupling_classes"]) == list(CLASSES)
     for name in ("h1", "b", "ci", "fock_xms"):
         assert (DATA / "h2o_skew_631g_cas44_random2" / f"{name}.npy").is_file()
+
+
+# random_singlet's bar for two bases of one null space: Q Q^T v in fp64
+# over 36 determinants rounds at about 36 * 2.2e-16 * |v| (|v| ~ 6), 5e-14
+# before the norm, so 1e-12 leaves room and a basis-dependent draw, an
+# O(1) difference, cannot pass.
+SINGLET_BAR = 1e-12
+
+
+def test_random_singlet_is_the_seeds_alone_whichever_null_space_basis(monkeypatch):
+    """`random_singlet` at one seed in CAS(4,4) (2, 2), its 20 singlets'
+    basis as `eigh` returns it and rotated by a seeded orthogonal matrix,
+    the same vector to SINGLET_BAR: so a LAPACK build or thread count that
+    picks another basis of the degenerate eigenspace draws the same
+    singlet (#6695). And the vector is a unit singlet."""
+    pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
+    numpy = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
+    from pyscf.fci import spin_op
+
+    spec = importlib.util.spec_from_file_location("caspt2_reference", EMIT)
+    caspt2 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(caspt2)
+    nact, nelec = 4, (2, 2)
+    shape = (math.comb(nact, nelec[0]), math.comb(nact, nelec[1]))
+
+    def draw():
+        rng = numpy.random.default_rng(caspt2.RANDOM_SEED)
+        return caspt2.random_singlet(shape, nact, nelec, rng)
+
+    plain = draw()
+    eigh = numpy.linalg.eigh
+    rotations = []
+
+    def rotated(matrix):
+        values, vectors = eigh(matrix)
+        null = numpy.abs(values) < 1e-10
+        k = int(null.sum())
+        q, _ = numpy.linalg.qr(numpy.random.default_rng(6695).standard_normal((k, k)))
+        vectors = vectors.copy()
+        vectors[:, null] = vectors[:, null] @ q
+        rotations.append(k)
+        return values, vectors
+
+    monkeypatch.setattr(numpy.linalg, "eigh", rotated)
+    turned = draw()
+    monkeypatch.undo()
+    assert rotations == [20]
+    worst = float(numpy.abs(turned - plain).max())
+    print(f"random_singlet across two null-space bases: {worst:.1e}")
+    assert worst < SINGLET_BAR
+    assert abs(numpy.linalg.norm(plain) - 1) < SINGLET_BAR
+    s2 = spin_op.contract_ss(plain, nact, nelec)
+    assert float(numpy.abs(s2).max()) < SINGLET_BAR

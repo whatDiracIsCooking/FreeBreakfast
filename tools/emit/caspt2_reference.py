@@ -1172,8 +1172,12 @@ def scf_of(molecule: str, basis: str, aux: str = AUX[0]):
 
 
 def random_singlet(ci_shape, nact: int, nelec, rng) -> numpy.ndarray:
-    """A seeded random combination of the singlets of the CI space (the
-    S^2 matrix's null space, built densely)."""
+    """A seeded random singlet of the CI space: a normal vector over the
+    whole space projected onto the singlets, Q Q^T v, Q the S^2 matrix's
+    null space (built densely). The projector is the same whichever
+    orthonormal basis of that degenerate eigenspace `eigh` returns, which
+    the LAPACK build and its threads choose (#6695), so the vector is the
+    seed's alone; a combination of Q's columns was not."""
     size = int(numpy.prod(ci_shape))
     s2 = numpy.empty((size, size))
     for k in range(size):
@@ -1182,7 +1186,7 @@ def random_singlet(ci_shape, nact: int, nelec, rng) -> numpy.ndarray:
         s2[:, k] = spin_op.contract_ss(unit.reshape(ci_shape), nact, nelec).ravel()
     values, vectors = numpy.linalg.eigh(0.5 * (s2 + s2.T))
     singlets = vectors[:, numpy.abs(values) < 1e-10]
-    vector = singlets @ rng.standard_normal(singlets.shape[1])
+    vector = singlets @ (singlets.T @ rng.standard_normal(size))
     return (vector / numpy.linalg.norm(vector)).reshape(ci_shape)
 
 
