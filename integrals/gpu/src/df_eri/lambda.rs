@@ -262,23 +262,30 @@ impl EriManager {
     /// 4. **Each GPU's Λ comes down** on its ring stream behind its last
     ///    batch, and the host adds them into `into` in GPU order.
     ///
+    /// **A device part on several GPUs.** B's rows resident on a GPU past
+    /// gpu0 are never in the host copy, so each GPU contracts its own
+    /// share, and the device part's rows of it cross to that GPU through
+    /// the host, as the factor does: gpu0 runs its share first, reading the
+    /// device part in place, then each other GPU in turn, every batch's
+    /// rows of the device part permuted on gpu0 as for its own, downloaded
+    /// into gpu0's pinned end and uploaded into the GPU's rows of the slab
+    /// beside the host part's. The GPUs then run one at a time.
+    ///
     /// **Resident rows.** A batch's rows are the same doubles on its GPU
     /// whether they lay there or went up, so Λ depends on which rows are
     /// resident not at all, and on the batch width and the number of GPUs
     /// only through the order the aux sum is taken in: each element is a
     /// sum over `n_aux n_ao` terms, to that rounding. **The slab's parts**
     /// change no double of a batch's rows, a copy and a permute's `1·x + 0`
-    /// alike, so Λ is the same bits at any `l_dev`, by either way up.
+    /// alike, so Λ is the same bits at any `l_dev`, by either way up, and
+    /// on several GPUs wherever the device part's rows are permuted.
     ///
     /// # Errors
     /// A launch's, a copy's or the library's failure. `Unsupported`,
     /// naming `[eri] mem_per_gpu` and the bytes, before anything is
     /// enqueued, when no batch of one aux row fits the ERI buffer and its
     /// staging: the manager was not made with [`Self::lambda_least`].
-    /// [`Self::lambda_fits`] asks the same of a plan. `Unsupported`, before
-    /// anything is enqueued, for a device part on several GPUs: B's rows
-    /// resident on a GPU past gpu0 are nowhere gpu0 reaches, and the device
-    /// part's rows of their share do not yet cross to it.
+    /// [`Self::lambda_fits`] asks the same of a plan.
     ///
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
@@ -335,13 +342,6 @@ impl EriManager {
             .expect("the manager's state is reached under the manager's lock alone");
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
-        if l_dev > 0 && n_gpus > 1 {
-            return Err(Error::unsupported(format!(
-                "a three-index density against B with {l_dev} of its {n_l} free orbitals on \
-                 gpu0, over {n_gpus} GPUs: the other GPUs' rows of the device part would cross \
-                 through the host, which is not built; pass the slab on the host"
-            )));
-        }
         let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
         let Some(width) = batch_width(d, (n_r, n_l), self.jk_width, room) else {
             let least = Self::lambda_least(d, (n_r, n_l));
@@ -380,22 +380,46 @@ impl EriManager {
         {
             let b_host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
             let b: &[f64] = &b_host;
-            let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
-                .zip(&shares)
-                .collect();
             let (l, resident) = (&l, &self.b.resident);
-            fan_out(work, |((gpu, st), share)| {
-                let on_card = resident[gpu.gpu()];
-                gpu_lambda(
-                    (d, basis),
-                    (l, width),
-                    (b, share.clone(), on_card),
-                    gpu,
-                    st,
-                    (device, host, n_l),
-                    (factor, n_r),
-                )
-            })?;
+            if l_dev == 0 || n_gpus == 1 {
+                let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+                    .zip(&shares)
+                    .collect();
+                fan_out(work, |((gpu, st), share)| {
+                    let on_card = resident[gpu.gpu()];
+                    gpu_lambda(
+                        (d, basis),
+                        (l, width),
+                        (b, share.clone(), on_card),
+                        (&**gpu, st, None),
+                        (device, host, n_l),
+                        (factor, n_r),
+                    )
+                })?;
+            } else {
+                // gpu0 over its own share, then each other GPU in turn, its
+                // rows of the device part through gpu0's pinned end.
+                let (gpu0, others) = gpus.split_first_mut().expect("a call has a GPU");
+                let (st0, rest) = state.split_first_mut().expect("a GPU has its state");
+                let (gpu0, mut works) = (&**gpu0, others.iter().zip(rest.iter_mut()));
+                for (g, share) in shares.iter().enumerate() {
+                    let (gpu, st, source) = match g {
+                        GPU0 => (gpu0, &mut *st0, None),
+                        _ => {
+                            let (gpu, st) = works.next().expect("a share a GPU");
+                            (&**gpu, st, Some((gpu0, &mut *st0)))
+                        }
+                    };
+                    gpu_lambda(
+                        (d, basis),
+                        (l, width),
+                        (b, share.clone(), resident[gpu.gpu()]),
+                        (gpu, st, source),
+                        (device, host, n_l),
+                        (factor, n_r),
+                    )?;
+                }
+            }
         }
         // Each GPU's Λ is home in its pinned staging: added in GPU order.
         into.fill(0.0);
@@ -493,15 +517,21 @@ fn permute(
 /// by the factor and contracted with the squares into the GPU's Λ by two
 /// gemms; Λ is brought down into this GPU's pinned staging at the end,
 /// where the caller reads it. gpu0 reads the caller's factor and the
-/// slab's device part, every other GPU its copy of the factor in `l` and
-/// no device part.
+/// slab's device part, every other GPU its copy of the factor in `l`; with
+/// a device part such a GPU has gpu0 and its state as `source`, through
+/// which each batch's rows of the device part come: permuted into gpu0's
+/// rows of the slab on its stream, down into its pinned end and up into
+/// this GPU's, exact copies of the rows gpu0 permutes for its own.
 #[allow(clippy::too_many_lines, reason = "the pass, step for step")]
 fn gpu_lambda(
     (d, basis): (&EriDims, &BasisSet),
     (l, rows_max): (&LambdaLayout, usize),
     (b, share, on_card): (&[f64], Range<usize>, usize),
-    gpu: &GpuResources,
-    st: &mut GpuState,
+    (gpu, st, mut source): (
+        &GpuResources,
+        &mut GpuState,
+        Option<(&GpuResources, &mut GpuState)>,
+    ),
     (device, host, n_l): (Option<Part<'_, f64>>, &[f64], usize),
     (factor, n_r): (Part<'_, f64>, usize),
 ) -> Status {
@@ -623,6 +653,22 @@ fn gpu_lambda(
         } else {
             None
         };
+        // The device part's rows of this batch on a GPU past gpu0: gpu0
+        // permutes them into its own rows of the slab, they come down into
+        // its pinned end and go up into this GPU's, its first free orbitals.
+        if let (Some((gpu0, st0)), true) = (source.as_mut(), l_dev > 0) {
+            let _crossed = scope!(trace, "Λ's device rows through the host");
+            let device = device.expect("a device part on gpu0");
+            let len = rows * n_r * l_dev;
+            let mut g0 = st0.buf.tenant(&l.r.span::<f64>(l.slab, len));
+            for lf in 0..l_dev {
+                let to = &mut part_mut(&mut g0, n_r * rows * lf, n_r * rows);
+                permute(gpu0, &device, (q * n_r * lf + p0, q), (n_r, rows), to)?;
+            }
+            let end = st0.pinned.tenant(&l.p.span::<f64>(l.h_slab, len));
+            let end = ring_wait!(gpu0.stream().download(end, &g0)?)?;
+            drop(ring_wait!(up.upload(&mut part_mut(&mut g, 0, len), end)?)?);
+        }
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
         // The rows on the card, the device part's and the host part's
@@ -630,8 +676,11 @@ fn gpu_lambda(
         for lf in 0..n_l {
             let to = &mut part_mut(&mut g, n_r * rows * lf, n_r * rows);
             if lf < l_dev {
-                let device = device.expect("the device part's rows are gpu0's");
-                permute(gpu, &device, (q * n_r * lf + p0, q), (n_r, rows), to)?;
+                // Past gpu0 they are up already.
+                if source.is_none() {
+                    let device = device.expect("the device part's rows are gpu0's");
+                    permute(gpu, &device, (q * n_r * lf + p0, q), (n_r, rows), to)?;
+                }
             } else if let Some(slab) = &slab_dev {
                 let at = s_len * n_r * (lf - l_dev) + p0 - share.start;
                 permute(gpu, slab, (at, s_len), (n_r, rows), to)?;
