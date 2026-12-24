@@ -322,6 +322,59 @@ levels off near 1.5e-5: what is left is the curvature term's, which no
 substep count reaches. `run::tests::a_resumed_run_is_the_uninterrupted_one`
 runs at 1 and 4 substeps, both modes, and resumes to the uninterrupted run
 to the bit at each.
+## A step that keeps the norm (`Settings::propagator`, #6210)
+
+`Propagator::Midpoint`, the default, is the step above, to the bit.
+`Propagator::Orthonormal { cut }` (`Basis::with_propagator`; `run::alone`
+builds the basis with it) steps `S^{1/2} c` by a Hermitian generator, so the
+norm is kept to rounding, and drops the directions of `S` whose eigenvalue is
+at most `cut` instead of refusing a step: the derivation is `note.md`,
+"Propagator". What a step dropped is in `Outcome::projected`, one entry a step
+that left a direction out: its end's time, how many, and the norm lost,
+which is not divided back in. It works in every coupling mode and with every
+`Elements`, takes any Hermitian `S`, and rides in the basis, the settings and
+the checkpoint.
+
+`run::tests::the_orthonormal_step_keeps_the_norm_on_the_cone`, the run of
+the table above (cut 1e-8, no direction under it: `S`'s smallest eigenvalue
+is 0.087 and 0.15), measured 2026-12-24. Both propagators make the same
+spawns, 13 in mode `Vector` and 11 in `Overlap`:
+
+| n | `Vector`: drift | amplitude error | ratio | `Overlap`: drift | amplitude error | ratio |
+|---|---|---|---|---|---|---|
+| default, 1 | 3.77e-5 | | | 6.92e-6 | | |
+| 1 | 3.6e-13 | 1.36e-3 | | 2.4e-13 | 2.41e-4 | |
+| 2 | 3.2e-13 | 3.39e-4 | 4.01 | 2.0e-13 | 6.02e-5 | 4.01 |
+| 4 | 4.1e-13 | 8.47e-5 | 4.00 | 2.9e-13 | 1.50e-5 | 4.00 |
+| 8 | 4.0e-13 | 2.12e-5 | 4.00 | 2.7e-13 | 3.76e-6 | 4.00 |
+| 16 | 4.1e-13 | 5.29e-6 | 4.00 | 4.1e-13 | 9.40e-7 | 4.00 |
+
+The amplitude errors are against n = 1024, whose own drift is 1.5e-11: the
+rounding of 307 200 exponentials (a debug build of the test takes 64). The initial TBF given twice, the second a
+few ulp away with half the amplitude on each, runs
+(`a_duplicated_tbf_changes_nothing`; the default refuses it) and ends within
+1.3e-13 of the run without the duplicate in the populations, the norm and
+the amplitudes.
+A swarm that overlaps strongly, 5 x 5 TBFs on the wide cut's upper state
+spaced 0.7 bohr and 0.7 a.u. of momentum, the centre's alone with an
+amplitude (dt = 2 to t = 900, mode `Overlap`; a by-hand run, 2026-12-24), is
+refused at t = 0 by the default and runs to the end here:
+
+| cut | directions left out, at most | norm lost | norm not accounted for, at most |
+|---|---|---|---|
+| 1e-8 | 11 | 4.3e-13 | 3.3e-9 |
+| 1e-6 | 13 | 6.4e-10 | 6.4e-11 |
+| 1e-4 | 15 | 6.4e-10 | 2.4e-11 |
+
+The last column is rounding, which grows as the cut shrinks: a basis with
+directions near the cut takes 1e-6 or 1e-4 rather than 1e-8.
+
+`basis::tests` holds the step on dense complex `S`, `H` and `Ṡ` whose
+wavefunction is known: second order in Δt, with and without a repeated
+function, and a direction that goes under the cut and comes back, the norm
+falling by what is recorded alone. Rerun with
+`cargo test --release --locked --lib -- --nocapture orthonormal duplicated under_the_cut propagators`.
+
 ## What the amplitude step costs (`cone --substeps n`, #5427)
 
 `cargo run --release --locked --bin cone -- --substeps n` runs, in place

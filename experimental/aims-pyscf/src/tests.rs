@@ -1375,6 +1375,7 @@ mod the_aims_binary {
             substeps: 1,
             refine: None,
             selection: None,
+            propagator: Default::default(),
         };
         let mut finals = vec![];
         let mut dirs = vec![];

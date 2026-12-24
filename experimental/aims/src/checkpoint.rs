@@ -28,7 +28,9 @@ use num_complex::Complex64;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 
-use crate::basis::{self, Basis, Coupling, Elements, Matrix, Pieces, Quad, Record};
+use crate::basis::{
+    self, Basis, Coupling, Elements, Matrix, Pieces, Projection, Propagator, Quad, Record,
+};
 use crate::electronic::Point;
 use crate::gaussian::Gaussian;
 use crate::refine::{Refine, Rejections, Trigger};
@@ -424,6 +426,25 @@ impl<C> Field<C> for Elements {
     }
 }
 
+impl<C> Field<C> for Propagator {
+    fn put(&self, w: &mut Writer<'_, C>) {
+        match self {
+            Propagator::Midpoint => w.token("Midpoint"),
+            Propagator::Orthonormal { cut } => {
+                w.token("Orthonormal");
+                cut.put(w);
+            }
+        }
+    }
+    fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
+        match r.token()? {
+            "Midpoint" => Ok(Propagator::Midpoint),
+            "Orthonormal" => Ok(Propagator::Orthonormal { cut: r.parse()? }),
+            t => Err(format!("unknown Propagator {t:?}")),
+        }
+    }
+}
+
 impl<C> Field<C> for Refusal {
     fn put(&self, w: &mut Writer<'_, C>) {
         match self {
@@ -503,6 +524,7 @@ fields!(Record {
     screened
 });
 fields!(Matrix { n, data });
+fields!(Projection { directions, norm });
 fields!(Refine {
     levels,
     energy,
@@ -723,7 +745,8 @@ carrying!(Basis {
     centroids,
     cache,
     record,
-    substeps
+    substeps,
+    propagator
 });
 
 #[cfg(test)]
@@ -784,6 +807,8 @@ mod tests {
         trip(Complex64::new(-0.0, 1e-300));
         trip(Elements::Quadrature(7));
         trip(Elements::Centres);
+        trip(Propagator::Midpoint);
+        trip(Propagator::Orthonormal { cut: 1e-7 });
         trip(Refusal::Overlapped(0.75));
         trip(Refusal::Capped(20));
         trip(HashMap::from([

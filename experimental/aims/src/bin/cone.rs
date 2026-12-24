@@ -104,6 +104,7 @@ fn settings(mode: Coupling, direction: Direction, dt: f64) -> Settings {
         substeps: 1,
         refine: None,
         selection: None,
+        propagator: Default::default(),
     }
 }
 

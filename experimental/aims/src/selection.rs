@@ -300,6 +300,7 @@ mod tests {
             substeps: 1,
             refine: None,
             selection,
+            propagator: Default::default(),
         }
     }
 

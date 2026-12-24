@@ -4,7 +4,8 @@
 //! [`Basis::step`] moves every TBF, assembles at the step's two ends the
 //! overlap `S`, the Hamiltonian `H` and the right-acting time derivative `Ṡ`,
 //! and advances `c` by the midpoint exponential of `M = S⁻¹ (H − i Ṡ)`, or
-//! by [`Basis::with_substeps`]'s substeps of `M` interpolated across the step. The
+//! by [`Basis::with_substeps`]'s substeps of `M` interpolated across the step,
+//! or by a unitary step in the orthonormal coordinates of `S`, [`Propagator`]. The
 //! coupling between TBFs on different states is one of two forms,
 //! [`Coupling`], and the pair elements are taken at the centroid, from the
 //! two TBFs' own centres, or by quadrature over the pair's product, [`Elements`]. No spawning here:
@@ -19,6 +20,7 @@ use num_complex::Complex64;
 
 use crate::electronic::{self, Electronic, Point, Want};
 use crate::gaussian::Pair;
+use crate::initial::jacobi;
 use crate::quadrature::{self, Nodes};
 use crate::trajectory::{self, ROOT_FLIP, Tbf};
 
@@ -72,6 +74,34 @@ pub enum Coupling {
     Overlap,
 }
 
+/// How a step advances the amplitudes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Propagator {
+    /// `exp(−i Δt S⁻¹ (H − i Ṡ))` on `c` itself: the norm drifts at the
+    /// integrator's order, and a step is refused once `S`'s smallest
+    /// eigenvalue is under [`ILL_CONDITIONED`].
+    #[default]
+    Midpoint,
+    /// A unitary step on `S^{1/2} c`, the amplitudes in the orthonormal
+    /// coordinates of `S` (`experimental/aims/note.md`, "Propagator"). The
+    /// directions of `S` whose eigenvalue is at most `cut` are projected
+    /// out, and what they held of the norm is lost and reported
+    /// ([`Step::projected`]), never renormalised. No step is refused for
+    /// `S`'s condition. `cut` is an eigenvalue of an `S` of unit diagonal:
+    /// far above its rounding, `ε` times the count of TBFs, which `H` in
+    /// those coordinates carries magnified by `1/cut`.
+    Orthonormal { cut: f64 },
+}
+
+/// What a step under [`Propagator::Orthonormal`] did not carry.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Projection {
+    /// The directions of the TBFs' span left out, at most their count less one.
+    pub directions: usize,
+    /// The norm `c†Sc` lost with them over the step.
+    pub norm: f64,
+}
+
 /// Why a step was refused. The basis is left as it was.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
@@ -90,7 +120,8 @@ pub enum Error {
         state: usize,
         overlap: f64,
     },
-    /// `S`'s smallest eigenvalue is below [`ILL_CONDITIONED`].
+    /// Under [`Propagator::Midpoint`], `S`'s smallest eigenvalue is below
+    /// [`ILL_CONDITIONED`].
     IllConditioned { smallest: f64 },
 }
 
@@ -209,6 +240,16 @@ impl Matrix {
         }
     }
 
+    fn adjoint(&self) -> Matrix {
+        let mut out = Matrix::zeros(self.n);
+        for i in 0..self.n {
+            for j in 0..self.n {
+                out[(i, j)] = self[(j, i)].conj();
+            }
+        }
+        out
+    }
+
     /// The 1-norm, the largest column sum of `|A_ij|`.
     fn norm1(&self) -> f64 {
         (0..self.n)
@@ -252,6 +293,8 @@ pub struct Step {
     pub end: Matrices,
     /// The amplitude step's substeps ([`Basis::with_substeps`]).
     pub substeps: usize,
+    /// What [`Propagator::Orthonormal`] left out; zero under [`Propagator::Midpoint`].
+    pub projected: Projection,
 }
 
 /// The run's measures of the near-singular terms (#4962).
@@ -406,6 +449,7 @@ pub struct Basis<C> {
     pub(crate) record: Record,
     /// The amplitude step's substeps ([`Basis::with_substeps`]); 1, the midpoint exponential.
     pub(crate) substeps: usize,
+    pub(crate) propagator: Propagator,
 }
 
 impl<C: Clone> Basis<C> {
@@ -437,6 +481,7 @@ impl<C: Clone> Basis<C> {
                 screened: 0,
             },
             substeps: 1,
+            propagator: Propagator::Midpoint,
         }
     }
 
@@ -494,6 +539,27 @@ impl<C: Clone> Basis<C> {
     /// The amplitude step's substeps.
     pub fn substeps(&self) -> usize {
         self.substeps
+    }
+
+    /// The basis whose amplitude step is `propagator`'s; under
+    /// [`Propagator::Orthonormal`] the generator in the orthonormal
+    /// coordinates is what [`Basis::with_substeps`] interpolates.
+    ///
+    /// # Panics
+    ///
+    /// If a cut is not between 0 and 1, both excluded (an `S` of unit
+    /// diagonal always has an eigenvalue of 1 or more).
+    pub fn with_propagator(mut self, propagator: Propagator) -> Self {
+        if let Propagator::Orthonormal { cut } = propagator {
+            assert!(cut > 0.0 && cut < 1.0, "a cut of {cut:e}");
+        }
+        self.propagator = propagator;
+        self
+    }
+
+    /// How a step advances the amplitudes.
+    pub fn propagator(&self) -> Propagator {
+        self.propagator
     }
 
     /// The basis whose pairs skip their centroid call under
@@ -600,7 +666,8 @@ impl<C: Clone> Basis<C> {
 
     /// One step of `dt`: every TBF moves (`note.md` §4), then `c` advances by
     /// `exp(−i Δt ½ (M_n + M_{n+1})) c` with `M = S⁻¹ (H − i Ṡ)` (§8), or by
-    /// [`Basis::with_substeps`]'s substeps. On an error the basis is left as it was.
+    /// [`Basis::with_substeps`]'s substeps, or by [`Basis::with_propagator`]'s
+    /// step. On an error the basis is left as it was.
     ///
     /// # Panics
     ///
@@ -626,7 +693,7 @@ impl<C: Clone> Basis<C> {
             Some(p) => p,
             None => self.pieces_now(electronic, None, &self.centroids, dt, End::Now)?,
         };
-        if start.smallest < ILL_CONDITIONED {
+        if self.refuses(start.smallest) {
             let smallest = start.smallest;
             self.cache = Some(start);
             return Err(Error::IllConditioned { smallest });
@@ -648,18 +715,18 @@ impl<C: Clone> Basis<C> {
             assemble(&start, &self.tbfs, tau.as_deref(), node_tau),
             assemble(&end, &self.tbfs, tau.as_deref(), node_tau),
         );
-        let (m0, m1) = (generator(&start_m), generator(&end_m));
-        let n = self.substeps as f64;
-        let h = dt / n;
-        for j in 0..self.substeps {
-            let s = (j as f64 + 0.5) / n;
-            let a = m0.combine(
-                Complex64::new(0.0, -(h * (1.0 - s))),
-                &m1,
-                Complex64::new(0.0, -(h * s)),
-            );
-            self.amplitudes = expm(&a).apply(&self.amplitudes);
-        }
+        let c = &self.amplitudes;
+        let (c, projected) = match self.propagator {
+            Propagator::Midpoint => {
+                let (m0, m1) = (generator(&start_m), generator(&end_m));
+                let c = exponentials(&m0, &m1, dt, self.substeps, c.clone());
+                (c, Projection::default())
+            }
+            Propagator::Orthonormal { cut } => {
+                orthonormal(&start_m, &end_m, cut, dt, self.substeps, c)
+            }
+        };
+        self.amplitudes = c;
         self.record.largest_coupling = self
             .record
             .largest_coupling
@@ -681,7 +748,13 @@ impl<C: Clone> Basis<C> {
             start: start_m,
             end: end_m,
             substeps: self.substeps,
+            projected,
         })
+    }
+
+    /// Whether [`Propagator::Midpoint`] refuses an `S` of this smallest eigenvalue.
+    fn refuses(&self, smallest: f64) -> bool {
+        self.propagator == Propagator::Midpoint && smallest < ILL_CONDITIONED
     }
 
     /// Steps every TBF and assembles the new end; on an error the caller restores.
@@ -698,7 +771,7 @@ impl<C: Clone> Basis<C> {
             stepped.map_err(|error| Error::Tbf { index, error })?;
         }
         let end = self.pieces_now(electronic, Some(start), &start.centroids, dt, End::Next)?;
-        if end.smallest < ILL_CONDITIONED {
+        if self.refuses(end.smallest) {
             return Err(Error::IllConditioned {
                 smallest: end.smallest,
             });
@@ -753,8 +826,130 @@ fn generator(m: &Matrices) -> Matrix {
     solve(&m.s, rhs)
 }
 
+/// `c` through the exponentials of `substeps` midpoints of the generator
+/// interpolated linearly from `m0` to `m1` over `dt`.
+fn exponentials(
+    m0: &Matrix,
+    m1: &Matrix,
+    dt: f64,
+    substeps: usize,
+    mut c: Vec<Complex64>,
+) -> Vec<Complex64> {
+    let n = substeps as f64;
+    let h = dt / n;
+    for j in 0..substeps {
+        let s = (j as f64 + 0.5) / n;
+        let a = m0.combine(
+            Complex64::new(0.0, -(h * (1.0 - s))),
+            m1,
+            Complex64::new(0.0, -(h * s)),
+        );
+        c = expm(&a).apply(&c);
+    }
+    c
+}
+
+/// `S`'s square root and inverse square root on the span of its
+/// eigenvectors above the cut, both zero on the rest, whose dimension is
+/// `rank`.
+struct Frame {
+    root: Matrix,
+    inverse: Matrix,
+    rank: usize,
+}
+
+impl Frame {
+    fn new(spectrum: &Spectrum, cut: f64) -> Self {
+        let above = |x: f64| x > cut;
+        Frame {
+            root: spectrum.function(|x| if above(x) { x.sqrt() } else { 0.0 }),
+            inverse: spectrum.function(|x| if above(x) { 1.0 / x.sqrt() } else { 0.0 }),
+            rank: spectrum.count(above),
+        }
+    }
+
+    /// `X (H − (i/2)(Ṡ − Ṡ†)) X`, `X` the inverse root: Hermitian, the
+    /// generator in these coordinates carried along by [`orthonormal`]'s `T`.
+    fn generator(&self, m: &Matrices) -> Matrix {
+        let one = Complex64::new(1.0, 0.0);
+        let half = Complex64::new(0.0, -0.5);
+        let turning = m.sdot.combine(half, &m.sdot.adjoint(), -half);
+        let g = self
+            .inverse
+            .mul(&m.h.combine(one, &turning, one))
+            .mul(&self.inverse);
+        g.combine(0.5 * one, &g.adjoint(), 0.5 * one)
+    }
+}
+
+/// Below this singular value of the ends' `½ (X_1 S_0^{1/2} + S_1^{1/2} X_0)`
+/// a direction is not carried from one to the other. Without a cut each is
+/// `½ (σ + 1/σ) ≥ 1`; a direction dropped at one end alone has 0.
+const CARRIED: f64 = 0.5;
+
+/// The step of [`Propagator::Orthonormal`] on `c` between the two ends'
+/// matrices, `S` and `H` any Hermitian matrices, `Ṡ` with `dS/dt = Ṡ + Ṡ†`
+/// (`experimental/aims/note.md`, "Propagator").
+///
+/// The coordinates are `b = S^{1/2} c` at each end, and `T`, the unitary
+/// factor of the ends' `½ (X_1 S_0^{1/2} + S_1^{1/2} X_0)`, carries them from
+/// the start's to the end's without turning them. The end's Hermitian
+/// generator brought back by `T` is what is interpolated with the start's.
+/// Where the cut drops directions `T` is a partial isometry, and the part of
+/// `b` it does not carry is lost.
+fn orthonormal(
+    start: &Matrices,
+    end: &Matrices,
+    cut: f64,
+    dt: f64,
+    substeps: usize,
+    c: &[Complex64],
+) -> (Vec<Complex64>, Projection) {
+    let norm = |v: &[Complex64]| v.iter().map(|x| x.norm_sqr()).sum::<f64>();
+    let half = Complex64::new(0.5, 0.0);
+    let at_start = Spectrum::new(&start.s);
+    let f0 = Frame::new(&at_start, cut);
+    let f1 = Frame::new(&Spectrum::new(&end.s), cut);
+    let mut b = f0.root.apply(c);
+    // What a TBF added since the last step, or the first basis, puts under the cut.
+    let mut lost = if f0.rank < c.len() {
+        let under = at_start.function(|x| if x > cut { 0.0 } else { x.max(0.0).sqrt() });
+        norm(&under.apply(c))
+    } else {
+        0.0
+    };
+
+    let m = f1
+        .inverse
+        .mul(&f0.root)
+        .combine(half, &f1.root.mul(&f0.inverse), half);
+    let squares = Spectrum::new(&m.adjoint().mul(&m));
+    let carried = |x: f64| x > CARRIED * CARRIED;
+    let t = m.mul(&squares.function(|x| if carried(x) { 1.0 / x.sqrt() } else { 0.0 }));
+    let back = t.adjoint();
+    let rank = squares.count(carried);
+
+    let mut g0 = f0.generator(start);
+    let g1 = back.mul(&f1.generator(end)).mul(&t);
+    if rank < f0.rank {
+        let kept = back.mul(&t);
+        g0 = kept.mul(&g0).mul(&kept);
+        let whole = b;
+        b = kept.apply(&whole);
+        let dropped: Vec<_> = whole.iter().zip(&b).map(|(x, y)| x - y).collect();
+        lost += norm(&dropped);
+    }
+    let b = exponentials(&g0, &g1, dt, substeps, b);
+    let projected = Projection {
+        directions: c.len() - rank,
+        norm: lost,
+    };
+    (f1.inverse.apply(&t.apply(&b)), projected)
+}
+
 impl Step {
     /// The step's share of the leading-order bound on the drift of `c†Sc`
+    /// under [`Propagator::Midpoint`]
     /// (`note.md` §8), and its `M_n` for the next step's call. The midpoint
     /// exponential misses Magnus's `(Δt²/12)[M_n, M_{n+1}]`, `n²` times less
     /// over `n` substeps (each misses `(Δt/n)²/12` of the commutator of its
@@ -1498,10 +1693,10 @@ fn expm(a: &Matrix) -> Matrix {
     sum
 }
 
-/// The smallest eigenvalue of a Hermitian matrix: cyclic Jacobi on its real
-/// symmetric embedding `[[Re, −Im], [Im, Re]]`, whose spectrum is the
-/// matrix's, each eigenvalue twice.
-fn smallest_eigenvalue(s: &Matrix) -> f64 {
+/// The real symmetric embedding `[[Re, −Im], [Im, Re]]` of a Hermitian
+/// matrix, 2n × 2n: its spectrum is the matrix's, each eigenvalue twice, and
+/// a function of it is the embedding of that function of the matrix.
+fn embedding(s: &Matrix) -> Vec<f64> {
     let n = s.n;
     let m = 2 * n;
     let mut a = vec![0.0; m * m];
@@ -1514,6 +1709,67 @@ fn smallest_eigenvalue(s: &Matrix) -> f64 {
             a[(i + n) * m + j] = x.im;
         }
     }
+    a
+}
+
+/// A Hermitian matrix's eigenvalues and eigenvectors, held as its
+/// [`embedding`]'s, for functions of it.
+struct Spectrum {
+    n: usize,
+    /// The eigenvalues, ascending.
+    values: Vec<f64>,
+    /// The embedding's eigenvectors, 2n × 2n; columns `2k` and `2k + 1` are `values[k]`'s.
+    vectors: Vec<f64>,
+}
+
+impl Spectrum {
+    /// Of `a`'s Hermitian part.
+    fn new(a: &Matrix) -> Self {
+        let half = Complex64::new(0.5, 0.0);
+        let (twice, vectors) = jacobi(embedding(&a.combine(half, &a.adjoint(), half)), 2 * a.n);
+        Spectrum {
+            n: a.n,
+            // The two copies differ by rounding: one value, so that no
+            // function tells them apart.
+            values: twice.chunks_exact(2).map(|x| 0.5 * (x[0] + x[1])).collect(),
+            vectors,
+        }
+    }
+
+    /// `f` of the matrix.
+    fn function(&self, f: impl Fn(f64) -> f64) -> Matrix {
+        let (n, m) = (self.n, 2 * self.n);
+        let f: Vec<f64> = self.values.iter().map(|&x| f(x)).collect();
+        let element = |i: usize, j: usize| -> f64 {
+            (0..m)
+                .map(|k| f[k / 2] * self.vectors[i * m + k] * self.vectors[j * m + k])
+                .sum()
+        };
+        let mut out = Matrix::zeros(n);
+        for i in 0..n {
+            for j in i..n {
+                let x = Complex64::new(
+                    0.5 * (element(i, j) + element(i + n, j + n)),
+                    0.5 * (element(i + n, j) - element(i, j + n)),
+                );
+                out[(i, j)] = x;
+                out[(j, i)] = x.conj();
+            }
+        }
+        out
+    }
+
+    /// How many eigenvalues `f` holds of.
+    fn count(&self, f: impl Fn(f64) -> bool) -> usize {
+        self.values.iter().filter(|&&x| f(x)).count()
+    }
+}
+
+/// The smallest eigenvalue of a Hermitian matrix: cyclic Jacobi on its
+/// [`embedding`].
+fn smallest_eigenvalue(s: &Matrix) -> f64 {
+    let m = 2 * s.n;
+    let mut a = embedding(s);
     let scale: f64 = a.iter().map(|x| x * x).sum::<f64>().sqrt();
     for _sweep in 0..100 {
         let off: f64 = (0..m)
@@ -1893,6 +2149,232 @@ mod tests {
         assert!(smallest.abs() < ILL_CONDITIONED, "{smallest}");
         assert_eq!(basis.amplitudes(), c.as_slice());
         assert_eq!(basis.tbfs()[0].gaussian().centre, vec![-4.0]);
+    }
+
+    const I: Complex64 = Complex64::new(0.0, 1.0);
+
+    /// A seeded complex matrix, each part in ±1.
+    fn random(n: usize, rng: &mut ChaCha8Rng) -> Matrix {
+        let mut m = Matrix::zeros(n);
+        for x in &mut m.data {
+            *x = Complex64::new(rng.random_range(-1.0..1.0), rng.random_range(-1.0..1.0));
+        }
+        m
+    }
+
+    /// Moving functions with a known answer: the columns of `Φ(t)` in the
+    /// orthonormal basis of a space the size of the set, where the
+    /// Hamiltonian is the constant `h`, so that `Φ c` is `exp(−i h t)` of
+    /// its start whenever the columns span the space. The matrices are the
+    /// definitions, `Φ†Φ`, `Φ†hΦ` and `Φ†Φ̇`, dense and complex.
+    struct Moving {
+        h: Matrix,
+        /// `Φ(t) = 1 + p[0] sin t + p[1] sin 2t`, then `bend`.
+        p: [Matrix; 2],
+        /// The last column becomes the first plus this function of time and
+        /// its derivative times the last basis vector.
+        bend: Option<fn(f64) -> (f64, f64)>,
+    }
+
+    impl Moving {
+        fn new(n: usize, seed: u64, bend: Option<fn(f64) -> (f64, f64)>) -> Self {
+            let mut rng = ChaCha8Rng::seed_from_u64(seed);
+            let (half, some) = (Complex64::new(0.5, 0.0), Complex64::new(0.15, 0.0));
+            let x = random(n, &mut rng);
+            let mut p = || {
+                let x = random(n, &mut rng);
+                x.combine(some, &x, 0.0 * some)
+            };
+            Moving {
+                h: x.combine(half, &x.adjoint(), half),
+                p: [p(), p()],
+                bend,
+            }
+        }
+
+        fn functions(&self, t: f64) -> (Matrix, Matrix) {
+            let n = self.h.n;
+            let real = |x: f64| Complex64::new(x, 0.0);
+            let sum = |a: f64, b: f64| self.p[0].combine(real(a), &self.p[1], real(b));
+            let one = real(1.0);
+            let mut phi = Matrix::identity(n).combine(one, &sum(t.sin(), (2.0 * t).sin()), one);
+            let mut rate = sum(t.cos(), 2.0 * (2.0 * t).cos());
+            if let Some(f) = self.bend {
+                let (x, dx) = f(t);
+                for i in 0..n {
+                    let last = f64::from(i == n - 1);
+                    phi[(i, n - 1)] = phi[(i, 0)] + last * x;
+                    rate[(i, n - 1)] = rate[(i, 0)] + last * dx;
+                }
+            }
+            (phi, rate)
+        }
+
+        fn at(&self, t: f64) -> Matrices {
+            let (phi, rate) = self.functions(t);
+            let bra = phi.adjoint();
+            let s = bra.mul(&phi);
+            Matrices {
+                smallest: smallest_eigenvalue(&s),
+                s,
+                h: bra.mul(&self.h).mul(&phi),
+                sdot: bra.mul(&rate),
+            }
+        }
+
+        /// `steps` steps to t = 2 from the seeded `ψ`'s own coordinates:
+        /// `Φ c` at the end, `exp(−2ih) ψ`, and every step's projection and
+        /// norm `c†Sc` after it.
+        fn run(
+            &self,
+            cut: f64,
+            steps: usize,
+        ) -> (Vec<Complex64>, Vec<Complex64>, Vec<(Projection, f64)>) {
+            let n = self.h.n;
+            let dt = 2.0 / steps as f64;
+            let x = random(n, &mut ChaCha8Rng::seed_from_u64(1));
+            let mut c: Vec<_> = (0..n).map(|i| x[(i, 0)]).collect();
+            // A column that repeats the first starts with the first's amplitude.
+            if self.bend.is_some() {
+                c[n - 1] = c[0];
+            }
+            let psi = self.functions(0.0).0.apply(&c);
+            let mut log = vec![];
+            let mut start = self.at(0.0);
+            for k in 1..=steps {
+                let end = self.at(k as f64 * dt);
+                let (next, projected) = orthonormal(&start, &end, cut, dt, 1, &c);
+                c = next;
+                let sc = end.s.apply(&c);
+                let norm = c.iter().zip(&sc).map(|(a, b)| (a.conj() * b).re).sum();
+                log.push((projected, norm));
+                start = end;
+            }
+            let u = expm(&self.h.combine(-2.0 * I, &self.h, 0.0 * I));
+            (self.functions(2.0).0.apply(&c), u.apply(&psi), log)
+        }
+    }
+
+    fn distance(a: &[Complex64], b: &[Complex64]) -> f64 {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).norm_sqr())
+            .sum::<f64>()
+            .sqrt()
+    }
+
+    /// The step of [`Propagator::Orthonormal`] on a dense complex `S`, `H`
+    /// and `Ṡ` whose wavefunction is known ([`Moving`]): the error falls
+    /// by 4 when Δt halves (the bar, 3 to 5), so the transport between a
+    /// step's ends is right to the step's order, and the norm is kept.
+    /// Rounding is `ε` times the operations on an element, some 1e3 a step
+    /// for four functions, not all of one sign: 1e-12 of the norm over the
+    /// 160 steps. With a fifth function that repeats the first (`S`
+    /// singular at every step), the same holds of its four.
+    #[test]
+    fn the_orthonormal_step_is_second_order_and_unitary() {
+        for repeated in [false, true] {
+            let mut moving = Moving::new(4, 6210, None);
+            if repeated {
+                // The same four functions in five dimensions, and the first again.
+                let four = moving;
+                let wide = |m: &Matrix| {
+                    let mut out = Matrix::zeros(5);
+                    for i in 0..4 {
+                        for j in 0..4 {
+                            out[(i, j)] = m[(i, j)];
+                        }
+                    }
+                    out
+                };
+                moving = Moving {
+                    h: wide(&four.h),
+                    p: [wide(&four.p[0]), wide(&four.p[1])],
+                    bend: Some(|_| (0.0, 0.0)),
+                };
+            }
+            let mut errors = vec![];
+            for steps in [20, 40, 80, 160] {
+                let (made, exact, log) = moving.run(1e-8, steps);
+                errors.push(distance(&made, &exact));
+                let n0 = exact.iter().map(|x| x.norm_sqr()).sum::<f64>();
+                for (projected, norm) in log {
+                    assert_eq!(projected.directions, usize::from(repeated));
+                    assert!(projected.norm <= 1e-20, "{projected:?}");
+                    assert!((norm - n0).abs() <= 1e-12 * n0, "{norm} against {n0}");
+                }
+            }
+            println!("repeated {repeated}: errors {errors:?}");
+            for w in errors.windows(2) {
+                let ratio = w[0] / w[1];
+                assert!((3.0..=5.0).contains(&ratio), "{errors:?}: ratio {ratio}");
+            }
+        }
+    }
+
+    /// A function that comes to repeat another and parts from it again: its
+    /// direction goes under the cut and comes back. The norm falls by what
+    /// the steps report and by nothing else, within the rounding of
+    /// `c†Sc` at this cut (`ε/cut` = 2e-13 a step, 100 steps: 1e-11); it is lost
+    /// in one step, and the direction comes back with no norm.
+    #[test]
+    fn a_direction_under_the_cut_takes_its_norm_with_it() {
+        let moving = Moving::new(3, 6211, Some(|t| ((t - 1.0).powi(2), 2.0 * (t - 1.0))));
+        let (_, exact, log) = moving.run(1e-3, 100);
+        let n0 = exact.iter().map(|x| x.norm_sqr()).sum::<f64>();
+        let mut kept = n0;
+        for (projected, norm) in &log {
+            kept -= projected.norm;
+            assert!((norm - kept).abs() <= 1e-11 * n0, "{norm} against {kept}");
+        }
+        let losses: Vec<_> = log.iter().filter(|x| x.0.norm > 1e-12).collect();
+        let out = log.iter().filter(|x| x.0.directions == 1).count();
+        println!("norm {n0} to {kept}, {out} steps of 100 without the direction");
+        assert_eq!(losses.len(), 1, "{losses:?}");
+        assert!(losses[0].0.norm > 1e-3 * n0, "{losses:?}");
+        assert!(out > 10 && log[0].0.directions == 0 && log[99].0.directions == 0);
+    }
+
+    /// Three TBFs on the wide cut, two on the upper state 0.4 bohr apart, to
+    /// t = 400 across the spike: the two propagators have one limit, so
+    /// their amplitudes differ by a term that falls by 4 when Δt halves
+    /// (the bar, 3 to 5), in both modes. The TBFs do not depend on the
+    /// propagator, so only the amplitude step's error is in it.
+    #[test]
+    fn the_propagators_agree_at_second_order() {
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            let mut apart = vec![];
+            for dt in [4.0, 2.0, 1.0] {
+                let go = |propagator| {
+                    let (mut s, mut basis) = two(Cut::WIDE, -4.0, mode, 45);
+                    let a = &basis.tbfs()[0];
+                    let mut g = a.gaussian().clone();
+                    g.centre[0] += 0.4;
+                    let m = a.masses();
+                    let near = Tbf::continuing(&mut s, g, UPPER, m, vec![], a.carried(), a.signs())
+                        .unwrap();
+                    basis.add(near);
+                    basis.amplitudes = vec![
+                        Complex64::new(0.8, 0.0),
+                        Complex64::new(0.0, 0.6),
+                        Complex64::new(-0.3, 0.1),
+                    ];
+                    let mut basis = basis.with_propagator(propagator);
+                    for _ in 0..(400.0 / dt) as usize {
+                        basis.step(&mut s, dt).unwrap();
+                    }
+                    basis
+                };
+                let midpoint = go(Propagator::Midpoint);
+                let unitary = go(Propagator::Orthonormal { cut: 1e-8 });
+                apart.push(distance(midpoint.amplitudes(), unitary.amplitudes()));
+            }
+            println!("{mode:?}: apart {apart:?}");
+            for w in apart.windows(2) {
+                let ratio = w[0] / w[1];
+                assert!((3.0..=5.0).contains(&ratio), "{apart:?}: ratio {ratio}");
+            }
+        }
     }
 
     /// The quadrature's elements (#5009) against a dense quadrature of the
