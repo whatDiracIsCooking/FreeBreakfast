@@ -175,6 +175,27 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// One evaluation of an [`Electronic::evaluate_batch`]: the arguments of
+/// [`Electronic::evaluate`], all it depends on.
+#[derive(Debug)]
+pub struct Request<'a, C> {
+    /// Where the states are wanted.
+    pub geometry: &'a [f64],
+    /// What is wanted there.
+    pub want: &'a Want,
+    /// The point to start from, and to take the overlap against.
+    pub carried: Option<&'a C>,
+}
+
+// Derived, both would ask `C: Copy`.
+impl<C> Clone for Request<'_, C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C> Copy for Request<'_, C> {}
+
 /// Electronic structure as the dynamics sees it.
 pub trait Electronic {
     /// What a trajectory basis function carries between its evaluations; opaque to the dynamics.
@@ -194,6 +215,28 @@ pub trait Electronic {
     /// wrapper passes its backend's answer on.
     fn derivative_coupled(&self, _i: usize, _j: usize) -> bool {
         true
+    }
+
+    /// The answers to `requests`, none of which depends on another: answer k
+    /// is request k's, in whatever order they were made. The answers may end
+    /// at the first error, and nothing after it is read; without an error
+    /// there is one a request.
+    ///
+    /// By default one [`Electronic::evaluate`] after another, up to the first
+    /// error. A backend that runs several at once overrides it, and one that
+    /// wraps another forwards it.
+    fn evaluate_batch(
+        &mut self,
+        requests: &[Request<'_, Self::Carried>],
+    ) -> Vec<Result<(Point, Self::Carried), Error>> {
+        let mut made = Vec::with_capacity(requests.len());
+        for r in requests {
+            made.push(self.evaluate(r.geometry, r.want, r.carried));
+            if made.last().is_some_and(Result::is_err) {
+                break;
+            }
+        }
+        made
     }
 }
 

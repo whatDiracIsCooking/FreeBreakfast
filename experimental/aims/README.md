@@ -128,6 +128,19 @@ potential coupling adds P_x evaluations in `Overlap`, `Centroid`):
 | `Overlap`, `Centres` | M | 0 | 0 | M | 0 |
 | `Crude` | M | M (N − 1) | 0 | M | P_s + P_x |
 
+**In batches:** none of a step's evaluations at the TBFs depends on another, nor
+does one at the centroids on another centroid's, so a step asks for them as two
+calls of `Electronic::evaluate_batch`, the TBFs' and then the centroids' (none if
+no pair asks). By default that is one `evaluate` after another up to the first
+error. A backend may instead answer a batch in any order or at once: each
+`Request` holds its geometry, its `Want` and its carried point, and the answers
+go by request. The first failing request in order is the step's error, and
+nothing after it is read or kept. A state that loses its sign (a TBF's root flip,
+a centroid under `CENTROID_SIGN`) is found once its batch is back, so the rest of
+the batch has then been evaluated too. The first TBF's point, a spawn's calls, a
+back-propagation's, a followed flip's second and a quadrature's nodes are single
+calls.
+
 **A spawn:** an evaluation for the direction, made or refused, and one for the
 child; along ∇ΔE one serves both. A first child adds 2 for its Verlet estimate
 and 3 a step back. A child joining M TBFs in mode `Crude` adds M `between`. A flip that is
@@ -170,7 +183,7 @@ it.
 
 ```bash
 cd experimental/aims
-cargo test --locked                                # 187 tests, 10 min in debug on 2 shared cores
+cargo test --locked                                # 190 tests, 10 min in debug on 2 shared cores
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin <name>
 ```
@@ -329,9 +342,10 @@ yet), where no rebuild can go back, is dropped after each step.
 
 The cache lives in `run`, around any `Electronic`; `Basis::step` names to it
 the TBF or pair of each call through a crate-private trait, and is
-unchanged for its callers. A quadrature's node evaluations are not kept. A
-repeated spawn refused as overlapped is now counted, `Outcome::overlapped`,
-since it costs the direction's evaluation and the count needs it.
+unchanged for its callers. Of a batch the backend is asked only for what is
+not kept. A quadrature's node evaluations are not kept. A repeated spawn
+refused as overlapped is now counted, `Outcome::overlapped`, since it costs
+the direction's evaluation and the count needs it.
 
 `run::tests::kept_evaluations_are_not_repeated` holds that no call is made
 twice, that the count is exactly the one the run's record gives and that the
