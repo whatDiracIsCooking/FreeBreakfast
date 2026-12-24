@@ -70,9 +70,8 @@
 //! mirrored, so every matrix is symmetric exactly. The result is `3 × 3N`
 //! matrices, and so is what a chunk of a group holds.
 //!
-//! **The second derivative** along two directions `a` and `b`, an LDA's
-//! alone ([`second`](crate::vxc_derivative::second)), is
-//! [`crate::ks_cubic`]'s: every factor carried with its derivatives along
+//! **The second derivative** along two directions `a` and `b`
+//! ([`second`](crate::vxc_derivative::second)) is [`crate::ks_cubic`]'s: every factor carried with its derivatives along
 //! `a`, along `b` and along both, and the `[a,b]` part of V's own formula
 //! read off,
 //!
@@ -80,19 +79,20 @@
 //! V[a,b] = φᵀ B[a,b] + φ[a]ᵀ B[b] + φ[b]ᵀ B[a] + φ[a,b]ᵀ B,      B = w vrho φ,
 //! ```
 //!
-//! one matrix, for four products of a chunk's `n × nao` arrays. No matrix is
-//! formed for a coordinate.
+//! one matrix, for four products of a chunk's `n × nao` arrays; a GGA's with
+//! `B = ½ w vrho φ + w u · ∇φ` and the transposes added, for eight. No matrix
+//! is formed for a coordinate.
 
 use std::ops::Range;
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
 use crate::ao::{Ao, PAIRS, components};
 use crate::becke_d1::{Riding, weight_d1_local};
 use crate::ks::{self, add_lower, order};
-use crate::ks_cubic::{self, Blocks, Chunk, at, columns, product};
+use crate::ks_cubic::{self, Blocks, Chunk, at, columns, product, product3};
 use crate::ks_density::{self, CHUNK, Density};
 use crate::ks_kernel::{Gga, add_potential};
 use crate::molecule::MolecularGrid;
@@ -212,12 +212,12 @@ pub fn vxc_derivative(
 ///
 /// # Errors
 ///
-/// `Unsupported` for a GGA; [`Neighbours::new`]'s.
+/// [`Neighbours::new`]'s.
 ///
 /// # Panics
 ///
-/// As [`vxc_derivative`], or if `a` or `b` is not one value per nuclear
-/// coordinate.
+/// As [`vxc_derivative`] and [`Functional::eval3`], or if `a` or `b` is not
+/// one value per nuclear coordinate.
 pub fn second(
     grid: &MolecularGrid,
     basis: &BasisSet,
@@ -226,34 +226,41 @@ pub fn second(
     a: &[f64],
     b: &[f64],
 ) -> Result<Vec<f64>> {
-    if order(functional) > 0 {
-        return Err(Error::unsupported(format!(
-            "fb_grid::vxc_derivative::second: {functional:?} is a GGA; an LDA's alone is written"
-        )));
-    }
-    let walk = ks_cubic::Walk::new(grid, basis, dm, functional, false, 0, a, b);
-    let mut sum = vec![0.0; dm.len()];
+    let gga = order(functional) > 0;
+    let walk = ks_cubic::Walk::new(grid, basis, dm, functional, gga, 0, a, b);
+    second_of(&walk, dm.len())
+}
+
+/// [`second`] over `walk`, `size` the matrix's length.
+fn second_of(walk: &ks_cubic::Walk<'_>, size: usize) -> Result<Vec<f64>> {
+    let mut sum = vec![0.0; size];
     walk.each_chunk(
         GROUP,
         |chunk| {
-            let mut v = vec![0.0; dm.len()];
+            let mut v = vec![0.0; size];
             add_second(chunk, &mut v);
             Ok(v)
         },
         |part| sum.iter_mut().zip(part).for_each(|(s, p)| *s += p),
     )?;
-    ks::mirror(&mut sum, dm.len().isqrt());
+    ks::mirror(&mut sum, size.isqrt());
     Ok(sum)
 }
 
 /// `chunk`'s `V[a,b]` (module doc) into `v`'s lower triangle.
 fn add_second(chunk: &Chunk<'_>, v: &mut [f64]) {
     let (n, nao) = (chunk.n, v.len().isqrt());
+    let gga = !chunk.wu.is_empty();
     let mut b: Blocks = [0; 4].map(|_| vec![0.0; n * nao]);
     for nu in 0..nao {
         let phi = columns(&chunk.ao, n, nu);
         for (p, &wv) in chunk.wv.iter().enumerate() {
-            let value = product(wv, at(phi, p));
+            let mut value = product(wv, at(phi, p));
+            if gga {
+                let slope = [1, 2, 3].map(|k| at(columns(&chunk.ao, n, nu + nao * k), p));
+                let slope = product3(chunk.wu[p], slope);
+                value = [0, 1, 2, 3].map(|i| 0.5 * value[i] + slope[i]);
+            }
             for (b, x) in b.iter_mut().zip(value) {
                 b[p + n * nu] = x;
             }
@@ -261,7 +268,11 @@ fn add_second(chunk: &Chunk<'_>, v: &mut [f64]) {
     }
     // The four pairs whose derivatives make [a,b].
     for (phi, b) in chunk.ao.iter().zip(b.iter().rev()) {
-        add_lower(&phi[..n * nao], b, n, nao, v);
+        let phi = &phi[..n * nao];
+        add_lower(phi, b, n, nao, v);
+        if gga {
+            add_lower(b, phi, n, nao, v);
+        }
     }
 }
 
@@ -552,3 +563,6 @@ impl Walk<'_> {
         m
     }
 }
+
+#[cfg(test)]
+mod tests;

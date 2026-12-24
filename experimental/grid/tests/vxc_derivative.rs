@@ -5,13 +5,12 @@
 //! AOs rebuilt at each displaced geometry, under both partition schemes
 //! (under SSF on the points clear of its switch); the matrices' sum over the
 //! atoms, zero; and the result independent of the thread count. And
-//! `second`, an LDA's, on `tests/response.rs`'s seeded molecules under SSF:
+//! `second`, on `tests/response.rs`'s seeded molecules under SSF:
 //! check (a) against the five-point central difference of the first
-//! derivative's matrices contracted with `b`, along `a`; its symmetry in the
-//! two directions; and a GGA refused by name.
+//! derivative's matrices contracted with `b`, along `a`; and its symmetry in
+//! the two directions.
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::ErrorKind;
 use fb_grid::ao::{Ao, PAIRS};
 use fb_grid::becke::Scheme;
 use fb_grid::becke_d1::{Riding, weight_d1};
@@ -431,14 +430,23 @@ fn second_lda_52903() {
 }
 
 #[test]
-fn second_refuses_a_gga_by_name() {
-    let (z, nuclei) = molecule("water");
-    let set = basis(&z, &nuclei);
-    let dm = density_matrix(60572, Ao::new(&set).nao());
-    let grid = MolecularGrid::new(&z, &nuclei, 0, Scheme::Ssf).expect("the grid");
-    let error = second(&grid, &set, &dm, PBE, &[0.0; 9], &[0.0; 9]).expect_err("a GGA");
-    assert_eq!(error.kind, ErrorKind::Unsupported);
-    assert!(error.to_string().contains("Pbe"), "{error}");
+fn second_pbe_52900() {
+    check_second(PBE, 52900, 3);
+}
+
+#[test]
+fn second_pbe_52901() {
+    check_second(PBE, 52901, 3);
+}
+
+#[test]
+fn second_pbe_52902() {
+    check_second(PBE, 52902, 4);
+}
+
+#[test]
+fn second_pbe_52903() {
+    check_second(PBE, 52903, 4);
 }
 
 /// One thread and the caller's pool give the same three terms to the bit,

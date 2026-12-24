@@ -7,10 +7,7 @@ use super::nuclear::form_gradient;
 use super::*;
 use crate::becke::Scheme;
 
-#[path = "../../tests/common/fixed_density.rs"]
-mod fixed_density;
-
-use fixed_density::{basis, density_matrix, molecule, symmetric};
+use crate::fixed_density::{basis, density_matrix, molecule, symmetric};
 
 const LDA: Functional = Functional::SlaterVwn5;
 
