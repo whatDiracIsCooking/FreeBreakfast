@@ -47,6 +47,10 @@
 //! [`KsKernel::apply2`](crate::ks_kernel::KsKernel::apply2), in
 //! `ks_kernel/second.rs`.
 //!
+//! **Its nuclear derivatives**, the grid and the AOs moving, are in
+//! `ks_kernel/nuclear.rs`: [`gradient`](crate::ks_kernel::gradient), of
+//! `⟨X, f[Y]⟩`.
+//!
 //! **As a CPHF kernel**, `δD -> δF` of [`fb_host_scf::cphf::Kernel`]:
 //!
 //! ```ignore
@@ -65,9 +69,12 @@ use crate::ks_density::{self, CHUNK, Density};
 use crate::molecule::MolecularGrid;
 use crate::xc::{Functional, Xc2};
 
+mod nuclear;
 mod second;
 #[cfg(test)]
 mod tests;
+
+pub use nuclear::gradient;
 
 /// The chunks [`KsKernel::apply`] runs in parallel before adding their
 /// sums, so that it holds at most this many partial matrices.
