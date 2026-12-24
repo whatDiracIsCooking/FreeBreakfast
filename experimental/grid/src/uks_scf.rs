@@ -1,5 +1,5 @@
 //! The self-consistent open-shell Kohn-Sham energy of a pure functional or
-//! a hybrid, density-fitted: [`fb_host_scf::uhf::uhf`] with [`uks::vxc`]
+//! a hybrid, and its nuclear gradient, density-fitted: [`fb_host_scf::uhf::uhf`] with [`uks::vxc`]
 //! through its spin hook, PySCF's `dft.UKS(mol).density_fit()`;
 //! [`crate::ks_scf`] for two spins, and its energy at a singlet.
 //!
@@ -26,19 +26,38 @@
 //!
 //! **The grid**, and why the last hook call's E_xc and electron counts are
 //! the converged densities', are [`crate::ks_scf`]'s.
+//!
+//! **The gradient** ([`gradient`](crate::uks_scf::gradient)) is the
+//! derivative of that energy with the grid, the AOs and the fitting set all
+//! moving with the nuclei. The energy is stationary in both spin densities,
+//! so their own responses enter only through each spin's orthonormality,
+//! `−Σ W ∂S` with `W = Σ_σ D_σ F_σ D_σ` over the full F_σ, V_σ in it:
+//!
+//! ```text
+//! dE/dR = dE_DF-UHF/dR (at x, W over F_σ) + ∂E_xc/∂R |_{D_α, D_β},
+//! ```
+//!
+//! [`fb_host_scf::uhf_gradient::uhf_gradient`] at the SCF's exchange
+//! fraction with [`uks_gradient::gradient`](crate::uks_gradient::gradient)
+//! as its [`fb_host_scf::hook::UhfGradientHook::Spin`]'s term, whose three
+//! terms carry the whole of the grid's response. So the gradient is the
+//! derivative of the energy `uks` returns, not of the grid-free one, and its
+//! sum over the atoms is zero.
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Result;
-use fb_host_scf::hook::UhfHook;
+use fb_host_scf::hook::{UhfGradientHook, UhfHook};
 use fb_host_scf::rhf::{Options, core_hamiltonian};
 use fb_host_scf::uhf::{Uhf, uhf};
+use fb_host_scf::uhf_gradient::uhf_gradient;
 
 use crate::ao::Ao;
 use crate::becke::Scheme;
-use crate::ks_scf::nuclei;
+use crate::ks_scf::{Gradient, nuclei};
 use crate::molecule::MolecularGrid;
 use crate::uks;
+use crate::uks_gradient;
 use crate::xc::Functional;
 
 /// A converged open-shell Kohn-Sham SCF, [`crate::ks_scf::Rks`]'s
@@ -119,5 +138,28 @@ pub fn uks(
         molecule: molecule.clone(),
         basis: basis.clone(),
         aux: aux.clone(),
+    })
+}
+
+/// The nuclear gradient of `uks`'s energy and its terms, every response of
+/// the grid and of the fitting set in it (module doc): `terms` are
+/// [`uhf_gradient`]'s, `xc` the semilocal E_xc's at fixed `D_α` and `D_β`.
+/// Its error is first order in the SCF's residual.
+///
+/// # Errors
+///
+/// [`uks_gradient::gradient`]'s.
+pub fn gradient(uks: &Uks) -> Result<Gradient> {
+    let scf = &uks.scf;
+    let densities = [&scf.alpha, &scf.beta].map(|spin| spin.density.as_slice());
+    let xc = uks_gradient::gradient(&uks.grid, &uks.basis, densities, uks.functional)?;
+    // The hook is called at the two densities `xc` is at.
+    let mut hook = |_: &[f64], _: &[f64]| xc.total();
+    let hook = Some(UhfGradientHook::Spin(&mut hook));
+    let rest = uhf_gradient(&uks.molecule, &uks.basis, &uks.aux, scf, hook);
+    Ok(Gradient {
+        total: rest.total,
+        terms: rest.terms,
+        xc,
     })
 }
