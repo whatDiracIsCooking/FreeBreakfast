@@ -1,6 +1,7 @@
-//! The NEVPT2 cubic harness's k = 3 references at the fixed-weight QD
-//! points, the unequal one and the equal one (`docs/nevpt2_cubic.md`, "The
-//! correlation energy's third derivative", "A QD state"), SC and PC: the
+//! The NEVPT2 cubic harness's k = 3 references at the QD points, the
+//! unequal, the equal and the dynamic one (`docs/nevpt2_cubic.md`, "The
+//! correlation energy's third derivative", "A QD state", "Dynamic
+//! weights"), SC and PC: the
 //! third derivatives along the one parametrization (`Point::inputs_at` at
 //! zero parameters) of term (i)'s Lagrangian's functionals of the
 //! integrals at fixed parameters, multipliers and densities, the QD
@@ -18,10 +19,14 @@
 //!   p_sr ¼ (γ(c_r + c_s) − γ(c_r − c_s)), u_r = z_r − (z_r·c_r) c_r, of
 //!   trace 0 so with no core term, and Z·g_SA the state average's energy's
 //!   derivative along C (1 + ε K(Z)), `skeleton.rs`'s five-point stencil.
+//!   At dynamic weights it gains the weights' term μ·(ω − w(E)), ω the
+//!   point's weights and μ its multiplier (`point::Point::mu`) held, E_s
+//!   = ⟨c_s|H|c_s⟩ + V_nn at the integrals: its derivative is the W′ term
+//!   that joins E_ρ's places at the gradient's mix v = ρ + q + u.
 //! - **The moved term** ([`Functionals::moved`]): the relaxed functional
 //!   at R's integrals over the orbitals carried from R′, as `skeleton.rs`'s.
-//! - **The root share** ([`Functionals::root`]): E_ρ, z, Z, Θ and ζ at
-//!   zero, and its moved term.
+//! - **The root share** ([`Functionals::root`]): E_ρ, z, Z, Θ, ζ and μ
+//!   at zero, and its moved term.
 //!
 //! [`Grid`] evaluates them at displaced geometries, each once, along
 //! chosen triples ([`Grid::along`], `skeleton::ARRAYS`' order).
@@ -71,6 +76,8 @@ pub struct Relaxed {
 pub struct Functionals<'p> {
     pub point: &'p Point,
     pub relaxed: Vec<Relaxed>,
+    /// Each root's RDMs, the weights' term's energies'.
+    pub roots: Vec<Rdms>,
 }
 
 /// `Σ x_k g_k` of RDMs `g` at coefficients `x`.
@@ -134,6 +141,7 @@ impl<'p> Functionals<'p> {
         let plan = water::run_on(water, p.case.bases, Probe, job);
         let got = std::mem::take(&mut *plan.output(Probe).got.lock().expect("unpoisoned"));
         let roots: Vec<&Rdms> = got[..nr].iter().collect();
+        let root_rdms = got[..nr].to_vec();
         let pairs = nr * (nr - 1) / 2;
         let m = p.water.n_mo;
         let orbital_pairs = Pairs::new(m, p.water.n_core, p.water.n_act).expect("the pairs");
@@ -169,7 +177,11 @@ impl<'p> Functionals<'p> {
                 }
             })
             .collect();
-        Functionals { point: p, relaxed }
+        Functionals {
+            point: p,
+            relaxed,
+            roots: root_rdms,
+        }
     }
 
     /// f = ⟨h̄, h_MO⟩ + ⟨Λ, B_MO⟩ at `inputs`, contraction `k`'s adjoint.
@@ -218,7 +230,27 @@ impl<'p> Functionals<'p> {
                 .collect();
             zg += w_k * self.at(inputs, Some(&product(&base, &step, m)), &d.sa, 1.0);
         }
-        self.root(k, inputs, turn) + self.at(inputs, turn, &d.transition, 0.0) + zg / (12.0 * eps)
+        self.root(k, inputs, turn)
+            + self.at(inputs, turn, &d.transition, 0.0)
+            + zg / (12.0 * eps)
+            + self.weights_term(k, inputs, turn)
+    }
+
+    /// Contraction `k`'s weights' term μ·(ω − w(E)), E the roots' energies
+    /// at `inputs` over the orbitals turned by `turn`; zero at fixed
+    /// weights.
+    fn weights_term(&self, k: usize, inputs: &Inputs, turn: Option<&[f64]>) -> f64 {
+        let p = self.point;
+        let Some(dynamic) = p.dynamic else {
+            return 0.0;
+        };
+        let e: Vec<f64> = (self.roots.iter())
+            .map(|g| self.at(inputs, turn, g, 1.0) + inputs.e_nuc)
+            .collect();
+        let w = dynamic.weights(&e);
+        (p.mu[k].iter().zip(&p.weights).zip(&w))
+            .map(|((mu, omega), w)| mu * (omega - w))
+            .sum()
     }
 
     /// Contraction `k`'s root share, E_ρ, V_nn at tr ρ.
