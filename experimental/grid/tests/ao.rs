@@ -5,7 +5,8 @@
 //! difference of the values and the second against a central difference of
 //! the first; at seeded random points around `fb_host_scf`'s molecules, in
 //! cc-pVDZ and cc-pVTZ, the third derivatives against a central difference
-//! of the second; and `Σ_g w_g φ_μ φ_ν` on the level-3 SSF grid, contracted
+//! of the second, and in cc-pVDZ and cc-pVTZ-JKFIT the fourth against one
+//! of the third; and `Σ_g w_g φ_μ φ_ν` on the level-3 SSF grid, contracted
 //! with the golden's D, against its `trace(D S)`.
 
 use std::path::{Path, PathBuf};
@@ -14,7 +15,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::types::Double3;
-use fb_grid::ao::{Ao, PAIRS, TRIPLES, components};
+use fb_grid::ao::{Ao, PAIRS, QUADRUPLES, TRIPLES, components};
 use fb_grid::becke::Scheme;
 use fb_grid::molecule::MolecularGrid;
 use fb_host_scf::molecules;
@@ -222,7 +223,65 @@ fn third_derivatives_match_central_differences() {
         })
         .collect();
     assert_eq!(components(3), 10 + TRIPLES.len());
-    let mut rng = XorShiftRng::seed_from_u64(6045);
+    check_on_molecules(
+        6045,
+        3,
+        [("cc-pVDZ", 2), ("cc-pVTZ", 3)],
+        |rng, nuclei| random_points(rng, nuclei, 40),
+        &checks,
+    );
+}
+
+/// Check (a), order 4 (#6517): as the third's, in cc-pVDZ and in
+/// cc-pVTZ-JKFIT (g on the heavy atoms, the first momentum whose harmonics
+/// have a fourth derivative, which no carried orbital set reaches on these
+/// elements), each stored `∂_i ∂_j ∂_k ∂_l` against the central difference
+/// of the stored third derivative of each three of its axes along the
+/// fourth. The points close in on the nuclei ([`near_points`]), where the
+/// sets' tight single primitives are nonzero. Orders 0 to 3 of the order-4
+/// call are the lower calls' bit for bit.
+#[test]
+fn fourth_derivatives_match_central_differences() {
+    let triple = |mut axes: [usize; 3]| {
+        axes.sort_unstable();
+        let sorted = (axes[0], axes[1], axes[2]);
+        10 + TRIPLES.iter().position(|&t| t == sorted).expect("a triple")
+    };
+    let checks: Vec<(usize, usize, usize)> = QUADRUPLES
+        .iter()
+        .enumerate()
+        .flat_map(|(q, &(i, j, k, l))| {
+            let to = 20 + q;
+            [
+                (to, triple([j, k, l]), i),
+                (to, triple([i, k, l]), j),
+                (to, triple([i, j, l]), k),
+                (to, triple([i, j, k]), l),
+            ]
+        })
+        .collect();
+    assert_eq!(components(4), 20 + QUADRUPLES.len());
+    check_on_molecules(
+        6517,
+        4,
+        [("cc-pVDZ", 2), ("cc-pVTZ-JKFIT", 4)],
+        |rng, nuclei| near_points(rng, nuclei, 40),
+        &checks,
+    );
+}
+
+/// [`check_against_differences`] at `order` on each of
+/// `fb_host_scf::molecules`' molecules in each of `sets` (a basis and the
+/// highest momentum it reaches there), at the seeded random `points`, and
+/// every lower order's call against `order`'s leading blocks to the bit.
+fn check_on_molecules(
+    seed: u64,
+    order: usize,
+    sets: [(&str, i32); 2],
+    points: impl Fn(&mut XorShiftRng, &[[f64; 3]]) -> Vec<[f64; 3]>,
+    checks: &[(usize, usize, usize)],
+) {
+    let mut rng = XorShiftRng::seed_from_u64(seed);
     for test in molecules::all().expect("the molecules read") {
         let nuclei: Vec<[f64; 3]> = test
             .molecule
@@ -230,8 +289,13 @@ fn third_derivatives_match_central_differences() {
             .iter()
             .map(|a| [a.position.x, a.position.y, a.position.z])
             .collect();
-        for (set, highest) in [("cc-pVDZ", 2), ("cc-pVTZ", 3)] {
-            let basis = fb_io::basis::resolve_basis(set)
+        for (set, highest) in sets {
+            let stamp = if fb_io::basis::is_builtin_basis(set) {
+                fb_io::basis::resolve_basis(set)
+            } else {
+                fb_io::basis::resolve_aux_basis(set)
+            };
+            let basis = stamp
                 .expect("the set is compiled in")
                 .primitive_normalized()
                 .place(&test.molecule)
@@ -244,19 +308,18 @@ fn third_derivatives_match_central_differences() {
                 );
             }
             let ao = Ao::new(&basis);
-            let points = random_points(&mut rng, &nuclei, 40);
+            let points = points(&mut rng, &nuclei);
             let name = format!("{} {set}", test.name);
-            check_against_differences(&name, &ao, &points, 3, &checks);
+            check_against_differences(&name, &ao, &points, order, checks);
 
-            let third = ao.eval(&points, 3);
-            for order in 0..3 {
-                let lower = ao.eval(&points, order);
+            let highest = ao.eval(&points, order);
+            for lower in 0..order {
                 assert!(
-                    lower
+                    ao.eval(&points, lower)
                         .iter()
-                        .zip(&third)
+                        .zip(&highest)
                         .all(|(a, b)| a.to_bits() == b.to_bits()),
-                    "{name}: order {order} is not the order-3 call's"
+                    "{name}: order {lower} is not the order-{order} call's"
                 );
             }
         }
@@ -269,6 +332,18 @@ fn random_points(rng: &mut XorShiftRng, nuclei: &[[f64; 3]], count: usize) -> Ve
         .map(|_| {
             let a = nuclei[rng.random_range(0..nuclei.len())];
             a.map(|c| c + rng.random_range(-2.0..2.0))
+        })
+        .collect()
+}
+
+/// [`random_points`] with each offset scaled by `10^−u`, u uniform in
+/// [0, 3): from 2 bohr of a nucleus down to 2e-3.
+fn near_points(rng: &mut XorShiftRng, nuclei: &[[f64; 3]], count: usize) -> Vec<[f64; 3]> {
+    (0..count)
+        .map(|_| {
+            let a = nuclei[rng.random_range(0..nuclei.len())];
+            let scale = 10_f64.powf(-rng.random_range(0.0..3.0));
+            a.map(|c| c + scale * rng.random_range(-2.0..2.0))
         })
         .collect()
 }

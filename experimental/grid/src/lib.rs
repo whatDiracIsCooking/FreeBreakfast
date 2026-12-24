@@ -55,7 +55,7 @@ pub mod neighbours;
 /// partials.
 pub mod xc;
 
-/// Every AO of a placed basis at points, with its first to third
+/// Every AO of a placed basis at points, with its first to fourth
 /// derivatives.
 pub mod ao;
 
