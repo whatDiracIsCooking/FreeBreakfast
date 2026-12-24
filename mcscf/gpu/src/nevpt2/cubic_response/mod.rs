@@ -4,6 +4,7 @@
 pub mod n_share;
 pub mod qd_n_share;
 pub mod qd_pairs_share;
+pub mod qd_solve;
 pub mod qd_source;
 pub mod qd_z_share;
 pub mod rho_share;

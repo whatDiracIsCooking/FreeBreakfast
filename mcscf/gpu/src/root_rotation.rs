@@ -94,7 +94,7 @@ pub(crate) const GAP_FLOOR: f64 = 1e-8;
 pub(crate) const MAX_ROTATION: f64 = 10.0;
 /// The most an eliminated pair may mix beside the cubic, per bohr
 /// (`docs/casscf_cubic.md`, "The pair bound").
-const MAX_CUBIC_ROTATION: f64 = 1.0;
+pub(crate) const MAX_CUBIC_ROTATION: f64 = 1.0;
 
 /// What a layout is for: `(n_mo, n_core, n_act)`, the packed pairs and a
 /// CI vector's length in the full layout.
