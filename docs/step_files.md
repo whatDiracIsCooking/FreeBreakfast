@@ -488,7 +488,11 @@ load: the loop runs from it, and the step writes its own files.
   whose `ncas`, `nelecas` or `n_core` is not this config's space's, as a
   load's record is held when it reads it. The file's columns and CI are
   that space's, and a changed one can keep the CI's shape (CAS(6, 4) and
-  CAS(2, 4) of a singlet both have 16 determinants). A start without the
+  CAS(2, 4) of a singlet both have 16 determinants). Beside the record
+  the file is in its space's order, so an `active` naming other than its
+  active columns `[n_core, n_core + ncas)` is refused the same way,
+  naming those columns and the key: the SCF's list over it puts the
+  file's virtuals in the active space under its CI. A start without the
   record, orbitals and CI made elsewhere, is held to the size check
   alone.
 - The SCF still runs, but the selection reads nothing of it: the
