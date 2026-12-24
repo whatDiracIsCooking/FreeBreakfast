@@ -58,7 +58,7 @@ fn hessian(test: &TestMolecule, exchange: f64) -> NuclearHessian {
     let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
     let scf = converged(test, exchange);
     let options = cphf::Options::default();
-    uhf_hessian(&test.molecule, &basis, &aux, &scf, &options).unwrap()
+    uhf_hessian(&test.molecule, &basis, &aux, &scf, None, &options).unwrap()
 }
 
 /// The matrix, held to be symmetric and to sum to zero over the atoms.
