@@ -17,6 +17,16 @@
 //! 3. H_eff over diag(E), U and C, and its eigenpairs
 //!    ([`super::effective_hamiltonian`]).
 //!
+//! **A RAS reference** (`docs/caspt2.md`, "The multistate forms") takes
+//! this path with its spec ([`Spans::restricted`]): its roots are the
+//! space's CI vectors in block order over string sets whose α copy carries
+//! the space's tables, so γ^IJ and the couplings' transition RDMs are
+//! `fb-ci`'s over the space's blocks at the extended space, and a rotated
+//! state is a vector of the space. F_IJ, and so U, is over XMS's Fock with
+//! f_tu whole, OpenMolcas's order; each rotated state's H0, E0 and
+//! couplings are over its frame's F̂′ ([`super::block_diagonal`]), XMS's
+//! average's or ω's row's.
+//!
 //! A state's error carries it (`caspt2 state j`). Its scratch is the
 //! caller's step scratch, [`Spans::new`]'s, the state-specific tenants
 //! with the work region and the host end widened for the couplings and
@@ -32,12 +42,13 @@ use fb_core_gpu::budget::{Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, syevd_lwork};
 use fb_core_gpu::{scope, turn_read};
 
-use super::state::{self, Reference};
+use super::state::{self, Reference, restricted_dimensions};
 use super::{
     CLASSES, EffectiveHamiltonian, Options, Shift, Space, average_dm1, couplings_scratch,
     effective_hamiltonian, model_dm1, model_dm1_len, model_fock, rotate, rotation, xdw,
 };
 use crate::nevpt2::pc;
+use crate::ras;
 
 /// gpu0, where it runs.
 const GPU0: usize = 0;
@@ -84,18 +95,60 @@ impl Spans {
         pinned: &mut Layout,
         space: Space,
         (dim, roots, width): (usize, usize, usize),
+        lwork: impl FnMut(usize) -> Result<usize>,
+    ) -> Result<Spans> {
+        Spans::sized(device, pinned, space, (dim, roots, width), None, lwork)
+    }
+
+    /// [`Spans::new`]'s tenants over the RAS reference `spec`, for `roots`
+    /// roots of its space's CI vectors in block order, their RDMs' tiles
+    /// `width` rows of its extended space wide, as
+    /// [`state::Spans::restricted`]'s: γ^IJ's and the couplings' scratch
+    /// over the extended space's rows.
+    ///
+    /// # Errors
+    /// [`Spans::new`]'s, and the space's refusals
+    /// (`fb_mcscf::casci::determinants`').
+    #[debug_requires(le!(1, space.counts.act) && le!(1, roots), "an active space and a root")]
+    #[debug_requires(
+        eq!(spec.ras().iter().sum::<usize>(), space.counts.act),
+        "the spec is over the active orbitals"
+    )]
+    pub fn restricted(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        space: Space,
+        spec: &ras::Spec,
+        (roots, width): (usize, usize),
+        lwork: impl FnMut(usize) -> Result<usize>,
+    ) -> Result<Spans> {
+        let [dim, extended] = restricted_dimensions(spec)?;
+        let at = (dim, roots, width);
+        Spans::sized(device, pinned, space, at, Some((*spec, extended)), lwork)
+    }
+
+    /// The tenants of [`Spans::new`] at `(dim, roots, width)`, over a RAS
+    /// reference's spec and extended space with `ras`.
+    fn sized(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        space: Space,
+        (dim, roots, width): (usize, usize, usize),
+        ras: Option<(ras::Spec, usize)>,
         mut lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Spans> {
         let a = space.counts.act;
+        // The rows γ^IJ's D and the couplings' Φ walk.
+        let rows = ras.map_or(dim, |(_, extended)| extended);
         let largest = (CLASSES.iter())
             .map(|&k| pc::sizes(k, &space.counts).0)
             .max()
             .unwrap_or(1);
         let classes = syevd_lwork(1..=largest, &mut lwork)?;
-        let (work, host) = couplings_scratch(&space, dim, Parity::None, classes)?;
-        let least = (work.max(scratch_len(a, dim)), host);
+        let (work, host) = couplings_scratch(&space, rows, Parity::None, classes)?;
+        let least = (work.max(scratch_len(a, rows)), host);
         let at = (dim, roots, width);
-        let state = state::Spans::sized(device, pinned, space, at, None, lwork, least)?;
+        let state = state::Spans::sized(device, pinned, space, at, ras, lwork, least)?;
         let pairs = model_dm1_len(roots, a);
         Ok(Spans {
             state,
@@ -133,8 +186,7 @@ impl Tenants<'_> {
     /// `f64::INFINITY`, which read no weights.
     ///
     /// # Errors
-    /// `Unsupported` for `sets` over a RAS space, whose multistate forms
-    /// are not built; an enqueue's or a read's; [`super::rotation`]'s
+    /// An enqueue's or a read's; [`super::rotation`]'s
     /// `Numerical` for a degenerate pair; a state's,
     /// [`state::Tenants::roots`]' for one root, carrying the rotated
     /// state; and [`super::couplings`]'.
@@ -146,6 +198,10 @@ impl Tenants<'_> {
             && eq!(reference.energies.len(), self.spans.state.shape().1)
             && eq!(weights.len(), self.spans.state.shape().1),
         "a vector, an energy and a weight a root"
+    )]
+    #[debug_requires(
+        eq!(sets.0.dimensions(), self.spans.state.dimensions()),
+        "the sets carry the RAS space's tables exactly when the spans are over one"
     )]
     #[allow(
         clippy::too_many_arguments,
@@ -160,11 +216,6 @@ impl Tenants<'_> {
         (shift, ipea): (Shift, f64),
         options: &Options,
     ) -> Result<Results> {
-        if sets.0.dimensions().is_some() {
-            return Err(Error::unsupported(
-                "caspt2 multistate: XMS, XDW and RMS over a RAS reference are not built",
-            ));
-        }
         let (scratch, me) = (self.scratch, self.spans);
         let ((dim, n), a) = (me.state.shape(), me.state.space().counts.act);
         let (energies, parity) = (reference.energies, reference.parity);

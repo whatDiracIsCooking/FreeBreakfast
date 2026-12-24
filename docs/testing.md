@@ -1622,6 +1622,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/caspt2_heff_device.rs`: `water_heff_matches_the_oracle`; representatives `lih_heff_matches_the_oracle`.
 - `mcscf/gpu/tests/device/caspt2_multistate_device.rs`: `water_every_form_matches_the_goldens`; representatives `lih_every_form_matches_the_goldens`.
 - `mcscf/gpu/tests/device/caspt2_outside_device.rs`: `water_matches_openmolcas`, `n2_matches_openmolcas`, `nh2_doublet_matches_openmolcas`, `ethylene_multistate_matches_openmolcas`, `ras_ipea_matches_openmolcas`; representatives `state_specific_totals_match_the_goldens`, `open_shell_totals_match_the_goldens`, `lih_every_form_matches_the_goldens`.
+- `mcscf/gpu/tests/device/caspt2_ras_device.rs`: `ras_every_form_matches_the_goldens`; representatives `ras_xms_matches_the_goldens`.
 - `mcscf/gpu/tests/device/caspt2_xdw_device.rs`: `water_xdw50_matches_the_oracle`, `water_xdw5_matches_the_oracle`, `water_rms_matches_the_oracle`; representatives `lih_xdw50_matches_the_oracle`, `lih_xdw5_matches_the_oracle`, `lih_rms_matches_the_oracle`.
 - `mcscf/gpu/tests/device/casscf_dw_hessian_device.rs`: `skew_formaldehyde_at_beta_3_each_roots_gradient_through_z_and_lambda`, `skew_formaldehyde_at_beta_10_each_roots_gradient_through_z_and_lambda`; representatives `stretched_water_dynamic_weights_correction`.
 - `mcscf/gpu/tests/device/casscf_dw_qd_nevpt2_device.rs`: `skew_formaldehyde_sa3_at_beta_3_each_roots_derivative_is_the_energies_difference`; representatives `stretched_water_dynamic_weights_correction`.

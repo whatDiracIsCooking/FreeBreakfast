@@ -21,9 +21,10 @@
 )]
 
 use fb_ci::rdm::Parity;
-use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_ci::strings::DeviceStringSet;
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, fast_tests, part};
+use fb_mcscf::casci;
 use fb_mcscf::caspt2::multistate::{Results, Spans};
 use fb_mcscf::caspt2::state::Reference;
 use fb_mcscf::caspt2::{Options, Shift};
@@ -47,21 +48,43 @@ const RESIDUAL: f64 = 1e-10;
 
 /// The entry over `raw` at `weights` and `zeta`, unshifted.
 fn run(gpu: &GpuResources, raw: &Raw, form: (&[f64], Option<f64>)) -> Results {
+    run_at(gpu, raw, form, (Shift::None, 0.0))
+}
+
+/// The entry over `raw` at `weights` and `zeta` and at `shift` and
+/// `ipea`, each state's solve stopped at [`RESIDUAL`]: over a RAS
+/// reference its spans `Spans::restricted`'s and its α copy carrying the
+/// space's tables.
+pub(crate) fn run_at(
+    gpu: &GpuResources,
+    raw: &Raw,
+    form: (&[f64], Option<f64>),
+    (shift, ipea): (Shift, f64),
+) -> Results {
     let (space, a) = (raw.space, raw.space.counts.act);
     let roots = raw.energies.len();
-    let (alpha, beta) = (
-        StringSet::new(a, raw.electrons.0).unwrap(),
-        StringSet::new(a, raw.electrons.1).unwrap(),
-    );
-    let dim = alpha.count() * beta.count();
+    let ((alpha, beta), spaces) = casci::determinants(a, raw.electrons, raw.ras.as_ref()).unwrap();
+    let dim = spaces
+        .as_ref()
+        .map_or(alpha.count() * beta.count(), |(over, _)| over.dimension());
+    assert_eq!(raw.ci.len(), roots * dim, "one vector a root");
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let strings = [&alpha, &beta].map(|set| device.span(DeviceStringSet::staging_len(set)));
     let inputs = [raw.h.len(), raw.b.len(), raw.ci.len()].map(|len| device.span::<f64>(len));
     let staging = [&alpha, &beta].map(|set| pinned.span::<u64>(DeviceStringSet::staging_len(set)));
     let ups = [raw.h.len(), raw.b.len(), raw.ci.len()].map(|len| pinned.span::<f64>(len));
-    let spans = Spans::new(&mut device, &mut pinned, space, (dim, roots, dim), |k| {
-        gpu.syevd_lwork(k)
-    })
+    let lwork = |k| gpu.syevd_lwork(k);
+    let spans = match &raw.ras {
+        Some(spec) => Spans::restricted(
+            &mut device,
+            &mut pinned,
+            space,
+            spec,
+            (roots, usize::MAX),
+            lwork,
+        ),
+        None => Spans::new(&mut device, &mut pinned, space, (dim, roots, dim), lwork),
+    }
     .unwrap();
     let ledger = ledger();
     let budget = ledger.budget("caspt2");
@@ -70,17 +93,24 @@ fn run(gpu: &GpuResources, raw: &Raw, form: (&[f64], Option<f64>)) -> Results {
     ledger.finish(&["caspt2"], &[vec![]]).unwrap();
     let lease = ledger.lease("caspt2");
     let stream = gpu.stream();
-    let sets: Vec<DeviceStringSet<'_>> = (strings.into_iter().zip(staging))
-        .zip([&alpha, &beta])
-        .map(|((span, staging), set)| {
+    let ([sa, sb], [ta, tb]) = (strings, staging);
+    let sets =
+        [(sa, &alpha, ta, true), (sb, &beta, tb, false)].map(|(span, set, staging, first)| {
             let mut copy = DeviceStringSet::new(lease.device(0, span), set);
-            copy.upload(stream, set, lease.pinned(0, staging))
-                .unwrap()
-                .sync()
-                .unwrap();
+            let host = lease.pinned(0, staging);
+            match (&spaces, first) {
+                (Some((over, extended)), true) => {
+                    copy.upload_space(stream, set, (over, extended), host)
+                        .unwrap()
+                        .sync()
+                        .unwrap();
+                }
+                _ => {
+                    copy.upload(stream, set, host).unwrap().sync().unwrap();
+                }
+            }
             copy
-        })
-        .collect();
+        });
     let [mut h, mut b, mut ci] = inputs.map(|span| lease.device(0, span));
     for ((to, from), up) in [(&mut h, &raw.h), (&mut b, &raw.b), (&mut ci, &raw.ci)]
         .into_iter()
@@ -108,7 +138,7 @@ fn run(gpu: &GpuResources, raw: &Raw, form: (&[f64], Option<f64>)) -> Results {
             &reference,
             form,
             (&sets[0], &sets[1]),
-            (Shift::None, 0.0),
+            (shift, ipea),
             &options,
         )
         .unwrap();

@@ -199,12 +199,17 @@ impl Spans {
         (roots, width): (usize, usize),
         lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Spans> {
-        let (_, spaces) = casci::determinants(space.counts.act, spec.nelec(), Some(spec))?;
-        let (over, extended) = spaces
-            .ok_or_else(|| Error::config("caspt2: the RAS spec makes no restricted space"))?;
-        let at = (over.dimension(), roots, width);
-        let ras = Some((*spec, extended.dimension()));
-        Spans::sized(device, pinned, space, at, ras, lwork, (0, 0))
+        let [dim, extended] = restricted_dimensions(spec)?;
+        let at = (dim, roots, width);
+        Spans::sized(
+            device,
+            pinned,
+            space,
+            at,
+            Some((*spec, extended)),
+            lwork,
+            (0, 0),
+        )
     }
 
     /// [`Spans::new`]'s tenants, over a RAS reference's spec and extended
@@ -287,6 +292,13 @@ impl Spans {
         (self.dim, self.roots)
     }
 
+    /// Over a RAS reference the space's dimension and its extended
+    /// space's, as `DeviceStringSet::dimensions` gives them; none over a
+    /// CAS.
+    pub(super) fn dimensions(&self) -> Option<[usize; 2]> {
+        self.ras.map(|(_, extended)| [self.dim, extended])
+    }
+
     /// Their buffers on `scratch`, gpu0's.
     pub(super) fn body<'a>(self, scratch: &'a Lease<'a>) -> Body<'a> {
         let dev = |span| scratch.device(GPU0, span);
@@ -350,7 +362,7 @@ impl Tenants<'_> {
         "a vector, an energy and a result a root"
     )]
     #[debug_requires(
-        eq!(sets.0.dimensions(), self.spans.ras.map(|(_, extended)| [self.spans.dim, extended])),
+        eq!(sets.0.dimensions(), self.spans.dimensions()),
         "the sets carry the RAS space's tables exactly when the spans are over one"
     )]
     pub fn roots(
@@ -380,6 +392,19 @@ impl Tenants<'_> {
         }
         Ok(())
     }
+}
+
+/// The dimensions of `spec`'s space and of its extended space, the rows
+/// a RAS reference's CI vectors and its RDMs walk (`docs/rasscf.md`, "The
+/// space").
+///
+/// # Errors
+/// The space's refusals ([`casci::determinants`]').
+pub(super) fn restricted_dimensions(spec: &ras::Spec) -> Result<[usize; 2]> {
+    let (_, spaces) = casci::determinants(spec.ras().iter().sum(), spec.nelec(), Some(spec))?;
+    let (over, extended) =
+        spaces.ok_or_else(|| Error::config("caspt2: the RAS spec makes no restricted space"))?;
+    Ok([over.dimension(), extended.dimension()])
 }
 
 /// The spans' buffers on gpu0 ([`Spans::body`]): the stages of one state

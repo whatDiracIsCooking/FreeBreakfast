@@ -40,8 +40,24 @@
 //!   rotation of its two RAS2 orbitals, the CI vector turned with them on
 //!   the host (exp(θ K̂) over the CAS layout, then the block order), two
 //!   solves each to a residual of 1e-10, the error quadratic in it.
-//! - **Multistate is refused** (`multistate_over_a_ras_reference_is_refused`):
-//!   XMS over a RAS space's sets is `Unsupported`, naming the RAS reference.
+//! - **The model space** (`ras_model_fock_and_rotation_match_the_goldens`):
+//!   at the two-root average, γ^IJ by `caspt2::model_dm1` over the space's
+//!   sets, the average's f by `caspt2::fock`, F_IJ by `caspt2::model_fock`
+//!   over f with f_tu whole, its eigenvalues and U by `caspt2::rotation`,
+//!   each within 1e-10 of the golden's, and f's F̂′ against `fock_xms`
+//!   within 1e-10, the DF contraction's rounding.
+//! - **The multistate forms** (`ras_xms_matches_the_goldens`,
+//!   `ras_every_form_matches_the_goldens`): the entry `[caspt2]
+//!   multistate` calls over the average's `(h, B)` and roots in block
+//!   order, XMS, XDW at ζ = 50 and RMS at every shift: U and ω within
+//!   1e-10 (one eigensolve of F_IJ, ω a smooth function of H_ĨĨ, which U
+//!   carries at 1e-10; RMS's ω the identity exactly), each rotated state's
+//!   E0 within 1e-10, and its total H_ĨĨ + E2, H_eff and its eigenvalues
+//!   within 1e-8 hartree, the coupled solve's bar at a residual of 1e-10.
+//!   The couplings are held through H_eff, whose off-diagonal is their
+//!   symmetrized sum, and class by class at roots that are no eigenstates
+//!   by `caspt2_couplings_device.rs`; Srs's and Sij's smallest kept metric
+//!   eigenvalue here is above 2e-5 of the largest, so no σ-style κ binds.
 //!
 //! One run each, the bars by that analysis (`docs/testing.md`,
 //! "Acceptance criteria: one run, a bar from analysis"). The cases'
@@ -54,22 +70,24 @@
               not a task"
 )]
 
-use fb_ci::rdm::Parity;
+use fb_ci::rdm::scratch_len;
+use fb_ci::sigma::Layout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::{Kind, Layout};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part};
+use fb_core_gpu::budget::{Kind, Layout as Scratch};
+use fb_core_gpu::device::{GpuResources, fast_tests};
 use fb_mcscf::casci;
-use fb_mcscf::caspt2::multistate::Spans;
-use fb_mcscf::caspt2::state::Reference;
 use fb_mcscf::caspt2::{
-    Canonical, Options, Shift, block_diagonal, fock, fock_host_len, fock_scratch,
+    Canonical, Shift, Space, average_dm1, block_diagonal, fock, fock_host_len, fock_scratch,
+    model_dm1, model_dm1_len, model_fock, rotation,
 };
+use fb_mcscf::nevpt2::integrals::Counts;
 
 use crate::caspt2_classes_device::{blocks_match, uncoupled_energies_match};
 use crate::caspt2_fixture::{
-    Case, RAS_CASES, Raw, apply, device, dm1_of, largest, ledger, read, runs, state,
+    Case, RAS_CASES, RAS_MANIFEST, Raw, apply, device, dm1_of, largest, ledger, manifest_of,
+    numbers, read, runs, spec_of, state, strings,
 };
+use crate::caspt2_multistate_device::run_at;
 use crate::caspt2_sigma_ia_device::{Basis, pairs_match};
 use crate::caspt2_sigma_it_device::at_unit_against_the_oracle;
 use crate::caspt2_sigma_ta_device::oracle_blocks;
@@ -93,6 +111,11 @@ const OWN_FOCK: [&str; 4] = [
 ];
 /// The control at limits that do not bind.
 const CONTROL: &str = "nh3_str2_631g_cas44";
+/// The two-root average's multistate case.
+const MULTISTATE: &str = "nh3_str2_631g_ras121_sa2_multistate";
+/// F_IJ, its eigenpairs, U, ω and each rotated state's E0 against the
+/// goldens'.
+const ROTATION: f64 = 1e-10;
 
 /// Every RAS case.
 fn cases() -> impl Iterator<Item = Case> {
@@ -360,66 +383,208 @@ fn a_rotation_within_a_subspace_leaves_the_energy() {
     }
 }
 
+/// The multistate case's record, its directory under `tests/data/` and
+/// its reference: `(h, B)`, the roots in block order, their RASSCF
+/// energies and the spec.
+fn multistate() -> (serde_json::Value, String, Raw) {
+    let c = manifest_of(RAS_MANIFEST)["cases"][MULTISTATE].clone();
+    let size = |key: &str| c[key].as_u64().expect(key) as usize;
+    let (frozen, n_core) = (size("nfrozen"), size("ncore"));
+    let space = Space {
+        counts: Counts {
+            aux: size("naux"),
+            core: n_core - frozen,
+            act: size("nact"),
+            virt: size("nvirt"),
+        },
+        frozen,
+    };
+    let spec = spec_of(&c);
+    let dir = format!("caspt2/raspt2/{MULTISTATE}");
+    let energies = numbers(&c["casscf_energies"]);
+    // ci_ras's npy is (r, k) in Fortran order.
+    let ci = npy(&dir, "ci_ras");
+    let n = energies.len();
+    let rows = ci.len() / n;
+    let ci = (0..n * rows)
+        .map(|k| ci[k / rows + n * (k % rows)])
+        .collect();
+    let raw = Raw {
+        space,
+        h: npy(&dir, "h1"),
+        b: npy(&dir, "b"),
+        ci,
+        energies,
+        electrons: spec.nelec(),
+        ras: Some(spec),
+    };
+    (c, dir, raw)
+}
+
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn multistate_over_a_ras_reference_is_refused() {
+fn ras_model_fock_and_rotation_match_the_goldens() {
+    let (c, dir, raw) = multistate();
+    let held_buffers = ledger();
+    let budget = held_buffers.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    let raw = Raw::of(&Case::ras(OWN_FOCK[0]));
-    let (space, a) = (raw.space, raw.space.counts.act);
-    let spec = raw.ras.expect("a RAS case");
+    let on = gpu.stream();
+    let (space, spec) = (raw.space, raw.ras.expect("a RAS case"));
+    let (m, nc, a) = (space.n_mo(), space.n_core(), space.counts.act);
+    let n = raw.energies.len();
     let ((alpha, beta), spaces) = casci::determinants(a, raw.electrons, Some(&spec)).unwrap();
     let (over, extended) = spaces.expect("the space");
-    let dim = over.dimension();
-    let (mut at, mut pinned) = (Layout::new(), Layout::new());
-    let strings = [&alpha, &beta].map(|set| at.span(DeviceStringSet::staging_len(set)));
-    let staging = [&alpha, &beta].map(|set| pinned.span::<u64>(DeviceStringSet::staging_len(set)));
-    let inputs = [raw.h.len(), raw.b.len(), raw.ci.len()].map(|len| at.span::<f64>(len));
-    let spans = Spans::new(&mut at, &mut pinned, space, (dim, 1, dim), |k| {
-        gpu.syevd_lwork(k)
-    })
-    .unwrap();
-    let ledger = ledger();
-    let budget = ledger.budget("caspt2");
-    budget.scratch(0, Kind::Device, at.bytes());
-    budget.scratch(0, Kind::Pinned, pinned.bytes());
-    ledger.finish(&["caspt2"], &[vec![]]).unwrap();
-    let lease = ledger.lease("caspt2");
-    let stream = gpu.stream();
-    let ([sa, sb], [ta, tb]) = (strings, staging);
+    let mut tables = Scratch::new();
+    let [sa, sb] = [&alpha, &beta].map(|set| tables.span(DeviceStringSet::staging_len(set)));
+    let held = ledger();
+    held.budget("tables")
+        .scratch(0, Kind::Device, tables.bytes());
+    held.finish(&["tables"], &[vec![]]).unwrap();
+    let lease = held.lease("tables");
     let mut first = DeviceStringSet::new(lease.device(0, sa), &alpha);
-    let up = first.upload_space(stream, &alpha, (&over, &extended), lease.pinned(0, ta));
+    let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(&alpha));
+    let up = first.upload_space(on, &alpha, (&over, &extended), staging);
     up.unwrap().sync().unwrap();
-    let mut second = DeviceStringSet::new(lease.device(0, sb), &beta);
-    second
-        .upload(stream, &beta, lease.pinned(0, tb))
-        .unwrap()
-        .sync()
-        .unwrap();
-    let [h, b, c] = inputs.map(|span| lease.device(0, span));
-    let reference = Reference {
-        h: part(&h, 0, h.len()),
-        b: part(&b, 0, b.len()),
-        vectors: part(&c, 0, c.len()),
-        parity: Parity::None,
-        energies: &raw.energies,
+    let second = strings(&budget, on, lease.device(0, sb), &beta);
+    let vectors = device(&budget, on, &raw.ci);
+    let mut dm1 = budget.device::<f64>(0, model_dm1_len(n, a));
+    let mut work = budget.device::<f64>(0, scratch_len(a, extended.dimension()));
+    let host = budget.pinned::<f64>(0, model_dm1_len(n, a));
+    let (gamma, _) = model_dm1(
+        &gpu,
+        (&first, &second),
+        Layout::Full,
+        (n, over.dimension()),
+        &vectors,
+        &mut dm1,
+        &mut work,
+        host,
+    )
+    .unwrap();
+    let average = average_dm1(&gamma, &numbers(&c["weights"]));
+    let (h, b) = (device(&budget, on, &raw.h), device(&budget, on, &raw.b));
+    let mut f = budget.device::<f64>(0, m * m);
+    let mut work = budget.device::<f64>(0, fock_scratch(&space, m));
+    let host = budget.pinned::<f64>(0, fock_host_len(&space));
+    let up = fock(&gpu, &space, &h, &b, &average, host, &mut f, &mut work).unwrap();
+    up.sync().unwrap();
+    let whole = read(&budget, on, &f);
+    let diagonal = |p: usize| whole[p * (m + 1)];
+    let mut canonical = Canonical {
+        e_core: (0..nc).map(diagonal).collect(),
+        f_act: (0..a * a)
+            .map(|k| whole[(nc + k / a) * m + nc + k % a])
+            .collect(),
+        e_virt: (nc + a..m).map(diagonal).collect(),
     };
-    let refused = spans
-        .carve(&lease)
-        .states(
-            &gpu,
-            &reference,
-            (&[1.0], None),
-            (&first, &second),
-            (Shift::None, 0.0),
-            &Options::default(),
-        )
-        .expect_err("XMS over a RAS reference is refused");
-    let message = refused.to_string();
-    println!("{message}");
-    assert_eq!(refused.kind, ErrorKind::Unsupported, "{message}");
-    assert!(
-        message.contains("RAS reference"),
-        "the refusal names the RAS reference: {message}"
-    );
+    // F_IJ over f_tu whole, before F̂′ is taken.
+    let fij = model_fock(&canonical, &gamma, n);
+    let (values, u) = rotation(&fij, n).unwrap();
+    block_diagonal(&gpu, &space, &spec, &mut f, &mut canonical).unwrap();
+    let prime = read(&budget, on, &f);
+    // fock_xms is (root, p, q) in Fortran order, the one average's.
+    let all = npy(&dir, "fock_xms");
+    let want: Vec<f64> = (0..m * m).map(|pq| all[n * pq]).collect();
+    for (what, got, want) in [
+        ("F_IJ", fij, numbers(&c["model_fock"])),
+        (
+            "F_IJ's eigenvalues",
+            values,
+            numbers(&c["model_fock_eigenvalues"]),
+        ),
+        ("U", u, numbers(&c["rotation"])),
+        ("the average's F̂′", prime, want),
+    ] {
+        let miss = largest(&got, &want);
+        println!("{MULTISTATE}: {what} off the golden's by {miss:.2e}");
+        assert!(miss <= ROTATION, "{MULTISTATE}: {what} off by {miss:e}");
+    }
+}
+
+/// XMS at the four shifts through the entry.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ras_xms_matches_the_goldens() {
+    forms_match_the_goldens(&["xms"]);
+}
+
+/// XDW at ζ = 50 and RMS at the four shifts through the entry.
+///
+/// Slow ("Slow cases"): the gate runs XMS's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ras_every_form_matches_the_goldens() {
+    if fast_tests() {
+        return;
+    }
+    forms_match_the_goldens(&["xdw50", "rms"]);
+}
+
+/// The multistate case at `forms` and every shift through the entry,
+/// against the goldens.
+fn forms_match_the_goldens(forms: &[&str]) {
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (c, _, raw) = multistate();
+    let weights = numbers(&c["weights"]);
+    for &form in forms {
+        let want = &c["forms"][form];
+        let zeta = match form {
+            "xms" => None,
+            "rms" => Some(f64::INFINITY),
+            _ => Some(want["zeta"].as_f64().expect("ζ")),
+        };
+        for (key, shift, ipea) in runs(&c) {
+            let started = std::time::Instant::now();
+            let got = run_at(&gpu, &raw, (&weights, zeta), (shift, ipea));
+            let record = &want["shifts"][key];
+            let totals: Vec<f64> = got.states.iter().map(|s| s.total).collect();
+            let e0: Vec<f64> = got.states.iter().map(|s| s.e0).collect();
+            let oracle: Vec<f64> = (record["states"].as_array().expect("the states").iter())
+                .zip(numbers(&c["h_rotated_diagonal"]))
+                .map(|(s, h)| h + s["corrected"].as_f64().expect("a corrected E2"))
+                .collect();
+            let mut checks = vec![
+                (
+                    "U",
+                    largest(&got.rotation, &numbers(&c["rotation"])),
+                    ROTATION,
+                ),
+                (
+                    "the states' E0",
+                    largest(&e0, &numbers(&want["e0"])),
+                    ROTATION,
+                ),
+                ("the states' totals", largest(&totals, &oracle), TOTAL),
+                (
+                    "H_eff",
+                    largest(&got.heff.heff, &numbers(&record["heff"])),
+                    TOTAL,
+                ),
+                (
+                    "H_eff's eigenvalues",
+                    largest(&got.heff.energies, &numbers(&record["energies"])),
+                    TOTAL,
+                ),
+            ];
+            assert_eq!(got.omega.is_none(), form == "xms", "{form}: ω");
+            if let Some(omega) = &got.omega {
+                let oracle = numbers(&want["omega"]);
+                if form == "rms" {
+                    assert_eq!(omega, &oracle, "RMS's ω is not the identity");
+                }
+                checks.push(("ω", largest(omega, &oracle), ROTATION));
+            }
+            println!(
+                "{MULTISTATE} {form} {key}: {:.2} s, energies {:?}",
+                started.elapsed().as_secs_f64(),
+                got.heff.energies
+            );
+            for (what, miss, bar) in checks {
+                println!("{MULTISTATE} {form} {key}: {what} off the golden's by {miss:.2e}");
+                assert!(miss <= bar, "{form} {key}: {what} off by {miss:e}");
+            }
+        }
+    }
 }

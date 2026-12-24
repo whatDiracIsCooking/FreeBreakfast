@@ -10,7 +10,10 @@
 //! F_IJ    = 2 δ_IJ Σ_i f_ii + Σ_tu f_tu γ^IJ_tu
 //! ```
 //!
-//! U's sign and order convention is [`rotation`]'s.
+//! U's sign and order convention is [`rotation`]'s. Over a RAS reference
+//! F_IJ is over the average's Fock with f_tu whole, before F̂′ is taken
+//! (OpenMolcas's order), and each rotated state's H0 over F̂′
+//! (`super::multistate`'s "A RAS reference").
 //!
 //! **The couplings** ([`couplings`]): each rotated state solved in its
 //! own perturber space ([`super::solve()`]), C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ is PC's
@@ -295,7 +298,8 @@ where
 }
 
 /// The `(device, pinned)` doubles of scratch [`couplings`] takes over
-/// `space` and `n_det` determinants a root at `parity`, `lwork` syevd's
+/// `space` and `n_det` rows of `trans_rdm3`'s at `parity`, a vector's
+/// determinants or over a RAS space its extended space's, `lwork` syevd's
 /// work at every order up to the largest class basis: the pair's dm1,
 /// dm2 and dm3, the zeros and δ the entries' unread fields point at, Sr's,
 /// Si's and Sir's one-body rows in their fronts, and the most of
@@ -347,7 +351,9 @@ fn unread(c: &Counts) -> usize {
 }
 
 /// The coupling C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ of the rotated pair `vectors` (Ĩ then
-/// J̃, each `n_α n_β` in the full layout over `sets`, of `trans_rdm3`'s
+/// J̃, each `n_α n_β` in the full layout over `sets`, or over a RAS
+/// space, whose tables `sets`' α copy carries, the space's in block
+/// order, of `trans_rdm3`'s
 /// `parity`) against J̃'s solve `solution` ([`solve`](super::solve())'s),
 /// class by class in [`CLASSES`]' order, over `frame`, the one J̃ was
 /// solved in: its MO blocks, F^I and canonical energies, its RDMs, Fock
@@ -401,7 +407,9 @@ where
         .unwrap_or(1);
     let lwork = syevd_lwork(1..=largest, |k| gpu.syevd_lwork(k))?;
     let n_det = vectors.0.len();
-    let (device, pinned) = couplings_scratch(&space, n_det, parity, lwork)?;
+    // trans_rdm3's Φ rows: the vectors', or the extended space's.
+    let rows = sets.0.dimensions().map_or(n_det, |[_, extended]| extended);
+    let (device, pinned) = couplings_scratch(&space, rows, parity, lwork)?;
     let host_len = host.as_ref().map_or(0, |h| h.len());
     if scratch.len() < device || host_len < pinned {
         return Err(Error::config(format!(
