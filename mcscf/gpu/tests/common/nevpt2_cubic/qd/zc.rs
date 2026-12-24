@@ -1,8 +1,9 @@
-//! The NEVPT2 cubic harness's z^c,A at the unequal-weight QD point
-//! (`docs/nevpt2_cubic.md`, "The 2n+1 form", eq. zcx, "A QD state"), SC
-//! and PC: term (i)'s inactive multipliers at f^SA (eq. zcx at ε = diag
-//! f^SA), the QD sibling of the one-root [`zc`](super::super::zc), whose
-//! [`At`] and [`Ladder`](super::super::zc::Ladder) it fills.
+//! The NEVPT2 cubic harness's z^c,A at the fixed-weight QD points, unequal
+//! and equal by one code path (`docs/nevpt2_cubic.md`, "The 2n+1 form",
+//! eq. zcx, "A QD state"), SC and PC: term (i)'s inactive multipliers at
+//! f^SA (eq. zcx at ε = diag f^SA), the QD sibling of the one-root
+//! [`zc`](super::super::zc), whose [`At`] and
+//! [`Ladder`](super::super::zc::Ladder) it fills.
 //!
 //! - **The forward function** ([`evaluate`]): z^c re-solved at a set of
 //!   inputs (h_MO, B_MO, the roots) by the QD Lagrangian's closed form

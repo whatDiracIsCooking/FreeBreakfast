@@ -1668,6 +1668,8 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_n_share_device.rs`: `n_share_is_the_harnesss_b_n_sc_and_pc`; representatives `n_share_packs_the_products_rows`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_point_device.rs`: `the_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_product_terms_device.rs`: `pc_product_terms_are_the_straight_thirds`, `sc_product_terms_are_the_straight_thirds`; representatives `pc_product_terms_over_two_lines_are_the_straight_thirds`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_qd_equal_point_device.rs`: `the_qd_equal_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_qd_equal_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_qd_equal_zc_device.rs`: `the_qd_equal_closed_form_at_the_point_is_the_lagrangians`; representatives `the_qd_equal_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_b_device.rs`: `the_qd_lagrangian_gradient_is_the_difference_at_the_check_geometries`; representatives `the_qd_unequal_b_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_lx_device.rs`: `the_qd_lagrangian_gradient_is_the_difference_term_by_term`; representatives `the_qd_unequal_lx_guard_fails_on_a_changed_term`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_point_device.rs`: `the_qd_unequal_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_qd_unequal_guard_fails_on_a_changed_input`.
@@ -2461,7 +2463,7 @@ are such cases, each generator's time on a GH200: `point` 4.3 s, `zc`
 `multiplier` 25 s, `skeleton` 1003 s, `third` 33 s, `third_nr` 35 s, `third_nr_own` 33 s and `total` 53 s,
 at the doublet `doublet_point` 3.1 s, `doublet_zc` 23 s, `doublet_b`
 27 s, `doublet_straight` 4.2 s, `doublet_b_shares` 27 s,
-`doublet_responses` 4.5 s and `doublet_skeleton` 83 s, and at the QD point `qd_unequal_point` 5.5 s, `qd_unequal_lx` 5.6 s, `qd_unequal_b` 195 s, `qd_unequal_zc` 126 s, `qd_unequal_skeleton` 81 s and `qd_unequal_straight` 42 s, about 1906 s in all. Five differences are still taken each run, by
+`doublet_responses` 4.5 s and `doublet_skeleton` 83 s, and at the QD point `qd_unequal_point` 5.5 s, `qd_unequal_lx` 5.6 s, `qd_unequal_b` 195 s, `qd_unequal_zc` 126 s, `qd_unequal_skeleton` 81 s and `qd_unequal_straight` 42 s, and at equal weights `qd_equal_point` 5.0 s and `qd_equal_zc` 128 s, about 2039 s in all. Five differences are still taken each run, by
 decision, each a function too cheap for a reference to save anything:
 V_nn's Hessian against its gradient in `fb-basis`, a closed form over
 three atoms in microseconds, the GDM model gradient in `fb-orbital-opt`,
