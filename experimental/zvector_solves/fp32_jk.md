@@ -74,7 +74,7 @@ All 74 `acceptance:` lines are `ok`. Decapentaene's 37 gated lines have a
 worst residual of 0.954 of the tolerance and a worst ‖λ − λ_ref‖ of 0.389
 of 2 t / ρ. L-RSB's 37 have 0.995 and 0.332. Every reference residual is
 under its 1e-10 tolerance (at most 0.570 of it). The port check is
-3.3e-17 to 7.1e-17 of ‖y‖ in fp64 at every point, and 1.2e-7 to 1.5e-7
+3.2e-17 to 1.7e-16 of ‖y‖ in fp64 at every point, and 1.2e-7 to 2.1e-7
 with fp32 J/K. An earlier quiet run of the same rows, before the product
 timings were added, gave the same coupled counts, and its fp32 rows were
 1.2 to 2.7 s slower than its fp64 ones.
