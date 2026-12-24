@@ -1,0 +1,94 @@
+{
+  "au_x2c-svpall-2c": {
+    "contracted_nonrelativistic_orbitals": {
+      "one_electron_cm": 17653.1,
+      "removed_aufbau_density": 0.16088,
+      "removed_nonrelativistic_density": 0.16091,
+      "removed_x2c_density": 0.18131
+    },
+    "contracted_x2c_orbitals": {
+      "one_electron_cm": 14212.4,
+      "removed_aufbau_density": 0.15564,
+      "removed_nonrelativistic_density": 0.15569,
+      "removed_x2c_density": 0.17573
+    },
+    "uncontracted_nonrelativistic_orbitals": {
+      "one_electron_cm": 13465.6,
+      "removed_aufbau_density": 0.17614,
+      "removed_nonrelativistic_density": 0.17613,
+      "removed_x2c_density": 0.18384
+    },
+    "uncontracted_x2c_orbitals": {
+      "one_electron_cm": 14032.2,
+      "removed_aufbau_density": 0.16867,
+      "removed_nonrelativistic_density": 0.16866,
+      "removed_x2c_density": 0.17646
+    }
+  },
+  "br_x2c-svpall": {
+    "contracted_nonrelativistic_orbitals": {
+      "one_electron_cm": 4033.0,
+      "removed_nonrelativistic_density": 0.09517,
+      "removed_x2c_density": 0.09523
+    },
+    "contracted_x2c_orbitals": {
+      "one_electron_cm": 3776.5,
+      "removed_nonrelativistic_density": 0.09656,
+      "removed_x2c_density": 0.09662
+    },
+    "uncontracted_nonrelativistic_orbitals": {
+      "one_electron_cm": 3377.9,
+      "removed_nonrelativistic_density": 0.1006,
+      "removed_x2c_density": 0.10207
+    },
+    "uncontracted_x2c_orbitals": {
+      "one_electron_cm": 3651.9,
+      "removed_nonrelativistic_density": 0.09714,
+      "removed_x2c_density": 0.09863
+    }
+  },
+  "i_x2c-svpall": {
+    "contracted_nonrelativistic_orbitals": {
+      "one_electron_cm": 9223.4,
+      "removed_nonrelativistic_density": 0.06341,
+      "removed_x2c_density": 0.06349
+    },
+    "contracted_x2c_orbitals": {
+      "one_electron_cm": 7058.2,
+      "removed_nonrelativistic_density": 0.06656,
+      "removed_x2c_density": 0.06665
+    },
+    "uncontracted_nonrelativistic_orbitals": {
+      "one_electron_cm": 5970.5,
+      "removed_nonrelativistic_density": 0.06966,
+      "removed_x2c_density": 0.07208
+    },
+    "uncontracted_x2c_orbitals": {
+      "one_electron_cm": 7247.2,
+      "removed_nonrelativistic_density": 0.06379,
+      "removed_x2c_density": 0.06621
+    }
+  },
+  "tl_x2c-svpall-2c": {
+    "contracted_nonrelativistic_orbitals": {
+      "one_electron_cm": 8935.2,
+      "removed_nonrelativistic_density": 0.04363,
+      "removed_x2c_density": 0.05377
+    },
+    "contracted_x2c_orbitals": {
+      "one_electron_cm": 5294.0,
+      "removed_nonrelativistic_density": 0.0362,
+      "removed_x2c_density": 0.04646
+    },
+    "uncontracted_nonrelativistic_orbitals": {
+      "one_electron_cm": 3328.1,
+      "removed_nonrelativistic_density": 0.05267,
+      "removed_x2c_density": 0.05692
+    },
+    "uncontracted_x2c_orbitals": {
+      "one_electron_cm": 5274.6,
+      "removed_nonrelativistic_density": 0.04254,
+      "removed_x2c_density": 0.04652
+    }
+  }
+}
