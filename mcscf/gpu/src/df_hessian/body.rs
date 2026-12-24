@@ -425,7 +425,7 @@ pub fn body(
 /// value a pair r < s ([`zeta_terms`]' layout); `spans` laid out by
 /// [`BodySpans::with_zeta`]. With `zeta` none it is [`body`], every output
 /// the same; the body's other outputs do not see ζ. One
-/// [`BodySpans::carve`] and one [`BodyTenants::run`].
+/// [`BodySpans::carve`] and one `BodyTenants::run`.
 ///
 /// # Errors
 /// [`body`]'s, and the shares'.
