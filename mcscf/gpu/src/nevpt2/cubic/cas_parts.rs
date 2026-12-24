@@ -8,15 +8,20 @@
 //!
 //! Both run over one layout ([`spans`]): the averaged one at one root of
 //! weight 1, which `df_cubic`'s z entries take, `cas` at z = z^x = 0.
+//!
+//! Eq. koo3's Ψ^nr is in the own frame; its difference from the two is
+//! the multiplier term at ½ λ_M^C ([`frame_multipliers`]).
 
 use contracts::debug_requires;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::eq;
 use fb_core::error_handling::{Result, Status};
+use fb_core::{eq, lt};
 use fb_core_gpu::budget::Layout;
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
+
+use crate::orbital_pairs::Pairs;
 
 use crate::df_cubic::{
     K2Average, K2Inputs, K2Spans, K2Tenants, K10Inputs, K10Spans, K10Tenants, k0, k0_z, k1, k1_z,
@@ -149,4 +154,127 @@ pub fn groups(
         }
     }
     Ok(())
+}
+
+/// Each coordinate's frame multiplier λ_M^C (`docs/nevpt2_cubic.md`, "The
+/// κ_oo rows at third order") in the operator's layout, `count + dim` a
+/// coordinate: M = [κ_nr^C, K(Z)]'s nonredundant block packed by `pairs`,
+/// then its active block X carried to the root `c0` as X̂ c₀ = Σ_tu X_tu
+/// E_tu c₀ over the strings `sets` (`Layout::Full`'s determinants), its
+/// inactive block dropped. `kappa_nr` is the coordinates' κ_nr, `n_mo²`
+/// column-major each, and `z` the Lagrangian's packed orbital multiplier.
+///
+/// ```
+/// use fb_ci::strings::StringSet;
+/// use fb_mcscf::nevpt2::cubic::cas_parts::frame_multipliers;
+/// use fb_mcscf::orbital_pairs::Pairs;
+///
+/// // One core, two active of one electron a spin, one virtual: with no κ
+/// // there is no frame.
+/// let (m, pairs) = (4, Pairs::new(4, 1, 2).unwrap());
+/// let set = StringSet::new(2, 1).unwrap();
+/// let c0 = [1.0, 0.0, 0.0, 0.0];
+/// let z = vec![0.5; pairs.count()];
+/// let got = frame_multipliers(&pairs, (m, 1, 2), &vec![0.0; m * m], &z, (&c0, (&set, &set)));
+/// assert_eq!(got, vec![0.0; pairs.count() + 4]);
+/// ```
+#[debug_requires(eq!(z.len(), pairs.count()), "z is the packed orbital multiplier")]
+#[debug_requires(
+    eq!(kappa_nr.len() % (n_mo * n_mo), 0),
+    "the κ_nr stack is whole coordinates"
+)]
+#[debug_requires(
+    eq!(c0.len(), sets.0.count() * sets.1.count())
+        && eq!(sets.0.n_orbitals(), n_act)
+        && eq!(sets.1.n_orbitals(), n_act),
+    "the root is over the active strings' determinants"
+)]
+#[debug_requires(lt!(n_core + n_act, n_mo + 1), "the core and active orbitals are of n_mo")]
+#[must_use]
+pub fn frame_multipliers(
+    pairs: &Pairs,
+    (n_mo, n_core, n_act): (usize, usize, usize),
+    kappa_nr: &[f64],
+    z: &[f64],
+    (c0, sets): (&[f64], (&StringSet, &StringSet)),
+) -> Vec<f64> {
+    let (m, m2) = (n_mo, n_mo * n_mo);
+    let (count, dim) = (pairs.count(), c0.len());
+    let k = kappa_nr.len().checked_div(m2).unwrap_or(0);
+    #[allow(clippy::disallowed_methods, reason = "K(Z), n_mo² on the host")]
+    let zk: Vec<f64> = (0..m2)
+        .map(|e| {
+            let (p, q) = (e % m, e / m);
+            match (pairs.position(p, q), pairs.position(q, p)) {
+                (Some(at), _) => z[at],
+                (_, Some(at)) => -z[at],
+                _ => 0.0,
+            }
+        })
+        .collect();
+    #[allow(clippy::disallowed_macros, reason = "the k columns on the host")]
+    let mut out = vec![0.0; k * (count + dim)];
+    #[allow(clippy::disallowed_macros, reason = "an n_act² block on the host")]
+    let mut x = vec![0.0; n_act * n_act];
+    for (kappa, column) in kappa_nr.chunks(m2).zip(out.chunks_mut(count + dim)) {
+        let at = |p: usize, q: usize| -> f64 {
+            (0..m)
+                .map(|r| kappa[p + m * r] * zk[r + m * q] - zk[p + m * r] * kappa[r + m * q])
+                .sum()
+        };
+        for q in 0..m {
+            for p in q + 1..m {
+                if let Some(pos) = pairs.position(p, q) {
+                    column[pos] = at(p, q);
+                }
+            }
+        }
+        for u in 0..n_act {
+            for t in 0..n_act {
+                x[t + n_act * u] = at(n_core + t, n_core + u);
+            }
+        }
+        excite(&x, n_act, (c0, sets), &mut column[count..]);
+    }
+    out
+}
+
+/// Σ_tu X_tu E_tu c added into `into`, X `n_act²` column-major (X_tu at
+/// `t + n_act u`), c over `sets`' determinants at `I_α n_β + I_β`:
+/// E_tu = a†_tα a_uα + a†_tβ a_uβ by each string's replacement list.
+fn excite(
+    x: &[f64],
+    n_act: usize,
+    (c, (alpha, beta)): (&[f64], (&StringSet, &StringSet)),
+    into: &mut [f64],
+) {
+    let n_beta = beta.count();
+    for ia in 0..alpha.count() {
+        for link in alpha.replacements(ia) {
+            let Ok(ja) = usize::try_from(link.target) else {
+                continue;
+            };
+            if link.target == u32::MAX {
+                continue;
+            }
+            let w = f64::from(link.sign) * x[usize::from(link.p) + n_act * usize::from(link.q)];
+            for ib in 0..n_beta {
+                into[ja * n_beta + ib] += w * c[ia * n_beta + ib];
+            }
+        }
+    }
+    for ib in 0..n_beta {
+        for link in beta.replacements(ib) {
+            let Ok(jb) = usize::try_from(link.target) else {
+                continue;
+            };
+            if link.target == u32::MAX {
+                continue;
+            }
+            let w = f64::from(link.sign) * x[usize::from(link.p) + n_act * usize::from(link.q)];
+            for ia in 0..alpha.count() {
+                into[ia * n_beta + jb] += w * c[ia * n_beta + ib];
+            }
+        }
+    }
 }

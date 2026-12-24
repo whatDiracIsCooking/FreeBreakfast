@@ -2,7 +2,7 @@
 //! `docs/nevpt2_cubic.md`, "The κ_oo rows at third order", "The bars"):
 //! L's third derivative at fixed multipliers along x^d's κ_nr and root
 //! parts, κ_oo dropped, the multipliers' terms in the CASSCF cubic's
-//! global form (`third::path_third_nr`), SC and PC, by the water's checks
+//! global form (`third::terms_at_nr`), SC and PC, by the water's checks
 //! (`nevpt2_cubic_third_device`'s module doc), its own set `third_nr` over
 //! `point.json`: the array `third_nr_<sc|pc>.npy` in `third`'s layout and
 //! step, check (a) of the first difference against the point's gradient,

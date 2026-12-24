@@ -90,9 +90,9 @@ struct Extra {
 /// (`n_mo²` column-major); check (b)'s tensor and its multipliers' Z terms
 /// one at a time (L_AB, I^x Z in both orders, x^xᵀ T x^y).
 #[derive(Default)]
-struct Got {
+pub(crate) struct Got {
     root: Vec<f64>,
-    a: Vec<f64>,
+    pub(crate) a: Vec<f64>,
     hats: Vec<Vec<f64>>,
     b: Vec<f64>,
     one: Vec<[Vec<f64>; 3]>,
@@ -492,7 +492,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 
 /// The probe's plan at the point `p`, at the committed (Z, z)^C `zx`
 /// (`[2][3 n_atom][count + dim]`, value then bar).
-fn probe_at(p: &Point, zx: &[f64]) -> Got {
+pub(crate) fn probe_at(p: &Point, zx: &[f64]) -> Got {
     let r = &p.responses;
     let (x, size) = (
         p.coordinates(),

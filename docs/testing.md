@@ -1651,7 +1651,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_coupling_device.rs`: `h6_coupling_is_the_brute_force_sc_and_pc`, `weighted_skew_formaldehyde_coupling_is_the_differences_sc_and_pc`, `the_options_total_is_the_tables_over_the_pieces`, `dynamically_weighted_pairs_at_beta_10_are_the_differences`, `at_beta_to_zero_every_piece_is_the_fixed_weight_couplings`, `doublet_sa3_pairs_are_the_differences_and_antisymmetric`, `h8_ring_sc_pieces_false_is_the_pieces_total`, `dynamically_weighted_pairs_at_beta_3_are_the_differences`; representatives `h8_ring_pc_coupling_is_the_brute_force_and_the_differences`, `qd_nevpt2_dw_nac_example`, `doublet_sa3_pairs_are_the_differences_and_antisymmetric_pc`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_b_device.rs`: `the_gradient_is_the_difference_and_zero_at_the_point`; representatives `the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_b_shares_device.rs`: `the_parts_sum_to_the_gradient_and_hold_the_guard`; representatives `the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
-- `mcscf/gpu/tests/device/nevpt2_cubic_cas_parts_device.rs`: `cas_and_z_terms_with_k3_are_the_nr_paths_third_sc_and_pc`; representatives `the_nr_ladders_hold_and_the_guard_fails_on_a_changed_point`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_cas_parts_device.rs`: `cas_and_z_terms_with_k3_are_the_nr_paths_third_sc_and_pc`, `the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc`; representatives `the_nr_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_b_device.rs`: `the_doublets_gradient_is_the_difference_and_zero_at_the_point`; representatives `the_doublets_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_b_shares_device.rs`: `the_doublets_parts_sum_to_the_gradient_and_hold_the_guard`; representatives `the_doublets_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_point_device.rs`: `the_doublets_point_is_a_stationary_minimum_and_its_tangents_are_the_difference`; representatives `the_doublets_guard_fails_on_a_changed_input`.
@@ -1681,6 +1681,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_straight_device.rs`: `straight_thirds_are_the_difference_of_the_hessian_product`; representatives `the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_third_device.rs`: `the_terms_at_the_points_hold_the_guard`; representatives `the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_third_nr_device.rs`: `the_nr_terms_at_the_points_hold_the_guard`; representatives `the_nr_ladders_hold_and_the_guard_fails_on_a_changed_point`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_third_nr_own_device.rs`: `the_own_terms_at_the_points_hold_the_guard`; representatives `the_own_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_total_device.rs`: `the_totals_guard_holds`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_z_share_device.rs`: `z_share_is_the_harnesss_b_z_sc_and_pc`; representatives `the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_zc_device.rs`: `the_closed_form_at_the_point_is_the_lagrangians`; representatives `the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
@@ -2456,10 +2457,10 @@ case above.
 The NEVPT2 cubic harness's sets (`mcscf/gpu/tests/common/nevpt2_cubic/`)
 are such cases, each generator's time on a GH200: `point` 4.3 s, `zc`
 25 s, `b` 27 s, `straight` 5.0 s, `responses` under 6 s, `b_shares` 27 s,
-`multiplier` 25 s, `skeleton` 1003 s, `third` 33 s, `third_nr` 35 s and `total` 53 s,
+`multiplier` 25 s, `skeleton` 1003 s, `third` 33 s, `third_nr` 35 s, `third_nr_own` 33 s and `total` 53 s,
 at the doublet `doublet_point` 3.1 s, `doublet_zc` 23 s, `doublet_b`
 27 s, `doublet_straight` 4.2 s, `doublet_b_shares` 27 s,
-`doublet_responses` 4.5 s and `doublet_skeleton` 83 s, and at the QD point `qd_unequal_point` 5.5 s, `qd_unequal_lx` 5.6 s, `qd_unequal_b` 195 s, `qd_unequal_zc` 126 s and `qd_unequal_skeleton` 81 s, about 1831 s in all. Five differences are still taken each run, by
+`doublet_responses` 4.5 s and `doublet_skeleton` 83 s, and at the QD point `qd_unequal_point` 5.5 s, `qd_unequal_lx` 5.6 s, `qd_unequal_b` 195 s, `qd_unequal_zc` 126 s and `qd_unequal_skeleton` 81 s, about 1864 s in all. Five differences are still taken each run, by
 decision, each a function too cheap for a reference to save anything:
 V_nn's Hessian against its gradient in `fb-basis`, a closed form over
 three atoms in microseconds, the GDM model gradient in `fb-orbital-opt`,

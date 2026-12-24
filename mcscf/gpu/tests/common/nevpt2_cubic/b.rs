@@ -37,7 +37,7 @@
 //!   |ε K(Z)| = 0.1, exact for F and H, of degree four in C, to rounding
 //!   (the symmetry gate's F′ stencil, `nevpt2::lagrangian`).
 //!
-//! **The global form** ([`evaluate_global_nr`]): along x^d's κ_nr alone
+//! **The global form** ([`evaluate_nr`] at [`Frame::Global`]): along x^d's κ_nr alone
 //! (its inactive blocks dropped), the multipliers' terms as the CASSCF
 //! cubic takes them, z·∇_λ E at e^K (`docs/casscf_cubic.md`, "A state
 //! average's root"), not in the moved point's own frame. Since
@@ -222,7 +222,7 @@ pub struct Evaluated {
 /// One evaluation at the plan's geometry: a point's contraction, its walk's
 /// floor, C′ (`n_ao × n_mo`), c′ and the multipliers held.
 struct Eval {
-    /// The global form's K, u and c₀ ([`evaluate_global_nr`]); none for
+    /// The global form's K, u and c₀ ([`Frame::Global`]); none for
     /// the own frame.
     global: Option<Global>,
     contraction: Contraction,
@@ -261,16 +261,30 @@ pub fn evaluate(
     floor: f64,
     values: &[(Vec<f64>, f64)],
 ) -> Vec<Evaluated> {
-    evaluate_on(points, (s, d), floor, values, false)
+    evaluate_on(points, (s, d), floor, values, None)
+}
+
+/// The frame of the multipliers' terms along κ_nr alone ([`evaluate_nr`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frame {
+    /// The moved orbitals' own, as [`evaluate`]'s.
+    Own,
+    /// The CASSCF cubic's global form (the module's).
+    Global,
 }
 
 /// [`evaluate`] along x^d's κ_nr alone and its root part, the
-/// multipliers' terms in the global form (the module's).
+/// multipliers' terms in `frame`.
 ///
 /// # Panics
 /// If a plan fails.
-pub fn evaluate_global_nr(points: &[&Point], (s, d): (f64, &[f64]), floor: f64) -> Vec<Evaluated> {
-    evaluate_on(points, (s, d), floor, &[], true)
+pub fn evaluate_nr(
+    points: &[&Point],
+    (s, d): (f64, &[f64]),
+    floor: f64,
+    frame: Frame,
+) -> Vec<Evaluated> {
+    evaluate_on(points, (s, d), floor, &[], Some(frame))
 }
 
 /// x^d's κ less its inactive blocks at `p`: κ_nr alone.
@@ -287,28 +301,28 @@ fn nonredundant(p: &Point, kappa: &mut [f64]) {
     }
 }
 
-/// [`evaluate`]'s and [`evaluate_global_nr`]'s body, the latter's with
-/// `global`.
+/// [`evaluate`]'s and [`evaluate_nr`]'s body, the latter's along κ_nr
+/// alone in the frame `nr`.
 fn evaluate_on(
     points: &[&Point],
     (s, d): (f64, &[f64]),
     floor: f64,
     values: &[(Vec<f64>, f64)],
-    global: bool,
+    nr: Option<Frame>,
 ) -> Vec<Evaluated> {
     let r: Vec<f64> = d.iter().map(|x| s * x).collect();
     let scale = |v: &[f64]| v.iter().map(|x| s * x).collect::<Vec<f64>>();
     let evals: Vec<Eval> = (points.iter())
         .map(|p| {
             let mut x = p.along(d);
-            if global {
+            if nr.is_some() {
                 nonredundant(p, &mut x.kappa);
             }
             let (kappa, c_dot) = (scale(&x.kappa), scale(&x.c_dot));
             let at = p.inputs_at(&r, (&kappa, &c_dot));
             let along = dot(&p.root, &c_dot);
             Eval {
-                global: global.then(|| Global {
+                global: (nr == Some(Frame::Global)).then(|| Global {
                     u: (c_dot.iter().zip(&p.root))
                         .map(|(d, c)| d - along * c)
                         .collect(),
