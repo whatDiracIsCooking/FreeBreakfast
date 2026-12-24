@@ -4627,7 +4627,7 @@ fn qd_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
 /// # Errors
 /// `InvalidConfig`, naming `who`, for two roots past it; a gemm's or a
 /// read's failure.
-fn qd_orthonormal<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn qd_orthonormal<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     vectors: &Part<'_, f64>,
     dims: (i32, i32),

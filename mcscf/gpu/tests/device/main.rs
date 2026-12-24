@@ -158,6 +158,7 @@ mod nevpt2_qd_pairs_device;
 mod nevpt2_qd_partner_weight_device;
 mod nevpt2_qd_pc_hessian_product_fd_device;
 mod nevpt2_qd_pc_uniform_hessian_product_device;
+mod nevpt2_qd_sc_cubic_product_device;
 mod nevpt2_qd_second_device;
 mod nevpt2_qd_tangent_uniform_device;
 mod nevpt2_qd_uniform_adjoint_device;
