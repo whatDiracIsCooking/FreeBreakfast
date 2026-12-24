@@ -48,11 +48,34 @@
 //! 10 bohr: a list is bounded by the geometry's density only for molecules
 //! wider than that, and is most of a smaller one (`tests/neighbours.rs`).
 //!
-//! The test is the one [`Becke::cell_products`](crate::becke::Becke::cell_products) makes: each pair's `ν_AB`
-//! evaluated once, for `A > B`, and `s(ν_BA) = 1 − s(ν_AB)`; A is dead at
-//! `ν_AB >= a`, where `s = 0`, and B at `ν_AB <= −a`, where `1 − s = 0`.
-//! Every pair of a point is tested, so the search is `O(N²)` flops per
-//! point over `O(N)` distances; a cell list is not this module's.
+//! **The search.** Every decision above is a pair's `ν_AB` against `±a`,
+//! evaluated for `A > B` as [`Becke::cell_products`](crate::becke::Becke::cell_products)
+//! evaluates it, `s(ν_BA) = 1 − s(ν_AB)`: A is dead at `ν_AB >= a`, where
+//! `s = 0`, and B at `ν_AB <= −a`, where `1 − s = 0`. Which pairs can decide
+//! anything follows from the distances. With `α` the largest `|a_AB|` of
+//! the molecule (at most ½), `ν` rises with `μ` and
+//!
+//! ```text
+//! |ν_AB| < a  ⇒  |μ_AB| < m,   α m² + m = a + α   (m = a at α = 0, 0.811 at ½),
+//! ```
+//!
+//! and as `R_AB <= d_A + d_B`, a pair with `d_A >= κ d_B`,
+//! `κ = (1 + m) / (1 − m)` (at most 9.6), has `μ_AB >= m`, `ν_AB >= a`: B
+//! kills A. So, with `d_0` the distance of the nearest nucleus:
+//!
+//! - every live nucleus is within `κ d_0` of the point;
+//! - a killer is nearer the point than its victim (`ν <= α < a` at
+//!   `μ <= 0`), so a nucleus's killers are within its own distance, and the
+//!   nearest nucleus is live;
+//! - a live A's partners in a switch are within `κ d_A`, so the whole list,
+//!   witnesses included, is within `κ` times the farthest live nucleus's
+//!   distance.
+//!
+//! The nuclei of those balls come from a uniform cell list over the nuclei,
+//! of edge κ bohr: the reach of a live nucleus 1 bohr from the point. The
+//! radii are taken 1e-9 long, far past any rounding of `ν`, so the
+//! lists are the ones testing every pair gives (`tests/neighbours.rs`). A
+//! point costs its nearest ball's nuclei times its live ones, not N².
 //!
 //! **The layout.** Compressed rows: [`Neighbours::offsets`](crate::neighbours::Neighbours::offsets) is `points + 1`
 //! offsets into one flat array of nucleus indices, point i's list
@@ -67,7 +90,7 @@
 use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
-use crate::becke::{Becke, Scheme, mu, nu};
+use crate::becke::{Becke, Scheme, mu, norm, nu, sub};
 use crate::becke_d1::Riding;
 use crate::ssf::A;
 
@@ -106,13 +129,16 @@ impl Neighbours {
         );
         let lists: Vec<Vec<usize>> = match scheme {
             Scheme::OriginalBecke => points.iter().map(|_| (0..natm).collect()).collect(),
-            Scheme::Ssf => points
-                .par_iter()
-                .map_init(
-                    || Scratch::new(natm),
-                    |scratch, point| point_list(&becke, nuclei, *point, scratch),
-                )
-                .collect(),
+            Scheme::Ssf => {
+                let cells = Cells::new(&becke, nuclei);
+                points
+                    .par_iter()
+                    .map_init(
+                        || Scratch::new(natm),
+                        |scratch, point| point_list(&becke, &cells, *point, scratch),
+                    )
+                    .collect()
+            }
         };
         let mut offsets = Vec::with_capacity(points.len() + 1);
         offsets.push(0);
@@ -162,9 +188,109 @@ impl Neighbours {
     }
 }
 
-/// One point's buffers: the distances `d_X`, and each nucleus's liveness
-/// and whether it is listed.
+/// The nuclei in a uniform cell list (module doc, "The search").
+struct Cells<'a> {
+    nuclei: &'a [[f64; 3]],
+    /// κ, 1e-9 long.
+    reach: f64,
+    /// The cells' edge, κ bohr.
+    edge: f64,
+    /// The first cell's low corner.
+    origin: [f64; 3],
+    /// The cells along each axis.
+    shape: [usize; 3],
+    /// Cell c's nuclei are `members[starts[c]..starts[c + 1]]`.
+    starts: Vec<usize>,
+    members: Vec<usize>,
+}
+
+impl<'a> Cells<'a> {
+    fn new(becke: &Becke, nuclei: &'a [[f64; 3]]) -> Self {
+        let natm = nuclei.len();
+        let alpha = (0..natm)
+            .flat_map(|a| (0..a).map(move |b| (a, b)))
+            .fold(0.0f64, |m, (a, b)| m.max(becke.adjust(a, b).abs()));
+        // The positive root of α m² + m = a + α, written to hold at α = 0.
+        let c = A + alpha;
+        let m = 2.0 * c / (1.0 + (1.0 + 4.0 * alpha * c).sqrt());
+        let edge = (1.0 + m) / (1.0 - m);
+        let bound = |k: usize, pick: fn(f64, f64) -> f64, from: f64| {
+            nuclei.iter().fold(from, |x, r| pick(x, r[k]))
+        };
+        let (mut origin, mut shape) = ([0.0; 3], [1; 3]);
+        if natm > 0 {
+            for k in 0..3 {
+                origin[k] = bound(k, f64::min, f64::INFINITY);
+                let high = bound(k, f64::max, f64::NEG_INFINITY);
+                // Molecules far apart share cells rather than have more
+                // cells than nuclei along an axis.
+                shape[k] = (((high - origin[k]) / edge) as usize + 1).min(natm);
+            }
+        }
+        let mut cells = Self {
+            nuclei,
+            reach: edge * (1.0 + 1e-9),
+            edge,
+            origin,
+            shape,
+            starts: vec![0; shape.iter().product::<usize>() + 1],
+            members: vec![0; natm],
+        };
+        let of: Vec<usize> = nuclei
+            .iter()
+            .map(|&r| cells.index([0, 1, 2].map(|k| cells.along(k, r[k]))))
+            .collect();
+        for &c in &of {
+            cells.starts[c + 1] += 1;
+        }
+        for c in 1..cells.starts.len() {
+            cells.starts[c] += cells.starts[c - 1];
+        }
+        let mut next = cells.starts.clone();
+        for (a, &c) in of.iter().enumerate() {
+            cells.members[next[c]] = a;
+            next[c] += 1;
+        }
+        cells
+    }
+
+    /// The cell along axis `k` of coordinate `x`, the end cells holding
+    /// everything past them.
+    fn along(&self, k: usize, x: f64) -> usize {
+        // A negative quotient casts to 0.
+        (((x - self.origin[k]) / self.edge) as usize).min(self.shape[k] - 1)
+    }
+
+    fn index(&self, [x, y, z]: [usize; 3]) -> usize {
+        (x * self.shape[1] + y) * self.shape[2] + z
+    }
+
+    /// The nuclei within `radius` of `r` into `near`, in no order, and
+    /// their distances, [`Becke::distances`]' floats, into `distances`.
+    fn ball(&self, r: [f64; 3], radius: f64, near: &mut Vec<usize>, distances: &mut [f64]) {
+        near.clear();
+        let low = [0, 1, 2].map(|k| self.along(k, r[k] - radius));
+        let high = [0, 1, 2].map(|k| self.along(k, r[k] + radius));
+        for x in low[0]..=high[0] {
+            for y in low[1]..=high[1] {
+                let first = self.starts[self.index([x, y, low[2]])];
+                let last = self.starts[self.index([x, y, high[2]]) + 1];
+                for &a in &self.members[first..last] {
+                    let d = norm(sub(r, self.nuclei[a]));
+                    if d <= radius {
+                        distances[a] = d;
+                        near.push(a);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One point's buffers: the nuclei of the ball searched, and for those the
+/// distances `d_X`, each one's liveness and whether it is listed.
 struct Scratch {
+    near: Vec<usize>,
     distances: Vec<f64>,
     live: Vec<bool>,
     listed: Vec<bool>,
@@ -173,44 +299,36 @@ struct Scratch {
 impl Scratch {
     fn new(natm: usize) -> Self {
         Self {
+            near: Vec::with_capacity(natm),
             distances: vec![0.0; natm],
-            live: vec![true; natm],
+            live: vec![false; natm],
             listed: vec![false; natm],
         }
     }
 }
 
-/// One riding point's list under SSF, the module doc's test in order:
-/// liveness from every pair, then the parent, the live nuclei and their
-/// partners in a switch, then the dead ones' witnesses.
-fn point_list(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch) -> Vec<usize> {
-    let natm = nuclei.len();
+/// One riding point's list under SSF, the module doc's test in order over
+/// the balls of its "The search": the live nuclei, then the parent and the
+/// live ones' partners in a switch, then the dead ones' witnesses.
+fn point_list(becke: &Becke, cells: &Cells<'_>, point: Riding, t: &mut Scratch) -> Vec<usize> {
     let p = point.parent;
-    let r = [0, 1, 2].map(|k| nuclei[p][k] + point.offset[k]);
-    becke.distances(r, &mut t.distances);
-    let nu_ab = |a: usize, b: usize| {
-        nu(
-            mu(t.distances[a], t.distances[b], becke.distance(a, b)),
-            becke.adjust(a, b),
-        )
-    };
-    t.live.fill(true);
-    for a in 0..natm {
-        for b in 0..a {
-            let v = nu_ab(a, b);
-            if v >= A {
-                t.live[a] = false;
-            } else if v <= -A {
-                t.live[b] = false;
-            }
-        }
+    let r = [0, 1, 2].map(|k| cells.nuclei[p][k] + point.offset[k]);
+    let live = live(becke, cells, r, norm(sub(r, cells.nuclei[p])), t);
+    let far = live.iter().fold(0.0f64, |d, &a| d.max(t.distances[a]));
+    // The parent's distance too: a dead parent is listed from outside.
+    let far = (cells.reach * far).max(t.distances[p]);
+    cells.ball(r, far, &mut t.near, &mut t.distances);
+    t.near.sort_unstable();
+    for &a in &t.near {
+        (t.live[a], t.listed[a]) = (false, false);
     }
-    t.listed.copy_from_slice(&t.live);
+    for &a in &live {
+        (t.live[a], t.listed[a]) = (true, true);
+    }
     t.listed[p] = true;
-    for a in 0..natm {
-        for b in 0..a {
-            if (t.live[a] || t.live[b]) && nu_ab(a, b).abs() < A {
-                t.listed[a] = true;
+    for &a in &live {
+        for &b in &t.near {
+            if a != b && !t.listed[b] && nu_ab(becke, &t.distances, a, b).abs() < A {
                 t.listed[b] = true;
             }
         }
@@ -219,14 +337,16 @@ fn point_list(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch
     // least C with `ν_BC >= a`, until every one has one.
     loop {
         let mut added = false;
-        for b in 0..natm {
+        for &b in &t.near {
             if !t.listed[b] || t.live[b] {
                 continue;
             }
-            let kills = |c: usize| c != b && nu_ab(b, c) >= A;
-            if !(0..natm).any(|c| t.listed[c] && kills(c)) {
-                let c = (0..natm)
-                    .find(|&c| kills(c))
+            let kills = |&c: &usize| c != b && nu_ab(becke, &t.distances, b, c) >= A;
+            if !t.near.iter().any(|c| t.listed[*c] && kills(c)) {
+                let c = *t
+                    .near
+                    .iter()
+                    .find(|c| kills(c))
                     .expect("a dead nucleus has a killer");
                 t.listed[c] = true;
                 added = true;
@@ -236,5 +356,32 @@ fn point_list(becke: &Becke, nuclei: &[[f64; 3]], point: Riding, t: &mut Scratch
             break;
         }
     }
-    (0..natm).filter(|&c| t.listed[c]).collect()
+    t.near.iter().copied().filter(|&c| t.listed[c]).collect()
+}
+
+/// The live nuclei at `r`, some nucleus of which is at the distance
+/// `within`: those of the ball `κ d_0` no nearer one kills.
+fn live(becke: &Becke, cells: &Cells<'_>, r: [f64; 3], within: f64, t: &mut Scratch) -> Vec<usize> {
+    cells.ball(r, within, &mut t.near, &mut t.distances);
+    let d = &t.distances;
+    let nearest = *t
+        .near
+        .iter()
+        .min_by(|&&a, &&b| d[a].total_cmp(&d[b]))
+        .expect("the ball holds the nucleus at `within`");
+    cells.ball(r, cells.reach * d[nearest], &mut t.near, &mut t.distances);
+    let d = &t.distances;
+    let killed = |a: usize, b: usize| d[b] < d[a] && nu_ab(becke, d, a, b) >= A;
+    t.near
+        .iter()
+        .copied()
+        .filter(|&a| !killed(a, nearest) && !t.near.iter().any(|&b| killed(a, b)))
+        .collect()
+}
+
+/// `ν_AB` at the distances `d`, evaluated for the larger index first and
+/// `ν_BA = −ν_AB`, exact in floating point too.
+fn nu_ab(becke: &Becke, d: &[f64], a: usize, b: usize) -> f64 {
+    let ordered = |a, b| nu(mu(d[a], d[b], becke.distance(a, b)), becke.adjust(a, b));
+    if a > b { ordered(a, b) } else { -ordered(b, a) }
 }

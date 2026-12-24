@@ -1,8 +1,11 @@
 //! `fb_grid::neighbours` under SSF at seeded random H/C/O molecules and at
 //! `grid_timings`' generated lattice: the weight recomputed over a point's
 //! listed nuclei alone, the weight's flatness in an unlisted nucleus, every
-//! list under the original scheme, and the lists' length as the lattice
-//! grows.
+//! list under the original scheme, the lists' length as the lattice grows,
+//! and the cell-list search against testing every pair, its lists and its
+//! time.
+
+use std::time::Instant;
 
 use fb_grid::atomic::AtomicGrid;
 use fb_grid::becke::{Becke, Scheme, cell_sum, mu, nu};
@@ -12,6 +15,7 @@ use fb_grid::neighbours::Neighbours;
 use fb_grid::ssf::A;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
+use rayon::prelude::*;
 
 const LEVEL: usize = 1;
 
@@ -287,4 +291,169 @@ fn lists_are_bounded_by_the_density() {
         n_max[2],
         n_max[1]
     );
+}
+
+/// One point's buffers for [`all_pairs_list`]: the distances, and each
+/// nucleus's liveness and whether it is listed.
+struct Scratch {
+    distances: Vec<f64>,
+    live: Vec<bool>,
+    listed: Vec<bool>,
+}
+
+/// The reference search: one riding point's list by the definition of
+/// `neighbours`' module doc, every pair of nuclei tested.
+fn all_pairs_list(
+    becke: &Becke,
+    nuclei: &[[f64; 3]],
+    point: Riding,
+    t: &mut Scratch,
+) -> Vec<usize> {
+    let natm = nuclei.len();
+    let p = point.parent;
+    let r = [0, 1, 2].map(|k| nuclei[p][k] + point.offset[k]);
+    becke.distances(r, &mut t.distances);
+    let nu_ab = |a: usize, b: usize| {
+        nu(
+            mu(t.distances[a], t.distances[b], becke.distance(a, b)),
+            becke.adjust(a, b),
+        )
+    };
+    t.live.fill(true);
+    for a in 0..natm {
+        for b in 0..a {
+            let v = nu_ab(a, b);
+            if v >= A {
+                t.live[a] = false;
+            } else if v <= -A {
+                t.live[b] = false;
+            }
+        }
+    }
+    t.listed.copy_from_slice(&t.live);
+    t.listed[p] = true;
+    for a in 0..natm {
+        for b in 0..a {
+            if (t.live[a] || t.live[b]) && nu_ab(a, b).abs() < A {
+                t.listed[a] = true;
+                t.listed[b] = true;
+            }
+        }
+    }
+    // Each listed dead nucleus keeps a listed witness of its death, the
+    // least C with `ν_BC >= a`, until every one has one.
+    loop {
+        let mut added = false;
+        for b in 0..natm {
+            if !t.listed[b] || t.live[b] {
+                continue;
+            }
+            let kills = |c: usize| c != b && nu_ab(b, c) >= A;
+            if !(0..natm).any(|c| t.listed[c] && kills(c)) {
+                let c = (0..natm)
+                    .find(|&c| kills(c))
+                    .expect("a dead nucleus has a killer");
+                t.listed[c] = true;
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    (0..natm).filter(|&c| t.listed[c]).collect()
+}
+
+/// [`all_pairs_list`] of every point, in parallel as `Neighbours::new` is.
+fn all_pairs(z: &[u32], nuclei: &[[f64; 3]], points: &[Riding]) -> Vec<Vec<usize>> {
+    let becke = Becke::new(z, nuclei, Scheme::Ssf).expect("H, C, O");
+    let natm = nuclei.len();
+    let scratch = || Scratch {
+        distances: vec![0.0; natm],
+        live: vec![true; natm],
+        listed: vec![false; natm],
+    };
+    points
+        .par_iter()
+        .map_init(scratch, |t, &point| {
+            all_pairs_list(&becke, nuclei, point, t)
+        })
+        .collect()
+}
+
+fn assert_same_lists(
+    name: &str,
+    z: &[u32],
+    nuclei: &[[f64; 3]],
+    points: &[Riding],
+    reference: &[Vec<usize>],
+) {
+    let lists = Neighbours::new(z, nuclei, Scheme::Ssf, points).expect("H, C, O");
+    assert_eq!(lists.points(), points.len(), "{name}");
+    for (i, (expected, point)) in reference.iter().zip(points).enumerate() {
+        assert_eq!(lists.list(i), expected, "{name}: point {i}");
+        assert_eq!(expected[lists.parent(i)], point.parent, "{name}: point {i}");
+    }
+}
+
+/// The cell-list search's lists are the all-pairs search's, element for
+/// element, at every point of the seeded molecules and of the 24- and
+/// 48-atom lattices.
+#[test]
+fn lists_are_the_all_pairs_ones() {
+    let mut cases: Vec<(String, Vec<u32>, Vec<[f64; 3]>)> = SYSTEMS
+        .iter()
+        .map(|&(seed, natm)| {
+            let (z, nuclei) = system(seed, natm);
+            (format!("seed {seed}"), z, nuclei)
+        })
+        .collect();
+    for shape in [[4, 3, 2], [4, 4, 3]] {
+        let (z, nuclei) = lattice(shape);
+        cases.push((format!("lattice, {} atoms", z.len()), z, nuclei));
+    }
+    for (name, z, nuclei) in cases {
+        let points = riding(&z);
+        let reference = all_pairs(&z, &nuclei, &points);
+        assert_same_lists(&name, &z, &nuclei, &points, &reference);
+    }
+}
+
+/// The same past the reach, where a list is not most of the molecule: two
+/// seeded 4-atom molecules 60 and 200 bohr apart, so that cells between
+/// them are empty and, at 200, more than a cell apart per nucleus.
+#[test]
+fn lists_are_the_all_pairs_ones_across_a_gap() {
+    for gap in [60.0, 200.0] {
+        let (mut z, mut nuclei) = system(52902, 4);
+        let (z2, nuclei2) = system(52903, 4);
+        z.extend(z2);
+        nuclei.extend(nuclei2.iter().map(|r| [r[0] + gap, r[1] - gap, r[2]]));
+        let points = riding(&z);
+        let reference = all_pairs(&z, &nuclei, &points);
+        assert_same_lists(&format!("gap {gap}"), &z, &nuclei, &points, &reference);
+    }
+}
+
+/// Both searches at 144 atoms, timed on the pool's threads and printed: in
+/// debug over one point in sixteen, in release over all; the lists equal.
+#[test]
+fn the_search_at_144_atoms_timed() {
+    let (z, nuclei) = lattice([6, 6, 4]);
+    let stride = if cfg!(debug_assertions) { 16 } else { 1 };
+    let points: Vec<Riding> = riding(&z).into_iter().step_by(stride).collect();
+    let start = Instant::now();
+    let reference = all_pairs(&z, &nuclei, &points);
+    let before = start.elapsed().as_secs_f64();
+    let start = Instant::now();
+    let lists = Neighbours::new(&z, &nuclei, Scheme::Ssf, &points).expect("H, C, O");
+    let after = start.elapsed().as_secs_f64();
+    println!(
+        "144 atoms, {} points on {} threads: every pair {before:.2} s, the cell list {after:.2} s, \
+         mean list {:.2}",
+        points.len(),
+        rayon::current_num_threads(),
+        lists.offsets()[points.len()] as f64 / points.len() as f64
+    );
+    assert_same_lists("144 atoms", &z, &nuclei, &points, &reference);
 }
