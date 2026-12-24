@@ -8,10 +8,13 @@ CASSCF starts from orbitals extrapolated over the two before it (#4967), and
 its response from the last point's (#4983). So `run` makes the path's two
 first points, then the step and the two runs it is read against:
 
-- `earlier`: the CASSCF alone at x₋₁ = 2 x₀ − x₁, from the converged run.
-- `previous`: the whole step at x₀, the converged run's geometry, its
-  response cold and written (`[nevpt2_response] write = true`).
-- `step`: the carried step's config at x₁, from `previous` and `earlier`.
+- `earlier`: the whole step at x₋₁ = 2 x₀ − x₁, from the converged run,
+  its response cold and written (`[nevpt2_response] write = true`).
+- `previous`: the step at x₀, the converged run's geometry, carried from
+  `earlier` (`start = "input"`) and written.
+- `step`: the carried step's config at x₁, from `previous` and `earlier`:
+  its CASSCF and its Z-vectors each started extrapolated over the two
+  (#4967, #6076).
 - `coupled`: the step with `[casscf] response_solve = "coupled"` (#4985),
   which refuses a carried response, so cold.
 - `cold`: #4981's settings at x₁ in one run: the CASSCF from the converged
@@ -160,16 +163,13 @@ def path_configs(carried: Path, converged: Path, x0: Path, x1: Path, into: Path)
 
     carried_in = {"earlier_input": str(into / "earlier")}
     configs = [
+        at(earlier, converged, "earlier", nevpt2_response={"write": True}),
         at(
-            earlier,
-            converged,
-            "earlier",
-            nevpt2=None,
-            gradient=None,
-            nac=None,
-            nevpt2_response=None,
+            x0,
+            into / "earlier",
+            "previous",
+            nevpt2_response={"start": "input", "write": True},
         ),
-        at(x0, converged, "previous", nevpt2_response={"write": True}),
         at(
             x1,
             into / "previous",
@@ -185,7 +185,6 @@ def path_configs(carried: Path, converged: Path, x0: Path, x1: Path, into: Path)
         ),
         at(x1, converged, "cold", nevpt2_response=None),
     ]
-    drop(configs[0][1], "casscf", "response_tolerance", "response_solve")
     drop(configs[-1][1], "casscf", "response_tolerance", "response_solve")
     return configs
 

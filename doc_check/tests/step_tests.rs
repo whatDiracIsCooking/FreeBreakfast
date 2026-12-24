@@ -212,6 +212,12 @@ const STAYS: &[(&str, &str)] = &[
          in PC slow cases beside the water",
     ),
     (
+        "qd_nevpt2_extrapolated_start_device",
+        "its subject is `nevpt2_response`'s own start = \"input\" beside `[casscf] \
+         earlier_input`, the start extrapolated over two points (`fb_steps`' response start), \
+         no method crate's; water and decapentaene slow cases",
+    ),
+    (
         "qd_nevpt2_write_lambda_device",
         "its subject is `nevpt2_response`'s own write, `write_lambda = false`, and the carried \
          start from it (`fb_steps`' files), no method crate's; decapentaene a slow case beside \

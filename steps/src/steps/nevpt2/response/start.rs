@@ -2,25 +2,29 @@
 //! "Config"): the last MD step's QD columns, read from `input`, carried to
 //! this geometry as each one's solve's start, and its ρ handed to H̃
 //! ([`fb_mcscf::relaxed_hessian::RelaxedHessian::probed`]), so the step
-//! runs no probe column. The setup's refusals ([`check`]), the host
-//! scratch ([`Spans`]) and the carry ([`carry`]).
+//! runs no probe column. With an earlier point ([`earlier`]) each start is
+//! extrapolated over the two, 2 T(λ₁) − T(λ₀). The setup's refusals
+//! ([`check`]), the host scratch ([`Spans`]) and the carry ([`carry`]).
 //!
 //! The columns are those [`Nevpt2ResponseOutput::carried`] gives back of
 //! a run, read from its files rather than its whole load (Λ alone is
 //! `n_aux n_mo²` a state): each state's Z and z its slab of
 //! `nevpt2_z_*`, its Θ the record's `quasi_degenerate.theta`, then of a
 //! coupling h_PQ's `nevpt2_hpq_z_*` and the record's `numerator` Θ, every
-//! one at the rotating pairs of this run's weights. Each is carried by
-//! [`transport`] from `input`'s CASSCF frame (`casscf_orbitals.npy`,
-//! `casscf_ci.npy`) into this one's, S this geometry's: the roots' signs
-//! aligned by their CI overlaps. h_PQ's column is bilinear in R_P and R_Q,
-//! H_eff's eigenvectors, whose own signs follow the roots': it is then
-//! times σ_P σ_Q, σ_X the sign of R_Xᵀ diag(s) R_X′, R the record's and R′
-//! this run's. A state's W = R_K R_Kᵀ takes no sign.
+//! one at the rotating pairs of this run's weights. Each point's are
+//! carried by [`transport`] from its CASSCF frame (`casscf_orbitals.npy`,
+//! `casscf_ci.npy`) straight into this one's, S this geometry's: the
+//! roots' signs aligned by their CI overlaps. h_PQ's column is bilinear in
+//! R_P and R_Q, H_eff's eigenvectors, whose own signs follow the roots':
+//! it is then times σ_P σ_Q, σ_X the sign of R_Xᵀ diag(s) R_X′, R the
+//! point's record's and R′ this run's. A state's W = R_K R_Kᵀ takes no
+//! sign.
 //!
 //! [`Nevpt2ResponseOutput::carried`]: super::Nevpt2ResponseOutput::carried
+//! [`earlier`]: frame::earlier
 
-use fb_ci::strings::StringSet;
+use std::path::Path;
+
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
@@ -43,10 +47,13 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::options::ORBITALS;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::overlap::OverlapStep;
-use crate::steps::{GPU0, check_file, read_file_in, read_json};
+use crate::steps::{GPU0, read_file_in, read_json};
+use frame::{earlier, held, shape};
+
+mod frame;
 
 /// The CASSCF's CI file in `input`, `dim × nroots`, the roots' frame.
-const CI: &str = "casscf_ci.npy";
+pub(super) const CI: &str = "casscf_ci.npy";
 
 /// The columns the step solves and carries: each state's, then a
 /// coupling's h_PQ.
@@ -55,25 +62,14 @@ fn columns(config: &Config) -> usize {
     solved + usize::from(nac::states(config).is_some())
 }
 
-/// `n_ao`, the packed pairs and one root's CI length over `config`'s
-/// `[casscf]` space; none where it does not fit (the CASSCF's refusal).
-fn shape(config: &Config, dims: &Dims) -> Option<(usize, usize, usize)> {
-    let space = config.options::<CasscfStep>().space(config, dims).ok()?;
-    let count = Pairs::new(dims.n_ao, space.n_core, space.n_act)
-        .ok()?
-        .count();
-    let set = |k: usize| StringSet::new(space.n_act, k).map_or(0, |s| s.count());
-    let dim = set(space.electrons.0) * set(space.electrons.1);
-    Some((dims.n_ao, count, dim))
-}
-
 /// The refusals of `start = "input"`, each `InvalidConfig` naming the key
 /// and, of a file, its path: beside `load`, with no `input`, outside
 /// `[nevpt2] quasi_degenerate` (the start is a QD column's), and with a
 /// file missing or of another frame: the CASSCF's orbitals and CI, each
 /// column's Z and z of another basis, space or roots, a record without
 /// `rho`, or of other `[gradient] roots` or states, or another coupling
-/// (`[nac] states`, `pieces`, or none where the config has one).
+/// (`[nac] states`, `pieces`, or none where the config has one); the
+/// earlier point's alike, `[casscf] earlier_input` named, but `rho`.
 pub(super) fn check(config: &Config, dims: &Dims) -> Result<()> {
     let options = config.options::<Nevpt2ResponseStep>();
     if options.start != Nevpt2ResponseStart::Input {
@@ -99,85 +95,35 @@ pub(super) fn check(config: &Config, dims: &Dims) -> Result<()> {
                 .to_owned(),
         ));
     }
-    let Some((n, count, dim)) = shape(config, dims) else {
+    let Some(frame) = shape(config, dims) else {
         return Ok(());
     };
-    let states = states(config);
-    let each = |len: usize| match states.len() {
-        1 => Vec::from([len]),
-        k => Vec::from([len, k]),
-    };
-    check_file(input, ORBITALS, &[n, n], refused)?;
-    check_file(input, CI, &[dim, roots], refused)?;
-    if nac::solves_state(config) {
-        check_file(input, Z_ORBITAL, &each(count), refused)?;
-        check_file(input, Z_CI, &each(roots * dim), refused)?;
-    }
-    if nac::states(config).is_some() {
-        check_file(input, HPQ_Z_ORBITAL, &[count], refused)?;
-        check_file(input, HPQ_Z_CI, &[roots * dim], refused)?;
-    }
-    let path = input.join(RECORD);
-    check_file(input, RECORD, &[], refused)?;
-    let record: Value = read_json(&path, refused)?;
-    let frame = |why: String| Err(refused(format!("'{}' {why}", path.display())));
+    let record = held(config, frame, input, refused)?;
     if !record["rho"].is_f64() {
-        return frame("holds no rho, H̃'s, which the start hands it".to_owned());
+        return Err(refused(format!(
+            "'{}' holds no rho, H̃'s, which the start hands it",
+            input.join(RECORD).display()
+        )));
     }
-    let (got, want) = (frame_of(&record), wanted(config));
-    if got != want {
-        return frame(format!("is of {got}, not the config's {want}"));
+    if let Some(dir) = earlier(config) {
+        held(config, frame, dir, |why| {
+            refused(format!("[casscf] earlier_input: {why}"))
+        })?;
     }
     Ok(())
 }
 
-/// The columns a record holds, as [`wanted`] spells the config's.
-fn frame_of(record: &Value) -> String {
-    let qd = &record["quasi_degenerate"];
-    let states = match &record["states"] {
-        Value::Null => qd["state"].as_u64().map(|k| Vec::from([k])),
-        s => s
-            .as_array()
-            .map(|s| s.iter().filter_map(Value::as_u64).collect()),
-    };
-    // A coupling alone's QD part holds no state's mix.
-    let mix = |m: &Value| m.as_array().is_some_and(|m| !m.is_empty());
-    let solved = states.filter(|_| mix(&qd["mix"]));
-    let coupling = &record["coupling"];
-    let coupling =
-        (!coupling.is_null()).then(|| (coupling["states"].clone(), coupling["pieces"].clone()));
-    spelled(solved, coupling.map(|(s, p)| (s.to_string(), p.as_bool())))
-}
-
-/// The columns `config` solves.
-fn wanted(config: &Config) -> String {
-    let solved =
-        nac::solves_state(config).then(|| states(config).iter().map(|&k| k as u64).collect());
-    let pieces = config
-        .options::<crate::steps::nac::Nac<crate::steps::densities::Nevpt2>>()
-        .pieces;
-    let coupling = nac::states(config).map(|(p, q)| (format!("[{p},{q}]"), Some(pieces)));
-    spelled(solved, coupling)
-}
-
-/// The QD states `solved` and the coupling, its pair and `pieces`.
-fn spelled(solved: Option<Vec<u64>>, coupling: Option<(String, Option<bool>)>) -> String {
-    let states = solved.map_or("no state's column".to_owned(), |s| format!("states {s:?}"));
-    let coupling = coupling.map_or("no coupling".to_owned(), |(s, p)| {
-        format!("the coupling {s} at pieces = {p:?}")
-    });
-    format!("{states} and {coupling}")
-}
-
 /// The carry's host scratch, pinned: S, C and the roots at this geometry
-/// (their downloads), `input`'s C and roots, the columns' stacks as
-/// [`transport`] takes them, its work and the roots' overlaps.
+/// (their downloads), a point's C and roots, the columns' stacks as
+/// [`transport`] takes them, the earlier point's beside them where there
+/// is one, its work and the roots' overlaps.
 pub(super) struct Spans {
     s: Span<f64>,
     c: Span<f64>,
     roots: Span<f64>,
     from: (Span<f64>, Span<f64>),
     stacks: (Span<f64>, Span<f64>, Span<f64>),
+    earlier: Option<(Span<f64>, Span<f64>, Span<f64>)>,
     work: Span<f64>,
     overlaps: Span<f64>,
 }
@@ -192,16 +138,21 @@ impl Spans {
         }
         let (n, count, dim) = shape(config, &shared.dims)?;
         let (r, k) = (config.options::<CasscfStep>().nroots, columns(config));
+        let mut stacks = || {
+            (
+                pinned.span(k * count),
+                pinned.span(k * r * dim),
+                pinned.span(k * r * (r - 1) / 2),
+            )
+        };
+        let (stacks, earlier) = (stacks(), earlier(config).map(|_| stacks()));
         Some(Spans {
             s: pinned.span(n * n),
             c: pinned.span(n * n),
             roots: pinned.span(r * dim),
             from: (pinned.span(n * n), pinned.span(r * dim)),
-            stacks: (
-                pinned.span(k * count),
-                pinned.span(k * r * dim),
-                pinned.span(k * r * (r - 1) / 2),
-            ),
+            stacks,
+            earlier,
             work: pinned.span(work_len(n, n)),
             overlaps: pinned.span(r),
         })
@@ -238,19 +189,24 @@ impl Start<'_> {
     }
 }
 
-/// The start of the module doc where `spans` are laid, from `input`
-/// into their scratch on `scratch`: S at this geometry (the overlap step's), the
-/// CASSCF's C `c` (`n_ao × n_ao`) and roots `vectors` at `weights`, and
-/// H_eff's `eigenvectors` here (column k at `k n`), of a coupling its
-/// pair; one line of the roots' overlaps and σ_P σ_Q. None without.
+/// `[nevpt2_response] start`'s refusal `why`.
+fn refused(why: String) -> Error {
+    Error::config(format!(
+        "[{}] start = \"input\": {why}",
+        Nevpt2ResponseStep::TABLE
+    ))
+}
+
+/// The start of the module doc where `spans` are laid, from `input`, and
+/// from the earlier point where there is one, into their scratch on
+/// `scratch`: S at this geometry (the overlap step's), the CASSCF's C `c`
+/// (`n_ao × n_ao`) and roots `vectors` at `weights`, and H_eff's
+/// `eigenvectors` here (column k at `k n`), of a coupling its pair; one
+/// line a point of the roots' overlaps and σ_P σ_Q. None without.
 ///
 /// # Errors
 /// A download's or a read's failure; `InvalidConfig` for a record setup
 /// refuses first, and the space's.
-#[allow(
-    clippy::type_complexity,
-    reason = "this geometry's frame, as the transport takes it"
-)]
 pub(super) fn carry<'s>(
     view: &View<'_, MainBus, Nevpt2ResponseStep>,
     held: &mut Held<'_>,
@@ -270,30 +226,97 @@ pub(super) fn carry<'s>(
     let s = part(overlap.s(), 0, shared.dims.n_ao.pow(2));
     let config = &shared.config;
     let input = crate::steps::input::<Nevpt2ResponseStep>(shared)?;
-    let refused = |why: String| {
-        Error::config(format!(
-            "[{}] start = \"input\": {why}",
-            Nevpt2ResponseStep::TABLE
-        ))
-    };
     let record: Value = read_json(&input.join(RECORD), refused)?;
     let rho = record["rho"]
         .as_f64()
         .ok_or_else(|| refused(format!("'{RECORD}' holds no rho")))?;
-    let (n, r) = (shared.dims.n_ao, weights.len());
-    let (count, rows) = (pairs.count(), vectors.len());
-    let dim = rows / r;
+    let (n, rows) = (shared.dims.n_ao, vectors.len());
     let k = columns(config);
-    let rotating = rotating_pairs(weights).filter(|&p| p).count();
+    let lens = (
+        pairs.count(),
+        rows,
+        rotating_pairs(weights).filter(|&p| p).count(),
+    );
     let pin = |span| scratch.pinned(GPU0, span);
+    let on = held.gpu(GPU0).stream();
+    let h_s = turn_read!(on.download(pin(spans.s), &s)?)?;
+    let h_c = turn_read!(on.download(pin(spans.c), &c)?)?;
+    let h_roots = turn_read!(on.download(pin(spans.roots), &vectors)?)?;
+    let here = [&h_s[..n * n], &h_c[..n * n], &h_roots[..rows], eigenvectors];
     let (mut from_c, mut from_ci) = (pin(spans.from.0), pin(spans.from.1));
-    read_file_in(input, ORBITALS, &[n, n], &mut from_c)?;
-    read_file_in(input, CI, &[dim, r], &mut from_ci)?;
-    let (mut orbital, mut ci, mut theta) = (
+    let (mut work, mut overlaps) = (pin(spans.work), pin(spans.overlaps));
+    let mut stacks = (
         pin(spans.stacks.0),
         pin(spans.stacks.1),
         pin(spans.stacks.2),
     );
+    let frame = (config, pairs, weights);
+    let from = (&mut from_c[..n * n], &mut from_ci[..rows]);
+    let work = (&mut work[..], &mut overlaps[..weights.len()]);
+    let (o, c, t) = (k * lens.0, k * lens.1, k * lens.2);
+    let at = (&mut stacks.0[..o], &mut stacks.1[..c], &mut stacks.2[..t]);
+    carried(
+        (input, &record),
+        frame,
+        here,
+        (&mut *from.0, &mut *from.1),
+        at,
+        (&mut *work.0, &mut *work.1),
+    )?;
+    if let (Some(dir), Some(spans)) = (earlier(config), spans.earlier) {
+        let record: Value = read_json(&dir.join(RECORD), refused)?;
+        let mut before = (pin(spans.0), pin(spans.1), pin(spans.2));
+        let at = (&mut before.0[..o], &mut before.1[..c], &mut before.2[..t]);
+        carried((dir, &record), frame, here, from, at, work)?;
+        // 2 T(λ₁) − T(λ₀), each point carried straight here.
+        let both = [
+            (&mut stacks.0[..o], &before.0[..o]),
+            (&mut stacks.1[..c], &before.1[..c]),
+            (&mut stacks.2[..t], &before.2[..t]),
+        ];
+        for (to, from) in both {
+            for (x, x0) in to.iter_mut().zip(from) {
+                *x = 2.0 * *x - x0;
+            }
+        }
+    }
+    log::info!(
+        "nevpt2_response: the start carried from '{}'{}: ρ {rho:.6e}",
+        input.display(),
+        earlier(config).map_or(String::new(), |d| format!(
+            ", extrapolated over '{}'",
+            d.display()
+        ))
+    );
+    Ok(Some(Start {
+        rho,
+        stacks,
+        lens,
+        coupling: k - 1,
+    }))
+}
+
+/// One point's columns, `dir`'s files and its `record`'s Θ, carried by
+/// [`transport`] from its CASSCF frame (read into `from`) into `here`'s,
+/// S, C, the roots and H_eff's eigenvectors, h_PQ's column times
+/// σ_P σ_Q; one line of the roots' overlaps and that sign.
+///
+/// # Errors
+/// A read's failure; `InvalidConfig` for a record's Θ or eigenvectors
+/// that do not parse.
+fn carried(
+    (dir, record): (&Path, &Value),
+    (config, pairs, weights): (&Config, &Pairs, &[f64]),
+    [s, c, roots, eigenvectors]: [&[f64]; 4],
+    (from_c, from_ci): (&mut [f64], &mut [f64]),
+    (orbital, ci, theta): (&mut [f64], &mut [f64], &mut [f64]),
+    (work, overlaps): (&mut [f64], &mut [f64]),
+) -> Result<()> {
+    let (n, r, rows) = (s.len().isqrt(), weights.len(), roots.len());
+    let (count, k) = (pairs.count(), columns(config));
+    let rotating = theta.len() / k;
+    read_file_in(dir, ORBITALS, &[n, n], from_c)?;
+    read_file_in(dir, CI, &[rows / r, r], from_ci)?;
     // Θ every pair r < s in the record, at this run's rotating pairs.
     let states = states(config);
     let solved = usize::from(nac::solves_state(config)) * states.len();
@@ -303,22 +326,13 @@ pub(super) fn carry<'s>(
             1 => Vec::from([len]),
             k => Vec::from([len, k]),
         };
-        read_file_in(
-            input,
-            Z_ORBITAL,
-            &each(count),
-            &mut orbital[..solved * count],
-        )?;
-        read_file_in(input, Z_CI, &each(rows), &mut ci[..solved * rows])?;
+        read_file_in(dir, Z_ORBITAL, &each(count), &mut orbital[..solved * count])?;
+        read_file_in(dir, Z_CI, &each(rows), &mut ci[..solved * rows])?;
     }
     let pq = nac::states(config);
     if pq.is_some() {
-        let (o, c) = (
-            &mut orbital[solved * count..k * count],
-            &mut ci[solved * rows..k * rows],
-        );
-        read_file_in(input, HPQ_Z_ORBITAL, &[count], o)?;
-        read_file_in(input, HPQ_Z_CI, &[rows], c)?;
+        read_file_in(dir, HPQ_Z_ORBITAL, &[count], &mut orbital[solved * count..])?;
+        read_file_in(dir, HPQ_Z_CI, &[rows], &mut ci[solved * rows..])?;
     }
     let thetas = (0..solved)
         .map(|j| if solved > 1 { &theta_of[j] } else { theta_of })
@@ -331,24 +345,15 @@ pub(super) fn carry<'s>(
             *to = t;
         }
     }
-    let on = held.gpu(GPU0).stream();
-    let h_s = turn_read!(on.download(pin(spans.s), &s)?)?;
-    let h_c = turn_read!(on.download(pin(spans.c), &c)?)?;
-    let h_roots = turn_read!(on.download(pin(spans.roots), &vectors)?)?;
-    let (mut work, mut overlaps) = (pin(spans.work), pin(spans.overlaps));
     let none: Vec<Option<(usize, usize)>> = (0..k).map(|_| None).collect();
     transport(
-        (&from_c[..n * n], &h_c[..n * n]),
-        &h_s[..n * n],
-        (&from_ci[..rows], &h_roots[..rows]),
+        (&*from_c, c),
+        s,
+        (&*from_ci, roots),
         (pairs, weights),
         &none,
-        (
-            &mut orbital[..k * count],
-            &mut ci[..k * rows],
-            &mut theta[..k * rotating],
-        ),
-        (&mut work[..], &mut overlaps[..r]),
+        (&mut *orbital, &mut *ci, &mut *theta),
+        (work, &mut *overlaps),
     );
     // h_PQ's σ_P σ_Q: each eigenvector's sign against the record's.
     let mut parity = 1.0;
@@ -364,39 +369,38 @@ pub(super) fn carry<'s>(
         };
         parity = sigma(p) * sigma(q);
         let j = k - 1;
-        let column = (orbital[j * count..(j + 1) * count].iter_mut())
-            .chain(&mut ci[j * rows..(j + 1) * rows])
-            .chain(&mut theta[j * rotating..(j + 1) * rotating]);
+        let column = (orbital[j * count..].iter_mut())
+            .chain(&mut ci[j * rows..])
+            .chain(&mut theta[j * rotating..]);
         for x in column {
             *x *= parity;
         }
     }
     log::info!(
-        "nevpt2_response: the start carried from '{}': ρ {rho:.6e}, the roots' CI overlaps {:?}, \
-         h_PQ's σ_P σ_Q {parity}",
-        input.display(),
-        &overlaps[..r]
+        "nevpt2_response: the columns of '{}' carried: the roots' CI overlaps {:?}, h_PQ's \
+         σ_P σ_Q {parity}",
+        dir.display(),
+        &overlaps[..]
     );
-    Ok(Some(Start {
-        rho,
-        stacks: (orbital, ci, theta),
-        lens: (count, rows, rotating),
-        coupling: k - 1,
-    }))
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     //! `start = "input"`'s refusals (tier 3): with no `input`, outside
     //! `quasi_degenerate`, with a CI of another active space, a record
-    //! without `rho` and one of another state, each `InvalidConfig` naming
-    //! the key and, of a file, its path.
+    //! without `rho` and one of another state, and an earlier point's of
+    //! another state, each `InvalidConfig` naming the key and, of a file,
+    //! its path.
 
     use fb_core::error_handling::{Error, ErrorKind};
     use fb_core_gpu::budget::Backing;
     use fb_mcscf::orbital_pairs::Pairs;
 
+    use super::RECORD;
     use crate::bus::Config;
+    use crate::steps::casscf::CasscfStep;
+    use crate::steps::casscf::options::CasscfStart;
 
     /// Water's SA2-CAS(4,4) in cc-pVDZ, QD state 1's gradient, started
     /// from `input`, with `extra` after it.
@@ -408,9 +412,23 @@ mod tests {
     /// The dry run's refusal of `WATER` with `nevpt2` its `[nevpt2]`
     /// table, over `input`.
     fn refused(nevpt2: &str, input: Option<&std::path::Path>) -> Error {
+        refused_over(nevpt2, input, None)
+    }
+
+    /// [`refused`] with the CASSCF too started from `input`, and
+    /// `earlier` its `earlier_input`.
+    fn refused_over(
+        nevpt2: &str,
+        input: Option<&std::path::Path>,
+        earlier: Option<&std::path::Path>,
+    ) -> Error {
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let mut config = Config::parse(&format!("{WATER}{nevpt2}"), &data).unwrap();
         (config.output, config.input) = (None, input.map(std::path::Path::to_path_buf));
+        if let Some(earlier) = earlier {
+            let casscf = config.options_mut::<CasscfStep>();
+            (casscf.start, casscf.earlier_input) = (CasscfStart::Input, Some(earlier.into()));
+        }
         let Err(error) = crate::run(config, Backing::Dry) else {
             panic!("refused");
         };
@@ -463,6 +481,28 @@ mod tests {
         let error = refused(qd, Some(&dir));
         assert!(
             error.message.contains("states [0]") && error.message.contains("states [1]"),
+            "{error}"
+        );
+        // The earlier point: `input`'s files, its record of state 0.
+        let earlier = dir.join("earlier");
+        std::fs::create_dir_all(&earlier).unwrap();
+        for file in [
+            "casscf_orbitals.npy",
+            "casscf_ci.npy",
+            "nevpt2_z_orbital.npy",
+        ] {
+            std::fs::copy(dir.join(file), earlier.join(file)).unwrap();
+        }
+        std::fs::copy(dir.join("nevpt2_z_ci.npy"), earlier.join("nevpt2_z_ci.npy")).unwrap();
+        std::fs::copy(dir.join(RECORD), earlier.join(RECORD)).unwrap();
+        record("{\"rho\": 1e-3, \"quasi_degenerate\": {\"state\": 1, \"mix\": [0.5, 0.5]}}");
+        let error = refused_over(qd, Some(&dir), Some(&earlier));
+        assert!(
+            error.message.contains("[casscf] earlier_input")
+                && error
+                    .message
+                    .contains(&earlier.join(RECORD).display().to_string())
+                && error.message.contains("states [0]"),
             "{error}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
