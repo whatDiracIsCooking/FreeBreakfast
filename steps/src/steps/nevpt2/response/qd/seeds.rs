@@ -9,10 +9,10 @@ use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::{DeviceSlice, Part};
+use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::{BMo, BRead};
+use fb_mcscf::nevpt2::adjoint::BRead;
 use fb_mcscf::nevpt2::integrals::{Counts, LambdaRows};
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::nevpt2::nac::pair;
@@ -144,18 +144,13 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
                 "nevpt2_response: a seed's rest after E[W] backwards takes Λ by its rows",
             ));
         };
-        let BMo::Host(b_mo) = b.lent(counts.aux * h_mo.len())? else {
-            return Err(Error::config(
-                "nevpt2_response: a seed's rest after E[W] backwards takes B on the host",
-            ));
-        };
         lagrange.without_q_and_u =
             dynamic.is_some() && crate::steps::casscf::hessian::corrections_off();
         return lagrange.qd_rest_rows(
             manager,
             at,
             held,
-            (c, h_ao, h_mo, b_mo),
+            (c, h_ao, h_mo, b),
             (roots.0, roots.1.0),
             at_w,
             seed,
