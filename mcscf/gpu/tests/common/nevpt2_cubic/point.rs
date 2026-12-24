@@ -246,7 +246,7 @@ impl Case {
 
     /// The case at `molecule` with the orbitals `c` (`n_ao × n_mo`): the AO
     /// core Hamiltonian and V_nn there.
-    fn water_at(&self, molecule: Molecule, c: Vec<f64>) -> Water {
+    pub(super) fn water_at(&self, molecule: Molecule, c: Vec<f64>) -> Water {
         let (basis, _) = self.bases(&molecule);
         let n = basis.nao_sphe() as usize;
         let charges = point_charges(&molecule);

@@ -2438,7 +2438,7 @@ are such cases, each generator's time on a GH200: `point` 4.3 s, `zc`
 25 s, `b` 27 s, `straight` 5.0 s, `responses` under 6 s, `b_shares` 27 s,
 `multiplier` 25 s, `skeleton` 1003 s, `third` 33 s and `total` 53 s,
 at the doublet `doublet_point` 3.1 s and `doublet_zc` 23 s, and at
-the QD point `qd_unequal_point` 3.9 s, about 1240 s in all. Five differences are still taken each run, by
+the QD point `qd_unequal_point` 5.5 s, about 1240 s in all. Five differences are still taken each run, by
 decision, each a function too cheap for a reference to save anything:
 V_nn's Hessian against its gradient in `fb-basis`, a closed form over
 three atoms in microseconds, the GDM model gradient in `fb-orbital-opt`,
