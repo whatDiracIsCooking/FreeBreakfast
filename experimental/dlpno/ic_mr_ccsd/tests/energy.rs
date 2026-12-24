@@ -4,6 +4,7 @@
 //! - **zero thresholds** on `h2o_sym`, `h2o_str` and `ethylene_90`: the
 //!   relaxed energy to [`DENSE_BAR`], the two solvers' tolerance, equal kept
 //!   counts, the first-order energies, and no correction;
+//! - **a cutoff near zero** on `h2o_sym` and `h2o_str`: the same energy;
 //! - **no active orbitals**, `h2o_cas00`: `fb_dlpno_ccsd`'s own pipeline, its
 //!   DF-RHF and all, at zero thresholds and at the defaults;
 //! - **ethylene and water 60 bohr apart** at the defaults, less each alone:
@@ -125,6 +126,25 @@ fn zero_thresholds_are_the_dense_method() {
         assert_eq!(e.counts.strong, e.counts.lmos * (e.counts.lmos + 1) / 2);
         let off = e.overlap - golden["relaxed"]["overlap"].as_f64().unwrap();
         assert!(off.abs() < 1e-8, "{name}: ⟨c|c⁰⟩ {off:e}");
+    }
+}
+
+/// The energy has to go to the dense one with the cutoff, not only be it at
+/// zero. At 1e-14 every space of these two is its whole domain, so nothing is
+/// cut and the bar is that of zero thresholds (`notes/spaces.md`).
+#[test]
+fn a_cutoff_near_zero_is_near_the_dense_method() {
+    let mut thresholds = MrThresholds::zero();
+    thresholds.ccsd.mp2.t_cut_pno = 1e-14;
+    for name in ["h2o_sym", "h2o_str"] {
+        let (e, golden) = run(name, &thresholds);
+        for (space, sizes) in &e.counts.spaces {
+            let whole = sizes.count == 0 || sizes.least == e.counts.region_virtuals;
+            assert!(whole, "{name}: {space} is {sizes:?}");
+        }
+        let off = e.parts.total() - golden;
+        println!("{name}: {off:+.1e} hartree off the dense energy at 1e-14");
+        assert!(off.abs() < DENSE_BAR, "{name}: {off:e} hartree");
     }
 }
 

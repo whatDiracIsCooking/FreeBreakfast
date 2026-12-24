@@ -9,7 +9,7 @@ pub use fb_dlpno_ccsd::thresholds::{CcsdThresholds, Thresholds};
 pub struct MrThresholds {
     /// DLPNO-CCSD's. `ccsd.mp2.t_cut_pno` cuts every natural-orbital space
     /// by occupation, and that times `ccsd.singles_pno_scale` the
-    /// one-virtual spaces V(i) and V(A).
+    /// one-virtual spaces V(i), V(A) and V(ij).
     pub ccsd: CcsdThresholds,
     /// An LMO whose first-order pair energy with the active space is at
     /// least this in magnitude is in the region.

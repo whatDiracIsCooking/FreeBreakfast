@@ -70,7 +70,7 @@ README, "The thresholds").
 | Threshold | Default | What it cuts |
 |---|---|---|
 | `ccsd.mp2.t_cut_pno` | 1e-7 | every natural-orbital space, by occupation (ccsd's own default is 3.33e-7) |
-| `ccsd.singles_pno_scale` | 0.03 | the one-virtual spaces V(i) and V(A), × `t_cut_pno` |
+| `ccsd.singles_pno_scale` | 0.03 | the one-virtual spaces V(i), V(A) and V(ij), × `t_cut_pno` |
 | `t_cut_active` | 1e-4 Eh | an LMO whose first-order pair energy with the active space is below it stays out of the region |
 | `eta` | 1e-4 | the metric's cut: a function is kept over 2η, absolute, over the shifted doubles |
 
