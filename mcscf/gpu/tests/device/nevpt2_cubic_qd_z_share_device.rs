@@ -33,7 +33,7 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::nevpt2::cubic_response::qd_z_share::{qd_z_share, qd_z_share_scratch};
 use fb_mcscf::nevpt2::cubic_response::z_share::ZShare;
-use fb_mcscf::third_derivative::{Spans, ThirdDerivative};
+use fb_mcscf::third_derivative::{Rotations, Spans, ThirdDerivative};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_shares_device as unequal;
@@ -170,7 +170,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     .chain(std::iter::repeat_n(0.0, pairs))
                     .collect();
                 upload(held, host, &lambda, z)?;
-                let mut third = ThirdDerivative::new(
+                let mut third = ThirdDerivative::with_rotations(
                     manager,
                     (&s.dims, &s.basis),
                     held,
@@ -179,6 +179,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     (roots, p.weights),
                     part(z, 0, lambda.len()),
                     &mut tenants,
+                    Rotations::Every,
                 )?;
                 let n = scratch.len();
                 shares.push(qd_z_share(

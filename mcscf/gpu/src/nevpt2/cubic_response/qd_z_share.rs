@@ -37,6 +37,15 @@
 //! pairs' CP rows make zero. Last, root r's row gains −Σ_q (ξ_q·ĝ_r) c_q
 //! along the roots, the moving projector's.
 //!
+//! **At equal weights** every pair is an equal one, its row the rotation
+//! θ_sr (`docs/nevpt2_cubic.md`, "A QD state", term (i)'s Lagrangian), and
+//! λ has no Θ. The joint part is the same, the operator's rotations
+//! [`Rotations::Every`]; in the frame part E_SA is invariant under θ, so
+//! Ĝ_Θ is zero and Λ_c's rotation is taken as the limit of (w_r − w_s)
+//! Θ_sr, X_sr = w_r z_s·ξ_r + w_s z_r·ξ_s: 2 X_sr ⟨c_s|H′|c_r⟩ on the
+//! orbital rows and 2 (E_s − E_r) X_sr on the pair's row, one more
+//! coupled product with no orbital part.
+//!
 //! Both parts' κ_oo rows are zero, as at one root.
 
 use std::ops::DerefMut;
@@ -55,7 +64,7 @@ use super::super::adjoint::{put, read};
 use super::z_share::ZShare;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
-use crate::third_derivative::ThirdDerivative;
+use crate::third_derivative::{Rotations, ThirdDerivative};
 use crate::zvector::rotating_pairs;
 
 /// The `(device, host)` doubles [`qd_z_share`] takes over `k` coordinates
@@ -90,12 +99,13 @@ pub fn qd_z_share_scratch(
 /// + κ_oo) and ċ^A every root's (the full layout, root r's at `r L`), on
 /// the host, with the coordinates' `(h, tau, w)` on gpu0 as
 /// [`ThirdDerivative::apply_integrals`] takes them. `third` is the state
-/// average's at the `roots` and their weights, every pair rotating, built
-/// along λ = (`z_o`, `z_c`, Θ = 0), `z_c` off every root, and `relaxed` at
+/// average's at the `roots` and their weights, a rotation every pair
+/// ([`Rotations::Every`]), built along λ = (`z_o`, `z_c`, Θ = 0), `z_c`
+/// off every root, and `relaxed` at
 /// the same point and weights; `sigma` is a spare sigma over `sets`, whose
 /// integrals this rewrites. `scratch` and the host end hold
 /// [`qd_z_share_scratch`]'s. Each part's column is the packed pairs, the
-/// roots' full layouts and a Θ_sr each pair r < s.
+/// roots' full layouts and a Θ_sr or θ_sr each pair r < s.
 ///
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under
@@ -105,8 +115,10 @@ pub fn qd_z_share_scratch(
 /// # Panics
 /// If the host end is not home: an earlier read failed and took it.
 #[debug_requires(
-    le!(2, third.weights().len()) && rotating_pairs(third.weights()).all(|p| p),
-    "a state average, every pair rotating"
+    le!(2, third.weights().len())
+        && (rotating_pairs(third.weights()).all(|p| p)
+            || rotating_pairs(third.weights()).all(|p| !p)),
+    "a state average, every pair rotating or every pair equal"
 )]
 #[debug_requires(
     eq!(roots.len(), z_c.len()) && eq!(z_c.len() % third.weights().len(), 0),
@@ -161,6 +173,8 @@ pub fn qd_z_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         .flat_map(|r| (r + 1..nr).map(move |s| (r, s)))
         .collect();
     let n_theta = rotations.len();
+    // Whether each pair is a parameter of the relaxed Hessian's columns.
+    let rotates: Vec<bool> = rotating_pairs(&weights).collect();
     let size = count + rl + n_theta;
     let k = kappa.len() / m2;
     let work = sigma
@@ -277,7 +291,10 @@ pub fn qd_z_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     }
 
     // E″_SA(Λ, ·) on the parameter rows, as covectors: the coupled
-    // product's CI rows times 2 w_r and its Θ_sr rows times 2 (w_r − w_s).
+    // product's CI rows times 2 w_r and its Θ_sr rows times 2 (w_r − w_s),
+    // an equal pair's, a slot at `Rotations::Every` alone, times 2. Θ is
+    // every pair's, a pair `slots` makes no parameter dropped, and so are
+    // the rows.
     let coupled = |held: &mut Held<'_>,
                    relaxed: &mut RelaxedHessian<'_, '_>,
                    host: &mut Option<H>,
@@ -287,24 +304,42 @@ pub fn qd_z_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &mut PartMut<'_, f64>,
         &mut PartMut<'_, f64>,
     ),
+                   slots: Rotations,
                    (orbital, ci, theta): (&[f64], &[f64], &[f64])|
      -> Result<(Vec<f64>, Vec<f64>, Vec<f64>)> {
         put(held.gpu(0), host, x_o, orbital.iter().copied())?;
         put(held.gpu(0), host, x_c, ci.iter().copied())?;
-        let mut y_theta = vec![0.0; n_theta];
-        relaxed.apply_coupled(
+        let kept: Vec<bool> = (rotates.iter())
+            .map(|&p| p || slots == Rotations::Every)
+            .collect();
+        let theta: Vec<f64> = (theta.iter().zip(&kept))
+            .filter_map(|(t, &p)| p.then_some(*t))
+            .collect();
+        let mut y_kept = vec![0.0; theta.len()];
+        relaxed.apply_coupled_with(
             held,
             1,
-            (&part(x_o, 0, count), &part(x_c, 0, rl), theta),
-            (y_o, y_c, &mut y_theta),
+            slots,
+            (&part(x_o, 0, count), &part(x_c, 0, rl), &theta),
+            (y_o, y_c, &mut y_kept),
         )?;
+        let mut y_kept = y_kept.into_iter();
+        let mut y_theta: Vec<f64> = (kept.iter())
+            .map(|&p| match p {
+                true => y_kept.next().unwrap_or(0.0),
+                false => 0.0,
+            })
+            .collect();
         let o = read(held.gpu(0), host, &part(y_o, 0, count))?;
         let mut ci = read(held.gpu(0), host, &part(y_c, 0, rl))?;
         for (j, y) in ci.iter_mut().enumerate() {
             *y *= 2.0 * weights[j / l];
         }
-        for (y, &(r, s)) in y_theta.iter_mut().zip(&rotations) {
-            *y *= 2.0 * (weights[r] - weights[s]);
+        for ((y, &(r, s)), &p) in y_theta.iter_mut().zip(&rotations).zip(&rotates) {
+            *y *= match p {
+                true => 2.0 * (weights[r] - weights[s]),
+                false => 2.0,
+            };
         }
         Ok((o, ci, y_theta))
     };
@@ -313,6 +348,7 @@ pub fn qd_z_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         relaxed,
         host,
         (&mut x_o, &mut x_c, &mut y_o, &mut y_c),
+        Rotations::Unequal,
         (z_o, z_c, &vec![0.0; n_theta]),
     )?;
     // Ĝ_Θ as an antisymmetric R × R, [s][r] at `s + nr r`.
@@ -462,23 +498,63 @@ pub fn qd_z_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             }
             direction[r * l..(r + 1) * l].copy_from_slice(&d);
         }
-        let rotation: Vec<f64> = rotations
-            .iter()
-            .map(|&(r, s)| {
+        let rotation: Vec<f64> = (rotations.iter().zip(&rotates))
+            .map(|(&(r, s), &p)| {
                 let (wr, ws) = (weights[r], weights[s]);
                 let (a_sr, b_rs) = (dot(&xi[s], &z[r]), dot(&xi[r], &z[s]));
-                dot(&root(&c, s), &root(&moved, r))
-                    + 0.5 * (a_sr - b_rs)
-                    + (wr * b_rs + ws * a_sr) / (wr - ws)
+                match p {
+                    // An equal pair's rotation is no column of the Hessian.
+                    false => 0.0,
+                    true => {
+                        dot(&root(&c, s), &root(&moved, r))
+                            + 0.5 * (a_sr - b_rs)
+                            + (wr * b_rs + ws * a_sr) / (wr - ws)
+                    }
+                }
             })
             .collect();
-        let (p_o, p_c, p_theta) = coupled(
+        let (mut p_o, mut p_c, mut p_theta) = coupled(
             held,
             relaxed,
             host,
             (&mut x_o, &mut x_c, &mut y_o, &mut y_c),
+            Rotations::Unequal,
             (&packed(&turned), &direction, &rotation),
         )?;
+        // An equal pair's part of Λ_c, X_sr = w_r z_s·ξ_r + w_s z_r·ξ_s,
+        // the limit of (w_r − w_s) Θ_sr: on the orbital rows 2 X_sr
+        // ⟨c_s|H′|c_r⟩, through root r's part along c_s and root s's along
+        // c_r, X_sr / 2w each, and on its rotation row 2 (E_s − E_r) X_sr.
+        if rotates.iter().any(|&p| !p) {
+            let mut along = vec![0.0; rl];
+            let mut equal = vec![0.0; n_theta];
+            for ((&(r, s), &p), e) in rotations.iter().zip(&rotates).zip(&mut equal) {
+                if p {
+                    continue;
+                }
+                let (wr, ws) = (weights[r], weights[s]);
+                *e = wr * dot(&xi[r], &z[s]) + ws * dot(&xi[s], &z[r]);
+                for (to, from, w) in [(r, s, wr), (s, r, ws)] {
+                    for (o, cv) in along[to * l..(to + 1) * l]
+                        .iter_mut()
+                        .zip(&c[from * l..(from + 1) * l])
+                    {
+                        *o += *e / (2.0 * w) * cv;
+                    }
+                }
+            }
+            let (e_o, e_c, e_theta) = coupled(
+                held,
+                relaxed,
+                host,
+                (&mut x_o, &mut x_c, &mut y_o, &mut y_c),
+                Rotations::Every,
+                (&vec![0.0; count], &along, &equal),
+            )?;
+            p_o.iter_mut().zip(&e_o).for_each(|(o, e)| *o += e);
+            p_c.iter_mut().zip(&e_c).for_each(|(o, e)| *o += e);
+            p_theta.iter_mut().zip(&e_theta).for_each(|(o, e)| *o += e);
+        }
         let out = &mut frame[x * size..(x + 1) * size];
         for (o, (r, p)) in out[..count].iter_mut().zip(rows.iter().zip(&p_o)) {
             *o = r + p;

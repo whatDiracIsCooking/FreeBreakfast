@@ -1,5 +1,5 @@
-//! b^A at a QD state at unequal weights (`docs/nevpt2_cubic.md`, "The 2n+1
-//! form", eq. bx, "A QD state"): D_A L[W^P]_x at the QD state's
+//! b^A at a QD state (`docs/nevpt2_cubic.md`, "The 2n+1 form", eqs. bx
+//! and zetax, "A QD state"): D_A L[W^P]_x at the QD state's
 //! multipliers over a run of coordinates, in the fixture's own frame, as
 //! the sum of L's shares.
 //!
@@ -9,6 +9,9 @@
 //!   the (κ_nr, {ξ_r}, Θ) rows; its κ_oo rows are zero.
 //! - **The pairs'**, [`super::qd_pairs_share`], at p_sr = 2 (w_r − w_s)
 //!   Θ_sr + ζ_sr: both kinds of row.
+//!
+//! At equal weights the pair rows are the rotations θ_sr, whose block
+//! ζ^A reads (eq. zetax), p_sr = ζ_sr.
 
 use contracts::debug_requires;
 use fb_core::eq;
