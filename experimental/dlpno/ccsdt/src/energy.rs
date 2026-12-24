@@ -306,6 +306,21 @@ impl<'a> Equations<'a> {
     /// [`Error::max_iterations_exceeded`] after `solver`'s updates, and
     /// [`Store::blocks`]'s.
     pub fn solve(&self, start: Iterate, solver: &Solver) -> Result<Solution> {
+        self.solve_watched(start, solver, &mut |_| ())
+    }
+
+    /// [`Equations::solve`], with every residual handed to `watch` as
+    /// [`Progress::Residual`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Equations::solve`].
+    pub fn solve_watched(
+        &self,
+        start: Iterate,
+        solver: &Solver,
+        watch: &mut dyn FnMut(Progress<'_>),
+    ) -> Result<Solution> {
         let (n_lmo, strong) = (self.ccsd.bases.n_lmo, &self.ccsd.strong);
         // What is extrapolated: the weak pairs' doubles are constants.
         let varied = |x: Iterate| -> [Vec<Vec<f64>>; 2] {
@@ -325,6 +340,12 @@ impl<'a> Equations<'a> {
             history.make_room();
             let r = self.residual(&t, &mut timings)?;
             let residual @ [pairs, triples] = r.norms();
+            watch(Progress::Residual {
+                updates: iterations,
+                e_strong: energy,
+                residual,
+                timings: &timings,
+            });
             if pairs <= solver.singles_doubles
                 && triples <= solver.triples
                 && change <= solver.energy
@@ -358,6 +379,33 @@ impl<'a> Equations<'a> {
             solver.singles_doubles, solver.triples, solver.max_iterations
         )))
     }
+}
+
+/// What a run has just finished, for who waits on it.
+#[derive(Clone, Copy, Debug)]
+pub enum Progress<'a> {
+    /// DLPNO-CCSD.
+    Ccsd(&'a ccsd::Energy),
+    /// The (T0) energies: the kept triples, and how many were dropped.
+    Triples {
+        /// As [`Energy::triples`].
+        kept: &'a [TripleEnergy],
+        /// As [`Energy::triples_dropped`].
+        dropped: usize,
+    },
+    /// The held blocks. No history is in it yet.
+    Blocks(&'a Storage),
+    /// One residual of the iterations.
+    Residual {
+        /// The updates before it.
+        updates: usize,
+        /// The strong pairs' energy at its amplitudes, hartree.
+        e_strong: f64,
+        /// [`Iterate::norms`].
+        residual: [f64; 2],
+        /// The iterations' times up to it.
+        timings: &'a IterationTimings,
+    },
 }
 
 /// [`Equations::solve`]'s answer.
@@ -523,7 +571,22 @@ pub fn correlate(
     thresholds: &CcsdtThresholds,
     limits: &Limits,
 ) -> Result<Energy> {
+    correlate_watched(orbitals, thresholds, limits, &mut |_| ())
+}
+
+/// [`correlate`], with each stage and residual handed to `watch` as it ends.
+///
+/// # Errors
+///
+/// As [`correlate`].
+pub fn correlate_watched(
+    orbitals: &Orbitals,
+    thresholds: &CcsdtThresholds,
+    limits: &Limits,
+    watch: &mut dyn FnMut(Progress<'_>),
+) -> Result<Energy> {
     let c = ccsd::converge(orbitals, &thresholds.ccsd)?;
+    watch(Progress::Ccsd(&c.energy));
     let mut timings = Timings::default();
     let mut clock = Instant::now();
     let mut lap = || std::mem::replace(&mut clock, Instant::now()).elapsed();
@@ -541,32 +604,38 @@ pub fn correlate(
     let triples = kept(&t0);
     without_empty(&mut t0);
     timings.t0 = lap();
+    watch(Progress::Triples {
+        kept: &triples,
+        dropped: t0.dropped.len(),
+    });
 
     let overlaps = Overlaps::new(&orbitals.paos, bases, &t0.triples, &t0.spaces);
     let fock = &orbitals.lmos.fock;
     let equations = Equations::new(source, &c.equations, &overlaps, fock, limits)?;
     timings.blocks = lap();
+    let store = &equations.store;
+    let all = 0..overlaps.triples.len();
+    let mut storage = Storage {
+        held: store.held(),
+        rebuilt: all.len() - store.held(),
+        blocks: store.bytes(),
+        blocks_wanted: all.map(|t| bytes_of(&overlaps, t)).sum(),
+        t3: bytes_in(&t0.t3),
+        ..Storage::default()
+    };
+    watch(Progress::Blocks(&storage));
 
     let start = Iterate {
         pairs: c.amplitudes,
         t3: t0.t3,
     };
-    let solution = equations.solve(start, &Solver::default())?;
+    let solution = equations.solve_watched(start, &Solver::default(), watch)?;
     timings.iterations = lap();
     timings.steps = solution.timings;
 
-    let store = &equations.store;
-    let all = 0..overlaps.triples.len();
-    let storage = Storage {
-        held: store.held(),
-        rebuilt: all.len() - store.held(),
-        blocks: store.bytes(),
-        blocks_wanted: all.map(|t| bytes_of(&overlaps, t)).sum(),
-        blocks_peak: store.peak(),
-        t3: bytes_in(&solution.amplitudes.t3),
-        vectors: solution.vectors,
-        history: solution.history,
-    };
+    storage.blocks_peak = equations.store.peak();
+    storage.vectors = solution.vectors;
+    storage.history = solution.history;
     Ok(Energy {
         e_strong: c.equations.energy(&solution.amplitudes.pairs),
         e_weak: c.energy.e_weak,
