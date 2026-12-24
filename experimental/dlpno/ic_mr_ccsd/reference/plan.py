@@ -5,7 +5,10 @@ Reads that package's committed term lists (`terms/residual.py`, orders 0 to 2,
 `terms/heff.py`, `terms/metric.py`), splits them into the blocks of
 `notes/plan.md`, regroups each by `contracted._factor` at the fixed nominal
 sizes `NOMINAL`, and writes `data/plan.json.gz`, which `src/plan.rs` reads.
-The format and what each block means are `notes/plan.md`'s.
+The format and what each block means are `notes/plan.md`'s. It also writes
+`data/execute/<nc>_<na>_<nv>_<electrons>.npy.gz`, every block's arrays at the
+made-up tensors of `hashed_inputs`, which `tests/execute.rs` makes again and
+holds the executor to.
 
 From the worktree root:
 
@@ -14,14 +17,17 @@ From the worktree root:
 
 `--check` writes nothing. It makes the file again and compares, and evaluates
 the written one at seeded random integrals, vectors and amplitudes against
-`contracted.Residual`, `terms/heff.py` and `terms/metric.py`.
+`contracted.Residual`, `terms/heff.py` and `terms/metric.py`. The executor's
+arrays are made again and compared too.
 """
 
 from __future__ import annotations
 
 import argparse
 import gzip
+import io
 import json
+import math
 import pathlib
 import sys
 
@@ -51,6 +57,17 @@ CASES = (
     ((0, 2, 4), (1, 1)),
     ((3, 2, 0), (1, 1)),
     ((3, 0, 4), (0, 0)),
+)
+
+# (nc, na, nv), active electrons of the executor's arrays: an electron count
+# under five and one over it, and each space empty.
+EXECUTE_CASES = (
+    ((3, 2, 4), 2),
+    ((2, 4, 3), 4),
+    ((2, 4, 3), 6),
+    ((0, 2, 4), 2),
+    ((3, 2, 0), 2),
+    ((3, 0, 4), 0),
 )
 
 # `contracted._factor` groups by a tensor's symmetry: the field has h's.
@@ -396,6 +413,86 @@ def misses(plan: dict, sizes: tuple, nelec: tuple, rng) -> dict:
     return worst
 
 
+# ------------------------------------------------------ the executor's arrays
+
+
+def hashed(key: int, shape: tuple, symmetry=(), scale: float = 1.0):
+    """An array of numbers in [-scale, scale), each splitmix64's of the
+    tensor's `key` and the least column-major index among the element's images
+    under `symmetry`: another program can make the same without a file."""
+    index = numpy.arange(math.prod(shape), dtype=numpy.uint64)
+    index = index.reshape(shape, order="F")
+    least = index
+    for perm in symmetry:
+        least = numpy.minimum(least, index.transpose(perm))
+    z = (least + numpy.uint64(key << 32)) * numpy.uint64(0x9E3779B97F4A7C15)
+    z = (z ^ (z >> numpy.uint64(30))) * numpy.uint64(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> numpy.uint64(27))) * numpy.uint64(0x94D049BB133111EB)
+    z = (z ^ (z >> numpy.uint64(31))) >> numpy.uint64(11)
+    return scale * (z.astype(float) * 2.0**-52 - 1.0)
+
+
+def hashed_inputs(sizes: tuple, electrons: int) -> tuple:
+    """The tensors and the density matrices, of the symmetries the plan needs
+    and of no state: they show whether two evaluations are one."""
+    n, na = sum(sizes), sizes[1]
+    tensors = {
+        "h": hashed(1, (n, n), wick.SYMMETRY["h"]),
+        "f_active": hashed(2, (n, n), wick.SYMMETRY["h"]),
+        "g": hashed(3, (n,) * 4, wick.SYMMETRY["g"]),
+    }
+    for k, cls in enumerate(operators.CLASSES):
+        shape = operators.shape(lists.Sizes(*sizes, (0, 0)), cls)
+        symmetry = wick.SYMMETRY.get(f"t_{cls}", ())
+        tensors[f"t_{cls}"] = hashed(20 + k, shape, symmetry, 0.1)
+    rdms = {
+        rank: hashed(
+            10 + rank,
+            (na,) * (2 * rank),
+            contracted._permutations(f"gamma{rank}"),
+            0.2 ** (rank - 1),
+        )
+        for rank in range(1, min(electrons, 5) + 1)
+    }
+    return tensors, rdms
+
+
+def execute_arrays(plan: dict, sizes: tuple, electrons: int) -> numpy.ndarray:
+    """Every block's arrays, a block's by name, column-major, end to end."""
+    run = Evaluator(plan, sizes, *hashed_inputs(sizes, electrons), electrons)
+    parts = [
+        array.ravel(order="F")
+        for block in plan["blocks"]
+        for _, array in sorted(run.block(block).items())
+    ]
+    return numpy.concatenate(parts)
+
+
+def execute_file(sizes: tuple, electrons: int) -> pathlib.Path:
+    name = "_".join(map(str, (*sizes, electrons)))
+    return FILE.parent / "execute" / f"{name}.npy.gz"
+
+
+def write_execute(plan: dict) -> None:
+    for sizes, electrons in EXECUTE_CASES:
+        out = io.BytesIO()
+        numpy.save(out, execute_arrays(plan, sizes, electrons))
+        path = execute_file(sizes, electrons)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(gzip.compress(out.getvalue(), mtime=0))
+        print(f"{path.name}: {path.stat().st_size} bytes")
+
+
+def check_execute(plan: dict) -> None:
+    for sizes, electrons in EXECUTE_CASES:
+        packed = execute_file(sizes, electrons).read_bytes()
+        written = numpy.load(io.BytesIO(gzip.decompress(packed)))
+        made = execute_arrays(plan, sizes, electrons)
+        if made.shape != written.shape or abs(made - written).max() > BAR:
+            raise SystemExit(f"the executor's arrays at {sizes} are not these")
+    print("the executor's arrays: the same")
+
+
 def check() -> None:
     written = gzip.decompress(FILE.read_bytes())
     if written != generate():
@@ -409,6 +506,7 @@ def check() -> None:
         print(sizes, nelec, *(f"{k} {x:.1e}" for k, x in found.items()))
     if not worst <= BAR:
         raise SystemExit(f"a miss of {worst:.1e}, the bar is {BAR:.0e}")
+    check_execute(plan)
 
 
 def main() -> None:
@@ -428,6 +526,7 @@ def main() -> None:
             f"{name}: {len(block['nodes'])} nodes, {fixed} fixed, {products} products"
         )
     print(f"{len(data)} bytes, {FILE.stat().st_size} packed")
+    write_execute(json.loads(data))
 
 
 if __name__ == "__main__":
