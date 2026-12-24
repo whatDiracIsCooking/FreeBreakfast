@@ -2,7 +2,9 @@
 
 This note is the spec of milestone 114's prototype: what the core-hole
 projection of a RAS wavefunction means here, the cases it is run on, and
-the questions it leaves open, each with the issue that answers it.
+the questions it asked, each with its answer and the issue that gave it. The
+answers in one place are [`../README.md`](../README.md)'s "The verdict",
+and the text proposed for the design pages is [`design.md`](design.md).
 
 ## The definition
 
@@ -40,7 +42,7 @@ between determinants with the core full and with it open.
 - `min_holes` above `max_holes`: no determinant meets both;
 - `min_holes` above 0 with n1 = 0: there is no RAS1 to hold a hole;
 - `min_holes` above the holes RAS1 can hold, Σ_σ min(n1, n_cas − N_σ)
-  (`docs/rasscf.md`, "The spec refuses");
+  (`docs/rasscf.md`, "The refusals");
 - a negative `min_holes`.
 
 ## The cases
@@ -61,15 +63,15 @@ six active electrons, singlets.
 A RASSCF averaged over the HEXS roots at equal weights is `_sa4`.
 `<mol>` is `h2o` or `nh3_str2`.
 
-## The open questions
+## The questions, answered
 
-| # | Question | Answered by |
-|---|---|---|
-| 1 | How far must the extended space reach for the RDMs? A generator that refills the core leaves the space downward, to `min_holes − 1`, as one that opens it leaves upward. | #5777 |
-| 2 | Does the RASSCF relax the 1s or hold it? A core-hole state is not the lowest state of its orbitals' Hamiltonian, only of the projected one: do the 1s's rotations let it collapse, and which of them are redundant? | #5778 |
-| 3 | What does the projection cost against the unprojected roots it approximates? | #5779 |
-| 4 | Which first-order functions does RASPT2 keep over a HEXS reference: those that refill the 1s, or only those that keep the hole? | #5781 (the recommendation); #5783 (OpenMolcas's) |
-| 5 | What does OpenMolcas compute, in the CI, the orbital step and `&CASPT2`? | #5774 (its numbers and source); #5783 (the comparison) |
+| # | Question | Answer | Issue |
+|---|---|---|---|
+| 1 | How far must the extended space reach for the RDMs? A generator that refills the core leaves the space downward, to `min_holes − 1`, as one that opens it leaves upward. | One each way for every density within one space, dm4f with the block-diagonal Fock included; a transition dm1 needs none | #5777 |
+| 2 | Does the RASSCF relax the 1s or hold it? A core-hole state is not the lowest state of its orbitals' Hamiltonian, only of the projected one: do the 1s's rotations let it collapse, and which of them are redundant? | Hold it: they do, and at one hole none is redundant | #5778 |
+| 3 | What does the projection cost against the unprojected roots it approximates? | At most 0.005 eV for a HEXS root, 0.125 eV for the DEXS one | #5779 |
+| 4 | Which first-order functions does RASPT2 keep over a HEXS reference: those that refill the 1s, or only those that keep the hole? | Only those that keep the hole, `"project"` | #5781, #5783, #5782 (XMS) |
+| 5 | What does OpenMolcas compute, in the CI, the orbital step and `&CASPT2`? | The same CI and the same held RASSCF; `"keep"` in RASPT2 and XMS | #5774 (its numbers and source), #5783, #5782 |
 
 ## The RASSCF: the 1s is held
 
@@ -131,7 +133,15 @@ roots, `mc1step` converged at −55.92470342 with one negative eigenvalue,
 −0.058: from orbitals with the molecule's symmetry its gradient has no
 component that breaks it. The descent leaves it for the minimum above,
 32.3 mEh lower, where the third and fourth roots fall by 0.09 and 0.06
-hartree and the orbitals no longer have the symmetry. The cached
+hartree. The path breaks the symmetry and its end does not: at the minimum
+the core, the 1s, RAS2 and the virtuals are each invariant under both of
+the molecule's reflections, to 2e-14. What changed is which symmetries each
+holds. At the ground partner the core has one orbital symmetric under both
+reflections and the oxygen's out-of-plane orbital, and RAS2 two of the
+first kind and none of the second; at the minimum the core has two
+symmetric ones and RAS2 one and the out-of-plane orbital. One orbital of
+each kind has changed places, and no rotation that keeps the symmetry
+takes the one into the other. The cached
 `h2o_631g_hexs114_sa4` is that minimum. A program that starts from
 symmetric orbitals and does not look at the Hessian reports the other
 energy (`route_end` in the row has its roots), so a comparison has to say
@@ -240,7 +250,8 @@ positions and at most 0.024 eV between two roots of one average.
 (ammonia's `_sa4` roots 2 and 3, 0.0013 and 0.0056 in Sr), which the
 imaginary shift is for. And at the ground partner's orbitals neither
 variant is usable for water: the orbitals must be relaxed for the core
-hole first. Whether OpenMolcas keeps the functions is #5783's.
+hole first. OpenMolcas keeps the functions (the next section), which does not
+change the choice.
 
 ## What OpenMolcas computes
 
@@ -326,7 +337,7 @@ root's own Fock at averaged or borrowed orbitals it is not (0.003 to 0.058
 hartree at the `_sa4` roots, 0.12 to 0.25 at the ground orbitals). The
 source line does not depend on HEXS, so a state-specific CASPT2 over any
 state-averaged reference should show it; only these cases were run. The XMS
-runs were not compared.
+runs are compared below.
 
 **RASSI's dipoles** from the ground root to the four, at the `_sa4`
 orbitals, are `dipoles.spectrum`'s: |μ| and each component within 2.3e-10

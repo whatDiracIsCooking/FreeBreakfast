@@ -38,7 +38,13 @@ from hexs import space as hexs_space
 from hexs import states
 
 RESULTS = states.HERE / "results" / "cvs"
-CASES = [n for n in states.CASES if states.VARIANTS[states.CASES[n][1]][2] > 0]
+# The projected states at the partner's orbitals, which the control shares;
+# a relaxed one (`states.EXCITED`) has orbitals of its own.
+CASES = [
+    n
+    for n, (_, suffix) in states.CASES.items()
+    if states.VARIANTS[suffix][2] > 0 and suffix not in states.EXCITED
+]
 
 
 def hamiltonian(state: dict) -> numpy.ndarray:
