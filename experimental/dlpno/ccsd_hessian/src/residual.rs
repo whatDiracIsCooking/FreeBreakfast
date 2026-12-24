@@ -73,8 +73,8 @@ struct AtSet {
 /// keeps them, and every set dressed. Any t will do.
 #[derive(Debug)]
 pub struct Point<'a> {
-    equations: &'a Equations,
-    t: &'a Amplitudes,
+    pub(crate) equations: &'a Equations,
+    pub(crate) t: &'a Amplitudes,
     /// `X_K = Σ_mc t_m^c (m c|K)`.
     x: Vec<f64>,
     /// The pairs' sets, then the LMOs'.
@@ -90,8 +90,8 @@ pub struct Point<'a> {
 /// either way. [`Point::along`] makes it.
 #[derive(Debug)]
 pub struct Along<'a> {
-    t: &'a Amplitudes,
-    inputs: Option<InputsTangent<'a>>,
+    pub(crate) t: &'a Amplitudes,
+    pub(crate) inputs: Option<InputsTangent<'a>>,
     /// `X^v`.
     x: Vec<f64>,
     fock: Vec<r2_fock::FockParts>,
@@ -152,7 +152,7 @@ struct Undress {
 /// it.
 #[derive(Debug)]
 pub struct Reverse<'a> {
-    point: &'a Point<'a>,
+    pub(crate) point: &'a Point<'a>,
     lambda: &'a Amplitudes,
     bars: Bars,
     value: ResidualAdjoint,
