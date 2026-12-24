@@ -107,12 +107,9 @@ the difference needs. Not profiled.
 - **The weights are copied** from `dlu_gradient.rs`'s private `weights`
   (a dozen lines): that file is not this issue's, and the alternative,
   making it public there, is outside the partition.
-- **Point nuclei only.** `DluParts` does not record its nucleus, and
-  `dlu::dlu_parts_gaussian` (#5646) builds `V` and `W` over Gaussian
-  charges; the Hessian (like `dlu_gradient`) contracts point-charge
-  second derivatives, so it is the Hessian of `dlu_parts`' Hamiltonian
-  only. A Gaussian-nucleus Hessian would need `gaussian_nucleus`'s second
-  derivatives: not in this issue.
+- **Point nuclei only**, in this issue. Since #6175 `DluParts` carries its
+  nuclei and this entry takes `dlu_parts_gaussian`'s too
+  (`notes/dlu_gaussian_derivatives.md`).
 - **The column check is by `dlu_gradient`**, the analytic gradient, as
   the issue asks; `dlu_gradient`'s own check against the forward energy
   stays its test's.

@@ -18,9 +18,11 @@
 //! ```
 //!
 //! three contractions of derivative integrals: `fb-integrals-host`'s
-//! [`potential_en_gradient`] and [`kinetic_gradient`] and
-//! [`crate::pvp_gradient::pvp_gradient`] for `W`. `S` does not enter and
-//! no eigenproblem is differentiated. [`Decoupling::AtomicX`] is refused:
+//! `potential_en_gradient` and [`kinetic_gradient`] and
+//! [`crate::pvp_gradient::pvp_gradient`] for `W`, or, for `parts` with
+//! Gaussian nuclei, V's and `W`'s of [`crate::gaussian_nucleus_gradient`]
+//! ([`crate::dlu_gaussian_derivatives`]). `S` does not enter and no
+//! eigenproblem is differentiated. [`Decoupling::AtomicX`] is refused:
 //! its `R` is the molecule's and has a response.
 
 use contracts::debug_requires;
@@ -29,14 +31,13 @@ use fb_basis::molecule::Molecule;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
-use fb_integrals_host::v_potential_en::point_charges;
-use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
 
 use crate::dlu::{Decoupling, DluParts};
-use crate::pvp_gradient::pvp_gradient;
+use crate::dlu_gaussian_derivatives::nuclear_gradient;
 
 /// `Σ_μν D_μν ∂h_μν/∂R_Ak` of the DLU core Hamiltonian `parts` holds
-/// ([`crate::dlu::dlu_parts`] with [`Decoupling::Dlu`]) on `molecule`, the
+/// ([`crate::dlu::dlu_parts`] or [`crate::dlu::dlu_parts_gaussian`] with
+/// [`Decoupling::Dlu`], the nuclei those of `parts`) on `molecule`, the
 /// molecule `parts` was built on, at speed of light `c`: `3 n_atom`
 /// numbers, atom `A`'s `k` at `3 A + k`. `d` is column-major `n × n` over
 /// the contracted functions, any real matrix (only its symmetric part
@@ -65,13 +66,11 @@ pub fn dlu_gradient(parts: &DluParts, molecule: &Molecule, c: f64, d: &[f64]) ->
     }
     let [m_v, m_t, m_w] = weights(parts, c, d);
     let basis = &parts.uncontraction.basis;
-    let charges = point_charges(molecule);
-    let mut g = potential_en_gradient(basis, &charges, &m_v);
-    for (g, (t, w)) in g.iter_mut().zip(
-        kinetic_gradient(basis, &m_t)
-            .into_iter()
-            .zip(pvp_gradient(basis, &charges, &m_w)),
-    ) {
+    let [mut g, w] = nuclear_gradient(parts, molecule, [&m_v, &m_w]);
+    for (g, (t, w)) in g
+        .iter_mut()
+        .zip(kinetic_gradient(basis, &m_t).into_iter().zip(w))
+    {
         *g += t + w;
     }
     Ok(g)

@@ -24,7 +24,8 @@
 //! **The nucleus.** [`dlu_parts`] takes point nuclei; [`dlu_parts_gaussian`]
 //! makes every nucleus a Gaussian charge (#5646), in the atoms' blocks
 //! ([`Nucleus::Gaussian`]) and in the molecule's V and W
-//! ([`crate::gaussian_nucleus`]) alike.
+//! ([`crate::gaussian_nucleus`]) alike, and [`DluParts::nuclei`] says
+//! which, for the derivatives; [`dlu_parts_charges`] takes the charges.
 //!
 //! **For the gradient.** [`dlu_parts`] keeps each atom's `X` and `R`
 //! ([`AtomBlock`]), the molecule's `S`, `T`, `V`, `W`, the assembled
@@ -40,6 +41,7 @@ use contracts::debug_requires;
 use faer::{Mat, MatRef};
 use fb_basis::BasisStamp;
 use fb_basis::molecule::{Molecule, nuclear_charge};
+use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_integrals_host::s_overlap::overlap;
 use fb_integrals_host::t_kinetic::kinetic;
@@ -83,6 +85,9 @@ pub struct AtomBlock {
 pub struct DluParts {
     /// Which `R`.
     pub decoupling: Decoupling,
+    /// The nuclei as Gaussian charges, in the molecule's order, or `None`
+    /// for point ones: what `v`, `w` and each atom's block were built with.
+    pub nuclei: Option<Vec<GaussianCharge>>,
     /// The uncontracted set and the contraction `P` back to the stamp.
     pub uncontraction: Uncontraction,
     /// Each atom's block, in the molecule's order.
@@ -149,7 +154,36 @@ pub fn dlu_parts_gaussian(
     decoupling: Decoupling,
 ) -> Result<DluParts> {
     let nuclei = gaussian_nucleus::nuclei(molecule)?;
-    parts(stamp, molecule, c, decoupling, Some(&nuclei))
+    dlu_parts_charges(stamp, molecule, c, decoupling, &nuclei)
+}
+
+/// [`dlu_parts_gaussian`] with the nuclei given: `nuclei` are `molecule`'s
+/// charges, one per atom in its order, at widths of the caller's.
+///
+/// # Errors
+///
+/// [`dlu_parts`]'.
+#[debug_requires(c > 0.0, "c is a speed")]
+#[debug_requires(
+    eq!(nuclei.len(), molecule.atoms().len()),
+    "one charge per atom of molecule"
+)]
+#[debug_requires(
+    molecule.atoms().iter().zip(nuclei).all(|(atom, nucleus)| {
+        molecule.atoms().iter().zip(nuclei).all(|(b, other)| {
+            nuclear_charge(atom) != nuclear_charge(b) || nucleus.zeta == other.zeta
+        })
+    }),
+    "the atoms of an element share one width"
+)]
+pub fn dlu_parts_charges(
+    stamp: &BasisStamp,
+    molecule: &Molecule,
+    c: f64,
+    decoupling: Decoupling,
+    nuclei: &[GaussianCharge],
+) -> Result<DluParts> {
+    parts(stamp, molecule, c, decoupling, Some(nuclei))
 }
 
 /// [`dlu_parts`] over point nuclei (`gaussian` `None`) or the Gaussian
@@ -217,6 +251,7 @@ fn parts(
     let h = hamiltonian(&t, &v, &w, &x, &r, n, c);
     Ok(DluParts {
         decoupling,
+        nuclei: gaussian.map(<[GaussianCharge]>::to_vec),
         uncontraction,
         atoms,
         n,
