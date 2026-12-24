@@ -79,6 +79,7 @@
 //! added in point order, so the result does not depend on the thread count.
 //! No threshold: every AO at every point, as [`crate::ks`].
 
+use std::array::from_fn;
 use std::ops::Range;
 
 use fb_basis::BasisSet;
@@ -89,7 +90,7 @@ use crate::ao::{Ao, TRIPLES, components};
 use crate::becke_d1::{Riding, weight_d1_local};
 use crate::becke_d2::weight_d2_times_local;
 use crate::ks::order;
-use crate::ks_density::{self, CHUNK};
+use crate::ks_density::{self, CHUNK, Density};
 use crate::molecule::MolecularGrid;
 use crate::neighbours::Neighbours;
 use crate::response::Gradient;
@@ -168,6 +169,28 @@ pub fn hessian_products<B: AsRef<[f64]> + Sync>(
     response: GridResponse,
     directions: &[B],
 ) -> Result<Vec<Gradient>> {
+    products::<1, ClosedShell, B>(grid, basis, [dm], functional, response, directions)
+}
+
+/// [`hessian_products`] of an energy of `N` densities, `dms` their matrices
+/// and `F` the functional of them: the closed shell's one, or
+/// [`crate::uks_hessian`]'s two.
+///
+/// # Errors
+///
+/// [`Neighbours::new`]'s.
+///
+/// # Panics
+///
+/// As [`hessian_products`], for each of `dms`.
+pub(crate) fn products<const N: usize, F: Channels<N>, B: AsRef<[f64]> + Sync>(
+    grid: &MolecularGrid,
+    basis: &BasisSet,
+    dms: [&[f64]; N],
+    functional: Functional,
+    response: GridResponse,
+    directions: &[B],
+) -> Result<Vec<Gradient>> {
     let natm = grid.nuclei.len();
     assert_eq!(
         basis.natoms() as usize,
@@ -176,7 +199,9 @@ pub fn hessian_products<B: AsRef<[f64]> + Sync>(
     );
     let ao = Ao::new(basis);
     let nao = ao.nao();
-    assert_eq!(dm.len(), nao * nao, "dm is nao × nao");
+    for dm in dms {
+        assert_eq!(dm.len(), nao * nao, "dm is nao × nao");
+    }
     for b in directions {
         assert_eq!(
             b.as_ref().len(),
@@ -200,7 +225,7 @@ pub fn hessian_products<B: AsRef<[f64]> + Sync>(
     for group in ranges.chunks(GROUP) {
         let parts: Vec<Vec<Gradient>> = group
             .par_iter()
-            .map_init(Buffers::default, |buffers, range| {
+            .map_init(Buffers::new, |buffers, range| {
                 let riding = &riding[range.clone()];
                 let weights = match response {
                     GridResponse::Full => {
@@ -208,7 +233,8 @@ pub fn hessian_products<B: AsRef<[f64]> + Sync>(
                     }
                     GridResponse::Fixed => None,
                 };
-                let chunk = Chunk::new(grid, &ao, dm, functional, &atom_of, range, buffers);
+                let chunk =
+                    Chunk::<N, F>::new(grid, &ao, dms, functional, &atom_of, range, buffers);
                 directions
                     .iter()
                     .map(|b| {
@@ -253,11 +279,105 @@ fn dot3(x: [f64; 3], y: [f64; 3]) -> f64 {
     x[0] * y[0] + x[1] * y[1] + x[2] * y[2]
 }
 
-/// The buffers a thread reuses from chunk to chunk.
-#[derive(Default)]
-struct Buffers {
+/// Per point, `vrho` and `u = ∂e/∂∇ρ` of one density, or their derivatives
+/// along a direction; `u` empty for an LDA.
+pub(crate) type Potential = (Vec<f64>, Vec<[f64; 3]>);
+
+/// A functional of `N` densities at a chunk's points: all [`products`] takes
+/// of it, unweighted. Each density enters de alike, through its own `vrho`
+/// and `u` (module doc); how one's motion moves another's is here alone.
+pub(crate) trait Channels<const N: usize>: Sized {
+    /// The functional at `density`, through [`order`]`(functional)`.
+    fn new(density: [Density; N], functional: Functional) -> Self;
+
+    /// e at each point.
+    fn energy(&self) -> Vec<f64>;
+
+    /// Each density's `(vrho, u)`.
+    fn potential(&self) -> &[Potential; N];
+
+    /// e[b] at each point and each density's `(vrho[b], u[b])`, from its
+    /// ρ[b] and ∇ρ[b] (empty for an LDA) at each point.
+    fn along(
+        &self,
+        rho_b: &[Vec<f64>; N],
+        grad_b: &[Vec<[f64; 3]>; N],
+    ) -> (Vec<f64>, [Potential; N]);
+}
+
+/// The closed shell's one density (module doc).
+struct ClosedShell {
+    xc: Vec<(Xc, Xc2)>,
+    /// ∇ρ at each point; empty for an LDA.
+    grad: Vec<[f64; 3]>,
+    potential: [Potential; 1],
+}
+
+impl Channels<1> for ClosedShell {
+    fn new([density]: [Density; 1], functional: Functional) -> Self {
+        let xc: Vec<(Xc, Xc2)> = (density.rho.iter().enumerate())
+            .map(|(p, &rho)| {
+                let sigma = density.sigma.get(p).copied().unwrap_or(0.0);
+                functional.eval2(rho, sigma)
+            })
+            .collect();
+        let vrho = xc.iter().map(|(x, _)| x.vrho).collect();
+        let u = (xc.iter().zip(&density.grad))
+            .map(|((x, _), g)| g.map(|g| 2.0 * x.vsigma * g))
+            .collect();
+        Self {
+            xc,
+            grad: density.grad,
+            potential: [(vrho, u)],
+        }
+    }
+
+    fn energy(&self) -> Vec<f64> {
+        self.xc.iter().map(|(x, _)| x.e).collect()
+    }
+
+    fn potential(&self) -> &[Potential; 1] {
+        &self.potential
+    }
+
+    fn along(
+        &self,
+        [rho_b]: &[Vec<f64>; 1],
+        [grad_b]: &[Vec<[f64; 3]>; 1],
+    ) -> (Vec<f64>, [Potential; 1]) {
+        let mut e_b = Vec::with_capacity(rho_b.len());
+        let mut vrho_b = Vec::with_capacity(rho_b.len());
+        let mut u_b = Vec::with_capacity(grad_b.len());
+        for (p, ((x, x2), &rho_b)) in self.xc.iter().zip(rho_b).enumerate() {
+            let sigma_b = match grad_b.get(p) {
+                Some(&g_b) => 2.0 * dot3(self.grad[p], g_b),
+                None => 0.0,
+            };
+            e_b.push(x.vrho * rho_b + x.vsigma * sigma_b);
+            vrho_b.push(x2.v2rho2 * rho_b + x2.v2rhosigma * sigma_b);
+            if let Some(g_b) = grad_b.get(p) {
+                let vsigma_b = x2.v2rhosigma * rho_b + x2.v2sigma2 * sigma_b;
+                u_b.push([0, 1, 2].map(|k| 2.0 * (vsigma_b * self.grad[p][k] + x.vsigma * g_b[k])));
+            }
+        }
+        (e_b, [(vrho_b, u_b)])
+    }
+}
+
+/// The buffers a thread reuses from chunk to chunk: the AOs, and each
+/// density's φD.
+struct Buffers<const N: usize> {
     ao: Vec<f64>,
-    phi_d: Vec<f64>,
+    phi_d: [Vec<f64>; N],
+}
+
+impl<const N: usize> Buffers<N> {
+    fn new() -> Self {
+        Self {
+            ao: Vec::new(),
+            phi_d: from_fn(|_| Vec::new()),
+        }
+    }
 }
 
 /// A chunk's partition weights: what their derivative along any direction
@@ -299,16 +419,16 @@ impl<'a> Weights<'a> {
             .collect()
     }
 
-    /// `Σ_p v ( dW[b] e + dW e[b] )` into `out`, `xc` holding e and `e_b`
+    /// `Σ_p v ( dW[b] e + dW e[b] )` into `out`, at each point's `e` and
     /// e[b].
-    fn add(&self, b: &[f64], xc: &[(Xc, Xc2)], e_b: &[f64], out: &mut [f64]) -> Result<()> {
+    fn add(&self, b: &[f64], e: &[f64], e_b: &[f64], out: &mut [f64]) -> Result<()> {
         let (charges, nuclei, scheme) = (&self.grid.charges, &self.grid.nuclei, self.grid.scheme);
         let d2b = weight_d2_times_local(charges, nuclei, scheme, self.riding, &self.lists, b)?;
         let offsets = self.lists.offsets();
         for (p, &v) in self.volumes.iter().enumerate() {
             let listed = 3 * offsets[p]..3 * offsets[p + 1];
             let (d1, d2b) = (&self.d1[listed.clone()], &d2b[listed]);
-            let (ve, ve_b) = (v * xc[p].0.e, v * e_b[p]);
+            let (ve, ve_b) = (v * e[p], v * e_b[p]);
             for (&c, (d1, d2b)) in
                 (self.lists.list(p).iter()).zip(d1.chunks_exact(3).zip(d2b.chunks_exact(3)))
             {
@@ -321,100 +441,69 @@ impl<'a> Weights<'a> {
     }
 }
 
-/// What a GGA's σ terms take of a chunk, the same for every direction.
-struct Sigma {
-    /// ∇ρ and `u = 2 vsigma ∇ρ` at each point.
-    grad: Vec<[f64; 3]>,
-    u: Vec<[f64; 3]>,
-    /// `yD`, `n × nao`.
-    y_d: Vec<f64>,
-}
-
-/// A GGA's σ terms along one direction.
-struct SigmaAlong {
-    /// `u[b]` at each point.
-    u: Vec<[f64; 3]>,
-    /// `y[b] D`, `n × nao`.
-    y_d: Vec<f64>,
-}
-
 /// One chunk's values at its points, which every direction shares.
-struct Chunk<'a> {
+struct Chunk<'a, const N: usize, F> {
     n: usize,
     nao: usize,
-    dm: &'a [f64],
+    dms: [&'a [f64]; N],
     atom_of: &'a [usize],
     /// Each point's parent and weight.
     parents: Vec<usize>,
     weights: &'a [f64],
     /// The AOs through two derivatives past the density's order, in [`crate::ao`]'s layout.
     ao: &'a [f64],
-    phi_d: &'a [f64],
-    xc: Vec<(Xc, Xc2)>,
-    /// None for an LDA.
-    sigma: Option<Sigma>,
+    /// Each density's φD, `n × nao`.
+    phi_d: &'a [Vec<f64>; N],
+    functional: F,
+    /// Each density's yD, `n × nao`; None for an LDA.
+    y_d: Option<[Vec<f64>; N]>,
 }
 
-impl<'a> Chunk<'a> {
+impl<'a, const N: usize, F: Channels<N>> Chunk<'a, N, F> {
     fn new(
         grid: &'a MolecularGrid,
         ao: &Ao<'_>,
-        dm: &'a [f64],
+        dms: [&'a [f64]; N],
         functional: Functional,
         atom_of: &'a [usize],
         range: &Range<usize>,
-        buffers: &'a mut Buffers,
+        buffers: &'a mut Buffers<N>,
     ) -> Self {
         let (n, nao) = (range.len(), ao.nao());
         // Two derivatives past the density's order (module doc).
         let ao_order = order(functional) + 2;
         buffers.ao.resize(n * nao * components(ao_order), 0.0);
-        buffers.phi_d.resize(n * nao, 0.0);
         ao.eval_chunk(&grid.points[range.clone()], ao_order, &mut buffers.ao);
-        let density = ks_density::chunk(
-            &buffers.ao,
-            n,
-            nao,
-            order(functional),
-            dm,
-            &mut buffers.phi_d,
-        );
-        let xc = (0..n)
-            .map(|p| {
-                let sigma = density.sigma.get(p).copied().unwrap_or(0.0);
-                functional.eval2(density.rho[p], sigma)
-            })
-            .collect();
+        let density = from_fn(|s| {
+            let phi_d = &mut buffers.phi_d[s];
+            phi_d.resize(n * nao, 0.0);
+            ks_density::chunk(&buffers.ao, n, nao, order(functional), dms[s], phi_d)
+        });
         let parent_of = |p: usize| grid.ranges.partition_point(|r| r.end <= p);
         let mut chunk = Self {
             n,
             nao,
-            dm,
+            dms,
             atom_of,
             parents: range.clone().map(parent_of).collect(),
             weights: &grid.weights[range.clone()],
             ao: &buffers.ao,
             phi_d: &buffers.phi_d,
-            xc,
-            sigma: None,
+            functional: F::new(density, functional),
+            y_d: None,
         };
         if order(functional) > 0 {
-            let u: Vec<[f64; 3]> = (chunk.xc.iter().zip(&density.grad))
-                .map(|((x, _), g)| g.map(|g| 2.0 * x.vsigma * g))
-                .collect();
-            let mut y = vec![0.0; n * nao];
-            for nu in 0..nao {
-                let d = chunk.columns(nu, [1, 2, 3]);
-                for (p, y) in y[n * nu..][..n].iter_mut().enumerate() {
-                    *y = dot3(u[p], d.map(|d| d[p]));
+            chunk.y_d = Some(from_fn(|s| {
+                let u = &chunk.functional.potential()[s].1;
+                let mut y = vec![0.0; n * nao];
+                for nu in 0..nao {
+                    let d = chunk.columns(nu, [1, 2, 3]);
+                    for (p, y) in y[n * nu..][..n].iter_mut().enumerate() {
+                        *y = dot3(u[p], d.map(|d| d[p]));
+                    }
                 }
-            }
-            let y_d = times_density(&y, &vec![true; nao], dm, n, nao);
-            chunk.sigma = Some(Sigma {
-                grad: density.grad,
-                u,
-                y_d,
-            });
+                times_density(&y, &vec![true; nao], dms[s], n, nao)
+            }));
         }
         chunk
     }
@@ -439,20 +528,19 @@ impl<'a> Chunk<'a> {
         slots.map(|plane| plane.map(|row| self.columns(mu, row.map(|q| 10 + q))))
     }
 
-    /// The σ terms along the direction (module doc) and each point's σ[b]:
-    /// `motion(μ, p)` is b_μ at point p, `rho_b` ρ[b], `phi_b_d` φ[b] D.
-    fn sigma_along(
+    /// Density `s`'s ∇ρ[b] at each point (module doc): `motion(μ, p)` is b_μ
+    /// at point p, `phi_b_d` its φ[b] D.
+    fn gradient_along(
         &self,
-        sigma: &Sigma,
-        motion: impl Fn(usize, usize) -> [f64; 3],
-        rho_b: &[f64],
+        s: usize,
+        motion: &impl Fn(usize, usize) -> [f64; 3],
         phi_b_d: &[f64],
-    ) -> (SigmaAlong, Vec<f64>) {
+    ) -> Vec<[f64; 3]> {
         let (n, nao) = (self.n, self.nao);
         let mut grad_b = vec![[0.0; 3]; n];
         for mu in 0..nao {
             let (d, h) = (self.columns(mu, [1, 2, 3]), self.second(mu));
-            let (phi_d, phi_b_d) = (&self.phi_d[n * mu..][..n], &phi_b_d[n * mu..][..n]);
+            let (phi_d, phi_b_d) = (&self.phi_d[s][n * mu..][..n], &phi_b_d[n * mu..][..n]);
             for (p, out) in grad_b.iter_mut().enumerate() {
                 let m = motion(mu, p);
                 for (j, o) in out.iter_mut().enumerate() {
@@ -461,27 +549,28 @@ impl<'a> Chunk<'a> {
                 }
             }
         }
-        let sigma_b: Vec<f64> = (sigma.grad.iter().zip(&grad_b))
-            .map(|(&g, &g_b)| 2.0 * dot3(g, g_b))
-            .collect();
-        let u: Vec<[f64; 3]> = (0..n)
-            .map(|p| {
-                let (x, x2) = &self.xc[p];
-                let vsigma_b = x2.v2rhosigma * rho_b[p] + x2.v2sigma2 * sigma_b[p];
-                [0, 1, 2].map(|k| 2.0 * (vsigma_b * sigma.grad[p][k] + x.vsigma * grad_b[p][k]))
-            })
-            .collect();
+        grad_b
+    }
+
+    /// Density `s`'s `y[b] D`, `n × nao`, at its `u[b]`.
+    fn y_along(
+        &self,
+        s: usize,
+        motion: &impl Fn(usize, usize) -> [f64; 3],
+        u_b: &[[f64; 3]],
+    ) -> Vec<f64> {
+        let (n, nao) = (self.n, self.nao);
+        let u = &self.functional.potential()[s].1;
         let mut y = vec![0.0; n * nao];
         for nu in 0..nao {
             let (d, h) = (self.columns(nu, [1, 2, 3]), self.second(nu));
             for (p, y) in y[n * nu..][..n].iter_mut().enumerate() {
                 let m = motion(nu, p);
                 let d_b = h.map(|h| dot3(h.map(|h| h[p]), m));
-                *y = dot3(u[p], d.map(|d| d[p])) + dot3(sigma.u[p], d_b);
+                *y = dot3(u_b[p], d.map(|d| d[p])) + dot3(u[p], d_b);
             }
         }
-        let y_d = times_density(&y, &vec![true; nao], self.dm, n, nao);
-        (SigmaAlong { u, y_d }, sigma_b)
+        times_density(&y, &vec![true; nao], self.dms[s], n, nao)
     }
 
     /// The chunk's `H b` into `out` (module doc), the grid held if there
@@ -499,81 +588,43 @@ impl<'a> Chunk<'a> {
             [0, 1, 2].map(|k| b_p[p][k] - b_a[k])
         };
 
-        // φ[b], which AOs move at all, and ρ[b].
+        // φ[b], which AOs move at all, and each ρ[b].
         let mut phi_b = vec![0.0; n * nao];
         let mut moves = vec![false; nao];
-        let mut rho_b = vec![0.0; n];
+        let mut rho_b: [Vec<f64>; N] = from_fn(|_| vec![0.0; n]);
         for mu in 0..nao {
             moves[mu] = (0..n).any(|p| motion(mu, p) != [0.0; 3]);
             if !moves[mu] {
                 continue;
             }
             let d = self.columns(mu, [1, 2, 3]);
-            let phi_d = &self.phi_d[n * mu..][..n];
             for (p, o) in phi_b[n * mu..][..n].iter_mut().enumerate() {
                 *o = dot3([d[0][p], d[1][p], d[2][p]], motion(mu, p));
-                rho_b[p] += 2.0 * *o * phi_d[p];
+                for (rho_b, phi_d) in rho_b.iter_mut().zip(self.phi_d) {
+                    rho_b[p] += 2.0 * *o * phi_d[p + n * mu];
+                }
             }
         }
-        let phi_b_d = times_density(&phi_b, &moves, self.dm, n, nao);
-        let (sigma, sigma_b) = match &self.sigma {
-            Some(sigma) => {
-                let (along, sigma_b) = self.sigma_along(sigma, motion, &rho_b, &phi_b_d);
-                (Some((sigma, along)), sigma_b)
-            }
-            None => (None, vec![0.0; n]),
-        };
+        let phi_b_d = self.dms.map(|dm| times_density(&phi_b, &moves, dm, n, nao));
+        let grad_b = from_fn(|s| match self.y_d {
+            Some(_) => self.gradient_along(s, &motion, &phi_b_d[s]),
+            None => Vec::new(),
+        });
+        let (e_b, along) = self.functional.along(&rho_b, &grad_b);
 
-        // v W[b], and the vrho terms of 2 ( v W[b] t_μ + w t_μ[b] ) as ∇φ_μ
-        // [ c0 (φD)_μ + c1 (φ[b] D)_μ ] + c1 ∇φ_μ[b] (φD)_μ.
+        // v W[b]; then each density's terms.
         let vw_b = weights.map_or_else(|| vec![0.0; n], |weights| weights.along(b));
-        let coefficient: Vec<[f64; 2]> = (0..n)
-            .map(|p| {
-                let (x, x2) = &self.xc[p];
-                let w = self.weights[p];
-                [
-                    2.0 * (vw_b[p] * x.vrho
-                        + w * (x2.v2rho2 * rho_b[p] + x2.v2rhosigma * sigma_b[p])),
-                    2.0 * w * x.vrho,
-                ]
-            })
-            .collect();
-        let slots = [0, 1, 2].map(|i| [0, 1, 2].map(|j| [0, 1, 2].map(|k| triple(i, j, k))));
         let mut ride = vec![[0.0; 3]; n];
-        for mu in 0..nao {
-            let third = sigma.is_some().then(|| self.third(mu, &slots));
-            let phi_d = &self.phi_d[n * mu..][..n];
-            let phi_b_d = &phi_b_d[n * mu..][..n];
-            for k in 0..3 {
-                let d = self.column(mu, 1 + k);
-                let h = PAIR[k].map(|q| self.column(mu, 4 + q));
-                let mut explicit = 0.0;
-                for p in 0..n {
-                    let [c0, c1] = coefficient[p];
-                    let d_b = dot3([h[0][p], h[1][p], h[2][p]], motion(mu, p));
-                    let t = d[p] * (c0 * phi_d[p] + c1 * phi_b_d[p]) + c1 * d_b * phi_d[p];
-                    explicit += t;
-                    ride[p][k] += t;
-                }
-                // Their σ terms.
-                if let (Some((sigma, along)), Some(third)) = (&sigma, &third) {
-                    let (y_d, y_b_d) = (&sigma.y_d[n * mu..][..n], &along.y_d[n * mu..][..n]);
-                    for p in 0..n {
-                        let (m, u, h) = (motion(mu, p), sigma.u[p], h.map(|h| h[p]));
-                        let h_u = dot3(h, u);
-                        let third = dot3(u, third[k].map(|row| dot3(row.map(|x| x[p]), m)));
-                        let t = vw_b[p] * (d[p] * y_d[p] + phi_d[p] * h_u)
-                            + self.weights[p]
-                                * (dot3(h, m) * y_d[p]
-                                    + d[p] * y_b_d[p]
-                                    + phi_b_d[p] * h_u
-                                    + phi_d[p] * (dot3(h, along.u[p]) + third));
-                        explicit += 2.0 * t;
-                        ride[p][k] += 2.0 * t;
-                    }
-                }
-                out.explicit[3 * self.atom_of[mu] + k] -= explicit;
-            }
+        for s in 0..N {
+            self.add_terms(
+                s,
+                &motion,
+                &vw_b,
+                &phi_b_d[s],
+                &along[s],
+                &mut out.explicit,
+                &mut ride,
+            );
         }
 
         if let Some(weights) = weights {
@@ -582,14 +633,73 @@ impl<'a> Chunk<'a> {
                     *o += t;
                 }
             }
-            let e_b: Vec<f64> = (0..n)
-                .map(|p| {
-                    let x = &self.xc[p].0;
-                    x.vrho * rho_b[p] + x.vsigma * sigma_b[p]
-                })
-                .collect();
-            weights.add(b, &self.xc, &e_b, &mut out.weight)?;
+            weights.add(b, &self.functional.energy(), &e_b, &mut out.weight)?;
         }
         Ok(())
+    }
+
+    /// Density `s`'s `2 ( v W[b] t_μ + w t_μ[b] )` (module doc): less each
+    /// AO's sum over the points into `explicit` at its atom, and each point's
+    /// over the AOs into `ride`. `vw_b` is `v W[b]` at each point, `phi_b_d`
+    /// its φ[b] D and `along` its `(vrho[b], u[b])`.
+    #[allow(clippy::too_many_arguments)]
+    fn add_terms(
+        &self,
+        s: usize,
+        motion: &impl Fn(usize, usize) -> [f64; 3],
+        vw_b: &[f64],
+        phi_b_d: &[f64],
+        (vrho_b, u_b): &Potential,
+        explicit: &mut [f64],
+        ride: &mut [[f64; 3]],
+    ) {
+        let (n, nao) = (self.n, self.nao);
+        let (vrho, u) = &self.functional.potential()[s];
+        // yD and y[b] D, a GGA's.
+        let sigma = (self.y_d.as_ref()).map(|y_d| (&y_d[s], self.y_along(s, motion, u_b)));
+        // The vrho terms as ∇φ_μ [ c0 (φD)_μ + c1 (φ[b] D)_μ ] + c1 ∇φ_μ[b]
+        // (φD)_μ.
+        let coefficient: Vec<[f64; 2]> = (0..n)
+            .map(|p| {
+                let w = self.weights[p];
+                [2.0 * (vw_b[p] * vrho[p] + w * vrho_b[p]), 2.0 * w * vrho[p]]
+            })
+            .collect();
+        let slots = [0, 1, 2].map(|i| [0, 1, 2].map(|j| [0, 1, 2].map(|k| triple(i, j, k))));
+        for mu in 0..nao {
+            let third = sigma.is_some().then(|| self.third(mu, &slots));
+            let phi_d = &self.phi_d[s][n * mu..][..n];
+            let phi_b_d = &phi_b_d[n * mu..][..n];
+            for k in 0..3 {
+                let d = self.column(mu, 1 + k);
+                let h = PAIR[k].map(|q| self.column(mu, 4 + q));
+                let mut sum = 0.0;
+                for p in 0..n {
+                    let [c0, c1] = coefficient[p];
+                    let d_b = dot3([h[0][p], h[1][p], h[2][p]], motion(mu, p));
+                    let t = d[p] * (c0 * phi_d[p] + c1 * phi_b_d[p]) + c1 * d_b * phi_d[p];
+                    sum += t;
+                    ride[p][k] += t;
+                }
+                // Their σ terms.
+                if let (Some((y_d, y_b_d)), Some(third)) = (&sigma, &third) {
+                    let (y_d, y_b_d) = (&y_d[n * mu..][..n], &y_b_d[n * mu..][..n]);
+                    for p in 0..n {
+                        let (m, u, h) = (motion(mu, p), u[p], h.map(|h| h[p]));
+                        let h_u = dot3(h, u);
+                        let third = dot3(u, third[k].map(|row| dot3(row.map(|x| x[p]), m)));
+                        let t = vw_b[p] * (d[p] * y_d[p] + phi_d[p] * h_u)
+                            + self.weights[p]
+                                * (dot3(h, m) * y_d[p]
+                                    + d[p] * y_b_d[p]
+                                    + phi_b_d[p] * h_u
+                                    + phi_d[p] * (dot3(h, u_b[p]) + third));
+                        sum += 2.0 * t;
+                        ride[p][k] += 2.0 * t;
+                    }
+                }
+                explicit[3 * self.atom_of[mu] + k] -= sum;
+            }
+        }
     }
 }

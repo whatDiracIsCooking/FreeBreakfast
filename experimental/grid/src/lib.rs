@@ -99,6 +99,11 @@ pub mod uks_kernel;
 /// included.
 pub mod ks_hessian;
 
+/// The nuclear Hessian of an LDA's or a GGA's exchange-correlation energy at
+/// fixed spin-density matrices times a direction, every grid-response term
+/// included.
+pub mod uks_hessian;
+
 /// The nuclear derivative of an LDA's or a GGA's Kohn-Sham matrix at a fixed
 /// density matrix, with the grid's whole response.
 pub mod vxc_derivative;
