@@ -1,0 +1,49 @@
+[package]
+name = "fb-dlpno-ccsdt"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Closed-shell DLPNO-CCSDT energies on the host, prototyped against canonical DF-CCSDT, over fb-dlpno-ccsd and fb-dlpno-mp2"
+
+[lib]
+name = "fb_dlpno_ccsdt"
+path = "src/lib.rs"
+
+# The whole milestone's dependency set, fixed here (#6233) so that no later
+# module touches this file or Cargo.lock.
+[dependencies]
+# m112's crate: the pairs, the pair blocks, the dressing, the singles and
+# doubles residuals, the dense oracle and DF-CCSD's goldens.
+fb-dlpno-ccsd = { path = "../ccsd" }
+# m105's crate, unchanged: the LMOs, PAOs, sparse maps, the local fit, the
+# PNOs, the pipeline's stages and the molecules' SCF goldens.
+fb-dlpno-mp2 = { path = "../mp2" }
+# Each module's preconditions, written with fb-core's value checks.
+contracts = "0.6.11"
+# The device-free crates fb-dlpno-mp2 takes: the molecule and its shells,
+# the errors, the carried sets and the .npy reader, the Coulomb metric, the
+# SAD stamps fb-grid reads, and its molecular grid.
+fb-basis = { path = "../../../basis" }
+fb-core = { path = "../../../core/host" }
+fb-grid = { path = "../../grid" }
+fb-integrals-host = { path = "../../../integrals/host" }
+fb-io = { path = "../../../io" }
+fb-stamps = { path = "../../../stamps" }
+# The dense products and factorizations fb-dlpno-mp2's linalg does not
+# have, on one thread; no default features, as mp2 takes it.
+faer = { version = "0.24", default-features = false, features = ["std"] }
+# Every module's parallel loops (pairs, triples), on the caller's pool.
+rayon = "1.12"
+# goldens: the headers, each float read back to the bit Python wrote.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Seeded random inputs: the tests' amplitudes and per-pair bases.
+rand = { version = "0.10", default-features = false }
+rand_xorshift = "0.5"
+
+# The end-to-end cases run the host integrals and the CCSDT iterations.
+[profile.test]
+opt-level = 3
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../../vendor/contracts" }
