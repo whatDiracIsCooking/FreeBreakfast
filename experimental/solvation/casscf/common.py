@@ -11,7 +11,9 @@ directory; `experimental/` allows that.
 
 A case is the dict `emit`'s and `nac`'s functions take (`name`, `atoms` in
 bohr, `basis`, `cas` as (electrons, orbitals), `weights`, and `active` where
-the space is not the frontier). `CASES` are the milestone's two;
+the space is not the frontier). `CASES` are milestone 117's two and
+`SKEWED` milestone 128's four, formaldehyde with no symmetry; `case(name)`
+is one of either.
 `frontier_pair(name)` is a CAS(2,1), one determinant, at one of
 `../reference/data/scf/`'s molecules.
 """
@@ -68,6 +70,31 @@ CASES = {
     "water": _emitted("h2o_ccpvdz"),
     "formaldehyde": _emitted("h2co_ccpvdz_sa2"),
 }
+
+
+# Formaldehyde off its plane and its axis, so that no coupling is zero by
+# symmetry, in the same space and bases: `casscf_nac.json`'s geometry, at two
+# and three roots, their weights equal and not.
+SKEWED = {
+    name: {
+        "name": f"h2co_skew_ccpvdz_{name.removeprefix('skewed_')}",
+        "atoms": nac.FORMALDEHYDE_SKEW,
+        "basis": "cc-pvdz",
+        "cas": (4, 3),
+        "weights": weights,
+    }
+    for name, weights in [
+        ("skewed_sa2", [0.5, 0.5]),
+        ("skewed_sa3", [1 / 3, 1 / 3, 1 / 3]),
+        ("skewed_sa2_unequal", [0.7, 0.3]),
+        ("skewed_sa3_unequal", [0.5, 0.3, 0.2]),
+    ]
+}
+
+
+def case(name: str) -> dict:
+    """The case `name` of `CASES` or of `SKEWED`."""
+    return CASES[name] if name in CASES else SKEWED[name]
 
 
 def frontier_pair(name: str) -> dict:
@@ -177,9 +204,9 @@ def solve_vacuum(case: dict, start: np.ndarray | None = None) -> Vacuum:
 
 @functools.cache
 def vacuum(name: str) -> Vacuum:
-    """`solve_vacuum` of `CASES[name]`, once a process. Shared: a caller that
+    """`solve_vacuum` of `case(name)`, once a process. Shared: a caller that
     changes its `mc` builds its own with `emit.build`."""
-    return solve_vacuum(CASES[name])
+    return solve_vacuum(case(name))
 
 
 def write_json(name: str, value: dict) -> None:

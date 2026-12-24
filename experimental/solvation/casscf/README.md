@@ -1,6 +1,7 @@
 # `casscf/`: the CASSCF in the state-averaged solvent field
 
-The Python half of the crate's second round (milestone 117): the CASSCF
+The Python half of the crate's second round (milestone 117) and of its
+third (128): the CASSCF
 converged in the averaged field of
 [`../README.md`](../README.md#nonequilibrium)'s `nonequilibrium` section,
 each root's nuclear gradient and the coupling between two roots, so that
@@ -27,11 +28,21 @@ in a pytest process of their own: other `experimental/` directories have a
 |------|-------|---------|--------------------------|
 | `water` | CAS(4,4) | 1 | −76.0778358 |
 | `formaldehyde` | CAS(4,3) | 0.5, 0.5 | −113.9049289, −113.7550788 |
+| `skewed_sa2` | CAS(4,3) | 0.5, 0.5 | −113.9029154, −113.7583383 |
+| `skewed_sa3` | CAS(4,3) | 1/3 each | −113.8486935, −113.7406544, −113.5468432 |
+| `skewed_sa2_unequal` | CAS(4,3) | 0.7, 0.3 | −113.9055084, −113.7543356 |
+| `skewed_sa3_unequal` | CAS(4,3) | 0.5, 0.3, 0.2 | −113.9013526, −113.7525067, −113.4501539 |
 
 cc-pVDZ over cc-pVDZ-JKFIT, spherical, at the geometries of
 `tools/emit/casscf_gradient_prototype.py`; C-PCM and IEF-PCM in water
 (ε = 78.3553). `common.frontier_pair(name)` adds the CAS(2,1) of a molecule
 of `../reference/data/scf/`, one determinant, whose energy is the RHF's.
+
+The last four are `common.SKEWED`, formaldehyde with no symmetry
+(`casscf_nac_reference.py`'s `FORMALDEHYDE_SKEW`), for the third round: the
+second round's tests run over the first two alone, `common.CASES`. Their
+points in the field are written and read as the others' are,
+`solve.harness("skewed_sa3", "iefpcm")`.
 
 ## The modules
 
@@ -56,3 +67,62 @@ what it measured.
 | | Each root's gradient is the five-point difference (5e-4 bohr, estimate at most 4.6e-8) of the re-converged `E_I + g_I` to 5.9e-10 hartree/bohr (bar 1e-6), every case and method. On formaldehyde it misses by 6.9e-5 without `K` in the Z-vector's operator, 4.7e-5 without the CI source, and 2.4e-4 without the overlap's derivative through `D̄`. The atoms sum to under 4.9e-14. 14 tests in 211 s on a shared box; `gradient.py` 31 s | |
 | `coupling` | The nonadiabatic coupling between two roots | #5904 |
 | | Formaldehyde's ⟨I\|dJ/dR⟩ is the five-point difference of the overlaps to 3.1e-9 bohr⁻¹ (bar 1e-6), both orders, C-PCM and IEF-PCM; antisymmetric to 7.8e-16. Without `K(D_IJ)` on the right-hand side it misses by 7.3e-4, and the overlap's derivative through `D̄` is 6.7e-4 of its 4.4e-2. The Z-vector is solved off every averaged root, the right-hand side and the operator projected before and after; without that a Krylov solve leaves a component there that its residual does not show, and the coupling was 1.1e-4 bohr⁻¹ off. Equal weights only: others are refused. With no solvent its parts are PySCF's to 1.7e-14. 9 tests in 233 s on a shared box | |
+| `unequal` | A root's gradient and a coupling at unequal fixed weights | #6401 |
+| `dynamic` | The dynamically weighted CASSCF converged in its own averaged field | #6402 |
+| `dynamic_gradient` | A root's gradient under dynamic weights | #6408 |
+| `dynamic_coupling` | The coupling under dynamic weights | #6412 |
+| `nevpt2` | SC- and PC-NEVPT2 energies over the averaged field's Hamiltonian | #6403 |
+| `nevpt2_response` | The correlation density in the field's source, on relaxed dipoles | #6409 |
+| `nevpt2_gradient` | NEVPT2's nuclear gradient | #6413 |
+| `qd_nevpt2` | QD-NEVPT2 energies and relaxed dipoles | #6414 |
+| `qd_nevpt2_gradient` | QD-NEVPT2's nuclear gradient | #6415 |
+| `qd_nevpt2_coupling` | The coupling of two QD-NEVPT2 states | #6416 |
+| `dw_qd_nevpt2` | QD-NEVPT2's gradient under dynamic weights | #6417 |
+
+## The third round (#6395)
+
+Each module fills its own section.
+
+### `unequal`
+
+Not built yet (#6401).
+
+### `dynamic`
+
+Not built yet (#6402).
+
+### `dynamic_gradient`
+
+Not built yet (#6408).
+
+### `dynamic_coupling`
+
+Not built yet (#6412).
+
+### `nevpt2`
+
+Not built yet (#6403).
+
+### `nevpt2_response`
+
+Not built yet (#6409).
+
+### `nevpt2_gradient`
+
+Not built yet (#6413).
+
+### `qd_nevpt2`
+
+Not built yet (#6414).
+
+### `qd_nevpt2_gradient`
+
+Not built yet (#6415).
+
+### `qd_nevpt2_coupling`
+
+Not built yet (#6416).
+
+### `dw_qd_nevpt2`
+
+Not built yet (#6417).

@@ -22,6 +22,7 @@ SEED = 5900
 
 methods = pytest.mark.parametrize("key,method", common.METHODS)
 cases = pytest.mark.parametrize("name", list(common.CASES))
+points = pytest.mark.parametrize("name", [*common.CASES, *common.SKEWED])
 
 
 @functools.cache
@@ -29,7 +30,7 @@ def written(name: str, key: str) -> dict:
     return json.loads((common.DATA / f"{name}_{key}.json").read_text())
 
 
-@cases
+@points
 @methods
 def test_the_written_points_are_stationary(name, key, method):
     functional, point = solve.harness(name, key)
@@ -38,7 +39,7 @@ def test_the_written_points_are_stationary(name, key, method):
     assert gradient < GRADIENT
 
 
-@cases
+@points
 @methods
 def test_the_written_values_are_the_points(name, key, method):
     functional, point = solve.harness(name, key)
@@ -57,7 +58,7 @@ def test_the_written_values_are_the_points(name, key, method):
     assert min(want["penalties"]) > -1e-12
 
 
-@cases
+@points
 @methods
 def test_the_roots_are_the_fields_eigenvectors(name, key, method):
     """Orthogonal, of one spin, and the lowest roots of `H + Fbar`."""
@@ -69,7 +70,7 @@ def test_the_roots_are_the_fields_eigenvectors(name, key, method):
     assert np.abs(np.array(overlaps) - np.eye(count)).max() < 1e-8
 
 
-@cases
+@points
 @methods
 def test_the_point_does_not_depend_on_the_start(name, key, method):
     """From the vacuum CASSCF's orbitals, and from those turned by a seeded

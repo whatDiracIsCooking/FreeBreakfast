@@ -8,7 +8,7 @@
 //! statement of every formula.
 //!
 //! This file and the manifest are fixed by each round's first issue (#5665,
-//! #5896): a later module fills its own file and never edits this list. A
+//! #5896, #6395): a later module fills its own file and never edits this list. A
 //! module that is one line is not built yet; the line names its issue.
 
 #![forbid(unsafe_code)]
@@ -68,3 +68,25 @@ pub mod cds;
 pub mod cds_gradient;
 
 pub mod frame;
+
+pub mod total_hessian;
+
+pub mod stationary;
+
+pub mod smd_gradient;
+
+pub mod cds_hessian;
+
+pub mod smd_hessian;
+
+pub mod dynamics;
+
+pub mod ks;
+
+pub mod ks_gradient;
+
+pub mod ks_response;
+
+pub mod excitations;
+
+pub mod ks_hessian;

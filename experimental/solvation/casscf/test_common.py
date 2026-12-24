@@ -13,6 +13,8 @@ from pyscf import scf
 
 # mcscf/gpu/tests/data/casscf_gradient.json, which carries both cases.
 RECORDED = common.emit.OUT
+# casscf_nac.json, which carries the skewed cases at three roots.
+NAC = RECORDED.parent / "casscf_nac.json"
 # Hartree: the generator's own agreement of its runs.
 ENERGY = 1e-8
 
@@ -42,6 +44,29 @@ def test_the_vacuum_energy_does_not_depend_on_the_start(name):
     error = np.abs(np.subtract(got.state["energies"], again.state["energies"])).max()
     print(f"{name}: {error:.1e} between the two starts")
     assert error < ENERGY
+
+
+@pytest.mark.parametrize("name", list(common.SKEWED))
+def test_the_skewed_vacuum_energy_is_the_recorded_one(name):
+    """Of the three `casscf_nac.json` has; SA-2's are not recorded anywhere."""
+    case = common.SKEWED[name]
+    recorded = {c["name"]: c for c in json.loads(NAC.read_text())["cases"]}
+    got = common.vacuum(name)
+    print(f"{name}: {got.state['energies']}")
+    if case["name"] not in recorded:
+        assert case["name"].startswith("h2co_skew_ccpvdz_sa2")
+        return
+    want = recorded[case["name"]]
+    assert np.abs(np.subtract(want["weights"], case["weights"])).max() < 1e-15
+    assert [a["coord"] for a in want["atoms"]] == [list(r) for _, r in case["atoms"]]
+    error = np.abs(np.subtract(got.state["energies"], want["energies"])).max()
+    print(f"{name}: {error:.1e} from the recorded")
+    assert error < ENERGY
+
+
+@pytest.mark.parametrize("name", list(common.SKEWED))
+def test_the_skewed_vacuum_energy_does_not_depend_on_the_start(name):
+    test_the_vacuum_energy_does_not_depend_on_the_start(name)
 
 
 def test_one_determinant_is_the_vacuum_rhf(name):
