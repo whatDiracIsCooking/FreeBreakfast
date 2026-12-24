@@ -3,10 +3,14 @@
 //! - **The block, the same definition in numpy** (PySCF's atomic `X` and
 //!   `R`, libcint's `int2e_p1vxp1`): O, S and Br in contracted cc-pVDZ at
 //!   a seeded random symmetric D and at the baked SAD stamp, I in
-//!   contracted x2c-SVPall at a random D; within 1e-8 of the reference's
-//!   largest element, `x2c_soc`'s bar (the atomic eigenproblem's
-//!   conditioning). Each block's time is printed; I's is bounded at 2
-//!   minutes.
+//!   contracted x2c-SVPall and Au and Tl in contracted x2c-SVPall-2c
+//!   (#6168) at a random D; within 1e-8 of the reference's largest element,
+//!   `x2c_soc`'s bar (the atomic eigenproblem's conditioning). Each block's
+//!   time is printed; I's, Au's and Tl's are bounded at 2 minutes.
+//! - **The block's symmetry**: at the atomic density of Au and Tl
+//!   (`fb_stamps::sad_density`), spherical, each pair of shells of one l
+//!   is one radial number times the three angular momentum matrices, and
+//!   every other pair zero; 1e-12 of the largest element.
 //! - **The nonrelativistic limit**: at `c × 100`, each block equals
 //!   `amfi::block` within 1e-3 of its largest element and within the
 //!   picture change's leading term, `max_μ T_μμ / c²` of the atom's
@@ -37,14 +41,20 @@ const ATOMS: [(&str, BasisName); 4] = [
     ("br", BasisName::CcPvdz),
     ("i", BasisName::X2cSvpAll),
 ];
+/// The first 6th-row atoms (#6168): N = 235 and 233 primitives.
+const HEAVY: [(&str, BasisName); 2] = [
+    ("au", BasisName::X2cSvpAll2c),
+    ("tl", BasisName::X2cSvpAll2c),
+];
 /// The atoms with a baked SAD stamp in their set.
 const WITH_STAMP: [&str; 3] = ["o", "s", "br"];
 const AXES: [&str; 3] = ["x", "y", "z"];
 const BLOCK_BAR: f64 = 1e-8;
 const LIMIT_BAR: f64 = 1e-3;
 const SOC_BAR: f64 = 1e-8;
-/// One I block in debug, seconds.
-const I_SECONDS: f64 = 120.0;
+const SPHERICAL_BAR: f64 = 1e-12;
+/// One block of I, Au or Tl in debug, seconds.
+const BLOCK_SECONDS: f64 = 120.0;
 const NCAS: usize = 3;
 /// Hartree to cm⁻¹ (CODATA 2018, PySCF's `HARTREE2WAVENUMBER`).
 const HARTREE_TO_CM: f64 = 219_474.631_370_2;
@@ -125,7 +135,7 @@ impl AtomCase {
 #[test]
 fn blocks_match_the_numpy_definition() {
     let c = molecules::light_speed().unwrap();
-    for (name, set) in ATOMS {
+    for (name, set) in ATOMS.into_iter().chain(HEAVY) {
         let atom = AtomCase::load(name, set);
         let n = atom.n;
         for (label, d) in atom.densities(name) {
@@ -147,10 +157,150 @@ fn blocks_match_the_numpy_definition() {
             );
             assert!(error <= BLOCK_BAR, "{file}: {error:e}");
             assert!(anti <= BLOCK_BAR, "{file}: antisymmetry {anti:e}");
-            if name == "i" {
-                assert!(seconds <= I_SECONDS, "I's block took {seconds:.1} s");
+            if set != BasisName::CcPvdz {
+                assert!(
+                    seconds <= BLOCK_SECONDS,
+                    "{name}'s block took {seconds:.1} s"
+                );
             }
         }
+    }
+}
+
+/// `r × ∇` over the real solid harmonics of `l` in the tree's order, `x, y,
+/// z`, each `(2l + 1)²` column-major, real antisymmetric: `i L` over the
+/// complex harmonics (Condon and Shortley's phases) carried to the real ones,
+/// `S_m = ((−1)^m Y_m + Y_−m) / √2`, `S_−m = ((−1)^m Y_m − Y_−m) / (i √2)`,
+/// `m > 0`.
+fn angular_momentum(l: usize) -> [Vec<f64>; 3] {
+    let (n, li) = (2 * l + 1, l as i32);
+    let zero = c64::new(0.0, 0.0);
+    // Y_m at m + l; the tree's p order is x, y, z = S_1, S_−1, S_0.
+    let order: Vec<i32> = if l == 1 {
+        vec![1, -1, 0]
+    } else {
+        (-li..=li).collect()
+    };
+    let half = 0.5_f64.sqrt();
+    let mut u = vec![zero; n * n];
+    for (column, &m) in order.iter().enumerate() {
+        let (plus, minus) = ((li + m.abs()) as usize, (li - m.abs()) as usize);
+        let sign = if m % 2 == 0 { half } else { -half };
+        match m.signum() {
+            0 => u[plus + n * column] = c64::new(1.0, 0.0),
+            1 => {
+                u[plus + n * column] = c64::new(sign, 0.0);
+                u[minus + n * column] = c64::new(half, 0.0);
+            }
+            _ => {
+                u[plus + n * column] = c64::new(0.0, -sign);
+                u[minus + n * column] = c64::new(0.0, half);
+            }
+        }
+    }
+    // ⟨m + 1| L₊ |m⟩ = √(l(l + 1) − m(m + 1)).
+    let raise = |m: i32| f64::from(li * (li + 1) - m * (m + 1)).sqrt();
+    let element = |k: usize, a: usize, b: usize| {
+        let (p, q) = (a as i32 - li, b as i32 - li);
+        let up = if p == q + 1 { raise(q) } else { 0.0 };
+        let down = if q == p + 1 { raise(p) } else { 0.0 };
+        match k {
+            0 => c64::new(0.5 * (up + down), 0.0),
+            1 => c64::new(0.0, -0.5 * (up - down)),
+            _ => c64::new(if p == q { f64::from(p) } else { 0.0 }, 0.0),
+        }
+    };
+    [0, 1, 2].map(|k| {
+        (0..n * n)
+            .map(|at| {
+                let mut sum = zero;
+                for a in 0..n {
+                    for b in 0..n {
+                        sum += u[a + n * (at % n)].conj() * element(k, a, b) * u[b + n * (at / n)];
+                    }
+                }
+                let value = c64::new(0.0, 1.0) * sum;
+                assert!(value.im.abs() < 1e-14, "r × ∇ is real over real functions");
+                value.re
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn a_spherical_atoms_block_is_radial_times_angular_momentum() {
+    let c = molecules::light_speed().unwrap();
+    for (name, set) in HEAVY {
+        let atom = AtomCase::load(name, set);
+        let n = atom.n;
+        let basis = atom.test.basis_in(set, Contraction::Contracted).unwrap();
+        let start = Instant::now();
+        let d = fb_stamps::sad_density(&basis, atom.test.molecule.atoms(), None).unwrap();
+        let scf_seconds = start.elapsed().as_secs_f64();
+        let (h, seconds) = atom.block(&d, c);
+        let scale = largest(h.iter().flatten().copied());
+        let shells: Vec<(usize, usize)> = basis
+            .shells()
+            .iter()
+            .scan(0, |first, s| {
+                let at = *first;
+                *first += s.function_count_sphe() as usize;
+                Some((at, s.angular_momentum() as usize))
+            })
+            .collect();
+        let (mut worst, mut largest_radial) = (0.0_f64, [0.0_f64; 4]);
+        for &(i, l) in &shells {
+            for &(j, other) in &shells {
+                let (rows, columns) = (2 * l + 1, 2 * other + 1);
+                let sub = [0, 1, 2].map(|k| -> Vec<f64> {
+                    (0..rows * columns)
+                        .map(|at| h[k][(i + at % rows) + n * (j + at / rows)])
+                        .collect()
+                });
+                if l != other {
+                    worst = worst.max(largest(sub.into_iter().flatten()));
+                    continue;
+                }
+                let momentum = angular_momentum(l);
+                let dot = |a: &[Vec<f64>; 3], b: &[Vec<f64>; 3]| -> f64 {
+                    a.iter()
+                        .flatten()
+                        .zip(b.iter().flatten())
+                        .map(|(x, y)| x * y)
+                        .sum()
+                };
+                // Σ_k ‖(r × ∇)_k‖² = l (l + 1)(2 l + 1), zero for an s pair.
+                let norm = (l * (l + 1) * (2 * l + 1)) as f64;
+                assert!((dot(&momentum, &momentum) - norm).abs() <= 1e-12 * norm.max(1.0));
+                let radial = if l == 0 {
+                    0.0
+                } else {
+                    dot(&momentum, &sub) / norm
+                };
+                largest_radial[l] = largest_radial[l].max(radial.abs());
+                worst = worst.max(largest(
+                    sub.iter()
+                        .flatten()
+                        .zip(momentum.iter().flatten())
+                        .map(|(h, m)| h - radial * m),
+                ));
+            }
+        }
+        println!(
+            "{}: {:.1e} of the largest ({scale:.3e}), largest radial numbers {largest_radial:.3?} \
+             (SCF {scf_seconds:.1} s, block {seconds:.1} s)",
+            atom.stem,
+            worst / scale
+        );
+        assert!(
+            largest_radial[1..].iter().all(|&x| x > 0.0),
+            "{name}: p, d and f"
+        );
+        assert!(
+            worst <= SPHERICAL_BAR * scale,
+            "{name}: {:e}",
+            worst / scale
+        );
     }
 }
 

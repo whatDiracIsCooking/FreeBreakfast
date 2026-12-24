@@ -32,7 +32,7 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::{double_factorial_odd, factorial};
 
-use crate::linalg::{eigh_generalized, inverse_sqrt, sqrt};
+use crate::linalg::{eigh, eigh_generalized, inverse_sqrt};
 
 /// The atom's nuclear charge distribution, of total charge `Z`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -312,11 +312,28 @@ pub fn x2c_block(radial: RadialBlock, c: f64) -> Result<X2cBlock> {
     }
     let tx = &t * &x;
     let modified = &s + x.transpose() * &tx * faer::Scale(0.5 / c2);
-    let s_inverse_half = m(&inverse_sqrt(&radial.s, n)?);
-    let s_half = m(&sqrt(&radial.s, n)?);
-    let middle = &s_inverse_half * &modified * &s_inverse_half;
+    // R in S's eigenbasis, S = U diag(λ) Uᵀ: `λ_i^{−1/2} M_ij λ_j^{1/2}`,
+    // M = (λ^{−1/2} Uᵀ S̃ U λ^{−1/2})^{−1/2}. Formed as a product of dense
+    // S^{−1/2}, M and S^{1/2}, R loses its small elements to the rounding of
+    // S^{−1/2}'s largest: 8e-8 of an x2c_amfi block over Au's p set,
+    // cond(S) = 6.6e12 (#6168).
+    let (lambda, u) = eigh(&radial.s, n)?;
+    if lambda[0] <= 0.0 {
+        return Err(Error::numerical(format!(
+            "the l = {} block's S has the eigenvalue {:e}",
+            radial.l, lambda[0]
+        )));
+    }
+    let u = m(&u);
+    let rotated = u.transpose() * &modified * &u;
+    let middle = Mat::from_fn(n, n, |i, j| {
+        rotated[(i, j)] / (lambda[i].sqrt() * lambda[j].sqrt())
+    });
     let middle_inverse_half = m(&inverse_sqrt(&to_vec(&middle), n)?);
-    let r = &s_inverse_half * &middle_inverse_half * &s_half;
+    let scaled = Mat::from_fn(n, n, |i, j| {
+        middle_inverse_half[(i, j)] * lambda[j].sqrt() / lambda[i].sqrt()
+    });
+    let r = &u * &scaled * u.transpose();
     let h_fw = &v + &tx + tx.transpose() + x.transpose() * &lower * &x;
     let h = r.transpose() * &h_fw * &r;
     Ok(X2cBlock {

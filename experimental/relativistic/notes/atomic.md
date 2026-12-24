@@ -174,6 +174,11 @@ whole one-electron problem, which on an atom is the atomic one. PySCF
 builds `h_X2C` by a different route (in the basis of `C_L`, without `X`),
 so the agreement is between two formulations, not one code path.
 
+**R in S's eigenbasis** (#6168). `R` is formed as `U [λ_i^(−1/2) M_ij
+λ_j^(1/2)] Uᵀ`, `S = U λ Uᵀ`, not as the product of three dense matrices, which
+lost two digits more over Au's p set, `cond(S)` 6.6e12 (`notes/x2c_amfi.md`,
+"Gold and thallium").
+
 **The conditioning.** The `h_X2C` bar is set against `ε · cond(S)`, the
 conditioning of `S^{−1/2}`. The uncontracted sets' S (the AO block, whose
 condition number is the largest of its l blocks') has
