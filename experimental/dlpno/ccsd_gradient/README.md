@@ -41,7 +41,7 @@ the forward is `../ccsd`'s, or `../mp2`'s through `../mp2_gradient`.
 | Module | What | Checked by | Issue |
 |---|---|---|---|
 | `adjoint` | what every module accumulates into: the adjoints of a pair's blocks and Fock blocks, of the amplitudes, and of the overlaps and Fock blocks of the spaces | sizes against the forward's containers; `add` block by block | #6196 |
-| `goldens` | the canonical frozen-core DF-CCSD correlation gradient, by differences of the energy | the translation sum rule, h2o's dense analytic gradient, `--check` | #6198 |
+| `goldens` | the canonical frozen-core DF-CCSD correlation gradient, by differences of the energy | the translation sum rule, h2o's dense analytic gradient, `../ccsd`'s reference energies, `--check` | #6198 |
 | `frozen` | the frozen-choice energy, in an orbital stage and a pair stage | equality with `correlate` at the reference; the stages composed are the one call to the bit; two steps' differences agree where the unfrozen energy's do not | #6199 |
 | `spaces` | the overlaps and carries between spaces backwards, and from them and the Fock blocks to `Q̄`, `S̃̄`, `F̃̄` | an exact stencil, seeded, input by input, on the synthetic system of `tests/common/` | #6201 |
 | `blocks` | a pair's fitted blocks and an LMO's slab in a space backwards, to the integral sets, the metric and `Q̄` | four-point differences, seeded, input by input; the symmetry of M, which a block left out breaks | #6202 |
