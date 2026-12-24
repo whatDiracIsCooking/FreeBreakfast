@@ -16,8 +16,8 @@
 //!   states and every SOC_IJ against the generator's same contraction,
 //!   1e-8 of the reference's largest; SOC(S₀, T₁) printed.
 //!
-//! An I block holds `3 N⁴` doubles (N = 105, 2.9 GB) while it is built, so
-//! the blocks are built one at a time (`SERIAL`).
+//! The blocks are built one at a time (`SERIAL`), so each printed time is
+//! one block's.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;

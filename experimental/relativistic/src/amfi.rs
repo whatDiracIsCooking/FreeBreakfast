@@ -52,7 +52,7 @@ use crate::{so2e, soc};
     "density is n × n over the shells"
 )]
 pub fn block(shells: &[Shell], density: &[f64], light_speed: f64) -> [Vec<f64>; 3] {
-    let contracted = so2e::one_center(shells).contract(density);
+    let contracted = so2e::contract(shells, density);
     let scale = 0.5 / (light_speed * light_speed);
     [0, 1, 2].map(|k| {
         contracted.j[k]

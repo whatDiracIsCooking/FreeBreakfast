@@ -1,0 +1,36 @@
+{
+  "shells": [
+    {
+      "exponent": 10000.0,
+      "l": 0
+    },
+    {
+      "exponent": 3.0,
+      "l": 0
+    },
+    {
+      "exponent": 2000.0,
+      "l": 1
+    },
+    {
+      "exponent": 0.7,
+      "l": 1
+    },
+    {
+      "exponent": 400.0,
+      "l": 2
+    },
+    {
+      "exponent": 0.3,
+      "l": 2
+    },
+    {
+      "exponent": 60.0,
+      "l": 3
+    },
+    {
+      "exponent": 0.1,
+      "l": 3
+    }
+  ]
+}

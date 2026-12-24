@@ -39,11 +39,15 @@
 //! distinct exponents of each l are evaluated once, as one radial factor
 //! per term and K, then contracted index by index into the contracted
 //! shells; the angular factor `Σ_M B^K_M(ab) C^K_M(cd)` is formed once per
-//! momentum quartet. Momentum quartets run as rayon tasks.
+//! momentum quartet. Momentum quartets run as rayon tasks. [`one_center`]
+//! keeps the three `n⁴` arrays; [`contract`] holds none: it contracts each
+//! radial table with the density before the angular factor is multiplied in.
 
 use std::f64::consts::PI;
 
 use contracts::debug_requires;
+use faer::linalg::matmul::matmul;
+use faer::{Accum, Mat, Par};
 use fb_basis::{Shell, SolidHarmonics};
 use fb_core::eq;
 use fb_core::primitives::{double_factorial_odd, factorial};
@@ -59,7 +63,8 @@ pub struct SpinOrbit2e {
     pub g: [Vec<f64>; 3],
 }
 
-/// The density contractions of [`SpinOrbit2e`], each component `n × n`
+/// The density contractions of the integrals ([`contract`] without an `n⁴`
+/// array, [`SpinOrbit2e::contract`] from one), each component `n × n`
 /// column-major:
 ///
 /// ```text
@@ -124,18 +129,23 @@ impl SpinOrbit2e {
     }
 }
 
+fn function_count(shells: &[Shell]) -> usize {
+    shells
+        .iter()
+        .map(|s| s.function_count_sphe() as usize)
+        .sum()
+}
+
 /// `(μν|g^k|λσ)` over `shells`' spherical functions (the tree's order: the
 /// shells in order, each `m = −l..=l`), every shell taken at one centre.
+/// Three `n⁴` arrays: [`contract`] is the form that holds none.
 #[must_use]
 #[debug_requires(
     shells.windows(2).all(|w| w[0].center() == w[1].center()),
     "every shell sits on one centre"
 )]
 pub fn one_center(shells: &[Shell]) -> SpinOrbit2e {
-    let n: usize = shells
-        .iter()
-        .map(|s| s.function_count_sphe() as usize)
-        .sum();
+    let n = function_count(shells);
     let groups = Momentum::groups(shells);
     let mut quartets = Vec::new();
     for a in &groups {
@@ -187,6 +197,351 @@ pub fn one_center(shells: &[Shell]) -> SpinOrbit2e {
         }
     }
     SpinOrbit2e { n, g }
+}
+
+/// The tasks [`contract`] splits its momentum quartets over, whatever the
+/// thread count: each holds a [`MeanField`], `9 N²`, until the sum.
+const TASKS: usize = 8;
+
+/// [`Contracted`] at the column-major `n × n` density `d` (any `d`), over
+/// `shells` as [`one_center`] takes them, with no `n⁴` array: per task, one
+/// momentum quartet's primitive radial table (`Π` of its four exponent
+/// counts) and a few `N²` arrays, `N` the primitive functions'.
+///
+/// `d` is carried to the primitives, `C D Cᵀ`, and the result back. There
+/// a radial table meets the density first, `Σ_λσ R_abλσ D_λσ` as one matrix
+/// product, and the angular factor after it, so no block of integrals is
+/// formed either. Only one of `(ab|`, `(ba|` and of `|ce)`, `|ec)` is
+/// evaluated: the first pair is antisymmetric, the second symmetric, and so
+/// `K2[D] = −K1[Dᵀ]ᵀ`. The result is the same to the bit at any thread
+/// count.
+#[must_use]
+#[debug_requires(
+    shells.windows(2).all(|w| w[0].center() == w[1].center()),
+    "every shell sits on one centre"
+)]
+#[debug_requires(eq!(d.len(), function_count(shells).pow(2)), "d is n × n")]
+pub fn contract(shells: &[Shell], d: &[f64]) -> Contracted {
+    let n = function_count(shells);
+    let groups = Momentum::groups(shells);
+    let transposed: Vec<f64> = (0..n * n).map(|at| d[(at / n) + (n * (at % n))]).collect();
+    let densities = [
+        PairBlocks::from_functions(&groups, d, n),
+        PairBlocks::from_functions(&groups, &transposed, n),
+    ];
+    let mut quartets = Vec::new();
+    for a in 0..groups.len() {
+        for b in 0..=a {
+            for c in 0..groups.len() {
+                for e in 0..=c {
+                    let l = [a, b, c, e].map(|i| groups[i].l);
+                    if (l[0] >= 1 || l[1] >= 1) && l.iter().sum::<usize>().is_multiple_of(2) {
+                        quartets.push([a, b, c, e]);
+                    }
+                }
+            }
+        }
+    }
+    // Fixed shares summed in order: the same bits at any thread count.
+    let shares: Vec<MeanField> = (0..TASKS)
+        .into_par_iter()
+        .map(|task| {
+            let mut share = MeanField::zero(&groups);
+            for q in quartets.iter().skip(task).step_by(TASKS) {
+                share.add_quartet(&groups, *q, &densities);
+            }
+            share
+        })
+        .collect();
+    let total = shares.iter().fold(MeanField::zero(&groups), MeanField::add);
+    let [k1, k1_transposed] = total.k1;
+    Contracted {
+        j: total.j.map(|j| j.to_functions(&groups, n)),
+        k1: k1.map(|k| k.to_functions(&groups, n)),
+        k2: k1_transposed.map(|k| {
+            let k = k.to_functions(&groups, n);
+            (0..n * n).map(|at| -k[(at / n) + (n * (at % n))]).collect()
+        }),
+    }
+}
+
+/// An `N × N` matrix over the primitive functions, one block per ordered
+/// pair of momenta `(x, y)`, at `x + groups y`: the exponent pairs
+/// `ix + nx iy` by the harmonic pairs `mx + wx my`.
+struct PairBlocks {
+    groups: usize,
+    blocks: Vec<Mat<f64>>,
+}
+
+impl PairBlocks {
+    fn zero(groups: &[Momentum]) -> PairBlocks {
+        let blocks = groups
+            .iter()
+            .flat_map(|y| {
+                groups.iter().map(|x| {
+                    Mat::zeros(
+                        x.exponents.len() * y.exponents.len(),
+                        x.harmonics() * y.harmonics(),
+                    )
+                })
+            })
+            .collect();
+        PairBlocks {
+            groups: groups.len(),
+            blocks,
+        }
+    }
+
+    fn of(&self, x: usize, y: usize) -> &Mat<f64> {
+        &self.blocks[x + (self.groups * y)]
+    }
+
+    fn of_mut(&mut self, x: usize, y: usize) -> &mut Mat<f64> {
+        &mut self.blocks[x + (self.groups * y)]
+    }
+
+    /// `C D Cᵀ` of the column-major `n × n` `d` over the shells' functions.
+    fn from_functions(groups: &[Momentum], d: &[f64], n: usize) -> PairBlocks {
+        let mut out = PairBlocks::zero(groups);
+        for (iy, y) in groups.iter().enumerate() {
+            for (ix, x) in groups.iter().enumerate() {
+                let (nx, wx) = (x.exponents.len(), x.harmonics());
+                let block = out.of_mut(ix, iy);
+                for_each_coefficient([x, y], |[ex, ey], [fx, fy], c| {
+                    for my in 0..y.harmonics() {
+                        for mx in 0..wx {
+                            block[(ex + (nx * ey), mx + (wx * my))] +=
+                                c * d[(fx + mx) + (n * (fy + my))];
+                        }
+                    }
+                });
+            }
+        }
+        out
+    }
+
+    /// `Cᵀ M C`, column-major `n × n` over the shells' functions.
+    fn to_functions(&self, groups: &[Momentum], n: usize) -> Vec<f64> {
+        let mut out = vec![0.0; n * n];
+        for (iy, y) in groups.iter().enumerate() {
+            for (ix, x) in groups.iter().enumerate() {
+                let (nx, wx) = (x.exponents.len(), x.harmonics());
+                let block = self.of(ix, iy);
+                for_each_coefficient([x, y], |[ex, ey], [fx, fy], c| {
+                    for my in 0..y.harmonics() {
+                        for mx in 0..wx {
+                            out[(fx + mx) + (n * (fy + my))] +=
+                                c * block[(ex + (nx * ey), mx + (wx * my))];
+                        }
+                    }
+                });
+            }
+        }
+        out
+    }
+
+    fn add(&mut self, other: &PairBlocks) {
+        for (a, b) in self.blocks.iter_mut().zip(&other.blocks) {
+            *a += b;
+        }
+    }
+}
+
+/// Every nonzero `C_{ex,sx} C_{ey,sy}` of a pair of momenta: the exponents,
+/// the shells' first functions, the product.
+fn for_each_coefficient([x, y]: [&Momentum; 2], mut f: impl FnMut([usize; 2], [usize; 2], f64)) {
+    let nonzero = |m: &Momentum| -> Vec<(usize, usize, f64)> {
+        let ne = m.exponents.len();
+        m.coefficients
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| **c != 0.0)
+            .map(|(at, c)| (at % ne, m.firsts[at / ne], *c))
+            .collect()
+    };
+    let xs = nonzero(x);
+    for (ey, fy, cy) in nonzero(y) {
+        for &(ex, fx, cx) in &xs {
+            f([ex, ey], [fx, fy], cx * cy);
+        }
+    }
+}
+
+/// What one task of [`contract`] sums, over the primitive functions: `J` at
+/// `D`, and `K1` at `D` and at `Dᵀ`, per component.
+struct MeanField {
+    j: [PairBlocks; 3],
+    k1: [[PairBlocks; 3]; 2],
+}
+
+impl MeanField {
+    fn zero(groups: &[Momentum]) -> MeanField {
+        let three = || [0; 3].map(|_| PairBlocks::zero(groups));
+        MeanField {
+            j: three(),
+            k1: [three(), three()],
+        }
+    }
+
+    fn add(mut self, other: &MeanField) -> MeanField {
+        let MeanField { j, k1 } = &mut self;
+        for (a, b) in j.iter_mut().zip(&other.j) {
+            a.add(b);
+        }
+        for (a, b) in k1.iter_mut().flatten().zip(other.k1.iter().flatten()) {
+            a.add(b);
+        }
+        self
+    }
+
+    /// The share of `(ab|ce)` and of the quartets its two pair symmetries
+    /// give, `[a, b, c, e]` places in `groups` with `b ≤ a`, `e ≤ c`.
+    fn add_quartet(&mut self, groups: &[Momentum], q: [usize; 4], densities: &[PairBlocks; 2]) {
+        let m = q.map(|i| &groups[i]);
+        let ne = m.map(|m| m.exponents.len());
+        let w = m.map(Momentum::harmonics);
+        let bra_degree = bra_degrees(m.map(|m| m.l));
+        let ket_degree = m[2].l + m[3].l;
+        // Terms of one degree share a table: Qᵅ's and Qᵝ's.
+        let mut last: Option<(usize, usize, Mat<f64>)> = None;
+        let mut angular = angular_factors(m.map(|m| m.l));
+        angular.sort_by_key(|(t, kk, _)| (*kk, *t));
+        for (t, kk, g) in &angular {
+            let degree = bra_degree[*t];
+            if !matches!(&last, Some((d, k, _)) if (*d, *k) == (degree, *kk)) {
+                let form = Radial::new(*kk, (degree - kk) / 2, (ket_degree - kk) / 2);
+                last = Some((
+                    degree,
+                    *kk,
+                    radial_table(&form, m, q[0] == q[1], q[2] == q[3]),
+                ));
+            }
+            let Some((_, _, table)) = &last else {
+                unreachable!("set above")
+            };
+            // −2α on a's exponent, −2β on b's.
+            let weight = |ea: usize, eb: usize| match t {
+                0 => 1.0,
+                1 => -2.0 * m[0].exponents[ea],
+                _ => -2.0 * m[1].exponents[eb],
+            };
+
+            // J_ab += Σ_ce (ab|ce) (D_ce + D_ec), one term when c = e.
+            let mut half = Mat::<f64>::zeros(table.nrows(), w[2] * w[3]);
+            for d in &densities[..if q[2] == q[3] { 1 } else { 2 }] {
+                product(&mut half, table, d.of(q[2], q[3]));
+            }
+            weigh_rows(&mut half, |p| weight(p % ne[0], p / ne[0]));
+            for (k, gk) in g.iter().enumerate() {
+                // gk[ab + nab ce], transposed.
+                let nab = w[0] * w[1];
+                let right = Mat::from_fn(w[2] * w[3], nab, |ce, ab| gk[ab + (nab * ce)]);
+                product(self.j[k].of_mut(q[0], q[1]), &half, &right);
+                if q[0] != q[1] {
+                    // J_ba = −J_ab.
+                    let flipped = Mat::from_fn(half.nrows(), half.ncols(), |p, mm| {
+                        -half[((p / ne[1]) + (ne[0] * (p % ne[1])), mm)]
+                    });
+                    let right = Mat::from_fn(w[2] * w[3], nab, |ce, ba| {
+                        gk[(ba / w[1]) + (w[0] * (ba % w[1])) + (nab * ce)]
+                    });
+                    product(self.j[k].of_mut(q[1], q[0]), &flipped, &right);
+                }
+            }
+
+            // K1_xz += Σ_yv D_yv (xy|vz), over the distinct orders of each
+            // pair.
+            for bra in [[0, 1], [1, 0]] {
+                for ket in [[2, 3], [3, 2]] {
+                    if (bra[0] == 1 && q[0] == q[1]) || (ket[0] == 3 && q[2] == q[3]) {
+                        continue;
+                    }
+                    let ([x, y], [v, z]) = (bra, ket);
+                    let sign = if x == 0 { 1.0 } else { -1.0 };
+                    // A place in the table or in gk from its four indices.
+                    let place = |dims: [usize; 4], outer: usize, inner: usize| {
+                        let mut at = [0; 4];
+                        at[x] = outer % dims[x];
+                        at[z] = outer / dims[x];
+                        at[y] = inner % dims[y];
+                        at[v] = inner / dims[y];
+                        at
+                    };
+                    let radial = Mat::from_fn(ne[x] * ne[z], ne[y] * ne[v], |xz, yv| {
+                        let [a, b, c, e] = place(ne, xz, yv);
+                        weight(a, b) * table[(a + (ne[0] * b), c + (ne[2] * e))]
+                    });
+                    let halves = densities.each_ref().map(|d| {
+                        let mut half = Mat::<f64>::zeros(ne[x] * ne[z], w[y] * w[v]);
+                        product(&mut half, &radial, d.of(q[y], q[v]));
+                        half
+                    });
+                    for (k, gk) in g.iter().enumerate() {
+                        let right = Mat::from_fn(w[y] * w[v], w[x] * w[z], |yv, xz| {
+                            let [a, b, c, e] = place(w, xz, yv);
+                            sign * gk[(a + (w[0] * b)) + (w[0] * w[1] * (c + (w[2] * e)))]
+                        });
+                        for (out, half) in self.k1.iter_mut().zip(&halves) {
+                            product(out[k].of_mut(q[x], q[z]), half, &right);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `out += a b`.
+fn product(out: &mut Mat<f64>, a: &Mat<f64>, b: &Mat<f64>) {
+    matmul(out, Accum::Add, a, b, 1.0, Par::Seq);
+}
+
+fn weigh_rows(m: &mut Mat<f64>, weight: impl Fn(usize) -> f64) {
+    let weights: Vec<f64> = (0..m.nrows()).map(weight).collect();
+    for column in m.col_iter_mut() {
+        for (v, w) in column.iter_mut().zip(&weights) {
+            *v *= w;
+        }
+    }
+}
+
+/// `form` at every `(a + b, c + e)` of a momentum quartet's exponents:
+/// `[ea + ne₀ eb, ec + ne₂ ee]`. An exponent pair of one momentum with
+/// itself (`bra_equal`, `ket_equal`) is evaluated once for its two orders.
+fn radial_table(form: &Radial, m: [&Momentum; 4], bra_equal: bool, ket_equal: bool) -> Mat<f64> {
+    let sums = |x: &Momentum, y: &Momentum, equal: bool| {
+        let nx = x.exponents.len();
+        let mut out = Vec::new();
+        for (iy, ey) in y.exponents.iter().enumerate() {
+            for (ix, ex) in x.exponents.iter().enumerate() {
+                if !equal || ix <= iy {
+                    let mirror = if equal {
+                        iy + (nx * ix)
+                    } else {
+                        ix + (nx * iy)
+                    };
+                    out.push((ix + (nx * iy), mirror, ex + ey));
+                }
+            }
+        }
+        out
+    };
+    let rows = sums(m[0], m[1], bra_equal);
+    let mut out = Mat::zeros(
+        m[0].exponents.len() * m[1].exponents.len(),
+        m[2].exponents.len() * m[3].exponents.len(),
+    );
+    for (column, mirror, q) in sums(m[2], m[3], ket_equal) {
+        for &(row, row_mirror, p) in &rows {
+            let v = form.at(p, q);
+            for r in [row, row_mirror] {
+                for c in [column, mirror] {
+                    out[(r, c)] = v;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Every shell of one angular momentum: its distinct exponents, and the
@@ -248,6 +603,10 @@ impl Momentum {
 
     fn nshells(&self) -> usize {
         self.firsts.len()
+    }
+
+    fn harmonics(&self) -> usize {
+        2 * self.l + 1
     }
 }
 
@@ -400,6 +759,55 @@ fn radial(k: usize, i: usize, j: usize, p: f64, q: f64) -> f64 {
     constant * sum
 }
 
+/// [`radial`] at one `(K, i, j)` over many `(p, q)`: with `s = K + ½`, the
+/// sum is `(p+q)^{−s} / (p q)` times a polynomial in `1/p`, `1/q` and
+/// `1/(p+q)` whose coefficients are formed once.
+struct Radial {
+    k: usize,
+    /// The coefficient of `p^{−a} q^{−b} (p+q)^{−(i+j−a−b)}`, `a = 0..=i`
+    /// per row, `b = 0..=j` along it, the common constant in.
+    coefficients: Vec<Vec<f64>>,
+}
+
+impl Radial {
+    fn new(k: usize, i: usize, j: usize) -> Radial {
+        let s = k as f64 + 0.5;
+        let constant = 2.0 * PI.powf(2.5) * double_factorial_odd(2 * k as i32 - 1)
+            / (2.0_f64.powi(k as i32) * (2 * k + 1) as f64);
+        let coefficients = (0..=i)
+            .map(|a| {
+                (0..=j)
+                    .map(|b| {
+                        let (da, db) = (i - a, j - b);
+                        constant
+                            * (factorial(i as i32) / factorial(da as i32))
+                            * (factorial(j as i32) / factorial(db as i32))
+                            * (0..da + db).map(|t| s + t as f64).product::<f64>()
+                    })
+                    .collect()
+            })
+            .collect();
+        Radial { k, coefficients }
+    }
+
+    /// Two nested Horner sums, in `u = (p+q)/p` and `v = (p+q)/q`, every
+    /// term positive: `(p+q)^{−(i+j)} Σ_a u^a Σ_b c_ab v^b`.
+    fn at(&self, p: f64, q: f64) -> f64 {
+        let sum = p + q;
+        let (u, v) = (sum / p, sum / q);
+        let degree = self.coefficients.len() + self.coefficients[0].len() - 2;
+        let mut total = 0.0;
+        for row in self.coefficients.iter().rev() {
+            let mut inner = 0.0;
+            for c in row.iter().rev() {
+                inner = (inner * v) + c;
+            }
+            total = (total * u) + inner;
+        }
+        total / (p * q * sum.powi((self.k + degree) as i32) * sum.sqrt())
+    }
+}
+
 /// The three bra polynomials of one pair of harmonics and component:
 /// `Q⁰` (degree `la + lb − 2`, absent with an s factor), `Qᵅ` and `Qᵝ`
 /// (degree `la + lb`, absent when the other factor is s).
@@ -429,18 +837,26 @@ fn bra_terms(sa: &Poly, sb: &Poly, k: usize) -> BraTerms {
     }
 }
 
-/// One momentum quartet's block, ready for [`one_center`] to scatter: per
-/// component `x, y, z`, per contracted shell quartet (`a` fastest), the
-/// `(2la+1)(2lb+1)(2lc+1)(2ld+1)` values, `ma` fastest.
-fn quartet([a, b, c, e]: [&Momentum; 4]) -> Vec<f64> {
-    let l = [a.l, b.l, c.l, e.l];
+/// The degrees of `Q⁰`, `Qᵅ`, `Qᵝ` at momenta `l`; `Q⁰`'s is unread where
+/// it is absent.
+fn bra_degrees(l: [usize; 4]) -> [usize; 3] {
+    let n = l[0] + l[1];
+    [n - 2.min(n), n, n]
+}
+
+/// The nonzero angular factors `Σ_M B^K_M(ab) C^K_M(cd)` of a momentum
+/// quartet: the term `t` of the bra (`Q⁰`, `Qᵅ`, `Qᵝ`), `K`, and per
+/// component the values at `ab + nab cd`.
+type AngularFactors = Vec<(usize, usize, [Vec<f64>; 3])>;
+
+fn angular_factors(l: [usize; 4]) -> AngularFactors {
     let h: Vec<SolidHarmonics> = (0..=l[0] + l[1] + 1)
         .map(|k| SolidHarmonics::new(k as i32))
         .collect();
     let w = l.map(|l| 2 * l + 1);
     let (nab, ncd) = (w[0] * w[1], w[2] * w[3]);
     let ket_degree = l[2] + l[3];
-    let bra_degree = [l[0] + l[1] - 2.min(l[0] + l[1]), l[0] + l[1], l[0] + l[1]];
+    let bra_degree = bra_degrees(l);
 
     // The ket's projections, C^K[cd + ncd M].
     let hk: Vec<SolidHarmonics> = (0..=ket_degree)
@@ -464,7 +880,7 @@ fn quartet([a, b, c, e]: [&Momentum; 4]) -> Vec<f64> {
     // The angular factor G[t][k][K][ab + nab cd] = Σ_M B C, and which
     // (t, K) are reached at all.
     let (ha, hb) = (&h[l[0]], &h[l[1]]);
-    let mut angular: Vec<(usize, usize, [Vec<f64>; 3])> = Vec::new();
+    let mut angular = AngularFactors::new();
     let bras: Vec<[BraTerms; 3]> = (0..nab)
         .map(|ab| {
             let (ma, mb) = (ab % w[0], ab / w[0]);
@@ -509,6 +925,19 @@ fn quartet([a, b, c, e]: [&Momentum; 4]) -> Vec<f64> {
             }
         }
     }
+    angular
+}
+
+/// One momentum quartet's block, ready for [`one_center`] to scatter: per
+/// component `x, y, z`, per contracted shell quartet (`a` fastest), the
+/// `(2la+1)(2lb+1)(2lc+1)(2ld+1)` values, `ma` fastest.
+fn quartet([a, b, c, e]: [&Momentum; 4]) -> Vec<f64> {
+    let l = [a.l, b.l, c.l, e.l];
+    let w = l.map(|l| 2 * l + 1);
+    let (nab, ncd) = (w[0] * w[1], w[2] * w[3]);
+    let ket_degree = l[2] + l[3];
+    let bra_degree = bra_degrees(l);
+    let angular = angular_factors(l);
 
     // The primitive radial factors, then contracted index by index.
     let ne = [a, b, c, e].map(|m| m.exponents.len());
