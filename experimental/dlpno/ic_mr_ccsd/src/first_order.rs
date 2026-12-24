@@ -230,21 +230,33 @@ impl Part {
             0
         };
         let key = Key::new(family, &core_labels, n);
-        let of_core: Vec<f64> = core_labels.iter().map(|&i| core[i]).collect();
-        let diagonal = virtuals.fock.iter().step_by(virtuals.len() + 1);
-        let of_virtuals: Vec<f64> = diagonal.copied().take(n).collect();
         let r = basis.to_orthogonal(&key, &residual);
-        let d = basis.denominators(&key, &of_core, &of_virtuals);
-        let t: Vec<f64> = r.iter().zip(d).map(|(r, d)| -r / d.max(FLOOR)).collect();
-        let products: Vec<f64> = t.iter().zip(&r).map(|(t, r)| t * r).collect();
-        Part {
+        let mut part = Part {
             key,
             lmos: lmos.to_vec(),
             virtuals,
             residual,
-            amplitudes: basis.to_raw(&key, &t),
-            energies: basis.sums(&key, &products),
-        }
+            amplitudes: Vec::new(),
+            energies: Vec::new(),
+        };
+        let d = part.denominators(basis, core);
+        let t: Vec<f64> = r.iter().zip(d).map(|(r, d)| -r / d).collect();
+        let products: Vec<f64> = t.iter().zip(&r).map(|(t, r)| t * r).collect();
+        part.amplitudes = basis.to_raw(&key, &t);
+        part.energies = basis.sums(&key, &products);
+        part
+    }
+
+    /// What a step divides its orthogonal residual by: [`Basis::denominators`],
+    /// none below [`FLOOR`]. `core` are every LMO's `F_ii`.
+    pub(crate) fn denominators(&self, basis: &Basis, core: &[f64]) -> Vec<f64> {
+        let lmo = |k: usize| core[self.lmos[k % self.lmos.len()]];
+        let of_core: Vec<f64> = (0..self.key.family().cores()).map(lmo).collect();
+        let diagonal = self.virtuals.fock.iter().step_by(self.virtuals.len() + 1);
+        let of_virtuals: Vec<f64> = diagonal.copied().take(self.key.virtuals()).collect();
+        let mut d = basis.denominators(&self.key, &of_core, &of_virtuals);
+        d.iter_mut().for_each(|d| *d = d.max(FLOOR));
+        d
     }
 
     /// Its energy, hartree.
