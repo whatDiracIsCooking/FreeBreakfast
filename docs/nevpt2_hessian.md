@@ -1149,7 +1149,10 @@ bar, the ladder's floor; at dynamic weights and open shells, directional
 H·v differences of this tree's own analytic gradient by a fourth-order
 central stencil at h, h/2 and h/4 (a doublet's one-root Hessians whole,
 column by column), each element with the ladder's error estimate (#3343,
-#4157).
+#4157). The push gate's light fixtures
+(`steps/tests/data/nevpt2_hessian_light/`) take the same stencil whole,
+anchored at R0 by PySCF's and block2's differences; the carried
+references are the nightly's.
 
 | Held | Against | Bar | Why |
 |---|---|---|---|
@@ -1158,6 +1161,8 @@ column by column), each element with the ladder's error estimate (#3343,
 | The skeleton | the symmetric part of the Jacobian of the gradient's extra-adjoint pass | 1e-7 | that pass re-centres the connection at the displaced point, which adds an antisymmetric part |
 | Each Z term, ζ's three shares, E_ρ's three places | the five-point difference of their functional | 1e-7 hartree/bohr² | the CASSCF Hessian's bars for the same terms |
 | The SC and PC one-root Hessians, each fixed-weight QD state's, every element | the carried reference | its recorded bar (`h2co_neardeg_sto3g` and the degenerate-pair cases twice it: the 1/gap² cancellation spends digits) | the reference's own error |
+| A light fixture's Hessian, every element | its stencil of this tree's gradient | twice the recorded error estimate plus 1e-7 | as a doublet's |
+| A light one-root fixture's SC and PC gradients at R0 along a seeded direction | the Richardson difference of PySCF's and block2's re-converged energies | twice its error estimate plus 1e-8, the estimate under 1e-7 hartree/bohr | its truncation and rounding, and the gradient's solves |
 | A dynamically weighted QD state's H·d; a doublet's | #3343's; #4157's | twice the recorded error estimate plus 1e-7; under PC at dynamic weights plus η max_N \|R_NP\| Σ_M \|R_MP\| / kept_N of the parts' largest element, η = 1e-15, kept_N ket N's least kept metric eigenvalue over its largest | the difference's error and the solves; the kept span's repeatability: a run's metrics differ from another's by η, the GPU sums' order, which ket N's mode kept at σ_k turns by η / σ_k in each part the point's multipliers feed, at R_MP R_NP in state P (#4450): `h2co_skew_ccpvdz_sa3_dw`'s PC state 1, ket 1's Srs at 4.2e-9, 7.5e-5, its Hessian 1.8e-7 to 1.7e-6 from run to run and 1.5e-11 at a floor of 2e-8 |
 | A QD state's term (ii) along the carried couplings' direction on `h2co_skew_ccpvdz_sa3` (#4039) | the committed five-point second difference of E_P − 𝓔[W] at fixed W = R_P R_Pᵀ over H_eff re-evaluated at displaced geometries, the CASSCF started from the centre's, the roots' signs read off H_eff on the host | 1e-6 hartree/bohr² | the difference's truncation and the displaced runs' stopping points, about 2e-7 |
 | A QD state's term (ii) at dynamic weights, β = 3, along the same direction on `h2co_skew_ccpvdz_sa3_dw` (#4230) | the committed five-point second difference of E_P − 𝓔[W] at fixed W = R_P R_Pᵀ over H_eff re-evaluated at displaced geometries, the weights following them, at h = 2⁻¹¹ bohr (the couplings bend on about 0.01 bohr), f(0) taken as its exact 0 | 1e-6 hartree/bohr² | the stencil's rounding, about 1e-7, and its truncation, about 3e-9 |
