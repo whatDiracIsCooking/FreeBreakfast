@@ -69,7 +69,7 @@ const H_PC: f64 = 1.0 / 8192.0;
 /// SC's steps are 2⁻ⁿ from n = 13 down.
 const SC_FROM: i32 = 13;
 /// The ladder's steps, of h.
-const KS: [f64; 3] = [1.0, 2.0, 4.0];
+pub(crate) const KS: [f64; 3] = [1.0, 2.0, 4.0];
 /// The half-width of the norms' second difference along a line, bohr:
 /// 2⁻¹⁷, a tenth of the least w `docs/measured/nevpt2_cubic.md` records,
 /// so N's quadratic in s (`docs/nevpt2_cubic.md`, "The bars") is what it
@@ -82,7 +82,7 @@ const CHECK: [u64; 2] = [56_090, 56_091];
 /// E_corr, Z, z, Θ ζ, z^c) and E_cas's ladder's next one: E_corr 2⁻¹⁵ and
 /// the rest 2⁻¹¹ (`qd_unequal_lx`'s), E_cas under SC 2⁻⁸ (next 2⁻⁹), under
 /// PC 2⁻¹⁰ (next 2⁻¹¹), whose dropped counts a move of 2⁻⁸ changes.
-fn steps_v(c: Contraction) -> (&'static [f64], [usize; 6], usize) {
+pub(crate) fn steps_v(c: Contraction) -> (&'static [f64], [usize; 6], usize) {
     const T11: f64 = 0.000_488_281_25;
     const T15: f64 = 0.000_030_517_578_125;
     match c {
@@ -94,34 +94,34 @@ fn steps_v(c: Contraction) -> (&'static [f64], [usize; 6], usize) {
         Contraction::Pc => (&[T11, T15, 0.000_976_562_5], [2, 1, 0, 0, 0, 0], 0),
     }
 }
-const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
+pub(crate) const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
 /// L_x's own rounding, hartree: under SC `qd_unequal_lx`'s bound on L_x's
 /// rows at the point, ε over the Fock builds' sums of about n_mo² terms of
 /// order the core's 20 Eh (two plans at one geometry agree within 2e-13);
 /// under PC ten times it, the roots' rows carrying PC-QD's adjoint through
 /// kept modes down to its floor (two plans agree within 1.6e-11 there).
-fn epsilon(c: Contraction) -> f64 {
+pub(crate) fn epsilon(c: Contraction) -> f64 {
     match c {
         Contraction::Sc => 1e-11,
         Contraction::Pc => 1e-10,
     }
 }
 /// Check (a)'s relative part, of the largest term's difference.
-const BAR: f64 = 1e-7;
+pub(crate) const BAR: f64 = 1e-7;
 /// The ratio's window, `casscf_cubic_reference.py`'s RATIO_WINDOW.
-const RATIO_WINDOW: (f64, f64) = (0.8 * 4.0, 1.2 * 4.0);
+pub(crate) const RATIO_WINDOW: (f64, f64) = (0.8 * 4.0, 1.2 * 4.0);
 /// The guard's bar on L_x·v: the same arithmetic at the same inputs.
 const GUARD: f64 = 1e-9;
 
-fn dot(a: &[f64], b: &[f64]) -> f64 {
+pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn largest(v: &[f64]) -> f64 {
+pub(crate) fn largest(v: &[f64]) -> f64 {
     v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
-fn numbers(v: &Value) -> Vec<f64> {
+pub(crate) fn numbers(v: &Value) -> Vec<f64> {
     v.as_array()
         .expect("an array")
         .iter()
@@ -145,7 +145,7 @@ pub(crate) fn unit(n3: usize, x: usize) -> Vec<f64> {
 }
 
 /// Check (a)'s coordinates, distinct, ascending.
-fn check_coordinates(n3: usize) -> [usize; 2] {
+pub(crate) fn check_coordinates(n3: usize) -> [usize; 2] {
     let at = CHECK.map(|seed| {
         let d = fd::direction(seed, n3);
         (0..n3)
@@ -167,7 +167,7 @@ pub(crate) fn sc_step(w: f64) -> f64 {
 }
 
 /// Check (a)'s moves along each direction: each of `steps`' stencils.
-fn check_moves(vs: &[Vec<f64>], steps: &'static [f64]) -> Vec<(Vec<f64>, f64)> {
+pub(crate) fn check_moves(vs: &[Vec<f64>], steps: &'static [f64]) -> Vec<(Vec<f64>, f64)> {
     vs.iter()
         .flat_map(|v| {
             steps
