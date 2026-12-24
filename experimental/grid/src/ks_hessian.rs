@@ -66,6 +66,12 @@
 //! explicit term with only the basis moving, and symmetric in its own
 //! right; it is not translation invariant.
 //!
+//! **By the density.** The product's derivative along a trial density X, D's
+//! own change, is `d/dR d/db tr(X V_xc)`
+//! ([`hessian_times_density`](crate::ks_hessian::hessian_times_density)),
+//! an LDA's: [`crate::ks_cubic`]'s sums with X in its first direction's
+//! place.
+//!
 //! **Chunk by chunk, many directions at once.** The points go in chunks of
 //! [`CHUNK`](crate::ks_density::CHUNK) as [`crate::ks_gradient`]'s do.
 //! [`hessian_products`](crate::ks_hessian::hessian_products) evaluates a
@@ -83,13 +89,14 @@ use std::array::from_fn;
 use std::ops::Range;
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use rayon::prelude::*;
 
 use crate::ao::{Ao, TRIPLES, components};
 use crate::becke_d1::{Riding, weight_d1_local};
 use crate::becke_d2::weight_d2_times_local;
 use crate::ks::order;
+use crate::ks_cubic::{self, First};
 use crate::ks_density::{self, CHUNK, Density};
 use crate::molecule::MolecularGrid;
 use crate::neighbours::Neighbours;
@@ -144,6 +151,37 @@ pub fn hessian_times(
 ) -> Result<Vec<f64>> {
     let products = hessian_products(grid, basis, dm, functional, GridResponse::Full, &[b])?;
     Ok(products[0].total())
+}
+
+/// The derivative of [`hessian_times`]`(.., b)` along the density `x` (`nao ×
+/// nao`, symmetric, either index order), its value at `dm + t x`
+/// differentiated in t at 0: along each nuclear coordinate c, `d/dR_c d/db
+/// tr(x V_xc)`, x's elements fixed, every grid-response term included.
+///
+/// # Errors
+///
+/// `Unsupported` for a GGA; [`Neighbours::new`]'s.
+///
+/// # Panics
+///
+/// If `basis` is not placed on as many atoms as `grid`, `dm` or `x` is not
+/// `nao × nao`, or `b` is not one value per nuclear coordinate.
+pub fn hessian_times_density(
+    grid: &MolecularGrid,
+    basis: &BasisSet,
+    dm: &[f64],
+    functional: Functional,
+    x: &[f64],
+    b: &[f64],
+) -> Result<Vec<f64>> {
+    if order(functional) > 0 {
+        return Err(Error::unsupported(format!(
+            "fb_grid::ks_hessian::hessian_times_density: {functional:?} is a GGA; an LDA's alone \
+             is written"
+        )));
+    }
+    let walk = ks_cubic::Walk::new(grid, basis, dm, functional, false, 1, First::Density(x), b);
+    ks_cubic::contraction(&walk)
 }
 
 /// `H b` for each direction `b` of `directions`, split by term (module

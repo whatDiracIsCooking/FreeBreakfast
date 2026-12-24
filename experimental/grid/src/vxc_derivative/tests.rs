@@ -19,7 +19,7 @@ fn the_sigma_terms_of_second_vanish_with_the_partials_by_sigma() {
     let b = [-0.4, 0.1, 0.3, 0.6, -0.2, 0.2, 0.1, -0.5, 0.3];
     let [lda, with_sigma] = [false, true].map(|gga| {
         let functional = Functional::SlaterVwn5;
-        let walk = ks_cubic::Walk::new(&grid, &set, &dm, functional, gga, 0, &a, &b);
+        let walk = ks_cubic::Walk::new(&grid, &set, &dm, functional, gga, 0, First::Nuclei(&a), &b);
         second_of(&walk, dm.len()).expect("V[a,b]")
     });
     let largest = lda.iter().fold(0.0f64, |m, x| m.max(x.abs()));

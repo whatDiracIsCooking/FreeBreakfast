@@ -7,17 +7,22 @@
 //! against the difference of the explicit term with the basis alone moving;
 //! check (c), `⟨a, H b⟩ = ⟨b, H a⟩`, and `H b = 0` and `Σ_C (H b)_C = 0` at a
 //! uniform translation; many directions at once the same bits as one;
-//! and the same on one thread.
+//! and the same on one thread. And `hessian_times_density`, an LDA's, under
+//! SSF: check (a) against the five-point difference of the product at `D +
+//! t X`; its contraction with a direction against `vxc_derivative::second`'s
+//! with X; and a GGA refused by name.
 
 use fb_basis::BasisSet;
+use fb_core::error_handling::ErrorKind;
 use fb_grid::ao::Ao;
 use fb_grid::becke::Scheme;
 use fb_grid::ks::order;
 use fb_grid::ks_density;
 use fb_grid::ks_gradient::gradient;
-use fb_grid::ks_hessian::{GridResponse, hessian_products, hessian_times};
+use fb_grid::ks_hessian::{GridResponse, hessian_products, hessian_times, hessian_times_density};
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::response::Gradient;
+use fb_grid::vxc_derivative::second;
 use fb_grid::xc::Functional;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
@@ -27,10 +32,13 @@ mod clear_grid;
 mod common;
 #[path = "common/fixed_density.rs"]
 mod fixed_density;
+#[path = "common/hessian_rounding.rs"]
+mod hessian_rounding;
 
 use clear_grid::{clear_grid, grid_along};
 use common::{five_point, system};
-use fixed_density::{basis, density_matrix};
+use fixed_density::{basis, density_matrix, symmetric};
+use hessian_rounding::hessian_rounding;
 
 const LEVEL: usize = 1;
 
@@ -340,6 +348,58 @@ fn symmetry_check(functional: Functional, seed: u64, natm: usize) {
     }
 }
 
+/// Check (a) of `hessian_times_density` for `functional` on one system under
+/// SSF, whole: neither the points nor the weights move with D. X is the
+/// seeded symmetric matrix `tests/ks_kernel.rs` takes, b a seeded unit
+/// direction.
+///
+/// **The step and the bar** are [`central_difference_check`]'s, in t: `bar =
+/// |D(2h) − D(h)| + 3 δH / h`, δH the rounding of one component of `H b`
+/// ([`hessian_rounding`]), a component at a time, at the same h. `D + t X`
+/// stays positive definite at 4 h: D's eigenvalues are above 0.03 and X's
+/// within ±1.2 or so (`common/fixed_density.rs`).
+///
+/// `⟨c, H_X b⟩ = ⟨X, V[b, c]⟩`, the same number `d/dt d/db d/dc E_xc` by
+/// another module's sums, to 1e-10 of `‖H_X b‖`, [`symmetry_check`]'s bar.
+fn density_check(functional: Functional, seed: u64, natm: usize) {
+    let mut rng = XorShiftRng::seed_from_u64(65450 + seed);
+    let case = case(seed, natm);
+    let grid = case.grid(Scheme::Ssf);
+    let x = symmetric(seed + 1, Ao::new(&case.basis).nao());
+    let (b, c) = (direction(&mut rng, 3 * natm), direction(&mut rng, 3 * natm));
+    let hb = hessian_times_density(&grid, &case.basis, &case.dm, functional, &x, &b)
+        .expect("the product's derivative");
+    let what = format!("{functional:?}, seed {seed}, along a density");
+    check_difference(
+        &what,
+        &hb,
+        hessian_rounding(functional, &grid, &case.basis, &case.dm),
+        H,
+        |t| {
+            let dm: Vec<f64> = case.dm.iter().zip(&x).map(|(d, x)| d + t * x).collect();
+            hessian_times(&grid, &case.basis, &dm, functional, &b).expect("H b")
+        },
+    );
+    let v = second(&grid, &case.basis, &case.dm, functional, &b, &c).expect("V[b,c]");
+    let off = (dot(&c, &hb) - dot(&x, &v)).abs();
+    let scale = dot(&hb, &hb).sqrt();
+    println!("  off ⟨X, V[b, c]⟩ by {:.1e} of {scale:.1e}", off / scale);
+    assert!(
+        off <= 1e-10 * scale,
+        "{what}: off ⟨X, V[b, c]⟩ by {off:e} against {scale:e}"
+    );
+}
+
+#[test]
+fn hessian_times_density_refuses_a_gga_by_name() {
+    let case = case(52900, 3);
+    let grid = MolecularGrid::new(&case.z, &case.nuclei, 0, Scheme::Ssf).expect("the grid");
+    let error = hessian_times_density(&grid, &case.basis, &case.dm, PBE, &case.dm, &[0.0; 9])
+        .expect_err("a GGA");
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(error.to_string().contains("Pbe"), "{error}");
+}
+
 /// One test per system: a debug run of one is tens of seconds.
 macro_rules! systems {
     ($($name:ident: $check:ident($functional:expr, $seed:expr, $natm:expr);)*) => {
@@ -365,6 +425,10 @@ systems! {
     pbe_is_symmetric_and_invariant_52901: symmetry_check(PBE, 52901, 3);
     pbe_is_symmetric_and_invariant_52902: symmetry_check(PBE, 52902, 4);
     b3lyp_matches_central_difference_52900: central_difference_check(B3LYP, 52900, 3);
+    lda_density_derivative_52900: density_check(LDA, 52900, 3);
+    lda_density_derivative_52901: density_check(LDA, 52901, 3);
+    lda_density_derivative_52902: density_check(LDA, 52902, 4);
+    lda_density_derivative_52903: density_check(LDA, 52903, 4);
 }
 
 /// One thread and the caller's pool give the same three terms to the bit:
