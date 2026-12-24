@@ -2,13 +2,14 @@
 //! values (`tests/data/xc_gga_*_pbe.npy`, `tests/data/README.md`'s `xc`
 //! section) over the golden's whole (ρ, s) ladder; `vrho` and `vsigma`
 //! against central differences of `e` at seeded random (ρ, σ); and the
-//! σ = 0 limit, Slater plus the modified PW92 PBE correlation builds on.
+//! σ = 0 limit, Slater plus the modified PW92 PBE correlation builds on. The
+//! second partials (`Functional::eval2`) against `tests/data/xc2_gga_*_pbe.npy`
+//! and against central differences of `vrho` and `vsigma`.
 
 use std::f64::consts::PI;
 use std::path::PathBuf;
 
-use fb_core::error_handling::ErrorKind;
-use fb_grid::xc::{Functional, Xc, lda};
+use fb_grid::xc::{Functional, Xc, Xc2, lda};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
@@ -210,8 +211,8 @@ fn partials_are_central_differences_of_e() {
     }
 }
 
-/// Every value is finite at every ρ > 0 and σ >= 0 (`pbe.rs`'s module
-/// doc, "Far from the nuclei"): a property of the closed forms, so it is
+/// Every value and second partial is finite at every ρ > 0 and σ >= 0
+/// (`pbe.rs`'s module doc, "Far from the nuclei"): a property of the closed forms, so it is
 /// checked at each point, no tolerance. ρ runs a log ladder over
 /// [1e-300, 1e3], 8 to the decade; σ is 0, `σ(s)` for `s` a log ladder over
 /// [1e-3, 1e3] (4 to the decade), and a log ladder of σ itself over
@@ -233,10 +234,11 @@ fn every_value_is_finite_at_every_positive_density() {
                 v
             };
             for functional in [Functional::PbeX, Functional::PbeC, Functional::Pbe] {
-                let got = functional.eval(rho, sigma);
+                let (got, second) = eval2(functional, rho, sigma);
                 assert!(
-                    got.e.is_finite() && got.vrho.is_finite() && got.vsigma.is_finite(),
-                    "{functional:?} rho {rho:e} sigma {sigma:e}: {got:?}"
+                    [got.e, got.vrho, got.vsigma].iter().all(|v| v.is_finite())
+                        && partials(second).iter().all(|v| v.is_finite()),
+                    "{functional:?} rho {rho:e} sigma {sigma:e}: {got:?} {second:?}"
                 );
                 checked += 1;
             }
@@ -245,16 +247,244 @@ fn every_value_is_finite_at_every_positive_density() {
     println!("finite at {checked} (functional, rho, sigma) points");
 }
 
-/// The second partials are not written: `eval2` says so, naming the part.
+fn eval2(functional: Functional, rho: f64, sigma: f64) -> (Xc, Xc2) {
+    functional.eval2(rho, sigma).expect("PBE is written")
+}
+
+fn partials(second: Xc2) -> [f64; 3] {
+    [second.v2rho2, second.v2rhosigma, second.v2sigma2]
+}
+
+const PARTIALS: [&str; 3] = ["v2rho2", "v2rhosigma", "v2sigma2"];
+
+/// The two parts' second goldens, and libxc's `sigma_threshold` for each
+/// (`xc2.json`).
+const SECOND: [(Functional, &str, f64); 2] = [
+    (Functional::PbeX, "xc2_gga_x_pbe.npy", 1e-20),
+    (Functional::PbeC, "xc2_gga_c_pbe.npy", 1e-16),
+];
+
+/// `(ρ, σ, [v2rho2, v2rhosigma, v2sigma2])` of every row of a golden.
+fn second_golden(file: &str) -> Vec<(f64, f64, [f64; 3])> {
+    let array = fb_io::npy::read_npy(&data(file)).expect("the golden reads");
+    let n = array.shape[0];
+    assert_eq!(array.shape, [45 * 21, 5], "{file}");
+    let at = |c: usize, i: usize| array.data[c * n + i];
+    (0..n)
+        .map(|i| (at(0, i), at(1, i), [at(2, i), at(3, i), at(4, i)]))
+        .collect()
+}
+
+/// PBE's `γ`, and the modified PW92's `A` and `α₁` (`pbe.rs`, `lda.rs`).
+const GAMMA: f64 = (1.0 - std::f64::consts::LN_2) / (PI * PI);
+const PW_A: f64 = 0.0310907;
+const PW_ALPHA1: f64 = 0.21370;
+
+/// The bar of the second partials against libxc: [`GOLDEN_REL`] of each value
+/// itself, but for correlation at two sets of rows, where **libxc's** terms
+/// cancel (`pbe.rs`'s do not). The s = 0 rows store σ = 0 and are libxc's
+/// values at `sigma_threshold²`, so they are compared there: at ρ = 1e-8
+/// `v2sigma2` has already moved 2e-11 by it.
+///
+/// - **s >= 8**, every density. libxc differentiates `g = (β/γ) y N/D` as the
+///   quotient it is. With `t = A y` large, the terms of `∂²g/∂η²`
+///   (`η = ln y`), `N''/D`, `2N'D'/D²`, `N D''/D²` and `2N D'²/D³`, go to 2,
+///   8, 2 and 8 times `q = (β/γ)/A`, 20 q together, while their sum goes as
+///   `4q/t²`. Over `1 + g → 1 + q` and at eight roundings a term (4 ε_mach),
+///   that is an error `R = 4 ε_mach × 20 q/(1 + q)` in `∂²H/∂η²` over `γ`,
+///   which enters `v2rho2` as `(49/9)(γ/ρ) R`, `v2rhosigma` as
+///   `(7/3)(γ/σ) R` and `v2sigma2` as `(γρ/σ²) R`.
+/// - **`v2rho2` at two rows, (ρ, s) = (1e-7.75, 1) and (1e-4.25, 0.5)**,
+///   beside its sign change in s: 0.30 and 8.6e-4 of its σ = 0 value, the
+///   LDA's, which `H`'s part cancels. The terms are held to `GOLDEN_REL`, so
+///   the bar is that of the σ = 0 value (3.3e-12 and 1.2e-9 of the row's).
+fn second_bar(
+    functional: Functional,
+    row: (usize, usize),
+    golden: &[(f64, f64, [f64; 3])],
+) -> [f64; 3] {
+    let (k, j) = row;
+    let (rho, sigma, value) = golden[21 * k + j];
+    let mut bar = value.map(|v| GOLDEN_REL * v.abs());
+    if functional == Functional::PbeC && j >= 16 {
+        let q = (-lda::pw92_mod(rho).e / rho / GAMMA).exp_m1();
+        let r = 4.0 * f64::EPSILON * 20.0 * q / (1.0 + q) * GAMMA;
+        let terms = [
+            49.0 / 9.0 * r / rho,
+            7.0 / 3.0 * r / sigma,
+            r * rho / (sigma * sigma),
+        ];
+        for (b, t) in bar.iter_mut().zip(terms) {
+            *b = b.max(t);
+        }
+    }
+    // The ladder is ρ = 10^(k/4 − 8), s = j/2.
+    if functional == Functional::PbeC && [(1, 2), (15, 1)].contains(&row) {
+        bar[0] = GOLDEN_REL * golden[21 * k].2[0].abs();
+    }
+    bar
+}
+
 #[test]
-fn eval2_is_unsupported_by_name() {
-    for (functional, part) in [
-        (Functional::PbeX, "GGA_X_PBE"),
-        (Functional::PbeC, "GGA_C_PBE"),
-        (Functional::Pbe, "GGA_X_PBE"),
-    ] {
-        let error = functional.eval2(0.3, 0.2).expect_err("not written");
-        assert_eq!(error.kind, ErrorKind::Unsupported, "{functional:?}");
-        assert!(error.to_string().contains(part), "{functional:?}: {error}");
+fn each_part_s_second_partials_match_libxc_over_the_ladder() {
+    for (functional, file, sigma_threshold) in SECOND {
+        let golden = second_golden(file);
+        let (mut worst, mut ratio, mut past) = ([0.0f64; 3], [0.0f64; 3], [0; 3]);
+        for (i, &(rho, sigma, value)) in golden.iter().enumerate() {
+            let at = sigma.max(sigma_threshold * sigma_threshold);
+            let got = partials(eval2(functional, rho, at).1);
+            let bar = second_bar(functional, (i / 21, i % 21), &golden);
+            for c in 0..3 {
+                let error = (got[c] - value[c]).abs();
+                assert!(
+                    error <= bar[c],
+                    "{file} row {i}, rho {rho} s {}: {} {} vs {}, {error:e} over bar {:e}",
+                    0.5 * (i % 21) as f64,
+                    PARTIALS[c],
+                    got[c],
+                    value[c],
+                    bar[c]
+                );
+                let rel = error / value[c].abs();
+                worst[c] = worst[c].max(rel);
+                ratio[c] = ratio[c].max(error / bar[c]);
+                past[c] += usize::from(rel > GOLDEN_REL);
+            }
+        }
+        for c in 0..3 {
+            println!(
+                "{file} {}: worst relative {:.1e}, {:.2} of its bar, {} rows past 1e-12",
+                PARTIALS[c], worst[c], ratio[c], past[c]
+            );
+        }
+    }
+}
+
+/// Check (a), the second partials, at every ladder point: `v2rho2` against
+/// the five-point central difference of `vrho` in ρ, `v2rhosigma` against
+/// `vrho`'s in σ and `vsigma`'s in ρ, `v2sigma2` against `vsigma`'s in σ,
+/// steps `η ρ` and `η σ` (at σ = 0 the differences in ρ alone).
+///
+/// Every error is taken as an energy density (times `ρ²`, `ρσ` or `σ²`), and
+/// the point's scale is `E`, the sum of the magnitudes of `e`, `ρ vrho`,
+/// `σ vsigma` and the three second partials so scaled. The bar, by analysis:
+///
+/// - truncation `h⁴ |f⁽⁵⁾| / 30`, `f` a first partial. Each part of `e` is a
+///   combination of powers of ρ, the steepest `ρ^{−4/3}` (exchange's
+///   `x ∝ ρ^{−8/3}` over `ρ^{4/3}`), whose sixth derivative is
+///   `|p (p − 1)…(p − 5)| = 1541` of it; correlation's `ρ/t² ∝ ρ^{17/3}` at
+///   large `t` gives 289, and σ's powers less. So `(1541/30) η⁴ E`.
+/// - rounding `1.5 δ/η` (the weights' absolute sum, 18/12), `δ` that of the
+///   first partials: 4 ε_mach of the largest term, `|e|` for exchange and
+///   `ρ |ε_c|` for correlation, whose `ε + H` cancels, with beside it
+///   `ρ A (1 + α₁ r_s)`, PW92's `ln(1 + 1/D)` being rounded beside 1.
+const FD2_ETA: f64 = 1e-3;
+
+#[test]
+fn second_partials_are_central_differences_of_the_first() {
+    for (functional, file, _) in SECOND {
+        let (mut worst, mut worst_ratio) = (0.0f64, 0.0f64);
+        for (rho, sigma, _) in second_golden(file) {
+            let (value, second) = eval2(functional, rho, sigma);
+            let first = |k: f64, l: f64| {
+                let xc = functional.eval(rho * (1.0 + k * FD2_ETA), sigma * (1.0 + l * FD2_ETA));
+                [xc.vrho * rho, xc.vsigma * sigma]
+            };
+            // [vrho, vsigma]'s logarithmic difference along (ρ, σ)'s (a, b).
+            let difference = |a: f64, b: f64| {
+                let at = |k: f64| first(k * a, k * b);
+                let (m2, m1, p1, p2) = (at(-2.0), at(-1.0), at(1.0), at(2.0));
+                [0, 1].map(|c| (m2[c] - 8.0 * m1[c] + 8.0 * p1[c] - p2[c]) / (12.0 * FD2_ETA))
+            };
+            let [rr, rs, ss] = [
+                second.v2rho2 * rho * rho,
+                second.v2rhosigma * rho * sigma,
+                second.v2sigma2 * sigma * sigma,
+            ];
+            let scale = [value.e, value.vrho * rho, value.vsigma * sigma, rr, rs, ss]
+                .iter()
+                .map(|v| v.abs())
+                .sum::<f64>();
+            let term = match functional {
+                Functional::PbeX => value.e.abs(),
+                _ => {
+                    let r_s = (3.0 / (4.0 * PI * rho)).cbrt();
+                    lda::pw92_mod(rho).e.abs() + rho * PW_A * (1.0 + PW_ALPHA1 * r_s)
+                }
+            };
+            let bar =
+                1541.0 / 30.0 * FD2_ETA.powi(4) * scale + 1.5 * 4.0 * f64::EPSILON * term / FD2_ETA;
+            let (by_rho, by_sigma) = (difference(1.0, 0.0), difference(0.0, 1.0));
+            for (what, got, fd) in [
+                ("v2rho2 of vrho", rr, by_rho[0]),
+                ("v2rhosigma of vsigma", rs, by_rho[1]),
+                ("v2rhosigma of vrho", rs, by_sigma[0]),
+                ("v2sigma2 of vsigma", ss, by_sigma[1]),
+            ] {
+                let error = (got - fd).abs();
+                assert!(
+                    error <= bar,
+                    "{functional:?} rho {rho} sigma {sigma}: {what} {got} vs {fd}, \
+                     {error:e} over bar {bar:e}"
+                );
+                worst = worst.max(error / scale);
+                worst_ratio = worst_ratio.max(error / bar);
+            }
+        }
+        println!(
+            "{functional:?}: worst central difference {worst:.1e} of E, {worst_ratio:.2} of its bar"
+        );
+    }
+}
+
+/// At σ = 0 `v2rho2` is the LDA's, exchange's and correlation's
+/// `v2rhosigma` cancel as their `vsigma` do, and the value is `eval`'s.
+#[test]
+fn sigma_zero_second_partials_are_the_lda_s() {
+    for rho in [1e-20, 1e-6, 0.3, 42.0] {
+        let x = eval2(Functional::PbeX, rho, 0.0).1;
+        let c = eval2(Functional::PbeC, rho, 0.0).1;
+        let slater = Functional::Slater.eval2(rho, 0.0).expect("written").1;
+        assert!((x.v2rho2 - slater.v2rho2).abs() <= 1e-14 * slater.v2rho2.abs());
+        assert!((x.v2rhosigma + c.v2rhosigma).abs() <= 1e-14 * x.v2rhosigma.abs());
+        for (rho, sigma) in [
+            (rho, 0.0),
+            (rho, sigma_at(rho, 0.7)),
+            (rho, sigma_at(rho, 7.0)),
+        ] {
+            for f in [Functional::PbeX, Functional::PbeC, Functional::Pbe] {
+                assert_eq!(eval2(f, rho, sigma).0, f.eval(rho, sigma), "{f:?}");
+            }
+        }
+    }
+    for rho in [0.0, -1e-14, -3.0] {
+        assert_eq!(eval2(Functional::Pbe, rho, 1.0), Default::default());
+    }
+}
+
+/// Exchange scales: at fixed `s` its second partials go as `ρ^{−2/3}`,
+/// `ρ^{−7/3}` and `ρ^{−4}`, held to [`GOLDEN_REL`] far below the ladder.
+#[test]
+fn exchange_second_partials_scale_to_low_density() {
+    for s in [0.0, 0.3, 3.0, 30.0] {
+        let one = partials(eval2(Functional::PbeX, 1.0, sigma_at(1.0, s)).1);
+        for rho in [1e-15f64, 1e-30, 1e-60, 1e-76] {
+            let got = partials(eval2(Functional::PbeX, rho, sigma_at(rho, s)).1);
+            let r13 = rho.cbrt();
+            let scaled = [
+                got[0] * r13 * r13,
+                got[1] * r13 * rho * rho,
+                got[2] * rho * rho * rho * rho,
+            ];
+            for c in 0..3 {
+                assert!(
+                    (scaled[c] - one[c]).abs() <= GOLDEN_REL * one[c].abs(),
+                    "rho {rho:e} s {s}: {} {} vs {}",
+                    PARTIALS[c],
+                    scaled[c],
+                    one[c]
+                );
+            }
+        }
     }
 }
