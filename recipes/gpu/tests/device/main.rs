@@ -6,6 +6,7 @@
 mod common;
 
 mod axpby_dot;
+mod congruence;
 mod davidson_nonsymmetric;
 mod davidson_residual;
 mod davidson_shift;

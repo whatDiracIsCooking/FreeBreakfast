@@ -9,7 +9,10 @@
 //! orbital-energy denominators,
 //! and the tree's blocked [`trsm`] and [`cholesky`] over its
 //! diagonal kernels and the guard's BLAS (`docs/gpu_layer.md`, "The
-//! runtime"). Beside them, [`davidson`]: the block Davidson on gpu0, the
+//! runtime"). Beside them, [`congruence`] and [`congruence_strided`],
+//! the triple product `α op(L) A op(R) + β out` of one matrix or of a
+//! strided stack by two of the guard's gemms through the caller's scratch;
+//! [`davidson`]: the block Davidson on gpu0, the
 //! lowest eigenpairs of a symmetric operator known only as the caller's
 //! function, and the lowest real ones of a nonsymmetric operator by its
 //! projected problem on [`hessenberg_qr`], written from the safe wrappers
@@ -52,6 +55,7 @@
 
 #[rustfmt::skip]
 mod bindings;
+mod congruence;
 pub mod davidson;
 pub mod diis;
 pub mod einsum;
@@ -62,6 +66,7 @@ pub mod pcg;
 pub mod symmetric;
 
 pub use bindings::*;
+pub use congruence::{congruence, congruence_strided};
 pub use launch::{
     Axpby, CHOLESKY_TILE, Cast, JACOBI_MAX_ORDER, axpby, axpy, cast, cholesky, column_dots,
     divide_t1, divide_t2, dot, hessenberg_qr, hessenberg_qr_workspace_bytes, identity,
