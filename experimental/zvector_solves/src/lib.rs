@@ -57,6 +57,7 @@ pub mod casscf_start;
 pub mod coupled;
 pub mod coupled_carried;
 pub mod extrapolated;
+pub mod fp32_jk;
 pub mod inner_block;
 pub mod path;
 pub mod shared_probe;

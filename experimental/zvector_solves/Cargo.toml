@@ -53,6 +53,10 @@ path = "src/bin/coupled_carried.rs"
 name = "extrapolated"
 path = "src/bin/extrapolated.rs"
 
+[[bin]]
+name = "fp32_jk"
+path = "src/bin/fp32_jk.rs"
+
 [dependencies]
 # The molecule and the two bases, placed as fb-steps places them; the
 # metric and the one-electron integrals on the host.
