@@ -157,14 +157,7 @@ pub fn rhf_hessian(
         }
         None => (None, None),
     };
-    let channel = Channel {
-        c: &scf.c,
-        orbital_energies: &scf.orbital_energies,
-        density: &scf.density,
-        fock: &scf.fock,
-        occupied: scf.occupied,
-        occupation: 2.0,
-    };
+    let channel = Channel::of(scf);
     let mut equations = Restricted {
         scf,
         kernel,
@@ -239,10 +232,10 @@ pub(crate) trait Equations<const N: usize> {
 pub(crate) type Solved<const N: usize> = (Vec<[Vec<f64>; N]>, Vec<usize>);
 
 /// The closed shell's [`Equations`], [`crate::cphf`]'s.
-struct Restricted<'a, 'k> {
-    scf: &'a Scf,
-    kernel: Option<&'a mut Kernel<'k>>,
-    options: &'a cphf::Options,
+pub(crate) struct Restricted<'a, 'k> {
+    pub(crate) scf: &'a Scf,
+    pub(crate) kernel: Option<&'a mut Kernel<'k>>,
+    pub(crate) options: &'a cphf::Options,
 }
 
 impl Equations<1> for Restricted<'_, '_> {
@@ -323,7 +316,7 @@ impl<const N: usize> FirstDerivatives<N> {
     }
 
     /// `S^R` at coordinate `x`.
-    fn overlap(&self, x: usize) -> &[f64] {
+    pub(crate) fn overlap(&self, x: usize) -> &[f64] {
         &self.overlap[x * self.size..][..self.size]
     }
 
@@ -374,7 +367,7 @@ impl<const N: usize> FirstDerivatives<N> {
     }
 
     /// Each channel's `∂F = F^x + (G + k)[∂D]`.
-    fn fock_response(
+    pub(crate) fn fock_response(
         &self,
         x: usize,
         densities: &[Vec<f64>; N],
@@ -388,7 +381,19 @@ impl<const N: usize> FirstDerivatives<N> {
     }
 }
 
-impl Channel<'_> {
+impl<'a> Channel<'a> {
+    /// The closed shell's one.
+    pub(crate) fn of(scf: &'a Scf) -> Channel<'a> {
+        Channel {
+            c: &scf.c,
+            orbital_energies: &scf.orbital_energies,
+            density: &scf.density,
+            fock: &scf.fock,
+            occupied: scf.occupied,
+            occupation: 2.0,
+        }
+    }
+
     /// `C_occ` and `C_vir`.
     fn orbitals(&self) -> (MatRef<'_, f64>, MatRef<'_, f64>) {
         let (nmo, nocc) = (self.orbital_energies.len(), self.occupied);
@@ -397,7 +402,7 @@ impl Channel<'_> {
     }
 
     /// `∂D_oo = −n C_occ S^Q_oo C_occᵀ` of the overlap's derivative `s`.
-    fn occupied_response(&self, s: &[f64]) -> Vec<f64> {
+    pub(crate) fn occupied_response(&self, s: &[f64]) -> Vec<f64> {
         let (occupied, _) = self.orbitals();
         let s_oo = occupied.transpose() * (square(s) * occupied);
         to_vec((occupied * s_oo * occupied.transpose() * -self.occupation).as_ref())
@@ -405,7 +410,7 @@ impl Channel<'_> {
 
     /// `−C_virᵀ ∂F C_occ + C_virᵀ S^Q C_occ ε_occ`, column-major
     /// `nvir × nocc`, `df = F^Q + (G + k)[∂D_oo]`.
-    fn right_hand_side(&self, s: &[f64], df: &[f64]) -> Vec<f64> {
+    pub(crate) fn right_hand_side(&self, s: &[f64], df: &[f64]) -> Vec<f64> {
         let (occupied, virtual_) = self.orbitals();
         let by_fock = virtual_.transpose() * square(df) * occupied;
         let by_overlap = virtual_.transpose() * (square(s) * occupied);

@@ -118,6 +118,8 @@ against PySCF or a finite difference.
 | **`rhf_hessian`** | | | `tests/rhf_hessian.rs` |
 | `NuclearHessian` | — | `total`, `terms` (five, in `fb_integrals_host::df_hessian::TERMS`' order), `hook` (`Option`), each `3N × 3N`, hartree/bohr²; `iterations` | — |
 | `rhf_hessian(molecule, basis, aux, &scf, hook, &options)` | an `Scf` over `core_hamiltonian`, `Option<HessianHook>`, `cphf::Options` | `Result<NuclearHessian>` | contract the sets are the SCF's and placed on the molecule; Err `solve_right_hand_sides`'s; panics if a part of the hook's term or its kernel's matrix has another size |
+| **`rhf_cubic`** | | | `tests/rhf_cubic.rs` |
+| `rhf_cubic(molecule, basis, aux, &scf, a, b, hook, &options)` | an `Scf` over `core_hamiltonian`, two `3N` directions, `None` for the hook, `cphf::Options` | the energy's third derivative along the two, `Result` of `3N` values, hartree/bohr³ | contract as `rhf_hessian`, the directions' lengths; Err `solve_right_hand_sides`'s |
 | **`uhf`** | | | `tests/uhf.rs` |
 | `Spin` | — | one spin's `c`, `orbital_energies`, `density` (`D_σ`), `fock`, `occupied` | — |
 | `Uhf` | — | `energy`, `alpha`, `beta`, `s_squared`, `iterations`, `exchange`, `fit` | — |
@@ -471,6 +473,7 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `two_electron_hessian` | The fitted J and K energies' second nuclear derivatives at a fixed density | #6051 |
 | `two_electron_cubic` | Their third along two directions | #6531 |
 | `rhf_hessian` | The nuclear Hessian of the DF-RHF | #6058 |
+| `rhf_cubic` | The nuclear cubic of the DF-RHF along two directions | #6548 |
 | `uhf` | The open-shell DF-UHF | #5677 |
 | `uhf_gradient` | The nuclear gradient of the DF-UHF | #5680 |
 | `hook` | The Fock hook, and its term of the gradient | #5662, #5679 |
@@ -1031,6 +1034,30 @@ PySCF's own gradient; hartree/bohr²):
 The largest elements are 0.32 to 0.87. A Hessian takes 99 to 159 products of
 the orbital Hessian, about 12 a coordinate. The test file runs in 17 s in
 debug.
+
+### `rhf_cubic`
+
+The third nuclear derivative of the converged DF-RHF energy contracted with
+two directions, the third coordinate free, at the SCF's exchange fraction.
+By the 2n + 1 rule it takes the `3N` first-order responses `rhf_hessian`
+solves and nothing of second order; the module doc is the derivation, term by
+term. Where the free coordinate is in an integral the term is a contraction
+(`two_electron_cubic`, the contracted Hessians at first-order densities,
+`jk_gradient_pair`); where it is in a response, each coordinate traces its
+own density with matrices built once for the two directions
+(`one_electron_second`, `jk_derivative::second`).
+
+**The checks** (`tests/rhf_cubic.rs`; the three molecules at `x` = 1, 0.2 and
+0, two seeded pairs of directions each, SCF and responses to 1e-11; the
+reference, `reference/data/rhf_cubic/`, is the five-point difference of
+`rhf_hessian`'s product by `experimental/grid`'s
+`grid_ks_cubic_reference`).
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| vs the difference | 1e-7 hartree/bohr³ | 4.6e-9 |
+| symmetry in the two directions, at `x` = 0.2 | 1e-9 | 3.1e-15 |
+| the sum over the atoms | 1e-9 | 2.7e-12 |
 
 ### `uhf`
 

@@ -38,6 +38,8 @@ pub mod two_electron_cubic;
 
 pub mod rhf_hessian;
 
+pub mod rhf_cubic;
+
 pub mod uhf;
 
 pub mod uhf_gradient;

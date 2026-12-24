@@ -83,6 +83,16 @@ pub struct Derivative {
     pub k: Option<Vec<f64>>,
 }
 
+impl Derivative {
+    /// `∂G = ∂J − (x/2) ∂K` at the fraction `exchange`.
+    pub(crate) fn combined(mut self, exchange: f64) -> Vec<f64> {
+        for (j, k) in self.j.iter_mut().zip(self.k.iter().flatten()) {
+            *j -= 0.5 * exchange * k;
+        }
+        self.j
+    }
+}
+
 /// The derivatives of J and K at one geometry and one density: what every
 /// coordinate shares, and the buffer they are built in.
 pub struct JkDerivative<'a> {
@@ -161,6 +171,24 @@ impl<'a> JkDerivative<'a> {
         let j = coulomb(nao, &self.packed, z, &self.fit.c, &self.fitted);
         (j, k.collect())
     }
+}
+
+/// The first derivatives of J and K along the displacement `a` of the atoms:
+/// [`JkDerivative::at`]'s summed over the coordinates, at one coordinate's
+/// cost, with [`second`]'s arguments.
+pub(crate) fn along(
+    basis: &BasisSet,
+    aux: &BasisSet,
+    fit: &Fit,
+    density: &[f64],
+    exchange: f64,
+    a: &[f64],
+) -> Derivative {
+    let c = fit.fitting_coefficients();
+    let mut z = vec![0.0; c.len()];
+    three_center_along_into(basis, aux, &[a], &mut z);
+    subtract_product(0.5, &metric_along(aux, &[a]), &c, &mut z);
+    symmetric_product(fit, density, exchange, &z, &c)
 }
 
 /// The second derivatives of J and K along the displacements `a` and `b` of
