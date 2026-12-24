@@ -39,7 +39,7 @@ pub fn potential_gradient(
 }
 
 /// The nuclei's part: `Z_A erf(ζ_P r)/r` on the owner of `P` and on `A`.
-fn nuclear_gradient(molecule: &Molecule, surface: &Surface, q: &[f64]) -> Vec<f64> {
+pub(crate) fn nuclear_gradient(molecule: &Molecule, surface: &Surface, q: &[f64]) -> Vec<f64> {
     let mut out = vec![0.0; 3 * molecule.atoms().len()];
     for (p, point) in surface.points.iter().enumerate() {
         let (owner, zeta) = (surface.owners[p], surface.zetas[p]);
