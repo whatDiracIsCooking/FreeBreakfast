@@ -102,7 +102,7 @@ pub(crate) fn step(c: Contraction) -> f64 {
 }
 
 /// The committed `file`, its shape and its values in C order.
-fn read(file: &str) -> (Vec<usize>, Vec<f64>) {
+pub(crate) fn read(file: &str) -> (Vec<usize>, Vec<f64>) {
     let at = nevpt2_cubic::path(file);
     let again = |e: &dyn std::fmt::Display| -> ! {
         panic!(

@@ -137,6 +137,7 @@ use crate::derivative::{self, Point, Stacks};
 use crate::exy::{self, Connection};
 use crate::fock::{self, Matrices};
 use crate::hessian_explicit::{self, Pieces};
+use crate::hessian_response::Columns;
 use crate::home;
 use crate::orbital_pairs::Pairs;
 use crate::third_derivative::{Rotations, ThirdDerivative};
@@ -221,6 +222,25 @@ pub struct Spans {
     z: Option<ZSpans>,
     lxy: Option<LxySpans>,
     orbitals: Option<OrbitalSpans>,
+    terms: Option<TermsSpans>,
+}
+
+/// [`Spans::with_terms`]' tenants of [`Tenants::z_terms`]: on gpu0 the
+/// columns packed and their covectors, `3 n_atom` columns each; pinned,
+/// their upload's and read's end and I^x z, as many.
+struct TermsSpans {
+    v: Span<f64>,
+    y: Span<f64>,
+    h_io: Span<f64>,
+    h_lxl: Span<f64>,
+}
+
+/// [`TermsSpans`] carved.
+struct Terms<'a> {
+    v: DeviceScratch<'a, f64>,
+    y: DeviceScratch<'a, f64>,
+    h_io: Option<PinnedScratch<'a, f64>>,
+    h_lxl: Option<PinnedScratch<'a, f64>>,
 }
 
 /// [`Spans::with_orbitals`]' tenants: on gpu0 [`EriManager::active_space`]'s
@@ -322,6 +342,7 @@ pub struct Tenants<'a> {
     z: Option<Z<'a>>,
     lxy: Option<Lxy<'a>>,
     orbitals: Option<Orbitals<'a>>,
+    terms: Option<Terms<'a>>,
 }
 
 /// The caller's right-hand side at the weights v: [`derivative`]'s
@@ -434,6 +455,7 @@ impl Spans {
             z: None,
             lxy: None,
             orbitals: None,
+            terms: None,
         })
     }
 
@@ -479,6 +501,12 @@ impl Spans {
                 integrals: o.integrals.map(|span| scratch.device(GPU0, span)),
                 vectors: scratch.device(GPU0, o.vectors),
                 h_slab: scratch.pinned(GPU0, o.h_slab),
+            }),
+            terms: self.terms.map(|t| Terms {
+                v: scratch.device(GPU0, t.v),
+                y: scratch.device(GPU0, t.y),
+                h_io: Some(scratch.pinned(GPU0, t.h_io)),
+                h_lxl: Some(scratch.pinned(GPU0, t.h_lxl)),
             }),
         }
     }
@@ -546,6 +574,24 @@ impl Spans {
         spans.lxy = Some(LxySpans {
             n_atom,
             host: pinned.span(len),
+        });
+        spans
+    }
+
+    /// These spans with [`Self::with_lxy`]'s laid out past them, then
+    /// [`Tenants::z_terms`]' own, for `n_atom` atoms: on gpu0 the caller's
+    /// columns packed and their covectors (`3 n_atom` columns of
+    /// [`ThirdDerivative::size`] each); pinned, their end and I^x z, as
+    /// many.
+    #[must_use]
+    pub fn with_terms(self, (device, pinned): (&mut Layout, &mut Layout), n_atom: usize) -> Spans {
+        let mut spans = self.with_lxy((&mut *device, &mut *pinned), n_atom);
+        let len = 3 * n_atom * spans.shape.size;
+        spans.terms = Some(TermsSpans {
+            v: device.span(len),
+            y: device.span(len),
+            h_io: pinned.span(len),
+            h_lxl: pinned.span(len),
         });
         spans
     }
@@ -1587,6 +1633,128 @@ impl Tenants<'_> {
             }
         }
         self.lxy = Some(lxy);
+        done
+    }
+}
+
+impl Tenants<'_> {
+    /// The Z terms at the caller's multipliers z (one column in the
+    /// operator's layout, on the host) over the caller's `columns` x^A
+    /// into `out`, `3 n_atom × 3 n_atom` at `x · 3 n_atom + y`,
+    /// hartree/bohr² (`docs/nevpt2_hessian.md`, "The Z terms"): L_AB by
+    /// [`Self::lxy`], then I^x z by [`Self::lxl`] against x^y and x^x, and
+    /// x^xᵀ T(·, ·, z) x^y by `op`'s [`ThirdDerivative::apply`], `op` the
+    /// operator built at z. At a NEVPT2 cubic's first-order multipliers
+    /// (Z, z)^C it is λ^C·D_AB g_cas along (κ_nr, c)
+    /// ([`multiplier_z`](crate::nevpt2::cubic::multiplier_z)). The rest of
+    /// the arguments are [`Self::lxy`]'s and [`Self::lxl`]'s.
+    ///
+    /// # Errors
+    /// [`Self::lxy`]'s and [`Self::lxl`]'s, the operator's, an upload's and
+    /// a read's.
+    ///
+    /// # Panics
+    /// If the spans were laid out without [`Spans::with_terms`]. If an
+    /// earlier read through the tenants failed, which took its host end
+    /// with it. [`Self::lxy`]'s.
+    #[debug_requires(
+        eq!(columns.size(), self.shape.size) && eq!(op.size(), self.shape.size),
+        "the columns and the operator are in the spans' layout"
+    )]
+    #[debug_requires(
+        eq!(columns.orbital.len(), 3 * bases.0.natoms() as usize * columns.count),
+        "a column a coordinate"
+    )]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "lxy's and lxl's: the manager's passes, the walk and the CI, the parts, the operator, the integrals, the fit, the point, the active space, the columns, z and out"
+    )]
+    #[track_caller]
+    pub fn z_terms(
+        &mut self,
+        manager: &EriManager,
+        (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
+        held: &mut Held<'_>,
+        (walk, sigma, sets): (
+            &mut derivative::Tenants<'_>,
+            &mut Sigma<'_>,
+            (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+        ),
+        (connection, explicit): (&mut exy::Tenants<'_>, &mut hessian_explicit::Tenants<'_>),
+        op: &mut ThirdDerivative<'_, '_>,
+        (s_x, h_x, charges): (&[f64], &[f64], &[PointCharge]),
+        fit: (Part<'_, f64>, Part<'_, f64>),
+        point: &Point<'_>,
+        active: (f64, &ActiveSpaceInto<'_>),
+        (columns, z): (&Columns<'_>, &[f64]),
+        out: &mut [f64],
+    ) -> Status {
+        let size = self.shape.size;
+        let x = 3 * bases.0.natoms() as usize;
+        let len = x * size;
+        let terms = self
+            .terms
+            .as_mut()
+            .expect("the spans were laid out with Spans::with_terms");
+        let mut io = home(&mut terms.h_io, "the columns'");
+        for i in 0..x {
+            columns.pack(i, &mut io[i * size..(i + 1) * size]);
+        }
+        let stream = held.gpu(GPU0).stream();
+        let io = turn_read!(stream.upload(&mut part_mut(&mut terms.v, 0, len), io)?)?;
+        op.apply(
+            held,
+            x,
+            &part(&terms.v, 0, len),
+            &mut part_mut(&mut terms.y, 0, len),
+        )?;
+        let y = turn_read!(
+            held.gpu(GPU0)
+                .stream()
+                .download(io, &part(&terms.y, 0, len))?
+        )?;
+        let mut lxl = home(&mut terms.h_lxl, "I^x z's");
+        let done = self
+            .lxl(
+                manager,
+                (dims, bases),
+                held,
+                (&mut *walk, &mut *op),
+                (s_x, h_x),
+                fit.1,
+                point.c,
+                None,
+                &mut lxl[..len],
+            )
+            .and_then(|()| {
+                self.lxy(
+                    manager,
+                    (dims, bases),
+                    held,
+                    (walk, sigma, sets),
+                    (connection, explicit),
+                    (s_x, h_x, charges),
+                    fit,
+                    point,
+                    active,
+                    z,
+                    out,
+                )
+            });
+        if done.is_ok() {
+            for i in 0..x {
+                for j in 0..x {
+                    let (lxl_i, lxl_j) = (&lxl[i * size..][..size], &lxl[j * size..][..size]);
+                    out[i * x + j] += columns.dot(j, lxl_i)
+                        + columns.dot(i, lxl_j)
+                        + columns.dot(i, &y[j * size..][..size]);
+                }
+            }
+        }
+        if let Some(terms) = self.terms.as_mut() {
+            terms.h_lxl = Some(lxl);
+            terms.h_io = Some(y);
+        }
         done
     }
 }
