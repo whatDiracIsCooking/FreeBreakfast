@@ -17,15 +17,29 @@
 //!   [`EQUALITY_BAR`] (`notes/energy.md`, "The separated dimer").
 //! - **the stages composed by hand** (#5732) on `h2o_dimer` at defaults:
 //!   [`dlpno_mp2`]'s `Energy`, field for field and to the bit.
+//! - **[`Orbitals::from_reference`]** (#6311): the DF-RHF's own orbitals and
+//!   AO Fock matrix give [`dlpno_mp2`]'s energy to [`SAME_ORBITALS_BAR`];
+//!   and with each valence orbital of H2O in turn internal but not
+//!   localized, as an active one is, the energies sum to it.
 
-use fb_dlpno_mp2::energy::{self, Energy, dlpno_mp2};
-use fb_dlpno_mp2::molecules;
+use fb_dlpno_mp2::energy::{self, Energy, Orbitals, dlpno_mp2};
+use fb_dlpno_mp2::linalg::matmul;
+use fb_dlpno_mp2::molecules::{self, Golden, TestMolecule};
 use fb_dlpno_mp2::residual::{self, Solver};
 use fb_dlpno_mp2::thresholds::Thresholds;
+use fb_host_scf::rhf::{Options, core_hamiltonian, rhf};
 
 /// Zero thresholds against the golden, and the separated dimer's gap,
 /// hartree.
 const EQUALITY_BAR: f64 = 1e-8;
+
+/// `from_reference` on the DF-RHF's orbitals against `dlpno_mp2`, hartree.
+const SAME_ORBITALS_BAR: f64 = 1e-10;
+
+/// `C_internalᵀ S P̃`: `tests/pao.rs`'s bar. The worst PAO is an oxygen's 1s
+/// function, of norm 1.5e-3 before it is scaled to 1, and its rounding is
+/// scaled with it.
+const PROJECTION_BAR: f64 = 1e-10;
 
 /// Paper I's recovery at its defaults: at least 99.9% ...
 const RECOVERY_FLOOR: f64 = 0.999;
@@ -151,19 +165,30 @@ fn separated_dimer_drops_every_intermolecular_pair() {
     assert!(error < EQUALITY_BAR, "|Δ| {error:e}, bar {EQUALITY_BAR:e}");
 }
 
+/// Every stage past the orbitals, in [`dlpno_mp2`]'s order.
+fn composed(orbitals: &Orbitals, thresholds: &Thresholds) -> Energy {
+    let pair_list = energy::pairs(orbitals, thresholds).unwrap();
+    let domains = energy::domains(orbitals, &pair_list.map, thresholds);
+    let transformed = energy::half_transform(orbitals, &domains);
+    let states = energy::pair_states(orbitals, &domains, &transformed, thresholds).unwrap();
+    let equations = energy::equations(orbitals, &domains, &states, thresholds);
+    let solution = residual::solve(&equations, &Solver::default()).unwrap();
+    energy::assemble(
+        orbitals,
+        &pair_list,
+        &transformed,
+        &states,
+        &equations,
+        &solution,
+    )
+}
+
 #[test]
 fn the_stages_compose_to_the_pipeline() {
     let molecule = molecules::load("h2o_dimer").unwrap();
     let thresholds = Thresholds::default();
     let whole = dlpno_mp2(&molecule, &thresholds).unwrap();
 
-    let orbitals = energy::orbitals(&molecule).unwrap();
-    let pair_list = energy::pairs(&orbitals, &thresholds).unwrap();
-    let domains = energy::domains(&orbitals, &pair_list.map, &thresholds);
-    let transformed = energy::half_transform(&orbitals, &domains);
-    let states = energy::pair_states(&orbitals, &domains, &transformed, &thresholds).unwrap();
-    let equations = energy::equations(&orbitals, &domains, &states, &thresholds);
-    let solution = residual::solve(&equations, &Solver::default()).unwrap();
     // Destructured, so a new field of Energy has to be compared here.
     let Energy {
         iterated,
@@ -178,14 +203,7 @@ fn the_stages_compose_to_the_pipeline() {
         dense_integrals,
         iterations,
         timings: _,
-    } = energy::assemble(
-        &orbitals,
-        &pair_list,
-        &transformed,
-        &states,
-        &equations,
-        &solution,
-    );
+    } = composed(&energy::orbitals(&molecule).unwrap(), &thresholds);
     assert_eq!(iterated.to_bits(), whole.iterated.to_bits());
     assert_eq!(delta_e_pno.to_bits(), whole.delta_e_pno.to_bits());
     assert_eq!(delta_e_dip.to_bits(), whole.delta_e_dip.to_bits());
@@ -197,4 +215,87 @@ fn the_stages_compose_to_the_pipeline() {
     assert_eq!(integrals, whole.integrals);
     assert_eq!(dense_integrals, whole.dense_integrals);
     assert_eq!(iterations, whole.iterations);
+}
+
+/// `molecule`'s DF-RHF, [`dlpno_mp2`]'s own, and the AO Fock matrix its SCF
+/// converged.
+fn reference_and_fock(molecule: &TestMolecule) -> (Golden, Vec<f64>) {
+    let (basis, aux) = (molecule.basis().unwrap(), molecule.aux_basis().unwrap());
+    let core = core_hamiltonian(&basis, &molecule.molecule);
+    let options = Options::default();
+    let scf = rhf(&molecule.molecule, &basis, &aux, &core, None, &options).unwrap();
+    (molecule.computed().unwrap(), scf.fock)
+}
+
+#[test]
+fn the_rhfs_own_orbitals_and_fock_give_the_pipelines_energy() {
+    for name in ["h2o_dimer", "butane"] {
+        let molecule = molecules::load(name).unwrap();
+        let (g, f_ao) = reference_and_fock(&molecule);
+        let orbitals =
+            Orbitals::from_reference(&molecule, g.clone(), g.valence(), g.occupied(), &f_ao)
+                .unwrap();
+        for thresholds in [Thresholds::zero(), Thresholds::default()] {
+            let whole = dlpno_mp2(&molecule, &thresholds).unwrap();
+            let e = composed(&orbitals, &thresholds);
+            assert_eq!(e.pairs_kept(), whole.pairs_kept(), "{name}");
+            let error = (e.correlation() - whole.correlation()).abs();
+            eprintln!("{name}: from_reference |Δ| {error:.1e}");
+            assert!(
+                error <= SAME_ORBITALS_BAR,
+                "{name}: |Δ| {error:e}, bar {SAME_ORBITALS_BAR:e}"
+            );
+        }
+    }
+}
+
+/// The canonical energy is a sum over pairs of canonical orbitals, `D` of
+/// the diagonal ones and `O` of the others. Without orbital k it loses k's
+/// pairs, so over the n choices of k the energies without k sum to
+/// `(n − 1) D + (n − 2) O`, and those of k alone to `D`: the difference is
+/// `(n − 2) E`. At zero thresholds local MP2 is the canonical one over any
+/// localized set, as long as the PAOs are projected off the rest too.
+#[test]
+fn an_orbital_not_localized_is_in_no_pair_and_no_pao() {
+    let zero = Thresholds::zero();
+    let molecule = molecules::load("h2o").unwrap();
+    let (g, f_ao) = reference_and_fock(&molecule);
+    let (nao, n) = (g.nao, g.n_valence());
+    let internal = g.occupied();
+    let sc = matmul(
+        &g.s,
+        (nao, nao),
+        false,
+        internal,
+        (nao, g.n_occupied),
+        false,
+    );
+    let energy = |c_local: &[f64]| {
+        let orbitals =
+            Orbitals::from_reference(&molecule, g.clone(), c_local, internal, &f_ao).unwrap();
+        assert_eq!(orbitals.n_lmo(), c_local.len() / nao);
+        let paos = &orbitals.paos.coefficients;
+        let left = matmul(&sc, (nao, g.n_occupied), true, paos, (nao, nao), false)
+            .iter()
+            .fold(0.0_f64, |m, x| m.max(x.abs()));
+        assert!(
+            left <= PROJECTION_BAR,
+            "a PAO overlaps an internal {left:e}"
+        );
+        composed(&orbitals, &zero).correlation()
+    };
+    let sum: f64 = (0..n)
+        .map(|k| {
+            let (before, rest) = g.valence().split_at(nao * k);
+            let (alone, after) = rest.split_at(nao);
+            energy(&[before, after].concat()) - energy(alone)
+        })
+        .sum();
+    let whole = dlpno_mp2(&molecule, &zero).unwrap().correlation();
+    let error = (sum / (n - 2) as f64 - whole).abs();
+    eprintln!("h2o, each valence orbital active in turn: |Δ| {error:.1e}");
+    assert!(
+        error <= SAME_ORBITALS_BAR,
+        "|Δ| {error:e}, bar {SAME_ORBITALS_BAR:e}"
+    );
 }

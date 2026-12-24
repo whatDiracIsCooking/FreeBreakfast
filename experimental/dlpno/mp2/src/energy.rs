@@ -6,7 +6,8 @@
 //!
 //! 1. [`orbitals()`]: C and ε from the molecule's own DF-RHF
 //!    ([`TestMolecule::computed`]); [`localize()`] the valence orbitals (the
-//!    LMOs, their centroids and `F_ij`);
+//!    LMOs, their centroids and `F_ij`). [`Orbitals::from_reference`] takes
+//!    any reference's orbitals and AO Fock matrix instead (#6311);
 //! 2. and, in the same stage, [`Paos::new`], the redundant PAOs; [`doi()`]
 //!    `DOI(i, μ̃)` and `DOI(i, j)` on [`doi::grid`]; the Coulomb metric;
 //! 3. [`pairs`]: [`prescreen`]'s pair list and `ΔE_DIP`;
@@ -26,7 +27,9 @@
 
 use std::time::{Duration, Instant};
 
+use contracts::debug_requires;
 use fb_basis::BasisSet;
+use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use rayon::prelude::*;
 
@@ -35,7 +38,9 @@ use crate::domains::{Domains, Inputs};
 use crate::eri3::Eri3;
 use crate::linalg::matmul;
 use crate::local_fit::{self, exchange_block};
-use crate::localize::{self, Localized, charge_center, dipole_integrals, localize};
+use crate::localize::{
+    self, Localized, charge_center, dipole_integrals, localize, localize_from_fock,
+};
 use crate::molecules::{Golden, TestMolecule};
 use crate::pao::{self, Domain, Paos};
 use crate::pno;
@@ -147,7 +152,10 @@ impl Energy {
 /// Column-major arrays; occupied indices run over the valence LMOs.
 #[derive(Clone, Debug)]
 pub struct Orbitals {
-    /// The reference, computed: C, ε, S and the counts.
+    /// The reference: [`orbitals()`]' DF-RHF, or [`Orbitals::from_reference`]'s
+    /// argument. Every later stage reads its `nao` and `s` alone: its
+    /// closed-shell counts, C and ε do not describe a reference with active
+    /// orbitals, whose LMOs [`Orbitals::n_lmo`] counts.
     pub reference: Golden,
     /// The orbital basis, placed.
     pub basis: BasisSet,
@@ -177,7 +185,103 @@ pub struct Orbitals {
 }
 
 impl Orbitals {
-    /// The valence LMOs.
+    /// Steps 1 and 2 from any reference's orbitals: `c_local` (`nao × n`)
+    /// are localized, by [`localize_from_fock`]; the PAOs are projected
+    /// against `c_internal` ([`Paos::from_fock`]), which is every orbital
+    /// that is not virtual, in any order: the frozen core, `c_local` and
+    /// anything else occupied, a CASSCF's active orbitals among them, which
+    /// are not localized. `f_ao` is the symmetric AO Fock matrix, hartree,
+    /// that `F_ij` and `F̃` are made from; no orbital need diagonalize it.
+    /// Of `reference` only `nao` and `s` are read, here and by every later
+    /// stage. [`Timings::scf`] is zero.
+    ///
+    /// # Errors
+    ///
+    /// As [`orbitals()`]', but the SCF's.
+    #[debug_requires(eq!(reference.s.len(), reference.nao * reference.nao), "s is nao × nao")]
+    #[debug_requires(eq!(f_ao.len(), reference.nao * reference.nao), "f_ao is nao × nao")]
+    #[debug_requires(eq!(c_local.len() % reference.nao, 0), "c_local is nao × n")]
+    #[debug_requires(eq!(c_internal.len() % reference.nao, 0), "c_internal is nao × n_internal")]
+    #[debug_requires(spans(&reference, c_internal, c_internal), "c_internal is orthonormal in s")]
+    #[debug_requires(
+        spans(&reference, c_internal, c_local),
+        "c_local is orthonormal in s and within c_internal's span"
+    )]
+    pub fn from_reference(
+        molecule: &TestMolecule,
+        reference: Golden,
+        c_local: &[f64],
+        c_internal: &[f64],
+        f_ao: &[f64],
+    ) -> Result<Orbitals> {
+        Orbitals::build(
+            molecule,
+            reference,
+            Duration::ZERO,
+            |reference, dipoles, origin| {
+                let options = localize::Options::default();
+                localize_from_fock(dipoles, reference.nao, c_local, f_ao, origin, &options)
+            },
+            |reference, atoms| Paos::from_fock(&reference.s, c_internal, f_ao, atoms),
+        )
+    }
+
+    /// Steps 1 and 2 past the reference, which took `scf`: the LMOs of
+    /// `localized(reference, dipoles, origin)`, the PAOs of
+    /// `projected(reference, ao_atoms)`, and what is made of the two.
+    fn build(
+        molecule: &TestMolecule,
+        reference: Golden,
+        scf: Duration,
+        localized: impl FnOnce(&Golden, &[f64], [f64; 3]) -> Result<Localized>,
+        projected: impl FnOnce(&Golden, Vec<usize>) -> Result<Paos>,
+    ) -> Result<Orbitals> {
+        let mut timings = Timings {
+            scf,
+            ..Timings::default()
+        };
+        let mut clock = Clock::start();
+
+        // 1. The LMOs.
+        let basis = molecule.basis()?;
+        let aux = molecule.aux_basis()?;
+        let origin = charge_center(&molecule.molecule);
+        let dipoles = dipole_integrals(&basis, origin);
+        let lmos = localized(&reference, &dipoles, origin)?;
+        let n = lmos.n;
+        let fock_diagonal: Vec<f64> = (0..n).map(|i| lmos.fock[i + i * n]).collect();
+        timings.localize = clock.lap();
+
+        // 2. The PAOs and the differential overlaps.
+        let ao_atoms = pao::ao_atoms(&basis);
+        let aux_atoms = pao::ao_atoms(&aux);
+        let paos = projected(&reference, ao_atoms.clone())?;
+        timings.pao = clock.lap();
+        let grid = doi::grid(&molecule.molecule)?;
+        let overlaps = |x: &[f64]| doi(&basis, &grid.points, &grid.weights, x, &lmos.coefficients);
+        let doi_pao = overlaps(&paos.coefficients);
+        let doi_lmo = overlaps(&lmos.coefficients);
+        timings.doi = clock.lap();
+        let metric = fb_integrals_host::df_metric::metric(&aux);
+        timings.transform = clock.lap();
+        Ok(Orbitals {
+            reference,
+            basis,
+            aux,
+            dipoles,
+            lmos,
+            fock_diagonal,
+            paos,
+            doi_pao,
+            doi_lmo,
+            metric,
+            ao_atoms,
+            aux_atoms,
+            timings,
+        })
+    }
+
+    /// The LMOs.
     #[must_use]
     pub fn n_lmo(&self) -> usize {
         self.lmos.n
@@ -212,69 +316,57 @@ impl Clock {
     }
 }
 
+/// `c` is orthonormal in `reference.s` and in the span of the orthonormal
+/// `internal`, each to 1e-8: `Mᵀ M = 1`, `M = internalᵀ S c`. Asked of
+/// `internal` itself, `M` is its Gram matrix, so it is orthonormal.
+fn spans(reference: &Golden, internal: &[f64], c: &[f64]) -> bool {
+    let nao = reference.nao;
+    let (m, n) = (internal.len() / nao, c.len() / nao);
+    let sc = matmul(&reference.s, (nao, nao), false, c, (nao, n), false);
+    let overlap = matmul(internal, (nao, m), true, &sc, (nao, n), false);
+    matmul(&overlap, (m, n), true, &overlap, (m, n), false)
+        .iter()
+        .enumerate()
+        .all(|(at, x)| (x - f64::from(at % (n + 1) == 0)).abs() <= 1e-8)
+}
+
 /// Steps 1 and 2: `molecule`'s DF-RHF reference, its Foster–Boys LMOs, the
-/// PAOs, both differential overlap matrices and the Coulomb metric.
+/// PAOs, both differential overlap matrices and the Coulomb metric. `F_ij`
+/// and `F̃` are made from the canonical orbitals and energies, not from an
+/// AO Fock matrix as [`Orbitals::from_reference`]'s, which differs in the
+/// last bits (`notes/energy.md`, "Any reference").
 ///
 /// # Errors
 ///
 /// A basis that cannot be read, the SCF or Foster–Boys not converging, a PAO
 /// with no norm, a grid that cannot be built.
 pub fn orbitals(molecule: &TestMolecule) -> Result<Orbitals> {
-    let mut timings = Timings::default();
     let mut clock = Clock::start();
-
-    // 1. The reference and the LMOs.
     let reference = molecule.computed()?;
-    timings.scf = clock.lap();
-    let basis = molecule.basis()?;
-    let aux = molecule.aux_basis()?;
-    let n = reference.n_valence();
-    let origin = charge_center(&molecule.molecule);
-    let dipoles = dipole_integrals(&basis, origin);
-    let lmos = localize(
-        &dipoles,
-        reference.nao,
-        reference.valence(),
-        reference.valence_energies(),
-        origin,
-        &localize::Options::default(),
-    )?;
-    let fock_diagonal: Vec<f64> = (0..n).map(|i| lmos.fock[i + i * n]).collect();
-    timings.localize = clock.lap();
-
-    // 2. The PAOs and the differential overlaps.
-    let ao_atoms = pao::ao_atoms(&basis);
-    let aux_atoms = pao::ao_atoms(&aux);
-    let paos = Paos::new(
-        &reference.s,
-        &reference.c,
-        &reference.mo_energy,
-        reference.n_occupied,
-        ao_atoms.clone(),
-    )?;
-    timings.pao = clock.lap();
-    let grid = doi::grid(&molecule.molecule)?;
-    let overlaps = |x: &[f64]| doi(&basis, &grid.points, &grid.weights, x, &lmos.coefficients);
-    let doi_pao = overlaps(&paos.coefficients);
-    let doi_lmo = overlaps(&lmos.coefficients);
-    timings.doi = clock.lap();
-    let metric = fb_integrals_host::df_metric::metric(&aux);
-    timings.transform = clock.lap();
-    Ok(Orbitals {
+    Orbitals::build(
+        molecule,
         reference,
-        basis,
-        aux,
-        dipoles,
-        lmos,
-        fock_diagonal,
-        paos,
-        doi_pao,
-        doi_lmo,
-        metric,
-        ao_atoms,
-        aux_atoms,
-        timings,
-    })
+        clock.lap(),
+        |reference, dipoles, origin| {
+            localize(
+                dipoles,
+                reference.nao,
+                reference.valence(),
+                reference.valence_energies(),
+                origin,
+                &localize::Options::default(),
+            )
+        },
+        |reference, atoms| {
+            Paos::new(
+                &reference.s,
+                &reference.c,
+                &reference.mo_energy,
+                reference.n_occupied,
+                atoms,
+            )
+        },
+    )
 }
 
 /// Step 3: the pair list `L(i→j)` at `thresholds` and `ΔE_DIP`, the dropped
