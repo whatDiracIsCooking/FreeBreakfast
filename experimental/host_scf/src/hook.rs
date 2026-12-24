@@ -49,16 +49,44 @@
 //! - A fixed term added to `core` has the same derivative, passed the same
 //!   way: `rhf_gradient` differentiates `T + V` alone.
 //!   [`embedding_gradient`] is [`Embedding`]'s.
+//!
+//! **The Hessian's terms.** [`crate::rhf_hessian::rhf_hessian`] takes the
+//! same caller's [`HessianHook`], three parts of one energy:
+//!
+//! - [`HessianTerm::second`], `∂²E_term/∂R∂R'` **at the converged `D` held
+//!   fixed**, everything of the term that moves with the nuclei moving
+//!   twice, and nothing of `∂D/∂R`. The Hessian adds it as it stands. It is
+//!   the derivative of the [`GradientHook`]'s number at a fixed `D`.
+//! - [`HessianTerm::potentials`], `∂V/∂R_x` at that `D` held fixed, a
+//!   symmetric matrix per nuclear coordinate. It is added to the Fock
+//!   matrix's derivative, so it reaches the right-hand sides and the
+//!   response part. With `V = ∂E_term/∂D` it is also `∂/∂D` of the
+//!   gradient's number, by which the two orders check each other.
+//! - [`HessianHook::kernel`], the linear response `δD -> δF` at that `D`,
+//!   [`crate::cphf`]'s [`Kernel`]: `V`'s derivative by `D` with the nuclei
+//!   held. `None` says that `V` does not depend on `D`, as a fixed field's
+//!   does not; it is never a default, since a term that has a kernel and
+//!   names none gives a wrong response that nothing here can detect.
+//!
+//! The `½` and the stationarity are the callee's again: each part is of the
+//! energy that the [`Hook`] returned, and a term with variables of its own
+//! that are not stationary owes their response in all three. The SCF's part
+//! is right as in the gradient, `W` and the orbital energies being of the
+//! full `F`. [`embedding_hessian`] is [`Embedding`]'s, with no kernel;
+//! [`quadratic`] in an `M` that does not move has zeros and the kernel
+//! `δD -> λ M δD M`.
 
 use contracts::debug_requires;
 use faer::MatRef;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::eq;
+use fb_integrals_host::one_electron_derivative::potential_en_derivative_into;
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges, potential_en};
-
 use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
+use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
+use crate::cphf::Kernel;
 use crate::linalg::unpack_lower;
 
 /// A caller's term: from the turn's `D`, its Fock contribution `V[D]`
@@ -70,6 +98,27 @@ pub type Hook<'a> = dyn FnMut(&[f64]) -> (Vec<f64>, f64) + 'a;
 /// that `D` held fixed, `3 natoms` values; the module's documentation ("The
 /// gradient's term") is the contract.
 pub type GradientHook<'a> = dyn FnMut(&[f64]) -> Vec<f64> + 'a;
+
+/// The term's parts of the Hessian at the converged `D` held fixed; the
+/// module's documentation ("The Hessian's terms") is the contract.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HessianTerm {
+    /// `∂²E_term/∂R∂R'`, `3N × 3N` at `(3 A + i) * 3N + 3 B + j`, symmetric.
+    pub second: Vec<f64>,
+    /// `∂V/∂R_x` for each `x = 3 A + k` in order, `3N` matrices, each
+    /// column-major `nao × nao`, symmetric.
+    pub potentials: Vec<Vec<f64>>,
+}
+
+/// The term in the Hessian: its two parts at a fixed `D` and its response;
+/// the module's documentation ("The Hessian's terms") is the contract.
+pub struct HessianHook<'a> {
+    /// Called once, with the converged `D`.
+    pub term: &'a mut (dyn FnMut(&[f64]) -> HessianTerm + 'a),
+    /// The term's linear response at that `D`, `None` for a `V` that does
+    /// not depend on it.
+    pub kernel: Option<&'a mut Kernel<'a>>,
+}
 
 /// A density-independent term as a hook: `V` is `matrix` (column-major
 /// `nao × nao`, symmetric) at every `D`, its energy `tr(D V) + constant`.
@@ -131,10 +180,9 @@ impl Embedding {
 /// by each nucleus's position, `3 natoms` values, `basis` moving with the
 /// nuclei and the charges held where they are.
 ///
-/// `V`'s is `fb_integrals_host::potential_en_gradient`, whose charges are its
-/// basis's atoms: it is given the charges as further atoms with no shells
-/// beside the molecule's own at charge zero, and what it returns on them,
-/// the force on the charges, is dropped.
+/// `V`'s is `fb_integrals_host::potential_en_gradient` over the charges as
+/// atoms with no shells; what it returns on them, the force on the charges,
+/// is dropped.
 #[debug_requires(eq!(basis.natoms(), molecule.natoms()), "basis is placed on the molecule")]
 #[debug_requires(eq!(d.len(), (basis.nao_sphe() as usize).pow(2)), "d is nao × nao")]
 #[must_use]
@@ -145,14 +193,7 @@ pub fn embedding_gradient(
     d: &[f64],
 ) -> Vec<f64> {
     let nuclei = point_charges(molecule);
-    let shells = basis.shells().to_vec();
-    let mut offsets: Vec<u32> = (0..basis.natoms())
-        .map(|a| basis.atom_shell_offset(a))
-        .collect();
-    offsets.resize(nuclei.len() + charges.len() + 1, basis.nshells());
-    let widened = BasisSet::with_atoms(shells, offsets, "");
-    let silent = nuclei.iter().map(|z| PointCharge { charge: 0.0, ..*z });
-    let sources: Vec<PointCharge> = silent.chain(charges.iter().copied()).collect();
+    let (widened, sources) = with_charges_as_atoms(basis, &nuclei, charges);
     let mut out = potential_en_gradient(&widened, &sources, d);
     out.truncate(3 * nuclei.len());
     for (out, z) in out.as_chunks_mut::<3>().0.iter_mut().zip(&nuclei) {
@@ -165,6 +206,73 @@ pub fn embedding_gradient(
         }
     }
     out
+}
+
+/// [`Embedding`]'s [`HessianTerm`] at the density `d` (column-major
+/// `nao × nao`): the second derivative of `tr(D V) + Σ_A Σ_i Z_A q_i /
+/// |R_A − r_i|` by the nuclei's positions and `V`'s first ones, `basis`
+/// moving with the nuclei and the charges held where they are. The field
+/// does not depend on `D`, so its [`HessianHook`] has no kernel.
+#[debug_requires(eq!(basis.natoms(), molecule.natoms()), "basis is placed on the molecule")]
+#[debug_requires(eq!(d.len(), (basis.nao_sphe() as usize).pow(2)), "d is nao × nao")]
+#[must_use]
+pub fn embedding_hessian(
+    basis: &BasisSet,
+    molecule: &Molecule,
+    charges: &[PointCharge],
+    d: &[f64],
+) -> HessianTerm {
+    let nuclei = point_charges(molecule);
+    let (widened, sources) = with_charges_as_atoms(basis, &nuclei, charges);
+    let n3 = 3 * nuclei.len();
+    // The nuclei's rows and columns of the widened set's matrix.
+    let all = potential_en_hessian(&widened, &sources, d);
+    let mut second: Vec<f64> = all
+        .chunks_exact(3 * sources.len())
+        .take(n3)
+        .flat_map(|row| row[..n3].iter().copied())
+        .collect();
+    for (a, z) in nuclei.iter().enumerate() {
+        for q in charges {
+            let r = [0, 1, 2].map(|k| z.position[k] - q.position[k]);
+            let square = r.iter().map(|x| x * x).sum::<f64>();
+            let scale = z.charge * q.charge / (square * square.sqrt());
+            for i in 0..3 {
+                for j in 0..3 {
+                    let one = if i == j { 1.0 } else { 0.0 };
+                    second[(3 * a + i) * n3 + 3 * a + j] +=
+                        scale * (3.0 * r[i] * r[j] / square - one);
+                }
+            }
+        }
+    }
+    let mut potentials = vec![0.0; n3 * d.len()];
+    potential_en_derivative_into(&widened, &sources, 0..nuclei.len(), &mut potentials);
+    HessianTerm {
+        second,
+        potentials: potentials
+            .chunks_exact(d.len())
+            .map(<[f64]>::to_vec)
+            .collect(),
+    }
+}
+
+/// `basis` with each of `charges` a further atom that has no shells, and
+/// the potential's sources over those atoms, `nuclei` silent at charge 0:
+/// `fb_integrals_host`'s derivatives of the potential take one charge per
+/// atom of the set.
+fn with_charges_as_atoms(
+    basis: &BasisSet,
+    nuclei: &[PointCharge],
+    charges: &[PointCharge],
+) -> (BasisSet, Vec<PointCharge>) {
+    let mut offsets: Vec<u32> = (0..basis.natoms())
+        .map(|a| basis.atom_shell_offset(a))
+        .collect();
+    offsets.resize(nuclei.len() + charges.len() + 1, basis.nshells());
+    let widened = BasisSet::with_atoms(basis.shells().to_vec(), offsets, "");
+    let silent = nuclei.iter().map(|z| PointCharge { charge: 0.0, ..*z });
+    (widened, silent.chain(charges.iter().copied()).collect())
 }
 
 /// The issue's density-dependent toy, `V = λ S D S` and

@@ -54,11 +54,15 @@
 //! symmetrized: `(R, Q)` contracts coordinate `R`'s integrals with `Q`'s
 //! response, so its asymmetry is the equations' residual.
 //!
-//! **A term the SCF ran with in a hook is not here**, and an [`Scf`] does
-//! not record that it had one: the Hessian of such an SCF lacks the term's
-//! second derivative, its Fock matrix's and its kernel's part of the
-//! response, and is wrong without a sign of it. The same holds for an SCF
-//! on another `core` than [`crate::rhf::core_hamiltonian`]'s.
+//! **A caller's term** `E_term[D]` of the SCF ([`crate::hook`], "The
+//! Hessian's terms") is a further part of `E₂`: its second derivative at
+//! fixed `D` joins the first line, its `∂V/∂R` joins `F^R`, and its kernel
+//! `k` joins `G` wherever `G` meets a change of the density, in `H`, in
+//! `G[∂D_oo]` and in `∂F`. An [`Scf`] does not record that it ran with a
+//! hook, so nothing here can tell that one is missing: without it the
+//! Hessian is wrong with no sign of it. The same holds for an SCF on
+//! another `core` than [`crate::rhf::core_hamiltonian`]'s, whose fixed term
+//! is passed the same way.
 
 use contracts::debug_requires;
 use faer::{Mat, MatRef};
@@ -74,7 +78,8 @@ use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
-use crate::cphf::{self, solve_right_hand_sides};
+use crate::cphf::{self, Kernel, solve_right_hand_sides};
+use crate::hook::HessianHook;
 use crate::jk_derivative::JkDerivative;
 use crate::rhf::{Scf, to_vec, two_electron, view};
 use crate::rhf_gradient::energy_weighted;
@@ -91,6 +96,9 @@ pub struct NuclearHessian {
     /// potential and overlap), nuclear repulsion, Coulomb, exchange and
     /// response, each signed as it adds.
     pub terms: [Vec<f64>; 5],
+    /// The caller's term's second derivative at fixed density, if a hook was
+    /// given; in `total` too. Its part of the response is in `terms`.
+    pub hook: Option<Vec<f64>>,
     /// The orbital Hessian's products each coordinate's equations took.
     pub iterations: Vec<usize>,
 }
@@ -99,6 +107,15 @@ pub struct NuclearHessian {
 /// `basis` and `aux`, at the exchange fraction `scf` converged with, the
 /// response solved to `options`. Its error is first order in the SCF's and
 /// in the response's residual.
+///
+/// `hook` is the term the SCF ran with beside `core_hamiltonian`, called once
+/// with the converged density ([`crate::hook`]'s contract), `None` if
+/// nothing.
+///
+/// # Panics
+///
+/// If `hook`'s term is not `3N × 3N` with `3N` matrices `nao × nao`, or its
+/// kernel returns another size than `nao × nao`.
 ///
 /// # Errors
 ///
@@ -113,6 +130,7 @@ pub fn rhf_hessian(
     basis: &BasisSet,
     aux: &BasisSet,
     scf: &Scf,
+    hook: Option<HessianHook<'_>>,
     options: &cphf::Options,
 ) -> Result<NuclearHessian> {
     let n3 = 3 * molecule.natoms() as usize;
@@ -125,8 +143,17 @@ pub fn rhf_hessian(
         tv.zip(&s).map(|((t, v), s)| t + v - s).collect()
     };
     let two = two_electron_hessian(basis, aux, &scf.fit, &scf.density, scf.exchange);
-    let first = FirstDerivatives::new(molecule, basis, aux, scf);
-    let (response, iterations) = first.response(scf, options)?;
+    let mut first = FirstDerivatives::new(molecule, basis, aux, scf);
+    let (second, kernel) = match hook {
+        Some(HessianHook { term, kernel }) => {
+            let term = term(&scf.density);
+            assert_eq!(term.second.len(), n3 * n3, "the hook's term is 3N × 3N");
+            first.add_potentials(&term.potentials);
+            (Some(term.second), kernel)
+        }
+        None => (None, None),
+    };
+    let (response, iterations) = first.response(scf, kernel, options)?;
     let terms = [
         one_electron,
         nuclear_repulsion_hessian(molecule),
@@ -135,11 +162,12 @@ pub fn rhf_hessian(
         response,
     ];
     let total = (0..n3 * n3)
-        .map(|at| terms.iter().map(|t| t[at]).sum())
+        .map(|at| terms.iter().chain(&second).map(|t| t[at]).sum())
         .collect();
     Ok(NuclearHessian {
         total,
         terms,
+        hook: second,
         iterations,
     })
 }
@@ -179,12 +207,37 @@ impl FirstDerivatives {
         }
     }
 
-    /// The response part, `3N × 3N`, and the products each coordinate took.
-    fn response(&self, scf: &Scf, options: &cphf::Options) -> Result<(Vec<f64>, Vec<usize>)> {
+    /// Adds a caller's `∂V/∂R` to `F^R`.
+    fn add_potentials(&mut self, potentials: &[Vec<f64>]) {
+        let matrices = self.fock.chunks_exact_mut(self.size);
+        assert_eq!(potentials.len(), matrices.len(), "one ∂V/∂R a coordinate");
+        for (f, v) in matrices.zip(potentials) {
+            assert_eq!(v.len(), f.len(), "the hook's ∂V/∂R is nao × nao");
+            add(f, v);
+        }
+    }
+
+    /// The response part, `3N × 3N`, with the caller's `kernel`, and the
+    /// products each coordinate took.
+    fn response(
+        &self,
+        scf: &Scf,
+        mut kernel: Option<&mut Kernel<'_>>,
+        options: &cphf::Options,
+    ) -> Result<(Vec<f64>, Vec<usize>)> {
         let (nao, nmo, nocc) = (self.size.isqrt(), scf.nmo(), scf.occupied);
         let c = view(&scf.c, nao, nmo);
         let (occupied, virtual_) = (c.subcols(0, nocc), c.subcols(nocc, nmo - nocc));
-        let g = |d: &[f64]| two_electron(&scf.fit, d, scf.exchange).0;
+        // `(G + k)[δD]`.
+        let g = |d: &[f64], kernel: &mut Option<&mut Kernel<'_>>| {
+            let mut f = two_electron(&scf.fit, d, scf.exchange).0;
+            if let Some(kernel) = kernel.as_mut() {
+                let response = kernel(d);
+                assert_eq!(response.len(), f.len(), "the kernel's matrix is nao × nao");
+                add(&mut f, &response);
+            }
+            f
+        };
 
         let coordinates = || {
             let overlaps = self.overlap.chunks_exact(self.size);
@@ -196,7 +249,7 @@ impl FirstDerivatives {
             let s_occupied = square(s) * occupied;
             let s_oo = occupied.transpose() * &s_occupied;
             let d_oo = to_vec((occupied * s_oo * occupied.transpose() * -2.0).as_ref());
-            let mut df = g(&d_oo);
+            let mut df = g(&d_oo, &mut kernel);
             add(&mut df, f);
             let by_fock = virtual_.transpose() * square(&df) * occupied;
             let by_overlap = virtual_.transpose() * s_occupied;
@@ -207,7 +260,7 @@ impl FirstDerivatives {
             occupied_parts.push(d_oo);
         }
         let right: Vec<&[f64]> = right.iter().map(Vec::as_slice).collect();
-        let solved = solve_right_hand_sides(scf, &right, None, options)?;
+        let solved = solve_right_hand_sides(scf, &right, kernel.as_deref_mut(), options)?;
 
         // Column Q of the matrix: every R's integrals with Q's response.
         let n3 = right.len();
@@ -216,7 +269,7 @@ impl FirstDerivatives {
         for (q, ((d_oo, d_ov), (_, f))) in responses.zip(coordinates()).enumerate() {
             let mut dd = d_oo.clone();
             add(&mut dd, d_ov);
-            let mut df = g(&dd);
+            let mut df = g(&dd, &mut kernel);
             add(&mut df, f);
             let dw = weighted_response(
                 square(&scf.density),
