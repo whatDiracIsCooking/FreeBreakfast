@@ -910,6 +910,68 @@ fn a_grant_cut_below_the_last_rank_keeps_the_core_rows_whole() {
     );
 }
 
+/// One step claims Λ's core rows, B in the MO basis's corners, B whole
+/// and Λ's other rows on gpu 0, beside `eri`'s rows: budgeted in either
+/// order, each is granted in its rank, B's units make no element of the
+/// step's resident heap buffer resident, and a short grant keeps B's
+/// corners first, B_cv's rows before B_vc's, granting B whole and Λ's
+/// other rows nothing though their bytes would fit.
+#[test]
+fn b_mo_claims_are_granted_in_their_ranks_and_a_short_grant_keeps_the_corners() {
+    const ROW: usize = 100;
+    let unit = MIB as usize;
+    let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
+    let plan = |left: u64, eri_first: bool| {
+        let ledger = ledger(workspace + left, ROOMY);
+        let eri = || (ledger.budget("eri")).claim(0, Rank::EriRows, 0, vec![(unit, 0); 2]);
+        let response = || {
+            let a = ledger.budget("nevpt2_response");
+            // B_cv's two rows of 2 MiB, then B_vc's three of a MiB; B
+            // whole one unit; Λ's rows a MiB each.
+            let corners = [[(2 * unit, 0); 2].as_slice(), &[(unit, 0); 3]].concat();
+            let claims = [
+                a.claim(0, Rank::LambdaRest, 2 * ROW, vec![(unit, ROW); 2]),
+                a.claim(0, Rank::BMoCorners, 0, corners),
+                a.claim(0, Rank::BMoWhole, 0, vec![(8 * unit, 0)]),
+                a.claim(0, Rank::LambdaCore, 0, vec![(unit, ROW); 2]),
+            ];
+            (claims, a.heap_resident::<f64>(4 * ROW, Resident::Direct))
+        };
+        let (rows, (claims, lambda)) = if eri_first {
+            let e = eri();
+            (e, response())
+        } else {
+            let r = response();
+            (eri(), r)
+        };
+        ledger
+            .finish(&["eri", "nevpt2_response"], &[vec![], vec![]])
+            .unwrap();
+        (
+            rows.units(),
+            claims.each_ref().map(Claim::units),
+            lambda.ranges().to_vec(),
+        )
+    };
+    for eri_first in [false, true] {
+        assert_eq!(
+            plan(21 * MIB, eri_first),
+            (2, [2, 5, 1, 2], vec![0..400]),
+            "every claim whole"
+        );
+        assert_eq!(
+            plan(18 * MIB, eri_first),
+            (2, [0, 5, 0, 2], vec![0..200]),
+            "the corners whole, then nothing though 7 MiB are left"
+        );
+        assert_eq!(
+            plan(9 * MIB, eri_first),
+            (2, [0, 3, 0, 2], vec![0..200]),
+            "B_cv's rows and one of B_vc's"
+        );
+    }
+}
+
 /// A [`Resident::ViaHost`] buffer's resident rows are released by its
 /// body, whether the step claims before or after it declares the buffer;
 /// the heap's sum, checked against the host cap, is the whole buffer, and the
