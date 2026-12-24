@@ -31,7 +31,7 @@
 //! - [`cas_parts`]: one root's CASSCF parts along (κ_nr, c), E_cas's k =
 //!   2, 1 and 0 and the Z terms, in the CASSCF cubic's global form.
 //! - [`one_root`]: the one-root body, by its sides.
-//! - [`qd_body`]: the QD body at a fixed symmetric W, by its sides.
+//! - [`qd_body`]: a QD state's body at one symmetric W, by its sides.
 //! - [`response`]: `nevpt2_cubic_response`'s body, b^A, the multiplier
 //!   responses along the Hessian's kept tangents and the parts past k = 3
 //!   over [`one_root`].
