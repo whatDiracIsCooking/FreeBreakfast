@@ -7,8 +7,9 @@ the X2C-AMFI blocks that screen its spin-orbit part.
 ## What was built
 
 - `spinor_dlu_parts(stamp, molecule, c, model) -> SpinorDlu`: per element one
-  `spinor_x2c::decouple` of the one-atom molecule; `X` and `R` put together
-  over the molecule's uncontracted set, the molecule's integrals, and `h` by
+  `spinor_x2c::decouple` of the one-atom molecule, the atom at the origin, so
+  `X_A` and `R_A` are the same bits at every geometry (#6176); `X` and `R` put
+  together over the molecule's uncontracted set, the molecule's integrals, and `h` by
   `spinor_x2c::transformed`. The `Uncontraction`, integrals, `X` and `R` stay
   on the struct for the gradient (#6176).
 - `SpinorDlu::core_hamiltonian()`: the bare `h`, contracted.
@@ -33,12 +34,12 @@ x2c-SVPall-2c.
 
 | Check | Bar | water | HBr | HI |
 |-------|-----|-------|-----|----|
-| `h` vs numpy | 1e-8 | 3.0e-15 | 6.2e-15 | 1.2e-12 |
-| screened `h` vs numpy | 1e-8 | | 6.2e-15 | |
+| `h` vs numpy | 1e-8 | 8.2e-15 | 7.0e-15 | 3.1e-12 |
+| screened `h` vs numpy | 1e-8 | | 7.0e-15 | |
 | the screening alone vs numpy, of its own largest (4.8e-2 hartree) | 1e-8 | | 1.1e-14 | |
-| `c × 100`: spin-dependent part vs `x2c_soc`'s DLU operator | `max T/c²` | 1.6e-7 (9.4e-5) | 1.1e-6 (5.1e-3) | 3.2e-6 (1.6e-2) |
-| `h` vs `h†`, bare and screened | 1e-12 | 5.4e-17 | 2.0e-16 | 9.6e-17 |
-| `h` vs `Θ h Θ⁻¹`, bare and screened | 1e-12 | 8.1e-17 | 4.6e-17 | 1.2e-16 |
+| `c × 100`: spin-dependent part vs `x2c_soc`'s DLU operator | `max T/c²` | 9.1e-8 (9.4e-5) | 1.1e-6 (5.1e-3) | 3.4e-6 (1.6e-2) |
+| `h` vs `h†`, bare and screened | 1e-12 | 3.4e-17 | 1.1e-16 | 2.3e-16 |
+| `h` vs `Θ h Θ⁻¹`, bare and screened | 1e-12 | 5.4e-17 | 4.6e-17 | 4.6e-16 |
 
 HI is checked bare only: its set has no baked stamp. For one atom (Br with a
 point and a Gaussian nucleus, I) `h` is `spinor_x2c`'s to the last bit, since
