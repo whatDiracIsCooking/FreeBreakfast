@@ -2,6 +2,7 @@
 //! functional reaches from outside, an LDA taken through the arms a GGA takes,
 //! its ∇ρ nonzero.
 
+use super::nuclear::form_gradient;
 use super::*;
 use crate::becke::Scheme;
 
@@ -50,6 +51,21 @@ fn apply2_at_zero_sigma_partials_is_the_lda_s() {
     let (x, y) = (symmetric(65561, nao), symmetric(65562, nao));
     let lda = KsKernel::new(&grid, &ao, &dm, LDA);
     let off = largest_difference(&as_gga(&lda, &dm).apply2(&x, &y), &lda.apply2(&x, &y));
+    println!("off {off:.1e}");
+    assert!(off <= BAR, "{off:e}");
+}
+
+#[test]
+fn gradient_at_zero_sigma_partials_is_the_lda_s() {
+    let (z, nuclei) = molecule("water");
+    let set = basis(&z, &nuclei);
+    let nao = Ao::new(&set).nao();
+    let grid = MolecularGrid::new(&z, &nuclei, 1, Scheme::Ssf).expect("the grid");
+    let dm = density_matrix(65610, nao);
+    let (x, y) = (symmetric(65611, nao), symmetric(65612, nao));
+    let [lda, gga] = [0, 1]
+        .map(|order| form_gradient(&grid, &set, [&dm, &x, &y], LDA, order).expect("a gradient"));
+    let off = largest_difference(&gga, &lda);
     println!("off {off:.1e}");
     assert!(off <= BAR, "{off:e}");
 }

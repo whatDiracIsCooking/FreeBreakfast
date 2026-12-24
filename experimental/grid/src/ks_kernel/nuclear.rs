@@ -15,20 +15,30 @@
 //! v_D = v3rho3 ρ_X ρ_Y,    v_X = v2rho2 ρ_Y,    v_Y = v2rho2 ρ_X.
 //! ```
 //!
+//! For a GGA q is a function of the three gradients too: with `vrho[Y]` and
+//! `u[Y]` the kernel's changes along Y ([`crate::ks_kernel`]) and `vrho[X, Y]`
+//! and `u[X, Y]` the second changes along both (`ks_kernel/second.rs`),
+//!
+//! ```text
+//! q  = vrho[Y] ρ_X + u[Y] · ∇ρ_X,
+//! dq = Σ_Z v_Z dρ_Z + u_Z · d∇ρ_Z,
+//! (v, u)_D = (vrho, u)[X, Y],    (v, u)_X = (vrho, u)[Y],    (v, u)_Y = (vrho, u)[X].
+//! ```
+//!
 //! Each density's part is [`crate::ks_gradient`]'s explicit and riding terms at
-//! its own matrix, with `v` for `vrho`; the weights' is
+//! its own matrix, with `v` for `vrho` and its `u`; the weights' is
 //! [`weight_term`](crate::response::weight_term)'s at `q_g`.
 
 use std::ops::Range;
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
-use super::GROUP;
+use super::{GROUP, Gga};
 use crate::ao::{Ao, components};
 use crate::ks::order;
-use crate::ks_density::{self, CHUNK};
+use crate::ks_density::{self, CHUNK, Density};
 use crate::ks_gradient::add_chunk;
 use crate::molecule::MolecularGrid;
 use crate::response::weight_term;
@@ -42,7 +52,7 @@ use crate::xc::Functional;
 ///
 /// # Errors
 ///
-/// `Unsupported` for a functional that is not an LDA; [`weight_term`]'s.
+/// [`weight_term`]'s.
 ///
 /// # Panics
 ///
@@ -56,11 +66,18 @@ pub fn gradient(
     x: &[f64],
     y: &[f64],
 ) -> Result<Vec<f64>> {
-    if order(functional) > 0 {
-        return Err(Error::unsupported(format!(
-            "fb_grid::ks_kernel::gradient takes an LDA, not {functional:?}"
-        )));
-    }
+    form_gradient(grid, basis, [dm, x, y], functional, order(functional))
+}
+
+/// [`gradient`] at `[dm, x, y]`, through the terms a density of derivative
+/// order `order` has: `functional`'s own, or 1 for an LDA through a GGA's.
+pub(super) fn form_gradient(
+    grid: &MolecularGrid,
+    basis: &BasisSet,
+    matrices: [&[f64]; 3],
+    functional: Functional,
+    order: usize,
+) -> Result<Vec<f64>> {
     let natm = grid.nuclei.len();
     assert_eq!(
         basis.natoms() as usize,
@@ -69,7 +86,6 @@ pub fn gradient(
     );
     let ao = Ao::new(basis);
     let nao = ao.nao();
-    let matrices = [dm, x, y];
     for d in matrices {
         assert_eq!(d.len(), nao * nao, "a matrix is nao × nao");
     }
@@ -79,7 +95,6 @@ pub fn gradient(
         parent[range.clone()].fill(atom);
     }
 
-    let order = order(functional);
     let ranges: Vec<Range<usize>> = (0..grid.points.len())
         .step_by(CHUNK)
         .map(|start| start..(start + CHUNK).min(grid.points.len()))
@@ -102,19 +117,16 @@ pub fn gradient(
                         phi_d[z].resize(n * nao, 0.0);
                         ks_density::chunk(block, n, nao, order, matrices[z], &mut phi_d[z])
                     });
-                    // w v of each density.
+                    // w v and w u of each density.
                     let mut wv = [(); 3].map(|()| Vec::with_capacity(n));
+                    let mut wu = [(); 3].map(|()| Vec::new());
                     for (p, q) in q.iter_mut().enumerate() {
                         let w = grid.weights[range.start + p];
-                        let [rho, x, y] = [0, 1, 2].map(|z| densities[z].rho[p]);
-                        let (_, second, third) = functional.eval3(rho, 0.0);
-                        *q = second.v2rho2 * x * y;
-                        for (wv, v) in wv.iter_mut().zip([
-                            third.v3rho3 * x * y,
-                            second.v2rho2 * y,
-                            second.v2rho2 * x,
-                        ]) {
-                            wv.push(w * v);
+                        let (value, parts) = form(functional, &densities, p);
+                        *q = value;
+                        for (z, (v, u)) in parts.into_iter().enumerate() {
+                            wv[z].push(w * v);
+                            wu[z].extend(u.map(|u| u.map(|u| w * u)));
                         }
                     }
                     let mut part = [vec![0.0; 3 * natm], vec![0.0; 3 * natm]];
@@ -124,7 +136,7 @@ pub fn gradient(
                             &phi_d[z],
                             matrices[z],
                             &wv[z],
-                            &[],
+                            &wu[z],
                             &atom_of,
                             &parent[range.clone()],
                             &mut part,
@@ -141,4 +153,32 @@ pub fn gradient(
     let weight = weight_term(grid, &values)?;
     sum.iter_mut().zip(&weight).for_each(|(s, w)| *s += w);
     Ok(sum)
+}
+
+/// A point's `v`, and a GGA's `u`.
+type Partial = (f64, Option<[f64; 3]>);
+
+/// The form's `q` at point p of `[ρ, ρ_X, ρ_Y]`, and its partials by each
+/// density, `v` and a GGA's `u` (module doc).
+fn form(functional: Functional, densities: &[Density; 3], p: usize) -> (f64, [Partial; 3]) {
+    let [rho, x, y] = [0, 1, 2].map(|z| densities[z].rho[p]);
+    if densities[0].grad.is_empty() {
+        let (_, second, third) = functional.eval3(rho, 0.0);
+        let f = second.v2rho2;
+        let parts = [(third.v3rho3 * x * y, None), (f * y, None), (f * x, None)];
+        return (f * x * y, parts);
+    }
+    let [grad, grad_x, grad_y] = [0, 1, 2].map(|z| densities[z].grad[p]);
+    let (xc, second, third) = functional.eval3(rho, densities[0].sigma[p]);
+    let point = Gga {
+        vsigma: xc.vsigma,
+        v2rhosigma: second.v2rhosigma,
+        v2sigma2: second.v2sigma2,
+        grad,
+    };
+    let (v_x, u_x) = point.change(second.v2rho2, y, grad_y);
+    let (v_y, u_y) = point.change(second.v2rho2, x, grad_x);
+    let (v, u) = point.change2(&third, (x, grad_x), (y, grad_y));
+    let q = v_x * x + (u_x[0] * grad_x[0] + u_x[1] * grad_x[1] + u_x[2] * grad_x[2]);
+    (q, [(v, Some(u)), (v_x, Some(u_x)), (v_y, Some(u_y))])
 }
