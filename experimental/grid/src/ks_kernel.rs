@@ -66,6 +66,8 @@ use crate::molecule::MolecularGrid;
 use crate::xc::{Functional, Xc2};
 
 mod second;
+#[cfg(test)]
+mod tests;
 
 /// The chunks [`KsKernel::apply`] runs in parallel before adding their
 /// sums, so that it holds at most this many partial matrices.

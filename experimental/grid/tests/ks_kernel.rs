@@ -3,7 +3,8 @@
 //! symmetric trial densities: check (a), against the five-point central
 //! difference of `ks::vxc`'s matrix along the trial density; check (c), its
 //! symmetry as a form; and the result independent of the thread count. Its
-//! derivative by D, `apply2`, by check (a) against differences of `apply`.
+//! derivative by D, `apply2`, by check (a) against differences of `apply`
+//! (`src/ks_kernel/tests.rs` holds its GGA terms at zero σ partials).
 
 use fb_basis::BasisSet;
 use fb_grid::ao::Ao;
@@ -243,11 +244,45 @@ fn symmetry_check(name: &str, seed: u64, functional: Functional) {
     assert!((ab - ba).abs() <= bar, "{ab:e} vs {ba:e}, bar {bar:e}");
 }
 
+/// The functional's partials at a point, in size, and `|∇ρ|`: the changes of
+/// `vrho` and of `u = 2 vsigma ∇ρ` they make, every term's magnitude taken.
+struct Sizes {
+    grad: f64,
+    vsigma: f64,
+    second: [f64; 3],
+    third: [f64; 4],
+}
+
+impl Sizes {
+    /// The first changes, along a change of ρ of size `a[0]` and of ∇ρ of
+    /// size `a[1]`.
+    fn change(&self, [a, ga]: [f64; 2]) -> [f64; 2] {
+        let [rr, rs, ss] = self.second;
+        let s = 2.0 * self.grad * ga;
+        [
+            rr * a + rs * s,
+            2.0 * ((rs * a + ss * s) * self.grad + self.vsigma * ga),
+        ]
+    }
+
+    /// The second changes, along two.
+    fn change2(&self, [a, ga]: [f64; 2], [b, gb]: [f64; 2]) -> [f64; 2] {
+        let ([_, rs, ss], [rrr, rrs, rss, sss]) = (self.second, self.third);
+        let (sa, sb, sab) = (2.0 * self.grad * ga, 2.0 * self.grad * gb, 2.0 * ga * gb);
+        let mixed = a * sb + sa * b;
+        let vsigma = rrs * a * b + rss * mixed + sss * sa * sb + ss * sab;
+        [
+            rrr * a * b + rrs * mixed + rss * sa * sb + rs * sab,
+            2.0 * (vsigma * self.grad + (rs * a + ss * sa) * gb + (rs * b + ss * sb) * ga),
+        ]
+    }
+}
+
 /// The largest element's rounding of `f[y]` at `case`, over ε: a bound, as
-/// [`Magnitudes::potential`] is V's. The sum's additions and 8 ulps are of
-/// `v2rho2`'s terms, its size and `A (1 + α₁ r_s)/ρ`, one order up from what
-/// `vrho`'s logarithms cancel from; `v3rho3` carries D's ρ's rounding and
-/// `v2rho2` that of y's.
+/// [`Magnitudes::potential`] is V's. The sum's additions and 8 ulps are of the
+/// terms of `δvrho` and `δu`, with `A (1 + α₁ r_s)/ρ` beside `v2rho2`, one order
+/// up from what `vrho`'s logarithms cancel from; the third partials carry the
+/// rounding of D's ρ and ∇ρ, and the second that of y's.
 fn kernel_rounding(case: &Case, functional: Functional, y: &[f64]) -> f64 {
     let ao = Ao::new(&case.basis);
     let (n, nao) = (case.grid.points.len(), case.nao);
@@ -258,14 +293,33 @@ fn kernel_rounding(case: &Case, functional: Functional, y: &[f64]) -> f64 {
     let mut diagonal = vec![0.0; nao];
     for p in 0..n {
         let (w, rho) = (case.grid.weights[p], density.rho[p]);
-        let (_, second, third) = functional.eval3(rho, 0.0);
+        let sigma = density.sigma.get(p).copied().unwrap_or(0.0);
+        let (xc, second, third) = functional.eval3(rho, sigma);
+        let sizes = Sizes {
+            grad: sigma.sqrt(),
+            vsigma: xc.vsigma.abs(),
+            second: [second.v2rho2, second.v2rhosigma, second.v2sigma2].map(f64::abs),
+            third: [
+                third.v3rho3,
+                third.v3rho2sigma,
+                third.v3rhosigma2,
+                third.v3sigma3,
+            ]
+            .map(f64::abs),
+        };
         let r_s = (3.0 / (4.0 * std::f64::consts::PI * rho)).cbrt();
-        let own = second.v2rho2.abs() + 0.0311 * (1.0 + 0.2137 * r_s) / rho;
-        let [[d, _], [y, _]] = [m_d[p], m_y[p]];
-        let dv = (8.0 + sum_ops(n)) * own * y
-            + 2.0 * nao as f64 * (third.v3rho3.abs() * d * y + second.v2rho2.abs() * y);
+        let logs = 0.0311 * (1.0 + 0.2137 * r_s) / rho * m_y[p][0];
+        let own = sizes.change(m_y[p]);
+        let carried = sizes.change2(m_d[p], m_y[p]);
+        let sums = 2.0 * nao as f64;
+        let [dv, du] = [0, 1].map(|i| {
+            (8.0 + sum_ops(n)) * (own[i] + if i == 0 { logs } else { 0.0 })
+                + sums * (carried[i] + own[i])
+        });
         for (mu, out) in diagonal.iter_mut().enumerate() {
-            *out += w * dv * phi[p + n * mu].powi(2);
+            let square = phi[p + n * mu].powi(2);
+            let slope = slope(&phi, n, nao, p, mu);
+            *out += w * (dv * square + du * (square + slope * slope));
         }
     }
     largest(diagonal)
@@ -324,11 +378,15 @@ fn lda_apply2_is_the_derivative_of_the_kernel() {
 }
 
 #[test]
-#[should_panic(expected = "takes an LDA, not Pbe")]
-fn apply2_refuses_a_gga() {
-    let case = case("water", 65428);
-    let ao = Ao::new(&case.basis);
-    let _ = KsKernel::new(&case.grid, &ao, &case.dm, PBE).apply2(&case.dm, &case.dm);
+fn pbe_apply2_is_the_derivative_of_the_kernel() {
+    second_difference_check("water", 65560, PBE);
+    second_difference_check("formaldehyde", 65564, PBE);
+}
+
+/// B3LYP's semilocal part, by its partials alone.
+#[test]
+fn b3lyp_apply2_is_the_derivative_of_the_kernel() {
+    second_difference_check("water", 65568, Functional::B3lyp);
 }
 
 #[test]
@@ -369,15 +427,17 @@ fn pbe_is_symmetric() {
     symmetry_check("formaldehyde", 60594, PBE);
 }
 
-/// `f[D]` along D itself is finite: a grid's far points, where a GGA's
-/// second partials are largest, meet a change as small.
+/// `f[D]` and `g[D, D]` along D itself are finite: a grid's far points, where a
+/// GGA's second and third partials are largest, meet a change as small.
 #[test]
 fn the_kernel_is_finite_along_the_density_itself() {
     let case = case("water", 60595);
     let ao = Ao::new(&case.basis);
     for functional in [LDA, PBE, Functional::B3lyp] {
-        let f = KsKernel::new(&case.grid, &ao, &case.dm, functional).apply(&case.dm);
-        assert!(f.iter().all(|x| x.is_finite()), "{functional:?}");
+        let kernel = KsKernel::new(&case.grid, &ao, &case.dm, functional);
+        for f in [kernel.apply(&case.dm), kernel.apply2(&case.dm, &case.dm)] {
+            assert!(f.iter().all(|x| x.is_finite()), "{functional:?}");
+        }
     }
 }
 
