@@ -2091,4 +2091,42 @@ Not built yet (#6410).
 
 ### `ks_hessian`
 
-Not built yet (#6411).
+`hessian(&pcm, &SolvatedRks, &fb_grid::ks_scf::HessianOptions) ->
+Result<Hessian>`: host_scf's `rhf_hessian` at the functional's exchange
+fraction, each of its hook's three parts the grid crate's plus this
+package's:
+
+| The hook's part | The functional's | The solvent's |
+|-----------------|------------------|---------------|
+| `second`, at a fixed D | `ks_hessian::hessian_products` over the 3N unit directions | `hessian::solvent_hessian` |
+| `potentials`, `∂F/∂R` at a fixed D | `vxc_derivative` | `fock_derivative` |
+| `kernel`, `δD → δF` | `KsKernel` | `response::kernel` |
+
+`terms` are `rhf_hessian`'s five, the response's with both models in it; `xc`
+(explicit, riding, weight) and `solvent` are the explicit shares. `total` is
+not symmetrized. The options' `GridResponse::Fixed` holds the grid's points
+and weights, never the cavity: that is what PySCF's analytic Hessian
+differentiates, and the derivative of no gradient.
+
+`tests/ks_hessian.rs`, 2.7 min in debug on two threads (the box shared), at
+SCFs converged to 1e-10 and responses to 1e-8: `pbe,pbe` and B3LYP on the
+level-1 grid, IEF-PCM in water. Hartree/bohr²; `reference/ks_hessian.py` takes
+7 min:
+
+| Check | Bar | Largest seen: water, formaldehyde, H2S |
+|-------|-----|--------------|
+| (a) every column on water, two on formaldehyde, one on H2S, against the difference of `ks_gradient`, five-point at 1e-3 bohr | 1e-6 | 7.9e-9, 2.8e-8, 4.6e-9 (of 0.67, 0.67, 0.30) |
+| (c) symmetry, before any symmetrization | 1e-7 | 5.2e-9, 8.3e-9, 2.5e-9 |
+| the sums over the atoms | 1e-7 | 1.6e-11, 1.9e-11, 1.1e-9 |
+| the grid held, against PySCF's | 1e-5 | 5.2e-9, 8.6e-9, 2.4e-9 |
+| at ε = 1, against `fb_grid::ks_scf::hessian` (formaldehyde and H2S by hand, `--ignored`) | 1e-9 | 0, 0, 0 |
+
+**What each part is worth**, on water with `pbe,pbe`: without the solvent's
+`kernel` the matrix is 3.1e-2 hartree/bohr² wrong, without its `potentials`
+6.0e-2, without its `second` 3.6e-2. The symmetry and the sums see none of the
+three missing (4.4e-9 and 1.6e-11 still); the difference and PySCF do. The
+grid's response, which PySCF leaves out, is 0.04 to 0.12 on water and
+formaldehyde and 3.7 to 3.9 on H2S.
+
+One Hessian takes 4 to 6 s on water in debug, 81 to 131 products of the
+orbital Hessian over the three molecules.
