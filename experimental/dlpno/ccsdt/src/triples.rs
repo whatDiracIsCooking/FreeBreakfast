@@ -130,6 +130,14 @@ impl Triples {
         })
     }
 
+    /// Drops every triple whose `keep` is false; the rest stay in order.
+    #[debug_requires(eq!(keep.len(), self.len()), "each triple is kept or not")]
+    pub fn retain(&mut self, keep: &[bool]) {
+        let mut keep = keep.iter();
+        self.triples
+            .retain(|_| keep.next().copied().unwrap_or(false));
+    }
+
     /// The number of triples.
     #[must_use]
     pub fn len(&self) -> usize {
