@@ -4,8 +4,13 @@ HEXS keeps the determinants of a RAS space that have a hole in RAS1, the
 core-valence separation as OpenMolcas's `HEXS` and `DEXS` build it
 (milestone 114). The spec gains one key, `min_holes`, a lower limit on
 RAS1's holes: 1 is HEXS, 2 is DEXS, 0 is the plain RAS space. The working
-spec, with the open questions and the issue that answers each, is
+spec, with its questions and their answers, is
 [`note/hexs.md`](note/hexs.md).
+
+**The verdict**: the extended space reaches one hole below the limit; the
+RASSCF holds the 1s; the projection costs a core-excited root at most 0.005
+eV; RASPT2 leaves out the functions that refill the 1s, where OpenMolcas
+keeps them. See "The verdict" below.
 
 This is plain Python over PySCF and numpy on the CPU, on neither gate. It
 imports `tools/emit/`'s generators and [`raspt2/`](../raspt2/README.md)'s
@@ -20,11 +25,11 @@ OMP_NUM_THREADS=2 PYTHONPATH=experimental/ras uv run --frozen --group tools pyte
 
 ## What is here
 
-One row per module of the milestone. Each module's issue fills its own row.
+One row per module of the milestone.
 
 | Module | Issue | What |
 |--------|-------|------|
-| [`note/hexs.md`](note/hexs.md) | #5775 | The working spec: the definition, the cases, and the open questions with the issue that answers each. |
+| [`note/hexs.md`](note/hexs.md) | #5775 | The working spec: the definition, the cases, and the questions with their answers. |
 | [`space.py`](space.py) | #5775 | The space and its CI. `HexsSpace(norb, nelec, ras, max_holes, max_electrons, min_holes=0)` is `rasci_reference.RasSpace` with the blocks under the lower limit taken out, the same string sets and block order, `RasSpace` exactly at 0; it raises on each spec the note refuses. `HexsFCI` is `rasci_reference.RasFCI` over it. `dense(h1, eri, norb, nelec, spec)` is the oracle: H over the whole CAS sector element by element, the kept rows and columns diagonalized. `test_space.py`, 16 checks with no molecule: the four lowest singlets against the oracle's at seeded random integrals over four specs (largest miss 1.8e-14), the dimensions against a determinant count, the refusals. |
 | [`states.py`](states.py) | #5776 | The seven references every later module reads, over one set of orbitals a molecule: the ground partner's minimum with the 1s held, and at its orbitals the HEXS roots, water's DEXS root and the CAS control. See "`states.py`" below. `test_states.py` checks the embedding, the energies, the minimum, the core holes, the 1s and the control. |
 | [`rdm.py`](rdm.py) | #5777 | The RDMs RASPT2 and the dipoles read, and how far the extended space must reach under a lower limit. `rdm.Space` is `raspt2.rdm.Space` over a `HexsSpace` with a reach `(up, down)`: every intermediate is projected onto `min_holes − down ≤ h ≤ max_holes + up`, `e ≤ max_electrons + up`. `space.rdms(c, f, reach)` and `space.trans_rdms(b, c, reach, f=None, bra=None)` give dm1, dm2, dm3, dm2f, dm3f and dm4f in `docs/caspt2.md`'s layouts; `bra` is b's `Space` where it is not c's, and the reach is counted from c's limits. **The rule**, for a product of k generators, a whole f counted as one and the block-diagonal f′ as none: the upward reach is ⌊k/2⌋. The downward reach is ⌊k/2⌋ too when bra and ket are in one space, and **k − 1 when the bra is in the ground space**, whose missing lower limit bounds nothing from the left. A reach stops at `min_holes` downward and at the most holes and electrons the orbitals take upward. `rdm.least(name, space, ground_bra, block)` returns it. (up, down) before those stops: dm1 (0, 0) both ways; dm2 and dm2f (1, 1) both ways; dm3 and dm3f (1, 1), from a ground bra (1, 2); dm4f (2, 2), from a ground bra (2, 3); with f′, dm2f (0, 0), dm3f (1, 1), dm4f (1, 1), from a ground bra (1, 2). **So at `min_holes = 1` the downward reach is 1 for everything but dm1 (and dm2f with f′), and the two kinds of density do not differ; from `min_holes = 2` they do.** The transition dm1 of a dipole needs (0, 0): it has no intermediate. Its bra is no intermediate either and need not lie in the ket's extended space; code that holds both vectors in one space must hold the ground space for the bra's sake. **Measured** at seeded random vectors and a seeded f, six electrons (`results/rdm/reach.json`: every density at every reach, largest absolute miss): `[1, 4, 0]` at `min_holes, max_holes` (1, 1) and (2, 2), `[2, 3, 1]` at (1, 2) and `max_electrons = 1`, and `[2, 3, 1]` at (3, 3), added because only there does no downward reach stop at 0 holes. At its least reach every density is within 2.7e-15 of the whole-sector product; at every reach not at or above it, in either direction, the miss is at least 5.2e-2, so each pair is the one least, not one of several. At (2, 2) the upward least is 0, one orbital holding no third hole, and no step is below it. **The dimensions** (`results/rdm/dimensions.json`, each spin filling RAS1 and half of RAS2): the extended space at down = `min_holes` *is* the unprojected RAS space at the same upward reach, so HEXS saves the CI vector and nothing in the intermediates: `[2, 4, 8]` at 1 hole and 1 electron, 1760 against 2180 determinants, and 31800 at (1, 1) both ways. DEXS at (1, 1) saves little: `[2, 4, 8]` at 2 and 2, 171508 against 175080. `test_rdm.py`: 49 checks, the counts against a filter of every determinant and `min_holes = 0` against `raspt2.rdm` bit for bit among them. |
@@ -34,7 +39,9 @@ One row per module of the milestone. Each module's issue fills its own row.
 | [`pt2.py`](pt2.py) | #5781 | RASPT2 of a core-excited root by the determinant oracle, and the class functions that refill the 1s kept or projected out. See "`pt2.py`" below. Over the four-root averages, eV above the ground partner, reference → `"keep"` / `"project"`: water 539.14 → 538.20 / 538.17, 541.93 → 540.55 / 540.51, 551.82 → 551.39 / 551.38, 552.74 → 552.54 / 552.51; stretched ammonia 401.46 → 400.74 / 400.72, 403.38 → 402.82 / 402.80, 405.94 → 405.70 / 405.66, 406.24 → 405.99 / 405.96. The variants differ by 0.44 to 1.40 millihartree. **Recommended: `"project"`** ([`note/hexs.md`](note/hexs.md), "RASPT2: the recommendation"): the refilling functions are intruders at IPEA 0.25 and move four of the eight averaged roots by more than 1 millihartree besides. `test_pt2.py`: 21 checks, the projector's two sides by a second route on a small system and the gates over every recorded root. |
 | [`multistate.py`](multistate.py) | #5782 | XMS over the four core-excited roots, each variant, by `raspt2.multistate` inside `pt2.projected`; XDW and RMS as numbers. XMS core excitations, eV above the ground partner's RASPT2, `"keep"` / `"project"`: water 538.07 / 538.04, 540.31 / 540.27, 551.20 / 551.19, 552.34 / 552.30; stretched ammonia 400.60 / 400.58, 402.71 / 402.68, 405.62 / 405.59, 405.92 / 405.88. **That is 0.13 to 0.24 eV below `pt2.py`'s single-state ones for water and 0.07 to 0.14 for ammonia**, the same in both variants to 0.006 eV. **`"keep"` is OpenMolcas's XMS within 1.0e-8 hartree**, both molecules, no factor needed; `"project"` is 0.6 to 1.3 millihartree below it. See "`multistate.py`" below. `test_multistate.py`: 23 checks, with U the identity or one root `pt2.pt2` exactly among them. |
 | [`outside/`](outside/README.md), [`outside.py`](outside.py) | #5774, #5783 | OpenMolcas's numbers (#5774) and the comparison (#5783), over an exact factor of the conventional integrals and at OpenMolcas's own orbitals. **OpenMolcas computes `"keep"`**, with one coupling of its own: its VJTU-VJAI element of H0 (f_ia's) is √2 times the operators'. With that factor put in, `"keep"` is its E2 at all 16 roots and both shifts, within 1.8e-10 hartree at the roots' own orbitals and 1.2e-7 at the ground's, valence intruders included; `"project"` is 6.2e-4 to 1.4e-3 off at the former. As `pt2.py` stands, without the factor, `"keep"` is 9.3e-7 to 7.2e-5 off there and misses the 1e-6 bar at 13 of those 16 root-and-shift pairs. The CI roots agree within 4.7e-9 hartree, the held RASSCFs within 8.3e-9 a root (**water's average is a saddle in both programs**, 32 millihartree above our minimum), RASSI's dipoles and oscillator strengths within 3.9e-10. See the note, "What OpenMolcas computes". `test_outside.py`: 23 checks. |
-| the verdict | #5784 | *To be filled by #5784*: the answers, the proposed design text and the goldens. |
+| [`verdict.py`](verdict.py) | #5784 | The table of "The verdict" below, each row a `results/` file and key. |
+| [`goldens.py`](goldens.py) | #5784 | The goldens at the verdict's choices, `results/goldens/`: the references, RASPT2, XMS and the dipoles; see "The goldens" below. |
+| [`note/design.md`](note/design.md) | #5784 | The text proposed for `docs/rasscf.md`, `docs/caspt2.md` and their rules rows. |
 
 ## `states.py`
 
@@ -260,3 +267,358 @@ Measured on the cloud container (4 cores, one thread a process, two
 processes side by side beside other runs, load 6 to 7): XMS alone 46 to 62
 s for water and 139 to 158 s for ammonia, a case with every form and check
 5.4 minutes a variant for water and 11 to 16 for ammonia.
+
+## The verdict
+
+Each answer below cites rows of the table under it, which `verdict.py`
+prints from the `results/` files and keys its last column names
+(`PYTHONPATH=experimental/ras uv run --frozen python -m hexs.verdict`;
+`--check` compares it with this page). Rows are cited by their first
+column. The text the design pages would take is
+[`note/design.md`](note/design.md).
+
+**1. The reach: one hole below `min_holes`, one above `max_holes`, for
+every density the tree forms.** For ⟨I\|…\|I⟩ in one space dm3 and dm4f
+with the block-diagonal Fock need at most (up, down) = (1, 1), dm4f with
+the whole Fock two on one side, a transition dm1 (0, 0) (rows "1 reach").
+From a ground space with no lower limit the downward reach is one more
+where there are holes to lose: dm3 to a two-hole space needs (0, 2). At or
+above its least reach a density is exact to 2.7e-15; at any other it
+misses by 0.053 or more. **At `min_holes = 1` the extended space is the
+RAS space's own**, so HEXS makes the CI vector smaller (1760 for 2180
+determinants at [2, 4, 8]) and no intermediate (31800 either way); DEXS
+takes 2 % off the extended space. The whole Fock's reach would cost 5.5
+times the (1, 1) space at HEXS and 2.8 at DEXS.
+
+**2. The RASSCF: the 1s held at the ground partner's.** Held, all four
+runs have a minimum (least eigenvalue 0.0025 to 0.11). With the 1s free
+the point that keeps the core hole is a saddle with four negative
+eigenvalues, −29 to −39 hartree at the least, and the minimum is 14.6 to
+19.5 hartree lower, the 1s doubly occupied in the core (weight 0.999 or
+more) and the hole gone from it (rows "2 RASSCF"). Holding costs 0.16 to
+0.40 eV on an absolute position. Against OpenMolcas the held roots agree
+within 8.3e-9 hartree. **Water's average has a trap**: from symmetric
+orbitals both programs stop on a saddle, 32 millihartree above the minimum
+cached here.
+
+**3. What the projection costs a root: next to nothing for one core hole.**
+A HEXS root lies above the root of the RAS space it approximates by at most
+0.0053 eV, the DEXS root by 0.125 eV (rows "3 cost"): the nearest
+determinant taken out is 13.6 hartree away. The CAS sector's roots are 0.3
+to 2.7 millihartree below the projected ones, which is `max_holes = 1`'s
+cost and not the lower limit's.
+
+**4. RASPT2: project out the functions that refill the 1s.** Kept, they
+move the averaged roots by 0.44 to 1.40 millihartree, four of the eight by
+more than one, and at IPEA 0.25 they are intruders: 0.0025 hartree at
+water's own root, where the functions left have 0.79 (rows "4 RASPT2").
+The CI has no element that reaches those determinants, so the projected
+space is also the consistent one. **OpenMolcas computes the other
+variant**, `"keep"`: its CASPT2 does not know of HEXS. `"keep"` is within
+7.2e-5 hartree of it at averaged orbitals and within 1.8e-10 once
+OpenMolcas's one H0 element that is √2 times the operators' is put in;
+`"project"` is 6.4e-4 to 1.4e-3 off. **XMS says the same** (rows "4 XMS"):
+`"keep"` is OpenMolcas's within 1.1e-8, with no factor, since f_ia vanishes
+for the average's Fock at its own stationary point, and the variants are
+0.43 to 1.38 millihartree apart. Two limits hold for either variant. The
+orbitals have to be relaxed for the core hole: at the ground partner's,
+water's first-order functions have a norm² of 1.3 to 74. And the
+hole-keeping functions have intruders of their own, 0.0013 hartree in
+ammonia, which the imaginary shift is for.
+
+**5. The K-edge sticks**, eV above the ground partner at the same level
+(its RASPT2 for the last two), `"project"`, over each molecule's averaged
+orbitals (rows "5 K-edge"):
+
+| Root | Water: reference | RASPT2 | XMS | Ammonia: reference | RASPT2 | XMS |
+|---|---:|---:|---:|---:|---:|---:|
+| 0 | 539.14 | 538.17 | 538.04 | 401.46 | 400.72 | 400.58 |
+| 1 | 541.93 | 540.51 | 540.27 | 403.38 | 402.80 | 402.68 |
+| 2 | 551.82 | 551.38 | 551.19 | 405.94 | 405.66 | 405.59 |
+| 3 | 552.74 | 552.51 | 552.30 | 406.24 | 405.96 | 405.88 |
+
+Correlation lowers a position by 0.2 to 1.4 eV and XMS by 0.07 to 0.24
+more. **The intensities exist at the reference level only**, at shared
+orbitals: the RASPT2 and XMS sticks are moved positions. At the ground
+partner's orbitals the positions are 8 to 20 eV for water and 3 to 5 eV for
+ammonia above the averaged ones, what the missing relaxation costs. There
+the ground and core-excited states overlap by up to 9.8e-4, so a dipole
+needs its core and nuclear part weighted by the overlap or it moves with
+the origin. The oscillator strengths agree with OpenMolcas's RASSI within
+3.9e-10.
+
+**What was not asked.** Whether another start reaches a lower held minimum
+(the port's goldens issue runs the tree's check), a basis with functions in
+the Auger continuum, an atom whose 1s is not alone in RAS1, and spin-orbit
+coupling.
+
+| Q | What | Value | Read from |
+|---|---|---:|---|
+| 1 reach | [1, 4, 0], 1 hole: dm3, one space, (up, down) | (1, 1) | `rdm/reach.json:hexs_140.same/f.dm3.least` |
+| 1 reach | [1, 4, 0], 1 hole: dm4f with f′, one space, (up, down) | (1, 1) | `rdm/reach.json:hexs_140.same/f_block.dm4f.least` |
+| 1 reach | [1, 4, 0], 1 hole: dm4f with f whole, one space, (up, down) | (1, 1) | `rdm/reach.json:hexs_140.same/f.dm4f.least` |
+| 1 reach | [1, 4, 0], 1 hole: dm1 from the ground space, (up, down) | (0, 0) | `rdm/reach.json:hexs_140.ground_bra/f.dm1.least` |
+| 1 reach | [1, 4, 0], 1 hole: dm3 from the ground space, (up, down) | (1, 1) | `rdm/reach.json:hexs_140.ground_bra/f.dm3.least` |
+| 1 reach | [1, 4, 0], 1 hole: dm4f with f′ from the ground space, (up, down) | (1, 1) | `rdm/reach.json:hexs_140.ground_bra/f_block.dm4f.least` |
+| 1 reach | [1, 4, 0], 2 holes: dm3, one space, (up, down) | (0, 1) | `rdm/reach.json:dexs_140.same/f.dm3.least` |
+| 1 reach | [1, 4, 0], 2 holes: dm4f with f′, one space, (up, down) | (0, 1) | `rdm/reach.json:dexs_140.same/f_block.dm4f.least` |
+| 1 reach | [1, 4, 0], 2 holes: dm4f with f whole, one space, (up, down) | (0, 2) | `rdm/reach.json:dexs_140.same/f.dm4f.least` |
+| 1 reach | [1, 4, 0], 2 holes: dm1 from the ground space, (up, down) | (0, 0) | `rdm/reach.json:dexs_140.ground_bra/f.dm1.least` |
+| 1 reach | [1, 4, 0], 2 holes: dm3 from the ground space, (up, down) | (0, 2) | `rdm/reach.json:dexs_140.ground_bra/f.dm3.least` |
+| 1 reach | [1, 4, 0], 2 holes: dm4f with f′ from the ground space, (up, down) | (0, 2) | `rdm/reach.json:dexs_140.ground_bra/f_block.dm4f.least` |
+| 1 reach | [2, 3, 1], 1 to 2 holes: dm3, one space, (up, down) | (1, 1) | `rdm/reach.json:hexs_231.same/f.dm3.least` |
+| 1 reach | [2, 3, 1], 1 to 2 holes: dm4f with f′, one space, (up, down) | (1, 1) | `rdm/reach.json:hexs_231.same/f_block.dm4f.least` |
+| 1 reach | [2, 3, 1], 1 to 2 holes: dm4f with f whole, one space, (up, down) | (2, 1) | `rdm/reach.json:hexs_231.same/f.dm4f.least` |
+| 1 reach | [2, 3, 1], 1 to 2 holes: dm1 from the ground space, (up, down) | (0, 0) | `rdm/reach.json:hexs_231.ground_bra/f.dm1.least` |
+| 1 reach | [2, 3, 1], 1 to 2 holes: dm3 from the ground space, (up, down) | (1, 1) | `rdm/reach.json:hexs_231.ground_bra/f.dm3.least` |
+| 1 reach | [2, 3, 1], 1 to 2 holes: dm4f with f′ from the ground space, (up, down) | (1, 1) | `rdm/reach.json:hexs_231.ground_bra/f_block.dm4f.least` |
+| 1 reach | [2, 3, 1], 3 holes: dm3, one space, (up, down) | (1, 1) | `rdm/reach.json:three_231.same/f.dm3.least` |
+| 1 reach | [2, 3, 1], 3 holes: dm4f with f′, one space, (up, down) | (1, 1) | `rdm/reach.json:three_231.same/f_block.dm4f.least` |
+| 1 reach | [2, 3, 1], 3 holes: dm4f with f whole, one space, (up, down) | (1, 2) | `rdm/reach.json:three_231.same/f.dm4f.least` |
+| 1 reach | [2, 3, 1], 3 holes: dm1 from the ground space, (up, down) | (0, 0) | `rdm/reach.json:three_231.ground_bra/f.dm1.least` |
+| 1 reach | [2, 3, 1], 3 holes: dm3 from the ground space, (up, down) | (1, 2) | `rdm/reach.json:three_231.ground_bra/f.dm3.least` |
+| 1 reach | [2, 3, 1], 3 holes: dm4f with f′ from the ground space, (up, down) | (1, 2) | `rdm/reach.json:three_231.ground_bra/f_block.dm4f.least` |
+| 1 reach | largest miss at or above a density's least reach | +2.66e-15 | every `miss` in `rdm/reach.json` at or above its `least` |
+| 1 reach | smallest miss at any other reach | 0.0525783 | every `miss` in `rdm/reach.json` not at or above its `least` |
+| 1 reach | [2, 4, 8], 1 hole, max_electrons 1: the space | 1760 | `rdm/dimensions.json:35.0,0.dimension` |
+| 1 reach | [2, 4, 8], 1 hole, max_electrons 1: the RAS space with no lower limit | 2180 | `rdm/dimensions.json:35.ras+0.dimension` |
+| 1 reach | [2, 4, 8], 1 hole, max_electrons 1: extended (1, 1) | 31800 | `rdm/dimensions.json:35.1,1.dimension` |
+| 1 reach | [2, 4, 8], 1 hole, max_electrons 1: extended +1 with no lower limit | 31800 | `rdm/dimensions.json:35.ras+1.dimension` |
+| 1 reach | [2, 4, 8], 1 hole, max_electrons 1: (2, 1) / (1, 1), what f whole would cost | 5.50566 | `rdm/dimensions.json:35.2,1.dimension` / `rdm/dimensions.json:35.1,1.dimension` |
+| 1 reach | [2, 4, 8], 2 holes, max_electrons 2: the space | 18980 | `rdm/dimensions.json:37.0,0.dimension` |
+| 1 reach | [2, 4, 8], 2 holes, max_electrons 2: the RAS space with no lower limit | 31800 | `rdm/dimensions.json:37.ras+0.dimension` |
+| 1 reach | [2, 4, 8], 2 holes, max_electrons 2: extended (1, 1) | 171508 | `rdm/dimensions.json:37.1,1.dimension` |
+| 1 reach | [2, 4, 8], 2 holes, max_electrons 2: extended +1 with no lower limit | 175080 | `rdm/dimensions.json:37.ras+1.dimension` |
+| 1 reach | [2, 4, 8], 2 holes, max_electrons 2: (2, 2) / (1, 1), what f whole would cost | 2.76212 | `rdm/dimensions.json:37.2,2.dimension` / `rdm/dimensions.json:37.1,1.dimension` |
+| 2 RASSCF | h2o ss, held: the energy | -56.24939717 | `rasscf/h2o_631g_hexs114_held_ss.json:energy` |
+| 2 RASSCF | h2o ss, held: least eigenvalue | +0.00727 | `rasscf/h2o_631g_hexs114_held_ss.json:least_eigenvalue` |
+| 2 RASSCF | h2o ss, relaxed, the hole kept: negative eigenvalues | 4 | `rasscf/h2o_631g_hexs114_relaxed_ss.json:stationary_point.negative_eigenvalues` |
+| 2 RASSCF | h2o ss, relaxed, the hole kept: least eigenvalue | -38.8948637 | `rasscf/h2o_631g_hexs114_relaxed_ss.json:stationary_point.least_eigenvalue` |
+| 2 RASSCF | h2o ss: what holding costs, the energy above that saddle, eV | 0.397 | `rasscf/h2o_631g_hexs114_held_ss.json:energy` − `rasscf/h2o_631g_hexs114_relaxed_ss.json:stationary_point.energy`, in eV |
+| 2 RASSCF | h2o ss, relaxed, the minimum: the 1s's weight in the core | 0.999951 | `rasscf/h2o_631g_hexs114_relaxed_ss.json:descent.ground_1s_weight.core` |
+| 2 RASSCF | h2o ss, relaxed, the minimum: its energy above the held one's | -19.47161855 | `rasscf/h2o_631g_hexs114_relaxed_ss.json:descent.energy` − `rasscf/h2o_631g_hexs114_held_ss.json:energy` |
+| 2 RASSCF | h2o sa4, held: the energy | -55.95699872 | `rasscf/h2o_631g_hexs114_held_sa4.json:energy` |
+| 2 RASSCF | h2o sa4, held: least eigenvalue | +0.00973 | `rasscf/h2o_631g_hexs114_held_sa4.json:least_eigenvalue` |
+| 2 RASSCF | h2o sa4, relaxed, the hole kept: negative eigenvalues | 4 | `rasscf/h2o_631g_hexs114_relaxed_sa4.json:stationary_point.negative_eigenvalues` |
+| 2 RASSCF | h2o sa4, relaxed, the hole kept: least eigenvalue | -38.43399912 | `rasscf/h2o_631g_hexs114_relaxed_sa4.json:stationary_point.least_eigenvalue` |
+| 2 RASSCF | h2o sa4: what holding costs, the energy above that saddle, eV | 0.244 | `rasscf/h2o_631g_hexs114_held_sa4.json:energy` − `rasscf/h2o_631g_hexs114_relaxed_sa4.json:stationary_point.energy`, in eV |
+| 2 RASSCF | h2o sa4, relaxed, the minimum: the 1s's weight in the core | 0.999998 | `rasscf/h2o_631g_hexs114_relaxed_sa4.json:descent.ground_1s_weight.core` |
+| 2 RASSCF | h2o sa4, relaxed, the minimum: its energy above the held one's | -19.46388128 | `rasscf/h2o_631g_hexs114_relaxed_sa4.json:descent.energy` − `rasscf/h2o_631g_hexs114_held_sa4.json:energy` |
+| 2 RASSCF | nh3_str2 ss, held: the energy | -41.29372307 | `rasscf/nh3_str2_631g_hexs114_held_ss.json:energy` |
+| 2 RASSCF | nh3_str2 ss, held: least eigenvalue | +0.00248 | `rasscf/nh3_str2_631g_hexs114_held_ss.json:least_eigenvalue` |
+| 2 RASSCF | nh3_str2 ss, relaxed, the hole kept: negative eigenvalues | 4 | `rasscf/nh3_str2_631g_hexs114_relaxed_ss.json:stationary_point.negative_eigenvalues` |
+| 2 RASSCF | nh3_str2 ss, relaxed, the hole kept: least eigenvalue | -28.989467 | `rasscf/nh3_str2_631g_hexs114_relaxed_ss.json:stationary_point.least_eigenvalue` |
+| 2 RASSCF | nh3_str2 ss: what holding costs, the energy above that saddle, eV | 0.168 | `rasscf/nh3_str2_631g_hexs114_held_ss.json:energy` − `rasscf/nh3_str2_631g_hexs114_relaxed_ss.json:stationary_point.energy`, in eV |
+| 2 RASSCF | nh3_str2 ss, relaxed, the minimum: the 1s's weight in the core | 0.999248 | `rasscf/nh3_str2_631g_hexs114_relaxed_ss.json:descent.ground_1s_weight.core` |
+| 2 RASSCF | nh3_str2 ss, relaxed, the minimum: its energy above the held one's | -14.66706212 | `rasscf/nh3_str2_631g_hexs114_relaxed_ss.json:descent.energy` − `rasscf/nh3_str2_631g_hexs114_held_ss.json:energy` |
+| 2 RASSCF | nh3_str2 sa4, held: the energy | -41.1784424 | `rasscf/nh3_str2_631g_hexs114_held_sa4.json:energy` |
+| 2 RASSCF | nh3_str2 sa4, held: least eigenvalue | 0.110892 | `rasscf/nh3_str2_631g_hexs114_held_sa4.json:least_eigenvalue` |
+| 2 RASSCF | nh3_str2 sa4, relaxed, the hole kept: negative eigenvalues | 4 | `rasscf/nh3_str2_631g_hexs114_relaxed_sa4.json:stationary_point.negative_eigenvalues` |
+| 2 RASSCF | nh3_str2 sa4, relaxed, the hole kept: least eigenvalue | -28.59523749 | `rasscf/nh3_str2_631g_hexs114_relaxed_sa4.json:stationary_point.least_eigenvalue` |
+| 2 RASSCF | nh3_str2 sa4: what holding costs, the energy above that saddle, eV | 0.163 | `rasscf/nh3_str2_631g_hexs114_held_sa4.json:energy` − `rasscf/nh3_str2_631g_hexs114_relaxed_sa4.json:stationary_point.energy`, in eV |
+| 2 RASSCF | nh3_str2 sa4, relaxed, the minimum: the 1s's weight in the core | 0.999997 | `rasscf/nh3_str2_631g_hexs114_relaxed_sa4.json:descent.ground_1s_weight.core` |
+| 2 RASSCF | nh3_str2 sa4, relaxed, the minimum: its energy above the held one's | -14.60069709 | `rasscf/nh3_str2_631g_hexs114_relaxed_sa4.json:descent.energy` − `rasscf/nh3_str2_631g_hexs114_held_sa4.json:energy` |
+| 2 RASSCF | h2o sa4, held, where the route stops: energy | -55.92470342 | `rasscf/h2o_631g_hexs114_held_sa4.json:route_end.energy` |
+| 2 RASSCF | h2o sa4, held, where the route stops: least eigenvalue | -0.0581942 | `rasscf/h2o_631g_hexs114_held_sa4.json:route_end.least_eigenvalue` |
+| 2 RASSCF | h2o sa4, held: that saddle above the minimum | 0.0322953 | `rasscf/h2o_631g_hexs114_held_sa4.json:route_end.energy` − `rasscf/h2o_631g_hexs114_held_sa4.json:energy` |
+| 2 RASSCF | h2o sa4 at OpenMolcas's orbitals: negative eigenvalues | 1 | `outside/h2o_hexs_sa4.json:rasscf.at_openmolcas_orbitals.negative_eigenvalues` |
+| 2 RASSCF | largest miss of a held RASSCF root against OpenMolcas | +8.33e-09 | largest of `outside/h2o_ground.json:rasscf.route_end.miss.*`, `outside/h2o_hexs_sa4.json:rasscf.route_end.miss.*`, `outside/nh3_str2_ground.json:rasscf.route_end.miss.*`, `outside/nh3_str2_hexs_sa4.json:rasscf.route_end.miss.*` |
+| 3 cost | h2o root 0: the RAS space's root less the projected one | +1.44e-05 | `cvs/h2o_631g_hexs114.json:roots.0.ras.difference` |
+| 3 cost | h2o root 0: the CAS sector's root less the projected one | -0.00116 | `cvs/h2o_631g_hexs114.json:roots.0.cas.difference` |
+| 3 cost | h2o root 1: the RAS space's root less the projected one | +7.6e-05 | `cvs/h2o_631g_hexs114.json:roots.1.ras.difference` |
+| 3 cost | h2o root 1: the CAS sector's root less the projected one | -0.0027 | `cvs/h2o_631g_hexs114.json:roots.1.cas.difference` |
+| 3 cost | h2o root 2: the RAS space's root less the projected one | +4.58e-05 | `cvs/h2o_631g_hexs114.json:roots.2.ras.difference` |
+| 3 cost | h2o root 2: the CAS sector's root less the projected one | -0.000693 | `cvs/h2o_631g_hexs114.json:roots.2.cas.difference` |
+| 3 cost | h2o root 3: the RAS space's root less the projected one | +0.000196 | `cvs/h2o_631g_hexs114.json:roots.3.ras.difference` |
+| 3 cost | h2o root 3: the CAS sector's root less the projected one | -0.00257 | `cvs/h2o_631g_hexs114.json:roots.3.cas.difference` |
+| 3 cost | nh3_str2 root 0: the RAS space's root less the projected one | +1.21e-05 | `cvs/nh3_str2_631g_hexs114.json:roots.0.ras.difference` |
+| 3 cost | nh3_str2 root 0: the CAS sector's root less the projected one | -0.00057 | `cvs/nh3_str2_631g_hexs114.json:roots.0.cas.difference` |
+| 3 cost | nh3_str2 root 1: the RAS space's root less the projected one | +8.93e-06 | `cvs/nh3_str2_631g_hexs114.json:roots.1.ras.difference` |
+| 3 cost | nh3_str2 root 1: the CAS sector's root less the projected one | -0.000512 | `cvs/nh3_str2_631g_hexs114.json:roots.1.cas.difference` |
+| 3 cost | nh3_str2 root 2: the RAS space's root less the projected one | +1.03e-05 | `cvs/nh3_str2_631g_hexs114.json:roots.2.ras.difference` |
+| 3 cost | nh3_str2 root 2: the CAS sector's root less the projected one | -0.000288 | `cvs/nh3_str2_631g_hexs114.json:roots.2.cas.difference` |
+| 3 cost | nh3_str2 root 3: the RAS space's root less the projected one | +2.62e-05 | `cvs/nh3_str2_631g_hexs114.json:roots.3.ras.difference` |
+| 3 cost | nh3_str2 root 3: the CAS sector's root less the projected one | -0.00096 | `cvs/nh3_str2_631g_hexs114.json:roots.3.cas.difference` |
+| 3 cost | h2o_dexs root 0: the RAS space's root less the projected one | +0.00461 | `cvs/h2o_631g_hexs114_dexs.json:roots.0.ras.difference` |
+| 3 cost | h2o_dexs root 0: the CAS sector's root less the projected one | +0.00461 | `cvs/h2o_631g_hexs114_dexs.json:roots.0.cas.difference` |
+| 3 cost | a HEXS root's cost, the largest, eV | 0.0053 | largest of `cvs/h2o_631g_hexs114.json:roots.*.ras.difference`, `cvs/nh3_str2_631g_hexs114.json:roots.*.ras.difference`, in eV |
+| 3 cost | a HEXS root's nearest determinant taken out, hartree | 13.57798728 | least of `cvs/h2o_631g_hexs114.json:roots.*.ras.least_gap`, `cvs/nh3_str2_631g_hexs114.json:roots.*.ras.least_gap` |
+| 3 cost | the DEXS root's cost, eV | 0.125 | `cvs/h2o_631g_hexs114_dexs.json:roots.0.ras.difference_ev` |
+| 4 RASPT2 | h2o sa4 root 0: E2 keep − project | +0.000989 | `pt2/h2o_631g_hexs114_sa4.json:roots.0.keep_minus_project.none` |
+| 4 RASPT2 | h2o sa4 root 1: E2 keep − project | +0.00132 | `pt2/h2o_631g_hexs114_sa4.json:roots.1.keep_minus_project.none` |
+| 4 RASPT2 | h2o sa4 root 2: E2 keep − project | +0.000437 | `pt2/h2o_631g_hexs114_sa4.json:roots.2.keep_minus_project.none` |
+| 4 RASPT2 | h2o sa4 root 3: E2 keep − project | +0.00123 | `pt2/h2o_631g_hexs114_sa4.json:roots.3.keep_minus_project.none` |
+| 4 RASPT2 | nh3_str2 sa4 root 0: E2 keep − project | +0.000749 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.0.keep_minus_project.none` |
+| 4 RASPT2 | nh3_str2 sa4 root 1: E2 keep − project | +0.000704 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.1.keep_minus_project.none` |
+| 4 RASPT2 | nh3_str2 sa4 root 2: E2 keep − project | +0.0014 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.2.keep_minus_project.none` |
+| 4 RASPT2 | nh3_str2 sa4 root 3: E2 keep − project | +0.00133 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.3.keep_minus_project.none` |
+| 4 RASPT2 | refilling functions' denominators at the relaxed roots, lowest | -21.29439156 | least of `pt2/h2o_631g_hexs114_sa4.json:roots.*.variants.refill.denominators.*.lowest`, `pt2/nh3_str2_631g_hexs114_sa4.json:roots.*.variants.refill.denominators.*.lowest`, `pt2/h2o_631g_hexs114_ss.json:roots.*.variants.refill.denominators.*.lowest`, `pt2/nh3_str2_631g_hexs114_ss.json:roots.*.variants.refill.denominators.*.lowest` |
+| 4 RASPT2 | refilling functions' denominators at the relaxed roots, highest | -12.45629376 | greatest of `pt2/h2o_631g_hexs114_sa4.json:roots.*.variants.refill.denominators.*.highest`, `pt2/nh3_str2_631g_hexs114_sa4.json:roots.*.variants.refill.denominators.*.highest`, `pt2/h2o_631g_hexs114_ss.json:roots.*.variants.refill.denominators.*.highest`, `pt2/nh3_str2_631g_hexs114_ss.json:roots.*.variants.refill.denominators.*.highest` |
+| 4 RASPT2 | h2o ss, IPEA 0.25: least \|D\|, refill | +0.00254 | smallest of `pt2/h2o_631g_hexs114_ss.json:roots.0.variants.refill.solutions.ipea.least_denominator.*` |
+| 4 RASPT2 | h2o ss, IPEA 0.25: least \|D\|, project | 0.79396 | smallest of `pt2/h2o_631g_hexs114_ss.json:roots.0.variants.project.solutions.ipea.least_denominator.*` |
+| 4 RASPT2 | h2o sa4 root 1, IPEA 0.25: least \|D\|, refill | 0.0427308 | smallest of `pt2/h2o_631g_hexs114_sa4.json:roots.1.variants.refill.solutions.ipea.least_denominator.*` |
+| 4 RASPT2 | h2o sa4 root 1, IPEA 0.25: least \|D\|, project | 0.910313 | smallest of `pt2/h2o_631g_hexs114_sa4.json:roots.1.variants.project.solutions.ipea.least_denominator.*` |
+| 4 RASPT2 | h2o root 0 at the ground orbitals, IPEA 0.25: least \|D\|, refill | 0.0192956 | smallest of `pt2/h2o_631g_hexs114.json:roots.0.variants.refill.solutions.ipea.least_denominator.*` |
+| 4 RASPT2 | h2o root 0 at the ground orbitals, IPEA 0.25: least \|D\|, project | 0.355365 | smallest of `pt2/h2o_631g_hexs114.json:roots.0.variants.project.solutions.ipea.least_denominator.*` |
+| 4 RASPT2 | h2o ss, IPEA 0.25: E2 keep − project | +0.0015 | `pt2/h2o_631g_hexs114_ss.json:roots.0.keep_minus_project.ipea` |
+| 4 RASPT2 | the hole-keeping functions' least \|D\|, unshifted, nh3_str2 sa4 | +0.0013 | smallest of `pt2/nh3_str2_631g_hexs114_sa4.json:roots.*.variants.project.denominators.*.least` |
+| 4 RASPT2 | h2o root 0 at the ground orbitals, project: the norm² of Ψ1 | 1.29836 | `pt2/h2o_631g_hexs114.json:roots.0.variants.project.solutions.none.norm` |
+| 4 RASPT2 | h2o root 1 at the ground orbitals, project: the norm² of Ψ1 | 5.71818 | `pt2/h2o_631g_hexs114.json:roots.1.variants.project.solutions.none.norm` |
+| 4 RASPT2 | h2o root 2 at the ground orbitals, project: the norm² of Ψ1 | 17.75640094 | `pt2/h2o_631g_hexs114.json:roots.2.variants.project.solutions.none.norm` |
+| 4 RASPT2 | h2o root 3 at the ground orbitals, project: the norm² of Ψ1 | 73.99553257 | `pt2/h2o_631g_hexs114.json:roots.3.variants.project.solutions.none.norm` |
+| 4 RASPT2 | nh3_str2 root 0 at the ground orbitals, project: the norm² of Ψ1 | 0.128461 | `pt2/nh3_str2_631g_hexs114.json:roots.0.variants.project.solutions.none.norm` |
+| 4 RASPT2 | nh3_str2 root 1 at the ground orbitals, project: the norm² of Ψ1 | 17.91011932 | `pt2/nh3_str2_631g_hexs114.json:roots.1.variants.project.solutions.none.norm` |
+| 4 RASPT2 | nh3_str2 root 2 at the ground orbitals, project: the norm² of Ψ1 | 0.45062 | `pt2/nh3_str2_631g_hexs114.json:roots.2.variants.project.solutions.none.norm` |
+| 4 RASPT2 | nh3_str2 root 3 at the ground orbitals, project: the norm² of Ψ1 | 2.00937 | `pt2/nh3_str2_631g_hexs114.json:roots.3.variants.project.solutions.none.norm` |
+| 4 RASPT2 | E2 − OpenMolcas at the sa4 orbitals, keep, smallest | +9.32e-07 | smallest of `outside/h2o_hexs_sa4.json:pt2.*.cases.*.keep.miss`, `outside/nh3_str2_hexs_sa4.json:pt2.*.cases.*.keep.miss` |
+| 4 RASPT2 | E2 − OpenMolcas at the sa4 orbitals, keep, largest | +7.16e-05 | largest of `outside/h2o_hexs_sa4.json:pt2.*.cases.*.keep.miss`, `outside/nh3_str2_hexs_sa4.json:pt2.*.cases.*.keep.miss` |
+| 4 RASPT2 | E2 − OpenMolcas at the sa4 orbitals, keep, its VJTU–VJAI element × √2, smallest | +8.07e-12 | smallest of `outside/h2o_hexs_sa4.json:pt2.*.cases.*.keep_sgm.miss`, `outside/nh3_str2_hexs_sa4.json:pt2.*.cases.*.keep_sgm.miss` |
+| 4 RASPT2 | E2 − OpenMolcas at the sa4 orbitals, keep, its VJTU–VJAI element × √2, largest | +1.83e-10 | largest of `outside/h2o_hexs_sa4.json:pt2.*.cases.*.keep_sgm.miss`, `outside/nh3_str2_hexs_sa4.json:pt2.*.cases.*.keep_sgm.miss` |
+| 4 RASPT2 | E2 − OpenMolcas at the sa4 orbitals, project, smallest | +0.000643 | smallest of `outside/h2o_hexs_sa4.json:pt2.*.cases.*.project.miss`, `outside/nh3_str2_hexs_sa4.json:pt2.*.cases.*.project.miss` |
+| 4 RASPT2 | E2 − OpenMolcas at the sa4 orbitals, project, largest | +0.0014 | largest of `outside/h2o_hexs_sa4.json:pt2.*.cases.*.project.miss`, `outside/nh3_str2_hexs_sa4.json:pt2.*.cases.*.project.miss` |
+| 4 RASPT2 | E2 − OpenMolcas at the ground orbitals, keep × √2, largest | +1.21e-07 | largest of `outside/h2o_hexs_ci.json:pt2.*.cases.*.keep_sgm.miss`, `outside/nh3_str2_hexs_ci.json:pt2.*.cases.*.keep_sgm.miss` |
+| 4 RASPT2 | a HEXS, DEXS or ground CI root − OpenMolcas, largest | +4.75e-09 | largest of `outside/h2o_ground.json:space.miss.*`, `outside/h2o_hexs_ci.json:space.miss.*`, `outside/nh3_str2_ground.json:space.miss.*`, `outside/nh3_str2_hexs_ci.json:space.miss.*`, `outside/h2o_dexs_ci.json:space.miss.*` |
+| 4 RASPT2 | nh3_str2 sa4 root 0, over DF: E2 keep − OpenMolcas | +7.67e-06 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.0.variants.keep.solutions.none.corrected` − `outside/nh3_str2_hexs_sa4.json:pt2.0.cases.ipea0.openmolcas.e2_variational` |
+| 4 RASPT2 | nh3_str2 sa4 root 1, over DF: E2 keep − OpenMolcas | +1.04e-05 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.1.variants.keep.solutions.none.corrected` − `outside/nh3_str2_hexs_sa4.json:pt2.1.cases.ipea0.openmolcas.e2_variational` |
+| 4 RASPT2 | nh3_str2 sa4 root 2, over DF: E2 keep − OpenMolcas | +1.63e-05 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.2.variants.keep.solutions.none.corrected` − `outside/nh3_str2_hexs_sa4.json:pt2.2.cases.ipea0.openmolcas.e2_variational` |
+| 4 RASPT2 | nh3_str2 sa4 root 3, over DF: E2 keep − OpenMolcas | +1.27e-05 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.3.variants.keep.solutions.none.corrected` − `outside/nh3_str2_hexs_sa4.json:pt2.3.cases.ipea0.openmolcas.e2_variational` |
+| 4 XMS | h2o root 0: XMS keep − project | +0.00101 | `multistate/h2o_631g_hexs114_sa4.json:variants.keep.forms.xms.shifts.none.energies.0` − `multistate/h2o_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.0` |
+| 4 XMS | h2o root 1: XMS keep − project | +0.00138 | `multistate/h2o_631g_hexs114_sa4.json:variants.keep.forms.xms.shifts.none.energies.1` − `multistate/h2o_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.1` |
+| 4 XMS | h2o root 2: XMS keep − project | +0.00043 | `multistate/h2o_631g_hexs114_sa4.json:variants.keep.forms.xms.shifts.none.energies.2` − `multistate/h2o_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.2` |
+| 4 XMS | h2o root 3: XMS keep − project | +0.00123 | `multistate/h2o_631g_hexs114_sa4.json:variants.keep.forms.xms.shifts.none.energies.3` − `multistate/h2o_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.3` |
+| 4 XMS | h2o: XMS − OpenMolcas, keep, largest | +1.05e-08 | largest of `multistate/h2o_hexs_sa4_outside.json:variants.keep.miss.*` |
+| 4 XMS | h2o: XMS − OpenMolcas, project, largest | +0.00122 | largest of `multistate/h2o_hexs_sa4_outside.json:variants.project.miss.*` |
+| 4 XMS | h2o, project: the rotated states' least reference weight | 0.946672 | least of `multistate/h2o_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.states.*.reference_weight` |
+| 4 XMS | h2o, project: the same at the imaginary shift 0.2 | 0.94836 | least of `multistate/h2o_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.imaginary.states.*.reference_weight` |
+| 4 XMS | nh3_str2 root 0: XMS keep − project | +0.000789 | `multistate/nh3_str2_631g_hexs114_sa4.json:variants.keep.forms.xms.shifts.none.energies.0` − `multistate/nh3_str2_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.0` |
+| 4 XMS | nh3_str2 root 1: XMS keep − project | +0.000951 | `multistate/nh3_str2_631g_hexs114_sa4.json:variants.keep.forms.xms.shifts.none.energies.1` − `multistate/nh3_str2_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.1` |
+| 4 XMS | nh3_str2 root 2: XMS keep − project | +0.00133 | `multistate/nh3_str2_631g_hexs114_sa4.json:variants.keep.forms.xms.shifts.none.energies.2` − `multistate/nh3_str2_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.2` |
+| 4 XMS | nh3_str2 root 3: XMS keep − project | +0.00134 | `multistate/nh3_str2_631g_hexs114_sa4.json:variants.keep.forms.xms.shifts.none.energies.3` − `multistate/nh3_str2_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.3` |
+| 4 XMS | nh3_str2: XMS − OpenMolcas, keep, largest | +3.42e-09 | largest of `multistate/nh3_str2_hexs_sa4_outside.json:variants.keep.miss.*` |
+| 4 XMS | nh3_str2: XMS − OpenMolcas, project, largest | +0.00134 | largest of `multistate/nh3_str2_hexs_sa4_outside.json:variants.project.miss.*` |
+| 4 XMS | nh3_str2, project: the rotated states' least reference weight | 0.733435 | least of `multistate/nh3_str2_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.states.*.reference_weight` |
+| 4 XMS | nh3_str2, project: the same at the imaginary shift 0.2 | 0.954824 | least of `multistate/nh3_str2_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.imaginary.states.*.reference_weight` |
+| 5 K-edge | h2o sa4 root 0: reference, eV | 539.136 | `pt2/h2o_631g_hexs114_sa4.json:roots.0.energy` − `pt2/h2o_631g_hexs114_ground.json:roots.0.energy`, in eV |
+| 5 K-edge | h2o sa4 root 0: RASPT2, project, eV | 538.168 | `pt2/h2o_631g_hexs114_sa4.json:roots.0.energy` + `pt2/h2o_631g_hexs114_sa4.json:roots.0.variants.project.solutions.none.corrected` − `pt2/h2o_631g_hexs114_ground.json:roots.0.energy` − `pt2/h2o_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | h2o sa4 root 0: XMS, project, eV | 538.040 | `multistate/h2o_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.0` − `pt2/h2o_631g_hexs114_ground.json:roots.0.energy` − `pt2/h2o_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | h2o sa4 root 1: reference, eV | 541.932 | `pt2/h2o_631g_hexs114_sa4.json:roots.1.energy` − `pt2/h2o_631g_hexs114_ground.json:roots.0.energy`, in eV |
+| 5 K-edge | h2o sa4 root 1: RASPT2, project, eV | 540.510 | `pt2/h2o_631g_hexs114_sa4.json:roots.1.energy` + `pt2/h2o_631g_hexs114_sa4.json:roots.1.variants.project.solutions.none.corrected` − `pt2/h2o_631g_hexs114_ground.json:roots.0.energy` − `pt2/h2o_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | h2o sa4 root 1: XMS, project, eV | 540.274 | `multistate/h2o_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.1` − `pt2/h2o_631g_hexs114_ground.json:roots.0.energy` − `pt2/h2o_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | h2o sa4 root 2: reference, eV | 551.819 | `pt2/h2o_631g_hexs114_sa4.json:roots.2.energy` − `pt2/h2o_631g_hexs114_ground.json:roots.0.energy`, in eV |
+| 5 K-edge | h2o sa4 root 2: RASPT2, project, eV | 551.380 | `pt2/h2o_631g_hexs114_sa4.json:roots.2.energy` + `pt2/h2o_631g_hexs114_sa4.json:roots.2.variants.project.solutions.none.corrected` − `pt2/h2o_631g_hexs114_ground.json:roots.0.energy` − `pt2/h2o_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | h2o sa4 root 2: XMS, project, eV | 551.189 | `multistate/h2o_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.2` − `pt2/h2o_631g_hexs114_ground.json:roots.0.energy` − `pt2/h2o_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | h2o sa4 root 3: reference, eV | 552.739 | `pt2/h2o_631g_hexs114_sa4.json:roots.3.energy` − `pt2/h2o_631g_hexs114_ground.json:roots.0.energy`, in eV |
+| 5 K-edge | h2o sa4 root 3: RASPT2, project, eV | 552.506 | `pt2/h2o_631g_hexs114_sa4.json:roots.3.energy` + `pt2/h2o_631g_hexs114_sa4.json:roots.3.variants.project.solutions.none.corrected` − `pt2/h2o_631g_hexs114_ground.json:roots.0.energy` − `pt2/h2o_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | h2o sa4 root 3: XMS, project, eV | 552.303 | `multistate/h2o_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.3` − `pt2/h2o_631g_hexs114_ground.json:roots.0.energy` − `pt2/h2o_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | h2o at OpenMolcas's sa4 orbitals, root 0: f | 0.0403035 | `outside/h2o_hexs_sa4.json:dipoles.sticks.0.oscillator_strength` |
+| 5 K-edge | h2o at OpenMolcas's sa4 orbitals, root 1: f | 0.0548485 | `outside/h2o_hexs_sa4.json:dipoles.sticks.1.oscillator_strength` |
+| 5 K-edge | h2o at OpenMolcas's sa4 orbitals, root 2: f | +0.00456 | `outside/h2o_hexs_sa4.json:dipoles.sticks.2.oscillator_strength` |
+| 5 K-edge | h2o at OpenMolcas's sa4 orbitals, root 3: f | +0.00115 | `outside/h2o_hexs_sa4.json:dipoles.sticks.3.oscillator_strength` |
+| 5 K-edge | h2o at the ground orbitals, root 0: eV | 549.367 | `dipoles/h2o_631g_hexs114.json:sticks.0.excitation_ev` |
+| 5 K-edge | h2o at the ground orbitals, root 0: f | 0.0991983 | `dipoles/h2o_631g_hexs114.json:sticks.0.oscillator_strength` |
+| 5 K-edge | h2o at the ground orbitals, root 1: eV | 549.574 | `dipoles/h2o_631g_hexs114.json:sticks.1.excitation_ev` |
+| 5 K-edge | h2o at the ground orbitals, root 1: f | 0.0731795 | `dipoles/h2o_631g_hexs114.json:sticks.1.oscillator_strength` |
+| 5 K-edge | h2o at the ground orbitals, root 2: eV | 571.075 | `dipoles/h2o_631g_hexs114.json:sticks.2.excitation_ev` |
+| 5 K-edge | h2o at the ground orbitals, root 2: f | +0.00064 | `dipoles/h2o_631g_hexs114.json:sticks.2.oscillator_strength` |
+| 5 K-edge | h2o at the ground orbitals, root 3: eV | 572.458 | `dipoles/h2o_631g_hexs114.json:sticks.3.excitation_ev` |
+| 5 K-edge | h2o at the ground orbitals, root 3: f | +1.21e-06 | `dipoles/h2o_631g_hexs114.json:sticks.3.oscillator_strength` |
+| 5 K-edge | h2o at the ground orbitals: \|⟨0\|I⟩\|, largest | +0.000978 | largest of `dipoles/h2o_631g_hexs114.json:sticks.*.overlap` |
+| 5 K-edge | nh3_str2 sa4 root 0: reference, eV | 401.456 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.0.energy` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.energy`, in eV |
+| 5 K-edge | nh3_str2 sa4 root 0: RASPT2, project, eV | 400.719 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.0.energy` + `pt2/nh3_str2_631g_hexs114_sa4.json:roots.0.variants.project.solutions.none.corrected` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.energy` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | nh3_str2 sa4 root 0: XMS, project, eV | 400.576 | `multistate/nh3_str2_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.0` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.energy` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | nh3_str2 sa4 root 1: reference, eV | 403.384 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.1.energy` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.energy`, in eV |
+| 5 K-edge | nh3_str2 sa4 root 1: RASPT2, project, eV | 402.802 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.1.energy` + `pt2/nh3_str2_631g_hexs114_sa4.json:roots.1.variants.project.solutions.none.corrected` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.energy` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | nh3_str2 sa4 root 1: XMS, project, eV | 402.680 | `multistate/nh3_str2_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.1` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.energy` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | nh3_str2 sa4 root 2: reference, eV | 405.935 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.2.energy` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.energy`, in eV |
+| 5 K-edge | nh3_str2 sa4 root 2: RASPT2, project, eV | 405.664 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.2.energy` + `pt2/nh3_str2_631g_hexs114_sa4.json:roots.2.variants.project.solutions.none.corrected` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.energy` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | nh3_str2 sa4 root 2: XMS, project, eV | 405.587 | `multistate/nh3_str2_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.2` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.energy` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | nh3_str2 sa4 root 3: reference, eV | 406.236 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.3.energy` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.energy`, in eV |
+| 5 K-edge | nh3_str2 sa4 root 3: RASPT2, project, eV | 405.957 | `pt2/nh3_str2_631g_hexs114_sa4.json:roots.3.energy` + `pt2/nh3_str2_631g_hexs114_sa4.json:roots.3.variants.project.solutions.none.corrected` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.energy` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | nh3_str2 sa4 root 3: XMS, project, eV | 405.885 | `multistate/nh3_str2_631g_hexs114_sa4.json:variants.project.forms.xms.shifts.none.energies.3` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.energy` − `pt2/nh3_str2_631g_hexs114_ground.json:roots.0.variants.keep.solutions.none.corrected`, in eV |
+| 5 K-edge | nh3_str2 at OpenMolcas's sa4 orbitals, root 0: f | 0.0511346 | `outside/nh3_str2_hexs_sa4.json:dipoles.sticks.0.oscillator_strength` |
+| 5 K-edge | nh3_str2 at OpenMolcas's sa4 orbitals, root 1: f | 0.0554807 | `outside/nh3_str2_hexs_sa4.json:dipoles.sticks.1.oscillator_strength` |
+| 5 K-edge | nh3_str2 at OpenMolcas's sa4 orbitals, root 2: f | +0.00133 | `outside/nh3_str2_hexs_sa4.json:dipoles.sticks.2.oscillator_strength` |
+| 5 K-edge | nh3_str2 at OpenMolcas's sa4 orbitals, root 3: f | +0.000788 | `outside/nh3_str2_hexs_sa4.json:dipoles.sticks.3.oscillator_strength` |
+| 5 K-edge | nh3_str2 at the ground orbitals, root 0: eV | 404.705 | `dipoles/nh3_str2_631g_hexs114.json:sticks.0.excitation_ev` |
+| 5 K-edge | nh3_str2 at the ground orbitals, root 0: f | 0.0426362 | `dipoles/nh3_str2_631g_hexs114.json:sticks.0.oscillator_strength` |
+| 5 K-edge | nh3_str2 at the ground orbitals, root 1: eV | 407.330 | `dipoles/nh3_str2_631g_hexs114.json:sticks.1.excitation_ev` |
+| 5 K-edge | nh3_str2 at the ground orbitals, root 1: f | 0.0512009 | `dipoles/nh3_str2_631g_hexs114.json:sticks.1.oscillator_strength` |
+| 5 K-edge | nh3_str2 at the ground orbitals, root 2: eV | 410.451 | `dipoles/nh3_str2_631g_hexs114.json:sticks.2.excitation_ev` |
+| 5 K-edge | nh3_str2 at the ground orbitals, root 2: f | +0.000232 | `dipoles/nh3_str2_631g_hexs114.json:sticks.2.oscillator_strength` |
+| 5 K-edge | nh3_str2 at the ground orbitals, root 3: eV | 411.377 | `dipoles/nh3_str2_631g_hexs114.json:sticks.3.excitation_ev` |
+| 5 K-edge | nh3_str2 at the ground orbitals, root 3: f | +0.000403 | `dipoles/nh3_str2_631g_hexs114.json:sticks.3.oscillator_strength` |
+| 5 K-edge | nh3_str2 at the ground orbitals: \|⟨0\|I⟩\|, largest | +0.000342 | largest of `dipoles/nh3_str2_631g_hexs114.json:sticks.*.overlap` |
+| 5 K-edge | f − OpenMolcas's RASSI, largest | +3.89e-10 | largest of `outside/h2o_hexs_sa4.json:dipoles.sticks.*.f_miss`, `outside/nh3_str2_hexs_sa4.json:dipoles.sticks.*.f_miss` |
+| goldens | h2o: the ground partner | -76.03707409 | `goldens/goldens.json:cases.h2o_631g_hexs114_ground.energies.0` |
+| goldens | h2o: the lowest HEXS root there | -55.84820936 | `goldens/goldens.json:cases.h2o_631g_hexs114.energies.0` |
+| goldens | h2o ss: E2 | -0.0905513 | `goldens/goldens.json:cases.h2o_631g_hexs114_ss_pt2.roots.0.energies.none.total` |
+| goldens | h2o sa4 root 1: E2 | -0.128503 | `goldens/goldens.json:cases.h2o_631g_hexs114_sa4_pt2.roots.1.energies.none.total` |
+| goldens | h2o sa4: XMS root 0 | -56.34070488 | `goldens/goldens.json:cases.h2o_631g_hexs114_sa4_xms.xms.shifts.none.energies.0` |
+| goldens | nh3_str2: the ground partner | -56.03444813 | `goldens/goldens.json:cases.nh3_str2_631g_hexs114_ground.energies.0` |
+| goldens | nh3_str2: the lowest HEXS root there | -41.16179712 | `goldens/goldens.json:cases.nh3_str2_631g_hexs114.energies.0` |
+| goldens | nh3_str2 ss: E2 | -0.0933268 | `goldens/goldens.json:cases.nh3_str2_631g_hexs114_ss_pt2.roots.0.energies.none.total` |
+| goldens | nh3_str2 sa4 root 1: E2 | -0.0961678 | `goldens/goldens.json:cases.nh3_str2_631g_hexs114_sa4_pt2.roots.1.energies.none.total` |
+| goldens | nh3_str2 sa4: XMS root 0 | -41.3883382 | `goldens/goldens.json:cases.nh3_str2_631g_hexs114_sa4_xms.xms.shifts.none.energies.0` |
+| goldens | a reference's, XMS's or a dipole's number − its results/ | 0 | largest of `goldens/goldens.json:cases.h2o_631g_hexs114_ground.source_miss.*`, `goldens/goldens.json:cases.h2o_631g_hexs114.source_miss.*`, `goldens/goldens.json:cases.h2o_631g_hexs114_dexs.source_miss.*`, `goldens/goldens.json:cases.h2o_631g_hexs114_ss.source_miss.*`, `goldens/goldens.json:cases.h2o_631g_hexs114_sa4.source_miss.*`, `goldens/goldens.json:cases.nh3_str2_631g_hexs114_ground.source_miss.*`, `goldens/goldens.json:cases.nh3_str2_631g_hexs114.source_miss.*`, `goldens/goldens.json:cases.nh3_str2_631g_hexs114_ss.source_miss.*`, `goldens/goldens.json:cases.nh3_str2_631g_hexs114_sa4.source_miss.*`, `goldens/goldens.json:cases.h2o_631g_hexs114_sa4_xms.source_miss.*`, `goldens/goldens.json:cases.h2o_631g_hexs114_dipoles.source_miss.*`, `goldens/goldens.json:cases.nh3_str2_631g_hexs114_sa4_xms.source_miss.*`, `goldens/goldens.json:cases.nh3_str2_631g_hexs114_dipoles.source_miss.*` |
+| goldens | an E2 − results/pt2's, every root and shift | 0 | largest of `goldens/goldens.json:cases.h2o_631g_hexs114_ground_pt2.roots.*.source_miss.*`, `goldens/goldens.json:cases.h2o_631g_hexs114_ss_pt2.roots.*.source_miss.*`, `goldens/goldens.json:cases.h2o_631g_hexs114_sa4_pt2.roots.*.source_miss.*`, `goldens/goldens.json:cases.nh3_str2_631g_hexs114_ground_pt2.roots.*.source_miss.*`, `goldens/goldens.json:cases.nh3_str2_631g_hexs114_ss_pt2.roots.*.source_miss.*`, `goldens/goldens.json:cases.nh3_str2_631g_hexs114_sa4_pt2.roots.*.source_miss.*` |
+
+### The goldens
+
+`goldens.py` writes `results/goldens/` at the choices above, in
+`mcscf/gpu/tests/data/caspt2/`'s layout: a directory of `.npy` arrays per
+case and one manifest, `goldens.json`, with each case's spec, energies,
+gates and struck labels. Every number with a source in `results/` is
+compared with it and has to be equal, not close. `--out <dir> --compare
+<dir>` writes a second set and reports the largest difference.
+
+| Case | What |
+|---|---|
+| `<mol>_631g_hexs114_ground`, `<mol>_631g_hexs114`, `_ss`, `_sa4`, water's `_dexs` | The references: `h1`, `b`, `mo`, `ci` and `ci_ras` |
+| `_ss_pt2`, `_sa4_pt2` | RASPT2, `"project"`, no shift, both shifts and IPEA: the arrays of one root (0 and 1), every root's energies |
+| `_ground_pt2` | The ground partner's RASPT2 energies, in the manifest alone |
+| `_sa4_xms` | XMS over the four roots |
+| `_dipoles` | The transition dm1s, overlaps and dipoles at the ground partner's orbitals |
+
+### The port
+
+One issue each, in order; #5697 to #5701 are RASPT2's own.
+
+| | Issue | What | Waits for |
+|---|---|---|---|
+| 1 | #6028 | `fb-ci`: `min_holes` in the blocks, the extended space's downward reach | |
+| 2 | #6030 | `fb_mcscf::ras`: the spec, its refusals, a held RAS1 | 1, 5 |
+| 3 | #6031 | `fb_mcscf::caspt2` over a core-excited reference | 1, 2, 5, #5700 |
+| 4 | #6032 | `fb-steps`: the keys and the transition dipoles | 1, 2, 5, #5701 |
+| 5 | #6029 | The goldens and their generator | 6, #5698 |
+| 6 | #6027 | The design text and its rules rows | #5697 |
+
+## What `ras/rassi` needs
+
+The dipoles between a ground RASSCF and a core-excited RASSCF, each at its
+own orbitals, are RASSI's. No issue is filed for it. A prototype beside this
+one would read:
+
+- `dipoles.py`. `transition` refuses two states whose active orbitals or
+  core space differ, by name; that refusal is where RASSI starts, and at
+  equal orbitals it has to give `transition`'s numbers.
+- `rdm.trans_rdms` (#5777): the transition densities between two spaces of
+  different limits, at the least reach that is exact.
+- `outside/`'s RASSI inputs (#5774), the template for its outside numbers:
+  they are at shared orbitals, so the new ones differ in the `JOBIPH` files
+  they read.
+
+It would have to add:
+
+- **Biorthogonal orbitals and the CI transformation that goes with them.**
+  The two sets are made biorthogonal and each CI vector counter-rotated.
+  Within a RAS subspace the vector stays in its space. A rotation between
+  subspaces leaves it, so the transformation has to be block by block or
+  run over a larger space. At held orbitals the 1s is the same in both sets,
+  which leaves RAS2 alone to transform here.
+- **State sets from separate RASSCFs**: several files of states, the
+  overlap and H between all of them, and the generalized eigenproblem,
+  since states of different orbitals are neither orthogonal nor
+  uncoupled.
+- **Spin-orbit coupling** between core-hole states of different spin: one-
+  electron spin-orbit integrals, which nothing here has, and transition spin
+  densities. A 2p edge needs it; the 1s edges here do not.
