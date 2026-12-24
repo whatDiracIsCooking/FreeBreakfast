@@ -89,6 +89,7 @@ against PySCF or a finite difference.
 | **`jk`** | | | `tests/jk.rs` |
 | `CHUNK` | — | 16, the fitting functions per exchange task | — |
 | `Fit::new(basis, aux)` | both sets | `B = L⁻¹ (P\|μν)` | Err `numerical` if the metric has no Cholesky factor; `tensor_into`'s contracts |
+| `Fit::with_operator(basis, aux, operator)` | the same, an `Operator` | `B` of its integrals, over the metric's directions above `LONG_RANGE_FLOOR` (1e-7) at a long-range one | as `new`; Err `numerical` if the eigensolve does not converge |
 | `Fit::nao`, `naux`, `coefficients` | — | the counts; `B`, column-major `naux × npairs` | — |
 | `Fit::fitting_coefficients` | — | `C = (P\|Q)⁻¹ (Q\|μν)`, in `B`'s layout | — |
 | `jk(&fit, d)` | symmetric `nao × nao` `D`, lower triangle read | `(J, K)`, each exactly symmetric | contract `D`'s size |
@@ -102,8 +103,8 @@ against PySCF or a finite difference.
 | `one_electron_second(molecule, basis, a, b)` | two `3N` directions | `(S_ab, h_ab)`, `nao × nao` | contract orbital l `<= 4`, the basis placed on the molecule, the directions' lengths |
 | **`rhf`** | | | `tests/rhf.rs` |
 | `EIGENVALUE_FLOOR` | — | 1e-10, S's eigenvalues at or below it dropped | — |
-| `Options` | — | `tolerance` 1e-9, `max_iterations` 100, `diis_history` 8, `exchange` 1 (`Default`) | contracts `diis_history >= 1`, a finite `exchange` (on `rhf`) |
-| `Scf` | — | `energy`, `c` (`nao × nmo`), `orbital_energies`, `density`, `fock`, `occupied`, `iterations`, `exchange`, `fit` | — |
+| `Options` | — | `tolerance` 1e-9, `max_iterations` 100, `diis_history` 8, `exchange` 1, `long_range` `None` or `(ω, β)` (`Default`) | contracts `diis_history >= 1`, a finite `exchange`, a finite `ω > 0` and `β` (on `rhf`; `uhf` takes no `long_range`) |
+| `Scf` | — | `energy`, `c` (`nao × nmo`), `orbital_energies`, `density`, `fock`, `occupied`, `iterations`, `exchange`, `fit`, `long_range` (`Option<LongRange { omega, beta, fit }>`) | — |
 | `Scf::nmo` | — | the orthogonalizer's kept count | — |
 | `core_hamiltonian(basis, molecule)` | the set and its molecule | `h = T + V`, `nao × nao` | — |
 | `rhf(molecule, basis, aux, core, hook, &options)` | `core` (`nao × nao`), `Option<&mut Hook>` | `Result<Scf>` | contract `core`'s size; Err `config` (open shell), `numerical` (metric, eigensolve, too few orbitals), `max_iterations_exceeded`, the SAD guess's; panics if the hook's matrix is not `nao × nao` |
@@ -840,6 +841,15 @@ the exact exchange; its own term comes by the hook. At x = 0 no K is
 built. The `Scf` records its x, and `cphf` takes its response at that x; the
 exchange-correlation kernel's part is the caller's (`### cphf`).
 
+**The long-range exchange** (#6534): `Options::long_range` = `(ω, β)` adds
+`−(β/2) K_lr` to `F` and `−(β/4) tr(D K_lr)` to the energy, `K_lr` the
+exchange of `erf(ω r) / r`: PySCF's `x*HF + β*LR_HF(ω)`. It is fitted in the
+same set over the attenuated integrals and metric (`Fit::with_operator`).
+That metric is singular to working precision, so its inverse is PySCF's,
+over the eigenvalues above 1e-7, and the floor is PySCF's because the energy
+moves with it, by up to about 2e-8 hartree. The gradient takes it; `cphf`,
+`rhf_hessian` and `uhf` refuse it by a contract.
+
 **The checks** (`tests/rhf.rs`, against `reference/rhf.py`: PySCF's
 `scf.RHF(mol).density_fit(auxbasis=…)` to `conv_tol` 1e-12 and
 `conv_tol_grad` 1e-10, which runs in 0.5 s; D carried to the tree by
@@ -861,6 +871,11 @@ ones (both of order 0.1), within the difference's own h² and rounding error:
 | water | 3.0e-13 | 3.4e-13 | 12, 11 (37, 25) | 1.3e-9 (1.2e-8) |
 | formaldehyde | 4.3e-13 | 5.1e-13 | 15, 13 (73, 56) | 9.8e-10 (2.9e-8) |
 | h2s | 2.2e-12 | 1.1e-12 | 13, 12 (41, 36) | 6.5e-9 (5.0e-8) |
+
+With the long-range exchange at CAM-B3LYP's `(x, β, ω)` = (0.19, 0.46, 0.33)
+and wB97X's (0.157706, 0.842294, 0.3), against PySCF's density-fitted RKS
+with no semilocal part, ΔE is at most 5.1e-13 hartree (bar 1e-8) and D within
+7.1e-10 of its largest element (bar 1e-6) on water and formaldehyde.
 
 The orbital energies, `|D S D / 2 − D|` (1.1e-14 at worst) and
 `|Cᵀ S C − 1|` (2.8e-14) are printed, not gated. A run held to 3 builds

@@ -14,7 +14,12 @@ molecule in cc-pVDZ fitted in cc-pVDZ-JKFIT (both the tree's documents):
 - `<name>_exchange.json`: `fractions`, for each exchange fraction x of
   `EXCHANGE_FRACTIONS` the total energy with `F = h + J - (x/2) K`
   (`exchange`, `energy`, `cycles`), the same mean field with `get_veff`
-  overridden (#5881).
+  overridden (#5881);
+- `<name>_long_range.json`, of `LONG_RANGE_MOLECULES`: `rows`, for each
+  `(alpha, beta, omega)` of `LONG_RANGE` the total energy with `F = h + J
+  - (alpha K + beta K_lr(omega)) / 2` (`alpha`, `beta`, `omega`, `energy`,
+  `cycles`), PySCF's density-fitted RKS of `alpha*HF + beta*LR_HF(omega)`,
+  and `<name>_long_range_d<i>.npy` row `i`'s density (#6534).
 
 PySCF converges to `conv_tol` 1e-12 in the energy and `conv_tol_grad`
 1e-10 in the orbital gradient, so its side stops at a commutator well under
@@ -36,7 +41,7 @@ import time
 
 import common
 import numpy as np
-from pyscf import scf
+from pyscf import dft, scf
 
 CONV_TOL = 1e-12
 CONV_TOL_GRAD = 1e-10
@@ -44,6 +49,9 @@ CONV_TOL_GRAD = 1e-10
 EXCHANGE_FRACTIONS = (0.0, 0.2)
 # The bare Hartree gap is small, so x = 0 takes more than PySCF's 50 cycles.
 FRACTION_MAX_CYCLE = 200
+# (alpha, beta, omega): CAM-B3LYP's and wB97X's exact exchange.
+LONG_RANGE = ((0.19, 0.46, 0.33), (0.157706, 0.842294, 0.3))
+LONG_RANGE_MOLECULES = ("water", "formaldehyde")
 
 
 def mean_field(tree, aux, exchange: float = 1.0):
@@ -67,6 +75,28 @@ def mean_field(tree, aux, exchange: float = 1.0):
         mf.get_veff = get_veff
         mf.max_cycle = FRACTION_MAX_CYCLE
     return mf
+
+
+def long_range(name: str) -> None:
+    """The `LONG_RANGE` rows of molecule `name`: no semilocal part, so the
+    quadrature grid enters nothing."""
+    tree = common.mole(name)
+    aux = common.aux_mole(name)
+    rows = []
+    for i, (alpha, beta, omega) in enumerate(LONG_RANGE):
+        mf = dft.RKS(tree.mol).density_fit(auxbasis=aux.mol.basis)
+        mf.xc = f"{alpha}*HF + {beta}*LR_HF({omega})"
+        mf.conv_tol = CONV_TOL
+        mf.conv_tol_grad = CONV_TOL_GRAD
+        mf.max_cycle = FRACTION_MAX_CYCLE
+        mf.verbose = 0
+        energy = mf.kernel()
+        assert mf.converged, (name, alpha, beta, omega)
+        common.save(f"rhf/{name}_long_range_d{i}", tree.density_to_tree(mf.make_rdm1()))
+        row = {"alpha": alpha, "beta": beta, "omega": omega}
+        rows.append({**row, "energy": float(energy), "cycles": int(mf.cycles)})
+        print(f"{name:13s} {row}  E {energy:.12f}  {mf.cycles} cycles")
+    common.write_json(f"rhf/{name}_long_range.json", {"rows": rows})
 
 
 def main() -> int:
@@ -106,6 +136,8 @@ def main() -> int:
             )
             print(f"{name:13s} x {exchange}    E {energy:.12f}  {mf.cycles} cycles")
         common.write_json(f"rhf/{name}_exchange.json", {"fractions": fractions})
+    for name in LONG_RANGE_MOLECULES:
+        long_range(name)
     print(f"rhf.py: {time.perf_counter() - start:.1f} s")
     return 0
 

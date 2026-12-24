@@ -114,6 +114,7 @@ impl Uhf {
 )]
 #[debug_requires(options.diis_history >= 1, "the DIIS keeps one pair at least")]
 #[debug_requires(options.exchange.is_finite(), "the exchange fraction is finite")]
+#[debug_requires(options.long_range.is_none(), "the open shell takes no long-range exchange")]
 pub fn uhf(
     molecule: &Molecule,
     basis: &BasisSet,

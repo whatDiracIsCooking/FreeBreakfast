@@ -16,6 +16,17 @@
 //! [`jk`] returns both; the closed-shell convention is the caller's
 //! (`F = h + J − K/2` for a closed-shell `D = 2 C_occ C_occᵀ`).
 //!
+//! **Under another operator** ([`Fit::with_operator`], the exchange
+//! `K_lr` of `erf(ω r) / r`), the tensor and the metric are both that
+//! operator's, and the metric has no Cholesky factor: `erf(ω r) / r` damps
+//! what is tighter than ω, so the fitting set is linearly dependent in it
+//! to working precision (a third of water's 116 eigenvalues are under
+//! 1e-7 at ω = 0.3, some under the rounding). Its inverse is PySCF's
+//! (`df/incore.py`, `_eig_decompose`): over the eigenvalues above
+//! [`LONG_RANGE_FLOOR`] alone, `W = U_kept λ_kept^(-1/2)` in place of `L⁻ᵀ`,
+//! so `B = Wᵀ (P|μν)`, a dropped direction's row zero, and nothing past the
+//! solve knows the difference.
+//!
 //! **The density** is any symmetric matrix, not an occupied-orbital factor:
 //! a coupled-perturbed or an open-shell density is not positive, so `K` is
 //! formed from `D` itself, never from a factor of it. Only `D`'s lower
@@ -48,21 +59,71 @@ use fb_core::primitives::lower_index;
 use fb_integrals_host::df_metric::metric;
 use rayon::prelude::*;
 
-use crate::linalg::{cholesky, solve_lower, solve_lower_transpose, unpack_lower};
-use crate::three_center::{pair_count, tensor_into};
+use crate::linalg::{cholesky, eigh, solve_lower, solve_lower_transpose, unpack_lower};
+use crate::three_center::{Operator, metric_with, pair_count, tensor_into, tensor_into_with};
 
 /// The fitting functions one task of [`jk`]'s and [`exchange`]'s sum takes.
 pub const CHUNK: usize = 16;
 
+/// The eigenvalues of a long-range metric at or below which a direction is
+/// dropped: PySCF's `LINEAR_DEP_THR`, 1e-7, of the metric over normalized
+/// fitting functions. An energy depends on the choice (to about 2e-8
+/// hartree here), so it is PySCF's to agree with PySCF.
+pub const LONG_RANGE_FLOOR: f64 = 1e-7;
+
 /// The fitted three-centre tensor `B = L⁻¹ (P|μν)` of one geometry, `L`
-/// the metric's lower Cholesky factor: what [`jk`] contracts.
+/// the metric's lower Cholesky factor, or `B = Wᵀ (P|μν)` under a
+/// long-range operator (the module's "Under another operator"): what
+/// [`jk`] contracts.
 #[derive(Clone)]
 pub struct Fit {
     nao: usize,
     naux: usize,
     b: Vec<f64>,
-    /// The metric's lower Cholesky factor, `naux × naux`.
-    pub(crate) l: Vec<f64>,
+    root: Root,
+}
+
+/// The metric's inverse as a square root, `(P|Q)⁻¹ = W Wᵀ`, `naux × naux`.
+#[derive(Clone)]
+enum Root {
+    /// `W = L⁻ᵀ`, held as the lower Cholesky factor `L`.
+    Cholesky(Vec<f64>),
+    /// `W = U λ^(-1/2)` over the kept directions, a dropped one's column 0.
+    Spectral(Vec<f64>),
+}
+
+impl Root {
+    /// `X ← Wᵀ X`, `x` of `naux` rows.
+    fn transpose_times(&self, naux: usize, x: &mut [f64]) {
+        let ncols = x.len() / naux;
+        match self {
+            Root::Cholesky(l) => solve_lower(l, naux, x, ncols),
+            Root::Spectral(w) => times(
+                MatRef::from_column_major_slice(w, naux, naux).transpose(),
+                x,
+            ),
+        }
+    }
+
+    /// `X ← W X`, `x` of `naux` rows.
+    fn times(&self, naux: usize, x: &mut [f64]) {
+        let ncols = x.len() / naux;
+        match self {
+            Root::Cholesky(l) => solve_lower_transpose(l, naux, x, ncols),
+            Root::Spectral(w) => times(MatRef::from_column_major_slice(w, naux, naux), x),
+        }
+    }
+}
+
+/// `X ← W X`, `w` square, `x` of its order's rows.
+fn times(w: MatRef<'_, f64>, x: &mut [f64]) {
+    let n = w.nrows();
+    let product = w * MatRef::from_column_major_slice(x, n, x.len() / n);
+    for (j, column) in x.chunks_exact_mut(n).enumerate() {
+        for (x, value) in column.iter_mut().zip(product.col(j).iter()) {
+            *x = *value;
+        }
+    }
 }
 
 impl Fit {
@@ -86,7 +147,38 @@ impl Fit {
             ))
         })?;
         solve_lower(&l, naux, &mut b, npairs);
-        Ok(Fit { nao, naux, b, l })
+        let root = Root::Cholesky(l);
+        Ok(Fit { nao, naux, b, root })
+    }
+
+    /// The fit of the integrals under `operator`, in the same set:
+    /// [`Fit::new`]'s at [`Operator::Coulomb`], and at a long-range one over
+    /// the metric's directions above [`LONG_RANGE_FLOOR`] (the module's
+    /// "Under another operator"). [`exchange`] is then the operator's K.
+    ///
+    /// # Errors
+    ///
+    /// As [`Fit::new`], and [`Error::numerical`] if the metric's
+    /// eigensolve does not converge.
+    pub fn with_operator(basis: &BasisSet, aux: &BasisSet, operator: Operator) -> Result<Fit> {
+        if operator == Operator::Coulomb {
+            return Fit::new(basis, aux);
+        }
+        let (nao, naux) = (basis.nao_sphe() as usize, aux.nao_sphe() as usize);
+        let mut b = vec![0.0; pair_count(nao) * naux];
+        tensor_into_with(basis, aux, operator, &mut b);
+        let (values, mut w) = eigh(&unpack_lower(naux, &metric_with(aux, operator)), naux)?;
+        for (column, &value) in w.chunks_exact_mut(naux).zip(&values) {
+            let scale = if value > LONG_RANGE_FLOOR {
+                value.sqrt().recip()
+            } else {
+                0.0
+            };
+            column.iter_mut().for_each(|u| *u *= scale);
+        }
+        let root = Root::Spectral(w);
+        root.transpose_times(naux, &mut b);
+        Ok(Fit { nao, naux, b, root })
     }
 
     /// The orbital functions, `nao`.
@@ -109,19 +201,25 @@ impl Fit {
         &self.b
     }
 
-    /// The fitting coefficients `C = (P|Q)⁻¹ (Q|μν) = L⁻ᵀ B`, in `B`'s
+    /// The fitting coefficients `C = (P|Q)⁻¹ (Q|μν) = L⁻ᵀ B` (`W B`), in `B`'s
     /// layout: what a derivative of the fitted integrals contracts with.
     #[must_use]
     pub fn fitting_coefficients(&self) -> Vec<f64> {
         let mut c = self.b.clone();
-        solve_lower_transpose(&self.l, self.naux, &mut c, pair_count(self.nao));
+        self.root.times(self.naux, &mut c);
         c
     }
 
-    /// `X ← L⁻¹ X` in place, `x` column-major `naux × ncols`: `B`'s solve,
+    /// `X ← L⁻¹ X` (`Wᵀ X`) in place, `x` column-major `naux × ncols`: `B`'s solve,
     /// of another tensor.
     pub(crate) fn solve_lower(&self, x: &mut [f64]) {
-        solve_lower(&self.l, self.naux, x, x.len() / self.naux);
+        self.root.transpose_times(self.naux, x);
+    }
+
+    /// `X ← (P|Q)⁻¹ X` (`W Wᵀ X`) in place, `x` column-major `naux × ncols`.
+    pub(crate) fn solve(&self, x: &mut [f64]) {
+        self.root.transpose_times(self.naux, x);
+        self.root.times(self.naux, x);
     }
 
     fn matrix(&self) -> MatRef<'_, f64> {
@@ -193,7 +291,7 @@ pub fn exchange(fit: &Fit, density: &[f64]) -> Vec<f64> {
 }
 
 /// [`jk`]'s K: of `density`'s lower triangle, symmetrised.
-fn symmetric_exchange(fit: &Fit, density: &[f64]) -> Vec<f64> {
+pub(crate) fn symmetric_exchange(fit: &Fit, density: &[f64]) -> Vec<f64> {
     let n = fit.nao;
     let d = Mat::from_fn(n, n, |i, j| density[i.max(j) + n * i.min(j)]);
     let k = exchange_sum(fit, d.as_ref());

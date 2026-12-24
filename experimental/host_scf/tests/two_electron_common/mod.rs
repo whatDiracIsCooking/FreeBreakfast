@@ -60,6 +60,7 @@ pub fn gradient_terms(test: &TestMolecule, density: &[f64], exchange: f64) -> Ve
         iterations: 0,
         exchange,
         fit: Fit::new(&basis, &aux).unwrap(),
+        long_range: None,
     };
     let terms = rhf_gradient(&test.molecule, &basis, &aux, &scf, None).terms;
     [&terms[3][..], &terms[4][..]].concat()

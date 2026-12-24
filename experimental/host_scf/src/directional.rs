@@ -29,7 +29,6 @@ use fb_core::{eq, le};
 use rayon::prelude::*;
 
 use crate::jk::Fit;
-use crate::linalg::{solve_lower, solve_lower_transpose};
 use crate::rhf::view;
 use crate::three_center::boys::MAX_ORDER;
 use crate::three_center::{
@@ -303,9 +302,5 @@ pub(crate) fn subtract_product(factor: f64, m: &[f64], x: &[f64], out: &mut [f64
 /// `x ← M⁻¹ x`, `x` in the tensor's layout.
 pub(crate) fn solve(fit: &Fit, x: &mut [f64]) {
     let n = fit.naux();
-    x.par_chunks_mut(PAIRS * n).for_each(|x| {
-        let columns = x.len() / n;
-        solve_lower(&fit.l, n, x, columns);
-        solve_lower_transpose(&fit.l, n, x, columns);
-    });
+    x.par_chunks_mut(PAIRS * n).for_each(|x| fit.solve(x));
 }
