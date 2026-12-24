@@ -78,6 +78,10 @@ pub struct Spawning {
     /// A child, with its changed momentum, whose overlap with its parent at the
     /// spawn is under this is refused, [`Refusal::Apart`]; none is by default.
     pub parent_floor: Option<f64>,
+    /// The threshold of a pair of states that [`electronic::Point::potential`]
+    /// couples, dimensionless: a maximum of `|W_IJ| / |E_I − E_J|` below this
+    /// makes no child. `None`, the default: a potential makes none at all.
+    pub potential_threshold: Option<f64>,
 }
 
 /// [`Spawning::new`]'s cap on the number of TBFs (#5190).
@@ -97,6 +101,7 @@ impl Spawning {
             span: true,
             tested: Tested::Spawn,
             parent_floor: None,
+            potential_threshold: None,
         }
     }
 }
