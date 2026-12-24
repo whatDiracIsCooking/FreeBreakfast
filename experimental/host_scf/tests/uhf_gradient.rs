@@ -14,7 +14,7 @@ mod common;
 use std::time::Instant;
 
 use common::{differences, distance, force_and_torque, largest};
-use fb_host_scf::hook::{Embedding, embedding_gradient};
+use fb_host_scf::hook::{Embedding, UhfHook, embedding_gradient};
 use fb_host_scf::molecules::{self, TestMolecule};
 use fb_host_scf::rhf::{Options, core_hamiltonian, rhf};
 use fb_host_scf::rhf_gradient::rhf_gradient;
@@ -38,7 +38,7 @@ fn converged(test: &TestMolecule, charges: &[PointCharge]) -> Uhf {
     let core = core_hamiltonian(&basis, &test.molecule);
     let embedding = Embedding::new(&basis, &test.molecule, charges);
     let mut hook = embedding.hook();
-    let hook = Some(&mut hook as &mut _);
+    let hook = Some(UhfHook::Total(&mut hook));
     uhf(&test.molecule, &basis, &aux, &core, hook, &options()).unwrap()
 }
 

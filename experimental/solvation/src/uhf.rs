@@ -6,6 +6,7 @@
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Result;
+use fb_host_scf::hook::UhfHook;
 use fb_host_scf::rhf::Options;
 use fb_host_scf::uhf::{Uhf, uhf};
 
@@ -42,7 +43,8 @@ pub fn solvated_uhf(
     options: &Options,
 ) -> Result<SolvatedUhf> {
     let mut hook = |d: &[f64]| pcm.term(d);
-    let scf = uhf(molecule, basis, aux, core, Some(&mut hook), options)?;
+    let hook = Some(UhfHook::Total(&mut hook));
+    let scf = uhf(molecule, basis, aux, core, hook, options)?;
     let v = pcm.potential(&scf.density());
     let charges = symmetric_charges(&pcm.solver, &v);
     Ok(SolvatedUhf {

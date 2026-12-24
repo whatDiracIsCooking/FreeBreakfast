@@ -10,9 +10,10 @@
 //!
 //! The caller's term is the restricted one's ([`crate::hook`], "The
 //! gradient's term"), called with the total density, as [`crate::uhf::uhf`]
-//! calls its hook.
+//! calls a [`crate::hook::UhfHook::Total`]. An SCF at another exchange
+//! fraction than 1 is refused.
 
-use contracts::debug_requires;
+use contracts::requires;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::eq;
@@ -28,6 +29,7 @@ use crate::uhf::Uhf;
 /// # Panics
 ///
 /// If `hook` returns another length than `3 natoms`.
+#[requires(eq!(scf.exchange, 1.0), "the UHF's gradient takes the whole exact exchange alone")]
 #[debug_requires(eq!(scf.fit.nao(), basis.nao_sphe() as usize), "basis is the SCF's")]
 #[debug_requires(eq!(scf.fit.naux(), aux.nao_sphe() as usize), "aux is the SCF's")]
 #[debug_requires(eq!(basis.natoms(), molecule.natoms()), "basis is placed on the molecule")]

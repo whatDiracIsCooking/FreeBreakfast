@@ -1,9 +1,12 @@
 //! The open-shell DF-UHF, through the restricted SCF's pieces and its hook.
 //!
 //! [`uhf`] solves `F_σ C_σ = S C_σ ε_σ` for the two spins, with
-//! `F_σ = h + J[D] − K[D_σ] + V[D]`, `D_σ = C_σ,occ C_σ,occᵀ`,
+//! `F_σ = h + J[D] − x K[D_σ] + V_σ`, `D_σ = C_σ,occ C_σ,occᵀ`,
 //! `D = D_α + D_β`, and
-//! `E = tr(D h) + ½ tr(D J) − ½ Σ_σ tr(D_σ K[D_σ]) + E_term[D] + E_nuc`.
+//! `E = tr(D h) + ½ tr(D J) − (x/2) Σ_σ tr(D_σ K[D_σ]) + E_term + E_nuc`,
+//! `x` the exchange fraction [`Options::exchange`]: 1 is Hartree-Fock, the
+//! default, and at 0 no K is built. A closed shell's `D_σ = D / 2` gives the
+//! restricted `−(x/2) K[D]` and `−(x/4) tr(D K[D])` back.
 //! The fit, the orthogonalizer, the DIIS, the options and the stopping rule
 //! are [`crate::rhf`]'s; what differs:
 //!
@@ -18,10 +21,10 @@
 //!   The run stops when the largest element of the stacked residual is
 //!   under the tolerance.
 //!
-//! **The hook** is the restricted one ([`crate::hook`]), called once per
-//! build with the **total** density `D`; its matrix is added to both spins'
-//! `F`. A term that depends on the spin density (a spin-polarized functional,
-//! a hyperfine field) does not fit it and is out of scope.
+//! **The hook** is a [`UhfHook`], called once per build: the restricted one
+//! of the total density `D`, whose matrix is both `V_σ`, or one of the pair
+//! `(D_α, D_β)` that returns a `V_σ` for each spin ([`crate::hook`] is the
+//! contract).
 //!
 //! **`⟨S²⟩`** is the determinant's,
 //! `S_z (S_z + 1) + N_β − tr(D_α S D_β S)`, `S_z = (N_α − N_β) / 2`.
@@ -34,8 +37,8 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_integrals_host::s_overlap::overlap;
 
-use crate::hook::Hook;
-use crate::jk::{Fit, jk};
+use crate::hook::UhfHook;
+use crate::jk::{Fit, coulomb, jk};
 use crate::linalg::unpack_lower;
 use crate::rhf::{
     Diis, Options, guess, largest, orthogonalizer, roothaan, to_vec, trace_product, view,
@@ -71,13 +74,16 @@ pub struct Uhf {
     pub s_squared: f64,
     /// The Fock builds taken, the last the converged one.
     pub iterations: usize,
+    /// The fraction of exact exchange the Fock matrices and the energy were
+    /// built with, [`Options::exchange`].
+    pub exchange: f64,
     /// The fit the Fock matrices were built through.
     pub fit: Fit,
 }
 
 impl Uhf {
-    /// The total density `D_α + D_β`, column-major `nao × nao`: what the
-    /// hook was called with.
+    /// The total density `D_α + D_β`, column-major `nao × nao`: what a
+    /// [`UhfHook::Total`] was called with.
     #[must_use]
     pub fn density(&self) -> Vec<f64> {
         add(&self.alpha.density, &self.beta.density)
@@ -85,7 +91,8 @@ impl Uhf {
 }
 
 /// The DF-UHF of `molecule`, the arguments [`crate::rhf::rhf`]'s, at the
-/// molecule's own multiplicity; `hook` is called with the total density.
+/// molecule's own multiplicity; `hook` is called once per Fock build, with
+/// the total density or with both spins', as its kind is.
 ///
 /// # Panics
 ///
@@ -95,8 +102,7 @@ impl Uhf {
 ///
 /// - [`Error::config`] for an electron count and a multiplicity that do not
 ///   fit (a multiplicity under 1, of the wrong parity, or past the
-///   electrons), or for an exchange fraction other than 1
-///   ([`Options::exchange`] is the closed-shell `rhf`'s alone);
+///   electrons);
 /// - [`Error::numerical`] if the fit's metric or an eigensolve fails, or the
 ///   orthogonalizer keeps fewer orbitals than a spin occupies;
 /// - [`Error::max_iterations_exceeded`] if the residual is not under
@@ -107,21 +113,15 @@ impl Uhf {
     "core is nao × nao"
 )]
 #[debug_requires(options.diis_history >= 1, "the DIIS keeps one pair at least")]
+#[debug_requires(options.exchange.is_finite(), "the exchange fraction is finite")]
 pub fn uhf(
     molecule: &Molecule,
     basis: &BasisSet,
     aux: &BasisSet,
     core: &[f64],
-    mut hook: Option<&mut Hook<'_>>,
+    mut hook: Option<UhfHook<'_>>,
     options: &Options,
 ) -> Result<Uhf> {
-    if options.exchange != 1.0 {
-        return Err(Error::config(format!(
-            "the UHF takes the whole exact exchange: an exchange fraction of {} is the \
-             closed-shell rhf's alone",
-            options.exchange
-        )));
-    }
     let n = basis.nao_sphe() as usize;
     let occupied = occupied_counts(molecule)?;
     let s = view(&unpack_lower(n, &overlap(basis)), n, n).to_owned();
@@ -144,7 +144,7 @@ pub fn uhf(
     let mut diis = Diis::new(options.diis_history);
     let mut last = f64::INFINITY;
     for iteration in 1..=options.max_iterations {
-        let (f, electronic) = fock(&fit, core, &d, &mut hook);
+        let (f, electronic) = fock(&fit, core, &d, options.exchange, &mut hook);
         let mut residual = Mat::<f64>::zeros(nmo, 2 * nmo);
         for (spin, (f, d)) in f.iter().zip(&d).enumerate() {
             let fds = view(f, n, n) * view(d, n, n) * &s;
@@ -172,6 +172,7 @@ pub fn uhf(
                 beta: spin(fb, db, occupied[1])?,
                 s_squared,
                 iterations: iteration,
+                exchange: options.exchange,
                 fit,
             });
         }
@@ -190,28 +191,52 @@ pub fn uhf(
     )))
 }
 
-/// Both spins' Fock matrices of the spin densities `d` and the energy less
-/// the nuclear repulsion.
+/// Both spins' Fock matrices of the spin densities `d` at the exchange
+/// fraction `x`, and the energy less the nuclear repulsion.
 fn fock(
     fit: &Fit,
     core: &[f64],
     d: &[Vec<f64>; 2],
-    hook: &mut Option<&mut Hook<'_>>,
+    x: f64,
+    hook: &mut Option<UhfHook<'_>>,
 ) -> ([Vec<f64>; 2], f64) {
     let total = add(&d[0], &d[1]);
-    let [(ja, ka), (jb, kb)] = [jk(fit, &d[0]), jk(fit, &d[1])];
-    let j = add(&ja, &jb);
-    let mut energy = trace_product(&total, core)
-        + 0.5 * (trace_product(&total, &j) - trace_product(&d[0], &ka) - trace_product(&d[1], &kb));
-    // What both spins share: h + J, and the hook's V.
-    let mut shared = add(core, &j);
-    if let Some(hook) = hook.as_mut() {
-        let (v, term) = hook(&total);
-        assert_eq!(v.len(), core.len(), "the hook's matrix is nao × nao");
-        shared = add(&shared, &v);
-        energy += term;
+    let (j, k) = if x == 0.0 {
+        (coulomb(fit, &total), None)
+    } else {
+        let [(ja, ka), (jb, kb)] = [jk(fit, &d[0]), jk(fit, &d[1])];
+        (add(&ja, &jb), Some([ka, kb]))
+    };
+    let mut two_electron = trace_product(&total, &j);
+    for (d, k) in d.iter().zip(k.iter().flatten()) {
+        two_electron -= x * trace_product(d, k);
     }
-    let f = [ka, kb].map(|k| shared.iter().zip(&k).map(|(f, k)| f - k).collect());
+    let mut energy = trace_product(&total, core) + 0.5 * two_electron;
+    // F_σ less its exchange: h + J, and the hook's V_σ.
+    let shared = add(core, &j);
+    let mut f = match hook {
+        None => [shared.clone(), shared],
+        Some(UhfHook::Total(hook)) => {
+            let (v, term) = hook(&total);
+            assert_eq!(v.len(), core.len(), "the hook's matrix is nao × nao");
+            energy += term;
+            let shared = add(&shared, &v);
+            [shared.clone(), shared]
+        }
+        Some(UhfHook::Spin(hook)) => {
+            let (va, vb, term) = hook(&d[0], &d[1]);
+            for v in [&va, &vb] {
+                assert_eq!(v.len(), core.len(), "the hook's matrices are nao × nao");
+            }
+            energy += term;
+            [add(&shared, &va), add(&shared, &vb)]
+        }
+    };
+    for (f, k) in f.iter_mut().zip(k.iter().flatten()) {
+        for (f, k) in f.iter_mut().zip(k) {
+            *f -= x * k;
+        }
+    }
     (f, energy)
 }
 

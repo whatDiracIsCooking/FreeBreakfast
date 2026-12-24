@@ -100,13 +100,15 @@ against PySCF or a finite difference.
 | `rhf_hessian(molecule, basis, aux, &scf, hook, &options)` | an `Scf` over `core_hamiltonian`, `Option<HessianHook>`, `cphf::Options` | `Result<NuclearHessian>` | contract the sets are the SCF's and placed on the molecule; Err `solve_right_hand_sides`'s; panics if a part of the hook's term or its kernel's matrix has another size |
 | **`uhf`** | | | `tests/uhf.rs` |
 | `Spin` | — | one spin's `c`, `orbital_energies`, `density` (`D_σ`), `fock`, `occupied` | — |
-| `Uhf` | — | `energy`, `alpha`, `beta`, `s_squared`, `iterations`, `fit` | — |
+| `Uhf` | — | `energy`, `alpha`, `beta`, `s_squared`, `iterations`, `exchange`, `fit` | — |
 | `Uhf::density` | — | `D_α + D_β` | — |
-| `uhf(molecule, basis, aux, core, hook, &options)` | `rhf`'s, the molecule at its own multiplicity; the hook is called with `D_α + D_β` | `Result<Uhf>` | as `rhf`; Err `config` if the electrons and the multiplicity do not fit |
+| `uhf(molecule, basis, aux, core, hook, &options)` | `rhf`'s, the molecule at its own multiplicity, `Option<UhfHook>` | `Result<Uhf>` | as `rhf`; Err `config` if the electrons and the multiplicity do not fit |
 | **`uhf_gradient`** | | | `tests/uhf_gradient.rs` |
-| `uhf_gradient(molecule, basis, aux, &scf, hook)` | a `Uhf`, else as `rhf_gradient` | `NuclearGradient` | as `rhf_gradient` |
+| `uhf_gradient(molecule, basis, aux, &scf, hook)` | a `Uhf` at `exchange` 1, else as `rhf_gradient` | `NuclearGradient` | as `rhf_gradient`; panics at another fraction |
 | **`hook`** | | | `tests/hook.rs`, `tests/hook_gradient.rs`, `tests/hook_hessian.rs` |
 | `Hook<'a>` | `dyn FnMut(&[f64]) -> (Vec<f64>, f64)` | the callee's type ("The hook's contract") | — |
+| `SpinHook<'a>` | `dyn FnMut(&[f64], &[f64]) -> (Vec<f64>, Vec<f64>, f64)` | the callee's type of a term of `(D_α, D_β)` ("The hook's contract") | — |
+| `UhfHook<'a>` | `Total(&mut Hook)` or `Spin(&mut SpinHook)` | what `uhf` takes | — |
 | `fixed(matrix, constant)` | a symmetric `nao × nao`, a constant | a hook, `V = matrix`, `E = tr(D V) + constant` | the closure panics at a `D` of another size |
 | `Embedding` | — | `potential` (`nao × nao`), `nuclear` (hartree) | — |
 | `Embedding::new(basis, molecule, charges)` | `fb_integrals_host`'s `PointCharge`s | the charges' potential and their energy with the nuclei | — |
@@ -149,6 +151,12 @@ a `&mut Hook` passed to `rhf`:
   reaction field's nuclear share) is in `E_term`. For the SCF's point to be
   stationary, `V = ∂E_term/∂D`;
 - is not needed for a fixed one-electron term, which goes into `core`.
+
+`uhf` takes either kind of `UhfHook`: `Total`, the same closure called with
+`D_α + D_β`, its matrix added to both spins; or `Spin`, a `SpinHook` that
+from `(D_α, D_β)` returns `(V_α, V_β, E_term)`, `V_σ` added to `F_σ` alone.
+The rules are the same, with `V_σ = ∂E_term/∂D_σ` at the other spin's
+density held fixed.
 
 Its term of the nuclear gradient is a second closure, a `GradientHook` passed
 to `rhf_gradient` or `uhf_gradient`: called once with the converged `D` (the
@@ -222,7 +230,7 @@ container, 4 vCPU Intel Xeon @ 2.30GHz, nothing else running on it
 | `tests/hook_gradient.rs` | 1 | formaldehyde | 5.34 s |
 | `tests/hook_hessian.rs` | 4 | formaldehyde | 17.46 s |
 | `tests/cphf.rs` | 5 | formaldehyde | 6.84 s |
-| `tests/uhf.rs` | 4 | formaldehyde, as a singlet | 0.25 s |
+| `tests/uhf.rs` | 5 | formaldehyde, as a singlet | 0.8 s |
 | `tests/uhf_gradient.rs` | 3 | formaldehyde, as a singlet; methylene | 2.04 s |
 
 Release was no faster than debug at milestone 108: the debug
@@ -956,12 +964,12 @@ debug.
 
 The open-shell DF-UHF: `uhf(molecule, basis, aux, core, hook, &options) ->
 Result<Uhf>`, `rhf`'s arguments and options, at the molecule's own
-multiplicity. `F_σ = h + J[D] − K[D_σ] + V[D]`, `D_σ = C_occ C_occᵀ` of each
+multiplicity. `F_σ = h + J[D] − x K[D_σ] + V_σ`, `D_σ = C_occ C_occᵀ` of each
 spin, over `rhf`'s `Fit`, `jk`, orthogonalizer, DIIS and stopping rule.
 
 | Item | What |
 |------|------|
-| `Uhf` | `energy`, `alpha` and `beta` (each a `Spin`), `s_squared` (`⟨S²⟩`), `iterations`, `fit` |
+| `Uhf` | `energy`, `alpha` and `beta` (each a `Spin`), `s_squared` (`⟨S²⟩`), `iterations`, `exchange`, `fit` |
 | `Uhf::density()` | the total `D_α + D_β` |
 | `Spin` | `c`, `orbital_energies`, `density`, `fock`, `occupied` |
 
@@ -970,12 +978,15 @@ spin, over `rhf`'s `Fit`, `jk`, orthogonalizer, DIIS and stopping rule.
   so, so the run is the RHF's; a broken-symmetry singlet is not looked for.
 - **The DIIS** extrapolates both spins with one set of coefficients, over
   the two Fock matrices and the two residuals side by side.
-- **The hook** is `rhf`'s own closure, called once per build with the
-  **total** density, its matrix added to both spins. A term that depends on
-  the spin density is out of scope.
+- **The exchange fraction** x is `Options::exchange`, as `rhf`'s, and the
+  `Uhf` records it: the energy is `tr(D h) + ½ tr(D J) −
+  (x/2) Σ_σ tr(D_σ K[D_σ]) + E_term + E_nuc`, and at x = 0 no K is built.
+- **The hook** is a `UhfHook`, called once per build: `Total`, `rhf`'s own
+  closure of the **total** density, its matrix added to both spins, or
+  `Spin`, a closure of `(D_α, D_β)` that returns a matrix for each spin and
+  the energy, for a term that sees the spins apart.
 - An electron count and a multiplicity that do not fit are an
-  `InvalidConfig`, and so is an `Options::exchange` other than 1, the
-  closed-shell `rhf`'s alone.
+  `InvalidConfig`.
 
 **The checks** (`tests/uhf.rs`, against `reference/uhf.py`, PySCF's
 `scf.UHF(mol).density_fit`, 1.2 s): `molecules.json`'s two open shells,
@@ -992,9 +1003,12 @@ higher, which that analysis leaves.
 | hydroxyl | vacuum | −75.393837460636 | 3.4e-13 | 0.754599 | 4.6e-11 | 15 |
 | hydroxyl | embedded | −75.421802488202 | 5.0e-13 | 0.754489 | 8.8e-10 | 28 |
 
-On every closed-shell molecule the singlet `uhf` is `rhf` to 1.0e-12
-hartree (H2S; the bar is 1e-9), `⟨S²⟩` zero to 5e-14. One run is 0.10 to
-0.13 s in debug on the 4-core cloud container; the test file 0.25 s.
+On every closed-shell molecule the singlet `uhf` is `rhf` at the exchange
+fractions 1, 0.2 and 0, the energy and `D_σ = D / 2` both under 1e-9,
+`⟨S²⟩` zero to 5e-14. At x = 0.2 with a spin hook quadratic in `D_α − D_β`,
+triplet methylene's energy has the slope `⟨F_σ, δD_σ⟩` along a rotation of
+either spin's orbitals, zero at the converged ones. One run is 0.10 to
+0.13 s in debug on the 4-core cloud container; the test file 0.8 s.
 
 ### `uhf_gradient`
 
@@ -1003,7 +1017,8 @@ hartree (H2S; the bar is 1e-9), `⟨S²⟩` zero to 5e-14. One run is 0.10 to
 and the Coulomb `Γ` are at the total density, the exchange's `Γ` is summed
 over the spins, `−Σ_σ D_σ C_P D_σ`, before the one contraction, and
 `W = Σ_σ D_σ F_σ D_σ`. The hook's term is the restricted one, called with the
-total density.
+total density. A `Uhf` at another exchange fraction than 1 is refused by a
+panic.
 
 **The checks** (`tests/uhf_gradient.rs`, at SCFs converged to 1e-10, against
 `reference/uhf_gradient.py`, PySCF's with the fitting set's response, 1.2 s;
