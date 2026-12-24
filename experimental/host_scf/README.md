@@ -119,7 +119,7 @@ against PySCF or a finite difference.
 | `NuclearHessian` | — | `total`, `terms` (five, in `fb_integrals_host::df_hessian::TERMS`' order), `hook` (`Option`), each `3N × 3N`, hartree/bohr²; `iterations` | — |
 | `rhf_hessian(molecule, basis, aux, &scf, hook, &options)` | an `Scf` over `core_hamiltonian`, `Option<HessianHook>`, `cphf::Options` | `Result<NuclearHessian>` | contract the sets are the SCF's and placed on the molecule; Err `solve_right_hand_sides`'s; panics if a part of the hook's term or its kernel's matrix has another size |
 | **`rhf_cubic`** | | | `tests/rhf_cubic.rs` |
-| `rhf_cubic(molecule, basis, aux, &scf, a, b, hook, &options)` | an `Scf` over `core_hamiltonian`, two `3N` directions, `None` for the hook, `cphf::Options` | the energy's third derivative along the two, `Result` of `3N` values, hartree/bohr³ | contract as `rhf_hessian`, the directions' lengths; Err `solve_right_hand_sides`'s |
+| `rhf_cubic(molecule, basis, aux, &scf, a, b, hook, &options)` | an `Scf` over `core_hamiltonian`, two `3N` directions, `Option<CubicHook>`, `cphf::Options` | the energy's third derivative along the two, `Result` of `3N` values, hartree/bohr³ | contract as `rhf_hessian`, the directions' lengths; Err `solve_right_hand_sides`'s; panics if an array of the hook's has another size |
 | **`uhf`** | | | `tests/uhf.rs` |
 | `Spin` | — | one spin's `c`, `orbital_energies`, `density` (`D_σ`), `fock`, `occupied` | — |
 | `Uhf` | — | `energy`, `alpha`, `beta`, `s_squared`, `iterations`, `exchange`, `fit` | — |
@@ -129,7 +129,7 @@ against PySCF or a finite difference.
 | `uhf_gradient(molecule, basis, aux, &scf, hook)` | a `Uhf` over `core_hamiltonian`, `Option<UhfGradientHook>` | `NuclearGradient` | as `rhf_gradient` |
 | **`uhf_hessian`** | | | `tests/uhf_hessian.rs` |
 | `uhf_hessian(molecule, basis, aux, &scf, hook, &options)` | a `Uhf` over `core_hamiltonian`, `Option<UhfHessianHook>`, `cphf::Options` | `Result<NuclearHessian>` | as `rhf_hessian` |
-| **`hook`** | | | `tests/hook.rs`, `tests/hook_gradient.rs`, `tests/hook_hessian.rs`, `tests/uhf_hook_hessian.rs` |
+| **`hook`** | | | `tests/hook.rs`, `tests/hook_gradient.rs`, `tests/hook_hessian.rs`, `tests/rhf_cubic.rs`, `tests/uhf_hook_hessian.rs` |
 | `Hook<'a>` | `dyn FnMut(&[f64]) -> (Vec<f64>, f64)` | the callee's type ("The hook's contract") | — |
 | `SpinHook<'a>` | `dyn FnMut(&[f64], &[f64]) -> (Vec<f64>, Vec<f64>, f64)` | the callee's type of a term of `(D_α, D_β)` ("The hook's contract") | — |
 | `UhfHook<'a>` | `Total(&mut Hook)` or `Spin(&mut SpinHook)` | what `uhf` takes | — |
@@ -147,7 +147,12 @@ against PySCF or a finite difference.
 | `SpinHessianHook<'a>` | `term` (`&mut dyn FnMut(&[f64], &[f64]) -> SpinHessianTerm`), `kernel` (`Option<&mut SpinKernel>`) | a `SpinHook`'s Hessian terms | — |
 | `UhfHessianHook<'a>` | `Total(HessianHook)` or `Spin(SpinHessianHook)` | what `uhf_hessian` takes | — |
 | `embedding_hessian(basis, molecule, charges, d)` | as `embedding_gradient` | `Embedding`'s `HessianTerm` | contract as `embedding_gradient` |
+| `CubicTerm` | — | `third` (`3N`), `potentials` (`3N` matrices `∂V/∂R_x`), `second` (`∂²V` along the two directions), at `D` held fixed | — |
+| `CubicHook<'a>` | `term`, `potential_gradient`, `kernel` (`Option<CubicKernel>`), boxed closures | the callee's cubic terms (`hook`'s module doc, "The cubic's terms") | — |
+| `CubicKernel<'a>` | `response`, `second`, `derivative`, `gradient` | the kernel, its derivative by `D`, and its nuclear derivative as a matrix and as a gradient | — |
+| `embedding_cubic(basis, molecule, charges)` | as `embedding_gradient` | `Embedding`'s `CubicHook`, no kernel | contract the basis is placed on the molecule |
 | `quadratic(m, n, λ)` | a symmetric `n × n` `M` | a hook, `V = λ M D M`, `E = λ/2 tr(D M D M)` | contract `m` is `n × n`; the closure panics at a `D` that is not |
+| `quadratic_cubic(m, n, λ, natoms)` | the same `M`, held still | `quadratic`'s `CubicHook` | contract `m` is `n × n` |
 | `overlap_toy(s, n, λ)` | the overlap `S` | `quadratic` in `M = S` | as `quadratic` |
 | **`cphf`** | | | `tests/cphf.rs` |
 | `Kernel<'a>` | `dyn FnMut(&[f64]) -> Vec<f64>` | `δD -> δF`, the hook term's response | — |
@@ -1058,6 +1063,7 @@ reference, `reference/data/rhf_cubic/`, is the five-point difference of
 | vs the difference | 1e-7 hartree/bohr³ | 4.6e-9 |
 | symmetry in the two directions, at `x` = 0.2 | 1e-9 | 3.1e-15 |
 | the sum over the atoms | 1e-9 | 2.7e-12 |
+| water in a hook's term, vs the difference under the same: point charges; a quadratic term; one cubic in `D` and in a matrix that moves | 1e-7 | 1.9e-9; 4.3e-9; 3.5e-9 |
 
 ### `uhf`
 

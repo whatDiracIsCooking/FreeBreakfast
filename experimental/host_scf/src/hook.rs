@@ -100,6 +100,27 @@
 //! [`quadratic`] in an `M` that does not move has zeros and the kernel
 //! `δD -> λ M δD M`.
 //!
+//! **The cubic's terms.** [`crate::rhf_cubic::rhf_cubic`] takes the same
+//! caller's [`CubicHook`], one order past the [`HessianHook`] and along two
+//! displacements `a` and `b` of the atoms (`3N` values each). Every
+//! derivative is of the energy the [`Hook`] returned, at the converged `D`;
+//! the nuclei's are at `D` held fixed and `D`'s with the nuclei held. With a
+//! subscript a derivative along a displacement, `R` a coordinate, `δ` a
+//! change of the density and `k` the kernel:
+//!
+//! - [`CubicTerm::third`], `∂E_ab/∂R`;
+//! - [`CubicTerm::potentials`], `∂V/∂R_x`, [`HessianTerm::potentials`]
+//!   itself, and [`CubicTerm::second`], the matrix `V_ab`;
+//! - [`CubicHook::potential_gradient`], `(δ, a) -> ∂/∂R Σ δ V_a`: `V`'s
+//!   second derivatives where the free coordinate is in the term, which is
+//!   the change along `δ` of [`HessianTerm::second`] times `a`;
+//! - [`CubicHook::kernel`], none for a `V` that does not depend on `D`, else
+//!   [`CubicKernel`]'s four: `k[δ]`, its derivative by `D` along a second
+//!   change, `k_a[δ]` as a matrix, and `∂/∂R Σ δ k[δ']`.
+//!
+//! [`embedding_cubic`] is [`Embedding`]'s and [`quadratic_cubic`]
+//! [`quadratic`]'s in an `M` that does not move.
+//!
 //! [`crate::uhf_hessian::uhf_hessian`] takes a [`UhfHessianHook`], of the
 //! same kind as the SCF's [`UhfHook`]: `Total`, the [`HessianHook`] above at
 //! `D_α + D_β`, its `∂V/∂R_x` and its kernel's `k[δD_α + δD_β]` both spins';
@@ -122,11 +143,14 @@ use fb_basis::molecule::Molecule;
 use fb_core::eq;
 use fb_integrals_host::one_electron_derivative::potential_en_derivative_into;
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges, potential_en};
+use fb_integrals_host::v_potential_en_cubic::potential_en_cubic;
 use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
 use crate::cphf::Kernel;
 use crate::linalg::unpack_lower;
+use crate::one_electron_second::attraction_second;
+use crate::two_electron_cubic::times;
 use crate::ucphf::SpinKernel;
 
 /// A caller's term: from the turn's `D`, its Fock contribution `V[D]`
@@ -189,6 +213,54 @@ pub struct HessianHook<'a> {
     /// The term's linear response at that `D`, `None` for a `V` that does
     /// not depend on it.
     pub kernel: Option<&'a mut Kernel<'a>>,
+}
+
+/// The term's parts of the cubic along two displacements `a` and `b`, at the
+/// converged `D` held fixed; the module's documentation ("The cubic's
+/// terms") is the contract.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CubicTerm {
+    /// `∂³E_term/∂R ∂a ∂b`, `3 natoms` values.
+    pub third: Vec<f64>,
+    /// `∂V/∂R_x`, as [`HessianTerm::potentials`].
+    pub potentials: Vec<Vec<f64>>,
+    /// `∂²V/∂a ∂b`, column-major `nao × nao`, symmetric.
+    pub second: Vec<f64>,
+}
+
+/// The term in the cubic; the module's documentation ("The cubic's terms")
+/// is the contract.
+pub struct CubicHook<'a> {
+    /// `(D, a, b) ->` the parts at that `D`, called once, with the converged
+    /// one.
+    pub term: Box<TermAlong<'a>>,
+    /// `(δ, a) -> ∂/∂R Σ δ ∂V/∂a`, `3 natoms` values, `δ` a symmetric
+    /// `nao × nao` change of the density.
+    pub potential_gradient: Box<PairFn<'a>>,
+    /// The term's responses to the density, `None` for a `V` that does not
+    /// depend on it.
+    pub kernel: Option<CubicKernel<'a>>,
+}
+
+/// `(D, a, b) -> CubicTerm`.
+pub type TermAlong<'a> = dyn FnMut(&[f64], &[f64], &[f64]) -> CubicTerm + 'a;
+
+/// A function of two arrays, each a change of the density or a displacement
+/// as its field says.
+pub type PairFn<'a> = dyn FnMut(&[f64], &[f64]) -> Vec<f64> + 'a;
+
+/// The kernel `k = ∂V/∂D` at the converged `D` and its derivatives; the
+/// module's documentation ("The cubic's terms") is the contract. Every
+/// matrix is column-major `nao × nao` and symmetric.
+pub struct CubicKernel<'a> {
+    /// `δ -> k[δ]`, [`HessianHook::kernel`]'s.
+    pub response: Box<Kernel<'a>>,
+    /// `(δ, δ') -> ∂k[δ]/∂D` along `δ'`, symmetric in the two: a matrix.
+    pub second: Box<PairFn<'a>>,
+    /// `(δ, a) -> ∂k[δ]/∂a`: a matrix.
+    pub derivative: Box<PairFn<'a>>,
+    /// `(δ, δ') -> ∂/∂R Σ δ k[δ']`, `3 natoms` values.
+    pub gradient: Box<PairFn<'a>>,
 }
 
 /// A [`SpinHook`]'s parts of the Hessian at the converged `D_α` and `D_β`,
@@ -350,15 +422,81 @@ pub fn embedding_hessian(
             }
         }
     }
-    let mut potentials = vec![0.0; n3 * d.len()];
-    potential_en_derivative_into(&widened, &sources, 0..nuclei.len(), &mut potentials);
     HessianTerm {
         second,
-        potentials: potentials
-            .chunks_exact(d.len())
-            .map(<[f64]>::to_vec)
-            .collect(),
+        potentials: potential_derivatives(&widened, &sources, nuclei.len()),
     }
+}
+
+/// [`Embedding`]'s [`CubicHook`]: `basis` moves with the nuclei, the charges
+/// are held where they are, and the field does not depend on `D`, so there
+/// is no kernel.
+#[debug_requires(eq!(basis.natoms(), molecule.natoms()), "basis is placed on the molecule")]
+#[must_use]
+pub fn embedding_cubic<'a>(
+    basis: &'a BasisSet,
+    molecule: &'a Molecule,
+    charges: &'a [PointCharge],
+) -> CubicHook<'a> {
+    let nuclei = point_charges(molecule);
+    let (widened, sources) = with_charges_as_atoms(basis, &nuclei, charges);
+    let n3 = 3 * nuclei.len();
+    // A displacement of the widened set's atoms, the charges at rest.
+    let len = 3 * sources.len();
+    let widen = move |a: &[f64]| {
+        let mut a = a.to_vec();
+        a.resize(len, 0.0);
+        a
+    };
+    let (basis_of_hessian, sources_of_hessian) = (widened.clone(), sources.clone());
+    let term = move |d: &[f64], a: &[f64], b: &[f64]| {
+        let all = potential_en_cubic(&widened, &sources, d);
+        let mut third = times(&times(&all, &widen(b)), &widen(a));
+        third.truncate(n3);
+        let (by_a, by_b) = (a.as_chunks::<3>().0, b.as_chunks::<3>().0);
+        for (at, z) in nuclei.iter().enumerate() {
+            let (a, b) = (by_a[at], by_b[at]);
+            for q in charges {
+                let r = [0, 1, 2].map(|k| z.position[k] - q.position[k]);
+                let dot = |x: [f64; 3], y: [f64; 3]| (0..3).map(|k| x[k] * y[k]).sum::<f64>();
+                let (rr, ra, rb, ab) = (dot(r, r), dot(r, a), dot(r, b), dot(a, b));
+                let scale = 3.0 * z.charge * q.charge / (rr * rr * rr.sqrt());
+                for k in 0..3 {
+                    third[3 * at + k] +=
+                        scale * (ab * r[k] + ra * b[k] + rb * a[k] - 5.0 * ra * rb * r[k] / rr);
+                }
+            }
+        }
+        CubicTerm {
+            third,
+            potentials: potential_derivatives(&widened, &sources, nuclei.len()),
+            second: attraction_second(basis, charges, &vec![None; charges.len()], a, b),
+        }
+    };
+    let potential_gradient = move |dd: &[f64], a: &[f64]| {
+        let all = potential_en_hessian(&basis_of_hessian, &sources_of_hessian, dd);
+        let mut out = times(&all, &widen(a));
+        out.truncate(n3);
+        out
+    };
+    CubicHook {
+        term: Box::new(term),
+        potential_gradient: Box::new(potential_gradient),
+        kernel: None,
+    }
+}
+
+/// `∂V/∂R_x` of the potential of `sources` by the first `atoms` atoms of the
+/// `widened` set, a matrix for each coordinate.
+fn potential_derivatives(
+    widened: &BasisSet,
+    sources: &[PointCharge],
+    atoms: usize,
+) -> Vec<Vec<f64>> {
+    let size = (widened.nao_sphe() as usize).pow(2);
+    let mut potentials = vec![0.0; 3 * atoms * size];
+    potential_en_derivative_into(widened, sources, 0..atoms, &mut potentials);
+    potentials.chunks_exact(size).map(<[f64]>::to_vec).collect()
 }
 
 /// `basis` with each of `charges` a further atom that has no shells, and
@@ -415,6 +553,30 @@ pub fn quadratic(m: &[f64], n: usize, lambda: f64) -> impl FnMut(&[f64]) -> (Vec
         }
         let energy = 0.5 * trace_product(d, &v);
         (v, energy)
+    }
+}
+
+/// [`quadratic`]'s [`CubicHook`] on a molecule of `natoms`, `m` held where
+/// it is: the kernel `λ M δ M`, and every nuclear derivative and the kernel's
+/// own by `D` zero.
+#[debug_requires(eq!(m.len(), n * n), "m is n × n")]
+pub fn quadratic_cubic(m: &[f64], n: usize, lambda: f64, natoms: usize) -> CubicHook<'_> {
+    let gradient = move || vec![0.0; 3 * natoms];
+    let matrix = move || vec![0.0; n * n];
+    let mut response = quadratic(m, n, lambda);
+    CubicHook {
+        term: Box::new(move |_, _, _| CubicTerm {
+            third: gradient(),
+            potentials: vec![matrix(); 3 * natoms],
+            second: matrix(),
+        }),
+        potential_gradient: Box::new(move |_, _| gradient()),
+        kernel: Some(CubicKernel {
+            response: Box::new(move |d| response(d).0),
+            second: Box::new(move |_, _| matrix()),
+            derivative: Box::new(move |_, _| matrix()),
+            gradient: Box::new(move |_, _| gradient()),
+        }),
     }
 }
 

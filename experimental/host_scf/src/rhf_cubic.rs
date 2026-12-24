@@ -63,6 +63,17 @@
 //! ([`crate::jk_derivative::second`]), `G^a[D_b]` and `G^b[D_a]` are built
 //! once, and each coordinate traces its own `D_x`, `C_x` and `λ_x` with them.
 //!
+//! **A caller's term** `E_term[D]` of the SCF ([`crate::hook`], "The cubic's
+//! terms") is a further part of `E₂` that need not be quadratic: along the
+//! lines it adds
+//!
+//! ```text
+//! E^xab + Σ_k Σ D_k V^ij + Σ_k Σ D_i κ^k[D_j] + Σ D_x κ'[D_a, D_b],
+//! ```
+//!
+//! `κ` its kernel and `κ'` that one's derivative by `D`, 0 for a quadratic
+//! term; `V^k` and `κ[D_k]` are in `F_k`, as in the Hessian.
+//!
 //! The result is linear in `a` and in `b` and symmetric in the two to the
 //! residuals of the SCF and of the response, in which its error is first
 //! order.
@@ -79,7 +90,8 @@ use fb_integrals_host::t_kinetic_cubic::kinetic_cubic;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_cubic::potential_en_cubic;
 
-use crate::cphf::{self, solve_right_hand_sides};
+use crate::cphf::{self, Kernel, solve_right_hand_sides};
+use crate::hook::CubicHook;
 use crate::jk_derivative::{self, JkDerivative, jk_gradient_pair};
 use crate::linalg::unpack_lower;
 use crate::one_electron_second::one_electron_second;
@@ -89,10 +101,6 @@ use crate::rhf_hessian::{Channel, FirstDerivatives, Restricted, add, one_electro
 use crate::two_electron_cubic::{times, two_electron_cubic};
 use crate::two_electron_hessian::two_electron_hessian;
 
-/// What [`rhf_cubic`] takes of a term that the SCF ran with beside
-/// `core_hamiltonian`: nothing yet, so only `None` can be passed.
-pub type NoHook = std::convert::Infallible;
-
 /// The third nuclear derivative of the energy of `scf`, [`crate::rhf::rhf`]'s
 /// of `molecule` in `basis` and `aux`, contracted with the displacements `a`
 /// and `b` of the atoms, `3N` values each: `3N` values, `3 A + k`,
@@ -100,8 +108,12 @@ pub type NoHook = std::convert::Infallible;
 /// converged with, and the responses are solved to `options`. Its error is
 /// first order in the SCF's and in the responses' residuals.
 ///
-/// An SCF that ran with a hook, or on another `core` than
-/// [`crate::rhf::core_hamiltonian`]'s, has no cubic here.
+/// `hook` is the term the SCF ran with beside `core_hamiltonian`
+/// ([`crate::hook`]'s contract, "The cubic's terms"), `None` if nothing.
+///
+/// # Panics
+///
+/// If an array that `hook` returns has another size than its contract's.
 ///
 /// # Errors
 ///
@@ -125,14 +137,23 @@ pub fn rhf_cubic(
     scf: &Scf,
     a: &[f64],
     b: &[f64],
-    hook: Option<NoHook>,
+    mut hook: Option<CubicHook<'_>>,
     options: &cphf::Options,
 ) -> Result<Vec<f64>> {
-    if let Some(none) = hook {
-        match none {}
-    }
+    let term = hook.as_mut().map(|hook| (hook.term)(&scf.density, a, b));
     let point = Point::new(basis, scf);
-    let responses = point.responses(molecule, basis, aux, options)?;
+    let mut first = FirstDerivatives::new(
+        molecule,
+        basis,
+        JkDerivative::new(basis, aux, &scf.fit, &scf.density, scf.exchange),
+        0.5 * scf.exchange,
+    );
+    if let Some(term) = &term {
+        first.add_potentials([&term.potentials]);
+    }
+    let kernel = hook.as_mut().and_then(|hook| hook.kernel.as_mut());
+    let response = kernel.map(|kernel| &mut *kernel.response);
+    let responses = point.responses(&first, response, options)?;
     let (along_a, along_b) = (point.along(&responses, a), point.along(&responses, b));
 
     let mut out = fixed_density(molecule, basis, aux, scf, a, b);
@@ -156,12 +177,44 @@ pub fn rhf_cubic(
     let mut crossed = jk_derivative::along(basis, aux, fit, &along_b.d, x, a).combined(x);
     let other = jk_derivative::along(basis, aux, fit, &along_a.d, x, b).combined(x);
     add(&mut crossed, &other);
+    if let (Some(hook), Some(term)) = (&mut hook, &term) {
+        add_checked(&mut out, &term.third);
+        add_checked(&mut f_ab, &term.second);
+        let densities = [&along_a.d[..], &along_b.d];
+        add_hook(hook, [a, b], densities, &mut out, &mut crossed);
+    }
     for (out, response) in out.iter_mut().zip(&responses) {
         *out += trace_product(&response.d, &f_ab) - trace_product(&point.weighted(response), &s_ab)
             + trace_product(&response.d, &crossed)
             + point.lines(response, &along_a, &along_b);
     }
     Ok(out)
+}
+
+/// Adds a hook's terms between the responses' densities `D_a` and `D_b`: to
+/// `out` those whose free coordinate is in the integral, to `crossed`, the
+/// matrix `D_x` is traced with, those of its response.
+fn add_hook(
+    hook: &mut CubicHook<'_>,
+    [a, b]: [&[f64]; 2],
+    [d_a, d_b]: [&[f64]; 2],
+    out: &mut [f64],
+    crossed: &mut [f64],
+) {
+    add_checked(out, &(hook.potential_gradient)(d_a, b));
+    add_checked(out, &(hook.potential_gradient)(d_b, a));
+    if let Some(kernel) = &mut hook.kernel {
+        add_checked(out, &(kernel.gradient)(d_a, d_b));
+        add_checked(crossed, &(kernel.derivative)(d_b, a));
+        add_checked(crossed, &(kernel.derivative)(d_a, b));
+        add_checked(crossed, &(kernel.second)(d_a, d_b));
+    }
+}
+
+/// `a += b`, `b` a caller's.
+fn add_checked(a: &mut [f64], b: &[f64]) {
+    assert_eq!(b.len(), a.len(), "the hook's array has the contract's size");
+    add(a, b);
 }
 
 /// The derivation's (3): `D`, `W` and the orbitals held.
@@ -248,28 +301,22 @@ impl<'a> Point<'a> {
         }
     }
 
-    /// Every coordinate's first derivatives, by the Hessian's equations.
+    /// Every coordinate's first derivatives, by the Hessian's equations over
+    /// its `first` ones, with a hook's `kernel`.
     fn responses(
         &self,
-        molecule: &Molecule,
-        basis: &BasisSet,
-        aux: &BasisSet,
+        first: &FirstDerivatives<1>,
+        kernel: Option<&mut Kernel<'_>>,
         options: &cphf::Options,
     ) -> Result<Vec<FirstOrder>> {
         let scf = self.scf;
-        let first = FirstDerivatives::<1>::new(
-            molecule,
-            basis,
-            JkDerivative::new(basis, aux, &scf.fit, &scf.density, scf.exchange),
-            0.5 * scf.exchange,
-        );
         let channel = Channel::of(scf);
         let mut equations = Restricted {
             scf,
-            kernel: None,
+            kernel,
             options,
         };
-        let n3 = 3 * molecule.natoms() as usize;
+        let n3 = first.coordinates();
         let (mut densities, mut right) = (Vec::new(), Vec::new());
         for x in 0..n3 {
             let d_oo = [channel.occupied_response(first.overlap(x))];
@@ -278,7 +325,8 @@ impl<'a> Point<'a> {
             densities.push(d_oo);
         }
         let right: Vec<&[f64]> = right.iter().map(Vec::as_slice).collect();
-        let solved = solve_right_hand_sides(scf, &right, None, options)?;
+        let kernel = equations.kernel.as_deref_mut();
+        let solved = solve_right_hand_sides(scf, &right, kernel, options)?;
 
         let n = scf.fit.nao();
         let (nocc, nvir) = (scf.occupied, scf.nmo() - scf.occupied);
