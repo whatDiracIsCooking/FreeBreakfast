@@ -28,7 +28,7 @@ ncas = 4
 nelecas = 4
 nroots = 2
 dynamic_weights_beta = 3.0   # inverse hartree; refused beside weights
-conv_tol_grad = 1e-10  # the cubic is first order in |g|, and the weights move with it: tighter than casscf_sa_cubic.toml's 1e-9
+conv_tol_grad = 1e-10  # the cubic is first order in |g|, and the weights move with it: as the other cubic examples, a decade past the device cases' 1e-9
 response_tolerance = 1e-11  # past the cubic's 1e-10 ceiling: every Z-vector's, CP column's and z^x column's unreduced residual, the cubic first order in each
 
 [cubic]                # requests the CASSCF's cubic: the chain to the CASSCF, casscf_response, the Hessian's steps, then df_cubic, casscf_cubic_response, casscf_cubic_roots and cubic

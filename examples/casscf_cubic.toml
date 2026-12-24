@@ -21,8 +21,8 @@ aux_basis = "cc-pvdz-jkfit"
 ncas = 4
 nelecas = 4
 active = [2, 3, 5, 6]
-conv_tol_grad = 1e-9   # the cubic is first order in |g|: tighten it past the default 1e-6
-response_tolerance = 1e-10  # default 1e-10: every CP column's unreduced residual, the cubic first order in it
+conv_tol_grad = 1e-10  # the cubic is first order in |g|: a decade past the device cases' 1e-9, for check (a)'s 1e-9 of the largest element
+response_tolerance = 1e-11  # past the cubic's 1e-10 ceiling: every CP column's unreduced residual, the cubic first order in it
 
 [df_cubic]             # load: read the group k = 3, casscf_df_cubic_e3.npy, from the input; write: it, off by default
 load = false

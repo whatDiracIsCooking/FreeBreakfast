@@ -3418,7 +3418,7 @@ fn cubic_example() {
 /// "The bars"), check (a): `cubic.npy` against the total the chain
 /// committed at the same config (`tests/data/casscf_cubic_example.npy`)
 /// within 1e-9 of its largest element, two independently converged solves
-/// at `conv_tol_grad` 1e-9 and τ 1e-10; symmetric bitwise; `cubic.json`'s
+/// at `conv_tol_grad` 1e-10 and τ 1e-11; symmetric bitwise; `cubic.json`'s
 /// `root` 0, `response_residual` within `[casscf] response_tolerance`,
 /// and its asymmetry and sum rule under `residual_estimate`, S of "The
 /// residuals", which bounds each to first order in the solves; the four
@@ -3468,7 +3468,7 @@ fn casscf_cubic_example() {
     };
     assert_eq!(json["root"], 0, "{text}");
     let residual = number("response_residual");
-    assert!(residual > 0.0 && residual <= 1e-10, "{text}");
+    assert!(residual > 0.0 && residual <= 1e-11, "{text}");
     let (asymmetry, s) = (number("asymmetry"), number("residual_estimate"));
     assert!(asymmetry <= s && number("sum_rule") <= s, "{text}");
     let mut summed = [0.0; 729];
@@ -3662,7 +3662,7 @@ fn casscf_sa_cubic_example() {
     let weights: Vec<f64> = serde_json::from_value(json["weights"].clone()).unwrap();
     assert_eq!(weights, [0.7, 0.3], "{text}");
     let residual = number("response_residual");
-    assert!(residual > 0.0 && residual <= 1e-10, "{text}");
+    assert!(residual > 0.0 && residual <= 1e-11, "{text}");
     let s = number("residual_estimate");
     assert!(
         number("asymmetry") <= s && number("sum_rule") <= s,
@@ -3719,7 +3719,7 @@ fn casscf_dw_cubic_example() {
         "{text}"
     );
     let residual = number("response_residual");
-    assert!(residual > 0.0 && residual <= 1e-10, "{text}");
+    assert!(residual > 0.0 && residual <= 1e-11, "{text}");
     let s = number("residual_estimate");
     assert!(
         number("asymmetry") <= s && number("sum_rule") <= s,
@@ -3772,7 +3772,7 @@ fn casscf_sa_equal_cubic_example() {
     let weights: Vec<f64> = serde_json::from_value(json["weights"].clone()).unwrap();
     assert_eq!(weights, [0.4, 0.4, 0.2], "{text}");
     let residual = number("response_residual");
-    assert!(residual > 0.0 && residual <= 1e-10, "{text}");
+    assert!(residual > 0.0 && residual <= 1e-11, "{text}");
     assert!(number("response_products") > 0.0, "{text}");
     let phi = number("phi");
     assert!(phi > 0.0 && phi <= 1.0, "{text}");
