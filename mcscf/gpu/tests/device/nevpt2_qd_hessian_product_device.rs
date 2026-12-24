@@ -20,7 +20,8 @@
 //! ẇ = W′ ė does (the weights stay an average along it), the first three
 //! directions' ẇ zero.
 //!
-//! - **Along ẇ alone** (`the_qd_product_is_symmetric_and_its_weight_slot_the_difference`):
+//! - **Along ẇ alone** (`along_w_alone_the_qd_product_is_the_difference`
+//!   and `the_qd_product_is_symmetric_and_its_weight_slot_the_difference`):
 //!   direction 3's ḣ̄, Λ̇, ẏ, Ẋ and Ȧ and its ṗ against the five-point
 //!   difference at w ± h ẇ_a, ± 2h ẇ_a (`TAKEN.h` = 2⁻¹², (h, B, {c_r})
 //!   and z held) of `qd_adjoint` (SC's pair walk at W) plus `zc::adjoint`
@@ -73,7 +74,11 @@
 //!   populate one is not bilinear (`docs/nevpt2_hessian.md`, "SC").
 //!
 //! The symmetry and the one-root checks are in one process on the same
-//! point; the difference along ẇ is committed, never recomputed in a gate
+//! point. The gate runs the refusal, the pool and direction 3 alone
+//! (`along_w_alone_the_qd_product_is_the_difference`); the five
+//! directions, the partner and one root are the nightly's
+//! (`docs/testing.md`, "Slow cases"). The difference along ẇ is
+//! committed, never recomputed in a gate
 //! (`docs/testing.md`, "Finite-difference references are generated, not
 //! recomputed"); the fixed weights' difference is
 //! `nevpt2_qd_hessian_product_fd_device.rs`'s.
@@ -189,7 +194,8 @@ pub(super) struct Fields {
 
 #[derive(Default)]
 struct Got {
-    /// The SA2 run's directions, raw, and its product and ṗ.
+    /// The SA2 run's directions, raw, and its product and ṗ, under
+    /// `Write::AlongW` direction 3's alone.
     hd: Vec<f64>,
     bd: Vec<f64>,
     cd: Vec<f64>,
@@ -261,8 +267,16 @@ struct ProbeOutput {
 #[derive(Clone, Copy)]
 struct Probe;
 
-/// The bus's extra: whether to take the difference.
-type Write = bool;
+/// The bus's extra: what the probe runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Write {
+    /// The base adjoint, the refusal and direction 3 alone, the gate's.
+    AlongW,
+    /// Every product.
+    Whole,
+    /// Every product and the difference along ẇ_a.
+    Difference,
+}
 
 /// One evaluation of the adjoint or its tangent, as the reference holds
 /// it: h̄ and y whole (every root's), Λ at the samples and against the
@@ -884,7 +898,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
 
             // The generator: the adjoint and N at w + o ẇ_a, (h, B, {c_r})
             // held; X and A on the host there.
-            if s.extra {
+            if s.extra == Write::Difference {
                 let w_a = &wd[ALONG_W * n..(ALONG_W + 1) * n];
                 let mut at = |o: f64| -> Result<Vec<f64>> {
                     let weights: Vec<f64> = SA2.iter().zip(w_a).map(|(w, d)| w + o * d).collect();
@@ -939,6 +953,37 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
             )
             .err()
             .map(|e| (e.kind, e.to_string()));
+
+            // The gate's: direction 3 alone, its ẇ_a in its slot.
+            if s.extra == Write::AlongW {
+                let result = qd_sc_hessian_product(
+                    gpu,
+                    &f,
+                    integrals,
+                    (&mut *p.spare, p.sets),
+                    (&SA2, part(&bufs.vectors, 0, ny)),
+                    (&W, part(&bufs.z, 0, m2)),
+                    BATCH,
+                    (
+                        part(&bufs.h_dot, ALONG_W * m2, m2),
+                        part(&bufs.b_dot, ALONG_W * qm2, qm2),
+                        part(&bufs.c_dot, ALONG_W * ny, ny),
+                        Some(&wd[ALONG_W * n..(ALONG_W + 1) * n]),
+                    ),
+                    (none, none, none),
+                    &mut part_mut(&mut bufs.product, 0, product_len(&f, ny)),
+                    (&mut bufs.host, &mut bufs.work, &bufs.pool),
+                    &mut scratch,
+                )?;
+                got.reports = result.reports;
+                got.p_dot = result.p_dot;
+                got.pool = [
+                    qd_sc_hessian_product_pool(&f.counts, SA2.len()).count(),
+                    bufs.pool.free(),
+                ];
+                got.sa = fields(gpu, (&bufs.product, 1), (m2, qm2, ny), &mut bufs.host)?;
+                return Ok(());
+            }
 
             // The SA2 product, every direction with its weight slot.
             let result = qd_sc_hessian_product(
@@ -1389,7 +1434,7 @@ fn the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let plan = water::run(PcProbe, false);
+    let plan = water::run(PcProbe, Write::Whole);
     let s = &plan.bus().shared;
     let got = &plan.output(PcProbe).got;
     let f = s.functional();
@@ -1493,16 +1538,9 @@ fn the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs() {
 }
 
 /// The module's doc.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_product_is_symmetric_and_its_weight_slot_the_difference() {
-    let plan = water::run(Probe, false);
-    let s = &plan.bus().shared;
-    let got = &plan.output(Probe).got;
-    let f = s.functional();
-    let (m2, qm2, dim) = (f.n_mo().pow(2), f.counts.aux * f.n_mo().pow(2), s.dim());
-    let ny = SA2.len() * dim;
-
+/// Root 1 skewed refused, every slab back in the step's pool and no empty
+/// tuple populated, of `got`'s products.
+fn refused_pooled_and_unpopulated(got: &Got) {
     let (kind, message) = got.skewed.clone().expect("skewed roots are refused");
     println!("roots {SKEW:e} off orthonormal: {message}");
     let [slabs, free] = got.pool;
@@ -1524,6 +1562,99 @@ fn the_qd_product_is_symmetric_and_its_weight_slot_the_difference() {
             "report {k} populates an empty tuple: {report:?}"
         );
     }
+}
+
+/// Direction `k` of the product `t` and its ṗ, run `how`, against the
+/// committed difference along ẇ_a, after the guard.
+fn against_the_difference(
+    got: &Got,
+    how: &str,
+    (t, p_dot): (&Fields, &[f64]),
+    k: usize,
+    (m2, qm2, ny, dim): (usize, usize, usize, usize),
+) {
+    let reference = fd::read(TEST, &TAKEN, "weights");
+    let moved = fd::guard(TEST, &reference, &got.guard, GUARD);
+    println!("the guard moved by {moved:.1e} since the reference");
+    let d = got.base.unflat(&reference.difference[0]);
+    let y = projected(&d.y, &got.roots, dim);
+    let at = |v: &[f64], len: usize| v[k * len..(k + 1) * len].to_vec();
+    let p_dot = at(p_dot, SA2.len());
+    let lambda: Vec<f64> = samples(qm2)
+        .iter()
+        .map(|&i| t.lambda[k * qm2 + i])
+        .collect();
+    let (h, ty, x, a) = (at(&t.h, m2), at(&t.y, ny), at(&t.x, m2), at(&t.a, m2));
+    let lambda_k = at(&t.lambda, qm2);
+    let parts = [
+        ("ḣ̄", &h[..], &d.h[..], largest(&h)),
+        ("ẏ", &ty[..], &y[..], largest(&ty)),
+        ("Λ̇", &lambda[..], &d.lambda[..], largest(&lambda_k)),
+        ("Ẋ", &x[..], &d.x[..], largest(&x)),
+        ("Ȧ", &a[..], &d.a[..], largest(&a)),
+        ("ṗ", &p_dot[..], &d.n[..], largest(&d.n)),
+    ];
+    for (what, analytic, difference, scale) in parts {
+        let off = worst(analytic, difference);
+        println!(
+            "along ẇ{how}: {what} off the difference by {off:.2e} of its largest {scale:.3e} \
+             ({:.1e})",
+            off / scale
+        );
+        assert!(
+            off <= DIFFERENCE * scale,
+            "along ẇ{how}: {what} is {off:e} off the difference, past {:e}",
+            DIFFERENCE * scale
+        );
+    }
+    let w = fd::direction(TAKEN.seed + 1, qm2);
+    let contraction = dot(&lambda_k, &w);
+    let scale: f64 = lambda_k.iter().zip(&w).map(|(a, b)| (a * b).abs()).sum();
+    let off = (contraction - d.contraction).abs();
+    println!(
+        "along ẇ{how}: Λ̇'s contraction {contraction:.6e} off by {off:.2e} of its scale \
+         {scale:.3e} ({:.1e})",
+        off / scale
+    );
+    assert!(
+        off <= DIFFERENCE * scale,
+        "along ẇ{how}: Λ̇'s contraction is {off:e} off, past {:e}",
+        DIFFERENCE * scale
+    );
+}
+
+/// The gate's: the refusal, the pool, and direction 3 alone, its ẇ_a in
+/// its slot, against the committed difference (the module doc's "Along ẇ
+/// alone").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn along_w_alone_the_qd_product_is_the_difference() {
+    let plan = water::run(Probe, Write::AlongW);
+    let s = &plan.bus().shared;
+    let got = &plan.output(Probe).got;
+    let f = s.functional();
+    let (m2, qm2, dim) = (f.n_mo().pow(2), f.counts.aux * f.n_mo().pow(2), s.dim());
+    let ny = SA2.len() * dim;
+    refused_pooled_and_unpopulated(got);
+    against_the_difference(got, "", (&got.sa, &got.p_dot), 0, (m2, qm2, ny, dim));
+}
+
+/// Slow (`docs/testing.md`, "Slow cases"): five directions' products, the
+/// partner's and one root's; `along_w_alone_the_qd_product_is_the_difference`
+/// is its family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_qd_product_is_symmetric_and_its_weight_slot_the_difference() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
+    let plan = water::run(Probe, Write::Whole);
+    let s = &plan.bus().shared;
+    let got = &plan.output(Probe).got;
+    let f = s.functional();
+    let (m2, qm2, dim) = (f.n_mo().pow(2), f.counts.aux * f.n_mo().pow(2), s.dim());
+    let ny = SA2.len() * dim;
+    refused_pooled_and_unpopulated(got);
 
     let (qd, one) = (&got.qd_one, &got.single);
     let (y_qd, y_one) = (
@@ -1561,60 +1692,15 @@ fn the_qd_product_is_symmetric_and_its_weight_slot_the_difference() {
         }
     }
 
-    // Along ẇ alone, against the committed difference.
-    let reference = fd::read(TEST, &TAKEN, "weights");
-    let moved = fd::guard(TEST, &reference, &got.guard, GUARD);
-    println!("the guard moved by {moved:.1e} since the reference");
-    let d = got.base.unflat(&reference.difference[0]);
-    let y = projected(&d.y, &got.roots, dim);
-    // Direction k of the product `t` and its ṗ against the difference.
-    let against = |how: &str, (t, p_dot): (&Fields, &[f64]), k: usize| {
-        let at = |v: &[f64], len: usize| v[k * len..(k + 1) * len].to_vec();
-        let p_dot = at(p_dot, SA2.len());
-        let lambda: Vec<f64> = samples(qm2)
-            .iter()
-            .map(|&i| t.lambda[k * qm2 + i])
-            .collect();
-        let (h, ty, x, a) = (at(&t.h, m2), at(&t.y, ny), at(&t.x, m2), at(&t.a, m2));
-        let lambda_k = at(&t.lambda, qm2);
-        let parts = [
-            ("ḣ̄", &h[..], &d.h[..], largest(&h)),
-            ("ẏ", &ty[..], &y[..], largest(&ty)),
-            ("Λ̇", &lambda[..], &d.lambda[..], largest(&lambda_k)),
-            ("Ẋ", &x[..], &d.x[..], largest(&x)),
-            ("Ȧ", &a[..], &d.a[..], largest(&a)),
-            ("ṗ", &p_dot[..], &d.n[..], largest(&d.n)),
-        ];
-        for (what, analytic, difference, scale) in parts {
-            let off = worst(analytic, difference);
-            println!(
-                "along ẇ{how}: {what} off the difference by {off:.2e} of its largest {scale:.3e} \
-                 ({:.1e})",
-                off / scale
-            );
-            assert!(
-                off <= DIFFERENCE * scale,
-                "along ẇ{how}: {what} is {off:e} off the difference, past {:e}",
-                DIFFERENCE * scale
-            );
-        }
-        let w = fd::direction(TAKEN.seed + 1, qm2);
-        let contraction = dot(&lambda_k, &w);
-        let scale: f64 = lambda_k.iter().zip(&w).map(|(a, b)| (a * b).abs()).sum();
-        let off = (contraction - d.contraction).abs();
-        println!(
-            "along ẇ{how}: Λ̇'s contraction {contraction:.6e} off by {off:.2e} of its scale \
-             {scale:.3e} ({:.1e})",
-            off / scale
-        );
-        assert!(
-            off <= DIFFERENCE * scale,
-            "along ẇ{how}: Λ̇'s contraction is {off:e} off, past {:e}",
-            DIFFERENCE * scale
-        );
-    };
-    against("", (&got.sa, &got.p_dot), ALONG_W);
-    against(" with a partner", (&got.partnered, &got.partnered_p_dot), 0);
+    let dims = (m2, qm2, ny, dim);
+    against_the_difference(got, "", (&got.sa, &got.p_dot), ALONG_W, dims);
+    against_the_difference(
+        got,
+        " with a partner",
+        (&got.partnered, &got.partnered_p_dot),
+        0,
+        dims,
+    );
 
     // The partner changes nothing where no tuple is empty.
     let at = |v: &[f64], len: usize| v[ALONG_W * len..(ALONG_W + 1) * len].to_vec();
@@ -1645,7 +1731,7 @@ fn writes_the_difference_references() {
     if !fd::writing() {
         return;
     }
-    let plan = water::run(Probe, true);
+    let plan = water::run(Probe, Write::Difference);
     let got = &plan.output(Probe).got;
     let (d, half) = (got.base.unflat(&got.difference), got.base.unflat(&got.half));
     for (what, at, h) in [
