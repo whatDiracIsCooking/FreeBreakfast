@@ -765,6 +765,35 @@ pub fn run_overlapping<C: Clone, E: Overlaps<Carried = C>>(
     run_kept(electronic, Some(E::between), basis, states, settings, true)
 }
 
+/// [`run_overlapping`], `seen` given the time and the basis at the start and at
+/// every multiple of `every` steps as the run reaches it. A rebuild goes back
+/// and reaches a time again, so the last call for a time is the one that
+/// stands. On a refused step the times reached have been given.
+///
+/// # Panics
+///
+/// As [`run_overlapping`].
+pub fn run_watched<C: Clone, E: Overlaps<Carried = C>>(
+    electronic: &mut E,
+    basis: Basis<C>,
+    states: usize,
+    settings: &Settings,
+    every: usize,
+    seen: &mut dyn FnMut(f64, &Basis<C>),
+) -> Result<Outcome<C>, Error> {
+    let mut memo = Memo::new(electronic, Some(E::between), basis.tbfs().len(), true);
+    let mut state = State::new(basis, states, settings, &mut memo, None)?;
+    seen(0.0, &state.basis);
+    let mut reached = |_: &Memo<'_, E>, s: &State<C>| {
+        seen(s.at.time(settings.dt), &s.basis);
+        Ok(())
+    };
+    match drive(&mut memo, &mut state, every, None, &mut reached)? {
+        Ended::Done(outcome) => Ok(*outcome),
+        Ended::Stopped { .. } => unreachable!("a run with no stop runs to the readout"),
+    }
+}
+
 /// [`run`], its evaluations kept or (`keep` false) all made again on a rebuild.
 fn run_kept<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
@@ -931,7 +960,7 @@ fn check_overlaps<E: Electronic>(mode: Coupling, memo: &Memo<'_, E>) {
     );
 }
 
-/// What [`drive`] calls to write a checkpoint.
+/// What [`drive`] calls to write a checkpoint, or to show the basis.
 type Save<'s, E, C> = dyn FnMut(&Memo<'_, E>, &State<C>) -> Result<(), Error> + 's;
 
 /// Runs `s` to the readout or to `stop`, calling `save` at every point of
@@ -3137,6 +3166,56 @@ mod tests {
             assert!(kept.spawns.iter().any(|s| s.joined == 780.0), "{refine:?}");
             assert_eq!(kept.basis.amplitudes(), again.basis.amplitudes());
         }
+    }
+
+    /// [`run_watched`] is [`run_overlapping`] to the bit, gives the readout's
+    /// basis last, gives the times a rebuild goes back over again, and its last
+    /// call for a time no region is open at is what a run that ends there has.
+    #[test]
+    fn a_watched_run_gives_each_time_last_as_it_stands() {
+        let packet = Packet {
+            state: 1,
+            centre: vec![-4.0],
+            momentum: vec![20.0],
+            alpha: vec![0.5],
+        };
+        let settings = Settings {
+            mode: Coupling::Crude,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 2.0,
+            time: 600.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            refine: None,
+            selection: None,
+            propagator: Default::default(),
+        };
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(4961), &packet);
+        let made = |settings: &Settings| {
+            let mut e = Surrogate::new(Cut::WIDE, Signs::Seeded(4961));
+            let b = alone(&mut e, g.clone(), 1, &[Cut::WIDE.mass()], 2, settings).unwrap();
+            (e, b)
+        };
+        let plain = |time: f64| {
+            let settings = Settings { time, ..settings };
+            let (mut e, b) = made(&settings);
+            run_overlapping(&mut e, b, 2, &settings).unwrap()
+        };
+        let (mut e, b) = made(&settings);
+        let mut calls = vec![];
+        let watched = run_watched(&mut e, b, 2, &settings, 25, &mut |t, b| {
+            calls.push((t, b.tbfs().len(), b.amplitudes().to_vec()));
+        })
+        .unwrap();
+        assert_eq!(watched.spawns.len(), 1);
+        let last = |t: f64| calls.iter().rfind(|c| c.0 == t).unwrap();
+        assert_eq!(calls[0].0, 0.0);
+        assert!(calls.windows(2).any(|w| w[1].0 <= w[0].0), "a rebuild");
+        for t in [50.0, 600.0] {
+            let o = plain(t);
+            assert_eq!(&last(t).2, o.basis.amplitudes(), "at {t}");
+        }
+        assert_eq!(watched.basis.amplitudes(), last(600.0).2);
     }
 
     /// #5186: on the wide cut and on the cone at an offset of one width,
