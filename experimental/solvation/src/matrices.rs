@@ -182,6 +182,13 @@ impl Solver {
         to_vec(self.k.solve(&b).as_ref())
     }
 
+    /// `K⁻¹ b`, `b` not under `R`.
+    #[debug_requires(eq!(b.len(), self.r.nrows()), "one value per surface point")]
+    #[must_use]
+    pub fn inverse(&self, b: &[f64]) -> Vec<f64> {
+        to_vec(self.k.solve(column(b)).as_ref())
+    }
+
     /// `p = K⁻ᵀ v`.
     #[debug_requires(eq!(v.len(), self.r.nrows()), "one value per surface point")]
     #[must_use]
