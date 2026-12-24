@@ -106,8 +106,8 @@ the cc-pVDZ-JKFIT set:
   geometry. Past gly30 that is the limit: K with its diagonal scaled to one
   has κ under 80 on these molecules (`matrices`), so an iterative solve is
   the way on.
-- 110 points a sphere is 2.3 times fewer. What it costs in energy was not
-  measured.
+- 110 points a sphere is 2.3 times fewer. On the three molecules it costs 13
+  to 73 μEh of the total energy, where 302 costs 2 to 15 (`point_counts`).
 
 **The `[solvent]` table** would hold:
 
@@ -368,7 +368,7 @@ and nothing beside them.
 | `walk` | The potential and the Fock term of a block of densities in one pass, no tensor held | #5908 |
 | | not built: #5908 | |
 | `point_counts` | The solvated SCF at 110, 194, 302 and 590 points a sphere: `tests/point_counts.rs`, no module | #5907 |
-| | not built: #5907 | |
+| | 3.4e-11 Eh of PySCF at every count; from 590 points, 110 are 13 to 73 μEh off in the total energy and 302 are 2 to 15 | |
 | `threshold` | What a dropped surface point costs on gly5: `tests/threshold.rs`, no module | #5909 |
 | | not built: #5909 | |
 | `scale` | gly5's solvated SCF, walked and iterative, timed by part: `examples/gly5.rs` and `tests/scale.rs`, no module | #5910 |
@@ -991,7 +991,54 @@ Not built: #5908.
 
 ### `point_counts`
 
-Not built: #5907.
+No module: `Options::points_per_sphere` takes any count with a ξ.
+`tests/point_counts.rs` (25 s in debug on a shared machine, one test a
+molecule), `solvated_rhf` against `reference/point_counts.py` (495 s on the
+same machine, `scf.py`'s SCF on other spheres), three molecules, C-PCM and
+IEF-PCM, water and toluene:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the total energy and `G` at 110, 194 and 590 points, and at 302 against `scf`'s golden | 1e-8 Eh | 3.4e-11 |
+| the dipole moment | 1e-6 a.u. | 1.6e-9 |
+| the kept count | equal | equal |
+
+The kept points at 110 / 194 / 302 / 590 a sphere are 226 / 372 / 556 / 1015
+(water), 280 / 458 / 672 / 1228 (formaldehyde) and 221 / 372 / 553 / 1026
+(h2s).
+
+**What the count costs**: each quantity at 110 / 194 / 302 points less its
+value at 590, `|∂G|` the norm of `solvent_gradient` at the converged density.
+A measurement, not gated:
+
+| Molecule | Case | E, μEh | `G`, μEh | \|μ\|, 1e-3 a.u. | \|∂G\|, 1e-5 Eh/bohr |
+|----------|------|--------|----------|----------------|--------------------|
+| water | C-PCM, water | +72.9 / +31.8 / +14.6 | +90.2 / +39.4 / +18.2 | −0.8 / −0.4 / −0.2 | −9.1 / −7.9 / −2.9 |
+| | IEF-PCM, water | +73.0 / +31.5 / +14.4 | +90.2 / +38.9 / +17.9 | −0.8 / −0.4 / −0.2 | −9.1 / −7.6 / −2.8 |
+| | C-PCM, toluene | +38.8 / +16.9 / +7.8 | +44.0 / +19.2 / +8.8 | −0.4 / −0.2 / −0.1 | −4.3 / −4.0 / −1.5 |
+| | IEF-PCM, toluene | +41.9 / +14.1 / +6.8 | +46.4 / +15.6 / +7.5 | −0.5 / −0.1 / −0.1 | −3.1 / −0.6 / +0.7 |
+| formaldehyde | C-PCM, water | +32.2 / +16.2 / +8.1 | +57.7 / +28.1 / +14.1 | −1.9 / −0.9 / −0.4 | −13.9 / −9.5 / −3.4 |
+| | IEF-PCM, water | +31.9 / +15.7 / +7.8 | +57.1 / +27.2 / +13.6 | −1.8 / −0.8 / −0.4 | −13.6 / −9.2 / −3.2 |
+| | C-PCM, toluene | +13.5 / +7.0 / +3.5 | +20.1 / +10.1 / +5.1 | −0.9 / −0.4 / −0.2 | −6.6 / −4.6 / −1.6 |
+| | IEF-PCM, toluene | +14.0 / +4.0 / +1.5 | +19.3 / +5.9 / +2.4 | −0.8 / −0.3 / −0.1 | −3.9 / −2.4 / −0.1 |
+| h2s | C-PCM, water | +55.6 / +23.6 / +9.8 | +75.9 / +32.9 / +13.6 | −1.8 / −0.8 / −0.3 | +0.1 / +0.1 / +1.0 |
+| | IEF-PCM, water | +54.5 / +23.2 / +9.7 | +74.4 / +32.4 / +13.4 | −1.8 / −0.8 / −0.3 | +0.7 / +0.4 / +1.2 |
+| | C-PCM, toluene | +28.2 / +11.8 / +4.9 | +33.7 / +14.3 / +5.9 | −0.9 / −0.4 / −0.2 | +1.2 / +0.7 / +1.0 |
+| | IEF-PCM, toluene | +17.5 / +8.1 / +3.9 | +20.7 / +9.7 / +4.6 | −0.6 / −0.3 / −0.1 | +8.7 / +4.4 / +2.5 |
+
+- **110 points cost 13 to 73 μEh of the total energy, 302 points 2 to 15**
+  (194: 4 to 32). Against the solvation's own 2 to 10 mEh that is up to 1.1 %
+  and 0.2 %. 590 points are not converged either: the error falls about as
+  `1/n`, which would leave up to 15 μEh there. That is an extrapolation; no
+  finer sphere was run.
+- **It has one sign**, too little solvation at fewer points, so much of it
+  cancels between two geometries, and turning the grid does not remove it
+  (`frame`).
+- The dipole is short by up to 1.9e-3 a.u. at 110 points, 4.3e-4 at 302, and
+  no component of the gradient term is off by more than 1.3e-4 hartree/bohr
+  at 110 points, 2.9e-5 at 302.
+- For that, 110 a sphere has 2.3 times fewer points on the glycine chains
+  (`surface`, "At molecule scale") and 2.4 to 2.5 on these three.
 
 ### `threshold`
 

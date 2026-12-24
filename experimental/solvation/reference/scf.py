@@ -26,13 +26,17 @@ CONV_TOL = 1e-12
 CONV_TOL_GRAD = 1e-10
 
 
-def solvated(name: str, method: str | None = None, epsilon: float = 1.0):
-    """The converged DF-RHF of `name`, in the solvent if a method is given."""
+def solvated(
+    name: str, method: str | None = None, epsilon: float = 1.0, order: int = 29
+):
+    """The converged DF-RHF of `name`, in the solvent if a method is given, on
+    spheres of the Lebedev rule of `order` (29, PySCF's default, has 302
+    points)."""
     tree, aux = common.mole(name), common.aux_mole(name)
     mf = scf.RHF(tree.mol).density_fit(auxbasis=aux.mol.basis)
     if method is not None:
         model = PCM(tree.mol)
-        model.method, model.eps = method, epsilon
+        model.method, model.eps, model.lebedev_order = method, epsilon, order
         mf = mf.PCM(model)
     mf.verbose = 0
     mf.max_cycle = 200
