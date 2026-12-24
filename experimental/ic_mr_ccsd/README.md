@@ -12,6 +12,8 @@ commutator series and checks the second layer: generated terms over the
 active space's RDMs, the form a port would take.
 [`note/verdict.md`](note/verdict.md) says which truncation, threshold and
 operators to build, what they cost, and what is not settled.
+[`../dlpno/ic_mr_ccsd`](../dlpno/ic_mr_ccsd/README.md) is its local form, in
+Rust, and the first run of the recommended order and cut together.
 
 This is plain Python over PySCF and numpy on the CPU. It needs no GPU and
 no build of this tree, and neither gate runs it. It imports
