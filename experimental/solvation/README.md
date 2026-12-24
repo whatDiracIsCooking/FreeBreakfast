@@ -834,6 +834,12 @@ What the state-averaged field adds to those Lagrangians, with
   It enters the orbital gradient at `D̄` and, for every root r, a CI source
   `2 w_r P K(Δ_I) c_r`. The vacuum equations have no CI source at fixed
   weights; with dynamic weights they already do. It is zero at one state.
+- **The overlap's derivative** gains one term beside the `h + F̄` in the
+  generalized Fock matrix, which is its share at a fixed `F̄`: orbitals that
+  stay orthonormal move `D̄` too, `δD̄ = −½ (S⁻¹ S′ D̄ + D̄ S′ S⁻¹)`, so with
+  `D_z` the multipliers' response density, root I has
+  `−½ tr S′ (D̄ K S⁻¹ + S⁻¹ K D̄)` at `K = K(Δ_I + D_z)`. It is zero at one
+  state and 2.4e-4 hartree/bohr on formaldehyde (`casscf/gradient.py`).
 - **A coupling's numerator** ⟨I|∂(H + F̄)|J⟩ has the same terms with the
   symmetrized transition density `D_IJ` for both `D_I` and `Δ_I` and no
   nuclei: `q̄·∂v_IJ + q[v_IJ]·∂v̄ + v̄ᵀ ∂Q₀ v_IJ`, and `K(D_IJ)` on the
@@ -864,7 +870,8 @@ without):
 `potential_gradient`.
 
 `tests/state_averaged_gradient.rs`, every molecule and method in water,
-seeded random densities, 88 s in debug on two threads of a shared box:
+seeded random densities but for the last row, 103 s in debug on two threads
+of a shared box:
 
 | Check | Bar | Largest seen |
 |-------|-----|--------------|
@@ -873,6 +880,7 @@ seeded random densities, 88 s in debug on two threads of a shared box:
 | at one density, against `solvent_gradient`, relative | 1e-12 | 1.3e-16 |
 | translation, of the largest element | 1e-11 | 2.6e-14 |
 | a quarter turn about z, of the largest element | 1e-10 | 6.5e-15 |
+| at a converged SA-CASSCF's densities, each root's and its multipliers', against `casscf/explicit.py` (hartree/bohr) | 1e-9 | 1.1e-15 |
 
 ### `matrix_free`
 

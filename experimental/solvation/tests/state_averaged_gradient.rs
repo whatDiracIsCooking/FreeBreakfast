@@ -11,6 +11,9 @@
 //! - At one density it is `gradient::solvent_gradient`: 1e-12.
 //! - Translation 1e-11, and a quarter turn about z 1e-10, an exact symmetry
 //!   of the discretized cavity (`tests/gradient.rs`); both forms.
+//! - At a converged state-averaged CASSCF's densities (`casscf/gradient.py`,
+//!   #5903), each root's and its multipliers', against
+//!   `casscf/explicit.py`: 1e-9 hartree/bohr.
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
@@ -21,6 +24,7 @@ use fb_solvation::energy::Pcm;
 use fb_solvation::gradient::solvent_gradient;
 use fb_solvation::matrices::Method;
 use fb_solvation::nonequilibrium::state_averaged;
+use fb_solvation::reference;
 use fb_solvation::state_averaged_gradient::explicit;
 use fb_solvation::surface::Options;
 use rand::{RngExt, SeedableRng};
@@ -31,6 +35,7 @@ const BAR: f64 = 1e-7;
 const EQUALITY_BAR: f64 = 1e-12;
 const TRANSLATION_BAR: f64 = 1e-11;
 const TURN_BAR: f64 = 1e-10;
+const GOLDEN_BAR: f64 = 1e-9;
 const STEP: f64 = 1e-4;
 const EPSILON: f64 = 78.3553;
 /// The first state's weight in `D̄`; the second has the rest.
@@ -235,4 +240,41 @@ fn both_forms_are_translation_and_rotation_invariant() {
             assert!(spin <= TURN_BAR, "{} {key}: {spin:e}", test.name);
         }
     });
+}
+
+#[test]
+fn it_matches_the_casscf_prototypes_at_its_densities() {
+    for name in ["water", "formaldehyde"] {
+        for (key, method) in &METHODS[..2] {
+            let stem = format!("../../casscf/data/gradient/{name}_{key}");
+            let golden = reference::read_json(&format!("{stem}.json")).unwrap();
+            let atoms = golden["atoms"].as_array().unwrap();
+            let test = molecules::load(name).unwrap();
+            assert_eq!(test.molecule.atoms().len(), atoms.len());
+            let test = moved(&test, |atom, _| {
+                [0, 1, 2].map(|k| atoms[atom]["position"][k].as_f64().unwrap())
+            });
+            let pcm = pcm(&test, *method);
+
+            let densities = reference::read_reference(&format!("{stem}_d")).unwrap();
+            let mut densities = densities.data.chunks_exact(nao(&test).pow(2));
+            let mean = densities.next().unwrap();
+            for (root, want) in golden["roots"].as_array().unwrap().iter().enumerate() {
+                // The root's, and its multipliers' orbital and CI shares.
+                for (part, want) in want["explicit"].as_array().unwrap().iter().enumerate() {
+                    let d = densities.next().unwrap();
+                    let got = explicit(&pcm, d, mean, part == 0).unwrap();
+                    let error = largest(
+                        (0..got.len()).map(|c| got[c] - want[c / 3][c % 3].as_f64().unwrap()),
+                    );
+                    println!(
+                        "{name:13} {key:7} root {root} part {part}: {error:.1e} of {:.1e}",
+                        largest(got.iter().copied())
+                    );
+                    assert!(error <= GOLDEN_BAR, "{name} {key} {root} {part}: {error:e}");
+                }
+            }
+            assert!(densities.next().is_none());
+        }
+    }
 }
