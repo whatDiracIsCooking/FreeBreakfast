@@ -1,13 +1,15 @@
 # host_scf — a density-fitted SCF, its gradient and its Hessian on the host
 
 The host SCF milestones' crate (108, 110 for the open shell and the
-gradients, and 119 for the Hessian): the three-centre integrals
+gradients, 119 for the Hessian, and 126 for the open shell's response and
+Hessian): the three-centre integrals
 `(μν|P)` between an orbital and an auxiliary basis and their first and
 second nuclear derivatives, the fitted Coulomb and exchange matrices, the restricted
 Hartree-Fock from the SAD stamps by DIIS, a Fock hook through which another
 prototype adds a density-dependent term without touching the SCF, the
 coupled-perturbed solver with the hook's kernel, the unrestricted
-Hartree-Fock through the same hook, the nuclear gradients of both with
+Hartree-Fock through the same hook or one of the two spin densities, with
+its own coupled-perturbed solver, the nuclear gradients of both with
 the hook's term, and their nuclear Hessians with the hook's second
 derivatives and kernel. Plain Rust over the
 rebuild's device-free crates (`fb-core`, `fb-basis`, `fb-io`,
@@ -363,7 +365,7 @@ four-centre integrals, 2e-5 hartree from the fitted energy on water, so the
 | `faer_blas_lapack` | none | no, its `build.rs` links OpenBLAS | No SCF: eigensolvers timed on S and `(P\|Q)`. |
 | `full_eri_gradient` | a PySCF golden (`reference/data/<system>_density.npy`), the exact-integral RHF | no, `fb-core-gpu` | No: links, and its RHF is over the four-centre integrals, which this crate has not. |
 | `gemm` | none | no, `wwr-sys` | No SCF: a GEMM. |
-| `grid` | this crate's, in `ks_scf` (milestones 116 and 119: the SCF, its gradient and Hessian, and the coupled-perturbed solver with the xc kernel) and `tests/kohn_sham.rs` (#5788); E_xc, V_xc and their gradient alone, at a PySCF golden (`tests/data/ks_<name>_dm.npy`), a converged RKS/PBE density | yes | **Yes, #5788**: a Kohn-Sham SCF, `ks::vxc` through the hook, which adds `V_xc + K/2` (a pure functional has no exact exchange). Against PySCF's DF-RKS, a new golden: the committed density is over exact J. #5594, which it waited on, is closed. |
+| `grid` | this crate's, in `ks_scf` (milestones 116 and 119: the SCF, its gradient and Hessian, and the coupled-perturbed solver with the xc kernel), in `uks_scf` (milestone 126: the same of the open shell) and `tests/kohn_sham.rs` (#5788); E_xc, V_xc and their gradient alone, at a PySCF golden (`tests/data/ks_<name>_dm.npy`), a converged RKS/PBE density | yes | **Yes, #5788**: a Kohn-Sham SCF, `ks::vxc` through the hook, which adds `V_xc + K/2` (a pure functional has no exact exchange). Against PySCF's DF-RKS, a new golden: the committed density is over exact J. #5594, which it waited on, is closed. |
 | `handle_ring` | none | no, `wwr-sys` | No SCF: BLAS handles. |
 | `host_scf` | itself | yes | This crate. |
 | `invariant_nevpt2` | PySCF, the start of its DF-SA-CASSCF | no package (Python) | No: Python, and a CASSCF. |
@@ -1395,9 +1397,15 @@ under the same rotation and shift. They are listed in `open_shell`, not in
 `order`, and read by `molecules::open_shell()`: `order` and
 `molecules::all()` stay the set a restricted SCF takes, here and in the
 packages that read this table. A third list, `open_shell_ks`, is
-`experimental/grid`'s Kohn-Sham radicals (#6270), methylene and nh2, where
-hydroxyl's unrestricted Kohn-Sham does not converge; no test here runs it,
-and `molecules::load("nh2")` reads the NH2 radical.
+`experimental/grid`'s Kohn-Sham radicals (#6270), methylene and nh2; no test
+here runs it, and `molecules::load("nh2")` reads the NH2 radical.
+
+**Hydroxyl is a Hartree-Fock test molecule only.** Its hole is in a
+degenerate π pair, so an unrestricted Kohn-Sham SCF has nothing to choose the
+hole's direction by and does not converge: PySCF's stalls near 1e-5 under
+`pbe,pbe` and B3LYP (#6270). The DF-UHF converges on it, with the
+direction left where the SCF stops (`### ucphf`, above). NH2 is the doublet in
+its place.
 
 `tests/harness.rs` is what proves the map from PySCF to the tree, on both
 sets: S, T and V of every molecule from `fb-integrals-host` against
