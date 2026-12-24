@@ -75,6 +75,9 @@ pub mod uks;
 /// its nuclear gradient and Hessian and its static polarizability.
 pub mod ks_scf;
 
+/// The self-consistent open-shell Kohn-Sham energy, density-fitted.
+pub mod uks_scf;
+
 /// The nuclear gradient of an LDA's or a GGA's exchange-correlation energy
 /// at a fixed density matrix, every grid-response term included.
 pub mod ks_gradient;

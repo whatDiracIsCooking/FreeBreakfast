@@ -1,0 +1,123 @@
+//! The self-consistent open-shell Kohn-Sham energy of a pure functional or
+//! a hybrid, density-fitted: [`fb_host_scf::uhf::uhf`] with [`uks::vxc`]
+//! through its spin hook, PySCF's `dft.UKS(mol).density_fit()`;
+//! [`crate::ks_scf`] for two spins, and its energy at a singlet.
+//!
+//! **The equations.** With `D_σ = C_σ,occ C_σ,occᵀ`, `D = D_α + D_β`,
+//! `h = T + V`, J and K fitted, x the functional's fraction of exact exchange
+//! ([`crate::xc::Functional::exact_exchange`]) and E_xc its semilocal part,
+//! the quadrature of [`crate::uks`] on one molecular grid,
+//!
+//! ```text
+//! E   = tr(D h) + ½ tr(D J) − (x/2) Σ_σ tr(D_σ K[D_σ]) + E_xc[D_α, D_β] + E_nuc,
+//! F_σ = ∂E/∂D_σ = h + J[D] − x K[D_σ] + V_σ,   V_σ = ∂E_xc/∂D_σ,
+//! ```
+//!
+//! so the SCF is `uhf`'s at the exchange fraction x (a pure functional's is
+//! 0, and no K is built) with a [`fb_host_scf::hook::UhfHook::Spin`] that
+//! returns `(V_α, V_β, E_xc)` at each turn's `(D_α, D_β)`. Each `V_σ` is the exact
+//! derivative of the quadrature `uks::vxc` sums, so the energy is stationary
+//! in each spin's converged orbitals whatever the grid's error.
+//!
+//! **The occupation and the start** are `uhf`'s: `N_α − N_β` from the
+//! molecule's multiplicity, and the SAD density split by it. A singlet's
+//! spins start equal and stay so, which is [`crate::ks_scf::rks`]'s run; a
+//! broken-symmetry one is not looked for.
+//!
+//! **The grid**, and why the last hook call's E_xc and electron counts are
+//! the converged densities', are [`crate::ks_scf`]'s.
+
+use fb_basis::BasisSet;
+use fb_basis::molecule::Molecule;
+use fb_core::error_handling::Result;
+use fb_host_scf::hook::UhfHook;
+use fb_host_scf::rhf::{Options, core_hamiltonian};
+use fb_host_scf::uhf::{Uhf, uhf};
+
+use crate::ao::Ao;
+use crate::becke::Scheme;
+use crate::ks_scf::nuclei;
+use crate::molecule::MolecularGrid;
+use crate::uks;
+use crate::xc::Functional;
+
+/// A converged open-shell Kohn-Sham SCF, [`crate::ks_scf::Rks`]'s
+/// counterpart.
+#[derive(Clone, Debug)]
+pub struct Uks {
+    /// The SCF: its `energy` the total, E_xc and the nuclear repulsion
+    /// included, each spin's `fock` `h + J − x K_σ + V_σ`, its `exchange` x.
+    pub scf: Uhf,
+    /// The functional it ran with.
+    pub functional: Functional,
+    /// The semilocal `E_xc` at the converged spin densities, hartree: a
+    /// hybrid's exact exchange is not in it.
+    pub exc: f64,
+    /// Each spin's electron count on the grid, `Σ_g w_g ρ_σ,g`, alpha then
+    /// beta.
+    pub electrons: [f64; 2],
+    /// The grid every build took.
+    pub grid: MolecularGrid,
+    /// The molecule, and the two bases placed on it, it ran on.
+    pub molecule: Molecule,
+    pub basis: BasisSet,
+    pub aux: BasisSet,
+}
+
+/// The self-consistent Kohn-Sham energy of `molecule` at its multiplicity,
+/// the arguments [`crate::ks_scf::rks`]'s: `options.exchange` is not read.
+///
+/// # Errors
+///
+/// - [`MolecularGrid::new`]'s, for a level or an element without a grid;
+/// - [`uks::vxc`]'s;
+/// - [`uhf`]'s: a multiplicity the electron count does not have, a metric or
+///   an eigensolve that fails, or a run that does not converge.
+pub fn uks(
+    molecule: &Molecule,
+    basis: &BasisSet,
+    aux: &BasisSet,
+    level: usize,
+    functional: Functional,
+    options: &Options,
+) -> Result<Uks> {
+    let (charges, nuclei) = nuclei(molecule);
+    let grid = MolecularGrid::new(&charges, &nuclei, level, Scheme::Ssf)?;
+    let ao = Ao::new(basis);
+    let core = core_hamiltonian(basis, molecule);
+    let options = Options {
+        exchange: functional.exact_exchange(),
+        ..*options
+    };
+    // The last build's E_xc and counts, or the first error: a hook returns no
+    // Result, so a failed build hands the SCF zeros and is reported after.
+    let mut last = Ok((0.0, [0.0; 2]));
+    let mut hook = |da: &[f64], db: &[f64]| match uks::vxc(&grid, &ao, [da, db], functional) {
+        Ok(xc) => {
+            if last.is_ok() {
+                last = Ok((xc.exc, xc.electrons));
+            }
+            let [va, vb] = xc.matrices;
+            (va, vb, xc.exc)
+        }
+        Err(e) => {
+            if last.is_ok() {
+                last = Err(e);
+            }
+            (vec![0.0; da.len()], vec![0.0; db.len()], 0.0)
+        }
+    };
+    let hook = Some(UhfHook::Spin(&mut hook));
+    let scf = uhf(molecule, basis, aux, &core, hook, &options);
+    let (exc, electrons) = last?;
+    Ok(Uks {
+        scf: scf?,
+        functional,
+        exc,
+        electrons,
+        grid,
+        molecule: molecule.clone(),
+        basis: basis.clone(),
+        aux: aux.clone(),
+    })
+}
