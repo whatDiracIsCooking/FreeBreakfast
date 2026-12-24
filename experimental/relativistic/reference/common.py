@@ -13,13 +13,21 @@ The conventions, each settled by `molecules.py`'s S, T and V against
 - **The basis is the tree's**: a BSE document of `BASIS_FILES`, by the
   set's name (`basis=`). `cc-pVDZ` (the default, milestone 103's one set) is
   `data/basis/cc-pVDZ.json`, the document the binary compiles in;
-  `x2c-SVPall` (milestone 107's heavy set) is this directory's
-  `data/basis/x2c-SVPall.json`, H, Br and I only, which the Rust side reads
-  by path. Never PySCF's builtin of the same name, whose contractions can
+  `x2c-SVPall` (milestone 107's heavy set) and `x2c-SVPall-2c` (the same
+  set contracted for two-component use, #6161) are this directory's
+  `data/basis/<name>.json`, H, Br, I, Au and Tl only, which the Rust side
+  reads by path. Never PySCF's builtin of the same name, whose contractions can
   differ. `contracted` is the document's shells, one shell per
   coefficient column (as `fb_io::basis` reads it); `uncontracted` is every
   distinct exponent of each l its own one-primitive shell of coefficient 1,
   l ascending, tightest first (`fb_relativistic::molecules::uncontracted`).
+- **The fitting sets** are one per orbital set (`AUX_FILES`): the tree's
+  cc-pVDZ-JKFIT for cc-pVDZ, and for the two heavy sets the generated acCD
+  documents beside them, `data/basis/<name>-acCD.json`
+  (`tests/harness.rs`' ignored `write_fitting_sets`). `aux` is a molecule's
+  `TreeMole` in it and `aux_basis` the same shells as PySCF's
+  `density_fit(auxbasis=...)` takes them, so PySCF and
+  `TestMolecule::aux_in` read one document.
 - **The AO order**: the tree's is atom by atom, the shells in that order,
   each shell's `2l + 1` real solid harmonics `m = -l..l` (p as x, y, z),
   which is PySCF's order within a shell. PySCF sorts an atom's shells by l
@@ -59,6 +67,13 @@ ROOT = HERE.parents[2]
 BASIS_FILES = {
     "cc-pVDZ": ROOT / "data" / "basis" / "cc-pVDZ.json",
     "x2c-SVPall": DATA / "basis" / "x2c-SVPall.json",
+    "x2c-SVPall-2c": DATA / "basis" / "x2c-SVPall-2c.json",
+}
+# Each set's fitting set, one for both of its contractions.
+AUX_FILES = {
+    "cc-pVDZ": ROOT / "data" / "aux_basis" / "cc-pVDZ-JKFIT.json",
+    "x2c-SVPall": DATA / "basis" / "x2c-SVPall-acCD.json",
+    "x2c-SVPall-2c": DATA / "basis" / "x2c-SVPall-2c-acCD.json",
 }
 BASES = tuple(BASIS_FILES)
 BASIS_NAME = "cc-pVDZ"
@@ -69,6 +84,8 @@ BASIS_FILE = BASIS_FILES[BASIS_NAME]
 ANGSTROM_PER_BOHR = 0.529177210903
 
 CONTRACTIONS = ("contracted", "uncontracted")
+# What stands in a contraction's place in a fitting set's file names.
+AUX = "aux"
 
 
 def load_json(name: str) -> dict:
@@ -117,12 +134,20 @@ def basis_file(basis: str) -> pathlib.Path:
     return BASIS_FILES[basis]
 
 
-def _document_shells(z: int, basis: str) -> list[tuple[int, list[float], list[float]]]:
-    """Element `z`'s shells as the tree reads `basis`'s document: one
+def aux_file(basis: str) -> pathlib.Path:
+    """The document of the fitting set of the set named `basis`."""
+    basis_file(basis)
+    return AUX_FILES[basis]
+
+
+def _document_shells(
+    z: int, document: pathlib.Path
+) -> list[tuple[int, list[float], list[float]]]:
+    """Element `z`'s shells as the tree reads the BSE `document`: one
     `(l, exponents, coefficients)` per coefficient column, in order."""
-    doc = json.loads(basis_file(basis).read_text())
+    doc = json.loads(document.read_text())
     if str(z) not in doc["elements"]:
-        raise KeyError(f"{basis} carries no element {z}")
+        raise KeyError(f"{document.name} carries no element {z}")
     out = []
     for shell in doc["elements"][str(z)]["electron_shells"]:
         exponents = [float(e) for e in shell["exponents"]]
@@ -142,7 +167,7 @@ def element_shells(
     """Element `z`'s shells of `basis` in the tree's order: the document's
     (`contracted`), or every distinct `(l, exponent)` of them its own
     one-primitive shell, l ascending, tightest first (`uncontracted`)."""
-    shells = _document_shells(z, basis)
+    shells = _document_shells(z, basis_file(basis))
     if contraction == "contracted":
         return shells
     if contraction != "uncontracted":
@@ -150,6 +175,14 @@ def element_shells(
     pairs = sorted({(ell, e) for ell, exps, _ in shells for e in exps})
     pairs.sort(key=lambda p: (p[0], -p[1]))
     return [(ell, [e], [1.0]) for ell, e in pairs]
+
+
+def aux_shells(
+    z: int, basis: str = BASIS_NAME
+) -> list[tuple[int, list[float], list[float]]]:
+    """Element `z`'s shells of `basis`'s fitting set (`AUX_FILES`), as
+    `element_shells` gives the orbital ones."""
+    return _document_shells(z, aux_file(basis))
 
 
 @dataclass
@@ -176,7 +209,8 @@ class TreeMole:
         """The stem of this case's reference files: `<name>_<contraction>`
         in cc-pVDZ (milestone 103's names), `<name>_<set>_<contraction>`
         in another set, the set's name lowercased (`hi_x2c-svpall_contracted`).
-        `TestMolecule::case` in Rust is the same."""
+        `TestMolecule::case` in Rust is the same. A fitting set's
+        (`aux`) has `aux` for the contraction, `TestMolecule::aux_case`."""
         return case(self.name, self.contraction, self.basis)
 
     def to_tree(self, array, axes=None) -> np.ndarray:
@@ -256,6 +290,47 @@ def mole(
     `basis` (one of `BASES`, by default cc-pVDZ) in `contraction`,
     spherical, in bohr, with its charge and multiplicity; `kwargs` go to
     `gto.M`."""
+    return _tree_mole(
+        name,
+        contraction,
+        basis,
+        lambda z: element_shells(z, contraction, basis),
+        kwargs,
+    )
+
+
+def aux(name: str, basis: str = BASIS_NAME, **kwargs) -> TreeMole:
+    """The fitting set (`AUX_FILES`) of molecule `name` in `basis`: the same
+    atoms over its document, as PySCF's `auxmol` takes it (`int2c2e` over
+    this, `int3c2e` over `mole(name).mol` and this), with the map to
+    `TestMolecule::aux_in`'s order and normalization. Its electron count
+    means nothing; it is given the molecule's charge and multiplicity."""
+    return _tree_mole(name, AUX, basis, lambda z: aux_shells(z, basis), kwargs)
+
+
+def aux_basis(name: str, basis: str = BASIS_NAME) -> dict:
+    """The fitting set of `aux(name, basis)` as PySCF's
+    `density_fit(auxbasis=...)` takes it: each element's shells by symbol."""
+    from pyscf import gto
+
+    symbols = {symbol for symbol, _ in molecule(name)["atoms"]}
+    return {
+        symbol: _pyscf_shells(aux_shells(int(gto.charge(symbol)), basis))
+        for symbol in sorted(symbols)
+    }
+
+
+def _pyscf_shells(shells: list[tuple[int, list[float], list[float]]]) -> list:
+    """`shells` in PySCF's internal format, one shell each."""
+    return [
+        [ell, *([e, c] for e, c in zip(exps, cs, strict=True))]
+        for ell, exps, cs in shells
+    ]
+
+
+def _tree_mole(name: str, contraction: str, basis: str, shells_of, kwargs) -> TreeMole:
+    """PySCF's molecule `name` over the shells `shells_of(z)` of each
+    element, in the tree's order, and the map to the tree."""
     from pyscf import gto
 
     entry = molecule(name)
@@ -264,11 +339,8 @@ def mole(
     tree = []  # per tree shell: (atom, l, rank of the shell among the atom's of that l)
     norms = []
     for atom, (symbol, _) in enumerate(atoms):
-        shells = element_shells(int(gto.charge(symbol)), contraction, basis)
-        pyscf_basis[symbol] = [
-            [ell, *([e, c] for e, c in zip(exps, cs, strict=True))]
-            for ell, exps, cs in shells
-        ]
+        shells = shells_of(int(gto.charge(symbol)))
+        pyscf_basis[symbol] = _pyscf_shells(shells)
         seen: dict[int, int] = {}
         for ell, exps, cs in shells:
             tree.append((atom, ell, seen.get(ell, 0), exps))

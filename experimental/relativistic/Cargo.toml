@@ -12,6 +12,7 @@ path = "src/lib.rs"
 # The whole milestone's dependency set, fixed here (#5447) so that no later
 # module touches this file or Cargo.lock. Milestone 107's round (#5635) adds
 # none: its complex Hermitian eigenproblem (linalg::eigh_hermitian) is faer's.
+# Milestone 122's (#6161) moves fb-host-scf here from the dev-dependencies.
 [dependencies]
 # Each module's preconditions, written with fb-core's value checks.
 contracts = "0.6.11"
@@ -42,16 +43,23 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 # and any module's seeded probe.
 rand = "0.10"
 rand_chacha = "0.10"
-
-[dev-dependencies]
-# The SCF over this crate's core Hamiltonians (#5787): tests/rhf.rs and the
-# gradient comparisons' densities; links nothing.
+# The fitted J and K, the three-centre integrals' derivatives and the
+# spin-free SCF the two-component modules are built on (#6161), and the SCF
+# over this crate's core Hamiltonians in tests/rhf.rs and the gradient
+# comparisons (#5787); links nothing.
 fb-host-scf = { path = "../host_scf" }
 
 # The dependencies optimized, contracts still on, so the tests' SCFs run in
 # milliseconds (experimental/host_scf/Cargo.toml has the measurements).
 [profile.dev.package."*"]
 opt-level = 3
+
+# This crate at 1, contracts and overflow checks still on (#6161), for
+# host_scf's reason: faer's generics are monomorphized here, and the
+# two-component modules diagonalize complex matrices of dimension 4N, 756
+# for TlH.
+[profile.dev.package.fb-relativistic]
+opt-level = 1
 
 # The workspace's patch: its crates are built against vendor/contracts.
 [patch.crates-io]
