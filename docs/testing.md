@@ -1662,6 +1662,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_n_share_device.rs`: `n_share_is_the_harnesss_b_n_sc_and_pc`; representatives `n_share_packs_the_products_rows`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_point_device.rs`: `the_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_product_terms_device.rs`: `pc_product_terms_are_the_straight_thirds`, `sc_product_terms_are_the_straight_thirds`; representatives `pc_product_terms_over_two_lines_are_the_straight_thirds`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_lx_device.rs`: `the_qd_lagrangian_gradient_is_the_difference_term_by_term`; representatives `the_qd_unequal_lx_guard_fails_on_a_changed_term`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_point_device.rs`: `the_qd_unequal_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_qd_unequal_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_responses_device.rs`: `the_operator_is_the_hessian_and_the_solve_holds`; representatives `the_committed_responses_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_skeleton_device.rs`: `the_functionals_at_the_point_hold_the_guard`; representatives `the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
@@ -2443,7 +2444,7 @@ are such cases, each generator's time on a GH200: `point` 4.3 s, `zc`
 25 s, `b` 27 s, `straight` 5.0 s, `responses` under 6 s, `b_shares` 27 s,
 `multiplier` 25 s, `skeleton` 1003 s, `third` 33 s and `total` 53 s,
 at the doublet `doublet_point` 3.1 s, `doublet_zc` 23 s, `doublet_b`
-27 s and `doublet_straight` 4.2 s, and at the QD point `qd_unequal_point` 5.5 s, about 1275 s in all. Five differences are still taken each run, by
+27 s and `doublet_straight` 4.2 s, and at the QD point `qd_unequal_point` 5.5 s and `qd_unequal_lx` 5.6 s, about 1281 s in all. Five differences are still taken each run, by
 decision, each a function too cheap for a reference to save anything:
 V_nn's Hessian against its gradient in `fb-basis`, a closed form over
 three atoms in microseconds, the GDM model gradient in `fb-orbital-opt`,

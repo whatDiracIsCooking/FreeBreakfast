@@ -28,3 +28,7 @@ GH200, 2026-12-24 (#6096).
   unchanged at 1e-10), the smallest |Δ + H/N| (0.370), the one-function η
   (⟨Y,Y⟩ = 4.0), and the canonical orbitals (the least core gap 6.65e-3,
   virtual 3.84e-3, both linear across the scan).
+- Along seed 56071, #5986's other direction, SC's E_corr difference
+  misses its share by 2.8e-8, 9.7e-9, 2.1e-9 and 2.9e-10 hartree at
+  t = 2⁻¹¹, 2⁻¹², 2⁻¹⁴ and 2⁻¹⁵: its w is under 2t = 1.22e-4 at 2⁻¹⁴,
+  and the check takes 2⁻¹⁵ (1.3e-8 of the term's largest share).

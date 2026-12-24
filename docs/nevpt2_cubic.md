@@ -601,9 +601,10 @@ vanishes, Y₀ + s Y₁ along a line, has N_k ≈ |Y₀ + s Y₁|², and H_k/N_k
 c_k turns over w = √(2 N_k / N_k″), read off the point's norms. N_k c_k
 barely shows it; a QD coupling Σ_t T̄_t c_t^J carries it. Across a
 feature of curvature A a five-point difference truncates at about
-A t⁴ / (30 w³) while 2t < w, so an SC step keeps 2t under the point's
-least w: 1.31e-4 bohr at the skew H₂CO SA-3 point, t = 2⁻¹⁴, 3e-8 of the
-largest term ([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md)).
+A t⁴ / (30 w³) while 2t < w, so an SC step keeps 2t under the least w
+along each of its lines: at the skew H₂CO SA-3 point 1.31e-4 bohr along
+seed 56074 and under 1.22e-4 along 56071, so t = 2⁻¹⁵
+([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md)).
 
 ## What the equations were checked against
 

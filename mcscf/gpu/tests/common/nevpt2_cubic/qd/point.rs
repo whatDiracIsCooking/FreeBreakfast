@@ -216,15 +216,9 @@ impl Point {
         }
     }
 
-    /// L[W^P]'s terms (`QdTerms::all`'s order) under `qd`'s contraction at
-    /// R₀ + `r` (bohr, `3 A + k`), at each `(C′, roots)` of `at` (`n_ao ×
-    /// n_mo` and every root's side by side), `qd`'s multipliers held: one
-    /// plan at R, its SA solve there (from `at`'s first C′) for the bus's
-    /// strings, h_AO and V_nn, none of its own point read.
-    ///
-    /// # Panics
-    /// If the plan fails, or under PC a dropped count is not the point's.
-    pub fn lagrangian(&self, qd: &Qd, r: &[f64], at: &[(Vec<f64>, Vec<f64>)]) -> Vec<[f64; 7]> {
+    /// The case at R₀ + `r` (bohr, `3 A + k`) with the orbitals `c`: the
+    /// AO core Hamiltonian and V_nn there.
+    pub fn water_at(&self, r: &[f64], c: Vec<f64>) -> Water {
         let w = &self.water;
         let atoms: Vec<Atom> = (w.molecule.atoms().iter().enumerate())
             .map(|(a, atom)| Atom {
@@ -237,7 +231,19 @@ impl Point {
             })
             .collect();
         let molecule = Molecule::new(atoms, w.molecule.charge(), w.molecule.multiplicity());
-        let water = self.case.water_at(molecule, at[0].0.clone());
+        self.case.water_at(molecule, c)
+    }
+
+    /// L[W^P]'s terms (`QdTerms::all`'s order) under `qd`'s contraction at
+    /// R₀ + `r` (bohr, `3 A + k`), at each `(C′, roots)` of `at` (`n_ao ×
+    /// n_mo` and every root's side by side), `qd`'s multipliers held: one
+    /// plan at R, its SA solve there (from `at`'s first C′) for the bus's
+    /// strings, h_AO and V_nn, none of its own point read.
+    ///
+    /// # Panics
+    /// If the plan fails, or under PC a dropped count is not the point's.
+    pub fn lagrangian(&self, qd: &Qd, r: &[f64], at: &[(Vec<f64>, Vec<f64>)]) -> Vec<[f64; 7]> {
+        let water = self.water_at(r, at[0].0.clone());
         let job = Job {
             weights: self.weights.clone(),
             contraction: qd.contraction,
