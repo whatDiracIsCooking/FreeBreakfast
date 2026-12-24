@@ -13,6 +13,28 @@
 //! formula and derivative is its module's doc ([`crate::xc::lda`],
 //! [`crate::xc::pbe`], [`crate::xc::b88`], [`crate::xc::lyp`]).
 //!
+//! **Spin-polarised** ([`Functional::eval_spin`](crate::xc::Functional::eval_spin),
+//! [`XcSpin`](crate::xc::XcSpin)), a functional is one of `ρ_a`, `ρ_b`, `σ_aa = |∇ρ_a|²`,
+//! `σ_ab = ∇ρ_a·∇ρ_b` and `σ_bb = |∇ρ_b|²`, in libxc's polarised conventions
+//! and order: `σ_ab` is one variable, so `vsigma_ab` is the whole of its
+//! coefficient. [`Functional::eval_spin2`](crate::xc::Functional::eval_spin2) adds the second partials
+//! ([`XcSpin2`](crate::xc::XcSpin2)). At equal spin densities and gradients `e` is
+//! [`Functional::eval`](crate::xc::Functional::eval)'s at `ρ = ρ_a + ρ_b` and
+//! `σ = σ_aa + 2σ_ab + σ_bb`, and by the chain rule `vrho_a = vrho_b = vrho` and
+//! `(vsigma_aa + vsigma_ab + vsigma_bb)/4 = vsigma`.
+//!
+//! **An empty channel.** A spin density at or below 0 is 0, and so is its
+//! gradient, `σ_ab` with it. Its partials are the limits `ρ_b → 0⁺`, but where
+//! one diverges, as a power of `1 − ζ` or of `ρ_b`, there libxc's convention
+//! holds: every `(1 − ζ)^p` and all its derivatives are 0, and an empty
+//! channel's exchange is 0 with every partial.
+//!
+//! **An exchange functional** is spin-polarised by its exact scaling
+//! `E_x[ρ_a, ρ_b] = (E_x[2ρ_a] + E_x[2ρ_b])/2`, so with `e(ρ, σ)` its
+//! closed-shell form taken at `2ρ_a` and `4σ_aa`,
+//!
+//! `e_a = e/2`,  `vrho_a = vrho`,  `vsigma_aa = 2 vsigma`,  `vsigma_ab = 0`.
+//!
 //! **A hybrid** ([`Functional::B3lyp`](crate::xc::Functional::B3lyp)) evaluates to its semilocal part alone;
 //! [`Functional::exact_exchange`](crate::xc::Functional::exact_exchange) is the fraction of exact exchange the
 //! calculation adds.
@@ -114,6 +136,117 @@ impl std::ops::Add for Xc2 {
     }
 }
 
+/// One point's value of a functional of two spin densities: the energy
+/// density and its first partials, libxc's polarised `zk × (ρ_a + ρ_b)`,
+/// `vrho` and `vsigma`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct XcSpin {
+    /// `e = ρ ε_xc`, `ρ = ρ_a + ρ_b`, the energy per volume.
+    pub e: f64,
+    /// `∂e/∂ρ_a`, `∂e/∂ρ_b`.
+    pub vrho: [f64; 2],
+    /// `∂e/∂σ_aa`, `∂e/∂σ_ab`, `∂e/∂σ_bb`; 0 for an LDA.
+    pub vsigma: [f64; 3],
+}
+
+impl std::ops::Mul<XcSpin> for f64 {
+    type Output = XcSpin;
+
+    fn mul(self, xc: XcSpin) -> XcSpin {
+        XcSpin {
+            e: self * xc.e,
+            vrho: xc.vrho.map(|v| self * v),
+            vsigma: xc.vsigma.map(|v| self * v),
+        }
+    }
+}
+
+impl std::ops::Add for XcSpin {
+    type Output = XcSpin;
+
+    fn add(self, other: XcSpin) -> XcSpin {
+        XcSpin {
+            e: self.e + other.e,
+            vrho: added(self.vrho, other.vrho),
+            vsigma: added(self.vsigma, other.vsigma),
+        }
+    }
+}
+
+/// One point's second partials of a functional's energy density
+/// ([`XcSpin::e`]), libxc's polarised `v2rho2`, `v2rhosigma` and `v2sigma2`
+/// in its order.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct XcSpin2 {
+    /// `∂²e/∂ρ∂ρ'`: `a a`, `a b`, `b b`.
+    pub v2rho2: [f64; 3],
+    /// `∂²e/∂ρ∂σ`: `a aa`, `a ab`, `a bb`, `b aa`, `b ab`, `b bb`; 0 for an
+    /// LDA.
+    pub v2rhosigma: [f64; 6],
+    /// `∂²e/∂σ∂σ'`: `aa aa`, `aa ab`, `aa bb`, `ab ab`, `ab bb`, `bb bb`; 0
+    /// for an LDA.
+    pub v2sigma2: [f64; 6],
+}
+
+impl std::ops::Mul<XcSpin2> for f64 {
+    type Output = XcSpin2;
+
+    fn mul(self, xc: XcSpin2) -> XcSpin2 {
+        XcSpin2 {
+            v2rho2: xc.v2rho2.map(|v| self * v),
+            v2rhosigma: xc.v2rhosigma.map(|v| self * v),
+            v2sigma2: xc.v2sigma2.map(|v| self * v),
+        }
+    }
+}
+
+impl std::ops::Add for XcSpin2 {
+    type Output = XcSpin2;
+
+    fn add(self, other: XcSpin2) -> XcSpin2 {
+        XcSpin2 {
+            v2rho2: added(self.v2rho2, other.v2rho2),
+            v2rhosigma: added(self.v2rhosigma, other.v2rhosigma),
+            v2sigma2: added(self.v2sigma2, other.v2sigma2),
+        }
+    }
+}
+
+/// `a + b`, element by element.
+fn added<const N: usize>(a: [f64; N], b: [f64; N]) -> [f64; N] {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
+/// The point with each channel at or below 0 emptied, its density, its
+/// gradient and `σ_ab` 0; `None` when both are.
+fn occupied(rho: [f64; 2], sigma: [f64; 3]) -> Option<([f64; 2], [f64; 3])> {
+    let [aa, ab, bb] = sigma;
+    match rho.map(|r| r <= 0.0) {
+        [true, true] => None,
+        [false, true] => Some(([rho[0], 0.0], [aa, 0.0, 0.0])),
+        [true, false] => Some(([0.0, rho[1]], [0.0, 0.0, bb])),
+        [false, false] => Some((rho, [aa, ab, bb])),
+    }
+}
+
+/// An exchange functional's spin-polarised value from its closed-shell form
+/// `exchange(ρ, σ)`, by the spin scaling (the module doc).
+fn spin_scaled(rho: [f64; 2], [aa, _, bb]: [f64; 3], exchange: impl Fn(f64, f64) -> Xc) -> XcSpin {
+    let a = exchange(2.0 * rho[0], 4.0 * aa);
+    let b = exchange(2.0 * rho[1], 4.0 * bb);
+    XcSpin {
+        e: 0.5 * (a.e + b.e),
+        vrho: [a.vrho, b.vrho],
+        vsigma: [2.0 * a.vsigma, 0.0, 2.0 * b.vsigma],
+    }
+}
+
+/// The body of a spin-polarised form that is not built yet: a panic naming
+/// it. The function that calls it keeps its signature when it is built.
+fn unsupported(form: &str) -> ! {
+    panic!("unsupported: {form} is not built yet")
+}
+
 /// `v`, or 0 where its magnitude is past the largest f64 (the module doc); a
 /// NaN stays one.
 fn or_zero(v: f64) -> f64 {
@@ -122,10 +255,15 @@ fn or_zero(v: f64) -> f64 {
 
 /// `Σ_i c_i part_i`, in the parts' order, of values with their second
 /// partials.
-fn weighted<const N: usize>(parts: [(f64, (Xc, Xc2)); N]) -> (Xc, Xc2) {
+fn weighted<A, B, const N: usize>(parts: [(f64, (A, B)); N]) -> (A, B)
+where
+    A: Default + std::ops::Add<Output = A>,
+    B: Default + std::ops::Add<Output = B>,
+    f64: std::ops::Mul<A, Output = A> + std::ops::Mul<B, Output = B>,
+{
     parts
         .into_iter()
-        .fold(<(Xc, Xc2)>::default(), |(a, b), (c, (xc, xc2))| {
+        .fold(<(A, B)>::default(), |(a, b), (c, (xc, xc2))| {
             (a + c * xc, b + c * xc2)
         })
 }
@@ -207,6 +345,73 @@ impl Functional {
                 (0.72, b88::exchange_d2(rho, sigma)),
                 (0.19, lda::vwn_rpa_d2(rho)),
                 (0.81, lyp::correlation_d2(rho, sigma)),
+            ]),
+        }
+    }
+
+    /// The functional at one point's spin densities `rho = [ρ_a, ρ_b]` and
+    /// `sigma = [σ_aa, σ_ab, σ_bb]` (an LDA ignores `sigma`). A channel at or
+    /// below 0 is empty (the module doc); zeros when both are.
+    ///
+    /// # Panics
+    ///
+    /// Where the functional's module has not built its form yet, naming it.
+    pub fn eval_spin(self, rho: [f64; 2], sigma: [f64; 3]) -> XcSpin {
+        let Some((rho, sigma)) = occupied(rho, sigma) else {
+            return XcSpin::default();
+        };
+        match self {
+            Functional::Slater => lda::slater_spin(rho),
+            Functional::Vwn5 => lda::vwn5_spin(rho),
+            Functional::Pw92 => lda::pw92_spin(rho),
+            Functional::SlaterVwn5 => lda::slater_spin(rho) + lda::vwn5_spin(rho),
+            Functional::PbeX => pbe::exchange_spin(rho, sigma),
+            Functional::PbeC => pbe::correlation_spin(rho, sigma),
+            Functional::Pbe => pbe::exchange_spin(rho, sigma) + pbe::correlation_spin(rho, sigma),
+            Functional::B88 => b88::exchange_spin(rho, sigma),
+            Functional::Lyp => lyp::correlation_spin(rho, sigma),
+            Functional::VwnRpa => lda::vwn_rpa_spin(rho),
+            Functional::B3lyp => {
+                0.08 * lda::slater_spin(rho)
+                    + 0.72 * b88::exchange_spin(rho, sigma)
+                    + 0.19 * lda::vwn_rpa_spin(rho)
+                    + 0.81 * lyp::correlation_spin(rho, sigma)
+            }
+        }
+    }
+
+    /// [`Functional::eval_spin`]'s value and the second partials, at the same
+    /// `rho` and `sigma`; zeros when both channels are empty.
+    ///
+    /// # Panics
+    ///
+    /// Where the functional's module has not built its form yet, naming it.
+    pub fn eval_spin2(self, rho: [f64; 2], sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
+        let Some((rho, sigma)) = occupied(rho, sigma) else {
+            return <(XcSpin, XcSpin2)>::default();
+        };
+        match self {
+            Functional::Slater => lda::slater_spin_d2(rho),
+            Functional::Vwn5 => lda::vwn5_spin_d2(rho),
+            Functional::Pw92 => lda::pw92_spin_d2(rho),
+            Functional::SlaterVwn5 => weighted([
+                (1.0, lda::slater_spin_d2(rho)),
+                (1.0, lda::vwn5_spin_d2(rho)),
+            ]),
+            Functional::PbeX => pbe::exchange_spin_d2(rho, sigma),
+            Functional::PbeC => pbe::correlation_spin_d2(rho, sigma),
+            Functional::Pbe => weighted([
+                (1.0, pbe::exchange_spin_d2(rho, sigma)),
+                (1.0, pbe::correlation_spin_d2(rho, sigma)),
+            ]),
+            Functional::B88 => b88::exchange_spin_d2(rho, sigma),
+            Functional::Lyp => lyp::correlation_spin_d2(rho, sigma),
+            Functional::VwnRpa => lda::vwn_rpa_spin_d2(rho),
+            Functional::B3lyp => weighted([
+                (0.08, lda::slater_spin_d2(rho)),
+                (0.72, b88::exchange_spin_d2(rho, sigma)),
+                (0.19, lda::vwn_rpa_spin_d2(rho)),
+                (0.81, lyp::correlation_spin_d2(rho, sigma)),
             ]),
         }
     }
