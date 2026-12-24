@@ -1,0 +1,148 @@
+{
+ "description": "XMS couplings of two roots moved off a state average's by seeded random singlets (not Hamiltonian eigenstates) by the determinant-space oracle (tools/emit/caspt2_reference.py): per case the directory of h1, b (canonical over the roots' average), ci and fock_xms, and here its space, F_IJ, U and unshifted C_IJ = <I|H|Psi1_J>, whole and per class (hartree)",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "command": "OMP_NUM_THREADS=6 uv run --frozen --group tools python tools/emit/caspt2_reference.py --document caspt2_random_roots.json"
+ },
+ "seeds": {
+  "roots": 6717,
+  "noise": 0.3
+ },
+ "cases": {
+  "h2o_skew_631g_cas44_random2": {
+   "ncore": 3,
+   "nact": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "nvirt": 6,
+   "naux": 116,
+   "e_nuc": 9.220395019202632,
+   "nfrozen": 0,
+   "source": "h2o_skew_631g_cas44_sa2",
+   "nroots": 2,
+   "weights": [
+    0.5,
+    0.5
+   ],
+   "model_fock": [
+    [
+     -47.683678040199396,
+     -0.02029558933440631
+    ],
+    [
+     -0.02029558933440631,
+     -47.24036232560478
+    ]
+   ],
+   "rotation": [
+    [
+     0.9989580351065704,
+     -0.04563818681784079
+    ],
+    [
+     0.04563818681784079,
+     0.9989580351065704
+    ]
+   ],
+   "coupling": [
+    [
+     -0.1372368943760454,
+     0.008587642438858284
+    ],
+    [
+     0.005402760870567613,
+     -0.11872919420750899
+    ]
+   ],
+   "coupling_classes": {
+    "Sijrs": [
+     [
+      0.0,
+      5.090282644367262e-19
+     ],
+     [
+      5.3044002041032e-19,
+      0.0
+     ]
+    ],
+    "Sijr": [
+     [
+      0.0,
+      0.0004835426829982663
+     ],
+     [
+      0.0002527228945604925,
+      0.0
+     ]
+    ],
+    "Srsi": [
+     [
+      0.0,
+      0.0007509694611203231
+     ],
+     [
+      0.0002494197891403406,
+      0.0
+     ]
+    ],
+    "Srs": [
+     [
+      0.0,
+      0.0005902647487694749
+     ],
+     [
+      0.0003211892025203651,
+      0.0
+     ]
+    ],
+    "Sij": [
+     [
+      0.0,
+      0.0002388146554756604
+     ],
+     [
+      0.000138170693771997,
+      0.0
+     ]
+    ],
+    "Sir": [
+     [
+      0.0,
+      0.0030958106399701316
+     ],
+     [
+      0.0019438124239423136,
+      0.0
+     ]
+    ],
+    "Sr": [
+     [
+      0.0,
+      0.0026795006213090585
+     ],
+     [
+      0.002110286171457984,
+      0.0
+     ]
+    ],
+    "Si": [
+     [
+      0.0,
+      0.0007487396292153732
+     ],
+     [
+      0.00038715969517411905,
+      0.0
+     ]
+    ]
+   },
+   "checks": {
+    "classes_sum": 3.469446951953614e-18
+   }
+  }
+ }
+}
