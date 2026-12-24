@@ -392,6 +392,7 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `three_center_derivative` | Its nuclear derivative on one coordinate, uncontracted | #6048 |
 | `three_center_hessian` | Its second nuclear derivatives, contracted | #6047 |
 | `jk` | The fitted J and K of a symmetric density, and the K of any | #5659, #6049 |
+| `jk_derivative` | Their nuclear derivatives as matrices, at a fixed density | #6052 |
 | `rhf` | The closed-shell DF-RHF | #5661 |
 | `rhf_gradient` | The nuclear gradient of the DF-RHF | #5678 |
 | `uhf` | The open-shell DF-UHF | #5677 |
@@ -674,6 +675,39 @@ past the bar.
 **The time** (debug, the 4-core cloud container, the tests' own clock):
 `Fit::new` 0.006 s (water), 0.024 s (formaldehyde), 0.020 s (H2S); one
 `jk` call 1 ms or less on each. The whole test file runs in 0.3 s.
+
+### `jk_derivative`
+
+`JkDerivative::new(basis, aux, fit, density, exchange)` and its
+`.at(coordinate)`: `∂J[D]/∂R_x` and `∂K[D]/∂R_x` as symmetric `nao × nao`
+matrices for the nuclear coordinate `x = 3 A + k`, `D`'s elements held
+fixed, in a `Derivative { j, k }`. `k` is `∂K` itself, not scaled, and
+`None` at an exchange fraction of 0, where it is not built. The two-electron
+part of a perturbation's Fock matrix is `j − (exchange / 2) k`.
+
+**How.** With `C = (P|Q)⁻¹ (Q|μν)` and one tensor a coordinate,
+`Z = ∂(P|μν) − ½ ∂(P|Q) C`, the fitted integrals' derivative is
+`Zᵀ C + Cᵀ Z`, so no coordinate costs a solve: `∂J` is two matrix-vector
+products and `∂K = X + Xᵀ`, `X = Σ_P Z_P D C_P`, `D C_P` formed once.
+`∂(P|μν)` is `three_center_derivative`'s and `∂(P|Q)` is
+`fb-integrals-host`'s `metric_derivative_into` with the atoms' signs.
+Nothing grows with `3N`.
+
+**The checks** (`tests/jk_derivative.rs`; a seeded random symmetric `D`; the
+reference is the five-point difference of `jk` with the fit rebuilt at each
+geometry, h = 1e-3 bohr). The bar is `three_center_derivative`'s formula,
+`δ` the integrals' rounding carried through the fit
+(`tests/two_electron_common/mod.rs`, `Sizes`).
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| `∂J`, `∂K` element by element, water | 2.5e-9, 2.5e-9 | 1.2e-11, 8.7e-12 |
+| the same, formaldehyde | 6.4e-9, 2.6e-9 | 1.4e-11, 1.3e-11 |
+| the same, H2S | 5.4e-9, 3.2e-9 | 4.9e-12, 3.2e-12 |
+| `½ tr(D ∂J)`, `−¼ tr(D ∂K)` vs `rhf_gradient`'s terms, relative | 1e-11 | 1.5e-14, 2.7e-14 |
+
+The largest elements are 0.8 to 2.8. A coordinate took 0.08 to 0.11 s in
+debug, with the other molecules' tests running beside it.
 
 ### `rhf`
 
