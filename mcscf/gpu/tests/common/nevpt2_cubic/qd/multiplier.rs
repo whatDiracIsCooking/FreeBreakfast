@@ -10,16 +10,18 @@
 //!   `qd::responses` solves (Z, {z_r}, Θ)^A in: `orbital` is g_SA = Σ_r
 //!   w_r g_orb,r; `ci` is each root's w_r · 2 (H − E_r) c_r side by side,
 //!   then each rotating pair's 2 (w_r − w_s) ⟨c_s|H|c_r⟩; `f` is f^SA = Σ_r
-//!   w_r f_r. Each root's g_orb,r, 2 (H − E_r) c_r and f_r = F^I + F^A
-//!   are the one-root probe's (`multiplier::Probe`) at C′ and that root,
-//!   one plan a root at R; the Fock and the orbital gradient are linear in
-//!   the RDMs at fixed orbitals, and Σ_r w_r = 1, so the sums are the
-//!   state average's. ⟨c_s|H|c_r⟩ is ½ c_s·g_ci,r, c_s·c_r being zero along
-//!   the one parametrization's roots (an orthogonal e^𝒦 of orthonormal
-//!   ones) to a rounding under the probe's own.
-//! - **The multipliers** ([`own`]): a [`Qd`]'s (Z, {z_r} and Θ, z^c) as
-//!   [`Multipliers`] over those rows, so ⟨λ, g⟩'s shares are L's Z·g_SA +
-//!   CI + pairs terms and its ⟨z^c, f^SA⟩ (`QdTerms`).
+//!   w_r f_r; at equal weights each equal pair's row is ⟨c_s|H|c_r⟩
+//!   itself, its multiplier ζ_sr, in the same place. Each root's g_orb,r,
+//!   2 (H − E_r) c_r and f_r = F^I + F^A are the one-root probe's
+//!   (`multiplier::Probe`) at C′ and that root, one plan a root at R; the
+//!   Fock and the orbital gradient are linear in the RDMs at fixed
+//!   orbitals, and Σ_r w_r = 1, so the sums are the state average's.
+//!   ⟨c_s|H|c_r⟩ is ½ c_s·g_ci,r, c_s·c_r being zero along the one
+//!   parametrization's roots (an orthogonal e^𝒦 of orthonormal ones) to a
+//!   rounding under the probe's own.
+//! - **The multipliers** ([`own`]): a [`Qd`]'s (Z, {z_r} and each pair's
+//!   Θ or ζ, z^c) as [`Multipliers`] over those rows, so ⟨λ, g⟩'s shares
+//!   are L's Z·g_SA + CI + pairs terms and its ⟨z^c, f^SA⟩ (`QdTerms`).
 //! - **The differences** ([`second`], [`first`]): the one-root's, the
 //!   corners R₀ + r with the inputs moved along x^r (`qd::b::displaced`).
 
@@ -44,16 +46,11 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 /// inputs moved along x^r: one plan a root at each.
 ///
 /// # Panics
-/// If a plan fails, or a pair of the weights does not rotate (an equal
-/// pair's ζ row is not laid out).
+/// If a plan fails.
 pub fn constraints_at(p: &Point, corners: &[Vec<f64>]) -> Vec<Constraint> {
     let n = p.weights.len();
     let w = &p.weights;
     let rotating: Vec<bool> = fb_mcscf::zvector::rotating_pairs(w).collect();
-    assert!(
-        rotating.iter().all(|&x| x),
-        "every pair rotates at the weights {w:?}"
-    );
     (corners.iter())
         .map(|r| {
             let (r, (c, roots)) = qd_b::displaced(p, (1.0, r));
@@ -78,9 +75,15 @@ pub fn constraints_at(p: &Point, corners: &[Vec<f64>]) -> Vec<Constraint> {
             let mut ci: Vec<f64> = (0..n)
                 .flat_map(|k| each[k].ci.iter().map(move |x| w[k] * x))
                 .collect();
+            let mut rotates = rotating.iter();
             for r_ in 0..n {
                 for s in r_ + 1..n {
-                    ci.push((w[r_] - w[s]) * dot(root(s), &each[r_].ci));
+                    let scale = if *rotates.next().expect("a pair's") {
+                        w[r_] - w[s]
+                    } else {
+                        0.5
+                    };
+                    ci.push(scale * dot(root(s), &each[r_].ci));
                 }
             }
             Constraint {
@@ -93,11 +96,18 @@ pub fn constraints_at(p: &Point, corners: &[Vec<f64>]) -> Vec<Constraint> {
         .collect()
 }
 
-/// `qd`'s multipliers over [`constraints_at`]'s rows, owned: Z, then
-/// {z_r} and Θ, then z^c.
-pub fn own(qd: &Qd) -> [Vec<f64>; 3] {
+/// `qd`'s multipliers over [`constraints_at`]'s rows at `p`'s weights,
+/// owned: Z, then {z_r} and each pair's Θ or ζ, then z^c.
+pub fn own(p: &Point, qd: &Qd) -> [Vec<f64>; 3] {
     let mut z_c = qd.z_c.clone();
-    z_c.extend(&qd.theta);
+    let mut theta = qd.theta.iter();
+    for (rotates, zeta) in fb_mcscf::zvector::rotating_pairs(&p.weights).zip(&qd.zeta) {
+        z_c.push(if rotates {
+            *theta.next().expect("a Θ a rotating pair")
+        } else {
+            *zeta
+        });
+    }
     [qd.z_o.clone(), z_c, qd.zc.clone()]
 }
 
