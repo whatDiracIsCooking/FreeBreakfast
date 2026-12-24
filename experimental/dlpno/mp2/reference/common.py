@@ -232,9 +232,11 @@ def _tree_mole(name: str, entry: dict, basis_file: pathlib.Path, **kwargs) -> Tr
 
 def mole(name: str, data: pathlib.Path = DATA, **kwargs) -> TreeMole:
     """PySCF's molecule `name` from `data/molecules.json` over the tree's
-    cc-pVDZ, spherical, in bohr, with its charge and multiplicity; `kwargs`
-    go to `gto.M`."""
-    return _tree_mole(name, molecule(name, data), BASIS_FILE, **kwargs)
+    cc-pVDZ, or the carried set its entry's `basis` names, spherical, in
+    bohr, with its charge and multiplicity; `kwargs` go to `gto.M`."""
+    entry = molecule(name, data)
+    basis_file = BASIS_FILE.with_name(f"{entry.get('basis', BASIS_NAME)}.json")
+    return _tree_mole(name, entry, basis_file, **kwargs)
 
 
 def aux_mole(name: str, data: pathlib.Path = DATA) -> TreeMole:

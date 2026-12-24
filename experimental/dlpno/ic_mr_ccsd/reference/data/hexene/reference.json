@@ -1,0 +1,24 @@
+{
+  "e_nuc": 229.2841073170166,
+  "e_ref": -234.1045256574112,
+  "gradient_tol": 1e-08,
+  "n_active": 2,
+  "n_active_electrons": 2,
+  "n_core": 17,
+  "n_frozen": 6,
+  "n_virtual": 53,
+  "name": "hexene",
+  "nao": 78,
+  "naux": 696,
+  "nmo": 78,
+  "shapes": {
+    "c": [
+      78,
+      78
+    ],
+    "ci": [
+      2,
+      2
+    ]
+  }
+}

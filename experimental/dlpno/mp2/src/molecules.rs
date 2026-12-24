@@ -354,7 +354,8 @@ pub fn names_in(dir: &Path) -> Result<Vec<String>> {
         .collect()
 }
 
-/// The molecule `name` of `<dir>/molecules.json`.
+/// The molecule `name` of `<dir>/molecules.json`. Its orbital basis is its
+/// entry's own `basis`, or without one the table's.
 ///
 /// # Errors
 ///
@@ -412,7 +413,10 @@ pub fn load_in(dir: &Path, name: &str) -> Result<TestMolecule> {
     Ok(TestMolecule {
         name: name.to_owned(),
         molecule: Molecule::new(atoms, integer("charge")?, integer("multiplicity")?),
-        basis_name: text("basis")?,
+        basis_name: match entry.get("basis").and_then(Value::as_str) {
+            Some(own) => own.to_owned(),
+            None => text("basis")?,
+        },
         aux_basis_name: text("aux_basis")?,
         dir: dir.to_owned(),
     })
