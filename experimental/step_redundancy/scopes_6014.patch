@@ -1,0 +1,291 @@
+diff --git a/mcscf/gpu/src/relaxed_hessian.rs b/mcscf/gpu/src/relaxed_hessian.rs
+index bc3d6b82f..3f074d6d2 100644
+--- a/mcscf/gpu/src/relaxed_hessian.rs
++++ b/mcscf/gpu/src/relaxed_hessian.rs
+@@ -145,7 +145,7 @@ use fb_core_gpu::device::{
+     DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
+ };
+ use fb_core_gpu::flow::Held;
+-use fb_core_gpu::turn_read;
++use fb_core_gpu::{scope, turn_read};
+ use fb_recipes::LinearOperator;
+ use fb_recipes::pcg::{Deflation, Pcg, Solver};
+
+@@ -1158,6 +1158,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
+         let (m, a, l, r) = (s.n_mo, s.n_act, s.length, s.roots);
+         let (a2, a4) = (a * a, a.pow(4));
+         let count = self.pairs.count();
++        let _coupled = scope!(trace, "H̃'s coupled product");
+         let (vectors, rk) = (r * k, r * r * k);
+         // The extents the BLAS takes, each within `new`'s contracts' i32.
+         let (li, ri, vi) = (l as i32, r as i32, vectors as i32);
+@@ -1185,6 +1186,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
+         let orbital = host[..count * k].iter().any(|v| *v != 0.0);
+         self.t.h_columns = Some(host);
+         if orbital {
++            let _h = scope!(trace, "H's product");
+             self.hessian
+                 .apply(held, &columns, &part(x_o, 0, count * k), y_o, false)?;
+         } else {
+@@ -1317,6 +1319,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
+             if column.iter().all(|v| *v == 0.0) {
+                 continue;
+             }
++            let maps = scope!(trace, "derivative maps");
+             kappa.fill(0.0);
+             for q in 0..m {
+                 for p in q + 1..m {
+@@ -1327,6 +1330,8 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
+                 }
+             }
+             ints.derivative(kappa, h1, eri1, xs);
++            drop(maps);
++            let _sigmas = scope!(trace, "derivative sigmas");
+             let gpu = held.gpu(GPU0);
+             let io = h_io.take().expect("the host end is home");
+             let pending = self
+@@ -1420,6 +1425,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
+                 packed.fill(0.0);
+                 continue;
+             }
++            let rdms_scope = scope!(trace, "RDMs");
+             let gpu = held.gpu(GPU0);
+             let xj = part(&xc, j * r * l, r * l);
+             for (sign, place) in [(1.0, 0), (-1.0, a2 + a4)] {
+@@ -1460,6 +1466,8 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
+                 *v = 0.5 * (plus[a2 + i] - minus[a2 + i]);
+             }
+             *h_io = Some(io);
++            drop(rdms_scope);
++            let _maps = scope!(trace, "adjoint maps");
+             ints.adjoint(h1, eri1, sym, adjoint);
+             for q in 0..m {
+                 for p in q + 1..m {
+@@ -1471,6 +1479,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
+         }
+
+         // H_oc X up, and onto H's products.
++        let _up = scope!(trace, "responses up");
+         let gpu = held.gpu(GPU0);
+         let mut to = part_mut(added, 0, count * k);
+         *h_columns = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
+@@ -1493,7 +1502,10 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
+         output: &mut PartMut<'_, f64>,
+         _: bool,
+     ) -> Status {
++        let _product = scope!(trace, "H̃ product");
++        let h_scope = scope!(trace, "H's product");
+         self.hessian.apply(held, columns, input, output, false)?;
++        drop(h_scope);
+         let s = self.t.shape;
+         let (m, a, l, r, k) = (s.n_mo, s.n_act, s.length, s.roots, columns.len());
+         let (a2, a4) = (a * a, a.pow(4));
+@@ -1548,6 +1560,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
+         let (residuals, read) = rest.split_at_mut(r * k);
+
+         // The columns on the host, each's norm, and b = H′(x̂) c a column.
++        let down = scope!(trace, "columns down");
+         let mut host = h_columns.take().expect("the host end is home");
+         host = turn_read!(
+             held.gpu(GPU0)
+@@ -1558,12 +1571,14 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
+             let column = &host[j * count..][..count];
+             *norm = column.iter().map(|v| v * v).sum::<f64>().sqrt();
+         }
++        drop(down);
+         for j in 0..k {
+             let mut bj = part_mut(b, j * r * l, r * l);
+             if norms[j] == 0.0 {
+                 held.gpu(GPU0).stream().zero(&mut bj)?;
+                 continue;
+             }
++            let maps = scope!(trace, "derivative maps");
+             kappa.fill(0.0);
+             for q in 0..m {
+                 for p in q + 1..m {
+@@ -1575,6 +1590,8 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
+                 }
+             }
+             ints.derivative(kappa, h1, eri1, xs);
++            drop(maps);
++            let _sigmas = scope!(trace, "derivative sigmas");
+             let gpu = held.gpu(GPU0);
+             let io = h_io.take().expect("the host end is home");
+             let pending = self
+@@ -1590,6 +1607,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
+         // Each b's overlaps with the roots and its norm, then b off the
+         // roots and that norm: one read.
+         {
++            let _overlaps = scope!(trace, "overlaps read");
+             let gpu = held.gpu(GPU0);
+             let nb = vectors as i32;
+             let o = r * vectors;
+@@ -1658,6 +1676,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
+
+         // δ: one solve over the block's vectors of the roots of weight
+         // that need one, then the other roots' part.
++        let solve_scope = scope!(trace, "CI solve");
+         held.gpu(GPU0)
+             .stream()
+             .zero(&mut part_mut(delta, 0, l * vectors))?;
+@@ -1787,6 +1806,8 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
+                 };
+             }
+         }
++        drop(solve_scope);
++        let delta_scope = scope!(trace, "δ assembled");
+         let gpu = held.gpu(GPU0);
+         for (at, &(j, root, scale)) in solved.iter().enumerate() {
+             let from = part(x, at * l, l);
+@@ -1834,6 +1855,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
+             }
+         }
+
++        drop(delta_scope);
+         // H_oc δ a column: γ_T and Γ_T from c ± δ, then the adjoint.
+         for j in 0..k {
+             let packed = &mut host[j * count..][..count];
+@@ -1841,6 +1863,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
+                 packed.fill(0.0);
+                 continue;
+             }
++            let rdms_scope = scope!(trace, "RDMs");
+             let gpu = held.gpu(GPU0);
+             let dj = part(delta, j * r * l, r * l);
+             for (sign, at) in [(1.0, 0), (-1.0, a2 + a4)] {
+@@ -1870,6 +1893,8 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
+                 *v = 0.5 * (plus[a2 + i] - minus[a2 + i]);
+             }
+             *h_io = Some(io);
++            drop(rdms_scope);
++            let _maps = scope!(trace, "adjoint maps");
+             ints.adjoint(h1, eri1, sym, adjoint);
+             for q in 0..m {
+                 for p in q + 1..m {
+@@ -1881,6 +1906,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
+         }
+
+         // The responses up, and onto H's products.
++        let _up = scope!(trace, "responses up");
+         let gpu = held.gpu(GPU0);
+         let mut to = part_mut(added, 0, count * k);
+         *h_columns = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
+@@ -2008,6 +2034,7 @@ impl Solve<'_> {
+                       _: bool|
+          -> Status {
+             solve_sigmas += block.len();
++            let _sigmas = scope!(trace, "H₀ sigmas");
+             let shift = (&mut *projection, &mut *sigma_scratch);
+             shifted(
+                 held.gpu(GPU0),
+diff --git a/mcscf/gpu/src/solve.rs b/mcscf/gpu/src/solve.rs
+index a30ee6e06..81fdc55d0 100644
+--- a/mcscf/gpu/src/solve.rs
++++ b/mcscf/gpu/src/solve.rs
+@@ -1339,6 +1339,7 @@ impl<'t> Tenants<'t> {
+         } = self;
+         let into = active_space_into((integrals, ppaa, papa), m, a);
+         let fock = matrices(fock_matrices, m, s.count);
++        let subspaces = scope!(trace, "H's subspaces");
+         let (hessian, host) = Hessian::with_subspaces(
+             over.manager,
+             (over.dims, over.basis),
+@@ -1350,9 +1351,11 @@ impl<'t> Tenants<'t> {
+             &fock,
+             (store, home(h_hessian, "Hessian")),
+         )?;
++        drop(subspaces);
+         // H's diagonal on the host, the Davidson's shifted
+         // preconditioner's: kept here until the solve, then home.
+         let diagonal = host;
++        let setup = scope!(trace, "H̃'s setup");
+         let mut relaxed = RelaxedHessian::new(
+             hessian,
+             held,
+@@ -1371,6 +1374,7 @@ impl<'t> Tenants<'t> {
+             responding,
+         )?
+         .response_tolerance(tolerance);
++        drop(setup);
+         // The step's first product harvests its response's deflation, and
+         // every later one is deflated (the module's 6.).
+         relaxed.deflate();
+@@ -1384,6 +1388,7 @@ impl<'t> Tenants<'t> {
+             relaxed.apply(held, columns, input, output, fp32)
+         };
+         let gradient = part(&fock.gradient, 0, s.count);
++        let trah_scope = scope!(trace, "TRAH");
+         let newton = trah.solve(
+             held,
+             "mcscf: TRAH",
+@@ -1394,6 +1399,7 @@ impl<'t> Tenants<'t> {
+             ),
+             micro,
+         );
++        drop(trah_scope);
+         *h_hessian = Some(diagonal);
+         let newton = newton?;
+         Ok((newton, products, relaxed.counts(), tolerance))
+diff --git a/mcscf/gpu/src/zvector.rs b/mcscf/gpu/src/zvector.rs
+index 37f2528b6..00d9842fe 100644
+--- a/mcscf/gpu/src/zvector.rs
++++ b/mcscf/gpu/src/zvector.rs
+@@ -233,7 +233,7 @@ use fb_core::{eq, le};
+ use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
+ use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut};
+ use fb_core_gpu::flow::Held;
+-use fb_core_gpu::turn_read;
++use fb_core_gpu::{scope, turn_read};
+ use fb_recipes::LinearOperator;
+ use fb_recipes::pcg::{Pcg, Solver};
+
+@@ -1198,7 +1198,9 @@ impl BlockTenants<'_> {
+         zero_theta.fill(0.0);
+
+         // The preconditioner and the zeros.
++        let pre = scope!(trace, "preconditioner");
+         precondition(held, inverse, h_io, &diagonal[..n])?;
++        drop(pre);
+         let gpu = held.gpu(GPU0);
+         gpu.stream().zero(zeros)?;
+
+@@ -1221,6 +1223,7 @@ impl BlockTenants<'_> {
+         }
+
+         // The probe column: H̃ u = −s, its Rayleigh quotient ρ.
++        let probe_scope = scope!(trace, "probe column");
+         let rho = probe_column(
+             solver,
+             held,
+@@ -1233,6 +1236,7 @@ impl BlockTenants<'_> {
+             (&diagonal[..n], tolerance),
+             (s, h_io),
+         )?;
++        drop(probe_scope);
+         // With ρ handed in no probe product ran: the columns' first
+         // harvests the deflation ("Deflation").
+         relaxed.deflate();
+@@ -1316,6 +1320,7 @@ impl BlockTenants<'_> {
+                     // x_o = 0 solved for −y, with no J/K call.
+                     let any_ci = pass > 0 || rhs.1[first * l..][..lk].iter().any(|v| *v != 0.0);
+                     if any_ci {
++                        let _w = scope!(trace, "w, the CI rows' solve");
+                         relaxed.respond(
+                             held,
+                             kb,
+@@ -1359,6 +1364,7 @@ impl BlockTenants<'_> {
+
+                     // λ_o: H̃ λ_o = −b̃, each column's products counted, H̃'s
+                     // products bounding e_δ meanwhile (the last one's δ is λ_c's).
++                    let columns_scope = scope!(trace, "the columns' solve");
+                     relaxed.bound = INNER_SHARE * tolerance;
+                     relaxed.relax(true);
+                     let products = &mut into.products[first..first + kb];
+@@ -1384,6 +1390,7 @@ impl BlockTenants<'_> {
+                     );
+                     relaxed.bound = f64::INFINITY;
+                     relaxed.relax(false);
++                    drop(columns_scope);
+                     solved?;
+
+                     // λ_c = δ + w, and Θ off δ's part along the roots plus Θ^w:

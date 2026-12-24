@@ -1,0 +1,46 @@
+diff --git a/core/gpu/src/flow/scope.rs b/core/gpu/src/flow/scope.rs
+index 2ee928b51..327457fad 100644
+--- a/core/gpu/src/flow/scope.rs
++++ b/core/gpu/src/flow/scope.rs
+@@ -357,4 +357,41 @@ mod tests {
+         assert_eq!(Range::depth(), 0, "the scope's range popped");
+         assert!(current().is_none(), "the scope made a step context");
+     }
++    /// #6014: one `trace` scope's open and close inside a step whose tree
++    /// already holds `ROWS_BEFORE` rows (a scope's row is found by a scan of
++    /// the step's rows, so the cost grows with them), the median over
++    /// `BATCHES` batches of `PER` each, in ns.
++    #[test]
++    #[ignore = "#6014's measurement, by hand"]
++    fn scope_cost() {
++        use super::{Level, Scope, collect};
++        use std::time::Instant;
++        const ROWS_BEFORE: usize = 256;
++        const BATCHES: usize = 201;
++        const PER: usize = 10_000;
++        let ((), _) = collect("bench", false, || {
++            for i in 0..ROWS_BEFORE {
++                let name: &'static str = Box::leak(format!("pad {i}").into_boxed_str());
++                let _pad = Scope::new(Level::Trace, name, c"pad");
++            }
++            let _parent = crate::scope!(trace, "parent");
++            let mut per: Vec<f64> = (0..BATCHES)
++                .map(|_| {
++                    let start = Instant::now();
++                    for _ in 0..PER {
++                        let _s = crate::scope!(trace, "the measured scope");
++                    }
++                    start.elapsed().as_nanos() as f64 / PER as f64
++                })
++                .collect();
++            per.sort_by(f64::total_cmp);
++            println!(
++                "scope_cost: {ROWS_BEFORE} rows before: one open+close median {:.1} ns, \
++                 min {:.1}, max {:.1}, over {BATCHES} batches of {PER}",
++                per[BATCHES / 2],
++                per[0],
++                per[BATCHES - 1]
++            );
++        });
++    }
+ }

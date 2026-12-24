@@ -29,6 +29,7 @@ the right-hand sides inside.
     ledger.py walks                           # writes walks.md
     ledger.py write                           # writes write.md
     ledger.py rhs                             # writes rhs.md
+    ledger.py solves                          # writes solves.md
 
 Decapentaene's step is `step.toml`, carried from `converged.toml`'s run.
 L-RSB's (`--lrsb DIR`, the inputs' `.temp/nevpt2/rsb/sim/`) is
@@ -2696,6 +2697,417 @@ What swings the loop (siblings' memory traffic, the pages Λ lies on) one
 run does not say."""
 
 
+# ---------------------------------------------------------------- the solves
+
+# #6014: the Z-vectors' and the CASSCF step's time, inside. The three
+# totals, each a scope whose children scopes_6014.patch adds (on top of
+# scopes_5410.patch): (label, fb step, path).
+SOLVES = (
+    ("The Lagrangian's Z-vector", "nevpt2_response", L + ("Z-vector",)),
+    ("h_PQ's Z-vector", "nevpt2_response", HPQ + ("Z-vector",)),
+    ("The CASSCF's `step`", "casscf", ("loop", "step")),
+)
+SOLVE_RUNS = ("cold", "step")
+SOLVES_PATCH = HERE / "scopes_6014.patch"
+# The J/K call's own scopes: a node of one of these names is the J/K pass,
+# its whole subtree.
+JK_SCOPES = ("broadcast", "contract", "reduce")
+# Acceptance (#6014): the named rows cover each total within 5 % (the
+# total's own time, no scope under it, at most 5 % of it), and the scopes
+# move the run's total by less than 2 %, measured as their cost: n, the
+# closes of scopes_6014.patch's scopes in the run (timing.json's counts),
+# times t, one `trace` scope's open and close (`scope_cost.patch`'s test,
+# in a step whose tree already holds 256 rows, more than either run's
+# largest step), under 2 % of the run's steps' runs. The two-run form, the
+# totals against #6010's, cannot resolve 2 %: one row no scope here
+# touches, Λ's staging loop, swings 10 to 25 s run to run (#5412, #5878).
+# It is printed beside, not checked.
+COVER_SHARE = 0.05
+MOVE_SHARE = 0.02
+SCOPE_COST_NS = 340.2  # scope_cost.patch: the median of 201 batches of 10,000
+NEW_SCOPES = (
+    "H̃ product",
+    "H's product",
+    "columns down",
+    "derivative maps",
+    "derivative sigmas",
+    "overlaps read",
+    "CI solve",
+    "δ assembled",
+    "RDMs",
+    "adjoint maps",
+    "responses up",
+    "H̃'s coupled product",
+    "H₀ sigmas",
+    "preconditioner",
+    "probe column",
+    "w, the CI rows' solve",
+    "the columns' solve",
+    "H's subspaces",
+    "H̃'s setup",
+    "TRAH",
+)
+# A stage row whose seconds moved by more than this against #6010's is
+# printed in the two-run comparison.
+MOVED_ROW_S = 0.4
+# Each scope's cause, the solves' table's grouping of the "outside the J/K
+# pass, not waiting" column, and each cause's lever (solves.md).
+CAUSES = {
+    "derivative maps": "host maps",
+    "adjoint maps": "host maps",
+    "H₀ sigmas": "CI solves",
+    "CI solve": "CI solves",
+    "w, the CI rows' solve": "CI solves",
+    "derivative sigmas": "derivative sigmas",
+    "RDMs": "RDMs and their read",
+    "H's product": "H's own product",
+    "H's subspaces": "H's own product",
+    "columns down": "reads and uploads",
+    "overlaps read": "reads and uploads",
+    "responses up": "reads and uploads",
+    "δ assembled": "δ and the outer solves",
+    "the columns' solve": "δ and the outer solves",
+    "probe column": "δ and the outer solves",
+    "preconditioner": "δ and the outer solves",
+    "TRAH": "δ and the outer solves",
+    "H̃ product": "δ and the outer solves",
+    "H̃'s coupled product": "δ and the outer solves",
+    "H̃'s setup": "H̃'s setup",
+}
+REST_CAUSE = "no scope"
+
+
+def solve_rows(root: dict) -> tuple[dict, float, float]:
+    """Under one total's node: each scope name's (calls, own s, own waits s,
+    parents), the J/K pass's (s, waits s) and the root's own (s, waits s)."""
+    rows: dict[str, list] = {}
+    jk = [0.0, 0.0]
+
+    def visit(node: dict, parent: str) -> None:
+        for c in node.get("scopes", []):
+            if c["name"] in JK_SCOPES:
+                jk[0] += c["total"] * NS
+                jk[1] += c["blocked"] * NS
+                continue
+            kids = c.get("scopes", [])
+            own = (c["total"] - sum(k["total"] for k in kids)) * NS
+            waits = (c["blocked"] - sum(k["blocked"] for k in kids)) * NS
+            r = rows.setdefault(c["name"], [0, 0.0, 0.0, []])
+            r[0] += c["count"]
+            r[1] += own
+            r[2] += waits
+            if parent not in r[3]:
+                r[3].append(parent)
+            visit(c, c["name"])
+
+    visit(root, "")
+    kids = root.get("scopes", [])
+    rest = (
+        (root["total"] - sum(k["total"] for k in kids)) * NS,
+        (root["blocked"] - sum(k["blocked"] for k in kids)) * NS,
+    )
+    return rows, tuple(jk), rest
+
+
+def scope_closes(t: dict) -> int:
+    """The closes of scopes_6014.patch's scopes over a run's steps."""
+
+    def count(n: dict) -> int:
+        return sum(
+            (c["count"] if c["name"] in NEW_SCOPES else 0) + count(c)
+            for c in n.get("scopes", [])
+        )
+
+    return sum(count(s) for s in t["steps"])
+
+
+def moved_rows(was: dict, now: dict) -> str:
+    """The stage rows whose seconds moved by over MOVED_ROW_S, was → now."""
+    got = []
+    for (label, _, _), (_, a), (_, b) in zip(
+        ROWS, measure(was), measure(now), strict=True
+    ):
+        if abs(b - a) > MOVED_ROW_S:
+            got.append(f"{label or 'its row above'} {a:.2f} → {b:.2f} s")
+    return "; ".join(got) + "."
+
+
+def solves_table(into: Path) -> tuple[list[str], list[str], dict]:
+    out: list[str] = []
+    acc: list[str] = []
+    split: dict[str, dict[str, float]] = {}
+    base = json.loads(X86.read_text())["systems"]["lrsb"]
+    for n in SOLVE_RUNS:
+        t = load(into / n)
+        steps = {s["name"]: s for s in t["steps"]}
+        summary = [
+            "| | Total s | In the J/K pass s | Outside it, waiting s "
+            "| Outside it, not waiting s | No scope s |",
+            "|---|---|---|---|---|---|",
+        ]
+        detail: list[str] = []
+        for label, step, path in SOLVES:
+            root = node(steps[step], path)
+            rows, jk, rest = solve_rows(root)
+            total, blocked = root["total"] * NS, root["blocked"] * NS
+            outside = total - jk[0]
+            wait = blocked - jk[1]
+            summary.append(
+                f"| {label} | {total:.1f} | {jk[0]:.1f} | {wait:.1f} "
+                f"| {outside - wait:.1f} | {rest[0]:.2f} |"
+            )
+            detail += [
+                f"#### {label}, `{n}`",
+                "",
+                "| Scope | Under | Calls | Own s | Waits s | Not waiting s | Cause |",
+                "|---|---|---|---|---|---|---|",
+                f"| the J/K pass ({', '.join(JK_SCOPES)}) | | | {jk[0]:.2f} "
+                f"| {jk[1]:.2f} | {jk[0] - jk[1]:.2f} | J/K |",
+            ]
+            cut = split.setdefault(f"{label}, `{n}`", {})
+            for name, (calls, own, waits, parents) in sorted(
+                rows.items(), key=lambda kv: -kv[1][1]
+            ):
+                cause = CAUSES.get(name, "?")
+                under = ", ".join(p or "the total" for p in parents)
+                detail.append(
+                    f"| {name} | {under} | {calls} | {own:.2f} | {waits:.2f} "
+                    f"| {own - waits:.2f} | {cause} |"
+                )
+                cut[cause] = cut.get(cause, 0.0) + own - waits
+            detail += [
+                f"| rest: {label}, no scope | | | {rest[0]:.2f} | {rest[1]:.2f} "
+                f"| {rest[0] - rest[1]:.2f} | {REST_CAUSE} |",
+                "",
+            ]
+            cut[REST_CAUSE] = cut.get(REST_CAUSE, 0.0) + rest[0] - rest[1]
+            share = rest[0] / total
+            verdict = "PASS" if share <= COVER_SHARE else "FAIL"
+            acc.append(
+                f"- `{n}`, {label}: the named rows cover {total - rest[0]:.2f} of "
+                f"{total:.2f} s, no scope {rest[0]:.2f} s ({share:.1%}) against "
+                f"{COVER_SHARE:.0%}: {verdict}"
+            )
+        runs_s, _, execute = run_totals(t)
+        was, _, was_execute = run_totals(base[n]["timing"])
+        closes = scope_closes(t)
+        cost = closes * SCOPE_COST_NS * NS
+        verdict = "PASS" if cost < MOVE_SHARE * runs_s else "FAIL"
+        acc.append(
+            f"- `{n}`: the scopes' cost n × t = {closes} × {SCOPE_COST_NS:.0f} ns = "
+            f"{cost * 1e3:.2f} ms, {cost / runs_s:.4%} of the steps' runs "
+            f"{runs_s:.1f} s, against {MOVE_SHARE:.0%}: {verdict}"
+        )
+        moved = (runs_s - was) / was
+        acc.append(
+            f"- `{n}`, not checked: the steps' runs {runs_s:.1f} s against #6010's "
+            f"{was:.1f} s ({moved:+.1%}; `execute` {execute:.1f} s against "
+            f"{was_execute:.1f} s). The two-run form fails 2 %; the rows that "
+            f"moved over {MOVED_ROW_S} s: " + moved_rows(base[n]["timing"], t)
+        )
+        out += [f"### `{n}`", "", *summary, "", *detail]
+    return out, acc, split
+
+
+def cause_table(split: dict) -> list[str]:
+    causes: list[str] = []
+    for cut in split.values():
+        for c in cut:
+            if c not in causes:
+                causes.append(c)
+    heads = list(split)
+    out = [
+        "| Cause | " + " | ".join(heads) + " |",
+        "|---|" + "---|" * len(heads),
+    ]
+    order = sorted(causes, key=lambda c: -sum(split[h].get(c, 0.0) for h in heads))
+    for c in order:
+        out.append(
+            f"| {c} | "
+            + " | ".join(f"{split[h].get(c, 0.0):.2f}" for h in heads)
+            + " |"
+        )
+    out.append(
+        "| Sum | " + " | ".join(f"{sum(split[h].values()):.2f}" for h in heads) + " |"
+    )
+    return out
+
+
+def thread_lines(into: Path) -> list[str]:
+    """The by-thread sampler's windows (threads.py), when the run kept it:
+    each run's Z-vector and CASSCF step windows summed, wall against the
+    logging thread's CPU and the other threads'."""
+    import threads  # noqa: PLC0415 (beside this script; only this command reads it)
+
+    samples_path = into / "threads.jsonl"
+    if not samples_path.exists():
+        return ["No by-thread samples: `runs/lrsb/threads.jsonl` is missing.", ""]
+    samples = [json.loads(x) for x in samples_path.read_text().splitlines()]
+    out = [
+        "| Run | Windows | Wall s | Logging thread's CPU s | Its share running "
+        "| Other threads' CPU s |",
+        "|---|---|---|---|---|---|",
+    ]
+    for n in SOLVE_RUNS:
+        log = into / f"{n}.log"
+        main_tid = None
+        for line in log.read_text().splitlines():
+            if "zvector.rs" in line and (s := threads.stamp(line)):
+                main_tid = s[1]
+                break
+        per: dict[str, list[float]] = {}
+        for label, a, b in threads.windows(log):
+            kind = label.split(",")[0]
+            inside = [s for s in samples if a <= s["t"] <= b]
+            if len(inside) < 2:
+                continue
+            first, last = inside[0], inside[-1]
+            cpu0 = {r[0]: r[3] + r[4] for r in first["threads"]}
+            mine = others = 0.0
+            for r in last["threads"]:
+                cpu = (r[3] + r[4] - cpu0.get(r[0], r[3] + r[4])) / threads.TICK
+                if r[0] == main_tid:
+                    mine += cpu
+                else:
+                    others += cpu
+            running = sum(
+                1
+                for s in inside
+                for q in s["threads"]
+                if q[0] == main_tid and q[2] == "R"
+            )
+            got = per.setdefault(kind, [0, 0.0, 0.0, 0.0, 0])
+            got[0] += 1
+            got[1] += last["t"] - first["t"]
+            got[2] += mine
+            got[3] += others
+            got[4] += running
+            got.append(len(inside))
+        for kind, (count, wall, mine, others, running, *lens) in per.items():
+            out.append(
+                f"| `{n}` | {kind} ×{count} | {wall:.1f} | {mine:.1f} "
+                f"| {running / sum(lens):.0%} | {others:.1f} |"
+            )
+    return [*out, ""]
+
+
+def cmd_solves(args: argparse.Namespace) -> None:
+    into = RUNS / "lrsb"
+    if not all((into / n / "timing.json").exists() for n in SOLVE_RUNS):
+        sys.exit(f"{into}: no cold and step runs")
+    body, acc, split = solves_table(into)
+    out = [
+        SOLVES_HEADER.format(
+            patch=SOLVES_PATCH.name,
+            sha=hashlib.sha256(SOLVES_PATCH.read_bytes()).hexdigest()[:12],
+        ),
+        "",
+        "## The not-waiting column, by cause",
+        "",
+        "Each total's seconds outside the J/K pass and outside every sync, "
+        "grouped by the cause each scope is given (`CAUSES` in `ledger.py`).",
+        "",
+        *cause_table(split),
+        "",
+        SOLVES_LEVERS,
+        "",
+        "## The CPU's side, by thread",
+        "",
+        SOLVES_THREADS,
+        "",
+        *thread_lines(into),
+        "## Each total, inside",
+        "",
+        *body,
+        "## Acceptance",
+        "",
+        "`ledger.py solves`' check:",
+        "",
+        *acc,
+        "",
+    ]
+    (HERE / "solves.md").write_text("\n".join(out))
+    print("\n".join(acc))
+    if any("FAIL" in line for line in acc):
+        sys.exit(1)
+
+
+SOLVES_HEADER = """# The solves' host time, named
+
+Written by `ledger.py solves` from `runs/lrsb/` (#6014): the inside of
+three totals of L-RSB's `cold` and carried `step`, the Lagrangian's
+Z-vector (`nevpt2_response › lagrangian › Z-vector`, the two states'
+calls), h_PQ's (`… › h_PQ lagrangian › Z-vector`) and the CASSCF's
+Newton steps (`casscf › loop › step`). #5410's x86 `cold` left 41.9 s of
+them outside the J/K pass and outside every sync with no scope over it.
+
+`{patch}` (sha256 `{sha}…`) adds `trace` scopes alone over each piece of
+H̃'s product (`RelaxedHessian::apply` and `apply_coupled_with`,
+`mcscf/gpu/src/relaxed_hessian.rs`): H's own product, the columns' read,
+the derivative map `Integrals::derivative` and its sigmas, the overlaps'
+read, the CI response's solve (and the H₀ sigmas inside its `pcg`), δ's
+assembly, the RDMs and their read, the adjoint map `Integrals::adjoint`
+and the responses' upload; over the block solve's preconditioner, probe
+column, w solve and columns' solve (`mcscf/gpu/src/zvector.rs`); and over
+the CASSCF step's H subspaces, H̃'s setup and TRAH (`mcscf/gpu/src/solve.rs`).
+It is applied on top of `scopes_5410.patch`, as #6010's binary was, and
+neither is committed to a crate.
+
+One run each of `cold` and `step` (`run --only cold,step --lrsb …`), at
+91ae47a86 + both patches, on one H100 PCIe 80GB behind #6010's x86 host,
+under the card's lock with no build or other job on the box (the box
+lock's load average 1.42 at the start and 1.83 at the end), the path's
+`earlier` and `previous` #6010's. Between 5f4ac8b14 (#6010's) and
+91ae47a86 the crates changed only `df_cubic`, which the step does not
+run. Each row is a scope's own time (its total less its children's),
+summed over every place it opens, its waits the host's time blocked in a
+sync inside it (`sync_meter`'s, `Stream::sync` and `Event::sync`). The
+J/K pass is every `broadcast`, `contract` and `reduce` under the total,
+whole."""
+
+SOLVES_LEVERS = """**The host maps are the column.** `Integrals::derivative` and
+`Integrals::adjoint`, each once a nonzero column of every product of H̃,
+on the step's one thread, are 36.7 s of `cold`'s 39.9 s and 17.6 s of
+`step`'s 19.1 s. A call is 144 ms (`adjoint`) and 55 ms (`derivative`) on
+this host, against #6009's 160 and 36–41 ms on a 2.1 GHz container: the
+same loops, the adjoint's reads m and m² doubles apart over 324 MB
+arrays. Their waits are 0: it is the host's own time.
+
+Every cause over 1 s, with its lever:
+
+- **The host maps** (`derivative`, `adjoint`): 36.70 s in `cold`, 17.61
+  s in `step`. Lever: #6009, both maps in memory order, measured 200 → 39
+  ms a product on another CPU. At this host's calls, about 27 s off
+  `cold` and 13 s off `step` (p), at #6009's ratios per map.
+- **The CI response's `pcg`** (its own work and its H₀ sigmas enqueued):
+  2.78 s in `cold`, 1.16 s in `step`. Lever: none. It is 0.4 ms of host
+  a call of its operator, over 7,178 calls in `cold`; the solve's 21.8 s
+  of waits on its reads is the waiting column's, not this one.
+
+Every other cause is under 0.3 s in each total: the RDMs' and the
+columns' reads and the responses' upload, H's product outside its J/K
+pass, the derivative sigmas' integrals' upload, δ's assembly and the
+outer solves' own work. The time no scope covers is at most 0.04 s.
+
+No new leader over 3 s: the leader is #6009's, which the issue named, so
+no prototype issue is filed."""
+
+SOLVES_THREADS = """`perf` cannot sample on this box: no `perf` binary is installed,
+`kernel.perf_event_paranoid` is 4, and there is no root. In its place
+`threads.py record` read each `free-breakfast` thread's
+`/proc/<pid>/task/<tid>/stat` every 20 ms beside the same two runs: it
+reads another process's files, so it interrupts nothing in the run. Its
+windows are the debug log's: a Z-vector from its solve's first line to
+its "the Z-vector: N products" line, a CASSCF macro step its line's own
+`step <s> s` back from it.
+
+The logging thread (the step's own) is on the CPU in every sample of
+every window, and every other thread together is under 0.1 s. So the
+syncs spin rather than sleep, and no worker thread is busy beside the
+step: the host time is one thread's. Without stacks the sampler cannot
+split that thread's spin from its compute; the scopes above do."""
+
+
 def walk(node: dict, depth: int = 0, out=None) -> list[str]:
     """The scope tree as indented lines: name, count, total ms."""
     out = [] if out is None else out
@@ -2750,6 +3162,8 @@ def main() -> None:
     write.set_defaults(func=cmd_write)
     rhs = sub.add_parser("rhs", help="write rhs.md from runs/")
     rhs.set_defaults(func=cmd_rhs)
+    solves = sub.add_parser("solves", help="write solves.md from runs/lrsb/")
+    solves.set_defaults(func=cmd_solves)
     tree = sub.add_parser("tree", help="print a run's scope tree")
     tree.add_argument("run")
     tree.set_defaults(func=cmd_tree)
