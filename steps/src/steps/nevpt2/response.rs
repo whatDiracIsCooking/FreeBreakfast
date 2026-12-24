@@ -220,6 +220,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     diagonal,
                     h_b,
                     active_space,
+                    ..
                 } = point;
                 // B on its host end alone (`layout`'s), handed to every walk's fetches by value.
                 let (h_mo, mut b) = (integrals.0, Some(h_b));

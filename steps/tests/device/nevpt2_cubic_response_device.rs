@@ -1,5 +1,6 @@
 //! `nevpt2_cubic_response` on a card (tier 4, `docs/nevpt2_cubic.md`,
-//! "Steps", "The bars"): b^A, z^c,A and (Z, z)^A at `fb-mcscf`'s cubic
+//! "Steps", "The bars"): b^A, z^c,A, (Z, z)^A and the parts past k = 3 at
+//! `fb-mcscf`'s cubic
 //! harness point (`tests/data/nevpt2_cubic_point/`), the skew water in
 //! cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over [2, 3, 5, 6], one root, SC. The
 //! SCF and the CASSCF are loaded from the `h2o_skew_ccpvdz` run directory,
@@ -16,7 +17,14 @@
 //!   within twice its error bar; z^c,A against `zcx_sc.npy` within twice
 //!   its bar on the inactive pairs; (Z, z)^A against `responses_zx_sc.npy`
 //!   within twice its bar plus ‖A⁻¹‖ τ (`responses.json`'s record), each
-//!   column's residual under τ. The rows the harness keeps alone under SC
+//!   column's residual under τ. The eight parts plus the committed k = 3
+//!   (`k3_relaxed_sc.npy` and `k3_adjoint_sc.npy`), summed and symmetrized
+//!   (the mean over the six orders of the contraction, as the assembly's
+//!   sum), against `total_sc.npy`'s
+//!   aᵀ R(v) b along `total.json`'s SC directions, pairs and v (all in the
+//!   plane, so the parts' projection onto it is no change), within the
+//!   assembly's bar: twice the reference's bar and k = 3's (their bars
+//!   through |P| on every index and |a| |b| |v|) plus S. The rows the harness keeps alone under SC
 //!   are those its b holds: a row it zeroes moves the point out of its
 //!   irrep. The harness's point is in its own gauge, each canonical
 //!   orbital's sign and the root's read off fixed random vectors
@@ -274,10 +282,131 @@ fn along(
     (want, bar)
 }
 
+/// Σ_ABC a_A b_B c_C t_ABC.
+fn along_cube(t: &[f64], (a, b, c): (&[f64], &[f64], &[f64])) -> f64 {
+    let n = a.len();
+    let mut sum = 0.0;
+    for (i, x) in a.iter().enumerate() {
+        for (j, y) in b.iter().enumerate() {
+            for (k, z) in c.iter().enumerate() {
+                sum += x * y * z * t[(i * n + j) * n + k];
+            }
+        }
+    }
+    sum
+}
+
+/// `t`, `n³`, through `p` (`n × n`) on every index.
+fn through(t: &[f64], p: &[f64], n: usize) -> Vec<f64> {
+    let mut t = t.to_vec();
+    for axis in 0..3 {
+        let stride = n.pow(2 - axis);
+        let next: Vec<f64> = (0..t.len())
+            .map(|e| {
+                let (hi, i, lo) = (e / (stride * n), e / stride % n, e % stride);
+                (0..n)
+                    .map(|j| p[i * n + j] * t[(hi * n + j) * stride + lo])
+                    .sum()
+            })
+            .collect();
+        t = next;
+    }
+    t
+}
+
+/// The parts' half of check (a) (the module's doc).
+fn the_parts_are_the_total(out: &fb_steps::Nevpt2CubicResponseOutput, q: &[Vec<f64>]) {
+    let x = q[0].len();
+    let n3 = x.pow(3);
+    let k3 = |set: &str| {
+        let (shape, v) = array(set);
+        assert_eq!(shape, [5, x, x, x], "{set}'s shape");
+        (v[..n3].to_vec(), v[n3..2 * n3].to_vec())
+    };
+    let (e3, e3_bar) = k3("k3_relaxed_sc.npy");
+    let (skeleton, skeleton_bar) = k3("k3_adjoint_sc.npy");
+    let parts = out.parts();
+    let mut total = vec![0.0; n3];
+    for t in [&e3[..], &skeleton[..]]
+        .into_iter()
+        .chain(parts.iter().map(|(_, t)| *t))
+    {
+        total.iter_mut().zip(t).for_each(|(s, v)| *s += v);
+    }
+    // The symmetrized sum along (a, b, c): the mean over the six orders.
+    let symmetric = |(a, b, c): (&[f64], &[f64], &[f64])| {
+        let orders = [
+            (a, b, c),
+            (a, c, b),
+            (b, a, c),
+            (b, c, a),
+            (c, a, b),
+            (c, b, a),
+        ];
+        orders
+            .into_iter()
+            .map(|d| along_cube(&total, d))
+            .sum::<f64>()
+            / 6.0
+    };
+    let abs_p: Vec<f64> = (0..x * x)
+        .map(|e| q.iter().map(|r| r[e / x] * r[e % x]).sum::<f64>().abs())
+        .collect();
+    let bars = [e3_bar, skeleton_bar].map(|b| through(&b, &abs_p, x));
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(point("total.json")).unwrap()).unwrap();
+    let sc = &record["record"]["sc"];
+    let vector = |v: &serde_json::Value| -> Vec<f64> {
+        (v.as_array().unwrap().iter())
+            .map(|e| e.as_f64().unwrap())
+            .collect()
+    };
+    let dirs: Vec<Vec<f64>> = sc["directions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(vector)
+        .collect();
+    let v = vector(&sc["v"]);
+    let s = sc["s"].as_f64().unwrap();
+    let (shape, reference) = array("total_sc.npy");
+    let width = shape[1];
+    let abs = |d: &[f64]| d.iter().map(|e| e.abs()).collect::<Vec<f64>>();
+    println!("the product's raw asymmetry {:.3e}", out.asymmetry());
+    let pairs = record["record"]["layout"]["pairs"].as_array().unwrap();
+    for (row, pair) in pairs.iter().enumerate() {
+        let (i, j) = (
+            pair[0].as_u64().unwrap() as usize,
+            pair[1].as_u64().unwrap() as usize,
+        );
+        let d = (&dirs[i][..], &dirs[j][..], &v[..]);
+        let value = symmetric(d);
+        let (want, want_bar) = (reference[row * width + 6], reference[row * width + 7]);
+        let (aa, ab, av) = (abs(d.0), abs(d.1), abs(d.2));
+        let k3_bar: f64 = bars.iter().map(|b| along_cube(b, (&aa, &ab, &av))).sum();
+        let allowance = 2.0 * (want_bar + k3_bar) + s;
+        let miss = (value - want).abs();
+        let shares: Vec<String> = (parts.iter())
+            .map(|(name, t)| format!("{name} {:+.6e}", along_cube(t, d)))
+            .collect();
+        println!(
+            "({i}, {j}): {value:+.10e} against {want:+.10e} ± {want_bar:.2e}, miss {miss:.3e}, \
+             {:.3} of the allowance {allowance:.3e} (k = 3's bars {k3_bar:.2e}, S {s:.2e}); {}",
+            miss / allowance,
+            shares.join(", ")
+        );
+        assert!(
+            miss <= allowance,
+            "({i}, {j}): the parts' sum {value:e} against the reference {want:e}, off {miss:e}, \
+             past {allowance:e}"
+        );
+    }
+}
+
 /// Check (a) (the module's doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn b_and_the_responses_at_the_harness_point_are_its_arrays() {
+fn b_the_responses_and_the_parts_at_the_harness_point_are_its_arrays() {
     if fb_core_gpu::device::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
@@ -421,6 +550,7 @@ fn b_and_the_responses_at_the_harness_point_are_its_arrays() {
          ({inverse_norm:.2} × {tau:e}); max |z^c,A| {:.3e}",
         out.max_zc()
     );
+    the_parts_are_the_total(&out, &q);
 }
 
 /// The SC refusal (the module's doc).
@@ -461,7 +591,8 @@ fn sc_refuses_the_ammonias_a2_coordinate_and_names_it_alone() {
         row(0),
         row(8)
     );
-    let config = Config::parse(&text, &dir).unwrap();
+    let mut config = Config::parse(&text, &dir).unwrap();
+    config.output = Some(common::fresh_output("nevpt2_cubic_response_refusal"));
     let Err(message) = ran(config) else {
         panic!("SC refuses the A″ coordinate");
     };
@@ -476,11 +607,19 @@ fn sc_refuses_the_ammonias_a2_coordinate_and_names_it_alone() {
 }
 
 /// The step's files.
-const FILES: [&str; 4] = [
+const FILES: [&str; 12] = [
     "nevpt2_cubic_response.json",
     "nevpt2_cubic_response_b.npy",
     "nevpt2_cubic_response_zc.npy",
     "nevpt2_cubic_response_z.npy",
+    "nevpt2_cubic_response_cas.npy",
+    "nevpt2_cubic_response_z_terms.npy",
+    "nevpt2_cubic_response_skeleton_second.npy",
+    "nevpt2_cubic_response_rotation.npy",
+    "nevpt2_cubic_response_product.npy",
+    "nevpt2_cubic_response_koo_rows.npy",
+    "nevpt2_cubic_response_multiplier_z.npy",
+    "nevpt2_cubic_response_multiplier_zc.npy",
 ];
 
 /// The round trip (`docs/step_files.md`, "The round-trip tests"): the
@@ -489,7 +628,7 @@ const FILES: [&str; 4] = [
 /// writer's bitwise.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn b_and_the_responses_round_trip_through_their_files() {
+fn b_the_responses_and_the_parts_round_trip_through_their_files() {
     if fb_core_gpu::device::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
@@ -504,6 +643,7 @@ fn b_and_the_responses_round_trip_through_their_files() {
     let held = |plan: &Plan<MainBus>| {
         let out = plan.output(Nevpt2CubicResponseStep);
         let (residuals, products) = out.residuals();
+        let parts: Vec<Vec<u64>> = out.parts().iter().map(|(_, t)| bits(t)).collect();
         (
             [
                 bits(out.b()),
@@ -511,7 +651,12 @@ fn b_and_the_responses_round_trip_through_their_files() {
                 bits(out.z()),
                 bits(residuals),
             ],
-            (products.to_vec(), out.max_zc().to_bits()),
+            parts,
+            (
+                products.to_vec(),
+                out.max_zc().to_bits(),
+                out.asymmetry().to_bits(),
+            ),
         )
     };
     let written = held(&plan);

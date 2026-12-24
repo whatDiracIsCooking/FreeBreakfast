@@ -1,22 +1,30 @@
 //! `nevpt2_cubic_response`'s scratch on gpu0 ([`layout`]), in a module of
-//! its own beside the step, as the Hessian's: its own tenants from the
-//! region's start (a spare sigma, the first derivatives' host ends and M¹,
-//! the derivative's walk and a run's integrals, the coordinates' (h^A,
-//! τ^A, W^A), the kept stacks ḣ, Ḃ and ċ, z^c, a chunk's products, the
-//! operator along (Z, z) and its λ, the block solve, one scratch the
-//! product, Z's share and the solve take in turn, and the host ends), then
-//! `nevpt2_response`'s point past them
-//! ([`layout_past`](crate::steps::nevpt2::response::tenants::layout_past)).
+//! its own beside the step, as the Hessian's: `adjoint_xy`'s tenants at the
+//! region's start, which the parts' skeletons lay there; then its own (a
+//! spare sigma, the first derivatives' host ends and M¹, the derivative's
+//! walk and a run's integrals, the coordinates' (h^A, τ^A, W^A), the kept
+//! stacks ḣ, Ḃ and ċ, z^c, a chunk's products, the operator along (Z, z)
+//! and its λ, the block solve, the parts' inputs over the Cartesians
+//! projected onto the coordinates, N's adjoint, one scratch the products,
+//! the adjoint, Z's share and the solve take in turn, and the host ends);
+//! then `nevpt2_response`'s point
+//! ([`layout_past`](crate::steps::nevpt2::response::tenants::layout_past));
+//! then the parts' body ([`one_root::Spans`]), its product's lines the
+//! most within `[eri] mem_per_gpu`.
 
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Span, widest};
+use fb_mcscf::adjoint_xy;
 use fb_mcscf::nevpt2::adjoint::Functional;
+use fb_mcscf::nevpt2::cubic::one_root;
+use fb_mcscf::nevpt2::cubic_product::sc_cubic_product_scratch;
 use fb_mcscf::nevpt2::cubic_response::solve::solve_scratch;
 use fb_mcscf::nevpt2::cubic_response::z_share::z_share_scratch;
 use fb_mcscf::nevpt2::hessian_product::{product_len, sc_hessian_product_scratch};
 use fb_mcscf::nevpt2::sc::Batch;
+use fb_mcscf::nevpt2::zc;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::BlockSpans;
 use fb_mcscf::{derivative, third_derivative};
@@ -56,6 +64,9 @@ pub(super) struct Tenants {
     /// (Z, z), the operator's column.
     pub(super) lambda: Span<f64>,
     pub(super) block: BlockSpans,
+    /// The parts' inputs over the Cartesians projected onto the
+    /// coordinates' span (the step's doc).
+    pub(super) parts: PartSpans,
     pub(super) work: Span<f64>,
     /// M¹, S^x, h^x and V^x on the host, every Cartesian's.
     pub(super) h_first: [Span<f64>; 4],
@@ -63,8 +74,32 @@ pub(super) struct Tenants {
     pub(super) h_end: Span<f64>,
     /// The copies' host end.
     pub(super) h_io: Span<f64>,
-    /// The product's and the solve's host work, doubles.
+    /// The products', the adjoint's, the solve's and the parts' host
+    /// work, doubles.
     pub(super) host_work: usize,
+}
+
+/// The parts' tenants on gpu0 ([`Tenants::parts`]), each stack a
+/// projected Cartesian's column after another.
+pub(super) struct PartSpans {
+    /// The parts' body, past the point's.
+    pub(super) body: one_root::Spans,
+    /// Q, `k × 3 n_atom` column-major: a coordinates' stack into the
+    /// Cartesians'.
+    pub(super) q: Span<f64>,
+    /// ḣ, Ḃ, ċ, κ, κ_nr and z^c,C.
+    pub(super) stacks: [Span<f64>; 6],
+    /// 𝔞^C: h̄^C, Λ^C and ẏ^C.
+    pub(super) first: [Span<f64>; 3],
+    /// N's adjoint h̄, Λ and y, and zc's 𝒲.
+    pub(super) adjoint: [Span<f64>; 4],
+    /// The walk's arrays and their bars.
+    pub(super) arrays: [Span<f64>; 2],
+    /// A line's cubic product's scratch, and its pinned end.
+    pub(super) line: Span<f64>,
+    pub(super) h_line: Span<f64>,
+    /// The parts' chunk's pinned end.
+    pub(super) h_chunk: Span<f64>,
 }
 
 /// [`Tenants`] over `space` and its strings `sets` at the functional `f`,
@@ -96,6 +131,9 @@ pub(super) fn layout(
     let count = Pairs::new(m, nc, a)?.count();
     let dim = sets.0.count() * sets.1.count();
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    let skeleton = adjoint_xy::Spans::new(&dims.eri, dims.n_atom, m, 1);
+    let _: Span<u8> = device.span(skeleton.gpu0().0);
+    let _: Span<u8> = pinned.span(skeleton.gpu0().1);
     let sigma = SigmaSpans::new(&mut device, &sets.0, &sets.1)?;
     let room = shared.options::<EriStep>().mem_per_gpu;
     let room = room.unwrap_or(DEFAULT_MEM_PER_GPU);
@@ -118,6 +156,8 @@ pub(super) fn layout(
     let (own, product_host, product_work) = product(width)?;
     let (share, share_host) = z_share_scratch(&sigma, orbitals, k)?;
     let (solve, solve_host, solve_work) = solve_scratch(f, &sigma);
+    let phi = zc::adjoint_scratch(f, 1, &sigma);
+    let cubic = sc_cubic_product_scratch(f, &sigma, BATCH)?;
     let m1 = device.span(3 * q * q);
     let q_t = device.span(x * k);
     let walk = derivative::Spans::new(
@@ -141,14 +181,64 @@ pub(super) fn layout(
     )?;
     let lambda = device.span(count + dim);
     let block = BlockSpans::new(&mut device, &mut pinned, (count, 1, dim), 1);
-    let work = device.span(own.max(share).max(solve));
+    let to_cartesian = device.span(k * x);
+    let cartesian = [m2, qm2, dim, m2, m2, m2].map(|l| device.span(x * l));
+    let first = [m2, qm2, dim].map(|l| device.span(x * l));
+    let adjoint = [m2, qm2, dim, a * a].map(|l| device.span(l));
+    let arrays = [f.arrays_len(), f.arrays_len()].map(|l| device.span(l));
+    let line = device.span(cubic.0);
+    let h_line = pinned.span(cubic.1.max(1));
+    let work = device.span(own.max(share).max(solve).max(phi.0));
     let ao = x * n * n;
     let h_first = [3 * q * q, ao, ao, ao].map(|l| pinned.span(l));
-    let ends = [product_host, share_host, solve_host, m2.max(dim)];
+    // The parts' product's lines, the most whose body fits [eri]
+    // mem_per_gpu, every line in one chunk where it can.
+    let all = x * x;
+    #[allow(clippy::disallowed_methods, reason = "a few line counts on the host")]
+    let counts: Vec<usize> = (0..usize::BITS)
+        .map(|b| 1_usize << b)
+        .take_while(|&l| l < all)
+        .chain([all])
+        .collect();
+    let body = |lines: usize| {
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let spans = one_root::Spans::new(
+            (&mut device, &mut pinned),
+            (&dims.eri, dims.n_atom),
+            (f, &sigma, sets),
+            (lines, dims.n_atom),
+        )?;
+        Ok::<_, Error>((spans, (device.bytes(), pinned.bytes())))
+    };
+    let lines = widest(&counts, (room, room), |l| {
+        body(l).map_or((usize::MAX, usize::MAX), |b| b.1)
+    })
+    .ok_or_else(|| {
+        Error::unsupported(format!(
+            "nevpt2_cubic_response: the parts' body at one line passes [eri] mem_per_gpu, \
+             {room} B; raise it"
+        ))
+    })?;
+    let body_ends = body(lines)?.0.host();
+    let ends = [
+        product_host,
+        share_host,
+        solve_host,
+        phi.1,
+        body_ends.0,
+        m2.max(dim),
+    ];
     let h_end = pinned.span(ends.into_iter().max().unwrap_or(0));
-    let io = [k * qm2, x * k, count + dim, m2];
+    let io = [k * qm2, x * k, count + dim, m2, x * qm2, a.pow(4)];
     let h_io = pinned.span(io.into_iter().max().unwrap_or(0));
-    let point = layout_past(shared, space, sets, false, lwork, (device, pinned))?;
+    let h_chunk = pinned.span(body_ends.1.max(1));
+    let mut point = layout_past(shared, space, sets, false, lwork, (device, pinned))?;
+    let body = one_root::Spans::new(
+        (&mut point.device, &mut point.pinned),
+        (&dims.eri, dims.n_atom),
+        (f, &sigma, sets),
+        (lines, dims.n_atom),
+    )?;
     Ok(Tenants {
         point,
         width,
@@ -164,10 +254,24 @@ pub(super) fn layout(
         op,
         lambda,
         block,
+        parts: PartSpans {
+            body,
+            q: to_cartesian,
+            stacks: cartesian,
+            first,
+            adjoint,
+            arrays,
+            line,
+            h_line,
+            h_chunk,
+        },
         work,
         h_first,
         h_end,
         h_io,
-        host_work: product_work.max(solve_work),
+        host_work: [product_work, solve_work, phi.2, cubic.2, body_ends.2]
+            .into_iter()
+            .max()
+            .unwrap_or(0),
     })
 }

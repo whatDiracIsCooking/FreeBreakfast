@@ -220,7 +220,7 @@ and fields.
 | `nevpt2_hessian_response` | `nevpt2_hessian_response.json`, `nevpt2_hessian_parts.npy` | no | C | `nevpt2/hessian/mod.rs`, `nevpt2/hessian/files.rs` |
 | `nevpt2_hessian_skeleton` | `nevpt2_hessian_skeleton.npy` | no | C | `nevpt2/hessian/skeleton.rs` |
 | `nevpt2_cubic_skeleton` | `nevpt2_cubic_skeleton.npy` | no | C | `nevpt2/cubic/skeleton.rs` |
-| `nevpt2_cubic_response` | `nevpt2_cubic_response.json`, `nevpt2_cubic_response_b.npy`, `nevpt2_cubic_response_zc.npy`, `nevpt2_cubic_response_z.npy` | no | C | `nevpt2/cubic/response.rs`, its `Report` |
+| `nevpt2_cubic_response` | `nevpt2_cubic_response.json`, `nevpt2_cubic_response_b.npy`, `nevpt2_cubic_response_zc.npy`, `nevpt2_cubic_response_z.npy`, `nevpt2_cubic_response_<part>.npy` for each of `cas`, `z_terms`, `skeleton_second`, `rotation`, `product`, `koo_rows`, `multiplier_z`, `multiplier_zc` | no | C | `nevpt2/cubic/response.rs`, its `Report` |
 | `nevpt2_eigenvector_response` | `nevpt2_eigenvector_response.json`, `nevpt2_eigenvector_response.npy`, `nevpt2_couplings.npy` | no | C | `nevpt2/hessian/eigenvector.rs` |
 | `hessian` under `[nevpt2]` | `hessian.json`, `hessian.npy` | under `[nevpt2]` with `[hessian]` | Fortran (symmetric, so its rows' order too) | `nevpt2/hessian/sum.rs`, `nevpt2/hessian/files.rs` |
 | `gradient` under `[casscf]` | `gradient.json`, `gradient.npy` | yes | C; of several `[gradient] roots` `gradient.npy` `k × n_atom × 3`, the states leading in their order, the record their `roots` and each state's field a list, a load at other `roots` refused | `casscf/gradient/sum.rs`, `casscf/gradient/record.rs` |
