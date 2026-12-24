@@ -35,10 +35,10 @@ Every index is in the target triple's TNOs, d and the pair (m, e) of the
 quadratic parts too. `(ld|me)` over the list comes from the triple's `ov`
 block, once for the three ends. A `t_lqr` that is not kept is zero.
 
-**Projecting d is provisional.** d belongs to `t_lqr`'s own TNOs and could
+**d is projected, settled by #6254.** d belongs to `t_lqr`'s own TNOs and could
 stay there, with `(lp|ad)~`, `(ld|ap)~` made for a in one triple's space and d
 in another's. #6250's rule is to do that if it moves `h2o_dimer` by more than
-1e-5 Eh at the defaults. There is no solver yet, so
+1e-5 Eh at the defaults. Before there was a solver,
 `what_projecting_the_summed_virtual_moves`, run by hand, measures the
 first-order energy of the term: the oracle's CCSD singles and doubles and
 their (T0) triples, projected into the default spaces, and
@@ -53,11 +53,12 @@ to a (T0)-like energy. In the whole virtual space the term is worth
 | defaults × 10 | −8.593928e-3 | −8.579087e-3 | 1.48e-5 | 5.1e-5 | 6.6e-5 |
 
 At first order the rule is met: the two are 1.01e-5 Eh apart, which says to
-leave d in `ljk`'s TNOs. The projected route is kept for now all the same,
+leave d in `ljk`'s TNOs. The projected route was kept all the same,
 because it is the nearer one to the whole space's value, 8.4e-6 Eh against
 1.84e-5. That is one molecule at one set of amplitudes, and errors of opposite
-sign may cancel in it, so no test asserts it. #6254 settles it with converged
-amplitudes. The other route needs a set of mixed `(ac|K)` blocks for each of
+sign may cancel in it, so no test asserts it. At converged amplitudes the two
+routes are 5.4e-6 Eh apart, inside the rule, so d stays projected
+(`energy.md`, "The two space choices, at converged amplitudes"). The other route needs a set of mixed `(ac|K)` blocks for each of
 the triples read.
 
 ## The cost
