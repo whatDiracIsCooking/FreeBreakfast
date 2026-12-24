@@ -5,7 +5,8 @@
 //! `pbe,pbe` and B3LYP, in cc-pVDZ fitted in cc-pVDZ-JKFIT on the SSF grids
 //! of levels 1 and 3: [`hessian`] with the grid moving with the nuclei and
 //! with it held, both at one SCF ([`rks`] to 1e-10) and one geometry, the
-//! molecule's fixed one.
+//! molecule's fixed one. The argument `open` takes triplet methylene and the
+//! NH2 radical instead, by [`uks`] and [`uks_scf::hessian`].
 //!
 //! **The frequencies** ([`frequencies`]) are the tree's analysis
 //! (`fb_recipes::harmonic`, a device module): the Hessian weighted by the
@@ -18,16 +19,17 @@
 //! invariant, so that is printed apart, the largest sum of a row over the
 //! atoms, beside the largest component of the gradient.
 //!
-//! `cargo run --release --bin grid_ks_hessians`
+//! `cargo run --release --bin grid_ks_hessians`, and with `-- open`
 
 use std::process::ExitCode;
 use std::time::Instant;
 
 use fb_basis::molecule::Molecule;
 use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, ISOTOPE_MASSES, WAVENUMBERS_PER_HARTREE};
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use fb_grid::ks_hessian::GridResponse;
 use fb_grid::ks_scf::{HessianOptions, gradient, hessian, rks};
+use fb_grid::uks_scf::{self, uks};
 use fb_grid::xc::Functional;
 use fb_host_scf::linalg::eigh;
 use fb_host_scf::molecules::{self, TestMolecule};
@@ -140,28 +142,47 @@ fn list(x: &[f64], sign: bool) -> String {
     x.iter().map(one).collect::<Vec<_>>().join(", ")
 }
 
+/// `test`'s gradient, its Hessian, and its Hessian on a held grid, at one SCF.
+type Curvature = fn(&TestMolecule, Functional, usize) -> Result<[Vec<f64>; 3]>;
+
+fn options() -> Options {
+    Options {
+        tolerance: 1e-10,
+        ..Options::default()
+    }
+}
+
+/// The two Hessians' options, the whole response's first.
+fn responses() -> [HessianOptions; 2] {
+    [GridResponse::Full, GridResponse::Fixed].map(|grid| HessianOptions {
+        grid,
+        ..HessianOptions::default()
+    })
+}
+
+fn closed(test: &TestMolecule, functional: Functional, level: usize) -> Result<[Vec<f64>; 3]> {
+    let (basis, aux) = (test.basis()?, test.aux()?);
+    let at = rks(&test.molecule, &basis, &aux, level, functional, &options())?;
+    let [full, held] = responses().map(|options| hessian(&at, &options).map(|h| h.total));
+    Ok([gradient(&at)?.total, full?, held?])
+}
+
+fn open(test: &TestMolecule, functional: Functional, level: usize) -> Result<[Vec<f64>; 3]> {
+    let (basis, aux) = (test.basis()?, test.aux()?);
+    let at = uks(&test.molecule, &basis, &aux, level, functional, &options())?;
+    let [full, held] = responses().map(|options| uks_scf::hessian(&at, &options).map(|h| h.total));
+    Ok([uks_scf::gradient(&at)?.total, full?, held?])
+}
+
 /// `test` under one functional at one level: its rows of the two tables, and
 /// its frequencies with the whole response.
 fn rows(
     test: &TestMolecule,
     (label, functional): (&str, Functional),
     level: usize,
+    curvature: Curvature,
 ) -> Result<([String; 2], Vec<f64>)> {
-    let (basis, aux) = (test.basis()?, test.aux()?);
-    let options = Options {
-        tolerance: 1e-10,
-        ..Options::default()
-    };
-    let at = rks(&test.molecule, &basis, &aux, level, functional, &options)?;
-    let of = |grid| {
-        let options = HessianOptions {
-            grid,
-            ..HessianOptions::default()
-        };
-        hessian(&at, &options).map(|h| h.total)
-    };
-    let (full, held) = (of(GridResponse::Full)?, of(GridResponse::Fixed)?);
-    let slope = gradient(&at)?.total;
+    let [slope, full, held] = curvature(test, functional, level)?;
     let n = slope.len();
     // The sum over the atoms of one column's elements along one axis.
     let sums = |h: &[f64]| {
@@ -188,12 +209,20 @@ fn rows(
 
 fn run() -> Result<()> {
     let start = Instant::now();
+    let (molecules, curvature) = match std::env::args().nth(1).as_deref() {
+        None => (molecules::all()?, closed as Curvature),
+        Some("open") => {
+            let radicals = ["methylene", "nh2"].map(molecules::load);
+            (radicals.into_iter().collect::<Result<_>>()?, open as _)
+        }
+        Some(_) => return Err(Error::config("the argument is `open`".to_owned())),
+    };
     let (mut tables, mut levels) = (Vec::new(), Vec::new());
-    for test in molecules::all()? {
+    for test in molecules {
         for functional in FUNCTIONALS {
             let mut spectra = Vec::new();
             for level in LEVELS {
-                let (row, spectrum) = rows(&test, functional, level)?;
+                let (row, spectrum) = rows(&test, functional, level, curvature)?;
                 tables.push(row);
                 spectra.push(spectrum);
             }

@@ -25,11 +25,13 @@
 //! σ and σ' over aa, ab and bb, so a nucleus moves `V_a` through the beta
 //! density too. An LDA has the first sum of `dvrho_s` alone.
 //!
-//! **The sum is what a caller needs** ([`vxc_derivative`]), so it is formed
+//! **The sum is what a caller needs**
+//! ([`vxc_derivative`](crate::uks_vxc_derivative::vxc_derivative)), so it is formed
 //! at the points: along a coordinate the explicit, the riding and the weight
 //! terms' factors of `φ_μ φ_ν` and of `∇(φ_μ φ_ν)` are added before the one
 //! contraction, and a chunk holds `3N` matrices a spin and not three times
-//! that. [`vxc_derivative_terms`] contracts the three apart. Either way the
+//! that. [`vxc_derivative_terms`](crate::uks_vxc_derivative::vxc_derivative_terms)
+//! contracts the three apart. Either way the
 //! riding term's factors are the explicit ones' negative sum over the
 //! nuclei, point by point.
 //!
