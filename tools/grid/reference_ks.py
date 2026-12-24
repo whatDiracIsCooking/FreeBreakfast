@@ -62,12 +62,13 @@ measured.
 
 `--check` regenerates every `ks*` file but `reference_ks_scf.py`'s
 `ks_scf*`, `reference_ks_breadth.py`'s `ks_breadth*`,
-`reference_ks_response.py`'s `ks_response*` and `grid_ks_cubic_reference`'s
-`ks_cubic*` into a temporary directory and compares it with the committed
-one at 1e-12 relative (`reference.py`'s comparison). The SCF is not rerun: D
-is read back from the committed `ks_<name>_dm.npy`, and in write mode
-everything is computed from the D the script has just written and read back,
-so both modes take one path.
+`reference_ks_response.py`'s `ks_response*`, `reference_ks_excited.py`'s
+`ks_excited*` and `grid_ks_cubic_reference`'s `ks_cubic*` into a temporary
+directory and compares it with the committed one at 1e-12 relative
+(`reference.py`'s comparison). The SCF is not rerun: D is read back from the
+committed `ks_<name>_dm.npy`, and in write mode everything is computed from
+the D the script has just written and read back, so both modes take one
+path.
 experimental/grid/tests/data/README.md documents every file.
 """
 
@@ -627,7 +628,7 @@ def check() -> int:
         wanted = {p.name for p in fresh.iterdir()}
         # Those generators' files are not compared here.
         have = {p.name for p in OUT.iterdir() if p.name.startswith(PREFIX)}
-        others = ("ks_scf", "ks_breadth", "ks_response", "ks_cubic")
+        others = ("ks_scf", "ks_breadth", "ks_response", "ks_excited", "ks_cubic")
         have = {n for n in have if not n.startswith(others)}
         diffs = [f"missing: {n}" for n in sorted(wanted - have)]
         diffs += [f"extra: {n}" for n in sorted(have - wanted)]

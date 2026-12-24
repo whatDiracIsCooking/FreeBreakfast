@@ -177,9 +177,11 @@ def aux_basis(z: list[int]) -> dict:
 
 def mean_field(name: str, functional: str, level: int, displace=None):
     """The unconverged RKS object, and the tree-over-PySCF AO scale.
-    `displace`: (atom, axis, bohr)."""
+    `displace`: (atom, axis, bohr), or every atom's displacement, natm x 3."""
     z, xyz = geometries()[name]
-    if displace is not None:
+    if isinstance(displace, np.ndarray):
+        xyz += displace
+    elif displace is not None:
         atom, axis, by = displace
         xyz[atom, axis] += by
     mol, layout = ks.tree_molecule(name, z, xyz, ks.tree_shells(set(z)))

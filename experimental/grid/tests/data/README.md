@@ -733,6 +733,53 @@ Hessians to `bars.hessian` (1e-6) and `bars.fixed_grid_hessian` (1e-8, the
 coupled-perturbed residual of 1e-10), and the rest as `reference.py`'s
 `--check` does. `tests/common/ks_response.rs` reads all of it.
 
+### `ks_excited`: `ks_excited.json`
+
+The two lowest singlet excited states' energies along displacements, and
+their gradients by them, written by `tools/grid/reference_ks_excited.py`:
+
+```sh
+uv run --group tools python tools/grid/reference_ks_excited.py          # rewrite the file
+uv run --group tools python tools/grid/reference_ks_excited.py --check  # compare
+```
+
+Tamm-Dancoff (`tda`) and full linear response (`tddft`), dense over
+`ks_scf`'s density-fitted SCFs: its systems, functionals, `levels` 1 and 3
+and cutoffs, the SCFs converged to `conv_tol` 1e-13 and `conv_tol_grad`
+1e-11. A case has `name`, `z`, `coords_bohr`, `directions` (three unit
+`3N`-vectors drawn from `seed`, coordinate `3 A + k`) and `excited`, a row
+for each functional and level: `functional`, `level`, `energy` (the ground
+state's at `ks_scf`'s stored D) and, for `tda` and `tddft`, `states` and
+`dropped`. A state:
+
+- `state`: 0 or 1, its place among the singlets.
+- `excitation_energy`, hartree; at level 1 `ks_response`'s to 1e-10.
+- `energies`: (3, 4), the state's total energy at `offsets` (−2, −1, 1, 2)
+  times `step` (2.5e-4 bohr) along each direction, the SCF reconverged and the
+  grid rebuilt.
+- `difference`: their five-point difference, **the reference**: the
+  gradient's projection on each direction, hartree/bohr, the grid's and the
+  fitting set's responses included. `error`: its distance from the
+  three-point one, under 1e-7; at most 2.6e-8.
+- `least_overlap`: a state is followed by the overlap of its transition
+  densities with the reference geometry's; the least met.
+- `relaxed_dipole`: the excited state's dipole less the ground state's, the
+  orbitals relaxed, a.u. At level 1 `field_error` is its distance from the
+  five-point difference of the excitation energy in a uniform field, under
+  1e-6; at most 2.7e-8.
+- `analytic_gradient`, (natm, 3): **for information, no reference**. PySCF
+  2.14.0 refuses a gradient of a density-fitted TDDFT; this is its code with
+  the refusal stepped over, its derivative two-electron integrals exact, not
+  fitted, and its grid held. `analytic_gap` is its projections' distance from
+  `difference`, 8.5e-6 to 8.7e-5: **both causes together, not the held grid's alone**.
+  `goldens_ks_excited` prints it by level (`--nocapture`).
+
+A state that changes its place, or whose overlap falls under 0.9, crosses
+another within the stencil: it is in `dropped`, by `state` and `why`, not in
+`states`. None is.
+
+`tests/common/ks_excited.rs` reads all of it.
+
 ### `ks_cubic`: `ks_cubic.json`, and `host_scf`'s `reference/data/rhf_cubic/<name>.json`
 
 The references of the third nuclear derivative contracted with two

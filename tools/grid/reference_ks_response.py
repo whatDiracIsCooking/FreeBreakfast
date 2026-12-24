@@ -152,10 +152,10 @@ def start() -> None:
 # ---- The tasks, each run in a process of its own ----------------------------
 
 
-def at_density(name: str, functional: str, dm_tree: np.ndarray):
+def at_density(name: str, functional: str, dm_tree: np.ndarray, level: int = LEVEL):
     """The RKS object at a stored D as if just converged: its energy, and
     D's own occupied and virtual spaces, each canonical in F[D]."""
-    mf, layout = ks_scf.mean_field(name, functional, LEVEL)
+    mf, layout = ks_scf.mean_field(name, functional, level)
     scale = ks_scf.ks.ao_scale(layout)
     dm = dm_tree * np.outer(scale, scale)
     veff = mf.get_veff(mf.mol, dm)
