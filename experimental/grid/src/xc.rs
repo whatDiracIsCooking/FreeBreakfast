@@ -33,7 +33,9 @@
 //! `E_x[ρ_a, ρ_b] = (E_x[2ρ_a] + E_x[2ρ_b])/2`, so with `e(ρ, σ)` its
 //! closed-shell form taken at `2ρ_a` and `4σ_aa`,
 //!
-//! `e_a = e/2`,  `vrho_a = vrho`,  `vsigma_aa = 2 vsigma`,  `vsigma_ab = 0`.
+//! `e_a = e/2`,  `vrho_a = vrho`,  `vsigma_aa = 2 vsigma`,  `vsigma_ab = 0`,
+//! `v2rho2_aa = 2 v2rho2`,  `v2rhosigma_a_aa = 4 v2rhosigma`,
+//! `v2sigma2_aa_aa = 8 v2sigma2`, and 0 across the channels.
 //!
 //! **A hybrid** ([`Functional::B3lyp`](crate::xc::Functional::B3lyp)) evaluates to its semilocal part alone;
 //! [`Functional::exact_exchange`](crate::xc::Functional::exact_exchange) is the fraction of exact exchange the
@@ -234,11 +236,38 @@ fn occupied(rho: [f64; 2], sigma: [f64; 3]) -> Option<([f64; 2], [f64; 3])> {
 fn spin_scaled(rho: [f64; 2], [aa, _, bb]: [f64; 3], exchange: impl Fn(f64, f64) -> Xc) -> XcSpin {
     let a = exchange(2.0 * rho[0], 4.0 * aa);
     let b = exchange(2.0 * rho[1], 4.0 * bb);
+    spin_sum(a, b)
+}
+
+/// The two channels' closed-shell values at `(2ρ_σ, 4σ_σσ)` as the
+/// spin-polarised one.
+fn spin_sum(a: Xc, b: Xc) -> XcSpin {
     XcSpin {
         e: 0.5 * (a.e + b.e),
         vrho: [a.vrho, b.vrho],
         vsigma: [2.0 * a.vsigma, 0.0, 2.0 * b.vsigma],
     }
+}
+
+/// [`spin_scaled`] with the second partials, from the closed-shell form's.
+fn spin_scaled_d2(
+    rho: [f64; 2],
+    sigma: [f64; 3],
+    exchange_d2: impl Fn(f64, f64) -> (Xc, Xc2),
+) -> (XcSpin, XcSpin2) {
+    let [aa, _, bb] = sigma;
+    let (a, a2) = exchange_d2(2.0 * rho[0], 4.0 * aa);
+    let (b, b2) = exchange_d2(2.0 * rho[1], 4.0 * bb);
+    let mixed = |xc: Xc2| or_zero(4.0 * xc.v2rhosigma);
+    let curve = |xc: Xc2| or_zero(8.0 * xc.v2sigma2);
+    (
+        spin_sum(a, b),
+        XcSpin2 {
+            v2rho2: [2.0 * a2.v2rho2, 0.0, 2.0 * b2.v2rho2],
+            v2rhosigma: [mixed(a2), 0.0, 0.0, 0.0, 0.0, mixed(b2)],
+            v2sigma2: [curve(a2), 0.0, 0.0, 0.0, 0.0, curve(b2)],
+        },
+    )
 }
 
 /// The body of a spin-polarised form that is not built yet: a panic naming
