@@ -1,0 +1,12 @@
+# Two states and three modes, drawn: member 3 of bath family --seed 6831.
+# The coordinates are dimensionless, two tuning modes and the coupling mode;
+# the states' nearest crossing is 2.71 widths (0.707) from Q = 0.
+
+unit = "eV"
+omega = [0.1198, 0.0685, 0.0916]
+w0 = [[-0.41590, 0.0], [0.0, 0.41590]]
+w1 = [
+    [[0.0756, 0.0], [0.0, -0.1394]],
+    [[0.1932, 0.0], [0.0, -0.1831]],
+    [[0.0, 0.2355], [0.2355, 0.0]],
+]

@@ -36,6 +36,15 @@
 //! cap beside the others over those that finished at all ([`Compared`]). The
 //! populations are the wavefunction's own ([`populations`]), not the engine's
 //! shares, so that all modes are read as the grid is.
+//!
+//! `bath family --seed s --count n` draws n two-state, three-mode models and
+//! writes them to `models/family/<k>.toml` ([`member`]). Every other command
+//! takes `--model file`, another two-state model in dimensionless coordinates
+//! in place of pyrazine's: `grid` writes its curves beside it, as
+//! `<model>-grid-<start>.txt`, and the rest read them there; `--keep dir` keeps
+//! its samples in `dir/<model>`. `grid` has a box for four modes, pyrazine's,
+//! and one for three, the family's, whose refined runs all span the 120 fs and
+//! whose adiabatic start has its highest momenta cut ([`banded`]).
 
 use std::path::{Path, PathBuf};
 use std::process::exit;
@@ -44,23 +53,24 @@ use std::time::Instant;
 use fb_aims::basis::{Basis, Coupling, Elements, Propagator};
 use fb_aims::electronic::{Electronic, Signs, Want};
 use fb_aims::gaussian::{Gaussian, Pair};
-use fb_aims::grid::{Axis, Packet, Wavepacket};
+use fb_aims::grid::{self, Axis, Packet, Wavepacket};
 use fb_aims::initial::{self, Placement};
 use fb_aims::lvc::{LvcSurrogate, Vectors};
 use fb_aims::model::Lvc;
-use fb_aims::run::{self, Counted, Prune, Settings, pool};
+use fb_aims::run::{self, Counted, Draws, Prune, Settings, pool};
 use fb_aims::selection::Selection;
 use fb_aims::spawn::{Direction, Refusal, Spawning};
 use num_complex::Complex64;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use rayon::prelude::*;
+use rustfft::FftPlanner;
 
 /// A grid's bounds, its points and the refined grid's in the same bounds, for
 /// v6a, v1, v9a, v10a. The momenta reach as far as the coordinates (about 9 in
 /// v6a), so `π/dx` must clear them too.
-type Bounds = [(f64, f64, usize, usize); 4];
-const FROZEN: Bounds = [
+type Bounds = [(f64, f64, usize, usize)];
+const FROZEN: &Bounds = &[
     (-10.5, 10.5, 64, 84),
     (-9.0, 7.5, 36, 48),
     (-8.0, 6.5, 30, 40),
@@ -71,7 +81,7 @@ const FROZEN: Bounds = [
 /// throws out puts 1e-7 in the edge of the box above and 3e-10 in this one's.
 /// More points hold more of the jump's momenta, whose tail falls only as a power,
 /// so the refined grid's edge is over the bar within a few femtoseconds.
-const ADIABATIC: Bounds = [
+const ADIABATIC: &Bounds = &[
     (-13.125, 13.125, 80, 108),
     (-11.25, 9.75, 46, 62),
     (-10.0, 8.5, 38, 50),
@@ -82,6 +92,19 @@ const ADIABATIC: Bounds = [
 const REFINED_ROWS: usize = 12;
 /// The base time step, 0.48 fs; the refined one is half.
 const DT: f64 = 20.0;
+/// The family's box, both starts': two tuning modes and the coupling mode.
+/// The last is moved by half a spacing: past the seam the adiabatic states jump
+/// where that mode is 0, and points on the jump put 3e-3 into the lower
+/// population where points beside it put 1e-4.
+const FAMILY: &Bounds = &[(-15.0, 15.0, 96, 128); 3];
+/// Its base time step, 0.24 fs: at pyrazine's a member's lower population moves by
+/// 1.1e-3 under half the step.
+const FAMILY_DT: f64 = 10.0;
+/// The momentum past which the family's adiabatic start is cut ([`banded`]).
+const BAND: f64 = 7.0;
+/// The furthest a member's intersection seam may lie from the start, in the
+/// packet's widths `1/(2√α)`.
+const FAMILY_REACH: f64 = 3.0;
 /// The curves' spacing, 1.94 fs, and their length, 120 fs.
 const EVERY: f64 = 80.0;
 const ROWS: usize = 62;
@@ -122,6 +145,9 @@ struct Row {
     autocorrelation: Complex64,
 }
 
+/// The model run where no other is named.
+const PYRAZINE: &str = "pyrazine.toml";
+
 fn models(name: &str) -> PathBuf {
     [env!("CARGO_MANIFEST_DIR"), "models", name]
         .iter()
@@ -133,30 +159,128 @@ fn fail(what: impl std::fmt::Display) -> ! {
     exit(1)
 }
 
-/// The ground state's Gaussian at Q = 0 on the upper state.
-fn excited() -> Packet {
-    Packet {
-        state: UPPER,
-        centre: vec![0.0; 4],
-        momentum: vec![0.0; 4],
-        alpha: vec![0.5; 4],
+/// The model a command runs, and its file.
+struct Model {
+    file: PathBuf,
+    lvc: Lvc,
+}
+
+impl Model {
+    /// The model in `file`, refused if it is not of two states in dimensionless
+    /// coordinates, whose ground state is [`excited`]'s Gaussian.
+    fn read(file: PathBuf) -> Model {
+        let lvc = Lvc::read(&file).unwrap_or_else(|e| fail(e));
+        let (d, masses) = (lvc.dim(), lvc.masses());
+        let dimensionless = (0..d * d).all(|i| {
+            let one = f64::from(i / d == i % d);
+            (lvc.k()[i] * masses[i % d] - one).abs() < 1e-12
+        });
+        if lvc.states() != 2 || !dimensionless {
+            fail(format!(
+                "{}: not two states over omega's coordinates",
+                file.display()
+            ));
+        }
+        Model { file, lvc }
+    }
+
+    /// Its file from this crate's directory, if it is in it.
+    fn name(&self) -> String {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let file = self.file.canonicalize().unwrap_or(self.file.clone());
+        file.strip_prefix(here)
+            .unwrap_or(&file)
+            .display()
+            .to_string()
+    }
+
+    /// The curve of `bath grid <start>`: `<model>-grid-<start>.txt` beside it.
+    fn curve(&self, start: &str) -> PathBuf {
+        let stem = self.file.file_stem().unwrap_or_default().to_string_lossy();
+        self.file.with_file_name(format!("{stem}-grid-{start}.txt"))
     }
 }
 
+/// The ground state's Gaussian at Q = 0 on the upper state, over `dim`
+/// dimensionless coordinates.
+fn excited(dim: usize) -> Packet {
+    Packet {
+        state: UPPER,
+        centre: vec![0.0; dim],
+        momentum: vec![0.0; dim],
+        alpha: vec![0.5; dim],
+    }
+}
+
+/// `w` at its start with each axis's momenta past `band` taken out, by the
+/// factor `exp(−(p/band)⁸)`, and normalized again.
+///
+/// The adiabatic start's state jumps behind the intersection. Where that is
+/// within three widths of the centre the jump's momenta, which fall off only as
+/// a power, hold enough to fill the edge of any box in the first femtosecond.
+/// What the factor takes out is printed, and the box holds the rest.
+fn banded(w: Wavepacket, band: f64) -> Result<Wavepacket, grid::Error> {
+    let axes = w.axes().to_vec();
+    let mut psi = w.components().to_vec();
+    let mut planner = FftPlanner::new();
+    let mut stride = 1;
+    for axis in axes.iter().rev() {
+        let n = axis.n;
+        let factor: Vec<f64> = (0..n)
+            .map(|j| {
+                let p = std::f64::consts::TAU / (axis.max - axis.min) * j.min(n - j) as f64;
+                (-(p / band).powi(8)).exp() / n as f64
+            })
+            .collect();
+        let (forward, inverse) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(n));
+        for slab in psi.iter_mut().flat_map(|c| c.chunks_exact_mut(n * stride)) {
+            for i in 0..stride {
+                let mut line: Vec<Complex64> = (0..n).map(|j| slab[j * stride + i]).collect();
+                forward.process(&mut line);
+                line.iter_mut().zip(&factor).for_each(|(z, f)| *z *= f);
+                inverse.process(&mut line);
+                (line.iter().enumerate()).for_each(|(j, z)| slab[j * stride + i] = *z);
+            }
+        }
+        stride *= n;
+    }
+    let dv: f64 = axes.iter().map(Axis::spacing).product();
+    let norm = psi.iter().flatten().map(|z| z.norm_sqr()).sum::<f64>() * dv;
+    println!(
+        "momenta past {band}: {:.1e} of the norm taken out",
+        1.0 - norm
+    );
+    w.starting_from(|r| {
+        let index = (r.iter().zip(&axes)).fold(0, |index, (x, a)| {
+            index * a.n + ((x - a.min) / a.spacing()).round() as usize
+        });
+        psi.iter().map(|c| c[index] / norm.sqrt()).collect()
+    })
+}
+
 /// The curve to row `rows`, or to the last before the grid's edge refuses it.
-fn curve(model: &Lvc, frozen: bool, points: [usize; 4], dt: f64, rows: usize) -> Vec<Row> {
-    let bounds = if frozen { FROZEN } else { ADIABATIC };
-    let axes: Vec<Axis> = (bounds.iter().zip(points))
-        .map(|(&(min, max, ..), n)| Axis { min, max, n })
-        .collect();
+fn curve(
+    model: &Lvc,
+    frozen: bool,
+    band: Option<f64>,
+    axes: &[Axis],
+    dt: f64,
+    rows: usize,
+) -> Vec<Row> {
+    let points: Vec<usize> = axes.iter().map(|a| a.n).collect();
     let clock = Instant::now();
-    let packet = excited();
+    let packet = excited(model.dim());
     let build = if frozen {
         Wavepacket::frozen
     } else {
         Wavepacket::new
     };
-    let mut w = build(model, &axes, &packet, dt).unwrap_or_else(|e| fail(e));
+    let mut w = build(model, axes, &packet, dt)
+        .and_then(|w| match band {
+            Some(band) => banded(w, band),
+            None => Ok(w),
+        })
+        .unwrap_or_else(|e| fail(e));
     let mut norm = 0.0_f64;
     let mut curve = vec![];
     for i in 0..=rows {
@@ -196,36 +320,65 @@ fn apart(a: &[Row], b: &[Row]) -> [f64; 3] {
     out
 }
 
-fn grid(start: &str) {
-    let model = Lvc::read(&models("pyrazine.toml")).unwrap_or_else(|e| fail(e));
+fn grid(model: &Model, start: &str) {
     let frozen = start == "frozen";
-    let (bounds, rows) = if frozen {
-        (FROZEN, ROWS)
-    } else {
-        (ADIABATIC, REFINED_ROWS)
+    // The box, the base time step, the rows the refined runs go to and, for a start whose jump is
+    // close, where its momenta are cut.
+    let (bounds, base_dt, rows, band) = match (model.lvc.dim(), frozen) {
+        (4, true) => (FROZEN, DT, ROWS, None),
+        (4, false) => (ADIABATIC, DT, REFINED_ROWS, None),
+        (3, true) => (FAMILY, FAMILY_DT, ROWS, None),
+        (3, false) => (FAMILY, FAMILY_DT, ROWS, Some(BAND)),
+        (d, _) => fail(format!("no box for {d} coordinates")),
     };
-    let points = bounds.map(|a| a.2);
-    let base = curve(&model, frozen, points, DT, ROWS);
-    let half = curve(&model, frozen, points, 0.5 * DT, rows);
-    let finer = curve(&model, frozen, bounds.map(|a| a.3), DT, rows);
+    let axes = |finer: bool| -> Vec<Axis> {
+        let axis = |&(min, max, n, more)| Axis {
+            min,
+            max,
+            n: if finer { more } else { n },
+        };
+        let mut axes: Vec<Axis> = bounds.iter().map(axis).collect();
+        if let [.., coupling] = &mut axes[..]
+            && bounds == FAMILY
+        {
+            let half = 0.5 * coupling.spacing();
+            coupling.min += half;
+            coupling.max += half;
+        }
+        axes
+    };
+    let points: Vec<usize> = bounds.iter().map(|a| a.2).collect();
+    let base = curve(&model.lvc, frozen, band, &axes(false), base_dt, ROWS);
+    let half = curve(&model.lvc, frozen, band, &axes(false), 0.5 * base_dt, rows);
+    let finer = curve(&model.lvc, frozen, band, &axes(true), base_dt, rows);
     println!("largest change               S1        lower     |C(t)|    over");
-    let mut ok = base.len() == ROWS + 1;
+    // A start's momenta that no box holds stop the finer points early (`ADIABATIC`).
+    let held = frozen || band.is_some();
+    let mut ok =
+        base.len() == ROWS + 1 && half.len() == rows + 1 && (!held || finer.len() == rows + 1);
     for (name, other) in [("half the time step", &half), ("finer points", &finer)] {
         let [s1, lower, c] = apart(&base, other);
         let end = other.last().map_or(0.0, |r| r.time * FS);
         println!("  {name:<26} {s1:.1e}   {lower:.1e}   {c:.1e}   {end:.1} fs");
-        ok &= s1.max(lower) < BAR && (!frozen || other.len() == ROWS + 1);
+        ok &= s1.max(lower) < BAR;
     }
     // The finest run that spans the 120 fs.
-    let (kept, dt) = if frozen {
-        (&half, 0.5 * DT)
+    let (kept, dt) = if half.len() == ROWS + 1 {
+        (&half, 0.5 * base_dt)
     } else {
-        (&base, DT)
+        (&base, base_dt)
     };
     let mut text = format!(
-        "# models/pyrazine.toml on the grid, {start} start: bath grid {start}\n\
-         # {points:?} points, dt = {dt}; atomic units\n\
-         # t  S1 (diabatic)  lower (adiabatic)  Re C  Im C, C = <psi(0)|psi(t)>\n"
+        "# {} on the grid, {start} start: bath grid {start}{}\n\
+         # {points:?} points, dt = {dt}{}; atomic units\n\
+         # t  S1 (diabatic)  lower (adiabatic)  Re C  Im C, C = <psi(0)|psi(t)>\n",
+        model.name(),
+        if model.file == models(PYRAZINE) {
+            String::new()
+        } else {
+            format!(" --model {}", model.name())
+        },
+        band.map_or(String::new(), |p| format!(", the start's momenta to {p}"))
     );
     for r in kept {
         let c = r.autocorrelation;
@@ -234,7 +387,7 @@ fn grid(start: &str) {
             r.time, r.s1, r.lower, c.re, c.im
         );
     }
-    let path = models(&format!("pyrazine-grid-{start}.txt"));
+    let path = model.curve(start);
     std::fs::write(&path, text).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
     if !ok {
         fail(format!(
@@ -244,8 +397,8 @@ fn grid(start: &str) {
 }
 
 /// The curve `bath grid <start>` wrote.
-fn kept(start: &str) -> Vec<Row> {
-    let path = models(&format!("pyrazine-grid-{start}.txt"));
+fn kept(model: &Model, start: &str) -> Vec<Row> {
+    let path = model.curve(start);
     let text =
         std::fs::read_to_string(&path).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
     text.lines()
@@ -265,8 +418,8 @@ fn kept(start: &str) -> Vec<Row> {
         .collect()
 }
 
-fn starts() {
-    let (frozen, adiabatic) = (kept("frozen"), kept("adiabatic"));
+fn starts(model: &Model) {
+    let (frozen, adiabatic) = (kept(model, "frozen"), kept(model, "adiabatic"));
     println!("              S1 (diabatic)       lower (adiabatic)   |C(t)|");
     println!("  t (fs)      frozen  adiabatic   frozen  adiabatic   frozen  adiabatic");
     for (f, a) in frozen.iter().zip(&adiabatic).step_by(5) {
@@ -285,13 +438,68 @@ fn starts() {
     println!("largest difference: S1 {s1:.4}, lower {lower:.4}, C {c:.4}");
 }
 
+/// Member `index` of the family `seed` draws, as its file: two states a vertical
+/// gap apart, two tuning modes and one coupling mode, every number uniform and to
+/// 1e-4 eV as printed. A draw is taken again if no tuning mode's slopes oppose or
+/// its seam is over [`FAMILY_REACH`] widths away. Member k is drawn on stream k,
+/// so it does not depend on how many are written.
+fn member(seed: u64, index: u64) -> String {
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    rng.set_stream(index);
+    let mut uniform = |low: f64, high: f64| (rng.random_range(low..high) * 1e4).round() / 1e4;
+    loop {
+        let omega = [(); 3].map(|()| uniform(0.06, 0.14));
+        let gap = uniform(0.6, 1.0);
+        let lambda = uniform(0.10, 0.25);
+        let kappa = [(); 2].map(|()| {
+            [(); 2].map(|()| {
+                let size = uniform(0.05, 0.20);
+                if uniform(0.0, 1.0) < 0.5 { -size } else { size }
+            })
+        });
+        // The states meet where the coupling mode is 0 and the slopes' difference
+        // closes the gap: at the nearest, this far from Q = 0.
+        let [a, b] = kappa.map(|[lower, upper]| upper - lower);
+        let seam = gap / a.hypot(b) / std::f64::consts::FRAC_1_SQRT_2;
+        if kappa.iter().all(|[l, u]| l * u > 0.0) || seam > FAMILY_REACH {
+            continue;
+        }
+        let tuning = kappa.map(|[l, u]| format!("    [[{l:.4}, 0.0], [0.0, {u:.4}]],\n"));
+        let [w1, w2, w3] = omega;
+        let half = 0.5 * gap;
+        return format!(
+            "# Two states and three modes, drawn: member {index} of bath family --seed {seed}.\n\
+             # The coordinates are dimensionless, two tuning modes and the coupling mode;\n\
+             # the states' nearest crossing is {seam:.2} widths (0.707) from Q = 0.\n\n\
+             unit = \"eV\"\n\
+             omega = [{w1:.4}, {w2:.4}, {w3:.4}]\n\
+             w0 = [[-{half:.5}, 0.0], [0.0, {half:.5}]]\n\
+             w1 = [\n{}{}    [[0.0, {lambda:.4}], [{lambda:.4}, 0.0]],\n]\n",
+            tuning[0], tuning[1],
+        );
+    }
+}
+
+/// Members 0 to `count` − 1 of `seed`'s family, as `<k>.toml` in `dir`.
+fn family(seed: u64, count: u64, dir: &Path) {
+    for k in 0..count {
+        let path = dir.join(format!("{k}.toml"));
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&path, member(seed, k)))
+            .unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
+        println!("{}", path.display());
+    }
+}
+
 fn usage() -> ! {
     eprintln!(
-        "usage: bath grid frozen | adiabatic [--threads n]\n       bath starts\n       \
+        "usage: bath family --seed s --count n\n       \
+         bath grid frozen | adiabatic [--threads n]\n       bath starts\n       \
          bath samples | swarms [--mode crude|vector|overlap] [--threads n]\n       \
          samples also: [--elements centroid|centres] [--cap n,...] [--rule span|state]\n       \
          [--propagator orthonormal|midpoint] [--samples n] [--prune] [--keep dir]\n       \
-         [--selection energy|decoherence [--epsilon e]]"
+         [--selection energy|decoherence [--epsilon e]]\n       \
+         all but family also: [--model file.toml]"
     );
     exit(2)
 }
@@ -864,26 +1072,26 @@ fn paid(a: &[(usize, Vec<f64>)], b: &[(usize, Vec<f64>)]) -> Paid {
     }
 }
 
+/// What the points of run `index`'s populations at row `row` are drawn from.
+fn points_of(index: u64, row: usize) -> ChaCha8Rng {
+    let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+    rng.set_stream(1 << 32 | index << 8 | row as u64);
+    rng
+}
+
 /// `case`'s run, a sample's its `index`-th.
 fn ran(model: &Lvc, case: &Case, index: u64) -> Ran {
     let settings = Settings {
         selection: case.selection.map(|rule| rule.on(index)),
         ..case.settings()
     };
-    let p = excited();
+    let p = excited(model.dim());
     let packet = Gaussian::new(p.centre.clone(), p.momentum.clone(), 0.0, p.alpha.clone());
-    let mut backend = Counted::new(LvcSurrogate::new(
-        model.clone(),
-        Signs::Seeded(SEED + index),
-    ));
+    let (g, signs) = Draws::Streams(SEED).sample(index, &p);
+    let mut backend = Counted::new(LvcSurrogate::new(model.clone(), signs));
     let masses = model.masses();
     let start = match case.swarm {
-        None => {
-            let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-            rng.set_stream(index);
-            let g = run::wigner(&mut rng, &p);
-            run::alone(&mut backend, g, UPPER, masses, 2, &settings)
-        }
+        None => run::alone(&mut backend, g, UPPER, masses, 2, &settings),
         Some((placement, n)) => {
             let members = placement.members(&packet, n);
             let swarm = initial::swarm(&packet, members, CUT, 0.0).unwrap_or_else(|e| fail(e));
@@ -927,8 +1135,7 @@ fn ran(model: &Lvc, case: &Case, index: u64) -> Ran {
     let mut seen = |time: f64, basis: &Basis<Vectors>| {
         let row = (time / EVERY).round() as usize;
         curve.truncate(row);
-        let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-        rng.set_stream(1 << 32 | index << 8 | row as u64);
+        let mut rng = points_of(index, row);
         let [s1, lower] = populations(&mut reader, basis, points, &mut rng);
         curve.push(Row {
             time,
@@ -976,9 +1183,8 @@ fn range(n: impl Iterator<Item = usize> + Clone) -> String {
 
 /// The rows of `cases`: what each run left and how far it is from both curves,
 /// then the curves themselves at every tenth time.
-fn engine(cases: &[Case], keep: Option<&Path>) {
-    let model = Lvc::read(&models("pyrazine.toml")).unwrap_or_else(|e| fail(e));
-    let references = [("frozen", kept("frozen")), ("adiabatic", kept("adiabatic"))];
+fn engine(model: &Model, cases: &[Case], keep: Option<&Path>) {
+    let references = ["frozen", "adiabatic"].map(|start| (start, kept(model, start)));
     println!(
         "| run | against | S1: rms | largest | lower: rms | largest | \\|C\\|: rms | largest | \
          C: largest | TBFs | capped | made | refused first | repeated | smallest S | norm at the start | projected | ran |"
@@ -988,7 +1194,7 @@ fn engine(cases: &[Case], keep: Option<&Path>) {
     let ran: Vec<Vec<Ran>> = (cases.par_iter())
         .map(|case| {
             let clock = Instant::now();
-            let one = |index| kept_or_ran(&model, case, index, keep);
+            let one = |index| kept_or_ran(&model.lvc, case, index, keep);
             let runs = (0..case.samples).into_par_iter().map(one).collect();
             let s = clock.elapsed().as_secs_f64();
             eprintln!("{}: {s:.0} s", case.name());
@@ -1172,6 +1378,7 @@ struct Flags {
     selection: Option<Selection>,
     epsilon: Option<f64>,
     keep: Option<PathBuf>,
+    model: Option<PathBuf>,
 }
 
 impl Flags {
@@ -1222,6 +1429,7 @@ impl Flags {
                     out.epsilon = Some(e.parse().ok().filter(|e: &f64| *e >= 0.0)?);
                 }
                 ("--keep", dir) => out.keep = Some(dir.into()),
+                ("--model", file) => out.model = Some(file.into()),
                 _ => return None,
             }
         }
@@ -1243,6 +1451,13 @@ impl Flags {
             || self.prune
             || self.selection.is_some()
             || self.keep.is_some()
+    }
+
+    /// Where samples are kept: `--keep`'s directory, and with `--model` the
+    /// file's stem under it, since a sample's file does not name its model.
+    fn kept_in(&self) -> Option<PathBuf> {
+        let stem = self.model.as_ref().and_then(|m| m.file_stem());
+        (self.keep.as_ref()).map(|dir| stem.map_or(dir.clone(), |stem| dir.join(stem)))
     }
 
     /// `cases` as the flags have them, a row for each cap, after each the
@@ -1282,25 +1497,34 @@ impl Flags {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let ["family", "--seed", seed, "--count", count] = args[..] {
+        let (Ok(seed), Ok(count)) = (seed.parse(), count.parse()) else {
+            usage()
+        };
+        return family(seed, count, &models("family"));
+    }
     let named = args.iter().position(|a| a.starts_with("--"));
     let (command, rest) = args.split_at(named.unwrap_or(args.len()));
     let Some(flags) = Flags::read(rest) else {
         usage()
     };
-    if let Some(dir) = &flags.keep {
+    let model = || Model::read(flags.model.clone().unwrap_or(models(PYRAZINE)));
+    let keep = flags.kept_in();
+    if let Some(dir) = &keep {
         std::fs::create_dir_all(dir).unwrap_or_else(|e| fail(format!("{}: {e}", dir.display())));
     }
-    let run =
-        |cases| pool(flags.threads).install(|| engine(&flags.of(cases), flags.keep.as_deref()));
+    let run = |cases| {
+        pool(flags.threads).install(|| engine(&model(), &flags.of(cases), keep.as_deref()));
+    };
     match command {
         ["samples"] => run(each(None)),
         _ if flags.only_samples() => usage(),
         ["swarms"] => run(swarms()),
         _ if flags.mode.is_some() => usage(),
         ["grid", start @ ("frozen" | "adiabatic")] => {
-            pool(flags.threads).install(|| grid(start));
+            pool(flags.threads).install(|| grid(&model(), start));
         }
-        ["starts"] => starts(),
+        ["starts"] => starts(&model()),
         _ => usage(),
     }
 }
@@ -1316,11 +1540,12 @@ mod tests {
     /// start `4 √(0.019/n)`.
     #[test]
     fn populations_are_the_closed_forms() {
-        let model = Lvc::read(&models("pyrazine.toml")).unwrap();
+        let file = Model::read(models(PYRAZINE));
+        let model = &file.lvc;
         let n = 4000;
         let mut reader = LvcSurrogate::new(model.clone(), Signs::Off);
         let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-        let p = excited();
+        let p = excited(model.dim());
         let packet = Gaussian::new(p.centre, p.momentum, 0.0, p.alpha);
         for (mode, start) in [(Coupling::Crude, "frozen"), (Coupling::Vector, "adiabatic")] {
             let mut backend = LvcSurrogate::new(model.clone(), Signs::Seeded(SEED));
@@ -1349,7 +1574,7 @@ mod tests {
                 (basis.unwrap(), settings)
             };
             let (whole, _) = begun(Placement::Lattice { spacing: 1.0 }, 1);
-            let first = &kept(start)[0];
+            let first = &kept(&file, start)[0];
             let [s1, lower] = populations(&mut reader, &whole, n, &mut rng);
             let bar = 4.0 * (0.019 / n as f64).sqrt();
             assert!((s1 - first.s1).abs() < bar, "{mode:?}: {s1}");
@@ -1504,5 +1729,172 @@ mod tests {
             ]
         );
         assert!(Flags::read(&["--epsilon", "1e-5"]).is_none());
+    }
+
+    /// `ensemble` over the model gives each of `case`'s samples to the bit: the
+    /// populations and the overlap read from its last basis, and what its run
+    /// counted.
+    fn ensemble_is(case: Case) {
+        let model = Model::read(models(PYRAZINE)).lvc;
+        let p = excited(model.dim());
+        let packet = Gaussian::new(p.centre.clone(), p.momentum.clone(), 0.0, p.alpha.clone());
+        let n = case.samples;
+        let threads = pool(0);
+        let e = run::ensemble(
+            &model,
+            &p,
+            n as usize,
+            Draws::Streams(SEED),
+            &case.settings(),
+            &threads,
+        )
+        .unwrap();
+        let ran: Vec<Ran> = threads.install(|| {
+            let one = |index| ran(&model, &case, index);
+            (0..n).into_par_iter().map(one).collect()
+        });
+        let mut reader = LvcSurrogate::new(model, Signs::Off);
+        for (k, r) in ran.iter().enumerate() {
+            let (o, count) = (&e.outcomes[k], &e.evaluations[k]);
+            let last = r.curve.last().unwrap();
+            assert_eq!(last.time, EVERY * ROWS as f64);
+            let mut rng = points_of(k as u64, ROWS);
+            let read = populations(&mut reader, &o.basis, SAMPLE_POINTS, &mut rng);
+            assert_eq!(read, [last.s1, last.lower], "sample {k}");
+            let c = overlap(&packet, &o.basis);
+            assert!(c == last.autocorrelation || -c == last.autocorrelation);
+            assert_eq!([count.total, count.overlaps], r.calls);
+            assert_eq!(o.basis.tbfs().len(), r.tbfs);
+            assert_eq!(
+                [o.spawns.len(), o.overlapped],
+                [r.children[0], r.children[2]]
+            );
+            assert_eq!(o.basis.record().smallest_eigenvalue, r.smallest);
+        }
+        assert!(ran.iter().any(|r| r.children[0] > 0), "a sample spawns");
+    }
+
+    /// The first 10 of `samples` at a cap of 3, for its time.
+    #[test]
+    fn samples_are_an_ensemble_of_pyrazine() {
+        for case in each(None) {
+            if case.mode != Coupling::Vector && case.span {
+                ensemble_is(Case {
+                    samples: 10,
+                    cap: 3,
+                    ..case
+                });
+            }
+        }
+    }
+
+    /// The first 10 of `samples` as it runs them, in the modes that refuse none.
+    #[test]
+    #[ignore = "minutes in release: by hand"]
+    fn the_whole_samples_are_an_ensemble_of_pyrazine() {
+        for case in each(None) {
+            if case.mode != Coupling::Vector {
+                ensemble_is(Case {
+                    samples: 10,
+                    ..case
+                });
+            }
+        }
+    }
+
+    /// One seed writes the same four files twice, those of `models/family`, and
+    /// each is a member: every number in its range, a tuning mode whose slopes
+    /// oppose, the seam within reach. Another seed writes others.
+    #[test]
+    fn a_family_is_its_seed() {
+        const FAMILY_SEED: u64 = 6831;
+        let dir = std::env::temp_dir().join(format!("fb-aims-family-{}", std::process::id()));
+        let written = |seed: u64| -> Vec<String> {
+            family(seed, 4, &dir);
+            let read = |k| std::fs::read_to_string(dir.join(format!("{k}.toml"))).unwrap();
+            (0..4).map(read).collect()
+        };
+        let first = written(FAMILY_SEED);
+        let other = written(FAMILY_SEED + 1);
+        let again = written(FAMILY_SEED);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(first, again);
+        for (k, text) in first.iter().enumerate() {
+            assert_ne!(text, &other[k]);
+            let file = models("family").join(format!("{k}.toml"));
+            assert_eq!(text, &std::fs::read_to_string(&file).unwrap());
+            let model = Model::read(file).lvc;
+            let ev = |x: f64| x * fb_aims::model::HARTREE_IN_EV;
+            let within = |x: f64, low: f64, high: f64| {
+                assert!((low - 1e-9..=high + 1e-9).contains(&x), "member {k}: {x}");
+            };
+            for m in model.masses() {
+                within(ev(1.0 / m), 0.06, 0.14);
+            }
+            let gap = ev(model.w0()[3] - model.w0()[0]);
+            within(gap, 0.6, 1.0);
+            let [a, b, coupling] = model.w1() else {
+                panic!("member {k}: three modes")
+            };
+            within(ev(coupling[1]), 0.10, 0.25);
+            assert_eq!([coupling[0], coupling[3]], [0.0; 2]);
+            for w in [a, b] {
+                within(ev(w[0]).abs(), 0.05, 0.20);
+                within(ev(w[3]).abs(), 0.05, 0.20);
+                assert_eq!(w[1], 0.0);
+            }
+            assert!(a[0] * a[3] < 0.0 || b[0] * b[3] < 0.0, "member {k}");
+            // On the line to the seam's nearest point the diabats meet at `seam`.
+            let slope = [a, b].map(|w| ev(w[3] - w[0]));
+            let seam = gap / slope[0].hypot(slope[1]);
+            let r = [
+                -seam * slope[0] / slope[0].hypot(slope[1]),
+                -seam * slope[1] / slope[0].hypot(slope[1]),
+                0.0,
+            ];
+            let w = model.w(&r);
+            assert!((w[0] - w[3]).abs() < 1e-14 && w[1] == 0.0, "{w:?}");
+            within(seam * std::f64::consts::SQRT_2, 0.0, FAMILY_REACH);
+        }
+    }
+
+    /// The cut takes out the momenta past the band and leaves the rest: the
+    /// adiabatic start of a member loses about 1e-3 of its norm and is
+    /// normalized, and in a box whose edge refuses the uncut start within the
+    /// first row the cut one goes on.
+    #[test]
+    fn a_banded_start_stays_off_the_edge() {
+        let model = Model::read(models("family/0.toml")).lvc;
+        let axes = [Axis {
+            min: -15.0,
+            max: 15.0,
+            n: 64,
+        }; 3];
+        let whole = || Wavepacket::new(&model, &axes, &excited(3), DT).unwrap();
+        assert!(matches!(
+            whole().run_to(EVERY),
+            Err(grid::Error::Edge { .. })
+        ));
+        let mut cut = banded(whole(), 5.0).unwrap();
+        let s = cut.observe();
+        assert!((s.norm - 1.0).abs() < 1e-12, "{}", s.norm);
+        assert!((1e-4..1e-2).contains(&(1.0 - cut.autocorrelation().norm_sqr())));
+        // Its kinetic energy is less than the start's, whose tail it lacks.
+        assert!(s.kinetic.iter().sum::<f64>() < whole().observe().kinetic.iter().sum());
+        cut.run_to(EVERY).unwrap();
+    }
+
+    /// `--model`'s curves lie beside it, pyrazine's where they were, and its
+    /// kept samples in a directory of their own.
+    #[test]
+    fn a_model_names_its_files() {
+        let file = |name| Model::read(models(name)).curve("frozen");
+        assert_eq!(file(PYRAZINE), models("pyrazine-grid-frozen.txt"));
+        assert_eq!(file("family/2.toml"), models("family/2-grid-frozen.txt"));
+        let kept = |args: &[&str]| Flags::read(args).unwrap().kept_in();
+        assert_eq!(kept(&["--keep", "d"]), Some("d".into()));
+        let with = kept(&["--keep", "d", "--model", "models/family/2.toml"]);
+        assert_eq!(with, Some("d/2".into()));
+        assert_eq!(kept(&["--model", "models/family/2.toml"]), None);
     }
 }
