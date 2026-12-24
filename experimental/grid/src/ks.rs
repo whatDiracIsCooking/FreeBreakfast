@@ -49,7 +49,7 @@
 //! ([`crate::ks_density`], "The surviving AOs"), and the chunk's product is
 //! a triangle over them, scattered into V's.
 
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use rayon::prelude::*;
 
 use crate::ao::Ao;
@@ -74,8 +74,9 @@ pub struct Vxc {
 }
 
 /// The derivative order of the density `functional` takes: 0 (ρ) for an
-/// LDA, 1 (ρ, ∇ρ and σ) for a GGA. [`chunk`]'s AO block reaches at least
-/// [`components`](crate::ao::components) of it.
+/// LDA, 1 (ρ, ∇ρ and σ) for a GGA and for a meta-GGA, whose τ
+/// ([`Functional::needs_tau`]) takes no more of the AOs. [`chunk`]'s AO
+/// block reaches at least [`components`](crate::ao::components) of it.
 #[must_use]
 pub const fn order(functional: Functional) -> usize {
     match functional {
@@ -89,7 +90,8 @@ pub const fn order(functional: Functional) -> usize {
         | Functional::Pbe
         | Functional::B88
         | Functional::Lyp
-        | Functional::B3lyp => 1,
+        | Functional::B3lyp
+        | Functional::TpssX => 1,
     }
 }
 
@@ -98,8 +100,7 @@ pub const fn order(functional: Functional) -> usize {
 ///
 /// # Errors
 ///
-/// None yet: every [`Functional`] is written. The `Result` is the slot for
-/// a functional past [`order`] 1 (a meta-GGA's τ), refused by name.
+/// For a meta-GGA, refused by name.
 ///
 /// # Panics
 ///
@@ -128,6 +129,11 @@ pub fn vxc_masked(
 ) -> Result<Vxc> {
     let nao = ao.nao();
     assert_eq!(dm.len(), nao * nao, "dm is nao × nao");
+    if functional.needs_tau() {
+        return Err(Error::unsupported(format!(
+            "ks::vxc: {functional:?} is a meta-GGA, and its V's tau term is not written"
+        )));
+    }
     let blocks = Blocks::new(ao, order(functional), cutoff);
     let ranges: Vec<std::ops::Range<usize>> = (0..grid.points.len())
         .step_by(CHUNK)
