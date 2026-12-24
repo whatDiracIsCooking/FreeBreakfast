@@ -1253,6 +1253,7 @@ mod the_aims_binary {
 
     use fb_aims::basis::{Coupling, Elements, Propagator};
     use fb_aims::spawn::Direction;
+    use fb_aims::trajectory::Flip;
 
     use super::{THREADS, backend};
     use crate::config::{self, Begin, Config, Error};
@@ -1518,7 +1519,7 @@ mod the_aims_binary {
 
     /// A run in mode `"crude"` stopped at point 1 and resumed from a file
     /// that says nothing of it, in mode `"vector"`, is still the stopped
-    /// one: its mode, frame, propagator and curvature are the checkpoint's,
+    /// one: its mode, frame, propagator, curvature, root flips and pruning are the checkpoint's,
     /// and its populations, energies and evaluations the uninterrupted
     /// run's within
     /// `a_resumed_pyscf_run_matches_the_uninterrupted_one`'s bars.
@@ -1529,7 +1530,8 @@ mod the_aims_binary {
         }
         let root = scratch("resume-crude");
         let short = example().replace("time = 400.0", "time = 20.0");
-        let keys = "dt = 10.0\nmode = \"crude\"\npropagator = \"orthonormal\"\ncut = 1e-5\nrefuse_by = \"state\"";
+        let keys = "dt = 10.0\nmode = \"crude\"\npropagator = \"orthonormal\"\ncut = 1e-5\n\
+                    refuse_by = \"state\"\nflip = \"follow\"\nprune = { time = 5.0 }";
         let mut whole = Config::parse(&short.replace("dt = 10.0", keys), &examples()).unwrap();
         whole.output.dir = root.join("whole");
         let mut cut = whole.clone();
@@ -1559,6 +1561,11 @@ mod the_aims_binary {
         assert_eq!(b.basis.propagator(), Propagator::Orthonormal { cut: 1e-5 });
         let k = whole.start(0).unwrap().curvature;
         assert_eq!(b.basis.curvature(), k.as_deref());
+        assert_eq!(b.basis.flip(), Flip::Follow);
+        assert_eq!(silent.settings().flip, Flip::Refuse);
+        // The rows of a run that prunes have its column to the end.
+        let rows = lines(&cut.run_dir(0), POPULATIONS);
+        assert_eq!(rows.iter().map(Vec::len).collect::<Vec<_>>(), [5, 5, 5]);
         for (x, y) in a.basis.tbfs().iter().zip(b.basis.tbfs()) {
             assert!((x.energy() - y.energy()).abs() <= 1e-8);
         }
@@ -2961,5 +2968,200 @@ def dipole(module, symbols, basis, ncas, nelec, geometry, mo, ci):
         let moved = pyscf.dipoles_following(&problem, &point, &away).unwrap();
         eprintln!("moved: {:.1e}", apart(&moved, &stack));
         assert!(apart(&moved, &stack) <= 1e-9);
+    }
+}
+
+/// `[dynamics]`'s `tested`, `parent_floor` and `flip`, and `[dynamics.prune]`
+/// (#6846): no PySCF.
+mod where_a_child_is_tested_flips_and_pruning {
+    use fb_aims::basis::{CENTROID_SCREEN, Coupling, Elements, Propagator};
+    use fb_aims::electronic::{Signs, Surrogate};
+    use fb_aims::gaussian::Gaussian;
+    use fb_aims::model::{Cone, Diabatic};
+    use fb_aims::run::{self, Prune};
+    use fb_aims::spawn::{Direction, Spawning, Tested};
+    use fb_aims::trajectory::Flip;
+
+    use super::the_aims_binary::{example, examples, refusal};
+    use crate::config::Config;
+    use crate::spawning::CUT;
+
+    fn with(keys: &str) -> String {
+        example().replace("dt = 10.0", &format!("dt = 10.0\n{keys}"))
+    }
+
+    fn settings(keys: &str) -> run::Settings {
+        let c = Config::parse(&with(keys), &examples()).unwrap_or_else(|e| panic!("{keys}: {e}"));
+        c.settings()
+    }
+
+    /// The example, which has none of the keys, gives the settings it gave
+    /// before them, and so do the keys at their defaults; each key reaches its
+    /// setting alone, and an empty `[dynamics.prune]` is `Prune::default()`.
+    #[test]
+    fn each_key_reaches_its_setting_and_none_changes_nothing() {
+        let before = run::Settings {
+            mode: Coupling::Crude,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 10.0,
+            time: 400.0,
+            elements: Elements::Centroid,
+            substeps: 4,
+            refine: None,
+            selection: None,
+            propagator: Propagator::Orthonormal { cut: CUT },
+            prune: None,
+            field: None,
+            flip: Flip::Refuse,
+        };
+        assert_eq!(before.spawning.tested, Tested::Spawn);
+        assert_eq!(before.spawning.parent_floor, None);
+        assert_eq!(settings(""), before);
+        assert_eq!(settings("tested = \"spawn\"\nflip = \"refuse\""), before);
+
+        let at = |tested, parent_floor| run::Settings {
+            spawning: Spawning {
+                tested,
+                parent_floor,
+                ..before.spawning
+            },
+            ..before
+        };
+        assert_eq!(settings("tested = \"entry\""), at(Tested::Entry, None));
+        assert_eq!(settings("tested = \"path\""), at(Tested::Path, None));
+        assert_eq!(settings("parent_floor = 0.4"), at(Tested::Spawn, Some(0.4)));
+        let follow = run::Settings {
+            flip: Flip::Follow,
+            ..before
+        };
+        assert_eq!(settings("flip = \"follow\""), follow);
+        let pruned = |population, time| run::Settings {
+            prune: Some(Prune { population, time }),
+            ..before
+        };
+        assert_eq!(settings("prune = {}"), pruned(1e-3, 200.0));
+        let table = "\n[dynamics.prune]\npopulation = 1e-4\ntime = 0.0\n\n[sampling]\n";
+        let text = example().replace("\n[sampling]\n", table);
+        let c = Config::parse(&text, &examples()).unwrap();
+        assert_eq!(c.settings(), pruned(1e-4, 0.0));
+    }
+
+    /// An unknown name or a value out of range, refused naming its key, by
+    /// `Config::parse`; so are the pairs the file refused before, the new keys
+    /// beside them.
+    #[test]
+    fn a_value_of_a_key_is_refused_by_name() {
+        for (keys, refused) in [
+            (
+                "tested = \"maximum\"",
+                r#"dynamics.tested = "maximum": not one of "spawn", "entry", "path""#,
+            ),
+            (
+                "flip = \"split\"",
+                r#"dynamics.flip = "split": not one of "refuse", "follow""#,
+            ),
+            (
+                "parent_floor = 0.0",
+                "dynamics.parent_floor = 0: not between 0 and 1",
+            ),
+            (
+                "parent_floor = 1.0",
+                "dynamics.parent_floor = 1: not between 0 and 1",
+            ),
+            (
+                "parent_floor = nan",
+                "dynamics.parent_floor = NaN: not between 0 and 1",
+            ),
+            (
+                "prune = { population = 0.0 }",
+                "dynamics.prune.population = 0: not between 0 and 1",
+            ),
+            (
+                "prune = { population = 1.0 }",
+                "dynamics.prune.population = 1: not between 0 and 1",
+            ),
+            (
+                "prune = { population = nan }",
+                "dynamics.prune.population = NaN: not between 0 and 1",
+            ),
+            (
+                "prune = { time = -1.0 }",
+                "dynamics.prune.time = -1: not zero or positive",
+            ),
+            (
+                "prune = { time = inf }",
+                "dynamics.prune.time = inf: not zero or positive",
+            ),
+            ("prune = { span = 1.0 }", "unknown field `span`"),
+            ("parent_floors = 0.4", "unknown field `parent_floors`"),
+        ] {
+            let m = refusal(&with(keys));
+            assert!(m.contains(refused), "{keys}: {m}");
+        }
+        let new = "tested = \"path\"\nparent_floor = 0.4\nflip = \"follow\"\nprune = {}\n";
+        for (keys, refused) in [
+            ("elements = \"centres\"", "dynamics.elements"),
+            ("frame = \"space\"", "dynamics.frame"),
+            (
+                "mode = \"vector\"\nrefuse_by = \"state\"",
+                "dynamics.refuse_by",
+            ),
+            ("mode = \"overlap\"\ncurvature = true", "dynamics.curvature"),
+        ] {
+            let m = refusal(&with(&format!("{new}{keys}")));
+            assert!(m.contains(refused), "{keys}: {m}");
+        }
+    }
+
+    /// The new keys refuse no other's value because the engine refuses none:
+    /// every combination of theirs with every mode, elements, selection and
+    /// refinement the file takes parses, and starts and runs on the cone, none
+    /// panicking on its settings. A run may still stop at a step it cannot take.
+    #[test]
+    fn the_engine_takes_every_combination_the_file_does() {
+        let model = Cone::STANDARD;
+        let (mut ran, mut stopped, mut spawned) = (0, 0, 0);
+        for first in 0..5 {
+            let pick = |all: [&'static str; 5]| all[first];
+            let mode = pick(["crude", "vector", "vector", "overlap", "overlap"]);
+            let elements = pick(["centroid", "centroid", "centres", "centroid", "centres"]);
+            for selection in ["none", "energy", "decoherence"] {
+                for refine in ["", "refine = { coupling = 1 }\n"] {
+                    for tested in ["spawn", "entry", "path"] {
+                        for floor in ["", "parent_floor = 0.4\n"] {
+                            for flip in ["refuse", "follow"] {
+                                for prune in ["", "prune = { time = 20.0 }\n"] {
+                                    let s = settings(&format!(
+                                        "mode = {mode:?}\nelements = {elements:?}\n\
+                                         selection = {selection:?}\ntested = {tested:?}\n\
+                                         flip = {flip:?}\n{refine}{floor}{prune}"
+                                    ));
+                                    let s = run::Settings { time: 100.0, ..s };
+                                    let mut e = Surrogate::new(model, Signs::Seeded(6846));
+                                    let g = Gaussian::new(
+                                        vec![-0.5, 0.5],
+                                        vec![20.0, 0.0],
+                                        0.0,
+                                        vec![0.5; 2],
+                                    );
+                                    let b = run::alone(&mut e, g, 1, &[model.mass(); 2], 2, &s);
+                                    let b = b.unwrap().with_screen(CENTROID_SCREEN);
+                                    match run::run_overlapping(&mut e, b, 2, &s) {
+                                        Ok(o) => {
+                                            ran += 1;
+                                            spawned += usize::from(!o.spawns.is_empty());
+                                        }
+                                        Err(_) => stopped += 1,
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!("{ran} to the readout, {spawned} of them spawning, {stopped} stopped");
+        assert_eq!(ran + stopped, 5 * 3 * 2 * 24);
+        assert!(spawned > 360, "{spawned}");
     }
 }

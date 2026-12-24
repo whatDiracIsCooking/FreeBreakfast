@@ -811,6 +811,8 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 | `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"`, `"overlap"` or `"crude"`; `"crude"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3; no effect under `"centres"`), `elements` (`"centroid"` or `"centres"`; `"centroid"`; any but the default refused in mode `"crude"`), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
 | `[dynamics.refine]` | `levels` (3, at least 1), `energy` (1; `inf`, off), `least` (0, at most `levels`), `coupling` (0, none; at most `levels`): `fb_aims::refine::Refine`'s, absent by default (no refinement; "Step refinement") |
 | `[dynamics]`, crude | `propagator` (`"midpoint"` or `"orthonormal"`; the mode's, `"orthonormal"` in mode `"crude"`, else `"midpoint"`) and `cut` (`spawning::CUT`, 1e-6; refused with the midpoint) in any mode, `frame` (`"space"` or `"follow"`; the mode's, `"follow"` in mode `"crude"`, which refuses `"space"`), and in mode `"crude"` alone `curvature` (`true`: the sampling Hessian) and `refuse_by` (`"basis"` or `"state"`; `"basis"`): "Mode `Crude`" |
+| `[dynamics]`, children and flips | `tested` (`"spawn"`, `"entry"` or `"path"`; `"spawn"`), `parent_floor` (an overlap between 0 and 1; none), `flip` (`"refuse"` or `"follow"`; `"refuse"`): "Where a child is tested, flips and pruning" |
+| `[dynamics.prune]` | `population` (between 0 and 1; 1e-3), `time` (a.u., 0 or more; 200): `fb_aims::run::Prune`'s, absent by default (none removed) |
 | `[dynamics]`, selection | `selection` (`"none"`, `"energy"` or `"decoherence"`; `"none"`), `selection_epsilon` (1e-4): `fb_aims::selection`'s, drawn on the sample's stream ("Selection") |
 | `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it), `temperature` (kelvin; 0), `frozen` (the normal modes left at their minimum, from 0 in ascending frequency; none), `window` (`[low, high]`, hartree; absent, every sample is taken) and `strength` (1): "Spectrum" |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
@@ -855,10 +857,29 @@ checkpoint, `populations.txt`, `tbfs.txt` and `amplitudes.txt` are
   No thread pool wraps PySCF: a process is the unit.
 - **`aims average`** (`ensemble::average`): per point, the runs that
   reached it, and each state's mean population and standard error
-  `s/√n` (`n − 1` in `s`; `NaN` for one run). A run that stopped early (a
+  `s/√n` (`n − 1` in `s`; `NaN` for one run). Where a run prunes, two
+  columns more: the mean norm and the mean of what was pruned. A run that stopped early (a
   CASSCF that did not converge) counts until it stopped; runs whose times
   disagree are refused naming the run. A directory with no
   `populations.txt` stands for its `sample-*` directories.
+
+**Where a child is tested, flips and pruning** (#6846) are three of the
+engine's settings, each off by default, in any mode; `fb_aims`' README has what
+they do, "Where a refusal looks", "A state that exchanges whole" and "A TBF that
+carries nothing is removed". `spawn` has them as `--tested`, `--parent-floor`,
+`--flip`, `--prune-population` and `--prune-time` (either of the last two
+prunes). An unknown name or a value out of range is refused naming the key,
+before PySCF starts (`dynamics.tested = "maximum": not one of "spawn", "entry",
+"path"`). The engine refuses no combination of them with each other or with
+another key, so neither does the file. A resumed run takes its checkpoint's.
+
+A run that prunes has a column more in `populations.txt`, what was pruned by
+then, after the norm; its header says so, and `aims average` and `aims analyze`
+read the columns by it, so that runs with and without can be averaged together,
+the second taken as having pruned 0. The populations are over the norm of the
+TBFs left, as ever. `outcome.txt` ends with `pruned <norm>`, `removals <n>` and
+a line per removal: `removal t <time> kept [<TBFs>] dropped [<TBFs>] norm
+<what it fell by>`, by their indices before it.
 
 **The example's Hessian**, `examples/ethylene-s0.hessian`, is the
 `hessian` binary's (`cargo run --release --locked --bin hessian --
@@ -896,6 +917,10 @@ runs in mode `"vector"` but where a test names another):
   Hessian with mode 3 made imaginary (`H − 2ω² M^½ l lᵀ M^½`), refused
   naming the file and mode 0; the example's own samples are fixed by
   their index.
+- `tests::where_a_child_is_tested_flips_and_pruning`, 3 tests with no PySCF:
+  the settings of a file without the keys, each key's, each refusal, and the
+  720 combinations of them with the modes, elements, selections and refinement,
+  each run on the cone.
 
 **The ensemble, by hand** (not gated; 2026-12-23): `aims ensemble
 examples/ethylene.toml --samples 24 --jobs 2 --cores 4`, in mode `"vector"`,
@@ -1022,6 +1047,7 @@ run.
 | Table | A row |
 |---|---|
 | `# coordinates` | per point and state: `t`, the runs that reached it, the state's weight, and each coordinate's weighted mean and spread at the TBFs' centres; `-` where no TBF is on the state |
+| `# norm` | where a run prunes, per point: `t`, the runs, the mean norm, what was pruned, the two together (1 within the runs' drift), and each state's share of the norm, its population not divided by it |
 | `# histogram` | with `histogram = n`: per coordinate, point, state and bin, the weight in it. The `n` bins span the coordinate's range over all runs and points; a state's bins sum to its weight |
 | `# spawns` | per spawn: the run, the spawn's time and the child's joining time, the indices of parent and child, the direction in states (`1->0`), the point read, the gap `\|E_J − E_I\|` and the coordinates at the parent's centre there |
 | `# lifetime` | the delay and the lifetime, each with its error, in a.u. and fs, or why it is refused |
@@ -1050,6 +1076,13 @@ says so. A spawn within a refined interval is read at the last point
 before it, `t_point`; one at a point that was not final when the run
 stopped has `-`.
 
+A spawn's parent is an index of the basis its child joined, at the region's
+start. Removals since (`outcome.txt`'s, or the checkpoint's by
+`fb_aims::run::removals`) are followed to the parent's row at the spawn. States
+are the ones `tbfs.txt` has at each point, so a TBF that `flip = "follow"`
+relabelled counts on its new state from then on; one relabelled between
+`t_point` and the spawn is given the next point's.
+
 **The lifetime** is of `dynamics.initial_state`:
 `P(t) = P(0) exp(−max(t − delay, 0)/τ)` fitted by least squares to `aims
 average`'s population (every point of equal weight), its errors the
@@ -1058,13 +1091,15 @@ runs with replacement, by ChaCha8 seeded by `seed`. Refused: a population
 fallen by less than 20 % at the last point, one run alone, and a resample
 that does not decay.
 
-**Checked** (`cargo test --locked --lib analysis::`, 7 tests, 2026-12-24):
+**Checked** (`cargo test --locked --lib analysis::`, 10 tests, 2026-12-24):
 
 | Check | Bar | Measured |
 |---|---|---|
 | Each coordinate at hand-built geometries | 1e-12 (bohr, degrees) | within it |
 | 200 random geometries, each rotated and moved | 1e-12 (bohr, radians) | 6.0e-15 |
 | The cone's state weights against `aims average`, 4 stored runs, one stopped early | 1e-12 | 4.4e-16 |
+| A cone run with a removal and a relabelling (`a_run_with_a_removal_and_a_relabelling_is_read_as_it_was`): shares by state against the norm | 2e-12, the table's digits | within it |
+| The same: norm + pruned against 1 (1.0e-4 pruned) | the run's drift, 6.3e-14, and the digits | within it |
 | 12 synthetic ensembles of known lifetime | 3 reported errors | 2.38 at most |
 
 The errors' calibration, by hand (release, 200 seeded ensembles a row, 200

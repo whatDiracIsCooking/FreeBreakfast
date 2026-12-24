@@ -2,7 +2,8 @@
 //! point, with its standard error (README, "The `aims` binary").
 //!
 //! A run is a directory holding `fb_aims::run::POPULATIONS`, whose lines are
-//! `t`, the norm and each state's population over the norm. At each point
+//! `t`, the norm, what was pruned by then if the run prunes (its header says
+//! so), and each state's population over the norm. At each point
 //! the average is over the runs that reached it, so a run that stopped
 //! early (a CASSCF that did not converge) counts until it stopped.
 
@@ -23,28 +24,72 @@ pub struct Row {
     /// Its standard error, `s / √n` with the sample deviation `s` (n − 1 in
     /// its denominator); `NaN` for one run.
     pub error: Vec<f64>,
+    /// The mean norm.
+    pub norm: f64,
+    /// The mean of what was pruned, a run without pruning taken at 0, so that
+    /// `norm + pruned` is the mean of the norms the runs would have; `None`
+    /// where none of them prunes.
+    pub pruned: Option<f64>,
+    /// Each state's mean population not divided by the norm: they sum to `norm`.
+    pub shares: Vec<f64>,
 }
 
-/// The populations file of the run in `dir`: per point, `t` and each
-/// state's population.
-pub fn populations(dir: &Path) -> Result<Vec<(f64, Vec<f64>)>, String> {
+/// One point of a run's populations file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Point {
+    pub t: f64,
+    /// The norm `c†Sc`.
+    pub norm: f64,
+    /// `fb_aims::run::Outcome::pruned` by then, in a run that prunes.
+    pub pruned: Option<f64>,
+    /// Each state's population over the norm.
+    pub states: Vec<f64>,
+}
+
+/// Whether the header `line` of a populations file has the pruned column:
+/// its names before `populations` are `t norm` or `t norm pruned`. `None` if
+/// they are neither.
+fn pruning(line: &str) -> Option<bool> {
+    let names = line.trim_start_matches('#').split_whitespace();
+    let names: Vec<&str> = names.take_while(|n| *n != "populations").collect();
+    match names[..] {
+        ["t", "norm"] => Some(false),
+        ["t", "norm", "pruned"] => Some(true),
+        _ => None,
+    }
+}
+
+/// The populations file of the run in `dir`, its columns by its header; a
+/// file without one is a run's without pruning.
+pub fn populations(dir: &Path) -> Result<Vec<Point>, String> {
     let path = dir.join(POPULATIONS);
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut points = vec![];
+    let mut prunes = false;
     for (k, line) in text.lines().enumerate() {
-        if line.starts_with('#') || line.trim().is_empty() {
+        let bad = || format!("{}, line {}: {line:?}", path.display(), k + 1);
+        if line.starts_with('#') {
+            prunes = pruning(line).ok_or_else(|| format!("{}: unknown columns", bad()))?;
             continue;
         }
-        let bad = || format!("{}, line {}: {line:?}", path.display(), k + 1);
+        if line.trim().is_empty() {
+            continue;
+        }
         let values: Vec<f64> = line
             .split_whitespace()
             .map(str::parse)
             .collect::<Result<_, _>>()
             .map_err(|_| bad())?;
-        if values.len() < 3 {
+        let first = 2 + usize::from(prunes);
+        if values.len() <= first {
             return Err(bad());
         }
-        points.push((values[0], values[2..].to_vec()));
+        points.push(Point {
+            t: values[0],
+            norm: values[1],
+            pruned: prunes.then(|| values[2]),
+            states: values[first..].to_vec(),
+        });
     }
     Ok(points)
 }
@@ -60,18 +105,24 @@ pub fn average(dirs: &[PathBuf]) -> Result<Vec<Row>, String> {
     let longest = runs.iter().map(Vec::len).max().unwrap_or(0);
     let mut rows = Vec::with_capacity(longest);
     for p in 0..longest {
-        let at: Vec<(&Path, &(f64, Vec<f64>))> = dirs
+        let at: Vec<(&Path, &Point)> = dirs
             .iter()
             .zip(&runs)
             .filter_map(|(d, r)| r.get(p).map(|x| (d.as_path(), x)))
             .collect();
-        let (first, (t, pops)) = at[0];
-        for (d, (u, q)) in &at[1..] {
-            if u != t || q.len() != pops.len() {
+        let (
+            first,
+            Point {
+                t, states: pops, ..
+            },
+        ) = at[0];
+        for (d, x) in &at[1..] {
+            if x.t != *t || x.states.len() != pops.len() {
                 return Err(format!(
-                    "{}: point {p} is t = {u} with {} states, {}'s t = {t} with {}",
+                    "{}: point {p} is t = {} with {} states, {}'s t = {t} with {}",
                     d.display(),
-                    q.len(),
+                    x.t,
+                    x.states.len(),
                     first.display(),
                     pops.len()
                 ));
@@ -79,11 +130,14 @@ pub fn average(dirs: &[PathBuf]) -> Result<Vec<Row>, String> {
         }
         let n = at.len() as f64;
         let mean: Vec<f64> = (0..pops.len())
-            .map(|s| at.iter().map(|(_, (_, q))| q[s]).sum::<f64>() / n)
+            .map(|s| at.iter().map(|(_, x)| x.states[s]).sum::<f64>() / n)
             .collect();
+        let mean_of = |f: &dyn Fn(&Point) -> f64| at.iter().map(|(_, x)| f(x)).sum::<f64>() / n;
         let error = (0..pops.len())
             .map(|s| {
-                let squares: f64 = at.iter().map(|(_, (_, q))| (q[s] - mean[s]).powi(2)).sum();
+                let squares: f64 = (at.iter())
+                    .map(|(_, x)| (x.states[s] - mean[s]).powi(2))
+                    .sum();
                 (squares / (n - 1.0)).sqrt() / n.sqrt()
             })
             .map(|e| if at.len() > 1 { e } else { f64::NAN })
@@ -93,6 +147,12 @@ pub fn average(dirs: &[PathBuf]) -> Result<Vec<Row>, String> {
             runs: at.len(),
             mean,
             error,
+            norm: mean_of(&|x| x.norm),
+            pruned: (at.iter().any(|(_, x)| x.pruned.is_some()))
+                .then(|| mean_of(&|x| x.pruned.unwrap_or(0.0))),
+            shares: (0..pops.len())
+                .map(|s| mean_of(&|x| x.norm * x.states[s]))
+                .collect(),
         });
     }
     Ok(rows)

@@ -2398,6 +2398,16 @@ fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Re
 /// The spawns of the run in `dir` up to its checkpoint, whatever its
 /// backend: the latest generation's, or the previous one's if it is refused.
 pub fn spawns(dir: &Path) -> Result<Vec<Spawn>, checkpoint::Error> {
+    unread(dir).map(|s| s.spawns)
+}
+
+/// [`Outcome::removals`] up to the checkpoint, read as [`spawns`] reads it.
+pub fn removals(dir: &Path) -> Result<Vec<Removed>, checkpoint::Error> {
+    unread(dir).map(|s| s.removals)
+}
+
+/// The state of the checkpoint in `dir`, or of the one before it.
+fn unread(dir: &Path) -> Result<State<()>, checkpoint::Error> {
     /// A backend that only reads a checkpoint, its carried state unread.
     struct Unread;
     impl Electronic for Unread {
@@ -2421,7 +2431,7 @@ pub fn spawns(dir: &Path) -> Result<Vec<Spawn>, checkpoint::Error> {
     }
     load(&Unread, &dir.join(checkpoint::LATEST))
         .or_else(|e| load(&Unread, &dir.join(checkpoint::PREVIOUS)).map_err(|_| e))
-        .map(|l| l.state.spawns)
+        .map(|l| l.state)
 }
 
 /// Reads the checkpoint at `path`.
@@ -6484,6 +6494,7 @@ mod tests {
                 };
                 same(&cut, &whole);
                 assert_eq!(cut.removals, whole.removals);
+                assert_eq!(removals(&dir(name)).unwrap(), whole.removals);
                 assert_eq!(cut.pruned.to_bits(), whole.pruned.to_bits());
                 for file in [POPULATIONS, TBFS, AMPLITUDES] {
                     let read = |name: &str| fs::read(dir(name).join(file)).unwrap();
