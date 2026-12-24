@@ -82,3 +82,19 @@ extern "C" fb_launch_status fb_three_center_cubic_class(
       a(4), c(0), c(1), c(2), c(3), c(4), c(5), c(6), c(7), c(8), c(9), gamma, t);
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
+
+extern "C" fb_launch_status fb_three_center_cubic_stack(const int32_t la, const int32_t lb,
+                                                        const int32_t lp, size_t *bytes) {
+  if (bytes == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  if (la < 0 || lb < la || lb > FB_THREE_CENTER_CUBIC_MAX_MOMENTUM || lp < 0 ||
+      lp > FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM) {
+    return FB_LAUNCH_UNSUPPORTED;
+  }
+  const void *const kernel = reinterpret_cast<const void *>(ssd3eri3_kernels[la][lb][lp]);
+  wwr::wwrFuncAttributes attr{};
+  const wwr_status status = wwr_func_get_attributes(&attr, kernel);
+  *bytes = attr.localSizeBytes;
+  return static_cast<fb_launch_status>(status);
+}

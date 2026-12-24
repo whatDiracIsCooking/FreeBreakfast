@@ -63,6 +63,7 @@ use crate::common;
 use common::{cut, fd};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_core::error_handling::ErrorKind;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
 use fb_core_gpu::device::fast_tests;
@@ -70,10 +71,12 @@ use fb_core_gpu::device::{DeviceSlice, Stream};
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
-    FB_THREE_CENTER_GRADIENT_CELL_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_TARGET,
-    FB_THREE_CENTER_HESSIAN_CELL_TARGET, RECORD_F64_FIELDS, RECORD_I32_FIELDS, ao_offset_at,
-    bra_at, centre_at, check_library, ket_at, mmd_records, rank_at, rec_begin_at, shells_len,
-    tables_len, three_center_gradient_class, three_center_hessian_class,
+    FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, FB_THREE_CENTER_GRADIENT_CELL_FIELDS,
+    FB_THREE_CENTER_GRADIENT_CELL_TARGET, FB_THREE_CENTER_HESSIAN_CELL_TARGET, RECORD_F64_FIELDS,
+    RECORD_I32_FIELDS, ao_offset_at, bra_at, centre_at, check_library, ket_at, mmd_records,
+    rank_at, rec_begin_at, shells_len, tables_len, three_center_cubic_stack,
+    three_center_derivative_stack, three_center_gradient_class, three_center_gradient_stack,
+    three_center_hessian_class, three_center_hessian_stack,
 };
 
 /// The step of the central difference, bohr.
@@ -781,4 +784,36 @@ fn a_stray_atom_is_refused_before_anything_is_enqueued() {
     let host = budget.pinned::<f64>(0, h.len());
     let h = stream.download(host, &h).unwrap().sync().unwrap().to_vec();
     assert!(h.iter().all(|&v| v == 0.0), "nothing was added: {h:?}");
+}
+
+/// Every derivative kernel reports its per-lane stack, which a pass orders
+/// its launches by, largest first (`docs/memory.md`, "Caps and margins"):
+/// each class of the tables at one and at two densities, `(pp|3)`'s
+/// Hessian kernels a nonzero one, and a class past the tables is refused
+/// as `Unsupported`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn each_derivative_kernel_reports_its_stack() {
+    let _card = fb_core_gpu::device::hold_the_card();
+    check_library().unwrap();
+    let max = FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM;
+    for lb in 0..=max {
+        for la in 0..=lb {
+            for lp in 0..=FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM {
+                let class = (la, lb, lp);
+                three_center_derivative_stack(0, class).unwrap();
+                three_center_cubic_stack(0, class).unwrap();
+                for n_dens in [1, 2] {
+                    three_center_gradient_stack(0, class, n_dens).unwrap();
+                    three_center_hessian_stack(0, class, n_dens).unwrap();
+                }
+            }
+        }
+    }
+    for n_dens in [1, 2] {
+        let stack = three_center_hessian_stack(0, (1, 1, 3), n_dens).unwrap();
+        assert!(stack > 0, "(pp|3) at {n_dens}: {stack} bytes");
+    }
+    let past = three_center_hessian_stack(0, (0, max + 1, 0), 1).unwrap_err();
+    assert_eq!(past.kind, ErrorKind::Unsupported, "{}", past.message);
 }

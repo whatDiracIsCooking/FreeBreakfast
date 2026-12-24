@@ -302,8 +302,9 @@ as its `HeapBuf<T>`, and a `Claim`, the units granted and their
   (ROCm calls it scratch, CUDA local memory), sized at the kernel's bytes
   per lane times every lane the card can keep resident, not at the
   dispatch, and keeps it. No `mem_budget` declares it and no line of the
-  table counts it: a library's kernels cannot be asked their size, and
-  the bound that is true on HIP is too loose to plan by. "Scratch" in
+  table counts it: a kernel can be asked its bytes a lane, but not what
+  its runtime will hold for them, and the bound that is true on HIP is
+  too loose to plan by. "Scratch" in
   this document means only what a step declares, "Step scratch" below.
   - **HIP holds it per hardware queue.** There are up to
     `GPU_MAX_HW_QUEUES` of them (the runtime's environment variable,
@@ -322,6 +323,17 @@ as its `HeapBuf<T>`, and a `Claim`, the units granted and their
     holds, so the order takes away most of the staircase a rising order
     climbs. It bounds nothing: a queue whose first launch is a small one
     still climbs.
+  - **A derivative pass launches each batch's largest stack first**, by
+    the bytes a lane its kernel reports (`fb_three_center_hessian_stack`
+    and its gradient, derivative and cubic siblings, the runtime's
+    function attributes): the derivative kernels' stack does not follow
+    `stack_rank` (nvcc for sm_90 gives `ssd2eri3<1, 1, 6>` 11,728 bytes
+    and `<1, 1, 7>` 2,880). Each growth of CUDA's allocation costs about
+    20 ms per KiB a lane of its new size on a GH200 (270,336 lanes), 230
+    ms to 11,456 bytes, so a pass meeting its classes smallest first pays
+    for every step of the staircase: LiH's SA-2 CASSCF cubic chain spent
+    1.94 s in sixteen such launches, and 0.46 s in three, one a kernel,
+    largest first (#6150).
   - **Measured on the gfx1200** (32,768 resident lanes; `ssperi3`'s
     stack per lane from 0 to 13,072 bytes, `<3, 3, 6>`), beyond the
     budget's allocation. Water's chain in cc-pVDZ / cc-pVDZ-JKFIT takes

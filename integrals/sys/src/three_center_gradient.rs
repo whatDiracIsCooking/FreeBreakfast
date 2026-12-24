@@ -25,6 +25,7 @@ use crate::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
     FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, FB_THREE_CENTER_GRADIENT_CELL_FIELDS,
     FB_THREE_CENTER_GRADIENT_MAX_DENSITIES, fb_three_center_gradient_class,
+    fb_three_center_gradient_stack,
 };
 
 /// The fields of one aux record.
@@ -203,6 +204,42 @@ pub fn three_center_gradient_class<'s, H: HostSlice<i32>>(
     };
     launch_status(&format!("{KERNEL} ({la}, {lb}, {lp})"), launch)?;
     Ok(uploaded)
+}
+
+/// The per-lane stack, in bytes, of the kernel
+/// [`three_center_gradient_class`] launches for class `(la, lb, lp)` at
+/// `n_dens` densities on device `physical`: what a pass orders its launches
+/// by, largest first, read by [`fb_three_center_gradient_stack`], since the
+/// runtime grows the device's stack at each launch past the largest so far,
+/// at a cost that rises with the size (`docs/memory.md`, "Caps and
+/// margins").
+///
+/// # Errors
+/// A class with no kernel, an `n_dens` the launcher refuses, or the runtime's failure, as
+/// [`fb_core_gpu::device::launch_status`] maps it.
+#[track_caller]
+pub fn three_center_gradient_stack(
+    physical: i32,
+    (la, lb, lp): (i32, i32, i32),
+    n_dens: usize,
+) -> Result<usize> {
+    let _current = ScopedDevice::new(physical);
+    let mut bytes = 0;
+    // SAFETY: a host query of one kernel's attributes, writing one local.
+    let query = || unsafe {
+        fb_three_center_gradient_stack(
+            la,
+            lb,
+            lp,
+            i32::try_from(n_dens).unwrap_or(i32::MAX),
+            &mut bytes,
+        )
+    };
+    launch_status(
+        &format!("fb_three_center_gradient_stack ({la}, {lb}, {lp})"),
+        query,
+    )?;
+    Ok(bytes)
 }
 
 /// Asserts that each of the `n_cell` cells in `cells` (field-major) has its

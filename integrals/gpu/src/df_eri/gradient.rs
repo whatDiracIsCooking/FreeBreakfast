@@ -30,8 +30,8 @@ use fb_integrals_sys::{
     FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM, FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM,
     FB_THREE_CENTER_GRADIENT_CELL_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_TARGET,
     FB_THREE_CENTER_GRADIENT_MAX_DENSITIES, FB_THREE_CENTER_HESSIAN_CELL_TARGET, gather_tables,
-    packed_gather, three_center_cubic_class, three_center_gradient_class,
-    three_center_hessian_class,
+    packed_gather, three_center_cubic_class, three_center_cubic_stack, three_center_gradient_class,
+    three_center_gradient_stack, three_center_hessian_class, three_center_hessian_stack,
 };
 
 use super::builder::upload_aux;
@@ -3175,6 +3175,17 @@ impl Kernel {
         }
     }
 
+    /// The per-lane stack of the kernel this launches for `class` at
+    /// `n_dens` densities on device `physical`, which [`launch_batch`]
+    /// orders a batch's launches by.
+    fn stack(self, physical: i32, class: (i32, i32, i32), n_dens: usize) -> Result<usize> {
+        match self {
+            Kernel::Gradient => three_center_gradient_stack(physical, class, n_dens),
+            Kernel::Hessian => three_center_hessian_stack(physical, class, n_dens),
+            Kernel::Cubic => three_center_cubic_stack(physical, class),
+        }
+    }
+
     /// The length of one term's accumulator at `n_atom` atoms.
     pub(super) fn len(self, n_atom: usize) -> usize {
         match self {
@@ -3464,8 +3475,8 @@ type Records<'r, 'a> = (
 );
 
 /// One batch's launches of `kernel` on `ring`'s stream: each launch of
-/// `ls`, a class's kept pairs against the batch's aux shells `shells` of
-/// one momentum, adding its sum over the batch's `rows` of `gamma` into
+/// `ls`, largest kernel stack first, a class's kept pairs against the
+/// batch's aux shells `shells` of one momentum, adding its sum over the batch's `rows` of `gamma` into
 /// `acc`, for each of `n_dens` densities (the gradient's and the
 /// Hessian's past one):
 /// `gamma`'s slabs of `rows × n_ao²` into `acc`'s of [`Kernel::len`]. Each launch's cells are cut into sub-cells at the kernel's
@@ -3497,7 +3508,16 @@ fn launch_batch<'s>(
     let p0 = aux_funcs(aux, shells).start as i32;
     let n_atom = basis.natoms() as usize;
     let mut flight: Option<Pending<'s, PinnedTenant<i32>>> = None;
-    for &(c, lp, _) in ls {
+    let physical = ring.stream().physical();
+    let mut order = (ls.iter())
+        .map(|&(c, lp, _)| {
+            let class = &d.classes[c];
+            let stack = kernel.stack(physical, (class.la, class.lb, lp), n_dens)?;
+            Ok((stack, c, lp))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    order.sort_by_key(|&(stack, ..)| std::cmp::Reverse(stack));
+    for (_, c, lp) in order {
         let class = &d.classes[c];
         let of_l: Vec<usize> = shells
             .clone()
