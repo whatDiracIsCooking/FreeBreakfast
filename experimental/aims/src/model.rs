@@ -192,7 +192,7 @@ struct LvcFile {
 }
 
 /// `rows` row-major, if they are a finite, exactly symmetric n × n matrix.
-fn symmetric(name: &str, rows: &[Vec<f64>], n: usize) -> Result<Vec<f64>, String> {
+pub(crate) fn symmetric(name: &str, rows: &[Vec<f64>], n: usize) -> Result<Vec<f64>, String> {
     if rows.len() != n || rows.iter().any(|row| row.len() != n) {
         return Err(format!("{name} is not {n} by {n}"));
     }

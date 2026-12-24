@@ -24,6 +24,11 @@
 //! §1). The two are different states wherever the eigenvector turns under the
 //! packet.
 //!
+//! [`Wavepacket::with_field`] adds a light pulse as `−μ ε(t)`, `μ` a constant
+//! matrix in the diabatic basis (Condon): each potential step is then
+//! `exp(−i (W(r) − μ ε) dt)` with `ε` at the step's midpoint, which keeps the
+//! split's second order.
+//!
 //! Points are stored row-major, the last coordinate fastest: in 2D the index of
 //! `(x_i, y_j)` is `i·n_y + j`. The work runs on the caller's `rayon` pool; every
 //! sum is taken over blocks of a fixed size and the blocks added in order, so no
@@ -37,8 +42,9 @@ use num_complex::Complex64;
 use rayon::prelude::*;
 use rustfft::{Fft, FftPlanner};
 
+use crate::field::Pulse;
 use crate::initial::jacobi;
-use crate::model::{Lvc, diagonalize};
+use crate::model::{Lvc, diagonalize, symmetric};
 
 /// The most coordinates a grid takes.
 pub const MAX_AXES: usize = 4;
@@ -114,7 +120,7 @@ pub struct Snapshot {
     pub time: f64,
     /// `⟨ψ|ψ⟩`.
     pub norm: f64,
-    /// `⟨ψ|T + W|ψ⟩` of the grid Hamiltonian.
+    /// `⟨ψ|T + W|ψ⟩` of the grid Hamiltonian, a field's `−μ ε` left out.
     pub energy: f64,
     /// `⟨ψ|p_k²/2m_k|ψ⟩`, one entry per coordinate.
     pub kinetic: Vec<f64>,
@@ -149,6 +155,9 @@ pub enum Error {
         states: usize,
         bytes: u128,
     },
+    /// The dipole is not a finite symmetric matrix of the model's states, or
+    /// the pulse has a number that is not finite or a duration that is not positive.
+    Field { reason: String },
 }
 
 const GIB: f64 = (1u64 << 30) as f64;
@@ -180,6 +189,7 @@ impl fmt::Display for Error {
                 *bytes as f64 / GIB,
                 MEMORY_CAP as f64 / GIB
             ),
+            Error::Field { reason } => write!(f, "{reason}"),
         }
     }
 }
@@ -212,6 +222,15 @@ struct Line {
     whole: Vec<Complex64>,
 }
 
+/// The field a wavepacket is propagated under.
+struct Light {
+    /// `μ`, row-major N × N.
+    dipole: Vec<f64>,
+    pulse: Pulse,
+    /// The `ε` that [`Wavepacket::potential`]'s elements hold, once a step has set them.
+    held: Option<f64>,
+}
+
 /// An N-component wavepacket on a grid, stepped by the Strang split operator.
 pub struct Wavepacket {
     model: Lvc,
@@ -227,9 +246,11 @@ pub struct Wavepacket {
     dv: f64,
     /// The diabatic components, row-major.
     psi: Vec<Vec<Complex64>>,
-    /// `exp(−i W dt)` at each point, one vector per element `(a, b ≥ a)` in the
+    /// `exp(−i W dt)` at each point (under a field, `exp(−i (W − μ ε) dt)` of
+    /// the step last taken), one vector per element `(a, b ≥ a)` in the
     /// order (0, 0), (0, 1), …, (1, 1), ….
     potential: Vec<Vec<Complex64>>,
+    field: Option<Light>,
     lines: Vec<Line>,
     scratch: Vec<Complex64>,
 }
@@ -302,18 +323,7 @@ impl Wavepacket {
         let points: usize = axes.iter().map(|a| a.n).product();
         let zeros = || vec![Complex64::new(0.0, 0.0); points];
         let mut potential: Vec<_> = (0..n * (n + 1) / 2).map(|_| zeros()).collect();
-        blocks(&mut potential)
-            .into_par_iter()
-            .enumerate()
-            .for_each(|(block, mut u)| {
-                let mut r = vec![0.0; dim];
-                for i in 0..u[0].len() {
-                    coordinates(axes, block * BLOCK + i, &mut r);
-                    for (u, x) in u.iter_mut().zip(potential_step(&model.w(&r), n, dt)) {
-                        u[i] = x;
-                    }
-                }
-            });
+        fill(&mut potential, axes, n, dt, |r| model.w(r));
 
         let mut planner = FftPlanner::new();
         let lines = axes
@@ -347,6 +357,7 @@ impl Wavepacket {
             dv: axes.iter().map(Axis::spacing).product(),
             psi: (0..n).map(|_| zeros()).collect(),
             potential,
+            field: None,
             lines,
             scratch: zeros(),
             model,
@@ -429,6 +440,23 @@ impl Wavepacket {
         Ok(self)
     }
 
+    /// This wavepacket under the field of `pulse`: its potential is
+    /// `W(r) − dipole × ε(t)`, `dipole` a symmetric N × N matrix in the diabatic
+    /// basis, given as rows, the same at every r. The start, the adiabatic
+    /// states and [`Snapshot::energy`] stay the field-free model's. While `ε`
+    /// changes every step makes the potential step's elements again, in the
+    /// same memory.
+    pub fn with_field(mut self, dipole: &[Vec<f64>], pulse: Pulse) -> Result<Wavepacket, Error> {
+        let refused = |reason| Error::Field { reason };
+        pulse.check().map_err(refused)?;
+        self.field = Some(Light {
+            dipole: symmetric("dipole", dipole, self.model.states()).map_err(refused)?,
+            pulse,
+            held: None,
+        });
+        Ok(self)
+    }
+
     /// The current time; it starts at 0.
     pub fn time(&self) -> f64 {
         self.time
@@ -482,8 +510,10 @@ impl Wavepacket {
         let start = self.time;
         self.kinetic(|line| &line.half);
         for n in 1..=steps {
+            let middle = start + (n as f64 - 0.5) * self.dt;
+            self.hold_field(middle);
             self.potential();
-            self.check_edge(start + (n as f64 - 0.5) * self.dt)?;
+            self.check_edge(middle)?;
             if n < steps {
                 self.kinetic(|line| &line.whole);
             }
@@ -646,6 +676,27 @@ impl Wavepacket {
         } else {
             Ok(())
         }
+    }
+
+    /// Makes the potential step's elements those of the field at `time`, if
+    /// there is one and they are not.
+    fn hold_field(&mut self, time: f64) {
+        let Some(light) = &mut self.field else {
+            return;
+        };
+        let e = light.pulse.at(time);
+        if light.held == Some(e) {
+            return;
+        }
+        light.held = Some(e);
+        let (n, dipole) = (self.psi.len(), &light.dipole);
+        fill(&mut self.potential, &self.axes, n, self.dt, |r| {
+            let mut w = self.model.w(r);
+            for (w, d) in w.iter_mut().zip(dipole) {
+                *w -= d * e;
+            }
+            w
+        });
     }
 
     /// The potential step: `ψ_a ← Σ_b U_ab ψ_b` at each point.
@@ -817,6 +868,29 @@ fn potential_step(w: &[f64], n: usize, dt: f64) -> impl Iterator<Item = Complex6
         })
 }
 
+/// Sets `potential` to [`potential_step`]'s elements of the N × N `w(r)` at
+/// each point of `axes`.
+fn fill(
+    potential: &mut [Vec<Complex64>],
+    axes: &[Axis],
+    n: usize,
+    dt: f64,
+    w: impl Fn(&[f64]) -> Vec<f64> + Sync,
+) {
+    blocks(potential)
+        .into_par_iter()
+        .enumerate()
+        .for_each(|(block, mut u)| {
+            let mut r = vec![0.0; axes.len()];
+            for i in 0..u[0].len() {
+                coordinates(axes, block * BLOCK + i, &mut r);
+                for (u, x) in u.iter_mut().zip(potential_step(&w(&r), n, dt)) {
+                    u[i] = x;
+                }
+            }
+        });
+}
+
 /// Runs `packet` from t = 0 and reports at each of `times` (ascending, whole numbers of `dt`).
 pub fn run<M: Clone + Into<Lvc>>(
     model: &M,
@@ -838,7 +912,8 @@ pub fn run<M: Clone + Into<Lvc>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Cone, Cut};
+    use crate::field::Envelope;
+    use crate::model::{Cone, Cut, Diabatic};
 
     /// The cut's grid: [−16, 16) bohr in 640 points, dx = 0.05, so p reaches
     /// ±π/dx = ±63, well past the passage's 15–24 plus three widths `3√α`; the
@@ -1456,6 +1531,116 @@ mod tests {
         let (a, b) = (plain.observe(), given.observe());
         assert!((b.norm - 0.25).abs() < 1e-12, "{}", b.norm);
         assert!((a.adiabatic[0] - b.adiabatic[0] / b.norm).abs() < 1e-12);
+    }
+
+    /// Two flat surfaces Δ = 0.02 apart under a static field, `V = μ ε`: the
+    /// upper population is Rabi's `4V²/Ω² sin²(Ω t / 2)`, `Ω² = Δ² + 4V²`, at
+    /// every one of 200 steps of 5, about 5 cycles. Bar 1e-10: the potential is
+    /// the same at every r and commutes with the kinetic energy, so the split is
+    /// exact and only the steps' rounding is left.
+    #[test]
+    fn a_static_field_on_flat_surfaces_is_rabis_formula() {
+        let (gap, dipole, amplitude) = (0.02, 0.8, 0.01);
+        let w0 = [vec![0.0, 0.0], vec![0.0, gap]];
+        let flat = [vec![0.0; 2], vec![0.0; 2]];
+        let model = Lvc::new(vec![2000.0], &[vec![0.0]], &w0, &[flat.to_vec()]).unwrap();
+        let packet = Packet {
+            state: 0,
+            ..cut_packet()
+        };
+        let pulse = Pulse {
+            amplitude,
+            envelope: Envelope::Constant,
+            omega: 0.0,
+            centre: 0.0,
+            phase: 0.0,
+        };
+        let mut w = Wavepacket::new(&model, &[CUT_AXIS], &packet, 5.0)
+            .and_then(|w| w.with_field(&[vec![0.0, dipole], vec![dipole, 0.0]], pulse))
+            .unwrap();
+        let v = dipole * amplitude;
+        let rabi = gap.hypot(2.0 * v);
+        let (mut worst, mut top) = (0.0_f64, 0.0_f64);
+        for _ in 0..200 {
+            w.step().unwrap();
+            let s = w.observe();
+            let want = (2.0 * v / rabi * (0.5 * rabi * s.time).sin()).powi(2);
+            worst = worst.max((s.adiabatic[1] - want).abs());
+            top = top.max(want);
+        }
+        println!("Rabi: {worst:e} off, population up to {top}");
+        assert!(top > 0.3, "{top}");
+        assert!(worst < 1e-10, "{worst:e}");
+    }
+
+    /// The wide cut from its lower state at x = −4 under a sin² pulse over t =
+    /// 0 to 200 resonant there: halving dt from 4 and from 2 changes the upper
+    /// population by amounts 3.5 to 4.5 apart, the split's and the midpoint
+    /// time's second order. `ε` at a step's start instead is a pulse dt/2 late,
+    /// a first order, and fails.
+    #[test]
+    fn a_pulse_keeps_the_second_order() {
+        let packet = Packet {
+            state: 0,
+            ..cut_packet()
+        };
+        let w = Cut::WIDE.w(&[-4.0]);
+        let (e, _) = diagonalize(&w);
+        let pulse = Pulse {
+            amplitude: 0.01,
+            envelope: Envelope::SinSquared { duration: 200.0 },
+            omega: e[1] - e[0],
+            centre: 100.0,
+            phase: 0.0,
+        };
+        let upper = |dt| {
+            let mut w = Wavepacket::new(&Cut::WIDE, &[CUT_AXIS], &packet, dt)
+                .and_then(|w| w.with_field(&[vec![0.0, 1.0], vec![1.0, 0.0]], pulse))
+                .unwrap();
+            w.run_to(200.0).unwrap();
+            w.observe().adiabatic[1]
+        };
+        let [a, b, c] = [4.0, 2.0, 1.0].map(upper);
+        let ratio = (a - b) / (b - c);
+        println!("upper {a:.8} {b:.8} {c:.8}: ratio {ratio:.3}");
+        assert!(c > 0.1, "the pulse moves the population: {c}");
+        assert!((3.5..=4.5).contains(&ratio), "{ratio}");
+    }
+
+    /// Once a pulse is over a step is the field-free one, to the bit; a dipole
+    /// or a pulse that is none is refused, saying why.
+    #[test]
+    fn a_field_ends_and_is_checked() {
+        let new = || Wavepacket::new(&Cut::WIDE, &[CUT_AXIS], &cut_packet(), 1.0).unwrap();
+        let mu = [vec![0.0, 1.0], vec![1.0, 0.0]];
+        let pulse = Pulse {
+            amplitude: 0.01,
+            envelope: Envelope::SinSquared { duration: 10.0 },
+            omega: 0.08,
+            centre: 5.0,
+            phase: 0.0,
+        };
+        let mut lit = new().with_field(&mu, pulse).unwrap();
+        lit.run_to(10.0).unwrap();
+        let mut dark = new();
+        dark.run_to(10.0).unwrap();
+        assert!(lit.psi != dark.psi);
+        dark.psi.clone_from(&lit.psi);
+        lit.run_to(20.0).unwrap();
+        dark.run_to(20.0).unwrap();
+        assert!(lit.psi == dark.psi);
+
+        let refused = |mu: &[Vec<f64>], pulse| match new().with_field(mu, pulse) {
+            Err(Error::Field { reason }) => reason,
+            _ => panic!("not refused"),
+        };
+        assert_eq!(refused(&mu[..1], pulse), "dipole is not 2 by 2");
+        let skew = [vec![0.0, 1.0], vec![-1.0, 0.0]];
+        assert!(refused(&skew, pulse).contains("not symmetric"));
+        let envelope = Envelope::SinSquared { duration: 0.0 };
+        assert!(refused(&mu, Pulse { envelope, ..pulse }).contains("duration is 0"));
+        let omega = f64::NAN;
+        assert!(refused(&mu, Pulse { omega, ..pulse }).contains("omega is NaN"));
     }
 
     /// The wavepacket and everything read from it are the same to the bit on one
