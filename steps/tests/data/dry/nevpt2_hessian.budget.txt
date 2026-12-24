@@ -51,7 +51,7 @@ scratch pinned 0: packed 2.69 MiB, plain sum 6.05 MiB, lower bound 2.69 MiB (nev
   metric                 104.50 KiB at offset 0 B
   nevpt2_hessian_response     2.69 MiB at offset 0 B
   nevpt2_hessian_skeleton     1.07 MiB at offset 0 B
-  nevpt2_response        525.75 KiB at offset 0 B
+  nevpt2_response        525.50 KiB at offset 0 B
   orthogonalizer              256 B at offset 106.75 KiB
   overlap                     768 B at offset 105.75 KiB
   scf                      2.50 KiB at offset 0 B
