@@ -94,7 +94,9 @@ pub const fn order(functional: Functional) -> usize {
         | Functional::TpssX
         | Functional::TpssC
         | Functional::Tpss
-        | Functional::R2scanX => 1,
+        | Functional::R2scanX
+        | Functional::R2scanC
+        | Functional::R2scan => 1,
     }
 }
 
