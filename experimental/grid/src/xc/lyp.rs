@@ -98,10 +98,44 @@
 //! correlation in LYP; `vrho_b = −a h (4 + k E) + (w/ρ) σ_aa (4δ − 12)/9`,
 //! `vsigma_ab = (4/3) w` and `vsigma_bb = w`. Past `E`'s underflow the
 //! gradient terms are 0, as the closed shell's.
+//!
+//! **The second partials.** `v2sigma2 = 0`, `e` being linear in the `σ`. With
+//! `q_a = v`, `q_b = −u` the partials' operators are `R + q_x Z`, and since
+//! `Z q_x = −1` and `R` and `Z` commute, on a product `m G` of a function `m`
+//! of `ρ` alone, `R m = λ m`,
+//!
+//! `ρ² ∂²(m G)/∂ρ_x∂ρ_y = m { [λ(λ − 1) + Rλ] G + (2λ − 1) R G + R² G
+//!         + (q_x + q_y) [(λ − 1) Z G + R Z G] + q_x q_y Z² G }`.
+//!
+//! The local part is two such products of `G` without `δ`: `ρ h` by `u v`,
+//! `λ = 1 + τ/3`, and `ρ h E` by `u v P`, `λ = 1 + δ/3`, whose first brackets
+//! are the closed shell's `2τ (1 + τ)/9` and `(2δ + δ² + τ²)/9`. `u v`'s
+//! `Z` is `v − u` and `Z²` is `−2`, and its sums gather into like signs,
+//!
+//! `aa: −2v [ v (1 − τ/3) + u τ (2 − τ)/9 ]`,
+//! `ab: 2u v [ 1 + τ (1 + τ)/9 ] + (u − v)² τ/3`,
+//!
+//! `bb` being `aa` exchanged. With `Δ = u^{5/3} − v^{5/3}`,
+//!
+//! `Z (u v P) = (v − u) P + (8/3) u v Δ`,
+//! `Z² (u v P) = −2P − (16/3)(u − v) Δ + (40/9) u v (u^{2/3} + v^{2/3})`.
+//!
+//! The gradient part has `m = w`, `λ = (δ − 5)/3`, and
+//! `R² δ = (δ − 3τ² + 2τ³)/9`, which `R² A`, `R² B` and `R² C` are through
+//! their terms in `δ`, as `R Z A` and `R Z B` are of `Z A` and `Z B` through
+//! `R δ`;
+//!
+//! `9 Z² A = 66u − 2 − (4 + 6u) δ`,  `9 Z² B = 2 (47 − 7δ)`,
+//!
+//! and `Z² C = Z² A` exchanged. `v2rhosigma` is the first partials' own
+//! bracket, `(w/ρ) [ λ G + R G + q_x Z G ]`.
+//!
+//! **An empty channel**: the powers left are `u^{2/3}` and up, so every second
+//! partial is its limit there too, `v2rho2_aa` and `v2rhosigma_a_aa` 0.
 
 use std::f64::consts::PI;
 
-use super::{Xc, Xc2, XcSpin, XcSpin2, or_zero, unsupported};
+use super::{Xc, Xc2, XcSpin, XcSpin2, or_zero};
 
 // gga_c_lyp.c, lyp_values.
 const LYP_A: f64 = 0.04918;
@@ -168,6 +202,29 @@ pub fn correlation_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
     (correlation(rho, sigma), second)
 }
 
+/// `δ` and its derivatives along the total density, `R = ρ∂/∂ρ` at fixed
+/// fractions (the module doc).
+#[derive(Clone, Copy)]
+struct Delta {
+    /// `δ`.
+    value: f64,
+    /// `R δ`.
+    r: f64,
+    /// `R² δ`.
+    rr: f64,
+}
+
+impl Delta {
+    fn new(value: f64, tau: f64) -> Self {
+        let square = tau * tau;
+        Delta {
+            value,
+            r: -(value - square) / 3.0,
+            rr: (value - square * (3.0 - 2.0 * tau)) / 9.0,
+        }
+    }
+}
+
 /// The coefficient `w G` of one `σ` in `e` (the module doc), without its `w`,
 /// and its derivatives along the total density and the polarisation.
 #[derive(Clone, Copy)]
@@ -178,26 +235,53 @@ struct Coefficient {
     radial: f64,
     /// `Z G = ∂G/∂u − ∂G/∂v`.
     along: f64,
+    /// `R² G`.
+    radial2: f64,
+    /// `R Z G`.
+    mixed: f64,
+    /// `Z² G`.
+    along2: f64,
 }
 
-/// `A`, a channel's own `σ`'s, `own` its fraction and `other` the other's;
-/// `C` is this exchanged, its `along` negated. `delta_r = R δ`.
-fn like_spin(own: f64, other: f64, delta: f64, delta_r: f64) -> Coefficient {
+/// `A`, a channel's own `σ`'s, `own` its fraction and `other` the other's.
+fn like_spin(own: f64, other: f64, delta: Delta) -> Coefficient {
     let square = own * own;
+    let along = 3.0 - 4.0 * own - 3.0 * square;
     Coefficient {
-        value: other * (other - own / 9.0 * (1.0 + 11.0 * own - (3.0 + own) * delta)),
-        radial: own * other / 9.0 * (3.0 + own) * delta_r,
-        along: (33.0 * square - 2.0 * own - 19.0 + (3.0 - 4.0 * own - 3.0 * square) * delta) / 9.0,
+        value: other * (other - own / 9.0 * (1.0 + 11.0 * own - (3.0 + own) * delta.value)),
+        radial: own * other / 9.0 * (3.0 + own) * delta.r,
+        along: (33.0 * square - 2.0 * own - 19.0 + along * delta.value) / 9.0,
+        radial2: own * other / 9.0 * (3.0 + own) * delta.rr,
+        mixed: along * delta.r / 9.0,
+        along2: (66.0 * own - 2.0 - (4.0 + 6.0 * own) * delta.value) / 9.0,
     }
 }
 
-/// `B`, `σ_ab`'s. `delta_r = R δ`.
-fn opposite_spin([u, v]: [f64; 2], zeta: f64, delta: f64, delta_r: f64) -> Coefficient {
+/// `B`, `σ_ab`'s.
+fn opposite_spin([u, v]: [f64; 2], zeta: f64, delta: Delta) -> Coefficient {
     Coefficient {
-        value: (1.0 + 47.0 * zeta * zeta + 28.0 * (u * v) * delta) / 36.0,
-        radial: 7.0 / 9.0 * (u * v) * delta_r,
-        along: zeta * (47.0 - 7.0 * delta) / 9.0,
+        value: (1.0 + 47.0 * zeta * zeta + 28.0 * (u * v) * delta.value) / 36.0,
+        radial: 7.0 / 9.0 * (u * v) * delta.r,
+        along: zeta * (47.0 - 7.0 * delta.value) / 9.0,
+        radial2: 7.0 / 9.0 * (u * v) * delta.rr,
+        mixed: -7.0 / 9.0 * zeta * delta.r,
+        along2: 2.0 * (47.0 - 7.0 * delta.value) / 9.0,
     }
+}
+
+/// `[A, B, C]` at the spin densities `rho` of sum `total`, fractions `[u, v]`.
+fn coefficients(rho: [f64; 2], total: f64, [u, v]: [f64; 2], delta: Delta) -> [Coefficient; 3] {
+    let c = like_spin(v, u, delta);
+    [
+        like_spin(u, v, delta),
+        opposite_spin([u, v], (rho[0] - rho[1]) / total, delta),
+        // Z changes sign under the exchange.
+        Coefficient {
+            along: -c.along,
+            mixed: -c.mixed,
+            ..c
+        },
+    ]
 }
 
 /// [`correlation`], spin-polarised, at a point [`super::Functional::eval_spin`]
@@ -230,14 +314,7 @@ pub(crate) fn correlation_spin(rho: [f64; 2], [aa, ab, bb]: [f64; 3]) -> XcSpin 
     if ex > 0.0 {
         let r3 = r * r * r;
         let w = LYP_A * LYP_B * (r3 * r * r) * ex * h;
-        let delta_r = -(delta - tau * tau) / 3.0;
-        let a = like_spin(u, v, delta, delta_r);
-        let c = like_spin(v, u, delta, delta_r);
-        let c = Coefficient {
-            along: -c.along,
-            ..c
-        };
-        let b = opposite_spin([u, v], (rho[0] - rho[1]) / total, delta, delta_r);
+        let [a, b, c] = coefficients(rho, total, [u, v], Delta::new(delta, tau));
         out.vsigma = [w * a.value, w * b.value, w * c.value];
         let sum = |f: &dyn Fn(Coefficient) -> f64| aa * f(a) + bb * f(c) + ab * f(b);
         out.e += w * sum(&|g| g.value);
@@ -251,6 +328,70 @@ pub(crate) fn correlation_spin(rho: [f64; 2], [aa, ab, bb]: [f64; 3]) -> XcSpin 
 }
 
 /// [`correlation_spin`] and its second partials.
-pub(crate) fn correlation_spin_d2(_rho: [f64; 2], _sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
-    unsupported("spin-polarised LYP correlation's second partials")
+pub(crate) fn correlation_spin_d2(rho: [f64; 2], sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
+    let total = rho[0] + rho[1];
+    let [u, v] = rho.map(|x| x / total);
+    let r = 1.0 / total.cbrt();
+    let h = 1.0 / (1.0 + LYP_D * r);
+    let tau = LYP_D * r * h;
+    let delta = LYP_C * r + tau;
+    let ex = (-LYP_C * r).exp();
+    let decay = 2f64.powf(11.0 / 3.0) * LYP_B * 0.3 * (3.0 * PI * PI).powf(2.0 / 3.0) * ex;
+    // x^{2/3} and x^{5/3} of each fraction, and P.
+    let [u23, v23] = [u, v].map(|x| x.cbrt() * x.cbrt());
+    let [u53, v53] = [u * u23, v * v23];
+    let p = u * u53 + v * v53;
+    // Z and Z² of u v P.
+    let uv = u * v;
+    let along = (v - u) * p + 8.0 / 3.0 * uv * (u53 - v53);
+    let along2 = -2.0 * p - 16.0 / 3.0 * ((u - v) * (u53 - v53)) + 40.0 / 9.0 * uv * (u23 + v23);
+    let level = (delta * (2.0 + delta) + tau * tau) / 9.0 * (uv * p);
+    let decaying = |x: f64, y: f64| level + (x + y) * (delta / 3.0) * along + x * y * along2;
+    // u v's sum for one channel twice, from its own fraction and the other's.
+    let twice = |own: f64, other: f64| {
+        -2.0 * other * (other * (1.0 - tau / 3.0) + own * tau * (2.0 - tau) / 9.0)
+    };
+    let across = 2.0 * uv * (1.0 + tau * (1.0 + tau) / 9.0) + (u - v) * (u - v) * tau / 3.0;
+    let local =
+        |plain: f64, x: f64, y: f64| -LYP_A * h * (4.0 * plain + decay * decaying(x, y)) / total;
+    let mut second = XcSpin2 {
+        v2rho2: [
+            local(twice(u, v), v, v),
+            local(across, v, -u),
+            local(twice(v, u), -u, -u),
+        ],
+        ..XcSpin2::default()
+    };
+    // As in `correlation_spin`: past E's underflow r⁵ E is no f64.
+    if ex > 0.0 {
+        let r3 = r * r * r;
+        // w / ρ.
+        let w = LYP_A * LYP_B * (r3 * r3 * r * r) * ex * h;
+        let scale = (delta - 5.0) / 3.0;
+        let d = Delta::new(delta, tau);
+        let [a, b, c] = coefficients(rho, total, [u, v], d);
+        let slope = |g: Coefficient, x: f64| w * (scale * g.value + g.radial + x * g.along);
+        second.v2rhosigma = [
+            slope(a, v),
+            slope(b, v),
+            slope(c, v),
+            slope(a, -u),
+            slope(b, -u),
+            slope(c, -u),
+        ];
+        let level = scale * (scale - 1.0) + d.r / 3.0;
+        let curve = |g: Coefficient, x: f64, y: f64| {
+            level * g.value
+                + (2.0 * scale - 1.0) * g.radial
+                + g.radial2
+                + (x + y) * ((scale - 1.0) * g.along + g.mixed)
+                + x * y * g.along2
+        };
+        let [aa, ab, bb] = sigma;
+        for (out, [x, y]) in second.v2rho2.iter_mut().zip([[v, v], [v, -u], [-u, -u]]) {
+            let sum = aa * curve(a, x, y) + bb * curve(c, x, y) + ab * curve(b, x, y);
+            *out += or_zero(w * r3 * sum);
+        }
+    }
+    (correlation_spin(rho, sigma), second)
 }
