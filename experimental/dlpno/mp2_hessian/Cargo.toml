@@ -1,0 +1,61 @@
+[package]
+name = "fb-dlpno-mp2-hessian"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Analytic nuclear Hessian of the closed-shell DLPNO-MP2 correlation energy on the host, checked against finite differences of its gradient: the DLPNO Hessian milestone's crate"
+
+[lib]
+name = "fb_dlpno_mp2_hessian"
+path = "src/lib.rs"
+
+# The whole milestone's dependency set, fixed here (#6091) so that no later
+# module touches this file or Cargo.lock. A binary under src/bin/ is found
+# by cargo and needs no entry.
+[dependencies]
+# Each module's preconditions, written with fb-core's value checks.
+contracts = "0.6.11"
+# The energy: every stage forwards, its thresholds, its molecules and
+# goldens, and the dense linear algebra (`fb_dlpno_mp2::linalg`) every
+# module here uses.
+fb-dlpno-mp2 = { path = "../mp2" }
+# The frozen energy and its reverse pass, which this crate differentiates:
+# every module's tangent is of a function of this one's or of ../mp2's.
+fb-dlpno-mp2-gradient = { path = "../mp2_gradient" }
+# The fitted J and K and their derivative matrices (`jk`, `jk_derivative`),
+# the three-centre and two-electron first and second derivatives, the
+# coupled-perturbed solver (`cphf`) and the DF-RHF Hessian the frequencies
+# add (`rhf_hessian`).
+fb-host-scf = { path = "../../host_scf" }
+# The tree's device-free crates: the molecule and its shells, the errors,
+# value checks and packed indices, the host S, T, V, dipoles and metric with
+# their first and second nuclear derivatives, and the .npy reader.
+# None links wwr or a kernel library.
+fb-basis = { path = "../../../basis" }
+fb-core = { path = "../../../core/host" }
+fb-integrals-host = { path = "../../../integrals/host" }
+fb-io = { path = "../../../io" }
+# A decomposition or a solve `fb_dlpno_mp2::linalg` does not wrap; no
+# default features, as ../mp2 takes it.
+faer = { version = "0.24", default-features = false, features = ["std"] }
+# Every module's parallel loops (pairs, aux shells, atoms), on the
+# caller's pool.
+rayon = "1.12"
+# harness: the canonical Hessian goldens, each float read back to the bit
+# Python wrote.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Seeded random inputs and directions, in the tests and the library.
+rand = { version = "0.10", default-features = false }
+rand_xorshift = "0.5"
+
+[dev-dependencies]
+# A property test's runner, as in ../mp2_gradient.
+proptest = "1"
+
+# The end-to-end cases run whole gradients and finite differences of them.
+[profile.test]
+opt-level = 3
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../../vendor/contracts" }

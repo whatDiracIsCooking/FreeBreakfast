@@ -10,7 +10,9 @@ which of its modules the next prototypes take unchanged. `mp2_gradient/`
 is that energy's analytic nuclear gradient (`fb-dlpno-mp2-gradient`, "The
 gradient" below), complete and closed out (#5766): within 2e-10 Eh/bohr of
 a finite difference at zero thresholds and at the defaults, at about five
-times one energy's cost. `ccsd/` is the closed-shell DLPNO-CCSD energy
+times one energy's cost. `mp2_hessian/` is the same energy's analytic nuclear
+Hessian (`fb-dlpno-mp2-hessian`, "The Hessian" below), in progress
+(milestone 120). `ccsd/` is the closed-shell DLPNO-CCSD energy
 over the same machinery (`fb-dlpno-ccsd`, "What CCSD adds" below), complete and closed out (#5744):
 zero thresholds equal canonical DF-CCSD, the defaults recover 99.88% of it on
 butane and 99.85% on octane, and its README has the threshold sweeps, the
@@ -372,6 +374,226 @@ holds the sum of both orders off the diagonal.
   the DLPNO surface steps when a map, a pair, a count or a rank changes:
   a finite difference is taken of the frozen energy, not of
   `dlpno_mp2`'s.
+
+## The Hessian
+
+`mp2_hessian/` (milestone 120, `fb-dlpno-mp2-hessian`) is the analytic
+nuclear Hessian of the DLPNO-MP2 correlation energy: "The gradient"
+differentiated once more, forwards, along one nuclear direction v at a
+time. The notation is that section's. Beside it, `X^v` is X's derivative
+along v, in X's own layout, and `X^(x)`, `X^(xy)` are an integral's
+derivatives at fixed coefficients. Every equation below is held by the
+module that implements it; one found wrong is corrected here.
+
+### What is differentiated twice
+
+The same frozen energy, `E_iterated + ΔE_PNO`: `H v` is the derivative
+along v of `gradient::frozen_gradient`, with every map, pair, partner list,
+PNO count, `s_cut` rank and the dipoles' origin held at the reference
+geometry, while the SCF, the LMOs, the PAOs, the PNOs and the amplitudes
+follow. `ΔE_DIP` and the SCF energy are left out, as the gradient leaves
+them out; only the frequencies add the DF-RHF Hessian.
+
+### Forward over reverse
+
+The gradient is a forward pass, a reverse pass and one contraction. Every
+forward stage gets a tangent, every adjoint gets a tangent, and `H v` is
+the contraction differentiated once:
+
+    (H v)_x = Σ_X [ ⟨X̄^v, X^(x)⟩ + Σ_y ⟨X̄, X^(xy)⟩ v_y ]     X = S, M^k, (μν|K), V
+            + ⟨F̄^v, F^(x)[D]⟩ + ⟨F̄, G^(x)[D^v]⟩ + Σ_y ⟨F̄, F^(xy)[D]⟩ v_y
+            + ⟨(C W̄ Cᵀ)^v, S^(x)⟩ + Σ_y ⟨C W̄ Cᵀ, S^(xy)⟩ v_y,
+
+`F̄` and `W̄` the relaxed ones of "The SCF", D the SCF's density. The terms
+in `X^(xy)` are one matrix, the same for every direction. No second-order
+quantity (`U^{xy}`, `T^{xy}`) appears. H is symmetric though the form is
+not: the asymmetry of the assembled matrix is a check on every term in it.
+
+### The frames
+
+Each kept space is an orthonormal basis of a span, and the energy does not
+depend on which one, **provided the Fock block over it is carried whole**
+(`φ = T_Dᵀ F̃ T_D`, `f = dᵀ φ d`) and K and the overlaps turn with it. So
+the derivative may be taken in any basis that moves smoothly and is the
+forward code's at the reference. The one used moves only by its turn into
+the dropped space, and has no rotation within the kept one:
+
+- a domain, `S̃_D = V s Vᵀ`, k kept, x dropped, `T_D = V_k R`:
+
+      η_xk = (V_xᵀ S̃_D^v V_k)_xk / (s_k − s_x),
+      T_D^v = −½ T_D (T_Dᵀ S̃_D^v T_D) + V_x η R,
+      φ^v = T_D^vᵀ F̃_D T_D + T_Dᵀ F̃_D^v T_D + T_Dᵀ F̃_D T_D^v;
+
+  its first term keeps `T_Dᵀ S̃_D T_D = 1`;
+- a pair's PNOs, `d = U W`, X the dropped eigenvectors of the pair density
+  D^ij:
+
+      θ_xa = (Xᵀ D^{ij,v} U)_xa / (n_a − n_x),   d^v = X θ W,
+      f^v = d^vᵀ φ d + dᵀ φ^v d + dᵀ φ d^v;
+
+- the occupied orbitals, core and valence apart: `U^v = −½ Cᵀ S^v C` inside
+  each.
+
+**Which denominators this leaves out.** `1/(ε_a − ε_b)` and `1/(e_a − e_b)`
+come only from asking a Fock block to stay diagonal, `1/(n_a − n_b)` and
+`1/(s_a − s_b)` only from asking each kept, or each dropped, vector to stay
+an eigenvector. Neither is asked, so none appears, and an exact degeneracy
+inside a set is no special case. The price is that `φ^v` and `f^v` are whole
+matrices, and that every ε and e the gradient reads off a diagonal is
+differentiated as `φ` or `f`. The denominators left are `n_a − n_x` and
+`s_k − s_x` across a cut, the amplitudes' `Δ_ab`, and the SCF's
+`ε_a − ε_i` and `ε_c − ε_i`.
+
+A check therefore compares what the frame drops out of: `T_D T_Dᵀ`,
+`T_D φ T_Dᵀ`, `d dᵀ`, `d f dᵀ`, `Q T^ij Qᵀ`, and the pair stage's outputs,
+which are adjoints of frame-free inputs.
+
+### The forward tangents
+
+**The orbitals** (`orbital_response`), `C^v = C U^v`, with
+`Ŝ = Cᵀ S^v C` and `F̂ = Cᵀ (F^(v)[D] + G[D^v]) C`, a virtual, i and j
+occupied, c core:
+
+    F̂_ai + (ε_a − ε_i) U_ai − ε_i Ŝ_ai = 0,   U_ia = −U_ai − Ŝ_ai,
+    D^v = δD(U_ai) − 2 C_occ Ŝ_occ C_occᵀ,   F_ao^v = F^(v)[D] + G[D^v],
+
+the coupled-perturbed equations, since `D^v` holds `U_ai`. Then in closed
+form, i a valence orbital here, `U_ci = (F̂_ci − ε_i Ŝ_ci) / (ε_i − ε_c)`
+and `U_ic = −U_ci − Ŝ_ci`. The Fock matrix over the moving orbitals,
+`F̂ + U^vᵀ ε + ε U^v`, has whole core-core, valence-valence and
+virtual-virtual blocks, and zero ones between them.
+
+**The LMOs** (`localize`). At fixed rotation U the condition moves by
+`4 Q^v`; the turn κ that restores it is `H κ = −4 Q^v`, H the Boys Hessian,
+and
+
+    C_loc^v = C_val^v U + C_loc A(κ),   A_ji = κ_ij = −A_ij, i < j;
+
+`F_ij^v` and the LMO dipoles' `D^{x,v}` are the product rule.
+
+**The PAOs** (`projector`): `P₀^v = −(C^v Cᵀ S + C C^vᵀ S + C Cᵀ S^v)`, C
+the occupied orbitals, and, a column at a time with `q_μ = N_μ p₀_μ^v`,
+`p_μ^v = q_μ − (p_μᵀ S q_μ + ½ p_μᵀ S^v p_μ) p_μ`; `S̃^v` and `F̃^v` are the
+product rule.
+
+**The slabs** (`transform`) are linear in each of `(μν|K)`, `C_loc` and
+`P̃`: three transformations over the frozen maps, one argument replaced in
+each. An element outside a map has no first-order value either.
+
+**The fit** (`local_fit`), `X_i = V⁻¹ B^iᵀ`:
+
+    K^v = B^{i,v} X_j + X_iᵀ B^{j,v}ᵀ − X_iᵀ V^v X_j.
+
+**The pair density** (`pno`), at `k = T_Dᵀ K T_D`:
+
+    T^v = −[k^v + φ^v T + T φ^v − (F_ii^v + F_jj^v) T] / Δ,
+
+and `D^{ij,v}` from it by the product rule. `ΔE_PNO`'s derivative needs no
+`T^v`: it is the partials of "The amplitudes" paired with the inputs'
+tangents.
+
+**The iterated amplitudes** (`amplitudes`). Write the residual equations as
+`R(T) = K + L T = 0`, L linear. Then
+
+    L T^v = −(K^v + L^v T),
+
+`L^v` through every coefficient: `f^v` whole, `F_ij^v` with its diagonal,
+and `S^v` on both sides of a partner's amplitudes.
+
+### The reverse tangents
+
+Each is the product rule over its adjoint's closed form; what is more than
+that:
+
+- **The partials** (`partials`): `K̄^v = 2 T̃^v`, `f̄^v = D[T]^v`, and the
+  partner terms of `S̄` and `F̄_ij` with each factor moved in turn.
+- **The PNO chain** (`pno_adjoint`). `d̄ += 2 φ d f̄` and `φ̄ += d f̄ dᵀ` are
+  differentiated with `φ^v` whole. The division by Δ is an equation in φ,
+  `φ λ + λ φ − (F_ii + F_jj) λ = T̄`, so
+
+      λ^v = [T̄^v − φ^v λ − λ φ^v + (F_ii^v + F_jj^v) λ] / Δ.
+
+- **The PNO space** (`subspace`): `D̄ = sym(X Y Uᵀ)`, where Y solves the
+  Sylvester equation `Y N_k − N_x Y = Xᵀ d̄ Wᵀ`, `N_k = Uᵀ D^ij U` and
+  `N_x = Xᵀ D^ij X`. In the frame above `U^v = X θ`, `X^v = −U θᵀ` and
+  `W^v = 0`, so
+
+      Y^v N_k − N_x Y^v = Xᵀ d̄^v Wᵀ − θ Uᵀ d̄ Wᵀ − Y N_k^v + N_x^v Y,
+      N_k^v = Uᵀ D^{ij,v} U,   N_x^v = Xᵀ D^{ij,v} X,
+      D̄^v = sym(X Y^v Uᵀ + X^v Y Uᵀ + X Y U^vᵀ),
+
+  divided by the same `n_a − n_x`.
+- **The domain** (`domain_adjoint`), with `M = T̄_D + 2 F̃_D T_D φ̄`: the
+  same, the bracket `V_xᵀ M Rᵀ / (s_k − s_x)` the solution of a Sylvester
+  equation in the kept and dropped blocks of `S̃_D`, `V_k^v = V_x η`,
+  `V_x^v = −V_k ηᵀ` and `R^v = −½ R (T_Dᵀ S̃_D^v T_D)`.
+- **The fit** (`local_fit`), through `X_i^v = V⁻¹ (B^{i,v}ᵀ − V^v X_i)`.
+- **The localization** (`localize_adjoint`), whose one solve is
+  differentiated:
+
+      H z^v = −(Λ_ji − Λ_ij)^v − H^v z.
+
+  `H z` is quadratic in the LMO dipoles, so `H^v z` is a polarization of the
+  Boys Hessian-vector product, not a third derivative written by hand.
+- **The SCF** (`relax`). `A^v = U^vᵀ A + Cᵀ C̄^v` takes the whole `U^v`, the
+  virtual columns' `U_ab = −½ Ŝ_ab` too. Every `ε_p` of "The SCF" is a block
+  of the first-order Fock matrix: the core-valence multipliers obey
+  `F_cc z − z F_vv = A_cv − A_vcᵀ` and are differentiated and divided by the
+  same `ε_c − ε_i`, and the z-vector equation gives
+
+      H z^v = Y^v − H^v z,
+
+  `H^v z` holding the blocks' change, G over the moving orbitals and G's own
+  geometry derivative `G^(v)`, as `Y^v` does.
+
+### The solves of one direction
+
+Five, each with an operator the gradient's code already solves with; only
+the right-hand sides are new:
+
+| Solve | For | Operator |
+|---|---|---|
+| the coupled-perturbed equations | `U^v` | `host_scf`'s `cphf` |
+| the Boys response | the LMOs' turn κ | `boys::solve` |
+| the first-order residual equations | `T^v` | `mp2`'s `residual::solve`, `f_cut = 0` |
+| the first-order Boys multipliers | the localization's `z^v` | `boys::solve` |
+| the first-order orbital multipliers | the SCF's `z^v` | `host_scf`'s `cphf` |
+
+The two multipliers' solves can be spared when every direction's `U^v` and κ
+are at hand: what is linear in `z^y` sums to `⟨z^y, B^x⟩`, `B^x` the
+coupled-perturbed right-hand side, and `z^y = H⁻¹ r^y`, so it is
+`⟨r^y, U^x⟩`. That is `interchange`, the 2n+1 form of
+`docs/mp2_hessian.md`, for the whole matrix.
+
+### What drops
+
+- **The amplitudes' multiplier.** `R(T) = 0` holds at every displaced point,
+  so the Hylleraas functional is stationary all along the path and the
+  gradient's expression, with no multiplier in it, is what is
+  differentiated. `T^v` enters the adjoints' tangents; no adjoint of T is
+  ever formed.
+- **The antisymmetric part of `dᵀ d̄`**, and of a domain's `T_Dᵀ M`. After
+  the `f̄` step each is zero at every point of the path, so its derivative is
+  too: nothing answers to a rotation of the kept space. It is computed and
+  checked, not used.
+- **Every term in a condition that holds at each displaced point**: `R = 0`,
+  `Q_ij = 0`, `F_ai = 0` and `F_ci = 0`. The gradient's formulas drop them,
+  and the derivative of such a term is zero as well, not only its value.
+
+### The hazards
+
+- **A cut's gap enters squared.** θ carries `1/(n_a − n_x)` and `Y^v`
+  divides by it again: `1/(n_a − n_x)²`, and `1/(s_k − s_x)²` in a domain.
+  "The gradient" meets gaps of 2.5e-10 at the defaults on butane. The errors
+  are the gradient's: a gap at rounding is an error, not a number.
+- **The differenced reference feels the gap too**, truncation at a wide step
+  and rounding at a narrow one. Measured while planning, at the defaults:
+  the four-point Hessian of the water dimer is symmetric to 3.6e-7
+  hartree/bohr² at 5e-3 bohr and to 5.4e-10 at 1e-3 (#6093), and butane's
+  two-point one to 3.3e-8 at 1e-3 and only 6.2e-8 at 5e-4 (#6117). 1e-3 is
+  the step.
+- **It is the frozen energy's Hessian.** Between two geometries whose maps,
+  counts or ranks differ the DLPNO surface steps, and no Hessian sees that.
 
 ## PNO → TNO → QNO
 
