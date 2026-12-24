@@ -1,0 +1,834 @@
+{
+ "program": "OpenMolcas",
+ "version": "v26.10",
+ "commit": "32a60dfd712fb951e66e775fd4a515b5b65a5ac3",
+ "build": "from source, tag v26.10; conda-forge gcc/gfortran 16.2.0; LINALG=Internal (reference LAPACK 04b044e0), OPENMP=OFF, MPI=OFF, HDF5=ON, CMAKE_BUILD_TYPE=Release",
+ "run": "pymolcas <name>.input, MOLCAS_NPROCS=1, OMP_NUM_THREADS=2, MOLCAS_MEM=2000",
+ "units": "hartree",
+ "references": {
+  "nh3_str2_ras121": {
+   "input": "nh3_str2_ras121.input",
+   "geometry": "tools/emit/rasscf_reference.py's STRETCHED_AMMONIA",
+   "prototype": "nh3_str2_631g_ras121",
+   "charge": 0,
+   "multiplicity": 1,
+   "ras": [
+    1,
+    2,
+    1
+   ],
+   "max_holes": 1,
+   "max_electrons": 1,
+   "weights": [
+    1.0
+   ],
+   "inactive": 3,
+   "scf": "rhf",
+   "scf_energy": -55.9185379358,
+   "rasscf_energies": [
+    -56.03340302
+   ],
+   "rasscf_average": -56.03340302,
+   "rasscf_iterations": 73,
+   "natural_occupations": [
+    [
+     1.884241,
+     1.75282,
+     0.248384,
+     0.114555
+    ]
+   ],
+   "subspace_occupations": [
+    1.5435,
+    1.7528,
+    0.2524,
+    0.4512
+   ],
+   "active_subspaces": [
+    "RAS1",
+    "RAS2",
+    "RAS2",
+    "RAS3"
+   ],
+   "active_start_orbitals": {
+    "RAS1": [
+     4
+    ],
+    "RAS2": [
+     5,
+     6
+    ],
+    "RAS3": [
+     7
+    ]
+   }
+  },
+  "nh3_str2_ras121_sa2": {
+   "input": "nh3_str2_ras121_sa2.input",
+   "geometry": "tools/emit/rasscf_reference.py's STRETCHED_AMMONIA",
+   "prototype": "nh3_str2_631g_ras121_sa2",
+   "charge": 0,
+   "multiplicity": 1,
+   "ras": [
+    1,
+    2,
+    1
+   ],
+   "max_holes": 1,
+   "max_electrons": 1,
+   "weights": [
+    0.5,
+    0.5
+   ],
+   "inactive": 3,
+   "scf": "rhf",
+   "scf_energy": -55.9185379358,
+   "rasscf_energies": [
+    -56.0013613,
+    -55.86092315
+   ],
+   "rasscf_average": -55.931142225,
+   "rasscf_iterations": 131,
+   "natural_occupations": [
+    [
+     1.739267,
+     0.260921,
+     1.955368,
+     0.044444
+    ],
+    [
+     1.994685,
+     0.702859,
+     1.294906,
+     0.00755
+    ]
+   ],
+   "subspace_occupations": [
+    1.6209,
+    0.7346,
+    1.4253,
+    0.2191
+   ],
+   "active_subspaces": [
+    "RAS1",
+    "RAS2",
+    "RAS2",
+    "RAS3"
+   ],
+   "active_start_orbitals": {
+    "RAS1": [
+     4
+    ],
+    "RAS2": [
+     5,
+     6
+    ],
+    "RAS3": [
+     7
+    ]
+   }
+  },
+  "nh3_cation_ras112": {
+   "input": "nh3_cation_ras112.input",
+   "geometry": "tools/emit/rasscf_reference.py's AMMONIA",
+   "prototype": "nh3_cation_631g_ras112",
+   "charge": 1,
+   "multiplicity": 2,
+   "ras": [
+    1,
+    1,
+    2
+   ],
+   "max_holes": 1,
+   "max_electrons": 1,
+   "weights": [
+    1.0
+   ],
+   "inactive": 3,
+   "scf": "uhf",
+   "scf_energy": -55.8016527106,
+   "rohf_energy": -55.79949103,
+   "rasscf_energies": [
+    -55.82959241
+   ],
+   "rasscf_average": -55.82959241,
+   "rasscf_iterations": 94,
+   "natural_occupations": [
+    [
+     1.964763,
+     0.997868,
+     0.035075,
+     0.002294
+    ]
+   ],
+   "subspace_occupations": [
+    1.7562,
+    0.9884,
+    0.2462,
+    0.0092
+   ],
+   "active_subspaces": [
+    "RAS1",
+    "RAS2",
+    "RAS3",
+    "RAS3"
+   ],
+   "active_start_orbitals": {
+    "RAS1": [
+     4
+    ],
+    "RAS2": [
+     5
+    ],
+    "RAS3": [
+     6,
+     7
+    ]
+   }
+  },
+  "nh3_str2_cas44_ras": {
+   "input": "nh3_str2_cas44_ras.input",
+   "geometry": "tools/emit/rasscf_reference.py's STRETCHED_AMMONIA",
+   "charge": 0,
+   "multiplicity": 1,
+   "ras": [
+    0,
+    4,
+    0
+   ],
+   "max_holes": 0,
+   "max_electrons": 0,
+   "weights": [
+    1.0
+   ],
+   "inactive": 3,
+   "scf": "rhf",
+   "scf_energy": -55.9185379358,
+   "rasscf_energies": [
+    -56.03444981
+   ],
+   "rasscf_average": -56.03444981,
+   "rasscf_iterations": 20,
+   "natural_occupations": [
+    [
+     1.884285,
+     1.75799,
+     0.24333,
+     0.114396
+    ]
+   ],
+   "subspace_occupations": [
+    1.8843,
+    1.758,
+    0.2433,
+    0.1144
+   ],
+   "active_subspaces": [
+    "RAS2",
+    "RAS2",
+    "RAS2",
+    "RAS2"
+   ],
+   "active_start_orbitals": {
+    "RAS1": [],
+    "RAS2": [
+     4,
+     5,
+     6,
+     7
+    ],
+    "RAS3": []
+   }
+  },
+  "nh3_str2_cas44": {
+   "input": "nh3_str2_cas44.input",
+   "geometry": "tools/emit/rasscf_reference.py's STRETCHED_AMMONIA",
+   "charge": 0,
+   "multiplicity": 1,
+   "ras": [
+    0,
+    4,
+    0
+   ],
+   "weights": [
+    1.0
+   ],
+   "inactive": 3,
+   "scf": "rhf",
+   "scf_energy": -55.9185379358,
+   "rasscf_energies": [
+    -56.03444981
+   ],
+   "rasscf_average": -56.03444981,
+   "rasscf_iterations": 20,
+   "natural_occupations": [
+    [
+     1.884285,
+     1.75799,
+     0.24333,
+     0.114396
+    ]
+   ],
+   "subspace_occupations": [
+    1.8843,
+    1.758,
+    0.2433,
+    0.1144
+   ],
+   "active_subspaces": [
+    "RAS2",
+    "RAS2",
+    "RAS2",
+    "RAS2"
+   ],
+   "active_start_orbitals": {
+    "RAS1": [],
+    "RAS2": [
+     4,
+     5,
+     6,
+     7
+    ],
+    "RAS3": []
+   }
+  },
+  "nh3_str2_cas44_sa2": {
+   "input": "nh3_str2_cas44_sa2.input",
+   "geometry": "tools/emit/rasscf_reference.py's STRETCHED_AMMONIA",
+   "charge": 0,
+   "multiplicity": 1,
+   "ras": [
+    0,
+    4,
+    0
+   ],
+   "weights": [
+    0.5,
+    0.5
+   ],
+   "inactive": 3,
+   "scf": "rhf",
+   "scf_energy": -55.9185379358,
+   "rasscf_energies": [
+    -56.01587838,
+    -55.84966405
+   ],
+   "rasscf_average": -55.932771215,
+   "rasscf_iterations": 29,
+   "natural_occupations": [
+    [
+     1.903514,
+     1.730703,
+     0.269555,
+     0.096228
+    ],
+    [
+     1.293083,
+     1.955185,
+     0.711489,
+     0.040243
+    ]
+   ],
+   "subspace_occupations": [
+    1.4579,
+    1.7859,
+    0.6813,
+    0.075
+   ],
+   "active_subspaces": [
+    "RAS2",
+    "RAS2",
+    "RAS2",
+    "RAS2"
+   ],
+   "active_start_orbitals": {
+    "RAS1": [],
+    "RAS2": [
+     4,
+     5,
+     6,
+     7
+    ],
+    "RAS3": []
+   }
+  },
+  "nh3_cation_cas34": {
+   "input": "nh3_cation_cas34.input",
+   "geometry": "tools/emit/rasscf_reference.py's AMMONIA",
+   "charge": 1,
+   "multiplicity": 2,
+   "ras": [
+    0,
+    4,
+    0
+   ],
+   "weights": [
+    1.0
+   ],
+   "inactive": 3,
+   "scf": "uhf",
+   "scf_energy": -55.8016527106,
+   "rohf_energy": -55.79949103,
+   "rasscf_energies": [
+    -55.83099288
+   ],
+   "rasscf_average": -55.83099288,
+   "rasscf_iterations": 21,
+   "natural_occupations": [
+    [
+     1.964045,
+     0.997252,
+     0.035555,
+     0.003148
+    ]
+   ],
+   "subspace_occupations": [
+    1.964,
+    0.9973,
+    0.0356,
+    0.0031
+   ],
+   "active_subspaces": [
+    "RAS2",
+    "RAS2",
+    "RAS2",
+    "RAS2"
+   ],
+   "active_start_orbitals": {
+    "RAS1": [],
+    "RAS2": [
+     4,
+     5,
+     6,
+     7
+    ],
+    "RAS3": []
+   }
+  }
+ },
+ "cases": {
+  "nh3_str2_ras121_ipea0": {
+   "reference": "nh3_str2_ras121",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 8,
+   "states": [
+    {
+     "reference_energy": -56.033403019,
+     "e2_non_variational": -0.0813051374,
+     "shift_correction": 0.0,
+     "e2_variational": -0.0813051374,
+     "total_energy": -56.1147081564,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.96399,
+     "class_contributions_1e-6": {
+      "VJTU": -0.000733,
+      "VJTI": -0.001844,
+      "ATVX": -0.005665,
+      "AIVX": -0.02152,
+      "VJAI": -0.002148,
+      "BVAT": -0.00395,
+      "BJAT": -0.017195,
+      "BJAI": -0.02825
+     }
+    }
+   ],
+   "energies": [
+    -56.11470816
+   ]
+  },
+  "nh3_str2_ras121_ipea0_shift": {
+   "reference": "nh3_str2_ras121",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.2,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 8,
+   "states": [
+    {
+     "reference_energy": -56.033403019,
+     "e2_non_variational": -0.0746530849,
+     "shift_correction": -0.0059611511,
+     "e2_variational": -0.080614236,
+     "total_energy": -56.114017255,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.97106,
+     "class_contributions_1e-6": {
+      "VJTU": -0.000589,
+      "VJTI": -0.001628,
+      "ATVX": -0.004972,
+      "AIVX": -0.019088,
+      "VJAI": -0.002028,
+      "BVAT": -0.003674,
+      "BJAT": -0.016142,
+      "BJAI": -0.026531
+     }
+    }
+   ],
+   "energies": [
+    -56.11401726
+   ]
+  },
+  "nh3_str2_ras121_ipea0_imag": {
+   "reference": "nh3_str2_ras121",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.2,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 8,
+   "states": [
+    {
+     "reference_energy": -56.033403019,
+     "e2_non_variational": -0.080419781,
+     "shift_correction": -0.0008428912,
+     "e2_variational": -0.0812626723,
+     "total_energy": -56.1146656913,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.96554,
+     "class_contributions_1e-6": {
+      "VJTU": -0.000687,
+      "VJTI": -0.001806,
+      "ATVX": -0.005549,
+      "AIVX": -0.021067,
+      "VJAI": -0.002142,
+      "BVAT": -0.003927,
+      "BJAT": -0.017122,
+      "BJAI": -0.028119
+     }
+    }
+   ],
+   "energies": [
+    -56.11466569
+   ]
+  },
+  "nh3_str2_ras121_ipea025": {
+   "reference": "nh3_str2_ras121",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.25,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 8,
+   "states": [
+    {
+     "reference_energy": -56.033403019,
+     "e2_non_variational": -0.0783942275,
+     "shift_correction": 0.0,
+     "e2_variational": -0.0783942275,
+     "total_energy": -56.1117972465,
+     "residual_norm": 0.0,
+     "reference_weight": 0.96799,
+     "class_contributions_1e-6": {
+      "VJTU": -0.000615,
+      "VJTI": -0.001716,
+      "ATVX": -0.005173,
+      "AIVX": -0.01996,
+      "VJAI": -0.00213,
+      "BVAT": -0.00378,
+      "BJAT": -0.016772,
+      "BJAI": -0.028248
+     }
+    }
+   ],
+   "energies": [
+    -56.11179725
+   ]
+  },
+  "nh3_str2_ras121_ipea0_fc": {
+   "reference": "nh3_str2_ras121",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 1,
+   "inactive": 2,
+   "active": 4,
+   "secondary": 8,
+   "states": [
+    {
+     "reference_energy": -56.033403019,
+     "e2_non_variational": -0.0802443016,
+     "shift_correction": 0.0,
+     "e2_variational": -0.0802443016,
+     "total_energy": -56.1136473206,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.96404,
+     "class_contributions_1e-6": {
+      "VJTU": -0.000728,
+      "VJTI": -0.001786,
+      "ATVX": -0.005665,
+      "AIVX": -0.021433,
+      "VJAI": -0.001875,
+      "BVAT": -0.00395,
+      "BJAT": -0.017069,
+      "BJAI": -0.027738
+     }
+    }
+   ],
+   "energies": [
+    -56.11364732
+   ]
+  },
+  "nh3_str2_ras121_sa2_xms_ipea0": {
+   "reference": "nh3_str2_ras121_sa2",
+   "type": "XMS-CASPT2",
+   "fock_operator": "state-average",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 8,
+   "states": [
+    {
+     "reference_energy": -56.001361301,
+     "e2_non_variational": -0.1193554381,
+     "shift_correction": 0.0,
+     "e2_variational": -0.1193554381,
+     "total_energy": -56.1207167392,
+     "residual_norm": 0.0,
+     "reference_weight": 0.92655,
+     "class_contributions_1e-6": {
+      "VJTU": -0.018249,
+      "VJTI": -0.006125,
+      "ATVX": -0.010542,
+      "AIVX": -0.02441,
+      "VJAI": -0.007255,
+      "BVAT": -0.008443,
+      "BJAT": -0.021087,
+      "BJAI": -0.023245
+     }
+    },
+    {
+     "reference_energy": -55.8609231484,
+     "e2_non_variational": -0.1192105757,
+     "shift_correction": 0.0,
+     "e2_variational": -0.1192105757,
+     "total_energy": -55.980133724,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.9152,
+     "class_contributions_1e-6": {
+      "VJTU": -0.018835,
+      "VJTI": -0.006948,
+      "ATVX": -0.010828,
+      "AIVX": -0.019672,
+      "VJAI": -0.007808,
+      "BVAT": -0.008914,
+      "BJAT": -0.022972,
+      "BJAI": -0.023234
+     }
+    }
+   ],
+   "f_model_space": [
+    [
+     -35.7890469,
+     -0.06936008
+    ],
+    [
+     -0.06936008,
+     -35.61211107
+    ]
+   ],
+   "u_xms_rotation": [
+    [
+     0.94524282,
+     -0.32636792
+    ],
+    [
+     0.32636792,
+     0.94524282
+    ]
+   ],
+   "h_eff": [
+    [
+     -56.10575783,
+     0.02800692
+    ],
+    [
+     0.02800692,
+     -55.99509264
+    ]
+   ],
+   "energies": [
+    -56.11244203,
+    -55.98840843
+   ],
+   "h_eff_eigenvectors_rotated_basis": [
+    [
+     0.97268172,
+     0.23214279
+    ],
+    [
+     -0.23214279,
+     0.97268172
+    ]
+   ],
+   "h_eff_eigenvectors_input_states": [
+    [
+     0.99518437,
+     -0.0980208
+    ],
+    [
+     0.0980208,
+     0.99518437
+    ]
+   ]
+  },
+  "nh3_cation_ras112_ipea0": {
+   "reference": "nh3_cation_ras112",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 8,
+   "states": [
+    {
+     "reference_energy": -55.8295924076,
+     "e2_non_variational": -0.0779912177,
+     "shift_correction": 0.0,
+     "e2_variational": -0.0779912177,
+     "total_energy": -55.9075836253,
+     "residual_norm": 0.0,
+     "reference_weight": 0.96962,
+     "class_contributions_1e-6": {
+      "VJTU": -0.000831,
+      "VJTI": -0.001175,
+      "ATVX": -0.001572,
+      "AIVX": -0.028921,
+      "VJAI": -0.00246,
+      "BVAT": -0.002331,
+      "BJAT": -0.007111,
+      "BJAI": -0.03359
+     }
+    }
+   ],
+   "energies": [
+    -55.90758363
+   ]
+  },
+  "nh3_str2_cas44_ras_ipea0": {
+   "reference": "nh3_str2_cas44_ras",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 8,
+   "states": [
+    {
+     "reference_energy": -56.0344498124,
+     "e2_non_variational": -0.0748204798,
+     "shift_correction": 0.0,
+     "e2_variational": -0.0748204798,
+     "total_energy": -56.1092702922,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.97187,
+     "class_contributions_1e-6": {
+      "VJTU": -0.00047,
+      "VJTI": -0.001625,
+      "ATVX": -0.0043,
+      "AIVX": -0.017892,
+      "VJAI": -0.002128,
+      "BVAT": -0.003642,
+      "BJAT": -0.016493,
+      "BJAI": -0.02827
+     }
+    }
+   ],
+   "energies": [
+    -56.10927029
+   ]
+  },
+  "nh3_str2_cas44_ipea0": {
+   "reference": "nh3_str2_cas44",
+   "type": "SS-CASPT2",
+   "fock_operator": "state-specific",
+   "ipea": 0.0,
+   "real_shift": 0.0,
+   "imaginary_shift": 0.0,
+   "frozen": 0,
+   "inactive": 3,
+   "active": 4,
+   "secondary": 8,
+   "states": [
+    {
+     "reference_energy": -56.0344498124,
+     "e2_non_variational": -0.0748204798,
+     "shift_correction": 0.0,
+     "e2_variational": -0.0748204798,
+     "total_energy": -56.1092702922,
+     "residual_norm": 1e-10,
+     "reference_weight": 0.97187,
+     "class_contributions_1e-6": {
+      "VJTU": -0.00047,
+      "VJTI": -0.001625,
+      "ATVX": -0.0043,
+      "AIVX": -0.017892,
+      "VJAI": -0.002128,
+      "BVAT": -0.003642,
+      "BJAT": -0.016493,
+      "BJAI": -0.02827
+     }
+    }
+   ],
+   "energies": [
+    -56.10927029
+   ]
+  }
+ },
+ "checks": {
+  "nh3_str2_ras121_binds": {
+   "control": "nh3_str2_cas44",
+   "rasscf_minus_casscf": 0.00104679,
+   "bar": 1e-05,
+   "passes": true
+  },
+  "nh3_str2_ras121_sa2_binds": {
+   "control": "nh3_str2_cas44_sa2",
+   "rasscf_minus_casscf": 0.00162899,
+   "bar": 1e-05,
+   "passes": true
+  },
+  "nh3_cation_ras112_binds": {
+   "control": "nh3_cation_cas34",
+   "rasscf_minus_casscf": 0.00140047,
+   "bar": 1e-05,
+   "passes": true
+  },
+  "control_e2": {
+   "cases": [
+    "nh3_str2_cas44_ras_ipea0",
+    "nh3_str2_cas44_ipea0"
+   ],
+   "difference": 0.0,
+   "bar": 1e-09,
+   "passes": true
+  }
+ }
+}

@@ -13,7 +13,12 @@
 //! quasi-canonical active basis, the reference's `_ipea` frame, f_tu
 //! diagonal (the state's Fock, or ethylene's average, whose rotated
 //! states' f_tu the generator records diagonal there too), at OpenMolcas's
-//! cut (`docs/caspt2.md`, "IPEA").
+//! cut (`docs/caspt2.md`, "IPEA"). And the RAS rows' IPEA case,
+//! `ras_energies.json`'s `nh3_str2_ras121_ipea025`, over the RAS goldens'
+//! `nh3_str2_631g_ras121` in OpenMolcas's frame, its active orbitals
+//! quasi-canonical within each RAS subspace (`nh3_str2_ras121_ipea`), at
+//! the same bar; its IPEA-0 cases are `fb-steps`'
+//! `caspt2_outside_ras_device.rs`, through the step.
 //!
 //! **The bar, by analysis, one run: 2e-4 hartree** for each state-specific
 //! E2 (the Hylleraas value, OpenMolcas's "E2 (Variational)") and each
@@ -30,8 +35,8 @@
 //! own fitting error moves E2 at second order. Each solve stops at a
 //! residual of 1e-10, OpenMolcas's `Convergence`, far under the bar.
 //!
-//! Nightly ("Slow cases"): the four references' 42 cases take longer than
-//! the gate's 3 s.
+//! Nightly ("Slow cases"): the four references' 42 cases, and the RAS
+//! case beside them, take longer than the gate's 3 s.
 
 #![allow(
     clippy::disallowed_macros,
@@ -51,7 +56,7 @@ use fb_mcscf::caspt2::{CLASSES, Options, Shift, Space, multistate, state};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::sc::Class;
 
-use crate::caspt2_fixture::ledger;
+use crate::caspt2_fixture::{Case, Raw, ledger, state};
 use crate::nevpt2_reference::{json, npy};
 
 /// Each E2 and correlation part against OpenMolcas's, hartree.
@@ -61,12 +66,12 @@ const FIT_ERROR: f64 = 1e-4;
 /// The residual each solve stops at, OpenMolcas's `Convergence`.
 const RESIDUAL: f64 = 1e-10;
 
-/// OpenMolcas's numbers.
-fn outside() -> serde_json::Value {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/caspt2_outside/energies.json");
-    serde_json::from_str(&std::fs::read_to_string(&path).expect("energies.json"))
-        .expect("energies.json")
+/// OpenMolcas's numbers, `energies.json` or `ras_energies.json`.
+fn outside(file: &str) -> serde_json::Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/data/caspt2_outside")
+        .join(file);
+    serde_json::from_str(&std::fs::read_to_string(&path).expect(file)).expect(file)
 }
 
 /// A reference's arrays in one frame: h, B over every orbital `[p][q][Q]`,
@@ -83,6 +88,23 @@ struct Frame {
 /// The strings of `n` electrons over `a` orbitals.
 fn strings(a: usize, n: usize) -> usize {
     StringSet::new(a, n).unwrap().count()
+}
+
+/// B of the frame `dir` over `m` orbitals and `q` fitting functions,
+/// `[p][q][Q]`, from its `b_packed`: (Q, p (p + 1) / 2 + q) in Fortran
+/// order, p ≥ q.
+fn unpacked(dir: &str, m: usize, q: usize) -> Vec<f64> {
+    let packed = npy(dir, "b_packed");
+    assert_eq!(packed.len(), q * m * (m + 1) / 2, "{dir}: B over the pairs");
+    let mut b = vec![0.0; m * m * q];
+    for p in 0..m {
+        for r in 0..=p {
+            let from = &packed[q * (p * (p + 1) / 2 + r)..][..q];
+            b[(p * m + r) * q..][..q].copy_from_slice(from);
+            b[(r * m + p) * q..][..q].copy_from_slice(from);
+        }
+    }
+    b
 }
 
 impl Frame {
@@ -123,21 +145,10 @@ impl Frame {
                 raw[r + roots * (ia + na * ib)]
             })
             .collect();
-        // (Q, p (p + 1) / 2 + q) in Fortran order, p ≥ q.
-        let packed = npy(&dir, "b_packed");
-        assert_eq!(packed.len(), q * m * (m + 1) / 2, "{dir}: B over the pairs");
-        let mut b = vec![0.0; m * m * q];
-        for p in 0..m {
-            for r in 0..=p {
-                let from = &packed[q * (p * (p + 1) / 2 + r)..][..q];
-                b[(p * m + r) * q..][..q].copy_from_slice(from);
-                b[(r * m + p) * q..][..q].copy_from_slice(from);
-            }
-        }
         Frame {
             space,
             h: npy(&dir, "h1"),
-            b,
+            b: unpacked(&dir, m, q),
             ci,
             energies,
             electrons: (electrons[0], electrons[1]),
@@ -293,7 +304,7 @@ fn matches_openmolcas(reference: &str) {
         fit.abs() <= FIT_ERROR,
         "{reference}: the fit's error {fit:e} passes {FIT_ERROR:e}: move to a larger aux set"
     );
-    let outside = outside();
+    let outside = outside("energies.json");
     let ours_casscf = numbers(&record["casscf_energies"]);
     let theirs_casscf = numbers(&outside["references"][reference]["casscf_energies"]);
     let cases = outside["cases"].as_object().expect("the cases");
@@ -411,4 +422,59 @@ fn ethylene_multistate_matches_openmolcas() {
         return;
     }
     matches_openmolcas("ethylene");
+}
+
+/// OpenMolcas's RASPT2 at IPEA 0.25 over the stretched ammonia's [1, 2, 1]
+/// singlet, in its subspace-wise quasi-canonical frame: the RAS goldens'
+/// `nh3_str2_631g_ras121` turned within each subspace
+/// (`nh3_str2_ras121_ipea`), at [`BAR`].
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ras_ipea_matches_openmolcas() {
+    if fast_tests() {
+        return;
+    }
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let reference = "nh3_str2_ras121";
+    let record = &json("caspt2_outside/caspt2_outside.json")["ras_references"][reference];
+    let fit = record["mp2_fit_error"]["error"]
+        .as_f64()
+        .expect("the fit's error");
+    println!("{reference}: DF-MP2 off conventional MP2 by {fit:+.2e}");
+    assert!(
+        fit.abs() <= FIT_ERROR,
+        "{reference}: the fit's error {fit:e} passes {FIT_ERROR:e}"
+    );
+    let golden = Raw::of(&Case::ras("nh3_str2_631g_ras121"));
+    let dir = format!(
+        "caspt2_outside/{}",
+        record["frames"]["ipea"].as_str().expect("the IPEA frame")
+    );
+    let (m, q) = (golden.space.n_mo(), golden.space.counts.aux);
+    let frame = Raw {
+        h: npy(&dir, "h1"),
+        b: unpacked(&dir, m, q),
+        ci: npy(&dir, "ci_ras"),
+        ..golden
+    };
+    let outside = outside("ras_energies.json");
+    let cases = outside["cases"].as_object().expect("the cases");
+    let mut ran = 0;
+    for (name, case) in cases.iter().filter(|(_, c)| c["reference"] == reference) {
+        let ipea = case["ipea"].as_f64().expect("ipea");
+        if ipea == 0.0 {
+            continue;
+        }
+        let got = state(&gpu, &frame, (Shift::None, ipea), RESIDUAL).unwrap()[0];
+        let theirs = case["states"][0]["e2_variational"].as_f64().expect("an E2");
+        let miss = got.e2 - theirs;
+        println!(
+            "{name}: E2 {:.10} against {theirs:.10}, off by {miss:+.2e}",
+            got.e2
+        );
+        assert!(miss.abs() <= BAR, "{name}: E2 off by {miss:e}");
+        ran += 1;
+    }
+    assert_eq!(ran, 1, "{reference}: one IPEA case");
 }

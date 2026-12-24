@@ -148,6 +148,36 @@ vector, carry the roots' CI phases and OpenMolcas's unfixed eigenvector
 signs; a rerun flipped some. Compare them up to sign, or after fixing
 each vector's largest component positive as the page does.
 
+### The RAS rows
+
+OpenMolcas's RASPT2 at the same build, made by #5475 in
+`experimental/ras/raspt2/outside/` and copied here by #6510, the inputs'
+header paths alone rewritten: `ras_energies.json` (that directory's
+`energies.json`, its `energies.py` the reader and rerun check) and the
+seven `nh3_*.input`. Its `README.md` is the provenance and the
+reading of OpenMolcas's source. In 6-31G inline from
+`data/basis/6-31g.json`, `tools/emit/rasscf_reference.py`'s geometries,
+`examples/ammonia_stretched.xyz` and `nh3.xyz` here, each RASSCF at
+`Thrs = 1.0e-11 1.0e-7 1.0e-7` and every case's `&CASPT2` keywords as
+above:
+
+| Reference | State | Inactive, RAS1, RAS2, RAS3 (holes, electrons) | Cases |
+|---|---|---|---|
+| `nh3_str2_ras121` | singlet | 3, 1, 2, 1 (1, 1) | `ipea0`, `ipea0_shift`, `ipea0_imag`, `ipea0_fc` (`Frozen = 1`), `ipea025` |
+| `nh3_str2_ras121_sa2` | two singlets at equal weights | 3, 1, 2, 1 (1, 1) | `xms_ipea0` |
+| `nh3_cation_ras112` | doublet, from the ROHF's orbitals | 3, 1, 1, 2 (1, 1) | `ipea0` |
+| `nh3_str2_cas44_ras`, `nh3_str2_cas44` | singlet, the control: RAS1 and RAS3 empty, and the CASSCF | 3, 0, 4, 0 | `ipea0` |
+| `nh3_str2_cas44_sa2`, `nh3_cation_cas34` | the CASSCFs the limits bind against | 3, 0, 4, 0 | none |
+
+OpenMolcas's RASPT2 H0 is the block-diagonal one, f_tu zeroed between
+the subspaces, in orbitals quasi-canonical within each of the inactive,
+RAS1, RAS2, RAS3 and secondary blocks apart; its first-order space has
+no internal excitation; IPEA reads γ_tt in those orbitals. So an IPEA
+case is compared in that frame, `fb-mcscf`'s `nh3_str2_ras121_ipea`, and
+an IPEA-0 case, invariant to a rotation within a subspace, through the
+step (`fb-steps`' `tests/device/caspt2_outside_ras_device.rs`). The XMS
+case is data until the step runs it (#6509).
+
 ### Rerunning
 
 ```bash

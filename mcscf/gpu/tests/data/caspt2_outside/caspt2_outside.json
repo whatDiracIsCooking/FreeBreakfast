@@ -199,5 +199,38 @@
     "s2": 1.1102230246251565e-16
    }
   }
+ },
+ "ras_references": {
+  "nh3_str2_ras121": {
+   "molecule_of": "nh3_str2_631g_ras121",
+   "mp2_fit_error": {
+    "conventional": -0.16261169583469742,
+    "fitted": -0.16258944225618902,
+    "error": 2.22535785084077e-05
+   },
+   "frames": {
+    "ipea": "nh3_str2_ras121_ipea",
+    "of": "caspt2/raspt2/nh3_str2_631g_ras121",
+    "e_ref": -56.0333986390457,
+    "f_tu_within_subspaces_off_diagonal_before": 0.025087732510565966,
+    "f_tu_within_subspaces_off_diagonal_after": 6.245004513516506e-16
+   }
+  },
+  "nh3_cation_ras112": {
+   "molecule_of": "nh3_cation_631g_ras112",
+   "mp2_fit_error": {
+    "conventional": -0.09528510126784245,
+    "fitted": -0.09527656126144887,
+    "error": 8.540006393581434e-06
+   }
+  },
+  "nh3_str2_cas44_ras": {
+   "molecule_of": "nh3_str2_631g_ras121",
+   "mp2_fit_error": {
+    "conventional": -0.16261169583469742,
+    "fitted": -0.16258944225618902,
+    "error": 2.22535785084077e-05
+   }
+  }
  }
 }
