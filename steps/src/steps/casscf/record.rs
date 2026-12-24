@@ -84,11 +84,15 @@ pub(super) fn carried<S: Entry>(shared: &Shared, out: &CasscfOutput) -> Status {
 
 /// The record at `path`, where there is one, held to `space` and `spec`
 /// for the table `table`'s `start = "input"`: [`carried`]'s check, which
-/// `[rasscf]`'s setup makes too.
+/// `[rasscf]`'s setup makes too. The file beside a record is in its
+/// space's order, so `space` must select its core and active columns as
+/// they are: an `active` naming others puts a virtual in the active space
+/// and an active orbital among the virtuals, under a CI of the file's.
 ///
 /// # Errors
 /// `InvalidConfig` naming `start = "input"` and the file for another
-/// space or one that does not parse; `Io` for one that cannot be read.
+/// space, for `active` naming other columns than the file's own, or for
+/// one that does not parse; `Io` for one that cannot be read.
 pub(super) fn held(
     table: &str,
     path: &std::path::Path,
@@ -111,7 +115,24 @@ pub(super) fn held(
         refused(format!(
             "is the record of {why}: the carried columns and CI are another space's"
         ))
-    })
+    })?;
+    own_columns(space).map_err(refused)
+}
+
+/// Whether `space` selects the columns of a file in its own order as they
+/// are: its core `[0, n_core)` and its active orbitals the next `n_act`.
+fn own_columns(space: &Space) -> std::result::Result<(), String> {
+    let (core, act) = (space.n_core, space.n_act);
+    let selected = &space.columns[..core + act];
+    match selected.iter().enumerate().all(|(k, &column)| k == column) {
+        true => Ok(()),
+        false => Err(format!(
+            "is a CASSCF's own record, its file's active orbitals its columns {core} to {}, \
+             and active = {:?} selects others: leave active out to start from them",
+            core + act - 1,
+            &selected[core..]
+        )),
+    }
 }
 
 /// `r`'s space against `space` restricted by `spec`: where they differ,
@@ -219,7 +240,7 @@ pub(super) fn report(out: &CasscfOutput) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Record, same_space};
+    use super::{Record, held, own_columns, same_space};
     use crate::steps::selection::Space;
 
     /// A record of `(ncas, nelecas, n_core)`, its other fields one root's.
@@ -264,5 +285,43 @@ mod tests {
         // The core apart: the same CAS over another core, another charge's.
         assert!(same_space(&record((4, 2, 3)), &space, None).is_err());
         same_space(&record((4, 2, 4)), &space, None).unwrap();
+    }
+
+    /// A carried record's file is in its space's order, so an `active`
+    /// naming other columns of it is refused, naming the file's active
+    /// columns and the key, where the frontier, or `active` spelling it,
+    /// passes. Decapentaene's SCF-order list over its CASSCF's own file
+    /// puts three of the file's virtuals in the active space.
+    #[test]
+    fn a_start_refuses_an_active_list_over_its_own_files() {
+        let occ = (36, 36, 200);
+        let scf_order = [31, 32, 33, 34, 35, 36, 37, 42, 46, 47];
+        let reselected = Space::new("casscf", (Some(10), Some(10), &scf_order), occ).unwrap();
+        let why = own_columns(&reselected).unwrap_err();
+        assert!(why.contains("columns 31 to 40"), "{why}");
+        assert!(
+            why.contains("[31, 32, 33, 34, 35, 36, 37, 42, 46, 47]"),
+            "{why}"
+        );
+        let frontier = Space::new("casscf", (Some(10), Some(10), &[]), occ).unwrap();
+        own_columns(&frontier).unwrap();
+        let spelled: Vec<usize> = (31..41).collect();
+        own_columns(&Space::new("casscf", (Some(10), Some(10), &spelled), occ).unwrap()).unwrap();
+
+        let dir =
+            std::env::temp_dir().join(format!("fb_casscf_own_columns_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("casscf.json");
+        let written = serde_json::to_string(&record((10, 10, 31))).unwrap();
+        std::fs::write(&path, written).unwrap();
+        let e = held("casscf", &path, &reselected, None).unwrap_err();
+        assert!(
+            e.message.contains("[casscf] start = \"input\""),
+            "{}",
+            e.message
+        );
+        assert!(e.message.contains("leave active out"), "{}", e.message);
+        held("casscf", &path, &frontier, None).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
