@@ -1,0 +1,101 @@
+{
+  "guard": {
+    "pc": [
+      50.06556345503135,
+      18.936950345032255,
+      19.76866576212143,
+      0.10585809093618653,
+      -0.07232444877577045,
+      -0.0129698171043833
+    ],
+    "sc": [
+      50.06556345503135,
+      18.936950345032255,
+      19.76866576212143,
+      0.05566322485287785,
+      -0.04993051023275951,
+      -0.0331425451808662
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_equal_b.json": "5c60991955495fd390eeec08e7e6fd3a952ec29b8d475d7caf8bbf772979b0b8",
+    "tests/data/nevpt2_cubic_point/qd_equal_b_pc.npy": "896dc3ad9578976015d9fa006dd82d88ba48716e947dcb7138f59d71936ddb17",
+    "tests/data/nevpt2_cubic_point/qd_equal_b_pc_error_bar.npy": "10b3bbb6b3a38f26de2b1c10c3b91b9544e7eaccbacb3ca6c9271d4b892396a0",
+    "tests/data/nevpt2_cubic_point/qd_equal_b_sc.npy": "dfd09a6b1de1d669674b618914fd5376ca9c67cbb4b2ca56c9f9d252bd05360b",
+    "tests/data/nevpt2_cubic_point/qd_equal_b_sc_error_bar.npy": "4938f0d6043033020400e3730fbddb20ea725cc7a13d562042896cb91534cd99",
+    "tests/data/nevpt2_cubic_point/qd_equal_point.json": "998eeb8fa00a5cfaf7079c3e106d68d78b1bee5d9a45cf51db7967d32dc4ab6a",
+    "tests/data/nevpt2_cubic_point/qd_equal_responses_zcx_from_b_pc.npy": "492a73f9b60b8df585e96952fe541a072c8c098bd0298d7997093de877dca2ac",
+    "tests/data/nevpt2_cubic_point/qd_equal_responses_zcx_from_b_sc.npy": "7d7c087c27edaee23b4c9443fad61dde9dc1cd63af9107278b643dc0cdb97d90",
+    "tests/data/nevpt2_cubic_point/qd_equal_responses_zetax_pc.npy": "db567729a6d7d8f0bf6076ce4e53f2a2f1af3f7c52a7dee53c4bb7bd07dc92b3",
+    "tests/data/nevpt2_cubic_point/qd_equal_responses_zetax_sc.npy": "41885c5c3baf402fe5e8234c0635b15ce1f6c85f804cd63f31addb624e22f3d9",
+    "tests/data/nevpt2_cubic_point/qd_equal_responses_zx_pc.npy": "13bb65194b2b6052ee70396f5919789c103900bb61f271e2ca8858f182c2d1d4",
+    "tests/data/nevpt2_cubic_point/qd_equal_responses_zx_sc.npy": "8dae60c9785fba7a6939d29986ee03f831e90f616f0b8f18ca88c221fce322bb",
+    "tests/data/nevpt2_cubic_point/qd_equal_zc.json": "3a0ea6f33e6bc0c9af41a924cb4121906c045d15fd74f8b2940dd942242c499e",
+    "tests/data/nevpt2_cubic_point/qd_equal_zcx_pc.npy": "c1daf3a84e7b28282554082d2c1f4f89efce686ff9712b443990aa2f92abf025",
+    "tests/data/nevpt2_cubic_point/qd_equal_zcx_sc.npy": "9291642765b5427d1596cfa6c80bb6072572cd6b1aacd947760a3733813b8db9"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_equal_responses_device::writes_the_difference_references --test-threads=1",
+    "revision": "79fa8b86b6da-dirty"
+  },
+  "record": {
+    "check_c": {
+      "at_2t": [
+        18.936950345834095,
+        19.768665762996534
+      ],
+      "difference": [
+        18.936950344980385,
+        19.768665762074914
+      ],
+      "directions": [
+        52730,
+        52731
+      ],
+      "t": 0.0078125
+    },
+    "denominator": {
+      "bar": 1e-9,
+      "worst": 0.00026306886525417694
+    },
+    "layout": {
+      "guard": "inverse_norm, <a, A a> per direction, zx on three seeded weights",
+      "zcx_from_b": "[2][3 n_atom][n_mo²] as qd_equal_zcx",
+      "zetax": "[2][3 n_atom][3]: value, then bar; the pairs r < s in order",
+      "zx": "[2][3 n_atom][n_cas]: value, then bar; kappa_nr in Pairs' order, each root's full layout (no pair rotates)"
+    },
+    "operator": {
+      "asymmetry": 8.986853649276684e-15,
+      "basis": 288,
+      "inverse_norm": 50.06556345503135,
+      "rows": 306,
+      "symmetry_over_bar": 0.00007998612897784237
+    },
+    "pc": {
+      "first_line": 0.000446799639211769,
+      "max_bar": 0.0003074953224661348,
+      "max_phi": 0.0671111075545695,
+      "max_response": 3.7648465697620073,
+      "max_zeta": 0.6153098595365093,
+      "max_zeta_bar": 2.8613531995897903e-6,
+      "outside": 3.371087535300001e-10,
+      "residual": 1.786419616450856e-15,
+      "visibility": 12531.840999802085,
+      "zeta_visibility": 604528.3546449578
+    },
+    "sc": {
+      "first_line": 0.0037081797283252385,
+      "max_bar": 0.00012979886435209197,
+      "max_phi": 0.03284207459446375,
+      "max_response": 2.1639208192154267,
+      "max_zeta": 0.299469302778182,
+      "max_zeta_bar": 1.138044539360501e-6,
+      "outside": 1.1544497735364493e-9,
+      "residual": 1.5014861908231388e-15,
+      "visibility": 16745.054322377146,
+      "zeta_visibility": 624080.5920202208
+    },
+    "weights": 52732
+  }
+}
