@@ -1,0 +1,89 @@
+{
+  "guard": {
+    "e_corr_pc": [
+      -0.3085609427384887
+    ],
+    "e_corr_sc": [
+      -0.3083723143874212
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_equal_point.json": "998eeb8fa00a5cfaf7079c3e106d68d78b1bee5d9a45cf51db7967d32dc4ab6a",
+    "tests/data/nevpt2_cubic_point/qd_equal_straight_pc.npy": "fb1937a7c7c6e18b6e0006260372506372e5e5e21503d12e2724f6491cf54eec",
+    "tests/data/nevpt2_cubic_point/qd_equal_straight_sc.npy": "cc3583fc5f1c84be3d36a2eae182568b5156fa78331001e0e89379d2d8b314dc"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_equal_straight_device::writes_the_difference_references --test-threads=1",
+    "revision": "3049d5fbb8ee-dirty"
+  },
+  "record": {
+    "case": "h2co_skew_ccpvdz",
+    "columns": [
+      "value",
+      "error",
+      "ratio",
+      "d_h",
+      "d_2h",
+      "d_4h"
+    ],
+    "epsilon_g": 1e-12,
+    "files": [
+      "qd_equal_straight_sc.npy",
+      "qd_equal_straight_pc.npy"
+    ],
+    "h": {
+      "pc": [
+        0.00006103515625,
+        0.00006103515625,
+        0.00006103515625
+      ],
+      "sc": [
+        0.00006103515625,
+        0.000030517578125,
+        0.0000152587890625
+      ]
+    },
+    "rungs": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "sc_widths": {
+      "of": "the least √(2 N / N″) over every root's own SC norms along the triple's lines and straight::spanned's",
+      "w": [
+        0.0005479730270502551,
+        0.0003438577624148562,
+        0.00022868707100393896
+      ]
+    },
+    "seeds": [
+      52270,
+      52271,
+      52272
+    ],
+    "sigma_e": 2e-15,
+    "triples": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        2
+      ]
+    ],
+    "weights": [
+      0.3333333333333333,
+      0.3333333333333333,
+      0.3333333333333333
+    ]
+  }
+}
