@@ -13,11 +13,11 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_ci::rdm;
-use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
-use fb_ci::strings::{StringSet, StringSpans};
+use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
+use fb_ci::strings::{DeviceStringSet, StringSet, StringSpans};
 use fb_core::error_handling::{Result, Status};
-use fb_core::le;
-use fb_core_gpu::budget::{DeviceBuf, Layout, Lease, Span};
+use fb_core::{eq, le};
+use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -26,8 +26,8 @@ use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
 
 use super::{
-    FieldSpans, GPU0, HessianStacks, RootSpans, Targets, Which, combine, fold_run, matrices,
-    mix_rdms, stack_columns,
+    Field, FieldSpans, GPU0, HessianStacks, PointRdms, Root, RootSpans, Targets, Which, combine,
+    fold_run, matrices, mix_rdms, stack_columns,
 };
 use crate::derivative::{self, Point};
 use crate::dynamic_weights::DynamicWeights;
@@ -424,23 +424,11 @@ pub fn body(
 /// and explicit and connection tenants, into `zeta`'s [`ZetaOut`]. ζ is a
 /// value a pair r < s ([`zeta_terms`]' layout); `spans` laid out by
 /// [`BodySpans::with_zeta`]. With `zeta` none it is [`body`], every output
-/// the same; the body's other outputs do not see ζ.
+/// the same; the body's other outputs do not see ζ. One
+/// [`BodySpans::carve`] and one [`BodyTenants::run`].
 ///
 /// # Errors
 /// [`body`]'s, and the shares'.
-///
-/// # Panics
-/// If ζ is given and `spans` were not laid out by [`BodySpans::with_zeta`].
-#[debug_requires(
-    zeta.as_ref().is_none_or(|(z, _)| input.one_hot.len() > 1
-        && z.len() == input.one_hot.len() * (input.one_hot.len() - 1) / 2),
-    "ζ only at a state average's root, a value a pair"
-)]
-#[allow(
-    clippy::too_many_lines,
-    reason = "the solution's pieces, then the walk and the passes, one root or a state average's, then ζ's"
-)]
-#[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
 #[allow(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the lease and its spans, the host's derivatives, \
@@ -453,423 +441,569 @@ pub fn body_with_zeta(
     (spans, scratch): (BodySpans, &Lease<'_>),
     (pool, first): (&HostPool, &dyn FirstDerivatives),
     input: &BodyInputs<'_>,
-    (out, zeta): (BodyOut<'_>, Option<(&[f64], ZetaOut<'_>)>),
+    out: (BodyOut<'_>, Option<(&[f64], ZetaOut<'_>)>),
 ) -> Status {
-    let BodyInputs {
-        basis: (basis, aux),
-        space: (nc, a),
-        most,
-        h_c: (h, c),
-        roots: (roots, weights, energies),
-        ..
-    } = *input;
-    let t = spans;
-    let r = input.one_hot.len();
-    let averaged = r > 1;
-    root_rotation::gaps(weights, &energies[..weights.len()])?; // before any device work
-    let (n, q) = (eri.n_ao, eri.n_aux);
-    let (m, n2) = (n, n * n);
-    let (m2, a2, a4) = (m * m, a * a, a.pow(4));
-    let dim = input.sets.0.count() * input.sets.1.count();
-    let count = Pairs::new(m, nc, a)?.count();
-    let mix = input.mix.map(|(v, _)| v);
-    // A root's fold reads z on the host: its device parts come down once.
-    let [h_z_o, h_z_c] = t.h_z.map(|span| scratch.pinned(GPU0, span));
-    let (h_z_o, h_z_c) = match (input.z, mix) {
-        (Some(z), Some(_)) => {
+    let mut tenants = spans.carve(scratch, held, input.sets)?;
+    tenants.run(manager, (eri, n_atom), held, (pool, first), input, out)
+}
+
+/// The body's scratch carved once from a lease ([`BodySpans::carve`]),
+/// which [`Self::run`] reuses run after run: every tenant of
+/// [`BodySpans`], each host end handed back home as a run ends.
+pub struct BodyTenants<'l> {
+    strings: (DeviceStringSet<'l>, Option<DeviceStringSet<'l>>),
+    /// The strings' counts, α then β, which every run's sets carry.
+    counts: (usize, usize),
+    h_eff: DeviceScratch<'l, f64>,
+    eri_act: DeviceScratch<'l, f64>,
+    ppaa: DeviceScratch<'l, f64>,
+    papa: DeviceScratch<'l, f64>,
+    slab: PinnedScratch<'l, f64>,
+    active_space: ActiveSpaceScratch<DeviceScratch<'l, f64>>,
+    rdm_scratch: DeviceScratch<'l, f64>,
+    fock_scratch: DeviceScratch<'l, f64>,
+    h_energy: Option<PinnedScratch<'l, f64>>,
+    gamma: DeviceScratch<'l, f64>,
+    gamma2: DeviceScratch<'l, f64>,
+    matrices: [DeviceScratch<'l, f64>; 4],
+    root: Option<(Vec<PointRdms<'l>>, Root<'l>)>,
+    h_gamma: [Option<PinnedScratch<'l, f64>>; 2],
+    h_m1: Option<PinnedScratch<'l, f64>>,
+    h_sx: PinnedScratch<'l, f64>,
+    h_hx: PinnedScratch<'l, f64>,
+    h_vx: PinnedScratch<'l, f64>,
+    m1: DeviceScratch<'l, f64>,
+    h_z: [Option<PinnedScratch<'l, f64>>; 2],
+    sigma: Sigma<'l>,
+    derivative: derivative::Tenants<'l>,
+    field: Field<'l>,
+    explicit: hessian_explicit::Tenants<'l>,
+    connection: exy::Tenants<'l>,
+    zeta: Option<ZetaTenants<'l>>,
+}
+
+/// ζ's shares' tenants ([`ZetaSpans`] carved).
+struct ZetaTenants<'l> {
+    share: zeta_terms::Tenants<'l>,
+    polarized: [PinnedScratch<'l, f64>; 6],
+    pieces: PinnedScratch<'l, f64>,
+}
+
+impl BodySpans {
+    /// Every tenant carved from `scratch` on gpu0, the strings of `sets`
+    /// uploaded on its stream.
+    ///
+    /// # Errors
+    /// The strings' upload's enqueue.
+    pub fn carve<'l>(
+        self,
+        scratch: &'l Lease<'_>,
+        held: &mut Held<'_>,
+        sets: &(StringSet, StringSet),
+    ) -> Result<BodyTenants<'l>> {
+        let t = self;
+        let dev = |span| scratch.device(GPU0, span);
+        let pin = |span| scratch.pinned(GPU0, span);
+        let strings = (t.strings).carve(held.gpu(GPU0).stream(), sets, scratch)?;
+        Ok(BodyTenants {
+            strings,
+            counts: (sets.0.count(), sets.1.count()),
+            h_eff: dev(t.h_eff),
+            eri_act: dev(t.eri),
+            ppaa: dev(t.ppaa),
+            papa: dev(t.papa),
+            slab: pin(t.h_slab),
+            active_space: t.active_space.carve(scratch),
+            rdm_scratch: dev(t.rdm),
+            fock_scratch: dev(t.fock),
+            h_energy: Some(pin(t.h_energy)),
+            gamma: dev(t.gamma),
+            gamma2: dev(t.gamma2),
+            matrices: t.matrices.map(dev),
+            root: t.root.map(|s| s.carve(scratch)),
+            h_gamma: [Some(pin(t.h_gamma)), Some(pin(t.h_gamma2))],
+            h_m1: Some(pin(t.h_m1)),
+            h_sx: pin(t.h_sx),
+            h_hx: pin(t.h_hx),
+            h_vx: pin(t.h_vx),
+            m1: dev(t.m1),
+            h_z: t.h_z.map(|span| Some(pin(span))),
+            sigma: t.sigma.carve(scratch, GPU0),
+            derivative: t.derivative.carve(scratch),
+            field: t.field.carve(scratch),
+            explicit: t.explicit.carve(scratch),
+            connection: t.connection.carve(scratch),
+            zeta: t.zeta.map(|z| ZetaTenants {
+                share: z.share.carve(scratch),
+                polarized: z.polarized.map(pin),
+                pieces: pin(z.pieces),
+            }),
+        })
+    }
+}
+
+/// A host end taken from its home for a call that hands it back.
+fn home<'l>(end: &mut Option<PinnedScratch<'l, f64>>, what: &str) -> PinnedScratch<'l, f64> {
+    end.take()
+        .unwrap_or_else(|| panic!("{what} host end is home: no earlier run failed partway"))
+}
+
+/// A host end at home, read.
+fn at_home<'a>(end: &'a Option<PinnedScratch<'_, f64>>) -> &'a [f64] {
+    end.as_deref().unwrap_or_default()
+}
+
+impl BodyTenants<'_> {
+    /// [`body_with_zeta`]'s run over these tenants: the same inputs give
+    /// the same outputs at every run, the strings `input.sets` those
+    /// [`BodySpans::carve`] took.
+    ///
+    /// # Errors
+    /// [`body_with_zeta`]'s.
+    ///
+    /// # Panics
+    /// If ζ is given and the spans were not laid out by
+    /// [`BodySpans::with_zeta`], or an earlier run failed partway.
+    #[debug_requires(
+        zeta.as_ref().is_none_or(|(z, _)| input.one_hot.len() > 1
+            && z.len() == input.one_hot.len() * (input.one_hot.len() - 1) / 2),
+        "ζ only at a state average's root, a value a pair"
+    )]
+    #[debug_requires(
+        eq!(self.counts, (input.sets.0.count(), input.sets.1.count())),
+        "the run's strings are the carve's"
+    )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the solution's pieces, then the walk and the passes, one root or a state average's, then ζ's"
+    )]
+    #[allow(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
+    pub fn run(
+        &mut self,
+        manager: &EriManager,
+        (eri, n_atom): (&EriDims, usize),
+        held: &mut Held<'_>,
+        (pool, first): (&HostPool, &dyn FirstDerivatives),
+        input: &BodyInputs<'_>,
+        (out, zeta): (BodyOut<'_>, Option<(&[f64], ZetaOut<'_>)>),
+    ) -> Status {
+        let BodyInputs {
+            basis: (basis, aux),
+            space: (nc, a),
+            most,
+            h_c: (h, c),
+            roots: (roots, weights, energies),
+            ..
+        } = *input;
+        let BodyTenants {
+            strings,
+            h_eff,
+            eri_act,
+            ppaa,
+            papa,
+            slab,
+            active_space,
+            rdm_scratch,
+            fock_scratch,
+            h_energy: energy_home,
+            gamma,
+            gamma2,
+            matrices: [inactive, active, generalized, g_packed],
+            root,
+            h_gamma: gamma_homes,
+            h_m1: m1_home,
+            h_sx,
+            h_hx,
+            h_vx,
+            m1,
+            h_z: z_homes,
+            sigma,
+            derivative: run,
+            field,
+            explicit,
+            connection,
+            zeta: zeta_tenants,
+            counts: _,
+        } = self;
+        let r = input.one_hot.len();
+        let averaged = r > 1;
+        root_rotation::gaps(weights, &energies[..weights.len()])?; // before any device work
+        let (n, q) = (eri.n_ao, eri.n_aux);
+        let (m, n2) = (n, n * n);
+        let (m2, a2, a4) = (m * m, a * a, a.pow(4));
+        let dim = input.sets.0.count() * input.sets.1.count();
+        let count = Pairs::new(m, nc, a)?.count();
+        let mix = input.mix.map(|(v, _)| v);
+        // A root's fold reads z on the host: its device parts come down once.
+        let [home_o, home_c] = z_homes;
+        if let (Some(z), Some(_)) = (input.z, mix) {
+            let (h_z_o, h_z_c) = (home(home_o, "z_o's"), home(home_c, "z_c's"));
             let on = held.gpu(GPU0).stream();
             let (o, c) = (h_z_o.len(), h_z_c.len());
             let reads = on
                 .download(h_z_o, &part(z.device.0, 0, o))?
                 .join(on.download(h_z_c, &part(z.device.1, 0, c))?)?;
-            turn_read!(reads)?
+            let (h_z_o, h_z_c) = turn_read!(reads)?;
+            (*home_o, *home_c) = (Some(h_z_o), Some(h_z_c));
         }
-        _ => (h_z_o, h_z_c),
-    };
-    let folds = input
-        .z
-        .zip(mix)
-        .map(|(z, v)| (v, [&h_z_o[..], &h_z_c[..], z.theta]));
+        let (h_z_o, h_z_c) = (at_home(home_o), at_home(home_c));
+        let folds = input.z.zip(mix).map(|(z, v)| (v, [h_z_o, h_z_c, z.theta]));
 
-    let integrals = scope!(info, "integrals");
-    let strings = (t.strings).carve(held.gpu(GPU0).stream(), input.sets, scratch)?;
-    let sets = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
-    let (mut h_eff, mut eri_act) = (scratch.device(GPU0, t.h_eff), scratch.device(GPU0, t.eri));
-    let (mut ppaa, mut papa) = (scratch.device(GPU0, t.ppaa), scratch.device(GPU0, t.papa));
-    let mut into = ActiveSpaceInto {
-        h_eff: part_mut(&mut h_eff, 0, a2),
-        eri: part_mut(&mut eri_act, 0, a4),
-        ppaa: part_mut(&mut ppaa, 0, m2 * a2),
-        papa: part_mut(&mut papa, 0, m2 * a2),
-    };
-    let mut slab = scratch.pinned(GPU0, t.h_slab);
-    let e_core = manager.active_space(
-        eri,
-        basis,
-        held,
-        (h, c, m),
-        (nc, a),
-        input.e_nuc,
-        (&mut t.active_space.carve(scratch), &mut slab),
-        &mut into,
-    )?;
-    let (mut rdm_scratch, mut fock_scratch) =
-        (scratch.device(GPU0, t.rdm), scratch.device(GPU0, t.fock));
-    let mut h_energy = scratch.pinned(GPU0, t.h_energy);
-    let (mut gamma, mut gamma2) = (
-        scratch.device(GPU0, t.gamma),
-        scratch.device(GPU0, t.gamma2),
-    );
-    let [inactive, active, generalized, g_packed] = t.matrices.map(|s| scratch.device(GPU0, s));
-    let (mut inactive, mut active, mut generalized, mut g_packed) =
-        (inactive, active, generalized, g_packed);
-    let mut matrices_at = Matrices {
-        inactive: part_mut(&mut inactive, 0, m2),
-        active: part_mut(&mut active, 0, m2),
-        generalized: part_mut(&mut generalized, 0, m2),
-        gradient: part_mut(&mut g_packed, 0, count),
-    };
-    rdm::rdm12(
-        held.gpu(GPU0),
-        sets,
-        CiLayout::Full,
-        weights,
-        &roots,
-        &mut gamma,
-        &mut gamma2,
-        &mut rdm_scratch,
-    )?;
-    (_, h_energy) = fock::build(
-        manager,
-        (eri, basis),
-        held,
-        (h, c, m),
-        (nc, a),
-        (e_core, &into),
-        (part(&gamma, 0, a2), part(&gamma2, 0, a4)),
-        (&mut fock_scratch, h_energy),
-        &mut matrices_at,
-    )?;
-    // A state average's sets: root I's one-hot weights, or with dynamic
-    // weights every root's.
-    let (mut sets_t, mut rt) = match t.root.map(|s| s.carve(scratch)) {
-        Some((points, rest)) => (points, Some(rest)),
-        None => (Vec::new(), None),
-    };
-    if let Some(rt) = &mut rt {
-        let _ = rt.points(
+        let integrals = scope!(info, "integrals");
+        let sets = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
+        let mut into = ActiveSpaceInto {
+            h_eff: part_mut(h_eff, 0, a2),
+            eri: part_mut(eri_act, 0, a4),
+            ppaa: part_mut(ppaa, 0, m2 * a2),
+            papa: part_mut(papa, 0, m2 * a2),
+        };
+        let e_core = manager.active_space(
+            eri,
+            basis,
+            held,
+            (h, c, m),
+            (nc, a),
+            input.e_nuc,
+            (active_space, slab),
+            &mut into,
+        )?;
+        let mut matrices_at = Matrices {
+            inactive: part_mut(inactive, 0, m2),
+            active: part_mut(active, 0, m2),
+            generalized: part_mut(generalized, 0, m2),
+            gradient: part_mut(g_packed, 0, count),
+        };
+        rdm::rdm12(
+            held.gpu(GPU0),
+            sets,
+            CiLayout::Full,
+            weights,
+            &roots,
+            gamma,
+            gamma2,
+            rdm_scratch,
+        )?;
+        let (_, mut h_energy) = fock::build(
             manager,
             (eri, basis),
             held,
-            (h, c, (nc, a), count),
+            (h, c, m),
+            (nc, a),
             (e_core, &into),
-            (sets, &roots),
-            (input.one_hot, mix),
-            (&mut rdm_scratch, &mut fock_scratch, h_energy),
-            &mut sets_t,
+            (part(&*gamma, 0, a2), part(&*gamma2, 0, a4)),
+            (&mut *fock_scratch, home(energy_home, "the energy's")),
+            &mut matrices_at,
         )?;
-    }
-    // The root's γ and Γ on the host: one root's, root I's, or with
-    // dynamic weights the mix's, summed from every root's.
-    let on = held.gpu(GPU0).stream();
-    let (from, from2) = match sets_t.last() {
-        Some(p) => (part(&p.gamma, 0, a2), part(&p.gamma2, 0, a4)),
-        None => (part(&gamma, 0, a2), part(&gamma2, 0, a4)),
-    };
-    let reads = on
-        .download(scratch.pinned(GPU0, t.h_gamma), &from)?
-        .join(on.download(scratch.pinned(GPU0, t.h_gamma2), &from2)?)?;
-    let (mut h_gamma, mut h_gamma2) = turn_read!(reads)?;
-    if let (Some(rt), Some(v)) = (&mut rt, mix) {
-        let into = (&mut h_gamma[..], &mut h_gamma2[..]);
-        mix_rdms(&mut rt.h_rdms, held, &sets_t, v, into)?;
-    }
-    // M¹ and every coordinate's S^x.
-    let (mut h_m1, mut h_sx) = (scratch.pinned(GPU0, t.h_m1), scratch.pinned(GPU0, t.h_sx));
-    pool.install(|| first.metric_and_overlap(&mut h_m1, &mut h_sx));
-    let mut m1 = scratch.device(GPU0, t.m1);
-    drop(held.gpu(GPU0).stream().upload(&mut m1, h_m1)?);
-    let (mut h_hx, mut h_vx) = (scratch.pinned(GPU0, t.h_hx), scratch.pinned(GPU0, t.h_vx));
-    // A state average's z_c and z_o read every coordinate's h^x.
-    if averaged {
-        let every = 0..n_atom;
-        pool.install(|| first.core(&every, &mut h_hx, &mut h_vx));
-    }
-    drop(integrals);
-
-    let walk = scope!(info, "derivative");
-    let integrals = (part(&into.ppaa, 0, m2 * a2), part(&into.papa, 0, m2 * a2));
-    let point = Point {
-        c,
-        h,
-        fock: &matrices_at,
-        integrals,
-        rdms: (part(&gamma, 0, a2), part(&gamma2, 0, a4)),
-        roots,
-        weights,
-    };
-    // Each run's point and where it writes (the `walk` module's).
-    let (set_weights, run_scratch): (&[f64], (&mut [f64], &mut [f64])) = match &mut rt {
-        Some(rt) => (
-            &rt.h_weights[..],
-            (&mut rt.h_fock[..], &mut rt.h_hamiltonian[..]),
-        ),
-        None => (&[], (&mut [], &mut [])),
-    };
-    let sets_m: Vec<_> = (sets_t.iter_mut())
-        .map(|p| (matrices(&mut p.matrices, (m, count)), &p.gamma, &p.gamma2))
-        .collect();
-    let one_hot = |k: usize| Point {
-        c,
-        h,
-        fock: &sets_m[k].0,
-        integrals,
-        rdms: (part(sets_m[k].1, 0, a2), part(sets_m[k].2, 0, a4)),
-        roots,
-        weights: &set_weights[k * r..(k + 1) * r],
-    };
-    let hot: Vec<Point> = (0..sets_m.len()).map(one_hot).collect();
-    let runs: Vec<(Which, &Point)> = match (averaged, input.dynamic) {
-        (false, _) => Vec::from([(Which::Single, &point)]),
-        (true, false) => Vec::from([(Which::Average, &point), (Which::Root, &hot[0])]),
-        (true, true) => (0..r).map(|s| (Which::OneHot(s), &hot[s])).collect(),
-    };
-    let BodyOut {
-        mut stacks,
-        terms,
-        w_pq,
-        densities,
-        store: (h_store, h_partner),
-    } = out;
-    let mut sigma = t.sigma.carve(scratch, GPU0);
-    let mut run = t.derivative.carve(scratch);
-    let mut targets = Targets::new(stacks.reborrow(), run_scratch, stack_columns(n_atom));
-    for first_atom in (0..n_atom).step_by(most) {
-        let atoms = first_atom..(first_atom + most).min(n_atom);
-        let (x0, x1) = (3 * atoms.start, 3 * atoms.end);
-        let w = x1 - x0;
-        let hx: &[f64] = if averaged {
-            &h_hx[x0 * n2..x1 * n2]
-        } else {
-            let (hx, vx) = (&mut h_hx[..w * n2], &mut h_vx[..w * n2]);
-            pool.install(|| first.core(&atoms, hx, vx));
-            &h_hx[..w * n2]
+        // A state average's sets: root I's one-hot weights, or with dynamic
+        // weights every root's.
+        let mut no_points = Vec::new();
+        let (sets_t, mut rt) = match root {
+            Some((points, rest)) => (points, Some(rest)),
+            None => (&mut no_points, None),
         };
-        for (which, at) in &runs {
-            run.run(
+        if let Some(rt) = &mut rt {
+            h_energy = rt.points(
+                manager,
+                (eri, basis),
+                held,
+                (h, c, (nc, a), count),
+                (e_core, &into),
+                (sets, &roots),
+                (input.one_hot, mix),
+                (&mut *rdm_scratch, &mut *fock_scratch, h_energy),
+                sets_t,
+            )?;
+        }
+        *energy_home = Some(h_energy);
+        // The root's γ and Γ on the host: one root's, root I's, or with
+        // dynamic weights the mix's, summed from every root's.
+        let on = held.gpu(GPU0).stream();
+        let (from, from2) = match sets_t.last() {
+            Some(p) => (part(&p.gamma, 0, a2), part(&p.gamma2, 0, a4)),
+            None => (part(&*gamma, 0, a2), part(&*gamma2, 0, a4)),
+        };
+        let [home_g, home_g2] = gamma_homes;
+        let reads = on
+            .download(home(home_g, "γ's"), &from)?
+            .join(on.download(home(home_g2, "Γ's"), &from2)?)?;
+        let (mut h_gamma, mut h_gamma2) = turn_read!(reads)?;
+        if let (Some(rt), Some(v)) = (&mut rt, mix) {
+            let into = (&mut h_gamma[..], &mut h_gamma2[..]);
+            mix_rdms(&mut rt.h_rdms, held, &*sets_t, v, into)?;
+        }
+        let (h_gamma, h_gamma2) = (&**home_g.insert(h_gamma), &**home_g2.insert(h_gamma2));
+        // M¹ and every coordinate's S^x.
+        let mut h_m1 = home(m1_home, "M¹'s");
+        pool.install(|| first.metric_and_overlap(&mut h_m1, h_sx));
+        *m1_home = Some(turn_read!(held.gpu(GPU0).stream().upload(&mut *m1, h_m1)?)?);
+        let h_sx: &[f64] = h_sx;
+        // A state average's z_c and z_o read every coordinate's h^x.
+        if averaged {
+            let every = 0..n_atom;
+            pool.install(|| first.core(&every, h_hx, h_vx));
+        }
+        drop(integrals);
+
+        let walk = scope!(info, "derivative");
+        let integrals = (part(&into.ppaa, 0, m2 * a2), part(&into.papa, 0, m2 * a2));
+        let point = Point {
+            c,
+            h,
+            fock: &matrices_at,
+            integrals,
+            rdms: (part(&*gamma, 0, a2), part(&*gamma2, 0, a4)),
+            roots,
+            weights,
+        };
+        // Each run's point and where it writes (the `walk` module's).
+        let (set_weights, run_scratch): (&[f64], (&mut [f64], &mut [f64])) = match &mut rt {
+            Some(rt) => (
+                &rt.h_weights[..],
+                (&mut rt.h_fock[..], &mut rt.h_hamiltonian[..]),
+            ),
+            None => (&[], (&mut [], &mut [])),
+        };
+        let sets_m: Vec<_> = (sets_t.iter_mut())
+            .map(|p| (matrices(&mut p.matrices, (m, count)), &p.gamma, &p.gamma2))
+            .collect();
+        let one_hot = |k: usize| Point {
+            c,
+            h,
+            fock: &sets_m[k].0,
+            integrals,
+            rdms: (part(sets_m[k].1, 0, a2), part(sets_m[k].2, 0, a4)),
+            roots,
+            weights: &set_weights[k * r..(k + 1) * r],
+        };
+        let hot: Vec<Point> = (0..sets_m.len()).map(one_hot).collect();
+        let runs: Vec<(Which, &Point)> = match (averaged, input.dynamic) {
+            (false, _) => Vec::from([(Which::Single, &point)]),
+            (true, false) => Vec::from([(Which::Average, &point), (Which::Root, &hot[0])]),
+            (true, true) => (0..r).map(|s| (Which::OneHot(s), &hot[s])).collect(),
+        };
+        let BodyOut {
+            mut stacks,
+            terms,
+            w_pq,
+            densities,
+            store: (h_store, h_partner),
+        } = out;
+        let mut targets = Targets::new(stacks.reborrow(), run_scratch, stack_columns(n_atom));
+        for first_atom in (0..n_atom).step_by(most) {
+            let atoms = first_atom..(first_atom + most).min(n_atom);
+            let (x0, x1) = (3 * atoms.start, 3 * atoms.end);
+            let w = x1 - x0;
+            let hx: &[f64] = if averaged {
+                &h_hx[x0 * n2..x1 * n2]
+            } else {
+                let (hx, vx) = (&mut h_hx[..w * n2], &mut h_vx[..w * n2]);
+                pool.install(|| first.core(&atoms, hx, vx));
+                &h_hx[..w * n2]
+            };
+            for (which, at) in &runs {
+                run.run(
+                    manager,
+                    (eri, (basis, aux)),
+                    held,
+                    (&mut *sigma, sets),
+                    atoms.clone(),
+                    (&h_sx[x0 * n2..x1 * n2], hx),
+                    part(&*m1, 0, 3 * q * q),
+                    at,
+                    &mut targets.stacks(*which, &(x0..x1), (m2, r * r)),
+                )?;
+                if let Which::OneHot(s) = which {
+                    fold_run(targets.out(), *s, &(x0..x1), weights, folds);
+                }
+            }
+        }
+        drop(walk);
+        // The field's columns and of one root its connection (`field`'s),
+        // with dynamic weights each root's folded as its run ends.
+        let fold = |out: &mut HessianStacks<'_>, s, x: &_| fold_run(out, s, x, weights, folds);
+        let on = (&mut *run, &mut *sigma, sets, &runs[..]);
+        let at = (basis, pool, input.origin, n_atom);
+        field.stacks(at, held, &mut targets, on, h_sx, (&c, n, m), fold)?;
+        if let (Some(rt), Some((_, dw))) = (&rt, input.mix) {
+            let g = rt.h_gradients.as_deref().unwrap_or_default();
+            combine(&mut stacks, (input.molecule, dw), (r, energies), g);
+        }
+        let x2 = 9 * n_atom * n_atom;
+        let mut chunks = terms.chunks_exact_mut(x2);
+        let mut piece = || chunks.next().unwrap_or_default();
+        let (three_center, cross_coulomb, cross_exchange, cross_active) =
+            (piece(), piece(), piece(), piece());
+        let (second, fock_term, twice) = (piece(), piece(), piece());
+        let (density, weight) = densities.split_at_mut(n2);
+        let fit = (input.metric, part(&*m1, 0, 3 * q * q));
+        let fock_x = &*stacks.fock;
+        let Some(rt) = &mut rt else {
+            let rdms = (h_gamma, h_gamma2, 1.0);
+            let explicit_scope = scope!(info, "explicit");
+            explicit.build(
                 manager,
                 (eri, (basis, aux)),
                 held,
-                (&mut sigma, sets),
-                atoms.clone(),
-                (&h_sx[x0 * n2..x1 * n2], hx),
-                part(&m1, 0, 3 * q * q),
-                at,
-                &mut targets.stacks(*which, &(x0..x1), (m2, r * r)),
+                (c, m),
+                (nc, a),
+                rdms,
+                fit,
+                (h_store, h_partner),
+                Pieces {
+                    three_center,
+                    cross_coulomb,
+                    cross_exchange,
+                    cross_active,
+                    w: w_pq,
+                },
             )?;
-            if let Which::OneHot(s) = which {
-                fold_run(targets.out(), *s, &(x0..x1), weights, folds);
-            }
-        }
-    }
-    drop(walk);
-    // The field's columns and of one root its connection (`field`'s),
-    // with dynamic weights each root's folded as its run ends.
-    let mut field = t.field.carve(scratch);
-    let fold = |out: &mut HessianStacks<'_>, s, x: &_| fold_run(out, s, x, weights, folds);
-    let on = (&mut run, &mut sigma, sets, &runs[..]);
-    let at = (basis, pool, input.origin, n_atom);
-    field.stacks(at, held, &mut targets, on, &h_sx, (&c, n, m), fold)?;
-    if let (Some(rt), Some((_, dw))) = (&rt, input.mix) {
-        let g = rt.h_gradients.as_deref().unwrap_or_default();
-        combine(&mut stacks, (input.molecule, dw), (r, energies), g);
-    }
-    let x2 = 9 * n_atom * n_atom;
-    let mut chunks = terms.chunks_exact_mut(x2);
-    let mut piece = || chunks.next().unwrap_or_default();
-    let (three_center, cross_coulomb, cross_exchange, cross_active) =
-        (piece(), piece(), piece(), piece());
-    let (second, fock_term, twice) = (piece(), piece(), piece());
-    let (density, weight) = densities.split_at_mut(n2);
-    let fit = (input.metric, part(&m1, 0, 3 * q * q));
-    let mut explicit = t.explicit.carve(scratch);
-    let mut connection = t.connection.carve(scratch);
-    let fock_x = &*stacks.fock;
-    let Some(rt) = &mut rt else {
-        let rdms = (&h_gamma[..], &h_gamma2[..], 1.0);
-        let explicit_scope = scope!(info, "explicit");
-        explicit.build(
+            drop(explicit_scope);
+            let _connection = scope!(info, "connection");
+            return connection.build(
+                manager,
+                (eri, basis),
+                held,
+                (c, m),
+                (nc, a),
+                rdms,
+                h,
+                (h_sx, &fock_x[..3 * n_atom * m2]),
+                Connection {
+                    second,
+                    fock: fock_term,
+                    twice,
+                    density,
+                    weight,
+                },
+            );
+        };
+
+        // A state average's root: z in the operator's layout, then z_c's
+        // transition densities, the connection at root I's and z_c's, and
+        // z_o's pass with them as its base.
+        let Some(ResponseZ {
+            device: (z_o, z_c),
+            theta,
+            ..
+        }) = input.z
+        else {
+            return Ok(());
+        };
+        rt.passes(
             manager,
             (eri, (basis, aux)),
             held,
-            (c, m),
-            (nc, a),
-            rdms,
-            fit,
-            (h_store, h_partner),
-            Pieces {
-                three_center,
-                cross_coulomb,
-                cross_exchange,
-                cross_active,
-                w: w_pq,
-            },
-        )?;
-        drop(explicit_scope);
-        let _connection = scope!(info, "connection");
-        return connection.build(
-            manager,
-            (eri, basis),
-            held,
-            (c, m),
-            (nc, a),
-            rdms,
-            h,
-            (&h_sx, &fock_x[..3 * n_atom * m2]),
-            Connection {
-                second,
-                fock: fock_term,
-                twice,
-                density,
-                weight,
-            },
-        );
-    };
-
-    // A state average's root: z in the operator's layout, then z_c's
-    // transition densities, the connection at root I's and z_c's, and
-    // z_o's pass with them as its base.
-    let Some(ResponseZ {
-        device: (z_o, z_c),
-        theta,
-        ..
-    }) = input.z
-    else {
-        return Ok(());
-    };
-    rt.passes(
-        manager,
-        (eri, (basis, aux)),
-        held,
-        (&mut run, &mut sigma, sets),
-        (&h_sx, &h_hx, fit),
-        &point,
-        (e_core, &into),
-        ((z_o, z_c, theta), (count, dim, r), (nc, a)),
-        (&h_gamma, &h_gamma2, fock_x),
-        (&mut explicit, &mut connection),
-        (
-            Connection {
-                second,
-                fock: fock_term,
-                twice,
-                density: &mut *density,
-                weight,
-            },
-            Pieces {
-                three_center,
-                cross_coulomb,
-                cross_exchange,
-                cross_active,
-                w: w_pq,
-            },
-        ),
-    )?;
-    // A state average's field connection, at the passes' relaxed D.
-    let d = &*density;
-    field.relaxed(
-        (basis, pool),
-        held,
-        (d, stacks.field_connection),
-        &h_sx,
-        (&c, n, m),
-    )?;
-    let Some((zeta, ZetaOut { skeleton, mixed })) = zeta else {
-        return Ok(());
-    };
-    // ζ's shares at the average's point, over the body's own tenants.
-    let ZetaSpans {
-        share,
-        polarized: [s_gamma, s_gamma2, s_fock, s_orbital, s_ci, s_hamiltonian],
-        pieces,
-    } = t.zeta.expect("the spans were laid out with ζ's");
-    let _zeta = scope!(info, "zeta");
-    let mut share = share.carve(scratch);
-    let [
-        mut gamma_z,
-        mut gamma2_z,
-        mut fock_z,
-        mut orbital_z,
-        mut ci_z,
-        mut hamiltonian_z,
-    ] = [s_gamma, s_gamma2, s_fock, s_orbital, s_ci, s_hamiltonian]
-        .map(|span| scratch.pinned(GPU0, span));
-    let mut polarized = Polarized {
-        gamma: &mut gamma_z,
-        gamma2: &mut gamma2_z,
-        stacks: derivative::Stacks {
-            fock: &mut fock_z,
-            rhs_orbital: &mut orbital_z,
-            rhs_ci: &mut ci_z,
-            rhs_theta: &mut [],
-            hamiltonian: &mut hamiltonian_z,
-        },
-    };
-    let mut pieces = scratch.pinned(GPU0, pieces);
-    let nn = 9 * n_atom * n_atom;
-    let (z_second, rest) = pieces.split_at_mut(nn);
-    let (z_fock, rest) = rest.split_at_mut(nn);
-    let (z_twice, rest) = rest.split_at_mut(nn);
-    let (z_density, rest) = rest.split_at_mut(n2);
-    let (z_weight, rest) = rest.split_at_mut(n2);
-    let (z_three, rest) = rest.split_at_mut(nn);
-    let (z_coulomb, rest) = rest.split_at_mut(nn);
-    let (z_exchange, rest) = rest.split_at_mut(nn);
-    let (z_active, z_w) = rest.split_at_mut(nn);
-    let charges = point_charges(input.molecule);
-    let fit = (input.metric, part(&m1, 0, 3 * q * q));
-    share.lxy(
-        manager,
-        (eri, (basis, aux)),
-        held,
-        (&mut run, &mut sigma, sets),
-        (&mut connection, &mut explicit),
-        (&h_sx, &h_hx, &charges),
-        fit,
-        &point,
-        (e_core, &into),
-        zeta,
-        (
-            &mut polarized,
+            (&mut *run, &mut *sigma, sets),
+            (h_sx, &h_hx[..], fit),
+            &point,
+            (e_core, &into),
+            ((z_o, z_c, theta), (count, dim, r), (nc, a)),
+            (h_gamma, h_gamma2, fock_x),
+            (&mut *explicit, &mut *connection),
             (
                 Connection {
-                    second: z_second,
-                    fock: z_fock,
-                    twice: z_twice,
-                    density: z_density,
-                    weight: z_weight,
+                    second,
+                    fock: fock_term,
+                    twice,
+                    density: &mut *density,
+                    weight,
                 },
                 Pieces {
-                    three_center: z_three,
-                    cross_coulomb: z_coulomb,
-                    cross_exchange: z_exchange,
-                    cross_active: z_active,
-                    w: &mut z_w[..q * q],
+                    three_center,
+                    cross_coulomb,
+                    cross_exchange,
+                    cross_active,
+                    w: w_pq,
                 },
             ),
-        ),
-        skeleton,
-    )?;
-    share.lxl(
-        manager,
-        (eri, (basis, aux)),
-        held,
-        (&mut run, &mut sigma, sets),
-        (&h_sx, &h_hx),
-        fit.1,
-        &point,
-        zeta,
-        &polarized,
-        mixed,
-    )
+        )?;
+        // A state average's field connection, at the passes' relaxed D.
+        let d = &*density;
+        field.relaxed(
+            (basis, pool),
+            held,
+            (d, stacks.field_connection),
+            h_sx,
+            (&c, n, m),
+        )?;
+        let Some((zeta, ZetaOut { skeleton, mixed })) = zeta else {
+            return Ok(());
+        };
+        // ζ's shares at the average's point, over the body's own tenants.
+        let ZetaTenants {
+            share,
+            polarized: [gamma_z, gamma2_z, fock_z, orbital_z, ci_z, hamiltonian_z],
+            pieces,
+        } = zeta_tenants
+            .as_mut()
+            .expect("the spans were laid out with ζ's");
+        let _zeta = scope!(info, "zeta");
+        let mut polarized = Polarized {
+            gamma: gamma_z,
+            gamma2: gamma2_z,
+            stacks: derivative::Stacks {
+                fock: fock_z,
+                rhs_orbital: orbital_z,
+                rhs_ci: ci_z,
+                rhs_theta: &mut [],
+                hamiltonian: hamiltonian_z,
+            },
+        };
+        let nn = 9 * n_atom * n_atom;
+        let (z_second, rest) = pieces.split_at_mut(nn);
+        let (z_fock, rest) = rest.split_at_mut(nn);
+        let (z_twice, rest) = rest.split_at_mut(nn);
+        let (z_density, rest) = rest.split_at_mut(n2);
+        let (z_weight, rest) = rest.split_at_mut(n2);
+        let (z_three, rest) = rest.split_at_mut(nn);
+        let (z_coulomb, rest) = rest.split_at_mut(nn);
+        let (z_exchange, rest) = rest.split_at_mut(nn);
+        let (z_active, z_w) = rest.split_at_mut(nn);
+        let charges = point_charges(input.molecule);
+        let fit = (input.metric, part(&*m1, 0, 3 * q * q));
+        share.lxy(
+            manager,
+            (eri, (basis, aux)),
+            held,
+            (&mut *run, &mut *sigma, sets),
+            (&mut *connection, &mut *explicit),
+            (h_sx, &h_hx[..], &charges),
+            fit,
+            &point,
+            (e_core, &into),
+            zeta,
+            (
+                &mut polarized,
+                (
+                    Connection {
+                        second: z_second,
+                        fock: z_fock,
+                        twice: z_twice,
+                        density: z_density,
+                        weight: z_weight,
+                    },
+                    Pieces {
+                        three_center: z_three,
+                        cross_coulomb: z_coulomb,
+                        cross_exchange: z_exchange,
+                        cross_active: z_active,
+                        w: &mut z_w[..q * q],
+                    },
+                ),
+            ),
+            skeleton,
+        )?;
+        share.lxl(
+            manager,
+            (eri, (basis, aux)),
+            held,
+            (&mut *run, &mut *sigma, sets),
+            (h_sx, &h_hx[..]),
+            fit.1,
+            &point,
+            zeta,
+            &polarized,
+            mixed,
+        )
+    }
 }

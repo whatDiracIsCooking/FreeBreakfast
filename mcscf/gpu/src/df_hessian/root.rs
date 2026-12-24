@@ -304,7 +304,7 @@ impl Root<'_> {
     /// The parts' and a read's.
     ///
     /// # Panics
-    /// If the tenants were spent by an earlier call.
+    /// If an earlier call failed partway, spending the tenants.
     #[allow(
         clippy::too_many_arguments,
         clippy::type_complexity,
@@ -348,6 +348,7 @@ impl Root<'_> {
         let z = &mut self.h_z[..];
         z[..count].copy_from_slice(&h_z_o[..count]);
         z[count..count + dim * r].copy_from_slice(&h_z_c[..dim * r]);
+        (self.h_z_o, self.h_z_c) = (Some(h_z_o), Some(h_z_c));
         // Θ_sr for each pair r < s, kept where it rotates at the weights.
         let mut slot = count + dim * r;
         for (value, rotates) in theta.iter().zip(rotating_pairs(point.weights)) {
@@ -442,6 +443,7 @@ impl Root<'_> {
         ] {
             to.iter_mut().zip(from).for_each(|(x, y)| *x += y);
         }
+        self.terms = Some(terms_t);
         Ok(())
     }
 }

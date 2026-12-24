@@ -196,10 +196,10 @@ fn floats(v: &serde_json::Value) -> Vec<f64> {
 /// One job: the case's name, weights and energies, its C (in the tree's
 /// AO order) and CI, the root, and root `root`'s z in `casscf_response`'s
 /// layout: the packed pairs, `dim × nroots`, and every pair's Θ.
-struct Job {
+pub(crate) struct Job {
     name: String,
     case: serde_json::Value,
-    weights: Vec<f64>,
+    pub(crate) weights: Vec<f64>,
     energies: Vec<f64>,
     c: Vec<f64>,
     ci: Vec<f64>,
@@ -210,15 +210,18 @@ struct Job {
     rho: Option<Vec<f64>>,
     /// ζ, a value a pair, which the body's shares take
     /// ([`body_with_zeta`]); none, [`body`] alone.
-    zeta: Option<Vec<f64>>,
+    pub(crate) zeta: Option<Vec<f64>>,
     /// The CP columns alone ([`cp_columns`]).
     columns_only: bool,
     /// The derivative's runs of at most this many atoms; none, every
     /// atom in one run.
     most: Option<usize>,
+    /// One carve run three times, at the root's weights, at these, and
+    /// at the root's again ([`Body::snapshots`]); none, one call.
+    pub(crate) rerun: Option<Vec<f64>>,
 }
 
-struct Shared {
+pub(crate) struct Shared {
     basis: BasisSet,
     aux: BasisSet,
     dims: EriDims,
@@ -253,7 +256,7 @@ impl Shared {
     }
 }
 
-struct Run {
+pub(crate) struct Run {
     ledger: Ledger,
     locks: Locks,
     shared: Shared,
@@ -320,7 +323,7 @@ macro_rules! no_files {
 
 /// The manager and what the CASSCF's steps would hold on gpu0: the
 /// metric, h, C, the roots and z_o and z_c.
-struct Eri {
+pub(crate) struct Eri {
     manager: EriManager,
     metric: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
@@ -331,7 +334,7 @@ struct Eri {
 }
 
 #[derive(Clone, Copy)]
-struct EriS;
+pub(crate) struct EriS;
 
 impl Step<Run> for EriS {
     const NAME: &'static str = "eri";
@@ -444,7 +447,7 @@ fn least(s: &Shared, gpus: usize) -> (usize, usize) {
 
 /// The CASSCF's `df_hessian`'s `Output`, as its step lays it out at a state
 /// average with fixed weights.
-struct Body {
+pub(crate) struct Body {
     /// F^\[x\], the average's orbital, CI and Θ right-hand sides, the
     /// root's own three.
     stacks: [Vec<f64>; 7],
@@ -456,10 +459,58 @@ struct Body {
     /// ζ's skeleton and mixed shares, empty without ζ.
     zeta: [Vec<f64>; 2],
     spans: Option<BodySpans>,
+    /// Under [`Job::rerun`] the first two runs' [`Body::parts`].
+    pub(crate) snapshots: Vec<Vec<Vec<f64>>>,
+}
+
+impl Body {
+    /// Where a run of `r` roots writes, and ζ's shares where sized.
+    fn into(&mut self, r: usize) -> (BodyOut<'_>, Option<ZetaOut<'_>>) {
+        let [fock, rhs_o, rhs_c, rhs_t, root_o, root_c, root_t] = &mut self.stacks;
+        let [skeleton, mixed] = &mut self.zeta;
+        let shares = (!skeleton.is_empty()).then(|| ZetaOut { skeleton, mixed });
+        let into = BodyOut {
+            stacks: HessianStacks {
+                fock,
+                rhs_orbital: rhs_o,
+                rhs_ci: rhs_c,
+                rhs_theta: rhs_t,
+                hamiltonian: &mut self.hamiltonian,
+                root_rhs: [root_o, root_c, root_t],
+                roots: [&mut [], &mut [], &mut [], &mut []],
+                n_roots: r,
+                walked: false,
+                z_g_x: &mut [],
+                energy_x: &mut [],
+                field_connection: &mut self.field_connection,
+            },
+            terms: &mut self.pieces,
+            w_pq: &mut self.w_pq,
+            densities: &mut self.densities,
+            store: (&mut [], &mut []),
+        };
+        (into, shares)
+    }
+
+    /// Every output, the stacks, H̃^x, the field's connection, the pieces,
+    /// W_PQ, D and W, and ζ's shares.
+    pub(crate) fn parts(&self) -> Vec<Vec<f64>> {
+        (self.stacks.iter())
+            .chain([
+                &self.hamiltonian,
+                &self.field_connection,
+                &self.pieces,
+                &self.w_pq,
+                &self.densities,
+            ])
+            .chain(&self.zeta)
+            .cloned()
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy)]
-struct BodyS;
+pub(crate) struct BodyS;
 
 impl Step<Run> for BodyS {
     const NAME: &'static str = "df_hessian";
@@ -526,6 +577,7 @@ impl Step<Run> for BodyS {
             w_pq: vec![0.0; s.dims.n_aux * s.dims.n_aux],
             densities: vec![0.0; 2 * n * n],
             spans: Some(spans),
+            snapshots: Vec::new(),
         })
     }
 
@@ -541,38 +593,7 @@ impl Step<Run> for BodyS {
         let (n, nc, a) = s.orbitals;
         let (n_atom, dim, r) = (s.n_atom(), s.dim(), j.weights.len());
         let one_hot = s.one_hot();
-        let Body {
-            stacks,
-            hamiltonian,
-            field_connection,
-            pieces,
-            w_pq,
-            densities,
-            zeta: [skeleton, mixed],
-            spans,
-        } = out;
-        let [fock, rhs_o, rhs_c, rhs_t, root_o, root_c, root_t] = stacks;
-        let into = BodyOut {
-            stacks: HessianStacks {
-                fock,
-                rhs_orbital: rhs_o,
-                rhs_ci: rhs_c,
-                rhs_theta: rhs_t,
-                hamiltonian,
-                root_rhs: [root_o, root_c, root_t],
-                roots: [&mut [], &mut [], &mut [], &mut []],
-                n_roots: r,
-                walked: false,
-                z_g_x: &mut [],
-                energy_x: &mut [],
-                field_connection,
-            },
-            terms: pieces,
-            w_pq,
-            densities,
-            store: (&mut [], &mut []),
-        };
-        let input = BodyInputs {
+        let input = |one_hot| BodyInputs {
             basis: (&s.basis, &s.aux),
             molecule: &s.molecule,
             space: (nc, a),
@@ -583,7 +604,7 @@ impl Step<Run> for BodyS {
             e_nuc: nuclear_repulsion_energy(&s.molecule),
             origin: ORIGIN,
             metric: part(&eri.metric, 0, s.dims.n_aux * s.dims.n_aux),
-            one_hot: &one_hot,
+            one_hot,
             dynamic: false,
             z: Some(ResponseZ {
                 device: (&eri.z[0], &eri.z[1]),
@@ -591,34 +612,58 @@ impl Step<Run> for BodyS {
             }),
             mix: None,
         };
-        let spans = spans.take().expect("the spans are home");
-        let Some(zeta) = &j.zeta else {
-            return body(
+        let spans = out.spans.take().expect("the spans are home");
+        let Some(between) = &j.rerun else {
+            let (into, shares) = out.into(r);
+            let Some(zeta) = &j.zeta else {
+                return body(
+                    &eri.manager,
+                    (&s.dims, n_atom),
+                    held,
+                    (spans, lease),
+                    (&s.pool, &Built(s)),
+                    &input(&one_hot),
+                    into,
+                );
+            };
+            return body_with_zeta(
                 &eri.manager,
                 (&s.dims, n_atom),
                 held,
                 (spans, lease),
                 (&s.pool, &Built(s)),
-                &input,
-                into,
+                &input(&one_hot),
+                (into, shares.map(|shares| (&zeta[..], shares))),
             );
         };
-        body_with_zeta(
-            &eri.manager,
-            (&s.dims, n_atom),
-            held,
-            (spans, lease),
-            (&s.pool, &Built(s)),
-            &input,
-            (into, Some((zeta, ZetaOut { skeleton, mixed }))),
-        )
+        // One carve, run at the root's weights, at `between`, then at the
+        // root's again: the snapshots the first two, the outputs the last.
+        let mut tenants = spans.carve(lease, held, &s.sets)?;
+        for at in [&one_hot[..], &between[..], &one_hot[..]] {
+            let (into, shares) = out.into(r);
+            let zeta = j.zeta.as_deref().zip(shares);
+            let first = (&s.pool, &Built(s) as &dyn FirstDerivatives);
+            tenants.run(
+                &eri.manager,
+                (&s.dims, n_atom),
+                held,
+                first,
+                &input(at),
+                (into, zeta),
+            )?;
+            if out.snapshots.len() < 2 {
+                let parts = out.parts();
+                out.snapshots.push(parts);
+            }
+        }
+        Ok(())
     }
 
     no_files!();
 }
 
 /// `casscf_hessian_response`'s `Output`.
-struct Cp {
+pub(crate) struct Cp {
     /// λ_o, λ_c, λ_Θ.
     lambda: [Vec<f64>; 3],
     response: Vec<f64>,
@@ -641,7 +686,7 @@ struct Cp {
 type ShareBufs = (DeviceBuf<f64>, DeviceBuf<f64>, Option<PinnedBuf<f64>>);
 
 #[derive(Clone, Copy)]
-struct CpS;
+pub(crate) struct CpS;
 
 impl Step<Run> for CpS {
     const NAME: &'static str = "casscf_hessian_response";
@@ -933,6 +978,7 @@ fn job(doc: &serde_json::Value, order: &[usize], name: &str, root: usize) -> Job
         zeta: None,
         columns_only: false,
         most: None,
+        rerun: None,
         case,
     }
 }
@@ -959,7 +1005,7 @@ fn run_at(job: (&str, usize), rho: Option<Vec<f64>>) -> Plan<Run> {
 
 /// The plan of one job, `(case, root)`, as `edit` leaves it, budgeted and
 /// run.
-fn run_with((name, root): (&str, usize), edit: impl FnOnce(&mut Job)) -> Plan<Run> {
+pub(crate) fn run_with((name, root): (&str, usize), edit: impl FnOnce(&mut Job)) -> Plan<Run> {
     let doc = json("casscf_hessian.json");
     let first = &doc["cases"][0];
     let atoms = (first["atoms"].as_array().expect("atoms").iter())

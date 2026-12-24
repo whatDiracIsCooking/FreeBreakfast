@@ -172,7 +172,7 @@ impl Field<'_> {
         connection(
             held,
             &mut self.device,
-            (self.h_f.take(), self.h_w.take()),
+            (&mut self.h_f, &mut self.h_w),
             (c, n, m),
             (&out.fock[n3 * m2..], s_x),
             out.field_connection,
@@ -188,19 +188,16 @@ impl Field<'_> {
     /// An enqueue's, a product's or the read's failure.
     ///
     /// # Panics
-    /// If a host end is not home: an earlier call spent it.
+    /// If a host end is not home: an earlier call failed partway.
     pub fn integrals(
         &mut self,
         at: (&BasisSet, &HostPool, [f64; 3]),
         held: &mut Held<'_>,
         (c, n, m): (&impl DeviceSlice<f64>, usize, usize),
     ) -> Result<&[f64]> {
-        let homes = (
-            self.h_r.take().expect("r_c's host end is home"),
-            self.h_h.take().expect("h^F's host end is home"),
-        );
-        let h_field = integrals(at, held, &mut self.device, homes, (c, n, m))?;
-        Ok(&self.h_h.insert(h_field)[..DIPOLE * m * m])
+        let homes = (&mut self.h_r, &mut self.h_h);
+        integrals(at, held, &mut self.device, homes, (c, n, m))?;
+        Ok(&self.h_h.as_deref().unwrap_or_default()[..DIPOLE * m * m])
     }
 
     /// A state average's field connection into `field_connection`, `3
@@ -327,7 +324,7 @@ impl Field<'_> {
         connection(
             held,
             &mut self.device,
-            (self.h_f.take(), self.h_w.take()),
+            (&mut self.h_f, &mut self.h_w),
             (c, n, m),
             (&h_g[..DIPOLE * m2], s_x),
             field_connection,
