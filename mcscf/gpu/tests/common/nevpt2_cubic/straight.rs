@@ -55,6 +55,7 @@ use fb_mcscf::nevpt2::hessian_product::{
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::nevpt2::zc;
 
+use super::super::fd;
 use super::super::water::{self, BATCH, Cas, Contraction, EriS, Run, Shared};
 use super::point::{self, Point};
 
@@ -65,6 +66,46 @@ pub const RUNGS: [f64; 3] = [1.0, 2.0, 4.0];
 /// in another order), so 2e-15 a value; the corners' weights sum to
 /// 1 / s³, so D's rounding is `SIGMA_E / s³`.
 pub const SIGMA_E: f64 = 2e-15;
+
+/// The directions' seeds, a, b and c.
+pub const SEEDS: [u64; 3] = [52_270, 52_271, 52_272];
+/// The triples, as indices into [`SEEDS`].
+pub const TRIPLES: [[usize; 3]; 3] = [[0, 0, 0], [0, 0, 1], [0, 1, 2]];
+/// The pairs, as indices into [`directions`].
+pub const PAIRS: [(usize, usize); 2] = [(0, 1), (1, 2)];
+
+/// The directions a, b and c at `p`: each seed's unit direction, under SC
+/// in the molecule's plane (each atom's move less its share along the
+/// normal, then normalized), so it keeps the point's Cs symmetry and no
+/// line has an a′–a″ part.
+pub fn directions(p: &Point) -> [Vec<f64>; 3] {
+    let at: Vec<[f64; 3]> = (p.water.molecule.atoms().iter())
+        .map(|a| [a.position.x, a.position.y, a.position.z])
+        .collect();
+    let (u, v) = (
+        [0, 1, 2].map(|k| at[1][k] - at[0][k]),
+        [0, 1, 2].map(|k| at[2][k] - at[0][k]),
+    );
+    let n = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let norm = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let n = n.map(|x| x / norm);
+    SEEDS.map(|seed| {
+        let mut d = fd::direction(seed, p.coordinates());
+        if p.contraction == Contraction::Sc {
+            for atom in d.chunks_mut(3) {
+                let along: f64 = atom.iter().zip(&n).map(|(x, y)| x * y).sum();
+                atom.iter_mut().zip(&n).for_each(|(x, y)| *x -= along * y);
+            }
+            let norm = d.iter().map(|x| x * x).sum::<f64>().sqrt();
+            d.iter_mut().for_each(|x| *x /= norm);
+        }
+        d
+    })
+}
 
 /// A line's ḣ, Ḃ and ċ.
 #[derive(Clone)]

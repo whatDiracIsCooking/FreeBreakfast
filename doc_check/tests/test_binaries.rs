@@ -55,6 +55,26 @@ const BINARIES: &[(&str, &[(&str, &str)])] = &[
                 "the device cases, a module per former file: one context start",
             ),
             ("host", "the host cases, a module per former file"),
+            (
+                "nevpt2_cubic_assembly",
+                "the NEVPT2 cubic's one-root assembly and functional side: beside device's \
+                 cases, the HIP card's nightly run passes a binary's deadline",
+            ),
+            (
+                "nevpt2_cubic_one_root",
+                "the NEVPT2 cubic's one-root body: beside device's or another one-root binary's \
+                 cases, the HIP card's nightly run nears a binary's deadline",
+            ),
+            (
+                "nevpt2_cubic_one_root_casscf",
+                "the NEVPT2 cubic's one-root CASSCF side: beside device's or another one-root \
+                 binary's cases, the HIP card's nightly run nears a binary's deadline",
+            ),
+            (
+                "nevpt2_cubic_parts",
+                "the NEVPT2 cubic's one-root parts: beside device's cases, the HIP card's \
+                 nightly run passes a binary's deadline",
+            ),
         ],
     ),
     (

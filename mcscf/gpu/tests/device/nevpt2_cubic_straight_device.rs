@@ -45,7 +45,7 @@ use crate::common;
 
 use common::fd;
 use common::nevpt2_cubic::point::Point;
-use common::nevpt2_cubic::straight::{self, Third};
+use common::nevpt2_cubic::straight::{self, SEEDS, TRIPLES, Third, directions};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
 
@@ -54,10 +54,6 @@ use common::water::Contraction;
 const PREFIX: &str = "";
 /// The ladder's first step, bohr, SC's and PC's (the module's doc).
 const H: (f64, f64) = (1.0 / 16384.0, 1.0 / 8192.0);
-/// The directions' seeds, a, b and c.
-pub(crate) const SEEDS: [u64; 3] = [52_270, 52_271, 52_272];
-/// The triples, as indices into [`SEEDS`].
-pub(crate) const TRIPLES: [[usize; 3]; 3] = [[0, 0, 0], [0, 0, 1], [0, 1, 2]];
 /// The product's share of the bar, of the set's largest |R|.
 pub(crate) const PRODUCT: f64 = 1e-7;
 /// SC's lines across h_MO's blocks, of their largest |ḣ|: the
@@ -75,39 +71,6 @@ pub(crate) fn name(c: Contraction) -> &'static str {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
     }
-}
-
-/// The directions a, b and c at `p`: each seed's unit direction, under SC
-/// in the molecule's plane (each atom's move less its share along the
-/// normal, then normalized), so it keeps the point's Cs symmetry and no
-/// line has an a′–a″ part.
-pub(crate) fn directions(p: &Point) -> [Vec<f64>; 3] {
-    let at: Vec<[f64; 3]> = (p.water.molecule.atoms().iter())
-        .map(|a| [a.position.x, a.position.y, a.position.z])
-        .collect();
-    let (u, v) = (
-        [0, 1, 2].map(|k| at[1][k] - at[0][k]),
-        [0, 1, 2].map(|k| at[2][k] - at[0][k]),
-    );
-    let n = [
-        u[1] * v[2] - u[2] * v[1],
-        u[2] * v[0] - u[0] * v[2],
-        u[0] * v[1] - u[1] * v[0],
-    ];
-    let norm = n.iter().map(|x| x * x).sum::<f64>().sqrt();
-    let n = n.map(|x| x / norm);
-    SEEDS.map(|seed| {
-        let mut d = fd::direction(seed, p.coordinates());
-        if p.contraction == Contraction::Sc {
-            for atom in d.chunks_mut(3) {
-                let along: f64 = atom.iter().zip(&n).map(|(x, y)| x * y).sum();
-                atom.iter_mut().zip(&n).for_each(|(x, y)| *x -= along * y);
-            }
-            let norm = d.iter().map(|x| x * x).sum::<f64>().sqrt();
-            d.iter_mut().for_each(|x| *x /= norm);
-        }
-        d
-    })
 }
 
 /// The largest |ḣ_pq| of the lines along `dirs` over the pairs h_MO

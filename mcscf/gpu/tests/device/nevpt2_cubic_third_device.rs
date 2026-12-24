@@ -43,79 +43,15 @@ use std::collections::BTreeMap;
 use serde_json::json;
 
 use crate::common;
-use crate::nevpt2_cubic_straight_device::{TRIPLES, directions};
 
 use common::fd;
-use common::nevpt2_cubic::b;
-use common::nevpt2_cubic::point::{Case, DOUBLET, Point, WATER};
+use common::nevpt2_cubic::point::{Case, Point};
 use common::nevpt2_cubic::skeleton::{self, RUNGS};
-use common::nevpt2_cubic::third::{self, TERMS};
-use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_cubic::straight::{TRIPLES, directions};
+use common::nevpt2_cubic::third::{self, COLUMNS, Set, TERMS, THIRD, rows};
+use common::nevpt2_cubic::{self, Manifest, b};
 use common::water::Contraction;
 
-/// A set of L's third differences: its name, its case and its point's
-/// files' prefix (`<prefix>point.json`), its evaluation
-/// (`third::terms_at`, or along κ_nr alone `third::terms_at_nr` and
-/// `third::terms_at_nr_own`), differenced by `third::third_by` and
-/// `third::first_by`, and its ladder's first step, bohr.
-pub(crate) struct Set {
-    name: &'static str,
-    case: &'static Case,
-    prefix: &'static str,
-    at: fn(&Point, &[f64]) -> [f64; 6],
-    h: f64,
-    /// Whether a row's ratio is checked where its spread is resolved
-    /// (`skeleton::Ladder::ratios`' rule) rather than where its value is
-    /// visible.
-    resolved: bool,
-}
-
-/// The set (the module's doc).
-pub(crate) const THIRD: Set = Set {
-    name: "third",
-    case: &WATER,
-    prefix: "",
-    at: third::terms_at,
-    h: 1.0 / 512.0,
-    resolved: false,
-};
-
-/// `third_nr`, the same along κ_nr alone in the global form
-/// (`nevpt2_cubic_third_nr_device`).
-pub(crate) const THIRD_NR: Set = Set {
-    name: "third_nr",
-    case: &WATER,
-    prefix: "",
-    at: third::terms_at_nr,
-    h: 1.0 / 512.0,
-    resolved: true,
-};
-
-/// `third_nr_own`, `third_nr`'s along κ_nr alone in the own frame
-/// (`nevpt2_cubic_third_nr_device`).
-pub(crate) const THIRD_NR_OWN: Set = Set {
-    name: "third_nr_own",
-    case: &WATER,
-    prefix: "",
-    at: third::terms_at_nr_own,
-    h: 1.0 / 512.0,
-    resolved: true,
-};
-
-/// `doublet_third`, the set at `point::DOUBLET`'s point
-/// (`nevpt2_cubic_doublet_third_device`), at the water's step: at 2⁻⁸
-/// SC's E_corr ladder leaves 4 (ratio 9.0, the near-null perturbers'
-/// width, `docs/nevpt2_cubic.md`, "The bars"). Its rows are rounding-bound
-/// where the terms cancel, so a ratio is checked where its spread
-/// resolves.
-pub(crate) const DOUBLET_THIRD: Set = Set {
-    name: "doublet_third",
-    case: &DOUBLET,
-    prefix: "doublet_",
-    at: third::terms_at,
-    h: 1.0 / 512.0,
-    resolved: true,
-};
 /// The ladder's ratio, 4 within a fifth, checked past ten error bars.
 const RATIO: (f64, f64) = (4.0, 0.8);
 const VISIBLE: f64 = 10.0;
@@ -131,8 +67,6 @@ const SAME: f64 = 1e-12;
 /// The guard's bar on each term at the point, hartree: two Lagrangian
 /// solves' multipliers move about 1e-10.
 const GUARD: f64 = 1e-8;
-/// A row's columns.
-const COLUMNS: [&str; 6] = ["value", "error", "ratio", "d_h", "d_2h", "d_4h"];
 /// The contractions and their files' tags.
 const TAGS: [(Contraction, &str); 2] = [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")];
 
@@ -264,29 +198,6 @@ fn settled(set: &Set, row: &[f64], sigma: f64) -> (bool, bool) {
         true => (row[3] - row[4]).abs() > skeleton::RESOLVED * 1.125 * sigma / set.h.powi(3),
     };
     (visible, !checked || (row[2] - RATIO.0).abs() <= RATIO.1)
-}
-
-/// The committed rows of `c`'s array in `set`, `[triple][term][column]`
-/// flat.
-pub(crate) fn rows(set: &Set, c: Contraction) -> Vec<f64> {
-    let at = nevpt2_cubic::path(&format!("{}_{}.npy", set.name, tag(c)));
-    let again = |e: &dyn std::fmt::Display| -> ! {
-        panic!(
-            "{}: {e}; write it with `{}`",
-            at.display(),
-            nevpt2_cubic::command(set.name)
-        )
-    };
-    let shape = fb_io::npy::read_npy_shape(&at).unwrap_or_else(|e| again(&e));
-    assert_eq!(
-        shape,
-        [TRIPLES.len(), TERMS.len(), COLUMNS.len()],
-        "{}'s shape",
-        at.display()
-    );
-    let mut v = vec![0.0; shape.iter().product()];
-    fb_io::npy::read_npy_c_into(&at, &shape, &mut v).unwrap_or_else(|e| again(&e));
-    v
 }
 
 /// The guard's committed values.

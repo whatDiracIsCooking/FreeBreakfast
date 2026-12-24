@@ -50,14 +50,13 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::common;
-use crate::nevpt2_cubic_straight_device::{SEEDS, TRIPLES as STRAIGHT};
 
 use common::fd;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::skeleton::{Functionals, Grid};
 use common::nevpt2_cubic::skeleton::{ARRAYS, Ladder, RUNGS};
-use common::nevpt2_cubic::total;
-use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_cubic::straight::{SEEDS, TRIPLES as STRAIGHT};
+use common::nevpt2_cubic::{self, Manifest, total};
 use common::water::Contraction;
 
 /// The set.

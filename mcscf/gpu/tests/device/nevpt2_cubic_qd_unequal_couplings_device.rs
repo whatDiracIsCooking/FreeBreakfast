@@ -59,7 +59,8 @@ use std::collections::BTreeMap;
 use serde_json::json;
 
 use crate::common;
-use crate::nevpt2_cubic_straight_device::{SEEDS, name};
+use crate::common::nevpt2_cubic::straight::SEEDS;
+use crate::nevpt2_cubic_straight_device::name;
 
 use common::fd;
 use common::nevpt2_cubic::qd::couplings::{

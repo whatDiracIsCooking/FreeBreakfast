@@ -4,7 +4,7 @@
 //!
 //! **The reordering identity**: the four parts, `cas`, `z_terms`,
 //! `koo_rows` and `multiplier_z`, against
-//! `nevpt2_cubic_assembly_device`'s, each probed from its own plan, within
+//! `common::nevpt2_cubic::assembly`'s, each probed from its own plan, within
 //! 1e-10 of the part's largest element, under PC plus ε / kept of it: the
 //! same terms in another order through the device's reductions, and the
 //! kept span's repeatability across plans. Its inputs are the assembly's:
@@ -58,16 +58,13 @@ use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
 use crate::common;
 
+use common::nevpt2_cubic::assembly::{PARTS, assembly, in_plane_stack, projected, split};
 use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::total::{self, Reference};
-use common::pass::upload;
+use common::pass::{download_part, upload};
 use common::reference_point::{self, GAUGE};
 use common::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
-
-use super::nevpt2_cubic_assembly_device::{PARTS, assembly, projected};
-use super::nevpt2_cubic_cas_parts_device::split;
-use super::nevpt2_cubic_multiplier_device::read;
-use super::nevpt2_cubic_multiplier_gcas_device::download_part;
 
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];
@@ -355,23 +352,6 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     ) -> Status {
         Ok(())
     }
-}
-
-/// `stack`, a column of `len` a coordinate, projected into the plane a
-/// parameter at a time under SC (`total::in_plane`), as is under PC.
-pub(crate) fn in_plane_stack(p: &Point, stack: &[f64], len: usize) -> Vec<f64> {
-    if p.contraction == Contraction::Pc {
-        return stack.to_vec();
-    }
-    let n = p.coordinates();
-    let mut out = stack.to_vec();
-    for j in 0..len {
-        let row: Vec<f64> = (0..n).map(|c| stack[c * len + j]).collect();
-        for (c, v) in total::in_plane(p, &row).into_iter().enumerate() {
-            out[c * len + j] = v;
-        }
-    }
-    out
 }
 
 /// The probe's plan at the point `p` (the module's inputs).

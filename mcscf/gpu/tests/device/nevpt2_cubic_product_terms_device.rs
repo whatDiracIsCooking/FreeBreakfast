@@ -43,10 +43,9 @@ use fb_mcscf::nevpt2::cubic_product::{
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 
 use crate::common;
-use crate::nevpt2_cubic_straight_device::{TRIPLES, directions};
 
 use common::nevpt2_cubic::point::{self, Point};
-use common::nevpt2_cubic::straight::Lines;
+use common::nevpt2_cubic::straight::{Lines, TRIPLES, directions};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::{self, BATCH, Cas, Contraction, EriS, Run, Shared};
 
