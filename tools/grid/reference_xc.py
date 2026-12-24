@@ -559,6 +559,28 @@ def attenuated_b88(rho: np.ndarray, sigma: np.ndarray, omega: float):
     return rho * arrays[2], arrays[3], arrays[4]
 
 
+def meta_gga(code: str, rho: np.ndarray, sigma: np.ndarray, tau: np.ndarray):
+    """(e, vrho, vsigma, vtau) of a meta-GGA, at `EMPTY_ZETA_THRESHOLD`.
+
+    TPSS correlation takes PBE's of one spin alone, zeta = 1, where phi has
+    libxc's zeta threshold to the 2/3 for 0: at the default, 2^-52, that is
+    3.7e-11 of phi and up to 7e-11 of the value.
+    """
+    n = len(rho)
+    arrays = [rho, sigma, np.zeros(n), tau, *(np.zeros(n) for _ in range(5))]
+    arrays = [np.ascontiguousarray(x) for x in arrays]
+    func = _initialised(int(libxc.XC_CODES[code]))
+    _itrf.xc_func_set_zeta_threshold(func, EMPTY_ZETA_THRESHOLD)
+    _itrf.xc_mgga_exc_vxc(
+        ctypes.c_void_p(func),
+        ctypes.c_size_t(n),
+        *(x.ctypes.data_as(ctypes.POINTER(ctypes.c_double)) for x in arrays),
+    )
+    _release(func)
+    exc, vrho, vsigma, _, vtau = arrays[4:]
+    return rho * exc, vrho, vsigma, vtau
+
+
 def ladder_header(code: str, family: str) -> dict:
     """The case's names and thresholds; every ladder density must be past them."""
     xc_id = int(libxc.XC_CODES[code])
@@ -600,15 +622,13 @@ def write_mggas(out: pathlib.Path) -> dict:
     tau = np.where(alpha == 0.0, tau, sigma / (8.0 * rho) + alpha * unif)
     if not (sigma / (8.0 * rho * tau) < 1.0).all():
         raise RuntimeError("tau is at or below the von Weizsaecker bound")
-    zero = np.zeros_like(rho)
-    inp = np.stack([rho, np.sqrt(sigma), zero, zero, tau])
     cases = []
     for code in MGGAS:
-        exc, (vrho, vsigma, _, vtau) = libxc.eval_xc(code, inp, spin=0, deriv=1)[:2]
+        e, vrho, vsigma, vtau = meta_gga(code, rho, sigma, tau)
         header = ladder_header(code, "mgga")
         header |= {"parameters": parameters(header["libxc_id"])}
         header |= {"file": f"{PREFIX}_{code.lower()}.npy"}
-        columns = {"rho": rho, "sigma": sigma, "tau": tau, "e": rho * exc}
+        columns = {"rho": rho, "sigma": sigma, "tau": tau, "e": e}
         columns |= {"vrho": vrho, "vsigma": vsigma, "vtau": vtau}
         cases.append(write_table(out, header, columns))
     return {
