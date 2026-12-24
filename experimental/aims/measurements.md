@@ -325,9 +325,9 @@ everything else as in "The engine on pyrazine". Seven rows, one a command:
 B="cargo run --release --locked --bin bath -- samples --mode crude --rule span --samples 30 --threads 3 --keep DIR"
 $B                                             # none
 $B --selection energy --epsilon 1e-5           # and 1e-4, 1e-3
-$B --selection decoherence --epsilon BEST
+$B --selection decoherence --epsilon 1e-5
 $B --prune                                     # pruning alone
-$B --prune --selection BEST                    # pruning with the best selection
+$B --prune --selection energy --epsilon 1e-5   # pruning with the best selection
 ```
 
 **Written before a row was run:**
@@ -344,6 +344,52 @@ $B --prune --selection BEST                    # pruning with the best selection
   one the mode's tests use.
 - **Overlaps** are counted and not in the criterion: an evaluation is the cost on a
   real backend.
+
+**What was measured** (2026-12-24; the first and the sixth are #6830's samples, of
+which this binary gave the first six of each again to the bit; about 5 s a sample
+on 3 threads, other work on the box). Every row finished its 30 samples; the draws
+and the evaluations are a run's mean, the errors the rms from the frozen curve with
+the jackknife's standard error:
+
+| Row | draws | samples that drew | children made, all runs | TBFs at the readout | evaluations | overlaps | S1 | lower adiabatic |
+|---|---|---|---|---|---|---|---|---|
+| none | - | - | 570 | 20 | 16786 | 137578 | 0.0430 ± 0.0069 | 0.0505 ± 0.0105 |
+| energy 1e-5 | 0.57 | 11 | 615 | 13-20 | 16256 | 128441 | 0.0451 ± 0.0119 | 0.0531 ± 0.0186 |
+| energy 1e-4 | 0.77 | 16 | 628 | 1-20 | 15534 | 120389 | 0.0468 ± 0.0135 | 0.0620 ± 0.0191 |
+| energy 1e-3 | 1.27 | 23 | 665 | 1-20 | 12772 | 89975 | 0.0386 ± 0.0132 | 0.0545 ± 0.0226 |
+| decoherence 1e-5 | 0.60 | 12 | 609 | 5-20 | 16055 | 127102 | 0.0435 ± 0.0114 | 0.0544 ± 0.0180 |
+| pruned | - | - | 572 | 20 | 16787 | 137578 | 0.0429 ± 0.0069 | 0.0505 ± 0.0105 |
+| pruned, energy 1e-5 | 0.57 | 11 | 617 | 13-20 | 16257 | 128441 | 0.0451 ± 0.0119 | 0.0531 ± 0.0186 |
+
+Beside the row with none:
+
+| Row | evaluations | S1: variance | product | lower: variance | product |
+|---|---|---|---|---|---|
+| energy 1e-5 | 0.968 | 1.560 | 1.51 ± 0.46 | 1.819 | 1.76 ± 0.72 |
+| energy 1e-4 | 0.925 | 1.783 | 1.65 ± 0.43 | 2.163 | 2.00 ± 0.65 |
+| energy 1e-3 | 0.761 | 2.699 | 2.05 ± 0.68 | 3.540 | 2.69 ± 0.95 |
+| decoherence 1e-5 | 0.956 | 1.627 | 1.56 ± 0.46 | 1.878 | 1.80 ± 0.70 |
+| pruned | 1.000 | 1.000 | 1.0001 ± 0.0001 | 1.000 | 1.0002 ± 0.0002 |
+| pruned, energy 1e-5 | 0.968 | 1.560 | 1.51 ± 0.46 | 1.819 | 1.76 ± 0.72 |
+
+- **No row pays, and no default changes.** Every product is over 1 in both
+  populations. The selections' are over it by one to two standard errors each: 30
+  samples do not fix their size.
+- **The smaller `epsilon` is the less bad, down to none.** From 1e-5 to 1e-3 the
+  evaluations fall from 0.97 to 0.76 of the row with none, and the variance grows
+  from 1.6 to 2.7 times in S1 and 1.8 to 3.5 in the lower state.
+- **Time past the passage does not redeem it here.** The packet is through by about
+  23 fs and the run goes on for 100 more, but the runs spawn again: the children
+  rise from 570 to 665, and 15 of the 23 runs that drew at 1e-3, 8 of the 11 at
+  1e-5, are at 20 TBFs again at the readout. The saving is 24 % at most, no more
+  than the cone's.
+- **The mean is not seen to move:** no error differs from the row with none by more
+  than one paired standard error (the largest, +0.0115 ± 0.0156, the lower state at
+  1e-4).
+- **`Decoherence` is `Energy` in 21 of the 30 samples** at 1e-5, to the bit. Pruning
+  removes the same two TBFs with the selection as without.
+- Not measured: an `epsilon` over 1e-3, the refusal by the own state, and a system
+  that comes apart.
 
 ## Does the basis converge to the grid? (`converge`, #6238)
 

@@ -54,7 +54,7 @@ the propagator, and a file names another.
 | `Propagator` | `Midpoint` | `Orthonormal { cut: 1e-6 }` with `Crude` | Keeps the norm to rounding and runs a near-dependent basis. `Midpoint` loses 1.3e-4 of the norm on the wide cut at dt = 2, and 6.4 % on ethylene at dt = 10 (`experimental/aims-pyscf/README.md`, "Mode `Crude`"). No table shows a better population |
 | Refusal rule, `Spawning::span` | on | on | From one TBF the two rules are within a standard error ("The engine on pyrazine"). For a swarm it is the wrong one, and the other is less wrong, not right |
 | `Spawning::cap` | 20 | 20; 40 or 60 where the evaluations can be paid | Pyrazine's samples fill it at 20, 40 and 60. From 20 to 60 the error falls by a quarter, 0.043 to 0.033 and 0.050 to 0.039, for 2.3 times the evaluations, and is not shown to have settled ("The modes at the TBFs' own centres, and the cap") |
-| `Selection` | none | none | On the cone it saves 20 to 27 % of the evaluations and needs 1.7 times the samples ("Selection on the cone") |
+| `Selection` | none | none | On pyrazine in mode `Crude` it saves 3 to 24 % of the evaluations and needs 1.6 to 3.5 times the samples, whatever the `epsilon` ("Selection in mode `Crude`"); on the cone 20 to 27 % for 1.7 times ("Selection on the cone") |
 | `Settings::prune` | none | none | On pyrazine it finds two dead TBFs in 30 samples and saves nothing ("Pruning dead TBFs") |
 | `Settings::substeps` | 1 | 1; 4 where the electronic step is dear | "What the amplitude step costs" |
 | Start | one TBF | independent samples | No swarm tried on pyrazine is nearer in both populations, and none converges ("Does the basis converge to the grid?") |
@@ -98,7 +98,8 @@ it about 0.05 to 0.06 rms remains in mode `Crude`, and raising the cap from 20 t
    are built and not measured.
 6. Whether a second model with a bath makes the same choice of mode.
 7. The spread of a pyrazine swarm, one draw a row.
-8. A selection in mode `Crude`: its `epsilon`, and its worth past the passage.
+8. Whether a selection pays on a system that comes apart. On pyrazine, which is
+   bound, it does not, up to an `epsilon` of 1e-3.
 9. An intersection met head on, its flips followed, with more TBFs than the cap:
    the lattices of 9 and 15 reach it, and in mode `Overlap` they straddle the grid.
 10. What a molecule's rotation does to the frame that follows the nuclei
@@ -775,9 +776,11 @@ fall apart.
 selection saves 20 to 27 % of the evaluations at offsets 0 and one width and
 raises the standard error 1.3 times, which 1.7 times the samples repay; on
 ethylene it drew nothing in 150 a.u. (`experimental/aims-pyscf/README.md`,
-"Selection"). Evaluations against standard error, over an ensemble run well past
-its passage, would settle it. `measurements.md`: "Selection by coupled blocks",
-"Selection at the decoherence time", "Selection on the cone".
+"Selection"). On pyrazine in mode `Crude`, run 100 fs past its passage, evaluations
+times variance are 1.5 to 2.7 times those with none, at `epsilon` from 1e-5 to 1e-3,
+the smallest the least bad, and `Decoherence` is no better (`bath samples
+--selection`). `measurements.md`: "Selection by coupled blocks", "Selection at the
+decoherence time", "Selection on the cone", "Selection in mode `Crude`".
 
 ## A TBF that carries nothing is removed (`run::Settings::prune`, #6830)
 
