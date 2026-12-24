@@ -1,6 +1,6 @@
-//! The NEVPT2 cubic harness's (Z, {z_r}, Θ)^A at the unequal-weight QD
-//! point (`docs/nevpt2_cubic.md`, "A QD state", eq. zx at the state
-//! average), SC and PC: the CASSCF block of the multiplier responses by a
+//! The NEVPT2 cubic harness's (Z, {z_r}, Θ)^A at a fixed-weight QD point,
+//! unequal or equal (`docs/nevpt2_cubic.md`, "A QD state", eqs. zx and
+//! zetax at the state average), SC and PC: the CASSCF block of the multiplier responses by a
 //! dense solve on the host, every Cartesian coordinate's column, from the
 //! committed b^A ([`super::b`]) and z^c,A ([`super::zc`]); the one-root
 //! harness's [`responses`](super::super::responses) at the state average.
@@ -14,7 +14,9 @@
 //!   rotating pair's row times 2 (w_r − w_s), the product's rows being
 //!   the averaged Hessian's over those (`fb_mcscf::relaxed_hessian`, "The
 //!   coupled product"). The pair's Θ_sr is lx's θ_sr, c_r → c_r + θ c_s,
-//!   c_s → c_s − θ c_r.
+//!   c_s → c_s − θ c_r. At equal weights no pair rotates: lx's third
+//!   block is the equal pairs' θ, no row of A_SA, and the CAS rows are
+//!   (κ_nr, {ξ_r}) ([`cas_rows`]).
 //! - **The space it is solved over** ([`basis`]): κ_nr's pairs (the skew
 //!   H₂CO is C₁, no cross-irrep row), for each root an orthonormal basis of
 //!   its spin sector off every root (`singlet`, or its complement for a
@@ -26,8 +28,17 @@
 //!   the same rows at a z, linear in it, from `zc::adjoint` at the weights:
 //!   the orbital rows A = X − Xᵀ of X = 2 h h̄ + 2 Σ_L B^L Λ_L at p > q,
 //!   root r's Q ȳ_r (Q off every root), a pair's c_s·ȳ_r − c_r·ȳ_s.
+//! - **ζ^A** ([`zeta_from_b`], eq. zetax): ζ^A_sr = −b^A_θsr / (E_s −
+//!   E_r) over b^A's θ rows, E the point's CASSCF energies, its bar b^A's
+//!   over |E_s − E_r|; none at unequal weights. The denominator is
+//!   ∂⟨c_s|H|c_r⟩/∂θ_sr along c_r → c_r + θ c_s, c_s → c_s − θ c_r, the
+//!   θ of `docs/nevpt2_hessian.md`'s K and `docs/nevpt2_gradient.md`'s ζ_sr
+//!   = −τ_sr / (E_s − E_r). Its gradient in the
+//!   right-hand side is Σ ζ^A_sr ∇⟨c_s|H|c_r⟩ over the CAS rows
+//!   ([`pair_gradients`]: L's pairs' share at ζ one-hot and every other
+//!   multiplier zero, `qd::b::evaluate` at the point).
 //! - **The right-hand side and the solve** ([`responses`]):
-//!   −(b^A_cas + f_xᵀ z^c,A), A_SAᵀ λ^A = rhs by LU with partial pivoting
+//!   −(b^A_cas + f_xᵀ z^c,A + Σ ζ^A_sr ∇⟨c_s|H|c_r⟩), A_SAᵀ λ^A = rhs by LU with partial pivoting
 //!   over the basis, each column's bar ‖A⁻¹‖ times the 2-norm of the
 //!   right-hand side's bar and the solve's residual, the one-root's.
 //! - **Eq. zcx's first line** ([`zcx_from_b`]): z^c,A_pq = −b^A_pq / (2
@@ -76,10 +87,28 @@ fn largest(v: &[f64]) -> f64 {
 }
 
 /// The CAS rows: κ_nr's packed pairs, the roots' full layouts side by
-/// side and the rotating pairs (`lx::blocks`' first three).
+/// side and the rotating pairs (`lx::blocks`' first three at unequal
+/// weights; at equal weights its third block is θ, and no pair rotates).
 pub fn cas_rows(p: &Point) -> [usize; 3] {
-    let [count, roots, pairs, _] = lx::blocks(p);
-    [count, roots, pairs]
+    let [count, roots, _, _] = lx::blocks(p);
+    [
+        count,
+        roots,
+        rotating_pairs(&p.weights).filter(|&r| r).count(),
+    ]
+}
+
+/// The equal pairs (r < s in order, every pair at equal weights) and their
+/// rows in `lx::n_param`'s third block.
+fn equal_pairs(p: &Point) -> Vec<((usize, usize), usize)> {
+    let nr = p.weights.len();
+    let [count, len, _, _] = lx::blocks(p);
+    let pairs = (0..nr).flat_map(|r| (r + 1..nr).map(move |s| (r, s)));
+    (pairs.zip(rotating_pairs(&p.weights)))
+        .filter(|(_, rotates)| !rotates)
+        .enumerate()
+        .map(|(k, (pair, _))| (pair, count + len + k))
+        .collect()
 }
 
 /// The solve's basis (the module's doc), its columns orthonormal over the
@@ -436,6 +465,9 @@ pub fn responses(
     let kept: Vec<bool> = (0..n)
         .map(|i| dense.basis.iter().any(|u| u[i] != 0.0))
         .collect();
+    let gradients = pair_gradients(p);
+    let (zeta, zeta_bar) = zeta_from_b(p, (b, b_bar));
+    let n_pairs = gradients.len();
     let mut out = Solved {
         value: Vec::new(),
         bar: Vec::new(),
@@ -459,6 +491,13 @@ pub fn responses(
             for i in 0..n {
                 f_z[i] += phi[k][i] * zv;
                 bar[i] += phi[k][i].abs() * zb;
+            }
+        }
+        for (k, g) in gradients.iter().enumerate() {
+            let (z, zb) = (zeta[x * n_pairs + k], zeta_bar[x * n_pairs + k]);
+            for i in 0..n {
+                f_z[i] += g[i] * z;
+                bar[i] += g[i].abs() * zb;
             }
         }
         out.phi_largest = out.phi_largest.max(largest(&f_z));
@@ -494,7 +533,7 @@ pub fn responses(
 pub fn zcx_from_b(p: &Point, (b, b_bar): (&[f64], &[f64])) -> (Vec<f64>, Vec<f64>) {
     let w = &p.water;
     let (m, n3) = (w.n_mo, p.coordinates());
-    let at = cas_rows(p).iter().sum::<usize>();
+    let at = lx::blocks(p)[..3].iter().sum::<usize>();
     let eps: Vec<f64> = (0..m).map(|k| p.f_sa[k + m * k]).collect();
     let (mut value, mut bar) = (vec![0.0; n3 * m * m], vec![0.0; n3 * m * m]);
     for x in 0..n3 {
@@ -515,6 +554,53 @@ pub fn zcx_from_b(p: &Point, (b, b_bar): (&[f64], &[f64])) -> (Vec<f64>, Vec<f64
 /// E_SA at each of `moves` (`(v, t)` over `lx::n_param`'s rows, from the
 /// point; the module's "E_SA along a direction").
 pub fn e_sa(p: &Point, moves: &[(Vec<f64>, f64)]) -> Vec<f64> {
+    let zeros = vec![0.0; p.coordinates()];
+    let at = qd_b::evaluate(
+        p,
+        &averaged(p, &vec![0.0; p.qd[0].zeta.len()]),
+        (0.0, &zeros),
+        moves,
+    );
+    at.values.iter().map(|terms| terms[1]).collect()
+}
+
+/// ∇⟨c_s|H|c_r⟩ over `lx::n_param`'s rows at each equal pair (the
+/// module's "ζ^A"), `equal_pairs`' order, its θ row ∂⟨c_s|H|c_r⟩/∂θ_sr;
+/// none at unequal weights.
+pub fn pair_gradients(p: &Point) -> Vec<Vec<f64>> {
+    let zeros = vec![0.0; p.coordinates()];
+    let all = p.qd[0].zeta.len();
+    let nr = p.weights.len();
+    let index = |(r, s): (usize, usize)| (0..r).map(|t| nr - 1 - t).sum::<usize>() + s - r - 1;
+    (equal_pairs(p).into_iter())
+        .map(|(pair, _)| {
+            let mut zeta = vec![0.0; all];
+            zeta[index(pair)] = 1.0;
+            let got = qd_b::evaluate(p, &averaged(p, &zeta), (0.0, &zeros), &[]);
+            got.shares[4].clone()
+        })
+        .collect()
+}
+
+/// ζ^A by eq. zetax over `b`'s θ rows and its bar (the module's "ζ^A"),
+/// each `[3 n_atom][equal pairs]`, `equal_pairs`' order.
+pub fn zeta_from_b(p: &Point, (b, b_bar): (&[f64], &[f64])) -> (Vec<f64>, Vec<f64>) {
+    let n3 = p.coordinates();
+    let pairs = equal_pairs(p);
+    let (mut value, mut bar) = (Vec::new(), Vec::new());
+    for x in 0..n3 {
+        for &((r, s), row) in &pairs {
+            let gap = p.energies[s] - p.energies[r];
+            value.push(-b[row * n3 + x] / gap);
+            bar.push(b_bar[row * n3 + x] / gap.abs());
+        }
+    }
+    (value, bar)
+}
+
+/// The SC QD state's multipliers zeroed but `zeta`, at W = diag(w): its
+/// L[W] is E_SA plus Σ ζ_sr ⟨c_s|H|c_r⟩.
+fn averaged(p: &Point, zeta: &[f64]) -> Qd {
     let qd = &p.qd[0];
     let nr = p.weights.len();
     let mut w = vec![0.0; nr * nr];
@@ -522,7 +608,7 @@ pub fn e_sa(p: &Point, moves: &[(Vec<f64>, f64)]) -> Vec<f64> {
         w[r + nr * r] = *x;
     }
     let zero = |v: &[f64]| vec![0.0; v.len()];
-    let averaged = Qd {
+    Qd {
         contraction: Contraction::Sc,
         h_eff: Vec::new(),
         eigenvalues: Vec::new(),
@@ -534,7 +620,7 @@ pub fn e_sa(p: &Point, moves: &[(Vec<f64>, f64)]) -> Vec<f64> {
         z_o: zero(&qd.z_o),
         z_c: zero(&qd.z_c),
         theta: zero(&qd.theta),
-        zeta: zero(&qd.zeta),
+        zeta: zeta.to_vec(),
         h_bar: Vec::new(),
         lambda: Vec::new(),
         x: Vec::new(),
@@ -547,10 +633,7 @@ pub fn e_sa(p: &Point, moves: &[(Vec<f64>, f64)]) -> Vec<f64> {
         dropped: Vec::new(),
         norm: 0.0,
         gradient: Vec::new(),
-    };
-    let zeros = vec![0.0; p.coordinates()];
-    let at = qd_b::evaluate(p, &averaged, (0.0, &zeros), moves);
-    at.values.iter().map(|terms| terms[1]).collect()
+    }
 }
 
 /// The operator probe's extra: the weights and the CAS rows' blocks.

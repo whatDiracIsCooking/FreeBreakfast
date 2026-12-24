@@ -65,7 +65,7 @@ const SET: &str = "qd_unequal_responses";
 /// The guard's bars by name: the point re-solved to |g| 1e-11 moves A by
 /// about 1e-10, ‖A⁻¹‖ by ‖A⁻¹‖² of that, 1.3e-7 at ‖A⁻¹‖ 36, and (Z,
 /// {z_r}, Θ)^A and ⟨a, A a⟩ by less.
-const BARS: [(&str, f64); 2] = [("pc", 1e-6), ("sc", 1e-6)];
+pub(crate) const BARS: [(&str, f64); 2] = [("pc", 1e-6), ("sc", 1e-6)];
 
 /// The point, timed.
 fn point() -> Point {
@@ -76,7 +76,7 @@ fn point() -> Point {
 }
 
 /// The point's dense operator, timed.
-fn operator(p: &Point) -> Dense {
+pub(crate) fn operator(p: &Point) -> Dense {
     let start = std::time::Instant::now();
     let dense = responses::dense_operator(p);
     println!(
@@ -93,7 +93,7 @@ fn operator(p: &Point) -> Dense {
 }
 
 /// f_xᵀ at every inactive pair, timed.
-fn phi(p: &Point) -> Vec<Vec<f64>> {
+pub(crate) fn phi(p: &Point) -> Vec<Vec<f64>> {
     let start = std::time::Instant::now();
     let phi = responses::phi_gradient(p, &responses::pair_units(p));
     println!(
@@ -104,7 +104,7 @@ fn phi(p: &Point) -> Vec<Vec<f64>> {
     phi
 }
 
-fn solved(p: &Point, dense: &Dense, c: &Committed, phi: &[Vec<f64>]) -> Solved {
+pub(crate) fn solved(p: &Point, dense: &Dense, c: &Committed, phi: &[Vec<f64>]) -> Solved {
     responses::responses(p, dense, (&c.b, &c.b_bar), (&c.zcx, &c.zcx_bar), phi)
 }
 
@@ -116,7 +116,7 @@ fn the_committed_qd_unequal_responses_hold_and_the_guard_fails_on_a_changed_inpu
 }
 
 /// ⟨a, A a⟩ against `want`, the committed difference.
-fn quadratics(dense: &Dense, vs: &[Vec<f64>], want: &[f64]) {
+pub(crate) fn quadratics(dense: &Dense, vs: &[Vec<f64>], want: &[f64]) {
     for (k, a) in vs.iter().enumerate() {
         let (got, term) = quadratic(dense, a);
         let bar = BAR * term;
