@@ -1601,6 +1601,35 @@ fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Re
     checkpoint::save(dir, &w.finish()).map_err(Error::Checkpoint)
 }
 
+/// The spawns of the run in `dir` up to its checkpoint, whatever its
+/// backend: the latest generation's, or the previous one's if it is refused.
+pub fn spawns(dir: &Path) -> Result<Vec<Spawn>, checkpoint::Error> {
+    /// A backend that only reads a checkpoint, its carried state unread.
+    struct Unread;
+    impl Electronic for Unread {
+        type Carried = ();
+        fn evaluate(
+            &mut self,
+            _: &[f64],
+            _: &Want,
+            _: Option<&()>,
+        ) -> Result<(Point, ()), electronic::Error> {
+            unreachable!("reading a checkpoint evaluates nothing")
+        }
+    }
+    impl Persist for Unread {
+        fn carried_out(&self, _: &()) -> Vec<u8> {
+            vec![]
+        }
+        fn carried_in(&self, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+    }
+    load(&Unread, &dir.join(checkpoint::LATEST))
+        .or_else(|e| load(&Unread, &dir.join(checkpoint::PREVIOUS)).map_err(|_| e))
+        .map(|l| l.state.spawns)
+}
+
 /// Reads the checkpoint at `path`.
 fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, checkpoint::Error> {
     let body = checkpoint::body(path)?;
@@ -3381,6 +3410,8 @@ mod tests {
                 panic!("no stop");
             };
             same(&whole, &plain);
+            // The last checkpoint is at the readout, 300 = 30 × 10.
+            assert_eq!(spawns(&dir("whole")).unwrap(), whole.spawns);
             assert_eq!(whole.projected.is_empty(), propagator == default);
             assert!(whole.projected.is_sorted_by(|a, b| a.0 < b.0));
 

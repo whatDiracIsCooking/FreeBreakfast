@@ -29,3 +29,9 @@ index = 0
 [output]
 dir = "ethylene-runs"  # sample i into ethylene-runs/sample-<i>
 every = 5              # a checkpoint every 5 points
+
+[analysis]             # what `aims analyze` prints; no run reads it
+bonds = [[0, 1]]
+dihedrals = [[2, 0, 1, 4]]
+pyramidalisations = [[0, 1, 2, 3], [1, 0, 4, 5]]
+# histogram = 20       # bins, none by default
