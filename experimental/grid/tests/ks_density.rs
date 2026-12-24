@@ -15,7 +15,7 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::types::Double3;
 use fb_grid::ao::Ao;
 use fb_grid::becke::Scheme;
-use fb_grid::ks_density::{chunk, chunk_with_tau, density, density_with_tau};
+use fb_grid::ks_density::{chunk, chunk_with_tau, density, density_masked, density_with_tau};
 use fb_grid::molecule::MolecularGrid;
 use fb_host_scf::linalg::unpack_lower;
 use rand::{RngExt, SeedableRng};
@@ -24,6 +24,10 @@ use serde_json::Value;
 
 #[path = "common/fixed_density.rs"]
 mod fixed_density;
+#[path = "../src/bin/lattice/mod.rs"]
+mod lattice;
+#[path = "common/mask_bar.rs"]
+mod mask_bar;
 
 fn data(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -459,4 +463,60 @@ fn tau_integrates_to_the_kinetic_energy() {
             );
         }
     }
+}
+
+/// ρ and ∇ρ over each chunk's surviving AOs at a cutoff b of 1e-10 against
+/// the dense ones at a seeded random `D = C Cᵀ`, on the timing lattice's 24
+/// atoms: every lost term has a factor below b, so at each point `|δρ| <=
+/// 2 b Σ_ν R_ν |φ_ν|` and `|δ∂_kρ| <= 2 b Σ_ν R_ν (|φ_ν| + |∂_kφ_ν|)`, `R_ν
+/// = Σ_μ |D_μν|`, plus the two sums' rounding, `2 nao ε` of the terms'
+/// magnitudes, each at most the largest `|φ|` (or `|∂_kφ|`) times the same
+/// `Σ_ν R_ν |φ_ν|`.
+#[test]
+fn a_masked_density_is_the_dense_one() {
+    const CUTOFF: f64 = 1e-10;
+    let (z, nuclei) = lattice::lattice([4, 3, 2], &mut lattice::Stream(5291));
+    let basis = lattice::cc_pvdz(&z, &nuclei).expect("the basis places");
+    let ao = Ao::new(&basis);
+    let nao = ao.nao();
+    let dm = fixed_density::density_matrix(65382, nao);
+    let grid = MolecularGrid::new(&z, &nuclei, 0, Scheme::Ssf).expect("the grid");
+    let points = &mask_bar::one_chunk_in(16, &grid).points;
+    let n = points.len();
+    let dense = density(&ao, &dm, points, 1);
+    let masked = density_masked(&ao, &dm, points, 1, Some(CUTOFF));
+    assert_ne!(dense, masked, "the mask bites");
+    let row: Vec<f64> = dm
+        .chunks_exact(nao)
+        .map(|c| c.iter().map(|d| d.abs()).sum())
+        .collect();
+    let values = ao.eval(points, 1);
+    let rounding = 2.0 * nao as f64 * f64::EPSILON;
+    let mut worst = 0.0_f64;
+    for p in 0..n {
+        let column = |k: usize| (0..nao).map(move |nu| (nu, p + n * (nu + nao * k)));
+        let sum = |k: usize| -> f64 { column(k).map(|(nu, i)| row[nu] * values[i].abs()).sum() };
+        let top = |k: usize| column(k).fold(0.0_f64, |m, (_, i)| m.max(values[i].abs()));
+        let mut check = |got: f64, want: f64, bar: f64| {
+            let error = (got - want).abs();
+            assert!(
+                error <= bar,
+                "point {p}: {got:e} against {want:e}, bar {bar:e}"
+            );
+            worst = worst.max(error / bar);
+        };
+        check(
+            masked.rho[p],
+            dense.rho[p],
+            (2.0 * CUTOFF + rounding * top(0)) * sum(0),
+        );
+        for k in 0..3 {
+            check(
+                masked.grad[p][k],
+                dense.grad[p][k],
+                2.0 * CUTOFF * (sum(0) + sum(k + 1)) + 2.0 * rounding * top(k + 1) * sum(0),
+            );
+        }
+    }
+    println!("24 atoms, {n} points: worst error / bar {worst:.2e}");
 }

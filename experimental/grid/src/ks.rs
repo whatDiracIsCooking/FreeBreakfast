@@ -42,15 +42,18 @@
 //! with the points times `nao²` and the result does not depend on the
 //! thread count.
 //!
-//! **No threshold.** The functionals give zeros at ρ <= 0 and nothing else
-//! is cut: every AO at every point, as [`crate::ao`] and
-//! [`crate::ks_density`] evaluate them.
+//! **No threshold, unless asked.** The functionals give zeros at ρ <= 0 and
+//! [`vxc`](crate::ks::vxc) cuts nothing else: every AO at every point.
+//! [`vxc_masked`](crate::ks::vxc_masked) takes a cutoff on the AOs: each
+//! chunk's products run over the AOs that can exceed it there
+//! ([`crate::ks_density`], "The surviving AOs"), and the chunk's product is
+//! a triangle over them, scattered into V's.
 
 use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
-use crate::ao::{Ao, components};
-use crate::ks_density::{self, CHUNK, Density};
+use crate::ao::Ao;
+use crate::ks_density::{self, Blocks, CHUNK, Density, Kept};
 use crate::molecule::MolecularGrid;
 use crate::xc::{Functional, Xc};
 
@@ -72,7 +75,7 @@ pub struct Vxc {
 
 /// The derivative order of the density `functional` takes: 0 (ρ) for an
 /// LDA, 1 (ρ, ∇ρ and σ) for a GGA. [`chunk`]'s AO block reaches at least
-/// [`components`] of it.
+/// [`components`](crate::ao::components) of it.
 #[must_use]
 pub const fn order(functional: Functional) -> usize {
     match functional {
@@ -102,9 +105,30 @@ pub const fn order(functional: Functional) -> usize {
 ///
 /// If `dm` is not `nao × nao`.
 pub fn vxc(grid: &MolecularGrid, ao: &Ao<'_>, dm: &[f64], functional: Functional) -> Result<Vxc> {
+    vxc_masked(grid, ao, dm, functional, None)
+}
+
+/// [`vxc`] with each chunk's work over the AOs whose values, and for a GGA
+/// first derivatives, can exceed `cutoff` in it ([`Ao::screen`]); at `None`
+/// over every AO, [`vxc`] itself.
+///
+/// # Errors
+///
+/// As [`vxc`].
+///
+/// # Panics
+///
+/// As [`vxc`], or if `cutoff` is not positive.
+pub fn vxc_masked(
+    grid: &MolecularGrid,
+    ao: &Ao<'_>,
+    dm: &[f64],
+    functional: Functional,
+    cutoff: Option<f64>,
+) -> Result<Vxc> {
     let nao = ao.nao();
     assert_eq!(dm.len(), nao * nao, "dm is nao × nao");
-    let ncomp = components(order(functional));
+    let blocks = Blocks::new(ao, order(functional), cutoff);
     let ranges: Vec<std::ops::Range<usize>> = (0..grid.points.len())
         .step_by(CHUNK)
         .map(|start| start..(start + CHUNK).min(grid.points.len()))
@@ -115,17 +139,17 @@ pub fn vxc(grid: &MolecularGrid, ao: &Ao<'_>, dm: &[f64], functional: Functional
         matrix: vec![0.0; nao * nao],
     };
     for group in ranges.chunks(GROUP) {
-        let parts: Vec<(f64, f64, Vec<f64>)> = group
+        let parts: Vec<(f64, f64, Kept, Vec<f64>)> = group
             .par_iter()
             .map_init(
-                || (Vec::new(), Vec::new()),
-                |(values, phi_d): &mut (Vec<f64>, Vec<f64>), range| {
+                || (Vec::new(), Vec::new(), Vec::new()),
+                |(values, phi_d, sub): &mut (Vec<f64>, Vec<f64>, Vec<f64>), range| {
                     let (points, weights) =
                         (&grid.points[range.clone()], &grid.weights[range.clone()]);
                     let n = points.len();
-                    values.resize(n * nao * ncomp, 0.0);
+                    let kept = blocks.eval(points, values);
+                    let (nao, dm) = (kept.len(), kept.restrict(dm, sub));
                     phi_d.resize(n * nao, 0.0);
-                    ao.eval_chunk(points, order(functional), values);
                     let (density, xc) = chunk(values, n, nao, dm, functional, phi_d);
                     let electrons = weights.iter().zip(&density.rho).map(|(w, r)| w * r).sum();
                     let exc = weights.iter().zip(&xc).map(|(w, x)| w * x.e).sum();
@@ -155,14 +179,14 @@ pub fn vxc(grid: &MolecularGrid, ao: &Ao<'_>, dm: &[f64], functional: Functional
                     if gga {
                         add_lower(b, phi, n, nao, &mut v);
                     }
-                    (electrons, exc, v)
+                    (electrons, exc, kept, v)
                 },
             )
             .collect();
-        for (electrons, exc, v) in &parts {
+        for (electrons, exc, kept, v) in &parts {
             out.electrons += electrons;
             out.exc += exc;
-            out.matrix.iter_mut().zip(v).for_each(|(s, p)| *s += p);
+            kept.scatter_lower(v, &mut out.matrix);
         }
     }
     mirror(&mut out.matrix, nao);
@@ -181,7 +205,7 @@ pub(crate) fn mirror(v: &mut [f64], nao: usize) {
 /// One chunk of `n` points' density through [`order`]`(functional)` and
 /// `functional` at each point, from their AOs already evaluated:
 /// `ao_chunk` in [`crate::ao`]'s layout for these `n` points, of any AO
-/// order whose [`components`] reach `components(order(functional))`;
+/// order whose [`components`](crate::ao::components) reach `components(order(functional))`;
 /// `phi_d` (`n × nao`) is left holding φD as [`ks_density::chunk`] leaves
 /// it. Serial. The per-point values a chunked consumer of the functional
 /// takes (V's product, an xc gradient's `w vrho` and the weight term's
