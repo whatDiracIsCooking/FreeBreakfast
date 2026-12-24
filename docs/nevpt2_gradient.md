@@ -963,13 +963,25 @@ function of the counts declared in `mem_budget`'s scratch layout:
 
 | Step | On gpu0 | On the host |
 |---|---|---|
-| `nevpt2_response` | the builders' blocks B_aa, B_ca and B_va and the δs, B_cv, B_vc and B_cc never (their terms forward and back a run of the whole core's rows at a time, each run under the cap below, B_cc's diagonal resident), and the walk's four stage slots and their two pinned ends, B_cv's and B_vc's rows coming up from B's host end through two and the walk's bars on them going down onto Λ's host rows through the other two, a run of their rows at a time (`fb_mcscf::nevpt2::lagrangian::Spans::streamed`, `fb_mcscf::nevpt2::integrals::StreamedBars`): no `n_aux n_core n_virt` run on gpu0; a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; B_aa's, B_ca's and B_va's bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end alone; Λ, `n_aux n_mo²` a seed, in the `Output`, the rows past its two claims' (on gpu0, below); h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
+| `nevpt2_response` | the builders' blocks B_aa, B_ca and B_va and the δs, B_cv, B_vc and B_cc never (their terms forward and back a run of the whole core's rows at a time, each run under the cap below, B_cc's diagonal resident), and the walk's four stage slots and their two pinned ends, B_cv's and B_vc's rows coming up from B's host end through two and the walk's bars on them going down onto Λ's host rows through the other two, a run of their rows at a time (`fb_mcscf::nevpt2::lagrangian::Spans::streamed`, `fb_mcscf::nevpt2::integrals::StreamedBars`): no `n_aux n_core n_virt` run on gpu0; a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; B_aa's, B_ca's and B_va's bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end, its corners and B whole on gpu0 too under two claims (below); Λ, `n_aux n_mo²` a seed, in the `Output`, the rows past its two claims' (on gpu0, below); h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
 | `df_gradient` | As the CASSCF gradient's | The store and its partner `n_aux n_mo²` each, charged and refused past the host cap |
 
-**B in the MO basis is on the host alone** ([`memory.md`](memory.md),
-"Batched only"): it stays on the pinned host end
-`EriManager::transform` fills, never on gpu0, and each reader takes a
-batch at a time (`fb_mcscf::nevpt2::adjoint::BMo`); the streamed walks take
+**B in the MO basis is on its host end, its rows resident where granted**
+([`memory.md`](memory.md), "Batched only"): the pinned host end
+`EriManager::transform` fills is whole, and two ranked claims of gpu0's
+remainder ([`memory.md`](memory.md), "Finish") hold B's pieces beside it:
+`BMoCorners`, a unit a row of B_cv then of B_vc, every row the walks
+fetch, then `BMoWhole`, B whole, which z^c's batches read, both between
+Λ's `LambdaCore` and `LambdaRest`, so a short card sheds B whole before
+the corners and B_vc's rows before B_cv's. The step copies the granted
+pieces up from the host end once the transform has written it (B_cv's
+rows then B_vc's, a 2D copy each, and B whole in one) and hands them
+beside it to every reader (**B's pieces**, below). They make no element
+of Λ resident, are one tensor for every seed, so they do not scale with
+`[gradient] roots`, and are claimed where Λ's are (none in a Hessian's
+or a cubic's plan). At L-RSB they are 1.44 GiB and 5.40 GiB, which an
+80 GB card grants. Where no piece holds a run, each reader takes a
+batch at a time from the host end (`fb_mcscf::nevpt2::adjoint::BMo`); the streamed walks take
 it by value, a run one 2D copy (`integrals::BHost::Owned`). The builders take a
 batch of its orbital rows, `[p0, p1)` over every q and Q, one run of the
 host end, up through their host end into their scratch and permute each
@@ -1044,8 +1056,8 @@ piece, and each z^c batch is one 2D copy out of it; without it, one 2D
 copy up from the owned host end, and a lent B is gathered as above. Each
 route moves the same doubles at the host route's batch width, so every
 set of pieces gives the host route's bits, but for y's and ȳ's
-run-to-run differences on the card. The step hands none yet, its
-`BAt::Owned` converting with nothing resident (`adjoint::BRead`).
+run-to-run differences on the card. The step hands each its claim was
+granted (`adjoint::BRead`); a bare host end converts with none.
 **What works on it is batched**: Λ on its way to the orbital source term a
 batch of its orbital columns (Λ_L's second index, the slowest of B_MO's
 layout, so a batch is one run, and `EriManager::lambda` takes it over

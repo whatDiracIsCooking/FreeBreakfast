@@ -15,7 +15,7 @@ use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, Part, PartMut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::{BAt, Functional};
+use fb_mcscf::nevpt2::adjoint::{BRead, Functional};
 use fb_mcscf::nevpt2::integrals::{BlockSource, Counts};
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::nevpt2::qd_adjoint::{self, QdAdjoint, QdBuilt};
@@ -210,7 +210,7 @@ pub(super) fn lagrangian<'a>(
         Part<'_, f64>,
         Part<'_, f64>,
         Part<'_, f64>,
-        BAt<'_, '_, PinnedScratch<'a, f64>>,
+        BRead<'_, '_, PinnedScratch<'a, f64>>,
     ),
     roots: (
         (&DeviceStringSet, &DeviceStringSet),
@@ -254,7 +254,7 @@ pub(super) fn lagrangian<'a>(
             (walked, extra, start),
         );
     }
-    let (BAt::Owned(b), Ok(lambda), None) = (b, lambda.by_rows(), walked) else {
+    let (BRead::Owned(b), Ok(lambda), None) = (b, lambda.by_rows(), walked) else {
         return Err(Error::config(
             "nevpt2_response: the uniform Lagrangian takes B's host end and Λ by its rows and \
              walks its own seed",

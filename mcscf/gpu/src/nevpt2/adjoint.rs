@@ -1072,62 +1072,11 @@ impl<'a> std::convert::From<Part<'a, f64>> for BMo<'a> {
     }
 }
 
-/// B as a reader that may walk the streamed source takes it: lent as a
-/// [`BMo`], or B's pinned host end, B over every orbital from its head,
-/// which the walk's fetches hand to their copies by value
-/// ([`BHost::Owned`]) and which is home
-/// again whenever a fetch returns.
-pub enum BAt<'r, 'b, H> {
-    /// Lent, on gpu0 or the host.
-    Lent(BMo<'b>),
-    /// B's pinned host end.
-    Owned(&'r mut Option<H>),
-}
-
-impl<'b, H: DerefMut<Target = [f64]>> BAt<'_, 'b, H> {
-    /// The same B for a shorter borrow, to hand to one reader after
-    /// another.
-    pub fn reborrow(&mut self) -> BAt<'_, 'b, H> {
-        match self {
-            BAt::Lent(b) => BAt::Lent(*b),
-            BAt::Owned(b) => BAt::Owned(&mut **b),
-        }
-    }
-
-    /// B lent, its first `len` doubles of the host end where it is owned.
-    ///
-    /// # Errors
-    /// `InvalidConfig` for a host end away or under `len` doubles.
-    pub fn lent(&self, len: usize) -> Result<BMo<'_>> {
-        match self {
-            BAt::Lent(b) => Ok(*b),
-            BAt::Owned(b) => Ok(BMo::Host(lent(b, len)?)),
-        }
-    }
-}
-
-impl<'b, H> std::convert::From<BMo<'b>> for BAt<'_, 'b, H> {
-    fn from(b: BMo<'b>) -> Self {
-        BAt::Lent(b)
-    }
-}
-
-impl<'r, H> std::convert::From<&'r mut Option<H>> for BAt<'r, '_, H> {
-    fn from(b: &'r mut Option<H>) -> Self {
-        BAt::Owned(b)
-    }
-}
-
-impl<'b, H> std::convert::From<Part<'b, f64>> for BAt<'_, 'b, H> {
-    fn from(b: Part<'b, f64>) -> Self {
-        BAt::Lent(BMo::Device(b))
-    }
-}
-
-/// B's pinned host end, B over every orbital from its head as [`BAt`]'s
-/// owned B, with B's two resident pieces on gpu0 beside it
-/// (`docs/nevpt2_gradient.md`, "What it holds"). A bare host end converts
-/// with nothing resident.
+/// B's pinned host end, B over every orbital from its head, which the
+/// walk's fetches hand to their copies by value ([`BHost::Owned`]) and
+/// which is home again whenever a fetch returns, with B's two resident
+/// pieces on gpu0 beside it (`docs/nevpt2_gradient.md`, "What it holds").
+/// A bare host end converts with nothing resident.
 ///
 /// ```
 /// use fb_core_gpu::budget::PinnedBuf;
@@ -1168,9 +1117,9 @@ impl<'r, H> std::convert::From<&'r mut Option<H>> for BPieces<'r, '_, H> {
     }
 }
 
-/// B as a reader that may take its pieces reads it: lent as a [`BMo`], or
-/// B's pinned host end with its resident pieces ([`BPieces`]). A [`BAt`]
-/// converts, its owned host end with nothing resident.
+/// B as a reader that may walk the streamed source or take B's pieces
+/// reads it: lent as a [`BMo`], or B's pinned host end with its resident
+/// pieces ([`BPieces`]), a bare host end converting with nothing resident.
 ///
 /// ```
 /// use fb_core_gpu::budget::PinnedBuf;
@@ -1250,15 +1199,6 @@ impl<'r, 'b, H> std::convert::From<BPieces<'r, 'b, H>> for BRead<'r, 'b, H> {
 impl<'r, H> std::convert::From<&'r mut Option<H>> for BRead<'r, '_, H> {
     fn from(b: &'r mut Option<H>) -> Self {
         BRead::Owned(b.into())
-    }
-}
-
-impl<'r, 'b, H> std::convert::From<BAt<'r, 'b, H>> for BRead<'r, 'b, H> {
-    fn from(b: BAt<'r, 'b, H>) -> Self {
-        match b {
-            BAt::Lent(b) => BRead::Lent(b),
-            BAt::Owned(b) => BRead::Owned(b.into()),
-        }
     }
 }
 

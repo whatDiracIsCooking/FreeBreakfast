@@ -950,23 +950,25 @@ fn b_mo_claims_are_granted_in_their_ranks_and_a_short_grant_keeps_the_corners() 
         (
             rows.units(),
             claims.each_ref().map(Claim::units),
-            lambda.ranges().to_vec(),
+            (lambda.ranges().iter())
+                .map(|r| (r.start, r.end))
+                .collect::<Vec<_>>(),
         )
     };
     for eri_first in [false, true] {
         assert_eq!(
             plan(21 * MIB, eri_first),
-            (2, [2, 5, 1, 2], vec![0..400]),
+            (2, [2, 5, 1, 2], vec![(0, 400)]),
             "every claim whole"
         );
         assert_eq!(
             plan(18 * MIB, eri_first),
-            (2, [0, 5, 0, 2], vec![0..200]),
+            (2, [0, 5, 0, 2], vec![(0, 200)]),
             "the corners whole, then nothing though 7 MiB are left"
         );
         assert_eq!(
             plan(9 * MIB, eri_first),
-            (2, [0, 3, 0, 2], vec![0..200]),
+            (2, [0, 3, 0, 2], vec![(0, 200)]),
             "B_cv's rows and one of B_vc's"
         );
     }

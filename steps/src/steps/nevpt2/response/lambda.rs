@@ -114,12 +114,11 @@ pub(super) fn claim(
     budget: &Budget<'_>,
     (seeds, core, (q, m)): (usize, usize, (usize, usize)),
 ) -> [Claim; 2] {
-    let config = &shared.config;
-    let host = config.written::<Hessian<Scf>>()
-        || config.written::<Cubic<Scf>>()
-        || config.written::<Nevpt2CubicSkeletonStep>()
-        || seeds == 0;
-    let rows = if host { 0 } else { rows_cap(m) };
+    let rows = if on_host(shared, seeds) {
+        0
+    } else {
+        rows_cap(m)
+    };
     let unit = (seeds * q * m * 8, q * m);
     let (core, rest) = (
         core.min(rows),
@@ -130,6 +129,17 @@ pub(super) fn claim(
         budget.claim(GPU0, Rank::LambdaCore, 0, vec![unit; core]),
         budget.claim(GPU0, Rank::LambdaRest, core * q * m, vec![unit; rest]),
     ]
+}
+
+/// Whether the step's claims ask for nothing at `seeds` seeds: beside
+/// `[hessian]`, `[cubic]` or the cubic's skeleton's table, or with no
+/// seed.
+pub(super) fn on_host(shared: &Shared, seeds: usize) -> bool {
+    let config = &shared.config;
+    config.written::<Hessian<Scf>>()
+        || config.written::<Cubic<Scf>>()
+        || config.written::<Nevpt2CubicSkeletonStep>()
+        || seeds == 0
 }
 
 /// The rows of Λ the claims ask for, `m`; a test build's `LAMBDA_ROWS`

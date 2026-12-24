@@ -135,17 +135,17 @@ macro_rules! qd_forward {
         $lagrange:expr, $gpu:expr, $integrals:expr, $roots:expr, $weights:expr,
         |$g:ident, $built:ident, $blocks:ident, $host:ident, $scratch:ident| $body:expr
     ) => {{
-        use fb_mcscf::nevpt2::adjoint::BAt;
+        use fb_mcscf::nevpt2::adjoint::BRead;
         let (h_mo, b) = $integrals;
-        match Into::<BAt<'_, '_, _>>::into(b) {
-            BAt::Owned(b) => $lagrange.qd_forward_rows(
+        match Into::<BRead<'_, '_, _>>::into(b) {
+            BRead::Owned(b) => $lagrange.qd_forward_rows(
                 $gpu,
                 (h_mo, b),
                 $roots,
                 $weights,
                 |$g, $built, $blocks, $host, $scratch| $body,
             ),
-            BAt::Lent(b_mo) => $lagrange.qd_forward(
+            BRead::Lent(b_mo) => $lagrange.qd_forward(
                 $gpu,
                 (h_mo, b_mo),
                 $roots,

@@ -17,7 +17,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::{BAt, Functional};
+use fb_mcscf::nevpt2::adjoint::{BRead, Functional};
 use fb_mcscf::nevpt2::lagrangian::Tenants;
 use fb_mcscf::nevpt2::nac::pair;
 use fb_mcscf::nevpt2::qd_adjoint::QdAdjoint;
@@ -150,7 +150,7 @@ pub(super) fn solve<'a: 'r, 'r>(
         (Part<'_, f64>, Part<'_, f64>),
         (
             Part<'_, f64>,
-            impl Into<BAt<'r, 'r, PinnedScratch<'a, f64>>>,
+            impl Into<BRead<'r, 'r, PinnedScratch<'a, f64>>>,
         ),
         (
             (&DeviceStringSet, &DeviceStringSet),
@@ -184,7 +184,7 @@ pub(super) fn solve<'a: 'r, 'r>(
         &mut [f64],
     ),
 ) -> Status {
-    let mut b: BAt<'_, '_, _> = b.into();
+    let mut b: BRead<'_, '_, _> = b.into();
     let (counts, uniform) = (
         &f.counts,
         (!out.perturbers.is_state_specific()).then_some(f),

@@ -304,8 +304,9 @@ impl Ledger {
                 let streamed = ((h.len - resident) * h.size) as u64;
                 if let [] | [Range { start: 0, .. }] = h.ranges[..] {
                     // Its first rows: a row the elements of every unit
-                    // where they are equal.
-                    let mut each = mine().flat_map(|u| u.units.iter().map(|x| x.1));
+                    // that makes any resident, where they are equal.
+                    let mut each =
+                        (mine().flat_map(|u| u.units.iter().map(|x| x.1))).filter(|&e| e > 0);
                     let first = each.next().unwrap_or(1);
                     let row = if first > 0 && each.all(|e| e == first) {
                         first
