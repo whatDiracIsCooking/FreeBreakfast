@@ -91,6 +91,8 @@ against PySCF or a finite difference.
 | `JkDerivative::new(basis, aux, &fit, d, exchange)` | symmetric `nao × nao` `D`, the exchange fraction | what every coordinate shares | contract the sets are the fit's and on one molecule, `D`'s size |
 | `JkDerivative::at(coordinate)` | `3 A + k` | `Derivative { j, k }`, `∂J` and `∂K` (`None` at a fraction of 0) | contract the coordinate |
 | `second(basis, aux, &fit, d, exchange, a, b)` | `JkDerivative::new`'s, two `3N` directions | `Derivative`, `∂²J` and `∂²K` along them | contract as `new`, the directions' lengths |
+| **`one_electron_second`** | | | `tests/one_electron_second.rs` |
+| `one_electron_second(molecule, basis, a, b)` | two `3N` directions | `(S_ab, h_ab)`, `nao × nao` | contract orbital l `<= 4`, the basis placed on the molecule, the directions' lengths |
 | **`rhf`** | | | `tests/rhf.rs` |
 | `EIGENVALUE_FLOOR` | — | 1e-10, S's eigenvalues at or below it dropped | — |
 | `Options` | — | `tolerance` 1e-9, `max_iterations` 100, `diis_history` 8, `exchange` 1 (`Default`) | contracts `diis_history >= 1`, a finite `exchange` (on `rhf`) |
@@ -455,6 +457,7 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `directional` | The derivatives of `(μν\|P)` and of the metric along one or two directions, uncontracted | #6531 |
 | `jk` | The fitted J and K of a symmetric density, and the K of any | #5659, #6049 |
 | `jk_derivative` | Their nuclear derivatives as matrices, at a fixed density | #6052, #6519 |
+| `one_electron_second` | The second nuclear derivatives of S and h as matrices, along two directions | #6520 |
 | `rhf` | The closed-shell DF-RHF | #5661 |
 | `rhf_gradient` | The nuclear gradient of the DF-RHF | #5678 |
 | `two_electron_hessian` | The fitted J and K energies' second nuclear derivatives at a fixed density | #6051 |
