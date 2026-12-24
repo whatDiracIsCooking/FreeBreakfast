@@ -20,7 +20,7 @@ import functools
 
 import pytest
 
-from raspt2 import outside, states
+from raspt2 import outside
 
 caspt2, rasscf = outside.caspt2, outside.rasscf
 # The oracle's own gates (test_oracle.py's), on every pass the table read.
@@ -33,6 +33,20 @@ GATES = {
 }
 # The control's two Focks coincide: one subspace, the same arithmetic.
 COINCIDE = 1e-12
+# A rebuilt reference's energy against the table's: the cache is gitignored,
+# so a fresh checkout rebuilds it, on another machine's BLAS and thread
+# count. Each run is a minimum under `rasscf.guard`'s bars (||g|| at most
+# MINIMUM_GRAD, the relaxed Hessian's least eigenvalue above
+# LEAST_EIGENVALUE), so its energy is within ||g||^2 / (2 lambda) <= 5e-14 Eh
+# of the minimum's, two runs within MINIMUM_GRAD^2 / LEAST_EIGENVALUE = 1e-13
+# of each other; on top, each energy is evaluated in double precision at
+# |E| ~ 56 Eh (one ulp 7e-15), its sums reordered by the BLAS: ROUNDING,
+# about 140 ulps. Measured (#5917): 8e-14 on a cloud container
+# (OMP_NUM_THREADS=1), at most 7.8e-14 over the four on the workstation (4
+# threads). Five decades under REFERENCE, so a reference on another minimum,
+# or from another program, still fails.
+ROUNDING = 1e-12
+REBUILT = rasscf.MINIMUM_GRAD**2 / rasscf.LEAST_EIGENVALUE + ROUNDING
 
 
 @functools.cache
@@ -124,10 +138,12 @@ def test_oracle_gates():
 
 
 def test_cache_is_this_tree():
-    """The table's references are the cached ones."""
+    """The table's references are the cached ones (rebuilt, when the cache
+    is empty), each root within REBUILT."""
     out = table()
     for ref in outside.REFERENCES:
-        assert (
-            out["references"][ref]["energies"]
-            == states.load(outside.PREFIX + ref)["energies"]
-        )
+        want = out["references"][ref]["energies"]
+        got = outside.load(ref)["energies"]
+        miss = [g - w for g, w in zip(got, want, strict=True)]
+        print(f"{ref}: {miss}")
+        assert max(abs(x) for x in miss) <= REBUILT, ref
