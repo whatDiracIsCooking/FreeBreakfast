@@ -1850,7 +1850,65 @@ Not built yet (#6399).
 
 ### `ks`
 
-Not built yet (#6400).
+`solvated_rks(molecule, &basis, &aux, level, functional, &pcm,
+&rhf::Options) -> Result<SolvatedRks>`: host_scf's `rhf` at the functional's
+fraction of exact exchange, `term` its one hook. `term(&grid, &ao,
+functional, &pcm, d) -> Result<Term>` is `V_xc + F_solvent` as one matrix with
+`E_xc`, `G` and the grid's electrons apart, `fb_grid::ks::vxc` and `Pcm::term`
+summed. `SolvatedRks` is the one `Scf` twice, as the two packages' functions
+take it: `solvated`, `scf`'s `Solvated`, and `rks`, an `fb_grid::ks_scf::Rks`.
+
+**What a solvated `Rks` can be handed to.** The grid crate's functions put no
+solvent in:
+
+| `fb_grid` | On a solvated `Rks` |
+|-----------|---------------------|
+| `ks_excitations::matrices` | right as it stands on the solvated orbitals; the solvent's kernel is a term to add to A and B, and without it the solvent is frozen |
+| `ks_excitations::{tda, tddft}` | right, for the matrices they are given |
+| `ks_scf::gradient` | wrong: `∂G/∂R` is missing, and only that |
+| `ks_scf::polarizability` | wrong: the solvent does not answer the field |
+| `ks_scf::hessian` | wrong: `∂²G/∂R∂R'`, `∂F_solvent/∂R` and the solvent's kernel are missing |
+
+`tests/ks.rs`, 35 s in debug on two threads: `lda,vwn`, `pbe,pbe` and B3LYP
+on the SSF grid of level 1, the grid crate's gradient and response goldens'.
+Against `reference/ks.py` (7.6 min on two threads, the box shared), which
+takes the grid crate's own generator's PySCF object, its grid, functionals
+and thresholds included, and solvates it:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the total energy, every molecule and functional, C-PCM and IEF-PCM in water | 1e-8 Eh | 2.4e-12 |
+| `G` | 1e-8 Eh | 2.9e-11 |
+| the dipole moment | 1e-6 a.u. | 4.7e-9 |
+| `E_xc`; the electrons on the grid | 1e-8 | 6.6e-10; 5.3e-14 |
+| at ε = 1, energy, `E_xc` and density against `fb_grid::ks_scf::rks` | 1e-10 | 0 |
+| (a) `V_xc + F_solvent` against the difference of `E_xc + G` along a random symmetric δD, five-point at 1e-3 | 1e-7 relative | 4.9e-10 |
+
+(a) is at a seeded positive definite `D`, not a converged one: there ρ stays
+positive at every displaced density, where a random δD would take a converged
+density's tail below the functionals' cut at zero.
+
+IEF-PCM in water; ΔE is from the vacuum DF-RKS on the same grid, in
+millihartree as `G`, and `μ`, its vacuum value in brackets, in atomic units.
+C-PCM's ΔE is 0.02 to 0.06 lower:
+
+| Molecule | Functional | E, hartree | ΔE | G | μ | builds |
+|----------|------------|-----------|----|---|---|--------|
+| water | `lda,vwn` | −75.863690 | −9.018 | −9.983 | 0.8663 (0.7665) | 12 |
+| | `pbe,pbe` | −76.341799 | −8.373 | −9.279 | 0.8304 (0.7332) | 12 |
+| | B3LYP | −76.429064 | −8.703 | −9.630 | 0.8487 (0.7514) | 11 |
+| formaldehyde | `lda,vwn` | −113.593604 | −4.676 | −5.676 | 0.9641 (0.7735) | 13 |
+| | `pbe,pbe` | −114.378210 | −4.426 | −5.369 | 0.9365 (0.7517) | 13 |
+| | B3LYP | −114.512377 | −5.191 | −6.293 | 1.0208 (0.8226) | 12 |
+| h2s | `lda,vwn` | −397.996651 | −5.114 | −5.956 | 0.6899 (0.5306) | 11 |
+| | `pbe,pbe` | −399.215401 | −4.689 | −5.435 | 0.6460 (0.4970) | 11 |
+| | B3LYP | −399.413822 | −4.537 | −5.242 | 0.6262 (0.4821) | 12 |
+
+Against Hartree-Fock's (`scf`) formaldehyde's `G` is 37 to 46 percent
+smaller, its vacuum dipole being 22 to 29 smaller; water's is 9 to 15 smaller,
+and H2S' within 9 either way. Without `F_solvent` in F the
+energy is 0.9 millihartree too high and `G` 1.9 off (water, `lda,vwn`,
+C-PCM).
 
 ### `ks_gradient`
 
