@@ -45,7 +45,7 @@ the forward is `../ccsd`'s, or `../mp2`'s through `../mp2_gradient`.
 | `frozen` | the frozen-choice energy, in an orbital stage and a pair stage | equality with `correlate` at the reference; the stages composed are the one call to the bit | #6199 |
 | `spaces` | the overlaps and carries between spaces backwards, and from them and the Fock blocks to `Q̄`, `S̃̄`, `F̃̄` | an exact stencil, seeded, input by input, on the synthetic system of `tests/common/` | #6201 |
 | `blocks` | a pair's fitted blocks backwards, to the integral sets, the metric and the space | four-point differences, seeded; the symmetry of M | #6202 |
-| `dress` | the T1 dressing and its Coulomb vector backwards | an exact stencil, seeded, zero singles among the points | #6203 |
+| `dress` | the T1 dressing backwards, to the undressed blocks and Fock blocks and the singles, and its Coulomb vector, to each LMO's singles and slab | an exact stencil, seeded, input by input, zero singles among the points | #6203 |
 | `transform_vv` | the `(μ̃ ν̃\|K)` and `(i j\|K)` transformations backwards | exact stencils, seeded; the dense formula at full maps | #6204 |
 | `pno` | two kept spaces of one pair density, backwards, with the pair's own energy: from `Q̄` to `T̄_D`, `φ̄` and `K̄` | four-point differences at both counts, seeded; two equal cuts are one | #6205 |
 | `own_terms` | the ladder and the ring's exchange part backwards, to the doubles, the dressed blocks and the overlaps | an exact stencil, seeded, at every strong pair | #6207 |
