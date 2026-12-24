@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 71] = [
+const EXAMPLES: [&str; 72] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -111,6 +111,7 @@ const EXAMPLES: [&str; 71] = [
     "qd_nevpt2_uniform_hessian.toml",
     "qd_nevpt2_dw_uniform.toml",
     "nevpt2_hessian.toml",
+    "nevpt2_cubic.toml",
     "rasci.toml",
     "rasscf.toml",
     "rasscf_sa.toml",
@@ -3480,6 +3481,97 @@ fn casscf_cubic_example() {
     assert!(
         worst <= 0.5 * asymmetry + 1e-12 * largest,
         "max |Σ groups − cubic.npy| = {worst:e}"
+    );
+    let modes = &json["normal_modes"];
+    assert_eq!(modes["frequencies"].as_array().unwrap().len(), 3, "{text}");
+    for file in ["casscf.json", "hessian.npy", "hessian.json"] {
+        assert!(dir.join(file).exists(), "{file} is written");
+    }
+}
+
+/// The SC-NEVPT2 cubic's example (`docs/nevpt2_cubic.md`, "The bars"):
+/// `cubic.npy` against the total the chain committed at the same config
+/// (`tests/data/nevpt2_cubic_example.npy`) within 1e-9 of its largest
+/// element (two independently converged solves); symmetric bitwise; its
+/// sum over the atoms on each index under 1e-7 hartree/bohr³
+/// (translational invariance at the device bar); `cubic.json`'s
+/// `contraction` SC, `response_residual` within `[casscf]
+/// response_tolerance`, and its asymmetry under `residual_estimate`; the
+/// ten terms summing to it within its asymmetry and 1e-12 of its largest
+/// element; three modes.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `nevpt2_cubic_response_device.rs`'
+/// `every_coordinate_that_populates_an_empty_perturber_is_named` is its
+/// fast representative, and [`rhf_example`] the gate's run of an example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn nevpt2_cubic_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let dir = ran("example_nevpt2_cubic", "nevpt2_cubic.toml");
+    let e = fb_io::npy::read_npy(&dir.join("cubic.npy")).unwrap();
+    assert_eq!(e.shape, [9, 9, 9], "water's coordinates cubed");
+    let want = fb_io::npy::read_npy(&data("nevpt2_cubic_example.npy")).unwrap();
+    let largest = max_abs(&want.data);
+    let worst = max_abs_difference(&e.data, &want.data);
+    println!("cubic.npy against the committed total: {worst:e} of {largest:e}");
+    assert!(
+        largest > 0.0 && worst <= 1e-9 * largest,
+        "check (a): {worst:e}"
+    );
+    let at = |a: usize, b: usize, c: usize| e.data[(a * 9 + b) * 9 + c];
+    for (a, b, c) in (0..729).map(|i| (i / 81, (i / 9) % 9, i % 9)) {
+        for w in [at(a, c, b), at(b, a, c), at(c, a, b)] {
+            assert_eq!(at(a, b, c).to_bits(), w.to_bits(), "({a}, {b}, {c})");
+        }
+    }
+    let mut sum_rule = 0.0_f64;
+    for (k, b, c) in (0..243).map(|i| (i / 81, (i / 9) % 9, i % 9)) {
+        let over: f64 = (0..3).map(|atom| at(3 * atom + k, b, c)).sum();
+        sum_rule = sum_rule.max(over.abs());
+    }
+    assert!(sum_rule <= 1e-7, "the sum over the atoms {sum_rule:e}");
+    let text = std::fs::read_to_string(dir.join("cubic.json")).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).expect("cubic.json parses");
+    println!("cubic.json: {text}");
+    let number = |key: &str| {
+        json[key]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{key}: {text}"))
+    };
+    assert_eq!(json["contraction"], "sc", "{text}");
+    let residual = number("response_residual");
+    assert!(residual > 0.0 && residual <= 1e-10, "{text}");
+    let asymmetry = number("asymmetry");
+    assert!(asymmetry <= number("residual_estimate"), "{text}");
+    let mut summed = [0.0; 729];
+    let terms = [
+        "e3",
+        "skeleton",
+        "cas",
+        "z_terms",
+        "skeleton_second",
+        "rotation",
+        "product",
+        "koo_rows",
+        "multiplier_z",
+        "multiplier_zc",
+    ];
+    for name in terms {
+        let term = fb_io::npy::read_npy(&dir.join(format!("cubic_{name}.npy"))).unwrap();
+        for (s, t) in summed.iter_mut().zip(&term.data) {
+            *s += t;
+        }
+        assert!(json["terms"][name]["norm"].is_number(), "{name}: {text}");
+    }
+    // Each element is its orbit's mean, within the orbit's spread, the
+    // asymmetry, of every member.
+    let worst = max_abs_difference(&summed, &e.data);
+    assert!(
+        worst <= asymmetry + 1e-12 * largest,
+        "max |Σ terms − cubic.npy| = {worst:e}"
     );
     let modes = &json["normal_modes"];
     assert_eq!(modes["frequencies"].as_array().unwrap().len(), 3, "{text}");

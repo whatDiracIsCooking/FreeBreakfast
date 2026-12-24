@@ -38,7 +38,12 @@ pub(super) fn expand(
 
 /// `t`, `n³`, projected by the symmetric `n × n` `p` on every index,
 /// through `next` of `t`'s size.
-pub(super) fn project(t: &mut [f64], p: &[f64], n: usize, next: &mut [f64]) {
+pub(in crate::steps::nevpt2::cubic) fn project(
+    t: &mut [f64],
+    p: &[f64],
+    n: usize,
+    next: &mut [f64],
+) {
     for axis in 0..3 {
         let stride = n.pow(2 - axis);
         for (e, o) in next.iter_mut().enumerate() {

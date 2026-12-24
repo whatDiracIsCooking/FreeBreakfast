@@ -7,14 +7,18 @@
 //!   `quasi_degenerate`; `[cubic] root` other than 0 without it; with it a
 //!   `root` past the QD states or other than a `[hessian] root` or
 //!   `[gradient] root` beside it; the uniform perturbers.
-//! - Past every refusal, a one-root SC or PC table and a QD state's are
-//!   `Unsupported` at `[cubic]`'s line, the NEVPT2 cubic's steps past
-//!   `nevpt2_cubic_skeleton` not built;
-//!   an open shell is `Unsupported` at `[molecule]`'s spin line.
+//! - Past every refusal, a one-root PC table and a QD state's are
+//!   `Unsupported` at `[cubic]`'s line, not built; an open shell is
+//!   `Unsupported` at `[molecule]`'s spin line.
+//! - One root's SC table plans the Hessian's steps, `df_cubic`,
+//!   `nevpt2_cubic_skeleton`, `nevpt2_cubic_response` and the sum
+//!   `cubic`, no `nevpt2` energy step, and `[casscf] response_tolerance` stays at the cubic's
+//!   ceiling of 1e-10 unset, a set value kept (`docs/nevpt2_cubic.md`,
+//!   "Steps", "The residuals").
 
 use fb_core::error_handling::{Error, ErrorKind};
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Config, run};
+use fb_steps::{CasscfStep, Config, run};
 
 use crate::common;
 
@@ -97,22 +101,26 @@ fn each_refusal_names_its_keys_at_the_cubics_line() {
     }
 }
 
-/// Past every refusal a valid table reaches the one `Unsupported` line:
-/// one root's SC and PC cubic, a QD state's beside its Hessian's root;
-/// a doublet's at `[molecule]`'s spin line.
+/// Past every refusal a table not built reaches its `Unsupported` line:
+/// one root's PC cubic, a QD state's beside its Hessian's root; a
+/// doublet's at `[molecule]`'s spin line.
 #[test]
 fn a_valid_table_is_unsupported_until_its_steps_are_built() {
-    for tables in [
-        format!("{CASSCF}{SC}[cubic]\n"),
-        format!("{CASSCF}[nevpt2]\nfrozen_core = 0\n[cubic]\nterms = true\n"),
-        format!("{SA2}{QD}[hessian]\nroot = 1\n[cubic]\nroot = 1\n"),
-    ] {
-        let names = [
-            "[cubic] beside [nevpt2]",
-            "the NEVPT2 cubic's steps past nevpt2_cubic_skeleton",
-            "nevpt2_cubic_response and the sum cubic, are not built",
-        ];
-        refused("", &tables, ErrorKind::Unsupported, "[cubic]", &names);
+    let cases: [(String, &[&str]); 2] = [
+        (
+            format!("{CASSCF}[nevpt2]\nfrozen_core = 0\n[cubic]\nterms = true\n"),
+            &[
+                "contraction = \"pc\"",
+                "implemented by: contraction = \"sc\"",
+            ],
+        ),
+        (
+            format!("{SA2}{QD}[hessian]\nroot = 1\n[cubic]\nroot = 1\n"),
+            &["quasi_degenerate = true", "a QD state's cubic"],
+        ),
+    ];
+    for (tables, names) in cases {
+        refused("", &tables, ErrorKind::Unsupported, "[cubic]", names);
     }
     let doublet = "charge = 1\nmultiplicity = 2\n";
     let tables = format!("[casscf]\nncas = 4\nnelecas = 5\n{SC}[cubic]\n");
@@ -124,4 +132,57 @@ fn a_valid_table_is_unsupported_until_its_steps_are_built() {
         "multiplicity = 2",
         &names,
     );
+}
+
+/// One root's SC cubic plans its steps after the Hessian's, the sum
+/// reading them, and the response tolerance's ceiling (the module's last
+/// item).
+#[test]
+fn one_roots_sc_cubic_plans_its_steps_after_the_hessians() {
+    let text = |casscf: &str| {
+        format!(
+            "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{casscf}{SC}[cubic]\n"
+        )
+    };
+    let mut config = Config::parse(&text(CASSCF), &common::geometry("")).unwrap();
+    config.output = None;
+    let run = run(config, Backing::Dry).expect("the plan");
+    let edges = run.plan.edges();
+    let steps: Vec<&str> = edges.iter().map(|(n, _)| *n).collect();
+    for step in [
+        "nevpt2_response",
+        "casscf_hessian_response",
+        "nevpt2_hessian_response",
+        "nevpt2_hessian_skeleton",
+        "hessian",
+        "df_cubic",
+        "nevpt2_cubic_skeleton",
+        "nevpt2_cubic_response",
+        "cubic",
+    ] {
+        assert!(steps.contains(&step), "{step} in {steps:?}");
+    }
+    for step in ["casscf_cubic_response", "nevpt2"] {
+        assert!(!steps.contains(&step), "{step} not in {steps:?}");
+    }
+    let (_, reads) = (edges.iter().find(|(n, _)| *n == "cubic")).expect("the cubic");
+    assert_eq!(
+        reads,
+        &[
+            "casscf",
+            "casscf_hessian_response",
+            "hessian",
+            "df_cubic",
+            "nevpt2_cubic_skeleton",
+            "nevpt2_cubic_response"
+        ]
+    );
+    let shared = fb_core_gpu::flow::Bus::shared(&**run.plan.bus());
+    let tolerance = shared.config.options::<CasscfStep>().response_tolerance;
+    assert_eq!(tolerance, 1e-10, "unset: the cubic's ceiling");
+    let set = format!("{CASSCF}response_tolerance = 1e-8\n");
+    let config = Config::parse(&text(&set), &common::geometry("")).unwrap();
+    let tolerance = config.options::<CasscfStep>().response_tolerance;
+    assert_eq!(tolerance, 1e-8, "set: as given");
 }

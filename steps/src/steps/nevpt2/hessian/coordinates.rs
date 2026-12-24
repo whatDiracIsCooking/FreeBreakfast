@@ -57,7 +57,7 @@ pub(super) fn to_cartesian(q: &Coordinates, parts: &mut [f64]) {
 /// `x = 3 n_atom` rows: the projector onto the rows' span, which
 /// the sum takes every Cartesian part into (the parent module's
 /// "The coordinates"); `None` otherwise, where Π is the identity.
-pub(super) fn projector(shared: &Shared) -> Option<Vec<f64>> {
+pub(in crate::steps::nevpt2) fn projector(shared: &Shared) -> Option<Vec<f64>> {
     let x = 3 * shared.dims.n_atom;
     let rows = shared
         .options::<Hessian<crate::Scf>>()

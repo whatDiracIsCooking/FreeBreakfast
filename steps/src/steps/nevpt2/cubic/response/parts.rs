@@ -115,6 +115,7 @@ pub(super) fn parts(
     let per = count + dim;
     let h = &mut out.host;
     h.multipliers.copy_from_slice(&io[..per]);
+    out.report.z_norm = h.multipliers.iter().map(|v| v * v).sum::<f64>().sqrt();
 
     // The host stacks onto the projected Cartesians: Σ_i Q_ix s_i, and
     // the CP columns Σ_y P_xy λ_y.

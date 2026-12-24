@@ -34,7 +34,7 @@ use crate::steps::nevpt2::tenants::space;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod body;
-mod cartesian;
+pub(super) mod cartesian;
 mod output;
 mod parts;
 mod product;

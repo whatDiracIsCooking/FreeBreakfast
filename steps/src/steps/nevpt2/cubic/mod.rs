@@ -5,7 +5,8 @@
 //! Lagrangian's relaxed density, `nevpt2_cubic_skeleton` ([`skeleton`]),
 //! ⟨N_I, I^ABC⟩ at `nevpt2_response`'s adjoint, and
 //! `nevpt2_cubic_response` ([`response`]), b^A, the multiplier
-//! responses along the Hessian's kept tangents and the parts past k = 3.
+//! responses along the Hessian's kept tangents and the parts past k = 3;
+//! their sum is `Cubic<Casscf>`'s beside `[nevpt2]` ([`sum`]).
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default:
 //! `nevpt2_cubic_skeleton.npy`, `(3 n_atom)³` in C order as held;
@@ -17,4 +18,5 @@
 
 pub mod response;
 pub mod skeleton;
+pub(crate) mod sum;
 mod tenants;

@@ -62,8 +62,8 @@ pub struct Cubic<M>(pub PhantomData<M>);
 
 /// The four groups by name, in the order [`CubicOutput`] holds them under
 /// `[cubic] terms`: `cubic.json`'s `terms` keys and the `cubic_<group>.npy`
-/// files' names.
-const GROUPS: [&str; 4] = ["e3", "e2", "e1", "e0"];
+/// files' names; beside `[nevpt2]` its own (`nevpt2::cubic::sum`'s).
+pub(crate) const GROUPS: [&str; 4] = ["e3", "e2", "e1", "e0"];
 
 /// `cubic.json`'s name.
 const RECORD: &str = "cubic.json";
@@ -75,6 +75,8 @@ const FILE: &str = "cubic.npy";
 pub struct CubicOutput {
     pub(crate) total: HeapBuf<f64>,
     pub(crate) groups: Option<HeapBuf<f64>>,
+    /// The groups' names, [`GROUPS`] but beside `[nevpt2]`.
+    pub(crate) names: &'static [&'static str],
     frequencies: HeapBuf<f64>,
     modes: HeapBuf<f64>,
     phi: HeapBuf<f64>,
@@ -99,6 +101,8 @@ pub struct CubicOutput {
     /// At dynamic weights β and the converged weights, `cubic.json`'s
     /// `beta` and `weights`.
     pub(crate) dynamic: Option<(f64, HeapBuf<f64>)>,
+    /// Beside `[nevpt2]`, `cubic.json`'s NEVPT2 keys; `None` loaded.
+    pub(crate) nevpt2: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl CubicOutput {
@@ -175,7 +179,7 @@ impl Step<MainBus> for Cubic<Scf> {
     /// `cubic.json` that is not the record; `Unsupported` for a tensor
     /// past a 32-bit index; syevd's size query's failure.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOutput> {
-        budgeted(shared, budget, (Some([[0.0; 2]; 3]), None))
+        budgeted(shared, budget, (Some([[0.0; 2]; 3]), None), &GROUPS)
     }
 
     /// The groups' sum, its checks and its symmetrized form on the host;
@@ -233,7 +237,7 @@ impl Step<MainBus> for Cubic<Scf> {
 
 /// Any method's `cubic` step's `mem_budget` (`Cubic<Scf>`'s doc): its
 /// scratch, its lock and its `Output`, with `parts` the split groups'
-/// norms where they split and `root` the CASSCF's.
+/// norms where they split, `root` the CASSCF's and `names` the groups'.
 ///
 /// # Errors
 /// As `Cubic<Scf>`'s `mem_budget`.
@@ -241,6 +245,7 @@ pub(crate) fn budgeted(
     shared: &Shared,
     budget: &Budget<'_>,
     (parts, root): (Option<[[f64; 2]; 3]>, Option<usize>),
+    names: &'static [&'static str],
 ) -> Result<CubicOutput> {
     let options = shared.options::<Cubic<Scf>>();
     if options.load {
@@ -267,7 +272,8 @@ pub(crate) fn budgeted(
     budget.locks([LockId::Gpu(GPU0)]);
     Ok(CubicOutput {
         total: budget.heap(x3),
-        groups: options.terms.then(|| budget.heap(GROUPS.len() * x3)),
+        groups: options.terms.then(|| budget.heap(names.len() * x3)),
+        names,
         frequencies: budget.heap(x),
         modes: budget.heap(x * x),
         phi: budget.heap(x3),
@@ -279,6 +285,7 @@ pub(crate) fn budgeted(
         residuals: None,
         averaged: None,
         dynamic: None,
+        nevpt2: None,
     })
 }
 
@@ -335,14 +342,7 @@ pub(crate) fn cubic_files(config: &Config, dims: &Dims) -> Vec<File<CubicOutput>
     // refused in `mem_budget`, its message naming the two keys.
     let options = config.options::<Cubic<Scf>>();
     if options.terms && !options.load {
-        let groups: [(&str, HostArray<CubicOutput>); 4] = [
-            ("cubic_e3.npy", (record::group::<0>, record::group_mut::<0>)),
-            ("cubic_e2.npy", (record::group::<1>, record::group_mut::<1>)),
-            ("cubic_e1.npy", (record::group::<2>, record::group_mut::<2>)),
-            ("cubic_e0.npy", (record::group::<3>, record::group_mut::<3>)),
-        ];
-        let shape = Vec::from([x, x, x]);
-        files.extend(groups.map(|(name, g)| File::host(name, shape.clone(), true, g)));
+        files.extend(record::group_files(config, x));
     }
     files.push(File::record(RECORD, record::build, record::set));
     files

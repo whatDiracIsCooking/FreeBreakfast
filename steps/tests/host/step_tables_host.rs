@@ -607,7 +607,7 @@ fn each_refusal_names_its_table_at_its_line() {
     for (tables, want) in [
         (
             "[mp2]\n[cubic]\n",
-            "[cubic]: mp2 has no third derivative (implemented by: scf, casscf)",
+            "[cubic]: mp2 has no third derivative (implemented by: scf, casscf, nevpt2)",
         ),
         (
             "[mp2]\n[nac]\n",
@@ -810,6 +810,14 @@ fn a_run_is_its_tables() {
         ("multipoles", format!("{scf} multipoles")),
         ("nevpt2", format!("{scf} casscf nevpt2")),
         ("nevpt2_casci", format!("{scf} casci nevpt2")),
+        (
+            "nevpt2_cubic",
+            format!(
+                "{scf} hessian_shell casscf nevpt2_response df_hessian \
+                 casscf_hessian_response nevpt2_hessian_response nevpt2_hessian_skeleton \
+                 hessian df_cubic nevpt2_cubic_skeleton nevpt2_cubic_response cubic"
+            ),
+        ),
         (
             "nevpt2_gradient",
             format!(
