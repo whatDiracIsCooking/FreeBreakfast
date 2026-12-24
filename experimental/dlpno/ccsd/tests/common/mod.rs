@@ -9,7 +9,7 @@ use fb_dlpno_ccsd::dense::{Amplitudes, Integrals, dress};
 use fb_dlpno_ccsd::dress::{FockBlocks, swapped};
 use fb_dlpno_ccsd::linalg::{eigh, inverse_sqrt, matmul, par_matmul, transposed};
 use fb_dlpno_ccsd::pairs::{Pairs, classify};
-use fb_dlpno_ccsd::pno_integrals::{Bases, PairBlocks, Source, Space};
+use fb_dlpno_ccsd::pno_integrals::{Bases, Blocks, PairBlocks, Source, Space};
 use fb_dlpno_ccsd::thresholds::CcsdThresholds;
 use fb_dlpno_ccsd::transform_vv::{PairIntegrals, transform_vv};
 use fb_dlpno_mp2::energy::{self, Orbitals};
@@ -160,29 +160,34 @@ impl Case {
             Basis::Random(seed) => rng(seed),
             Basis::Same => rng(0),
         };
-        let (v, n) = (self.dense.v, self.orbitals.n_lmo());
-        let mut space = |p: usize| {
-            let domain = &self.pairs.states[p].domain;
-            let d = (domain.paos.len(), domain.len());
-            assert_eq!(d.1, v, "the domain is the whole virtual space");
-            let plain = Space::new(
-                &self.orbitals.paos,
-                domain.paos.clone(),
-                domain.transform.clone(),
-            );
-            let r = match basis {
-                Basis::Random(_) => orthogonal(&mut seed, v),
-                Basis::Same => transposed(&self.in_canonical(&plain), (v, v)),
-            };
-            let q = matmul(&plain.q, d, false, &r, (v, v), false);
-            Space::new(&self.orbitals.paos, plain.paos, q)
-        };
+        let n = self.orbitals.n_lmo();
+        let mut space = |p: usize| self.space(basis, &mut seed, p);
         let pairs = self.pairs.domains.pairs.clone();
         let pair = (0..pairs.len()).map(&mut space).collect();
         let single = (0..n)
             .map(|i| space(self.pairs.domains.pair(i, i).unwrap()))
             .collect();
         Bases::new(&self.orbitals.paos, pairs, pair, single)
+    }
+
+    /// A `basis` of the whole virtual space over pair p's PAOs, a random one
+    /// the next of `seed`.
+    pub fn space(&self, basis: Basis, seed: &mut XorShiftRng, p: usize) -> Space {
+        let v = self.dense.v;
+        let domain = &self.pairs.states[p].domain;
+        let d = (domain.paos.len(), domain.len());
+        assert_eq!(d.1, v, "the domain is the whole virtual space");
+        let plain = Space::new(
+            &self.orbitals.paos,
+            domain.paos.clone(),
+            domain.transform.clone(),
+        );
+        let r = match basis {
+            Basis::Random(_) => orthogonal(seed, v),
+            Basis::Same => transposed(&self.in_canonical(&plain), (v, v)),
+        };
+        let q = matmul(&plain.q, d, false, &r, (v, v), false);
+        Space::new(&self.orbitals.paos, plain.paos, q)
     }
 
     /// The space's orbitals in the canonical virtuals, `v × len`.
@@ -248,7 +253,7 @@ fn metric_product(orbitals: &Orbitals, a: &[f64], b: &[f64]) -> Vec<f64> {
 
 /// `x`, whose last index runs over `blocks` equal parts, cut to the parts
 /// `keep`.
-fn parts(x: &[f64], blocks: usize, keep: [usize; 2]) -> Vec<f64> {
+fn parts<const E: usize>(x: &[f64], blocks: usize, keep: [usize; E]) -> Vec<f64> {
     let size = x.len() / blocks;
     keep.iter()
         .flat_map(|&e| x[size * e..][..size].iter())
@@ -256,25 +261,32 @@ fn parts(x: &[f64], blocks: usize, keep: [usize; 2]) -> Vec<f64> {
         .collect()
 }
 
-/// Pair p's blocks and Fock blocks cut from the oracle's integrals `d`
-/// (dressed or not), in p's basis: what the residual's terms take. No
-/// metric.
+/// [`oracle_blocks_in`] of pair p, in its basis.
 pub fn oracle_blocks(
     case: &Case,
     bases: &Bases,
     d: &Integrals,
     p: usize,
 ) -> (PairBlocks, FockBlocks) {
+    oracle_blocks_in(d, bases.pairs[p], &case.in_canonical(&bases.pair[p]))
+}
+
+/// The blocks and Fock blocks of the ends `pair` cut from the oracle's
+/// integrals `d` (dressed or not), in the virtual basis `u` (`v × v`): what
+/// the residual's terms take. No metric.
+pub fn oracle_blocks_in<const E: usize>(
+    d: &Integrals,
+    pair: [usize; E],
+    u: &[f64],
+) -> (Blocks<E>, FockBlocks) {
     let (naux, o, v) = (d.naux, d.o, d.v);
-    let pair = bases.pairs[p];
-    let u = case.in_canonical(&bases.pair[p]);
-    let last = |x: &[f64]| par_matmul(x, (x.len() / v, v), false, &u, (v, v));
+    let last = |x: &[f64]| par_matmul(x, (x.len() / v, v), false, u, (v, v));
     let oo = d.b_block(Occ, Occ);
     let ov = swapped(&last(&d.b_block(Occ, Vir)), naux, o);
     let vo = swapped(&last(&swapped(&d.b_block(Vir, Occ), naux, v)), naux, o);
     let vv = swapped(&last(&d.b_block(Vir, Vir)), naux, v);
     let vv = swapped(&last(&vv), naux, v);
-    let blocks = PairBlocks {
+    let blocks = Blocks {
         pair,
         ends: pair,
         occ: (0..o).collect(),
@@ -287,12 +299,12 @@ pub fn oracle_blocks(
         ov,
         vv,
     };
-    let f_vv = matmul(&d.fock_block(Vir, Vir), (v, v), false, &u, (v, v), false);
-    let f_vo = matmul(&u, (v, v), true, &d.fock_block(Vir, Occ), (v, o), false);
+    let f_vv = matmul(&d.fock_block(Vir, Vir), (v, v), false, u, (v, v), false);
+    let f_vo = matmul(u, (v, v), true, &d.fock_block(Vir, Occ), (v, o), false);
     let fock = FockBlocks {
         oo: parts(&d.fock_block(Occ, Occ), o, pair),
-        ov: matmul(&d.fock_block(Occ, Vir), (o, v), false, &u, (v, v), false),
-        vv: matmul(&u, (v, v), true, &f_vv, (v, v), false),
+        ov: matmul(&d.fock_block(Occ, Vir), (o, v), false, u, (v, v), false),
+        vv: matmul(u, (v, v), true, &f_vv, (v, v), false),
         vo: parts(&f_vo, o, pair),
     };
     (blocks, fock)

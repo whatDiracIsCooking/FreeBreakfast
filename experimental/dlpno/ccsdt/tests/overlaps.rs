@@ -10,133 +10,26 @@
 //! - **The lists** equal a brute-force search, butane's too, with every
 //!   triple and with some screened out.
 
-#[path = "../../ccsd/tests/common/mod.rs"]
 mod common;
 
-use common::{Basis, Case, amplitudes, in_bases, in_space, max_abs, orthogonal, random, rng};
+use common::ccsd::{Basis, amplitudes, in_bases, in_space, max_abs, random, rng};
+use common::{Complete, Defaults, difference};
 use fb_dlpno_ccsd::linalg::{matmul, transposed};
-use fb_dlpno_ccsd::pairs::{Pairs, classify};
-use fb_dlpno_ccsd::pno_integrals::{Bases, Space, singles_space};
+use fb_dlpno_ccsd::pno_integrals::Space;
 use fb_dlpno_ccsdt::overlaps::{Overlaps, Target, carried};
-use fb_dlpno_ccsdt::thresholds::CcsdtThresholds;
-use fb_dlpno_ccsdt::triples::Triples;
-use fb_dlpno_mp2::energy::{self, Orbitals};
-use fb_dlpno_mp2::molecules;
+use fb_dlpno_mp2::energy::Orbitals;
 use rayon::prelude::*;
 
 /// Rounding of products of matrices with orthonormal columns.
 const BAR: f64 = 1e-12;
 
-fn difference(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    max_abs(&a.iter().zip(b).map(|(a, b)| a - b).collect::<Vec<_>>())
-}
-
 fn worst(errors: impl ParallelIterator<Item = f64>) -> f64 {
     errors.reduce(|| 0.0, f64::max)
 }
 
-/// A molecule's triples at the default thresholds.
-struct Defaults {
-    orbitals: Orbitals,
-    bases: Bases,
-    triples: Triples,
-    spaces: Vec<Space>,
-}
-
-impl Defaults {
-    /// The PNOs, the singles spaces, and the TNOs of the iterated strong
-    /// triples from the SC-LMP2 doubles.
-    fn new(name: &str) -> Defaults {
-        let thresholds = CcsdtThresholds::default();
-        let orbitals = energy::orbitals(&molecules::load(name).unwrap()).unwrap();
-        let pairs: Pairs = classify(&orbitals, &thresholds.ccsd).unwrap();
-        let paos = &orbitals.paos;
-        let states = pairs.states.iter();
-        let pair: Vec<Space> = states
-            .map(|s| Space::new(paos, s.domain.paos.clone(), s.q.clone()))
-            .collect();
-        let t2: Vec<Vec<f64>> = (0..pair.len())
-            .map(|p| pairs.amplitudes(&orbitals, p))
-            .collect();
-        let singles_cut = thresholds.ccsd.singles_pno_scale * thresholds.ccsd.mp2.t_cut_pno;
-        let single = pairs
-            .states
-            .iter()
-            .filter(|s| s.pair[0] == s.pair[1])
-            .map(|s| singles_space(&orbitals, s, singles_cut).unwrap())
-            .collect();
-        let triples = Triples::new(&orbitals, &pairs, &thresholds).unwrap();
-        let cutoff = thresholds.tno_strong_scale * thresholds.t_cut_tno;
-        let spaces = (0..triples.len())
-            .into_par_iter()
-            .map(|t| {
-                let density = triples.density(t, paos, &pair, &t2).unwrap();
-                density.tnos(paos, cutoff).unwrap()
-            })
-            .collect();
-        let bases = Bases::new(paos, pairs.domains.pairs.clone(), pair, single);
-        Defaults {
-            orbitals,
-            bases,
-            triples,
-            spaces,
-        }
-    }
-
-    fn overlaps(&self) -> Overlaps<'_> {
-        Overlaps::new(
-            &self.orbitals.paos,
-            &self.bases,
-            &self.triples,
-            &self.spaces,
-        )
-    }
-}
-
-/// `h2o_dimer` at zero thresholds, each pair, singles space and triple in
-/// its own random basis of the whole virtual space.
-struct Complete {
-    case: Case,
-    bases: Bases,
-    triples: Triples,
-    spaces: Vec<Space>,
-}
-
-impl Complete {
-    fn new() -> Complete {
-        let case = Case::new("h2o_dimer");
-        let bases = case.bases(Basis::Random(6239));
-        let triples = Triples::new(&case.orbitals, &case.pairs, &CcsdtThresholds::zero()).unwrap();
-        let (mut seed, v) = (rng(6240), case.dense.v);
-        let spaces = triples
-            .triples
-            .iter()
-            .map(|t| {
-                let domain = &case.pairs.states[t.pairs[0]].domain;
-                assert_eq!((domain.len(), &domain.paos), (v, &t.paos));
-                let d = (domain.paos.len(), v);
-                let r = orthogonal(&mut seed, v);
-                let q = matmul(&domain.transform, d, false, &r, (v, v), false);
-                Space::new(&case.orbitals.paos, domain.paos.clone(), q)
-            })
-            .collect();
-        Complete {
-            case,
-            bases,
-            triples,
-            spaces,
-        }
-    }
-
-    fn overlaps(&self) -> Overlaps<'_> {
-        Overlaps::new(
-            &self.case.orbitals.paos,
-            &self.bases,
-            &self.triples,
-            &self.spaces,
-        )
-    }
+/// The dimer, each space in its own random basis.
+fn random_dimer() -> Complete {
+    Complete::new("h2o_dimer", Basis::Random(6239))
 }
 
 /// The space's orbitals over the AOs, `nao × len`.
@@ -174,7 +67,7 @@ fn overlap_error(orbitals: &Orbitals, x: &Overlaps<'_>) -> f64 {
 
 #[test]
 fn every_overlap_is_the_dense_one() {
-    let (complete, defaults) = (Complete::new(), Defaults::new("h2o_dimer"));
+    let (complete, defaults) = (random_dimer(), Defaults::new("h2o_dimer"));
     let random = overlap_error(&complete.case.orbitals, &complete.overlaps());
     let cut = overlap_error(&defaults.orbitals, &defaults.overlaps());
     println!("overlaps |Δ|: random complete {random:.2e}, defaults {cut:.2e}, bar {BAR:e}");
@@ -259,7 +152,7 @@ impl Products {
 
 #[test]
 fn carrying_there_and_back_is_the_identity_in_complete_spaces() {
-    let complete = Complete::new();
+    let complete = random_dimer();
     let x = complete.overlaps();
     let v = complete.case.dense.v;
     let targets: Vec<Target> = (0..x.spaces.len()).map(|t| x.target(t)).collect();
@@ -290,15 +183,11 @@ fn carrying_there_and_back_is_the_identity_in_complete_spaces() {
 
 #[test]
 fn an_amplitude_reads_the_same_in_every_order_and_space() {
-    let complete = Complete::new();
+    let complete = random_dimer();
     let x = complete.overlaps();
     let (o, v) = (complete.case.dense.o, complete.case.dense.v);
     let tensor = Products::new(v, o);
-    let u: Vec<Vec<f64>> = x
-        .spaces
-        .iter()
-        .map(|s| complete.case.in_canonical(s))
-        .collect();
+    let u = &complete.u;
     let t3: Vec<Vec<f64>> = (0..x.spaces.len())
         .map(|t| tensor.block(&u[t], x.triples.triples[t].lmos))
         .collect();
@@ -420,21 +309,21 @@ fn an_empty_space_carries_zeros() {
 
 #[test]
 fn the_doubles_and_singles_are_the_oracles_in_the_target() {
-    let complete = Complete::new();
+    let complete = random_dimer();
     let (case, x) = (&complete.case, complete.overlaps());
     let (o, v) = (case.dense.o, case.dense.v);
     let t = amplitudes(&mut rng(6243), o, v);
     let (t1, t2) = in_bases(case, x.bases, &t);
     let error = worst((0..x.spaces.len()).into_par_iter().map(|at| {
         let to = x.target(at);
-        let (doubles, u) = (x.doubles_in(at, &to, &t2), case.in_canonical(&x.spaces[at]));
+        let (doubles, u) = (x.doubles_in(at, &to, &t2), &complete.u[at]);
         let summed = doubles.spin_summed();
         assert_eq!((doubles.n, doubles.no), (v, o));
         assert_eq!(x.occ[at], (0..o).collect::<Vec<_>>());
-        let singles = matmul(&u, (v, v), true, &t.t1, (v, o), false);
+        let singles = matmul(u, (v, v), true, &t.t1, (v, o), false);
         let mut error = difference(&x.singles_in(at, &to, &t1), &singles);
         for l in 0..o {
-            let row: Vec<f64> = (0..o).flat_map(|m| in_space(&u, t.pair(l, m), v)).collect();
+            let row: Vec<f64> = (0..o).flat_map(|m| in_space(u, t.pair(l, m), v)).collect();
             error = error.max(difference(doubles.of(l), &row));
             for m in 0..o {
                 let want = &row[v * v * m..][..v * v];
@@ -504,7 +393,7 @@ fn the_lists_are_a_search(x: &Overlaps<'_>) -> [usize; 2] {
 
 #[test]
 fn the_lists_equal_a_search() {
-    let complete = Complete::new();
+    let complete = random_dimer();
     let [one, two] = the_lists_are_a_search(&complete.overlaps());
     println!("h2o_dimer, complete: {one} one orbital away, {two} two");
     for name in ["h2o_dimer", "butane"] {
