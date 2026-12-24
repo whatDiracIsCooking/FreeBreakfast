@@ -104,17 +104,42 @@
 //! perturbation `h'` of the one-electron Hamiltonian at fixed basis
 //! functions then changes ω by `tr(P_rel h')`: the state's dipole is the
 //! ground state's plus `−tr(P_rel r)`. TDA is `Y = 0` in every line.
+//!
+//! **A singlet state's nuclear gradient**
+//! ([`gradient`](crate::ks_excitations::gradient)) is the Lagrangian's
+//! derivative at fixed matrix elements of D, `P_rel` and T, and through the
+//! orbitals' overlap,
+//!
+//! ```text
+//! dω/dR = tr(P_rel ∂h) + ∂{ ⟨P_rel, J[D]⟩ − (x/2) ⟨P_rel, K[D]⟩ } + ⟨P_rel, ∂V_xc⟩
+//!       + ∂{ 2 ⟨T, J[T]⟩ − x ⟨T, K[T]⟩ + ½ ⟨S, f_xc[S]⟩ } − tr(W ∂S_AO).
+//! ```
+//!
+//! Displaced, the orbitals are kept orthonormal by `δC = −½ C ∂s`, `∂s` the
+//! orbitals' matrix of `∂S_AO`; every density above follows, which is W. In
+//! the orbitals' basis, ε the orbital energies and `N = G[P_rel] + ½ g`,
+//!
+//! ```text
+//! W = sym{ 2 N Π_occ + P_rel ε + T Mᵀ/2 + Tᵀ M/2 },   sym A = ½ (A + Aᵀ),
+//! ```
+//!
+//! `Π_occ` keeping the occupied columns: D's change under N, then `P_rel`'s
+//! under F, then T's under M.
 
 use fb_core::error_handling::{Error, Result};
 use fb_host_scf::cphf::{self, dipole_matrices, solve_right_hand_sides};
 use fb_host_scf::jk::{coulomb, exchange, jk};
+use fb_host_scf::jk_derivative::jk_gradient_pair;
 use fb_host_scf::linalg::{eigh, sqrt};
+use fb_integrals_host::df_gradient::one_electron_terms;
 use rayon::prelude::*;
 
 use crate::ao::Ao;
-use crate::ks_kernel::KsKernel;
+use crate::ks_hessian::GridResponse;
+use crate::ks_kernel::{self, KsKernel};
 use crate::ks_scf::Rks;
 use crate::uks_kernel::UksKernel;
+use crate::vxc_derivative::vxc_derivative;
 
 /// The A and B of one SCF (module doc), hartree, each
 /// `pairs × pairs` column-major, the pair `(a, i)` at `a + nvir i`, a
@@ -410,6 +435,85 @@ pub fn relaxed_density(rks: &Rks, states: &Excitations, state: usize) -> Result<
     })
 }
 
+/// The nuclear gradient of the excitation energy of the singlet `state` of
+/// `states`, [`tda`]'s or [`tddft`]'s of `rks`, counted from 0 (module doc):
+/// `3N` values, `3 A + k`, hartree/bohr, the response of the grid and of the
+/// fitting set in them. With [`crate::ks_scf::gradient`]'s total it is the
+/// excited state's. Its error is first order in the SCF's residual and in
+/// the Z-vector's, 1e-9.
+///
+/// # Panics
+///
+/// If `states` has no `state`.
+///
+/// # Errors
+///
+/// [`relaxed_density`]'s, [`vxc_derivative`]'s and
+/// [`ks_kernel::gradient`]'s.
+pub fn gradient(rks: &Rks, states: &Excitations, state: usize) -> Result<Vec<f64>> {
+    gradient_on(rks, states, state, GridResponse::Full)
+}
+
+/// [`gradient`], or at [`GridResponse::Fixed`] the one that holds the
+/// grid's points and weights: not the derivative of the excitation energy.
+///
+/// # Panics
+///
+/// As [`gradient`].
+///
+/// # Errors
+///
+/// [`gradient`]'s.
+pub fn gradient_on(
+    rks: &Rks,
+    states: &Excitations,
+    state: usize,
+    response: GridResponse,
+) -> Result<Vec<f64>> {
+    let (scf, grid, basis, functional) = (&rks.scf, &rks.grid, &rks.basis, rks.functional);
+    let ao = Ao::new(basis);
+    let kernel = KsKernel::new(grid, &ao, &scf.density, functional);
+    let lagrangian = Lagrangian::new(rks, &kernel, states, state);
+    let (_, p) = lagrangian.relax(rks, &kernel)?;
+    let weighted = to_ao(
+        rks,
+        &lagrangian.weighted(rks, &mean_field(rks, &kernel, &p), &p),
+    );
+
+    let density = to_ao(rks, &p);
+    // The nuclear repulsion is the ground state's.
+    let [mut total, potential, overlap, _] =
+        one_electron_terms(basis, &rks.molecule, &density, &weighted);
+    add(&mut total, 1.0, &potential);
+    add(&mut total, 1.0, &overlap);
+
+    let pair =
+        |a: &[f64], b: &[f64]| jk_gradient_pair(basis, &rks.aux, &scf.fit, a, b, scf.exchange);
+    add(&mut total, 1.0, &pair(&density, &scf.density));
+    let transition = to_ao(rks, &lagrangian.t);
+    add(&mut total, 2.0, &pair(&transition, &transition));
+
+    let potentials = vxc_derivative(grid, basis, &scf.density, functional)?;
+    let potentials = match response {
+        GridResponse::Full => potentials.total(),
+        GridResponse::Fixed => potentials.explicit,
+    };
+    for (total, potential) in total.iter_mut().zip(&potentials) {
+        *total += (density.iter().zip(potential))
+            .map(|(p, v)| p * v)
+            .sum::<f64>();
+    }
+    let mut s = transition.clone();
+    add(&mut s, 1.0, &transpose(&transition, scf.fit.nao()));
+    let xc = ks_kernel::gradient_terms(grid, basis, &scf.density, functional, &s, &s)?;
+    let xc = match response {
+        GridResponse::Full => xc.total(),
+        GridResponse::Fixed => xc.explicit,
+    };
+    add(&mut total, 0.5, &xc);
+    Ok(total)
+}
+
 /// One state's terms of the module doc's Lagrangian in the basis of the
 /// orbitals, each `nmo × nmo` column-major.
 struct Lagrangian {
@@ -472,7 +576,7 @@ impl Lagrangian {
     /// The Z-vector, and `P_rel` in the orbitals' basis.
     fn relax(&self, rks: &Rks, kernel: &KsKernel) -> Result<(Vec<f64>, Vec<f64>)> {
         let (nmo, nocc) = (rks.scf.nmo(), rks.scf.occupied);
-        let fock = response(rks, kernel, &self.p);
+        let fock = mean_field(rks, kernel, &self.p);
         // Q = M Tᵀ − Tᵀ M.
         let turned = transpose(&self.t, nmo);
         let mut q = transpose_product(&transpose(&self.m, nmo), &turned, nmo);
@@ -498,11 +602,32 @@ impl Lagrangian {
         }
         Ok((z, p))
     }
+
+    /// The module doc's W in the orbitals' basis, `fock` being `G[p]` of the
+    /// relaxed `p`.
+    fn weighted(&self, rks: &Rks, fock: &[f64], p: &[f64]) -> Vec<f64> {
+        let (nmo, nocc) = (rks.scf.nmo(), rks.scf.occupied);
+        let t_m = transpose_product(&transpose(&self.t, nmo), &transpose(&self.m, nmo), nmo);
+        let mut w = transpose_product(&self.t, &self.m, nmo);
+        add(&mut w, 1.0, &t_m);
+        w.iter_mut().for_each(|w| *w *= 0.5);
+        for (at, w) in w.iter_mut().enumerate() {
+            let column = at / nmo;
+            *w += p[at] * rks.scf.orbital_energies[column];
+            if column < nocc {
+                *w += 2.0 * fock[at] + self.g[at];
+            }
+        }
+        let turned = transpose(&w, nmo);
+        (w.iter().zip(&turned))
+            .map(|(a, b)| 0.5 * (a + b))
+            .collect()
+    }
 }
 
 /// `G[P] = J − (x/2) K + f_xc` of a symmetric P, both in the orbitals'
 /// basis.
-fn response(rks: &Rks, kernel: &KsKernel, p: &[f64]) -> Vec<f64> {
+fn mean_field(rks: &Rks, kernel: &KsKernel, p: &[f64]) -> Vec<f64> {
     let (fit, x) = (&rks.scf.fit, rks.scf.exchange);
     let p = to_ao(rks, p);
     let mut f = if x == 0.0 {

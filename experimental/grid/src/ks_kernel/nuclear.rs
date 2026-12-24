@@ -41,7 +41,7 @@ use crate::ks::order;
 use crate::ks_density::{self, CHUNK, Density};
 use crate::ks_gradient::add_chunk;
 use crate::molecule::MolecularGrid;
-use crate::response::weight_term;
+use crate::response::{Gradient, weight_term};
 use crate::xc::Functional;
 
 /// The nuclear gradient of `⟨x, f[y]⟩`, `f` the kernel of `functional` at
@@ -66,10 +66,30 @@ pub fn gradient(
     x: &[f64],
     y: &[f64],
 ) -> Result<Vec<f64>> {
+    Ok(gradient_terms(grid, basis, dm, functional, x, y)?.total())
+}
+
+/// [`gradient`] split by term: the explicit one alone is a held grid's.
+///
+/// # Errors
+///
+/// [`gradient`]'s.
+///
+/// # Panics
+///
+/// As [`gradient`].
+pub fn gradient_terms(
+    grid: &MolecularGrid,
+    basis: &BasisSet,
+    dm: &[f64],
+    functional: Functional,
+    x: &[f64],
+    y: &[f64],
+) -> Result<Gradient> {
     form_gradient(grid, basis, [dm, x, y], functional, order(functional))
 }
 
-/// [`gradient`] at `[dm, x, y]`, through the terms a density of derivative
+/// [`gradient_terms`] at `[dm, x, y]`, through the terms a density of derivative
 /// order `order` has: `functional`'s own, or 1 for an LDA through a GGA's.
 pub(super) fn form_gradient(
     grid: &MolecularGrid,
@@ -77,7 +97,7 @@ pub(super) fn form_gradient(
     matrices: [&[f64]; 3],
     functional: Functional,
     order: usize,
-) -> Result<Vec<f64>> {
+) -> Result<Gradient> {
     let natm = grid.nuclei.len();
     assert_eq!(
         basis.natoms() as usize,
@@ -101,7 +121,7 @@ pub(super) fn form_gradient(
         .collect();
     // q at each point, for the weight term.
     let mut values = vec![0.0; grid.points.len()];
-    let mut sum = vec![0.0; 3 * natm];
+    let mut sums = [vec![0.0; 3 * natm], vec![0.0; 3 * natm]];
     for group in ranges.chunks(GROUP) {
         let ends = (group[0].start, group[group.len() - 1].end);
         let parts: Vec<[Vec<f64>; 2]> = group
@@ -146,13 +166,19 @@ pub(super) fn form_gradient(
                 },
             )
             .collect();
-        for part in parts.iter().flatten() {
-            sum.iter_mut().zip(part).for_each(|(s, p)| *s += p);
+        for part in &parts {
+            for (sum, part) in sums.iter_mut().zip(part) {
+                sum.iter_mut().zip(part).for_each(|(s, p)| *s += p);
+            }
         }
     }
+    let [explicit, riding] = sums;
     let weight = weight_term(grid, &values)?;
-    sum.iter_mut().zip(&weight).for_each(|(s, w)| *s += w);
-    Ok(sum)
+    Ok(Gradient {
+        explicit,
+        riding,
+        weight,
+    })
 }
 
 /// A point's `v`, and a GGA's `u`.

@@ -18,14 +18,15 @@ fb-core = { path = "../../core/host" }
 # The density-fitted SCF E_xc and V_xc enter through its Fock hook (ks_scf);
 # it links nothing and never depends on this crate.
 fb-host-scf = { path = "../host_scf" }
+# The one-electron derivatives against an excited state's densities
+# (ks_excitations::gradient).
+fb-integrals-host = { path = "../../integrals/host" }
 fb-io = { path = "../../io" }
 fb-stamps = { path = "../../stamps" }
 # A grid's atoms and points on the caller's thread pool.
 rayon = "1"
 
 [dev-dependencies]
-# The names of the DF gradient's terms, which tests/ks_scf_gradient.rs prints.
-fb-integrals-host = { path = "../../integrals/host" }
 # The goldens' JSON headers (tests/data/), each float read back to the bit
 # Python wrote.
 serde_json = { version = "1", features = ["float_roundtrip"] }
