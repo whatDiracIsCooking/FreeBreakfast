@@ -1,0 +1,951 @@
+{
+ "pyscf_version": "2.14.0",
+ "libxc_version": "7.0.0",
+ "basis_file": "data/basis/cc-pVDZ.json",
+ "aux_basis_file": "data/aux_basis/cc-pVDZ-JKFIT.json",
+ "geometry_file": "experimental/host_scf/reference/data/molecules.json",
+ "becke_scheme": "gen_grid.stratmann",
+ "gradient_scheme": "gen_grid.stratmann",
+ "levels": [
+  1,
+  3
+ ],
+ "grad_level": 1,
+ "functionals": {
+  "tpss": "MGGA_X_TPSS, MGGA_C_TPSS",
+  "r2scan": "MGGA_X_R2SCAN, MGGA_C_R2SCAN",
+  "camb3lyp": "HYB_GGA_XC_CAM_B3LYP",
+  "wb97x": "HYB_GGA_XC_WB97X"
+ },
+ "exact_exchange": {
+  "tpss": 0.0,
+  "r2scan": 0.0,
+  "camb3lyp": 0.19,
+  "wb97x": 0.157706
+ },
+ "long_range": {
+  "camb3lyp": {
+   "omega": 0.33,
+   "fraction": 0.46,
+   "metric_cutoff": 1e-07
+  },
+  "wb97x": {
+   "omega": 0.3,
+   "fraction": 0.842294,
+   "metric_cutoff": 1e-07
+  }
+ },
+ "conv_tol": 1e-12,
+ "conv_tol_grad": 1e-10,
+ "grad_columns": [
+  "total_x",
+  "total_y",
+  "total_z",
+  "xc_x",
+  "xc_y",
+  "xc_z"
+ ],
+ "cutoffs": {
+  "grids.cutoff": 1e-300,
+  "ni.cutoff": 1e-300,
+  "non0tab": null,
+  "make_mask_cutoff": 1e-300,
+  "small_rho_cutoff": 0,
+  "libxc_density_threshold": 1e-18,
+  "libxc_sigma_threshold": 1e-300
+ },
+ "bars": {
+  "ao": 1e-13,
+  "trace_ds": 1e-10,
+  "b3lyp": 1e-12,
+  "translation": 1e-08,
+  "fd_step": 0.001,
+  "fd": 1e-07
+ },
+ "cases": [
+  {
+   "name": "water",
+   "z": [
+    8,
+    1,
+    1
+   ],
+   "coords_bohr": [
+    [
+     0.11,
+     -0.23,
+     0.17
+    ],
+    [
+     0.5276676862270719,
+     1.4510717551805472,
+     0.69103239264609
+    ],
+    [
+     1.3222356066075036,
+     -1.2788923108284496,
+     1.0079934669963029
+    ]
+   ],
+   "nao": 24,
+   "naux": 116,
+   "shells": [
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 0,
+     "norm": 0.9999996475092889
+    },
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 1,
+     "norm": 0.9999999038760716
+    },
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 2,
+     "norm": 1.0
+    },
+    {
+     "atom": 0,
+     "l": 1,
+     "first_ao": 3,
+     "norm": 1.0000001761907755
+    },
+    {
+     "atom": 0,
+     "l": 1,
+     "first_ao": 6,
+     "norm": 1.0
+    },
+    {
+     "atom": 0,
+     "l": 2,
+     "first_ao": 9,
+     "norm": 1.0
+    },
+    {
+     "atom": 1,
+     "l": 0,
+     "first_ao": 14,
+     "norm": 1.0000005084614192
+    },
+    {
+     "atom": 1,
+     "l": 0,
+     "first_ao": 15,
+     "norm": 1.0
+    },
+    {
+     "atom": 1,
+     "l": 1,
+     "first_ao": 16,
+     "norm": 1.0
+    },
+    {
+     "atom": 2,
+     "l": 0,
+     "first_ao": 19,
+     "norm": 1.0000005084614192
+    },
+    {
+     "atom": 2,
+     "l": 0,
+     "first_ao": 20,
+     "norm": 1.0
+    },
+    {
+     "atom": 2,
+     "l": 1,
+     "first_ao": 21,
+     "norm": 1.0
+    }
+   ],
+   "ao_closed_form_worst": 6.056427874906774e-16,
+   "scf": [
+    {
+     "functional": "tpss",
+     "level": 1,
+     "n_points": 10124,
+     "energy": -76.42308323224141,
+     "exc": -9.375639767424232,
+     "exact_exchange_energy": 0.0,
+     "electrons": 9.999987537890217,
+     "trace_ds": 10.000000000000021,
+     "cycles": 23,
+     "dm_file": "ks_breadth_water_tpss_level1_dm.npy",
+     "dm_shape": [
+      24,
+      24
+     ]
+    },
+    {
+     "functional": "tpss",
+     "level": 3,
+     "n_points": 33698,
+     "energy": -76.42310596590787,
+     "exc": -9.37566293526241,
+     "exact_exchange_energy": 0.0,
+     "electrons": 10.000000939396672,
+     "trace_ds": 10.000000000000021,
+     "cycles": 23,
+     "dm_file": "ks_breadth_water_tpss_level3_dm.npy",
+     "dm_shape": [
+      24,
+      24
+     ]
+    },
+    {
+     "functional": "r2scan",
+     "level": 1,
+     "n_points": 10124,
+     "energy": -76.3813432179989,
+     "exc": -9.331528839145168,
+     "exact_exchange_energy": 0.0,
+     "electrons": 9.999987496537708,
+     "trace_ds": 10.00000000000002,
+     "cycles": 29,
+     "dm_file": "ks_breadth_water_r2scan_level1_dm.npy",
+     "dm_shape": [
+      24,
+      24
+     ]
+    },
+    {
+     "functional": "r2scan",
+     "level": 3,
+     "n_points": 33698,
+     "energy": -76.3813707730059,
+     "exc": -9.332039769509535,
+     "exact_exchange_energy": 0.0,
+     "electrons": 10.000000952511023,
+     "trace_ds": 10.000000000000018,
+     "cycles": 34,
+     "dm_file": "ks_breadth_water_r2scan_level3_dm.npy",
+     "dm_shape": [
+      24,
+      24
+     ]
+    },
+    {
+     "functional": "camb3lyp",
+     "level": 1,
+     "n_points": 10124,
+     "energy": -76.39179509594494,
+     "exc": -6.840145982683675,
+     "exact_exchange_energy": -2.502262086457014,
+     "electrons": 9.999987509701143,
+     "trace_ds": 10.000000000000018,
+     "cycles": 28,
+     "dm_file": "ks_breadth_water_camb3lyp_level1_dm.npy",
+     "dm_shape": [
+      24,
+      24
+     ]
+    },
+    {
+     "functional": "camb3lyp",
+     "level": 3,
+     "n_points": 33698,
+     "energy": -76.3917929526544,
+     "exc": -6.84013947808517,
+     "exact_exchange_energy": -2.502260926082549,
+     "electrons": 10.000000935171537,
+     "trace_ds": 10.000000000000005,
+     "cycles": 28,
+     "dm_file": "ks_breadth_water_camb3lyp_level3_dm.npy",
+     "dm_shape": [
+      24,
+      24
+     ]
+    },
+    {
+     "functional": "wb97x",
+     "level": 1,
+     "n_points": 10124,
+     "energy": -76.40045320439984,
+     "exc": -6.592948129382222,
+     "exact_exchange_energy": -2.757028136627369,
+     "electrons": 9.99998731738115,
+     "trace_ds": 10.000000000000021,
+     "cycles": 32,
+     "dm_file": "ks_breadth_water_wb97x_level1_dm.npy",
+     "dm_shape": [
+      24,
+      24
+     ]
+    },
+    {
+     "functional": "wb97x",
+     "level": 3,
+     "n_points": 33698,
+     "energy": -76.40037704900654,
+     "exc": -6.592805859091281,
+     "exact_exchange_energy": -2.7570173491246566,
+     "electrons": 10.000000959746345,
+     "trace_ds": 10.000000000000018,
+     "cycles": 32,
+     "dm_file": "ks_breadth_water_wb97x_level3_dm.npy",
+     "dm_shape": [
+      24,
+      24
+     ]
+    }
+   ],
+   "gradients": [
+    {
+     "functional": "tpss",
+     "level": 1,
+     "file": "ks_breadth_water_tpss_level1_grad.npy",
+     "shape": [
+      3,
+      6
+     ],
+     "translation": 6.5503158452884236e-15,
+     "fd_error": 3.652698872536053e-10,
+     "three_point_error": 2.622843489064053e-07
+    },
+    {
+     "functional": "r2scan",
+     "level": 1,
+     "file": "ks_breadth_water_r2scan_level1_grad.npy",
+     "shape": [
+      3,
+      6
+     ],
+     "translation": 6.994405055138486e-15,
+     "fd_error": 3.221020481586345e-10,
+     "three_point_error": 2.676294634795795e-07
+    },
+    {
+     "functional": "camb3lyp",
+     "level": 1,
+     "file": "ks_breadth_water_camb3lyp_level1_grad.npy",
+     "shape": [
+      3,
+      6
+     ],
+     "translation": 1.0786194160061768e-10,
+     "fd_error": 2.531761689184009e-09,
+     "three_point_error": 2.6068903125064935e-07
+    },
+    {
+     "functional": "wb97x",
+     "level": 1,
+     "file": "ks_breadth_water_wb97x_level1_grad.npy",
+     "shape": [
+      3,
+      6
+     ],
+     "translation": 6.853970724307601e-10,
+     "fd_error": 5.930395877498662e-09,
+     "three_point_error": 2.6378042372599e-07
+    }
+   ]
+  },
+  {
+   "name": "formaldehyde",
+   "z": [
+    6,
+    8,
+    1,
+    1
+   ],
+   "coords_bohr": [
+    [
+     0.11,
+     -0.23,
+     0.17
+    ],
+    [
+     1.7837685287121396,
+     0.4191931534263491,
+     1.5656010295675038
+    ],
+    [
+     -1.1894561410890943,
+     1.1407569956351447,
+     -0.7002623167475139
+    ],
+    [
+     -0.20883848087950874,
+     -2.228433864202544,
+     -0.3090841441401855
+    ]
+   ],
+   "nao": 38,
+   "naux": 186,
+   "shells": [
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 0,
+     "norm": 0.99999974094513
+    },
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 1,
+     "norm": 0.9999995600866948
+    },
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 2,
+     "norm": 1.0
+    },
+    {
+     "atom": 0,
+     "l": 1,
+     "first_ao": 3,
+     "norm": 0.9999994418484384
+    },
+    {
+     "atom": 0,
+     "l": 1,
+     "first_ao": 6,
+     "norm": 1.0
+    },
+    {
+     "atom": 0,
+     "l": 2,
+     "first_ao": 9,
+     "norm": 1.0
+    },
+    {
+     "atom": 1,
+     "l": 0,
+     "first_ao": 14,
+     "norm": 0.9999996475092889
+    },
+    {
+     "atom": 1,
+     "l": 0,
+     "first_ao": 15,
+     "norm": 0.9999999038760716
+    },
+    {
+     "atom": 1,
+     "l": 0,
+     "first_ao": 16,
+     "norm": 1.0
+    },
+    {
+     "atom": 1,
+     "l": 1,
+     "first_ao": 17,
+     "norm": 1.0000001761907755
+    },
+    {
+     "atom": 1,
+     "l": 1,
+     "first_ao": 20,
+     "norm": 1.0
+    },
+    {
+     "atom": 1,
+     "l": 2,
+     "first_ao": 23,
+     "norm": 1.0
+    },
+    {
+     "atom": 2,
+     "l": 0,
+     "first_ao": 28,
+     "norm": 1.0000005084614192
+    },
+    {
+     "atom": 2,
+     "l": 0,
+     "first_ao": 29,
+     "norm": 1.0
+    },
+    {
+     "atom": 2,
+     "l": 1,
+     "first_ao": 30,
+     "norm": 1.0
+    },
+    {
+     "atom": 3,
+     "l": 0,
+     "first_ao": 33,
+     "norm": 1.0000005084614192
+    },
+    {
+     "atom": 3,
+     "l": 0,
+     "first_ao": 34,
+     "norm": 1.0
+    },
+    {
+     "atom": 3,
+     "l": 1,
+     "first_ao": 35,
+     "norm": 1.0
+    }
+   ],
+   "ao_closed_form_worst": 7.504556179538521e-16,
+   "scf": [
+    {
+     "functional": "tpss",
+     "level": 1,
+     "n_points": 15304,
+     "energy": -114.52438044087353,
+     "exc": -14.748755003727071,
+     "exact_exchange_energy": 0.0,
+     "electrons": 16.000022680862717,
+     "trace_ds": 15.999999999999996,
+     "cycles": 41,
+     "dm_file": "ks_breadth_formaldehyde_tpss_level1_dm.npy",
+     "dm_shape": [
+      38,
+      38
+     ]
+    },
+    {
+     "functional": "tpss",
+     "level": 3,
+     "n_points": 47816,
+     "energy": -114.52442564497707,
+     "exc": -14.748790504885925,
+     "exact_exchange_energy": 0.0,
+     "electrons": 16.000000078838838,
+     "trace_ds": 16.000000000000004,
+     "cycles": 41,
+     "dm_file": "ks_breadth_formaldehyde_tpss_level3_dm.npy",
+     "dm_shape": [
+      38,
+      38
+     ]
+    },
+    {
+     "functional": "r2scan",
+     "level": 1,
+     "n_points": 15304,
+     "energy": -114.4423276441442,
+     "exc": -14.657355910189047,
+     "exact_exchange_energy": 0.0,
+     "electrons": 16.00002275942048,
+     "trace_ds": 16.0,
+     "cycles": 47,
+     "dm_file": "ks_breadth_formaldehyde_r2scan_level1_dm.npy",
+     "dm_shape": [
+      38,
+      38
+     ]
+    },
+    {
+     "functional": "r2scan",
+     "level": 3,
+     "n_points": 47816,
+     "energy": -114.44261152275985,
+     "exc": -14.658138877482678,
+     "exact_exchange_energy": 0.0,
+     "electrons": 16.000000057880147,
+     "trace_ds": 16.00000000000002,
+     "cycles": 47,
+     "dm_file": "ks_breadth_formaldehyde_r2scan_level3_dm.npy",
+     "dm_shape": [
+      38,
+      38
+     ]
+    },
+    {
+     "functional": "camb3lyp",
+     "level": 1,
+     "n_points": 15304,
+     "energy": -114.45604030441439,
+     "exc": -10.731229430417967,
+     "exact_exchange_energy": -3.938605256185271,
+     "electrons": 16.00002277384278,
+     "trace_ds": 15.999999999999996,
+     "cycles": 40,
+     "dm_file": "ks_breadth_formaldehyde_camb3lyp_level1_dm.npy",
+     "dm_shape": [
+      38,
+      38
+     ]
+    },
+    {
+     "functional": "camb3lyp",
+     "level": 3,
+     "n_points": 47816,
+     "energy": -114.45603691468403,
+     "exc": -10.731226384309469,
+     "exact_exchange_energy": -3.93860541950945,
+     "electrons": 16.000000062106064,
+     "trace_ds": 16.000000000000007,
+     "cycles": 40,
+     "dm_file": "ks_breadth_formaldehyde_camb3lyp_level3_dm.npy",
+     "dm_shape": [
+      38,
+      38
+     ]
+    },
+    {
+     "functional": "wb97x",
+     "level": 1,
+     "n_points": 15304,
+     "energy": -114.47450718134576,
+     "exc": -10.339580740763669,
+     "exact_exchange_energy": -4.3498066770978365,
+     "electrons": 16.000022687126965,
+     "trace_ds": 15.999999999999991,
+     "cycles": 67,
+     "dm_file": "ks_breadth_formaldehyde_wb97x_level1_dm.npy",
+     "dm_shape": [
+      38,
+      38
+     ]
+    },
+    {
+     "functional": "wb97x",
+     "level": 3,
+     "n_points": 47816,
+     "energy": -114.47440130270701,
+     "exc": -10.339471237412585,
+     "exact_exchange_energy": -4.349814169579185,
+     "electrons": 16.00000006087385,
+     "trace_ds": 16.0,
+     "cycles": 62,
+     "dm_file": "ks_breadth_formaldehyde_wb97x_level3_dm.npy",
+     "dm_shape": [
+      38,
+      38
+     ]
+    }
+   ],
+   "gradients": [
+    {
+     "functional": "tpss",
+     "level": 1,
+     "file": "ks_breadth_formaldehyde_tpss_level1_grad.npy",
+     "shape": [
+      4,
+      6
+     ],
+     "translation": 1.765254609153999e-14
+    },
+    {
+     "functional": "r2scan",
+     "level": 1,
+     "file": "ks_breadth_formaldehyde_r2scan_level1_grad.npy",
+     "shape": [
+      4,
+      6
+     ],
+     "translation": 4.135580766728708e-14
+    },
+    {
+     "functional": "camb3lyp",
+     "level": 1,
+     "file": "ks_breadth_formaldehyde_camb3lyp_level1_grad.npy",
+     "shape": [
+      4,
+      6
+     ],
+     "translation": 8.487958114145044e-10
+    },
+    {
+     "functional": "wb97x",
+     "level": 1,
+     "file": "ks_breadth_formaldehyde_wb97x_level1_grad.npy",
+     "shape": [
+      4,
+      6
+     ],
+     "translation": 1.2101324387003842e-09
+    }
+   ]
+  },
+  {
+   "name": "h2s",
+   "z": [
+    16,
+    1,
+    1
+   ],
+   "coords_bohr": [
+    [
+     0.11,
+     -0.23,
+     0.17
+    ],
+    [
+     0.8945345527774939,
+     2.004144957353158,
+     1.0436503798146286
+    ],
+    [
+     1.9039648801786047,
+     -1.4640400149589914,
+     1.4463222129557831
+    ]
+   ],
+   "nao": 28,
+   "naux": 158,
+   "shells": [
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 0,
+     "norm": 1.000000085247961
+    },
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 1,
+     "norm": 1.0000000869038366
+    },
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 2,
+     "norm": 0.9999998551102435
+    },
+    {
+     "atom": 0,
+     "l": 0,
+     "first_ao": 3,
+     "norm": 1.0
+    },
+    {
+     "atom": 0,
+     "l": 1,
+     "first_ao": 4,
+     "norm": 1.0000001837540808
+    },
+    {
+     "atom": 0,
+     "l": 1,
+     "first_ao": 7,
+     "norm": 0.9999995456775231
+    },
+    {
+     "atom": 0,
+     "l": 1,
+     "first_ao": 10,
+     "norm": 1.0
+    },
+    {
+     "atom": 0,
+     "l": 2,
+     "first_ao": 13,
+     "norm": 1.0
+    },
+    {
+     "atom": 1,
+     "l": 0,
+     "first_ao": 18,
+     "norm": 1.0000005084614192
+    },
+    {
+     "atom": 1,
+     "l": 0,
+     "first_ao": 19,
+     "norm": 1.0
+    },
+    {
+     "atom": 1,
+     "l": 1,
+     "first_ao": 20,
+     "norm": 1.0
+    },
+    {
+     "atom": 2,
+     "l": 0,
+     "first_ao": 23,
+     "norm": 1.0000005084614192
+    },
+    {
+     "atom": 2,
+     "l": 0,
+     "first_ao": 24,
+     "norm": 1.0
+    },
+    {
+     "atom": 2,
+     "l": 1,
+     "first_ao": 25,
+     "norm": 1.0
+    }
+   ],
+   "ao_closed_form_worst": 8.00014179828885e-16,
+   "scf": [
+    {
+     "functional": "tpss",
+     "level": 1,
+     "n_points": 11260,
+     "energy": -399.41310387312075,
+     "exc": -26.43819177684063,
+     "exact_exchange_energy": 0.0,
+     "electrons": 18.000011239926888,
+     "trace_ds": 17.999999999999993,
+     "cycles": 36,
+     "dm_file": "ks_breadth_h2s_tpss_level1_dm.npy",
+     "dm_shape": [
+      28,
+      28
+     ]
+    },
+    {
+     "functional": "tpss",
+     "level": 3,
+     "n_points": 38496,
+     "energy": -399.41311342964764,
+     "exc": -26.438200109660094,
+     "exact_exchange_energy": 0.0,
+     "electrons": 17.99999979392099,
+     "trace_ds": 18.000000000000007,
+     "cycles": 33,
+     "dm_file": "ks_breadth_h2s_tpss_level3_dm.npy",
+     "dm_shape": [
+      28,
+      28
+     ]
+    },
+    {
+     "functional": "r2scan",
+     "level": 1,
+     "n_points": 11260,
+     "energy": -399.3600291239647,
+     "exc": -26.383498444029613,
+     "exact_exchange_energy": 0.0,
+     "electrons": 18.000012434033106,
+     "trace_ds": 18.000000000000014,
+     "cycles": 31,
+     "dm_file": "ks_breadth_h2s_r2scan_level1_dm.npy",
+     "dm_shape": [
+      28,
+      28
+     ]
+    },
+    {
+     "functional": "r2scan",
+     "level": 3,
+     "n_points": 38496,
+     "energy": -399.3596832808223,
+     "exc": -26.383134183048757,
+     "exact_exchange_energy": 0.0,
+     "electrons": 17.99999979384947,
+     "trace_ds": 18.00000000000002,
+     "cycles": 27,
+     "dm_file": "ks_breadth_h2s_r2scan_level3_dm.npy",
+     "dm_shape": [
+      28,
+      28
+     ]
+    },
+    {
+     "functional": "camb3lyp",
+     "level": 1,
+     "n_points": 11260,
+     "energy": -399.39644885296053,
+     "exc": -20.101341140395295,
+     "exact_exchange_energy": -6.317958587067547,
+     "electrons": 18.000011049264685,
+     "trace_ds": 18.000000000000018,
+     "cycles": 24,
+     "dm_file": "ks_breadth_h2s_camb3lyp_level1_dm.npy",
+     "dm_shape": [
+      28,
+      28
+     ]
+    },
+    {
+     "functional": "camb3lyp",
+     "level": 3,
+     "n_points": 38496,
+     "energy": -399.3964643599357,
+     "exc": -20.10136189484839,
+     "exact_exchange_energy": -6.317960167963665,
+     "electrons": 17.999999809874634,
+     "trace_ds": 18.000000000000007,
+     "cycles": 24,
+     "dm_file": "ks_breadth_h2s_camb3lyp_level3_dm.npy",
+     "dm_shape": [
+      28,
+      28
+     ]
+    },
+    {
+     "functional": "wb97x",
+     "level": 1,
+     "n_points": 11260,
+     "energy": -399.38645184598084,
+     "exc": -19.94682479407276,
+     "exact_exchange_energy": -6.4648245063407686,
+     "electrons": 18.00001166430716,
+     "trace_ds": 18.000000000000004,
+     "cycles": 35,
+     "dm_file": "ks_breadth_h2s_wb97x_level1_dm.npy",
+     "dm_shape": [
+      28,
+      28
+     ]
+    },
+    {
+     "functional": "wb97x",
+     "level": 3,
+     "n_points": 38496,
+     "energy": -399.38642135352035,
+     "exc": -19.946708660007822,
+     "exact_exchange_energy": -6.464806262521925,
+     "electrons": 17.99999980418533,
+     "trace_ds": 18.000000000000007,
+     "cycles": 24,
+     "dm_file": "ks_breadth_h2s_wb97x_level3_dm.npy",
+     "dm_shape": [
+      28,
+      28
+     ]
+    }
+   ],
+   "gradients": [
+    {
+     "functional": "tpss",
+     "level": 1,
+     "file": "ks_breadth_h2s_tpss_level1_grad.npy",
+     "shape": [
+      3,
+      6
+     ],
+     "translation": 4.9960036108132044e-15
+    },
+    {
+     "functional": "r2scan",
+     "level": 1,
+     "file": "ks_breadth_h2s_r2scan_level1_grad.npy",
+     "shape": [
+      3,
+      6
+     ],
+     "translation": 5.329070518200751e-15
+    },
+    {
+     "functional": "camb3lyp",
+     "level": 1,
+     "file": "ks_breadth_h2s_camb3lyp_level1_grad.npy",
+     "shape": [
+      3,
+      6
+     ],
+     "translation": 7.548408897939396e-09
+    },
+    {
+     "functional": "wb97x",
+     "level": 1,
+     "file": "ks_breadth_h2s_wb97x_level1_grad.npy",
+     "shape": [
+      3,
+      6
+     ],
+     "translation": 4.081729398919265e-09
+    }
+   ]
+  }
+ ]
+}

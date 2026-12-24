@@ -66,6 +66,9 @@ tools = [
     # The geometry optimizer PySCF's pyscf.geomopt.geometric_solver drives:
     # experimental/cope_rearrangement's constrained relaxed scans.
     "geometric>=1.1",
+    # simple-dftd3, the D3(BJ) dispersion tools/grid/reference_ks_breadth.py
+    # writes experimental/grid's goldens from.
+    "dftd3>=1.7",
     # block2's partially contracted NEVPT2 (pyblock2.icmr.icnevpt2_full),
     # the PC reference tools/emit/nevpt2_reference.py writes: PySCF has no
     # PC-NEVPT2.

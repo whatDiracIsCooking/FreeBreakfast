@@ -598,6 +598,65 @@ Each case of `cases` also has `name`, `z`, `coords_bohr`, `nao`, `naux` and
 compared), `libxc_version` (compared), `becke_scheme`, `gradient_scheme`,
 `cutoffs`. `tests/common/ks_scf.rs` reads all of it.
 
+### `ks_breadth`: `ks_breadth.json`, `ks_breadth_<name>_<functional>_level<L>_{dm,grad}.npy`
+
+`ks_scf`'s goldens for the functionals past B3LYP, by the same code: the same
+systems, cutoffs, files, keys and checks but for what this section says.
+Written by `tools/grid/reference_ks_breadth.py`, with `d3.json`:
+
+```sh
+uv run --group tools python tools/grid/reference_ks_breadth.py            # rewrite ks_breadth* and d3.json
+uv run --group tools python tools/grid/reference_ks_breadth.py --check    # compare
+uv run --group tools python tools/grid/reference_ks_breadth.py --only d3  # one of the two (`ks`)
+```
+
+**The functionals**: `tpss` (`MGGA_X_TPSS, MGGA_C_TPSS`), `r2scan`
+(`MGGA_X_R2SCAN, MGGA_C_R2SCAN`), `camb3lyp` (`HYB_GGA_XC_CAM_B3LYP`) and
+`wb97x` (`HYB_GGA_XC_WB97X`). libxc's density threshold is 1e-18, not
+`ks_scf`'s 1e-24: under 3e-22 its wB97X is NaN.
+
+**The range-separated two** are `F = h + J − (x/2) K − (β/2) K_lr + V_xc`,
+`K_lr` over `erf(ωr)/r`: `exact_exchange` is x, and `long_range` holds
+`omega` and `fraction`, β, each by functional. A row's
+`exact_exchange_energy` is both exchanges'. `K_lr` is fitted in the same
+cc-pVDZ-JKFIT with the attenuated operator in the three-centre integrals and
+the metric both. **That metric is singular to rounding in this set, and
+`metric_cutoff` (1e-7) is the eigenvalue up to which its eigenvectors are
+dropped**, over PySCF's normalised fitting functions: it moves the energy by
+up to 2e-8 hartree (at Hartree-Fock's orbitals) against a cutoff of 1e-10, so a reproduction to 1e-8
+drops the same ones.
+
+**The checks** that are not `ks_scf`'s: `fd_error` and `three_point_error`
+are on water's gradients alone, within 6.0e-9 and 2.7e-7; `translation`'s bar is
+1e-8, not 1e-9, every one within 7.6e-9, and the largest are the
+range-separated ones, whose gradient is not the derivative of what the
+cutoff drops.
+
+`tests/common/ks_breadth.rs` reads all of it.
+
+### `d3`: `d3.json`
+
+Grimme's D3 dispersion with Becke-Johnson damping and no three-body term, by
+the `dftd3` package (`dftd3_version`; simple-dftd3), written by
+`tools/grid/reference_ks_breadth.py`. `parameters` are its B3LYP's and PBE's
+`s6`, `s8`, `a1`, `a2` (bohr). The `cases` are `ks_scf`'s three molecules and
+`cluster`, 12 H, C, N, O and S atoms drawn from `cluster_seed` in a cube of 8
+bohr, no two within 2:
+
+- `name`, `z`, `coords_bohr`.
+- `coordination_numbers`: a value per atom, computed by the script from the
+  package's covalent radii.
+- `c6`: (natm, natm), a.u., the package's own, out of its undamped pairwise
+  energies; an atom's with itself on the diagonal. `c6_error`: its largest
+  relative distance from those the script interpolates at
+  `coordination_numbers`, which is what checks them; 1e-12.
+- `dispersion`, a row for each `method`: `energy` (hartree), `gradient`
+  ((natm, 3), hartree/bohr), `fd_error`, the gradient's largest distance from
+  the five-point difference of the energy at `bars.fd_step` (1e-11), and
+  `translation`, its sum over the atoms (1e-15).
+
+`tests/common/d3.rs` reads all of it.
+
 ### `ks_response`: `ks_response.json`, `ks_response_<name>_<functional>_{hessian,fixed_grid_hessian}.npy`
 
 The response of the `ks_scf` golden's SCFs at level 1: polarizabilities,
