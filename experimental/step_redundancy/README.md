@@ -20,11 +20,15 @@ step is one run. This directory changes no workspace crate.
 | `baseline_6010.json` | #6010's x86 `cold` and `step` at one commit + `scopes_5410.patch` (one H100 PCIe 80GB, the box idle): each run's `timing.json`, QD energies, gradients, coupling and Z-vector calls, and the host, which each system's x86 column reads |
 | `baseline_5936.json` | #5936's GH200 `cold` at 5097e8f39 + `scopes_5410.patch` (one GH200 480GB): each system's QD energies, gradients and coupling, which the x86 column's acceptance holds the x86's against |
 | `scopes_5410.patch` | Trace scopes alone over E[W] backwards' host work before its walk, applied to 5097e8f39 for L-RSB's x86 `cold` and to #6010's commit for its path (`git apply` in a checkout of that commit); each baseline names it and its sha256 |
-| `ledger.py` | Runs the path (`run`) and writes the tables (`table`, `walks`, `write`, `rhs`). Standard library only |
+| `scopes_6014.patch` | Trace scopes alone over each piece of H̃'s product, the block solve and the CASSCF's Newton step, applied on top of `scopes_5410.patch` to 91ae47a86 for #6014's `cold` and `step` (`solves.md`) |
+| `scope_cost.patch` | A by-hand test in `fb-core-gpu` timing one `trace` scope's open and close in a step of 256 rows, the cost `solves.md`'s 2 % line takes |
+| `threads.py` | A by-thread CPU sampler over `/proc` that needs no privilege (`record`), and its windows from a run's debug log (`windows`), for a box where `perf` cannot sample. Standard library only |
+| `ledger.py` | Runs the path (`run`) and writes the tables (`table`, `walks`, `write`, `rhs`, `solves`). Standard library only |
 | [`redundancy.md`](redundancy.md) | The step's stages beside #4981's, what each port took off, and the acceptance lines |
 | [`walks.md`](walks.md) | The class walks backwards inside, the seven classes' rows (#4951) |
 | [`write.md`](write.md) | The response's write by file, and what the next start reads (#5411) |
 | [`rhs.md`](rhs.md) | The right-hand sides inside, a row a scope (#5412) |
+| [`solves.md`](solves.md) | The Z-vectors' and the CASSCF step's time inside, the host time no scope named split by cause (#6014) |
 
 ## The path
 
@@ -427,6 +431,39 @@ the card's lock held, the release binary at b9527b899 with the scopes.
 
 Decapentaene: 1.46 s in both runs, its rows within 0.02 s. HIP was not
 run.
+
+## The solves' host time, named (#6014, one H100 PCIe)
+
+[`solves.md`](solves.md), written by `ledger.py solves` from L-RSB's
+`cold` and `step` at 91ae47a86 + `scopes_5410.patch` + `scopes_6014.patch`,
+one run each on #6010's box with no build or other job beside it, opens
+the Lagrangian's Z-vector, h_PQ's and the CASSCF's `step` into scopes over
+every piece of H̃'s product and its solves.
+
+- **The host maps are the unnamed time.** Of the three totals' seconds
+  outside the J/K pass and outside every sync, `Integrals::derivative`
+  and `Integrals::adjoint` are 36.7 of 39.9 s in `cold` and 17.6 of 19.1
+  s in `step`: 55 and 144 ms a call on this host, on the step's one
+  thread, no wait in them. #6009 is the lever (about 27 s off `cold` and
+  13 s off `step` (p), at its measured ratios). The CI response's `pcg`
+  is the only other cause over 1 s (2.8 s in `cold`), lever none.
+- **The CPU's side:** `perf` cannot sample on this box
+  (`perf_event_paranoid` 4, no `perf`, no root), so `threads.py` read
+  each thread's `/proc` stat beside the runs: the step's own thread is
+  on the CPU throughout every Z-vector and CASSCF step, every other
+  thread under 0.1 s, so the syncs spin and the host time is one
+  thread's.
+- Acceptance: the named rows cover each total within 0.2 % (the bar 5 %),
+  and the scopes' cost, their closes in the run times one scope's open
+  and close (`scope_cost.patch`: 340 ns, the median over 201 batches of
+  10,000, in a step of 256 rows), is 9254 × 340 ns = 3.2 ms in `cold` and
+  4191 × 340 ns = 1.4 ms in `step`, about 0.001 % of each run against the
+  2 % bar. The totals against
+  #6010's, `cold` 252.2 s against 231.7 s and `step` 180.5 s against
+  187.7 s, cannot resolve 2 %: `cold`'s +20.5 s is the state's orbital
+  source (Λ's staging loop, 10.83 → 23.56 s, #5412's 10 to 25 s swing)
+  and the class walks (+3.9 s), rows no scope here touches, while the
+  three scoped totals moved under 1 s. HIP was not run.
 
 ## Off the host (milestone 100, #5418)
 
