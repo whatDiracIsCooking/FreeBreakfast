@@ -100,8 +100,8 @@ only in review. Each library exports two entries,
 `core/kernel_abi/abi.cu`, the one source every library compiles with its
 module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` its C
 header defines, bumped by hand with any change to a declaration the header
-reaches (`FB_CORE_ABI_VERSION` is 1, `FB_RECIPES_ABI_VERSION` is 20,
-`FB_INTEGRALS_ABI_VERSION` is 37, `FB_LOCALIZATION_ABI_VERSION` is 1,
+reaches (`FB_CORE_ABI_VERSION` is 2, `FB_RECIPES_ABI_VERSION` is 20,
+`FB_INTEGRALS_ABI_VERSION` is 38, `FB_LOCALIZATION_ABI_VERSION` is 1,
 `FB_MP2_ABI_VERSION` is 3, `FB_CI_ABI_VERSION` is 24 and
 `FB_CC_ABI_VERSION` is 3; what each bump changed is git's; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
@@ -989,14 +989,15 @@ GPUs onto one of them.
   column through a `GatherTables`, which `gather_tables` alone makes:
   the tables come in on the host by value, are checked inside the matrix
   and are uploaded on the stream every gather through them launches on.
-  `fb_integrals_sys::unpack_lower` (a packed lower triangle into the full
-  symmetric matrix) and `pack_lower` (a square into one, each pair
-  summed) follow no index from device memory, so their two lengths are
-  their contracts. It is a host step's, which takes no lock
+  `fb_core_gpu::launch::unpack_lower` (a packed lower triangle into the
+  full symmetric matrix) and `fb_integrals_sys::pack_lower` (a square
+  into one, each pair summed, the conventional ERI's convention) follow
+  no index from device memory, so their two lengths are their contracts.
+  The unpack is a host step's, which takes no lock
   ([`programming_model.md`](programming_model.md), "The MainBus and its
-  steps"), so it takes the step's own stream, and lives with the host
-  integrals' layout it reads rather than among the recipes, which take the
-  guard. `transpose_squares` (square matrices of short vectors
+  steps"), so it takes the step's own stream, and lives in the runtime's
+  own library, which `flow::upload_triangle` launches, rather than among
+  the recipes, which take the guard. `transpose_squares` (square matrices of short vectors
   transposed in place, the Hessian's X) follows none either: its one
   length, the product of its three extents, is its contract, and it
   takes the stream of the walk that reads the X it transposes.
@@ -1008,7 +1009,7 @@ GPUs onto one of them.
   Tensile kernels, fast every time. rocBLAS reads the variable when a
   handle is created, and setting the environment races a read on another
   thread, so `libfb_core_kernels.so`, the runtime's own kernel library,
-  which `fb-core-gpu` links and which holds no device code, sets it at
+  which `fb-core-gpu` links, sets it at
   load, before `main`, from a constructor its HIP build alone compiles
   (`core/kernels/blas_env/blas_env.cu`), and only where the process
   names no value, so a user's `1` stands; `GpuResources::new` calls the
@@ -1083,7 +1084,7 @@ from the bare line in `compile_commands.json`.
 its two ABI entries, and what each function does is its binding's doc
 comment:
 
-- `libfb_core_kernels.so`: `fb_hipblaslt_off`;
+- `libfb_core_kernels.so`: `fb_hipblaslt_off`, `fb_unpack_lower`;
 - `libfb_recipes_kernels.so`: `fb_inverse_sqrt`, `fb_mirror_triangle`,
   `fb_cholesky_diagonal`, `fb_trsm_diagonal_f64`, `fb_jacobi`,
   `fb_hessenberg_qr`, `fb_hessenberg_qr_workspace_bytes`,
@@ -1092,7 +1093,7 @@ comment:
   `fb_recipes_divide_t2`;
 - `libfb_integrals_kernels.so`: `fb_mmd_records`, `fb_ordered_pair_bound`,
   `fb_three_center_*`, `fb_packed_gather`, `fb_packed_gather_f32`,
-  `fb_unpack_lower`, `fb_pack_lower`, `fb_transpose_squares`,
+  `fb_pack_lower`, `fb_transpose_squares`,
   `fb_conventional_eri_class`, `fb_conventional_eri_pass`;
 - `libfb_localization_kernels.so`: `fb_pm_*`;
 - `libfb_mp2_kernels.so`: `fb_mp2_*`;

@@ -13,6 +13,7 @@ it is its own. The reference is each item's doc comment.
 | `fb_core_gpu` | The core that links the wwr library, the step layer's three parts, over its own kernel library `libfb_core_kernels.so`; its own crate because it links |
 | `fb_core_gpu::device` | The runtime over the C ABI: devices, streams, events, copies, device slices, a GPU's guarded BLAS and solver, and the collectives' sum |
 | `fb_core_gpu::budget` | The memory budget: the ledger, the caps, the buffers, step scratch and finish |
+| `fb_core_gpu::launch` | The runtime's own kernel launches: a packed lower triangle unpacked into its square |
 | `fb_core_gpu::flow` | The steps, their slots and declared views, and the step DAG on rustflow inside the step wrapper |
 | `fb_core_gpu::testing` | A test build's real ledger and its device round trips, whole or at an offset (feature `test-support`) |
 | `fb_core` | The core that links nothing; its own crate because every member but the two test crates reaches its logger and error value, where each link-free neighbour has its own domain's few readers |

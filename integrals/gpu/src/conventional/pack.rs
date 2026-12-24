@@ -1,6 +1,6 @@
 //! A product's densities combined on one GPU's stream, before
 //! `fb_integrals_sys::pack_lower` packs the sum over AO pairs, one launch,
-//! and `fb_integrals_sys::unpack_lower` unpacks the product, one launch
+//! and `fb_core_gpu::launch::unpack_lower` unpacks the product, one launch
 //! (`docs/conventional_eri.md`, "The packing").
 
 use contracts::debug_requires;

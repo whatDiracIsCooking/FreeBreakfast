@@ -12,10 +12,9 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
+use fb_core_gpu::launch::unpack_lower;
 use fb_core_gpu::scope;
-use fb_integrals_sys::{
-    FB_CONVENTIONAL_MAX_MOMENTUM, G_PASSES, Pass, X_PASSES, pack_lower, unpack_lower,
-};
+use fb_integrals_sys::{FB_CONVENTIONAL_MAX_MOMENTUM, G_PASSES, Pass, X_PASSES, pack_lower};
 
 use super::build::{GpuSlab, PASSES, build_layout, build_scratch, gpu_build};
 use super::pack::combine;
@@ -728,7 +727,7 @@ impl ConventionalManager {
     /// slab weighed, `y = G x_G + X x_X` into one fragment a sum, each GPU
     /// over its rows, resident or streamed, the fragments summed onto gpu0
     /// (`pass.rs`); and each packed product is unpacked into its `into`,
-    /// exactly symmetric, one launch (`fb_integrals_sys::unpack_lower`). With `fp32` the pass reads the slabs' fp32
+    /// exactly symmetric, one launch (`fb_core_gpu::launch::unpack_lower`). With `fp32` the pass reads the slabs' fp32
     /// copies ("The fp32 pass", on [`ConventionalManager`]); the packing,
     /// the reduce and the unpacking are the same. Its tenants are the ERI
     /// buffer's, which

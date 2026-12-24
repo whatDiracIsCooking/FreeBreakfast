@@ -140,7 +140,6 @@ fn upload_s(
         n,
         std::slice::from_mut(&mut out.s),
         staged,
-        |s, n, tri, dst| fb_integrals_sys::unpack_lower(s, n, tri, dst),
     )
 }
 

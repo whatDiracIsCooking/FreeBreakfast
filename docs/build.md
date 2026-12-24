@@ -82,7 +82,7 @@ presets are `cuda` and `hip`, into `build-cuda/` and `build-hip/` at the root,
 with WarpWraps' sm_80 floor checked. It also builds the kernel shared
 objects, one per module from sources forked into the workspace (nothing of the
 C++ tree is compiled or included): `libfb_core_kernels.so`, the runtime's
-own, from `core/kernels/`, at `<build>/core/kernels`, with no device code,
+own, from `core/kernels/`, at `<build>/core/kernels`,
 `libfb_recipes_kernels.so`, from
 `recipes/kernels/` and the trimmed device headers in `device_headers/`, at
 `<build>/recipes/kernels`, each unit its own module and the shared vendor

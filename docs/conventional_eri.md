@@ -169,7 +169,7 @@ y[start..end] += Q x[start..end]         symv over Q's lower half (symm)
   there, beside `gemv`, never reached through `wwr-sys`.
 - **Packing is O(n_ao²), one launch each way.** `Dp` is formed from `D`
   (`fb_integrals_sys::pack_lower`) and `y` unpacked into the caller's
-  matrix (`unpack_lower`) on gpu0, outside the pass. As `n_ao` row copies
+  matrix (`fb_core_gpu::launch::unpack_lower`) on gpu0, outside the pass. As `n_ao` row copies
   each, the pack and the unpack were 10% of a benzene cc-pVDZ SCF turn
   (0.97 of 9.7 ms) and 5.3% of a cc-pVTZ one (1.6 of 30.1 ms) on an RTX
   A6000, the stages synced: launches, not work. The one launch each
