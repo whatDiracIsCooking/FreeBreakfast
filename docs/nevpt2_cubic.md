@@ -388,11 +388,11 @@ h^A_QQ′, Q, Q′ ≠ P included, and every diagonal.
 **Term (i)'s Lagrangian** is the Hessian's,
 L = E_ρ + (Z, {z_r}, Θ)·g_SA + Σ ζ_sr ⟨c_s|H|c_r⟩ + E^corr[W] + Φ^SA,
 x = (κ_nr, {ξ_r}, Θ; θ; κ_oo), θ the equal-weight rotations. g_x is block
-lower triangular, θ's block the diagonal E_r − E_s, so the transposed
+lower triangular, θ's block the diagonal E_s − E_r, so the transposed
 solve takes z^c,A at f^SA (eq. zcx at ε = diag f^SA), then (**eq. zetax**)
 
 ```text
-ζ^A_sr = −b^A_θsr / (E_r − E_s)
+ζ^A_sr = −b^A_θsr / (E_s − E_r)
 ```
 
 then (Z, {z_r}, Θ)^A on the state average's operator, ζ^A's and z^c,A's

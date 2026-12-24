@@ -3,6 +3,7 @@
 
 pub mod n_share;
 pub mod qd_n_share;
+pub mod qd_pairs_share;
 pub mod qd_z_share;
 pub mod solve;
 pub mod source;
