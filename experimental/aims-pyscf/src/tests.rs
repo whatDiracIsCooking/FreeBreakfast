@@ -2592,11 +2592,13 @@ def polished(sa, symbols, basis, ncas, nelecas, nstates, two_s, geometry, mo, ci
 /// The overlap of orbitals that follow the nuclei, and the coupling that is
 /// its derivative (#6226, README, "Orbitals that follow the nuclei").
 mod following_the_nuclei {
-    use fb_aims::electronic::{self as aims, Electronic, Overlaps};
+    use fb_aims::electronic::{self as aims, Electronic, Overlaps, Persist};
 
     use super::{backend, settings};
     use crate::electronic::SaCasscf;
     use crate::{Converged, Frame, Settings, ethylene};
+    use pyo3::prelude::*;
+    use pyo3::types::PyModule;
 
     fn following(test: &str) -> Option<SaCasscf> {
         let settings = Settings {
@@ -2655,6 +2657,7 @@ mod following_the_nuclei {
             made.unwrap().singular[0]
         };
         assert!(raw(&moved) < 0.5 * raw(&b));
+        let kept_state = s.state_out();
 
         let mut s = SaCasscf::new(
             backend("between_two_points").unwrap(),
@@ -2666,6 +2669,174 @@ mod following_the_nuclei {
             matches!(&refused, aims::Error::Backend(why) if why.contains("Frame::Follow")),
             "{refused:?}"
         );
+
+        // A checkpoint's frame: this one's is taken, and one from before the
+        // axes turned with the molecule (a byte of 1, #6836) refused.
+        let mut state = kept_state;
+        s.state_in(&state).unwrap();
+        assert_eq!(s.frame(), Frame::Follow);
+        *state.last_mut().unwrap() = 1;
+        assert!(s.state_in(&state).unwrap_err().contains("#6836"));
+    }
+
+    /// The largest element of `o − p` with each point's states in the signs
+    /// that make it least: one of `o`'s four is free, the other three not.
+    fn apart(o: &[Vec<f64>], p: impl Fn(usize, usize) -> f64 + Copy) -> f64 {
+        let sign = |n: usize, bit: usize| if n >> bit & 1 == 0 { 1.0 } else { -1.0 };
+        (0..8)
+            .map(|n| {
+                let (row, col) = ([1.0, sign(n, 0)], [sign(n, 1), sign(n, 2)]);
+                let signed = |i: usize, j: usize| row[i] * col[j] * o[i][j];
+                let signed = [0, 1].map(|i| [0, 1].map(|j| signed(i, j)).to_vec());
+                largest(&signed, p)
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// Two points of ethylene (`between_two_points`' two) turned rigidly and
+    /// solved again cold (#6836): both turned alike by 137° keep their
+    /// overlap within 1e-9, and one beside itself turned by 20° is the
+    /// identity within 1e-8, the states' signs aside. The controls: the
+    /// turned geometry under the orbitals of the one not turned, whose p and
+    /// d axes stay behind, is off the identity by over 1e-3.
+    #[test]
+    fn a_rotation_leaves_the_overlap_as_it_is() {
+        let Some(mut s) = following("a_rotation_leaves_the_overlap_as_it_is") else {
+            return;
+        };
+        let axis = &ethylene::direction(6836)[..3];
+        let a = energies(&mut s, &ethylene::twisted(30.0, 6226, 0.05), None);
+        let b = energies(&mut s, &ethylene::twisted(30.0, 6227, 0.2), None);
+        let mut turned = |p: &Converged, degrees| {
+            energies(&mut s, &ethylene::turned(&p.geometry, axis, degrees), None)
+        };
+        let (ta, tb, near) = (turned(&a, 137.0), turned(&b, 137.0), turned(&a, 20.0));
+        let one = |i: usize, j: usize| f64::from(u8::from(i == j));
+
+        let still = s.between(&a, &b).unwrap();
+        let both = apart(&s.between(&ta, &tb).unwrap(), |i, j| still[i][j]);
+        let itself = apart(&s.between(&a, &near).unwrap(), one);
+        let behind = Converged {
+            geometry: near.geometry.clone(),
+            ..a.clone()
+        };
+        let behind = apart(&s.between(&a, &behind).unwrap(), one);
+        eprintln!("both turned {both:.2e}, beside itself {itself:.2e}, axes behind {behind:.2e}");
+        assert!(both <= 1e-9, "both turned: off by {both:e}");
+        assert!(
+            itself <= 1e-8,
+            "beside itself turned: off the identity by {itself:e}"
+        );
+        assert!(behind > 1e-3, "the axes left behind: {behind:e}");
+    }
+
+    /// `_turn` and its derivative where a best fit is not plain: a planar
+    /// molecule (its mirror image fits as well), one with no symmetry, a
+    /// linear one and an atom (turns that move nothing), a linear one
+    /// reversed; and the AOs' turn against the integrals, f shells in.
+    #[test]
+    fn the_best_fit_rotation() {
+        const GLUE: &std::ffi::CStr = c"
+import numpy as np
+from scipy.linalg import expm
+from scipy.spatial.transform import Rotation
+
+
+def worst(m, symbols, x, linear):
+    \"The largest error of the fit, of D S D^T and of the derivative.\"
+    x = np.array(x, float)
+    rng = np.random.default_rng(6836)
+    a = m._molecule(symbols, x, 'cc-pvtz')
+    fit, metric = 0.0, 0.0
+    for angle in (0.0, 1e-6, 0.1, 2.0, 3.1, np.pi):
+        w = rng.normal(size=3)
+        w *= angle / np.linalg.norm(w)
+        q = Rotation.from_rotvec(w).as_matrix()
+        b = m._molecule(symbols, x @ q.T + [1.0, -2.0, 3.0], 'cc-pvtz')
+        t = m._turn(a, b)
+        # The best fit has no larger angle, and a linear one's no part
+        # along the molecule.
+        assert np.linalg.norm(t) <= angle + 1e-7
+        if linear:
+            assert abs(t @ (x[-1] - x[0])) <= 1e-7
+        elif angle < 3.14:
+            assert np.abs(t - w).max() <= 1e-7
+        ca, cb = (m._centred(p, m._masses(p)) for p in (a, b))
+        turned = ca @ Rotation.from_rotvec(t).as_matrix().T
+        fit = max(fit, np.abs(turned - cb).max())
+        d = expm(np.tensordot(t, m._generators(a), 1))
+        sa, sb = (p.intor('int1e_ovlp') for p in (a, b))
+        metric = max(metric, np.abs(d @ sa @ d.T - sb).max())
+    v, h = rng.normal(size=x.shape), 1e-4
+    at = [m._turn(a, m._molecule(symbols, x + s * h * v, 'cc-pvtz')) for s in (1, -1)]
+    d = np.einsum('ax,axk->k', v, m._turn_derivative(a))
+    return [float(fit), float(metric), float(np.abs((at[0] - at[1]) / (2 * h) - d).max())]
+
+
+def reversed_line(m):
+    \"A linear molecule and itself reversed: a half turn across it.\"
+    x = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 2.1]])
+    t = m._turn(*(m._molecule(['O', 'C'], p, 'sto-3g') for p in (x, -x)))
+    return [float(abs(np.linalg.norm(t) - np.pi)), float(abs(t[2]))]
+";
+        let Some(pyscf) = backend("the_best_fit_rotation") else {
+            return;
+        };
+        type Atoms = &'static [(&'static str, [f64; 3])];
+        let cases: [(&str, bool, Atoms); 4] = [
+            (
+                "planar",
+                false,
+                &[
+                    ("O", [0.0, 0.0, 0.0]),
+                    ("H", [0.0, 1.4, 1.1]),
+                    ("H", [0.0, -1.5, 1.1]),
+                ],
+            ),
+            (
+                "no symmetry",
+                false,
+                &[
+                    ("O", [0.0, 0.1, 0.0]),
+                    ("O", [0.0, 0.0, 2.7]),
+                    ("H", [1.7, 0.0, -0.4]),
+                    ("H", [0.6, 1.6, 3.2]),
+                ],
+            ),
+            (
+                "linear",
+                true,
+                &[
+                    ("O", [0.0, 0.0, -2.2]),
+                    ("C", [0.0, 0.0, 0.0]),
+                    ("O", [0.0, 0.0, 2.3]),
+                ],
+            ),
+            ("atom", true, &[("O", [0.3, 0.0, 0.0])]),
+        ];
+        Python::attach(|py| -> PyResult<()> {
+            let glue = PyModule::from_code(py, GLUE, c"turn.py", c"turn")?;
+            let module = pyscf.module.bind(py);
+            for (name, linear, atoms) in cases {
+                let (symbols, x): (Vec<_>, Vec<_>) = atoms.iter().copied().unzip();
+                let [fit, metric, derivative]: [f64; 3] = glue
+                    .getattr("worst")?
+                    .call1((module, symbols, x, linear))?
+                    .extract()?;
+                eprintln!("{name}: {fit:.1e}, {metric:.1e}, {derivative:.1e}");
+                assert!(fit <= 1e-12, "{name}: the fit is off by {fit:e} bohr");
+                assert!(metric <= 1e-11, "{name}: D S D^T is off by {metric:e}");
+                assert!(derivative <= 1e-6, "{name}: dw/dR is off by {derivative:e}");
+            }
+            let [angle, along]: [f64; 2] =
+                glue.getattr("reversed_line")?.call1((module,))?.extract()?;
+            assert!(
+                angle <= 1e-12 && along <= 1e-12,
+                "reversed: {angle:e}, {along:e}"
+            );
+            Ok(())
+        })
+        .unwrap();
     }
 
     /// `d_01·v` in `Frame::Follow` against the central difference of
@@ -2676,7 +2847,8 @@ mod following_the_nuclei {
     /// coupling is in `d` (`_frame_term`), not in the bar. The full
     /// coupling, `Frame::Space`'s, is the control: it misses the same
     /// difference by over 100 bars. The followed `d` sums to zero over the
-    /// atoms within 1e-9, since a translation leaves the overlap as it is.
+    /// atoms within 1e-9, and so does `R × d` within 1e-7, since neither a
+    /// translation nor a rotation changes the overlap.
     #[test]
     fn couplings_against_the_difference_of_between() {
         let Some(mut s) = following("couplings_against_the_difference_of_between") else {
@@ -2731,6 +2903,13 @@ mod following_the_nuclei {
             for axis in 0..3 {
                 let sum: f64 = d.iter().skip(axis).step_by(3).sum();
                 assert!(sum.abs() <= 1e-9, "axis {axis}: Σ_A d = {sum:e}");
+                let (i, j) = ((axis + 1) % 3, (axis + 2) % 3);
+                let moment: f64 = (0..x.len())
+                    .step_by(3)
+                    .map(|a| x[a + i] * d[a + j] - x[a + j] * d[a + i])
+                    .sum();
+                eprintln!("axis {axis}: Σ_A R × d = {moment:.1e}");
+                assert!(moment.abs() <= 1e-7, "axis {axis}: Σ_A R × d = {moment:e}");
             }
         }
     }

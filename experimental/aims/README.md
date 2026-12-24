@@ -103,9 +103,9 @@ it about 0.05 to 0.06 rms remains in mode `Crude`, and raising the cap from 20 t
    bound, it does not, up to an `epsilon` of 1e-3.
 9. An intersection met head on, its flips followed, with more TBFs than the cap:
    the lattices of 9 and 15 reach it, and in mode `Overlap` they straddle the grid.
-10. What a molecule's rotation does to the frame that follows the nuclei
-    (`note.md`, "Orbitals that follow the nuclei"): ethylene's torsion was not
-    measured.
+10. What the turns' loop among three TBFs costs (`note.md`, "Orbitals that
+    follow the nuclei"): the overlaps in mode `Crude` are a Gram matrix but
+    for it. Its angle was measured, its effect on a run was not.
 
 ## What a backend must provide
 

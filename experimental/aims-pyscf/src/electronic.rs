@@ -201,11 +201,15 @@ impl Overlaps for SaCasscf {
 /// reads), and a byte for [`Settings::frame`], so that a resumed run's
 /// couplings and overlaps are the stopped one's whatever its settings say;
 /// a state of the word alone was written before the frame, in
-/// [`Frame::Space`].
+/// [`Frame::Space`]. A byte of 1 is [`Frame::Follow`] with the orbitals' axes
+/// left in the laboratory (before #6836), which no longer exists: refused.
 impl Persist for SaCasscf {
     fn state_out(&self) -> Vec<u8> {
         let mut out = (self.retries as u64).to_le_bytes().to_vec();
-        out.push(u8::from(self.settings.frame == Frame::Follow));
+        out.push(match self.settings.frame {
+            Frame::Space => 0,
+            Frame::Follow => 2,
+        });
         out
     }
 
@@ -214,8 +218,13 @@ impl Persist for SaCasscf {
         let (&word, rest) = bytes.split_first_chunk::<8>().ok_or_else(refused)?;
         self.settings.frame = match rest {
             [] | [0] => Frame::Space,
-            [1] => Frame::Follow,
-            [other] => return Err(format!("a frame of {other}, not 0 or 1")),
+            [2] => Frame::Follow,
+            [1] => {
+                return Err("a run whose followed orbitals kept the laboratory's axes \
+                            (before #6836), not this frame's"
+                    .to_owned());
+            }
+            [other] => return Err(format!("a frame of {other}, not 0 or 2")),
             _ => return Err(refused()),
         };
         self.retries = u64::from_le_bytes(word) as usize;

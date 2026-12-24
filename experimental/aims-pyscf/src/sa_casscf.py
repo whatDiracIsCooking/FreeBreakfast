@@ -10,8 +10,10 @@ count of each kind of PySCF call made, which no call reads. Atomic units.
 
 import numpy as np
 from pyscf import gto, lib, mcscf, scf
+from pyscf.data import elements
 from pyscf.fci import addons, direct_spin1, spin_op
 from pyscf.mcscf import newton_casscf
+from scipy.linalg import block_diag, expm
 from scipy.sparse.linalg import LinearOperator, gmres
 
 # Calls made since the module was loaded, by kind: a CASSCF solve, a
@@ -186,19 +188,87 @@ def _root_overlap(mol):
     return (u * r) @ u.T, r, u
 
 
+def _masses(mol):
+    """hessian.py's masses, any unit: they weigh the fit and nothing else."""
+    return np.array([elements.MASSES[z] for z in mol.atom_charges()])
+
+
+def _centred(mol, m):
+    x = mol.atom_coords()
+    return x - m @ x / m.sum()
+
+
+def _turn(a, b):
+    """The rotation vector (axis times angle) that turns molecule a's atoms
+    onto b's with the least mass-weighted squared distance, both centred on
+    their mass: Horn's quaternion, the top eigenvector of a 4 × 4 matrix, so
+    a proper rotation whatever the shape (a planar molecule fits its mirror
+    image as well). Where the top eigenvalue is repeated, as a linear
+    molecule's is by the turns about its axis, it is the best fit of the
+    smallest angle: the unit quaternion's projection on that eigenspace.
+    """
+    m = _masses(a)
+    h = (_centred(a, m) * m[:, None]).T @ _centred(b, m)
+    skew = np.array([h[1, 2] - h[2, 1], h[2, 0] - h[0, 2], h[0, 1] - h[1, 0]])
+    n = np.empty((4, 4))
+    n[0, 0] = np.trace(h)
+    n[0, 1:] = n[1:, 0] = skew
+    n[1:, 1:] = h + h.T - np.trace(h) * np.eye(3)
+    w, v = np.linalg.eigh(n)
+    top = v[:, w >= w[-1] - 1e-10 * np.abs(w).max()]
+    q = top @ top[0]
+    q = q / np.linalg.norm(q) if np.linalg.norm(q) > 1e-10 else top[:, -1]
+    q = -q if q[0] < 0 else q
+    sin = np.linalg.norm(q[1:])
+    if sin == 0:
+        return np.zeros(3)
+    return 2 * np.arctan2(sin, q[0]) / sin * q[1:]
+
+
+def _generators(mol):
+    """G_x, G_y, G_z over mol's AOs, each turned about its own atom: under the
+    rotation vector w every AO's axes turn by exp(w·G), D with
+    S(turned) = D S D^T. G is -(r × ∇) in each shell's 2l + 1 real
+    spherical harmonics, antisymmetric, and the same for every radial part.
+    """
+    of = {}
+    for ell in {mol.bas_angular(i) for i in range(mol.nbas)}:
+        one = gto.M(atom="H", basis={"H": [[ell, [1.0, 1.0]]]}, spin=1, verbose=0)
+        norm = one.intor("int1e_ovlp")[0, 0]
+        of[ell] = -one.intor("int1e_cg_irxp", comp=3) / norm
+    shells = [
+        of[mol.bas_angular(i)] for i in range(mol.nbas) for _ in range(mol.bas_nctr(i))
+    ]
+    return np.array([block_diag(*(g[k] for g in shells)) for k in range(3)])
+
+
+def _turn_derivative(mol):
+    """∂w_k/∂R_Ax of _turn(mol, mol displaced) at no displacement, [A, x, k]:
+    I^-1 Σ_A m_A r_A × δR_A, I the inertia tensor, a linear molecule's turn
+    about its own axis left out as _turn leaves it.
+    """
+    m = _masses(mol)
+    r = _centred(mol, m)
+    inertia = np.eye(3) * (m @ (r * r).sum(axis=1)) - (r * m[:, None]).T @ r
+    moment = np.array([np.cross(x, np.eye(3)) for x in r]) * m[:, None, None]
+    return moment @ np.linalg.pinv(inertia, rcond=1e-10, hermitian=True)
+
+
 def _frame_term(mc, lo, hi):
     """What the followed overlap's derivative has beside PySCF's coupling
     with its translation factors on (experimental/aims/note.md, "Orbitals
     that follow the nuclei"):
 
-        ½ Σ_pq γ_pq (C^T [S^½, ∂S^½] C)_pq,   γ_pq = <φ_lo|p†q|φ_hi>, active.
+        Σ_pq γ_pq (C^T (½ [S^½, ∂S^½] - S^½ (∂w·G) S^½) C)_pq,
+        γ_pq = <φ_lo|p†q|φ_hi>, active.
 
-    With S = u r² u^T, ∂S^½ is ∂S_ab / (r_a + r_b) in S's eigenvectors, so
+    The second term is the AOs' axes turning with the molecule. In the first,
+    with S = u r² u^T, ∂S^½ is ∂S_ab / (r_a + r_b) in S's eigenvectors, so
     the commutator is f_ab ∂S_ab with f_ab = (r_a - r_b)/(r_a + r_b): one
     trace of ∂S with a symmetric matrix, and no division by a gap.
     """
     mol, nc, na = mc.mol, mc.ncore, mc.ncas
-    _, r, u = _root_overlap(mol)
+    root, r, u = _root_overlap(mol)
     # trans_rdm1(bra, ket)[p, q] = <bra|q†p|ket>.
     gamma = direct_spin1.trans_rdm1(mc.ci[lo], mc.ci[hi], na, mc.nelecas).T
     c = u.T @ mc.mo_coeff[:, nc : nc + na]
@@ -207,7 +277,10 @@ def _frame_term(mc, lo, hi):
     # <∂μ/∂R|ν> = -<∇μ|ν> for R the centre of μ, and ∂S is that and its transpose.
     ds = -mol.intor("int1e_ipovlp", comp=3)
     t = np.einsum("xmn,mn->mx", ds, w + w.T)
-    return np.array([t[p0:p1].sum(axis=0) for _, _, p0, p1 in mol.aoslice_by_atom()])
+    t = np.array([t[p0:p1].sum(axis=0) for _, _, p0, p1 in mol.aoslice_by_atom()])
+    c = root @ mc.mo_coeff[:, nc : nc + na]
+    turning = np.einsum("mp,kmn,nq,pq->k", c, _generators(mol), c, gamma, optimize=True)
+    return t - _turn_derivative(mol) @ turning
 
 
 def _couplings(mc, pairs, frame):
@@ -272,12 +345,14 @@ def _mo_overlap(a, c_a, b, c_b, frame):
     """The MO overlap of molecules a and b's orbitals.
 
     Frame "space": C_aᵀ S(a, b) C_b, the orbitals where they are. "follow":
-    C_aᵀ S_a^½ S_b^½ C_b, each point's orbitals in its own Löwdin-orthonormal
-    AOs and those taken as one set, so that an orbital moving with its atom
-    keeps its overlap.
+    C_aᵀ S_a^½ Dᵀ S_b^½ C_b, each point's orbitals in its own
+    Löwdin-orthonormal AOs and those taken as one set, D turning their axes by
+    the rotation that best fits a's atoms onto b's (_turn), so that an orbital
+    moving with its atom and turning with the molecule keeps its overlap.
     """
     if frame == "follow":
-        return c_a.T @ _root_overlap(a)[0] @ _root_overlap(b)[0] @ c_b
+        d = expm(np.tensordot(_turn(a, b), _generators(a), 1))
+        return c_a.T @ _root_overlap(a)[0] @ d.T @ _root_overlap(b)[0] @ c_b
     return c_a.T @ gto.intor_cross("int1e_ovlp", a, b) @ c_b
 
 
