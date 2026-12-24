@@ -6,7 +6,7 @@
 //! triples alone ([`skeleton::Grid::along`]), not the whole tensor.
 //!
 //! - **The directions**: the straight set's seeded a, b, c
-//!   (`nevpt2_cubic_straight_device::directions`, under SC in the
+//!   (`common::nevpt2_cubic::straight::directions`, under SC in the
 //!   molecule's plane) and v, the doublet's one-root directional
 //!   reference's (`tests/data/nevpt2_cubic/directional.json`'s
 //!   `doublet_<sc|pc>`, under SC its in-plane part, `total::in_plane`).
@@ -54,12 +54,12 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::common;
-use crate::nevpt2_cubic_straight_device::directions;
-use crate::nevpt2_cubic_third_device::across_irreps;
 
+use crate::nevpt2_cubic_third_device::across_irreps;
 use common::fd;
 use common::nevpt2_cubic::point::{DOUBLET, Point};
 use common::nevpt2_cubic::skeleton::{ARRAYS, Functionals, Grid, Ladder, RUNGS};
+use common::nevpt2_cubic::straight::directions;
 use common::nevpt2_cubic::total::{self, in_plane};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;

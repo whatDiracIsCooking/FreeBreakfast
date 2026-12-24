@@ -66,13 +66,12 @@ use crate::common;
 
 use common::nevpt2_cubic::multiplier;
 use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_cubic::straight::{PAIRS, directions};
 use common::pass::{download, upload};
 use common::reference_point;
 use common::water::{self, BATCH, Cas, Contraction, EriS, Multipliers, Run, Shared};
 
 use super::nevpt2_cubic_multiplier_device::step;
-use super::nevpt2_cubic_multiplier_gcas_device::PAIRS;
-use super::nevpt2_cubic_straight_device::directions;
 
 /// The host pool's threads.
 const THREADS: usize = 8;

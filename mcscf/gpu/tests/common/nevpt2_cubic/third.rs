@@ -34,12 +34,80 @@
 
 use std::collections::HashMap;
 
+use super::super::water::Contraction;
 use super::b;
-use super::point::{self, Point};
+use super::point::{self, Case, DOUBLET, Point, WATER};
 use super::skeleton::{Ladder, RUNGS};
+use super::straight::TRIPLES;
 
 /// The terms' names, in `water::Terms::all`'s order.
 pub const TERMS: [&str; 6] = ["l", "e_cas", "e_corr", "orbital", "ci", "phi"];
+/// A row's columns.
+pub const COLUMNS: [&str; 6] = ["value", "error", "ratio", "d_h", "d_2h", "d_4h"];
+
+/// A set of L's third differences: its name, its case and its point's
+/// files' prefix (`<prefix>point.json`), its evaluation
+/// (`third::terms_at`, or along κ_nr alone `third::terms_at_nr` and
+/// `third::terms_at_nr_own`), differenced by `third::third_by` and
+/// `third::first_by`, and its ladder's first step, bohr.
+pub struct Set {
+    pub name: &'static str,
+    pub case: &'static Case,
+    pub prefix: &'static str,
+    pub at: fn(&Point, &[f64]) -> [f64; 6],
+    pub h: f64,
+    /// Whether a row's ratio is checked where its spread is resolved
+    /// (`skeleton::Ladder::ratios`' rule) rather than where its value is
+    /// visible.
+    pub resolved: bool,
+}
+
+/// The set (the module's doc).
+pub const THIRD: Set = Set {
+    name: "third",
+    case: &WATER,
+    prefix: "",
+    at: terms_at,
+    h: 1.0 / 512.0,
+    resolved: false,
+};
+
+/// `third_nr`, the same along κ_nr alone in the global form
+/// (`nevpt2_cubic_third_nr_device`).
+pub const THIRD_NR: Set = Set {
+    name: "third_nr",
+    case: &WATER,
+    prefix: "",
+    at: terms_at_nr,
+    h: 1.0 / 512.0,
+    resolved: true,
+};
+
+/// `third_nr_own`, `third_nr`'s along κ_nr alone in the own frame
+/// (`nevpt2_cubic_third_nr_device`).
+pub const THIRD_NR_OWN: Set = Set {
+    name: "third_nr_own",
+    case: &WATER,
+    prefix: "",
+    at: terms_at_nr_own,
+    h: 1.0 / 512.0,
+    resolved: true,
+};
+
+/// `doublet_third`, the set at `point::DOUBLET`'s point
+/// (`nevpt2_cubic_doublet_third_device`), at the water's step: at 2⁻⁸
+/// SC's E_corr ladder leaves 4 (ratio 9.0, the near-null perturbers'
+/// width, `docs/nevpt2_cubic.md`, "The bars"). Its rows are rounding-bound
+/// where the terms cancel, so a ratio is checked where its spread
+/// resolves.
+pub const DOUBLET_THIRD: Set = Set {
+    name: "doublet_third",
+    case: &DOUBLET,
+    prefix: "doublet_",
+    at: terms_at,
+    h: 1.0 / 512.0,
+    resolved: true,
+};
 
 /// L's terms at R₀ + `r` and the parameters x^r (the module's "L's terms at
 /// a moved point"): one plan at R.
@@ -175,4 +243,31 @@ pub fn rounding(p: &Point, at: &[f64; 6]) -> [f64; 6] {
         parts[3],
         parts[4],
     ]
+}
+
+/// The committed rows of `c`'s array in `set`, `[triple][term][column]`
+/// flat.
+pub fn rows(set: &Set, c: Contraction) -> Vec<f64> {
+    let tag = match c {
+        Contraction::Sc => "sc",
+        Contraction::Pc => "pc",
+    };
+    let at = super::path(&format!("{}_{tag}.npy", set.name));
+    let again = |e: &dyn std::fmt::Display| -> ! {
+        panic!(
+            "{}: {e}; write it with `{}`",
+            at.display(),
+            super::command(set.name)
+        )
+    };
+    let shape = fb_io::npy::read_npy_shape(&at).unwrap_or_else(|e| again(&e));
+    assert_eq!(
+        shape,
+        [TRIPLES.len(), TERMS.len(), COLUMNS.len()],
+        "{}'s shape",
+        at.display()
+    );
+    let mut v = vec![0.0; shape.iter().product()];
+    fb_io::npy::read_npy_c_into(&at, &shape, &mut v).unwrap_or_else(|e| again(&e));
+    v
 }

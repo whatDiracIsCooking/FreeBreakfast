@@ -512,3 +512,21 @@ pub fn download(
     *staging = Some(end);
     Ok(got)
 }
+
+/// The head `len` of a device part down through `staging`.
+pub fn download_part(
+    held: &mut Held<'_>,
+    staging: &mut Option<PinnedBuf<f64>>,
+    from: &fb_core_gpu::device::Part<'_, f64>,
+    len: usize,
+) -> Result<Vec<f64>> {
+    let end = staging.take().expect("the staging is home");
+    let end = held
+        .gpu(0)
+        .stream()
+        .download(end, &part(from, 0, len))?
+        .sync()?;
+    let got = end[..len].to_vec();
+    *staging = Some(end);
+    Ok(got)
+}

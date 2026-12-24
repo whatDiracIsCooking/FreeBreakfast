@@ -1473,11 +1473,13 @@ card OOMed it. So:
   what must be a process of its own is kept apart: a case that counts the
   process's threads (`harness = false`, or against a baseline), one that
   reads the process's device memory across whole runs, a binary whose
-  static caches would OOM beside another's (#1248), and a sanitizer's
-  planted self-check, built only under its feature. A child re-run passes
-  its case's whole path. `doc_check/tests/test_binaries.rs` lists each held
-  crate's binaries and why each is apart, so a new top-level file under
-  its `tests/` fails; `fb-steps`, `fb-mcscf`, `fb-integrals`,
+  static caches would OOM beside another's (#1248), a share of a
+  crate's slow cases that would pass a binary's nightly deadline ("The
+  nightly", step 4) beside the rest on the slower card (#6827), and a
+  sanitizer's planted self-check, built only under its feature. A child
+  re-run passes its case's whole path.
+  `doc_check/tests/test_binaries.rs` lists each held crate's binaries and
+  why each is apart, so a new top-level file under its `tests/` fails; `fb-steps`, `fb-mcscf`, `fb-integrals`,
   `fb-integrals-sys`, `fb-integrals-host` (link-free, its one binary
   `tests/host/`) and `fb-recipes` are held.
 - **Threads within a case are the case's own.** A tier-4 test's plan
@@ -1655,10 +1657,8 @@ doc comment's:
 - `mcscf/gpu/tests/device/nac_device.rs`: `skew_formaldehyde_upper_pair_matches_pyscfs`, `unequal_weights_match_the_overlap_difference`, `skew_formaldehyde_sa3_combination_is_the_pairs_couplings`, `skew_formaldehyde_sa3_coupling_densities_match_pyscf`; representatives `skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric`, `formaldehyde_sa2_combination_is_the_pairs_couplings`.
 - `mcscf/gpu/tests/device/nevpt2_builders_streamed_device.rs`: `builders_by_core_rows_are_the_resident_builders`; representatives `the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs_frozen_1`.
 - `mcscf/gpu/tests/device/nevpt2_coupling_device.rs`: `h6_coupling_is_the_brute_force_sc_and_pc`, `weighted_skew_formaldehyde_coupling_is_the_differences_sc_and_pc`, `the_options_total_is_the_tables_over_the_pieces`, `dynamically_weighted_pairs_at_beta_10_are_the_differences`, `at_beta_to_zero_every_piece_is_the_fixed_weight_couplings`, `doublet_sa3_pairs_are_the_differences_and_antisymmetric`, `h8_ring_sc_pieces_false_is_the_pieces_total`, `dynamically_weighted_pairs_at_beta_3_are_the_differences`; representatives `h8_ring_pc_coupling_is_the_brute_force_and_the_differences`, `qd_nevpt2_dw_nac_example`, `doublet_sa3_pairs_are_the_differences_and_antisymmetric_pc`.
-- `mcscf/gpu/tests/device/nevpt2_cubic_assembly_device.rs`: `the_assembled_parts_are_the_directional_reference_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_b_device.rs`: `the_gradient_is_the_difference_and_zero_at_the_point`; representatives `the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_b_shares_device.rs`: `the_parts_sum_to_the_gradient_and_hold_the_guard`; representatives `the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
-- `mcscf/gpu/tests/device/nevpt2_cubic_cas_parts_device.rs`: `cas_and_z_terms_with_k3_are_the_nr_paths_third_sc_and_pc`, `the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc`, `the_whole_koo3_sum_is_the_whole_paths_sc_and_pc`; representatives `the_nr_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_b_device.rs`: `the_doublets_gradient_is_the_difference_and_zero_at_the_point`; representatives `the_doublets_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_b_shares_device.rs`: `the_doublets_parts_sum_to_the_gradient_and_hold_the_guard`; representatives `the_doublets_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_multiplier_device.rs`: `the_doublets_terms_hold_their_guard`; representatives `the_doublets_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
@@ -1672,13 +1672,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_device.rs`: `the_terms_hold_their_guard`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_f_device.rs`: `the_f_share_is_the_hessians_phi_parts_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_gcas_device.rs`: `the_g_cas_share_is_the_hessians_z_terms_plus_the_koo_product_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
-- `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_z_device.rs`: `the_multiplier_z_terms_are_the_fixtures_share_and_the_hessians_z_terms_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
-- `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_zc_device.rs`: `the_phi_parts_are_the_fixtures_f_share_and_the_hessians_phi_parts_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
-- `mcscf/gpu/tests/device/nevpt2_cubic_n_parts_device.rs`: `pc_n_parts_are_the_thirds_e_corr_and_phi_less_k3`, `sc_n_parts_are_the_thirds_e_corr_and_phi_less_k3`; representatives `pc_product_terms_along_one_line_are_the_straight_third`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_n_share_device.rs`: `n_share_is_the_harnesss_b_n_sc_and_pc`; representatives `n_share_packs_the_products_rows`.
-- `mcscf/gpu/tests/device/nevpt2_cubic_one_root_casscf_device.rs`: `the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
-- `mcscf/gpu/tests/device/nevpt2_cubic_one_root_device.rs`: `the_one_root_bodys_total_is_the_assemblys_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
-- `mcscf/gpu/tests/device/nevpt2_cubic_one_root_functional_device.rs`: `the_functional_side_is_the_assemblys_parts_sc_and_pc`; representatives `pc_product_terms_along_one_line_are_the_straight_third`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_point_device.rs`: `the_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_product_terms_device.rs`: `pc_product_terms_are_the_straight_thirds`, `sc_product_terms_are_the_straight_thirds`, `pc_product_terms_over_two_lines_are_the_straight_thirds`; representatives `pc_product_terms_along_one_line_are_the_straight_third`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_coupling_share_device.rs`: `a_couplings_share_is_the_polarization_of_its_states_mixtures`; representatives `the_cp_columns_alone_are_the_responses_columns`.
@@ -1808,6 +1802,14 @@ doc comment's:
 - `mcscf/gpu/tests/device/zeta_terms_xyz_device.rs`: `lxyz_is_the_five_point_difference_of_lxy_on_the_lowdin_path`; representatives `zeta_lxy_on_sa2_is_ts_mixed_difference`.
 - `mcscf/gpu/tests/device/zvector_woodbury_device.rs`: `reaches_the_gap_scaled_bar_past_the_roots_z_vectors`; representatives `the_cp_orientation_reaches_its_bar_past_the_roots_z_vectors`.
 - `mcscf/gpu/tests/device/zvectors_device.rs`: `stretched_water_lambda_matches_the_fixture`; representatives `a_state_averages_root_matches_the_fixture`.
+- `mcscf/gpu/tests/nevpt2_cubic_assembly/nevpt2_cubic_assembly_device.rs`: `the_assembled_parts_are_the_directional_reference_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/nevpt2_cubic_assembly/nevpt2_cubic_one_root_functional_device.rs`: `the_functional_side_is_the_assemblys_parts_sc_and_pc`; representatives `pc_product_terms_along_one_line_are_the_straight_third`.
+- `mcscf/gpu/tests/nevpt2_cubic_one_root/nevpt2_cubic_one_root_device.rs`: `the_one_root_bodys_total_is_the_assemblys_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/nevpt2_cubic_one_root_casscf/nevpt2_cubic_one_root_casscf_device.rs`: `the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/nevpt2_cubic_parts/nevpt2_cubic_cas_parts_device.rs`: `cas_and_z_terms_with_k3_are_the_nr_paths_third_sc_and_pc`, `the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc`, `the_whole_koo3_sum_is_the_whole_paths_sc_and_pc`; representatives `the_nr_ladders_hold_and_the_guard_fails_on_a_changed_point`.
+- `mcscf/gpu/tests/nevpt2_cubic_parts/nevpt2_cubic_multiplier_z_device.rs`: `the_multiplier_z_terms_are_the_fixtures_share_and_the_hessians_z_terms_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/nevpt2_cubic_parts/nevpt2_cubic_multiplier_zc_device.rs`: `the_phi_parts_are_the_fixtures_f_share_and_the_hessians_phi_parts_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/nevpt2_cubic_parts/nevpt2_cubic_n_parts_device.rs`: `pc_n_parts_are_the_thirds_e_corr_and_phi_less_k3`, `sc_n_parts_are_the_thirds_e_corr_and_phi_less_k3`; representatives `pc_product_terms_along_one_line_are_the_straight_third`.
 - `mp2/gpu/tests/density_phase.rs`: `gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged`; representatives `two_gpus_shares_give_the_one_gpu_runs_gamma_and_densities`.
 - `mp2/gpu/tests/response_phase.rs`: `two_gpus_shares_give_the_one_gpu_runs_first_order_densities`; representatives `the_first_order_densities_match_the_hosts_resident_streamed_and_ragged`.
 - `recipes/gpu/tests/device/hessenberg_qr.rs`: `hessenberg_qr_solves_a_real_spectrum_at_its_largest_order`; representatives `hessenberg_qr_solves_a_real_spectrum`.

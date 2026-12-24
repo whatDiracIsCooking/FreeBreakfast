@@ -58,11 +58,9 @@ use crate::common;
 use common::fd;
 use common::nevpt2_cubic::multiplier::{self, Second, Term};
 use common::nevpt2_cubic::point::{Case, DOUBLET, Point, WATER};
-use common::nevpt2_cubic::responses;
-use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_cubic::straight::{SEEDS, TRIPLES, directions};
+use common::nevpt2_cubic::{self, Manifest, read, read_in, responses};
 use common::water::{Contraction, Multipliers};
-
-use super::nevpt2_cubic_straight_device::{SEEDS, TRIPLES, directions};
 
 /// A set of multiplier terms: its name, its case and its point's files'
 /// prefix (`<prefix>point.json`, `<prefix>responses.json`,
@@ -131,27 +129,6 @@ pub(crate) const SCHEMES: [(Contraction, &str); 2] =
 /// The water's step under `c` (the module's doc).
 pub(crate) fn step(c: Contraction) -> f64 {
     MULTIPLIER.step(c)
-}
-
-/// The committed `file`, its shape and its values in C order.
-pub(crate) fn read(file: &str) -> (Vec<usize>, Vec<f64>) {
-    read_in(MULTIPLIER.name, file)
-}
-
-/// [`read`], a missing file's message naming `set`'s command.
-pub(crate) fn read_in(set: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
-    let at = nevpt2_cubic::path(file);
-    let again = |e: &dyn std::fmt::Display| -> ! {
-        panic!(
-            "{}: {e}; write it with `{}`",
-            at.display(),
-            nevpt2_cubic::command(set)
-        )
-    };
-    let shape = fb_io::npy::read_npy_shape(&at).unwrap_or_else(|e| again(&e));
-    let mut v = vec![0.0; shape.iter().product()];
-    fb_io::npy::read_npy_c_into(&at, &shape, &mut v).unwrap_or_else(|e| again(&e));
-    (shape, v)
 }
 
 /// λ^d and its bar along the Cartesian direction `d`, owned.
