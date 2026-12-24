@@ -53,10 +53,24 @@ pub fn basis(charges: &[u32], nuclei: &[[f64; 3]]) -> BasisSet {
 /// [−1, 1] over `sqrt(2 nao)`, as `tests/ks.rs`'s check (a) draws it: D
 /// positive definite, so ρ > 0 wherever an AO does not underflow.
 pub fn density_matrix(seed: u64, nao: usize) -> Vec<f64> {
+    gram(seed, nao, 2 * nao)
+}
+
+/// Seeded random spin densities `[D_a, D_b]`, `D_s = C_s C_sᵀ`, of unequal
+/// occupations: `C_a` is `nao × 3 nao` and `C_b` `nao × 2 nao`, entries of
+/// both uniform in [−1, 1] over `sqrt(2 nao)`, so `tr D_a : tr D_b` is about
+/// 3 : 2 and both are positive definite, their eigenvalues roughly in
+/// [0.09, 1.24] and [0.03, 0.97] (Marchenko-Pastur, variance 1/3).
+pub fn spin_densities(seed: u64, nao: usize) -> [Vec<f64>; 2] {
+    [gram(seed, nao, 3 * nao), gram(seed + 1, nao, 2 * nao)]
+}
+
+/// `C Cᵀ`, C `nao × m` with seeded entries uniform in [−1, 1] over
+/// `sqrt(2 nao)`.
+fn gram(seed: u64, nao: usize, m: usize) -> Vec<f64> {
     let mut rng = XorShiftRng::seed_from_u64(seed);
-    let m = 2 * nao;
     let c: Vec<f64> = (0..nao * m)
-        .map(|_| rng.random_range(-1.0..1.0) / (m as f64).sqrt())
+        .map(|_| rng.random_range(-1.0..1.0) / ((2 * nao) as f64).sqrt())
         .collect();
     let mut dm = vec![0.0; nao * nao];
     for mu in 0..nao {

@@ -67,6 +67,10 @@ pub mod ks_density;
 /// a hybrid's semilocal part at a fixed density matrix.
 pub mod ks;
 
+/// The exchange-correlation energy and both spins' Kohn-Sham matrices at
+/// fixed spin-density matrices.
+pub mod uks;
+
 /// The self-consistent closed-shell Kohn-Sham energy, density-fitted, with
 /// its nuclear gradient and Hessian and its static polarizability.
 pub mod ks_scf;
