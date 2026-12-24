@@ -47,7 +47,7 @@ edits its own line and nothing beside it.
 | `explicit` | The field's explicit nuclear derivative, a function of two densities | #5898 |
 | | not built: #5898 | |
 | `solve` | The CASSCF converged in the averaged field; writes `data/`, the points every later module reads | #5900 |
-| | not built: #5900 | |
+| | Gradient at the written points at most 3.1e-11; two starts within 2.3e-13 hartree; CAS(2,1) 5.7e-13 from the solvated RHF. Newton steps from the vacuum CASSCF's point to \|g\| < 1e-10: water 10 (C-PCM) and 9 (IEF-PCM), formaldehyde 11, each step a factor of 10 (water) or 6 (formaldehyde); with `K(dD̄)` in the step 3 everywhere, quadratic. After the field's resets, \|g\| about 1e-6: 5 without, 1 with. Water's two correlating natural occupations are 2.5e-6 apart, so its canonical active orbitals are not to be compared between runs. 22 tests in 200 s and `solve.py` 160 s, on a shared box | |
 | `hessian_vector` | The functional's second derivative on a vector, with the solvent's kernel | #5901 |
 | | At seeded random points `H b` is the gradient's central difference to 9.6e-12 relative (bar 1e-6), 1.7e-3 to 2.4e-3 away without the kernel; symmetric to 9.3e-15. The CI block between two roots is exactly zero without the kernel, up to 2.5e-3 with it. 12 tests in 97 s on a shared box, most of it the vacuum CASSCFs | |
 | `source` | One root's right-hand side, the CI source of every root included | #5902 |
