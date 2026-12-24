@@ -93,7 +93,11 @@ invariance bar; and the closed shells' path: every case writing h1, b and
 ci rerun from those committed arrays, each energy against the committed
 caspt2_cases.json to CLOSED_PATH (1e-12). Each set is its own document
 (`DOCUMENTS`); `--document` writes one alone and leaves the others as they
-are.
+are. `--committed --only <case>` runs that check alone on one
+state-specific case of either single-reference document, no CASSCF: the
+test of a regeneration compares the CASPT2 energies so, since a rerun
+CASSCF stops anywhere within CONV_TOL_GRAD (1e-7) of the minimum, and the
+energies first order in the orbitals move with it (#6433).
 """
 
 from __future__ import annotations
@@ -1919,10 +1923,25 @@ def main() -> None:
         choices=list(DOCUMENTS),
         help="write this manifest and its cases alone (the others untouched)",
     )
+    parser.add_argument(
+        "--committed",
+        action="store_true",
+        help="with --only, a state-specific case: no CASSCF, the oracle "
+        "rerun on its committed h1, b and ci against its committed energies, "
+        "the largest difference written to <out>/committed.json",
+    )
     args = parser.parse_args()
     if args.only and args.out.resolve() == DATA.resolve():
         raise SystemExit("one case alone: pass --out, not the reference")
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.committed:
+        documents = {MANIFEST_FILE: CASES, OPEN_MANIFEST_FILE: OPEN_CASES}
+        found = [d for d, cases in documents.items() if args.only in cases]
+        if not found:
+            raise SystemExit("--committed: --only one state-specific case")
+        miss = closed_path_miss(args.only, found[0])
+        write_manifest(args.out / "committed.json", {args.only: miss})
+        return
     for document, (cases, writer) in DOCUMENTS.items():
         if args.only is not None and args.only not in cases:
             continue
@@ -1993,12 +2012,13 @@ def multi(args) -> None:
     write_manifest(args.out / MULTI_MANIFEST_FILE, manifest)
 
 
-def closed_path_miss(name: str) -> float:
+def closed_path_miss(name: str, document: str = MANIFEST_FILE) -> float:
     """The oracle, the open-shell path every case now takes, rerun on a
-    closed-shell case from its committed h1, b and ci (in the oracle's
+    state-specific case from its committed h1, b and ci (in the oracle's
     orbitals already, so not re-canonicalized), against every energy the
-    committed caspt2_cases.json records for it: the largest difference."""
-    record = json.loads((DATA / MANIFEST_FILE).read_text())["cases"][name]
+    committed `document` (caspt2_cases.json by default) records for it:
+    the largest difference."""
+    record = json.loads((DATA / document).read_text())["cases"][name]
     arrays = {k: numpy.load(DATA / name / f"{k}.npy") for k in ("h1", "b", "ci")}
     nelec = tuple(record["nelecas"])
     ref = {
