@@ -674,6 +674,42 @@ Hessians to `bars.hessian` (1e-6) and `bars.fixed_grid_hessian` (1e-8, the
 coupled-perturbed residual of 1e-10), and the rest as `reference.py`'s
 `--check` does. `tests/common/ks_response.rs` reads all of it.
 
+### `ks_cubic`: `ks_cubic.json`, and `host_scf`'s `reference/data/rhf_cubic/<name>.json`
+
+The references of the third nuclear derivative contracted with two
+directions, `D3E[a, b]_i = Σ_jk ∂³E/∂R_i∂R_j∂R_k b_j a_k`, hartree/bohr³:
+differences of this crate's own analytic Hessian, not PySCF's, whose
+semilocal part holds the grid. Written by a release binary, whose module doc
+has the reasons for its step and its arithmetic:
+
+```sh
+cargo run --release --bin grid_ks_cubic_reference   # rewrites the four files
+```
+
+**The systems** are `ks_scf`'s molecules (`cases`, by `name`) at `level` 1,
+the SCFs and responses converged to 1e-12. `ks_cubic.json` has a row of
+`cubics` for each `functional`, `lda_vwn`, `pbe`, `b3lyp`. The other three
+files are `fb_host_scf::rhf`'s energy with no functional, a row of
+`fractions` for each fraction `exchange` of exact exchange, 1, 0.2 and 0.
+
+Each row's `pairs`, one for each of `seeds`:
+
+- `a`, `b`: unit `3N`-vectors, coordinate `3 A + k`, the same under every
+  functional and fraction.
+- `difference`: the five-point difference along `a`, at `step` (1e-4 bohr;
+  3e-4 with no functional, so no grid) and twice it, of the Hessian's
+  product with `b`, the SCF reconverged and the grid rebuilt at each.
+- `error`: its largest distance from the three-point difference at `step`,
+  that rule's truncation, under `bar` (1e-7); at most 4.9e-8.
+- `step_error`: its largest distance from the five-point difference at twice
+  the step, which sees the rounding `error` does not; at most 2.0e-9.
+- `translation`: the largest sum of its elements over the atoms, zero but for
+  rounding; at most 1.7e-9.
+
+The last two are its own error, held under `accuracy` (2e-8), a fifth of
+the bar `ks_scf::cubic` and `rhf_cubic` are held to. A rerun moves a
+difference by rounding alone. `tests/common/ks_cubic.rs` reads all of it.
+
 ### `uks`: `uks.json`, `uks_<name>_<functional>_{level<L>_dm,gradient,hessian,fixed_grid_hessian}.npy`
 
 The open shell's converged points: PySCF's density-fitted unrestricted
