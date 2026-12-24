@@ -33,7 +33,10 @@ state-specific root 0 (`h2o_631g`), the state average at weights
 `CASES` is the list a later case joins.
 
 Per case, at seeded random parameter vectors a, b, c, zeta (unit norm) and
-a seeded random density (gamma, Gamma, omega), no stationarity used:
+a seeded random density (gamma, Gamma, omega), no stationarity used (a
+vector read back from the committed manifest when it holds the case at
+its seed and point, `random_inputs`: its CI part is over a basis LAPACK
+picks freely, so the same draw is another direction on another platform):
 
 - eq. exyz term by term at the density: the skeleton <I^(xyz), d> (a
   difference of the analytic skeleton second derivative at fixed C, V_nn's
@@ -718,16 +721,74 @@ def exyz_path(case: Case, dens_list) -> list[Est]:
 # --- the arrays at random parameters --------------------------------------------
 
 
-def random_inputs(case: Case, rng):
+# How far a committed random vector may be from its seed's draw in what does
+# not depend on the CI basis: its orbital and Theta parts and each root's CI
+# norm, the unit normalization's rounding (6e-17 on aarch64, #6779).
+SEED_AGREEMENT = 1e-14
+RANDOM = ("a", "b", "c", "zeta")
+
+
+def committed_random(case: Case, seed: int) -> dict | None:
+    """The committed manifest's random vectors of `case` in its layouts
+    (`random_<part>`, one column per RANDOM vector), when it was written
+    at this seed and at this point's C and roots; None otherwise."""
+    manifest = DATA / f"{STEM}.json"
+    if not manifest.is_file():
+        return None
+    doc = json.loads(manifest.read_text())
+    rec = next((c for c in doc["cases"] if c["name"] == case.spec["name"]), None)
+    if rec is None or rec.get("seed") != seed:
+        return None
+    point = rec["point"]
+    if any(sha256(DATA / point[k]) != d for k, d in point["sha256"].items()):
+        return None
+    inputs = rec["inputs"]
+    return {
+        k[len("random_") :]: np.load(DATA / f)
+        for k, f in inputs.items()
+        if k.startswith("random_")
+    }
+
+
+def random_inputs(case: Case, rng, seed: int):
+    """The seeded vectors a, b, c, zeta and density. A vector's CI part is
+    over the roots' complement in the singlets, a basis (fixture_basis's
+    SVD of singular values all one) that LAPACK picks freely, so the same
+    draw is another direction on another platform (#6779). Where the
+    committed manifest holds the case at this seed and point, each vector
+    is read from it instead, over this run's basis (`vector_in`), and held
+    to the draw in its basis-free parts."""
     m = case.model
     vecs = {}
-    for k in ("a", "b", "c", "zeta"):
+    for k in RANDOM:
         v = rng.standard_normal(m.npar)
         vecs[k] = v / np.linalg.norm(v)
     g1 = rng.standard_normal((m.ncas, m.ncas))
     g1 = 0.5 * (g1 + g1.T)
     g2 = hp.symmetrize_rdm2(rng.standard_normal((m.ncas,) * 4))
     n0 = float(rng.uniform(0.5, 1.5))
+    committed = committed_random(case, seed)
+    if committed is not None:
+        for j, k in enumerate(RANDOM):
+            drawn = sr.vector_out(m, case.ref, vecs[k])
+            read = {part: v[..., j] for part, v in committed.items()}
+            lam = sr.vector_in(m, case.ref, read)
+            for part in ("orb", "theta"):
+                if part in drawn:
+                    off = float(np.abs(read[part] - drawn[part]).max())
+                    assert off < SEED_AGREEMENT, (k, part, off)
+            off = float(
+                np.abs(
+                    np.linalg.norm(read["ci"], axis=0)
+                    - np.linalg.norm(drawn["ci"], axis=0)
+                ).max()
+            )
+            assert off < SEED_AGREEMENT, (k, "ci norm", off)
+            # The read vector lies in this run's complement: it maps back.
+            back = sr.vector_out(m, case.ref, lam)["ci"]
+            off = float(np.abs(back - read["ci"]).max())
+            assert off < SEED_AGREEMENT, (k, "ci span", off)
+            vecs[k] = lam
     return vecs, (g1, g2, n0)
 
 
@@ -1440,7 +1501,7 @@ def run_case(spec, norms, out: pathlib.Path) -> tuple[dict, bool]:
         flush=True,
     )
     ok = True
-    vecs, dens_act = random_inputs(case, rng)
+    vecs, dens_act = random_inputs(case, rng, SEED + len(name))
     dens = (*m.full_rdms(*dens_act), dens_act[2])
     conn = connection(case)
 
