@@ -91,6 +91,7 @@ impl Trajectory {
     ///
     /// The placement's, the cavity's or the SCF's.
     #[debug_requires(eq!(velocities.len(), 3 * molecule.atoms().len()), "three velocities per atom")]
+    #[debug_requires(model.scf.long_range.is_none(), "the SCF runs without a long-range exchange")]
     pub fn new(model: Model, molecule: Molecule, velocities: Vec<f64>) -> Result<Trajectory> {
         let point = Point::new(&model, &molecule, None)?;
         Ok(Trajectory {
@@ -264,6 +265,7 @@ impl Point {
 /// An overlap that is not positive definite, an eigensolve that fails, or a
 /// residual over the tolerance after `options.max_iterations` builds.
 #[debug_requires(eq!(start.len(), (basis.nao_sphe() as usize).pow(2)), "the density is nao × nao")]
+#[debug_requires(options.long_range.is_none(), "a restart takes no long-range exchange")]
 fn restarted(
     molecule: &Molecule,
     basis: &BasisSet,
@@ -305,6 +307,7 @@ fn restarted(
                 occupied,
                 iterations,
                 exchange: options.exchange,
+                long_range: None,
                 fit,
             });
         }
