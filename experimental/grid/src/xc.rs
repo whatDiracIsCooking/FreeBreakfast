@@ -84,7 +84,7 @@ pub mod lyp;
 /// The PBE GGA: exchange and correlation, over Slater and PW92.
 pub mod pbe;
 
-/// The r2SCAN meta-GGA: exchange, over Slater.
+/// The r2SCAN meta-GGA: exchange, over Slater, and correlation.
 pub mod r2scan;
 
 /// The TPSS meta-GGA: exchange, over Slater, and correlation, over PBE's.
@@ -443,6 +443,10 @@ pub enum Functional {
     Tpss,
     /// r2SCAN exchange, libxc's `MGGA_X_R2SCAN`.
     R2scanX,
+    /// r2SCAN correlation, libxc's `MGGA_C_R2SCAN`.
+    R2scanC,
+    /// `r2scan,r2scan`: r2SCAN exchange plus r2SCAN correlation.
+    R2scan,
 }
 
 /// The point a meta-GGA is evaluated at, `None` below its least density (the
@@ -463,7 +467,12 @@ impl Functional {
     pub const fn needs_tau(self) -> bool {
         matches!(
             self,
-            Functional::TpssX | Functional::TpssC | Functional::Tpss | Functional::R2scanX
+            Functional::TpssX
+                | Functional::TpssC
+                | Functional::Tpss
+                | Functional::R2scanX
+                | Functional::R2scanC
+                | Functional::R2scan
         )
     }
 
@@ -486,6 +495,8 @@ impl Functional {
             Functional::TpssC => meta_gga(tpss::correlation),
             Functional::Tpss => meta_gga(tpss::exchange) + meta_gga(tpss::correlation),
             Functional::R2scanX => meta_gga(r2scan::exchange),
+            Functional::R2scanC => meta_gga(r2scan::correlation),
+            Functional::R2scan => meta_gga(r2scan::exchange) + meta_gga(r2scan::correlation),
             _ => {
                 let Xc { e, vrho, vsigma } = self.eval(rho, sigma);
                 let vtau = 0.0;
@@ -523,9 +534,12 @@ impl Functional {
                     + 0.19 * lda::vwn_rpa(rho)
                     + 0.81 * lyp::correlation(rho, sigma)
             }
-            Functional::TpssX | Functional::TpssC | Functional::Tpss | Functional::R2scanX => {
-                self.refuse_tau()
-            }
+            Functional::TpssX
+            | Functional::TpssC
+            | Functional::Tpss
+            | Functional::R2scanX
+            | Functional::R2scanC
+            | Functional::R2scan => self.refuse_tau(),
         }
     }
 
@@ -558,9 +572,12 @@ impl Functional {
                 (0.19, lda::vwn_rpa_d2(rho)),
                 (0.81, lyp::correlation_d2(rho, sigma)),
             ]),
-            Functional::TpssX | Functional::TpssC | Functional::Tpss | Functional::R2scanX => {
-                self.refuse_tau()
-            }
+            Functional::TpssX
+            | Functional::TpssC
+            | Functional::Tpss
+            | Functional::R2scanX
+            | Functional::R2scanC
+            | Functional::R2scan => self.refuse_tau(),
         }
     }
 
@@ -593,9 +610,12 @@ impl Functional {
                 (0.19, lda::vwn_rpa_d3(rho)),
                 (0.81, lyp::correlation_d3(rho, sigma)),
             ]),
-            Functional::TpssX | Functional::TpssC | Functional::Tpss | Functional::R2scanX => {
-                self.refuse_tau()
-            }
+            Functional::TpssX
+            | Functional::TpssC
+            | Functional::Tpss
+            | Functional::R2scanX
+            | Functional::R2scanC
+            | Functional::R2scan => self.refuse_tau(),
         }
     }
 
@@ -627,9 +647,12 @@ impl Functional {
                     + 0.19 * lda::vwn_rpa_spin(rho)
                     + 0.81 * lyp::correlation_spin(rho, sigma)
             }
-            Functional::TpssX | Functional::TpssC | Functional::Tpss | Functional::R2scanX => {
-                self.refuse_tau()
-            }
+            Functional::TpssX
+            | Functional::TpssC
+            | Functional::Tpss
+            | Functional::R2scanX
+            | Functional::R2scanC
+            | Functional::R2scan => self.refuse_tau(),
         }
     }
 
@@ -666,9 +689,12 @@ impl Functional {
                 (0.19, lda::vwn_rpa_spin_d2(rho)),
                 (0.81, lyp::correlation_spin_d2(rho, sigma)),
             ]),
-            Functional::TpssX | Functional::TpssC | Functional::Tpss | Functional::R2scanX => {
-                self.refuse_tau()
-            }
+            Functional::TpssX
+            | Functional::TpssC
+            | Functional::Tpss
+            | Functional::R2scanX
+            | Functional::R2scanC
+            | Functional::R2scan => self.refuse_tau(),
         }
     }
 
@@ -693,7 +719,9 @@ impl Functional {
             | Functional::TpssX
             | Functional::TpssC
             | Functional::Tpss
-            | Functional::R2scanX => 0.0,
+            | Functional::R2scanX
+            | Functional::R2scanC
+            | Functional::R2scan => 0.0,
         }
     }
 }
