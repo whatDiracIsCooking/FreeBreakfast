@@ -358,7 +358,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 
 /// `stack`, a column of `len` a coordinate, projected into the plane a
 /// parameter at a time under SC (`total::in_plane`), as is under PC.
-fn in_plane_stack(p: &Point, stack: &[f64], len: usize) -> Vec<f64> {
+pub(crate) fn in_plane_stack(p: &Point, stack: &[f64], len: usize) -> Vec<f64> {
     if p.contraction == Contraction::Pc {
         return stack.to_vec();
     }

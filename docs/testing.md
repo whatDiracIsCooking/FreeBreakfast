@@ -1675,6 +1675,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_n_parts_device.rs`: `pc_n_parts_are_the_thirds_e_corr_and_phi_less_k3`, `sc_n_parts_are_the_thirds_e_corr_and_phi_less_k3`; representatives `pc_product_terms_along_one_line_are_the_straight_third`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_n_share_device.rs`: `n_share_is_the_harnesss_b_n_sc_and_pc`; representatives `n_share_packs_the_products_rows`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_one_root_casscf_device.rs`: `the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_one_root_device.rs`: `the_one_root_bodys_total_is_the_assemblys_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_one_root_functional_device.rs`: `the_functional_side_is_the_assemblys_parts_sc_and_pc`; representatives `pc_product_terms_along_one_line_are_the_straight_third`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_point_device.rs`: `the_point_is_stationary_and_its_tangents_are_the_difference`; representatives `the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_product_terms_device.rs`: `pc_product_terms_are_the_straight_thirds`, `sc_product_terms_are_the_straight_thirds`, `pc_product_terms_over_two_lines_are_the_straight_thirds`; representatives `pc_product_terms_along_one_line_are_the_straight_third`.
