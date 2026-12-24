@@ -79,3 +79,7 @@ pub mod ks_kernel;
 /// a fixed density matrix times a direction, every grid-response term
 /// included.
 pub mod ks_hessian;
+
+/// The nuclear derivative of the exchange-correlation matrix at a fixed
+/// density matrix, with the grid's whole response.
+pub mod vxc_derivative;
