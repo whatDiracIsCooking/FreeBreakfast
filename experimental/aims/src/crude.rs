@@ -1,5 +1,5 @@
 //! A pair's elements from each TBF's own linear expansion of the electronic
-//! Hamiltonian (`experimental/aims/note.md` §1, the only note this module cites).
+//! Hamiltonian (`experimental/aims/note.md` §1 and §5, the only note this module cites).
 //!
 //! TBF i's electronic function is its adiabatic state frozen at its own
 //! centre, `φ_{I_i}(R_i)`, so no derivative coupling comes from the kinetic
@@ -31,6 +31,10 @@ pub struct Expansion<'a> {
     /// `(I, K, d_IK)` for every other state K, in any order, as
     /// [`crate::electronic::Point::couplings`] holds them.
     pub couplings: &'a [(usize, usize, Vec<f64>)],
+    /// `K`, row-major D × D: the curvature every state is taken to have,
+    /// `½ (r − R)ᵀ K (r − R)` beside the expansion on the row's own state
+    /// (§5), its symmetric part alone counting. `None`: the first order alone.
+    pub curvature: Option<&'a [f64]>,
 }
 
 /// One pair's elements, bra i and ket j (`note.md` §1).
@@ -60,6 +64,7 @@ impl<'a> Expansion<'a> {
                 .gradient(tbf.state())
                 .expect("a TBF holds its own gradient"),
             couplings: &point.couplings,
+            curvature: None,
         }
     }
 
@@ -78,9 +83,11 @@ impl<'a> Expansion<'a> {
     }
 
     /// `Σ_K ⟨χ_i|row_K|χ_j⟩ o_K`, `row_K(r)` this TBF's first-order
-    /// `⟨φ_I|Ĥ_el(r)|φ_K⟩`, `o` the other TBF's state on this one's states.
+    /// `⟨φ_I|Ĥ_el(r)|φ_K⟩` with the common curvature, `pair` the two
+    /// Gaussians', `o` the other TBF's state on this one's states.
     /// The energy comes in through I alone: the row is diagonal at the centre.
-    fn potential(&self, overlap: Complex64, position: &[Complex64], o: &[f64]) -> Complex64 {
+    fn potential(&self, pair: &Pair, position: &[Complex64], o: &[f64]) -> Complex64 {
+        let overlap = pair.overlap();
         let mut v = overlap * (self.energies[self.state] * o[self.state]);
         for (k, (x, r)) in position.iter().zip(&self.gaussian.centre).enumerate() {
             let mut slope = self.gradient[k] * o[self.state];
@@ -89,6 +96,9 @@ impl<'a> Expansion<'a> {
                 slope += gap * self.coupling(other)[k] * o[other];
             }
             v += (x - overlap * r) * slope;
+        }
+        if let Some(k) = self.curvature {
+            v += 0.5 * o[self.state] * pair.quadratic(&self.gaussian.centre, k);
         }
         v
     }
@@ -113,7 +123,8 @@ impl<'a> Expansion<'a> {
 ///
 /// # Panics
 ///
-/// If a length is not that of the coordinates or the states, or a TBF does not
+/// If a length is not that of the coordinates or the states (a curvature's,
+/// the coordinates' squared), or a TBF does not
 /// hold its coupling to one of the other states.
 pub fn elements(
     bra: Expansion<'_>,
@@ -129,7 +140,7 @@ pub fn elements(
     let (overlap, position) = (pair.overlap(), pair.position());
     let o = row[ket.state];
     let potential =
-        0.5 * (bra.potential(overlap, &position, column) + ket.potential(overlap, &position, row));
+        0.5 * (bra.potential(&pair, &position, column) + ket.potential(&pair, &position, row));
     // ⟨φ_I(R_i)|∂_t φ_J(R_j)⟩ = Σ_K O_IK d_KJ·Ṙ_j, and the ket holds d_JK = −d_KJ.
     let turning: f64 = ket
         .others()
@@ -157,10 +168,29 @@ mod tests {
     const MASSES: [f64; D] = [1.7, 40.0, 3.0, 12.0];
     type Mat = [[f64; N]; N];
 
-    /// `W(r) = W_0 + Σ_k r_k W_k`, each a random symmetric matrix.
+    /// `W(r) = W_0 + Σ_k r_k W_k`, each a random symmetric matrix, and
+    /// `½ rᵀ K_a r` on diabatic state a's diagonal, 0 as drawn.
     struct Linear {
         constant: Mat,
         slopes: [Mat; D],
+        curved: [Vec<f64>; N],
+    }
+
+    /// `K r`.
+    fn times(k: &[f64], r: &[f64]) -> Vec<f64> {
+        k.chunks(D)
+            .map(|row| row.iter().zip(r).map(|(k, x)| k * x).sum())
+            .collect()
+    }
+
+    /// A symmetric D × D matrix, its entries in ±1.
+    fn curvature(rng: &mut ChaCha8Rng) -> Vec<f64> {
+        let mut k = vec![0.0; D * D];
+        for (a, b) in (0..D).flat_map(|a| (0..=a).map(move |b| (a, b))) {
+            k[a * D + b] = rng.random_range(-1.0..1.0);
+            k[b * D + a] = k[a * D + b];
+        }
+        k
     }
 
     fn symmetric(rng: &mut ChaCha8Rng) -> Mat {
@@ -212,6 +242,8 @@ mod tests {
         /// The states, `[state][component]`, with their signs.
         states: Mat,
         motion: Motion,
+        /// The `K` its expansion is given.
+        curvature: Option<Vec<f64>>,
     }
 
     impl Linear {
@@ -219,6 +251,7 @@ mod tests {
             Linear {
                 constant: symmetric(rng),
                 slopes: std::array::from_fn(|_| symmetric(rng)),
+                curved: std::array::from_fn(|_| vec![0.0; D * D]),
             }
         }
 
@@ -226,6 +259,13 @@ mod tests {
         /// `like`'s positively.
         fn held(&self, gaussian: Gaussian, state: usize, like: &Mat, motion: Motion) -> Held {
             let mut w = self.constant;
+            let mut slopes = self.slopes;
+            for (a, k) in self.curved.iter().enumerate() {
+                for (i, g) in times(k, &gaussian.centre).into_iter().enumerate() {
+                    slopes[i][a][a] += g;
+                    w[a][a] += 0.5 * gaussian.centre[i] * g;
+                }
+            }
             for (r, slope) in gaussian.centre.iter().zip(&self.slopes) {
                 for a in 0..N {
                     (0..N).for_each(|b| w[a][b] += r * slope[a][b]);
@@ -238,7 +278,7 @@ mod tests {
                 }
             }
             let element = |a: usize, b: usize| {
-                self.slopes
+                slopes
                     .iter()
                     .map(move |m| bilinear(&states[a], m, &states[b]))
             };
@@ -256,6 +296,7 @@ mod tests {
                     .collect(),
                 states,
                 motion,
+                curvature: None,
             }
         }
 
@@ -288,12 +329,16 @@ mod tests {
                 g.momentum[k] += tau * t.motion.force[k];
             }
             g.phase += tau * t.motion.phase_rate;
-            self.held(g, t.state, &t.states, t.motion.clone())
+            Held {
+                curvature: t.curvature.clone(),
+                ..self.held(g, t.state, &t.states, t.motion.clone())
+            }
         }
 
         /// `S_ij` and `H_ij` integrated in the model's own basis, where the
         /// state's components are constants and a linear `W`'s integral is
-        /// its value at the complex centre: `Σ_ab u_a [T δ_ab + ⟨W_ab⟩] v_b`;
+        /// its value at the complex centre: `Σ_ab u_a [T δ_ab + ⟨W_ab⟩] v_b`,
+        /// a curved one's by [`Pair::quadratic`] about the origin;
         /// and the largest `|term|` of the sum for `H`.
         fn closed(&self, i: &Held, j: &Held) -> (Complex64, Complex64, f64) {
             let pair = Pair::new(&i.gaussian, &j.gaussian);
@@ -307,6 +352,7 @@ mod tests {
             for a in 0..N {
                 s += u[a] * v[a] * pair.overlap();
                 add(u[a] * v[a] * pair.kinetic(&MASSES));
+                add(0.5 * u[a] * v[a] * pair.quadratic(&[0.0; D], &self.curved[a]));
                 for b in 0..N {
                     add(u[a] * v[b] * self.constant[a][b] * pair.overlap());
                     for (x, m) in pair.position().iter().zip(&self.slopes) {
@@ -330,6 +376,7 @@ mod tests {
                 energies: &self.energies,
                 gradient: &self.gradient,
                 couplings: &self.couplings,
+                curvature: self.curvature.as_deref(),
             }
         }
 
@@ -400,6 +447,98 @@ mod tests {
         assert!(worst_s < 1e-12, "S off by {worst_s:e}");
         assert!(worst < 1e-12, "H off by {worst:e}");
         assert!(without > 0.1, "H without d is off by only {without:e}");
+    }
+
+    /// Seeded pairs on models curved by `K_a = K + spread ΔK_a`, `K` and each
+    /// `ΔK_a` full matrices, with `K`.
+    fn curved(seed: u64, spread: f64) -> impl Iterator<Item = (Linear, Held, Held, Vec<f64>)> {
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        (0..200).map(move |_| {
+            let mut model = Linear::draw(&mut rng);
+            let k = curvature(&mut rng);
+            for own in &mut model.curved {
+                let delta = curvature(&mut rng);
+                *own = k.iter().zip(&delta).map(|(k, d)| k + spread * d).collect();
+            }
+            let (i, j) = (model.tbf(&mut rng), model.tbf(&mut rng));
+            (model, i, j, k)
+        })
+    }
+
+    /// The pair with the curvature `k` given to both expansions.
+    fn given(i: &Held, j: &Held, k: &[f64]) -> Elements {
+        let [i, j] = [i, j].map(|t| Held {
+            curvature: Some(k.to_vec()),
+            ..t.clone()
+        });
+        i.with(&j)
+    }
+
+    /// Where every state has the curvature `K`, a full matrix, the elements
+    /// are the closed-form integrals within 1e-12 of the largest term
+    /// (#6235), whichever centre the row is about; without it they are not.
+    /// On the diagonal `H_ii` gains `½ Σ_k K_kk/4α_k`.
+    #[test]
+    fn exact_with_a_common_curvature() {
+        let (mut worst, mut without, mut diagonal) = (0.0_f64, 0.0_f64, 0.0_f64);
+        for (model, i, j, k) in curved(6235, 0.0) {
+            let (_, h, largest) = model.closed(&i, &j);
+            let e = given(&i, &j, &k);
+            assert_eq!((e.s, e.sdot), (i.with(&j).s, i.with(&j).sdot));
+            worst = worst.max((e.h - h).norm() / largest);
+            without = without.max((i.with(&j).h - h).norm() / largest);
+            let own: f64 = (0..D)
+                .map(|x| k[x * D + x] / (8.0 * i.gaussian.width[x]))
+                .sum();
+            let gain = given(&i, &i, &k).h - i.with(&i).h;
+            diagonal = diagonal.max((gain - own).norm());
+        }
+        println!("H {worst:e}, without K {without:e}, diagonal {diagonal:e}");
+        assert!(worst < 1e-12, "H off by {worst:e}");
+        assert!(without > 0.1, "H without K is off by only {without:e}");
+        // An energy of up to 30 is taken away.
+        assert!(
+            diagonal < 1e-14 * 30.0,
+            "the diagonal is off by {diagonal:e}"
+        );
+    }
+
+    /// `K = 0` is no `K`, to the bit (#6235).
+    #[test]
+    fn no_curvature_is_none_to_the_bit() {
+        for (_, i, j) in pairs(6235, 200) {
+            let bits = |e: Elements| [e.s, e.h, e.sdot].map(|x| [x.re.to_bits(), x.im.to_bits()]);
+            for ket in [&i, &j] {
+                let zero = given(&i, ket, &[0.0; D * D]);
+                assert_eq!(bits(zero), bits(i.with(ket)));
+            }
+        }
+    }
+
+    /// Not gated but for the first row: the error of `H_ij` where the states'
+    /// curvatures differ from the common one by `spread` times a matrix as
+    /// large, with that common part and without, over `|S^χ_ij|`.
+    #[test]
+    fn a_common_curvature_beside_the_states_own() {
+        println!("spread | median, max with K | median, max without");
+        for spread in [0.0, 0.1, 0.3, 1.0] {
+            let mut off = [vec![], vec![]];
+            for (model, i, j, k) in curved(6236, spread) {
+                let h = model.closed(&i, &j).1;
+                let chi = Pair::new(&i.gaussian, &j.gaussian).overlap().norm();
+                off[0].push((given(&i, &j, &k).h - h).norm() / chi);
+                off[1].push((i.with(&j).h - h).norm() / chi);
+            }
+            let [with, without] = off.map(|mut x| {
+                x.sort_by(f64::total_cmp);
+                (x[x.len() / 2], x[x.len() - 1])
+            });
+            println!(
+                "{spread} | {:.2e}, {:.2e} | {:.2e}, {:.2e}",
+                with.0, with.1, without.0, without.1
+            );
+            assert!(spread > 0.0 || with.0 < 1e-13, "{with:?}");
+        }
     }
 
     /// `H_ij = H_ji*` within 1e-14 of its largest term, and on the diagonal

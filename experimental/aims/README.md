@@ -453,6 +453,23 @@ t = 800 at Δt = 2, every state's sign random at each call (2026-12-24):
 
 Rerun with `cargo test --release --locked --lib -- --nocapture crude`.
 
+`Basis::with_curvature(K)` (#6235, `note.md` section 5) adds a curvature `K`
+common to every state, row-major D x D, which a checkpoint carries with the
+basis. The elements are then exact on a model with one `K` for all states, to
+3.1e-15 of the largest term. Where state a curves by `K + s ΔK_a`, every
+entry of `K` and `ΔK_a` drawn within 1, the error of `H_ij` over `|S^χ_ij|`
+on 200 seeded pairs (three states, four coordinates, centres within 1 bohr,
+widths 0.5 to 4; 2026-12-24):
+
+| s | median, with `K` | largest, with `K` | median, without | largest, without |
+|---|---|---|---|---|
+| 0 | 3.7e-16 | 2.9e-15 | 1.1e-1 | 1.4 |
+| 0.1 | 1.3e-2 | 1.2e-1 | 1.1e-1 | 1.5 |
+| 0.3 | 4.0e-2 | 3.5e-1 | 1.2e-1 | 1.4 |
+| 1 | 1.3e-1 | 1.1 | 1.8e-1 | 1.5 |
+
+Rerun with `cargo test --release --locked --lib -- --nocapture common_curvature`.
+
 ## What the amplitude step costs (`cone --substeps n`, #5427)
 
 `cargo run --release --locked --bin cone -- --substeps n` runs, in place
