@@ -257,7 +257,7 @@ impl Table for Nevpt2Table {
                 space.n_core
             ));
         }
-        self.cubic(config, dims)
+        self.cubic(config)
     }
 }
 
@@ -267,13 +267,12 @@ impl Nevpt2Table {
     /// reference; `frozen_core` other than `false` or 0; a state average
     /// without `quasi_degenerate`; a `root` other than 0 without it; the
     /// uniform perturbers; then the CASSCF cubic's refusals of `root`
-    /// (`casscf::cubic::sum`'s `refused`). Past them an open shell,
-    /// `Unsupported` at `[molecule]`'s spin line in the one shape of
-    /// `docs/derivatives.md`, "The refusal", and a QD state's cubic
+    /// (`casscf::cubic::sum`'s `refused`). Past them a QD state's cubic
     /// `Unsupported` at `[cubic]`'s line, not built; one root's SC or PC
-    /// cubic passes.
+    /// cubic passes, an open shell's too (`docs/casscf_cubic.md`, "Closed
+    /// and open shells").
     /// Without `[cubic]`, nothing.
-    fn cubic(&self, config: &Config, dims: &Dims) -> Result<()> {
+    fn cubic(&self, config: &Config) -> Result<()> {
         if !config.written::<Cubic<Scf>>() {
             return Ok(());
         }
@@ -318,13 +317,6 @@ impl Nevpt2Table {
             );
         }
         refused(table, config, at)?;
-        if dims.n_alpha != dims.n_beta {
-            return Err(Error::unsupported(format!(
-                "{}: [cubic]: nevpt2 at multiplicity = {} has no third derivative \
-                 (implemented by: nevpt2 at multiplicity = 1)",
-                config.molecule.at, config.molecule.multiplicity
-            )));
-        }
         match self.quasi_degenerate {
             false => Ok(()),
             true => Err(Error::unsupported(format!(

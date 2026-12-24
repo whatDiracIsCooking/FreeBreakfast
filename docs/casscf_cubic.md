@@ -28,7 +28,7 @@ has a row in [`rules/mcscf.md`](rules/mcscf.md), "The CASSCF cubic".
 | Equal-weight pairs | Eqs. elim and bphi; `2 Σ_s φ^z_Is ℍ^xy_Is` evaluated as E_xy and its response terms at the one density `2 Σ_s φ^z_Is d_Is` | The pair is no parameter of F; putting φ^x into the generator gives the same total with another split (notes, section rot) and would change every operator's CI rows |
 | Dynamic weights | Eqs. dw and bdw; z^x by the gradient's Woodbury step on Jᵀ; every piece linear in a root's densities at the mix v = e_I + u | As the gradient and the Hessian run their dynamic pieces ([`casscf_hessian.md`](casscf_hessian.md), "Dynamic weights") |
 | The target and the steps | `Cubic<Casscf>`; steps `df_cubic` (`DfCubic<Casscf>`, k = 3), `casscf_cubic_response` (z^x and k = 2, 1, 0) and `cubic` (the sum, the symmetrization, the sum rule and the normal modes of `fb_recipes::harmonic::cubic`) | One step a placement and a kind of pass, as the DF-RHF cubic's ("Steps") |
-| Refused | As the CASSCF Hessian refuses: a multiplicity above 1, `[rasscf]`, a degenerate pair, a mixing rate past its bound, two converged dynamic weights that agree, a basis past `EriManager::cubic_reach` | The Hessian's refusals stand ("Config"); the gap enters squared, and "The pair bound" derives the cubic's |
+| Refused | As the CASSCF Hessian refuses: a multiplicity above 1 beside `[casscf]` alone, `[rasscf]`, a degenerate pair, a mixing rate past its bound, two converged dynamic weights that agree, a basis past `EriManager::cubic_reach` | The Hessian's refusals stand ("Config"); the gap enters squared, and "The pair bound" derives the cubic's |
 | The response tolerance | The cubic's steps request a ceiling of 1e-10 on `[casscf] response_tolerance`; the device bars carry the solves' first-order term | The odd order is first order in the residuals ("The residuals") |
 | The references | The per-term fixtures of a dense prototype (`tools/emit/casscf_cubic_prototype.py`, #4733), and directional Richardson differences of this tree's analytic CASSCF Hessian (`tools/emit/casscf_cubic_reference.py`, #4729), generated and committed, never recomputed | PySCF has no analytic cubic; the analytic Hessian is held to PySCF's ([`casscf_hessian.md`](casscf_hessian.md), "The bars"), and the policy of the derivative tests ([`testing.md`](testing.md), "Finite-difference references are generated, not recomputed") |
 
@@ -241,8 +241,12 @@ No equation names a spin: ℰ reads the roots through the spin-summed γ and
 Γ. Every CI vector of the path is a combination of the roots and the
 responses under Ω, all of spin S; z^x's solve carries the Hessian's
 operator, the spin penalty where it has one. The cubic adds no
-spin-dependent term (notes, section spin); a multiplicity above 1 is
-refused as the Hessian refuses it, until the Hessian takes one.
+spin-dependent term (notes, section spin). Every piece the chain reads
+runs over the spin-summed RDMs of one (N_α, N_β) sector, so beside
+`[nevpt2]` the cubic takes an open shell, as the NEVPT2 Hessian does
+([`nevpt2_cubic.md`](nevpt2_cubic.md), "Open shells"); beside `[casscf]`
+alone a multiplicity above 1 is refused as the CASSCF Hessian refuses it,
+until that Hessian takes one.
 
 ### The residuals
 
@@ -330,7 +334,8 @@ request of `casscf_hessian_response` its λ^x and of `df_hessian` its
 first-order stacks, and the ceiling on `[casscf] response_tolerance`
 ("The residuals"). Refused in the one shape
 ([`derivatives.md`](derivatives.md), "The refusal"), each naming what it
-found: a multiplicity above 1 and a basis past
+found: a multiplicity above 1 beside every method but `[nevpt2]` and a
+basis past
 `EriManager::cubic_reach` (`Unsupported`); `[rasscf]`, a method with no
 third derivative (`InvalidConfig`); an eliminated pair under 1e-8
 hartree apart, a mixing rate above 1 per bohr ("The pair bound"), two

@@ -97,9 +97,10 @@ impl Step<MainBus> for DfCubic<Casscf> {
     /// staging; the manager's lock and every GPU's.
     ///
     /// # Errors
-    /// `Unsupported` beside `[eri] mode = "conventional"`, first; for a
-    /// multiplicity above 1 and
-    /// for a basis past the cubic or the derivative kernels
+    /// `Unsupported` beside `[eri] mode = "conventional"`, first; beside
+    /// every method but `[nevpt2]` for a multiplicity above 1
+    /// (`docs/casscf_cubic.md`, "Closed and open shells"); for a basis past
+    /// the cubic or the derivative kernels
     /// ([`EriManager::cubic_reach`], [`EriManager::derivatives_reach`]);
     /// beside `[nevpt2]` over two or more roots, a QD state's k = 3 not
     /// built. `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
@@ -107,7 +108,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
         shared.config.refuse_conventional(Self::NAME)?;
         aux_basis::<Self>(shared)?;
         let dims = &shared.dims;
-        if dims.n_alpha != dims.n_beta {
+        if dims.n_alpha != dims.n_beta && !shared.config.written::<crate::Nevpt2Step>() {
             return Err(Error::unsupported(format!(
                 "the {} step takes a singlet CASSCF, not {} alpha and {} beta electrons",
                 Self::NAME,

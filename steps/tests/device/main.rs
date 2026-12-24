@@ -91,6 +91,7 @@ mod nevpt2_device;
 mod nevpt2_dw_hessian_device;
 mod nevpt2_gradient_device;
 mod nevpt2_hessian_device;
+mod nevpt2_open_shell_cubic_device;
 mod nevpt2_open_shell_hessian_device;
 mod nevpt2_pc_qd_floor_device;
 mod nevpt2_qd_device;

@@ -1,0 +1,256 @@
+//! `cubic` beside `[nevpt2]` at an open shell on a card (tier 4,
+//! `docs/nevpt2_cubic.md`, "Open shells", "The bars"): the SC- and
+//! PC-NEVPT2 cubics of one doublet root, the chain from the config, at
+//! `fb-mcscf`'s cubic harness's doublet point (`point::DOUBLET`), the skew
+//! water cation in STO-3G / cc-pVDZ-JKFIT, CAS(5,4), one root, run from
+//! `directional.json`'s `doublet_<sc|pc>` config, the reference's own.
+//!
+//! - **The state is the reference's**: `cubic.json`'s E_CASSCF within
+//!   1e-8 hartree of the reference's `e_casscf` (both converged to
+//!   `conv_tol = 1e-12`).
+//! - **Check (a)**: the cubic's total against `doublet_total_<sc|pc>.npy`'s
+//!   aᵀ R(v) b along `doublet_total.json`'s directions of the contraction,
+//!   every pair it lists and its v, within twice the reference's error bar
+//!   plus S, under PC plus the record's ε / kept, as
+//!   `nevpt2_cubic_device.rs`' check (a) at the closed shell: SC's along
+//!   the cation's six in-plane coordinates (the harness's SC directions
+//!   and v in the plane), PC's over the nine Cartesians at `[hessian]
+//!   pc_floor`'s 1e-10, where the Schur lift does not fire on the spin-null
+//!   modes. The total is exactly symmetric and `cubic.json`'s
+//!   `response_residual` under `[casscf] response_tolerance`.
+//!
+//! The plan's budget holds at its peak: the ledger's own check, on every
+//! run.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own configs and host checks, outside any step's body"
+)]
+
+use crate::common;
+
+use std::marker::PhantomData;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::Bus;
+use fb_steps::{Casscf, CasscfStep, Config, Cubic};
+use serde_json::Value;
+
+/// `fb-mcscf`'s cubic harness data, `dir`'s file `file`.
+fn harness(dir: &str, file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../mcscf/gpu/tests/data")
+        .join(dir)
+        .join(file)
+}
+
+fn json(path: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The directional reference's case `doublet_<contraction>`.
+fn case(contraction: &str) -> Value {
+    let doc = json(&harness("nevpt2_cubic", "directional.json"));
+    doc["cases"][format!("doublet_{contraction}")].clone()
+}
+
+/// The cation's atoms, Angstrom, from the case's xyz.
+fn atoms(case: &Value) -> Vec<[f64; 3]> {
+    (case["xyz"].as_str().unwrap().lines().skip(2))
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let v: Vec<f64> = (l.split_whitespace().skip(1))
+                .map(|t| t.parse().unwrap())
+                .collect();
+            [v[0], v[1], v[2]]
+        })
+        .collect()
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn unit(a: [f64; 3]) -> [f64; 3] {
+    let norm = a.iter().map(|v| v * v).sum::<f64>().sqrt();
+    a.map(|v| v / norm)
+}
+
+/// The cation's in-plane rows, two orthonormal directions an atom.
+fn plane(at: &[[f64; 3]]) -> Vec<Vec<f64>> {
+    let e1 = unit(sub(at[1], at[0]));
+    let normal = unit(cross(e1, sub(at[2], at[0])));
+    let e2 = unit(cross(normal, e1));
+    let mut rows = Vec::new();
+    for atom in 0..at.len() {
+        for e in [e1, e2] {
+            let mut row = vec![0.0; 3 * at.len()];
+            row[3 * atom..3 * atom + 3].copy_from_slice(&e);
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+/// The case's config with `molecule.xyz` beside it, the cubic's tables
+/// after it: SC along the in-plane rows, PC over the Cartesians.
+// FULL CHAIN: no run directory holds the doublet point's ROHF and CASSCF;
+// the reference's own config is the chain it was made from.
+fn config(case: &Value, contraction: &str) -> Config {
+    let dir = common::fresh_output(&format!("nevpt2_open_shell_cubic_{contraction}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("molecule.xyz"), case["xyz"].as_str().unwrap()).unwrap();
+    let mut text = case["config"]
+        .as_str()
+        .unwrap()
+        .replace("output = \"fbf_output\"\n", "");
+    if contraction == "sc" {
+        let each: Vec<String> = (plane(&atoms(case)).iter())
+            .map(|r| {
+                let values: Vec<String> = r.iter().map(|v| format!("{v:?}")).collect();
+                format!("[{}]", values.join(", "))
+            })
+            .collect();
+        text += &format!("[hessian]\ncoordinates = [{}]\n", each.join(", "));
+    }
+    text += "[cubic]\nterms = true\n";
+    let mut config = Config::parse(&text, &dir).unwrap();
+    config.output = Some(dir.join("out"));
+    config
+}
+
+/// Σ_ABC a_A b_B c_C t_ABC.
+fn along_cube(t: &[f64], (a, b, c): (&[f64], &[f64], &[f64])) -> f64 {
+    let n = a.len();
+    let mut sum = 0.0;
+    for (i, x) in a.iter().enumerate() {
+        for (j, y) in b.iter().enumerate() {
+            for (k, z) in c.iter().enumerate() {
+                sum += x * y * z * t[(i * n + j) * n + k];
+            }
+        }
+    }
+    sum
+}
+
+/// The state and check (a) (the module's doc), SC's then PC's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_doublets_sc_and_pc_cubics_are_their_directional_totals() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    for contraction in ["sc", "pc"] {
+        check_a(contraction);
+    }
+}
+
+/// The state and check (a) under `contraction`, `doublet_total.json`'s
+/// record of that tag.
+fn check_a(contraction: &str) {
+    let case = case(contraction);
+    let config = config(&case, contraction);
+    let start = Instant::now();
+    let x = 3 * atoms(&case).len();
+    let tau = config.options::<CasscfStep>().response_tolerance;
+    let run = fb_steps::run(config, Backing::Real).expect("the chain runs");
+    let seconds = start.elapsed().as_secs_f64();
+    let out = run.plan.output(Cubic::<Casscf>(PhantomData));
+    let total = out.total();
+    for i in 0..x {
+        for j in 0..x {
+            for k in 0..x {
+                let (a, b) = (total[(i * x + j) * x + k], total[(j * x + k) * x + i]);
+                assert_eq!(a.to_bits(), b.to_bits(), "({i}, {j}, {k}) symmetric");
+            }
+        }
+    }
+    println!(
+        "{contraction}: the chain {seconds:.1} s; asymmetry {:.3e}, sum rule {:.3e}",
+        out.asymmetry(),
+        out.sum_rule()
+    );
+    let dir = run.plan.bus().shared().config.output.clone().unwrap();
+    let text = std::fs::read_to_string(dir.join("cubic.json")).unwrap();
+    let written: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(written["contraction"], contraction, "{text}");
+    let (energy, want) = (
+        written["e_casscf"].as_f64().expect("E_CASSCF"),
+        case["e_casscf"].as_f64().unwrap(),
+    );
+    println!("E_CASSCF {energy:.12} against the reference's {want:.12}");
+    assert!(
+        (energy - want).abs() <= 1e-8,
+        "the chain's CASSCF {energy} is not the reference's {want}"
+    );
+    if contraction == "pc" {
+        assert_eq!(written["pc_floor"].as_f64(), Some(1e-10), "{text}");
+        println!(
+            "kept {}, lift_step {}",
+            written["kept"], written["lift_step"]
+        );
+    }
+    let residual = written["response_residual"].as_f64().unwrap();
+    println!(
+        "response residual {residual:.3e}, its estimate S {:.3e}",
+        written["residual_estimate"].as_f64().unwrap()
+    );
+    assert!(
+        residual <= tau,
+        "the response residual {residual:e} past τ = {tau:e}"
+    );
+
+    let record = json(&harness("nevpt2_cubic_point", "doublet_total.json"));
+    let at = &record["record"][contraction];
+    let vector = |v: &Value| -> Vec<f64> {
+        (v.as_array().unwrap().iter())
+            .map(|e| e.as_f64().unwrap())
+            .collect()
+    };
+    let dirs: Vec<Vec<f64>> = (at["directions"].as_array().unwrap().iter())
+        .map(vector)
+        .collect();
+    let v = vector(&at["v"]);
+    let (s, kept) = (at["s"].as_f64().unwrap(), at["kept"].as_f64().unwrap());
+    let file = harness(
+        "nevpt2_cubic_point",
+        &format!("doublet_total_{contraction}.npy"),
+    );
+    let shape = fb_io::npy::read_npy_shape(&file).unwrap();
+    let mut reference = vec![0.0; shape.iter().product()];
+    fb_io::npy::read_npy_c_into(&file, &shape, &mut reference).unwrap();
+    let width = shape[1];
+    let pairs = record["record"]["layout"]["pairs"].as_array().unwrap();
+    for (row, pair) in pairs.iter().enumerate() {
+        let (i, j) = (
+            pair[0].as_u64().unwrap() as usize,
+            pair[1].as_u64().unwrap() as usize,
+        );
+        let value = along_cube(total, (&dirs[i], &dirs[j], &v));
+        let (want, bar) = (reference[row * width + 6], reference[row * width + 7]);
+        let (miss, allowance) = ((value - want).abs(), 2.0 * bar + s + kept);
+        println!(
+            "({i}, {j}): {value:+.10e} against {want:+.10e} ± {bar:.2e}, miss {miss:.3e}, \
+             {:.3} of the allowance {allowance:.3e} (S {s:.2e}, kept {kept:.2e})",
+            miss / allowance
+        );
+        assert!(
+            miss <= allowance,
+            "({i}, {j}): the cubic {value:e} against the reference {want:e}, off {miss:e}, past \
+             {allowance:e}"
+        );
+    }
+}
