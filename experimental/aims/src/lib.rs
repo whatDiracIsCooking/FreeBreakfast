@@ -5,6 +5,7 @@
 //! [`model`], and [`lvc::LvcSurrogate`] over its linear-vibronic model of N states. The working equations are in `experimental/dynamics/note.md`.
 
 pub mod basis;
+pub mod boys;
 pub mod checkpoint;
 pub mod crude;
 pub mod electronic;

@@ -1052,3 +1052,44 @@ run's `Elements`; each amplitude substep reads `ε` at its own midpoint
 - **A state followed through an exchange** (`Settings::flip`) keeps the pulse's
   region and its one child, by the new label.
 - **Mode `Crude`** under a field is refused, `basis::Error::CrudePotential`.
+
+## Boys diabats (`boys`, #6844)
+
+The orthogonal `U` that maximises `Σ_k Σ_A (UᵀO_kU)_AA²` over a stack of
+symmetric matrices, a property's components among the states: for the dipole,
+Boys' diabats. No mode of the engine uses it; it measures whether the rate at
+which `U` turns is a coupling a run could take.
+
+- **`boys::maximize(stack)`**: Jacobi sweeps from `U = 1`, each pair turned by its
+  closed-form angle, until a sweep turns none by 1e-12. Two states are one
+  rotation. Of 400 seeded stacks of 2 to 5 states half converge in ten sweeps or
+  fewer and the slowest in 132, where the functional is almost flat along one
+  rotation. It is each pair's maximum, not proved the highest of all.
+- **`Diabats::following(previous, overlap)`**: the order and signs of the last
+  point's diabats, by their overlap through the state overlap `S`, returned with
+  the smallest matched one. The stack goes in with the signs `S` has.
+- **Two rates**, both read by `basis::npi`, the reading mode `Overlap` gives `S`:
+  - `boys::turn` is `U(t) U(t + dt)ᵀ`, how the adiabats turn on the diabats: the
+    rate to set beside `d_IJ · v`.
+  - `boys::between` is `U(t)ᵀ S U(t + dt)`: the derivative coupling the diabats keep
+    between them. For two states the two add up to `npi` of `S`, so it is what the
+    first lacks. It is zero for exact diabats, and `turn` alone then is the coupling.
+
+Checked (`cargo test --release --locked --lib boys`, 7 tests):
+
+| Check | Bar | Measured |
+|---|---|---|
+| Every pair's angle after convergence, 400 seeded stacks of 2 to 5 states and 1 to 4 matrices | 1e-10 | 6.6e-13 |
+| The largest fall of the functional over a sweep, of its value | 1e-14 (rounding) | 6.6e-16 |
+| Two states against the closed form taken by square roots, 200 stacks | 1e-12 | 3.9e-16 |
+| `U0` back from `U0ᵀ D_k U0`, 200 stacks of 3 | 1e-10 | 1.5e-15 |
+| The rate against `d_01 · v` at the step's middle, a straight passage 0.5 bohr from the cone's intersection at 0.01 bohr/a.u., dt = 4, 2, 1 | `dt² (v/b)³ / 24` = 5.333e-6, 1.333e-6, 3.333e-7 | 5.277e-6, 1.330e-6, 3.331e-7 |
+
+The last bar is the difference's own error: a step's mean of
+`ω = ½ (v/b) / (1 + (vt/b)²)` is off its middle value by at most
+`dt² max|ω̈| / 24`. A property whose axes turn by `β` against the model's diabats
+gives a rate off by `β̇`: at `β = 0.05 tanh x` the two integrals differ by 0.0999,
+`β`'s whole change.
+
+Along a molecule's passage: `experimental/aims-pyscf/README.md`, "Boys diabats
+along a passage".

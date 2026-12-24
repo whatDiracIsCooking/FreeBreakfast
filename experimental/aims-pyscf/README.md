@@ -40,6 +40,7 @@ backend", below).
 | `ensemble` | `average`: an ensemble's populations per point, mean and standard error ("The `aims` binary") |
 | `analysis` | `report`: internal coordinates by state, the spawns' places and the lifetime, from the output files ("Analysis") |
 | `spectrum` | `Pyscf::dipoles`, `dipoles_following` and `transition_dipoles` ("The dipole matrices"), `vertical` (a geometry's excitation energies and oscillator strengths), `band` and `report` ("Spectrum") |
+| `src/bin/diabats.rs` | How fast the Boys diabats turn along a TBF beside the seam, against `d · v` and the step overlap ("Boys diabats along a passage") |
 | `src/bin/aims.rs`, `examples/` | `aims run`, `aims ensemble`, `aims average`, `aims analyze`, `aims spectrum`; the ethylene config and its S0 Hessian ("The `aims` binary") |
 
 Calls are made one at a time: `evaluate` holds a process-wide mutex across
@@ -2021,6 +2022,119 @@ and displaced up to 0.05 bohr (seed 6834):
 | A point with one CI vector negated, following the point (each state in turn) | 1e-12 | 0; without the signs, 2.2 to 3.3 |
 | The molecule moved by (10, −7, 3) bohr and solved again cold | 1e-9 | 1.8e-13 |
 
+## Boys diabats along a passage (`cargo run --release --locked --bin diabats`, #6844)
+
+The question: is the rate at which the diabats of `fb_aims::boys` turn, taken
+from the dipole matrices alone, the coupling a spawning run needs? **Between S0
+and S1 on this passage it is, to 0.2 % where the coupling peaks, but it is no
+better than the step overlap, which the same run has already.** Off the peak its
+error is the diabats', not the step's: it stays when dt is halved, where the
+overlap's falls fourfold.
+
+`diabats run` is one TBF on S1 from "Spawning on ethylene"'s start, taken back
+15 a.u. first (to where the gap is widest between two approaches) and run to
+120 a.u. It stores per point the dipole matrices, the state overlap with the last
+point and `d · v`, all in the TBF's signs; `diabats report` reads the file and
+calls no PySCF. Three rates of one meaning, `⟨φ_0|φ̇_1⟩`, each a step's mean:
+
+- **`d · v`**: the coupling vector along the velocity, through the four points
+  about the step by a cubic.
+- **`overlap`**: the norm-preserving interpolation of the state overlap `S`, mode
+  `Overlap`'s.
+- **`Boys`**: the same interpolation of `U(t) U(t + dt)ᵀ`; `S` only gives the
+  diabats their order and signs.
+
+Every fourth step at dt = 2.5, in 1/a.u. of time, `|Δμ|` the distance of the two
+diabats' dipoles in a.u.:
+
+| t | Gap, eV | `d · v` | overlap | Boys | overlap − `d · v` | Boys − `d · v` | `\|Δμ\|` |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| −11.2 | 0.2117 | −5.577e-3 | −5.582e-3 | −5.417e-3 | −5.0e-6 | 1.6e-4 | 1.851 |
+| −1.2 | 0.2001 | −6.254e-3 | −6.260e-3 | −6.089e-3 | −5.8e-6 | 1.7e-4 | 1.863 |
+| 8.8 | 0.1745 | −8.168e-3 | −8.177e-3 | −8.011e-3 | −8.6e-6 | 1.6e-4 | 1.881 |
+| 18.8 | 0.1366 | −1.322e-2 | −1.324e-2 | −1.309e-2 | −1.8e-5 | 1.3e-4 | 1.907 |
+| 28.8 | 0.0923 | −2.906e-2 | −2.910e-2 | −2.899e-2 | −3.7e-5 | 7.3e-5 | 1.937 |
+| 38.8 | 0.0669 | −5.765e-2 | −5.783e-2 | −5.778e-2 | −1.8e-4 | −1.3e-4 | 1.971 |
+| 48.8 | 0.0995 | −2.831e-2 | −2.834e-2 | −2.834e-2 | −3.0e-5 | −3.4e-5 | 2.006 |
+| 58.8 | 0.1608 | −1.148e-2 | −1.149e-2 | −1.152e-2 | −1.2e-5 | −3.7e-5 | 2.040 |
+| 68.8 | 0.2269 | −5.812e-3 | −5.816e-3 | −5.848e-3 | −4.0e-6 | −3.6e-5 | 2.073 |
+| 78.8 | 0.2922 | −3.341e-3 | −3.342e-3 | −3.375e-3 | −1.7e-6 | −3.4e-5 | 2.102 |
+| 88.8 | 0.3551 | −2.027e-3 | −2.028e-3 | −2.058e-3 | −7.9e-7 | −3.1e-5 | 2.130 |
+| 98.8 | 0.4155 | −1.234e-3 | −1.234e-3 | −1.262e-3 | −4.0e-7 | −2.8e-5 | 2.154 |
+| 108.8 | 0.4733 | −7.147e-4 | −7.149e-4 | −7.393e-4 | −2.0e-7 | −2.5e-5 | 2.176 |
+| 118.8 | 0.5286 | −3.590e-4 | −3.585e-4 | −3.800e-4 | 4.5e-7 | −2.1e-5 | 2.194 |
+
+The passage as a whole, t = −15 to 120 a.u.:
+
+| Run | Rate | Peak at | Height | Integral | Farthest from `d · v` |
+|---|---|---:|---:|---:|---:|
+| SA-2, dt = 5 | `d · v` | 37.5 | −5.481e-2 | −1.7100 | |
+| | overlap | 37.5 | −5.592e-2 | −1.7194 | 1.12e-3 |
+| | Boys | 37.5 | −5.587e-2 | −1.7134 | 1.06e-3 |
+| SA-2, dt = 2.5 | `d · v` | 38.8 | −5.765e-2 | −1.7167 | |
+| | overlap | 38.8 | −5.783e-2 | −1.7190 | 1.82e-4 |
+| | Boys | 38.8 | −5.778e-2 | −1.7131 | 1.65e-4 |
+| SA-3, dt = 5, states 0, 1 | `d · v` | 47.5 | −5.972e-2 | −1.6921 | |
+| | overlap | 47.5 | −6.149e-2 | −1.7016 | 1.77e-3 |
+| | Boys | 47.5 | −6.143e-2 | −1.6961 | 1.70e-3 |
+| SA-3, dt = 5, states 0, 2 | `d · v` | 77.5 | 2.139e-4 | 0.0074 | |
+| | overlap | 72.5 | 2.149e-4 | 0.0074 | 5.95e-6 |
+| | Boys | 72.5 | 2.193e-4 | 0.0076 | 4.92e-5 |
+| SA-3, dt = 5, states 1, 2 | `d · v` | −2.5 | −4.312e-4 | −0.0146 | |
+| | overlap | −2.5 | −4.322e-4 | −0.0147 | 5.55e-6 |
+| | Boys | −2.5 | −3.391e-4 | −0.0089 | 9.54e-5 |
+
+- **Where the three agree: over the peak.** From t = 33 to 47, six steps of 2.5 and
+  43 % of the whole turn, both rates are within 0.4 % of `d · v`, the Boys rate the
+  nearer, and all three peak in the same step. The largest differences at dt = 5,
+  1.1e-3 at the peak, are the step's: both rates have them alike, and they fall
+  sixfold at dt = 2.5.
+- **Where Boys departs by more than the overlap: everywhere else**, 48 of 54 steps
+  at dt = 2.5 and 23 of 27 at dt = 5. Before the peak it is up to 1.7e-4 short (2.9 %
+  of a rate of 5.6e-3, where the overlap is 0.1 % off), and past it 2e-5 to 4e-5
+  over, which is 6 % of the last rate, 3.6e-4. Neither changes with dt. This
+  is the derivative coupling the diabats keep between themselves; it changes sign
+  at t ≈ 48, so the integral, 0.006 rad from the overlap's of 1.719, shows
+  little of it.
+- **For spawning** the diabats' part of the error is a sixth of `Λ_spawn` = 1e-3 at
+  most. The region peaks in the same step by all three rates, and ends in the same
+  one (they fall under `Λ_spawn` at t = 102.5); its start is before this run's.
+- **The third state is another matter.** SA-3 gives the pair 0, 1 as well as SA-2
+  does. The couplings to S2, 5 eV up, are at most 4.3e-4, near the size of the
+  diabats' own, and there the Boys rate is wrong: its integral for the pair 1, 2 is 39 %
+  short, and for 0, 2 it changes sign a step early. They are under `Λ_spawn`, so
+  no spawn turns on them here.
+- **What it does not show.** One TBF on one side of one seam, with the two diabats'
+  dipoles 1.8 to 2.2 a.u. apart: the property separates them well. Where two
+  states' dipoles are alike the functional is flat and its rotation arbitrary, and
+  no such pair was run. Nor does the rate save a CASSCF: it replaces the overlap or
+  the coupling kernel, not the point.
+- **The frame moves `d · v` by as much.** With orbitals that follow the nuclei and
+  turn with the molecule (`--frame follow`, dt = 5, the coupling mode `Crude`
+  stores) the vector is up to 1.3e-4 smaller before the peak and 7e-5 to 9e-5
+  after, and the Boys rate, which has no frame, is the same: it is then at most
+  2.7e-5 short before the peak, where the overlap is as near, and 9e-5 to 1.9e-4 over
+  from t = 52 on. The integrals are −1.6970 (`d · v`), −1.7063 (overlap) and
+  −1.7134 (Boys). It is still the farther in 18 of 27 steps.
+
+Every step's matched diabat overlap is above 0.9996 (0.9999 at dt = 2.5), and no
+call was retried cold. The runs, 2 PySCF threads with other work on the 4 cores,
+so the seconds are no timing: 28 points in 165 s, 55 in 236 s, `--frame follow`'s
+28 in 114 s, SA-3's 28, with three couplings each, in 385 s.
+
+```bash
+cargo run --release --locked --bin diabats -- run --out sa2.txt --dt 2.5   # and 5, the default
+cargo run --release --locked --bin diabats -- run --out sa3.txt --states 3
+cargo run --release --locked --bin diabats -- run --out follow.txt --frame follow
+cargo run --release --locked --bin diabats -- report sa2.txt sa3.txt follow.txt
+```
+
+**Checked:** `cargo test --release --locked --lib boys_diabats` (PySCF: ethylene
+beside the seam turned in space, moved, solved again and one CI vector negated
+has the same functional to 1e-10 of itself and the same `U` to 6.5e-10, against
+bars of 1e-8), and `cargo test --release --locked --bin diabats` (no PySCF: a stored
+run reads back to the bit, and a model passage's rates).
+
 ## Build and run
 
 The toolchain is `~/.cargo` from rustup, or the image's `/opt/rust`.
@@ -2041,6 +2155,7 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin probe
 cargo run --release --locked --bin follow
 cargo run --release --locked --bin trajectory -- --steps 200
+cargo run --release --locked --bin diabats -- run --out sa2.txt
 cargo run --release --locked --bin spawn -- --time 150 --out spawn-run
 cargo run --release --locked --bin aims -- ensemble examples/ethylene.toml --samples 10 --jobs 2
 cargo run --release --locked --bin aims -- average examples/ethylene-runs
