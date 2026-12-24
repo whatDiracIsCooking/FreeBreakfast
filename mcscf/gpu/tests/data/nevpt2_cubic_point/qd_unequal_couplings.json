@@ -1,0 +1,647 @@
+{
+  "guard": {
+    "energies": [
+      -113.9013525785027,
+      -113.75250669662115,
+      -113.45015386447494
+    ],
+    "h_eff_pc": [
+      -114.19507077461915,
+      -0.000019659353482795822,
+      -0.027302524195040454,
+      -0.000019659353482795822,
+      -114.04173420099983,
+      0.00017878967670408345,
+      -0.027302524195040454,
+      0.00017878967670408345,
+      -113.8503923920722
+    ],
+    "h_eff_sc": [
+      -114.19448091214988,
+      -0.000028902792271510077,
+      -0.01977700351353976,
+      -0.000028902792271510077,
+      -114.04081712883465,
+      0.00013907391841216197,
+      -0.01977700351353976,
+      0.00013907391841216197,
+      -113.83608427107231
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_unequal_couplings_first_pc.npy": "f330f75fc7f8cbb219405dd5e254032a9f93ffdae01ca6fac51565463b6b2c79",
+    "tests/data/nevpt2_cubic_point/qd_unequal_couplings_first_sc.npy": "569c02108a395e8598e7b63c9dee31681d01c5e3f5a051f442efb50d74c6253f",
+    "tests/data/nevpt2_cubic_point/qd_unequal_couplings_second_pc.npy": "d15a8336f07cf2ba2ab4604f19c9e112a96ad1f45e66b090c77691193bbac991",
+    "tests/data/nevpt2_cubic_point/qd_unequal_couplings_second_sc.npy": "650251d2138ceca90bd3788baf68229754b3e279d570362c2b98d982279b4edc",
+    "tests/data/nevpt2_cubic_point/qd_unequal_point.json": "a39e75702ae7780ad1dafe08f1d2071f00ea7af7880f3eac2fb144ac069d57d7"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_unequal_couplings_device::writes_the_difference_references --test-threads=1",
+    "revision": "dc47b3d40127-dirty"
+  },
+  "record": {
+    "check_a": [
+      {
+        "bar": 2.5096019389872055e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 1.8126003547506292e-9,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 2.5857984667759682e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 4.212362126861449e-11,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 2.7545795240494933e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 2.083951865239353e-10,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 2.97469614897096e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 1.4454132959973442e-9,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 3.467456174949106e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 4.066084236344948e-10,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 3.267302929134765e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 1.4559208005859858e-9,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 3.267302929134765e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 1.456008952294141e-9,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 2.5505898335543335e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 1.7163668945309463e-10,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 2.632968690057207e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 1.562236205843333e-10,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 2.5676783628351565e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 6.241402013273945e-11,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 2.7515667822516498e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 4.2804153624342867e-10,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 3.187178092725445e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 2.0772474377801862e-10,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 3.095832861823102e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 1.6524279167207112e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 3.095832861823102e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 1.6530025959138328e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 2.821012924852572e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 2.8779613588103548e-9,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 2.84769141854274e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 9.366046699603621e-11,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 2.5719378295728115e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 3.917384732571305e-11,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 3.0748618323575146e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 3.0818663905585186e-9,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 3.427832522442769e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 6.618975237967107e-10,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 3.398997761951485e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 2.749889330133648e-9,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 3.398997761951485e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 2.749874813967601e-9,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.191850938727965e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 1.1698237344093254e-10,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 1.1979078709105867e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 1.5036051803597392e-11,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 1.0599881355102033e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 6.560821330658939e-12,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 1.2751724689777021e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 1.4442388257540628e-10,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 1.5434943834815967e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 4.878198647979837e-11,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 1.6670586277167892e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 4.1979339449049746e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.6670586277167892e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 4.197204528377796e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.1061234839651587e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 1.0015919376434729e-10,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 1.1873827225660227e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 1.0291305855463298e-10,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 1.0934423821747693e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 2.877029690873112e-11,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 1.1341174197395875e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 1.6680599956853115e-10,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 1.508022402573455e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 3.3608718526300166e-10,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 1.2794547231887117e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 1.437975294393823e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.2794547231887117e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 1.4374966494923314e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.0911698752579648e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 1.700459347983574e-11,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 1.1764877857605388e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 1.1240952016867284e-12,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 1.0524165919444714e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 6.074654668175583e-13,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 1.1129944049439665e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 9.277687645914412e-11,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 1.4782552878725691e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 5.2413400225895246e-12,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 1.1281527015827526e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 1.6046726447616066e-11,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.1281527015827526e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 1.605749561095493e-11,
+        "states": [
+          2,
+          2
+        ]
+      }
+    ],
+    "layout": {
+      "first": "[rung][pair][Q′][Q]: the first difference of M along the pair's second direction",
+      "second": "[rung][pair][Q]: D_uv of M's row P, M = Rᵀ H_eff R"
+    },
+    "pairs": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        1,
+        2
+      ]
+    ],
+    "pc": {
+      "h_first": 0.00390625,
+      "h_second": 0.00390625,
+      "largest_gradient_norm": [
+        5.805356858537506e-13,
+        5.805356858537506e-13
+      ],
+      "over": [
+        {
+          "bar": 1.2171058687642862e-7,
+          "pair": [
+            0,
+            0
+          ],
+          "q": 0
+        },
+        {
+          "bar": 1.1445958868315408e-6,
+          "pair": [
+            0,
+            0
+          ],
+          "q": 1
+        },
+        {
+          "bar": 1.2267101328150083e-7,
+          "pair": [
+            0,
+            1
+          ],
+          "q": 0
+        },
+        {
+          "bar": 1.1446947659586492e-6,
+          "pair": [
+            0,
+            1
+          ],
+          "q": 1
+        },
+        {
+          "bar": 1.217615185797279e-7,
+          "pair": [
+            1,
+            2
+          ],
+          "q": 0
+        },
+        {
+          "bar": 1.147840850240629e-6,
+          "pair": [
+            1,
+            2
+          ],
+          "q": 1
+        }
+      ],
+      "sigma_first": [
+        1.2182019446477898e-12,
+        4.592727463884329e-12,
+        1.3080733113745576e-12,
+        4.592727463884329e-12,
+        1.4571335710695547e-12,
+        1.227714883604842e-11,
+        1.3080733113745576e-12,
+        1.227714883604842e-11,
+        1.8129983898399337e-12
+      ],
+      "sigma_second": [
+        1.3080733113745576e-12,
+        1.227714883604842e-11,
+        1.8129983898399337e-12
+      ],
+      "state": 2
+    },
+    "rungs": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "sc": {
+      "h_first": 0.0001220703125,
+      "h_second": 0.000244140625,
+      "largest_gradient_norm": [
+        4.993528923742224e-13,
+        4.277255807911193e-13
+      ],
+      "over": [
+        {
+          "bar": 0.00008045657445892153,
+          "pair": [
+            0,
+            0
+          ],
+          "q": 0
+        },
+        {
+          "bar": 0.000060999598984536745,
+          "pair": [
+            0,
+            0
+          ],
+          "q": 1
+        },
+        {
+          "bar": 0.0000307364442189977,
+          "pair": [
+            0,
+            1
+          ],
+          "q": 0
+        },
+        {
+          "bar": 0.00004410102492920906,
+          "pair": [
+            0,
+            1
+          ],
+          "q": 1
+        },
+        {
+          "bar": 0.000029966162839575568,
+          "pair": [
+            1,
+            2
+          ],
+          "q": 0
+        },
+        {
+          "bar": 0.00004203870324985268,
+          "pair": [
+            1,
+            2
+          ],
+          "q": 1
+        }
+      ],
+      "sigma_first": [
+        1.2156879591175966e-12,
+        1.2376919001736811e-12,
+        1.2740652397952482e-12,
+        1.2376919001736811e-12,
+        1.4120073338013908e-12,
+        1.5652091005766954e-12,
+        1.2740652397952482e-12,
+        1.5652091005766954e-12,
+        1.705395775911488e-12
+      ],
+      "sigma_second": [
+        1.2551138825895416e-12,
+        1.5044959906102334e-12,
+        1.62457425198098e-12
+      ],
+      "state": 2
+    },
+    "seeds": [
+      52270,
+      52271,
+      52272
+    ],
+    "tol_grad": 1e-12,
+    "unit": 1e-14
+  }
+}
