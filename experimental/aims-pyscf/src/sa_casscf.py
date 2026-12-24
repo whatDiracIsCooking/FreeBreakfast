@@ -294,23 +294,30 @@ def between(symbols, basis, ncas, nelecas, two_s, frame, a, b):
     return _states(s_mo, nc, ncas, _spins(nelecas, two_s), a["ci"], b["ci"])
 
 
-def transition_dipoles(symbols, basis, ncas, nelec, geometry, mo, ci, pairs):
-    """<S²> of each state, and <φ_I|μ|φ_J> with μ = -Σr for each (I, J), I != J.
+def dipoles(symbols, basis, ncas, nelec, geometry, mo, ci, pairs):
+    """<S²> of each state, and <φ_I|μ|φ_J> for each (I, J), I = J among them.
 
-    The spin-summed transition density of the CI vectors with the active
-    orbitals' position integrals. The doubly occupied core and the nuclei
-    enter only times <φ_I|φ_J> = 0, and so does a move of the origin.
+    μ = Σ_A Z_A R_A - Σr about the centre of nuclear charge, where the
+    nuclei's own term is 0. The electrons' is the spin-summed (transition)
+    density of the CI vectors with the active orbitals' position integrals,
+    and on the diagonal the doubly occupied core's, which enters an I != J
+    only times <φ_I|φ_J> = 0.
     """
     mol = _molecule(symbols, geometry, basis)
+    z = mol.atom_charges()
+    with mol.with_common_orig(z @ mol.atom_coords() / z.sum()):
+        r = mol.intor_symmetric("int1e_r")
     ncore = (mol.nelectron - sum(nelec)) // 2
-    act = mo[:, ncore : ncore + ncas]
-    r = act.T @ mol.intor_symmetric("int1e_r") @ act
+    core, act = mo[:, :ncore], mo[:, ncore : ncore + ncas]
+    held = 2.0 * np.einsum("mi,xmn,ni->x", core, r, core, optimize=True)
+    r = act.T @ r @ act
     spins = [spin_op.spin_square(c, ncas, nelec)[0] for c in ci]
-    dipoles = [
-        -np.einsum("xpq,pq->x", r, direct_spin1.trans_rdm1(ci[i], ci[j], ncas, nelec))
-        for i, j in pairs
-    ]
-    return np.array(spins), np.array(dipoles).reshape(-1, 3)
+    out = []
+    for i, j in pairs:
+        gamma = direct_spin1.trans_rdm1(ci[i], ci[j], ncas, nelec)
+        d = -np.einsum("xpq,pq->x", r, gamma)
+        out.append(d - held if i == j else d)
+    return np.array(spins), np.array(out).reshape(-1, 3)
 
 
 def evaluate(

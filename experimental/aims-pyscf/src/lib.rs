@@ -181,6 +181,18 @@ pub struct Overlap {
     pub singular: Vec<f64>,
 }
 
+impl Overlap {
+    /// The sign of each diagonal element: what each of the second point's
+    /// states is multiplied by to follow the first's. Where a diagonal is
+    /// near 0, the two states having changed places, it says nothing.
+    pub fn signs(&self) -> Vec<f64> {
+        let o = &self.states;
+        (0..o.rows)
+            .map(|i| o.data[i * o.cols + i].signum())
+            .collect()
+    }
+}
+
 /// A converged point's orbitals and CI vectors, the next call's start and a
 /// later call's carried point.
 #[derive(Clone, Debug, PartialEq)]

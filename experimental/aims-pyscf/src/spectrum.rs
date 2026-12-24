@@ -1,5 +1,6 @@
-//! Vertical excitations of an ensemble's samples (README, "Spectrum"): the
-//! transition dipoles between a converged point's states, the oscillator
+//! The dipole matrices among a converged point's states (README, "The dipole
+//! matrices"), and the vertical excitations of an ensemble's samples
+//! (README, "Spectrum"): the transition dipoles, the oscillator
 //! strengths from the ground state, the absorption band they sum to, and
 //! the choice of samples by an energy window (`[sampling] window`).
 
@@ -11,7 +12,10 @@ use pyo3::prelude::*;
 use pyo3::types::PyList;
 
 use crate::config::Config;
-use crate::{Converged, Error, ONE_AT_A_TIME, Problem, Pyscf, Settings, Want, python, to_numpy};
+use crate::{
+    Converged, Error, Frame, Matrix, ONE_AT_A_TIME, Problem, Pyscf, Settings, Want, fits, python,
+    to_numpy,
+};
 
 /// How far a state's `⟨S²⟩` may be from the problem's `s(s + 1)`: a state of
 /// the next spin is 2 or more off, a spin-pure one 1e-12.
@@ -39,12 +43,6 @@ impl Pyscf {
         point: &Converged,
         pairs: &[(usize, usize)],
     ) -> Result<Vec<[f64; 3]>, Error> {
-        let natom = problem.symbols.len();
-        if point.geometry.len() != 3 * natom || point.ci.len() != problem.nstates {
-            return Err(Error::Input(
-                "a point of another molecule or state count".to_owned(),
-            ));
-        }
         if let Some((i, j)) = pairs
             .iter()
             .find(|(i, j)| i == j || *i.max(j) >= problem.nstates)
@@ -54,6 +52,79 @@ impl Pyscf {
                 problem.nstates
             )));
         }
+        self.dipole_elements(problem, point, pairs)
+    }
+
+    /// `⟨φ_I|μ|φ_J⟩`, a.u., among all of `point`'s states: one symmetric
+    /// N × N matrix for each of x, y and z, `μ = Σ_A Z_A R_A − Σ r` about the
+    /// centre of nuclear charge. The states' own dipoles are on the diagonal
+    /// and [`Pyscf::transition_dipoles`]' off it, all unrelaxed, with no
+    /// orbital response. An element off the diagonal carries the sign of its
+    /// two CI vectors ([`Pyscf::dipoles_following`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Input`] for a point that does not fit `problem`, or a state
+    /// whose `⟨S²⟩` is not the problem's, as [`Pyscf::transition_dipoles`];
+    /// [`Error::Python`] for anything PySCF raises.
+    pub fn dipoles(&self, problem: &Problem, point: &Converged) -> Result<[Matrix; 3], Error> {
+        let n = problem.nstates;
+        let pairs: Vec<(usize, usize)> = (0..n).flat_map(|i| (i..n).map(move |j| (i, j))).collect();
+        let elements = self.dipole_elements(problem, point, &pairs)?;
+        Ok(std::array::from_fn(|k| {
+            let mut data = vec![0.0; n * n];
+            for (&(i, j), d) in pairs.iter().zip(&elements) {
+                data[i * n + j] = d[k];
+                data[j * n + i] = d[k];
+            }
+            Matrix {
+                rows: n,
+                cols: n,
+                data,
+            }
+        }))
+    }
+
+    /// [`Pyscf::dipoles`] of `point` with each state's row and column
+    /// multiplied by its sign in the overlap with `previous`
+    /// ([`Overlap::signs`](crate::Overlap::signs) of [`Pyscf::between`], in
+    /// [`Frame::Follow`]): the stack in the signs of `previous`'s CI vectors,
+    /// whatever signs PySCF gave `point`'s. Along a trajectory those are the
+    /// last point's as PySCF gave them, so there the signs are multiplied up
+    /// from the first point and applied to [`Pyscf::dipoles`], or `previous`
+    /// is kept one point.
+    ///
+    /// # Errors
+    ///
+    /// As [`Pyscf::dipoles`] and [`Pyscf::between`].
+    pub fn dipoles_following(
+        &self,
+        problem: &Problem,
+        previous: &Converged,
+        point: &Converged,
+    ) -> Result<[Matrix; 3], Error> {
+        let signs = self
+            .between(problem, Frame::Follow, previous, point)?
+            .signs();
+        let mut stack = self.dipoles(problem, point)?;
+        for m in &mut stack {
+            for (at, x) in m.data.iter_mut().enumerate() {
+                *x *= signs[at / m.cols] * signs[at % m.cols];
+            }
+        }
+        Ok(stack)
+    }
+
+    /// `⟨φ_I|μ|φ_J⟩` for each of `pairs`, of states below `nstates`, once
+    /// `point` fits and each state's `⟨S²⟩` is the problem's.
+    fn dipole_elements(
+        &self,
+        problem: &Problem,
+        point: &Converged,
+        pairs: &[(usize, usize)],
+    ) -> Result<Vec<[f64; 3]>, Error> {
+        fits(problem, point)?;
+        let natom = problem.symbols.len();
         let alpha = (problem.nelecas + problem.two_s) / 2;
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let (spins, dipoles) = Python::attach(|py| {
@@ -72,11 +143,7 @@ impl Pyscf {
                     ci,
                     pairs.to_vec(),
                 );
-                let out = self
-                    .module
-                    .bind(py)
-                    .getattr("transition_dipoles")?
-                    .call1(args)?;
+                let out = self.module.bind(py).getattr("dipoles")?.call1(args)?;
                 let spins = out.get_item(0)?;
                 let spins = spins.extract::<PyReadonlyArray1<'_, f64>>()?;
                 let dipoles = out.get_item(1)?;
@@ -117,7 +184,7 @@ pub struct Vertical {
 ///
 /// # Errors
 ///
-/// As [`Pyscf::evaluate`] and [`Pyscf::transition_dipoles`].
+/// As [`Pyscf::evaluate`] and [`Pyscf::dipoles`].
 pub fn vertical(
     pyscf: &Pyscf,
     problem: &Problem,
@@ -125,15 +192,13 @@ pub fn vertical(
     geometry: &[f64],
 ) -> Result<Vertical, Error> {
     let point = pyscf.evaluate(problem, settings, geometry, &Want::default(), None)?;
-    let pairs: Vec<(usize, usize)> = (1..problem.nstates).map(|j| (0, j)).collect();
-    let dipoles = pyscf.transition_dipoles(problem, &point.converged, &pairs)?;
+    let dipoles = pyscf.dipoles(problem, &point.converged)?;
     Ok(Vertical {
-        transitions: dipoles
-            .iter()
-            .zip(&point.energies[1..])
-            .map(|(d, e)| {
-                let gap = e - point.energies[0];
-                (gap, 2.0 / 3.0 * gap * d.iter().map(|x| x * x).sum::<f64>())
+        transitions: (1..problem.nstates)
+            .map(|j| {
+                let gap = point.energies[j] - point.energies[0];
+                let square = dipoles.iter().map(|m| m.data[j] * m.data[j]).sum::<f64>();
+                (gap, 2.0 / 3.0 * gap * square)
             })
             .collect(),
     })
