@@ -47,9 +47,9 @@ use fb_integrals_host::s_overlap::overlap;
 use fb_integrals_host::t_kinetic::kinetic;
 use fb_integrals_host::v_potential_en::{point_charges, potential_en};
 
-use crate::atomic::{AtomicX2c, Nucleus, atomic_x2c};
+use crate::atomic::{AtomicX2c, Nucleus, Renormalization, atomic_x2c};
 use crate::gaussian_nucleus::{self, GaussianCharge};
-use crate::linalg::{inverse_sqrt, sqrt, unpack_lower};
+use crate::linalg::unpack_lower;
 use crate::molecules::uncontracted;
 use crate::pvp::{components, pvp};
 use crate::x2c::{Uncontraction, uncontraction};
@@ -297,16 +297,12 @@ fn block_diagonal(atoms: &[AtomBlock], n: usize, pick: impl Fn(&AtomBlock) -> &[
 }
 
 /// `R = S^{−1/2} (S^{−1/2} S̃ S^{−1/2})^{−1/2} S^{1/2}`,
-/// `S̃ = S + Xᵀ T X / 2c²`.
+/// `S̃ = S + Xᵀ T X / 2c²` ([`Renormalization`]).
 fn renormalization(s: &[f64], t: &[f64], x: &[f64], n: usize, c: f64) -> Result<Vec<f64>> {
     let m = |a: &[f64]| MatRef::from_column_major_slice(a, n, n).to_owned();
     let (sm, tm, xm) = (m(s), m(t), m(x));
     let modified = &sm + xm.transpose() * &tm * &xm * faer::Scale(0.5 / (c * c));
-    let s_inverse_half = m(&inverse_sqrt(s, n)?);
-    let s_half = m(&sqrt(s, n)?);
-    let middle = &s_inverse_half * &modified * &s_inverse_half;
-    let middle_inverse_half = m(&inverse_sqrt(&to_vec(&middle), n)?);
-    Ok(to_vec(&(&s_inverse_half * &middle_inverse_half * &s_half)))
+    Ok(to_vec(&Renormalization::new(s, &modified)?.r))
 }
 
 /// `Rᵀ [V + T X + Xᵀ T + Xᵀ (W/4c² − T) X] R`.

@@ -14,10 +14,13 @@ Writes, under `data/x2c/`, for each of water, H2S, HBr and formaldehyde of
 - `<molecule>_uncontracted_h.npy`: the same over the basis given
   uncontracted (`xuncontract` off, nothing to contract), which the test
   holds `x2c_parts`' `h` to;
+- `<atom>_x2c-svpall-2c_contracted_h.npy`: the first for Au and Tl in
+  x2c-SVPall-2c, whose uncontracted p sets are all but dependent
+  (cond(S) of 1e12; #6427);
 - `summary.json`: per molecule, `cond(S)` of the uncontracted set (the
   bar's scale) and the contracted set's RHF total energies over `T + V`
   and over the X2C core Hamiltonian, their difference the size of the
-  effect (`notes/x2c.md`; not gated).
+  effect (`notes/x2c.md`; not gated); per atom, `cond(S)` alone.
 
 Nothing run-dependent is written, so a rerun regenerates every file byte
 for byte (the energies are rounded to 1e-9 hartree, well inside the SCF's
@@ -36,6 +39,8 @@ import common
 import numpy as np
 
 MOLECULES = ("water", "h2s", "hbr", "formaldehyde")
+HEAVY_ATOMS = ("au", "tl")
+HEAVY_SET = "x2c-SVPall-2c"
 
 
 def main() -> int:
@@ -75,6 +80,21 @@ def main() -> int:
             f"cond(S) {entry['cond_s_uncontracted']:.3e}, "
             f"shift {entry['rhf_energy_shift']:.6f} Eh, {seconds:.2f} s",
             flush=True,
+        )
+    for name in HEAVY_ATOMS:
+        start = time.perf_counter()
+        tree = common.mole(name, "contracted", HEAVY_SET)
+        unc = common.mole(name, "uncontracted", HEAVY_SET).mol
+        eigenvalues = np.linalg.eigvalsh(unc.intor_symmetric("int1e_ovlp"))
+        h = scf.RHF(tree.mol).sfx2c1e().get_hcore()
+        common.save(f"x2c/{tree.case}_h", tree.to_tree(h))
+        summary[name] = {
+            "cond_s_uncontracted": float(f"{eigenvalues[-1] / eigenvalues[0]:.1e}"),
+            "nao_contracted": tree.nao,
+            "nao_uncontracted": unc.nao,
+        }
+        print(
+            f"{name}: {summary[name]}, {time.perf_counter() - start:.2f} s", flush=True
         )
     common.write_json("x2c/summary.json", summary)
     return 0

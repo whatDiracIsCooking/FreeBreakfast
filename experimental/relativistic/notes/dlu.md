@@ -59,9 +59,9 @@ equations, not a second program.
 
 | Check | Bar | Largest seen |
 |-------|-----|--------------|
-| `AtomicX`'s `h` (contracted) vs `sfx2c1e`'s `get_hcore` with `approx = 'atom1e'` (of the largest element) | 1e-8 | 3.0e-14 (H2S) |
-| `Dlu`'s `h` (contracted) vs `reference/dlu.py`'s (of the largest element) | 1e-8 | 6.4e-15 (HBr) |
-| one atom (O, S, Br): each variant's `h`, uncontracted and contracted, vs the molecular X2C's (`x2c_parts`) (of the largest element) | 1e-10 | 6.4e-15 (S, `AtomicX`, contracted) |
+| `AtomicX`'s `h` (contracted) vs `sfx2c1e`'s `get_hcore` with `approx = 'atom1e'` (of the largest element) | 1e-8 | 2.2e-14 (HBr) |
+| `Dlu`'s `h` (contracted) vs `reference/dlu.py`'s (of the largest element) | 1e-8 | 4.0e-15 (HBr) |
+| one atom (O, S, Br): each variant's `h`, uncontracted and contracted, vs the molecular X2C's (`x2c_parts`) (of the largest element) | 1e-10 | 7.1e-15 (S, `Dlu`, uncontracted) |
 | `X` and the DLU's `R` are zero between atoms and each atom's block at its offset | exact | exact |
 
 The PySCF bar is the molecular issue's, set against `ε · cond(S)` of the
@@ -77,9 +77,14 @@ Per molecule, against PySCF:
 
 | Molecule | n | N | `AtomicX` vs `atom1e` | `Dlu` vs `dlu.py` |
 |----------|---|---|-----------------------|-------------------|
-| water | 24 | 40 | 1.9e-14 | 2.7e-15 |
-| H2S | 28 | 55 | 3.0e-14 | 1.8e-15 |
-| HBr | 32 | 84 | 2.1e-14 | 6.4e-15 |
+| water | 24 | 40 | 1.2e-14 | 2.8e-15 |
+| H2S | 28 | 55 | 2.1e-14 | 2.0e-15 |
+| HBr | 32 | 84 | 2.2e-14 | 4.0e-15 |
+
+**Au and Tl** (#6427), contracted x2c-SVPall-2c, the same 1e-8 bar:
+`AtomicX` 5.4e-13 and 3.3e-12 of the largest element, `Dlu` 2.2e-13 and
+1.5e-12. Before `AtomicX`'s `R` was formed in S's eigenbasis it was 1.6e-7
+and 3.1e-7 (`notes/x2c.md`, "Gold and thallium").
 
 ## The approximation's size (not gated)
 
@@ -114,4 +119,6 @@ worktree root, `OMP_NUM_THREADS=2 uv run --group tools
 experimental/relativistic/reference/dlu.py`): water 0.36 s, H2S 0.51 s,
 HBr 2.98 s on the first run (5.5 s wall with start-up); 0.24, 0.60 and
 2.37 s on a rerun (3.8 s wall), which rewrote every file byte for byte.
-`cargo test --locked --test dlu`: 1.9 s for the three tests (debug).
+`cargo test --locked --test dlu`: 1.9 s for the three tests (debug). With
+#6427's two atoms `reference/dlu.py` is 5.6–6.0 s, Au and Tl 0.4–0.7 s each;
+a rerun rewrote every file byte for byte.

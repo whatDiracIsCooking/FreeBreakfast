@@ -6,6 +6,8 @@
 //!   relative to its largest element, of `sfx2c1e`'s with
 //!   `approx = 'atom1e'`; `Decoupling::Dlu`'s of the same equations written
 //!   with PySCF's helpers, to the same bar;
+//! - the same of Au and Tl in contracted x2c-SVPall-2c (#6427), their
+//!   uncontracted p sets all but dependent, cond(S) of 1e12;
 //! - for a single atom, both variants' `h` (uncontracted and contracted)
 //!   equal to the molecular X2C's (`x2c::x2c_parts`) to 1e-10 relative.
 //!
@@ -15,11 +17,13 @@
 use fb_basis::BasisStamp;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_relativistic::dlu::{Decoupling, dlu_core_hamiltonian, dlu_parts};
-use fb_relativistic::molecules::{self, TestMolecule};
+use fb_relativistic::molecules::{self, BasisName, Contraction, TestMolecule};
 use fb_relativistic::x2c::{uncontraction, x2c_parts};
 
 const MOLECULES: [&str; 3] = ["water", "h2s", "hbr"];
 const ATOMS: [&str; 3] = ["o", "s", "br"];
+const HEAVY_ATOMS: [&str; 2] = ["au", "tl"];
+const HEAVY_SET: BasisName = BasisName::X2cSvpAll2c;
 const HAMILTONIAN_BAR: f64 = 1e-8;
 const ATOM_BAR: f64 = 1e-10;
 const VARIANTS: [(Decoupling, &str); 2] =
@@ -79,6 +83,28 @@ fn core_hamiltonians_match_pyscf() {
         }
     }
     println!("largest: {worst:.2e}");
+}
+
+#[test]
+fn heavy_atoms_match_pyscf() {
+    let c = molecules::light_speed().unwrap();
+    let stamp = HEAVY_SET.stamp().unwrap();
+    for name in HEAVY_ATOMS {
+        let test = molecules::load(name).unwrap();
+        let case = test.case(HEAVY_SET, Contraction::Contracted);
+        for (decoupling, label) in VARIANTS {
+            let h = dlu_core_hamiltonian(&stamp, &test.molecule, c, decoupling).unwrap();
+            let file = format!("dlu/{case}_{label}_h");
+            let want = molecules::read_reference(&file).unwrap();
+            assert_eq!(h.len(), want.data.len(), "{file}");
+            let error = relative_error(&h, &want.data);
+            println!("{file:44} {error:.2e}");
+            assert!(
+                error <= HAMILTONIAN_BAR,
+                "{file}: {error:e} of the largest element"
+            );
+        }
+    }
 }
 
 #[test]

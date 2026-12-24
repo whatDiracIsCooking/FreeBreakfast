@@ -84,6 +84,10 @@ adding to the adjoints of its inputs:
    `W̄ += (Ĥ̄₁₁ + Ĥ̄₁₂ + Ĥ̄₂₁ + Ĥ̄₂₂)/4c²`. Each adjoint is returned
    symmetrized.
 
+`S^{±1/2}` are diagonal in S's eigenbasis, so step 3 is run there, each
+product with one a scaling of rows or columns, and `S̃̄` and `S̄` carried back
+at its end (#6427, below).
+
 **Matrix functions.** For symmetric `A = U diag(λ) Uᵀ` and `F = f(A)`,
 `δF = U (Γ ∘ Uᵀ δA U) Uᵀ` (Daleckii–Krein), `Γ_ij` the divided
 difference of `f`; so `Ā = U (Γ ∘ Uᵀ F̄ U) Uᵀ`. For the two functions
@@ -108,8 +112,8 @@ uncontracted, `n` 24 and 28 contracted), ChaCha8 seeds 5456 and 5457:
 |-------|-----|--------------|
 | `hamiltonian(parts)` vs `x2c_parts`' `h` | bit for bit | equal |
 | (b) `⟨(S̄,T̄,V̄,W̄), (δS,δT,δV,δW)⟩` vs a central difference of `⟨G, hamiltonian⟩` along the tangent, relative to the difference | 1e-8 | 1.9e-9 (H2S, the four together) |
-| (a) `x2c_gradient` vs a central difference of `⟨D, x2c_core_hamiltonian⟩`, of the gradient's largest element | 1e-7 | 7.9e-11 (H2S) |
-| `Σ_A g_A = 0`, of the largest element | 1e-10 | 9.5e-16 (H2S) |
+| (a) `x2c_gradient` vs a central difference of `⟨D, x2c_core_hamiltonian⟩`, of the gradient's largest element | 1e-7 | 5.5e-11 (H2S) |
+| `Σ_A g_A = 0`, of the largest element | 1e-10 | 1.1e-15 (H2S) |
 
 **Check (b)** pairs a random symmetric `G` (entries in `[−1, 1)`) with a
 tangent of each input relative to its own elements, `δO = σ_O O ∘ ρ_O`,
@@ -121,8 +125,8 @@ Per input (relative to the difference):
 
 | | S | T | V | W | all |
 |-|---|---|---|---|-----|
-| water | 4.4e-10 | 9.9e-11 | 4.4e-12 | 8.0e-10 | 2.4e-12 |
-| H2S | 3.6e-10 | 1.5e-10 | 7.2e-12 | 2.2e-11 | 1.9e-9 |
+| water | 6.3e-11 | 1.5e-10 | 1.0e-11 | 1.1e-9 | 7.2e-12 |
+| H2S | 4.7e-10 | 1.5e-10 | 2.0e-11 | 9.7e-11 | 1.9e-9 |
 
 H2S's "all" is the worst because its four parts cancel (−688 from terms
 of ±5e3). The step was chosen from a scan: at the first tangent (every
@@ -141,15 +145,30 @@ truncation, `O(h⁴)`, from a scan of the step was 4.7e-11 at 4e-3 and
 1.5e-11 at 2e-3 (H2S), so about 2e-13 at 1e-3; the rounding of the
 forward function, amplified by `cond(S)` (6.3e2 for H2S uncontracted,
 `ε · cond(S)` = 1.4e-13, `notes/x2c.md`), over `2h`, grew as the step
-shrank (1.3e-10 at 5e-4, 3.4e-10 at 2.5e-4), so the 7.9e-11 at 1e-3 is
-that rounding, an absolute 1.8e-9 on a gradient of 23: `⟨D, h⟩`'s own
+shrank (1.3e-10 at 5e-4, 3.4e-10 at 2.5e-4), so the 5.5e-11 at 1e-3 is
+that rounding, an absolute 1.3e-9 on a gradient of 23: `⟨D, h⟩`'s own
 error near 2e-12. 1e-7 is three orders above both. No term-by-term
 difference was needed, unlike `pvp_gradient`'s (`notes/pvp_gradient.md`):
 `W` enters `h` as `W/4c²`, so its ~1e9 tight elements are ~1e4 in `h`,
 and `h`'s contraction to the working set is where the comparison is made.
 
 **The sum rule** is the four integral gradients' each, which already
-hold it (the adjoints are a fixed matrix for all of them): 9.5e-16.
+hold it (the adjoints are a fixed matrix for all of them): 1.1e-15.
+
+## Gold and thallium hydride: `R` in S's eigenbasis (#6427)
+
+The forward pass repeats `x2c`'s, so it takes `x2c`'s `R`
+(`atomic::Renormalization`; `notes/x2c.md`, "Gold and thallium"), and the
+reverse pass works from the same factors rather than from dense `S^{±1/2}`.
+Against PySCF's `sfx2c1e_grad`, contracted x2c-SVPall-2c, one fixed dense
+symmetric `D`, a one-off check (not gated): the largest error of a component
+
+| | max \|g\| | dense product | S's eigenbasis |
+|---|---|---|---|
+| TlH | 30.4 | 2.7e-8 (8.9e-10) | 2.4e-9 (7.9e-11) |
+| AuH | 70.4 | 1.3e-7 (1.8e-9) | 2.1e-9 (2.9e-11) |
+
+(hartree/bohr; of the largest component.)
 
 ## Beside PySCF (not gated)
 
