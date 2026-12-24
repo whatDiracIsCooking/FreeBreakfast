@@ -101,7 +101,116 @@ Not built yet (#6412).
 
 ### `nevpt2`
 
-Not built yet (#6403).
+`e2(functional, mo, ci, fock, contraction)` is the correlation energy at any
+orthonormal orbitals, normalized vector and symmetric `F̄`, SC or PC, over
+`h + F̄`; `total` is `E_I + g_I + E2_I`. SC is PySCF's class functions, PC the
+QD generator's at one state. The core and virtuals are canonical over the
+state's own Fock matrix, the active orbitals left as given.
+`Integrals.of(functional, mo).e2(ci, fock, ...)` keeps the integrals between
+calls: formaldehyde takes 6 ms (SC) and 5 ms (PC) a call and 2 ms a new set
+of orbitals, on one thread (`OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`; both,
+since `common` pins what is not set to two, ten times slower on a busy
+machine). `Integrals.canonical(fock, gamma)` canonicalizes over any active
+density and has the generator's `blocks`, which is QD-NEVPT2's start.
+
+`test_nevpt2.py`, 55 tests, 110 s (44 s of it block2 deriving
+its equations, 41 s the vacuum CASSCFs):
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| `F̄ = 0`: SC and PC class by class against `nevpt2_df_frozen_core.json` (hartree) | 1e-8 | 2.4e-12 |
+| the same, SC against `mrpt.NEVPT` | 1e-8 | 1.8e-15 |
+| in the field, SC against `mrpt.NEVPT` over a CASCI of `h + F̄`, 26 roots | 1e-10 | 5.2e-15 |
+| in the field, PC against block2, 26 roots | 1e-7 | 7.2e-12 |
+| the active orbitals turned at random, at the points and off them | 1e-9 | 1.7e-14 SC, 4.5e-12 PC |
+| a displaced geometry, random orbitals and vectors: SC against `mrpt.NEVPT` | 1e-10 | 2.3e-15 |
+| `F̄ + 0.1 S` changes nothing | 1e-11 | under it |
+| PC's Dyall matrices off the point: asymmetry (0.4 to 0.9 without the residual's metric) | 1e-12 | 2.3e-14 |
+| PC at `SMOOTH_CUT`: steps 3e-4 and 1e-5 apart | 1e-8 | 5.0e-9 |
+
+Both traps are real: PySCF's natural orbitals move `mrpt.NEVPT` by 7.0e-4
+hartree on formaldehyde's second root and by 3.2e-4 on `skewed_sa3`'s, and a
+vector that is not C-contiguous is copied, since the test's fails without.
+
+**PC off the stationary point is not the generator's.** Its Dyall matrix is a
+commutator's, not symmetric unless the vector is an eigenvector, and a
+metric's mode of norm `s` then sits at `|r|/√s`, `r = (H + F̄ − e) c`. Those are
+poles, and differenced along a CI direction water's PC energy had no digit
+right at any step, formaldehyde's none at 1e-5. `nevpt2` takes
+`⟨O_a c|H + F̄ − e|O_b c⟩`, the same plus the transition metric from `c` to
+`r`: symmetric, bounded by the active Hamiltonian's spectrum, and the same
+number at an eigenvector. So a relaxed property or gradient is the method's,
+but its split between `D⁽²⁾` and the CI multipliers is this form's: the
+port's `D⁽²⁾`, the commutator's, is not to be compared with it matrix by
+matrix. SC is PySCF's off the point too, and shows no pole.
+
+**How smooth it is, the table the later issues take their steps from.**
+`nevpt2.py` differences E2 along four directions, everything else held: a
+seeded `κ` of norm 1, a seeded unit `dc`, `F̄ + h u·r`, and `F̄`'s element
+between the two closest core or virtual orbitals. Below is how far the
+five-point difference at each step is from the value two neighbouring steps
+agree best on, IEF-PCM. Along `κ`, water and formaldehyde (hartree):
+
+| Root | | 1e-2 | 3e-3 | 1e-3 | 3e-4 | 1e-4 | 3e-5 | 1e-5 |
+|------|---|---|---|---|---|---|---|---|
+| water | SC | 5e-5 | 1e-6 | 2e-8 | 1e-10 | 2e-11 | 0 | 7e-11 |
+| water | PC | 5e-9 | 4e-11 | 2e-12 | 3e-12 | 4e-13 | 0 | 2e-11 |
+| formaldehyde, first | SC | 1e-5 | 2e-7 | 6e-8 | 6e-10 | 1e-11 | 0 | 3e-11 |
+| formaldehyde, first | PC | 9e-10 | 7e-12 | 2e-13 | 0 | 5e-12 | 1e-11 | 3e-12 |
+| formaldehyde, second | SC | 1e-6 | 7e-8 | 1e-8 | 5e-11 | 2e-12 | 0 | 4e-11 |
+| formaldehyde, second | PC | 7e-10 | 5e-12 | 3e-13 | 0 | 1e-12 | 2e-11 | 1e-12 |
+
+The largest over the four directions; the gap (hartree) is the least spacing
+of two core or two virtual energies:
+
+| Root | Gap | | 1e-2 | 3e-3 | 1e-3 | 3e-4 | 1e-4 | 3e-5 | 1e-5 |
+|------|-----|---|---|---|---|---|---|---|---|
+| water | 2.0e-3 | SC | 5e-4 | 4e-4 | 1e-4 | 3e-6 | 5e-8 | 7e-12 | 3e-10 |
+| water |  | PC | 1e-7 | 8e-7 | 2e-8 | 2e-10 | 2e-11 | 8e-12 | 2e-11 |
+| water |  | PC, cut | 3e-7 | 8e-7 | 4e-8 | 5e-9 | 1e-11 | 6e-12 | 2e-11 |
+| formaldehyde, first | 1.4e-4 | SC | 2e-4 | 3e-5 | 6e-5 | 1e-4 | 8e-6 | 2e-6 | 4e-8 |
+| formaldehyde, first |  | PC | 5e-6 | 8e-8 | 1e-9 | 6e-11 | 7e-11 | 6e-11 | 8e-11 |
+| formaldehyde, first |  | PC, cut | 5e-6 | 8e-8 | 3e-9 | 2e-10 | 7e-11 | 6e-11 | 8e-11 |
+| formaldehyde, second | 3.2e-3 | SC | 1e-4 | 2e-6 | 1e-8 | 5e-11 | 1e-11 | 1e-11 | 4e-11 |
+| formaldehyde, second |  | PC | 1e-6 | 1e-8 | 1e-10 | 3e-10 | 7e-9 | 1e-7 | 1e-6 |
+| formaldehyde, second |  | PC, cut | 4e-6 | 4e-6 | 2e-6 | 1e-12 | 1e-12 | 2e-11 | 2e-11 |
+| `skewed_sa2`, first | 3.3e-3 | SC | 3e-4 | 2e-3 | 6e-4 | 1e-5 | 4e-8 | 2e-9 | 3e-11 |
+| `skewed_sa2`, first |  | PC | 6e-6 | 7e-8 | 1e-9 | 1e-11 | 6e-12 | 1e-11 | 6e-11 |
+| `skewed_sa2`, first |  | PC, cut | 6e-6 | 7e-8 | 3e-9 | 2e-10 | 4e-12 | 1e-11 | 6e-11 |
+| `skewed_sa2`, second | 8.3e-3 | SC | 5e-5 | 4e-5 | 4e-6 | 4e-8 | 1e-9 | 4e-11 | 2e-10 |
+| `skewed_sa2`, second |  | PC | 3e-5 | 5e-4 | 3e-3 | 2e-3 | 1e-4 | 7e-7 | 4e-7 |
+| `skewed_sa2`, second |  | PC, cut | 5e-5 | 5e-4 | 1e-3 | 5e-4 | 1e-11 | 2e-11 | 1e-11 |
+| `skewed_sa3`, first | 3.5e-3 | SC | 1e-3 | 9e-4 | 3e-4 | 1e-5 | 1e-7 | 2e-10 | 3e-10 |
+| `skewed_sa3`, first |  | PC | 1e-5 | 2e-7 | 3e-8 | 3e-10 | 9e-12 | 2e-11 | 2e-11 |
+| `skewed_sa3`, first |  | PC, cut | 1e-5 | 2e-7 | 3e-8 | 2e-10 | 9e-12 | 2e-11 | 2e-11 |
+| `skewed_sa3`, second | 8.7e-3 | SC | 2e-3 | 4e-4 | 2e-6 | 6e-8 | 2e-9 | 4e-11 | 6e-11 |
+| `skewed_sa3`, second |  | PC | 2e-5 | 3e-4 | 2e-5 | 2e-7 | 1e-9 | 5e-11 | 2e-10 |
+| `skewed_sa3`, second |  | PC, cut | 2e-5 | 3e-4 | 5e-5 | 8e-8 | 2e-9 | 9e-11 | 2e-10 |
+| `skewed_sa3`, third | 5.6e-3 | SC | 4e-3 | 1e-3 | 4e-5 | 2e-6 | 3e-8 | 3e-10 | 8e-11 |
+| `skewed_sa3`, third |  | PC | 6e-5 | 5e-7 | 5e-9 | 4e-11 | 9e-12 | 3e-11 | 3e-11 |
+| `skewed_sa3`, third |  | PC, cut | 6e-5 | 5e-7 | 4e-8 | 1e-10 | 2e-12 | 3e-11 | 3e-11 |
+
+- **SC: a step of 1e-5**, five-point, 3e-10 off or less but on formaldehyde's
+  first root: 4e-8 there, whose gap is 1.4e-4, and 5e-10 at 3e-6. SC
+  contracts per canonical orbital, and two close ones turn into each other
+  over a step of the size of their gap. A field on water at 1e-3 is 1e-4 off
+  and at 3e-4 still 3e-6, which a bar of 1e-6 does not allow: 1e-4 or less
+  (5e-8).
+- **PC: `cut=nevpt2.SMOOTH_CUT` (3e-8) and a step of 1e-4 to 1e-5**, 2e-9 off
+  or less. PC does not see close orbitals. It does see an active orbital that
+  is all but doubly occupied: every CI displacement gives its hole a mode of
+  the metric, of an eigenvalue quadratic in the step, and once that passes the
+  generator's cut (1e-13) the mode is one more normalized perturber. On
+  formaldehyde's second root, whose hole is exactly empty, the energy drops by
+  3.3e-7 between steps of 1e-6 and 1e-5, as the modes pass the cut; on
+  `skewed_sa2`'s second, whose modes are at 5e-9 to 1.4e-8, it bends over
+  1e-4. The cut keeps those modes out.
+- **The cut is another energy where a mode of the point lies under it**: of the
+  roots here `skewed_sa2`'s second alone, by 3.0e-5 hartree. The differentiated
+  and the re-converged energy must take the same cut. It is not to be raised
+  further: water has a mode at 1e-7 and `skewed_sa3` at 9e-8.
+- Rounding is 1e-15 of E2 over the step, so the `E_I + g_I` beside it, a
+  hundred hartree, is what limits a re-converged total: about 1e-8 at 1e-5.
 
 ### `nevpt2_response`
 
