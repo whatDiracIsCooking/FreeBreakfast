@@ -90,6 +90,10 @@ pub mod uks_gradient;
 /// ground-state density matrix.
 pub mod ks_kernel;
 
+/// The exchange-correlation response matrices of a pair of trial densities at
+/// fixed ground-state spin-density matrices.
+pub mod uks_kernel;
+
 /// The nuclear Hessian of an LDA's or a GGA's exchange-correlation energy at
 /// a fixed density matrix times a direction, every grid-response term
 /// included.
