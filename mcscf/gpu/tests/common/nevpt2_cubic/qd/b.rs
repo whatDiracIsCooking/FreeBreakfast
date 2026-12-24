@@ -1,4 +1,5 @@
-//! The NEVPT2 cubic harness's b^A at the unequal-weight QD point
+//! The NEVPT2 cubic harness's b^A at the fixed-weight QD points, unequal
+//! and equal by one code path, an equal pair's θ row [`lx`]'s
 //! (`docs/nevpt2_cubic.md`, "The 2n+1 form", eq. bx, "A QD state"), SC and
 //! PC: [`lx`]'s L[W^P]_x at R₀ + s e and the inputs moved by s x^e
 //! ([`displaced`], [`evaluate`]), which the set's generator differences

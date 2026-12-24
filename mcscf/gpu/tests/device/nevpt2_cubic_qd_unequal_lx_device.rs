@@ -74,7 +74,7 @@ const BAR: f64 = 1e-7;
 const SUM: f64 = 1e-12;
 /// L_x at the point past the residual: the rows' rounding, ε over the
 /// Fock builds' sums of about n_mo² terms of order the core's 20 Eh.
-const AT_POINT: f64 = 1e-11;
+pub(crate) const AT_POINT: f64 = 1e-11;
 /// The guard's bars: L's terms at R, Eh.
 const GUARD: f64 = 1e-9;
 /// SC's near-null feature at the point along 56074
