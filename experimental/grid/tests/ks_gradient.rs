@@ -1,4 +1,5 @@
-//! `fb_grid::ks_gradient` in the tree's cc-pVDZ, `lda,vwn` and `pbe,pbe`:
+//! `fb_grid::ks_gradient` in the tree's cc-pVDZ, `lda,vwn`, `pbe,pbe` and,
+//! in check (a) and what follows it, TPSS exchange:
 //! against `ks`'s `grid_response=True` gradient golden
 //! (`tests/data/README.md`, "`ks`") on water and formaldehyde under SSF,
 //! its weight term and its total; check (a), on `tests/response.rs`'s
@@ -19,7 +20,7 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::types::Double3;
 use fb_grid::ao::Ao;
 use fb_grid::becke::Scheme;
-use fb_grid::ks::{chunk, order, vxc};
+use fb_grid::ks::{chunk, order, products, vxc};
 use fb_grid::ks_gradient::{gradient, gradient_masked};
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::xc::Functional;
@@ -44,6 +45,9 @@ const LDA: Functional = Functional::SlaterVwn5;
 
 /// `pbe,pbe`, the GGA every case takes.
 const PBE: Functional = Functional::Pbe;
+
+/// TPSS exchange, the meta-GGA every case takes.
+const TPSS: Functional = Functional::TpssX;
 
 /// The partitions check (a) runs under.
 const SCHEMES: [Scheme; 2] = [Scheme::OriginalBecke, Scheme::Ssf];
@@ -206,7 +210,7 @@ fn golden_check(key: &str, functional: Functional) {
 }
 
 /// One thread and the caller's pool give the same three terms to the bit
-/// (water, the golden's D), for the LDA and the GGA: the chunks are added
+/// (water, the golden's D), for each kind of functional: the chunks are added
 /// in point order whatever runs them.
 #[test]
 fn the_result_does_not_depend_on_the_thread_count() {
@@ -216,7 +220,7 @@ fn the_result_does_not_depend_on_the_thread_count() {
     let basis = basis(&charges, &nuclei);
     let dm = npy(&case["dm_file"]).data;
     let grid = MolecularGrid::new(&charges, &nuclei, LEVEL, Scheme::Ssf).expect("the grid");
-    for functional in [LDA, PBE] {
+    for functional in [LDA, PBE, TPSS] {
         let pooled = gradient(&grid, &basis, &dm, functional).expect("the gradient");
         let single = rayon::ThreadPoolBuilder::new()
             .num_threads(1)
@@ -264,8 +268,9 @@ fn energy_at(
 
 /// The rounding of one E_xc of `functional` on `grid` at `dm` (the
 /// check's doc): `ε (sqrt(n) Σ_g w |e| + sqrt(2 nao) Σ_g w (|vrho| M_g +
-/// |vsigma| 4 |∇ρ_g| G_g))`, `M_g = Σ_μν |D_μν φ_μ φ_ν|` and `G_g =
-/// Σ_μν |D_μν| |φ_μ| |∇φ_ν|` (an LDA's vsigma is 0).
+/// |vsigma| 4 |∇ρ_g| G_g + |vtau| ½ T_g))`, `M_g = Σ_μν |D_μν φ_μ φ_ν|` and `G_g =
+/// Σ_μν |D_μν| |φ_μ| |∇φ_ν|` (an LDA's vsigma is 0), and a meta-GGA's `T_g =
+/// Σ_μν |D_μν| |∇φ_μ| |∇φ_ν|`.
 fn energy_rounding(
     functional: Functional,
     grid: &MolecularGrid,
@@ -276,7 +281,7 @@ fn energy_rounding(
     let (n, nao) = (grid.points.len(), ao.nao());
     let gga = order(functional) > 0;
     let phi = ao.eval(&grid.points, order(functional));
-    let mut phi_d = vec![0.0; n * nao];
+    let mut phi_d = vec![0.0; n * nao * products(functional)];
     let (density, xc) = chunk(&phi, n, nao, dm, functional, &mut phi_d);
     let (mut sum_e, mut sum_v) = (0.0, 0.0);
     for p in 0..n {
@@ -299,16 +304,21 @@ fn energy_rounding(
                     .sum::<f64>()
                     .sqrt()
             };
-            let pair: f64 = (0..nao)
-                .map(|nu| {
-                    g(nu)
-                        * (0..nao)
-                            .map(|mu| dm[mu + nao * nu].abs() * f(mu))
-                            .sum::<f64>()
-                })
-                .sum();
+            let pair = |a: &dyn Fn(usize) -> f64| -> f64 {
+                (0..nao)
+                    .map(|nu| {
+                        g(nu)
+                            * (0..nao)
+                                .map(|mu| dm[mu + nao * nu].abs() * a(mu))
+                                .sum::<f64>()
+                    })
+                    .sum()
+            };
             let norm = density.grad[p].iter().map(|x| x * x).sum::<f64>().sqrt();
-            sum_v += grid.weights[p] * xc[p].vsigma.abs() * 4.0 * norm * pair;
+            sum_v += grid.weights[p] * xc[p].vsigma.abs() * 4.0 * norm * pair(&f);
+            if functional.needs_tau() {
+                sum_v += grid.weights[p] * xc[p].vtau.abs() * 0.5 * pair(&g);
+            }
         }
     }
     f64::EPSILON * ((n as f64).sqrt() * sum_e + (2.0 * nao as f64).sqrt() * sum_v)
@@ -375,6 +385,18 @@ fn gradient_matches_central_difference() {
 #[test]
 fn pbe_gradient_matches_central_difference() {
     central_difference_check(PBE, &PBE_SYSTEMS);
+}
+
+/// Check (a) of [`gradient_matches_central_difference`] for TPSS exchange,
+/// on [`PBE_SYSTEMS`].
+///
+/// **The step and the bar** are the LDA's, derived the same way: e is
+/// smooth in ρ, σ and τ where `σ < 8ρτ`, as a positive definite D keeps it
+/// (`tests/ks.rs`'s check (a)), and δE ([`energy_rounding`]) gains τ's
+/// rounding carried by `|vtau|`.
+#[test]
+fn tpss_exchange_gradient_matches_central_difference() {
+    central_difference_check(TPSS, &PBE_SYSTEMS);
 }
 
 /// Check (a) for `functional` on `systems` (the step and the bar:
@@ -444,18 +466,24 @@ fn central_difference_check(functional: Functional, systems: &[(u64, usize)]) {
 }
 
 /// The masked gradient at an AO cutoff of 1e-10 against the dense one at a
-/// seeded random `D = C Cᵀ`, on one chunk in `stride` of the level-1 SSF
+/// seeded random `D = C Cᵀ`, for each of `functionals`, on one chunk in `stride` of the level-1 SSF
 /// grid: each component of each term to `mask_bar`'s bar for it, and the
 /// sum over the atoms zero to the total's. (The explicit and riding terms
 /// cancel under any mask, `t_μk` being the same in both.)
-fn check_masked(name: &str, z: &[u32], nuclei: &[[f64; 3]], basis: &BasisSet, stride: usize) {
+fn check_masked(
+    name: &str,
+    (z, nuclei): (&[u32], &[[f64; 3]]),
+    basis: &BasisSet,
+    stride: usize,
+    functionals: &[Functional],
+) {
     const CUTOFF: f64 = 1e-10;
     let ao = Ao::new(basis);
     let dm = density_matrix(65540, ao.nao());
     let full = MolecularGrid::new(z, nuclei, LEVEL, Scheme::Ssf).expect("the grid");
     let keep = mask_bar::in_one_chunk_in(stride, full.points.len());
     let grid = full.restricted(&keep);
-    for functional in [LDA, PBE] {
+    for &functional in functionals {
         let dense = gradient(&grid, basis, &dm, functional).expect("the gradient");
         let masked =
             gradient_masked(&grid, basis, &dm, functional, Some(CUTOFF)).expect("the gradient");
@@ -502,7 +530,8 @@ fn check_masked(name: &str, z: &[u32], nuclei: &[[f64; 3]], basis: &BasisSet, st
 fn a_masked_gradient_is_the_dense_one_on_the_small_molecules() {
     for name in ["water", "formaldehyde", "h2s"] {
         let (z, nuclei) = fixed_density::molecule(name);
-        check_masked(name, &z, &nuclei, &fixed_density::basis(&z, &nuclei), 1);
+        let basis = fixed_density::basis(&z, &nuclei);
+        check_masked(name, (&z, &nuclei), &basis, 1, &[LDA, PBE]);
     }
 }
 
@@ -511,5 +540,5 @@ fn a_masked_gradient_is_the_dense_one_on_the_small_molecules() {
 fn a_masked_gradient_is_the_dense_one_on_the_lattice() {
     let (z, nuclei) = lattice::lattice([4, 3, 2], &mut lattice::Stream(5291));
     let basis = lattice::cc_pvdz(&z, &nuclei).expect("the basis places");
-    check_masked("24 atoms", &z, &nuclei, &basis, 16);
+    check_masked("24 atoms", (&z, &nuclei), &basis, 16, &[LDA, PBE, TPSS]);
 }
