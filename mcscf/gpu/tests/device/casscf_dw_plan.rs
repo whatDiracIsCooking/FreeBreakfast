@@ -32,7 +32,9 @@
 //! its store, and [`RootThirdS`] the `df_cubic` step's k = 3 by `k3` and,
 //! at [`AVERAGED_ROOT`], by `k3_averaged` too, each run its own step;
 //! root I's with z, [`ZxS`]'s z^x and [`ZS`]'s z of the mix, by
-//! [`ZCubicS`] and [`ZThirdS`] (`k3_average`, then `k3_averaged`).
+//! [`ZCubicS`] and [`ZThirdS`] (`k3_average`, then `k3_averaged`). At
+//! [`Thirds::Rho`], beside every root's, [`ERhoS`] runs E_ρ's groups by
+//! `mixture` at [`rho`]'s seeded ρ.
 
 #![allow(
     clippy::disallowed_macros,
@@ -73,8 +75,8 @@ use fb_mcscf::cubic::response::{self as cubic_response, Response as CubicRespons
 use fb_mcscf::derivative::Point;
 use fb_mcscf::df_cubic::{
     K2Average, K2Inputs, K2Spans, K3Average, K3AverageInputs, K3AverageInto, K3AverageSpans,
-    K3Inputs, K3Spans, K10Inputs, K10Spans, k0, k1, k2_averaged, k3, k3_average, k3_averaged,
-    k3_least, response_least,
+    K3Inputs, K3Spans, K10Inputs, K10Spans, ResponseSpans, k0, k1, k2_averaged, k3, k3_average,
+    k3_averaged, k3_least, mixture, response_least,
 };
 use fb_mcscf::df_hessian::{
     BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpTenants, CpZ, DYNAMIC_TERMS,
@@ -88,6 +90,7 @@ use fb_mcscf::hessian::{Hessian, host_len, store_len};
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
+use fb_mcscf::third_derivative::Rotations;
 use fb_mcscf::zvector::{Lambda, Solved, response_tolerance_for, rotating_pairs};
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 
@@ -223,6 +226,8 @@ pub(crate) struct Run {
     /// [`ZCubicS`]' and [`ZThirdS`]' runs, root I's with z.
     z_cubic: Slot<RootCubic>,
     z_third: Slot<ZThird>,
+    /// [`ERhoS`]' run.
+    e_rho: Slot<ERho>,
 }
 
 impl Bus for Run {
@@ -1994,6 +1999,264 @@ impl<const S: usize> Step<Run> for RootCubicS<S> {
     no_files!();
 }
 
+/// [`ERhoS`]' groups at its ρ.
+pub(crate) struct ERho {
+    /// ρ, [`rho`]'s over the roots.
+    pub(crate) rho: Vec<f64>,
+    /// e2, e1 and e0 of E_ρ, `(3 n_atom)³` each at `(x 3 n_atom + y)
+    /// 3 n_atom + z`; k = 2 and k = 0 over [`Shared`]'s coordinates alone.
+    pub(crate) got: [Vec<f64>; 3],
+    pub(crate) seconds: f64,
+    /// h_eff, the active ERIs, ppaa and papa at the point.
+    integrals: [DeviceBuf<f64>; 4],
+    /// F^I, F^A, F and the packed gradient at each root's one-hot weights.
+    matrices: Vec<[DeviceBuf<f64>; 4]>,
+    /// Each root's γ and Γ.
+    gamma: Vec<[DeviceBuf<f64>; 2]>,
+    m1: DeviceBuf<f64>,
+    fock_scratch: DeviceBuf<f64>,
+    rdm_scratch: DeviceBuf<f64>,
+    slab: Vec<f64>,
+    spans: Option<(ResponseSpans, common::Tables)>,
+    staging: Option<PinnedBuf<f64>>,
+    strings_staging: Option<PinnedBuf<u64>>,
+}
+
+/// [`ERhoS`]' seeded ρ over `roots` roots, entries of alternating sign
+/// and magnitudes in [0.25, 1): no mixture.
+pub(crate) fn rho(roots: usize) -> Vec<f64> {
+    let mut state: u64 = 5219;
+    (0..roots)
+        .map(|s| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let u = (state >> 11) as f64 / (1_u64 << 53) as f64;
+            let sign = if s % 2 == 0 { 1.0 } else { -1.0 };
+            sign * (0.25 + 0.75 * u)
+        })
+        .collect()
+}
+
+/// E_ρ's groups k = 2, 1 and 0 at z = 0 by `fb_mcscf::df_cubic::mixture`
+/// at [`rho`]'s ρ over [`CpS`]' λ^x, every pair's rotation a parameter
+/// (at the dynamic weights every pair rotates, so the operator's layout
+/// is [`Rotations::Every`]'s), each root's point and RDMs at its one-hot
+/// weights; k = 2 and k = 0 over [`Shared`]'s coordinates.
+#[derive(Clone, Copy)]
+pub(crate) struct ERhoS;
+
+impl Step<Run> for ERhoS {
+    const NAME: &'static str = "e_rho";
+    type Output = ERho;
+    type Reads = (EriS, ZS, CpS);
+    type Request = ();
+
+    fn slot(bus: &Run) -> &Slot<ERho> {
+        &bus.e_rho
+    }
+
+    fn placement(_: &Shared) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(s: &Shared, gpus: usize, on: &mut Demands<'_, Run, Self>) {
+        let (device, pinned) = third_least(s, gpus);
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ERho> {
+        let n = s.dims.n_ao;
+        let (m, _, a) = s.orbitals;
+        let (q, atoms, r) = (s.dims.n_aux, s.n_atom(), s.roots());
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let spans = ResponseSpans::mixture(
+            (&mut device, &mut pinned),
+            (&s.dims, atoms),
+            s.orbitals,
+            &s.sets,
+            r,
+            atoms,
+        )?;
+        let tables = common::Tables::new(&mut device, &s.dims, (&s.sets.0, &s.sets.1), (m, a))?;
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        lock_eri_and_every_gpu(budget);
+        let strings =
+            DeviceStringSet::staging_len(&s.sets.0).max(DeviceStringSet::staging_len(&s.sets.1));
+        let dev = |len: usize| budget.device(0, len);
+        Ok(ERho {
+            rho: rho(r),
+            got: [0; 3].map(|_| Vec::new()),
+            seconds: 0.0,
+            integrals: [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(dev),
+            matrices: (0..r)
+                .map(|_| [m * m, m * m, m * m, s.count()].map(dev))
+                .collect(),
+            gamma: (0..r).map(|_| [a * a, a.pow(4)].map(dev)).collect(),
+            m1: dev(3 * q * q),
+            fock_scratch: dev(fock::scratch_len(n, m, a)),
+            rdm_scratch: dev(rdm::scratch_len(a, s.dim())),
+            slab: vec![f64::NAN; q * a * m],
+            spans: Some((spans, tables)),
+            staging: Some(
+                budget.pinned(
+                    0,
+                    [n * m, n * n, 3 * q * q, a.pow(4)]
+                        .into_iter()
+                        .max()
+                        .unwrap_or(0),
+                ),
+            ),
+            strings_staging: Some(budget.pinned(0, strings)),
+        })
+    }
+
+    #[allow(clippy::too_many_lines, reason = "each root's point, then the call")]
+    fn compute(
+        out: &mut ERho,
+        view: &View<'_, Run, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let (eri, z, cp) = (view.read(EriS), view.read(ZS), view.read(CpS));
+        let (spans, tables) = out.spans.take().expect("laid out once");
+        let mut tenants = spans.carve(lease);
+        let tables = tables.carve(lease, (&s.sets.0, &s.sets.1));
+        let (n, q) = (s.dims.n_ao, s.dims.n_aux);
+        let (m, nc, a) = s.orbitals;
+        let (r, block, n3) = (s.roots(), s.dim() * s.roots(), 3 * s.n_atom());
+        assert_eq!(
+            Rotations::Unequal.slots(&z.got.weights),
+            Rotations::Every.slots(&z.got.weights),
+            "every pair rotates at the dynamic weights"
+        );
+        let manager = &eri.manager;
+        let mut m1 = vec![0.0; 3 * q * q];
+        metric_derivative_into(&s.aux, &mut m1);
+        let mut staging = out.staging.take().expect("the staging is home");
+        staging = upload(held, &m1, &mut out.m1, staging)?;
+        let fit = (part(&eri.metric, 0, q * q), part(&out.m1, 0, 3 * q * q));
+        let (sx, hx) = one_electron(s);
+        let charges = point_charges(&s.molecule);
+        let mut sets = tables.sets;
+        let mut sigma = tables.response;
+        let mut work = tables.work;
+        let mut strings = out.strings_staging.take().expect("the staging is home");
+        for (device, set) in [(&mut sets.0, &s.sets.0), (&mut sets.1, &s.sets.1)] {
+            strings = device.upload(held.gpu(0).stream(), set, strings)?.sync()?;
+        }
+        out.strings_staging = Some(strings);
+        let (h, c) = (part(&z.h, 0, n * n), part(&z.c, 0, n * m));
+        let [h_eff, eri_aa, ppaa, papa] = &mut out.integrals;
+        let mut into = ActiveSpaceInto {
+            h_eff: part_mut(h_eff, 0, a * a),
+            eri: part_mut(eri_aa, 0, a.pow(4)),
+            ppaa: part_mut(ppaa, 0, m * m * a * a),
+            papa: part_mut(papa, 0, m * m * a * a),
+        };
+        let e_core = manager.active_space(
+            &s.dims,
+            &s.basis,
+            held,
+            (h, c, m),
+            (nc, a),
+            nuclear_repulsion_energy(&s.molecule),
+            (&mut work, &mut out.slab),
+            &mut into,
+        )?;
+        // Each root's RDMs and F at its one-hot weights.
+        let one_hot: Vec<Vec<f64>> = (0..r)
+            .map(|root| (0..r).map(|k| f64::from(u8::from(k == root))).collect())
+            .collect();
+        let (mut built, mut rdms) = (Vec::new(), Vec::new());
+        for ((weights, matrices), [gamma, gamma2]) in
+            one_hot.iter().zip(&mut out.matrices).zip(&mut out.gamma)
+        {
+            rdm::rdm12(
+                held.gpu(0),
+                (&sets.0, &sets.1),
+                CiLayout::Full,
+                weights,
+                &part(&z.roots, 0, block),
+                &mut part_mut(gamma, 0, a * a),
+                &mut part_mut(gamma2, 0, a.pow(4)),
+                &mut out.rdm_scratch,
+            )?;
+            let [inactive, active, generalized, gradient] = matrices;
+            let mut fock_at = Matrices {
+                inactive: part_mut(inactive, 0, m * m),
+                active: part_mut(active, 0, m * m),
+                generalized: part_mut(generalized, 0, m * m),
+                gradient: part_mut(gradient, 0, s.count()),
+            };
+            let (_, back) = fock::build(
+                manager,
+                (&s.dims, &s.basis),
+                held,
+                (h, c, m),
+                (nc, a),
+                (e_core, &into),
+                (part(gamma, 0, a * a), part(gamma2, 0, a.pow(4))),
+                (&mut out.fock_scratch, staging),
+                &mut fock_at,
+            )?;
+            let (g1, back) = download(held, gamma, a * a, back)?;
+            let (g2, back) = download(held, gamma2, a.pow(4), back)?;
+            staging = back;
+            rdms.push((g1, g2));
+            built.push((fock_at, (part(gamma, 0, a * a), part(gamma2, 0, a.pow(4)))));
+        }
+        out.staging = Some(staging);
+        let points: Vec<Point<'_>> = (built.iter().zip(&one_hot))
+            .map(|(built, weights)| Point {
+                c,
+                h,
+                fock: &built.0,
+                integrals: (
+                    part(&into.ppaa, 0, m * m * a * a),
+                    part(&into.papa, 0, m * m * a * a),
+                ),
+                rdms: built.1,
+                roots: part(&z.roots, 0, block),
+                weights,
+            })
+            .collect();
+        let lambda = lambda_columns(s, &cp);
+        let inputs: Vec<K2Inputs<'_>> = (points.iter().zip(&rdms))
+            .map(|(point, (g1, g2))| K2Inputs {
+                basis: (&s.basis, &s.aux),
+                charges: &charges,
+                point,
+                active: (e_core, &into),
+                rdms: (g1, g2),
+                fit,
+                first: (&sx, &hx),
+                lambda: &lambda,
+            })
+            .collect();
+        let mut got = [0; 3].map(|_| vec![0.0; n3.pow(3)]);
+        let [e2, e1, e0] = &mut got;
+        let started = Instant::now();
+        mixture(
+            manager,
+            &s.dims,
+            held,
+            (&mut tenants, &mut sigma, (&sets.0, &sets.1)),
+            (&inputs, &out.rho),
+            s.coordinates.iter().copied(),
+            [e2, e1, e0],
+        )?;
+        out.seconds = started.elapsed().as_secs_f64();
+        out.got = got;
+        Ok(())
+    }
+
+    no_files!();
+}
+
 /// [`RootStoreS`]' state-specific body at one root: its F\[I^(x)\] stack
 /// at the head, the store and its partner, W_PQ, D and W.
 pub(crate) struct RootStore {
@@ -2584,6 +2847,8 @@ pub(crate) enum Thirds {
     /// Eq. dw's whole: [`Self::WithZ`]'s, every root's at z = 0 by `k3`
     /// alone, and [`paths_at`]'s, with [`CpS`] the whole response.
     Whole,
+    /// E_ρ's: [`Self::Every`]'s and [`ERhoS`].
+    Rho,
 }
 
 /// What [`plan`] runs past [`CpS`].
@@ -2731,10 +2996,14 @@ fn plan(
         root_thirds: std::array::from_fn(|_| Slot::new()),
         z_cubic: Slot::new(),
         z_third: Slot::new(),
+        e_rho: Slot::new(),
     });
     let mut dag = Dag::new();
     dag.add(EriS).add(ZS).add(BodyS).add(CpS);
-    let zx = !matches!(past, Past::Thirds(_, Thirds::One | Thirds::Every));
+    let zx = !matches!(
+        past,
+        Past::Thirds(_, Thirds::One | Thirds::Every | Thirds::Rho)
+    );
     if harness.is_some() && zx {
         dag.add(ZxS);
     }
@@ -2751,7 +3020,10 @@ fn plan(
             dag.add(RootThirdS::<AVERAGED_ROOT, false>);
         }
         Past::Thirds(_, which) => {
-            if which == Thirds::Every {
+            if which == Thirds::Rho {
+                dag.add(ERhoS);
+            }
+            if matches!(which, Thirds::Every | Thirds::Rho) {
                 dag.add(RootCubicS::<BODY_ROOT>)
                     .add(RootStoreS::<BODY_ROOT>);
                 dag.add(RootThirdS::<BODY_ROOT, false>);

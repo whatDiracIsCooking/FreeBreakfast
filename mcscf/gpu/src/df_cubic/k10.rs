@@ -30,7 +30,7 @@ use fb_basis::BasisSet;
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
-use fb_core::{eq, le};
+use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
@@ -157,9 +157,50 @@ impl K10Spans {
         most: usize,
         average: Option<(&[f64], usize)>,
     ) -> Result<K10Spans> {
+        K10Spans::lay(
+            (device, pinned),
+            (dims, n_atom),
+            orbitals,
+            sets,
+            most,
+            (average.unwrap_or((&[1.0], 0)), average.is_some()),
+        )
+    }
+
+    /// [`Self::new`]'s layout over `n_roots` roots with no average's
+    /// tenants, for [`super::mixture`]: its runs take each root's own terms
+    /// at its one-hot weights ([`K10Tenants::at_root`]), z = z^x = 0.
+    pub(super) fn roots(
+        layouts: (&mut Layout, &mut Layout),
+        (dims, n_atom): (&EriDims, usize),
+        orbitals: (usize, usize, usize),
+        sets: &(StringSet, StringSet),
+        most: usize,
+        n_roots: usize,
+    ) -> Result<K10Spans> {
+        let first: Vec<f64> = (0..n_roots).map(|r| f64::from(u8::from(r == 0))).collect();
+        K10Spans::lay(
+            layouts,
+            (dims, n_atom),
+            orbitals,
+            sets,
+            most,
+            ((&first, 0), false),
+        )
+    }
+
+    /// The two constructors' layout at root `root` of `weights`, the
+    /// average's tenants when `averaged`.
+    fn lay(
+        (device, pinned): (&mut Layout, &mut Layout),
+        (dims, n_atom): (&EriDims, usize),
+        orbitals: (usize, usize, usize),
+        sets: &(StringSet, StringSet),
+        most: usize,
+        ((weights, root), averaged): ((&[f64], usize), bool),
+    ) -> Result<K10Spans> {
         let n3 = 3 * n_atom;
         let dim = sets.0.count() * sets.1.count();
-        let (weights, root) = average.unwrap_or((&[1.0], 0));
         let roots = weights.len();
         let one_hot = (0..roots).map(|r| f64::from(u8::from(r == root))).collect();
         let products = k1::Spans::with_rotations(
@@ -214,7 +255,7 @@ impl K10Spans {
             h_lambda: pinned.span(n3 * size),
             h_products: pinned.span(n3.pow(3)),
         };
-        if average.is_some() {
+        if averaged {
             let fourth = ParameterSpans::new(
                 (&mut *device, &mut *pinned),
                 dims,
@@ -258,6 +299,16 @@ impl K10Spans {
             lambda: scratch.device(GPU0, self.lambda),
             h_lambda: Some(scratch.pinned(GPU0, self.h_lambda)),
             h_products: scratch.pinned(GPU0, self.h_products),
+        }
+    }
+}
+
+impl K10Tenants<'_> {
+    /// The root whose own terms the next runs take, at its one-hot weights.
+    #[debug_requires(lt!(root, self.one_hot.len()), "the root is one of the layout's")]
+    pub(super) fn at_root(&mut self, root: usize) {
+        for (r, w) in self.one_hot.iter_mut().enumerate() {
+            *w = f64::from(u8::from(r == root));
         }
     }
 }

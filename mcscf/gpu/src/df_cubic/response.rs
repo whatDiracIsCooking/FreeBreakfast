@@ -23,6 +23,12 @@
 //! ([`rotation::sums`]) into e1; and each pair's ℍ^xy_Is
 //! ([`rotation::coupling`]) for the pair bound's χ.
 //!
+//! **E_ρ's**, [`mixture`]: the groups at z = 0 summed over the roots at
+//! ρ, every pair's rotation a parameter (`docs/nevpt2_cubic.md`, "A QD
+//! state"), each root's own terms at its one-hot weights over
+//! [`ResponseSpans::mixture`]'s spans; no equal-weight pair is
+//! eliminated.
+//!
 //! [`k2`](k2()) holds one coordinate's first-order density on the device
 //! at a time, so its run is every coordinate; the walks' runs of atoms,
 //! `most`, are what a smaller `[eri] mem_per_gpu` narrows.
@@ -32,7 +38,7 @@ use fb_basis::BasisSet;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
-use fb_core::{eq, lt};
+use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
@@ -89,6 +95,7 @@ pub struct ResponseSpans {
     k2: K2Spans,
     k10: K10Spans,
     pad: Option<Pad>,
+    mix: Option<[Span<f64>; 2]>,
     bytes: (usize, usize),
 }
 
@@ -108,6 +115,9 @@ pub struct ResponseTenants<'a> {
     k2: K2Tenants<'a>,
     k10: K10Tenants<'a>,
     pad: Option<PadTenants<'a>>,
+    /// [`mixture`]'s: λ^z at a root's one-hot layout, then one group's
+    /// `(3 n_atom)³` at one root.
+    mix: Option<[PinnedScratch<'a, f64>; 2]>,
 }
 
 /// [`Pad`] carved.
@@ -277,6 +287,56 @@ impl ResponseSpans {
             k2,
             k10,
             pad,
+            mix: None,
+            bytes: (device.bytes(), pinned.bytes()),
+        })
+    }
+
+    /// [`mixture`]'s layout over the `n_roots` roots of `sets`, the next
+    /// tenants of `device` and `pinned` on gpu0, as [`Self::averaged`]'s:
+    /// [`K2Spans`] and [`K10Spans`] at no average, then pinned λ^z at a
+    /// root's one-hot layout and one group's `(3 n_atom)³` at one root.
+    ///
+    /// # Errors
+    /// [`K2Spans::new`]'s and [`K10Spans::new`]'s.
+    #[debug_requires(
+        le!(1, most) && le!(most, n_atom) && le!(1, n_roots),
+        "a run is at least one atom and at most every atom, and a root"
+    )]
+    pub fn mixture(
+        (device, pinned): (&mut Layout, &mut Layout),
+        (dims, n_atom): (&EriDims, usize),
+        orbitals: (usize, usize, usize),
+        sets: &(StringSet, StringSet),
+        n_roots: usize,
+        most: usize,
+    ) -> Result<ResponseSpans> {
+        let k2 = K2Spans::roots(
+            (&mut *device, &mut *pinned),
+            (dims, n_atom),
+            orbitals,
+            (&sets.0, &sets.1),
+            n_roots,
+            most,
+        )?;
+        let k10 = K10Spans::roots(
+            (&mut *device, &mut *pinned),
+            (dims, n_atom),
+            orbitals,
+            sets,
+            most,
+            n_roots,
+        )?;
+        let n3 = 3 * n_atom;
+        let dim = sets.0.count() * sets.1.count();
+        let count = crate::orbital_pairs::Pairs::new(orbitals.0, orbitals.1, orbitals.2)?.count();
+        let one_hot = count + dim * n_roots + n_roots - 1;
+        let mix = Some([pinned.span(n3 * one_hot), pinned.span(n3.pow(3))]);
+        Ok(ResponseSpans {
+            k2,
+            k10,
+            pad: None,
+            mix,
             bytes: (device.bytes(), pinned.bytes()),
         })
     }
@@ -324,6 +384,7 @@ impl ResponseSpans {
                     .elim
                     .map(|(spans, diagonal)| (spans.carve(scratch), pin(diagonal))),
             }),
+            mix: self.mix.map(|spans| spans.map(pin)),
         }
     }
 }
@@ -432,6 +493,7 @@ fn body(
         k2: k2_spans,
         k10,
         pad,
+        ..
     } = tenants;
     let k2_tenants = (k2_spans, &mut *sigma, sets);
     match average {
@@ -512,4 +574,143 @@ fn body(
         *to += d;
     }
     Ok(())
+}
+
+/// The groups k = 2, 1 and 0 of E_ρ = Σ_s ρ_s E_s added into `groups`,
+/// each `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`, with every pair's
+/// rotation a parameter, the equal pairs' too (`docs/nevpt2_cubic.md`, "A
+/// QD state"): Σ_s ρ_s of root s's D_xyz E_s past k = 3 at z = 0, each
+/// root's own terms at its one-hot weights, so ρ may hold entries of
+/// either sign. `roots[s]` is root s's [`K2Inputs`], its point at s's
+/// one-hot weights and its RDMs s's, its λ^x at [`Rotations::Every`] (the
+/// packed pairs, every root's CI rows, then Θ at every pair r < s), the
+/// same columns at every root. k = 2 and k = 0 run over `coordinates`, the
+/// entries whose three indices are all in it, k = 1 over every
+/// coordinate; a root with ρ_s = 0 runs nothing. On gpu0 under the
+/// manager's lock and every GPU's, `sigma` and `sets` the roots' CI
+/// tables, the spans [`ResponseSpans::mixture`]'s; with the `df_cubic`
+/// step's [`k3`](super::k3()) at each root, Σ_s ρ_s of it, the whole of
+/// D_xyz E_ρ.
+///
+/// # Errors
+/// As [`response`]'s.
+///
+/// # Panics
+/// As [`k2`](k2())'s, [`k1`](k1())'s and [`k0`](k0())'s.
+#[debug_requires(tenants.mix.is_some(), "the spans are the mixture's")]
+#[debug_requires(
+    eq!(roots.len(), rho.len()) && le!(1, rho.len()),
+    "a root's inputs a weight"
+)]
+#[debug_requires(
+    roots.iter().all(|input| input.point.weights.len() == rho.len()
+        && input.lambda.len() == roots[0].lambda.len()),
+    "every root's point is over the roots, and λ^x the same columns"
+)]
+#[debug_requires(
+    coordinates.clone().is_sorted_by(|a, b| a < b),
+    "the coordinates are increasing"
+)]
+#[track_caller]
+pub fn mixture(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    (tenants, sigma, sets): (
+        &mut ResponseTenants<'_>,
+        &mut Sigma<'_>,
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    ),
+    (roots, rho): (&[K2Inputs<'_>], &[f64]),
+    coordinates: impl Iterator<Item = usize> + Clone,
+    [e2, e1, e0]: [&mut [f64]; 3],
+) -> Status {
+    let ResponseTenants {
+        k2: k2_spans,
+        k10,
+        mix,
+        ..
+    } = tenants;
+    let Some([columns, sum]) = mix.as_mut() else {
+        return Ok(());
+    };
+    let r = rho.len();
+    for (s, (input, &w)) in roots.iter().zip(rho).enumerate() {
+        if w == 0.0 {
+            continue;
+        }
+        let n3 = 3 * input.basis.0.natoms() as usize;
+        let every = input.lambda.len() / n3;
+        let one_hot = every - r * (r - 1) / 2 + r - 1;
+        let columns = &mut columns[..n3 * one_hot];
+        one_hot_columns((r, s), input.lambda, columns, n3);
+        let at_root = K2Inputs {
+            lambda: &columns[..],
+            ..*input
+        };
+        let sum = &mut sum[..];
+        sum.fill(0.0);
+        for x in coordinates.clone() {
+            k2(
+                manager,
+                dims,
+                held,
+                (&mut *k2_spans, &mut *sigma, sets),
+                &at_root,
+                x..x + 1,
+                sum,
+            )?;
+        }
+        add(w, sum, e2);
+        k10.at_root(s);
+        let operators = K10Inputs {
+            basis: input.basis,
+            h_c: (input.point.h, input.point.c),
+            roots: input.point.roots,
+            first: input.first,
+            m1: input.fit.1,
+            lambda: input.lambda,
+            z: None,
+        };
+        sum.fill(0.0);
+        k1(manager, dims, held, (&mut *k10, sets), &operators, sum)?;
+        add(w, sum, e1);
+        sum.fill(0.0);
+        k0(
+            manager,
+            dims,
+            held,
+            (&mut *k10, sets),
+            &operators,
+            coordinates.clone(),
+            sum,
+        )?;
+        add(w, sum, e0);
+    }
+    Ok(())
+}
+
+/// `w` times `from` added into `into`.
+fn add(w: f64, from: &[f64], into: &mut [f64]) {
+    for (to, v) in into.iter_mut().zip(from) {
+        *to += w * v;
+    }
+}
+
+/// `columns` columns of `from` at [`Rotations::Every`] over `r` roots
+/// into `to` at root `s`'s one-hot layout: the pairs and CI rows as they
+/// are, then Θ at the pairs holding s, in (low, high) order.
+fn one_hot_columns((r, s): (usize, usize), from: &[f64], to: &mut [f64], columns: usize) {
+    let (every, one_hot) = (from.len() / columns, to.len() / columns);
+    let head = every - r * (r - 1) / 2;
+    let pairs = (0..r).flat_map(|low| (low + 1..r).map(move |high| (low, high)));
+    for (source, column) in from.chunks_exact(every).zip(to.chunks_exact_mut(one_hot)) {
+        let (rows, theta) = column.split_at_mut(head);
+        rows.copy_from_slice(&source[..head]);
+        let holding = (source[head..].iter().zip(pairs.clone()))
+            .filter(|(_, (low, high))| *low == s || *high == s);
+        for (to, (from, _)) in theta.iter_mut().zip(holding) {
+            *to = *from;
+        }
+    }
 }
