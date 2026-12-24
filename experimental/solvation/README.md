@@ -390,7 +390,7 @@ and nothing beside them.
 | `uhf` | The solvated unrestricted Hartree-Fock | #5919 |
 | | 6.3e-13 Eh of PySCF on two open shells, `⟨S²⟩` 4.5e-10; the singlet 1.3e-12 Eh of `scf` | |
 | `uhf_gradient` | The total gradient of the solvated UHF | #5920 |
-| | not built: #5920 | |
+| | 5.5e-10 of the difference, 1.4e-9 of PySCF (hartree/bohr) | |
 | `smd` | SMD's radii and solvent table, and its electrostatics as IEF-PCM on them | #5921 |
 | | 1.1e-15 of PySCF's surface, 8.7e-13 Eh of its electrostatic energy | |
 | `cds` | SMD's cavity-dispersion-solvent-structure term, and the SMD total energy | #5922 |
@@ -1343,7 +1343,29 @@ port will meet the same on any atom or linear molecule with an open π shell.
 
 ### `uhf_gradient`
 
-Not built: #5920.
+`solvated_uhf_gradient(molecule, &basis, &aux, &pcm, &solvated) ->
+Result<NuclearGradient>` is host_scf's `uhf_gradient` at the two solvated
+spin densities, with `solvent_gradient` at their sum as its hook: `scf`'s
+`solvated_gradient` for the open shell.
+
+`tests/uhf_gradient.rs`, 27 s in debug, at SCFs converged to 1e-10, against
+`reference/uhf_gradient.py` (under 2 min, `uhf.py`'s SCFs again; PySCF's
+gradient with the fitting set's response); hartree/bohr:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) against the central difference of the solvated UHF's energy, both molecules, C-PCM and IEF-PCM in water | 1e-7 | 5.5e-10 (hydroxyl, IEF-PCM) |
+| against PySCF, every method and solvent | 1e-7 | 1.4e-9 (hydroxyl, SS(V)PE, water) |
+| water at a singlet against `solvated_gradient`, every method and solvent | 1e-9 | 2.6e-11 |
+
+The difference is `scf`'s five-point one, over displacements of 5e-4 and
+1e-3 bohr; the test asserts that none moves the kept set. The largest
+component of the total, and in brackets of the solvent's term:
+
+| Molecule | C-PCM, water / toluene | IEF-PCM | SS(V)PE |
+|----------|------------------------|---------|---------|
+| methylene | 0.00447 (0.00233) / 0.00458 (0.00132) | 0.00447 (0.00233) / 0.00463 (0.00120) | 0.00447 (0.00225) / 0.00463 (0.00117) |
+| hydroxyl | 0.00699 (0.00739) / 0.00806 (0.00406) | 0.00700 (0.00735) / 0.00812 (0.00354) | 0.00701 (0.00718) / 0.00812 (0.00349) |
 
 ### `smd`
 
