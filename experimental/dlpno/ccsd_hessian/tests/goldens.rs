@@ -111,6 +111,6 @@ fn the_frequencies_are_ascending_at_the_molecules_masses() {
 
 #[test]
 fn a_molecule_without_a_golden_is_an_error() {
-    assert!(canonical_hessian("butane").is_err());
-    assert!(canonical_frequencies("butane").is_err());
+    assert!(canonical_hessian("octane").is_err());
+    assert!(canonical_frequencies("octane").is_err());
 }

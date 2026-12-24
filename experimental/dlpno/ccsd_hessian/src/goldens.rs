@@ -16,7 +16,8 @@ use fb_core::error_handling::{Error, Result};
 use fb_dlpno_mp2::molecules;
 use serde_json::Value;
 
-/// The molecules that have a golden.
+/// The molecules that have a golden. Butane's files, by hand once and no
+/// gate (`reference/symmetric.py`), are read the same way.
 pub const NAMES: [&str; 2] = ["h2o", "h2o_dimer"];
 
 /// One molecule's canonical DF-CCSD correlation Hessian.
@@ -56,7 +57,7 @@ pub fn reference_dir() -> PathBuf {
         .join("data")
 }
 
-/// The canonical correlation Hessian of `name`, one of [`NAMES`].
+/// The canonical correlation Hessian of `name`, one of [`NAMES`] or butane.
 ///
 /// # Errors
 ///
@@ -80,7 +81,7 @@ pub fn canonical_hessian(name: &str) -> Result<CanonicalHessian> {
     })
 }
 
-/// The canonical harmonic frequencies of `name`, one of [`NAMES`].
+/// The canonical harmonic frequencies of `name`, one of [`NAMES`] or butane.
 ///
 /// # Errors
 ///
