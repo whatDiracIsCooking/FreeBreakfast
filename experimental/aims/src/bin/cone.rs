@@ -26,6 +26,11 @@
 //! lower population against the grid, the final TBF count, the evaluations
 //! and the selections a run; then the seeded set with that selection on a
 //! 1-thread and a 4-thread pool (README, "Selection on the cone").
+//!
+//! `cone --crude [--offset 0 | 1 | 3]` runs instead mode `Crude` beside the
+//! other two (#6232), each along d and along the gradient difference, at the
+//! three offsets or the one of that many widths: the binary's columns and the
+//! overlaps a run (README, "Mode `Crude` on the cone").
 
 use fb_aims::basis::{Coupling, Elements};
 use fb_aims::electronic::Eigenvectors;
@@ -424,10 +429,50 @@ fn selection_rows(name: &str, epsilon: f64, selection: Option<Selection>) {
     assert!(same, "the seeded set depends on the pool's thread count");
 }
 
+/// The `--crude` rows: the three modes along d and along the gradient
+/// difference at each of `offsets`, in widths.
+fn crude_rows(offsets: &[f64]) {
+    let pool = pool(0);
+    println!(
+        "{SAMPLES} samples, seed {SEED}, dt = {DT}, readout t = {TIME}, #4991's spawning (repeated)"
+    );
+    println!("overlaps: those between two carried points, mean over the runs; s: the wall time");
+    for widths in offsets {
+        let offset = widths * WIDTH;
+        let (reference, _) = grid(offset);
+        println!("\noffset {widths} widths: grid lower-state population {reference:.4}");
+        println!("{HEADER} overlaps       s");
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
+            for (direction, dname) in [
+                (Direction::Coupling, "d"),
+                (Direction::GradientDifference, "∇ΔE"),
+            ] {
+                let start = std::time::Instant::now();
+                let s = settings(mode, direction, DT);
+                let run = ensemble(&Cone::STANDARD, &packet(offset), SAMPLES, SEED, &s, &pool);
+                match run {
+                    Ok(e) => println!(
+                        "{} {:>8.1} {:>7.0}",
+                        line(mode, dname, &summarize(&e), reference),
+                        e.evaluations.iter().map(|c| c.overlaps as f64).sum::<f64>()
+                            / SAMPLES as f64,
+                        start.elapsed().as_secs_f64()
+                    ),
+                    Err(error) => {
+                        println!("{:<8} {dname:<5} refused: {error}", format!("{mode:?}"));
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let usage = || -> ! {
-        eprintln!("usage: cone [--substeps N | --selection none|energy|decoherence [--epsilon E]]");
+        eprintln!(
+            "usage: cone [--substeps N | --selection none|energy|decoherence [--epsilon E] | --crude [--offset 0|1|3]]"
+        );
         std::process::exit(2);
     };
     match args.as_slice() {
@@ -450,6 +495,19 @@ fn main() {
                     eprintln!("cone: --selection {name}: not none, energy or decoherence");
                     std::process::exit(2);
                 }
+            }
+            return;
+        }
+        [flag, rest @ ..] if flag == "--crude" => {
+            match rest {
+                [] => crude_rows(&[0.0, 1.0, 3.0]),
+                [f, n] if f == "--offset" => match n.as_str() {
+                    "0" => crude_rows(&[0.0]),
+                    "1" => crude_rows(&[1.0]),
+                    "3" => crude_rows(&[3.0]),
+                    _ => usage(),
+                },
+                _ => usage(),
             }
             return;
         }

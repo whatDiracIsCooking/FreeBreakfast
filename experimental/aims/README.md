@@ -436,7 +436,7 @@ shared sign convention.
   populations of several initial TBFs need; its overlaps are the first
   step's.
 - `Basis::with_screen` skips a pair's overlap call. Any `Elements` but the
-  default is refused, and `run` refuses the mode until #6232.
+  default is refused; `run_overlapping` runs it (next section).
 
 Three TBFs on the wide cut (`basis::tests::THREE`), two on the upper state,
 t = 800 at Δt = 2, every state's sign random at each call (2026-12-24):
@@ -469,6 +469,75 @@ widths 0.5 to 4; 2026-12-24):
 | 1 | 1.3e-1 | 1.1 | 1.8e-1 | 1.5 |
 
 Rerun with `cargo test --release --locked --lib -- --nocapture common_curvature`.
+
+## Runs in mode `Crude` (`run::run_overlapping`, #6232)
+
+`run`, `start` and `resume` take any `Electronic` and refuse the mode by
+name. `run_overlapping`, `start_overlapping` and `resume_overlapping` are the
+same runs over a backend that also has `Overlaps`, in any mode, so a backend
+without it still runs the others; `ensemble` runs every mode. `note.md`
+section 7 here has the refusal and the kept points.
+
+- **Spawning:** a child is refused where its projection onto the span of the
+  whole basis is above `spawn::OVERLAP_CAP`. The test makes no overlap and
+  no evaluation of its own.
+- **The cache:** a pair's overlap at a point is made once, kept by the two
+  TBFs' identities and the point, across rebuilds, refined intervals,
+  selections and a restart.
+- **Several initial TBFs:** the run assembles their first `S` itself; a
+  `swarm`'s norm then starts from the whole `S`, not from its captured
+  fraction, which is the nuclear functions' alone.
+- **Selection** needs a larger `epsilon`: elements between states fall off
+  more slowly than in the other modes. On the cone's sample below the blocks
+  part first at t = 646 at 1e-4, at t = 564 at 1e-3.
+
+One sample each at dt = 2 to t = 600, direction `d`
+(`run::tests::kept_evaluations_are_not_repeated`, 2026-12-24); the counts of
+the kept run are exactly the record's, and its outcome the uncached one's to
+the bit:
+
+| model | intervals | spawns | back steps | evaluations | uncached | overlaps | uncached |
+|---|---|---|---|---|---|---|---|
+| wide cut | whole | 1 | 71 | 887 | 960 | 159 | 371 |
+| cone, one width | whole | 10 | 37 | 1168 | 1276 | 2625 | 3955 |
+| wide cut | halved | 1 | 71 | 1416 | 1561 | 317 | 529 |
+| cone, one width | halved | 10 | 37 | 2048 | 2244 | 5195 | 6618 |
+
+Rerun with `cargo test --release --locked --lib -- --nocapture kept_evaluations`.
+
+### Mode `Crude` on the cone (`cone --crude`)
+
+`cargo run --release --locked --bin cone -- --crude [--offset 0|1|3]`: 50
+samples, seed 4962, dt = 1 to t = 600, repeated spawning, the grid's
+lower-state population beside each mode's (2026-12-24, 2 threads). Not gated.
+
+| offset | grid | mode | direction | lower | less the grid | TBFs | evaluations | overlaps | smallest eigenvalue of `S` |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 0.5812 | `Vector` | d | 0.4291 ± 0.0509 | -0.1520 | 10-20 | 47403 | 0 | 0.018 |
+| 0 | 0.5812 | `Vector` | ∇ΔE | 0.4783 ± 0.0487 | -0.1028 | 2-20 | 30160 | 0 | 0.067 |
+| 0 | 0.5812 | `Overlap` | d | 0.4285 ± 0.0507 | -0.1526 | 10-20 | 26228 | 0 | 0.019 |
+| 0 | 0.5812 | `Overlap` | ∇ΔE | 0.4768 ± 0.0486 | -0.1043 | 2-20 | 18004 | 0 | 0.067 |
+| 0 | 0.5812 | `Crude` | d | 0.5152 ± 0.0306 | -0.0659 | 10-20 | 7136 | 34608 | 0.062 |
+| 0 | 0.5812 | `Crude` | ∇ΔE | 0.5966 ± 0.0335 | +0.0155 | 2-20 | 4811 | 21844 | 0.127 |
+| one width | 0.4234 | `Vector` | d | 0.3429 ± 0.0514 | -0.0805 | 10-20 | 49300 | 0 | 0.022 |
+| one width | 0.4234 | `Vector` | ∇ΔE | 0.3825 ± 0.0514 | -0.0408 | 2-20 | 33827 | 0 | 0.066 |
+| one width | 0.4234 | `Overlap` | d | 0.3429 ± 0.0514 | -0.0805 | 10-20 | 27271 | 0 | 0.025 |
+| one width | 0.4234 | `Overlap` | ∇ΔE | 0.3824 ± 0.0516 | -0.0409 | 2-20 | 20133 | 0 | 0.066 |
+| one width | 0.4234 | `Crude` | d | 0.4220 ± 0.0401 | -0.0014 | 8-20 | 7505 | 36375 | 0.072 |
+| one width | 0.4234 | `Crude` | ∇ΔE | 0.4901 ± 0.0441 | +0.0667 | 2-20 | 5158 | 25069 | 0.127 |
+| three widths | 0.0344 | `Vector` | d | 0.0187 ± 0.0090 | -0.0157 | 18-20 | 57064 | 0 | 0.033 |
+| three widths | 0.0344 | `Vector` | ∇ΔE | 0.0288 ± 0.0122 | -0.0056 | 14-20 | 42685 | 0 | 0.062 |
+| three widths | 0.0344 | `Overlap` | d | 0.0189 ± 0.0091 | -0.0155 | 18-20 | 31727 | 0 | 0.033 |
+| three widths | 0.0344 | `Overlap` | ∇ΔE | 0.0285 ± 0.0121 | -0.0059 | 17-20 | 27470 | 0 | 0.061 |
+| three widths | 0.0344 | `Crude` | d | 0.0692 ± 0.0191 | +0.0348 | 16-20 | 8982 | 42607 | 0.091 |
+| three widths | 0.0344 | `Crude` | ∇ΔE | 0.0886 ± 0.0233 | +0.0543 | 11-20 | 6404 | 34160 | 0.116 |
+
+At offset 0 and one width mode `Crude` is nearer the grid than the other two
+in all but one row, at a sixth or less of mode `Vector`'s evaluations; at
+three widths, where little crosses, it lies above the grid by about two of
+its standard errors. Runs of every mode reach the cap of 20 TBFs. Every
+run's norm drift is within its bound, the largest 5.0e-4 in mode `Crude`,
+and a child's energy its parent's within 1e-15.
 
 ## What the amplitude step costs (`cone --substeps n`, #5427)
 

@@ -27,8 +27,6 @@
 //! stochastic selections", J. Chem. Phys. 154, 211106 (2021),
 //! doi:10.1063/5.0052118.
 
-use std::collections::HashMap;
-
 use num_complex::Complex64;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -248,15 +246,10 @@ pub fn select<C: Clone>(
         .collect();
     let dropped: Vec<usize> = all.into_iter().filter(|i| !kept.contains(i)).collect();
     let scale = (norm / populations[chosen]).sqrt();
-    let new: HashMap<usize, usize> = kept.iter().enumerate().map(|(k, &i)| (i, k)).collect();
-    basis.tbfs = kept.iter().map(|&i| basis.tbfs[i].clone()).collect();
-    basis.amplitudes = kept.iter().map(|&i| basis.amplitudes[i] * scale).collect();
-    // `kept` is ascending, so a pair's lower index stays the lower.
-    basis.centroids = std::mem::take(&mut basis.centroids)
-        .into_iter()
-        .filter_map(|((i, j), c)| Some(((*new.get(&i)?, *new.get(&j)?), c)))
-        .collect();
-    basis.cache = None;
+    basis.retain(&kept, s);
+    for c in &mut basis.amplitudes {
+        *c *= scale;
+    }
     Some(Selected {
         time,
         kept,
@@ -272,7 +265,9 @@ mod tests {
     use std::collections::HashSet;
 
     use crate::basis::{Coupling, Elements};
-    use crate::electronic::{self, Eigenvectors, Electronic, Point, Signs, Surrogate, Want};
+    use crate::electronic::{
+        self, Eigenvectors, Electronic, Overlaps, Point, Signs, Surrogate, Want,
+    };
     use crate::gaussian::Gaussian;
     use crate::grid::Packet;
     use crate::model::{Cone, Cut, Diabatic};
@@ -304,18 +299,25 @@ mod tests {
         }
     }
 
+    /// The selected runs' `epsilon`: 1e-3 in mode `Crude`, whose elements
+    /// between states fall off more slowly, so that at 1e-4 its blocks part
+    /// first at t = 646, past the readout.
+    fn epsilon(mode: Coupling) -> f64 {
+        if mode == Coupling::Crude { 1e-3 } else { 1e-4 }
+    }
+
     /// The run of the cone's packet's first sample (seed 4962, its
     /// surrogate's signs from 4963) under `settings`, its evaluations
     /// counted and logged.
-    fn sampled(settings: &Settings) -> (run::Outcome<Eigenvectors>, usize, Vec<Call>) {
+    fn sampled(settings: &Settings) -> (run::Outcome<Eigenvectors>, run::Evaluations, Vec<Call>) {
         let g = wigner(&mut ChaCha8Rng::seed_from_u64(4962), &cone());
         let mut s = run::Counted::new(Logged {
             inner: Surrogate::new(Cone::STANDARD, Signs::Seeded(4963)),
             calls: vec![],
         });
         let b = alone(&mut s, g, 1, &[Cone::STANDARD.mass(); 2], 2, settings).unwrap();
-        let o = run::run(&mut s, b, 2, settings).unwrap();
-        (o, s.count.total, s.inner.calls)
+        let o = run::run_overlapping(&mut s, b, 2, settings).unwrap();
+        (o, s.count, s.inner.calls)
     }
 
     /// A call's geometry's bits, its request and its carried point's bits.
@@ -341,6 +343,16 @@ mod tests {
                 .map(|Eigenvectors(m)| [m[0][0], m[0][1], m[1][0], m[1][1]].map(f64::to_bits));
             self.calls.push((bits, want.clone(), c));
             self.inner.evaluate(geometry, want, carried)
+        }
+    }
+
+    impl<E: Overlaps<Carried = Eigenvectors>> Overlaps for Logged<E> {
+        fn between(
+            &mut self,
+            a: &Self::Carried,
+            b: &Self::Carried,
+        ) -> Result<Vec<Vec<f64>>, electronic::Error> {
+            self.inner.between(a, b)
         }
     }
 
@@ -449,11 +461,11 @@ mod tests {
 
     /// `epsilon = 0` couples every pair, so there is one block and nothing
     /// is drawn: on the cone at an offset of one width (spawning on, dt = 2
-    /// to t = 600, both modes) the run is the run with no selection to the
+    /// to t = 600, every mode) the run is the run with no selection to the
     /// bit, with no selection in its record.
     #[test]
     fn epsilon_zero_is_no_selection() {
-        for mode in [Coupling::Vector, Coupling::Overlap] {
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
             let on = Selection::Energy {
                 epsilon: 0.0,
                 seed: 5424,
@@ -466,25 +478,28 @@ mod tests {
             assert_eq!(count_a, count_b);
             assert!(a.spawns.len() > 1, "{mode:?}");
             println!(
-                "{mode:?}: {} spawns, {} TBFs, {count_a} evaluations, as with none",
+                "{mode:?}: {} spawns, {} TBFs, {} evaluations, as with none",
                 a.spawns.len(),
-                a.basis.tbfs().len()
+                a.basis.tbfs().len(),
+                count_a.total
             );
         }
     }
 
-    /// The cone run with selection on at `epsilon` 1e-4 (both modes): no
+    /// The cone run with selection on at [`epsilon`] (every mode): no
     /// call is made twice (the same geometry, request and carried point:
     /// the rebuilt start of a selection's next step takes every kept pair
     /// from its centroid history), the norm stays within
     /// [`run::Outcome::norm_bound`] plus 1e-12, and a selection drops a TBF;
     /// the run makes fewer evaluations and ends with fewer TBFs than the
-    /// run with none.
+    /// run with none. In mode `Crude` (#6232) no overlap is made twice: the
+    /// count is one for each two TBFs held at each point, before a selection
+    /// there, by the record.
     #[test]
     fn a_selected_run_repeats_no_evaluation() {
-        for mode in [Coupling::Vector, Coupling::Overlap] {
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
             let on = Selection::Energy {
-                epsilon: 1e-4,
+                epsilon: epsilon(mode),
                 seed: 5424,
                 stream: 0,
             };
@@ -508,24 +523,39 @@ mod tests {
             );
             assert!(o.selections.iter().any(|x| !x.dropped.is_empty()));
             let (plain, uncounted, _) = sampled(&settings(mode, None));
-            assert!(count < uncounted && o.basis.tbfs().len() < plain.basis.tbfs().len());
+            assert!(
+                count.total < uncounted.total && o.basis.tbfs().len() < plain.basis.tbfs().len()
+            );
             println!(
-                "{mode:?}: {} selections, {} spawns; {} TBFs and {count} evaluations at the readout, \
-                 against {} and {uncounted} with none; drift {:e} within {:e}",
+                "{mode:?}: {} selections, {} spawns; {} TBFs and {} evaluations at the readout, \
+                 against {} and {} with none; drift {:e} within {:e}",
                 o.selections.len(),
                 o.spawns.len(),
                 o.basis.tbfs().len(),
+                count.total,
                 plain.basis.tbfs().len(),
+                uncounted.total,
                 o.norm_drift,
                 o.norm_bound
             );
+            if mode == Coupling::Crude {
+                let pairs = |p: usize| {
+                    let t = p as f64 * 2.0;
+                    let joined = o.spawns.iter().filter(|s| s.joined <= t).count();
+                    let dropped = o.selections.iter().filter(|x| x.time < t);
+                    let held = 1 + joined - dropped.map(|x| x.dropped.len()).sum::<usize>();
+                    held * (held - 1) / 2
+                };
+                assert_eq!(count.overlaps, (0..=300).map(pairs).sum::<usize>());
+                println!("{} overlaps", count.overlaps);
+            }
             for x in &o.selections {
                 println!("  {x:?}");
             }
         }
     }
 
-    /// Restart: with selection on (`epsilon` 1e-4, both modes), a run
+    /// Restart: with selection on ([`epsilon`], every mode), a run
     /// stopped between two selections and resumed by a surrogate seeded
     /// otherwise equals the uninterrupted one to the bit, its selections
     /// included, and their output files are byte for byte the same; the
@@ -536,9 +566,9 @@ mod tests {
         let model = Cone::STANDARD;
         let masses = [model.mass(); 2];
         let root = std::env::temp_dir().join(format!("fb-aims-5424-{}", std::process::id()));
-        for mode in [Coupling::Vector, Coupling::Overlap] {
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
             let on = Selection::Energy {
-                epsilon: 1e-4,
+                epsilon: epsilon(mode),
                 seed: 5424,
                 stream: 0,
             };
@@ -552,11 +582,11 @@ mod tests {
             };
             let mut s = fresh();
             let b = begin(&mut s);
-            let plain = run::run(&mut s, b, 2, &st).unwrap();
+            let plain = run::run_overlapping(&mut s, b, 2, &st).unwrap();
             let mut s = fresh();
             let b = begin(&mut s);
             let run::Ended::Done(whole) =
-                run::start(&mut s, b, 2, &st, &files("whole", None)).unwrap()
+                run::start_overlapping(&mut s, b, 2, &st, &files("whole", None)).unwrap()
             else {
                 panic!("no stop");
             };
@@ -573,10 +603,11 @@ mod tests {
             let stop = gap[0] + 1;
             let mut s = fresh();
             let b = begin(&mut s);
-            let ended = run::start(&mut s, b, 2, &st, &files("cut", Some(stop))).unwrap();
+            let ended =
+                run::start_overlapping(&mut s, b, 2, &st, &files("cut", Some(stop))).unwrap();
             assert!(matches!(ended, run::Ended::Stopped { point } if point == stop));
             let mut other = Surrogate::new(model, Signs::Seeded(1));
-            let (ended, _) = run::resume(&mut other, &files("cut", None)).unwrap();
+            let (ended, _) = run::resume_overlapping(&mut other, &files("cut", None)).unwrap();
             let run::Ended::Done(cut) = ended else {
                 panic!("no stop");
             };

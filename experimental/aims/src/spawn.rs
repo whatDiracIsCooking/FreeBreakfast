@@ -9,13 +9,15 @@
 //! [`crate::run`].
 
 use crate::basis::{Coupling, npi};
-use crate::electronic::{Electronic, Want};
+use crate::electronic::{self, Electronic, Want};
 use crate::gaussian::{Gaussian, Pair};
 use crate::refine::{self, Halt, Refine, Rejections, Trigger};
 use crate::trajectory::{self, Tbf};
 
 /// No TBF already on the child's state may overlap the would-be child above
-/// this, `|S^χ|` (`note.md` §9; Ben-Nun & Martínez 2002).
+/// this, `|S^χ|` (`note.md` §9; Ben-Nun & Martínez 2002). In mode
+/// [`Coupling::Crude`], whose `S` couples the states, the whole basis may
+/// not: the child's projection onto its span, `√(s† S⁻¹ s)`, is held to it.
 pub const OVERLAP_CAP: f64 = 0.6;
 
 /// The direction along which a child's momentum is changed (`note.md` §9).
@@ -117,7 +119,8 @@ pub enum Refusal {
     /// No real momentum change along the direction conserves the energy
     /// (or the direction has zero length).
     Frustrated,
-    /// A TBF already on the state overlaps the would-be child by this, above [`OVERLAP_CAP`].
+    /// A TBF already on the state, or in mode [`Coupling::Crude`] the span of
+    /// the basis, overlaps the would-be child by this, above [`OVERLAP_CAP`].
     Overlapped(f64),
     /// The basis the child would join holds this many TBFs, [`Spawning::cap`].
     Capped(usize),
@@ -222,6 +225,25 @@ pub fn child<C, E: Electronic<Carried = C>>(
     couplings: Vec<(usize, usize)>,
     others: &[&Gaussian],
 ) -> Result<Result<Tbf<C>, Refusal>, trajectory::Error> {
+    let overlap = |_: &mut E, child: &Gaussian| {
+        Ok(others
+            .iter()
+            .map(|o| Pair::new(o, child).overlap().norm())
+            .fold(0.0, f64::max))
+    };
+    child_apart(electronic, parent, state, direction, couplings, overlap)
+}
+
+/// [`child`], refused where `overlap` of its Gaussian, whatever that is taken
+/// with, is above [`OVERLAP_CAP`].
+pub(crate) fn child_apart<C, E: Electronic<Carried = C>>(
+    electronic: &mut E,
+    parent: &Tbf<C>,
+    state: usize,
+    direction: Direction,
+    couplings: Vec<(usize, usize)>,
+    overlap: impl FnOnce(&mut E, &Gaussian) -> Result<f64, electronic::Error>,
+) -> Result<Result<Tbf<C>, Refusal>, trajectory::Error> {
     let i = parent.state();
     let g = parent.gaussian();
     let masses = parent.masses();
@@ -273,10 +295,7 @@ pub fn child<C, E: Electronic<Carried = C>>(
         return Ok(Err(Refusal::Frustrated));
     };
     let gaussian = Gaussian::new(g.centre.clone(), momentum.clone(), g.phase, g.width.clone());
-    let largest = others
-        .iter()
-        .map(|o| Pair::new(o, &gaussian).overlap().norm())
-        .fold(0.0, f64::max);
+    let largest = overlap(electronic, &gaussian)?;
     if largest > OVERLAP_CAP {
         return Ok(Err(Refusal::Overlapped(largest)));
     }

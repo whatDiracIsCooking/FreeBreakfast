@@ -401,6 +401,32 @@ small there. Where the states' own curvatures differ from `K` the error is
 again of second order in `r − R`, with the difference in the place of the
 curvature (README, "The crude elements").
 
+## 7. Spawning and the kept overlaps in mode `Crude` (#6232)
+
+- **When a child is refused.** Toy §9 refuses a child that a TBF of its own
+  state overlaps above 0.6, the states apart in `S`. In mode `Crude` they
+  are not, and a child can be nearly a combination of TBFs of both. So the
+  test is its projection onto the span of the basis, `p = √(s† S⁻¹ s)`,
+  `s_i = ⟨ψ_i|ψ_c⟩`, against the same 0.6. `p` is at most 1 and, but for
+  directions left out, at least every `|s_i|`, and with `S'` the matrix with the child in it
+  `1 − p² = 1/(S'⁻¹)_cc`: what the child adds. `S⁻¹` leaves out the
+  directions the step does.
+- **What the test costs.** The child starts at its parent's centre, in its
+  parent's sign convention, so `s_i = O_{I_i J}(R_i, R_p) S^χ_ic` with the
+  overlap the pair (i, parent) already has at this point, and 0 or 1 for the
+  parent itself. A child refused has made no overlap.
+- **The points of an overlap.** All of a pair's matrices belong to a point
+  (section 4), so the end of one interval and the start of the next are one
+  overlap, under one name: the end of the earlier interval, at the level it
+  was last taken at. A centroid's evaluation at the two is not one, since
+  it continues the history it is reached by. What is kept is dropped with
+  the evaluations, but the overlaps at the earliest point a rebuild can go
+  back to stay.
+- **The matrices after a change of basis.** A child's joining and a
+  selection each leave `S` assembled at that point, from kept overlaps and,
+  for a child, its own new ones, so that the norm, the populations and the
+  next refusal read the whole `S`.
+
 ## Literature
 
 - D. V. Makhov, W. J. Glover, T. J. Martínez and D. V. Shalashilin, "Ab
