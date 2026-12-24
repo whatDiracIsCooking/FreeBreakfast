@@ -1,9 +1,11 @@
-//! N‴ along straight input lines at a fixed-weight QD point, unequal or
-//! equal (`docs/nevpt2_cubic.md`, "The correlation energy's third
-//! derivative", eq. nabc's last term, "A QD state"), SC and PC: the symmetric trilinear
-//! form of F = E^corr\[W^P\] + Φ^SA at the point's fixed z^c over the
-//! inputs I = (h_MO, B_MO, the roots), every root straight and raw, not
-//! normalized: E\[W\]'s raw CI vectors.
+//! N‴ along straight input lines at a QD point, unequal, equal or dynamic
+//! (`docs/nevpt2_cubic.md`, "The correlation energy's third derivative",
+//! eq. nabc's last term, "A QD state", "Dynamic weights"), SC and PC: the
+//! symmetric trilinear form of F = E^corr\[W^P\] + Φ^SA at the point's
+//! fixed z^c over the inputs I = (h_MO, B_MO, the roots), every root
+//! straight and raw, not normalized: E\[W\]'s raw CI vectors. At dynamic
+//! weights the weights ω are inputs too, F reading every weight at ω: the
+//! third input is the roots, then ω.
 //!
 //! - **The forward function** ([`evaluate`]): F and its raw adjoint at a
 //!   set of inputs, E^corr\[W^P\] = Σ_MN W_MN C_MN by `qd_adjoint` over the
@@ -11,9 +13,13 @@
 //!   whether its dropped counts are the point's beside it), then Φ^SA's value and
 //!   adjoint onto it by `zc::adjoint` at the weights; under SC each root's
 //!   own norms read off the builders on the way (`sc::transition_norms`).
+//!   At dynamic weights F's ω row is p_r = ∂E^corr/∂ω_r (`qd_adjoint`'s
+//!   weights' bars) + ⟨𝒲, γ_r⟩, 𝒲 Φ^SA's adjoint onto γ_SA and γ_r the
+//!   raw root's 1-RDM.
 //! - **The lines** ([`lines`]): t_a = Σ_A a_A t_A over the point's
 //!   tangents (`Point::along`), ċ every root's as the tangents carry it,
-//!   at equal weights the pairs' rotation θ among it.
+//!   at equal weights the pairs' rotation θ among it, at dynamic weights
+//!   the weight slot ẇ after it.
 //! - **The third** ([`straight_third`]): the one-root's mixed third
 //!   central difference over I + α t_a + β t_b + γ t_c, the eight corners
 //!   at s = h, 2h and 4h, coincident corners taken once; R = D(h) + (D(h)
@@ -39,8 +45,8 @@
 
 use std::collections::HashMap;
 
-use fb_ci::rdm::Parity;
-use fb_ci::sigma::SigmaSpans;
+use fb_ci::rdm::{self, Parity, trans_rdm1};
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceBuf, Kind, Layout, PinnedBuf};
@@ -79,13 +85,16 @@ pub struct Value {
     pub held: bool,
 }
 
-/// The line along the coordinate direction `d` at `p`: t_d, raw.
+/// The line along the coordinate direction `d` at `p`: t_d, raw, ẇ after
+/// the roots' ċ at dynamic weights.
 fn line(p: &Point, d: &[f64]) -> Line {
     let t = p.along(d);
+    let mut c = t.c_dot;
+    c.extend(t.w_dot);
     Line {
         h: t.h_dot,
         b: t.b_dot,
-        c: t.c_dot,
+        c,
     }
 }
 
@@ -112,19 +121,24 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// The inputs at I + Σ_k w_k l_k.
+/// The inputs at I + Σ_k w_k l_k, the roots then ω at dynamic weights.
 fn inputs_at(p: &Point, terms: &[(f64, &Line)]) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let pick = |f: fn(&Line) -> &[f64]| -> Vec<(f64, &[f64])> {
         terms.iter().map(|(w, l)| (*w, f(l))).collect()
     };
+    let mut roots = p.roots.clone();
+    if p.dynamic.is_some() {
+        roots.extend(&p.weights);
+    }
     (
         moved(&p.h_mo, &pick(|l| &l.h)),
         moved(&p.b_mo, &pick(|l| &l.b)),
-        moved(&p.roots, &pick(|l| &l.c)),
+        moved(&roots, &pick(|l| &l.c)),
     )
 }
 
-/// F at each of `inputs`, `(h_MO, B_MO, roots)` in the point's layouts,
+/// F at each of `inputs`, `(h_MO, B_MO, roots)` in the point's layouts
+/// (the roots then ω at dynamic weights),
 /// under `qd`'s contraction at its W^P and z^c, paired with `along` where
 /// given, SC's norms read where `norms` (the module's "The forward
 /// function").
@@ -184,6 +198,11 @@ pub fn evaluate(
         drop(set.upload(stream, of, staging).unwrap().sync().unwrap());
     }
     let zc_lens = zc::adjoint_scratch(&f, nr, &sigma_spans);
+    let rdm_len = if p.dynamic.is_some() {
+        rdm::scratch_len(a, dim)
+    } else {
+        0
+    };
     let mut sigma = sigma_spans.carve(&lease, 0);
 
     // `Shared::lwork`'s order, and `water::qd_walks_scratch`'s walks with
@@ -204,8 +223,8 @@ pub fn evaluate(
     )
     .unwrap();
     let (arrays_len, bars_len) = qd_adjoint::arrays_len(&f, nr);
-    let mut scratch = budget.device::<f64>(0, walk_device.max(zc_lens.0));
-    let host_len = [walk_pinned, zc_lens.1, q * m2, nr * dim]
+    let mut scratch = budget.device::<f64>(0, walk_device.max(zc_lens.0).max(rdm_len));
+    let host_len = [walk_pinned, zc_lens.1, q * m2, nr * dim, a * a]
         .into_iter()
         .max()
         .unwrap_or(1);
@@ -221,7 +240,10 @@ pub fn evaluate(
         mut y,
         mut z,
     ] = [m2, q * m2, nr * dim, m2, q * m2, nr * dim, m2].map(|len| budget.device::<f64>(0, len));
-    let mut w_act = budget.device::<f64>(0, a * a);
+    let (mut w_act, mut gamma) = (
+        budget.device::<f64>(0, a * a),
+        budget.device::<f64>(0, a * a),
+    );
     let mut arrays = budget.device::<f64>(0, arrays_len);
     let mut bars = budget.device::<f64>(0, bars_len);
     let counts = f.counts;
@@ -239,14 +261,20 @@ pub fn evaluate(
         };
     upload(&qd.zc, &mut z, &mut host).unwrap();
 
-    let mut one = |(h, b, roots): &(Vec<f64>, Vec<f64>, Vec<f64>)| -> Result<Value> {
+    let mut one = |(h, b, input): &(Vec<f64>, Vec<f64>, Vec<f64>)| -> Result<Value> {
+        let (roots, omega) = input.split_at(nr * dim);
+        let weights = if p.dynamic.is_some() {
+            omega
+        } else {
+            &p.weights[..]
+        };
         upload(h, &mut h_mo, &mut host)?;
         upload(b, &mut b_mo, &mut host)?;
         upload(roots, &mut vectors, &mut host)?;
         let adjoint = qd_adjoint::qd_adjoint(
             &gpu,
             &f,
-            &p.weights,
+            weights,
             (part(&h_mo, 0, m2), part(&b_mo, 0, q * m2)),
             (&sets.0, &sets.1),
             (&part(&vectors, 0, nr * dim), Parity::None),
@@ -321,6 +349,7 @@ pub fn evaluate(
             &mut host,
             &mut scratch,
         )?;
+        let weight_bars = adjoint.weight_bars;
         let (totals, dropped, own): (Vec<f64>, Vec<usize>, Vec<f64>) = adjoint.walked;
         let e_corr: f64 = (0..nr)
             .flat_map(|i| (0..nr).map(move |j| (i, j)))
@@ -331,7 +360,7 @@ pub fn evaluate(
             &f,
             (part(&h_mo, 0, m2), part(&b_mo, 0, q * m2)),
             (&mut sigma, (&sets.0, &sets.1)),
-            (&p.weights, part(&vectors, 0, nr * dim)),
+            (weights, part(&vectors, 0, nr * dim)),
             part(&z, 0, m2),
             (
                 &mut part_mut(&mut h_bar, 0, m2),
@@ -352,9 +381,26 @@ pub fn evaluate(
                     host = Some(end);
                     Result::Ok(v)
                 };
-                dot(&l.h, &read(&h_bar, m2)?)
+                let mut pairing = dot(&l.h, &read(&h_bar, m2)?)
                     + dot(&l.b, &read(&lambda, q * m2)?)
-                    + dot(&l.c, &read(&y, nr * dim)?)
+                    + dot(&l.c[..nr * dim], &read(&y, nr * dim)?);
+                if p.dynamic.is_some() {
+                    let w_act = read(&w_act, a * a)?;
+                    for (r, w_dot) in l.c[nr * dim..].iter().enumerate() {
+                        let c_r = part(&vectors, r * dim, dim);
+                        trans_rdm1(
+                            &gpu,
+                            (&sets.0, &sets.1),
+                            CiLayout::Full,
+                            &c_r,
+                            &c_r,
+                            &mut part_mut(&mut gamma, 0, a * a),
+                            &mut part_mut(&mut scratch, 0, rdm_len),
+                        )?;
+                        pairing += w_dot * (weight_bars[r] + dot(&w_act, &read(&gamma, a * a)?));
+                    }
+                }
+                pairing
             }
         };
         Ok(Value {
