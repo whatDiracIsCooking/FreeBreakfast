@@ -370,3 +370,121 @@ the card's lock held, the release binary at b9527b899 with the scopes.
 
 Decapentaene: 1.46 s in both runs, its rows within 0.02 s. HIP was not
 run.
+
+## Off the host (milestone 100, #5418)
+
+Milestone 100 asked which of the carried L-RSB step's host costs can go.
+Each lever was a timing or a prototype in `experimental/`, with a verdict
+and no crate change. This section reads their pages. Nothing new was run
+for it.
+
+**The cards differ.** The milestone's bounds are the GH200's ledger above
+(#4986: 107.6 s of `execute`, 98.4 s of runs). Every measurement since was
+made on one H100 PCIe 80 GB behind an x86 host. In the table, "bound" is
+the row's GH200 seconds before the milestone, and "measured" is its saving
+on the H100 PCIe. The GH200 saving is projected (p): the H100 saving
+divided by the row's x86 / GH200 ratio in #5410's `cold` column
+(`redundancy.md`'s and `walks.md`'s x86 tables). That ratio mixes the host
+with the card (HBM2e against HBM3), as #5410 says. Where a prototype ran
+at seeded inputs, its "before" is its own and need not equal the
+production row.
+
+| Lever | Issues | Bound before, GH200 s | Measured saving, H100 PCIe (x86) s | GH200 saving s | Port |
+|---|---|---|---|---|---|
+| `[nevpt2] tile_mib` 512 or 1024 | #4896 | 8.8 (`walks.md`, 512's bound) | none: 256 is fastest, by 15.8 at 512 and 11.6 at 1024, end to end | none | no port |
+| The response's write, Λ's two files skipped | #5411 | 9.4 (the step's write) | 12.560 of the write's 12.641 | 9.34 (p), at the write's ratio 1.34 | #5977 |
+| The right-hand sides | #5412 | 12.7 (the stage) | not run: #5412 split the stage into rows (49.5 here) and timed no lever. Its leading rows are `EriManager::lambda`'s host staging of Λ, 25.0 + 11.0, unsteady (10–25 from run to run). #5878 (open, no PR) splits them | not projected | #5979, its lever, unmeasured |
+| Λ on the device, the walks' drains as a device add | #5413, #5417 | 11.9 (Srsi's and Sijrs' scatter and drain wait in the step) | 9.076: 9.341 → 0.265, seeded drains; Λ fits (GO at 80 GB, 26.36 GiB peak, 49.29 GiB margin) | 5.08 (p), at ratios 1.76 and 1.82 | #5980 |
+| The Γ store, fit and pass two on the device | #5746, #5747, #5748 | 9.6 (the store's assembly 2.833, the fit's own scope 4.048, the rows up 2.706) | 16.158 (p): 5.856 + 4.774 + 5.528 from three runs, with Λ on the card; 14.175 (p) with Λ uploaded | 8.77 (p), at ratios 1.97, 1.51 and 2.09 | #5981, after #5980 |
+| The Z-vector start extrapolated over two points | #5414 | 15.0 (the Z-vectors) | 8.4: 26.9 → 18.5 over three CASSCF stand-in solves, −32 %, a straight path's upper bound | 4.33 (p), at the Z-vectors' ratio 1.94, an upper bound | #5982, the measurement first |
+| The coupled PCG from the carried start | #5415 | 15.0 (the Z-vectors) | 1.77 and 2.43 over two columns, about 3.0 (p) over the step's three Z-vectors | 1.55 (p), at 1.94 | #5978 |
+
+**The rows:**
+
+- **#4896** timed the gradient (root 1) and the coupling at 9d36246f8, not
+  the carried step. The difference is all in the two orbital sources,
+  about 15 s slower at 512 MiB and up. That is the `EriManager::lambda`
+  row #5412 found, which scales with the tile. The compiled default
+  stays.
+- **#5411's** key is `[nevpt2_response] write_lambda`, a boolean that
+  defaults to true and that the carried config sets false. The next
+  start reads none of Λ. A load from a directory without Λ is refused,
+  naming the key. `docs/step_files.md`'s "There are no write levels"
+  gains the one exception, with a register row. A faster writer would
+  save 2.5 s, against 12.6 s for skipping the files.
+- **#5412** measured the stage and no lever, so it has no saving. Its
+  leading rows are host loops over Λ's slab. #5979 gives
+  `EriManager::lambda` a Λ whose leading columns are on gpu0, and the
+  saving is #5979's to measure. If #5878 merges first, its rows are the
+  "before". A device Λ retires the staging it scopes.
+- **#5413 and #5417.** The prototype's drains were seeded at the walks'
+  shapes. Its "before" (9.341 s) is under the x86 step's production rows
+  (21.3 s (p) for the same two classes), so the projected saving is the
+  smaller reading. Sijr's, Sir's and the flush's drains (about 1 s on the
+  GH200) and the z^c adjoint's scatter onto Λ (2.7 s on x86) go with the
+  port. They are not counted.
+- **#5746 to #5748.** Each piece was run on its own, so the sum is (p).
+  The rows that change are counted. Pass two's Γ gemms and launches are
+  the same calls, and the harness's `cells` writer was slower than
+  production's. #5747 assumed T^w stays on the card after its transform,
+  which was not measured. Its ERI buffer cut 80 batches where the ledger
+  had 61. The absolute 1e-10 hartree/bohr check on the real step is the
+  port's.
+- **#5414.** The three solves are CASSCF stand-ins (g_0, g_1, g^(01)),
+  not the NEVPT2 rows. They ran on a constant-velocity line, the
+  extrapolation's best case. On a real trajectory the start is off by
+  about λ̈ Δt². **Only the measurement is filed** (#5982): the same
+  harness on a path whose third point is a Verlet step on the real
+  gradient, with `coupled_carried` from the extrapolated start beside
+  it. A port is a crate change, a different PR. It is filed by that
+  verdict, if the start still wins.
+- **#5415's** port lifts the step's refusal of `response_solve =
+  "coupled"` beside `[nevpt2_response] start = "input"`, and the QD
+  tenants' refusal of a start. Then it switches the carried config. Its
+  1e-6 bar was carried through λ, since the harness has no derivative
+  pass. The port checks the step's own gradients and coupling.
+
+**How the two device ports share Λ.** Both want Λ made on the card.
+#5980 makes it: Λ's leading orbital rows, core first, are resident on
+gpu0. They come from a claim on its remainder, ranked after `eri`'s. Every
+writer of those rows adds onto them on the device: the walks' drains, the
+zero, the z^c adjoint and (tu|vw)'s builder. #5979's orbital sources read
+them. #5981's store reads −½Λ from the same rows in place, so its 1.983 s
+upload (H100 PCIe) goes, and #5981 depends on #5980. The `write` downloads
+Λ only when it writes it, so with #5977's key no row of Λ crosses the bus.
+At L-RSB, Λ (16.19 GiB) and the pass's stores and partner (23.17 GB)
+together sit beside today's 10.17 GiB at about 48 GiB (p), under an 80 GB
+card's 75.65 GiB cap.
+
+**The carried step with every port in** (#5977, #5978, #5980, #5981),
+the savings measured or projected above. The right-hand sides' lever
+(#5979) is not counted, since its saving was not run:
+
+| | GH200 | x86 H100 PCIe |
+|---|---|---|
+| The step today | 107.6 s (#4986, measured) | 216.3 s (p) (#5410's projection) |
+| The four ports' savings | 24.7 s (p) | 40.8 s (p) |
+| **The step with the ports in** | **82.9 s (p)** | **175.6 s (p)** |
+| With #5414's straight-path bound in place of #5415's | 80.1 s (p) | 170.2 s (p) |
+
+Against the 120 s target, the GH200 step would be 37.1 s (p) under. The
+x86 step would be 55.6 s (p) over. Its host rows are about twice the
+GH200's, and its device rows are 1.5–2× slower too. The two Z-vector
+starts are projected as alternatives, not summed: whether they stack is
+#5982's extra row.
+
+**What is left outside the ports:**
+
+- **#5106** (Srsi's `finish` and terms pass on the device): still worth
+  its bound, 7.3 s on the GH200. No port touches Srsi's own reverse. Once
+  #5980 lands it is the walks' largest host loop.
+- **#4661** (the side stream): half superseded by #5980, whose drains
+  download nothing. The fetches stay, at 4.7 s on the GH200 and 8.9 s (p)
+  on x86. B's MO rows resident on gpu0 (5.40 GiB at L-RSB, within
+  #5413's margin) would take them off the bus, but nothing measured that.
+- **#5936** (parked, needs-user, a GH200) holds #5410's open gradient
+  line: x86 `cold`'s gradients against the GH200's at 1e-8 hartree/bohr.
+  #4986 kept no arrays, so #5410 checked the QD energies alone (within
+  3.9e-12 hartree).
+
+HIP was not run in any of the milestone's issues.
