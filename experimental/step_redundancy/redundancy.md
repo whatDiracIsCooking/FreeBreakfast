@@ -218,7 +218,9 @@ Acceptance (the x86 column's check):
 
 - x86 `cold`: the named rows sum to the steps' runs within 0.092 s (the rest rows), against 1.0 s: pass
 - x86 `cold`'s QD energies [-386.9621125527886, -386.7967763592568] against the GH200's [-386.9621125527893, -386.7967763592577]: max |ΔE| 9.09e-13 hartree against 1e-09: pass
-- x86 `cold`'s gradients against the GH200's, bar 1e-08 hartree/bohr: not checked, #4986 kept no `gradient.npy` (runs/ is gitignored and its box is gone); `baseline_5410.json` keeps this run's, max |g| 1.189697e-01, for the next host's
+- x86 `cold`'s QD energies against #5936's GH200 `cold`'s [-386.9621125527892, -386.79677635925884]: max |ΔE| 2.05e-12 hartree against 1e-09: pass
+- x86 `cold`'s gradients, both states, against #5936's GH200 `cold`'s (`baseline_5936.json`): max |Δg| 3.29e-12 hartree/bohr against 1e-08: pass
+- x86 `cold`'s coupling against #5936's GH200 `cold`'s, its sign aligned (same): largest |Δ| 3.34e-11 of the GH200's largest component, 3.2777e-01, against 1e-08: pass
 
 ### L-RSB SA(2)-CAS(12,12), cc-pVDZ / cc-pVDZ-JKFIT
 
@@ -415,4 +417,6 @@ Acceptance (the x86 column's check):
 
 - x86 `cold`: the named rows sum to the steps' runs within 0.015 s (the rest rows), against 1.0 s: pass
 - x86 `cold`'s QD energies [-987.6063147943211, -987.5343326201819] against the GH200's [-987.6063147943172, -987.5343326201798]: max |ΔE| 3.87e-12 hartree against 1e-09: pass
-- x86 `cold`'s gradients against the GH200's, bar 1e-08 hartree/bohr: not checked, #4986 kept no `gradient.npy` (runs/ is gitignored and its box is gone); `baseline_5410.json` keeps this run's, max |g| 3.921061e-02, for the next host's
+- x86 `cold`'s QD energies against #5936's GH200 `cold`'s [-987.6063147943127, -987.5343326201763]: max |ΔE| 8.41e-12 hartree against 1e-09: pass
+- x86 `cold`'s gradients, both states, against #5936's GH200 `cold`'s (`baseline_5936.json`): max |Δg| 3.55e-12 hartree/bohr against 1e-08: pass
+- x86 `cold`'s coupling against #5936's GH200 `cold`'s, its sign aligned (same): largest |Δ| 7.11e-11 of the GH200's largest component, 3.8371e-01, against 1e-08: pass

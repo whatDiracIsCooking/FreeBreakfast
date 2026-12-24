@@ -1009,6 +1009,15 @@ X86_BINARY = {
 # orders of margin).
 X86_ENERGY_BAR = 1e-9
 X86_GRADIENT_BAR = 1e-8
+# The coupling's bar (#5936): within 1e-8 of its largest component, the
+# gradients' margin over response_tolerance 1e-10, its sign aligned.
+X86_COUPLING_BAR = 1e-8
+# #4986 kept no `gradient.npy`, so #5936 ran the GH200's `cold` again at
+# 5097e8f39 + scopes_5410.patch (one GH200 480GB, under the card's lock):
+# its QD energies, gradients and coupling are baseline_5936.json, which
+# `table --gh200 DIR` writes from DIR's `cold` runs, and the x86 column's
+# acceptance holds the x86's against them.
+GH200 = HERE / "baseline_5936.json"
 # A row the GH200's `cold` spends under this is scaled by the runs' ratio,
 # not its own: a ratio of two near-zero timings is noise.
 X86_RATIO_FLOOR_S = 0.05
@@ -1152,6 +1161,29 @@ def write_x86(runs: Path) -> None:
         }
     X86.write_text(json.dumps(out, indent=1) + "\n")
     print(f"wrote {X86}")
+
+
+def write_gh200(runs: Path) -> None:
+    """baseline_5936.json from `runs`' `cold` runs, each system's arrays."""
+    out = {
+        "issue": 5936,
+        "commit": X86_COMMIT,
+        "patch": X86_PATCH.name,
+        "patch_sha256": hashlib.sha256(X86_PATCH.read_bytes()).hexdigest(),
+        "systems": {},
+    }
+    for system, _, into in SYSTEMS:
+        run = runs / into.relative_to(RUNS) / "cold"
+        if not (run / "gradient.npy").exists():
+            sys.exit(f"{run}: no gradient.npy")
+        out["card"] = load(run)["cards"][0]
+        out["systems"][system] = {
+            "eigenvalues": qd_energies(run),
+            "gradient": read_npy(run / "gradient.npy"),
+            "nac": read_npy(run / "nac.npy"),
+        }
+    GH200.write_text(json.dumps(out, indent=1) + "\n")
+    print(f"wrote {GH200}")
 
 
 def x86_rows(x: dict) -> list[tuple[str, float]]:
@@ -1321,11 +1353,11 @@ def x86_table(name: str, system: str, body: str) -> tuple[list[str], list[str]]:
         f"{exe_p - TARGET_S:+.3f} s (p).",
         "",
     ]
-    acc = x86_acceptance(name, body, x, run_x, mine)
+    acc = x86_acceptance(name, system, body, x, run_x, mine)
     return [*lines, "Acceptance (the x86 column's check):", "", *acc, ""], acc
 
 
-def x86_acceptance(name, body, x, run_x, mine) -> list[str]:
+def x86_acceptance(name, system, body, x, run_x, mine) -> list[str]:
     rest = sum(s for label, s in mine if label.startswith("rest:"))
     rows = sum(s for label, s in mine if label != PROBE)
     gap = abs(run_x - (rows - rest))
@@ -1344,12 +1376,41 @@ def x86_acceptance(name, body, x, run_x, mine) -> list[str]:
         f"{gh}: max |ΔE| {de:.2e} hartree against {X86_ENERGY_BAR:.0e}: "
         + ("pass" if de <= X86_ENERGY_BAR else "FAIL")
     )
+    gh200 = json.loads(GH200.read_text())["systems"] if GH200.exists() else {}
+    if system not in gh200:
+        out.append(
+            "- x86 `cold`'s gradients against the GH200's, bar "
+            f"{X86_GRADIENT_BAR:.0e} hartree/bohr: not checked, #4986 kept no "
+            "`gradient.npy` (runs/ is gitignored and its box is gone); "
+            "`baseline_5410.json` keeps this run's, max |g| "
+            f"{max(abs(v) for v in x['gradient']):.6e}, for the next host's"
+        )
+        return out
+    g = gh200[system]
+    de = largest_delta(x["eigenvalues"], g["eigenvalues"])
     out.append(
-        "- x86 `cold`'s gradients against the GH200's, bar "
-        f"{X86_GRADIENT_BAR:.0e} hartree/bohr: not checked, #4986 kept no "
-        "`gradient.npy` (runs/ is gitignored and its box is gone); "
-        "`baseline_5410.json` keeps this run's, max |g| "
-        f"{max(abs(v) for v in x['gradient']):.6e}, for the next host's"
+        f"- x86 `cold`'s QD energies against #5936's GH200 `cold`'s "
+        f"{g['eigenvalues']}: max |ΔE| {de:.2e} hartree against "
+        f"{X86_ENERGY_BAR:.0e}: " + ("pass" if de <= X86_ENERGY_BAR else "FAIL")
+    )
+    dg = largest_delta(x["gradient"], g["gradient"])
+    out.append(
+        "- x86 `cold`'s gradients, both states, against #5936's GH200 "
+        f"`cold`'s (`baseline_5936.json`): max |Δg| {dg:.2e} hartree/bohr "
+        f"against {X86_GRADIENT_BAR:.0e}: "
+        + ("pass" if dg <= X86_GRADIENT_BAR else "FAIL")
+    )
+    d, d0 = x["nac"], g["nac"]
+    scale = max(abs(v) for v in d0)
+    # Each run's CASSCF picks its own roots' signs: the coupling's overall
+    # sign is the run's gauge.
+    sign = 1.0 if sum(a * b for a, b in zip(d, d0, strict=True)) >= 0 else -1.0
+    dd = largest_delta([sign * v for v in d], d0) / scale
+    out.append(
+        "- x86 `cold`'s coupling against #5936's GH200 `cold`'s, its sign "
+        f"aligned ({'same' if sign > 0 else 'flipped'}): largest |Δ| "
+        f"{dd:.2e} of the GH200's largest component, {scale:.4e}, against "
+        f"{X86_COUPLING_BAR:.0e}: " + ("pass" if dd <= X86_COUPLING_BAR else "FAIL")
     )
     return out
 
@@ -1463,6 +1524,8 @@ def x86_walks(name: str, system: str, body: str) -> tuple[list[str], list[str]]:
 def cmd_table(args: argparse.Namespace) -> None:
     if args.x86:
         write_x86(Path(args.x86).resolve())
+    if args.gh200:
+        write_gh200(Path(args.gh200).resolve())
     page = HERE / "redundancy.md"
     was = page.read_text() if page.exists() else ""
     x86 = json.loads(X86.read_text())["systems"] if X86.exists() else {}
@@ -2422,6 +2485,11 @@ def main() -> None:
         "--x86",
         metavar="DIR",
         help="write baseline_5410.json from DIR's `cold` runs first (#5410)",
+    )
+    tab.add_argument(
+        "--gh200",
+        metavar="DIR",
+        help="write baseline_5936.json from DIR's `cold` runs first (#5936)",
     )
     tab.set_defaults(func=cmd_table)
     walks = sub.add_parser("walks", help="write walks.md from runs/")

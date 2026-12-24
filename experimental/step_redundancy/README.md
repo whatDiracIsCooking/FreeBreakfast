@@ -17,6 +17,7 @@ step is one run. This directory changes no workspace crate.
 | `step_0.toml` | #4981's run 0 of the two-run step, which `../step_tolerances/tolerances.py` sweeps |
 | `baseline_4981.json` | #4981's rows (`redundancy.md` and `walks.md` at 38de7013b, run 0 and run 1), which the tables print beside today's |
 | `baseline_5410.json` | #5410's x86 `cold` at 5097e8f39 (one H100 PCIe 80GB): its `timing.json`, QD energies, gradients, coupling and Z-vector calls, which each system's x86 column reads |
+| `baseline_5936.json` | #5936's GH200 `cold` at 5097e8f39 + `scopes_5410.patch` (one GH200 480GB): each system's QD energies, gradients and coupling, which the x86 column's acceptance holds the x86's against |
 | `scopes_5410.patch` | Trace scopes alone over E[W] backwards' host work before its walk, applied to 5097e8f39 for L-RSB's x86 `cold` (`git apply` in a checkout of that commit); the baseline names it and its sha256 |
 | `ledger.py` | Runs the path (`run`) and writes the tables (`table`, `walks`, `write`, `rhs`). Standard library only |
 | [`redundancy.md`](redundancy.md) | The step's stages beside #4981's, what each port took off, and the acceptance lines |
@@ -77,6 +78,9 @@ directory's `cold` runs (`cold/`, `lrsb/cold/`), the x86 host's (#5410:
 `run --only cold --lrsb …` with `--binary` built at 5097e8f39). A system
 whose runs `runs/` does not hold keeps its section as the page has it, so
 the x86 column is written beside the GH200's on a box without #4986's runs.
+`table --gh200 <runs dir>` first writes `baseline_5936.json` the same way
+from a GH200's `cold` runs (#5936), whose arrays the x86 column's
+gradients and coupling are checked against.
 `ledger.py tree <run dir>` prints a run's scope tree. `run --only
 earlier,previous,step` makes those of the path's runs alone, which is
 what `write` reads.
@@ -250,10 +254,13 @@ with the card's. The device rows run 1.5 to 2× slower too, the Z-vectors
 against the GH200's H100 with HBM3. So the ratio is not the host's alone.
 Sibling agents compiled on the box during the run, and the unpatched run
 an hour before was 236.4 s. The QD energies are the GH200's within
-3.9e-12 hartree (decapentaene 9.1e-13), so the same arithmetic ran. The
-gradients are not checked against the GH200's, because #4986 kept no
-gradient or coupling arrays. The baseline keeps this run's for the next
-host.
+3.9e-12 hartree (decapentaene 9.1e-13), so the same arithmetic ran.
+#4986 kept no gradient or coupling arrays, so #5936 ran `cold` again on a
+GH200 480GB at the same binary (`baseline_5936.json`, 137.6 s of
+`execute` for L-RSB, 7.6 s for decapentaene): the x86 gradients are its
+within 3.6e-12 hartree/bohr (decapentaene 3.3e-12) against the 1e-8 bar,
+and the coupling within 7.1e-11 of its largest component (decapentaene
+3.3e-11) against 1e-8.
 
 ## The class walks backwards, inside
 
@@ -482,9 +489,9 @@ starts are projected as alternatives, not summed: whether they stack is
   download nothing. The fetches stay, at 4.7 s on the GH200 and 8.9 s (p)
   on x86. B's MO rows resident on gpu0 (5.40 GiB at L-RSB, within
   #5413's margin) would take them off the bus, but nothing measured that.
-- **#5936** (parked, needs-user, a GH200) holds #5410's open gradient
-  line: x86 `cold`'s gradients against the GH200's at 1e-8 hartree/bohr.
-  #4986 kept no arrays, so #5410 checked the QD energies alone (within
-  3.9e-12 hartree).
+- **#5936** (a GH200) closes #5410's open gradient line: x86 `cold`'s
+  gradients are the GH200's within 3.6e-12 hartree/bohr against 1e-8, and
+  its coupling within 7.1e-11 of its largest component against 1e-8
+  (`baseline_5936.json`, "The x86 host's column" above).
 
 HIP was not run in any of the milestone's issues.
