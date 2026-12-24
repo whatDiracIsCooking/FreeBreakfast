@@ -11,7 +11,9 @@
 `equations` are `Spaces::equations`. Without active orbitals the region is
 `None`, H_eff is the number E_ref + E_CCSD, and the solve is one macro-iteration.
 `Solution` holds what belongs together: the residual, the basis and H_eff are
-those of its amplitudes at its c, converged or not.
+those of its amplitudes at its c, converged or not. Its `spent` is the time in
+the two parts of the residual over its `evaluations`, and the active part's peak
+memory.
 
 ## The unknowns
 
