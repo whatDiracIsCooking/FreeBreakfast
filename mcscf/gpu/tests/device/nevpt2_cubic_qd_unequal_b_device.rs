@@ -138,7 +138,7 @@ fn point() -> Point {
 }
 
 /// The unit direction of coordinate `x`.
-fn unit(n3: usize, x: usize) -> Vec<f64> {
+pub(crate) fn unit(n3: usize, x: usize) -> Vec<f64> {
     let mut e = vec![0.0; n3];
     e[x] = 1.0;
     e
@@ -158,7 +158,7 @@ fn check_coordinates(n3: usize) -> [usize; 2] {
 
 /// SC's step under the least width `w`: the largest 2⁻ⁿ, n ≥ 13, with 4h
 /// under w / 2.
-fn sc_step(w: f64) -> f64 {
+pub(crate) fn sc_step(w: f64) -> f64 {
     let mut n = SC_FROM;
     while 8.0 * 2.0_f64.powi(-n) >= w {
         n += 1;
@@ -178,7 +178,7 @@ fn check_moves(vs: &[Vec<f64>], steps: &'static [f64]) -> Vec<(Vec<f64>, f64)> {
 }
 
 /// The least SC width along each coordinate's line, and its perturber.
-fn coordinate_widths(p: &Point) -> Vec<(f64, usize)> {
+pub(crate) fn coordinate_widths(p: &Point) -> Vec<(f64, usize)> {
     let n3 = p.coordinates();
     let norms_at = |s: f64, e: &[f64]| {
         let (r, at) = qd_b::displaced(p, (s, e));

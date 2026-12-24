@@ -59,7 +59,7 @@ use common::water::Contraction;
 /// The set's files' prefix: the water's set is `zc`, its point's `point`.
 const PREFIX: &str = "";
 /// The guard's projections' seed.
-const WEIGHTS: u64 = 52_690;
+pub(crate) const WEIGHTS: u64 = 52_690;
 /// The closed form at the point against the Lagrangian's, of its largest.
 const SAME: f64 = 1e-10;
 /// The guard's bars by name.
@@ -73,7 +73,7 @@ const TAGS: [(Contraction, &str, f64); 2] = [
 
 /// z^c's guard values: its projections on three seeded weights, then
 /// max |z^c|.
-fn guarded(at: &At) -> Vec<f64> {
+pub(crate) fn guarded(at: &At) -> Vec<f64> {
     let mut v: Vec<f64> = (0..3)
         .map(|k| {
             let weight = fd::direction(WEIGHTS + k, at.zc.len());
@@ -84,7 +84,7 @@ fn guarded(at: &At) -> Vec<f64> {
     v
 }
 
-fn largest(v: &[f64]) -> f64 {
+pub(crate) fn largest(v: &[f64]) -> f64 {
     v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
@@ -118,7 +118,7 @@ fn ladder_of(shape: &[usize], v: &[f64], h: f64) -> Ladder {
 
 /// The premise on `ladder`'s f components (past n_mo²): every
 /// coordinate's largest |R_f| over twice its bar; the worst.
-fn premise(ladder: &Ladder, m2: usize) -> std::result::Result<f64, String> {
+pub(crate) fn premise(ladder: &Ladder, m2: usize) -> std::result::Result<f64, String> {
     let (r, bar) = ladder.richardson();
     let mut worst = 0.0_f64;
     for (c, (r, bar)) in r.iter().zip(&bar).enumerate() {
