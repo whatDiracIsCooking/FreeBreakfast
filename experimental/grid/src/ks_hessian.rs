@@ -262,7 +262,13 @@ pub(crate) fn products<const N: usize, F: Channels<N>, B: AsRef<[f64]> + Sync>(
 
 /// `out[p + n μ] = Σ_ν x[p + n ν] D_νμ` over the columns `ν` that `moves`
 /// flags, the others of `x` being zero.
-fn times_density(x: &[f64], moves: &[bool], dm: &[f64], n: usize, nao: usize) -> Vec<f64> {
+pub(crate) fn times_density(
+    x: &[f64],
+    moves: &[bool],
+    dm: &[f64],
+    n: usize,
+    nao: usize,
+) -> Vec<f64> {
     let mut out = vec![0.0; n * nao];
     for (mu, out) in out.chunks_exact_mut(n.max(1)).take(nao).enumerate() {
         for nu in (0..nao).filter(|&nu| moves[nu]) {
