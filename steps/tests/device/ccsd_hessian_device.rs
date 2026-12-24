@@ -7,8 +7,10 @@
 //! tree's own basis documents).
 //!
 //! The waters are the dense script's skew water
-//! (`experimental/ccsd/water_skew.xyz`), every electron and oxygen's 1s
-//! frozen, run from the geometry; the ammonium cation's SCF is loaded from
+//! (`experimental/ccsd/water_skew.xyz`), in STO-3G every electron, the
+//! family's representative, and in cc-pVDZ every electron and oxygen's 1s
+//! frozen, slow (`docs/testing.md`, "Slow cases"), each over cc-pVDZ-JKFIT
+//! and run from the geometry; the ammonium cation's SCF is loaded from
 //! its run directory (`common::loaded`). Each is unscreened, the SCF to
 //! 1e-12 Eh and a commutator of 1e-10, the CCSD, Λ and the Z-vector to
 //! 1e-10, the CPHF at the chain's request of 1e-10 and the first-order
@@ -111,13 +113,14 @@ fn floats(value: &Value) -> Vec<f64> {
         .collect()
 }
 
-/// The skew water at `frozen` orbitals frozen, run from its geometry.
+/// The skew water in the carried set `basis` at `frozen` orbitals frozen,
+/// run from its geometry.
 // FULL CHAIN: the references' skew water is another geometry than the h2o_ccpvdz run directories', and its CCSD takes a second on the card.
-fn water(frozen: usize) -> Config {
+fn water(basis: &str, frozen: usize) -> Config {
     let xyz = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../experimental/ccsd/water_skew.xyz");
     let text = format!(
-        "[molecule]\nxyz = \"{}\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\n\
+        "[molecule]\nxyz = \"{}\"\n[basis]\nname = \"{basis}\"\n[eri]\n\
          aux_basis = \"cc-pvdz-jkfit\"\nschwarz_threshold = 0.0\n[scf]\n\
          energy_tolerance = 1e-12\ncommutator_tolerance = 1e-10\n\
          [ccsd]\nfrozen_core = {frozen}\n{TABLES}[hessian]\n",
@@ -235,12 +238,28 @@ fn check(name: &str, plan: &Plan<MainBus>) {
     );
 }
 
-/// The skew water, every electron correlated.
+/// The skew water in STO-3G, every electron correlated: the family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ccsd_hessian_matches_the_richardson_references() {
     let _card = common::hold_the_card();
-    check("h2o_ccpvdz", &ran(water(0)));
+    check("h2o_sto3g", &ran(water("sto-3g", 0)));
+}
+
+/// The skew water in cc-pVDZ, every electron correlated.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// [`ccsd_hessian_matches_the_richardson_references`] is its family's
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ccsd_hessian_in_cc_pvdz_matches_the_richardson_references() {
+    if common::fast_tests() {
+        return;
+    }
+    let _card = common::hold_the_card();
+    check("h2o_ccpvdz", &ran(water("cc-pvdz", 0)));
 }
 
 /// The skew water, oxygen's 1s frozen, on one GPU and on two logical GPUs
@@ -256,9 +275,9 @@ fn ccsd_hessian_with_its_core_frozen_and_on_two_gpus_matches_the_references() {
         return;
     }
     let _card = common::hold_the_card();
-    let plain = ran(water(1));
+    let plain = ran(water("cc-pvdz", 1));
     check("h2o_ccpvdz_fc", &plain);
-    let mut config = water(1);
+    let mut config = water("cc-pvdz", 1);
     config.resources.devices = vec![0, 0];
     let two = ran(config);
     let (plain, two) = (

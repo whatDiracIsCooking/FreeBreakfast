@@ -11,11 +11,11 @@
 //!
 //! **Each case loads at its shapes and its Hessians are symmetric**: the
 //! Richardson Hessian, its two plain differences and the dense parts `3
-//! n_atom` square, the waters' first-order amplitudes `(o v + o² v²) × 3
-//! n_atom`; the Richardson Hessian and the sum of the parts each symmetric
-//! within 1e-8 hartree/bohr², the difference's noise (the dense gradient's
-//! 1e-10 over h), and apart by under 1e-7, the dense Hessian's bar
-//! (`docs/ccsd_hessian.md`, "The bars").
+//! n_atom` square, the cc-pVDZ waters' first-order amplitudes `(o v + o²
+//! v²) × 3 n_atom`; the Richardson Hessian and the sum of the parts each
+//! symmetric within 1e-8 hartree/bohr², the difference's noise (the dense
+//! gradient's 1e-10 over h), and apart by under 1e-7, the dense Hessian's
+//! bar (`docs/ccsd_hessian.md`, "The bars").
 
 use serde_json::Value;
 
@@ -102,7 +102,10 @@ fn each_case_loads_at_its_shapes_and_its_hessians_are_symmetric() {
     let reference = reference();
     let cases = reference["cases"].as_array().unwrap();
     let names: Vec<_> = cases.iter().map(|c| c["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["h2o_ccpvdz", "h2o_ccpvdz_fc", "nh4_ccpvdz"]);
+    assert_eq!(
+        names,
+        ["h2o_sto3g", "h2o_ccpvdz", "h2o_ccpvdz_fc", "nh4_ccpvdz"]
+    );
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let n = 3 * case["atoms"].as_array().unwrap().len();
@@ -136,7 +139,10 @@ fn each_case_loads_at_its_shapes_and_its_hessians_are_symmetric() {
             let tx = fb_io::npy::read_npy(&common::data(file)).expect("the first-order amplitudes");
             assert_eq!(tx.shape, [o * v + o * o * v * v, n], "{name}");
         } else {
-            assert_eq!(name, "nh4_ccpvdz", "the waters carry their t^x");
+            assert!(
+                ["h2o_sto3g", "nh4_ccpvdz"].contains(&name),
+                "the cc-pVDZ waters carry their t^x"
+            );
         }
     }
 }
