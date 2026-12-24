@@ -3,7 +3,8 @@
 Milestone 125's prototype: the closed-shell, frozen-core DLPNO-CCSDT
 correlation energy, singles, doubles and triples relaxed together, in plain
 Rust over `../ccsd` (`fb-dlpno-ccsd`) and `../mp2` (`fb-dlpno-mp2`).
-`../README.md`, "What CCSDT adds", is the method's digest. In progress.
+`../README.md`, "What CCSDT adds", is the method's digest. Complete and
+closed out ("The close-out" below).
 
 **Decided.** The method is complete: every term of the triples residual is
 kept, so it is CCSDT and not CCSDT-n or CC3. The perturbative (T0) energy
@@ -36,9 +37,8 @@ they need no Python.
 
 ## The modules
 
-`src/lib.rs` declares every module of the milestone, each a file with one
-line until its issue lands; then it has its own code, its test and its
-`notes/<module>.md`.
+Each module but `thresholds` and `goldens` has its account in `notes/`, the
+oracle's in `notes/equations.md`.
 
 | Module | What | Checked by | Issue |
 |---|---|---|---|
@@ -91,10 +91,10 @@ this crate's own `reference/data/`. `reference/data/README.md` has the rest.
 ## Scaling
 
 All-trans n-alkanes at the defaults (#6257), one run each and one process a
-molecule, on the cloud box: 4 cores (Xeon, 2.1 GHz), 4 rayon threads, 16.9 GB,
-no GPU, release, nothing else running. The seconds are of that box, not a
-benchmark, and nothing here is gated. From this directory, for each molecule
-and then for the tables:
+molecule, on the cloud box: 4 cores (Xeon, 2.1 GHz), 4 rayon threads, 16.9 GB
+(15.7 GiB), no GPU, release, nothing else running. The seconds are of that
+box, not a benchmark, and nothing here is gated. From this directory, for each
+molecule and then for the tables:
 
 ```bash
 cargo run --release --locked --bin dlpno_ccsdt_scaling -- run octane --rows rows.txt
@@ -221,11 +221,12 @@ of the four fifths of the blocks that would not fit. At 18 to 21 residuals that 
 
 ## Accuracy
 
-One run each on the cloud box, 4 cores and 4 rayon threads, 15 GB, no GPU,
-release, one run at a time (#6256). The seconds are wall time past the orbitals
-and no benchmark. Nothing here is gated. Energies in hartree, no counterpoise.
-The program is `src/bin/dlpno_ccsdt_study.rs`: one invocation a row, then
-`tables`. `notes/study.md` has every command and how the errors are split.
+One run each on the cloud box, 4 cores and 4 rayon threads, 16.9 GB
+(15.7 GiB), no GPU, release, one run at a time (#6256). The seconds are wall
+time past the orbitals and no benchmark. Nothing here is gated. Energies in
+hartree, no counterpoise. The program is `src/bin/dlpno_ccsdt_study.rs`: one
+invocation a row, then `tables`. `notes/study.md` has every command and how the
+errors are split.
 
 - **tight**: `t_cut_pno=1e-7 t_cut_tno=1e-10`
 - **tighter**: `t_cut_pairs=1e-5 t_cut_pno=3.33e-8 t_cut_do=5e-3
@@ -404,3 +405,231 @@ three (orbital, virtual) pairs are permuted together.
 Fixed by #6233 for the whole milestone: `fb-dlpno-ccsd` and `fb-dlpno-mp2`
 by path and the crates they take. `Cargo.lock` is ccsd's with this package
 added.
+
+## The close-out (#6258)
+
+### What held
+
+"Oracle" is `dense`, itself held to PySCF. Errors in the terms' rows are
+relative to a triple's norm.
+
+| Gate | Bar | Result | Test |
+|---|---|---|---|
+| Zero thresholds against canonical DF-CCSDT | 1e-8 Eh | h2o 1.6e-11, h2o_dimer 2.4e-12 | `tests/energy.rs` |
+| No triples left: the energy of `dlpno_ccsd` | 1e-10 Eh | 3.6e-12 | `tests/energy.rs` |
+| The separated dimer's gap at the defaults against the canonical one | 1e-7 Eh | 1.35e-8 | `tests/energy.rs` |
+| Propane at the defaults | 99.7% to 100.1%, an estimate | 99.892% | `tests/energy.rs` |
+| The oracle's solve against DF-CCSDT | 1e-8 Eh | h2o 1.2e-11, h2o_dimer 6.3e-11 (LMOs) | `tests/dense_solve.rs` |
+| The oracle's three residuals at PySCF's amplitudes for h2o, largest element | 1e-7 | 1.4e-11 | `tests/dense_solve.rs` |
+| The six triples terms against the oracle, in canonical virtuals and in the triples' own random bases | 1e-10 | at most 5.4e-14 | `tests/{source_particle,source_hole,pairs_coupling,ladder,ring,quadratic}.rs` |
+| The triples in the singles and doubles residuals, the same | 1e-10 | at most 2.9e-14 | `tests/feedback.rs` |
+| The dressed blocks, the same | 1e-10 | 7.2e-13 | `tests/dress.rs` |
+| A triple's undressed integrals against the oracle | 1e-10 | 9.7e-14 | `tests/blocks.rs` |
+| Each triple's (T0) energy at zero thresholds against the oracle | 1e-10 Eh | 1.5e-14 | `tests/t0.rs` |
+| Overlaps and carried amplitudes against dense and explicit sums | 1e-12 | at most 4.1e-14 | `tests/overlaps.rs` |
+| Blocks held, half held or rebuilt: the three residuals | the same bits | the same bits | `tests/store.rs` |
+| A T3 history of two vectors or none: the energy | 1e-9 Eh | 4.2e-11 | `tests/store.rs` |
+
+The terms' gates use complete spaces, so they check contractions and cannot
+see a bad choice of truncated space. What bears on that is the band on propane,
+`tests/quadratic.rs`' check of the singles space, and two measurements that no
+test holds: "Accuracy" above, and `notes/energy.md`, "The two space choices, at
+converged amplitudes".
+
+**What has no check.**
+
+- No DLPNO-CCSDT program was available, so the energies at the defaults are
+  compared with canonical DF-CCSDT only, and only for the four goldens.
+- Propane is the largest of them. It stands for butane, whose reference would
+  have taken over 7 hours (`reference/data/README.md`). So **C4 and C8 have no
+  canonical CCSDT energy** to be compared with, and C12 has no CCSDT energy at
+  all: its iterations were not run ("Scaling").
+- Whether the whole energy is the same at any thread count was not tested.
+  `quadratic`'s intermediates and `feedback`'s sum are, 1 thread against 4, to
+  the bit (`tests/quadratic.rs`, `tests/feedback.rs`), and every other sum is
+  written to add in the list's order.
+- Everything ran on CPUs, in cc-pVDZ with cc-pVDZ-JKFIT, on closed-shell
+  water, its dimer and four alkanes.
+
+**Bars restated during the run.**
+
+| Issue | It asked for | What the test holds |
+|---|---|---|
+| #6236 | every space orthonormal to 1e-12 | 1e-12, but for 44 of butane's 2210 spaces, which reach 1.2e-10. They hold an overlap eigenvalue of 2.1e-7 of the largest, and forming `Qᵀ S̃ Q` in double precision already rounds by up to 1.6e-10 there. Where that rounding unit is over 1e-12 the bar is √nao of the space's own unit (`tests/triples.rs`, `notes/triples.md`) |
+| #6234, #6254 | butane against its golden | propane against its own, which both issues allow |
+| #6242 | the dimer's solve in canonical orbitals too | the LMO case; the canonical one is run by hand, which the issue allows |
+| #6257 | C4's energy equal to the end-to-end test's | C3's: −0.50839080 Eh in "Scaling" and in `tests/energy.rs` |
+
+**Run by hand.** These are `#[ignore]`, so `cargo test` does not run them. Add
+`-- --ignored --nocapture`.
+
+| Case | What it gave |
+|---|---|
+| `tests/dense_solve.rs`, `water_dimer_solves_to_the_golden_in_canonical_orbitals` | passes: 1.1e-10 Eh, bar 1e-8 |
+| `tests/ring.rs`, `what_projecting_the_summed_virtual_moves` | 1.01e-5 Eh at the defaults, to first order; asserts nothing (`notes/ring.md`) |
+| `tests/store.rs`, `what_a_shorter_history_costs` | 18 or 19 updates of the dimer with any number of T3 vectors; asserts nothing (`notes/store.md`) |
+| `tests/overlaps.rs`, `the_overlaps_cost_little` | making an overlap is about 2% of the carrying it serves; a timing (`notes/overlaps.md`) |
+| `tests/ladder.rs`, `what_a_width_costs` | the slab's width hardly changes the time; a timing (`notes/ladder.md`) |
+
+Two results came from scratch code that is not in the tree, so nothing repeats
+them: each of the oracle's terms against PySCF's own functions (8e-16,
+`notes/equations.md`) and the converged energies behind the two space choices
+(`notes/energy.md`). The first caught a wrong sign in `quadratic` that the
+committed covariance and symmetry checks cannot see; the golden amplitudes
+would see it now.
+
+**Decisions made without the user**, each reversible:
+
+- **The ring's summed virtual d stays projected** into the target's TNOs
+  (#6250, #6254). Its issue would undo that past 1e-5 Eh on `h2o_dimer`. The
+  first-order estimate was 1.01e-5, and at converged amplitudes the two routes
+  are 5.4e-6 Eh apart. The unprojected one is slightly nearer the run with
+  tighter TNOs, for four times the ring's cost (`notes/energy.md`).
+- **The quadratic term's particle intermediate is kept in an LMO's singles
+  space** (#6251, #6254): 1.3e-6 Eh from the whole virtual space on the same
+  molecule, 0.02% of the (T0) energy against a limit of 1%.
+- The strong triples cover `strong_fraction` of the sum of `|E|`, as a
+  triple's (T0) energy may be positive (#6252).
+- A triple's cutoff that asks for an atom its pairs do not have is an error,
+  since the missing integrals would count as zero (#6236).
+- A triple with no TNO left is not iterated; its (T0) energy is in `ΔE_TNO`
+  (#6254).
+- Convergence is 1e-9 in the singles and doubles residual, 1e-8 in the
+  triples' and 1e-10 Eh (#6254).
+- Only T3's history is cut when memory is short. Cutting all three
+  amplitudes' alike took 32 updates at two vectors and not 19 (#6255,
+  `notes/store.md`).
+
+**What the plan had wrong.**
+
+- #6239 has the overlaps an orbital apart stored. Making one is about 2% of the
+  carrying it serves, so none is.
+- #6245 makes `(ld|ae)~` for each end of a triple. It depends on no end, so it
+  is made once.
+- #6248's `W_lm,ij` cannot be taken from pair ij's blocks: their list lacks an
+  l that is paired with k alone.
+- #6249 adds the T2 part to the ladder's integral. Contracting it with T3
+  first takes n/6 times fewer operations.
+- #6255 expected 2,900 triples and 20 GB of blocks for octane. It is 1,382 and
+  11.0 GB.
+
+**What was not built.**
+
+- An iterative (T), with the LMOs' off-diagonal `F_ij`. The program has (T0)
+  alone.
+- The ring with d left in the other triple's TNOs, above.
+- One `r2_fock::parts` an iteration: ccsd's residual makes its own and does not
+  give it out, so it is made twice, under 1% of the time (`notes/energy.md`).
+- A state to go on from: `correlate` returns energies, sizes and times, and no
+  amplitudes. `../ccsd`'s `converge` is the pattern (#6197).
+- Anything in the (T0) stage or the pair stage to make them linear: from C8 to
+  C12 the list and (T0) go as N_AO^1.84 ("Scaling").
+
+### The port plan
+
+What a DLPNO-CCSDT energy step would be, on top of `../ccsd/README.md`'s port
+(#5949 to #5960). As there, the host holds the maps and the lists, and the
+card does dense products of sizes that differ. **No issue is filed for any of
+this**; the verdict below says why.
+
+| Stage | Where | On the card it is | What the tree would still lack after the CCSD port |
+|---|---|---|---|
+| the triples, their domains and lists, the neighbours one and two orbitals away | host | — | nothing: #5951's maps over a longer tuple |
+| the pair densities carried into a triple, its TNOs | card | the eigenproblems of the PAO overlap, the Fock block and the density, over the triple's domain (155 PAOs a triple at C8, 167 at C12) | nothing new in kind, if #5955 settles a batched `syevd` at that size |
+| the fitted blocks | card | Cholesky and solve of a triple's metric (320 to 334 functions), then `gemm` | nothing: #5950 and #5957 with a third end |
+| the (T0) energy, three spaces a triple | card | `gemm`, the six permutations of an n³ block, a division | a triples denominator (`fb-recipes` has the doubles') and an index permutation over a ragged batch |
+| the dressing | card, dealt by triple | as a pair's, #5958 | nothing |
+| the two sources, the ladder | card, dealt by triple | `gemm` in one triple's space; `(ad\|be)~` a slab at a time | nothing past the ragged batch |
+| `pairs_coupling`, the ring | card | other triples' T3 permuted, carried by three `gemm`s and summed | the permutation again; and **every triple's T3 within reach of every card** |
+| `quadratic`, the feedback | card | products a triple, summed over triples into one array an LMO or a pair | an ordered sum over the cards, or a bar in place of the same bits |
+| DIIS, the energy's sums | card, host | `fb-recipes`' DIIS ring | nothing, if T3's history may be short or none |
+
+**How it batches.** A strided launch needs one size for all its blocks, and a
+triple has three: TNOs n, fitting functions and occupied list. Triples are
+grouped by n first, since the dear steps past the blocks go as n³ to n⁵, and
+within a group the other two are padded with zeros to the group's largest.
+Carrying a T3 joins two triples, so its groups are by the pair (n of the one
+read, n of the reader). The ladder limits a batch: `(ad|be)~` is 8 n⁴ bytes,
+40 MB at octane's strong mean of 47.3 TNOs and 13 MB at its weak mean of 35.8,
+and it can be made a slab at a time (`notes/ladder.md`). How many triples share
+an n was not counted. A port should count it before anything else, as small
+groups would make the launches the cost.
+
+**What it holds**, from "Scaling", in GB (1e9 bytes):
+
+| | C4 | C8 | C12 | On a card |
+|---|---|---|---|---|
+| T3 | 0.233 | 0.739 | 1.257 | resident, on every card: `pairs_coupling` and the ring read other triples' |
+| the residual and the update | 2 × T3 | 2 × T3 | 2 × T3 | resident |
+| the triples' blocks | 2.371 | 11.004 | 20.330 | held up to the grant, then rebuilt or staged a batch at a time: each is read once a residual, and its one reader is its own triple |
+| T3's history, eight vectors | 16 × T3 | 16 × T3 | 16 × T3 | two vectors or none: propane takes 16 updates with two and 20 with none, against 15 (`notes/store.md`) |
+
+Rebuilding costs little here: 4% of octane's loop with half its triples
+rebuilt. So the blocks are the first thing to leave a card.
+
+**What it would be checked against.** The tree has no canonical (T) and no
+CCSDT, so zero thresholds would have to equal this crate's goldens, and each
+term this crate's `dense`.
+
+**The verdict: not worth filing now.** The reasons, from "Accuracy" and
+"Scaling" above:
+
+1. **An iterative (T) is missing, and comes first.** CCSDT is run for
+   δ = E(CCSDT) − E(CCSD(T)). Truncation leaves only 0.01 to 0.09 of δ at the
+   defaults, but this program has (T0) where (T) belongs, and that puts its own
+   δ off by 49% to 79% at every setting run, which no threshold mends. The tree
+   has no (T) of any kind. A DLPNO-CCSD(T) would be ported before this and is
+   useful by itself.
+2. **The total energy hardly resolves δ at the defaults.** Its error is 0.44 to
+   0.76 of δ on the four goldens, 91% of it CCSD's own on propane. At `tighter`
+   it is 0.03 to 0.22, and propane then takes 1187 s against 319 s.
+3. **The one interaction energy tried is not resolved at any setting run.** δ's
+   part of the water dimer's is 4.4e-6 Eh, and the error of E(CCSDT)'s part is
+   5.9e-5 at best, 13 times that.
+4. **It is dear, and not yet linear.** Octane takes 5094 s on 4 cores, 85
+   minutes, of which CCSD is 40 s, and the time goes as N_AO^2.71 from C4 to
+   C8.
+5. **It has nothing to stand on yet.** #5949 to #5960, the CCSD port, are all
+   open. Every stage above begins from their ragged batch, integrals and pair
+   stage.
+
+What speaks for a port: the loop over the triples is 93% to 97% of the
+iterations and is nearly all dense products; the kept triples are linear from
+C4 on; T3 is 1.3 GB at C12; and rebuilding the blocks costs little. Nothing
+here was run on a card, so no speed-up is claimed. Look again when the CCSD
+port runs and an iterative (T) exists. Then count the triples that share a TNO
+count, and time `pairs_coupling`, the largest term, before the rest.
+
+### What (Q) or a gradient would need
+
+From this crate, for a **DLPNO-CCSDT(Q)**, whose natural orbitals of a
+quadruple ijkl (QNOs) come from its triples (`../README.md`, "PNO → TNO →
+QNO"):
+
+- the converged T1, T2 and T3 with the triples' spaces, which `correlate` drops;
+- a triple's density from its T3. Nothing here forms one: `Triples::density`
+  makes a triple's from its pairs' doubles;
+- a list of quadruples from the kept triples. A screened triple is absent and
+  not zero, so whether a quadruple may hold one has to be decided;
+- `Target`, which takes any `Space`, so a QNO space too, and `Overlaps`'
+  reading of T3 in any order of its orbitals (`ordered`, then `carried`);
+- `Blocks<4>` from `../ccsd`'s `Source::blocks`, generic over the ends. The
+  integrals cover a quadruple by the argument of `notes/blocks.md`, when all
+  its pairs are kept;
+- a canonical (Q) golden, and a dense oracle for its terms. Neither exists here.
+
+For an **analytic gradient**, by `../ccsd_gradient`'s route (the derivative at
+frozen choices, the transpose of the truncated residual):
+
+- the converged state, as above, and an energy at frozen choices to difference:
+  the triples listed, dropped, strong and weak, and each TNO count, beside the
+  pairs' (`../ccsd_gradient`'s `Choices`);
+- the transpose of the six terms, of `quadratic`'s two intermediates and of
+  `feedback`, and a Λ solve with a multiplier the size of T3. It costs at least
+  one more set of iterations, which are 96% of octane's time ("Scaling");
+- the reverse of `dress`, `blocks` and `carried` with three ends:
+  `../ccsd_gradient` has them for two;
+- the derivatives of `ΔE_TNO` and `ΔE_screened`, so of the (T0) energy in all
+  three of a triple's spaces, and each TNO cut's response, `1/(n_a − n_x)`;
+- a step in the energy wherever a triple changes class or a TNO count changes,
+  beside the pairs' ("The surface's steps", `../ccsd_gradient/README.md`).

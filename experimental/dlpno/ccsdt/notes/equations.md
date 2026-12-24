@@ -187,8 +187,8 @@ amplitudes and a random Fock matrix, and agreed to 8e-16 relative.
 
 | Check | Error | Bar |
 |---|---|---|
-| `h2o`'s R1, R2, R3 at the golden amplitudes, max norm | 1.2e-12, 3.6e-11, 6.7e-12 | 1e-7 |
-| E(CCSDT), `h2o`, canonical / LMOs (Eh) | 5.3e-12 / 1.1e-11 | 1e-8 |
+| `h2o`'s R1, R2, R3 at the golden amplitudes, max norm | 6.7e-12, 1.4e-11, 2.6e-12 | 1e-7 |
+| E(CCSDT), `h2o`, canonical / LMOs (Eh) | 4.0e-12 / 1.2e-11 | 1e-8 |
 | E(CCSDT), `h2o_dimer`, canonical / LMOs (Eh) | 1.1e-10 / 6.3e-11 | 1e-8 |
 | E((T)), `h2o` / `h2o_dimer`, canonical (Eh) | 3.5e-11 / 1.8e-11 | 1e-8 |
 | a triple's (T0) energy in rotated virtuals, relative | 1.8e-15 | 1e-10 |
