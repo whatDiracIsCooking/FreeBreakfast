@@ -3,7 +3,8 @@
 //! `reference/data/<case>/` its orbitals, its CI vector and its energy.
 //!
 //! [`load`] reads a committed case, [`load_in`] one that the generator wrote
-//! elsewhere (`--out`).
+//! elsewhere (`--out`). [`dense`] reads what `reference/dense.py` wrote of a
+//! committed one.
 
 use std::path::{Path, PathBuf};
 
@@ -122,6 +123,23 @@ pub fn load(name: &str) -> Result<Reference> {
     load_in(&reference_dir(), name)
 }
 
+/// The dense method's numbers for the committed case `name`, its
+/// `dense.json` (`reference/dense.py`).
+///
+/// # Errors
+///
+/// The case has none, or it is not JSON.
+pub fn dense(name: &str) -> Result<Value> {
+    read_json(&reference_dir().join(name).join("dense.json"))
+}
+
+/// `path`, parsed as JSON.
+fn read_json(path: &Path) -> Result<Value> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
+    serde_json::from_str(&text).map_err(|e| Error::io(format!("'{}': {e}", path.display())))
+}
+
 /// The case `name` under `dir`.
 ///
 /// # Errors
@@ -132,10 +150,7 @@ pub fn load_in(dir: &Path, name: &str) -> Result<Reference> {
     let molecule = fb_dlpno_mp2::molecules::load_in(dir, name)?;
     let folder = dir.join(name);
     let path = folder.join("reference.json");
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
-    let header: Value =
-        serde_json::from_str(&text).map_err(|e| Error::io(format!("'{}': {e}", path.display())))?;
+    let header = read_json(&path)?;
     let bad = |what: &str| Error::config(format!("{}: {what}", path.display()));
     let count = |key: &str| {
         header[key]
