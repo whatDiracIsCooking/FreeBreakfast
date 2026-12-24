@@ -95,6 +95,75 @@ the binaries' own readouts:
 | cone, one width | 0.99609 | 0.4234 | 0.4271 |
 | cone, three widths | 0.99688 | 0.0344 | 0.0395 |
 
+## The family's grids (`bath grid --model models/family/<k>.toml`, #6831)
+
+```bash
+cd experimental/aims
+B="cargo run --release --locked --bin bath --"
+$B family --seed 6831 --count 4
+$B grid frozen --model models/family/0.toml --threads 3     # and adiabatic; 0 to 3
+```
+
+2026-12-24, 3 threads. Boxes of ±15 on each axis, 96³ points and a base time step
+of 10; each run is to 120 fs, and the edge check (1e-8) passes in all 24. The norm stays
+within 5.8e-13 of 1. The largest change under each refinement:
+
+| Model | Start | half the step: S1 | lower | C(t) | 128³ points: S1 | lower | C(t) |
+|---|---|---|---|---|---|---|---|
+| 0 | frozen | 1.6e-4 | 2.5e-4 | 1.8e-3 | 2.8e-13 | 1.3e-4 | 8.9e-14 |
+| 1 | frozen | 7.4e-5 | 6.5e-5 | 1.6e-4 | 4.3e-13 | 8.6e-5 | 1.3e-14 |
+| 2 | frozen | 1.0e-4 | 4.7e-5 | 1.3e-4 | 4.2e-13 | 1.5e-4 | 1.2e-14 |
+| 3 | frozen | 1.3e-4 | 7.9e-5 | 9.7e-4 | 3.8e-13 | 1.7e-4 | 4.4e-14 |
+| 0 | adiabatic | 1.4e-4 | 2.7e-4 | 2.0e-3 | 1.6e-4 | 2.4e-4 | 3.0e-4 |
+| 1 | adiabatic | 7.5e-5 | 7.4e-5 | 1.3e-4 | 8.0e-5 | 1.1e-4 | 1.9e-4 |
+| 2 | adiabatic | 1.1e-4 | 4.2e-5 | 1.3e-4 | 5.7e-5 | 1.6e-4 | 5.7e-5 |
+| 3 | adiabatic | 1.0e-4 | 3.0e-5 | 1.0e-3 | 6.8e-5 | 2.2e-4 | 1.7e-4 |
+
+The curves kept are the half-step runs'. At pyrazine's step of 20 member 0's
+lower population moved by 9.8e-4 (frozen) and 1.1e-3 (adiabatic), over the bar, so
+the family's base step is 10.
+
+**The coupling axis's points lie half a spacing off 0.** The wavefunction is
+converged in the points to rounding from the frozen start (S1 above); the lower
+population is not read as well, since the adiabatic states jump across the plane
+where the coupling mode is 0, past the seam. With points on that plane it
+moved by 2.8e-3 from 96³ to 128³ on member 0, and by 1.3e-4 with the points
+beside it.
+
+**The adiabatic start's momenta are cut at 7.** The seams are 2.35, 2.63, 2.77 and
+2.71 widths from the start, where pyrazine's is 4.5, so far more of the packet lies
+where its state jumps, and the jump's momenta fall off only as a power. Uncut, the
+edge check refused every member in both boxes tried (half-widths 14 to 18) within
+2 fs, and member 0 in boxes of half-width 28 on every axis and 48 on the coupling
+one just as soon. The factor `exp(−(p/7)⁸)` on each axis takes 3e-4 to 1.2e-3 of the
+norm, and the rest is normalized. On member 0 a cut at 6 and one at 8 (at dt = 20,
+in boxes of ±14 and ±16) moved S1 by at most 1e-4 and the lower population by at
+most 6e-4 at the seven times looked at. So the lower population starts at 1e-4 or
+so and not at 0, and modes `Vector` and `Overlap` are set beside their own start
+less the part cut.
+
+Each cell is the frozen start's population, then the adiabatic one's; the last
+column is the largest difference of the two over the 63 times:
+
+| Model | Population | 0.0 | 19.4 | 38.7 | 58.1 | 77.4 | 96.8 | 116.1 fs | largest |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | S1 | 0.000 / 0.032 | 0.252 / 0.218 | 0.581 / 0.586 | 0.409 / 0.388 | 0.239 / 0.209 | 0.327 / 0.299 | 0.592 / 0.581 | 0.060 |
+| 0 | lower | 0.033 / 0.000 | 0.943 / 0.939 | 0.626 / 0.624 | 0.801 / 0.797 | 0.449 / 0.415 | 0.843 / 0.833 | 0.713 / 0.706 | 0.048 |
+| 1 | S1 | 0.000 / 0.034 | 0.311 / 0.276 | 0.820 / 0.808 | 0.903 / 0.899 | 0.855 / 0.849 | 0.920 / 0.917 | 0.906 / 0.911 | 0.046 |
+| 1 | lower | 0.034 / 0.000 | 0.889 / 0.872 | 0.911 / 0.905 | 0.973 / 0.971 | 0.995 / 0.995 | 0.990 / 0.989 | 0.993 / 0.993 | 0.043 |
+| 2 | S1 | 0.000 / 0.031 | 0.390 / 0.353 | 0.838 / 0.827 | 0.932 / 0.929 | 0.905 / 0.902 | 0.971 / 0.969 | 0.909 / 0.911 | 0.052 |
+| 2 | lower | 0.032 / 0.000 | 0.670 / 0.637 | 0.920 / 0.914 | 0.974 / 0.972 | 0.996 / 0.995 | 0.998 / 0.997 | 0.998 / 0.998 | 0.045 |
+| 3 | S1 | 0.000 / 0.043 | 0.327 / 0.293 | 0.629 / 0.609 | 0.912 / 0.913 | 0.860 / 0.861 | 0.497 / 0.470 | 0.516 / 0.498 | 0.063 |
+| 3 | lower | 0.044 / 0.000 | 0.894 / 0.881 | 0.982 / 0.980 | 0.994 / 0.993 | 0.992 / 0.991 | 0.986 / 0.985 | 0.864 / 0.857 | 0.061 |
+
+`run::ensemble` over an `Lvc`:
+
+| Check | Measured |
+|---|---|
+| Pyrazine, `Draws::Streams(6243)`, against `bath samples`' first 10 (mode `Crude` under both rules, mode `Overlap`; to 120 fs, cap 20): populations, overlap with the packet, evaluations, overlaps, TBFs, children | the same bits (`cargo test --release --locked --bin bath -- --ignored`, 4.4 min) |
+| The cone as an `Lvc`, 3 samples, dt = 2, every mode, against the cone's closed form | populations within 7e-16, the same counts |
+| … `cone --crude`'s 18 rows at 50 samples, with the binary's model an `Lvc` | every number of "Mode `Crude` on the cone" as printed |
+
 ## The engine on pyrazine (`bath samples`, `bath swarms`)
 
 ```bash

@@ -28,13 +28,12 @@ use rayon::prelude::*;
 
 use crate::basis::{self, Basis, Coupling, Elements, End, Named, Projection, Propagator, Scope};
 use crate::checkpoint::{self, Field, Reader, Writer};
-use crate::electronic::{
-    self, Eigenvectors, Electronic, Overlaps, Persist, Point, Signs, Surrogate, Want,
-};
+use crate::electronic::{self, Electronic, Overlaps, Persist, Point, Signs, Surrogate, Want};
 use crate::gaussian::{Gaussian, Pair};
 use crate::grid::Packet;
 use crate::initial::Swarm;
-use crate::model::Diabatic;
+use crate::lvc::LvcSurrogate;
+use crate::model::{Diabatic, Lvc};
 use crate::refine::{self, Floor, Halt, Refine, Rejections, Trigger};
 use crate::selection::{self, Selected, Selection};
 use crate::spawn::{self, Direction, Spawn, Spawning, Tested};
@@ -2778,61 +2777,151 @@ pub struct Ensemble<C> {
     pub populations: Vec<f64>,
 }
 
-/// `samples` TBFs drawn from `packet`'s Wigner distribution with `seed`, each
-/// with `c = 1` on `packet.state` ([`alone`]), run on `model`'s two states
-/// and averaged (`note.md` §9). Sample k's surrogate draws its state signs
-/// from `seed + 1 + k`. The draws depend on `seed` and `samples` only, so
-/// every setting sees the same initial conditions. The samples run at once
-/// on `pool`, each with its own
+/// How the starts of independent samples are drawn, with the seeds of their
+/// backends' state signs; the two seedings the binaries' numbers were taken
+/// with. The first n samples are those of any larger set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Draws {
+    /// One stream of the seed drawn through by the samples in turn; sample
+    /// k's signs from the seed + 1 + k. A bare seed is this.
+    InTurn(u64),
+    /// Sample k on stream k of the seed, its signs from the seed + k.
+    Streams(u64),
+}
+
+impl From<u64> for Draws {
+    fn from(seed: u64) -> Self {
+        Draws::InTurn(seed)
+    }
+}
+
+impl Draws {
+    /// Sample `index`'s centre, from `packet`'s Wigner distribution
+    /// ([`wigner`]), and its backend's signs.
+    pub fn sample(self, index: u64, packet: &Packet) -> (Gaussian, Signs) {
+        match self {
+            Draws::InTurn(seed) => {
+                let mut rng = ChaCha8Rng::seed_from_u64(seed);
+                for _ in 0..index {
+                    wigner(&mut rng, packet);
+                }
+                let signs = Signs::Seeded(seed + 1 + index);
+                (wigner(&mut rng, packet), signs)
+            }
+            Draws::Streams(seed) => {
+                let mut rng = ChaCha8Rng::seed_from_u64(seed);
+                rng.set_stream(index);
+                (wigner(&mut rng, packet), Signs::Seeded(seed + index))
+            }
+        }
+    }
+}
+
+/// A model [`ensemble`] runs over: an [`Lvc`], or a two-state [`Diabatic`]
+/// of one mass by its closed form.
+pub trait Sampled {
+    /// Its backend.
+    type Backend: Overlaps<Carried: Clone + Send>;
+
+    /// The backend, its signs as `signs` says.
+    fn backend(&self, signs: Signs) -> Self::Backend;
+
+    /// The number of states.
+    fn states(&self) -> usize;
+
+    /// The mass of each coordinate.
+    fn masses(&self) -> Vec<f64>;
+
+    /// The curvature common to every state that mode [`Coupling::Crude`]'s
+    /// elements are given ([`Basis::with_curvature`]); by default none.
+    fn curvature(&self) -> Option<Vec<f64>> {
+        None
+    }
+}
+
+impl<M: Diabatic + Clone> Sampled for M {
+    type Backend = Surrogate<M>;
+
+    fn backend(&self, signs: Signs) -> Surrogate<M> {
+        Surrogate::new(self.clone(), signs)
+    }
+
+    fn states(&self) -> usize {
+        2
+    }
+
+    fn masses(&self) -> Vec<f64> {
+        vec![self.mass(); self.dim()]
+    }
+}
+
+impl Sampled for Lvc {
+    type Backend = LvcSurrogate;
+
+    fn backend(&self, signs: Signs) -> LvcSurrogate {
+        LvcSurrogate::new(self.clone(), signs)
+    }
+
+    fn states(&self) -> usize {
+        self.states()
+    }
+
+    fn masses(&self) -> Vec<f64> {
+        self.masses().to_vec()
+    }
+
+    fn curvature(&self) -> Option<Vec<f64>> {
+        Some(self.k().to_vec())
+    }
+}
+
+/// What [`ensemble`] returns over the model `M`.
+type Average<M> = Ensemble<<<M as Sampled>::Backend as Electronic>::Carried>;
+
+/// `samples` TBFs drawn from `packet`'s Wigner distribution as `draws` says (a
+/// bare seed is [`Draws::InTurn`]), each with `c = 1` on `packet.state`
+/// ([`alone`]), run on `model`'s states and averaged (`note.md` §9). The starts
+/// depend on `draws` and `packet` only, so every setting sees the same initial
+/// conditions. The samples run at once on `pool`, each with its own
 /// backend, collected by index: the result does not depend on the pool's
 /// thread count.
-pub fn ensemble<M: Diabatic + Clone + Send + Sync>(
+pub fn ensemble<M: Sampled + Sync>(
     model: &M,
     packet: &Packet,
     samples: usize,
-    seed: u64,
+    draws: impl Into<Draws>,
     settings: &Settings,
     pool: &Arc<ThreadPool>,
-) -> Result<Ensemble<Eigenvectors>, Error> {
-    const STATES: usize = 2;
-    let mut rng = ChaCha8Rng::seed_from_u64(seed);
-    let starts: Vec<Gaussian> = (0..samples).map(|_| wigner(&mut rng, packet)).collect();
-    let masses = vec![model.mass(); model.dim()];
-    let runs: Vec<Result<(Outcome<Eigenvectors>, Evaluations), Error>> = pool.install(|| {
-        starts
+) -> Result<Average<M>, Error> {
+    let draws: Draws = draws.into();
+    let (states, masses) = (model.states(), model.masses());
+    let curvature = (model.curvature()).filter(|_| settings.mode == Coupling::Crude);
+    let runs: Vec<Result<_, Error>> = pool.install(|| {
+        (0..samples as u64)
             .into_par_iter()
-            .enumerate()
-            .map(|(k, g)| {
+            .map(|k| {
                 // Sample k's selections draw on stream k.
                 let settings = &Settings {
-                    selection: settings.selection.map(|rule| match rule {
-                        Selection::Energy { epsilon, seed, .. } => Selection::Energy {
-                            epsilon,
-                            seed,
-                            stream: k as u64,
-                        },
-                        Selection::Decoherence { epsilon, seed, .. } => Selection::Decoherence {
-                            epsilon,
-                            seed,
-                            stream: k as u64,
-                        },
-                    }),
+                    selection: settings.selection.map(|rule| rule.on(k)),
                     ..*settings
                 };
-                let surrogate = Surrogate::new(model.clone(), Signs::Seeded(seed + 1 + k as u64));
-                let mut s = Counted::new(surrogate);
-                let basis = alone(&mut s, g, packet.state, &masses, STATES, settings)?;
-                let outcome = run_overlapping(&mut s, basis, STATES, settings)?;
+                let (g, signs) = draws.sample(k, packet);
+                let mut s = Counted::new(model.backend(signs));
+                let mut basis = alone(&mut s, g, packet.state, &masses, states, settings)?;
+                if let Some(k) = &curvature {
+                    basis = basis.with_curvature(k.clone());
+                }
+                let outcome = run_overlapping(&mut s, basis, states, settings)?;
                 Ok((outcome, s.count))
             })
             .collect()
     });
     let mut outcomes = vec![];
     let mut evaluations = vec![];
-    let mut populations = vec![0.0; STATES];
+    let mut populations = vec![0.0; states];
     for r in runs {
         let (outcome, count) = r?;
-        for (sum, p) in populations.iter_mut().zip(outcome.populations(STATES)) {
+        for (sum, p) in populations.iter_mut().zip(outcome.populations(states)) {
             *sum += p / samples as f64;
         }
         outcomes.push(outcome);
@@ -2848,10 +2937,10 @@ pub fn ensemble<M: Diabatic + Clone + Send + Sync>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::electronic::{Signs, Surrogate};
+    use crate::electronic::Eigenvectors;
     use crate::initial::{self, Placement};
-    use crate::lvc::{LvcSurrogate, Vectors};
-    use crate::model::{Cut, Lvc};
+    use crate::lvc::Vectors;
+    use crate::model::Cut;
 
     /// The issue's gated bars other than the population, on a reduced
     /// ensemble (4 samples, the binary's seed, dt = 2 to t = 900) so that it
@@ -6212,5 +6301,110 @@ mod tests {
             }
         }
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The cone as an [`Lvc`] gives the closed form's ensemble as the `cone`
+    /// binary prints it, four decimals and every count, in every mode; the two
+    /// backends differ by rounding alone.
+    #[test]
+    fn an_ensemble_over_an_lvc_is_the_two_state_model_s() {
+        let cone = crate::model::Cone::STANDARD;
+        let packet = Packet {
+            state: 1,
+            centre: vec![-4.0, 0.0],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
+            let settings = Settings {
+                mode,
+                spawning: Spawning {
+                    cap: 6,
+                    ..Spawning::new(Direction::Coupling)
+                },
+                dt: 2.0,
+                time: 600.0,
+                elements: Elements::Centroid,
+                substeps: 1,
+                refine: None,
+                selection: None,
+                propagator: Default::default(),
+                prune: None,
+                flip: Flip::Refuse,
+            };
+            let pool = pool(2);
+            let a = ensemble(&cone, &packet, 3, 4962, &settings, &pool).unwrap();
+            let b = ensemble(&Lvc::from(cone), &packet, 3, 4962, &settings, &pool).unwrap();
+            assert_eq!(a.evaluations, b.evaluations, "{mode:?}");
+            for (x, y) in a.outcomes.iter().zip(&b.outcomes) {
+                assert!(!x.spawns.is_empty());
+                assert_eq!(x.spawns.len(), y.spawns.len());
+                assert_eq!(x.basis.tbfs().len(), y.basis.tbfs().len());
+                assert_eq!(y.basis.curvature().is_some(), mode == Coupling::Crude);
+            }
+            for (x, y) in a.populations.iter().zip(&b.populations) {
+                println!("{mode:?}: {x:.4}, apart by {:.1e}", (x - y).abs());
+                assert!((x - y).abs() < 1e-9, "{mode:?}: {x} and {y}");
+            }
+        }
+    }
+
+    /// Three states over two coordinates of unequal masses: the averaged
+    /// populations are three, sum to 1, and every state but the highest is
+    /// spawned to. A sample does not depend on how many are drawn, under either
+    /// seeding.
+    #[test]
+    fn an_ensemble_over_three_states() {
+        let model = Lvc::new(
+            vec![2000.0, 1000.0],
+            &[vec![1e-3, 0.0], vec![0.0, 1e-3]],
+            &[
+                vec![0.0, 2e-3, 0.0],
+                vec![2e-3, 1e-2, 2e-3],
+                vec![0.0, 2e-3, 2e-2],
+            ],
+            &[
+                vec![
+                    vec![-1e-2, 0.0, 0.0],
+                    vec![0.0, 0.0, 0.0],
+                    vec![0.0, 0.0, 1e-2],
+                ],
+                vec![vec![0.0; 3]; 3],
+            ],
+        )
+        .unwrap();
+        let packet = Packet {
+            state: 2,
+            centre: vec![2.0, 0.0],
+            momentum: vec![-20.0, 0.0],
+            alpha: vec![0.7, 0.5],
+        };
+        let settings = Settings {
+            mode: Coupling::Crude,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 5.0,
+            time: 600.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            refine: None,
+            selection: None,
+            propagator: Propagator::Orthonormal { cut: 1e-6 },
+            prune: None,
+            flip: Flip::Refuse,
+        };
+        for draws in [Draws::InTurn(1), Draws::Streams(1)] {
+            let of = |n| ensemble(&model, &packet, n, draws, &settings, &pool(2)).unwrap();
+            let (all, two) = (of(4), of(2));
+            assert_eq!(all.populations.len(), 3);
+            let sum: f64 = all.populations.iter().sum();
+            assert!((sum - 1.0).abs() < 1e-12, "{sum}");
+            for state in [0, 1] {
+                let spawned = |o: &Outcome<_>| o.spawns.iter().any(|s| s.state == state);
+                assert!(all.outcomes.iter().any(spawned), "state {state}");
+            }
+            for (a, b) in all.outcomes.iter().zip(&two.outcomes) {
+                assert_eq!(a.basis.amplitudes(), b.basis.amplitudes());
+            }
+        }
     }
 }

@@ -96,7 +96,8 @@ it about 0.05 to 0.06 rms remains in mode `Crude`, and raising the cap from 20 t
 5. Whether a refusal that looks at more of the child's path than the spawn does
    better than either rule: `Spawning::tested` and `Spawning::parent_floor` below
    are built and not measured.
-6. Whether a second model with a bath makes the same choice of mode.
+6. Whether a second model with a bath makes the same choice of mode; four are drawn
+   for it, with their grids ("A family of drawn models").
 7. The spread of a pyrazine swarm, one draw a row.
 8. Whether a selection pays on a system that comes apart. On pyrazine, which is
    bound, it does not, up to an `epsilon` of 1e-3.
@@ -169,7 +170,7 @@ it.
 
 ```bash
 cd experimental/aims
-cargo test --locked                                # 178 tests, 10 min in debug on 2 shared cores
+cargo test --locked                                # 187 tests, 10 min in debug on 2 shared cores
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin <name>
 ```
@@ -179,7 +180,7 @@ cargo run --release --locked --bin <name>
 | `cut` | the 1D cuts against the grid, gated: its 78 lines are the toy's; `--model crossing`, two diabats a potential couples |
 | `cone` | the 2D cone; `--substeps`, `--selection`, `--crude` |
 | `saddle` | the toy's saddle-point rows |
-| `bath` | pyrazine: `grid`, `starts`, `samples`, `swarms` |
+| `bath` | pyrazine, or another model by `--model`: `grid`, `starts`, `samples`, `swarms`; `family` draws the family |
 | `converge` | swarms of growing size against the grid |
 
 ## Masses: one per coordinate
@@ -207,9 +208,11 @@ dimensionless coordinates is written as one.
 
 `lvc::LvcSurrogate` is it behind `Electronic`, `Overlaps` and `Persist`, with
 `Surrogate`'s random signs, over the cyclic Jacobi of `initial`. It is driven
-through `run::alone` and `run::run` with `Lvc::masses`; `run::ensemble` takes
-a two-state `Diabatic` of one mass, which it is not. `grid` takes any `Lvc` of
-up to four coordinates (the next section).
+through `run::alone` and `run::run` with `Lvc::masses`, and averaged over
+samples by `run::ensemble`, which takes any `run::Sampled`: an `Lvc`, or a
+two-state `Diabatic` of one mass by its closed form. Over an `Lvc` mode
+`Crude`'s elements have its `K`. `grid` takes any `Lvc` of up to four
+coordinates (the next section).
 
 Its checks: `measurements.md`, "The linear-vibronic model and the grid".
 
@@ -272,6 +275,38 @@ reference:** its start's state jumps behind the intersection seam, and past
 `bath samples` and `bath swarms` run the engine from the same excitation and
 set it beside both curves. Every number: `measurements.md`, "Pyrazine on the
 grid" and "The engine on pyrazine".
+
+## A family of drawn models (`bath family`, `models/family/`)
+
+Four models with a bath besides pyrazine (#6831), so that a choice made on it can
+be tried on others: two states and three modes in dimensionless coordinates, each
+number uniform in its range, in eV.
+
+| Parameter | Range |
+|---|---|
+| `ω`, each mode | 0.06 to 0.14 |
+| the vertical gap | 0.6 to 1.0 |
+| `λ`, the one coupling mode | 0.10 to 0.25 |
+| `\|κ\|`, each of two tuning modes on each state | 0.05 to 0.20, of opposite sign on the two states in at least one mode |
+
+A draw whose intersection seam comes no nearer the start than 3 of the packet's
+widths, `1/(2√α)` = 0.707, is drawn again. Pyrazine's seam is 4.5 widths away, so
+the family is not drawn around it: its packets meet the seam sooner.
+
+```bash
+cd experimental/aims
+B="cargo run --release --locked --bin bath --"
+$B family --seed 6831 --count 4                       # models/family/<k>.toml, as committed
+$B grid frozen --model models/family/0.toml           # its curve, <k>-grid-frozen.txt
+$B samples --mode crude --model models/family/0.toml  # the engine beside its curves
+```
+
+The curves are `bath grid`'s from both starts. **The family's adiabatic start is
+cut in momentum:** each axis's momenta past 7 are taken out by the factor
+`exp(−(p/7)⁸)` and the rest normalized (`banded` in `bin/bath.rs`). The seam is so
+near that the state's jump behind it puts more than 1e-8 at the edge of any box
+tried within 2 fs, and what the cut takes is 3e-4 to 1.2e-3 of the norm.
+Convergence and the curves: `measurements.md`, "The family's grids".
 
 ## Evaluations kept across a rebuild
 
