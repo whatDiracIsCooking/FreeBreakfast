@@ -163,6 +163,7 @@ pub use steps::mp2::{Mp2Output, Mp2PairsOutput, Mp2PairsStep, Mp2Step};
 pub use steps::multipoles::options::MultipolesTable;
 pub use steps::multipoles::{Moments, Multipoles, MultipolesOutput};
 pub use steps::nac::{Nac, NacOutput, NacTable};
+pub use steps::nevpt2::cubic::response::{Nevpt2CubicResponseOutput, Nevpt2CubicResponseStep};
 pub use steps::nevpt2::cubic::skeleton::{Nevpt2CubicSkeletonOutput, Nevpt2CubicSkeletonStep};
 #[cfg(feature = "test-support")]
 pub use steps::nevpt2::hessian::WEIGHT_SLOT_OFF;
