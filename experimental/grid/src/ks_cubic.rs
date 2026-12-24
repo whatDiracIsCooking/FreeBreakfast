@@ -174,7 +174,7 @@ fn functional_jets((x, x2, x3): (Xc, Xc2, Xc3), rho: Jet, sigma: Jet) -> [Jet; 3
 }
 
 /// `Σ_j x_j y_j`.
-fn product3(x: [Jet; 3], y: [Jet; 3]) -> Jet {
+pub(crate) fn product3(x: [Jet; 3], y: [Jet; 3]) -> Jet {
     let [x, y, z] = [0, 1, 2].map(|j| product(x[j], y[j]));
     [0, 1, 2, 3].map(|i| x[i] + y[i] + z[i])
 }
@@ -333,7 +333,7 @@ pub(crate) struct Chunk<'w> {
     /// `w vrho` at each point.
     pub(crate) wv: Vec<Jet>,
     /// `w u` at each point; empty for an LDA.
-    wu: Vec<[Jet; 3]>,
+    pub(crate) wu: Vec<[Jet; 3]>,
 }
 
 impl<'w> Chunk<'w> {
