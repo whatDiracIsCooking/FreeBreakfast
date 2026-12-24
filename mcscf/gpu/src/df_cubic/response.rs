@@ -520,7 +520,15 @@ fn body(
         lambda,
         z,
     };
-    k1(manager, dims, held, (&mut *k10, sets), &operators, e1)?;
+    k1(
+        manager,
+        dims,
+        held,
+        (&mut *k10, sets),
+        &operators,
+        0..n3,
+        e1,
+    )?;
     k0(
         manager,
         dims,
@@ -584,9 +592,9 @@ fn body(
 /// either sign. `roots[s]` is root s's [`K2Inputs`], its point at s's
 /// one-hot weights and its RDMs s's, its λ^x at [`Rotations::Every`] (the
 /// packed pairs, every root's CI rows, then Θ at every pair r < s), the
-/// same columns at every root. k = 2 and k = 0 run over `coordinates`, the
-/// entries whose three indices are all in it, k = 1 over every
-/// coordinate; a root with ρ_s = 0 runs nothing. On gpu0 under the
+/// same columns at every root. Each group runs over `coordinates`, the
+/// entries whose three indices are all in it; a root with ρ_s = 0 runs
+/// nothing. On gpu0 under the
 /// manager's lock and every GPU's, `sigma` and `sets` the roots' CI
 /// tables, the spans [`ResponseSpans::mixture`]'s; with the `df_cubic`
 /// step's [`k3`](super::k3()) at each root, Σ_s ρ_s of it, the whole of
@@ -673,7 +681,15 @@ pub fn mixture(
             z: None,
         };
         sum.fill(0.0);
-        k1(manager, dims, held, (&mut *k10, sets), &operators, sum)?;
+        k1(
+            manager,
+            dims,
+            held,
+            (&mut *k10, sets),
+            &operators,
+            coordinates.clone(),
+            sum,
+        )?;
         add(w, sum, e1);
         sum.fill(0.0);
         k0(

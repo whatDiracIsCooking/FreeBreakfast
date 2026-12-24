@@ -14,7 +14,8 @@
 //! the root's terms run at its one-hot weights over every root, and the
 //! rest at the average's. k = 1 is [`k1::Tenants::products`] at (a, b) =
 //! (λ, λ), at ζ = z, and at (z^x, λ) plus its transpose, each
-//! coordinate's block added at its three splits by [`split`]; k = 0 is
+//! coordinate's block added at its three splits as
+//! [`split`](crate::cubic::k2::split) adds it; k = 0 is
 //! [`k0::Tenants::triple`], [`k0::Tenants::slotted`] at the slots z^x, and
 //! [`ParameterDerivative::value`] at (z, λ^x, λ^y, λ^z), x ≤ y ≤ z, added
 //! at each ordering.
@@ -37,7 +38,6 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
-use crate::cubic::k2::split;
 use crate::cubic::{k0, k1};
 use crate::derivative;
 use crate::fourth_derivative::{ParameterDerivative, ParameterSpans, ParameterTenants};
@@ -345,9 +345,13 @@ pub struct K10Inputs<'a> {
     pub z: Option<(&'a [f64], &'a [f64])>,
 }
 
-/// The group k = 1 (the module's) added into `into`, on gpu0 under the
-/// manager's lock and every GPU's, `sets` the roots' strings on gpu0. The
-/// manager is made at a least holding [`k10_least`].
+/// The group k = 1 (the module's) added into `into` at the entries whose
+/// three indices are all in `coordinates`, the others left as they are,
+/// the whole tensor at every coordinate's `0..3 n_atom`; on gpu0 under the
+/// manager's lock and every GPU's, `sets` the roots' strings on gpu0. It
+/// applies the operator along λ^y of the set's coordinates alone, a
+/// maximal run of consecutive ones a call. The manager is made at a least
+/// holding [`k10_least`].
 ///
 /// # Errors
 /// The walk's (`Unsupported` for a basis past the derivative kernels,
@@ -380,6 +384,15 @@ pub struct K10Inputs<'a> {
         }),
     "z and z^x are given at an average's root alone, one column and one a coordinate"
 )]
+#[debug_requires(
+    coordinates.clone().is_sorted_by(|a, b| a < b)
+        && coordinates.clone().all(|x| x < 3 * tenants.shape.atoms),
+    "the coordinates are increasing and the molecule's"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the manager, the guards, the tenants and strings, the inputs, the set and the tensor"
+)]
 #[track_caller]
 pub fn k1(
     manager: &EriManager,
@@ -390,9 +403,18 @@ pub fn k1(
         (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
     ),
     input: &K10Inputs<'_>,
+    coordinates: impl Iterator<Item = usize> + Clone,
     into: &mut [f64],
 ) -> Status {
-    one(manager, dims, held, (tenants, sets), input, into, true)
+    one(
+        manager,
+        dims,
+        held,
+        (tenants, sets),
+        (input, coordinates),
+        into,
+        true,
+    )
 }
 
 /// [`k1`](k1())'s z terms alone, at the caller's z and z^x over
@@ -443,7 +465,16 @@ pub fn k1_z(
     input: &K10Inputs<'_>,
     into: &mut [f64],
 ) -> Status {
-    one(manager, dims, held, (tenants, sets), input, into, false)
+    let n = 3 * tenants.shape.atoms;
+    one(
+        manager,
+        dims,
+        held,
+        (tenants, sets),
+        (input, 0..n),
+        into,
+        false,
+    )
 }
 
 /// [`k1`](k1())'s and [`k1_z`]'s body, the root's own term with `own`.
@@ -456,7 +487,7 @@ fn one(
         &mut K10Tenants<'_>,
         (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
     ),
-    input: &K10Inputs<'_>,
+    (input, coordinates): (&K10Inputs<'_>, impl Iterator<Item = usize> + Clone),
     into: &mut [f64],
     own: bool,
 ) -> Status {
@@ -500,28 +531,59 @@ fn one(
         if !(nonzero(a) && nonzero(b) && zeta.is_none_or(nonzero)) {
             continue;
         }
-        products.products(
-            manager,
-            (dims, basis),
-            held,
-            (walk, operator),
-            (c, h),
-            (sets, roots, w),
-            (first, m1),
-            (a, b, zeta),
-            p,
-        )?;
-        for (z, exy) in p.chunks_exact_mut(block).enumerate() {
-            if transpose {
-                for x in 0..n3 {
-                    for y in x..n3 {
-                        let pair = exy[x * n3 + y] + exy[y * n3 + x];
-                        exy[x * n3 + y] = pair;
-                        exy[y * n3 + x] = pair;
-                    }
+        // P^z_xy over every x and the set's y, a run of consecutive y a
+        // call, each run's `3 n_atom × 3 n_atom × len` past the last.
+        let size = a.len() / n3;
+        let mut runs = coordinates.clone().peekable();
+        let mut past = 0;
+        while let Some(start) = runs.next() {
+            let mut end = start + 1;
+            while runs.next_if_eq(&end).is_some() {
+                end += 1;
+            }
+            let len = n3 * n3 * (end - start);
+            products.products(
+                manager,
+                (dims, basis),
+                held,
+                (walk, operator),
+                (c, h),
+                (sets, roots, w),
+                (first, m1),
+                (a, &b[start * size..end * size], zeta),
+                &mut p[past..past + len],
+            )?;
+            past += len;
+        }
+        // Its entry (x, y) at a run's offset and width.
+        let at = |z: usize, x: usize, y: usize| {
+            let (mut offset, mut runs) = (0, coordinates.clone().peekable());
+            while let Some(start) = runs.next() {
+                let mut end = start + 1;
+                while runs.next_if_eq(&end).is_some() {
+                    end += 1;
+                }
+                if (start..end).contains(&y) {
+                    let width = end - start;
+                    return p[offset + (z * n3 + x) * width + y - start];
+                }
+                offset += n3 * n3 * (end - start);
+            }
+            unreachable!("y is in the set")
+        };
+        for z in coordinates.clone() {
+            for x in coordinates.clone() {
+                for y in coordinates.clone() {
+                    let e = if transpose {
+                        at(z, x, y) + at(z, y, x)
+                    } else {
+                        at(z, x, y)
+                    };
+                    into[(z * n3 + x) * n3 + y] += e;
+                    into[(x * n3 + z) * n3 + y] += e;
+                    into[(x * n3 + y) * n3 + z] += e;
                 }
             }
-            split(z, exy, into);
         }
     }
     Ok(())
