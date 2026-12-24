@@ -152,6 +152,7 @@ pub fn solvated_rks(
             scf,
             functional,
             exc,
+            dispersion: None,
             electrons,
             grid,
             molecule: molecule.clone(),

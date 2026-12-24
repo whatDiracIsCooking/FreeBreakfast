@@ -56,6 +56,11 @@
 //! response. So the gradient is the derivative of the energy `rks` returns,
 //! not of the grid-free one, and its sum over the atoms is zero.
 //!
+//! **The dispersion** ([`Options::dispersion`](crate::ks_scf::Options)) is
+//! [`crate::dispersion`]'s D3(BJ), of the nuclei alone: it adds to the
+//! energy and to the gradient and moves no orbital, so the polarizability is
+//! unchanged by it. The Hessian and the cubic have no term for it and refuse it.
+//!
 //! **The polarizability** ([`polarizability`](crate::ks_scf::polarizability))
 //! is [`fb_host_scf::cphf`]'s, the coupled-perturbed equations at the SCF's
 //! exchange fraction with [`KsKernel::apply`](crate::ks_kernel::KsKernel::apply)
@@ -114,13 +119,14 @@ use fb_basis::molecule::Molecule;
 use fb_core::error_handling::{Error, Result};
 use fb_host_scf::cphf;
 use fb_host_scf::hook::{CubicHook, CubicKernel, CubicTerm, HessianHook, HessianTerm};
-use fb_host_scf::rhf::{Options, Scf, core_hamiltonian, rhf};
+use fb_host_scf::rhf::{self, Scf, core_hamiltonian};
 use fb_host_scf::rhf_cubic::rhf_cubic;
 use fb_host_scf::rhf_gradient::rhf_gradient;
 use fb_host_scf::rhf_hessian::rhf_hessian;
 
 use crate::ao::Ao;
 use crate::becke::Scheme;
+use crate::dispersion::{self, d3bj, d3bj_gradient};
 use crate::ks;
 use crate::ks_cubic;
 use crate::ks_gradient;
@@ -131,11 +137,37 @@ use crate::response;
 use crate::vxc_derivative::{self, vxc_derivative};
 use crate::xc::Functional;
 
+/// What [`rks`] runs with. A `&`[`rhf::Options`] is one with no dispersion.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    /// The SCF's, but for its exchange, which is not read: it is the
+    /// functional's.
+    pub scf: rhf::Options,
+    /// D3(BJ)'s parameters, for its energy and gradient on top
+    /// ([`crate::dispersion`]). They are not matched to the functional.
+    pub dispersion: Option<dispersion::Parameters>,
+}
+
+impl From<&rhf::Options> for Options {
+    fn from(scf: &rhf::Options) -> Self {
+        Self {
+            scf: *scf,
+            dispersion: None,
+        }
+    }
+}
+
+impl From<&Options> for Options {
+    fn from(options: &Options) -> Self {
+        *options
+    }
+}
+
 /// A converged closed-shell Kohn-Sham SCF.
 #[derive(Clone, Debug)]
 pub struct Rks {
-    /// The SCF: its `energy` the total, E_xc and the nuclear repulsion
-    /// included, its `fock` `h + J − (x/2) K + V_xc`, its `exchange` x.
+    /// The SCF: its `energy` the total, E_xc, the nuclear repulsion and the
+    /// dispersion included, its `fock` `h + J − (x/2) K + V_xc`, its `exchange` x.
     pub scf: Scf,
     /// The functional it ran with.
     pub functional: Functional,
@@ -144,6 +176,8 @@ pub struct Rks {
     pub exc: f64,
     /// The electron count on the grid at `scf.density`, `Σ_g w_g ρ_g`.
     pub electrons: f64,
+    /// The dispersion's parameters, if it has one.
+    pub dispersion: Option<dispersion::Parameters>,
     /// The grid every build took.
     pub grid: MolecularGrid,
     /// The molecule, and the two bases placed on it, it ran on.
@@ -164,23 +198,25 @@ pub struct Gradient {
     pub terms: [Vec<f64>; 6],
     /// The semilocal E_xc's, at fixed D: explicit, riding and weight.
     pub xc: response::Gradient,
+    /// The dispersion's, zero without one.
+    pub dispersion: Vec<f64>,
 }
 
 /// The self-consistent Kohn-Sham energy of the closed-shell `molecule` in
 /// `basis`, fitted in `aux` (both placed `primitive_normalized()` on
-/// `molecule`, `basis` by name, as [`rhf`] takes them), with `functional`
+/// `molecule`, `basis` by name, as [`rhf`](rhf::rhf) takes them), with `functional`
 /// on the [`Scheme::Ssf`] grid of `level`.
 ///
-/// `options` is [`rhf`]'s, but for its exchange, which is `functional`'s
+/// `options` is an [`Options`] or [`rhf`](rhf::rhf)'s own, whose exchange is
+/// not read: it is `functional`'s
 /// [`exact_exchange`](Functional::exact_exchange) and
-/// [`long_range`](Functional::long_range): whatever `options.exchange` and
-/// `options.long_range` hold is not read.
+/// [`long_range`](Functional::long_range).
 ///
 /// # Errors
 ///
 /// - [`MolecularGrid::new`]'s, for a level or an element without a grid;
 /// - [`ks::vxc`]'s;
-/// - [`rhf`]'s: an open shell, a metric or an eigensolve that fails, or a
+/// - [`rhf`](rhf::rhf)'s: an open shell, a metric or an eigensolve that fails, or a
 ///   run that does not converge.
 pub fn rks(
     molecule: &Molecule,
@@ -188,16 +224,17 @@ pub fn rks(
     aux: &BasisSet,
     level: usize,
     functional: Functional,
-    options: &Options,
+    options: impl Into<Options>,
 ) -> Result<Rks> {
+    let options = options.into();
     let (charges, nuclei) = nuclei(molecule);
     let grid = MolecularGrid::new(&charges, &nuclei, level, Scheme::Ssf)?;
     let ao = Ao::new(basis);
     let core = core_hamiltonian(basis, molecule);
-    let options = Options {
+    let scf_options = rhf::Options {
         exchange: functional.exact_exchange(),
         long_range: functional.long_range(),
-        ..*options
+        ..options.scf
     };
     // The last build's E_xc and N, or the first error: a hook returns no
     // Result, so a failed build hands the SCF zeros and is reported after.
@@ -216,13 +253,18 @@ pub fn rks(
             (vec![0.0; d.len()], 0.0)
         }
     };
-    let scf = rhf(molecule, basis, aux, &core, Some(&mut hook), &options);
+    let scf = rhf::rhf(molecule, basis, aux, &core, Some(&mut hook), &scf_options);
     let (exc, electrons) = last?;
+    let mut scf = scf?;
+    if let Some(parameters) = &options.dispersion {
+        scf.energy += d3bj(&charges, &nuclei, parameters);
+    }
     Ok(Rks {
-        scf: scf?,
+        scf,
         functional,
         exc,
         electrons,
+        dispersion: options.dispersion,
         grid,
         molecule: molecule.clone(),
         basis: basis.clone(),
@@ -243,10 +285,18 @@ pub fn gradient(rks: &Rks) -> Result<Gradient> {
     // The hook is called at `scf.density`, the D `xc` is at.
     let mut hook = |_: &[f64]| xc.total();
     let rest = rhf_gradient(&rks.molecule, &rks.basis, &rks.aux, scf, Some(&mut hook));
+    let (charges, nuclei) = nuclei(&rks.molecule);
+    let dispersion = match &rks.dispersion {
+        Some(parameters) => d3bj_gradient(&charges, &nuclei, parameters),
+        None => vec![0.0; rest.total.len()],
+    };
     Ok(Gradient {
-        total: rest.total,
+        total: (rest.total.iter().zip(&dispersion))
+            .map(|(e, d)| e + d)
+            .collect(),
         terms: rest.terms,
         xc,
+        dispersion,
     })
 }
 
@@ -256,6 +306,17 @@ fn refuse_meta_gga(functional: Functional, what: &str) -> Result<()> {
     if functional.needs_tau() {
         return Err(Error::unsupported(format!(
             "ks_scf::{what}: {functional:?} is a meta-GGA, whose second partials are not written"
+        )));
+    }
+    Ok(())
+}
+
+/// An error where `rks` has a dispersion, for `what`, a derivative of the
+/// energy past the first.
+fn refuse_dispersion(rks: &Rks, what: &str) -> Result<()> {
+    if rks.dispersion.is_some() {
+        return Err(Error::unsupported(format!(
+            "ks_scf::{what}: D3(BJ) has its first derivative alone"
         )));
     }
     Ok(())
@@ -329,12 +390,14 @@ pub struct Hessian {
 /// # Errors
 ///
 /// - a meta-GGA, refused by name;
+/// - a dispersion, whose second derivative is not written;
 /// - [`hessian_products`]' and [`vxc_derivative()`]'s;
 /// - [`rhf_hessian`]'s: the SCF is not a minimum, or a coordinate's
 ///   equations did not converge.
 pub fn hessian(rks: &Rks, options: &HessianOptions) -> Result<Hessian> {
     let (grid, basis, functional) = (&rks.grid, &rks.basis, rks.functional);
     refuse_meta_gga(functional, "hessian")?;
+    refuse_dispersion(rks, "hessian")?;
     let density = &rks.scf.density;
     let n3 = 3 * grid.nuclei.len();
     let units: Vec<Vec<f64>> = (0..n3)
@@ -396,6 +459,7 @@ pub fn hessian(rks: &Rks, options: &HessianOptions) -> Result<Hessian> {
 /// # Errors
 ///
 /// - a meta-GGA, refused by name;
+/// - a dispersion, whose third derivative is not written;
 /// - [`ks_cubic::cubic_times`]', [`vxc_derivative()`]'s and the kernel's;
 /// - [`rhf_cubic`]'s: the SCF is not a minimum, or a coordinate's equations
 ///   did not converge.
@@ -407,6 +471,7 @@ pub fn hessian(rks: &Rks, options: &HessianOptions) -> Result<Hessian> {
 pub fn cubic(rks: &Rks, a: &[f64], b: &[f64], options: &cphf::Options) -> Result<Vec<f64>> {
     let (grid, basis, functional) = (&rks.grid, &rks.basis, rks.functional);
     refuse_meta_gga(functional, "cubic")?;
+    refuse_dispersion(rks, "cubic")?;
     let density = &rks.scf.density[..];
     // The hook is called once, at `scf.density`, the D its parts are at.
     let mut parts = Some(CubicTerm {
