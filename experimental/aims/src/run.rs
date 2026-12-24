@@ -1273,25 +1273,24 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
         // turn; and a refusal goes back from a point within an interval to
         // the interval's start: the points before the start of the interval
         // of the earliest of these are final.
-        let first = &s.first;
-        let open = s
-            .history
-            .iter()
-            .enumerate()
-            .flat_map(|(i, h)| h.iter().enumerate().map(move |(j, w)| (i, j, w.entry)))
-            .filter_map(|(i, j, entry)| entry.filter(|&e| !first.contains(&(i, j, e))))
-            .min();
-        let mut frontier = open.unwrap_or(next);
-        while let Some(e) = s
-            .first
-            .difference(&s.snapshot(frontier).2)
-            .map(|&(_, _, e)| e)
-            .filter(|&e| e < frontier)
-            .min()
-        {
-            frontier = e;
+        // A region a rebuild reopens may have closed undecided since, its
+        // maximum never seen, so the walk reads what was undecided at each
+        // point it reaches and not what was decided after it.
+        let undecided = |history: &History, first: &Regions| {
+            let entries = history.iter().enumerate().flat_map(|(i, h)| {
+                (h.iter().enumerate()).filter_map(move |(j, w)| Some((i, j, w.entry?)))
+            });
+            (entries.filter(|r| !first.contains(r)).map(|r| r.2)).min()
+        };
+        let grid = |t: Tick| Tick::grid(t.n);
+        let mut frontier = grid(undecided(&s.history, &s.first).unwrap_or(next));
+        loop {
+            let (_, history, first, ..) = s.snapshot(frontier);
+            match undecided(history, first).map(grid) {
+                Some(e) if e < frontier => frontier = e,
+                _ => break,
+            }
         }
-        let frontier = Tick::grid(frontier.n);
         memo.prune(frontier);
         settle(s, frontier)?;
         s.at = next;
@@ -2437,7 +2436,8 @@ mod tests {
     use super::*;
     use crate::electronic::{Signs, Surrogate};
     use crate::initial::{self, Placement};
-    use crate::model::Cut;
+    use crate::lvc::LvcSurrogate;
+    use crate::model::{Cut, Lvc};
     use crate::spawn::Direction;
 
     /// The issue's gated bars other than the population, on a reduced
@@ -3091,6 +3091,51 @@ mod tests {
         let basis = alone(&mut s, g, packet.state, &masses, 2, settings).unwrap();
         let o = run_kept(&mut s, Some(Overlaps::between), basis, 2, settings, keep).unwrap();
         (o, s.count, s.inner.calls)
+    }
+
+    /// A region can close with no maximum seen and be open again at a point a
+    /// later spawn's rebuild goes back to, so what lies back to its entry is
+    /// still needed. On this sample of pyrazine's model a TBF's region closes at
+    /// step 159 and its sibling's first child goes back to 156. The run ends, as
+    /// the one that keeps no evaluation does, with whole and with refined steps.
+    #[test]
+    fn a_rebuild_reopens_a_region_closed_undecided() {
+        let path = [env!("CARGO_MANIFEST_DIR"), "models", "pyrazine.toml"];
+        let model = Lvc::read(&path.iter().collect::<PathBuf>()).unwrap();
+        let packet = Packet {
+            state: 1,
+            centre: vec![0.0; 4],
+            momentum: vec![0.0; 4],
+            alpha: vec![0.5; 4],
+        };
+        let mut rng = ChaCha8Rng::seed_from_u64(6243);
+        rng.set_stream(6);
+        let g = wigner(&mut rng, &packet);
+        let finer = Refine {
+            coupling: 1,
+            ..Refine::default()
+        };
+        for refine in [None, Some(finer)] {
+            let settings = Settings {
+                mode: Coupling::Vector,
+                spawning: Spawning::new(Direction::Coupling),
+                dt: 5.0,
+                time: 900.0,
+                elements: Elements::Centroid,
+                substeps: 1,
+                refine,
+                selection: None,
+                propagator: Propagator::Orthonormal { cut: 1e-6 },
+            };
+            let ran = |keep| {
+                let mut e = LvcSurrogate::new(model.clone(), Signs::Seeded(6249));
+                let b = alone(&mut e, g.clone(), 1, model.masses(), 2, &settings).unwrap();
+                run_kept(&mut e, None, b, 2, &settings, keep).unwrap()
+            };
+            let (kept, again) = (ran(true), ran(false));
+            assert!(kept.spawns.iter().any(|s| s.joined == 780.0), "{refine:?}");
+            assert_eq!(kept.basis.amplitudes(), again.basis.amplitudes());
+        }
     }
 
     /// #5186: on the wide cut and on the cone at an offset of one width,
