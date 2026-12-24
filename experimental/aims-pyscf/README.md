@@ -35,7 +35,8 @@ backend", below).
 | `spawning::refine` | A step refinement checked, for `[dynamics.refine]` and `spawn --refine-*` ("Step refinement") |
 | `config` | The `aims` binary's TOML file, `Config` (`parse`, `load`, `start`: sample `index` from the Hessian file), and `run`, one sample over `SaCasscf`, started or resumed ("The `aims` binary") |
 | `ensemble` | `average`: an ensemble's populations per point, mean and standard error ("The `aims` binary") |
-| `src/bin/aims.rs`, `examples/` | `aims run`, `aims ensemble`, `aims average`; the ethylene config and its S0 Hessian ("The `aims` binary") |
+| `analysis` | `report`: internal coordinates by state, the spawns' places and the lifetime, from the output files ("Analysis") |
+| `src/bin/aims.rs`, `examples/` | `aims run`, `aims ensemble`, `aims average`, `aims analyze`; the ethylene config and its S0 Hessian ("The `aims` binary") |
 
 Calls are made one at a time: `evaluate` holds a process-wide mutex across
 the PySCF call, since PySCF releases the GIL inside its C code. Nothing wraps
@@ -685,10 +686,11 @@ populations.
 aims run <config> [--index I] [--threads N] [--resume] [--stop P]
 aims ensemble <config> --samples N [--first I] [--jobs K] [--cores C]
 aims average <dir>...
+aims analyze <config> [<dir>...]     # "Analysis"
 ```
 
 **The file** (`config::Config`, the example `examples/ethylene.toml`):
-four tables, every key under its table, an unknown key or table refused by
+five tables, every key under its table, an unknown key or table refused by
 name (serde's `deny_unknown_fields`: ``unknown field `timestep`, expected
 one of `initial_state`, `dt`, …``), and every value checked before any
 call, naming the key (`dynamics.initial_state = 2: not below system.states
@@ -702,6 +704,7 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 | `[dynamics]`, selection | `selection` (`"none"`, `"energy"` or `"decoherence"`; `"none"`), `selection_epsilon` (1e-4): `fb_aims::selection`'s, drawn on the sample's stream ("Selection") |
 | `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it), `temperature` (kelvin; 0), `frozen` (the normal modes left at their minimum, from 0 in ascending frequency; none) |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
+| `[analysis]` | optional, read by `aims analyze` alone: `bonds`, `angles`, `dihedrals`, `pyramidalisations` (lists of atom indices from 0), `histogram` (bins; 0, none), `resamples` (1000), `seed` (0): "Analysis" |
 
 The run is #5190's (`spawning::settings`): the file's mode (`Vector` by
 default), its elements (at the centroid by default, "At the centres"), `Spawning::new` along the file's
@@ -839,6 +842,78 @@ driver, unchanged.
   `runs` column says how many entered each point.
 - **2 PySCF threads per run, 2 runs at a time** on the 4 cores: "Spawning
   on ethylene" found a call slower at 4 threads than at 2 on this box.
+
+## Analysis (`analysis`, `aims analyze`, `[analysis]`, #6228)
+
+`aims analyze <config> [<dir>...]` reads finished or stopped samples (the
+directories `aims average` takes, `output.dir` with none given) and prints
+text tables, with no PySCF call. A run needs `amplitudes.txt`; another
+version of it, or rows that are not `tbfs.txt`'s, are refused naming the
+run.
+
+| Table | A row |
+|---|---|
+| `# coordinates` | per point and state: `t`, the runs that reached it, the state's weight, and each coordinate's weighted mean and spread at the TBFs' centres; `-` where no TBF is on the state |
+| `# histogram` | with `histogram = n`: per coordinate, point, state and bin, the weight in it. The `n` bins span the coordinate's range over all runs and points; a state's bins sum to its weight |
+| `# spawns` | per spawn: the run, the spawn's time and the child's joining time, the indices of parent and child, the direction in states (`1->0`), the point read, the gap `\|E_J − E_I\|` and the coordinates at the parent's centre there |
+| `# lifetime` | the delay and the lifetime, each with its error, in a.u. and fs, or why it is refused |
+
+**Coordinates** (`analysis::Coordinate`; bohr and degrees): a bond; an
+angle at its second atom, in [0, 180]; a dihedral, in (−180, 180], 0 cis;
+and a pyramidalisation `[c, o, a, b]`, the angle of the bond c–o out of the
+plane of c, a and b, in [−90, 90], 0 at a planar centre and signed by the
+side of `(a − c) × (b − c)`. A dihedral's mean and spread are taken the
+short way round, about the direction of `Σ w e^{iφ}`.
+
+**The weights** are the file's Mulliken shares `Re(c_i* (S c)_i) / c†Sc`,
+summed as they are: nothing forms an overlap or assumes that `S` is block
+diagonal by state. A share can be negative or above 1 where TBFs overlap,
+so the mean `m = Σwx/Σw` can lie outside the TBFs' values, and the spread
+`√(Σw(x − m)²/Σw)` is the second moment of a signed distribution: a
+standard deviation only where no weight is negative. Where the variance is
+negative the cell is `refused`, and so is the mean where the state's total
+weight is not positive; a line `# refused:` after the table names the
+point, the state, the coordinate and the number.
+
+**Spawns** come from `outcome.txt`, which now lists them (`spawn t …
+joined … parent … child … state …`), or else from the run's checkpoint
+(`fb_aims::run::spawns`), which holds those up to its own point: a line
+says so. A spawn within a refined interval is read at the last point
+before it, `t_point`; one at a point that was not final when the run
+stopped has `-`.
+
+**The lifetime** is of `dynamics.initial_state`:
+`P(t) = P(0) exp(−max(t − delay, 0)/τ)` fitted by least squares to `aims
+average`'s population (every point of equal weight), its errors the
+standard deviations of the fits of `resamples` ensembles drawn from the
+runs with replacement, by ChaCha8 seeded by `seed`. Refused: a population
+fallen by less than 20 % at the last point, one run alone, and a resample
+that does not decay.
+
+**Checked** (`cargo test --locked --lib analysis::`, 7 tests, 2026-12-24):
+
+| Check | Bar | Measured |
+|---|---|---|
+| Each coordinate at hand-built geometries | 1e-12 (bohr, degrees) | within it |
+| 200 random geometries, each rotated and moved | 1e-12 (bohr, radians) | 6.0e-15 |
+| The cone's state weights against `aims average`, 4 stored runs, one stopped early | 1e-12 | 4.4e-16 |
+| 12 synthetic ensembles of known lifetime | 3 reported errors | 2.38 at most |
+
+The errors' calibration, by hand (release, 200 seeded ensembles a row, 200
+resamples, each run leaving the state at the delay plus an exponential
+draw, followed to t = 4000 a.u.; 68 % and 99.7 % would be a normal
+error's):
+
+| Runs | Delay, lifetime | Within 1 error | Within 3 | Mean fit / known |
+|---|---|---|---|---|
+| 20 | 400, 1500 | 70 % | 95.5 % | 0.975 |
+| 40 | 400, 1500 | 74.5 % | 99 % | 0.972 |
+| 100 | 400, 1500 | 72.5 % | 99 % | 0.996 |
+| 400 | 400, 1500 | 72 % | 99.5 % | 1.005 |
+| 40 | 0, 800 | 67 % | 99 % | 0.947 |
+
+So below about 40 runs the reported error is a little small in its tails,
+and a lifetime with no delay comes out up to 6 % short.
 
 ## Step refinement (`[dynamics.refine]`, `spawn --refine-*`, #5426)
 

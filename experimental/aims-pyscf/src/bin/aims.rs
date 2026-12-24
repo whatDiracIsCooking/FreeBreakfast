@@ -5,6 +5,7 @@
 //! aims run <config> [--index I] [--threads N] [--resume] [--stop P]
 //! aims ensemble <config> --samples N [--first I] [--jobs K] [--cores C]
 //! aims average <dir>...
+//! aims analyze <config> [<dir>...]
 //! ```
 //!
 //! `run` runs one initial condition, sample `I` (the file's
@@ -19,7 +20,10 @@
 //! same command. `average` prints, per point, the runs that reached it and
 //! each state's mean population and standard error, over the run
 //! directories given (a directory with no populations file stands for its
-//! `sample-*` directories).
+//! `sample-*` directories). `analyze` prints, over the same directories
+//! (`output.dir` with none given), the file's `[analysis]` coordinates by
+//! point and state, where each spawn happened, and the initial state's
+//! lifetime (`fb_aims_pyscf::analysis`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,18 +33,18 @@ use std::time::{Duration, Instant};
 use fb_aims::checkpoint::LATEST;
 use fb_aims::run::{Ended, POPULATIONS};
 use fb_aims_pyscf::Settings;
+use fb_aims_pyscf::analysis::{self, OUTCOME};
 use fb_aims_pyscf::config::{self, Begin, Config};
 use fb_aims_pyscf::ensemble;
 
-/// The file a finished run leaves in its directory.
-const OUTCOME: &str = "outcome.txt";
 /// The file a run started by `ensemble` writes its output to.
 const LOG: &str = "log.txt";
 
 const USAGE: &str = "usage:
   aims run <config> [--index I] [--threads N] [--resume] [--stop P]
   aims ensemble <config> --samples N [--first I] [--jobs K] [--cores C]
-  aims average <dir>...";
+  aims average <dir>...
+  aims analyze <config> [<dir>...]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -48,7 +52,10 @@ fn main() -> ExitCode {
         Some("run") => single(&args[1..]),
         Some("ensemble") => many(&args[1..]),
         Some("average") => mean(&args[1..]),
-        _ => Err(format!("a subcommand: run, ensemble or average\n{USAGE}")),
+        Some("analyze") => analyze(&args[1..]),
+        _ => Err(format!(
+            "a subcommand: run, ensemble, average or analyze\n{USAGE}"
+        )),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -168,6 +175,9 @@ fn single(args: &[String]) -> Result<(), String> {
         outcome.rejections.energy,
         outcome.rejections.coupling,
     );
+    for s in &outcome.spawns {
+        text += &format!("{}\n", analysis::spawn_line(s));
+    }
     text += &format!("selections {}\n", outcome.selections.len());
     for x in &outcome.selections {
         text += &format!(
@@ -282,10 +292,9 @@ fn many(args: &[String]) -> Result<(), String> {
     }
 }
 
-fn mean(args: &[String]) -> Result<(), String> {
-    if args.is_empty() {
-        return Err(format!("no run directory\n{USAGE}"));
-    }
+/// The run directories `args` name: each one holding a populations file,
+/// or else its `sample-*` directories that do, by index.
+fn run_dirs(args: &[String]) -> Result<Vec<PathBuf>, String> {
     let mut dirs: Vec<PathBuf> = vec![];
     for a in args {
         let dir = PathBuf::from(a);
@@ -311,6 +320,28 @@ fn mean(args: &[String]) -> Result<(), String> {
         samples.sort();
         dirs.extend(samples.into_iter().map(|(_, p)| p));
     }
+    Ok(dirs)
+}
+
+fn analyze(args: &[String]) -> Result<(), String> {
+    let (path, dirs) = args
+        .split_first()
+        .ok_or_else(|| format!("no config file\n{USAGE}"))?;
+    let config = Config::load(Path::new(path)).map_err(|e| e.to_string())?;
+    let dirs = if dirs.is_empty() {
+        run_dirs(&[config.output.dir.display().to_string()])?
+    } else {
+        run_dirs(dirs)?
+    };
+    print!("{}", analysis::report(&config, &dirs)?);
+    Ok(())
+}
+
+fn mean(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err(format!("no run directory\n{USAGE}"));
+    }
+    let dirs = run_dirs(args)?;
     let rows = ensemble::average(&dirs)?;
     let states = rows.first().map_or(0, |r| r.mean.len());
     print!("# {} runs; t runs", dirs.len());

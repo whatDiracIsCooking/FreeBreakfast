@@ -1,8 +1,8 @@
 //! The `aims` binary's configuration: one TOML file per ensemble, one
 //! initial condition per run of it (README, "The `aims` binary").
 //!
-//! [`Config::parse`] reads the four tables, `[system]`, `[dynamics]`,
-//! `[sampling]` and `[output]`, refusing an unknown key by name, and checks
+//! [`Config::parse`] reads the tables, `[system]`, `[dynamics]`,
+//! `[sampling]`, `[output]` and `[analysis]`, refusing an unknown key by name, and checks
 //! every value it can without the Hessian; [`Config::start`] reads the
 //! Hessian file, refuses a mode with `ω² ≤ 0` by name, and draws sample
 //! `index`; [`run`] runs it over [`SaCasscf`], from the start or resumed
@@ -24,6 +24,7 @@ use fb_aims::selection::Selection;
 use fb_aims::spawn::{CAP, Direction, Spawning};
 use serde::{Deserialize, Deserializer};
 
+use crate::analysis::Coordinate;
 use crate::electronic::SaCasscf;
 use crate::{Converged, Problem, Pyscf, spawning};
 
@@ -36,6 +37,9 @@ pub struct Config {
     pub dynamics: Dynamics,
     pub sampling: Sampling,
     pub output: Output,
+    /// `[analysis]`: what `aims analyze` reads; no run does.
+    #[serde(default)]
+    pub analysis: Analysis,
 }
 
 /// The molecule and the state-averaged active space.
@@ -178,6 +182,81 @@ pub struct Output {
     /// A checkpoint every this many points (5 by default; 0, none).
     #[serde(default = "every")]
     pub every: usize,
+}
+
+/// What `aims analyze` prints (`crate::analysis`): coordinates by atom
+/// index from 0, `[[0, 1], [2, 3]]`, none by default.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Analysis {
+    pub bonds: Vec<[usize; 2]>,
+    /// The vertex second.
+    pub angles: Vec<[usize; 3]>,
+    pub dihedrals: Vec<[usize; 4]>,
+    /// The centre, the atom whose bond leaves the plane, and the plane's
+    /// other two (`Coordinate::Pyramidalisation`).
+    pub pyramidalisations: Vec<[usize; 4]>,
+    /// The bins of each coordinate's histograms (0, none).
+    pub histogram: usize,
+    /// The lifetime's bootstrap: its resamples (1000) and their seed (0).
+    pub resamples: usize,
+    pub seed: u64,
+}
+
+impl Default for Analysis {
+    fn default() -> Self {
+        Analysis {
+            bonds: vec![],
+            angles: vec![],
+            dihedrals: vec![],
+            pyramidalisations: vec![],
+            histogram: 0,
+            resamples: 1000,
+            seed: 0,
+        }
+    }
+}
+
+impl Analysis {
+    /// Its coordinates, kind by kind in the order given.
+    pub fn coordinates(&self) -> Vec<Coordinate> {
+        let bonds = self.bonds.iter().map(|&a| Coordinate::Bond(a));
+        let angles = self.angles.iter().map(|&a| Coordinate::Angle(a));
+        let dihedrals = self.dihedrals.iter().map(|&a| Coordinate::Dihedral(a));
+        let out = self.pyramidalisations.iter();
+        bonds
+            .chain(angles)
+            .chain(dihedrals)
+            .chain(out.map(|&a| Coordinate::Pyramidalisation(a)))
+            .collect()
+    }
+
+    /// Refuses an atom past `atoms`, one named twice in a coordinate, and
+    /// a bootstrap of fewer than two resamples.
+    fn check(&self, atoms: usize) -> Result<(), String> {
+        fn each<const N: usize>(key: &str, all: &[[usize; N]], atoms: usize) -> Result<(), String> {
+            for x in all {
+                if let Some(a) = x.iter().find(|a| **a >= atoms) {
+                    return Err(format!("analysis.{key} {x:?}: no atom {a}, {atoms} from 0"));
+                }
+                if (1..N).any(|k| x[..k].contains(&x[k])) {
+                    return Err(format!("analysis.{key} {x:?}: an atom named twice"));
+                }
+            }
+            Ok(())
+        }
+        each("bonds", &self.bonds, atoms)?;
+        each("angles", &self.angles, atoms)?;
+        each("dihedrals", &self.dihedrals, atoms)?;
+        each("pyramidalisations", &self.pyramidalisations, atoms)?;
+        if self.resamples < 2 {
+            return Err(format!(
+                "analysis.resamples = {}: fewer than 2",
+                self.resamples
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn vector() -> Coupling {
@@ -333,6 +412,7 @@ impl Config {
         if d.substeps == 0 {
             return Err("dynamics.substeps = 0: not at least 1".into());
         }
+        self.analysis.check(s.atoms.len())?;
         let t = self.sampling.temperature;
         if !(t.is_finite() && t >= 0.0) {
             return Err(format!(

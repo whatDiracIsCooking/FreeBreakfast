@@ -24,6 +24,7 @@ use numpy::{PyArray1, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2, PyUnty
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 
+pub mod analysis;
 pub mod config;
 pub mod electronic;
 pub mod ensemble;
