@@ -77,9 +77,10 @@ it about 0.05 to 0.06 rms remains in mode `Crude`, and raising the cap from 20 t
 - **It gives no coherence.** Independent samples have none, and a swarm's
   `⟨ψ(0)|Ψ(t)⟩` and its density's node behind an intersection are not to be
   relied on.
-- **A TBF that runs through the intersection itself is refused** (a root flip):
-  its state exchanges whole in one step. Independent samples lose 1 to 3 in 100 to
-  it on pyrazine, a lattice centred on the symmetry plane every run.
+- **A TBF that runs through the intersection itself is refused** (a root flip)
+  unless asked otherwise: its state exchanges whole in one step. Independent
+  samples lose 1 to 3 in 100 to it on pyrazine, a lattice centred on the symmetry
+  plane every run. `Settings::flip` follows it ("A state that exchanges whole").
 
 **What is not known**, in order of value:
 
@@ -98,8 +99,8 @@ it about 0.05 to 0.06 rms remains in mode `Crude`, and raising the cap from 20 t
 6. Whether a second model with a bath makes the same choice of mode.
 7. The spread of a pyrazine swarm, one draw a row.
 8. A selection in mode `Crude`: its `epsilon`, and its worth past the passage.
-9. An intersection met head on, where a state turns whole within a step and the
-   run is refused.
+9. An intersection met head on, its flips followed, with more TBFs than the cap:
+   the lattices of 9 and 15 reach it, and in mode `Overlap` they straddle the grid.
 10. What a molecule's rotation does to the frame that follows the nuclei
     (`note.md`, "Orbitals that follow the nuclei"): ethylene's torsion was not
     measured.
@@ -127,7 +128,8 @@ potential coupling adds P_x evaluations in `Overlap`, `Centroid`):
 
 **A spawn:** an evaluation for the direction, made or refused, and one for the
 child; along ∇ΔE one serves both. A first child adds 2 for its Verlet estimate
-and 3 a step back. A child joining M TBFs in mode `Crude` adds M `between`.
+and 3 a step back. A child joining M TBFs in mode `Crude` adds M `between`. A flip that is
+followed is one evaluation more, at the same geometry.
 `run::tests::kept_evaluations_are_not_repeated` holds these counts exactly, and
 measured on ethylene, CAS(2,2), dt = 10 to t = 150, they are 93 evaluations in
 mode `Crude`, with 89 overlaps, and 93 in `Vector` at the centres
@@ -166,7 +168,7 @@ it.
 
 ```bash
 cd experimental/aims
-cargo test --locked                                # 174 tests, 10 min in debug on 2 shared cores
+cargo test --locked                                # 178 tests, 10 min in debug on 2 shared cores
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin <name>
 ```
@@ -582,6 +584,60 @@ factor's default is 1, since the estimate is already a bound at leading
 order.
 
 What its tests hold: `measurements.md`, the same title.
+
+## A state that exchanges whole (`Settings::flip`, #6833)
+
+A TBF that meets an intersection head on, or passes it closer than about a
+twentieth of a step, has its state I turn into another, J, within one step.
+`trajectory::Flip` says what then:
+
+- `Flip::Refuse`, the default: the step is a root flip, refused, or retaken finer
+  under `refine`. On the symmetry plane no step is fine enough.
+- `Flip::Follow`: where the state went whole, `|U_II|` under `ROOT_FLIP` (0.1)
+  and `|U_IJ|` over `WHOLE` (0.9), the TBF goes on as one on J. Its label
+  changes; its centre and momentum do not, and nothing is rescaled: `E_J` after is
+  the continuation of `E_I` before. J's sign is the one that continues I. Any
+  other flip is refused as before: a state split between two others, a cycle of
+  three, or one the TBF is not on.
+
+**Everything the run holds by state goes with it**: the couplings the TBF stores,
+the watch and the open coupling region towards J (now towards I, with the first
+child it has or is still to have), the pairs' centroid histories, which start again
+from their bras, and in mode `Overlap` the step's `τ̄`. A child is made from its
+parent as it was at the maximum, before the flip or after, and one propagated back
+through a flip follows it. A centroid whose state went whole is continued the same
+way. `tbfs.txt` and `amplitudes.txt` have the new state from the step's end on, the
+populations read it, and a checkpoint carries it.
+
+**It costs** one evaluation at the new centre, carried from the step's own, for J's
+gradient and couplings.
+
+**What is continuous.** In mode `Crude` the TBF's function is its state frozen at
+its centre, so the relabelled function is the same one, and `S` with every other
+TBF is continuous. In `Vector` and `Overlap` the function follows r, and `S` is 0
+between states: when one of several TBFs flips, its overlaps with those that have
+not yet are dropped, and with those that have, or are on J, made. `Orthonormal`
+keeps the norm through that and `Midpoint` does not.
+
+**The energy check of `refine` still holds a followed step** to its estimate. Past
+the intersection at y the potential departs from the straight continuation by
+about `κ y²/2x`, and a step that misses that by more than the estimate is refused.
+
+**It does not split the population.** A TBF that goes through on the symmetry plane
+has no coupling along its path, so it spawns nothing and all of it goes to the lower
+state, where the grid's packet leaves 0.42 above: a TBF is its centre here, and the
+part of the packet that passes beside the intersection is not in it. On the cone at
+offset 0 the lattices of 1, 3 and 5, all of whose TBFs are on the plane, give 1.0
+against 0.58 in every mode. The lattices of 9 and 15 have TBFs off it, and split:
+`Crude` comes within 0.01 to 0.10, `Overlap` is 0.04 above at 9 and 0.25 below at
+15, all but one at the cap of 60, and `Vector` is still refused, for a centroid's
+sign.
+
+`run::tests::a_followed_flip_keeps_the_energy_and_the_grids_population` has the
+uncoupled cut against the grid, and
+`a_region_and_a_restart_go_through_a_followed_flip` the region, the cache and the
+restart. `converge --flip` runs the lattices; the rows are in `measurements.md`, "A
+state that exchanges whole".
 
 ## A smaller step inside a coupling region (`Refine::coupling`, #5429)
 

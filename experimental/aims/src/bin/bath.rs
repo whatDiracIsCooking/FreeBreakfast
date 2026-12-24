@@ -386,6 +386,7 @@ impl Case {
             selection: None,
             propagator: self.propagator,
             prune: self.prune.then(Prune::default),
+            flip: Default::default(),
         }
     }
 }

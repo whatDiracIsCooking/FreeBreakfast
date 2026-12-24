@@ -13,7 +13,7 @@ use crate::basis::{Coupling, npi};
 use crate::electronic::{self, Electronic, Want};
 use crate::gaussian::{Gaussian, Pair};
 use crate::refine::{self, Halt, Refine, Rejections, Trigger};
-use crate::trajectory::{self, Tbf};
+use crate::trajectory::{self, Flip, Tbf};
 
 /// No TBF already on the child's state may overlap the would-be child above
 /// this, `|S^χ|` (`note.md` §9; Ben-Nun & Martínez 2002). In mode
@@ -432,7 +432,8 @@ pub fn back_propagate<C: Clone, E: Electronic<Carried = C>>(
 ) -> Result<(Tbf<C>, Back), trajectory::Error> {
     let grid: Vec<(f64, usize)> = (0..steps).map(|k| (-(k as f64) * dt, 0)).collect();
     let mut none = Rejections::default();
-    back_refined(electronic, tbf, &grid, dt, None, &mut none, |_| {}).map_err(|h| match h {
+    let whole = (None, Flip::Refuse);
+    back_refined(electronic, tbf, &grid, dt, whole, &mut none, |_| {}).map_err(|h| match h {
         Halt::Failed(e) => e,
         Halt::Floor(_) => unreachable!("an unrefined back-propagation has no floor"),
     })
@@ -447,13 +448,13 @@ pub fn back_propagate<C: Clone, E: Electronic<Carried = C>>(
 /// backend's `NotConverged`, a root flip, or an energy change over its
 /// estimate, counted in `rejections`. The estimate ([`Back::verlet_bar`])
 /// is taken at the run's points, its `Δt` the largest of `steps`. `reached`
-/// is shown the TBF at the end of each of `steps`.
+/// is shown the TBF at the end of each of `steps`. `flip` is the run's.
 pub(crate) fn back_refined<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
     mut tbf: Tbf<C>,
     steps: &[(f64, usize)],
     dt: f64,
-    refine: Option<&Refine>,
+    (refine, flip): (Option<&Refine>, Flip),
     rejections: &mut Rejections,
     mut reached: impl FnMut(&Tbf<C>),
 ) -> Result<(Tbf<C>, Back), Halt<trajectory::Error>> {
@@ -465,7 +466,7 @@ pub(crate) fn back_refined<C: Clone, E: Electronic<Carried = C>>(
         let h = dt / (1_u64 << level) as f64;
         largest = largest.max(h);
         match refine {
-            None => tbf.step(electronic, -h).map_err(Halt::Failed)?,
+            None => tbf.step_with(electronic, -h, flip).map_err(Halt::Failed)?,
             Some(r) => {
                 let r = Refine {
                     levels: r.levels.saturating_sub(level),
@@ -474,7 +475,7 @@ pub(crate) fn back_refined<C: Clone, E: Electronic<Carried = C>>(
                 };
                 refine::interval(&r, from, -h, &mut tbf, rejections, |t, _, _, h| {
                     let before = t.clone();
-                    match t.step(electronic, h) {
+                    match t.step_with(electronic, h, flip) {
                         Ok(()) => Ok(
                             refine::energy_refused(&r, &before, t, h).then_some(Trigger::Energy)
                         ),

@@ -9,7 +9,9 @@
 //! `--size n,…` and `--placement lattice|wigner` each keep those rows alone;
 //! `--dt h` steps every run and the grid by `h`; `--threads n` sets the pool
 //! (0, the cores); `--check` runs the rows on a 1-thread and a 4-thread pool,
-//! compares them bit for bit and prints no table. The table is on standard
+//! compares them bit for bit and prints no table; `--flip` follows a TBF whose
+//! state exchanges whole within a step (`trajectory::Flip`), where a run is
+//! refused without it. The table is on standard
 //! output, markdown; each row's wall time on standard error.
 //!
 //! **The refusal of a child.** Mode `Crude` refuses one by its projection onto
@@ -42,6 +44,7 @@ use fb_aims::initial::{self, Placement};
 use fb_aims::model::{Cone, Cut, Diabatic, Lvc, diagonalize};
 use fb_aims::run::{self, Counted, Evaluations, Settings, pool, run_overlapping};
 use fb_aims::spawn::{Direction, Refusal, Spawning};
+use fb_aims::trajectory::Flip;
 use num_complex::Complex64;
 use rayon::prelude::*;
 
@@ -78,6 +81,7 @@ struct Study<M> {
     axes: Vec<Axis>,
     time: f64,
     draws: u64,
+    flip: Flip,
 }
 
 /// The packet both binaries start: upper state, x = −4, P = 20, α = ½.
@@ -106,6 +110,7 @@ fn cut(name: &'static str, model: Cut) -> Study<Cut> {
         axes: vec![axis],
         time: 900.0,
         draws: DRAWS,
+        flip: Flip::Refuse,
     }
 }
 
@@ -123,6 +128,7 @@ fn cone(name: &'static str, offset: f64) -> Study<Cone> {
         axes: vec![axis(15.0, 400), axis(12.0, 192)],
         time: 600.0,
         draws: CONE_DRAWS,
+        flip: Flip::Refuse,
     }
 }
 
@@ -354,6 +360,7 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
             selection: None,
             propagator: Propagator::Orthonormal { cut: CUT },
             prune: None,
+            flip: self.flip,
         }
     }
 
@@ -484,7 +491,8 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
 
     /// The model's table, or under `--check` its comparison; whether its gate held,
     /// which a refused row, with no norm to read, does not break.
-    fn report(&self, options: &Options, cases: &[(usize, Case)]) -> bool {
+    fn report(mut self, options: &Options, cases: &[(usize, Case)]) -> bool {
+        self.flip = options.flip;
         if options.model.as_deref().is_some_and(|m| m != self.name) {
             return true;
         }
@@ -679,6 +687,7 @@ struct Options {
     dt: f64,
     threads: usize,
     check: bool,
+    flip: Flip,
 }
 
 impl Options {
@@ -693,6 +702,10 @@ impl Options {
         while let Some(name) = args.next() {
             if name == "--check" {
                 o.check = true;
+                continue;
+            }
+            if name == "--flip" {
+                o.flip = Flip::Follow;
                 continue;
             }
             let value = args.next().ok_or(format!("{name} needs a value"))?;
@@ -746,8 +759,12 @@ fn main() -> ExitCode {
     let cases = options.cases();
     println!(
         "seed {SEED}, lattice spacing {SPACING}, {DRAWS} Wigner sets at scale 1 ({CONE_DRAWS} on the cone), dt = {}, cut \
-         {CUT:e}, at most {CAP} TBFs, direction d, repeated spawning",
-        options.dt
+         {CUT:e}, at most {CAP} TBFs, direction d, repeated spawning{}",
+        options.dt,
+        match options.flip {
+            Flip::Refuse => "",
+            Flip::Follow => ", whole flips followed",
+        }
     );
     let held = [
         cut("wide", Cut::WIDE).report(&options, &cases),

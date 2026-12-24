@@ -38,7 +38,7 @@ use crate::model::Diabatic;
 use crate::refine::{self, Floor, Halt, Refine, Rejections, Trigger};
 use crate::selection::{self, Selected, Selection};
 use crate::spawn::{self, Direction, Spawn, Spawning, Tested};
-use crate::trajectory::{self, Tbf};
+use crate::trajectory::{self, Flip, Tbf, relabel};
 
 /// The settings of one run.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,6 +73,10 @@ pub struct Settings {
     /// When a TBF that carries and couples to nothing leaves the basis
     /// (#6830); `None`, never.
     pub prune: Option<Prune>,
+    /// Whether a TBF whose state exchanges whole with another within a step
+    /// goes on as one on that state (#6833, [`Basis::with_flip`]; [`alone`]
+    /// builds the basis with it) or the step is refused.
+    pub flip: Flip,
 }
 
 /// The rule that removes a dead TBF (#6830): one whose Mulliken population
@@ -913,7 +917,7 @@ fn back_reach<C: Clone, E: Electronic<Carried = C>>(
 ///
 /// # Panics
 ///
-/// If `settings`' mode, elements, substeps or propagator are not `basis`'s,
+/// If `settings`' mode, elements, substeps, propagator or flip are not `basis`'s,
 /// or the mode is [`Coupling::Crude`], which [`run_overlapping`] runs.
 pub fn run<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
@@ -933,7 +937,7 @@ pub fn run<C: Clone, E: Electronic<Carried = C>>(
 ///
 /// # Panics
 ///
-/// If `settings`' mode, elements, substeps or propagator are not `basis`'s.
+/// If `settings`' mode, elements, substeps, propagator or flip are not `basis`'s.
 pub fn run_overlapping<C: Clone, E: Overlaps<Carried = C>>(
     electronic: &mut E,
     basis: Basis<C>,
@@ -1053,6 +1057,11 @@ impl<C: Clone> State<C> {
             settings.propagator,
             "the settings' propagator is the basis's"
         );
+        assert_eq!(
+            basis.flip(),
+            settings.flip,
+            "the settings' flip is the basis's"
+        );
         check_overlaps(settings.mode, memo);
         let direction = settings.spawning.direction;
         if settings.spawning.potential_threshold.is_some()
@@ -1121,6 +1130,34 @@ impl<C: Clone> State<C> {
             .binary_search_by(|x| x.0.cmp(&point))
             .expect("a snapshot at every point a rebuild goes back to");
         &self.snapshots[i].2
+    }
+
+    /// The label at `point` of what is state `j` to TBF `i` now: a TBF's flips
+    /// since ([`Flip::Follow`]) have each exchanged two of its states.
+    fn label_at(&self, i: usize, mut j: usize, point: Tick) -> usize {
+        let mut state = self.basis.tbfs()[i].state();
+        for (_, _, (basis, ..)) in self.snapshots.iter().rev().take_while(|x| x.0 >= point) {
+            let before = basis.tbfs()[i].state();
+            j = relabel(j, Some((state, before)));
+            state = before;
+        }
+        j
+    }
+
+    /// The watches and the regions by the labels after the step just taken from
+    /// the last snapshot: a TBF that flipped from I to J is as strongly coupled
+    /// to I as it was to J, and in the same region.
+    fn follow_flips(&mut self) {
+        let before = &self.snapshots.last().expect("the step's start").2.0;
+        for (i, (a, b)) in before.tbfs().iter().zip(self.basis.tbfs()).enumerate() {
+            let (a, b) = (a.state(), b.state());
+            if a != b {
+                self.history[i].swap(a, b);
+                self.first = (self.first.iter())
+                    .map(|&(k, j, e)| (k, if k == i { relabel(j, Some((a, b))) } else { j }, e))
+                    .collect();
+            }
+        }
     }
 
     /// Back to the snapshot of `point`: every later point, spawn and
@@ -1287,6 +1324,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
         };
         s.projected.append(&mut s.track.projected);
         s.level = watched.filter(|_| !next.on_grid());
+        s.follow_flips();
         record(memo, &mut s.history, &s.basis, next, &settings, h);
         // An interval taken whole that ends in a region: retaken from its
         // start at the region's level.
@@ -1321,6 +1359,8 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 } else {
                     from
                 };
+                // The state by its labels at the spawn and where the child joins.
+                let (region, j) = (s.label_at(i, j, start), s.label_at(i, j, from));
                 let joining = s.snapshot(start).0.tbfs().len();
                 if joining >= spawning.cap {
                     s.refusals.push((t, spawn::Refusal::Capped(joining)));
@@ -1379,7 +1419,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     child,
                     &back,
                     dt,
-                    settings.refine.as_ref(),
+                    (settings.refine.as_ref(), settings.flip),
                     &mut rejected,
                     |t| {
                         if spawning.tested == Tested::Path {
@@ -1416,7 +1456,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 }
                 s.back_to(memo, start);
                 s.track.rejections += rejected;
-                s.first.insert((i, j, entry));
+                s.first.insert((i, region, entry));
                 s.spawns.push(Spawn {
                     time: t,
                     joined: start.time(dt),
@@ -2298,6 +2338,7 @@ impl<C> Field<C> for Settings {
         w.field("selection", &self.selection);
         w.field("propagator", &self.propagator);
         w.field("prune", &self.prune);
+        w.field("flip", &self.flip);
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         Ok(Settings {
@@ -2311,6 +2352,7 @@ impl<C> Field<C> for Settings {
             selection: r.field("selection")?,
             propagator: r.field("propagator")?,
             prune: r.optional("prune")?.flatten(),
+            flip: r.optional("flip")?.unwrap_or_default(),
         })
     }
 }
@@ -2590,7 +2632,8 @@ impl<E: Persist> Persist for Counted<E> {
 /// One TBF at `gaussian` on `state` with `c = 1`, as a basis in
 /// `settings.mode` over `states` states: in mode `Vector` storing the pairs
 /// [`couplings`] gives; its pair elements by `settings.elements`, its
-/// amplitude step by `settings.substeps` and `settings.propagator`. `masses[k]` is the mass of coordinate k.
+/// amplitude step by `settings.substeps` and `settings.propagator`, a root flip
+/// as `settings.flip` says. `masses[k]` is the mass of coordinate k.
 ///
 /// # Panics
 ///
@@ -2609,7 +2652,8 @@ pub fn alone<C: Clone, E: Electronic<Carried = C>>(
     Ok(Basis::new(vec![tbf], one, settings.mode)
         .with_elements(settings.elements)
         .with_substeps(settings.substeps)
-        .with_propagator(settings.propagator))
+        .with_propagator(settings.propagator)
+        .with_flip(settings.flip))
 }
 
 /// The halvings of the way from one member of a [`swarm`] to the next
@@ -2855,6 +2899,7 @@ mod tests {
                 selection: None,
                 prune: None,
                 propagator: Default::default(),
+                flip: Default::default(),
             };
             let e = ensemble(&cut, &packet, 4, 4961, &settings, &pool(2)).unwrap();
             for o in &e.outcomes {
@@ -2912,6 +2957,7 @@ mod tests {
                 selection: None,
                 prune: None,
                 propagator: Default::default(),
+                flip: Default::default(),
             };
             let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(7));
             let g = Gaussian::new(
@@ -2966,6 +3012,7 @@ mod tests {
                 selection: None,
                 prune: None,
                 propagator: Default::default(),
+                flip: Default::default(),
             };
             let e = ensemble(
                 &crate::model::Cone::STANDARD,
@@ -3029,6 +3076,7 @@ mod tests {
                 selection: None,
                 prune: None,
                 propagator: Default::default(),
+                flip: Default::default(),
             };
             let mut s = Surrogate::new(model, Signs::Seeded(4963));
             let b = alone(&mut s, g.clone(), 1, &masses, 2, &settings).unwrap();
@@ -3098,6 +3146,7 @@ mod tests {
             selection: None,
             prune: None,
             propagator,
+            flip: Default::default(),
         };
         let mut s = Surrogate::new(model, Signs::Seeded(4963));
         let first = alone(&mut s, g, 1, &masses, 2, &settings).unwrap().tbfs()[0].clone();
@@ -3227,6 +3276,7 @@ mod tests {
                 selection: None,
                 prune: None,
                 propagator: Propagator::Orthonormal { cut },
+                flip: Default::default(),
             };
             let go = |seed| {
                 let mut s = Counted::new(Surrogate::new(Cut::WIDE, Signs::Seeded(seed)));
@@ -3288,6 +3338,7 @@ mod tests {
             selection: None,
             prune: None,
             propagator: Default::default(),
+            flip: Default::default(),
         };
         let at = |x: f64, y: f64| Gaussian::new(vec![x, y], vec![0.0; 2], 0.0, vec![0.5; 2]);
         let masses = [model.mass(); 2];
@@ -3503,6 +3554,7 @@ mod tests {
                 selection: None,
                 prune: None,
                 propagator: Propagator::Orthonormal { cut: 1e-6 },
+                flip: Default::default(),
             };
             let ran = |keep| {
                 let mut e = LvcSurrogate::new(model.clone(), Signs::Seeded(6249));
@@ -3537,6 +3589,7 @@ mod tests {
             selection: None,
             prune: None,
             propagator: Default::default(),
+            flip: Default::default(),
         };
         let g = wigner(&mut ChaCha8Rng::seed_from_u64(4961), &packet);
         let made = |settings: &Settings| {
@@ -3629,6 +3682,7 @@ mod tests {
                 selection: None,
                 prune: None,
                 propagator: Default::default(),
+                flip: Default::default(),
             };
             let steps = (settings.time / settings.dt).round() as usize;
             let per = 1 << refine.map_or(0, |r| r.least);
@@ -3725,6 +3779,7 @@ mod tests {
                 selection: None,
                 prune: None,
                 propagator: Default::default(),
+                flip: Default::default(),
             };
             sampled(&Cut::WIDE, &cut, 4961, &settings, true)
         };
@@ -3776,6 +3831,7 @@ mod tests {
             selection: None,
             prune: None,
             propagator: Default::default(),
+            flip: Default::default(),
         };
         let go = |settings: &Settings, screen: f64| {
             let mut s = Counted::new(Surrogate::new(model, Signs::Seeded(4963)));
@@ -3957,6 +4013,7 @@ mod tests {
             refine: None,
             selection: None,
             prune: None,
+            flip: Default::default(),
         };
         let dir = std::env::temp_dir().join(format!("fb-aims-6220-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -3988,6 +4045,7 @@ mod tests {
             refine: None,
             selection: None,
             prune: None,
+            flip: Default::default(),
         };
         let _ = run(&mut s, basis, 2, &settings);
     }
@@ -4014,6 +4072,7 @@ mod tests {
             refine: None,
             selection: None,
             prune: None,
+            flip: Default::default(),
         };
         let key = |parent| Key::Spawn {
             parent,
@@ -4083,6 +4142,7 @@ mod tests {
                 refine: None,
                 selection: None,
                 prune: None,
+                flip: Default::default(),
             };
             let (mut s, mut basis) = crude(Signs::Seeded(6238), &places, &one);
             basis.prepare(&mut s).unwrap();
@@ -4128,6 +4188,7 @@ mod tests {
             selection: None,
             prune: None,
             propagator: Propagator::Orthonormal { cut },
+            flip: Default::default(),
         };
         let go = |seed| {
             let mut s = Counted::new(Surrogate::new(Cut::WIDE, Signs::Seeded(seed)));
@@ -4172,6 +4233,7 @@ mod tests {
             refine: None,
             selection: None,
             prune: None,
+            flip: Default::default(),
         };
         let root = std::env::temp_dir().join(format!("fb-aims-6218-{}", std::process::id()));
         let files = |name: &str, stop| Files {
@@ -4214,6 +4276,223 @@ mod tests {
         let last = load(&s, &old.join(checkpoint::LATEST)).unwrap();
         assert_eq!(last.lengths.1, None);
         assert!(last.state.at > Tick::grid(10));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// #6833: the wide cut with its coupling at 0, whose adiabatic states exchange
+    /// whole at x = 0, from the frozen start, one TBF, in every mode. Followed, it
+    /// changes its label once, holds its classical energy to velocity Verlet's
+    /// estimate (`trajectory`'s energy tests' bar) and ends with all of its
+    /// population below. The grid's packet leaves above what of it is still on
+    /// the near side of x = 0, and no more. Refused, the run stops at the same step.
+    #[test]
+    fn a_followed_flip_keeps_the_energy_and_the_grids_population() {
+        let model = Cut {
+            b: 0.0,
+            ..Cut::WIDE
+        };
+        let packet = Packet {
+            state: 1,
+            centre: vec![-4.0],
+            momentum: vec![20.0],
+            alpha: vec![0.5],
+        };
+        let (dt, time) = (2.0, 900.0);
+        let axis = crate::grid::Axis {
+            min: -32.0,
+            max: 32.0,
+            n: 1280,
+        };
+        let mut grid = crate::grid::Wavepacket::frozen(&model, &[axis], &packet, dt).unwrap();
+        grid.run_to(time).unwrap();
+        let grid = grid.observe().adiabatic;
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
+            let refuse = Settings {
+                mode,
+                spawning: Spawning::new(Direction::Coupling),
+                dt,
+                time,
+                elements: Elements::Centroid,
+                substeps: 1,
+                refine: None,
+                selection: None,
+                propagator: Propagator::Midpoint,
+                prune: None,
+                flip: Flip::Refuse,
+            };
+            let run = |settings: &Settings| {
+                let mut s = Surrogate::new(model, Signs::Seeded(6833));
+                let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
+                let b = alone(&mut s, g, 1, &[model.mass()], 2, settings).unwrap();
+                let mut path = vec![];
+                let mut seen = |_: f64, b: &Basis<_>| path.push(b.tbfs()[0].clone());
+                let ended = run_watched(&mut s, b, 2, settings, 1, &mut seen);
+                (ended, path)
+            };
+            let follow = Settings {
+                flip: Flip::Follow,
+                ..refuse
+            };
+            let (ended, path) = run(&follow);
+            let ended = ended.unwrap();
+            let last = path.iter().rposition(|t| t.state() == 1).unwrap();
+            assert_eq!((path.len(), ended.basis.tbfs().len()), (451, 1));
+            assert!(path[..=last].iter().all(|t| t.state() == 1), "{mode:?}");
+            assert!(path[last + 1..].iter().all(|t| t.state() == 0) && last < 450);
+            let x = |t: &Tbf<Eigenvectors>| t.gaussian().centre[0];
+            assert!(x(&path[last]) < 0.0 && x(&path[last + 1]) > 0.0);
+
+            let probe = Surrogate::new(model, Signs::Off);
+            let (excursion, bar) = trajectory::tests::excursion(probe, dt, &path);
+            assert!(excursion <= bar, "{mode:?}: {excursion:e} over {bar:e}");
+            let below = ended.populations(2)[0];
+            assert!((below - 1.0).abs() <= 1e-15, "{mode:?}: {below}");
+            println!(
+                "{mode:?}: energy {excursion:e} of {bar:e}, grid above {:e}",
+                grid[1]
+            );
+            // What is above is 5e-20; the bar is the rounding of the grid's norm.
+            assert!((below - grid[0]).abs() <= 1e-12, "{mode:?}: {grid:?}");
+
+            let (ended, path) = run(&refuse);
+            let Err(Error::Basis {
+                time: at,
+                error:
+                    basis::Error::Tbf {
+                        index: 0,
+                        error: trajectory::Error::RootFlip { .. },
+                    },
+            }) = ended
+            else {
+                panic!("{mode:?}: {:?}", ended.map(|o| o.populations(2)));
+            };
+            assert_eq!((at, path.len()), (last as f64 * dt, last + 1));
+
+            // Refined, a followed flip is no refusal, and a refused one is met
+            // again at every substep down to the floor.
+            let refine = Some(Refine::default());
+            let ended = run(&Settings { refine, ..follow }).0.unwrap();
+            assert_eq!(ended.rejections, Rejections::default());
+            assert_eq!(ended.basis.tbfs()[0].state(), 0);
+            let Err(Error::Floor(floor)) = run(&Settings { refine, ..refuse }).0 else {
+                panic!("{mode:?}: a refused flip refined away");
+            };
+            assert_eq!(floor.trigger, Trigger::Overlap);
+        }
+    }
+
+    /// #6833: a TBF that passes 5e-4 bohr from the cone's intersection, its states
+    /// exchanging whole within one step inside its coupling region. Followed, the
+    /// region and its first child go through with it. The two starts put `Λ`'s
+    /// maximum on either side of the flip, so the child is made from the TBF as
+    /// it was on the upper state and as it is on the lower one; propagated back
+    /// it is on the lower state both times, and it flips up as the TBF flips down.
+    ///
+    /// The run whose evaluations are kept is the uncached one. One stopped on
+    /// either side of the flip and resumed is the uninterrupted one, output
+    /// files and all; the region's first child is not made yet at the stop
+    /// before the flip, nor at the one after it where it is made after it.
+    /// In every mode.
+    #[test]
+    fn a_region_and_a_restart_go_through_a_followed_flip() {
+        let model = crate::model::Cone::STANDARD;
+        let root = std::env::temp_dir().join(format!("fb-aims-6833-{}", std::process::id()));
+        // The points the TBF is on the upper state to, and on the lower one from.
+        let (upper, lower) = (183, 184);
+        let cases = [
+            (Coupling::Vector, -4.0, 366.0),
+            (Coupling::Vector, -4.01, 368.0),
+            (Coupling::Overlap, -4.01, 368.0),
+            (Coupling::Crude, -4.0, 366.0),
+            (Coupling::Crude, -4.01, 368.0),
+        ];
+        for (n, (mode, x, made)) in cases.into_iter().enumerate() {
+            let settings = Settings {
+                mode,
+                spawning: Spawning::new(Direction::Coupling),
+                dt: 2.0,
+                time: 600.0,
+                elements: Elements::Centroid,
+                substeps: 1,
+                refine: None,
+                selection: None,
+                propagator: Propagator::Orthonormal { cut: 1e-6 },
+                prune: None,
+                flip: Flip::Follow,
+            };
+            let fresh = |seed| Surrogate::new(model, Signs::Seeded(seed));
+            let begin = |s: &mut Surrogate<_>| {
+                let g = Gaussian::new(vec![x, 5e-4], vec![20.0, 0.0], 0.0, vec![0.5, 0.5]);
+                alone(s, g, 1, &[model.mass(); 2], 2, &settings).unwrap()
+            };
+            let mut s = fresh(6833);
+            let b = begin(&mut s);
+            let mut labels = HashMap::new();
+            let mut seen = |t: f64, b: &Basis<_>| {
+                let states = b.tbfs().iter().map(|t| t.state()).collect::<Vec<_>>();
+                labels.insert((t / 2.0) as usize, states);
+            };
+            let whole = run_watched(&mut s, b, 2, &settings, 1, &mut seen).unwrap();
+            let [spawn] = &whole.spawns[..] else {
+                panic!("{mode:?} {x}: {:?}", whole.spawns);
+            };
+            let child_on = usize::from(made > 367.0);
+            assert_eq!((spawn.time, spawn.state), (made, child_on), "{mode:?} {x}");
+            let joined = (spawn.joined / 2.0) as usize;
+            assert!(joined < upper);
+            for (point, states) in &labels {
+                let expected: &[usize] = match *point {
+                    p if p <= joined => &[1],
+                    p if p <= upper => &[1, 0],
+                    _ => &[0, 1],
+                };
+                assert_eq!(states, expected, "{mode:?} {x}: point {point}");
+            }
+
+            let mut s = fresh(6833);
+            let b = begin(&mut s);
+            let between: Between<Surrogate<_>> = Overlaps::between;
+            let uncached = run_kept(&mut s, Some(between), b, 2, &settings, false).unwrap();
+            // All but the signs the backend drew, and what carries them.
+            assert_eq!(uncached.spawns, whole.spawns);
+            assert_eq!(uncached.basis.amplitudes(), whole.basis.amplitudes());
+            for (a, b) in uncached.basis.tbfs().iter().zip(whole.basis.tbfs()) {
+                assert_eq!((a.gaussian(), a.point()), (b.gaussian(), b.point()));
+            }
+
+            let files = |name: usize, stop| Files {
+                dir: root.join(format!("{n}-{name}")),
+                every: 0,
+                stop,
+            };
+            let mut s = fresh(6833);
+            let b = begin(&mut s);
+            start_overlapping(&mut s, b, 2, &settings, &files(0, None)).unwrap();
+            for stop in [upper, lower] {
+                let mut s = fresh(6833);
+                let b = begin(&mut s);
+                start_overlapping(&mut s, b, 2, &settings, &files(stop, Some(stop))).unwrap();
+                let held = load(&s, &files(stop, None).dir.join(checkpoint::LATEST)).unwrap();
+                let states = held.state.basis.tbfs().iter().map(|t| t.state());
+                let states = states.collect::<Vec<_>>();
+                // The child waits for the point after its maximum.
+                let expected: &[usize] = match (stop == upper, child_on) {
+                    (true, _) => &[1],
+                    (false, 0) => &[0, 1],
+                    (false, _) => &[0],
+                };
+                assert_eq!(states, expected, "{mode:?} {x}: stopped at {stop}");
+                let (ended, _) = resume_overlapping(&mut fresh(1), &files(stop, None)).unwrap();
+                let Ended::Done(cut) = ended else {
+                    panic!("no stop");
+                };
+                same(&cut, &whole);
+                for name in [POPULATIONS, TBFS, AMPLITUDES] {
+                    let of = |k: usize| fs::read(files(k, None).dir.join(name)).unwrap();
+                    assert!(of(stop) == of(0), "{mode:?} {x}: {name} from {stop}");
+                }
+            }
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -4304,6 +4583,7 @@ mod tests {
                 selection: None,
                 prune: None,
                 propagator,
+                flip: Default::default(),
             };
             let fresh = || Surrogate::new(model, Signs::Seeded(4963));
             let begin =
@@ -4468,6 +4748,7 @@ mod tests {
                     selection: None,
                     prune: None,
                     propagator: Default::default(),
+                    flip: Default::default(),
                 };
                 let fine = Settings {
                     dt: coarse.dt / f64::from(1 << k),
@@ -4593,6 +4874,7 @@ mod tests {
             selection: None,
             prune: None,
             propagator: Default::default(),
+            flip: Default::default(),
         };
         let go = |bound: f64, keep: bool| {
             let mut s = Leash {
@@ -4671,6 +4953,7 @@ mod tests {
             selection: None,
             prune: None,
             propagator: Default::default(),
+            flip: Default::default(),
         };
         let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
         let mut s = Surrogate::new(cut, Signs::Seeded(5423));
@@ -4755,6 +5038,7 @@ mod tests {
             selection: None,
             prune: None,
             propagator: Default::default(),
+            flip: Default::default(),
         };
         let cone = crate::model::Cone::STANDARD;
         // As `ensemble`'s sample 18.
@@ -4823,6 +5107,7 @@ mod tests {
                 selection: None,
                 prune: None,
                 propagator: Default::default(),
+                flip: Default::default(),
             };
             let fine = Settings {
                 dt: coarse.dt / f64::from(1 << K),
@@ -4918,6 +5203,7 @@ mod tests {
                 selection: None,
                 prune: None,
                 propagator: Default::default(),
+                flip: Default::default(),
             };
             let runs = |keep| {
                 [
@@ -5000,6 +5286,7 @@ mod tests {
                     selection: None,
                     prune: None,
                     propagator: Default::default(),
+                    flip: Default::default(),
                 };
                 let e = ensemble(&Cut::NARROW, &packet, 50, 4961, &settings, &pool).unwrap();
                 let rejections = e.outcomes.iter().fold(Rejections::default(), |mut a, o| {
@@ -5050,6 +5337,7 @@ mod tests {
             selection: None,
             prune: None,
             propagator: Default::default(),
+            flip: Default::default(),
         };
         (LvcSurrogate::new(model, Signs::Seeded(6832)), settings)
     }
@@ -5338,6 +5626,7 @@ mod tests {
                 time,
                 ..Prune::default()
             }),
+            flip: Default::default(),
         }
     }
 
@@ -5622,11 +5911,11 @@ mod tests {
             assert_eq!((plain.pruned, plain.removals.len()), (0.0, 0));
             go("old", Some(50), &without);
             let body = checkpoint::body(&dir("old").join(checkpoint::LATEST)).unwrap();
-            let new = ["prune ", "pruned ", "dead ", "removals "];
+            let new = ["prune ", "pruned ", "dead ", "removals ", "flip "];
             let old: Vec<&str> = (body.lines())
                 .filter(|l| !new.iter().any(|n| l.starts_with(n)))
                 .collect();
-            assert!(old.len() + 6 <= body.lines().count());
+            assert!(old.len() + 8 <= body.lines().count());
             checkpoint::save(&dir("old"), &old.join("\n")).unwrap();
             let mut other = Surrogate::new(model, Signs::Seeded(1));
             let (ended, _) = resume_overlapping(&mut other, &files("old", None)).unwrap();
@@ -5683,6 +5972,7 @@ mod tests {
             selection: None,
             propagator: Default::default(),
             prune: None,
+            flip: Default::default(),
         };
         (s.with_blocks(&[vec![0], vec![1]]).unwrap(), settings)
     }

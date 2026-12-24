@@ -17,6 +17,39 @@ use crate::gaussian::{Gaussian, Motion};
 /// where the sign of state J is no longer decided (`note.md` §4).
 pub const ROOT_FLIP: f64 = 0.1;
 
+/// Above this `|O_IJ|` state I has gone whole into J over a step, where its own
+/// `|O_II|` is under [`ROOT_FLIP`].
+pub const WHOLE: f64 = 0.9;
+
+/// What a step does with a TBF whose state exchanges whole with another within it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Flip {
+    /// The step is refused, [`Error::RootFlip`].
+    #[default]
+    Refuse,
+    /// Where the TBF's state I went whole into J (`|O_II|` under [`ROOT_FLIP`],
+    /// `|O_IJ|` over [`WHOLE`]) the TBF goes on as one on J: its state's label
+    /// changes, its centre and momentum do not, and J's sign is the one that
+    /// continues I. Any other flip is refused.
+    Follow,
+}
+
+/// The state I went whole into by a step's overlap `o`, if it did: J, with J's
+/// sign and I's decided by `O_IJ` and `O_JI`.
+pub(crate) fn exchanged(o: &[Vec<f64>], i: usize) -> Option<usize> {
+    let whole = |&j: &usize| o[i][j].abs() > WHOLE && o[j][i].abs() >= ROOT_FLIP;
+    (o[i][i].abs() < ROOT_FLIP).then(|| (0..o.len()).find(whole))?
+}
+
+/// `k` after the states `pair` have exchanged their labels.
+pub(crate) fn relabel(k: usize, pair: Option<(usize, usize)>) -> usize {
+    match pair {
+        Some((i, j)) if k == i => j,
+        Some((i, j)) if k == j => i,
+        _ => k,
+    }
+}
+
 /// Why a TBF could not be placed or stepped.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
@@ -116,7 +149,7 @@ impl<C> Tbf<C> {
         check_masses(masses, &gaussian);
         let want = want(state, &couplings, true);
         let (raw, carried) = electronic.evaluate(&gaussian.centre, &want, Some(carried))?;
-        let (point, signs) = fix_signs(raw, signs)?;
+        let (point, signs) = fix_signs(raw, signs, None)?;
         Ok(Self {
             gaussian,
             state,
@@ -141,6 +174,18 @@ impl<C> Tbf<C> {
         electronic: &mut E,
         dt: f64,
     ) -> Result<(), Error> {
+        self.step_with(electronic, dt, Flip::Refuse)
+    }
+
+    /// [`Tbf::step`], a root flip handled as `flip` says. A followed one makes
+    /// a second evaluation at the new centre, carried from the first, for the
+    /// new state's gradient and couplings.
+    pub(crate) fn step_with<E: Electronic<Carried = C>>(
+        &mut self,
+        electronic: &mut E,
+        dt: f64,
+        flip: Flip,
+    ) -> Result<(), Error> {
         let half: Vec<f64> = self
             .gaussian
             .momentum
@@ -156,11 +201,30 @@ impl<C> Tbf<C> {
             .zip(&self.masses)
             .map(|((r, p), m)| r + dt * p / m)
             .collect();
-        let want = want(self.state, &self.couplings, true);
-        let (raw, carried) = electronic.evaluate(&centre, &want, Some(&self.carried))?;
-        let (point, signs) = fix_signs(raw, &self.signs)?;
+        let asked = want(self.state, &self.couplings, true);
+        let (raw, carried) = electronic.evaluate(&centre, &asked, Some(&self.carried))?;
+        let to = match (flip, &raw.overlap) {
+            (Flip::Follow, Some(o)) => exchanged(o, self.state),
+            _ => None,
+        };
+        let pair = to.map(|j| (self.state, j));
+        let (mut point, mut signs) = fix_signs(raw, &self.signs, pair)?;
+        let (mut state, mut carried) = (self.state, carried);
+        let mut couplings = None;
+        if let Some(j) = to {
+            let after = |k: usize| relabel(k, pair);
+            let of = self.couplings.iter().map(|&(a, b)| (after(a), after(b)));
+            let pairs = of.collect::<Vec<_>>();
+            let asked = want(j, &pairs, true);
+            let (raw, again) = electronic.evaluate(&centre, &asked, Some(&carried))?;
+            let (mut new, fixed) = fix_signs(raw, &signs, None)?;
+            // The step's overlap, not that of the point with itself.
+            new.overlap = point.overlap.take();
+            (state, carried, point, signs) = (j, again, new, fixed);
+            couplings = Some(pairs);
+        }
         let gradient = point
-            .gradient(self.state)
+            .gradient(state)
             .expect("the backend returned the wanted gradient");
         let momentum: Vec<f64> = half
             .iter()
@@ -168,6 +232,8 @@ impl<C> Tbf<C> {
             .map(|(p, g)| p - 0.5 * dt * g)
             .collect();
         let before = self.lagrangian();
+        self.state = state;
+        self.couplings = couplings.unwrap_or_else(|| std::mem::take(&mut self.couplings));
         self.gaussian.centre = centre;
         self.gaussian.momentum = momentum;
         self.carried = carried;
@@ -215,7 +281,9 @@ impl<C> Tbf<C> {
     /// of its state, `d_IJ` for each stored pair, the potential coupling if
     /// the backend has one, and as `overlap` the step's
     /// `U_IJ = ⟨φ_I(R_n)|φ_J(R_{n+1})⟩` (positive diagonal; `None` at a
-    /// [`Tbf::new`] point, which has no previous one).
+    /// [`Tbf::new`] point, which has no previous one). Over a step that
+    /// followed a flip ([`Flip::Follow`]) its rows are relabelled as the
+    /// TBF's state was, each by the label its state has at the new point.
     pub fn point(&self) -> &Point {
         &self.point
     }
@@ -281,14 +349,21 @@ fn want(state: usize, couplings: &[(usize, usize)], overlap: bool) -> Want {
     }
 }
 
-/// The raw point re-signed into the convention `signs` carries, and the new signs.
-fn fix_signs(mut point: Point, signs: &[f64]) -> Result<(Point, Vec<f64>), Error> {
+/// The raw point re-signed into the convention `signs` carries, and the new
+/// signs; the states `pair` have exchanged their labels on the way.
+fn fix_signs(
+    mut point: Point,
+    signs: &[f64],
+    pair: Option<(usize, usize)>,
+) -> Result<(Point, Vec<f64>), Error> {
     let raw = point
         .overlap
         .take()
         .expect("the backend returned the wanted overlap");
     let mut next = Vec::with_capacity(signs.len());
-    for (j, (row, s)) in raw.iter().zip(signs).enumerate() {
+    // By its new label, each state's row and its sign at the point before.
+    let before = || (0..signs.len()).map(|k| relabel(k, pair));
+    for (j, (row, s)) in before().map(|k| (&raw[k], signs[k])).enumerate() {
         let o = row[j];
         if o.abs() < ROOT_FLIP {
             return Err(Error::RootFlip {
@@ -298,9 +373,8 @@ fn fix_signs(mut point: Point, signs: &[f64]) -> Result<(Point, Vec<f64>), Error
         }
         next.push(s * o.signum());
     }
-    let fixed = raw
-        .iter()
-        .zip(signs)
+    let fixed = before()
+        .map(|k| (&raw[k], signs[k]))
         .map(|(row, si)| row.iter().zip(&next).map(|(o, sj)| si * o * sj).collect())
         .collect();
     point.sign(&next);
@@ -404,15 +478,31 @@ pub(crate) mod tests {
     /// times the one-mass path's, and ρ stays above 0.5 less). `vᵀ∇∇E v` is a
     /// central difference of the gradient along `v̂`, h = 1e-5 (truncation
     /// `(h/ρ)²` relative, 4e-10) of `probe`, the TBF's own surfaces.
-    pub(crate) fn check_energy<E: Electronic>(mut probe: E, dt: f64, points: &[Tbf<E::Carried>]) {
+    pub(crate) fn check_energy<E: Electronic>(probe: E, dt: f64, points: &[Tbf<E::Carried>]) {
+        let (excursion, bar) = excursion(probe, dt, points);
+        println!("excursion {excursion:e}, bar {bar:e}");
+        assert!(excursion <= bar, "excursion {excursion:e} over bar {bar:e}");
+        // The estimate is the excursion's own order, not a loose bound.
+        assert!(
+            excursion >= 1e-3 * bar,
+            "excursion {excursion:e}, bar {bar:e}"
+        );
+    }
+
+    /// The excursion and its bar, each point's on the state the TBF has there.
+    pub(crate) fn excursion<E: Electronic>(
+        mut probe: E,
+        dt: f64,
+        points: &[Tbf<E::Carried>],
+    ) -> (f64, f64) {
         let h = 1e-5;
-        let state = points[0].state();
-        let want = Want {
-            gradients: vec![state],
-            ..Want::default()
-        };
         let mut h2 = 0.0_f64;
         for t in points {
+            let state = t.state();
+            let want = Want {
+                gradients: vec![state],
+                ..Want::default()
+            };
             let (r, m) = (&t.gaussian().centre, t.masses());
             let v = t.motion().velocity;
             let norm = dot(&v, &v).sqrt();
@@ -441,13 +531,7 @@ pub(crate) mod tests {
             .iter()
             .map(|t| (t.energy() - e0).abs())
             .fold(0.0, f64::max);
-        println!("excursion {excursion:e}, bar {bar:e}");
-        assert!(excursion <= bar, "excursion {excursion:e} over bar {bar:e}");
-        // The estimate is the excursion's own order, not a loose bound.
-        assert!(
-            excursion >= 1e-3 * bar,
-            "excursion {excursion:e}, bar {bar:e}"
-        );
+        (excursion, bar)
     }
 
     #[test]
@@ -605,6 +689,82 @@ pub(crate) mod tests {
         );
         assert_eq!(t.gaussian().centre, vec![-2.0]);
         assert!(t.point().overlap.is_none());
+    }
+
+    /// The narrow cut's step refused above, followed: the TBF goes on as one on
+    /// the lower state, at the centre a step on the upper one reaches, with
+    /// everything it stores of that state. Its state is the one that continues
+    /// the carried one, whatever signs the backend drew.
+    #[test]
+    fn a_whole_flip_is_followed_with_its_signs() {
+        for seed in 0..8 {
+            let mut s = Surrogate::new(Cut::NARROW, Signs::Seeded(seed));
+            let start = tbf(&mut s, vec![-2.0], vec![40.0]);
+            let mut t = start.clone();
+            t.step_with(&mut s, 200.0, Flip::Follow).unwrap();
+            assert_eq!((start.state(), t.state()), (1, 0));
+            assert!(t.point().gradient(0).is_some() && t.point().gradient(1).is_none());
+            // The pair it stored, (0, 1), by the new labels.
+            assert!(t.point().coupling(1, 0).is_some());
+            let held = |t: &Tbf<Eigenvectors>, k: usize| {
+                [0, 1].map(|c| t.signs()[k] * t.carried().0[c][k])
+            };
+            let dot = |a: [f64; 2], b: [f64; 2]| a[0] * b[0] + a[1] * b[1];
+            let u = t.point().overlap.as_ref().unwrap();
+            // Rows relabelled: the row of state 0 is the upper state before.
+            for (row, before) in [(0, 1), (1, 0)] {
+                assert!(dot(held(&start, before), held(&t, row)) > 0.99);
+                for column in [0, 1] {
+                    let o = dot(held(&start, before), held(&t, column));
+                    assert!((u[row][column] - o).abs() <= 1e-15, "{u:?}");
+                }
+            }
+        }
+    }
+
+    /// A state gone whole into another is followed there, and nothing else:
+    /// not one split between two others, not one short of either bound, not a
+    /// cycle of three, which leaves the sign of the state come from undecided.
+    #[test]
+    fn only_a_whole_exchange_is_one() {
+        let o = |rows: [[f64; 3]; 3]| rows.map(|r| r.to_vec()).to_vec();
+        let whole = o([[0.05, -0.99, 0.1], [0.99, 0.04, 0.0], [0.1, 0.0, 0.99]]);
+        assert_eq!(exchanged(&whole, 0), Some(1));
+        assert_eq!(exchanged(&whole, 1), Some(0));
+        assert_eq!(exchanged(&whole, 2), None);
+        let split = o([[0.05, 0.71, 0.70], [0.7, 0.5, -0.5], [0.71, -0.5, 0.5]]);
+        assert_eq!(exchanged(&split, 0), None);
+        let turned = o([[0.12, 0.99, 0.0], [-0.99, 0.12, 0.0], [0.0, 0.0, 1.0]]);
+        assert_eq!(exchanged(&turned, 0), None);
+        let cycle = o([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]);
+        assert_eq!(exchanged(&cycle, 0), None);
+
+        // The state that takes no part keeps its label and has its own sign.
+        let point = Point {
+            energies: vec![0.0, 1.0, 2.0],
+            gradients: vec![None; 3],
+            couplings: vec![(1, 2, vec![1.0])],
+            overlap: Some(whole.clone()),
+            potential: None,
+        };
+        let signs = [1.0, -1.0, -1.0];
+        let (point, next) = fix_signs(point, &signs, Some((0, 1))).unwrap();
+        assert_eq!(next, vec![-1.0, -1.0, -1.0]);
+        assert_eq!(point.couplings[0].2, vec![1.0]);
+        let u = point.overlap.unwrap();
+        assert_eq!([u[0][0], u[1][1], u[2][2]], [0.99, 0.99, 0.99]);
+        // One that flips too, but not whole, still refuses the step.
+        let mut lost = whole;
+        lost[2][2] = 0.05;
+        let point = Point {
+            energies: vec![0.0; 3],
+            gradients: vec![None; 3],
+            couplings: vec![],
+            overlap: Some(lost),
+            potential: None,
+        };
+        let e = fix_signs(point, &signs, Some((0, 1))).unwrap_err();
+        assert!(matches!(e, Error::RootFlip { state: 2, .. }), "{e}");
     }
 
     /// The phase advances by the trapezoid rule on the Lagrangian

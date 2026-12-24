@@ -37,7 +37,7 @@ use crate::refine::{Refine, Rejections, Trigger};
 use crate::run::{Prune, Removed};
 use crate::selection::{Selected, Selection};
 use crate::spawn::{Back, Direction, Refusal, Spawn, Spawning, Tested};
-use crate::trajectory::Tbf;
+use crate::trajectory::{Flip, Tbf};
 
 /// The latest generation's file name in a run's directory.
 pub const LATEST: &str = "checkpoint";
@@ -418,6 +418,7 @@ named!(Trigger {
     Coupling
 });
 named!(Tested { Spawn, Entry, Path });
+named!(Flip { Refuse, Follow });
 named!(Direction {
     Coupling,
     GradientDifference,
@@ -664,7 +665,8 @@ impl<C> Field<C> for ChaCha8Rng {
     }
 }
 
-/// [`fields`] of a struct some of whose fields are the backend's `C`.
+/// [`fields`] of a struct some of whose fields are the backend's `C`. Those
+/// after a `;` are their defaults where a checkpoint has none.
 macro_rules! carrying {
     ($t:ident { $($f:ident),* $(; $($o:ident),*)? }) => {
         impl<C> Field<C> for $t<C> {
@@ -675,7 +677,7 @@ macro_rules! carrying {
             fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
                 Ok($t {
                     $($f: r.field(stringify!($f))?,)*
-                    $($($o: r.optional(stringify!($o))?.flatten(),)*)?
+                    $($($o: r.optional(stringify!($o))?.unwrap_or_default(),)*)?
                 })
             }
         }
@@ -806,7 +808,8 @@ carrying!(Basis {
     substeps,
     propagator,
     coupled,
-    curvature
+    curvature;
+    flip
 });
 
 #[cfg(test)]

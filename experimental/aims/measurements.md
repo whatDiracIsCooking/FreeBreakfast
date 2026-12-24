@@ -502,6 +502,7 @@ projected out.
 - **Offset 0, lattice: every mode refuses at every size.** The lattice's centre
   TBF runs through the intersection itself, where its state exchanges whole in
   one step (`root flip`); #6243 found the same in pyrazine. The drawn sets run.
+  Followed, they run too: the next section.
 
 **Why `span` starves the lower state.** It tests the child at one instant. By
 the spike neighbouring TBFs' frozen upper states turn into one another, so
@@ -573,6 +574,61 @@ Evaluations and overlaps, lattice of 5 initial TBFs:
 | wide | 36817 | 23342 | 8340 + 19509 | 10684 + 26133 |
 | narrow | refused | 20730 | 7055 + 18454 | 8518 + 24212 |
 | cone, 1 (cap) | 539747 | 280216 | 26996 + 451390 | 28696 + 511051 |
+
+## A state that exchanges whole (`converge --flip`, #6833)
+
+**The lattices the cone refused at offset 0**, whose TBFs on the symmetry plane run
+through the intersection itself, with `Flip::Follow` (2026-12-24). All else is as in
+the section above: dt = 1, t = 600, the cut 1e-6, 60 TBFs at most. Without `--flip`
+every row is refused, a root flip, as there.
+
+```bash
+cargo run --release --locked --bin converge -- --flip --model cone0 --placement lattice --size 9 --mode crude
+```
+
+Lower population, and less the grid's from the same start: 0.5812 from the adiabatic
+state (`Vector`, `Overlap`), 0.5869 from the frozen one (`Crude`).
+
+| initial TBFs | `Vector` | `Overlap` | `Crude` (span) | `Crude` (state) |
+|---|---|---|---|---|
+| 1 | 1.0000, +0.4188 | 1.0000, +0.4188 | 1.0000, +0.4131 | 1.0000, +0.4131 |
+| 3 | 1.0000, +0.4188 | 1.0000, +0.4188 | 1.0000, +0.4131 | 1.0000, +0.4131 |
+| 5 | 1.0000, +0.4188 | 1.0000, +0.4188 | 1.0000, +0.4131 | 1.0000, +0.4131 |
+| 9 | refused | 0.6211, +0.0399 (cap) | 0.6846, +0.0978 | 0.6312, +0.0443 (cap) |
+| 15 | refused | 0.3269, −0.2542 (cap) | 0.5747, −0.0121 (cap) | 0.6261, +0.0392 (cap) |
+
+| initial TBFs | mode | TBFs | evaluations + overlaps | fidelity | norm off | upper on y = 0 |
+|---|---|---|---|---|---|---|
+| 1 | `Crude`, both | 1 | 602 + 0 | 0.422 | 1e−13 | 0.000 |
+| 3 | `Crude`, both | 3 | 1806 + 1803 | 0.426 | 3e−12 | 0.000 |
+| 5 | `Crude`, both | 5 | 3010 + 6010 | 0.427 | 4e−12 | 0.000 |
+| 5 | `Overlap` | 5 | 7972 + 0 | – | 2e−12 | none above |
+| 5 | `Vector` | 5 | 9020 + 0 | – | 2e−12 | none above |
+| 9 | `Overlap` | 60 (cap) | 301163 + 0 | – | 2e−11 | 0.815 |
+| 9 | `Crude` (span) | 59 | 24570 + 306381 | 0.688 | 4e−11 | 0.001 |
+| 9 | `Crude` (state) | 60 (cap) | 29212 + 546280 | 0.763 | 5e−11 | 0.000 |
+| 15 | `Overlap` | 60 (cap) | 569359 + 0 | – | 3e−11 | 0.163 |
+| 15 | `Crude` (span) | 60 (cap) | 39915 + 828519 | 0.619 | 7e−11 | 0.000 |
+| 15 | `Crude` (state) | 60 (cap) | 44054 + 994617 | 0.722 | 7e−11 | 0.000 |
+
+- **A lattice on the plane puts everything below.** Of 1, 3 and 5 every TBF is on
+  y = 0 with no momentum across it; none is coupled along its path, none spawns, and
+  each goes over whole.
+- **From 9, the first with TBFs off the plane, the split appears**, but it has not
+  settled: from 9 to 15 `Overlap` goes from 0.04 too much below to 0.25 too little,
+  and `Crude` (span) comes to 0.01 while its fidelity falls from 0.69 to 0.62, so
+  that agreement is not convergence. Five of the six rows reached the cap. In
+  `Crude` the node on y = 0 appears; in `Overlap` it does not.
+- **`Vector` at 9 and 15 is still refused**, no longer for a TBF but at a pair's
+  centroid, at t = 243 and 229, where a state overlaps its reference by 0.37 and
+  0.40, under `CENTROID_SIGN`.
+
+**One TBF against the grid,**
+`run::tests::a_followed_flip_keeps_the_energy_and_the_grids_population`: the wide cut
+with its coupling at 0, dt = 2 to t = 900. In every mode the label changes once, the
+classical energy moves by 1.7e-14 against a bar of 1.7e-8 (velocity Verlet is exact
+on a straight surface), and the lower population is 1 as the grid's is, whose upper
+one, the packet's tail still on the near side of x = 0, is 4.8e-20.
 
 ## Mode `Crude` on the cone (`cone --crude`)
 
