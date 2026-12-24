@@ -203,8 +203,9 @@ pub fn gradient(
     Ok(sum)
 }
 
-/// One chunk's explicit and riding terms (module doc) into `part`
-/// (`[explicit, riding]`, each `3N`): `ao_chunk` the chunk's AOs in
+/// Adds one chunk's explicit and riding terms (module doc) to `part`
+/// (`[explicit, riding]`, each `3N`; [`crate::uks_gradient`] adds each
+/// spin's): `ao_chunk` the chunk's AOs in
 /// [`crate::ao`]'s layout, through first derivatives for an LDA and second
 /// for a GGA, `phi_d` its φD as [`ks::chunk`] leaves it, `dm` D, `wv` each
 /// point's `w vrho`, `wu` each point's `w u = 2 w vsigma ∇ρ` (empty for an
@@ -212,7 +213,7 @@ pub fn gradient(
 /// point's. The vrho part of `w t_μk` is summed apart from the σ part, so
 /// that an LDA's arithmetic is the vrho part's alone.
 #[allow(clippy::too_many_arguments)]
-fn add_chunk(
+pub(crate) fn add_chunk(
     ao_chunk: &[f64],
     phi_d: &[f64],
     dm: &[f64],
