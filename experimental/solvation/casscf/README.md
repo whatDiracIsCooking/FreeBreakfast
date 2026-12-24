@@ -314,7 +314,58 @@ dropped.
 
 ### `dynamic_coupling`
 
-Not built yet (#6412).
+`coupling(response, bra, ket, how)` is `⟨I|dJ/dR⟩` at a `dynamic_gradient.Response`.
+The roots are eigenvectors of one `H + F̄` whatever the weights are, so the
+numerator stays `F = ⟨I|H + F̄|J⟩`, over the gap, and it takes
+`dynamic_gradient`'s Lagrangian with
+
+- `s` `unequal.pair_source`: `F̄` moves with the orbitals, with the CI out of
+  the averaged roots' space and with the turns at their weight differences,
+  while the element's own derivative by the turns, which the gap divides, is
+  out;
+- `p_r = tr K(D_IJ) D_r`: `F̄` moves with the weights.
+
+So, with `z` and `u` of that `s` and `p`,
+
+    ⟨I|dJ/dR⟩ = unequal's expression at z + Σ_r u_r ∂_R E_r / (e_J − e_I)
+
+`test_dynamic_coupling.py`, 10 tests in 324 s on a shared box; `dynamic`'s four
+points, every pair:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) against the five-point difference of the overlaps, 5e-4 bohr, both orders (bohr⁻¹) | 1e-6 | 1.6e-10 |
+| antisymmetry in the pair, the other order by elimination (bohr⁻¹) | 1e-9 | 2.7e-12 |
+| β = 0 against `coupling.coupling` (bohr⁻¹) | 1e-9 | 1.4e-11 |
+
+The CSF term is antisymmetric itself, so the whole is held to the bar, not the
+whole less it.
+
+**The displaced points are converged to \|g\| < 1e-12, not `dynamic.GRADIENT`'s
+1e-10.** In IEF-PCM at β = 3 Newton had stopped at 1.0e-10 at one of the four
+points, and ⟨0\|d2⟩ was 4.7e-8 off (6.3e-8 in C-PCM); at 1e-12 it is 3.4e-12 off. A difference of
+`dynamic.follow`'s states is to set it so, `lib.temporary_env(dynamic,
+GRADIENT=1e-12)`; the roots' gradients go from 6.2e-10 to 8.7e-11 with it.
+
+What a dropped term misses by, along the difference's direction (the largest of
+the twelve elements in brackets), IEF-PCM, bohr⁻¹. The first two rows are
+tested, their largest miss over ten times the bar; the others are by hand:
+
+| Dropped | β | ⟨0\|d1⟩ | ⟨0\|d2⟩ | ⟨1\|d2⟩ |
+|---------|---|--------|--------|--------|
+| the weights' response whole: `unequal.coupling` | 3 | 2.6e-5 (5.7e-5) | 8.7e-3 (1.6e-2) | 4.0e-5 (7.5e-5) |
+| | 10 | 2.4e-4 (5.2e-4) | 3.6e-2 (7.7e-2) | 2.2e-6 (4.6e-6) |
+| `K(Σ δw_r D_r)` | 3 | 7.2e-6 (1.2e-5) | 1.3e-3 (2.3e-3) | 4.5e-6 (7.8e-6) |
+| | 10 | 4.9e-5 (1.0e-4) | 5.0e-3 (1.1e-2) | 2.8e-5 (6.0e-5) |
+| `p` alone | 3 | 5.3e-6 (9.2e-6) | 1.1e-3 (2.0e-3) | 3.0e-6 (5.2e-6) |
+| | 10 | 2.6e-5 (5.6e-5) | 3.3e-3 (7.1e-3) | 1.2e-5 (2.5e-5) |
+| `M` alone | 3 | 4.1e-8 (6.8e-8) | 4.4e-5 (7.8e-5) | 3.9e-8 (7.2e-8) |
+| | 10 | 3.0e-6 (6.4e-6) | 4.5e-4 (9.6e-4) | 1.9e-8 (4.1e-8) |
+| the source's turns | 3 | 3.2e-5 (1.2e-4) | 2.0e-3 (6.3e-3) | 1.4e-5 (5.7e-5) |
+| | 10 | 2.0e-4 (1.1e-3) | 5.7e-3 (1.5e-2) | 6.5e-6 (1.6e-4) |
+
+⟨0\|d2⟩ reads the weights two orders more than the other two pairs, so a test
+that holds one of those alone would pass at β = 3 with `M` left out.
 
 ### `nevpt2`
 
