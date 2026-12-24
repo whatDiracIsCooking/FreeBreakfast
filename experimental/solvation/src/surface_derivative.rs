@@ -219,7 +219,7 @@ impl<'a> SurfaceDerivative<'a> {
 }
 
 /// Each coordinate's vector of `x` times `weights`, elementwise.
-fn scaled(x: &[f64], weights: &[f64]) -> Vec<f64> {
+pub(crate) fn scaled(x: &[f64], weights: &[f64]) -> Vec<f64> {
     let vectors = x.chunks_exact(weights.len());
     vectors.flat_map(|x| times(x, weights)).collect()
 }
