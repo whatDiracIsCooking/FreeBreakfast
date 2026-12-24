@@ -75,12 +75,31 @@ pub enum Carry {
     Overlap,
 }
 
+/// Where a point's states live when they are set beside another geometry's:
+/// what the state overlap holds fixed, and so which derivative coupling
+/// ([`Point::couplings`]) is its derivative (README, "Orbitals that follow
+/// the nuclei").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frame {
+    /// In space: the raw overlap `C_aᵀ S(a, b) C_b`, which falls as the
+    /// atomic orbitals move apart with their atoms, and the full coupling.
+    Space,
+    /// On the nuclei: `C_aᵀ S_a^½ S_b^½ C_b`, each point's orbitals in its
+    /// own Löwdin-orthonormalised atomic orbitals, and the coupling that is
+    /// this overlap's derivative (`experimental/aims/note.md`, "Orbitals
+    /// that follow the nuclei"). Neither changes when the molecule is
+    /// translated.
+    Follow,
+}
+
 /// Every setting of a call. `Default` is the set the acceptance tests and
 /// the probe use (README, "Settings").
 #[derive(Clone, Debug)]
 pub struct Settings {
     /// How a start's orbitals reach the new basis.
     pub carry: Carry,
+    /// The frame of the couplings and of the overlap with the carried point.
+    pub frame: Frame,
     /// PySCF's own threads (`lib.num_threads`), the one thread option.
     pub threads: usize,
     /// The cold start's RHF energy tolerance.
@@ -111,6 +130,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             carry: Carry::Follow,
+            frame: Frame::Space,
             threads: 1,
             scf_conv_tol: 1e-12,
             conv_tol: 1e-10,
@@ -146,15 +166,19 @@ pub struct Want<'a> {
     pub overlap: Option<&'a Converged>,
 }
 
-/// The state overlap with a carried point.
+/// The state overlap of two points.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overlap {
-    /// `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`, carried states by current ones.
+    /// `O_IJ = ⟨φ_I(R_a)|φ_J(R_b)⟩`: the carried point's states by the
+    /// current ones, or [`Pyscf::between`]'s first by its second.
     pub states: Matrix,
     /// The largest element of the MO overlap's core–active blocks: how far
     /// the core and the active space have mixed between the two points,
     /// folded in exactly (README, "The state overlap").
     pub core_active: f64,
+    /// `states`' singular values, descending: 1 each where the two points'
+    /// N states span one space, less by what each has outside the other's.
+    pub singular: Vec<f64>,
 }
 
 /// A converged point's orbitals and CI vectors, the next call's start and a
@@ -350,11 +374,7 @@ impl Pyscf {
             return Err(Error::Input(format!("a coupling of state {i} with itself")));
         }
         for point in [start, want.overlap].into_iter().flatten() {
-            if point.geometry.len() != geometry.len() || point.ci.len() != problem.nstates {
-                return Err(Error::Input(
-                    "a start or carried point of another molecule or state count".to_owned(),
-                ));
-            }
+            fits(problem, point)?;
         }
         let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let began = Instant::now();
@@ -377,6 +397,42 @@ impl Pyscf {
         })
     }
 
+    /// The state overlap `O_IJ = ⟨φ_I(a)|φ_J(b)⟩` of two converged points in
+    /// `frame`, with the signs each point's states have. No CASSCF is run.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Input`] for a point that does not fit the problem, and
+    /// [`Error::Python`] for anything PySCF raises.
+    pub fn between(
+        &self,
+        problem: &Problem,
+        frame: Frame,
+        a: &Converged,
+        b: &Converged,
+    ) -> Result<Overlap, Error> {
+        fits(problem, a)?;
+        fits(problem, b)?;
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        Python::attach(|py| {
+            let call = || {
+                let args = (
+                    problem.symbols.clone(),
+                    problem.basis.as_str(),
+                    problem.ncas,
+                    problem.nelecas,
+                    problem.two_s,
+                    frame_name(frame),
+                    point_to_python(py, a)?,
+                    point_to_python(py, b)?,
+                );
+                let between = self.module.bind(py).getattr("between")?;
+                overlap_from_python(&between.call1(args)?)
+            };
+            call().map_err(|e| python(py, e))
+        })
+    }
+
     /// The PySCF call: the point (its geometry and wall time left to the
     /// caller) and whether the CASSCF converged.
     fn call(
@@ -396,6 +452,7 @@ impl Pyscf {
             Carry::Overlap => "overlap",
         };
         options.set_item("carry", carry)?;
+        options.set_item("frame", frame_name(settings.frame))?;
         options.set_item("threads", settings.threads)?;
         options.set_item("scf_conv_tol", settings.scf_conv_tol)?;
         options.set_item("conv_tol", settings.conv_tol)?;
@@ -407,23 +464,7 @@ impl Pyscf {
         options.set_item("max_cycle_macro", settings.max_cycle_macro)?;
         options.set_item("polish_tol", settings.polish_tol)?;
         options.set_item("polish_max_cycle", settings.polish_max_cycle)?;
-        let point = |point: Option<&Converged>| -> PyResult<Bound<'_, PyAny>> {
-            let Some(point) = point else {
-                return Ok(py.None().into_bound(py));
-            };
-            let dict = PyDict::new(py);
-            dict.set_item(
-                "geometry",
-                PyArray1::from_slice(py, &point.geometry).reshape([natom, 3])?,
-            )?;
-            dict.set_item("mo", to_numpy(py, &point.mo)?)?;
-            let ci = PyList::empty(py);
-            for c in &point.ci {
-                ci.append(to_numpy(py, c)?)?;
-            }
-            dict.set_item("ci", ci)?;
-            Ok(dict.into_any())
-        };
+        let point = |point: Option<&Converged>| point.map(|p| point_to_python(py, p)).transpose();
         let args = (
             problem.symbols.clone(),
             problem.basis.as_str(),
@@ -466,10 +507,7 @@ impl Pyscf {
         let overlap = if overlap.is_none() {
             None
         } else {
-            Some(Overlap {
-                states: from_numpy(&overlap)?,
-                core_active: item("core_active")?.extract()?,
-            })
+            Some(overlap_from_python(&overlap)?)
         };
         let mo = from_numpy(&item("mo")?)?;
         let ci = item("ci")?
@@ -493,6 +531,44 @@ impl Pyscf {
             converged,
         ))
     }
+}
+
+/// Whether `point` is of `problem`'s atoms and states.
+fn fits(problem: &Problem, point: &Converged) -> Result<(), Error> {
+    if point.geometry.len() != 3 * problem.symbols.len() || point.ci.len() != problem.nstates {
+        return Err(Error::Input(
+            "a start or carried point of another molecule or state count".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn frame_name(frame: Frame) -> &'static str {
+    match frame {
+        Frame::Space => "space",
+        Frame::Follow => "follow",
+    }
+}
+
+fn point_to_python<'py>(py: Python<'py>, point: &Converged) -> PyResult<Bound<'py, PyDict>> {
+    let dict = PyDict::new(py);
+    let xyz = PyArray1::from_slice(py, &point.geometry).reshape([point.geometry.len() / 3, 3])?;
+    dict.set_item("geometry", xyz)?;
+    dict.set_item("mo", to_numpy(py, &point.mo)?)?;
+    let ci = PyList::empty(py);
+    for c in &point.ci {
+        ci.append(to_numpy(py, c)?)?;
+    }
+    dict.set_item("ci", ci)?;
+    Ok(dict)
+}
+
+fn overlap_from_python(overlap: &Bound<'_, PyAny>) -> PyResult<Overlap> {
+    Ok(Overlap {
+        states: from_numpy(&overlap.get_item("states")?)?,
+        core_active: overlap.get_item("core_active")?.extract()?,
+        singular: overlap.get_item("singular")?.extract()?,
+    })
 }
 
 fn to_numpy<'py>(py: Python<'py>, m: &Matrix) -> PyResult<Bound<'py, PyAny>> {

@@ -1,6 +1,6 @@
 # aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
-A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191, #5423, #5425): PySCF run inside the
+A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191, #5423, #5425, #6226): PySCF run inside the
 Rust process through PyO3, with no worker process and no wire format. Each
 call gives the N state energies of a state-averaged CASSCF (equal weights),
 and as asked the gradients of some states, the derivative couplings of ordered
@@ -16,15 +16,16 @@ backend", below).
 | Item | What |
 |---|---|
 | `src/sa_casscf.py` | The PySCF call sequence, one stateless function, `include_str!`ed and loaded with `PyModule::from_code`. It makes no decision: every setting arrives from Rust |
-| `Pyscf` | The embedded interpreter with its own copy of the module loaded (`Pyscf::new`); `evaluate(problem, settings, geometry, want, start) -> Point`; `calls() -> Calls` |
+| `Pyscf` | The embedded interpreter with its own copy of the module loaded (`Pyscf::new`); `evaluate(problem, settings, geometry, want, start) -> Point`; `between(problem, frame, a, b) -> Overlap`, two converged points' ("Orbitals that follow the nuclei"); `calls() -> Calls` |
 | `Problem` | Symbols, basis name, `ncas`, `nelecas`, `two_s` (held by PySCF's spin penalty, `fix_spin_`), `nstates` |
-| `Settings` | Every solver setting, the orbital `Carry` and PySCF's thread count, the one thread option (`lib.num_threads`). `Default` is the set below |
+| `Settings` | Every solver setting, the orbital `Carry`, the `Frame` of the couplings and overlaps ("Orbitals that follow the nuclei") and PySCF's thread count, the one thread option (`lib.num_threads`). `Default` is the set below |
 | `Want` | What a call computes beyond the energies: `gradients` (states; one kernel per distinct state), `couplings` (ordered pairs `(I, J)`), `overlap` (a carried `Converged`) |
-| `Overlap` | `states`, `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`, and `core_active`, the largest core–active MO overlap element |
+| `Overlap` | `states`, `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`, `core_active`, the largest core–active MO overlap element, and `singular`, its singular values |
 | `Point`, `Converged`, `Matrix` | Energies, `(state, gradient)` per wanted state, macro iterations and wall time; the converged MOs (AO × MO) and one CI vector per state, row-major `Vec<f64>` with shapes, owned on the Rust side |
 | `Calls` | The PySCF calls a `Pyscf`'s module has made, by kind: CASSCF solves, gradient kernels, coupling kernels, overlaps (the module's `CALLS`, its one state, which no call reads) |
 | `Error` | `Python` (the traceback), `NotConverged`, `Input` |
-| `electronic::SaCasscf` | `fb_aims::electronic::Electronic` and `Persist` over `evaluate` ("The backend") |
+| `electronic::SaCasscf` | `fb_aims::electronic::Electronic` and `Persist` over `evaluate` ("The backend"), and `Overlaps` over `between` |
+| `src/bin/follow.rs` | Raw, followed and polar state overlaps as two Gaussians part ("Orbitals that follow the nuclei") |
 | `ethylene` | The probe's and the tests' molecule: SA-2-CASSCF(2,2)/6-31G*, D2h geometry, seeded displacements |
 | `src/bin/probe.rs` | The timings below: `cargo run --release --locked --bin probe [threads]` |
 | `trajectory` | One TBF on one state over `SaCasscf`: `momentum` (the seeded start), `begin`, `advance`, each giving a `Record` ("One TBF") |
@@ -185,6 +186,99 @@ neglected form moved the difference by 1.1e-9, 1.7e-7 and 9.6e-8 (up to
 1.4e-6 relative; prototype, polished states). It is small, but exact costs
 one 7 × 7 solve. No sign is fixed:
 the overlap is returned as computed, and the caller aligns.
+
+## Orbitals that follow the nuclei (#6226)
+
+`Settings::frame` says what the state overlap holds fixed between two
+geometries, and with it which coupling `Want::couplings` returns: the one that
+is that overlap's derivative.
+
+| | `Frame::Space` (the default, everything above) | `Frame::Follow` |
+|---|---|---|
+| MO overlap | `C_aᵀ S(a, b) C_b`: the orbitals where they are | `C_aᵀ S_a^½ S_b^½ C_b`: each point's orbitals in its own Löwdin-orthonormalised AOs, those taken as one set |
+| Coupling | PySCF's full one (`use_etfs=False`) | PySCF's with translation factors (`use_etfs=True`), plus `½ Σ_pq γ_pq (Cᵀ[S^½, ∂S^½]C)_pq`, one trace of `∂S` (`_frame_term`) |
+| `Σ_A d_A` | not zero | zero |
+
+`experimental/aims/note.md`, "Orbitals that follow the nuclei", derives the
+coupling and says what it does in mode `Crude`, the user of this frame: the
+same `d` goes in the potential's rows and in `Ṡ`.
+
+- `Pyscf::between(problem, frame, a, b)` is the overlap of two converged
+  points in either frame: no CASSCF, no gradient.
+- `SaCasscf` implements `fb_aims::electronic::Overlaps` by the followed one.
+  **A run that uses it sets `frame: Frame::Follow`**, so that its TBFs store
+  the matching coupling; under `Frame::Space` `between` is refused, by name.
+- The matrix is returned as it is, not orthogonal. `Overlap::singular` has its
+  singular values, and `SaCasscf::last_between` the last call's.
+
+**Neither of PySCF's couplings is the followed overlap's derivative.** Norms
+over the 18 coordinates and components along a seeded direction v, 1/bohr,
+ethylene twisted 30° and displaced up to 0.05 bohr (prototype in `numpy`,
+2026-12-24):
+
+| Seed | | full | with translation factors | the remainder | `Frame::Follow` |
+|---|---|---:|---:|---:|---:|
+| 1 | norm | 0.332 | 0.138 | 0.033 | 0.133 |
+| 1 | `d·v` | 0.0130 | −0.0087 | 0.0120 | 0.0033 |
+| 2 | norm | 0.332 | 0.132 | 0.033 | 0.129 |
+| 2 | `d·v` | 0.0756 | 0.0079 | 0.0070 | 0.0150 |
+
+**Checked (2026-12-24)**, `cargo test --locked following_the_nuclei`: `d_01·v`
+against the central difference of `between` (the stencil, h and bar of
+"Checked" above) at seeds 5182 and 5183, errors 2.2e-8 and 7.2e-9 against bars
+of 1.7e-6 and 5.4e-6; the full coupling misses the same difference by 3.3e-2
+and 7.0e-2. `between` of a point with itself is the identity within 1e-9, and
+its transpose is the reverse order's within 1e-12.
+
+### Raw, followed and polar, as two Gaussians part
+
+One point at "Spawning on ethylene"'s start, the other moved from it until the
+two Gaussians (default widths, one momentum) overlap by `S^χ`; σ are the 2 × 2
+overlap's singular values, `O` the followed overlap and `P` its polar factor,
+magnitudes. Beside the seam the states mix within 0.1 bohr, so the diagonal of
+`O` falls for a reason of theirs; σ does not see it, and is what the frame
+changes. `cargo run --release --locked --bin follow [threads]`, 2026-12-24 (1
+thread).
+
+Along the start's velocity (torsion and pyramidalisation):
+
+| `S^χ` | distance, bohr | raw σ | followed σ | `O` 00, 01 | `O` 10, 11 | `P` 00, 01 | largest `O − P` |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.99 | 0.065 | 0.9991, 0.9989 | 0.9997, 0.9994 | 0.9674, 0.2522 | 0.2521, 0.9671 | 0.9677, 0.2523 | 0.0006 |
+| 0.9 | 0.210 | 0.9908, 0.9894 | 0.9969, 0.9942 | 0.6900, 0.7194 | 0.7179, 0.6878 | 0.6920, 0.7219 | 0.0042 |
+| 0.7 | 0.386 | 0.9699, 0.9659 | 0.9903, 0.9824 | 0.5423, 0.8284 | 0.8231, 0.5365 | 0.5469, 0.8372 | 0.0141 |
+| 0.5 | 0.538 | 0.9438, 0.9369 | 0.9825, 0.9687 | 0.4908, 0.8508 | 0.8412, 0.4810 | 0.4981, 0.8671 | 0.0260 |
+| 0.3 | 0.709 | 0.9071, 0.8968 | 0.9721, 0.9509 | 0.4577, 0.8570 | 0.8421, 0.4428 | 0.4683, 0.8836 | 0.0415 |
+| 0.1 | 0.981 | 0.8371, 0.8215 | 0.9531, 0.9193 | 0.4260, 0.8515 | 0.8278, 0.4019 | 0.4422, 0.8969 | 0.0691 |
+| 0.03 | 1.210 | 0.7710, 0.7508 | 0.9354, 0.8903 | 0.4081, 0.8401 | 0.8089, 0.3755 | 0.4292, 0.9032 | 0.0943 |
+| 0.01 | 1.387 | 0.7180, 0.6943 | 0.9212, 0.8669 | 0.3972, 0.8290 | 0.7921, 0.3575 | 0.4221, 0.9066 | 0.1145 |
+
+Along a seeded direction, each coordinate drawn in units of its Gaussian's
+width (seed 6228, the one with the smallest σ of 6226 to 6228):
+
+| `S^χ` | distance, bohr | raw σ | followed σ | `O` 00, 01 | `O` 10, 11 | `P` 00, 01 | largest `O − P` |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.99 | 0.056 | 0.9958, 0.9957 | 0.9997, 0.9996 | 0.9888, 0.1466 | 0.1465, 0.9888 | 0.9892, 0.1466 | 0.0004 |
+| 0.9 | 0.181 | 0.9574, 0.9560 | 0.9966, 0.9953 | 0.9421, 0.3231 | 0.3219, 0.9425 | 0.9461, 0.3238 | 0.0041 |
+| 0.7 | 0.333 | 0.8647, 0.8603 | 0.9884, 0.9839 | 0.9010, 0.4006 | 0.3966, 0.9030 | 0.9147, 0.4042 | 0.0137 |
+| 0.5 | 0.465 | 0.7572, 0.7494 | 0.9771, 0.9684 | 0.8755, 0.4235 | 0.4159, 0.8797 | 0.9022, 0.4314 | 0.0267 |
+| 0.3 | 0.613 | 0.6225, 0.6113 | 0.9597, 0.9447 | 0.8499, 0.4283 | 0.4154, 0.8574 | 0.8965, 0.4430 | 0.0466 |
+| 0.1 | 0.847 | 0.4160, 0.4010 | 0.9215, 0.8935 | 0.8063, 0.4144 | 0.3903, 0.8205 | 0.8963, 0.4434 | 0.0900 |
+| 0.03 | 1.046 | 0.2731, 0.2575 | 0.8792, 0.8378 | 0.7617, 0.3933 | 0.3574, 0.7824 | 0.8993, 0.4372 | 0.1377 |
+| 0.01 | 1.198 | 0.1886, 0.1740 | 0.8405, 0.7877 | 0.7213, 0.3749 | 0.3288, 0.7469 | 0.9018, 0.4322 | 0.1805 |
+
+- **The raw overlap falls with the distance the nuclei have moved**, not with
+  the states: at `S^χ` = 0.3 σ is 0.61 to 0.66 along the three seeded
+  directions and at 0.01 0.17 to 0.23, where the followed one keeps 0.94 to
+  0.98 and 0.79 to 0.94. Along the velocity, which moves mainly the hydrogens,
+  it keeps more (0.90 and 0.69).
+- **The followed overlap's loss is second order** (`1 − σ` is 0.0003 to 0.0006
+  at 0.99, 0.02 to 0.06 at 0.3): what the two states have outside each other's
+  pair, the response of the orbitals and the states beyond two.
+- **The polar factor differs from it by that loss**: at most 0.05 an element
+  for `S^χ` of 0.3 and up, and 0.18 at 0.01, where the pair's elements are
+  scaled by 0.01. It is not taken: `O` is an inner product, so `S` stays a
+  Gram matrix, and `d` is its derivative (note.md).
 
 ## Checked (2026-12-23)
 
@@ -1587,6 +1681,7 @@ export OMP_NUM_THREADS=2
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin probe
+cargo run --release --locked --bin follow
 cargo run --release --locked --bin trajectory -- --steps 200
 cargo run --release --locked --bin spawn -- --time 150 --out spawn-run
 cargo run --release --locked --bin aims -- ensemble examples/ethylene.toml --samples 10 --jobs 2

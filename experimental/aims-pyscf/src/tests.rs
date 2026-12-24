@@ -2323,6 +2323,153 @@ def polished(sa, symbols, basis, ncas, nelecas, nstates, two_s, geometry, mo, ci
     }
 }
 
+/// The overlap of orbitals that follow the nuclei, and the coupling that is
+/// its derivative (#6226, README, "Orbitals that follow the nuclei").
+mod following_the_nuclei {
+    use fb_aims::electronic::{self as aims, Electronic, Overlaps};
+
+    use super::{backend, settings};
+    use crate::electronic::SaCasscf;
+    use crate::{Converged, Frame, Settings, ethylene};
+
+    fn following(test: &str) -> Option<SaCasscf> {
+        let settings = Settings {
+            frame: Frame::Follow,
+            ..settings()
+        };
+        Some(SaCasscf::new(backend(test)?, ethylene::problem(), settings))
+    }
+
+    fn energies(s: &mut SaCasscf, x: &[f64], from: Option<&Converged>) -> Converged {
+        s.evaluate(x, &aims::Want::default(), from).unwrap().1
+    }
+
+    fn largest(o: &[Vec<f64>], p: impl Fn(usize, usize) -> f64) -> f64 {
+        let at = |i: usize, j: usize| (o[i][j] - p(i, j)).abs();
+        (0..4).map(|k| at(k / 2, k % 2)).fold(0.0, f64::max)
+    }
+
+    /// Of a point with itself `between` is the identity within 1e-9, and
+    /// `between(a, b)` is `between(b, a)` transposed within 1e-12, for two
+    /// geometries up to 0.4 bohr apart a coordinate. No sign is aligned:
+    /// each point's states are one set of CI vectors. Moving one point
+    /// rigidly by 0.7 bohr along x changes the followed overlap by rounding
+    /// (1e-10: the AOs keep their own metric) and the raw one by a lot;
+    /// `last_between` holds the matrix with its singular values, no larger
+    /// than 1; a backend whose couplings are the raw overlap's refuses.
+    #[test]
+    fn between_two_points() {
+        let Some(mut s) = following("between_two_points") else {
+            return;
+        };
+        let a = energies(&mut s, &ethylene::twisted(30.0, 6226, 0.05), None);
+        let b = energies(&mut s, &ethylene::twisted(30.0, 6227, 0.2), None);
+        for p in [&a, &b] {
+            let o = s.between(p, p).unwrap();
+            let off = largest(&o, |i, j| f64::from(u8::from(i == j)));
+            assert!(
+                off <= 1e-9,
+                "a point with itself is off the identity by {off:e}"
+            );
+        }
+        let (ab, ba) = (s.between(&a, &b).unwrap(), s.between(&b, &a).unwrap());
+        let off = largest(&ab, |i, j| ba[j][i]);
+        assert!(off <= 1e-12, "the transpose is off by {off:e}");
+
+        let mut moved = b.clone();
+        moved.geometry.iter_mut().step_by(3).for_each(|x| *x += 0.7);
+        let shifted = s.between(&a, &moved).unwrap();
+        let off = largest(&shifted, |i, j| ab[i][j]);
+        assert!(off <= 1e-10, "a rigid shift changed the overlap by {off:e}");
+        let kept = s.last_between().unwrap();
+        assert_eq!(kept.states.data, shifted.concat());
+        assert!(kept.singular.iter().all(|&x| x > 0.0 && x <= 1.0 + 1e-12));
+        let raw = |b| {
+            let made = s.pyscf().between(s.problem(), Frame::Space, &a, b);
+            made.unwrap().singular[0]
+        };
+        assert!(raw(&moved) < 0.5 * raw(&b));
+
+        let mut s = SaCasscf::new(
+            backend("between_two_points").unwrap(),
+            ethylene::problem(),
+            settings(),
+        );
+        let refused = s.between(&a, &b).unwrap_err();
+        assert!(
+            matches!(&refused, aims::Error::Backend(why) if why.contains("Frame::Follow")),
+            "{refused:?}"
+        );
+    }
+
+    /// `d_01·v` in `Frame::Follow` against the central difference of
+    /// `between`, `[O_01(R−hv, R+hv) − O_10(R−hv, R+hv)] / (4h)`, h = 1e-3
+    /// bohr, at 2 seeded geometries of ethylene twisted 30°: the stencil
+    /// and the bar, `1e-4 |d_01·v| + 1e-6`, of
+    /// `couplings_against_overlap_difference`. The remainder beside PySCF's
+    /// coupling is in `d` (`_frame_term`), not in the bar. The full
+    /// coupling, `Frame::Space`'s, is the control: it misses the same
+    /// difference by over 100 bars. The followed `d` sums to zero over the
+    /// atoms within 1e-9, since a translation leaves the overlap as it is.
+    #[test]
+    fn couplings_against_the_difference_of_between() {
+        let Some(mut s) = following("couplings_against_the_difference_of_between") else {
+            return;
+        };
+        const H: f64 = 1e-3;
+        for seed in [5182, 5183] {
+            let x = ethylene::twisted(30.0, seed, 0.05);
+            let v = ethylene::direction(seed + 1000);
+            let want = aims::Want {
+                couplings: vec![(0, 1)],
+                ..aims::Want::default()
+            };
+            let (centre, carried) = s.evaluate(&x, &want, None).unwrap();
+            let mut at = |step: f64| {
+                let moved: Vec<f64> = x.iter().zip(&v).map(|(x, v)| x + step * v).collect();
+                energies(&mut s, &moved, Some(&carried))
+            };
+            let (minus, plus) = (at(-H), at(H));
+            let mut signs = |p: &Converged| {
+                let o = s.between(&carried, p).unwrap();
+                [o[0][0].signum(), o[1][1].signum()]
+            };
+            let (sm, sp) = (signs(&minus), signs(&plus));
+            let o = s.between(&minus, &plus).unwrap();
+            let estimate = (sm[0] * sp[1] * o[0][1] - sm[1] * sp[0] * o[1][0]) / (4.0 * H);
+            let along = |d: &[f64]| d.iter().zip(&v).map(|(d, v)| d * v).sum::<f64>();
+            let d = centre.coupling(0, 1).unwrap();
+            let analytic = along(d);
+            let (error, bar) = ((estimate - analytic).abs(), 1e-4 * analytic.abs() + 1e-6);
+
+            let want = crate::Want {
+                couplings: vec![(0, 1)],
+                overlap: Some(&carried),
+                ..crate::Want::default()
+            };
+            let full = s
+                .pyscf()
+                .evaluate(s.problem(), &settings(), &x, &want, Some(&carried))
+                .unwrap();
+            let same = full.overlap.unwrap().states.data;
+            let full = same[0].signum() * same[3].signum() * along(&full.couplings[0].2);
+            eprintln!(
+                "seed {seed}: d_01·v {analytic:.9e}, difference {estimate:.9e}, error {error:.2e}, \
+                 bar {bar:.2e}; the full coupling {full:.9e}"
+            );
+            assert!(
+                error <= bar,
+                "seed {seed}: analytic {analytic}, difference {estimate}"
+            );
+            assert!((full - estimate).abs() > 100.0 * bar);
+            for axis in 0..3 {
+                let sum: f64 = d.iter().skip(axis).step_by(3).sum();
+                assert!(sum.abs() <= 1e-9, "axis {axis}: Σ_A d = {sum:e}");
+            }
+        }
+    }
+}
+
 /// Sample 8's stall (#6214): the call a back-propagation made at t = 290 of
 /// `examples/ethylene.toml`'s sample 8, refused warm and cold at the macro
 /// iteration cap (its captured geometry, and the carried point's). The
