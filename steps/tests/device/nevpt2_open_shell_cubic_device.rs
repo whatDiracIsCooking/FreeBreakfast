@@ -148,7 +148,7 @@ fn along_cube(t: &[f64], (a, b, c): (&[f64], &[f64], &[f64])) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_doublets_sc_and_pc_cubics_are_their_directional_totals() {
-    if fb_core_gpu::device::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
