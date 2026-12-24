@@ -23,14 +23,14 @@ use std::collections::BTreeMap;
 
 use contracts::debug_requires;
 use fb_core::eq;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use fb_dlpno_ccsd::energy::{Equations, Spaces as Closed};
 use fb_dlpno_ccsd::linalg::{add, matmul, transposed};
 use fb_dlpno_ccsd::pairs::Pairs;
-use fb_dlpno_ccsd::pno_integrals::{Source, Space as Virtuals, singles_space};
+use fb_dlpno_ccsd::pno_integrals::{Source, Space as Virtuals};
 use fb_dlpno_ccsd::thresholds::CcsdThresholds;
 use fb_dlpno_ccsd::transform_vv::PairIntegrals;
-use fb_dlpno_mp2::energy::Orbitals;
+use fb_dlpno_mp2::energy::{Orbitals, PairState};
 use fb_dlpno_mp2::pno::{Pnos, amplitudes, pair_density};
 use rayon::prelude::*;
 
@@ -48,7 +48,14 @@ pub struct Spaces {
     /// `ΔE_PNO` by class: the first-order energy in the domains less the one
     /// in the spaces, hartree. Zero for one without a virtual label.
     pub delta_e_pno: BTreeMap<Class, f64>,
+    /// The singles space of every LMO: V(i) of `parts`, or for one outside
+    /// the region ccsd's.
+    pub singles: Vec<Virtuals>,
 }
+
+/// The number of orbitals in each space, by the family that it is named after
+/// and its LMOs; V(i) is `Sir`'s, of an LMO outside the region too.
+pub type Counts = BTreeMap<(Family, Vec<usize>), usize>;
 
 impl Spaces {
     /// The spaces of `first`, whose `basis` and `orbitals` are given, at
@@ -65,17 +72,66 @@ impl Spaces {
         first: &FirstOrder,
         thresholds: &CcsdThresholds,
     ) -> Result<Spaces> {
-        let cut = |(part, density): (&Part, &Vec<f64>)| {
-            let family = part.key.family();
-            let scale = match family.virtuals() {
-                0 => return Ok(part.clone()),
-                _ if family.virtuals() == 1 => thresholds.singles_pno_scale,
+        Spaces::cut(orbitals, pairs, basis, first, |key, density, energies| {
+            let scale = match key.0 {
+                Family::Sir | Family::Sr | Family::Sijr => thresholds.singles_pno_scale,
                 _ => 1.0,
             };
+            Pnos::new(density, energies, scale * thresholds.mp2.t_cut_pno)
+        })
+    }
+
+    /// [`Spaces::new`] with the size of each space given in place of the
+    /// cutoffs, as [`Spaces::counts`] gives them; one larger than the domain
+    /// is the domain.
+    ///
+    /// # Errors
+    ///
+    /// A space without a count, or an eigendecomposition that does not
+    /// converge.
+    pub fn at_counts(
+        orbitals: &Orbitals,
+        pairs: &Pairs,
+        basis: &Basis,
+        first: &FirstOrder,
+        counts: &Counts,
+    ) -> Result<Spaces> {
+        Spaces::cut(orbitals, pairs, basis, first, |key, density, energies| {
+            let count = counts
+                .get(key)
+                .ok_or_else(|| Error::config(format!("no count for the space {key:?}")))?;
+            Pnos::at_count(density, energies, energies.len().min(*count))
+        })
+    }
+
+    /// The size of each space.
+    #[must_use]
+    pub fn counts(&self) -> Counts {
+        let parts = self.parts.iter().filter(|x| x.key.family().virtuals() > 0);
+        let of_parts = parts.map(|x| ((x.key.family(), x.lmos.clone()), x.virtuals.len()));
+        let singles = self.singles.iter().enumerate();
+        let of_lmos = singles.map(|(i, x)| ((Family::Sir, vec![i]), x.len()));
+        of_parts.chain(of_lmos).collect()
+    }
+
+    /// The spaces, each the natural orbitals that `natural` takes of a
+    /// density over orbitals of the given energies.
+    fn cut(
+        orbitals: &Orbitals,
+        pairs: &Pairs,
+        basis: &Basis,
+        first: &FirstOrder,
+        natural: impl Fn(&(Family, Vec<usize>), &[f64], &[f64]) -> Result<Pnos> + Sync,
+    ) -> Result<Spaces> {
+        let cut = |(part, density): (&Part, &Vec<f64>)| {
+            let family = part.key.family();
+            if family.virtuals() == 0 {
+                return Ok(part.clone());
+            }
             let domain = &part.virtuals;
             let n = domain.len();
             let energies: Vec<f64> = domain.fock.iter().step_by(n + 1).copied().collect();
-            let pnos = Pnos::new(density, &energies, scale * thresholds.mp2.t_cut_pno)?;
+            let pnos = natural(&(family, part.lmos.clone()), density, &energies)?;
             let dims = (n, pnos.len());
             let np = domain.paos.len();
             let q = matmul(&domain.q, (np, n), false, &pnos.transform, dims, false);
@@ -102,7 +158,34 @@ impl Spaces {
         for (class, energy) in by_class(&parts) {
             *delta_e_pno.entry(class).or_default() -= energy;
         }
-        Ok(Spaces { parts, delta_e_pno })
+        let mut made = Spaces {
+            parts,
+            delta_e_pno,
+            singles: Vec::new(),
+        };
+        made.singles = (0..orbitals.n_lmo())
+            .into_par_iter()
+            .map(|i| {
+                if let Some(part) = made.part(Family::Sir, &[i]) {
+                    return Ok(part.virtuals.clone());
+                }
+                let state = diagonal_pair(pairs, i);
+                let (domain, density) = (&state.domain, closed_density(orbitals, state));
+                let pnos = natural(&(Family::Sir, vec![i]), &density, &domain.energies)?;
+                let (np, n) = (domain.paos.len(), domain.len());
+                let dims = (n, pnos.len());
+                let q = matmul(
+                    &domain.transform,
+                    (np, n),
+                    false,
+                    &pnos.transform,
+                    dims,
+                    false,
+                );
+                Ok(Virtuals::new(&orbitals.paos, domain.paos.clone(), q))
+            })
+            .collect::<Result<_>>()?;
+        Ok(made)
     }
 
     /// The part of `family` at `lmos`: none, one, or two with the lower
@@ -127,9 +210,7 @@ impl Spaces {
         thresholds: &CcsdThresholds,
     ) -> Result<Equations> {
         let paos = &orbitals.paos;
-        let cut = thresholds.singles_pno_scale * thresholds.mp2.t_cut_pno;
         let pair = pairs.states.iter();
-        let single = pairs.states.par_iter().filter(|s| s.pair[0] == s.pair[1]);
         Equations::from_spaces(
             &Source {
                 metric: &orbitals.metric,
@@ -145,12 +226,7 @@ impl Spaces {
                 pair: pair
                     .map(|s| Virtuals::new(paos, s.domain.paos.clone(), s.q.clone()))
                     .collect(),
-                single: single
-                    .map(|s| match self.part(Family::Sir, &s.pair[..1]) {
-                        Some(part) => Ok(part.virtuals.clone()),
-                        None => singles_space(orbitals, s, cut),
-                    })
-                    .collect::<Result<_>>()?,
+                single: self.singles.clone(),
             },
             thresholds.mp2.f_cut,
         )
@@ -216,15 +292,27 @@ fn density(basis: &Basis, part: &Part) -> Vec<f64> {
 /// The closed-shell density of the pair of LMOs of `part`, (i, i) of one,
 /// over the orbitals of `part`; `None` of a pair that is not kept.
 fn of_closed_pair(orbitals: &Orbitals, pairs: &Pairs, part: &Part) -> Option<Vec<f64>> {
-    let state = &pairs.states[pairs.domains.pair(part.lmos[0], *part.lmos.last()?)?];
-    let (domain, [i, j]) = (&state.domain, state.pair);
-    let f = &orbitals.fock_diagonal;
-    let t = amplitudes(&state.exchange, &domain.energies, f[i], f[j]);
-    let density = pair_density(&t, domain.len(), i == j);
+    let at = pairs.domains.pair(part.lmos[0], *part.lmos.last()?)?;
+    let state = &pairs.states[at];
+    let (domain, density) = (&state.domain, closed_density(orbitals, state));
     let paos = &orbitals.paos;
     let space = Virtuals::new(paos, domain.paos.clone(), domain.transform.clone());
     let into = part.virtuals.overlap(&space, paos);
     Some(carried(2, &into, domain.len(), &density))
+}
+
+/// The pair (i, i).
+fn diagonal_pair(pairs: &Pairs, i: usize) -> &PairState {
+    let at = pairs.domains.pair(i, i).expect("a diagonal pair is kept");
+    &pairs.states[at]
+}
+
+/// The closed-shell density of the pair `state`, over its domain.
+fn closed_density(orbitals: &Orbitals, state: &PairState) -> Vec<f64> {
+    let (domain, [i, j]) = (&state.domain, state.pair);
+    let f = &orbitals.fock_diagonal;
+    let t = amplitudes(&state.exchange, &domain.energies, f[i], f[j]);
+    pair_density(&t, domain.len(), i == j)
 }
 
 /// The array `x` of a key, with each of its `labels` virtual labels, 0 to 2,

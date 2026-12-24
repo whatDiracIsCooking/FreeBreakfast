@@ -97,6 +97,13 @@ Parts without a virtual label (`Si` with `it`, `Sij`) are unchanged.
 empty (V(ij) of a pair that is left out, at a loose cutoff), and its arrays then
 are too.
 
+`Spaces::counts` is the size of every space by family and LMOs, and
+`Spaces::at_counts` makes the spaces of given sizes, each the most occupied
+orbitals of the same densities; no cutoff enters. The singles of an LMO outside
+the region are V(i)'s too, in `singles`. A size over the domain's is the
+domain's; one missing is an error. At the sizes a cutoff chose, the spaces are that cutoff's
+(`tests/spaces.rs`).
+
 `delta_e_pno`, by class, is the energy in the domains less the one in the
 spaces, as mp2's `ΔE_PNO`. The strong pairs' own is ccsd's.
 

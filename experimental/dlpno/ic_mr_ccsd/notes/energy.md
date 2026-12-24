@@ -33,9 +33,9 @@ they are the dense method's.
 
 `Choice` is public and is made before any integral of the solve. A caller that
 wants the region and the sizes of another geometry changes it before
-`converge`: a space of a given size is mp2's `Pnos::at_count`. Nothing here does
-that; what is to be matched between two geometries is the curve's to decide
-(#6329).
+`converge`, the spaces by `Spaces::at_counts` (`spaces.md`). What is matched
+between two geometries is the caller's: `src/bin/mr_curve.rs` follows the LMOs
+by their overlap (`curves.md`).
 
 ## What the report has
 

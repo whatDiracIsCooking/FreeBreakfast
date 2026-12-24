@@ -19,6 +19,9 @@ From the worktree root, every case or the named ones:
     OMP_NUM_THREADS=2 uv run --group tools --python 3.13 python \\
         experimental/dlpno/ic_mr_ccsd/reference/dense.py [--check] [name ...]
 
+`--curves` makes the relaxed energies of `references.py`'s `CURVES` instead,
+into `data/curves/dense.json`, the named points or every one it has not;
+two processes may each make their own.
 `--first-order` makes that part of the committed files alone (#6322, #6324), in
 seconds.
 `--check` writes nothing. It holds `closed.py` to determinants, the energies
@@ -40,6 +43,7 @@ import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 DATA = HERE / "data"
+CURVES = DATA / "curves"
 sys.path[:0] = [
     str(HERE.parents[1] / "mp2" / "reference"),
     str(HERE.parents[1] / "ccsd" / "reference"),
@@ -417,6 +421,28 @@ def add_first_order(name: str) -> None:
     write_densities(name)
 
 
+def write_curves(names) -> None:
+    """The relaxed solve of each point, added to the table once it is there."""
+    path = CURVES / "dense.json"
+    every = common.molecule_names(CURVES)
+    there = json.loads(path.read_text()) if path.exists() else {}
+    for name in names or [x for x in every if x not in there]:
+        state = load(name, CURVES)
+        equations = Dense(state)
+        out, seconds = timed(solve.icmrccsd, state, ORDER, ETA, equations=equations)
+        made = report(state, equations, out, seconds)
+        there = json.loads(path.read_text()) if path.exists() else {}
+        there[name] = made
+        common.write_json(
+            "dense.json", {x: there[x] for x in every if x in there}, CURVES
+        )
+        print(
+            f"{name}: {made['energy']:.12f}, {made['iterations']} updates,"
+            f" {seconds:.0f} s",
+            flush=True,
+        )
+
+
 # ------------------------------------------------------------------ the check
 
 
@@ -548,11 +574,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--first-order", action="store_true")
+    parser.add_argument("--curves", action="store_true")
     parser.add_argument("names", nargs="*")
     args = parser.parse_args()
-    every = common.molecule_names(DATA)
+    every = common.molecule_names(CURVES if args.curves else DATA)
     if unknown := set(args.names) - set(every):
         parser.error(f"no such case: {sorted(unknown)}")
+    if args.curves:
+        write_curves(args.names)
+        return
     if args.check:
         check(args.names or CHECKED)
         return

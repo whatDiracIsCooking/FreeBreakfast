@@ -5,6 +5,7 @@
 
 use fb_dlpno_ic_mr_ccsd::goldens::{Reference, load, load_in, names, reference_dir};
 use fb_dlpno_mp2::linalg::{matmul, unpack_lower};
+use fb_dlpno_mp2::molecules::names_in;
 use fb_integrals_host::s_overlap::overlap;
 
 const ORTHONORMAL_BAR: f64 = 1e-10;
@@ -129,4 +130,25 @@ fn a_wrong_header_is_refused() {
         assert!(error.contains(says), "{new}: {error}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The points of the two curves (#6329); a dense energy is of one of them and
+/// below its CASSCF's.
+#[test]
+fn the_curves_are_whole() {
+    let dir = reference_dir().join("curves");
+    let text = std::fs::read_to_string(dir.join("dense.json")).unwrap();
+    let dense: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let names = names_in(&dir).unwrap();
+    let of = |curve: &str| names.iter().filter(|x| x.starts_with(curve)).count();
+    assert_eq!((of("ethylene_twist_"), of("butene_stretch_")), (10, 9));
+    for name in &names {
+        let r = load_in(&dir, name).unwrap();
+        assert_eq!((r.n_active, r.n_active_electrons), (2, 2), "{name}");
+        if let Some(energy) = dense[name]["energy"].as_f64() {
+            assert!(energy < r.e_ref, "{name}: {energy}");
+        }
+    }
+    let dense = dense.as_object().unwrap();
+    assert!(dense.keys().all(|x| names.contains(x)));
 }
