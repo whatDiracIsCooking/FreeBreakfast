@@ -24,7 +24,10 @@ of one of the frozen energy at the defaults
 (`ccsd_gradient/notes/gradient.md`), at about four times one energy's cost,
 and at the defaults 1.3e-4 and 1.5e-4 from the canonical gradient on butane
 and the water dimer (`ccsd_gradient/notes/study.md`); its README has the
-study's tables, the port plan and what a (T) gradient would add. `ccsdt/` is
+study's tables, the port plan and what a (T) gradient would add.
+`ccsd_hessian/` is that energy's analytic nuclear Hessian
+(`fb-dlpno-ccsd-hessian`, "The CCSD Hessian" below), in progress (milestone
+131). `ccsdt/` is
 the closed-shell DLPNO-CCSDT energy over `mp2/` and `ccsd/` (`fb-dlpno-ccsdt`, "What CCSDT adds"
 below), in progress (milestone 125). `ic_mr_ccsd/` is a local internally
 contracted multireference CCSD energy over the same two
@@ -1107,6 +1110,270 @@ set), the weak pairs', the pair densities' and `ΔE_PNO`'s, symmetrized.
   (`ccsd_gradient/notes/gradient.md`).
 - **More to step.** Beside a map, a rank and a count, a pair's class can
   change with the geometry, and the DLPNO surface steps there.
+
+## The CCSD Hessian
+
+`ccsd_hessian/` (milestone 131, `fb-dlpno-ccsd-hessian`) is the analytic
+nuclear Hessian of the DLPNO-CCSD correlation energy: "The CCSD gradient"
+differentiated once more, forwards, along one nuclear direction v at a time,
+as "The Hessian" does for MP2. The notation is those two sections', and only
+what neither has is here. Every equation is written before its module; one
+found wrong is corrected here.
+
+| Here | In `ccsd_hessian` |
+|---|---|
+| "The amplitudes to first order" | `amplitudes`, over `residual`; a weak pair's, `energy` |
+| "The multipliers to first order" | `lambda`, over `residual` and `energy`; a weak pair's, `energy` |
+| "The residual to first order, both ways" | `own_terms`, `fock`, `ring`, `ring_adjoint`, `singles`, `dress`, put together by `residual` |
+| "The fitted blocks in the symmetric K frame" | `blocks` |
+| "The spaces to first order" | `spaces`; the two cuts, `pno`; the forward pair stage as a whole, `pair_stage` |
+| "The two like-index transformations to first order" | `transform_vv`; the orbital stage as a whole, `orbital_stage` and `orbitals_adjoint` |
+| "The pair stage backwards, to first order" | `pairs_adjoint`; the dropped pairs, `crude` |
+| "One direction" | `hessian_vector`; every coordinate, `hessian`, against `goldens` |
+| "The interchange" | `interchange` |
+| the finite differences | `harness` |
+
+### What is differentiated twice in CCSD
+
+`ccsd_gradient`'s frozen energy, `E_CCSD + E_weak + ΔE_PNO + ΔE_crude`, with
+every map, class, rank and count, the crude pass's maps and the dipoles'
+origin held at the reference geometry and `f_cut` 0. `H v` is the derivative
+along v of `gradient::frozen_gradient`. `ΔE_DIP` and the SCF energy are out;
+only the frequencies add the DF-RHF Hessian.
+
+### Forward over reverse through the Lagrangian
+
+The gradient is `∂L/∂x` at the t and λ of that geometry, so along v both
+move. **The energy is not stationary in t**, so unlike MP2 a direction has
+two first-order solves of its own in the pair spaces: t's, because `t^v`
+enters every adjoint's tangent as `T^v` does there, and λ's, which MP2 has
+no counterpart of. `X^{(v)}` below is a derivative at fixed t and λ, every
+other input moving.
+
+### The amplitudes to first order
+
+`R(t) = 0` holds at every displaced point, so
+
+    J t^v = −R^{(v)},   J = ∂R/∂t,
+
+over the singles and the strong pairs' doubles, `R^{(v)}` the residual's
+tangent at fixed t with every input moving: the fitted blocks, `F_ij`, the
+Fock blocks, the overlaps, **and the weak pairs' amplitudes**, which come
+first, in closed form in the weak pair's PNOs:
+
+    t_w^v = −[k^v + f^v t + t f^v − (F_ii^v + F_jj^v) t] / Δ.
+
+It is linear: `x −= (J x + R^{(v)}) / Δ` with DIIS, Δ the amplitudes' own,
+J x the same tangent function with t alone moving. J is the transpose of the
+operator the Λ equations iterate, never formed. `t_ii^v` is symmetric.
+
+### The multipliers to first order
+
+`∂E_CCSD/∂t + Jᵀ λ = 0` differentiated:
+
+    Jᵀ λ^v = −s^v,   s^v = (∂E_CCSD/∂t)^v + (Jᵀ)^v λ,
+
+`s^v` at fixed λ with everything else moving, `t^v` and `t_w^v` included. It
+is `ccsd_gradient::lambda::solve` with that source. `Λ_ii^v` is symmetric
+and the source takes `sym(t̄_ii^v)`. A weak pair's multiplier obeys
+`f λ_w + λ_w f − (F_ii + F_jj) λ_w = −t̄_w`, so
+
+    λ_w^v = −[t̄_w^v + f^v λ_w + λ_w f^v − (F_ii^v + F_jj^v) λ_w] / Δ,
+
+after `λ^v`, which `t̄_w^v` reads. Its adjoints move by the product rule,
+`k̄^v = λ_w^v`, `f̄^v = sym(λ_w tᵀ + λ_wᵀ t)^v`, `F̄_ii^v = F̄_jj^v =
+−⟨λ_w, t⟩^v`. A strong pair's energy partials are polynomial, and with
+`τ^v = t_p^v + t_i^v t_jᵀ + t_i t_j^vᵀ`:
+
+    t̄_p^v = (2 − δ) L[K^v],   K̄^v = (2 − δ) L[τ^v],
+    t̄_i^v = (2 − δ) (L[K^v] t_j + L[K] t_j^v),   and t̄_j^v likewise.
+
+`E_weak` is stationary in its own PAO amplitudes, and its partials' tangents
+are `mp2_hessian::pno_adjoint`'s.
+
+### The residual to first order, both ways
+
+Every term of "The residual backwards" and "The dressing backwards", and of
+the forward functions they reverse, is a polynomial in t, λ, the blocks and
+the overlaps, of degree four at most in any one array. So each tangent, of
+the forward and of the reverse, is the product rule and nothing else: no
+solve, no denominator. Three rules keep it short:
+
+- **A factor made twice is made once with its tangent.** `ring`'s `M^C_k`
+  and `M^D_k`, `fock`'s `c₀`, `c₁` and A, `singles`' `M^K_d` and `dress`'s W,
+  V and F′ are formed with their `^v` beside them, and what follows reads
+  the pair:
+
+      M^{C,v}_k = Σ_l (S₁ t_ilᵀ S₂ E S₄ᵀ)^v,   five factors, each moved once.
+
+  At a (k, l) the products up to a moved factor are shared, so `ring`'s
+  tangent is a small multiple of `ring`, not five of it. The reverse's
+  `M̄^{C,v} = Y^v t_jkᵀ + Y t_jk^vᵀ` is carried with `M̄^C` in the same nest.
+- **A function linear in an argument** is called again with that argument's
+  tangent in its place.
+- **A carry** has two or three factors: `(S x S^{q,p})^v` is the carry of
+  `x^v`, and x between `S^v` and S both ways; its adjoint's tangents are the
+  same over "The carries".
+
+`residual` puts them together: `R^v` in t and every input (in t alone it is
+`J x`), and the tangent of `residual::Point::transpose` and `adjoint` along
+λ, t and every input. **The Coulomb vector** `X_K = Σ_mc (m c|K) t_m^c` moves
+by both factors and couples every pair to every LMO in both; its reverse
+starts from `X̄^v = 2 Σ (L⁻ᵀ j̄)^v`.
+
+### The fitted blocks in the symmetric K frame
+
+`B = L⁻¹ I`, `V = L Lᵀ`. Every use of B and j contracts K with K, so the K
+index of a set may turn along v as any orthogonal matrix, as an orbital
+space may ("The frames"). The turn chosen makes `L⁻¹ L^v` symmetric:
+
+    L^v = ½ V^v L⁻ᵀ,     L^v Lᵀ + L L^vᵀ = V^v,
+    B^v = L⁻¹ (I^v − ½ V^v L⁻ᵀ B),   j^v = L⁻¹ (x^v − ½ V^v L⁻ᵀ j),
+
+no derivative of the Cholesky factor. **A check compares K-contracted
+products only**, `(Bᵀ B)^v`, never `B^v` with a difference of B. All of a
+set's blocks and its j turn together, and the dressing, being linear in K,
+keeps the frame. The slabs move by
+
+    I_kc^v = Σ_μ̃ [(k μ̃|K)^v Q + (k μ̃|K) Q^v],
+    I_ac^v = Qᵀ J^{K,v} Q + Q^vᵀ J^K Q + Qᵀ J^K Q^v,   I_ke^v = (k e|K)^v.
+
+Backwards, with `Y = L⁻ᵀ B = V⁻¹ I` and `y = L⁻ᵀ j` over a set,
+
+    Ī^v = L⁻ᵀ B̄^v − ½ V⁻¹ V^v Ī,      x̄^v the same from j̄^v,
+    V̄ = −½ (Σ Ī Yᵀ + x̄ yᵀ),
+    V̄^v = −½ (Σ Ī^v Yᵀ + Ī Y^vᵀ + x̄^v yᵀ + x̄ y^vᵀ),
+    Y^v = V⁻¹ (I^v − V^v Y),          y^v the same,
+
+the sum over every block of the set. M is symmetric at every point of the
+path, so its tangent, `M^v = Σ (B̄^v Bᵀ + B̄ B^vᵀ) + (j̄ jᵀ)^v`, is too: a
+check that no block was left out. The slabs' adjoints of "The fitted blocks"
+follow by the product rule in `Ī` and Q.
+
+### The spaces to first order
+
+Every space, a pair's or an LMO's, is one Q and moves as "The frames" say:
+its turn into the dropped space alone. A diagonal pair's PNOs and LMO i's
+singles space are two cuts of one density and one domain,
+
+    Q^v = T_D^v d + T_D d^v,      θ_xa = (Xᵀ D^v U)_xa / (n_a − n_x),
+    Q_i^v = T_D^v d_i + T_D d_i^v,
+
+each `d^v` by its own cut's X, U, W and gap: `D^v` once, `pnos_tangent`
+twice. The two frames are independent, and their overlap `S^{i,ii}` carries
+the difference. Then
+
+    S^{x,y,v} = Q_x^vᵀ S̃ Q_y + Q_xᵀ S̃^v Q_y + Q_xᵀ S̃ Q_y^v,
+    f^v = Q^vᵀ F̃ Q + Qᵀ F̃^v Q + Qᵀ F̃ Q^v,   whole,
+
+a space with itself keeping the identity. The adjoints' tangents are the
+product rule over "The spaces' adjoints":
+
+    Q̄^v += 2 (F̃ Q sym(f̄))^v + (S̃ Y_x)^v,   Y_x^v = Σ_y (Q_y (S̄^{x,y})ᵀ)^v,
+    F̃̄^v += (Q sym(f̄) Qᵀ)^v,                S̃̄^v += ½ Σ_x sym(Q_x Y_xᵀ)^v.
+
+A space is differentiated with its amplitudes in the same frame: `t^v` is
+the amplitudes' tangent in the moving PNOs, and only `Q t^v Qᵀ` with Q's
+moves added is a difference of `Q t Qᵀ`.
+
+### The two like-index transformations to first order
+
+`J^K = P̃_Kᵀ I_K P̃_K` and `(i j|K) = C_Kᵀ I_K C_K` over the frozen maps:
+
+    J^{K,v} = P̃_K^vᵀ I_K P̃_K + P̃_Kᵀ I_K^v P̃_K + P̃_Kᵀ I_K P̃_K^v,
+
+and C_K's the same, `I^v = (μν|K)^v` from `mp2_hessian::geometry`. An element
+outside a map has no first-order value. Backwards, "The two new
+transformations" is linear in each of `X̄`, `I_K` and the coefficients, and
+one is replaced at a time. `orbital_stage` is `mp2_hessian::orbital_stage`
+and these two; `orbitals_adjoint` adds all three transformations' `C̄_loc^v`,
+`P̃̄^v` and `Γ^v` before the projector and the localization, each met once.
+
+### The pair stage backwards, to first order
+
+The order of `ccsd_gradient::pairs`, every step with its tangent beside it: the
+residual's adjoint at `λ`, `λ^v`, `t`, `t^v`; the energies' partials; the
+dressing and the Coulomb vector; the fitted blocks; the spaces; then a
+pair's chain. For each cut `d̄^v = (T_Dᵀ Q̄)^v`, the pair's own `k̄` and `f̄`
+added through `mp2_hessian::pno_adjoint`, and
+
+    D̄^v = subspace(D, d, d̄)^v + subspace(D, d_i, d̄_i)^v,
+    T̄_D^v = (Q̄ dᵀ + Q̄_i d_iᵀ)^v + (K T_D k̄ᵀ + Kᵀ T_D k̄)^v,
+
+each `subspace` over its own gap, one `density` for their sum, then
+`mp2_hessian::domain_adjoint`. `(dᵀ d̄)^v` and `(d_iᵀ d̄_i)^v` are symmetric
+only at converged `t^v` and `λ^v`, which is what makes them the check of
+both solves. **The dropped pairs** are a frozen MP2 problem of their own over
+the crude maps, and `crude` is `mp2_hessian`'s stages with no partner, no
+PNO and no solve, added to the rest before the geometry.
+
+### Reused from `mp2_hessian`
+
+Called as they are: `geometry` (the integrals' derivatives along v),
+`explicit` and `fock` (the final contraction), `orbital_response`, `relax`,
+`localize`, `localize_adjoint`, `projector`, `domain`, `domain_adjoint`,
+`local_fit` (the MP2 exchange block the PNOs are made from), `transform`,
+`subspace`, `pno`, `pno_adjoint`, and `harness`'s directions and stencils.
+Everything past the pair and orbital stages sees one `FrozenAdjoint` and its
+tangent, whatever method they came from.
+
+### One direction
+
+`H v` is "Forward over reverse"'s contraction of "The Hessian", with CCSD's
+adjoints and their tangents in it, one pass:
+
+| Solve | For | Operator |
+|---|---|---|
+| the coupled-perturbed equations | `U^v` | `host_scf`'s `cphf` |
+| the Boys response | the LMOs' turn κ | `boys::solve` |
+| the first-order amplitudes | `t^v` | J, `residual`'s tangent in t |
+| the first-order multipliers | `λ^v` | Jᵀ, `ccsd_gradient::lambda::solve` |
+| the first-order Boys multipliers | the localization's `z^v` | `boys::solve` |
+| the first-order orbital multipliers | the SCF's `z^v` | `host_scf`'s `cphf` |
+
+### The interchange
+
+Let u be every unknown with a condition (t, κ, the SCF's rotations), m its
+multipliers (λ and both z) and `c(x, u) = 0` the conditions. The gradient
+is linear in m, so what `m^y` adds to `H_xy` is `⟨m^y, c^{(x)}⟩`, and
+`c^{(x)} = −c_u u^x` with `c_uᵀ m^y = −r^y`, `r^y` the right-hand side at
+fixed m. So
+
+    ⟨m^y, c^{(x)}⟩ = ⟨r^y, u^x⟩:     no m^y is needed.
+
+For λ, with `λ^y = 0` in **everything after it**, the weak pairs' `t̄_w^y`
+and both z's right-hand sides among them, the whole of what is left out is
+
+    H_xy += Σ_i ⟨s_i^y, t_i^x⟩ + Σ_{p strong} ⟨s_p^y, t_p^x⟩,
+
+`s^y` the source of "The multipliers to first order"; the two z's follow as
+in `mp2_hessian::interchange`, from right-hand sides made at that `λ^y = 0`.
+This is 2n + 1 in t and 2n + 2 in λ: the whole matrix takes `U^x`, κ and
+`t^x` of every coordinate, three solves each and not six, and zero-order λ
+and z.
+
+### What drops in CCSD
+
+- **Every condition's own term**: `⟨λ^v, R⟩`, `⟨λ, R⟩^v` and the t part of
+  L's derivative are zero at each displaced point, as `R = 0` and
+  `∂L/∂t = 0` hold there. The gradient drops them and so does its derivative.
+- **The antisymmetric parts** of `dᵀ d̄`, `d_iᵀ d̄_i`, a domain's `T_Dᵀ M` and
+  M of the fitted blocks: zero along the path, computed and checked.
+- **`F_ia`**, which is zero at every displaced SCF and is no input.
+- **No second-order quantity** (`t^{xy}`, `λ^{xy}`, `U^{xy}`) appears.
+
+### The hazards of CCSD's Hessian
+
+- **The gaps are squared**, `1/(n_a − n_x)²`, and the singles spaces are cut
+  deeper than any pair's: 5.9e-9 on h2o_dimer and 1.4e-9 on butane at the
+  defaults, where the MP2 Hessian's pairs meet 3.9e-8 and 2.5e-8. A
+  difference taken as the reference feels it first; 1e-3 bohr is the step.
+- **Four solves stand on each other**: `λ^v` reads `t^v`, both read t and λ.
+  An error in t at 1e-12 is one of 1e-12 over the smallest Δ in `t^v`; each
+  is stopped at 1e-12.
+- **Only the frozen surface is differentiated.** A map, a rank, a count or a
+  pair's class that changes with the geometry steps the DLPNO surface, and no
+  Hessian sees that.
 
 ## PNO → TNO → QNO
 
