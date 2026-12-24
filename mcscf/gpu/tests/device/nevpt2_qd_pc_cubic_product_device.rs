@@ -203,7 +203,7 @@ fn evaluate(at: &Point, d: &Point, ask: Ask) -> Eval {
     let w = w();
     let integrals = (part(&h, 0, m2), part(&b, 0, bq));
     let (vectors, zp) = (part(&c, 0, ny), part(&z, 0, m2));
-    let line = (part(&hd, 0, m2), part(&bd, 0, bq), part(&cd, 0, ny));
+    let line = (part(&hd, 0, m2), part(&bd, 0, bq), part(&cd, 0, ny), None);
     let len = product_len(&f, ny);
     let mut product = budget.device::<f64>(0, len);
     let mut info = budget.device::<i32>(0, 1);
