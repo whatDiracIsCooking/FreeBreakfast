@@ -10,26 +10,39 @@
 //!
 //! And at exchange fractions of 0 and 0.2 (#5885), the first two at the
 //! same bars. Invariance there is implied by the difference.
+//!
+//! With a long-range exchange (#6552), at CAM-B3LYP's and wB97X's
+//! `(α, β, ω)`: the projection on three seeded unit directions against the
+//! difference of the energy along each, and the net force, at the same
+//! bars.
 
 mod common;
 
 use std::time::Instant;
 
-use common::{differences, distance, force_and_torque, largest};
+use common::{STEP, differences, displaced, distance, force_and_torque, largest};
 use fb_host_scf::molecules::{self, TestMolecule};
 use fb_host_scf::rhf::{Options, Scf, core_hamiltonian, rhf};
 use fb_host_scf::rhf_gradient::rhf_gradient;
 use fb_integrals_host::df_gradient::TERMS;
+use rand::{RngExt, SeedableRng};
+use rand_chacha::ChaCha8Rng;
+use rayon::prelude::*;
 
 const BAR: f64 = 1e-7;
 const INVARIANCE_BAR: f64 = 1e-9;
 
 fn converged(test: &TestMolecule, exchange: f64) -> Scf {
+    converged_with(test, exchange, None)
+}
+
+fn converged_with(test: &TestMolecule, exchange: f64, long_range: Option<(f64, f64)>) -> Scf {
     let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
     let core = core_hamiltonian(&basis, &test.molecule);
     let options = Options {
         tolerance: 1e-10,
         exchange,
+        long_range,
         ..Options::default()
     };
     rhf(&test.molecule, &basis, &aux, &core, None, &options).unwrap()
@@ -97,6 +110,57 @@ fn the_gradient_at_an_exchange_fraction_is_the_energys_derivative_and_pyscfs() {
             assert_eq!(term == 0.0, exchange == 0.0, "{}", test.name);
             assert!(difference <= BAR, "{}: {difference:e}", test.name);
             assert!(reference <= BAR, "{}: {reference:e}", test.name);
+        }
+    }
+}
+
+/// The energy steps where an eigenvalue of the attenuated metric crosses
+/// the fit's floor, by the dropped direction's share of the exchange, up to
+/// 1e-8 hartree: such a crossing inside the stencil would show as 1e-6
+/// hartree/bohr or more, and none is there.
+#[test]
+fn the_long_range_gradient_is_the_energys_derivative() {
+    let mut rng = ChaCha8Rng::seed_from_u64(6552);
+    for name in ["water", "formaldehyde"] {
+        let test = molecules::load(name).unwrap();
+        let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
+        let len = 3 * test.molecule.atoms().len();
+        for (alpha, beta, omega) in [(0.19, 0.46, 0.33), (0.157706, 0.842294, 0.3)] {
+            let run = |test: &TestMolecule| converged_with(test, alpha, Some((omega, beta)));
+            let got = rhf_gradient(&test.molecule, &basis, &aux, &run(&test), None);
+            let (force, torque) = force_and_torque(&test.molecule, &got.total);
+            println!(
+                "{name:13} α {alpha} β {beta} ω {omega}  |g|∞ {:.6}  force {force:.1e}  torque \
+                 {torque:.1e}",
+                largest(got.total.iter().copied())
+            );
+            assert!(force <= INVARIANCE_BAR, "{name}: force {force:e}");
+            for direction in 0..3 {
+                let mut v: Vec<f64> = (0..len).map(|_| rng.random_range(-1.0..1.0)).collect();
+                let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+                v.iter_mut().for_each(|x| *x /= norm);
+                let energies: Vec<f64> = [-2.0, -1.0, 1.0, 2.0]
+                    .into_par_iter()
+                    .map(|t| {
+                        let along = v.iter().enumerate();
+                        let moved = along.fold(test.clone(), |test, (coordinate, v)| {
+                            displaced(&test, coordinate, t * STEP * v)
+                        });
+                        run(&moved).energy
+                    })
+                    .collect();
+                let near = energies[2] - energies[1];
+                let far = energies[3] - energies[0];
+                let want = (8.0 * near - far) / (12.0 * STEP);
+                let projection: f64 = got.total.iter().zip(&v).map(|(g, v)| g * v).sum();
+                let error = (projection - want).abs();
+                println!(
+                    "    direction {direction}: {projection:+.8}  difference {error:.1e} \
+                     (three-point {:.1e})",
+                    (projection - near / (2.0 * STEP)).abs()
+                );
+                assert!(error <= BAR, "{name}, direction {direction}: {error:e}");
+            }
         }
     }
 }

@@ -28,6 +28,16 @@
 //!   SCF converged with ([`Scf::exchange`]); at a fraction of 0 neither is
 //!   built and the term is zero.
 //!
+//! **A long-range exchange** ([`Scf::long_range`]) is the same exchange
+//! energy at `x = β/4` over its own fit, `Γ` and `Ω` meeting the attenuated
+//! integrals' and metric's derivatives (`contract_gamma_with`,
+//! `contract_metric_with`); it is in the exchange term. Its fit drops the
+//! metric's smallest directions ([`crate::jk::LONG_RANGE_FLOOR`]), and
+//! `Ω = −½ Γ C` is the derivative of a fit whose kept directions stay the
+//! kept ones: their mixing with the dropped ones is left out, as PySCF
+//! leaves it, about 1e-8 hartree/bohr on the molecules here, a tenth of the
+//! gradient's bar.
+//!
 //! **A caller's term** adds one number per coordinate, its
 //! [`GradientHook`]'s at the converged `D` ([`crate::hook`], "The gradient's
 //! term"). The one-electron part here is [`crate::rhf::core_hamiltonian`]'s
@@ -44,9 +54,11 @@ use rayon::prelude::*;
 
 use crate::hook::GradientHook;
 use crate::jk::Fit;
-use crate::rhf::{Scf, to_vec, view};
-use crate::three_center::pair_count;
-use crate::three_center_gradient::{atoms_of, contract_gamma, contract_product};
+use crate::rhf::{LongRange, Scf, to_vec, view};
+use crate::three_center::{Operator, pair_count};
+use crate::three_center_gradient::{
+    atoms_of, contract_gamma, contract_gamma_with, contract_metric_with, contract_product,
+};
 
 /// A nuclear gradient and its terms, hartree/bohr, each `3 natoms` values,
 /// `3 A + k`.
@@ -56,7 +68,8 @@ pub struct NuclearGradient {
     pub total: Vec<f64>,
     /// The terms, in the order and by the names of
     /// [`fb_integrals_host::df_gradient::TERMS`]: kinetic, potential,
-    /// overlap, Coulomb, exchange, nuclear repulsion, each signed as it adds.
+    /// overlap, Coulomb, exchange (a long-range one's with it), nuclear
+    /// repulsion, each signed as it adds.
     pub terms: [Vec<f64>; 6],
     /// The caller's term, if one was given; in `total` too.
     pub hook: Option<Vec<f64>>,
@@ -105,14 +118,21 @@ pub fn rhf_gradient(
         aux,
         fit: &scf.fit,
     };
-    system
-        .gradient(
-            &scf.density,
-            &weighted,
-            &[&scf.density],
-            0.25 * scf.exchange,
-        )
-        .with_term(hook.map(|hook| hook(&scf.density)))
+    let mut gradient = system.gradient(
+        &scf.density,
+        &weighted,
+        &[&scf.density],
+        0.25 * scf.exchange,
+    );
+    if let Some(long_range) = &scf.long_range {
+        let term = system.long_range(&scf.density, long_range);
+        for to in [&mut gradient.terms[4], &mut gradient.total] {
+            for (g, x) in to.iter_mut().zip(&term) {
+                *g += x;
+            }
+        }
+    }
+    gradient.with_term(hook.map(|hook| hook(&scf.density)))
 }
 
 /// What every DF-SCF gradient on one geometry reads.
@@ -172,6 +192,21 @@ impl System<'_> {
         let atoms = atoms_of(self.aux);
         let three = contract_gamma(self.basis, self.aux, &atoms, &gamma);
         two_electron_term(self.aux, None, &three.atoms, &omega)
+    }
+
+    /// The long-range exchange's term, `−(β/4) tr(D K_lr[D])`'s.
+    fn long_range(&self, density: &[f64], long_range: &LongRange) -> Vec<f64> {
+        let LongRange { omega, beta, fit } = long_range;
+        let operator = Operator::LongRange { omega: *omega };
+        let c = fit.fitting_coefficients();
+        let (gamma, weights) = exchange_weights(fit, &[density], 0.25 * beta, &c);
+        let atoms = atoms_of(self.aux);
+        let three = contract_gamma_with(self.basis, self.aux, &atoms, operator, &gamma);
+        let mut term = contract_metric_with(self.aux, operator, &weights);
+        for (t, x) in term.iter_mut().zip(&three.atoms) {
+            *t += x;
+        }
+        term
     }
 }
 

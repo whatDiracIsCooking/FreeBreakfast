@@ -937,6 +937,15 @@ At an exchange fraction (#5885), the same two bars, `rhf_gradient.py`'s
 | formaldehyde | 0, 0.2 | 0.340085, 0.269371 | 4.5e-10, 4.9e-10 | 5.2e-11, 9.0e-12 |
 | h2s | 0, 0.2 | 0.165901, 0.136318 | 1.7e-9, 1.7e-9 | 1.9e-12, 1.7e-13 |
 
+With a long-range exchange (#6552), `K_lr`'s derivative is in the exchange
+term, `Γ` and `Ω` at `β/4` over its own fit against the attenuated
+derivatives. Projected on three seeded unit directions, at CAM-B3LYP's and
+wB97X's `(x, β, ω)` on water and formaldehyde, it is within 6.8e-9
+hartree/bohr of the energy's difference (bar 1e-7), and the net force is
+1.9e-14 at most (bar 1e-9). The derivative takes the directions the
+attenuated metric's fit keeps as fixed, as PySCF's does; their mixing with
+the dropped ones is about 1e-8 hartree/bohr.
+
 `tests/common/mod.rs` holds what the gradients' tests share: the displaced
 molecule, the central difference and the invariances.
 
