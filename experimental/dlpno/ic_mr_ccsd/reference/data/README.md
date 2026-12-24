@@ -76,6 +76,46 @@ OMP_NUM_THREADS=2 uv run --group tools --python 3.13 python experimental/dlpno/i
 
 `butadiene` is the slowest, a few minutes.
 
+## `curves/` — `reference/references.py --curves`, `reference/dense.py --curves` (#6329)
+
+The points of `../../src/bin/mr_curve.rs`, in the files of the section above,
+their own `molecules.json` with them: `ethylene_twist_<degrees>`, 0 to 90 by
+10, cc-pVDZ, and `butene_stretch_<hundredths>`, the double bond at 1.00 to
+2.20 times its length by 0.15, 6-31G; CAS(2,2). Each point starts from the
+orbitals of the one before it, and the generator asserts that the active and
+the occupied spaces of the two have no singular value of their overlap below
+0.9 (the least is 0.9004, from 1.00 to 1.15) and that the two ends that are
+cases above, `ethylene_90` and `butene`, have their energies to 1e-9.
+With an active orbital exchanged for its neighbour the overlap is at most 0.05.
+
+| Ethylene | `E_ref`, hartree | Occupations | | Butene | `E_ref`, hartree | Occupations |
+|---|---|---|---|---|---|---|
+| 0° | −78.0671107886 | 1.912 0.088 | | 1.00 | −156.0697368863 | 1.903 0.097 |
+| 10° | −78.0650441622 | 1.910 0.090 | | 1.15 | −156.0410245203 | 1.825 0.175 |
+| 20° | −78.0588731866 | 1.906 0.094 | | 1.30 | −155.9836522096 | 1.712 0.288 |
+| 30° | −78.0486923949 | 1.897 0.103 | | 1.45 | −155.9248874019 | 1.573 0.427 |
+| 40° | −78.0346901642 | 1.882 0.118 | | 1.60 | −155.8726982241 | 1.435 0.565 |
+| 50° | −78.0172172856 | 1.857 0.143 | | 1.75 | −155.8280449179 | 1.317 0.683 |
+| 60° | −77.9969594064 | 1.809 0.191 | | 1.90 | −155.7900809169 | 1.226 0.774 |
+| 70° | −77.9754270320 | 1.709 0.291 | | 2.05 | −155.7577744412 | 1.161 0.839 |
+| 80° | −77.9563842058 | 1.472 0.528 | | 2.20 | −155.7301807234 | 1.114 0.886 |
+| 90° | −77.9479556287 | 1.000 1.000 | | | | |
+
+`dense.json` has `relaxed` of `<case>/dense.json` below for a few points,
+ethylene's 0°, 10° and 80° and butene's 1.00 and 2.20, solved from no
+amplitudes at the CASSCF's c, so `iterations` counts them all.
+`mr_curve` makes the others' dense energies itself, at zero thresholds, and
+compares these with its own first.
+
+All the references take a minute. A dense energy takes 5 to 23 minutes, and
+`dense.py --curves` makes the named points alone, or every one that the table
+has not:
+
+```bash
+OMP_NUM_THREADS=2 uv run --group tools --python 3.13 python experimental/dlpno/ic_mr_ccsd/reference/references.py --curves [--check]
+OMP_NUM_THREADS=1 uv run --group tools --python 3.13 python experimental/dlpno/ic_mr_ccsd/reference/dense.py --curves [point ...]
+```
+
 ## `basis/` — `reference/active.py` (#6318)
 
 The metric and its orthogonal operators of `../../../../ic_mr_ccsd/metric.py`,

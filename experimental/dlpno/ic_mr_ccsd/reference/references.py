@@ -33,12 +33,17 @@ A new case is a row of `CASES`. Its `start`, an earlier case of the same
 atoms and basis, gives the orbitals the CASSCF starts from, so that a curve
 follows one solution; without one it starts from the DF-RHF's.
 
+`CURVES` are the points of `src/bin/mr_curve.rs` (#6329), the same files under
+`data/curves/`, made by `--curves`. Each starts from the point before it, and
+its spaces are asserted to be that one's to `FOLLOWED`; a point that is a case
+of `CASES` too has its energy.
+
 From the worktree root, every case or the named ones, into `data/` or, for
 references too large to commit, into another directory:
 
     OMP_NUM_THREADS=2 uv run --group tools --python 3.13 python \\
         experimental/dlpno/ic_mr_ccsd/reference/references.py \\
-        [--check] [--out DIR] [case ...]
+        [--check] [--curves] [--out DIR] [case ...]
 """
 
 from __future__ import annotations
@@ -75,6 +80,7 @@ GRADIENT = 1e-6
 CURVATURE = 1e-3
 AGREEMENT = 1e-9
 CHECK_TOL = 1e-9  # --check's bar on the energies
+FOLLOWED = 0.9  # the least singular value of two neighbours' overlap
 
 CC_DOUBLE, CC_VINYL, CC_DIENE, CC_SINGLE = 1.34, 1.50, 1.46, 1.53  # angstrom
 STRETCH = ROOT / "experimental/ic_mr_ccsd/results/benchmark/h2o_stretch.json"
@@ -180,6 +186,41 @@ CASES = {
 WATER_POINTS = {"h2o_sym": 1.02, "h2o_str": 1.9}
 
 
+def curve(name: str, points: dict[str, list], basis: str, cas: tuple[int, int]):
+    """The rows of a curve, `<name>_<point>`, each started from the one before."""
+    names = [f"{name}_{point}" for point in points]
+    starts = [None, *names[:-1]]
+    return {
+        row: case(atoms, basis, cas, start)
+        for row, atoms, start in zip(names, points.values(), starts, strict=True)
+    }
+
+
+CURVES = {
+    # Degrees about the C-C axis.
+    "ethylene_twist": curve(
+        "ethylene_twist",
+        {f"{twist:02d}": ethylene(float(twist)) for twist in range(0, 91, 10)},
+        "cc-pVDZ",
+        (2, 2),
+    ),
+    # Hundredths of the double bond's length.
+    "butene_stretch": curve(
+        "butene_stretch",
+        {str(x): alkene(4, x / 100) for x in range(100, 221, 15)},
+        "6-31g",
+        (2, 2),
+    ),
+}
+POINTS = {name: row for points in CURVES.values() for name, row in points.items()}
+# A curve's end that is a case of `CASES`.
+SAME = {"ethylene_twist_90": "ethylene_90", "butene_stretch_100": "butene"}
+
+
+def row(name: str) -> dict:
+    return CASES.get(name) or POINTS[name]
+
+
 def table(names: list[str]) -> dict:
     """`molecules.json` for the cases `names`."""
     return {
@@ -189,8 +230,8 @@ def table(names: list[str]) -> dict:
         "order": names,
         "molecules": {
             name: {
-                "atoms": [[s, [float(v) for v in r]] for s, r in CASES[name]["atoms"]],
-                "basis": CASES[name]["basis"],
+                "atoms": [[s, [float(v) for v in r]] for s, r in row(name)["atoms"]],
+                "basis": row(name)["basis"],
                 "charge": 0,
                 "multiplicity": 1,
             }
@@ -205,14 +246,25 @@ def table(names: list[str]) -> dict:
 def carried(name: str, tree, data: pathlib.Path) -> np.ndarray:
     """The orbitals of `name`'s `start`, orthonormalized symmetrically in
     `tree`'s overlap, in PySCF's AO order."""
-    start = CASES[name]["start"]
-    before = CASES[start]
-    symbols = [[s for s, _ in row["atoms"]] for row in (CASES[name], before)]
+    start = row(name)["start"]
+    before = row(start)
+    symbols = [[s for s, _ in x["atoms"]] for x in (row(name), before)]
     assert symbols[0] == symbols[1], f"{name}: {start} is another molecule"
-    assert before["basis"] == CASES[name]["basis"], f"{name}: {start}'s basis"
+    assert before["basis"] == row(name)["basis"], f"{name}: {start}'s basis"
     c = tree.coefficients_from_tree(np.load(data / start / "c.npy"))
     values, vectors = np.linalg.eigh(c.T @ tree.mol.intor("int1e_ovlp") @ c)
     return c @ (vectors / np.sqrt(values)) @ vectors.T
+
+
+def followed(name: str, tree, c: np.ndarray, occupied: int, data) -> float:
+    """The least singular value between the orbitals `c` and `carried`'s, of
+    the active ones and of every occupied one: 1 for the same spaces."""
+    inactive = occupied - row(name)["cas"][1]
+    s_before = tree.mol.intor("int1e_ovlp") @ carried(name, tree, data)
+    return min(
+        np.linalg.svd(c[:, at].T @ s_before[:, at], compute_uv=False).min()
+        for at in (slice(inactive, occupied), slice(0, occupied))
+    )
 
 
 def fitted_energy(tree, aux, c: np.ndarray, inactive: int, ci: np.ndarray) -> float:
@@ -307,8 +359,8 @@ def optimized(name: str, tree, aux, data: pathlib.Path):
     without active orbitals."""
     from pyscf import mcscf, scf
 
-    electrons, orbitals = CASES[name]["cas"]
-    if CASES[name]["start"]:
+    electrons, orbitals = row(name)["cas"]
+    if row(name)["start"]:
         mf = fitted_scf(tree.mol, aux.basis, carried(name, tree, data))
     else:
         mf = scf.RHF(tree.mol).density_fit(auxbasis=aux.basis)
@@ -331,10 +383,10 @@ def optimized(name: str, tree, aux, data: pathlib.Path):
 def generate(name: str, data: pathlib.Path) -> str:
     clock = time.perf_counter()
     tree, aux = common.mole(name, data), common.aux_mole(name, data)
-    electrons, n_active = CASES[name]["cas"]
+    electrons, n_active = row(name)["cas"]
     inactive = (tree.mol.nelectron - electrons) // 2
     occupied = inactive + n_active
-    n_frozen = sum(s in FROZEN_ELEMENTS for s, _ in CASES[name]["atoms"])
+    n_frozen = sum(s in FROZEN_ELEMENTS for s, _ in row(name)["atoms"])
 
     mf, c, mc = optimized(name, tree, aux, data)
     assert mf.with_df.auxmol.nao == aux.nao, f"{name}: another fitting set"
@@ -373,6 +425,14 @@ def generate(name: str, data: pathlib.Path) -> str:
                 break
         else:
             raise AssertionError(f"{name}: no such point in {STRETCH}")
+    if name in SAME:
+        other = common.load_json(f"{SAME[name]}/reference.json", DATA)["e_ref"]
+        assert abs(e_ref - other) < AGREEMENT, (name, e_ref, other)
+    same = ""
+    if row(name)["start"]:
+        least = followed(name, tree, c_pyscf, occupied, data)
+        assert least > FOLLOWED, f"{name}: another solution, overlap {least:.3f}"
+        same = f"  overlap {least:.4f}"
 
     common.save(f"{name}/c", c, data)
     common.save(f"{name}/ci", ci, data)
@@ -400,7 +460,7 @@ def generate(name: str, data: pathlib.Path) -> str:
         f"{name:15s} ({inactive - n_frozen:2d},{n_active:2d},{nmo - occupied:3d})"
         f" frozen {n_frozen} naux {aux.nao:4d}  E_ref {e_ref:.10f}"
         f"  F_iv {brillouin:.1e}  |g| {gradient:.1e}  curvature {curvature:.3f}"
-        f"  n {' '.join(f'{x:.3f}' for x in np.linalg.eigvalsh(d1)[::-1])}"
+        f"  n {' '.join(f'{x:.3f}' for x in np.linalg.eigvalsh(d1)[::-1])}{same}"
         f"  ({time.perf_counter() - clock:.1f} s)"
     )
 
@@ -409,25 +469,26 @@ def write_all(names: list[str], data: pathlib.Path) -> None:
     """`names` into `data`; its table keeps the cases already there."""
     path = data / "molecules.json"
     there = json.loads(path.read_text())["order"] if path.exists() else []
-    tabled = [name for name in CASES if name in {*there, *names}]
+    tabled = [name for name in (*CASES, *POINTS) if name in {*there, *names}]
     common.write_json("molecules.json", table(tabled), data)
     for name in names:
         print(generate(name, data), flush=True)
 
 
-def check(names: list[str]) -> int:
+def check(names: list[str], every: list[str], data: pathlib.Path) -> int:
     """Regenerate `names` into a temporary directory and compare the table,
-    the headers and, to `CHECK_TOL`, the energies with the committed ones."""
+    which has `every` one, the headers and, to `CHECK_TOL`, the energies with
+    those of `data`."""
     failures = []
-    if common.load_json("molecules.json", DATA) != table(list(CASES)):
-        failures.append("molecules.json is not CASES'")
+    if common.load_json("molecules.json", data) != table(every):
+        failures.append(f"{data / 'molecules.json'} is not the table here")
     worst = 0.0
     with tempfile.TemporaryDirectory() as tmp:
         fresh = pathlib.Path(tmp)
         write_all(names, fresh)
         for name in names:
             got, want = (
-                common.load_json(f"{name}/reference.json", d) for d in (fresh, DATA)
+                common.load_json(f"{name}/reference.json", d) for d in (fresh, data)
             )
             for key in ("e_ref", "e_nuc"):
                 error = abs(got.pop(key) - (e := want.pop(key)))
@@ -453,16 +514,22 @@ def main() -> int:
         help="regenerate into a temporary directory and compare with data/",
     )
     parser.add_argument(
-        "--out", type=pathlib.Path, default=DATA, help="the directory written"
+        "--curves", action="store_true", help="the points of CURVES, not CASES"
+    )
+    parser.add_argument(
+        "--out",
+        type=pathlib.Path,
+        help="the directory written (default: data/, or data/curves/)",
     )
     parser.add_argument("names", nargs="*", help="cases (default: every one)")
     args = parser.parse_args()
-    names = args.names or list(CASES)
-    if unknown := set(names) - set(CASES):
-        parser.error(f"not in CASES: {sorted(unknown)}")
+    rows, home = (POINTS, DATA / "curves") if args.curves else (CASES, DATA)
+    names = args.names or list(rows)
+    if unknown := set(names) - set(rows):
+        parser.error(f"not in the table: {sorted(unknown)}")
     if args.check:
-        return check(names)
-    write_all(names, args.out.resolve())
+        return check(names, list(rows), home)
+    write_all(names, (args.out or home).resolve())
     return 0
 
 

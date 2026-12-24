@@ -555,6 +555,7 @@ fn without_active_orbitals_it_is_the_closed_shell_one() {
     let spaces = Spaces {
         parts: Vec::new(),
         delta_e_pno: BTreeMap::new(),
+        singles: equations.bases.single.clone(),
     };
     let plan = committed().unwrap();
     let residual = Residual::new(&plan, &casscf, &equations, &spaces, None).unwrap();

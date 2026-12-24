@@ -207,7 +207,78 @@ quarter of Normal's error. Loose is wrong by 1.7e-3 to 4.7e-3; in `butadiene` 1.
 
 ## Curves
 
-Not measured yet (#6329).
+Of what it is for: ethylene twisted and a double bond pulled, against the dense
+method, which is this pipeline at zero thresholds (`notes/curves.md`, with every
+setting's counts). Errors in microhartree, local less dense, every solve
+converged but where marked. Defaults, and tight: `t_cut_pno` 1e-8,
+`t_cut_active` 1e-5, every other cutoff at its default, so not the preset above. **Free**: every choice made anew at each point. **Held**:
+the region, the pairs' classes and every space's size the same along the curve,
+at the most any point of the free run has.
+
+| Ethylene, cc-pVDZ | Defaults, free | held | Tight, free | held | DLPNO-CCSD, defaults |
+|---|---|---|---|---|---|
+| 0° | 57.7 | 32.9 | 23.5 | 10.0 | 4,253 |
+| 10° | 57.1 | 32.4 | 17.1 | 9.9 | 4,294 |
+| 20° | 52.7 | 29.8 | 10.9 | 9.4 | 4,407 |
+| 30° | 47.5 | 28.5 | 10.8 | 6.4 | 4,642 |
+| 40° | 38.9 | 26.7 | 4.9 | 3.8 | 5,052 |
+| 50° | 35.6 | 24.6 | 4.2 | 3.3 | 5,719 |
+| 60° | 30.9 | 23.6 | 6.2 | 2.5 | 6,928 |
+| 70° | 17.0 | 12.8 | 4.5 | 3.1 | 9,389 |
+| 80° | 14.8 | 13.6 | 6.2 | 2.1 | 15,394 |
+| 90° | 37.9 | 13.8 | 34.4 | 3.0 | 103,855 |
+
+| 1-Butene, 6-31G, bond × | Defaults, free | held | Tight, free | held | DLPNO-CCSD, defaults |
+|---|---|---|---|---|---|
+| 1.00 | 247.4 | 194.6 | 116.8 | 76.7 | 3,063 |
+| 1.15 | 261.6 | 174.4 | 138.0 | 68.1 | 4,820 |
+| 1.30 | 238.9 | 165.5 | 132.1 | 63.9 | 7,285 |
+| 1.45 | 240.5 | 159.1 | 137.8 | 61.8 | 10,284 |
+| 1.60 | 249.5 | 179.9 | 138.4 | 77.3 | 13,514 |
+| 1.75 | 66.8 | 171.0 | 112.3 | 62.6 | 14,077 |
+| 1.90 | 15.1 | 183.3 | 102.7 | 61.2 | 12,165 |
+| 2.05 | −52.8 | 195.6 | 102.6 | 59.2 | 7,924 |
+| 2.20 | −189.7 | 223.8 | 98.2 | 65.7 | not converged |
+
+A **jump** is a step less the mean of the two beside it, as
+`../../ic_mr_ccsd/note/verdict.md` has it, where the metric cut's own is 25 on
+water's stretch. The dense method keeps the same functions at every point of a
+curve, so none of these is the metric's.
+
+| | Mean | Spread | Largest step | Largest jump | Made by | Under 25 |
+|---|---|---|---|---|---|---|
+| Ethylene, defaults, free | 39.0 | 42.9 | 23.1 | 10.6, 60° to 70° | `t_cut_mkn` in part | yes |
+| held | 23.9 | 20.1 | 10.8 | 10.8, 60° to 70° | `t_cut_mkn` in part | yes |
+| tight, free | 12.3 | 30.2 | 28.2 | 11.6, 70° to 80° | `t_cut_pno`, at 90° | yes |
+| held | 5.3 | 7.9 | 2.9 | 1.8, 70° to 80° | | yes |
+| Butene, defaults, free | 119.7 | 451.4 | 182.7 | **161.3**, 1.60 to 1.75 | `t_cut_active` | **no** |
+| held | 183.0 | 64.7 | 28.3 | **28.4**, 1.45 to 1.60 | `t_cut_mkn` | **no** |
+| tight, free | 119.9 | 40.2 | 26.2 | 21.6, 1.60 to 1.75 | `t_cut_mkn` | yes |
+| held | 66.3 | 18.0 | 15.5 | 24.0, 1.45 to 1.60 | `t_cut_mkn` | yes |
+
+- **At the defaults the region can jump.** Between 1.60 and 1.75 two of butene's
+  11 LMOs leave it and their first-order energy, −0.36 millihartree, takes the
+  place of the solve's: 0.16 millihartree too low there and 0.46 at 2.20. At `t_cut_active` 1e-5 none leaves. A curve is
+  to hold the region, or be tight in it.
+- **The largest jump that holding does not remove is the fitting domain's.**
+  With `t_cut_mkn` at 0 butene's held jumps are 3.5 at the defaults and 1.7
+  tight. Nothing holds the domains along a curve yet.
+- **Ethylene's last step, 80° to 90°, is 23 at the defaults and 28 tight**, and
+  as the end of the curve it has no jump. At 90° the symmetry leaves orbitals of
+  W(A) no first-order occupation (`notes/spaces.md`); held, the step is under 1.
+- **DLPNO-CCSD on the RHF orbitals** is 4 to 104 millihartree off on the twist and
+  3 to 14 on the stretch, where it finds no solution at 2.20.
+
+The box: 4 shared cloud cores, no GPU, 15 GB, two threads, other runs beside it.
+A point took 7 to 14 s (ethylene) and 25 to 65 s (butene) at the defaults, all of
+it 71 minutes:
+
+```bash
+cargo run --release --locked --bin mr_curve -- [ethylene_twist | butene_stretch]
+```
+
+The dense energies were compared with `reference/dense.py`'s at five of the 19
+points, 0°, 10° and 80°, and 1.00 and 2.20: within 2.7e-11 hartree.
 
 ## Scaling
 

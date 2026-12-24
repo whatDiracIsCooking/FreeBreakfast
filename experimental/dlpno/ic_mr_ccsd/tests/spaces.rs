@@ -7,6 +7,7 @@
 //!   region's virtual orbitals and within that of a lower cutoff, and the
 //!   closed-shell equations run in them;
 //! - **near a cutoff of zero** V(ij) is still whole;
+//! - **at given sizes** they are the ones the cutoffs that gave the sizes make;
 //! - without active orbitals the closed-shell equations are ccsd's own.
 
 use fb_dlpno_ccsd::energy::{Amplitudes, Equations};
@@ -20,7 +21,7 @@ use fb_dlpno_ic_mr_ccsd::goldens::{Reference, load, reference_dir};
 use fb_dlpno_ic_mr_ccsd::plan;
 use fb_dlpno_ic_mr_ccsd::reference::Casscf;
 use fb_dlpno_ic_mr_ccsd::region::Regions;
-use fb_dlpno_ic_mr_ccsd::spaces::{Spaces, carried, densities};
+use fb_dlpno_ic_mr_ccsd::spaces::{Counts, Spaces, carried, densities};
 use fb_dlpno_ic_mr_ccsd::thresholds::MrThresholds;
 use fb_dlpno_mp2::pno::{amplitudes, pair_density};
 use fb_io::npy::read_npy;
@@ -341,6 +342,49 @@ fn without_active_orbitals_the_equations_are_ccsds() {
     let made = made.unwrap();
     assert_eq!(made.bases.single, own.bases.single);
     assert_eq!(made.bases.pair, own.bases.pair);
+}
+
+/// A curve's spaces held at their sizes: with some LMOs outside the region,
+/// the sizes the cutoffs gave give those spaces again, and one less in each a
+/// space within it.
+#[test]
+fn at_counts_of_its_own_the_spaces_are_the_same() {
+    let thresholds = MrThresholds {
+        t_cut_active: 1e-3,
+        ..MrThresholds::default()
+    };
+    let case = Case::new("butene", thresholds);
+    let orbitals = &case.casscf.orbitals;
+    let spaces = case.spaces(thresholds.ccsd.mp2.t_cut_pno);
+    let n_outside = orbitals.n_lmo() - case.first.region.len();
+    assert!(n_outside > 0, "every LMO is in the region");
+    let counts = spaces.counts();
+    let at = |counts: &Counts| {
+        Spaces::at_counts(orbitals, &case.pairs, &case.basis, &case.first, counts)
+    };
+    let again = at(&counts).unwrap();
+    let virtuals = |x: &Spaces| -> Vec<Virtuals> {
+        let parts = x.parts.iter().filter(|x| x.key.family().virtuals() > 0);
+        let parts = parts.map(|x| x.virtuals.clone());
+        parts.chain(x.singles.iter().cloned()).collect()
+    };
+    assert_eq!(virtuals(&spaces), virtuals(&again));
+    assert_eq!(spaces.delta_e_pno, again.delta_e_pno);
+
+    let fewer = counts.iter().map(|(key, n)| (key.clone(), n.max(&1) - 1));
+    let fewer = at(&fewer.collect()).unwrap();
+    for (less, space) in virtuals(&fewer).iter().zip(virtuals(&spaces)) {
+        assert_eq!(less.len(), space.len().max(1) - 1);
+        let s = less.overlap(&space, &orbitals.paos);
+        assert!(outside(&s, less.len()) < WITHIN_BAR);
+    }
+    // The families of the region's LMOs alone are not enough.
+    let of_parts = |i: usize| case.first.region.binary_search(&i).is_ok();
+    let inside = counts
+        .iter()
+        .filter(|((_, lmos), _)| lmos.iter().all(|&i| of_parts(i)));
+    let inside: Counts = inside.map(|(key, &n)| (key.clone(), n)).collect();
+    assert!(at(&inside).is_err());
 }
 
 /// V(ij) has every orbital of PNO(ij) near a cutoff of zero. `Sijr`'s own

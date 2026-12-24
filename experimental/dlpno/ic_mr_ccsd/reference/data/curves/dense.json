@@ -1,0 +1,117 @@
+{
+  "butene_stretch_100": {
+    "active": -0.06455392847705188,
+    "closed_shell": -0.31925364025299696,
+    "correlation": -0.38380756873004884,
+    "energy": -156.45354445505578,
+    "iterations": 31,
+    "kept": {
+      "Si": 0,
+      "Sij": 66,
+      "Sijr": 8470,
+      "Sijrs": 74305,
+      "Sir": 1155,
+      "Sr": 0,
+      "Srs": 630,
+      "Srsi": 26950,
+      "at": 70,
+      "ia": 385,
+      "it": 22
+    },
+    "macro_iterations": 7,
+    "overlap": 0.9992771719972532,
+    "seconds": 684.2
+  },
+  "butene_stretch_220": {
+    "active": -0.09611409409829424,
+    "closed_shell": -0.37056517405388273,
+    "correlation": -0.466679268152177,
+    "energy": -156.1968599915479,
+    "iterations": 49,
+    "kept": {
+      "Si": 0,
+      "Sij": 66,
+      "Sijr": 8470,
+      "Sijrs": 74305,
+      "Sir": 1155,
+      "Sr": 0,
+      "Srs": 630,
+      "Srsi": 26950,
+      "at": 70,
+      "ia": 385,
+      "it": 22
+    },
+    "macro_iterations": 8,
+    "overlap": 0.9998235138083301,
+    "seconds": 1376.6
+  },
+  "ethylene_twist_00": {
+    "active": -0.10290014196193722,
+    "closed_shell": -0.1790908293149319,
+    "correlation": -0.2819909712768691,
+    "energy": -78.34910175987821,
+    "iterations": 25,
+    "kept": {
+      "Si": 0,
+      "Sij": 15,
+      "Sijr": 1950,
+      "Sijrs": 19110,
+      "Sir": 585,
+      "Sr": 0,
+      "Srs": 780,
+      "Srsi": 15210,
+      "at": 78,
+      "ia": 195,
+      "it": 10
+    },
+    "macro_iterations": 6,
+    "overlap": 0.9992864770145885,
+    "seconds": 295.9
+  },
+  "ethylene_twist_10": {
+    "active": -0.10309505336763522,
+    "closed_shell": -0.1789847151642229,
+    "correlation": -0.2820797685318581,
+    "energy": -78.3471239307645,
+    "iterations": 29,
+    "kept": {
+      "Si": 0,
+      "Sij": 15,
+      "Sijr": 1950,
+      "Sijrs": 19110,
+      "Sir": 585,
+      "Sr": 0,
+      "Srs": 780,
+      "Srsi": 15210,
+      "at": 78,
+      "ia": 195,
+      "it": 10
+    },
+    "macro_iterations": 7,
+    "overlap": 0.9992765878965552,
+    "seconds": 533.3
+  },
+  "ethylene_twist_80": {
+    "active": -0.11188298526445448,
+    "closed_shell": -0.1717768339404451,
+    "correlation": -0.2836598192048996,
+    "energy": -78.24004402503135,
+    "iterations": 33,
+    "kept": {
+      "Si": 0,
+      "Sij": 15,
+      "Sijr": 1950,
+      "Sijrs": 19110,
+      "Sir": 585,
+      "Sr": 0,
+      "Srs": 780,
+      "Srsi": 15210,
+      "at": 78,
+      "ia": 195,
+      "it": 10
+    },
+    "macro_iterations": 7,
+    "overlap": 0.9988331119120218,
+    "seconds": 694.6
+  }
+}
