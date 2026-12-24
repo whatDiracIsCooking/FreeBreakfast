@@ -19,8 +19,9 @@
 //! `c_tuv` the shell's real solid harmonic by its nonzeros,
 //! [`SolidHarmonics::column`](fb_basis::SolidHarmonics::column), the
 //! `sqrt((2l − 1)!!)` scale folded in, so that `∫ φ_μ φ_ν` is the tree's
-//! overlap. Every AO at every point: no
-//! screening, which is the port's.
+//! overlap. [`Ao::eval`](crate::ao::Ao::eval) and
+//! [`Ao::eval_chunk`](crate::ao::Ao::eval_chunk) are every AO at every
+//! point; a chunk's surviving AOs alone are the last section's.
 //!
 //! **The radial factor's derivatives.** `∂_i r² = 2 d_i`, so with
 //!
@@ -74,8 +75,35 @@
 //! into a caller's buffer, so a consumer walking a grid chunk by chunk
 //! reuses one; [`Ao::eval`](crate::ao::Ao::eval) is every point at once,
 //! its chunks on the caller's rayon pool.
+//!
+//! **The surviving shells of a chunk.** A shell's
+//! values and their derivatives through order n are bounded at a distance r
+//! from its center without evaluating them: with C the largest
+//! `Σ_terms |c_tuv|` of its harmonics, every j-th derivative of `S_m` is at
+//! most `C l!/(l−j)! r^{l−j}` (zero past l), and every j-th derivative of
+//! `e^{−αr²}` at most `g_j(r) e^{−αr²}`, the radial formulas above with
+//! each `|d_i|` at r and each δ at 1: `g₀ = 1`, `g₁ = 2αr`,
+//! `g₂ = 4α²r² + 2α`, `g₃ = 8α³r³ + 12α²r`, `g₄ = 16α⁴r⁴ + 48α³r² + 12α²`.
+//! The product rule over the n axes then gives, for every AO of the shell
+//! and every one of its n-th derivatives,
+//!
+//! ```text
+//! |∂ⁿφ| <= Σ_k |c_k| e^{−α_k r²} C Σ_j binom(n, j) g_j(r) l!/(l−n+j)! r^{l−n+j},
+//! ```
+//!
+//! each term a power `r^p`, `p <= l + n`, times `e^{−α_k r²}`, so falling
+//! for every r past `sqrt((l + n) / 2α)` at the smallest exponent. A
+//! shell's **extent** is a radius past that at which the largest of the
+//! bounds of orders 0 to n is under the cutoff ([`Ao::screen`](crate::ao::Ao::screen),
+//! by bisection), hence at every larger r; a chunk's
+//! [`Mask`](crate::ao::Mask) keeps the shells with a point of the chunk
+//! within their extent, and [`Ao::eval_chunk_masked`](crate::ao::Ao::eval_chunk_masked)
+//! evaluates those alone, their AOs in the basis's order. PySCF's
+//! `non0tab`, by a bound where that one evaluates.
 
-use fb_basis::{BasisSet, SolidHarmonics};
+use std::ops::Range;
+
+use fb_basis::{BasisSet, Shell, SolidHarmonics};
 use rayon::prelude::*;
 
 /// The highest derivative order evaluated.
@@ -159,6 +187,135 @@ pub struct Ao<'b> {
     harmonics: Vec<SolidHarmonics>,
 }
 
+/// Each shell's extent at one derivative order and cutoff (module doc,
+/// "The surviving shells of a chunk"): what [`Ao::screen`] computes once
+/// and [`Screen::mask`] reads chunk by chunk.
+#[derive(Clone, Debug)]
+pub struct Screen {
+    /// Per shell, its center, its extent in bohr, and its AOs.
+    shells: Vec<([f64; 3], f64, Range<usize>)>,
+}
+
+/// The shells and AOs of a basis that can exceed a cutoff somewhere in one
+/// chunk of points.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mask {
+    /// The surviving shells, in the basis's order.
+    shells: Vec<usize>,
+    /// Their AOs, in the basis's order.
+    aos: Vec<usize>,
+}
+
+impl Mask {
+    /// The surviving AOs' indices in the basis, ascending: column i of an
+    /// [`Ao::eval_chunk_masked`] block is AO `aos()[i]`.
+    #[must_use]
+    pub fn aos(&self) -> &[usize] {
+        &self.aos
+    }
+}
+
+impl Screen {
+    /// The shells with a point of `points` within their extent. Every value
+    /// and derivative, through the screen's order, of every other AO is
+    /// below its cutoff in magnitude at every one of `points`.
+    #[must_use]
+    pub fn mask(&self, points: &[[f64; 3]]) -> Mask {
+        let mut mask = Mask {
+            shells: Vec::new(),
+            aos: Vec::new(),
+        };
+        // The nearest point to a center, kept over the shells it carries.
+        let mut nearest = ([f64::NAN; 3], f64::INFINITY);
+        for (s, (center, extent, aos)) in self.shells.iter().enumerate() {
+            if nearest.0 != *center {
+                let r2 = points
+                    .iter()
+                    .map(|x| (0..3).map(|k| (x[k] - center[k]).powi(2)).sum::<f64>())
+                    .fold(f64::INFINITY, f64::min);
+                nearest = (*center, r2.sqrt());
+            }
+            if nearest.1 <= *extent {
+                mask.shells.push(s);
+                mask.aos.extend(aos.clone());
+            }
+        }
+        mask
+    }
+}
+
+/// The bound on every derivative through `order` of every AO of `shell` at
+/// a distance `r` from its center (module doc), `c` its harmonics' largest
+/// `Σ |c_tuv|`.
+fn bound(shell: &Shell, c: f64, order: usize, r: f64) -> f64 {
+    const BINOMIAL: [[f64; 5]; 5] = [
+        [1.0, 0.0, 0.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0, 0.0, 0.0],
+        [1.0, 2.0, 1.0, 0.0, 0.0],
+        [1.0, 3.0, 3.0, 1.0, 0.0],
+        [1.0, 4.0, 6.0, 4.0, 1.0],
+    ];
+    let l = shell.angular_momentum() as usize;
+    // The harmonic's j-th derivatives over C: l!/(l-j)! r^(l-j).
+    let harmonic = |j: usize| -> f64 {
+        if j > l {
+            return 0.0;
+        }
+        (l - j + 1..=l).map(|e| e as f64).product::<f64>() * r.powi((l - j) as i32)
+    };
+    let mut sums = [0.0_f64; MAX_ORDER + 1];
+    for prim in shell.primitives() {
+        let a = prim.exponent;
+        let g = [
+            1.0,
+            2.0 * a * r,
+            4.0 * a * a * r * r + 2.0 * a,
+            8.0 * (a * r).powi(3) + 12.0 * a * a * r,
+            16.0 * (a * r).powi(4) + 48.0 * a.powi(3) * r * r + 12.0 * a * a,
+        ];
+        let size = prim.coefficient.abs() * (-a * r * r).exp();
+        for (n, sum) in sums.iter_mut().enumerate().take(order + 1) {
+            *sum += size
+                * (0..=n)
+                    .map(|j| BINOMIAL[n][j] * g[j] * harmonic(n - j))
+                    .sum::<f64>();
+        }
+    }
+    c * sums.into_iter().fold(0.0, f64::max)
+}
+
+/// The radius past which [`bound`] is below `cutoff` at every r (module
+/// doc): from the turning point of its slowest term out.
+fn extent(shell: &Shell, c: f64, order: usize, cutoff: f64) -> f64 {
+    /// The bound's own rounding, some thirty operations.
+    const ROUNDING: f64 = 1e-14;
+    /// To a part in 2^30 of the last doubling, a hair over the root.
+    const HALVINGS: usize = 30;
+    let below = |r: f64| bound(shell, c, order, r) * (1.0 + ROUNDING) < cutoff;
+    let slowest = shell
+        .primitives()
+        .iter()
+        .map(|p| p.exponent)
+        .fold(f64::INFINITY, f64::min);
+    let mut lo = ((shell.angular_momentum() as usize + order) as f64 / (2.0 * slowest)).sqrt();
+    if below(lo) {
+        return lo;
+    }
+    let mut hi = lo + 1.0;
+    while !below(hi) {
+        (lo, hi) = (hi, 2.0 * hi);
+    }
+    for _ in 0..HALVINGS {
+        let mid = 0.5 * (lo + hi);
+        if below(mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    hi
+}
+
 impl<'b> Ao<'b> {
     /// `basis`'s AOs, its contraction taken as it holds it.
     #[must_use]
@@ -188,6 +345,54 @@ impl<'b> Ao<'b> {
     #[must_use]
     pub fn nao(&self) -> usize {
         self.basis.nao_sphe() as usize
+    }
+
+    /// Every shell's extent for the values and derivatives through `order`
+    /// at `cutoff` (module doc): a caller walking a grid takes one, and
+    /// each chunk's [`Screen::mask`].
+    ///
+    /// # Panics
+    ///
+    /// If `order` is past [`MAX_ORDER`], or `cutoff` is not positive.
+    #[must_use]
+    pub fn screen(&self, order: usize, cutoff: f64) -> Screen {
+        assert!(order <= MAX_ORDER, "the AO derivative order is 0 to 4");
+        assert!(cutoff > 0.0, "the AO cutoff is positive");
+        let largest: Vec<f64> = self
+            .harmonics
+            .iter()
+            .map(|h| {
+                (0..h.nsph())
+                    .map(|m| h.column(m).iter().map(|t| t.c.abs()).sum())
+                    .fold(0.0, f64::max)
+            })
+            .collect();
+        let shells = (0u32..)
+            .zip(self.basis.shells())
+            .map(|(s, shell)| {
+                let first = self.basis.ao_offset_sphe(s) as usize;
+                let c = largest[shell.angular_momentum() as usize];
+                let at = shell.center();
+                (
+                    [at.x, at.y, at.z],
+                    extent(shell, c, order, cutoff),
+                    first..first + shell.function_count_sphe() as usize,
+                )
+            })
+            .collect();
+        Screen { shells }
+    }
+
+    /// The shells whose values or derivatives through `order` can exceed
+    /// `cutoff` in magnitude at one of `points`: one chunk's
+    /// [`screen`](Self::screen) and [`Screen::mask`].
+    ///
+    /// # Panics
+    ///
+    /// As [`screen`](Self::screen).
+    #[must_use]
+    pub fn mask(&self, points: &[[f64; 3]], order: usize, cutoff: f64) -> Mask {
+        self.screen(order, cutoff).mask(points)
     }
 
     /// Every AO and its derivatives through `order` at every one of
@@ -232,8 +437,46 @@ impl<'b> Ao<'b> {
     ///
     /// If `order` is past [`MAX_ORDER`], or `out` is not that length.
     pub fn eval_chunk(&self, points: &[[f64; 3]], order: usize, out: &mut [f64]) {
+        let first = |s: usize| self.basis.ao_offset_sphe(s as u32) as usize;
+        let shells = (0..self.basis.shells().len()).map(|s| (s, first(s)));
+        self.eval_shells(points, order, shells, self.nao(), out);
+    }
+
+    /// [`eval_chunk`](Self::eval_chunk) over `mask`'s AOs alone:
+    /// `points.len() × mask.aos().len() ×` [`components`]`(order)`, the
+    /// same layout with the surviving AOs in `mask.aos()`'s order for the
+    /// `nao`, each column the dense block's to the bit.
+    ///
+    /// # Panics
+    ///
+    /// If `order` is past [`MAX_ORDER`], or `out` is not that length.
+    pub fn eval_chunk_masked(
+        &self,
+        points: &[[f64; 3]],
+        order: usize,
+        mask: &Mask,
+        out: &mut [f64],
+    ) {
+        let mut next = 0;
+        let shells = mask.shells.iter().map(|&s| {
+            let first = next;
+            next += self.basis.shells()[s].function_count_sphe() as usize;
+            (s, first)
+        });
+        self.eval_shells(points, order, shells, mask.aos.len(), out);
+    }
+
+    /// Each of `shells` (a shell and its first column) at `points` into
+    /// `out`, a block of `nao` columns a component.
+    fn eval_shells(
+        &self,
+        points: &[[f64; 3]],
+        order: usize,
+        shells: impl Iterator<Item = (usize, usize)>,
+        nao: usize,
+        out: &mut [f64],
+    ) {
         let n = points.len();
-        let nao = self.nao();
         let ncomp = components(order);
         assert_eq!(
             out.len(),
@@ -241,10 +484,10 @@ impl<'b> Ao<'b> {
             "out is points × nao × components(order)"
         );
         let at = |p: usize, mu: usize, k: usize| p + n * (mu + nao * k);
-        for (s, shell) in (0u32..).zip(self.basis.shells()) {
+        for (s, first) in shells {
+            let shell = &self.basis.shells()[s];
             let h = &self.harmonics[shell.angular_momentum() as usize];
             let l = h.l();
-            let first = self.basis.ao_offset_sphe(s) as usize;
             let c = shell.center();
             // factors[e][a] = d_a^e and its first four derivatives:
             // [d_a^e, e d_a^(e-1), e (e-1) d_a^(e-2), e (e-1) (e-2) d_a^(e-3),

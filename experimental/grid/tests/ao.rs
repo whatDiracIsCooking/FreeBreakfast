@@ -7,7 +7,10 @@
 //! cc-pVDZ and cc-pVTZ, the third derivatives against a central difference
 //! of the second, and in cc-pVDZ and cc-pVTZ-JKFIT the fourth against one
 //! of the third; and `Σ_g w_g φ_μ φ_ν` on the level-3 SSF grid, contracted
-//! with the golden's D, against its `trace(D S)`.
+//! with the golden's D, against its `trace(D S)`. The masks: at seeded
+//! random molecules' grid chunks, every value a mask leaves out is below its
+//! cutoff, and every one it keeps is the dense block's to the bit; and what
+//! they leave out on the timing lattice's 144 atoms.
 
 use std::path::{Path, PathBuf};
 
@@ -15,13 +18,18 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::types::Double3;
-use fb_grid::ao::{Ao, PAIRS, QUADRUPLES, TRIPLES, components};
+use fb_grid::ao::{Ao, MAX_ORDER, PAIRS, QUADRUPLES, TRIPLES, components};
+use fb_grid::atomic::AtomicGrid;
 use fb_grid::becke::Scheme;
+use fb_grid::ks_density::CHUNK;
 use fb_grid::molecule::MolecularGrid;
 use fb_host_scf::molecules;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 use serde_json::Value;
+
+#[path = "../src/bin/lattice/mod.rs"]
+mod lattice;
 
 /// The golden is PySCF's `eval_ao(deriv=2)` times each shell's `norm`,
 /// checked by its generator against a closed form to 6.1e-16 relative to a
@@ -491,5 +499,129 @@ fn the_grid_overlap_reproduces_trace_ds() {
             "{name}: trace(D S_grid) − trace_ds = {:e}, PySCF's {pyscf:e}",
             trace - exact
         );
+    }
+}
+
+/// The property a mask rests on, at orders 0 to [`MAX_ORDER`] and cutoffs
+/// 1e-4 to 1e-13: over the level-0 grids' chunks of seeded random
+/// molecules, strung out along x so that far shells exist, and over
+/// cc-pVDZ and cc-pVTZ, no value and no derivative through the order of an
+/// AO the mask leaves out reaches the cutoff (the module doc's bound is
+/// rigorous, so there is no tolerance), and the masked block's columns are
+/// the dense block's to the bit.
+#[test]
+fn a_mask_leaves_out_only_what_is_below_the_cutoff() {
+    let mut rng = XorShiftRng::seed_from_u64(6527);
+    let (mut dropped, mut total, mut chunks) = (0, 0, 0);
+    // The largest value left out over its cutoff.
+    let mut tightest: f64 = 0.0;
+    for case in 0..6 {
+        let (charges, mut nuclei) = system(65270 + case, 4);
+        for (i, nucleus) in nuclei.iter_mut().enumerate() {
+            nucleus[0] += 5.0 * i as f64;
+        }
+        let set = ["cc-pVDZ", "cc-pVTZ"][case as usize % 2];
+        let basis = fb_io::basis::resolve_basis(set)
+            .expect("the set is compiled in")
+            .primitive_normalized()
+            .place(&lattice::molecule(&charges, &nuclei, 0))
+            .expect("the basis places");
+        let ao = Ao::new(&basis);
+        let nao = ao.nao();
+        let grid = MolecularGrid::new(&charges, &nuclei, 0, Scheme::Ssf).expect("the grid");
+        for points in grid.points.chunks(CHUNK) {
+            if rng.random_range(0..4) != 0 {
+                continue;
+            }
+            chunks += 1;
+            let n = points.len();
+            let order = rng.random_range(0..=MAX_ORDER);
+            let cutoff = 10_f64.powf(rng.random_range(-13.0..-4.0));
+            let dense = ao.eval(points, order);
+            let mask = ao.mask(points, order, cutoff);
+            let kept = mask.aos().len();
+            assert!(mask.aos().is_sorted_by(|a, b| a < b));
+            let mut masked = vec![f64::NAN; n * kept * components(order)];
+            ao.eval_chunk_masked(points, order, &mask, &mut masked);
+            total += nao;
+            dropped += nao - kept;
+            for k in 0..components(order) {
+                let mut next = 0;
+                for mu in 0..nao {
+                    let column = &dense[n * (mu + nao * k)..][..n];
+                    if mask.aos().get(next) == Some(&mu) {
+                        let ours = &masked[n * (next + kept * k)..][..n];
+                        assert!(
+                            ours.iter()
+                                .zip(column)
+                                .all(|(a, b)| a.to_bits() == b.to_bits()),
+                            "case {case}: AO {mu} component {k}"
+                        );
+                        next += 1;
+                    } else {
+                        let largest = column.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+                        assert!(
+                            largest < cutoff,
+                            "case {case}: AO {mu} component {k} reaches {largest:e}, masked at \
+                             {cutoff:e}"
+                        );
+                        tightest = tightest.max(largest / cutoff);
+                    }
+                }
+                assert_eq!(next, kept);
+            }
+        }
+    }
+    println!(
+        "{chunks} chunks: {dropped} of {total} AO columns masked, the largest value left out \
+         {tightest:.2} of its cutoff"
+    );
+    assert!(dropped > total / 10 && dropped < total, "the masks bite");
+}
+
+/// What a mask at 1e-10 leaves out on `grid_timings`' 144-atom lattice at
+/// level 1, over its chunks of [`CHUNK`] points in the grid's order: the
+/// README's 64.9% is the share of single values below it, which no mask of
+/// whole columns over a chunk reaches.
+#[test]
+fn the_share_masked_on_the_lattice() {
+    let (z, nuclei) = lattice::lattice([6, 6, 4], &mut lattice::Stream(5291));
+    let basis = lattice::cc_pvdz(&z, &nuclei).expect("the basis places");
+    let ao = Ao::new(&basis);
+    let nao = ao.nao();
+    assert_eq!(nao, 1251);
+    // The grid's points without its weights: each atom's stamp, moved.
+    let stamps: Vec<(u32, AtomicGrid)> = [1, 6, 8]
+        .map(|z| (z, AtomicGrid::new(z, 1).expect("H, C, O")))
+        .into();
+    let points: Vec<[f64; 3]> = z
+        .iter()
+        .zip(&nuclei)
+        .flat_map(|(z, c)| {
+            let (_, stamp) = stamps.iter().find(|(s, _)| s == z).expect("H, C or O");
+            stamp
+                .points
+                .iter()
+                .map(|p| [p[0] + c[0], p[1] + c[1], p[2] + c[2]])
+        })
+        .collect();
+    for order in 0..=2 {
+        let screen = ao.screen(order, 1e-10);
+        let (mut columns, mut squares, mut chunks) = (0, 0, 0);
+        for chunk in points.chunks(CHUNK) {
+            let kept = screen.mask(chunk).aos().len();
+            columns += kept;
+            squares += kept * kept;
+            chunks += 1;
+        }
+        let share = columns as f64 / (nao * chunks) as f64;
+        println!(
+            "144 atoms, {} points, order {order}, cutoff 1e-10: {:.1}% of the AO columns masked \
+             (the README's share of values: 64.9%), n_kept^2 {:.1}% of nao^2",
+            points.len(),
+            100.0 * (1.0 - share),
+            100.0 * squares as f64 / (nao * nao * chunks) as f64
+        );
+        assert!(share < 1.0, "order {order}: nothing is masked");
     }
 }
