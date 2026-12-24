@@ -110,6 +110,7 @@ mod nevpt2_cubic_product_terms_device;
 mod nevpt2_cubic_qd_dynamic_point_device;
 mod nevpt2_cubic_qd_dynamic_zc_device;
 mod nevpt2_cubic_qd_equal_b_device;
+mod nevpt2_cubic_qd_equal_b_shares_device;
 mod nevpt2_cubic_qd_equal_couplings_device;
 mod nevpt2_cubic_qd_equal_point_device;
 mod nevpt2_cubic_qd_equal_straight_device;
