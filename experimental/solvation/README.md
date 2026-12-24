@@ -305,7 +305,7 @@ and nothing beside them.
 | `matrix_free` | S, D, K and R applied to a vector with nothing stored | #5905 |
 | | within 3.6e-15 of the stored matrices, row by row; one `K x` at gly5 is 0.1 s (C-PCM) and 0.3 s (IEF-PCM) | |
 | `iterative` | The charges by conjugate gradients and GMRES over `matrix_free` | #5906 |
-| | not built: #5906 | |
+| | within 4.1e-10 of the LU's charges at a residual of 1e-12; 51 (C-PCM) and 42 (IEF-PCM) iterations at gly5, 67 and 54 at gly20, at 1e-10 | |
 | `walk` | The potential and the Fock term of a block of densities in one pass, no tensor held | #5908 |
 | | not built: #5908 | |
 | `point_counts` | The solvated SCF at 110, 194, 302 and 590 points a sphere: `tests/point_counts.rs`, no module | #5907 |
@@ -852,7 +852,69 @@ good to a factor of two; the range is over the runs:
 
 ### `iterative`
 
-Not built: #5906.
+`Solver::new(operator, Options)` over a `matrix_free::Operator`, with
+`matrices::Solver`'s three solves, each from zero or from a start vector:
+
+| Function | What |
+|----------|------|
+| `solve(v, start)` | `K⁻¹ R v`, `start` the last charges |
+| `adjoint(v, start)` | `p = K⁻ᵀ v`, `start` the last `p` |
+| `solve_transpose(v, start)` | `Rᵀ p` with that `p`, `start` the last `p` |
+
+K is scaled by its diagonal from both sides; C-PCM and COSMO take conjugate
+gradients, IEF-PCM and SS(V)PE GMRES. `Options` is the relative residual of
+the scaled equations (1e-10), the iterations allowed (500, past which it is
+an `Err`) and GMRES' restart length (100, which no case here reaches). A
+residual is recomputed by a product before it is believed. A solve is
+therefore one product of K past its count, two from a start vector.
+
+**A residual of 1e-10 is not charges to 1e-9.** The error of the scaled
+charges is up to κ times the residual, κ the scaled K's condition number,
+and a solute's potential, smooth over the surface, comes within a factor of
+two of that (IEF-PCM on water: 42 of κ = 68). At the default the charges are
+off by up to 1.5e-8 of the largest. #5906 asked for 1e-9 there; the test
+holds the κ bound at 1e-10, and the 1e-9 at a residual of 1e-12, a sixth
+to a quarter more iterations. κ grows with the molecule: under 80 on the
+three, 135 (C-PCM) and 198 (IEF-PCM) at gly5 (singular values, by hand).
+
+`tests/iterative.rs` (about a minute on a shared machine; its gly5 case, 192 s
+in debug and 145 s in release, is ignored), 302 points a sphere, at a seeded
+vector and at the nuclei's potential, four methods, two solvents:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the three solves against the LU's, cold and warm, residual 1e-12 | 1e-9 | 1.9e-10 |
+| the same at gly5, C-PCM and IEF-PCM, water (ignored; by hand) | 1e-9 | 4.1e-10 |
+| the scaled charges' error over the default residual, against κ | κ | 0.62 κ |
+| `⟨y, K⁻¹ x⟩ = ⟨K⁻ᵀ y, x⟩`, residual 1e-12 | 1e-9 | 1.1e-11 |
+
+GMRES restarted every 5 converges to the same charges in twice the
+iterations (water at 110 points); one iteration too few, or a residual of 1e-20, is the `Err`.
+
+By hand, `cargo run --locked --release --example krylov -- gly5 --stored`,
+then `gly10`, and `gly20 --cold`: the nuclei's potential, water, residual
+1e-10, 4 threads of a 4-core container that was shared at a load of 5 to 9,
+so the iterations are exact and a time is good to a factor of two (the range
+is over the runs). The start is the answer with each charge moved by 1e-3 of
+itself, alternately up and down.
+
+| Iterations; seconds | gly5, 4747 points | gly10, 8903 | gly20, 17209 |
+|---|---|---|---|
+| C-PCM, `solve` cold | 51; 3.6 to 7.4 | 57; 11 to 21 | 67; 116 |
+| from 1e-3 away | 37; 4.0 to 4.6 | 41; 8 to 16 | |
+| IEF-PCM, `solve` cold | 42; 16 to 19 | 47; 29 to 46 | 54; 217 |
+| from 1e-3 away | 31; 13 to 15 | 35; 24 to 33 | |
+| `solve_transpose` cold | 43; 14 to 20 | 49; 30 to 47 | |
+| SS(V)PE, `solve` cold | 47; 12 to 30 | 53; 42 to 68 | 62; 288 |
+| from 1e-3 away | 34; 9 to 23 | 38; 49 to 94 | |
+| `solve_transpose` cold | 47; 12 to 30 | 53; 83 to 109 | |
+
+The iterations grow by a third over 3.6 times the points. What this buys is
+memory, not time: the C-PCM solve at gly20 peaked at 7 MB resident, where S
+alone is 2.2 GiB; but at gly5 one cold solve costs two to four LU factors
+(1.6 to 1.9 s for C-PCM, 5.2 to 5.6 s for IEF-PCM), and the factor's own
+solve is 0.05 s after. While K fits, factoring it, or iterating on it
+stored, is the faster way.
 
 ### `walk`
 
