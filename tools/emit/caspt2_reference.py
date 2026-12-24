@@ -554,6 +554,7 @@ def oracle(
     probes: dict | None = None,
     fock_density: numpy.ndarray | None = None,
     others: tuple = (),
+    active_fock=None,
 ) -> dict:
     """The determinant-space CASPT2 of one canonical reference: its Fock,
     E0, each class's functions, metric, H0 and right-hand side, and the
@@ -562,7 +563,9 @@ def oracle(
     `fock_density` (the state's own density when None); E0 is <0|F|0>.
     For each CI vector of `others` (over the same active space), its
     <J|H|0> and Phi^T H|J>, the raw right-hand side of the coupling
-    <J|H|Psi1> (the multistate forms)."""
+    <J|H|Psi1> (the multistate forms). `active_fock`, when given, maps that
+    Fock to the one H0 and E0 are over (RASPT2's F', f_tu zeroed between
+    RAS subspaces: `raspt2_reference.py`)."""
     h, b, ci = ref["h"], ref["b"], ref["ci"]
     nc_all, na, nf = ref["ncore"], ref["nact"], ref["nfrozen"]
     nmo = h.shape[0]
@@ -571,6 +574,8 @@ def oracle(
     nelec = nelec_of(ref)
     d_full = density(ci, nc_all, na, nmo, nelec)
     f = fock(h, b, d_full if fock_density is None else fock_density)
+    if active_fock is not None:
+        f = active_fock(f)
     e0 = float(numpy.einsum("pq,pq", f, d_full))
     corr = slice(nf, nmo)
     fz = slice(0, nf)
