@@ -75,6 +75,47 @@ outer solves' own work. The time no scope covers is at most 0.04 s.
 No new leader over 3 s: the leader is #6009's, which the issue named, so
 no prototype issue is filed.
 
+## After #6009: the host maps in memory order
+
+#6009 reorders both maps' loops (`mcscf/gpu/src/relaxed_hessian.rs`):
+each ppaa and papa column is read once, p innermost over contiguous
+doubles. Both maps were timed before and after in one process at
+L-RSB's shapes (530 orbitals, 87 core, 12 active, seeded random inputs,
+one thread), the two functions copied verbatim from 170bf7e13 and from
+the branch into a standalone crate built `--release` with
+`-C target-feature=+fma`, 20 calls each after one warm call, medians:
+
+| Map | Before ms | After ms |
+|---|---|---|
+| `derivative` | 51.2 | 22.2 |
+| `adjoint` | 128.6 | 10.2 |
+| Both, a product | 179.8 | 32.4 |
+
+The outputs agree within 1.2e-14 relative. Then one L-RSB `cold`
+(the `run --only cold` config, decapentaene's path left out), at
+8b738f26c + `scopes_5410.patch` + `scopes_6014.patch`, rows by
+`solves_table` over `cold` alone. The bench and the run were one job
+under the box lock and the card's lock, no build or other job on the
+box: load average 3.77 at the start (the last build's tail) and 1.62 at
+the end. Before is #6014's `cold` above.
+
+| `cold` | Before s | After s |
+|---|---|---|
+| The Lagrangian's Z-vector, total | 46.0 | 27.8 |
+| h_PQ's Z-vector, total | 20.3 | 12.3 |
+| The CASSCF's `step`, total | 16.1 | 11.9 |
+| `derivative`, every call (108 + 48 + 28) | 10.08 | 3.82 |
+| `adjoint`, every call (110 + 49 + 28) | 26.63 | 2.73 |
+| The host maps | 36.70 | 6.55 |
+| The steps' runs | 252.2 | 194.2 |
+
+A call is now 21 ms (`derivative`) and 15 ms (`adjoint`) in the run,
+against 55 and 144 ms: 30.2 s off `cold`'s host maps, the issue's
+about 27 s. Every other scope of the three totals moved under 0.2 s.
+The steps' runs also differ outside the solves (the CASSCF 21.3 → 17.0
+s, the class walks backwards 52.2 → 49.3 s), which is run to run, not
+this change.
+
 ## The CPU's side, by thread
 
 `perf` cannot sample on this box: no `perf` binary is installed,
