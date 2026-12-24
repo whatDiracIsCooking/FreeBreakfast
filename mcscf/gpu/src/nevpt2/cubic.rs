@@ -18,8 +18,12 @@
 //!   coordinate's first-order adjoint and its one-index term.
 //! - [`dynamic`]: eq. dw3, the dynamic weights' W′, W″ and W‴ products
 //!   and μ^C's, from per-root scalars.
-//! - [`multiplier_z`]: the multiplier term's g_cas share over a run of C,
-//!   the Hessian's Z terms at each λ^C.
+//! - [`multiplier_z`]: the multiplier term over a run of C from each
+//!   coordinate's block: its g_cas share at the Hessian's Z terms at λ^C,
+//!   its f share at [`phi_parts`] at z^c,C.
+//! - [`phi_parts`]: Φ's Hessian parts at one z, the product's share and
+//!   the rotation cross terms, leaving Φ's adjoint for the skeleton
+//!   ([`skeleton_second`] at it, with no κ).
 
 pub mod dynamic;
 pub mod eigenvalue;
@@ -28,20 +32,32 @@ pub mod product;
 pub mod rotation;
 pub mod skeleton_second;
 
-use std::ops::Range;
+use std::ops::{DerefMut, Range};
 
 use contracts::debug_requires;
-use fb_core::error_handling::Status;
+use fb_ci::sigma::{Sigma, SigmaSpans};
+use fb_ci::strings::DeviceStringSet;
+use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, le};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
+};
 
-/// Σ_(AB|C) λ^C·D_AB g_cas over the coordinates C of `run`, added onto
+use crate::nevpt2::adjoint::{Functional, read};
+use crate::nevpt2::hessian::{rotation_scratch, rotation_terms};
+use crate::nevpt2::hessian_product::{phi_tangent, phi_tangent_scratch};
+use crate::nevpt2::zc;
+use crate::{OP_N, OP_T};
+
+/// Σ_(AB|C) λ^C·D_AB g over the coordinates C of `run`, added onto
 /// `into`, `n³` at `(A n + B) n + C` (`docs/nevpt2_cubic.md`, "The 2n+1
-/// form", "One root, assembled"'s `multiplier_z`). `z_terms` writes
-/// coordinate C's λ^C·D_AB g_cas into `block`, `n²` at `A n + B`: the
-/// Hessian's Z terms at λ^C
+/// form", "One root, assembled"'s `multiplier_z` and `multiplier_zc`).
+/// `z_terms` writes coordinate C's λ^C·D_AB g into `block`, `n²` at
+/// `A n + B`: for g_cas the Hessian's Z terms at λ^C
 /// ([`sa_terms::Tenants::z_terms`](crate::sa_terms::Tenants::z_terms), the
 /// operator built at λ^C), run at eq. koo3's λ̂^C = (Z^C + [κ_oo^C, Z],
-/// z^C) for the term along (κ_nr, c).
+/// z^C) for the term along (κ_nr, c); for f, [`phi_parts`] at z^c,C,
+/// whose skeleton [`skeleton_second`] adds at Φ's adjoint.
 ///
 /// ```
 /// use fb_mcscf::nevpt2::cubic::multiplier_z;
@@ -84,6 +100,225 @@ where
                 into[(c * n + a) * n + b] += v;
                 into[(a * n + c) * n + b] += v;
             }
+        }
+    }
+    Ok(())
+}
+
+/// The `(device, host end, host work)` doubles [`phi_parts`] takes over
+/// `n` coordinates at `f`'s shape over the sigma `sigma` lays out: the
+/// largest of [`zc::adjoint_scratch`]'s at one root,
+/// [`phi_tangent_scratch`]'s and [`rotation_scratch`]'s, and the product's
+/// `n²` pairing and c·y^c.
+///
+/// ```
+/// use fb_ci::sigma::SigmaSpans;
+/// use fb_ci::strings::StringSet;
+/// use fb_core_gpu::budget::Layout;
+/// use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mcscf::nevpt2::cubic::phi_parts_scratch;
+/// use fb_mcscf::nevpt2::hessian_product::phi_tangent_scratch;
+/// use fb_mcscf::nevpt2::integrals::Counts;
+///
+/// let set = StringSet::new(4, 2).unwrap();
+/// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
+/// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
+/// let (device, host, work) = phi_parts_scratch(&f, &sigma, 3);
+/// let phi = phi_tangent_scratch(&f, &sigma);
+/// assert!(device >= phi.0 && host >= phi.1 && work >= phi.2);
+/// ```
+#[must_use]
+pub fn phi_parts_scratch(f: &Functional, sigma: &SigmaSpans, n: usize) -> (usize, usize, usize) {
+    let adjoint = zc::adjoint_scratch(f, 1, sigma);
+    let tangent = phi_tangent_scratch(f, sigma);
+    let rotation = rotation_scratch(f, n);
+    (
+        adjoint.0.max(tangent.0).max(rotation.0).max(n * n + 1),
+        adjoint.1.max(tangent.1).max(rotation.1).max(n * n),
+        adjoint.2.max(tangent.2),
+    )
+}
+
+/// Φ's Hessian parts at the inactive multipliers `z` (`n_mo²` on gpu0)
+/// over the n coordinates into `block`, `n²` at `A n + B`
+/// (`docs/nevpt2_cubic.md`, "The 2n+1 form"'s ⟨z^c,C, D_AB f⟩;
+/// `docs/nevpt2_hessian.md`, "The Hessian-vector product", "The rotation
+/// cross terms and the κ_oo rows"): the product's Φ share ⟨t_A, H_Φ t_B⟩,
+/// [`phi_tangent`] along each t_B paired with t_A's Ḃ and ċ, less the
+/// sphere's (ċ_A·ċ_B)(c·y^c) of the Rayleigh-normalized functional (the
+/// Hessian's product's "The product on the sphere"), and τκ and κκ
+/// by [`rotation_terms`] at Φ's adjoint. Φ's adjoint at z, [`zc::adjoint`]
+/// at one root of weight 1 and nothing else, is left in `adjoint` (h̄^Φ,
+/// Λ^Φ, y^c, 𝒲) for the skeleton, ⟨I^AB, a^Φ⟩, which this leaves to
+/// [`skeleton_second`] there with no κ. The κ_oo rows' z share is not Φ's
+/// and is not added (eq. koo3 carries it). The point is `(h_mo, b_mo)`
+/// and the root `vector`; `tangents` are the coordinates' ḣ, Ḃ, ċ (off
+/// the root), κ (the total) and κ_nr, stacked a coordinate each as
+/// the Hessian's product takes them; `product` holds Λ̇ and ẏ along every
+/// t_B, written here. All on gpu0, on `gpu`'s stream; `scratch`, the host
+/// end and `work` hold [`phi_parts_scratch`]'s.
+///
+/// # Errors
+/// `InvalidConfig` for an extent past the BLAS's 32-bit dispatch, before
+/// anything is enqueued; [`zc::adjoint`]'s, [`rotation_terms`]',
+/// [`phi_tangent`]'s, a zero's, a gemm's or a read's.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[debug_requires(eq!(f.frozen, 0), "the product is all-electron")]
+#[debug_requires(
+    eq!(point.0.len(), f.n_mo() * f.n_mo())
+        && eq!(z.len(), point.0.len())
+        && eq!(point.1.len(), f.counts.aux * point.0.len()),
+    "h and z are n_mo² and B n_aux n_mo²"
+)]
+#[debug_requires(
+    eq!(tangents.0.len(), block.len().isqrt() * point.0.len())
+        && eq!(tangents.1.len(), block.len().isqrt() * point.1.len())
+        && eq!(tangents.2.len(), block.len().isqrt() * vector.len())
+        && eq!(tangents.3.len(), tangents.0.len())
+        && eq!(tangents.4.len(), tangents.0.len()),
+    "a tangent a coordinate, block n²"
+)]
+#[debug_requires(
+    eq!(product.0.len(), tangents.1.len()) && eq!(product.1.len(), tangents.2.len()),
+    "Λ̇ and ẏ a coordinate each"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "zc::adjoint's, the tangents, the adjoint, the product and the block"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the five tangents and the adjoint's four, spelled out once"
+)]
+#[track_caller]
+pub fn phi_parts<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    f: &Functional,
+    point: (Part<'_, f64>, Part<'_, f64>),
+    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
+    vector: Part<'_, f64>,
+    z: Part<'_, f64>,
+    tangents: (
+        Part<'_, f64>,
+        Part<'_, f64>,
+        Part<'_, f64>,
+        Part<'_, f64>,
+        Part<'_, f64>,
+    ),
+    (h_bar, lambda, y, w_act): (
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+        &mut impl DeviceSliceMut<f64>,
+    ),
+    product: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (host, work): (&mut Option<H>, &mut [f64]),
+    scratch: &mut impl DeviceSliceMut<f64>,
+    block: &mut [f64],
+) -> Status {
+    let n = block.len().isqrt();
+    let (bq, dim) = (point.1.len(), vector.len());
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 cubic Φ parts: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (ni, bi, di) = (
+        blas("n", n)?,
+        blas("n_aux n_mo²", bq)?,
+        blas("the CI space", dim)?,
+    );
+    let (h_dot, b_dot, c_dot, kappa, kappa_nr) = tangents;
+    let (m2, ml, yl) = (h_bar.len(), lambda.len(), y.len());
+    gpu.stream().zero(&mut part_mut(h_bar, 0, m2))?;
+    gpu.stream().zero(&mut part_mut(lambda, 0, ml))?;
+    gpu.stream().zero(&mut part_mut(y, 0, yl))?;
+    zc::adjoint(
+        gpu,
+        f,
+        point,
+        (&mut *sigma, strings),
+        (&[1.0], vector),
+        z,
+        (&mut *h_bar, &mut *lambda, &mut *y, &mut *w_act),
+        (&mut *host, &mut *work),
+        &mut *scratch,
+    )?;
+    let rotation = rotation_terms(
+        gpu,
+        f,
+        point,
+        (part(&*h_bar, 0, m2), part(&*lambda, 0, ml)),
+        (h_dot, b_dot, kappa, kappa_nr),
+        &mut *host,
+        &mut *scratch,
+    )?;
+    let (lambda_dot, y_dot) = product;
+    let (ll, yl) = (lambda_dot.len(), y_dot.len());
+    gpu.stream().zero(&mut part_mut(lambda_dot, 0, ll))?;
+    gpu.stream().zero(&mut part_mut(y_dot, 0, yl))?;
+    phi_tangent(
+        gpu,
+        f,
+        point,
+        (sigma, strings),
+        vector,
+        z,
+        (b_dot, c_dot),
+        (&mut *lambda_dot, &mut *y_dot),
+        (&mut *host, work),
+        &mut *scratch,
+    )?;
+    // ⟨t_A, H_Φ t_B⟩ = Ḃ_A·Λ̇_B + ċ_A·(ẏ_B − ċ_B (c·y^c)), the sphere's
+    // term the Rayleigh normalization's, column-major at A + n B.
+    let (mut gram, mut rest) = split_at_mut(scratch, n * n);
+    let (mut cy, _) = split_at_mut(&mut rest, 1);
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        1,
+        1,
+        di,
+        1.0,
+        &vector,
+        di,
+        &part(&*y, 0, dim),
+        di,
+        0.0,
+        &mut cy,
+        1,
+    )?;
+    let c_y = read(gpu, host, &cy)?[0];
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        ni,
+        ni,
+        bi,
+        1.0,
+        &b_dot,
+        bi,
+        &*lambda_dot,
+        bi,
+        0.0,
+        &mut gram,
+        ni,
+    )?;
+    gpu.gemm(
+        OP_T, OP_N, ni, ni, di, 1.0, &c_dot, di, &*y_dot, di, 1.0, &mut gram, ni,
+    )?;
+    gpu.gemm(
+        OP_T, OP_N, ni, ni, di, -c_y, &c_dot, di, &c_dot, di, 1.0, &mut gram, ni,
+    )?;
+    let gram = read(gpu, host, &gram)?;
+    for a in 0..n {
+        for b in 0..n {
+            let at = a + n * b;
+            block[a * n + b] = gram[at] + rotation.tau[at] + rotation.kappa[at];
         }
     }
     Ok(())
