@@ -80,7 +80,7 @@
 
 use std::f64::consts::LN_2;
 
-use super::{Xc, Xc2, lda, or_zero};
+use super::{Xc, Xc2, XcSpin, XcSpin2, lda, or_zero, unsupported};
 
 // gga_x_b88.c, b88_values.
 const B88_BETA: f64 = 0.0042;
@@ -182,4 +182,15 @@ pub fn exchange_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
             v2sigma2: or_zero(v2sigma2),
         },
     )
+}
+
+/// [`exchange`], spin-polarised, at a point [`super::Functional::eval_spin`]
+/// has emptied the channels of.
+pub(crate) fn exchange_spin(_rho: [f64; 2], _sigma: [f64; 3]) -> XcSpin {
+    unsupported("spin-polarised Becke 88 exchange")
+}
+
+/// [`exchange_spin`] and its second partials.
+pub(crate) fn exchange_spin_d2(_rho: [f64; 2], _sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
+    unsupported("spin-polarised Becke 88 exchange's second partials")
 }

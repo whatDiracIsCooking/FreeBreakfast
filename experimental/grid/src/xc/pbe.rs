@@ -115,7 +115,7 @@
 
 use std::f64::consts::{LN_2, PI};
 
-use super::{Xc, Xc2, lda, or_zero};
+use super::{Xc, Xc2, XcSpin, XcSpin2, lda, or_zero, unsupported};
 
 // gga_x_pbe.c, PBE's own parameters.
 const PBE_KAPPA: f64 = 0.8040;
@@ -362,4 +362,26 @@ pub fn correlation_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
             v2sigma2: or_zero(v2sigma2),
         },
     )
+}
+
+/// [`exchange`], spin-polarised, at a point [`super::Functional::eval_spin`]
+/// has emptied the channels of.
+pub(crate) fn exchange_spin(_rho: [f64; 2], _sigma: [f64; 3]) -> XcSpin {
+    unsupported("spin-polarised PBE exchange")
+}
+
+/// [`exchange_spin`] and its second partials.
+pub(crate) fn exchange_spin_d2(_rho: [f64; 2], _sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
+    unsupported("spin-polarised PBE exchange's second partials")
+}
+
+/// [`correlation`], spin-polarised, at a point [`super::Functional::eval_spin`]
+/// has emptied the channels of.
+pub(crate) fn correlation_spin(_rho: [f64; 2], _sigma: [f64; 3]) -> XcSpin {
+    unsupported("spin-polarised PBE correlation")
+}
+
+/// [`correlation_spin`] and its second partials.
+pub(crate) fn correlation_spin_d2(_rho: [f64; 2], _sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
+    unsupported("spin-polarised PBE correlation's second partials")
 }

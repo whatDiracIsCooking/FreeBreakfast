@@ -56,7 +56,7 @@
 
 use std::f64::consts::PI;
 
-use super::{Xc, Xc2, or_zero};
+use super::{Xc, Xc2, XcSpin, XcSpin2, or_zero, unsupported};
 
 // gga_c_lyp.c, lyp_values.
 const LYP_A: f64 = 0.04918;
@@ -121,4 +121,15 @@ pub fn correlation_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
         second.v2rho2 += or_zero(sigma * (w * r3 / 3.0 * ((8.0 - delta) * slope + dslope)));
     }
     (correlation(rho, sigma), second)
+}
+
+/// [`correlation`], spin-polarised, at a point [`super::Functional::eval_spin`]
+/// has emptied the channels of.
+pub(crate) fn correlation_spin(_rho: [f64; 2], _sigma: [f64; 3]) -> XcSpin {
+    unsupported("spin-polarised LYP correlation")
+}
+
+/// [`correlation_spin`] and its second partials.
+pub(crate) fn correlation_spin_d2(_rho: [f64; 2], _sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
+    unsupported("spin-polarised LYP correlation's second partials")
 }

@@ -1,5 +1,6 @@
-//! The local-density functionals, unpolarised: each a function of `ρ` alone,
-//! so `vsigma`, `v2rhosigma` and `v2sigma2` are 0. Each returns zeros at
+//! The local-density functionals, unpolarised, each a function of `ρ` alone,
+//! and spin-polarised ("Two spin densities", below), of `ρ_a` and `ρ_b`: so
+//! `vsigma`, `v2rhosigma` and `v2sigma2` are 0. Each returns zeros at
 //! `ρ <= 0` ([`crate::xc`]).
 //!
 //! Correlation is written in the Wigner-Seitz radius
@@ -73,10 +74,45 @@
 //! `A = 0.0310907`, the digits PBE correlation (`gga_c_pbe.c`) builds on;
 //! [`pw92_mod`](crate::xc::lda::pw92_mod) is it, and `pw92_eps` (crate-visible) its `ε` and
 //! `ρ`-derivative at either `A`.
+//!
+//! # Two spin densities
+//!
+//! **Slater exchange** is its closed-shell form at `2ρ_a` and `2ρ_b`
+//! ([`crate::xc`], the spin scaling).
+//!
+//! **Correlation** is `e = ρ ε(r_s, ζ)` in `ρ = ρ_a + ρ_b` and
+//! `ζ = (ρ_a − ρ_b)/ρ`, interpolated between fits in `r_s` by
+//!
+//! `f(ζ) = [ (1 + ζ)^{4/3} + (1 − ζ)^{4/3} − 2 ] / (2^{4/3} − 2)`,
+//! `f(0) = 0`, `f(1) = 1`. With `ε_P` the paramagnetic fit (the closed-shell
+//! `ε` above), `ε_F` the ferromagnetic one and `α` the spin stiffness's, each
+//! of its functional's form with parameters of its own,
+//!
+//! - VWN5: `ε = ε_P + f (1 − ζ⁴) α/f''(0) + f ζ⁴ (ε_F − ε_P)`, with
+//!   `f''(0) = 4 / (9 (2^{1/3} − 1))`;
+//! - PW92 the same, `α = −G(r_s; A, α₁, β)` of the third column, with
+//!   `f''(0)` rounded to 1.709921 in `LDA_C_PW` and exact in `LDA_C_PW_MOD`;
+//! - VWN_RPA: `ε = ε_P + f (ε_F − ε_P)`, no stiffness.
+//!
+//! Since `ρ∂ζ/∂ρ_a = 1 − ζ` and `ρ∂ζ/∂ρ_b = −(1 + ζ)`,
+//!
+//! `vrho_a = ε + ρ∂ε/∂ρ + (1 − ζ) ∂ε/∂ζ`,
+//! `vrho_b = ε + ρ∂ε/∂ρ − (1 + ζ) ∂ε/∂ζ`,
+//!
+//! `ρ∂ε/∂ρ = −(r_s/3) ∂ε/∂r_s` at fixed `ζ`, and `∂ε/∂ζ` from
+//! `f' = (4/3) [ (1 + ζ)^{1/3} − (1 − ζ)^{1/3} ] / (2^{4/3} − 2)`,
+//! `(f ζ⁴)' = 4ζ³ f + ζ⁴ f'` and `(f (1 − ζ⁴))' = f' (1 − ζ⁴) − 4ζ³ f`.
+//! `1 ± ζ` are taken as `2ρ_a/ρ` and `2ρ_b/ρ`, so a small channel's keeps its
+//! digits, and `1 − ζ⁴ = (1 + ζ)(1 − ζ)(1 + ζ²)`. At `ζ = ±1` every term is
+//! finite, `f'` included, and is the limit. At `ρ_a = ρ_b`, `f = f' = 0` and
+//! `ζ = 0` exactly, so what is left is the closed-shell form.
+//!
+//! PBE correlation is built on the modified PW92's `ε` and its partials in
+//! `ln ρ` and `ζ`: `pw92_mod_spin_eps` (crate-visible) of a `Polarization`.
 
 use std::f64::consts::PI;
 
-use super::{Xc, Xc2};
+use super::{Xc, Xc2, XcSpin, XcSpin2, occupied, spin_scaled, unsupported};
 
 /// The Wigner-Seitz radius of a density, `(3 / (4π ρ))^{1/3}`.
 fn wigner_seitz(rho: f64) -> f64 {
@@ -161,12 +197,18 @@ pub fn vwn_rpa_d2(rho: f64) -> (Xc, Xc2) {
 }
 
 /// VWN's form at one fit's `(b, c, x₀)`; zeros at `rho <= 0`.
-fn vwn_at(rho: f64, [b, c, x0]: [f64; 3]) -> Xc {
+fn vwn_at(rho: f64, fit: [f64; 3]) -> Xc {
     if rho <= 0.0 {
         return Xc::default();
     }
-    let a = VWN_A;
     let rs = wigner_seitz(rho);
+    let (eps, deps_drs) = vwn_rs(rs, VWN_A, fit);
+    from_rs(rho, eps, deps_drs, rs)
+}
+
+/// VWN's form at `r_s`, its `ε` and `dε/dr_s`, at one fit's `A` and
+/// `(b, c, x₀)`.
+fn vwn_rs(rs: f64, a: f64, [b, c, x0]: [f64; 3]) -> (f64, f64) {
     let x = rs.sqrt();
     let big_x = x * x + b * x + c;
     let big_x0 = x0 * x0 + b * x0 + c;
@@ -183,7 +225,7 @@ fn vwn_at(rho: f64, [b, c, x0]: [f64; 3]) -> Xc {
             - t / big_x
             - 4.0 * b / s
             - k * (2.0 / (x - x0) - t / big_x - 4.0 * (b + 2.0 * x0) / s));
-    from_rs(rho, eps, deps_dx / (2.0 * x), rs)
+    (eps, deps_dx / (2.0 * x))
 }
 
 /// [`vwn_at`] and its second partial; zeros at `rho <= 0`.
@@ -212,9 +254,27 @@ pub(crate) const PW_MOD_A: f64 = 0.0310907;
 const PW_ALPHA1: f64 = 0.21370;
 const PW_BETA: [f64; 4] = [7.5957, 3.5876, 1.6382, 0.49294];
 
-/// PW92's paramagnetic `ε_c(r_s)` and `dε_c/dr_s` at the fit's `A` (`pw_a`).
-fn pw92_rs(rs: f64, pw_a: f64) -> (f64, f64) {
-    let [b1, b2, b3, b4] = PW_BETA;
+/// One column of PW92's `G(r_s; A, α₁, β₁..β₄)`.
+#[derive(Clone, Copy)]
+struct PwFit {
+    a: f64,
+    alpha1: f64,
+    beta: [f64; 4],
+}
+
+/// The paramagnetic column at its `A`.
+const fn pw_paramagnetic(a: f64) -> PwFit {
+    PwFit {
+        a,
+        alpha1: PW_ALPHA1,
+        beta: PW_BETA,
+    }
+}
+
+/// PW92's `G(r_s)` and `dG/dr_s` of one column.
+fn pw92_rs(rs: f64, fit: PwFit) -> (f64, f64) {
+    let pw_a = fit.a;
+    let [b1, b2, b3, b4] = fit.beta;
     let r12 = rs.sqrt();
     let d = 2.0 * pw_a * (b1 * r12 + b2 * rs + b3 * rs * r12 + b4 * rs * rs);
     let dd = 2.0 * pw_a * (b1 / (2.0 * r12) + b2 + 1.5 * b3 * r12 + 2.0 * b4 * rs);
@@ -222,9 +282,9 @@ fn pw92_rs(rs: f64, pw_a: f64) -> (f64, f64) {
     // (D ≈ 3e3) the two differ by libxc's rounding, 1.5e-13 relative, and
     // PBE correlation, built on this ε, meets libxc's PBE the closer.
     let log = (1.0 + 1.0 / d).ln();
-    let pre = 1.0 + PW_ALPHA1 * rs;
+    let pre = 1.0 + fit.alpha1 * rs;
     let eps = -2.0 * pw_a * pre * log;
-    let deps = -2.0 * pw_a * PW_ALPHA1 * log + 2.0 * pw_a * pre * (dd / d) / (d + 1.0);
+    let deps = -2.0 * pw_a * fit.alpha1 * log + 2.0 * pw_a * pre * (dd / d) / (d + 1.0);
     (eps, deps)
 }
 
@@ -256,7 +316,7 @@ fn pw92_rs_d2(rs: f64, pw_a: f64) -> (f64, f64) {
 /// fit's `A` (`pw_a`, `PW_MOD_A` for the pieces PBE correlation is built on).
 pub(crate) fn pw92_eps(rho: f64, pw_a: f64) -> (f64, f64) {
     let rs = wigner_seitz(rho);
-    let (eps, deps_drs) = pw92_rs(rs, pw_a);
+    let (eps, deps_drs) = pw92_rs(rs, pw_paramagnetic(pw_a));
     (eps, -rs / 3.0 * (deps_drs / rho))
 }
 
@@ -305,4 +365,218 @@ fn pw92_at(rho: f64, pw_a: f64) -> Xc {
         vrho: eps + rho * deps_drho,
         vsigma: 0.0,
     }
+}
+
+/// A point's two spin densities as `ρ` and `ζ`.
+#[derive(Clone, Copy)]
+pub(crate) struct Polarization {
+    /// `ρ_a + ρ_b`.
+    pub(crate) rho: f64,
+    /// `ζ = (ρ_a − ρ_b)/ρ`.
+    pub(crate) zeta: f64,
+    /// `1 + ζ = 2ρ_a/ρ`.
+    pub(crate) up: f64,
+    /// `1 − ζ = 2ρ_b/ρ`.
+    pub(crate) down: f64,
+}
+
+impl Polarization {
+    /// Of densities at or above 0, not both 0.
+    pub(crate) fn new([a, b]: [f64; 2]) -> Self {
+        let rho = a + b;
+        Polarization {
+            rho,
+            zeta: (a - b) / rho,
+            up: 2.0 * (a / rho),
+            down: 2.0 * (b / rho),
+        }
+    }
+}
+
+/// A correlation energy per particle `ε(ρ, ζ)` and its first partials, in the
+/// variables the chain rule takes ([`Polarization`]):
+/// `ρ∂/∂ρ_a = ρ∂/∂ρ + (1 − ζ) ∂/∂ζ`, `ρ∂/∂ρ_b = ρ∂/∂ρ − (1 + ζ) ∂/∂ζ`.
+#[derive(Clone, Copy)]
+pub(crate) struct SpinEps {
+    /// `ε`.
+    pub(crate) eps: f64,
+    /// `ρ ∂ε/∂ρ` at fixed `ζ`.
+    pub(crate) rho_drho: f64,
+    /// `∂ε/∂ζ` at fixed `ρ`.
+    pub(crate) dzeta: f64,
+}
+
+impl SpinEps {
+    /// `e = ρ ε` and its partials.
+    fn xc(self, p: Polarization) -> XcSpin {
+        let common = self.eps + self.rho_drho;
+        XcSpin {
+            e: p.rho * self.eps,
+            vrho: [common + p.down * self.dzeta, common - p.up * self.dzeta],
+            vsigma: [0.0; 3],
+        }
+    }
+}
+
+/// `f(ζ)` and `f'(ζ)`.
+fn f_zeta(p: Polarization) -> (f64, f64) {
+    let (up, down) = (p.up.cbrt(), p.down.cbrt());
+    let norm = 2.0 * 2f64.cbrt() - 2.0;
+    (
+        (p.up * up + p.down * down - 2.0) / norm,
+        4.0 / 3.0 * (up - down) / norm,
+    )
+}
+
+/// `ε_P + w_F (ε_F − ε_P) + w_α α`, of the fits' `(ε, dε/dr_s)` and the
+/// weights' `(w, dw/dζ)`.
+fn interpolated(
+    rs: f64,
+    para: (f64, f64),
+    ferro: ((f64, f64), (f64, f64)),
+    stiff: ((f64, f64), (f64, f64)),
+) -> SpinEps {
+    let ((wf, dwf), (ef, def)) = ferro;
+    let ((wa, dwa), (ea, dea)) = stiff;
+    let deps_drs = para.1 + wf * (def - para.1) + wa * dea;
+    SpinEps {
+        eps: para.0 + wf * (ef - para.0) + wa * ea,
+        rho_drho: -rs / 3.0 * deps_drs,
+        dzeta: dwf * (ef - para.0) + dwa * ea,
+    }
+}
+
+/// [`interpolated`] with the weights `f ζ⁴` and `f (1 − ζ⁴)/f''(0)`, VWN5's
+/// and PW92's.
+fn stiffness_interpolated(
+    p: Polarization,
+    rs: f64,
+    [para, ferro, alpha]: [(f64, f64); 3],
+    fpp: f64,
+) -> SpinEps {
+    let (f, df) = f_zeta(p);
+    let z3 = p.zeta * p.zeta * p.zeta;
+    let z4 = z3 * p.zeta;
+    let rest = p.up * p.down * (1.0 + p.zeta * p.zeta);
+    let wf = (f * z4, 4.0 * z3 * f + z4 * df);
+    let wa = (f * rest / fpp, (df * rest - 4.0 * z3 * f) / fpp);
+    interpolated(rs, para, (wf, ferro), (wa, alpha))
+}
+
+/// [`slater`], spin-polarised.
+pub(crate) fn slater_spin(rho: [f64; 2]) -> XcSpin {
+    spin_scaled(rho, [0.0; 3], |rho, _| slater(rho))
+}
+
+/// [`slater_spin`] and its second partials.
+pub(crate) fn slater_spin_d2(_rho: [f64; 2]) -> (XcSpin, XcSpin2) {
+    unsupported("spin-polarised Slater exchange's second partials")
+}
+
+/// `f''(0) = 4 / (9 (2^{1/3} − 1))`, lda_c_pw.c's `fz20` of `LDA_C_PW_MOD`.
+const FPP: f64 = 1.709920934161365617563962776245;
+
+// lda_c_pw.c, LDA_C_PW's rounded fz20.
+const PW_FPP: f64 = 1.709921;
+
+// vwn.mpl, the ferromagnetic A of both fits and the stiffness's of VWN5's.
+const VWN_A_FERRO: f64 = 0.01554535;
+const VWN_A_STIFF: f64 = -1.0 / (6.0 * PI * PI);
+
+// lda_c_vwn.c, VWN5's ferromagnetic and stiffness (b, c, x₀).
+const VWN5_FERRO: [f64; 3] = [7.06042, 18.0578, -0.32500];
+const VWN5_STIFF: [f64; 3] = [1.13107, 13.0045, -0.0047584];
+
+// lda_c_vwn_rpa.c, the ferromagnetic (b, c, x₀) of the RPA fit.
+const VWN_RPA_FERRO: [f64; 3] = [20.1231, 101.578, -0.743294];
+
+/// [`vwn5`], spin-polarised.
+pub(crate) fn vwn5_spin(rho: [f64; 2]) -> XcSpin {
+    let p = Polarization::new(rho);
+    let rs = wigner_seitz(p.rho);
+    let fits = [
+        vwn_rs(rs, VWN_A, VWN5_FIT),
+        vwn_rs(rs, VWN_A_FERRO, VWN5_FERRO),
+        vwn_rs(rs, VWN_A_STIFF, VWN5_STIFF),
+    ];
+    stiffness_interpolated(p, rs, fits, FPP).xc(p)
+}
+
+/// [`vwn5_spin`] and its second partials.
+pub(crate) fn vwn5_spin_d2(_rho: [f64; 2]) -> (XcSpin, XcSpin2) {
+    unsupported("spin-polarised VWN5 correlation's second partials")
+}
+
+/// [`vwn_rpa`], spin-polarised.
+pub(crate) fn vwn_rpa_spin(rho: [f64; 2]) -> XcSpin {
+    let p = Polarization::new(rho);
+    let rs = wigner_seitz(p.rho);
+    let para = vwn_rs(rs, VWN_A, VWN_RPA_FIT);
+    let ferro = vwn_rs(rs, VWN_A_FERRO, VWN_RPA_FERRO);
+    let none = ((0.0, 0.0), (0.0, 0.0));
+    interpolated(rs, para, (f_zeta(p), ferro), none).xc(p)
+}
+
+/// [`vwn_rpa_spin`] and its second partials.
+pub(crate) fn vwn_rpa_spin_d2(_rho: [f64; 2]) -> (XcSpin, XcSpin2) {
+    unsupported("spin-polarised VWN_RPA correlation's second partials")
+}
+
+/// lda_c_pw.c's three columns (paramagnetic, ferromagnetic, stiffness) at
+/// their `A`, the one parameter `LDA_C_PW` and `LDA_C_PW_MOD` differ in
+/// beside `f''(0)`.
+const fn pw_fits([para, ferro, stiff]: [f64; 3]) -> [PwFit; 3] {
+    [
+        pw_paramagnetic(para),
+        PwFit {
+            a: ferro,
+            alpha1: 0.20548,
+            beta: [14.1189, 6.1977, 3.3662, 0.62517],
+        },
+        PwFit {
+            a: stiff,
+            alpha1: 0.11125,
+            beta: [10.357, 3.6231, 0.88026, 0.49671],
+        },
+    ]
+}
+
+const PW_FITS: [PwFit; 3] = pw_fits([PW_A, 0.015545, 0.016887]);
+const PW_MOD_FITS: [PwFit; 3] = pw_fits([PW_MOD_A, 0.01554535, 0.0168869]);
+
+/// PW92's `ε(ρ, ζ)` at its fits and `f''(0)`.
+fn pw92_spin_eps(p: Polarization, fits: [PwFit; 3], fpp: f64) -> SpinEps {
+    let rs = wigner_seitz(p.rho);
+    let [para, ferro, stiff] = fits.map(|fit| pw92_rs(rs, fit));
+    // α = −G.
+    stiffness_interpolated(p, rs, [para, ferro, (-stiff.0, -stiff.1)], fpp)
+}
+
+/// The modified PW92's `ε_c(ρ, ζ)` with its partials, the pieces
+/// spin-polarised PBE correlation is built on; at `ζ = 0` `pw92_eps`'s at
+/// `PW_MOD_A`.
+pub(crate) fn pw92_mod_spin_eps(p: Polarization) -> SpinEps {
+    pw92_spin_eps(p, PW_MOD_FITS, FPP)
+}
+
+/// [`pw92`], spin-polarised.
+pub(crate) fn pw92_spin(rho: [f64; 2]) -> XcSpin {
+    let p = Polarization::new(rho);
+    pw92_spin_eps(p, PW_FITS, PW_FPP).xc(p)
+}
+
+/// [`pw92_spin`] and its second partials.
+pub(crate) fn pw92_spin_d2(_rho: [f64; 2]) -> (XcSpin, XcSpin2) {
+    unsupported("spin-polarised PW92 correlation's second partials")
+}
+
+/// [`pw92_mod`], spin-polarised, the LDA that spin-polarised PBE correlation
+/// reduces to at `σ = 0`. A channel at or below 0 is empty; zeros when both
+/// are.
+pub fn pw92_mod_spin(rho: [f64; 2]) -> XcSpin {
+    let Some((rho, _)) = occupied(rho, [0.0; 3]) else {
+        return XcSpin::default();
+    };
+    let p = Polarization::new(rho);
+    pw92_mod_spin_eps(p).xc(p)
 }
