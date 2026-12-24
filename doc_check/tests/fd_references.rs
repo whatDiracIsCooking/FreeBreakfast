@@ -542,6 +542,12 @@ const EXEMPT: &[(&str, &str, &str)] = &[
          displaced (#4877, #5136, #5147)",
     ),
     (
+        "mcscf/gpu/tests/device/nevpt2_pc_hvp_turning_device.rs",
+        "the_kept_spans_rotation_is_symmetric_and_the_second_difference_along_turning_lines",
+        "the class energies at ten points of a seeded line on one root of a CAS(4,4) golden, \
+         under a second; a parameter difference at one point, nothing displaced (#5172)",
+    ),
+    (
         "mcscf/gpu/tests/device/nevpt2_qd_uniform_adjoint_device.rs",
         "uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_the_roots",
         "the uniform E[W] at eight points of (h, B, c) on three three-root goldens, \

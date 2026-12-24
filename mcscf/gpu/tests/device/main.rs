@@ -183,6 +183,7 @@ mod nevpt2_pc_held_pool_device;
 mod nevpt2_pc_hessian_product_chunks_device;
 mod nevpt2_pc_hessian_product_device;
 mod nevpt2_pc_hvp_device;
+mod nevpt2_pc_hvp_turning_device;
 mod nevpt2_pc_hvp_walk_device;
 mod nevpt2_pc_lift_device;
 mod nevpt2_pc_qd_degenerate_weight_slot_device;
