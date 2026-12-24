@@ -30,10 +30,28 @@ COUNTS = {
     "h2_631g_cas00": (0, 1, 0, 3, 0),
     "lih_h2_far": (0, 2, 2, 11, 2),
 }
+COUNTS |= {"h4_trapezoid": (0, 1, 2, 5, 2)}
+OF_CURVE = {
+    "h2o_stretch": (1, 2, 4, 6, 4),
+    "lih": (0, 1, 2, 8, 2),
+    "h4": (0, 1, 2, 5, 2),
+    "h4_broken": (0, 1, 2, 5, 2),
+    "n2": (2, 2, 6, 0, 6),
+}
+COUNTS |= {case: OF_CURVE[c] for c, xs in states.CURVES.items() for case in xs.values()}
 SPANS = ("heh2_sto3g_cas22", "h2_str_631gss_cas22")
 
-load = functools.cache(states.load)
-space = functools.cache(lambda name: states.space(load(name)))
+load = functools.lru_cache(maxsize=4)(states.load)
+
+
+@functools.cache
+def spaces(*counts):
+    return sp.Space(*counts)
+
+
+def space(name):
+    state = load(name)
+    return spaces(state["nc"], state["na"], state["nv"], state["nelec"])
 
 
 def active_problem(state: dict) -> tuple:
@@ -105,6 +123,33 @@ def test_same_determinant(name):
         assert numpy.array_equal(state[key], closed[key]), key
     ours = space(name).embed(state["ci"])
     assert numpy.array_equal(ours, space("h2o_631g_cas00").embed(closed["ci"]))
+
+
+def reflected_ci(state: dict) -> numpy.ndarray:
+    """An H4 case's CI vector over the active orbitals that the reflection
+    exchanging the two H2 keeps, the odd one first (the square's own point
+    group has its axes elsewhere)."""
+    mo, a = state["mo"], slice(state["nc"], state["nc"] + 2)
+    # Every AO is an s function: the reflection exchanges the two halves.
+    r = numpy.linalg.inv(mo)[a] @ numpy.roll(mo, len(mo) // 2, axis=0)[:, a]
+    parity, u = numpy.linalg.eigh(0.5 * (r + r.T))
+    assert abs(parity - [-1, 1]).max() <= 1e-8
+    return addons.transform_ci(state["ci"], state["nelec"], u)
+
+
+def test_two_h4_solutions():
+    """The symmetric CAS(2,2) is two closed shells over the reflection's
+    orbitals at every ratio, equal at the square: one state all along. The
+    broken one is lower but at the square; FCI is the same: 1e-9."""
+    for ratio in states.CURVES["h4"]:
+        symmetric = load(states.CURVES["h4"][ratio])
+        broken = load(states.CURVES["h4_broken"][ratio])
+        assert abs(symmetric["e_fci"] - broken["e_fci"]) <= 1e-9
+        assert (broken["e_ref"] < symmetric["e_ref"]) == (ratio < 1.0)
+        ci = reflected_ci(symmetric)
+        assert max(abs(ci[0, 1]), abs(ci[1, 0])) <= 1e-7
+        assert ci[0, 0] * ci[1, 1] < 0
+    assert abs(ci[0, 0] + ci[1, 1]) <= 1e-7
 
 
 def singlets(m: int, n: int) -> int:

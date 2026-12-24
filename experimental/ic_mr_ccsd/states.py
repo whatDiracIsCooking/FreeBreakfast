@@ -52,7 +52,7 @@ import sys
 import time
 
 import numpy
-from pyscf import fci, mcscf
+from pyscf import fci, gto
 from scipy import linalg
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -86,15 +86,20 @@ def tree(source: str, nfrozen: int) -> dict:
 
 
 def molecule(
-    atoms, basis, cas, *, nfrozen=0, unit="Bohr", aux=UNIVERSAL, start=None
+    atoms, basis, cas, *, nfrozen=0, unit="Bohr", aux=UNIVERSAL, start=None, group=None
 ) -> dict:
     """A neutral singlet: `atoms` (symbol, (x, y, z)) in `unit`, `basis` a
     file of data/basis and `aux` one of data/aux_basis, both without their
     .json, and `cas` (electrons, orbitals). (0, 0) is the DF-RHF; any other
     the DF-CASSCF's lowest singlet, started from the RHF's orbitals or, with
-    `start`, from that `molecule` case's, projected onto this geometry (to
-    stay on one solution along a curve). No symmetry is imposed, and a saddle
-    of the orbitals is refused, not descended from."""
+    `start`, from that `molecule` case's, carried over to this geometry (to
+    stay on one solution along a curve), with no SCF of its own. Without
+    `group` no symmetry is imposed, and a saddle of the orbitals is refused,
+    not descended from. With `group`, a point group of PySCF's, the CASSCF
+    keeps the RHF's irreps, the CI vector is the totally symmetric singlet,
+    and only a rotation inside the irreps must not lower the energy."""
+    if start and group:
+        raise ValueError("a start and a point group: the irreps already fix it")
     atoms = [(s, tuple(float(x) for x in r)) for s, r in atoms]
     return {
         "kind": "molecule",
@@ -105,6 +110,7 @@ def molecule(
         "cas": tuple(cas),
         "nfrozen": nfrozen,
         "start": start,
+        "group": group,
     }
 
 
@@ -160,6 +166,91 @@ CASES = {
         "lih_str_631g_cas22", "h2_631g_cas00", (100.0 / BOHR, 0.0, 0.0)
     ),
 }
+
+
+# -------------------------------------------------------------- the curves
+
+# Water's of scf_reference, at its equilibrium.
+WATER = (
+    ("O", (0.0, 0.0, 0.2216)),
+    ("H", (0.0, 1.4309, -0.8867)),
+    ("H", (0.0, -1.4309, -0.8867)),
+)
+
+
+def stretched_water(x: float, start: str | None = None) -> dict:
+    """Water's symmetric stretch at x times the equilibrium O-H: 6-31G, O 1s
+    frozen, CAS(4,4), over the generator's fitting set."""
+    o = numpy.array(WATER[0][1])
+    atoms = [(s, o + x * (numpy.array(r) - o)) for s, r in WATER]
+    return molecule(atoms, "6-31g", (4, 4), nfrozen=1, aux="cc-pVDZ-JKFIT", start=start)
+
+
+def lih(x: float, start: str | None = None) -> dict:
+    """LiH at x angstrom: 6-31G, Li 1s correlated, CAS(2,2)."""
+    atoms = [("Li", (0, 0, 0)), ("H", (0, 0, x))]
+    return molecule(atoms, "6-31g", (2, 2), unit="Angstrom", start=start)
+
+
+def rectangle(ratio: float) -> list:
+    """Two H2 of bond 2 bohr, parallel, 2 / ratio bohr apart."""
+    y = 2.0 / ratio
+    return [("H", r) for r in ((0, 0, 0), (2, 0, 0), (0, y, 0), (2, y, 0))]
+
+
+def h4(ratio: float, start: None = None) -> dict:
+    """The `rectangle`, a square at ratio 1: 6-31G, CAS(2,2) in D2h. Its two
+    active orbitals have different irreps, so the two configurations that
+    are degenerate at the square are the CAS vector's all along. Off the
+    square it is a saddle: see `h4_broken`."""
+    return molecule(rectangle(ratio), "6-31g", (2, 2), start=start, group="D2h")
+
+
+def h4_broken(ratio: float, start: str | None = None) -> dict:
+    """The same with no symmetry: the CASSCF minimum with both active
+    orbitals on one H2, the other H2 a closed shell. The first point starts
+    from a trapezoid."""
+    start = start or "h4_trapezoid"
+    return molecule(rectangle(ratio), "6-31g", (2, 2), start=start)
+
+
+def n2(x: float, start: str | None = None) -> dict:
+    """N2 at x angstrom: STO-3G, both 1s frozen, CAS(6,6)."""
+    atoms = [("N", (0, 0, 0)), ("N", (0, 0, x))]
+    return molecule(atoms, "sto-3g", (6, 6), nfrozen=2, unit="Angstrom", start=start)
+
+
+def curve(prefix: str, row, points, anchor: float | None) -> dict:
+    """The cases `<prefix>_<point>` of `points` in order, added to `CASES`:
+    `row(point, start)`, the point nearest `anchor` from its RHF and each
+    other one started from its neighbour on that side, so the curve follows
+    one solution; without an anchor no point has a start. Point to name."""
+    points = [round(float(x), 4) for x in points]
+    names = {x: f"{prefix}_{x:g}" for x in points}
+    first = None if anchor is None else min(points, key=lambda x: abs(x - anchor))
+    for k, x in enumerate(points):
+        start = None
+        if first is not None and x != first:
+            start = names[points[k + (1 if x < first else -1)]]
+        CASES[names[x]] = row(x, start)
+    return names
+
+
+CASES["h4_trapezoid"] = molecule(
+    [("H", (0, 0, 0)), ("H", (2.6, 0, 0)), ("H", (0, 4, 0)), ("H", (1.6, 4, 0))],
+    "6-31g",
+    (2, 2),
+)
+# Curve to its points' cases.
+CURVES = {
+    "h2o_stretch": curve(
+        "h2o_stretch", stretched_water, numpy.linspace(0.8, 3.0, 11), 1.0
+    ),
+    "lih": curve("lih", lih, numpy.linspace(1.0, 5.0, 11), 2.2),
+    "h4": curve("h4", h4, numpy.linspace(0.5, 1.0, 11), None),
+    "h4_broken": curve("h4_broken", h4_broken, numpy.linspace(0.5, 1.0, 11), 0.5),
+    "n2": curve("n2", n2, numpy.linspace(0.9, 3.0, 11), 1.1),
+}
 # The size-consistency triple.
 FRAGMENTS = {"lih_h2_far": CASES["lih_h2_far"]["parts"]}
 
@@ -174,7 +265,7 @@ def mean_field(name: str, row: dict) -> tuple:
     import caspt2_reference as caspt2
 
     key = f"ic_mr_ccsd/{name}"
-    caspt2.MOLECULES[key] = (row["atoms"], row["unit"], None)
+    caspt2.MOLECULES[key] = (row["atoms"], row["unit"], row["group"])
     caspt2.AUX_SETS.setdefault(row["aux"], f"../aux_basis/{row['aux']}.json")
     return caspt2.scf_of(key, f"{row['basis']}.json", row["aux"])
 
@@ -199,31 +290,51 @@ def all_orbital(mol, mf, mo, ci, cas) -> dict:
     )
 
 
-def casscf(name: str, row: dict, mol, auxbasis, mf) -> tuple:
-    """The lowest singlet's DF-CASSCF orbitals and CI vector, Newton
-    polished to the generator's |g| < 1e-10 at a minimum of the orbitals."""
+def started(name: str, row: dict) -> tuple:
+    """`mean_field`'s three, the RHF unrun and carrying the orbitals of the
+    case `row["start"]`: its AO coefficients (the same atoms in the same
+    basis, elsewhere), orthonormalised symmetrically here."""
     import caspt2_reference as caspt2
+    from casscf_gradient_reference import fitted_scf
+
+    before = CASES[row["start"]]
+    symbols = [s for s, _ in row["atoms"]]
+    same = symbols == [s for s, _ in before["atoms"]]
+    assert same and row["basis"] == before["basis"], f"{name}: another molecule"
+    basis = caspt2.pyscf_basis(f"{row['basis']}.json", set(symbols))
+    auxbasis = caspt2.pyscf_basis(f"../aux_basis/{row['aux']}.json", set(symbols))
+    mol = gto.M(atom=row["atoms"], unit=row["unit"], basis=basis, verbose=0)
+    mo = load(row["start"])["mo"]
+    values, vectors = numpy.linalg.eigh(mo.T @ mol.intor("int1e_ovlp") @ mo)
+    mo = mo @ (vectors / numpy.sqrt(values)) @ vectors.T
+    return mol, auxbasis, fitted_scf(mol, auxbasis, mo)
+
+
+def casscf(name: str, row: dict, mol, auxbasis, mf) -> tuple:
+    """The lowest singlet's DF-CASSCF orbitals and CI vector from mf's
+    orbitals, Newton polished to the generator's |g| < 1e-10 at a minimum of
+    the orbitals (of the symmetric ones, with a point group)."""
+    import caspt2_reference as caspt2
+    from nevpt2_reference import polish_symmetric
 
     nelecas, na = row["cas"]
     mc = caspt2.casscf(mf, na, nelecas, [1.0])
     assert mc.with_df is mf.with_df, f"{name}: two fitting objects"
     mc.fix_spin_(shift=caspt2.SPIN_SHIFT, ss=0)
-    mo = mf.mo_coeff
-    if row["start"]:
-        other = CASES[row["start"]]
-        prev_mol = mean_field(row["start"], other)[0]
-        mo = mcscf.project_init_guess(mc, load(row["start"])["mo"], prev_mol)
-    caspt2.optimize(mc, mc.kernel, mo)
+    caspt2.optimize(mc, mc.kernel, mf.mo_coeff)
     assert mc.converged, f"{name}: mc1step did not converge"
     caspt2.check_aux(name, mc, mol, auxbasis)
-    mo = caspt2.polish(name, mc, mc.mo_coeff, [1.0])
+    if row["group"]:
+        mo = polish_symmetric(name, mc, mc.mo_coeff)
+    else:
+        mo = caspt2.polish(name, mc, mc.mo_coeff, [1.0])
     _, vectors, _ = caspt2.spin_roots(mc, mo, 1)
     ci = numpy.asarray(vectors[0])
     return mo, caspt2.signed(ci.reshape(-1, 1)).reshape(ci.shape)
 
 
 def build_molecule(name: str, row: dict) -> dict:
-    mol, auxbasis, mf = mean_field(name, row)
+    mol, auxbasis, mf = (started if row["start"] else mean_field)(name, row)
     if row["cas"] == (0, 0):
         mo, ci = mf.mo_coeff, numpy.ones((1, 1))
     else:
