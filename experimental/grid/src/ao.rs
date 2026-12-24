@@ -1,5 +1,5 @@
 //! Every spherical AO of a placed basis at a list of points, with its first
-//! to third Cartesian derivatives in r, to the order the caller asks for.
+//! to fourth Cartesian derivatives in r, to the order the caller asks for.
 //!
 //! **The AO** is the tree's, in its order and normalisation, as
 //! `experimental/dlpno/mp2/src/doi.rs`'s `ao_values` builds it: shells in
@@ -28,14 +28,18 @@
 //! R_q = Σ_k (−2 α_k)^q c_k e^{−α_k r²},   R₀ = R,
 //! ∂_i R = R₁ d_i,   ∂_i ∂_j R = R₂ d_i d_j + R₁ δ_ij,
 //! ∂_i ∂_j ∂_k R = R₃ d_i d_j d_k + R₂ (δ_ij d_k + δ_ik d_j + δ_jk d_i),
+//! ∂_i ∂_j ∂_k ∂_l R = R₄ d_i d_j d_k d_l
+//!     + R₃ (δ_ij d_k d_l + δ_ik d_j d_l + δ_il d_j d_k
+//!           + δ_jk d_i d_l + δ_jl d_i d_k + δ_kl d_i d_j)
+//!     + R₂ (δ_ij δ_kl + δ_ik δ_jl + δ_il δ_jk),
 //! ```
 //!
-//! one exponential per primitive serves all four sums.
+//! one exponential per primitive serves all five sums.
 //!
 //! **The harmonic's derivatives** are a polynomial's, term by term: per
 //! axis a the factor `d_a^e` has `∂ = e d_a^{e−1}`, `∂² = e (e − 1)
-//! d_a^{e−2}` and `∂³ = e (e − 1) (e − 2) d_a^{e−3}` (zero where the power
-//! would go negative), so a term's
+//! d_a^{e−2}`, `∂³ = e (e − 1) (e − 2) d_a^{e−3}` and `∂⁴ = e (e − 1)
+//! (e − 2) (e − 3) d_a^{e−4}` (zero where the power would go negative), so a term's
 //! `∂_x ∂_y` is `c (t d_x^{t−1}) (u d_y^{u−1}) d_z^v`, and its `∂_x²` is
 //! `c t (t − 1) d_x^{t−2} d_y^u d_z^v`. Each point builds the three
 //! factors of each power through l once per shell.
@@ -48,18 +52,24 @@
 //! ∂_i ∂_j ∂_k φ = (∂_i ∂_j ∂_k R) S
 //!     + (∂_i ∂_j R) ∂_k S + (∂_i ∂_k R) ∂_j S + (∂_j ∂_k R) ∂_i S
 //!     + R₁ (d_i ∂_j ∂_k S + d_j ∂_i ∂_k S + d_k ∂_i ∂_j S) + R ∂_i ∂_j ∂_k S,
+//! ∂_i ∂_j ∂_k ∂_l φ = (∂_i ∂_j ∂_k ∂_l R) S
+//!     + Σ₄ (∂_i ∂_j ∂_k R) ∂_l S + Σ₆ (∂_i ∂_j R) ∂_k ∂_l S
+//!     + Σ₄ R₁ d_i ∂_j ∂_k ∂_l S + R ∂_i ∂_j ∂_k ∂_l S,
 //! ```
 //!
-//! symmetric in the axes by construction, so six second and ten third
-//! derivatives are stored.
+//! each `Σ` over the ways to split the four axes between the two factors
+//! (4, 6 and 4 of them). Each is symmetric in the axes by construction, so
+//! six second, ten third and fifteen fourth derivatives are stored.
 //!
 //! **The layout.** Component k of AO μ at point p is at `p + n (μ + nao k)`
 //! of an array of `n × nao × components(order)` (`n` the points):
 //! column-major, each component an `n × nao` block whose column μ is AO μ
 //! at every point, as `doi.rs` lays its values out, and the blocks in
-//! PySCF's `eval_ao(deriv=3)` order: value; x, y, z; xx, xy, xz, yy, yz,
-//! zz; xxx, xxy, xxz, xyy, xyz, xzz, yyy, yyz, yzz, zzz ([`components`](crate::ao::components) of them through `order`, the
-//! golden's `derivatives`).
+//! PySCF's `eval_ao(deriv=4)` order: value; x, y, z; xx, xy, xz, yy, yz,
+//! zz; xxx, xxy, xxz, xyy, xyz, xzz, yyy, yyz, yzz, zzz; xxxx,
+//! xxxy, xxxz, xxyy, xxyz, xxzz, xyyy, xyyz, xyzz, xzzz, yyyy, yyyz, yyzz,
+//! yzzz, zzzz ([`components`](crate::ao::components) of them through
+//! `order`, the golden's `derivatives`).
 //! [`Ao::eval_chunk`](crate::ao::Ao::eval_chunk) fills one chunk of points
 //! into a caller's buffer, so a consumer walking a grid chunk by chunk
 //! reuses one; [`Ao::eval`](crate::ao::Ao::eval) is every point at once,
@@ -69,7 +79,7 @@ use fb_basis::{BasisSet, SolidHarmonics};
 use rayon::prelude::*;
 
 /// The highest derivative order evaluated.
-pub const MAX_ORDER: usize = 3;
+pub const MAX_ORDER: usize = 4;
 
 /// The second derivatives' axis pairs, in the stored order: xx, xy, xz, yy,
 /// yz, zz.
@@ -90,24 +100,54 @@ pub const TRIPLES: [(usize, usize, usize); 10] = [
     (2, 2, 2),
 ];
 
+/// The fourth derivatives' axis quadruples, in the stored order: xxxx,
+/// xxxy, xxxz, xxyy, xxyz, xxzz, xyyy, xyyz, xyzz, xzzz, yyyy, yyyz, yyzz,
+/// yzzz, zzzz.
+pub const QUADRUPLES: [(usize, usize, usize, usize); 15] = [
+    (0, 0, 0, 0),
+    (0, 0, 0, 1),
+    (0, 0, 0, 2),
+    (0, 0, 1, 1),
+    (0, 0, 1, 2),
+    (0, 0, 2, 2),
+    (0, 1, 1, 1),
+    (0, 1, 1, 2),
+    (0, 1, 2, 2),
+    (0, 2, 2, 2),
+    (1, 1, 1, 1),
+    (1, 1, 1, 2),
+    (1, 1, 2, 2),
+    (1, 2, 2, 2),
+    (2, 2, 2, 2),
+];
+
 /// Where [`PAIRS`] holds the axes `i <= j`.
 const fn pair(i: usize, j: usize) -> usize {
     i * (5 - i) / 2 + j
 }
 
+/// Where [`TRIPLES`] holds the axes `i <= j <= k`: of the triples with
+/// fewer axes off x there are `off (off + 1) / 2`, and those with `off` are
+/// ordered by their count of z.
+const fn triple(i: usize, j: usize, k: usize) -> usize {
+    let off = (i > 0) as usize + (j > 0) as usize + (k > 0) as usize;
+    let z = (i > 1) as usize + (j > 1) as usize + (k > 1) as usize;
+    off * (off + 1) / 2 + z
+}
+
 /// The points one parallel task of [`Ao::eval`] evaluates.
 const CHUNK: usize = 128;
 
-/// The components through derivative `order`: 1, 4, 10 or 20 (value,
-/// then 3 first, 6 second and 10 third derivatives).
+/// The components through derivative `order`: 1, 4, 10, 20 or 35
+/// (value, then 3 first, 6 second, 10 third and 15 fourth derivatives).
 ///
 /// # Panics
 ///
 /// If `order` is past [`MAX_ORDER`].
 #[must_use]
 pub const fn components(order: usize) -> usize {
-    assert!(order <= MAX_ORDER, "the AO derivative order is 0 to 3");
-    [1, 4, 10, 20][order]
+    assert!(order <= MAX_ORDER, "the AO derivative order is 0 to 4");
+    [1, 4, 10, 20, 35][order]
 }
 
 /// A placed basis's AOs, ready to evaluate at points: the basis and the
@@ -206,13 +246,14 @@ impl<'b> Ao<'b> {
             let l = h.l();
             let first = self.basis.ao_offset_sphe(s) as usize;
             let c = shell.center();
-            // factors[e][a] = d_a^e and its first three derivatives:
-            // [d_a^e, e d_a^(e-1), e (e-1) d_a^(e-2), e (e-1) (e-2) d_a^(e-3)].
-            let mut factors = vec![[[0.0; 4]; 3]; l + 1];
+            // factors[e][a] = d_a^e and its first four derivatives:
+            // [d_a^e, e d_a^(e-1), e (e-1) d_a^(e-2), e (e-1) (e-2) d_a^(e-3),
+            // e (e-1) (e-2) (e-3) d_a^(e-4)].
+            let mut factors = vec![[[0.0; 5]; 3]; l + 1];
             for (p, point) in points.iter().enumerate() {
                 let d = [point[0] - c.x, point[1] - c.y, point[2] - c.z];
                 let r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                let (mut r0, mut r1, mut r2_sum, mut r3) = (0.0, 0.0, 0.0, 0.0);
+                let (mut r0, mut r1, mut r2_sum, mut r3, mut r4) = (0.0, 0.0, 0.0, 0.0, 0.0);
                 for prim in shell.primitives() {
                     let g = prim.coefficient * (-prim.exponent * r2).exp();
                     r0 += g;
@@ -225,9 +266,12 @@ impl<'b> Ao<'b> {
                     if order >= 3 {
                         r3 += -8.0 * prim.exponent.powi(3) * g;
                     }
+                    if order >= 4 {
+                        r4 += 16.0 * prim.exponent.powi(4) * g;
+                    }
                 }
                 for a in 0..3 {
-                    factors[0][a] = [1.0, 0.0, 0.0, 0.0];
+                    factors[0][a] = [1.0, 0.0, 0.0, 0.0, 0.0];
                     for e in 1..=l {
                         let below = factors[e - 1][a];
                         let ef = e as f64;
@@ -238,15 +282,18 @@ impl<'b> Ao<'b> {
                             // and so on.
                             ef * below[1],
                             ef * below[2],
+                            ef * below[3],
                         ];
                     }
                 }
                 for m in 0..h.nsph() {
-                    // S, ∂_i S, ∂_i ∂_j S over PAIRS, ∂_i ∂_j ∂_k S over TRIPLES.
+                    // S, ∂_i S, ∂_i ∂_j S over PAIRS, ∂_i ∂_j ∂_k S over TRIPLES,
+                    // ∂_i ∂_j ∂_k ∂_l S over QUADRUPLES.
                     let mut s0 = 0.0;
                     let mut s1 = [0.0; 3];
                     let mut s2 = [0.0; 6];
                     let mut s3 = [0.0; 10];
+                    let mut s4 = [0.0; 15];
                     for term in h.column(m) {
                         let e = [term.t, term.u, l - term.t - term.u];
                         let [fx, fy, fz] = [factors[e[0]][0], factors[e[1]][1], factors[e[2]][2]];
@@ -279,6 +326,15 @@ impl<'b> Ao<'b> {
                                 *s += v;
                             }
                         }
+                        if order >= 4 {
+                            for (s, &(i, j, k, q)) in s4.iter_mut().zip(&QUADRUPLES) {
+                                let mut v = term.c;
+                                for (a, fa) in f.iter().enumerate() {
+                                    v *= fa[[i, j, k, q].iter().filter(|&&x| x == a).count()];
+                                }
+                                *s += v;
+                            }
+                        }
                     }
                     let mu = first + m;
                     out[at(p, mu, 0)] = r0 * s0;
@@ -299,12 +355,14 @@ impl<'b> Ao<'b> {
                         // R₁ δ_ij and R₂ δ_ij.
                         let on = |r: f64, i: usize, j: usize| if i == j { r } else { 0.0 };
                         let radial2 = |i: usize, j: usize| r2_sum * d[i] * d[j] + on(r1, i, j);
-                        for (q, &(i, j, k)) in TRIPLES.iter().enumerate() {
-                            let radial3 = r3 * d[i] * d[j] * d[k]
+                        let radial3 = |i: usize, j: usize, k: usize| {
+                            r3 * d[i] * d[j] * d[k]
                                 + on(r2_sum, i, j) * d[k]
                                 + on(r2_sum, i, k) * d[j]
-                                + on(r2_sum, j, k) * d[i];
-                            out[at(p, mu, 10 + q)] = radial3 * s0
+                                + on(r2_sum, j, k) * d[i]
+                        };
+                        for (q, &(i, j, k)) in TRIPLES.iter().enumerate() {
+                            out[at(p, mu, 10 + q)] = radial3(i, j, k) * s0
                                 + radial2(i, j) * s1[k]
                                 + radial2(i, k) * s1[j]
                                 + radial2(j, k) * s1[i]
@@ -312,6 +370,40 @@ impl<'b> Ao<'b> {
                                     + d[j] * s2[pair(i, k)]
                                     + d[k] * s2[pair(i, j)])
                                 + r0 * s3[q];
+                        }
+                        if order >= 4 {
+                            for (q, &(i, j, k, m)) in QUADRUPLES.iter().enumerate() {
+                                let mut radial4 = r4 * d[i] * d[j] * d[k] * d[m];
+                                let mut split = 0.0;
+                                // Each pair of the axes and the other two,
+                                // both in ascending order.
+                                for [a, b, c, e] in [
+                                    [i, j, k, m],
+                                    [i, k, j, m],
+                                    [i, m, j, k],
+                                    [j, k, i, m],
+                                    [j, m, i, k],
+                                    [k, m, i, j],
+                                ] {
+                                    radial4 += on(r3, a, b) * d[c] * d[e];
+                                    split += radial2(a, b) * s2[pair(c, e)];
+                                }
+                                // The three ways to pair all four axes.
+                                for [a, b, c, e] in [[i, j, k, m], [i, k, j, m], [i, m, j, k]] {
+                                    radial4 += if a == b { on(r2_sum, c, e) } else { 0.0 };
+                                }
+                                out[at(p, mu, 20 + q)] = radial4 * s0
+                                    + radial3(i, j, k) * s1[m]
+                                    + radial3(i, j, m) * s1[k]
+                                    + radial3(i, k, m) * s1[j]
+                                    + radial3(j, k, m) * s1[i]
+                                    + split
+                                    + r1 * (d[i] * s3[triple(j, k, m)]
+                                        + d[j] * s3[triple(i, k, m)]
+                                        + d[k] * s3[triple(i, j, m)]
+                                        + d[m] * s3[triple(i, j, k)])
+                                    + r0 * s4[q];
+                            }
                         }
                     }
                 }
