@@ -19,21 +19,25 @@ use fb_core_gpu::budget::{Layout, Span, widest};
 use fb_mcscf::adjoint_xy;
 use fb_mcscf::nevpt2::adjoint::Functional;
 use fb_mcscf::nevpt2::cubic::one_root;
-use fb_mcscf::nevpt2::cubic_product::sc_cubic_product_scratch;
+use fb_mcscf::nevpt2::cubic_product::{pc_cubic_product_scratch, sc_cubic_product_scratch};
 use fb_mcscf::nevpt2::cubic_response::solve::solve_scratch;
 use fb_mcscf::nevpt2::cubic_response::z_share::z_share_scratch;
-use fb_mcscf::nevpt2::hessian_product::{product_len, sc_hessian_product_scratch};
+use fb_mcscf::nevpt2::hessian_product::{
+    pc_hessian_product_scratch, product_len, sc_hessian_product_scratch,
+};
 use fb_mcscf::nevpt2::sc::Batch;
 use fb_mcscf::nevpt2::zc;
+use fb_mcscf::nevpt2::{pc_adjoint, sc_adjoint};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::BlockSpans;
 use fb_mcscf::{derivative, third_derivative};
 
-use crate::DEFAULT_MEM_PER_GPU;
 use crate::bus::Shared;
 use crate::steps::eri::EriStep;
 use crate::steps::nevpt2::response::tenants::{self as point, layout_past};
 use crate::steps::selection::Space;
+use crate::{Contraction, DEFAULT_MEM_PER_GPU, HessianTable, Nevpt2Step};
+use fb_core_gpu::device::syevd_lwork;
 
 /// The class walks' batch: the widest the product's scratch holds.
 pub(super) const BATCH: Batch = Batch::Budget;
@@ -68,6 +72,11 @@ pub(super) struct Tenants {
     /// coordinates' span (the step's doc).
     pub(super) parts: PartSpans,
     pub(super) work: Span<f64>,
+    /// PC's floor and walks' work; none under SC.
+    pub(super) pc: Option<Pc>,
+    /// PC's walks' status on gpu0 and its pinned end.
+    pub(super) info: Span<i32>,
+    pub(super) h_info: Span<i32>,
     /// M¹, S^x, h^x and V^x on the host, every Cartesian's.
     pub(super) h_first: [Span<f64>; 4],
     /// The calls' host end.
@@ -77,6 +86,14 @@ pub(super) struct Tenants {
     /// The products', the adjoint's, the solve's and the parts' host
     /// work, doubles.
     pub(super) host_work: usize,
+}
+
+/// PC's walks: `[hessian] pc_floor` ([`HessianTable::floor`]) and
+/// `syevd`'s work at every order of its largest basis.
+#[derive(Clone, Copy)]
+pub(super) struct Pc {
+    pub(super) floor: f64,
+    pub(super) lwork: usize,
 }
 
 /// The parts' tenants on gpu0 ([`Tenants::parts`]), each stack a
@@ -104,7 +121,8 @@ pub(super) struct PartSpans {
 
 /// [`Tenants`] over `space` and its strings `sets` at the functional `f`,
 /// for `k` coordinates, `lwork` syevd's work at an order on gpu0 (the
-/// point's).
+/// point's, and PC's walks' over its largest basis, `max(n_act³, 2
+/// n_act²)`, as `nevpt2_response`'s).
 ///
 /// # Errors
 /// `Unsupported` past a 32-bit extent, or where not one coordinate's
@@ -115,7 +133,7 @@ pub(super) fn layout(
     shared: &Shared,
     (space, sets): (&Space, &(StringSet, StringSet)),
     (f, k): (&Functional, usize),
-    lwork: impl FnMut(usize) -> Result<usize>,
+    mut lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<Tenants> {
     let dims = &shared.dims;
     let (n, q, a, nc) = (dims.n_ao, dims.eri.n_aux, space.n_act, space.n_core);
@@ -137,7 +155,17 @@ pub(super) fn layout(
     let sigma = SigmaSpans::new(&mut device, &sets.0, &sets.1)?;
     let room = shared.options::<EriStep>().mem_per_gpu;
     let room = room.unwrap_or(DEFAULT_MEM_PER_GPU);
-    let product = |w: usize| sc_hessian_product_scratch(f, &sigma, w, BATCH);
+    let pc = match shared.options::<Nevpt2Step>().contraction {
+        Contraction::Sc => None,
+        Contraction::Pc => Some(Pc {
+            floor: HessianTable::floor(&shared.config),
+            lwork: syevd_lwork(1..=a.pow(3).max(2 * a * a), &mut lwork)?,
+        }),
+    };
+    let product = |w: usize| match pc {
+        None => sc_hessian_product_scratch(f, &sigma, w, BATCH),
+        Some(pc) => pc_hessian_product_scratch(f, &sigma, w, (BATCH, pc.lwork)),
+    };
     #[allow(
         clippy::disallowed_methods,
         reason = "a few widths, at most k, on the host"
@@ -149,7 +177,7 @@ pub(super) fn layout(
     })
     .ok_or_else(|| {
         Error::unsupported(format!(
-            "nevpt2_cubic_response: one coordinate's SC product passes [eri] mem_per_gpu, \
+            "nevpt2_cubic_response: one coordinate's product passes [eri] mem_per_gpu, \
              {room} B; raise it"
         ))
     })?;
@@ -157,7 +185,16 @@ pub(super) fn layout(
     let (share, share_host) = z_share_scratch(&sigma, orbitals, k)?;
     let (solve, solve_host, solve_work) = solve_scratch(f, &sigma);
     let phi = zc::adjoint_scratch(f, 1, &sigma);
-    let cubic = sc_cubic_product_scratch(f, &sigma, BATCH)?;
+    let (cubic, walks) = match pc {
+        None => (
+            sc_cubic_product_scratch(f, &sigma, BATCH)?,
+            sc_adjoint::class_energies_adjoint_scratch(&f.counts, BATCH)?,
+        ),
+        Some(pc) => (
+            pc_cubic_product_scratch(f, &sigma, (BATCH, pc.lwork))?,
+            pc_adjoint::class_energies_adjoint_scratch(&f.counts, BATCH, pc.lwork)?,
+        ),
+    };
     let m1 = device.span(3 * q * q);
     let q_t = device.span(x * k);
     let walk = derivative::Spans::new(
@@ -188,7 +225,9 @@ pub(super) fn layout(
     let arrays = [f.arrays_len(), f.arrays_len()].map(|l| device.span(l));
     let line = device.span(cubic.0);
     let h_line = pinned.span(cubic.1.max(1));
-    let work = device.span(own.max(share).max(solve).max(phi.0));
+    let work = device.span(own.max(share).max(solve).max(phi.0).max(walks.0));
+    let info = device.span(1);
+    let h_info = pinned.span(1);
     let ao = x * n * n;
     let h_first = [3 * q * q, ao, ao, ao].map(|l| pinned.span(l));
     // The parts' product's lines, the most whose body fits [eri]
@@ -225,6 +264,7 @@ pub(super) fn layout(
         share_host,
         solve_host,
         phi.1,
+        walks.1,
         body_ends.0,
         m2.max(dim),
     ];
@@ -232,7 +272,7 @@ pub(super) fn layout(
     let io = [k * qm2, x * k, count + dim, m2, x * qm2, a.pow(4)];
     let h_io = pinned.span(io.into_iter().max().unwrap_or(0));
     let h_chunk = pinned.span(body_ends.1.max(1));
-    let mut point = layout_past(shared, space, sets, false, lwork, (device, pinned))?;
+    let mut point = layout_past(shared, space, sets, pc.is_some(), lwork, (device, pinned))?;
     let body = one_root::Spans::new(
         (&mut point.device, &mut point.pinned),
         (&dims.eri, dims.n_atom),
@@ -266,6 +306,9 @@ pub(super) fn layout(
             h_chunk,
         },
         work,
+        pc,
+        info,
+        h_info,
         h_first,
         h_end,
         h_io,

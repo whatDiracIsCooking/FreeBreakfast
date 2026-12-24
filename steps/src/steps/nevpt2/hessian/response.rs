@@ -11,6 +11,7 @@ use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product_pool, qd_pc_uniform_hessian_product_pool,
 };
+use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
@@ -259,6 +260,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
             directions: t.directions,
             pool: HeldPool::new(slabs),
             kept: kept.transpose()?,
+            degenerate: Vec::new(),
         })
     }
 
@@ -380,4 +382,18 @@ pub(super) fn response_files(dims: &Dims) -> Vec<File<Nevpt2HessianResponseOutpu
             parts,
         ),
     ])
+}
+
+impl Nevpt2HessianResponseOutput {
+    /// Under [`KeptTangents`] and PC, the inactive pairs the tangents left
+    /// unrotated, each along its Cartesian `3 A + k`; empty otherwise.
+    #[must_use]
+    pub fn degenerate(&self) -> &[Degenerate] {
+        &self.degenerate
+    }
+
+    /// `records` kept under [`KeptTangents`], dropped otherwise.
+    pub(super) fn keep_records(&mut self, records: Vec<Degenerate>) {
+        self.degenerate = self.kept.as_ref().map_or_else(Vec::new, |_| records);
+    }
 }

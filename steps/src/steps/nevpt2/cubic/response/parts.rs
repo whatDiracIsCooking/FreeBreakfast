@@ -30,18 +30,17 @@ use fb_mcscf::df_cubic::K2Inputs;
 use fb_mcscf::fock::Matrices;
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::nevpt2::adjoint::{Functional, sc_adjoint};
+
 use fb_mcscf::nevpt2::cubic::one_root::one_root;
-use fb_mcscf::nevpt2::cubic_product::sc_cubic_product;
 use fb_mcscf::nevpt2::cubic_response::z_share::ZShare;
-use fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint;
 use fb_mcscf::nevpt2::zc;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 
-use super::super::tenants::BATCH;
 use super::Nevpt2CubicResponseOutput;
 use super::body::up;
 use super::cartesian::{PartTenants, expand, project};
+use super::product::{At, PcEnds, cubic_product, walk};
 use crate::bus::Shared;
 use crate::steps::GPU0;
 
@@ -105,7 +104,7 @@ pub(super) fn parts(
         PinnedScratch<'_, f64>,
         &mut DeviceScratch<'_, f64>,
     ),
-    out: &mut Nevpt2CubicResponseOutput,
+    (out, mut pc): (&mut Nevpt2CubicResponseOutput, Option<&mut PcEnds<'_, '_>>),
 ) -> Result<f64> {
     let _parts = scope!(info, "parts");
     let (f, dims) = (i.f, &i.shared.dims);
@@ -178,16 +177,12 @@ pub(super) fn parts(
             i.strings,
             (&vector, Parity::None),
             |built, energy_bars, l, host, scratch| {
-                class_energies_adjoint(
+                walk(
                     gpu,
-                    &f.counts,
-                    &built.blocks(),
-                    &built.inputs(),
-                    BATCH,
-                    energy_bars,
-                    l,
-                    host,
-                    scratch,
+                    f,
+                    (built, energy_bars, l),
+                    (host, scratch),
+                    pc.as_deref_mut(),
                 )
             },
             (arrays, bars),
@@ -269,20 +264,14 @@ pub(super) fn parts(
                  l: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
                  g: &mut PartMut<'_, f64>|
      -> Status {
-        sc_cubic_product(
+        let at = At::new(f, (h_mo, b_mo), vector, zc_point, strings);
+        cubic_product(
             gpu,
-            f,
-            (h_mo, b_mo),
-            (spare, strings),
-            vector,
-            zc_point,
-            BATCH,
-            l,
-            g,
+            at,
+            (spare, l, g),
             (&mut *h_line, w),
-            line,
+            (line, pc.as_deref_mut()),
         )
-        .map(|_| ())
     };
     let mut body = (t.body.take().expect("the parts' body is carved once")).carve(scratch);
     // The body adds onto the parts.
