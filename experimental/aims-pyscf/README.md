@@ -714,8 +714,8 @@ file's; a frozen mode past the mode count is refused. A Hessian whose atoms diff
 the mode (`sampling.hessian = <file>: normal mode 0 has an imaginary
 frequency: ω² = …`). `config::run` runs it over `SaCasscf` into the
 sample's directory through `fb_aims::run::start` or `resume`; the
-checkpoint, `populations.txt` and `tbfs.txt` are `fb_aims`' ("Checkpoint
-and restart" in its README), `SaCasscf`'s `Persist` the backend's part.
+checkpoint, `populations.txt`, `tbfs.txt` and `amplitudes.txt` are
+`fb_aims`' ("Checkpoint and restart" in its README), `SaCasscf`'s `Persist` the backend's part.
 
 - **`aims run`**: `--threads` is PySCF's (2 by default), `--stop P` stops
   at point `P` after its checkpoint, `--resume` continues from it. At the

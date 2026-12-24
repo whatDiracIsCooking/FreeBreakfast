@@ -210,6 +210,19 @@ impl<'a, C> Reader<'a, C> {
         Ok(())
     }
 
+    /// The field `name`'s value if it is the next one: `None` for a
+    /// checkpoint written before the field was.
+    pub(crate) fn optional<T: Field<C>>(
+        &mut self,
+        name: &'static str,
+    ) -> Result<Option<T>, String> {
+        if self.tokens.clone().next() == Some(name) {
+            self.field(name).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Refuses anything after the last field.
     pub(crate) fn end(&mut self) -> Result<(), String> {
         match self.tokens.next() {

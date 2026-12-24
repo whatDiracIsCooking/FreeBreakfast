@@ -203,16 +203,27 @@ the latest renamed to `checkpoint.previous`, and the new one renamed to
 `checkpoint`: two generations are kept, and `run::resume` falls back to the
 previous one if the latest is refused, saying so (`run::Resumed`).
 
-**The output** (`populations.txt`, `tbfs.txt` in the same directory):
-a point is written once it is final, before the earliest open coupling
-region's start, since a rebuild may still change what comes after; the
-rest at the readout. `populations.txt` has per point `t`, the norm `c†Sc`
+**The output** (`populations.txt`, `tbfs.txt` and `amplitudes.txt` in the
+same directory): a point is written once it is final, before the earliest
+open coupling region's start, since a rebuild may still change what comes
+after; the rest at the readout. `populations.txt` has per point `t`, the norm `c†Sc`
 and each state's population divided by it; `tbfs.txt` per point and TBF
 `t`, its index, state and classical energy, its centre, momentum and the
-adiabatic energies at its centre. Floats are `{:e}`. A checkpoint records
+adiabatic energies at its centre. `amplitudes.txt` (#6218) has a line for
+each of `tbfs.txt`'s, in its order, after the header
+`# fb-aims-amplitudes 1: t tbf state c_re c_im weight`
+(`run::AMPLITUDES_HEADER`), which names the format, its version and its
+fields, so a reader refuses any other: the amplitude `c_i` as the run holds
+it, not divided by the norm, and the Mulliken weight
+`Re(c_i* (S c)_i) / c†Sc` over the whole of `S`. An observable at the TBFs'
+centres is averaged with the weights. They sum to 1 at a point and over a
+state's TBFs to its population, within 5.6e-16 on the runs of the test
+below (2026-12-24, bar 1e-12). A TBF's weight can be negative or above 1
+where TBFs of a state overlap. Floats are `{:e}`. A checkpoint records
 the files' lengths and a resumed run cuts them back to those before
 appending, so a run stopped (or killed) after its checkpoint continues the
-same files byte for byte.
+same files byte for byte. A checkpoint from before `amplitudes.txt` holds
+no length for it, and its run goes on without the file.
 
 `run::tests::a_resumed_run_is_the_uninterrupted_one` is the acceptance: on
 the cone at an offset of one width (one sample, seed 4962, dt = 2 to
@@ -224,8 +235,8 @@ its region (point 247, the region from point 228 in `Vector` and 229 in
 and resumed by a surrogate seeded otherwise, equals it exactly (the
 amplitudes, every TBF's Gaussian, point, carried state and signs, the 13
 and 11 spawns, the refusals, the norm's drift and bound) and leaves the
-same output files byte for byte (302 and 1016 lines in `Vector`, 302 and
-886 in `Overlap`). The same stopped run with its latest checkpoint cut to
+same output files byte for byte (302 lines of `populations.txt` and 1016
+of each other file in `Vector`, 302 and 886 in `Overlap`). The same stopped run with its latest checkpoint cut to
 half by hand is refused naming the file (`truncated: no trailer giving the
 body's length`), and the previous generation resumes to the same run and
 files. Without the backend's state restored, the test fails at the first
