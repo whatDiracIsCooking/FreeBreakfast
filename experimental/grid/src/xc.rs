@@ -17,7 +17,7 @@
 //! and [`Functional::eval3`](crate::xc::Functional::eval3) for the third; each functional's
 //! formula and derivative is its module's doc ([`crate::xc::lda`],
 //! [`crate::xc::pbe`], [`crate::xc::b88`], [`crate::xc::lyp`],
-//! [`crate::xc::tpss`], [`crate::xc::r2scan`]).
+//! [`crate::xc::tpss`], [`crate::xc::r2scan`], [`crate::xc::cam_b3lyp`]).
 //!
 //! **A meta-GGA** ([`Functional::needs_tau`](crate::xc::Functional::needs_tau)) is one of
 //! `τ = ½ Σ_i |∇φ_i|²` too, over both spins, and has one entry point,
@@ -74,6 +74,9 @@
 
 /// Becke 88 exchange, over Slater.
 pub mod b88;
+
+/// CAM-B3LYP: Becke 88 with its short range attenuated.
+pub mod cam_b3lyp;
 
 /// The LDA functionals: Slater exchange, VWN5, VWN_RPA and PW92 correlation.
 pub mod lda;
@@ -447,6 +450,10 @@ pub enum Functional {
     R2scanC,
     /// `r2scan,r2scan`: r2SCAN exchange plus r2SCAN correlation.
     R2scan,
+    /// CAM-B3LYP's semilocal part, libxc's `HYB_GGA_XC_CAM_B3LYP`, with first
+    /// partials alone. Its exact exchange is [`Functional::exact_exchange`]
+    /// and [`Functional::long_range`]'s.
+    CamB3lyp,
 }
 
 /// The point a meta-GGA is evaluated at, `None` below its least density (the
@@ -540,6 +547,7 @@ impl Functional {
             | Functional::R2scanX
             | Functional::R2scanC
             | Functional::R2scan => self.refuse_tau(),
+            Functional::CamB3lyp => cam_b3lyp::semilocal(rho, sigma),
         }
     }
 
@@ -548,7 +556,7 @@ impl Functional {
     ///
     /// # Panics
     ///
-    /// For a meta-GGA.
+    /// For a meta-GGA or a range-separated hybrid.
     pub fn eval2(self, rho: f64, sigma: f64) -> (Xc, Xc2) {
         match self {
             Functional::Slater => lda::slater_d2(rho),
@@ -578,6 +586,7 @@ impl Functional {
             | Functional::R2scanX
             | Functional::R2scanC
             | Functional::R2scan => self.refuse_tau(),
+            Functional::CamB3lyp => self.refuse_second(),
         }
     }
 
@@ -586,7 +595,7 @@ impl Functional {
     ///
     /// # Panics
     ///
-    /// For a meta-GGA.
+    /// For a meta-GGA or a range-separated hybrid.
     pub fn eval3(self, rho: f64, sigma: f64) -> (Xc, Xc2, Xc3) {
         match self {
             Functional::Slater => lda::slater_d3(rho),
@@ -616,6 +625,7 @@ impl Functional {
             | Functional::R2scanX
             | Functional::R2scanC
             | Functional::R2scan => self.refuse_tau(),
+            Functional::CamB3lyp => self.refuse_second(),
         }
     }
 
@@ -625,7 +635,8 @@ impl Functional {
     ///
     /// # Panics
     ///
-    /// For a meta-GGA, unless both channels are empty.
+    /// For a meta-GGA or a range-separated hybrid, unless both channels are
+    /// empty.
     pub fn eval_spin(self, rho: [f64; 2], sigma: [f64; 3]) -> XcSpin {
         let Some((rho, sigma)) = occupied(rho, sigma) else {
             return XcSpin::default();
@@ -653,6 +664,7 @@ impl Functional {
             | Functional::R2scanX
             | Functional::R2scanC
             | Functional::R2scan => self.refuse_tau(),
+            Functional::CamB3lyp => self.refuse_second(),
         }
     }
 
@@ -661,7 +673,8 @@ impl Functional {
     ///
     /// # Panics
     ///
-    /// For a meta-GGA, unless both channels are empty.
+    /// For a meta-GGA or a range-separated hybrid, unless both channels are
+    /// empty.
     pub fn eval_spin2(self, rho: [f64; 2], sigma: [f64; 3]) -> (XcSpin, XcSpin2) {
         let Some((rho, sigma)) = occupied(rho, sigma) else {
             return <(XcSpin, XcSpin2)>::default();
@@ -695,17 +708,19 @@ impl Functional {
             | Functional::R2scanX
             | Functional::R2scanC
             | Functional::R2scan => self.refuse_tau(),
+            Functional::CamB3lyp => self.refuse_second(),
         }
     }
 
     /// The fraction `x` of exact exchange the functional is used with, the
     /// SCF's `F = h + J − (x/2) K` beside `V_xc`: 0.2 for
-    /// [`Functional::B3lyp`], 0 for every other. [`Functional::eval`] leaves
-    /// it out.
+    /// [`Functional::B3lyp`], 0.19 for [`Functional::CamB3lyp`], 0 for every
+    /// other. [`Functional::eval`] leaves it out.
     #[must_use]
     pub const fn exact_exchange(self) -> f64 {
         match self {
             Functional::B3lyp => 0.2,
+            Functional::CamB3lyp => cam_b3lyp::EXACT,
             Functional::Slater
             | Functional::Vwn5
             | Functional::Pw92
@@ -723,5 +738,23 @@ impl Functional {
             | Functional::R2scanC
             | Functional::R2scan => 0.0,
         }
+    }
+
+    /// `(ω, β)` of a range-separated hybrid, whose Fock matrix has
+    /// `−(β/2) K_lr` beside [`Functional::exact_exchange`]'s, `K_lr` the
+    /// exchange of `erf(ω r)/r`, ω in bohr⁻¹; `None` for every other.
+    /// [`Functional::eval`] leaves it out.
+    #[must_use]
+    pub const fn long_range(self) -> Option<(f64, f64)> {
+        match self {
+            Functional::CamB3lyp => Some((cam_b3lyp::OMEGA, cam_b3lyp::LONG_RANGE)),
+            _ => None,
+        }
+    }
+
+    /// The panic of every entry point but [`Functional::eval`] and
+    /// [`Functional::eval_tau`] for a range-separated hybrid.
+    fn refuse_second(self) -> ! {
+        panic!("{self:?} has first partials alone, closed-shell: Functional::eval")
     }
 }
