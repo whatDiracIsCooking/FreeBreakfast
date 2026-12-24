@@ -1,0 +1,24 @@
+{
+  "e_nuc": 45.116854967756225,
+  "e_ref": -154.017490037386,
+  "gradient_tol": 1e-08,
+  "n_active": 2,
+  "n_active_electrons": 2,
+  "n_core": 9,
+  "n_frozen": 3,
+  "n_virtual": 25,
+  "name": "ethylene_h2o_60",
+  "nao": 39,
+  "naux": 348,
+  "nmo": 39,
+  "shapes": {
+    "c": [
+      39,
+      39
+    ],
+    "ci": [
+      2,
+      2
+    ]
+  }
+}

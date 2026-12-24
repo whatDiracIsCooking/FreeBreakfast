@@ -1,0 +1,24 @@
+{
+  "e_nuc": 9.189609208689328,
+  "e_ref": -75.98397126868834,
+  "gradient_tol": 1e-09,
+  "n_active": 0,
+  "n_active_electrons": 0,
+  "n_core": 4,
+  "n_frozen": 1,
+  "n_virtual": 8,
+  "name": "h2o_cas00",
+  "nao": 13,
+  "naux": 116,
+  "nmo": 13,
+  "shapes": {
+    "c": [
+      13,
+      13
+    ],
+    "ci": [
+      1,
+      1
+    ]
+  }
+}

@@ -10,7 +10,8 @@ run-dependent, so a rerun reproduces its files; each file is under 3 MB.
 
 - `molecules.json`: the milestone's molecules (`order`), each its atoms
   (symbol, position in bohr), charge and multiplicity, and the two sets'
-  names (`basis`, `aux_basis`). The one table both sides read.
+  names (`basis`, `aux_basis`). The one table both sides read. An entry with
+  a `basis` of its own is read in that one (`../../../ic_mr_ccsd`'s table).
 - `molecules/<name>/golden.json`: the header: `nao`, `nmo`, `naux`,
   `n_frozen`, `n_occupied`, each array's `shapes`, `e_rhf`, `e_nuc`,
   `e_corr_df_mp2` (canonical frozen-core DF-MP2 over cc-pVDZ-JKFIT) and the

@@ -44,7 +44,7 @@ line until its issue lands; then it has its own code, its test and its
 | Module | What | Checked by | Issue |
 |---|---|---|---|
 | `thresholds` | `MrThresholds`: ccsd's thresholds, the region's and the metric's, the defaults and `zero()` | `tests/thresholds.rs` | #6310 |
-| `goldens` | the DF-CASSCF orbitals and CI vectors of eight cases, and their reader | orthonormality, `--check` | #6312 |
+| `goldens` | the DF-CASSCF orbitals and CI vectors of nine cases (`reference/data/README.md`), and their reader | `tests/goldens.rs`: shapes, orthonormality; the generator's `--check` | #6312 |
 | `plan` | the generated equations as data, and their reader | the generator's own `--check` against `contracted.py` | #6313 |
 | `execute` | the plan run over dense tensors, under a memory cap | committed arrays at random tensors; capped against whole | #6316, #6320 |
 | `active` | the active density matrices to rank 5, an operator on the CI vector and its right root | `rdm.py`'s and `terms/heff.py`'s arrays | #6315 |
