@@ -42,7 +42,7 @@
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch};
-use fb_core_gpu::device::{GpuResources, Stream, part, syevd_lwork};
+use fb_core_gpu::device::{GpuResources, Stream, fast_tests, part, syevd_lwork};
 use fb_mcscf::caspt2::xdw::weights;
 use fb_mcscf::caspt2::{
     EffectiveHamiltonian, Inputs, Options, Shift, Solution, average_dm1, canonicalize,
@@ -380,21 +380,33 @@ fn form(
     Form { omega, focks, out }
 }
 
+/// Slow ("Slow cases"): the gate runs the form at the LiH cases.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_xdw50_matches_the_oracle() {
+    if fast_tests() {
+        return;
+    }
     matches_the_oracle(&CASES[..3], "xdw50");
 }
 
+/// Slow ("Slow cases"): the gate runs the form at the LiH cases.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_xdw5_matches_the_oracle() {
+    if fast_tests() {
+        return;
+    }
     matches_the_oracle(&CASES[..3], "xdw5");
 }
 
+/// Slow ("Slow cases"): the gate runs the form at the LiH cases.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_rms_matches_the_oracle() {
+    if fast_tests() {
+        return;
+    }
     matches_the_oracle(&CASES[..3], "rms");
 }
 

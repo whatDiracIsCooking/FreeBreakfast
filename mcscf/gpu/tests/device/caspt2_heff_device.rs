@@ -44,7 +44,7 @@
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch};
-use fb_core_gpu::device::{GpuResources, Stream, part, syevd_lwork};
+use fb_core_gpu::device::{GpuResources, Stream, fast_tests, part, syevd_lwork};
 use fb_mcscf::caspt2::{
     EffectiveHamiltonian, Inputs, Options, Shift, Solution, couplings, couplings_scratch,
     effective_hamiltonian, model_fock, rotation, solve, solve_scratch,
@@ -286,9 +286,13 @@ fn roots(name: &str, c: &serde_json::Value) -> Vec<f64> {
         .collect()
 }
 
+/// Slow ("Slow cases"): the gate runs H_eff at the LiH cases.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_heff_matches_the_oracle() {
+    if fast_tests() {
+        return;
+    }
     heff_matches_the_oracle(&CASES[..3]);
 }
 
