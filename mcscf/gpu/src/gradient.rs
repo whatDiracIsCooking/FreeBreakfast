@@ -1657,9 +1657,9 @@ impl Tenants<'_> {
         }
         let coulomb: Vec<[CoulombPair<'_>; LAGRANGIAN_PAIRS]> =
             pairs.iter().map(|p| p.map(|(pair, _)| pair)).collect();
-        let stores: Vec<(Store<'_>, &[CoulombPair<'_>])> = (store.chunks_exact(len))
+        let stores: Vec<_> = (store.chunks_exact(len))
             .zip(&coulomb)
-            .map(|(slab, pairs)| (Store::new(slab, c, c, -1.0), &pairs[..]))
+            .map(|(slab, pairs)| (Store::new((None, slab), c, c, -1.0), &pairs[..]))
             .collect();
         manager.three_center_run(dims, bases, held, run, &stores, three_center)
     }
