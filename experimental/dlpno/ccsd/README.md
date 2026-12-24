@@ -250,3 +250,123 @@ integrals are in Mulliken order, `(pq|rs)`.
 
 Fixed by #5731 for the whole milestone: `fb-dlpno-mp2` by path and the
 crates it takes. `Cargo.lock` is mp2's with this package added.
+
+## The close-out (#5744)
+
+### What held
+
+| Gate | Bar | Result | Test |
+|---|---|---|---|
+| Zero thresholds against canonical DF-CCSD | 1e-8 Eh | h2o 6.9e-10, h2o_dimer 6.8e-11, butane 1.2e-10 | `tests/energy.rs` |
+| The dense oracle against the same, canonical orbitals and LMOs | 1e-8 Eh | at most 6.9e-10 | `tests/dense.rs` |
+| Every dressed block and residual term in the pairs' own random bases against the oracle | 1e-10 | at most 5.8e-14 | `tests/dress.rs`, `tests/r2_*.rs`, `tests/r1.rs` |
+| Pair energies at zero thresholds against a dense evaluation | 1e-10 Eh | 1.9e-15 | `tests/pairs.rs` |
+| The separated dimer's gap at the defaults against the canonical one | 1e-7 Eh | 1.2e-8 | `tests/energy.rs` |
+| Octane at the defaults | 99.7% to 100.1%, an estimate | 99.85% | `tests/energy.rs` |
+
+**Bars restated during the run.** One. #5734's truncated transformation is
+held to mp2's 1e-12 against the reference **cut by the same maps**, not
+against the plain dense one, as mp2's own test has it.
+
+**Decisions made without the user**, each reversible:
+
+- `t_cut_pairs_mp2 = t_cut_pairs / 10`, which the paper's text available to us
+  does not state (#5731); "Sweeps and scaling" has what it costs.
+- A strong pair must pass `t_cut_pairs` in the crude and in the fine pass; a
+  diagonal pair is always strong (#5735).
+- A weak pair's energy is its SC-LMP2 energy in the whole PAO domain, so
+  `ΔE_PNO` counts strong pairs only (#5735).
+- A pair's blocks store `B_kl` only for l an end of the pair; no term reads
+  the rest of #5736's square (#5736).
+- `(ki|ac)` is in the target pair's PNOs, not pair ik's. With the other choice
+  butane recovers 98.99% instead of 99.88% and every complete-basis test still
+  passes, so `tests/energy.rs`' octane band is the only gate that sees it
+  (#5740, `notes/r2_ring.md`).
+
+**A defect the sweeps found (#5743).** With `t_cut_mkn` at 1e-2 and the crude
+pass at 100 times that, no atom reached the crude cutoff: every fitting domain
+was empty, every off-diagonal pair was dropped at an energy of zero, and the
+run ended without an error at 56% recovery. An LMO with an empty PAO or fitting domain is
+now an error (`tests/pairs.rs`).
+
+**What was not built.**
+
+- Integrals between two pairs' PNOs, `(ki|ac)` with a in PNO(ij) and c in
+  PNO(kj), which would remove the largest projection error left in the ring
+  term (`notes/r2_ring.md`).
+- Shared intermediates: `ring_term` forms `t_il S K_kl` again for every j,
+  about half of its products, and it is the largest term of an octane
+  iteration by flop count.
+- A linear-scaling start: the orbitals, the pair stage and the
+  transformation, not the iterations, take most of C16's time ("Sweeps and
+  scaling").
+
+### The port plan
+
+A DLPNO-CCSD energy step over the DF-RHF (`docs/step.md`). The host holds the
+sparse maps and the batch bookkeeping, integer work; the card does per-pair
+dense products and factorizations, whose sizes differ from pair to pair: the
+**ragged batch**, blocks grouped by size, each group one strided launch.
+
+| Stage | Where | On the card it is | What it needs that the tree lacks |
+|---|---|---|---|
+| orbitals, PAOs, DOIs | card | localization, `gemm`, AO values on a grid | a Foster–Boys criterion, the AO-on-grid kernel |
+| maps, domains, prescreening, lists | host | — | nothing |
+| `(i μ̃\|K)`, `(μ̃ ν̃\|K)`, `(i j\|K)` | card | three-center launches over lists, then ragged `gemm` | an **unfitted, list-restricted** entry to the three-center kernels: `EriManager` returns the globally fitted B |
+| the two SC-LMP2 passes, PNOs | card | per pair Cholesky and solve (metric), symmetric eigenproblems (PAO domain, pair density), `gemm` | batched Cholesky and `trsm`; a batched `syevd` past `jacobi`'s 64 |
+| blocks, overlaps | card | the same Cholesky and solve, ragged `gemm` | the same |
+| dressing, ladder, exchange part | card, dealt by pair | ragged `gemm` | nothing past the ragged batch |
+| pair-coupling terms | card | many `gemm`s of about 20 × 20, stacked over k and l | nothing past the ragged batch |
+| DIIS, the energy's sums | card, host | `fb-recipes`' DIIS ring | nothing |
+
+**Memory.** "Sweeps and scaling" has each stored quantity at octane and at
+C16. The pair blocks with their metric factors are most of it, and a residual
+pass reads each pair's once, so past a card's grant they stage from the host
+pair by pair. `(μ̃ ν̃|K)` is second and need not be held at all: it is made one
+aux shell at a time and read only by the blocks. The overlaps are read by
+every coupling term and stay resident.
+
+**The order**, each an issue outside this milestone, labelled `cc`:
+
+1. [#5949](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5949), the design of record, docs/dlpno_ccsd.md, a DLPNO-CCSD energy step over the DF-RHF.
+2. [#5950](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5950), ragged batches: a size-grouping planner, batched gemm over it, batched Cholesky and triangular solve.
+3. [#5951](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5951), the host half: sparse maps, domains, prescreening and the pair lists.
+4. [#5952](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5952), Foster–Boys LMOs, PAOs and differential overlaps on the card.
+5. [#5954](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5954), the sparse three-index transformations on the card, unfitted and list-restricted.
+6. [#5955](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5955), the pair stage: two SC-LMP2 passes, the PNOs and the pair classes.
+7. [#5957](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5957), each pair's fitted blocks, the singles spaces and the overlaps, held or staged.
+8. [#5958](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5958), the T1 dressing and the particle–particle ladder on the card.
+9. [#5959](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5959), the pair-coupling terms on the card: one-index, hole–hole, ring and singles.
+10. [#5960](https://github.com/whatDiracIsCooking/FreeBreakfast/issues/5960), the DLPNO-CCSD solve and its step.
+
+### What (T) needs
+
+A DLPNO-(T) over triples ijk builds, for each, a domain from its three pairs,
+its TNOs from their densities, and `W` from integrals in that space. From this
+crate it would read:
+
+- the converged `t2` of the strong pairs and `t1`, in their spaces;
+- the weak pairs' SC-LMP2 amplitudes, since a triple with a weak pair in it can
+  still count;
+- `Bases`: the pairs, each pair's space over its PAOs and its energies, the
+  overlaps, and `Space::overlap` for one with a TNO space;
+- `Pairs`: the class of each pair, to prescreen the triples, with the domains
+  and maps behind it;
+- readers of the unfitted integrals over **any** list, not the pair blocks: a
+  triple's domain is the union of three pairs', so `(i μ̃|K)`
+  (`Pairs::transformed`), `(μ̃ ν̃|K)` and `(i j|K)` (`PairIntegrals`), whose
+  second `correlate` now drops, and the metric (`Orbitals`).
+
+So `correlate` would return its state beside the energy:
+
+```rust
+pub struct Converged {
+    pub energy: Energy,
+    pub pairs: Pairs,
+    pub like: PairIntegrals,
+    pub bases: Bases,
+    pub amplitudes: Amplitudes,
+}
+
+pub fn converge(orbitals: &Orbitals, thresholds: &CcsdThresholds) -> Result<Converged>;
+```
