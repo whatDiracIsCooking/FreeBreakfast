@@ -1,6 +1,7 @@
 //! The oracle's cases of `tests/data/caspt2/` on the host and on GPU 0,
 //! shared by the `caspt2_*_device.rs` modules: the closed- and
-//! open-shell manifests (`manifest_of`), each case's h, B, f, E0, B
+//! open-shell manifests (`manifest_of`) and the RAS goldens' (`raspt2/`,
+//! [`RAS_CASES`], each with its spec), each case's h, B, f, E0, B
 //! blocks, F^I, CI vector and dm1 to dm3 on the host, dm4f by
 //! `fb_ci::rdm::rdm4_f` over the state's f_tu, the [`Inputs`] over them,
 //! the oracle's labels as PC's (`relabel`), a reference's roots on the host
@@ -27,6 +28,7 @@ use fb_mcscf::caspt2::state::{Reference, Results, Spans};
 use fb_mcscf::caspt2::{Canonical, Inputs, Options, Shift, Solution, Space, solve, solve_scratch};
 use fb_mcscf::nevpt2::integrals::{Counts, MoBlocks};
 use fb_mcscf::nevpt2::sc::Class;
+use fb_mcscf::{casci, ras};
 
 use crate::nevpt2_reference::npy;
 
@@ -45,6 +47,21 @@ pub(crate) const CASES: [&str; 7] = [
 /// and a triplet.
 pub(crate) const OPEN_SHELLS: [&str; 2] = ["nh2_631g_cas33_casscf", "ch2_631g_cas44_casscf"];
 
+/// The RAS goldens' cases (`raspt2/raspt2.json`), state-specific: the
+/// RASSCF, its average's first root over the average's Fock, the doublet,
+/// the RASCI, the seeded random vector and the control at limits that do
+/// not bind, which has no spec.
+pub(crate) const RAS_CASES: [&str; 6] = [
+    "nh3_str2_631g_ras121",
+    "nh3_str2_631g_ras121_sa2",
+    "nh3_cation_631g_ras112",
+    "h2o_631g_ras222",
+    "nh3_str2_631g_ras121_random",
+    "nh3_str2_631g_cas44",
+];
+/// The RAS goldens' manifest, under `tests/data/caspt2/`.
+pub(crate) const RAS_MANIFEST: &str = "raspt2/raspt2.json";
+
 /// The oracle's manifest.
 pub(crate) fn manifest() -> serde_json::Value {
     manifest_of("caspt2_cases.json")
@@ -61,7 +78,7 @@ pub(crate) fn manifest_of(document: &str) -> serde_json::Value {
 }
 
 /// `E_pq v` over the CI vector `v` (`n_α × n_β`, Fortran order).
-fn apply(
+pub(crate) fn apply(
     n: usize,
     (alpha, beta): (&StringSet, &StringSet),
     (p, q): (usize, usize),
@@ -131,9 +148,20 @@ fn rdms(n: usize, electrons: (usize, usize), ci: &[f64]) -> [Vec<f64>; 3] {
     [dm1, dm2, dm3]
 }
 
+/// dm1 of `ci` (`n_α × n_β`, Fortran) over `n` orbitals holding
+/// `electrons`, `⟨E_pq⟩` row-major.
+pub(crate) fn dm1_of(n: usize, electrons: (usize, usize), ci: &[f64]) -> Vec<f64> {
+    let [dm1, ..] = rdms(n, electrons, ci);
+    dm1
+}
+
 /// One case's oracle arrays on the host.
 pub(crate) struct Case {
     pub(crate) name: &'static str,
+    /// Its arrays' directory under `tests/data/`.
+    pub(crate) dir: String,
+    /// A RAS case's spec; none over a CAS, the RAS control's among them.
+    pub(crate) ras: Option<ras::Spec>,
     pub(crate) space: Space,
     pub(crate) canonical: Canonical,
     pub(crate) e0: f64,
@@ -164,14 +192,20 @@ impl Case {
         Case::read_in("caspt2_open_shell.json", name)
     }
 
-    /// Manifest `document`'s case `name`.
+    /// The RAS goldens' case `name` ([`RAS_CASES`]).
+    pub(crate) fn ras(name: &'static str) -> Case {
+        Case::read_in(RAS_MANIFEST, name)
+    }
+
+    /// Manifest `document`'s case `name`, its arrays beside the manifest.
     fn read_in(document: &str, name: &'static str) -> Case {
         let manifest = manifest_of(document);
         let c = &manifest["cases"][name];
-        let inputs = format!("caspt2/{}", c["inputs_of"].as_str().unwrap_or(name));
-        let fock = npy(&format!("caspt2/{name}"), "fock");
+        let under = prefix(document);
+        let inputs = format!("caspt2/{under}{}", c["inputs_of"].as_str().unwrap_or(name));
+        let fock = npy(&format!("caspt2/{under}{name}"), "fock");
         let e0 = c["e0"].as_f64().expect("e0");
-        Case::of(name, c, fock, npy(&inputs, "ci"), Some(e0), None)
+        Case::of((name, under), c, fock, npy(&inputs, "ci"), Some(e0), None)
     }
 
     /// A multistate case's rotated state, `ci` its vector in the npy's
@@ -188,7 +222,7 @@ impl Case {
         // fock_xms is (root, p, q) in Fortran order, the one average's.
         let all = npy(&format!("caspt2/{name}"), "fock_xms");
         let fock = (0..m * m).map(|pq| all[roots * pq]).collect();
-        Case::of(name, c, fock, ci, None, None)
+        Case::of((name, ""), c, fock, ci, None, None)
     }
 
     /// A multistate case's rotated state in its own frame (XDW's, RMS's):
@@ -203,15 +237,16 @@ impl Case {
         fock: Vec<f64>,
         turn: &[f64],
     ) -> Case {
-        Case::of(name, c, fock, ci, None, Some(turn))
+        Case::of((name, ""), c, fock, ci, None, Some(turn))
     }
 
-    /// A case of record `c` over the Fock `fock` (`n_mo²`, canonical
+    /// A case `name` of record `c`, its arrays under `caspt2/` and
+    /// `under`, over the Fock `fock` (`n_mo²`, canonical
     /// blocks) and the CI vector `ci_npy` in the npy's order, its E0 `e0`
     /// or, with none, Σ f D of its own dm1, h and B over the orbitals
     /// `turn` makes of the case's ([`Case::framed`]) or the case's own.
     fn of(
-        name: &'static str,
+        (name, under): (&'static str, &str),
         c: &serde_json::Value,
         fock: Vec<f64>,
         ci_npy: Vec<f64>,
@@ -237,11 +272,16 @@ impl Case {
             frozen,
         };
         let m = space.n_mo();
-        let inputs = format!("caspt2/{}", c["inputs_of"].as_str().unwrap_or(name));
+        let inputs = format!("caspt2/{under}{}", c["inputs_of"].as_str().unwrap_or(name));
         let electrons: Vec<usize> = (c["nelecas"].as_array().expect("nelecas").iter())
             .map(|x| x.as_u64().expect("a count") as usize)
             .collect();
         let diagonal = |p: usize| fock[p * (m + 1)];
+        // A RAS record's spec, none at one subspace (the control's).
+        let ras = c["subspaces"]
+            .as_array()
+            .is_some_and(|s| s.len() > 1)
+            .then(|| spec_of(c));
         let canonical = Canonical {
             e_core: (0..n_core).map(diagonal).collect(),
             f_act: (0..act * act)
@@ -285,6 +325,8 @@ impl Case {
         let e0 = e0.unwrap_or_else(|| canonical.e0(&rdms[0]));
         Case {
             name,
+            dir: format!("caspt2/{under}{name}"),
+            ras,
             space,
             canonical,
             e0,
@@ -333,6 +375,25 @@ impl Case {
         }
         self
     }
+}
+
+/// The directory part of manifest `document`, `raspt2/` or none.
+fn prefix(document: &str) -> &str {
+    document
+        .rsplit_once('/')
+        .map_or("", |(dir, _)| &document[..=dir.len()])
+}
+
+/// The RAS spec of record `c`: its `ras`, `nelecas`, `max_holes` and
+/// `max_electrons`, a limit given for a non-empty subspace alone.
+pub(crate) fn spec_of(c: &serde_json::Value) -> ras::Spec {
+    let size = |key: &str| c[key].as_u64().expect(key) as usize;
+    let at = |v: &serde_json::Value, k: usize| v[k].as_u64().expect("a count") as usize;
+    let ras = [0, 1, 2].map(|k| at(&c["ras"], k));
+    let nelec = (at(&c["nelecas"], 0), at(&c["nelecas"], 1));
+    let holes = (ras[0] > 0).then(|| size("max_holes"));
+    let electrons = (ras[2] > 0).then(|| size("max_electrons"));
+    ras::Spec::new(ras, nelec, holes, electrons).expect("the record's spec")
 }
 
 /// B (`(Q, p, q)` Fortran) and h (`m × m` Fortran) of `m` orbitals and
@@ -446,6 +507,7 @@ impl OnCard {
             dm2: whole(dm2, case.rdms[1].len()),
             dm3: whole(dm3, case.rdms[2].len()),
             dm4f: self.dm4f.as_ref().map(|d| whole(d, d.len())),
+            ras: case.ras,
         }
     }
 }
@@ -554,7 +616,7 @@ pub(crate) fn strings<'a>(
 ) -> DeviceStringSet<'a> {
     let mut copy = DeviceStringSet::new(table, set);
     let staging = budget.pinned::<u64>(0, DeviceStringSet::staging_len(set));
-    drop(copy.upload(stream, set, staging).unwrap().sync().unwrap());
+    copy.upload(stream, set, staging).unwrap().sync().unwrap();
     copy
 }
 
@@ -603,7 +665,9 @@ pub(crate) fn solved(
 }
 
 /// A reference on the host: its space, `(h, B)` in its orbitals, its
-/// roots side by side in the full layout, their energies and electrons.
+/// roots side by side in the full layout (a RAS reference's in its
+/// space's block order), their energies and electrons, and a RAS
+/// reference's spec.
 pub(crate) struct Raw {
     pub(crate) space: Space,
     pub(crate) h: Vec<f64>,
@@ -611,18 +675,24 @@ pub(crate) struct Raw {
     pub(crate) ci: Vec<f64>,
     pub(crate) energies: Vec<f64>,
     pub(crate) electrons: (usize, usize),
+    pub(crate) ras: Option<ras::Spec>,
 }
 
 impl Raw {
-    /// `case`'s one root, its reference energy the record's `e_ref`.
+    /// `case`'s one root, its reference energy the record's `e_ref`; a RAS
+    /// case's its `ci_ras`, in block order.
     pub(crate) fn of(case: &Case) -> Raw {
         Raw {
             space: case.space,
             h: case.h.clone(),
             b: case.b.clone(),
-            ci: case.ci.clone(),
+            ci: match case.ras {
+                Some(_) => npy(&case.dir, "ci_ras"),
+                None => case.ci.clone(),
+            },
             energies: vec![case.record["e_ref"].as_f64().expect("e_ref")],
             electrons: case.electrons,
+            ras: case.ras,
         }
     }
 
@@ -667,6 +737,7 @@ impl Raw {
             ci,
             energies,
             electrons: (electrons[0], electrons[1]),
+            ras: None,
         }
     }
 
@@ -720,7 +791,9 @@ impl Raw {
 }
 
 /// `fb_mcscf::caspt2::state`'s body over `raw`'s committed `(h, B)` and
-/// roots at `shift` and `ipea`, each root's solve stopped at `tolerance`.
+/// roots at `shift` and `ipea`, each root's solve stopped at `tolerance`:
+/// over a RAS reference its spans [`Spans::restricted`]'s and its α copy
+/// carrying the space's tables.
 pub(crate) fn state(
     gpu: &GpuResources,
     raw: &Raw,
@@ -730,20 +803,28 @@ pub(crate) fn state(
     let space = raw.space;
     let a = space.counts.act;
     let roots = raw.energies.len();
-    let (alpha, beta) = (
-        StringSet::new(a, raw.electrons.0).unwrap(),
-        StringSet::new(a, raw.electrons.1).unwrap(),
-    );
-    let dim = alpha.count() * beta.count();
+    let ((alpha, beta), spaces) = casci::determinants(a, raw.electrons, raw.ras.as_ref())?;
+    let dim = spaces
+        .as_ref()
+        .map_or(alpha.count() * beta.count(), |(over, _)| over.dimension());
     assert_eq!(raw.ci.len(), roots * dim, "one vector a root");
     let (mut at, mut pinned) = (Scratch::new(), Scratch::new());
     let strings = [&alpha, &beta].map(|set| at.span(DeviceStringSet::staging_len(set)));
     let inputs = [raw.h.len(), raw.b.len(), raw.ci.len()].map(|len| at.span::<f64>(len));
     let staging = [&alpha, &beta].map(|set| pinned.span::<u64>(DeviceStringSet::staging_len(set)));
     let ups = [raw.h.len(), raw.b.len(), raw.ci.len()].map(|len| pinned.span::<f64>(len));
-    let spans = Spans::new(&mut at, &mut pinned, space, (dim, roots, dim), |k| {
-        gpu.syevd_lwork(k)
-    })?;
+    let lwork = |k| gpu.syevd_lwork(k);
+    let spans = match &raw.ras {
+        Some(spec) => Spans::restricted(
+            &mut at,
+            &mut pinned,
+            space,
+            spec,
+            (roots, usize::MAX),
+            lwork,
+        )?,
+        None => Spans::new(&mut at, &mut pinned, space, (dim, roots, dim), lwork)?,
+    };
     let ledger = ledger();
     let budget = ledger.budget("caspt2");
     budget.scratch(0, Kind::Device, at.bytes());
@@ -752,12 +833,23 @@ pub(crate) fn state(
     let lease = ledger.lease("caspt2");
     let stream = gpu.stream();
     let ([sa, sb], [ta, tb]) = (strings, staging);
-    let sets = [(sa, &alpha, ta), (sb, &beta, tb)].map(|(span, set, staging)| {
-        let mut copy = DeviceStringSet::new(lease.device(0, span), set);
-        let host = lease.pinned(0, staging);
-        copy.upload(stream, set, host).unwrap().sync().unwrap();
-        copy
-    });
+    let sets =
+        [(sa, &alpha, ta, true), (sb, &beta, tb, false)].map(|(span, set, staging, first)| {
+            let mut copy = DeviceStringSet::new(lease.device(0, span), set);
+            let host = lease.pinned(0, staging);
+            match (&spaces, first) {
+                (Some((over, extended)), true) => {
+                    copy.upload_space(stream, set, (over, extended), host)
+                        .unwrap()
+                        .sync()
+                        .unwrap();
+                }
+                _ => {
+                    copy.upload(stream, set, host).unwrap().sync().unwrap();
+                }
+            }
+            copy
+        });
     let [mut h, mut b, mut c] = inputs.map(|span| lease.device(0, span));
     for ((to, from), up) in [(&mut h, &raw.h), (&mut b, &raw.b), (&mut c, &raw.ci)]
         .into_iter()

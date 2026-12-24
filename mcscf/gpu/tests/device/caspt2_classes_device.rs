@@ -152,16 +152,22 @@ fn delta(class: Class, case: &Case) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn metric_and_fock_block_match_the_oracle() {
+    blocks_match(CASES.map(Case::read));
+}
+
+/// S and A of every class at each of `cases` against its oracle's metric
+/// and H0 (the module's "The blocks").
+pub(crate) fn blocks_match(cases: impl IntoIterator<Item = Case>) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     let on = gpu.stream();
-    for name in CASES {
-        let case = Case::read(name);
+    for case in cases {
+        let name = case.name;
         let card = OnCard::new(&budget, &gpu, &case);
         let inputs = card.inputs(&case);
-        let dir = format!("caspt2/{name}");
+        let dir = &case.dir;
         for (class, factor) in CLASSES {
             let file = format!(
                 "{}/tests/data/{dir}/metric_{class:?}.npy",
@@ -171,8 +177,8 @@ fn metric_and_fock_block_match_the_oracle() {
                 continue;
             }
             let (metric, h0) = (
-                npy(&dir, &format!("metric_{class:?}")),
-                npy(&dir, &format!("h0_{class:?}")),
+                npy(dir, &format!("metric_{class:?}")),
+                npy(dir, &format!("h0_{class:?}")),
             );
             let shift = delta(class, &case) + case.e0;
             if class == Class::Sijrs {
@@ -218,12 +224,17 @@ fn metric_and_fock_block_match_the_oracle() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn uncoupled_energies_match_the_oracle() {
+    uncoupled_energies_match(CASES.map(Case::read));
+}
+
+/// Each class's uncoupled energy at each of `cases`, and their sum,
+/// against its oracle's (the module's "The uncoupled energies").
+pub(crate) fn uncoupled_energies_match(cases: impl IntoIterator<Item = Case>) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for name in CASES {
-        let case = Case::read(name);
+    for case in cases {
         let card = OnCard::new(&budget, &gpu, &case);
         let inputs = card.inputs(&case);
         let (mut sum, mut want_sum) = (0.0, 0.0);

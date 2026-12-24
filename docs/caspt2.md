@@ -49,7 +49,8 @@ them before any block exists. Its modules:
 
 - **`mod.rs` and its Fock**: a state's or an average's
   generalized Fock from (h, B, dm1), split into its blocks, E0, the
-  canonical core and virtual, and a state's `Inputs`.
+  canonical core and virtual, F̂′ over a RAS reference, and a state's
+  `Inputs`.
 - **`classes`**: each class's S, A and b, its solve and
   its uncoupled energy.
 - **`sigma_it`, `sigma_ta`, `sigma_ia`**: the couplings'
