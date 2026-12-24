@@ -1,4 +1,5 @@
-//! The NEVPT2 cubic harness's b^A shares at the unequal-weight QD point
+//! The NEVPT2 cubic harness's b^A shares at a fixed-weight QD point,
+//! unequal or equal, the set `qd_<unequal|equal>_b_shares`
 //! (`docs/nevpt2_cubic.md`, "The 2n+1 form", eq. bx, "A QD state"), SC and
 //! PC: b^A = D_A L[W^P]_x (`qd::b`) apart by L's parts, each part's share
 //! of L_x (`qd::lx::Evaluated::shares`, the fixture's own frame)
@@ -8,7 +9,8 @@
 //! - **rho**, E_ρ's: Σ_M ρ_M E_M, not stationary at a state average, so
 //!   its share is whole.
 //! - **z**, Z·g's: Z·g_SA and Σ_r 2 w_r z_r·(H − E_r) c_r.
-//! - **pairs**, the pairs': Σ_{r<s} (2 (w_r − w_s) Θ_sr + ζ_sr) ⟨c_s|H|c_r⟩.
+//! - **pairs**, the pairs': Σ_{r<s} (2 (w_r − w_s) Θ_sr + ζ_sr) ⟨c_s|H|c_r⟩,
+//!   at equal weights Σ ζ_sr ⟨c_s|H|c_r⟩ alone.
 //!
 //! Every row is kept: the skew H₂CO is C₁.
 
@@ -22,8 +24,6 @@ use fb_io::npy;
 use super::super::super::water::Contraction;
 use super::super::{command, path};
 
-/// The set.
-pub const SET: &str = "qd_unequal_b_shares";
 /// The parts, the arrays' first axis.
 pub const PARTS: [&str; 4] = ["n", "rho", "z", "pairs"];
 /// Each part's terms, as indices into `lx::Evaluated::shares`
@@ -50,25 +50,25 @@ pub struct Shares {
     pub bar: [Vec<f64>; 4],
 }
 
-/// The arrays' file stem under `contraction`.
-pub fn stem(contraction: Contraction) -> String {
+/// The set `set`'s arrays' file stem under `contraction`.
+pub fn stem(set: &str, contraction: Contraction) -> String {
     let key = match contraction {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
     };
-    format!("{SET}_{key}")
+    format!("{set}_{key}")
 }
 
-/// `contraction`'s committed shares.
+/// The set `set`'s committed shares under `contraction`.
 ///
 /// # Panics
 /// If an array is missing, unreadable, not `4 × rows × columns` or the two
 /// arrays' shapes differ, naming the command that writes them.
-pub fn read(contraction: Contraction) -> Shares {
+pub fn read(set: &str, contraction: Contraction) -> Shares {
     let one = |file: String| {
         let at = path(&file);
         let again = |e: &dyn std::fmt::Display| -> ! {
-            panic!("{}: {e}; write it with `{}`", at.display(), command(SET))
+            panic!("{}: {e}; write it with `{}`", at.display(), command(set))
         };
         let shape = npy::read_npy_shape(&at).unwrap_or_else(|e| again(&e));
         if shape.len() != 3 || shape[0] != PARTS.len() {
@@ -80,7 +80,7 @@ pub fn read(contraction: Contraction) -> Shares {
         let part = |k: usize| v[k * len..(k + 1) * len].to_vec();
         ([shape[1], shape[2]], [part(0), part(1), part(2), part(3)])
     };
-    let stem = stem(contraction);
+    let stem = stem(set, contraction);
     let (shape, value) = one(format!("{stem}.npy"));
     let (bar_shape, bar) = one(format!("{stem}_error_bar.npy"));
     assert_eq!(shape, bar_shape, "{stem}: the array's and its bar's shapes");

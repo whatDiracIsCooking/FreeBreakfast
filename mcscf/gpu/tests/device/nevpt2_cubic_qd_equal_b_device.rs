@@ -72,7 +72,7 @@ const H_PC: f64 = 1.0 / 2048.0;
 /// E_corr, Z, z, Θ ζ, z^c) and E_cas's ladder's next one (the module's
 /// doc): E_cas 2⁻⁹ (next 2⁻¹⁰), E_corr 2⁻¹⁵ and the rest 2⁻¹¹, under SC
 /// and PC alike.
-fn steps_v(_: Contraction) -> (&'static [f64], [usize; 6], usize) {
+pub(crate) fn steps_v(_: Contraction) -> (&'static [f64], [usize; 6], usize) {
     const T9: f64 = 0.001_953_125;
     const T10: f64 = 0.000_976_562_5;
     const T11: f64 = 0.000_488_281_25;
@@ -89,7 +89,7 @@ fn point() -> Point {
 }
 
 /// A committed array, `[n_param, 3 n_atom]`.
-fn array(file: &str) -> (Vec<usize>, Vec<f64>) {
+pub(crate) fn array(file: &str) -> (Vec<usize>, Vec<f64>) {
     let at = nevpt2_cubic::path(file);
     let again = |e: &dyn std::fmt::Display| -> ! {
         panic!(
@@ -105,7 +105,7 @@ fn array(file: &str) -> (Vec<usize>, Vec<f64>) {
 }
 
 /// The θ block's rows in `lx::n_param`'s order.
-fn theta_rows(p: &Point) -> std::ops::Range<usize> {
+pub(crate) fn theta_rows(p: &Point) -> std::ops::Range<usize> {
     let [count, len, pairs, _] = lx::blocks(p);
     count + len..count + len + pairs
 }
