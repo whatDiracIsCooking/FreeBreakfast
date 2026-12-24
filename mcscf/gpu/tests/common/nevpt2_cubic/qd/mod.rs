@@ -3,5 +3,6 @@
 //! its name, `qd_<unequal|equal|dynamic|doublet>_<set>` (the parent's
 //! [`super::Manifest`] and [`super::path`]). The mod lines are a registry.
 
+pub mod b;
 pub mod lx;
 pub mod point;

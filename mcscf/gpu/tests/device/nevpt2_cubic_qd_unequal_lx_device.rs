@@ -54,7 +54,7 @@ const SET: &str = "qd_unequal_lx";
 const H: f64 = 1.0 / 8192.0;
 const COORDINATE: u64 = 56_070;
 /// The parameter directions' seeds.
-const DIRECTIONS: [u64; 2] = [56_071, 56_074];
+pub(crate) const DIRECTIONS: [u64; 2] = [56_071, 56_074];
 /// The ladder's steps: 2⁻¹¹, 2⁻¹², 2⁻¹⁴ and 2⁻¹⁵.
 const STEPS: [f64; 4] = [
     0.000_488_281_25,
@@ -84,7 +84,7 @@ const FEATURE: (f64, f64) = (8e-4, 1.31e-4);
 const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
 
 /// The contraction's prefix.
-fn key(c: Contraction) -> &'static str {
+pub(crate) fn key(c: Contraction) -> &'static str {
     match c {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
@@ -92,7 +92,7 @@ fn key(c: Contraction) -> &'static str {
 }
 
 /// The unit parameter directions, the roots' part a singlet.
-fn directions(p: &Point) -> Vec<Vec<f64>> {
+pub(crate) fn directions(p: &Point) -> Vec<Vec<f64>> {
     let w = &p.water;
     let (alpha, beta) = (
         StringSet::new(w.n_act, w.electrons.0).unwrap(),
