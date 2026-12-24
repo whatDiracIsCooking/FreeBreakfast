@@ -5,6 +5,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod axpby_dot;
 mod davidson_nonsymmetric;
 mod davidson_residual;
 mod davidson_shift;
