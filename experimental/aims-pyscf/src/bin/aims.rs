@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+use fb_aims::basis::Coupling;
 use fb_aims::checkpoint::LATEST;
 use fb_aims::run::{Ended, POPULATIONS};
 use fb_aims_pyscf::Pyscf;
@@ -148,6 +149,15 @@ fn single(args: &[String]) -> Result<(), String> {
         config.dynamics.selection_epsilon,
         dir.display()
     );
+    if config.dynamics.mode == Coupling::Crude {
+        println!(
+            "frame {:?}, propagator {:?}, curvature {:?}, refusals by the span {}",
+            config.frame(),
+            config.settings().propagator,
+            config.dynamics.curvature,
+            config.settings().spawning.span
+        );
+    }
     let _ = fs::remove_file(dir.join(OUTCOME));
     let settings = Settings {
         threads,
@@ -194,6 +204,9 @@ fn single(args: &[String]) -> Result<(), String> {
         outcome.rejections.energy,
         outcome.rejections.coupling,
     );
+    if outcome.basis.mode() == Coupling::Crude {
+        text += &format!("overlaps {}\n", counts.overlaps);
+    }
     for s in &outcome.spawns {
         text += &format!("{}\n", analysis::spawn_line(s));
     }

@@ -867,7 +867,7 @@ mod spawning_on_ethylene {
     use std::time::Instant;
 
     use fb_aims::basis::{Coupling, Elements};
-    use fb_aims::electronic::{self as aims, Electronic, Point};
+    use fb_aims::electronic::{self as aims, Electronic, Overlaps, Point};
     use fb_aims::gaussian::Gaussian;
     use fb_aims::initial::Widths;
     use fb_aims::run::{self, Counted, Outcome};
@@ -877,7 +877,7 @@ mod spawning_on_ethylene {
     use crate::electronic::SaCasscf;
     use crate::spawning::{self, Error, STATES};
     use crate::trajectory::per_coordinate;
-    use crate::{Converged, ethylene, hessian};
+    use crate::{Converged, Frame, ethylene, hessian};
 
     /// The step, a.u.: #5189's.
     const DT: f64 = 10.0;
@@ -908,6 +908,21 @@ mod spawning_on_ethylene {
     struct Logged {
         inner: SaCasscf,
         calls: Vec<Call>,
+        /// The two points of every overlap: their geometries', orbitals' and
+        /// CI vectors' bits.
+        overlaps: Vec<[Vec<u64>; 2]>,
+    }
+
+    impl Overlaps for Logged {
+        fn between(&mut self, a: &Converged, b: &Converged) -> Result<Vec<Vec<f64>>, aims::Error> {
+            let bits = |c: &Converged| {
+                let ci = c.ci.iter().flat_map(|c| &c.data);
+                let all = c.geometry.iter().chain(&c.mo.data).chain(ci);
+                all.map(|x| x.to_bits()).collect()
+            };
+            self.overlaps.push([bits(a), bits(b)]);
+            self.inner.between(a, b)
+        }
     }
 
     impl Electronic for Logged {
@@ -942,7 +957,8 @@ mod spawning_on_ethylene {
     /// its second CH2 pyramidalised 120°, the two angles moving at 0.02 and
     /// −0.08 °/a.u.: toward the crossing near 114° and off the mirror plane
     /// along the coupling), widths from `fb_aims::initial::Widths`, run by
-    /// `fb_aims::run::run` at `spawning::settings(DT, TIME, mode, direction)`
+    /// `fb_aims::run::run_overlapping` at `spawning::settings(DT, TIME, mode, direction)`
+    /// over a backend in the mode's frame (`spawning::frame`),
     /// with `elements` (centroid elements screened at 1e-3, `Spawning::new`,
     /// the evaluation cache on), its acceptance common to every run checked:
     ///
@@ -954,7 +970,8 @@ mod spawning_on_ethylene {
     ///   its Verlet estimate `spawn::Back::verlet_bar`;
     /// - the norm's drift is within the integrator's bound `Outcome::norm_bound`;
     /// - no call is made twice (the same geometry and request from the same
-    ///   carried point) across the rebuild, and `Counted` counts the calls;
+    ///   carried point) across the rebuild, no overlap of two points either,
+    ///   and `Counted` counts the calls;
     /// - the two populations sum to the norm within 1e-12 of it.
     ///
     /// `Elements::Quadrature` is refused by name before any call. Returns
@@ -969,10 +986,15 @@ mod spawning_on_ethylene {
         let problem = ethylene::problem();
         let masses = per_coordinate(&hessian::masses(&pyscf, &problem.symbols).unwrap());
         let widths = Widths::default().per_coordinate(&problem.symbols).unwrap();
-        let sa = SaCasscf::new(pyscf, problem, settings());
+        let settings = crate::Settings {
+            frame: spawning::frame(None, mode).unwrap(),
+            ..settings()
+        };
+        let sa = SaCasscf::new(pyscf, problem, settings);
         let mut counted = Counted::new(Logged {
             inner: sa,
             calls: Vec::new(),
+            overlaps: Vec::new(),
         });
         let (x0, p0) = spawning::beside_seam(&masses);
         let gaussian = Gaussian::new(x0, p0, 0.0, widths);
@@ -991,7 +1013,7 @@ mod spawning_on_ethylene {
 
         let began = Instant::now();
         let basis = spawning::basis(&mut counted, gaussian, 1, &masses, &settings).unwrap();
-        let o = run::run(&mut counted, basis, STATES, &settings).unwrap();
+        let o = run::run_overlapping(&mut counted, basis, STATES, &settings).unwrap();
         let wall = began.elapsed().as_secs_f64();
 
         for s in &o.spawns {
@@ -1015,7 +1037,7 @@ mod spawning_on_ethylene {
         println!(
             "{mode:?}, {direction:?}, {elements:?}: {} TBFs, {} refusals, {} overlapped, {} screened; norm \
              {norm:.12}, drift {:.3e}, bound {:.3e}; populations {populations:?}; {} evaluations \
-             ({} with a coupling), {} retried cold; PySCF {kernels:?}; {wall:.1} s",
+             ({} with a coupling), {} overlaps, {} retried cold; PySCF {kernels:?}; {wall:.1} s",
             o.basis.tbfs().len(),
             o.refusals.len(),
             o.overlapped,
@@ -1024,6 +1046,7 @@ mod spawning_on_ethylene {
             o.norm_bound,
             counted.count.total,
             counted.count.coupling,
+            counted.count.overlaps,
             counted.inner.inner.retries()
         );
 
@@ -1069,6 +1092,9 @@ mod spawning_on_ethylene {
             );
         }
         assert_eq!(counted.count.total, counted.inner.calls.len());
+        let points: HashSet<_> = counted.inner.overlaps.iter().collect();
+        assert_eq!(points.len(), counted.inner.overlaps.len());
+        assert_eq!(counted.count.overlaps, points.len());
 
         let sum: f64 = populations.iter().sum();
         assert!((sum - norm).abs() <= 1e-12 * norm, "{sum} against {norm}");
@@ -1133,6 +1159,38 @@ mod spawning_on_ethylene {
         };
         assert_eq!(o.basis.elements(), Elements::Centres);
         assert_eq!(o.basis.record().screened, 0);
+        no_pair_evaluated(&o, &counted);
+    }
+
+    /// [`beside_the_seam`] in mode `Crude` along `d` (#6240), the couplings
+    /// and overlaps following the nuclei: as at the centres, the count of
+    /// evaluations is the record's with none for a pair, so none was at a
+    /// centroid; and the overlaps between two TBFs' points are one for each
+    /// pair at each point from the later of its two joins.
+    #[test]
+    fn a_child_is_spawned_beside_the_seam_in_mode_crude() {
+        let Some((o, counted)) = beside_the_seam(
+            "a_child_is_spawned_beside_the_seam_in_mode_crude",
+            Coupling::Crude,
+            Direction::Coupling,
+            Elements::Centroid,
+        ) else {
+            return;
+        };
+        assert_eq!(counted.inner.inner.frame(), Frame::Follow);
+        assert_eq!(o.basis.record().screened, 0);
+        let (joined, steps) = no_pair_evaluated(&o, &counted);
+        let pairs: usize = (0..joined.len())
+            .flat_map(|b| (0..b).map(move |a| (a, b)))
+            .map(|(a, b)| steps - joined[a].max(joined[b]) + 1)
+            .sum();
+        assert_eq!(counted.count.overlaps, pairs, "TBFs joined at {joined:?}");
+    }
+
+    /// `Counted`'s total is what `o`'s record gives for the TBFs and the
+    /// spawns alone (`a_child_is_spawned_beside_the_seam_at_the_centres`).
+    /// Returns the point each TBF joined at, and the run's steps.
+    fn no_pair_evaluated(o: &Outcome<Converged>, counted: &Counted<Logged>) -> (Vec<usize>, usize) {
         let steps = (TIME / DT).round() as usize;
         let mut joined = vec![0; o.basis.tbfs().len()];
         for s in &o.spawns {
@@ -1164,6 +1222,7 @@ mod spawning_on_ethylene {
             "TBF steps {tbf_steps}, spawns {spawns}, refused {refused}, overlapped {}",
             o.overlapped
         );
+        (joined, steps)
     }
 }
 
@@ -1176,19 +1235,20 @@ mod the_aims_binary {
     use fb_aims::electronic::{Signs, Surrogate};
     use fb_aims::grid::Packet;
     use fb_aims::hessian::Hessian;
-    use fb_aims::initial::NormalModes;
+    use fb_aims::initial::{self, NormalModes};
     use fb_aims::model::{Cone, Diabatic};
     use fb_aims::run::{self, Ended, Files, POPULATIONS, TBFS};
     use rand::SeedableRng;
     use rand_chacha::ChaCha8Rng;
 
-    use fb_aims::basis::{Coupling, Elements};
+    use fb_aims::basis::{Coupling, Elements, Propagator};
     use fb_aims::spawn::Direction;
 
     use super::{THREADS, backend};
-    use crate::Settings;
     use crate::config::{self, Begin, Config, Error};
     use crate::ensemble;
+    use crate::spawning::{SWARM_SCALE, members};
+    use crate::{Frame, Settings};
 
     pub(super) fn examples() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("examples")
@@ -1309,6 +1369,172 @@ mod the_aims_binary {
         let typo = text.replace("dt = 10.0", "dt = 10.0\nsubstep = 4");
         let m = refusal(&typo);
         assert!(m.contains("unknown field `substep`"), "{m}");
+    }
+
+    /// The keys of mode `"crude"` (#6240): it brings the overlaps and
+    /// couplings that follow the nuclei and the sampling Hessian as the
+    /// common curvature, itself; `curvature = false` leaves that out. What
+    /// does not go together is refused naming the key: `frame = "space"`
+    /// and other elements in the mode, a curvature out of it.
+    #[test]
+    fn a_config_s_mode_crude_brings_its_frame_and_curvature() {
+        let text = example();
+        let with = |keys: &str| text.replace("dt = 10.0", &format!("dt = 10.0\n{keys}"));
+        let parsed = |keys: &str| Config::parse(&with(keys), &examples()).unwrap();
+        let plain = parsed("");
+        assert_eq!(plain.frame(), Frame::Space);
+        assert_eq!(plain.start(0).unwrap().curvature, None);
+        assert_eq!(parsed("frame = \"follow\"").frame(), Frame::Follow);
+
+        let crude = parsed("mode = \"crude\"");
+        assert_eq!(crude.settings().mode, Coupling::Crude);
+        assert_eq!(crude.frame(), Frame::Follow);
+        let hessian = Hessian::load(examples().join("ethylene-s0.hessian")).unwrap();
+        let start = crude.start(0).unwrap();
+        assert_eq!(start.curvature, Some(hessian.matrix));
+        assert_eq!(start.gaussian, plain.start(0).unwrap().gaussian);
+        let flat = parsed("mode = \"crude\"\ncurvature = false");
+        assert_eq!(flat.start(0).unwrap().curvature, None);
+
+        assert!(plain.settings().spawning.span && crude.settings().spawning.span);
+        let state = parsed("mode = \"crude\"\nrefuse_by = \"state\"");
+        assert!(!state.settings().spawning.span);
+
+        for (keys, refused) in [
+            (
+                "refuse_by = \"state\"",
+                "dynamics.refuse_by = \"state\": refused outside mode \"crude\"",
+            ),
+            (
+                "mode = \"crude\"\nrefuse_by = \"span\"",
+                "dynamics.refuse_by = \"span\": not one of \"basis\", \"state\"",
+            ),
+            (
+                "mode = \"crude\"\nframe = \"space\"",
+                "dynamics.frame = \"space\": refused in mode \"crude\"",
+            ),
+            (
+                "frame = \"lab\"",
+                "dynamics.frame = \"lab\": not one of \"space\", \"follow\"",
+            ),
+            (
+                "mode = \"crude\"\nelements = \"centres\"",
+                "dynamics.elements = \"centres\": refused in mode \"crude\"",
+            ),
+            (
+                "curvature = true",
+                "dynamics.curvature = true: refused outside mode \"crude\"",
+            ),
+        ] {
+            let m = refusal(&with(keys));
+            assert!(m.contains(refused), "{m}");
+        }
+    }
+
+    /// `[dynamics] propagator` and `cut` (#6240), of any mode: the midpoint
+    /// by default, the orthonormal one at the cut given or `spawning::CUT`,
+    /// and a cut out of (0, 1), one for the midpoint and an unknown name
+    /// refused naming the key.
+    #[test]
+    fn a_config_s_propagator_and_its_cut() {
+        let text = example();
+        let with = |keys: &str| text.replace("dt = 10.0", &format!("dt = 10.0\n{keys}"));
+        let read = |keys: &str| {
+            let c = Config::parse(&with(keys), &examples()).unwrap();
+            c.settings().propagator
+        };
+        assert_eq!(read(""), Propagator::Midpoint);
+        let cut = crate::spawning::CUT;
+        assert_eq!(
+            read("propagator = \"orthonormal\""),
+            Propagator::Orthonormal { cut }
+        );
+        assert_eq!(
+            read("mode = \"crude\"\npropagator = \"orthonormal\"\ncut = 1e-4"),
+            Propagator::Orthonormal { cut: 1e-4 }
+        );
+        for (keys, refused) in [
+            ("cut = 1e-4", "dynamics.cut = 0.0001: the \"midpoint\""),
+            (
+                "propagator = \"orthonormal\"\ncut = 1.0",
+                "dynamics.cut = 1: not between 0 and 1",
+            ),
+            (
+                "propagator = \"euler\"",
+                "dynamics.propagator = \"euler\": not one of \"midpoint\", \"orthonormal\"",
+            ),
+        ] {
+            let m = refusal(&with(keys));
+            assert!(m.contains(refused), "{m}");
+        }
+    }
+
+    /// A swarm (`spawning::members`) holds its packet first and the smaller
+    /// swarm of its seed, and the packet projected onto it is that member
+    /// alone, all of it captured.
+    #[test]
+    fn a_swarm_s_first_member_is_its_packet() {
+        let start = Config::parse(&example(), &examples()).unwrap().start(0);
+        let packet = start.unwrap().gaussian;
+        let of = |n| members(&packet, n, 6240, SWARM_SCALE);
+        assert_eq!(of(1), std::slice::from_ref(&packet));
+        assert_eq!(of(3), of(5)[..3]);
+        let swarm = initial::swarm(&packet, of(5), crate::spawning::CUT, 0.0).unwrap();
+        assert!((swarm.captured - 1.0).abs() < 1e-12);
+        for (k, c) in swarm.amplitudes.iter().enumerate() {
+            let first = if k == 0 { 1.0 } else { 0.0 };
+            assert!((c - first).norm() < 1e-12, "amplitude {k}: {c}");
+        }
+    }
+
+    /// A run in mode `"crude"` stopped at point 1 and resumed from a file
+    /// that says nothing of it, in the default mode, is still the stopped
+    /// one: its mode, frame, propagator and curvature are the checkpoint's,
+    /// and its populations, energies and evaluations the uninterrupted
+    /// run's within
+    /// `a_resumed_pyscf_run_matches_the_uninterrupted_one`'s bars.
+    #[test]
+    fn a_resumed_crude_run_takes_its_checkpoint_s_settings() {
+        if backend("a_resumed_crude_run_takes_its_checkpoint_s_settings").is_none() {
+            return;
+        }
+        let root = scratch("resume-crude");
+        let short = example().replace("time = 400.0", "time = 20.0");
+        let keys = "dt = 10.0\nmode = \"crude\"\npropagator = \"orthonormal\"\ncut = 1e-5\nrefuse_by = \"state\"";
+        let mut whole = Config::parse(&short.replace("dt = 10.0", keys), &examples()).unwrap();
+        whole.output.dir = root.join("whole");
+        let mut cut = whole.clone();
+        cut.output.dir = root.join("cut");
+        let mut silent = Config::parse(&short, &examples()).unwrap();
+        silent.output.dir = root.join("cut");
+        let settings = Settings {
+            threads: THREADS,
+            ..Settings::default()
+        };
+        let run = |c: &Config, begin, stop| {
+            let ran = config::run(c, 0, settings.clone(), begin, stop).unwrap();
+            (ran.ended, ran.backend)
+        };
+        let (Ended::Done(a), counted) = run(&whole, Begin::Start, None) else {
+            panic!("not run to its readout");
+        };
+        let (stopped, _) = run(&cut, Begin::Start, Some(1));
+        assert!(matches!(stopped, Ended::Stopped { point: 1 }));
+        let (Ended::Done(b), resumed) = run(&silent, Begin::Resume, None) else {
+            panic!("not resumed to its readout");
+        };
+        assert_eq!(resumed.count, counted.count);
+        assert_eq!(resumed.inner.frame(), Frame::Follow);
+        assert_eq!(b.basis.mode(), Coupling::Crude);
+        assert_eq!(b.basis.propagator(), Propagator::Orthonormal { cut: 1e-5 });
+        let k = whole.start(0).unwrap().curvature;
+        assert_eq!(b.basis.curvature(), k.as_deref());
+        for (x, y) in a.basis.tbfs().iter().zip(b.basis.tbfs()) {
+            assert!((x.energy() - y.energy()).abs() <= 1e-8);
+        }
+        for (x, y) in a.populations(2).iter().zip(b.populations(2)) {
+            assert!((x - y).abs() <= 1e-6);
+        }
     }
 
     /// The example's Hessian with its mode 3 turned imaginary

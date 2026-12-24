@@ -8,10 +8,11 @@
 //!     [--out spawn-run] [--every 10] [--resume] [--refine-levels 3] [--refine-energy 1]
 //!     [--refine-least 0] [--refine-coupling 0] [--selection none]
 //!     [--selection-epsilon 1e-4] [--seed 5191] [--substeps 1]
-//!     [--no-repeated]
+//!     [--no-repeated] [--propagator midpoint] [--cut 1e-6] [--frame F]
+//!     [--curvature HESSIAN] [--refuse-by basis] [--swarm 1] [--swarm-scale 0.4] [--stop P]
 //! ```
 //!
-//! `--mode` is `vector` or `overlap`, `--direction` `coupling`,
+//! `--mode` is `vector`, `overlap` or `crude`, `--direction` `coupling`,
 //! `gradient-difference` or `momentum`, `--elements` `centroid` or `centres`
 //! (`spawning::mode`, `spawning::direction`, `spawning::elements`); a
 //! resumed run takes its checkpoint's. Any
@@ -23,6 +24,16 @@
 //! `--substeps` is the amplitude step's substeps (`Settings::substeps`, at
 //! least 1) and `--no-repeated` turns repeated spawning off (one child a
 //! region); a resumed run takes its checkpoint's of both too.
+//! `--propagator` (`midpoint` or `orthonormal` at `--cut`) and `--frame`
+//! (`space` or `follow`) are `spawning::propagator` and `spawning::frame`,
+//! and `--curvature` the Hessian file whose matrix mode `crude` takes as the
+//! curvature common to every state (none by default: this start is not
+//! sampled from a Hessian), and `--refuse-by` (`basis` or `state`) what it
+//! refuses an overlapping child by (`spawning::refuse_by`). `--swarm N` starts from N TBFs
+//! (`spawning::members`: the packet and N − 1 draws about it at
+//! `--swarm-scale`, by `--seed`), the packet projected onto them. A resumed
+//! run takes its checkpoint's of all these. `--stop P` stops at point P
+//! after its checkpoint.
 //!
 //! The run writes into `--out`: `populations.txt` (per point `t`, the norm
 //! and each state's population over it), `tbfs.txt` and `amplitudes.txt`
@@ -37,9 +48,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use fb_aims::basis::{Coupling, Elements};
-use fb_aims::gaussian::Gaussian;
-use fb_aims::initial::Widths;
+use fb_aims::basis::{Basis, CENTROID_SCREEN, Coupling, Elements, Propagator};
+use fb_aims::gaussian::{Gaussian, Pair};
+use fb_aims::hessian::Hessian;
+use fb_aims::initial::{self, Widths};
 use fb_aims::refine::Refine;
 use fb_aims::run::{self, Counted, Ended, Files};
 use fb_aims::selection::Selection;
@@ -47,7 +59,7 @@ use fb_aims::spawn::{Direction, Spawning};
 use fb_aims_pyscf::electronic::SaCasscf;
 use fb_aims_pyscf::spawning::{self, STATES};
 use fb_aims_pyscf::trajectory::per_coordinate;
-use fb_aims_pyscf::{Pyscf, Settings, ethylene, hessian};
+use fb_aims_pyscf::{Converged, Frame, Pyscf, Settings, ethylene, hessian};
 
 struct Args {
     dt: f64,
@@ -63,13 +75,22 @@ struct Args {
     selection: Option<Selection>,
     substeps: usize,
     no_repeated: bool,
+    propagator: Propagator,
+    frame: Frame,
+    curvature: Option<PathBuf>,
+    span: bool,
+    swarm: usize,
+    swarm_scale: f64,
+    seed: u64,
+    stop: Option<usize>,
 }
 
-const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap] \
+const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap|crude] \
     [--direction coupling|gradient-difference|momentum] [--elements centroid|centres] \
     [--threads N] [--out DIR] [--every N] [--resume] [--refine-levels N] [--refine-energy F] [--refine-least K] \
     [--refine-coupling K] [--selection none|energy|decoherence] [--selection-epsilon E] \
-    [--seed S] [--substeps N] [--no-repeated]";
+    [--seed S] [--substeps N] [--no-repeated] [--propagator midpoint|orthonormal] [--cut C] \
+    [--frame space|follow] [--curvature HESSIAN] [--refuse-by basis|state] [--swarm N] [--swarm-scale X] [--stop P]";
 
 fn parse() -> Result<Args, String> {
     let mut args = Args {
@@ -86,9 +107,18 @@ fn parse() -> Result<Args, String> {
         selection: None,
         substeps: 1,
         no_repeated: false,
+        propagator: Propagator::default(),
+        frame: Frame::Space,
+        curvature: None,
+        span: true,
+        swarm: 1,
+        swarm_scale: spawning::SWARM_SCALE,
+        seed: 5191,
+        stop: None,
     };
-    let (mut selection, mut epsilon, mut seed) =
-        ("none".to_owned(), spawning::SELECTION_EPSILON, 5191);
+    let (mut selection, mut epsilon) = ("none".to_owned(), spawning::SELECTION_EPSILON);
+    let (mut propagator, mut cut, mut frame) = ("midpoint".to_owned(), None, None);
+    let mut refuse_by = None;
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
         if flag == "--resume" {
@@ -129,7 +159,15 @@ fn parse() -> Result<Args, String> {
             }
             "--selection" => selection = value,
             "--selection-epsilon" => epsilon = value.parse().map_err(|e| bad(&e))?,
-            "--seed" => seed = value.parse().map_err(|e| bad(&e))?,
+            "--seed" => args.seed = value.parse().map_err(|e| bad(&e))?,
+            "--propagator" => propagator = value,
+            "--cut" => cut = Some(value.parse().map_err(|e| bad(&e))?),
+            "--frame" => frame = Some(value),
+            "--curvature" => args.curvature = Some(PathBuf::from(value)),
+            "--refuse-by" => refuse_by = Some(value),
+            "--swarm" => args.swarm = value.parse().map_err(|e| bad(&e))?,
+            "--swarm-scale" => args.swarm_scale = value.parse().map_err(|e| bad(&e))?,
+            "--stop" => args.stop = Some(value.parse().map_err(|e| bad(&e))?),
             "--substeps" => match value.parse() {
                 Ok(n) if n >= 1 => args.substeps = n,
                 Ok(_) => return Err(format!("{flag} {value}: not at least 1")),
@@ -148,7 +186,20 @@ fn parse() -> Result<Args, String> {
         spawning::refine(r).map_err(|e| format!("--refine-{e}"))?;
     }
     args.selection =
-        spawning::selection(&selection, epsilon, seed, 0).map_err(|e| format!("--{e}"))?;
+        spawning::selection(&selection, epsilon, args.seed, 0).map_err(|e| format!("--{e}"))?;
+    let flag = |e: String| format!("--{e}");
+    args.propagator = spawning::propagator(&propagator, cut).map_err(flag)?;
+    args.frame = spawning::frame(frame.as_deref(), args.mode).map_err(flag)?;
+    spawning::own_elements(args.mode, args.elements).map_err(flag)?;
+    spawning::curvature(args.curvature.as_ref().map(|_| true), args.mode).map_err(flag)?;
+    args.span = spawning::refuse_by(refuse_by.as_deref(), args.mode)
+        .map_err(|e| flag(e).replace("refuse_by", "refuse-by"))?;
+    if args.swarm == 0 {
+        return Err("--swarm 0: no TBF".to_owned());
+    }
+    if !(args.swarm_scale.is_finite() && args.swarm_scale > 0.0) {
+        return Err(format!("--swarm-scale {}: not positive", args.swarm_scale));
+    }
     Ok(args)
 }
 
@@ -169,6 +220,39 @@ fn main() -> ExitCode {
     }
 }
 
+/// `args.swarm` TBFs on S1 about `packet`, which is projected onto them, at
+/// the run's cut.
+fn swarm(
+    args: &Args,
+    counted: &mut Counted<SaCasscf>,
+    packet: &Gaussian,
+    masses: &[f64],
+    settings: &run::Settings,
+) -> Result<Basis<Converged>, Box<dyn std::error::Error>> {
+    let cut = match args.propagator {
+        Propagator::Orthonormal { cut } => cut,
+        Propagator::Midpoint => spawning::CUT,
+    };
+    let members = spawning::members(packet, args.swarm, args.seed, args.swarm_scale);
+    let overlaps: Vec<f64> = (members.iter())
+        .map(|g| Pair::new(g, packet).overlap().norm())
+        .collect();
+    // No floor: the packet is a member, so all of it is held.
+    let swarm = initial::swarm(packet, members, cut, 0.0)?;
+    println!(
+        "swarm: the packet and {} draws at scale {}, seed {}; |S^χ| with the packet {overlaps:.3?}; \
+         {} directions above the cut; captured {:.6}, amplitudes {:.3?}",
+        args.swarm - 1,
+        args.swarm_scale,
+        args.seed,
+        swarm.directions,
+        swarm.captured,
+        swarm.amplitudes
+    );
+    let basis = run::swarm(counted, &swarm, 1, masses, STATES, settings)?;
+    Ok(basis.with_screen(CENTROID_SCREEN))
+}
+
 fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let problem = ethylene::problem();
     let pyscf = Pyscf::new()?;
@@ -180,8 +264,10 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         refine: args.refine,
         selection: args.selection,
         substeps: args.substeps,
+        propagator: args.propagator,
         spawning: Spawning {
             repeated: !args.no_repeated,
+            span: args.span,
             ..settings.spawning
         },
         ..settings
@@ -191,6 +277,7 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         problem,
         Settings {
             threads: args.threads,
+            frame: args.frame,
             ..Settings::default()
         },
     );
@@ -198,7 +285,7 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let files = Files {
         dir: args.out.clone(),
         every: args.every,
-        stop: None,
+        stop: args.stop,
     };
     println!(
         "ethylene SA-2-CASSCF(2,2)/6-31G*, one TBF on S1 beside the seam (twist {}°, \
@@ -221,9 +308,14 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         args.threads,
         args.out.display()
     );
+    println!(
+        "propagator {:?}, frame {:?}, common curvature {:?}, refusals by the span {}, {} \
+         initial TBFs",
+        args.propagator, args.frame, args.curvature, args.span, args.swarm
+    );
     let began = Instant::now();
     let ended = if args.resume {
-        let (ended, resumed) = run::resume(&mut counted, &files)?;
+        let (ended, resumed) = run::resume_overlapping(&mut counted, &files)?;
         println!("resumed from {}", resumed.from.display());
         if let Some(refused) = resumed.refused {
             println!("  the latest was refused: {refused}");
@@ -232,13 +324,28 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         let (x0, p0) = spawning::beside_seam(&masses);
         let gaussian = Gaussian::new(x0, p0, 0.0, widths);
-        let basis = spawning::basis(&mut counted, gaussian, 1, &masses, &settings)?;
-        run::start(&mut counted, basis, STATES, &settings, &files)?
-    };
-    let Ended::Done(outcome) = ended else {
-        return Err("the run stopped before its readout".into());
+        let mut basis = if args.swarm == 1 {
+            spawning::basis(&mut counted, gaussian, 1, &masses, &settings)?
+        } else {
+            swarm(args, &mut counted, &gaussian, &masses, &settings)?
+        };
+        if let Some(path) = &args.curvature {
+            let k = Hessian::load(path)?;
+            if k.symbols != ethylene::problem().symbols {
+                return Err(format!("--curvature {}: another molecule's", path.display()).into());
+            }
+            basis = basis.with_curvature(k.matrix);
+        }
+        run::start_overlapping(&mut counted, basis, STATES, &settings, &files)?
     };
     let wall = began.elapsed().as_secs_f64();
+    let outcome = match ended {
+        Ended::Done(outcome) => outcome,
+        Ended::Stopped { point } => {
+            println!("stopped at point {point}, its checkpoint written; wall {wall:.1} s");
+            return Ok(());
+        }
+    };
     let steps = (args.time / args.dt).round().max(1.0);
     for s in &outcome.spawns {
         println!(
@@ -283,11 +390,21 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         record.largest_coupling, record.smallest_eigenvalue
     );
     println!(
-        "evaluations: {} ({} with a coupling); warm starts retried cold: {}",
+        "evaluations: {} ({} with a coupling); overlaps: {}; warm starts retried cold: {}",
         counted.count.total,
         counted.count.coupling,
+        counted.count.overlaps,
         counted.inner.retries()
     );
+    if !outcome.projected.is_empty() {
+        let lost: f64 = outcome.projected.iter().map(|(_, p)| p.norm).sum();
+        let most = outcome.projected.iter().map(|(_, p)| p.directions).max();
+        println!(
+            "directions under the cut: {} steps, at most {} left out, norm lost {lost:.3e}",
+            outcome.projected.len(),
+            most.unwrap_or(0)
+        );
+    }
     let r = outcome.rejections;
     println!(
         "substeps refused: {} not converged, {} by an overlap, {} by the energy, {} by a \

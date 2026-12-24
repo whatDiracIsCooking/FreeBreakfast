@@ -115,20 +115,43 @@ pub fn of_state(
     state: usize,
     h: f64,
 ) -> Result<Differenced, Error> {
+    of_mean(pyscf, problem, settings, geometry, &[state], h)
+}
+
+/// [`of_state`] of the mean of `states`' energies. Over all N states of the
+/// average the mean energy is the electronic Hamiltonian's trace over N, so
+/// its Hessian holds none of the curvature their mixing gives each surface,
+/// `2 Σ_J (E_I − E_J) d_IJ d_IJᵀ`, which sums to zero over I: it is the
+/// curvature common to the states that mode `Crude` takes
+/// (`experimental/aims/note.md`, "A common curvature").
+///
+/// # Errors
+///
+/// The first call's error.
+///
+/// # Panics
+///
+/// If `states` is empty.
+pub fn of_mean(
+    pyscf: &Pyscf,
+    problem: &Problem,
+    settings: &Settings,
+    geometry: &[f64],
+    states: &[usize],
+    h: f64,
+) -> Result<Differenced, Error> {
+    assert!(!states.is_empty(), "the mean of no state");
     let masses = masses(pyscf, &problem.symbols)?;
     let want = Want {
-        gradients: vec![state],
+        gradients: states.to_vec(),
         ..Want::default()
     };
     let reference = pyscf.evaluate(problem, settings, geometry, &want, None)?;
     let raw = central_differences(geometry, h, |x| {
         let point = pyscf.evaluate(problem, settings, x, &want, Some(&reference.converged))?;
-        let (_, gradient) = point
-            .gradients
-            .into_iter()
-            .next()
-            .expect("a gradient was asked for");
-        Ok::<_, Error>(gradient)
+        let mean =
+            |k: usize| point.gradients.iter().map(|(_, g)| g[k]).sum::<f64>() / states.len() as f64;
+        Ok::<_, Error>((0..x.len()).map(mean).collect())
     })?;
     Ok(Differenced::new(
         problem.symbols.clone(),

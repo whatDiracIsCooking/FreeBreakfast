@@ -1,6 +1,6 @@
 # aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
-A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191, #5423, #5425, #6226): PySCF run inside the
+A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191, #5423, #5425, #6226, #6240): PySCF run inside the
 Rust process through PyO3, with no worker process and no wire format. Each
 call gives the N state energies of a state-averaged CASSCF (equal weights),
 and as asked the gradients of some states, the derivative couplings of ordered
@@ -33,6 +33,8 @@ backend", below).
 | `spawning` | `fb_aims::run` over `SaCasscf`: `settings` (in a mode, along a direction, `mode` and `direction` reading them by name; `elements` reading the elements), `basis` (one TBF, screened; `Elements::Quadrature` refused, `Error::Quadrature`) and `beside_seam`, the start ("Spawning on ethylene") |
 | `ethylene::pyramidalised` | The twisted and pyramidalised geometry the start is beside |
 | `src/bin/spawn.rs` | The spawning run, into a directory: populations and TBFs per point, checkpoints ("Spawning on ethylene") |
+| `spawning::{frame, propagator, own_elements, curvature, refuse_by}` | The settings mode `"crude"` brings, each read by name and refused by name where it does not apply ("Mode `Crude`") |
+| `spawning::members` | A swarm about the packet, for `spawn --swarm` ("Mode `Crude`") |
 | `spawning::refine` | A step refinement checked, for `[dynamics.refine]` and `spawn --refine-*` ("Step refinement") |
 | `config` | The `aims` binary's TOML file, `Config` (`parse`, `load`, `start`: sample `index` from the Hessian file), and `run`, one sample over `SaCasscf`, started or resumed ("The `aims` binary") |
 | `ensemble` | `average`: an ensemble's populations per point, mean and standard error ("The `aims` binary") |
@@ -488,7 +490,8 @@ gradient (#5184), for the initial conditions' normal modes. Atomic units.
 | `hessian::mass_weighted_eigenvalues` | All 3N `ω²` of the mass-weighted symmetric part, rigid motions included (a cyclic Jacobi) |
 | `hessian::ethylene_s0()` | Ethylene's S0 minimum, SA-2-CASSCF(2,2)/6-31G* at `Settings::default()` |
 | `src/hessian.py` | The masses, and the check's RHF gradient and analytic Hessian, `include_str!`ed |
-| `src/bin/hessian.rs` | Ethylene S0 at `ethylene_s0()`, h = `STEP` = 5e-3 bohr, written to `<out>` |
+| `hessian::of_mean(pyscf, problem, settings, geometry, states, h)` | The Hessian of the mean energy of `states`, by the same differences |
+| `src/bin/hessian.rs` | Ethylene S0 at `ethylene_s0()`, h = `STEP` = 5e-3 bohr, written to `<out>`; with `--mean-beside-seam`, the two states' mean at `spawning::beside_seam` ("Mode `Crude`") |
 
 **The file** is fb-aims' Hessian file, written by its own writer
 (`fb_aims::hessian::Hessian::save`): plain text, bohr, electron masses,
@@ -703,7 +706,7 @@ child's momentum direction are read by name, `spawning::mode` and
 `spawning::direction`: `"vector"` or `"overlap"`, and `"coupling"`,
 `"gradient-difference"` or `"momentum"`; any other name is refused naming
 the key and the names allowed (`dynamics.mode = "scalar": not one of
-"vector", "overlap"`, `--mode "scalar": …`), by `Config::parse` and by
+"vector", "overlap", "crude"`, `--mode "scalar": …`), by `Config::parse` and by
 `spawn`'s flags, before PySCF is started. `spawning::settings(dt, time,
 mode, direction)` takes both; `[dynamics] mode` and `direction` (defaults
 `"vector"` and `"coupling"`, so the example config is unchanged) and
@@ -805,8 +808,9 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 | Table | Keys |
 |---|---|
 | `[system]` | `atoms` (symbols, the Hessian file's in its order), `basis`, `ncas`, `nelecas`, `two_s` (0), `states` |
-| `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"` or `"overlap"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3; no effect under `"centres"`), `elements` (`"centroid"` or `"centres"`; `"centroid"`), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
+| `[dynamics]` | `initial_state`, `dt`, `time`, `mode` (`"vector"`, `"overlap"` or `"crude"`; `"vector"`), `direction` (`"coupling"`, `"gradient-difference"` or `"momentum"`; `"coupling"`), `spawn_threshold` (1e-3), `screen` (`fb_aims::basis::CENTROID_SCREEN`, 1e-3; no effect under `"centres"`), `elements` (`"centroid"` or `"centres"`; `"centroid"`), `cap` (20), `widths` (bohr⁻² by element, over `fb_aims::initial::Widths`' table) |
 | `[dynamics.refine]` | `levels` (3, at least 1), `energy` (1; `inf`, off), `least` (0, at most `levels`), `coupling` (0, none; at most `levels`): `fb_aims::refine::Refine`'s, absent by default (no refinement; "Step refinement") |
+| `[dynamics]`, crude | `propagator` (`"midpoint"` or `"orthonormal"`; `"midpoint"`) and `cut` (`spawning::CUT`, 1e-6; refused with the midpoint) in any mode, `frame` (`"space"` or `"follow"`; the mode's, `"follow"` in mode `"crude"`, which refuses `"space"`), and in mode `"crude"` alone `curvature` (`true`: the sampling Hessian) and `refuse_by` (`"basis"` or `"state"`; `"basis"`): "Mode `Crude`" |
 | `[dynamics]`, selection | `selection` (`"none"`, `"energy"` or `"decoherence"`; `"none"`), `selection_epsilon` (1e-4): `fb_aims::selection`'s, drawn on the sample's stream ("Selection") |
 | `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it), `temperature` (kelvin; 0), `frozen` (the normal modes left at their minimum, from 0 in ascending frequency; none), `window` (`[low, high]`, hartree; absent, every sample is taken) and `strength` (1): "Spectrum" |
 | `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
@@ -1662,6 +1666,190 @@ step (the centroid run's 14.0).
   not call kinds, so the gated test derives the total from the record's
   TBFs, spawns and refusals, the formula `fb_aims::run`'s tests hold to
   the bit on the models, and asserts equality.
+
+## Mode `Crude` (`[dynamics] mode = "crude"`, `spawn --mode crude`, #6240)
+
+`fb_aims`' `Coupling::Crude` (its README, "The crude elements" and "Runs in
+mode `Crude`") over `SaCasscf`: each pair's elements from what the two TBFs
+hold at their own centres and the state overlap between them, so no pair
+makes an SA-CASSCF call.
+
+**Its settings**, each a key of `[dynamics]` and a flag of `spawn`, refused
+naming the key where it does not apply, before PySCF is started:
+
+- `frame`: the mode's elements take the coupling that is the derivative of
+  the overlap, which holds in the frame that follows the nuclei ("Orbitals
+  that follow the nuclei") and not in space. So the mode sets
+  `Frame::Follow` by itself and refuses `frame = "space"`; the other modes
+  keep `"space"` and may ask for `"follow"`.
+- `elements`: refused at any value but the default; the mode has its own.
+- `propagator` and `cut`, of any mode: `"orthonormal"` steps in the
+  directions of `S` whose eigenvalue is above `cut`. A swarm is
+  projected at the same cut.
+- `curvature`: the second-order term common to every state (`note.md`
+  section 5 of `fb_aims`). `aims run` takes the sampling Hessian, unless
+  `curvature = false`. `spawn` samples from no Hessian, so it has none
+  unless `--curvature <file>` names one.
+- `refuse_by`: whether a child is refused by its projection onto the span of
+  every TBF (`"basis"`) or by its overlap with each TBF on its own state
+  (`"state"`, the other modes' rule).
+
+A resumed run takes all of them from its checkpoint, the backend's frame
+among them.
+
+**The curvature beside the seam.** `examples/ethylene-s0.hessian` is the
+planar minimum's, in Cartesian coordinates: turned with the first CH2 by 90°
+it would curve the wrong way, so it is not taken here. `hessian
+--mean-beside-seam` differences the gradient of the two states' mean energy
+at the start. For a model of two states and one common `K`, that Hessian is
+`K` itself: the part `2 Σ_J (E_I − E_J) d_IJ d_IJᵀ` that the states' mixing
+gives each surface cancels in the mean. For the S0 minimum's Hessian, which
+`aims run` takes, that part is not removed; one evaluation there gives it:
+one nonzero eigenvalue, −1.35e-3 hartree/bohr² along `d` (`|d|` = 0.0425/bohr,
+gap 0.3753 hartree), where the Hessian has 0.559 along the same direction, so
+0.24 % of it. The seam start's Hessian took 381 s; its asymmetry was
+6.85e-6 hartree/bohr².
+
+**The gated test**
+(`tests::spawning_on_ethylene::a_child_is_spawned_beside_the_seam_in_mode_crude`,
+in the default run): dt = 10 to t = 50 along `d`, with the checks of
+`beside_the_seam`, no evaluation or overlap made twice, and none away from a
+TBF's own centre. Checked (2026-12-24), debug, 2 PySCF threads,
+beside other work on the 4 cores:
+
+- The first child: made at t = 40 on S0, joined at t = 0, energy error
+  −1.3e-13 hartree (the bar 1e-8), 4 steps back, excursion 2.213e-4 against
+  its Verlet estimate 4.554e-4; a repeated child at t = 10, energy error
+  −6.0e-13; 2 refusals, 4 repeated spawns refused as overlapped.
+- The norm 0.9410, its drift 5.90e-2 against the bound 0.392.
+- Populations at t = 50 over the norm: S0 0.7392, S1 0.2608.
+- 38 evaluations (28 with a coupling), 16 overlaps, none twice; 321 s.
+
+`tests::the_aims_binary::a_resumed_crude_run_takes_its_checkpoint_s_settings`
+stops a run of the example at point 1 and resumes it by a file that names
+none of the settings: the mode, the frame, the cut and the curvature are the
+stopped run's, and the energies, populations and evaluation count the
+uninterrupted run's.
+
+**The longer run, by hand** (not gated): "Spawning on ethylene"'s start,
+dt = 10 to t = 150, release, `OMP_NUM_THREADS=2`, 2026-12-24. Without `K`
+and with it, by the midpoint propagator, and with it by the orthonormal one
+at the cut 1e-6:
+
+| t (a.u.) | S0, no `K` | norm | S0, `K` | norm | S0, `K`, orthonormal | norm | TBFs, each |
+|---|---|---|---|---|---|---|---|
+| 0 | 0.0000 | 1.000000 | 0.0000 | 1.000000 | 0.0000 | 1.000000 | 2 |
+| 10 | -0.0019 | 0.999885 | -0.0018 | 0.999873 | -0.0019 | 1.000000 | 3 |
+| 20 | 0.0488 | 1.003520 | 0.0488 | 1.003502 | 0.0449 | 1.000000 | 3 |
+| 30 | 0.1528 | 1.003753 | 0.1526 | 1.003754 | 0.1512 | 1.000000 | 3 |
+| 40 | 0.4080 | 0.966451 | 0.4070 | 0.966533 | 0.4180 | 1.000000 | 3 |
+| 50 | 0.7392 | 0.941023 | 0.7380 | 0.941119 | 0.7501 | 1.000000 | 3 |
+| 60 | 0.8231 | 0.937874 | 0.8220 | 0.937963 | 0.8313 | 1.000000 | 4 |
+| 80 | 0.8461 | 0.937483 | 0.8448 | 0.937572 | 0.8536 | 1.000000 | 4 |
+| 100 | 0.8499 | 0.936807 | 0.8475 | 0.936892 | 0.8558 | 1.000000 | 5 |
+| 120 | 0.8544 | 0.936343 | 0.8503 | 0.936413 | 0.8583 | 1.000000 | 5 |
+| 150 | 0.8580 | 0.935871 | 0.8525 | 0.935929 | 0.8604 | 1.000000 | 5 |
+
+All three make the same four children at the same points as mode `Vector`'s
+run (t = 40 joined at 0, then 10, 60 and 90) and meet the same refusals. `K`
+lowers S0 by 0.0055 at t = 150, and the orthonormal propagator raises it by
+0.0078.
+
+**The midpoint propagator loses 6.4 % of the norm at dt = 10**, nearly all of
+it from t = 30 to t = 60, where mode `Vector` loses 0.09 % and mode `Overlap`
+0.13 % over the run. That step does not keep the norm where `S` changes
+(`fb_aims`' `note.md`, "Propagator"), and in this mode `S` couples the states
+and changes most there; the loss was not followed to smaller `dt`. The
+orthonormal propagator is unitary and keeps the norm to 5e-14 here. The
+populations are over the norm, so they do not show the loss: a run in this
+mode at such a step should take `propagator = "orthonormal"`.
+
+Beside the other modes at t = 150 (their sections' runs):
+
+| mode, elements | S0 | norm | TBFs | evaluations | overlaps | s per step |
+|---|---|---|---|---|---|---|
+| `Vector`, centroid | 0.8862 | 0.999157 | 5 | 182 | 0 | 40.7 |
+| `Vector`, centres | 0.8740 | 0.998835 | 5 | 93 | 0 | 22.1 |
+| `Overlap`, centroid | 0.8199 | 0.998687 | 3 | 73 | step | 14.0 |
+| `Overlap`, centres | 0.8199 | 0.998684 | 3 | 64 | step | 8.4 |
+| `Crude` | 0.8580 | 0.935871 | 5 | 93 | 89 | 57.0 |
+| `Crude`, `K` | 0.8525 | 0.935929 | 5 | 93 | 89 | 50.0 |
+| `Crude`, `K`, orthonormal | 0.8604 | 1.000000 | 5 | 93 | 89 | 54.7 |
+
+The seconds are not comparable: the box was shared, other work holding up to
+4 of its 4 cores through every run of this section, 8 to 10 s an evaluation
+where the earlier sections had 2 to 4. The evaluations are: mode `Crude` makes mode `Vector`'s at the
+centres, and asks for the coupling as often, since every TBF carries its own
+`d`. Its overlaps between TBFs come on top.
+
+**Swarms of 3 and 5.** The placement and the settings were fixed before any
+of these runs: the packet itself first, then 2 or 4 draws of its Wigner
+distribution at scale 0.4 (`spawning::SWARM_SCALE`), seed 6240, the swarm of
+5 holding the swarm of 3; the orthonormal propagator at the cut 1e-6. The
+packet is a member, so the captured fraction is 1 whatever the draws, and
+the others start with no amplitude: they are room to move into. Mode
+`Crude` ran with `K` and `refuse_by = "state"`, which takes a swarm nearer the
+grid than `"basis"` does on pyrazine's model (`fb_aims`' README, #6243).
+
+The seed's draws overlap the packet by `|S^χ|` 0.500, 0.491, 0.569 and
+0.492, and every direction is above the cut. Mode `Vector` at the centres
+accepts a swarm, so there is no refusal to quote; it has no `K`.
+
+| t (a.u.) | S0, `Crude`, 1 | `Crude`, 3 | `Crude`, 5 | centres, 3 | centres, 5 | TBFs of 1, 3, 5 |
+|---|---|---|---|---|---|---|
+| 0 | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 2, 5, 9 |
+| 10 | -0.0019 | -0.0023 | -0.0042 | 0.0000 | 0.0002 | 3, 8, 14 |
+| 20 | 0.0449 | 0.0482 | 0.0458 | 0.0198 | 0.0218 | 3, 9, 15 |
+| 30 | 0.1512 | 0.1584 | 0.1604 | 0.0861 | 0.0877 | 3, 10, 17 |
+| 40 | 0.4180 | 0.4229 | 0.4284 | 0.3207 | 0.2953 | 3, 10, 17 |
+| 50 | 0.7501 | 0.7453 | 0.7347 | 0.6105 | 0.5272 | 3, 12, 19 |
+| 60 | 0.8313 | 0.8217 | 0.7949 | 0.6955 | 0.5999 | 4, 13, 20 |
+| 80 | 0.8536 | 0.8487 | 0.8317 | 0.7562 | 0.6668 | 4, 14, 20 |
+| 100 | 0.8558 | 0.8626 | 0.8456 | 0.8058 | 0.7112 | 5, 16, 20 |
+| 120 | 0.8583 | 0.8702 | 0.8525 | 0.8238 | 0.7261 | 5, 18, 20 |
+| 150 | 0.8604 | 0.8737 | 0.8546 | 0.8288 | 0.7283 | 5, 18, 20 |
+
+| at t = 150 | S0 from 1, 3, 5 TBFs | evaluations | overlaps | s per step |
+|---|---|---|---|---|
+| `Crude`, `K` | 0.8604, 0.8737, 0.8546 | 93, 330, 467 | 89, 1140, 2218 | 55, 173, 266 |
+| `Vector`, centres | 0.8740, 0.8288, 0.7283 | 93, 330, 467 | 0 | 22, 201, 311 |
+
+Both modes make the same children at the same points, 4 from one TBF and 15
+from each swarm. Every swarm ends with its norm at 1 to 5e-13. The one TBF at
+the centres is that section's run, by the midpoint propagator (norm 0.9988),
+and mode `Crude`'s refuses by `"basis"`, whose refusals there `"state"` makes too (below).
+
+**The population does not settle in either mode**, as far as 3 sizes show. In
+mode `Crude` S0 goes up by 0.013 and back down by 0.019, a spread of 0.019. In
+mode `Vector` at the centres it falls by 0.045 and then by 0.100, with no
+sign of levelling. The swarms of 5 are at the cap of 20 TBFs from t = 60 on
+and refuse 49 and 48 spawns by it, where the swarms of 3 go on to 18, so the
+5 lack late children that the 3 have and the sizes are not one series. There
+is no exact result here to say which value is nearer.
+
+**What refused children:** no refusal of the single TBF's points to a TBF on
+another state. The one listed as `Overlapped` is 1 to rounding: the child
+joined back at the region's start meets itself again at the point it was
+made, which both rules refuse. The repeated spawns refused, counted without
+their overlaps, are 7, as many as in mode `Vector`'s run, which has the
+other rule. So the single TBF was not run again under `"state"`. The swarms'
+`Overlapped` refusals (3 from 3 TBFs, 5 from 5) are 1 as well. The other
+refusals of the single TBF and of the swarms of 3 are frustrated ones (4 and
+12). Whether `"basis"` would refuse a swarm's
+first children, as on the models, is not known: those two runs were not
+made.
+
+```bash
+cargo run --release --locked --bin hessian -- seam-mean.hessian 2 --mean-beside-seam
+cargo run --release --locked --bin spawn -- --time 150 --every 5 --mode crude --out crude1
+cargo run --release --locked --bin spawn -- --time 150 --every 5 --mode crude \
+    --curvature seam-mean.hessian --out crude1-k   # and with --propagator orthonormal --cut 1e-6
+cargo run --release --locked --bin spawn -- --time 150 --every 5 --mode crude \
+    --curvature seam-mean.hessian --refuse-by state --propagator orthonormal --cut 1e-6 \
+    --swarm 3 --seed 6240 --out crude3
+cargo run --release --locked --bin spawn -- --time 150 --every 5 --mode vector \
+    --elements centres --propagator orthonormal --cut 1e-6 --swarm 3 --seed 6240 --out centres3
+```
 
 ## Build and run
 
