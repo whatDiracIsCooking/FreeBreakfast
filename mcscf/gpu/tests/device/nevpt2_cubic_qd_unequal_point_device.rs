@@ -20,14 +20,32 @@
 //!   `water::SA_POINT_TOL_GRAD`, every CP column's unreduced residual at
 //!   or under `water::TOLERANCE`; the inputs at R₀ the point's within
 //!   1e-12 of each block's largest.
+//! - **The QD state and L[W^P]** (SC and PC, PC at `point::PC_FLOOR`):
+//!   the Z-vector's unreduced residual at or under `water::TOLERANCE`; L
+//!   at the point within `water::TOLERANCE` of E_P, H_eff's eigenvalue
+//!   (V_nn included): E[W^P] is E_P, and each multiplier's term is its
+//!   multiplier times a constraint the SA solve holds to ‖g_SA‖ about
+//!   1e-13; and L stationary (check (a) on the multipliers): the committed
+//!   five-point difference of `Point::lagrangian` along two seeded
+//!   parameter directions (κ over every pair, ċ the roots' part of a
+//!   seeded x^u) at or under 1e-7 of ‖(b_o, b_c, b_Θ)‖, at the step
+//!   2⁻¹⁴. PC's truncation sets it: at `point::PC_FLOOR` its modes near
+//!   the floor make L's fifth derivative large, and its difference along
+//!   56060 fell as h⁴ from 3.1e-5 at 2⁻¹¹ to 9.1e-8 at 2⁻¹³ and 4.7e-9 at
+//!   2⁻¹⁴ (SC's 1.5e-10 there), each L rounded to about 1e-14 of its 114
+//!   Eh, so the difference to about 1e-9. PC's dropped counts are the
+//!   point's at every stencil point (`Point::lagrangian` refuses another).
 //! - **The guard** (`qd_unequal_point.json`, `nevpt2_cubic::Manifest`):
 //!   the inputs' SHA-256s, the committed start's among them; the weights
 //!   exactly; the roots' energies, V_nn included, within 1e-9 Eh (two
 //!   independently converged solves); ‖g_SA‖ and the largest CP residual
 //!   within 1e-10 (both converged under it); t_A's projections on fixed
-//!   random weights within 1e-7. Its fast case holds the committed
-//!   manifest and fails it on a changed energy or digest, the message
-//!   naming the command.
+//!   random weights within 1e-7; each contraction's H_eff, its
+//!   eigenvalues, L at the point and state P's gap within 1e-9 Eh, state
+//!   P and PC's dropped counts exactly, the Z-vector's residual within
+//!   1e-10 and state P's gradient within 1e-8 Eh/bohr. Its fast case
+//!   holds the committed manifest, state P and its gap recorded, and fails
+//!   it on a changed energy or digest, the message naming the command.
 //! - **The start** (`writes_the_start`): `nevpt2_points/`'
 //!   `scf_h2co_skew_ccpvdz_core6_cas3_2a2b_w0.5-0.3-0.2`, the tree's own
 //!   SA-3 from `scf.json`'s `h2co_skew_ccpvdz` to |g| < 1e-11
@@ -51,9 +69,9 @@ use crate::common;
 use crate::nevpt2_reference::{self, Ask, Reference, System};
 
 use common::fd;
-use common::nevpt2_cubic::qd::point::{Point, UNEQUAL};
+use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, UNEQUAL, turned};
 use common::nevpt2_cubic::{self, Manifest};
-use common::water;
+use common::water::{self, Contraction};
 
 /// The set.
 const SET: &str = "qd_unequal_point";
@@ -67,7 +85,8 @@ const WEIGHTS: u64 = 56_050;
 const BAR: f64 = 1e-7;
 /// The inputs at R₀ against the point's, of each block's largest.
 const ZERO: f64 = 1e-12;
-/// The guard's bars by name.
+/// The guard's bars by name: the point's, then each contraction's
+/// ([`QD_BARS`]) under its prefix.
 const BARS: [(&str, f64); 5] = [
     ("energies", 1e-9),
     ("gradient_norm", 1e-10),
@@ -75,6 +94,47 @@ const BARS: [(&str, f64); 5] = [
     ("residual", 1e-10),
     ("weights", 0.0),
 ];
+/// A contraction's: H_eff, its eigenvalues and L at the point as the
+/// energies (Eh), state P exactly, its gap as an energy, the Z-vector's
+/// residual as the CP solve's, state P's gradient (Eh/bohr) and PC's
+/// dropped counts exactly.
+const QD_BARS: [(&str, f64); 7] = [
+    ("dropped", 0.0),
+    ("eigenvalues", 1e-9),
+    ("gradient", 1e-8),
+    ("h_eff", 1e-9),
+    ("lagrangian", 1e-9),
+    ("residual", 1e-10),
+    ("state", 1e-9),
+];
+/// The stationarity difference's step, 2⁻¹⁴, and its parameter
+/// directions' seeds: κ's at the seed, ċ's coordinate weights at the
+/// seed + 1.
+const STEP: f64 = 0.000_061_035_156_25;
+const PARAMETERS: [u64; 2] = [56_060, 56_062];
+/// L's derivative along a parameter direction, of the source's norm.
+const STATIONARY: f64 = 1e-7;
+/// L at the point against E_P, Eh: the multipliers' terms at the SA
+/// solve's ‖g_SA‖ and the roots' residuals, under the Z-vector's
+/// tolerance.
+const AT_E_P: f64 = water::TOLERANCE;
+
+/// Every bar by name.
+fn bars() -> Vec<(String, f64)> {
+    let mut all: Vec<(String, f64)> = BARS.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect();
+    for c in CONTRACTIONS {
+        all.extend(QD_BARS.iter().map(|(k, v)| (format!("{}_{k}", key(c)), *v)));
+    }
+    all
+}
+
+/// The contraction's prefix.
+fn key(c: Contraction) -> &'static str {
+    match c {
+        Contraction::Sc => "sc",
+        Contraction::Pc => "pc",
+    }
+}
 
 /// The guard's values at the point.
 fn guard(p: &Point) -> BTreeMap<String, Vec<f64>> {
@@ -94,7 +154,7 @@ fn guard(p: &Point) -> BTreeMap<String, Vec<f64>> {
         }));
     }
     let residual = (p.responses.residuals.iter()).fold(0.0_f64, |l, r| l.max(*r));
-    [
+    let mut guard: BTreeMap<String, Vec<f64>> = [
         ("energies", p.energies.clone()),
         ("gradient_norm", vec![p.gradient_norm]),
         ("projections", projections),
@@ -103,7 +163,56 @@ fn guard(p: &Point) -> BTreeMap<String, Vec<f64>> {
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))
-    .collect()
+    .collect();
+    for qd in &p.qd {
+        let at = key(qd.contraction);
+        let counts = qd.dropped.iter().map(|&d| d as f64).collect();
+        for (k, v) in [
+            ("dropped", counts),
+            ("eigenvalues", qd.eigenvalues.clone()),
+            ("gradient", qd.gradient.clone()),
+            ("h_eff", qd.h_eff.clone()),
+            ("lagrangian", vec![qd.terms[0]]),
+            ("residual", vec![qd.residual]),
+            ("state", vec![qd.state as f64, qd.gap]),
+        ] {
+            guard.insert(format!("{at}_{k}"), v);
+        }
+    }
+    guard
+}
+
+/// A parameter direction at the point: κ `seed`'s antisymmetric `n_mo²`
+/// of unit Frobenius norm over every pair, and ċ the roots' part of x^u,
+/// u `seed + 1`'s coordinate weights, of unit norm: a seeded combination
+/// of the CP columns' root tangents, singlets that turn every pair.
+fn parameter(p: &Point, seed: u64) -> (Vec<f64>, Vec<f64>) {
+    let m = p.water.n_mo;
+    let v = fd::direction(seed, m * m);
+    let mut k = vec![0.0; m * m];
+    for q in 0..m {
+        for pp in q + 1..m {
+            k[pp + m * q] = v[pp + m * q];
+            k[q + m * pp] = -v[pp + m * q];
+        }
+    }
+    let unit = |x: Vec<f64>| {
+        let norm = x.iter().map(|x| x * x).sum::<f64>().sqrt();
+        x.into_iter().map(|x| x / norm).collect::<Vec<f64>>()
+    };
+    let c_dot = p.along(&fd::direction(seed + 1, p.coordinates())).c_dot;
+    (unit(k), unit(c_dot))
+}
+
+/// The point moved by `t` along `(kappa, c_dot)`: C₀ e^{t κ} and
+/// e^{t 𝒦} over the roots (`turned`).
+fn moved_by(p: &Point, (kappa, c_dot): (&[f64], &[f64]), t: f64) -> (Vec<f64>, Vec<f64>) {
+    let (m, n) = (p.water.n_mo, p.water.c.len() / p.water.n_mo);
+    let scaled: Vec<f64> = c_dot.iter().map(|x| t * x).collect();
+    (
+        common::rotated(&p.water.c, n, m, kappa, t),
+        turned(&p.roots, p.weights.len(), &scaled),
+    )
 }
 
 /// h_MO, B_MO's rows p ≤ q (B_Q is symmetric in its orbital pair, so they
@@ -185,7 +294,9 @@ fn the_qd_unequal_point_is_stationary_and_its_tangents_are_the_difference() {
     }
     let p = point();
     let manifest = Manifest::read(SET);
-    let moved = manifest.hold(&guard(&p), &BARS);
+    let all = bars();
+    let named: Vec<(&str, f64)> = all.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    let moved = manifest.hold(&guard(&p), &named);
     println!("the guard moved {moved:.2e}");
 
     let residual = (p.responses.residuals.iter()).fold(0.0_f64, |l, r| l.max(*r));
@@ -207,6 +318,60 @@ fn the_qd_unequal_point_is_stationary_and_its_tangents_are_the_difference() {
         residual <= water::TOLERANCE,
         "a CP column's residual is {residual:e}"
     );
+
+    // Each contraction's state and its Lagrangian.
+    let record = &manifest.doc["record"]["stationarity"];
+    for qd in &p.qd {
+        let at = key(qd.contraction);
+        let e_p = qd.eigenvalues[qd.state];
+        println!(
+            "{at}: H_eff's eigenvalues {:?}, state P {} (gap {:.4e}); the Z-vector: residual \
+             {:.1e} in {} products, the gate's blocks {:?}, τ {:.1e}; L {:.12} against E_P {e_p:.12} \
+             ({:.1e}), terms {:?}, ‖b‖ {:.3e}, Θ {:?}, dropped {:?}; state P's gradient {:?}",
+            qd.eigenvalues,
+            qd.state,
+            qd.gap,
+            qd.residual,
+            qd.products,
+            qd.asymmetry,
+            qd.tau,
+            qd.terms[0],
+            qd.terms[0] - e_p,
+            qd.terms,
+            qd.norm,
+            qd.theta,
+            qd.dropped,
+            qd.gradient
+        );
+        assert!(
+            qd.residual <= water::TOLERANCE,
+            "{at}: the Z-vector's residual is {:e}",
+            qd.residual
+        );
+        assert!(
+            (qd.terms[0] - e_p).abs() <= AT_E_P,
+            "{at}: L at the point is {} off E_P",
+            qd.terms[0] - e_p
+        );
+        let differences = record[at]
+            .as_array()
+            .expect("the committed stationarity difference");
+        assert_eq!(
+            differences.len(),
+            PARAMETERS.len(),
+            "a difference a direction"
+        );
+        for (seed, d) in PARAMETERS.into_iter().zip(differences) {
+            let d = d[0].as_f64().expect("L's difference");
+            let off = d.abs() / qd.norm;
+            println!("{at}: along {seed}, dL {d:.3e}, of ‖b‖ {off:.2e}");
+            assert!(
+                off <= STATIONARY,
+                "{at}: L is not stationary along {seed}: dL {d:e}, ‖b‖ {:e}",
+                qd.norm
+            );
+        }
+    }
 
     let fd_path = nevpt2_cubic::path(&format!("{SET}_fd.npy"));
     let again = |e: &dyn std::fmt::Display| -> ! {
@@ -273,13 +438,23 @@ fn the_qd_unequal_guard_fails_on_a_changed_input() {
             (k.clone(), v)
         })
         .collect();
-    assert_eq!(manifest.moved(&recorded, &BARS), Ok(0.0));
+    let all = bars();
+    let named: Vec<(&str, f64)> = all.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+    assert_eq!(manifest.moved(&recorded, &named), Ok(0.0));
     assert_eq!(recorded["weights"], UNEQUAL, "the set's weights");
+    for c in CONTRACTIONS {
+        let state = &recorded[&format!("{}_state", key(c))];
+        assert!(
+            state[0] < UNEQUAL.len() as f64 && state[1] > 0.0,
+            "{}'s state P and its smallest gap are recorded: {state:?}",
+            key(c)
+        );
+    }
     let command = nevpt2_cubic::command(SET);
 
     let mut changed = recorded.clone();
     changed.get_mut("energies").unwrap()[2] += 2e-9;
-    let e = manifest.moved(&changed, &BARS).unwrap_err();
+    let e = manifest.moved(&changed, &named).unwrap_err();
     assert!(
         e.contains(&command),
         "the energy's message names the command: {e}"
@@ -341,6 +516,33 @@ fn writes_the_difference_references() {
         all.extend(difference(&p, &fd::direction(seed, n3)));
         println!("direction {seed}: {:.1} s", start.elapsed().as_secs_f64());
     }
+    let zero = vec![0.0; n3];
+    let mut stationarity = serde_json::Map::new();
+    for qd in &p.qd {
+        let start = std::time::Instant::now();
+        let mut per = Vec::new();
+        for seed in PARAMETERS {
+            let (kappa, c_dot) = parameter(&p, seed);
+            let stencil = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
+            let at: Vec<(Vec<f64>, Vec<f64>)> = (stencil.iter())
+                .map(|&(o, _)| moved_by(&p, (&kappa, &c_dot), o * STEP))
+                .collect();
+            let values = p.lagrangian(qd, &zero, &at);
+            let mut d = [0.0; 7];
+            for ((_, weight), v) in stencil.iter().zip(&values) {
+                for (d, v) in d.iter_mut().zip(v) {
+                    *d += weight * v / (12.0 * STEP);
+                }
+            }
+            per.push(d.to_vec());
+        }
+        println!(
+            "{}: the stationarity differences {per:?}, {:.1} s",
+            key(qd.contraction),
+            start.elapsed().as_secs_f64()
+        );
+        stationarity.insert(key(qd.contraction).to_owned(), json!(per));
+    }
     let fd_file = format!("{SET}_fd.npy");
     let fd_path = nevpt2_cubic::path(&fd_file);
     let shape = [DIRECTIONS.len(), all.len() / DIRECTIONS.len()];
@@ -357,6 +559,22 @@ fn writes_the_difference_references() {
         "products": p.responses.products,
         "max_kappa_oo": p.tangents.max_kappa_oo,
         "max_theta": largest(&p.responses.theta),
+        "stationarity": {"step": STEP, "parameters": PARAMETERS, "of": "L's terms, QdTerms::all's order", "sc": stationarity["sc"], "pc": stationarity["pc"]},
+        "states": p.qd.iter().map(|qd| json!({
+            "contraction": key(qd.contraction),
+            "h_eff": qd.h_eff,
+            "eigenvalues": qd.eigenvalues,
+            "eigenvectors": qd.eigenvectors,
+            "state": qd.state,
+            "gap": qd.gap,
+            "residual": qd.residual,
+            "tau": qd.tau,
+            "products": qd.products,
+            "asymmetry": qd.asymmetry,
+            "gradient_norm": p.gradient_norm,
+            "dropped": qd.dropped,
+            "gradient": qd.gradient,
+        })).collect::<Vec<_>>(),
     });
     let mut files = case.inputs();
     files.push(fd_path);
