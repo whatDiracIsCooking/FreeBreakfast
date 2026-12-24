@@ -801,6 +801,26 @@ so no τ in this range bounds `n_max`; it shortens the mean, which grows
 The largest `Δw` is 2.0 to 3.3 τ at every size. `ΔN` and `ΔE_xc` take either
 sign and do not fall steadily with τ: the points' changes cancel.
 
+The screened weight jumps where a nucleus crosses τ, and no derivative has
+the jump: `ks_gradient::gradient` on a screened grid is that of the kept
+nuclei held fixed. Away from the crossings it is the screened E_xc's
+gradient (`tests/ks_gradient.rs`, off its central difference by at most
+9.2e-12 Eh/bohr). With every point included it is not. At τ = 1e-4,
+`lda,vwn`, level 1, on that test's seeded molecules, `crossing` the points
+whose kept nuclei change on some coordinate's stencil (steps up to
+8e-3 bohr), and the largest component's distance from the five-point
+difference at h = 2e-3 bohr and at 2h:
+
+| atoms | points | crossing | max abs g (Eh/bohr) | off at h | off at 2h |
+|---:|---:|---:|---:|---:|---:|
+| 3 | 10124 | 64 (0.63 %) | 4.80e-2 | 1.7e-4 | 3.2e-4 |
+| 3 | 15540 | 71 (0.46 %) | 2.12e-1 | 3.0e-4 | 1.8e-4 |
+| 4 | 18012 | 140 (0.78 %) | 2.00e-1 | 8.8e-4 | 6.6e-4 |
+| 4 | 18012 | 142 (0.79 %) | 2.63e-1 | 4.1e-4 | 4.5e-4 |
+
+That is as large as the whole grid response on these molecules, 1.6e-4 to
+3.1e-4: at τ = 1e-4 the screened energy is too rough for a gradient.
+
 `grid_timings`' own lists, at SSF, unscreened (the timing tables below;
 the 96-atom level-3 row over every second point):
 

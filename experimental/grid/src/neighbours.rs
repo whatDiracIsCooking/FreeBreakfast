@@ -144,8 +144,9 @@ impl Neighbours {
     /// [`Scheme::OriginalBecke`] every nucleus is still listed, the dropped
     /// ones marked.
     ///
-    /// The weights' local derivatives do not read the marks: they take
-    /// [`new`](Self::new)'s lists only.
+    /// Of the weights' local derivatives, [`crate::becke_d1`]'s reads the
+    /// marks; the second and third do not, and refuse a list with one
+    /// ([`any_dropped`](Self::any_dropped)).
     ///
     /// # Panics
     ///
@@ -213,6 +214,11 @@ impl Neighbours {
     /// order: their products count as 0 (module doc). None at τ = 0.
     pub fn dropped(&self, i: usize) -> &[bool] {
         &self.dropped[self.offsets[i]..self.offsets[i + 1]]
+    }
+
+    /// Whether the density screen drops any listed nucleus of any point.
+    pub fn any_dropped(&self) -> bool {
+        self.dropped.contains(&true)
     }
 
     /// The `points + 1` offsets: point i's list is at

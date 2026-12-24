@@ -394,3 +394,32 @@ fn local_translation_invariance() {
         }
     });
 }
+
+/// [`local_translation_invariance`] over the screened lists at τ = 1e-4: the
+/// screen depends on differences of positions alone.
+#[test]
+fn screened_translation_invariance() {
+    const TAU: f64 = 1e-4;
+    local_cases(|name, z, nuclei, points| {
+        for scheme in [Scheme::OriginalBecke, Scheme::Ssf] {
+            let lists = Neighbours::screened(z, nuclei, scheme, points, TAU).expect("H, C, O");
+            let local = weight_d1_local(z, nuclei, scheme, points, &lists).expect("H, C, O");
+            let mut marked = 0usize;
+            for i in 0..points.len() {
+                let block = &local[3 * lists.offsets()[i]..3 * lists.offsets()[i + 1]];
+                for k in 0..3 {
+                    let sum: f64 = block.chunks(3).map(|d| d[k]).sum();
+                    assert!(
+                        sum.abs() <= 1e-12,
+                        "{name}, {scheme:?}, point {i}, direction {k}: Σ = {sum:e}"
+                    );
+                }
+                if lists.dropped(i)[lists.parent(i)] {
+                    assert!(block.iter().all(|&d| d == 0.0), "{name}: point {i}");
+                }
+                marked += lists.dropped(i).iter().filter(|&&d| d).count();
+            }
+            assert!(marked > 0, "{name}, {scheme:?}: nothing dropped");
+        }
+    });
+}

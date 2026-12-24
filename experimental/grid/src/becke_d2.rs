@@ -245,7 +245,8 @@ pub fn weight_d2_times(
 ///
 /// # Panics
 ///
-/// As [`weight_d2_times`]; if `neighbours` is not one list per point; and
+/// As [`weight_d2_times`]; if `neighbours` is not one list per point, or
+/// marks a nucleus dropped by the density screen; and
 /// if a point's list does not hold its parent or names a nucleus past
 /// `natm`.
 pub fn weight_d2_times_local(
@@ -264,6 +265,10 @@ pub fn weight_d2_times_local(
         neighbours.points(),
         points.len(),
         "the neighbour lists are one per point"
+    );
+    assert!(
+        !neighbours.any_dropped(),
+        "the second derivative is the unscreened weight's"
     );
     let offsets = neighbours.offsets();
     let mut out = vec![0.0; 3 * offsets[points.len()]];

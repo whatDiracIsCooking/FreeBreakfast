@@ -291,6 +291,7 @@ pub fn weight_d3_times(
 /// # Panics
 ///
 /// As [`weight_d3_times`]; and if `neighbours` is not one list per point,
+/// marks a nucleus dropped by the density screen,
 /// or a point's recorded parent in its list is not its parent.
 pub fn weight_d3_times_local(
     charges: &[u32],
@@ -307,6 +308,10 @@ pub fn weight_d3_times_local(
     assert_eq!(a.len(), 3 * natm, "a is one value per nuclear coordinate");
     assert_eq!(b.len(), 3 * natm, "b is one value per nuclear coordinate");
     assert_eq!(neighbours.points(), points.len(), "one list per point");
+    assert!(
+        !neighbours.any_dropped(),
+        "the third derivative is the unscreened weight's"
+    );
     let offsets = neighbours.offsets();
     let mut out = vec![0.0; 3 * offsets[points.len()]];
     let mut rows = Vec::with_capacity(points.len());

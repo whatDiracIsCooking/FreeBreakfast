@@ -79,8 +79,9 @@ impl MolecularGrid {
     /// ([`crate::becke`]'s module doc): the same points, each weight over
     /// the nuclei kept at it; at 0 [`new`](Self::new)'s own.
     ///
-    /// The weights' derivatives refuse a screened grid: they are the exact
-    /// partition's.
+    /// The weights' first derivatives, and so the gradients, take a screened
+    /// grid ([`crate::becke_d1`]); the second and third derivatives refuse
+    /// it, being the exact partition's.
     ///
     /// # Errors
     ///
@@ -203,7 +204,8 @@ impl MolecularGrid {
     }
 
     /// Every point as it rides on its parent, and its stamp volume, in the
-    /// grid's order: what the weights' derivatives are taken over.
+    /// grid's order: what the weights' second and third derivatives are
+    /// taken over.
     ///
     /// # Panics
     ///
@@ -212,8 +214,14 @@ impl MolecularGrid {
     pub(crate) fn riding(&self) -> (Vec<Riding>, Vec<f64>) {
         assert!(
             self.screen == 0.0,
-            "a screened grid's weights have no derivative here"
+            "a screened grid's weights have first derivatives alone"
         );
+        self.riding_screened()
+    }
+
+    /// [`riding`](Self::riding) of a grid at any screen, for a caller that
+    /// takes the lists at the grid's `screen` too.
+    pub(crate) fn riding_screened(&self) -> (Vec<Riding>, Vec<f64>) {
         let mut riding = Vec::with_capacity(self.points.len());
         let mut volumes = Vec::with_capacity(self.points.len());
         for (parent, range) in self.ranges.iter().enumerate() {
