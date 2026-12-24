@@ -2063,7 +2063,76 @@ gradient at 590.
 
 ### `dynamics`
 
-Not built yet (#6399).
+`Trajectory::new(model, molecule, velocities) -> Result<Trajectory>` and
+`Trajectory::step(dt) -> Result<Crossings>`: velocity Verlet, atomic units,
+the most abundant isotopes' masses. `Model` is the two basis sets, the SCF's
+options and a `Solvent` or none; `Crossings` counts the points the step
+dropped from the kept set and gained; `rotating(molecule, omega)` is a rigid
+rotation's velocities. The cavity is rebuilt at each geometry in the
+laboratory's `frame`, so points enter and leave as the molecule turns.
+
+The first SCF is `solvated_rhf`'s, from the SAD density; host_scf's `rhf`
+takes no other start, so each later one is a loop of this module's from the
+last step's density, the same Fock matrix, residual and DIIS. That saves
+little, about two builds of 15 at a tolerance of 1e-10.
+
+`tests/dynamics.rs`, 123 s in debug on one thread of a shared machine: water
+in IEF-PCM water at 110 points a sphere, turning about (3, −1, 2) once in
+300 fs, over 50 fs:
+
+| Check | Bar | Seen |
+|-------|-----|------|
+| the energy's largest deviation, at 0.5 fs over at 0.25 fs | 3.5 to 4.5 | 3.966 (4.972 and 1.254 μEh), 72 crossings in each |
+| the total linear momentum, both steps | 1e-10 a.u. | 2.7e-12 |
+| the last SCF against one from the SAD density: energy | 1e-10 Eh | 2.3e-13 |
+| the same, the gradient | 1e-8 Eh/bohr | 2.3e-11 |
+
+With `surface`'s threshold raised from 1e-16 to 1e-3, so that a crossing is a
+jump, the ratio is 2.09 and the test fails.
+
+**300 fs**, 600 steps of 0.5 fs, IEF-PCM in water, the SCF to 1e-10; water
+turning once in 300 fs (0.84 mEh, \|L\| = 3.40 a.u.), formaldehyde once in
+1000 fs (0.38 mEh, 7.08 a.u.). A measurement, not gated; 54 min on two threads
+of a shared machine, one trajectory a thread, the seconds each one's:
+
+```bash
+RAYON_NUM_THREADS=2 cargo run --locked --release --example dynamics
+```
+
+| Molecule | Points | largest \|ΔE\|, μEh | drift, μEh/ps | halves, μEh | largest \|ΔL\|, % | largest \|P\| | dropped / gained | builds a step | seconds |
+|---|---|---|---|---|---|---|---|---|---|
+| water | vacuum | 8.71 | +0.01 | -0.029 | 0.0000 | 5.9e-12 | 0 / 0 | 14.0 | 76 |
+| water | 110 | 4.99 | -0.10 | +0.011 | 4.5060 | 4.8e-12 | 233 / 235 | 13.4 | 250 |
+| water | 302 | 5.06 | -0.13 | +0.008 | 0.7863 | 1.1e-11 | 688 / 682 | 13.4 | 373 |
+| water | 590 | 5.06 | -0.12 | +0.009 | 0.4269 | 7.6e-12 | 1387 / 1386 | 13.4 | 711 |
+| formaldehyde | vacuum | 6.85 | +0.24 | -0.002 | 0.0000 | 2.6e-11 | 0 / 0 | 16.3 | 311 |
+| formaldehyde | 110 | 2.62 | +0.01 | +0.023 | 1.8554 | 1.8e-11 | 112 / 112 | 16.0 | 772 |
+| formaldehyde | 302 | 2.60 | +0.01 | +0.023 | 0.9735 | 2.4e-11 | 322 / 334 | 15.9 | 1523 |
+| formaldehyde | 590 | 2.59 | +0.02 | +0.023 | 0.4927 | 3.4e-11 | 669 / 683 | 15.9 | 2475 |
+
+Deviations are from the first value, the drift is the energy's least-squares
+slope, and `halves` its mean over the second half less that over the first.
+
+- **The energy does not see the point count.** Its deviation is Verlet's,
+  within 0.07 μEh of the same at 110, 302 and 590 points, under vacuum's, and
+  it does not grow: 0.03 μEh or less between the halves, through up to 2773
+  crossings. So a coarse surface is as conservative as a fine one: its forces
+  are the derivative of its own energy.
+- **The angular momentum does.** Verlet keeps it exactly where the energy
+  does not change with orientation, vacuum's 0.0000 %; the laboratory's
+  directions make a torque of the spread `frame` measures. In 300 fs that
+  moved L by up to 4.5 % at 110 points, 0.97 % at 302 and 0.49 % at 590: 0.153
+  / 0.027 / 0.015 a.u. in water, 0.131 / 0.069 / 0.035 in formaldehyde. The
+  percentages are of slow rotations: the same torque is a smaller share of a
+  larger L.
+- **302 points can stay the default for dynamics.** 110 save a third to a
+  half of the time and lose 1.9 to 5.7 times more of L; 590 halve what 302
+  lose, at 1.6 to 1.9 times the time. Where only the energy's conservation
+  matters, nothing here is against 110 but the energy's own error
+  (`point_counts`).
+
+A frame that turned with the molecule would remove the torque, but it would
+give the gradient a term that none of these modules has.
 
 ### `ks`
 
