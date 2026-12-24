@@ -1,0 +1,118 @@
+{
+  "guard": {
+    "pc": [
+      -0.06656475795107471,
+      0.010131982555299531
+    ],
+    "sc": [
+      -0.08922901485611495,
+      0.0042117377035654265
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_unequal_multiplier_pc.npy": "86e07b6499255927b2d03c833811e9a334a9f0cd35618f4583b3009b1d644144",
+    "tests/data/nevpt2_cubic_point/qd_unequal_multiplier_sc.npy": "461e23a54540a66b1630b732a027daf50c0553a8ebf48f0b865f8b1a60f58911",
+    "tests/data/nevpt2_cubic_point/qd_unequal_point.json": "a39e75702ae7780ad1dafe08f1d2071f00ea7af7880f3eac2fb144ac069d57d7",
+    "tests/data/nevpt2_cubic_point/qd_unequal_responses.json": "75f852f9a0bac350b75e9c4328b8f9fa00b0e265290b63a4fedeb7d4e4725eed",
+    "tests/data/nevpt2_cubic_point/qd_unequal_responses_zx_pc.npy": "8ac81f45c1606234ae3e4f8416d745a0525cdcc9a786ecd0d0f0f2a3c793091a",
+    "tests/data/nevpt2_cubic_point/qd_unequal_responses_zx_sc.npy": "2d986e74d965a59c4d5b95cb6dd243246cb17efe1197a737de5d40d7b650ca60",
+    "tests/data/nevpt2_cubic_point/qd_unequal_zc.json": "44f41ff4bcc69b69205100d6469f19b822e2511b29d9c1550bce251434ed31c1",
+    "tests/data/nevpt2_cubic_point/qd_unequal_zcx_pc.npy": "d204c57d19c041acda10243f4ad038518821062d8905154b65442a996775048f",
+    "tests/data/nevpt2_cubic_point/qd_unequal_zcx_sc.npy": "c22fb9cdf0c831ad8345d1d80098860500b457906f7df8e649e8e459d7aba34a"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_unequal_multiplier_device::writes_the_difference_references --test-threads=1",
+    "revision": "6210f2e7bed0-dirty"
+  },
+  "record": {
+    "layout": {
+      "columns": [
+        "value",
+        "error",
+        "difference_error",
+        "cas",
+        "cas_error",
+        "f",
+        "f_error",
+        "ratio",
+        "d_h",
+        "d_2h",
+        "d_4h"
+      ],
+      "guard": "each contraction's own multipliers along the pair (0, 1): g_cas's share, f's",
+      "rows": "the straight set's triples",
+      "rungs": [
+        1.0,
+        2.0,
+        4.0
+      ],
+      "seeds": [
+        52270,
+        52271,
+        52272
+      ],
+      "triples": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          2
+        ]
+      ]
+    },
+    "pc": {
+      "h": 0.001953125,
+      "path_over_bar": [
+        0.00019187397326520547,
+        0.000053384642424987294,
+        0.00015777149079400525
+      ],
+      "visibility": [
+        [
+          3.632170570954993,
+          26984.96783409151
+        ],
+        [
+          3.3687995103632282,
+          176191.18981599543
+        ],
+        [
+          1.3080960421922085,
+          91309.86207895784
+        ]
+      ]
+    },
+    "sc": {
+      "h": 0.001953125,
+      "path_over_bar": [
+        0.0003246725248869666,
+        0.00004674014059319627,
+        0.00016020438742380774
+      ],
+      "visibility": [
+        [
+          25.404561035665225,
+          24767.93206276331
+        ],
+        [
+          24.325855210352263,
+          163588.81143473904
+        ],
+        [
+          10.772253734842348,
+          106661.64148785395
+        ]
+      ]
+    }
+  }
+}

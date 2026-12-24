@@ -67,7 +67,7 @@ pub struct Constraint {
 
 impl Constraint {
     /// Σ_k w_k g_k over `terms`, the rounding the largest of theirs.
-    fn combined(terms: &[(f64, &Constraint)]) -> Constraint {
+    pub(crate) fn combined(terms: &[(f64, &Constraint)]) -> Constraint {
         let first = terms[0].1;
         let mut out = Constraint {
             orbital: vec![0.0; first.orbital.len()],
@@ -301,7 +301,7 @@ pub fn multiplier_term(
 }
 
 /// The plan's extra: C′ (`n_ao × n_mo`) and the unit root c′.
-type Corner = (Vec<f64>, Vec<f64>);
+pub(crate) type Corner = (Vec<f64>, Vec<f64>);
 
 /// The probe's buffers on gpu0.
 struct Bufs {
@@ -317,14 +317,14 @@ struct Bufs {
     host: Option<PinnedBuf<f64>>,
 }
 
-struct ProbeOutput {
+pub(crate) struct ProbeOutput {
     cas: Cas,
     bufs: Bufs,
-    got: Mutex<Option<Constraint>>,
+    pub(crate) got: Mutex<Option<Constraint>>,
 }
 
 #[derive(Clone, Copy)]
-struct Probe;
+pub(crate) struct Probe;
 
 impl Bufs {
     /// g at the orbitals `c` and the unit root `root` (the module's doc).

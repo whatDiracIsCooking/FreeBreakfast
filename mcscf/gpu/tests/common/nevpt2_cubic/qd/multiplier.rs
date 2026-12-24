@@ -1,0 +1,164 @@
+//! The NEVPT2 cubic harness's multiplier term λ·D_ab g at the fixed-weight
+//! QD points (`docs/nevpt2_cubic.md`, "The 2n+1 form", eq. cubic's second
+//! sum, "A QD state"), SC and PC alike, g being no functional of the
+//! contraction: the constraints of term (i)'s Lagrangian, g = (g_SA, each
+//! root's g_ci, the pairs' ⟨c_s|H|c_r⟩, f^SA), row by row at a moved
+//! point, in the one-root [`Constraint`]'s layout, so that the one-root's
+//! [`Second`] and its terms take them as they are.
+//!
+//! - **The rows** ([`constraints_at`]), in L's own convention, the one
+//!   `qd::responses` solves (Z, {z_r}, Θ)^A in: `orbital` is g_SA = Σ_r
+//!   w_r g_orb,r; `ci` is each root's w_r · 2 (H − E_r) c_r side by side,
+//!   then each rotating pair's 2 (w_r − w_s) ⟨c_s|H|c_r⟩; `f` is f^SA = Σ_r
+//!   w_r f_r. Each root's g_orb,r, 2 (H − E_r) c_r and f_r = F^I + F^A
+//!   are the one-root probe's (`multiplier::Probe`) at C′ and that root,
+//!   one plan a root at R; the Fock and the orbital gradient are linear in
+//!   the RDMs at fixed orbitals, and Σ_r w_r = 1, so the sums are the
+//!   state average's. ⟨c_s|H|c_r⟩ is ½ c_s·g_ci,r, c_s·c_r being zero along
+//!   the one parametrization's roots (an orthogonal e^𝒦 of orthonormal
+//!   ones) to a rounding under the probe's own.
+//! - **The multipliers** ([`own`]): a [`Qd`]'s (Z, {z_r} and Θ, z^c) as
+//!   [`Multipliers`] over those rows, so ⟨λ, g⟩'s shares are L's Z·g_SA +
+//!   CI + pairs terms and its ⟨z^c, f^SA⟩ (`QdTerms`).
+//! - **The differences** ([`second`], [`first`]): the one-root's, the
+//!   corners R₀ + r with the inputs moved along x^r (`qd::b::displaced`).
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::collections::HashMap;
+
+use super::super::super::water::{self, Multipliers};
+use super::super::multiplier::{Constraint, Probe, RUNGS, Second};
+use super::b as qd_b;
+use super::point::{Point, Qd};
+
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+/// g's rows at R₀ + each of `corners` (the module's "The rows"), the
+/// inputs moved along x^r: one plan a root at each.
+///
+/// # Panics
+/// If a plan fails, or a pair of the weights does not rotate (an equal
+/// pair's ζ row is not laid out).
+pub fn constraints_at(p: &Point, corners: &[Vec<f64>]) -> Vec<Constraint> {
+    let n = p.weights.len();
+    let w = &p.weights;
+    let rotating: Vec<bool> = fb_mcscf::zvector::rotating_pairs(w).collect();
+    assert!(
+        rotating.iter().all(|&x| x),
+        "every pair rotates at the weights {w:?}"
+    );
+    (corners.iter())
+        .map(|r| {
+            let (r, (c, roots)) = qd_b::displaced(p, (1.0, r));
+            let dim = roots.len() / n;
+            let root = |k: usize| &roots[k * dim..(k + 1) * dim];
+            let each: Vec<Constraint> = (0..n)
+                .map(|k| {
+                    let water = p.water_at(&r, c.clone());
+                    let plan =
+                        water::run_on(water, p.case.bases, Probe, (c.clone(), root(k).to_vec()));
+                    let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
+                    got.expect("the probe ran")
+                })
+                .collect();
+            let weighted = |of: fn(&Constraint) -> &Vec<f64>| {
+                let mut out = vec![0.0; of(&each[0]).len()];
+                for (k, g) in each.iter().enumerate() {
+                    out.iter_mut().zip(of(g)).for_each(|(o, x)| *o += w[k] * x);
+                }
+                out
+            };
+            let mut ci: Vec<f64> = (0..n)
+                .flat_map(|k| each[k].ci.iter().map(move |x| w[k] * x))
+                .collect();
+            for r_ in 0..n {
+                for s in r_ + 1..n {
+                    ci.push((w[r_] - w[s]) * dot(root(s), &each[r_].ci));
+                }
+            }
+            Constraint {
+                orbital: weighted(|g| &g.orbital),
+                ci,
+                f: weighted(|g| &g.f),
+                rounding: each.iter().fold(0.0, |l, g| l.max(g.rounding)),
+            }
+        })
+        .collect()
+}
+
+/// `qd`'s multipliers over [`constraints_at`]'s rows, owned: Z, then
+/// {z_r} and Θ, then z^c.
+pub fn own(qd: &Qd) -> [Vec<f64>; 3] {
+    let mut z_c = qd.z_c.clone();
+    z_c.extend(&qd.theta);
+    [qd.z_o.clone(), z_c, qd.zc.clone()]
+}
+
+/// [`own`]'s as [`Multipliers`].
+pub fn as_multipliers(l: &[Vec<f64>; 3]) -> Multipliers<'_> {
+    Multipliers {
+        z_o: &l[0],
+        z_c: &l[1],
+        zc: &l[2],
+    }
+}
+
+/// The mixed second central difference of g along the unit Cartesian
+/// directions `(a, b)` at `p`, at h, 2h and 4h, corners that coincide
+/// taken once (the one-root's `multiplier::second`).
+///
+/// # Panics
+/// [`constraints_at`]'s.
+pub fn second(p: &Point, (a, b): (&[f64], &[f64]), h: f64) -> Second {
+    let signs = [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)];
+    let mut corners: Vec<Vec<f64>> = Vec::new();
+    let mut index: HashMap<Vec<u64>, usize> = HashMap::new();
+    let mut at: Vec<[(f64, usize); 4]> = Vec::new();
+    for k in RUNGS {
+        let s = k * h;
+        let mut rung = [(0.0, 0); 4];
+        for (slot, (u, v)) in rung.iter_mut().zip(signs) {
+            let r: Vec<f64> = a
+                .iter()
+                .zip(b)
+                .map(|(a, b)| u * s * a + v * s * b)
+                .collect();
+            let key: Vec<u64> = r.iter().map(|x| (x + 0.0).to_bits()).collect();
+            let i = *index.entry(key).or_insert_with(|| {
+                corners.push(r);
+                corners.len() - 1
+            });
+            *slot = (u * v / (4.0 * s * s), i);
+        }
+        at.push(rung);
+    }
+    let g = constraints_at(p, &corners);
+    let d = [0, 1, 2].map(|k| {
+        let terms: Vec<(f64, &Constraint)> = at[k].iter().map(|&(w, i)| (w, &g[i])).collect();
+        Constraint::combined(&terms)
+    });
+    Second { h, d }
+}
+
+/// The first central difference of g along the unit Cartesian direction
+/// `a` at `p`, at h and 2h: zero to the CP columns' residuals and the
+/// stencil's truncation, the path being the CP path (the one-root's
+/// `multiplier::first`).
+///
+/// # Panics
+/// [`constraints_at`]'s.
+pub fn first(p: &Point, a: &[f64], h: f64) -> [Constraint; 2] {
+    let at = |s: f64| a.iter().map(|x| s * x).collect::<Vec<f64>>();
+    let g = constraints_at(p, &[at(h), at(-h), at(2.0 * h), at(-2.0 * h)]);
+    [(0, h), (2, 2.0 * h)].map(|(i, s)| {
+        let w = 0.5 / s;
+        Constraint::combined(&[(w, &g[i]), (-w, &g[i + 1])])
+    })
+}
