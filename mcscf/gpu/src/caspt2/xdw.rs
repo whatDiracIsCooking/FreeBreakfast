@@ -19,8 +19,9 @@
 //! the rotated states' [`super::model_dm1`], its Fock [`super::fock`], the
 //! core and the virtuals canonical over it by [`super::canonicalize`], B's
 //! MO blocks and F^I turned with them, and E0_Ĩ [`super::Canonical::e0`]
-//! at γ_Ĩ; the state is solved there ([`super::solve()`]). A core or
-//! virtual rotation leaves a CAS state unchanged, so C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ is
+//! at γ_Ĩ, over a RAS reference its F̂′'s ([`super::block_diagonal`]), U
+//! XMS's over f_tu whole; the state is solved there ([`super::solve()`]).
+//! A core or virtual rotation leaves a CAS or RAS state unchanged, so C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ is
 //! [`super::couplings`] over J̃'s frame, the ket's, and H_eff
 //! [`super::effective_hamiltonian`]'s, C not symmetric and symmetrized as
 //! XMS's is.
