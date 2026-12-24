@@ -110,9 +110,11 @@ impl Table for CubicTable {
     }
 
     /// Where the config asks for the cubic: the run's method's own refusal
-    /// of the reference first; then, under a method of [`Cubic<M>`](Cubic),
-    /// an open shell refused, `Unsupported` at `[molecule]`'s spin line, in
-    /// the one shape of `docs/derivatives.md`, "The refusal"; `[df_hessian]
+    /// of the reference first; then, under a method of [`Cubic<M>`](Cubic)
+    /// but `[nevpt2]`, which takes an open shell (`docs/casscf_cubic.md`,
+    /// "Closed and open shells"), an open shell refused, `Unsupported` at
+    /// `[molecule]`'s spin line, in the one shape of `docs/derivatives.md`,
+    /// "The refusal"; `[df_hessian]
     /// cross_pair_threshold` refused, `Unsupported`; a `root` beside any
     /// method but `[casscf]`, `InvalidConfig`, and beside it the CASSCF's
     /// refusals (`casscf::cubic::sum`'s `refused`); and a basis past
@@ -133,7 +135,7 @@ impl Table for CubicTable {
         if !implemented {
             return Ok(());
         }
-        if dims.n_alpha != dims.n_beta {
+        if dims.n_alpha != dims.n_beta && !config.written::<crate::Nevpt2Step>() {
             let method = method.unwrap_or_default();
             return Err(Error::unsupported(format!(
                 "{}: [cubic]: {method} at multiplicity = {} has no third derivative \

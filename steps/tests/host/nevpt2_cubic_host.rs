@@ -8,9 +8,9 @@
 //!   `root` past the QD states or other than a `[hessian] root` or
 //!   `[gradient] root` beside it; the uniform perturbers.
 //! - Past every refusal, a QD state's table is `Unsupported` at
-//!   `[cubic]`'s line, not built; an open shell is `Unsupported` at
-//!   `[molecule]`'s spin line.
-//! - One root's SC and PC tables plan the Hessian's steps, `df_cubic`,
+//!   `[cubic]`'s line, not built.
+//! - One root's SC and PC tables, a doublet's among them
+//!   (`docs/nevpt2_cubic.md`, "Open shells"), plan the Hessian's steps, `df_cubic`,
 //!   `nevpt2_cubic_skeleton`, `nevpt2_cubic_response` and the sum
 //!   `cubic`, no `nevpt2` energy step, and `[casscf] response_tolerance` stays at the cubic's
 //!   ceiling of 1e-10 unset, a set value kept (`docs/nevpt2_cubic.md`,
@@ -105,23 +105,12 @@ fn each_refusal_names_its_keys_at_the_cubics_line() {
 }
 
 /// Past every refusal a table not built reaches its `Unsupported` line:
-/// a QD state's beside its Hessian's root; a doublet's at `[molecule]`'s
-/// spin line.
+/// a QD state's beside its Hessian's root.
 #[test]
 fn a_valid_table_is_unsupported_until_its_steps_are_built() {
     let tables = format!("{SA2}{QD}[hessian]\nroot = 1\n[cubic]\nroot = 1\n");
     let names = ["quasi_degenerate = true", "a QD state's cubic"];
     refused("", &tables, ErrorKind::Unsupported, "[cubic]", &names);
-    let doublet = "charge = 1\nmultiplicity = 2\n";
-    let tables = format!("[casscf]\nncas = 4\nnelecas = 5\n{SC}[cubic]\n");
-    let names = ["[cubic]: nevpt2 at multiplicity = 2 has no third derivative"];
-    refused(
-        doublet,
-        &tables,
-        ErrorKind::Unsupported,
-        "multiplicity = 2",
-        &names,
-    );
 }
 
 /// One root's SC and PC cubics plan their steps after the Hessian's, the
@@ -135,8 +124,15 @@ fn one_roots_sc_and_pc_cubics_plan_their_steps_after_the_hessians() {
              [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{casscf}{nevpt2}[cubic]\n"
         )
     };
+    let doublet = |nevpt2: &str| {
+        text("[casscf]\nncas = 4\nnelecas = 5\n", nevpt2).replace(
+            "xyz = \"h2o.xyz\"\n",
+            "xyz = \"h2o.xyz\"\ncharge = 1\nmultiplicity = 2\n",
+        )
+    };
     for nevpt2 in [SC, PC] {
         plans_after_the_hessians(&text(CASSCF, nevpt2));
+        plans_after_the_hessians(&doublet(nevpt2));
     }
     let set = format!("{CASSCF}response_tolerance = 1e-8\n");
     let config = Config::parse(&text(&set, SC), &common::geometry("")).unwrap();

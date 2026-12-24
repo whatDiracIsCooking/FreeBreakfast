@@ -190,8 +190,10 @@ impl Step<MainBus> for CasscfCubicRootsStep {
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, first; for one
-    /// root, fixed weights or more than two roots; for a multiplicity above 1, a basis past the
-    /// cubic or the derivative kernels, and the passes' refusals of a set
+    /// root, fixed weights or more than two roots; beside every method but
+    /// `[nevpt2]` for a multiplicity above 1 (`docs/casscf_cubic.md`,
+    /// "Closed and open shells"); for a basis past the cubic or the
+    /// derivative kernels, and the passes' refusals of a set
     /// `[eri] mem_per_gpu` under a call's least, naming the key.
     /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfCubicRootsOutput> {
@@ -199,7 +201,7 @@ impl Step<MainBus> for CasscfCubicRootsStep {
         let aux = aux_basis::<Self>(shared)?;
         let average = dynamic(shared, None)?;
         let dims = &shared.dims;
-        if dims.n_alpha != dims.n_beta {
+        if dims.n_alpha != dims.n_beta && !shared.config.written::<crate::Nevpt2Step>() {
             return Err(Error::unsupported(format!(
                 "the {} step takes a singlet CASSCF, not {} alpha and {} beta electrons",
                 Self::NAME,
