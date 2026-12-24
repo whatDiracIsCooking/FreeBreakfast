@@ -2,6 +2,7 @@
 //! action (the step's doc, stages 5 and 6), in a module of their own beside
 //! the step's body, which would pass its length's cap with them.
 
+use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
@@ -39,6 +40,10 @@ use crate::steps::GPU0;
     clippy::too_many_arguments,
     reason = "the point, the adjoint and its buffers, the stacks and the scratch"
 )]
+#[debug_requires(
+    adjoint.lambda.0.iter().all(Option::is_none),
+    "Λ is on the host, no row of it on a device"
+)]
 #[allow(
     clippy::type_complexity,
     reason = "the four stacks, as rotation_terms takes them"
@@ -56,7 +61,7 @@ pub(super) fn rotation<'h, D: DeviceSliceMut<f64>>(
     let m2 = f.n_mo() * f.n_mo();
     let host = io.take().expect("the copies' host end is home");
     *io = Some(copy_up(held, host, adjoint.h_bar, h_bar)?);
-    let _ = copy_up(held, b_end, adjoint.lambda, lambda)?;
+    let _ = copy_up(held, b_end, adjoint.lambda.1, lambda)?;
     rotation_terms(
         held.gpu(GPU0),
         f,

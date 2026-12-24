@@ -2908,7 +2908,7 @@ fn pass(
             (&mult.z_o, &mult.z_c, &mult.theta),
             &MoAdjoint {
                 h_bar: &mult.h_bar,
-                lambda: &mult.lambda,
+                lambda: ([None, None], &mult.lambda),
                 x: &mult.x,
             },
         ),

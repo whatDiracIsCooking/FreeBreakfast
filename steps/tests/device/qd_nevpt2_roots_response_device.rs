@@ -247,7 +247,7 @@ fn two_states_and_the_coupling_are_each_one_states() {
             ("nevpt2_z_orbital.npy", &z_o[..]),
             ("nevpt2_z_ci.npy", &z_c[..]),
             ("nevpt2_adjoint_h.npy", adjoint.h_bar),
-            ("nevpt2_adjoint_lambda.npy", adjoint.lambda),
+            ("nevpt2_adjoint_lambda.npy", adjoint.lambda.1),
             ("nevpt2_adjoint_x.npy", adjoint.x),
         ] {
             let got = read(file);

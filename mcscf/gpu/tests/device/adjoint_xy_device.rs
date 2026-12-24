@@ -753,7 +753,7 @@ impl Step<Run> for WorkS {
             (&sx, &hx),
             &MoAdjoint {
                 h_bar: &h_bar,
-                lambda: &lambda,
+                lambda: ([None, None], &lambda),
                 x: &x,
             },
             Skeleton {

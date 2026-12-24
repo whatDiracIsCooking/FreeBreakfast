@@ -510,7 +510,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 (&s_x, &h_x),
                 &MoAdjoint {
                     h_bar: &h_bar,
-                    lambda: &lambda,
+                    lambda: ([None, None], &lambda),
                     x: &x_phi,
                 },
                 Skeleton {

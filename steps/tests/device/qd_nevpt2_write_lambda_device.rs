@@ -114,7 +114,13 @@ fn carries_without_lambda(case: &Case<'_>) {
         )
         .unwrap();
     let ran = run(first, Backing::Real).unwrap_or_else(|e| panic!("{} x0: {e}", case.name));
-    let state = ran.plan.output(Nevpt2ResponseStep).adjoint(0).lambda.len();
+    let state = ran
+        .plan
+        .output(Nevpt2ResponseStep)
+        .adjoint(0)
+        .lambda
+        .1
+        .len();
     drop(ran);
     for file in LAMBDA {
         assert!(!lean.join(file).exists(), "{file} is not written");

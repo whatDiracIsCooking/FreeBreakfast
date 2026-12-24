@@ -348,7 +348,7 @@ pub(super) fn couplings(
                     fock,
                     &MoAdjoint {
                         h_bar: &h_bar,
-                        lambda: &lambda,
+                        lambda: ([None, None], &lambda),
                         x: &x,
                     },
                     (&mut store[..], &mut partner[..]),

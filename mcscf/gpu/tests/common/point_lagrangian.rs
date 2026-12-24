@@ -83,7 +83,7 @@ impl Multipliers {
     pub fn adjoint(&self) -> MoAdjoint<'_> {
         MoAdjoint {
             h_bar: &self.h_bar,
-            lambda: &self.lambda,
+            lambda: ([None, None], &self.lambda),
             x: &self.x,
         }
     }

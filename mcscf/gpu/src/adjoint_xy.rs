@@ -513,8 +513,12 @@ impl Tenants<'_> {
     #[debug_requires(
         eq!(adjoint.h_bar.len(), self.shape.m * self.shape.m)
             && eq!(adjoint.x.len(), self.shape.m * self.shape.m)
-            && eq!(adjoint.lambda.len(), dims.n_aux * self.shape.m * self.shape.m),
+            && eq!(adjoint.lambda.1.len(), dims.n_aux * self.shape.m * self.shape.m),
         "h̄ and X are n_mo², Λ n_aux × n_mo × n_mo"
+    )]
+    #[debug_requires(
+        adjoint.lambda.0.iter().all(Option::is_none),
+        "Λ is on the host, no row of it on a device"
     )]
     #[debug_requires(
         eq!(into.phi.len(), 9 * self.shape.atoms * self.shape.atoms)
@@ -601,7 +605,7 @@ impl Tenants<'_> {
             let gpu = held.gpu(GPU0);
             io[..mm].copy_from_slice(adjoint.h_bar);
             io = turn_read!(gpu.stream().upload(&mut h_bar, io)?)?;
-            io[..qmm].copy_from_slice(adjoint.lambda);
+            io[..qmm].copy_from_slice(adjoint.lambda.1);
             io = turn_read!(gpu.stream().upload(&mut lambda, io)?)?;
             io[..mm].copy_from_slice(adjoint.x);
             io = turn_read!(gpu.stream().upload(&mut work, io)?)?;
