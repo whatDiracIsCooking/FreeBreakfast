@@ -128,6 +128,10 @@ pub struct Triplets {
 
 /// The A and B of `rks`'s singlets: one Coulomb, one kernel and, for a
 /// hybrid, one exchange build for each occupied-virtual pair.
+///
+/// # Panics
+///
+/// For a meta-GGA, whose second partials are not written, by name.
 #[must_use]
 pub fn matrices(rks: &Rks) -> Matrices {
     let scf = &rks.scf;
@@ -144,6 +148,10 @@ pub fn matrices(rks: &Rks) -> Matrices {
 
 /// The A and B of `rks`'s triplets: one kernel and, for a hybrid, one
 /// exchange build for each occupied-virtual pair.
+///
+/// # Panics
+///
+/// As [`matrices`].
 #[must_use]
 pub fn triplet_matrices(rks: &Rks) -> TripletMatrices {
     let ao = Ao::new(&rks.basis);
