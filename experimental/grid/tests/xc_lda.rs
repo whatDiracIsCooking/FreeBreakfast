@@ -1,11 +1,13 @@
 //! `fb_grid::xc::lda`'s Slater, VWN5 and PW92 against libxc 7.0.0's values
 //! (`tests/data/xc_lda_*.npy`, `tests/data/README.md`'s `xc` section) over
 //! the golden's whole ρ ladder, and each `vrho` against a central
-//! difference of its `e` at seeded random densities.
+//! difference of its `e` at seeded random densities. The second partials
+//! (`Functional::eval2`), of VWN_RPA too, against `tests/data/xc2_lda_*.npy`
+//! and against a central difference of `vrho`.
 
 use std::path::PathBuf;
 
-use fb_grid::xc::{Functional, Xc};
+use fb_grid::xc::{Functional, Xc, Xc2};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
@@ -118,5 +120,139 @@ fn vrho_is_the_central_difference_of_e() {
             worst = worst.max(r);
         }
         println!("{functional:?}: worst central difference {worst:.1e}");
+    }
+}
+
+/// Every LDA and its second partial's golden.
+const SECOND: [(Functional, &str); 4] = [
+    (Functional::Slater, "xc2_lda_x.npy"),
+    (Functional::Vwn5, "xc2_lda_c_vwn.npy"),
+    (Functional::Pw92, "xc2_lda_c_pw.npy"),
+    (Functional::VwnRpa, "xc2_lda_c_vwn_rpa.npy"),
+];
+
+/// `(functional, ρ, v2rho2)` of every row of every LDA's second golden.
+fn second_golden() -> Vec<(Functional, f64, f64)> {
+    let mut rows = Vec::new();
+    for (functional, file) in SECOND {
+        let array = fb_io::npy::read_npy(&data(file)).expect("the golden reads");
+        let n = array.shape[0];
+        assert_eq!(array.shape[1], 2, "{file}");
+        rows.extend((0..n).map(|i| (functional, array.data[i], array.data[n + i])));
+    }
+    rows
+}
+
+fn eval2(functional: Functional, rho: f64) -> (Xc, Xc2) {
+    functional.eval2(rho, 0.0).expect("an LDA is written")
+}
+
+/// [`GOLDEN_REL`], for the same reason: VWN's `v2rho2` is a sum of
+/// like-signed terms, and in PW92's `ε'` and `ε''` the terms of each differ
+/// by a factor of 2 and of 3/2 where they cancel most, `r_s → ∞`.
+#[test]
+fn each_v2rho2_matches_libxc_over_the_ladder() {
+    let rows = second_golden();
+    assert_eq!(rows.len(), 4 * 45);
+    for (functional, _) in SECOND {
+        let mut worst = 0.0f64;
+        for &(_, rho, golden) in rows.iter().filter(|r| r.0 == functional) {
+            let got = eval2(functional, rho).1;
+            let r = rel(got.v2rho2, golden);
+            assert!(
+                r <= GOLDEN_REL,
+                "{functional:?} rho {rho}: v2rho2 {} vs {golden} ({r:.1e})",
+                got.v2rho2
+            );
+            assert_eq!((got.v2rhosigma, got.v2sigma2), (0.0, 0.0));
+            worst = worst.max(r);
+        }
+        println!("{functional:?}: worst v2rho2 {worst:.1e}");
+    }
+}
+
+/// The value beside the second partials is `eval`'s to the bit, a sum's
+/// second partials are its parts', and a density at or below 0 gives zeros.
+#[test]
+fn eval2_carries_eval_and_sums() {
+    let all = SECOND.map(|(f, _)| f);
+    for functional in all.into_iter().chain([Functional::SlaterVwn5]) {
+        for rho in [1e-6, 0.3, 42.0] {
+            assert_eq!(eval2(functional, rho).0, functional.eval(rho, 0.0));
+        }
+        for rho in [0.0, -0.0, -1e-14, -3.0] {
+            assert_eq!(eval2(functional, rho), (Xc::default(), Xc2::default()));
+        }
+    }
+    for rho in [1e-6, 0.3, 42.0] {
+        let sum = eval2(Functional::Slater, rho).1 + eval2(Functional::Vwn5, rho).1;
+        assert_eq!(eval2(Functional::SlaterVwn5, rho).1, sum);
+    }
+}
+
+/// Check (a), the second partials: `v2rho2` against the five-point central
+/// difference of `vrho` at the ladder's densities, step `h = η ρ`.
+///
+/// The step and the bar, by analysis, an error in `v2rho2`:
+///
+/// - truncation `h⁴ |vrho⁽⁵⁾| / 30`. `vrho` is a constant plus powers `ρ^q`
+///   (`q` = 1/3 for Slater and at low density) and `ln ρ`, correlation's at
+///   high density. For `ρ^q`, `0 < q < 1`,
+///   `|ρ⁴ vrho⁽⁵⁾ / vrho'| = (1 − q)(2 − q)(3 − q)(4 − q) <= 24`, the
+///   logarithm's own ratio, so it is at most `(24/30) η⁴ |v2rho2|`.
+/// - rounding `1.5 δ / h` (the weights' absolute sum, 18/12), `δ` the error of
+///   `vrho`: a few ulps, taken as 4, of the largest term it sums. That is
+///   `|vrho|` for Slater. Correlation's `ε` adds terms its value cancels:
+///   VWN's logarithms and arctangents, up to about `A`, and PW92's
+///   `2A (1 + α₁ r_s) ln(1 + 1/D)`, whose argument is rounded beside 1. So `δ`
+///   has `A (1 + α₁ r_s)` beside `|vrho|`, `A = 0.0311`, `α₁ = 0.2137`.
+///
+/// `η = 1e-3` is near the least of the sum for Slater, `0.8 η⁴ + 4e-15/η`.
+const FD2_ETA: f64 = 1e-3;
+
+#[test]
+fn v2rho2_is_the_central_difference_of_vrho() {
+    for (functional, _) in SECOND {
+        let (mut worst, mut worst_ratio) = (0.0f64, 0.0f64);
+        for (_, rho, _) in second_golden().into_iter().filter(|r| r.0 == functional) {
+            let h = FD2_ETA * rho;
+            let v = |k: f64| functional.eval(rho + k * h, 0.0).vrho;
+            let fd = (v(-2.0) - 8.0 * v(-1.0) + 8.0 * v(1.0) - v(2.0)) / (12.0 * h);
+            let got = eval2(functional, rho).1.v2rho2;
+            let rs = (3.0 / (4.0 * std::f64::consts::PI * rho)).cbrt();
+            let terms = match functional {
+                Functional::Slater => 0.0,
+                _ => 0.0311 * (1.0 + 0.2137 * rs),
+            };
+            let delta = 4.0 * f64::EPSILON * (v(0.0).abs() + terms);
+            let bar = 0.8 * FD2_ETA.powi(4) * got.abs() + 1.5 * delta / h;
+            let error = (fd - got).abs();
+            assert!(
+                error <= bar,
+                "{functional:?} rho {rho}: v2rho2 {got} vs {fd}, {error:e} over bar {bar:e}"
+            );
+            worst = worst.max(error / got.abs());
+            worst_ratio = worst_ratio.max(error / bar);
+        }
+        println!(
+            "{functional:?}: worst central difference {worst:.1e} relative, {worst_ratio:.2} of its bar"
+        );
+    }
+}
+
+/// Every second partial is finite and negative at every ρ > 0: each term of
+/// Slater's and VWN's is, and PW92's by its `ε`'s two limits. A log ladder
+/// over [1e-300, 1e3], 8 to the decade, past the 1e-30 a grid reaches.
+#[test]
+fn every_second_partial_is_finite_at_every_positive_density() {
+    for (functional, _) in SECOND {
+        for k in -300 * 8..=3 * 8 {
+            let rho = 10f64.powf(f64::from(k) / 8.0);
+            let got = eval2(functional, rho).1.v2rho2;
+            assert!(
+                got.is_finite() && got < 0.0,
+                "{functional:?} {rho:e}: {got}"
+            );
+        }
     }
 }

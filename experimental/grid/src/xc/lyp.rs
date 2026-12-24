@@ -42,7 +42,9 @@
 
 use std::f64::consts::PI;
 
-use super::Xc;
+use fb_core::error_handling::{Error, Result};
+
+use super::{Xc, Xc2};
 
 // gga_c_lyp.c, lyp_values.
 const LYP_A: f64 = 0.04918;
@@ -78,4 +80,16 @@ pub fn correlation(rho: f64, sigma: f64) -> Xc {
         out.vrho -= sigma * (w * r3 / 3.0 * slope);
     }
     out
+}
+
+/// [`correlation`] and its second partials.
+///
+/// # Errors
+///
+/// [`Unsupported`](fb_core::error_handling::ErrorKind::Unsupported) at every
+/// point: they are not written.
+pub fn correlation_d2(_rho: f64, _sigma: f64) -> Result<(Xc, Xc2)> {
+    Err(Error::unsupported(
+        "fb_grid::xc::lyp: Lee-Yang-Parr correlation's second partials (GGA_C_LYP) are not written",
+    ))
 }
