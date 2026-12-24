@@ -80,6 +80,8 @@ dependencies = [
  "rand_chacha",
  "rayon",
  "rustfft",
+ "serde",
+ "toml",
 ]
 
 [[package]]

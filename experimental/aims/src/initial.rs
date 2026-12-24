@@ -446,7 +446,7 @@ fn pick_across(axis: [f64; 3]) -> [f64; 3] {
 /// The eigenvalues, ascending, and unit eigenvectors (column `k` of the
 /// row-major n × n result, its largest component positive) of the
 /// symmetric matrix `a`, by cyclic Jacobi rotations.
-fn jacobi(mut a: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn jacobi(mut a: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
     let mut v = vec![0.0; n * n];
     for i in 0..n {
         v[i * n + i] = 1.0;

@@ -16,3 +16,6 @@ rand_chacha = "0.10"
 rustfft = "6"
 # The seeded set on the caller's thread pool (src/run.rs).
 rayon = "1"
+# A linear-vibronic model's file (src/model.rs), unknown keys refused by name.
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"

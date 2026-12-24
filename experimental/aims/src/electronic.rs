@@ -24,6 +24,46 @@ pub struct Want {
     pub overlap: bool,
 }
 
+impl Want {
+    /// Whether this can be asked at `geometry` of a model of `dim` coordinates
+    /// and `states` states, with a carried point or without.
+    pub(crate) fn check(
+        &self,
+        geometry: &[f64],
+        dim: usize,
+        states: usize,
+        carried: bool,
+    ) -> Result<(), Error> {
+        if geometry.len() != dim {
+            return Err(Error::Geometry {
+                expected: dim,
+                got: geometry.len(),
+            });
+        }
+        let check = |state: usize| {
+            if state < states {
+                Ok(())
+            } else {
+                Err(Error::State { state, states })
+            }
+        };
+        for &s in &self.gradients {
+            check(s)?;
+        }
+        for &(i, j) in &self.couplings {
+            check(i)?;
+            check(j)?;
+            if i == j {
+                return Err(Error::Pair { state: i });
+            }
+        }
+        if self.overlap && !carried {
+            return Err(Error::NoCarried);
+        }
+        Ok(())
+    }
+}
+
 /// One evaluation's result: the energies of all N states and what [`Want`] asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Point {
@@ -166,13 +206,53 @@ pub enum Signs {
     Seeded(u64),
 }
 
+impl Signs {
+    /// The generator the signs are drawn from, if any are.
+    pub(crate) fn generator(self) -> Option<ChaCha8Rng> {
+        match self {
+            Signs::Off => None,
+            Signs::Seeded(seed) => Some(ChaCha8Rng::seed_from_u64(seed)),
+        }
+    }
+}
+
+/// A sign generator's state as bytes: its seed, stream and word position;
+/// none with [`Signs::Off`].
+pub(crate) fn signs_out(rng: &Option<ChaCha8Rng>) -> Vec<u8> {
+    let Some(rng) = rng else {
+        return vec![];
+    };
+    let mut out = rng.get_seed().to_vec();
+    out.extend(rng.get_stream().to_le_bytes());
+    out.extend(rng.get_word_pos().to_le_bytes());
+    out
+}
+
+/// Restores the generator [`signs_out`] wrote, or says why not.
+pub(crate) fn signs_in(rng: &mut Option<ChaCha8Rng>, bytes: &[u8]) -> Result<(), String> {
+    match (rng, bytes.len()) {
+        (None, 0) => Ok(()),
+        (Some(rng), 56) => {
+            let seed: [u8; 32] = bytes[..32].try_into().unwrap();
+            *rng = ChaCha8Rng::from_seed(seed);
+            rng.set_stream(u64::from_le_bytes(bytes[32..40].try_into().unwrap()));
+            rng.set_word_pos(u128::from_le_bytes(bytes[40..].try_into().unwrap()));
+            Ok(())
+        }
+        (None, n) => Err(format!(
+            "{n} bytes of sign state for a surrogate with signs off"
+        )),
+        (Some(_), n) => Err(format!("{n} bytes of sign state, not 56")),
+    }
+}
+
 /// The surrogate's carried state: the eigenvectors as columns,
 /// `0[component][state]`, with the signs that call drew.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Eigenvectors(pub Mat2);
 
 /// Below this gap (hartree) a coupling is refused: `d_IJ` would exceed `|∇W|` by 1e12.
-const DEGENERATE_GAP: f64 = 1e-12;
+pub(crate) const DEGENERATE_GAP: f64 = 1e-12;
 
 /// The two-state model behind [`Electronic`], with a real code's arbitrary state signs.
 #[derive(Clone, Debug)]
@@ -184,11 +264,10 @@ pub struct Surrogate<M> {
 impl<M: Diabatic> Surrogate<M> {
     /// The surrogate of `model`, its signs as `signs` says.
     pub fn new(model: M, signs: Signs) -> Self {
-        let rng = match signs {
-            Signs::Off => None,
-            Signs::Seeded(seed) => Some(ChaCha8Rng::seed_from_u64(seed)),
-        };
-        Surrogate { model, rng }
+        Surrogate {
+            model,
+            rng: signs.generator(),
+        }
     }
 
     /// The model it evaluates.
@@ -229,33 +308,7 @@ impl<M: Diabatic> Electronic for Surrogate<M> {
         carried: Option<&Eigenvectors>,
     ) -> Result<(Point, Eigenvectors), Error> {
         const N: usize = 2;
-        let dim = self.model.dim();
-        if geometry.len() != dim {
-            return Err(Error::Geometry {
-                expected: dim,
-                got: geometry.len(),
-            });
-        }
-        let check = |state: usize| {
-            if state < N {
-                Ok(())
-            } else {
-                Err(Error::State { state, states: N })
-            }
-        };
-        for &s in &want.gradients {
-            check(s)?;
-        }
-        for &(i, j) in &want.couplings {
-            check(i)?;
-            check(j)?;
-            if i == j {
-                return Err(Error::Pair { state: i });
-            }
-        }
-        if want.overlap && carried.is_none() {
-            return Err(Error::NoCarried);
-        }
+        want.check(geometry, self.model.dim(), N, carried.is_some())?;
 
         let (energies, mut v) = diagonalize(&self.model.w(geometry));
         if let Some(rng) = &mut self.rng {
@@ -329,30 +382,11 @@ impl<M: Diabatic> Persist for Surrogate<M> {
     }
 
     fn state_out(&self) -> Vec<u8> {
-        let Some(rng) = &self.rng else {
-            return vec![];
-        };
-        let mut out = rng.get_seed().to_vec();
-        out.extend(rng.get_stream().to_le_bytes());
-        out.extend(rng.get_word_pos().to_le_bytes());
-        out
+        signs_out(&self.rng)
     }
 
     fn state_in(&mut self, bytes: &[u8]) -> Result<(), String> {
-        match (&mut self.rng, bytes.len()) {
-            (None, 0) => Ok(()),
-            (Some(rng), 56) => {
-                let seed: [u8; 32] = bytes[..32].try_into().unwrap();
-                *rng = ChaCha8Rng::from_seed(seed);
-                rng.set_stream(u64::from_le_bytes(bytes[32..40].try_into().unwrap()));
-                rng.set_word_pos(u128::from_le_bytes(bytes[40..].try_into().unwrap()));
-                Ok(())
-            }
-            (None, n) => Err(format!(
-                "{n} bytes of sign state for a surrogate with signs off"
-            )),
-            (Some(_), n) => Err(format!("{n} bytes of sign state, not 56")),
-        }
+        signs_in(&mut self.rng, bytes)
     }
 }
 
