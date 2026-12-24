@@ -107,12 +107,37 @@
 //! finite, `f'` included, and is the limit. At `ρ_a = ρ_b`, `f = f' = 0` and
 //! `ζ = 0` exactly, so what is left is the closed-shell form.
 //!
+//! **The second partials.** With `l = ln ρ`, subscripts partials in `l` and
+//! `ζ`, `ρ∂/∂ρ_a = ∂_l + (1 − ζ)∂_ζ` and `ρ∂/∂ρ_b = ∂_l − (1 + ζ)∂_ζ` applied
+//! to `vrho_a` and `vrho_b` leave no `ε_ζ`:
+//!
+//! `ρ v2rho2_aa = ε_l + ε_ll + 2(1 − ζ) ε_lζ + (1 − ζ)² ε_ζζ`,
+//! `ρ v2rho2_ab = ε_l + ε_ll − 2ζ ε_lζ − (1 + ζ)(1 − ζ) ε_ζζ`,
+//! `ρ v2rho2_bb = ε_l + ε_ll − 2(1 + ζ) ε_lζ + (1 + ζ)² ε_ζζ`.
+//!
+//! `ε_l` and `ε_ll` are the interpolation of each fit's own,
+//! `∂_l = −(1/3) r_s∂/∂r_s = −(1/6) x∂/∂x`; `ε_lζ` and `ε_ζζ` take the
+//! weights' derivatives, with
+//!
+//! `f'' = (4/9) [ (1 + ζ)^{−2/3} + (1 − ζ)^{−2/3} ] / (2^{4/3} − 2)`,
+//! `(f ζ⁴)'' = 12ζ² f + 8ζ³ f' + ζ⁴ f''`,
+//! `(f (1 − ζ⁴))'' = f'' (1 − ζ⁴) − 8ζ³ f' − 12ζ² f`.
+//!
+//! At `ζ = 0` the `ε_ζζ` of `v2rho2_aa + v2rho2_ab` cancels, and half the sum
+//! is the closed-shell `v2rho2`. At `ζ = 1`, `f''` diverges as
+//! `(1 − ζ)^{−2/3}`: `v2rho2_aa` and `v2rho2_ab` have it times `(1 − ζ)²` and
+//! `1 − ζ`, whose limit is 0, and `v2rho2_bb` diverges with it, so with the
+//! power taken as 0 the first two are the limits and the last is libxc's
+//! convention ([`crate::xc`], an empty channel). Slater's are
+//! `2 v2rho2(2ρ_a)`, 0 and `2 v2rho2(2ρ_b)`, an empty channel's 0.
+//!
 //! PBE correlation is built on the modified PW92's `ε` and its partials in
-//! `ln ρ` and `ζ`: `pw92_mod_spin_eps` (crate-visible) of a `Polarization`.
+//! `ln ρ` and `ζ`: `pw92_mod_spin_eps` (crate-visible) of a `Polarization`,
+//! and `pw92_mod_spin_eps_d2` with the second ones.
 
 use std::f64::consts::PI;
 
-use super::{Xc, Xc2, XcSpin, XcSpin2, occupied, spin_scaled, unsupported};
+use super::{Xc, Xc2, XcSpin, XcSpin2, occupied, spin_scaled};
 
 /// The Wigner-Seitz radius of a density, `(3 / (4π ρ))^{1/3}`.
 fn wigner_seitz(rho: f64) -> f64 {
@@ -228,18 +253,37 @@ fn vwn_rs(rs: f64, a: f64, [b, c, x0]: [f64; 3]) -> (f64, f64) {
     (eps, deps_dx / (2.0 * x))
 }
 
+/// VWN's `dε/dx` and `d²ε/dx²` at `x = √r_s` and one fit's `A` and
+/// `(b, c, x₀)`.
+fn vwn_x_d2(x: f64, a: f64, [b, c, x0]: [f64; 3]) -> (f64, f64) {
+    let big_x = x * x + b * x + c;
+    let pre = 2.0 * a / big_x;
+    let deps = pre * (c / x - b * x0 / (x - x0));
+    let d2eps =
+        -pre * (c / (x * x) - b * x0 / ((x - x0) * (x - x0))) - (2.0 * x + b) / big_x * deps;
+    (deps, d2eps)
+}
+
+/// VWN's `ε` and its `ρ∂/∂ρ` and `(ρ∂/∂ρ)²` at `r_s` and one fit's `A` and
+/// `(b, c, x₀)`.
+fn vwn_log_partials(rs: f64, a: f64, fit: [f64; 3]) -> [f64; 3] {
+    let x = rs.sqrt();
+    let (deps, d2eps) = vwn_x_d2(x, a, fit);
+    // ρ∂/∂ρ = −(1/6) x∂/∂x.
+    [
+        vwn_rs(rs, a, fit).0,
+        -x * deps / 6.0,
+        x * (x * d2eps + deps) / 36.0,
+    ]
+}
+
 /// [`vwn_at`] and its second partial; zeros at `rho <= 0`.
 fn vwn_d2_at(rho: f64, fit: [f64; 3]) -> (Xc, Xc2) {
     if rho <= 0.0 {
         return <(Xc, Xc2)>::default();
     }
-    let [b, c, x0] = fit;
     let x = wigner_seitz(rho).sqrt();
-    let big_x = x * x + b * x + c;
-    let pre = 2.0 * VWN_A / big_x;
-    let deps = pre * (c / x - b * x0 / (x - x0));
-    let d2eps =
-        -pre * (c / (x * x) - b * x0 / ((x - x0) * (x - x0))) - (2.0 * x + b) / big_x * deps;
+    let (deps, d2eps) = vwn_x_d2(x, VWN_A, fit);
     // Divided by ρ last: x / ρ alone overflows at ρ ≲ 1e-264.
     with_v2rho2(
         vwn_at(rho, fit),
@@ -288,10 +332,10 @@ fn pw92_rs(rs: f64, fit: PwFit) -> (f64, f64) {
     (eps, deps)
 }
 
-/// PW92's paramagnetic `r_s dε_c/dr_s` and `r_s² d²ε_c/dr_s²` at the fit's
-/// `A` (`pw_a`).
-fn pw92_rs_d2(rs: f64, pw_a: f64) -> (f64, f64) {
-    let [b1, b2, b3, b4] = PW_BETA;
+/// PW92's `r_s dG/dr_s` and `r_s² d²G/dr_s²` of one column.
+fn pw92_rs_d2(rs: f64, fit: PwFit) -> (f64, f64) {
+    let pw_a = fit.a;
+    let [b1, b2, b3, b4] = fit.beta;
     let r12 = rs.sqrt();
     let terms = [b1 * r12, b2 * rs, b3 * rs * r12, b4 * rs * rs];
     // 2A Σ_i c_i β_i r_s^{i/2}: D, r_s D' and r_s² D''.
@@ -305,7 +349,7 @@ fn pw92_rs_d2(rs: f64, pw_a: f64) -> (f64, f64) {
     let log = (1.0 / d).ln_1p();
     let dlog = -slope / (d + 1.0);
     let d2log = (slope * slope * ((2.0 * d + 1.0) / (d + 1.0)) - curve) / (d + 1.0);
-    let linear = PW_ALPHA1 * rs;
+    let linear = fit.alpha1 * rs;
     (
         -2.0 * pw_a * (linear * log + (1.0 + linear) * dlog),
         -2.0 * pw_a * (2.0 * linear * dlog + (1.0 + linear) * d2log),
@@ -330,7 +374,7 @@ pub fn pw92_d2(rho: f64) -> (Xc, Xc2) {
     if rho <= 0.0 {
         return <(Xc, Xc2)>::default();
     }
-    let (deps, d2eps) = pw92_rs_d2(wigner_seitz(rho), PW_A);
+    let (deps, d2eps) = pw92_rs_d2(wigner_seitz(rho), pw_paramagnetic(PW_A));
     with_v2rho2(pw92(rho), (d2eps - 2.0 * deps) / (9.0 * rho))
 }
 
@@ -338,14 +382,20 @@ pub fn pw92_d2(rho: f64) -> (Xc, Xc2) {
 /// `A` (`pw_a`). Its `ε` is by `ln_1p`, so nonzero at every `ρ`, unlike
 /// [`pw92_eps`]'s, which rounds to 0 at `ρ ≲ 1e-28`.
 pub(crate) fn pw92_log_partials(rho: f64, pw_a: f64) -> (f64, f64, f64) {
-    let rs = wigner_seitz(rho);
-    let [b1, b2, b3, b4] = PW_BETA;
+    let [eps, deps, d2eps] = pw92_fit_log_partials(wigner_seitz(rho), pw_paramagnetic(pw_a));
+    (eps, deps, d2eps)
+}
+
+/// [`pw92_log_partials`] of one column's `G`, at `r_s`.
+fn pw92_fit_log_partials(rs: f64, fit: PwFit) -> [f64; 3] {
+    let pw_a = fit.a;
+    let [b1, b2, b3, b4] = fit.beta;
     let r12 = rs.sqrt();
     let d = 2.0 * pw_a * (b1 * r12 + b2 * rs + b3 * rs * r12 + b4 * rs * rs);
-    let eps = -2.0 * pw_a * (1.0 + PW_ALPHA1 * rs) * (1.0 / d).ln_1p();
+    let eps = -2.0 * pw_a * (1.0 + fit.alpha1 * rs) * (1.0 / d).ln_1p();
     // ρ∂/∂ρ = −(1/3) r_s∂/∂r_s.
-    let (deps, d2eps) = pw92_rs_d2(rs, pw_a);
-    (eps, -deps / 3.0, (deps + d2eps) / 9.0)
+    let (deps, d2eps) = pw92_rs_d2(rs, fit);
+    [eps, -deps / 3.0, (deps + d2eps) / 9.0]
 }
 
 /// Modified PW92 correlation, libxc's `LDA_C_PW_MOD`, the LDA PBE
@@ -418,6 +468,37 @@ impl SpinEps {
     }
 }
 
+/// [`SpinEps`] with its second partials.
+#[derive(Clone, Copy)]
+pub(crate) struct SpinEps2 {
+    /// `ε` and its first partials.
+    pub(crate) first: SpinEps,
+    /// `(ρ∂/∂ρ)² ε` at fixed `ζ`.
+    pub(crate) rho_drho2: f64,
+    /// `ρ ∂²ε/∂ρ∂ζ`.
+    pub(crate) rho_drho_dzeta: f64,
+    /// `∂²ε/∂ζ²` at fixed `ρ`; at `ζ = ±1`, where it diverges, without the
+    /// empty channel's power (the module doc).
+    pub(crate) dzeta2: f64,
+}
+
+impl SpinEps2 {
+    /// The second partials of `e = ρ ε`.
+    fn xc2(self, p: Polarization) -> XcSpin2 {
+        let common = self.first.rho_drho + self.rho_drho2;
+        let (mixed, curve) = (self.rho_drho_dzeta, self.dzeta2);
+        XcSpin2 {
+            v2rho2: [
+                common + 2.0 * p.down * mixed + p.down * p.down * curve,
+                common - 2.0 * p.zeta * mixed - p.up * p.down * curve,
+                common - 2.0 * p.up * mixed + p.up * p.up * curve,
+            ]
+            .map(|v| v / p.rho),
+            ..XcSpin2::default()
+        }
+    }
+}
+
 /// `f(ζ)` and `f'(ζ)`.
 fn f_zeta(p: Polarization) -> (f64, f64) {
     let (up, down) = (p.up.cbrt(), p.down.cbrt());
@@ -426,6 +507,15 @@ fn f_zeta(p: Polarization) -> (f64, f64) {
         (p.up * up + p.down * down - 2.0) / norm,
         4.0 / 3.0 * (up - down) / norm,
     )
+}
+
+/// `f''(ζ)`, an empty channel's power 0.
+fn f_zeta_d2(p: Polarization) -> f64 {
+    let power = |x: f64| {
+        let r = x.cbrt();
+        if r == 0.0 { 0.0 } else { 1.0 / (r * r) }
+    };
+    4.0 / 9.0 * (power(p.up) + power(p.down)) / (2.0 * 2f64.cbrt() - 2.0)
 }
 
 /// `ε_P + w_F (ε_F − ε_P) + w_α α`, of the fits' `(ε, dε/dr_s)` and the
@@ -446,21 +536,65 @@ fn interpolated(
     }
 }
 
-/// [`interpolated`] with the weights `f ζ⁴` and `f (1 − ζ⁴)/f''(0)`, VWN5's
-/// and PW92's.
+/// [`interpolated`] with its second partials, of the fits'
+/// `(ε, ρ∂ε/∂ρ, (ρ∂/∂ρ)² ε)` and the weights' `(w, dw/dζ, d²w/dζ²)`.
+fn interpolated_d2(
+    para: [f64; 3],
+    ([wf, dwf, d2wf], ferro): ([f64; 3], [f64; 3]),
+    ([wa, dwa, d2wa], alpha): ([f64; 3], [f64; 3]),
+) -> SpinEps2 {
+    // One weight pair's sum, over the fits' k-th partial in ln ρ.
+    let sum = |wf: f64, wa: f64, k: usize| wf * (ferro[k] - para[k]) + wa * alpha[k];
+    SpinEps2 {
+        first: SpinEps {
+            eps: para[0] + sum(wf, wa, 0),
+            rho_drho: para[1] + sum(wf, wa, 1),
+            dzeta: sum(dwf, dwa, 0),
+        },
+        rho_drho2: para[2] + sum(wf, wa, 2),
+        rho_drho_dzeta: sum(dwf, dwa, 1),
+        dzeta2: sum(d2wf, d2wa, 0),
+    }
+}
+
+/// The weights `f ζ⁴` and `f (1 − ζ⁴)/f''(0)`, VWN5's and PW92's, each with
+/// its `d/dζ`.
+fn stiffness_weights(p: Polarization, fpp: f64) -> [(f64, f64); 2] {
+    let (f, df) = f_zeta(p);
+    let z3 = p.zeta * p.zeta * p.zeta;
+    let z4 = z3 * p.zeta;
+    let rest = p.up * p.down * (1.0 + p.zeta * p.zeta);
+    [
+        (f * z4, 4.0 * z3 * f + z4 * df),
+        (f * rest / fpp, (df * rest - 4.0 * z3 * f) / fpp),
+    ]
+}
+
+/// [`interpolated`] with [`stiffness_weights`].
 fn stiffness_interpolated(
     p: Polarization,
     rs: f64,
     [para, ferro, alpha]: [(f64, f64); 3],
     fpp: f64,
 ) -> SpinEps {
-    let (f, df) = f_zeta(p);
-    let z3 = p.zeta * p.zeta * p.zeta;
-    let z4 = z3 * p.zeta;
-    let rest = p.up * p.down * (1.0 + p.zeta * p.zeta);
-    let wf = (f * z4, 4.0 * z3 * f + z4 * df);
-    let wa = (f * rest / fpp, (df * rest - 4.0 * z3 * f) / fpp);
+    let [wf, wa] = stiffness_weights(p, fpp);
     interpolated(rs, para, (wf, ferro), (wa, alpha))
+}
+
+/// [`interpolated_d2`] with [`stiffness_weights`].
+fn stiffness_interpolated_d2(
+    p: Polarization,
+    [para, ferro, alpha]: [[f64; 3]; 3],
+    fpp: f64,
+) -> SpinEps2 {
+    let [(wf, dwf), (wa, dwa)] = stiffness_weights(p, fpp);
+    let ((f, df), d2f) = (f_zeta(p), f_zeta_d2(p));
+    let z2 = p.zeta * p.zeta;
+    // (f ζ⁴)'' less ζ⁴ f''.
+    let bend = 12.0 * z2 * f + 8.0 * z2 * p.zeta * df;
+    let d2wf = bend + z2 * z2 * d2f;
+    let d2wa = (d2f * (p.up * p.down * (1.0 + z2)) - bend) / fpp;
+    interpolated_d2(para, ([wf, dwf, d2wf], ferro), ([wa, dwa, d2wa], alpha))
 }
 
 /// [`slater`], spin-polarised.
@@ -469,8 +603,15 @@ pub(crate) fn slater_spin(rho: [f64; 2]) -> XcSpin {
 }
 
 /// [`slater_spin`] and its second partials.
-pub(crate) fn slater_spin_d2(_rho: [f64; 2]) -> (XcSpin, XcSpin2) {
-    unsupported("spin-polarised Slater exchange's second partials")
+pub(crate) fn slater_spin_d2(rho: [f64; 2]) -> (XcSpin, XcSpin2) {
+    let [aa, bb] = rho.map(|r| 2.0 * slater_d2(2.0 * r).1.v2rho2);
+    (
+        slater_spin(rho),
+        XcSpin2 {
+            v2rho2: [aa, 0.0, bb],
+            ..XcSpin2::default()
+        },
+    )
 }
 
 /// `f''(0) = 4 / (9 (2^{1/3} − 1))`, lda_c_pw.c's `fz20` of `LDA_C_PW_MOD`.
@@ -503,8 +644,16 @@ pub(crate) fn vwn5_spin(rho: [f64; 2]) -> XcSpin {
 }
 
 /// [`vwn5_spin`] and its second partials.
-pub(crate) fn vwn5_spin_d2(_rho: [f64; 2]) -> (XcSpin, XcSpin2) {
-    unsupported("spin-polarised VWN5 correlation's second partials")
+pub(crate) fn vwn5_spin_d2(rho: [f64; 2]) -> (XcSpin, XcSpin2) {
+    let p = Polarization::new(rho);
+    let rs = wigner_seitz(p.rho);
+    let fits = [
+        vwn_log_partials(rs, VWN_A, VWN5_FIT),
+        vwn_log_partials(rs, VWN_A_FERRO, VWN5_FERRO),
+        vwn_log_partials(rs, VWN_A_STIFF, VWN5_STIFF),
+    ];
+    let eps = stiffness_interpolated_d2(p, fits, FPP);
+    (vwn5_spin(rho), eps.xc2(p))
 }
 
 /// [`vwn_rpa`], spin-polarised.
@@ -518,8 +667,15 @@ pub(crate) fn vwn_rpa_spin(rho: [f64; 2]) -> XcSpin {
 }
 
 /// [`vwn_rpa_spin`] and its second partials.
-pub(crate) fn vwn_rpa_spin_d2(_rho: [f64; 2]) -> (XcSpin, XcSpin2) {
-    unsupported("spin-polarised VWN_RPA correlation's second partials")
+pub(crate) fn vwn_rpa_spin_d2(rho: [f64; 2]) -> (XcSpin, XcSpin2) {
+    let p = Polarization::new(rho);
+    let rs = wigner_seitz(p.rho);
+    let para = vwn_log_partials(rs, VWN_A, VWN_RPA_FIT);
+    let ferro = vwn_log_partials(rs, VWN_A_FERRO, VWN_RPA_FERRO);
+    let (f, df) = f_zeta(p);
+    let none = ([0.0; 3], [0.0; 3]);
+    let eps = interpolated_d2(para, ([f, df, f_zeta_d2(p)], ferro), none);
+    (vwn_rpa_spin(rho), eps.xc2(p))
 }
 
 /// lda_c_pw.c's three columns (paramagnetic, ferromagnetic, stiffness) at
@@ -552,11 +708,26 @@ fn pw92_spin_eps(p: Polarization, fits: [PwFit; 3], fpp: f64) -> SpinEps {
     stiffness_interpolated(p, rs, [para, ferro, (-stiff.0, -stiff.1)], fpp)
 }
 
+/// [`pw92_spin_eps`] with its second partials, its `ε` by `ln_1p` as
+/// [`pw92_log_partials`]'s.
+fn pw92_spin_eps_d2(p: Polarization, fits: [PwFit; 3], fpp: f64) -> SpinEps2 {
+    let rs = wigner_seitz(p.rho);
+    let [para, ferro, stiff] = fits.map(|fit| pw92_fit_log_partials(rs, fit));
+    // α = −G.
+    stiffness_interpolated_d2(p, [para, ferro, stiff.map(|v| -v)], fpp)
+}
+
 /// The modified PW92's `ε_c(ρ, ζ)` with its partials, the pieces
 /// spin-polarised PBE correlation is built on; at `ζ = 0` `pw92_eps`'s at
 /// `PW_MOD_A`.
 pub(crate) fn pw92_mod_spin_eps(p: Polarization) -> SpinEps {
     pw92_spin_eps(p, PW_MOD_FITS, FPP)
+}
+
+/// [`pw92_mod_spin_eps`] with its second partials; at `ζ = 0`
+/// [`pw92_log_partials`]' at `PW_MOD_A`.
+pub(crate) fn pw92_mod_spin_eps_d2(p: Polarization) -> SpinEps2 {
+    pw92_spin_eps_d2(p, PW_MOD_FITS, FPP)
 }
 
 /// [`pw92`], spin-polarised.
@@ -566,8 +737,10 @@ pub(crate) fn pw92_spin(rho: [f64; 2]) -> XcSpin {
 }
 
 /// [`pw92_spin`] and its second partials.
-pub(crate) fn pw92_spin_d2(_rho: [f64; 2]) -> (XcSpin, XcSpin2) {
-    unsupported("spin-polarised PW92 correlation's second partials")
+pub(crate) fn pw92_spin_d2(rho: [f64; 2]) -> (XcSpin, XcSpin2) {
+    let p = Polarization::new(rho);
+    let eps = pw92_spin_eps_d2(p, PW_FITS, PW_FPP);
+    (pw92_spin(rho), eps.xc2(p))
 }
 
 /// [`pw92_mod`], spin-polarised, the LDA that spin-polarised PBE correlation
@@ -579,4 +752,13 @@ pub fn pw92_mod_spin(rho: [f64; 2]) -> XcSpin {
     };
     let p = Polarization::new(rho);
     pw92_mod_spin_eps(p).xc(p)
+}
+
+/// [`pw92_mod_spin`] and its second partials.
+pub fn pw92_mod_spin_d2(rho: [f64; 2]) -> (XcSpin, XcSpin2) {
+    let Some((rho, _)) = occupied(rho, [0.0; 3]) else {
+        return <(XcSpin, XcSpin2)>::default();
+    };
+    let p = Polarization::new(rho);
+    (pw92_mod_spin(rho), pw92_mod_spin_eps_d2(p).xc2(p))
 }
