@@ -60,7 +60,7 @@ use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
 use common::nevpt2_cubic::{self, Manifest};
 
 /// The set.
-const SET: &str = "qd_unequal_b_shares";
+pub(crate) const SET: &str = "qd_unequal_b_shares";
 /// b^A's set, whose ladder this one takes.
 const B: &str = "qd_unequal_b";
 /// The guard's bar: the same arithmetic at the same inputs.
