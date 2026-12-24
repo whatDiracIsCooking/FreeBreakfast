@@ -841,7 +841,7 @@ fn explicit(
         .collect();
     let stores: Vec<_> = (groups.iter().zip(slabs))
         .map(|(group, &(slab, scale))| Store {
-            slab,
+            slab: (None, slab),
             left: group[pairs],
             right: group[pairs + 1],
             scale,
@@ -849,7 +849,7 @@ fn explicit(
         .collect();
     three_center(
         p,
-        run.clone(),
+        (run.clone(), None),
         gpu,
         st,
         records,
@@ -859,7 +859,7 @@ fn explicit(
     if gradient_too {
         three_center(
             p,
-            run,
+            (run, None),
             gpu,
             st,
             records,

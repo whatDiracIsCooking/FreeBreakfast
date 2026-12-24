@@ -284,7 +284,12 @@ the rest on the host, `(None, host)` all on the host. The transform
 writes a batch's device rows on gpu0 by a `geam`, another GPU's through
 gpu0's pinned end; the fit solves the device columns on gpu0 alone. The
 slab and the fitted stores are the all-host call's, and each weight is,
-but for the order of its sum.
+but for the order of its sum. `EriManager::three_center_run` takes its
+stores so too: a batch's device columns come into its slot by one
+`geam`, the host columns are uploaded as before, and each term is the
+all-host run's within 1e-10 of its largest element; on several GPUs
+gpu0 runs first, then each other GPU, its device rows through gpu0's
+pinned end.
 
 ## The screen
 

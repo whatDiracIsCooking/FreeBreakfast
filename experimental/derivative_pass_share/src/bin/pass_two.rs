@@ -407,11 +407,11 @@ impl Step<Run> for PassS {
                         .collect()
                 })
                 .collect();
-            let run: Vec<(Store<'_>, &[CoulombPair<'_>])> = (0..STORES)
+            let run: Vec<_> = (0..STORES)
                 .map(|z| {
                     let c = part(&out.c, 0, n2);
                     (
-                        Store::new(&h_stores[z * len..][..len], c, c, SCALE),
+                        Store::new((None, &h_stores[z * len..][..len]), c, c, SCALE),
                         &pairs[z][..],
                     )
                 })

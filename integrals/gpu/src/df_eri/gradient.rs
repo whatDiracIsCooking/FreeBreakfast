@@ -117,14 +117,18 @@ impl<'a, S> Store<'a, S> {
 
 /// Each exchange factor's store: the factor on both sides, `k × k`, its
 /// slab its fitted occupied pairs' run of `pairs` at its column `at`.
+#[allow(
+    clippy::type_complexity,
+    reason = "a store of two parts, as the pass takes it"
+)]
 fn stores_of<'a>(
     exchange: &[ExchangeFactor<'a>],
     pairs: &'a [f64],
     (q, at_pair): (usize, &[usize]),
-) -> Vec<Store<'a>> {
+) -> Vec<Store<'a, (Option<Part<'a, f64>>, &'a [f64])>> {
     (exchange.iter().zip(at_pair))
         .map(|(&(c, k, scale), &at)| Store {
-            slab: &pairs[q * at..][..q * k * k],
+            slab: (None, &pairs[q * at..][..q * k * k]),
             left: c,
             right: c,
             scale,
@@ -1839,6 +1843,21 @@ impl EriManager {
     /// several adjoints"), each adjoint's store fitted beside the others'
     /// against their one partner ([`Self::fit`]).
     ///
+    /// **A store's two parts.** Each slab is `(device, host)`: its leading
+    /// rows of the outer orbital p on gpu0, whole `n_aux × n_l` rows, and
+    /// the rest on the host, laid out as the whole's after them; `(None,
+    /// host)` is the slab on the host. A batch's rows of the device part's
+    /// columns come into its slot by one `geam` from the device part, the
+    /// host columns gathered and up as for a host slab; the gemms and the
+    /// launches are the same calls on the same batches, and a copy changes
+    /// no double, so a density's slice is the same at any device part but
+    /// for the order of the kernels' adds. On
+    /// several GPUs with a device part, gpu0 runs its share first, reading
+    /// the device part in place, then each other GPU in turn, every
+    /// batch's rows of the device part copied on gpu0 by the same `geam`,
+    /// down through gpu0's pinned end and up among the host columns: the
+    /// GPUs then run one at a time.
+    ///
     /// `scratch` is [`Self::three_center`]'s at the run's count of pairs,
     /// every density's, [`Self::three_center_scratch`] at that count and
     /// the scratch's `past`. The locks, `dims` and `bases` are as for
@@ -1861,21 +1880,29 @@ impl EriManager {
         run.iter().all(|(store, pairs)| {
             [store.left.len(), store.right.len()].iter().all(|len| {
                 len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
-            }) && store.slab.len() * dims.n_ao * dims.n_ao
+            }) && (store.slab.0.as_ref().map_or(0, DeviceSlice::len) + store.slab.1.len())
+                * dims.n_ao
+                * dims.n_ao
                 == dims.n_aux * store.left.len() * store.right.len()
+                && (store.slab.0.as_ref().map_or(0, DeviceSlice::len) * dims.n_ao)
+                    .is_multiple_of(dims.n_aux * store.left.len())
                 && pairs.len() == run[0].1.len()
                 && pairs.iter().all(|(d, density)| {
                     d.len() == dims.n_aux && density.len() == dims.n_ao * dims.n_ao
                 })
         }),
-        "each store is n_aux × n_l × k with whole factors, and each density takes as many \
-         pairs as the first, each n_aux against n_ao × n_ao"
+        "each store is n_aux × n_l × k with whole factors, its device part whole rows p, and \
+         each density takes as many pairs as the first, each n_aux against n_ao × n_ao"
     )]
     #[debug_requires(
         eq!(three_center.len(), run.len() * Kernel::Gradient.len(bases.0.natoms() as usize)),
         "the term is n_atom × 3 a density"
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[allow(
+        clippy::type_complexity,
+        reason = "each density's store of two parts and its pairs"
+    )]
     #[track_caller]
     pub fn three_center_run(
         &self,
@@ -1883,7 +1910,10 @@ impl EriManager {
         bases: (&BasisSet, &BasisSet),
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
-        run: &[(Store<'_>, &[CoulombPair<'_>])],
+        run: &[(
+            Store<'_, (Option<Part<'_, f64>>, &[f64])>,
+            &[CoulombPair<'_>],
+        )],
         three_center: &mut [f64],
     ) -> Status {
         let d = dims;
@@ -1961,11 +1991,12 @@ impl EriManager {
                 .flat_map(|(s, pairs)| (pairs.iter().map(|pair| pair.1)).chain([s.left, s.right]))
                 .collect();
             copy_parts(&mut state, gpus[GPU0], &p.gl, &srcs)?;
-            let slabs: Vec<(&[f64], f64)> = chunk.iter().map(|(s, _)| (s.slab, s.scale)).collect();
-            let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
-                .zip(ons.iter_mut())
-                .collect();
-            fan_out(work, |((gpu, st), on)| {
+            let slabs: Vec<_> = chunk.iter().map(|(s, _)| (s.slab, s.scale)).collect();
+            let pass = |gpu: &GpuResources,
+                        st: &mut GpuState,
+                        on: &mut StoreOnGpu<'_>,
+                        from0: Option<(&GpuResources, &mut GpuState)>|
+             -> Status {
                 let g = gpu.gpu();
                 let share_of = share(p.batches.len(), g, n_gpus);
                 let copies = copies_of(g, st, &p.gl);
@@ -1978,7 +2009,7 @@ impl EriManager {
                 };
                 run_pass(
                     &p,
-                    share_of,
+                    (share_of, from0),
                     gpu,
                     st,
                     on,
@@ -1986,7 +2017,23 @@ impl EriManager {
                     &slabs,
                     (pairs, pairs * done),
                 )
-            })?;
+            };
+            if n_gpus > 1 && slabs.iter().any(|((device, _), _)| device.is_some()) {
+                // A device part on several GPUs: gpu0's share first, then
+                // each other GPU's, its device rows through gpu0.
+                let (gpu0, others) = gpus.split_first_mut().expect("at least one GPU");
+                let (st0, sts) = state.split_first_mut().expect("at least one GPU");
+                let (on0, rest) = ons.split_first_mut().expect("at least one GPU");
+                pass(gpu0, st0, on0, None)?;
+                for ((gpu, st), on) in others.iter_mut().zip(sts).zip(rest) {
+                    pass(gpu, st, on, Some((&**gpu0, &mut *st0)))?;
+                }
+            } else {
+                let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+                    .zip(ons.iter_mut())
+                    .collect();
+                fan_out(work, |((gpu, st), on)| pass(gpu, st, on, None))?;
+            }
             // The sums over the GPUs in GPU order, on the host, onto gpu0's
             // host end, which the next chunk zeroes on the device first.
             let (on0, rest) = ons.split_first_mut().expect("at least one GPU");
@@ -3098,7 +3145,7 @@ fn pass_two(
     } = on;
     three_center(
         p,
-        run,
+        (run, None),
         gpu,
         st,
         (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..])),
@@ -3166,9 +3213,9 @@ fn store_pass(
         .collect();
     // One store a density, each its own slab against the same factors.
     let per = q * shape.0 * shape.1;
-    let stores: Vec<Store<'_>> = (slab.chunks(per).take(p.dens))
+    let stores: Vec<_> = (slab.chunks(per).take(p.dens))
         .map(|slab| Store {
-            slab,
+            slab: (None, slab),
             left: factors[0],
             right: factors[1],
             scale,
@@ -3176,7 +3223,7 @@ fn store_pass(
         .collect();
     three_center(
         p,
-        run,
+        (run, None),
         gpu,
         st,
         (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..])),
@@ -3199,16 +3246,19 @@ fn store_pass(
 /// `slabs[i]` at its scale against its own factors, and its own `pairs`
 /// Coulomb pairs, the run's `first + pairs i` onward; `mine` holds the
 /// chunk's parts, a density's pairs' densities then its left and right
-/// factors. At the end the accumulators down into their host end.
+/// factors. A slab's device part is on gpu0, which `from0` is on another
+/// GPU ([`three_center`]). At the end the accumulators down into their
+/// host end.
 #[allow(clippy::too_many_arguments, reason = "a GPU's share of the call")]
+#[allow(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
 fn run_pass(
     p: &Plan<'_>,
-    run: Range<usize>,
+    (run, from0): (Range<usize>, Option<(&GpuResources, &mut GpuState)>),
     gpu: &GpuResources,
     st: &mut GpuState,
     on: &mut StoreOnGpu<'_>,
     mine: &[Part<'_, f64>],
-    slabs: &[(&[f64], f64)],
+    slabs: &[((Option<Part<'_, f64>>, &[f64]), f64)],
     (pairs, first): (usize, usize),
 ) -> Status {
     let StoreOnGpu {
@@ -3242,7 +3292,7 @@ fn run_pass(
     }
     three_center(
         p,
-        run,
+        (run, from0),
         gpu,
         st,
         (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..])),
@@ -3317,18 +3367,28 @@ impl Kernel {
 /// all, each density's term at its own [`Kernel::len`] of `acc`; with
 /// `p.split` too, the densities' Γᴶ terms first, `n_dens` of them, then
 /// their Γᴷ terms. The bra and aux records are `records`.
+///
+/// A store's slab is `(device, host)`, its leading rows p on gpu0 and the
+/// rest on the host ([`EriManager::three_center_run`]): on gpu0 a batch's
+/// rows of the device columns come by one `geam` into its slot behind the
+/// host columns' upload; on another GPU, which `from0` is then, gpu0
+/// copies them by the same `geam` into its own slot, down through its
+/// pinned end, and they go up with the host columns, gpu0 idle.
 #[allow(clippy::too_many_lines, reason = "the pass, step for step")]
 #[allow(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
 pub(super) fn three_center(
     p: &Plan<'_>,
-    run: Range<usize>,
+    (run, from0): (Range<usize>, Option<(&GpuResources, &mut GpuState)>),
     gpu: &GpuResources,
     st: &mut GpuState,
     (bra, (aux_dev, aux_rec, aux_sph)): (
         &BraRecords<'_>,
         (&DeviceScratch<'_, f64>, &[i32], &[i32]),
     ),
-    (coulomb, stores): (&[(Part<'_, f64>, Part<'_, f64>)], &[Store<'_>]),
+    (coulomb, stores): (
+        &[(Part<'_, f64>, Part<'_, f64>)],
+        &[Store<'_, (Option<Part<'_, f64>>, &[f64])>],
+    ),
     (kernel, acc): (Kernel, &mut DeviceScratch<'_, f64>),
 ) -> Status {
     let (d, gl, rows_max, all_pairs) = (p.d, &p.gl, p.rows_wide, p.all_pairs);
@@ -3360,6 +3420,54 @@ pub(super) fn three_center(
     let mut ab = buf.tenant(&gl.r.span::<f64>(gl.ab, rows_max * all_pairs));
     let mut cells_dev = buf.tenant(&gl.r.span::<i32>(gl.cells, GRADIENT_CELL_FIELDS * p.slot));
     let mut h_ab = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_ab, rows_max * all_pairs)));
+    // Each store's device columns, `n_aux` doubles each, whole rows p of
+    // `l` columns.
+    let dev_cols: Vec<usize> = (stores.iter())
+        .map(|store| store.slab.0.as_ref().map_or(0, DeviceSlice::len) / q)
+        .collect();
+    // On another GPU, gpu0's slot and pinned end the device columns cross
+    // through: both idle once gpu0's share is done.
+    let mut via0 = from0.map(|(gpu0, st0)| {
+        let ab0 = st0
+            .buf
+            .tenant(&gl.r.span::<f64>(gl.ab, rows_max * all_pairs));
+        let h0 = st0
+            .pinned
+            .tenant(&gl.p.span::<f64>(gl.h_ab, rows_max * all_pairs));
+        (gpu0, ab0, Some(h0))
+    });
+    // INVARIANT: `EriManager::three_center_run` runs a GPU past gpu0 with
+    // `from0` whenever a store has a device part, which lies on gpu0.
+    debug_assert!(
+        via0.is_some() || gpu.gpu() == GPU0 || dev_cols.iter().all(|&m| m == 0),
+        "a device part is read on gpu0 alone"
+    );
+    // The device columns' rows of a batch from its stores' device parts
+    // into `to`, at each store's slot, by one geam a store, on `on`.
+    let device_rows =
+        |on: &GpuResources, to: &mut DeviceTenant<f64>, (p0, rows): (usize, usize)| -> Status {
+            for ((store, &at), &m) in stores.iter().zip(&p.at_pair).zip(&dev_cols) {
+                let Some(dev) = store.slab.0.as_ref().filter(|_| m > 0) else {
+                    continue;
+                };
+                let src = part(dev, p0, q * (m - 1) + rows);
+                on.geam(
+                    OP_N,
+                    OP_N,
+                    rows as i32,
+                    m as i32,
+                    1.0,
+                    &src,
+                    q as i32,
+                    0.0,
+                    &src,
+                    q as i32,
+                    &mut part_mut(to, rows * at, rows * m),
+                    rows as i32,
+                )?;
+            }
+            Ok(())
+        };
     let records = (
         d,
         p.bases,
@@ -3373,16 +3481,38 @@ pub(super) fn three_center(
         let (ni, n2i) = (n as i32, n2 as i32);
         let stage = scope!(trace, "rows");
         let mut c_host = h_ab.take().expect("the occupied pairs' host end is home");
-        for ((&(l, k), &at), store) in p.shapes.iter().zip(&p.at_pair).zip(stores) {
-            for col in 0..l * k {
+        for (((&(l, k), &at), store), &m) in
+            (p.shapes.iter().zip(&p.at_pair).zip(stores)).zip(&dev_cols)
+        {
+            let host = store.slab.1;
+            for col in m..l * k {
                 c_host[rows * (at + col)..][..rows]
-                    .copy_from_slice(&store.slab[q * col + p0..][..rows]);
+                    .copy_from_slice(&host[q * (col - m) + p0..][..rows]);
             }
+        }
+        // On another GPU, the device columns' rows by gpu0, down through its
+        // pinned end into their places among the host columns.
+        if let Some((gpu0, ab0, h0)) = via0.as_mut() {
+            device_rows(gpu0, ab0, (p0, rows))?;
+            let home = h0.take().expect("gpu0's pinned end is home");
+            let home = ring_wait!(
+                gpu0.stream()
+                    .download(home, &part(&*ab0, 0, rows * all_pairs))?
+            )?;
+            for (&at, &m) in p.at_pair.iter().zip(&dev_cols) {
+                c_host[rows * at..][..rows * m].copy_from_slice(&home[rows * at..][..rows * m]);
+            }
+            *h0 = Some(home);
         }
         ring.fork_from(gpu.stream())?;
         let c_up = up.upload(&mut part_mut(&mut ab, 0, rows * all_pairs), c_host)?;
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
+        // On gpu0, the device columns' rows over their slots, behind the
+        // upload.
+        if via0.is_none() {
+            device_rows(gpu, &mut ab, (p0, rows))?;
+        }
         stage.end([gpu.stream(), up])?;
         let mut gamma = part_mut(&mut squares, 0, rows * n2);
         // Γᴷ: per store of `which` Y_(Q i),n = Σ_p S_Q,ip R_np, then for

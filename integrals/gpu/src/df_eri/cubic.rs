@@ -505,14 +505,14 @@ fn explicit(
         .map(|(i, &density)| (part(&*dv, q * i, q), density))
         .collect();
     let stores = [Store {
-        slab,
+        slab: (None, slab),
         left: factors[0],
         right: factors[1],
         scale,
     }];
     three_center(
         p,
-        run.clone(),
+        (run.clone(), None),
         gpu,
         st,
         records,
@@ -522,7 +522,7 @@ fn explicit(
     if hessian_too {
         three_center(
             p,
-            run,
+            (run, None),
             gpu,
             st,
             records,
