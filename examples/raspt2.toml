@@ -1,0 +1,40 @@
+# The state-specific RASPT2 of ammonia with two N-H bonds stretched, in
+# 6-31G over its DF-RASSCF of the DF-RHF's own fit in cc-pVDZ-JKFIT:
+# four electrons in four frontier orbitals split one, two and one, at most
+# one hole in RAS1 and one electron in RAS3, the lowest singlet; H0 over
+# the active Fock zeroed between the RAS subspaces, the internal space
+# omitted. Writes scf.json, orbitals.npy and orbital_energies.npy, as
+# rhf.toml does, the RASSCF's files, as rasscf.toml does, then caspt2.json
+# (the frozen core, the shifts and IPEA, and the root's reference energy,
+# E0, its eight class shares, E_shift, E2, the total, the weight, the
+# solve's iterations and residual and the smallest denominator), beside
+# budget.txt and timing.json.
+
+[molecule]
+xyz = "ammonia_stretched.xyz"   # Angstrom, relative to this file
+
+[basis]
+name = "6-31g"
+
+[eri]                  # required: RASPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[scf]                  # the start's orbitals: a tight SCF
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[rasscf]               # the reference; a [rasci] one is read the same way, its load = true refused
+ras = [1, 2, 1]
+nelecas = 4
+max_holes = 1
+max_electrons = 1
+conv_tol_grad = 1e-11  # RASPT2 is first order in the reference's orbitals: tighten the RASSCF
+
+[caspt2]               # the run's method, over every root of the [rasscf]
+multistate = "none"    # default "none": state-specific; over a RAS reference the multistate forms are refused
+shift = 0.0            # default 0.0: the real shift, hartree
+imaginary_shift = 0.0  # default 0.0: the imaginary shift, hartree; not both nonzero
+ipea = 0.0             # default 0.0: the IPEA shift, hartree; nonzero breaks active-rotation invariance
+frozen_core = false    # default false: all-electron; true, the chemical core (N's 1s); a count, the lowest N
+load = false           # load: read caspt2.json from the input; write: it, on by default
+write = true

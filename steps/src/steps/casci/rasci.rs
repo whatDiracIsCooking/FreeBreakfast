@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use super::CasciOutput;
 use super::body::{compute, demands, mem_budget};
-use super::options::{CasciStart, check_start, record, report};
+use super::options::{CasciStart, KeepReference, check_start, record, report};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::registry::Table;
@@ -55,7 +55,7 @@ impl Step<MainBus> for RasciStep {
     const NAME: &'static str = "rasci";
     type Output = CasciOutput;
     type Reads = (EriStep, CoreHamiltonianStep, ScfStep);
-    type Request = ();
+    type Request = KeepReference;
 
     fn slot(bus: &MainBus) -> &Slot<CasciOutput> {
         &bus.rasci
@@ -74,8 +74,9 @@ impl Step<MainBus> for RasciStep {
 
     /// [`CasciStep`](super::CasciStep)'s scratch, over the restricted
     /// space: the strings of the extended space and the α copy's tables,
-    /// the space's vectors, and G and D over the extended rows; nothing
-    /// kept on gpu0, since no step reads its C or its vectors.
+    /// the space's vectors, and G and D over the extended rows; on gpu0 C
+    /// and the CI vectors where a reader asked them kept
+    /// ([`KeepReference`]), as `[caspt2]` does.
     ///
     /// # Errors
     /// `[casci]`'s, and [`casci::determinants`]' refusals.
@@ -83,7 +84,8 @@ impl Step<MainBus> for RasciStep {
         let options = shared.options::<Self>();
         let (space, spec) = options.over(&shared.config, &shared.dims)?;
         let roots = (options.nroots, options.start);
-        mem_budget::<Self>(shared, budget, (space, Some(spec)), roots, false)
+        let keep = budget.request::<KeepReference>().0;
+        mem_budget::<Self>(shared, budget, (space, Some(spec)), roots, keep)
     }
 
     /// [`CasciStep`](super::CasciStep)'s stages over the space.

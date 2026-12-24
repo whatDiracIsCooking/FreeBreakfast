@@ -72,7 +72,7 @@ impl Default for CasciTable {
     }
 }
 
-/// What a reader asks `[casci]` to keep past its run: its C and its CI
+/// What a reader asks `[casci]` or `[rasci]` to keep past its run: its C and its CI
 /// vectors on gpu0, which `[nevpt2]` and `[caspt2]` read
 /// (`docs/casscf.md`, "The energy at fixed orbitals"). Folded by union; absent, nothing is kept.
 ///

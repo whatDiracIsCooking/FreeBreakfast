@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 69] = [
+const EXAMPLES: [&str; 70] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -90,6 +90,7 @@ const EXAMPLES: [&str; 69] = [
     "xms_caspt2.toml",
     "xdw_caspt2_dw.toml",
     "caspt2_doublet.toml",
+    "raspt2.toml",
     "nevpt2_gradient.toml",
     "nevpt2_casci.toml",
     "nevpt2_open_shell.toml",
@@ -1497,6 +1498,68 @@ fn caspt2_doublet_example() {
     }
     let dir = ran("example_caspt2_doublet", "caspt2_doublet.toml");
     multistate_record(&dir, "xms", None);
+}
+
+/// The RASPT2 example over the state-specific `[rasscf]`: its SCF energy
+/// `rasscf_df.json`'s at the DF-RHF's bar, and `caspt2.json`'s one root,
+/// unshifted, all-electron: its reference energy `rasscf.json`'s, its
+/// eight classes in PySCF's order summing to E_shift (1e-12, the
+/// reassociation), E2 E_shift itself, its total the reference's plus E2
+/// (1e-12), its weight in (0, 1) and its solve stopped under its 1e-8
+/// residual. The values are `caspt2_ras_device.rs`' to check, over this
+/// example.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `caspt2_ras_device.rs`' `the_raspt2_example_is_the_goldens` is its
+/// fast representative, and [`rhf_example`] the gate's run of an example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn raspt2_example() {
+    if common::fast_tests() {
+        return;
+    }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data/rasscf_df.json");
+    let reference: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let case = (reference["cases"].as_array().unwrap().iter())
+        .find(|c| c["name"] == "nh3_str2_631g_ras121")
+        .expect("the example's ammonia is in the reference");
+    let dir = ran("example_raspt2", "raspt2.toml");
+    let read = |file: &str| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap()
+    };
+    let (scf, rasscf, json) = (read("scf.json"), read("rasscf.json"), read("caspt2.json"));
+    println!("caspt2.json: {json}");
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    let miss = (number(&scf["energy"]) - number(&case["scf_energy"])).abs();
+    assert!(miss <= ENERGY_BAR, "the SCF's |dE| = {miss:e}");
+    assert_eq!(json["frozen_core"], 0, "{json}");
+    let roots = json["roots"].as_array().unwrap();
+    let energies = rasscf["energies"].as_array().unwrap();
+    assert_eq!((roots.len(), energies.len()), (1, 1), "{json}");
+    let root = &roots[0];
+    let reference = number(&root["reference_energy"]);
+    assert_eq!(reference, number(&energies[0]), "{json}");
+    let classes = root["classes"].as_array().unwrap();
+    let names: Vec<&str> = (classes.iter())
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["Sr", "Si", "Sijrs", "Sijr", "Srsi", "Srs", "Sij", "Sir"],
+        "{json}"
+    );
+    let (e_shift, e2) = (number(&root["e_shift"]), number(&root["e2"]));
+    let sum: f64 = classes.iter().map(|c| number(&c["energy"])).sum();
+    assert!((sum - e_shift).abs() <= 1e-12, "{json}");
+    assert_eq!(e_shift, e2, "unshifted, E2 is E_shift: {json}");
+    assert!(
+        (number(&root["energy"]) - reference - e2).abs() <= 1e-12,
+        "{json}"
+    );
+    let weight = number(&root["weight"]);
+    assert!(0.0 < weight && weight < 1.0, "{json}");
+    assert!(number(&root["residual"]) <= 1e-8, "{json}");
 }
 
 /// The NEVPT2 example: its SCF energy at the DF-RHF's bar, and
