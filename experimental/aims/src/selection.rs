@@ -56,6 +56,14 @@ pub enum Selection {
 }
 
 impl Selection {
+    /// The rule with its draws on `stream`, a sample's its index.
+    pub fn on(mut self, stream: u64) -> Self {
+        let (Selection::Energy { stream: of, .. } | Selection::Decoherence { stream: of, .. }) =
+            &mut self;
+        *of = stream;
+        self
+    }
+
     /// The generator of the run's draws, at its start.
     pub(crate) fn generator(&self) -> ChaCha8Rng {
         let (Selection::Energy { seed, stream, .. } | Selection::Decoherence { seed, stream, .. }) =
@@ -459,6 +467,74 @@ mod tests {
             );
         }
         println!("|Δ c†Sc| at most {worst:e}");
+    }
+
+    /// A draw in mode `Crude`, where `S` couples TBFs of different states and
+    /// of different blocks: on the wide cut, the upper state at −1 and −4 and
+    /// the lower at 1 and 4, at 200 random amplitudes (seed 6841) of norm 1
+    /// under the coupled `S`. `epsilon` 3e-3 parts one TBF from the other
+    /// three, on both states, at an overlap of 0.1. After every draw the norm
+    /// is 1 within 1e-12, by the basis and by `S` assembled anew from the TBFs
+    /// left. The blocks' probabilities, each read from a draw that kept it, sum
+    /// to 1 within 1e-14; their own `c†Sc` do not, so that probabilities over
+    /// the norm would fail.
+    #[test]
+    fn a_crude_draw_keeps_the_coupled_norm() {
+        const EPSILON: f64 = 3e-3;
+        let rule = Selection::Energy {
+            epsilon: EPSILON,
+            seed: 6841,
+            stream: 0,
+        };
+        let at = [(1, -1.0), (0, 1.0), (1, -4.0), (0, 4.0)];
+        let one = [Complex64::new(1.0, 0.0); 4];
+        let (mut s, mut basis) = crate::basis::tests::crude(Signs::Seeded(6841), &at, &one);
+        let step = basis.step_overlapping(&mut s, 2.0).unwrap();
+        let (h, sm) = (&step.end.h, &step.end.s);
+        let mut random = ChaCha8Rng::seed_from_u64(6841);
+        let mut rng = rule.generator();
+        let (mut parted, mut norms, mut sums, mut loose) = (0, 0.0_f64, 0.0_f64, 0.0_f64);
+        for _ in 0..200 {
+            let mut part = || random.random::<f64>() - 0.5;
+            let c: Vec<Complex64> = (0..4).map(|_| Complex64::new(part(), part())).collect();
+            let norm = quadratic(sm, &c, &[0, 1, 2, 3]).re.sqrt();
+            basis.amplitudes = c.iter().map(|c| c / norm).collect();
+            assert!((basis.norm() - 1.0).abs() <= 1e-14);
+            let found = blocks(h, sm, basis.amplitudes(), EPSILON, &[]);
+            if found.len() == 1 {
+                continue;
+            }
+            let both = |b: &Vec<usize>| b.contains(&0) && b.contains(&1);
+            assert!(found.iter().any(both), "{found:?}");
+            parted += 1;
+            let own: f64 = (found.iter())
+                .map(|b| quadratic(sm, basis.amplitudes(), b).re)
+                .sum();
+            loose = loose.max((own - 1.0).abs());
+            let mut p = vec![None; found.len()];
+            for _ in 0..10000 {
+                let mut b = basis.clone();
+                let x = select(&rule, &mut b, h, sm, 2.0, &mut rng, &[]).expect("blocks");
+                norms = norms.max((b.norm() - 1.0).abs());
+                let k = found.iter().position(|f| *f == x.kept).unwrap();
+                if p[k].replace(x.probability).is_none() {
+                    b.prepare(&mut s).unwrap();
+                    norms = norms.max((b.norm() - 1.0).abs());
+                }
+                if p.iter().all(Option::is_some) {
+                    break;
+                }
+            }
+            let sum: f64 = p.iter().map(|p| p.expect("every block kept")).sum();
+            sums = sums.max((sum - 1.0).abs());
+        }
+        println!(
+            "{parted} of 200 parted; |norm - 1| <= {norms:.1e}, |Σp - 1| <= {sums:.1e}, \
+             |Σ c†Sc - 1| up to {loose:.2}"
+        );
+        assert!(parted >= 100 && loose > 1e-2);
+        assert!(norms <= 1e-12, "{norms:e}");
+        assert!(sums <= 1e-14, "{sums:e}");
     }
 
     /// `epsilon = 0` couples every pair, so there is one block and nothing

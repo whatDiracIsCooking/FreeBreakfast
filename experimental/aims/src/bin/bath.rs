@@ -27,7 +27,9 @@
 //! `--cap n,...` (a row for each), `--rule span|state` (mode `Crude`'s),
 //! `--propagator midpoint`, `--samples n` (the first n), `--prune` (after each
 //! row the same one under `run::Prune`'s defaults, and what that took from the
-//! norm), and `--keep dir`, which
+//! norm), `--selection energy|decoherence [--epsilon e]` (after each row the same
+//! one under that `Selection`, its draws on the sample's stream; both flags give
+//! the four rows, and [`paid`]'s table), and `--keep dir`, which
 //! writes each finished sample there and reads the ones it finds: a command
 //! stopped and given again goes on. After its rows come the counts, and each
 //! row beside the first over the samples that finished in both, or a row at each
@@ -47,6 +49,7 @@ use fb_aims::initial::{self, Placement};
 use fb_aims::lvc::{LvcSurrogate, Vectors};
 use fb_aims::model::Lvc;
 use fb_aims::run::{self, Counted, Prune, Settings, pool};
+use fb_aims::selection::Selection;
 use fb_aims::spawn::{Direction, Refusal, Spawning};
 use num_complex::Complex64;
 use rand::{RngExt, SeedableRng};
@@ -103,6 +106,8 @@ const SWARM_CAP: usize = 60;
 /// swarm's, and in a sample's far under the samples' spread.
 const SAMPLE_POINTS: usize = 1000;
 const SWARM_POINTS: usize = 16000;
+/// `--epsilon`'s default, #6232's for mode `Crude`.
+const EPSILON: f64 = 1e-3;
 const MODES: [Coupling; 3] = [Coupling::Crude, Coupling::Vector, Coupling::Overlap];
 const UPPER: usize = 1;
 
@@ -285,7 +290,8 @@ fn usage() -> ! {
         "usage: bath grid frozen | adiabatic [--threads n]\n       bath starts\n       \
          bath samples | swarms [--mode crude|vector|overlap] [--threads n]\n       \
          samples also: [--elements centroid|centres] [--cap n,...] [--rule span|state]\n       \
-         [--propagator orthonormal|midpoint] [--samples n] [--prune] [--keep dir]"
+         [--propagator orthonormal|midpoint] [--samples n] [--prune] [--keep dir]\n       \
+         [--selection energy|decoherence [--epsilon e]]"
     );
     exit(2)
 }
@@ -307,6 +313,8 @@ struct Case {
     propagator: Propagator,
     /// Whether dead TBFs are removed, by [`Prune::default`].
     prune: bool,
+    /// The selection, on stream 0: a sample's own is its index's.
+    selection: Option<Selection>,
     /// The runs averaged; a swarm's is one.
     samples: u64,
 }
@@ -349,6 +357,13 @@ impl Case {
         if self.propagator == Propagator::Midpoint {
             out += ", midpoint";
         }
+        match self.selection {
+            Some(Selection::Energy { epsilon, .. }) => out += &format!(", energy {epsilon:e}"),
+            Some(Selection::Decoherence { epsilon, .. }) => {
+                out += &format!(", decoherence {epsilon:e}");
+            }
+            None => {}
+        }
         if self.prune {
             out += ", pruned";
         }
@@ -383,7 +398,7 @@ impl Case {
             },
             substeps: 1,
             refine: None,
-            selection: None,
+            selection: self.selection,
             propagator: self.propagator,
             prune: self.prune.then(Prune::default),
             flip: Default::default(),
@@ -492,6 +507,8 @@ struct Ran {
     /// The TBFs removed and what the norm fell by with them; `None` in a row
     /// that removes none.
     pruned: Option<(usize, f64)>,
+    /// The selections that drew; `None` in a row with no selection.
+    draws: Option<usize>,
     refused: Option<String>,
 }
 
@@ -500,8 +517,9 @@ impl Ran {
     fn text(&self) -> String {
         let [made, near, over] = self.children;
         let pruned = (self.pruned).map_or(String::new(), |(n, p)| format!(" {n} {p:e}"));
+        let draws = self.draws.map_or(String::new(), |n| format!(" {n}"));
         let mut out = format!(
-            "{} {} {made} {near} {over} {:e} {:e} {:e} {} {}{pruned}\n{}\n",
+            "{} {} {made} {near} {over} {:e} {:e} {:e} {} {}{pruned}{draws}\n{}\n",
             self.tbfs,
             u8::from(self.capped),
             self.smallest,
@@ -536,17 +554,27 @@ impl Ran {
             lost,
             evaluations,
             overlaps,
-            ref pruned @ ..,
+            ref last @ ..,
         ] = &record[..]
         else {
             return None;
         };
         let count = |x: &str| x.parse::<usize>().ok();
         let float = |x: &str| x.parse::<f64>().ok();
-        let pruned = match *pruned {
-            [] => None,
-            [n, p] => Some((count(n)?, float(p)?)),
+        let (pruned, draws) = match *last {
+            [] => (None, None),
+            [d] => (None, Some(d)),
+            [n, p] => (Some((n, p)), None),
+            [n, p, d] => (Some((n, p)), Some(d)),
             _ => return None,
+        };
+        let pruned = match pruned {
+            Some((n, p)) => Some((count(n)?, float(p)?)),
+            None => None,
+        };
+        let draws = match draws {
+            Some(d) => Some(count(d)?),
+            None => None,
         };
         let refused = lines.next()?;
         let curve = lines
@@ -572,6 +600,7 @@ impl Ran {
             norm: [float(start)?, float(lost)?],
             calls: [count(evaluations)?, count(overlaps)?],
             pruned,
+            draws,
             refused: (refused != "-").then(|| refused.to_owned()),
         })
     }
@@ -692,6 +721,9 @@ fn compared(cases: &[Case], ran: &[Vec<Ran>], references: &[Vec<Row>; 2]) {
             );
         }
     }
+    if cases.iter().any(|c| c.selection.is_some()) {
+        worth(cases, ran);
+    }
     let caps = cases.iter().any(|c| c.cap != cases[0].cap);
     let pairs: Vec<(usize, usize)> = (0..cases.len())
         .flat_map(|b| (0..b).map(move |a| (a, b)))
@@ -745,9 +777,99 @@ fn compared(cases: &[Case], ran: &[Vec<Ran>], references: &[Vec<Row>; 2]) {
     }
 }
 
+/// The selections' draws, and what each row is worth beside the first ([`paid`])
+/// over the samples that finished in both.
+fn worth(cases: &[Case], ran: &[Vec<Ran>]) {
+    println!(
+        "\n| run | draws, mean | samples that drew | TBFs at the readout | samples | \
+         evaluations | overlaps | S1: variance | product | lower: variance | product |"
+    );
+    println!("|{}", "---|".repeat(11));
+    for (case, runs) in cases.iter().zip(ran).skip(1) {
+        let both: Vec<(&Ran, &Ran)> = (ran[0].iter().zip(runs))
+            .filter(|(a, b)| a.refused.is_none() && b.refused.is_none())
+            .collect();
+        if both.len() < 2 {
+            continue;
+        }
+        let of = |f: fn(&Row) -> f64| {
+            let row = |r: &Ran| (r.calls[0], r.curve.iter().map(f).collect::<Vec<_>>());
+            let (a, b): (Vec<_>, Vec<_>) = both.iter().map(|(a, b)| (row(a), row(b))).unzip();
+            paid(&a, &b)
+        };
+        let (s1, lower) = (of(|r| r.s1), of(|r| r.lower));
+        let draws = || both.iter().filter_map(|(_, b)| b.draws);
+        let overlaps = |k: usize| -> f64 {
+            let of = both.iter().map(|&(a, b)| [a, b][k].calls[1]);
+            of.sum::<usize>() as f64
+        };
+        println!(
+            "| {} | {:.2} | {} | {} | {} | {:.3} | {:.3} | {:.3} | {:.3} ± {:.3} | {:.3} | {:.3} ± {:.3} |",
+            case.name(),
+            draws().sum::<usize>() as f64 / both.len() as f64,
+            draws().filter(|&n| n > 0).count(),
+            range(both.iter().map(|(_, b)| b.tbfs)),
+            both.len(),
+            s1.evaluations,
+            overlaps(1) / overlaps(0),
+            s1.variance,
+            s1.product[0],
+            s1.product[1],
+            lower.variance,
+            lower.product[0],
+            lower.product[1]
+        );
+    }
+}
+
+/// What a lever is worth, `b` beside `a` over the same samples.
+struct Paid {
+    /// `b`'s evaluations over `a`'s.
+    evaluations: f64,
+    /// The samples `b` needs for `a`'s standard error over `a`'s: the ratio of
+    /// the variances over the samples, each summed over the times.
+    variance: f64,
+    /// Their product, under 1 where the lever pays, and its jackknife standard error.
+    product: [f64; 2],
+}
+
+/// [`Paid`] from each row's `(evaluations, curve)` a sample, two samples or more.
+fn paid(a: &[(usize, Vec<f64>)], b: &[(usize, Vec<f64>)]) -> Paid {
+    let ratios = |left: Option<usize>| {
+        let of = |rows: &[(usize, Vec<f64>)]| {
+            let used: Vec<_> = (rows.iter().enumerate())
+                .filter(|(i, _)| Some(*i) != left)
+                .map(|(_, r)| r)
+                .collect();
+            let n = used.len() as f64;
+            let variance: f64 = (0..used[0].1.len())
+                .map(|t| {
+                    let m = used.iter().map(|r| r.1[t]).sum::<f64>() / n;
+                    used.iter().map(|r| (r.1[t] - m).powi(2)).sum::<f64>()
+                })
+                .sum();
+            [used.iter().map(|r| r.0).sum::<usize>() as f64, variance]
+        };
+        let (a, b) = (of(a), of(b));
+        [b[0] / a[0], b[1] / a[1]]
+    };
+    let [evaluations, variance] = ratios(None);
+    let left: Vec<f64> = (0..a.len())
+        .map(|i| ratios(Some(i)).iter().product())
+        .collect();
+    Paid {
+        evaluations,
+        variance,
+        product: [evaluations * variance, jackknife(&left)],
+    }
+}
+
 /// `case`'s run, a sample's its `index`-th.
 fn ran(model: &Lvc, case: &Case, index: u64) -> Ran {
-    let settings = case.settings();
+    let settings = Settings {
+        selection: case.selection.map(|rule| rule.on(index)),
+        ..case.settings()
+    };
     let p = excited();
     let packet = Gaussian::new(p.centre.clone(), p.momentum.clone(), 0.0, p.alpha.clone());
     let mut backend = Counted::new(LvcSurrogate::new(
@@ -777,6 +899,7 @@ fn ran(model: &Lvc, case: &Case, index: u64) -> Ran {
         norm: [0.0; 2],
         calls: [0; 2],
         pruned: None,
+        draws: None,
         refused: None,
     };
     let mut basis = match start {
@@ -826,6 +949,7 @@ fn ran(model: &Lvc, case: &Case, index: u64) -> Ran {
             out.smallest = o.basis.record().smallest_eigenvalue;
             let removed = o.removals.iter().map(|r| r.dropped.len()).sum();
             out.pruned = case.prune.then_some((removed, o.pruned));
+            out.draws = case.selection.map(|_| o.selections.len());
             out.norm[1] = o.projected.iter().fold(0.0, |sum, (_, p)| sum + p.norm);
         }
         Err(e) => {
@@ -992,6 +1116,7 @@ fn each(swarm: Option<(Placement, usize)>) -> Vec<Case> {
         cap: swarm.map_or(SAMPLE_CAP, |_| SWARM_CAP),
         propagator: Propagator::Orthonormal { cut: CUT },
         prune: false,
+        selection: None,
         samples: swarm.map_or(SAMPLES, |_| 1),
     };
     let crude = [true, false].map(|span| case(Coupling::Crude, span));
@@ -1043,6 +1168,9 @@ struct Flags {
     propagator: Option<Propagator>,
     samples: Option<u64>,
     prune: bool,
+    /// The selection, at [`EPSILON`] whatever `epsilon`.
+    selection: Option<Selection>,
+    epsilon: Option<f64>,
     keep: Option<PathBuf>,
 }
 
@@ -1076,9 +1204,31 @@ impl Flags {
                 }
                 ("--propagator", "midpoint") => out.propagator = Some(Propagator::Midpoint),
                 ("--samples", n) => out.samples = Some(n.parse().ok().filter(|&n| n > 0)?),
+                ("--selection", "energy") => {
+                    out.selection = Some(Selection::Energy {
+                        epsilon: EPSILON,
+                        seed: SEED,
+                        stream: 0,
+                    });
+                }
+                ("--selection", "decoherence") => {
+                    out.selection = Some(Selection::Decoherence {
+                        epsilon: EPSILON,
+                        seed: SEED,
+                        stream: 0,
+                    });
+                }
+                ("--epsilon", e) => {
+                    out.epsilon = Some(e.parse().ok().filter(|e: &f64| *e >= 0.0)?);
+                }
                 ("--keep", dir) => out.keep = Some(dir.into()),
                 _ => return None,
             }
+        }
+        if let Some(e) = out.epsilon {
+            let (Selection::Energy { epsilon, .. } | Selection::Decoherence { epsilon, .. }) =
+                out.selection.as_mut()?;
+            *epsilon = e;
         }
         Some(out)
     }
@@ -1091,11 +1241,12 @@ impl Flags {
             || self.propagator.is_some()
             || self.samples.is_some()
             || self.prune
+            || self.selection.is_some()
             || self.keep.is_some()
     }
 
-    /// `cases` as the flags have them, a row for each cap, and after each the
-    /// same one pruned.
+    /// `cases` as the flags have them, a row for each cap, after each the
+    /// same one selected, and after those the same ones pruned.
     fn of(&self, cases: Vec<Case>) -> Vec<Case> {
         (cases.into_iter())
             .filter(|c| self.mode.is_none_or(|m| c.mode == m))
@@ -1112,6 +1263,13 @@ impl Flags {
                     samples: self.samples.unwrap_or(c.samples),
                     ..c
                 })
+            })
+            .flat_map(|c| {
+                let selected = self.selection.map(|_| Case {
+                    selection: self.selection,
+                    ..c
+                });
+                std::iter::once(c).chain(selected)
             })
             .flat_map(|c| {
                 let pruned = Case { prune: true, ..c };
@@ -1177,6 +1335,7 @@ mod tests {
                     cap: SWARM_CAP,
                     propagator: Propagator::Orthonormal { cut: CUT },
                     prune: false,
+                    selection: None,
                     samples: 1,
                 };
                 let settings = Settings {
@@ -1258,6 +1417,31 @@ mod tests {
         near(c.change[1], 2.0 * se);
     }
 
+    /// By hand: half the evaluations at three times the spread are 4.5 times
+    /// the cost; a row beside itself is 1 with no error; and the product's
+    /// jackknife over three samples, whose evaluations' ratio alone moves.
+    #[test]
+    fn a_lever_pays_by_its_product() {
+        let spread = [-0.03, 0.01, 0.02];
+        let row = |calls: [usize; 3], scale: f64| -> Vec<(usize, Vec<f64>)> {
+            let curve = |d: &f64| vec![0.5 + scale * d, 0.6 - scale * d];
+            calls.into_iter().zip(spread.iter().map(curve)).collect()
+        };
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-12, "{a} for {b}");
+        let a = row([10, 10, 10], 1.0);
+        let p = paid(&a, &row([5, 5, 5], 3.0));
+        near(p.evaluations, 0.5);
+        near(p.variance, 9.0);
+        near(p.product[0], 4.5);
+        near(p.product[1], 0.0);
+        let same = paid(&a, &a);
+        assert_eq!(same.product, [1.0, 0.0]);
+        // Left out in turn: 9/20, 10/20 and 11/20.
+        let p = paid(&a, &row([6, 5, 4], 1.0));
+        near(p.product[0], 0.5);
+        near(p.product[1], (2.0 / 3.0 * 2.0 * 0.05_f64.powi(2)).sqrt());
+    }
+
     /// A sample kept is the sample run, to the bit, refused or not, and what the
     /// flags choose is in its file's name.
     #[test]
@@ -1268,10 +1452,12 @@ mod tests {
             lower: 1e-17,
             autocorrelation: Complex64::new(-0.1, 0.7),
         };
-        for (refused, pruned) in [
-            (None, None),
-            (None, Some((2, 1.0 / 3.0))),
-            (Some("two\nlines".to_owned()), None),
+        for (refused, pruned, draws) in [
+            (None, None, None),
+            (None, Some((2, 1.0 / 3.0)), None),
+            (None, None, Some(5)),
+            (None, Some((2, 1.0 / 3.0)), Some(5)),
+            (Some("two\nlines".to_owned()), None, None),
         ] {
             let r = Ran {
                 curve: vec![row],
@@ -1282,6 +1468,7 @@ mod tests {
                 norm: [1.0, 1e-9],
                 calls: [11, 13],
                 pruned,
+                draws,
                 refused,
             };
             let text = r.text();
@@ -1289,6 +1476,7 @@ mod tests {
             assert_eq!(back.text(), text);
             assert_eq!(back.curve[0].s1.to_bits(), row.s1.to_bits());
             assert_eq!(back.pruned, r.pruned);
+            assert_eq!(back.draws, r.draws);
             assert_eq!(back.refused.is_some(), r.refused.is_some());
         }
         let args = "--elements centres --cap 20,40 --prune --propagator midpoint --samples 3";
@@ -1301,5 +1489,20 @@ mod tests {
             assert!(files.contains(&name), "{files:?}");
         }
         assert!(Flags::read(&["--cap", "0"]).is_none());
+
+        let args = "--mode crude --rule span --selection energy --epsilon 1e-5 --prune";
+        let args: Vec<&str> = args.split(' ').collect();
+        let cases = Flags::read(&args).unwrap().of(each(None));
+        let files: Vec<String> = cases.iter().map(|c| c.file(0)).collect();
+        assert_eq!(
+            files,
+            [
+                "crude-span-0.txt",
+                "crude-span-pruned-0.txt",
+                "crude-span-energy1e-5-0.txt",
+                "crude-span-energy1e-5-pruned-0.txt"
+            ]
+        );
+        assert!(Flags::read(&["--epsilon", "1e-5"]).is_none());
     }
 }
