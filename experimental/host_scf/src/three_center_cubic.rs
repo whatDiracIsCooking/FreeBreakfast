@@ -391,7 +391,7 @@ pub(crate) fn monomial_hermite(
 
 /// The Hermite coefficient `t` on axis `k` of `∂^na/∂A^na ∂^nb/∂B^nb` of
 /// `x_A^i x_B^j exp(−xa x_A² − xb x_B²)`, one derivative taken at a time.
-fn derivative(
+pub(crate) fn derivative(
     e: &Expansions<'_>,
     k: usize,
     [xa, xb]: [f64; 2],

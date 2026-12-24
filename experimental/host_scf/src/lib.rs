@@ -26,6 +26,8 @@ pub mod directional;
 pub mod jk;
 pub mod jk_derivative;
 
+pub mod one_electron_second;
+
 pub mod rhf;
 
 pub mod rhf_gradient;
