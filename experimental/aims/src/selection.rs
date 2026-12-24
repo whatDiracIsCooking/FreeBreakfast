@@ -306,6 +306,7 @@ mod tests {
             propagator: Default::default(),
             prune: None,
             flip: Default::default(),
+            field: None,
         }
     }
 

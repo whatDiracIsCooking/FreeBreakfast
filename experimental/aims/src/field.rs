@@ -3,6 +3,8 @@
 
 use std::f64::consts::PI;
 
+use crate::electronic::Point;
+
 /// The pulse's slow factor, between 0 and 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Envelope {
@@ -35,6 +37,11 @@ pub struct Pulse {
 impl Pulse {
     /// `ε(t)`.
     pub fn at(&self, t: f64) -> f64 {
+        self.strength(t) * (self.omega * (t - self.centre) + self.phase).cos()
+    }
+
+    /// The amplitude times the envelope: `ε(t)` with its carrier left out.
+    pub(crate) fn strength(&self, t: f64) -> f64 {
         let t = t - self.centre;
         let envelope = match self.envelope {
             Envelope::Constant => 1.0,
@@ -44,7 +51,7 @@ impl Pulse {
             }
             Envelope::SinSquared { .. } => 0.0,
         };
-        self.amplitude * envelope * (self.omega * t + self.phase).cos()
+        self.amplitude * envelope
     }
 
     /// Refuses, saying why, a number that is not finite or a duration that is
@@ -65,6 +72,28 @@ impl Pulse {
             }
             _ => Ok(()),
         }
+    }
+}
+
+/// The field a basis is under, `ε(t)` times the polarisation, and the basis's time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Light {
+    pub(crate) pulse: Pulse,
+    pub(crate) polarisation: [f64; 3],
+    pub(crate) time: f64,
+}
+
+impl Light {
+    /// The first component the field has and `point` has no dipole along.
+    pub(crate) fn missing(&self, point: &Point) -> Option<usize> {
+        let got = point.dipoles.as_ref().map_or(0, Vec::len);
+        (got..3).find(|&c| self.polarisation[c] != 0.0)
+    }
+
+    /// `μ_IJ` along the polarisation, or `None` without dipoles.
+    pub(crate) fn dipole(&self, point: &Point, i: usize, j: usize) -> Option<f64> {
+        let along = point.dipoles.as_ref()?.iter().zip(self.polarisation);
+        Some(along.map(|(m, p)| p * m[i][j]).sum())
     }
 }
 

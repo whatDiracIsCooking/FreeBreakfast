@@ -112,6 +112,7 @@ fn settings(mode: Coupling, direction: Direction, dt: f64) -> Settings {
         propagator: Default::default(),
         prune: None,
         flip: Default::default(),
+        field: None,
     }
 }
 

@@ -31,6 +31,9 @@ pub struct Want {
     /// Whether the potential coupling between the states is wanted; a backend
     /// that has none returns none.
     pub potential: bool,
+    /// Whether the dipoles are wanted, as a field needs them; a backend that
+    /// has none returns none.
+    pub dipoles: bool,
 }
 
 impl Want {
@@ -88,6 +91,11 @@ pub struct Point {
     /// real, symmetric, of zero diagonal (the energies are apart). It changes
     /// sign with either state's sign.
     pub potential: Option<Vec<Vec<f64>>>,
+    /// `dipoles[c][I][J] = ⟨φ_I|μ_c|φ_J⟩` in e·bohr, one matrix per component of
+    /// the field, if wanted and the backend has them: real, symmetric, the
+    /// states' own dipoles on the diagonal. An element off it changes sign with
+    /// either state's sign.
+    pub dipoles: Option<Vec<Vec<Vec<f64>>>>,
 }
 
 impl Point {
@@ -104,15 +112,19 @@ impl Point {
             .map(|(_, _, d)| d.as_slice())
     }
 
-    /// Each state I multiplied by `signs[I]`: the couplings and the potential
-    /// follow. The overlap, which has another point's states too, does not.
+    /// Each state I multiplied by `signs[I]`: the couplings, the potential
+    /// and the dipoles follow. The overlap, which has another point's states
+    /// too, does not.
     pub(crate) fn sign(&mut self, signs: &[f64]) {
         for (i, j, d) in &mut self.couplings {
             let s = signs[*i] * signs[*j];
             d.iter_mut().for_each(|x| *x *= s);
         }
-        for (row, si) in self.potential.iter_mut().flatten().zip(signs) {
-            row.iter_mut().zip(signs).for_each(|(x, sj)| *x *= si * sj);
+        let matrices = self.dipoles.iter_mut().flatten().chain(&mut self.potential);
+        for matrix in matrices {
+            for (row, si) in matrix.iter_mut().zip(signs) {
+                row.iter_mut().zip(signs).for_each(|(x, sj)| *x *= si * sj);
+            }
         }
     }
 }
@@ -237,6 +249,45 @@ pub trait Electronic {
             }
         }
         made
+    }
+}
+
+/// A backend whose every call asks for the dipoles too: what places a TBF
+/// under a field, before there is a point to tell that there is one.
+pub(crate) struct Lit<'a, E>(pub(crate) &'a mut E);
+
+impl<E: Electronic> Electronic for Lit<'_, E> {
+    type Carried = E::Carried;
+
+    fn evaluate(
+        &mut self,
+        geometry: &[f64],
+        want: &Want,
+        carried: Option<&Self::Carried>,
+    ) -> Result<(Point, Self::Carried), Error> {
+        let want = Want {
+            dipoles: true,
+            ..want.clone()
+        };
+        self.0.evaluate(geometry, &want, carried)
+    }
+
+    fn evaluate_batch(
+        &mut self,
+        requests: &[Request<'_, Self::Carried>],
+    ) -> Vec<Result<(Point, Self::Carried), Error>> {
+        let lit = |r: &Request<'_, E::Carried>| Want {
+            dipoles: true,
+            ..r.want.clone()
+        };
+        let wants: Vec<Want> = requests.iter().map(lit).collect();
+        let asked = requests.iter().zip(&wants);
+        let asked: Vec<_> = asked.map(|(r, want)| Request { want, ..*r }).collect();
+        self.0.evaluate_batch(&asked)
+    }
+
+    fn derivative_coupled(&self, i: usize, j: usize) -> bool {
+        self.0.derivative_coupled(i, j)
     }
 }
 
@@ -434,6 +485,7 @@ impl<M: Diabatic> Electronic for Surrogate<M> {
             couplings,
             overlap,
             potential: None,
+            dipoles: None,
         };
         Ok((point, Eigenvectors(v)))
     }

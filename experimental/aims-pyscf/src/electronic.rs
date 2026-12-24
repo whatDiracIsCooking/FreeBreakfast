@@ -159,6 +159,7 @@ impl Electronic for SaCasscf {
             couplings: made.couplings,
             overlap,
             potential: None,
+            dipoles: None,
         };
         Ok((point, made.converged))
     }

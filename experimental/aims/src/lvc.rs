@@ -17,7 +17,7 @@ use crate::electronic::{
     self, DEGENERATE_GAP, Electronic, Error, Overlaps, Persist, Point, Signs, Want,
 };
 use crate::initial::jacobi;
-use crate::model::Lvc;
+use crate::model::{Lvc, symmetric};
 
 /// The surrogate's carried state: the N × N eigenvectors, row-major with
 /// states as columns, `0[component * N + state]`, with the signs that call drew.
@@ -32,6 +32,8 @@ pub struct LvcSurrogate {
     model: Lvc,
     /// The blocks' diabatic states, each block ascending; one block of all by default.
     blocks: Vec<Vec<usize>>,
+    /// Row-major N × N in the diabatic basis, one per field component.
+    dipole: Option<Vec<Vec<f64>>>,
     rng: Option<ChaCha8Rng>,
 }
 
@@ -41,6 +43,7 @@ impl LvcSurrogate {
         LvcSurrogate {
             blocks: vec![(0..model.states()).collect()],
             model,
+            dipole: None,
             rng: signs.generator(),
         }
     }
@@ -61,6 +64,21 @@ impl LvcSurrogate {
         }
         self.blocks = blocks.to_vec();
         self.blocks.iter_mut().for_each(|b| b.sort_unstable());
+        Ok(self)
+    }
+
+    /// The surrogate with these dipoles, one symmetric N × N matrix per
+    /// component of the field, given as rows in the diabatic basis: the same
+    /// at every r. Refused if there are none, more than three, or one is not
+    /// N × N, symmetric and finite.
+    pub fn with_dipole(mut self, dipole: &[Vec<Vec<f64>>]) -> Result<Self, String> {
+        if !(1..=3).contains(&dipole.len()) {
+            return Err(format!("{} dipole components, not 1 to 3", dipole.len()));
+        }
+        let n = self.model.states();
+        let rows = dipole.iter().enumerate();
+        let matrices = rows.map(|(c, m)| symmetric(&format!("dipole[{c}]"), m, n));
+        self.dipole = Some(matrices.collect::<Result<_, _>>()?);
         Ok(self)
     }
 
@@ -168,16 +186,26 @@ impl Electronic for LvcSurrogate {
             }
             couplings.push((i, j, element(i, j).into_iter().map(|x| x / gap).collect()));
         }
-        let potential = (want.potential && self.blocks.len() > 1).then(|| {
-            let element = |i: usize, j: usize| match self.derivative_coupled(i, j) {
-                true => 0.0,
-                // Of (i, j) and (j, i) one is computed, so that W is symmetric.
-                false => self.bilinear(&v, i.min(j), &w, &v, i.max(j)),
-            };
+        // Of (i, j) and (j, i) one is computed, so that the matrix is symmetric.
+        let between = |m: &[f64], i: usize, j: usize| self.bilinear(&v, i.min(j), m, &v, i.max(j));
+        let square = |element: &dyn Fn(usize, usize) -> f64| -> Vec<Vec<f64>> {
             (0..n)
                 .map(|i| (0..n).map(|j| element(i, j)).collect())
                 .collect()
+        };
+        let potential = (want.potential && self.blocks.len() > 1).then(|| {
+            square(&|i, j| match self.derivative_coupled(i, j) {
+                true => 0.0,
+                false => between(&w, i, j),
+            })
         });
+        let dipoles = match &self.dipole {
+            Some(all) if want.dipoles => {
+                let of = all.iter().map(|m| square(&|i, j| between(m, i, j)));
+                Some(of.collect())
+            }
+            _ => None,
+        };
         let v = Vectors(v);
         let overlap = match (want.overlap, carried) {
             (true, Some(c)) => Some(self.overlap(c, &v)?),
@@ -189,6 +217,7 @@ impl Electronic for LvcSurrogate {
             couplings,
             overlap,
             potential,
+            dipoles,
         };
         Ok((point, v))
     }
@@ -443,6 +472,7 @@ mod tests {
             couplings: couplings.to_vec(),
             overlap: false,
             potential: true,
+            dipoles: false,
         };
         let mut rng = ChaCha8Rng::seed_from_u64(6828);
         let (mut worst, mut largest) = (0.0_f64, 0.0_f64);
@@ -594,5 +624,73 @@ mod tests {
             s.evaluate(&[0.0; D], &overlap, Some(&other)),
             Err(Error::Backend(_))
         ));
+    }
+
+    /// Constant dipoles of three states in two components, at 200 seeded points:
+    /// turned back by the eigenvectors `V M Vᵀ` is the diabatic matrix within
+    /// 1e-14 (rounding of numbers under 1), and `M` exactly symmetric, in one
+    /// block of states and in two. Not wanted, or with none given, none is
+    /// returned. No component, four, a shape and an asymmetry are refused.
+    #[test]
+    fn the_dipoles_are_in_the_eigenstates() {
+        let mu = [
+            vec![
+                vec![0.5, 0.1, -0.7],
+                vec![0.1, -0.2, 0.3],
+                vec![-0.7, 0.3, 0.9],
+            ],
+            vec![
+                vec![0.0, 0.4, 0.0],
+                vec![0.4, 0.0, 0.0],
+                vec![0.0, 0.0, 0.6],
+            ],
+        ];
+        let want = Want {
+            dipoles: true,
+            ..Want::default()
+        };
+        let mut rng = ChaCha8Rng::seed_from_u64(6840);
+        for blocks in [vec![vec![0, 1, 2]], vec![vec![0, 2], vec![1]]] {
+            let bare = LvcSurrogate::new(model(3), Signs::Seeded(6841))
+                .with_blocks(&blocks)
+                .unwrap();
+            let mut s = bare.clone().with_dipole(&mu).unwrap();
+            let mut turned = 0.0_f64;
+            for _ in 0..100 {
+                let r: Vec<f64> = (0..s.model().dim())
+                    .map(|_| rng.random_range(-2.0..2.0))
+                    .collect();
+                let (p, Vectors(v)) = s.evaluate(&r, &want, None).unwrap();
+                let all = p.dipoles.unwrap();
+                assert_eq!(all.len(), 2);
+                for (m, mu) in all.iter().zip(&mu) {
+                    for a in 0..3 {
+                        for b in 0..3 {
+                            assert_eq!(m[a][b].to_bits(), m[b][a].to_bits());
+                            let back: f64 = (0..9)
+                                .map(|k| v[3 * a + k / 3] * m[k / 3][k % 3] * v[3 * b + k % 3])
+                                .sum();
+                            assert!((back - mu[a][b]).abs() <= 1e-14, "{back}");
+                            turned = turned.max((m[a][b] - mu[a][b]).abs());
+                        }
+                    }
+                }
+                let (p, _) = s.evaluate(&r, &Want::default(), None).unwrap();
+                assert_eq!(p.dipoles, None);
+                let (p, _) = bare.clone().evaluate(&r, &want, None).unwrap();
+                assert_eq!(p.dipoles, None);
+            }
+            assert!(turned > 0.1, "{turned}");
+        }
+        let refused = |mu: &[Vec<Vec<f64>>]| {
+            let s = LvcSurrogate::new(model(3), Signs::Off);
+            s.with_dipole(mu).unwrap_err()
+        };
+        assert!(refused(&[]).contains("0 dipole components"));
+        assert!(refused(&vec![mu[0].clone(); 4]).contains("4 dipole components"));
+        assert!(refused(&[vec![vec![1.0]]]).contains("dipole[0] is not 3 by 3"));
+        let mut skew = mu[1].clone();
+        skew[0][1] = 0.5;
+        assert!(refused(&[mu[0].clone(), skew]).contains("dipole[1] is not symmetric"));
     }
 }

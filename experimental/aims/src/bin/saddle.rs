@@ -132,6 +132,7 @@ fn main() {
             propagator: Default::default(),
             prune: None,
             flip: Default::default(),
+            field: None,
         };
         let basis = Basis::new(
             vec![parent.clone()],

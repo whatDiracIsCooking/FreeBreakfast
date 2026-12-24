@@ -610,6 +610,7 @@ impl Case {
             propagator: self.propagator,
             prune: self.prune.then(Prune::default),
             flip: Default::default(),
+            field: None,
         }
     }
 }

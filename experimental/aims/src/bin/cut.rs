@@ -5,6 +5,9 @@
 //!
 //! `cut --model crossing [--threads n]` runs instead the wide cut's two diabats
 //! left undiagonalised, children made by the potential between them ([`crossing`]).
+//!
+//! `cut --field [--threads n]` runs instead the wide cut from its lower state
+//! under a resonant pulse, children made by the field ([`lit`]).
 
 use std::path::Path;
 
@@ -14,6 +17,7 @@ use rayon::prelude::*;
 
 use fb_aims::basis::{Coupling, Elements};
 use fb_aims::electronic::{Eigenvectors, Signs, Surrogate};
+use fb_aims::field::{Envelope, Pulse};
 use fb_aims::gaussian::Gaussian;
 use fb_aims::grid::{Axis, Packet, Snapshot, Wavepacket};
 use fb_aims::lvc::{LvcSurrogate, Vectors};
@@ -124,6 +128,7 @@ fn settings(mode: Coupling, spawning: Spawning, dt: f64, elements: Elements) -> 
         propagator: Default::default(),
         prune: None,
         flip: Default::default(),
+        field: None,
     }
 }
 
@@ -155,8 +160,10 @@ fn main() {
         ["--model", "crossing", "--threads", n] if n.parse::<usize>().is_ok() => {
             crossing(n.parse().unwrap())
         }
+        ["--field"] => lit(0),
+        ["--field", "--threads", n] if n.parse::<usize>().is_ok() => lit(n.parse().unwrap()),
         _ => {
-            eprintln!("usage: cut [--model crossing [--threads N]]");
+            eprintln!("usage: cut [--model crossing | --field [--threads N]]");
             std::process::exit(2);
         }
     }
@@ -267,6 +274,168 @@ fn crossings(model: &Lvc, s: &Settings) -> Ensemble<Vectors> {
             let e = LvcSurrogate::new(model.clone(), Signs::Seeded(SEED + 1 + k as u64));
             let mut e = Counted::new(e.with_blocks(&[vec![0], vec![1]]).expect("two blocks"));
             let basis = alone(&mut e, g, p.state, model.masses(), 2, s).expect("the TBF");
+            let o = run(&mut e, basis, 2, s).expect("the run");
+            (o, e.count)
+        })
+        .unzip();
+    let mean = |state: usize| {
+        let all = outcomes.iter().map(|o| o.populations(2)[state]);
+        all.sum::<f64>() / SAMPLES as f64
+    };
+    Ensemble {
+        evaluations,
+        populations: vec![mean(0), mean(1)],
+        outcomes,
+    }
+}
+
+/// The pulse's length: the packet goes from x = −4 to about −2 in it.
+const PULSE: f64 = 200.0;
+/// The gated `Spawning::potential_threshold` of the field's children.
+const LIT: f64 = 0.02;
+/// The issue's bar beyond three standard errors on the population the pulse
+/// moves, an estimate.
+const LIT_BAR: f64 = 0.03;
+
+/// The wide cut, a unit dipole between its two diabats, from the lower state
+/// under a sin² pulse over t = 0 to [`PULSE`] resonant with the gap at the
+/// packet's centre: the upper adiabatic population once the pulse is over, and
+/// after the crossing at x = 0 too, 50 samples against the grid's. The rows at
+/// the pulse's end at the gated threshold are held to the issue's bar.
+fn lit(threads: usize) {
+    let pool = pool(threads);
+    let centre = f64::hypot(Cut::WIDE.cone.kappa * 4.0, 0.5 * Cut::WIDE.gap());
+    let pulse = Pulse {
+        amplitude: 0.01,
+        envelope: Envelope::SinSquared { duration: PULSE },
+        omega: 2.0 * centre,
+        centre: 0.5 * PULSE,
+        phase: 0.0,
+    };
+    println!(
+        "the wide cut from its lower state, {SAMPLES} samples, seed {SEED}, dt = {DT}; a sin² \
+         pulse of {} a.u. at ω = {:.4}, over t = 0 to {PULSE}",
+        pulse.amplitude, pulse.omega
+    );
+    let mut all = true;
+    let mut row = |label: &str, spawning: Spawning, s: Settings, reference: f64, gated: bool| {
+        let e = pool.install(|| lit_samples(&Settings { spawning, ..s }));
+        let r = summarize(&e);
+        let upper = 1.0 - r.mean;
+        let pass = (upper - reference).abs() <= 3.0 * r.stderr + LIT_BAR;
+        all &= pass || !gated;
+        let evaluations: usize = e.evaluations.iter().map(|c| c.total).sum();
+        println!(
+            "{:<8} {label:<16} {upper:>7.4} {:>8.4} {:>+8.4} {:>8} {evaluations:>12} {:>9.1e}  {}",
+            format!("{:?}", s.mode),
+            r.stderr,
+            upper - reference,
+            format!("{}-{}", r.spawns.0, r.spawns.1),
+            r.norm,
+            match (gated, pass) {
+                (false, _) => "(not gated)",
+                (true, true) => "PASS",
+                (true, false) => "FAIL",
+            }
+        );
+    };
+    let spawning = |threshold, direction| Spawning {
+        potential_threshold: Some(threshold),
+        ..Spawning::new(direction)
+    };
+    let modes = [Coupling::Vector, Coupling::Overlap];
+    let of = |mode, time, elements| Settings {
+        time,
+        field: Some((pulse, [1.0, 0.0, 0.0])),
+        ..settings(mode, Spawning::new(Direction::Momentum), DT, elements)
+    };
+    const HEADER: &str = "mode     threshold          upper  ±stderr   Δ grid   spawns  evaluations   |Δnorm|  verdict";
+
+    let reference = lit_grid(pulse, PULSE);
+    for elements in [Elements::Centroid, Elements::Centres] {
+        println!(
+            "\nt = {PULSE}, {elements:?}: grid upper-state population {reference:.4}\n{HEADER}"
+        );
+        for mode in modes {
+            let s = of(mode, PULSE, elements);
+            for threshold in [LIT / 4.0, LIT, 2.5 * LIT, 5.0 * LIT] {
+                let spawning = spawning(threshold, Direction::Momentum);
+                let gated = threshold == LIT;
+                row(&threshold.to_string(), spawning, s, reference, gated);
+            }
+            let spawning = Spawning {
+                back_propagation: false,
+                ..spawning(LIT, Direction::Momentum)
+            };
+            row(&format!("{LIT}, at the top"), spawning, s, reference, false);
+        }
+    }
+    // The crossing after the pulse, by the cuts' own gated settings.
+    let dark = Pulse {
+        amplitude: 0.0,
+        ..pulse
+    };
+    for (name, pulse) in [("the pulse", pulse), ("no pulse", dark)] {
+        let reference = lit_grid(pulse, TIME);
+        println!("\nt = {TIME}, {QUADRATURE:?}, {name}: grid {reference:.4}\n{HEADER}");
+        for mode in modes {
+            let mut s = of(mode, TIME, QUADRATURE);
+            s.field = s.field.map(|(_, along)| (pulse, along));
+            row(
+                &LIT.to_string(),
+                spawning(LIT, Direction::Coupling),
+                s,
+                reference,
+                false,
+            );
+        }
+    }
+    println!(
+        "\nbar: |Δ grid| <= 3 stderr + {LIT_BAR} at the pulse's end and the threshold {LIT}: {}",
+        if all { "PASS" } else { "FAIL" }
+    );
+}
+
+/// The packet of [`packet`] on the lower state.
+fn lower_packet() -> Packet {
+    Packet {
+        state: LOWER,
+        ..packet()
+    }
+}
+
+/// The unit dipole between the diabats.
+fn dipole() -> Vec<Vec<f64>> {
+    vec![vec![0.0, 1.0], vec![1.0, 0.0]]
+}
+
+/// The grid's upper-state population under `pulse` at `time`.
+fn lit_grid(pulse: Pulse, time: f64) -> f64 {
+    let axis = Axis {
+        min: -16.0,
+        max: 16.0,
+        n: 640,
+    };
+    let mut w = Wavepacket::new(&Cut::WIDE, &[axis], &lower_packet(), 1.0)
+        .and_then(|w| w.with_field(&dipole(), pulse))
+        .expect("the grid's packet");
+    w.run_to(time).expect("the grid's run");
+    let s = w.observe();
+    s.adiabatic[1 - LOWER] / s.norm
+}
+
+/// [`ensemble`]'s samples and seeds from the lower state, over the wide cut as
+/// a linear-vibronic model with the dipole.
+fn lit_samples(s: &Settings) -> Ensemble<Vectors> {
+    let p = lower_packet();
+    let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+    let starts: Vec<Gaussian> = (0..SAMPLES).map(|_| wigner(&mut rng, &p)).collect();
+    let (outcomes, evaluations): (Vec<_>, Vec<_>) = (starts.into_par_iter().enumerate())
+        .map(|(k, g)| {
+            let signs = Signs::Seeded(SEED + 1 + k as u64);
+            let e = LvcSurrogate::new(Lvc::from(Cut::WIDE), signs);
+            let mut e = Counted::new(e.with_dipole(&[dipole()]).expect("the dipole"));
+            let basis = alone(&mut e, g, p.state, &[Cut::WIDE.mass()], 2, s).expect("the TBF");
             let o = run(&mut e, basis, 2, s).expect("the run");
             (o, e.count)
         })

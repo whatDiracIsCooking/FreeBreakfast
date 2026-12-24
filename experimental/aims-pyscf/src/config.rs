@@ -523,6 +523,7 @@ impl Config {
             propagator: self.propagator(),
             prune: None,
             flip: Default::default(),
+            field: None,
         }
     }
 

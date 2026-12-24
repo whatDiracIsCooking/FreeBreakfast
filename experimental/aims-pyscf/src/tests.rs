@@ -1634,6 +1634,7 @@ mod the_aims_binary {
             propagator: Default::default(),
             prune: None,
             flip: Default::default(),
+            field: None,
         };
         let mut finals = vec![];
         let mut dirs = vec![];

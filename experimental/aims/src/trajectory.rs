@@ -10,7 +10,7 @@
 
 use std::fmt;
 
-use crate::electronic::{self, Electronic, Point, Request, Want};
+use crate::electronic::{self, Electronic, Lit, Point, Request, Want};
 use crate::gaussian::{Gaussian, Motion};
 
 /// Below this `|O_JJ|` a step is a root flip: a rotation past `acos 0.1 ≈ 84°`,
@@ -168,6 +168,26 @@ impl<C> Tbf<C> {
         })
     }
 
+    /// A TBF at `gaussian` on `state` that continues this one's convention, its
+    /// dipoles asked for if this one has them.
+    pub(crate) fn followed<E: Electronic<Carried = C>>(
+        &self,
+        electronic: &mut E,
+        gaussian: Gaussian,
+        state: usize,
+        couplings: Vec<(usize, usize)>,
+    ) -> Result<Self, Error> {
+        let (masses, carried, signs) = (&self.masses, &self.carried, &self.signs);
+        if self.point.dipoles.is_some() {
+            let lit = &mut Lit(electronic);
+            Self::continuing(lit, gaussian, state, masses, couplings, carried, signs)
+        } else {
+            Self::continuing(
+                electronic, gaussian, state, masses, couplings, carried, signs,
+            )
+        }
+    }
+
     /// One velocity-Verlet step of `dt` on `E_I`, the phase advanced by the
     /// trapezoid rule on `L = Σ_k P_k²/2m_k − E_I` (`note.md` §4). On an error the
     /// TBF is left as it was.
@@ -203,6 +223,14 @@ impl<C> Tbf<C> {
         self.arrive(electronic, drift, made, dt, flip)
     }
 
+    /// What a step asks at its end on `state`: the dipoles if this point has them.
+    fn want(&self, state: usize, couplings: &[(usize, usize)]) -> Want {
+        Want {
+            dipoles: self.point.dipoles.is_some(),
+            ..want(state, couplings, true)
+        }
+    }
+
     /// The first half of [`Tbf::step`]: the half kick and the drift.
     pub(crate) fn drift(&self, dt: f64) -> Drift {
         let half: Vec<f64> = self
@@ -222,7 +250,7 @@ impl<C> Tbf<C> {
             .collect();
         Drift {
             centre,
-            want: want(self.state, &self.couplings, true),
+            want: self.want(self.state, &self.couplings),
             half,
         }
     }
@@ -259,7 +287,7 @@ impl<C> Tbf<C> {
             let after = |k: usize| relabel(k, pair);
             let of = self.couplings.iter().map(|&(a, b)| (after(a), after(b)));
             let pairs = of.collect::<Vec<_>>();
-            let asked = want(j, &pairs, true);
+            let asked = self.want(j, &pairs);
             let (raw, again) = electronic.evaluate(&centre, &asked, Some(&carried))?;
             let (mut new, fixed) = fix_signs(raw, &signs, None)?;
             // The step's overlap, not that of the point with itself.
@@ -323,7 +351,8 @@ impl<C> Tbf<C> {
 
     /// The current point in the TBF's convention: the energies, the gradient
     /// of its state, `d_IJ` for each stored pair, the potential coupling if
-    /// the backend has one, and as `overlap` the step's
+    /// the backend has one, the dipoles if the basis is under a field, and as
+    /// `overlap` the step's
     /// `U_IJ = ⟨φ_I(R_n)|φ_J(R_{n+1})⟩` (positive diagonal; `None` at a
     /// [`Tbf::new`] point, which has no previous one). Over a step that
     /// followed a flip ([`Flip::Follow`]) its rows are relabelled as the
@@ -390,6 +419,7 @@ fn want(state: usize, couplings: &[(usize, usize)], overlap: bool) -> Want {
         couplings: couplings.to_vec(),
         overlap,
         potential: true,
+        dipoles: false,
     }
 }
 
@@ -790,6 +820,7 @@ pub(crate) mod tests {
             couplings: vec![(1, 2, vec![1.0])],
             overlap: Some(whole.clone()),
             potential: None,
+            dipoles: None,
         };
         let signs = [1.0, -1.0, -1.0];
         let (point, next) = fix_signs(point, &signs, Some((0, 1))).unwrap();
@@ -806,6 +837,7 @@ pub(crate) mod tests {
             couplings: vec![],
             overlap: Some(lost),
             potential: None,
+            dipoles: None,
         };
         let e = fix_signs(point, &signs, Some((0, 1))).unwrap_err();
         assert!(matches!(e, Error::RootFlip { state: 2, .. }), "{e}");

@@ -361,6 +361,7 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
             propagator: Propagator::Orthonormal { cut: CUT },
             prune: None,
             flip: self.flip,
+            field: None,
         }
     }
 

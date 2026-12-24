@@ -22,6 +22,7 @@ use num_complex::Complex64;
 
 use crate::crude::{self, Expansion};
 use crate::electronic::{self, Electronic, Overlaps, Point, Request, Want};
+use crate::field::{Light, Pulse};
 use crate::gaussian::Pair;
 use crate::initial::jacobi;
 use crate::quadrature::{self, Nodes};
@@ -140,8 +141,11 @@ pub enum Error {
     /// [`ILL_CONDITIONED`].
     IllConditioned { smallest: f64 },
     /// Mode [`Coupling::Crude`] over a backend with a potential coupling
-    /// ([`Point::potential`]), whose first-order element is not derived.
+    /// ([`Point::potential`]) or under a field, whose first-order element is
+    /// not derived.
     CrudePotential,
+    /// The field has this component, and the backend returned no dipole along it.
+    NoDipole { component: usize },
 }
 
 impl fmt::Display for Error {
@@ -162,7 +166,11 @@ impl fmt::Display for Error {
             }
             Error::CrudePotential => write!(
                 f,
-                "mode Crude has no element for a potential coupling between states"
+                "mode Crude has no element for a potential coupling between states or a field"
+            ),
+            Error::NoDipole { component } => write!(
+                f,
+                "a field along component {component}, of which the backend returned no dipole"
             ),
         }
     }
@@ -322,7 +330,8 @@ pub struct Matrices {
     /// `S_ij = δ_{I_i I_j} ⟨χ_i|χ_j⟩`; in mode [`Coupling::Crude`]
     /// `O_{I_i I_j}` for the `δ`, and `Ṡ`'s and `H`'s are [`crude::Elements`]'.
     pub s: Matrix,
-    /// `H_ij` by the basis's [`Elements`] and [`Coupling`].
+    /// `H_ij` by the basis's [`Elements`] and [`Coupling`], a field's part at
+    /// this end's time.
     pub h: Matrix,
     /// `Ṡ_ij = δ_{I_i I_j} ⟨χ_i|∂_t χ_j⟩`.
     pub sdot: Matrix,
@@ -371,7 +380,8 @@ pub struct Record {
 /// call's start and the overlap's reference), the signs that map that
 /// point's states onto the bra's convention, and the element's input
 /// there in that convention: the energy of a same-state pair; of another
-/// its `d_IJ`, empty if it needs none, and its `W_IJ`, if the backend has one.
+/// its `d_IJ`, empty if it needs none, and its `W_IJ`, if the backend has one;
+/// of every pair its `μ_IJ` along a field, if there is one.
 #[derive(Clone, Debug)]
 pub(crate) struct Centroid<C> {
     pub(crate) geometry: Vec<f64>,
@@ -379,6 +389,7 @@ pub(crate) struct Centroid<C> {
     pub(crate) signs: Vec<f64>,
     pub(crate) value: Vec<f64>,
     pub(crate) potential: Option<f64>,
+    pub(crate) dipole: Option<f64>,
 }
 
 /// The centroids' histories, keyed by the pair `(i, j)`, `i < j`.
@@ -429,6 +440,9 @@ pub(crate) struct Pieces<C> {
     /// The elements of `H` of the potential coupling, `⟨χ_i|W_IJ|χ_j⟩`
     /// between states and zero elsewhere, if the backend has one.
     pub(crate) potential: Option<Matrix>,
+    /// `⟨χ_i|μ_IJ|χ_j⟩` along the field, on every pair, if there is a field:
+    /// `H` takes `−ε(t)` times it, at the amplitude step's own times.
+    pub(crate) dipole: Option<Matrix>,
 }
 
 /// `τ̄_IJ` over a step of `dt` from its sign-fixed state overlap `U` by
@@ -586,6 +600,7 @@ pub struct Basis<C> {
     /// Mode `Crude`'s common curvature ([`Basis::with_curvature`]), D × D.
     pub(crate) curvature: Option<Vec<f64>>,
     pub(crate) flip: Flip,
+    pub(crate) light: Option<Light>,
 }
 
 impl<C: Clone> Basis<C> {
@@ -621,6 +636,7 @@ impl<C: Clone> Basis<C> {
             coupled: None,
             curvature: None,
             flip: Flip::Refuse,
+            light: None,
         }
     }
 
@@ -731,6 +747,45 @@ impl<C: Clone> Basis<C> {
         }
         self.propagator = propagator;
         self
+    }
+
+    /// The basis under the field `ε(t)` of `pulse` along `polarisation`, one
+    /// number per component of the backend's dipoles, from t = 0: `H` gains
+    /// `−Σ_c μ^c_IJ ε_c(t)` on every pair, same-state ones too, and the
+    /// amplitude step takes `ε` at each of its substeps' midpoints. The TBFs
+    /// were placed asking for their dipoles ([`electronic::Lit`]).
+    ///
+    /// # Panics
+    ///
+    /// If a number of the pulse or the polarisation is not finite, or the
+    /// pulse's duration not positive.
+    pub(crate) fn with_field(mut self, (pulse, polarisation): (Pulse, [f64; 3])) -> Self {
+        if let Err(e) = pulse.check() {
+            panic!("{e}");
+        }
+        assert!(
+            polarisation.iter().all(|x| x.is_finite()),
+            "a polarisation of {polarisation:?}"
+        );
+        self.light = Some(Light {
+            pulse,
+            polarisation,
+            time: 0.0,
+        });
+        self.forget();
+        self
+    }
+
+    /// The field, if there is one.
+    pub(crate) fn field(&self) -> Option<(Pulse, [f64; 3])> {
+        self.light.map(|l| (l.pulse, l.polarisation))
+    }
+
+    /// The next step starts at `time`, for the field alone.
+    pub(crate) fn stand(&mut self, time: f64) {
+        if let Some(l) = &mut self.light {
+            l.time = time;
+        }
     }
 
     /// How a step advances the amplitudes.
@@ -1055,22 +1110,38 @@ impl<C: Clone> Basis<C> {
             }
             tau
         });
-        let (start_m, end_m) = (
+        let (mut start_m, mut end_m) = (
             assemble(&start, &from, before.as_deref(), node_tau),
             assemble(&end, &to, tau.as_deref(), node_tau),
         );
+        let drive = self
+            .light
+            .map(|l| Drive::new(&l, [&start, &end], dt, self.substeps));
+        let drive = drive.as_ref();
         let c = &self.amplitudes;
         let (c, projected) = match self.propagator {
             Propagator::Midpoint => {
                 let (m0, m1) = (generator(&start_m), generator(&end_m));
-                let c = exponentials(&m0, &m1, dt, self.substeps, c.clone());
+                let drive = drive.map(|d| {
+                    d.with([
+                        solve(&start_m.s, d.0[0].clone()),
+                        solve(&end_m.s, d.0[1].clone()),
+                    ])
+                });
+                let c = exponentials(&m0, &m1, dt, self.substeps, c.clone(), drive.as_ref());
                 (c, Projection::default())
             }
             Propagator::Orthonormal { cut } => {
-                orthonormal(&start_m, &end_m, cut, dt, self.substeps, c)
+                orthonormal(&start_m, &end_m, cut, dt, self.substeps, c, drive)
             }
         };
         self.amplitudes = c;
+        if let (Some(l), Some(Drive([d0, d1], _))) = (&mut self.light, drive) {
+            for (m, d, t) in [(&mut start_m, d0, l.time), (&mut end_m, d1, l.time + dt)] {
+                m.h = add(&m.h, d, -l.pulse.at(t));
+            }
+            l.time += dt;
+        }
         self.record.largest_coupling = self
             .record
             .largest_coupling
@@ -1165,7 +1236,10 @@ impl<C: Clone> Basis<C> {
         }
         pieces(
             &self.tbfs,
-            (self.mode, self.elements, self.screen, self.flip),
+            (
+                (self.mode, self.elements, self.screen, self.flip),
+                self.light.as_ref(),
+            ),
             electronic,
             previous,
             history,
@@ -1182,7 +1256,8 @@ impl<C: Clone> Basis<C> {
         electronic: &mut E,
         end: End,
     ) -> Result<Pieces<C>, Error> {
-        if self.tbfs.iter().any(|t| t.point().potential.is_some()) {
+        let potential = self.tbfs.iter().any(|t| t.point().potential.is_some());
+        if potential || self.light.is_some() {
             return Err(Error::CrudePotential);
         }
         let n = self.tbfs.len();
@@ -1245,6 +1320,7 @@ impl<C: Clone> Basis<C> {
             centroids: Centroids::new(),
             screened,
             potential: None,
+            dipole: None,
         })
     }
 
@@ -1273,24 +1349,57 @@ fn generator(m: &Matrices) -> Matrix {
     solve(&m.s, rhs)
 }
 
+/// A field over one amplitude step: its elements of the generator at the
+/// step's two ends, and `ε` at each substep's midpoint.
+#[derive(Clone, Debug)]
+struct Drive([Matrix; 2], Vec<f64>);
+
+impl Drive {
+    /// Over the step of `dt` from `light`'s time in `substeps`, its elements
+    /// the dipole's, in no generator yet.
+    fn new<C>(light: &Light, ends: [&Pieces<C>; 2], dt: f64, substeps: usize) -> Self {
+        let dipole = |p: &Pieces<C>| {
+            p.dipole
+                .clone()
+                .expect("the dipole's elements, under a field")
+        };
+        let at = |j| light.time + (j as f64 + 0.5) / substeps as f64 * dt;
+        let strengths = (0..substeps).map(|j| light.pulse.at(at(j))).collect();
+        Drive(ends.map(dipole), strengths)
+    }
+
+    /// The same field with these elements.
+    fn with(&self, ends: [Matrix; 2]) -> Self {
+        Drive(ends, self.1.clone())
+    }
+}
+
 /// `c` through the exponentials of `substeps` midpoints of the generator
-/// interpolated linearly from `m0` to `m1` over `dt`.
+/// interpolated linearly from `m0` to `m1` over `dt`. Under a field `drive`
+/// the generator has `−ε` times its elements, interpolated likewise, with `ε`
+/// at the midpoint itself.
 fn exponentials(
     m0: &Matrix,
     m1: &Matrix,
     dt: f64,
     substeps: usize,
     mut c: Vec<Complex64>,
+    drive: Option<&Drive>,
 ) -> Vec<Complex64> {
     let n = substeps as f64;
     let h = dt / n;
     for j in 0..substeps {
         let s = (j as f64 + 0.5) / n;
-        let a = m0.combine(
+        let mut a = m0.combine(
             Complex64::new(0.0, -(h * (1.0 - s))),
             m1,
             Complex64::new(0.0, -(h * s)),
         );
+        if let Some(Drive([d0, d1], strengths)) = drive {
+            let e = Complex64::new(0.0, h * strengths[j]);
+            let field = d0.combine(e * (1.0 - s), d1, e * s);
+            a = add(&a, &field, 1.0);
+        }
         c = expm(&a).apply(&c);
     }
     c
@@ -1318,14 +1427,16 @@ impl Frame {
     /// `X (H − (i/2)(Ṡ − Ṡ†)) X`, `X` the inverse root: Hermitian, the
     /// generator in these coordinates carried along by [`orthonormal`]'s `T`.
     fn generator(&self, m: &Matrices) -> Matrix {
-        let one = Complex64::new(1.0, 0.0);
         let half = Complex64::new(0.0, -0.5);
         let turning = m.sdot.combine(half, &m.sdot.adjoint(), -half);
-        let g = self
-            .inverse
-            .mul(&m.h.combine(one, &turning, one))
-            .mul(&self.inverse);
-        g.combine(0.5 * one, &g.adjoint(), 0.5 * one)
+        self.within(&add(&m.h, &turning, 1.0))
+    }
+
+    /// `X h X` of a Hermitian `h`, its Hermitian part.
+    fn within(&self, h: &Matrix) -> Matrix {
+        let half = Complex64::new(0.5, 0.0);
+        let g = self.inverse.mul(h).mul(&self.inverse);
+        g.combine(half, &g.adjoint(), half)
     }
 }
 
@@ -1351,6 +1462,7 @@ fn orthonormal(
     dt: f64,
     substeps: usize,
     c: &[Complex64],
+    drive: Option<&Drive>,
 ) -> (Vec<Complex64>, Projection) {
     let norm = |v: &[Complex64]| v.iter().map(|x| x.norm_sqr()).sum::<f64>();
     let half = Complex64::new(0.5, 0.0);
@@ -1378,15 +1490,22 @@ fn orthonormal(
 
     let mut g0 = f0.generator(start);
     let g1 = back.mul(&f1.generator(end)).mul(&t);
+    let mut drive = drive.map(|d| {
+        let end = back.mul(&f1.within(&d.0[1])).mul(&t);
+        d.with([f0.within(&d.0[0]), end])
+    });
     if rank < f0.rank {
         let kept = back.mul(&t);
         g0 = kept.mul(&g0).mul(&kept);
+        if let Some(Drive([d0, _], _)) = &mut drive {
+            *d0 = kept.mul(d0).mul(&kept);
+        }
         let whole = b;
         b = kept.apply(&whole);
         let dropped: Vec<_> = whole.iter().zip(&b).map(|(x, y)| x - y).collect();
         lost += norm(&dropped);
     }
-    let b = exponentials(&g0, &g1, dt, substeps, b);
+    let b = exponentials(&g0, &g1, dt, substeps, b, drive.as_ref());
     let projected = Projection {
         directions: c.len() - rank,
         norm: lost,
@@ -1405,7 +1524,9 @@ impl Step {
     /// `(Δt/12)(M_{n+1} − 2M_n + M_{n−1})`, which no substep reduces (the
     /// interpolant is linear); an error `δc` moves `c†Sc` by at
     /// most `2 ‖S‖ ‖c‖ ‖δc‖`, each norm bounded by the 1-norm. `c2` is `Σ|c_i|²`
-    /// before the step. Pass no `previous` across a change of the basis.
+    /// before the step. Pass no `previous` across a change of the basis. A
+    /// field counts at the steps' ends, so a carrier the steps do not resolve
+    /// is not bounded.
     pub fn drift_bound(&self, previous: Option<&Matrix>, c2: f64, dt: f64) -> (f64, Matrix) {
         let (m0, m1) = (generator(&self.start), generator(&self.end));
         let one = Complex64::new(1.0, 0.0);
@@ -1428,8 +1549,8 @@ fn crude_elsewhere() -> ! {
 }
 
 /// The step-independent parts of `S`, `H` and `Ṡ` at the TBFs' current
-/// points, by `(mode, elements, screen, flip)`; under quadrature, `previous` is
-/// the step's start, whose node paths the end continues.
+/// points, by `((mode, elements, screen, flip), light)`; under quadrature,
+/// `previous` is the step's start, whose node paths the end continues.
 ///
 /// Under the centroid each evaluated pair's call starts from its centroid's
 /// history (`history`, its last point) or, for a pair with none, from its
@@ -1445,7 +1566,7 @@ fn crude_elsewhere() -> ! {
 /// from its two TBFs' own points ([`centres_coupling`]).
 fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
     tbfs: &[Tbf<C>],
-    (mode, elements, screen, flip): (Coupling, Elements, f64, Flip),
+    ((mode, elements, screen, flip), light): ((Coupling, Elements, f64, Flip), Option<&Light>),
     electronic: &mut E,
     previous: Option<&Pieces<C>>,
     history: &Centroids<C>,
@@ -1453,7 +1574,7 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
     end: End,
 ) -> Result<Pieces<C>, Error> {
     if let Elements::Quadrature(n) = elements {
-        return quadrature_pieces(tbfs, (mode, flip), n, electronic, previous, dt);
+        return quadrature_pieces(tbfs, (mode, flip, light), n, electronic, previous, dt);
     }
     let n = tbfs.len();
     let m = tbfs[0].masses();
@@ -1468,24 +1589,26 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
     let mut screened = 0;
     let centres = elements == Elements::Centres;
     let mut potential = no_potential(tbfs);
+    let mut dipole = no_dipole(tbfs, light)?;
     let derivative = |electronic: &E, i: usize, j: usize| {
         i != j && mode == Coupling::Vector && electronic.derivative_coupled(i, j)
     };
+    let coupled = potential.is_some() || light.is_some();
     let mut calls = Vec::with_capacity(n * (n + 1) / 2);
     for i in 0..n {
         for j in i..n {
             let (ti, tj) = (&tbfs[i], &tbfs[j]);
             let (si, sj) = (ti.state(), tj.state());
             let d = derivative(electronic, si, sj);
-            let asks = !centres && i != j && (si == sj || d || potential.is_some());
+            let asks = !centres && i != j && (si == sj || d || coupled);
             let pair = Pair::new(ti.gaussian(), tj.gaussian());
             let skip = asks && pair.overlap().norm() < screen;
             screened += usize::from(skip);
             calls.push(if asks && !skip {
                 let want = if si == sj {
-                    Want::default()
+                    energy_want(light)
                 } else {
-                    pair_want((si, sj), d)
+                    pair_want((si, sj), d, light)
                 };
                 Call::at(pair.centroid(), want, history.get(&(i, j)), ti, flip)
             } else {
@@ -1512,16 +1635,20 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
             let orders: &[(usize, usize)] = if i == j { &[(i, i)] } else { &[(i, j), (j, i)] };
             if si == sj {
                 // §5: on the diagonal the centroid is the TBF's own centre.
-                let energy = match call {
-                    Call::None if i == j => ti.potential(),
-                    Call::None => 0.5 * (ti.potential() + tj.potential()),
+                let (energy, mu) = match call {
+                    Call::None if i == j => (ti.potential(), centres_dipole(light, ti, tj)),
+                    Call::None => (
+                        0.5 * (ti.potential() + tj.potential()),
+                        centres_dipole(light, ti, tj),
+                    ),
                     Call::Kept(here) => {
                         centroids.insert((i, j), here.clone());
-                        here.value[0]
+                        (here.value[0], here.dipole)
                     }
                     Call::Evaluate { centroid, from, .. } => {
                         let (point, carried) = made.next().expect(ANSWERED)?;
                         let energy = point.energies[si];
+                        let mu = light.and_then(|l| l.dipole(&point, si, si));
                         centroids.insert(
                             (i, j),
                             Centroid {
@@ -1530,9 +1657,10 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
                                 signs: from.signs.to_vec(),
                                 value: vec![energy],
                                 potential: None,
+                                dipole: mu,
                             },
                         );
-                        energy
+                        (energy, mu)
                     }
                 };
                 for &(a, b) in orders {
@@ -1541,6 +1669,7 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
                     same[(a, b)] = pair.kinetic(m) + energy * pair.overlap();
                     sdot[(a, b)] = pair.time_derivative(&tbfs[b].motion());
                 }
+                place(&mut dipole, (i, j), mu, s[(i, j)]);
                 continue;
             }
             let at = match call {
@@ -1552,12 +1681,12 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
                     from,
                 } => {
                     let made = made.next().expect(ANSWERED)?;
-                    let at = signed_centroid((si, sj), from, centroid, &want, made);
+                    let at = signed_centroid((si, sj), from, centroid, (&want, light), made);
                     Some(at.map_err(|e| e.at((i, j)))?)
                 }
             };
-            // `d_IJ`, empty where the pair takes none, and `W_IJ`.
-            let (d, w) = match at {
+            // `d_IJ`, empty where the pair takes none, `W_IJ` and `μ_IJ`.
+            let (d, w, mu) = match at {
                 None => (
                     if centres && derivative(electronic, si, sj) {
                         centres_coupling(ti, tj)
@@ -1565,21 +1694,17 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
                         vec![]
                     },
                     centres_potential(ti, tj),
+                    centres_dipole(light, ti, tj),
                 ),
                 Some(at) => {
-                    let of = (at.value.clone(), at.potential);
+                    let of = (at.value.clone(), at.potential, at.dipole);
                     centroids.insert((i, j), at);
                     of
                 }
             };
-            if let Some(h) = potential.as_mut() {
-                let w = w.expect("the backend returned the wanted potential");
-                hermitian(
-                    h,
-                    (i, j),
-                    w * Pair::new(ti.gaussian(), tj.gaussian()).overlap(),
-                );
-            }
+            let overlap = Pair::new(ti.gaussian(), tj.gaussian()).overlap();
+            place(&mut potential, (i, j), w, overlap);
+            place(&mut dipole, (i, j), mu, overlap);
             match mode {
                 Coupling::Vector if d.is_empty() => {}
                 Coupling::Vector => {
@@ -1618,6 +1743,7 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
         centroids,
         screened,
         potential,
+        dipole,
     })
 }
 
@@ -1744,34 +1870,35 @@ impl<'a, C> Call<'a, C> {
 }
 
 /// What a pair on states I and J takes at its centroid, by its own evaluation,
-/// which carries `from`'s `Carried`: `d_IJ`, if `derivative`, and `W_IJ`, if
-/// the backend has one; as [`signed_centroid`].
+/// which carries `from`'s `Carried`: `d_IJ`, if `derivative`, `W_IJ`, if the
+/// backend has one, and `μ_IJ` along `light`; as [`signed_centroid`].
 fn centroid_coupling<C, E: Electronic<Carried = C>>(
     pair: (usize, usize),
     from: Reference<'_, C>,
     centroid: &[f64],
-    derivative: bool,
+    (derivative, light): (bool, Option<&Light>),
     electronic: &mut E,
 ) -> Result<Centroid<C>, CentroidError> {
-    let want = pair_want(pair, derivative);
+    let want = pair_want(pair, derivative, light);
     let made = electronic
         .evaluate(centroid, &want, Some(from.carried))
         .map_err(CentroidError::Electronic)?;
-    signed_centroid(pair, from, centroid.to_vec(), &want, made)
+    signed_centroid(pair, from, centroid.to_vec(), (&want, light), made)
 }
 
 /// The centroid of a pair on states I and J from its evaluation `made` for
-/// `want` ([`pair_want`]) against `from`'s `Carried`: `d_IJ(R_c)` and
-/// `W_IJ(R_c)` in the bra's convention (`note.md` §6), with the centroid's
-/// `Carried` and signs. The centroid's state K is `s_K sign(O_KK)` times the
-/// backend's, `s` `from`'s signs; states I and J must overlap `from`'s by its
-/// threshold. Under [`Flip::Follow`] a state that went whole into another
-/// between the two points is the other here, `O_KL` for `O_KK`.
+/// `want` ([`pair_want`]) against `from`'s `Carried`: `d_IJ(R_c)`,
+/// `W_IJ(R_c)` and `μ_IJ(R_c)` along `light` in the bra's convention
+/// (`note.md` §6), with the centroid's `Carried` and signs. The centroid's
+/// state K is `s_K sign(O_KK)` times the backend's, `s` `from`'s signs; states
+/// I and J must overlap `from`'s by its threshold. Under [`Flip::Follow`] a
+/// state that went whole into another between the two points is the other
+/// here, `O_KL` for `O_KK`.
 fn signed_centroid<C>(
     (i, j): (usize, usize),
     from: Reference<'_, C>,
     geometry: Vec<f64>,
-    want: &Want,
+    (want, light): (&Want, Option<&Light>),
     (mut point, carried): (Point, C),
 ) -> Result<Centroid<C>, CentroidError> {
     let o = point
@@ -1809,18 +1936,29 @@ fn signed_centroid<C>(
         carried,
         signs,
         value,
+        dipole: light.and_then(|l| l.dipole(&point, i, j)),
         potential: point.potential.map(|w| w[i][j]),
     })
 }
 
 /// What a pair on states I ≠ J asks at a point: `d_IJ` if `derivative`, the
-/// potential if the backend has one, and the overlap that fixes its signs.
-fn pair_want(pair: (usize, usize), derivative: bool) -> Want {
+/// potential if the backend has one, the dipoles under a field, and the
+/// overlap that fixes its signs.
+fn pair_want(pair: (usize, usize), derivative: bool, light: Option<&Light>) -> Want {
     Want {
         gradients: vec![],
         couplings: if derivative { vec![pair] } else { vec![] },
         overlap: true,
         potential: true,
+        dipoles: light.is_some(),
+    }
+}
+
+/// What a pair on one state asks: its energy, and its dipole under a field.
+fn energy_want(light: Option<&Light>) -> Want {
+    Want {
+        dipoles: light.is_some(),
+        ..Want::default()
     }
 }
 
@@ -1829,6 +1967,28 @@ fn pair_want(pair: (usize, usize), derivative: bool) -> Want {
 fn no_potential<C>(tbfs: &[Tbf<C>]) -> Option<Matrix> {
     let has = tbfs.iter().any(|t| t.point().potential.is_some());
     has.then(|| Matrix::zeros(tbfs.len()))
+}
+
+/// The dipole's elements before any is taken, none without a field; refused
+/// if a TBF's point has no dipole along the field.
+fn no_dipole<C>(tbfs: &[Tbf<C>], light: Option<&Light>) -> Result<Option<Matrix>, Error> {
+    let Some(light) = light else { return Ok(None) };
+    match tbfs.iter().find_map(|t| light.missing(t.point())) {
+        Some(component) => Err(Error::NoDipole { component }),
+        None => Ok(Some(Matrix::zeros(tbfs.len()))),
+    }
+}
+
+/// The pair's zeroth-order element of `h`, if there is one: `value`, which
+/// the backend was asked for, times the pair's `overlap`.
+fn place(h: &mut Option<Matrix>, key: (usize, usize), value: Option<f64>, overlap: Complex64) {
+    if let Some(h) = h {
+        hermitian(
+            h,
+            key,
+            value.expect("the backend returned what was wanted") * overlap,
+        );
+    }
 }
 
 /// `h_ij = element` and `h_ji` its conjugate.
@@ -1845,8 +2005,16 @@ fn centres_potential<C>(bra: &Tbf<C>, ket: &Tbf<C>) -> Option<f64> {
     Some(0.5 * (a? + b?))
 }
 
+/// [`centres_potential`] of the dipole along `light`, if there is one; of a
+/// TBF with itself its own.
+fn centres_dipole<C>(light: Option<&Light>, bra: &Tbf<C>, ket: &Tbf<C>) -> Option<f64> {
+    let (i, j) = (bra.state(), ket.state());
+    let [a, b] = [bra, ket].map(|t| light?.dipole(t.point(), i, j));
+    Some(0.5 * (a? + b?))
+}
+
 /// Nodes evaluated in the bra's convention: each node's point re-signed
-/// (its couplings and potential by `σ_I σ_J`), its carried state and its signs `σ`.
+/// (its couplings, potential and dipoles by `σ_I σ_J`), its carried state and its signs `σ`.
 struct Evaluated<C> {
     points: Vec<Point>,
     /// Whether every node's sign was fixed; if not, only the energies stand.
@@ -1933,7 +2101,7 @@ fn integrate(
 /// [`pieces`] under [`Elements::Quadrature`] with at least `n` nodes a coordinate.
 fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
     tbfs: &[Tbf<C>],
-    (mode, flip): (Coupling, Flip),
+    (mode, flip, light): (Coupling, Flip, Option<&Light>),
     n: usize,
     electronic: &mut E,
     previous: Option<&Pieces<C>>,
@@ -1963,6 +2131,7 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
     };
     let mut largest_coupling = 0.0_f64;
     let mut potential = no_potential(tbfs);
+    let mut dipole = no_dipole(tbfs, light)?;
 
     // Each TBF's own density: its potential and its averaged coupling.
     for (i, t) in tbfs.iter().enumerate() {
@@ -1982,6 +2151,7 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
             },
             overlap: true,
             potential: false,
+            dipoles: light.is_some(),
         };
         let key = (i, i);
         // Mode `Vector` fixes every node's sign from the TBF afresh; mode
@@ -1993,6 +2163,8 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
         };
         let evaluated = evaluate_nodes(electronic, t, &nodes, &want, continued)?;
         let energy = integrate(&nodes.weights, &evaluated.points, |p| p.energies[st].into());
+        let mu = |p: &Point| light?.dipole(p, st, st);
+        node_element(&mut dipole, key, &nodes, &evaluated.points, mu);
         if evaluated.signed {
             for &j in &others {
                 quad.averaged[i][j] = match mode {
@@ -2045,22 +2217,20 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
             };
             let key = (i, j);
             if si == sj {
+                let want = energy_want(light);
+                let mut at = |r: &[f64]| Ok(electronic.evaluate(r, &want, None)?.0);
+                let mu = |p: &Point| light?.dipole(p, si, si);
                 let energy = match &nodes {
-                    Some(nodes) => nodes
-                        .points
-                        .iter()
-                        .zip(&nodes.weights)
-                        .map(|(r, w)| {
-                            Ok(w * electronic.evaluate(r, &Want::default(), None)?.0.energies[si])
-                        })
-                        .sum::<Result<Complex64, electronic::Error>>()?,
+                    Some(nodes) => {
+                        let points = nodes.points.iter().map(|r| at(r));
+                        let points = points.collect::<Result<Vec<Point>, electronic::Error>>()?;
+                        node_element(&mut dipole, key, nodes, &points, mu);
+                        integrate(&nodes.weights, &points, |p| p.energies[si].into())
+                    }
                     None => {
-                        let centroid = Pair::new(gi, gj).centroid();
-                        overlap
-                            * electronic
-                                .evaluate(&centroid, &Want::default(), None)?
-                                .0
-                                .energies[si]
+                        let point = at(&Pair::new(gi, gj).centroid())?;
+                        place(&mut dipole, key, mu(&point), overlap);
+                        overlap * point.energies[si]
                     }
                 };
                 for (a, b, e) in [(i, j, energy), (j, i, energy.conj())] {
@@ -2073,15 +2243,22 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
             }
             let derivative = mode == Coupling::Vector && electronic.derivative_coupled(si, sj);
             let mut by_nodes = false;
-            let mut potential_done = false;
+            let mut elements_done = false;
+            // The potential's element and the dipole's, over signed nodes.
+            let mut elements = |nodes: &Nodes, points: &[Point]| {
+                let w = |p: &Point| Some(p.potential.as_ref()?[si][sj]);
+                node_element(&mut potential, key, nodes, points, w);
+                let mu = |p: &Point| light?.dipole(p, si, sj);
+                node_element(&mut dipole, key, nodes, points, mu);
+            };
             if let Some(nodes) = &nodes {
                 match mode {
                     Coupling::Vector => {
-                        let want = pair_want((si, sj), derivative);
+                        let want = pair_want((si, sj), derivative, light);
                         let evaluated = evaluate_nodes(electronic, ti, nodes, &want, None)?;
                         by_nodes = evaluated.signed;
                         if evaluated.signed {
-                            node_potential(&mut potential, key, (si, sj), nodes, &evaluated);
+                            elements(nodes, &evaluated.points);
                         }
                         if evaluated.signed && derivative {
                             // −Σ_k (1/m_k) ⟨χ_i| d_k ∂_k + ½∂_k d_k |χ_j⟩, the
@@ -2116,13 +2293,13 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
                     }
                     Coupling::Crude => crude_elsewhere(),
                     Coupling::Overlap => {
-                        let want = pair_want((si, sj), false);
+                        let want = pair_want((si, sj), false, light);
                         let evaluated =
                             evaluate_nodes(electronic, ti, nodes, &want, previous_path(&key))?;
                         quad.unsigned += usize::from(!evaluated.signed);
                         if evaluated.signed {
-                            node_potential(&mut potential, key, (si, sj), nodes, &evaluated);
-                            potential_done = true;
+                            elements(nodes, &evaluated.points);
+                            elements_done = true;
                             if let Some(u) = &evaluated.steps {
                                 quad.tau
                                     .insert(key, u.iter().map(|u| npi(u, si, sj, dt)).collect());
@@ -2138,18 +2315,16 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
             if by_nodes {
                 continue;
             }
-            // No node: the centroid's `d_IJ` and `W_IJ`.
+            // No node: the centroid's `d_IJ`, `W_IJ` and `μ_IJ`.
             let mut d = vec![];
-            if derivative || (potential.is_some() && !potential_done) {
+            let wanted = potential.is_some() || light.is_some();
+            if derivative || (wanted && !elements_done) {
                 let (from, centroid) = (Reference::bra(ti, flip), Pair::new(gi, gj).centroid());
-                let made = centroid_coupling((si, sj), from, &centroid, derivative, electronic)
+                let asked = (derivative, light);
+                let made = centroid_coupling((si, sj), from, &centroid, asked, electronic)
                     .map_err(|e| e.at(key))?;
-                if let Some(h) = potential.as_mut() {
-                    let w = made
-                        .potential
-                        .expect("the backend returned the wanted potential");
-                    hermitian(h, key, w * overlap);
-                }
+                place(&mut potential, key, made.potential, overlap);
+                place(&mut dipole, key, made.dipole, overlap);
                 d = made.value;
             }
             match mode {
@@ -2189,29 +2364,35 @@ fn quadrature_pieces<C: Clone, E: Electronic<Carried = C>>(
         centroids: Centroids::new(),
         screened: 0,
         potential,
+        dipole,
     })
 }
 
-/// The pair's element of the potential, if there is one: `Σ_k W_k W_IJ(r_k)`
-/// over its nodes, all signed.
-fn node_potential<C>(
-    potential: &mut Option<Matrix>,
+/// The pair's element of `h`, if there is one: `Σ_k W_k f(r_k)` over its
+/// nodes, all signed, of what the backend was asked for.
+fn node_element(
+    h: &mut Option<Matrix>,
     key: (usize, usize),
-    (si, sj): (usize, usize),
     nodes: &Nodes,
-    evaluated: &Evaluated<C>,
+    points: &[Point],
+    f: impl Fn(&Point) -> Option<f64>,
 ) {
-    if let Some(h) = potential {
-        let element = integrate(&nodes.weights, &evaluated.points, |p| {
-            let w = p.potential.as_ref();
-            w.expect("the backend returned the wanted potential")[si][sj].into()
+    if let Some(h) = h {
+        let element = integrate(&nodes.weights, points, |p| {
+            f(p).expect("the backend returned what was wanted").into()
         });
         hermitian(h, key, element);
     }
 }
 
+/// `a + x b`.
+fn add(a: &Matrix, b: &Matrix, x: f64) -> Matrix {
+    a.combine(Complex64::new(1.0, 0.0), b, Complex64::new(x, 0.0))
+}
+
 /// One end's matrices, the TBFs on `states` there; in mode `Overlap` (`tau`
-/// given) the derivative coupling is the step's. The potential's elements join `H` last.
+/// given) the derivative coupling is the step's. The potential's elements join
+/// `H` last; a field's, which are in time, not here ([`Drive`]).
 fn assemble<C>(
     p: &Pieces<C>,
     states: &[usize],
@@ -2250,8 +2431,7 @@ fn assemble<C>(
         }
     }
     if let Some(potential) = &p.potential {
-        let one = Complex64::new(1.0, 0.0);
-        h = h.combine(one, potential, one);
+        h = add(&h, potential, 1.0);
     }
     // INVARIANT: each element below the diagonal is built from its mirror's
     // inputs (the same pair, `d_JI = −d_IJ`, the conjugate node sum), so
@@ -2457,7 +2637,8 @@ fn smallest_eigenvalue(s: &Matrix) -> f64 {
 pub(crate) mod tests {
     use super::*;
     use crate::checkpoint;
-    use crate::electronic::{Eigenvectors, Persist, Signs, Surrogate};
+    use crate::electronic::{Eigenvectors, Lit, Persist, Signs, Surrogate};
+    use crate::field::Envelope;
     use crate::gaussian::Gaussian;
     use crate::lvc::{LvcSurrogate, Vectors};
     use crate::model::{Cut, Diabatic, Lvc};
@@ -3264,7 +3445,7 @@ pub(crate) mod tests {
             let mut start = self.at(0.0);
             for k in 1..=steps {
                 let end = self.at(k as f64 * dt);
-                let (next, projected) = orthonormal(&start, &end, cut, dt, 1, &c);
+                let (next, projected) = orthonormal(&start, &end, cut, dt, 1, &c, None);
                 c = next;
                 let sc = end.s.apply(&c);
                 let norm = c.iter().zip(&sc).map(|(a, b)| (a.conj() * b).re).sum();
@@ -3593,7 +3774,7 @@ pub(crate) mod tests {
             .unwrap();
             let tbfs = [a, b];
             let mut at = |elements| {
-                let modes = (Coupling::Vector, elements, 0.0, Flip::Refuse);
+                let modes = ((Coupling::Vector, elements, 0.0, Flip::Refuse), None);
                 let none = HashMap::new();
                 pieces(
                     &tbfs,
@@ -3696,14 +3877,12 @@ pub(crate) mod tests {
             _ => vec![(state, 1 - state)],
         };
         let stored: Vec<_> = (0..3).map(inside).collect();
-        let first = Tbf::new(s, draw(0), 0, &masses, stored[0].clone()).unwrap();
-        let (carried, signs) = (first.carried().clone(), first.signs().to_vec());
+        let first = Tbf::new(&mut Lit(s), draw(0), 0, &masses, stored[0].clone()).unwrap();
         let one = vec![Complex64::new(1.0, 0.0)];
-        let mut basis = Basis::new(vec![first], one, mode).with_elements(elements);
+        let mut basis = Basis::new(vec![first.clone()], one, mode).with_elements(elements);
         for i in 1..count {
             let (g, state) = (draw(i), i % 3);
-            let pairs = stored[state].clone();
-            let t = Tbf::continuing(s, g, state, &masses, pairs, &carried, &signs).unwrap();
+            let t = first.followed(s, g, state, stored[state].clone()).unwrap();
             basis.add(t);
         }
         basis
@@ -3940,5 +4119,281 @@ pub(crate) mod tests {
                 );
             }
         }
+    }
+
+    fn pulse(amplitude: f64, envelope: Envelope, omega: f64) -> Pulse {
+        Pulse {
+            amplitude,
+            envelope,
+            omega,
+            centre: 0.0,
+            phase: 0.0,
+        }
+    }
+
+    /// Two flat surfaces `gap` apart with dipoles `mu`, one block each if
+    /// `apart`, and one Gaussian on each, the lower one's amplitude 1, under
+    /// `field`.
+    fn flat(
+        gap: f64,
+        mu: &[Vec<Vec<f64>>],
+        apart: bool,
+        (mode, elements): (Coupling, Elements),
+        field: (Pulse, [f64; 3]),
+    ) -> (LvcSurrogate, Basis<Vectors>) {
+        let none = vec![vec![0.0; 2]; 2];
+        let w0 = [vec![0.1, 0.0], vec![0.0, 0.1 + gap]];
+        let model = Lvc::new(vec![1800.0], &[vec![0.0]], &w0, &[none]).unwrap();
+        let blocks = if apart {
+            vec![vec![0], vec![1]]
+        } else {
+            vec![vec![0, 1]]
+        };
+        let mut s = LvcSurrogate::new(model, Signs::Seeded(6840))
+            .with_blocks(&blocks)
+            .and_then(|s| s.with_dipole(mu))
+            .unwrap();
+        let pairs = |i: usize| match mode {
+            Coupling::Vector if !apart => vec![(i, 1 - i)],
+            _ => vec![],
+        };
+        let g = gaussian(0.2, 15.0);
+        let a = Tbf::new(&mut Lit(&mut s), g.clone(), 0, &[1800.0], pairs(0)).unwrap();
+        let b = a.followed(&mut s, g, 1, pairs(1)).unwrap();
+        let mut basis = Basis::new(vec![a], vec![Complex64::new(1.0, 0.0)], mode)
+            .with_elements(elements)
+            .with_field(field);
+        basis.add(b);
+        (s, basis)
+    }
+
+    /// #6840's closed form: two flat surfaces Δ apart under a constant field, a
+    /// TBF on each at one centre. The two Gaussians stay one, so state 1 holds
+    /// Rabi's `4V²/Ω² sin²(Ωt/2)`, `Ω² = Δ'² + 4V²`, with `V` the transition
+    /// dipole's part (component 0) and `Δ'` the gap the states' own dipoles
+    /// (component 1) leave: 0.002 of Δ = 0.003. Bar 1e-8, over one cycle.
+    ///
+    /// The error is the amplitude step's: the element between the two turns by
+    /// `Δ dt` a step, which its line across the step misses by `(Δ dt)²/12`,
+    /// `V t` times over a run, 4e-9 at the 20000 steps here.
+    #[test]
+    fn a_constant_field_on_flat_surfaces_is_rabis_formula() {
+        let mu = [
+            vec![vec![0.0, 0.8], vec![0.8, 0.0]],
+            vec![vec![0.5, 0.0], vec![0.0, 1.5]],
+        ];
+        let field = (pulse(1e-3, Envelope::Constant, 0.0), [0.75, 1.0, 0.0]);
+        let (gap, v): (f64, f64) = (0.002, 6e-4);
+        let rabi = gap.hypot(2.0 * v);
+        let steps = 20_000;
+        let dt = std::f64::consts::TAU / rabi / steps as f64;
+        for (mode, elements, propagator) in [
+            (Coupling::Vector, Elements::Centroid, Propagator::Midpoint),
+            (Coupling::Overlap, Elements::Centres, Propagator::Midpoint),
+            (
+                Coupling::Overlap,
+                Elements::Centroid,
+                Propagator::Orthonormal { cut: 1e-8 },
+            ),
+        ] {
+            let (mut s, basis) = flat(gap + 0.001, &mu, false, (mode, elements), field);
+            let mut basis = basis.with_propagator(propagator);
+            let (mut worst, mut top) = (0.0_f64, 0.0_f64);
+            for n in 1..=steps {
+                basis.step(&mut s, dt).unwrap();
+                let exact = (2.0 * v / rabi * (0.5 * rabi * n as f64 * dt).sin()).powi(2);
+                let p = basis.populations(2);
+                worst = worst
+                    .max((p[1] - exact).abs())
+                    .max((p[0] + exact - 1.0).abs());
+                top = top.max(p[1]);
+            }
+            println!("{mode:?} {elements:?} {propagator:?}: {worst:e} off, up to {top:.4}");
+            assert!(top > 0.2, "{top}");
+            assert!(worst <= 1e-8, "{mode:?} {elements:?}: {worst:e}");
+        }
+    }
+
+    /// On two degenerate flat surfaces the generators at all times commute, so
+    /// state 1 holds `sin²(μ Σ_j h ε(t_j))` over the substeps' midpoints `t_j`,
+    /// to rounding (1e-12), whatever the step: here 20 a.u. of a carrier whose
+    /// period is 31, in 1 and in 4 substeps, stopped a quarter into the pulse.
+    /// The two are apart, and a field read at a step's ends or its middle alone
+    /// is neither; each `Elements`, mode and propagator.
+    #[test]
+    fn each_substep_reads_the_field_at_its_own_midpoint() {
+        let mu = [vec![vec![0.3, 0.8], vec![0.8, 0.3]]];
+        let light = Pulse {
+            centre: 400.0,
+            ..pulse(0.01, Envelope::SinSquared { duration: 800.0 }, 0.2)
+        };
+        let dt = 20.0;
+        let area = |substeps: usize| -> f64 {
+            let h = dt / substeps as f64;
+            let at = |j| h * light.at((j as f64 + 0.5) * h);
+            0.8 * (0..11 * substeps).map(at).sum::<f64>()
+        };
+        let apart = (area(1).sin().powi(2) - area(4).sin().powi(2)).abs();
+        assert!(apart > 1e-3, "{apart:e}");
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            for elements in [
+                Elements::Centroid,
+                Elements::Centres,
+                Elements::Quadrature(3),
+            ] {
+                for propagator in [Propagator::Midpoint, Propagator::Orthonormal { cut: 1e-8 }] {
+                    for substeps in [1, 4] {
+                        let of = (mode, elements);
+                        let (mut s, basis) = flat(0.0, &mu, true, of, (light, [1.0, 0.0, 0.0]));
+                        let mut basis = basis.with_substeps(substeps).with_propagator(propagator);
+                        for _ in 0..11 {
+                            basis.step(&mut s, dt).unwrap();
+                        }
+                        let (got, exact) = (basis.populations(2)[1], area(substeps).sin().powi(2));
+                        let error = (got - exact).abs();
+                        assert!(
+                            error <= 1e-12,
+                            "{of:?} {propagator:?} {substeps}: {error:e}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// What a field adds to `H`: `−ε(t) S^χ_ij Σ_c μ^c_IJ e_c`, `μ` at the
+    /// centroid or the mean of the two centres (which a screened centroid
+    /// falls back to), on every pair and the diagonal, at both ends' own times.
+    /// Five TBFs over three states of two blocks whose dipoles turn with r, 40
+    /// seeded bases; and under quadrature at one momentum, with blocks of one
+    /// state, whose dipole is constant. Within 1e-14 of the element's terms:
+    /// `H` is up to 0.3 there, its difference taken. `H` stays Hermitian, and
+    /// no pair asks for more evaluations but one of two states that made none.
+    #[test]
+    fn the_fields_elements_are_the_dipoles() {
+        let mu = [
+            vec![
+                vec![0.5, 0.1, -0.7],
+                vec![0.1, -0.2, 0.3],
+                vec![-0.7, 0.3, 0.9],
+            ],
+            vec![
+                vec![0.1, 0.4, 0.2],
+                vec![0.4, -0.6, 0.3],
+                vec![0.2, 0.3, 0.6],
+            ],
+        ];
+        let along = [0.6, -0.8, 0.0];
+        let light = Pulse {
+            phase: 0.4,
+            ..pulse(0.05, Envelope::Constant, 0.3)
+        };
+        let mut rng = ChaCha8Rng::seed_from_u64(6842);
+        let mut worst = 0.0_f64;
+        let mut turned = 0.0_f64;
+        for trial in 0..40 {
+            let mode = [Coupling::Vector, Coupling::Overlap][trial % 2];
+            let (elements, screen, blocks) = [
+                (Elements::Centroid, 0.0, vec![vec![0, 1], vec![2]]),
+                (Elements::Centres, 0.0, vec![vec![0, 1], vec![2]]),
+                (Elements::Centroid, 2.0, vec![vec![0, 1], vec![2]]),
+                (
+                    Elements::Quadrature(3),
+                    0.0,
+                    vec![vec![0], vec![1], vec![2]],
+                ),
+            ][trial / 2 % 4]
+                .clone();
+            let node = matches!(elements, Elements::Quadrature(_));
+            let model = diabats(&mut rng, 0.004)
+                .with_blocks(&blocks)
+                .and_then(|s| s.with_dipole(&mu))
+                .unwrap();
+            let mut s = Counted::new(model);
+            let dark = drawn(&mut s, &mut rng, (5, node), (mode, elements)).with_screen(screen);
+            let mut lit = dark.clone().with_field((light, along));
+            lit.stand(7.0);
+            let mut dark = dark;
+            let before = lit.tbfs().to_vec();
+            let mut other = s.clone();
+            let with = lit.step(&mut s, 2.0).unwrap();
+            let without = dark.step(&mut other, 2.0).unwrap();
+            assert_eq!(
+                s.count, other.count,
+                "the potential's calls are the field's"
+            );
+            for (tbfs, h, h0, t) in [
+                (&before[..], &with.start.h, &without.start.h, 7.0),
+                (lit.tbfs(), &with.end.h, &without.end.h, 9.0),
+            ] {
+                assert!(h.hermiticity() <= 1e-14 * h.max_abs());
+                // `μ_IJ(r)` in TBF 0's convention, which all follow.
+                let mut dipole = |i: usize, j: usize, r: &[f64]| {
+                    let want = Want {
+                        overlap: true,
+                        dipoles: true,
+                        ..Want::default()
+                    };
+                    let (mut p, _) = s.evaluate(r, &want, Some(tbfs[0].carried())).unwrap();
+                    let o = p.overlap.take().unwrap();
+                    let sign = |k: usize| tbfs[0].signs()[k] * o[k][k].signum();
+                    p.sign(&[sign(0), sign(1), sign(2)]);
+                    let of = p.dipoles.unwrap();
+                    turned = turned.max((of[0][0][0] - mu[0][0][0]).abs());
+                    along[0] * of[0][i][j] + along[1] * of[1][i][j]
+                };
+                for (a, ta) in tbfs.iter().enumerate() {
+                    for (b, tb) in tbfs.iter().enumerate() {
+                        let (i, j) = (ta.state(), tb.state());
+                        let pair = Pair::new(ta.gaussian(), tb.gaussian());
+                        let m = if elements == Elements::Centroid && screen == 0.0 {
+                            dipole(i, j, &pair.centroid())
+                        } else {
+                            let at = |t: &Tbf<Vectors>| t.gaussian().centre.clone();
+                            0.5 * (dipole(i, j, &at(ta)) + dipole(i, j, &at(tb)))
+                        };
+                        let exact = -light.at(t) * m * pair.overlap();
+                        let error = (h[(a, b)] - h0[(a, b)] - exact).norm();
+                        worst = worst.max(error);
+                    }
+                }
+            }
+        }
+        println!("{worst:e}; the dipoles turn by up to {turned}");
+        assert!(turned > 1e-3, "{turned:e}");
+        assert!(worst <= 1e-14, "{worst:e}");
+    }
+
+    /// A field along a component the backend has no dipole of is refused by
+    /// name, with none at all too; mode `Crude` refuses any; a pulse of no
+    /// duration panics.
+    #[test]
+    fn a_field_needs_its_dipoles() {
+        let mu = [vec![vec![0.0, 1.0], vec![1.0, 0.0]]];
+        let light = pulse(0.01, Envelope::Constant, 0.0);
+        let modes = (Coupling::Overlap, Elements::Centroid);
+        let (mut s, basis) = flat(0.01, &mu, false, modes, (light, [1.0, 0.0, 1.0]));
+        let refused = basis.clone().step(&mut s, 1.0).unwrap_err();
+        assert_eq!(refused, Error::NoDipole { component: 2 });
+        assert!(refused.to_string().contains("component 2"), "{refused}");
+        let mut bare = Surrogate::new(Cut::WIDE, Signs::Off);
+        let along = [0.0, 1.0, 0.0];
+        for (mode, error) in [
+            (Coupling::Overlap, Error::NoDipole { component: 1 }),
+            (Coupling::Crude, Error::CrudePotential),
+        ] {
+            let pairs = crate::run::couplings(0, 2, mode);
+            let lit = &mut Lit(&mut bare);
+            let t = Tbf::new(lit, gaussian(0.2, 1.0), 0, &[2000.0], pairs).unwrap();
+            let one = vec![Complex64::new(1.0, 0.0)];
+            let mut basis = Basis::new(vec![t], one, mode).with_field((light, along));
+            assert_eq!(basis.step_overlapping(&mut bare, 1.0).unwrap_err(), error);
+        }
+        let none = Pulse {
+            envelope: Envelope::SinSquared { duration: 0.0 },
+            ..light
+        };
+        let made = std::panic::catch_unwind(|| basis.with_field((none, along)));
+        assert!(made.is_err());
     }
 }
