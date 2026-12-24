@@ -45,7 +45,7 @@ use crate::common;
 use common::fd::direction;
 use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::qd::share::{
-    Columns, Evaluation, columns, lambda, mixture_at, share_at, theta_direction,
+    Columns, Evaluation, columns, in_base_chart, lambda, mixture_at, share_at, theta_direction,
 };
 
 /// The bar, of the compared arrays' largest element: the same terms in
@@ -222,7 +222,7 @@ fn the_mixtures_theta_rows_are_the_shares_difference_along_v() {
     let groups = mixture_at(&p, &rho, &lambdas, &coordinates);
     println!("the mixture's plan: {:.1} s", start.elapsed().as_secs_f64());
 
-    for (k, (c_dot, _)) in vs.iter().enumerate() {
+    for (k, (c_dot, theta)) in vs.iter().enumerate() {
         // S at ±h, ±2h, ±4h along v.
         let moves: Vec<Evaluation> = [1.0, -1.0, 2.0, -2.0, 4.0, -4.0]
             .iter()
@@ -230,9 +230,23 @@ fn the_mixtures_theta_rows_are_the_shares_difference_along_v() {
                 rho: rho.clone(),
                 kappa: vec![0.0; m * m],
                 c_dot: c_dot.iter().map(|v| s * H * v).collect(),
-                columns: Some(x.clone()),
+                columns: Some(in_base_chart(&x, theta, s * H, n3)),
             })
             .collect();
+        if let Some(held) = &moves[0].columns {
+            let d = |a: &[f64], b: &[f64]| {
+                a.iter()
+                    .zip(b)
+                    .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
+            };
+            println!(
+                "diag v {k}: shift at h: theta {:.3e} (of {:.3e}), ci {:.3e} (of {:.3e})",
+                d(&held.theta, &x.theta),
+                largest(&x.theta),
+                d(&held.ci, &x.ci),
+                largest(&x.ci)
+            );
+        }
         let start = Instant::now();
         let got = share_at(&p, &moves);
         println!(

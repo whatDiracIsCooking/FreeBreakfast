@@ -689,6 +689,69 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
     }
 }
 
+/// x held in the base point's chart at the move t v of a pure root
+/// rotation, v's Θ `v_theta` (a value a pair r < s, row order, as x's):
+/// the columns whose share at the turned roots is the derivative in
+/// E(e^{sX + tV}), `df_cubic::mixture`'s, rather than at coefficients
+/// held at the moved roots.
+///
+/// Over the roots and their complement X = [[A, −Zᵀ], [Z, 0]], A_sr = Θ_sr
+/// and Z e_r = z_r (a column's CI rows), and V = [[B, 0], [0, 0]], B_sr =
+/// v's Θ_sr. BCH gives ∂_s e^{sX + tV} at s = 0 as X′ e^{tV}, X′ = X + (t /
+/// 2) [V, X] + O(t²). The share reads held coefficients at c(t) = e^{tV} c
+/// ([`super::point::turned`]) as e^{tV} X e^{−tV} (V leaves the complement
+/// alone), so it is handed e^{−tV} X′ e^{tV} = X − (t / 2) [V, X], with
+/// [V, X] = [[BA − AB, −BZᵀ], [−ZB, 0]]: A − (t / 2)(BA − AB) and z_r +
+/// (t / 2) Σ_s B_sr z_s. The orbital rows are kept: κ and the roots'
+/// rotations commute. The O(t²) rest is even in t, which a central
+/// stencil cancels.
+pub fn in_base_chart(x: &Columns, v_theta: &[f64], t: f64, n3: usize) -> Columns {
+    let pairs = v_theta.len();
+    let r = (1..)
+        .find(|r| r * (r - 1) / 2 == pairs)
+        .expect("a pair count");
+    let rows = x.ci.len() / n3;
+    let dim = rows / r;
+    let square = |theta: &[f64]| {
+        let mut m = vec![vec![0.0; r]; r];
+        let mut k = 0;
+        for low in 0..r {
+            for high in low + 1..r {
+                m[high][low] = theta[k];
+                m[low][high] = -theta[k];
+                k += 1;
+            }
+        }
+        m
+    };
+    let b = square(v_theta);
+    let mut out = x.clone();
+    for col in 0..n3 {
+        let a = square(&x.theta[col * pairs..(col + 1) * pairs]);
+        let mut k = 0;
+        for low in 0..r {
+            for high in low + 1..r {
+                let (i, j) = (high, low);
+                let ba: f64 = (0..r).map(|l| b[i][l] * a[l][j]).sum();
+                let ab: f64 = (0..r).map(|l| a[i][l] * b[l][j]).sum();
+                out.theta[col * pairs + k] = a[i][j] - 0.5 * t * (ba - ab);
+                k += 1;
+            }
+        }
+        let z = &x.ci[col * rows..(col + 1) * rows];
+        let into = &mut out.ci[col * rows..(col + 1) * rows];
+        for root in 0..r {
+            for other in 0..r {
+                let scale = 0.5 * t * b[other][root];
+                for e in 0..dim {
+                    into[root * dim + e] += scale * z[other * dim + e];
+                }
+            }
+        }
+    }
+    out
+}
+
 /// E_ρ's groups k = 2, 1 and 0 summed, `(3 n_atom)³` at `(x n3 + y) n3 +
 /// z`, by `df_cubic::mixture` at the point (t = 0) and `rho`, at each of
 /// `lambdas` (every coordinate's column in x's layout, [`Columns`]'), over

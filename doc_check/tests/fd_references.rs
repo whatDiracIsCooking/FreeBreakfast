@@ -681,6 +681,13 @@ const EXEMPT: &[(&str, &str, &str)] = &[
          exact; a parameter difference at one point, nothing displaced (#4869)",
     ),
     (
+        "mcscf/gpu/tests/device/nevpt2_cubic_qd_equal_share_device.rs",
+        "the_mixtures_theta_rows_are_the_shares_difference_along_v",
+        "E_ρ's share at the equal-weight point at roots turned by ±h v and ±2h v, the \
+         columns held in the base chart: a parameter difference at one geometry, nothing \
+         displaced, the slow tier's (#5994)",
+    ),
+    (
         "mcscf/gpu/tests/device/nevpt2_qd_tangent_uniform_device.rs",
         "the_uniform_tangent_is_the_central_difference",
         "the uniform QD builders at x ± s v on a seeded CAS(4,4) point, four calls in \
