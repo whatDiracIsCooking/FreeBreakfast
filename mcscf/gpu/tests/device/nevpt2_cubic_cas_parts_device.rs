@@ -18,6 +18,16 @@
 //! own frame less the global form at the same evaluations, within twice
 //! the sum of both arrays' bars.
 //!
+//! **The whole sum** (eq. koo3 with eq. frame): the k = 3 array, `cas`,
+//! `z_terms`, `multiplier_z` at λ̃^C = λ^C + `frame_multipliers` at
+//! κ_oo^C + ½ κ_nr^C, and `cas_parts::rows` (eq. wsh's W^A from b^A's
+//! E_cas and Z shares, `b_shares_<scheme>.npy`, and the operator's
+//! orbital rows at λ^C, X_N the Lagrangian's),
+//! λ^C the committed (Z, z)^C (`responses_zx_<scheme>.npy`), against
+//! the whole path's: `third_<scheme>.npy`'s e_cas, orbital and ci rows
+//! plus `multiplier_<scheme>.npy`'s g_cas share, within twice the sum of
+//! the arrays' bars, the k = 3 array's contracted.
+//!
 //! Slow: `nevpt2_cubic_third_nr_device`'s fast case is the harness's.
 
 #![allow(
@@ -50,10 +60,11 @@ use common::pass::upload;
 use common::reference_point::{self, GAUGE};
 use common::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
+use super::nevpt2_cubic_multiplier_device::read;
 use super::nevpt2_cubic_multiplier_gcas_device::download_part;
 use super::nevpt2_cubic_multiplier_z_device as multiplier_z;
 use super::nevpt2_cubic_straight_device::{TRIPLES, directions};
-use super::nevpt2_cubic_third_device::{THIRD_NR, THIRD_NR_OWN, rows};
+use super::nevpt2_cubic_third_device::{THIRD, THIRD_NR, THIRD_NR_OWN, rows};
 
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];
@@ -458,6 +469,139 @@ fn the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc() {
                 miss <= bar,
                 "{contraction:?} {triple:?}: the frame term {frame:e} against own − global \
                  {want:e}, off {miss:e}, past {bar:e}"
+            );
+        }
+    }
+}
+
+/// κ's stack split into (κ_nr, κ_oo) at `pairs`, `n_mo²` a coordinate.
+fn split(kappa: &[f64], pairs: &Pairs, m: usize) -> (Vec<f64>, Vec<f64>) {
+    let (mut nr, mut oo) = (kappa.to_vec(), kappa.to_vec());
+    for (e, (n, o)) in nr.iter_mut().zip(oo.iter_mut()).enumerate() {
+        let (pp, q) = (e % (m * m) % m, e % (m * m) / m);
+        match pp != q && pairs.position(pp.max(q), pp.min(q)).is_some() {
+            true => *o = 0.0,
+            false => *n = 0.0,
+        }
+    }
+    (nr, oo)
+}
+
+/// The whole sum (the module's doc), SC and PC.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+#[allow(clippy::too_many_lines, reason = "the parts, then each triple's sum")]
+fn the_whole_koo3_sum_is_the_whole_paths_sc_and_pc() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    for (contraction, tag) in [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")] {
+        let start = std::time::Instant::now();
+        let p = Point::build(contraction);
+        let w = &p.water;
+        let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
+        let pairs = Pairs::new(m, nc, a).expect("the pairs");
+        let (n, count, dim) = (p.coordinates(), pairs.count(), p.root.len());
+        let size = count + dim;
+        let sets = (
+            StringSet::new(a, w.electrons.0).expect("the α strings"),
+            StringSet::new(a, w.electrons.1).expect("the β strings"),
+        );
+        let (nr, oo) = split(&p.tangents.kappa, &pairs, m);
+        let turn = |kappa: &[f64]| {
+            cas_parts::frame_multipliers(
+                &pairs,
+                (m, nc, a),
+                kappa,
+                &p.multipliers.z_o,
+                (&p.root, (&sets.0, &sets.1)),
+            )
+        };
+        let (_, zx) = read(&format!("responses_zx_{tag}.npy"));
+        let lambda = &zx[..n * size];
+        let half: Vec<f64> = (oo.iter().zip(&nr)).map(|(o, r)| o + 0.5 * r).collect();
+        let tilde: Vec<f64> = (lambda.iter().zip(turn(&half)))
+            .map(|(l, t)| l + t)
+            .collect();
+
+        let groups = probe_at(&p);
+        let at_lambda = multiplier_z::probe_at(&p, lambda);
+        let at_tilde = multiplier_z::probe_at(&p, &tilde);
+        println!(
+            "{contraction:?}: the point and the probes, {:.1} s",
+            start.elapsed().as_secs_f64()
+        );
+
+        // W^A's covectors: b^A's E_cas and Z shares, the operator's rows at λ^A.
+        let (shape, shares) = read(&format!("b_shares_{tag}.npy"));
+        let n_param = shape[1];
+        assert_eq!(shape, [3, n_param, n], "b_shares_{tag}.npy's shape");
+        let mut shares_cas_z = vec![0.0; n * count];
+        let mut gamma = vec![0.0; n * count];
+        for c in 0..n {
+            for q in 0..m {
+                for pp in q + 1..m {
+                    if let Some(at) = pairs.position(pp, q) {
+                        shares_cas_z[c * count + at] =
+                            shares[(n_param + at) * n + c] + shares[(2 * n_param + at) * n + c];
+                        gamma[c * count + at] = at_lambda.hats[c][pp + m * q];
+                    }
+                }
+            }
+        }
+        let koo = cas_parts::rows(
+            &pairs,
+            m,
+            &p.multipliers.x,
+            (&nr, &oo),
+            (&shares_cas_z, &gamma),
+        );
+
+        let n3 = n.pow(3);
+        let mut k3 = vec![0.0; 5 * n3];
+        fb_io::npy::read_npy_c_into(
+            &nevpt2_cubic::path(&format!("k3_relaxed_{tag}.npy")),
+            &[5, n, n, n],
+            &mut k3,
+        )
+        .expect("the skeleton set's k3_relaxed");
+        let third = rows(&THIRD, contraction);
+        let (_, multiplier) = read(&format!("multiplier_{tag}.npy"));
+        let dirs = directions(&p);
+        for (row, triple) in TRIPLES.iter().enumerate() {
+            let d = triple.map(|k| &dirs[k][..]);
+            let abs = d.map(|v| v.iter().map(|x| x.abs()).collect::<Vec<f64>>());
+            let parts = [
+                along(&k3[..n3], d),
+                along(&groups.parts[0], d),
+                along(&groups.parts[1], d),
+                along(&at_tilde.a, d),
+                along(&koo, d),
+            ];
+            let k3_error = along(&k3[n3..2 * n3], [&abs[0][..], &abs[1][..], &abs[2][..]]);
+            let at = |term: usize, column: usize| third[(row * TERMS + term) * COLUMNS + column];
+            let (cas, cas_error) = (multiplier[row * 11 + 3], multiplier[row * 11 + 4]);
+            let want = ROWS.iter().map(|&t| at(t, 0)).sum::<f64>() + cas;
+            let bar = 2.0 * (ROWS.iter().map(|&t| at(t, 1)).sum::<f64>() + cas_error + k3_error);
+            let analytic: f64 = parts.iter().sum();
+            let miss = (analytic - want).abs();
+            println!(
+                "{contraction:?} {triple:?}: k3 {:+.8e}, cas {:+.8e}, z_terms {:+.8e}, \
+                 multiplier_z at λ̃ {:+.8e}, rows {:+.8e}; sum {analytic:+.10e} against \
+                 {want:+.10e} (the multiplier set's {cas:+.6e}); miss {miss:.3e}, {:.3} of \
+                 the bar {bar:.3e}",
+                parts[0],
+                parts[1],
+                parts[2],
+                parts[3],
+                parts[4],
+                miss / bar
+            );
+            assert!(
+                miss <= bar,
+                "{contraction:?} {triple:?}: the whole sum {analytic:e} against {want:e}, off \
+                 {miss:e}, past {bar:e}"
             );
         }
     }

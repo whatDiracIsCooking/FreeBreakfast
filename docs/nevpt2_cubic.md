@@ -270,11 +270,12 @@ multiplier term (**eq. koo3**, checked):
 
 nr the derivatives along (κ_nr, c) alone; Z the antisymmetric matrix the
 packed multiplier fills; **G** = ∇_K Ψ at the point over every block;
-**Ψ̇^A** the tangent of ∇_K Ψ along (A, κ_nr^A, c^A) on the nonredundant
-block, b^A's E_cas and Z shares (G^A + 𝒜 λ^A + A^A Z + 𝒯(Z, λ^A, ·));
-**Γ̂^A** = ∇_K(λ̂^A·g) there, the CASSCF operator's orbital rows at λ̂^A:
-at (Z, z)^A eq. zx's right-hand side with its sign changed, at
-[κ_oo^A, Z] one product of the operator. By the Lagrangian's
+**Ψ̇^A** the tangent of ∇_K Ψ, over the global K, along (A, κ_nr^A,
+c^A) on the nonredundant block (G^A + 𝒜 λ^A + A^A Z + 𝒯(Z, λ^A, ·), in
+that frame and with no κ_oo, eq. wsh); **Γ̂^A** = ∇_K(λ̂^A·g) there,
+the CASSCF operator's orbital rows at λ̂^A: at (Z, z)^A eq. zx's
+right-hand side with its sign changed, at [κ_oo^A, Z] one product of
+the operator. By the Lagrangian's
 stationarity G = −½ (X_N − X_Nᵀ) on the nonredundant and inactive blocks,
 and on the active block too, since N and E_cas are invariant under an
 active rotation the CI vectors undo and L_c = 0. So the rows are host
@@ -283,6 +284,30 @@ operator's rows, and the multiplier term runs at λ̂^C. To second order
 eq. koo3 is the Hessian's rows. **At a state average** the same holds
 over Ψ = E_ρ + T + (Z, {z_r}, Θ)·g_SA, T invariant and the equal pairs'
 multiplier ζ unturned (their constraint ⟨c_s|H|c_r⟩ is invariant).
+
+**W^A from b^A's shares.** b^A's E_cas and Z shares are the tangent of
+the own-frame ∇_K Ψ along the whole x^A, κ_oo^A with κ_nr^A. To first
+order e^{s (P + Q)} = e^{s P} e^{s Q}, and by the covariance the own
+frame's gradient there is e^{−sQ} ∇Ψ(e^{sP}; e^{sQ} Z e^{−sQ}) e^{sQ}:
+the shares carry −[κ_oo^A, G] and the operator at ([κ_oo^A, Z], 0). The
+global gradient is J(K)ᵀ the own frame's, J(K) = 1 − ½ ad_K + …, which
+adds ½ [κ_nr^A, G]. So, as ∇_K matrices on the nonredundant block
+(**eq. wsh**, checked):
+
+```text
+Ψ̇^A = b^A_cas + b^A_Z + [M_A, G] − A_cas ([κ_oo^A, Z], 0)
+W^A  = Ψ̇^A + Γ̂^A = b^A_cas + b^A_Z + [M_A, G] + A_cas (Z, z)^A,    M_A = κ_oo^A + ½ κ_nr^A
+```
+
+The operator at [κ_oo^A, Z] cancels between Ψ̇^A and Γ̂^A, and M_A is
+eq. bx's frame product's. `third_<sc|pc>`'s path is the straight line
+C(R) e^{s (κ_nr + κ_oo)} eq. koo3 assumes (`Point::inputs_at`, with no
+re-solve and no canonicalization), so the terms eq. wsh adds are the
+whole difference. Measured at the one-root point, the whole sum
+(`cas_parts::rows` by eq. wsh) is within 6.6e-5 of the fixtures under
+SC and 3.1e-5 under PC. Taking b^A's shares for Ψ̇^A, with Γ̂^A at λ̂^A,
+misses under SC by 0.17 to 0.26, 0.84 to 1.47 of the bars. The terms
+with κ_oo twice are largest there, from SC's 1/gap κ_oo.
 
 **Ψ^nr is in the own frame**, the one whose covariance G(C U) = Uᵀ G(C) U
 eq. koo3 is derived with, while the CASSCF cubic's parts are in the
