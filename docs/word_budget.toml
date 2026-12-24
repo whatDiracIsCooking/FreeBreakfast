@@ -7,7 +7,7 @@
 "caspt2.md" = 6800
 "casscf.md" = 5600
 "casscf_cubic.md" = 4000
-"casscf_gradient.md" = 5720
+"casscf_gradient.md" = 6165
 "casscf_hessian.md" = 9100
 "ccsd.md" = 4400
 "ccsd_gradient.md" = 4600
