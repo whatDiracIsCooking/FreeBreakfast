@@ -13,6 +13,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* wwr_stream, the C ABI's stream handle (deps/WarpWraps/src/capi/gen). */
@@ -30,8 +31,11 @@ extern "C" {
 /// the strongest amplitude's D and amplitude, and the largest |D|.
 #define FB_CI_SRSI_FINISH_FIELDS ((int32_t)8)
 
-/// The most blocks fb_ci_srsi_finish launches, so its partials' rows.
-#define FB_CI_SRSI_FINISH_BLOCKS ((int32_t)2048)
+/// The bytes of fb_ci_srsi_finish's partials over a batch of nb nv nc
+/// tuples: a row of the FB_CI_SRSI_FINISH_FIELDS doubles a block it
+/// launches. Pure in its dimensions: no runtime call, no device. Returns 0
+/// for a negative dimension.
+size_t fb_ci_srsi_finish_workspace_bytes(int32_t nb, int32_t nv, int32_t nc);
 
 /// The forward's finish over one batch of y, on stream, into the
 /// FB_CI_SRSI_FINISH_FIELDS doubles of out. With has_dead, a mode whose y and
@@ -39,19 +43,21 @@ extern "C" {
 /// NaN, is skipped (the uniform walk's); otherwise every mode counts. The
 /// nearest pole is the smallest |D|, the strongest amplitude the largest
 /// |y / D|, either a NaN where one was. lambda is m doubles, ev nv and ec nc;
-/// partials is FB_CI_SRSI_FINISH_BLOCKS rows of the fields. One thread a
+/// partials is partials_bytes,
+/// fb_ci_srsi_finish_workspace_bytes(nb, nv, nc) or more. One thread a
 /// tuple, each block's sums folded in shared memory and the blocks' rows by
 /// one block, in a fixed order: nothing is atomic. Every pointer is a device
 /// pointer, and partials and out overlap nothing.
 ///
 /// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for a negative nb,
-/// m or b0, an nv or nc under 1, b0 + nb past nv, or a null pointer;
-/// otherwise the launch's status. Launch errors only: a fault inside the
-/// kernel surfaces at the next synchronization.
+/// m or b0, an nv or nc under 1, b0 + nb past nv, a null pointer, or
+/// partials_bytes under the query's; otherwise the launch's status. Launch
+/// errors only: a fault inside the kernel surfaces at the next
+/// synchronization.
 fb_launch_status fb_ci_srsi_finish(wwr_stream stream, int32_t nb, int32_t nv, int32_t nc, int32_t m,
                                    int32_t b0, const double *y, const double *lambda,
                                    const double *ev, const double *ec, bool has_dead, double dead,
-                                   double *partials, double *out);
+                                   double *partials, size_t partials_bytes, double *out);
 
 /// The multipliers' seed-free terms of one batch, on stream: with
 /// g = y / D, g_x the exchange row's, g_I = y_I / D,

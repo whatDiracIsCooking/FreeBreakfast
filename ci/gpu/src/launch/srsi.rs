@@ -11,13 +11,26 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
 };
 
-use crate::srsi::{FINISH_FIELDS, FINISH_PARTIALS, dots_len, sums_len};
-use crate::{fb_ci_srsi_finish, fb_ci_srsi_terms};
+use crate::srsi::{FINISH_FIELDS, dots_len, sums_len};
+use crate::{fb_ci_srsi_finish, fb_ci_srsi_finish_workspace_bytes, fb_ci_srsi_terms};
 
 /// A batch's tuples, `(b1 − b0) nv nc`, saturating so a contract fails
 /// rather than wraps.
 fn tuples((nc, nv): (usize, usize), (b0, b1): (usize, usize)) -> usize {
     b1.saturating_sub(b0).saturating_mul(nv).saturating_mul(nc)
+}
+
+/// The doubles of [`finish`]'s partials over a batch of `nb` virtual
+/// orbitals of `(nc, nv)`: [`fb_ci_srsi_finish_workspace_bytes`], a row of
+/// [`FINISH_FIELDS`] a block the launch picks. Pure in its counts, so a
+/// plan asks it with no device; 0 for a count past a 32-bit int.
+#[must_use]
+pub fn finish_workspace_len((nc, nv): (usize, usize), nb: usize) -> usize {
+    let at = |x: usize| i32::try_from(x).unwrap_or(-1);
+    // SAFETY: a plain host function of its arguments: it reads no memory
+    // and calls no runtime.
+    let bytes = unsafe { fb_ci_srsi_finish_workspace_bytes(at(nb), at(nv), at(nc)) };
+    bytes / size_of::<f64>()
 }
 
 /// The batch `[b0, b1)`'s finish over `y`, its direct then exchange rows
@@ -39,8 +52,8 @@ fn tuples((nc, nv): (usize, usize), (b0, b1): (usize, usize)) -> usize {
 )]
 #[requires(le!(nv, ev.len()) && le!(nc, ec.len()), "ev and ec hold the orbitals")]
 #[requires(
-    le!(FINISH_PARTIALS, partials.len()) && le!(FINISH_FIELDS, out.len()),
-    "partials and out hold the fields"
+    le!(finish_workspace_len((nc, nv), b1 - b0), partials.len()) && le!(FINISH_FIELDS, out.len()),
+    "partials hold the query's doubles and out the fields"
 )]
 #[allow(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
@@ -56,10 +69,11 @@ pub fn finish(
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
+    let partials_bytes = partials.len() * size_of::<f64>();
     let (partials, out) = (write_address(partials), write_address(out));
     // SAFETY: `y` holds the batch's 2 (b1 − b0) nv nc m doubles, `ev` and
-    // `ec` the orbitals' energies, λ its m, `partials` the most blocks'
-    // fields and `out` one row of them (the contracts), and the kernel
+    // `ec` the orbitals' energies, λ its m, `partials` the workspace
+    // query's doubles and `out` one row of fields (the contracts), and the kernel
     // reads and writes no index past those counts. `partials` and `out`
     // have no other user until the work enqueued here finishes
     // (DeviceSliceMut's promise), so they are apart from what it reads, on
@@ -79,6 +93,7 @@ pub fn finish(
             dead.is_some(),
             dead.unwrap_or(0.0),
             partials,
+            partials_bytes,
             out,
         )
     };
