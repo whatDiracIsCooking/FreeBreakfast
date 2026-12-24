@@ -1,0 +1,183 @@
+//! L[W^P]'s third derivative at fixed multipliers along the one
+//! parametrization at the fixed-weight QD points (`docs/nevpt2_cubic.md`,
+//! "The 2n+1 form", "The one parametrization at third order", "A QD
+//! state"), SC and PC: each of L's terms apart, in `QdTerms::all`'s order
+//! (L, E_ρ with V_nn(R), E^corr\[W^P\], Z·g_SA, the roots' CI terms, the
+//! pairs' terms and ⟨z^c, f^SA⟩), at a [`Qd`]'s multipliers over
+//! `Point::inputs_at(R₀ + α a + β b + γ c, α x^a + β x^b + γ x^c)`, the
+//! array eqs. nabc, tx3, ci3 and rot3 on the state average are checked by.
+//!
+//! - **L's terms at a moved point** ([`terms_at`]): `qd::b::evaluate`'s,
+//!   PC's walk at `point::PC_FLOOR`, a dropped count other than the
+//!   point's refused. x^d is linear in d (`Point::along`), so a corner is
+//!   one evaluation along its own offset.
+//! - **The third** ([`third`]): the eight corners ±a ± b ± c at s = k h,
+//!   k in `skeleton::RUNGS`, D(s) = Σ σ_a σ_b σ_c T / 8 s³ for each term
+//!   T, corners that coincide where two directions are one taken once, and
+//!   once over every step a caller asks for ([`Corners`]). Its error is
+//!   O(s²): R = (4 D(h) − D(2h)) / 3 (`skeleton::Ladder`).
+//! - **The first** ([`first`]): the central difference of L along (d,
+//!   x^d) at the same steps, state P's QD-NEVPT2 nuclear gradient along d,
+//!   L being stationary in the parameters and the multipliers.
+//! - **One evaluation's rounding** ([`rounding`]): 64 ε of each term's
+//!   scale, |E_ρ| and |E^corr| for the energies, |E_ρ| (the Fock's and
+//!   H's) times the multiplier's 1-norm for the contractions, a pair's
+//!   |p_sr| = |2 (w_r − w_s) Θ_sr + ζ_sr| and a root's 2 w_r ‖z_r‖₁; L's
+//!   the sum.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
+)]
+
+use std::collections::HashMap;
+
+use super::super::skeleton::{Ladder, RUNGS};
+use super::b as qd_b;
+use super::lx;
+use super::point::{Point, Qd};
+
+/// The terms' names, in `QdTerms::all`'s order.
+pub const TERMS: [&str; 7] = ["l", "e_rho", "e_corr", "orbital", "ci", "pairs", "phi"];
+
+/// L's terms at R₀ + `r` and the parameters x^r under `qd`'s contraction
+/// and multipliers (the module's "L's terms at a moved point"): one plan
+/// at R.
+///
+/// # Panics
+/// `qd::b::evaluate`'s.
+pub fn terms_at(p: &Point, qd: &Qd, r: &[f64]) -> [f64; 7] {
+    let stay = (vec![0.0; lx::n_param(p)], 0.0);
+    let mut got = qd_b::evaluate(p, qd, (1.0, r), &[stay]).values;
+    got.pop().expect("one move")
+}
+
+/// The terms at every corner evaluated so far, by the corner's bits.
+#[derive(Default)]
+pub struct Corners(HashMap<Vec<u64>, [f64; 7]>);
+
+impl Corners {
+    /// The terms at R₀ + `r`, evaluated once.
+    ///
+    /// # Panics
+    /// [`terms_at`]'s.
+    pub fn at(&mut self, p: &Point, qd: &Qd, r: &[f64]) -> [f64; 7] {
+        let key: Vec<u64> = r.iter().map(|x| (x + 0.0).to_bits()).collect();
+        *self.0.entry(key).or_insert_with(|| terms_at(p, qd, r))
+    }
+
+    /// How many corners were evaluated.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether none was.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// Each term's ladder D(k h), k in `skeleton::RUNGS`, along a triple (the
+/// module's "The third").
+#[derive(Clone, Copy, Debug)]
+pub struct Third {
+    pub h: f64,
+    /// `[rung][term]`.
+    pub d: [[f64; 7]; 3],
+}
+
+impl Third {
+    /// `term`'s ladder at the rounding `sigma`.
+    pub fn ladder(&self, term: usize, sigma: f64) -> Ladder {
+        Ladder {
+            h: self.h,
+            d: self.d.map(|rung| vec![rung[term]]),
+            sigma,
+        }
+    }
+}
+
+/// The mixed third central difference of L's terms along the unit
+/// Cartesian directions `(a, b, c)` and their parameters at `p`, at h, 2h
+/// and 4h (the module's "The third"), its corners through `corners`.
+///
+/// # Panics
+/// [`terms_at`]'s.
+pub fn third(
+    p: &Point,
+    qd: &Qd,
+    (a, b, c): (&[f64], &[f64], &[f64]),
+    h: f64,
+    corners: &mut Corners,
+) -> Third {
+    let dirs = [a, b, c];
+    let d = RUNGS.map(|k| {
+        let s = k * h;
+        let mut sum = [0.0; 7];
+        for corner in 0..8_u32 {
+            let signs = [0, 1, 2].map(|bit| if corner >> bit & 1 == 0 { 1.0 } else { -1.0 });
+            let r: Vec<f64> = (0..a.len())
+                .map(|i| s * (0..3).map(|k| signs[k] * dirs[k][i]).sum::<f64>())
+                .collect();
+            let terms = corners.at(p, qd, &r);
+            let weight = signs.iter().product::<f64>() / (8.0 * s * s * s);
+            sum.iter_mut()
+                .zip(terms)
+                .for_each(|(o, t)| *o += weight * t);
+        }
+        sum
+    });
+    Third { h, d }
+}
+
+/// The central difference of L along the unit Cartesian direction `d` and
+/// x^d at `p`, at h, 2h and 4h (the module's "The first").
+///
+/// # Panics
+/// [`terms_at`]'s.
+pub fn first(p: &Point, qd: &Qd, d: &[f64], h: f64) -> [f64; 3] {
+    RUNGS.map(|k| {
+        let s = k * h;
+        let l = |s: f64| terms_at(p, qd, &d.iter().map(|x| s * x).collect::<Vec<f64>>())[0];
+        0.5 / s * (l(s) - l(-s))
+    })
+}
+
+/// One evaluation's rounding on each term at `p` under `qd`, its terms
+/// there `at` (the module's "One evaluation's rounding").
+pub fn rounding(p: &Point, qd: &Qd, at: &[f64; 7]) -> [f64; 7] {
+    let unit = 64.0 * f64::EPSILON;
+    let one = |v: &[f64]| v.iter().map(|x| x.abs()).sum::<f64>();
+    let (w, n) = (&p.weights, p.weights.len());
+    let dim = qd.z_c.len() / n;
+    let ci: f64 = (0..n)
+        .map(|r| 2.0 * w[r] * one(&qd.z_c[r * dim..(r + 1) * dim]))
+        .sum();
+    let (mut pairs, mut k) = (0.0, 0);
+    let mut rotating = fb_mcscf::zvector::rotating_pairs(w);
+    let mut theta = qd.theta.iter();
+    for r in 0..n {
+        for s in r + 1..n {
+            let mut coefficient = qd.zeta[k];
+            if rotating.next() == Some(true) {
+                coefficient += 2.0 * (w[r] - w[s]) * theta.next().expect("a Θ a rotating pair");
+            }
+            pairs += coefficient.abs();
+            k += 1;
+        }
+    }
+    let cas = at[1].abs();
+    let parts = [
+        cas,
+        at[2].abs(),
+        cas * one(&qd.z_o),
+        cas * ci,
+        cas * pairs,
+        cas * one(&qd.zc),
+    ]
+    .map(|x| unit * x);
+    let mut out = [parts.iter().sum(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    out[1..].copy_from_slice(&parts);
+    out
+}
