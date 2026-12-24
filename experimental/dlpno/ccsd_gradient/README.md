@@ -50,7 +50,7 @@ the forward is `../ccsd`'s, or `../mp2`'s through `../mp2_gradient`.
 | `pno` | two kept spaces of one pair density, backwards, with the pair's own energy: from `Q̄` to `T̄_D`, `φ̄` and `K̄` | four-point differences at both counts, seeded; two equal cuts are one | #6205 |
 | `own_terms` | the ladder and the ring's exchange part backwards, to the doubles, the dressed blocks and the overlaps | an exact stencil, seeded, at every strong pair | #6207 |
 | `fock` | the one-index terms and the hole–hole ladder backwards, a pair's term, the summed hole matrix and a pair's parts | an exact stencil, seeded, each step and the three composed | #6209 |
-| `ring` | the ring terms backwards | an exact stencil, seeded | #6211 |
+| `ring` | the ring terms backwards, a pair's term and a pair's integrals | an exact stencil, seeded, the linear and the quadratic part apart and together | #6211 |
 | `singles` | the singles residual backwards | an exact stencil, seeded | #6213 |
 | `energy` | the strong pairs' energies' partials, and the weak pairs' amplitudes backwards | an exact stencil and four-point differences, seeded | #6215 |
 | `orbitals` | the orbital stage backwards, over all three transformations | differences of `frozen`'s orbital stage at converged LMOs | #6217 |
