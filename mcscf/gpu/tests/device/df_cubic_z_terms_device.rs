@@ -31,15 +31,18 @@
 //! splits of [`fb_mcscf::cubic::k2::split`] that land on the entry. The
 //! sign flips take the bilinear term apart from what is even in b or a:
 //! 𝒯^1(ζ, a, a) at (0, 1, 0), and k = 2's connection share 𝔡_ζ ∘ τ^0,
-//! linear in ζ alone. The gate's case is the one root; the two roots are
-//! slow ("Slow cases"), about 5 s a case.
+//! linear in ζ alone. The gate's case is the one root's table but its
+//! (A^xy ζ)·a row, whose two `k2_z` calls at a nonzero z are 2.6 s of the
+//! whole table's 4.2 s; the whole table, at one root and at two, is slow
+//! ("Slow cases").
 //!
 //! Measured on the GH200 (CUDA): at one root 𝒯^w 1.5e-11 of 0.038 (bar
 //! 2.0e-9), a·A^w b 1.7e-11 of 0.082 (bar 7.2e-11), 𝒬 4.3e-9 of 0.49
 //! (bar 7.4e-8), 𝒯 1.1e-10 of 0.16 (bar 3.4e-9), (A^xy ζ)·a 4.1e-9 of
 //! 0.10 (bar 1.7e-7), G^xy·a 2.9e-10 of 0.14 (bar 1.3e-8); at two roots
 //! 8.2e-12, 1.7e-11 (bar 3.3e-11), 1.9e-9, 5.7e-11, 3.9e-9 and 1.5e-10,
-//! each under its bar.
+//! each under its bar. Warm, the gate's case 1.5 s, the whole table 4.1 s
+//! at one root and 4.3 s at two.
 
 #![allow(
     clippy::disallowed_macros,
@@ -758,8 +761,8 @@ fn run(
 }
 
 /// The calls of check (a) (the module's table) at the random columns a,
-/// b, c and ζ, side by side.
-fn calls(random: &[f64], n3: usize) -> Vec<Call> {
+/// b, c and ζ, side by side; with `a_xy` false, not (A^xy ζ)·a's two.
+fn calls(random: &[f64], n3: usize, a_xy: bool) -> Vec<Call> {
     let size = random.len() / 4;
     let column = |k: usize, sign: f64| -> Vec<f64> {
         random[k * size..(k + 1) * size]
@@ -788,7 +791,7 @@ fn calls(random: &[f64], n3: usize) -> Vec<Call> {
         zx: columns(zx),
         z: z.to_vec(),
     };
-    vec![
+    let mut calls = vec![
         call(Group::K1, &[(0, a.clone()), (1, b.clone())], &[], &zeta),
         call(
             Group::K1,
@@ -804,10 +807,13 @@ fn calls(random: &[f64], n3: usize) -> Vec<Call> {
             &zeta,
         ),
         call(Group::K0, &[(0, a.clone()), (1, b)], &[(2, c)], &zero),
-        call(Group::K2, &[(0, a.clone())], &[], &zeta),
-        call(Group::K2, &[(0, column(0, -1.0))], &[], &zeta),
-        call(Group::K2, &[], &[(0, a)], &zero),
-    ]
+    ];
+    if a_xy {
+        calls.push(call(Group::K2, &[(0, a.clone())], &[], &zeta));
+        calls.push(call(Group::K2, &[(0, column(0, -1.0))], &[], &zeta));
+    }
+    calls.push(call(Group::K2, &[], &[(0, a)], &zero));
+    calls
 }
 
 fn largest(x: &[f64]) -> f64 {
@@ -841,10 +847,11 @@ fn hold(case: &serde_json::Value, key: &str, ours: &[f64]) {
     );
 }
 
-/// Check (a) at the case `name` (the module's table).
-fn z_terms_are_the_harness_arrays(name: &str) {
+/// Check (a) at the case `name` (the module's table; with `a_xy` false,
+/// not its (A^xy ζ)·a row).
+fn z_terms_are_the_harness_arrays(name: &str, a_xy: bool) {
     let (case, point) = cases(name);
-    let plan = run((&case, &point), calls);
+    let plan = run((&case, &point), |random, n3| calls(random, n3, a_xy));
     let got = &plan.output(ProbeS).got;
     let n3 = 3 * plan.bus().shared.molecule.natoms() as usize;
     let at = |x: usize, y: usize, w: usize| (x * n3 + y) * n3 + w;
@@ -862,17 +869,30 @@ fn z_terms_are_the_harness_arrays(name: &str) {
     let pairs = |f: &dyn Fn(usize, usize) -> f64| -> Vec<f64> {
         (0..n3 * n3).map(|i| f(i % n3, i / n3)).collect()
     };
-    let a_xy = pairs(&|x, y| (got[5][at(x, y, 0)] - got[6][at(x, y, 0)]) / (2.0 * n(x, y)));
-    hold(&case, "a_xy_zeta_a", &a_xy);
-    let g_xy = pairs(&|x, y| got[7][at(x, y, 0)] / n(x, y));
+    if a_xy {
+        let a_xy = pairs(&|x, y| (got[5][at(x, y, 0)] - got[6][at(x, y, 0)]) / (2.0 * n(x, y)));
+        hold(&case, "a_xy_zeta_a", &a_xy);
+    }
+    let g_xy = pairs(&|x, y| got[got.len() - 1][at(x, y, 0)] / n(x, y));
     hold(&case, "g_xy_a", &g_xy);
 }
 
-/// Check (a) at one root of weight 1.
+/// Check (a) at one root of weight 1 but its (A^xy ζ)·a row.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_z_terms_at_one_root_but_a_xy_zeta_are_the_harness_arrays() {
+    z_terms_are_the_harness_arrays("h2o_631g", false);
+}
+
+/// Check (a) at one root of weight 1, the whole table; slow ("Slow
+/// cases"): `k2_z`'s two calls at a nonzero z.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_z_terms_at_one_root_are_the_harness_arrays() {
-    z_terms_are_the_harness_arrays("h2o_631g");
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
+    z_terms_are_the_harness_arrays("h2o_631g", true);
 }
 
 /// Check (a) at two roots, slow ("Slow cases").
@@ -882,5 +902,5 @@ fn the_z_terms_at_two_roots_are_the_harness_arrays() {
     if fb_core_gpu::device::fast_tests() {
         return;
     }
-    z_terms_are_the_harness_arrays("h2o_631g_sa2_unequal");
+    z_terms_are_the_harness_arrays("h2o_631g_sa2_unequal", true);
 }

@@ -12,12 +12,14 @@
 //! `error_bar` plus the fit's rounding ε κ(M) max|e2|, κ(M) = 2e6 for the
 //! JKFIT metric (`docs/casscf_cubic.md`, "The bars"). An entry (x, y, z)
 //! sums the three splits, so runs over a set of coordinates give every
-//! entry whose three indices are in the set. The gate's case takes z = 2
-//! and 4, oxygen's z and the first hydrogen's y, the `2³` entries over
-//! them; the slow case every coordinate and the whole tensor ("Slow
-//! cases"), about eight active-space builds and Fock walks a coordinate.
-//! The gate's case also runs at z = 0 and prints the z terms' share of
-//! the entries, which the check would miss were the values not built.
+//! entry whose three indices are in the set. The gate's case takes z = 2,
+//! oxygen's z, and its one entry (2, 2, 2); the slow cases z = 2 and 4,
+//! oxygen's z and the first hydrogen's y, the `2³` entries over them, and
+//! every coordinate and the whole tensor ("Slow cases"), about eight
+//! active-space builds and Fock walks a coordinate. Each case over a set
+//! also runs at z = 0 for the z terms' share of its entries, which the
+//! check would miss were the values not built: printed, and at the gate's
+//! one entry held past the check's bar, so the check sees them.
 //!
 //! Path agreement at one root of weight 1 is
 //! `df_cubic_k2_sa_device.rs`'s, which runs `k2_averaged` through the
@@ -26,7 +28,9 @@
 //! Measured on the A100 (CUDA): over z = 2 and 4 within 5.6e-11 of the
 //! entries' largest 0.51 (bar 1.3e-7), the z terms 1.9e-2 of them; 2.3 s a
 //! coordinate at a nonzero z, 0.5 s at z = 0, 5.9 s the case. The whole
-//! tensor within 1.3e-10 (bar 1.3e-7), 20 s.
+//! tensor within 1.3e-10 (bar 1.3e-7), 20 s. On the GH200 (CUDA), warm:
+//! at (2, 2, 2) within 5.5e-11 (bar 1.3e-7), the z terms 8.0e-3 of 0.52,
+//! 2.1 s the case; over z = 2 and 4, 4.0 s; the whole tensor 14.6 s.
 
 #![allow(
     clippy::disallowed_macros,
@@ -752,8 +756,9 @@ fn converged(runs: Vec<Range<usize>>, with_z: bool) -> impl FnOnce(Packed<'_>, u
     }
 }
 
-/// Check (a) over `set`, the entries of `e2` whose indices are in it.
-fn check(got: &[f64], case: &serde_json::Value, set: &[usize]) {
+/// Check (a) over `set`, the entries of `e2` whose indices are in it;
+/// the check's bar.
+fn check(got: &[f64], case: &serde_json::Value, set: &[usize]) -> f64 {
     let entry = &case["arrays"]["e2"];
     let want = read(entry["file"].as_str().expect("the array's file"));
     let n3 = (1..)
@@ -765,14 +770,13 @@ fn check(got: &[f64], case: &serde_json::Value, set: &[usize]) {
     let (fd, top) = off_over(got, &want, set, n3);
     println!("k2 vs e2 over {set:?}: off {fd:.2e} of max {top:.3e} (bar {bar:.2e})");
     assert!(top > 0.0 && fd <= bar, "e2 over {set:?}: off by {fd:e}");
+    bar
 }
 
-/// Check (a) at the gate: z = 2 and 4, two atoms', and the z terms' share.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn k2_at_a_nonzero_z_is_the_harness_e2_over_two_atoms() {
+/// Check (a) over `set`, a run a coordinate, and the z terms' share of
+/// its entries and the check's bar.
+fn over(set: &[usize]) -> (f64, f64) {
     let (case, point) = cases("h2o_631g_sa2_unequal");
-    let set = [2, 4];
     let runs = || set.iter().map(|&z| z..z + 1).collect::<Vec<_>>();
     let plan = run((&case, &point), |packed, n3| {
         let mut calls = converged(runs(), true)(packed, n3);
@@ -780,12 +784,33 @@ fn k2_at_a_nonzero_z_is_the_harness_e2_over_two_atoms() {
         calls
     });
     let got = &plan.output(ProbeS).got;
-    check(&got[0], &case, &set);
+    let bar = check(&got[0], &case, set);
     let n3 = (1..)
         .find(|n: &usize| n.pow(3) >= got[0].len())
         .expect("a cube");
-    let (share, top) = off_over(&got[0], &got[1], &set, n3);
+    let (share, top) = off_over(&got[0], &got[1], set, n3);
     println!("the z terms' share over {set:?}: {share:.3e} of max {top:.3e}");
+    (share, bar)
+}
+
+/// Check (a) at the gate: z = 2, oxygen's, its one entry, and the z
+/// terms' share of it past the check's bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn k2_at_a_nonzero_z_is_the_harness_e2_at_oxygens_z() {
+    let (share, bar) = over(&[2]);
+    assert!(share > bar, "the z terms' share {share:e} within the bar");
+}
+
+/// Check (a) over z = 2 and 4, two atoms', and the z terms' share; slow
+/// ("Slow cases"): two coordinates at a nonzero z.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn k2_at_a_nonzero_z_is_the_harness_e2_over_two_atoms() {
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
+    over(&[2, 4]);
 }
 
 /// Check (a) over every coordinate: the whole tensor, slow ("Slow cases").
