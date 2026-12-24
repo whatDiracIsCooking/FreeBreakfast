@@ -31,7 +31,7 @@ One row per module of the milestone. Each module's issue fills its own row.
 | [`rasscf.py`](rasscf.py) | #5778 | The HEXS RASSCF, state-specific (`ss`) and over the four roots (`sa4`), with the 1s held or relaxed, by `rasscf_reference`'s gradient, relaxed Hessian, route and guard. **The 1s is held.** None of its pairs is redundant under exactly one hole; relaxed, the energy's minimum has the 1s doubly occupied in the core and the hole in an orbital of 2s and 3s functions, 14.6 to 19.5 hartree lower, and the point that keeps the hole is a saddle of index 4. Held, all four are minima with the 1s intact; water's `sa4` needed `descend`, the trust-region Newton, to leave a symmetric saddle. The argument and the numbers are in the note, "The RASSCF: the 1s is held". `results/rasscf/<molecule>_<route>_<weighting>.json` has each route's row, a relaxed one with its `descent` and its `stationary_point`; `<molecule>_pairs.json` the gradient's check and each block of pairs. `test_rasscf.py`: 13 checks, the gradient within 6.6e-7 of the CI-relaxed energy's central difference at seeded orbitals (bar 1e-6) among them. |
 | [`cvs.py`](cvs.py) | #5779 | What the projection costs: each projected root against every singlet of H, by full diagonalization, over the unprojected RAS space and over the CAS sector, with the overlap, the spread of its weight and the second-order estimate over the determinants taken out. **A HEXS root lies below the state of the RAS space it approximates by at most 2.0e-4 hartree (0.005 eV)**, the DEXS root by 4.6e-3 (0.125 eV); see "What the projection costs" below. `test_cvs.py`, 12 checks: the projector identity (1.8e-13) and P H P's roots (1.3e-13), completeness, the matched roots against the control's cached sector, the committed files. |
 | [`dipoles.py`](dipoles.py) | #5780 | Transition dipoles over one set of orbitals. `transition(bra, ket, i, j, origin)` is ⟨I\|μ\|J⟩, the active part by `rdm.trans_rdms`' dm1 at its reach (0, 0), the core and nuclear part weighted by ⟨I\|J⟩; `spectrum(ground, roots)` adds the excitation energies and f = (2/3) ΔE \|μ\|². Two states whose active orbitals or core space differ are refused by name: that is RASSI. **The overlap is not zero**: the ground root and a HEXS root are eigenvectors of two different projected H, the HEXS space inside the ground one, and they overlap by up to 1.0e-3 (water) and 3.4e-4 (ammonia). A dipole without the ⟨I\|J⟩ term moves with the origin; about the centre of nuclear charge it reads water's fourth stick as 2.1e-3 a.u. against 2.9e-4. **Water's K-edge** at the ground partner's orbitals (`results/dipoles/h2o_631g_hexs114.json`): 549.37 eV, f 9.92e-02; 549.57 eV, f 7.32e-02; 571.08 eV, f 6.40e-04; 572.46 eV, f 1.21e-06. `test_dipoles.py`, 7 checks: each dipole against the operator applied in determinants (2.8e-17), swapped (5.6e-17) and about another origin (6.3e-15), the ground state's own against PySCF's (2.4e-15), and the refusals. |
-| `pt2.py` | #5781 | *To be filled by #5781*: RASPT2 over a HEXS reference, the core-refilling functions kept or projected. |
+| [`pt2.py`](pt2.py) | #5781 | RASPT2 of a core-excited root by the determinant oracle, and the class functions that refill the 1s kept or projected out. See "`pt2.py`" below. Over the four-root averages, eV above the ground partner, reference → `"keep"` / `"project"`: water 539.14 → 538.20 / 538.17, 541.93 → 540.55 / 540.51, 551.82 → 551.39 / 551.38, 552.74 → 552.54 / 552.51; stretched ammonia 401.46 → 400.74 / 400.72, 403.38 → 402.82 / 402.80, 405.94 → 405.70 / 405.66, 406.24 → 405.99 / 405.96. The variants differ by 0.44 to 1.40 millihartree. **Recommended: `"project"`** ([`note/hexs.md`](note/hexs.md), "RASPT2: the recommendation"): the refilling functions are intruders at IPEA 0.25 and move four of the eight averaged roots by more than 1 millihartree besides. `test_pt2.py`: 21 checks, the projector's two sides by a second route on a small system and the gates over every recorded root. |
 | `multistate.py` | #5782 | *To be filled by #5782*: XMS over the core-excited roots. |
 | `outside/`, `outside.py` | #5774, #5783 | *To be filled by #5783*: OpenMolcas's numbers (`outside/`, #5774) and the comparison. |
 | the verdict | #5784 | *To be filled by #5784*: the answers, the proposed design text and the goldens. |
@@ -133,3 +133,81 @@ lower limit's cost but the upper one's: the determinants with two 1s holes,
 which `max_holes = 1` leaves out, lie above the root and correlate it. The
 DEXS root's CAS and RAS spaces are the same, and its projection costs
 +4.6e-3 hartree (0.125 eV).
+
+## `pt2.py`
+
+`pt2.pt2(state, variant)` is `raspt2.oracle.oracle` with the active Fock
+block-diagonal, over all of the class functions (`"keep"`), over their
+parts with at least `min_holes` holes in RAS1 (`"project"`) or over the
+rest (`"refill"`, what `"project"` leaves out, solved alone). It reads
+`state["ci"]`; `pt2.root(state, k)` is root k alone with its own density's
+Fock, which is what `case(name)` runs. `pt2.projected(state, variant)` is
+the projector as a context around any call that ends in
+`caspt2_reference.oracle`, `raspt2.multistate.multistate` among them.
+`python -m hexs.pt2 --table` prints the excitation energies from
+`results/pt2/`, whose files hold, per root and variant: every shift's
+energies, counts and least denominators, the unshifted signed denominators
+per class and of the coupled equation, the oracle's gates, and the internal
+space whole and its core-refilling part.
+
+Energies above the ground partner at the same shift, eV, `"keep"` /
+`"project"`, then hartree × 10³: `"keep"` less `"project"` unshifted and at
+the imaginary shift 0.2, and the refilling functions' own E2 with the
+classes uncoupled; then the norm² of `"keep"`'s first-order function, and
+the least |denominator| of the refilling functions at IPEA 0.25. The names
+drop `_631g_hexs114`; no suffix is the four roots at the ground orbitals.
+
+| State | Root | Reference | RASPT2 | Imaginary 0.2 | Δ | Δ, imaginary | Refilling, uncoupled | norm² | IPEA's least |
+|---|---|---|---|---|---|---|---|---|---|
+| `h2o_sa4` | 0 | 539.14 | 538.20 / 538.17 | 538.20 / 538.17 | 0.99 | 0.99 | 0.80 | 0.04 | 0.2892 |
+| `h2o_sa4` | 1 | 541.93 | 540.55 / 540.51 | 540.55 / 540.51 | 1.32 | 1.32 | 1.03 | 0.05 | 0.0427 |
+| `h2o_sa4` | 2 | 551.82 | 551.39 / 551.38 | 551.39 / 551.38 | 0.44 | 0.44 | 0.47 | 0.03 | 16.4652 |
+| `h2o_sa4` | 3 | 552.74 | 552.54 / 552.51 | 552.54 / 552.51 | 1.23 | 1.23 | 1.31 | 0.03 | 16.4658 |
+| `nh3_str2_sa4` | 0 | 401.46 | 400.74 / 400.72 | 400.74 / 400.72 | 0.75 | 0.75 | 0.62 | 0.04 | 0.3066 |
+| `nh3_str2_sa4` | 1 | 403.38 | 402.82 / 402.80 | 402.82 / 402.80 | 0.70 | 0.70 | 0.61 | 0.04 | 5.5973 |
+| `nh3_str2_sa4` | 2 | 405.94 | 405.70 / 405.66 | 405.69 / 405.65 | 1.40 | 1.34 | 1.27 | 0.12 | 4.0976 |
+| `nh3_str2_sa4` | 3 | 406.24 | 405.99 / 405.96 | 406.00 / 405.96 | 1.33 | 1.32 | 1.25 | 0.04 | 7.4805 |
+| `h2o_ss` | 0 | 538.45 | 538.08 / 538.06 | 538.08 / 538.06 | 0.78 | 0.78 | 0.69 | 0.03 | 0.0025 |
+| `nh3_str2_ss` | 0 | 401.12 | 400.63 / 400.61 | 400.63 / 400.61 | 0.68 | 0.68 | 0.59 | 0.04 | 1.5937 |
+| `h2o` | 0 | 549.37 | 536.20 / 536.14 | 536.73 / 536.67 | 2.40 | 2.18 | 0.69 | 1.29 | 0.0193 |
+| `h2o` | 1 | 549.57 | 522.26 / 522.04 | 527.88 / 527.74 | 8.36 | 4.85 | 0.65 | 5.63 | 0.3979 |
+| `h2o` | 2 | 571.08 | 549.42 / 549.03 | 425.20 / 431.53 | 14.13 | −232.62 | 1.01 | 17.52 | 6.1707 |
+| `h2o` | 3 | 572.46 | 508.84 / 507.56 | 531.78 / 531.56 | 47.18 | 8.12 | 0.83 | 71.27 | 12.2130 |
+| `h2o_dexs` | 0 | 1180.40 | 1128.32 / 1112.46 | 1136.79 / 1131.38 | 582.53 | 198.98 | 11.25 | 43.42 | 17.6634 |
+| `nh3_str2` | 0 | 404.71 | 400.63 / 400.62 | 400.64 / 400.63 | 0.35 | 0.33 | 0.43 | 0.13 | 1.2390 |
+| `nh3_str2` | 1 | 407.33 | 405.50 / 404.37 | 402.63 / 402.62 | 41.57 | 0.43 | 0.44 | 48.58 | 1.9504 |
+| `nh3_str2` | 2 | 410.45 | 405.03 / 405.00 | 405.24 / 405.22 | 0.98 | 0.63 | 0.74 | 0.43 | 2.0114 |
+| `nh3_str2` | 3 | 411.38 | 404.43 / 404.33 | 405.40 / 405.37 | 3.60 | 0.82 | 0.73 | 1.80 | 1.1569 |
+
+**At the core-excited roots' own orbitals** (`_sa4`, `_ss`) the two
+variants differ by 0.4 to 1.4 millihartree (0.01 to 0.04 eV) at every
+shift but one, the refilling functions' own E2 to within 0.3
+millihartree. `"keep"` is the higher: the functions lie below the root and
+push it up. The one is water's `_ss` root at IPEA 0.25, 1.50 millihartree.
+**At the ground orbitals** RASPT2 is not usable for water, in either
+variant: with the orbitals unrelaxed the first-order function's norm²
+is 1.3 to 71, E2 −0.56 to −2.4 hartree, and the coupled equation has
+eigenvalues down to 0.002, so its difference between the variants is
+that near-singularity amplifying the same small part (ammonia's root 1
+likewise). The shifts do not mend it (the real one gives water's root 3
+an E2 of −271 hartree). The DEXS root, at the ground orbitals too,
+is the same, and there the refilling functions are worth ten times more,
+1.1e-2 hartree uncoupled.
+
+**The refilling functions' denominators** are −22 to −12 hartree
+unshifted, −44 for the DEXS root's double refill: no intruder. **At IPEA
+0.25 they have some**: least |denominator| 0.0025 (water's `_ss`, Sr),
+0.019 (water's root 0 at the ground orbitals, Sr) and 0.043 (water's
+`_sa4` root 1, Si), and 0.29 to 0.40 on three more. The hole-keeping
+functions have their own, the same in both variants: 0.0013 and 0.0056
+in Sr (ammonia's `_sa4` roots 2 and 3, unshifted), and 0.02 to 0.04 at
+three of the roots at the ground orbitals.
+
+**The internal space**, omitted, is worth −1.6e-3 to −1.6e-4 hartree at the
+relaxed roots. Its core-refilling part alone is worth +1.0e-5 to +9.9e-5,
+its least |denominator| 13.8.
+
+Measured on the cloud container (4 cores, one thread a process, two
+processes side by side beside other runs, load 6 to 9): a pass 8 to 43 s
+for water and 46 to 153 s for ammonia, about 40 minutes for every state;
+`test_pt2.py` 112 s, half of it the import.
