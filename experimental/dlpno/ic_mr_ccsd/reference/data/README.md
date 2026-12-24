@@ -75,3 +75,14 @@ OMP_NUM_THREADS=2 uv run --group tools --python 3.13 python experimental/dlpno/i
 ```
 
 `butadiene` is the slowest, a few minutes.
+
+## `basis/` — `reference/active.py` (#6318)
+
+The metric and its orthogonal operators of `../../../../ic_mr_ccsd/metric.py`,
+η = 1e-4, doubles normal-ordered, the cut absolute, for the three singlets of
+`active/`, `cas44_weak`, `h2o_sym` and `h2o_str`. The generator's docstring
+says what each file is. `cas44_weak` is the one that loses singles to the cut.
+
+```bash
+uv run --group tools --python 3.13 python experimental/dlpno/ic_mr_ccsd/reference/active.py [--check]
+```
