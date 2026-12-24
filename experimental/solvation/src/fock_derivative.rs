@@ -44,7 +44,13 @@ pub fn fock_derivative(pcm: &Pcm, d: &[f64]) -> Result<Vec<f64>> {
 /// point, `surface_derivative`'s layout.
 pub(crate) struct Response {
     pub(crate) v: Vec<f64>,
+    /// `K⁻¹ R v`.
+    pub(crate) q: Vec<f64>,
+    /// `K⁻ᵀ v`.
+    pub(crate) p: Vec<f64>,
     pub(crate) dv: Vec<f64>,
+    /// `∂R v − ∂K q`.
+    pub(crate) right: Vec<f64>,
     /// `∂Rᵀ p`.
     pub(crate) r_p: Vec<f64>,
     /// `∂Kᵀ p`.
@@ -73,13 +79,16 @@ impl Response {
             r_p: surface.r_transpose(matrices, method, epsilon, &p),
             k_p: surface.k_transpose(matrices, method, epsilon, &p),
             v,
+            q,
+            p,
             dv,
+            right,
             dq,
         }
     }
 
     /// `∂v − ∂Kᵀ p`, what `∂p` is `K⁻ᵀ` of.
-    fn adjoint_right(&self) -> Vec<f64> {
+    pub(crate) fn adjoint_right(&self) -> Vec<f64> {
         let mut out = self.dv.clone();
         add(&mut out, -1.0, &self.k_p);
         out
@@ -98,6 +107,6 @@ impl Response {
 }
 
 /// `f` of each vector of `n` values of `x`.
-fn each(x: &[f64], n: usize, f: impl Fn(&[f64]) -> Vec<f64>) -> Vec<f64> {
+pub(crate) fn each(x: &[f64], n: usize, f: impl Fn(&[f64]) -> Vec<f64>) -> Vec<f64> {
     x.chunks_exact(n).flat_map(f).collect()
 }

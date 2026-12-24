@@ -325,7 +325,7 @@ and nothing beside them.
 | `esp_hessian` | The second derivative of the potential, contracted | #5915 |
 | | 2.8e-11 of the difference, symmetric to 4.0e-16 | |
 | `hessian` | The second derivative of `G` at a fixed density | #5916 |
-| | not built: #5916 | |
+| | 6.9e-9 of the difference, 1.6e-14 of PySCF (hartree/bohr²) | |
 | `fock_derivative` | The nuclear derivative of the solvent's Fock term at a fixed density | #5918 |
 | | 8.7e-12 of the difference, 4.9e-14 of PySCF | |
 | `uhf` | The solvated unrestricted Hartree-Fock | #5919 |
@@ -965,7 +965,39 @@ threads, nearly all of it the difference's gradients:
 
 ### `hessian`
 
-Not built: #5916.
+`solvent_hessian(&pcm, d)`: `∂²G/∂R∂R` at a fixed symmetric density,
+hartree/bohr², a symmetric `3 natoms × 3 natoms` matrix: the explicit solvent
+term of a nuclear Hessian. `gradient`'s expression once more:
+
+```text
+∂_y ∂_x G = ∂_y q_sym · ∂_x v + q_sym · ∂²v
+          + ½ [∂_y p · (∂_x R v − ∂_x K q) + ∂_x Rᵀ p · ∂_y v
+               − ∂_x Kᵀ p · ∂_y q + pᵀ ∂²R v − pᵀ ∂²K q]
+```
+
+`esp_hessian` gives `q_sym · ∂²v` and `fock_derivative`'s `Response` the
+charges' derivatives. `pᵀ ∂²K q` and `pᵀ ∂²R v` are the product rule over
+`D A S` and `D A`: `surface_hessian` and `double_layer_hessian` where one
+factor is differentiated twice, `surface_derivative`'s open forms where two
+are. SS(V)PE's `∂²K` is IEF-PCM's with its two vectors exchanged and averaged.
+
+**Not here**: the coupled term through the density's response, which is
+`fock_derivative`'s right-hand side and `response::kernel` in a nuclear
+coupled-perturbed solve. host_scf has none, so no total Hessian in solvent.
+
+`tests/hessian.rs`, 2 min in debug on two threads (the box shared), 100 s of
+it the difference's 264 gradients:
+
+| Check | Bar, hartree/bohr² | Largest seen |
+|-------|-----|--------------|
+| (a) at a seeded density in water, against the difference of `solvent_gradient`, five-point at 1e-4 bohr: every method on water and H2S, IEF-PCM on formaldehyde | 1e-6 | 6.9e-9 (of 11) |
+| symmetry there | 1e-9 | 2.8e-14 |
+| translation there | 1e-9 | 8.9e-13 |
+| at the converged densities, every method and solvent, against PySCF's three pieces | 1e-7 | 1.6e-14 (of 0.029) |
+
+The step stays at 1e-4 where `surface_hessian`'s had to shrink: the
+difference is 1e-9 on water, whose point at F = 4e-8 was the trouble there.
+`reference/hessian.py` takes 93 s.
 
 ### `fock_derivative`
 
