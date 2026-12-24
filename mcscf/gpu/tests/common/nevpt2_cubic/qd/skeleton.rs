@@ -1,19 +1,22 @@
-//! The NEVPT2 cubic harness's k = 3 references at the unequal-weight QD
-//! point (`docs/nevpt2_cubic.md`, "The correlation energy's third
-//! derivative", "A QD state"), SC and PC: the third derivatives along the
-//! one parametrization (`Point::inputs_at` at zero parameters) of term
-//! (i)'s Lagrangian's functionals of the integrals at fixed parameters,
-//! multipliers and densities, the QD sibling of `skeleton.rs`'s.
+//! The NEVPT2 cubic harness's k = 3 references at the fixed-weight QD
+//! points, the unequal one and the equal one (`docs/nevpt2_cubic.md`, "The
+//! correlation energy's third derivative", "A QD state"), SC and PC: the
+//! third derivatives along the one parametrization (`Point::inputs_at` at
+//! zero parameters) of term (i)'s Lagrangian's functionals of the
+//! integrals at fixed parameters, multipliers and densities, the QD
+//! sibling of `skeleton.rs`'s.
 //!
 //! - **N's adjoint** ([`Functionals::adjoint`]): f = ⟨h̄, h_MO⟩ + ⟨Λ,
 //!   B_MO⟩ at L[W^P]'s extra MO adjoint.
 //! - **The relaxed functional** ([`Functionals::relaxed`]): E_ρ +
 //!   Z·g_SA + Σ_r 2 w_r z_r·(H − E_r) c_r + Σ_{r<s} p_sr ⟨c_s|H|c_r⟩, p_sr =
-//!   2 (w_r − w_s) Θ_sr + ζ_sr (`lx.rs`'s L less N), at ρ = diag W^P, V_nn
-//!   included: E_ρ at ρ's γ and Γ, the CI terms at `lx.rs`'s quadratic
-//!   forms Σ_r w_r ½ (γ(c_r + u_r) − γ(c_r − u_r)) + Σ_{r<s} p_sr ¼
-//!   (γ(c_r + c_s) − γ(c_r − c_s)), u_r = z_r − (z_r·c_r) c_r, of trace 0
-//!   so with no core term, and Z·g_SA the state average's energy's
+//!   2 (w_r − w_s) Θ_sr + ζ_sr (`lx.rs`'s L less N), Θ a rotating pair's
+//!   alone, so at the equal point, where no pair rotates, p_sr = ζ_sr (θ,
+//!   a parameter, is zero along the one parametrization), at ρ = diag
+//!   W^P, V_nn included: E_ρ at ρ's γ and Γ, the CI terms at `lx.rs`'s
+//!   quadratic forms Σ_r w_r ½ (γ(c_r + u_r) − γ(c_r − u_r)) + Σ_{r<s}
+//!   p_sr ¼ (γ(c_r + c_s) − γ(c_r − c_s)), u_r = z_r − (z_r·c_r) c_r, of
+//!   trace 0 so with no core term, and Z·g_SA the state average's energy's
 //!   derivative along C (1 + ε K(Z)), `skeleton.rs`'s five-point stencil.
 //! - **The moved term** ([`Functionals::moved`]): the relaxed functional
 //!   at R's integrals over the orbitals carried from R′, as `skeleton.rs`'s.
