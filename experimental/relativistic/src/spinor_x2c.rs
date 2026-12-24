@@ -259,12 +259,12 @@ pub fn decouple(integrals: Integrals, c: f64) -> Result<SpinorX2c> {
     let upper = &v + &t + &w4;
     let lower = &w4 - &t;
     let large_metric = &s + &small_metric;
-    let vectors = generalized_vectors(
+    let vectors = positive_vectors(
         &two_by_two(&upper, &w4, &lower),
         &two_by_two(&large_metric, &small_metric, &small_metric),
     )?;
-    let large = vectors.submatrix(0, m, m, m);
-    let difference = vectors.submatrix(m, m, m, m);
+    let large = vectors.submatrix(0, 0, m, m);
+    let difference = vectors.submatrix(m, 0, m, m);
     // G = C_L† S C_L, well conditioned; C_L⁻¹ = G⁻¹ C_L† S.
     let projector = (&s * large).adjoint().to_owned();
     let gram_inverse_half = inverse_sqrt_hermitian(&(&projector * large))?;
@@ -337,10 +337,32 @@ fn add_i_sigma(m: &mut [c64], n: usize, f: f64, [hx, hy, hz]: &[Vec<f64>; 3]) {
     }
 }
 
-/// The eigenvectors `C`, eigenvalues ascending, of the Hermitian-definite
+/// The upper half of the eigenvectors of the pencil `(h, metric)`, as
+/// [`generalized_eigen`] orders them, cleared of the lower half's.
+///
+/// The solver's error is rounding times the largest eigenvalue, `2c²`, and
+/// mixes the two halves by it; `X` is read off that mixing. The residual
+/// `C₋†(H − ε M) C₊` is formed from the small elements themselves and holds
+/// their digits, so one first-order step over the gap removes the error
+/// (`notes/spinor_x2c.md`, "The limit").
+fn positive_vectors(h: &Mat<c64>, metric: &Mat<c64>) -> Result<Mat<c64>> {
+    let m = h.nrows() / 2;
+    let (values, vectors) = generalized_eigen(h, metric)?;
+    let negative = vectors.submatrix(0, 0, 2 * m, m);
+    let positive = vectors.submatrix(0, m, 2 * m, m);
+    let coupling = negative.adjoint() * (h * positive);
+    let overlap = negative.adjoint() * (metric * positive);
+    let mixing = Mat::from_fn(m, m, |i, j| {
+        let (below, above) = (values[i], values[m + j]);
+        (coupling[(i, j)] - overlap[(i, j)] * above) * (above - below).recip()
+    });
+    Ok(positive + negative * mixing)
+}
+
+/// The eigenvalues, ascending, and eigenvectors `C` of the Hermitian-definite
 /// pencil `A C = S C ε`, `C† S C = 1`: [`crate::linalg::eigh_generalized`]
 /// over complex matrices, `S = L L†` and `L⁻¹ A L⁻†` diagonalized.
-fn generalized_vectors(a: &Mat<c64>, s: &Mat<c64>) -> Result<Mat<c64>> {
+fn generalized_eigen(a: &Mat<c64>, s: &Mat<c64>) -> Result<(Vec<f64>, Mat<c64>)> {
     let n = a.nrows();
     let llt = s
         .llt(Side::Lower)
@@ -351,14 +373,10 @@ fn generalized_vectors(a: &Mat<c64>, s: &Mat<c64>) -> Result<Mat<c64>> {
     solve_lower_triangular_in_place(l, m.as_mut(), Par::Seq);
     let mut m = m.adjoint().to_owned();
     solve_lower_triangular_in_place(l, m.as_mut(), Par::Seq);
-    // The metric's second half (the difference C_S − C_L) carries −2c², the
-    // first the physics; with the large end first the tridiagonalization
-    // keeps the small one's digits (`notes/spinor_x2c.md`, "The limit").
-    let reversed = Mat::from_fn(n, n, |i, j| m[(n - 1 - i, n - 1 - j)]);
-    let (_, y) = eigh_hermitian(&to_vec(reversed.as_ref()), n)?;
-    let mut c = Mat::from_fn(n, n, |i, j| y[(n - 1 - i) + j * n]);
+    let (values, y) = eigh_hermitian(&to_vec(m.as_ref()), n)?;
+    let mut c = square(&y, n);
     solve_upper_triangular_in_place(l.adjoint(), c.as_mut(), Par::Seq);
-    Ok(c)
+    Ok((values, c))
 }
 
 /// `S^{−1/2}` of the Hermitian positive-definite `s`.

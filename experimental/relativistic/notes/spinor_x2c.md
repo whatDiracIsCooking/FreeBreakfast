@@ -53,12 +53,12 @@ PySCF checks that.
 
 | Check | Bar | water | HBr | HI | HI, Gaussian |
 |-------|-----|-------|-----|----|--------------|
-| `h` vs PySCF | 1e-8 | 8.5e-13 | 1.8e-13 | 2.0e-12 | 1.7e-12 |
-| `pV×p = 0`: `h` vs `1 ⊗ h` of `x2c`, uncontracted | 1e-10 | 2.9e-15 | 1.9e-14 | 2.2e-12 | 3.8e-12 |
-| the same, contracted | 1e-10 | 2.3e-15 | 2.2e-14 | 1.6e-11 | 3.5e-11 |
-| `h` vs `Θ h Θ⁻¹`, the larger of uncontracted and contracted | 1e-12 | 2.4e-16 | 1.8e-16 | 5.0e-16 | 9.2e-16 |
-| `h` vs `h†`, the same | 1e-12 | 1.3e-16 | 2.4e-16 | 2.8e-16 | 5.4e-16 |
-| `c × 100`: the spin-dependent part vs `add_spin_orbit` of `x2c_soc`, contracted | `max T/c²` | 3.5e-5 (9.4e-5) | 6.6e-6 (5.1e-3) | 4.3e-4 (1.6e-2) | not run |
+| `h` vs PySCF | 1e-8 | 8.6e-13 | 1.8e-13 | 2.0e-12 | 2.1e-12 |
+| `pV×p = 0`: `h` vs `1 ⊗ h` of `x2c`, uncontracted | 1e-10 | 3.4e-15 | 1.5e-14 | 2.1e-12 | 3.8e-12 |
+| the same, contracted | 1e-10 | 6.0e-15 | 2.0e-14 | 1.6e-11 | 3.5e-11 |
+| `h` vs `Θ h Θ⁻¹`, the larger of uncontracted and contracted | 1e-12 | 2.2e-16 | 1.8e-16 | 2.9e-16 | 1.1e-15 |
+| `h` vs `h†`, the same | 1e-12 | 1.1e-16 | 1.7e-16 | 2.2e-16 | 2.8e-16 |
+| `c × 100`: the spin-dependent part vs `add_spin_orbit` of `x2c_soc`, contracted | `max T/c²` | 1.2e-7 (9.4e-5) | 1.7e-6 (5.1e-3) | 7.0e-6 (1.6e-2) | not run |
 
 Water and HBr are in cc-pVDZ, HI in x2c-SVPall-2c.
 
@@ -66,21 +66,33 @@ Water and HBr are in cc-pVDZ, HI in x2c-SVPall-2c.
 
 The last row fixes the factor 1/2 and the signs of `add_spin_orbit` against
 the first-order operator. The error falls as `1/c²` as it should: water,
-contracted, 3.0e-4 at c, 3.0e-6 at `c × 10`, 3.3e-7 at `c × 30`. At
-`c × 100` it is rounding: the spin-dependent part is 5.0e-8 hartree there,
-beside an uncontracted `h` of 1.1e4. The eigensolver must keep digits far
-below its matrix's norm, `2c² = 3.8e8`; given the matrix with the large end
-last it did not (1.4e-4 for water and 5.9e-3 for HBr, both over the bar), so
-`generalized_vectors` hands it over reversed. At the physical c the order
-makes no difference. An atom-by-atom check of the same limit has the same
-floor.
+contracted, 3.0e-4 at c, 3.0e-6 at `c × 10`, 3.4e-7 at `c × 30`, 1.2e-7 at
+`c × 100`, where the spin-dependent part is 5.0e-8 hartree.
+
+That takes one step past the eigensolver. Its error is rounding times the
+matrix's norm, `2c² = 3.8e8` there, and mixes negative-energy solutions into
+the positive ones; `X − 1`, of order `1/c²`, is read off that mixing. As
+solved, water was 1.4e-4 off at `c × 100` and HBr 5.9e-3, both over the bar.
+Handing the solver the matrix with its large end first brought these two under
+it, but not the isolated atoms (S 3.7e-4, and Br and H of HBr atom by atom
+2.1e-2, `spinor_dlu`'s check). So `positive_vectors` corrects the subspace:
+with `C∓` the two halves as solved,
+
+```
+C₊ ← C₊ + C₋ Z,   Z_ij = [C₋† (H − ε_j M) C₊]_ij / (ε_j − ε_i),
+```
+
+one first-order step over the `2c²` gap. The residual is a product of the
+small elements themselves, so it carries their digits. After it S is at
+2.1e-7 and `spinor_dlu`'s HBr at 1.1e-6 (#6171). At the physical c nothing
+moves beyond the rounding of the table.
 
 ## TlH
 
 94 functions, N = 240 uncontracted, so a complex problem of dimension 960
-(x2c-SVPall's would be the 756 of the issue: N = 189). `h` is 7.1e-9 of its
+(x2c-SVPall's would be the 756 of the issue: N = 189). `h` is 4.5e-9 of its
 largest element (3.7e3 hartree) off PySCF; the whole Hamiltonian takes 1.3 s
-to 1.9 s in debug, PySCF 1.1 to 2.9 s.
+to 2.0 s in debug, PySCF 1.1 to 2.9 s.
 
 The error is the set's conditioning, not either program's: PySCF's own `h`
 moves by 5.4e-9 to 9.7e-9 (eight draws) when its S, T, V and W are multiplied
