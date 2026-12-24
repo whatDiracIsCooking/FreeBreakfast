@@ -364,9 +364,15 @@ fn water_in_cc_pvdz_matches_pyscf_in_three_batches() {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): hydrogen fluoride's rows in
+/// def2-TZVP against PySCF; `water_in_cc_pvdz_matches_pyscf_in_three_batches`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn hydrogen_fluoride_in_def2_tzvp_matches_pyscf_in_the_f_shells_rows() {
+    if fast_tests() {
+        return;
+    }
     check_library().expect("the library is the bindings'");
     let hf = basis(&data("hf.xyz"), "def2-tzvp");
     let n_ao = hf.nao_sphe() as usize;
