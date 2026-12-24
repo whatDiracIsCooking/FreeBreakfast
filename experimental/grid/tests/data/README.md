@@ -183,7 +183,7 @@ is `P_A / Σ_B P_B`. Header keys: `becke_scheme`, `a`, `row_sum_bar`,
   `stamps`; the densities `errors` describes): `electrons` (N),
   `integral`, `error` (= `integral − N`, in float64).
 
-### `xc`: `xc.json`, `xc_<code>.npy`
+### `xc`: `xc.json`, `xc_<code>.npy`, `xc2.json`, `xc2_<code>.npy`
 
 libxc's pointwise values of the functionals `fb-grid` hand-writes, written
 by their own generator, `tools/grid/reference_xc.py`, never by
@@ -235,6 +235,24 @@ and so `B3LYP`, 1e-14). And it evaluates
 at max(σ, `sigma_threshold`²): the s = 0 rows store σ = 0 and are libxc's
 values at σ = `sigma_threshold`² (1e-40, 1e-32, 5e-38), off σ = 0's by `vsigma` × σ, far
 below 1e-12 relative.
+
+**The second partials**, `xc2.json` and `xc2_<code>.npy`, are the same call
+at `deriv=2` with the same functionals, points, thresholds and rows (each
+`xc2` row's `rho` and `sigma` are the `xc` row's to the bit). The columns
+are `rho`, `v2rho2` for an LDA, and `rho`, `sigma`, `v2rho2` = ∂²e/∂ρ²,
+`v2rhosigma` = ∂²e/∂ρ∂σ, `v2sigma2` = ∂²e/∂σ² for a GGA. `xc2.json` has
+`xc.json`'s keys (`deriv` is 2) and one more in each case,
+`limit_columns_at_s0`: the columns whose s = 0 rows are **not libxc's**.
+That is `v2sigma2` of `GGA_X_B88` and `B3LYP` alone. libxc's closed form
+for B88 there is a difference of terms in 1/x² (x the reduced gradient) and
+is up to 0.375 of the value off, so those rows hold the σ → 0 limit instead,
+`4 γ β² / ρ⁴` (β = 0.0042, γ = 6), times 0.72 for `B3LYP`; the generator
+checks libxc's value at s = 1e-4 against it, within x² relative.
+
+The generator refuses a second partial off a five-point central difference
+of libxc's own first partials (relative step 1e-3, every ladder point but the
+ends of either ladder, `v2rhosigma` from both `vrho` and `vsigma`), over
+1.1e-9 of the point's energy scale; the largest is 1.2e-10, `GGA_C_PBE`'s.
 
 ### `ks`: `ks.json`, `ks_<name>_*.npy`
 
