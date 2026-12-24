@@ -21,8 +21,8 @@
 //! - [`whole_terms`]: the same four terms and the metric's over a list of
 //!   its weights, each built whole by its own function, with no layout.
 //! - [`sum`]: the terms, each a list of parts, into the total and, where
-//!   asked, a table of them; [`symmetrize`], the total's asymmetry and its
-//!   symmetrized form; [`sum_rule`], the translational sum rule.
+//!   asked, a table of them; the total's asymmetry, symmetrized form and
+//!   sum rule are `fb_core::primitives`' `symmetrize` and `sum_rule`.
 //! - [`moment_derivative`]: the host part of the derivative of the
 //!   moments of an order by the nuclei, beside the response's term.
 //! - [`relaxed_dipole`]: the dipole derivative and the polarizability at
@@ -228,47 +228,6 @@ pub fn sum<const N: usize>(terms: [&[&[f64]]; N], total: &mut [f64], table: Opti
     }
 }
 
-/// `h`, `x × x`, symmetrized in place, each pair replaced by its mean, the
-/// same sum on both sides, so exactly symmetric; returns the largest
-/// `|h − hᵀ|` before.
-///
-/// ```
-/// use fb_integrals_host::df_hessian::symmetrize;
-///
-/// let mut h = [1.0, 2.0, 4.0, 3.0];
-/// assert_eq!(symmetrize(&mut h, 2), 2.0);
-/// assert_eq!(h, [1.0, 3.0, 3.0, 3.0]);
-/// ```
-#[debug_requires(eq!(Some(h.len()), x.checked_mul(x)), "h is x × x")]
-pub fn symmetrize(h: &mut [f64], x: usize) -> f64 {
-    let mut asymmetry = 0.0_f64;
-    for r in 0..x {
-        for c in r + 1..x {
-            let (a, b) = (h[r * x + c], h[c * x + r]);
-            asymmetry = asymmetry.max((a - b).abs());
-            let mean = 0.5 * (a + b);
-            h[r * x + c] = mean;
-            h[c * x + r] = mean;
-        }
-    }
-    asymmetry
-}
-
-/// The translational sum rule of `h`, `x × x` at `x = 3 n_atom`: the
-/// largest `|Σ_A h[3 A + k][y]|` over the axis k and the column y.
-#[debug_requires(eq!(Some(h.len()), x.checked_mul(x)), "h is x × x")]
-#[must_use]
-pub fn sum_rule(h: &[f64], x: usize) -> f64 {
-    let mut largest = 0.0_f64;
-    for k in 0..3 {
-        for y in 0..x {
-            let sum: f64 = (k..x).step_by(3).map(|r| h[r * x + y]).sum();
-            largest = largest.max(sum.abs());
-        }
-    }
-    largest
-}
-
 /// The derivative by the nuclei of the moments of `order` about `origin`
 /// into `into`, `3 n_atom × n_c` at `n_c x + c` for each Cartesian power
 /// `e` of [`components`]`(order)` (`docs/hessian.md`, "Intensities"): with
@@ -443,7 +402,7 @@ pub fn relaxed_dipole(
 
 #[cfg(test)]
 mod tests {
-    use super::{SecondDerivatives, one_electron_terms, sum_rule, whole_terms};
+    use super::{SecondDerivatives, one_electron_terms, whole_terms};
     use crate::hessian_store::HessianLayout;
     use crate::pool::HostPool;
     use crate::v_potential_en::point_charges;
@@ -500,23 +459,5 @@ mod tests {
             assert!((a - b).abs() <= 1e-12 * largest, "{a} against {b}");
         }
         assert!(whole[4 * x * x..].iter().all(|&m| m == 0.0));
-    }
-
-    /// The sum rule sums the first index over the atoms, per axis and
-    /// column: a Hessian whose rows over the atoms cancel is 0, and one
-    /// element off moves it by that element.
-    #[test]
-    fn the_sum_rule_sums_over_the_atoms() {
-        let x = 6;
-        let mut h: Vec<f64> = (0..x * x)
-            .map(|i| {
-                let (r, c) = (i / x, i % x);
-                let sign = if r < 3 { 1.0 } else { -1.0 };
-                sign * ((r % 3) * 10 + c) as f64
-            })
-            .collect();
-        assert_eq!(sum_rule(&h, x), 0.0);
-        h[4 * x + 2] += 0.5;
-        assert_eq!(sum_rule(&h, x), 0.5);
     }
 }

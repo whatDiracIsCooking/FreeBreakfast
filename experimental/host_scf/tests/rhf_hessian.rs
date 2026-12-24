@@ -21,7 +21,8 @@ use fb_host_scf::molecules::{self, TestMolecule};
 use fb_host_scf::rhf::{Options, Scf, core_hamiltonian, rhf};
 use fb_host_scf::rhf_gradient::rhf_gradient;
 use fb_host_scf::rhf_hessian::rhf_hessian;
-use fb_integrals_host::df_hessian::{TERMS, sum_rule, symmetrize};
+use fb_core::primitives::{sum_rule, symmetrize};
+use fb_integrals_host::df_hessian::TERMS;
 use hessian_common::difference;
 
 const BAR: f64 = 1e-6;

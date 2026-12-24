@@ -24,7 +24,7 @@ use fb_host_scf::molecules::{self, TestMolecule};
 use fb_host_scf::rhf::{Options, Scf, core_hamiltonian, rhf};
 use fb_host_scf::rhf_gradient::rhf_gradient;
 use fb_host_scf::rhf_hessian::{NuclearHessian, rhf_hessian};
-use fb_integrals_host::df_hessian::symmetrize;
+use fb_core::primitives::symmetrize;
 use fb_integrals_host::v_potential_en::PointCharge;
 use hessian_common::difference;
 

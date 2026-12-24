@@ -32,7 +32,8 @@ use fb_host_scf::rhf_hessian::{NuclearHessian, rhf_hessian};
 use fb_host_scf::uhf::{Uhf, uhf};
 use fb_host_scf::uhf_gradient::uhf_gradient;
 use fb_host_scf::uhf_hessian::uhf_hessian;
-use fb_integrals_host::df_hessian::{TERMS, sum_rule, symmetrize};
+use fb_core::primitives::{sum_rule, symmetrize};
+use fb_integrals_host::df_hessian::TERMS;
 use hessian_common::difference;
 
 const BAR: f64 = 1e-6;

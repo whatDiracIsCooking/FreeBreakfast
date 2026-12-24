@@ -29,7 +29,7 @@ use fb_host_scf::linalg::eigh;
 use fb_host_scf::rhf::{self, core_hamiltonian, rhf};
 use fb_host_scf::rhf_gradient::rhf_gradient;
 use fb_host_scf::rhf_hessian::rhf_hessian;
-use fb_integrals_host::df_hessian::symmetrize;
+use fb_core::primitives::symmetrize;
 
 use crate::cds::cross;
 use crate::energy::{Pcm, dot};

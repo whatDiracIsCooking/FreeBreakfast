@@ -16,7 +16,7 @@ use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::types::Double3;
 use fb_host_scf::molecules;
-use fb_integrals_host::df_hessian::{sum_rule, symmetrize};
+use fb_core::primitives::{sum_rule, symmetrize};
 use fb_solvation::cds_gradient::free_energy_gradient;
 use fb_solvation::cds_hessian::free_energy_hessian;
 use fb_solvation::reference;

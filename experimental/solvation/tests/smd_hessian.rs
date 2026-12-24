@@ -21,7 +21,7 @@ use fb_core::types::Double3;
 use fb_host_scf::cphf;
 use fb_host_scf::molecules::{self, TestMolecule};
 use fb_host_scf::rhf::{self, core_hamiltonian};
-use fb_integrals_host::df_hessian::{sum_rule, symmetrize};
+use fb_core::primitives::{sum_rule, symmetrize};
 use fb_solvation::cds_hessian::free_energy_hessian;
 use fb_solvation::energy::Pcm;
 use fb_solvation::hessian::solvent_hessian;

@@ -21,7 +21,7 @@ use fb_grid::ks_scf::{self, HessianOptions, rks};
 use fb_grid::xc::Functional;
 use fb_host_scf::molecules::{self, TestMolecule};
 use fb_host_scf::rhf;
-use fb_integrals_host::df_hessian::{sum_rule, symmetrize};
+use fb_core::primitives::{sum_rule, symmetrize};
 use fb_solvation::energy::Pcm;
 use fb_solvation::ks::{SolvatedRks, solvated_rks};
 use fb_solvation::ks_gradient::gradient;
