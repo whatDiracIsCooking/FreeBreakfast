@@ -3,7 +3,9 @@
 //! "`ks`") on water and formaldehyde; at seeded random points around a
 //! seeded random molecule, the first derivatives against a central
 //! difference of the values and the second against a central difference of
-//! the first; and `Σ_g w_g φ_μ φ_ν` on the level-3 SSF grid, contracted
+//! the first; at seeded random points around `fb_host_scf`'s molecules, in
+//! cc-pVDZ and cc-pVTZ, the third derivatives against a central difference
+//! of the second; and `Σ_g w_g φ_μ φ_ν` on the level-3 SSF grid, contracted
 //! with the golden's D, against its `trace(D S)`.
 
 use std::path::{Path, PathBuf};
@@ -12,9 +14,10 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::types::Double3;
-use fb_grid::ao::{Ao, PAIRS, components};
+use fb_grid::ao::{Ao, PAIRS, TRIPLES, components};
 use fb_grid::becke::Scheme;
 use fb_grid::molecule::MolecularGrid;
+use fb_host_scf::molecules;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 use serde_json::Value;
@@ -173,12 +176,106 @@ fn system(seed: u64, natm: usize) -> (Vec<u32>, Vec<[f64; 3]>) {
     (z, nuclei)
 }
 
-/// Check (a): at seeded random points around a seeded random molecule
-/// (each a nucleus plus a uniform offset in a 4-bohr cube), each first
-/// derivative against a central difference of the value along its axis,
-/// and each stored second derivative `∂_i ∂_j` against the central
+/// Check (a), orders 1 and 2: at seeded random points around a seeded
+/// random molecule (each a nucleus plus a uniform offset in a 4-bohr cube),
+/// each first derivative against a central difference of the value along
+/// its axis, and each stored second derivative `∂_i ∂_j` against the central
 /// difference of `∂_i φ` along j and of `∂_j φ` along i, which also holds
-/// the true Hessian's symmetry against the six stored.
+/// the true Hessian's symmetry against the six stored. The bar and the step
+/// are [`check_against_differences`]'s.
+#[test]
+fn derivatives_match_central_differences() {
+    let (charges, nuclei) = system(55890, 3);
+    let basis = basis(&charges, &nuclei);
+    let ao = Ao::new(&basis);
+    let mut rng = XorShiftRng::seed_from_u64(55891);
+    let points = random_points(&mut rng, &nuclei, 40);
+    // (the derivative's component, the component differenced, the axis).
+    let mut checks: Vec<(usize, usize, usize)> = (0..3).map(|i| (1 + i, 0, i)).collect();
+    for (q, &(i, j)) in PAIRS.iter().enumerate() {
+        checks.extend([(4 + q, 1 + i, j), (4 + q, 1 + j, i)]);
+    }
+    assert_eq!(components(2), 4 + PAIRS.len());
+    check_against_differences(&format!("{charges:?}"), &ao, &points, 2, &checks);
+}
+
+/// Check (a), order 3 (#6045): at seeded random points around water,
+/// formaldehyde and H2S, in cc-pVDZ (s, p, d) and in cc-pVTZ (f on the
+/// heavy atoms), each stored third derivative `∂_i ∂_j ∂_k` against the
+/// central difference of the stored second derivative of each two of its
+/// axes along the third. The bar and the step are
+/// [`check_against_differences`]'s; and orders 0 to 2 of the order-3 call
+/// are the lower calls' bit for bit.
+#[test]
+fn third_derivatives_match_central_differences() {
+    let pair = |i: usize, j: usize| 4 + PAIRS.iter().position(|&p| p == (i, j)).expect("i <= j");
+    let checks: Vec<(usize, usize, usize)> = TRIPLES
+        .iter()
+        .enumerate()
+        .flat_map(|(q, &(i, j, k))| {
+            let to = 10 + q;
+            [
+                (to, pair(j, k), i),
+                (to, pair(i, k), j),
+                (to, pair(i, j), k),
+            ]
+        })
+        .collect();
+    assert_eq!(components(3), 10 + TRIPLES.len());
+    let mut rng = XorShiftRng::seed_from_u64(6045);
+    for test in molecules::all().expect("the molecules read") {
+        let nuclei: Vec<[f64; 3]> = test
+            .molecule
+            .atoms()
+            .iter()
+            .map(|a| [a.position.x, a.position.y, a.position.z])
+            .collect();
+        for (set, highest) in [("cc-pVDZ", 2), ("cc-pVTZ", 3)] {
+            let basis = fb_io::basis::resolve_basis(set)
+                .expect("the set is compiled in")
+                .primitive_normalized()
+                .place(&test.molecule)
+                .expect("the basis places");
+            for l in 0..=highest {
+                assert!(
+                    basis.shells().iter().any(|s| s.angular_momentum() == l),
+                    "{} {set}: no shell of l = {l}",
+                    test.name
+                );
+            }
+            let ao = Ao::new(&basis);
+            let points = random_points(&mut rng, &nuclei, 40);
+            let name = format!("{} {set}", test.name);
+            check_against_differences(&name, &ao, &points, 3, &checks);
+
+            let third = ao.eval(&points, 3);
+            for order in 0..3 {
+                let lower = ao.eval(&points, order);
+                assert!(
+                    lower
+                        .iter()
+                        .zip(&third)
+                        .all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "{name}: order {order} is not the order-3 call's"
+                );
+            }
+        }
+    }
+}
+
+/// `count` points, each a nucleus plus a uniform offset in a 4-bohr cube.
+fn random_points(rng: &mut XorShiftRng, nuclei: &[[f64; 3]], count: usize) -> Vec<[f64; 3]> {
+    (0..count)
+        .map(|_| {
+            let a = nuclei[rng.random_range(0..nuclei.len())];
+            a.map(|c| c + rng.random_range(-2.0..2.0))
+        })
+        .collect()
+}
+
+/// Every AO's derivatives of `order` at `points` against central
+/// differences of the order below: each of `checks` is a component, the
+/// component differenced for it and the axis it is differenced along.
 ///
 /// **The bar.** The two-point difference `D(h) = (f(x + h) − f(x − h)) / 2h`
 /// is `f' + C h² + E h⁴ + …` (`C = f'''/6`, `E = f⁽⁵⁾/120`), so
@@ -192,26 +289,22 @@ fn system(seed: u64, natm: usize) -> (Vec<u32>, Vec<[f64; 3]>) {
 /// **The step.** The tightest exponent of cc-pVDZ's O is 11720 bohr⁻², a
 /// length of `1 / sqrt(2α) ≈ 6.5e-3` bohr; `h = 1e-4` is 1.5% of it, so
 /// `E h⁴` stays below `C h²` by `(h / length)² ≈ 2e-4` there and far more
-/// for the diffuse functions, and the rounding term, 1e-10 of M, sits below
-/// the truncation of all but the flattest entries. A wrong derivative term
-/// is off by O(M).
-#[test]
-fn derivatives_match_central_differences() {
+/// for the diffuse functions (sulfur's 110800 bohr⁻²: 5% and `2e-3`), and
+/// the rounding term, 1e-10 of M, sits below the truncation of all but the
+/// flattest entries. A wrong derivative term is off by O(M). Where the two terms do cancel, `C h² ≈ −5 E h⁴`, the
+/// error is a few `E h⁴ ~ M k⁵ h⁴ / 120` at a local wavenumber k, under
+/// the rounding term for every k below some 30 bohr⁻¹.
+fn check_against_differences(
+    name: &str,
+    ao: &Ao<'_>,
+    points: &[[f64; 3]],
+    order: usize,
+    checks: &[(usize, usize, usize)],
+) {
     const H: f64 = 1e-4;
     const DELTA: f64 = 1e-14;
-    const POINTS: usize = 40;
-    let (charges, nuclei) = system(55890, 3);
-    let basis = basis(&charges, &nuclei);
-    let ao = Ao::new(&basis);
-    let nao = ao.nao();
-    let mut rng = XorShiftRng::seed_from_u64(55891);
-    let points: Vec<[f64; 3]> = (0..POINTS)
-        .map(|_| {
-            let a = nuclei[rng.random_range(0..nuclei.len())];
-            a.map(|c| c + rng.random_range(-2.0..2.0))
-        })
-        .collect();
-    let at_points = ao.eval(&points, 2);
+    let (n, nao) = (points.len(), ao.nao());
+    let at_points = ao.eval(points, order);
 
     // Every point displaced along each axis by −2h, −h, h, 2h: stencil s of
     // axis a of point p is displaced point 4 (3 p + a) + s.
@@ -229,47 +322,44 @@ fn derivatives_match_central_differences() {
         })
         .collect();
     let nd = displaced.len();
-    let moved = ao.eval(&displaced, 1);
+    let moved = ao.eval(&displaced, order - 1);
     let f = |p: usize, a: usize, s: usize, mu: usize, k: usize| {
         moved[4 * (3 * p + a) + s + nd * (mu + nao * k)]
     };
-    let got = |p: usize, mu: usize, k: usize| at_points[p + POINTS * (mu + nao * k)];
-
-    // Component `k` of `mu` differenced along axis `a` at point p, against
-    // `want`; returns the error over the bar.
-    let check = |p: usize, mu: usize, k: usize, a: usize, want: f64| -> f64 {
-        let d1 = (f(p, a, 2, mu, k) - f(p, a, 1, mu, k)) / (2.0 * H);
-        let d2 = (f(p, a, 3, mu, k) - f(p, a, 0, mu, k)) / (4.0 * H);
-        let largest = (0..POINTS)
-            .flat_map(|q| (0..4).map(move |s| (q, s)))
-            .map(|(q, s)| f(q, a, s, mu, k).abs())
-            .fold(0.0, f64::max);
-        let bar = (d2 - d1).abs() + DELTA * largest / H;
-        let error = (want - d1).abs();
-        assert!(
-            error <= bar,
-            "point {p} {:?}, AO {mu}: component {k} along {a}: {want:e} against {d1:e} \
-             (2h: {d2:e}), {error:e} over a bar of {bar:e}",
-            points[p]
-        );
-        error / bar
-    };
 
     let mut worst: f64 = 0.0;
-    for p in 0..POINTS {
-        for mu in 0..nao {
-            for i in 0..3 {
-                worst = worst.max(check(p, mu, 0, i, got(p, mu, 1 + i)));
+    // The largest bar over the largest value of its derivative.
+    let mut loosest: f64 = 0.0;
+    for mu in 0..nao {
+        for &(to, from, a) in checks {
+            let largest = (0..n)
+                .flat_map(|q| (0..4).map(move |s| (q, s)))
+                .map(|(q, s)| f(q, a, s, mu, from).abs())
+                .fold(0.0, f64::max);
+            let (mut bars, mut values) = (0.0_f64, 0.0_f64);
+            for (p, point) in points.iter().enumerate() {
+                let want = at_points[p + n * (mu + nao * to)];
+                let d1 = (f(p, a, 2, mu, from) - f(p, a, 1, mu, from)) / (2.0 * H);
+                let d2 = (f(p, a, 3, mu, from) - f(p, a, 0, mu, from)) / (4.0 * H);
+                let bar = (d2 - d1).abs() + DELTA * largest / H;
+                let error = (want - d1).abs();
+                assert!(
+                    error <= bar,
+                    "{name}: point {p} {point:?}, AO {mu}: component {to} against {from} along \
+                     {a}: {want:e} against {d1:e} (2h: {d2:e}), {error:e} over a bar of {bar:e}"
+                );
+                worst = worst.max(error / bar);
+                bars = bars.max(bar);
+                values = values.max(want.abs());
             }
-            for (q, &(i, j)) in PAIRS.iter().enumerate() {
-                let want = got(p, mu, 4 + q);
-                worst = worst.max(check(p, mu, 1 + i, j, want));
-                worst = worst.max(check(p, mu, 1 + j, i, want));
-            }
+            assert!(values > 0.0, "{name}: AO {mu} component {to} is all zero");
+            loosest = loosest.max(bars / values);
         }
     }
-    assert_eq!(components(2), 4 + PAIRS.len());
-    println!("{charges:?}: {nao} AOs at {POINTS} points, worst error / bar {worst:.3}");
+    println!(
+        "{name}: order {order}, {nao} AOs at {n} points, worst error / bar {worst:.3}, \
+         loosest bar {loosest:.1e} of its component's largest"
+    );
 }
 
 /// `Σ_g w_g φ_μ φ_ν` on the level-3 SSF grid (the `ks` energies' own,
