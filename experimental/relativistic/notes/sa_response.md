@@ -99,7 +99,7 @@ molecule and Hamiltonian that has none, and writes beside it, per target `<t>`:
 | `<m>_<ham>_<t>_overlap` | nmo (nmo + 1) / 2 | over the MOs, packed lower |
 | `<m>_<ham>_<t>_generator` | 3 n_atom | row `3 A + x` |
 
-No right-hand side is committed yet; #6177 writes them.
+#6177 (`T + V`) and #6180 (the DLU core) committed the right-hand sides.
 
 ## The checks and the run
 

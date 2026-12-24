@@ -26,7 +26,7 @@ normalized Gaussian at C is
 point charge's `2π/p R_tuv(p, P − C)` with the Boys argument's and the
 recurrence's exponent `p → q` and a factor `sqrt(q/p)`. So both entry
 points are `pvp`'s pass run with each charge's ζ. The nuclei's derivative
-is not here (`pvp_gradient`'s Gaussian counterpart is not built).
+is `gaussian_nucleus_gradient`'s (#6169).
 
 **The one change to `src/pvp.rs`.** The pass behind `pvp::components`
 became `pub(crate) fn pass<const K>(basis, charges, zeta, derivatives)`:
