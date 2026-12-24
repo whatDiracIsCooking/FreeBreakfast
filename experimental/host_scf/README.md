@@ -8,8 +8,8 @@ Hartree-Fock from the SAD stamps by DIIS, a Fock hook through which another
 prototype adds a density-dependent term without touching the SCF, the
 coupled-perturbed solver with the hook's kernel, the unrestricted
 Hartree-Fock through the same hook, the nuclear gradients of both with
-the hook's term, and the restricted one's nuclear Hessian with the hook's
-second derivatives and kernel. Plain Rust over the
+the hook's term, and their nuclear Hessians, the restricted one's with the
+hook's second derivatives and kernel. Plain Rust over the
 rebuild's device-free crates (`fb-core`, `fb-basis`, `fb-io`,
 `fb-integrals-host`, `fb-stamps`), with faer for the dense linear algebra:
 no GPU, no kernel library, no CMake target. Every module is checked
@@ -105,6 +105,8 @@ against PySCF or a finite difference.
 | `uhf(molecule, basis, aux, core, hook, &options)` | `rhf`'s, the molecule at its own multiplicity, `Option<UhfHook>` | `Result<Uhf>` | as `rhf`; Err `config` if the electrons and the multiplicity do not fit |
 | **`uhf_gradient`** | | | `tests/uhf_gradient.rs` |
 | `uhf_gradient(molecule, basis, aux, &scf, hook)` | a `Uhf` over `core_hamiltonian`, `Option<UhfGradientHook>` | `NuclearGradient` | as `rhf_gradient` |
+| **`uhf_hessian`** | | | `tests/uhf_hessian.rs` |
+| `uhf_hessian(molecule, basis, aux, &scf, &options)` | a `Uhf` over `core_hamiltonian` with no hook, `cphf::Options` | `Result<NuclearHessian>` | as `rhf_hessian` |
 | **`hook`** | | | `tests/hook.rs`, `tests/hook_gradient.rs`, `tests/hook_hessian.rs` |
 | `Hook<'a>` | `dyn FnMut(&[f64]) -> (Vec<f64>, f64)` | the callee's type ("The hook's contract") | — |
 | `SpinHook<'a>` | `dyn FnMut(&[f64], &[f64]) -> (Vec<f64>, Vec<f64>, f64)` | the callee's type of a term of `(D_α, D_β)` ("The hook's contract") | — |
@@ -444,6 +446,7 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `hook` | The Fock hook, and its term of the gradient | #5662, #5679 |
 | `cphf` | The coupled-perturbed solver and the polarizability | #5663 |
 | `ucphf` | The unrestricted coupled-perturbed solver and the polarizability | #6274 |
+| `uhf_hessian` | The nuclear Hessian of the DF-UHF | #6278 |
 
 ### `linalg`
 
@@ -1312,6 +1315,36 @@ across the bond turns the hole to the orientation it prefers, however weak the
 field, so the vacuum difference is not that `α`: it is the bond's value along
 the bond, and the larger of the two transverse ones across it, which is what
 the vacuum check holds. With the hole pinned all nine elements are held.
+
+### `uhf_hessian`
+
+`uhf_hessian(molecule, basis, aux, &scf, &options) -> Result<NuclearHessian>`:
+`rhf_hessian`'s assembly over the two spins of a converged `Uhf`, at its own
+exchange fraction `x`. The one-electron terms are at the total `D` and
+`W = Σ_σ D_σ F_σ D_σ`, the Coulomb energy's second derivative at `D` and the
+exchange's at each `D_σ` with a factor of `x/2`. The response is
+`ucphf::solve_right_hand_sides` over the `3N` coordinates, each spin's
+right-hand side from `F_σ^x = h^x + ∂J[D] − x ∂K[D_σ]` and its occupied block
+`−½ S^x_oo`. The first derivatives and the response part are `rhf_hessian`'s
+own code, over one channel there and two here. No hook is taken: the Hessian
+of an SCF that ran with one lacks the term, and nothing detects it.
+
+**The checks** (`tests/uhf_hessian.rs`, the SCFs to 1e-10, the difference
+`tests/rhf_hessian.rs`' of `uhf_gradient`; PySCF's is `df.hessian.uhf` with
+`auxbasis_response = 2`, `reference/uhf_hessian.py`, 27 s; hartree/bohr²):
+
+| Check | Bar |
+|-------|-----|
+| the whole matrix against the five-point difference: triplet methylene at x = 1 and 0.2, hydroxyl at x = 1 | 1e-6 |
+| against PySCF at x = 1: methylene, hydroxyl | 1e-6 |
+| asymmetry and row sums over the atoms, on each; the hydrogen atom (an empty β block) | 1e-7 |
+| a singlet against `rhf_hessian`, term by term: the closed shells at x = 1, water at 0.2 and 0 | 1e-7 |
+
+PySCF's hydroxyl matrix is itself 3.5e-7 from the difference of PySCF's own
+gradient and 2.3e-7 from symmetric, which is nearly all of its distance from
+this one. The hole's zero mode (`### ucphf`) does not reach this Hessian: a
+displaced diatomic is still axial, so its right-hand sides are orthogonal to
+the mode and its energy does not depend on where the hole points.
 
 ## The molecules and the harness
 

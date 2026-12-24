@@ -75,11 +75,25 @@ pub fn two_electron_hessian(
     density: &[f64],
     exchange: f64,
 ) -> TwoElectronHessian {
+    of_densities(basis, aux, fit, density, &[density], 0.25 * exchange)
+}
+
+/// The second derivative of `½ tr(D J[D]) − factor Σ_σ tr(D_σ K[D_σ])`, `D`
+/// the `density` and `D_σ` each of `exchanged`: the gradient's two terms
+/// (`rhf_gradient`'s `System::gradient`) at the same arguments. In the module
+/// doc's form the exchange's `s` is `−2 factor` and its product a sum over
+/// the `D_σ`.
+pub(crate) fn of_densities(
+    basis: &BasisSet,
+    aux: &BasisSet,
+    fit: &Fit,
+    density: &[f64],
+    exchanged: &[&[f64]],
+    factor: f64,
+) -> TwoElectronHessian {
     let first = FitDerivative::new(basis, aux, fit);
     let naux = first.naux;
     let atoms = atoms_of(aux);
-    // The gradient's: `−factor tr(D K[D])`.
-    let factor = 0.25 * exchange;
 
     // `W_x` for every coordinate: contracted with the density, and whole
     // where the exchange reads it.
@@ -111,13 +125,13 @@ pub fn two_electron_hessian(
     let exchange = if factor == 0.0 {
         vec![0.0; n3 * n3]
     } else {
-        let (gamma, omega) = exchange_weights(fit, &[density], factor, &first.c);
+        let (gamma, omega) = exchange_weights(fit, exchanged, factor, &first.c);
         // `s ⟨W_x, W_y⟩ = Σ_kP W_x Γ[W_y]`, `Γ` the gradient's map of a
         // tensor.
         let products = whole
             .iter()
             .flat_map(|y| {
-                let gamma = exchange_gamma(fit, &[density], factor, y);
+                let gamma = exchange_gamma(fit, exchanged, factor, y);
                 whole
                     .par_iter()
                     .map(|x| x.iter().zip(&gamma).fold(0.0, |s, (x, g)| x.mul_add(*g, s)))
