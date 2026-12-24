@@ -195,7 +195,7 @@ fn the_qd_unequal_terms_hold_their_guard() {
     );
     let guard: BTreeMap<String, Vec<f64>> = (p.qd.iter())
         .map(|qd| {
-            let own = qd_multiplier::own(qd);
+            let own = qd_multiplier::own(&p, qd);
             let t = second.term(&as_multipliers(&own), None);
             (tag(qd.contraction).to_owned(), guarded(&t))
         })
@@ -240,8 +240,8 @@ fn stationary(
 }
 
 /// The rows at the point against L's terms (the module's doc).
-fn the_rows_are_the_terms(qd: &Qd, g: &common::nevpt2_cubic::multiplier::Constraint) {
-    let own = qd_multiplier::own(qd);
+fn the_rows_are_the_terms(p: &Point, qd: &Qd, g: &common::nevpt2_cubic::multiplier::Constraint) {
+    let own = qd_multiplier::own(p, qd);
     let [cas, f] = g.shares(&as_multipliers(&own));
     let want = [qd.terms[3] + qd.terms[4] + qd.terms[5], qd.terms[6]];
     println!(
@@ -274,7 +274,7 @@ fn writes_the_difference_references() {
     let at = qd_multiplier::constraints_at(&p, &[vec![0.0; p.coordinates()]]);
     println!("g at the point: {:.1} s", begun.elapsed().as_secs_f64());
     for qd in &p.qd {
-        the_rows_are_the_terms(qd, &at[0]);
+        the_rows_are_the_terms(&p, qd, &at[0]);
     }
     let mut seconds = HashMap::new();
     for (i, j) in pairs() {
@@ -339,7 +339,7 @@ fn writes_the_difference_references() {
         println!("wrote {}", file.display());
         files.push(file);
         let scale = (all.chunks(COLUMNS.len())).fold(0.0_f64, |l, r| l.max(r[0].abs()));
-        let own = qd_multiplier::own(qd);
+        let own = qd_multiplier::own(&p, qd);
         let path: Vec<f64> = (firsts.iter().zip(&along).enumerate())
             .map(|(a, (g, l))| stationary(g, (&as_multipliers(&own), &l.value()), scale, (t, a)))
             .collect();
