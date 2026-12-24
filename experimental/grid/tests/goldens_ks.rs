@@ -108,6 +108,10 @@ fn every_case_matches_its_header() {
         array(case, "ao_file", "ao_shape", &[10, n, nao]);
         let rho = array(case, "rho_file", "rho_shape", &[n, n_rho]);
         // sigma is |grad rho|^2 of the same row.
+        assert_eq!(case.get("tau_file").is_some(), case["name"] == "water");
+        if case.get("tau_file").is_some() {
+            array(case, "tau_file", "tau_shape", &[n]);
+        }
         for p in 0..n {
             let grad: f64 = (1..4).map(|c| rho.data[p + n * c].powi(2)).sum();
             let sigma = rho.data[p + n * 4];

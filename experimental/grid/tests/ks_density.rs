@@ -2,8 +2,10 @@
 //! ρ golden (`tests/data/README.md`, "`ks`") at its points and D on water
 //! and formaldehyde; check (a), at a seeded random symmetric D and seeded
 //! random points around a seeded random molecule, ∇ρ against a central
-//! difference of ρ; and `Σ_g w_g ρ_g` on the SSF grid at levels 1 and 3
-//! against the golden's electron count on the same points.
+//! difference of ρ; `Σ_g w_g ρ_g` on the SSF grid at levels 1 and 3
+//! against the golden's electron count on the same points; τ against the
+//! same golden's on water; and at a seeded random D `Σ_g w_g τ_g` on those
+//! grids against `trace(D T)`.
 
 use std::path::{Path, PathBuf};
 
@@ -13,11 +15,15 @@ use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::types::Double3;
 use fb_grid::ao::Ao;
 use fb_grid::becke::Scheme;
-use fb_grid::ks_density::{chunk, density};
+use fb_grid::ks_density::{chunk, chunk_with_tau, density, density_with_tau};
 use fb_grid::molecule::MolecularGrid;
+use fb_host_scf::linalg::unpack_lower;
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 use serde_json::Value;
+
+#[path = "common/fixed_density.rs"]
+mod fixed_density;
 
 fn data(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -333,6 +339,123 @@ fn the_grid_integrates_to_the_golden_electron_count() {
                 "{name} level {level}: {} points, Σ w ρ − PySCF's = {:e}",
                 grid.points.len(),
                 electrons - want
+            );
+        }
+    }
+}
+
+/// τ at the golden's 200 points of water against its `tau` file, to 1e-12
+/// of the largest, and everything else [`density_with_tau`] returns
+/// [`density`]'s to the bit.
+///
+/// **The bar** is [`density_matches_the_golden`]'s: the same two sums of
+/// `nao²` products, of `∇φ` for φ; every term of τ is a square at a
+/// positive D, so there is less to cancel. A missing ½ or axis is off by
+/// O(1).
+#[test]
+fn tau_matches_the_golden() {
+    const BAR: f64 = 1e-12;
+    let h = header();
+    let case = &h["cases"][0];
+    let (charges, nuclei) = molecule(case);
+    let basis = basis(&charges, &nuclei);
+    let ao = Ao::new(&basis);
+    let nao = ao.nao();
+    let dm = dm(case, nao);
+    let points = npy(&case["points_file"]);
+    let n = points.shape[0];
+    let points: Vec<[f64; 3]> = (0..n)
+        .map(|p| [0, 1, 2].map(|c| points.data[p + n * c]))
+        .collect();
+    let want = npy(&case["tau_file"]).data;
+    assert_eq!(want.len(), n);
+
+    let ours = density_with_tau(&ao, &dm, &points);
+    let largest = want.iter().fold(0.0_f64, |m, t| m.max(t.abs()));
+    let mut worst = 0.0_f64;
+    for (p, (got, want)) in ours.tau.iter().zip(&want).enumerate() {
+        let error = (got - want).abs() / largest;
+        worst = worst.max(error);
+        assert!(error <= BAR, "point {p}: {got:e} against {want:e}");
+    }
+    println!("water: worst τ error over the largest {worst:.1e}");
+
+    let mut without = ours.clone();
+    without.tau.clear();
+    assert_eq!(without, density(&ao, &dm, &points, 1));
+
+    // One chunk of all the points is the chunked result, and ∇φD is left
+    // behind: τ is half its dot with ∇φ, axis by axis.
+    let values = ao.eval(&points, 2);
+    let mut products = vec![f64::NAN; n * nao * 4];
+    let whole = chunk_with_tau(&values, n, nao, &dm, &mut products);
+    assert_eq!(whole, ours);
+    for p in 0..n {
+        let tau: f64 = (1..4)
+            .map(|k| {
+                let at = |nu: usize| p + n * (nu + nao * k);
+                let dot: f64 = (0..nao).map(|nu| values[at(nu)] * products[at(nu)]).sum();
+                0.5 * dot
+            })
+            .sum();
+        assert_eq!(tau, ours.tau[p], "point {p}");
+    }
+}
+
+/// `Σ_g w_g τ_g` at a seeded random `D = C Cᵀ` on the SSF grid at levels 1
+/// and 3 against `trace(D T)`, T the kinetic energy of `fb_integrals_host`,
+/// relative, to the grid's own relative error in N.
+///
+/// **The bar.** The two differ by the quadrature alone (τ itself is held to
+/// 1e-12 above), and τ is a sum over the same AO pairs as ρ, each times the
+/// same `D_μν`, on the same rules and cell boundaries: relative to its
+/// integral its error is of the size of ρ's. ρ's at this D, `Σ_μν D_μν
+/// (S^grid − S)_μν`, is one signed sum, as the README's molecular table's
+/// is at the SAD density, and cancels between pairs by accident of D; the
+/// bar is that error with no cancellation, `Σ_μν |D_μν (S^grid − S)_μν|`
+/// over `trace(D S)`. A missing ½, or an axis dropped, is off by O(1).
+#[test]
+fn tau_integrates_to_the_kinetic_energy() {
+    let h = header();
+    for (c, case) in (0u64..).zip(h["cases"].as_array().expect("cases")) {
+        let name = case["name"].as_str().expect("a name");
+        let (charges, nuclei) = molecule(case);
+        let basis = basis(&charges, &nuclei);
+        let ao = Ao::new(&basis);
+        let nao = ao.nao();
+        let dm = fixed_density::density_matrix(65250 + c, nao);
+        let trace = |m: &[f64]| dm.iter().zip(m).map(|(d, t)| d * t).sum::<f64>();
+        let kinetic = trace(&unpack_lower(
+            nao,
+            &fb_integrals_host::t_kinetic::kinetic(&basis),
+        ));
+        let overlap = unpack_lower(nao, &fb_integrals_host::s_overlap::overlap(&basis));
+        let count = trace(&overlap);
+        for level in [1, 3] {
+            let grid = MolecularGrid::new(&charges, &nuclei, level, Scheme::Ssf).expect("the grid");
+            let ours = density_with_tau(&ao, &dm, &grid.points);
+            let sum = |v: &[f64]| -> f64 { grid.weights.iter().zip(v).map(|(w, t)| w * t).sum() };
+            let error = (sum(&ours.tau) - kinetic) / kinetic;
+            let in_n = (sum(&ours.rho) - count) / count;
+
+            let n = grid.points.len();
+            let phi = ao.eval(&grid.points, 0);
+            let mut pairs = 0.0;
+            for mu in 0..nao {
+                for nu in 0..nao {
+                    let (a, b) = (&phi[n * mu..][..n], &phi[n * nu..][..n]);
+                    let s: f64 = (0..n).map(|g| grid.weights[g] * a[g] * b[g]).sum();
+                    pairs += (dm[mu + nao * nu] * (s - overlap[mu + nao * nu])).abs();
+                }
+            }
+            let bar = pairs / count;
+            println!(
+                "{name} level {level}: Σ w τ off trace(D T) = {kinetic:.6} by {error:.2e} \
+                 relative, bar {bar:.2e}; Σ w ρ off trace(D S) by {in_n:.2e}"
+            );
+            assert!(
+                error.abs() <= bar,
+                "{name} level {level}: {error:e} over a bar of {bar:e}"
             );
         }
     }
