@@ -9,6 +9,14 @@
 //! rounding through the Hermite and Boys recurrences (the bar
 //! `experimental/relativistic`'s `pvp` holds); 1e-12 for the contractions,
 //! the same sums in another order.
+//!
+//! Under `erf(ω r) / r` (#6526), the tensor and the metric `(P|Q)` of water
+//! against PySCF's `int3c2e` and `int2c2e` in `with_range_coulomb(ω)`
+//! (`reference/attenuated.py`), to 1e-12 absolute (the largest integral is
+//! of order ten, so tens of roundings), and at ω = 1e6 against the Coulomb
+//! ones, to 1e-9 of the largest element: `θ = 1 − α / ω²`, so an integral
+//! moves by `(L + 1/2) α / ω²` of itself, `α` under the tightest fitting
+//! exponent, 1.5e3 on oxygen, whose shells are s.
 
 use std::time::Instant;
 
@@ -16,13 +24,20 @@ use fb_basis::{BasisSet, ShellStamp};
 use fb_core::primitives::lower_index;
 use fb_core::types::Double3;
 use fb_host_scf::molecules::{self, TestMolecule};
-use fb_host_scf::three_center::{contract_aux, contract_density, pair_count, tensor_into};
+use fb_host_scf::three_center::{
+    Operator, contract_aux, contract_density, metric_with, pair_count, tensor_into,
+    tensor_into_with,
+};
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use serde_json::Value;
 
 const BAR: f64 = 1e-10;
 const CONTRACTION_BAR: f64 = 1e-12;
+/// The attenuated integrals', absolute.
+const ATTENUATED_BAR: f64 = 1e-12;
+/// The operator's limit at ω = 1e6.
+const LIMIT_BAR: f64 = 1e-9;
 
 /// `max |got − want| / max |want|`.
 fn relative_error(got: &[f64], want: &[f64]) -> f64 {
@@ -183,4 +198,58 @@ fn the_contractions_match_the_tensor_contracted() {
         assert!(v_error <= CONTRACTION_BAR, "{}: v {v_error:e}", test.name);
         assert!(f_error <= CONTRACTION_BAR, "{}: F {f_error:e}", test.name);
     }
+}
+
+/// The tensor and the packed metric of water under `operator`.
+fn under(test: &TestMolecule, operator: Operator) -> (Vec<f64>, Vec<f64>) {
+    let (basis, aux) = (test.basis().unwrap(), test.aux().unwrap());
+    let (n, naux) = (basis.nao_sphe() as usize, aux.nao_sphe() as usize);
+    let mut eri3 = vec![f64::NAN; pair_count(n) * naux];
+    tensor_into_with(&basis, &aux, operator, &mut eri3);
+    (eri3, metric_with(&aux, operator))
+}
+
+fn largest(x: impl IntoIterator<Item = f64>) -> f64 {
+    x.into_iter().fold(0.0, |m, x| m.max(x.abs()))
+}
+
+#[test]
+fn the_attenuated_integrals_match_pyscf() {
+    let test = molecules::load("water").unwrap();
+    for (omega, name) in [(0.3, "w030"), (0.33, "w033")] {
+        let (eri3, metric) = under(&test, Operator::LongRange { omega });
+        let read = |what: &str| {
+            molecules::read_reference(&format!("attenuated/water_{name}_{what}")).unwrap()
+        };
+        let want = read("eri3");
+        assert_eq!(want.data.len(), eri3.len());
+        let tensor_error = largest(eri3.iter().zip(&want.data).map(|(g, w)| g - w));
+        let want = read("metric");
+        let naux = want.shape[0];
+        assert_eq!(pair_count(naux), metric.len());
+        let metric_error = largest((0..naux).flat_map(|p| {
+            let (metric, want) = (&metric, &want.data);
+            (0..=p).map(move |q| metric[lower_index(p, q)] - want[p + naux * q])
+        }));
+        println!(
+            "omega {omega}: tensor {tensor_error:.2e} (largest {:.2})  metric {metric_error:.2e} \
+             (largest {:.2})",
+            largest(eri3.iter().copied()),
+            largest(metric.iter().copied())
+        );
+        assert!(tensor_error <= ATTENUATED_BAR, "{omega}: {tensor_error:e}");
+        assert!(metric_error <= ATTENUATED_BAR, "{omega}: {metric_error:e}");
+    }
+}
+
+#[test]
+fn a_large_omega_is_the_coulomb_operator() {
+    let test = molecules::load("water").unwrap();
+    let (eri3, metric) = under(&test, Operator::LongRange { omega: 1e6 });
+    let (eri3_coulomb, metric_coulomb) = under(&test, Operator::Coulomb);
+    let tensor_error = relative_error(&eri3, &eri3_coulomb);
+    let metric_error = relative_error(&metric, &metric_coulomb);
+    println!("omega 1e6: tensor {tensor_error:.2e}  metric {metric_error:.2e}");
+    assert!(tensor_error <= LIMIT_BAR, "{tensor_error:e}");
+    assert!(metric_error <= LIMIT_BAR, "{metric_error:e}");
 }

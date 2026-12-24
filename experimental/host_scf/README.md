@@ -66,6 +66,9 @@ against PySCF or a finite difference.
 | `tensor_into(basis, aux, out)` | both sets, `out` of `npairs × naux` | `(μν\|P)` at `lower_index(μ, ν) * naux + P` | contract orbital l `<= 4`, aux l `<= 8`, `out`'s length |
 | `contract_density(basis, aux, d)` | any `nao × nao` `D` | `v_P = Σ_μν (μν\|P) D_μν`, `naux` values | contract the two l limits, `D`'s size |
 | `contract_aux(basis, aux, q)` | `naux` values `q` | symmetric `F_μν = Σ_P (μν\|P) q_P` | contract the two l limits, `q`'s length |
+| `Operator` | — | `Coulomb` (`Default`) or `LongRange { omega }`, `erf(ω r) / r` | — |
+| `tensor_into_with(basis, aux, operator, out)` | as `tensor_into` | the tensor under `operator` | the same, and a finite `ω > 0` |
+| `metric_with(aux, operator)` | the aux set | `(P\|Q)` under `operator`, its packed lower triangle | contract aux l `<= 8`, a finite `ω > 0` |
 | **`three_center_gradient`** | | | `tests/three_center_gradient.rs` |
 | `Gradient` | — | `atoms` (`3 natoms`, `3 a + k`), `aux` (`3 naux`, `3 P + k`) | — |
 | `atoms_of(set)` | a `BasisSet` | each shell's atom by its grouping, `None` throughout for an ungrouped set | — |
@@ -505,6 +508,11 @@ Three entry points:
 | `contract_density(basis, aux, d)` | `v_P = Σ_μν (μν\|P) D_μν`, any column-major `nao × nao` `D` (not assumed symmetric) |
 | `contract_aux(basis, aux, q)` | `F_μν = Σ_P (μν\|P) q_P`, the column-major `nao × nao` symmetric `F` |
 
+`tensor_into_with` and `metric_with` take the operator, `1 / r` or its
+long-range part `erf(ω r) / r`: the same recursion with the Boys argument's
+`α` scaled by `θ = ω² / (ω² + α)` and the prefactor by `sqrt(θ)`, applied in
+`aux_hermite` alone (#6526).
+
 **The layout.** The pair `(μ, ν)`, `ν <= μ`, is `k = lower_index(μ, ν) =
 μ (μ + 1) / 2 + ν`, `pair_count(nao) = nao (nao + 1) / 2` of them, and
 `(μν|P)` is at `k * naux + P`: each pair's `naux` values contiguous. That
@@ -527,6 +535,8 @@ which runs in 0.1 s):
 | a seeded all-s set, 24 off-atom centres per molecule (exponents log-uniform in 0.05–20, at least 0.7 bohr from an atom), on ghost atoms | 1e-10 | 4.3e-14 (water) |
 | water in `three_center.py`'s own sets, orbital s–g with one contracted d, aux s through l = 8 on O and s, f, l = 8 on H (nao 56, naux 131) | 1e-10 | 2.5e-14 |
 | both contractions vs the tensor contracted at seeded random `D` (not symmetric) and `q`, of the largest element | 1e-12 | 1.5e-15 (formaldehyde's `v`) |
+| the tensor and the metric of water under `erf(ω r) / r`, ω = 0.3 and 0.33, vs `int3c2e` and `int2c2e` in `with_range_coulomb` (`reference/attenuated.py`), absolute | 1e-12 | 4.2e-13 (the metric at 0.33) |
+| the same at ω = 1e6 vs the Coulomb ones, of the largest element | 1e-9 | 2.2e-12 (the tensor) |
 
 **The time of one build** (`tensor_into`, timed by the tests' own clock in
 each build, on the 4-core cloud container; the debug build is this crate at
