@@ -24,12 +24,15 @@
 //! - [`phi_parts`]: Φ's Hessian parts at one z, the product's share and
 //!   the rotation cross terms, leaving Φ's adjoint for the skeleton
 //!   ([`skeleton_second`] at it, with no κ).
+//! - [`n_parts`]: N's parts at one root, `skeleton_second`, `rotation`
+//!   and `product` over every coordinate.
 //! - [`accumulate`]: the parts' sum, symmetrized, its asymmetry and its
 //!   sum rule.
 
 pub mod dynamic;
 pub mod eigenvalue;
 pub mod koo;
+pub mod n_parts;
 pub mod product;
 pub mod rotation;
 pub mod skeleton_second;
