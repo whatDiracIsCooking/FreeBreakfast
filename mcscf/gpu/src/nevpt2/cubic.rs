@@ -31,6 +31,9 @@
 //! - [`cas_parts`]: one root's CASSCF parts along (κ_nr, c), E_cas's k =
 //!   2, 1 and 0 and the Z terms, in the CASSCF cubic's global form.
 //! - [`one_root`]: the one-root body, by its sides.
+//! - [`response`]: `nevpt2_cubic_response`'s body, b^A, the multiplier
+//!   responses along the Hessian's kept tangents and the parts past k = 3
+//!   over [`one_root`].
 
 pub mod cas_parts;
 pub mod dynamic;
@@ -39,6 +42,7 @@ pub mod koo;
 pub mod n_parts;
 pub mod one_root;
 pub mod product;
+pub mod response;
 pub mod rotation;
 pub mod skeleton_second;
 

@@ -1,25 +1,24 @@
-//! `nevpt2_cubic_response`'s calls whose contraction picks the body (the
-//! step's doc, stages 4, 7, 9 and 10): the Hessian's first-order product,
-//! the degenerate-pair records taken into the coordinates, N's walk
-//! backwards and the cubic product, SC's or PC's, in a module of its own
-//! beside the body, which would pass its length's cap with them.
+//! [`response`](super::response)'s calls whose contraction picks the body
+//! (its stages 4, 7, 9 and 10): the Hessian's first-order product, the
+//! degenerate-pair records taken into the coordinates, N's walk backwards
+//! and the cubic product, SC's or PC's.
 
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{GpuResources, Part, PartMut, part};
-use fb_mcscf::nevpt2::adjoint::{Built, Functional};
-use fb_mcscf::nevpt2::cubic_product::{pc_cubic_product, sc_cubic_product};
-use fb_mcscf::nevpt2::hessian_product::{pc_hessian_product, sc_hessian_product};
-use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
-use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
-use fb_mcscf::nevpt2::sc::{ClassEnergies, ClassEnergy};
-use fb_mcscf::nevpt2::sc_adjoint::EnergyBars;
-use fb_mcscf::nevpt2::sc_hvp::EmptyReport;
-use fb_mcscf::nevpt2::{pc_adjoint, sc_adjoint};
 
-use super::super::tenants::{BATCH, Pc};
+use super::spans::{BATCH, Pc};
+use crate::nevpt2::adjoint::{Built, Functional};
+use crate::nevpt2::cubic_product::{pc_cubic_product, sc_cubic_product};
+use crate::nevpt2::hessian_product::{pc_hessian_product, sc_hessian_product};
+use crate::nevpt2::hessian_tangents::Degenerate;
+use crate::nevpt2::pc_adjoint::HeldPool;
+use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
+use crate::nevpt2::sc_adjoint::EnergyBars;
+use crate::nevpt2::sc_hvp::EmptyReport;
+use crate::nevpt2::{pc_adjoint, sc_adjoint};
 
 /// PC's walks' floor and work, the products' pool and the walks' status
 /// on gpu0 and its pinned end; none under SC.

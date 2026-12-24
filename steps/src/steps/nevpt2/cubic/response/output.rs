@@ -2,10 +2,9 @@
 //! its own beside the step, which would pass its length's cap with them.
 
 use fb_core_gpu::budget::HeapBuf;
+use fb_mcscf::nevpt2::cubic::response::Host;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use serde::{Deserialize, Serialize};
-
-use super::cartesian;
 
 /// b^A, z^c,A and (Z, z)^A over the k coordinates of
 /// `nevpt2_hessian_response`, a coordinate's column after another, and the
@@ -20,7 +19,7 @@ pub struct Nevpt2CubicResponseOutput {
     /// The products', the solve's and the parts' host work, and the
     /// parts' host arrays.
     pub(super) work: HeapBuf<f64>,
-    pub(super) host: cartesian::Host,
+    pub(super) host: Host,
     /// Under PC, the heap slabs the products' base walks report on; none
     /// under SC.
     pub(super) pool: HeldPool,

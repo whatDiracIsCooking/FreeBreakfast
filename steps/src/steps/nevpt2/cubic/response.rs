@@ -9,6 +9,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
+use fb_mcscf::nevpt2::cubic::response::Host;
 use fb_mcscf::nevpt2::cubic_product::pc_cubic_product_pool;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
@@ -34,10 +35,7 @@ use crate::steps::nevpt2::tenants::space;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod body;
-pub(super) mod cartesian;
 mod output;
-mod parts;
-mod product;
 mod refusal;
 
 pub use output::Nevpt2CubicResponseOutput;
@@ -55,55 +53,28 @@ const RECORD: &str = "nevpt2_cubic_response.json";
 /// 1. under SC the mixing refusal at the kept κ and κ_nr,
 ///    [`mixing_step`](fb_mcscf::nevpt2::hessian::mixing_step), as the
 ///    Hessian's;
-/// 2. M¹, S^x and h^x from `hessian_shell`'s store, then the coordinates'
-///    (h^A, τ^A, W^A), an atom at a time
-///    ([`derivative::Tenants::integrals`]) taken into the coordinates by
-///    [`accumulate`](fb_mcscf::nevpt2::hessian::accumulate) at Q;
+/// 2. M¹, S^x and h^x from `hessian_shell`'s store;
 /// 3. the point as `nevpt2_response` builds it, H̃ over H at the root of
 ///    weight 1 among it;
-/// 4. the Hessian's first-order product along the kept t_A at
-///    `nevpt2_response`'s z^c, partner-free
-///    ([`sc_hessian_product`](fb_mcscf::nevpt2::hessian_product::sc_hessian_product),
-///    under PC [`pc_hessian_product`](fb_mcscf::nevpt2::hessian_product::pc_hessian_product)
-///    at `[hessian] pc_floor`, one floor for every part, over the heap
-///    pool), a run of coordinates at a time, each run's N share
-///    ([`n_share`](fb_mcscf::nevpt2::cubic_response::n_share::n_share));
-/// 5. under SC the refusal of a coordinate that populates a perturber empty by
-///    symmetry (`docs/nevpt2_cubic.md`, "Where there is no cubic"), past
-///    [`POPULATED`](fb_mcscf::nevpt2::sc_hvp::POPULATED) of the
-///    coordinates' largest population scale, every such coordinate named;
-/// 6. Z's share at `nevpt2_response`'s (Z, z)
-///    ([`z_share`](fb_mcscf::nevpt2::cubic_response::z_share::z_share)),
-///    the operator along it, and b^A
-///    ([`source`](fb_mcscf::nevpt2::cubic_response::source::source)),
-///    E_cas's share the CP residual, zero;
-/// 7. z^c,A and (Z, z)^A
-///    ([`solve`](fb_mcscf::nevpt2::cubic_response::solve::solve)), the
-///    gap refusal of a degenerate inactive pair first (under PC past the
-///    Hessian's degenerate-pair records, each Cartesian's taken into the
-///    coordinates as Σ_x Q_ix), each column's
-///    unreduced residual under `[casscf] response_tolerance`;
-/// 8. every first-order stack taken onto the Cartesians projected onto
-///    the coordinates' span, P e_x with P = QᵀQ: a coordinates' stack s as
-///    Σ_i Q_ix s_i, 𝔞^C (stage 4's product) among them, and
-///    `casscf_hessian_response`'s CP columns λ^x as Σ_y P_xy λ_y, as the
-///    parts' integral derivatives are the Cartesians';
-/// 9. N's adjoint at the point, the contraction's walk then Φ's at z^c
-///    onto it
-///    ([`zc::adjoint`](fb_mcscf::nevpt2::zc::adjoint));
-/// 10. the eight parts ([`one_root`](fb_mcscf::nevpt2::cubic::one_root::one_root)),
-///     the cubic product along each line
-///     ([`sc_cubic_product`](fb_mcscf::nevpt2::cubic_product::sc_cubic_product),
-///     under PC [`pc_cubic_product`](fb_mcscf::nevpt2::cubic_product::pc_cubic_product)
-///     over the pool),
-///     b^A's shares Z's share's and E_cas's zero, k = 3 passed as zeros
-///     and the total dropped, each part then projected by P on every
-///     index.
+/// 4. the body at it,
+///    [`response`](fb_mcscf::nevpt2::cubic::response::response): the
+///    coordinates' integrals, the Hessian's first-order product along the
+///    kept t_A at `nevpt2_response`'s z^c (under PC at `[hessian]
+///    pc_floor`, one floor for every part, over the heap pool), b^A, z^c,A
+///    and (Z, z)^A, each column's unreduced residual under `[casscf]
+///    response_tolerance`, and the eight parts over the Cartesians
+///    projected onto the coordinates' span, `casscf_hessian_response`'s
+///    CP columns λ^x among their inputs;
+///    under SC it refuses a coordinate that populates a perturber empty
+///    by symmetry (`docs/nevpt2_cubic.md`, "Where there is no cubic"),
+///    past [`POPULATED`](fb_mcscf::nevpt2::sc_hvp::POPULATED) of the
+///    coordinates' largest population scale, every such coordinate named
+///    by its Cartesian or its index in `[hessian] coordinates`.
 ///
 /// The Hessian's refusals stand before it: its product walks the same
 /// tangents, and under PC its kept floor and Schur lift are read in its
-/// own steps, the lift along each t_A's CI part u; the lifts of stage
-/// 10's lines are not read. Its `Output` is b^A, z^c,A and (Z, z)^A, every
+/// own steps, the lift along each t_A's CI part u; the lifts of the
+/// parts' lines are not read. Its `Output` is b^A, z^c,A and (Z, z)^A, every
 /// coordinate's, and the eight parts, the cubic over the
 /// coordinates' span in Cartesians (all of it under no `[hessian]
 /// coordinates`; [`Nevpt2CubicResponseOutput::parts`]), on the heap, with each column's residual and products,
@@ -199,7 +170,7 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
         budget.scratch(GPU0, Kind::Device, t.point.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.point.pinned.bytes());
         for gpu in 1..budget.gpus() {
-            let (device, pinned) = t.parts.body.others();
+            let (device, pinned) = t.body.others();
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);
         }
@@ -211,8 +182,13 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
             z: budget.heap(k * (count + dim)),
             parts: std::array::from_fn(|_| budget.heap(x.pow(3))),
             report: Report::default(),
-            work: budget.heap(t.host_work.max(1)),
-            host: cartesian::Host::new(budget, (k, x), (d.n_ao, q, m, a), (count, dim)),
+            work: budget.heap(t.spans.host_work().max(1)),
+            host: Host::new(
+                |len| budget.heap(len),
+                (k, x),
+                (d.n_ao, q, m, a),
+                (count, dim),
+            ),
             pool: HeldPool::new(match t.pc {
                 Some(_) => (pc_cubic_product_pool(&f.counts))
                     .map(|len| budget.heap(len))
