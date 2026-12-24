@@ -213,6 +213,118 @@ the binaries' own readouts:
 | cone, one width | 0.99609 | 0.4234 | 0.4271 |
 | cone, three widths | 0.99688 | 0.0344 | 0.0395 |
 
+### The engine on pyrazine (`bath samples`, `bath swarms`)
+
+```bash
+cargo run --release --locked --bin bath -- samples --mode crude --threads 2   # 18 min
+cargo run --release --locked --bin bath -- samples --mode vector --threads 2  # 5 min; overlap 7
+cargo run --release --locked --bin bath -- swarms --mode crude --threads 2    # 25 min
+cargo run --release --locked --bin bath -- swarms --mode vector --threads 2   # 22 s; overlap 4 min
+```
+
+The same excitation in the engine over the same 120 fs (2026-12-24), every
+setting fixed before a result was read, but for the swarms' sets (below) and the
+second refusal rule, added on #6238's finding on the wide cut:
+
+- **`samples`:** 100 Wigner samples (seed 6243), one TBF on the upper state
+  each, at most 20 TBFs a run, the mean of the runs that reach 120 fs.
+- **`swarms`:** one amplitude vector over 9 or 33 TBFs drawn at half the
+  packet's spread (0.992 and 0.998 of its norm in mode `Crude`), at most 60
+  TBFs a run; one draw, so a row has no error bar.
+- **All:** dt = 5, spawning along `d` at the default threshold, back-propagated
+  and repeated, `Propagator::Orthonormal` with the cut 1e-6, elements at the
+  centroid; mode `Crude` with the model's curvature (`Basis::with_curvature`).
+- **Refusal:** `span` is `Spawning::span`, #6232's refusal of a child by its
+  projection onto the whole basis; `own state` its refusal by the TBFs on its
+  own state alone, the other modes' rule.
+
+The populations are read from the wavefunction at drawn points, as the grid's
+are, and not from the engine's shares; the drawing's error is about 0.004 for a
+swarm. Each cell is the root mean square over the 63 times against the frozen
+curve, then against the adiabatic one; a mode's own reference is in bold. The
+two curves themselves differ by 0.046 in S1 and 0.027 in the lower state at
+most, so which one is read changes no ordering here.
+
+| Run | S1 | lower adiabatic | \|C\| | children made | first ones refused | repeated refused | smallest eigenvalue of `S` | to 120 fs |
+|---|---|---|---|---|---|---|---|---|
+| `Crude`, 100 samples, span | **0.047** / 0.042 | **0.061** / 0.059 | - | 1827 | 947 | 30095 | 4.0e-2 | 98 of 100 |
+| `Crude`, 100 samples, own state | **0.053** / 0.049 | **0.071** / 0.069 | - | 1851 | 998 | 24186 | 4.0e-2 | 99 of 100 |
+| `Vector`, 100 samples | 0.165 / **0.162** | 0.249 / **0.245** | - | 1281 | 689 | 17244 | 3.9e-2 | 69 of 100 |
+| `Overlap`, 100 samples | 0.172 / **0.169** | 0.261 / **0.256** | - | 1806 | 962 | 23631 | 3.8e-2 | 97 of 100 |
+| `Crude`, swarm of 9, span | **0.215** / 0.210 | **0.224** / 0.220 | **0.047** / 0.046 | 51 | 57 | 1596 | 1.5e-2 | yes |
+| `Crude`, swarm of 9, own state | **0.068** / 0.064 | **0.049** / 0.053 | **0.042** / 0.044 | 51 | 39 | 919 | 1.5e-2 | yes |
+| `Crude`, swarm of 33, span | **0.370** / 0.365 | **0.422** / 0.418 | **0.071** / 0.070 | 27 | 74 | 1706 | 2.3e-4 | yes |
+| `Crude`, swarm of 33, own state | **0.248** / 0.243 | **0.282** / 0.278 | **0.041** / 0.042 | 27 | 41 | 494 | 2.3e-4 | yes |
+| `Vector`, swarm of 9 | 0.051 / **0.059** | 0.089 / **0.074** | 0.150 / **0.159** | - | - | - | - | refused at 17.7 fs, `CentroidSign`; the rows up to there |
+| `Vector`, swarm of 33 | 0.029 / **0.026** | 0.043 / **0.024** | 0.126 / **0.123** | - | - | - | - | refused at 13.2 fs, `CentroidSign`; the rows up to there |
+| `Overlap`, swarm of 9 | 0.122 / **0.121** | 0.177 / **0.172** | 0.075 / **0.079** | 51 | 39 | 919 | 1.3e-2 | yes |
+| `Overlap`, swarm of 33 | 0.385 / **0.381** | 0.605 / **0.601** | 0.058 / **0.058** | 27 | 34 | 443 | 1.5e-4 | yes |
+| `Crude`, swarm of 9, span, no curvature | **0.228** / 0.223 | **0.248** / 0.244 | **0.045** / 0.044 | 51 | 57 | 1596 | 1.5e-2 | yes |
+| `Crude`, swarm of 9, span, dt = 2.5 | **0.217** / 0.212 | **0.226** / 0.223 | **0.048** / 0.048 | 51 | 57 | 3150 | 1.5e-2 | yes |
+
+The norm projected out is 0 in every run. Largest differences from the mode's
+own reference: samples 0.094 and 0.125 (`Crude`, span), 0.105 and 0.138 (own
+state), 0.270 and 0.324 (`Vector`), 0.281 and 0.336 (`Overlap`) in S1 and the
+lower state; swarms of 9 0.330 and 0.357 (span), 0.182 and 0.114 (own state),
+0.224 and 0.360 (`Overlap`).
+
+| t (fs) | grid, frozen | `Crude` samples, span | own state | swarm of 9, span | own state | grid, adiabatic | `Vector` samples | `Overlap` samples | its swarm of 9 |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.0 | 0.019 | 0.020 | 0.020 | 0.017 | 0.017 | 0.000 | 0.000 | 0.000 | 0.000 |
+| 19.4 | 0.585 | 0.565 | 0.566 | 0.508 | 0.682 | 0.571 | 0.353 | 0.395 | 0.210 |
+| 38.7 | 0.854 | 0.816 | 0.815 | 0.541 | 0.907 | 0.848 | 0.601 | 0.589 | 0.679 |
+| 58.1 | 0.930 | 0.847 | 0.834 | 0.586 | 0.921 | 0.927 | 0.627 | 0.607 | 0.692 |
+| 77.4 | 0.924 | 0.808 | 0.794 | 0.786 | 0.864 | 0.921 | 0.630 | 0.628 | 0.723 |
+| 96.8 | 0.898 | 0.840 | 0.826 | 0.718 | 0.890 | 0.894 | 0.644 | 0.629 | 0.771 |
+| 116.1 | 0.915 | 0.858 | 0.841 | 0.744 | 0.910 | 0.911 | 0.645 | 0.630 | 0.770 |
+
+Lower adiabatic population; the samples' standard errors are 0.010 to 0.022 in
+mode `Crude`, up to 0.037 in the others.
+
+**What it shows.**
+
+- **Mode `Crude` is nearer the grid than the other two** with samples, by a
+  factor of 3 to 4 in both populations. It still leaves the lower state 0.06 to
+  0.12 short from 58 fs on, five of its standard errors or more.
+- **The refusal rule matters to a swarm and hardly to one TBF.** Without the
+  other states' TBFs in the test the swarm of 9 is three to five times nearer in
+  both populations, and that of 33 by a third; this is what the wide cut
+  suggested (#6238). With samples the shipped rule is the nearer by 0.007 and
+  0.010, less than one standard error. Under `span` a swarm in mode `Crude` is
+  also further off than one of 9 in mode `Overlap`; under `own state` it is nearer.
+- **More initial TBFs are not better here.** Every swarm reaches its cap, and 33
+  members leave room for 27 children where 9 leave 51. None is converged in
+  the count of TBFs.
+- **Mode `Vector` often cannot finish.** 31 of 100 samples and both swarms stop
+  where the sign of a pair's state at its centroid is undecided
+  (`CentroidSign`); its mean is over the 69 that did not, which are not a fair
+  draw. `Overlap` asks for no such sign between states and loses 3, `Crude` 1 or
+  2, each at a TBF whose state turns whole in one step.
+- **The curvature** is worth 0.013 in S1 and 0.024 in the lower state, and half
+  the step 0.002 and 0.003, both on the swarm of 9 under `span`, whose error is
+  mostly the rule's.
+
+**The autocorrelation function** is compared for the swarms alone, as
+`⟨ψ_0|Ψ(t)⟩` over Ψ's norm. An average over samples has none to set against the
+grid's: each run overlaps its own Gaussian and not the packet, and the phases
+between the runs, which C is made of, are not there. Past 20 fs the grid's
+|C| is at most 0.19 (at 31 fs), so an error of 0.04 is not small: at 58 fs, in
+its second recurrence, it is 0.141, and 0.107 in the best row (9, own state) and
+0.291 under `span`. C with its phase is worse: the largest |ΔC| is 0.25 and 0.43 in
+those two, and 0.86 and 1.38 in mode `Overlap`'s, whose elements at the centroid
+leave out the curvature over a TBF's width, a constant energy of `Σω/4` that
+turns C.
+
+**The refused swarms.** The sets first fixed were the packet's lattices of 1,
+17 and 33 TBFs, and 33 drawn. All the lattices stop, in every mode and under
+both rules, at 17.9, 12.1 and 10.8 fs: the model is symmetric in v10a, the
+coordinate that couples the states, and a TBF at rest at 0 in it runs through
+the intersection itself, where its two states exchange in one step and the
+overlap is 0. `run` refuses it at dt = 5 and at 2.5. The 9 drawn were added
+when the lattices had stopped, before any swarm's curve was read, and stand for
+the lattices of 17 in the rows without the curvature and at half the step.
+`swarms` still runs the lattices.
+
 ## Evaluations kept across a rebuild
 
 A coupling region's first child goes back to the region's start, and the
