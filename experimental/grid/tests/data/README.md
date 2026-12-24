@@ -633,3 +633,92 @@ excitations to `bars.response` (1e-9, the dense eigensolve's rounding), the
 Hessians to `bars.hessian` (1e-6) and `bars.fixed_grid_hessian` (1e-8, the
 coupled-perturbed residual of 1e-10), and the rest as `reference.py`'s
 `--check` does. `tests/common/ks_response.rs` reads all of it.
+
+### `uks`: `uks.json`, `uks_<name>_<functional>_{level<L>_dm,gradient,hessian,fixed_grid_hessian}.npy`
+
+The open shell's converged points: PySCF's density-fitted unrestricted
+Kohn-Sham, `dft.UKS(mol).density_fit`, of two radicals, its gradients and
+responses, and the closed shells' triplets, written by
+`tools/grid/reference_uks.py`:
+
+```sh
+uv run --group tools python tools/grid/reference_uks.py          # rewrite the uks* files
+uv run --group tools python tools/grid/reference_uks.py --check  # compare
+```
+
+Either mode takes four to six minutes in two one-thread processes, most of it
+the 216 displaced SCFs and their gradients.
+
+**The systems** are `molecules.json`'s (`geometry_file`) `open_shell_ks`:
+`methylene`, a triplet, and `nh2`, a doublet. Hydroxyl is not among them: its
+UKS does not converge on the degenerate π orbitals. Bases, functionals (by the
+same keys), `exact_exchange`, SSF grid, cutoffs and SCF tolerances are
+`ks_scf`'s, the AO order and normalisation `ks`'s. **Every per-spin pair is
+alpha, then beta** (`spins`).
+
+**The SCFs**, each case's `scf`, by functional and then by `levels` 1 and 3:
+`functional`, `level`, `n_points`, `energy`, `exc` and
+`exact_exchange_energy` (split as `ks_scf`'s; the latter is
+−(x/2) Σ_s tr(D_s K_s)), `electrons` (∫ρ_s on the grid), `s_squared` (⟨S²⟩ of
+the determinant, from the two densities), `orbital_gradient`, `ab_error`,
+`a_plus_b_min`, `a_minus_b_min`, `cycles`, for `b3lyp` `b3lyp_error`, and
+`dm_file`: (2, nao, nao), `[D_a, D_b]` in the tree's AOs, each exactly
+symmetric. `read_npy` returns the first axis fastest, so there the two spins
+alternate.
+
+**The responses**, each case's `responses`, by functional, at
+`response_level` 1:
+
+- `gradient_file`: (natm, 6), columns `gradient_columns`, `ks_scf`'s: the
+  total with the grid's and the fitting set's responses, and its semilocal
+  xc part.
+- `pairs`: each spin's occupied-virtual pairs.
+- `polarizability`: `α_kl = −tr(r_k δD_l)`, 3 × 3, a.u.
+- `tda`, `tddft`: the lowest spin-conserving excitation energies, over both
+  spins' pairs together, counted as `ks_response`'s; every row has 10.
+- `hessian_file`, `fixed_grid_hessian_file`: as `ks_response`'s, (3N, 3N):
+  the five-point difference of the gradient, and PySCF's analytic Hessian,
+  whose semilocal part holds the points and weights fixed. **The second is
+  never a reference for the Hessian**; `grid_response_gap` is their largest
+  difference, 4.3e-3 to 4.6e-2 hartree/bohr² here.
+
+**The triplets**, `closed_shells`: `water`, `formaldehyde` and `h2s`, each
+with `triplets`, one row per functional: the lowest **triplet** `tda` and
+`tddft`, hartree, at `ks_scf`'s converged D of level 1, with `a_plus_b_min`
+and `a_minus_b_min` over the triplet A and B.
+
+**Every value but `cycles` and the Hessian is a function of the stored
+densities**: one evaluation at them, each density's own occupied and virtual
+spaces canonical in F[D]. A and B are over the fitted integrals, as
+`ks_response`'s, a triplet's `A_aa − A_ab` of the UKS object at D/2 a spin.
+
+**The checks**, each refused past its bar in `bars`:
+
+- `orbital_gradient`: the norm of F[D]'s occupied-virtual block, 3e-10
+  (`conv_tol_grad`, times the three PySCF allows its last step); every one is
+  within 1.3e-10.
+- `a_plus_b_min`, `a_minus_b_min`: positive, so each SCF is stable against
+  real and imaginary spin-conserving rotations; the least are 0.081 and
+  0.075, `nh2`'s.
+- `ab_error`: 1e-10, relative; every one is within 1.2e-15.
+- `fd_error`: every component of the gradient against the five-point
+  difference of the SCF energy at `displacement_step` (2e-3 bohr) and twice
+  it, the Hessian's own displaced SCFs, 1e-7; every one is within 5.1e-10.
+- `field_error`: the polarizability against the difference of the SCF's
+  dipole at `field_step` (1e-3 a.u.) and twice it, 1e-5; every one is within
+  2.0e-7.
+- `asymmetry`, `hessian_translation`: 1e-6; every one is within 9.0e-8.
+- `translation`, `ao_closed_form_worst`, `b3lyp_error`: as `ks_scf`'s.
+- `rounding`: a bound on the dense solves' rounding (n ε of the matrix's
+  norm, over 2 ω for a TDDFT energy), 1e-9 (`bars.response`); the largest is
+  H2S', 7.5e-10.
+- `singlet_error`: the closed shells' singlets, `A_aa + A_ab`, against
+  `ks_response.json`'s, 1e-9; every one is within 4.8e-13.
+
+`--check` takes the committed densities, reruns every check above, and holds
+the energies, ⟨S²⟩ and gradients to 1e-12 relative, the polarizabilities,
+excitations and lowest eigenvalues to `bars.response`, and the Hessians to
+`bars.hessian` (1e-6) and `bars.fixed_grid_hessian` (1e-8). It reruns each
+SCF from PySCF's own guess too, holding its energy to 1e-12 relative and its
+densities to `bars.density` (1e-8). The checks' own errors and `cycles` are
+not compared. `tests/common/uks.rs` reads all of it.

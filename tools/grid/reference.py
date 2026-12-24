@@ -729,9 +729,10 @@ def check() -> int:
         fresh = pathlib.Path(tmp)
         write_all(fresh)
         wanted = {p.name for p in fresh.iterdir()}
-        # xc* is reference_xc.py's, ks* reference_ks.py's and kohn_sham*
-        # reference_kohn_sham.py's: not compared here.
-        others = ("README", "xc", "ks", "kohn_sham")
+        # xc* is reference_xc.py's, ks* reference_ks.py's, kohn_sham*
+        # reference_kohn_sham.py's and uks* reference_uks.py's: not compared
+        # here.
+        others = ("README", "xc", "ks", "kohn_sham", "uks")
         have = {p.name for p in OUT.iterdir() if not p.name.startswith(others)}
         diffs = [f"missing: {n}" for n in sorted(wanted - have)]
         diffs += [f"extra: {n}" for n in sorted(have - wanted)]

@@ -122,6 +122,36 @@
       "charge": 0,
       "multiplicity": 3
     },
+    "nh2": {
+      "atoms": [
+        [
+          "N",
+          [
+            0.11,
+            -0.23,
+            0.17
+          ]
+        ],
+        [
+          "H",
+          [
+            1.62,
+            0.95,
+            0.31
+          ]
+        ],
+        [
+          "H",
+          [
+            -1.31,
+            1.02,
+            -0.12
+          ]
+        ]
+      ],
+      "charge": 0,
+      "multiplicity": 2
+    },
     "water": {
       "atoms": [
         [
@@ -156,6 +186,10 @@
   "open_shell": [
     "methylene",
     "hydroxyl"
+  ],
+  "open_shell_ks": [
+    "methylene",
+    "nh2"
   ],
   "order": [
     "water",
