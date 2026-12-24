@@ -90,7 +90,7 @@ pub struct Functionals<'p> {
 }
 
 /// `Mᵀ X M` restricted to the first `o` columns of M (`m × m`), X `m × m`.
-fn turned(x: &[f64], turn: Option<&[f64]>, m: usize, o: usize) -> Vec<f64> {
+pub(super) fn turned(x: &[f64], turn: Option<&[f64]>, m: usize, o: usize) -> Vec<f64> {
     let Some(t) = turn else {
         let mut out = vec![0.0; o * o];
         for j in 0..o {
@@ -120,7 +120,11 @@ fn turned(x: &[f64], turn: Option<&[f64]>, m: usize, o: usize) -> Vec<f64> {
 }
 
 /// B's occupied block over `M`'s first `o` columns, `[i][j][Q]`.
-fn turned_b(b: &[f64], turn: Option<&[f64]>, (q, m, o): (usize, usize, usize)) -> Vec<f64> {
+pub(super) fn turned_b(
+    b: &[f64],
+    turn: Option<&[f64]>,
+    (q, m, o): (usize, usize, usize),
+) -> Vec<f64> {
     let Some(t) = turn else {
         let mut out = vec![0.0; q * o * o];
         for j in 0..o {
@@ -169,7 +173,13 @@ fn turned_b(b: &[f64], turn: Option<&[f64]>, (q, m, o): (usize, usize, usize)) -
 /// The electronic energy `ω E_core + Σ γ_tu F^I_tu + ½ Σ Γ_tuvw (tu|vw)`
 /// over the occupied blocks `h` (`o²`) and `b` (`[i][j][Q]`), `nc` core
 /// orbitals first.
-fn energy(h: &[f64], b: &[f64], rdms: &Rdms, omega: f64, (q, o, nc): (usize, usize, usize)) -> f64 {
+pub(super) fn energy(
+    h: &[f64],
+    b: &[f64],
+    rdms: &Rdms,
+    omega: f64,
+    (q, o, nc): (usize, usize, usize),
+) -> f64 {
     let a = o - nc;
     let row = |i: usize, j: usize| &b[q * (i + o * j)..q * (i + o * j + 1)];
     let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
@@ -492,7 +502,7 @@ impl Grid<'_, '_> {
 }
 
 /// The eight signs (a, b, c).
-fn corners() -> impl Iterator<Item = (f64, f64, f64)> {
+pub(super) fn corners() -> impl Iterator<Item = (f64, f64, f64)> {
     (0..8).map(|n| {
         let sign = |bit: usize| if n >> bit & 1 == 1 { -1.0 } else { 1.0 };
         (sign(0), sign(1), sign(2))
