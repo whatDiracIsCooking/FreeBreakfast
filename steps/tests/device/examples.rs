@@ -41,6 +41,30 @@ const MATRIX_BAR: f64 = 1e-12;
 /// The bar on an ROHF orbital energy, hartree (`rohf_device.rs`).
 const EPSILON_BAR: f64 = 1e-6;
 
+/// The most a Hessian's symmetrizing moves an element, a fraction of its
+/// `asymmetry`, so the most its `terms` can sum away from `hessian.npy`
+/// beside their reassociation. The step sums its terms into H, takes
+/// `asymmetry = max |H_rc − H_cr|`, then sets each pair to its mean
+/// (`fb_integrals_host::df_hessian::symmetrize`); each term is written as
+/// summed, none symmetrized on its own, so the terms sum to the raw
+/// `H_rc`, and `|H_rc − (H_rc + H_cr) / 2| = |H_rc − H_cr| / 2`, at most
+/// half the asymmetry, which the pair that sets it reaches.
+const PAIR_MEAN: f64 = 0.5;
+
+/// The most a cubic's symmetrizing moves an element, a fraction of its
+/// `asymmetry`, so the most its groups can sum away from `cubic.npy`
+/// beside their reassociation. The step sums its groups into E, takes
+/// the largest spread `hi − lo` within an orbit of the index
+/// permutations, then sets each orbit to its six orderings' mean
+/// (`fb_recipes::harmonic::cubic::symmetrize`); each group is written as
+/// summed, none symmetrized on its own, so the groups sum to the raw
+/// element v. The mean m of six values in `[lo, hi]`, v among them, is at
+/// most `(5 hi + v) / 6`, so `m − v ≤ 5 (hi − v) / 6 ≤ 5 (hi − lo) / 6`,
+/// and `v − m` likewise: five sixths, which three distinct indices reach
+/// with v alone at one end. Two equal indices hold three values twice
+/// each, two thirds; three, none.
+const ORBIT_MEAN: f64 = 5.0 / 6.0;
+
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
 const EXAMPLES: [&str; 73] = [
@@ -946,11 +970,11 @@ fn ccsd_gradient_example() {
 /// The DF-CCSD Hessian's example writes the gradient's files and both its
 /// own: `hessian.npy`, water's nine coordinates square, symmetric bitwise,
 /// and `hessian.json`, its three parts by name summing to the file within
-/// half its `asymmetry` (plus 1e-12 of the sum's reassociation), its
-/// `sum_rule` under 1e-8 (`docs/ccsd_hessian.md`, "The bars"), the CPHF's
-/// residual under the chain's request of 1e-10, Λ's and the first-order
-/// amplitudes' last updates under their 1e-9, the Z-vector's residual
-/// under its 1e-10, and three frequencies ascending.
+/// half its `asymmetry` ([`PAIR_MEAN`]; plus 1e-12 of the sum's
+/// reassociation), its `sum_rule` under 1e-8 (`docs/ccsd_hessian.md`, "The
+/// bars"), the CPHF's residual under the chain's request of 1e-10, Λ's
+/// and the first-order amplitudes' last updates under their 1e-9, the
+/// Z-vector's residual under its 1e-10, and three frequencies ascending.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `ccsd_hessian_device.rs`' `ccsd_hessian_matches_the_richardson_references`
@@ -995,7 +1019,7 @@ fn ccsd_hessian_example() {
     }
     let asymmetry = json["asymmetry"].as_f64().unwrap();
     let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
-    assert!(worst <= 0.5 * asymmetry + 1e-12, "{worst:e}");
+    assert!(worst <= PAIR_MEAN * asymmetry + 1e-12, "{worst:e}");
     assert!(json["sum_rule"].as_f64().unwrap() < 1e-8, "{text}");
     let number = |key: &str| json[key].as_f64().unwrap_or(f64::NAN);
     assert!(
@@ -2871,9 +2895,9 @@ fn casscf_sa_gradient_example() {
 /// The CASSCF Hessian's example writes both its files: `hessian.npy`,
 /// water's nine coordinates square, symmetric bitwise, and
 /// `hessian.json`, its three parts by name summing to the file within half
-/// its `asymmetry` plus 1e-12 of the sum's reassociation, the root's
-/// energy and ‖g‖, the CP columns' record, three frequencies, the dipole
-/// derivative and an intensity a frequency; the values are
+/// its `asymmetry` ([`PAIR_MEAN`]) plus 1e-12 of the sum's reassociation,
+/// the root's energy and ‖g‖, the CP columns' record, three frequencies,
+/// the dipole derivative and an intensity a frequency; the values are
 /// `casscf_hessian_device.rs`'s.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
@@ -2917,7 +2941,7 @@ fn casscf_hessian_example() {
     let largest = h.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
     let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
     assert!(
-        worst <= 0.5 * asymmetry + 1e-12 * largest,
+        worst <= PAIR_MEAN * asymmetry + 1e-12 * largest,
         "{worst:e}, asymmetry {asymmetry:e}"
     );
     assert!(json["energy"].as_f64().unwrap() < 0.0, "{text}");
@@ -2938,11 +2962,11 @@ fn casscf_hessian_example() {
 /// `hessian.npy`, water's nine coordinates square, symmetric bitwise, and
 /// `hessian.json`, root 1 at the weights (0.7, 0.3), its five parts by
 /// name summing, `lxlambda_lambda` with its transpose, to the file within
-/// half its `asymmetry` plus 1e-12 of the sum's reassociation, the
-/// Z-vector's true residual under its `response_tolerance` beside its
-/// products, the CP columns' record, three frequencies, the dipole
-/// derivative and an intensity a frequency; the values are
-/// `casscf_hessian_device.rs`'s.
+/// half its `asymmetry` ([`PAIR_MEAN`]) plus 1e-12 of the sum's
+/// reassociation, the Z-vector's true residual under its
+/// `response_tolerance` beside its products, the CP columns' record, three
+/// frequencies, the dipole derivative and an intensity a frequency; the
+/// values are `casscf_hessian_device.rs`'s.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `casscf_hessian_device.rs`'
@@ -2999,7 +3023,7 @@ fn casscf_sa_hessian_example() {
     let largest = h.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
     let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
     assert!(
-        worst <= 0.5 * asymmetry + 1e-12 * largest,
+        worst <= PAIR_MEAN * asymmetry + 1e-12 * largest,
         "{worst:e}, asymmetry {asymmetry:e}"
     );
     assert!(json["energy"].as_f64().unwrap() < 0.0, "{text}");
@@ -3050,9 +3074,10 @@ fn casscf_dipole_and_intensities(json: &serde_json::Value, text: &str) {
 /// `hessian.json`: root 0, β, the converged weights summing to 1, v of a
 /// weight a root summing to 1 at 1e-12, its seven terms, which with
 /// `lxlambda_lambda`'s transpose sum to the total within half the
-/// asymmetry, every root's Z-vector and the CP columns' records, and three
-/// frequencies, with its dipole derivative and intensities as the
-/// fixed-weight examples' (`casscf_dipole_and_intensities`); the values are
+/// asymmetry ([`PAIR_MEAN`]), every root's Z-vector and the CP columns'
+/// records, and three frequencies, with its dipole derivative and
+/// intensities as the fixed-weight examples'
+/// (`casscf_dipole_and_intensities`); the values are
 /// `casscf_dw_hessian_device.rs`'s.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
@@ -3119,7 +3144,7 @@ fn casscf_dw_hessian_example() {
     let largest = h.data.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
     let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
     assert!(
-        worst <= 0.5 * asymmetry + 1e-12 * largest,
+        worst <= PAIR_MEAN * asymmetry + 1e-12 * largest,
         "{worst:e}, asymmetry {asymmetry:e}"
     );
     assert!(json["energy"].as_f64().unwrap() < 0.0, "{text}");
@@ -3328,9 +3353,10 @@ fn mp2_gradient_example() {
 /// rounding of the groups' sums and the sum rule the CPHF's first-order
 /// term over the atoms, `n_atom · 12 τ ‖B^yz‖ / λ_min` at τ = 1e-10, and the
 /// sum rule the file's own, recomputed; `terms` holding the four groups,
-/// each group's file summing to the tensor within half its asymmetry and
-/// 1e-12 of its largest element (the reassociation); and the normal modes'
-/// three frequencies, the Hessian's, with `phi` three cubed.
+/// each group's file summing to the tensor within five sixths of its
+/// asymmetry ([`ORBIT_MEAN`]) and 1e-12 of its largest element (the
+/// reassociation); and the normal modes' three frequencies, the
+/// Hessian's, with `phi` three cubed.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `cubic_device.rs`' `the_skew_water_matches_the_hessians_difference` is
@@ -3404,7 +3430,7 @@ fn cubic_example() {
     }
     let worst = max_abs_difference(&summed, &e.data);
     assert!(
-        worst <= 0.5 * asymmetry + 1e-12 * largest,
+        worst <= ORBIT_MEAN * asymmetry + 1e-12 * largest,
         "max |Σ groups − cubic.npy| = {worst:e}"
     );
     let modes = &json["normal_modes"];
@@ -3422,8 +3448,8 @@ fn cubic_example() {
 /// `root` 0, `response_residual` within `[casscf] response_tolerance`,
 /// and its asymmetry and sum rule under `residual_estimate`, S of "The
 /// residuals", which bounds each to first order in the solves; the four
-/// groups summing to it within half its asymmetry and 1e-12 of its
-/// largest element; three modes.
+/// groups summing to it within five sixths of its asymmetry
+/// ([`ORBIT_MEAN`]) and 1e-12 of its largest element; three modes.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `casscf_cubic_device.rs`' `the_planned_cubic_is_the_harnesss_and_round_trips`
@@ -3480,7 +3506,7 @@ fn casscf_cubic_example() {
     }
     let worst = max_abs_difference(&summed, &e.data);
     assert!(
-        worst <= 0.5 * asymmetry + 1e-12 * largest,
+        worst <= ORBIT_MEAN * asymmetry + 1e-12 * largest,
         "max |Σ groups − cubic.npy| = {worst:e}"
     );
     let modes = &json["normal_modes"];
@@ -3531,8 +3557,8 @@ fn nevpt2_pc_cubic_example() {
 /// (translational invariance at the device bar); `cubic.json`'s
 /// `contraction`, `response_residual` within `[casscf]
 /// response_tolerance`, and its asymmetry under `residual_estimate`; the
-/// ten terms summing to it within its asymmetry and 1e-12 of its largest
-/// element; three modes.
+/// ten terms summing to it within five sixths of its asymmetry
+/// ([`ORBIT_MEAN`]) and 1e-12 of its largest element; three modes.
 fn nevpt2_cubic_examples(name: &str, contraction: &str) {
     let dir = ran(&format!("example_{name}"), &format!("{name}.toml"));
     let e = fb_io::npy::read_npy(&dir.join("cubic.npy")).unwrap();
@@ -3595,11 +3621,9 @@ fn nevpt2_cubic_examples(name: &str, contraction: &str) {
         }
         assert!(json["terms"][name]["norm"].is_number(), "{name}: {text}");
     }
-    // Each element is its orbit's mean, within the orbit's spread, the
-    // asymmetry, of every member.
     let worst = max_abs_difference(&summed, &e.data);
     assert!(
-        worst <= asymmetry + 1e-12 * largest,
+        worst <= ORBIT_MEAN * asymmetry + 1e-12 * largest,
         "max |Σ terms − cubic.npy| = {worst:e}"
     );
     let modes = &json["normal_modes"];
@@ -3782,9 +3806,10 @@ fn casscf_sa_equal_cubic_example() {
 /// The DF-MP2 Hessian's example writes the gradient's files and both its
 /// own: `hessian.npy`, water's nine coordinates square, symmetric bitwise,
 /// and `hessian.json`, its three parts by name summing to the file within
-/// half its `asymmetry` (plus 1e-12 of the sum's reassociation), its
-/// `sum_rule` under 1e-8 (`docs/mp2_hessian.md`, "The bars"), the CPHF's
-/// and the Z-vector's residuals and three frequencies ascending.
+/// half its `asymmetry` ([`PAIR_MEAN`]; plus 1e-12 of the sum's
+/// reassociation), its `sum_rule` under 1e-8 (`docs/mp2_hessian.md`, "The
+/// bars"), the CPHF's and the Z-vector's residuals and three frequencies
+/// ascending.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `mp2_hessian_device.rs`' `waters_hessian_matches_the_reference` is its
@@ -3827,7 +3852,7 @@ fn mp2_hessian_example() {
     }
     let asymmetry = json["asymmetry"].as_f64().unwrap();
     let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
-    assert!(worst <= 0.5 * asymmetry + 1e-12, "{worst:e}");
+    assert!(worst <= PAIR_MEAN * asymmetry + 1e-12, "{worst:e}");
     assert!(json["sum_rule"].as_f64().unwrap() < 1e-8, "{text}");
     assert!(
         json["cphf"]["residual"].as_f64().unwrap() <= 1e-10,
@@ -3922,13 +3947,12 @@ fn hessian_scopes(dir: &Path) {
 /// The Hessian example: the SCF's products at the DF-RHF's bar and the
 /// gradient's written beside it; then `hessian.npy`, water's nine
 /// coordinates square, symmetric bitwise, `hessian.json`'s five terms
-/// summed within half its `asymmetry`, which symmetrizing splits (plus
-/// 1e-12 hartree/bohr² of the sum's
-/// reassociation) of it, its `sum_rule` the file's own, its CPHF record,
-/// its three frequencies ascending, and its `gradient_max_abs`
-/// `gradient.json`'s `max_abs`; the example's water is not at its
-/// minimum, so the run warns that the frequencies are not those of a
-/// stationary point.
+/// summed within half its `asymmetry` ([`PAIR_MEAN`]; plus 1e-12
+/// hartree/bohr² of the sum's reassociation) of it, its `sum_rule` the
+/// file's own, its CPHF record, its three frequencies ascending, and its
+/// `gradient_max_abs` `gradient.json`'s `max_abs`; the example's water is
+/// not at its minimum, so the run warns that the frequencies are not
+/// those of a stationary point.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `hessian_device.rs`' `the_skew_water_in_cc_pvdz_matches_pyscf` is its
@@ -3989,7 +4013,7 @@ fn hessian_example() {
     let asymmetry = json["asymmetry"].as_f64().unwrap();
     let worst = (0..81).fold(0.0_f64, |m, i| m.max((summed[i] - at(i / 9, i % 9)).abs()));
     println!("hessian.json: {text}; max |Σ terms - hessian.npy| = {worst:e}");
-    assert!(worst <= 0.5 * asymmetry + 1e-12, "{worst:e}");
+    assert!(worst <= PAIR_MEAN * asymmetry + 1e-12, "{worst:e}");
     hessian_scopes(&dir);
     let sum_rule = (0..3)
         .flat_map(|k| (0..9).map(move |c| (k, c)))
