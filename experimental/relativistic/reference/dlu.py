@@ -15,6 +15,9 @@ normalization (`common.TreeMole.to_tree`):
   the atom's own (`x2c._get_r` of the atom's S and S̃), written here with
   PySCF's own helpers since PySCF has no such option: the tree's
   `Decoupling::Dlu`, a second formulation of the same equations;
+- `<atom>_x2c-svpall-2c_contracted_{atomic_x,dlu}_h.npy`: the two for Au
+  and Tl in x2c-SVPall-2c, whose uncontracted p sets are all but dependent
+  (cond(S) of 1e12; #6427);
 - `summary.json`: per molecule, `cond(S)` of the uncontracted set (the
   bar's scale), the largest element of each variant's core Hamiltonian
   minus the molecular X2C's (`approx` `1e`), absolute and relative to the
@@ -40,6 +43,8 @@ import common
 import numpy as np
 
 MOLECULES = ("water", "h2s", "hbr")
+HEAVY_ATOMS = ("au", "tl")
+HEAVY_SET = "x2c-SVPall-2c"
 
 
 def dlu_hcore(mol) -> np.ndarray:
@@ -77,6 +82,15 @@ def dlu_hcore(mol) -> np.ndarray:
     return reduce(np.dot, (contr_coeff.T, h, contr_coeff))
 
 
+def atomic_x_hcore(mol) -> np.ndarray:
+    """PySCF's `approx = 'atom1e'` core Hamiltonian of `mol`."""
+    from pyscf import scf
+
+    mf = scf.RHF(mol).sfx2c1e()
+    mf.with_x2c.approx = "atom1e"
+    return mf.get_hcore()
+
+
 def rhf_energy(mol, hcore: np.ndarray) -> float:
     from pyscf import scf
 
@@ -101,9 +115,7 @@ def main() -> int:
         unc = common.mole(name, "uncontracted").mol
         eigenvalues = np.linalg.eigvalsh(unc.intor_symmetric("int1e_ovlp"))
         molecular = scf.RHF(mol).sfx2c1e().get_hcore()
-        atomic_mf = scf.RHF(mol).sfx2c1e()
-        atomic_mf.with_x2c.approx = "atom1e"
-        hcores = {"atomic_x": atomic_mf.get_hcore(), "dlu": dlu_hcore(mol)}
+        hcores = {"atomic_x": atomic_x_hcore(mol), "dlu": dlu_hcore(mol)}
         e_x2c = rhf_energy(mol, molecular)
         entry = {
             "cond_s_uncontracted": float(eigenvalues[-1] / eigenvalues[0]),
@@ -132,6 +144,14 @@ def main() -> int:
             f"dlu − 1e {entry['dlu_max_difference']:.3e} "
             f"({entry['rhf_energy_dlu_minus_x2c']:.3e} Eh), {seconds:.2f} s",
             flush=True,
+        )
+    for name in HEAVY_ATOMS:
+        start = time.perf_counter()
+        tree = common.mole(name, "contracted", HEAVY_SET)
+        for label, hcore in (("atomic_x", atomic_x_hcore), ("dlu", dlu_hcore)):
+            common.save(f"dlu/{tree.case}_{label}_h", tree.to_tree(hcore(tree.mol)))
+        print(
+            f"{name}: nao {tree.nao}, {time.perf_counter() - start:.2f} s", flush=True
         )
     common.write_json("dlu/summary.json", summary)
     return 0

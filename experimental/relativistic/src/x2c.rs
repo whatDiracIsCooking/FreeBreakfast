@@ -52,8 +52,9 @@ use fb_integrals_host::s_overlap::overlap;
 use fb_integrals_host::t_kinetic::kinetic;
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges, potential_en};
 
+use crate::atomic::Renormalization;
 use crate::gaussian_nucleus::{self, GaussianCharge};
-use crate::linalg::{eigh_generalized, inverse_sqrt, sqrt, unpack_lower};
+use crate::linalg::{eigh_generalized, unpack_lower};
 use crate::molecules::uncontracted;
 use crate::pvp::{components, pvp};
 
@@ -287,11 +288,7 @@ fn decouple(
     }
     let tx = &tm * &x;
     let modified = &sm + x.transpose() * &tx * faer::Scale(0.5 / c2);
-    let s_inverse_half = m(&inverse_sqrt(&s, n)?);
-    let s_half = m(&sqrt(&s, n)?);
-    let middle = &s_inverse_half * &modified * &s_inverse_half;
-    let middle_inverse_half = m(&inverse_sqrt(&to_vec(&middle), n)?);
-    let r = &s_inverse_half * &middle_inverse_half * &s_half;
+    let r = Renormalization::new(&s, &modified)?.r;
     let h_fw = &vm + &tx + tx.transpose() + x.transpose() * &lower * &x;
     let h = r.transpose() * &h_fw * &r;
     Ok(X2cParts {

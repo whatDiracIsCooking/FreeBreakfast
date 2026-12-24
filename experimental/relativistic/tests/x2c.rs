@@ -6,6 +6,8 @@
 //!   `sfx2c1e`'s core Hamiltonian in the contracted set, and `h_X2C` of the
 //!   same in the set given uncontracted (the contraction matrix itself
 //!   checked first: `Pᵀ S P` is the contracted set's own overlap, to 1e-12);
+//! - the same of Au and Tl in contracted x2c-SVPall-2c (#6427), their
+//!   uncontracted p sets all but dependent, cond(S) of 1e12;
 //! - the `N` positive-energy eigenvalues of the `2N` problem are the
 //!   spectrum of `(h_X2C, S)` to 1e-9, each relative to itself (exact
 //!   decoupling in the basis);
@@ -17,10 +19,12 @@ use fb_integrals_host::s_overlap::overlap;
 use fb_integrals_host::t_kinetic::kinetic;
 use fb_integrals_host::v_potential_en::{point_charges, potential_en};
 use fb_relativistic::linalg::{eigh_generalized, unpack_lower};
-use fb_relativistic::molecules::{self, Contraction, TestMolecule};
+use fb_relativistic::molecules::{self, BasisName, Contraction, TestMolecule};
 use fb_relativistic::x2c::{X2cParts, uncontraction, x2c_core_hamiltonian, x2c_parts};
 
 const MOLECULES: [&str; 4] = ["water", "h2s", "hbr", "formaldehyde"];
+const HEAVY_ATOMS: [&str; 2] = ["au", "tl"];
+const HEAVY_SET: BasisName = BasisName::X2cSvpAll2c;
 const HAMILTONIAN_BAR: f64 = 1e-8;
 const CONTRACTION_BAR: f64 = 1e-12;
 const SPECTRUM_BAR: f64 = 1e-9;
@@ -44,13 +48,13 @@ fn molecule(name: &str) -> (TestMolecule, BasisStamp) {
     (test, stamp)
 }
 
-/// `got` against `reference/data/x2c/<name>_<label>_h.npy`.
-fn check(name: &str, contraction: Contraction, got: &[f64], n: usize) -> f64 {
-    let file = format!("x2c/{name}_{}_h", contraction.label());
+/// `got` against `reference/data/x2c/<case>_h.npy`.
+fn check(case: &str, got: &[f64], n: usize) -> f64 {
+    let file = format!("x2c/{case}_h");
     let want = molecules::read_reference(&file).unwrap();
     assert_eq!(want.shape, [n, n], "{file}");
     let error = relative_error(got, &want.data);
-    println!("{file:32} n {n:3}  {error:.2e}");
+    println!("{file:36} n {n:3}  {error:.2e}");
     assert!(
         error <= HAMILTONIAN_BAR,
         "{file}: {error:e} of the largest element"
@@ -76,16 +80,31 @@ fn core_hamiltonian_matches_pyscf() {
 
         let parts = x2c_parts(&unc.basis, &point_charges(&test.molecule), c).unwrap();
         worst = worst.max(check(
-            name,
-            Contraction::Uncontracted,
+            &format!("{name}_{}", Contraction::Uncontracted.label()),
             &parts.h,
             unc.n_uncontracted,
         ));
         let h = x2c_core_hamiltonian(&stamp, &test.molecule, c).unwrap();
         assert_eq!(h, unc.contract(&parts.h), "{name}: one path");
-        worst = worst.max(check(name, Contraction::Contracted, &h, n));
+        worst = worst.max(check(
+            &format!("{name}_{}", Contraction::Contracted.label()),
+            &h,
+            n,
+        ));
     }
     println!("largest: {worst:.2e}");
+}
+
+#[test]
+fn heavy_atoms_match_pyscf() {
+    let c = molecules::light_speed().unwrap();
+    let stamp = HEAVY_SET.stamp().unwrap();
+    for name in HEAVY_ATOMS {
+        let test = molecules::load(name).unwrap();
+        let n = uncontraction(&stamp, &test.molecule).unwrap().n_contracted;
+        let h = x2c_core_hamiltonian(&stamp, &test.molecule, c).unwrap();
+        check(&test.case(HEAVY_SET, Contraction::Contracted), &h, n);
+    }
 }
 
 /// The uncontracted set's [`X2cParts`] of `name` at speed of light `c`.

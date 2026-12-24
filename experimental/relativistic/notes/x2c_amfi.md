@@ -205,11 +205,8 @@ One run each, the cloud container, 2 threads.
 
 ## Follow-ups
 
-- `x2c.rs` and `dlu.rs`'s own `R` (the molecular X2C and `AtomicX`) are still
-  the dense product. Over the contracted 2c set, whose `h_X2C` has elements
-  up to 3.7e3 hartree, an element is at most this far from PySCF's: molecular
-  8.8e-4 (Au) and 3.6e-4 (Tl), `AtomicX` 5.5e-4 and 1.1e-3, and `Dlu`, which
-  takes `x2c_block`'s `R`, 4.7e-6 and 2.2e-6.
+- `x2c.rs` and `dlu.rs`'s own `R` were still the dense product: done in #6427
+  (`notes/x2c.md`, "Gold and thallium").
 
 - Bake the X2C-AMFI blocks per (element, basis) beside the SAD stamps, as
   for AMFI: the port's job.

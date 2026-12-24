@@ -312,28 +312,7 @@ pub fn x2c_block(radial: RadialBlock, c: f64) -> Result<X2cBlock> {
     }
     let tx = &t * &x;
     let modified = &s + x.transpose() * &tx * faer::Scale(0.5 / c2);
-    // R in S's eigenbasis, S = U diag(λ) Uᵀ: `λ_i^{−1/2} M_ij λ_j^{1/2}`,
-    // M = (λ^{−1/2} Uᵀ S̃ U λ^{−1/2})^{−1/2}. Formed as a product of dense
-    // S^{−1/2}, M and S^{1/2}, R loses its small elements to the rounding of
-    // S^{−1/2}'s largest: 8e-8 of an x2c_amfi block over Au's p set,
-    // cond(S) = 6.6e12 (#6168).
-    let (lambda, u) = eigh(&radial.s, n)?;
-    if lambda[0] <= 0.0 {
-        return Err(Error::numerical(format!(
-            "the l = {} block's S has the eigenvalue {:e}",
-            radial.l, lambda[0]
-        )));
-    }
-    let u = m(&u);
-    let rotated = u.transpose() * &modified * &u;
-    let middle = Mat::from_fn(n, n, |i, j| {
-        rotated[(i, j)] / (lambda[i].sqrt() * lambda[j].sqrt())
-    });
-    let middle_inverse_half = m(&inverse_sqrt(&to_vec(&middle), n)?);
-    let scaled = Mat::from_fn(n, n, |i, j| {
-        middle_inverse_half[(i, j)] * lambda[j].sqrt() / lambda[i].sqrt()
-    });
-    let r = &u * &scaled * u.transpose();
+    let r = Renormalization::new(&radial.s, &modified)?.r;
     let h_fw = &v + &tx + tx.transpose() + x.transpose() * &lower * &x;
     let h = r.transpose() * &h_fw * &r;
     Ok(X2cBlock {
@@ -343,6 +322,65 @@ pub fn x2c_block(radial: RadialBlock, c: f64) -> Result<X2cBlock> {
         energies: values[n..].to_vec(),
         radial,
     })
+}
+
+/// The renormalization `R = S^{−1/2} (S^{−1/2} S̃ S^{−1/2})^{−1/2} S^{1/2}`,
+/// formed in S's eigenbasis, `S = U diag(λ) Uᵀ`:
+/// `R = U [λ_i^{−1/2} (M^{−1/2})_ij λ_j^{1/2}] Uᵀ`,
+/// `M = λ^{−1/2} Uᵀ S̃ U λ^{−1/2}`, the form the spin-free X2C modules take.
+///
+/// Formed as a product of dense `S^{−1/2}`, `M^{−1/2}` and `S^{1/2}`, R loses
+/// its small elements to the rounding of `S^{−1/2}`'s largest: 9e-4 hartree
+/// of Au's contracted `h_X2C`, whose uncontracted p set has cond(S) = 6.6e12
+/// (#6168, #6427).
+pub(crate) struct Renormalization {
+    /// S's eigenvalues, ascending, all positive.
+    pub lambda: Vec<f64>,
+    /// S's eigenvectors, `U`.
+    pub u: Mat<f64>,
+    /// `M`, over S's eigenvectors, column-major.
+    pub middle: Vec<f64>,
+    /// `M^{−1/2}`, over S's eigenvectors.
+    pub middle_inverse_half: Mat<f64>,
+    /// `R`, over the basis.
+    pub r: Mat<f64>,
+}
+
+impl Renormalization {
+    /// `R` of the overlap `s`, column-major, and `modified = S̃`.
+    ///
+    /// # Errors
+    ///
+    /// A numerical one when S has an eigenvalue that is not positive;
+    /// [`eigh`]'s and [`inverse_sqrt`]'s.
+    pub(crate) fn new(s: &[f64], modified: &Mat<f64>) -> Result<Self> {
+        let n = modified.nrows();
+        let m = |a: &[f64]| MatRef::from_column_major_slice(a, n, n).to_owned();
+        let (lambda, u) = eigh(s, n)?;
+        if lambda[0] <= 0.0 {
+            return Err(Error::numerical(format!(
+                "S has the eigenvalue {:e}",
+                lambda[0]
+            )));
+        }
+        let u = m(&u);
+        let rotated = u.transpose() * modified * &u;
+        let middle = to_vec(&Mat::from_fn(n, n, |i, j| {
+            rotated[(i, j)] / (lambda[i].sqrt() * lambda[j].sqrt())
+        }));
+        let middle_inverse_half = m(&inverse_sqrt(&middle, n)?);
+        let scaled = Mat::from_fn(n, n, |i, j| {
+            middle_inverse_half[(i, j)] * lambda[j].sqrt() / lambda[i].sqrt()
+        });
+        let r = &u * &scaled * u.transpose();
+        Ok(Self {
+            lambda,
+            u,
+            middle,
+            middle_inverse_half,
+            r,
+        })
+    }
 }
 
 /// The spin-free X2C of an atom of charge `z` at the origin over `shells`,

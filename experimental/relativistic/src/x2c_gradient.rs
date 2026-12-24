@@ -44,7 +44,8 @@ use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
 
-use crate::linalg::{eigh, eigh_generalized, inverse_sqrt, sqrt};
+use crate::atomic::Renormalization;
+use crate::linalg::{eigh, eigh_generalized};
 use crate::pvp_gradient::pvp_gradient;
 use crate::x2c::{X2cParts, uncontraction, x2c_parts};
 
@@ -151,15 +152,12 @@ struct Forward {
     lower: Mat<f64>,
     /// `S̃ = S + Xᵀ T X / 2c²`.
     modified: Mat<f64>,
-    s_inverse_half: Mat<f64>,
-    s_half: Mat<f64>,
-    middle_inverse_half: Mat<f64>,
-    r: Mat<f64>,
+    /// `R` and what it is formed from, in S's eigenbasis.
+    renormalization: Renormalization,
     /// `V + T X + Xᵀ T + Xᵀ (W/4c² − T) X`.
     h_fw: Mat<f64>,
     h: Mat<f64>,
-    /// The spectral decompositions of `S` and of `S^{−1/2} S̃ S^{−1/2}`.
-    s_eigen: (Vec<f64>, Mat<f64>),
+    /// The spectral decomposition of `renormalization.middle`.
     middle_eigen: (Vec<f64>, Mat<f64>),
 }
 
@@ -204,31 +202,20 @@ impl Forward {
         }
         let tx = &tm * &x;
         let modified = &sm + x.transpose() * &tx * faer::Scale(0.5 / c2);
-        let s_inverse_half = m(&inverse_sqrt(&parts.s, n)?);
-        let s_half = m(&sqrt(&parts.s, n)?);
-        let middle = &s_inverse_half * &modified * &s_inverse_half;
-        let middle = to_vec(&middle);
-        let middle_inverse_half = m(&inverse_sqrt(&middle, n)?);
-        let r = &s_inverse_half * &middle_inverse_half * &s_half;
+        let renormalization = Renormalization::new(&parts.s, &modified)?;
+        let r = &renormalization.r;
         let h_fw = &vm + &tx + tx.transpose() + x.transpose() * &lower * &x;
-        let h = r.transpose() * &h_fw * &r;
-        let spectral = |a: &[f64]| -> Result<(Vec<f64>, Mat<f64>)> {
-            let (values, vectors) = eigh(a, n)?;
-            Ok((values, m(&vectors)))
-        };
+        let h = r.transpose() * &h_fw * r;
+        let (mu, w) = eigh(&renormalization.middle, n)?;
         Ok(Forward {
             n,
-            s_eigen: spectral(&parts.s)?,
-            middle_eigen: spectral(&middle)?,
+            middle_eigen: (mu, m(&w)),
             values,
             vectors,
             x,
             lower,
             modified,
-            s_inverse_half,
-            s_half,
-            middle_inverse_half,
-            r,
+            renormalization,
             h_fw,
             h,
         })
@@ -242,10 +229,17 @@ impl Forward {
         let tm = MatRef::from_column_major_slice(&parts.t, n, n);
         let g = symmetric(MatRef::from_column_major_slice(g, n, n));
         let x = &self.x;
+        let Renormalization {
+            lambda,
+            u,
+            middle_inverse_half: mi,
+            r,
+            ..
+        } = &self.renormalization;
 
         // 1. h = Rᵀ h_FW R.
-        let a = &self.r * &g * self.r.transpose();
-        let r_bar = &self.h_fw * &self.r * &g * faer::Scale(2.0);
+        let a = r * &g * r.transpose();
+        let r_bar = &self.h_fw * r * &g * faer::Scale(2.0);
 
         // 2. h_FW = V + T X + Xᵀ T + Xᵀ (W/4c² − T) X.
         let xax = x * &a * x.transpose();
@@ -254,21 +248,28 @@ impl Forward {
         let mut w_bar = &xax * faer::Scale(0.25 / c2);
         let mut x_bar = (tm * &a + &self.lower * x * &a) * faer::Scale(2.0);
 
-        // 3. R = S^{−1/2} M^{−1/2} S^{1/2}, M = S^{−1/2} S̃ S^{−1/2}.
-        let (si, mi, sh) = (
-            &self.s_inverse_half,
-            &self.middle_inverse_half,
-            &self.s_half,
-        );
-        let mut si_bar = &r_bar * (mi * sh).transpose();
-        let mi_bar = si.transpose() * &r_bar * sh.transpose();
-        let sh_bar = (si * mi).transpose() * &r_bar;
+        // 3. R = S^{−1/2} M^{−1/2} S^{1/2}, M = S^{−1/2} S̃ S^{−1/2}, in S's
+        // eigenbasis, where S^{±1/2} are the diagonals `si` and `sh`.
+        let to_eigen = |m: &Mat<f64>| u.transpose() * m * u;
+        let scale = |f: &dyn Fn(usize, usize) -> f64, m: &Mat<f64>| {
+            Mat::from_fn(n, n, |i, j| f(i, j) * m[(i, j)])
+        };
+        let sh: Vec<f64> = lambda.iter().map(|l| l.sqrt()).collect();
+        let si: Vec<f64> = sh.iter().map(|l| 1.0 / l).collect();
+        let r_bar = to_eigen(&r_bar);
+        let modified = to_eigen(&self.modified);
+        let mi_bar = scale(&|i, j| si[i] * sh[j], &r_bar);
         let middle_bar = matrix_function_adjoint(&self.middle_eigen, &mi_bar, inverse_sqrt_divided);
-        si_bar += &middle_bar * si * &self.modified + &self.modified * si * &middle_bar;
-        let modified_bar = symmetric((si * &middle_bar * si).as_ref());
-        let mut s_bar = &modified_bar
-            + matrix_function_adjoint(&self.s_eigen, &si_bar, inverse_sqrt_divided)
-            + matrix_function_adjoint(&self.s_eigen, &sh_bar, sqrt_divided);
+        let si_bar = scale(&|_, j| sh[j], &r_bar) * mi
+            + scale(&|_, j| si[j], &middle_bar) * &modified
+            + &modified * scale(&|i, _| si[i], &middle_bar);
+        let sh_bar = mi * scale(&|i, _| si[i], &r_bar);
+        let modified_bar = scale(&|i, j| si[i] * si[j], &middle_bar);
+        let s_bar = &modified_bar
+            + scale(&|i, j| inverse_sqrt_divided(lambda[i], lambda[j]), &si_bar)
+            + scale(&|i, j| sqrt_divided(lambda[i], lambda[j]), &sh_bar);
+        let modified_bar = symmetric((u * &modified_bar * u.transpose()).as_ref());
+        let mut s_bar = u * &s_bar * u.transpose();
 
         // 4. S̃ = S + Xᵀ T X / 2c².
         t_bar += x * &modified_bar * x.transpose() * faer::Scale(0.5 / c2);

@@ -1,4 +1,9 @@
 {
+  "au": {
+    "cond_s_uncontracted": 6600000000000.0,
+    "nao_contracted": 93,
+    "nao_uncontracted": 235
+  },
   "formaldehyde": {
     "cond_s_uncontracted": 383.6951130401898,
     "nao_contracted": 38,
@@ -22,6 +27,11 @@
     "rhf_energy_nonrelativistic": -2572.9702403,
     "rhf_energy_shift": -24.656748785,
     "rhf_energy_x2c": -2597.626989084
+  },
+  "tl": {
+    "cond_s_uncontracted": 4200000000000.0,
+    "nao_contracted": 89,
+    "nao_uncontracted": 233
   },
   "water": {
     "cond_s_uncontracted": 304.5306259420438,
