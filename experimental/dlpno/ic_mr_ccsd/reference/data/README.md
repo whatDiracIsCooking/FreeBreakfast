@@ -104,6 +104,9 @@ the orbitals above. Energies in hartree.
     starts from the fixed one, so both count what it adds.
 - `seconds`, wherever they stand, are of a shared 4-core cloud box, one to two
   threads: an order of magnitude, no benchmark.
+- `first_order`: by class, the energy −Σ R̃²/d of the first-order amplitudes,
+  R̃ the orthogonal residual at no amplitudes and d the solver's denominators,
+  over Foster–Boys core orbitals. `Sijrs`' is the whole closed-shell one.
 - `random_energy`, `h2o_sym` alone: the total energy at `random/`.
 
 `h2o_sym/random/` is one seeded random point, not a solution: `ci`, a singlet;

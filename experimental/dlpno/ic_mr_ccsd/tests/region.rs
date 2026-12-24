@@ -9,7 +9,7 @@
 //!   summed here from g's blocks, are F⁰; and every block of B is a fit made
 //!   here from `fb_host_scf`'s three-centre integrals over the same lists;
 //! - **the pairs' natural orbitals** are within the region's virtual ones;
-//! - the same bits at any number of threads.
+//! - the same bits at any number of threads, and from AO integrals held.
 
 use fb_core::primitives::lower_index;
 use fb_dlpno_ccsd::linalg::{add, cholesky, matmul, solve_lower, transposed};
@@ -377,6 +377,29 @@ fn the_bits_do_not_depend_on_the_threads() {
         })
     };
     assert!(on(1) == on(4));
+}
+
+/// The regions of the active space, of one LMO, of three and of all, from
+/// the integrals held for the three and for all: over the same AOs, over a
+/// part of them, and past them. At this `t_cut_c` the three have fewer.
+#[test]
+fn held_integrals_change_no_bit() {
+    let case = case("hexene");
+    let mut thresholds = MrThresholds::default().ccsd.mp2;
+    thresholds.t_cut_c = 0.3;
+    let regions = Regions::new(&case.1, &case.0.molecule.molecule, &thresholds).unwrap();
+    let near = first_carbon(&case);
+    let every: Vec<usize> = (0..case.0.n_core).collect();
+    let held = [regions.holding(&near), regions.holding(&every)];
+    let aos = [&[][..], &near[..1], &near, &every].map(|members| {
+        let region = regions.region(members).unwrap();
+        for held in &held {
+            assert!(held.region(members).unwrap() == region, "{members:?}");
+        }
+        region.aos.len()
+    });
+    println!("AOs {aos:?}");
+    assert!(aos[2] < aos[3]);
 }
 
 /// A cutoff that leaves an orbital nothing is an error, not an empty region.

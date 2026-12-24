@@ -92,4 +92,6 @@ start from F⁰. The three LMOs are the bonds of the end =CH₂ carbon:
 
 `butene`'s region has the whole virtual space, so `hexene` is in the second
 and third checks too; in the direct fit its `t_cut_c` is 0.3, which cuts the
-AOs to 59 of 78. The result has the same bits on 1 and 4 threads.
+AOs to 59 of 78. The result has the same bits on 1 and 4 threads,
+and from the AO integrals that `Regions::holding` keeps for a caller that asks
+for many regions (`notes/first_order.md`, "The cost").
