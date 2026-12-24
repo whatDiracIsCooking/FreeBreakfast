@@ -2322,3 +2322,63 @@ def polished(sa, symbols, basis, ncas, nelecas, nstates, two_s, geometry, mo, ci
         assert!(polished, "the polish stopped at its cap");
     }
 }
+
+/// Sample 8's stall (#6214): the call a back-propagation made at t = 290 of
+/// `examples/ethylene.toml`'s sample 8, refused warm and cold at the macro
+/// iteration cap (its captured geometry, and the carried point's). The
+/// least curvature of the averaged energy is 7.5e-3 there, and PySCF's
+/// step cap shrank under the step still to take (`_hold_step_cap`, README,
+/// "Settings").
+mod sample_8 {
+    use fb_aims::electronic::{Electronic, Want};
+
+    use super::{backend, settings};
+    use crate::electronic::SaCasscf;
+    use crate::ethylene;
+
+    /// The carried point's geometry, bohr, `3 · natom`, as bits.
+    #[rustfmt::skip]
+    const CARRIED: [u64; 18] = [
+        0x3fb5b5a1f1cccee6, 0xbf58b2d3c9541c3f, 0x3ff40a5524fe435d, 0x3f959727ec9f8f96,
+        0xbf6ce937c315a67a, 0xbff4ea8f30905447, 0xbff45c93e5e50be9, 0x3ffa534c4f664556,
+        0x40023a36aa12905a, 0x3fdeddadc751647e, 0xbffb812759081f57, 0x4006f43dcca3164c,
+        0x3fe2d81f30a36fec, 0x3ffc521df3e91420, 0xc00159976545b300, 0xbff0ecd5b4cbad87,
+        0xbffa3989ae29638d, 0xc002a1ffca38d056,
+    ];
+    /// The refused call's geometry, likewise.
+    #[rustfmt::skip]
+    const REFUSED: [u64; 18] = [
+        0x3fb500c557a36b9d, 0xbf69fca1b08e1d5e, 0x3ff40079d16b26d4, 0x3f94c81d78087c51,
+        0xbf71571181816d50, 0xbff4f071c6063ca8, 0xbff317f36fc5be75, 0x3ffb7c016e4cc41b,
+        0x400279f92623ed86, 0x3fdb8997fb0df732, 0xbffbe728e0245e9e, 0x4006be43f3205fbf,
+        0x3fe0eb88faf3b939, 0x3ffccc7146894a6f, 0xc0011e39672cfc39, 0xbfef6f4c321063a7,
+        0xbffb045465315ad2, 0xc00289fe36ae507e,
+    ];
+
+    /// The refused call converges at `Settings::default()`'s tolerances,
+    /// warm with no cold retry, and cold; before the fix each stopped at
+    /// the 100 iterations. The warm start is the carried geometry's own
+    /// cold point: that call has one solution, so it is the captured one up
+    /// to the orbitals' free rotations. Both reach one solution, their
+    /// energies within 1e-8 hartree (a state's energy is first order in the
+    /// orbitals' residual, 1e-10 after the polish, over a curvature of
+    /// 7.5e-3).
+    #[test]
+    fn the_refused_call_converges_warm_and_cold() {
+        let Some(pyscf) = backend("the_refused_call_converges_warm_and_cold") else {
+            return;
+        };
+        let geometry = |bits: &[u64]| bits.iter().map(|&b| f64::from_bits(b)).collect::<Vec<_>>();
+        let want = Want::default();
+        let mut s = SaCasscf::new(pyscf, ethylene::problem(), settings());
+        let (_, carried) = s.evaluate(&geometry(&CARRIED), &want, None).unwrap();
+        let (cold, _) = s.evaluate(&geometry(&REFUSED), &want, None).unwrap();
+        let (warm, _) = s
+            .evaluate(&geometry(&REFUSED), &want, Some(&carried))
+            .unwrap();
+        assert_eq!(s.retries(), 0, "the warm start was refused");
+        for (w, c) in warm.energies.iter().zip(&cold.energies) {
+            assert!((w - c).abs() < 1e-8, "warm {w}, cold {c}");
+        }
+    }
+}
