@@ -49,8 +49,9 @@ use common::nevpt2_cubic::straight::{self, Third};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
 
-/// The set.
-const SET: &str = "straight";
+/// The set's files' prefix: the water's set is `straight`, its point's
+/// `point`.
+const PREFIX: &str = "";
 /// The ladder's first step, bohr, SC's and PC's (the module's doc).
 const H: (f64, f64) = (1.0 / 16384.0, 1.0 / 8192.0);
 /// The directions' seeds, a, b and c.
@@ -160,14 +161,14 @@ fn guard(sc: &Point, pc: &Point) -> BTreeMap<String, Vec<f64>> {
     .collect()
 }
 
-/// The committed rows of `c`'s array.
-fn rows(c: Contraction) -> Vec<Third> {
-    let at = nevpt2_cubic::path(&format!("straight_{}.npy", name(c)));
+/// The committed rows of `c`'s array in the set `<prefix>straight`.
+fn rows(prefix: &str, c: Contraction) -> Vec<Third> {
+    let at = nevpt2_cubic::path(&format!("{prefix}straight_{}.npy", name(c)));
     let again = |e: &dyn std::fmt::Display| -> ! {
         panic!(
             "{}: {e}; write it with `{}`",
             at.display(),
-            nevpt2_cubic::command(SET)
+            nevpt2_cubic::command(&format!("{prefix}straight"))
         )
     };
     let shape = fb_io::npy::read_npy_shape(&at).unwrap_or_else(|e| again(&e));
@@ -198,11 +199,11 @@ fn points() -> (Point, Point) {
     (sc, pc)
 }
 
-/// The ladder's first step under `c`.
-fn step(c: Contraction) -> f64 {
+/// The ladder's first step under `c` of `h`, SC's and PC's.
+fn step(c: Contraction, h: (f64, f64)) -> f64 {
     match c {
-        Contraction::Sc => H.0,
-        Contraction::Pc => H.1,
+        Contraction::Sc => h.0,
+        Contraction::Pc => h.1,
     }
 }
 
@@ -222,11 +223,24 @@ fn straight_thirds_are_the_difference_of_the_hessian_product() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let manifest = Manifest::read(SET);
     let (sc, pc) = points();
-    let moved = manifest.hold(&guard(&sc, &pc), &BARS);
+    the_thirds_are_the_difference_at(PREFIX, (&sc, &pc), H);
+}
+
+/// The slow case's checks over the set `<prefix>straight` at a case's two
+/// points, the ladder's first steps `h` (the module's doc).
+///
+/// # Panics
+/// If a check fails.
+pub(crate) fn the_thirds_are_the_difference_at(
+    prefix: &str,
+    (sc, pc): (&Point, &Point),
+    h: (f64, f64),
+) {
+    let manifest = Manifest::read(&format!("{prefix}straight"));
+    let moved = manifest.hold(&guard(sc, pc), &BARS);
     println!("the guard moved {moved:.2e}");
-    for p in [&sc, &pc] {
+    for p in [sc, pc] {
         let dirs = directions(p);
         if p.contraction == Contraction::Sc {
             let across = across_blocks(p, &dirs);
@@ -235,12 +249,12 @@ fn straight_thirds_are_the_difference_of_the_hessian_product() {
                 "SC's lines break the symmetry: {across:e}"
             );
         }
-        let thirds = rows(p.contraction);
+        let thirds = rows(prefix, p.contraction);
         let scale = thirds.iter().fold(0.0_f64, |l, t| l.max(t.value.abs()));
         for (triple, t) in TRIPLES.iter().zip(&thirds) {
             let [a, b, c] = triple.map(|k| &dirs[k][..]);
             let start = std::time::Instant::now();
-            let product = straight::pairing_difference(p, (a, b, c), step(p.contraction));
+            let product = straight::pairing_difference(p, (a, b, c), step(p.contraction, h));
             let bar = 2.0 * t.error + PRODUCT * scale;
             println!(
                 "{} {triple:?}: N‴ {:.10e} ± {:.1e} (ratio {:.3}, visibility {:.1}), the product's \
@@ -256,7 +270,7 @@ fn straight_thirds_are_the_difference_of_the_hessian_product() {
                 start.elapsed().as_secs_f64()
             );
             assert!(
-                settled(t, step(p.contraction)),
+                settled(t, step(p.contraction, h)),
                 "{} {triple:?}: the ladder's ratio is {}",
                 name(p.contraction),
                 t.ratio
@@ -277,7 +291,17 @@ fn straight_thirds_are_the_difference_of_the_hessian_product() {
 /// `point.json` or energy.
 #[test]
 fn the_guard_fails_on_a_changed_point() {
-    let manifest = Manifest::read(SET);
+    the_guard_fails_on_a_changed_point_of(PREFIX);
+}
+
+/// The guard case's checks over the set `<prefix>straight`, whose point is
+/// `<prefix>point.json`.
+///
+/// # Panics
+/// If a check fails.
+pub(crate) fn the_guard_fails_on_a_changed_point_of(prefix: &str) {
+    let set = format!("{prefix}straight");
+    let manifest = Manifest::read(&set);
     manifest.stale().unwrap();
     let recorded: BTreeMap<String, Vec<f64>> = (manifest.doc["guard"].as_object().unwrap().iter())
         .map(|(k, v)| {
@@ -291,7 +315,7 @@ fn the_guard_fails_on_a_changed_point() {
         })
         .collect();
     assert_eq!(manifest.moved(&recorded, &BARS), Ok(0.0));
-    let command = nevpt2_cubic::command(SET);
+    let command = nevpt2_cubic::command(&set);
 
     let mut changed = recorded.clone();
     changed.get_mut("e_corr_sc").unwrap()[0] += 2e-9;
@@ -302,17 +326,12 @@ fn the_guard_fails_on_a_changed_point() {
     );
 
     let point = (manifest.doc["inputs"].as_object().unwrap().keys())
-        .find(|k| k.ends_with("point.json"))
+        .find(|k| k.ends_with(&format!("nevpt2_cubic_point/{prefix}point.json")))
         .expect("point.json is an input")
         .clone();
     let mut doc = manifest.doc.clone();
     doc["inputs"][&point] = json!("0".repeat(64));
-    let e = Manifest {
-        set: SET.to_owned(),
-        doc,
-    }
-    .stale()
-    .unwrap_err();
+    let e = Manifest { set, doc }.stale().unwrap_err();
     assert!(
         e.contains(&command) && e.contains(&point),
         "the digest's message names point.json and the command: {e}"
@@ -328,55 +347,78 @@ fn writes_the_difference_references() {
         return;
     }
     let (sc, pc) = points();
-    let mut files = vec![nevpt2_cubic::path("point.json")];
-    for p in [&sc, &pc] {
-        let dirs = directions(p);
-        if p.contraction == Contraction::Sc {
-            let across = across_blocks(p, &dirs);
-            assert!(
-                across <= SYMMETRIC,
-                "SC's lines break the symmetry: {across:e}"
-            );
+    generator::writes_the_difference_references(PREFIX, (&sc, &pc), H);
+}
+
+/// The generator cases' shared body.
+pub(crate) mod generator {
+    use super::{
+        COLUMNS, Contraction, Manifest, Point, SEEDS, SYMMETRIC, TRIPLES, across_blocks,
+        directions, guard, json, name, nevpt2_cubic, settled, step, straight,
+    };
+
+    /// The generator over the set `<prefix>straight` at a case's two
+    /// points, the ladder's first steps `h`: each contraction's triples into
+    /// `<prefix>straight_<sc|pc>.npy` and the manifest into
+    /// `<prefix>straight.json`, refused off the ratio.
+    ///
+    /// # Panics
+    /// If a check fails or a file cannot be written.
+    pub(crate) fn writes_the_difference_references(
+        prefix: &str,
+        (sc, pc): (&Point, &Point),
+        h: (f64, f64),
+    ) {
+        let mut files = vec![nevpt2_cubic::path(&format!("{prefix}point.json"))];
+        for p in [sc, pc] {
+            let dirs = directions(p);
+            if p.contraction == Contraction::Sc {
+                let across = across_blocks(p, &dirs);
+                assert!(
+                    across <= SYMMETRIC,
+                    "SC's lines break the symmetry: {across:e}"
+                );
+            }
+            let mut all = Vec::new();
+            for triple in TRIPLES {
+                let [a, b, c] = triple.map(|k| &dirs[k][..]);
+                let start = std::time::Instant::now();
+                let t = straight::straight_third(p, (a, b, c), step(p.contraction, h));
+                println!(
+                    "{} {triple:?}: {t:?}, visibility {:.1} ({:.1} s)",
+                    name(p.contraction),
+                    t.value.abs() / t.error,
+                    start.elapsed().as_secs_f64()
+                );
+                assert!(
+                    settled(&t, step(p.contraction, h)),
+                    "{} {triple:?}: the ladder's ratio is {}",
+                    name(p.contraction),
+                    t.ratio
+                );
+                all.extend([
+                    t.value,
+                    t.error,
+                    t.ratio,
+                    t.ladder[0],
+                    t.ladder[1],
+                    t.ladder[2],
+                ]);
+            }
+            let at = nevpt2_cubic::path(&format!("{prefix}straight_{}.npy", name(p.contraction)));
+            fb_io::npy::write_npy_c(&at, &[TRIPLES.len(), COLUMNS.len()], &all).unwrap();
+            println!("wrote {}", at.display());
+            files.push(at);
         }
-        let mut all = Vec::new();
-        for triple in TRIPLES {
-            let [a, b, c] = triple.map(|k| &dirs[k][..]);
-            let start = std::time::Instant::now();
-            let t = straight::straight_third(p, (a, b, c), step(p.contraction));
-            println!(
-                "{} {triple:?}: {t:?}, visibility {:.1} ({:.1} s)",
-                name(p.contraction),
-                t.value.abs() / t.error,
-                start.elapsed().as_secs_f64()
-            );
-            assert!(
-                settled(&t, step(p.contraction)),
-                "{} {triple:?}: the ladder's ratio is {}",
-                name(p.contraction),
-                t.ratio
-            );
-            all.extend([
-                t.value,
-                t.error,
-                t.ratio,
-                t.ladder[0],
-                t.ladder[1],
-                t.ladder[2],
-            ]);
-        }
-        let at = nevpt2_cubic::path(&format!("straight_{}.npy", name(p.contraction)));
-        fb_io::npy::write_npy_c(&at, &[TRIPLES.len(), COLUMNS.len()], &all).unwrap();
-        println!("wrote {}", at.display());
-        files.push(at);
+        let record = json!({
+            "h": {"sc": h.0, "pc": h.1},
+            "rungs": straight::RUNGS,
+            "sigma_e": straight::SIGMA_E,
+            "seeds": SEEDS,
+            "triples": TRIPLES,
+            "columns": COLUMNS,
+            "files": [format!("{prefix}straight_sc.npy"), format!("{prefix}straight_pc.npy")],
+        });
+        Manifest::write(&format!("{prefix}straight"), &files, &guard(sc, pc), record);
     }
-    let record = json!({
-        "h": {"sc": H.0, "pc": H.1},
-        "rungs": straight::RUNGS,
-        "sigma_e": straight::SIGMA_E,
-        "seeds": SEEDS,
-        "triples": TRIPLES,
-        "columns": COLUMNS,
-        "files": ["straight_sc.npy", "straight_pc.npy"],
-    });
-    Manifest::write(SET, &files, &guard(&sc, &pc), record);
 }
