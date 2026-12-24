@@ -46,10 +46,24 @@
 //! its hook's term, whose three terms carry the whole of the grid's
 //! response. So the gradient is the derivative of the energy `rks` returns,
 //! not of the grid-free one, and its sum over the atoms is zero.
+//!
+//! **The polarizability** ([`polarizability`](crate::ks_scf::polarizability))
+//! is [`fb_host_scf::cphf`]'s, the coupled-perturbed equations at the SCF's
+//! exchange fraction with [`KsKernel::apply`](crate::ks_kernel::KsKernel::apply)
+//! as their `Kernel`:
+//!
+//! ```text
+//! (ε_a − ε_i) U_ai + C_virᵀ (J − (x/2) K + f_xc)[δD] C_occ = −C_virᵀ r C_occ.
+//! ```
+//!
+//! A uniform field moves neither the nuclei nor the AOs, so the grid stands
+//! still and no response of it enters: α is the derivative of the dipole of
+//! the SCF on this grid.
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Result;
+use fb_host_scf::cphf;
 use fb_host_scf::rhf::{Options, Scf, core_hamiltonian, rhf};
 use fb_host_scf::rhf_gradient::rhf_gradient;
 
@@ -57,6 +71,7 @@ use crate::ao::Ao;
 use crate::becke::Scheme;
 use crate::ks;
 use crate::ks_gradient;
+use crate::ks_kernel::KsKernel;
 use crate::molecule::MolecularGrid;
 use crate::response;
 use crate::xc::Functional;
@@ -175,6 +190,21 @@ pub fn gradient(rks: &Rks) -> Result<Gradient> {
         terms: rest.terms,
         xc,
     })
+}
+
+/// The static dipole polarizability of a converged [`Rks`], `α[k][l] =
+/// ∂μ_k/∂E_l`, atomic units (module doc). Its error is first order in the
+/// SCF's and in the response's residual, `options.tolerance`.
+///
+/// # Errors
+///
+/// [`fb_host_scf::cphf::polarizability`]'s: the SCF is not a minimum, or
+/// the equations did not converge.
+pub fn polarizability(rks: &Rks, options: &cphf::Options) -> Result<[[f64; 3]; 3]> {
+    let ao = Ao::new(&rks.basis);
+    let kernel = KsKernel::new(&rks.grid, &ao, &rks.scf.density, rks.functional);
+    let mut apply = |d: &[f64]| kernel.apply(d);
+    cphf::polarizability(&rks.scf, &rks.basis, Some(&mut apply), options)
 }
 
 /// The charges and positions (bohr) of `molecule`'s nuclei, as a grid takes
