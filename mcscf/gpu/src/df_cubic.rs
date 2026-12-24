@@ -44,7 +44,9 @@ mod k3_average;
 mod response;
 
 pub use dynamic::dynamic;
-pub use k2::{K2Average, K2Inputs, K2Spans, K2Tenants, k2, k2_averaged, k2_least, k2_z};
+pub use k2::{
+    K2Average, K2Inputs, K2Spans, K2Tenants, k2, k2_averaged, k2_least, k2_z, k2_z_magnitude,
+};
 pub use k3::{K3Average, K3Inputs, K3Spans, k3, k3_averaged, k3_least};
 pub use k3_average::{K3AverageInputs, K3AverageInto, K3AverageSpans, k3_average};
 pub use k10::{K10Inputs, K10Spans, K10Tenants, k0, k0_z, k1, k1_z, k10_least};

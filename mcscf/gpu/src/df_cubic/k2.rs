@@ -623,7 +623,7 @@ pub fn k2(
         held,
         (tenants, sigma, sets),
         input,
-        (None, true),
+        (None, true, false),
         run,
         into,
     )
@@ -700,7 +700,7 @@ pub fn k2_averaged(
         held,
         (tenants, sigma, sets),
         input,
-        (Some(*average), true),
+        (Some(*average), true, false),
         run,
         into,
     )
@@ -780,14 +780,94 @@ pub fn k2_z(
         held,
         (tenants, sigma, sets),
         input,
-        (Some(*average), false),
+        (Some(*average), false, false),
         run,
         into,
     )
 }
 
-/// [`k2`]'s, [`k2_averaged`]'s and [`k2_z`]'s body, `average` the latter
-/// two's, root I's own values with `own`.
+/// [`k2_z`]'s second-order stencil alone at its weights' magnitudes,
+/// |w_k| / h, each coordinate's block in magnitude: Σ_k |w_k / h| |V_k|
+/// elementwise to O(h), the stencil's summands, which cancel to
+/// [`k2_z`]'s share at about h⁻¹ times it. A caller's rounding bound on
+/// [`k2_z`] reads it (`docs/nevpt2_cubic.md`, "The bars"); at a zero z
+/// there is no stencil and it adds nothing.
+///
+/// # Errors
+/// As [`k2_averaged`]'s.
+///
+/// # Panics
+/// As [`k2`]'s.
+#[debug_requires(
+    eq!(tenants.shape.n, dims.n_ao)
+        && eq!(tenants.shape.q, dims.n_aux)
+        && eq!(tenants.shape.atoms, input.basis.0.natoms() as usize),
+    "the spans were laid out for this manager and molecule"
+)]
+#[debug_requires(
+    eq!(input.point.weights.len(), tenants.shape.roots)
+        && eq!(input.rdms.0.len(), tenants.shape.a.pow(2))
+        && eq!(input.rdms.1.len(), tenants.shape.a.pow(4)),
+    "the point is over the spans' roots, γ n_act² and Γ n_act⁴"
+)]
+#[debug_requires(
+    eq!(input.first.0.len(), 3 * tenants.shape.atoms * dims.n_ao * dims.n_ao)
+        && eq!(input.first.1.len(), input.first.0.len()),
+    "S^x and h^x are every coordinate's AO blocks"
+)]
+#[debug_requires(
+    eq!(input.lambda.len(), 3 * tenants.shape.atoms * tenants.shape.size)
+        && le!(run.end, 3 * tenants.shape.atoms)
+        && eq!(into.len(), (3 * tenants.shape.atoms).pow(3)),
+    "λ^x is a column a coordinate, the run within them and the accumulator (3 n_atom)³"
+)]
+#[debug_requires(
+    fits_i32!(dims.n_ao.checked_mul(tenants.shape.m)),
+    "n_ao n_mo is a 32-bit extent"
+)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the manager, the guards, the tenants and the CI, the inputs, the run and the accumulator"
+)]
+#[track_caller]
+#[debug_requires(tenants.average.is_some(), "the spans are averaged")]
+#[debug_requires(
+    eq!(average.point.weights.len(), tenants.shape.roots)
+        && eq!(average.rdms.0.len(), tenants.shape.a.pow(2))
+        && eq!(average.rdms.1.len(), tenants.shape.a.pow(4))
+        && eq!(average.z.len(), tenants.shape.size)
+        && eq!(average.zx.len(), input.lambda.len()),
+    "the average's point over the spans' roots, its RDMs, z a column and z^x λ^x's"
+)]
+pub fn k2_z_magnitude(
+    manager: &EriManager,
+    dims: &EriDims,
+    held: &mut Held<'_>,
+    (tenants, sigma, sets): (
+        &mut K2Tenants<'_>,
+        &mut Sigma<'_>,
+        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    ),
+    input: &K2Inputs<'_>,
+    average: &K2Average<'_>,
+    run: Range<usize>,
+    into: &mut [f64],
+) -> Status {
+    body(
+        manager,
+        dims,
+        held,
+        (tenants, sigma, sets),
+        input,
+        (Some(*average), false, true),
+        run,
+        into,
+    )
+}
+
+/// [`k2`]'s, [`k2_averaged`]'s, [`k2_z`]'s and [`k2_z_magnitude`]'s body,
+/// `average` the latter three's, root I's own values with `own`, the
+/// stencil's magnitudes alone with `magnitude`.
 #[allow(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the tenants and the CI, the inputs, the run and the accumulator"
@@ -807,7 +887,7 @@ fn body(
         (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
     ),
     input: &K2Inputs<'_>,
-    (average, own): (Option<K2Average<'_>>, bool),
+    (average, own, magnitude): (Option<K2Average<'_>>, bool, bool),
     run: Range<usize>,
     into: &mut [f64],
 ) -> Status {
@@ -1075,6 +1155,7 @@ fn body(
         let mut values = [moved; 5 + MOVED];
         values[0] = rotation;
         let mut len = if own { 2 } else { 0 };
+        let mut stencil = None;
         if let (Some(average), Some(at)) = (average, averaged.as_ref()) {
             if first.is_some() {
                 values[len] = Weighted {
@@ -1113,9 +1194,14 @@ fn body(
                     weights: (1.0, 1.0),
                 };
                 len += 2;
+                stencil = Some(len);
                 if h > 0.0 {
                     let mut side = STENCIL.len();
                     for (k, &(_, we, wc)) in STENCIL.iter().enumerate() {
+                        let (we, wc) = match magnitude {
+                            true => (we.abs(), wc.abs()),
+                            false => (we, wc),
+                        };
                         let at_k = |j: usize| part(&at.moved, j * nm, nm);
                         values[len] = Weighted {
                             density: FirstOrder::rotation(at_k(k), k_z, average.rdms, t_z),
@@ -1136,7 +1222,8 @@ fn body(
                 }
             }
         }
-        if len == 0 {
+        let start = if magnitude { stencil.unwrap_or(len) } else { 0 };
+        if len == start {
             continue;
         }
         group.build(
@@ -1147,9 +1234,12 @@ fn body(
             (point.h, s_x, charges),
             fit,
             (&mut h_store[..], &mut h_partner[..]),
-            &values[..len],
+            &values[start..len],
             &mut h_exy[..],
         )?;
+        if magnitude {
+            h_exy.iter_mut().for_each(|v| *v = v.abs());
+        }
         cubic::k2::split(z, h_exy, into);
     }
     Ok(())
