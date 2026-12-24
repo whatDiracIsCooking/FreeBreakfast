@@ -35,7 +35,7 @@ use crate::effective::{Corrections, Effective, Hamiltonian};
 use crate::plan::{Class, Plan};
 use crate::reference::Casscf;
 use crate::region::Region;
-use crate::residual::{Amplitudes, Gathered, Residual};
+use crate::residual::{Amplitudes, Gathered, Residual, Spent};
 use crate::spaces::Spaces;
 
 /// The CI vectors DIIS extrapolates over. c has few parameters, and more
@@ -89,7 +89,8 @@ pub struct Problem<'a> {
     casscf: &'a Casscf,
     closed: &'a Closed,
     spaces: &'a Spaces,
-    residual: Residual<'a>,
+    /// The residual.
+    pub residual: Residual<'a>,
     /// `None` without active orbitals.
     effective: Option<Effective>,
     metric: Metric,
@@ -136,6 +137,10 @@ pub struct Solution {
     pub iterations: usize,
     /// The macro-iterations, none if c was not relaxed.
     pub macros: Vec<Macro>,
+    /// The residual's evaluations: one more an inner solve than its updates.
+    pub evaluations: usize,
+    /// What they took.
+    pub spent: Spent,
 }
 
 /// The amplitudes at one c.
@@ -145,6 +150,7 @@ struct AtVector {
     hamiltonian: Hamiltonian,
     residual: f64,
     iterations: usize,
+    spent: Spent,
 }
 
 impl<'a> Problem<'a> {
@@ -226,10 +232,12 @@ impl<'a> Problem<'a> {
             tight
         };
         let (mut macros, mut history) = (Vec::new(), Vec::new());
-        let mut iterations = 0;
+        let (mut iterations, mut evaluations, mut spent) = (0, 0, Spent::default());
         loop {
             let at = self.converge(&ci, &t, tolerance, most)?;
             iterations += at.iterations;
+            evaluations += at.iterations + 1;
+            spent = spent.and(at.spent);
             let mut converged = at.residual < solver.residual;
             let mut next = None;
             if solver.relax {
@@ -266,6 +274,8 @@ impl<'a> Problem<'a> {
                     residual: at.residual,
                     iterations,
                     macros,
+                    evaluations,
+                    spent,
                 });
             };
             let norm = square(&new).sqrt();
@@ -297,6 +307,7 @@ impl<'a> Problem<'a> {
             .collect();
         let mut closed = start.closed.clone();
         let (mut history, mut iterations) = (Vec::new(), 0);
+        let mut spent = Spent::default();
         loop {
             let raw = parts.par_iter().zip(&x);
             let t = Amplitudes {
@@ -304,7 +315,8 @@ impl<'a> Problem<'a> {
                 closed,
             };
             let gathered = self.residual.gather(&t);
-            let r = self.residual.at(&point, &gathered)?;
+            let (r, took) = self.residual.timed(&point, &gathered)?;
+            spent = spent.and(took);
             let own = self.residual.orthogonal(&basis, &r);
             let every = r.closed.t1.iter().chain(&r.closed.t2).chain(&own);
             let residual = every.map(|r| square(r)).sum::<f64>().sqrt();
@@ -320,6 +332,7 @@ impl<'a> Problem<'a> {
                     basis,
                     residual,
                     iterations,
+                    spent,
                 });
             }
 

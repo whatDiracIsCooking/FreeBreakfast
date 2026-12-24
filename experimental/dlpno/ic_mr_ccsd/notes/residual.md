@@ -13,6 +13,8 @@ and the places of every key; `point` the fixed nodes at a CI vector. An
 iteration is `gather` and `at`, and remakes none of it. `Gathered` has what the
 energy takes too: `closed` for `Equations::energy`, `region` for
 `crate::effective`.
+`Residual::timed` is `at` with the seconds of each part and the program's peak
+memory, `Residual::stored` the bytes kept between iterations.
 
 `equations` are `Spaces::equations`, so an LMO's `ia` has one space in both
 parts. Without active orbitals the region is `None` and `at` is ccsd's residual.

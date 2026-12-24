@@ -23,6 +23,8 @@
 //! [`Equations::energy`]'s, `region` `crate::effective`'s. Arrays are
 //! column-major, residuals in hartree. `notes/residual.md` is the account.
 
+use std::time::{Duration, Instant};
+
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::Result;
@@ -75,6 +77,29 @@ pub struct Point {
     fixed: Option<Fixed>,
     /// `normal_order_shift` of `Sir`, `[k, t, u]`.
     shift: Vec<f64>,
+}
+
+/// What evaluations of the residual took.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spent {
+    /// The closed-shell part's wall time.
+    pub closed: Duration,
+    /// All the rest's: the active part and the region's own singles.
+    pub active: Duration,
+    /// The most bytes the active part's program held.
+    pub peak: usize,
+}
+
+impl Spent {
+    /// This and `more`, one after the other.
+    #[must_use]
+    pub fn and(self, more: Spent) -> Spent {
+        Spent {
+            closed: self.closed + more.closed,
+            active: self.active + more.active,
+            peak: self.peak.max(more.peak),
+        }
+    }
 }
 
 /// The residual of one molecule in one set of spaces: all that no amplitude
@@ -206,15 +231,28 @@ impl<'a> Residual<'a> {
     ///
     /// A class of the region's amplitudes is missing or not of its size.
     pub fn at(&self, point: &Point, t: &Gathered) -> Result<Amplitudes> {
+        Ok(self.timed(point, t)?.0)
+    }
+
+    /// [`Residual::at`], and what it took.
+    ///
+    /// # Errors
+    ///
+    /// [`Residual::at`]'s.
+    pub fn timed(&self, point: &Point, t: &Gathered) -> Result<(Amplitudes, Spent)> {
+        let start = Instant::now();
         let mut closed = self.equations.residual(&t.closed);
-        let (Some(active), Some(fixed)) = (&self.active, &point.fixed) else {
-            return Ok(Amplitudes {
-                closed,
-                active: Vec::new(),
-            });
+        let mut spent = Spent {
+            closed: start.elapsed(),
+            ..Spent::default()
         };
+        let (Some(active), Some(fixed)) = (&self.active, &point.fixed) else {
+            let active = Vec::new();
+            return Ok((Amplitudes { closed, active }, spent));
+        };
+        let start = Instant::now();
         let beyond = self.singles_beyond(t, &closed)?;
-        let mut parts = active.at(fixed, &t.region)?;
+        let (mut parts, peak) = active.with_peak(fixed, &t.region)?;
         let mut own = parts.split_off(self.pairs.len());
         for (&p, raw) in self.pairs.iter().zip(&parts) {
             // The raw one is 4 R − 2 Rᵀ. The array's second half is (j, i)'s.
@@ -233,10 +271,27 @@ impl<'a> Residual<'a> {
                 add(r, -g, beyond);
             }
         }
-        Ok(Amplitudes {
+        spent.active = start.elapsed();
+        spent.peak = peak.max(fixed.peak());
+        let made = Amplitudes {
             closed,
             active: own,
-        })
+        };
+        Ok((made, spent))
+    }
+
+    /// The bytes held for the active part from one iteration to the next,
+    /// beside the region: the overlaps of the keys' orbitals with the region's,
+    /// and the program's fixed nodes at one CI vector.
+    #[must_use]
+    pub fn stored(&self) -> [usize; 2] {
+        let Some(active) = &self.active else {
+            return [0; 2];
+        };
+        let keys = active.keys.iter();
+        let overlaps: usize = keys.map(|x| x.carry_in.len() + x.carry_out.len()).sum();
+        let fixed = active.program.fixed_elements() + active.singles.fixed_elements();
+        [overlaps, fixed].map(|x| size_of::<f64>() * x)
     }
 
     /// `ΔR_ia`, raw, for each `Sir` of the parts, in their order and in V(i):
@@ -457,7 +512,12 @@ impl<'a> Active<'a> {
     ///
     /// As [`Residual::at`].
     pub fn at(&self, fixed: &Fixed, region: &Whole) -> Result<Vec<Vec<Vec<f64>>>> {
-        let mut whole = self.program.evaluate(fixed, region)?;
+        Ok(self.with_peak(fixed, region)?.0)
+    }
+
+    /// [`Active::at`], and the most bytes the program held.
+    fn with_peak(&self, fixed: &Fixed, region: &Whole) -> Result<(Vec<Vec<Vec<f64>>>, usize)> {
+        let (mut whole, timings) = self.program.timed(fixed, region)?;
         // 2 F_ia + 2 Σ_kc (2 t_ik^ac − t_ik^ca) F_kc − 2 Σ_kc t_ic F_kc t_ka.
         let (nc, nv) = (self.sizes.core, self.sizes.virtuals);
         let singles = whole.get_mut(Class::Ia.name()).expect("every class");
@@ -479,7 +539,7 @@ impl<'a> Active<'a> {
                 .map(|&class| key.taken(class, &whole[class.name()]))
                 .collect()
         };
-        Ok(self.keys.par_iter().map(of_key).collect())
+        Ok((self.keys.par_iter().map(of_key).collect(), timings.peak))
     }
 
     /// The region's own closed-shell residual of `ia`, raw, `[i, a]` over the
