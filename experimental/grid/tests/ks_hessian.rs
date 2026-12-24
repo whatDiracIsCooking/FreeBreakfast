@@ -1,4 +1,4 @@
-//! `fb_grid::ks_hessian` in the tree's cc-pVDZ, `lda,vwn`, on
+//! `fb_grid::ks_hessian` in the tree's cc-pVDZ, `lda,vwn` and `pbe,pbe`, on
 //! `tests/ks_gradient.rs`'s seeded random molecules at its seeded random `D
 //! = C Cᵀ`, level 1, under both partition schemes: check (a), the product
 //! against the five-point central difference of `ks_gradient::gradient`
@@ -6,8 +6,8 @@
 //! geometry and D's elements unchanged, and the product at a held grid
 //! against the difference of the explicit term with the basis alone moving;
 //! check (c), `⟨a, H b⟩ = ⟨b, H a⟩`, and `H b = 0` and `Σ_C (H b)_C = 0` at a
-//! uniform translation; many directions at once the same bits as one; the
-//! same on one thread; and a GGA refused by name.
+//! uniform translation; many directions at once the same bits as one;
+//! and the same on one thread.
 
 use fb_basis::BasisSet;
 use fb_grid::ao::Ao;
@@ -34,8 +34,10 @@ use fixed_density::{basis, density_matrix};
 
 const LEVEL: usize = 1;
 
-/// `lda,vwn`, the LDA every case takes.
+/// `lda,vwn`, `pbe,pbe` and B3LYP's semilocal part.
 const LDA: Functional = Functional::SlaterVwn5;
+const PBE: Functional = Functional::Pbe;
+const B3LYP: Functional = Functional::B3lyp;
 
 const SCHEMES: [Scheme; 2] = [Scheme::OriginalBecke, Scheme::Ssf];
 
@@ -94,35 +96,62 @@ fn largest(x: &[f64]) -> f64 {
 }
 
 /// The rounding `δg` of one component of `ks_gradient::gradient` on `grid`
-/// (the check's doc).
+/// ([`central_difference_check`]).
 fn gradient_rounding(functional: Functional, grid: &MolecularGrid, case: &Case) -> f64 {
     let ao = Ao::new(&case.basis);
     let nao = ao.nao();
     let points = grid.points.len();
-    let (mut energy, mut terms, mut partials) = (0.0, 0.0, 0.0);
     let abs_dm: Vec<f64> = case.dm.iter().map(|d| d.abs()).collect();
+    let (mut energy, mut terms, mut partials) = (0.0, 0.0, 0.0);
     for start in (0..points).step_by(ks_density::CHUNK) {
         let range = start..(start + ks_density::CHUNK).min(points);
         let n = range.len();
-        let phi = ao.eval(&grid.points[range.clone()], 1);
-        let mut phi_d = vec![0.0; n * nao];
-        let rho = ks_density::chunk(&phi, n, nao, order(functional), &case.dm, &mut phi_d).rho;
-        // |φ| |D|, whose contractions are M_g and G_g.
-        let size: Vec<f64> = phi[..n * nao].iter().map(|x| x.abs()).collect();
-        let mut size_d = vec![0.0; n * nao];
-        let m = ks_density::chunk(&size, n, nao, 0, &abs_dm, &mut size_d).rho;
-        for (p, i) in range.enumerate() {
-            let g: f64 = (0..nao)
-                .map(|mu| {
-                    let d = [1, 2, 3].map(|c| phi[p + n * (mu + nao * c)].powi(2));
-                    d.iter().sum::<f64>().sqrt() * size_d[p + n * mu]
+        let phi = ao.eval(&grid.points[range.clone()], 2);
+        let mut scratch = vec![0.0; n * nao];
+        let density = ks_density::chunk(&phi, n, nao, order(functional), &case.dm, &mut scratch);
+        // |φ|, |∇φ| and |∇∇φ| (its six entries' norm, off-diagonals twice).
+        let norm = |weights: &[f64], first: usize| -> Vec<f64> {
+            (0..n * nao)
+                .map(|i| {
+                    (weights.iter().enumerate())
+                        .map(|(c, w)| w * phi[i + n * nao * (first + c)].powi(2))
+                        .sum::<f64>()
+                        .sqrt()
                 })
-                .sum();
-            let (xc, xc2) = functional.eval2(rho[p], 0.0);
+                .collect()
+        };
+        let sizes = [
+            norm(&[1.0], 0),
+            norm(&[1.0; 3], 1),
+            norm(&[1.0, 2.0, 2.0, 1.0, 2.0, 1.0], 4),
+        ];
+        // Σ_μν |a_μ| |D_μν| |b_ν| at each point, for a = |φ| and |∇φ|.
+        let [of_phi, of_grad] = [0, 1].map(|a| {
+            let mut size_d = vec![0.0; n * nao];
+            let _ = ks_density::chunk(&sizes[a], n, nao, 0, &abs_dm, &mut size_d);
+            [0, 1, 2].map(|b| -> Vec<f64> {
+                (0..n)
+                    .map(|p| {
+                        (0..nao)
+                            .map(|mu| size_d[p + n * mu] * sizes[b][p + n * mu])
+                            .sum()
+                    })
+                    .collect()
+            })
+        });
+        for (p, i) in range.enumerate() {
+            let (m, g, s) = (of_phi[0][p], of_phi[1][p], of_phi[2][p] + of_grad[1][p]);
+            let sigma = density.sigma.get(p).copied().unwrap_or(0.0);
+            let (xc, xc2) = functional.eval2(density.rho[p], sigma);
+            let grad = sigma.sqrt();
             let w = grid.weights[i];
             energy += w * xc.e.abs();
-            terms += w * 2.0 * xc.vrho.abs() * g;
-            partials += w * 2.0 * xc2.v2rho2.abs() * m[p] * g;
+            terms += 2.0 * w * (xc.vrho.abs() * g + 2.0 * xc.vsigma.abs() * grad * s);
+            let d_sigma = 4.0 * grad * g;
+            let d_vrho = xc2.v2rho2.abs() * m + xc2.v2rhosigma.abs() * d_sigma;
+            let d_vsigma = xc2.v2rhosigma.abs() * m + xc2.v2sigma2.abs() * d_sigma;
+            let d_u = 2.0 * d_vsigma * grad + 4.0 * xc.vsigma.abs() * g;
+            partials += 2.0 * w * (d_vrho * g + d_u * s);
         }
     }
     f64::EPSILON
@@ -174,12 +203,14 @@ fn check_difference(what: &str, hb: &[f64], delta_g: f64, h: f64, g: impl Fn(f64
 ///   `|K h⁴|`, which covers the `O(h⁶)` left out while h⁴ rules.
 /// - Rounding: a component of the gradient sums over the points the weight
 ///   term's `v e dW`, of the size of `w |e|` over a bohr as
-///   `tests/response.rs` takes it, and `2 w vrho ∇φ_μ (φD)_μ`, of the size
-///   of `T_g = 2 w |vrho| G_g`, `G_g = Σ_μν |∇φ_μ| |D_μν| |φ_ν|`: a random
-///   walk over the points, `sqrt(n) ε Σ_g (w |e| + T_g)`. Each point's own
-///   two nested sums of nao terms round by `sqrt(2 nao) ε`, of `T_g`, and
-///   of ρ's `M_g = Σ_μν |φ_μ D_μν φ_ν|`, which `v2rho2` carries into vrho:
-///   `sqrt(2 nao) ε Σ_g (T_g + 2 w |v2rho2| M_g G_g)`
+///   `tests/response.rs` takes it, and `2 w t_μ`, of the size of `T_g = 2 w
+///   (|vrho| G_g + |u| S_g)`, `u = 2 vsigma ∇ρ` (0 for an LDA), `G_g =
+///   Σ_μν |∇φ_μ| |D_μν| |φ_ν|` and `S_g = Σ_μν |D_μν| (|∇∇φ_μ| |φ_ν| +
+///   |∇φ_μ| |∇φ_ν|)`: a random walk over the points, `sqrt(n) ε Σ_g (w |e|
+///   + T_g)`. Each point's own two nested sums of nao terms round by
+///   `sqrt(2 nao) ε`, of `T_g`, and of ρ's `M_g = Σ_μν |φ_μ D_μν φ_ν|` and
+///   ∇ρ's `2 G_g`, so σ's `4 |∇ρ| G_g`, which the second partials carry
+///   into vrho and u: `sqrt(2 nao) ε Σ_g (T_g + 2 w (δvrho G_g + δu S_g))`
 ///   ([`gradient_rounding`]).
 ///
 /// So `bar = |D(2h) − D(h)| + 3 δg / h`, h = 2e-3 as there. Under SSF the
@@ -326,6 +357,14 @@ systems! {
     lda_is_symmetric_and_invariant_52901: symmetry_check(LDA, 52901, 3);
     lda_is_symmetric_and_invariant_52902: symmetry_check(LDA, 52902, 4);
     lda_is_symmetric_and_invariant_52903: symmetry_check(LDA, 52903, 4);
+    // Its three `pbe,pbe` systems.
+    pbe_matches_central_difference_52900: central_difference_check(PBE, 52900, 3);
+    pbe_matches_central_difference_52901: central_difference_check(PBE, 52901, 3);
+    pbe_matches_central_difference_52902: central_difference_check(PBE, 52902, 4);
+    pbe_is_symmetric_and_invariant_52900: symmetry_check(PBE, 52900, 3);
+    pbe_is_symmetric_and_invariant_52901: symmetry_check(PBE, 52901, 3);
+    pbe_is_symmetric_and_invariant_52902: symmetry_check(PBE, 52902, 4);
+    b3lyp_matches_central_difference_52900: central_difference_check(B3LYP, 52900, 3);
 }
 
 /// One thread and the caller's pool give the same three terms to the bit:
@@ -335,23 +374,23 @@ fn the_result_does_not_depend_on_the_thread_count() {
     let case = case(52900, 3);
     let grid = case.grid(Scheme::Ssf);
     let b = direction(&mut XorShiftRng::seed_from_u64(60562), 9);
-    let run = || {
-        hessian_products(&grid, &case.basis, &case.dm, LDA, GridResponse::Full, &[&b]).expect("H b")
-    };
-    let single = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .expect("a pool")
-        .install(run);
-    assert_eq!(run(), single);
-}
-
-/// A GGA is refused by name.
-#[test]
-fn a_gga_is_unsupported() {
-    let case = case(52900, 3);
-    let grid = case.grid(Scheme::Ssf);
-    let error =
-        hessian_times(&grid, &case.basis, &case.dm, Functional::Pbe, &[0.0; 9]).expect_err("a GGA");
-    assert!(error.to_string().contains("Pbe"), "{error}");
+    for functional in [LDA, PBE] {
+        let run = || {
+            hessian_products(
+                &grid,
+                &case.basis,
+                &case.dm,
+                functional,
+                GridResponse::Full,
+                &[&b],
+            )
+            .expect("H b")
+        };
+        let single = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("a pool")
+            .install(run);
+        assert_eq!(run(), single, "{functional:?}");
+    }
 }
