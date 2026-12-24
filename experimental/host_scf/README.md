@@ -95,8 +95,8 @@ against PySCF or a finite difference.
 | **`two_electron_hessian`** | | | `tests/two_electron_hessian.rs` |
 | `two_electron_hessian(basis, aux, &fit, d, exchange)` | symmetric `D`, the exchange fraction | `TwoElectronHessian { coulomb, exchange }`, each `3N × 3N` | contract as `JkDerivative::new`, a finite fraction |
 | **`rhf_hessian`** | | | `tests/rhf_hessian.rs` |
-| `NuclearHessian` | — | `total`, `terms` (five, in `fb_integrals_host::df_hessian::TERMS`' order), each `3N × 3N`, hartree/bohr²; `iterations` | — |
-| `rhf_hessian(molecule, basis, aux, &scf, &options)` | an `Scf` over `core_hamiltonian` with no hook, `cphf::Options` | `Result<NuclearHessian>` | contract the sets are the SCF's and placed on the molecule; Err `solve_right_hand_sides`'s |
+| `NuclearHessian` | — | `total`, `terms` (five, in `fb_integrals_host::df_hessian::TERMS`' order), `hook` (`Option`), each `3N × 3N`, hartree/bohr²; `iterations` | — |
+| `rhf_hessian(molecule, basis, aux, &scf, hook, &options)` | an `Scf` over `core_hamiltonian`, `Option<HessianHook>`, `cphf::Options` | `Result<NuclearHessian>` | contract the sets are the SCF's and placed on the molecule; Err `solve_right_hand_sides`'s; panics if a part of the hook's term or its kernel's matrix has another size |
 | **`uhf`** | | | `tests/uhf.rs` |
 | `Spin` | — | one spin's `c`, `orbital_energies`, `density` (`D_σ`), `fock`, `occupied` | — |
 | `Uhf` | — | `energy`, `alpha`, `beta`, `s_squared`, `iterations`, `fit` | — |
@@ -104,7 +104,7 @@ against PySCF or a finite difference.
 | `uhf(molecule, basis, aux, core, hook, &options)` | `rhf`'s, the molecule at its own multiplicity; the hook is called with `D_α + D_β` | `Result<Uhf>` | as `rhf`; Err `config` if the electrons and the multiplicity do not fit |
 | **`uhf_gradient`** | | | `tests/uhf_gradient.rs` |
 | `uhf_gradient(molecule, basis, aux, &scf, hook)` | a `Uhf`, else as `rhf_gradient` | `NuclearGradient` | as `rhf_gradient` |
-| **`hook`** | | | `tests/hook.rs`, `tests/hook_gradient.rs` |
+| **`hook`** | | | `tests/hook.rs`, `tests/hook_gradient.rs`, `tests/hook_hessian.rs` |
 | `Hook<'a>` | `dyn FnMut(&[f64]) -> (Vec<f64>, f64)` | the callee's type ("The hook's contract") | — |
 | `fixed(matrix, constant)` | a symmetric `nao × nao`, a constant | a hook, `V = matrix`, `E = tr(D V) + constant` | the closure panics at a `D` of another size |
 | `Embedding` | — | `potential` (`nao × nao`), `nuclear` (hartree) | — |
@@ -112,6 +112,9 @@ against PySCF or a finite difference.
 | `Embedding::hook()` | — | `fixed(potential, nuclear)` | as `fixed` |
 | `GradientHook<'a>` | `dyn FnMut(&[f64]) -> Vec<f64>` | the callee's type of the gradient's term ("The hook's contract") | — |
 | `embedding_gradient(basis, molecule, charges, d)` | the charges, held fixed, and `D` | `Embedding`'s `∂E_term/∂R`, `3 natoms` | contract the basis is placed on the molecule, `D`'s size |
+| `HessianTerm` | — | `second` (`3N × 3N`), `potentials` (`3N` matrices `∂V/∂R_x`, `nao × nao`), at `D` held fixed | — |
+| `HessianHook<'a>` | `term` (`&mut dyn FnMut(&[f64]) -> HessianTerm`), `kernel` (`Option<&mut Kernel>`) | the callee's Hessian terms ("The hook's contract") | — |
+| `embedding_hessian(basis, molecule, charges, d)` | as `embedding_gradient` | `Embedding`'s `HessianTerm` | contract as `embedding_gradient` |
 | `quadratic(m, n, λ)` | a symmetric `n × n` `M` | a hook, `V = λ M D M`, `E = λ/2 tr(D M D M)` | contract `m` is `n × n`; the closure panics at a `D` that is not |
 | `overlap_toy(s, n, λ)` | the overlap `S` | `quadratic` in `M = S` | as `quadratic` |
 | **`cphf`** | | | `tests/cphf.rs` |
@@ -157,6 +160,11 @@ Its linear response, `δD -> δF`, is the `cphf::Kernel` the same caller
 passes to `cphf::solve` or `polarizability` (`λ M δD M` for `quadratic`);
 without it the response is the plain SCF's, off by 0.87 to 9.4 a.u. in `α`
 on the tests' terms (`### cphf`).
+
+Its terms of the nuclear Hessian are a `HessianHook` passed to
+`rhf_hessian`: a closure called once with the converged `D`, which returns
+`∂²E_term/∂R∂R'` and the `3N` matrices `∂V/∂R_x`, both at that `D` held
+fixed, and the same `Kernel`, or `None` if `V` does not depend on `D`.
 
 ### The open shell and the gradients: checks, errors and times
 
@@ -897,12 +905,13 @@ elements are 7.8 to 13 (Coulomb) and 3.4 to 8.9 (exchange at `x` = 1).
 
 ### `rhf_hessian`
 
-`rhf_hessian(molecule, basis, aux, &scf, &options) -> Result<NuclearHessian>`:
+`rhf_hessian(molecule, basis, aux, &scf, hook, &options) -> Result<NuclearHessian>`:
 `d²E/dR dR'`, `3N × 3N`, at a converged `Scf` and its own exchange fraction,
 the coupled-perturbed equations solved to `options` (`cphf::Options`). The
-terms are apart, by `fb_integrals_host::df_hessian::TERMS`' names. An `Scf`
-does not record a hook, so one that ran with a term gets a Hessian that
-lacks it.
+terms are apart, by `fb_integrals_host::df_hessian::TERMS`' names, and a
+caller's term's second derivative is in `hook` (`### hook`). An `Scf` does
+not record that it ran with a hook, so one whose `HessianHook` is not passed
+gets a Hessian that lacks the term.
 
 **How.** The fixed-density part is `fb-integrals-host`'s second derivatives
 of T, V, S and the nuclear repulsion at `D` and `W = ½ D F D`, and
@@ -1112,6 +1121,32 @@ hartree/bohr):
 | h2s | 0.026708 (0.075752) | 2.6e-9 | 3.8e-11 | 8.7e-15 |
 
 The difference is `rhf_gradient`'s five-point one. The test file is 8.9 s.
+
+**The Hessian's terms** (#6062). `rhf_hessian` takes the same caller's
+`HessianHook { term, kernel }`. `term` is called once with the converged `D`
+and returns a `HessianTerm`: `second`, `∂²E_term/∂R∂R'` at that `D` held
+fixed, added as it stands; and `potentials`, `∂V/∂R_x` a coordinate, added
+to the Fock matrix's derivative. `kernel` is `cphf`'s `δD -> δF`, added to
+`G` wherever it meets a change of the density. `None` says that `V` does not
+depend on `D`; a term with a kernel that names none gets a wrong response
+that nothing detects. `embedding_hessian` is `Embedding`'s, over
+`fb-integrals-host`'s second derivatives of V with the charges as atoms
+without shells. A solvated Hessian would pass `experimental/solvation`'s
+`hessian` and `fock_derivative` here.
+
+`tests/hook_hessian.rs`, SCFs at 1e-10, against the five-point difference of
+the gradient with the same term (hartree/bohr²):
+
+| Check | vs the difference (1e-6) | asymmetry (1e-7) |
+|-------|--------------------------|------------------|
+| embedded water | 3.9e-9 | 3.3e-9 |
+| embedded formaldehyde | 5.5e-9 | 4.5e-9 |
+| embedded H2S | 2.0e-9 | 1.7e-9 |
+| water, `quadratic` in the charges' potential held as one matrix, `λ` = 0.05 | 2.4e-9 | 1.9e-9 |
+
+The term's own second derivative is 0.07 to 0.27 at its largest. The last
+row's term has no nuclear derivative: with its kernel left out the matrix is
+off by 3.6e-3, which the test asserts is over the bar.
 
 ### `cphf`
 

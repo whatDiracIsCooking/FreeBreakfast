@@ -45,7 +45,7 @@ fn check(name: &str, exchange: f64) -> Vec<f64> {
     let scf = converged(&test, exchange);
     let start = Instant::now();
     let options = cphf::Options::default();
-    let got = rhf_hessian(&test.molecule, &basis, &aux, &scf, &options).unwrap();
+    let got = rhf_hessian(&test.molecule, &basis, &aux, &scf, None, &options).unwrap();
     let seconds = start.elapsed().as_secs_f64();
 
     let want = difference(&test, |test| {
