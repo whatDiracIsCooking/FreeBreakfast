@@ -124,7 +124,7 @@ pub(super) fn adjoint_passes<'s>(
             solution,
             &adjoints,
             fock,
-            (&mut store[..k * big], &mut *partner),
+            ((None, &mut store[..k * big]), (None, &mut *partner)),
             (&mut part_mut(d, 0, k * n2), &mut part_mut(w, 0, k * n2)),
             GradientInto {
                 three_center: t_ones,
