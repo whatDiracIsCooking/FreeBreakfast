@@ -31,7 +31,7 @@ use crate::checkpoint::{self, Field, Reader, Writer};
 use crate::electronic::{
     self, Eigenvectors, Electronic, Overlaps, Persist, Point, Signs, Surrogate, Want,
 };
-use crate::gaussian::Gaussian;
+use crate::gaussian::{Gaussian, Pair};
 use crate::grid::Packet;
 use crate::initial::Swarm;
 use crate::model::Diabatic;
@@ -364,6 +364,11 @@ impl Key {
         }
     }
 
+    /// Whether it is a pair's at the end of the interval that ends at `n`.
+    fn ends_at(&self, n: usize) -> bool {
+        matches!(*self, Key::Pair { point, level, at, .. } if point + 1 == n && at == 1 << level)
+    }
+
     /// Whether its geometry is reached through the end of the interval from `n`.
     fn after(&self, n: usize) -> bool {
         match *self {
@@ -380,13 +385,26 @@ type Made = (Id, usize, (Tick, usize), Tick);
 /// The kept evaluations by key, each with the geometry it was made at.
 type Store<C> = HashMap<(Key, usize), (Vec<f64>, Point, C)>;
 
+/// [`Overlaps::between`] of the backend `E`.
+type Between<E> = fn(
+    &mut E,
+    &<E as Electronic>::Carried,
+    &<E as Electronic>::Carried,
+) -> Result<Vec<Vec<f64>>, electronic::Error>;
+
+/// The kept overlaps of two TBFs' points, by [`Memo::ends`]' key.
+type Held = HashMap<Key, Vec<Vec<f64>>>;
+
 /// The run's cache around its backend: each evaluation made in a named
 /// scope is kept under its [`Key`] and its place among the scope's calls,
 /// and the same call again is answered from it (`keep` off: never kept, the
 /// uncached run the tests compare against). A call in no scope (a
-/// quadrature's nodes) is passed through.
+/// quadrature's nodes) is passed through. The overlaps of mode
+/// [`Coupling::Crude`] are kept too, by the pair and its point.
 struct Memo<'a, E: Electronic> {
     inner: &'a mut E,
+    /// The backend's overlaps, where its caller knows it has them.
+    between: Option<Between<E>>,
     keep: bool,
     /// The identity of each TBF of the current basis, by index.
     ids: Vec<Id>,
@@ -397,6 +415,7 @@ struct Memo<'a, E: Electronic> {
     key: Option<Key>,
     calls: usize,
     kept: Store<E::Carried>,
+    held: Held,
     /// The calls the backend refused as not converged, with the geometry
     /// and its iterations: a refusal is kept too, so that a rebuild repeats
     /// none.
@@ -410,9 +429,10 @@ struct Memo<'a, E: Electronic> {
 }
 
 impl<'a, E: Electronic> Memo<'a, E> {
-    fn new(inner: &'a mut E, tbfs: usize, keep: bool) -> Self {
+    fn new(inner: &'a mut E, between: Option<Between<E>>, tbfs: usize, keep: bool) -> Self {
         Memo {
             inner,
+            between,
             keep,
             ids: (0..tbfs).collect(),
             point: 0,
@@ -421,6 +441,7 @@ impl<'a, E: Electronic> Memo<'a, E> {
             key: None,
             calls: 0,
             kept: HashMap::new(),
+            held: HashMap::new(),
             refused: HashMap::new(),
             children: HashMap::new(),
             levels: HashMap::new(),
@@ -453,6 +474,7 @@ impl<'a, E: Electronic> Memo<'a, E> {
     fn taken(&mut self, n: usize, level: usize) {
         if self.levels.insert(n, level).is_some_and(|l| l != level) {
             self.kept.retain(|(k, _), _| !k.after(n));
+            self.held.retain(|k, _| !k.after(n));
             self.refused.retain(|(k, _), _| !k.after(n));
             self.children
                 .retain(|&(_, _, (made, _), _), _| made < Tick::grid(n + 1));
@@ -464,7 +486,76 @@ impl<'a, E: Electronic> Memo<'a, E> {
     fn prune(&mut self, frontier: Tick) {
         self.kept.retain(|(k, _), _| k.reached_from(frontier));
         self.refused.retain(|(k, _), _| k.reached_from(frontier));
-        self.levels.retain(|&n, _| n >= frontier.n);
+        // The overlaps at the frontier itself are the end of the interval before.
+        self.held
+            .retain(|k, _| k.reached_from(frontier) || k.ends_at(frontier.n));
+        self.levels.retain(|&n, _| n + 1 >= frontier.n);
+    }
+
+    /// The basis is at `point`, within an interval taken at `level` (off the grid).
+    fn stand(&mut self, point: Tick, level: usize) {
+        (self.point, self.level, self.sub) = if point.on_grid() {
+            (point.n, 0, 0)
+        } else {
+            (point.n, level, point.sub(level))
+        };
+    }
+
+    /// The key of the pair `i < j` of the current basis at one end of its step.
+    fn pair(&self, i: usize, j: usize, end: End) -> Key {
+        let at = self.sub + usize::from(end == End::Next);
+        Key::Pair {
+            bra: self.ids[i],
+            ket: self.ids[j],
+            point: self.point,
+            level: if at == 0 { 0 } else { self.level },
+            at,
+        }
+    }
+
+    /// `key` with the start of an interval told as the end of the one
+    /// before, at the level that was last taken at: the same point, whose
+    /// overlap is therefore one call. (A centroid's evaluation at the start
+    /// continues another history than the end's and is none.)
+    fn ends(&self, key: Key) -> Key {
+        match key {
+            Key::Pair {
+                bra,
+                ket,
+                point,
+                at: 0,
+                ..
+            } if point > 0 => {
+                let level = self.levels[&(point - 1)];
+                Key::Pair {
+                    bra,
+                    ket,
+                    point: point - 1,
+                    level,
+                    at: 1 << level,
+                }
+            }
+            key => key,
+        }
+    }
+
+    /// The overlap of the points `a` and `b` of the pair `key`, bra first.
+    fn overlap(
+        &mut self,
+        key: Key,
+        a: &E::Carried,
+        b: &E::Carried,
+    ) -> Result<Vec<Vec<f64>>, electronic::Error> {
+        let key = self.ends(key);
+        if let Some(o) = self.held.get(&key) {
+            return Ok(o.clone());
+        }
+        let between = self.between.expect("a run in mode Crude has the overlaps");
+        let o = between(self.inner, a, b)?;
+        if self.keep {
+            self.held.insert(key, o.clone());
+        }
+        Ok(o)
     }
 }
 
@@ -477,18 +568,18 @@ impl<E: Electronic<Carried: Clone>> Named for Memo<'_, E> {
                 level: self.level,
                 sub: self.sub,
             },
-            Scope::Pair(i, j, end) => {
-                let at = self.sub + usize::from(end == End::Next);
-                Key::Pair {
-                    bra: self.ids[i],
-                    ket: self.ids[j],
-                    point: self.point,
-                    level: if at == 0 { 0 } else { self.level },
-                    at,
-                }
-            }
+            Scope::Pair(i, j, end) => self.pair(i, j, end),
         });
         self.scope(key);
+    }
+
+    fn between(
+        &mut self,
+        a: &Self::Carried,
+        b: &Self::Carried,
+    ) -> Result<Vec<Vec<f64>>, electronic::Error> {
+        let key = self.key.expect("a pair's overlap is named");
+        self.overlap(key, a, b)
     }
 }
 
@@ -555,6 +646,56 @@ fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
         .collect()
 }
 
+/// The child of TBF `i` of `basis` on `j`, evaluated under `key`; `memo`
+/// stands at `basis`'s point. In mode [`Coupling::Crude`] it is refused by
+/// its projection onto the whole basis ([`Basis::projection`]), in the others
+/// by its overlap with each TBF on `j`.
+///
+/// The child starts at its parent's centre, where its states are the
+/// parent's, so its overlaps with the basis are the parent's own at this
+/// point, kept since the matrices were assembled: none is made for a child
+/// before it joins.
+fn offspring<C: Clone, E: Electronic<Carried = C>>(
+    memo: &mut Memo<'_, E>,
+    basis: &Basis<C>,
+    (i, j): (usize, usize),
+    states: usize,
+    settings: &Settings,
+    key: Key,
+) -> Result<Result<Tbf<C>, spawn::Refusal>, trajectory::Error> {
+    let (mode, direction) = (settings.mode, settings.spawning.direction);
+    let parent = &basis.tbfs()[i];
+    let pairs = couplings(j, states, mode);
+    memo.scope(Some(key));
+    let made = if mode == Coupling::Crude {
+        spawn::child_apart(memo, parent, j, direction, pairs, |memo, child| {
+            let mut s = vec![];
+            for (k, t) in basis.tbfs().iter().enumerate() {
+                let chi = Pair::new(t.gaussian(), child).overlap();
+                let (a, b) = (t.signs()[t.state()], parent.signs()[j]);
+                let o = match k.cmp(&i) {
+                    _ if chi.norm() < basis.screen => 0.0,
+                    Ordering::Equal => f64::from(t.state() == j),
+                    Ordering::Less => {
+                        let key = memo.pair(k, i, End::Now);
+                        memo.overlap(key, t.carried(), parent.carried())?[t.state()][j]
+                    }
+                    Ordering::Greater => {
+                        let key = memo.pair(i, k, End::Now);
+                        memo.overlap(key, parent.carried(), t.carried())?[j][t.state()]
+                    }
+                };
+                s.push(a * o * b * chi);
+            }
+            Ok(basis.projection(&s))
+        })
+    } else {
+        spawn::child(memo, parent, j, direction, pairs, &on(basis, j))
+    };
+    memo.scope(None);
+    made
+}
+
 /// Runs `basis` from t = 0 to the readout, spawning (`note.md` §9) on
 /// `states` states. A TBF on state I in mode `Vector` must store the pairs
 /// [`couplings`] gives ([`alone`] builds one such TBF).
@@ -594,26 +735,46 @@ fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
 /// # Panics
 ///
 /// If `settings`' mode, elements, substeps or propagator are not `basis`'s,
-/// or the mode is [`Coupling::Crude`], which a run does not take yet.
+/// or the mode is [`Coupling::Crude`], which [`run_overlapping`] runs.
 pub fn run<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
     basis: Basis<C>,
     states: usize,
     settings: &Settings,
 ) -> Result<Outcome<C>, Error> {
-    run_kept(electronic, basis, states, settings, true)
+    run_kept(electronic, None, basis, states, settings, true)
+}
+
+/// [`run`] over a backend with [`Overlaps`], in any mode. In mode
+/// [`Coupling::Crude`] a child is refused by its projection onto the span of
+/// the whole basis ([`spawn::OVERLAP_CAP`]), and each pair's overlap at a
+/// point is made once, kept and looked up as the evaluations are. `basis`
+/// need not be prepared ([`Basis::prepare`]): the run does it, and its norm
+/// starts from the whole `S`.
+///
+/// # Panics
+///
+/// If `settings`' mode, elements, substeps or propagator are not `basis`'s.
+pub fn run_overlapping<C: Clone, E: Overlaps<Carried = C>>(
+    electronic: &mut E,
+    basis: Basis<C>,
+    states: usize,
+    settings: &Settings,
+) -> Result<Outcome<C>, Error> {
+    run_kept(electronic, Some(E::between), basis, states, settings, true)
 }
 
 /// [`run`], its evaluations kept or (`keep` false) all made again on a rebuild.
 fn run_kept<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
+    between: Option<Between<E>>,
     basis: Basis<C>,
     states: usize,
     settings: &Settings,
     keep: bool,
 ) -> Result<Outcome<C>, Error> {
-    let mut memo = Memo::new(electronic, basis.tbfs().len(), keep);
-    let mut state = State::new(basis, states, settings, &memo, None);
+    let mut memo = Memo::new(electronic, between, basis.tbfs().len(), keep);
+    let mut state = State::new(basis, states, settings, &mut memo, None)?;
     match drive(&mut memo, &mut state, 0, None, &mut |_, _| Ok(()))? {
         Ended::Done(outcome) => Ok(*outcome),
         Ended::Stopped { .. } => unreachable!("a run with no stop runs to the readout"),
@@ -655,17 +816,13 @@ struct State<C> {
 }
 
 impl<C: Clone> State<C> {
-    fn new<E: Electronic>(
-        basis: Basis<C>,
+    fn new<E: Electronic<Carried = C>>(
+        mut basis: Basis<C>,
         states: usize,
         settings: &Settings,
-        memo: &Memo<'_, E>,
+        memo: &mut Memo<'_, E>,
         output: Option<Output>,
-    ) -> Self {
-        assert!(
-            basis.mode() != Coupling::Crude,
-            "a run does not take mode Crude yet: Basis::step_overlapping steps it"
-        );
+    ) -> Result<Self, Error> {
         assert_eq!(
             basis.mode(),
             settings.mode,
@@ -686,7 +843,9 @@ impl<C: Clone> State<C> {
             settings.propagator,
             "the settings' propagator is the basis's"
         );
+        check_overlaps(settings.mode, memo);
         let at = Tick::grid(0);
+        (basis.prepare_named(memo)).map_err(|error| Error::Basis { time: 0.0, error })?;
         let mut history: History = vec![vec![Watch::default(); states]; basis.tbfs().len()];
         record(&mut history, &basis, at, settings, settings.dt);
         let first = Regions::new();
@@ -702,7 +861,7 @@ impl<C: Clone> State<C> {
                 memo.ids.clone(),
             ),
         )];
-        State {
+        Ok(State {
             states,
             settings: *settings,
             n0: basis.norm(),
@@ -720,7 +879,19 @@ impl<C: Clone> State<C> {
             rng: settings.selection.as_ref().map(Selection::generator),
             selections: vec![],
             projected: vec![],
-        }
+        })
+    }
+
+    /// Assembles the matrices at `s.at`, where a TBF has joined or a
+    /// selection has dropped some ([`Basis::prepare`]).
+    fn prepare<E: Electronic<Carried = C>>(
+        &mut self,
+        memo: &mut Memo<'_, E>,
+        point: Tick,
+    ) -> Result<(), Error> {
+        memo.stand(point, self.level.unwrap_or(0));
+        let time = point.time(self.settings.dt);
+        (self.basis.prepare_named(memo)).map_err(|error| Error::Basis { time, error })
     }
 
     fn snapshot(&self, point: Tick) -> &Snapshot<C> {
@@ -749,6 +920,16 @@ impl<C: Clone> State<C> {
     }
 }
 
+/// Panics if a run in mode [`Coupling::Crude`] came through an entry point
+/// whose backend need not have the overlaps.
+fn check_overlaps<E: Electronic>(mode: Coupling, memo: &Memo<'_, E>) {
+    assert!(
+        mode != Coupling::Crude || memo.between.is_some(),
+        "mode Crude needs the overlap of two points: run_overlapping, \
+         start_overlapping and resume_overlapping run it"
+    );
+}
+
 /// What [`drive`] calls to write a checkpoint.
 type Save<'s, E, C> = dyn FnMut(&Memo<'_, E>, &State<C>) -> Result<(), Error> + 's;
 
@@ -762,9 +943,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
     save: &mut Save<'_, E, C>,
 ) -> Result<Ended<C>, Error> {
     let settings = s.settings;
-    let Settings {
-        mode, spawning, dt, ..
-    } = settings;
+    let Settings { spawning, dt, .. } = settings;
     let states = s.states;
     let steps = (settings.time / dt).round() as usize;
     // The level an interval in a coupling region is taken at, if any.
@@ -928,21 +1107,14 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 let parent = &at.tbfs()[i];
                 let parent_id = memo.ids[i];
                 let made_in = if from.on_grid() { 0 } else { interval_level };
-                memo.scope(Some(Key::Spawn {
+                let key = Key::Spawn {
                     parent: parent_id,
                     state: j,
                     point: from,
                     level: made_in,
-                }));
-                let made = spawn::child(
-                    memo,
-                    parent,
-                    j,
-                    spawning.direction,
-                    couplings(j, states, mode),
-                    &on(at, j),
-                );
-                memo.scope(None);
+                };
+                memo.stand(from, made_in);
+                let made = offspring(memo, at, (i, j), states, &settings, key);
                 let made = made.map_err(|error| Error::Spawn { time: t, error })?;
                 let child = match made {
                     Ok(child) => child,
@@ -1005,6 +1177,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 s.basis.add(child);
                 s.history.push(vec![Watch::default(); states]);
                 memo.ids.push(id);
+                s.prepare(memo, start)?;
                 let last = s.snapshots.len() - 1;
                 s.snapshots[last].2 = (
                     s.basis.clone(),
@@ -1034,21 +1207,14 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     }
                     let parent = s.basis.tbfs()[i].clone();
                     let parent_id = memo.ids[i];
-                    memo.scope(Some(Key::Spawn {
+                    let key = Key::Spawn {
                         parent: parent_id,
                         state: j,
                         point: next,
                         level: s.level.unwrap_or(0),
-                    }));
-                    let made = spawn::child(
-                        memo,
-                        &parent,
-                        j,
-                        spawning.direction,
-                        couplings(j, states, mode),
-                        &on(&s.basis, j),
-                    );
-                    memo.scope(None);
+                    };
+                    memo.stand(next, s.level.unwrap_or(0));
+                    let made = offspring(memo, &s.basis, (i, j), states, &settings, key);
                     let made = made.map_err(|error| Error::Spawn { time: t1, error })?;
                     match made {
                         Ok(child) => {
@@ -1074,6 +1240,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                             s.history.push(vec![Watch::default(); states]);
                             let id = memo.child(parent_id, j, (next, s.level.unwrap_or(0)), next);
                             memo.ids.push(id);
+                            s.prepare(memo, next)?;
                         }
                         // The usual case while the last child is near.
                         Err(spawn::Refusal::Overlapped(_)) => s.track.overlapped += 1,
@@ -1085,6 +1252,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
         // On the grid alone, which a refusal never goes back past.
         if let (Some(rule), Some(m), true) = (&settings.selection, &at_end, next.on_grid()) {
             select(s, memo, rule, m, next.time(dt));
+            s.prepare(memo, next)?;
         }
         s.snapshots.push((
             next,
@@ -1438,6 +1606,33 @@ pub fn start<C: Clone, E: Persist<Carried = C>>(
     settings: &Settings,
     files: &Files,
 ) -> Result<Ended<C>, Error> {
+    start_with(electronic, None, basis, states, settings, files)
+}
+
+/// [`start`] over a backend with [`Overlaps`], in any mode ([`run_overlapping`]).
+///
+/// # Panics
+///
+/// As [`run_overlapping`].
+pub fn start_overlapping<C: Clone, E: Persist + Overlaps<Carried = C>>(
+    electronic: &mut E,
+    basis: Basis<C>,
+    states: usize,
+    settings: &Settings,
+    files: &Files,
+) -> Result<Ended<C>, Error> {
+    let between = Some(E::between as Between<E>);
+    start_with(electronic, between, basis, states, settings, files)
+}
+
+fn start_with<C: Clone, E: Persist<Carried = C>>(
+    electronic: &mut E,
+    between: Option<Between<E>>,
+    basis: Basis<C>,
+    states: usize,
+    settings: &Settings,
+    files: &Files,
+) -> Result<Ended<C>, Error> {
     let dir = &files.dir;
     let fail = |p: &Path, e: std::io::Error| Error::Checkpoint(checkpoint::Error::at(p, e));
     fs::create_dir_all(dir).map_err(|e| fail(dir, e))?;
@@ -1449,8 +1644,8 @@ pub fn start<C: Clone, E: Persist<Carried = C>>(
     }
     let output = Output::in_dir(dir);
     output.create().map_err(Error::Checkpoint)?;
-    let mut memo = Memo::new(electronic, basis.tbfs().len(), true);
-    let mut state = State::new(basis, states, settings, &memo, Some(output));
+    let mut memo = Memo::new(electronic, between, basis.tbfs().len(), true);
+    let mut state = State::new(basis, states, settings, &mut memo, Some(output))?;
     drive(
         &mut memo,
         &mut state,
@@ -1466,8 +1661,29 @@ pub fn start<C: Clone, E: Persist<Carried = C>>(
 /// back to what they held at that checkpoint and continued; one written
 /// before [`AMPLITUDES`] was goes on without that file. `electronic`
 /// takes the state the checkpoint holds for it.
+///
+/// # Panics
+///
+/// If the checkpoint is of a run in mode [`Coupling::Crude`], which
+/// [`resume_overlapping`] resumes.
 pub fn resume<C: Clone, E: Persist<Carried = C>>(
     electronic: &mut E,
+    files: &Files,
+) -> Result<(Ended<C>, Resumed), Error> {
+    resume_with(electronic, None, files)
+}
+
+/// [`resume`] over a backend with [`Overlaps`], in any mode ([`run_overlapping`]).
+pub fn resume_overlapping<C: Clone, E: Persist + Overlaps<Carried = C>>(
+    electronic: &mut E,
+    files: &Files,
+) -> Result<(Ended<C>, Resumed), Error> {
+    resume_with(electronic, Some(E::between), files)
+}
+
+fn resume_with<C: Clone, E: Persist<Carried = C>>(
+    electronic: &mut E,
+    between: Option<Between<E>>,
     files: &Files,
 ) -> Result<(Ended<C>, Resumed), Error> {
     let dir = &files.dir;
@@ -1501,13 +1717,15 @@ pub fn resume<C: Clone, E: Persist<Carried = C>>(
     electronic
         .state_in(&backend)
         .map_err(|e| Error::Checkpoint(checkpoint::Error::at(&resumed.from, e)))?;
+    let mut memo = Memo::new(electronic, between, 0, true);
+    check_overlaps(state.settings.mode, &memo);
     let mut output = Output::in_dir(dir);
     output.truncate(lengths).map_err(Error::Checkpoint)?;
     state.output = Some(output);
-    let mut memo = Memo::new(electronic, 0, true);
     (
         memo.ids,
         memo.kept,
+        memo.held,
         memo.refused,
         memo.children,
         memo.levels,
@@ -1524,11 +1742,12 @@ pub fn resume<C: Clone, E: Persist<Carried = C>>(
 }
 
 /// The cache's part of a checkpoint: the TBFs' identities, the kept
-/// evaluations and refusals, the children's identities, the intervals'
+/// evaluations, overlaps and refusals, the children's identities, the intervals'
 /// levels and the next identity.
 type Kept<C> = (
     Vec<Id>,
     Store<C>,
+    Held,
     HashMap<(Key, usize), (Vec<f64>, usize)>,
     HashMap<Made, Id>,
     HashMap<usize, usize>,
@@ -1580,6 +1799,9 @@ fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Re
         w.field("geometry", geometry);
         w.field("value", point);
         w.carried(c);
+    }
+    if s.settings.mode == Coupling::Crude {
+        w.field("overlaps", &memo.held);
     }
     w.field("refused", &memo.refused);
     w.field("children", &memo.children);
@@ -1661,6 +1883,7 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
             let point: Point = r.field("value")?;
             kept.insert(key, (geometry, point, r.carried()?));
         }
+        let held = r.optional("overlaps")?.unwrap_or_default();
         let refused = r.field("refused")?;
         let children = r.field("children")?;
         let levels = r.field("levels")?;
@@ -1704,7 +1927,7 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
                 selections,
                 projected,
             },
-            kept: (ids, kept, refused, children, levels, next),
+            kept: (ids, kept, held, refused, children, levels, next),
             backend,
             lengths,
         })
@@ -2039,6 +2262,10 @@ const HALVINGS: usize = 5;
 /// related, they also run under [`Elements::Centres`] in mode `Vector`,
 /// which [`Basis::with_elements`] refuses to several unrelated TBFs.
 ///
+/// The swarm's captured fraction is the norm of its nuclear functions. In
+/// mode [`Coupling::Crude`] `S` also holds the overlap of the members'
+/// electronic states, so the norm a run starts from is another.
+///
 /// Under [`Propagator::Midpoint`] a swarm whose `S` has an eigenvalue under
 /// [`basis::ILL_CONDITIONED`] is refused at its first step.
 ///
@@ -2077,6 +2304,9 @@ pub fn swarm<C: Clone, E: Electronic<Carried = C>>(
         basis.add(tbf);
     }
     basis.amplitudes = swarm.amplitudes.clone();
+    // The members have amplitudes now, so mode `Crude`'s `S` is to be
+    // assembled before a norm reads it.
+    basis.coupled = None;
     Ok(basis)
 }
 
@@ -2179,7 +2409,7 @@ pub fn ensemble<M: Diabatic + Clone + Send + Sync>(
                 let surrogate = Surrogate::new(model.clone(), Signs::Seeded(seed + 1 + k as u64));
                 let mut s = Counted::new(surrogate);
                 let basis = alone(&mut s, g, packet.state, &masses, STATES, settings)?;
-                let outcome = run(&mut s, basis, STATES, settings)?;
+                let outcome = run_overlapping(&mut s, basis, STATES, settings)?;
                 Ok((outcome, s.count))
             })
             .collect()
@@ -2744,12 +2974,22 @@ mod tests {
         }
     }
 
+    impl<E: Overlaps<Carried = Eigenvectors>> Overlaps for Logged<E> {
+        fn between(
+            &mut self,
+            a: &Self::Carried,
+            b: &Self::Carried,
+        ) -> Result<Vec<Vec<f64>>, electronic::Error> {
+            self.inner.between(a, b)
+        }
+    }
+
     /// The evaluations a cached run makes, from its own record: the initial
     /// TBF's; each TBF's steps from the point it joined; under
     /// [`Elements::Centroid`] each centroid evaluated (same-state pairs, and
     /// in mode `Vector` the others too) at every point from the later of its
     /// two TBFs' joins, if one is left to step from, and under
-    /// [`Elements::Centres`] none; and per spawn the direction's evaluation and the child's
+    /// [`Elements::Centres`] or in mode `Crude` none; and per spawn the direction's evaluation and the child's
     /// start, with, for a first child (the only ones back-propagated, so the
     /// only ones with a Verlet estimate), the estimate's two at the spawn and
     /// one step and two a step back. Every refusal, the overlapped ones
@@ -2783,6 +3023,7 @@ mod tests {
             for b in a + 1..tbfs.len() {
                 let p = joined[a].max(joined[b]);
                 let evaluated = settings.elements == Elements::Centroid
+                    && mode != Coupling::Crude
                     && (mode == Coupling::Vector || tbfs[a].state() == tbfs[b].state());
                 if evaluated && p < steps {
                     centroids += (steps - p) * per + 1;
@@ -2814,6 +3055,21 @@ mod tests {
         1 + tbf_steps + centroids + spawns + refused + o.overlapped
     }
 
+    /// The overlaps a cached run in mode `Crude` makes, from its own record:
+    /// each pair's one at every point from the later of its two TBFs' joins,
+    /// the ends of an interval's `per` substeps among them; a child, made or
+    /// refused, none before it joins.
+    fn derived_overlaps(o: &Outcome<Eigenvectors>, steps: usize, dt: f64, per: usize) -> usize {
+        let mut joined = vec![0; o.basis.tbfs().len()];
+        for s in &o.spawns {
+            joined[s.child] = (s.joined / dt).round() as usize;
+        }
+        (0..joined.len())
+            .flat_map(|b| (0..b).map(move |a| (a, b)))
+            .map(|(a, b)| (steps - joined[a].max(joined[b])) * per + 1)
+            .sum()
+    }
+
     /// One TBF drawn from `packet` with `seed` (as [`ensemble`]'s first
     /// sample), run with spawning on, its evaluations kept or not: the
     /// outcome, the counts, and the calls' log.
@@ -2833,7 +3089,7 @@ mod tests {
         let mut s = Counted::new(logged);
         let masses = vec![model.mass(); model.dim()];
         let basis = alone(&mut s, g, packet.state, &masses, 2, settings).unwrap();
-        let o = run_kept(&mut s, basis, 2, settings, keep).unwrap();
+        let o = run_kept(&mut s, Some(Overlaps::between), basis, 2, settings, keep).unwrap();
         (o, s.count, s.inner.calls)
     }
 
@@ -2857,6 +3113,11 @@ mod tests {
     /// and the norm's drift within [`Outcome::norm_bound`] (the debug build's
     /// `assemble` holds `H` Hermitian within 1e-14 of its largest element at
     /// every step).
+    ///
+    /// And in mode `Crude` (#6232), whole and refined, where no overlap is
+    /// made twice either: each pair at each point is needed, so a count that
+    /// is one a pair and point ([`derived_overlaps`]) repeats none. Every
+    /// child's energy there is its parent's within 1e-12.
     #[test]
     fn kept_evaluations_are_not_repeated() {
         let cut = Packet {
@@ -2881,7 +3142,8 @@ mod tests {
             (Elements::Centres, None),
         ]
         .into_iter()
-        .flat_map(|(e, r)| [Coupling::Vector, Coupling::Overlap].map(|m| (e, m, r)));
+        .flat_map(|(e, r)| [Coupling::Vector, Coupling::Overlap].map(|m| (e, m, r)))
+        .chain([None, Some(halved)].map(|r| (Elements::Centroid, Coupling::Crude, r)));
         for (elements, mode, refine) in cases {
             let settings = Settings {
                 mode,
@@ -2936,10 +3198,18 @@ mod tests {
                 let back: usize = o.spawns.iter().map(|s| s.back.steps).sum();
                 assert!(back > 0, "{mode:?}: {:?}", o.spawns);
                 assert!(uncounted.total > count.total);
-                if elements == Elements::Centres {
+                if mode == Coupling::Crude {
+                    let overlaps = derived_overlaps(&o, steps, settings.dt, per);
+                    assert_eq!(count.overlaps, overlaps, "{refine:?} {:?}", o.spawns);
+                    assert!(overlaps > 0 && uncounted.overlaps > overlaps);
+                    println!("{overlaps} overlaps, {} uncached", uncounted.overlaps);
+                }
+                if elements == Elements::Centres || mode == Coupling::Crude {
                     for s in &o.spawns {
                         assert!(s.energy_error.abs() <= 1e-12, "{s:?}");
                     }
+                }
+                if elements == Elements::Centres {
                     assert!(o.norm_drift <= o.norm_bound, "{o:?}");
                 }
                 println!(
@@ -3224,9 +3494,10 @@ mod tests {
         assert!(s[(0, 1)].norm() > 1e-3, "S couples the states");
     }
 
-    /// Mode `Crude` is refused by name in a run, until it takes one.
+    /// The entry points that take any [`Electronic`] refuse mode `Crude` by
+    /// name, before the first step.
     #[test]
-    #[should_panic(expected = "a run does not take mode Crude yet")]
+    #[should_panic(expected = "mode Crude needs the overlap of two points: run_overlapping")]
     fn a_run_refuses_mode_crude() {
         use crate::basis::tests::{AMPLITUDES as C, THREE, crude};
         let (mut s, basis) = crude(Signs::Off, &THREE[..1], &C);
@@ -3242,6 +3513,126 @@ mod tests {
             selection: None,
         };
         let _ = run(&mut s, basis, 2, &settings);
+    }
+
+    /// #6232: in mode `Crude` a child is refused by its projection onto the
+    /// span of the basis, `p`, held here to the whole `S'` of the basis with
+    /// the child in it by the Schur complement, `1/(S'⁻¹)_cc = 1 − p²`: to
+    /// 1e-10, `S'`'s smallest eigenvalue (checked above 1e-3) times rounding
+    /// and the division by `p`. The basis holds an upper and a lower TBF, the
+    /// upper one's child and a second upper one, `gap` further on, whose
+    /// child is asked for: refused near the first's, made away from it. No
+    /// overlap is made for it, the parent's kept ones serving.
+    #[test]
+    fn a_crude_child_is_refused_by_the_span_of_the_basis() {
+        use crate::basis::tests::{AMPLITUDES as C, crude};
+        let settings = Settings {
+            mode: Coupling::Crude,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 2.0,
+            time: 100.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            propagator: Default::default(),
+            refine: None,
+            selection: None,
+        };
+        let key = |parent| Key::Spawn {
+            parent,
+            state: 0,
+            point: Tick::grid(0),
+            level: 0,
+        };
+        let (mut refused, mut made) = (0, 0);
+        for (seed, gap) in [0.4, 0.8, 1.2, 1.6, 2.4].into_iter().enumerate() {
+            let places = [(1, -1.2), (0, -1.0), (1, gap - 1.2)];
+            let (mut s, mut basis) = crude(Signs::Seeded(seed as u64), &places, &C);
+            let mut memo = Memo::new(&mut s, Some(Overlaps::between), 3, true);
+            basis.prepare_named(&mut memo).unwrap();
+            let first = offspring(&mut memo, &basis, (0, 0), 2, &settings, key(0));
+            basis.add(first.unwrap().unwrap());
+            memo.ids.push(3);
+            basis.prepare_named(&mut memo).unwrap();
+            assert_eq!(memo.inner.count.overlaps, 6, "one a pair");
+            let got = offspring(&mut memo, &basis, (2, 0), 2, &settings, key(2)).unwrap();
+            assert_eq!(memo.inner.count.overlaps, 6, "none for a child");
+
+            let (parent, pairs) = (&basis.tbfs()[2], couplings(0, 2, Coupling::Crude));
+            let child = spawn::child(&mut s, parent, 0, Direction::Coupling, pairs, &[]);
+            let mut whole = basis.clone();
+            whole.add(child.unwrap().unwrap());
+            whole.prepare(&mut s).unwrap();
+            let spectrum = basis::Spectrum::new(&whole.overlap());
+            assert_eq!(spectrum.count(|x| x < 1e-3), 0);
+            let p = (1.0 - 1.0 / spectrum.function(|x| 1.0 / x)[(4, 4)].re).sqrt();
+            println!("gap {gap}: {p}, {:?}", got.as_ref().err());
+            match got {
+                Err(spawn::Refusal::Overlapped(x)) => {
+                    assert!(x > spawn::OVERLAP_CAP && (x - p).abs() <= 1e-10, "{x} {p}");
+                    refused += 1;
+                }
+                Ok(_) => {
+                    assert!(p <= spawn::OVERLAP_CAP, "{p}");
+                    made += 1;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(refused > 0 && made > 0, "{refused} refused, {made} made");
+    }
+
+    /// #6232 with #6222: a swarm of 5 on the wide cut runs in mode `Crude`,
+    /// to t = 800 with spawning. It is not prepared by [`swarm`]; the run
+    /// does it, and its norm, that of the whole `S`, ends as it began within
+    /// the record. The overlaps are one a pair and point, the first points'
+    /// among them, and the run does not depend on the backend's signs (two
+    /// seeds, 1e-10: rounding).
+    #[test]
+    fn a_swarm_runs_in_mode_crude() {
+        let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
+        let place = Placement::Wigner {
+            seed: 6222,
+            index: 3,
+            scale: 1.0,
+        };
+        let cut = 1e-6;
+        let five = initial::swarm(&g, place.members(&g, 5), cut, 0.9).unwrap();
+        let mass = [Cut::WIDE.mass()];
+        let settings = Settings {
+            mode: Coupling::Crude,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 4.0,
+            time: 800.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            refine: None,
+            selection: None,
+            propagator: Propagator::Orthonormal { cut },
+        };
+        let go = |seed| {
+            let mut s = Counted::new(Surrogate::new(Cut::WIDE, Signs::Seeded(seed)));
+            let b = swarm(&mut s, &five, 1, &mass, 2, &settings).unwrap();
+            let mut first = b.clone();
+            first.prepare(&mut s.inner).unwrap();
+            let o = run_overlapping(&mut s, b, 2, &settings).unwrap();
+            let lost: f64 = o.projected.iter().map(|(_, p)| p.norm).sum();
+            assert!((o.basis.norm() + lost - first.norm()).abs() <= 1e-10);
+            assert_eq!(s.count.overlaps, derived_overlaps(&o, 200, 4.0, 1));
+            println!(
+                "held {}, norm {}, {} TBFs, {} overlaps, lost {lost:e}, populations {:?}",
+                five.captured,
+                first.norm(),
+                o.basis.tbfs().len(),
+                s.count.overlaps,
+                o.populations(2)
+            );
+            o
+        };
+        let (a, b) = (go(1), go(2));
+        assert!(a.basis.tbfs().len() > 5, "the swarm spawns");
+        for (x, y) in a.populations(2).iter().zip(b.populations(2)) {
+            assert!((x - y).abs() <= 1e-10, "{x} {y}");
+        }
     }
 
     /// A directory from before `amplitudes.txt` (#6218), made by hand from a
@@ -3340,7 +3731,8 @@ mod tests {
     /// region open at the stop and its first child joining between the
     /// grid's points. That last case is run again (#6210) under
     /// [`Propagator::Orthonormal`] at a cut wide enough to leave directions
-    /// out, one record a step in time's order through every rebuild.
+    /// out, one record a step in time's order through every rebuild. The
+    /// cases of the centroid's elements hold in mode `Crude` too (#6232).
     #[test]
     fn a_resumed_run_is_the_uninterrupted_one() {
         let cone = Packet {
@@ -3372,7 +3764,13 @@ mod tests {
             (Elements::Centroid, 1, Some(coupled), wide),
         ]
         .into_iter()
-        .flat_map(|(e, n, r, p)| [Coupling::Vector, Coupling::Overlap].map(|m| (e, m, n, r, p)));
+        .flat_map(|(e, n, r, p)| {
+            let mut modes = vec![Coupling::Vector, Coupling::Overlap];
+            if e == Elements::Centroid {
+                modes.push(Coupling::Crude);
+            }
+            modes.into_iter().map(move |m| (e, m, n, r, p))
+        });
         for (elements, mode, substeps, refine, propagator) in cases {
             let settings = Settings {
                 mode,
@@ -3402,10 +3800,11 @@ mod tests {
 
             let mut s = fresh();
             let b = begin(&mut s);
-            let plain = run(&mut s, b, 2, &settings).unwrap();
+            let plain = run_overlapping(&mut s, b, 2, &settings).unwrap();
             let mut s = fresh();
             let b = begin(&mut s);
-            let Ended::Done(whole) = start(&mut s, b, 2, &settings, &files("whole", None)).unwrap()
+            let Ended::Done(whole) =
+                start_overlapping(&mut s, b, 2, &settings, &files("whole", None)).unwrap()
             else {
                 panic!("no stop");
             };
@@ -3428,7 +3827,8 @@ mod tests {
             let stop = (s0.time / settings.dt).round() as usize - 1;
             let mut s = fresh();
             let b = begin(&mut s);
-            let ended = start(&mut s, b, 2, &settings, &files("cut", Some(stop))).unwrap();
+            let ended =
+                start_overlapping(&mut s, b, 2, &settings, &files("cut", Some(stop))).unwrap();
             assert!(matches!(ended, Ended::Stopped { point } if point == stop));
             let held = load(&fresh(), &dir("cut").join(checkpoint::LATEST)).unwrap();
             let open = held.state.history.iter().enumerate().any(|(i, h)| {
@@ -3448,7 +3848,7 @@ mod tests {
             }
 
             let other = || Surrogate::new(model, Signs::Seeded(1));
-            let (ended, resumed) = resume(&mut other(), &files("cut", None)).unwrap();
+            let (ended, resumed) = resume_overlapping(&mut other(), &files("cut", None)).unwrap();
             assert_eq!(resumed.from, dir("cut").join(checkpoint::LATEST));
             assert_eq!(resumed.refused, None);
             let Ended::Done(cut) = ended else {
@@ -3468,7 +3868,8 @@ mod tests {
             let latest = dir("truncated").join(checkpoint::LATEST);
             let text = fs::read(&latest).unwrap();
             fs::write(&latest, &text[..text.len() / 2]).unwrap();
-            let (ended, resumed) = resume(&mut other(), &files("truncated", None)).unwrap();
+            let (ended, resumed) =
+                resume_overlapping(&mut other(), &files("truncated", None)).unwrap();
             assert_eq!(resumed.from, dir("truncated").join(checkpoint::PREVIOUS));
             let refused = resumed.refused.expect("the latest refused");
             assert_eq!(refused.path, latest);
@@ -3678,7 +4079,7 @@ mod tests {
             };
             let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
             let b = alone(&mut s, g, 1, &[cut.mass()], 2, &settings).unwrap();
-            let o = run_kept(&mut s, b, 2, &settings, keep);
+            let o = run_kept(&mut s, None, b, 2, &settings, keep);
             (o, s.refusals, s.widest)
         };
         let (o, refusals, widest) = go(0.012, true);
@@ -3954,12 +4355,13 @@ mod tests {
     }
 
     /// #5429: with `coupling = 2` (spawning on, the defaults otherwise), on
-    /// the wide cut and on the cone at an offset of one width, both modes,
+    /// the wide cut and on the cone at an offset of one width, every mode,
     /// every first child joins between the grid's points, and the rebuild
     /// from there makes no call twice (as [`kept_evaluations_are_not_repeated`]
     /// tells calls apart), the uncached run's to the bit: the spawns,
     /// refusals, rejections, populations, norm's drift, amplitudes and every
-    /// TBF's Gaussian and point.
+    /// TBF's Gaussian and point. In mode `Crude` (#6232) the rebuild makes
+    /// fewer overlaps than the uncached run too.
     #[test]
     fn a_rebuild_from_a_substep_repeats_no_evaluation() {
         let cut = Packet {
@@ -3974,7 +4376,7 @@ mod tests {
             momentum: vec![20.0, 0.0],
             alpha: vec![0.5, 0.5],
         };
-        for mode in [Coupling::Vector, Coupling::Overlap] {
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
             let settings = Settings {
                 mode,
                 spawning: Spawning::new(Direction::Coupling),
@@ -4023,6 +4425,13 @@ mod tests {
                     assert_eq!(a.point(), b.point());
                 }
                 assert!(uncounted.total > count.total);
+                if mode == Coupling::Crude {
+                    assert!(uncounted.overlaps > count.overlaps && count.overlaps > 0);
+                    println!(
+                        "{} overlaps, {} uncached",
+                        count.overlaps, uncounted.overlaps
+                    );
+                }
                 println!(
                     "{mode:?}: {} spawns, first children joined at {:?}, rejections {:?}; \
                      {} evaluations, {} uncached",

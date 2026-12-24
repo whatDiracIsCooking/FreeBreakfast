@@ -217,6 +217,17 @@ impl Matrix {
         self.data.iter().map(|x| x.norm()).fold(0.0, f64::max)
     }
 
+    /// The rows and columns `of`.
+    fn block(&self, of: &[usize]) -> Self {
+        let mut out = Matrix::zeros(of.len());
+        for (a, &i) in of.iter().enumerate() {
+            for (b, &j) in of.iter().enumerate() {
+                out[(a, b)] = self[(i, j)];
+            }
+        }
+        out
+    }
+
     /// One row and column more, the identity's.
     fn grown(&self) -> Self {
         let mut m = Matrix::identity(self.n + 1);
@@ -718,11 +729,53 @@ impl<C: Clone> Basis<C> {
     /// several TBFs that has not been stepped; the other modes and a basis
     /// already assembled have nothing to do.
     pub fn prepare<E: Overlaps<Carried = C>>(&mut self, electronic: &mut E) -> Result<(), Error> {
+        self.prepare_named(&mut Overlapping(electronic))
+    }
+
+    /// [`Basis::prepare`], each pair's overlap named to `electronic`.
+    pub(crate) fn prepare_named<E: Electronic<Carried = C> + Named>(
+        &mut self,
+        electronic: &mut E,
+    ) -> Result<(), Error> {
         if self.mode == Coupling::Crude && self.cache.is_none() {
-            let backend = &mut Overlapping(electronic);
-            self.cache = Some(self.crude_pieces(backend, End::Now)?);
+            self.cache = Some(self.crude_pieces(electronic, End::Now)?);
         }
         Ok(())
+    }
+
+    /// Keeps the TBFs `kept` (ascending) of the basis whose `S` is `s`, their
+    /// amplitudes and their pairs' centroid histories; the matrices are
+    /// assembled again at the next step.
+    pub(crate) fn retain(&mut self, kept: &[usize], s: &Matrix) {
+        let new: HashMap<usize, usize> = kept.iter().enumerate().map(|(k, &i)| (i, k)).collect();
+        self.tbfs = kept.iter().map(|&i| self.tbfs[i].clone()).collect();
+        self.amplitudes = kept.iter().map(|&i| self.amplitudes[i]).collect();
+        // `kept` is ascending, so a pair's lower index stays the lower.
+        self.centroids = std::mem::take(&mut self.centroids)
+            .into_iter()
+            .filter_map(|((i, j), c)| Some(((*new.get(&i)?, *new.get(&j)?), c)))
+            .collect();
+        self.cache = None;
+        self.coupled = (self.mode == Coupling::Crude).then(|| s.block(kept));
+    }
+
+    /// The norm of the projection of a normalized function onto the span of
+    /// the basis, `√(s† S⁻¹ s)` with `s_i = ⟨ψ_i|ψ⟩`: at most 1. The
+    /// span leaves out the directions the step does: those of `S`'s
+    /// eigenvalues under [`ILL_CONDITIONED`], or under
+    /// [`Propagator::Orthonormal`]'s cut. In mode [`Coupling::Crude`] it
+    /// panics as [`Basis::populations`].
+    pub(crate) fn projection(&self, s: &[Complex64]) -> f64 {
+        let cut = match self.propagator {
+            Propagator::Midpoint => ILL_CONDITIONED,
+            Propagator::Orthonormal { cut } => cut,
+        };
+        let spectrum = Spectrum::new(&self.overlap());
+        let inverse = spectrum.function(|x| if x > cut { 1.0 / x } else { 0.0 });
+        let square: f64 = (s.iter().zip(inverse.apply(s)))
+            .map(|(a, b)| (a.conj() * b).re)
+            .sum();
+        square.max(0.0).sqrt()
     }
 
     /// Under [`Elements::Quadrature`], TBF `tbf`'s coupling to `state`
