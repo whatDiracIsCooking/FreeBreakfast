@@ -254,7 +254,9 @@ fn raised(powers: [usize; 3], monomial: &Monomial) -> [usize; 3] {
 pub(crate) struct FitResponse {
     /// `M_a`, `naux × naux`.
     pub(crate) metric: Vec<f64>,
-    /// `C_a = M⁻¹ (A_a − M_a C)`, in the tensor's layout.
+    /// `G_a = A_a − M_a C`, in the tensor's layout.
+    pub(crate) unsolved: Vec<f64>,
+    /// `C_a = M⁻¹ G_a`, in the same.
     pub(crate) coefficients: Vec<f64>,
 }
 
@@ -268,12 +270,14 @@ impl FitResponse {
         a: &[f64],
     ) -> FitResponse {
         let metric = metric_along(aux, &[a]);
-        let mut coefficients = vec![0.0; c.len()];
-        three_center_along_into(basis, aux, &[a], &mut coefficients);
-        subtract_product(1.0, &metric, c, &mut coefficients);
+        let mut unsolved = vec![0.0; c.len()];
+        three_center_along_into(basis, aux, &[a], &mut unsolved);
+        subtract_product(1.0, &metric, c, &mut unsolved);
+        let mut coefficients = unsolved.clone();
         solve(fit, &mut coefficients);
         FitResponse {
             metric,
+            unsolved,
             coefficients,
         }
     }

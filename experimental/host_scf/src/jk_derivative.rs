@@ -27,6 +27,18 @@
 //! (`fb_integrals_host::df_metric_hessian::metric_derivative_into`), which
 //! is antisymmetric.
 //!
+//! **The second derivative** along two displacements `a` and `b` of the
+//! atoms ([`second`]) is that once more. With `G_a = A_a − M_a C` and the
+//! coefficients' own response `C_b = M⁻¹ G_b`,
+//!
+//! ```text
+//! ∂_a∂_b (Aᵀ M⁻¹ A) = Zᵀ C + Cᵀ Z + G_aᵀ C_b + C_bᵀ G_a,
+//! Z = A_ab − ½ M_ab C,
+//! ```
+//!
+//! the same product of two tensors twice, from four of `directional`'s
+//! derivatives and one solve; nothing is built for each coordinate.
+//!
 //! **The size.** One tensor for `C`, one for `D C` (one a spin for a UHF), one for the coordinate
 //! at hand and `4 naux²` for the metric; nothing grows with `3N`.
 
@@ -39,9 +51,11 @@ use fb_core::{eq, lt};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use rayon::prelude::*;
 
+use crate::directional::{FitResponse, metric_along, subtract_product, three_center_along_into};
 use crate::jk::{CHUNK, Fit};
 use crate::rhf::{to_vec, view};
 use crate::rhf_gradient::{aux_slice, pair_weighted};
+use crate::rhf_hessian::add;
 use crate::three_center_derivative::derivative_into;
 use crate::three_center_gradient::atoms_of;
 
@@ -105,20 +119,10 @@ impl<'a> JkDerivative<'a> {
         let packed = pair_weighted(nao, density);
         let c = view(&fit.c, naux, packed.len());
         let fitted = to_vec((c * view(&packed, packed.len(), 1)).as_ref());
-        let half = exchanged.iter().map(|density| {
-            let mut half = vec![0.0; nao * nao * naux];
-            let d = view(density, nao, nao);
-            half.par_chunks_exact_mut(nao * nao)
-                .enumerate()
-                .for_each(|(p, out)| {
-                    let slice = aux_slice(nao, naux, &fit.c, p);
-                    let out = MatMut::from_column_major_slice_mut(out, nao, nao);
-                    let slice = view(&slice, nao, nao);
-                    matmul(out, Accum::Replace, d, slice, 1.0, Par::Seq);
-                });
-            half
-        });
-        let half = half.collect();
+        let half = exchanged
+            .iter()
+            .map(|density| half_product(nao, naux, density, &fit.c))
+            .collect();
         JkDerivative {
             z: vec![0.0; fit.c.len()],
             fit,
@@ -139,50 +143,124 @@ impl<'a> JkDerivative<'a> {
     /// `∂J`, and the `∂K` of each density K is taken of, in their order.
     pub(crate) fn parts(&mut self, coordinate: usize) -> (Vec<f64>, Vec<Vec<f64>>) {
         self.fit.tensor_into(coordinate, 0.5, &mut self.z);
-        let z = &self.z;
-        let k = self.half.iter().map(|half| self.exchange(z, half));
-        (self.coulomb(z), k.collect())
+        let (nao, naux, z) = (self.fit.nao, self.fit.naux, &self.z);
+        let k = self.half.iter().map(|half| exchange(nao, naux, z, half));
+        let j = coulomb(nao, &self.packed, z, &self.fit.c, &self.fitted);
+        (j, k.collect())
     }
+}
 
-    fn coulomb(&self, z: &[f64]) -> Vec<f64> {
-        let (nao, naux) = (self.fit.nao, self.fit.naux);
-        let npairs = self.packed.len();
-        let (c, z) = (view(&self.fit.c, naux, npairs), view(z, naux, npairs));
-        let by_z = z * view(&self.packed, npairs, 1);
-        let j = z.transpose() * view(&self.fitted, naux, 1) + c.transpose() * by_z;
-        let mut out = vec![0.0; nao * nao];
-        for mu in 0..nao {
-            for nu in 0..=mu {
-                let value = j[(lower_index(mu, nu), 0)];
-                out[mu + nao * nu] = value;
-                out[nu + nao * mu] = value;
+/// The second derivatives of J and K along the displacements `a` and `b` of
+/// the atoms, `3N` values each, at the fixed symmetric column-major
+/// `nao × nao` `density`, for a Fock matrix with the fraction `exchange` of
+/// exact exchange: at 0 no K is built. `basis`, `aux` and `fit` are the
+/// geometry's, both sets placed on its atoms.
+#[debug_requires(eq!(fit.nao(), basis.nao_sphe() as usize), "basis is the fit's")]
+#[debug_requires(eq!(fit.naux(), aux.nao_sphe() as usize), "aux is the fit's")]
+#[debug_requires(eq!(aux.natoms(), basis.natoms()), "both sets are placed on the molecule")]
+#[debug_requires(eq!(density.len(), fit.nao() * fit.nao()), "density is nao × nao")]
+#[debug_requires(eq!(a.len(), 3 * basis.natoms() as usize), "a is 3N")]
+#[debug_requires(eq!(b.len(), 3 * basis.natoms() as usize), "b is 3N")]
+#[must_use]
+pub fn second(
+    basis: &BasisSet,
+    aux: &BasisSet,
+    fit: &Fit,
+    density: &[f64],
+    exchange: f64,
+    a: &[f64],
+    b: &[f64],
+) -> Derivative {
+    let c = fit.fitting_coefficients();
+    let mut z = vec![0.0; c.len()];
+    three_center_along_into(basis, aux, &[a, b], &mut z);
+    subtract_product(0.5, &metric_along(aux, &[a, b]), &c, &mut z);
+    let mut sum = symmetric_product(fit, density, exchange, &z, &c);
+    let g_a = FitResponse::new(basis, aux, fit, &c, a).unsolved;
+    let c_b = FitResponse::new(basis, aux, fit, &c, b).coefficients;
+    let other = symmetric_product(fit, density, exchange, &g_a, &c_b);
+    add(&mut sum.j, &other.j);
+    for (k, other) in sum.k.iter_mut().zip(&other.k) {
+        add(k, other);
+    }
+    sum
+}
+
+/// `Uᵀ V + Vᵀ U` of two tensors in the tensor's layout, in a fitted
+/// integral's place in J and K of the symmetric `density`; no K at an
+/// `exchange` of 0.
+fn symmetric_product(
+    fit: &Fit,
+    density: &[f64],
+    exchange: f64,
+    u: &[f64],
+    v: &[f64],
+) -> Derivative {
+    let (nao, naux) = (fit.nao(), fit.naux());
+    let packed = pair_weighted(nao, density);
+    let by_v = to_vec((view(v, naux, packed.len()) * view(&packed, packed.len(), 1)).as_ref());
+    Derivative {
+        j: coulomb(nao, &packed, u, v, &by_v),
+        k: (exchange != 0.0)
+            .then(|| self::exchange(nao, naux, u, &half_product(nao, naux, density, v))),
+    }
+}
+
+/// `D C_P`, `nao × nao` for each `P` in turn, of the symmetric slices of
+/// `c`.
+fn half_product(nao: usize, naux: usize, density: &[f64], c: &[f64]) -> Vec<f64> {
+    let mut half = vec![0.0; nao * nao * naux];
+    let d = view(density, nao, nao);
+    half.par_chunks_exact_mut(nao * nao)
+        .enumerate()
+        .for_each(|(p, out)| {
+            let slice = aux_slice(nao, naux, c, p);
+            let out = MatMut::from_column_major_slice_mut(out, nao, nao);
+            let slice = view(&slice, nao, nao);
+            matmul(out, Accum::Replace, d, slice, 1.0, Par::Seq);
+        });
+    half
+}
+
+/// `Σ_P Z_P,μν (C·D)_P + C_P,μν (Z·D)_P`, `packed` the density's
+/// `pair_weighted` and `fitted` `C·D`.
+fn coulomb(nao: usize, packed: &[f64], z: &[f64], c: &[f64], fitted: &[f64]) -> Vec<f64> {
+    let (naux, npairs) = (fitted.len(), packed.len());
+    let (c, z) = (view(c, naux, npairs), view(z, naux, npairs));
+    let by_z = z * view(packed, npairs, 1);
+    let j = z.transpose() * view(fitted, naux, 1) + c.transpose() * by_z;
+    let mut out = vec![0.0; nao * nao];
+    for mu in 0..nao {
+        for nu in 0..=mu {
+            let value = j[(lower_index(mu, nu), 0)];
+            out[mu + nao * nu] = value;
+            out[nu + nao * mu] = value;
+        }
+    }
+    out
+}
+
+/// `X + Xᵀ`, `X = Σ_P Z_P (D C_P)`, `half` the [`half_product`]: summed by
+/// [`CHUNK`]s of fitting functions, in order, as `jk`'s K.
+fn exchange(n: usize, naux: usize, z: &[f64], half: &[f64]) -> Vec<f64> {
+    let partials: Vec<Mat<f64>> = half
+        .par_chunks(CHUNK * n * n)
+        .enumerate()
+        .map(|(chunk, halves)| {
+            let mut x = Mat::<f64>::zeros(n, n);
+            for (at, half) in halves.chunks_exact(n * n).enumerate() {
+                let slice = aux_slice(n, naux, z, chunk * CHUNK + at);
+                let (slice, half) = (view(&slice, n, n), view(half, n, n));
+                matmul(x.as_mut(), Accum::Add, slice, half, 1.0, Par::Seq);
             }
-        }
-        out
+            x
+        })
+        .collect();
+    let mut x = Mat::<f64>::zeros(n, n);
+    for partial in &partials {
+        x += partial;
     }
-
-    /// Summed by [`CHUNK`]s of fitting functions, in order, as `jk`'s K.
-    fn exchange(&self, z: &[f64], half: &[f64]) -> Vec<f64> {
-        let (n, naux) = (self.fit.nao, self.fit.naux);
-        let partials: Vec<Mat<f64>> = half
-            .par_chunks(CHUNK * n * n)
-            .enumerate()
-            .map(|(chunk, halves)| {
-                let mut x = Mat::<f64>::zeros(n, n);
-                for (at, half) in halves.chunks_exact(n * n).enumerate() {
-                    let slice = aux_slice(n, naux, z, chunk * CHUNK + at);
-                    let (slice, half) = (view(&slice, n, n), view(half, n, n));
-                    matmul(x.as_mut(), Accum::Add, slice, half, 1.0, Par::Seq);
-                }
-                x
-            })
-            .collect();
-        let mut x = Mat::<f64>::zeros(n, n);
-        for partial in &partials {
-            x += partial;
-        }
-        to_vec((&x + x.transpose()).as_ref())
-    }
+    to_vec((&x + x.transpose()).as_ref())
 }
 
 /// The first derivative of a geometry's fit: `∂A` and `∂M` of the module

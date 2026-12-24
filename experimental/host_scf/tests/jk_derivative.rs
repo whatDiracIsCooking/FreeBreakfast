@@ -2,7 +2,9 @@
 //! density, every coordinate's `∂J` and `∂K` against the five-point central
 //! difference of `jk::jk` with the fit rebuilt at each displaced geometry,
 //! and `½ tr(D ∂J)` and `−¼ tr(D ∂K)` against `rhf_gradient`'s Coulomb and
-//! exchange terms, on the three molecules. No reference file is read but
+//! exchange terms; and the second derivatives along two seeded random
+//! directions (#6519) against the difference of the first; on the three
+//! molecules. No reference file is read but
 //! the molecules.
 
 #[allow(dead_code, reason = "the energy difference is the gradients' tests'")]
@@ -14,8 +16,12 @@ use std::time::Instant;
 
 use common::{STEP, displaced, distance, largest};
 use fb_host_scf::jk::{Fit, jk};
-use fb_host_scf::jk_derivative::{Derivative, JkDerivative};
-use three_center_common::{dot, element_rounding, five_point, rounding, truncation};
+use fb_host_scf::jk_derivative::{Derivative, JkDerivative, second};
+use rand::SeedableRng;
+use rand_chacha::ChaCha8Rng;
+use three_center_common::{
+    direction, displaced_along, dot, element_rounding, five_point, rounding, steepest, truncation,
+};
 use two_electron_common::{Case, Sizes, case, gradient_terms};
 
 /// Every coordinate's derivative, with K.
@@ -141,5 +147,66 @@ fn the_traces_with_the_density_are_the_gradients_terms() {
 
         let pure = JkDerivative::new(&case.basis, &case.aux, &case.fit, &case.density, 0.0).at(0);
         assert_eq!((&pure.j, pure.k), (&got[0].j, None), "{name}");
+    }
+}
+
+/// The second derivatives along two seeded random directions against the
+/// five-point difference of the first ones along `b`, `Σ_x b_x ∂J/∂R_x`, at
+/// the same density, and each matrix symmetric; with no exchange, J the same
+/// and no K.
+///
+/// The bar is [`check_difference`]'s one order on: `δ` has a factor of the
+/// steepest orbital shell's `‖∇φ‖`, which the first derivative on an orbital
+/// centre brings, and no separation changes by more than `h` along
+/// [`direction`].
+#[test]
+fn the_second_derivatives_match_the_difference_of_the_first() {
+    for name in ["water", "formaldehyde", "h2s"] {
+        let case = case(name, 6519);
+        let n = case.fit.nao();
+        let natoms = case.test.molecule.atoms().len();
+        let mut rng = ChaCha8Rng::seed_from_u64(65190);
+        let (a, b) = (direction(&mut rng, natoms), direction(&mut rng, natoms));
+        let at = |fraction: f64| {
+            let (basis, aux) = (&case.basis, &case.aux);
+            second(basis, aux, &case.fit, &case.density, fraction, &a, &b)
+        };
+        let start = Instant::now();
+        let got = at(1.0);
+        let seconds = start.elapsed().as_secs_f64();
+        let k = got.k.as_ref().unwrap();
+
+        let want = five_point(STEP, |by| {
+            let moved = displaced_along(&case.test, &a, by);
+            let (basis, aux) = (moved.basis().unwrap(), moved.aux().unwrap());
+            let fit = Fit::new(&basis, &aux).unwrap();
+            let mut derivative = JkDerivative::new(&basis, &aux, &fit, &case.density, 1.0);
+            let mut sum = vec![0.0; 2 * n * n];
+            for (x, b) in b.iter().enumerate() {
+                let d = derivative.at(x);
+                for (s, d) in sum.iter_mut().zip(d.j.iter().chain(d.k.iter().flatten())) {
+                    *s += b * d;
+                }
+            }
+            sum
+        });
+        let eta = element_rounding(&case.test, &case.basis, &case.aux);
+        let slope = steepest(&case.basis, 0);
+        let sizes = Sizes::new(&case);
+        for (label, got, want, size) in [
+            ("J", &got.j, &want[..n * n], sizes.coulomb()),
+            ("K", k, &want[n * n..], sizes.exchange()),
+        ] {
+            assert!((0..n * n).all(|at| got[at].to_bits() == got[at % n * n + at / n].to_bits()));
+            let top = largest(want.iter().copied());
+            let bar = truncation(STEP, top) + rounding(STEP, eta * slope * size);
+            let error = distance(got, want);
+            println!(
+                "{name:13} {label} max {top:.2e}  worst {error:.2e}, bar {bar:.2e}  {seconds:.3} s"
+            );
+            assert!(error <= bar, "{name}, {label}: {error:e} over {bar:e}");
+        }
+        let pure = at(0.0);
+        assert_eq!((&pure.j, pure.k), (&got.j, None), "{name}");
     }
 }
