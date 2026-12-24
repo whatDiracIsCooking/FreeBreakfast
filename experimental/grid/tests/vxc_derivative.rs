@@ -7,7 +7,7 @@
 //! atoms, zero; and the result independent of the thread count.
 
 use fb_basis::BasisSet;
-use fb_grid::ao::Ao;
+use fb_grid::ao::{Ao, PAIRS};
 use fb_grid::becke::Scheme;
 use fb_grid::becke_d1::{Riding, weight_d1};
 use fb_grid::ks::{chunk, order, vxc};
@@ -28,6 +28,9 @@ const LEVEL: usize = 1;
 
 /// `lda,vwn`, the LDA every case takes.
 const LDA: Functional = Functional::SlaterVwn5;
+
+/// `pbe,pbe`, the GGA every case takes.
+const PBE: Functional = Functional::Pbe;
 
 const EPS: f64 = f64::EPSILON;
 
@@ -54,11 +57,10 @@ struct Rounding {
 }
 
 /// [`Rounding`] of `functional` at `dm` on `grid`, the points `keep` flags of
-/// the whole one, bounds and not estimates.
-/// By `2|ab| <= a² + b²` an off-diagonal element is bounded by the largest
-/// diagonal one of the same sum over `q_μ = φ_μ² + |∇φ_μ|²`, or `φ_μ²`
-/// alone, so each is a sum over the points of a scalar times those, the
-/// largest over μ.
+/// the whole one, bounds and not estimates. Each is a sum over the points,
+/// element by element and the largest taken, of scalars times the sizes of `φ_μ φ_ν`, of its gradient, `|∇φ_μ| |φ_ν| +
+/// |φ_μ| |∇φ_ν|`, and for a GGA of its second derivatives, `|∇∇φ_μ| |φ_ν| +
+/// 2 |∇φ_μ| |∇φ_ν| + |φ_μ| |∇∇φ_ν|`: φφ, ∇(φφ) and ∇∇(φφ) below.
 ///
 /// **V at a displaced geometry**, each term times ε:
 ///
@@ -75,15 +77,21 @@ struct Rounding {
 ///   point, which moves φ_μ by `|∇φ_μ| δx` and ρ by `G δx`,
 ///   `G = 2 Σ |D_μν ∇φ_μ φ_ν|`;
 /// - the rebuilt weight: its distances' roundings are displacements of the
-///   nuclei by as much, `v Σ_C |dW/dR_C| · 3 δx`, and its products 20 ulps.
+///   nuclei by as much, `v Σ_C |dW/dR_C| · 3 δx`, and its products 20 ulps;
+/// - for a GGA, the same of `u · ∇(φφ)`, `u = 2 vsigma ∇ρ`: ∇ρ's sums and
+///   AOs round as ρ's do, with `G` for `M` and `K` for `G`, `K = 2 Σ |D_μν|
+///   (|∇∇φ_μ| |φ_ν| + |∇φ_μ| |∇φ_ν|)`, and ρ's and `σ = |∇ρ|²`'s are carried
+///   by the second partials and by `vsigma`.
 ///
 /// **The derivatives' sum over the atoms** cancels, point by point, terms
-/// whose sizes are `2 w |vrho| q` (the AOs' own changes, explicit against
-/// riding), `2 w |v2rho2| G φ²` (the density's) and the weights'
-/// `v |vrho| |dW/dR_C| φ²`. Each passes through at most `nao` additions over
-/// the AOs, [`sum_ops`] over the points on each side, one per atom and some
-/// 20 products. What the rows of dW leave themselves, `Σ_C dW/dR_C`, is
-/// theirs (`tests/becke_d1.rs`), and enters as it is.
+/// whose sizes are `2 w |vrho| ∇(φφ)` (the AOs' own changes, explicit against
+/// riding), `2 w |v2rho2| G φφ` (the density's) and the weights'
+/// `v |vrho| |dW/dR_C| φφ`. A GGA adds the same three of `u`: `2 w |u|
+/// ∇∇(φφ)`, the changes of `vrho` and `u` that `|dρ| <= G` and `|d∇ρ| <= K`
+/// make, and the weights' with `|u| ∇(φφ)`. Each passes through at most
+/// `nao` additions over the AOs, [`sum_ops`] over the points on each side,
+/// one per atom and some 20 products. What the rows of dW leave themselves,
+/// `Σ_C dW/dR_C`, is theirs (`tests/becke_d1.rs`), and enters as it is.
 fn rounding(
     grid: &MolecularGrid,
     keep: &[bool],
@@ -93,6 +101,7 @@ fn rounding(
 ) -> Rounding {
     let ao = Ao::new(basis);
     let (n, nao, natm) = (grid.points.len(), ao.nao(), grid.nuclei.len());
+    let gga = order(functional) > 0;
     let phi = ao.eval(&grid.points, order(functional) + 1);
     let mut phi_d = vec![0.0; n * nao];
     let (density, xc) = chunk(&phi, n, nao, dm, functional, &mut phi_d);
@@ -112,37 +121,82 @@ fn rounding(
     let dw = weight_d1(&grid.charges, &grid.nuclei, grid.scheme, &points).expect("dW");
     let far = largest(grid.nuclei.iter().map(|r| norm(r)));
     let ops = 2.0 * (nao as f64 + sum_ops(n) + natm as f64 + 20.0);
-    let (mut potential, mut translation) = (vec![0.0; nao], vec![0.0; nao]);
+    let (mut potential, mut translation) = (vec![0.0; nao * nao], vec![0.0; nao * nao]);
     for p in 0..n {
         let value = |mu: usize| phi[p + n * mu].abs();
         let slope = |mu: usize| norm(&[1, 2, 3].map(|k| phi[p + n * (mu + nao * k)]));
-        // M and G.
-        let (mut m, mut g) = (0.0, 0.0);
+        // |∇∇φ_μ|, each mixed pair twice.
+        let curve = |mu: usize| {
+            let h = |q: usize| phi[p + n * (mu + nao * (4 + q))].powi(2);
+            let sum =
+                |(q, &(i, j)): (usize, &(usize, usize))| if i == j { h(q) } else { 2.0 * h(q) };
+            if gga {
+                PAIRS.iter().enumerate().map(sum).sum::<f64>().sqrt()
+            } else {
+                0.0
+            }
+        };
+        // M, G and K.
+        let (mut m, mut g, mut c) = (0.0, 0.0, 0.0);
         for nu in 0..nao {
-            let half: f64 = (0..nao).map(|mu| dm[mu + nao * nu].abs() * value(mu)).sum();
+            let d = |mu: usize| dm[mu + nao * nu].abs();
+            let half: f64 = (0..nao).map(|mu| d(mu) * value(mu)).sum();
             m += half * value(nu);
             g += 2.0 * half * slope(nu);
+            if gga {
+                let steep: f64 = (0..nao).map(|mu| d(mu) * slope(mu)).sum();
+                c += 2.0 * (half * curve(nu) + steep * slope(nu));
+            }
         }
         let (w, v, rho) = (grid.weights[p], volumes[p], density.rho[p]);
-        let f_rr = functional.eval2(rho, 0.0).1.v2rho2.abs();
-        let vrho = xc[p].vrho.abs();
+        let sigma = density.sigma.get(p).copied().unwrap_or(0.0);
+        let grad = sigma.sqrt();
+        let second = functional.eval2(rho, sigma).1;
+        let [f_rr, f_rs, f_ss] = [second.v2rho2, second.v2rhosigma, second.v2sigma2].map(f64::abs);
+        let (vrho, vsigma) = (xc[p].vrho.abs(), xc[p].vsigma.abs());
+        let u = 2.0 * vsigma * grad;
+        // The changes of vrho and of u that a change of ρ by a and of ∇ρ by b
+        // make, in size.
+        let carried = |a: f64, b: f64| {
+            let s = 2.0 * grad * b;
+            let du = 2.0 * grad * (f_rs * a + f_ss * s) + 2.0 * vsigma * b;
+            (f_rr * a + f_rs * s, if gga { du } else { 0.0 })
+        };
         let r_s = (3.0 / (4.0 * std::f64::consts::PI * rho)).cbrt();
         let own = vrho + 0.0311 * (1.0 + 0.2137 * r_s);
         let row = &dw[3 * natm * p..][..3 * natm];
         let row_size: f64 = row.chunks_exact(3).map(norm).sum();
         let row_left = norm(&[0, 1, 2].map(|k| row.iter().skip(k).step_by(3).sum()));
         let dx = 2.0 * (norm(&grid.points[p]) + far);
-        let value_part = w
-            * ((8.0 + sum_ops(n) + 128.0) * own + f_rr * ((2.0 * nao as f64 + 128.0) * m + g * dx))
-            + vrho * (20.0 * w + v * row_size * 3.0 * dx);
-        for mu in 0..nao {
-            let square = value(mu).powi(2);
-            let q = square + slope(mu).powi(2);
-            potential[mu] += EPS * (value_part * square + w * vrho * dx * q);
-            translation[mu] += ops
-                * EPS
-                * (2.0 * w * (vrho * q + f_rr * g * square) + v * vrho * row_size * square)
-                + v * vrho * row_left * square;
+        let sums = 2.0 * nao as f64 + 128.0;
+        let (dv, du) = carried(sums * m + g * dx, sums * g + c * dx);
+        let ulps = 8.0 + sum_ops(n) + 128.0;
+        let weight = 20.0 * w + v * row_size * 3.0 * dx;
+        let value_part = w * (ulps * own + dv) + vrho * weight;
+        let slope_part = w * (ulps * u + du) + u * weight;
+        let (tv, tu) = carried(g, c);
+        // Each bound's factors of the three products of the doc.
+        let rows = v * row_size * ops + v * row_left / EPS;
+        let v_terms = [value_part, slope_part + w * vrho * dx, w * u * dx];
+        let sum_terms = [
+            ops * 2.0 * w * tv + rows * vrho,
+            ops * 2.0 * w * (vrho + tu) + rows * u,
+            ops * 2.0 * w * u,
+        ];
+        let at: Vec<[f64; 3]> = (0..nao)
+            .map(|mu| [value(mu), slope(mu), curve(mu)])
+            .collect();
+        for (nu, y) in at.iter().enumerate() {
+            for (mu, x) in at.iter().enumerate().skip(nu) {
+                let products = [
+                    x[0] * y[0],
+                    x[1] * y[0] + x[0] * y[1],
+                    x[2] * y[0] + 2.0 * x[1] * y[1] + x[0] * y[2],
+                ];
+                let sum = |f: [f64; 3]| (0..3).map(|i| f[i] * products[i]).sum::<f64>();
+                potential[mu + nao * nu] += EPS * sum(v_terms);
+                translation[mu + nao * nu] += EPS * sum(sum_terms);
+            }
         }
     }
     Rounding {
@@ -252,6 +306,27 @@ fn formaldehyde_lda() {
     check("formaldehyde", 60571, Scheme::Ssf, LDA);
 }
 
+#[test]
+fn water_pbe() {
+    check("water", 60610, Scheme::Ssf, PBE);
+}
+
+#[test]
+fn water_pbe_under_the_original_scheme() {
+    check("water", 60610, Scheme::OriginalBecke, PBE);
+}
+
+#[test]
+fn formaldehyde_pbe() {
+    check("formaldehyde", 60611, Scheme::Ssf, PBE);
+}
+
+/// B3LYP's semilocal part, by its partials alone.
+#[test]
+fn water_b3lyp() {
+    check("water", 60612, Scheme::Ssf, Functional::B3lyp);
+}
+
 /// One thread and the caller's pool give the same three terms to the bit,
 /// and every matrix is symmetric exactly.
 #[test]
@@ -261,7 +336,7 @@ fn the_result_does_not_depend_on_the_thread_count() {
     let nao = Ao::new(&set).nao();
     let dm = density_matrix(60572, nao);
     let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::Ssf).expect("the grid");
-    for functional in [LDA] {
+    for functional in [LDA, PBE] {
         let run = || vxc_derivative(&grid, &set, &dm, functional).expect("the derivative");
         let pooled = run();
         let single = rayon::ThreadPoolBuilder::new()
@@ -281,16 +356,4 @@ fn the_result_does_not_depend_on_the_thread_count() {
             }
         }
     }
-}
-
-/// A GGA is refused by name.
-#[test]
-fn a_gga_is_unsupported() {
-    let (z, nuclei) = molecule("water");
-    let set = basis(&z, &nuclei);
-    let nao = Ao::new(&set).nao();
-    let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::Ssf).expect("the grid");
-    let dm = density_matrix(60573, nao);
-    let error = vxc_derivative(&grid, &set, &dm, Functional::Pbe).expect_err("not written");
-    assert!(error.to_string().contains("Pbe"), "{error}");
 }

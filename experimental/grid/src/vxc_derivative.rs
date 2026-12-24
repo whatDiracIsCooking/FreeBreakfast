@@ -7,45 +7,54 @@
 //! **The matrix** is
 //!
 //! ```text
-//! V_μν(R) = Σ_g w_g(R) vrho(ρ_g) φ_μ(r_g) φ_ν(r_g),   ρ_g = Σ_μν D_μν φ_μ φ_ν
+//! V_μν(R) = Σ_g w_g(R) [ vrho φ_μ φ_ν + u · ∇(φ_μ φ_ν) ](r_g),   ρ_g = Σ_μν D_μν φ_μ φ_ν,
 //! ```
 //!
-//! for an LDA, D's elements held fixed, each AO riding on its atom `a(μ)`,
+//! `u = 2 vsigma ∇ρ` (0 for an LDA; a hybrid's is its semilocal part's),
+//! D's elements held fixed, each AO riding on its atom `a(μ)`,
 //! each point on its parent P with its offset fixed, `r_g = R_P + s_g`, and
 //! `w_g = v_g W_P(r_g; R)`, as in [`crate::ks_gradient`].
 //!
 //! **Three ways to move.** Along axis k of nucleus C the AOs on C move,
 //! `∂φ_μ/∂R_Ck = −δ_{a(μ)C} ∂_kφ_μ`; a point riding on C moves, which
-//! changes every AO at it by `+∂_kφ_μ`; and the weights change. ρ changes
-//! through its AOs alone,
+//! changes every AO at it by `+∂_kφ_μ`; and the weights change. ρ and ∇ρ
+//! change through their AOs alone,
 //!
 //! ```text
-//! dρ/dR_Ck = −2 Σ_{μ on C} ∂_kφ_μ (φD)_μ + δ_{PC} ∂_kρ.
+//! dρ/dR_Ck    = −2 Σ_{μ on C} ∂_kφ_μ (φD)_μ + δ_{PC} ∂_kρ,
+//! d∂_jρ/dR_Ck = −2 Σ_{μ on C} [ ∂_k∂_jφ_μ (φD)_μ + ∂_kφ_μ (∂_jφ D)_μ ] + δ_{PC} ∂_k∂_jρ,
 //! ```
+//!
+//! ∂_kρ and `∂_k∂_jρ` the same sums over every μ, their sign turned
+//! ([`crate::ks_gradient`]).
 //!
 //! A change `dφ` of the AOs at a point, with the `dρ` it makes, changes V by
 //!
 //! ```text
-//! w [ dvrho φ_μ φ_ν + vrho (dφ_μ φ_ν + φ_μ dφ_ν) ],   dvrho = v2rho2 dρ,
+//! w [ dvrho φ_μ φ_ν + du · ∇(φ_μ φ_ν) ]
+//!     + w [ vrho (dφ_μ φ_ν + φ_μ dφ_ν) + u · ∇(dφ_μ φ_ν + φ_μ dφ_ν) ],
 //! ```
 //!
-//! [`crate::ks_kernel`]'s contraction at `dρ`, and the AOs' own. Both of the
+//! [`crate::ks_kernel`]'s contraction, `dvrho` and `du` its at `dρ` and
+//! `d∇ρ` (`v2rho2 dρ` alone for an LDA), and the AOs' own. Both of the
 //! AOs' changes are one matrix per axis and per parent,
 //!
 //! ```text
-//! M^{Pk}_μν = Σ_{g on P} w_g vrho ∂_kφ_μ φ_ν,
+//! M^{Pk}_μν = Σ_{g on P} w_g [ ∂_kφ_μ (vrho φ_ν + u · ∇φ_ν) + (u · ∇∂_kφ_μ) φ_ν ],
 //! ```
 //!
-//! not symmetric. So, `M_μν + M_νμ` written `sym M`, the derivative is three
-//! terms, held apart in [`VxcDerivative`](crate::vxc_derivative::VxcDerivative):
+//! not symmetric, the AOs' second derivatives the highest in it. So,
+//! `M_μν + M_νμ` written `sym M`, the derivative is three terms, held apart
+//! in [`VxcDerivative`](crate::vxc_derivative::VxcDerivative):
 //!
 //! ```text
-//! explicit = Σ_g w_g dvrho^{Ck} φ_μ φ_ν − sym Σ_P [M^{Pk}, its rows on C alone],
-//! riding   = Σ_{g on C} w_g dvrho^k φ_μ φ_ν + sym M^{Ck},
-//! weight   = Σ_g v_g (dW_P/dR_Ck)(r_g) vrho φ_μ φ_ν,
+//! explicit = Σ_g w_g [ dvrho φ_μ φ_ν + du · ∇(φ_μ φ_ν) ] − sym Σ_P [M^{Pk}, its rows on C alone],
+//! riding   = Σ_{g on C} w_g [ dvrho φ_μ φ_ν + du · ∇(φ_μ φ_ν) ] + sym M^{Ck},
+//! weight   = Σ_g v_g (dW_P/dR_Ck)(r_g) [ vrho φ_μ φ_ν + u · ∇(φ_μ φ_ν) ],
 //! ```
 //!
-//! `dvrho^{Ck}` at the first part of `dρ/dR_Ck` and `dvrho^k` at `∂_kρ`. The
+//! the explicit term's `dvrho` and `du` at the sums over the AOs on C, the
+//! riding term's at `∂_kρ` and `∂_k∇ρ`. The
 //! explicit term is the derivative on a fixed grid. Summed over C it is the
 //! riding term's negative, point by point, and the weight term sums to zero
 //! by the partition's translation invariance ([`crate::becke_d1`]).
@@ -64,17 +73,17 @@
 use std::ops::Range;
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
-use crate::ao::{Ao, components};
+use crate::ao::{Ao, PAIRS, components};
 use crate::becke_d1::{Riding, weight_d1_local};
 use crate::ks::{self, order};
-use crate::ks_density::{self, CHUNK};
-use crate::ks_kernel::add_potential;
+use crate::ks_density::{self, CHUNK, Density};
+use crate::ks_kernel::{Gga, add_potential};
 use crate::molecule::MolecularGrid;
 use crate::neighbours::Neighbours;
-use crate::xc::{Functional, Xc, Xc2};
+use crate::xc::Functional;
 
 /// The chunks [`vxc_derivative`] runs in parallel before adding their sums,
 /// so that it holds at most this many partial results.
@@ -114,7 +123,6 @@ impl VxcDerivative {
 ///
 /// # Errors
 ///
-/// A GGA's or a hybrid's `functional` is unsupported, by name; and
 /// [`weight_d1_local`]'s.
 ///
 /// # Panics
@@ -127,11 +135,6 @@ pub fn vxc_derivative(
     dm: &[f64],
     functional: Functional,
 ) -> Result<VxcDerivative> {
-    if order(functional) > 0 {
-        return Err(Error::unsupported(format!(
-            "fb_grid::vxc_derivative: {functional:?} is a GGA, and only an LDA's is written"
-        )));
-    }
     let natm = grid.nuclei.len();
     assert_eq!(
         basis.natoms() as usize,
@@ -225,6 +228,64 @@ struct Walk<'a> {
 /// The change of the density at a chunk's points.
 struct Change {
     rho: Vec<f64>,
+    /// Of ∇ρ; empty for an LDA.
+    grad: Vec<[f64; 3]>,
+}
+
+impl Change {
+    fn zero(n: usize, gga: bool) -> Self {
+        Self {
+            rho: vec![0.0; n],
+            grad: vec![[0.0; 3]; if gga { n } else { 0 }],
+        }
+    }
+}
+
+/// The functional at a chunk's points.
+struct Potential {
+    vrho: Vec<f64>,
+    v2rho2: Vec<f64>,
+    /// What a GGA has beside them; empty for an LDA.
+    gga: Vec<Gga>,
+}
+
+impl Potential {
+    /// `x vrho` and `x u` (empty for an LDA) with the factors `x`, a value a
+    /// point.
+    fn scaled(&self, x: &[f64]) -> (Vec<f64>, Vec<[f64; 3]>) {
+        let wv = x.iter().zip(&self.vrho).map(|(x, v)| x * v).collect();
+        let wu = (x.iter().zip(&self.gga))
+            .map(|(x, q)| q.grad.map(|g| x * (2.0 * q.vsigma * g)))
+            .collect();
+        (wv, wu)
+    }
+
+    /// The changes of `w vrho` and of `w u` (empty for an LDA) that `change`
+    /// makes at fixed weights.
+    fn change(&self, weights: &[f64], change: &Change) -> (Vec<f64>, Vec<[f64; 3]>) {
+        if self.gga.is_empty() {
+            let wv = (weights.iter().zip(&self.v2rho2).zip(&change.rho))
+                .map(|((w, f), d)| w * (f * d))
+                .collect();
+            return (wv, Vec::new());
+        }
+        (0..weights.len())
+            .map(|p| {
+                let (d_vrho, d_u) =
+                    self.gga[p].change(self.v2rho2[p], change.rho[p], change.grad[p]);
+                (weights[p] * d_vrho, d_u.map(|u| weights[p] * u))
+            })
+            .unzip()
+    }
+}
+
+/// The component of an AO block that holds `∂_k∂_jφ`.
+fn second(k: usize, j: usize) -> usize {
+    let pair = (k.min(j), k.max(j));
+    4 + PAIRS
+        .iter()
+        .position(|&p| p == pair)
+        .expect("every pair is stored")
 }
 
 impl Walk<'_> {
@@ -237,15 +298,14 @@ impl Walk<'_> {
         buffers: &mut (Vec<f64>, Vec<f64>),
     ) -> Result<Terms> {
         let (n, nao, order) = (range.len(), self.ao.nao(), order(self.functional));
+        let gga = order > 0;
         let (values, phi_d) = buffers;
         values.resize(n * nao * components(order + 1), 0.0);
         phi_d.resize(n * nao, 0.0);
         self.ao
             .eval_chunk(&self.grid.points[range.clone()], order + 1, values);
         let density = ks_density::chunk(values, n, nao, order, self.dm, phi_d);
-        let xc: Vec<(Xc, Xc2)> = (density.rho.iter())
-            .map(|&rho| self.functional.eval2(rho, 0.0))
-            .collect();
+        let at = self.potential(&density);
         let weights = &self.grid.weights[range.clone()];
 
         let size = nao * nao;
@@ -257,31 +317,32 @@ impl Walk<'_> {
         // φD's buffer is free from here on.
         let b = phi_d;
         let mut add_change = |change: &Change, v: &mut [f64]| {
-            let wv = self.potential_change(&xc, weights, change);
-            add_potential(values, n, nao, &wv, &[], b, v);
+            let (wv, wu) = at.change(weights, change);
+            add_potential(values, n, nao, &wv, &wu, b, v);
         };
         for (change, v) in moved.iter().zip(explicit.chunks_exact_mut(size)) {
             add_change(change, v);
         }
         for k in 0..3 {
             // Every AO at a point moves against the atoms.
-            let mut change = Change { rho: vec![0.0; n] };
+            let mut change = Change::zero(n, gga);
             for part in moved.iter().skip(k).step_by(3) {
                 change
                     .rho
                     .iter_mut()
                     .zip(&part.rho)
                     .for_each(|(s, p)| *s -= p);
+                for (s, p) in change.grad.iter_mut().zip(&part.grad) {
+                    s.iter_mut().zip(p).for_each(|(s, p)| *s -= p);
+                }
             }
             add_change(&change, &mut riding[size * (3 * parent + k)..][..size]);
         }
 
         // The AOs' own changes, M^{Pk}.
-        let wv: Vec<f64> = (weights.iter().zip(&xc))
-            .map(|(w, (x, _))| w * x.vrho)
-            .collect();
+        let (wv, wu) = at.scaled(weights);
         for k in 0..3 {
-            let m = self.ao_change(values, k, &wv);
+            let m = self.ao_change(values, k, &wv, &wu);
             for nu in 0..nao {
                 for mu in 0..nao {
                     // sym M's lower triangle takes each entry of M once, and
@@ -313,57 +374,112 @@ impl Walk<'_> {
                 continue;
             }
             for k in 0..3 {
-                let mut wv = vec![0.0; n];
-                for &(p, at) in &listed {
-                    wv[p] = self.volumes[range.start + p] * dw[3 * at + k] * xc[p].0.vrho;
+                let mut dw_k = vec![0.0; n];
+                for &(p, block) in &listed {
+                    dw_k[p] = self.volumes[range.start + p] * dw[3 * block + k];
                 }
+                let (wv, wu) = at.scaled(&dw_k);
                 let v = &mut weight[size * (3 * c + k)..][..size];
-                add_potential(values, n, nao, &wv, &[], b, v);
+                add_potential(values, n, nao, &wv, &wu, b, v);
             }
         }
         Ok(out)
     }
 
+    /// The functional at `density`'s points.
+    fn potential(&self, density: &Density) -> Potential {
+        let mut out = Potential {
+            vrho: Vec::new(),
+            v2rho2: Vec::new(),
+            gga: Vec::new(),
+        };
+        for (p, &rho) in density.rho.iter().enumerate() {
+            // An LDA's density has no σ and no ∇ρ.
+            let sigma = density.sigma.get(p).copied().unwrap_or(0.0);
+            let (xc, second) = self.functional.eval2(rho, sigma);
+            out.vrho.push(xc.vrho);
+            out.v2rho2.push(second.v2rho2);
+            out.gga.extend(density.grad.get(p).map(|&grad| Gga {
+                vsigma: xc.vsigma,
+                v2rhosigma: second.v2rhosigma,
+                v2sigma2: second.v2sigma2,
+                grad,
+            }));
+        }
+        out
+    }
+
     /// The density's change at a chunk's `n` points along each nuclear
     /// coordinate, through the AOs on that nucleus alone.
     fn density_changes(&self, values: &[f64], phi_d: &[f64], n: usize) -> Vec<Change> {
-        let nao = self.ao.nao();
+        let (nao, gga) = (self.ao.nao(), order(self.functional) > 0);
+        let column = |mu: usize, c: usize| &values[n * (mu + nao * c)..][..n];
         let mut out: Vec<Change> = (0..3 * self.grid.nuclei.len())
-            .map(|_| Change { rho: vec![0.0; n] })
+            .map(|_| Change::zero(n, gga))
             .collect();
+        let mut slope_d = vec![0.0; n];
         for (mu, &a) in self.atom_of.iter().enumerate() {
             let pd = &phi_d[n * mu..][..n];
             for k in 0..3 {
-                let d = &values[n * (mu + nao * (1 + k))..][..n];
+                let d = column(mu, 1 + k);
                 for ((out, d), pd) in out[3 * a + k].rho.iter_mut().zip(d).zip(pd) {
                     *out -= 2.0 * d * pd;
+                }
+            }
+            for j in 0..if gga { 3 } else { 0 } {
+                // (∂_jφ D)_μ.
+                slope_d.fill(0.0);
+                for nu in 0..nao {
+                    let x = self.dm[nu + nao * mu];
+                    for (s, d) in slope_d.iter_mut().zip(column(nu, 1 + j)) {
+                        *s += x * d;
+                    }
+                }
+                for k in 0..3 {
+                    let (d, h) = (column(mu, 1 + k), column(mu, second(k, j)));
+                    for (p, out) in out[3 * a + k].grad.iter_mut().enumerate() {
+                        out[j] -= 2.0 * (h[p] * pd[p] + d[p] * slope_d[p]);
+                    }
                 }
             }
         }
         out
     }
 
-    /// The change of `w vrho` that `change` makes at fixed weights.
-    fn potential_change(&self, xc: &[(Xc, Xc2)], weights: &[f64], change: &Change) -> Vec<f64> {
-        (weights.iter().zip(xc).zip(&change.rho))
-            .map(|((w, (_, second)), d)| w * (second.v2rho2 * d))
-            .collect()
-    }
-
     /// `M^k`, column-major `nao × nao`, of a chunk's points, `wv` their
-    /// `w vrho`.
-    fn ao_change(&self, values: &[f64], k: usize, wv: &[f64]) -> Vec<f64> {
+    /// `w vrho` and `wu` their `w u` (empty for an LDA).
+    fn ao_change(&self, values: &[f64], k: usize, wv: &[f64], wu: &[[f64; 3]]) -> Vec<f64> {
         let (n, nao) = (wv.len(), self.ao.nao());
-        let block = n * nao;
+        let column = |mu: usize, c: usize| &values[n * (mu + nao * c)..][..n];
+        let gga = !wu.is_empty();
+        // u · ∇∂_kφ_μ.
+        let mut along = vec![0.0; if gga { n * nao } else { 0 }];
+        for (mu, along) in along.chunks_exact_mut(n).enumerate() {
+            for j in 0..3 {
+                for ((a, h), wu) in along.iter_mut().zip(column(mu, second(k, j))).zip(wu) {
+                    *a += wu[j] * h;
+                }
+            }
+        }
         let mut m = vec![0.0; nao * nao];
         let mut e = vec![0.0; n];
         for (nu, m) in m.chunks_exact_mut(nao).enumerate() {
-            for ((e, wv), phi) in e.iter_mut().zip(wv).zip(&values[n * nu..]) {
+            // w vrho φ_ν + w u · ∇φ_ν.
+            let phi = column(nu, 0);
+            for ((e, wv), phi) in e.iter_mut().zip(wv).zip(phi) {
                 *e = wv * phi;
             }
-            let moved = values[block * (1 + k)..][..block].chunks_exact(n);
-            for (m, d) in m.iter_mut().zip(moved) {
-                *m += d.iter().zip(&e).map(|(x, y)| x * y).sum::<f64>();
+            for j in 0..if gga { 3 } else { 0 } {
+                for ((e, d), wu) in e.iter_mut().zip(column(nu, 1 + j)).zip(wu) {
+                    *e += wu[j] * d;
+                }
+            }
+            let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
+            for (mu, m) in m.iter_mut().enumerate() {
+                *m = dot(column(mu, 1 + k), &e);
+                if gga {
+                    *m += dot(&along[n * mu..][..n], phi);
+                }
             }
         }
         m
