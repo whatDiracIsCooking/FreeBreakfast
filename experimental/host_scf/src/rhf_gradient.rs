@@ -165,55 +165,77 @@ impl System<'_> {
 
     /// The Coulomb term, from the fitting coefficients `c`.
     fn coulomb(&self, density: &[f64], c: &[f64]) -> Vec<f64> {
-        let (nao, naux) = (self.fit.nao(), self.fit.naux());
-        let packed = pair_weighted(nao, density);
-        let fitted = view(c, naux, packed.len()) * view(&packed, packed.len(), 1);
-        let fitted = to_vec(fitted.as_ref());
+        let (fitted, omega) = coulomb_weights(self.fit, density, c);
         let atoms = atoms_of(self.aux);
         let three = contract_product(self.basis, self.aux, &atoms, density, &fitted);
-        let column = view(&fitted, naux, 1);
-        let omega = to_vec((column * column.transpose() * -0.5).as_ref());
         two_electron_term(self.aux, None, &three.atoms, &omega)
     }
 
     /// The exchange term, `Γ` summed over `densities`.
     fn exchange(&self, densities: &[&[f64]], factor: f64, c: &[f64]) -> Vec<f64> {
-        let (nao, naux) = (self.fit.nao(), self.fit.naux());
-        let npairs = pair_count(nao);
-        // Γ_P over the packed pairs, one task per fitting function.
-        let columns: Vec<Vec<f64>> = (0..naux)
-            .into_par_iter()
-            .map(|p| {
-                let mut slice = vec![0.0; nao * nao];
-                for nu in 0..nao {
-                    for mu in nu..nao {
-                        let value = c[lower_index(mu, nu) * naux + p];
-                        slice[mu + nao * nu] = value;
-                        slice[nu + nao * mu] = value;
-                    }
-                }
-                let mut gamma = vec![0.0; npairs];
-                for d in densities {
-                    let dcd = pair_weighted(nao, &sandwich(d, &slice));
-                    for (g, x) in gamma.iter_mut().zip(&dcd) {
-                        *g -= 2.0 * factor * x;
-                    }
-                }
-                gamma
-            })
-            .collect();
-        let mut gamma = vec![0.0; npairs * naux];
-        for (k, row) in gamma.chunks_exact_mut(naux).enumerate() {
-            for (g, column) in row.iter_mut().zip(&columns) {
-                *g = column[k];
-            }
-        }
+        let (gamma, omega) = exchange_weights(self.fit, densities, factor, c);
         let atoms = atoms_of(self.aux);
         let three = contract_gamma(self.basis, self.aux, &atoms, &gamma);
-        let (g, c): (MatRef<'_, f64>, _) = (view(&gamma, naux, npairs), view(c, naux, npairs));
-        let omega = to_vec((g * c.transpose() * -0.5).as_ref());
         two_electron_term(self.aux, None, &three.atoms, &omega)
     }
+}
+
+/// The Coulomb energy's derivative by the integrals, from the fitting
+/// coefficients `c`: the fitted density `c_P`, whose product with `density`
+/// is `Γ`, and `Ω = −½ c cᵀ`, `naux × naux`.
+pub(crate) fn coulomb_weights(fit: &Fit, density: &[f64], c: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let naux = fit.naux();
+    let packed = pair_weighted(fit.nao(), density);
+    let fitted = view(c, naux, packed.len()) * view(&packed, packed.len(), 1);
+    let fitted = to_vec(fitted.as_ref());
+    let column = view(&fitted, naux, 1);
+    let omega = to_vec((column * column.transpose() * -0.5).as_ref());
+    (fitted, omega)
+}
+
+/// The exchange energy's, `−factor Σ_σ tr(D_σ K[D_σ])`: [`exchange_gamma`]
+/// of `c` and `Ω`, `naux × naux`.
+pub(crate) fn exchange_weights(
+    fit: &Fit,
+    densities: &[&[f64]],
+    factor: f64,
+    c: &[f64],
+) -> (Vec<f64>, Vec<f64>) {
+    let (naux, npairs) = (fit.naux(), pair_count(fit.nao()));
+    let gamma = exchange_gamma(fit, densities, factor, c);
+    let (g, c): (MatRef<'_, f64>, _) = (view(&gamma, naux, npairs), view(c, naux, npairs));
+    let omega = to_vec((g * c.transpose() * -0.5).as_ref());
+    (gamma, omega)
+}
+
+/// `−2 factor Σ_σ D_σ X_P D_σ` over the packed pairs, off-diagonal elements
+/// doubled, of each fitting function's symmetric slice of `x`, both in the
+/// tensor's layout: at the fitting coefficients the exchange's `Γ`.
+pub(crate) fn exchange_gamma(fit: &Fit, densities: &[&[f64]], factor: f64, x: &[f64]) -> Vec<f64> {
+    let (nao, naux) = (fit.nao(), fit.naux());
+    let npairs = pair_count(nao);
+    // Γ_P over the packed pairs, one task per fitting function.
+    let columns: Vec<Vec<f64>> = (0..naux)
+        .into_par_iter()
+        .map(|p| {
+            let slice = aux_slice(nao, naux, x, p);
+            let mut gamma = vec![0.0; npairs];
+            for d in densities {
+                let dxd = pair_weighted(nao, &sandwich(d, &slice));
+                for (g, v) in gamma.iter_mut().zip(&dxd) {
+                    *g -= 2.0 * factor * v;
+                }
+            }
+            gamma
+        })
+        .collect();
+    let mut gamma = vec![0.0; npairs * naux];
+    for (k, row) in gamma.chunks_exact_mut(naux).enumerate() {
+        for (g, column) in row.iter_mut().zip(&columns) {
+            *g = column[k];
+        }
+    }
+    gamma
 }
 
 fn nuclear_len(molecule: &Molecule) -> usize {
@@ -228,9 +250,23 @@ pub(crate) fn sandwich(d: &[f64], m: &[f64]) -> Vec<f64> {
     to_vec((d * view(m, n, n) * d).as_ref())
 }
 
+/// Fitting function `p`'s symmetric `nao × nao` slice of `x`, in the
+/// tensor's layout.
+pub(crate) fn aux_slice(nao: usize, naux: usize, x: &[f64], p: usize) -> Vec<f64> {
+    let mut slice = vec![0.0; nao * nao];
+    for nu in 0..nao {
+        for mu in nu..nao {
+            let value = x[lower_index(mu, nu) * naux + p];
+            slice[mu + nao * nu] = value;
+            slice[nu + nao * mu] = value;
+        }
+    }
+    slice
+}
+
 /// The packed lower triangle of the symmetric `m`, its off-diagonal
 /// elements doubled: `(μν)` and `(νμ)` are one pair.
-fn pair_weighted(n: usize, m: &[f64]) -> Vec<f64> {
+pub(crate) fn pair_weighted(n: usize, m: &[f64]) -> Vec<f64> {
     let mut packed = Vec::with_capacity(pair_count(n));
     for mu in 0..n {
         packed.extend((0..mu).map(|nu| m[mu + n * nu] + m[nu + n * mu]));
