@@ -54,7 +54,9 @@
 
 use std::f64::consts::LN_2;
 
-use super::{Xc, lda};
+use fb_core::error_handling::{Error, Result};
+
+use super::{Xc, Xc2, lda};
 
 // gga_x_b88.c, b88_values.
 const B88_BETA: f64 = 0.0042;
@@ -101,4 +103,16 @@ pub fn exchange(rho: f64, sigma: f64) -> Xc {
             vsigma: -B88_BETA * (2.0 * y + gb * (l - q)) / (2.0 * root * p * p),
         }
     }
+}
+
+/// [`exchange`] and its second partials.
+///
+/// # Errors
+///
+/// [`Unsupported`](fb_core::error_handling::ErrorKind::Unsupported) at every
+/// point: they are not written.
+pub fn exchange_d2(_rho: f64, _sigma: f64) -> Result<(Xc, Xc2)> {
+    Err(Error::unsupported(
+        "fb_grid::xc::b88: Becke 88 exchange's second partials (GGA_X_B88) are not written",
+    ))
 }

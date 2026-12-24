@@ -3,8 +3,13 @@
 //! `ρ` and `σ = |∇ρ|²` returns ([`Xc`](crate::xc::Xc)) the energy density `e = ρ ε_xc`
 //! (bohr⁻³ hartree), `vrho = ∂e/∂ρ` and `vsigma = ∂e/∂σ` (0 for an LDA).
 //!
+//! Its second partials ([`Xc2`](crate::xc::Xc2)) are `v2rho2 = ∂²e/∂ρ²`,
+//! `v2rhosigma = ∂²e/∂ρ∂σ` and `v2sigma2 = ∂²e/∂σ²` (the last two 0 for an
+//! LDA).
+//!
 //! [`Functional`](crate::xc::Functional) names each functional and each sum of them a calculation
-//! takes, and [`Functional::eval`](crate::xc::Functional::eval) is the one entry point; each functional's
+//! takes, and [`Functional::eval`](crate::xc::Functional::eval) is the one entry point, with
+//! [`Functional::eval2`](crate::xc::Functional::eval2) beside it for the second partials; each functional's
 //! formula and derivative is its module's doc ([`crate::xc::lda`],
 //! [`crate::xc::pbe`], [`crate::xc::b88`], [`crate::xc::lyp`]).
 //!
@@ -15,8 +20,10 @@
 //! **A density at or below 0 gives zeros.** A grid point may carry a zero
 //! or a tiny negative density (the density matrix's rounding, far from
 //! every nucleus), where `ρ^{1/3}` and `r_s` have no meaning; every
-//! functional returns `e = vrho = vsigma = 0` there. Above 0 no threshold
+//! functional returns `e = vrho = vsigma = 0` there, its second partials 0 too. Above 0 no threshold
 //! cuts, unlike libxc's `dens_threshold` (1e-15): a caller screens.
+
+use fb_core::error_handling::Result;
 
 /// Becke 88 exchange, over Slater.
 pub mod b88;
@@ -64,6 +71,52 @@ impl std::ops::Add for Xc {
             vsigma: self.vsigma + other.vsigma,
         }
     }
+}
+
+/// One point's second partials of a functional's energy density
+/// ([`Xc::e`]), libxc's `v2rho2`, `v2rhosigma` and `v2sigma2`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Xc2 {
+    /// `∂²e/∂ρ²`.
+    pub v2rho2: f64,
+    /// `∂²e/∂ρ∂σ`; 0 for an LDA.
+    pub v2rhosigma: f64,
+    /// `∂²e/∂σ²`; 0 for an LDA.
+    pub v2sigma2: f64,
+}
+
+impl std::ops::Mul<Xc2> for f64 {
+    type Output = Xc2;
+
+    fn mul(self, xc: Xc2) -> Xc2 {
+        Xc2 {
+            v2rho2: self * xc.v2rho2,
+            v2rhosigma: self * xc.v2rhosigma,
+            v2sigma2: self * xc.v2sigma2,
+        }
+    }
+}
+
+impl std::ops::Add for Xc2 {
+    type Output = Xc2;
+
+    fn add(self, other: Xc2) -> Xc2 {
+        Xc2 {
+            v2rho2: self.v2rho2 + other.v2rho2,
+            v2rhosigma: self.v2rhosigma + other.v2rhosigma,
+            v2sigma2: self.v2sigma2 + other.v2sigma2,
+        }
+    }
+}
+
+/// `Σ_i c_i part_i`, in the parts' order, of values with their second
+/// partials.
+fn weighted<const N: usize>(parts: [(f64, (Xc, Xc2)); N]) -> (Xc, Xc2) {
+    parts
+        .into_iter()
+        .fold(<(Xc, Xc2)>::default(), |(a, b), (c, (xc, xc2))| {
+            (a + c * xc, b + c * xc2)
+        })
 }
 
 /// A functional, or a sum of them, as a calculation names it.
@@ -117,6 +170,40 @@ impl Functional {
                     + 0.81 * lyp::correlation(rho, sigma)
             }
         }
+    }
+
+    /// [`Functional::eval`]'s value and the second partials, at the same
+    /// `rho` and `sigma`; zeros at `rho <= 0`.
+    ///
+    /// # Errors
+    ///
+    /// [`Unsupported`](fb_core::error_handling::ErrorKind::Unsupported),
+    /// naming the part, for a functional whose second partials are not
+    /// written: the GGAs, [`Functional::Pbe`] and [`Functional::B3lyp`].
+    pub fn eval2(self, rho: f64, sigma: f64) -> Result<(Xc, Xc2)> {
+        Ok(match self {
+            Functional::Slater => lda::slater_d2(rho),
+            Functional::Vwn5 => lda::vwn5_d2(rho),
+            Functional::Pw92 => lda::pw92_d2(rho),
+            Functional::SlaterVwn5 => {
+                weighted([(1.0, lda::slater_d2(rho)), (1.0, lda::vwn5_d2(rho))])
+            }
+            Functional::PbeX => pbe::exchange_d2(rho, sigma)?,
+            Functional::PbeC => pbe::correlation_d2(rho, sigma)?,
+            Functional::Pbe => weighted([
+                (1.0, pbe::exchange_d2(rho, sigma)?),
+                (1.0, pbe::correlation_d2(rho, sigma)?),
+            ]),
+            Functional::B88 => b88::exchange_d2(rho, sigma)?,
+            Functional::Lyp => lyp::correlation_d2(rho, sigma)?,
+            Functional::VwnRpa => lda::vwn_rpa_d2(rho),
+            Functional::B3lyp => weighted([
+                (0.08, lda::slater_d2(rho)),
+                (0.72, b88::exchange_d2(rho, sigma)?),
+                (0.19, lda::vwn_rpa_d2(rho)),
+                (0.81, lyp::correlation_d2(rho, sigma)?),
+            ]),
+        })
     }
 
     /// The fraction `x` of exact exchange the functional is used with, the

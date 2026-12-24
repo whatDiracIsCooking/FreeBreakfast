@@ -7,6 +7,7 @@
 use std::f64::consts::PI;
 use std::path::PathBuf;
 
+use fb_core::error_handling::ErrorKind;
 use fb_grid::xc::{Functional, Xc, lda};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
@@ -242,4 +243,18 @@ fn every_value_is_finite_at_every_positive_density() {
         }
     }
     println!("finite at {checked} (functional, rho, sigma) points");
+}
+
+/// The second partials are not written: `eval2` says so, naming the part.
+#[test]
+fn eval2_is_unsupported_by_name() {
+    for (functional, part) in [
+        (Functional::PbeX, "GGA_X_PBE"),
+        (Functional::PbeC, "GGA_C_PBE"),
+        (Functional::Pbe, "GGA_X_PBE"),
+    ] {
+        let error = functional.eval2(0.3, 0.2).expect_err("not written");
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{functional:?}");
+        assert!(error.to_string().contains(part), "{functional:?}: {error}");
+    }
 }
