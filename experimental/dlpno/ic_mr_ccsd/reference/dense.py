@@ -18,6 +18,7 @@ From the worktree root, every case or the named ones:
     OMP_NUM_THREADS=2 uv run --group tools --python 3.13 python \\
         experimental/dlpno/ic_mr_ccsd/reference/dense.py [--check] [name ...]
 
+`--first-order` makes that part of the committed files alone (#6322), in seconds.
 `--check` writes nothing. It holds `closed.py` to determinants, the energies
 of `h2o_sym` and `h2o_str` and the arrays of `random/` to a determinant run
 of the same equations and
@@ -248,6 +249,62 @@ def energies(name: str, state: dict, equations: Dense) -> dict:
     return out
 
 
+# --------------------------------------------------------------- the first order
+
+
+class FirstOrder(Dense):
+    """The equations at no amplitudes: of `Dense` only the metric is used."""
+
+    def __init__(self, state: dict):
+        contracted.Contracted.__init__(self, state, 0)
+
+    def residual(self, amps: dict, ci) -> dict:
+        return self.factored(ci, amps)
+
+
+def localized(name: str, state: dict, data: pathlib.Path = DATA) -> dict:
+    """`state` over the Foster-Boys orbitals of its core ones, `../../mp2`'s:
+    sweeps of 2 x 2 rotations until none is over 1e-12."""
+    header = common.load_json(f"{name}/reference.json", data)
+    tree, nc = common.mole(name, data), state["nc"]
+    c = tree.coefficients_from_tree(numpy.load(data / name / "c.npy"))
+    c = c[:, header["n_frozen"] :][:, :nc]
+    r = einsum("mi,xmn,nj->xij", c, tree.mol.intor("int1e_r"), c)
+    u, largest = numpy.eye(nc), 1.0
+    while largest > 1e-12:
+        largest = 0.0
+        for j in range(nc):
+            for i in range(j):
+                apart, between = 0.5 * (r[:, i, i] - r[:, j, j]), r[:, i, j]
+                sine, cosine = 2 * apart @ between, apart @ apart - between @ between
+                angle = 0.25 * numpy.arctan2(sine, cosine)
+                turn = numpy.eye(nc)
+                turn[i, i] = turn[j, j] = numpy.cos(angle)
+                turn[j, i] = numpy.sin(angle)
+                turn[i, j] = -turn[j, i]
+                r, u = turn.T @ r @ turn, u @ turn
+                largest = max(largest, abs(angle))
+    whole = numpy.eye(len(state["h"]))
+    whole[:nc, :nc] = u
+    b = whole.T @ state["b"] @ whole
+    return state | {
+        "h": whole.T @ state["h"] @ whole,
+        "b": b,
+        "g": numpy.tensordot(b, b, axes=(0, 0)),
+    }
+
+
+def first_order(name: str, state: dict) -> dict:
+    """The energy of t = -R/d in every class, hartree: R the orthogonal
+    residual at no amplitudes, d the solver's denominators, in LMOs."""
+    state = localized(name, state)
+    ci, equations = state["ci"], FirstOrder(state)
+    basis = equations.basis(ci, ETA)
+    r = basis.to_orthogonal(equations.residual({}, ci))
+    d = numpy.maximum(solve.denominators(state, equations, ci, basis), solve.FLOOR)
+    return {cls: -float(r[at] @ (r / d)[at]) for cls, at in basis.slices.items()}
+
+
 # ----------------------------------------------------------- the random point
 
 
@@ -278,6 +335,7 @@ def generate(name: str) -> tuple[dict, dict]:
     state = load(name)
     equations = Dense(state)
     out, arrays = energies(name, state, equations), {}
+    out["first_order"] = first_order(name, state)
     if name == RANDOM:
         arrays, out["random_energy"] = random_point(state, equations)
     return out, arrays
@@ -288,6 +346,12 @@ def write(name: str) -> None:
     common.write_json(f"{name}/dense.json", out, DATA)
     for key, a in arrays.items():
         common.save(f"{name}/random/{key}", a, DATA)
+
+
+def add_first_order(name: str) -> None:
+    out = common.load_json(f"{name}/dense.json", DATA)
+    out["first_order"] = first_order(name, load(name))
+    common.write_json(f"{name}/dense.json", out, DATA)
 
 
 # ------------------------------------------------------------------ the check
@@ -372,6 +436,8 @@ def compare(name: str, bars: Bars) -> None:
             pairs[f"{key} {part}"] = [x[key][part] for x in (made, want)]
         if made[key]["kept"] != want[key]["kept"]:
             bars.failed.append(f"{name}: {key} kept {made[key]['kept']}")
+    for cls, energy in made["first_order"].items():
+        pairs[f"first order, {cls}"] = [energy, want["first_order"][cls]]
     for key, (a, b) in pairs.items():
         bars(f"{name}: {key}", abs(a - b), BAR)
     if arrays:
@@ -414,6 +480,7 @@ def check(names) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--first-order", action="store_true")
     parser.add_argument("names", nargs="*")
     args = parser.parse_args()
     every = common.molecule_names(DATA)
@@ -423,7 +490,7 @@ def main() -> None:
         check(args.names or CHECKED)
         return
     for name in args.names or every:
-        write(name)
+        (add_first_order if args.first_order else write)(name)
 
 
 if __name__ == "__main__":

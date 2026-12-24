@@ -159,6 +159,17 @@ impl Casscf {
             orbitals,
         })
     }
+
+    /// F⁰'s block of the active orbitals, `n_active × n_active`: what
+    /// `Metric::basis` takes.
+    #[must_use]
+    pub fn active_fock(&self) -> Vec<f64> {
+        let nao = self.orbitals.nao();
+        let n = self.active.len() / nao;
+        let square = (nao, nao);
+        let half = matmul(&self.fock, square, false, &self.active, (nao, n), false);
+        matmul(&self.active, (nao, n), true, &half, (nao, n), false)
+    }
 }
 
 /// `(tu|vw)` of the `n` orbitals `c`, `[t, u, v, w]`: J of each `|vw)`.

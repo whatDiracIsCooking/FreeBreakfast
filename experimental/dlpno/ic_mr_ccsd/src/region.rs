@@ -21,6 +21,8 @@
 //! the region's orbitals are its LMOs, the active ones and the virtual ones,
 //! in this order. `notes/region.md` is the account.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use contracts::debug_requires;
@@ -50,12 +52,33 @@ const COLUMNS: usize = 64;
 /// What the regions of one molecule are cut from.
 #[derive(Clone, Debug)]
 pub struct Regions<'a> {
-    casscf: &'a Casscf,
+    pub(crate) casscf: &'a Casscf,
+    /// `DOI(μ̃, t)` of the PAOs and the active orbitals, `nao × n_active`.
+    pub(crate) doi_pao: Vec<f64>,
     /// The PAO, AO and fitting domains of each LMO and then of each active
     /// orbital. Its pair list is the diagonal.
     domains: Domains,
     integrals: Eri3,
+    held: Held,
     s_cut: f64,
+}
+
+/// AO integrals that are kept.
+#[derive(Clone, Debug, Default)]
+struct Held {
+    /// Sorted.
+    aos: Vec<usize>,
+    /// `(K|μν)` over `aos` by the shell of K, `aos × aos` a function.
+    blocks: BTreeMap<usize, Vec<f64>>,
+}
+
+/// What the integrals of some LMOs' region are summed over.
+struct Lists {
+    /// The members and the active orbitals, as rows of the maps.
+    occupied: Vec<usize>,
+    paos: Vec<usize>,
+    aos: Vec<usize>,
+    aux: Vec<usize>,
 }
 
 /// Some LMOs and the active orbitals as one dense problem. A matrix or a
@@ -108,7 +131,7 @@ impl<'a> Regions<'a> {
     ) -> Result<Regions<'a>> {
         let orbitals = &casscf.orbitals;
         let grid = doi::grid(molecule)?;
-        let doi_active = doi(
+        let doi_pao = doi(
             &orbitals.basis,
             &grid.points,
             &grid.weights,
@@ -125,7 +148,7 @@ impl<'a> Regions<'a> {
                 lmo: &[&orbitals.lmos.coefficients[..], &casscf.active].concat(),
                 pao: &orbitals.paos.coefficients,
                 overlap: &orbitals.reference.s,
-                doi: &[&orbitals.doi_pao[..], &doi_active].concat(),
+                doi: &[&orbitals.doi_pao[..], &doi_pao].concat(),
                 pair_list: &SparseMap::from_lists(n, &alone),
                 ao_atoms: &orbitals.ao_atoms,
                 aux_atoms: &orbitals.aux_atoms,
@@ -146,10 +169,55 @@ impl<'a> Regions<'a> {
         }
         Ok(Regions {
             casscf,
+            doi_pao,
             domains,
             integrals: Eri3::new(&orbitals.basis, &orbitals.aux),
+            held: Held::default(),
             s_cut: thresholds.s_cut,
         })
+    }
+
+    /// These, holding the AO integrals of `members`' region, `naos² naux`
+    /// numbers: the region of any part of them is then made from those, with
+    /// the same bits. For a caller that asks for many.
+    #[debug_requires(
+        members.iter().all(|&i| i < self.casscf.orbitals.n_lmo()),
+        "every member is an LMO"
+    )]
+    #[must_use]
+    pub fn holding(&self, members: &[usize]) -> Regions<'a> {
+        let orbitals = &self.casscf.orbitals;
+        let Lists { aos, aux, .. } = self.lists(members);
+        let (ao_shells, _) = shells_covering(&aos, &function_shells(&orbitals.basis));
+        let (aux_shells, _) = shells_covering(&aux, &function_shells(&orbitals.aux));
+        let blocks = aux_shells
+            .par_iter()
+            .map(|&k| (k, self.integrals.block(k, &ao_shells, &ao_shells)))
+            .collect();
+        Regions {
+            held: Held { aos, blocks },
+            ..self.clone()
+        }
+    }
+
+    fn lists(&self, members: &[usize]) -> Lists {
+        let maps = &self.domains;
+        let active = self.casscf.orbitals.n_lmo()..maps.lmo_pao.n_rows();
+        let occupied: Vec<usize> = members.iter().copied().chain(active).collect();
+        let paos = maps.lmo_pao.row_union(&occupied);
+        let mut aos = [
+            maps.lmo_ao.row_union(&occupied),
+            maps.pao_ao.row_union(&paos),
+        ]
+        .concat();
+        aos.sort_unstable();
+        aos.dedup();
+        Lists {
+            aux: maps.lmo_aux.row_union(&occupied),
+            occupied,
+            paos,
+            aos,
+        }
     }
 
     /// The region of the LMOs `members`, sorted; none is the active space
@@ -174,15 +242,14 @@ impl<'a> Regions<'a> {
     )]
     pub fn region(&self, members: &[usize]) -> Result<Region> {
         let orbitals = &self.casscf.orbitals;
-        let (nao, n_lmo) = (orbitals.nao(), orbitals.n_lmo());
-        let maps = &self.domains;
-        let occupied: Vec<usize> = members
-            .iter()
-            .copied()
-            .chain(n_lmo..maps.lmo_pao.n_rows())
-            .collect();
+        let nao = orbitals.nao();
+        let Lists {
+            occupied,
+            paos,
+            aos,
+            aux,
+        } = self.lists(members);
 
-        let paos = maps.lmo_pao.row_union(&occupied);
         let mut atoms: Vec<usize> = paos.iter().map(|&p| orbitals.paos.atoms[p]).collect();
         atoms.dedup();
         let domain = orbitals.paos.domain(&atoms, self.s_cut)?;
@@ -205,15 +272,6 @@ impl<'a> Regions<'a> {
             false,
         ));
         let n = coefficients.len() / nao;
-
-        let mut aos = [
-            maps.lmo_ao.row_union(&occupied),
-            maps.pao_ao.row_union(&paos),
-        ]
-        .concat();
-        aos.sort_unstable();
-        aos.dedup();
-        let aux = maps.lmo_aux.row_union(&occupied);
         let b = self.fitted(&coefficients, &aos, &aux)?;
 
         let half = matmul(
@@ -247,6 +305,29 @@ impl<'a> Regions<'a> {
         })
     }
 
+    /// `(K|μν)` of the functions K of aux shell `k` over `aos`, the functions
+    /// of `ao_shells`: from the integrals held if they have them.
+    fn block(&self, k: usize, aos: &[usize], ao_shells: &[usize]) -> Cow<'_, [f64]> {
+        let held = &self.held;
+        let kept = held.blocks.get(&k);
+        if let Some(block) = kept.filter(|_| held.aos == aos) {
+            return Cow::Borrowed(block);
+        }
+        let place = |mu| held.aos.binary_search(mu).ok();
+        let places: Option<Vec<usize>> = aos.iter().map(place).collect();
+        let (Some(block), Some(places)) = (kept, places) else {
+            return Cow::Owned(self.integrals.block(k, ao_shells, ao_shells));
+        };
+        let m = held.aos.len();
+        let mut out = Vec::with_capacity(aos.len().pow(2) * block.len() / m.pow(2));
+        for ao in block.chunks_exact(m * m) {
+            for nu in &places {
+                out.extend(places.iter().map(|mu| ao[mu + m * nu]));
+            }
+        }
+        Cow::Owned(out)
+    }
+
     /// `B` over the columns of `c`, each summed over `aos` alone, fitted in
     /// `aux`. Both lists are closed under atoms.
     fn fitted(&self, c: &[f64], aos: &[usize], aux: &[usize]) -> Result<Vec<f64>> {
@@ -266,7 +347,7 @@ impl<'a> Regions<'a> {
         let packed: Vec<Vec<f64>> = aux_shells
             .par_iter()
             .map(|&k| {
-                let block = self.integrals.block(k, &ao_shells, &ao_shells);
+                let block = self.block(k, aos, &ao_shells);
                 let mut out = Vec::new();
                 for ao in block.chunks_exact(m * m) {
                     let half = matmul(ao, (m, m), false, &rows, (m, n), false);

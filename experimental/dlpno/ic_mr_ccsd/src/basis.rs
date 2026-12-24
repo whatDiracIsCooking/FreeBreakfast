@@ -116,6 +116,39 @@ pub struct Key {
 }
 
 impl Key {
+    /// Where an array of a key stands in the class's whole one over `sizes`:
+    /// the key at the core orbitals `core`, each of `sizes.core`, over all
+    /// the virtual ones. `array[k] = whole[places[k]]`.
+    #[debug_requires(core.iter().all(|&i| i < sizes.core), "each is a core orbital")]
+    #[must_use]
+    pub fn places(class: Class, core: &[usize], sizes: Sizes) -> Vec<usize> {
+        let mut orders = vec![core.to_vec()];
+        if let &[i, j] = core
+            && i != j
+        {
+            orders.push(vec![j, i]);
+        }
+        let of = |core: Vec<usize>| {
+            let mut core = core.into_iter();
+            let (mut out, mut stride) = (vec![0], 1);
+            for axis in class.axes() {
+                let length = axis.map_or(2, |x| sizes.of(x));
+                let along = if axis == Some(Space::Core) {
+                    let i = core.next().expect("one LMO a core label");
+                    i..i + 1
+                } else {
+                    0..length
+                };
+                out = along
+                    .flat_map(|x| out.iter().map(move |low| low + x * stride))
+                    .collect();
+                stride *= length;
+            }
+            out
+        };
+        orders.into_iter().flat_map(of).collect()
+    }
+
     /// The operators of `family` at the LMOs `core`, over `virtuals` virtual
     /// orbitals, 0 for a family without a virtual label.
     #[debug_requires(eq!(core.len(), family.cores()), "one LMO a core label")]
@@ -610,6 +643,23 @@ impl Basis {
         self.parts(*key)
             .map(|(b, orbits)| b.numbers.len() * orbits.len())
             .sum()
+    }
+
+    /// The elements of a key's orthogonal vector added up by the class of
+    /// their function, one sum a class of the family.
+    #[debug_requires(eq!(x.len(), self.len(key)), "x is the key's orthogonal vector")]
+    #[must_use]
+    pub fn sums(&self, key: &Key, x: &[f64]) -> Vec<f64> {
+        let mut out = vec![0.0; key.family.classes().len()];
+        let mut rest = x.iter();
+        for (block, orbits) in self.parts(*key) {
+            for _ in orbits {
+                for (sum, (_, count)) in out.iter_mut().zip(&block.spectra) {
+                    *sum += rest.by_ref().take(*count).sum::<f64>();
+                }
+            }
+        }
+        out
     }
 
     /// The lengths of a key's arrays, one a class.
