@@ -20,7 +20,9 @@
 //!   each a re-solve (`qd::couplings::at`), so that `Couplings::from`'s
 //!   pattern (u, u), (u, w), (w, x) over directions of the caller's choice
 //!   gives the couplings along v that `qd_<point>_couplings` does not
-//!   hold.
+//!   hold; [`settled`] takes them at that set's step rule, the largest 2⁻ⁿ
+//!   from the set's own step down to [`LEAST`] at which every root is
+//!   matched, PC's dropped counts hold and the order's ladder settles.
 //! - **Eq. qd3** ([`eigenvalue`]): `fb_mcscf`'s
 //!   `nevpt2::cubic::eigenvalue::eigenvalue_third` over the caller's
 //!   directions as its coordinates, at the eigenvalues of H_eff at R₀;
@@ -42,12 +44,14 @@ use fb_mcscf::nevpt2::cubic::eigenvalue::{EigenvalueThird, eigenvalue_third};
 use super::super::super::water::{self, Multipliers};
 use super::super::multiplier::{Second, Term};
 use super::super::skeleton::Ladder;
-use super::couplings::{self, Geometry};
+use super::couplings::{self, Couplings, Geometry, Richardson};
 use super::point::{Point, Qd};
 use super::third::{self, Corners, Third};
 
 /// The index of E^corr\[W^P\] among `qd::third::TERMS`.
 const E_CORR: usize = 2;
+/// The couplings' least step's n, 2⁻ⁿ bohr: `qd_<point>_couplings`' own.
+pub const LEAST: i32 = 15;
 
 /// Term (i)'s L part: its six parts' ladders, E^corr's at its own step.
 pub struct TermI {
@@ -119,6 +123,18 @@ pub fn geometries(
     at_r0: &Geometry,
     seen: &mut HashMap<Vec<u64>, Geometry>,
 ) -> Vec<Geometry> {
+    held(p, (dirs, h), at_r0, seen).unwrap_or_else(|| {
+        panic!("a root is not R₀'s own or PC's dropped counts move at a corner of step {h}")
+    })
+}
+
+/// [`geometries`], `None` where it panics past `qd::couplings::at`.
+fn held(
+    p: &Point,
+    (dirs, h): (&[Vec<f64>; 3], f64),
+    at_r0: &Geometry,
+    seen: &mut HashMap<Vec<u64>, Geometry>,
+) -> Option<Vec<Geometry>> {
     let all = couplings::corners(dirs, h);
     let mut out = vec![at_r0.clone()];
     for r in &all[1..] {
@@ -129,15 +145,48 @@ pub fn geometries(
                 .clone(),
         );
     }
-    assert!(
-        out.iter().all(Geometry::matched),
-        "a root is not R₀'s own at a corner of step {h}"
-    );
-    assert!(
-        out.iter().all(|g| g.holds(p)),
-        "PC's dropped counts move at a corner of step {h}"
-    );
-    out
+    (out.iter().all(|g| g.matched() && g.holds(p))).then_some(out)
+}
+
+/// The couplings over `dirs` of order `power` (1, the firsts; 2, the
+/// seconds) at `qd`'s state and σ `sigma`, at the largest 2⁻ⁿ from `h`
+/// down to [`LEAST`] where they settle (the module's "The couplings"):
+/// the step and R(h) with its bar.
+///
+/// # Errors
+/// If no step settles, each step's refusal named.
+///
+/// # Panics
+/// `qd::couplings::at`'s.
+pub fn settled(
+    p: &Point,
+    qd: &Qd,
+    dirs: &[Vec<f64>; 3],
+    (h, power): (f64, i32),
+    sigma: &[f64],
+    (at_r0, seen): (&Geometry, &mut HashMap<Vec<u64>, Geometry>),
+) -> Result<(f64, Richardson), String> {
+    let mut why = Vec::new();
+    let mut h = h;
+    while h >= 2.0_f64.powi(-LEAST) {
+        match held(p, (dirs, h), at_r0, seen) {
+            None => why.push(format!(
+                "2^{}: a root unmatched or PC's counts moved",
+                h.log2()
+            )),
+            Some(gs) => {
+                let ms: Vec<Vec<f64>> = gs.iter().map(|g| g.projected(qd)).collect();
+                let c = Couplings::from(dirs, h, &ms, qd.state);
+                let d = if power == 1 { c.first } else { c.second };
+                match couplings::richardson(&d, (h, power), sigma) {
+                    Ok(r) => return Ok((h, r)),
+                    Err(e) => why.push(format!("2^{}: {e}", h.log2())),
+                }
+            }
+        }
+        h /= 2.0;
+    }
+    Err(why.join("; "))
 }
 
 /// Eq. qd3's terms over `n` coordinates for `qd`'s state P (the module's

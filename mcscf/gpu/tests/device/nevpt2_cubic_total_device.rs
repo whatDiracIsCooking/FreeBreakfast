@@ -37,10 +37,11 @@
 //! - **At the doublet** ([`DOUBLET_TOTAL`],
 //!   `nevpt2_cubic_doublet_total_device`): the same checks over the
 //!   `doublet_` files and `directional.json`'s `doublet_<sc|pc>`.
-//! - **At the unequal-weight QD point** (the report alone, [`REPORTS`]'
-//!   third): the `qd_unequal_` sets' arrays, each invisible one named with
-//!   its reason here ([`QD_UNEQUAL_INVISIBLE`]) and held to its own set's
-//!   recorded visibility, since `qd_unequal_total.json` names none.
+//! - **At the unequal- and equal-weight QD points** (the report alone,
+//!   [`REPORTS`]' third and fourth): the `qd_unequal_` and `qd_equal_`
+//!   sets' arrays, each invisible one named with its reason here
+//!   ([`QD_UNEQUAL_INVISIBLE`], [`QD_EQUAL_INVISIBLE`]) and held to its own
+//!   set's recorded visibility, since neither point's total names any.
 //!
 //! Slow: `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
@@ -126,7 +127,7 @@ pub(crate) const DOUBLET_TOTAL: Set = Set {
 
 /// The points the report covers: the water's, the doublet's and the
 /// unequal-weight QD point's.
-static REPORTS: [Report; 3] = [
+static REPORTS: [Report; 4] = [
     Report {
         total: "total",
         sets: &SETS,
@@ -147,6 +148,13 @@ static REPORTS: [Report; 3] = [
         arrays: &QD_UNEQUAL_ARRAYS,
         without_bars: &QD_UNEQUAL_WITHOUT_BARS,
         invisible: &QD_UNEQUAL_INVISIBLE,
+    },
+    Report {
+        total: "qd_equal_total",
+        sets: &QD_EQUAL_SETS,
+        arrays: &QD_EQUAL_ARRAYS,
+        without_bars: &QD_EQUAL_WITHOUT_BARS,
+        invisible: &QD_EQUAL_INVISIBLE,
     },
 ];
 
@@ -542,6 +550,180 @@ const QD_UNEQUAL_INVISIBLE: [Invisible; 4] = [
     Invisible {
         name: "qd_unequal_total_pc[0]",
         set: "qd_unequal_total",
+        at: "/pc/rows/0/visibility",
+        why: "E_P^abv's bar is the multiplier term's, the committed λ^d's bars through \
+              |R_ab g|; the record's rows name the term and eq. qd3's invisible",
+    },
+];
+
+/// The equal-weight QD point's sets.
+const QD_EQUAL_SETS: [&str; 11] = [
+    "qd_equal_point",
+    "qd_equal_zc",
+    "qd_equal_b",
+    "qd_equal_straight",
+    "qd_equal_responses",
+    "qd_equal_b_shares",
+    "qd_equal_multiplier",
+    "qd_equal_skeleton",
+    "qd_equal_third",
+    "qd_equal_couplings",
+    "qd_equal_total",
+];
+
+/// The equal-weight QD point's arrays with a bar, as [`QD_UNEQUAL_ARRAYS`],
+/// and each pair's ζ^A.
+const QD_EQUAL_ARRAYS: [(&str, &str, Layout); 16] = [
+    ("qd_equal_b", "qd_equal_b", Layout::Beside { parts: 1 }),
+    (
+        "qd_equal_b_shares",
+        "qd_equal_b_shares",
+        Layout::Beside { parts: 4 },
+    ),
+    ("qd_equal_zc", "qd_equal_zcx", Layout::Halves),
+    (
+        "qd_equal_responses",
+        "qd_equal_responses_zx",
+        Layout::Halves,
+    ),
+    (
+        "qd_equal_responses",
+        "qd_equal_responses_zcx_from_b",
+        Layout::Halves,
+    ),
+    (
+        "qd_equal_responses",
+        "qd_equal_responses_zetax",
+        Layout::Halves,
+    ),
+    (
+        "qd_equal_skeleton",
+        "qd_equal_skeleton_adjoint",
+        Layout::Fifths,
+    ),
+    (
+        "qd_equal_skeleton",
+        "qd_equal_skeleton_relaxed",
+        Layout::Fifths,
+    ),
+    (
+        "qd_equal_skeleton",
+        "qd_equal_skeleton_relaxed_moved",
+        Layout::Fifths,
+    ),
+    (
+        "qd_equal_skeleton",
+        "qd_equal_skeleton_root",
+        Layout::Fifths,
+    ),
+    (
+        "qd_equal_skeleton",
+        "qd_equal_skeleton_root_moved",
+        Layout::Fifths,
+    ),
+    (
+        "qd_equal_straight",
+        "qd_equal_straight",
+        Layout::Rows {
+            width: 6,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "qd_equal_multiplier",
+        "qd_equal_multiplier",
+        Layout::Rows {
+            width: 11,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    (
+        "qd_equal_third",
+        "qd_equal_third",
+        Layout::Rows {
+            width: 6,
+            at: 0,
+            terms: 7,
+        },
+    ),
+    (
+        "qd_equal_total",
+        "qd_equal_total",
+        Layout::Rows {
+            width: 10,
+            at: 0,
+            terms: 1,
+        },
+    ),
+    ("qd_equal_total", "qd_equal_total_couplings", Layout::Halves),
+];
+
+/// The equal-weight QD point's arrays with no bar of their own, as
+/// [`WITHOUT_BARS`].
+const QD_EQUAL_WITHOUT_BARS: [(&str, &str); 4] = [
+    (
+        "qd_equal_point_fd.npy",
+        "a five-point difference of the inputs, t_A's check, no bar",
+    ),
+    (
+        "qd_equal_zc_ladder_",
+        "zcx's ladder and rounding, the bar zcx's own",
+    ),
+    (
+        "qd_equal_couplings_first_",
+        "the first differences' ladder, each rung's; the bar the record's σ through the \
+         Richardson step, which the total's couplings carry",
+    ),
+    (
+        "qd_equal_couplings_second_",
+        "the second differences' ladder, each rung's; the bar the record's σ through the \
+         Richardson step, which the total's couplings carry",
+    ),
+];
+
+/// The equal-weight QD point's arrays within ten bars, as
+/// [`QD_UNEQUAL_INVISIBLE`].
+const QD_EQUAL_INVISIBLE: [Invisible; 6] = [
+    Invisible {
+        name: "qd_equal_third_sc[0]",
+        set: "qd_equal_third",
+        at: "/visibility/sc/7/over_error",
+        why: "L whole at E^corr's SC step, 2⁻¹³ under the least SC width, where E_ρ's \
+              rounding over h³ is its bar; its six terms, each at its own step, are visible",
+    },
+    Invisible {
+        name: "qd_equal_third_pc[0]",
+        set: "qd_equal_third",
+        at: "/visibility/pc/7/over_error",
+        why: "L whole at E^corr's PC step, 2⁻¹¹, where E_ρ's rounding over h³ is its bar; \
+              its six terms, each at its own step, are visible",
+    },
+    Invisible {
+        name: "qd_equal_multiplier_sc[0]",
+        set: "qd_equal_multiplier",
+        at: "/sc/visibility/2/0",
+        why: "the committed λ^d's bars through |R_ab g| dominate the term's; over the \
+              difference's own bar, the record's next visibility, it is visible",
+    },
+    Invisible {
+        name: "qd_equal_multiplier_pc[0]",
+        set: "qd_equal_multiplier",
+        at: "/pc/visibility/2/0",
+        why: "the committed λ^d's bars through |R_ab g| dominate the term's; over the \
+              difference's own bar, the record's next visibility, it is visible",
+    },
+    Invisible {
+        name: "qd_equal_total_sc[0]",
+        set: "qd_equal_total",
+        at: "/sc/rows/0/visibility",
+        why: "E_P^abv's bar is the multiplier term's, the committed λ^d's bars through \
+              |R_ab g|; the record's rows name the term and eq. qd3's invisible",
+    },
+    Invisible {
+        name: "qd_equal_total_pc[0]",
+        set: "qd_equal_total",
         at: "/pc/rows/0/visibility",
         why: "E_P^abv's bar is the multiplier term's, the committed λ^d's bars through \
               |R_ab g|; the record's rows name the term and eq. qd3's invisible",
