@@ -382,7 +382,7 @@ impl<const N: usize> Buffers<N> {
 
 /// A chunk's partition weights: what their derivative along any direction
 /// takes.
-struct Weights<'a> {
+pub(crate) struct Weights<'a> {
     grid: &'a MolecularGrid,
     riding: &'a [Riding],
     volumes: &'a [f64],
@@ -392,7 +392,11 @@ struct Weights<'a> {
 }
 
 impl<'a> Weights<'a> {
-    fn new(grid: &'a MolecularGrid, riding: &'a [Riding], volumes: &'a [f64]) -> Result<Self> {
+    pub(crate) fn new(
+        grid: &'a MolecularGrid,
+        riding: &'a [Riding],
+        volumes: &'a [f64],
+    ) -> Result<Self> {
         let (charges, nuclei, scheme) = (&grid.charges, &grid.nuclei, grid.scheme);
         let lists = Neighbours::new(charges, nuclei, scheme, riding)?;
         let d1 = weight_d1_local(charges, nuclei, scheme, riding, &lists)?;
@@ -406,7 +410,7 @@ impl<'a> Weights<'a> {
     }
 
     /// `v W[b]` at each point.
-    fn along(&self, b: &[f64]) -> Vec<f64> {
+    pub(crate) fn along(&self, b: &[f64]) -> Vec<f64> {
         let offsets = self.lists.offsets();
         (0..self.volumes.len())
             .map(|p| {

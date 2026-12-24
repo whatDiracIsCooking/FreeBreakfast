@@ -4,15 +4,16 @@
 //! partition schemes, the grid and the AOs rebuilt at every displaced
 //! geometry and the matrices' elements unchanged: `gradient` against the
 //! central difference of `⟨X, KsKernel::apply(Y)⟩` along seeded directions, its
-//! translation invariance and its symmetry in X and Y; and the result
-//! independent of the thread count.
+//! translation invariance and its symmetry in X and Y; `derivative` against
+//! that of the matrix `KsKernel::apply(X)`; and the results independent of the
+//! thread count.
 
 use fb_basis::BasisSet;
 use fb_grid::ao::Ao;
 use fb_grid::becke::Scheme;
 use fb_grid::ks::order;
 use fb_grid::ks_density;
-use fb_grid::ks_kernel::{KsKernel, gradient};
+use fb_grid::ks_kernel::{KsKernel, derivative, gradient};
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::xc::Functional;
 use rand::{RngExt, SeedableRng};
@@ -29,7 +30,7 @@ mod kernel_sizes;
 use clear_grid::{clear_grid, grid_along};
 use common::{five_point, system};
 use fixed_density::{basis, density_matrix, symmetric};
-use kernel_sizes::{Sizes, terms};
+use kernel_sizes::{Sizes, slope, terms};
 
 const LEVEL: usize = 1;
 
@@ -194,6 +195,72 @@ fn form_check(functional: Functional, seed: u64, natm: usize) {
     }
 }
 
+/// The rounding of the largest element of `f[X]` ([`matrix_check`]).
+fn matrix_rounding(functional: Functional, grid: &MolecularGrid, case: &Case) -> f64 {
+    let ao = Ao::new(&case.basis);
+    let (n, nao, order) = (grid.points.len(), ao.nao(), order(functional));
+    let phi = ao.eval(&grid.points, order);
+    let mut phi_d = vec![0.0; n * nao];
+    let density = ks_density::chunk(&phi, n, nao, order, &case.dm, &mut phi_d);
+    let [d, x] = [&case.dm, &case.x].map(|m| terms(&phi, n, nao, m));
+    let nested = (2.0 * nao as f64).sqrt();
+    let mut diagonal = vec![0.0; nao];
+    for p in 0..n {
+        let sigma = density.sigma.get(p).copied().unwrap_or(0.0);
+        let sizes = Sizes::new(functional, density.rho[p], sigma);
+        let (own, carried) = (sizes.change(x[p]), sizes.change2(d[p], x[p]));
+        let [v, u] = [0, 1].map(|i| ((n as f64).sqrt() + nested) * own[i] + nested * carried[i]);
+        for (mu, out) in diagonal.iter_mut().enumerate() {
+            let square = phi[p + n * mu].powi(2);
+            let slope = slope(&phi, n, nao, p, mu);
+            *out += grid.weights[p] * (v * square + u * (square + slope * slope));
+        }
+    }
+    f64::EPSILON * largest(diagonal)
+}
+
+/// Check (a) of `derivative` for `functional` on one system under each scheme,
+/// along one seeded unit direction, every element.
+///
+/// **The step and the bar** are [`form_check`]'s, for a matrix: at h = 2e-3
+/// `bar = max |D(2h) − D(h)| + 3 δf / h`, the largest over the elements, and δf the
+/// rounding of the largest element of `f[X]`: `sqrt(n) ε` of its terms'
+/// magnitudes over the points, and `sqrt(2 nao) ε` of them for ρ_X's two nested
+/// sums and of what the third partials make of D's ([`matrix_rounding`]). By
+/// `2 |φ_μ φ_ν| <= φ_μ² + φ_ν²` the largest element is within the largest
+/// diagonal one.
+fn matrix_check(functional: Functional, seed: u64, natm: usize) {
+    let mut rng = XorShiftRng::seed_from_u64(65460 + seed);
+    let case = case(seed, natm);
+    for scheme in SCHEMES {
+        let (grid, keep) = clear_grid(scheme, &case.z, &case.nuclei, LEVEL, 4.0 * H);
+        let a = direction(&mut rng, 3 * natm);
+        let got = derivative(&grid, &case.basis, &case.dm, functional, &case.x, &a)
+            .expect("the derivative");
+        let f = case.along(scheme, functional, &keep, &a, |kernel| {
+            kernel.apply(&case.x)
+        });
+        let fd: Vec<[f64; 2]> = (0..got.len())
+            .map(|i| differences([0, 1, 2, 3, 4, 5].map(|s| f[s][i])))
+            .collect();
+        let truncation = largest(fd.iter().map(|[fd, fd2]| fd2 - fd));
+        let rounding = 3.0 * matrix_rounding(functional, &grid, &case) / H;
+        let (bar, error) = (
+            truncation + rounding,
+            largest(got.iter().zip(&fd).map(|(g, [fd, _])| g - fd)),
+        );
+        println!(
+            "{functional:?}, {scheme:?}, seed {seed}: max |f[X][a]| = {:.2e}, off {error:.1e}, bar \
+             {bar:.1e} (truncation {truncation:.1e})",
+            largest(got.iter().copied())
+        );
+        assert!(
+            error <= bar,
+            "{functional:?}, {scheme:?}, seed {seed}: {error:e} over {bar:e}"
+        );
+    }
+}
+
 /// One test per system.
 macro_rules! systems {
     ($($name:ident: $check:ident($functional:expr, $seed:expr, $natm:expr);)*) => {
@@ -207,25 +274,37 @@ systems! {
     pbe_gradient_matches_central_difference_52900: form_check(PBE, 52900, 3);
     pbe_gradient_matches_central_difference_52902: form_check(PBE, 52902, 4);
     b3lyp_gradient_matches_central_difference_52900: form_check(Functional::B3lyp, 52900, 3);
+    lda_derivative_matches_central_difference_52900: matrix_check(LDA, 52900, 3);
+    lda_derivative_matches_central_difference_52902: matrix_check(LDA, 52902, 4);
+}
+
+#[test]
+fn derivative_refuses_a_gga() {
+    let case = case(52900, 3);
+    let grid = MolecularGrid::new(&case.z, &case.nuclei, LEVEL, Scheme::Ssf).expect("H, C, O");
+    let refused = derivative(&grid, &case.basis, &case.dm, PBE, &case.x, &[0.0; 9]);
+    let text = refused.expect_err("a GGA").to_string();
+    assert!(text.contains("not Pbe"), "{text}");
 }
 
 /// One thread and the caller's pool give the same bits.
-fn thread_check(functional: Functional) {
-    let case = case(52900, 3);
-    let grid = MolecularGrid::new(&case.z, &case.nuclei, LEVEL, Scheme::Ssf).expect("H, C, O");
-    let run = || {
-        gradient(&grid, &case.basis, &case.dm, functional, &case.x, &case.y).expect("the gradient")
-    };
+fn thread_check(run: impl Fn() -> Vec<f64> + Sync) {
     let single = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build()
         .expect("a pool")
-        .install(run);
-    assert_eq!(run(), single, "{functional:?}");
+        .install(&run);
+    assert!(run() == single, "the bits differ");
 }
 
 #[test]
-fn the_result_does_not_depend_on_the_thread_count() {
-    thread_check(LDA);
-    thread_check(PBE);
+fn the_results_do_not_depend_on_the_thread_count() {
+    let case = case(52900, 3);
+    let grid = MolecularGrid::new(&case.z, &case.nuclei, LEVEL, Scheme::Ssf).expect("H, C, O");
+    let a = direction(&mut XorShiftRng::seed_from_u64(65463), 9);
+    let (set, dm, x) = (&case.basis, &case.dm, &case.x);
+    for functional in [LDA, PBE] {
+        thread_check(|| gradient(&grid, set, dm, functional, x, &case.y).expect("the gradient"));
+    }
+    thread_check(|| derivative(&grid, set, dm, LDA, x, &a).expect("the derivative"));
 }
