@@ -388,7 +388,7 @@ and nothing beside them.
 | `fock_derivative` | The nuclear derivative of the solvent's Fock term at a fixed density | #5918 |
 | | 8.7e-12 of the difference, 4.9e-14 of PySCF | |
 | `uhf` | The solvated unrestricted Hartree-Fock | #5919 |
-| | not built: #5919 | |
+| | 6.3e-13 Eh of PySCF on two open shells, `⟨S²⟩` 4.5e-10; the singlet 1.3e-12 Eh of `scf` | |
 | `uhf_gradient` | The total gradient of the solvated UHF | #5920 |
 | | not built: #5920 | |
 | `smd` | SMD's radii and solvent table, and its electrostatics as IEF-PCM on them | #5921 |
@@ -1299,7 +1299,47 @@ difference:
 
 ### `uhf`
 
-Not built: #5919.
+`solvated_uhf(molecule, &basis, &aux, core, &pcm, &rhf::Options) ->
+Result<SolvatedUhf>`: `Pcm::term` as the hook of host_scf's `uhf`, which
+calls it with the total density and adds its matrix to both spins.
+`SolvatedUhf` is the `Uhf`, `G` and the charges.
+
+`tests/uhf.rs`, 8 s in debug, on host_scf's two open shells (triplet
+methylene, the OH radical), every method and solvent, against
+`reference/uhf.py` (83 s, PySCF's `UHF` with `density_fit` and `PCM`):
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the total energy | 1e-8 Eh | 6.3e-13 |
+| `G` | 1e-8 Eh | 8.7e-12 |
+| `⟨S²⟩` | 1e-6 | 4.5e-10 |
+| the dipole moment | 1e-6 a.u. | 7.1e-10 |
+| the three closed shells at a singlet against `solvated_rhf`, the energy; `G` | 1e-9 Eh | 1.3e-12; 6.7e-11 |
+
+In water / toluene, ΔE the change from the vacuum UHF:
+
+| Molecule | Method | ΔE, mEh | G, mEh | `⟨S²⟩` | μ, a.u. | builds |
+|----------|--------|---------|--------|--------|---------|--------|
+| methylene | vacuum | | | 2.015783 | 0.2167 | 16 |
+| | C-PCM | −1.545 / −0.874 | −1.679 / −0.917 | 2.015599 / 2.015679 | 0.2524 / 0.2365 | 15 / 15 |
+| | IEF-PCM | −1.534 / −0.721 | −1.667 / −0.750 | 2.015600 / 2.015698 | 0.2522 / 0.2332 | 15 / 15 |
+| | SS(V)PE | −1.526 / −0.718 | −1.657 / −0.747 | 2.015601 / 2.015699 | 0.2519 / 0.2331 | 15 / 15 |
+| hydroxyl | vacuum | | | 0.754599 | 0.7096 | 15 |
+| | C-PCM | −7.028 / −3.938 | −7.808 / −4.186 | 0.754476 / 0.754528 | 0.8009 / 0.7613 | 105 / 100 |
+| | IEF-PCM | −6.985 / −3.307 | −7.757 / −3.484 | 0.754476 / 0.754538 | 0.8004 / 0.7533 | 97 / 63 |
+| | SS(V)PE | −6.943 / −3.293 | −7.705 / −3.469 | 0.754477 / 0.754538 | 0.7998 / 0.7532 | 50 / 67 |
+
+**The OH radical's hole.** In vacuum it turns about the bond at no cost. In
+the cavity the Lebedev points alone hold it: the smallest eigenvalue of the
+orbital Hessian is 0.8e-6 to 4.0e-6 hartree (`curvature` in the goldens;
+methylene's is 0.29), and turning the density once around changes the energy
+by 4e-7 to 4.6e-6 hartree. So the DIIS takes 50 to 105 builds from the SAD
+start, past host_scf's default limit of 100 for C-PCM in water: the tests
+allow 300, and a longer history is worse (20 pairs do not reach 1e-10 in 1000
+builds for three of the six cases). PySCF's DIIS stalls at a gradient near 1e-7
+and its iterative second-order solver no lower, so `uhf.py` finishes each
+run by Newton steps with the whole Hessian; every golden is a minimum. The
+port will meet the same on any atom or linear molecule with an open π shell.
 
 ### `uhf_gradient`
 
