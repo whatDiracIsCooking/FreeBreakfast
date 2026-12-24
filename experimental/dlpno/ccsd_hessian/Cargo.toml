@@ -1,0 +1,66 @@
+[package]
+name = "fb-dlpno-ccsd-hessian"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Analytic nuclear Hessian of the closed-shell DLPNO-CCSD correlation energy on the host, checked against finite differences of its gradient: the DLPNO-CCSD Hessian milestone's crate"
+
+[lib]
+name = "fb_dlpno_ccsd_hessian"
+path = "src/lib.rs"
+
+# The whole milestone's dependency set, fixed here (#6573) so that no later
+# module touches this file or Cargo.lock. A binary under src/bin/ is found
+# by cargo and needs no entry.
+[dependencies]
+# Each module's preconditions, written with fb-core's value checks.
+contracts = "0.6.11"
+# The energy: the pair classes, the spaces and blocks, the dressing, the
+# residual's terms and the solver, whose tangents this crate takes, and
+# `fb_dlpno_ccsd::linalg`.
+fb-dlpno-ccsd = { path = "../ccsd" }
+# The frozen energy and its reverse pass, which this crate differentiates.
+fb-dlpno-ccsd-gradient = { path = "../ccsd_gradient" }
+# The shared machinery forwards: the maps, the LMOs, the PAOs, the local
+# fit, the PNOs, the molecules, the thresholds and DIIS.
+fb-dlpno-mp2 = { path = "../mp2" }
+# That machinery's reverse pass, and the `Integrals` and `FrozenAdjoint` the
+# orbital stage and the geometry share.
+fb-dlpno-mp2-gradient = { path = "../mp2_gradient" }
+# Both passes to first order wherever MP2 and CCSD share a stage: the
+# geometry, the SCF, the localization, the PAOs, the domains and the PNOs.
+fb-dlpno-mp2-hessian = { path = "../mp2_hessian" }
+# The coupled-perturbed solver, the packed AO pairs and the DF-RHF Hessian
+# the frequencies add (`rhf_hessian`).
+fb-host-scf = { path = "../../host_scf" }
+# The tree's device-free crates: the molecule and its shells, the errors,
+# value checks and packed indices, the host S, T, V, dipoles and metric with
+# their derivatives, and the .npy reader. None links wwr or a kernel library.
+fb-basis = { path = "../../../basis" }
+fb-core = { path = "../../../core/host" }
+fb-integrals-host = { path = "../../../integrals/host" }
+fb-io = { path = "../../../io" }
+# A decomposition or a solve the two linalg modules do not wrap; no default
+# features, as ../mp2 takes it.
+faer = { version = "0.24", default-features = false, features = ["std"] }
+# Every module's parallel loops (pairs, LMOs, aux shells), on the caller's
+# pool.
+rayon = "1.12"
+# goldens: the canonical Hessian's, each float read back to the bit Python
+# wrote.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Seeded random inputs and directions, in the tests and the library.
+rand = { version = "0.10", default-features = false }
+rand_xorshift = "0.5"
+
+[dev-dependencies]
+# A property test's runner, as in ../mp2_hessian.
+proptest = "1"
+
+# The end-to-end cases run whole gradients and finite differences of them.
+[profile.test]
+opt-level = 3
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../../vendor/contracts" }
