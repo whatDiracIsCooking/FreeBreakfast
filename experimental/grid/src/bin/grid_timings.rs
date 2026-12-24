@@ -58,9 +58,17 @@
 //! the share of its AO values `|φ| < 1e-15` and `< 1e-10` (over the points
 //! `lda,vwn`'s E_xc is timed on), what screening could skip.
 //!
-//! `cargo run --release --bin grid_timings [limit] [all|weights|ks]`: the
-//! limit in seconds, and the part to run (default all): the weights' and
-//! model functional's tables, or the real functional's.
+//! **The density screen's error** ([`SCREENS`], the `screen` part), no
+//! timing: on each level-1 molecule and at each τ, against τ = 0 on the
+//! same points, the lists' mean and largest length
+//! ([`Neighbours::screened`]), the largest change of a point's partition
+//! weight `w_P`, and the changes in `N = Σ_g w_g ρ_g` and in `lda,vwn`'s
+//! `E_xc` ([`MolecularGrid::screened`]) at the real functional's D.
+//!
+//! `cargo run --release --bin grid_timings [limit] [all|weights|ks|screen]`:
+//! the limit in seconds, and the part to run (default all, which leaves
+//! `screen` out): the weights' and model functional's tables, the real
+//! functional's, or the screen's.
 
 mod lattice;
 
@@ -113,6 +121,8 @@ const FUNCTIONALS: [(Functional, &str); 2] = [
     (Functional::SlaterVwn5, "lda,vwn"),
     (Functional::Pbe, "pbe,pbe"),
 ];
+/// The density screen's thresholds τ, beside 0.
+const SCREENS: [f64; 4] = [1e-6, 1e-5, 1e-4, 1e-3];
 /// The real functional's calls, in the tables' order.
 const KS_CALLS: [&str; 2] = [
     "E_xc and V_xc, `ks::vxc`",
@@ -621,8 +631,55 @@ fn weights(threads: usize, limit: f64) -> Result<()> {
     Ok(())
 }
 
-/// The tables of `part` (`"all"`, `"weights"` or `"ks"`) under `limit`.
+/// The density screen's error on the level-1 molecules (module doc), a row
+/// a molecule and τ.
+fn screens() -> Result<()> {
+    println!("| atoms | τ | mean list | n_max | max abs Δw | ΔN | ΔN / N | ΔE_xc (Eh) |");
+    println!("|---:|---:|---:|---:|---:|---:|---:|---:|");
+    for shape in KS_CASES {
+        let (case, _) = Case::new(shape, 1, 1)?;
+        let (z, nuclei) = (&case.z, &case.nuclei);
+        let basis = cc_pvdz(z, nuclei)?;
+        let ao = Ao::new(&basis);
+        let dm = density_matrix(ao.nao());
+        let rho = ks_density::density(&ao, &dm, &case.grid.points, 0).rho;
+        let energy: Vec<f64> = rho
+            .iter()
+            .map(|&rho| Functional::SlaterVwn5.eval(rho, 0.0).e)
+            .collect();
+        let sum = |w: &[f64], f: &[f64]| w.iter().zip(f).map(|(w, f)| w * f).sum::<f64>();
+        let exact = &case.grid.weights;
+        let electrons = sum(exact, &rho);
+        for tau in [0.0].into_iter().chain(SCREENS) {
+            let grid = MolecularGrid::screened(z, nuclei, 1, Scheme::Ssf, tau)?;
+            let lists = Neighbours::screened(z, nuclei, Scheme::Ssf, &case.riding, tau)?;
+            let change: Vec<f64> = grid.weights.iter().zip(exact).map(|(a, b)| a - b).collect();
+            let volumes = (0..z.len()).flat_map(|p| &grid.stamp(p).weights);
+            let largest = change
+                .iter()
+                .zip(volumes)
+                .fold(0.0f64, |m, (d, v)| m.max((d / v).abs()));
+            let dn = sum(&change, &rho);
+            println!(
+                "| {} | {tau:.0e} | {:.2} | {} | {largest:.1e} | {dn:.1e} | {:.1e} | {:.1e} |",
+                z.len(),
+                lists.offsets()[lists.points()] as f64 / lists.points() as f64,
+                lists.n_max(),
+                dn / electrons,
+                // An empty change sums to −0.
+                sum(&change, &energy) + 0.0
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The tables of `part` (`"all"`, `"weights"`, `"ks"` or `"screen"`) under
+/// `limit`.
 fn run(limit: f64, part: &str) -> Result<()> {
+    if part == "screen" {
+        return screens();
+    }
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     println!("Under SSF; a call estimated past {limit} s on 1 thread runs on strided points.");
     println!();
@@ -642,7 +699,7 @@ fn run(limit: f64, part: &str) -> Result<()> {
 fn main() -> ExitCode {
     let (mut limit, mut part) = (LIMIT, "all".to_string());
     for arg in std::env::args().skip(1) {
-        if ["all", "weights", "ks"].contains(&arg.as_str()) {
+        if ["all", "weights", "ks", "screen"].contains(&arg.as_str()) {
             part = arg;
             continue;
         }
@@ -653,7 +710,9 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             Err(e) => {
-                eprintln!("grid_timings: {arg:?} is no part (all, weights, ks) and no limit: {e}");
+                eprintln!(
+                    "grid_timings: {arg:?} is no part (all, weights, ks, screen) and no limit: {e}"
+                );
                 return ExitCode::FAILURE;
             }
         }

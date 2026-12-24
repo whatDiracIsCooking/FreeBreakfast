@@ -763,7 +763,42 @@ parent on the 36-atom lattice keeps four nuclei, all within 2.8 bohr
 (the smallest `P/ΣP` 6.2e-7), and lists all 36. Even τ ≈ 1e-6 would
 leave such lists whole. `tests/neighbours.rs`'s
 `lists_are_bounded_by_the_density` stays ignored, its reason citing the
-decision.
+table below.
+
+The screen is an option, off by default: `MolecularGrid::screened` and
+`Neighbours::screened` at a τ, everything else exact. Its error against
+τ = 0 on the level-1 lattices, `lda,vwn` in cc-pVDZ at a seeded random D
+(`cargo run --release --bin grid_timings screen`, one run; `Δw` is the
+change of a point's partition weight, in [0, 1]):
+
+| atoms | τ | mean list | n_max | max abs Δw | ΔN | ΔN / N | ΔE_xc (Eh) |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 24 | 0 | 12.56 | 24 | 0 | 0 | 0 | 0 |
+| 24 | 1e-6 | 11.27 | 24 | 2.1e-6 | -2.8e-7 | -3.9e-9 | 1.1e-7 |
+| 24 | 1e-5 | 10.79 | 24 | 2.0e-5 | 4.7e-6 | 6.7e-8 | -1.7e-6 |
+| 24 | 1e-4 | 10.08 | 24 | 2.2e-4 | 7.5e-6 | 1.1e-7 | -7.3e-7 |
+| 24 | 1e-3 | 9.14 | 24 | 2.5e-3 | 3.4e-5 | 4.8e-7 | -3.4e-5 |
+| 48 | 0 | 23.40 | 48 | 0 | 0 | 0 | 0 |
+| 48 | 1e-6 | 19.35 | 48 | 2.0e-6 | 5.0e-7 | 3.5e-9 | -3.0e-7 |
+| 48 | 1e-5 | 18.08 | 48 | 2.9e-5 | 1.3e-5 | 8.8e-8 | -5.1e-6 |
+| 48 | 1e-4 | 16.42 | 48 | 2.5e-4 | -3.7e-5 | -2.6e-7 | 1.0e-5 |
+| 48 | 1e-3 | 14.31 | 48 | 3.3e-3 | 9.5e-5 | 6.7e-7 | -1.1e-4 |
+| 96 | 0 | 41.11 | 96 | 0 | 0 | 0 | 0 |
+| 96 | 1e-6 | 30.05 | 96 | 2.5e-6 | 6.9e-7 | 2.5e-9 | -4.0e-7 |
+| 96 | 1e-5 | 27.37 | 96 | 2.8e-5 | -5.5e-6 | -2.0e-8 | 2.8e-6 |
+| 96 | 1e-4 | 24.14 | 96 | 2.4e-4 | -1.2e-4 | -4.5e-7 | 5.7e-5 |
+| 96 | 1e-3 | 20.33 | 96 | 2.8e-3 | 1.1e-3 | 3.9e-6 | -5.2e-4 |
+| 144 | 0 | 55.87 | 144 | 0 | 0 | 0 | 0 |
+| 144 | 1e-6 | 37.54 | 143 | 2.9e-6 | -2.2e-6 | -5.2e-9 | 8.2e-7 |
+| 144 | 1e-5 | 33.77 | 143 | 2.5e-5 | 5.1e-6 | 1.2e-8 | -5.8e-7 |
+| 144 | 1e-4 | 29.37 | 142 | 2.9e-4 | -2.3e-5 | -5.5e-8 | 3.4e-6 |
+| 144 | 1e-3 | 24.34 | 140 | 3.1e-3 | -7.4e-5 | -1.8e-7 | -1.5e-4 |
+
+Even τ = 1e-3 leaves some list whole up to 96 atoms and 140 of 144 there,
+so no τ in this range bounds `n_max`; it shortens the mean, which grows
+2.39 times from 48 to 144 atoms at τ = 0, 1.94 at 1e-6 and 1.70 at 1e-3.
+The largest `Δw` is 2.0 to 3.3 τ at every size. `ΔN` and `ΔE_xc` take either
+sign and do not fall steadily with τ: the points' changes cancel.
 
 `grid_timings`' own lists, at SSF, unscreened (the timing tables below;
 the 96-atom level-3 row over every second point):

@@ -77,6 +77,18 @@
 //! lists are the ones testing every pair gives (`tests/neighbours.rs`). A
 //! point costs its nearest ball's nuclei times its live ones, not N².
 //!
+//! **Under the density screen.** At a threshold τ > 0
+//! ([`Neighbours::screened`](crate::neighbours::Neighbours::screened),
+//! [`crate::becke`]'s module doc) only the *kept* nuclei, live with
+//! `P_A >= τ Σ_B P_B`, enter `w_P`, and away from a nucleus crossing τ the
+//! weight depends on the pairs (A, B) with A kept and `|ν_AB| < a` alone.
+//! The list is the parent, the kept nuclei and those partners. Every listed
+//! nucleus that is not kept is marked
+//! ([`Neighbours::dropped`](crate::neighbours::Neighbours::dropped)): a
+//! product over the list is not its product (it needs no witness), and a
+//! consumer takes it as 0. At τ = 0 no nucleus is marked and the lists are
+//! the exact ones.
+//!
 //! **The layout.** Compressed rows: [`Neighbours::offsets`](crate::neighbours::Neighbours::offsets) is `points + 1`
 //! offsets into one flat array of nucleus indices, point i's list
 //! ([`Neighbours::list`](crate::neighbours::Neighbours::list)) at `offsets[i]..offsets[i + 1]`. A derivative
@@ -90,9 +102,9 @@
 use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
-use crate::becke::{Becke, Scheme, mu, norm, nu, sub};
+use crate::becke::{Becke, Scheme, cell_sum, check_screen, mu, norm, nu, sub};
 use crate::becke_d1::Riding;
-use crate::ssf::A;
+use crate::ssf::{self, A};
 
 /// Every riding point's neighbour list (module doc), in compressed rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,6 +115,8 @@ pub struct Neighbours {
     nuclei: Vec<usize>,
     /// The parent's position in each point's list.
     parent: Vec<usize>,
+    /// Whether each of `nuclei` is dropped by the screen.
+    dropped: Vec<bool>,
 }
 
 impl Neighbours {
@@ -121,21 +135,47 @@ impl Neighbours {
         scheme: Scheme,
         points: &[Riding],
     ) -> Result<Self> {
+        Self::screened(charges, nuclei, scheme, points, 0.0)
+    }
+
+    /// [`new`](Self::new) under the density screen at `tau` (module doc),
+    /// the partition of [`MolecularGrid::screened`](crate::molecule::MolecularGrid::screened)
+    /// at the same `tau`; at 0 [`new`](Self::new)'s own lists. Under
+    /// [`Scheme::OriginalBecke`] every nucleus is still listed, the dropped
+    /// ones marked.
+    ///
+    /// The weights' local derivatives do not read the marks: they take
+    /// [`new`](Self::new)'s lists only.
+    ///
+    /// # Panics
+    ///
+    /// As [`new`](Self::new), and [`check_screen`]'s.
+    pub fn screened(
+        charges: &[u32],
+        nuclei: &[[f64; 3]],
+        scheme: Scheme,
+        points: &[Riding],
+        tau: f64,
+    ) -> Result<Self> {
         let becke = Becke::new(charges, nuclei, scheme)?;
         let natm = nuclei.len();
+        check_screen(tau, natm);
         assert!(
             points.iter().all(|q| q.parent < natm),
             "every parent is one of the {natm} nuclei"
         );
-        let lists: Vec<Vec<usize>> = match scheme {
-            Scheme::OriginalBecke => points.iter().map(|_| (0..natm).collect()).collect(),
+        let lists: Vec<Vec<(usize, bool)>> = match scheme {
+            Scheme::OriginalBecke => points
+                .par_iter()
+                .map(|point| every_nucleus(&becke, nuclei, *point, tau))
+                .collect(),
             Scheme::Ssf => {
                 let cells = Cells::new(&becke, nuclei);
                 points
                     .par_iter()
                     .map_init(
                         || Scratch::new(natm),
-                        |scratch, point| point_list(&becke, &cells, *point, scratch),
+                        |scratch, point| point_list(&becke, &cells, *point, tau, scratch),
                     )
                     .collect()
             }
@@ -143,16 +183,19 @@ impl Neighbours {
         let mut offsets = Vec::with_capacity(points.len() + 1);
         offsets.push(0);
         let mut flat = Vec::with_capacity(lists.iter().map(Vec::len).sum());
+        let mut dropped = Vec::with_capacity(flat.capacity());
         let mut parent = Vec::with_capacity(points.len());
         for (list, point) in lists.iter().zip(points) {
-            parent.push(list.partition_point(|&c| c < point.parent));
-            flat.extend_from_slice(list);
+            parent.push(list.partition_point(|&(c, _)| c < point.parent));
+            flat.extend(list.iter().map(|&(c, _)| c));
+            dropped.extend(list.iter().map(|&(_, d)| d));
             offsets.push(flat.len());
         }
         Ok(Self {
             offsets,
             nuclei: flat,
             parent,
+            dropped,
         })
     }
 
@@ -164,6 +207,12 @@ impl Neighbours {
     /// Point `i`'s list: its nuclei, ascending.
     pub fn list(&self, i: usize) -> &[usize] {
         &self.nuclei[self.offsets[i]..self.offsets[i + 1]]
+    }
+
+    /// Which nuclei of point `i`'s list the density screen drops, in list
+    /// order: their products count as 0 (module doc). None at τ = 0.
+    pub fn dropped(&self, i: usize) -> &[bool] {
+        &self.dropped[self.offsets[i]..self.offsets[i + 1]]
     }
 
     /// The `points + 1` offsets: point i's list is at
@@ -307,18 +356,54 @@ impl Scratch {
     }
 }
 
+/// One riding point's list under the original scheme, every nucleus, and
+/// whether the screen at `tau` drops it.
+fn every_nucleus(
+    becke: &Becke,
+    nuclei: &[[f64; 3]],
+    point: Riding,
+    tau: f64,
+) -> Vec<(usize, bool)> {
+    let natm = nuclei.len();
+    let mut floor = 0.0;
+    let mut products = vec![0.0; natm];
+    if tau > 0.0 {
+        let mut distances = vec![0.0; natm];
+        let r = [0, 1, 2].map(|k| nuclei[point.parent][k] + point.offset[k]);
+        becke.distances(r, &mut distances);
+        becke.cell_products(&distances, &mut products);
+        floor = tau * cell_sum(&products);
+    }
+    products
+        .iter()
+        .enumerate()
+        .map(|(c, &p)| (c, p < floor))
+        .collect()
+}
+
 /// One riding point's list under SSF, the module doc's test in order over
 /// the balls of its "The search": the live nuclei, then the parent and the
-/// live ones' partners in a switch, then the dead ones' witnesses.
-fn point_list(becke: &Becke, cells: &Cells<'_>, point: Riding, t: &mut Scratch) -> Vec<usize> {
+/// live ones' partners in a switch, then the dead ones' witnesses; under a
+/// screen the kept nuclei in place of the live ones and no witness. With
+/// each listed nucleus, whether the screen drops it.
+fn point_list(
+    becke: &Becke,
+    cells: &Cells<'_>,
+    point: Riding,
+    tau: f64,
+    t: &mut Scratch,
+) -> Vec<(usize, bool)> {
     let p = point.parent;
     let r = [0, 1, 2].map(|k| cells.nuclei[p][k] + point.offset[k]);
-    let live = live(becke, cells, r, norm(sub(r, cells.nuclei[p])), t);
+    let mut live = live(becke, cells, r, norm(sub(r, cells.nuclei[p])), t);
     let far = live.iter().fold(0.0f64, |d, &a| d.max(t.distances[a]));
     // The parent's distance too: a dead parent is listed from outside.
     let far = (cells.reach * far).max(t.distances[p]);
     cells.ball(r, far, &mut t.near, &mut t.distances);
     t.near.sort_unstable();
+    if tau > 0.0 {
+        keep(becke, &t.near, &t.distances, tau, &mut live);
+    }
     for &a in &t.near {
         (t.live[a], t.listed[a]) = (false, false);
     }
@@ -332,6 +417,10 @@ fn point_list(becke: &Becke, cells: &Cells<'_>, point: Riding, t: &mut Scratch) 
                 t.listed[b] = true;
             }
         }
+    }
+    if tau > 0.0 {
+        let listed = t.near.iter().filter(|&&c| t.listed[c]);
+        return listed.map(|&c| (c, !t.live[c])).collect();
     }
     // Each listed dead nucleus keeps a listed witness of its death, the
     // least C with `ν_BC >= a`, until every one has one.
@@ -356,7 +445,33 @@ fn point_list(becke: &Becke, cells: &Cells<'_>, point: Riding, t: &mut Scratch) 
             break;
         }
     }
-    t.near.iter().copied().filter(|&c| t.listed[c]).collect()
+    let listed = t.near.iter().filter(|&&c| t.listed[c]);
+    listed.map(|&c| (c, false)).collect()
+}
+
+/// Cuts `live` to the nuclei the screen at `tau` keeps, ascending. `near`,
+/// ascending, holds every partner of a live nucleus, so each product is
+/// [`Becke::cell_products`]' float (every factor left out is exactly 1), and
+/// so is the sum (every product left out is 0): the nuclei kept are the
+/// grid's.
+fn keep(becke: &Becke, near: &[usize], d: &[f64], tau: f64, live: &mut Vec<usize>) {
+    live.sort_unstable();
+    let product = |&a: &usize| -> f64 {
+        near.iter()
+            .filter(|&&b| b != a)
+            .map(|&b| {
+                if a > b {
+                    ssf::cell(nu_ab(becke, d, a, b))
+                } else {
+                    1.0 - ssf::cell(nu_ab(becke, d, b, a))
+                }
+            })
+            .product()
+    };
+    let products: Vec<f64> = live.iter().map(product).collect();
+    let floor = tau * cell_sum(&products);
+    let mut kept = products.iter().map(|&p| p >= floor);
+    live.retain(|_| kept.next() == Some(true));
 }
 
 /// The live nuclei at `r`, some nucleus of which is at the distance

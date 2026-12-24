@@ -2,13 +2,14 @@
 //! `grid_timings`' generated lattice: the weight recomputed over a point's
 //! listed nuclei alone, the weight's flatness in an unlisted nucleus, every
 //! list under the original scheme, the lists' length as the lattice grows,
-//! and the cell-list search against testing every pair, its lists and its
-//! time.
+//! the cell-list search against testing every pair, its lists and its time;
+//! and the density screen: nothing at 0, the weights' sum, and the marked
+//! lists' weights.
 
 use std::time::Instant;
 
 use fb_grid::atomic::AtomicGrid;
-use fb_grid::becke::{Becke, Scheme, cell_sum, mu, nu};
+use fb_grid::becke::{Becke, Scheme, cell_sum, mu, nu, screen};
 use fb_grid::becke_d1::Riding;
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::neighbours::Neighbours;
@@ -264,11 +265,12 @@ fn original_scheme_lists_every_nucleus() {
 /// their parent. A live nucleus a few bohr from the point, its product as
 /// small as 1e-11 but not 0, meets in a switch every nucleus up to some
 /// 10 bohr away (the module doc's "The length"), and the 36-atom lattice,
-/// 8.4 × 5.6 × 5.6 bohr, is inside that reach. So the test is ignored, and
-/// run by `--ignored`, until a geometry wider than the reach, or a list
-/// that screens such products, is the issue's.
+/// 8.4 × 5.6 × 5.6 bohr, is inside that reach. Nor does the density screen
+/// bound it: at τ = 1e-3 `n_max` is still every nucleus at 24, 48 and 96
+/// atoms, and 140 at 144 (`README.md`'s table, "The neighbour lists"). So
+/// the test is ignored, and run by `--ignored`.
 #[test]
-#[ignore = "fails on this lattice, n_max is N at 12, 24 and 36 atoms: #5491 accepted the dense lists"]
+#[ignore = "fails on this lattice, n_max is N at 12, 24 and 36 atoms, and no screen up to 1e-3 bounds it (README.md, \"The neighbour lists\")"]
 fn lists_are_bounded_by_the_density() {
     let mut n_max = Vec::new();
     for shape in [[3, 2, 2], [4, 3, 2], [4, 3, 3]] {
@@ -456,4 +458,114 @@ fn the_search_at_144_atoms_timed() {
         lists.offsets()[points.len()] as f64 / points.len() as f64
     );
     assert_same_lists("144 atoms", &z, &nuclei, &points, &reference);
+}
+
+/// The screens the density screen's cases run at.
+const SCREENS: [f64; 4] = [1e-6, 1e-5, 1e-4, 1e-3];
+
+/// `system`'s molecules and the 24-atom lattice.
+fn screen_cases() -> Vec<(String, Vec<u32>, Vec<[f64; 3]>)> {
+    let mut cases: Vec<(String, Vec<u32>, Vec<[f64; 3]>)> = SYSTEMS
+        .iter()
+        .map(|&(seed, natm)| {
+            let (z, nuclei) = system(seed, natm);
+            (format!("seed {seed}"), z, nuclei)
+        })
+        .collect();
+    let (z, nuclei) = lattice([4, 3, 2]);
+    cases.push(("lattice, 24 atoms".to_string(), z, nuclei));
+    cases
+}
+
+/// At τ = 0 the grid's weights are the unscreened formula's and the lists
+/// the all-pairs ones, to the bit, with no nucleus marked, under both
+/// schemes.
+#[test]
+fn a_zero_screen_is_the_exact_partition() {
+    for (name, z, nuclei) in screen_cases() {
+        let points = riding(&z);
+        for scheme in [Scheme::Ssf, Scheme::OriginalBecke] {
+            let grid = MolecularGrid::screened(&z, &nuclei, LEVEL, scheme, 0.0).expect("H, C, O");
+            let becke = Becke::new(&z, &nuclei, scheme).expect("H, C, O");
+            let volumes = (0..z.len()).flat_map(|p| &grid.stamp(p).weights);
+            for ((point, volume), w) in points.iter().zip(volumes).zip(&grid.weights) {
+                let exact = volume * becke_weight(&becke, &nuclei, point.parent, point.offset);
+                assert_eq!(w.to_bits(), exact.to_bits(), "{name}, {scheme:?}");
+            }
+            let lists = Neighbours::screened(&z, &nuclei, scheme, &points, 0.0).expect("H, C, O");
+            assert!((0..points.len()).all(|i| !lists.dropped(i).contains(&true)));
+            assert_eq!(
+                lists,
+                Neighbours::new(&z, &nuclei, scheme, &points).expect("H, C, O")
+            );
+            if scheme == Scheme::Ssf {
+                let reference = all_pairs(&z, &nuclei, &points);
+                assert!((0..points.len()).all(|i| lists.list(i) == reference[i]));
+            }
+        }
+    }
+}
+
+/// At every τ and every point, over the seeded molecules and the 24-atom
+/// lattice under both schemes: the weights sum to 1 over the atoms to
+/// 1e-14; and the parent's weight from its list alone, the marked nuclei's
+/// products taken as 0, is the screened grid's to the bit. An unlisted
+/// nucleus is dropped, and meets every kept one in a factor of exactly 1.
+#[test]
+fn screened_weights_sum_to_one_and_follow_their_lists() {
+    for (name, z, nuclei) in screen_cases() {
+        let points = riding(&z);
+        let natm = z.len();
+        for (scheme, tau) in [Scheme::Ssf, Scheme::OriginalBecke]
+            .into_iter()
+            .flat_map(|s| SCREENS.map(|tau| (s, tau)))
+        {
+            let grid = MolecularGrid::screened(&z, &nuclei, LEVEL, scheme, tau).expect("H, C, O");
+            let becke = Becke::new(&z, &nuclei, scheme).expect("H, C, O");
+            let rows = becke.screened_weights(&grid.points, tau);
+            let worst = rows
+                .chunks_exact(natm)
+                .map(|w| (w.iter().sum::<f64>() - 1.0).abs())
+                .fold(0.0, f64::max);
+            assert!(worst <= 1e-14, "{name}, {scheme:?}, τ {tau:e}: {worst:e}");
+
+            let lists = Neighbours::screened(&z, &nuclei, scheme, &points, tau).expect("H, C, O");
+            let volumes = (0..natm).flat_map(|p| &grid.stamp(p).weights);
+            let mut dropped = 0usize;
+            for (i, volume) in volumes.enumerate() {
+                let (list, marks) = (lists.list(i), lists.dropped(i));
+                let sub_z: Vec<u32> = list.iter().map(|&c| z[c]).collect();
+                let sub_nuclei: Vec<[f64; 3]> = list.iter().map(|&c| nuclei[c]).collect();
+                let local = Becke::new(&sub_z, &sub_nuclei, scheme).expect("H, C, O");
+                let (mut d, mut products) = (vec![0.0; list.len()], vec![0.0; list.len()]);
+                local.distances(grid.points[i], &mut d);
+                local.cell_products(&d, &mut products);
+                for (p, _) in products.iter_mut().zip(marks).filter(|(_, m)| **m) {
+                    *p = 0.0;
+                }
+                let w = products[lists.parent(i)] / cell_sum(&products);
+                assert_eq!(
+                    (volume * w).to_bits(),
+                    grid.weights[i].to_bits(),
+                    "{name}, {scheme:?}, τ {tau:e}: point {i}, listed {list:?}"
+                );
+                for (a, w) in rows[natm * i..][..natm].iter().enumerate() {
+                    let kept = list.iter().zip(marks).any(|(&c, &m)| c == a && !m);
+                    assert_eq!(kept, *w > 0.0, "{name}: point {i}, nucleus {a}");
+                }
+                dropped += marks.iter().filter(|&&m| m).count();
+            }
+            assert!(dropped > 0, "{name}, {scheme:?}, τ {tau:e}: nothing marked");
+        }
+    }
+}
+
+/// `screen` drops what is under `τ Σ P` and keeps what is at it.
+#[test]
+fn a_product_at_the_threshold_is_kept() {
+    let mut products = [0.75, 0.25, 0.0];
+    screen(&mut products, 0.25);
+    assert_eq!(products, [0.75, 0.25, 0.0]);
+    screen(&mut products, 0.3);
+    assert_eq!(products, [0.75, 0.0, 0.0]);
 }
