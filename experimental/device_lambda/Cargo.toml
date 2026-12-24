@@ -3,11 +3,15 @@ name = "fb-device-lambda"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "The walks' bars drain at L-RSB's and decapentaene's shapes, Srsi's and Sijrs': today's download and host scatter onto Λ's host rows against a device add onto Λ's rows held on gpu0, in one process"
+description = "The walks' bars drain at L-RSB's and decapentaene's shapes, Srsi's and Sijrs': today's download and host scatter onto Λ's host rows against a device add onto Λ's rows held on gpu0, in one process; and the walks' fetches and z^c's gathers of B's MO rows, the pinned host end against B resident on gpu0"
 
 [[bin]]
 name = "scatter"
 path = "src/bin/scatter.rs"
+
+[[bin]]
+name = "fetch"
+path = "src/bin/fetch.rs"
 
 [dependencies]
 # The error value.
