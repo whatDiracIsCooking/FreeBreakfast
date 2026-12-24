@@ -51,6 +51,12 @@ pub struct Spawning {
     /// The most TBFs the basis may hold: a spawn that would join a basis
     /// of this many is refused, [`Refusal::Capped`], before any evaluation.
     pub cap: usize,
+    /// In mode [`Coupling::Crude`], whether a child is held to
+    /// [`OVERLAP_CAP`] by its projection onto the span of the whole basis
+    /// (#6232) or, false, by its nuclear overlap with each TBF on its own
+    /// state, the other modes' test (#6238): there TBFs on another state
+    /// refuse none.
+    pub span: bool,
 }
 
 /// [`Spawning::new`]'s cap on the number of TBFs (#5190).
@@ -67,6 +73,7 @@ impl Spawning {
             back_propagation: true,
             repeated: true,
             cap: CAP,
+            span: true,
         }
     }
 }
@@ -119,8 +126,8 @@ pub enum Refusal {
     /// No real momentum change along the direction conserves the energy
     /// (or the direction has zero length).
     Frustrated,
-    /// A TBF already on the state, or in mode [`Coupling::Crude`] the span of
-    /// the basis, overlaps the would-be child by this, above [`OVERLAP_CAP`].
+    /// A TBF already on the state, or in mode [`Coupling::Crude`] under
+    /// [`Spawning::span`] the span of the basis, overlaps the would-be child by this, above [`OVERLAP_CAP`].
     Overlapped(f64),
     /// The basis the child would join holds this many TBFs, [`Spawning::cap`].
     Capped(usize),
