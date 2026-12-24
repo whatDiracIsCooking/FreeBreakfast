@@ -1834,7 +1834,38 @@ Not built yet (#6404).
 
 ### `smd_gradient`
 
-Not built yet (#6397).
+`smd_rhf(molecule, &basis, &aux, &core, &smd::Solvent, &rhf::Options) ->
+Result<Smd>` is the solvated DF-RHF in SMD's solvent: IEF-PCM at
+`smd::options`' surface and the solvent's ε, and `G_CDS`, which the SCF does
+not see. `Smd::energy()` is SMD's total energy. `gradient(molecule, &basis,
+&aux, &smd) -> Result<NuclearGradient>` is its derivative:
+`scf::solvated_gradient` and `cds_gradient::free_energy_gradient`, both of
+SMD's terms in `hook`. Oxygen's radius follows the solvent's acidity and no
+geometry, so it adds no term. `Smd`'s fields are public: another point count
+is a `Pcm` and a `solvated_rhf` of the caller's.
+
+`tests/smd_gradient.rs`, 4 min in debug on two threads (the box shared), at
+SCFs converged to 1e-10 in water and toluene, against
+`reference/smd_gradient.py` (3 min):
+
+| Check | Bar, hartree/bohr | Largest seen: water, formaldehyde, H2S |
+|-------|-------------------|----------------------------------------|
+| (a) the difference of `Smd::energy`, five-point at 5e-4 bohr | 1e-7 | 6.5e-10, 1.2e-9, 3.2e-9 |
+| PySCF's SMD gradient, the fitting set's response in it | 1e-7 | 1.9e-12, 2.0e-11, 7.7e-12 |
+| every pair's distance from its accessible spheres touching, from outside or inside | over 0.1 bohr | 1.20, 1.13, 1.39 |
+
+The largest component, hartree/bohr, in water / toluene:
+
+| Molecule | Points | The total | What SMD adds | `G_CDS`'s, which is missed without `cds_gradient` |
+|----------|--------|-----------|---------------|---------------------------------------------------|
+| water | 1093 / 636 | 8.5e-3 / 1.04e-2 | 8.8e-3 / 3.3e-3 | 4.7e-4 / 3.8e-5 |
+| formaldehyde | 1282 / 1222 | 1.26e-2 / 2.51e-2 | 1.08e-2 / 4.2e-3 | 9.2e-4 / 7.7e-4 |
+| h2s | 799 / 799 | 4.8e-3 / 4.1e-3 | 5.3e-3 / 2.4e-3 | 4.5e-4 / 1.6e-4 |
+
+On formaldehyde in water the difference's displacements move one point in or
+out of the kept set, 1282 to 1283, which `tests/total_gradient.rs` avoids at
+302 points. It costs nothing: such a point's weight times its switching
+function is 1e-16.
 
 ### `cds_hessian`
 
