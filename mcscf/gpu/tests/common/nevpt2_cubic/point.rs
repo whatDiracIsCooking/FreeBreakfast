@@ -82,6 +82,9 @@ pub struct Case {
     /// The core and active orbitals, and the active electrons of each spin.
     space: (usize, usize),
     electrons: (usize, usize),
+    /// Whether the start's active orbitals are turned into σ's irreps
+    /// ([`Case::water`]): a Cs point whose active space holds both.
+    adapted: bool,
 }
 
 /// The module's case, the default.
@@ -93,6 +96,7 @@ pub const WATER: Case = Case {
     geometry: ("h2o_skew.xyz", 0, 1),
     space: (3, 4),
     electrons: water::ELECTRONS,
+    adapted: false,
 };
 
 /// The doublet: `scf.json`'s `water_cation_skew_sto3g`, the skew water
@@ -109,6 +113,7 @@ pub const DOUBLET: Case = Case {
     geometry: ("water_cation_skew.xyz", 1, 2),
     space: (2, 4),
     electrons: (3, 2),
+    adapted: true,
 };
 
 /// The skew H₂CO: `scf.json`'s `h2co_skew_ccpvdz` (`tests/data/h2co_skew.xyz`),
@@ -123,6 +128,7 @@ pub const H2CO: Case = Case {
     geometry: ("h2co_skew.xyz", 0, 1),
     space: (6, 3),
     electrons: (2, 2),
+    adapted: false,
 };
 
 fn data() -> PathBuf {
@@ -156,7 +162,14 @@ impl Case {
         ]
     }
 
-    /// The case at R₀ from the committed start.
+    /// The case at R₀ from the committed start; when [`Case::adapted`], its
+    /// active orbitals turned among themselves onto the eigenvectors of h's
+    /// active block, ascending. h commutes with the plane's reflection σ, so
+    /// over a spectrum without a degeneracy its eigenvectors are σ's: each
+    /// active orbital is then a′ or a″, h_MO blocks by irrep and
+    /// `b::cross_irrep` reads them off it. The turn is a redundant one of
+    /// the CASSCF, whose solve finds its own root over the turned orbitals,
+    /// and the symmetric gradient keeps them pure.
     ///
     /// # Panics
     /// If a file is missing or the start's extent is not the case's.
@@ -166,8 +179,29 @@ impl Case {
         let c = fb_io::npy::read_npy(&data().join(format!("{}_c.npy", self.start)))
             .expect("the committed start")
             .data;
-        let water = self.water_at(molecule, c);
+        let mut water = self.water_at(molecule, c);
         assert_eq!(water.c.len(), water.n_mo.pow(2), "the start is n_ao × n_ao");
+        if self.adapted {
+            let (n, nc, a) = (water.n_mo, water.n_core, water.n_act);
+            let active = water.c[n * nc..n * (nc + a)].to_vec();
+            let mut block = mul(
+                &active,
+                (a, n),
+                true,
+                &mul(&water.h, (n, n), false, &active, a),
+                a,
+            );
+            let mut u = vec![0.0; a * a];
+            jacobi(&mut block, &mut u, a);
+            let mut order: Vec<usize> = (0..a).collect();
+            order.sort_by(|&i, &j| block[i + a * i].total_cmp(&block[j + a * j]));
+            let u: Vec<f64> = order
+                .iter()
+                .flat_map(|&j| u[a * j..a * (j + 1)].to_vec())
+                .collect();
+            let turned = mul(&active, (n, a), false, &u, a);
+            water.c[n * nc..n * (nc + a)].copy_from_slice(&turned);
+        }
         water
     }
 

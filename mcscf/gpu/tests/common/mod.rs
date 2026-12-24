@@ -207,7 +207,8 @@ pub fn pyscf_rows(basis: &BasisSet) -> Vec<usize> {
 }
 
 /// `S² x` over the full layout's determinants, `I_α n_β + I_β`:
-/// `S_z (S_z + 1) + N_β − Σ_pq E^β_qp E^α_pq`, at `S_z = 0`.
+/// `S_z (S_z + 1) + N_β − Σ_pq E^β_qp E^α_pq`, at `S_z = 0`; at another
+/// S_z, S² less its `S_z (S_z + 1)`.
 pub fn spin_square(alpha: &StringSet, beta: &StringSet, x: &[f64]) -> Vec<f64> {
     let nb = beta.count();
     let mut y: Vec<f64> = x.iter().map(|v| beta.n_electrons() as f64 * v).collect();
@@ -227,19 +228,26 @@ pub fn spin_square(alpha: &StringSet, beta: &StringSet, x: &[f64]) -> Vec<f64> {
     y
 }
 
-/// The singlet part of every `dim` column of `x`: `(S² − 2)(S² − 6) / 12`,
-/// the projector onto S = 0 where S is 0, 1 or 2 (four electrons, S_z =
-/// 0).
+/// The part of every `dim` column of `x` at the least spin S = S_z, a
+/// singlet at N_α = N_β and a doublet at N_α = N_β + 1:
+/// `(S² − λ₁)(S² − λ₂) / ((λ − λ₁)(λ − λ₂))`, λ = S (S + 1) and λ_k S + k's,
+/// the projector where the space's spins are S, S + 1 and S + 2 (up to four
+/// open shells past S_z's).
 pub fn singlet(alpha: &StringSet, beta: &StringSet, x: &[f64]) -> Vec<f64> {
     let dim = alpha.count() * beta.count();
+    let spin = 0.5 * (alpha.n_electrons() as f64 - beta.n_electrons() as f64);
+    let [l, l1, l2] = [0.0, 1.0, 2.0].map(|k| (spin + k) * (spin + k + 1.0));
+    let scale = (l - l1) * (l - l2);
+    // `spin_square` less S² by λ: S² − λ_k is it plus (λ − λ_k).
+    let [k1, k2] = [l - l1, l - l2];
     x.chunks(dim)
         .flat_map(|col| {
             let s1 = spin_square(alpha, beta, col);
-            let t: Vec<f64> = s1.iter().zip(col).map(|(s, c)| s - 2.0 * c).collect();
+            let t: Vec<f64> = s1.iter().zip(col).map(|(s, c)| s + k1 * c).collect();
             let s2 = spin_square(alpha, beta, &t);
             s2.iter()
                 .zip(&t)
-                .map(|(s, t)| (s - 6.0 * t) / 12.0)
+                .map(|(s, t)| (s + k2 * t) / scale)
                 .collect::<Vec<f64>>()
         })
         .collect()
