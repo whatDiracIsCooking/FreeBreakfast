@@ -171,7 +171,7 @@ pub use steps::nevpt2::hessian::eigenvector::{
 };
 pub use steps::nevpt2::hessian::files::Report as Nevpt2HessianReport;
 pub use steps::nevpt2::hessian::response::{
-    Nevpt2HessianResponseOutput, Nevpt2HessianResponseStep,
+    KeptTangents, Nevpt2HessianResponseOutput, Nevpt2HessianResponseStep,
 };
 pub use steps::nevpt2::hessian::skeleton::{
     Nevpt2HessianSkeletonOutput, Nevpt2HessianSkeletonStep,

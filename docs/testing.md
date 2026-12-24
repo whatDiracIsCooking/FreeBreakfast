@@ -1797,6 +1797,7 @@ doc comment's:
 - `scf/gpu/tests/cphf_device.rs`: `gly5s_kept_exchange_is_the_stores_product_within_its_screening`; representatives `waters_inner_outer_solve_is_the_store_solves`.
 - `stamps/src/accd/tests.rs`: `every_committed_set_is_the_generator_at_its_defaults`; representatives `contraction_matches_the_scaled_reference`.
 - `stamps/tests/baked_stamps.rs`: `baked_matches_computed_through_argon`; representatives `baked_matches_computed_for_hco`.
+- `steps/src/steps/nevpt2/hessian/kept_tests.rs`: `the_kept_stacks_through_the_product_give_the_hvp_part_sc_and_pc`, `without_the_request_nothing_is_kept`; representatives `the_sc_hessian_of_skew_h4_in_turned_coordinates_matches_the_reference`.
 - `steps/tests/device/caspt2_outside_ras_device.rs`: `the_ras_rows_match_openmolcas`; representatives `the_raspt2_example_is_the_goldens`.
 - `steps/tests/device/casscf_cubic_directional_device.rs`: `the_skew_formaldehydes_cubic_is_the_directional_difference`; representatives `the_planned_cubic_is_the_harnesss_and_round_trips`.
 - `steps/tests/device/casscf_cubic_response_device.rs`: `the_groups_match_the_harness_and_round_trip`; representatives `the_planned_cubic_is_the_harnesss_and_round_trips`.

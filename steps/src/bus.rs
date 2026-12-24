@@ -1117,6 +1117,9 @@ pub struct MainBus {
     /// The localization's tests' probe of its sweep body.
     #[cfg(test)]
     pub(crate) localization_probe: Slot<crate::steps::scf::localization::tests::ProbeOutput>,
+    /// The NEVPT2 Hessian's kept tangents' probe.
+    #[cfg(test)]
+    pub(crate) kept_probe: Slot<crate::steps::nevpt2::hessian::kept_tests::ProbeOutput>,
 }
 
 impl MainBus {
@@ -1331,6 +1334,8 @@ impl MainBus {
             rasscf: Slot::new(),
             #[cfg(test)]
             localization_probe: Slot::new(),
+            #[cfg(test)]
+            kept_probe: Slot::new(),
         }))
     }
 }

@@ -9,6 +9,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
 use crate::steps::GPU0;
+use crate::steps::nevpt2::hessian::files::Nevpt2HessianResponseOutput;
 
 /// The head of the pinned end `end`, `len` doubles, up into `dst`'s
 /// head; the end handed back once the copy is done.
@@ -43,4 +44,35 @@ pub(in crate::steps::nevpt2::hessian) fn copy_up<'l>(
 ) -> Result<PinnedScratch<'l, f64>> {
     end[..host.len()].copy_from_slice(host);
     up(held, end, host.len(), dst)
+}
+
+/// The cubic's kept tangents ([`KeptTangents`](crate::KeptTangents)), where `out` keeps them:
+/// each of gpu0's `stacks` down into its heap buffer, as wide a run as
+/// the pinned end `io` holds at a time, and Q's `rows` beside them; the
+/// end put back once the copies are done.
+///
+/// # Panics
+/// If the end is not home: an earlier copy failed and took it.
+pub(in crate::steps::nevpt2::hessian) fn keep<S: DeviceSlice<f64>>(
+    held: &mut Held<'_>,
+    io: &mut Option<PinnedScratch<'_, f64>>,
+    stacks: [&S; 5],
+    out: &mut Nevpt2HessianResponseOutput,
+    rows: &[f64],
+) -> Result<()> {
+    let Some((kept, q)) = &mut out.kept else {
+        return Ok(());
+    };
+    let mut end = io.take().expect("the copies' host end is home");
+    let width = end.len();
+    for (src, dst) in stacks.into_iter().zip(kept) {
+        for (at, into) in dst.chunks_mut(width).enumerate() {
+            let len = into.len();
+            end = down(held, end, &part(src, at * width, len), len)?;
+            into.copy_from_slice(&end[..len]);
+        }
+    }
+    q.copy_from_slice(rows);
+    *io = Some(end);
+    Ok(())
 }
