@@ -61,7 +61,9 @@
 //! from the ket and the J one hop from the bra, both in it. [`rdm3`] and
 //! [`trans_rdm3_f3`] refuse one, an f3 being four generators, two past the
 //! space on a side, more than one hole and electron hold; so do the
-//! adjoints, which are not built over a space.
+//! adjoints, which are not built over a space. [`rdm4_f`] takes one through
+//! [`trans_rdm3`], F|c⟩ its part inside the space: exact for the f its
+//! caller zeroes between RAS subspaces, which keeps F|c⟩ in the space.
 //!
 //! **[`Layout::Symmetric`] halves the gather and the syrk.** For a vector
 //! symmetric under the swap of the two strings, over one set for both

@@ -80,6 +80,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::fast_tests;
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut};
+use oracles::space::{RAS_SPACES, Ras};
 use oracles::{host_rdm3, host_trans_rdm1, host_trans_rdm3};
 use std::path::{Path, PathBuf};
 
@@ -2129,69 +2130,6 @@ fn trans_rdm3_f3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vect
     let (tiles, _) =
         run_trans_f3_adjoint(&budget, &gpu, sets, (&bra, &ket), &eri, &bars, None, least);
     assert_eq!(tiles, Ok(n_det), "the least scratch");
-}
-
-/// A RAS space's spec: n, (N_α, N_β), `ras = [n1, n2, n3]` and
-/// (`max_holes`, `max_electrons`).
-type RasSpec = (usize, (usize, usize), [usize; 3], (usize, usize));
-
-/// The four RAS spaces of the RASPT2 goldens, typed in from their specs. The first three bind; the last, at limits RAS1's one
-/// orbital and RAS3's one cannot reach, does not.
-const RAS_SPACES: [RasSpec; 4] = [
-    (4, (2, 2), [1, 2, 1], (1, 1)),
-    (4, (2, 1), [1, 1, 2], (1, 1)),
-    (6, (3, 3), [2, 2, 2], (2, 2)),
-    (4, (2, 2), [1, 2, 1], (2, 2)),
-];
-
-/// A RAS space: its two sets, built at one more hole and electron than its
-/// limits, the space and its extended space over them, and the CAS
-/// sector's sets of the same orbitals and electrons.
-struct Ras {
-    alpha: StringSet,
-    beta: StringSet,
-    space: Space,
-    extended: Space,
-    cas: (StringSet, StringSet),
-}
-
-impl Ras {
-    /// One of [`RAS_SPACES`].
-    fn new((n, (na, nb), [n1, _, n3], (holes, electrons)): RasSpec) -> Self {
-        let set = |e| StringSet::restricted(n, e, n1, n3, holes + 1, electrons + 1).unwrap();
-        let (alpha, beta) = (set(na), set(nb));
-        let space = Space::new(&alpha, &beta, holes, electrons).unwrap();
-        let extended = Space::new(&alpha, &beta, holes + 1, electrons + 1).unwrap();
-        let cas = (
-            StringSet::new(n, na).unwrap(),
-            StringSet::new(n, nb).unwrap(),
-        );
-        Ras {
-            alpha,
-            beta,
-            space,
-            extended,
-            cas,
-        }
-    }
-
-    /// The sets and the spaces, as [`run_trans_as`] takes them.
-    fn device(&self) -> ((&StringSet, &StringSet), Option<(&Space, &Space)>) {
-        (
-            (&self.alpha, &self.beta),
-            Some((&self.space, &self.extended)),
-        )
-    }
-
-    /// The sets and the space, as the oracles take them.
-    fn oracle(&self) -> (&StringSet, &StringSet, &Space) {
-        (&self.alpha, &self.beta, &self.space)
-    }
-
-    /// `c`, a vector of the space, in the CAS sector's full layout.
-    fn embed(&self, c: &[f64]) -> Vec<f64> {
-        oracles::space::embed(self.oracle(), (&self.cas.0, &self.cas.1), c)
-    }
 }
 
 /// Over the three binding RAS spaces: the transition dm1, dm2 and dm3 of two
