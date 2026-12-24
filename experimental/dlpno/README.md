@@ -37,7 +37,12 @@ study's tables, the port plan and what a (T) gradient would add.
 (`fb-dlpno-ccsd-hessian`, "The CCSD Hessian" below), in progress (milestone
 131). `ccsdt/` is
 the closed-shell DLPNO-CCSDT energy over `mp2/` and `ccsd/` (`fb-dlpno-ccsdt`, "What CCSDT adds"
-below), in progress (milestone 125).
+below), complete and closed out (#6258): zero thresholds equal canonical
+DF-CCSDT on water and its dimer, the defaults recover 99.89% of it on propane,
+the largest molecule with a canonical number, and the kept triples are linear
+from C4 on; its README has the thresholds against canonical, the alkane
+scaling, the port plan with its verdict (not worth filing now) and what a (Q)
+or a gradient would need.
 `ic_mr_ccsd/` is a local internally contracted multireference CCSD energy over
 the same two (`fb-dlpno-ic-mr-ccsd`, "What a multireference adds" below),
 complete and closed out (#6332): zero thresholds equal the dense method, which
@@ -263,11 +268,16 @@ of the triples residual kept.
 - **Which space holds what.** T1 and T2 stay where `ccsd/` has them. T3 of
   ijk, and every integral of its residual, are in the triple's TNOs; the
   other amplitudes, another triple's T3 among them, are carried there by
-  overlaps. Only the T3 · T2 intermediates, which sum over triples of their
-  own, need a space that belongs to no one triple.
+  overlaps, made each time and not stored. The T3 · T2 intermediates sum over
+  triples of their own, so they are kept elsewhere: the one with one open
+  virtual over the redundant PAOs, exactly, and the one with three in an LMO's
+  singles space, a truncation (`ccsdt/notes/quadratic.md`).
 - **The feedback.** Each triple adds to its LMOs' singles residuals and to the
-  strong pairs' doubles residuals, formed in its TNOs and carried out. A
-  weak pair's doubles stay fixed.
+  strong pairs' doubles residuals, formed in its TNOs and carried out, also to
+  pairs that share only one LMO with it. A weak pair's doubles stay fixed.
+- **What is held.** T3, and as many triples' integrals and DIIS vectors as two
+  memory caps allow; the other integrals are made again each iteration, with
+  the same bits (`ccsdt/notes/store.md`).
 
 | Step | Rule | Threshold | Default |
 |---|---|---|---|
@@ -280,7 +290,26 @@ of the triples residual kept.
 | iterated TNOs | cutoff × `t_cut_tno`, strong and weak | `tno_strong_scale`, `tno_weak_scale` | 10, 100 |
 
 At `CcsdtThresholds::zero()` the energy is canonical DF-CCSDT over the same
-fitting set.
+fitting set (`ccsdt/tests/energy.rs`: water to 1.6e-11 Eh, its dimer to
+2.4e-12).
+
+What the thresholds cost, on propane against canonical DF-CCSDT
+(`ccsdt/README.md`, "Accuracy"; one run each, four threads):
+
+| Thresholds | Recovery | E − canonical (Eh) | of it, CCSD | Seconds |
+|---|---|---|---|---|
+| the defaults | 99.892% | 5.50e-4 | 5.02e-4 | 319 |
+| `t_cut_tno` 1e-8 | 99.897% | 5.25e-4 | 5.02e-4 | 124 |
+| `t_cut_tno` 1e-10 | 99.887% | 5.74e-4 | 5.02e-4 | 606 |
+| `t_cut_pno` 1e-6 | 99.828% | 8.74e-4 | 7.24e-4 | 232 |
+| `t_cut_pno` 1e-7 | 99.943% | 2.88e-4 | 2.83e-4 | 493 |
+| `t_cut_pno` 1e-7, `t_cut_tno` 1e-10 | 99.939% | 3.12e-4 | 2.83e-4 | 816 |
+| tighter pairs, domains, PNOs and TNOs | 99.980% | 9.95e-5 | 1.08e-4 | 1187 |
+
+CCSD's cutoffs hold nearly all of the error. That a looser `t_cut_tno` looks
+better is two errors cancelling: `ΔE_TNO` gives back too much. What CCSDT adds
+to CCSD(T) on propane is −8.27e-4 Eh, so at the defaults the error of the
+total is two thirds of it.
 
 ## What a multireference adds
 
