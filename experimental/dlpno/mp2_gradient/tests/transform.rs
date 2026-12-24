@@ -14,22 +14,38 @@
 //! about 1e-12 at worst. `v` is dense, so an adjoint with anything where
 //! the maps cut the forward fails it too; that those elements are exactly
 //! zero is asserted beside it.
+//!
+//! Over a stored tensor (`eri3::PackedTensor`, #6092), on the water dimer
+//! and butane at the default maps, two checks, each to [`STORED_BAR`],
+//! **1e-12 relative**:
+//!
+//! - at `host_scf`'s tensor of the same integrals the slabs and the three
+//!   adjoints equal `Eri3`'s, to the largest element of each: all but Γ
+//!   are linear in the tensor and Γ does not read it, so the bar is the
+//!   two integral routes' own agreement (`../mp2/tests/eri3.rs`);
+//! - at a seeded random tensor `I`, `⟨w, transform(I)⟩ = ⟨Γ(w), I⟩`:
+//!   the rounding above, a few ulps (1e-16) of the product of the norms,
+//!   over an inner product that is `1/√N` of it, N at most 3e6: some 5e-13
+//!   at worst.
 
 use std::time::Instant;
 
 use fb_basis::BasisSet;
 use fb_core::primitives::lower_index;
-use fb_dlpno_mp2::eri3::Eri3;
+use fb_dlpno_mp2::eri3::{BlockSource, Eri3, PackedTensor};
 use fb_dlpno_mp2::molecules;
 use fb_dlpno_mp2::pao::ao_atoms;
 use fb_dlpno_mp2::sparse_map::SparseMap;
+use fb_dlpno_mp2::thresholds::Thresholds;
 use fb_dlpno_mp2::transform::{TransformMaps, Transformed, transform};
+use fb_dlpno_mp2_gradient::frozen::Frozen;
 use fb_dlpno_mp2_gradient::transform::{TransformAdjoint, TransformInputs, transform_adjoint};
 use fb_host_scf::three_center::{pair_count, tensor_into};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
 const BAR: f64 = 1e-10;
+const STORED_BAR: f64 = 1e-12;
 
 fn random(rng: &mut XorShiftRng, n: usize) -> Vec<f64> {
     (0..n).map(|_| rng.random_range(-1.0..1.0)).collect()
@@ -285,6 +301,81 @@ fn water_adjoint_is_the_forwards_transpose() {
 #[test]
 fn butane_adjoint_is_the_forwards_transpose() {
     molecule("butane", 5759, 2);
+}
+
+/// The stored tensor in `Eri3`'s place, at the default maps: the same
+/// integrals against `Eri3`'s results, then the identity at a random one.
+fn stored_tensor(name: &str, seed: u64) {
+    let mut rng = XorShiftRng::seed_from_u64(seed);
+    let case = Case::new(name, &mut rng);
+    let molecule = molecules::load(name).unwrap();
+    let frozen = Frozen::capture(&molecule, &Thresholds::default()).unwrap();
+    let maps = frozen.transform_maps();
+    let run = |eri: &dyn BlockSource| {
+        let (basis, aux) = (&case.basis, &case.aux);
+        transform(eri, basis, aux, &case.c, &case.paos, &maps)
+    };
+    let reverse = |eri: &dyn BlockSource, w: &[Vec<f64>]| -> [Vec<f64>; 3] {
+        let gamma_len = pair_count(eri.nao()) * eri.naux();
+        let mut bars = [case.c.len(), case.paos.len(), gamma_len].map(|n| vec![0.0; n]);
+        let [c, paos, gamma] = &mut bars;
+        let at = TransformInputs {
+            eri,
+            basis: &case.basis,
+            aux: &case.aux,
+            c: &case.c,
+            paos: &case.paos,
+            maps,
+        };
+        transform_adjoint(&at, w, &mut TransformAdjoint { c, paos, gamma });
+        bars
+    };
+    let relative = |got: &[f64], want: &[f64]| -> f64 {
+        assert_eq!(got.len(), want.len());
+        let largest = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        assert!(largest > 0.0, "{name}: the reference is not all zero");
+        let gaps = got.iter().zip(want).map(|(g, w)| (g - w).abs());
+        gaps.fold(0.0, f64::max) / largest
+    };
+    let values = |t: &Transformed| -> Vec<f64> {
+        let slabs = t.slabs.iter().flat_map(|s| &s.values);
+        slabs.copied().collect()
+    };
+
+    let mut tensor = vec![0.0; pair_count(case.eri.nao()) * case.eri.naux()];
+    tensor_into(&case.basis, &case.aux, &mut tensor);
+    let stored = PackedTensor::new(&case.basis, &case.aux, &tensor);
+    let (want, got) = (run(&case.eri), run(&stored));
+    let w = weights(&want, &mut rng);
+    let mut errors = vec![("slabs", relative(&values(&got), &values(&want)))];
+    let (bars, wants) = (reverse(&stored, &w), reverse(&case.eri, &w));
+    for (what, (got, want)) in ["C̄", "P̃̄", "Γ"].into_iter().zip(bars.iter().zip(&wants)) {
+        errors.push((what, relative(got, want)));
+    }
+
+    let tensor = random(&mut rng, tensor.len());
+    let stored = PackedTensor::new(&case.basis, &case.aux, &tensor);
+    let forward = against(&w, &run(&stored));
+    let [_, _, gamma] = reverse(&stored, &w);
+    let backward = dot(&gamma, &tensor);
+    errors.push(("random tensor", ((backward - forward) / forward).abs()));
+    let kept = want.fraction();
+    for (what, error) in errors {
+        println!(
+            "{name}, stored tensor, {what}: {error:.1e}, bar {STORED_BAR:.0e}; integrals {kept:.3} of dense"
+        );
+        assert!(error <= STORED_BAR, "{name}, {what}: {error:e}");
+    }
+}
+
+#[test]
+fn water_dimer_from_the_stored_tensor() {
+    stored_tensor("h2o_dimer", 6092);
+}
+
+#[test]
+fn butane_from_the_stored_tensor() {
+    stored_tensor("butane", 6093);
 }
 
 /// Each target is added to, not overwritten, and no bit depends on the
