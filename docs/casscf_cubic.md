@@ -267,7 +267,8 @@ The CASSCF's own residual ‖g‖ and the Z-vector's move the point (λ, z) at
 first order and enter the cubic at first order too, as the SCF's
 commutator does in the DF-RHF cubic: S takes `τ + ‖g‖`, ‖g‖ the run's
 converged orbital gradient, and the device cases run `[casscf]
-conv_tol_grad` at 1e-9.
+conv_tol_grad` at 1e-9. The examples run a decade tighter, `conv_tol_grad`
+1e-10 and τ 1e-11, for their chain run's bar ("The bars").
 
 ## Steps
 
@@ -371,7 +372,7 @@ generator's record.
 | z^x against the harness's | twice its error bar plus `‖A⁻¹‖ τ` | the solve's residual | #4739, #4749 |
 | The total, each case, against #4729's directional references | twice the reference's error bar plus S | the reference's own error; the solves at first order | #4747, #4751, #4753, #4754, #4755 |
 | Equal weights without eq. elim's terms; dynamic weights with W‴ = 0 | misses by more than ten times the bar | the term is what the case tests | #4754, #4755 |
-| A chain run of each example against the body's committed total | 1e-9 of the largest element | two independently converged solves | #4750, #4752, #4755 |
+| A chain run of each example against the body's committed total, both at `conv_tol_grad` 1e-10 and τ 1e-11 | 1e-9 of the largest element | two independently converged solves: their difference is absolute and first order in τ + ‖g‖ whatever the tensor's size, the bar relative, so a small tensor's example needs the tighter solves | #4750, #4752, #4755, #5469 |
 | The normal-mode constants against the tensor transformed in numpy | 1e-12 relative | one gemm's rounding | #4750 |
 
 ## What the equations were checked against
