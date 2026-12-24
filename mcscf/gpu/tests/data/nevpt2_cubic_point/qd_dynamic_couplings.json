@@ -1,0 +1,673 @@
+{
+  "guard": {
+    "energies": [
+      -113.90267807805536,
+      -113.75655697422702,
+      -113.43656911254207
+    ],
+    "h_eff_pc": [
+      -114.1939821264425,
+      -5.335170592447131e-6,
+      -0.0374206118070536,
+      -5.335170592447131e-6,
+      -114.0403028531578,
+      0.00011858492064820036,
+      -0.0374206118070536,
+      0.00011858492064820036,
+      -113.8631592502756
+    ],
+    "h_eff_sc": [
+      -114.19330220027598,
+      -0.00002589634658141362,
+      -0.02827215306556351,
+      -0.00002589634658141362,
+      -114.03955060556758,
+      0.00009583434050531744,
+      -0.02827215306556351,
+      0.00009583434050531744,
+      -113.8471010244807
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_control_pc.npy": "1e8048d7fd9b5b3008cd2924aac1fa0ce88df29c6280736821e752bc4eebc7f1",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_control_sc.npy": "3f22fb54239dca3f58ea40f2abe2b301a8fe681e63799acd7e9e706247e0a2c6",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_first_pc.npy": "feb0f4819e5613d28f5d056248da40f720938ed472cf4757abce3e07a336ce6e",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_first_sc.npy": "c4b619c83e82ab31055c4b4a7fff2de861f5da5725f13e5a904ee3d4d354b2a9",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_second_pc.npy": "2bd1df33db557f2d25d3fcea0405dc2953f1938156ccece91a6e39eabf60b7f7",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_couplings_second_sc.npy": "956dd78e016fd56191c27d2ae86a62bc400a3de89281f7ac6ebc33cc9f3680b3",
+    "tests/data/nevpt2_cubic_point/qd_dynamic_point.json": "14c449d4934c8c50be030098ded7132bae211fc1422104f6a95d462629986b84"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_dynamic_couplings_device::writes_the_difference_references --test-threads=1",
+    "revision": "5d38917d60f2-dirty"
+  },
+  "record": {
+    "check_a": [
+      {
+        "bar": 2.029897744370603e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 1.5763373354023278e-10,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 1.854198873859118e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 1.3352385722694563e-10,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 3.233701820683242e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 1.1282317718963595e-9,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 1.9327123930863465e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 1.5706208555954504e-10,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 2.952805193070803e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 3.6283774959176493e-10,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 2.5092205963680263e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 5.07534209104321e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 2.5092205963680263e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 5.074326792087192e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.866188698040634e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 9.138704561975283e-10,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 1.905313068214089e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 1.0910921480005407e-10,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 2.1412016267263954e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 2.3970898530012436e-10,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 1.9590271066889394e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 2.6436939443152948e-11,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 2.5162903095702422e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 8.95141040284375e-11,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 2.484967405245934e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 4.0699481285155765e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 2.484967405245934e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 4.0692063607572493e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.8310215695540108e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 2.0991266147171728e-10,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 1.9564243093812357e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 1.9849325227092388e-10,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 2.0128264495711465e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 2.339873945642057e-10,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 1.9221622548927252e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 6.604277610899877e-10,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 2.4821199541361707e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 6.751833976897241e-11,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 2.4785403088908124e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 3.5838498141371744e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 2.4785403088908124e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 3.5839385625902054e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.1705766331952605e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 4.1869016337726245e-11,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 1.2798621317319022e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 6.848674345737507e-11,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 1.2008897883627352e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 1.0339257228153541e-10,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 1.2776385683943629e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 1.4436456891031568e-10,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 1.8602643765094887e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 2.4195541859124703e-10,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 1.703652625211574e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 4.0383477117877925e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.703652625211574e-8,
+        "contraction": "pc",
+        "direction": 0,
+        "miss": 4.036121992179176e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.0849931817548704e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 8.0214754109853e-11,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 1.2888367944102308e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 4.3999528742406485e-10,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 1.0813556578522672e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 9.916492973993662e-12,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 1.1157864068600589e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 8.246009777779229e-11,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 1.894786013913652e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 1.528570153753409e-9,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 1.2294117702919245e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 1.0955976403881351e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.2294117702919245e-8,
+        "contraction": "pc",
+        "direction": 1,
+        "miss": 1.0969049279996311e-10,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.0933377956580366e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 3.388323475961297e-11,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 1.3073888237660641e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 3.2363850989880656e-10,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 1.0678098711377368e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 1.6957837911668605e-11,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 1.1289740800357664e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 1.155454551482471e-11,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 1.962003726787285e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 1.108301453433061e-9,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 1.133444920547258e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 2.1356763579838397e-11,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.133444920547258e-8,
+        "contraction": "pc",
+        "direction": 2,
+        "miss": 2.109935143268515e-11,
+        "states": [
+          2,
+          2
+        ]
+      }
+    ],
+    "control": {
+      "pc": {
+        "h": 0.00390625,
+        "largest_gradient_norm": 4.85262194330471e-13,
+        "separated": true,
+        "separation": 21974.45200715128,
+        "sigma": [
+          1.6958639954588688e-12,
+          2.1929023752176864e-11,
+          2.9343261801919004e-12
+        ]
+      },
+      "sc": {
+        "h": 0.00048828125,
+        "largest_gradient_norm": 6.682497861913253e-13,
+        "separated": true,
+        "separation": 119.32829954767719,
+        "sigma": [
+          2.093613693012432e-12,
+          3.4149734854382514e-12,
+          3.498995494882864e-12
+        ]
+      }
+    },
+    "layout": {
+      "first": "[rung][pair][Q′][Q]: the first difference of M along the pair's second direction",
+      "second": "[rung][pair][Q]: D_uv of M's row P, M = Rᵀ H_eff R"
+    },
+    "pairs": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        1,
+        2
+      ]
+    ],
+    "pc": {
+      "h_first": 0.00390625,
+      "h_second": 0.00390625,
+      "largest_gradient_norm": [
+        1.0427980532349697e-12,
+        1.0427980532349697e-12
+      ],
+      "over": [
+        {
+          "bar": 1.6297886976012638e-7,
+          "pair": [
+            0,
+            0
+          ],
+          "q": 0
+        },
+        {
+          "bar": 2.066396471423144e-6,
+          "pair": [
+            0,
+            0
+          ],
+          "q": 1
+        },
+        {
+          "bar": 1.590813817958158e-7,
+          "pair": [
+            0,
+            1
+          ],
+          "q": 0
+        },
+        {
+          "bar": 2.102973340364565e-6,
+          "pair": [
+            0,
+            1
+          ],
+          "q": 1
+        },
+        {
+          "bar": 1.5849021024053076e-7,
+          "pair": [
+            1,
+            2
+          ],
+          "q": 0
+        },
+        {
+          "bar": 2.3306457895539915e-6,
+          "pair": [
+            1,
+            2
+          ],
+          "q": 1
+        }
+      ],
+      "sigma_first": [
+        1.3652524038757368e-12,
+        7.118447592638729e-12,
+        1.6958639954588688e-12,
+        7.118447592638729e-12,
+        1.5823431615311658e-12,
+        2.1929023752176864e-11,
+        1.6958639954588688e-12,
+        2.1929023752176864e-11,
+        2.9343261801919004e-12
+      ],
+      "sigma_second": [
+        1.6958639954588688e-12,
+        2.1929023752176864e-11,
+        2.9343261801919004e-12
+      ],
+      "state": 2
+    },
+    "rungs": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "sc": {
+      "h_first": 0.000244140625,
+      "h_second": 0.00048828125,
+      "largest_gradient_norm": [
+        7.949785990337528e-13,
+        1.5053037505395108e-12
+      ],
+      "over": [
+        {
+          "bar": 0.000028178838035949575,
+          "pair": [
+            0,
+            0
+          ],
+          "q": 0
+        },
+        {
+          "bar": 0.000020443074018781624,
+          "pair": [
+            0,
+            0
+          ],
+          "q": 1
+        },
+        {
+          "bar": 0.000013979234376537729,
+          "pair": [
+            0,
+            1
+          ],
+          "q": 0
+        },
+        {
+          "bar": 0.000021388142241572564,
+          "pair": [
+            0,
+            1
+          ],
+          "q": 1
+        },
+        {
+          "bar": 0.000012881282671281207,
+          "pair": [
+            1,
+            2
+          ],
+          "q": 0
+        },
+        {
+          "bar": 0.000021688354164448467,
+          "pair": [
+            1,
+            2
+          ],
+          "q": 1
+        }
+      ],
+      "sigma_first": [
+        1.3130995727883934e-12,
+        1.317227250546683e-12,
+        1.6445330898832077e-12,
+        1.317227250546683e-12,
+        1.4709144349302497e-12,
+        2.3423675011943596e-12,
+        1.6445330898832077e-12,
+        2.3423675011943596e-12,
+        2.3867410698726666e-12
+      ],
+      "sigma_second": [
+        2.093613693012432e-12,
+        3.4149734854382514e-12,
+        3.498995494882864e-12
+      ],
+      "state": 2
+    },
+    "seeds": [
+      52270,
+      52271,
+      52272
+    ],
+    "tol_grad": 1e-12,
+    "unit": 1e-14
+  }
+}
