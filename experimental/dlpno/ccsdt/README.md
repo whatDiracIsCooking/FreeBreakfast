@@ -43,7 +43,7 @@ line until its issue lands; then it has its own code, its test and its
 | Module | What | Checked by | Issue |
 |---|---|---|---|
 | `thresholds` | `CcsdtThresholds`: ccsd's thresholds and the eight of the triples, the defaults and `zero()` | `tests/thresholds.rs` | #6233 |
-| `goldens` | canonical DF-CCSDT, DF-CCSD and DF-CCSD(T) energies, and `h2o`'s amplitudes | the energy expression at the amplitudes, the CCSD energy against `../ccsd`'s, `--check` | #6234 |
+| `goldens` | canonical DF-CCSDT, DF-CCSD and DF-(T) energies of `h2o`, `h2o_dimer`, `h2o_dimer_60` and propane, and `h2o`'s amplitudes | the energy expression at the amplitudes, the CCSD energy against `../ccsd`'s, `--check` | #6234 |
 | `dense` | the oracle: the equations, each named term a function (`notes/equations.md`), the solve and the (T0) energy | the residuals at PySCF's amplitudes, covariance, the goldens' energies | #6237, #6242 |
 | `triples` | the triples list, each triple's domain and its TNOs | the dense density in complete spaces, orthonormality, nesting | #6236 |
 | `overlaps` | the triples' spaces against each other's, the pairs' and the singles', and amplitudes carried between them | the dense overlaps; explicit sums | #6239 |
@@ -77,6 +77,17 @@ Turney's (`../README.md`, "The papers").
 | `tno_strong_scale`, `tno_weak_scale` | 10, 100 | the iterated TNOs' cutoff, × `t_cut_tno` |
 
 `zero()` sets every cutoff to 0 and keeps the scales and the fraction.
+
+## The goldens
+
+Canonical DF-CCSDT (PySCF 2.14, `reference/ccsdt.py`) for `h2o`, `h2o_dimer`,
+`h2o_dimer_60` and **propane, in butane's place**: one iteration of butane
+(13 LMOs, 89 virtuals) had not finished after 24 minutes and held 5 GB on the
+shared 4-core, 15 GB box, so the whole run would have passed the 4-hour limit
+set for it. `goldens::load(name)` reads the energies and
+`goldens::molecule(name)` the molecule with its SCF golden, propane's from
+this crate's own `reference/data/`. Propane's run is not finished: it has
+its SCF golden and no DF-CCSDT energies yet. `reference/data/README.md` has the rest.
 
 ## Conventions
 
