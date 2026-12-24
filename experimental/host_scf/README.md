@@ -390,6 +390,7 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `three_center` | `(μν\|P)`, spherical, at any l, and its two contractions | #5658 |
 | `three_center_gradient` | Its nuclear derivatives, contracted | #5660 |
 | `three_center_derivative` | Its nuclear derivative on one coordinate, uncontracted | #6048 |
+| `three_center_hessian` | Its second nuclear derivatives, contracted | #6047 |
 | `jk` | The fitted J and K of a symmetric density, and the K of any | #5659, #6049 |
 | `rhf` | The closed-shell DF-RHF | #5661 |
 | `rhf_gradient` | The nuclear gradient of the DF-RHF | #5678 |
@@ -568,6 +569,54 @@ l >= 1.
 The largest derivative is 1.9 to 2.8 on the four. One coordinate takes
 about one tensor build: 0.04 s (water) to 0.11 s (formaldehyde) in debug,
 on a cloud container that was busy with other work.
+
+### `three_center_hessian`
+
+The second nuclear derivatives of `(μν|P)`, contracted, over the orbital
+and the aux centres: the symmetric `3N × 3N` matrix, `(3 A + i, 3 B + j)`
+at `(3 A + i) * 3N + 3 B + j`.
+
+| Function | What |
+|----------|------|
+| `contract_product(basis, aux, aux_atoms, d, c)` | `Σ_μν,P D_μν c_P ∂²(μν\|P)/∂R∂R'` |
+| `contract_gamma(basis, aux, aux_atoms, gamma)` | `Σ_k,P Γ_kP ∂²(k\|P)/∂R∂R'`, `Γ` in the tensor's layout |
+
+The arguments are `three_center_gradient`'s; an aux shell that names no
+atom stays where it is.
+
+**How.** `three_center_gradient`'s loops one order up: the pair's Hermite
+expansion two momenta up on each side, and `∂²/∂A∂A`, `∂²/∂B∂B` and
+`∂²/∂A∂B` read off it, Boys order 18 at g and l = 8, asserted against the
+table's 20 at compile time. The aux centre is by translational invariance.
+A triple with shells on two atoms has one second derivative, `+` on the two
+diagonal blocks and `-` between them, and is read from the atom that holds
+one centre: `∂²/∂A∂A` or `∂²/∂B∂B`, or, where the orbital pair is on one
+atom, the pair's rigid motion `T`, the plain expansion two Hermite indices
+up. No block is then the small difference of terms of a core exponent's
+size. `Γ` is summed with one atom's aux shells first, so the expansions are
+contracted once per atom, not once per triple.
+
+**The checks** (`tests/three_center_hessian.rs`; seeded random `D`, `c` and
+`Γ`; the reference is the five-point difference of
+`three_center_gradient`'s contractions at h = 1e-3 bohr, so no golden
+file). The difference's bar is `three_center_derivative`'s formula, `δ` now
+a contracted gradient's: the element's rounding, times the steepest orbital
+shell's `‖∇φ‖`, times `‖Γ ∘ (μν|P)‖_F`, a sum of random signs.
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| both forms vs the difference, water (largest element 36) | 2.0e-8 | 8.8e-11 |
+| the same, formaldehyde (28) | 3.2e-8 | 2.2e-10 |
+| the same, H2S (15) | 8.6e-8 | 2.9e-10 |
+| the same, water in `three_center.py`'s sets through g and l = 8 (95), with every third aux shell on no atom too | 1.3e-8 | 2.9e-10 |
+| the matrix's asymmetry, all four | 1.9e-13 | 1.8e-15 |
+| its rows' sums over the atoms, all four | 1.9e-13 | 3.3e-14 |
+| `contract_product` vs `contract_gamma` at `Γ = D c`, relative | 1e-12 | 0 (they share the sum) |
+
+The bars are per system and form; the table has each row's tightest.
+
+One contraction takes 0.02 s on water, 0.16 s on formaldehyde and 0.07 s on
+H2S in debug, on a cloud container that was busy with other work.
 
 ### `jk`
 
