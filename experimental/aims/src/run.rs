@@ -28,7 +28,9 @@ use rayon::prelude::*;
 
 use crate::basis::{self, Basis, Coupling, Elements, End, Named, Scope};
 use crate::checkpoint::{self, Field, Reader, Writer};
-use crate::electronic::{self, Eigenvectors, Electronic, Persist, Point, Signs, Surrogate, Want};
+use crate::electronic::{
+    self, Eigenvectors, Electronic, Overlaps, Persist, Point, Signs, Surrogate, Want,
+};
 use crate::gaussian::Gaussian;
 use crate::grid::Packet;
 use crate::model::Diabatic;
@@ -1767,8 +1769,9 @@ pub fn pool(threads: usize) -> Arc<ThreadPool> {
     )
 }
 
-/// An [`Electronic`] that counts its calls: every evaluation, and those
-/// that asked for a coupling vector (`Want::couplings` not empty).
+/// An [`Electronic`] that counts its calls: every evaluation, those that
+/// asked for a coupling vector (`Want::couplings` not empty) and, apart from
+/// both, the overlaps between two carried points ([`Overlaps::between`]).
 #[derive(Clone, Debug)]
 pub struct Counted<E> {
     /// The backend.
@@ -1784,6 +1787,9 @@ pub struct Evaluations {
     pub total: usize,
     /// Those that asked for at least one coupling vector `d_IJ`.
     pub coupling: usize,
+    /// The calls of [`Overlaps::between`], which are no evaluations: neither
+    /// count above holds them.
+    pub overlaps: usize,
 }
 
 impl<E> Counted<E> {
@@ -1813,6 +1819,17 @@ impl<E: Electronic> Electronic for Counted<E> {
     }
 }
 
+impl<E: Overlaps> Overlaps for Counted<E> {
+    fn between(
+        &mut self,
+        a: &Self::Carried,
+        b: &Self::Carried,
+    ) -> Result<Vec<Vec<f64>>, electronic::Error> {
+        self.count.overlaps += 1;
+        self.inner.between(a, b)
+    }
+}
+
 /// The counts are state: a resumed run's counts continue the stopped run's.
 impl<E: Persist> Persist for Counted<E> {
     fn carried_out(&self, carried: &Self::Carried) -> Vec<u8> {
@@ -1826,19 +1843,21 @@ impl<E: Persist> Persist for Counted<E> {
     fn state_out(&self) -> Vec<u8> {
         let mut out = (self.count.total as u64).to_le_bytes().to_vec();
         out.extend((self.count.coupling as u64).to_le_bytes());
+        out.extend((self.count.overlaps as u64).to_le_bytes());
         out.extend(self.inner.state_out());
         out
     }
 
     fn state_in(&mut self, bytes: &[u8]) -> Result<(), String> {
-        if bytes.len() < 16 {
-            return Err(format!("{} bytes of counts, not 16", bytes.len()));
+        if bytes.len() < 24 {
+            return Err(format!("{} bytes of counts, not 24", bytes.len()));
         }
         let count = |k: usize| u64::from_le_bytes(bytes[8 * k..8 * k + 8].try_into().unwrap());
-        self.inner.state_in(&bytes[16..])?;
+        self.inner.state_in(&bytes[24..])?;
         self.count = Evaluations {
             total: count(0) as usize,
             coupling: count(1) as usize,
+            overlaps: count(2) as usize,
         };
         Ok(())
     }
@@ -2560,6 +2579,33 @@ mod tests {
             count.total,
             uncounted.total
         );
+    }
+
+    /// An overlap between two carried points leaves the evaluation counts as
+    /// they were and is counted apart; all three survive a checkpoint.
+    #[test]
+    fn overlaps_are_counted_apart_from_evaluations() {
+        let surrogate = Surrogate::new(Cut::WIDE, Signs::Seeded(6208));
+        let mut s = Counted::new(surrogate.clone());
+        let coupled = Want {
+            couplings: vec![(0, 1)],
+            ..Want::default()
+        };
+        let (_, a) = s.evaluate(&[-1.0], &coupled, None).unwrap();
+        let (_, b) = s.evaluate(&[1.0], &Want::default(), None).unwrap();
+        let before = s.count;
+        for _ in 0..3 {
+            s.between(&a, &b).unwrap();
+        }
+        assert_eq!((before.total, before.coupling, before.overlaps), (2, 1, 0));
+        let after = Evaluations {
+            overlaps: 3,
+            ..before
+        };
+        assert_eq!(s.count, after);
+        let mut resumed = Counted::new(surrogate);
+        resumed.state_in(&s.state_out()).unwrap();
+        assert_eq!(resumed.count, after);
     }
 
     /// Every file of `dir`, by name.

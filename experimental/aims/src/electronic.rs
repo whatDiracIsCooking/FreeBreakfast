@@ -117,6 +117,14 @@ pub trait Electronic {
     ) -> Result<(Point, Self::Carried), Error>;
 }
 
+/// A backend that can overlap the states of any two points it carried. Its
+/// own trait, so that a backend without it still runs every mode that needs none.
+pub trait Overlaps: Electronic {
+    /// `O_IJ = ⟨φ_I(a)|φ_J(b)⟩` over all N states, with the signs each point's
+    /// evaluation returned; no electronic structure is solved.
+    fn between(&mut self, a: &Self::Carried, b: &Self::Carried) -> Result<Vec<Vec<f64>>, Error>;
+}
+
 /// A backend whose run can be checkpointed ([`crate::run::start`],
 /// [`crate::run::resume`]): its [`Electronic::Carried`] as bytes out and
 /// bytes in, and its own state, if it has any that later calls depend on
@@ -193,6 +201,20 @@ fn column(v: &Mat2, j: usize) -> [f64; 2] {
     [v[0][j], v[1][j]]
 }
 
+/// `O_IJ = ⟨a_I|b_J⟩` of two points' eigenvectors.
+fn overlap(a: &Mat2, b: &Mat2) -> Vec<Vec<f64>> {
+    (0..2)
+        .map(|i| {
+            (0..2)
+                .map(|j| {
+                    let (a, b) = (column(a, i), column(b, j));
+                    a[0] * b[0] + a[1] * b[1]
+                })
+                .collect()
+        })
+        .collect()
+}
+
 fn bilinear(a: [f64; 2], m: &Mat2, b: [f64; 2]) -> f64 {
     a[0] * (m[0][0] * b[0] + m[0][1] * b[1]) + a[1] * (m[1][0] * b[0] + m[1][1] * b[1])
 }
@@ -267,18 +289,7 @@ impl<M: Diabatic> Electronic for Surrogate<M> {
             couplings.push((i, j, d));
         }
         let overlap = match (want.overlap, carried) {
-            (true, Some(Eigenvectors(c))) => Some(
-                (0..N)
-                    .map(|i| {
-                        (0..N)
-                            .map(|j| {
-                                let (a, b) = (column(c, i), column(&v, j));
-                                a[0] * b[0] + a[1] * b[1]
-                            })
-                            .collect()
-                    })
-                    .collect(),
-            ),
+            (true, Some(Eigenvectors(c))) => Some(overlap(c, &v)),
             _ => None,
         };
         let point = Point {
@@ -288,6 +299,16 @@ impl<M: Diabatic> Electronic for Surrogate<M> {
             overlap,
         };
         Ok((point, Eigenvectors(v)))
+    }
+}
+
+impl<M: Diabatic> Overlaps for Surrogate<M> {
+    fn between(
+        &mut self,
+        Eigenvectors(a): &Eigenvectors,
+        Eigenvectors(b): &Eigenvectors,
+    ) -> Result<Vec<Vec<f64>>, Error> {
+        Ok(overlap(a, b))
     }
 }
 
@@ -476,6 +497,34 @@ mod tests {
         }
         // The signs were drawn: about half of the 1000 states flipped.
         assert!((300..700).contains(&flips), "{flips} flips");
+    }
+
+    /// `between(a, b)` at seeded pairs of points, up to 8 bohr apart and each
+    /// with its own drawn signs: `between(b, a)`'s transpose to the bit (the
+    /// same products in the same order), and the overlap `evaluate` returns at
+    /// `b` against `a` within the issue's 1e-14 (rounding of an O(1) sum).
+    #[test]
+    fn between_is_the_evaluated_overlap() {
+        let want = Want {
+            overlap: true,
+            ..Want::default()
+        };
+        for cone in cones() {
+            let mut s = Surrogate::new(cone, Signs::Seeded(16));
+            for (ra, rb) in geometries(8, 200).iter().zip(geometries(9, 200)) {
+                let (_, a) = s.evaluate(ra, &Want::default(), None).unwrap();
+                let (p, b) = s.evaluate(&rb, &want, Some(&a)).unwrap();
+                let evaluated = p.overlap.unwrap();
+                let (ab, ba) = (s.between(&a, &b).unwrap(), s.between(&b, &a).unwrap());
+                for i in 0..2 {
+                    for j in 0..2 {
+                        assert_eq!(ab[i][j].to_bits(), ba[j][i].to_bits());
+                        let diff = (ab[i][j] - evaluated[i][j]).abs();
+                        assert!(diff <= 1e-14, "({i}, {j}) at {ra:?}, {rb:?}: {diff:e}");
+                    }
+                }
+            }
+        }
     }
 
     /// A surrogate restored from another's state draws the same signs, and
