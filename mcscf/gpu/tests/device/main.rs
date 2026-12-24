@@ -60,6 +60,7 @@ mod df_cubic_k3_sa_harness_device;
 mod df_cubic_mixture_device;
 mod df_cubic_response_sa_device;
 mod df_cubic_z_terms_device;
+mod df_hessian_body_rerun_device;
 mod dw_solve_device;
 mod dw_solve_ras_device;
 mod dynamic_response_device;
