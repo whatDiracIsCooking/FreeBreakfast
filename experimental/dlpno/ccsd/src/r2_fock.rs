@@ -21,19 +21,19 @@ use crate::pno_integrals::{Bases, PairBlocks};
 #[derive(Clone, Debug)]
 pub struct FockParts {
     /// `(ai|bj)~` at `a + n b`.
-    driving: Vec<f64>,
+    pub driving: Vec<f64>,
     /// `F̃_ac` at `a + n c`.
-    f_vv: Vec<f64>,
+    pub f_vv: Vec<f64>,
     /// `F̃_ke` at `k + n_occ e`.
-    f_oo: Vec<f64>,
+    pub f_oo: Vec<f64>,
     /// `W_kl,ij` at `k + n_occ l`.
-    w: Vec<f64>,
+    pub w: Vec<f64>,
     /// `Σ_d u_ij^bd (jd|ic)`, and for i ≠ j the same of ji: the pair's
     /// share of `F̃_bc − A_bc`, at `b + n c`.
-    particle: Vec<f64>,
+    pub particle: Vec<f64>,
     /// The pair's share of `G − F̃`: at `k + n_occ`, `Σ_cd u_ij^cd (kd|ic)`,
     /// of `G_kj`; at k, `Σ_cd u_ji^cd (kd|jc)`, of `G_ki`, zero for i = j.
-    hole: Vec<f64>,
+    pub hole: Vec<f64>,
 }
 
 /// Pair ij's parts, from its dressed `blocks` and `fock` and its amplitudes

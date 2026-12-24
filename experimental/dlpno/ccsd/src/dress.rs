@@ -49,12 +49,12 @@ impl FockBlocks {
 
 /// LMO m's integrals `(m c|K)` in its singles space, over its slab's aux
 /// functions: what [`coulomb`] contracts, kept over the iterations.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SinglesSlab {
-    /// The aux functions.
-    aux: Vec<usize>,
-    /// `(m c|K)` at `c + n K`.
-    values: Vec<f64>,
+    /// The aux functions, sorted.
+    pub aux: Vec<usize>,
+    /// `(m c|K)` at `c + n K`, K a position in `aux`.
+    pub values: Vec<f64>,
 }
 
 /// Every LMO's slab in `bases`' singles spaces.
@@ -88,6 +88,15 @@ pub fn coulomb(slabs: &[SinglesSlab], t1: &[Vec<f64>], naux: usize) -> Vec<f64> 
         }
     }
     x
+}
+
+/// `j = L⁻¹ 2X` over `blocks`' fitting domain, `x` being [`coulomb`]'s
+/// vector: the singles' mean field `Σ_K j_K B^K_pq` as the dressing reads it.
+#[must_use]
+pub fn fitted_coulomb(blocks: &PairBlocks, x: &[f64]) -> Vec<f64> {
+    let mut j: Vec<f64> = blocks.aux.iter().map(|&k| 2.0 * x[k]).collect();
+    solve_lower(&blocks.metric, blocks.naux(), false, &mut j);
+    j
 }
 
 /// `[K, q, p]` of `x[K, p, q]`, `p` of the middle index.
@@ -125,8 +134,7 @@ pub fn dress(
     let ov_k = swapped(&blocks.ov, naux, n);
 
     // The mean field of the singles: F' = F + J·B − (pc|kq) t_k^c.
-    let mut j: Vec<f64> = blocks.aux.iter().map(|&k| 2.0 * x[k]).collect();
-    solve_lower(&blocks.metric, naux, false, &mut j);
+    let j = fitted_coulomb(blocks, x);
     let direct = |b: &[f64]| matmul(b, (naux, b.len() / naux), true, &j, (naux, 1), false);
     // Σ_Kk w[(K, k), p] b[(K, k), q].
     let exchange = |w: &[f64], b: &[f64]| {

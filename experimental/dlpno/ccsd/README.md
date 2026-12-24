@@ -343,7 +343,7 @@ every coupling term and stay resident.
 
 A DLPNO-(T) over triples ijk builds, for each, a domain from its three pairs,
 its TNOs from their densities, and `W` from integrals in that space. From this
-crate it would read:
+crate it reads:
 
 - the converged `t2` of the strong pairs and `t1`, in their spaces;
 - the weak pairs' SC-LMP2 amplitudes, since a triple with a weak pair in it can
@@ -354,17 +354,18 @@ crate it would read:
   and maps behind it;
 - readers of the unfitted integrals over **any** list, not the pair blocks: a
   triple's domain is the union of three pairs', so `(i μ̃|K)`
-  (`Pairs::transformed`), `(μ̃ ν̃|K)` and `(i j|K)` (`PairIntegrals`), whose
-  second `correlate` now drops, and the metric (`Orbitals`).
+  (`Pairs::transformed`), `(μ̃ ν̃|K)` and `(i j|K)` (`PairIntegrals`), which
+  `correlate` drops, and the metric (`Orbitals`).
 
-So `correlate` would return its state beside the energy:
+So `energy::converge` returns the state beside the energy (#6197), with the
+whole `Equations`, whose `bases` are above, since the gradient reads the rest:
 
 ```rust
 pub struct Converged {
     pub energy: Energy,
     pub pairs: Pairs,
     pub like: PairIntegrals,
-    pub bases: Bases,
+    pub equations: Equations,
     pub amplitudes: Amplitudes,
 }
 

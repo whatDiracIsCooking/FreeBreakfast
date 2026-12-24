@@ -14,11 +14,13 @@
 //! `notes/transform_vv.md` is the account.
 
 use contracts::debug_requires;
+use fb_basis::BasisSet;
 use fb_core::eq;
 use fb_core::primitives::lower_index;
 use fb_dlpno_mp2::domains::Domains;
 use fb_dlpno_mp2::energy::Orbitals;
-use fb_dlpno_mp2::eri3::Eri3;
+use fb_dlpno_mp2::eri3::{BlockSource, Eri3};
+use fb_dlpno_mp2::sparse_map::SparseMap;
 use fb_dlpno_mp2::transform::{function_shells, shells_covering};
 use rayon::prelude::*;
 
@@ -26,15 +28,15 @@ use crate::linalg::matmul;
 
 /// One aux shell's integrals over the pairs of one list.
 #[derive(Clone, Debug, PartialEq)]
-struct ShellBlock {
+pub struct ShellBlock {
     /// The shell's list, sorted.
-    members: Vec<usize>,
+    pub members: Vec<usize>,
     /// The shell's first aux function.
-    k0: usize,
+    pub k0: usize,
     /// Per function of the shell, the packed lower triangle over
     /// `members`: `(p q|k0 + m)`, `q ≤ p`, at `lower_index(p, q) + m ·
     /// lower_index(members.len(), 0)`.
-    values: Vec<f64>,
+    pub values: Vec<f64>,
 }
 
 /// `(p q|K)` over pairs of like functions (PAOs, or LMOs), each aux shell
@@ -42,12 +44,22 @@ struct ShellBlock {
 #[derive(Clone, Debug, PartialEq)]
 pub struct LikePairs {
     /// Per aux shell, in order.
-    shells: Vec<ShellBlock>,
+    pub shells: Vec<ShellBlock>,
     /// The shell of each aux function.
-    shell_of: Vec<usize>,
+    pub shell_of: Vec<usize>,
 }
 
 impl LikePairs {
+    /// The same lists with every value zero: an adjoint to fill.
+    #[must_use]
+    pub fn zeroed(&self) -> LikePairs {
+        let mut zero = self.clone();
+        for shell in &mut zero.shells {
+            shell.values.fill(0.0);
+        }
+        zero
+    }
+
     /// The elements stored.
     #[must_use]
     pub fn stored(&self) -> usize {
@@ -114,17 +126,73 @@ pub struct PairIntegrals {
     pub lmo: LikePairs,
 }
 
-/// Both sets over `domains`' maps, one rayon task per aux shell.
+/// The five maps the transformation is driven by, each over functions.
+#[derive(Clone, Copy, Debug)]
+pub struct LikeMaps<'a> {
+    /// `L(K→μ̃)`: the PAOs of aux function K.
+    pub aux_pao: &'a SparseMap,
+    /// `L(K→i)`: the LMOs of K.
+    pub aux_lmo: &'a SparseMap,
+    /// `L(K→μ)`: the AOs K's LMOs are summed over, with `lmo_ao`.
+    pub aux_lmo_ao: &'a SparseMap,
+    /// `L(K→ν)`: the AOs every PAO of K is summed over.
+    pub aux_pao_ao: &'a SparseMap,
+    /// `L(i→μ)`: LMO i's AO domain.
+    pub lmo_ao: &'a SparseMap,
+}
+
+impl<'a> From<&'a Domains> for LikeMaps<'a> {
+    fn from(domains: &'a Domains) -> Self {
+        LikeMaps {
+            aux_pao: &domains.aux_pao,
+            aux_lmo: &domains.aux_lmo,
+            aux_lmo_ao: &domains.aux_lmo_ao,
+            aux_pao_ao: &domains.aux_pao_ao,
+            lmo_ao: &domains.lmo_ao,
+        }
+    }
+}
+
+/// [`transform_like`] of `orbitals`' LMOs and PAOs over `domains`' maps.
 #[debug_requires(eq!(domains.lmo_ao.n_rows(), orbitals.n_lmo()), "the maps are over the orbitals")]
 #[must_use]
 pub fn transform_vv(orbitals: &Orbitals, domains: &Domains) -> PairIntegrals {
-    let eri = Eri3::new(&orbitals.basis, &orbitals.aux);
-    let ao_shell = function_shells(&orbitals.basis);
-    let (pao, lmo) = (0..orbitals.aux.nshells() as usize)
+    transform_like(
+        &Eri3::new(&orbitals.basis, &orbitals.aux),
+        &orbitals.basis,
+        &orbitals.aux,
+        &orbitals.lmos.coefficients,
+        &orbitals.paos.coefficients,
+        &LikeMaps::from(domains),
+    )
+}
+
+/// `(μ̃ ν̃|K)` over the columns of the `nao × n_pao` `paos` and `(i j|K)` over
+/// those of the `nao × n_lmo` `c`, from `eri`, `(μν|K)` over `basis` and its
+/// fitting set `aux` or any tensor in its place.
+///
+/// An aux shell's rows are read from its first function, so each must be
+/// the same for every function of the shell. One rayon task per aux shell.
+#[debug_requires(eq!(eri.nao(), basis.nao_sphe() as usize), "eri is over basis")]
+#[debug_requires(eq!(eri.naux(), aux.nao_sphe() as usize), "eri is over aux")]
+#[debug_requires(eq!(c.len(), eri.nao() * maps.aux_lmo.n_cols()), "c is nao × n_lmo")]
+#[debug_requires(eq!(paos.len(), eri.nao() * maps.aux_pao.n_cols()), "paos is nao × n_pao")]
+#[debug_requires(eq!(maps.lmo_ao.n_rows(), maps.aux_lmo.n_cols()), "each LMO has its AOs")]
+#[must_use]
+pub fn transform_like(
+    eri: &dyn BlockSource,
+    basis: &BasisSet,
+    aux: &BasisSet,
+    c: &[f64],
+    paos: &[f64],
+    maps: &LikeMaps<'_>,
+) -> PairIntegrals {
+    let ao_shell = function_shells(basis);
+    let (pao, lmo) = (0..aux.nshells() as usize)
         .into_par_iter()
-        .map(|k| one_shell(&eri, &ao_shell, orbitals, domains, k))
+        .map(|k| one_shell(eri, &ao_shell, aux, c, paos, maps, k))
         .unzip();
-    let shell_of = function_shells(&orbitals.aux);
+    let shell_of = function_shells(aux);
     PairIntegrals {
         pao: LikePairs {
             shells: pao,
@@ -139,17 +207,19 @@ pub fn transform_vv(orbitals: &Orbitals, domains: &Domains) -> PairIntegrals {
 
 /// Aux shell `k`'s PAO and LMO blocks.
 fn one_shell(
-    eri: &Eri3,
+    eri: &dyn BlockSource,
     ao_shell: &[usize],
-    orbitals: &Orbitals,
-    domains: &Domains,
+    aux: &BasisSet,
+    c: &[f64],
+    paos: &[f64],
+    maps: &LikeMaps<'_>,
     k: usize,
 ) -> (ShellBlock, ShellBlock) {
     let nao = eri.nao();
-    let k0 = orbitals.aux.ao_offset_sphe(k as u32) as usize;
-    let nk = orbitals.aux.shells()[k].function_count_sphe() as usize;
-    let (paos, lmos) = (domains.aux_pao.row(k0), domains.aux_lmo.row(k0));
-    let (k_mu, k_nu) = (domains.aux_lmo_ao.row(k0), domains.aux_pao_ao.row(k0));
+    let k0 = aux.ao_offset_sphe(k as u32) as usize;
+    let nk = aux.shells()[k].function_count_sphe() as usize;
+    let (k_pao, k_lmo) = (maps.aux_pao.row(k0), maps.aux_lmo.row(k0));
+    let (k_mu, k_nu) = (maps.aux_lmo_ao.row(k0), maps.aux_pao_ao.row(k0));
     let mut both = [k_mu, k_nu].concat();
     both.sort_unstable();
     both.dedup();
@@ -182,9 +252,9 @@ fn one_shell(
             values,
         }
     };
-    let c_pao = side(paos, &orbitals.paos.coefficients, &|_, mu| holds(k_nu, mu));
-    let c_lmo = side(lmos, &orbitals.lmos.coefficients, &|i, mu| {
-        holds(k_mu, mu) && holds(domains.lmo_ao.row(i), mu)
+    let c_pao = side(k_pao, paos, &|_, mu| holds(k_nu, mu));
+    let c_lmo = side(k_lmo, c, &|i, mu| {
+        holds(k_mu, mu) && holds(maps.lmo_ao.row(i), mu)
     });
-    (block(paos, &c_pao), block(lmos, &c_lmo))
+    (block(k_pao, &c_pao), block(k_lmo, &c_lmo))
 }

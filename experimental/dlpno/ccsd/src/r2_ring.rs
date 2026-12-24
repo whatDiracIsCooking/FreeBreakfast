@@ -23,7 +23,8 @@ use crate::pno_integrals::{Bases, PairBlocks};
 
 /// Pair q's matrix `x` with the wanted orbital first: `x` itself, or its
 /// transpose when `flip` (the orbital is q's second).
-fn oriented(x: &[f64], flip: bool) -> Vec<f64> {
+#[must_use]
+pub fn oriented(x: &[f64], flip: bool) -> Vec<f64> {
     let n = x.len().isqrt();
     if flip {
         transposed(x, (n, n))
@@ -33,7 +34,12 @@ fn oriented(x: &[f64], flip: bool) -> Vec<f64> {
 }
 
 /// `S^{p,q} x S^{r,p}`: the `x` of q's by r's orbitals carried into p's.
-fn gathered(bases: &Bases, p: usize, q: usize, x: &[f64], r: usize) -> Vec<f64> {
+///
+/// # Panics
+///
+/// As [`Bases::overlap`], for p with q or with r.
+#[must_use]
+pub fn gathered(bases: &Bases, p: usize, q: usize, x: &[f64], r: usize) -> Vec<f64> {
     let (n, m) = (bases.pair[p].len(), bases.pair[r].len());
     let left = transposed(&bases.carried(p, q, x, m), (n, m));
     transposed(&bases.carried(p, r, &left, n), (n, n))
@@ -86,10 +92,10 @@ pub fn exchange_part(bases: &Bases, p: usize, blocks: &PairBlocks, t2: &[Vec<f64
 #[derive(Clone, Debug)]
 pub struct RingParts {
     /// `(ia|jb)`.
-    exchange: Vec<f64>,
+    pub exchange: Vec<f64>,
     /// `2 (ai|kc)~ − (ac|ki)~` for each of the pair's two orders: entry 0
     /// has k = j, entry 1 has i and j exchanged (equal for i = j).
-    d: [Vec<f64>; 2],
+    pub d: [Vec<f64>; 2],
 }
 
 /// Pair ij's integrals, from its dressed `blocks`.
