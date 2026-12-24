@@ -47,7 +47,7 @@ fn z_share_is_the_harnesss_b_z_sc_and_pc() {
             start.elapsed().as_secs_f64(),
             p.e_cas
         );
-        let shares = b_shares::read(contraction);
+        let shares = b_shares::read("", contraction);
         let [n_param, n3] = shares.shape;
         let w = &p.water;
         let oo = inactive_pairs(w.n_mo, (w.n_core, w.n_act));

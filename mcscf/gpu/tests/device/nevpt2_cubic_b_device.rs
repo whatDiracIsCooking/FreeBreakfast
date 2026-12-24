@@ -122,13 +122,13 @@ fn directions(p: &Point) -> Vec<Vec<f64>> {
 }
 
 /// The water's coordinate line at `p`: `e` itself.
-fn whole(_: &Point, e: &[f64]) -> Vec<f64> {
+pub(crate) fn whole(_: &Point, e: &[f64]) -> Vec<f64> {
     e.to_vec()
 }
 
 /// L_x at R₀ + `s along(p, d)` of each of `points`, each its own plan
 /// (`b::evaluate`), PC's walk at `floor`.
-fn each(
+pub(crate) fn each(
     points: &[&Point],
     (s, d): (f64, &[f64]),
     floor: f64,

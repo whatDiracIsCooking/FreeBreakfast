@@ -32,7 +32,7 @@ use fb_mcscf::third_derivative::{Spans, ThirdDerivative};
 use super::super::pass::upload;
 use super::super::reference_point::GAUGE;
 use super::super::water::{self, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
-use super::point::{self, Point};
+use super::point::Point;
 use super::{command, path};
 
 /// The set.
@@ -49,25 +49,30 @@ pub struct Shares {
     pub bar: [Vec<f64>; 3],
 }
 
-/// The arrays' file stem under `contraction`: `b_shares_<sc|pc>`.
-pub fn stem(contraction: Contraction) -> String {
+/// The arrays' file stem of the set `<prefix>b_shares` under
+/// `contraction`: `<prefix>b_shares_<sc|pc>`.
+pub fn stem(prefix: &str, contraction: Contraction) -> String {
     let key = match contraction {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
     };
-    format!("{SET}_{key}")
+    format!("{prefix}{SET}_{key}")
 }
 
-/// `contraction`'s committed shares.
+/// `contraction`'s committed shares in the set `<prefix>b_shares`.
 ///
 /// # Panics
 /// If an array is missing, unreadable, not `3 × rows × columns` or the
 /// two arrays' shapes differ, naming the command that writes them.
-pub fn read(contraction: Contraction) -> Shares {
+pub fn read(prefix: &str, contraction: Contraction) -> Shares {
     let one = |file: String| {
         let at = path(&file);
         let again = |e: &dyn std::fmt::Display| -> ! {
-            panic!("{}: {e}; write it with `{}`", at.display(), command(SET))
+            panic!(
+                "{}: {e}; write it with `{}`",
+                at.display(),
+                command(&format!("{prefix}{SET}"))
+            )
         };
         let shape = npy::read_npy_shape(&at).unwrap_or_else(|e| again(&e));
         if shape.len() != 3 || shape[0] != PARTS.len() {
@@ -79,7 +84,7 @@ pub fn read(contraction: Contraction) -> Shares {
         let part = |k: usize| v[k * len..(k + 1) * len].to_vec();
         ([shape[1], shape[2]], [part(0), part(1), part(2)])
     };
-    let stem = stem(contraction);
+    let stem = stem(prefix, contraction);
     let (shape, value) = one(format!("{stem}.npy"));
     let (bar_shape, bar) = one(format!("{stem}_error_bar.npy"));
     assert_eq!(shape, bar_shape, "{stem}: the array's and its bar's shapes");
@@ -272,7 +277,7 @@ pub fn z_share_at(p: &Point) -> (ZShare, f64) {
         c_dot: p.tangents.c_dot.clone(),
     };
     let water = p.water_at(&vec![0.0; p.coordinates()], p.water.c.clone());
-    let plan = water::run_on(water, point::BASES, Probe, extra);
+    let plan = water::run_on(water, p.case.bases, Probe, extra);
     let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
     got.expect("the probe ran")
 }

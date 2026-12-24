@@ -47,13 +47,15 @@ use serde_json::{Value, json};
 use crate::common;
 
 use common::fd;
-use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_cubic::point::{self, Case, Point, WATER};
 use common::nevpt2_cubic::responses::{self, Dense, Solved};
 use common::nevpt2_cubic::{self, Manifest, b};
 use common::water::Contraction;
 
-/// The set.
+/// The set, its files' prefix: the water's set is `responses`, its point's
+/// `point`.
 const SET: &str = "responses";
+const PREFIX: &str = "";
 /// Check (c)'s directions' seeds, and the guard's weights'.
 const DIRECTIONS: [u64; 2] = [52_730, 52_731];
 const WEIGHTS: u64 = 52_732;
@@ -79,14 +81,14 @@ fn largest(v: &[f64]) -> f64 {
     v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
-/// The committed `file`, its shape and its values in C order.
-fn read(file: &str) -> (Vec<usize>, Vec<f64>) {
-    let at = nevpt2_cubic::path(file);
+/// The committed `<prefix><file>`, its shape and its values in C order.
+fn read(prefix: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
+    let at = nevpt2_cubic::path(&format!("{prefix}{file}"));
     let again = |e: &dyn std::fmt::Display| -> ! {
         panic!(
             "{}: {e}; write it with `{}`",
             at.display(),
-            nevpt2_cubic::command(SET)
+            nevpt2_cubic::command(&format!("{prefix}{SET}"))
         )
     };
     let shape = fb_io::npy::read_npy_shape(&at).unwrap_or_else(|e| again(&e));
@@ -103,10 +105,10 @@ struct Committed {
     zcx_bar: Vec<f64>,
 }
 
-fn committed(tag: &str) -> Committed {
-    let (_, b) = read(&format!("b_{tag}.npy"));
-    let (_, b_bar) = read(&format!("b_{tag}_error_bar.npy"));
-    let (_, zcx) = read(&format!("zcx_{tag}.npy"));
+fn committed(prefix: &str, tag: &str) -> Committed {
+    let (_, b) = read(prefix, &format!("b_{tag}.npy"));
+    let (_, b_bar) = read(prefix, &format!("b_{tag}_error_bar.npy"));
+    let (_, zcx) = read(prefix, &format!("zcx_{tag}.npy"));
     let half = zcx.len() / 2;
     Committed {
         b,
@@ -116,10 +118,10 @@ fn committed(tag: &str) -> Committed {
     }
 }
 
-/// The point and its dense operator, timed.
-fn operator(contraction: Contraction) -> (Point, Dense) {
+/// `case`'s point and its dense operator, timed.
+fn operator(case: &'static Case, contraction: Contraction) -> (Point, Dense) {
     let start = std::time::Instant::now();
-    let got = responses::dense_operator(contraction);
+    let got = responses::dense_operator(case, contraction);
     println!(
         "the {contraction:?} point and its {} products: {:.1} s",
         got.1.full.len().isqrt(),
@@ -237,14 +239,24 @@ fn guarded(dense: &Dense, vs: &[Vec<f64>], s: &Solved) -> Vec<f64> {
 /// over its bar; the guard against a changed input.
 #[test]
 fn the_committed_responses_hold_and_the_guard_fails_on_a_changed_input() {
-    let manifest = Manifest::read(SET);
+    the_committed_responses_hold_and_the_guard_fails_on_a_changed_input_of(PREFIX);
+}
+
+/// The fast case's checks over the set `<prefix>responses`, whose inputs
+/// are `<prefix>point.json`, `<prefix>b.json` and `<prefix>zc.json`.
+///
+/// # Panics
+/// If a check fails.
+pub(crate) fn the_committed_responses_hold_and_the_guard_fails_on_a_changed_input_of(prefix: &str) {
+    let set = format!("{prefix}{SET}");
+    let manifest = Manifest::read(&set);
     manifest.stale().unwrap();
     for (_, tag) in SCHEMES {
-        let c = committed(tag);
-        let (_, from) = read(&format!("responses_zcx_from_b_{tag}.npy"));
+        let c = committed(prefix, tag);
+        let (_, from) = read(prefix, &format!("responses_zcx_from_b_{tag}.npy"));
         let half = from.len() / 2;
         let worst = first_line(tag, (&from[..half], &from[half..]), &c);
-        let (_, zx) = read(&format!("responses_zx_{tag}.npy"));
+        let (_, zx) = read(prefix, &format!("responses_zx_{tag}.npy"));
         let half = zx.len() / 2;
         let seen = visibility(&zx[..half], &zx[half..]);
         println!(
@@ -256,8 +268,8 @@ fn the_committed_responses_hold_and_the_guard_fails_on_a_changed_input() {
             "{tag}: no component of (Z, z)^A is ten bars clear"
         );
     }
-    let command = nevpt2_cubic::command(SET);
-    for input in ["point.json", "b.json", "zc.json"] {
+    let command = nevpt2_cubic::command(&set);
+    for input in ["point.json", "b.json", "zc.json"].map(|f| format!("{prefix}{f}")) {
         let mut doc = manifest.doc.clone();
         let key = (doc["inputs"].as_object().unwrap().keys())
             .find(|k| k.ends_with(&format!("nevpt2_cubic_point/{input}")))
@@ -265,7 +277,7 @@ fn the_committed_responses_hold_and_the_guard_fails_on_a_changed_input() {
             .clone();
         doc["inputs"][&key] = json!("0".repeat(64));
         let e = Manifest {
-            set: SET.to_owned(),
+            set: set.clone(),
             doc,
         }
         .stale()
@@ -291,11 +303,23 @@ fn the_operator_is_the_hessian_and_the_solve_holds() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let manifest = Manifest::read(SET);
+    the_operator_is_the_hessian_and_the_solve_holds_at(PREFIX, &WATER);
+}
+
+/// The slow case's checks over the set `<prefix>responses` at `case`'s
+/// points.
+///
+/// # Panics
+/// If a check fails.
+pub(crate) fn the_operator_is_the_hessian_and_the_solve_holds_at(
+    prefix: &str,
+    case: &'static Case,
+) {
+    let manifest = Manifest::read(&format!("{prefix}{SET}"));
     let check = &manifest.doc["record"]["check_c"]["difference"];
     let mut guard = BTreeMap::new();
     for (contraction, tag) in SCHEMES {
-        let (p, dense) = operator(contraction);
+        let (p, dense) = operator(case, contraction);
         let vs = directions(&dense);
         symmetry(tag, &dense, &vs);
         let want = numbers(&check[tag]);
@@ -316,7 +340,7 @@ fn the_operator_is_the_hessian_and_the_solve_holds() {
                 (got - want[k]).abs()
             );
         }
-        let s = solved(&p, &dense, &committed(tag));
+        let s = solved(&p, &dense, &committed(prefix, tag));
         residuals(tag, &s);
         guard.insert(tag.to_owned(), guarded(&dense, &vs, &s));
     }
@@ -332,128 +356,147 @@ fn writes_the_difference_references() {
     if !fd::writing() {
         return;
     }
-    let mut files: Vec<_> = ["point.json", "b.json", "zc.json"]
-        .map(nevpt2_cubic::path)
-        .to_vec();
-    let mut guard = BTreeMap::new();
-    let mut record = serde_json::Map::new();
-    let mut check = serde_json::Map::new();
-    for (contraction, tag) in SCHEMES {
-        let (p, dense) = operator(contraction);
-        let c = committed(tag);
-        for file in [
-            format!("b_{tag}.npy"),
-            format!("b_{tag}_error_bar.npy"),
-            format!("zcx_{tag}.npy"),
-        ] {
-            files.push(nevpt2_cubic::path(&file));
-        }
-        let vs = directions(&dense);
-        let skew = symmetry(tag, &dense, &vs);
+    generator::writes_the_difference_references(PREFIX, &WATER);
+}
 
-        // ⟨a, A a⟩ against the five-point second difference of E_cas.
-        let n_param = b::n_param(&p);
-        let zeros = vec![0.0; p.coordinates()];
-        let mut second = Vec::new();
-        for (k, a) in vs.iter().enumerate() {
-            let mut v = a.clone();
-            v.resize(n_param, 0.0);
-            let mut ladder = Vec::new();
-            for t in [T, 2.0 * T] {
-                let moves: Vec<(Vec<f64>, f64)> = [-2.0, -1.0, 0.0, 1.0, 2.0]
-                    .map(|o| (v.clone(), o * t))
-                    .to_vec();
-                let at = b::evaluate(&[&p], (0.0, &zeros), point::PC_FLOOR, &moves);
-                let e: Vec<f64> = at[0].values.iter().map(|terms| terms[1]).collect();
-                ladder.push(
-                    (-e[0] + 16.0 * e[1] - 30.0 * e[2] + 16.0 * e[3] - e[4]) / (12.0 * t * t),
-                );
+/// The generator cases' shared body, so the stencil stays in a generator.
+pub(crate) mod generator {
+    use super::{
+        BAR, BTreeMap, Case, DIRECTIONS, Manifest, SCHEMES, SET, T, Value, WEIGHTS, b, committed,
+        directions, first_line, guarded, json, largest, nevpt2_cubic, operator, point, quadratic,
+        residuals, responses, solved, symmetry, visibility,
+    };
+
+    /// The generator over the set `<prefix>responses` at `case`'s points:
+    /// each scheme's operator, check (c)'s difference, the solve and the
+    /// first line, checked, into the arrays and `<prefix>responses.json`.
+    ///
+    /// # Panics
+    /// If a check fails or a file cannot be written.
+    #[allow(clippy::too_many_lines, reason = "the checks, then the files")]
+    pub(crate) fn writes_the_difference_references(prefix: &str, case: &'static Case) {
+        let mut files: Vec<_> = ["point.json", "b.json", "zc.json"]
+            .map(|f| nevpt2_cubic::path(&format!("{prefix}{f}")))
+            .to_vec();
+        let mut guard = BTreeMap::new();
+        let mut record = serde_json::Map::new();
+        let mut check = serde_json::Map::new();
+        for (contraction, tag) in SCHEMES {
+            let (p, dense) = operator(case, contraction);
+            let c = committed(prefix, tag);
+            for file in [
+                format!("{prefix}b_{tag}.npy"),
+                format!("{prefix}b_{tag}_error_bar.npy"),
+                format!("{prefix}zcx_{tag}.npy"),
+            ] {
+                files.push(nevpt2_cubic::path(&file));
             }
-            let (got, term) = quadratic(&dense, a);
-            let bar = BAR * term;
-            println!(
-                "{tag}: direction {}: ⟨a, A a⟩ {got:.10e}, the difference {:.10e} at t, {:.10e} \
-                 at 2t, off {:.2e} (bar {bar:.2e}, largest term {term:.3e})",
-                DIRECTIONS[k],
-                ladder[0],
-                ladder[1],
-                (got - ladder[0]).abs()
-            );
-            assert!(
-                (got - ladder[0]).abs() <= bar,
-                "{tag}: ⟨a, A a⟩ along {} misses the difference by {:e}",
-                DIRECTIONS[k],
-                (got - ladder[0]).abs()
-            );
-            second.push(ladder[0]);
-        }
-        check.insert(tag.to_owned(), json!(second));
+            let vs = directions(&dense);
+            let skew = symmetry(tag, &dense, &vs);
 
-        let s = solved(&p, &dense, &c);
-        residuals(tag, &s);
-        let (from, from_bar) = responses::zcx_from_b(&p, (&c.b, &c.b_bar));
-        let worst = first_line(tag, (&from, &from_bar), &c);
-        let seen = visibility(&s.value, &s.bar);
-        println!(
-            "{tag}: ‖A⁻¹‖ {:.4e}, asymmetry {:.2e} of max |A|, {} rows solved of {}; max \
+            // ⟨a, A a⟩ against the five-point second difference of E_cas.
+            let n_param = b::n_param(&p);
+            let zeros = vec![0.0; p.coordinates()];
+            let mut second = Vec::new();
+            for (k, a) in vs.iter().enumerate() {
+                let mut v = a.clone();
+                v.resize(n_param, 0.0);
+                let mut ladder = Vec::new();
+                for t in [T, 2.0 * T] {
+                    let moves: Vec<(Vec<f64>, f64)> = [-2.0, -1.0, 0.0, 1.0, 2.0]
+                        .map(|o| (v.clone(), o * t))
+                        .to_vec();
+                    let at = b::evaluate(&[&p], (0.0, &zeros), point::PC_FLOOR, &moves);
+                    let e: Vec<f64> = at[0].values.iter().map(|terms| terms[1]).collect();
+                    ladder.push(
+                        (-e[0] + 16.0 * e[1] - 30.0 * e[2] + 16.0 * e[3] - e[4]) / (12.0 * t * t),
+                    );
+                }
+                let (got, term) = quadratic(&dense, a);
+                let bar = BAR * term;
+                println!(
+                    "{tag}: direction {}: ⟨a, A a⟩ {got:.10e}, the difference {:.10e} at t, {:.10e} \
+                 at 2t, off {:.2e} (bar {bar:.2e}, largest term {term:.3e})",
+                    DIRECTIONS[k],
+                    ladder[0],
+                    ladder[1],
+                    (got - ladder[0]).abs()
+                );
+                assert!(
+                    (got - ladder[0]).abs() <= bar,
+                    "{tag}: ⟨a, A a⟩ along {} misses the difference by {:e}",
+                    DIRECTIONS[k],
+                    (got - ladder[0]).abs()
+                );
+                second.push(ladder[0]);
+            }
+            check.insert(tag.to_owned(), json!(second));
+
+            let s = solved(&p, &dense, &c);
+            residuals(tag, &s);
+            let (from, from_bar) = responses::zcx_from_b(&p, (&c.b, &c.b_bar));
+            let worst = first_line(tag, (&from, &from_bar), &c);
+            let seen = visibility(&s.value, &s.bar);
+            println!(
+                "{tag}: ‖A⁻¹‖ {:.4e}, asymmetry {:.2e} of max |A|, {} rows solved of {}; max \
              |(Z, z)^A| {:.3e}, largest bar {:.2e}, visible at {seen:.1e} bars; the first line at \
              most {worst:.1e} of twice the bars",
-            dense.inverse_norm,
-            dense.asymmetry,
-            dense.basis.len(),
-            dense.basis[0].len(),
-            largest(&s.value),
-            largest(&s.bar)
-        );
-        assert!(
-            seen > 10.0,
-            "{tag}: no component of (Z, z)^A is ten bars clear"
-        );
+                dense.inverse_norm,
+                dense.asymmetry,
+                dense.basis.len(),
+                dense.basis[0].len(),
+                largest(&s.value),
+                largest(&s.bar)
+            );
+            assert!(
+                seen > 10.0,
+                "{tag}: no component of (Z, z)^A is ten bars clear"
+            );
 
-        let n3 = p.coordinates();
-        let rows = dense.basis[0].len();
-        let m2 = p.h_mo.len();
-        for (file, shape, halves) in [
-            (
-                format!("responses_zx_{tag}.npy"),
-                [2, n3, rows],
-                [&s.value, &s.bar],
-            ),
-            (
-                format!("responses_zcx_from_b_{tag}.npy"),
-                [2, n3, m2],
-                [&from, &from_bar],
-            ),
-        ] {
-            let at = nevpt2_cubic::path(&file);
-            fb_io::npy::write_npy_c(&at, &shape, &[&halves[0][..], &halves[1][..]].concat())
-                .unwrap();
-            println!("wrote {}", at.display());
-            files.push(at);
+            let n3 = p.coordinates();
+            let rows = dense.basis[0].len();
+            let m2 = p.h_mo.len();
+            for (file, shape, halves) in [
+                (
+                    format!("{prefix}responses_zx_{tag}.npy"),
+                    [2, n3, rows],
+                    [&s.value, &s.bar],
+                ),
+                (
+                    format!("{prefix}responses_zcx_from_b_{tag}.npy"),
+                    [2, n3, m2],
+                    [&from, &from_bar],
+                ),
+            ] {
+                let at = nevpt2_cubic::path(&file);
+                fb_io::npy::write_npy_c(&at, &shape, &[&halves[0][..], &halves[1][..]].concat())
+                    .unwrap();
+                println!("wrote {}", at.display());
+                files.push(at);
+            }
+            guard.insert(tag.to_owned(), guarded(&dense, &vs, &s));
+            record.insert(
+                tag.to_owned(),
+                json!({
+                    "inverse_norm": dense.inverse_norm,
+                    "asymmetry": dense.asymmetry,
+                    "symmetry_over_bar": skew,
+                    "basis": dense.basis.len(),
+                    "max_response": largest(&s.value),
+                    "max_bar": largest(&s.bar),
+                    "visibility": seen,
+                    "residual": largest(&s.residual),
+                    "outside": largest(&s.outside),
+                    "max_phi": s.phi_largest,
+                    "first_line": worst,
+                }),
+            );
         }
-        guard.insert(tag.to_owned(), guarded(&dense, &vs, &s));
         record.insert(
-            tag.to_owned(),
-            json!({
-                "inverse_norm": dense.inverse_norm,
-                "asymmetry": dense.asymmetry,
-                "symmetry_over_bar": skew,
-                "basis": dense.basis.len(),
-                "max_response": largest(&s.value),
-                "max_bar": largest(&s.bar),
-                "visibility": seen,
-                "residual": largest(&s.residual),
-                "outside": largest(&s.outside),
-                "max_phi": s.phi_largest,
-                "first_line": worst,
-            }),
+            "check_c".to_owned(),
+            json!({"directions": DIRECTIONS, "t": T, "difference": check}),
         );
-    }
-    record.insert(
-        "check_c".to_owned(),
-        json!({"directions": DIRECTIONS, "t": T, "difference": check}),
-    );
-    record.insert(
+        record.insert(
         "layout".to_owned(),
         json!({
             "zx": "[2][3 n_atom][count + dim]: value, then bar; kappa_nr in Pairs' order, the root's full layout",
@@ -461,6 +504,12 @@ fn writes_the_difference_references() {
             "guard": "inverse_norm, <a, A a> per direction, zx on three seeded weights",
         }),
     );
-    record.insert("weights".to_owned(), json!(WEIGHTS));
-    Manifest::write(SET, &files, &guard, Value::Object(record));
+        record.insert("weights".to_owned(), json!(WEIGHTS));
+        Manifest::write(
+            &format!("{prefix}{SET}"),
+            &files,
+            &guard,
+            Value::Object(record),
+        );
+    }
 }

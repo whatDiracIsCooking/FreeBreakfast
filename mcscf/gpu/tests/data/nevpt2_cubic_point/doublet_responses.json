@@ -1,0 +1,91 @@
+{
+  "guard": {
+    "pc": [
+      624.6465884976784,
+      10.065803620588964,
+      6.340310620529114,
+      -0.2103990389395569,
+      -0.1287606897747835,
+      0.32729319615433294
+    ],
+    "sc": [
+      624.6465884755773,
+      9.854435108938905,
+      7.354088683473181,
+      -0.16868643942096398,
+      -0.16785744199385796,
+      0.3957686860410783
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/doublet_b.json": "a91acb6e09a3b217c213942e1f49d328c47513f5fd446125cc7a8cf78df1e3a4",
+    "tests/data/nevpt2_cubic_point/doublet_b_pc.npy": "2ea648179b6a78691b5521609da5c49fe4d6fdc224daa490caa1f5624fd492c1",
+    "tests/data/nevpt2_cubic_point/doublet_b_pc_error_bar.npy": "58708b7db320034b7c3806e3fc6c8b3eae01e6c2f54d07ab8fc49585531994fb",
+    "tests/data/nevpt2_cubic_point/doublet_b_sc.npy": "5ac9bee4511258294981e6bddbc2d8054792da0c01c3562c93fd195cf9283045",
+    "tests/data/nevpt2_cubic_point/doublet_b_sc_error_bar.npy": "cdc4af4a1612dc503187958ceecd73019a37d83bc8e1d2387685e20638685f70",
+    "tests/data/nevpt2_cubic_point/doublet_point.json": "9287fcbc5aabfcfa4a6cd6adc49e0b0c2deb678bf99c294df635c8e0c4c4b82c",
+    "tests/data/nevpt2_cubic_point/doublet_responses_zcx_from_b_pc.npy": "96cfce881e8a32069277931a05be8a7a4cdbb4b7558dc56c9330b49a46d7db86",
+    "tests/data/nevpt2_cubic_point/doublet_responses_zcx_from_b_sc.npy": "36a56c589ec17911118258061a1cbdb4889f3b12fc35f424c64ef67683b01e34",
+    "tests/data/nevpt2_cubic_point/doublet_responses_zx_pc.npy": "c3fe03c7a7c6f6dddcd5efad1b5d08fab6387cc42d5e9ded3202a40798c3351e",
+    "tests/data/nevpt2_cubic_point/doublet_responses_zx_sc.npy": "a891ca5c642dc8d43a0073a74e8100efe911520243d263bbcc5b4c878fa0418e",
+    "tests/data/nevpt2_cubic_point/doublet_zc.json": "d01d1434dca139ef857c448b0388d450caa9bff1e71a1fee03040c05a0ecf6cd",
+    "tests/data/nevpt2_cubic_point/doublet_zcx_pc.npy": "9a9130a1a387e212881325842257af657bf471923df6ad41b1c358a407b9f615",
+    "tests/data/nevpt2_cubic_point/doublet_zcx_sc.npy": "6458e038c13244725703b6e135100b93177cd5fc4ca376bdba951b7e40ca1b6e"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_doublet_responses_device::writes_the_difference_references --test-threads=1",
+    "revision": "43148f8645b9-dirty"
+  },
+  "record": {
+    "check_c": {
+      "difference": {
+        "pc": [
+          10.065803621837404,
+          6.340310624703609
+        ],
+        "sc": [
+          9.854435111764664,
+          7.354088690345331
+        ]
+      },
+      "directions": [
+        52730,
+        52731
+      ],
+      "t": 0.0078125
+    },
+    "layout": {
+      "guard": "inverse_norm, <a, A a> per direction, zx on three seeded weights",
+      "zcx_from_b": "[2][3 n_atom][n_mo²] as zcx",
+      "zx": "[2][3 n_atom][count + dim]: value, then bar; kappa_nr in Pairs' order, the root's full layout"
+    },
+    "pc": {
+      "asymmetry": 8.67160655322994e-17,
+      "basis": 33,
+      "first_line": 0.00442717520874373,
+      "inverse_norm": 624.6465884976784,
+      "max_bar": 0.000037907596796522474,
+      "max_phi": 0.000013167415641961964,
+      "max_response": 3.859734823840986,
+      "outside": 1.2378840659014458e-9,
+      "residual": 4.1164391975591e-15,
+      "symmetry_over_bar": 0.000010427701353965275,
+      "visibility": 114651.3164743606
+    },
+    "sc": {
+      "asymmetry": 1.7343213106460026e-16,
+      "basis": 19,
+      "first_line": 0.005237915152706231,
+      "inverse_norm": 624.6465884755773,
+      "max_bar": 0.00006366403081434713,
+      "max_phi": 0.000013776973344030178,
+      "max_response": 3.807926253183953,
+      "outside": 1.3176395343880128e-9,
+      "residual": 3.769837447823953e-15,
+      "symmetry_over_bar": 8.08940536929057e-6,
+      "visibility": 163198.10530144346
+    },
+    "weights": 52732
+  }
+}
