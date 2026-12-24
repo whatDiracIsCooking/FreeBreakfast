@@ -197,6 +197,7 @@ impl Step<MainBus> for DfGradient<Mp2> {
                 let sides = [budget.device(GPU0, n * n), budget.device(GPU0, n * n)];
                 (sides, budget.heap(q))
             }),
+            resident: (None, None),
             width: 0,
             densities: budget.heap(0),
             csf_matrix: budget.heap(0),

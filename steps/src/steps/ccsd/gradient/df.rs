@@ -166,6 +166,7 @@ impl Step<MainBus> for DfGradient<Ccsd> {
             d: budget.heap(0),
             d_rel: budget.heap(0),
             barred: None,
+            resident: (None, None),
             width: 0,
             densities: budget.heap(0),
             csf_matrix: budget.heap(0),

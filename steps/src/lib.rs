@@ -103,6 +103,8 @@ pub use steps::casscf::cubic::response::{CasscfCubicResponseOutput, CasscfCubicR
 pub use steps::casscf::cubic::roots::{CasscfCubicRootsOutput, CasscfCubicRootsStep};
 #[cfg(feature = "test-support")]
 pub use steps::casscf::gradient::PASS_AN_ADJOINT;
+#[cfg(feature = "test-support")]
+pub use steps::casscf::gradient::STORE_ROWS;
 pub use steps::casscf::gradient::nac::CasscfNacRecord;
 pub use steps::casscf::gradient::response::{CasscfResponseOutput, CasscfResponseStep};
 pub use steps::casscf::gradient::sum::CasscfGradientRecord;

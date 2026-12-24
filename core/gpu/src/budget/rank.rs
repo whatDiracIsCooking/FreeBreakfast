@@ -11,7 +11,8 @@
 /// use fb_core_gpu::budget::Rank;
 ///
 /// assert!(Rank::EriRows < Rank::LambdaCore && Rank::LambdaCore < Rank::BMoCorners);
-/// assert!(Rank::BMoCorners < Rank::BMoWhole && Rank::BMoWhole < Rank::LambdaRest);
+/// assert!(Rank::BMoCorners < Rank::BMoWhole && Rank::BMoWhole < Rank::GammaStores);
+/// assert!(Rank::GammaStores < Rank::LambdaRest);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rank {
@@ -25,6 +26,10 @@ pub enum Rank {
     BMoCorners,
     /// B in the MO basis whole, which z^c's batches read.
     BMoWhole,
+    /// The CASSCF gradient's Γ stores and their partner T^w beside
+    /// `nevpt2_response`, an orbital row of each a unit: what the
+    /// derivative pass's fit and pass two read.
+    GammaStores,
     /// Λ's other rows, the orbital sources' columns.
     LambdaRest,
 }

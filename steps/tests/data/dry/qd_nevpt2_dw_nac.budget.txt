@@ -17,8 +17,8 @@ scratch (packed)           2.83 MiB     1.56 MiB            -
   plain sum                5.06 MiB     2.39 MiB            -
   lower bound              2.83 MiB     1.56 MiB            -
 blas workspace           128.00 MiB            -            -
-remainder                  1.39 MiB            -            -
-total                    134.59 MiB     2.15 MiB     1.39 MiB
+remainder                  2.41 MiB            -            -
+total                    135.61 MiB     2.15 MiB     1.39 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
@@ -47,6 +47,7 @@ remainder device 0: EriRows, eri takes 116 of 116 units of 2576 bytes, 291.81 Ki
 remainder device 0: LambdaCore, nevpt2_response takes 3 of 3 units of 22272 bytes, 65.25 KiB
 remainder device 0: BMoCorners, nevpt2_response takes 20 of 20 units, 92.44 KiB
 remainder device 0: BMoWhole, nevpt2_response takes 1 of 1 units of 534528 bytes, 522.00 KiB
+remainder device 0: GammaStores, df_gradient takes 24 of 24 units of 44544 bytes, 1.02 MiB
 remainder device 0: LambdaRest, nevpt2_response takes 21 of 21 units of 22272 bytes, 456.75 KiB
 heap of eri: 0 bytes, 0 B, held of a slab of 298816, its first 116 rows on a device
 heap of nevpt2_response: 0 bytes, 0 B, held of a slab of 534528, its first 24 rows on a device

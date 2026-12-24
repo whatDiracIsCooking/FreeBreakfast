@@ -1,22 +1,78 @@
 //! `DfGradient<Casscf>`'s with-adjoint passes beside `nevpt2_response`
 //! (`docs/nevpt2_gradient.md`, "The derivative pass", "Steps"): every QD
 //! state's and h_PQ's in one [`gradient::Tenants::with_adjoints`] call
-//! ([`adjoint_passes`]), in a module of its own beside the step and its
-//! passes, which would pass their length's cap with it.
+//! ([`adjoint_passes`]), the stores' and partner's leading orbital rows on
+//! gpu0 under the step's claim ([`claim`], `docs/memory.md`, "Batched
+//! only"), in a module of its own beside the step and its passes, which
+//! would pass their length's cap with it.
 
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
+use fb_core_gpu::budget::{Budget, Claim, DeviceBuf, DeviceScratch, PinnedScratch, Rank};
+use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager, GradientInto};
 use fb_mcscf::gradient;
 use fb_mcscf::orbital_pairs::Pairs;
 
+use crate::bus::Shared;
+use crate::steps::GPU0;
 use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
+use crate::steps::nevpt2::response::lambda::on_host;
 
 use super::passes::{download, pieces};
+use super::tenants::extra;
+
+/// The claim on gpu0 of the `k` stores' and their partner's leading
+/// orbital rows over `(q, m)`, [`Rank::GammaStores`]: a unit an orbital
+/// row p, one row of each store and of the partner, `(k + 1) q m`
+/// doubles, `m` units. None where the pass is not the shared one beside
+/// `nevpt2_response` ([`extra`]) or where Λ's claims ask for none
+/// ([`on_host`]). No unit makes an element of the step's heap buffers
+/// resident: the stores and the partner stay whole on the heap, the
+/// rows past the grant the pass's host part.
+#[allow(clippy::disallowed_macros, reason = "a unit a row, in mem_budget")]
+pub(super) fn claim(
+    shared: &Shared,
+    budget: &Budget<'_>,
+    k: usize,
+    (q, m): (usize, usize),
+) -> Option<Claim> {
+    if !extra(shared) || on_host(shared, k) {
+        return None;
+    }
+    let unit = ((k + 1) * q * m * size_of::<f64>(), 0);
+    Some(budget.claim(GPU0, Rank::GammaStores, 0, vec![unit; store_rows(m)]))
+}
+
+/// The rows the claim asks for, `m`; a test build's `STORE_ROWS` where
+/// set.
+fn store_rows(m: usize) -> usize {
+    #[cfg(feature = "test-support")]
+    {
+        let cap = super::STORE_ROWS.load(std::sync::atomic::Ordering::Relaxed);
+        if cap != usize::MAX {
+            return cap.min(m);
+        }
+    }
+    m
+}
+
+/// The step's rows on gpu0 (its `Output`'s `resident`), the claim's
+/// granted memory made doubles once, the first compute: each store's
+/// granted rows one after the other, then the partner's.
+pub(super) fn rows(
+    (claim, rows): &mut (Option<Claim>, Option<DeviceBuf<f64>>),
+) -> Option<&mut DeviceBuf<f64>> {
+    if let Some(mut claim) = claim.take() {
+        *rows = claim.take().map(|buf| {
+            let bytes = buf.len();
+            buf.split_at::<f64, u8>(bytes).0
+        });
+    }
+    rows.as_mut()
+}
 
 /// The k with-adjoint passes beside `nevpt2_response` (`response`, k
 /// [`adjoints`]), in one [`gradient::Tenants::with_adjoints`] call: of
@@ -25,8 +81,10 @@ use super::passes::{download, pieces};
 /// alone h_PQ's alone), adjoint j's D and W the j-th `n_ao²` of `d` and `w`
 /// and its terms the j-th blocks of `three_center`, `w_pq` and
 /// `densities`; then the [`pieces`] into the blocks after them. `store`
-/// holds k stores, `partner` one. Every other argument is the step's
-/// first pass's.
+/// holds k stores, `partner` one, on the host; `rows` the leading
+/// orbital rows on gpu0 the shared call reads there in their place
+/// ([`rows`]), the k stores' then the partner's. Every other argument is
+/// the step's first pass's.
 ///
 /// # Errors
 /// The pass's, [`download`]'s.
@@ -51,8 +109,9 @@ pub(super) fn adjoint_passes<'s>(
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
         (&Nevpt2ResponseOutput, usize),
     ),
-    ((store, partner), (d, w)): (
+    ((store, partner), rows, (d, w)): (
         (&mut [f64], &mut [f64]),
+        Option<&mut DeviceBuf<f64>>,
         (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     ),
     (mut ends, (three_center, w_pq, densities)): (
@@ -115,6 +174,14 @@ pub(super) fn adjoint_passes<'s>(
             )?;
         }
     } else {
+        // The granted rows r: the device part of each store and of the
+        // partner, the host part their rows past r.
+        let row = at.0.n_aux * m;
+        let on = rows.map(|d| (d.len() / ((k + 1) * row).max(1), d));
+        let r = on.as_ref().map_or(0, |o| o.0);
+        let parts = on.map(|(_, d)| split_at_mut(d, k * r * row));
+        let (store_dev, partner_dev) = parts.unzip();
+        let host = (m - r) * row;
         body.with_adjoints(
             manager,
             at,
@@ -124,7 +191,10 @@ pub(super) fn adjoint_passes<'s>(
             solution,
             &adjoints,
             fock,
-            ((None, &mut store[..k * big]), (None, &mut *partner)),
+            (
+                (store_dev, &mut store[..k * host]),
+                (partner_dev, &mut partner[..host]),
+            ),
             (&mut part_mut(d, 0, k * n2), &mut part_mut(w, 0, k * n2)),
             GradientInto {
                 three_center: t_ones,
