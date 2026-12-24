@@ -60,13 +60,13 @@ measured.
     uv run --group tools python tools/grid/reference_ks.py          # write
     uv run --group tools python tools/grid/reference_ks.py --check  # compare
 
-`--check` regenerates every `ks*` file but
-`reference_ks_scf.py`'s `ks_scf*` and `reference_ks_response.py`'s
-`ks_response*` into a temporary directory and
+`--check` regenerates every `ks*` file but `reference_ks_scf.py`'s
+`ks_scf*`, `reference_ks_response.py`'s `ks_response*` and
+`grid_ks_cubic_reference`'s `ks_cubic*` into a temporary directory and
 compares it with the committed one at 1e-12 relative (`reference.py`'s
 comparison). The SCF is not rerun: D is read back from the committed
-`ks_<name>_dm.npy`, and in write mode everything is computed from the D
-the script has just written and read back, so both modes take one path.
+`ks_<name>_dm.npy`, and in write mode everything is computed from the D the
+script has just written and read back, so both modes take one path.
 experimental/grid/tests/data/README.md documents every file.
 """
 
@@ -622,9 +622,10 @@ def check() -> int:
         fresh = pathlib.Path(tmp)
         write_all(fresh, OUT)
         wanted = {p.name for p in fresh.iterdir()}
-        # Those two generators' files are not compared here.
+        # Those generators' files are not compared here.
         have = {p.name for p in OUT.iterdir() if p.name.startswith(PREFIX)}
-        have = {n for n in have if not n.startswith(("ks_scf", "ks_response"))}
+        others = ("ks_scf", "ks_response", "ks_cubic")
+        have = {n for n in have if not n.startswith(others)}
         diffs = [f"missing: {n}" for n in sorted(wanted - have)]
         diffs += [f"extra: {n}" for n in sorted(have - wanted)]
         for name in sorted(wanted & have):
