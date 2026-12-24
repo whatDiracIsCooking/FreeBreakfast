@@ -19,7 +19,7 @@ use fb_core::pack::{self, Packed, Region};
 use crate::budget::buffers::{DeviceBuf, Grant, Resident};
 use crate::budget::lease::{Lease, LeaseRegion};
 use crate::budget::raw::{Mem, RawBuf};
-use crate::budget::{Backing, Caps, Kind, LockId};
+use crate::budget::{Backing, Caps, Kind, LockId, Rank};
 
 /// The handle workspace per gpu, in the counters' unit.
 const WORKSPACE: u64 = crate::device::HANDLE_WORKSPACE_BYTES as u64;
@@ -60,11 +60,12 @@ struct Row {
     bytes: u64,
 }
 
-/// A step's claim on a gpu's remainder, a list of units
+/// A step's claim on a gpu's remainder at a rank, a list of units
 /// ([`Budget::claim`]), and the leading units finish granted.
 pub(crate) struct UnitClaim {
     pub(crate) step: &'static str,
     pub(crate) gpu: usize,
+    pub(crate) rank: Rank,
     /// The first element of the gpu's run in the step's
     /// [`Budget::heap_resident`] buffers.
     pub(crate) at: usize,
@@ -77,6 +78,11 @@ pub(crate) struct UnitClaim {
 }
 
 impl UnitClaim {
+    /// Whether finish granted every unit.
+    fn whole(&self) -> bool {
+        self.granted == self.units.len()
+    }
+
     /// The granted units' device bytes.
     fn bytes(&self) -> u64 {
         self.units[..self.granted].iter().map(|u| u.0).sum()
@@ -424,15 +430,28 @@ impl Ledger {
         locked(&self.workspaces).get_mut(gpu)?.take()
     }
 
-    /// The bytes of `gpu`'s device cap finish granted the step that
-    /// claimed its remainder ([`Budget::claim`]): whole units, the same on
-    /// a dry budget as on the run checked against the same cap. Zero while open,
-    /// or with no claim.
+    /// The bytes of `gpu`'s device cap finish granted the claims on its
+    /// remainder ([`Budget::claim`]), summed over them: whole units, the
+    /// same on a dry budget as on the run checked against the same cap.
+    /// Zero while open, or with no claim.
     #[must_use]
     pub fn remainder(&self, gpu: usize) -> u64 {
         (locked(&self.claims).iter())
-            .find(|c| c.gpu == gpu)
-            .map_or(0, UnitClaim::bytes)
+            .filter(|c| c.gpu == gpu)
+            .map(UnitClaim::bytes)
+            .sum()
+    }
+
+    /// Whether every claim granted a unit has each lower-ranked claim on
+    /// its gpu granted whole.
+    fn ranked(&self) -> bool {
+        let claims = locked(&self.claims);
+        (claims.iter()).all(|c| {
+            c.granted == 0
+                || (claims.iter())
+                    .filter(|d| d.gpu == c.gpu && d.rank < c.rank)
+                    .all(UnitClaim::whole)
+        })
     }
 
     /// # Panics
@@ -550,8 +569,9 @@ impl Ledger {
     /// of one lock overlap in every scratch pool as an ordered pair would
     /// ([`fb_core::pack::share_lock`]). It adds each packed peak and the
     /// handle workspace to its counter and makes the same check. It grants
-    /// each gpu's claim ([`Budget::claim`]) the leading units its device
-    /// cap then holds, never past the cap. By those grants it gives each
+    /// each gpu's claims ([`Budget::claim`]) in rank order the leading
+    /// units its device cap then holds, never past the cap, and a claim
+    /// none once a lower rank was cut short. By those grants it gives each
     /// [`Budget::heap_resident`] buffer its resident ranges, and charges a
     /// [`Resident::Direct`] one its streamed elements. It checks the host
     /// total, the packed pinned scratch included, against the host cap.
@@ -572,6 +592,10 @@ impl Ledger {
         "every counter is its lines' sum, its packed scratch, its workspace and its grant"
     )]
     #[debug_ensures(self.over() || self.within(), "an accepted plan is within every cap")]
+    #[debug_ensures(
+        self.ranked(),
+        "a claim granted a unit has every lower rank on its gpu granted whole"
+    )]
     #[track_caller]
     pub fn finish(&self, names: &[&'static str], preds: &[Vec<usize>]) -> Status {
         let mut reach = pack::closure(preds);
@@ -637,12 +661,16 @@ impl Ledger {
             if total > self.caps.device[gpu].used {
                 self.over.store(true, Ordering::Release);
             }
-            // The claim, last: every other charge of the gpu is in
-            // `total`, so the grant is what the cap leaves and cannot
-            // take the gpu over it.
-            let left = self.caps.device[gpu].used.saturating_sub(total);
-            if let Some(claim) = locked(&self.claims).iter_mut().find(|c| c.gpu == gpu) {
-                claim.granted = fits(&claim.units, left);
+            // The claims, last: every other charge of the gpu is in
+            // `total`, so the grants are what the cap leaves and cannot
+            // take the gpu over it. They are kept in rank order, and once
+            // one is cut short every later rank is granted nothing.
+            let mut left = self.caps.device[gpu].used.saturating_sub(total);
+            let mut whole = true;
+            for claim in locked(&self.claims).iter_mut().filter(|c| c.gpu == gpu) {
+                claim.granted = if whole { fits(&claim.units, left) } else { 0 };
+                whole = claim.whole();
+                left -= claim.bytes();
                 self.device[gpu].fetch_add(claim.bytes(), Ordering::AcqRel);
             }
         }

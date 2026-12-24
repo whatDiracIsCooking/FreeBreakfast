@@ -17,8 +17,8 @@
 //! kind's scratch into one scratch pool by the DAG's closure
 //! ([`fb_core::pack`]). It adds each packed peak and the fixed handle
 //! workspace (`device::HANDLE_WORKSPACE_BYTES`) to its counter and checks
-//! again. It grants a gpu's claim ([`Budget::claim`]) what the cap then
-//! leaves, and charges a [`Resident::Direct`] heap buffer
+//! again. It grants a gpu's claims ([`Budget::claim`]) what the cap then
+//! leaves, in their [`Rank`] order, and charges a [`Resident::Direct`] heap buffer
 //! ([`Budget::heap_resident`]) its streamed elements. Then it either
 //! refuses the whole plan with the table, or allocates the scratch pools,
 //! the workspaces, the claims' device buffers and the resident heap
@@ -61,6 +61,7 @@ mod carve_set;
 mod host;
 mod lease;
 mod ledger;
+mod rank;
 mod raw;
 mod record;
 mod tenant;
@@ -73,6 +74,7 @@ pub(crate) use host::host_available;
 pub use lease::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 pub(crate) use ledger::locked;
 pub use ledger::{Budget, Ledger, RegionInfo};
+pub use rank::Rank;
 #[cfg(any(test, feature = "test-support"))]
 pub use raw::live::live_bytes;
 pub use record::{AllocationRecord, RECORD_THRESHOLD};

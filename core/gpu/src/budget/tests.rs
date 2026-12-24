@@ -685,7 +685,11 @@ fn remainder_plan(
     );
     let claim = || -> Vec<Claim> {
         (0..caps.len())
-            .map(|gpu| ledger.budget("b").claim(gpu, 0, vec![(unit, 0); most]))
+            .map(|gpu| {
+                ledger
+                    .budget("b")
+                    .claim(gpu, Rank::EriRows, 0, vec![(unit, 0); most])
+            })
             .collect()
     };
     let mut claims = if claim_first { claim() } else { Vec::new() };
@@ -778,11 +782,132 @@ fn each_gpu_grants_its_own_remainder() {
 }
 
 #[test]
-#[should_panic(expected = "claims the remainder of gpu 0, which step 'a' claimed")]
-fn one_step_claims_a_gpus_remainder() {
-    let ledger = ledger(ROOMY, ROOMY);
-    let _a = ledger.budget("a").claim(0, 0, vec![]);
-    let _b = ledger.budget("b").claim(0, 0, vec![(8, 1)]);
+#[should_panic(
+    expected = "step 'b' claims the remainder of gpu 0 at rank LambdaCore, which step 'a' \
+                claimed"
+)]
+fn two_claims_of_one_rank_on_a_gpu_are_refused() {
+    let ledger = Ledger::new(
+        Caps {
+            device: vec![cap(ROOMY); 2],
+            host: cap(ROOMY),
+        },
+        Backing::Dry,
+        vec![0, 1],
+        false,
+    );
+    // Other ranks on the gpu, and the rank on another gpu, are claimed.
+    let a = ledger.budget("a");
+    let _held = [
+        a.claim(0, Rank::EriRows, 0, vec![]),
+        a.claim(0, Rank::LambdaCore, 0, vec![]),
+        a.claim(0, Rank::LambdaRest, 0, vec![]),
+        a.claim(1, Rank::LambdaCore, 0, vec![]),
+    ];
+    let _b = ledger
+        .budget("b")
+        .claim(0, Rank::LambdaCore, 0, vec![(8, 1)]);
+}
+
+/// Two steps claim gpu 0's remainder at two ranks, `eri`'s rows and Λ's
+/// core rows, on a cap that holds the first whole and part of the second:
+/// budgeted in either order, the grants and the table are the same, its
+/// claims' lines in rank order.
+#[test]
+fn ranked_claims_are_granted_in_rank_order_whatever_the_budgeting_order() {
+    let unit = MIB as usize;
+    let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
+    let plan = |core_first: bool| {
+        let ledger = ledger(workspace + 7 * MIB, ROOMY);
+        let eri = || (ledger.budget("eri")).claim(0, Rank::EriRows, 0, vec![(unit, 0); 4]);
+        let core =
+            || (ledger.budget("lambda")).claim(0, Rank::LambdaCore, 0, vec![(2 * unit, 0); 3]);
+        let both = if core_first {
+            let c = core();
+            [eri(), c]
+        } else {
+            let e = eri();
+            [e, core()]
+        };
+        ledger
+            .finish(&["eri", "lambda"], &[vec![], vec![]])
+            .unwrap();
+        (
+            both.each_ref().map(Claim::units),
+            ledger.remainder(0),
+            ledger.table(),
+        )
+    };
+    let (units, remainder, table) = plan(false);
+    assert_eq!(
+        units,
+        [4, 1],
+        "eri's rows whole, then one of the core rows' units"
+    );
+    assert_eq!(remainder, 6 * MIB);
+    assert_eq!(plan(true), (units, remainder, table.clone()));
+    let lines: Vec<&str> = (table.lines())
+        .filter(|l| l.starts_with("remainder device"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            format!(
+                "remainder device 0: EriRows, eri takes 4 of 4 units of {unit} bytes, 4.00 MiB"
+            ),
+            format!(
+                "remainder device 0: LambdaCore, lambda takes 1 of 3 units of {} bytes, 2.00 MiB",
+                2 * unit
+            ),
+        ],
+        "{table}"
+    );
+}
+
+/// One step claims Λ's core rows from row 0 and its other rows from the
+/// core rows' end on gpu 0, into two [`Resident::Direct`] buffers of its
+/// own, a seed's each: a cap that holds the core rows and part of the rest
+/// grants the core rows whole and the rest's leading units, each buffer's
+/// resident range both grants joined; a cap short of the core rows grants
+/// the rest nothing, though its first unit is smaller than the core rows'
+/// next one and would fit.
+#[test]
+fn a_grant_cut_below_the_last_rank_keeps_the_core_rows_whole() {
+    const ROW: usize = 100;
+    let workspace = crate::device::HANDLE_WORKSPACE_BYTES as u64;
+    let plan = |left: u64| {
+        let ledger = ledger(workspace + left, ROOMY);
+        let a = ledger.budget("lambda");
+        // Three core rows of 2 MiB from element 0, four other rows of a
+        // MiB from the core rows' end.
+        let claims = [
+            a.claim(0, Rank::LambdaRest, 3 * ROW, vec![(MIB as usize, ROW); 4]),
+            a.claim(0, Rank::LambdaCore, 0, vec![(2 * MIB as usize, ROW); 3]),
+        ];
+        let seeds = [(); 2].map(|()| a.heap_resident::<f64>(7 * ROW, Resident::Direct));
+        ledger.finish(&["lambda"], &[vec![]]).unwrap();
+        let ranges = seeds.each_ref().map(|buf| {
+            (buf.ranges().iter())
+                .map(|r| (r.start, r.end))
+                .collect::<Vec<_>>()
+        });
+        (
+            claims.each_ref().map(Claim::units),
+            ledger.remainder(0),
+            ranges,
+        )
+    };
+    let both = |end: usize| [vec![(0, end)], vec![(0, end)]];
+    assert_eq!(
+        plan(8 * MIB),
+        ([2, 3], 8 * MIB, both(500)),
+        "the core rows whole, two of the rest"
+    );
+    assert_eq!(
+        plan(5 * MIB),
+        ([0, 2], 4 * MIB, both(200)),
+        "the core rows cut at two, the rest none though a MiB is left"
+    );
 }
 
 /// A [`Resident::ViaHost`] buffer's resident rows are released by its
@@ -805,7 +930,7 @@ fn a_via_host_buffer_releases_its_resident_rows_and_stays_in_the_sum() {
             ROOMY,
         );
         let a = ledger.budget("a");
-        let claim = || a.claim(0, 0, vec![(MIB as usize, UNIT); 8]);
+        let claim = || a.claim(0, Rank::EriRows, 0, vec![(MIB as usize, UNIT); 8]);
         let first = claim_first.then(claim);
         let mut buf = a.heap_resident::<f64>(MIB as usize, Resident::ViaHost);
         let _claim = first.unwrap_or_else(claim);
@@ -861,7 +986,7 @@ fn a_remainder_split_in_two_precisions_is_charged_and_released_once() {
     // Room for seven rows of the claim's ten.
     let ledger = ledger(workspace + 7 * unit as u64 + 5, ROOMY);
     let a = ledger.budget("a");
-    let mut claim = a.claim(0, 0, vec![(unit, COLS); 10]);
+    let mut claim = a.claim(0, Rank::EriRows, 0, vec![(unit, COLS); 10]);
     let _wide = a.heap_resident::<f64>(10 * COLS, Resident::ViaHost);
     let _narrow = a.heap_resident::<f32>(10 * COLS, Resident::ViaHost);
     ledger.finish(&["a"], &[vec![]]).unwrap();
@@ -952,7 +1077,7 @@ fn a_direct_buffer_is_charged_its_streamed_rows_by_finish() {
         let a = ledger.budget("a");
         let mut each = vec![(0, ROW); fixed];
         each.extend(vec![(12 * ROW, ROW); 10 - fixed]);
-        let _claim = a.claim(0, 0, each);
+        let _claim = a.claim(0, Rank::EriRows, 0, each);
         let wide = a.heap_resident::<f64>(10 * ROW, Resident::Direct);
         let narrow = a.heap_resident::<f32>(10 * ROW, Resident::Direct);
         let status = ledger.finish(&["a"], &[vec![]]);
@@ -1021,7 +1146,7 @@ fn a_claim_in_unequal_units_is_granted_its_leading_units_and_their_rows() {
                     false,
                 );
                 let a = ledger.budget("a");
-                let claim = a.claim(0, 0, units.clone());
+                let claim = a.claim(0, Rank::EriRows, 0, units.clone());
                 let _ = a.heap_resident::<f64>(100, resident);
                 ledger.finish(&["a"], &[vec![]]).unwrap();
                 (ledger, claim)
@@ -1035,7 +1160,7 @@ fn a_claim_in_unequal_units_is_granted_its_leading_units_and_their_rows() {
             assert_eq!(ledger.heap_total(), 8 * (100 - rows), "{what}: the heap");
             assert!(
                 ledger.table().contains(&format!(
-                    "remainder device 0: a takes {granted} of 3 units, "
+                    "remainder device 0: EriRows, a takes {granted} of 3 units, "
                 )),
                 "{what}: {}",
                 ledger.table()
@@ -1142,7 +1267,7 @@ fn several_gpus_direct_charge_the_rest_with_the_first_rows_of_each_run_resident(
         );
         let a = ledger.budget("a");
         let mut claims: Vec<Claim> = (runs.iter().enumerate())
-            .map(|(g, &(at, rows))| a.claim(g, at * ROW, vec![(unit, ROW); rows]))
+            .map(|(g, &(at, rows))| a.claim(g, Rank::EriRows, at * ROW, vec![(unit, ROW); rows]))
             .collect();
         let wide = a.heap_resident::<f64>(20 * ROW, Resident::Direct);
         let narrow = a.heap_resident::<f32>(20 * ROW, Resident::Direct);
@@ -1217,7 +1342,10 @@ fn direct_resident_ranges_are_not_touched_at_creation() {
     );
     let a = ledger.budget("a");
     let unit = (MIB as usize, RUN / 4);
-    let _claims = [a.claim(0, 0, vec![unit; 4]), a.claim(1, RUN, vec![unit; 4])];
+    let _claims = [
+        a.claim(0, Rank::EriRows, 0, vec![unit; 4]),
+        a.claim(1, Rank::EriRows, RUN, vec![unit; 4]),
+    ];
     let direct = a.heap_resident::<f64>(2 * RUN, Resident::Direct);
     let mut via = a.heap_resident::<f64>(2 * RUN, Resident::ViaHost);
     ledger.finish(&["a"], &[vec![]]).unwrap();
@@ -1276,7 +1404,7 @@ fn the_table_shows_each_claim_and_resident_heap_buffer() {
         let a = ledger.budget("a");
         let bytes = if zero { 0 } else { unit };
         let _claims: Vec<Claim> = (runs.iter().enumerate())
-            .map(|(g, &(at, _))| a.claim(g, at * ROW, vec![(bytes, ROW); 4]))
+            .map(|(g, &(at, _))| a.claim(g, Rank::EriRows, at * ROW, vec![(bytes, ROW); 4]))
             .collect();
         let _direct = a.heap_resident::<f64>(8 * ROW, Resident::Direct);
         let _via = a.heap_resident::<f32>(8 * ROW, Resident::ViaHost);
@@ -1294,7 +1422,7 @@ fn the_table_shows_each_claim_and_resident_heap_buffer() {
     let granted = bytes(3 * unit as u64);
     has(
         &one,
-        &format!("remainder device 0: a takes 3 of 4 units of {unit} bytes, {granted}"),
+        &format!("remainder device 0: EriRows, a takes 3 of 4 units of {unit} bytes, {granted}"),
     );
     assert_eq!(row(&one), Some(format!("remainder {granted} - -")), "{one}");
     has(
@@ -1323,7 +1451,7 @@ fn the_table_shows_each_claim_and_resident_heap_buffer() {
     has(
         &two,
         &format!(
-            "remainder device 1: a takes 1 of 4 units of {unit} bytes, {}",
+            "remainder device 1: EriRows, a takes 1 of 4 units of {unit} bytes, {}",
             bytes(unit as u64)
         ),
     );

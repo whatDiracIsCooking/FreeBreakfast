@@ -19,7 +19,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{
-    Budget, Claim, DeviceBuf, HeapResident, Layout, PinnedBuf, PinnedTenant, Plain, Resident,
+    Budget, Claim, DeviceBuf, HeapResident, Layout, PinnedBuf, PinnedTenant, Plain, Rank, Resident,
 };
 #[cfg(feature = "test-support")]
 use fb_core_gpu::device::part;
@@ -214,8 +214,12 @@ impl Slab {
                 let units = [units, [(row, elements)].repeat(more)].concat();
                 // A whole slab claims every GPU, so the table counts it
                 // whole.
-                (n_col > 0 && (whole || !units.is_empty()))
-                    .then(|| (gpu, budget.claim(gpu, n_col * run.start, units)))
+                (n_col > 0 && (whole || !units.is_empty())).then(|| {
+                    (
+                        gpu,
+                        budget.claim(gpu, Rank::EriRows, n_col * run.start, units),
+                    )
+                })
             })
             .collect();
         let mode = if n_gpus > 1 && !whole {

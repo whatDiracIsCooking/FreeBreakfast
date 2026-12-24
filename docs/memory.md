@@ -174,23 +174,22 @@ sync, and an owned buffer is never freed.
 
 **A heap buffer's resident rows are declared once, by how the build gets
 them onto the device.** `Budget::heap_resident::<T>(len, Resident::…)`
-declares a host buffer of `len` elements, and `Budget::claim(gpu, at,
-units)` a gpu's claim on its remainder, a list of units, each its device
+declares a host buffer of `len` elements, and `Budget::claim(gpu, rank, at,
+units)` a claim on a gpu's remainder at a rank ("Finish"), a list of units, each its device
 bytes and the buffer elements it makes resident. Each hands back a handle
 the step's `Output` owns and finish fills, a `HeapResident<T>`, reached
 as its `HeapBuf<T>`, and a `Claim`, the units granted and their
 `DeviceBuf<u8>`, so nothing of either comes off the `Lease`.
 
-- **One claim per gpu, many buffers.** Finish grants a claim the most
-  leading units whose bytes the gpu's cap still holds ("Finish"). Every `heap_resident` buffer of the step takes its resident
+- **A claim a rank, many buffers.** Finish grants a claim the most
+  leading units whose bytes the gpu's cap still holds, in rank order ("Finish"). Every `heap_resident` buffer of the step takes its resident
   ranges from the step's claims: from each claim's `at`, the first
   element of its gpu's run, the elements its granted units make
   resident. On N gpus they are N ranges of one buffer, at the start of
   each gpu's run.
 - **Units are a list.** Equal units are equal entries. A unit of no
-  device bytes is always granted: rows a limit already holds on the
-  device. An empty list grants nothing and still claims the gpu, and one
-  step claims a gpu's remainder.
+  device bytes leading its claim is granted with it: rows a limit already holds on the
+  device. An empty list grants nothing and still claims its rank.
 - **`Resident::Direct`: the build writes the rows straight to the
   device.** Finish charges the step's heap cell the streamed elements,
   outside the ranges, before the host check. On an accepted plan that
@@ -548,26 +547,34 @@ and the `over` flag move under one lock, so a worker reading them under
 it sees them agree. All are debug contracts of the ledger
 ([`testing.md`](testing.md), "Postconditions and invariants").
 
-**The remainder is granted last, and refuses nothing.** A step whose
-`Output` can use any amount of device memory and needs none of it (the
-`eri` step's resident rows of B, with `[eri] mem_per_gpu` unset) claims a
-gpu's remainder in `mem_budget`: a list of units, each its bytes
-(`Budget::claim`). The claim charges nothing, so it is outside the
-sum and the plan is accepted or refused without it. In step 2, with every
-other charge of the gpu counted (the `Output`s, the packed scratch, the
-handle workspace), finish grants the leading units the cap still
-holds, at most the claim's, and adds them to the counter, which so never
-exceeds the cap. One step claims a gpu's remainder; a second claim panics,
-naming both. The memory is allocated with the scratch pools into the claim the
-claimant's `Output` holds (`Claim::take`); `Ledger::remainder` is the
-grant. Units may be of unequal size (the conventional ERI's shell row
+**The remainder is granted last, in rank order, and refuses nothing.**
+A step whose `Output` can use any amount of device memory and needs none
+of it (the `eri` step's resident rows of B, with `[eri] mem_per_gpu`
+unset) claims a gpu's remainder in `mem_budget` at a `Rank`: a list of
+units, each its bytes (`Budget::claim`). `Rank` declares the order, so
+no claimant picks a number: `EriRows` (B's rows), `LambdaCore` (Λ's
+leading orbital rows through the core, frozen and correlated, at every
+seed), `LambdaRest` (Λ's other rows). A claim
+charges nothing, so it is outside the sum and the plan is accepted or
+refused without it. In step 2, with every other charge of the gpu
+counted (the `Output`s, the packed scratch, the handle workspace),
+finish grants the gpu's claims in rank order, each the leading units the
+cap still holds, at most its own, and adds them to the counter, which so
+never exceeds the cap. Strictly: once a claim is cut short every higher
+rank is granted nothing, so a short card gives the claims up in the
+reverse order. One claim a rank a gpu; a second panics, naming both
+steps. One step may hold several ranks (Λ's two), each claim a range
+of every one of the step's resident heap buffers. The memory is
+allocated with the scratch pools into the claim the claimant's `Output`
+holds (`Claim::take`); `Ledger::remainder` is the sum of the gpu's
+grants. Units may be of unequal size (the conventional ERI's shell row
 blocks, each the bytes it grows its batch's rectangles by, so the grant
 may end inside a batch, which the claimant cuts there), and each states
 the elements of the step's resident heap buffers it makes resident
 ("One declaration of resident rows").
 
-- **It is exact at plan time.** The grant is a function of the cap used
-  and the other charges, so it is the same under any budget order, and a
+- **It is exact at plan time.** The grants are a function of the cap
+  used, the other charges and the ranks, so they are the same under any budget order, and a
   dry budget checked against the cap the run uses, with the run's
   charges, grants the same bytes, line for line of the table (a dry budget on the cards,
   below).
@@ -593,7 +600,7 @@ and the remainder granted where a step claimed one. Then the totals, and
 the totals once given back where a step declared heap its body gives
 back. Each device cap used is beside its cap as written, and the host's
 total is against its cap used and as written. Below these, per gpu with
-a claim, the claimant, its units granted of its most, and a unit's
+claims, a line per claim in rank order: its rank, the claimant, its units granted of its most, and a unit's
 bytes. Per step whose body gives heap back, its bytes, exactly, and how
 many of them are given back, with the remainder that is short where some
 are kept. Per `Direct` buffer with resident rows, its streamed bytes and
@@ -663,8 +670,8 @@ single GPU.
   the RTX 3080 ([`measured/hessian.md`](measured/hessian.md), "The atom batch's width").
 - **No "what is left" in a width.** A width is a function of the step's
   own limit, so `mem_budget` stays local and order-free. What is left goes
-  only to a claim on the remainder, which finish grants after
-  every step has budgeted: it changes no width and refuses no plan ("Finish").
+  only to the claims on the remainder, which finish grants in rank order after
+  every step has budgeted: they change no width and refuse no plan ("Finish").
 - **The unset `[eri] mem_per_gpu` never costs a plan.** The plan is
   accepted or refused on the ERI buffer at 2 GiB's widths with no resident
   row. Whenever the plan with the rows 2 GiB would have kept resident fits its cap,
@@ -815,8 +822,8 @@ orbital basis: the CPHF's product (#2483), the explicit orbital Hessian
   chunk holds against the right run their rows read (a triangle's left
   `p0..p1` against `0..p1`), and the host copies its aux-fastest chunk
   into the blocks' rows.
-- **No resident MO row.** A GPU has one remainder claim and `eri` holds
-  it for B's rows. The store keeps nothing on a GPU: every reader streams
+- **No resident MO row.** `eri`'s claim holds B's rows; the store
+  claims nothing and keeps nothing on a GPU: every reader streams
   its rows. The CPHF's products stream every block once a product, an
   aux batch at a time through the ERI buffer. The explicit orbital
   Hessian reads the blocks once, in its build, and then streams its own triangle, never

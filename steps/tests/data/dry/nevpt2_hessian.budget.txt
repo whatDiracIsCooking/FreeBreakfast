@@ -55,6 +55,6 @@ scratch pinned 0: packed 2.69 MiB, plain sum 6.04 MiB, lower bound 2.69 MiB (nev
   orthogonalizer              256 B at offset 106.75 KiB
   overlap                     768 B at offset 105.75 KiB
   scf                      2.50 KiB at offset 0 B
-remainder device 0: eri takes 163 of 163 units of 576 bytes, 91.69 KiB
+remainder device 0: EriRows, eri takes 163 of 163 units of 576 bytes, 91.69 KiB
 heap of eri: 0 bytes, 0 B, held of a slab of 93888, its first 163 rows on a device
 locks declared: casscf: Gpu(0), casscf: Manager(Eri), casscf_hessian_response: Gpu(0), casscf_hessian_response: Manager(Eri), df_hessian: Gpu(0), df_hessian: Manager(Eri), eri: Gpu(0), eri: Manager(Eri), hessian: Gpu(0), nevpt2_hessian_response: Gpu(0), nevpt2_hessian_response: Manager(Eri), nevpt2_hessian_skeleton: Gpu(0), nevpt2_hessian_skeleton: Manager(Eri), nevpt2_response: Gpu(0), nevpt2_response: Manager(Eri), orthogonalizer: Gpu(0), scf: Gpu(0), scf: Manager(Eri)
