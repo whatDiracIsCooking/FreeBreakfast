@@ -46,6 +46,9 @@ Every kept pair has blocks, the weak ones too. Their amplitudes are fixed,
 but the ring terms of a strong pair ij take the intermediates of ik from
 that pair's own space whether ik is strong or weak.
 
+The struct is `Blocks<E>` over `E` ends and `PairBlocks` is `Blocks<2>`:
+`../../ccsdt` builds and dresses a triple's three by the same functions.
+
 An integral the sparse maps do not hold is zero: `(k c|K)` for a k of the
 list paired with i alone, where c or K is only near j.
 

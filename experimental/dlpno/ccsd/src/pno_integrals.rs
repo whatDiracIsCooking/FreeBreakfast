@@ -122,25 +122,29 @@ pub fn singles_space(orbitals: &Orbitals, state: &PairState, t_cut_pno: f64) -> 
     Ok(Space::new(&orbitals.paos, domain.paos.clone(), q))
 }
 
-/// One pair's three-index blocks over its fitting domain, K fastest, `B =
-/// L⁻¹ (K|pq)` with `L` the Cholesky factor of the domain's metric block.
+/// The blocks of one pair ij.
+pub type PairBlocks = Blocks<2>;
+
+/// The three-index blocks of `E` LMOs, a pair's two or a triple's three, over
+/// their fitting domain, K fastest, `B = L⁻¹ (K|pq)` with `L` the Cholesky
+/// factor of the domain's metric block.
 ///
-/// `e` is one of the pair's two **ends**: 0 for i, 1 for j (a diagonal pair
+/// `e` is one of the **ends**: 0 for a pair's i, 1 for its j (a diagonal pair
 /// has the same orbital twice). `k` is a position in `occ`, a and c
-/// orbitals of the pair's space. The first orbital index is the creation
+/// orbitals of the space. The first orbital index is the creation
 /// operator's, as in `notes/equations.md`, which only a dressed set tells
 /// apart; undressed, `eo` is `oo` and `vo` is `ov`'s ends.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PairBlocks {
-    /// The pair `[i, j]`, `i ≤ j`.
-    pub pair: [usize; 2],
-    /// i's and j's positions in `occ`.
-    pub ends: [usize; 2],
+pub struct Blocks<const E: usize> {
+    /// The ends' LMOs: a pair's `[i, j]`, `i ≤ j`.
+    pub pair: [usize; E],
+    /// The ends' positions in `occ`.
+    pub ends: [usize; E],
     /// The interacting occupied orbitals, sorted.
     pub occ: Vec<usize>,
     /// The fitting domain, sorted.
     pub aux: Vec<usize>,
-    /// The orbitals of the pair's space.
+    /// The orbitals of the space.
     pub n: usize,
     /// `L`, `aux.len()²`.
     pub metric: Vec<f64>,
@@ -156,7 +160,7 @@ pub struct PairBlocks {
     pub vo: Vec<f64>,
 }
 
-impl PairBlocks {
+impl<const E: usize> Blocks<E> {
     /// The elements stored, the metric's factor apart: `[blocks, metric]`.
     #[must_use]
     pub fn stored(&self) -> [usize; 2] {
@@ -178,15 +182,6 @@ impl PairBlocks {
         &self.ov[size * k..][..size]
     }
 
-    /// The exchange integrals `(ia|jb)`, a fastest, `n × n`. No dressing
-    /// changes them.
-    #[must_use]
-    pub fn exchange(&self) -> Vec<f64> {
-        let d = (self.naux(), self.n);
-        let [i, j] = self.ends;
-        matmul(self.ov_of(i), d, true, self.ov_of(j), d, false)
-    }
-
     /// The numbers stored.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -201,7 +196,18 @@ impl PairBlocks {
     }
 }
 
-/// The integrals [`PairBlocks`] are cut from.
+impl PairBlocks {
+    /// The exchange integrals `(ia|jb)`, a fastest, `n × n`. No dressing
+    /// changes them.
+    #[must_use]
+    pub fn exchange(&self) -> Vec<f64> {
+        let d = (self.naux(), self.n);
+        let [i, j] = self.ends;
+        matmul(self.ov_of(i), d, true, self.ov_of(j), d, false)
+    }
+}
+
+/// The integrals [`Blocks`] are cut from.
 #[derive(Clone, Copy, Debug)]
 pub struct Source<'a> {
     /// The Coulomb metric `(K|L)`, packed lower triangle.
@@ -235,25 +241,27 @@ impl Source<'_> {
         (&slab.aux, values)
     }
 
-    /// `pair`'s blocks in `space`, over the occupied orbitals `occ` (sorted,
-    /// both ends in it) and the fitting domain `aux` (sorted). An integral
-    /// outside the sparse maps is zero.
+    /// The blocks of the ends `pair` in `space`, over the occupied orbitals
+    /// `occ` (sorted, every end in it) and the fitting domain `aux` (sorted).
+    /// An integral outside the sparse maps is zero.
     ///
     /// # Errors
     ///
     /// A metric block that is not positive definite.
-    #[debug_requires(pair.iter().all(|i| occ.binary_search(i).is_ok()), "both ends interact with the pair")]
-    pub fn blocks(
+    #[debug_requires(pair.iter().all(|i| occ.binary_search(i).is_ok()), "every end is in occ")]
+    pub fn blocks<const E: usize>(
         &self,
-        pair: [usize; 2],
+        pair: [usize; E],
         space: &Space,
         occ: &[usize],
         aux: &[usize],
-    ) -> Result<PairBlocks> {
+    ) -> Result<Blocks<E>> {
         let (nk, n, no) = (aux.len(), space.len(), occ.len());
         let np = space.paos.len();
-        let metric = cholesky(&metric_block(self.metric, aux), nk)
-            .map_err(|e| e.with_context(format!("pair ({}, {})", pair[0], pair[1])))?;
+        let metric = cholesky(&metric_block(self.metric, aux), nk).map_err(|e| {
+            let of = if E == 2 { "pair" } else { "LMOs" };
+            e.with_context(format!("{of} ({})", pair.map(|i| i.to_string()).join(", ")))
+        })?;
         let fitted = |mut b: Vec<f64>| {
             solve_lower(&metric, nk, false, &mut b);
             b
@@ -279,7 +287,7 @@ impl Source<'_> {
 
         let ends = pair.map(|i| occ.partition_point(|&k| k < i));
         let lmos = self.like.lmo.block(occ, aux);
-        let mut oo = Vec::with_capacity(nk * no * 2);
+        let mut oo = Vec::with_capacity(nk * no * E);
         for e in ends {
             for k in 0..no {
                 oo.extend((0..nk).map(|x| lmos[(k + no * e) + no * no * x]));
@@ -292,7 +300,7 @@ impl Source<'_> {
             .flat_map(|&e| &ov[nk * n * e..][..nk * n])
             .copied()
             .collect();
-        Ok(PairBlocks {
+        Ok(Blocks {
             pair,
             ends,
             occ: occ.to_vec(),

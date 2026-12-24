@@ -12,11 +12,11 @@ use fb_core::eq;
 use rayon::prelude::*;
 
 use crate::linalg::{add, matmul, solve_lower};
-use crate::pno_integrals::{Bases, PairBlocks, Source, Space};
+use crate::pno_integrals::{Bases, Blocks, Source, Space};
 
-/// A pair's Fock blocks, hartree, the creation operator's index first. k is
-/// a position in the pair's occupied list, e one of its two ends, a and c
-/// orbitals of its space.
+/// The Fock blocks of a pair, or of any [`Blocks`]' ends, hartree, the
+/// creation operator's index first. k is a position in the occupied list, e
+/// one of the ends, a and c orbitals of the space.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FockBlocks {
     /// `F_ke` at `k + n_occ e`.
@@ -30,19 +30,19 @@ pub struct FockBlocks {
 }
 
 impl FockBlocks {
-    /// The SCF's blocks over `blocks`' pair: `lmo_fock` (`n_lmo × n_lmo`)
+    /// The SCF's blocks over `blocks`' ends: `lmo_fock` (`n_lmo × n_lmo`)
     /// and `space`'s, with no occupied–virtual element (Brillouin's
     /// theorem).
     #[debug_requires(eq!(space.len(), blocks.n), "the space is the blocks'")]
     #[must_use]
-    pub fn scf(blocks: &PairBlocks, space: &Space, lmo_fock: &[f64]) -> FockBlocks {
+    pub fn scf<const E: usize>(blocks: &Blocks<E>, space: &Space, lmo_fock: &[f64]) -> FockBlocks {
         let n_lmo = lmo_fock.len().isqrt();
         let column = |e: usize| blocks.occ.iter().map(move |&k| lmo_fock[k + n_lmo * e]);
         FockBlocks {
             oo: blocks.pair.iter().flat_map(|&e| column(e)).collect(),
             ov: vec![0.0; blocks.occ.len() * blocks.n],
             vv: space.fock.clone(),
-            vo: vec![0.0; 2 * blocks.n],
+            vo: vec![0.0; E * blocks.n],
         }
     }
 }
@@ -93,7 +93,7 @@ pub fn coulomb(slabs: &[SinglesSlab], t1: &[Vec<f64>], naux: usize) -> Vec<f64> 
 /// `j = L⁻¹ 2X` over `blocks`' fitting domain, `x` being [`coulomb`]'s
 /// vector: the singles' mean field `Σ_K j_K B^K_pq` as the dressing reads it.
 #[must_use]
-pub fn fitted_coulomb(blocks: &PairBlocks, x: &[f64]) -> Vec<f64> {
+pub fn fitted_coulomb<const E: usize>(blocks: &Blocks<E>, x: &[f64]) -> Vec<f64> {
     let mut j: Vec<f64> = blocks.aux.iter().map(|&k| 2.0 * x[k]).collect();
     solve_lower(&blocks.metric, blocks.naux(), false, &mut j);
     j
@@ -114,17 +114,18 @@ pub fn swapped(x: &[f64], naux: usize, p: usize) -> Vec<f64> {
 
 /// `blocks` and `fock` with the singles folded in.
 ///
-/// `t` is the pair's `Bases::singles_in_pair`, `t_k^a` at `a + n k` over its
-/// occupied list; `x` is [`coulomb`]'s vector over every fitting function.
+/// `t` is `t_k^a` at `a + n k` over the occupied list, a pair's
+/// `Bases::singles_in_pair`; `x` is [`coulomb`]'s vector over every fitting
+/// function.
 /// Zero singles return both unchanged, to the bit.
 #[debug_requires(eq!(t.len(), blocks.n * blocks.occ.len()), "each occupied orbital has its singles")]
 #[must_use]
-pub fn dress(
-    blocks: &PairBlocks,
+pub fn dress<const E: usize>(
+    blocks: &Blocks<E>,
     fock: &FockBlocks,
     t: &[f64],
     x: &[f64],
-) -> (PairBlocks, FockBlocks) {
+) -> (Blocks<E>, FockBlocks) {
     if t.iter().chain(x).all(|&t| t == 0.0) {
         return (blocks.clone(), fock.clone());
     }
@@ -176,7 +177,7 @@ pub fn dress(
     // −Σ_k t_k^a (B̃^K_k·, F̃_k·).
     let hole = |b: &[f64]| matmul(b, (b.len() / no, no), false, t, (n, no), true);
     add(&mut out.vv, -1.0, &swapped(&hole(&blocks.ov), naux, n));
-    for e in 0..2 {
+    for e in 0..E {
         let oo = &out.oo[naux * no * e..][..naux * no];
         add(&mut out.vo[naux * n * e..][..naux * n], -1.0, &hole(oo));
     }
@@ -188,7 +189,7 @@ pub fn dress(
     add(
         &mut f.vo,
         -1.0,
-        &matmul(t, (n, no), false, &f.oo, (no, 2), false),
+        &matmul(t, (n, no), false, &f.oo, (no, E), false),
     );
     (out, f)
 }
