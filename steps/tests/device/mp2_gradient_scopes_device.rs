@@ -21,16 +21,20 @@ use fb_steps::GradientTable;
 /// A phase: its scope's name, and the names of the stages it holds.
 type Phase = (&'static str, &'static [&'static str]);
 
+/// `EriManager::lambda`'s stages on water, whose rows of B are all
+/// resident: the tables' wait first, then each batch's.
+const LAMBDA: &[&str] = &["waits", "Λ's slab staged, a host loop", "uploads"];
+
 /// Each step's top-level scopes, in order, and the children each holds by
-/// name: a J/K call's three stages, the fit's and pass two's of
-/// `EriManager`'s gradient calls.
+/// name: a J/K call's three stages, `EriManager::lambda`'s, the fit's and
+/// pass two's of `EriManager`'s gradient calls.
 const STEPS: [(&str, &[Phase]); 4] = [
     (
         "mp2_lagrangian",
         &[
             ("transpose", &[]),
-            ("lambda occupied", &[]),
-            ("lambda virtual", &[]),
+            ("lambda occupied", LAMBDA),
+            ("lambda virtual", LAMBDA),
             ("projections", &[]),
             ("separable", &["broadcast", "contract", "reduce"]),
         ],
