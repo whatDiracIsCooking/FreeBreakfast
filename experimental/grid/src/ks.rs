@@ -93,7 +93,8 @@ pub const fn order(functional: Functional) -> usize {
         | Functional::B3lyp
         | Functional::TpssX
         | Functional::TpssC
-        | Functional::Tpss => 1,
+        | Functional::Tpss
+        | Functional::R2scanX => 1,
     }
 }
 
