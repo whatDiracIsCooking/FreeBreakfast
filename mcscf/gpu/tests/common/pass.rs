@@ -37,7 +37,7 @@ use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager, GradientInto};
 use fb_mcscf::fock::{self, Matrices};
@@ -344,9 +344,17 @@ impl Pass {
 }
 
 impl Pass {
+    /// The host's store and partner, as the last pass left them: the
+    /// stores' host parts one after the other, then the partner's.
+    pub fn host(&self) -> (&[f64], &[f64]) {
+        (&self.store, &self.partner)
+    }
+
     /// Each of `adjoints`' raw pieces, `[three_center, D, W, W_PQ]`, one
     /// `with_adjoint` call an adjoint, or where `together` one
-    /// `with_adjoints` call of them all: an adjoint is its mix, ζ's pair
+    /// `with_adjoints` call of them all, its store's and partner's device
+    /// parts the two given (`None` all on the host) and their host parts
+    /// the rest of [`Pass::host`]'s: an adjoint is its mix, ζ's pair
     /// matrix, its extra MO adjoint and its `(z_o, z_c, Θ)` on the host;
     /// F^I, ppaa and papa the point's own.
     #[allow(
@@ -360,7 +368,7 @@ impl Pass {
         (s, manager, held): (&Shared<E>, &EriManager, &mut Held<'_>),
         p: &SaPoint<'_, '_, '_>,
         adjoints: &[(&[f64], &[f64], &MoAdjoint<'_>, (&[f64], &[f64], &[f64]))],
-        together: bool,
+        together: Option<(Option<PartMut<'_, f64>>, Option<PartMut<'_, f64>>)>,
     ) -> Result<Vec<[Vec<f64>; 4]>> {
         let w = &s.water;
         let (n, m, a, nc, q) = (s.dims.n_ao, w.n_mo, w.n_act, w.n_core, s.dims.n_aux);
@@ -398,27 +406,33 @@ impl Pass {
             .collect();
         let big = q * m * m;
         match together {
-            true => tenants.with_adjoints(
-                manager,
-                at,
-                held,
-                (p.c, m),
-                (nc, a),
-                solution,
-                &theirs,
-                fock,
-                (&mut self.store[..k * big], &mut self.partner[..]),
-                (
-                    &mut part_mut(&mut self.d, 0, k * n2),
-                    &mut part_mut(&mut self.w, 0, k * n2),
-                ),
-                GradientInto {
-                    three_center: &mut three_center,
-                    w: &mut w_pq,
-                    exchange: None,
-                },
-            )?,
-            false => {
+            Some((store, partner)) => {
+                let on = partner.as_ref().map_or(0, DeviceSlice::len);
+                tenants.with_adjoints(
+                    manager,
+                    at,
+                    held,
+                    (p.c, m),
+                    (nc, a),
+                    solution,
+                    &theirs,
+                    fock,
+                    (
+                        (store, &mut self.store[..k * (big - on)]),
+                        (partner, &mut self.partner[..big - on]),
+                    ),
+                    (
+                        &mut part_mut(&mut self.d, 0, k * n2),
+                        &mut part_mut(&mut self.w, 0, k * n2),
+                    ),
+                    GradientInto {
+                        three_center: &mut three_center,
+                        w: &mut w_pq,
+                        exchange: None,
+                    },
+                )?;
+            }
+            None => {
                 let each = (theirs.iter().enumerate())
                     .zip(three_center.chunks_exact_mut(terms))
                     .zip(w_pq.chunks_exact_mut(q * q));

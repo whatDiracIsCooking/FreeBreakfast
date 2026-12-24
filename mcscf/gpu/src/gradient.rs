@@ -973,7 +973,7 @@ pub fn store(
     store.fill(0.0);
     add_store(
         (partner, o),
-        (store, o),
+        (store, o, 0),
         (dims.n_aux, n_core, n_act),
         (gamma, gamma2, omega),
     );
@@ -1512,11 +1512,21 @@ impl Tenants<'_> {
     /// once into `partner`, the k stores fitted against it in one
     /// [`EriManager::fit`], and one [`EriManager::three_center_run`] of the
     /// k densities. Each adjoint's blocks are its own call's but for the
-    /// order of the fit's and the kernels' sums; one adjoint is
-    /// [`Self::with_adjoint`]'s call. [`Self::combination`] takes no extra
-    /// adjoint, so its partner is T over C_occ, and it joins no such pass.
-    /// The tenants are [`Spans::lagrangian`]'s at k, and every other
-    /// argument is as for [`Self::with_adjoint`].
+    /// order of the fit's and the kernels' sums; one adjoint all on the
+    /// host is [`Self::with_adjoint`]'s call. [`Self::combination`] takes
+    /// no extra adjoint, so its partner is T over C_occ, and it joins no
+    /// such pass. The tenants are [`Spans::lagrangian`]'s at k, and every
+    /// other argument is as for [`Self::with_adjoint`].
+    ///
+    /// **The store and its partner in two parts** (`docs/casscf_gradient.md`,
+    /// "The store and the pairs"), `(device, host)` each: the same leading
+    /// orbital rows p of every store and of the partner on gpu0 (`n_aux ×
+    /// n_mo` doubles a row), the store's part each adjoint's rows one after
+    /// the other, and the rest on the host as the whole's, `(None, host)`
+    /// all on the host. The transform writes the partner's device rows in
+    /// place, the store's device rows are assembled there, Λ's device
+    /// pieces among them read where they lie, and the fit and pass two
+    /// read both parts; only the order of sums moves.
     ///
     /// # Errors
     /// As [`Self::lagrangian`]'s.
@@ -1550,9 +1560,25 @@ impl Tenants<'_> {
         "each adjoint's mix, pairs, multipliers and extra MO adjoint are with_adjoint's"
     )]
     #[debug_requires(
-        eq!(store.len(), adjoints.len() * dims.n_aux * n_mo * n_mo)
-            && eq!(partner.len(), dims.n_aux * n_mo * n_mo),
+        eq!(
+            store.0.as_ref().map_or(0, DeviceSlice::len) + store.1.len(),
+            adjoints.len() * dims.n_aux * n_mo * n_mo
+        ) && eq!(
+            partner.0.as_ref().map_or(0, DeviceSlice::len) + partner.1.len(),
+            dims.n_aux * n_mo * n_mo
+        ),
         "the store is n_aux × n_mo × n_mo an adjoint, its partner one"
+    )]
+    #[debug_requires(
+        eq!(
+            store.0.as_ref().map_or(0, DeviceSlice::len),
+            adjoints.len() * partner.0.as_ref().map_or(0, DeviceSlice::len)
+        ) && eq!(
+            partner.0.as_ref().map_or(0, DeviceSlice::len) % (dims.n_aux * n_mo).max(1),
+            0
+        ) && fits_i32!(dims.n_aux.checked_mul(n_mo)),
+        "the device parts are the same whole rows of each store and of the partner, a row a \
+         32-bit extent"
     )]
     #[debug_requires(
         eq!(d.len(), adjoints.len() * dims.n_ao * dims.n_ao) && eq!(w.len(), d.len()),
@@ -1587,11 +1613,16 @@ impl Tenants<'_> {
             &MoAdjoint<'_>,
         )],
         fock: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-        (store, partner): (&mut [f64], &mut [f64]),
+        (store, partner): (
+            (Option<PartMut<'_, f64>>, &mut [f64]),
+            (Option<PartMut<'_, f64>>, &mut [f64]),
+        ),
         (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         into: GradientInto<'_>,
     ) -> Status {
-        if let [(functional, multipliers, extra)] = adjoints {
+        let (mut store_dev, store) = (store.0.filter(|s| s.len() > 0), store.1);
+        let (mut partner_dev, partner) = (partner.0.filter(|p| p.len() > 0), partner.1);
+        if let ([(functional, multipliers, extra)], None) = (adjoints, &partner_dev) {
             return self.with_adjoint(
                 manager,
                 (dims, bases),
@@ -1610,16 +1641,26 @@ impl Tenants<'_> {
         }
         EriManager::derivatives_reach(dims)?;
         let (n2, q, k) = (dims.n_ao * dims.n_ao, dims.n_aux, adjoints.len());
-        let len = store.len() / k;
+        let (len, len_dev) = (
+            store.len() / k,
+            partner_dev.as_ref().map_or(0, DeviceSlice::len),
+        );
         for (j, ((mix, pairs), multipliers, extra)) in adjoints.iter().enumerate() {
             let functional = (*mix, pairs.map_or(Combination::None, Combination::Matrix));
+            let slab_dev = store_dev
+                .as_mut()
+                .map(|s| part_mut(s, j * len_dev, len_dev));
             self.assemble(
                 manager,
                 (dims, bases.0),
                 held,
                 ((c, n_mo), (n_core, n_act)),
                 (solution, functional, *multipliers, fock, Some(*extra)),
-                (&mut store[j * len..(j + 1) * len], &mut *partner, j == 0),
+                (
+                    (slab_dev, &mut store[j * len..(j + 1) * len]),
+                    (partner_dev.as_mut(), &mut *partner),
+                    j == 0,
+                ),
                 (&mut part_mut(d, j * n2, n2), &mut part_mut(w, j * n2, n2)),
                 j,
             )?;
@@ -1631,9 +1672,13 @@ impl Tenants<'_> {
             d_average,
             h_work,
             fit,
+            pass,
             run,
             ..
         } = self;
+        // At one adjoint the run's region is the Lagrangian's own tenants'
+        // (`Spans::lagrangian`), and the pass's scratch is the run's of one.
+        let run = if k == 1 { pass } else { run };
         let GradientInto {
             three_center,
             w: w_pq,
@@ -1644,8 +1689,8 @@ impl Tenants<'_> {
             held,
             fit,
             usize::MAX,
-            (None, store),
-            (None, partner),
+            (store_dev.as_mut().map(|s| part_mut(s, 0, s.len())), store),
+            (partner_dev.as_ref().map(|p| part(p, 0, p.len())), partner),
             w_pq,
         )?;
         let tenants = (&*d_core, &*d_act, &*d_response, &*d_average);
@@ -1657,9 +1702,12 @@ impl Tenants<'_> {
         }
         let coulomb: Vec<[CoulombPair<'_>; LAGRANGIAN_PAIRS]> =
             pairs.iter().map(|p| p.map(|(pair, _)| pair)).collect();
-        let stores: Vec<_> = (store.chunks_exact(len))
-            .zip(&coulomb)
-            .map(|(slab, pairs)| (Store::new((None, slab), c, c, -1.0), &pairs[..]))
+        let stores: Vec<_> = (coulomb.iter().enumerate())
+            .map(|(j, pairs)| {
+                let slab_dev = store_dev.as_ref().map(|s| part(s, j * len_dev, len_dev));
+                let slab = &store[j * len..(j + 1) * len];
+                (Store::new((slab_dev, slab), c, c, -1.0), &pairs[..])
+            })
             .collect();
         manager.three_center_run(dims, bases, held, run, &stores, three_center)
     }
@@ -1848,7 +1896,7 @@ impl Tenants<'_> {
             held,
             ((c, n_mo), (n_core, n_act)),
             (solution, functional, multipliers, fock, extra),
-            (&mut *store, &mut *partner, true),
+            ((None, &mut *store), (None, &mut *partner), true),
             (d, w),
             0,
         )?;
@@ -1904,7 +1952,9 @@ impl Tenants<'_> {
     /// against T in `partner` (made here where `transform`, else as an
     /// earlier call left it) and adjoint `j`'s densities and six fitted
     /// vectors in the tenants' (`pairs_of`'s): every piece of a pass but
-    /// the fit and pass two.
+    /// the fit and pass two. The store and its partner are
+    /// [`Self::with_adjoints`]' two parts, the same leading rows of each on
+    /// gpu0.
     #[allow(
         clippy::too_many_arguments,
         reason = "the manager, the orbitals, the functional and where each piece goes"
@@ -1935,7 +1985,11 @@ impl Tenants<'_> {
             (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
             Option<&MoAdjoint<'_>>,
         ),
-        (store, partner, transform): (&mut [f64], &mut [f64], bool),
+        ((mut store_dev, store), (mut partner_dev, partner), transform): (
+            (Option<PartMut<'_, f64>>, &mut [f64]),
+            (Option<&mut PartMut<'_, f64>>, &mut [f64]),
+            bool,
+        ),
         (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         j: usize,
     ) -> Status {
@@ -2513,45 +2567,54 @@ impl Tenants<'_> {
             None => (c_occ, o),
         };
         if transform {
-            manager.transform(dims, basis, held, (c, m), (left, rows), (None, partner))?;
+            let slab_dev = (partner_dev.as_mut()).map(|p| {
+                let len = p.len();
+                part_mut(&mut **p, 0, len)
+            });
+            manager.transform(dims, basis, held, (c, m), (left, rows), (slab_dev, partner))?;
         }
         let gpu = held.gpu(GPU0);
         let assembly = scope!(debug, "store assembly");
+        let t_dev = (partner_dev.as_ref()).map(|p| part(&**p, 0, p.len()));
+        let lambda = extra.map(|extra| extra.lambda);
         store.fill(0.0);
+        let mut ends = h_chunk.take().expect("the host end is home");
+        if let Some(store_dev) = store_dev.as_mut() {
+            ends = lambda_on_device(gpu, lambda, store_dev, q * rows, ends)?;
+        }
         // κ's occupied columns, n_mo × n_occ, in l_core, which the
         // densities above were the last to read.
         io[..m * o].copy_from_slice(&kappa[..m * o]);
         let mut kappa_occ = part_mut(&mut l_core, 0, m * o);
         io = turn_read!(gpu.stream().upload(&mut kappa_occ, io)?)?;
-        let ends = h_chunk.take().expect("the host end is home");
         let mut ends = widened_on_device(
             gpu,
-            (partner, store, rows),
+            ((t_dev, partner), (store_dev.as_mut(), store), rows),
             tmp,
             (q, nc, a, m),
             &kappa_occ,
             ((gl, g2l, omega), (gbar, g2bar)),
-            (&mut wide, &mut chunk, ends),
+            (&mut wide, &mut chunk, &mut sym, ends),
         )?;
-        // −½ Λ: its device rows down through the end a run at a time,
-        // then its host rows.
-        if let Some(extra) = extra {
-            let (pieces, host) = extra.lambda;
+        // −½ Λ onto the store's host rows: Λ's device rows among them down
+        // through the end a run at a time, then its host rows.
+        if let Some((pieces, host)) = lambda {
+            let on = store_dev.as_ref().map_or(0, DeviceSlice::len);
             let mut at = 0;
             for piece in pieces.iter().flatten() {
-                for from in (0..piece.len()).step_by(ends.len().max(1)) {
+                let past = on.saturating_sub(at).min(piece.len());
+                for from in (past..piece.len()).step_by(ends.len().max(1)) {
                     let len = ends.len().min(piece.len() - from);
                     ends = turn_read!(gpu.stream().download(ends, &part(piece, from, len))?)?;
-                    for (s, l) in store[at + from..at + from + len]
-                        .iter_mut()
-                        .zip(&ends[..len])
-                    {
+                    let into = at + from - on;
+                    for (s, l) in store[into..into + len].iter_mut().zip(&ends[..len]) {
                         *s -= 0.5 * l;
                     }
                 }
                 at += piece.len();
             }
-            for (s, l) in store[at..].iter_mut().zip(host) {
+            let past = on.saturating_sub(at).min(host.len());
+            for (s, l) in store[at + past - on..].iter_mut().zip(&host[past..]) {
                 *s -= 0.5 * l;
             }
         }
@@ -2852,7 +2915,7 @@ pub(crate) fn widened_store(
 /// [`widened_rows`] with its two `n_aux n_occ² n_mo` products on gpu0:
 /// the host's loops over them were the Lagrangian's store's
 /// assembly's most (12.7 s a pass at L-RSB, `n_aux` 2578, `n_occ` 99,
-/// `n_mo` 530). The cheap `S⁰` terms stay on the host. `kappa_occ` is κ's
+/// `n_mo` 530). The cheap `S⁰` terms are the host's. `kappa_occ` is κ's
 /// occupied columns, `n_mo × n_occ` on gpu0. `wide` holds `n_aux n_occ²`
 /// and `chunk` and the pinned `end` the same whole orbitals' `n_aux ×
 /// n_occ` rows each ([`chunk_len`]); T's occupied rows go up a chunk of
@@ -2865,19 +2928,35 @@ pub(crate) fn widened_store(
 /// ```
 ///
 /// each a strided batched gemm over y or x. It returns the end.
+///
+/// **Device rows.** T and the store come in two parts, the same leading
+/// `r` rows p of each on gpu0 ([`Tenants::with_adjoints`]), the store's
+/// already holding `−½ Λ` there ([`lambda_on_device`]). Over them U and V
+/// are one gemm each, read and written in place, and the occupied block's
+/// S⁰ terms in its device columns go up into `wide` a chunk of columns at
+/// a time and are added there by one gemm against the identity, which
+/// `unit` (`n_occ²` at least) takes; T's occupied block comes down into
+/// `tmp` first. Only the order of the sums moves: every term is the
+/// host's double.
 #[allow(
     clippy::type_complexity,
-    reason = "the functional's RDMs and ω, and the average's"
+    reason = "the two parts of T and the store, the functional's RDMs and ω, and the average's"
 )]
 #[allow(clippy::too_many_arguments, reason = "widened_rows' and the tenants")]
+#[allow(clippy::too_many_lines, reason = "the products, then the S⁰ terms")]
 fn widened_on_device<'e>(
     gpu: &GpuResources,
-    (t, store, rows): (&[f64], &mut [f64], usize),
+    ((t_dev, t), (mut store_dev, store), rows): (
+        (Option<Part<'_, f64>>, &[f64]),
+        (Option<&mut PartMut<'_, f64>>, &mut [f64]),
+        usize,
+    ),
     tmp: &mut [f64],
     (q, nc, a, m): (usize, usize, usize, usize),
     kappa_occ: &PartMut<'_, f64>,
     (functional, (gamma, gamma2)): ((&[f64], &[f64], f64), (&[f64], &[f64])),
-    (wide, chunk, mut end): (
+    (wide, chunk, unit, mut end): (
+        &mut PartMut<'_, f64>,
         &mut PartMut<'_, f64>,
         &mut PartMut<'_, f64>,
         PinnedScratch<'e, f64>,
@@ -2886,16 +2965,94 @@ fn widened_on_device<'e>(
     let o = nc + a;
     let (row, square) = (q * o, q * o * o);
     let cols = (chunk.len() / row.max(1)).clamp(1, m.max(1));
-    let (qi, oi, mi) = (q as i32, o as i32, m as i32);
-    let (row_i, row_l) = (row as i32, row as i64);
+    let r = t_dev.as_ref().map_or(0, DeviceSlice::len) / (q * rows).max(1);
+    let (qi, oi, mi, ri) = (q as i32, o as i32, m as i32, r as i32);
+    let (row_i, row_l, ld) = (row as i32, row as i64, (q * rows) as i32);
     let stream = gpu.stream();
-    add_store((t, rows), (store, rows), (q, nc, a), functional);
-    // U_y over every orbital, a chunk at a time, into `wide` laid (Q, x, y).
+    let on = r.min(o);
+    // The occupied block's S⁰ terms of `from` into the store: its host
+    // columns there, its device columns up through `wide` and one gemm
+    // against the identity.
+    let occupied = |from: (&[f64], usize),
+                    (store, store_dev): (&mut [f64], &mut Option<&mut PartMut<'_, f64>>),
+                    (wide, unit): (&mut PartMut<'_, f64>, &PartMut<'_, f64>),
+                    rdms: (&[f64], &[f64], f64),
+                    mut end: PinnedScratch<'e, f64>|
+     -> Result<PinnedScratch<'e, f64>> {
+        add_store(from, (store, rows, r), (q, nc, a), rdms);
+        if let Some(store_dev) = store_dev.as_mut().filter(|_| on > 0) {
+            end = store_up(gpu, from, (&mut *wide, on), (q, nc, a), rdms, end)?;
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                row_i,
+                on as i32,
+                on as i32,
+                1.0,
+                &part(wide, 0, row * on),
+                row_i,
+                &part(unit, 0, o * o),
+                oi,
+                1.0,
+                &mut **store_dev,
+                ld,
+            )?;
+        }
+        Ok(end)
+    };
+    if r > 0 {
+        tmp[..o * o].fill(0.0);
+        for x in 0..o {
+            tmp[x + o * x] = 1.0;
+        }
+        end = up(gpu, &tmp[..o * o], &mut part_mut(unit, 0, o * o), end)?;
+        end = gathered(
+            (t_dev.as_ref(), t, rows),
+            &mut tmp[..square],
+            (q, o),
+            gpu,
+            end,
+        )?;
+    }
+    end = occupied(
+        if r > 0 {
+            (&tmp[..square], o)
+        } else {
+            (t, rows)
+        },
+        (store, &mut store_dev),
+        (wide, unit),
+        functional,
+        end,
+    )?;
+    // U_y over every orbital into `wide` laid (Q, x, y): the device rows
+    // in place, then the host's a chunk at a time.
     stream.zero(&mut part_mut(wide, 0, square))?;
-    for p0 in (0..m).step_by(cols) {
+    if let Some(t_dev) = t_dev.as_ref().filter(|_| r > 0) {
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            qi,
+            oi,
+            ri,
+            1.0,
+            t_dev,
+            ld,
+            q as i64,
+            &part(kappa_occ, 0, kappa_occ.len()),
+            mi,
+            0,
+            1.0,
+            &mut part_mut(wide, 0, square),
+            qi,
+            row_l,
+            oi,
+        )?;
+    }
+    for p0 in (r..m).step_by(cols) {
         let np = cols.min(m - p0);
         for p in 0..np {
-            let from = q * rows * (p0 + p);
+            let from = q * rows * (p0 + p - r);
             end[p * row..(p + 1) * row].copy_from_slice(&t[from..from + row]);
         }
         let mut up = part_mut(chunk, 0, np * row);
@@ -2922,13 +3079,56 @@ fn widened_on_device<'e>(
     }
     end = down(gpu, &part(wide, 0, square), &mut tmp[..square], end)?;
     symmetrized(&mut tmp[..square], q, o);
-    add_store((tmp, o), (store, rows), (q, nc, a), (gamma, gamma2, 1.0));
-    // S̄ = S̄⁰ + S̄⁰ᵀ up, then each chunk's V_x down onto the store's rows.
-    tmp[..square].fill(0.0);
-    add_store((t, rows), (tmp, o), (q, nc, a), (gamma, gamma2, 1.0));
+    end = occupied(
+        (&tmp[..square], o),
+        (store, &mut store_dev),
+        (wide, unit),
+        (gamma, gamma2, 1.0),
+        end,
+    )?;
+    // S̄ = S̄⁰ + S̄⁰ᵀ up, then V: the device rows' in place, then each
+    // host chunk's down onto the store's rows.
+    if r > 0 {
+        end = gathered(
+            (t_dev.as_ref(), t, rows),
+            &mut tmp[..square],
+            (q, o),
+            gpu,
+            end,
+        )?;
+        end = store_up(
+            gpu,
+            (&tmp[..square], o),
+            (&mut *wide, o),
+            (q, nc, a),
+            (gamma, gamma2, 1.0),
+            end,
+        )?;
+        end = down(gpu, &part(wide, 0, square), &mut tmp[..square], end)?;
+    } else {
+        tmp[..square].fill(0.0);
+        add_store((t, rows), (tmp, o, 0), (q, nc, a), (gamma, gamma2, 1.0));
+    }
     symmetrized(&mut tmp[..square], q, o);
     end = up(gpu, &tmp[..square], &mut part_mut(wide, 0, square), end)?;
-    for p0 in (0..m).step_by(cols) {
+    if let Some(store_dev) = store_dev.as_mut().filter(|_| r > 0) {
+        gpu.gemm(
+            OP_N,
+            OP_T,
+            row_i,
+            ri,
+            oi,
+            1.0,
+            &part(wide, 0, square),
+            row_i,
+            &part(kappa_occ, 0, kappa_occ.len()),
+            mi,
+            1.0,
+            &mut **store_dev,
+            ld,
+        )?;
+    }
+    for p0 in (r..m).step_by(cols) {
         let np = cols.min(m - p0);
         // V laid (Q, p, x): each x's q × np apart from the next.
         let mut v = part_mut(chunk, 0, np * row);
@@ -2954,12 +3154,122 @@ fn widened_on_device<'e>(
         end = turn_read!(stream.download(end, &v)?)?;
         for x in 0..o {
             for p in 0..np {
-                let (into, from) = (q * (x + rows * (p0 + p)), q * (p + np * x));
+                let (into, from) = (q * (x + rows * (p0 + p - r)), q * (p + np * x));
                 for (s, v) in store[into..into + q].iter_mut().zip(&end[from..from + q]) {
                     *s += v;
                 }
             }
         }
+    }
+    Ok(end)
+}
+
+/// T's occupied block, `(Q, x, y)` at `Q + n_aux (x + n_occ y)`, into
+/// `into` from its two parts (`rows` rows a column, the device part's
+/// columns first), a column of the device's down through `end` at a time;
+/// it returns the end.
+fn gathered<'e>(
+    (t_dev, t, rows): (Option<&Part<'_, f64>>, &[f64], usize),
+    into: &mut [f64],
+    (q, o): (usize, usize),
+    gpu: &GpuResources,
+    mut end: PinnedScratch<'e, f64>,
+) -> Result<PinnedScratch<'e, f64>> {
+    let (row, r) = (q * o, t_dev.map_or(0, DeviceSlice::len) / (q * rows).max(1));
+    for y in 0..o {
+        let to = &mut into[row * y..row * (y + 1)];
+        match t_dev.filter(|_| y < r) {
+            Some(t_dev) => {
+                end = turn_read!(
+                    gpu.stream()
+                        .download(end, &part(t_dev, q * rows * y, row))?
+                )?;
+                to.copy_from_slice(&end[..row]);
+            }
+            None => to.copy_from_slice(&t[q * rows * (y - r)..][..row]),
+        }
+    }
+    Ok(end)
+}
+
+/// The occupied block's S⁰ terms of `from` ([`add_store`]) into the first
+/// `columns` columns of `wide`, laid `n_aux × n_occ × n_occ`, overwriting
+/// them: a chunk of columns at a time made in `end` and up; it returns the
+/// end.
+fn store_up<'e>(
+    gpu: &GpuResources,
+    from: (&[f64], usize),
+    (wide, columns): (&mut PartMut<'_, f64>, usize),
+    (q, nc, a): (usize, usize, usize),
+    rdms: (&[f64], &[f64], f64),
+    mut end: PinnedScratch<'e, f64>,
+) -> Result<PinnedScratch<'e, f64>> {
+    let row = q * (nc + a);
+    let width = (end.len() / row.max(1)).max(1);
+    for y0 in (0..columns).step_by(width) {
+        let len = row * width.min(columns - y0);
+        end[..len].fill(0.0);
+        add_store(from, (&mut end[..len], nc + a, y0), (q, nc, a), rdms);
+        end = turn_read!(
+            gpu.stream()
+                .upload(&mut part_mut(wide, row * y0, len), end)?
+        )?;
+    }
+    Ok(end)
+}
+
+/// The store's device rows, `row` elements each, written once: `−½ Λ`
+/// over Λ's two parts ([`MoAdjoint::lambda`]), its device pieces read
+/// where they lie by one `geam` each and its host rows among them up
+/// through `end`, or zero with no Λ; it returns the end.
+#[allow(
+    clippy::type_complexity,
+    reason = "Λ's two parts, as MoAdjoint holds them"
+)]
+fn lambda_on_device<'e>(
+    gpu: &GpuResources,
+    lambda: Option<([Option<Part<'_, f64>>; 2], &[f64])>,
+    store_dev: &mut PartMut<'_, f64>,
+    row: usize,
+    mut end: PinnedScratch<'e, f64>,
+) -> Result<PinnedScratch<'e, f64>> {
+    let Some((pieces, host)) = lambda else {
+        gpu.stream().zero(store_dev)?;
+        return Ok(end);
+    };
+    let (on, row_i) = (store_dev.len(), row as i32);
+    let mut at = 0;
+    for piece in pieces.iter().flatten() {
+        let len = on.saturating_sub(at).min(piece.len());
+        if len > 0 {
+            let rows = part(piece, 0, len);
+            gpu.geam(
+                OP_N,
+                OP_N,
+                row_i,
+                (len / row) as i32,
+                -0.5,
+                &rows,
+                row_i,
+                0.0,
+                &rows,
+                row_i,
+                &mut part_mut(store_dev, at, len),
+                row_i,
+            )?;
+        }
+        at += piece.len();
+    }
+    let rest = on.saturating_sub(at);
+    for from in (0..rest).step_by(end.len().max(1)) {
+        let len = end.len().min(rest - from);
+        for (e, l) in end[..len].iter_mut().zip(&host[from..from + len]) {
+            *e = -0.5 * l;
+        }
+        end = turn_read!(
+            gpu.stream()
+                .upload(&mut part_mut(store_dev, at + from, len), end)?
+        )?;
     }
     Ok(end)
 }
@@ -3029,7 +3339,7 @@ fn widened_rows(
     let o = nc + a;
     // The occupied block of T^w is T, its first n_occ rows of the first
     // n_occ columns.
-    add_store((t, rows), (store, rows), (q, nc, a), functional);
+    add_store((t, rows), (store, rows, 0), (q, nc, a), functional);
     // T_L,xy = Σ_p κ_px T^w_Q,yp + κ_py T^w_Q,xp.
     tmp.fill(0.0);
     for y in 0..o {
@@ -3047,9 +3357,9 @@ fn widened_rows(
             }
         }
     }
-    add_store((tmp, o), (store, rows), (q, nc, a), (gamma, gamma2, 1.0));
+    add_store((tmp, o), (store, rows, 0), (q, nc, a), (gamma, gamma2, 1.0));
     tmp.fill(0.0);
-    add_store((t, rows), (tmp, o), (q, nc, a), (gamma, gamma2, 1.0));
+    add_store((t, rows), (tmp, o, 0), (q, nc, a), (gamma, gamma2, 1.0));
     for p in 0..m {
         for x in 0..o {
             let into = q * (x + rows * p);
@@ -3070,16 +3380,19 @@ fn widened_rows(
 /// The unfitted store S⁰ over the occupied pairs from T (the module's
 /// "The store") added into `store`, each `(Q, x, y)` at `Q + n_aux (x +
 /// rows y)` with its own `rows` (`n_occ` for the `n_aux × n_occ × n_occ`
-/// layout), x and y occupied, at `(n_aux, n_core, n_act)`.
+/// layout), x and y occupied, at `(n_aux, n_core, n_act)`. `store` holds
+/// the columns y from `first` on, as many as its length holds, and the
+/// terms of no other column are added.
 fn add_store(
     (t, t_rows): (&[f64], usize),
-    (store, rows): (&mut [f64], usize),
+    (store, rows, first): (&mut [f64], usize, usize),
     (q, n_core, a): (usize, usize, usize),
     (gamma, gamma2, omega): (&[f64], &[f64], f64),
 ) {
+    let held = first..first + store.len() / (q * rows).max(1);
     let mut axpy = |(x, y): (usize, usize), scale: f64, (from_x, from_y): (usize, usize)| {
-        if scale != 0.0 {
-            let (into, from) = (q * (x + rows * y), q * (from_x + t_rows * from_y));
+        if scale != 0.0 && held.contains(&y) {
+            let (into, from) = (q * (x + rows * (y - first)), q * (from_x + t_rows * from_y));
             for k in 0..q {
                 store[into + k] += scale * t[from + k];
             }

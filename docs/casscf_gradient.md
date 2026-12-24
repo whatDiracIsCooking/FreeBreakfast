@@ -136,6 +136,18 @@ that is ½ ω (D_c|D_c) + (D_c|D_a), the C++ tree's `D ⊗ d − D_a ⊗ d_a`
 regrouped so that no large core term cancels and ω is one factor.
 W_PQ = Wᴷ + Wᴶ.
 
+**The store's two parts.** With an extra MO adjoint the store and its
+partner T over C are `n_aux × n_mo × n_mo`, and
+`Tenants::with_adjoints` takes each in two parts: the same leading
+orbital rows of every adjoint's store and of T on gpu0, the rest on the
+host; any count of rows, none included. The transform writes T's device
+rows in place. The store's device rows are assembled on gpu0: written
+once as −½ Λ (Λ's device pieces read where they lie, its host rows among
+them sent up), then U and V one gemm each over them, and the occupied
+block's S⁰ terms, made on the host from T's occupied block brought down,
+added through `wide`. Its host rows keep the host's assembly, Λ's device
+rows among them brought down. The fit and pass two read both parts.
+
 ### The state-averaged Lagrangian
 
 Root I of a state average is not stationary in the averaged orbitals, so

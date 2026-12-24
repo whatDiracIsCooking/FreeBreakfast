@@ -21,6 +21,16 @@
 //! host rest, and whole, each against the all-host call within [`BAR`]:
 //! the store's `−½ Λ` reads the same doubles either way, so this bar holds
 //! only the card's run-to-run differences.
+//!
+//! **The store and its partner in parts** (`docs/casscf_gradient.md`, "The
+//! store and the pairs"): at k = 2, Λ in the two pieces above, the stores'
+//! and the partner's leading rows on gpu0 at no rows, a run ending inside
+//! the virtual rows before Λ's second piece does, and every row, each
+//! against the all-host call. The store as the call leaves it (fitted) and
+//! its partner within [`STORE_BAR`] of the largest element, D and W within
+//! [`BAR`], the three-center term within [`TERM_BAR`] of its largest and
+//! W_PQ within [`W_PQ_BAR`] of its Frobenius norm: the same products with
+//! the S⁰ terms' and the fit's sums reordered.
 
 #![allow(
     clippy::disallowed_macros,
@@ -45,6 +55,16 @@ const SA3: [f64; 3] = [1.0 / 3.0; 3];
 /// Each piece against its own call's, of its largest element: the same
 /// products summed in another order, a few ulps of each sum's terms.
 const BAR: f64 = 1e-12;
+/// The store and its partner in parts against the all-host call's, of the
+/// largest element: `n_mo` terms of a few ulps each reordered
+/// (`experimental/derivative_pass_share`'s store bar).
+const STORE_BAR: f64 = 1e-12;
+/// The three-center term in parts, of its largest: the pass two's bar of
+/// `experimental/derivative_pass_share`.
+const TERM_BAR: f64 = 1e-10;
+/// W_PQ in parts, of its Frobenius norm: the fit's bar of
+/// `experimental/derivative_pass_share`.
+const W_PQ_BAR: f64 = 3.4e-8;
 /// The pieces' names, in `Pass::raw`'s order.
 const NAMES: [&str; 4] = ["three-center term", "D", "W", "W_PQ"];
 
@@ -108,8 +128,22 @@ impl Seeded {
     }
 }
 
-/// The run's adjoints and whether it hands Λ in parts.
-type Case = (usize, bool);
+/// What a run hands over in parts beside its all-host call.
+#[derive(Clone, Copy, PartialEq)]
+enum Parts {
+    /// Nothing: each adjoint's own call against the one pass.
+    None,
+    /// Λ, at each of [`WAYS`].
+    Lambda,
+    /// Λ in two pieces, and the store and partner at each of [`ROWS`].
+    Store,
+}
+
+/// The run's adjoints and what it hands in parts.
+type Case = (usize, Parts);
+
+/// The store's and partner's device rows a run of [`Parts::Store`] takes.
+const ROWS: [&str; 3] = ["no rows", "a run into the virtuals", "every row"];
 
 /// How many of Λ's leading rows a way holds on gpu0, in its two pieces.
 const WAYS: [&str; 3] = ["no rows", "two pieces into the virtuals", "whole"];
@@ -119,6 +153,11 @@ struct ProbeOutput {
     sa: Sa,
     /// Every adjoint's Λ on gpu0 and its way up, when in parts.
     parts: Option<(DeviceBuf<f64>, PinnedBuf<f64>)>,
+    /// The stores' and the partner's device parts, when they are in parts.
+    stores: Option<(DeviceBuf<f64>, DeviceBuf<f64>)>,
+    /// The store, its partner, the three-center term and W_PQ against
+    /// the all-host call's, by [`ROWS`], in parts.
+    rows: Vec<[f64; 4]>,
     /// Each adjoint's worst piece against its own call's, by piece; in
     /// parts, against the all-host call's, a way's k rows after another's.
     worst: Vec<[f64; 4]>,
@@ -188,18 +227,23 @@ impl Step<Run<ProbeOutput, Case>> for Probe {
     fn mem_budget(s: &Shared<Case>, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         // The pass's tenants first, where its manager calls take them.
-        let (k, in_parts) = s.extra;
+        let (k, parts) = s.extra;
         let pass = Pass::new(s, budget, (&mut device, &mut pinned), (SA3.len(), k))?;
         let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA3)?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         water::lock_eri_and_every_gpu(budget);
         let big = s.dims.n_aux * s.water.n_mo * s.water.n_mo;
-        let parts = in_parts.then(|| (budget.device(0, k * big), budget.pinned(0, big)));
+        let stores =
+            (parts == Parts::Store).then(|| (budget.device(0, k * big), budget.device(0, big)));
+        let parts =
+            (parts != Parts::None).then(|| (budget.device(0, k * big), budget.pinned(0, big)));
         Ok(ProbeOutput {
             pass,
             sa,
             parts,
+            stores,
+            rows: Vec::new(),
             worst: Vec::new(),
         })
     }
@@ -238,10 +282,117 @@ impl Step<Run<ProbeOutput, Case>> for Probe {
             pass,
             sa,
             parts,
+            stores,
+            rows,
             worst,
         } = out;
         let mut tenants = pass.carve(lease)?;
-        if in_parts {
+        if in_parts == Parts::Store {
+            let (m, row) = (s.water.n_mo, s.dims.n_aux * s.water.n_mo);
+            let occ = s.water.n_core + s.water.n_act;
+            let (mut device, mut end) = parts.take().expect("in parts, Λ's buffers");
+            let (mut store_dev, mut partner_dev) = stores.take().expect("the stores' parts");
+            for (j, x) in seeded.iter().enumerate() {
+                end[..x.lambda.len()].copy_from_slice(&x.lambda);
+                let up = &mut part_mut(&mut device, j * m * row, m * row);
+                end = held.gpu(0).stream().upload(up, end)?.sync()?;
+            }
+            let device = &device;
+            // The run's cut: inside the virtual rows, before Λ's second
+            // piece ends at `m - 2`.
+            let cut = (occ + m - 2) / 2;
+            assert!(
+                occ < cut && cut < m - 2,
+                "the cut lies inside Λ's second piece"
+            );
+            let mut end = Some(end);
+            return sa.run(s, manager, held, lease, |held, p| {
+                let host = pass.raw(
+                    &mut tenants,
+                    (s, manager, held),
+                    &p,
+                    &adjoints,
+                    Some((None, None)),
+                )?;
+                let (want_store, want_partner) = (pass.host().0.to_vec(), pass.host().1.to_vec());
+                let extras: Vec<MoAdjoint<'_>> = (seeded.iter().enumerate())
+                    .map(|(j, x)| MoAdjoint {
+                        h_bar: &x.h_bar,
+                        lambda: split(1, (device, j * m * row, &x.lambda), (m, row, occ)),
+                        x: &x.x,
+                    })
+                    .collect();
+                let these: Vec<_> = (adjoints.iter().zip(&extras))
+                    .map(|(&(mix, pairs, _, z), extra)| (mix, pairs, extra, z))
+                    .collect();
+                for r in [0, cut, m] {
+                    let on = r * row;
+                    let parts = (r > 0).then(|| {
+                        (
+                            part_mut(&mut store_dev, 0, k * on),
+                            part_mut(&mut partner_dev, 0, on),
+                        )
+                    });
+                    let (store, partner) = parts.map_or((None, None), |(a, b)| (Some(a), Some(b)));
+                    let got = pass.raw(
+                        &mut tenants,
+                        (s, manager, held),
+                        &p,
+                        &these,
+                        Some((store, partner)),
+                    )?;
+                    // The whole store and partner from their two parts.
+                    let (h_store, h_partner) = pass.host();
+                    let mut down =
+                        |from: &DeviceBuf<f64>, at: usize, len: usize| -> Result<Vec<f64>> {
+                            let e = end.take().expect("the end is home");
+                            let e = held
+                                .gpu(0)
+                                .stream()
+                                .download(e, &part(from, at, len))?
+                                .sync()?;
+                            let got = e[..len].to_vec();
+                            end = Some(e);
+                            Ok(got)
+                        };
+                    let mut got_store = Vec::with_capacity(want_store.len());
+                    let rest = m * row - on;
+                    for j in 0..k {
+                        got_store.extend(down(&store_dev, j * on, on)?);
+                        got_store.extend_from_slice(&h_store[j * rest..(j + 1) * rest]);
+                    }
+                    let mut got_partner = down(&partner_dev, 0, on)?;
+                    got_partner.extend_from_slice(&h_partner[..rest]);
+                    let of_largest = |want: &[f64], got: &[f64]| {
+                        let scale = want.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
+                        let off =
+                            (want.iter().zip(got)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
+                        off / scale
+                    };
+                    let worst_got = worst_of(&host, &got);
+                    let w_pq = (host.iter().zip(&got))
+                        .map(|(want, got)| {
+                            let norm = want[3].iter().map(|x| x * x).sum::<f64>().sqrt();
+                            let off = (want[3].iter().zip(&got[3]))
+                                .map(|(a, b)| (a - b) * (a - b))
+                                .sum::<f64>()
+                                .sqrt();
+                            off / norm
+                        })
+                        .fold(0.0_f64, f64::max);
+                    let term = worst_got.iter().map(|w| w[0]).fold(0.0_f64, f64::max);
+                    rows.push([
+                        of_largest(&want_store[..k * m * row], &got_store),
+                        of_largest(&want_partner, &got_partner),
+                        term,
+                        w_pq,
+                    ]);
+                    worst.extend(worst_got);
+                }
+                Ok(())
+            });
+        }
+        if in_parts == Parts::Lambda {
             let (m, row) = (s.water.n_mo, s.dims.n_aux * s.water.n_mo);
             let occ = s.water.n_core + s.water.n_act;
             let (mut device, mut end) = parts.take().expect("in parts, Λ's buffers");
@@ -252,7 +403,13 @@ impl Step<Run<ProbeOutput, Case>> for Probe {
             }
             let device = &device;
             return sa.run(s, manager, held, lease, |held, p| {
-                let host = pass.raw(&mut tenants, (s, manager, held), &p, &adjoints, true)?;
+                let host = pass.raw(
+                    &mut tenants,
+                    (s, manager, held),
+                    &p,
+                    &adjoints,
+                    Some((None, None)),
+                )?;
                 for way in 0..WAYS.len() {
                     let extras: Vec<MoAdjoint<'_>> = (seeded.iter().enumerate())
                         .map(|(j, x)| MoAdjoint {
@@ -264,16 +421,28 @@ impl Step<Run<ProbeOutput, Case>> for Probe {
                     let these: Vec<_> = (adjoints.iter().zip(&extras))
                         .map(|(&(mix, pairs, _, z), extra)| (mix, pairs, extra, z))
                         .collect();
-                    let got = pass.raw(&mut tenants, (s, manager, held), &p, &these, true)?;
+                    let got = pass.raw(
+                        &mut tenants,
+                        (s, manager, held),
+                        &p,
+                        &these,
+                        Some((None, None)),
+                    )?;
                     worst.extend(worst_of(&host, &got));
                 }
                 Ok(())
             });
         }
         sa.run(s, manager, held, lease, |held, p| {
-            let alone = pass.raw(&mut tenants, (s, manager, held), &p, &adjoints, false)?;
+            let alone = pass.raw(&mut tenants, (s, manager, held), &p, &adjoints, None)?;
             let start = std::time::Instant::now();
-            let together = pass.raw(&mut tenants, (s, manager, held), &p, &adjoints, true)?;
+            let together = pass.raw(
+                &mut tenants,
+                (s, manager, held),
+                &p,
+                &adjoints,
+                Some((None, None)),
+            )?;
             println!(
                 "k = {k}: one with_adjoints call in {:.2} s",
                 start.elapsed().as_secs_f64()
@@ -307,7 +476,7 @@ impl Step<Run<ProbeOutput, Case>> for Probe {
 /// k adjoints in one pass against k calls of one (the module's doc).
 fn shared_pass(k: usize) {
     let start = std::time::Instant::now();
-    let plan = water::run(Probe, (k, false));
+    let plan = water::run(Probe, (k, Parts::None));
     println!(
         "k = {k}: the plan in {:.1} s",
         start.elapsed().as_secs_f64()
@@ -355,7 +524,7 @@ fn sa3_water_seven_adjoints_past_a_launch_match_their_own_passes() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sa3_water_lambda_on_gpu0_in_parts_matches_the_all_host_pass() {
-    let plan = water::run(Probe, (2, true));
+    let plan = water::run(Probe, (2, Parts::Lambda));
     let worst = &plan.output(Probe).worst;
     assert_eq!(worst.len(), 2 * WAYS.len(), "a row an adjoint a way");
     for (at, row) in worst.iter().enumerate() {
@@ -367,6 +536,48 @@ fn sa3_water_lambda_on_gpu0_in_parts_matches_the_all_host_pass() {
             assert!(
                 *off <= BAR,
                 "Λ {way}: adjoint {j}'s {name} is {off:e} off the all-host call's"
+            );
+        }
+    }
+}
+
+/// The store and its partner in parts at k = 2 against the all-host call
+/// (the module's doc).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn sa3_water_store_on_gpu0_in_parts_matches_the_all_host_pass() {
+    let plan = water::run(Probe, (2, Parts::Store));
+    let (rows, worst) = (&plan.output(Probe).rows, &plan.output(Probe).worst);
+    assert_eq!(rows.len(), ROWS.len(), "a row a device part");
+    assert_eq!(
+        worst.len(),
+        2 * ROWS.len(),
+        "a row an adjoint a device part"
+    );
+    let names = ["store", "partner", "three-center term", "W_PQ"];
+    let bars = [STORE_BAR, STORE_BAR, TERM_BAR, W_PQ_BAR];
+    for (at, row) in rows.iter().enumerate() {
+        for ((name, off), bar) in names.iter().zip(row).zip(bars) {
+            println!(
+                "store at {}: {name} off the all-host call's by {off:.1e} (bar {bar:e})",
+                ROWS[at]
+            );
+            assert!(
+                *off <= bar,
+                "store at {}: the {name} is {off:e} off",
+                ROWS[at]
+            );
+        }
+    }
+    for (at, row) in worst.iter().enumerate() {
+        let (rows, j) = (ROWS[at / 2], at % 2);
+        for (name, off) in NAMES.iter().zip(row).skip(1).take(2) {
+            println!(
+                "store at {rows}, adjoint {j}: {name} off the all-host call's by {off:.1e} of its largest (bar {BAR:e})"
+            );
+            assert!(
+                *off <= BAR,
+                "store at {rows}: adjoint {j}'s {name} is {off:e} off"
             );
         }
     }
