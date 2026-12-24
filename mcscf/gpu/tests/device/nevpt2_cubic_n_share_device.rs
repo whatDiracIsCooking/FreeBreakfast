@@ -123,7 +123,7 @@ fn n_share_is_the_harnesss_b_n_sc_and_pc() {
             "{contraction:?}: the point and the share, {:.1} s",
             start.elapsed().as_secs_f64()
         );
-        let shares = b_shares::read(contraction);
+        let shares = b_shares::read("", contraction);
         let [n_param, n3] = shares.shape;
         let w = &p.water;
         let m = w.n_mo;

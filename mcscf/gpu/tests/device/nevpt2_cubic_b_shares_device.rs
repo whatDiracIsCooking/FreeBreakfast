@@ -46,6 +46,8 @@ use serde_json::{Value, json};
 
 use crate::common;
 
+use crate::nevpt2_cubic_b_device::{each, whole};
+
 use common::fd;
 use common::nevpt2_cubic::b::{self, Evaluated};
 use common::nevpt2_cubic::b_shares::{self, PARTS, SET};
@@ -53,6 +55,9 @@ use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
 
+/// The set's files' prefix: the water's set is `b_shares`, its point's
+/// `point`.
+const PREFIX: &str = "";
 /// The ladder's least step, bohr: b^A's, 2⁻¹³.
 const H: f64 = 1.0 / 8192.0;
 /// The ladder's steps, of h.
@@ -61,10 +66,13 @@ const STEPS: [f64; 3] = [1.0, 2.0, 4.0];
 const EPSILON: f64 = 5e-12;
 /// The ratio's window, `casscf_cubic_reference.py`'s RATIO_WINDOW.
 const RATIO_WINDOW: (f64, f64) = (0.8 * 4.0, 1.2 * 4.0);
-/// The shares' sum against the same run's b^A: each side's L_x rounds at
-/// ε (the root's 2 H c′, of 2 |E_cas| before Q, among it), 1.5 ε / h
-/// through R(h), b^A's own rounding term, on either side.
-const SUM: f64 = 2.0 * 1.5 * EPSILON / H;
+/// The shares' sum against the same run's b^A at the ladder's step `h`:
+/// each side's L_x rounds at ε (the root's 2 H c′, of 2 |E_cas| before Q,
+/// among it), 1.5 ε / h through R(h), b^A's own rounding term, on either
+/// side.
+fn sum_bar(h: f64) -> f64 {
+    2.0 * 1.5 * EPSILON / h
+}
 /// The guard's coordinate direction's seed and its parameter direction's.
 const COORDINATE: u64 = 53_470;
 const DIRECTION: u64 = 53_471;
@@ -124,9 +132,9 @@ fn guard(at: &[Evaluated], vs: &[Vec<f64>]) -> BTreeMap<String, Vec<f64>> {
         .collect()
 }
 
-/// A committed b^A, `b_<key>.npy`, C order.
-fn committed_b(key: &str) -> Vec<f64> {
-    let at = nevpt2_cubic::path(&format!("b_{key}.npy"));
+/// A committed b^A, `<prefix>b_<key>.npy`, C order.
+fn committed_b(prefix: &str, key: &str) -> Vec<f64> {
+    let at = nevpt2_cubic::path(&format!("{prefix}b_{key}.npy"));
     let shape = fb_io::npy::read_npy_shape(&at).unwrap();
     let mut v = vec![0.0; shape.iter().product()];
     fb_io::npy::read_npy_c_into(&at, &shape, &mut v).unwrap();
@@ -162,10 +170,20 @@ fn check_a(cas: &[f64], bar: &[f64], (n3, oo): (usize, usize), residuals: &[f64]
 /// committed files.
 #[test]
 fn the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input() {
-    let manifest = Manifest::read(SET);
+    the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input_of(PREFIX);
+}
+
+/// The fast case's checks over the set `<prefix>b_shares`, whose inputs
+/// are `<prefix>point.json` and `<prefix>b.json`.
+///
+/// # Panics
+/// If a check fails.
+pub(crate) fn the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input_of(prefix: &str) {
+    let set = format!("{prefix}{SET}");
+    let manifest = Manifest::read(&set);
     manifest.stale().unwrap();
-    let command = nevpt2_cubic::command(SET);
-    for name in ["point.json", "b.json"] {
+    let command = nevpt2_cubic::command(&set);
+    for name in [format!("{prefix}point.json"), format!("{prefix}b.json")] {
         let mut doc = manifest.doc.clone();
         let input = (doc["inputs"].as_object().unwrap().keys())
             .find(|k| k.ends_with(&format!("nevpt2_cubic_point/{name}")))
@@ -173,7 +191,7 @@ fn the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input() {
             .clone();
         doc["inputs"][&input] = json!("0".repeat(64));
         let e = Manifest {
-            set: SET.to_owned(),
+            set: set.clone(),
             doc,
         }
         .stale()
@@ -187,11 +205,11 @@ fn the_shares_sum_to_b_and_the_guard_fails_on_a_changed_input() {
     let record = &manifest.doc["record"];
     let oo_from = record["kappa_oo_from"].as_u64().unwrap() as usize;
     for (contraction, key) in SCHEMES {
-        let shares = b_shares::read(contraction);
+        let shares = b_shares::read(prefix, contraction);
         let [rows, n3] = shares.shape;
-        let b = committed_b(key);
+        let b = committed_b(prefix, key);
         assert_eq!(b.len(), rows * n3, "{key}: the shares' and b^A's shapes");
-        let bar = committed_b(&format!("{key}_error_bar"));
+        let bar = committed_b(prefix, &format!("{key}_error_bar"));
         let off = sum_off(&shares.value, &b, &bar);
         println!("{key}: |b_n + b_cas + b_z − b| reaches {off:.2e} of b^A's bar");
         assert!(
@@ -234,10 +252,24 @@ fn the_parts_sum_to_the_gradient_and_hold_the_guard() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let manifest = Manifest::read(SET);
     let (sc, pc) = points();
+    the_parts_sum_to_the_gradient_and_hold_the_guard_at(PREFIX, (&sc, &pc), H, &whole);
+}
+
+/// The slow case's checks over the set `<prefix>b_shares` at a case's two
+/// points, its guard's line `along(p, d)` at 2h.
+///
+/// # Panics
+/// If a check fails.
+pub(crate) fn the_parts_sum_to_the_gradient_and_hold_the_guard_at(
+    prefix: &str,
+    (sc, pc): (&Point, &Point),
+    h: f64,
+    along: &dyn Fn(&Point, &[f64]) -> Vec<f64>,
+) {
+    let manifest = Manifest::read(&format!("{prefix}{SET}"));
     let d = fd::direction(COORDINATE, sc.coordinates());
-    let at = b::evaluate(&[&sc, &pc], (2.0 * H, &d), point::PC_FLOOR, &[]);
+    let at = each(&[sc, pc], (2.0 * h, &d), point::PC_FLOOR, along);
     for ((_, key), e) in SCHEMES.iter().zip(&at) {
         let off = (0..e.gradient.len())
             .map(|i| (e.parts[0][i] + e.parts[1][i] + e.parts[2][i] - e.gradient[i]).abs())
@@ -248,7 +280,7 @@ fn the_parts_sum_to_the_gradient_and_hold_the_guard() {
         );
         assert!(off <= 2.0 * EPSILON, "{key}: the parts miss L_x by {off:e}");
     }
-    let vs = [direction(&sc), direction(&pc)];
+    let vs = [direction(sc), direction(pc)];
     let bars: Vec<(&str, f64)> = vec![("parts_pc", GUARD), ("parts_sc", GUARD)];
     let moved = manifest.hold(&guard(&at, &vs), &bars);
     println!("the guard moved {moved:.2e}");
@@ -278,187 +310,226 @@ fn writes_the_difference_references() {
     if !fd::writing() {
         return;
     }
-    /// `D(k)` for k in [`STEPS`] of L_x then its parts, `[scheme][what][k][row]`,
-    /// along coordinate `x`.
-    fn differences_along(sc: &Point, pc: &Point, x: usize) -> Vec<Vec<Vec<Vec<f64>>>> {
-        let n3 = sc.coordinates();
-        let mut e = vec![0.0; n3];
-        e[x] = 1.0;
-        let mut out = vec![vec![Vec::new(); 4]; SCHEMES.len()];
-        fn all(e: &Evaluated) -> Vec<&Vec<f64>> {
-            let mut v = vec![&e.gradient];
-            v.extend(&e.parts);
-            v
-        }
-        for k in STEPS {
-            let s = k * H;
-            let plus = b::evaluate(&[sc, pc], (s, &e), point::PC_FLOOR, &[]);
-            let minus = b::evaluate(&[sc, pc], (-s, &e), point::PC_FLOOR, &[]);
-            for (o, (p, m)) in out.iter_mut().zip(plus.iter().zip(&minus)) {
-                for (o, (p, m)) in o.iter_mut().zip(all(p).into_iter().zip(all(m))) {
-                    o.push(
-                        (p.iter().zip(m))
-                            .map(|(p, m)| (p - m) / (2.0 * s))
-                            .collect(),
-                    );
+    let (sc, pc) = points();
+    generator::writes_the_difference_references(PREFIX, (&sc, &pc), H, &whole);
+}
+
+/// The generator cases' shared body, so the stencil stays in a generator.
+pub(crate) mod generator {
+    use super::{
+        COORDINATE, DIRECTION, EPSILON, Evaluated, Ladder, Manifest, PARTS, Point, RATIO_WINDOW,
+        SCHEMES, SET, STEPS, b, b_shares, check_a, committed_b, direction, each, fd, guard, json,
+        largest, nevpt2_cubic, point, sum_bar, sum_off,
+    };
+
+    /// The generator over the set `<prefix>b_shares` at a case's two
+    /// points, b^A's ladder step `h` and coordinate lines `along(p, e_A)`:
+    /// each part's ladder into `<prefix>b_shares_<scheme>.npy` and its bar,
+    /// the sum and check (a), and the manifest into `<prefix>b_shares.json`.
+    ///
+    /// # Panics
+    /// If a check fails or a file cannot be written.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the ladder, the checks and the record"
+    )]
+    pub(crate) fn writes_the_difference_references(
+        prefix: &str,
+        (sc, pc): (&Point, &Point),
+        h: f64,
+        along: &dyn Fn(&Point, &[f64]) -> Vec<f64>,
+    ) {
+        /// `D(k)` for k in [`STEPS`] of L_x then its parts, `[scheme][what][k][row]`,
+        /// along coordinate `x`.
+        fn differences_along(
+            (sc, pc): (&Point, &Point),
+            (x, h): (usize, f64),
+            along: &dyn Fn(&Point, &[f64]) -> Vec<f64>,
+        ) -> Vec<Vec<Vec<Vec<f64>>>> {
+            let n3 = sc.coordinates();
+            let mut e = vec![0.0; n3];
+            e[x] = 1.0;
+            let mut out = vec![vec![Vec::new(); 4]; SCHEMES.len()];
+            fn all(e: &Evaluated) -> Vec<&Vec<f64>> {
+                let mut v = vec![&e.gradient];
+                v.extend(&e.parts);
+                v
+            }
+            for k in STEPS {
+                let s = k * h;
+                let plus = each(&[sc, pc], (s, &e), point::PC_FLOOR, along);
+                let minus = each(&[sc, pc], (-s, &e), point::PC_FLOOR, along);
+                for (o, (p, m)) in out.iter_mut().zip(plus.iter().zip(&minus)) {
+                    for (o, (p, m)) in o.iter_mut().zip(all(p).into_iter().zip(all(m))) {
+                        o.push(
+                            (p.iter().zip(m))
+                                .map(|(p, m)| (p - m) / (2.0 * s))
+                                .collect(),
+                        );
+                    }
                 }
             }
+            out
         }
-        out
-    }
 
-    let (sc, pc) = points();
-    let n3 = sc.coordinates();
-    let rows = b::n_param(&sc);
-    let w = &sc.water;
-    let oo_from = rows - b::inactive_pairs(w.n_mo, (w.n_core, w.n_act)).len();
-    let zeros = || [(); 3].map(|()| vec![0.0; rows * n3]);
-    let mut ladders: Vec<Ladder> = (0..SCHEMES.len())
-        .map(|_| Ladder {
-            value: zeros(),
-            bar: zeros(),
-            total: vec![0.0; rows * n3],
-            ratios: [(f64::INFINITY, f64::NEG_INFINITY, 0); 3],
-            visible: [0; 3],
-        })
-        .collect();
-    let kept = [
-        b::cross_irrep(&sc).iter().map(|c| !c).collect(),
-        vec![true; rows],
-    ];
-    let richardson = |d1: f64, d2: f64| (4.0 * d1 - d2) / 3.0;
-    for x in 0..n3 {
-        let start = std::time::Instant::now();
-        let d = differences_along(&sc, &pc, x);
-        for (((ladder, d), (_, key)), kept) in ladders.iter_mut().zip(&d).zip(SCHEMES).zip(&kept) {
-            for i in (0..rows).filter(|&i| kept[i]) {
-                ladder.total[i * n3 + x] = richardson(d[0][0][i], d[0][1][i]);
-                for (k, part) in PARTS.iter().enumerate() {
-                    let (d1, d2, d4) = (d[k + 1][0][i], d[k + 1][1][i], d[k + 1][2][i]);
-                    let (r1, r2) = (richardson(d1, d2), richardson(d2, d4));
-                    let bar = (r1 - r2).abs() + 1.5 * EPSILON / H;
-                    ladder.value[k][i * n3 + x] = r1;
-                    ladder.bar[k][i * n3 + x] = bar;
-                    if r1.abs() > 10.0 * bar {
-                        ladder.visible[k] += 1;
-                        if (d1 - d2).abs() > 10.0 * EPSILON / H {
-                            let ratio = (d4 - d2) / (d2 - d1);
-                            assert!(
-                                RATIO_WINDOW.0 < ratio && ratio < RATIO_WINDOW.1,
-                                "{key}: b_{part}, row {i}, coordinate {x}: the ratio is \
+        let n3 = sc.coordinates();
+        let rows = b::n_param(sc);
+        let w = &sc.water;
+        let oo_from = rows - b::inactive_pairs(w.n_mo, (w.n_core, w.n_act)).len();
+        let zeros = || [(); 3].map(|()| vec![0.0; rows * n3]);
+        let mut ladders: Vec<Ladder> = (0..SCHEMES.len())
+            .map(|_| Ladder {
+                value: zeros(),
+                bar: zeros(),
+                total: vec![0.0; rows * n3],
+                ratios: [(f64::INFINITY, f64::NEG_INFINITY, 0); 3],
+                visible: [0; 3],
+            })
+            .collect();
+        let kept = [
+            b::cross_irrep(sc).iter().map(|c| !c).collect(),
+            vec![true; rows],
+        ];
+        let richardson = |d1: f64, d2: f64| (4.0 * d1 - d2) / 3.0;
+        for x in 0..n3 {
+            let start = std::time::Instant::now();
+            let d = differences_along((sc, pc), (x, h), along);
+            for (((ladder, d), (_, key)), kept) in
+                ladders.iter_mut().zip(&d).zip(SCHEMES).zip(&kept)
+            {
+                for i in (0..rows).filter(|&i| kept[i]) {
+                    ladder.total[i * n3 + x] = richardson(d[0][0][i], d[0][1][i]);
+                    for (k, part) in PARTS.iter().enumerate() {
+                        let (d1, d2, d4) = (d[k + 1][0][i], d[k + 1][1][i], d[k + 1][2][i]);
+                        let (r1, r2) = (richardson(d1, d2), richardson(d2, d4));
+                        let bar = (r1 - r2).abs() + 1.5 * EPSILON / h;
+                        ladder.value[k][i * n3 + x] = r1;
+                        ladder.bar[k][i * n3 + x] = bar;
+                        if r1.abs() > 10.0 * bar {
+                            ladder.visible[k] += 1;
+                            if (d1 - d2).abs() > 10.0 * EPSILON / h {
+                                let ratio = (d4 - d2) / (d2 - d1);
+                                assert!(
+                                    RATIO_WINDOW.0 < ratio && ratio < RATIO_WINDOW.1,
+                                    "{key}: b_{part}, row {i}, coordinate {x}: the ratio is \
                                  {ratio:.3} (D {d1:e}, {d2:e}, {d4:e})"
-                            );
-                            let r = &mut ladder.ratios[k];
-                            *r = (r.0.min(ratio), r.1.max(ratio), r.2 + 1);
+                                );
+                                let r = &mut ladder.ratios[k];
+                                *r = (r.0.min(ratio), r.1.max(ratio), r.2 + 1);
+                            }
                         }
                     }
                 }
             }
+            println!("coordinate {x}: {:.1} s", start.elapsed().as_secs_f64());
         }
-        println!("coordinate {x}: {:.1} s", start.elapsed().as_secs_f64());
-    }
 
-    let mut files = ["point.json", "b.json", "b_sc.npy", "b_pc.npy"]
-        .map(nevpt2_cubic::path)
-        .to_vec();
-    let (mut ratio, mut visible, mut residuals, mut sums) = (
-        serde_json::Map::new(),
-        serde_json::Map::new(),
-        serde_json::Map::new(),
-        serde_json::Map::new(),
-    );
-    for ((ladder, (_, key)), p) in ladders.iter().zip(SCHEMES).zip([&sc, &pc]) {
-        let (b, b_bar) = (committed_b(key), committed_b(&format!("{key}_error_bar")));
-        let to_total = (0..b.len())
-            .map(|i| {
-                let sum = ladder.value[0][i] + ladder.value[1][i] + ladder.value[2][i];
-                (sum - ladder.total[i]).abs()
-            })
-            .fold(0.0_f64, f64::max);
-        let to_b = sum_off(&ladder.value, &b, &b_bar);
-        println!(
-            "{key}: max |b| {:.3e}; the shares' sum is {to_total:.2e} from this run's b^A (bar \
-             {SUM:.2e}) and {to_b:.2e} of b^A's committed bar from the committed b^A",
-            largest(&b)
+        let mut files = ["point.json", "b.json", "b_sc.npy", "b_pc.npy"]
+            .map(|file| nevpt2_cubic::path(&format!("{prefix}{file}")))
+            .to_vec();
+        let (mut ratio, mut visible, mut residuals, mut sums) = (
+            serde_json::Map::new(),
+            serde_json::Map::new(),
+            serde_json::Map::new(),
+            serde_json::Map::new(),
         );
-        assert!(
-            to_total <= SUM,
-            "{key}: the shares miss this run's b^A by {to_total:e}"
-        );
-        assert!(
-            to_b <= 1.0,
-            "{key}: the shares miss the committed b^A by {to_b:e} of its bar"
-        );
-        let r = &p.responses.residuals;
-        let worst = check_a(&ladder.value[1], &ladder.bar[1], (n3, oo_from), r);
-        println!(
-            "{key}: check (a), |b_cas| reaches {worst:.2e} of its allowance (max |b_cas| {:.2e}, \
-             max residual {:.2e})",
-            largest(&ladder.value[1]),
-            largest(r)
-        );
-        assert!(worst <= 1.0, "{key}: b_cas is {worst:e} of its allowance");
-        for (k, part) in PARTS.iter().enumerate() {
-            println!(
-                "{key}: b_{part}: max {:.3e}, max bar {:.3e}, {} components ten bars clear, \
-                 ratios {:?}",
-                largest(&ladder.value[k]),
-                largest(&ladder.bar[k]),
-                ladder.visible[k],
-                ladder.ratios[k]
+        let sum = sum_bar(h);
+        for ((ladder, (_, key)), p) in ladders.iter().zip(SCHEMES).zip([sc, pc]) {
+            let (b, b_bar) = (
+                committed_b(prefix, key),
+                committed_b(prefix, &format!("{key}_error_bar")),
             );
-            if *part != "cas" {
-                assert!(
-                    ladder.visible[k] > 0,
-                    "{key}: no component of b_{part} is ten bars clear"
-                );
-            }
-        }
-        let stem = b_shares::stem(SCHEMES.iter().find(|s| s.1 == key).unwrap().0);
-        for (file, v) in [
-            (format!("{stem}.npy"), ladder.value.concat()),
-            (format!("{stem}_error_bar.npy"), ladder.bar.concat()),
-        ] {
-            let at = nevpt2_cubic::path(&file);
-            fb_io::npy::write_npy_c(&at, &[PARTS.len(), rows, n3], &v).unwrap();
-            println!("wrote {}", at.display());
-            files.push(at);
-        }
-        ratio.insert(
-            key.to_owned(),
-            (PARTS.iter().zip(&ladder.ratios))
-                .map(|(part, r)| {
-                    let doc = json!({"range": [r.0, r.1], "checked": r.2});
-                    ((*part).to_owned(), doc)
+            let to_total = (0..b.len())
+                .map(|i| {
+                    let sum = ladder.value[0][i] + ladder.value[1][i] + ladder.value[2][i];
+                    (sum - ladder.total[i]).abs()
                 })
-                .collect(),
-        );
-        visible.insert(key.to_owned(), json!(ladder.visible));
-        residuals.insert(key.to_owned(), json!(r));
-        sums.insert(
-            key.to_owned(),
-            json!({"to_this_runs_b": to_total, "bar": SUM, "to_committed_b_of_its_bar": to_b}),
-        );
-    }
+                .fold(0.0_f64, f64::max);
+            let to_b = sum_off(&ladder.value, &b, &b_bar);
+            println!(
+                "{key}: max |b| {:.3e}; the shares' sum is {to_total:.2e} from this run's b^A (bar \
+             {sum:.2e}) and {to_b:.2e} of b^A's committed bar from the committed b^A",
+                largest(&b)
+            );
+            assert!(
+                to_total <= sum,
+                "{key}: the shares miss this run's b^A by {to_total:e}"
+            );
+            assert!(
+                to_b <= 1.0,
+                "{key}: the shares miss the committed b^A by {to_b:e} of its bar"
+            );
+            let r = &p.responses.residuals;
+            let worst = check_a(&ladder.value[1], &ladder.bar[1], (n3, oo_from), r);
+            println!(
+                "{key}: check (a), |b_cas| reaches {worst:.2e} of its allowance (max |b_cas| {:.2e}, \
+             max residual {:.2e})",
+                largest(&ladder.value[1]),
+                largest(r)
+            );
+            assert!(worst <= 1.0, "{key}: b_cas is {worst:e} of its allowance");
+            for (k, part) in PARTS.iter().enumerate() {
+                println!(
+                    "{key}: b_{part}: max {:.3e}, max bar {:.3e}, {} components ten bars clear, \
+                 ratios {:?}",
+                    largest(&ladder.value[k]),
+                    largest(&ladder.bar[k]),
+                    ladder.visible[k],
+                    ladder.ratios[k]
+                );
+                if *part != "cas" {
+                    assert!(
+                        ladder.visible[k] > 0,
+                        "{key}: no component of b_{part} is ten bars clear"
+                    );
+                }
+            }
+            let stem = b_shares::stem(prefix, SCHEMES.iter().find(|s| s.1 == key).unwrap().0);
+            for (file, v) in [
+                (format!("{stem}.npy"), ladder.value.concat()),
+                (format!("{stem}_error_bar.npy"), ladder.bar.concat()),
+            ] {
+                let at = nevpt2_cubic::path(&file);
+                fb_io::npy::write_npy_c(&at, &[PARTS.len(), rows, n3], &v).unwrap();
+                println!("wrote {}", at.display());
+                files.push(at);
+            }
+            ratio.insert(
+                key.to_owned(),
+                (PARTS.iter().zip(&ladder.ratios))
+                    .map(|(part, r)| {
+                        let doc = json!({"range": [r.0, r.1], "checked": r.2});
+                        ((*part).to_owned(), doc)
+                    })
+                    .collect(),
+            );
+            visible.insert(key.to_owned(), json!(ladder.visible));
+            residuals.insert(key.to_owned(), json!(r));
+            sums.insert(
+                key.to_owned(),
+                json!({"to_this_runs_b": to_total, "bar": sum, "to_committed_b_of_its_bar": to_b}),
+            );
+        }
 
-    let d = fd::direction(COORDINATE, n3);
-    let at = b::evaluate(&[&sc, &pc], (2.0 * H, &d), point::PC_FLOOR, &[]);
-    let vs = [direction(&sc), direction(&pc)];
-    let record = json!({
-        "h": H,
-        "steps": STEPS,
-        "epsilon": EPSILON,
-        "pc_floor": point::PC_FLOOR,
-        "parts": PARTS,
-        "shape": [PARTS.len(), rows, n3],
-        "kappa_oo_from": oo_from,
-        "sc_cross_irrep_rows_zero": kept[0].iter().filter(|k| !**k).count(),
-        "ratio": ratio,
-        "ratio_window": [RATIO_WINDOW.0, RATIO_WINDOW.1],
-        "visible": visible,
-        "residuals": residuals,
-        "sum": sums,
-        "guard": {"coordinate": COORDINATE, "direction": DIRECTION, "s": 2.0 * H},
-    });
-    Manifest::write(SET, &files, &guard(&at, &vs), record);
+        let d = fd::direction(COORDINATE, n3);
+        let at = each(&[sc, pc], (2.0 * h, &d), point::PC_FLOOR, along);
+        let vs = [direction(sc), direction(pc)];
+        let record = json!({
+            "h": h,
+            "steps": STEPS,
+            "epsilon": EPSILON,
+            "pc_floor": point::PC_FLOOR,
+            "parts": PARTS,
+            "shape": [PARTS.len(), rows, n3],
+            "kappa_oo_from": oo_from,
+            "sc_cross_irrep_rows_zero": kept[0].iter().filter(|k| !**k).count(),
+            "ratio": ratio,
+            "ratio_window": [RATIO_WINDOW.0, RATIO_WINDOW.1],
+            "visible": visible,
+            "residuals": residuals,
+            "sum": sums,
+            "guard": {"coordinate": COORDINATE, "direction": DIRECTION, "s": 2.0 * h},
+        });
+        Manifest::write(&format!("{prefix}{SET}"), &files, &guard(&at, &vs), record);
+    }
 }

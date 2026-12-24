@@ -1,0 +1,156 @@
+{
+  "guard": {
+    "parts_pc": [
+      -0.0016660654551834168,
+      -4.2835420023734253e-7,
+      0.0015884868078360466
+    ],
+    "parts_sc": [
+      -0.0021916908905233123,
+      5.810683800529289e-7,
+      0.002045064778903992
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/doublet_b.json": "a91acb6e09a3b217c213942e1f49d328c47513f5fd446125cc7a8cf78df1e3a4",
+    "tests/data/nevpt2_cubic_point/doublet_b_pc.npy": "2ea648179b6a78691b5521609da5c49fe4d6fdc224daa490caa1f5624fd492c1",
+    "tests/data/nevpt2_cubic_point/doublet_b_sc.npy": "5ac9bee4511258294981e6bddbc2d8054792da0c01c3562c93fd195cf9283045",
+    "tests/data/nevpt2_cubic_point/doublet_b_shares_pc.npy": "b2f706c92ddd9b6a43830e9ad85cf7df0799fb6ccb1a8da9eef74a51b325d516",
+    "tests/data/nevpt2_cubic_point/doublet_b_shares_pc_error_bar.npy": "4498492c5260e2cf41fa514bb20970664eb389b31adeb5609bb991eac3156056",
+    "tests/data/nevpt2_cubic_point/doublet_b_shares_sc.npy": "4b5a482d646e865ca661e769fb9d58309985225d55133f241ee60e48a9c0e8d9",
+    "tests/data/nevpt2_cubic_point/doublet_b_shares_sc_error_bar.npy": "8baf22796efc9a96105b40f37c95c74b5b3d3883b3ccf78615676bed59b00dd0",
+    "tests/data/nevpt2_cubic_point/doublet_point.json": "9287fcbc5aabfcfa4a6cd6adc49e0b0c2deb678bf99c294df635c8e0c4c4b82c"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_doublet_b_shares_device::writes_the_difference_references --test-threads=1",
+    "revision": "43148f8645b9-dirty"
+  },
+  "record": {
+    "epsilon": 5e-12,
+    "guard": {
+      "coordinate": 53470,
+      "direction": 53471,
+      "s": 0.001953125
+    },
+    "h": 0.0009765625,
+    "kappa_oo_from": 38,
+    "parts": [
+      "n",
+      "cas",
+      "z"
+    ],
+    "pc_floor": 1e-10,
+    "ratio": {
+      "pc": {
+        "cas": {
+          "checked": 0,
+          "range": [
+            null,
+            null
+          ]
+        },
+        "n": {
+          "checked": 268,
+          "range": [
+            3.9553228012497144,
+            4.030258564431205
+          ]
+        },
+        "z": {
+          "checked": 149,
+          "range": [
+            3.9893543801889924,
+            4.006233681503758
+          ]
+        }
+      },
+      "sc": {
+        "cas": {
+          "checked": 0,
+          "range": [
+            null,
+            null
+          ]
+        },
+        "n": {
+          "checked": 135,
+          "range": [
+            3.973988883062084,
+            4.057052872198845
+          ]
+        },
+        "z": {
+          "checked": 73,
+          "range": [
+            3.992106190470903,
+            4.0068129294696675
+          ]
+        }
+      }
+    },
+    "ratio_window": [
+      3.2,
+      4.8
+    ],
+    "residuals": {
+      "pc": [
+        3.369218412852171e-11,
+        4.325476306305706e-11,
+        1.33249023811554e-11,
+        1.96884281699738e-11,
+        1.1695432699396353e-11,
+        1.5191395850947995e-11,
+        5.442281143367836e-11,
+        4.006426638849236e-11,
+        5.09409496266115e-11
+      ],
+      "sc": [
+        3.378378875617541e-11,
+        4.3253559962430626e-11,
+        1.3407027114332872e-11,
+        1.9633254125648288e-11,
+        1.16927364769101e-11,
+        1.5181516177122455e-11,
+        5.4297739354465617e-11,
+        3.915238649214974e-11,
+        5.0500092637205106e-11
+      ]
+    },
+    "sc_cross_irrep_rows_zero": 15,
+    "shape": [
+      3,
+      39,
+      9
+    ],
+    "steps": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "sum": {
+      "pc": {
+        "bar": 1.536e-8,
+        "to_committed_b_of_its_bar": 0.2476526860236823,
+        "to_this_runs_b": 5.6820983031571903e-11
+      },
+      "sc": {
+        "bar": 1.536e-8,
+        "to_committed_b_of_its_bar": 0.046511259026495395,
+        "to_this_runs_b": 3.4863292808218205e-11
+      }
+    },
+    "visible": {
+      "pc": [
+        351,
+        0,
+        342
+      ],
+      "sc": [
+        216,
+        0,
+        207
+      ]
+    }
+  }
+}

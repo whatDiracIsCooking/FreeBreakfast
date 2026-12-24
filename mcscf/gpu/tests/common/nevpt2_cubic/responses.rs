@@ -17,8 +17,9 @@
 //!   it.
 //! - **The space it is solved over** ([`basis`]): κ_nr's pairs, under SC
 //!   the in-irrep ones alone (`b::cross_irrep`: b^A's cross-irrep rows are
-//!   zero there), and an orthonormal basis of the singlets off the root, the
-//!   sphere's tangent in the root's spin sector. A_cas is null along the
+//!   zero there), and an orthonormal basis of the root's spin's states
+//!   off the root (`singlet`), the sphere's tangent in the root's spin
+//!   sector, under SC from the root's own irrep's determinants alone. A_cas is null along the
 //!   root and a triplet direction is no parameter of the singlet's
 //!   functional, so neither enters. The reduced operator `Bᵀ A_cas B`,
 //!   its asymmetry and ‖A⁻¹‖, its smallest singular value's inverse.
@@ -56,7 +57,7 @@ use super::super::qd_point::ledger;
 use super::super::singlet;
 use super::super::water::Contraction;
 use super::b;
-use super::point::Point;
+use super::point::{Case, Point};
 
 /// The (κ_nr, c) rows: the packed pairs and the root's full layout.
 pub fn cas_rows(p: &Point) -> (usize, usize) {
@@ -85,7 +86,8 @@ pub fn basis(p: &Point) -> Vec<Vec<f64>> {
         StringSet::new(w.n_act, w.electrons.1).unwrap(),
     );
     let mut ci: Vec<Vec<f64>> = vec![p.root.clone()];
-    for j in 0..dim {
+    let kept = |j: usize| p.contraction == Contraction::Pc || !cross[count + j];
+    for j in (0..dim).filter(|&j| kept(j)) {
         let mut e = vec![0.0; dim];
         e[j] = 1.0;
         let mut v = singlet(&alpha, &beta, &e);
@@ -158,13 +160,13 @@ impl Dense {
     }
 }
 
-/// The point under `contraction` and its dense A_cas (the module's doc):
-/// one plan, its products on every unit vector.
+/// `case`'s point under `contraction` and its dense A_cas (the module's
+/// doc): one plan, its products on every unit vector.
 ///
 /// # Panics
-/// `Point::build_with`'s.
-pub fn dense_operator(contraction: Contraction) -> (Point, Dense) {
-    let w = super::point::water();
+/// `Point::on`'s.
+pub fn dense_operator(case: &'static Case, contraction: Contraction) -> (Point, Dense) {
+    let w = case.water();
     let count = (Pairs::new(w.n_mo, w.n_core, w.n_act).expect("the point's pairs")).count();
     let dim = StringSet::new(w.n_act, w.electrons.0).unwrap().count()
         * StringSet::new(w.n_act, w.electrons.1).unwrap().count();
@@ -172,7 +174,7 @@ pub fn dense_operator(contraction: Contraction) -> (Point, Dense) {
     let units: Vec<Vec<f64>> = (0..n)
         .map(|j| (0..n).map(|i| f64::from(u8::from(i == j))).collect())
         .collect();
-    let (point, products) = Point::build_with(contraction, &units);
+    let (point, products) = Point::on(case, contraction, &units);
     let mut full = Vec::with_capacity(n * n);
     for column in &products {
         full.extend_from_slice(&column[..count]);
