@@ -1,5 +1,5 @@
 {
- "description": "The CASSCF cubic's harness at dynamic weights (docs/casscf_cubic.md, \"Dynamic weights\"): per beta, at dw_casscf_derivatives.json's point, root 0, eq. dw's pieces (W', W'', W''', each root's path scalars, the weights' jets, u and u^x, b^x by eq. bdw, z^x_0 and z^x, the four terms apart and E^xyz) and check (a)'s Hessian difference along dw_casscf_hessian.json's first direction, each with its error bar. Bohr, hartree; [r] or [s] a root, [x, y, z] at 3 atom + axis; vectors in casscf_hessian.json's layouts over the point's MO and CI bases; '<f8' Fortran-order .npy beside this file",
+ "description": "The CASSCF cubic's harness at dynamic weights (docs/casscf_cubic.md, \"Dynamic weights\"): per beta, at dw_casscf_derivatives.json's point, root 0, eq. dw's pieces (W', W'', W''', each root's path scalars, the weights' jets, u and u^x, b^x by eq. bdw, z^x_0 and z^x, the four terms apart and E^xyz) and check (a)'s Hessian difference along dw_casscf_hessian.json's first direction, each with its error bar (and, where a closed form's moves with the re-solved point by more, its solve_bar, which a rerun adds). Bohr, hartree; [r] or [s] a root, [x, y, z] at 3 atom + axis; vectors in casscf_hessian.json's layouts over the point's MO and CI bases; '<f8' Fortran-order .npy beside this file",
  "provenance": {
   "pyscf": "2.14.0",
   "numpy": "2.5.4",
@@ -78,22 +78,26 @@
     "w1": {
      "error_bar": 1e-14,
      "max_abs": 0.6108858996598954,
-     "file": "dw_casscf_cubic_beta3_w1.npy"
+     "file": "dw_casscf_cubic_beta3_w1.npy",
+     "solve_bar": 1.5227653946098842e-10
     },
     "w2": {
      "error_bar": 3.570358688617962e-14,
      "max_abs": 3.570358688617962,
-     "file": "dw_casscf_cubic_beta3_w2.npy"
+     "file": "dw_casscf_cubic_beta3_w2.npy",
+     "solve_bar": 5.747133786073481e-10
     },
     "w3": {
      "error_bar": 1.34750429188649e-13,
      "max_abs": 13.4750429188649,
-     "file": "dw_casscf_cubic_beta3_w3.npy"
+     "file": "dw_casscf_cubic_beta3_w3.npy",
+     "solve_bar": 4.44445836441072e-09
     },
     "de_x": {
      "error_bar": 1e-14,
      "max_abs": 0.33996454901711104,
-     "file": "dw_casscf_cubic_beta3_de_x.npy"
+     "file": "dw_casscf_cubic_beta3_de_x.npy",
+     "solve_bar": 4.551702173386632e-11
     },
     "de_xy": {
      "error_bar": 1.8206036678236615e-10,
@@ -127,7 +131,8 @@
     "w_x": {
      "error_bar": 1e-14,
      "max_abs": 0.15513553634701008,
-     "file": "dw_casscf_cubic_beta3_w_x.npy"
+     "file": "dw_casscf_cubic_beta3_w_x.npy",
+     "solve_bar": 1.0964084208667009e-10
     },
     "w_xy": {
      "error_bar": 8.254678884878075e-11,
@@ -186,7 +191,8 @@
      "error_bar": 1e-14,
      "max_abs": 0.00043777596393359137,
      "ratio": 0.2509254253681385,
-     "file": "dw_casscf_cubic_beta3_dw_w3.npy"
+     "file": "dw_casscf_cubic_beta3_dw_w3.npy",
+     "solve_bar": 1.7479752870589297e-12
     },
     "cubic": {
      "error_bar": 2.2826038297563134e-06,
@@ -218,7 +224,11 @@
     },
     "without_w3_miss": 0.00043777607490058656,
     "index_symmetry": 1.4466468023499601e-09,
-    "translation_sum": 6.044104383651216e-10
+    "translation_sum": 6.044104383651216e-10,
+    "adjoint_vs_b": {
+     "off": 6.938893903907228e-18,
+     "bar": 1e-14
+    }
    },
    "hidden": []
   },
@@ -282,22 +292,26 @@
     "w1": {
      "error_bar": 2.4266040978901486e-14,
      "max_abs": 2.4266040978901486,
-     "file": "dw_casscf_cubic_beta10_w1.npy"
+     "file": "dw_casscf_cubic_beta10_w1.npy",
+     "solve_bar": 4.3799614309123475e-10
     },
     "w2": {
      "error_bar": 2.443022458437652e-13,
      "max_abs": 24.430224584376518,
-     "file": "dw_casscf_cubic_beta10_w2.npy"
+     "file": "dw_casscf_cubic_beta10_w2.npy",
+     "solve_bar": 2.383060493053366e-09
     },
     "w3": {
      "error_bar": 1.3292058380610019e-12,
      "max_abs": 132.92058380610018,
-     "file": "dw_casscf_cubic_beta10_w3.npy"
+     "file": "dw_casscf_cubic_beta10_w3.npy",
+     "solve_bar": 2.41073557855749e-07
     },
     "de_x": {
      "error_bar": 1e-14,
      "max_abs": 0.34325838875102943,
-     "file": "dw_casscf_cubic_beta10_de_x.npy"
+     "file": "dw_casscf_cubic_beta10_de_x.npy",
+     "solve_bar": 3.4131647307704076e-11
     },
     "de_xy": {
      "error_bar": 1.741891075823787e-10,
@@ -331,7 +345,8 @@
     "w_x": {
      "error_bar": 1e-14,
      "max_abs": 0.6260646202687049,
-     "file": "dw_casscf_cubic_beta10_w_x.npy"
+     "file": "dw_casscf_cubic_beta10_w_x.npy",
+     "solve_bar": 2.933503045162666e-10
     },
     "w_xy": {
      "error_bar": 3.280309773812107e-10,
@@ -390,7 +405,8 @@
      "error_bar": 1e-14,
      "max_abs": 0.0015788723980743936,
      "ratio": 0.2509451713092656,
-     "file": "dw_casscf_cubic_beta10_dw_w3.npy"
+     "file": "dw_casscf_cubic_beta10_dw_w3.npy",
+     "solve_bar": 1.5325641958125977e-11
     },
     "cubic": {
      "error_bar": 2.121333508284251e-06,
@@ -422,7 +438,11 @@
     },
     "without_w3_miss": 0.001578873010612547,
     "index_symmetry": 1.3658669195670825e-09,
-    "translation_sum": 5.414907272571767e-10
+    "translation_sum": 5.414907272571767e-10,
+    "adjoint_vs_b": {
+     "off": 6.938893903907228e-18,
+     "bar": 1e-14
+    }
    },
    "hidden": []
   }
