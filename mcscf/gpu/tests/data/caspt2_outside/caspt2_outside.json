@@ -1,0 +1,203 @@
+{
+ "provenance": {
+  "pyscf": "2.14.0",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "command": "OMP_NUM_THREADS=10 uv run --frozen --group tools python tools/emit/caspt2_outside_reference.py"
+ },
+ "basis": "cc-pVDZ",
+ "references": {
+  "h2o": {
+   "charge": 0,
+   "two_s": 0,
+   "ncore": 3,
+   "nact": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "nvirt": 17,
+   "naux": 116,
+   "nroots": 1,
+   "e_nuc": 9.189533762934902,
+   "weights": [
+    1.0
+   ],
+   "geometry": "tests/data/h2o.xyz",
+   "aux_basis": "cc-pVDZ-JKFIT",
+   "casscf_energies": [
+    -76.07783627380631
+   ],
+   "openmolcas_casscf_energies": [
+    -76.07785786
+   ],
+   "natural_occupations": [
+    [
+     1.9790798157775131,
+     1.9775686255397131,
+     0.021754740685431942,
+     0.021596817997342595
+    ]
+   ],
+   "natural_occupations_miss": 8.179973425941067e-07,
+   "frames": {
+    "ipea_f_tu_off_diagonal_before": 0.01258827501798973,
+    "ipea": "h2o_ipea"
+   },
+   "mp2_fit_error": {
+    "conventional": -0.20400356371519598,
+    "fitted": -0.20397543693701084,
+    "error": 2.812677818514464e-05
+   },
+   "checks": {}
+  },
+  "n2": {
+   "charge": 0,
+   "two_s": 0,
+   "ncore": 4,
+   "nact": 6,
+   "nelecas": [
+    3,
+    3
+   ],
+   "nvirt": 18,
+   "naux": 140,
+   "nroots": 1,
+   "e_nuc": 23.621830495654553,
+   "weights": [
+    1.0
+   ],
+   "geometry": "tests/data/caspt2_outside/n2.xyz",
+   "aux_basis": "cc-pVDZ-JKFIT",
+   "casscf_energies": [
+    -109.08976921905189
+   ],
+   "openmolcas_casscf_energies": [
+    -109.0900257
+   ],
+   "natural_occupations": [
+    [
+     1.982255747085767,
+     1.9417026718826091,
+     1.9417026718826056,
+     0.05821079854134165,
+     0.05821079854134114,
+     0.017917312066350048
+    ]
+   ],
+   "natural_occupations_miss": 6.179854134165386e-05,
+   "frames": {
+    "ipea_f_tu_off_diagonal_before": 1.9393688754574137e-08,
+    "ipea": "n2_ipea"
+   },
+   "mp2_fit_error": {
+    "conventional": -0.31059711375100857,
+    "fitted": -0.3106371604426117,
+    "error": -4.004669160312391e-05
+   },
+   "checks": {}
+  },
+  "ethylene": {
+   "charge": 0,
+   "two_s": 0,
+   "ncore": 7,
+   "nact": 2,
+   "nelecas": [
+    1,
+    1
+   ],
+   "nvirt": 39,
+   "naux": 278,
+   "nroots": 3,
+   "e_nuc": 33.24692152799341,
+   "weights": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0.3333333333333333
+   ],
+   "geometry": "tests/data/ethylene.xyz",
+   "aux_basis": "cc-pVTZ-JKFIT",
+   "casscf_energies": [
+    -78.05487333629821,
+    -77.69052739102379,
+    -77.5030189976894
+   ],
+   "openmolcas_casscf_energies": [
+    -78.05489109,
+    -77.69053883,
+    -77.50301178
+   ],
+   "natural_occupations": [
+    [
+     1.9270759960264516,
+     0.07292400397354769
+    ],
+    [
+     1.00000000000002,
+     0.99999999999998
+    ],
+    [
+     1.9270759960264516,
+     0.07292400397354769
+    ]
+   ],
+   "natural_occupations_miss": 2.0039735484367327e-06,
+   "frames": {
+    "ipea_f_tu_off_diagonal_before": 1.7296255855472609e-15,
+    "ipea_rotated_states_f_tu_off_diagonal": 7.169405744625393e-16,
+    "ipea": "ethylene"
+   },
+   "mp2_fit_error": {
+    "conventional": -0.28041460035147714,
+    "fitted": -0.28038521891363255,
+    "error": 2.938143784458891e-05
+   },
+   "checks": {}
+  },
+  "nh2": {
+   "charge": 0,
+   "two_s": 1,
+   "ncore": 3,
+   "nact": 3,
+   "nelecas": [
+    2,
+    1
+   ],
+   "nvirt": 18,
+   "naux": 116,
+   "nroots": 1,
+   "e_nuc": 7.5645141857823415,
+   "weights": [
+    1.0
+   ],
+   "geometry": "tests/data/caspt2_outside/nh2.xyz",
+   "aux_basis": "cc-pVDZ-JKFIT",
+   "casscf_energies": [
+    -55.57353433179025
+   ],
+   "openmolcas_casscf_energies": [
+    -55.57354908
+   ],
+   "natural_occupations": [
+    [
+     1.9939621402199954,
+     1.0,
+     0.006037859780004756
+    ]
+   ],
+   "natural_occupations_miss": 1.8597800047559856e-06,
+   "frames": {
+    "ipea_f_tu_off_diagonal_before": 0.0009622310470643741,
+    "ipea": "nh2_ipea"
+   },
+   "mp2_fit_error": {
+    "conventional": -0.14565349552879792,
+    "fitted": -0.14562079910888334,
+    "error": 3.269641991457406e-05
+   },
+   "checks": {
+    "s2": 1.1102230246251565e-16
+   }
+  }
+ }
+}

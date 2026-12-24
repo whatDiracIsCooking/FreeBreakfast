@@ -45,21 +45,23 @@ buffer it writes and every scratch it carves is its caller's, sized by
 its own functions from the counts alone, so a step's `mem_budget` sizes
 them before any block exists. Its modules:
 
-- **`mod.rs` and its Fock** (#4702): a state's or an average's
+- **`mod.rs` and its Fock**: a state's or an average's
   generalized Fock from (h, B, dm1), split into its blocks, E0, the
   canonical core and virtual, and a state's `Inputs`.
-- **`classes`** (#4705, #4707): each class's S, A and b, its solve and
+- **`classes`**: each class's S, A and b, its solve and
   its uncoupled energy.
-- **`sigma_it`, `sigma_ta`, `sigma_ia`** (#4708 to #4710): the couplings'
+- **`sigma_it`, `sigma_ta`, `sigma_ia`**: the couplings'
   action on the amplitudes, one Fock block a file.
-- **`shift`** (#4711) and **`ipea`** (#4712): the denominators' shifts
+- **`shift`** and **`ipea`**: the denominators' shifts
   and their corrections; the IPEA terms of each class's A.
-- **`solve`** (#4713): the coupled first-order equation and the total.
-- **`state`** (#4714): every root's state-specific result, the body of
+- **`solve`**: the coupled first-order equation and the total.
+- **`state`**: every root's state-specific result, the body of
   `[caspt2]`.
-- **`xms`** (#4706, #4715) and **`xdw`** (#4716): the rotation, the
+- **`xms`** and **`xdw`**: the rotation, the
   couplings ⟨Ĩ\|H\|Ψ1_J̃⟩, H_eff; the dynamic weights and each state's
   Fock.
+- **`multistate`**: XMS, XDW and RMS of the roots together, the body of
+  `[caspt2] multistate`.
 
 What it reads of other crates and modules:
 
@@ -74,7 +76,7 @@ What it reads of other crates and modules:
 It calls no `EriManager`: `state` reads the reference's (h, B) in its
 orbitals, B over every orbital `[p][q][Q]`, and builds F^I and each
 root's f from them with `fock`, and the MO blocks by rotating B to the
-root's canonical orbitals. `fb-steps` holds `[caspt2]` (#4717 to #4722),
+root's canonical orbitals. `fb-steps` holds `[caspt2]`,
 whose step builds that (h, B) once, Cᵀ h C by two gemms and B by one
 `EriManager::transform` of C by C.
 
@@ -321,7 +323,10 @@ OpenMolcas's convention (`mkbe.F90`, `mkbg.F90`; `caspt2.tex`, "IPEA"). The acti
 taken as given: nothing rotates them, to natural orbitals or to a
 diagonal f_tu as OpenMolcas does first, so **an IPEA run is not
 invariant to an active rotation**, and its references hold the orbitals
-fixed. Sijrs has no active label.
+fixed. Sijrs has no active label. In OpenMolcas's quasi-canonical active
+basis it meets OpenMolcas's where every γ_tt is near 2 or 0, and misses
+it at a singly occupied active orbital by up to 2.3e-3 hartree, Sir's
+share the most (#6637).
 
 ## The state-specific result
 
@@ -478,9 +483,11 @@ Sir), E_shift, E2, the total, the reference weight, the solve's iteration
 count and residual, and the smallest denominator. With `multistate`, U,
 each rotated state's entries, ω (XDW, RMS), H_eff by rows, its
 eigenvalues and its eigenvectors over the rotated and the original
-roots. A load reads it back. The step's scopes are `integrals`, then per
-state `rdms`, `fock`, `mo blocks`, `classes` and `solve`, and with
-`multistate` `rotation` and `couplings`.
+roots. A load reads it back. The step's scopes are `transform` and
+`integrals`, then per state `root` over `rdms` (dm1 to dm3, then dm4f),
+`fock`, `mo blocks` and `solve` (the classes and the coupled solve), and
+with `multistate` `rotation` before the states and `couplings` in each
+([`measured/caspt2.md`](measured/caspt2.md) has their times).
 
 ## What a gradient will read
 
@@ -519,9 +526,10 @@ runs at seeded random inputs unless its row says otherwise.
 | XMS eigenvalues under a rotation of the input roots | unrotated | 1e-8 hartree | the coupled solve |
 | One root through the multistate path | its state-specific total | 1e-12 hartree | one sum more |
 | XDW at ζ = 0 at equal weights | XMS | 1e-10 hartree | the same Fock |
+| XDW's ω, each state's Fock | the oracle | 1e-8 | the coupled solve's H_ĨĨ |
 | Open shells | the open-shell goldens | 1e-8 hartree | as closed shells |
 | A step from a config | the crate's own result | 1e-10 hartree | the wrapper adds nothing |
-| OpenMolcas's E2 and multistate correlation energies | `tests/data/caspt2_outside/` | 2e-4 hartree | the fitting error of the correlation energy, conventional against DF |
+| OpenMolcas's E2 and multistate correlation energies, but IPEA at a singly occupied active (#6637) | `tests/data/caspt2_outside/` | 2e-4 hartree | the fitting error of the correlation energy, conventional against DF: DF-MP2's at the same molecules under 1e-4, or a larger aux set |
 
 ## Out of scope
 
