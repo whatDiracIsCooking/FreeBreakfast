@@ -7,7 +7,8 @@
 //! is the lowest roots of one spin over the sigma, through `fb-recipes`'
 //! Davidson, and S² on a vector; [`rdm`] is the state-averaged γ and Γ of a
 //! block of vectors at given weights, `make_rdm12`'s, and one vector's
-//! 3-RDM with its contracted 4-RDMs, `make_dm123`'s and `_contract4pdm`'s.
+//! 3-RDM with its contracted 4-RDMs, `make_dm123`'s and `_contract4pdm`'s;
+//! [`srsi`] is PC-NEVPT2's Srsi reverse walk's two batch loops on the device.
 //! It ports `cpp-final:src/ci`, one module at a time.
 //!
 //! **It knows nothing of a basis, the integrals' crates or a step**: it
@@ -22,7 +23,7 @@
 //! "Layering"), generated from `ci/kernels/fb_ci.h` by
 //! `devtools/rust-bindings.py` and committed; `fb-device-check` regenerates
 //! and diffs it. The header includes one header a kernel family
-//! (`rdm/rdm.h`, `sigma/sigma.h`, `solver/solver.h`), and the safe
+//! (`rdm/rdm.h`, `sigma/sigma.h`, `solver/solver.h`, `srsi/srsi.h`), and the safe
 //! launches are one file a family under `launch`. `bindings` and `launch`
 //! are the two modules that hold `unsafe` (`docs/programming_model.md`,
 //! "Capabilities are enforced by lints"); every other forbids it.
@@ -35,6 +36,7 @@ mod launch;
 pub mod rdm;
 pub mod sigma;
 pub mod solver;
+pub mod srsi;
 pub mod strings;
 
 pub use bindings::*;

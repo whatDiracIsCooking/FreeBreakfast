@@ -224,6 +224,7 @@ use std::ops::{Deref, DerefMut, Range};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use contracts::debug_requires;
+use fb_ci::srsi;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{HeapBuf, widest};
@@ -457,7 +458,21 @@ fn reverse_plan(
         // ket's and each bra's, Δ and a seed's weights.
         let count = tuples(class, counts, step);
         let terms = 2 * (1 + bras) * rows + count + 1 + bras;
-        let walk = 2 * (slabs_len + copy + y) + (3 + 2 * bras) * rows + terms + contract;
+        // Srsi's finish and terms on the device: λ, the orbital energies
+        // and the terms' running sums held through the walk, the kernels'
+        // scratch in the contractions'.
+        let (on_card, kernels) = match class {
+            Class::Srsi => (
+                d + counts.core + counts.virt + srsi::sums_len((counts.core, counts.virt), bras),
+                (srsi::FINISH_PARTIALS + srsi::FINISH_FIELDS).max(srsi::dots_len(count, bras)),
+            ),
+            _ => (0, 0),
+        };
+        let walk = 2 * (slabs_len + copy + y)
+            + (3 + 2 * bras) * rows
+            + terms
+            + contract.max(kernels)
+            + on_card;
         let span = 4 * d * d + d * n1 + d + work;
         let mut after = 4 * d * d + d * n1 + build.max(back_scratch(class, n)?).max(span);
         let mut setup = 0;
@@ -1961,6 +1976,30 @@ where
             .map(|w| slab_dims(w.0, counts, nb).iter().product::<usize>())
             .sum()
     };
+    // Srsi's finish and terms run on the device (`fb_ci::srsi`), so y
+    // stays there but for a report or a caller's rows: λ, the orbital
+    // energies and the terms' running sums at the region's tail.
+    let (nv, on_card) = (counts.virt, class == Class::Srsi);
+    let held_len = match on_card {
+        true => m + nc + nv + srsi::sums_len((nc, nv), nbra),
+        false => 0,
+    };
+    let cut = region.len() - held_len;
+    let (mut walk_region, mut held_srsi) = split_at_mut(&mut region, cut);
+    let (mut lambda_d, mut rest) = split_at_mut(&mut held_srsi, if on_card { m } else { 0 });
+    let (mut ec_d, mut rest) = split_at_mut(&mut rest, if on_card { nc } else { 0 });
+    let (mut ev_d, mut sums) = split_at_mut(&mut rest, if on_card { nv } else { 0 });
+    if on_card {
+        walk.put(&mut lambda_d, solved.lambda.iter().copied())?;
+        walk.put(&mut ec_d, inputs.e_core.iter().copied())?;
+        walk.put(&mut ev_d, inputs.e_virt.iter().copied())?;
+        on.zero(&mut sums)?;
+    }
+    let (lambda_d, ec_d, ev_d) = (
+        part(&lambda_d, 0, lambda_d.len()),
+        part(&ec_d, 0, ec_d.len()),
+        part(&ev_d, 0, ev_d.len()),
+    );
     let mut b0 = 0;
     while b0 < extent {
         let b1 = (b0 + step).min(extent);
@@ -1971,7 +2010,7 @@ where
         let ci = dispatch(class, count)?;
         let out = y_dims(class, counts, nb, m);
         let (h1e_dims, copy) = h1e_v_dims(class, counts, nb);
-        let (mut y, mut rest) = split_at_mut(&mut region, sh * rows);
+        let (mut y, mut rest) = split_at_mut(&mut walk_region, sh * rows);
         let (mut y_bar, mut rest) = split_at_mut(&mut rest, sh * rows);
         let (mut gs, mut rest) = split_at_mut(&mut rest, rows);
         let (mut gd, mut rest) = split_at_mut(&mut rest, rows);
@@ -2045,33 +2084,59 @@ where
         let (y_at, w_at) = (read + terms * rows, read + 2 * terms * rows);
         let (delta_at, weights_at) = (w_at + rows, w_at + rows + count);
         let mut end = crate::home(walk.host, "nevpt2 PC's");
-        if nbra > 0 {
-            end = turn_read!(on.download(end, &part(&ys, 0, nbra * rows))?)?;
-            end.copy_within(..nbra * rows, sh * rows);
+        if on_card {
+            // The batch's energy and poles: the kernel's fields down.
+            let (mut partials, mut fields) = split_at_mut(&mut work, srsi::FINISH_PARTIALS);
+            let mut fields = part_mut(&mut fields, 0, srsi::FINISH_FIELDS);
+            let of_y = part(&y, 0, sh * rows);
+            let energies = (&ec_d, &ev_d);
+            srsi::finish(
+                gpu,
+                (nc, nv),
+                (b0, b1),
+                &of_y,
+                &lambda_d,
+                energies,
+                None,
+                &mut partials,
+                &mut fields,
+            )?;
+            end = turn_read!(on.download(end, &part(&fields, 0, srsi::FINISH_FIELDS))?)?;
+            let f = &end[..srsi::FINISH_FIELDS];
+            energy -= f[0];
+            poles.merge((f[3], f[4]), (f[5], f[6]), f[7]);
         }
-        end = turn_read!(on.download(end, &part(&y, 0, sh * rows))?)?;
-        // Δ in its place in the end, read there by the report, `batched`
-        // and the multipliers' upload.
-        deltas(
-            inputs,
-            class,
-            (b0, b1),
-            &mut end[delta_at..delta_at + count],
-        );
+        if !on_card || report || batched.is_some() {
+            if nbra > 0 {
+                end = turn_read!(on.download(end, &part(&ys, 0, nbra * rows))?)?;
+                end.copy_within(..nbra * rows, sh * rows);
+            }
+            end = turn_read!(on.download(end, &part(&y, 0, sh * rows))?)?;
+            // Δ in its place in the end, read there by the report,
+            // `batched` and the multipliers' upload.
+            deltas(
+                (inputs.e_core, inputs.e_virt),
+                class,
+                (b0, b1),
+                &mut end[delta_at..delta_at + count],
+            );
+        }
         let (yh, rest) = end.split_at_mut(sh * rows);
         let ysh = &rest[..nbra * rows];
         let delta_h = &rest[delta_at - sh * rows..][..count];
-        finish(
-            counts,
-            inputs,
-            class,
-            (b0, b1),
-            yh,
-            &solved.lambda,
-            &mut energy,
-            None,
-            &mut poles,
-        );
+        if !on_card {
+            finish(
+                counts,
+                inputs,
+                class,
+                (b0, b1),
+                yh,
+                &solved.lambda,
+                &mut energy,
+                None,
+                &mut poles,
+            );
+        }
         // The batch's rows in the whole extent's, share by share.
         let first = tuples(class, counts, b0) * m;
         let whole = |s: usize| s * rows_all + first..s * rows_all + first + rows;
@@ -2088,7 +2153,25 @@ where
         if let Some(to) = batched.as_deref_mut() {
             to.read(ts.clone(), yh, ysh, delta_h);
         }
-        if fixed.is_none() {
+        if fixed.is_none() && on_card {
+            // The terms written where the seeds' gemms read them, their
+            // sums onto the walk's running totals.
+            let mut dots = part_mut(&mut work, 0, srsi::dots_len(count, nbra));
+            let read = (part(&y, 0, sh * rows), part(&ys, 0, nbra * rows));
+            srsi::terms(
+                gpu,
+                (nc, nv),
+                (b0, b1),
+                nbra,
+                (&read.0, &read.1),
+                &lambda_d,
+                (&ec_d, &ev_d),
+                (&mut a_terms, &mut y_terms),
+                (&mut ws, &mut delta),
+                &mut dots,
+                &mut sums,
+            )?;
+        } else if fixed.is_none() {
             let (yh, rest) = end.split_at_mut(sh * rows);
             let (ysh, rest) = rest.split_at_mut(nbra * rows);
             let (g_h, rest) = rest.split_at_mut(rows);
@@ -2111,7 +2194,14 @@ where
                 core_bar: &mut core_terms,
                 virt_bar: &mut virt_terms,
             }
-            .walk(counts, inputs, class, (b0, b1), yh, &solved.lambda);
+            .walk(
+                counts,
+                (inputs.e_core, inputs.e_virt),
+                class,
+                (b0, b1),
+                yh,
+                &solved.lambda,
+            );
             for (dst, from) in [
                 (&mut a_terms, read),
                 (&mut y_terms, y_at),
@@ -2333,6 +2423,17 @@ where
             }
         }
         b0 = b1;
+    }
+    if on_card && fixed.is_none() {
+        // The walk's sums down once: the ket's then each bra's core and
+        // virtual bars' terms, then each bra's coupling.
+        let (core_at, virt_at) = (terms * nc, terms * (nc + nv));
+        let half = srsi::sums_len((nc, nv), nbra) / 2;
+        walk.read(&part(&sums, 0, half), |x| {
+            core_terms.copy_from_slice(&x[..core_at]);
+            virt_terms.copy_from_slice(&x[core_at..virt_at]);
+            shared_couplings.copy_from_slice(&x[virt_at..half]);
+        })?;
     }
     if fixed.is_none() {
         for s in 0..k {
@@ -2687,15 +2788,14 @@ fn dyall_back(
     Ok(())
 }
 
-/// Δ of each tuple of the batch `[b0, b1)` into `into`, in
-/// [`super::pc`]'s order, as [`Multipliers::walk`] reads it.
-fn deltas(inputs: &EnergyInputs<'_>, class: Class, (b0, b1): (usize, usize), into: &mut [f64]) {
+/// Δ of each tuple of the batch `[b0, b1)` over the orbital energies
+/// `(e_core, e_virt)` into `into`, in [`super::pc`]'s order.
+fn deltas((ec, ev): (&[f64], &[f64]), class: Class, (b0, b1): (usize, usize), into: &mut [f64]) {
     fn fill(into: &mut [f64], values: impl Iterator<Item = f64>) {
         for (to, v) in into.iter_mut().zip(values) {
             *to = v;
         }
     }
-    let (ec, ev) = (inputs.e_core, inputs.e_virt);
     let (rv, rc) = (
         &ev[b0.min(ev.len())..b1.min(ev.len())],
         &ec[b0.min(ec.len())..b1.min(ec.len())],
@@ -4005,14 +4105,13 @@ impl Terms<'_> {
     fn walk(
         &mut self,
         counts: &Counts,
-        inputs: &EnergyInputs<'_>,
+        (ec, ev): (&[f64], &[f64]),
         class: Class,
         (b0, b1): (usize, usize),
         y: &[f64],
         lambda: &[f64],
     ) {
         let (nc, nv, m) = (counts.core, counts.virt, lambda.len());
-        let (ec, ev) = (inputs.e_core, inputs.e_virt);
         let rows = self.g.len();
         // A tuple's modes a loop each: the ket's own terms, then each
         // bra's, each sum over its modes in their order.
@@ -4218,8 +4317,21 @@ fn uniform_adjoint_plan(
             &out,
         )?);
     }
-    // y and ȳ, every root's; a, w and (Δ − E_N) a, every ket's.
-    let walk = 2 * (slabs_len + copy) + 2 * roots * sh * rows + 3 * roots * rows + contract;
+    // y and ȳ, every root's; a, w and (Δ − E_N) a, every ket's; and
+    // Srsi's every ket's λ and the orbital energies, held for its poles on
+    // the device, their kernel's scratch in the contractions'.
+    let (on_card, kernels) = match class {
+        Class::Srsi => (
+            roots * big + counts.core + counts.virt,
+            srsi::FINISH_PARTIALS + roots * srsi::FINISH_FIELDS,
+        ),
+        _ => (0, 0),
+    };
+    let walk = 2 * (slabs_len + copy)
+        + 2 * roots * sh * rows
+        + 3 * roots * rows
+        + contract.max(kernels)
+        + on_card;
     let span = (2 * big * big).max(4 * big * big + big + lwork);
     let back = 2 * made
         + 3 * d * d
@@ -4718,6 +4830,21 @@ where
             .sum()
     };
     let block_si = |b0: usize, nb: usize| Block::of(&[n, nc], &[0, b0], &[n, nb]);
+    // Srsi's ket poles on the device (`fb_ci::srsi::finish`): every ket's
+    // λ and the orbital energies at the region's tail.
+    let on_card = class == Class::Srsi;
+    let held_len = if on_card { roots * m + nc + nv } else { 0 };
+    let cut = region.len() - held_len;
+    let (mut walk_region, mut held_srsi) = split_at_mut(&mut region, cut);
+    let (mut lambdas_d, mut rest) =
+        split_at_mut(&mut held_srsi, if on_card { roots * m } else { 0 });
+    let (mut ec_d, mut ev_d) = split_at_mut(&mut rest, if on_card { nc } else { 0 });
+    if on_card {
+        walk.put(&mut lambdas_d, lambdas.iter().flatten().copied())?;
+        walk.put(&mut ec_d, first.e_core.iter().copied())?;
+        walk.put(&mut ev_d, first.e_virt.iter().copied())?;
+    }
+    let (ec_d, ev_d) = (part(&ec_d, 0, ec_d.len()), part(&ev_d, 0, ev_d.len()));
     let mut b0 = 0;
     while b0 < extent {
         let b1 = (b0 + step).min(extent);
@@ -4727,7 +4854,7 @@ where
         let out = y_dims(class, counts, nb, m);
         let (h1e_dims, copy) = h1e_v_dims(class, counts, nb);
         let dense = Block::whole(&[n, nb]);
-        let (mut y, mut rest) = split_at_mut(&mut region, roots * sh * rows);
+        let (mut y, mut rest) = split_at_mut(&mut walk_region, roots * sh * rows);
         let (mut y_bar, mut rest) = split_at_mut(&mut rest, roots * sh * rows);
         let (mut a_rows, mut rest) = split_at_mut(&mut rest, roots * rows);
         let (mut w_rows, mut rest) = split_at_mut(&mut rest, roots * rows);
@@ -4777,24 +4904,50 @@ where
         // and the multipliers after it in the host end, each up in turn.
         let all = roots * sh * rows;
         let mut end = crate::home(walk.host, "nevpt2 PC's");
+        if on_card {
+            // Every ket's poles: its fields a row each, down at once.
+            let (mut partials, mut fields) = split_at_mut(&mut work, srsi::FINISH_PARTIALS);
+            for (ket, of) in poles.iter().enumerate() {
+                let own = part(&y, ket * sh * rows, sh * rows);
+                let at = ket * srsi::FINISH_FIELDS;
+                srsi::finish(
+                    gpu,
+                    (nc, nv),
+                    (b0, b1),
+                    &own,
+                    &part(&lambdas_d, ket * m, m),
+                    (&ec_d, &ev_d),
+                    of.dead(),
+                    &mut partials,
+                    &mut part_mut(&mut fields, at, srsi::FINISH_FIELDS),
+                )?;
+            }
+            let fields = part(&fields, 0, roots * srsi::FINISH_FIELDS);
+            end = turn_read!(on.download(end, &fields)?)?;
+            for (f, of) in end.chunks(srsi::FINISH_FIELDS).zip(poles.iter_mut()) {
+                of.merge((f[3], f[4]), (f[5], f[6]), f[7]);
+            }
+        }
         end = turn_read!(on.download(end, &part(&y, 0, all))?)?;
         {
             let (yh, rest) = end.split_at_mut(all);
             for ket in 0..roots {
                 let own = &yh[ket * sh * rows..(ket + 1) * sh * rows];
                 let mut skip = 0.0;
-                finish_over(
-                    counts,
-                    energies,
-                    class,
-                    (b0, b1),
-                    own,
-                    &lambdas[ket],
-                    &mut skip,
-                    None,
-                    None,
-                    &mut poles[ket],
-                );
+                if !on_card {
+                    finish_over(
+                        counts,
+                        energies,
+                        class,
+                        (b0, b1),
+                        own,
+                        &lambdas[ket],
+                        &mut skip,
+                        None,
+                        None,
+                        &mut poles[ket],
+                    );
+                }
                 for bra in 0..roots {
                     let of = &yh[bra * sh * rows..bra * sh * rows + rows];
                     finish_over(
@@ -5328,3 +5481,6 @@ where
     };
     Ok((out, report))
 }
+
+#[cfg(test)]
+mod tests;

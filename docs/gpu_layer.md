@@ -102,7 +102,7 @@ module's names as definitions: the first returns the `FB_<MODULE>_ABI_VERSION` i
 header defines, bumped by hand with any change to a declaration the header
 reaches (`FB_CORE_ABI_VERSION` is 1, `FB_RECIPES_ABI_VERSION` is 20,
 `FB_INTEGRALS_ABI_VERSION` is 37, `FB_LOCALIZATION_ABI_VERSION` is 1,
-`FB_MP2_ABI_VERSION` is 3, `FB_CI_ABI_VERSION` is 21 and
+`FB_MP2_ABI_VERSION` is 3, `FB_CI_ABI_VERSION` is 22 and
 `FB_CC_ABI_VERSION` is 3; what each bump changed is git's; `fb-doc-check`'s
 `doc_lists.rs` holds these numbers to the headers). The bump is held:
 `devtools/rust-bindings.py` records in each module's bindings, beside the
