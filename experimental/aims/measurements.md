@@ -872,6 +872,25 @@ classical energy moves by 1.7e-14 against a bar of 1.7e-8 (velocity Verlet is ex
 on a straight surface), and the lower population is 1 as the grid's is, whose upper
 one, the packet's tail still on the near side of x = 0, is 4.8e-20.
 
+## Where a refusal looks, and why 33 fails (`converge --tested`, `--track`, #6843)
+
+**Fixed before any row was run** (2026-12-24). The cuts, lattices of 1, 3, 5, 9,
+15 and 33 initial TBFs, mode `Crude`, everything but what a row names as in "Does
+the basis converge to the grid?": dt = 1, t = 900, the cut 1e-6, 60 TBFs at most.
+A departure is the engine's lower population less the grid's from the same start
+at the same step.
+
+- **A test is better** than the spawn's, under one refusal rule, if it lowers the
+  largest departure over the six lattices on both cuts. A refused row has no
+  departure, and a test with one that the spawn's test runs is not better. A row
+  over the norm's bar is printed as FAIL and counts.
+- **The failure at 33** (own state, tested at the spawn), cut by cut, is the
+  step's if dt/4 brings the departure within 0.03; the outer TBFs' if dropping
+  them at the start does; the projection's otherwise. If both do, both are named.
+- **The outer TBFs** are the members that hold less than 1e-3 of the packet each,
+  `|⟨χ_i|ψ_0⟩|² < 1e-3`. Their amplitudes cannot say: the packet is itself a
+  member, and starts with all of it. On this lattice they are the 12 farthest.
+
 ## Mode `Crude` on the cone (`cone --crude`)
 
 `cargo run --release --locked --bin cone -- --crude [--offset 0|1|3]`: 50
