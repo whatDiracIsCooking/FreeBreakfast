@@ -611,7 +611,7 @@ fn run(p: &Point, lines: Lines, ask: Ask) -> Vec<f64> {
 
 /// One plan at `p` over `lines` for `ask`, run.
 fn plan(p: &Point, lines: Lines, ask: Ask) -> Plan<Run<ProbeOutput, Job>> {
-    let mut w = point::water();
+    let mut w = p.case.water();
     w.c.clone_from(&p.water.c);
     let job = Job {
         contraction: p.contraction,
@@ -622,7 +622,7 @@ fn plan(p: &Point, lines: Lines, ask: Ask) -> Plan<Run<ProbeOutput, Job>> {
         lines,
         ask,
     };
-    water::run_on(w, point::BASES, Probe, job)
+    water::run_on(w, p.case.bases, Probe, job)
 }
 
 /// N‴(t_a, t_b, t_c) at `p` along the unit coordinate directions `dirs`,

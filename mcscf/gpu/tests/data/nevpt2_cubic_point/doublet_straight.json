@@ -1,0 +1,66 @@
+{
+  "guard": {
+    "e_corr_pc": [
+      -0.01762584658329162
+    ],
+    "e_corr_sc": [
+      -0.017281666097988063
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/doublet_point.json": "9287fcbc5aabfcfa4a6cd6adc49e0b0c2deb678bf99c294df635c8e0c4c4b82c",
+    "tests/data/nevpt2_cubic_point/doublet_straight_pc.npy": "d0f0c54613e130721a48b8f079f9da96b4bd5facf54d65ad1f4b6f0876648763",
+    "tests/data/nevpt2_cubic_point/doublet_straight_sc.npy": "a317912e35b2637b184ac7cdfb241389cb32fb69ab3611600fffd3278b1ce9f3"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_doublet_straight_device::writes_the_difference_references --test-threads=1",
+    "revision": "8b39bfe0d31e-dirty"
+  },
+  "record": {
+    "columns": [
+      "value",
+      "error",
+      "ratio",
+      "d_h",
+      "d_2h",
+      "d_4h"
+    ],
+    "files": [
+      "doublet_straight_sc.npy",
+      "doublet_straight_pc.npy"
+    ],
+    "h": {
+      "pc": 0.00006103515625,
+      "sc": 0.0000152587890625
+    },
+    "rungs": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "seeds": [
+      52270,
+      52271,
+      52272
+    ],
+    "sigma_e": 2e-15,
+    "triples": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        2
+      ]
+    ]
+  }
+}
