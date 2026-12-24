@@ -16,7 +16,9 @@ Hessian (`fb-dlpno-mp2-hessian`, "The Hessian" below), in progress
 over the same machinery (`fb-dlpno-ccsd`, "What CCSD adds" below), complete and closed out (#5744):
 zero thresholds equal canonical DF-CCSD, the defaults recover 99.88% of it on
 butane and 99.85% on octane, and its README has the threshold sweeps, the
-alkane scaling, the port plan and what a (T) needs. Later methods are meant to
+alkane scaling, the port plan and what a (T) needs. `ccsdt/` is the
+closed-shell DLPNO-CCSDT energy over both (`fb-dlpno-ccsdt`, "What CCSDT adds"
+below), in progress (milestone 125). Later methods are meant to
 take the shared machinery unchanged; this file is that machinery, in this
 tree's words, digested from the papers below. The papers are not in the
 repository.
@@ -38,6 +40,13 @@ repository.
   the PAO domains and the PNOs built in them.
 - C. Riplinger, B. Sandhoefer, A. Hansen, F. Neese, J. Chem. Phys. 139,
   134101 (2013): DLPNO-CCSD(T), the triples natural orbitals (TNOs).
+- A. Jiang, Z. L. Glick, D. Poole, J. M. Turney, C. D. Sherrill,
+  H. F. Schaefer, J. Chem. Phys. 161, 082502 (2024): DLPNO-CCSD(T) with the
+  TNO machinery `ccsdt/` extends.
+- A. Jiang, H. F. Schaefer, J. M. Turney, "Linear-Scaling Local Natural
+  Orbital-Based Full Triples Treatment in Coupled-Cluster Theory", J. Chem.
+  Theory Comput. (2025), PMC11912218: DLPNO-CCSDT, the source of
+  `ccsdt/`'s threshold defaults.
 - F. Neese, A. Hansen, D. G. Liakos, J. Chem. Phys. 131, 064103 (2009):
   LPNO-CCSD, the pair natural orbitals of a pair's semicanonical
   amplitudes.
@@ -189,6 +198,48 @@ equations, its README the results.
 | crude domains | the crude pass's `t_cut_do`, `t_cut_mkn`, × the fine ones | `crude_do_scale`, `crude_mkn_scale` | 2, 100 |
 
 At `CcsdThresholds::zero()` the energy is canonical DF-CCSD over the same
+fitting set.
+
+## What CCSDT adds
+
+`ccsdt/` (milestone 125, `fb-dlpno-ccsdt`) is the closed-shell
+DLPNO-CCSDT energy over `ccsd/`: T1, T2 and T3 relaxed together, every term
+of the triples residual kept.
+
+- **The triples.** ijk, i ≤ j ≤ k and not all equal, is listed when its three
+  pairs are kept and at least one is strong.
+- **A triple's domain** is the union of its three LMOs' PAO domains at
+  `t_cut_do_triples`, and of their fitting domains at `t_cut_mkn_triples`,
+  whole atoms. The integrals transformed for the pairs cover it.
+- **The TNOs** are the natural orbitals of `(D^ij + D^jk + D^ik) / 3`, the
+  three pair densities of the converged doubles carried into the triple's
+  domain, cut by occupation and recanonicalized.
+- **The (T0) energy has three uses** and is never the answer. In the loosest
+  TNOs it screens the triples: one below `t_cut_triples` is dropped and its
+  energy kept (`ΔE_screened`). In the tightest it sorts the rest: the
+  largest that cover `strong_fraction` of it are strong, and are iterated in
+  more TNOs than the weak ones. Its change between the tightest and the
+  iterated TNOs is the correction for the truncation, `ΔE_TNO`.
+- **Which space holds what.** T1 and T2 stay where `ccsd/` has them. T3 of
+  ijk, and every integral of its residual, are in the triple's TNOs; the
+  other amplitudes, another triple's T3 among them, are carried there by
+  overlaps. Only the T3 · T2 intermediates, which sum over triples of their
+  own, need a space that belongs to no one triple.
+- **The feedback.** Each triple adds to its LMOs' singles residuals and to the
+  strong pairs' doubles residuals, formed in its TNOs and carried out. A
+  weak pair's doubles stay fixed.
+
+| Step | Rule | Threshold | Default |
+|---|---|---|---|
+| triple's PAO domain | an LMO's atoms by `DOI(i, μ̃)` | `t_cut_do_triples` | 1e-2 |
+| triple's fitting domain | an LMO's atoms by population | `t_cut_mkn_triples` | 1e-2 |
+| screening TNOs | occupation at least the cutoff | `t_cut_tno_pre` | 1e-7 |
+| screening | below the cutoff a triple is dropped at its screening energy | `t_cut_triples` | 1e-7 Eh |
+| accurate TNOs | occupation at least the cutoff | `t_cut_tno` | 1e-9 |
+| strong triples | the largest (T0) energies that cover this share | `strong_fraction` | 0.9 |
+| iterated TNOs | cutoff × `t_cut_tno`, strong and weak | `tno_strong_scale`, `tno_weak_scale` | 10, 100 |
+
+At `CcsdtThresholds::zero()` the energy is canonical DF-CCSDT over the same
 fitting set.
 
 ## The gradient
