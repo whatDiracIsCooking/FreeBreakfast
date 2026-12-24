@@ -99,6 +99,21 @@
 //! full `F`. [`embedding_hessian`] is [`Embedding`]'s, with no kernel;
 //! [`quadratic`] in an `M` that does not move has zeros and the kernel
 //! `δD -> λ M δD M`.
+//!
+//! [`crate::uhf_hessian::uhf_hessian`] takes a [`UhfHessianHook`], of the
+//! same kind as the SCF's [`UhfHook`]: `Total`, the [`HessianHook`] above at
+//! `D_α + D_β`, its `∂V/∂R_x` and its kernel's `k[δD_α + δD_β]` both spins';
+//! or `Spin`, a [`SpinHessianHook`], the same three parts over the two spin
+//! densities:
+//!
+//! - [`SpinHessianTerm::second`], `∂²E_term/∂R∂R'` with **both `D_α` and
+//!   `D_β` held fixed**, the derivative of the [`SpinGradientHook`]'s number;
+//! - [`SpinHessianTerm::potentials`], `∂V_σ/∂R_x` for each spin, `V_σ`'s
+//!   derivative at both densities held fixed, added to that spin's Fock
+//!   matrix's derivative alone;
+//! - [`SpinHessianHook::kernel`], [`crate::ucphf`]'s [`SpinKernel`] ("The
+//!   spin kernel"): `(δD_α, δD_β) -> (δF_α, δF_β)`, each
+//!   `Σ_τ (∂V_σ/∂D_τ) δD_τ`, the opposite spin's part included.
 
 use contracts::debug_requires;
 use faer::MatRef;
@@ -112,6 +127,7 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 
 use crate::cphf::Kernel;
 use crate::linalg::unpack_lower;
+use crate::ucphf::SpinKernel;
 
 /// A caller's term: from the turn's `D`, its Fock contribution `V[D]`
 /// (`nao × nao`, symmetric) and its energy `E_term[D]`, nuclear part
@@ -173,6 +189,39 @@ pub struct HessianHook<'a> {
     /// The term's linear response at that `D`, `None` for a `V` that does
     /// not depend on it.
     pub kernel: Option<&'a mut Kernel<'a>>,
+}
+
+/// A [`SpinHook`]'s parts of the Hessian at the converged `D_α` and `D_β`,
+/// both held fixed; the module's documentation ("The Hessian's terms") is
+/// the contract.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpinHessianTerm {
+    /// `∂²E_term/∂R∂R'`, laid out as [`HessianTerm::second`].
+    pub second: Vec<f64>,
+    /// `∂V_σ/∂R_x` of each spin, α first, each laid out as
+    /// [`HessianTerm::potentials`].
+    pub potentials: [Vec<Vec<f64>>; 2],
+}
+
+/// A [`SpinHook`]'s term in the Hessian: its parts at fixed densities and its
+/// response; the module's documentation ("The Hessian's terms") is the
+/// contract.
+pub struct SpinHessianHook<'a> {
+    /// Called once, with the converged `D_α` and `D_β`, in that order.
+    pub term: &'a mut (dyn FnMut(&[f64], &[f64]) -> SpinHessianTerm + 'a),
+    /// The term's linear response at those densities, `None` for a `V_σ` that
+    /// depends on neither.
+    pub kernel: Option<&'a mut SpinKernel<'a>>,
+}
+
+/// The term an unrestricted Hessian takes, of the kind of the SCF's
+/// [`UhfHook`]; the module's documentation ("The Hessian's terms") is the
+/// contract.
+pub enum UhfHessianHook<'a> {
+    /// A term of the total density `D_α + D_β`.
+    Total(HessianHook<'a>),
+    /// A term of the two spin densities.
+    Spin(SpinHessianHook<'a>),
 }
 
 /// A density-independent term as a hook: `V` is `matrix` (column-major

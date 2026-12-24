@@ -34,10 +34,15 @@
 //!
 //! A closed shell's `D_σ = D / 2` gives [`crate::rhf_hessian`]'s matrix back.
 //!
-//! **No hook** is taken here. A [`Uhf`] does not record that it ran with one
-//! ([`crate::hook::UhfHook`]), or on another `core` than
-//! [`crate::rhf::core_hamiltonian`]'s: the Hessian of such an SCF lacks the
-//! term's part and its response with no sign of it.
+//! **A caller's term** of the SCF is a [`UhfHessianHook`] ([`crate::hook`],
+//! "The Hessian's terms"), of the total density or of the two spin densities
+//! as the [`crate::hook::UhfHook`] was. Its second derivative at fixed
+//! densities joins the first line of `E_RQ`, its `∂V_σ/∂R` joins `F_σ^R`, and
+//! its kernel `k_σ` joins `G_σ` wherever `G` meets a change of the densities:
+//! in `H`, in `G[∂D_α,oo, ∂D_β,oo]` and in `∂F_σ`. A [`Uhf`] does not record
+//! that it ran with a hook, or on another `core` than
+//! [`crate::rhf::core_hamiltonian`]'s: the Hessian without the term is wrong
+//! with no sign of it.
 //!
 //! **A degenerate open shell**, the hydroxyl radical's hole about its bond,
 //! has a zero eigenvalue in `H` ([`crate::ucphf`], "A degenerate open
@@ -53,6 +58,7 @@ use fb_core::eq;
 use fb_core::error_handling::Result;
 
 use crate::cphf;
+use crate::hook::{HessianHook, SpinHessianHook, SpinHessianTerm, UhfHessianHook};
 use crate::jk::{coulomb, exchange};
 use crate::jk_derivative::JkDerivative;
 use crate::rhf_gradient::sandwich;
@@ -60,14 +66,22 @@ use crate::rhf_hessian::{
     Channel, Equations, FirstDerivatives, NuclearHessian, Solved, add, one_electron_hessian,
 };
 use crate::two_electron_hessian;
-use crate::ucphf::solve_right_hand_sides;
+use crate::ucphf::{SpinKernel, solve_right_hand_sides};
 use crate::uhf::{Spin, Uhf};
 
 /// The nuclear Hessian of `scf`, [`crate::uhf::uhf`]'s of `molecule` in
-/// `basis` and `aux` over [`crate::rhf::core_hamiltonian`] with no hook, at
-/// the exchange fraction `scf` converged with, the response solved to
-/// `options`. Its error is first order in the SCF's and in the response's
-/// residual.
+/// `basis` and `aux`, at the exchange fraction `scf` converged with, the
+/// response solved to `options`. Its error is first order in the SCF's and in
+/// the response's residual.
+///
+/// `hook` is the term the SCF ran with beside
+/// [`crate::rhf::core_hamiltonian`], called once with the converged densities
+/// ([`crate::hook`]'s contract), `None` if nothing.
+///
+/// # Panics
+///
+/// If `hook`'s term is not `3N × 3N` with `3N` matrices `nao × nao` a spin, or
+/// its kernel returns another size than `nao × nao`.
 ///
 /// # Errors
 ///
@@ -82,8 +96,10 @@ pub fn uhf_hessian(
     basis: &BasisSet,
     aux: &BasisSet,
     scf: &Uhf,
+    hook: Option<UhfHessianHook<'_>>,
     options: &cphf::Options,
 ) -> Result<NuclearHessian> {
+    let n3 = 3 * molecule.natoms() as usize;
     let x = scf.exchange;
     let density = scf.density();
     let spins = [&scf.alpha, &scf.beta];
@@ -96,7 +112,35 @@ pub fn uhf_hessian(
     let two = two_electron_hessian::of_densities(basis, aux, &scf.fit, &density, &by_spin, 0.5 * x);
     let exchanged: &[&[f64]] = if x == 0.0 { &[] } else { &by_spin };
     let two_first = JkDerivative::of_densities(basis, aux, &scf.fit, &density, exchanged);
-    let first = FirstDerivatives::new(molecule, basis, two_first, x);
+    let mut first = FirstDerivatives::new(molecule, basis, two_first, x);
+    // A total density's kernel as a spin kernel: `k[δD_α + δD_β]` twice.
+    let mut of_total;
+    let (second, kernel) = match hook {
+        None => (None, None),
+        Some(UhfHessianHook::Total(HessianHook { term, kernel })) => {
+            let term = term(&density);
+            first.add_potentials([&term.potentials, &term.potentials]);
+            of_total = kernel.map(|kernel| {
+                move |da: &[f64], db: &[f64]| {
+                    let mut total = da.to_vec();
+                    add(&mut total, db);
+                    let response = kernel(&total);
+                    (response.clone(), response)
+                }
+            });
+            let kernel = of_total.as_mut().map(|k| k as &mut SpinKernel<'_>);
+            (Some(term.second), kernel)
+        }
+        Some(UhfHessianHook::Spin(SpinHessianHook { term, kernel })) => {
+            let SpinHessianTerm { second, potentials } =
+                term(&scf.alpha.density, &scf.beta.density);
+            first.add_potentials(potentials.each_ref().map(Vec::as_slice));
+            (Some(second), kernel)
+        }
+    };
+    if let Some(second) = &second {
+        assert_eq!(second.len(), n3 * n3, "the hook's term is 3N × 3N");
+    }
     let channels = spins.map(|spin: &Spin| Channel {
         c: &spin.c,
         orbital_energies: &spin.orbital_energies,
@@ -105,37 +149,52 @@ pub fn uhf_hessian(
         occupied: spin.occupied,
         occupation: 1.0,
     });
-    let mut equations = Unrestricted { scf, options };
+    let mut equations = Unrestricted {
+        scf,
+        kernel,
+        options,
+    };
     let (response, iterations) = first.response(&channels, &mut equations)?;
     let nuclear = nuclear_repulsion_hessian(molecule);
     let terms = [one_electron, nuclear, two.coulomb, two.exchange, response];
-    Ok(NuclearHessian::of_terms(terms, None, iterations))
+    Ok(NuclearHessian::of_terms(terms, second, iterations))
 }
 
 /// The two spins' [`Equations`], [`crate::ucphf`]'s.
-struct Unrestricted<'a> {
+struct Unrestricted<'a, 'k> {
     scf: &'a Uhf,
+    kernel: Option<&'a mut SpinKernel<'k>>,
     options: &'a cphf::Options,
 }
 
-impl Equations<2> for Unrestricted<'_> {
+impl Equations<2> for Unrestricted<'_, '_> {
     fn fock_response(&mut self, [da, db]: [&[f64]; 2]) -> [Vec<f64>; 2] {
         let (fit, x) = (&self.scf.fit, self.scf.exchange);
         let mut total = da.to_vec();
         add(&mut total, db);
         let j = coulomb(fit, &total);
-        if x == 0.0 {
-            return [j.clone(), j];
+        let mut f = if x == 0.0 {
+            [j.clone(), j]
+        } else {
+            [da, db].map(|d| {
+                let k = exchange(fit, d);
+                j.iter().zip(&k).map(|(j, k)| j - x * k).collect()
+            })
+        };
+        if let Some(kernel) = self.kernel.as_mut() {
+            let (ra, rb) = kernel(da, db);
+            for (f, r) in f.iter_mut().zip([ra, rb]) {
+                assert_eq!(r.len(), f.len(), "the kernel's matrices are nao × nao");
+                add(f, &r);
+            }
         }
-        [da, db].map(|d| {
-            let k = exchange(fit, d);
-            j.iter().zip(&k).map(|(j, k)| j - x * k).collect()
-        })
+        f
     }
 
     fn solve(&mut self, right: &[[Vec<f64>; 2]]) -> Result<Solved<2>> {
         let right: Vec<[&[f64]; 2]> = right.iter().map(|[a, b]| [&a[..], &b[..]]).collect();
-        let solved = solve_right_hand_sides(self.scf, &right, None, self.options)?;
+        let kernel = self.kernel.as_deref_mut();
+        let solved = solve_right_hand_sides(self.scf, &right, kernel, self.options)?;
         Ok((solved.densities, solved.iterations))
     }
 }

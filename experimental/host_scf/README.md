@@ -8,8 +8,8 @@ Hartree-Fock from the SAD stamps by DIIS, a Fock hook through which another
 prototype adds a density-dependent term without touching the SCF, the
 coupled-perturbed solver with the hook's kernel, the unrestricted
 Hartree-Fock through the same hook, the nuclear gradients of both with
-the hook's term, and their nuclear Hessians, the restricted one's with the
-hook's second derivatives and kernel. Plain Rust over the
+the hook's term, and their nuclear Hessians with the hook's second
+derivatives and kernel. Plain Rust over the
 rebuild's device-free crates (`fb-core`, `fb-basis`, `fb-io`,
 `fb-integrals-host`, `fb-stamps`), with faer for the dense linear algebra:
 no GPU, no kernel library, no CMake target. Every module is checked
@@ -106,8 +106,8 @@ against PySCF or a finite difference.
 | **`uhf_gradient`** | | | `tests/uhf_gradient.rs` |
 | `uhf_gradient(molecule, basis, aux, &scf, hook)` | a `Uhf` over `core_hamiltonian`, `Option<UhfGradientHook>` | `NuclearGradient` | as `rhf_gradient` |
 | **`uhf_hessian`** | | | `tests/uhf_hessian.rs` |
-| `uhf_hessian(molecule, basis, aux, &scf, &options)` | a `Uhf` over `core_hamiltonian` with no hook, `cphf::Options` | `Result<NuclearHessian>` | as `rhf_hessian` |
-| **`hook`** | | | `tests/hook.rs`, `tests/hook_gradient.rs`, `tests/hook_hessian.rs` |
+| `uhf_hessian(molecule, basis, aux, &scf, hook, &options)` | a `Uhf` over `core_hamiltonian`, `Option<UhfHessianHook>`, `cphf::Options` | `Result<NuclearHessian>` | as `rhf_hessian` |
+| **`hook`** | | | `tests/hook.rs`, `tests/hook_gradient.rs`, `tests/hook_hessian.rs`, `tests/uhf_hook_hessian.rs` |
 | `Hook<'a>` | `dyn FnMut(&[f64]) -> (Vec<f64>, f64)` | the callee's type ("The hook's contract") | — |
 | `SpinHook<'a>` | `dyn FnMut(&[f64], &[f64]) -> (Vec<f64>, Vec<f64>, f64)` | the callee's type of a term of `(D_α, D_β)` ("The hook's contract") | — |
 | `UhfHook<'a>` | `Total(&mut Hook)` or `Spin(&mut SpinHook)` | what `uhf` takes | — |
@@ -121,6 +121,9 @@ against PySCF or a finite difference.
 | `embedding_gradient(basis, molecule, charges, d)` | the charges, held fixed, and `D` | `Embedding`'s `∂E_term/∂R`, `3 natoms` | contract the basis is placed on the molecule, `D`'s size |
 | `HessianTerm` | — | `second` (`3N × 3N`), `potentials` (`3N` matrices `∂V/∂R_x`, `nao × nao`), at `D` held fixed | — |
 | `HessianHook<'a>` | `term` (`&mut dyn FnMut(&[f64]) -> HessianTerm`), `kernel` (`Option<&mut Kernel>`) | the callee's Hessian terms ("The hook's contract") | — |
+| `SpinHessianTerm` | — | `second` (`3N × 3N`), `potentials` (`[α, β]`, each `3N` matrices `∂V_σ/∂R_x`), at `D_α` and `D_β` held fixed | — |
+| `SpinHessianHook<'a>` | `term` (`&mut dyn FnMut(&[f64], &[f64]) -> SpinHessianTerm`), `kernel` (`Option<&mut SpinKernel>`) | a `SpinHook`'s Hessian terms | — |
+| `UhfHessianHook<'a>` | `Total(HessianHook)` or `Spin(SpinHessianHook)` | what `uhf_hessian` takes | — |
 | `embedding_hessian(basis, molecule, charges, d)` | as `embedding_gradient` | `Embedding`'s `HessianTerm` | contract as `embedding_gradient` |
 | `quadratic(m, n, λ)` | a symmetric `n × n` `M` | a hook, `V = λ M D M`, `E = λ/2 tr(D M D M)` | contract `m` is `n × n`; the closure panics at a `D` that is not |
 | `overlap_toy(s, n, λ)` | the overlap `S` | `quadratic` in `M = S` | as `quadratic` |
@@ -183,6 +186,9 @@ Its terms of the nuclear Hessian are a `HessianHook` passed to
 `rhf_hessian`: a closure called once with the converged `D`, which returns
 `∂²E_term/∂R∂R'` and the `3N` matrices `∂V/∂R_x`, both at that `D` held
 fixed, and the same `Kernel`, or `None` if `V` does not depend on `D`.
+`uhf_hessian` takes a `UhfHessianHook`: `Total`, the same at `D_α + D_β`, or
+`Spin`, a `SpinHessianHook`, whose closure of `(D_α, D_β)` returns the
+matrices `∂V_σ/∂R_x` for each spin and whose kernel is a `SpinKernel`.
 
 ### The open shell and the gradients: checks, errors and times
 
@@ -1181,6 +1187,23 @@ The term's own second derivative is 0.07 to 0.27 at its largest. The last
 row's term has no nuclear derivative: with its kernel left out the matrix is
 off by 3.6e-3, which the test asserts is over the bar.
 
+**The open shell's** (#6282). `uhf_hessian` takes a `UhfHessianHook`, of the
+kind of the SCF's `UhfHook`. `Total` is a `HessianHook` at `D_α + D_β`, its
+potentials and its kernel's matrix both spins'. `Spin` is a
+`SpinHessianHook { term, kernel }`: `term`, called once with the converged
+`(D_α, D_β)`, returns `∂²E_term/∂R∂R'` and each spin's `∂V_σ/∂R_x`, both
+densities held fixed, and `kernel` is `ucphf`'s `SpinKernel`.
+
+`tests/uhf_hook_hessian.rs`, SCFs at 1e-10, hartree/bohr²:
+
+| Check | Bar |
+|-------|-----|
+| triplet methylene in charges seen by the α electrons alone (no kernel), vs the five-point difference of `uhf_gradient` with that term | 1e-6 |
+| the same, `λ/2 tr(m M m M)` of `m = D_α − D_β` in a fixed `M` (a kernel, no nuclear derivative); without the kernel it is off by more | 1e-6 |
+| the asymmetry of both | 1e-7 |
+| methylene, a `Total` term (the charges' field and `quadratic`) vs the same term as a `Spin` one | bitwise |
+| water as a singlet, that `Total` term vs `rhf_hessian` with its `HessianHook` | 1e-7 |
+
 ### `cphf`
 
 The closed-shell coupled-perturbed equations of a converged `Scf`. A
@@ -1318,7 +1341,7 @@ the vacuum check holds. With the hole pinned all nine elements are held.
 
 ### `uhf_hessian`
 
-`uhf_hessian(molecule, basis, aux, &scf, &options) -> Result<NuclearHessian>`:
+`uhf_hessian(molecule, basis, aux, &scf, hook, &options) -> Result<NuclearHessian>`:
 `rhf_hessian`'s assembly over the two spins of a converged `Uhf`, at its own
 exchange fraction `x`. The one-electron terms are at the total `D` and
 `W = Σ_σ D_σ F_σ D_σ`, the Coulomb energy's second derivative at `D` and the
@@ -1326,8 +1349,9 @@ exchange's at each `D_σ` with a factor of `x/2`. The response is
 `ucphf::solve_right_hand_sides` over the `3N` coordinates, each spin's
 right-hand side from `F_σ^x = h^x + ∂J[D] − x ∂K[D_σ]` and its occupied block
 `−½ S^x_oo`. The first derivatives and the response part are `rhf_hessian`'s
-own code, over one channel there and two here. No hook is taken: the Hessian
-of an SCF that ran with one lacks the term, and nothing detects it.
+own code, over one channel there and two here. The SCF's hook passes its
+terms as a `UhfHessianHook` (`### hook`, "The open shell's"); one left out is
+a wrong Hessian that nothing detects.
 
 **The checks** (`tests/uhf_hessian.rs`, the SCFs to 1e-10, the difference
 `tests/rhf_hessian.rs`' of `uhf_gradient`; PySCF's is `df.hessian.uhf` with
