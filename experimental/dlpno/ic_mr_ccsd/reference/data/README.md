@@ -76,6 +76,19 @@ OMP_NUM_THREADS=2 uv run --group tools --python 3.13 python experimental/dlpno/i
 
 `butadiene` is the slowest, a few minutes.
 
+**The scaling run's molecules** (#6330), `CHAINS` in the generator, are not
+here: 1.9 MB of orbitals for one run of `src/bin/mr_scaling.rs`, whose first
+lines say how to make them. They are the same files of the all-trans
+1-alkenes in cc-pVDZ, CAS(2,2), and of the n-alkanes with as many carbons,
+which are mp2's geometries and DF-RHF.
+
+| Case | (frozen, core, active, virtual) | `E_ref`, hartree | Natural occupations | Least curvature |
+|---|---|---|---|---|
+| `alkene_c4` | (4, 11, 2, 79) | −156.1403686492 | 1.912 0.088 | 0.040 |
+| `alkene_c6` | (6, 17, 2, 119) | −234.2130501515 | 1.912 0.088 | 0.040 |
+| `alkene_c8` | (8, 23, 2, 159) | −312.2855070805 | 1.912 0.088 | 0.040 |
+| `alkene_c12` | (12, 35, 2, 239) | −468.4303551226 | 1.912 0.088 | 0.040 |
+
 ## `curves/` — `reference/references.py --curves`, `reference/dense.py --curves` (#6329)
 
 The points of `../../src/bin/mr_curve.rs`, in the files of the section above,

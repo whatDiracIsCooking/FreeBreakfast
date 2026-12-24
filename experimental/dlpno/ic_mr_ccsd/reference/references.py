@@ -38,6 +38,9 @@ follows one solution; without one it starts from the DF-RHF's.
 its spaces are asserted to be that one's to `FOLLOWED`; a point that is a case
 of `CASES` too has its energy.
 
+`CHAINS`, the molecules of `src/bin/mr_scaling.rs` (#6330), are 1.9 MB of
+orbitals and not committed: they are made by name, with `--out`.
+
 From the worktree root, every case or the named ones, into `data/` or, for
 references too large to commit, into another directory:
 
@@ -70,7 +73,7 @@ from casscf_gradient_reference import (  # noqa: E402
     fitted_scf,
     spin_roots,
 )
-from molecules import CH, FROZEN_ELEMENTS, fix_signs  # noqa: E402
+from molecules import CH, FROZEN_ELEMENTS, alkane, fix_signs  # noqa: E402
 from scf_reference import WATER  # noqa: E402
 
 SCF_TOL, SCF_TOL_GRAD = 1e-12, 1e-9
@@ -182,6 +185,15 @@ CASES = {
     ),
     "ethylene": case(ethylene(0.0), "6-31g", (2, 2)),
 }
+# The lengths of the scaling run, each 1-alkene and the alkane beside it.
+CHAINS = {}
+for n_carbon in (4, 6, 8, 12):
+    CHAINS[f"alkene_c{n_carbon}"] = case(alkene(n_carbon), "cc-pVDZ", (2, 2))
+    CHAINS[f"alkane_c{n_carbon}"] = case(
+        [(s, r / common.ANGSTROM_PER_BOHR) for s, r in alkane(n_carbon)],
+        "cc-pVDZ",
+        (0, 0),
+    )
 # The points of `experimental/ic_mr_ccsd`'s h2o_stretch two cases are.
 WATER_POINTS = {"h2o_sym": 1.02, "h2o_str": 1.9}
 
@@ -218,7 +230,7 @@ SAME = {"ethylene_twist_90": "ethylene_90", "butene_stretch_100": "butene"}
 
 
 def row(name: str) -> dict:
-    return CASES.get(name) or POINTS[name]
+    return (CASES | POINTS | CHAINS)[name]
 
 
 def table(names: list[str]) -> dict:
@@ -469,7 +481,7 @@ def write_all(names: list[str], data: pathlib.Path) -> None:
     """`names` into `data`; its table keeps the cases already there."""
     path = data / "molecules.json"
     there = json.loads(path.read_text())["order"] if path.exists() else []
-    tabled = [name for name in (*CASES, *POINTS) if name in {*there, *names}]
+    tabled = [name for name in (*CASES, *POINTS, *CHAINS) if name in {*there, *names}]
     common.write_json("molecules.json", table(tabled), data)
     for name in names:
         print(generate(name, data), flush=True)
@@ -525,8 +537,10 @@ def main() -> int:
     args = parser.parse_args()
     rows, home = (POINTS, DATA / "curves") if args.curves else (CASES, DATA)
     names = args.names or list(rows)
+    if args.out and args.out.resolve() != home and not args.check:
+        rows = rows | CHAINS
     if unknown := set(names) - set(rows):
-        parser.error(f"not in the table: {sorted(unknown)}")
+        parser.error(f"not in the table: {sorted(unknown)} (CHAINS need --out)")
     if args.check:
         return check(names, list(rows), home)
     write_all(names, (args.out or home).resolve())

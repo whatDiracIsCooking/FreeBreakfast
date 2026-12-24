@@ -118,11 +118,15 @@ active space too. The normal-ordered `Sir` does not see it, as shown above.
 
 ## Memory and time
 
-The program is chosen in `Active::new` alone. It is the whole one while its fixed
+The program is chosen in `residual::program` alone. It is the whole one while its fixed
 nodes, the integrals of four virtual labels among them, are at most `WHOLE`,
 1 GB; a run holds about 4.5 times those (`notes/execute.md`: 2.9 GB for
-0.64 GB). A larger region takes `Program::capped` at `CAP`, 8 GB. Both read the
-region's B. The second test runs its complete side under the cap.
+0.64 GB). A larger region takes `Program::capped`, in the bytes `Room` says
+it needs under `CAP`, 8 GB. Given more, a run fills
+them and is no faster: 1-hexene in cc-pVDZ, (11, 2, 119), six evaluations and one
+`point`, 4 threads of an idle 4-core cloud box, took 4.3 and 4.6 s an evaluation in the
+1.47 GB it needs, 4.7 in 3 GB, and 4.5 and 4.9 in the 4.1 GB it fills under 8.
+Both read the region's B. The second test runs its complete side under the cap.
 
 Seconds at the default thresholds, optimized test build, 4 threads of a shared
 4-core cloud box, load 2 when it began:

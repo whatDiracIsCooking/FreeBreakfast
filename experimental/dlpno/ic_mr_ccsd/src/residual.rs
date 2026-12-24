@@ -45,7 +45,8 @@ use crate::spaces::{Spaces, carried};
 /// that. A larger region is run under [`CAP`].
 pub const WHOLE: usize = 1_000_000_000;
 
-/// The bytes of a program that keeps none of those integrals.
+/// The most bytes of a program that keeps none of those integrals, which is
+/// given no more of them than it needs.
 pub const CAP: usize = 8_000_000_000;
 
 /// Every amplitude, or every residual, each in its own space.
@@ -379,8 +380,7 @@ impl Held {
 impl<'a> Active<'a> {
     /// The active part of `region`, which is `casscf`'s, for `keys`: a
     /// family, its LMOs, all in the region, as [`crate::first_order::Part`]
-    /// has them, and its orbitals. The program is the whole one if that keeps
-    /// at most `whole` bytes, and else one under [`CAP`].
+    /// has them, and its orbitals. The program is [`program`]'s.
     ///
     /// # Errors
     ///
@@ -442,10 +442,7 @@ impl<'a> Active<'a> {
             g: &integrals(region),
             gamma: &[],
         })?;
-        let mut program = Program::new(&plan.active, sizes, electrons);
-        if size_of::<f64>() * program.fixed_elements() > whole {
-            program = Program::capped(&plan.active, sizes, electrons, region.naux(), CAP)?;
-        }
+        let program = program(plan, sizes, electrons, region.naux(), whole)?;
         Ok(Active {
             region,
             sizes,
@@ -580,6 +577,29 @@ impl<'a> Active<'a> {
         let tf = matmul(t, (nc, nv), false, f, (nc, nv), true);
         matmul(&tf, (nc, nc), false, t, (nc, nv), false)
     }
+}
+
+/// The active part's program for a region of `sizes` with `naux` fitting
+/// functions and `electrons` active electrons: the whole one if that keeps at
+/// most `whole` bytes, and else one under [`CAP`].
+///
+/// # Errors
+///
+/// `CAP` does not suffice.
+pub fn program(
+    plan: &Plan,
+    sizes: Sizes,
+    electrons: usize,
+    naux: usize,
+    whole: usize,
+) -> Result<Program> {
+    let program = Program::new(&plan.active, sizes, electrons);
+    if size_of::<f64>() * program.fixed_elements() <= whole {
+        return Ok(program);
+    }
+    let under = |bytes| Program::capped(&plan.active, sizes, electrons, naux, bytes);
+    // In more than its need a run only holds what it is done with.
+    under(under(CAP)?.room().bytes)
 }
 
 /// `(pq|rs)` over the region, from its B: a program makes what it reads.
