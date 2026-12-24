@@ -88,9 +88,11 @@
 //! slots ([`streamed_scratch`]: one tile of the cap between them, never
 //! under one row): from B's pinned owner in one copy where its rows of Y
 //! are one aux row apart ([`BHost::Owned`]), else gathered into the
-//! pinned end first. The gemm then writes C's block of rows and columns at
-//! C's leading dimension, or adds the bars' share of them through the
-//! [`LambdaTarget`], at `beta = 1`.
+//! pinned end first; a run whose rows all lie in B's corners store on gpu0
+//! ([`super::adjoint::BPieces`]) is copied from it there instead. The gemm
+//! then writes C's block of rows and columns at C's leading dimension, or
+//! adds the bars' share of them through the [`LambdaTarget`], at
+//! `beta = 1`.
 //!
 //! - **The batch is over orbital rows, never aux rows.** A run of `x` is
 //!   one contiguous run of the `[x][y][Q]` layout.
@@ -368,6 +370,7 @@ struct Stage<'a, H> {
     held: [Option<(Mo, Range<usize>)>; 2],
     host: &'a mut Option<H>,
     cap: usize,
+    corners: Option<Part<'a, f64>>,
 }
 
 /// The doubles of each of a [`Streamed`]'s two device slots and of its
@@ -421,6 +424,7 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
                 held: [None, None],
                 host,
                 cap,
+                corners: None,
             }),
         }
     }
@@ -436,6 +440,16 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
             let mut stage = self.stage.borrow_mut();
             stage.cap = stage.cap.min(len);
         }
+        self
+    }
+
+    /// The source with B's corners store on gpu0 beside its host blocks
+    /// ([`super::adjoint::BPieces`]' first piece): a run whose rows all lie
+    /// in it is copied from it on gpu0, the same doubles the host route
+    /// uploads; any other takes the host route.
+    #[must_use]
+    pub(super) fn with_corners(self, corners: Option<Part<'a, f64>>) -> Self {
+        self.stage.borrow_mut().corners = corners;
         self
     }
 
@@ -501,8 +515,19 @@ where
         self.held[k] = None;
         let [sx, sy] = b.strides;
         let mut dst = part_mut(&mut self.slots[k], 0, len);
-        match &mut self.b {
-            BHost::Owned(owner) if sy == q => {
+        // The run's doubles in the corners store: B_cv's rows, then B_vc's.
+        let base = match m {
+            Mo::Vc => counts.core * counts.virt * q,
+            _ => 0,
+        };
+        let from = base + run.start * line;
+        match (&mut self.b, self.corners) {
+            (_, Some(corners)) if from + len <= corners.len() => {
+                let _copy = scope!(trace, "block copy on gpu0");
+                gpu.stream()
+                    .copy_device(&mut dst, &part(&corners, from, len))?;
+            }
+            (BHost::Owned(owner), _) if sy == q => {
                 // The run's rows, `line` doubles `sx` apart, in one copy.
                 let extent = |what: &str, n: usize| {
                     i32::try_from(n).map_err(|_| {
@@ -523,7 +548,7 @@ where
                     .upload_2d(&mut dst, width, from, pitch, (width, rows))?;
                 **owner = Some(turn_read!(copy)?);
             }
-            source => {
+            (source, _) => {
                 let gather = scope!(trace, "gather");
                 let data: &[f64] = match source {
                     BHost::Lent(data) => data,

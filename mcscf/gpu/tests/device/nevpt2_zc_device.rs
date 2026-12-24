@@ -35,6 +35,10 @@
 //!   ([`bars`]), K its longest chain of sums; and the same again with B
 //!   on the host (`BMo::Host`), each batch's aux rows gathered there and
 //!   uploaded, its rows of g and w then of the batch, at the same bars.
+//!   B's own pinned host end (`BRead::Owned`) with B whole on gpu0 among
+//!   its pieces (each batch one 2D copy from it there), and with nothing
+//!   resident (one 2D copy up from the host end), against the lent host
+//!   route: everything bitwise, the same doubles at the same batches.
 //! - **Stationarity**
 //!   (`each_inactive_pair_of_phi_cancels_its_a_at_the_canonical_point`):
 //!   the core and the virtuals canonicalized over f at the three roots'
@@ -80,7 +84,7 @@ use fb_core_gpu::flow::{
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
 use fb_mcscf::canonical;
-use fb_mcscf::nevpt2::adjoint::{BMo, Functional, TILE_BYTES, orbital_source};
+use fb_mcscf::nevpt2::adjoint::{BMo, BPieces, BRead, Functional, TILE_BYTES, orbital_source};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::zc;
 
@@ -479,6 +483,19 @@ struct Adjoint {
     /// gpu0; and again from B's host end.
     batched: Option<Batched>,
     from_host: Option<Batched>,
+    /// The same from B's own pinned host end, with B whole on gpu0 among
+    /// its pieces and then with nothing resident.
+    owned: [Option<Batched>; 2],
+}
+
+/// Where `zc::adjoint_batched` reads B: lent whole on gpu0, lent on the
+/// host, or B's pinned host end with B whole resident or nothing.
+#[derive(Clone, Copy)]
+enum Route {
+    Device,
+    Lent,
+    Whole,
+    End,
 }
 
 /// What `zc::adjoint_batched` under [`BATCH_CAP`] read back, and its bars
@@ -657,6 +674,8 @@ struct ProbeOutput {
     staging: Option<PinnedBuf<f64>>,
     staging_info: Option<PinnedBuf<i32>>,
     strings: Option<PinnedBuf<u64>>,
+    /// B's own pinned host end, `n_aux n_mo²`.
+    b_end: Option<PinnedBuf<f64>>,
     /// The roots on the host, `ROOTS × dim`.
     roots: Vec<f64>,
     adjoints: Vec<Adjoint>,
@@ -906,7 +925,7 @@ impl Host<'_> {
 
 /// `zc::adjoint` at h, B and the first `weights.len()` roots, the adjoints
 /// zeroed first, and its Φ; with a `cap`, `zc::adjoint_batched` under
-/// `with_tile_cap(cap)`, B from its host end with its flag.
+/// `with_tile_cap(cap)`, B by its route.
 #[allow(clippy::too_many_arguments, reason = "the probe's buffers")]
 fn adjoint_at(
     held: &mut Held<'_>,
@@ -917,7 +936,7 @@ fn adjoint_at(
     weights: &[f64],
     (h, b, c): (&[f64], &[f64], &[f64]),
     work: &mut [f64],
-    cap: Option<(usize, bool)>,
+    cap: Option<(usize, Route)>,
 ) -> Result<f64> {
     let r = &s.reference;
     let (m, q, a) = (r.n_mo, s.dims.n_aux, r.n_act);
@@ -949,14 +968,24 @@ fn adjoint_at(
             (&mut out.staging, work),
             &mut out.scratch,
         ),
-        Some((cap, from_host)) => {
+        Some((cap, route)) => {
             let f = Functional {
                 tile_bytes: cap,
                 ..f
             };
-            let b_mo = match from_host {
-                true => BMo::Host(&b[..q * m * m]),
-                false => BMo::Device(integrals.1),
+            if let Some(end) = out.b_end.as_mut() {
+                end[..q * m * m].copy_from_slice(&b[..q * m * m]);
+            }
+            let end = &mut out.b_end;
+            let b_mo: BRead<'_, '_, _> = match route {
+                Route::Device => BMo::Device(integrals.1).into(),
+                Route::Lent => BMo::Host(&b[..q * m * m]).into(),
+                Route::Whole => BPieces {
+                    end,
+                    resident: [None, Some(integrals.1)],
+                }
+                .into(),
+                Route::End => end.into(),
             };
             zc::adjoint_batched(
                 gpu,
@@ -1076,6 +1105,7 @@ impl Step<Run> for Probe {
             staging: Some(budget.pinned(0, staging)),
             staging_info: Some(budget.pinned(0, 2)),
             strings: Some(budget.pinned(0, strings)),
+            b_end: Some(budget.pinned(0, m * m * q)),
             roots: Vec::new(),
             adjoints: Vec::new(),
             stationary: None,
@@ -1185,10 +1215,12 @@ impl Step<Run> for Probe {
                 stencil: Vec::new(),
                 batched: None,
                 from_host: None,
+                owned: [None, None],
             };
             // Again in batches of seven aux rows, `zc::adjoint_batched`, B
-            // whole on gpu0 and then from its host end.
-            for from_host in [false, true] {
+            // whole on gpu0, from its host end lent, then from B's own
+            // host end with B whole resident and with nothing.
+            for route in [Route::Device, Route::Lent, Route::Whole, Route::End] {
                 let phi = adjoint_at(
                     held,
                     s,
@@ -1198,7 +1230,7 @@ impl Step<Run> for Probe {
                     weights,
                     (&host_h, &host_b, c),
                     &mut work,
-                    Some((BATCH_CAP, from_host)),
+                    Some((BATCH_CAP, route)),
                 )?;
                 let batched = Some(Batched {
                     phi,
@@ -1208,9 +1240,11 @@ impl Step<Run> for Probe {
                     w_act: download(held, &out.w_act, a * a, &mut out.staging)?,
                     bars: bars(&host, &z, (a, weights, c)),
                 });
-                match from_host {
-                    false => got.batched = batched,
-                    true => got.from_host = batched,
+                match route {
+                    Route::Device => got.batched = batched,
+                    Route::Lent => got.from_host = batched,
+                    Route::Whole => got.owned[0] = batched,
+                    Route::End => got.owned[1] = batched,
                 }
             }
             if let Some(step) = s.step {
@@ -1523,7 +1557,9 @@ fn phis_adjoint_matches_the_difference_of_phi_at_one_and_three_roots() {
 /// aux rows ([`BATCH_CAP`]) against `zc::adjoint`'s whole, at one root
 /// and at three, B whole on gpu0 and from its host end: h̄ is z in both,
 /// bitwise; Φ, every element of Λ^Φ, 𝒲 and y^c within [`bars`]', set by
-/// analysis from the products' magnitudes.
+/// analysis from the products' magnitudes. From B's own host end, with B
+/// whole resident and with nothing, everything is the lent host route's,
+/// bitwise.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn phis_adjoint_in_aux_batches_is_the_whole_ones_at_one_and_three_roots() {
@@ -1567,6 +1603,26 @@ fn phis_adjoint_in_aux_batches_is_the_whole_ones_at_one_and_three_roots() {
                 }
             }
             println!("{name}: {what}'s worst element at {worst:.1e} of its bar");
+        }
+    }
+    for adj in &probe.adjoints {
+        let lent = adj.from_host.as_ref().expect("the lent host run");
+        for (from, got) in ["B whole resident", "B's host end"].iter().zip(&adj.owned) {
+            let name = format!("{} ({from})", adj.name);
+            let got = got.as_ref().expect("the owned run");
+            assert_eq!(got.phi.to_bits(), lent.phi.to_bits(), "{name}: Φ");
+            for (what, got, want) in [
+                ("h̄", &got.h_bar, &lent.h_bar),
+                ("Λ", &got.lambda, &lent.lambda),
+                ("𝒲", &got.w_act, &lent.w_act),
+                ("y", &got.y, &lent.y),
+            ] {
+                assert_eq!(got.len(), want.len());
+                for (k, (x, y)) in got.iter().zip(want).enumerate() {
+                    assert_eq!(x.to_bits(), y.to_bits(), "{name}: {what} at {k}");
+                }
+            }
+            println!("{name}: bitwise the lent host route's");
         }
     }
 }
