@@ -1,7 +1,8 @@
 //! `common::nevpt2_cubic::qd::share` (tier 4; `docs/nevpt2_hessian.md`,
 //! "The QD Hessian"; `docs/nevpt2_cubic.md`, "A QD state"): E_ρ's Hessian
 //! share S(t) at the equal-weight QD point (`qd::point::Point::equal`)
-//! moved along a parameter direction, the CP columns held, in one plan:
+//! moved along a parameter direction, the CP columns held, an evaluation a
+//! plan; and `df_cubic::mixture`'s equal-pair rotation rows against it:
 //!
 //! - **Symmetry** (check (c)): at t = 0, ρ = diag W^P under SC and x the
 //!   point's columns (their equal pairs' θ from ċ), S_ab against S_ba at
@@ -15,6 +16,19 @@
 //! - **The move is live**: along a seeded combination v of the three equal
 //!   pairs' unit θ directions at t = [`T`], S(t) off S(0) by more than the
 //!   symmetry's bar.
+//! - **The mixture's θ rows** (check (a), at the point's stationarity):
+//!   the third index a pure parameter direction v, a seeded combination
+//!   of the equal pairs' unit θ directions (their Θ slots, κ = 0, ξ = 0).
+//!   `mixture`'s groups k = 2, 1 and 0 are affine in a coordinate z's
+//!   column, and its explicit-z terms do not read it, so the difference of
+//!   two runs, λ^z = v less λ^z = 0, at (x, y, z) all distinct is G^xy·v +
+//!   λ^x·A^y v + λ^y·A^x v + 𝒯(λ^x, λ^y, v) = ∂_v S_xy (k = 3 reads no λ
+//!   and cancels). Against the five-point central difference of S along
+//!   v at [`H`], at two seeded coordinate pairs and two seeded v, within
+//!   1e-7 of the difference's largest entry along that v
+//!   (`docs/nevpt2_hessian.md`, "The bars", the first row). The step is a
+//!   one-run ladder's: D(h) against D(2h), whose spread is fifteen times
+//!   D(h)'s truncation, printed with the rounding bound.
 //!
 //! Slow: the point's plan and the share's.
 
@@ -30,7 +44,9 @@ use crate::common;
 
 use common::fd::direction;
 use common::nevpt2_cubic::qd::point::Point;
-use common::nevpt2_cubic::qd::share::{Evaluation, columns, share_at, theta_direction};
+use common::nevpt2_cubic::qd::share::{
+    Columns, Evaluation, columns, lambda, mixture_at, share_at, theta_direction,
+};
 
 /// The bar, of the compared arrays' largest element: the same terms in
 /// another order.
@@ -39,6 +55,16 @@ const BAR: f64 = 1e-10;
 const SEED: u64 = 6773;
 /// The move's step along it.
 const T: f64 = 1e-3;
+/// The mixture's bar, of the difference's largest entry along v.
+const ROWS_BAR: f64 = 1e-7;
+/// The θ directions' seeds.
+const THETAS: [u64; 2] = [5994, 59940];
+/// The coordinate pairs (x, y) and z, distinct, seeded by hand over the
+/// twelve Cartesians of the skew H₂CO.
+const PAIRS: [(usize, usize); 2] = [(1, 7), (4, 10)];
+const Z: usize = 8;
+/// The five-point difference's step along v, from the one-run ladder.
+const H: f64 = 1.0 / 1024.0;
 
 fn largest(v: &[f64]) -> f64 {
     v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
@@ -124,5 +150,137 @@ fn the_equal_points_share_is_symmetric_the_roots_response_at_one_hot_and_moves()
             / largest(&want);
         println!("ρ = e_{root}: S(0) off the root's response at z = 0 by {off:.1e}");
         assert!(off <= BAR, "ρ = e_{root}: {off:e} past {BAR:e}");
+    }
+}
+
+/// The seeded combination of the equal pairs' unit θ directions: its ċ
+/// for `share_at`, and its Θ, a value a pair r < s.
+fn theta_v(p: &Point, seed: u64) -> (Vec<f64>, Vec<f64>) {
+    let r = p.weights.len();
+    let pairs: Vec<(usize, usize)> = (0..r)
+        .flat_map(|low| (low + 1..r).map(move |high| (low, high)))
+        .collect();
+    let weights = direction(seed, pairs.len());
+    let mut c_dot = vec![0.0; p.roots.len()];
+    for (w, &pair) in weights.iter().zip(&pairs) {
+        for (to, from) in c_dot.iter_mut().zip(theta_direction(p, pair)) {
+            *to += w * from;
+        }
+    }
+    (c_dot, weights)
+}
+
+/// `mixture`'s equal-pair θ rows against the five-point difference of
+/// `share_at` along v (the module's "The mixture's θ rows").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_mixtures_theta_rows_are_the_shares_difference_along_v() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let p = Point::equal();
+    let (m, n3) = (p.water.n_mo, p.coordinates());
+    let rho = p.qd[0].mix.clone();
+    let x = columns(&p);
+    let pairs = x.theta.len() / n3;
+    let with_z = |theta: &[f64]| -> Vec<f64> {
+        let mut y: Columns = x.clone();
+        let (count, rows) = (y.orbital.len() / n3, y.ci.len() / n3);
+        y.orbital[Z * count..(Z + 1) * count].fill(0.0);
+        y.ci[Z * rows..(Z + 1) * rows].fill(0.0);
+        y.theta[Z * pairs..(Z + 1) * pairs].copy_from_slice(theta);
+        lambda(&y, n3)
+    };
+    let vs: Vec<(Vec<f64>, Vec<f64>)> = THETAS.iter().map(|&seed| theta_v(&p, seed)).collect();
+    let mut lambdas = vec![with_z(&vec![0.0; pairs])];
+    lambdas.extend(vs.iter().map(|(_, theta)| with_z(theta)));
+    let mut coordinates: Vec<usize> = PAIRS.iter().flat_map(|&(a, b)| [a, b]).collect();
+    coordinates.push(Z);
+    coordinates.sort_unstable();
+    let start = Instant::now();
+    let groups = mixture_at(&p, &rho, &lambdas, &coordinates);
+    println!("the mixture's plan: {:.1} s", start.elapsed().as_secs_f64());
+
+    for (k, (c_dot, _)) in vs.iter().enumerate() {
+        // S at ±h, ±2h, ±4h along v.
+        let moves: Vec<Evaluation> = [1.0, -1.0, 2.0, -2.0, 4.0, -4.0]
+            .iter()
+            .map(|&s| Evaluation {
+                rho: rho.clone(),
+                kappa: vec![0.0; m * m],
+                c_dot: c_dot.iter().map(|v| s * H * v).collect(),
+                columns: Some(x.clone()),
+            })
+            .collect();
+        let start = Instant::now();
+        let got = share_at(&p, &moves);
+        println!(
+            "v {k}: the share's plans {:.1} s",
+            start.elapsed().as_secs_f64()
+        );
+        let at = |i: usize| &got[i].share;
+        let five = |(plus, minus, plus2, minus2): (usize, usize, usize, usize), h: f64| {
+            (0..n3 * n3)
+                .map(|e| {
+                    (8.0 * (at(plus)[e] - at(minus)[e]) - (at(plus2)[e] - at(minus2)[e]))
+                        / (12.0 * h)
+                })
+                .collect::<Vec<f64>>()
+        };
+        let d1 = five((0, 1, 2, 3), H);
+        let d2 = five((2, 3, 4, 5), 2.0 * H);
+        let scale = largest(&d1);
+        let spread = (d1.iter().zip(&d2)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
+        let rounding = 1.5 * f64::EPSILON * largest(at(0)) / H;
+        println!(
+            "v {k}: ∂_v S largest {scale:.3e}; ladder spread {:.1e}, truncation ~{:.1e}, \
+             rounding ~{:.1e} of it",
+            spread / scale,
+            spread / 15.0 / scale,
+            rounding / scale
+        );
+        if std::env::var_os("FB_DIAG_GROUPS").is_some() {
+            let set: Vec<usize> = coordinates.iter().copied().filter(|&c| c != Z).collect();
+            for &a in &set {
+                for &b in &set {
+                    if a == b {
+                        continue;
+                    }
+                    let e = |g: &[f64]| g[(a * n3 + b) * n3 + Z];
+                    let base = 0;
+                    let at_v = 4 * (k + 1);
+                    let parts: Vec<f64> = (0..3)
+                        .map(|g| e(&groups[at_v + g]) - e(&groups[base + g]))
+                        .collect();
+                    let rows = e(&groups[at_v + 3]) - e(&groups[base + 3]);
+                    let want = d1[a * n3 + b];
+                    println!(
+                        "diag v {k} ({a},{b}): rows {rows:+.6e} want {want:+.6e} ratio {:.4} gap {:+.6e} e2 {:+.4e} e1 {:+.4e} e0 {:+.4e} S0 {:+.4e}",
+                        rows / want,
+                        rows - want,
+                        parts[0],
+                        parts[1],
+                        parts[2],
+                        at(0)[a * n3 + b]
+                    );
+                }
+            }
+            continue;
+        }
+        for &(a, b) in &PAIRS {
+            let entry = |g: &[f64]| g[(a * n3 + b) * n3 + Z];
+            let rows = entry(&groups[k + 1]) - entry(&groups[0]);
+            let want = d1[a * n3 + b];
+            let off = (rows - want).abs() / scale;
+            println!(
+                "v {k} ({a}, {b}, z {Z}): mixture's rows {rows:+.10e}, the difference \
+                 {want:+.10e}; off {off:.1e} of the largest"
+            );
+            assert!(
+                off <= ROWS_BAR,
+                "v {k} ({a}, {b}): the rows miss the difference by {off:e}, past {ROWS_BAR:e}"
+            );
+        }
     }
 }

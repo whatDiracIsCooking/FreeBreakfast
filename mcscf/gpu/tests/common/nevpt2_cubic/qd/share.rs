@@ -39,23 +39,34 @@
 
 use std::sync::Mutex;
 
+use fb_ci::rdm;
+use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::part;
+use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_integrals_host::df_hessian::whole_terms;
+use fb_integrals_host::df_metric_hessian::metric_derivative_into;
+use fb_integrals_host::one_electron_derivative::{
+    kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
+};
 use fb_integrals_host::pool::HostPool;
+use fb_integrals_host::v_potential_en::point_charges;
+use fb_mcscf::derivative::Point as DerivativePoint;
+use fb_mcscf::df_cubic::{K2Inputs, ResponseSpans, mixture, response_least};
 use fb_mcscf::df_hessian::{
     BodyInputs, BodyOut, BodySpans, CpInputs, CpOutput, CpStacks, CpZ, FIELD_TERMS, HessianStacks,
     ResponseZ, body, cp_layout, cp_response_with, stack_columns, total,
 };
+use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 use fb_mcscf::nevpt2::hessian_share::{every_pair, share};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
-use super::super::super::pass::upload;
+use super::super::super::pass::{download, upload};
 use super::super::super::point_casscf_hessian::{self, Built};
 use super::super::super::rotated;
 use super::super::super::water::{
@@ -670,6 +681,335 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
     fn write(
         _: &Self::Output,
         _: &View<'_, Run<ProbeOutput, Job>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        Ok(())
+    }
+}
+
+/// E_ρ's groups k = 2, 1 and 0 summed, `(3 n_atom)³` at `(x n3 + y) n3 +
+/// z`, by `df_cubic::mixture` at the point (t = 0) and `rho`, at each of
+/// `lambdas` (every coordinate's column in x's layout, [`Columns`]'), over
+/// `coordinates`: each root's point and RDMs at its one-hot weights, as
+/// `casscf_dw_plan.rs`'s `ERhoS` takes them, in one plan at R₀.
+///
+/// # Panics
+/// If the plan fails or a call among it.
+pub fn mixture_at(
+    p: &Point,
+    rho: &[f64],
+    lambdas: &[Vec<f64>],
+    coordinates: &[usize],
+) -> Vec<Vec<f64>> {
+    let zeros = vec![0.0; p.coordinates()];
+    let job = MixJob {
+        weights: p.weights.clone(),
+        rho: rho.to_vec(),
+        c: p.water.c.clone(),
+        roots: p.roots.clone(),
+        lambdas: lambdas.to_vec(),
+        coordinates: coordinates.to_vec(),
+    };
+    let water = p.water_at(&zeros, p.water.c.clone());
+    let plan = water::run_on(water, p.case.bases, MixProbe, job);
+    std::mem::take(&mut *plan.output(MixProbe).got.lock().expect("unpoisoned"))
+}
+
+/// x in `share`'s layout as `mixture`'s λ: each coordinate's column, the
+/// packed pairs, every root's CI rows, then Θ at every pair.
+pub fn lambda(x: &Columns, n3: usize) -> Vec<f64> {
+    let (count, rows, pairs) = (x.orbital.len() / n3, x.ci.len() / n3, x.theta.len() / n3);
+    (0..n3)
+        .flat_map(|k| {
+            let o = &x.orbital[k * count..][..count];
+            let c = &x.ci[k * rows..][..rows];
+            let t = &x.theta[k * pairs..][..pairs];
+            o.iter().chain(c).chain(t).copied()
+        })
+        .collect()
+}
+
+/// [`mixture_at`]'s plan's extra.
+struct MixJob {
+    weights: Vec<f64>,
+    rho: Vec<f64>,
+    c: Vec<f64>,
+    roots: Vec<f64>,
+    lambdas: Vec<Vec<f64>>,
+    coordinates: Vec<usize>,
+}
+
+struct MixOutput {
+    sa: Sa,
+    spans: Option<ResponseSpans>,
+    /// C, the roots, the metric and M¹, the active space's four, each
+    /// root's four Fock matrices and γ, Γ, the Fock's and the RDMs'
+    /// scratch; the staging.
+    c: DeviceBuf<f64>,
+    roots: DeviceBuf<f64>,
+    fit: [DeviceBuf<f64>; 2],
+    integrals: [DeviceBuf<f64>; 4],
+    matrices: Vec<[DeviceBuf<f64>; 4]>,
+    gamma: Vec<[DeviceBuf<f64>; 2]>,
+    fock_scratch: DeviceBuf<f64>,
+    rdm_scratch: DeviceBuf<f64>,
+    staging: Option<PinnedBuf<f64>>,
+    got: Mutex<Vec<Vec<f64>>>,
+}
+
+#[derive(Clone, Copy)]
+struct MixProbe;
+
+impl Step<Run<MixOutput, MixJob>> for MixProbe {
+    const NAME: &'static str = "qd_equal_mixture";
+    type Output = MixOutput;
+    type Reads = (EriS,);
+    type Request = ();
+
+    fn slot(bus: &Run<MixOutput, MixJob>) -> &Slot<MixOutput> {
+        &bus.probe
+    }
+
+    fn placement(_: &Shared<MixJob>) -> Placement {
+        Placement::AllGpus
+    }
+
+    fn demands(
+        s: &Shared<MixJob>,
+        gpus: usize,
+        on: &mut Demands<'_, Run<MixOutput, MixJob>, Self>,
+    ) {
+        let w = &s.water;
+        let calls = [
+            Cas::demands(s),
+            response_least(&s.dims, &s.aux, (w.n_mo, w.n_core, w.n_act), gpus.max(1)),
+        ];
+        let (device, pinned) =
+            (calls.into_iter()).fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)));
+        on.bytes(EriS, device, pinned);
+    }
+
+    fn mem_budget(s: &Shared<MixJob>, budget: &Budget<'_>) -> Result<MixOutput> {
+        let w = &s.water;
+        let (n, m, a, q) = (s.dims.n_ao, w.n_mo, w.n_act, s.dims.n_aux);
+        let (dim, r) = (s.dim(), s.extra.weights.len());
+        let atoms = w.molecule.natoms() as usize;
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let sa = Sa::new(s, budget, (&mut device, &mut pinned), &s.extra.weights)?
+            .started_at(w.c.clone())
+            .converged_to(SA_POINT_TOL_GRAD);
+        let spans = ResponseSpans::mixture(
+            (&mut device, &mut pinned),
+            (&s.dims, atoms),
+            (m, w.n_core, a),
+            &(s.alpha.clone(), s.beta.clone()),
+            r,
+            atoms,
+        )?;
+        budget.scratch(0, Kind::Device, device.bytes());
+        budget.scratch(0, Kind::Pinned, pinned.bytes());
+        water::lock_eri_and_every_gpu(budget);
+        let dev = |len: usize| budget.device(0, len);
+        Ok(MixOutput {
+            sa,
+            spans: Some(spans),
+            c: dev(n * m),
+            roots: dev(dim * r),
+            fit: [dev(q * q), dev(3 * q * q)],
+            integrals: [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(dev),
+            matrices: (0..r)
+                .map(|_| [m * m, m * m, m * m, s.count()].map(dev))
+                .collect(),
+            gamma: (0..r).map(|_| [a * a, a.pow(4)].map(dev)).collect(),
+            fock_scratch: dev(fock::scratch_len(n, m, a)),
+            rdm_scratch: dev(rdm::scratch_len(a, dim)),
+            staging: Some(
+                budget.pinned(
+                    0,
+                    [n * m, dim * r, 3 * q * q, a.pow(4)]
+                        .into_iter()
+                        .max()
+                        .unwrap_or(1),
+                ),
+            ),
+            got: Mutex::new(Vec::new()),
+        })
+    }
+
+    #[allow(clippy::too_many_lines, reason = "each root's point, then the calls")]
+    fn compute(
+        out: &mut MixOutput,
+        view: &View<'_, Run<MixOutput, MixJob>, Self>,
+        held: &mut Held<'_>,
+        _: &StepStreams,
+        lease: &Lease<'_>,
+    ) -> Status {
+        let s = view.shared();
+        let manager = &view.read(EriS).manager;
+        let job = &s.extra;
+        let MixOutput {
+            sa,
+            spans,
+            c: c_buf,
+            roots: roots_buf,
+            fit: [metric, m1_buf],
+            integrals,
+            matrices,
+            gamma,
+            fock_scratch,
+            rdm_scratch,
+            staging,
+            got,
+        } = out;
+        let got = got.get_mut().expect("unpoisoned");
+        let spans = spans.take().expect("laid out once");
+        sa.run(s, manager, held, lease, |held, p| {
+            let w = &s.water;
+            let (n, m, nc, a, q) = (s.dims.n_ao, w.n_mo, w.n_core, w.n_act, s.dims.n_aux);
+            let (dim, r) = (s.dim(), job.weights.len());
+            let atoms = w.molecule.natoms() as usize;
+            let mut tenants = spans.carve(lease);
+            upload(held, staging, &job.c, c_buf)?;
+            upload(held, staging, &job.roots, roots_buf)?;
+            upload(held, staging, &s.metric, metric)?;
+            let mut m1 = vec![0.0; 3 * q * q];
+            metric_derivative_into(&s.aux, &mut m1);
+            upload(held, staging, &m1, m1_buf)?;
+            let fit = (part(&*metric, 0, q * q), part(&*m1_buf, 0, 3 * q * q));
+            let len = 3 * atoms * n * n;
+            let (mut sx, mut hx, mut vx) = (vec![0.0; len], vec![0.0; len], vec![0.0; len]);
+            overlap_derivative_into(&s.basis, 0..atoms, &mut sx);
+            kinetic_derivative_into(&s.basis, 0..atoms, &mut hx);
+            let charges = point_charges(&w.molecule);
+            potential_en_derivative_into(&s.basis, &charges, 0..atoms, &mut vx);
+            hx.iter_mut().zip(&vx).for_each(|(t, v)| *t += v);
+            let (h, c) = (part(&p.h_ao, 0, n * n), part(&*c_buf, 0, n * m));
+            let [h_eff, eri_aa, ppaa, papa] = integrals;
+            let mut into = ActiveSpaceInto {
+                h_eff: part_mut(h_eff, 0, a * a),
+                eri: part_mut(eri_aa, 0, a.pow(4)),
+                ppaa: part_mut(ppaa, 0, m * m * a * a),
+                papa: part_mut(papa, 0, m * m * a * a),
+            };
+            let e_core = manager.active_space(
+                &s.dims,
+                &s.basis,
+                held,
+                (h, c, m),
+                (nc, a),
+                w.e_nuc,
+                (p.work, p.slab),
+                &mut into,
+            )?;
+            // Each root's RDMs and F at its one-hot weights.
+            let one_hot: Vec<Vec<f64>> = (0..r)
+                .map(|root| (0..r).map(|k| f64::from(u8::from(k == root))).collect())
+                .collect();
+            let (mut built, mut rdms) = (Vec::new(), Vec::new());
+            for ((weights, mats), [g1, g2]) in one_hot.iter().zip(matrices.iter_mut()).zip(gamma) {
+                rdm::rdm12(
+                    held.gpu(0),
+                    p.sets,
+                    CiLayout::Full,
+                    weights,
+                    &part(&*roots_buf, 0, dim * r),
+                    &mut part_mut(g1, 0, a * a),
+                    &mut part_mut(g2, 0, a.pow(4)),
+                    rdm_scratch,
+                )?;
+                let [inactive, active, generalized, gradient] = mats;
+                let mut fock_at = Matrices {
+                    inactive: part_mut(inactive, 0, m * m),
+                    active: part_mut(active, 0, m * m),
+                    generalized: part_mut(generalized, 0, m * m),
+                    gradient: part_mut(gradient, 0, s.count()),
+                };
+                let end = staging.take().expect("the staging is home");
+                let (_, end) = fock::build(
+                    manager,
+                    (&s.dims, &s.basis),
+                    held,
+                    (h, c, m),
+                    (nc, a),
+                    (e_core, &into),
+                    (part(&*g1, 0, a * a), part(&*g2, 0, a.pow(4))),
+                    (&mut *fock_scratch, end),
+                    &mut fock_at,
+                )?;
+                *staging = Some(end);
+                let host1 = download(held, staging, g1, a * a)?;
+                let host2 = download(held, staging, g2, a.pow(4))?;
+                rdms.push((host1, host2));
+                built.push((fock_at, (part(&*g1, 0, a * a), part(&*g2, 0, a.pow(4)))));
+            }
+            let points: Vec<DerivativePoint<'_>> = (built.iter().zip(&one_hot))
+                .map(|(built, weights)| DerivativePoint {
+                    c,
+                    h,
+                    fock: &built.0,
+                    integrals: (
+                        part(&into.ppaa, 0, m * m * a * a),
+                        part(&into.papa, 0, m * m * a * a),
+                    ),
+                    rdms: built.1,
+                    roots: part(&*roots_buf, 0, dim * r),
+                    weights,
+                })
+                .collect();
+            let n3 = 3 * atoms;
+            for lambda in &job.lambdas {
+                let inputs: Vec<K2Inputs<'_>> = (points.iter().zip(&rdms))
+                    .map(|(point, (g1, g2))| K2Inputs {
+                        basis: (&s.basis, &s.aux),
+                        charges: &charges,
+                        point,
+                        active: (e_core, &into),
+                        rdms: (g1, g2),
+                        fit,
+                        first: (&sx, &hx),
+                        lambda,
+                    })
+                    .collect();
+                let mut groups = [0; 3].map(|_| vec![0.0; n3.pow(3)]);
+                let [e2, e1, e0] = &mut groups;
+                mixture(
+                    manager,
+                    &s.dims,
+                    held,
+                    (&mut tenants, p.spare, p.sets),
+                    (&inputs, &job.rho),
+                    job.coordinates.iter().copied(),
+                    [e2, e1, e0],
+                )?;
+                let [e2, e1, e0] = groups;
+                if std::env::var_os("FB_DIAG_GROUPS").is_some() {
+                    got.extend([e2.clone(), e1.clone(), e0.clone()]);
+                }
+                got.push(
+                    (e2.iter().zip(&e1).zip(&e0))
+                        .map(|((a, b), c)| a + b + c)
+                        .collect(),
+                );
+            }
+            Ok(())
+        })
+    }
+
+    fn load(
+        _: &mut Self::Output,
+        _: &View<'_, Run<MixOutput, MixJob>, Self>,
+        _: &mut Held<'_>,
+        _: &StepStreams,
+        _: &Lease<'_>,
+    ) -> Status {
+        unreachable!("the bus never loads {}", Self::NAME)
+    }
+
+    fn write(
+        _: &Self::Output,
+        _: &View<'_, Run<MixOutput, MixJob>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
         _: &Lease<'_>,
