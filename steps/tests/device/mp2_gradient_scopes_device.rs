@@ -22,8 +22,9 @@ use fb_steps::GradientTable;
 type Phase = (&'static str, &'static [&'static str]);
 
 /// `EriManager::lambda`'s stages on water, whose rows of B are all
-/// resident: the tables' wait first, then each batch's.
-const LAMBDA: &[&str] = &["waits", "Λ's slab staged, a host loop", "uploads"];
+/// resident and whose host slab goes up whole: the tables' wait first, the
+/// slab's staging, then each batch's wait.
+const LAMBDA: &[&str] = &["waits", "Λ's slab staged, a host loop"];
 
 /// Each step's top-level scopes, in order, and the children each holds by
 /// name: a J/K call's three stages, `EriManager::lambda`'s, the fit's and
