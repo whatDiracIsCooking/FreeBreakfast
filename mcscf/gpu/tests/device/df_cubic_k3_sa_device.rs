@@ -608,6 +608,7 @@ impl Step<Run> for K3S {
             (spans, lease),
             (&s.pool, &Built(s)),
             &input,
+            0..3 * s.n_atom(),
             &mut out.e3,
         )?;
         out.seconds = start.elapsed().as_secs_f64();
@@ -717,6 +718,7 @@ impl Step<Run> for AveragedS {
             (&s.pool, &Built(s)),
             &input,
             &average,
+            0..3 * s.n_atom(),
             &mut out.e3,
         )?;
         out.seconds = start.elapsed().as_secs_f64();

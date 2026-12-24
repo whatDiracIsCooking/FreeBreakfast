@@ -999,6 +999,7 @@ impl Step<Run> for K3S {
             (&s.pool, &Built(s)),
             &input,
             &average,
+            0..3 * s.n_atom(),
             &mut out.e3,
         )?;
         out.seconds = start.elapsed().as_secs_f64();
@@ -1259,6 +1260,7 @@ impl Step<Run> for PiecesS {
             (gamma, gamma2, 1.0),
             (&sx, &fock_x_base),
             integrals,
+            0..n3,
             Connection {
                 third: &mut third[0],
                 fock_first: &mut fock_first[0],
@@ -1275,6 +1277,7 @@ impl Step<Run> for PiecesS {
             (&got.average.0, &got.average.1, 1.0),
             (&sx, &got.fock_x_average.0, &got.fock_x_average.1),
             integrals,
+            0..n3,
             Connection {
                 third: &mut third[1],
                 fock_first: &mut fock_first[1],

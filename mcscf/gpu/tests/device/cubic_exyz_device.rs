@@ -565,6 +565,7 @@ impl Step<Run> for ProbeS {
                         part(&out.h_x, 0, 3 * n_atom * m * m),
                         part(&out.w_x, 0, 3 * n_atom * q * m * m),
                     ),
+                    0..3 * n_atom,
                     Connection {
                         third,
                         fock_first,

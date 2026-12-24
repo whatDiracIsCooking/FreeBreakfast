@@ -196,6 +196,7 @@ pub(super) fn compute(
                 (t.k3, scratch),
                 (pool, &first),
                 &input,
+                0..n3,
                 slab,
             )?;
         }

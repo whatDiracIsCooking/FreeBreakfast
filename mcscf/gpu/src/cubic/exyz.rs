@@ -420,6 +420,18 @@ fn pair_connection<'h>(
 /// `t` summed over its splits in place, `t[x, y, z] ← t[y, z, x] + t[x,
 /// z, y] + t[x, y, z]`, t symmetric in its first two indices: each orbit
 /// of (x, y, z) under the permutations is read and then written whole.
+/// The entries of `t`, `n3³` at `(x n3 + y) n3 + z`, with an index
+/// outside `set` set to zero.
+fn outside_zeroed(t: &mut [f64], n3: usize, set: impl Iterator<Item = usize> + Clone) {
+    let kept = |x: usize| set.clone().any(|c| c == x);
+    for (k, v) in t.iter_mut().enumerate() {
+        let (x, y, z) = (k / (n3 * n3), (k / n3) % n3, k % n3);
+        if !(kept(x) && kept(y) && kept(z)) {
+            *v = 0.0;
+        }
+    }
+}
+
 fn splits(t: &mut [f64], n3: usize) {
     let at = |x: usize, y: usize, z: usize| (x * n3 + y) * n3 + z;
     for x in 0..n3 {
@@ -508,7 +520,10 @@ impl Tenants<'_> {
     /// and `h_x` and `w_x` h^(z) and W^z of every coordinate, as
     /// [`crate::derivative::Tenants::integrals`] writes its `h` and `w`
     /// over every atom. `basis` is the orbital set, placed
-    /// `primitive_normalized()`.
+    /// `primitive_normalized()`. Each piece holds the entries whose three
+    /// indices are all in `coordinates`, every other entry zero: an
+    /// entry reads only its own coordinates' S^x, F\[I^(z)\], h^(z) and
+    /// W^z, so a set gives the whole tensor's entries over it.
     ///
     /// # Errors
     /// An enqueue's, a launch's or a read's failure.
@@ -559,6 +574,11 @@ impl Tenants<'_> {
             && eq!(into.thrice.len(), (3 * self.shape.atoms).pow(3)),
         "each piece is (3 n_atom)³"
     )]
+    #[debug_requires(
+        coordinates.clone().is_sorted_by(|a, b| a < b)
+            && coordinates.clone().all(|x| x < 3 * self.shape.atoms),
+        "the coordinates are increasing and the molecule's"
+    )]
     #[allow(
         clippy::too_many_arguments,
         reason = "the point, the density, the integrals and the pieces"
@@ -573,6 +593,7 @@ impl Tenants<'_> {
         (gamma, gamma2, omega): (&[f64], &[f64], f64),
         (s_x, fock_x): (&[f64], &[f64]),
         (factor, h, h_x, w_x): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        coordinates: impl Iterator<Item = usize> + Clone,
         into: Connection<'_>,
     ) -> Status {
         let Shape {
@@ -583,6 +604,7 @@ impl Tenants<'_> {
             q,
             atoms,
         } = self.shape;
+        let set = coordinates;
         let (n3, o) = (3 * atoms, nc + a);
         let (mm, nn, oo, qoo) = (m * m, n * n, o * o, q * o * o);
         let Tenants {
@@ -685,7 +707,7 @@ impl Tenants<'_> {
         // 3. 2 ⟨F, τ^xyz⟩: the pair-single part `3/2 tr(𝒲 S^xy S^z) − 5/4
         //    tr(𝒲 S^x S^z S^y)`, whose splits are the ⅜ and 5/16 terms (the
         //    triple product is unchanged reversed), then `−⟨W, S^xyz⟩`.
-        for z in 0..n3 {
+        for z in set.clone() {
             let pz = part(&left, z * mm, mm);
             symmetrized(gpu, mi, &pz, &mut l)?;
             to_ao(
@@ -700,13 +722,13 @@ impl Tenants<'_> {
             // T[z, b, d] = tr(𝒲 S^z S^b S^d) at b + n3 d.
             products_gram(gpu, (mi, n3i), (&pz, &s), &mut products, &mut gram)?;
             io = turn_read!(gpu.stream().download(io, &gram)?)?;
-            for x in 0..n3 {
-                for y in 0..n3 {
+            for x in set.clone() {
+                for y in set.clone() {
                     into.third[at(x, y, z)] += 1.5 * u[x * n3 + y];
                 }
             }
-            for b in 0..n3 {
-                for d in 0..n3 {
+            for b in set.clone() {
+                for d in set.clone() {
                     // −5/4 T[x, z′, y] with x = z, z′ = b, y = d.
                     into.third[at(z, d, b)] -= 1.25 * io[b + n3 * d];
                 }
@@ -718,8 +740,8 @@ impl Tenants<'_> {
         }
 
         // 4. Σ_(xy|z) 2 ⟨F[I^(z)], τ^xy⟩, Φ^z up a coordinate at a time.
-        for (z, fz) in fock_x.chunks(mm).enumerate() {
-            io[..mm].copy_from_slice(fz);
+        for z in set.clone() {
+            io[..mm].copy_from_slice(&fock_x[z * mm..(z + 1) * mm]);
             io = turn_read!(gpu.stream().upload(&mut raw, io)?)?;
             symmetrized(gpu, mi, &part(&raw, 0, mm), &mut l)?;
             io = pair_connection(
@@ -731,8 +753,8 @@ impl Tenants<'_> {
                 io,
                 pair,
             )?;
-            for x in 0..n3 {
-                for y in 0..n3 {
+            for x in set.clone() {
+                for y in set.clone() {
                     into.fock_first[at(x, y, z)] = 2.0 * pair[x + n3 * y];
                 }
             }
@@ -774,7 +796,7 @@ impl Tenants<'_> {
         // 6. Z^z = Γ (L τ^z + τ^z L)_oo of every z, and H^z (the module's
         //    H[τ^z]) into the first n_occ columns of `raw`, then
         //    `⟨τ^xy, sym H^z⟩`.
-        for z in 0..n3 {
+        for z in set.clone() {
             let sz = part(&s, z * mm, mm);
             turned(gpu, (qi, mi, oi), (&factor, &sz), &mut lt)?;
             let mut z_z = part_mut(&mut zs, z * qoo, qoo);
@@ -814,8 +836,8 @@ impl Tenants<'_> {
                 io,
                 pair,
             )?;
-            for x in 0..n3 {
-                for y in 0..n3 {
+            for x in set.clone() {
+                for y in set.clone() {
                     into.twice_second[at(x, y, z)] = pair[x + n3 * y];
                 }
             }
@@ -826,7 +848,7 @@ impl Tenants<'_> {
         //    `products`, then its Gram matrix against τ_occ; and for each z
         //    H^(z)[τ^y] into `left`, then its Gram matrix. Step 3 is done
         //    with both stacks.
-        for y in 0..n3 {
+        for y in set.clone() {
             let sy = part(&s, y * mm, mm);
             turned(gpu, (qi, mi, oi), (&factor, &sy), &mut lt)?;
             gpu.gemm(
@@ -860,12 +882,12 @@ impl Tenants<'_> {
                 n3i,
             )?;
             io = turn_read!(gpu.stream().download(io, &gram)?)?;
-            for x in 0..n3 {
-                for z in 0..n3 {
+            for x in set.clone() {
+                for z in set.clone() {
                     into.thrice[at(x, y, z)] = io[x + n3 * z];
                 }
             }
-            for z in 0..n3 {
+            for z in set.clone() {
                 let wz = part(&w_x, z * q * mm, q * mm);
                 occupied(gpu, &wz, &mut w_oo)?;
                 fold(gpu, 1.0, &part(&w_oo, 0, qoo), &mut g_w)?;
@@ -931,14 +953,23 @@ impl Tenants<'_> {
                 n3i,
             )?;
             io = turn_read!(gpu.stream().download(io, &gram)?)?;
-            for x in 0..n3 {
-                for z in 0..n3 {
+            for x in set.clone() {
+                for z in set.clone() {
                     into.twice_first[at(x, y, z)] = io[x + n3 * z];
                 }
             }
         }
         splits(into.thrice, n3);
         splits(into.twice_first, n3);
+        for piece in [
+            into.third,
+            into.fock_first,
+            into.twice_first,
+            into.twice_second,
+            into.thrice,
+        ] {
+            outside_zeroed(piece, n3, set.clone());
+        }
         *h_io = Some(io);
         Ok(())
     }
@@ -992,6 +1023,11 @@ impl Tenants<'_> {
             && eq!(into.thrice.len(), (3 * self.shape.atoms).pow(3)),
         "each piece is (3 n_atom)³"
     )]
+    #[debug_requires(
+        coordinates.clone().is_sorted_by(|a, b| a < b)
+            && coordinates.clone().all(|x| x < 3 * self.shape.atoms),
+        "the coordinates are increasing and the molecule's"
+    )]
     #[allow(
         clippy::too_many_arguments,
         reason = "the point and its rotation, the density, the integrals and the pieces"
@@ -1010,6 +1046,7 @@ impl Tenants<'_> {
         rdms: (&[f64], &[f64], f64),
         (s_x, fock_x, fock_x_k): (&[f64], &[f64], &[f64]),
         (factor, h, h_x, w_x): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+        coordinates: impl Iterator<Item = usize> + Clone,
         into: Connection<'_>,
     ) -> Status {
         let Shape { n, m, q, atoms, .. } = self.shape;
@@ -1111,6 +1148,7 @@ impl Tenants<'_> {
                         part(&h_x_t, 0, n3 * mm),
                         part(&w_x_t, 0, n3 * q * mm),
                     ),
+                    coordinates.clone(),
                     Connection {
                         third: p0,
                         fock_first: p1,
