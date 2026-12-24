@@ -36,6 +36,9 @@ const LEVEL: usize = 1;
 /// `lda,vwn`, the LDA every case takes.
 const LDA: Functional = Functional::SlaterVwn5;
 
+/// `pbe,pbe`, the GGA every case takes.
+const PBE: Functional = Functional::Pbe;
+
 const SCHEMES: [Scheme; 2] = [Scheme::OriginalBecke, Scheme::Ssf];
 
 /// The differences' step (bohr, along a unit direction).
@@ -201,22 +204,9 @@ macro_rules! systems {
 systems! {
     lda_gradient_matches_central_difference_52900: form_check(LDA, 52900, 3);
     lda_gradient_matches_central_difference_52902: form_check(LDA, 52902, 4);
-}
-
-#[test]
-fn gradient_refuses_a_gga() {
-    let case = case(52900, 3);
-    let grid = MolecularGrid::new(&case.z, &case.nuclei, LEVEL, Scheme::Ssf).expect("H, C, O");
-    let refused = gradient(
-        &grid,
-        &case.basis,
-        &case.dm,
-        Functional::Pbe,
-        &case.x,
-        &case.y,
-    );
-    let text = refused.expect_err("a GGA").to_string();
-    assert!(text.contains("not Pbe"), "{text}");
+    pbe_gradient_matches_central_difference_52900: form_check(PBE, 52900, 3);
+    pbe_gradient_matches_central_difference_52902: form_check(PBE, 52902, 4);
+    b3lyp_gradient_matches_central_difference_52900: form_check(Functional::B3lyp, 52900, 3);
 }
 
 /// One thread and the caller's pool give the same bits.
@@ -237,4 +227,5 @@ fn thread_check(functional: Functional) {
 #[test]
 fn the_result_does_not_depend_on_the_thread_count() {
     thread_check(LDA);
+    thread_check(PBE);
 }
