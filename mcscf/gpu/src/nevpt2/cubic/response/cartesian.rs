@@ -1,18 +1,17 @@
-//! `nevpt2_cubic_response`'s stacks taken onto the Cartesians projected
-//! onto the coordinates' span (the step's doc, stage 8; the `parts`
-//! module's), and the parts' host arrays and tenants, in a module of its
-//! own beside the body, which would pass its length's cap with them.
+//! [`response`](super::response)'s stacks taken onto the Cartesians
+//! projected onto the coordinates' span (its stage 8; the `parts`
+//! module's), and the parts' host arrays and tenants.
 
+use contracts::debug_requires;
+use fb_core::eq;
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Lease, PinnedScratch};
+use fb_core_gpu::budget::{DeviceScratch, HeapBuf, Lease, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_mcscf::nevpt2::cubic::one_root;
-use fb_mcscf::nevpt2::hessian::accumulate;
 
-use super::super::tenants::PartSpans;
-use super::body::up;
-use crate::steps::GPU0;
+use super::spans::PartSpans;
+use super::{GPU0, up};
+use crate::nevpt2::hessian::accumulate;
 
 /// `into`, `n_x` columns of `len`, column x the sum over `w`'s rows i of
 /// `w[i n_x + x]` times column i of `column`: a coordinates' stack taken
@@ -37,13 +36,12 @@ pub(super) fn expand(
 }
 
 /// `t`, `n³`, projected by the symmetric `n × n` `p` on every index,
-/// through `next` of `t`'s size.
-pub(in crate::steps::nevpt2::cubic) fn project(
-    t: &mut [f64],
-    p: &[f64],
-    n: usize,
-    next: &mut [f64],
-) {
+/// through `next`.
+#[debug_requires(
+    eq!(t.len(), n.pow(3)) && eq!(next.len(), t.len()) && eq!(p.len(), n * n),
+    "t is n³, next its size and p n²"
+)]
+pub fn project(t: &mut [f64], p: &[f64], n: usize, next: &mut [f64]) {
     for axis in 0..3 {
         let stride = n.pow(2 - axis);
         for (e, o) in next.iter_mut().enumerate() {
@@ -56,10 +54,10 @@ pub(in crate::steps::nevpt2::cubic) fn project(
     }
 }
 
-/// The parts' host arrays, on the heap from `mem_budget`: P, the
-/// projected stacks and λ^x, γ and Γ, the Lagrangian's (Z, z), the
-/// skeleton's pieces, the zero k = 3 and the cubics the body writes.
-pub(super) struct Host {
+/// The parts' host arrays, on the caller's heap: P, the projected stacks
+/// and λ^x, γ and Γ, the Lagrangian's (Z, z), the skeleton's pieces, the
+/// zero k = 3 and the cubics the body writes.
+pub struct Host {
     pub(super) r: HeapBuf<f64>,
     pub(super) p: HeapBuf<f64>,
     pub(super) kappa: HeapBuf<f64>,
@@ -87,15 +85,14 @@ pub(super) struct Host {
 impl Host {
     /// The arrays at `k` coordinates over `x` Cartesians, `n` AOs, `q` aux
     /// functions, `m` orbitals and `a` active ones, `count` pairs and
-    /// `dim` determinants.
-    pub(super) fn new(
-        budget: &Budget<'_>,
+    /// `dim` determinants, each from `heap` at its length.
+    pub fn new(
+        mut heap: impl FnMut(usize) -> HeapBuf<f64>,
         (k, x): (usize, usize),
         (n, q, m, a): (usize, usize, usize, usize),
         (count, dim): (usize, usize),
     ) -> Host {
         let (m2, per, x3) = (m * m, count + dim, x.pow(3));
-        let heap = |len: usize| budget.heap(len);
         Host {
             r: heap(k * x),
             p: heap(x * x),
@@ -123,11 +120,10 @@ impl Host {
     }
 }
 
-/// [`PartSpans`] carved: the body's spans, kept for [`parts`], and the
-/// tenants the body's product stage fills first ([`PartTenants::start`],
-/// [`PartTenants::first_order`]).
+/// [`PartSpans`] carved: the tenants the product stage fills first
+/// ([`PartTenants::start`], [`PartTenants::first_order`]) and the parts
+/// read.
 pub(super) struct PartTenants<'l> {
-    pub(super) body: Option<one_root::Spans>,
     pub(super) r: DeviceScratch<'l, f64>,
     pub(super) stacks: [DeviceScratch<'l, f64>; 6],
     pub(super) first: [DeviceScratch<'l, f64>; 3],
@@ -139,11 +135,10 @@ pub(super) struct PartTenants<'l> {
 }
 
 impl PartSpans {
-    /// The tenants on `lease`, the body's spans kept for [`parts`].
+    /// The tenants on `lease`.
     pub(super) fn carve<'l>(self, lease: &'l Lease<'_>) -> PartTenants<'l> {
         let dev = |span| lease.device(GPU0, span);
         PartTenants {
-            body: Some(self.body),
             r: dev(self.q),
             stacks: self.stacks.map(dev),
             first: self.first.map(dev),

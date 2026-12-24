@@ -14,11 +14,11 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_core_gpu::scope;
+use fb_mcscf::nevpt2::cubic::response::project;
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
 use serde_json::{Map, json};
 
 use super::response::Nevpt2CubicResponseStep;
-use super::response::cartesian::project;
 use super::skeleton::Nevpt2CubicSkeletonStep;
 use crate::bus::{MainBus, Shared};
 use crate::steps::casscf::CasscfStep;
