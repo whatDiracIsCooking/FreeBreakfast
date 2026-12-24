@@ -2422,7 +2422,16 @@ hold it:
 1. **A generator** computes the difference and writes the reference: a
    case of the test file, `writes_the_difference_references`, that runs
    only under `FB_WRITE_FD_REFERENCES=1` and otherwise returns at once, so
-   no gate takes a difference.
+   no gate takes a difference. It runs under `cargo test --profile fd`,
+   the workspace's `fd` profile, release's code with `debug-assertions`
+   on, so a case that breaks a callee's `#[debug_requires]` panics before
+   its reference is written (#5864); its harness's `fd::writing` refuses
+   the variable in a build without them, `--release` among them.
+   It costs little: on a GH200, each generator timed alone under the
+   card lock against the same harness built `--release`, `hessian_device`
+   took 0.40 s against 0.43 s and `nevpt2_cubic_qd_unequal_couplings_device`
+   106 s against 92 s, so the NEVPT2 cubic sets below, about 4198 s in
+   release, take about 4800 s under it (× 1.15).
 2. **A committed reference** it writes beside the crate that reads it,
    `tests/data/<test>_fd.json`, with its provenance: the command that
    wrote it, the card and the revision, and what it was taken at (the

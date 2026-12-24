@@ -291,7 +291,7 @@ and the revision; never edit one by hand.
 From the checkout root, `<test>` the file's test:
 
 ```bash
-FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-integrals-host \
+FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-integrals-host \
   --test <test> -- --include-ignored --exact writes_the_difference_references --test-threads=1
 ```
 

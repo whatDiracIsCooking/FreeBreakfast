@@ -134,6 +134,15 @@ disallowed_macros = "deny"
 [profile.release]
 panic = "abort"
 
+# The finite-difference generators' build (docs/testing.md,
+# "Finite-difference references are generated, not recomputed"): release's
+# code with every #[debug_requires] on, so a generator's case that breaks a
+# callee's contract panics before its reference is written. Its time beside
+# release's is recorded there.
+[profile.fd]
+inherits = "release"
+debug-assertions = true
+
 # fb-stamps' atomic SCF optimized in the debug build too, contracts still on:
 # fb-stamps' bitwise check of the stamps (tests/baked_stamps.rs) runs it for
 # H, C and O of every compiled-in set, 29 s unoptimized. Rust neither contracts nor reassociates
