@@ -1,14 +1,15 @@
-# host_scf — a density-fitted SCF and its gradient on the host
+# host_scf — a density-fitted SCF, its gradient and its Hessian on the host
 
-The host SCF milestones' crate (108, and 110 for the open shell and the
-gradients): the three-centre integrals
-`(μν|P)` between an orbital and an auxiliary basis and their nuclear
-derivatives, the fitted Coulomb and exchange matrices, the restricted
+The host SCF milestones' crate (108, 110 for the open shell and the
+gradients, and 119 for the Hessian): the three-centre integrals
+`(μν|P)` between an orbital and an auxiliary basis and their first and
+second nuclear derivatives, the fitted Coulomb and exchange matrices, the restricted
 Hartree-Fock from the SAD stamps by DIIS, a Fock hook through which another
 prototype adds a density-dependent term without touching the SCF, the
 coupled-perturbed solver with the hook's kernel, the unrestricted
-Hartree-Fock through the same hook, and the nuclear gradients of both with
-the hook's term. Plain Rust over the
+Hartree-Fock through the same hook, the nuclear gradients of both with
+the hook's term, and the restricted one's nuclear Hessian with the hook's
+second derivatives and kernel. Plain Rust over the
 rebuild's device-free crates (`fb-core`, `fb-basis`, `fb-io`,
 `fb-integrals-host`, `fb-stamps`), with faer for the dense linear algebra:
 no GPU, no kernel library, no CMake target. Every module is checked
@@ -197,28 +198,34 @@ hartree/bohr against the difference of its energy.
 
 Every restricted test under `tests/` runs on the three closed shells of `molecules.json` (the open-shell ones on its two others); the largest is
 formaldehyde (4 atoms, nao 38, naux 186), and the three-centre files add
-water in `three_center.py`'s high-l sets (nao 56, naux 131). Each test file,
-one `cargo test` run of each build on the 4-core cloud container (4
-threads; debug is this crate at opt-level 1 over dependencies at 3):
+water in `three_center.py`'s high-l sets (nao 56, naux 131). Each test file's
+own time in one `cargo test --locked`, 96 s in all, in debug (this crate at
+opt-level 1 over dependencies at 3) on 4 threads of a claude.ai cloud
+container, 4 vCPU Intel Xeon @ 2.30GHz, nothing else running on it
+(milestone 119):
 
-| Test file | Tests | Largest system | debug | release |
-|-----------|-------|----------------|-------|---------|
-| `src/` (`linalg`, the Boys function) | 7 | a random pencil, n = 50 | 0.45 s | 0.46 s |
-| `tests/harness.rs` | 2 | formaldehyde | 0.02 s | 0.01 s |
-| `tests/three_center.rs` | 4 | formaldehyde; water high l | 0.22 s | 0.26 s |
-| `tests/three_center_gradient.rs` | 3 | formaldehyde; water high l (4 × 6N tensors each) | 3.00 s | 3.87 s |
-| `tests/jk.rs` | 4 | formaldehyde | 0.28 s (box shared) | 0.11 s (the 2 cases before #6049) |
-| `tests/rhf.rs` | 5 | formaldehyde | 1.7 s (box loaded; the 3 cases before #5881 0.13 s) | 0.13 s (those 3) |
-| `tests/hook.rs` | 3 | formaldehyde | 0.50 s | 0.65 s |
-| `tests/cphf.rs` | 5 | formaldehyde (180 SCFs of the differences) | 7.7 s (box shared) | 4.75 s (the 4 cases before #6046) |
-| `tests/rhf_gradient.rs` | 1 | formaldehyde (120 SCFs) | 10.00 s | 6.55 s |
-| `tests/hook_gradient.rs` | 1 | formaldehyde (120 SCFs) | 10.87 s | 8.18 s |
-| `tests/uhf.rs` | 3 | formaldehyde, as a singlet | 0.54 s | 0.35 s |
-| `tests/uhf_gradient.rs` | 3 | formaldehyde, as a singlet; methylene (72 of the 96 SCFs) | 4.20 s | 2.91 s |
+| Test file | Tests | Largest system | debug |
+|-----------|-------|----------------|-------|
+| `src/` (`linalg`, the Boys function) | 7 | a random pencil, n = 50 | 0.30 s |
+| `tests/harness.rs` | 2 | formaldehyde | 0.01 s |
+| `tests/three_center.rs` | 4 | formaldehyde; water high l | 0.16 s |
+| `tests/three_center_gradient.rs` | 3 | formaldehyde; water high l | 2.42 s |
+| `tests/three_center_derivative.rs` | 2 | formaldehyde; water high l | 4.44 s |
+| `tests/three_center_hessian.rs` | 2 | formaldehyde; water high l | 14.93 s |
+| `tests/jk.rs` | 4 | formaldehyde | 0.13 s |
+| `tests/jk_derivative.rs` | 4 | formaldehyde | 2.77 s |
+| `tests/two_electron_hessian.rs` | 4 | formaldehyde | 11.77 s |
+| `tests/rhf.rs` | 5 | formaldehyde | 0.34 s |
+| `tests/rhf_gradient.rs` | 2 | formaldehyde | 9.75 s |
+| `tests/rhf_hessian.rs` | 5 | formaldehyde | 16.74 s |
+| `tests/hook.rs` | 3 | formaldehyde | 0.43 s |
+| `tests/hook_gradient.rs` | 1 | formaldehyde | 5.34 s |
+| `tests/hook_hessian.rs` | 4 | formaldehyde | 17.46 s |
+| `tests/cphf.rs` | 5 | formaldehyde | 6.84 s |
+| `tests/uhf.rs` | 4 | formaldehyde, as a singlet | 0.25 s |
+| `tests/uhf_gradient.rs` | 3 | formaldehyde, as a singlet; methylene | 2.04 s |
 
-At milestone 108 the whole `cargo test --locked` was 45 s from a built
-dependency tree, the compiling most of it; the last four files (#5682's runs)
-add their own times. Release is no faster than debug: the debug
+Release was no faster than debug at milestone 108: the debug
 profile already optimizes (`## Running it`), so a dependent may test in
 debug with every contract on.
 
@@ -333,7 +340,7 @@ four-centre integrals, 2e-5 hartree from the fitted energy on water, so the
 | `faer_blas_lapack` | none | no, its `build.rs` links OpenBLAS | No SCF: eigensolvers timed on S and `(P\|Q)`. |
 | `full_eri_gradient` | a PySCF golden (`reference/data/<system>_density.npy`), the exact-integral RHF | no, `fb-core-gpu` | No: links, and its RHF is over the four-centre integrals, which this crate has not. |
 | `gemm` | none | no, `wwr-sys` | No SCF: a GEMM. |
-| `grid` | this crate's in `tests/kohn_sham.rs` (#5788); E_xc, V_xc and their gradient alone, at a PySCF golden (`tests/data/ks_<name>_dm.npy`), a converged RKS/PBE density | yes | **Yes, #5788**: a Kohn-Sham SCF, `ks::vxc` through the hook, which adds `V_xc + K/2` (a pure functional has no exact exchange). Against PySCF's DF-RKS, a new golden: the committed density is over exact J. #5594, which it waited on, is closed. |
+| `grid` | this crate's, in `ks_scf` (milestones 116 and 119: the SCF, its gradient and Hessian, and the coupled-perturbed solver with the xc kernel) and `tests/kohn_sham.rs` (#5788); E_xc, V_xc and their gradient alone, at a PySCF golden (`tests/data/ks_<name>_dm.npy`), a converged RKS/PBE density | yes | **Yes, #5788**: a Kohn-Sham SCF, `ks::vxc` through the hook, which adds `V_xc + K/2` (a pure functional has no exact exchange). Against PySCF's DF-RKS, a new golden: the committed density is over exact J. #5594, which it waited on, is closed. |
 | `handle_ring` | none | no, `wwr-sys` | No SCF: BLAS handles. |
 | `host_scf` | itself | yes | This crate. |
 | `invariant_nevpt2` | PySCF, the start of its DF-SA-CASSCF | no package (Python) | No: Python, and a CASSCF. |
@@ -491,7 +498,7 @@ opt-level 1, its dependencies at 3):
 
 The debug build is as fast as the release one here, so the later
 modules' tests can build a tensor per finite-difference step freely: the
-whole test file runs in 0.23 s in debug.
+whole test file runs in 0.16 s in debug.
 
 ### `three_center_gradient`
 
@@ -552,7 +559,7 @@ build:
 | h2s | 28 | 158 | 0.166 s | 0.051 s |
 | water, high l | 56 | 131 | 0.183 s | 0.056 s |
 
-The test file runs in 3.1 s in debug on 4 threads (9.8 s on one), almost
+The test file runs in 2.4 s in debug on 4 threads, almost
 all of it the 4 × 6N tensor builds of the differences.
 
 ### `three_center_derivative`
@@ -590,8 +597,7 @@ l >= 1.
 | contracted with a seeded random `Γ` vs `contract_gamma`, all four, every aux shell on its atom and every third one on none, of the largest element | 1e-12 | 1.4e-14 (formaldehyde) |
 
 The largest derivative is 1.9 to 2.8 on the four. One coordinate takes
-about one tensor build: 0.04 s (water) to 0.11 s (formaldehyde) in debug,
-on a cloud container that was busy with other work.
+about one tensor build: 0.007 s (water) to 0.027 s (formaldehyde) in debug.
 
 ### `three_center_hessian`
 
@@ -638,8 +644,8 @@ shell's `‖∇φ‖`, times `‖Γ ∘ (μν|P)‖_F`, a sum of random signs.
 
 The bars are per system and form; the table has each row's tightest.
 
-One contraction takes 0.02 s on water, 0.16 s on formaldehyde and 0.07 s on
-H2S in debug, on a cloud container that was busy with other work.
+One contraction takes 0.01 to 0.02 s on water, 0.04 s on formaldehyde and
+0.02 to 0.03 s on H2S in debug.
 
 ### `jk`
 
@@ -728,7 +734,7 @@ geometry, h = 1e-3 bohr). The bar is `three_center_derivative`'s formula,
 | the same, H2S | 5.4e-9, 3.2e-9 | 4.9e-12, 3.2e-12 |
 | `½ tr(D ∂J)`, `−¼ tr(D ∂K)` vs `rhf_gradient`'s terms, relative | 1e-11 | 1.5e-14, 2.7e-14 |
 
-The largest elements are 0.8 to 2.8. A coordinate took 0.08 to 0.11 s in
+The largest elements are 0.8 to 2.8. A coordinate takes 0.02 to 0.05 s in
 debug, with the other molecules' tests running beside it.
 
 ### `rhf`
@@ -804,8 +810,7 @@ The orbital energies, `|D S D / 2 − D|` (1.1e-14 at worst) and
 `|Cᵀ S C − 1|` (2.8e-14) are printed, not gated. A run held to 3 builds
 is an error, and the water cation (doublet) is refused. Times are debug
 on the 4-core cloud container, the tests' own clock, the `Fit` included;
-these cases run in 0.14 s, the exchange fraction's in about 2 s on a
-loaded box.
+the whole test file runs in 0.34 s.
 
 ### `rhf_gradient`
 
@@ -849,7 +854,7 @@ zero. The fitting functions move with their atoms, so PySCF's
 The difference is of `rhf`'s energy at a step of 1e-3 bohr, by the five-point
 stencil. The three-point one's `h²` truncation at that step is past the bar
 on two of the three (2.7e-7, 1.7e-7, 8.8e-8), as `three_center_gradient`'s
-is. The times are debug, one run each. The test file is 9.4 s, the
+is. The times are debug, one run each. The test file is 9.8 s, the
 differences' 120 SCFs nearly all of it.
 
 At an exchange fraction (#5885), the same two bars, `rhf_gradient.py`'s
@@ -944,8 +949,8 @@ PySCF's own gradient; hartree/bohr²):
 | water, 0.2 | 8.0e-10 | | 6.9e-10 | 2.4e-11 |
 
 The largest elements are 0.32 to 0.87. A Hessian takes 99 to 159 products of
-the orbital Hessian, about 12 a coordinate. The test file ran in 39 s in
-debug on a busy 4-core container.
+the orbital Hessian, about 12 a coordinate. The test file runs in 17 s in
+debug.
 
 ### `uhf`
 
@@ -989,7 +994,7 @@ higher, which that analysis leaves.
 
 On every closed-shell molecule the singlet `uhf` is `rhf` to 1.0e-12
 hartree (H2S; the bar is 1e-9), `⟨S²⟩` zero to 5e-14. One run is 0.10 to
-0.13 s in debug on the 4-core cloud container; the test file 0.55 s.
+0.13 s in debug on the 4-core cloud container; the test file 0.25 s.
 
 ### `uhf_gradient`
 
@@ -1107,7 +1112,7 @@ which runs in 0.6 s):
 | formaldehyde | −113.876185031259 | +0.767902 | 17 (55) |
 | h2s | −398.708082183372 | −5.782348 | 15 (41) |
 
-The whole test file runs in 0.8 s in debug on the 4-core cloud container.
+The whole test file runs in 0.43 s in debug on the 4-core cloud container.
 
 **The gradient's checks** (`tests/hook_gradient.rs`, #5679, in the same
 charges held fixed, SCFs to 1e-10, against `reference/hook_gradient.py`,
@@ -1120,7 +1125,7 @@ hartree/bohr):
 | formaldehyde | 0.030874 (0.021837) | 6.6e-10 | 3.2e-11 | 1.5e-14 |
 | h2s | 0.026708 (0.075752) | 2.6e-9 | 3.8e-11 | 8.7e-15 |
 
-The difference is `rhf_gradient`'s five-point one. The test file is 8.9 s.
+The difference is `rhf_gradient`'s five-point one. The test file is 5.3 s.
 
 **The Hessian's terms** (#6062). `rhf_hessian` takes the same caller's
 `HessianHook { term, kernel }`. `term` is called once with the converged `D`
@@ -1240,7 +1245,7 @@ to two products is an error.
 | h2s | 13.909006 | 17.895791 | 12.207289 | 13, 13, 13 | 0.023 s |
 
 (In the molecules' turned frames, so `α` is full; atomic units.) The
-whole test file runs in 8 s in debug on the 4-core cloud container, the
+whole test file runs in 6.8 s in debug on the 4-core cloud container, the
 finite differences' 180 SCFs nearly all of it.
 
 ## The molecules and the harness
