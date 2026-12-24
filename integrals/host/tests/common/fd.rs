@@ -20,16 +20,29 @@ use serde_json::{Value, json};
 /// case returns at once, so no gate recomputes a difference.
 pub const WRITE: &str = "FB_WRITE_FD_REFERENCES";
 
-/// Whether this run writes the references.
+/// Whether this run writes the references: only in a build with the debug
+/// contracts on, [`command`]'s `--profile fd`, so a case that breaks a
+/// callee's `#[debug_requires]` panics before its reference is written.
+///
+/// # Panics
+/// If [`WRITE`] is set in a build without debug assertions (`--release`),
+/// naming the profile.
 pub fn writing() -> bool {
-    std::env::var(WRITE).is_ok_and(|v| v == "1")
+    let on = std::env::var(WRITE).is_ok_and(|v| v == "1");
+    assert!(
+        !on || cfg!(debug_assertions),
+        "{WRITE}=1 in a build without debug assertions: a generator runs under \
+         `cargo test --profile fd`, so its callees' debug contracts hold"
+    );
+    on
 }
 
 /// The command that writes `test`'s references: its generator case,
-/// `writes_the_difference_references`, alone, in release, under [`WRITE`].
+/// `writes_the_difference_references`, alone, under the `fd` profile
+/// (release's code, its debug contracts on) and [`WRITE`].
 pub fn command(test: &str) -> String {
     format!(
-        "{WRITE}=1 cargo test --release --locked -p {} --test host -- --include-ignored \
+        "{WRITE}=1 cargo test --profile fd --locked -p {} --test host -- --include-ignored \
          --exact {test}::writes_the_difference_references --test-threads=1",
         env!("CARGO_PKG_NAME")
     )
