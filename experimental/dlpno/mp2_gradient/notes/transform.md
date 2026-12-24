@@ -17,7 +17,8 @@ of its columns, zero in the PAO rows an LMO does not keep:
 ## The surface
 
 - `TransformInputs { eri, basis, aux, c, paos, maps }`: the forward's six
-  arguments.
+  arguments; `eri` is any `eri3::BlockSource`, `Eri3` or a stored
+  `PackedTensor` (#6092).
 - `TransformAdjoint { c, paos, gamma }`: three caller's buffers, added to.
   `paos` is `PaosAdjoint::coefficients`; `gamma` is one zeroed
   `pair_count(nao) × naux` buffer, `contract_gamma`'s argument.
@@ -38,7 +39,7 @@ of its columns, zero in the PAO rows an LMO does not keep:
 - **The integrals are computed a second time**, one block per aux shell,
   as the forward did; nothing three-index but Γ outlives a batch.
 - `fb_dlpno_mp2::transform::function_shells` and `shells_covering` are
-  public for this: the adjoint asks `Eri3::block` for the block the
+  public for this: the adjoint asks `eri.block` for the block the
   forward asked for.
 
 ## The memory
@@ -69,6 +70,14 @@ the inner product, bar 1e-10:
 | `⟨C̄, v⟩` against `⟨w, J v⟩` | 2.0e-14 |
 | `⟨P̃̄, v⟩` against `⟨w, J v⟩` | 1.9e-14 |
 | `Σ Γ (μν\|K)`, `host_scf`'s tensor, against `⟨w, slabs⟩` | 7.2e-14 |
+
+Over a stored `PackedTensor`, h2o_dimer and butane at the default maps
+(which cut nothing there), bar 1e-12 (#6092):
+
+| Check | Worst seen |
+|---|---|
+| the slabs and the adjoints at `host_scf`'s tensor, against `Eri3`'s | 1.6e-15 |
+| `⟨Γ(w), I⟩` against `⟨w, transform(I)⟩`, a seeded random I | 3.2e-14 |
 
 Beside them: every element the maps leave out is exactly zero, a second
 target start is added to, and one and three threads agree to the bit.

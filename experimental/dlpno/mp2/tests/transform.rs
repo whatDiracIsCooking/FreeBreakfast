@@ -21,17 +21,25 @@
 //! terms of mixed sign, so the gap is near `1e-15` of the largest element.
 //! The truncated case is an identity, not an approximation: the maps say
 //! which terms are summed.
+//!
+//! A stored tensor (`eri3::PackedTensor`, #6092) goes through the same
+//! contraction: `host_scf`'s packed tensor of the same integrals gives
+//! `Eri3`'s slabs at the default maps to the same bar, which is here the
+//! two integral routes' own agreement (each within some 1e-13 of PySCF's,
+//! `tests/eri3.rs`), the map being linear in the tensor.
 
 use std::time::Instant;
 
 use fb_basis::BasisSet;
-use fb_dlpno_mp2::eri3::Eri3;
+use fb_dlpno_mp2::energy;
+use fb_dlpno_mp2::eri3::{BlockSource, Eri3, PackedTensor};
 use fb_dlpno_mp2::linalg::matmul;
 use fb_dlpno_mp2::molecules;
 use fb_dlpno_mp2::pao::{Paos, ao_atoms};
 use fb_dlpno_mp2::sparse_map::SparseMap;
 use fb_dlpno_mp2::thresholds::Thresholds;
 use fb_dlpno_mp2::transform::{TransformMaps, Transformed, transform};
+use fb_host_scf::three_center::{pair_count, tensor_into};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
@@ -285,6 +293,96 @@ fn water_truncated_maps_sum_exactly_their_terms() {
 #[test]
 fn butane_truncated_maps_sum_exactly_their_terms() {
     truncated_case("butane", 5534, 2);
+}
+
+/// The packed tensor of the same integrals in `Eri3`'s place, at the
+/// energy's own LMOs, PAOs and default maps.
+fn stored_tensor_case(name: &str) {
+    let molecule = molecules::load(name).unwrap();
+    let orbitals = energy::orbitals(&molecule).unwrap();
+    let thresholds = Thresholds::default();
+    let list = energy::pairs(&orbitals, &thresholds).unwrap();
+    let domains = energy::domains(&orbitals, &list.map, &thresholds);
+    let want = energy::half_transform(&orbitals, &domains);
+    let (basis, aux) = (&orbitals.basis, &orbitals.aux);
+    let (nao, naux) = (orbitals.nao(), aux.nao_sphe() as usize);
+    let mut tensor = vec![0.0; pair_count(nao) * naux];
+    tensor_into(basis, aux, &mut tensor);
+    let got = transform(
+        &PackedTensor::new(basis, aux, &tensor),
+        basis,
+        aux,
+        &orbitals.lmos.coefficients,
+        &orbitals.paos.coefficients,
+        &TransformMaps {
+            aux_to_ao_lmo: &domains.aux_lmo_ao,
+            aux_to_ao_pao: &domains.aux_pao_ao,
+            aux_to_lmo: &domains.aux_lmo,
+            lmo_to_ao: &domains.lmo_ao,
+            pao_to_ao: &domains.pao_ao,
+            lmo_to_pao_ext: &domains.ext_pao,
+        },
+    );
+    assert_eq!(got.integrals, want.integrals);
+    let (mut error, mut largest) = (0.0_f64, 0.0_f64);
+    for (g, w) in got.slabs.iter().zip(&want.slabs) {
+        assert_eq!((&g.paos, &g.aux), (&w.paos, &w.aux));
+        for (g, w) in g.values.iter().zip(&w.values) {
+            largest = largest.max(w.abs());
+            error = error.max((g - w).abs());
+        }
+    }
+    let relative = error / largest;
+    println!("{name} stored tensor: max |Δ| / max |T| {relative:.2e}, bar {BAR:.0e}");
+    assert!(relative <= BAR, "relative error {relative:e}");
+}
+
+#[test]
+fn water_dimer_slabs_from_the_stored_tensor() {
+    stored_tensor_case("h2o_dimer");
+}
+
+#[test]
+fn butane_slabs_from_the_stored_tensor() {
+    stored_tensor_case("butane");
+}
+
+/// A stored tensor's block is its elements, whatever the order of the lists
+/// and on both sides of the diagonal: every element told apart, exactly.
+#[test]
+fn a_stored_tensors_block_is_its_elements() {
+    let case = case("h2o", 6092);
+    let (nao, naux) = (case.eri.nao(), case.eri.naux());
+    let value = |mu: usize, nu: usize, k: usize| (mu.max(nu) * nao + mu.min(nu)) * naux + k;
+    let mut tensor = Vec::with_capacity(pair_count(nao) * naux);
+    for mu in 0..nao {
+        for nu in 0..=mu {
+            tensor.extend((0..naux).map(|k| value(mu, nu, k) as f64));
+        }
+    }
+    let stored = PackedTensor::new(&case.basis, &case.aux, &tensor);
+    assert_eq!((stored.nao(), stored.naux()), (nao, naux));
+    let functions = |set: &BasisSet, shells: &[usize]| -> Vec<usize> {
+        let first = |s: usize| set.ao_offset_sphe(s as u32) as usize;
+        let count = |s: usize| set.shells()[s].function_count_sphe() as usize;
+        shells
+            .iter()
+            .flat_map(|&s| first(s)..first(s) + count(s))
+            .collect()
+    };
+    let n = case.basis.nshells() as usize;
+    let (mu_shells, nu_shells) = ([n - 1, 0, 3], [2, n - 1, 4, 0]);
+    let mu_fns = functions(&case.basis, &mu_shells);
+    let nu_fns = functions(&case.basis, &nu_shells);
+    for k in 0..case.aux.nshells() as usize {
+        let mut want = Vec::new();
+        for q in functions(&case.aux, &[k]) {
+            for &nu in &nu_fns {
+                want.extend(mu_fns.iter().map(|&mu| value(mu, nu, q) as f64));
+            }
+        }
+        assert_eq!(stored.block(k, &mu_shells, &nu_shells), want, "K shell {k}");
+    }
 }
 
 /// A combination of a domain's PAOs cut to one AO set has a tail at most

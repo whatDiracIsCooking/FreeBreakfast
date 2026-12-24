@@ -9,6 +9,10 @@
 //! - [`Eri3::dense`]: every aux shell over every AO shell, the
 //!   `nao × nao × naux` tensor, for tests: [`Eri3::block`] with full lists,
 //!   shell by shell, so a block is bitwise its slice.
+//! - [`BlockSource`]: a three-index tensor read by such blocks, which is
+//!   all the sparse transformation and its adjoint ask of one: [`Eri3`],
+//!   its integrals computed on the call, or [`PackedTensor`], a stored
+//!   tensor such as a derivative of the integrals.
 //!
 //! **The integral** (McMurchie–Davidson; Helgaker, "Molecular
 //! Electronic-Structure Theory", 9.9). For primitives `a` on `A`, `b` on
@@ -46,6 +50,9 @@
 
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics};
+use fb_core::eq;
+use fb_core::primitives::lower_index;
+use fb_host_scf::three_center::pair_count;
 use rayon::prelude::*;
 
 /// `2 π^(5/2)`, the Coulomb integral's constant.
@@ -228,6 +235,108 @@ impl Eri3 {
         let mut out = Vec::with_capacity(self.nao * self.nao * self.naux);
         for k in 0..self.aux.len() {
             out.extend(self.block(k, &all, &all));
+        }
+        out
+    }
+}
+
+/// A three-index tensor `X(μν|K)`, symmetric in `μ` and `ν`, over an
+/// orbital basis's AOs and a fitting set's functions, read a shell block at
+/// a time.
+pub trait BlockSource: std::fmt::Debug + Sync {
+    /// The orbital basis's spherical function count.
+    fn nao(&self) -> usize;
+
+    /// The fitting set's spherical function count.
+    fn naux(&self) -> usize;
+
+    /// `X(μν|K)` for every function `K` of aux shell `k`, `μ` over the
+    /// functions of the AO shells `mu_shells` and `ν` over those of
+    /// `nu_shells`, in [`Eri3::block`]'s layout.
+    fn block(&self, k: usize, mu_shells: &[usize], nu_shells: &[usize]) -> Vec<f64>;
+}
+
+impl BlockSource for Eri3 {
+    fn nao(&self) -> usize {
+        Eri3::nao(self)
+    }
+
+    fn naux(&self) -> usize {
+        Eri3::naux(self)
+    }
+
+    fn block(&self, k: usize, mu_shells: &[usize], nu_shells: &[usize]) -> Vec<f64> {
+        Eri3::block(self, k, mu_shells, nu_shells)
+    }
+}
+
+/// A stored tensor in `fb_host_scf::three_center::tensor_into`'s layout:
+/// `X(μν|K)`, `ν <= μ`, at `lower_index(μ, ν) * naux + K`.
+#[derive(Clone, Debug)]
+pub struct PackedTensor<'a> {
+    /// `npairs × naux`.
+    values: &'a [f64],
+    /// The first function of each AO shell, then `nao`.
+    orbital: Vec<usize>,
+    /// The first function of each aux shell, then `naux`.
+    aux: Vec<usize>,
+}
+
+impl<'a> PackedTensor<'a> {
+    /// The tensor `values` over the orbital basis `basis` and the fitting
+    /// set `aux`, both read only for their shell layout.
+    #[debug_requires(
+        eq!(
+            values.len(),
+            pair_count(basis.nao_sphe() as usize) * aux.nao_sphe() as usize
+        ),
+        "values is npairs × naux"
+    )]
+    #[must_use]
+    pub fn new(basis: &BasisSet, aux: &BasisSet, values: &'a [f64]) -> PackedTensor<'a> {
+        let offsets = |set: &BasisSet| -> Vec<usize> {
+            (0..set.nshells())
+                .map(|s| set.ao_offset_sphe(s) as usize)
+                .chain([set.nao_sphe() as usize])
+                .collect()
+        };
+        PackedTensor {
+            values,
+            orbital: offsets(basis),
+            aux: offsets(aux),
+        }
+    }
+
+    /// The functions of the AO shells `shells`, in their order.
+    fn functions(&self, shells: &[usize]) -> Vec<usize> {
+        shells
+            .iter()
+            .flat_map(|&s| self.orbital[s]..self.orbital[s + 1])
+            .collect()
+    }
+}
+
+impl BlockSource for PackedTensor<'_> {
+    fn nao(&self) -> usize {
+        self.orbital[self.orbital.len() - 1]
+    }
+
+    fn naux(&self) -> usize {
+        self.aux[self.aux.len() - 1]
+    }
+
+    fn block(&self, k: usize, mu_shells: &[usize], nu_shells: &[usize]) -> Vec<f64> {
+        let (mu, nu) = (self.functions(mu_shells), self.functions(nu_shells));
+        let (naux, k0, nk) = (self.naux(), self.aux[k], self.aux[k + 1] - self.aux[k]);
+        let pairs = mu.len() * nu.len();
+        let mut out = vec![0.0; pairs * nk];
+        for (j, &n) in nu.iter().enumerate() {
+            for (i, &m) in mu.iter().enumerate() {
+                let from = lower_index(m.max(n), m.min(n)) * naux + k0;
+                for (q, &x) in self.values[from..from + nk].iter().enumerate() {
+                    out[i + mu.len() * j + pairs * q] = x;
+                }
+            }
         }
         out
     }

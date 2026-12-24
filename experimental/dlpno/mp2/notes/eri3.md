@@ -18,6 +18,14 @@ time, over a caller's list of AO shells for `μ` and one for `ν`.
   `μ + nao (ν + nao K)` (PySCF's `int3c2e` shape, Fortran order): `block`
   with full lists, aux shell after aux shell.
 - `Eri3::nao()`, `Eri3::naux()`.
+- `BlockSource { nao, naux, block }` (#6092): what `transform` and
+  `../mp2_gradient`'s adjoint read a three-index tensor through, a trait
+  object's reference. `Eri3` is one; `PackedTensor::new(&basis, &aux,
+  &values)` is the other, over a stored tensor `X(μν|K)` symmetric in μ
+  and ν (a derivative of the integrals along a direction), in
+  `fb_host_scf::three_center::tensor_into`'s layout: `ν <= μ` at
+  `lower_index(μ, ν) * naux + K`. Its block copies elements, so it is
+  exact, in the same layout as `Eri3::block`'s.
 
 ## The method
 
@@ -45,6 +53,8 @@ relative, and the two branches against each other on 20..40 at 1e-14).
 | H2O dense tensor vs PySCF `int3c2e` (`reference/eri3.py`) | 1e-11 absolute | 1.3e-13 (max \|ref\| 5.8) |
 | `(μν\|K) − (νμ\|K)` | 1e-13 | 4.9e-16 |
 | Blocks over seeded random shuffled sublists, every aux shell, vs the dense slice | bitwise | equal |
+
+`PackedTensor` is checked where it is read, in `tests/transform.rs`.
 
 The golden bar follows the metric's (`integrals/host/tests/host/metric.rs`,
 `1e-12 max |M_ref|`): with a largest element near 6 that is 6e-12, and the

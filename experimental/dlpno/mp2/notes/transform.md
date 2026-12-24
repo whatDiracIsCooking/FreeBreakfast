@@ -8,7 +8,8 @@ the digest's "The pipeline", step 6 (`../../README.md`).
 - `transform(&eri, &basis, &aux, c, paos, &maps) -> Transformed`: `c` the
   valence LMOs (`nao × n_lmo`, column-major), `paos` the redundant PAOs
   (`nao × n_pao`, column μ̃ PAO μ̃), `basis` and `aux` the sets `Eri3::new`
-  took (read only for their shell layout).
+  took (read only for their shell layout). `eri` is any
+  `eri3::BlockSource` (#6092): `Eri3`, or a stored `PackedTensor`.
 - `TransformMaps`: the six maps as plain `SparseMap` references, every one
   over functions: `aux_to_ao_lmo` `L(K→μ)`, `aux_to_ao_pao` `L(K→ν)`,
   `aux_to_lmo` `L(K→i)`, `lmo_to_ao` `L(i→μ)`, `pao_to_ao` `L(μ̃→ν)`,
@@ -18,7 +19,7 @@ the digest's "The pipeline", step 6 (`../../README.md`).
   `Slab { paos, aux, values }` per LMO, `values[p + paos.len() q]` PAO
   `paos[p]` against aux function `aux[q]`, both lists sorted: `paos` is
   `L_ext(i→μ̃)` and `aux` is `L_ext(i→K)`, taken as the inverse of
-  `L(K→i)`. `integrals` counts every `(μν|K)` `Eri3::block` computed;
+  `L(K→i)`. `integrals` counts every `(μν|K)` asked of `eri`'s `block`;
   `fraction()` is it over `nao² naux`, the close-out's scaling column.
 - `function_shells`, `shells_covering`: the block's AO shells and functions
   from a map's row, public for `../mp2_gradient`'s adjoint, which gathers
@@ -39,7 +40,7 @@ shell (#5606, below); `transform` requires `L(K→ν) ⊇ L(μ̃→ν)` for ever
 
 Per aux shell K (one rayon task each):
 
-1. the AO shells holding `L(K→μ)` and `L(K→ν)`, and `I_K = Eri3::block`;
+1. the AO shells holding `L(K→μ)` and `L(K→ν)`, and `I_K = eri.block`;
 2. the coefficient superblock `C_sub` (block's μ × `L(K→i)`), `C_μi` where
    μ is in both lists, else 0; `(iν|K) = C_subᵀ I_K`, one product over all
    the shell's functions at once;
@@ -147,6 +148,8 @@ has the golden's valence count of columns, P̃ is `nao × nao`.
 | H2O, 8 seeded random atom-closed maps | 1e-12 relative | ≤ 4.3e-16 (integrals 21–92% of dense) |
 | butane, 2 seeded random atom-closed maps | 1e-12 relative | ≤ 3.5e-16 (59–63% of dense) |
 | slab lists are `L_ext(i→μ̃)` and the inverse of `L(K→i)`, nothing else stored | exact | equal |
+| `PackedTensor` of `host_scf`'s tensor against `Eri3`, default maps, h2o_dimer and butane (#6092) | 1e-12 relative | 3.2e-14, 1.3e-14 |
+| `PackedTensor::block` of numbered elements, unordered lists | exact | equal |
 | full maps compute every integral once | exact | `integrals == nao² naux` |
 | octane's PAOs cut to a common AO set: tail ratio (#5606, above) | ≤ 20; per-PAO > 100 | 6.4; 506 |
 

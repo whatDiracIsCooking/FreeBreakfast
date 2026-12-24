@@ -8,14 +8,15 @@
 //!
 //! `h̄ = P̃_K w_K`, `C̄ += I_K h̄ᵀ`, `P̃̄ += (I_Kᵀ C_K) w_Kᵀ`, `Γ_K = C_K h̄`,
 //!
-//! the integrals `I_K` computed once per shell and dropped.
+//! the integrals `I_K` read once per shell from a [`BlockSource`] and
+//! dropped.
 //! `notes/transform.md` is the account.
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::eq;
 use fb_core::primitives::split_rows;
-use fb_dlpno_mp2::eri3::Eri3;
+use fb_dlpno_mp2::eri3::BlockSource;
 use fb_dlpno_mp2::linalg::matmul;
 use fb_dlpno_mp2::sparse_map::SparseMap;
 use fb_dlpno_mp2::transform::{TransformMaps, function_shells, shells_covering};
@@ -32,8 +33,8 @@ const BATCH: usize = 16;
 /// [`transform`]: fb_dlpno_mp2::transform::transform
 #[derive(Clone, Copy, Debug)]
 pub struct TransformInputs<'a> {
-    /// The integrals, over `basis` and `aux`.
-    pub eri: &'a Eri3,
+    /// The integrals, or the tensor in their place, over `basis` and `aux`.
+    pub eri: &'a dyn BlockSource,
     /// The orbital basis.
     pub basis: &'a BasisSet,
     /// The fitting set.

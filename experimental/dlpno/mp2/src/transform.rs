@@ -3,7 +3,7 @@
 //! dominates large runs. One aux shell `K` at a time, the outermost loop of
 //! the linked-index rule:
 //!
-//! 1. `I_K(μ, ν)` from [`Eri3::block`] over the AO shells of `L(K→μ)` and
+//! 1. `I_K(μ, ν)` from [`BlockSource::block`] over the AO shells of `L(K→μ)` and
 //!    `L(K→ν)`;
 //! 2. the first index, `(i ν|K) = Σ_{μ ∈ L(i→μ)} C_μi I_K(μ, ν)` for
 //!    `i ∈ L(K→i)`: one product with the coefficient superblock;
@@ -27,7 +27,7 @@ use fb_basis::BasisSet;
 use fb_core::eq;
 use rayon::prelude::*;
 
-use crate::eri3::Eri3;
+use crate::eri3::BlockSource;
 use crate::linalg::matmul;
 use crate::sparse_map::SparseMap;
 
@@ -68,8 +68,8 @@ pub struct Slab {
 pub struct Transformed {
     /// Slab `i` for valence LMO `i`.
     pub slabs: Vec<Slab>,
-    /// The integrals `(μν|K)` [`Eri3::block`] computed, summed over aux
-    /// shells (each block counted whole, its shells' every function).
+    /// The integrals `(μν|K)` asked of [`BlockSource::block`], summed over
+    /// aux shells (each block counted whole, its shells' every function).
     pub integrals: usize,
     /// The dense count, `nao² naux`.
     pub dense_integrals: usize,
@@ -86,8 +86,8 @@ impl Transformed {
 
 /// `(i μ̃|K)` for every valence LMO `i` (the columns of the column-major
 /// `nao × n_lmo` `c`) and every PAO `μ̃` (the columns of the column-major
-/// `nao × n_pao` `paos`), over `basis` and its fitting set `aux` (those
-/// [`Eri3::new`] took):
+/// `nao × n_pao` `paos`), over `basis` and its fitting set `aux`, those of
+/// the tensor `eri`, `(μν|K)` itself ([`Eri3`]) or any in its place:
 ///
 /// `(i μ̃|K) = Σ_{μ ∈ L(i→μ) ∩ L(K→μ)} Σ_{ν ∈ L(K→ν)} C_μi P̃_νμ̃ (μν|K)`
 ///
@@ -97,6 +97,8 @@ impl Transformed {
 /// The aux-side rows are read once per aux shell (from its first
 /// function), so each must be the same for every function of a shell, as a
 /// map closed under atoms is. One rayon task per aux shell.
+///
+/// [`Eri3`]: crate::eri3::Eri3
 #[debug_requires(eq!(eri.nao(), basis.nao_sphe() as usize), "eri is over basis")]
 #[debug_requires(eq!(eri.naux(), aux.nao_sphe() as usize), "eri is over aux")]
 #[debug_requires(eq!(c.len(), eri.nao() * maps.lmo_to_ao.n_rows()), "c is nao × n_lmo")]
@@ -138,7 +140,7 @@ impl Transformed {
 )]
 #[must_use]
 pub fn transform(
-    eri: &Eri3,
+    eri: &dyn BlockSource,
     basis: &BasisSet,
     aux: &BasisSet,
     c: &[f64],
@@ -196,7 +198,7 @@ struct Piece {
 
 /// Aux shell `k`: the integral count and every LMO of `L(K→i)`'s piece.
 fn one_shell(
-    eri: &Eri3,
+    eri: &dyn BlockSource,
     shell_of: &[usize],
     aux: &BasisSet,
     c: &[f64],
@@ -287,7 +289,7 @@ pub fn function_shells(basis: &BasisSet) -> Vec<usize> {
 }
 
 /// The sorted shells holding any function of the sorted `functions`, and
-/// every function of those shells, in order: [`Eri3::block`]'s side.
+/// every function of those shells, in order: [`BlockSource::block`]'s side.
 /// `shell_of` is [`function_shells`]'.
 #[must_use]
 pub fn shells_covering(functions: &[usize], shell_of: &[usize]) -> (Vec<usize>, Vec<usize>) {
