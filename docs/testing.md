@@ -1621,7 +1621,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/caspt2_classes_device.rs`: `t_is_the_projection_onto_the_kept_range`; representatives `t_is_the_projection_onto_the_kept_range_at_two_cases`.
 - `mcscf/gpu/tests/device/caspt2_heff_device.rs`: `water_heff_matches_the_oracle`; representatives `lih_heff_matches_the_oracle`.
 - `mcscf/gpu/tests/device/caspt2_multistate_device.rs`: `water_every_form_matches_the_goldens`; representatives `lih_every_form_matches_the_goldens`.
-- `mcscf/gpu/tests/device/caspt2_outside_device.rs`: `water_matches_openmolcas`, `n2_matches_openmolcas`, `nh2_doublet_matches_openmolcas`, `ethylene_multistate_matches_openmolcas`; representatives `state_specific_totals_match_the_goldens`, `open_shell_totals_match_the_goldens`, `lih_every_form_matches_the_goldens`.
+- `mcscf/gpu/tests/device/caspt2_outside_device.rs`: `water_matches_openmolcas`, `n2_matches_openmolcas`, `nh2_doublet_matches_openmolcas`, `ethylene_multistate_matches_openmolcas`, `ras_ipea_matches_openmolcas`; representatives `state_specific_totals_match_the_goldens`, `open_shell_totals_match_the_goldens`, `lih_every_form_matches_the_goldens`.
 - `mcscf/gpu/tests/device/caspt2_xdw_device.rs`: `water_xdw50_matches_the_oracle`, `water_xdw5_matches_the_oracle`, `water_rms_matches_the_oracle`; representatives `lih_xdw50_matches_the_oracle`, `lih_xdw5_matches_the_oracle`, `lih_rms_matches_the_oracle`.
 - `mcscf/gpu/tests/device/casscf_dw_hessian_device.rs`: `skew_formaldehyde_at_beta_3_each_roots_gradient_through_z_and_lambda`, `skew_formaldehyde_at_beta_10_each_roots_gradient_through_z_and_lambda`; representatives `stretched_water_dynamic_weights_correction`.
 - `mcscf/gpu/tests/device/casscf_dw_qd_nevpt2_device.rs`: `skew_formaldehyde_sa3_at_beta_3_each_roots_derivative_is_the_energies_difference`; representatives `stretched_water_dynamic_weights_correction`.
@@ -1794,6 +1794,7 @@ doc comment's:
 - `scf/gpu/tests/cphf_device.rs`: `gly5s_kept_exchange_is_the_stores_product_within_its_screening`; representatives `waters_inner_outer_solve_is_the_store_solves`.
 - `stamps/src/accd/tests.rs`: `every_committed_set_is_the_generator_at_its_defaults`; representatives `contraction_matches_the_scaled_reference`.
 - `stamps/tests/baked_stamps.rs`: `baked_matches_computed_through_argon`; representatives `baked_matches_computed_for_hco`.
+- `steps/tests/device/caspt2_outside_ras_device.rs`: `the_ras_rows_match_openmolcas`; representatives `the_raspt2_example_is_the_goldens`.
 - `steps/tests/device/casscf_cubic_directional_device.rs`: `the_skew_formaldehydes_cubic_is_the_directional_difference`; representatives `the_planned_cubic_is_the_harnesss_and_round_trips`.
 - `steps/tests/device/casscf_cubic_response_device.rs`: `the_groups_match_the_harness_and_round_trip`; representatives `the_planned_cubic_is_the_harnesss_and_round_trips`.
 - `steps/tests/device/casscf_df_cubic_device.rs`: `the_k3_group_round_trips_through_its_file`; representatives `the_stretched_waters_k3_matches_the_harness`.

@@ -1,0 +1,6 @@
+4
+ammonia, tools/emit/rasscf_reference.py's AMMONIA (the cation's RAS reference), Angstrom
+N    0.000000    0.000000    0.120000
+H    0.000000    1.150000   -0.300000
+H    0.850000   -0.470000   -0.270000
+H   -0.800000   -0.500000   -0.290000

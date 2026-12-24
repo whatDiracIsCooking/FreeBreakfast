@@ -33,6 +33,20 @@ pi* are of different irreps).
 `mp2_fit_error`: DF-MP2 over the reference's fitting set against
 conventional MP2, both over the conventional (U)HF, which sets the
 comparison's 2e-4 Eh bar (under 1e-4, or the reference moves to a larger aux set).
+
+**The RAS rows** (`ras_references`, `RAS_REFERENCES`): OpenMolcas's three
+RAS references (`tests/data/caspt2_outside/ras_energies.json`), whose
+DF-RASSCF `fb-steps` runs itself from a config, so only two things are
+written for them. Each molecule's `mp2_fit_error`, at
+`rasscf_reference.py`'s case of the same molecule (6-31G, cc-pVDZ-JKFIT),
+the control's the singlet's; and the singlet's IPEA frame
+(`nh3_str2_ras121_ipea/`: `h1.npy`, `b_packed.npy` as above, `ci_ras.npy`
+the root in block order), the RAS goldens' committed
+`caspt2/raspt2/nh3_str2_631g_ras121` (`raspt2_reference.read`) with its
+active orbitals turned within each RAS subspace to diagonalize the root's
+f there, the CI carried along: OpenMolcas's subspace-wise quasi-canonical
+basis (`tests/data/README.md`, "caspt2_outside", "The RAS rows"), its `e_ref`
+the golden's.
 """
 
 from __future__ import annotations
@@ -49,6 +63,9 @@ from pyscf.mcscf import addons as mcscf_addons
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import caspt2_reference as oracle  # noqa: E402
+import rasci_reference as rasci  # noqa: E402
+import raspt2_reference as raspt2  # noqa: E402
+import rasscf_reference as rasscf  # noqa: E402
 from nevpt2_reference import save  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -72,6 +89,13 @@ REFERENCES = {
 }
 oracle.AUX_SETS[TZ] = f"../aux_basis/{TZ}.json"
 BASIS = "cc-pVDZ.json"
+# OpenMolcas's RAS reference: the rasscf_reference case of its molecule,
+# and the RAS goldens' case its IPEA frame is turned from (or None).
+RAS_REFERENCES = {
+    "nh3_str2_ras121": ("nh3_str2_631g_ras121", "nh3_str2_631g_ras121"),
+    "nh3_cation_ras112": ("nh3_cation_631g_ras112", None),
+    "nh3_str2_cas44_ras": ("nh3_str2_631g_ras121", None),
+}
 # A root's natural occupations against OpenMolcas's, its printed 6
 # decimals: the fit moves them by ~1e-5, another solution by ~1e-2.
 OCCUPATIONS = 1e-3
@@ -305,6 +329,102 @@ def reference(name: str, out: pathlib.Path) -> dict:
     }
 
 
+def ras_fit_error(source: str) -> dict:
+    """`mp2_fit_error` at `rasscf_reference`'s case `source`'s molecule and
+    fitting set."""
+    spec = next(s for s in rasscf.CASES if s["name"] == source)
+    case = rasscf.Case(spec, rasscf.molecule_module())
+    mol = case.mol
+    mf = (scf.UHF if mol.spin else scf.RHF)(mol)
+    mf.conv_tol = 1e-12
+    mf.kernel()
+    assert mf.converged, f"{source}: the conventional SCF did not converge"
+    method = mp.UMP2 if mol.spin else mp.MP2
+    conventional = float(method(mf).run().e_corr)
+    auxbasis = case.mf.with_df.auxbasis
+    fitted = float(method(mf).density_fit(auxbasis=auxbasis).run().e_corr)
+    return {
+        "conventional": conventional,
+        "fitted": fitted,
+        "error": fitted - conventional,
+    }
+
+
+def subspace_blocks(nc: int, ras) -> list[slice]:
+    """Each RAS subspace's slice of the orbitals, the active ones from
+    `nc` on."""
+    edges = nc + numpy.cumsum([0, *ras])
+    return [slice(int(a), int(b)) for a, b in zip(edges[:-1], edges[1:], strict=True)]
+
+
+def off_within(f: numpy.ndarray, blocks: list[slice]) -> float:
+    """f's largest element off the diagonal within any of `blocks`."""
+    return max(
+        float(numpy.abs(f[b, b] - numpy.diag(numpy.diag(f[b, b]))).max())
+        for b in blocks
+    )
+
+
+def ras_ipea_frame(golden: str, out: pathlib.Path, name: str) -> dict:
+    """The RAS golden `golden` turned within each subspace to diagonalize
+    its root's f there, written as `name`; the record of the turn."""
+    state = raspt2.read(raspt2.DATA, golden, [golden])[golden]
+    nc, na, nmo = state["ncore"], state["nact"], state["h"].shape[0]
+    nelec = tuple(state["nelecas"])
+    blocks = subspace_blocks(nc, state["ras"])
+
+    def f_of(h, b, ci):
+        return oracle.fock(h, b, oracle.density(ci, nc, na, nmo, nelec))
+
+    f = f_of(state["h"], state["b"], state["ci"])
+    u = numpy.eye(nmo)
+    for block in blocks:
+        u[block, block] = numpy.linalg.eigh(f[block, block])[1]
+    h = u.T @ state["h"] @ u
+    b = numpy.einsum("Qpq,pr,qs->Qrs", state["b"], u, u, optimize=True)
+    act = slice(nc, nc + na)
+    ci = addons.transform_ci(state["ci"], nelec, u[act, act])
+    space = rasci.RasSpace(
+        na, nelec, state["ras"], state["max_holes"], state["max_electrons"]
+    )
+    outside = ci.reshape(-1).copy()
+    outside[space.elements] = 0.0
+    # A rotation within each subspace keeps the RAS space.
+    assert numpy.abs(outside).max() < 1e-12, f"{golden}: the turned root leaves it"
+    after = off_within(f_of(h, b, ci), blocks)
+    assert after < DIAGONAL, f"{golden}: f_tu within a subspace {after}"
+    directory = out / name
+    directory.mkdir(parents=True, exist_ok=True)
+    rows, cols = numpy.tril_indices(nmo)
+    arrays = {
+        "h1": h,
+        "b_packed": b[:, rows, cols],
+        "ci_ras": ci.reshape(-1)[space.elements],
+    }
+    for key, array in arrays.items():
+        size = save(directory / f"{key}.npy", array)
+        assert size <= LIMIT, f"{name}/{key}.npy: {size} bytes"
+    manifest = json.loads((raspt2.DATA / raspt2.MANIFEST_FILE).read_text())
+    return {
+        "ipea": name,
+        "of": f"caspt2/raspt2/{golden}",
+        "e_ref": manifest["cases"][golden]["e_ref"],
+        "f_tu_within_subspaces_off_diagonal_before": off_within(f, blocks),
+        "f_tu_within_subspaces_off_diagonal_after": after,
+    }
+
+
+def ras_reference(name: str, out: pathlib.Path) -> dict:
+    source, golden = RAS_REFERENCES[name]
+    fit = ras_fit_error(source)
+    assert abs(fit["error"]) < FIT_ERROR, f"{name}: the fit's error {fit}"
+    record = {"molecule_of": source, "mp2_fit_error": fit}
+    if golden:
+        record["frames"] = ras_ipea_frame(golden, out, f"{name}_ipea")
+    print(f"{name}: fit {fit}", flush=True)
+    return record
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=pathlib.Path, default=DATA, help="directory")
@@ -314,6 +434,9 @@ def main() -> None:
         "provenance": oracle.provenance() | {"command": COMMAND},
         "basis": BASIS.removesuffix(".json"),
         "references": {name: reference(name, args.out) for name in REFERENCES},
+        "ras_references": {
+            name: ras_reference(name, args.out) for name in RAS_REFERENCES
+        },
     }
     path = args.out / MANIFEST_FILE
     path.write_text(json.dumps(manifest, indent=1, allow_nan=False) + "\n")

@@ -371,11 +371,12 @@ missed OpenMolcas by 3.4e-4 hartree at NH₂ and 2.3e-3 at ethylene's
 steps by about 1e-7 hartree between ε → 0 and ε = 0.
 
 Over a RAS reference the convention is the same, s_P from the RAS root's
-γ_tt in the RAS orbitals as given; **OpenMolcas's RASPT2 IPEA energy
-differs from it** (2.3e-4 hartree on `nh3_str2_631g_ras121` at
-ε = 0.25, 1.8e-4 in the subspace-wise quasi-canonical orbitals,
-unexplained, where IPEA 0 agrees to 8e-9), so a RAS IPEA run is held to
-the oracle's goldens alone.
+γ_tt in the RAS orbitals as given, and **OpenMolcas's RASPT2 IPEA energy
+is it** at OpenMolcas's cut, in OpenMolcas's frame, the active orbitals
+quasi-canonical within each subspace: on the stretched ammonia's
+[1, 2, 1] at ε = 0.25, E2 is 1.8e-5 hartree off OpenMolcas's, IPEA 0's
+own miss, the fit's (#6510). In the RASSCF's orbitals as given it is
+6.2e-5 off, the frame's 4.4e-5 more.
 
 ## The state-specific result
 
@@ -613,7 +614,7 @@ RAS root over F̂′ with the internal space omitted, its goldens
 | The coupled total over a RAS reference, shifted or not, IPEA, open shells, the random vector and the RASCI | the RAS goldens | 1e-8 hartree | as the coupled total |
 | A RAS reference at limits that do not bind | the CASPT2 total over the same CAS root | 1e-10 hartree | the same space |
 | XMS, XDW and RMS over a state-averaged RASSCF, F_IJ with f_tu whole, H0 F̂′ | the RAS goldens' multistate case | 1e-10; 1e-8 hartree | as XMS |
-| OpenMolcas's RASPT2 E2 and XMS correlation energies at IPEA 0 | `tests/data/caspt2_outside/`, its RAS rows | 2e-4 hartree | as the CAS rows; IPEA over a RAS reference is not compared ("IPEA") |
+| OpenMolcas's RASPT2 E2, IPEA 0.25 included, and XMS correlation energies at IPEA 0 | `tests/data/caspt2_outside/`, its RAS rows | 2e-4 hartree | as the CAS rows: DF-MP2's error under 1e-4; IPEA in OpenMolcas's frame ("IPEA") |
 
 ## Out of scope
 
@@ -623,4 +624,4 @@ corrections; a rotation of the active orbitals to natural orbitals under
 IPEA; spin-orbit coupling; a mixed-spin effective Hamiltonian. Over a
 RAS reference: the internal space (the CAS-sector determinants outside
 the RAS space, "The four references"); f_tu whole between subspaces;
-the agreement of IPEA with OpenMolcas's ("IPEA"); GAS.
+GAS.
