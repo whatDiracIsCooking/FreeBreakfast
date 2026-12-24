@@ -1,6 +1,6 @@
 //! The self-consistent closed-shell Kohn-Sham energy of a pure functional
-//! or a hybrid, and its nuclear gradient, density-fitted: [`fb_host_scf::rhf::rhf`] with [`ks::vxc`] through its
-//! Fock hook, PySCF's `dft.RKS(mol).density_fit()`.
+//! or a hybrid, and its nuclear gradient and Hessian, density-fitted:
+//! [`fb_host_scf::rhf::rhf`] with [`ks::vxc`] through its Fock hook, PySCF's `dft.RKS(mol).density_fit()`.
 //!
 //! **The equations.** With `D = 2 C_occ C_occᵀ`, `h = T + V`, J and K
 //! fitted, x the functional's fraction of exact exchange
@@ -59,21 +59,43 @@
 //! A uniform field moves neither the nuclei nor the AOs, so the grid stands
 //! still and no response of it enters: α is the derivative of the dipole of
 //! the SCF on this grid.
+//!
+//! **The Hessian** ([`hessian`](crate::ks_scf::hessian)) is that gradient's
+//! derivative, [`fb_host_scf::rhf_hessian::rhf_hessian`] at the SCF's
+//! exchange fraction with the xc term's three parts as its hook
+//! ([`fb_host_scf::hook`], "The Hessian's terms"):
+//!
+//! ```text
+//! ∂²E_xc/∂R∂R' |_D     ks_hessian,      over the 3N unit directions,
+//! ∂V_xc/∂R |_D         vxc_derivative,  in F^R: the right-hand sides and the response,
+//! f_xc[δD]             ks_kernel,       wherever G meets a change of D.
+//! ```
+//!
+//! The grid stands still while D alone changes, so its response is in the
+//! first two and not in the kernel.
+//! [`GridResponse::Fixed`](crate::ks_hessian::GridResponse) leaves the
+//! riding and weight terms out of both, which is what PySCF's analytic
+//! Hessian computes: not the derivative of any gradient here, and not
+//! translation invariant.
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Result;
 use fb_host_scf::cphf;
+use fb_host_scf::hook::{HessianHook, HessianTerm};
 use fb_host_scf::rhf::{Options, Scf, core_hamiltonian, rhf};
 use fb_host_scf::rhf_gradient::rhf_gradient;
+use fb_host_scf::rhf_hessian::rhf_hessian;
 
 use crate::ao::Ao;
 use crate::becke::Scheme;
 use crate::ks;
 use crate::ks_gradient;
+use crate::ks_hessian::{GridResponse, hessian_products};
 use crate::ks_kernel::KsKernel;
 use crate::molecule::MolecularGrid;
 use crate::response;
+use crate::vxc_derivative::vxc_derivative;
 use crate::xc::Functional;
 
 /// A converged closed-shell Kohn-Sham SCF.
@@ -205,6 +227,104 @@ pub fn polarizability(rks: &Rks, options: &cphf::Options) -> Result<[[f64; 3]; 3
     let kernel = KsKernel::new(&rks.grid, &ao, &rks.scf.density, rks.functional);
     let mut apply = |d: &[f64]| kernel.apply(d);
     cphf::polarizability(&rks.scf, &rks.basis, Some(&mut apply), options)
+}
+
+/// What [`hessian`] runs with.
+#[derive(Clone, Copy, Debug)]
+pub struct HessianOptions {
+    /// The orbitals' response's.
+    pub response: cphf::Options,
+    /// Whether the grid moves with the nuclei. Default
+    /// [`GridResponse::Full`], the derivative of [`gradient`].
+    pub grid: GridResponse,
+}
+
+impl Default for HessianOptions {
+    fn default() -> Self {
+        Self {
+            response: cphf::Options::default(),
+            grid: GridResponse::Full,
+        }
+    }
+}
+
+/// The nuclear Hessian of a converged [`Rks`] and its terms, hartree/bohr²,
+/// each `3N × 3N` with `(3 A + i, 3 B + j)` at `(3 A + i) * 3N + 3 B + j`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hessian {
+    /// `d²E/dR dR'`, every term's sum, symmetric to the response's residual.
+    pub total: Vec<f64>,
+    /// [`fb_host_scf::rhf_hessian::NuclearHessian::terms`]'s: one-electron,
+    /// nuclear repulsion, Coulomb, exact exchange (zero for a pure
+    /// functional) and the orbitals' response, V_xc's part in it.
+    pub terms: [Vec<f64>; 5],
+    /// The semilocal E_xc's at fixed D, the derivatives of the gradient's
+    /// explicit, riding and weight terms ([`crate::ks_hessian`]).
+    pub xc: [Vec<f64>; 3],
+    /// The orbital Hessian's products each coordinate's equations took.
+    pub iterations: Vec<usize>,
+}
+
+/// The nuclear Hessian of `rks`'s energy, every response of the grid and of
+/// the fitting set in it unless `options` holds the grid (module doc). Its
+/// error is first order in the SCF's and in the response's residual.
+///
+/// # Errors
+///
+/// - [`hessian_products`]' and [`vxc_derivative`]'s;
+/// - [`rhf_hessian`]'s: the SCF is not a minimum, or a coordinate's
+///   equations did not converge.
+pub fn hessian(rks: &Rks, options: &HessianOptions) -> Result<Hessian> {
+    let (grid, basis, functional) = (&rks.grid, &rks.basis, rks.functional);
+    let density = &rks.scf.density;
+    let n3 = 3 * grid.nuclei.len();
+    let units: Vec<Vec<f64>> = (0..n3)
+        .map(|c| (0..n3).map(|r| f64::from(u8::from(r == c))).collect())
+        .collect();
+    let columns = hessian_products(grid, basis, density, functional, options.grid, &units)?;
+    let matrix = |term: fn(&response::Gradient) -> &Vec<f64>| -> Vec<f64> {
+        (0..n3 * n3)
+            .map(|at| term(&columns[at % n3])[at / n3])
+            .collect()
+    };
+    let xc = [
+        matrix(|c| &c.explicit),
+        matrix(|c| &c.riding),
+        matrix(|c| &c.weight),
+    ];
+    let potentials = vxc_derivative(grid, basis, density, functional)?;
+    // The hook is called once, at `scf.density`, the D its parts are at.
+    let mut parts = Some(HessianTerm {
+        second: (0..n3 * n3)
+            .map(|at| xc.iter().map(|t| t[at]).sum())
+            .collect(),
+        potentials: match options.grid {
+            GridResponse::Full => potentials.total(),
+            GridResponse::Fixed => potentials.explicit,
+        },
+    });
+    let ao = Ao::new(basis);
+    let kernel = KsKernel::new(grid, &ao, density, functional);
+    let mut term = |_: &[f64]| parts.take().expect("the hook is called once");
+    let mut apply = |d: &[f64]| kernel.apply(d);
+    let hook = HessianHook {
+        term: &mut term,
+        kernel: Some(&mut apply),
+    };
+    let rest = rhf_hessian(
+        &rks.molecule,
+        basis,
+        &rks.aux,
+        &rks.scf,
+        Some(hook),
+        &options.response,
+    )?;
+    Ok(Hessian {
+        total: rest.total,
+        terms: rest.terms,
+        xc,
+        iterations: rest.iterations,
+    })
 }
 
 /// The charges and positions (bohr) of `molecule`'s nuclei, as a grid takes

@@ -129,6 +129,21 @@ impl<'b> Ao<'b> {
         }
     }
 
+    /// Each AO's atom in the basis.
+    pub(crate) fn atoms(&self) -> Vec<usize> {
+        let basis = self.basis;
+        let mut atoms = vec![0; self.nao()];
+        for atom in 0..basis.natoms() {
+            let first = basis.atom_shell_offset(atom);
+            for s in first..first + basis.atom_shell_count(atom) {
+                let start = basis.ao_offset_sphe(s) as usize;
+                let width = basis.shells()[s as usize].function_count_sphe() as usize;
+                atoms[start..start + width].fill(atom as usize);
+            }
+        }
+        atoms
+    }
+
     /// The spherical AO count.
     #[must_use]
     pub fn nao(&self) -> usize {
