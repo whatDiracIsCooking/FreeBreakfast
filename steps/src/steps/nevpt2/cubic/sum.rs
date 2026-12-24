@@ -30,6 +30,7 @@ use crate::steps::df_cubic::DfCubic;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::hessian::coordinates::projector;
+use crate::steps::nevpt2::options::Contraction;
 
 /// The view `Cubic<Casscf>`'s body reads through.
 type CubicView<'v, 'a> = &'v View<'a, MainBus, Cubic<Casscf>>;
@@ -73,7 +74,7 @@ pub(crate) fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOu
 }
 
 /// `Cubic<Casscf>`'s work beside `[nevpt2]`, over a one-root `[casscf]`
-/// under SC: on the host
+/// under SC or PC: on the host
 ///
 /// ```text
 /// E_ABC = e3 + skeleton + cas + z_terms + skeleton_second + rotation + product
@@ -87,7 +88,7 @@ pub(crate) fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOu
 /// `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`, hartree/bohr³. The
 /// sum's asymmetry, its symmetrized form and its sum rule; "The
 /// residuals"' τ and S (at the CASSCF cubic's ‖A⁻¹‖), and `hessian.json`'s
-/// NEVPT2 keys with `max_zc_response`; then the normal-mode constants on
+/// NEVPT2 keys, SC's or PC's, with `max_zc_response`; then the normal-mode constants on
 /// gpu0 at the `hessian` step's (the NEVPT2 Hessian's) analysis.
 ///
 /// # Errors
@@ -178,10 +179,28 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
         ("max_zc", json!(max_zc)),
         ("min_inactive_gap", json!(gap)),
         ("max_zc_response", json!(response.max_zc())),
-        ("defect", json!(n.report.defect)),
-        ("pairs", json!(n.report.pairs)),
-        ("mix_step", json!(n.report.mix_step)),
     ] {
+        keys.insert(key.to_owned(), value);
+    }
+    let r = &n.report;
+    let own = match n.contraction {
+        Contraction::Sc => [
+            ("defect", json!(r.defect)),
+            ("pairs", json!(r.pairs)),
+            ("mix_step", json!(r.mix_step)),
+        ]
+        .to_vec(),
+        Contraction::Pc => [
+            ("pc_floor", json!(n.pc_floor)),
+            ("kept", json!(r.kept)),
+            ("lift_step", json!(r.lift_step)),
+            ("degenerate_pairs", json!(r.degenerate_pairs)),
+            ("degenerate_clusters", json!(r.degenerate_clusters)),
+            ("rotation_shift", json!(r.rotation_shift)),
+        ]
+        .to_vec(),
+    };
+    for (key, value) in own {
         keys.insert(key.to_owned(), value);
     }
     out.nevpt2 = Some(keys);

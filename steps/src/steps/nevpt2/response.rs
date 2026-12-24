@@ -73,7 +73,7 @@ use walks::walk_back as walk;
 /// 3. [`fb_mcscf::nevpt2::lagrangian::Tenants::lagrangian_rows`] over the
 ///    `[nevpt2] contraction`'s class walk backwards (SC's
 ///    [`fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint`], PC's
-///    [`fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint`] at the energy's floor, 0, or in a Hessian's run `[hessian] pc_floor`,
+///    [`fb_mcscf::nevpt2::pc_adjoint::class_energies_adjoint`] at the energy's floor, 0, or in a Hessian's or a cubic's run `[hessian] pc_floor`,
 ///    where a class kept below 1e-10 is refused before the solve): E_corr
 ///    and Φ backwards, z^c, X and A, the Z-vector to `[casscf] response_tolerance` and the
 ///    symmetry gate, refused past 1e-8 (none under `[nevpt2_response] symmetry_gate = false`).
@@ -234,10 +234,10 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 let counts = f.counts;
                 let uniform = !out.perturbers.is_state_specific();
                 let walked_as = (&counts, uniform); // a QD state's, the uniform space's or its own
-                // A Hessian's run refuses PC's thin kept classes in the walk
-                // before the Lagrangian is solved, and declares no parity.
-                let hessian =
-                    (shared.config).written::<crate::steps::hessian::sum::Hessian<crate::Scf>>();
+                // A Hessian's or a cubic's run refuses PC's thin kept classes.
+                let hessian = (shared.config)
+                    .written::<crate::steps::hessian::sum::Hessian<crate::Scf>>()
+                    || (shared.config).written::<crate::steps::cubic::Cubic<crate::Scf>>();
                 roots.1.1 = prelude::parity(shared, &sets);
                 let [mut h_bar, _, mut x] = t.adjoint.map(dev); // Λ the `Output`'s
                 let (mut h_zo, mut h_zc) =

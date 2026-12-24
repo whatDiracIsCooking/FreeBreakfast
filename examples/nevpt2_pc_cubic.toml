@@ -1,0 +1,38 @@
+# The analytic cubic force constants of PC-NEVPT2 over water's one-root
+# DF-CASSCF in 6-31G, CAS(4,4) over the two lone pairs and the two O-H
+# antibonding orbitals, at a skew geometry (water_skew.xyz), over the
+# DF-RHF's own fit in cc-pVDZ-JKFIT: the third nuclear derivative of
+# E_CASSCF + E_corr, Cartesian and in the NEVPT2 Hessian's normal modes,
+# every part at the one floor [hessian] pc_floor, 1e-10 of each class
+# metric's largest eigenvalue. Writes the SCF's and the CASSCF's files,
+# hessian.npy and hessian.json as nevpt2_hessian.toml does, then cubic.npy
+# ((3 n_atom)^3, hartree/bohr^3, exactly symmetric, the xyz file's atom
+# order) and cubic.json (the contraction, pc_floor, each class's kept and
+# least Schur-lift step, E_CASSCF and E_corr, the asymmetry, the sum rule,
+# the response residual and its estimate S, each term's norm and the
+# normal-mode constants with their units), beside budget.txt and
+# timing.json.
+
+[molecule]
+xyz = "water_skew.xyz"   # Angstrom, relative to this file; a singlet only
+
+[basis]
+name = "6-31g"
+
+[eri]                  # required: NEVPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+
+[casscf]               # the reference, one root: a state average's cubic is a QD state's, not built
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+conv_tol_grad = 1e-9   # the cubic is first order in |g|: tighten it past the default 1e-6
+response_tolerance = 1e-10  # default 1e-10: every CP column's and multiplier response's unreduced residual, the cubic first order in each
+
+[nevpt2]               # the run's method; with [cubic] no nevpt2 energy step runs
+contraction = "pc"     # the default; "sc" is nevpt2_cubic.toml's
+
+[cubic]                # the NEVPT2 cubic: nevpt2_response, the NEVPT2 Hessian's steps, then df_cubic, nevpt2_cubic_skeleton, nevpt2_cubic_response and cubic
+terms = true           # default false: cubic.json holds each term's norm and cubic_e3.npy .. cubic_multiplier_zc.npy hold the terms
+load = false           # read cubic.npy and cubic.json from the input in place of the work (beside terms = false alone)
+write = true           # write them, on by default

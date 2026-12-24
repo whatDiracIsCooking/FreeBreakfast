@@ -1,21 +1,29 @@
 //! `cubic` beside `[nevpt2]` on a card (tier 4, `docs/nevpt2_cubic.md`,
-//! "Steps", "The bars"): the SC-NEVPT2 cubic of one root, the chain from
-//! the config, at `fb-mcscf`'s cubic harness point
-//! (`tests/data/nevpt2_cubic_point/`), the skew water in cc-pVDZ /
-//! cc-pVDZ-JKFIT, CAS(4,4) over [2, 3, 5, 6], one root, SC; the SCF and the
-//! CASSCF loaded from the `h2o_skew_ccpvdz` run directory, whose CASSCF is
-//! the point's.
+//! "Steps", "The bars", "Where there is no cubic"): the SC- and
+//! PC-NEVPT2 cubics of one root, the chain from the config, at `fb-mcscf`'s
+//! cubic harness point (`tests/data/nevpt2_cubic_point/`), the skew water
+//! in cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4) over [2, 3, 5, 6], one root; the
+//! SCF and the CASSCF loaded from the `h2o_skew_ccpvdz` run directory,
+//! whose CASSCF is the point's.
 //!
-//! - **Check (a)**: along the water's six in-plane coordinates
-//!   (`[hessian] coordinates`, two orthonormal in-plane directions an
-//!   atom, the rows the harness's SC arrays hold), the cubic's total
-//!   against `total_sc.npy`'s aᵀ R(v) b along `total.json`'s SC
-//!   directions, every pair it lists and its v (all in the plane, so the
-//!   total's projection onto it is no change), within twice the
-//!   reference's error bar plus S, `total.json`'s SC record's. The
-//!   total is exactly symmetric, and `cubic.json`'s `response_residual`
-//!   under `[casscf] response_tolerance`; its sum rule is printed, and
-//!   held by the example (`examples.rs`' `nevpt2_cubic_example`).
+//! - **Check (a)**: the cubic's total against `total_<sc|pc>.npy`'s
+//!   aᵀ R(v) b along `total.json`'s directions of the contraction, every
+//!   pair it lists and its v, within twice the reference's error bar plus
+//!   S, under PC plus the record's ε / kept of R(v)'s largest. SC's along
+//!   the water's six in-plane coordinates (`[hessian] coordinates`, two
+//!   orthonormal in-plane directions an atom, the rows the harness's SC
+//!   arrays hold, its directions and v all in the plane, so the total's
+//!   projection onto it is no change), PC's over the nine Cartesians at
+//!   `[hessian] pc_floor`'s 1e-10, the harness's. The total is exactly
+//!   symmetric, `cubic.json`'s `response_residual` under `[casscf]
+//!   response_tolerance` and PC's `pc_floor` 1e-10; its sum rule is
+//!   printed, and held by the examples (`examples.rs`'
+//!   `nevpt2_cubic_example` and `nevpt2_pc_cubic_example`).
+//! - **The Hessian's refusals stand**: PC's in a cubic's run, each on the
+//!   Hessian's own fixture with `[cubic]` beside, `[hessian] pc_floor = 0`:
+//!   the class kept under 1e-10 by `nevpt2_response`'s walk, before its
+//!   Lagrangian, and the Schur lift within a millibohr by
+//!   `nevpt2_hessian_response`, every coordinate named.
 //!
 //! The plan's budget holds at its peak: the ledger's own check, on every
 //! run.
@@ -104,21 +112,24 @@ fn plane() -> Vec<Vec<f64>> {
     rows
 }
 
-/// The case's tables: one root's SC cubic along `rows`.
-fn config(rows: &[Vec<f64>]) -> Config {
-    let each: Vec<String> = (rows.iter())
-        .map(|r| {
-            let values: Vec<String> = r.iter().map(|v| format!("{v:?}")).collect();
-            format!("[{}]", values.join(", "))
-        })
-        .collect();
+/// The case's tables: one root's cubic under `contraction` along `rows`,
+/// under no `[hessian] coordinates` the Cartesians.
+fn config(rows: Option<&[Vec<f64>]>, contraction: &str) -> Config {
+    let coordinates = rows.map_or_else(String::new, |rows| {
+        let each: Vec<String> = (rows.iter())
+            .map(|r| {
+                let values: Vec<String> = r.iter().map(|v| format!("{v:?}")).collect();
+                format!("[{}]", values.join(", "))
+            })
+            .collect();
+        format!("[hessian]\ncoordinates = [{}]\n", each.join(", "))
+    });
     let tables = format!(
         "[casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\n\
-         [nevpt2]\ncontraction = \"sc\"\n[hessian]\ncoordinates = [{}]\n[cubic]\nterms = true\n",
-        each.join(", ")
+         [nevpt2]\ncontraction = \"{contraction}\"\n{coordinates}[cubic]\nterms = true\n"
     );
     let mut config = common::loaded(CASE, &tables);
-    config.output = Some(common::fresh_output("nevpt2_cubic"));
+    config.output = Some(common::fresh_output(&format!("nevpt2_cubic_{contraction}")));
     config
 }
 
@@ -136,19 +147,25 @@ fn along_cube(t: &[f64], (a, b, c): (&[f64], &[f64], &[f64])) -> f64 {
     sum
 }
 
-/// Check (a) (the module's doc).
+/// Check (a) (the module's doc), SC's then PC's.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_sc_cubic_at_the_harness_point_is_its_directional_total() {
+fn the_sc_and_pc_cubics_at_the_harness_point_are_their_directional_totals() {
     if fb_core_gpu::device::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
     let _card = common::hold_the_card();
-    let start = Instant::now();
     let q = plane();
-    let x = q[0].len();
-    let config = config(&q);
+    check_a(config(Some(&q), "sc"), "sc");
+    check_a(config(None, "pc"), "pc");
+}
+
+/// Check (a) of `config`'s run under `contraction`, `total.json`'s record
+/// of that tag.
+fn check_a(config: Config, contraction: &str) {
+    let start = Instant::now();
+    let x = 3 * atoms().len();
     let tau = config.options::<CasscfStep>().response_tolerance;
     let run = fb_steps::run(config, Backing::Real).expect("the chain runs");
     let seconds = start.elapsed().as_secs_f64();
@@ -163,14 +180,18 @@ fn the_sc_cubic_at_the_harness_point_is_its_directional_total() {
         }
     }
     println!(
-        "the chain {seconds:.1} s; asymmetry {:.3e}, sum rule {:.3e}",
+        "{contraction}: the chain {seconds:.1} s; asymmetry {:.3e}, sum rule {:.3e}",
         out.asymmetry(),
         out.sum_rule()
     );
     let dir = run.plan.bus().shared().config.output.clone().unwrap();
     let text = std::fs::read_to_string(dir.join("cubic.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(json["contraction"], "sc", "{text}");
+    assert_eq!(json["contraction"], contraction, "{text}");
+    if contraction == "pc" {
+        assert_eq!(json["pc_floor"].as_f64(), Some(1e-10), "{text}");
+        println!("kept {}, lift_step {}", json["kept"], json["lift_step"]);
+    }
     let residual = json["response_residual"].as_f64().unwrap();
     println!(
         "response residual {residual:.3e}, its estimate S {:.3e}",
@@ -183,18 +204,18 @@ fn the_sc_cubic_at_the_harness_point_is_its_directional_total() {
 
     let record: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(point("total.json")).unwrap()).unwrap();
-    let sc = &record["record"]["sc"];
+    let case = &record["record"][contraction];
     let vector = |v: &serde_json::Value| -> Vec<f64> {
         (v.as_array().unwrap().iter())
             .map(|e| e.as_f64().unwrap())
             .collect()
     };
-    let dirs: Vec<Vec<f64>> = (sc["directions"].as_array().unwrap().iter())
+    let dirs: Vec<Vec<f64>> = (case["directions"].as_array().unwrap().iter())
         .map(vector)
         .collect();
-    let v = vector(&sc["v"]);
-    let s = sc["s"].as_f64().unwrap();
-    let (shape, reference) = array("total_sc.npy");
+    let v = vector(&case["v"]);
+    let (s, kept) = (case["s"].as_f64().unwrap(), case["kept"].as_f64().unwrap());
+    let (shape, reference) = array(&format!("total_{contraction}.npy"));
     let width = shape[1];
     let pairs = record["record"]["layout"]["pairs"].as_array().unwrap();
     for (row, pair) in pairs.iter().enumerate() {
@@ -204,10 +225,10 @@ fn the_sc_cubic_at_the_harness_point_is_its_directional_total() {
         );
         let value = along_cube(total, (&dirs[i], &dirs[j], &v));
         let (want, bar) = (reference[row * width + 6], reference[row * width + 7]);
-        let (miss, allowance) = ((value - want).abs(), 2.0 * bar + s);
+        let (miss, allowance) = ((value - want).abs(), 2.0 * bar + s + kept);
         println!(
             "({i}, {j}): {value:+.10e} against {want:+.10e} ± {bar:.2e}, miss {miss:.3e}, \
-             {:.3} of the allowance {allowance:.3e} (S {s:.2e})",
+             {:.3} of the allowance {allowance:.3e} (S {s:.2e}, kept {kept:.2e})",
             miss / allowance
         );
         assert!(
@@ -215,5 +236,87 @@ fn the_sc_cubic_at_the_harness_point_is_its_directional_total() {
             "({i}, {j}): the cubic {value:e} against the reference {want:e}, off {miss:e}, past \
              {allowance:e}"
         );
+    }
+}
+
+/// The error of `[cubic]` beside PC-NEVPT2 at `[hessian] pc_floor = 0` on
+/// the Hessian's fragment `text` (over `tests/data/nevpt2_hessian/`), into
+/// `output`: refused `Numerical`, its message printed.
+// FULL CHAIN: the Hessian's refusal fixtures, `[cubic]` beside, each its
+// own fragment.
+fn pc_refused(text: &str, output: &str) -> fb_core::error_handling::Error {
+    let dir = common::data("nevpt2_hessian");
+    let text = format!("{text}[hessian]\npc_floor = 0.0\n[cubic]\n");
+    let mut config = Config::parse(&text, &dir).unwrap();
+    config.output = Some(common::fresh_output(output));
+    let Err(error) = fb_steps::run(config, Backing::Real) else {
+        panic!("{output}: the PC cubic is refused");
+    };
+    println!("{output}: {error}");
+    assert_eq!(
+        error.kind,
+        fb_core::error_handling::ErrorKind::Numerical,
+        "{error}"
+    );
+    error
+}
+
+/// The kept refusal in a cubic's run (the module's second item):
+/// `h2co_c2v_sto3g`, whose Sr keeps under 1e-10 at `pc_floor = 0`, refused
+/// by `nevpt2_response`'s walk naming Sr and the `pc_floor` that cuts it.
+/// Slow: the Hessian's `a_class_kept_under_1e_10_is_refused_before_the_lagrangian`
+/// is its fast representative, the same walk.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_class_kept_under_1e_10_is_refused_in_a_cubics_run() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("h2co_c2v_sto3g.toml")).unwrap();
+    let error = pc_refused(&text, "nevpt2_cubic_pc_kept");
+    let m = &error.message;
+    assert!(m.contains("nevpt2_response: "), "{m}");
+    let origin = error.origin.file();
+    assert!(origin.ends_with("walks.rs"), "the walk's: {origin}");
+    assert!(
+        m.contains("Sr keeps ") && m.contains("pc_floor of 1e-10 cuts it"),
+        "{m}"
+    );
+}
+
+/// The Schur-lift refusal in a cubic's run (the module's second item):
+/// `hcn_sto3g` at CAS(6,6) over orbitals 4 to 9, whose x and y coordinates
+/// lift Sir's null modes within a millibohr at `pc_floor = 0`, refused by
+/// `nevpt2_hessian_response` naming each, and no z coordinate.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_schur_lift_within_a_millibohr_is_refused_in_a_cubics_run() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let dir = common::data("nevpt2_hessian");
+    let text = std::fs::read_to_string(dir.join("hcn_sto3g.toml")).unwrap();
+    let text = (text.replace("ncas = 4", "ncas = 6"))
+        .replace("nelecas = 4", "nelecas = 6")
+        .replace("active = [5, 6, 7, 8]", "active = [4, 5, 6, 7, 8, 9]")
+        .replace("contraction = \"sc\"", "contraction = \"pc\"");
+    let error = pc_refused(&text, "nevpt2_cubic_pc_lift");
+    let m = &error.message;
+    assert!(
+        m.contains("nevpt2_hessian_response: ") && m.contains("within 1e-3 bohr"),
+        "{m}"
+    );
+    for x in 0..9 {
+        let named = format!(
+            "atom {}'s {}, class Sir, t* ",
+            x / 3,
+            ["x", "y", "z"][x % 3]
+        );
+        assert_eq!(m.contains(&named), x % 3 != 2, "{named}: {m}");
     }
 }

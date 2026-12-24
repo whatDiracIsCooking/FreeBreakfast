@@ -29,7 +29,7 @@ conv_tol_grad = 1e-9   # the cubic is first order in |g|: tighten it past the de
 response_tolerance = 1e-10  # default 1e-10: every CP column's and multiplier response's unreduced residual, the cubic first order in each
 
 [nevpt2]               # the run's method; with [cubic] no nevpt2 energy step runs
-contraction = "sc"     # default "pc", whose cubic is not built
+contraction = "sc"     # default "pc", nevpt2_pc_cubic.toml's
 
 [cubic]                # the NEVPT2 cubic: nevpt2_response, the NEVPT2 Hessian's steps, then df_cubic, nevpt2_cubic_skeleton, nevpt2_cubic_response and cubic
 terms = true           # default false: cubic.json holds each term's norm and cubic_e3.npy .. cubic_multiplier_zc.npy hold the terms

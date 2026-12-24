@@ -21,16 +21,16 @@ use fb_mcscf::nevpt2::{pc, pc_adjoint, qd, sc_adjoint};
 /// (`built`'s own, or the streamed source over B's host end), SC's or
 /// PC's (`pc`) at `floor`
 /// ([`HessianTable::floor`](crate::HessianTable::floor): `[hessian]
-/// pc_floor` in a Hessian's run, else the energy's 0), its widest batch
-/// the scratch holds; PC's dropped counts into `dropped`, its
+/// pc_floor` in a Hessian's or a cubic's run, else the energy's 0), its
+/// widest batch the scratch holds; PC's dropped counts into `dropped`, its
 /// energies handed back as SC's, the norms and amplitudes empty, which is
-/// all the Lagrangian reads of them. In a Hessian's run (`hessian`) PC's
-/// classes kept below [`KEPT`] of their metrics' largest eigenvalues are
-/// refused here, before the Lagrangian is solved
+/// all the Lagrangian reads of them. In a Hessian's or a cubic's run
+/// (`hessian`) PC's classes kept below [`KEPT`] of their metrics' largest
+/// eigenvalues are refused here, before the Lagrangian is solved
 /// (`docs/nevpt2_hessian.md`, "PC").
 ///
 /// # Errors
-/// The walk's; in a Hessian's run under PC, `Numerical` naming every
+/// The walk's; in a Hessian's or a cubic's run under PC, `Numerical` naming every
 /// class kept below [`KEPT`], its kept, and the `[hessian] pc_floor` of
 /// [`KEPT`] that cuts it.
 #[allow(

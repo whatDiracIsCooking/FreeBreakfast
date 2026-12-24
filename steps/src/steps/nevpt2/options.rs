@@ -269,8 +269,8 @@ impl Nevpt2Table {
     /// uniform perturbers; then the CASSCF cubic's refusals of `root`
     /// (`casscf::cubic::sum`'s `refused`). Past them an open shell,
     /// `Unsupported` at `[molecule]`'s spin line in the one shape of
-    /// `docs/derivatives.md`, "The refusal", and PC's or a QD state's
-    /// cubic `Unsupported` at `[cubic]`'s line, not built; one root's SC
+    /// `docs/derivatives.md`, "The refusal", and a QD state's cubic
+    /// `Unsupported` at `[cubic]`'s line, not built; one root's SC or PC
     /// cubic passes.
     /// Without `[cubic]`, nothing.
     fn cubic(&self, config: &Config, dims: &Dims) -> Result<()> {
@@ -325,13 +325,9 @@ impl Nevpt2Table {
                 config.molecule.at, config.molecule.multiplicity
             )));
         }
-        match (self.contraction, self.quasi_degenerate) {
-            (Contraction::Sc, false) => Ok(()),
-            (Contraction::Pc, false) => Err(Error::unsupported(format!(
-                "{at}: [cubic] beside [nevpt2] contraction = \"pc\": PC-NEVPT2's cubic \
-                 (implemented by: contraction = \"sc\")"
-            ))),
-            (_, true) => Err(Error::unsupported(format!(
+        match self.quasi_degenerate {
+            false => Ok(()),
+            true => Err(Error::unsupported(format!(
                 "{at}: [cubic] beside [nevpt2] quasi_degenerate = true: a QD state's cubic \
                  (implemented by: one root, quasi_degenerate = false)"
             ))),

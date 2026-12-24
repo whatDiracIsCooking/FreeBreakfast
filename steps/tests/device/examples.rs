@@ -43,7 +43,7 @@ const EPSILON_BAR: f64 = 1e-6;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 72] = [
+const EXAMPLES: [&str; 73] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -112,6 +112,7 @@ const EXAMPLES: [&str; 72] = [
     "qd_nevpt2_dw_uniform.toml",
     "nevpt2_hessian.toml",
     "nevpt2_cubic.toml",
+    "nevpt2_pc_cubic.toml",
     "rasci.toml",
     "rasscf.toml",
     "rasscf_sa.toml",
@@ -3489,16 +3490,8 @@ fn casscf_cubic_example() {
     }
 }
 
-/// The SC-NEVPT2 cubic's example (`docs/nevpt2_cubic.md`, "The bars"):
-/// `cubic.npy` against the total the chain committed at the same config
-/// (`tests/data/nevpt2_cubic_example.npy`) within 1e-9 of its largest
-/// element (two independently converged solves); symmetric bitwise; its
-/// sum over the atoms on each index under 1e-7 hartree/bohr³
-/// (translational invariance at the device bar); `cubic.json`'s
-/// `contraction` SC, `response_residual` within `[casscf]
-/// response_tolerance`, and its asymmetry under `residual_estimate`; the
-/// ten terms summing to it within its asymmetry and 1e-12 of its largest
-/// element; three modes.
+/// The SC-NEVPT2 cubic's example (`docs/nevpt2_cubic.md`, "The bars"),
+/// [`nevpt2_cubic_examples`]'s checks.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `nevpt2_cubic_response_device.rs`'
@@ -3510,10 +3503,41 @@ fn nevpt2_cubic_example() {
     if common::fast_tests() {
         return;
     }
-    let dir = ran("example_nevpt2_cubic", "nevpt2_cubic.toml");
+    nevpt2_cubic_examples("nevpt2_cubic", "sc");
+}
+
+/// The PC-NEVPT2 cubic's example (`docs/nevpt2_cubic.md`, "The bars"),
+/// [`nevpt2_cubic_examples`]'s checks, `cubic.json`'s `pc_floor` 1e-10 and
+/// each class's `kept`.
+///
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
+/// `nevpt2_cubic_host.rs`'
+/// `one_roots_sc_and_pc_cubics_plan_their_steps_after_the_hessians` is its
+/// fast representative, and [`rhf_example`] the gate's run of an example.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn nevpt2_pc_cubic_example() {
+    if common::fast_tests() {
+        return;
+    }
+    nevpt2_cubic_examples("nevpt2_pc_cubic", "pc");
+}
+
+/// The one-root NEVPT2 cubic's example `examples/<name>.toml` under
+/// `contraction`: `cubic.npy` against the total the chain committed at
+/// the same config (`tests/data/<name>_example.npy`) within 1e-9 of its
+/// largest element (two independently converged solves); symmetric
+/// bitwise; its sum over the atoms on each index under 1e-7 hartree/bohr³
+/// (translational invariance at the device bar); `cubic.json`'s
+/// `contraction`, `response_residual` within `[casscf]
+/// response_tolerance`, and its asymmetry under `residual_estimate`; the
+/// ten terms summing to it within its asymmetry and 1e-12 of its largest
+/// element; three modes.
+fn nevpt2_cubic_examples(name: &str, contraction: &str) {
+    let dir = ran(&format!("example_{name}"), &format!("{name}.toml"));
     let e = fb_io::npy::read_npy(&dir.join("cubic.npy")).unwrap();
     assert_eq!(e.shape, [9, 9, 9], "water's coordinates cubed");
-    let want = fb_io::npy::read_npy(&data("nevpt2_cubic_example.npy")).unwrap();
+    let want = fb_io::npy::read_npy(&data(&format!("{name}_example.npy"))).unwrap();
     let largest = max_abs(&want.data);
     let worst = max_abs_difference(&e.data, &want.data);
     println!("cubic.npy against the committed total: {worst:e} of {largest:e}");
@@ -3541,7 +3565,12 @@ fn nevpt2_cubic_example() {
             .as_f64()
             .unwrap_or_else(|| panic!("{key}: {text}"))
     };
-    assert_eq!(json["contraction"], "sc", "{text}");
+    assert_eq!(json["contraction"], contraction, "{text}");
+    if contraction == "pc" {
+        assert_eq!(json["pc_floor"].as_f64(), Some(1e-10), "{text}");
+        let kept = json["kept"].as_array().expect("each class's kept");
+        assert_eq!(kept.len(), 8, "{text}");
+    }
     let residual = number("response_residual");
     assert!(residual > 0.0 && residual <= 1e-10, "{text}");
     let asymmetry = number("asymmetry");

@@ -86,6 +86,7 @@ use fb_integrals_host::one_electron_derivative::{
 use fb_integrals_host::v_potential_en::point_charges;
 
 use crate::bus::Shared;
+use crate::steps::cubic::Cubic;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
 
@@ -106,9 +107,10 @@ pub(crate) const LIFT_BOUND: f64 = 1e-3;
 
 impl crate::HessianTable {
     /// The floor PC's walks take in a run of `config`: `[hessian]
-    /// pc_floor`, absent 1e-10, where `[hessian]` is written, so a
-    /// `[gradient]` beside it shares it; without it 0, the energy's
-    /// round-off cut. A QD state's too: its Lagrangian's walks, term
+    /// pc_floor`, absent 1e-10, where `[hessian]` or `[cubic]` is
+    /// written, so a `[gradient]` beside it shares it and every part of a
+    /// cubic takes it (`docs/nevpt2_cubic.md`, "Config"); without them 0,
+    /// the energy's round-off cut. A QD state's too: its Lagrangian's walks, term
     /// (ii)'s couplings' and its product all take it
     /// (`docs/nevpt2_hessian.md`, "PC").
     ///
@@ -125,6 +127,8 @@ impl crate::HessianTable {
     /// assert_eq!(floor("[gradient]\n"), 0.0);
     /// assert_eq!(floor("[hessian]\n"), 1e-10);
     /// assert_eq!(floor("[gradient]\n[hessian]\npc_floor = 1e-8\n"), 1e-8);
+    /// assert_eq!(floor("[cubic]\n"), 1e-10);
+    /// assert_eq!(floor("[cubic]\n[hessian]\npc_floor = 1e-8\n"), 1e-8);
     /// let qd = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n\
     ///           [nevpt2]\nquasi_degenerate = true\n";
     /// let base = base.replace("[casscf]\nncas = 4\nnelecas = 4\n[nevpt2]\n", qd);
@@ -137,7 +141,7 @@ impl crate::HessianTable {
     /// ```
     #[must_use]
     pub fn floor(config: &crate::Config) -> f64 {
-        match config.written::<Hessian<crate::Scf>>() {
+        match config.written::<Hessian<crate::Scf>>() || config.written::<Cubic<crate::Scf>>() {
             true => (config.options::<Hessian<crate::Scf>>().pc_floor).unwrap_or(PC_FLOOR),
             false => 0.0,
         }
