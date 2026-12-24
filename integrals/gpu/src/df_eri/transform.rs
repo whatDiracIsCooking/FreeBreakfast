@@ -14,7 +14,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{LockId, ManagerId};
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, Part, part, part_mut, wwr_blas_operation,
+    DeviceSlice, ForkStream, GpuResources, Part, PartMut, part, part_mut, wwr_blas_operation,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
@@ -166,8 +166,8 @@ impl EriManager {
     /// B_Q,pq = (C_leftᵀ B_Q C_right)_pq
     /// ```
     ///
-    /// with `B_Q` row `Q` of B as a square matrix, left in `slab` on the
-    /// host; the aux batch width it ran at is returned, in rows of B, a
+    /// with `B_Q` row `Q` of B as a square matrix, left in `slab`; the aux
+    /// batch width it ran at is returned, in rows of B, a
     /// measurement. `left` is `C_left`, `n_ao × n_left` column-major on
     /// gpu0, and `right` `C_right`, `n_ao × n_right`: any two blocks, a
     /// DF-MP2's active occupied orbitals against its virtuals. It takes no
@@ -180,7 +180,10 @@ impl EriManager {
     /// **The slab** holds element `(Q, q, p)` at
     /// `Q + n_aux (q + n_right p)`: each left orbital's `n_aux × n_right`
     /// matrix is one contiguous column-major run, so a block of left
-    /// orbitals is one slice.
+    /// orbitals is one slice. It comes in two parts, `(device, host)`: the
+    /// slab's leading rows, a row one left orbital `p`, on gpu0, and the
+    /// rest on the host, each laid out as the whole with its rows counted
+    /// from its first. `(None, slab)` is the slab on the host.
     ///
     /// # The pass
     ///
@@ -211,14 +214,25 @@ impl EriManager {
     ///    slab are disjoint: every column of it is cut at the shares' ends
     ///    by `split_at_mut` before the fan-out, so each GPU writes its own
     ///    slices and no pointer is shared; the cut is a slice an orbital
-    ///    pair a GPU, a GPU's in one `Vec`.
+    ///    pair a GPU, a GPU's in one `Vec`. **The device part's rows** of a
+    ///    batch on gpu0 are written on the card instead, by one `geam`
+    ///    (`1·x + 0`, at the slab's leading dimension `n_aux`) from the
+    ///    batch's block, and only the host part's rows come down.
+    ///
+    /// **A device part on several GPUs.** Another GPU's batch comes down
+    /// whole into its pinned end, its host part's rows are scattered as
+    /// above, and its device part's rows go up from that end into gpu0's
+    /// block and are written by gpu0's `geam`. That needs gpu0's stream in
+    /// the middle of the other GPU's loop, so gpu0 runs its share first
+    /// and then each other GPU in turn: the GPUs run one at a time.
     ///
     /// **Resident rows.** A batch's rows are the same doubles on its GPU
     /// whether they lay there or went up, and a row's block is that row's
     /// alone, so the slab does not depend on which rows are resident, on
     /// the batch width, nor on how many GPUs share the rows: each element
     /// is the same double sum over `n_ao²` terms, to the rounding of the
-    /// gemms' order.
+    /// gemms' order. A copy and a `geam`'s `1·x + 0` change no double, so
+    /// the slab's parts do not move it either.
     ///
     /// **Its stage** is one scope of the caller's step at `trace`,
     /// `transform` (`docs/diagnostics.md`, "Scopes"), the whole call, ended
@@ -238,8 +252,8 @@ impl EriManager {
     /// held across the call that fills the resident rows and gives the
     /// host copy back.
     #[requires(
-        fits_i32!(dims.n_ao.checked_mul(dims.n_ao)),
-        "n_ao² is a 32-bit extent"
+        fits_i32!(dims.n_ao.checked_mul(dims.n_ao)) && fits_i32!(dims.n_aux),
+        "n_ao² and n_aux are 32-bit extents"
     )]
     #[requires(
         le!(1, n_left) && le!(n_left, dims.n_ao) && eq!(left.len(), dims.n_ao * n_left),
@@ -251,10 +265,13 @@ impl EriManager {
     )]
     #[requires(
         eq!(
-            Some(slab.len()),
+            Some(device.as_ref().map_or(0, DeviceSlice::len) + slab.len()),
             dims.n_aux.checked_mul(n_left).and_then(|len| len.checked_mul(n_right))
+        ) && eq!(
+            device.as_ref().map_or(0, DeviceSlice::len) % (dims.n_aux * n_right).max(1),
+            0
         ),
-        "the slab is n_aux × n_left × n_right"
+        "the slab is n_aux × n_left × n_right, its device part whole left orbitals"
     )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
@@ -273,10 +290,12 @@ impl EriManager {
         held: &mut Held<'_>,
         (left, n_left): (Part<'_, f64>, usize),
         (right, n_right): (Part<'_, f64>, usize),
-        slab: &mut [f64],
+        (device, slab): (Option<PartMut<'_, f64>>, &mut [f64]),
     ) -> Result<usize> {
         let d = dims;
         let (n, q) = (d.n_ao, d.n_aux);
+        let mut device = device.filter(|part| part.len() > 0);
+        let r_dev = device.as_ref().map_or(0, DeviceSlice::len) / (q * n_right);
         let mut state = self
             .state
             .try_lock()
@@ -343,22 +362,48 @@ impl EriManager {
             }
         };
 
-        let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
-            .zip(shares.iter().zip(cuts))
-            .collect();
         let (l, resident) = (&l, &self.b.resident);
-        fan_out(work, |((gpu, st), (share, cut))| {
-            let on_card = resident[gpu.gpu()];
-            gpu_transform(
-                (d, basis),
-                (l, width),
-                (b, share.clone(), on_card),
-                gpu,
-                st,
-                ((left, n_left), (right, n_right)),
-                cut,
-            )
-        })?;
+        if r_dev == 0 || n_gpus == 1 {
+            let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+                .zip(shares.iter().zip(cuts))
+                .zip(std::iter::once(device).chain(std::iter::repeat_with(|| None)))
+                .collect();
+            fan_out(work, |(((gpu, st), (share, cut)), mut device)| {
+                let on_card = resident[gpu.gpu()];
+                gpu_transform(
+                    (d, basis),
+                    (l, width),
+                    (b, share.clone(), on_card),
+                    (&**gpu, st, None),
+                    ((left, n_left), (right, n_right)),
+                    (r_dev, device.as_mut(), cut),
+                )
+            })?;
+        } else {
+            // gpu0 over its own share, then each other GPU in turn, its
+            // rows of the device part through its pinned end and gpu0's
+            // block.
+            let (gpu0, others) = gpus.split_first_mut().expect("a call has a GPU");
+            let (st0, rest) = state.split_first_mut().expect("a GPU has its state");
+            let (gpu0, mut works) = (&**gpu0, others.iter().zip(rest.iter_mut()));
+            for ((g, share), cut) in shares.iter().enumerate().zip(cuts) {
+                let (gpu, st, source) = match g {
+                    GPU0 => (gpu0, &mut *st0, None),
+                    _ => {
+                        let (gpu, st) = works.next().expect("a share a GPU");
+                        (&**gpu, st, Some((gpu0, &mut *st0)))
+                    }
+                };
+                gpu_transform(
+                    (d, basis),
+                    (l, width),
+                    (b, share.clone(), resident[gpu.gpu()]),
+                    (gpu, st, source),
+                    ((left, n_left), (right, n_right)),
+                    (r_dev, device.as_mut(), cut),
+                )?;
+            }
+        }
         stage.end(gpus.iter().map(|g| g.stream()))?;
         Ok(width)
     }
@@ -377,8 +422,12 @@ enum Rows<'s> {
 /// copy: batches of `rows_max` rows, each gathered into squares, its
 /// resident rows where they lie and the rest up first, carried into the
 /// blocks by two batched gemms, brought down, and scattered into `cut`,
-/// this GPU's rows of the slab.
-/// gpu0 reads the caller's blocks, every other GPU its copies in `l`.
+/// this GPU's rows of the slab's host part. The slab's first `r_dev`
+/// rows are its device part, `device`, on gpu0: gpu0 writes its batches'
+/// rows of it on the card; any other GPU, with gpu0 and its state as
+/// `source`, brings its batch down whole and sends those rows up into
+/// gpu0's block, which gpu0 writes. gpu0 reads the caller's blocks, every
+/// other GPU its copies in `l`.
 #[allow(clippy::too_many_lines, reason = "the pass, step for step")]
 #[allow(
     clippy::type_complexity,
@@ -388,10 +437,13 @@ fn gpu_transform(
     (d, basis): (&EriDims, &BasisSet),
     (l, rows_max): (&TransformLayout, usize),
     (b, share, on_card): (&[f64], Range<usize>, usize),
-    gpu: &GpuResources,
-    st: &mut GpuState,
+    (gpu, st, mut source): (
+        &GpuResources,
+        &mut GpuState,
+        Option<(&GpuResources, &mut GpuState)>,
+    ),
     ((left, n_left), (right, n_right)): ((Part<'_, f64>, usize), (Part<'_, f64>, usize)),
-    mut cut: Rows<'_>,
+    (r_dev, mut device, mut cut): (usize, Option<&mut PartMut<'_, f64>>, Rows<'_>),
 ) -> Status {
     let (n, n_col) = (d.n_ao, d.n_col);
     let (n2, pairs) = (n * n, n_left * n_right);
@@ -508,34 +560,87 @@ fn gpu_transform(
             i64::from(r) * i64::from(ri),
             li,
         )?;
-        // The block down on the ring stream behind the compute; the next
-        // batch's upload and gather after it too, so the room is free.
+        // The batch's rows of the device part, its block's leading
+        // columns: written on gpu0's card in place.
+        let dev_len = rows * n_right * r_dev;
+        let crossing = r_dev > 0 && source.is_some();
+        if r_dev > 0 && source.is_none() {
+            let device = device.as_deref_mut().expect("a device part on gpu0");
+            rows_into(
+                gpu,
+                &part(&out, 0, dev_len),
+                (rows, n_right * r_dev),
+                device,
+                p0,
+                d.n_aux,
+            )?;
+        }
+        // The block down on the ring stream behind the compute, the host
+        // part's rows, or the whole block past gpu0 with a device part;
+        // the next batch's upload and gather after it too, so the room is
+        // free.
         ring.fork_from(gpu.stream())?;
-        let block = h_out.take().expect("the block's host end is home");
-        let down = up.download(block, &part(&out, 0, rows * pairs))?;
-        let block = match packed_up {
-            Some(packed_up) => {
+        let from = if crossing { 0 } else { dev_len };
+        let len = rows * pairs - from;
+        let down = match len {
+            0 => None,
+            _ => {
+                let block = h_out.take().expect("the block's host end is home");
+                Some(up.download(block, &part(&out, from, len))?)
+            }
+        };
+        let block = match (down, packed_up) {
+            (Some(down), Some(packed_up)) => {
                 let (block, packed) = ring_wait!(down.join(packed_up)?)?;
                 h_packed = Some(packed);
-                block
+                Some(block)
             }
-            None => ring_wait!(down)?,
+            (Some(down), None) => Some(ring_wait!(down)?),
+            (None, Some(packed_up)) => {
+                h_packed = Some(ring_wait!(packed_up)?);
+                None
+            }
+            (None, None) => None,
         };
-        let at = p0 - share.start;
-        let from = block[..rows * pairs].chunks(rows);
-        match &mut cut {
-            Rows::Whole(slab) => {
-                for (column, from) in slab.chunks_mut(d.n_aux).zip(from) {
-                    column[at..at + rows].copy_from_slice(from);
+        if let Some(block) = block {
+            let at = p0 - share.start;
+            let rows_of = block[dev_len - from..rows * pairs - from].chunks(rows);
+            match &mut cut {
+                Rows::Whole(slab) => {
+                    for (column, from) in slab.chunks_mut(d.n_aux).zip(rows_of) {
+                        column[at..at + rows].copy_from_slice(from);
+                    }
+                }
+                Rows::Cut(columns) => {
+                    for (column, from) in columns.iter_mut().zip(rows_of) {
+                        column[at..at + rows].copy_from_slice(from);
+                    }
                 }
             }
-            Rows::Cut(columns) => {
-                for (column, from) in columns.iter_mut().zip(from) {
-                    column[at..at + rows].copy_from_slice(from);
+            // Past gpu0, the device part's rows up from the host end into
+            // gpu0's block, idle once its own share is done, and written
+            // there as gpu0 writes its own.
+            let block = match source.as_mut() {
+                Some((gpu0, st0)) if crossing => {
+                    let _crossed = scope!(trace, "the transform's device rows through the host");
+                    let mut out0 = st0.buf.tenant(&l.r.span::<f64>(l.out, dev_len));
+                    let block = ring_wait!(gpu0.stream().upload(&mut out0, block)?)?;
+                    let device = device.as_deref_mut().expect("a device part on gpu0");
+                    let cols = n_right * r_dev;
+                    rows_into(
+                        gpu0,
+                        &part(&out0, 0, dev_len),
+                        (rows, cols),
+                        device,
+                        p0,
+                        d.n_aux,
+                    )?;
+                    block
                 }
-            }
+                _ => block,
+            };
+            h_out = Some(block);
         }
-        h_out = Some(block);
         p0 += rows;
     }
     drop(gather);
@@ -543,6 +648,22 @@ fn gpu_transform(
     // does not know it.
     ring.record_join()?;
     ring.join_into(gpu.stream())
+}
+
+/// A batch's `rows × cols` block at leading dimension `rows` in `from`
+/// into the slab's device part at row `p0`, leading dimension `q`: one
+/// `geam`, `1·x + 0`, on the GPU's stream.
+fn rows_into(
+    gpu: &GpuResources,
+    from: &Part<'_, f64>,
+    (rows, cols): (usize, usize),
+    device: &mut PartMut<'_, f64>,
+    p0: usize,
+    q: usize,
+) -> Status {
+    let mut to = part_mut(device, p0, q * (cols - 1) + rows);
+    let (r, c, qi) = (rows as i32, cols as i32, q as i32);
+    gpu.geam(OP_N, OP_N, r, c, 1.0, from, r, 0.0, from, r, &mut to, qi)
 }
 
 #[cfg(test)]

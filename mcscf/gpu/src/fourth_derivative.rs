@@ -233,7 +233,14 @@ impl<'a, 't> FourthDerivative<'a, 't> {
     ) -> Result<Self> {
         let (m, q) = (t.shape.m, t.shape.q);
         let mut io = home(&mut t.h_io, "fourth derivative's");
-        manager.transform(dims, basis, held, (c, m), (c, m), &mut io[..q * m * m])?;
+        manager.transform(
+            dims,
+            basis,
+            held,
+            (c, m),
+            (c, m),
+            (None, &mut io[..q * m * m]),
+        )?;
         io = turn_read!(held.gpu(GPU0).stream().upload(&mut t.l, io)?)?;
         t.h_io = Some(io);
         Ok(FourthDerivative { t })

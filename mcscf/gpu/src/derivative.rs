@@ -1087,7 +1087,7 @@ impl Tenants<'_> {
         let stage = scope!("b");
         {
             let mut host = crate::home(h_b, "transform's");
-            manager.transform(dims, bases.0, held, (c, m), (c_act, a), &mut host)?;
+            manager.transform(dims, bases.0, held, (c, m), (c_act, a), (None, &mut host))?;
             let gpu = held.gpu(GPU0);
             let mut to = part_mut(b, 0, q * m * a);
             *h_b = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
@@ -1834,7 +1834,14 @@ impl Tenants<'_> {
             [(false, c_act, &mut *b, &mut *y), (true, c_act_rot, bt, yt)]
         {
             let mut host = crate::home(h_b, "transform's");
-            manager.transform(dims, bases.0, held, (c, m), (right_factor, a), &mut host)?;
+            manager.transform(
+                dims,
+                bases.0,
+                held,
+                (c, m),
+                (right_factor, a),
+                (None, &mut host),
+            )?;
             let gpu = held.gpu(GPU0);
             let mut to = part_mut(into, 0, q * m * a);
             *h_b = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);

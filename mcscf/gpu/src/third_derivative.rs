@@ -548,7 +548,14 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         let mut io = home(&mut t.h_io, "operator's");
 
         // 1. L, `(Q, p, r)` at `Q + n_aux (p + n_mo r)`, up to gpu0.
-        manager.transform(dims, basis, held, (c, m), (c, m), &mut io[..q * m * m])?;
+        manager.transform(
+            dims,
+            basis,
+            held,
+            (c, m),
+            (c, m),
+            (None, &mut io[..q * m * m]),
+        )?;
         let gpu: &GpuResources = held.gpu(GPU0);
         let Tenants {
             device,

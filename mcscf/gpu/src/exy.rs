@@ -751,7 +751,7 @@ impl Tenants<'_> {
         // 1. B over every MO pair, `(Q, p, r)` at `Q + n_aux (p + n_mo r)`,
         //    up to gpu0, then its occupied pairs, `(Q, i, j)` at
         //    `Q + n_aux (i + n_occ j)`.
-        manager.transform(dims, basis, held, (c, m), (c, m), &mut io[..q * mm])?;
+        manager.transform(dims, basis, held, (c, m), (c, m), (None, &mut io[..q * mm]))?;
         let gpu = held.gpu(GPU0);
         io = turn_read!(gpu.stream().upload(&mut b_all, io)?)?;
         gpu.geam(

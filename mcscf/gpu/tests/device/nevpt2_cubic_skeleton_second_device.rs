@@ -361,7 +361,7 @@ impl Step<Run<Probed, Runs>> for Probe {
         }
         let c = part(c_d, 0, n * m);
         let mut b = vec![f64::NAN; bq];
-        manager.transform(&s.dims, &s.basis, held, (c, m), (c, m), &mut b)?;
+        manager.transform(&s.dims, &s.basis, held, (c, m), (c, m), (None, &mut b))?;
         let h_mo = mul(
             &s.water.c,
             (m, n),

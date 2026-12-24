@@ -159,7 +159,7 @@ impl Step<MainBus> for Mp2PairsStep {
             held,
             (part(scf.c_device(), n * frozen, n * o), o),
             (part(scf.c_device(), n * dims.n_beta, n * v), v),
-            &mut out.b[..],
+            (None, &mut out.b[..]),
         )?;
         let (w, q) = (out.width, dims.eri.n_aux);
         log_widths::<Self>(

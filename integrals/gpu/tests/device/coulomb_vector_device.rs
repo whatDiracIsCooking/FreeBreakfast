@@ -911,8 +911,8 @@ fn fit_into(
         held,
         scratch,
         usize::MAX,
-        &mut out.store,
-        &partner,
+        (None, &mut out.store),
+        (None, &partner),
         &mut out.w,
     )
 }

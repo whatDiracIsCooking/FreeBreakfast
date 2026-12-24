@@ -539,7 +539,7 @@ impl Step<Run> for ProbeS {
                 held,
                 (part(&out.c, 0, n * m), m),
                 (part(&out.c, 0, n * m), m),
-                &mut out.fit,
+                (None, &mut out.fit),
             )?;
             staging = upload(held, &out.fit, &mut out.factor, staging)?;
             // F at the case's ω, back up scaled.

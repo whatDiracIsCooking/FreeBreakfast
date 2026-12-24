@@ -442,7 +442,7 @@ impl EriManager {
         }
 
         // L, the active orbitals against all, through the host.
-        self.transform(dims, basis, held, (act, a), (all, n_mo), slab)?;
+        self.transform(dims, basis, held, (act, a), (all, n_mo), (None, slab))?;
         let mut state = self
             .state
             .try_lock()

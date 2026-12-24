@@ -1510,7 +1510,7 @@ pub fn mo_blocks(
         let left = (part(&c, 0, n * nc), nc);
         let right = (part(&c, n * (nc + na), n * nv), nv);
         let len = counts.lens().cv;
-        let done = manager.transform(dims, basis, held, left, right, &mut end[..len]);
+        let done = manager.transform(dims, basis, held, left, right, (None, &mut end[..len]));
         *host = Some(end);
         return done.map(|_| ());
     }
@@ -1552,7 +1552,7 @@ fn transform_up(
 ) -> Status {
     let mut end = crate::home(host, "transform's");
     let len = to.len();
-    manager.transform(dims, basis, held, left, right, &mut end[..len])?;
+    manager.transform(dims, basis, held, left, right, (None, &mut end[..len]))?;
     let gpu = held.gpu(GPU0);
     *host = Some(turn_read!(gpu.stream().upload(to, end)?)?);
     Ok(())

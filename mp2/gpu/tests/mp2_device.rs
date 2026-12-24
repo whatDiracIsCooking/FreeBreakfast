@@ -214,7 +214,7 @@ impl Step<Run> for Probe {
             held,
             (part(&out.c, n * frozen, n * a), a),
             (part(&out.c, n * o, n * v), v),
-            &mut out.b_ia,
+            (None, &mut out.b_ia),
         )?;
 
         // The pair phase dealt across the GPUs, as `mp2`: each GPU's share

@@ -90,7 +90,15 @@ pub(super) fn coordinate(
     to_store(x.g3_x, (q, n), -0.5, first);
     to_store(x.g3_beta, (q, n), -0.25, second);
     drop(stage);
-    manager.fit(eri, held, fit, usize::MAX, x.stores, x.partner, x.w)?;
+    manager.fit(
+        eri,
+        held,
+        fit,
+        usize::MAX,
+        (None, x.stores),
+        (None, x.partner),
+        x.w,
+    )?;
     let (omega, w1) = x.w.split_at_mut(q * q);
     for (o, w) in omega.iter_mut().zip(&*w1) {
         *o += w;

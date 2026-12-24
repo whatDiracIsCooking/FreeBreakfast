@@ -1326,14 +1326,14 @@ impl Tenants<'_> {
 
         // 3. B over (C_occ, C_occ), and B′ = X + Xᵀ, X over (C̃_occ, C_occ).
         let (partner, partner_l) = h_partners.split_at_mut(blk);
-        manager.transform(dims, bases.0, held, (c_occ, o), (c_occ, o), partner)?;
+        manager.transform(dims, bases.0, held, (c_occ, o), (c_occ, o), (None, partner))?;
         manager.transform(
             dims,
             bases.0,
             held,
             (part(&c_tilde, 0, n * o), o),
             (c_occ, o),
-            partner_l,
+            (None, partner_l),
         )?;
         symmetrized(partner_l, (q, o));
         let (partner, partner_l) = (&*partner, &*partner_l);
@@ -1346,8 +1346,24 @@ impl Tenants<'_> {
         let (w_l, w_b) = h_w.split_at_mut(q * q);
         table(partner_l, table_l, (q, nc, a), rdms);
         table(partner, table_b, (q, nc, a), rdms);
-        manager.fit(dims, held, fit_scratch, usize::MAX, table_l, partner, w_l)?;
-        manager.fit(dims, held, fit_scratch, usize::MAX, table_b, partner_l, w_b)?;
+        manager.fit(
+            dims,
+            held,
+            fit_scratch,
+            usize::MAX,
+            (None, table_l),
+            (None, partner),
+            w_l,
+        )?;
+        manager.fit(
+            dims,
+            held,
+            fit_scratch,
+            usize::MAX,
+            (None, table_b),
+            (None, partner_l),
+            w_b,
+        )?;
         for (l, b) in w_l.iter_mut().zip(w_b.iter()) {
             *l += b;
         }

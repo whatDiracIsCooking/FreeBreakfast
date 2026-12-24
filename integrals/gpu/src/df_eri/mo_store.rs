@@ -306,7 +306,7 @@ impl EriManager {
                 held,
                 (part(&c, n * (left_at + call.left.start), n * k), k),
                 (part(&c, n * (right_at + call.right.start), n * r), r),
-                slab,
+                (None, slab),
             )?;
             narrowest = narrowest.min(width);
             // The slab's column for left orbital p0 + l and right q is

@@ -723,14 +723,14 @@ pub fn amplitudes_part(
             let factor_o = part(&factors, 0, n * a);
             let factor_v = part(&factors, n * a, n * v);
             let (one, rest) = out.partner.split_at_mut(qav);
-            manager.transform(eri, basis, held, (factor_o, a), (c_vir, v), one)?;
+            manager.transform(eri, basis, held, (factor_o, a), (c_vir, v), (None, one))?;
             manager.transform(
                 eri,
                 basis,
                 held,
                 (c_act, a),
                 (factor_v, v),
-                &mut rest[..qav],
+                (None, &mut rest[..qav]),
             )?;
             let bt = &mut out.b_tilde[qav * c_at..][..qav];
             for ((b, r1), r2) in bt.iter_mut().zip(&*one).zip(&rest[..qav]) {
@@ -934,9 +934,9 @@ pub fn amplitudes_part(
         let factor_o = part(&factors, 0, n * a);
         let factor_v = part(&factors, n * a, n * v);
         let bt = &mut out.b_tilde[qav * component..][..qav];
-        manager.transform(eri, basis, held, (factor_o, a), (c_vir, v), bt)?;
+        manager.transform(eri, basis, held, (factor_o, a), (c_vir, v), (None, bt))?;
         let rest = &mut out.partner[..qav];
-        manager.transform(eri, basis, held, (c_act, a), (factor_v, v), rest)?;
+        manager.transform(eri, basis, held, (c_act, a), (factor_v, v), (None, rest))?;
         for (b, r) in bt.iter_mut().zip(&*rest) {
             *b += r;
         }

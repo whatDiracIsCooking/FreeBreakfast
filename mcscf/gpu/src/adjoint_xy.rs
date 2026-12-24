@@ -675,7 +675,7 @@ impl Tenants<'_> {
 
         // 2. B over every MO pair, `(Q, p, r)` at `Q + n_aux (p + n_mo r)`,
         //    up to gpu0; then sym(G), G = Λ Bᵀ over the pairs.
-        manager.transform(dims, bases.0, held, (c, m), (c, m), &mut io[..qmm])?;
+        manager.transform(dims, bases.0, held, (c, m), (c, m), (None, &mut io[..qmm]))?;
         let metric_of = Metric {
             factor: part(&factor, 0, q * q),
             m1t: part(&m1t, 0, 3 * q * q),

@@ -523,10 +523,18 @@ impl Step<Run> for Probe {
          -> Result<Vec<f64>> {
             let mut c = vec![0.0; q * o * o];
             let cp = part(c_dev, 0, n * o);
-            eri.transform(dims, &s.basis, held, (cp, o), (cp, o), &mut c)?;
+            eri.transform(dims, &s.basis, held, (cp, o), (cp, o), (None, &mut c))?;
             let partner = c.clone();
             let mut w = vec![0.0; q * q];
-            eri.fit(dims, held, f_scratch, usize::MAX, &mut c, &partner, &mut w)?;
+            eri.fit(
+                dims,
+                held,
+                f_scratch,
+                usize::MAX,
+                (None, &mut c),
+                (None, &partner),
+                &mut w,
+            )?;
             Ok(c)
         };
         up(held.gpu(0), &mut out.c_dev, &s.orbitals)?;

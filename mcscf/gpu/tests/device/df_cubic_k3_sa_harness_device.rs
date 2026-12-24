@@ -787,7 +787,14 @@ impl Step<Run> for InputsS {
         got.h_x = download(held, &part(&out.h_x, 0, n3 * mm), &mut staging)?;
         got.w_x = download(held, &part(&out.w_x, 0, n3 * q * mm), &mut staging)?;
         got.factor = vec![f64::NAN; q * mm];
-        manager.transform(&s.dims, &s.basis, held, (c, m), (c, m), &mut got.factor)?;
+        manager.transform(
+            &s.dims,
+            &s.basis,
+            held,
+            (c, m),
+            (c, m),
+            (None, &mut got.factor),
+        )?;
 
         // F at the base, then F at the average at C (1 + t K) for the
         // stencil, the active space formed again at each.

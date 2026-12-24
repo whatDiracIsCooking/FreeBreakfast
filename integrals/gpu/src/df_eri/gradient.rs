@@ -453,7 +453,7 @@ impl<'s> OnGpu<'s> {
 /// // batch's fit and reused by every later one.
 /// let mut fit = ResidentScratch::new(lease, (0, 0));
 /// for (store, partner, w) in batches {
-///     eri.fit(dims, held, &mut fit, usize::MAX, store, partner, w)?;
+///     eri.fit(dims, held, &mut fit, usize::MAX, (None, store), (None, partner), w)?;
 /// }
 /// # Ok(())
 /// # }
@@ -2023,9 +2023,9 @@ impl EriManager {
 
     /// The fit over a caller's store, with its metric weight
     /// (`docs/mp2_gradient.md`, "The store"): `store` is A, `n_aux × m`
-    /// column-major on the host, and `partner` is B, of the same shape.
-    /// It leaves `L⁻ᵀ A` in `store`, B as it was, and in `w`, `n_aux ×
-    /// n_aux` column-major, the weight the host's `Σ W d(P|Q)/dR`
+    /// column-major, and `partner` is B, of the same shape. It leaves
+    /// `L⁻ᵀ A` in `store`, B as it was, and in `w`, `n_aux × n_aux`
+    /// column-major on the host, the weight the host's `Σ W d(P|Q)/dR`
     /// contracts,
     ///
     /// ```text
@@ -2048,6 +2048,17 @@ impl EriManager {
     /// is `½ (X + Xᵀ)`, symmetric to the last bit. The fitted store does
     /// not depend on the chunks or the GPU count; the weight does only by
     /// the order of its sum over the columns.
+    ///
+    /// **Two parts.** `store` and `partner` each come as `(device, host)`:
+    /// the same leading columns of every store and of the partner on gpu0,
+    /// the rest on the host, `(None, host)` all on the host. The store's
+    /// device part holds each store's leading columns, store after store,
+    /// as its host part holds the rest. gpu0 alone fits the device
+    /// columns, in place and before its share of the host columns, in
+    /// chunks of at most 16384 columns and of the host chunk's
+    /// width: the partner's chunk copied into its room and solved there,
+    /// each store's solved where it lies, and its product added to the
+    /// same X_z the host columns add to. Only the order of X's sum moves.
     ///
     /// **Several stores, one partner.** `store` may be several stores'
     /// A one after the other, each of B's shape, and `w` then holds as
@@ -2084,16 +2095,24 @@ impl EriManager {
     )]
     #[debug_requires(lt!(0, width), "a chunk of at least one column")]
     #[debug_requires(
-        eq!(store.len() % dims.n_aux, 0),
-        "the store is whole columns of n_aux rows"
+        lt!(0, w.len()) && eq!(w.len() % (dims.n_aux * dims.n_aux), 0),
+        "W is n_aux × n_aux a store, of one or more stores"
     )]
     #[debug_requires(
-        lt!(0, partner.len()) && eq!(store.len() % partner.len(), 0),
-        "the store is one or more stores of the partner's shape"
+        lt!(0, partner_dev.as_ref().map_or(0, DeviceSlice::len) + partner.len())
+            && eq!(partner_dev.as_ref().map_or(0, DeviceSlice::len) % dims.n_aux, 0)
+            && eq!(partner.len() % dims.n_aux, 0),
+        "the partner is whole columns of n_aux rows, at least one"
     )]
     #[debug_requires(
-        eq!(w.len() * partner.len(), dims.n_aux * dims.n_aux * store.len()),
-        "W is n_aux × n_aux a store"
+        eq!(
+            store_dev.as_ref().map_or(0, DeviceSlice::len) * dims.n_aux * dims.n_aux,
+            partner_dev.as_ref().map_or(0, DeviceSlice::len) * w.len()
+        ) && eq!(
+            store.len() * dims.n_aux * dims.n_aux,
+            partner.len() * w.len()
+        ),
+        "each part of the store is a store a weight, of its part of the partner's shape"
     )]
     #[track_caller]
     pub fn fit(
@@ -2102,12 +2121,14 @@ impl EriManager {
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         width: usize,
-        store: &mut [f64],
-        partner: &[f64],
+        (store_dev, store): (Option<PartMut<'_, f64>>, &mut [f64]),
+        (partner_dev, partner): (Option<Part<'_, f64>>, &[f64]),
         w: &mut [f64],
     ) -> Status {
         let q = dims.n_aux;
-        let (m, n_stores) = (partner.len() / q, store.len() / partner.len());
+        let (m, n_stores) = (partner.len() / q, w.len() / (q * q));
+        let mut store_dev = store_dev.filter(|part| part.len() > 0);
+        let partner_dev = partner_dev.filter(|part| part.len() > 0);
         let mut state = self
             .state
             .try_lock()
@@ -2118,20 +2139,37 @@ impl EriManager {
             && !(state.iter()).all(|st| fit_holds(q, n_stores, st.buf.len().min(st.pinned.len())))
         {
             drop(state);
-            let len = partner.len();
-            for (a, w) in store.chunks_mut(len).zip(w.chunks_mut(q * q)) {
-                self.fit(dims, held, scratch, width, a, partner, w)?;
+            let (len, len_dev) = (
+                partner.len(),
+                partner_dev.as_ref().map_or(0, DeviceSlice::len),
+            );
+            let mut rest = store;
+            for (z, w) in w.chunks_mut(q * q).enumerate() {
+                let (a, after) = std::mem::take(&mut rest).split_at_mut(len);
+                rest = after;
+                let a_dev = store_dev
+                    .as_mut()
+                    .map(|s| part_mut(s, z * len_dev, len_dev));
+                self.fit(
+                    dims,
+                    held,
+                    scratch,
+                    width,
+                    (a_dev, a),
+                    (partner_dev, partner),
+                    w,
+                )?;
             }
             return Ok(());
         }
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
         let stage = scope!("fit");
-        // Each GPU's columns of every store, and of the partner.
+        // Each GPU's host columns of every store, and of the partner.
         let mut cols: Vec<(Vec<&mut [f64]>, &[f64])> =
             (0..n_gpus).map(|_| (Vec::new(), &partner[..0])).collect();
-        for a in store.chunks_mut(partner.len()) {
-            let mut rest = a;
+        let mut rest = store;
+        for _ in 0..n_stores {
             for (g, (mine, _)) in cols.iter_mut().enumerate() {
                 let len = q * share(m, g, n_gpus).len();
                 let (here, after) = std::mem::take(&mut rest).split_at_mut(len);
@@ -2142,6 +2180,11 @@ impl EriManager {
         for (g, (_, of)) in cols.iter_mut().enumerate() {
             *of = &partner[q * share(m, g, n_gpus).start..][..q * share(m, g, n_gpus).len()];
         }
+        // The device columns, gpu0's alone.
+        let device = match (store_dev, partner_dev) {
+            (Some(a), Some(b)) => Some((a, b)),
+            _ => None,
+        };
         // Every GPU's tenants, carved by the first fit.
         let (lease, past, carved) = scratch.parts("fit", |c| matches!(c, Carved::Fit(_)));
         if matches!(carved, Carved::Nothing) {
@@ -2158,9 +2201,10 @@ impl EriManager {
             .zip(self.l.iter())
             .zip(ons.iter_mut())
             .zip(cols)
+            .zip(std::iter::once(device).chain(std::iter::repeat_with(|| None)))
             .collect();
-        let others = fan_out(work, |((((gpu, st), l), on), cols)| {
-            fit_store((q, width), gpu, st, l, on, cols)
+        let others = fan_out(work, |(((((gpu, st), l), on), cols), device)| {
+            fit_store((q, width), gpu, st, l, on, cols, device)
         })?;
         stage.end(gpus.iter().map(|g| g.stream()))?;
         // Each store's X summed over the GPUs in GPU order, then W = ½ (X
@@ -2352,7 +2396,7 @@ impl EriManager {
                 Some(w_k) => w_k,
                 None => w,
             };
-            self.fit(d, held, &mut fit, usize::MAX, here, its, w)?;
+            self.fit(d, held, &mut fit, usize::MAX, (None, here), (None, its), w)?;
             rest = (after, after_of);
         }
 
@@ -2894,7 +2938,9 @@ impl<'s> FitOnGpu<'s> {
 /// columns at a time in the ERI buffer, the partner's chunk once for
 /// every store, and the GPU's share of each store's `Σ (L⁻ᵀ a)(L⁻ᵀ b)ᵀ`
 /// down into its host end: the first store's in `on`, the others' in the
-/// returned span of the ERI buffer's staging, `q²` each.
+/// returned span of the ERI buffer's staging, `q²` each. On gpu0,
+/// `device` is the stores' and the partner's device columns, fitted first
+/// ([`fit_device`]).
 fn fit_store(
     (q, width): (usize, usize),
     gpu: &GpuResources,
@@ -2902,6 +2948,7 @@ fn fit_store(
     l: &DeviceBuf<f64>,
     on: &mut FitOnGpu<'_>,
     (mut stores, partner): (Vec<&mut [f64]>, &[f64]),
+    device: Option<(PartMut<'_, f64>, Part<'_, f64>)>,
 ) -> Result<Vec<Span<f64>>> {
     let n_stores = stores.len();
     gpu.stream().zero(&mut on.weight)?;
@@ -2938,6 +2985,9 @@ fn fit_store(
     let mut weights: Vec<PartMut<'_, f64>> = std::iter::once(part_mut(&mut on.weight, 0, q * q))
         .chain(others_dev.iter_mut().map(|w| part_mut(w, 0, q * q)))
         .collect();
+    if let Some((mut a, b)) = device {
+        fit_device(gpu, l, (q, chunk), (&mut a, b), &mut b_dev, &mut weights)?;
+    }
     fit_chunks(
         gpu,
         ring,
@@ -2964,6 +3014,62 @@ fn fit_store(
     ring.join_into(gpu.stream())?;
     stage.end([ring.stream()])?;
     Ok(others)
+}
+
+/// The most columns of a chunk of the stores' device part
+/// ([`EriManager::fit`]): every count a 32-bit integer, and the product's
+/// gemms cut along k, which at L-RSB's stores beats one gemm over every
+/// column (`experimental/derivative_pass_share/`, `fit`).
+const DEVICE_CHUNK: usize = 16384;
+
+/// The fit of the stores' device columns `a`, each store's after the
+/// other, against the partner's same columns `b`, on gpu0's stream: at
+/// most `chunk` columns at a time, the partner's chunk copied into its
+/// `room` and solved there, each store's solved in place, and
+/// `weights[z] += (L⁻ᵀ a_z)(L⁻ᵀ b)ᵀ` by one gemm a chunk; its stages
+/// `trsm` and `product`.
+fn fit_device(
+    gpu: &GpuResources,
+    l: &DeviceBuf<f64>,
+    (q, chunk): (usize, usize),
+    (a, b): (&mut PartMut<'_, f64>, Part<'_, f64>),
+    room: &mut DeviceTenant<f64>,
+    weights: &mut [PartMut<'_, f64>],
+) -> Status {
+    let (left, lower, non_unit) = (
+        wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT,
+        wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER,
+        wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT,
+    );
+    let (qi, cols) = (q as i32, b.len() / q);
+    let chunk = chunk.min(DEVICE_CHUNK);
+    for c0 in (0..cols).step_by(chunk) {
+        let count = chunk.min(cols - c0);
+        let (ci, len) = (count as i32, q * count);
+        let stage = scope!(trace, "trsm");
+        let mut ps = part_mut(room, 0, len);
+        gpu.stream().copy_device(&mut ps, &part(&b, q * c0, len))?;
+        fb_recipes::trsm(
+            gpu, left, lower, OP_T, non_unit, qi, ci, 1.0, l, qi, &mut ps, qi,
+        )?;
+        for z in 0..weights.len() {
+            let mut cs = part_mut(a, q * (z * cols + c0), len);
+            fb_recipes::trsm(
+                gpu, left, lower, OP_T, non_unit, qi, ci, 1.0, l, qi, &mut cs, qi,
+            )?;
+        }
+        stage.end([gpu.stream()])?;
+        let stage = scope!(trace, "product");
+        for (z, weight) in weights.iter_mut().enumerate() {
+            let cs = part(a, q * (z * cols + c0), len);
+            let ps = part(room, 0, len);
+            gpu.gemm(
+                OP_N, OP_T, qi, qi, ci, 1.0, &cs, qi, &ps, qi, 1.0, weight, qi,
+            )?;
+        }
+        stage.end([gpu.stream()])?;
+    }
+    Ok(())
 }
 
 /// Pass two on one GPU, over its `run` of the aux batches: the gradient's
