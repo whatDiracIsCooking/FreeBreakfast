@@ -6,7 +6,7 @@ recorded gate misses, each case's arrays to the README's names and shapes,
 with the standard library alone; and (the `tools` group, so CI's fast tier
 skips it) the generator rerun on the smallest state-specific case, the
 smallest two-root case and the doublet against the committed energies,
-every one to 1e-9 hartree.
+every one to 1e-9 hartree (the doublet's split in two, its test says why).
 """
 
 from __future__ import annotations
@@ -124,6 +124,10 @@ OPEN_MULTI_CASES = {
 OPEN_MULTI_TOLERANCES = MULTI_TOLERANCES | {"s2": 1e-8}
 # A regeneration's bar: the dense solve's conditioning over the kept range.
 ENERGY_BAR = 1e-9
+# The generator's bar for its oracle rerun on a case's committed h1, b and
+# ci against the committed energies (its CLOSED_PATH): the same arithmetic
+# over the same arrays, so rounding alone.
+COMMITTED_BAR = 1e-12
 SMALLEST = "h2o_631g_cas22_casscf"
 
 
@@ -396,20 +400,39 @@ def test_each_open_shell_case_has_the_readme_arrays(name):
 
 
 def test_the_generator_reproduces_the_doublet(tmp_path):
-    """The generator rerun on nh2_631g_cas33_casscf (about half a minute)
-    against the committed open-shell manifest: every energy it records."""
+    """The generator rerun on nh2_631g_cas33_casscf (about a minute and a
+    half), in its two stages (#6433).
+
+    The CASSCF stops wherever |g| < CONV_TOL_GRAD (1e-7,
+    casscf_gradient_reference's), and where within that it stops is the
+    machine's rounding: aarch64's orbitals sit about 1e-6 from x86's
+    committed ones. The energies first order in the orbitals (E0 and every
+    CASPT2 energy) move with them, E0 by 3.3e-7. So the rerun's CASSCF is
+    held by the energies second order in the orbital error, E_CASSCF and
+    E_ref, each stop within |g|^2 / (2 lambda) of the minimum, so 1e-9
+    holds for every Hessian eigenvalue lambda down to 1e-5. The CASPT2
+    from those orbitals on is the oracle on the committed h1, b and ci
+    (`--committed`), against every committed energy to the generator's
+    CLOSED_PATH: the same arithmetic over the same arrays.
+
+    Not gated (unbounded by analysis): the rerun's first-order energies
+    against the committed ones; the second-order pair finds the same
+    minimum, and the committed rerun the same CASPT2 over it."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     pytest.importorskip("block2", reason="needs the `tools` dependency group")
     pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
     rerun(EMIT, "--only", OPEN_SMALLEST, "--out", tmp_path, seconds=180)
     text = (tmp_path / "caspt2_open_shell.json").read_text()
     new = strict(text)["cases"][OPEN_SMALLEST]
-    old = energies(OPEN["cases"][OPEN_SMALLEST])
-    fresh = energies(new)
-    assert set(fresh) == set(old)
-    worst = max(abs(fresh[k] - old[k]) for k in old)
-    print(f"regeneration's largest energy difference: {worst:.1e}")
+    old = OPEN["cases"][OPEN_SMALLEST]
+    worst = max(abs(new[k] - old[k]) for k in ("e_casscf", "e_ref"))
+    print(f"regeneration's E_CASSCF and E_ref difference: {worst:.1e}")
     assert worst < ENERGY_BAR
+    committed = tmp_path / "committed"
+    rerun(EMIT, "--only", OPEN_SMALLEST, "--committed", "--out", committed, seconds=60)
+    miss = strict((committed / "committed.json").read_text())[OPEN_SMALLEST]
+    print(f"the oracle on the committed inputs: {miss:.1e}")
+    assert miss < COMMITTED_BAR
 
 
 def test_the_open_shell_multistate_manifest_records_its_generator_and_bars():
