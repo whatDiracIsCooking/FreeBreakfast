@@ -1830,7 +1830,97 @@ printed difference included.
 
 ### `stationary`
 
-Not built yet (#6404).
+| Function | What |
+|----------|------|
+| `Model { basis, aux, cavity }`, `evaluate(molecule)` | a DF-RHF by its sets' names, in a `Cavity` or none; its energy, gradient and Hessian at a geometry, a fresh SCF |
+| `relax(molecule, &model)` | Newton steps with `total_hessian` at every iterate, the rigid motions projected out of the gradient and the step, to 1e-9 hartree/bohr; `Relaxed`, each iterate's gradient and point count in it |
+| `frequencies(molecule, hessian, masses, project)` | the harmonic modes, cm⁻¹, an imaginary one negative, each with the shares of it that are translation and rotation; projected, `3 N − 6` (linear, `3 N − 5`) |
+| `projected_gradient`, `torque` | the gradient without its rigid part; `Σ r × ∂E/∂R` |
+
+The orientation is the start's: `relax` does not turn the molecule, so its end
+is a minimum of the shape and not of the orientation, and keeps a torque.
+
+**A step may change the kept set**, and nothing is done about it: each iterate
+has its own surface. A point comes or goes where its weight times its
+switching function is 1e-16. On water's way to its C-PCM minimum, 556 points
+to 551, the first to leave moves the energy by 2.8e-14 hartree, the gradient by
+8.7e-15 and the Hessian by 8.1e-11. No run took more than four evaluations.
+
+`tests/stationary.rs`, 3.2 min in debug on two threads (the box shared), in
+vacuum and, in water, C-PCM and IEF-PCM, against `reference/stationary.py` (4
+min), PySCF's Hessian at the committed geometries
+(`data/stationary/geometries.json`):
+
+| Check | Bar | Largest seen: water, formaldehyde, H2S |
+|-------|-----|----------------------------------------|
+| the projected gradient at the relaxed point, a fresh SCF | 1e-6 hartree/bohr | 1.4e-12, 2.3e-10, 2.6e-14 |
+| the translations | 0.1 cm⁻¹ | 7.2e-3, 6.4e-3, 3.0e-2 |
+| in vacuum, the rotations | 0.1 cm⁻¹ | 1.5e-2, 2.0e-2, 1.8e-2 |
+| PySCF's projected wavenumbers | 0.1 cm⁻¹ | 1.4e-4, 5.7e-5, 3.6e-5 |
+| `relax` again, water in all three, the others in IEF-PCM, against the committed geometry | 1e-7 bohr | 0, 0, 0 |
+| the gradient where a point leaves the kept set | 1e-9 hartree/bohr | 8.7e-15 |
+| CO's, H2's and OCO's modes on springs, closed forms | 1e-2 cm⁻¹ | passes |
+
+The orbital response is solved to 1e-10: at `cphf`'s 1e-8 water's rotations in
+vacuum are 0.25 cm⁻¹. The gradient left does the same, so 1e-7 of it, which is
+enough for a geometry, is 1 cm⁻¹ of a rotation, and the bar is 1e-9.
+
+**What the solvent does**, 302 points; Å, degrees, cm⁻¹:
+
+| | Vacuum | C-PCM | IEF-PCM |
+|-|--------|-------|---------|
+| water: OH; HOH | 0.9463; 104.62 | 0.9491; 103.80 | 0.9491; 103.81 |
+| | 1776.2, 4113.7, 4212.1 | 1749.0, 4080.7, 4164.0 | 1749.3, 4080.9, 4164.2 |
+| formaldehyde: CO; CH; HCH | 1.1821; 1.1017; 115.64 | 1.1900; 1.0986; 116.04 | 1.1900; 1.0986; 116.03 |
+| | 1324.6, 1359.9, 1637.6, 2013.1, 3109.5, 3184.1 | 1342.7, 1352.9, 1628.7, 1966.5, 3145.1, 3231.2 | 1342.7, 1352.9, 1628.8, 1966.8, 3144.9, 3231.0 |
+| h2s: SH; HSH | 1.3394; 94.07 | 1.3400; 94.79 | 1.3400; 94.79 |
+| | 1306.7, 2859.1, 2872.6 | 1280.3, 2854.7, 2869.2 | 1280.4, 2854.7, 2869.2 |
+
+The largest shifts are of the stretches: water's −33 and −48 cm⁻¹, and
+formaldehyde's CO −47 and CH +36 and +47.
+
+**The rotational residue** of the laboratory-fixed directions, at the relaxed
+point of each count. The torque's largest component, hartree; the rotations
+before the projection, and the most the projection moves a vibration, cm⁻¹:
+
+| Molecule | A sphere | Torque | Rotations, C-PCM | Rotations, IEF-PCM | Projection moves |
+|----------|----------|--------|------------------|--------------------|------------------|
+| water | 110 | 4.1e-5 | −102, 41, 89 | −103, 41, 88 | 6.8e-4 |
+| | 302 | 1.5e-5 | −43, −25, 60 | −41, −21, 61 | 1.0e-3 |
+| | 590 | 1.3e-5 | −26, 28, 34 | −31, 30, 37 | 4.4e-5 |
+| formaldehyde | 110 | 2.7e-5 | −28, −1, 19 | −30, −5, 19 | 5.1e-4 |
+| | 302 | 5.0e-6 | −10, 7, 27 | −10, 9, 28 | 1.0e-4 |
+| | 590 | 4.1e-6 | −27, −15, −11 | −27, −16, −12 | 1.4e-4 |
+| h2s | 110 | 6.2e-5 | −87, −38, 53 | −86, −36, 54 | 4.4e-4 |
+| | 302 | 4.0e-5 | −30, 22, 58 | −33, 12, 56 | 1.6e-3 |
+| | 590 | 1.3e-5 | −69, −17, 26 | −67, −12, 27 | 1.7e-3 |
+
+The torque falls with the count; the rotations hardly do, being the root of a
+curvature. Unprojected they are up to 100 cm⁻¹, and in most orientations some
+are imaginary, so a solvated Hessian's imaginary modes are to be counted after
+the projection only.
+
+**Turned.** The same, relaxed again in IEF-PCM in four other seeded frames. The
+range of each vibration over the five orientations, and what going from 302
+to 590 points changes, cm⁻¹:
+
+| Molecule | Range at 110 | Range at 302 | 302 to 590 |
+|----------|--------------|--------------|------------|
+| water | 2.2, 0.4, 0.4 | 0.9, 0.2, 0.1 | −1.5, −0.1, −0.1 |
+| formaldehyde | 1.1, 0.7, 0.6, 0.1, 0.7, 0.7 | 0.7, 1.0, 0.9, 0.2, 0.3, 0.3 | −0.6, −0.6, −0.6, −0.3, −0.2, −0.2 |
+| h2s | 1.6, 0.4, 0.4 | 1.8, 0.2, 0.2 | −1.0, 0.1, 0.1 |
+
+In every orientation projecting moves a vibration by 4.2e-3 cm⁻¹ at the most.
+
+**The frame stays fixed.** Frequencies do not change `frame`'s decision. The
+rotations a following frame would make exact zeros are the ones the projection
+takes out, at a cost of 4e-3 cm⁻¹. What is left, 1 to 2 cm⁻¹ on a bend, is the
+quadrature's error at that orientation; a following frame would hold it
+constant and not lower it, for the frame's own derivatives in every gradient
+and Hessian. More points are the cure, and 302 to 590 changes as much.
+
+The tables are `relaxed_geometries`' (by hand, 11 min), which writes the
+geometries too.
 
 ### `smd_gradient`
 
