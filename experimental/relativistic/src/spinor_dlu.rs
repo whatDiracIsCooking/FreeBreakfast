@@ -34,6 +34,7 @@ use fb_basis::molecule::atom::Atom;
 use fb_basis::molecule::{Molecule, nuclear_charge};
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
+use fb_core::types::Double3;
 
 use crate::spinor_x2c::{
     Integrals, NuclearModel, SpinorX2c, add_spin_orbit, contract, decouple, integrals, transformed,
@@ -45,6 +46,8 @@ use crate::x2c_amfi;
 /// of `N` functions.
 #[derive(Clone, Debug)]
 pub struct SpinorDlu {
+    /// How the nuclei are charged.
+    pub model: NuclearModel,
     /// The uncontracted set and the contraction `P` back to the stamp.
     pub uncontraction: Uncontraction,
     /// The molecule's integrals, of all its nuclei.
@@ -118,6 +121,7 @@ pub fn spinor_dlu_parts(
     let integrals = integrals(&uncontraction.basis, molecule, model)?;
     let h = transformed(&integrals, &x, &r, c);
     Ok(SpinorDlu {
+        model,
         uncontraction,
         integrals,
         x,
@@ -189,10 +193,19 @@ pub fn screening(
 }
 
 /// The two-component X2C of `atom` alone, over its uncontracted shells of
-/// `stamp`.
+/// `stamp`, at the origin: its `X` and `R` are the same bits wherever the
+/// molecule puts it, so a finite difference sees no rounding of theirs.
 fn isolated(stamp: &BasisStamp, atom: &Atom, c: f64, model: NuclearModel) -> Result<SpinorX2c> {
+    let origin = Atom {
+        position: Double3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        },
+        ..*atom
+    };
     // Charge and multiplicity enter no one-electron integral.
-    let alone = Molecule::new(vec![*atom], 0, 1);
+    let alone = Molecule::new(vec![origin], 0, 1);
     let basis = uncontraction(stamp, &alone)?.basis;
     decouple(integrals(&basis, &alone, model)?, c)
 }
