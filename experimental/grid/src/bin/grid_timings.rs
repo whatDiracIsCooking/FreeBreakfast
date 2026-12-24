@@ -44,19 +44,28 @@
 //! with C `nao × 2 nao`, entries uniform in [−1, 1] over `sqrt(2 nao)`
 //! from a SplitMix64 stream seeded 5597, as `tests/ks_gradient.rs` draws
 //! it. The calls, for `lda,vwn` and `pbe,pbe` ([`FUNCTIONALS`]):
-//! [`vxc`] (E_xc and V_xc) and [`ks_gradient::gradient`], each on
-//! [`MolecularGrid::restricted`] to its points under the same rule as
-//! above. Then, over the same points on 1 thread, the split of one call's
-//! cost by running its pieces apart, chunk by chunk of [`CHUNK`]: the AO
-//! block ([`Ao::eval_chunk`], to the call's order), the density
-//! ([`ks_density::chunk`]), the functional ([`Functional::eval`] at each
-//! point) and, for the gradient, the weight term ([`weight_term`] at the
-//! points' `e`); the rest of the call's 1-thread time, the difference of
-//! the two runs, is its own pass, V's product or the explicit and riding
-//! terms. Each molecule's line gives
-//! its AO count, the dense AO block over the whole grid at each order, and
-//! the share of its AO values `|φ| < 1e-15` and `< 1e-10` (over the points
-//! `lda,vwn`'s E_xc is timed on), what screening could skip.
+//! [`vxc_masked`] (E_xc and V_xc), [`gradient_masked`](ks_gradient::gradient_masked)
+//! and one [`KsKernel::apply`] at a second seeded matrix, the kernel built
+//! outside the timing; each dense and then over a chunk's surviving AOs at
+//! [`CUTOFF`] ([`MASKS`]), on [`MolecularGrid::restricted`] to its points.
+//! The rule is the one above but **by whole chunks** of [`CHUNK`]
+//! consecutive points, 1 chunk in k, first timed on [`KS_PROBE`] of them:
+//! a mask is a chunk's, and a chunk of points strided apart would reach
+//! more AOs than any the whole grid has. Then, over the same points on 1
+//! thread, the split of one call's cost by running its pieces apart, chunk
+//! by chunk: the AO block ([`Ao::eval_chunk`], or the mask and
+//! [`Ao::eval_chunk_masked`], to the call's order), the density
+//! ([`ks_density::chunk`], the matrix over the surviving AOs gathered in
+//! it), the functional ([`Functional::eval`] at each point; the kernel's
+//! second partials are kept, so its call has none) and, for the gradient,
+//! the weight term ([`weight_term`] at the points' `e`); the rest of the
+//! call's 1-thread time, the difference of the two runs, is its own pass,
+//! V's product or the explicit and riding terms. The AOs beside them are a
+//! chunk's, a mean over the chunks timed. Each molecule's line gives its AO
+//! count, the dense AO block over the whole grid at each order, and the
+//! share of its AO values `|φ| < 1e-15` and `< 1e-10` (over the points
+//! `lda,vwn`'s dense E_xc is timed on). The neighbour lists' build over the
+//! same molecules, under the first rule, is a table of its own.
 //!
 //! **The density screen's error** ([`SCREENS`], the `screen` part), no
 //! timing: on each level-1 molecule and at each τ, against τ = 0 on the
@@ -65,24 +74,26 @@
 //! weight `w_P`, and the changes in `N = Σ_g w_g ρ_g` and in `lda,vwn`'s
 //! `E_xc` ([`MolecularGrid::screened`]) at the real functional's D.
 //!
-//! `cargo run --release --bin grid_timings [limit] [all|weights|ks|screen]`:
-//! the limit in seconds, and the part to run (default all, which leaves
-//! `screen` out): the weights' and model functional's tables, the real
-//! functional's, or the screen's.
+//! `cargo run --release --bin grid_timings [limit] [all|weights|ks|screen] [atoms=N]`:
+//! the limit in seconds, the part to run (default all, which leaves `screen`
+//! out): the weights' and model functional's tables, the real functional's,
+//! or the screen's; and the largest molecule to run (default every one).
 
 mod lattice;
 
 use std::process::ExitCode;
 
+use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
 use fb_grid::ao::{Ao, components};
 use fb_grid::becke::Scheme;
 use fb_grid::becke_d1::{Riding, weight_d1_local};
 use fb_grid::becke_d2::weight_d2_times_local;
 use fb_grid::becke_d3::weight_d3_times_local;
-use fb_grid::ks::{order, vxc};
+use fb_grid::ks::{order, vxc_masked};
 use fb_grid::ks_density::{self, CHUNK};
 use fb_grid::ks_gradient;
+use fb_grid::ks_kernel::KsKernel;
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::neighbours::Neighbours;
 use fb_grid::response::{cubic_times, gradient, hessian_times, weight_term};
@@ -124,10 +135,18 @@ const FUNCTIONALS: [(Functional, &str); 2] = [
 /// The density screen's thresholds τ, beside 0.
 const SCREENS: [f64; 4] = [1e-6, 1e-5, 1e-4, 1e-3];
 /// The real functional's calls, in the tables' order.
-const KS_CALLS: [&str; 2] = [
+const KS_CALLS: [&str; 3] = [
     "E_xc and V_xc, `ks::vxc`",
     "xc gradient, `ks_gradient::gradient`",
+    "one `KsKernel::apply`",
 ];
+/// The AO cutoff of the masked calls.
+const CUTOFF: f64 = 1e-10;
+/// The AOs a real functional's call runs over, and their name in the tables:
+/// every one, or a chunk's that can exceed [`CUTOFF`].
+const MASKS: [(Option<f64>, &str); 2] = [(None, "dense"), (Some(CUTOFF), "masked")];
+/// The chunks a real functional's call is first timed on.
+const KS_PROBE: usize = 16;
 
 /// A generated molecule (module doc), its grid and the grid's riding
 /// points.
@@ -180,6 +199,14 @@ impl Case {
         self.z.iter().filter(|&&x| x == z).count()
     }
 
+    /// The grid's points of every `stride`th run of `grain`.
+    fn strided(&self, grain: usize, stride: usize) -> MolecularGrid {
+        let keep: Vec<bool> = (0..self.grid.points.len())
+            .map(|i| kept(i, grain, stride))
+            .collect();
+        self.grid.restricted(&keep)
+    }
+
     /// Call `call` (an index into [`CALLS`]) over every `stride`th point:
     /// its time in seconds, and for the lists' call the mean and largest
     /// list length.
@@ -204,10 +231,7 @@ impl Case {
             out?;
             return Ok((t, None));
         }
-        let keep: Vec<bool> = (0..self.grid.points.len())
-            .map(|i| i % stride == 0)
-            .collect();
-        let grid = self.grid.restricted(&keep);
+        let grid = self.strided(1, stride);
         let t = match call {
             4 => timed(|| gradient(&grid).map(drop)),
             5 => timed(|| hessian_times(&grid, b).map(drop)),
@@ -216,6 +240,11 @@ impl Case {
         t.1?;
         Ok((t.0, None))
     }
+}
+
+/// Whether point `i` is in one of every `stride`th run of `grain` points.
+fn kept(i: usize, grain: usize, stride: usize) -> bool {
+    (i / grain).is_multiple_of(stride)
 }
 
 /// One call's times under the strided rule (module doc, "One call
@@ -247,19 +276,21 @@ impl Timing {
     }
 }
 
-/// Times `time` (a call over every `stride`th of `points` points, its
-/// seconds and a by-product) by the strided rule: probed on 1 thread over
-/// [`PROBE`] points, then on 1 thread and on `threads` at the least stride
+/// Times `time` (a call over every `stride`th run of `grain` of `points`
+/// points, its seconds and a by-product) by the strided rule: probed on 1
+/// thread over `probe` runs, then on 1 thread and on `threads` at the least stride
 /// whose estimate is under `limit`; the by-product of the 1-thread run.
 fn measure<T: Send>(
     points: usize,
+    (grain, probe): (usize, usize),
     threads: usize,
     limit: f64,
     time: impl Fn(usize) -> Result<(f64, T)> + Sync,
 ) -> Result<(Timing, T)> {
-    let probe = points.div_ceil(PROBE);
+    let count = |stride| (0..points).filter(|&i| kept(i, grain, stride)).count();
+    let probe = points.div_ceil(grain).div_ceil(probe);
     let (t, _) = on(1, || time(probe))?;
-    let estimate = t * points as f64 / points.div_ceil(probe) as f64;
+    let estimate = t * points as f64 / count(probe) as f64;
     let stride = if estimate <= limit {
         1
     } else {
@@ -269,7 +300,7 @@ fn measure<T: Send>(
     let (many, _) = on(threads, || time(stride))?;
     let timing = Timing {
         stride,
-        kept: points.div_ceil(stride),
+        kept: count(stride),
         one,
         many,
     };
@@ -311,7 +342,9 @@ fn molecule(shape: [usize; 3], level: usize, threads: usize, limit: f64) -> Resu
     let mut micros = [0.0; CALLS.len()];
     let mut lists = (0.0, 0);
     for (call, name) in CALLS.iter().enumerate() {
-        let (timing, stats) = measure(points, threads, limit, |stride| case.time(call, stride))?;
+        let (timing, stats) = measure(points, (1, PROBE), threads, limit, |stride| {
+            case.time(call, stride)
+        })?;
         if let Some(s) = stats {
             lists = s;
         }
@@ -338,9 +371,28 @@ fn power(x: &[f64], y: &[f64]) -> f64 {
     sxy / sxx
 }
 
-/// A seeded `D = C Cᵀ` (module doc, "A real functional"), `nao × nao`.
-fn density_matrix(nao: usize) -> Vec<f64> {
-    let mut rng = Stream(5597);
+/// [`power`]'s `N^x`, or a dash where there is none to fit: fewer than two
+/// sizes, or a value that is not positive.
+fn fitted(x: &[f64], y: &[f64]) -> String {
+    if x.len() > 1 && y.iter().all(|&y| y > 0.0) {
+        format!("N^{:.2}", power(x, y))
+    } else {
+        "—".to_string()
+    }
+}
+
+/// `x` to two places under 10, to none past it.
+fn cell(x: f64) -> String {
+    if x.abs() < 10.0 {
+        format!("{x:.2}")
+    } else {
+        format!("{x:.0}")
+    }
+}
+
+/// `D = C Cᵀ` from `seed` (module doc, "A real functional"), `nao × nao`.
+fn density_matrix(nao: usize, seed: u64) -> Vec<f64> {
+    let mut rng = Stream(seed);
     let m = 2 * nao;
     let scale = (m as f64).sqrt();
     let c: Vec<f64> = (0..nao * m)
@@ -359,134 +411,234 @@ fn density_matrix(nao: usize) -> Vec<f64> {
 
 /// One real-functional call's 1-thread time split by piece (module doc):
 /// seconds in the AO block, the density, the functional and the weight
-/// term (0 for E_xc), and the AO values counted below 1e-15 and 1e-10 in
-/// `|φ|` and in all.
+/// term (0 where the call has none), the AO values counted below 1e-15 and
+/// 1e-10 in `|φ|` and in all, and the AOs of a chunk, a mean.
 struct Split {
     seconds: [f64; 4],
     small: [usize; 2],
     values: usize,
+    aos: f64,
 }
 
-/// `functional`'s call `call` (an index into [`KS_CALLS`]) run piece by
-/// piece on `grid`, serially, chunk by chunk.
-fn split(
-    grid: &MolecularGrid,
-    ao: &Ao<'_>,
-    dm: &[f64],
-    functional: Functional,
+/// What a real functional's calls take of one molecule: its AOs, D, and
+/// the kernel's δD.
+struct KsInput<'a> {
+    ao: Ao<'a>,
+    basis: &'a BasisSet,
+    dm: Vec<f64>,
+    dd: Vec<f64>,
+}
+
+/// One call of the real functional's tables: an index into [`KS_CALLS`],
+/// one into [`MASKS`], and the functional with its name.
+#[derive(Clone, Copy)]
+struct KsCall {
     call: usize,
-) -> Result<Split> {
-    let nao = ao.nao();
-    let density_order = order(functional);
-    let ao_order = density_order + call;
-    let (mut values, mut phi_d) = (Vec::new(), Vec::new());
-    let mut out = Split {
-        seconds: [0.0; 4],
-        small: [0; 2],
-        values: 0,
-    };
-    let mut e = Vec::with_capacity(grid.points.len());
-    for points in grid.points.chunks(CHUNK) {
-        let n = points.len();
-        values.resize(n * nao * components(ao_order), 0.0);
-        phi_d.resize(n * nao, 0.0);
-        let (t, ()) = timed(|| ao.eval_chunk(points, ao_order, &mut values));
-        out.seconds[0] += t;
-        let (t, density) =
-            timed(|| ks_density::chunk(&values, n, nao, density_order, dm, &mut phi_d));
-        out.seconds[1] += t;
-        let (t, xc) = timed(|| {
-            (0..n)
-                .map(|p| {
-                    let sigma = density.sigma.get(p).copied().unwrap_or(0.0);
-                    functional.eval(density.rho[p], sigma)
+    mask: usize,
+    functional: Functional,
+    name: &'static str,
+}
+
+impl KsCall {
+    /// Every call, a functional and a mask at a time.
+    fn all() -> impl Iterator<Item = Self> {
+        FUNCTIONALS.into_iter().flat_map(|(functional, name)| {
+            (0..MASKS.len()).flat_map(move |mask| {
+                (0..KS_CALLS.len()).map(move |call| Self {
+                    call,
+                    mask,
+                    functional,
+                    name,
                 })
-                .collect::<Vec<_>>()
-        });
-        out.seconds[2] += t;
-        e.extend(xc.iter().map(|x| x.e));
-        for &v in &values[..n * nao] {
-            out.small[0] += usize::from(v.abs() < 1e-15);
-            out.small[1] += usize::from(v.abs() < 1e-10);
+            })
+        })
+    }
+
+    /// The call's seconds on `grid`.
+    fn time(self, grid: &MolecularGrid, input: &KsInput<'_>) -> Result<f64> {
+        let (functional, cutoff) = (self.functional, MASKS[self.mask].0);
+        let (ao, dm) = (&input.ao, &input.dm);
+        match self.call {
+            0 => {
+                let (t, v) = timed(|| vxc_masked(grid, ao, dm, functional, cutoff));
+                v?;
+                Ok(t)
+            }
+            1 => {
+                let basis = input.basis;
+                let (t, g) =
+                    timed(|| ks_gradient::gradient_masked(grid, basis, dm, functional, cutoff));
+                g?;
+                Ok(t)
+            }
+            _ => {
+                let kernel = KsKernel::masked(grid, ao, dm, functional, cutoff);
+                Ok(timed(|| std::hint::black_box(kernel.apply(&input.dd))).0)
+            }
         }
-        out.values += n * nao;
     }
-    if call == 1 {
-        let (t, weight) = timed(|| weight_term(grid, &e));
-        weight?;
-        out.seconds[3] = t;
+
+    /// The call run piece by piece on `grid`, serially, chunk by chunk.
+    fn split(self, grid: &MolecularGrid, input: &KsInput<'_>) -> Result<Split> {
+        let (ao, all) = (&input.ao, input.ao.nao());
+        let dm = if self.call == 2 { &input.dd } else { &input.dm };
+        let density_order = order(self.functional);
+        let ao_order = density_order + usize::from(self.call == 1);
+        let screen = MASKS[self.mask].0.map(|cutoff| ao.screen(ao_order, cutoff));
+        let (mut values, mut phi_d, mut sub) = (Vec::new(), Vec::new(), Vec::new());
+        let mut out = Split {
+            seconds: [0.0; 4],
+            small: [0; 2],
+            values: 0,
+            aos: 0.0,
+        };
+        let mut e = Vec::with_capacity(grid.points.len());
+        for points in grid.points.chunks(CHUNK) {
+            let n = points.len();
+            let (t, mask) = timed(|| {
+                let mask = screen.as_ref().map(|screen| screen.mask(points));
+                let nao = mask.as_ref().map_or(all, |mask| mask.aos().len());
+                values.resize(n * nao * components(ao_order), 0.0);
+                match &mask {
+                    None => ao.eval_chunk(points, ao_order, &mut values),
+                    Some(mask) => ao.eval_chunk_masked(points, ao_order, mask, &mut values),
+                }
+                mask
+            });
+            out.seconds[0] += t;
+            let nao = mask.as_ref().map_or(all, |mask| mask.aos().len());
+            let (t, density) = timed(|| {
+                phi_d.resize(n * nao, 0.0);
+                let dm = match &mask {
+                    None => dm,
+                    Some(mask) => {
+                        sub.clear();
+                        for &nu in mask.aos() {
+                            let column = &dm[all * nu..][..all];
+                            sub.extend(mask.aos().iter().map(|&mu| column[mu]));
+                        }
+                        &sub
+                    }
+                };
+                ks_density::chunk(&values, n, nao, density_order, dm, &mut phi_d)
+            });
+            out.seconds[1] += t;
+            if self.call < 2 {
+                let (t, xc) = timed(|| {
+                    (0..n)
+                        .map(|p| {
+                            let sigma = density.sigma.get(p).copied().unwrap_or(0.0);
+                            self.functional.eval(density.rho[p], sigma)
+                        })
+                        .collect::<Vec<_>>()
+                });
+                out.seconds[2] += t;
+                e.extend(xc.iter().map(|x| x.e));
+            }
+            for &v in &values[..n * nao] {
+                out.small[0] += usize::from(v.abs() < 1e-15);
+                out.small[1] += usize::from(v.abs() < 1e-10);
+            }
+            out.values += n * nao;
+        }
+        out.aos = out.values as f64 / grid.points.len() as f64;
+        if self.call == 1 {
+            let (t, weight) = timed(|| weight_term(grid, &e));
+            weight?;
+            out.seconds[3] = t;
+        }
+        Ok(out)
     }
-    Ok(out)
 }
 
 /// One real-functional row of the per-point tables: the molecule, the
-/// functional's name and call, and µs per point on 1 thread: the call's,
-/// its AO block, density, functional, the rest, and its weight term.
+/// call, the AOs of a chunk, and µs per point on 1 thread: the call's, its
+/// AO block, density, functional, the rest, and its weight term.
 struct KsPerPoint {
     atoms: usize,
     nao: usize,
     points: usize,
-    name: &'static str,
-    call: usize,
+    call: KsCall,
+    aos: f64,
     micros: [f64; 6],
 }
 
-/// Times one molecule's real-functional calls and prints its table.
-fn ks_molecule(shape: [usize; 3], threads: usize, limit: f64) -> Result<Vec<KsPerPoint>> {
+/// One molecule's row of the neighbour lists' table, and the values its
+/// powers are fitted to: the atoms, the mean list and µs per point on 1
+/// thread.
+struct ListsRow {
+    row: String,
+    atoms: f64,
+    mean: f64,
+    micros: f64,
+}
+
+/// Times the build of one molecule's neighbour lists.
+fn lists_row(case: &Case, threads: usize, limit: f64) -> Result<ListsRow> {
+    let (atoms, points) = (case.z.len(), case.riding.len());
+    let time = |stride| case.time(0, stride);
+    let (timing, stats) = measure(points, (1, PROBE), threads, limit, time)?;
+    let (mean, n_max) = stats.expect("the lists' call has its lengths");
+    let micros = 1e6 * timing.one / timing.kept as f64;
+    let seconds = timing.row(&format!("{atoms} | {points}"), points);
+    Ok(ListsRow {
+        row: format!("{seconds} {mean:.2} | {n_max} | {} |", cell(micros)),
+        atoms: atoms as f64,
+        mean,
+        micros,
+    })
+}
+
+/// Times one molecule's real-functional calls and prints its table; its
+/// per-point rows and its neighbour lists' row.
+fn ks_molecule(
+    shape: [usize; 3],
+    threads: usize,
+    limit: f64,
+) -> Result<(Vec<KsPerPoint>, ListsRow)> {
     let (case, _) = Case::new(shape, 1, threads)?;
+    let lists = lists_row(&case, threads, limit)?;
     let basis = cc_pvdz(&case.z, &case.nuclei)?;
     let ao = Ao::new(&basis);
     let nao = ao.nao();
-    let dm = density_matrix(nao);
+    let input = KsInput {
+        ao,
+        basis: &basis,
+        dm: density_matrix(nao, 5597),
+        dd: density_matrix(nao, 5598),
+    };
     let points = case.grid.points.len();
     let gb = |order: usize| (points * nao * components(order) * 8) as f64 / 1e9;
-    let restrict = |stride: usize| {
-        let keep: Vec<bool> = (0..points).map(|i| i % stride == 0).collect();
-        case.grid.restricted(&keep)
-    };
     let mut rows = Vec::new();
     let mut table = Vec::new();
     let mut small = String::new();
-    for (functional, name) in FUNCTIONALS {
-        for (call, label) in KS_CALLS.iter().enumerate() {
-            let time = |stride: usize| -> Result<(f64, ())> {
-                let grid = restrict(stride);
-                if call == 0 {
-                    let (t, v) = timed(|| vxc(&grid, &ao, &dm, functional));
-                    v?;
-                    Ok((t, ()))
-                } else {
-                    let (t, g) = timed(|| ks_gradient::gradient(&grid, &basis, &dm, functional));
-                    g?;
-                    Ok((t, ()))
-                }
-            };
-            let (timing, ()) = measure(points, threads, limit, time)?;
-            table.push(timing.row(&format!("{label}, `{name}`"), points));
-            let pieces = on(1, || {
-                split(&restrict(timing.stride), &ao, &dm, functional, call)
-            })?;
-            if small.is_empty() {
-                let share = |k: usize| 100.0 * pieces.small[k] as f64 / pieces.values as f64;
-                small = format!(
-                    "AO values |φ| < 1e-15: {:.1}%, < 1e-10: {:.1}%, over {} points",
-                    share(0),
-                    share(1),
-                    timing.kept
-                );
-            }
-            let per = |t: f64| 1e6 * t / timing.kept as f64;
-            let [ao_s, density_s, xc_s, weight_s] = pieces.seconds;
-            let rest = timing.one - ao_s - density_s - xc_s - weight_s;
-            rows.push(KsPerPoint {
-                atoms: case.z.len(),
-                nao,
-                points,
-                name,
-                call,
-                micros: [timing.one, ao_s, density_s, xc_s, rest, weight_s].map(per),
-            });
+    for call in KsCall::all() {
+        let time = |stride| Ok((call.time(&case.strided(CHUNK, stride), &input)?, ()));
+        let (timing, ()) = measure(points, (CHUNK, KS_PROBE), threads, limit, time)?;
+        let (label, mask) = (KS_CALLS[call.call], MASKS[call.mask].1);
+        table.push(timing.row(&format!("{label}, `{}`, {mask}", call.name), points));
+        let grid = case.strided(CHUNK, timing.stride);
+        let pieces = on(1, || call.split(&grid, &input))?;
+        if small.is_empty() {
+            let share = |k: usize| 100.0 * pieces.small[k] as f64 / pieces.values as f64;
+            small = format!(
+                "AO values |φ| < 1e-15: {:.1}%, < 1e-10: {:.1}%, over {} points",
+                share(0),
+                share(1),
+                timing.kept
+            );
         }
+        let per = |t: f64| 1e6 * t / timing.kept as f64;
+        let [ao_s, density_s, xc_s, weight_s] = pieces.seconds;
+        let rest = timing.one - ao_s - density_s - xc_s - weight_s;
+        rows.push(KsPerPoint {
+            atoms: case.z.len(),
+            nao,
+            points,
+            call,
+            aos: pieces.aos,
+            micros: [timing.one, ao_s, density_s, xc_s, rest, weight_s].map(per),
+        });
     }
     println!(
         "{} atoms, level 1, {points} points, cc-pVDZ, nao = {nao}; the dense AO block over the \
@@ -503,74 +655,100 @@ fn ks_molecule(shape: [usize; 3], threads: usize, limit: f64) -> Result<Vec<KsPe
         println!("{row}");
     }
     println!();
-    Ok(rows)
+    Ok((rows, lists))
 }
 
 /// Prints the real functional's per-point tables, one per call, with the
-/// power fitted to each functional's rows.
+/// power fitted to the rows of each functional and mask.
 fn ks_tables(rows: &[KsPerPoint]) {
-    let cell = |x: f64| {
-        if x < 10.0 {
-            format!("{x:.2}")
-        } else {
-            format!("{x:.0}")
-        }
-    };
     for (call, label) in KS_CALLS.iter().enumerate() {
-        let (rest, weight) = if call == 0 {
-            ("V's product", "")
-        } else {
-            ("explicit + riding", " | weight term")
+        // The pieces the call has, of [`KsPerPoint::micros`].
+        let (names, pieces): (&str, &[usize]) = match call {
+            0 => (
+                "AO block | density | functional | V's product",
+                &[0, 1, 2, 3, 4],
+            ),
+            1 => (
+                "AO block | density | functional | explicit + riding | weight term",
+                &[0, 1, 2, 3, 4, 5],
+            ),
+            _ => ("AO block | density | V's product", &[0, 1, 2, 4]),
         };
-        let columns = if call == 0 { 5 } else { 6 };
         println!(
             "{label}: one point's cost on 1 thread (µs), the 1-thread time over the points timed, \
-             and its pieces run apart."
+             and its pieces run apart; the AOs are a chunk's, a mean."
         );
         println!();
+        println!("| atoms | nao | points | functional | AOs taken | AOs | the call | {names} |");
         println!(
-            "| atoms | nao | points | functional | the call | AO block | density | functional | {rest}{weight} |"
+            "|---:|---:|---:|---|---|---:|{}",
+            "---:|".repeat(pieces.len())
         );
-        println!("|---:|---:|---:|---|{}", "---:|".repeat(columns));
-        for row in rows.iter().filter(|r| r.call == call) {
-            let micros: Vec<String> = row.micros[..columns].iter().map(|&x| cell(x)).collect();
+        for row in rows.iter().filter(|r| r.call.call == call) {
+            let micros: Vec<String> = pieces.iter().map(|&k| cell(row.micros[k])).collect();
             println!(
-                "| {} | {} | {} | `{}` | {} |",
+                "| {} | {} | {} | `{}` | {} | {:.0} | {} |",
                 row.atoms,
                 row.nao,
                 row.points,
-                row.name,
+                row.call.name,
+                MASKS[row.call.mask].1,
+                row.aos,
                 micros.join(" | ")
             );
         }
         for (_, name) in FUNCTIONALS {
-            let mine: Vec<&KsPerPoint> = rows
-                .iter()
-                .filter(|r| r.call == call && r.name == name)
-                .collect();
-            let atoms: Vec<f64> = mine.iter().map(|r| r.atoms as f64).collect();
-            let fits: Vec<String> = (0..columns)
-                .map(|c| {
-                    // The rest is a difference of two runs, and can be
-                    // below their noise: no power is fitted to a value <= 0.
-                    let y: Vec<f64> = mine.iter().map(|r| r.micros[c]).collect();
-                    if y.iter().all(|&y| y > 0.0) {
-                        format!("N^{:.2}", power(&atoms, &y))
-                    } else {
-                        "—".to_string()
-                    }
-                })
-                .collect();
-            println!("| fitted power, `{name}` | | | | {} |", fits.join(" | "));
+            for (mask, (_, taken)) in MASKS.iter().enumerate() {
+                let mine: Vec<&KsPerPoint> = rows
+                    .iter()
+                    .filter(|r| (r.call.call, r.call.mask, r.call.name) == (call, mask, name))
+                    .collect();
+                let atoms: Vec<f64> = mine.iter().map(|r| r.atoms as f64).collect();
+                let fit = |of: &dyn Fn(&KsPerPoint) -> f64| {
+                    let y: Vec<f64> = mine.iter().map(|r| of(r)).collect();
+                    fitted(&atoms, &y)
+                };
+                // The rest is a difference of two runs, and can be below
+                // their noise: no power is fitted to a value <= 0.
+                let fits: Vec<String> = pieces.iter().map(|&k| fit(&|r| r.micros[k])).collect();
+                println!(
+                    "| fitted power | | | `{name}` | {taken} | {} | {} |",
+                    fit(&|r| r.aos),
+                    fits.join(" | ")
+                );
+            }
         }
         println!();
     }
 }
 
+/// Prints the neighbour lists' table, with its fitted powers.
+fn lists_table(rows: &[ListsRow], threads: usize) {
+    println!("The neighbour lists' build, `Neighbours::new` over the cell list:");
+    println!();
+    println!(
+        "| atoms | points | points timed | 1 thread (s) | {threads} threads (s) | speed-up | mean \
+         list | n_max | a point on 1 thread (µs) |"
+    );
+    println!("|---:|---:|---|---:|---:|---:|---:|---:|---:|");
+    for row in rows {
+        println!("{}", row.row);
+    }
+    let of = |value: fn(&ListsRow) -> f64| rows.iter().map(value).collect::<Vec<f64>>();
+    let atoms = of(|r| r.atoms);
+    println!(
+        "| fitted power | | | | | | {} | | {} |",
+        fitted(&atoms, &of(|r| r.mean)),
+        fitted(&atoms, &of(|r| r.micros))
+    );
+    println!();
+}
+
 /// The weights' and the model functional's tables (module doc).
-fn weights(threads: usize, limit: f64) -> Result<()> {
+fn weights(threads: usize, limit: f64, largest: usize) -> Result<()> {
     let mut rows = Vec::new();
-    for (shape, level) in CASES {
+    let within = |shape: &[usize; 3]| shape.iter().product::<usize>() <= largest;
+    for (shape, level) in CASES.into_iter().filter(|(shape, _)| within(shape)) {
         rows.push(molecule(shape, level, threads, limit)?);
     }
     println!(
@@ -582,13 +760,6 @@ fn weights(threads: usize, limit: f64) -> Result<()> {
         "| atoms | level | points | mean list | n_max | lists | dW | dW · b | dW(a, b) | gradient | hessian_times | cubic_times |"
     );
     println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
-    let cell = |x: f64| {
-        if x < 10.0 {
-            format!("{x:.2}")
-        } else {
-            format!("{x:.0}")
-        }
-    };
     for row in &rows {
         let micros: Vec<String> = row.micros.iter().map(|&x| cell(x)).collect();
         println!(
@@ -606,13 +777,13 @@ fn weights(threads: usize, limit: f64) -> Result<()> {
     let fits: Vec<String> = (0..CALLS.len())
         .map(|c| {
             let y: Vec<f64> = level1.iter().map(|r| r.micros[c]).collect();
-            format!("N^{:.2}", power(&atoms, &y))
+            fitted(&atoms, &y)
         })
         .collect();
     let means: Vec<f64> = level1.iter().map(|r| r.lists.0).collect();
     println!(
-        "| fitted power, level 1 | | | N^{:.2} | | {} |",
-        power(&atoms, &means),
+        "| fitted power, level 1 | | | {} | | {} |",
+        fitted(&atoms, &means),
         fits.join(" | ")
     );
     let at = |n: usize| level1.iter().find(|r| r.atoms == n);
@@ -631,17 +802,18 @@ fn weights(threads: usize, limit: f64) -> Result<()> {
     Ok(())
 }
 
-/// The density screen's error on the level-1 molecules (module doc), a row
-/// a molecule and τ.
-fn screens() -> Result<()> {
+/// The density screen's error on the level-1 molecules of up to `largest`
+/// atoms (module doc), a row a molecule and τ.
+fn screens(largest: usize) -> Result<()> {
     println!("| atoms | τ | mean list | n_max | max abs Δw | ΔN | ΔN / N | ΔE_xc (Eh) |");
     println!("|---:|---:|---:|---:|---:|---:|---:|---:|");
-    for shape in KS_CASES {
+    let within = |shape: &[usize; 3]| shape.iter().product::<usize>() <= largest;
+    for shape in KS_CASES.into_iter().filter(within) {
         let (case, _) = Case::new(shape, 1, 1)?;
         let (z, nuclei) = (&case.z, &case.nuclei);
         let basis = cc_pvdz(z, nuclei)?;
         let ao = Ao::new(&basis);
-        let dm = density_matrix(ao.nao());
+        let dm = density_matrix(ao.nao(), 5597);
         let rho = ks_density::density(&ao, &dm, &case.grid.points, 0).rho;
         let energy: Vec<f64> = rho
             .iter()
@@ -675,32 +847,40 @@ fn screens() -> Result<()> {
 }
 
 /// The tables of `part` (`"all"`, `"weights"`, `"ks"` or `"screen"`) under
-/// `limit`.
-fn run(limit: f64, part: &str) -> Result<()> {
+/// `limit`, of the molecules of up to `largest` atoms.
+fn run(limit: f64, part: &str, largest: usize) -> Result<()> {
     if part == "screen" {
-        return screens();
+        return screens(largest);
     }
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     println!("Under SSF; a call estimated past {limit} s on 1 thread runs on strided points.");
     println!();
     if part != "ks" {
-        weights(threads, limit)?;
+        weights(threads, limit, largest)?;
     }
     if part != "weights" {
-        let mut rows = Vec::new();
-        for shape in KS_CASES {
-            rows.extend(ks_molecule(shape, threads, limit)?);
+        let (mut rows, mut lists) = (Vec::new(), Vec::new());
+        let within = |shape: &[usize; 3]| shape.iter().product::<usize>() <= largest;
+        for shape in KS_CASES.into_iter().filter(within) {
+            let (calls, build) = ks_molecule(shape, threads, limit)?;
+            rows.extend(calls);
+            lists.push(build);
         }
         ks_tables(&rows);
+        lists_table(&lists, threads);
     }
     Ok(())
 }
 
 fn main() -> ExitCode {
-    let (mut limit, mut part) = (LIMIT, "all".to_string());
+    let (mut limit, mut part, mut largest) = (LIMIT, "all".to_string(), usize::MAX);
     for arg in std::env::args().skip(1) {
         if ["all", "weights", "ks", "screen"].contains(&arg.as_str()) {
             part = arg;
+            continue;
+        }
+        if let Some(Ok(n)) = arg.strip_prefix("atoms=").map(str::parse) {
+            largest = n;
             continue;
         }
         match arg.parse::<f64>() {
@@ -711,13 +891,13 @@ fn main() -> ExitCode {
             }
             Err(e) => {
                 eprintln!(
-                    "grid_timings: {arg:?} is no part (all, weights, ks, screen) and no limit: {e}"
+                    "grid_timings: {arg:?} is no part (all, weights, ks, screen), no atoms=N and no limit: {e}"
                 );
                 return ExitCode::FAILURE;
             }
         }
     }
-    match run(limit, &part) {
+    match run(limit, &part, largest) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("grid_timings: {e}");

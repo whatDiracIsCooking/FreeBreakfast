@@ -126,8 +126,8 @@ cargo run --release --bin grid_ks_timings # the Kohn-Sham SCF's, response's, Hes
 
 `grid_timings weights` runs the weights' and the model functional's
 tables alone (about 30 minutes), `grid_timings ks` the real functional's
-(11 minutes); a number first is the limit in seconds (the timings'
-section). `grid_ks_timings scf`, `response` and `open` run its three parts
+(32 minutes); a number first is the limit in seconds (the
+timings' section), and `atoms=24` keeps to the molecules of up to 24 atoms. `grid_ks_timings scf`, `response` and `open` run its three parts
 apart.
 
 `grid_ks_cubic_reference` took 1142 s of wall time and 572 s of CPU at
@@ -1090,6 +1090,188 @@ On 4 threads the gradient runs 3.1 to 4.1 times faster, and E_xc and V_xc
 of a group of 64 holds its own `nao²` partial V (12.5 MB at 1251 AOs, so
 800 MB a group) for the in-order sum, which is memory traffic the threads
 share (by its size; not profiled).
+
+### The same calls under the AO mask, one kernel apply, and the lists' build
+
+`cargo run --release --bin grid_timings ks`, one run at milestone 130 on a
+claude.ai cloud container, 4 vCPU Intel(R) Xeon(R) Processor, 15 GB, host
+only, no card; nothing else ran on it. The load average was 0.95 at the
+start and 1.80 at the end, and the run took 32 minutes of wall time. Each call of the section above and one `KsKernel::apply` (at a
+second seeded matrix, the kernel built outside the timing) runs dense and
+then masked: over the AOs of each chunk of 128 points that can exceed 1e-10
+in it, through the call's derivative order (`ks::vxc_masked`,
+`ks_gradient::gradient_masked`, `KsKernel::masked`). The rule is the same
+30 s, but a call past it keeps 1 whole chunk in k, not 1 point in k: a mask
+is a chunk's, and points strided apart would reach more AOs than a chunk of
+the whole grid does. The dense rows are this run's too, so a pair of rows
+differs by the mask alone.
+
+24 atoms, level 1, 86408 points, cc-pVDZ, nao = 210; the dense AO block over the whole grid: 0.15 GB (values), 0.58 GB (and ∇φ), 1.45 GB (and ∇∇φ); AO values |φ| < 1e-15: 22.2%, < 1e-10: 33.7%, over 86408 points
+
+| call | points timed | 1 thread (s) | 4 threads (s) | speed-up |
+|---|---|---:|---:|---:|
+| E_xc and V_xc, `ks::vxc`, `lda,vwn`, dense | all | 1.99 | 0.58 | 3.4 |
+| xc gradient, `ks_gradient::gradient`, `lda,vwn`, dense | all | 1.98 | 0.56 | 3.5 |
+| one `KsKernel::apply`, `lda,vwn`, dense | all | 1.99 | 0.56 | 3.5 |
+| E_xc and V_xc, `ks::vxc`, `lda,vwn`, masked | all | 1.78 | 0.54 | 3.3 |
+| xc gradient, `ks_gradient::gradient`, `lda,vwn`, masked | all | 1.77 | 0.48 | 3.7 |
+| one `KsKernel::apply`, `lda,vwn`, masked | all | 1.76 | 0.48 | 3.7 |
+| E_xc and V_xc, `ks::vxc`, `pbe,pbe`, dense | all | 2.89 | 0.79 | 3.7 |
+| xc gradient, `ks_gradient::gradient`, `pbe,pbe`, dense | all | 2.82 | 0.75 | 3.8 |
+| one `KsKernel::apply`, `pbe,pbe`, dense | all | 2.85 | 0.76 | 3.8 |
+| E_xc and V_xc, `ks::vxc`, `pbe,pbe`, masked | all | 2.55 | 0.85 | 3.0 |
+| xc gradient, `ks_gradient::gradient`, `pbe,pbe`, masked | all | 2.60 | 0.70 | 3.7 |
+| one `KsKernel::apply`, `pbe,pbe`, masked | all | 2.51 | 0.71 | 3.5 |
+
+48 atoms, level 1, 175524 points, cc-pVDZ, nao = 429; the dense AO block over the whole grid: 0.60 GB (values), 2.41 GB (and ∇φ), 6.02 GB (and ∇∇φ); AO values |φ| < 1e-15: 30.1%, < 1e-10: 43.5%, over 175524 points
+
+| call | points timed | 1 thread (s) | 4 threads (s) | speed-up |
+|---|---|---:|---:|---:|
+| E_xc and V_xc, `ks::vxc`, `lda,vwn`, dense | all | 14.15 | 3.95 | 3.6 |
+| xc gradient, `ks_gradient::gradient`, `lda,vwn`, dense | all | 10.62 | 3.16 | 3.4 |
+| one `KsKernel::apply`, `lda,vwn`, dense | all | 14.63 | 4.73 | 3.1 |
+| E_xc and V_xc, `ks::vxc`, `lda,vwn`, masked | all | 11.84 | 3.97 | 3.0 |
+| xc gradient, `ks_gradient::gradient`, `lda,vwn`, masked | all | 11.13 | 3.42 | 3.3 |
+| one `KsKernel::apply`, `lda,vwn`, masked | all | 11.40 | 3.21 | 3.5 |
+| E_xc and V_xc, `ks::vxc`, `pbe,pbe`, dense | all | 20.88 | 6.28 | 3.3 |
+| xc gradient, `ks_gradient::gradient`, `pbe,pbe`, dense | all | 18.30 | 4.91 | 3.7 |
+| one `KsKernel::apply`, `pbe,pbe`, dense | all | 20.68 | 5.55 | 3.7 |
+| E_xc and V_xc, `ks::vxc`, `pbe,pbe`, masked | all | 16.95 | 5.11 | 3.3 |
+| xc gradient, `ks_gradient::gradient`, `pbe,pbe`, masked | all | 15.39 | 5.54 | 2.8 |
+| one `KsKernel::apply`, `pbe,pbe`, masked | all | 18.36 | 6.44 | 2.9 |
+
+96 atoms, level 1, 340216 points, cc-pVDZ, nao = 822; the dense AO block over the whole grid: 2.24 GB (values), 8.95 GB (and ∇φ), 22.37 GB (and ∇∇φ); AO values |φ| < 1e-15: 42.5%, < 1e-10: 56.8%, over 85120 points
+
+| call | points timed | 1 thread (s) | 4 threads (s) | speed-up |
+|---|---|---:|---:|---:|
+| E_xc and V_xc, `ks::vxc`, `lda,vwn`, dense | 1 in 4, × 4.00 | 87.49 | 37.70 | 2.3 |
+| xc gradient, `ks_gradient::gradient`, `lda,vwn`, dense | 1 in 2, × 2.00 | 82.33 | 22.20 | 3.7 |
+| one `KsKernel::apply`, `lda,vwn`, dense | 1 in 4, × 4.00 | 96.96 | 39.48 | 2.5 |
+| E_xc and V_xc, `ks::vxc`, `lda,vwn`, masked | 1 in 3, × 3.00 | 59.68 | 19.27 | 3.1 |
+| xc gradient, `ks_gradient::gradient`, `lda,vwn`, masked | 1 in 2, × 2.00 | 58.32 | 13.14 | 4.4 |
+| one `KsKernel::apply`, `lda,vwn`, masked | 1 in 2, × 2.00 | 59.29 | 21.72 | 2.7 |
+| E_xc and V_xc, `ks::vxc`, `pbe,pbe`, dense | 1 in 5, × 5.00 | 143.58 | 43.70 | 3.3 |
+| xc gradient, `ks_gradient::gradient`, `pbe,pbe`, dense | 1 in 5, × 5.00 | 112.75 | 44.45 | 2.5 |
+| one `KsKernel::apply`, `pbe,pbe`, dense | 1 in 5, × 5.00 | 144.72 | 52.84 | 2.7 |
+| E_xc and V_xc, `ks::vxc`, `pbe,pbe`, masked | 1 in 3, × 3.00 | 89.07 | 28.21 | 3.2 |
+| xc gradient, `ks_gradient::gradient`, `pbe,pbe`, masked | 1 in 3, × 3.00 | 81.74 | 21.41 | 3.8 |
+| one `KsKernel::apply`, `pbe,pbe`, masked | 1 in 3, × 3.00 | 92.97 | 28.61 | 3.2 |
+
+144 atoms, level 1, 515740 points, cc-pVDZ, nao = 1251; the dense AO block over the whole grid: 5.16 GB (values), 20.65 GB (and ∇φ), 51.62 GB (and ∇∇φ); AO values |φ| < 1e-15: 50.3%, < 1e-10: 64.7%, over 43008 points
+
+| call | points timed | 1 thread (s) | 4 threads (s) | speed-up |
+|---|---|---:|---:|---:|
+| E_xc and V_xc, `ks::vxc`, `lda,vwn`, dense | 1 in 12, × 11.99 | 333.40 | 114.82 | 2.9 |
+| xc gradient, `ks_gradient::gradient`, `lda,vwn`, dense | 1 in 8, × 7.99 | 213.87 | 54.79 | 3.9 |
+| one `KsKernel::apply`, `lda,vwn`, dense | 1 in 12, × 11.99 | 334.89 | 122.95 | 2.7 |
+| E_xc and V_xc, `ks::vxc`, `lda,vwn`, masked | 1 in 6, × 6.00 | 166.34 | 64.54 | 2.6 |
+| xc gradient, `ks_gradient::gradient`, `lda,vwn`, masked | 1 in 5, × 5.00 | 145.24 | 51.09 | 2.8 |
+| one `KsKernel::apply`, `lda,vwn`, masked | 1 in 6, × 6.00 | 172.79 | 61.87 | 2.8 |
+| E_xc and V_xc, `ks::vxc`, `pbe,pbe`, dense | 1 in 17, × 16.99 | 520.19 | 208.45 | 2.5 |
+| xc gradient, `ks_gradient::gradient`, `pbe,pbe`, dense | 1 in 13, × 13.00 | 353.15 | 96.34 | 3.7 |
+| one `KsKernel::apply`, `pbe,pbe`, dense | 1 in 16, × 15.99 | 504.07 | 210.22 | 2.4 |
+| E_xc and V_xc, `ks::vxc`, `pbe,pbe`, masked | 1 in 9, × 8.99 | 277.19 | 106.49 | 2.6 |
+| xc gradient, `ks_gradient::gradient`, `pbe,pbe`, masked | 1 in 8, × 7.99 | 242.89 | 90.13 | 2.7 |
+| one `KsKernel::apply`, `pbe,pbe`, masked | 1 in 9, × 8.99 | 264.10 | 86.20 | 3.1 |
+
+E_xc and V_xc, `ks::vxc`: one point's cost on 1 thread (µs), the 1-thread time over the points timed, and its pieces run apart; the AOs are a chunk's, a mean.
+
+| atoms | nao | points | functional | AOs taken | AOs | the call | AO block | density | functional | V's product |
+|---:|---:|---:|---|---|---:|---:|---:|---:|---:|---:|
+| 24 | 210 | 86408 | `lda,vwn` | dense | 210 | 23 | 8.35 | 6.44 | 0.09 | 8.19 |
+| 24 | 210 | 86408 | `lda,vwn` | masked | 195 | 21 | 7.43 | 5.89 | 0.08 | 7.22 |
+| 24 | 210 | 86408 | `pbe,pbe` | dense | 210 | 33 | 11 | 6.54 | 0.15 | 15 |
+| 24 | 210 | 86408 | `pbe,pbe` | masked | 196 | 29 | 9.78 | 6.13 | 0.14 | 13 |
+| 48 | 429 | 175524 | `lda,vwn` | dense | 429 | 81 | 16 | 28 | 0.10 | 37 |
+| 48 | 429 | 175524 | `lda,vwn` | masked | 373 | 67 | 15 | 23 | 0.11 | 30 |
+| 48 | 429 | 175524 | `pbe,pbe` | dense | 429 | 119 | 21 | 28 | 0.15 | 69 |
+| 48 | 429 | 175524 | `pbe,pbe` | masked | 379 | 97 | 19 | 23 | 0.15 | 54 |
+| 96 | 822 | 340216 | `lda,vwn` | dense | 822 | 257 | 31 | 101 | 0.14 | 125 |
+| 96 | 822 | 340216 | `lda,vwn` | masked | 615 | 175 | 25 | 64 | 0.13 | 86 |
+| 96 | 822 | 340216 | `pbe,pbe` | dense | 822 | 422 | 43 | 82 | 0.18 | 296 |
+| 96 | 822 | 340216 | `pbe,pbe` | masked | 629 | 262 | 34 | 54 | 0.18 | 174 |
+| 144 | 1251 | 515740 | `lda,vwn` | dense | 1251 | 646 | 46 | 238 | 0.15 | 362 |
+| 144 | 1251 | 515740 | `lda,vwn` | masked | 840 | 323 | 34 | 101 | 0.14 | 188 |
+| 144 | 1251 | 515740 | `pbe,pbe` | dense | 1251 | 1009 | 64 | 281 | 0.19 | 663 |
+| 144 | 1251 | 515740 | `pbe,pbe` | masked | 869 | 537 | 51 | 127 | 0.20 | 359 |
+| fitted power | | | `lda,vwn` | dense | N^0.99 | N^1.83 | N^0.96 | N^2.00 | N^0.31 | N^2.06 |
+| fitted power | | | `lda,vwn` | masked | N^0.81 | N^1.52 | N^0.84 | N^1.59 | N^0.30 | N^1.78 |
+| fitted power | | | `pbe,pbe` | dense | N^0.99 | N^1.89 | N^0.97 | N^2.01 | N^0.14 | N^2.11 |
+| fitted power | | | `pbe,pbe` | masked | N^0.82 | N^1.60 | N^0.90 | N^1.63 | N^0.20 | N^1.82 |
+
+xc gradient, `ks_gradient::gradient`: one point's cost on 1 thread (µs), the 1-thread time over the points timed, and its pieces run apart; the AOs are a chunk's, a mean.
+
+| atoms | nao | points | functional | AOs taken | AOs | the call | AO block | density | functional | explicit + riding | weight term |
+|---:|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 24 | 210 | 86408 | `lda,vwn` | dense | 210 | 23 | 10 | 6.46 | 0.08 | -0.27 | 6.17 |
+| 24 | 210 | 86408 | `lda,vwn` | masked | 196 | 20 | 11 | 5.82 | 0.10 | -2.10 | 6.16 |
+| 24 | 210 | 86408 | `pbe,pbe` | dense | 210 | 33 | 13 | 7.82 | 0.16 | 5.57 | 6.17 |
+| 24 | 210 | 86408 | `pbe,pbe` | masked | 198 | 30 | 12 | 4.92 | 0.16 | 6.52 | 6.18 |
+| 48 | 429 | 175524 | `lda,vwn` | dense | 429 | 61 | 21 | 28 | 0.11 | -9.82 | 21 |
+| 48 | 429 | 175524 | `lda,vwn` | masked | 379 | 63 | 20 | 26 | 0.11 | -3.69 | 21 |
+| 48 | 429 | 175524 | `pbe,pbe` | dense | 429 | 104 | 24 | 28 | 0.16 | 32 | 21 |
+| 48 | 429 | 175524 | `pbe,pbe` | masked | 385 | 88 | 23 | 28 | 0.17 | 15 | 21 |
+| 96 | 822 | 340216 | `lda,vwn` | dense | 822 | 242 | 45 | 105 | 0.15 | 26 | 65 |
+| 96 | 822 | 340216 | `lda,vwn` | masked | 630 | 171 | 34 | 75 | 0.13 | -1.49 | 64 |
+| 96 | 822 | 340216 | `pbe,pbe` | dense | 822 | 331 | 51 | 105 | 0.20 | 112 | 63 |
+| 96 | 822 | 340216 | `pbe,pbe` | masked | 644 | 240 | 37 | 71 | 0.18 | 68 | 63 |
+| 144 | 1251 | 515740 | `lda,vwn` | dense | 1251 | 415 | 62 | 247 | 0.15 | -15 | 120 |
+| 144 | 1251 | 515740 | `lda,vwn` | masked | 865 | 282 | 48 | 111 | 0.14 | 3.39 | 120 |
+| 144 | 1251 | 515740 | `pbe,pbe` | dense | 1251 | 685 | 76 | 243 | 0.20 | 250 | 117 |
+| 144 | 1251 | 515740 | `pbe,pbe` | masked | 889 | 471 | 64 | 141 | 0.22 | 95 | 171 |
+| fitted power | | | `lda,vwn` | dense | N^0.99 | N^1.67 | N^1.01 | N^2.02 | N^0.33 | — | N^1.66 |
+| fitted power | | | `lda,vwn` | masked | N^0.82 | N^1.47 | N^0.83 | N^1.65 | N^0.22 | — | N^1.66 |
+| fitted power | | | `pbe,pbe` | dense | N^0.99 | N^1.69 | N^1.00 | N^1.91 | N^0.16 | N^2.10 | N^1.64 |
+| fitted power | | | `pbe,pbe` | masked | N^0.83 | N^1.52 | N^0.88 | N^1.82 | N^0.17 | N^1.58 | N^1.81 |
+
+one `KsKernel::apply`: one point's cost on 1 thread (µs), the 1-thread time over the points timed, and its pieces run apart; the AOs are a chunk's, a mean.
+
+| atoms | nao | points | functional | AOs taken | AOs | the call | AO block | density | V's product |
+|---:|---:|---:|---|---|---:|---:|---:|---:|---:|
+| 24 | 210 | 86408 | `lda,vwn` | dense | 210 | 23 | 8.35 | 6.43 | 8.24 |
+| 24 | 210 | 86408 | `lda,vwn` | masked | 195 | 20 | 7.67 | 5.67 | 7.07 |
+| 24 | 210 | 86408 | `pbe,pbe` | dense | 210 | 33 | 11 | 7.49 | 14 |
+| 24 | 210 | 86408 | `pbe,pbe` | masked | 196 | 29 | 11 | 5.96 | 12 |
+| 48 | 429 | 175524 | `lda,vwn` | dense | 429 | 83 | 16 | 27 | 40 |
+| 48 | 429 | 175524 | `lda,vwn` | masked | 373 | 65 | 14 | 22 | 29 |
+| 48 | 429 | 175524 | `pbe,pbe` | dense | 429 | 118 | 21 | 28 | 69 |
+| 48 | 429 | 175524 | `pbe,pbe` | masked | 379 | 105 | 21 | 20 | 63 |
+| 96 | 822 | 340216 | `lda,vwn` | dense | 822 | 285 | 31 | 103 | 151 |
+| 96 | 822 | 340216 | `lda,vwn` | masked | 615 | 174 | 24 | 66 | 85 |
+| 96 | 822 | 340216 | `pbe,pbe` | dense | 822 | 425 | 43 | 82 | 301 |
+| 96 | 822 | 340216 | `pbe,pbe` | masked | 629 | 273 | 34 | 55 | 184 |
+| 144 | 1251 | 515740 | `lda,vwn` | dense | 1251 | 649 | 49 | 241 | 359 |
+| 144 | 1251 | 515740 | `lda,vwn` | masked | 840 | 335 | 32 | 127 | 175 |
+| 144 | 1251 | 515740 | `pbe,pbe` | dense | 1251 | 977 | 64 | 195 | 719 |
+| 144 | 1251 | 515740 | `pbe,pbe` | masked | 869 | 512 | 47 | 136 | 328 |
+| fitted power | | | `lda,vwn` | dense | N^0.99 | N^1.85 | N^0.98 | N^2.01 | N^2.09 |
+| fitted power | | | `lda,vwn` | masked | N^0.81 | N^1.55 | N^0.80 | N^1.72 | N^1.77 |
+| fitted power | | | `pbe,pbe` | dense | N^0.99 | N^1.88 | N^0.98 | N^1.78 | N^2.18 |
+| fitted power | | | `pbe,pbe` | masked | N^0.82 | N^1.58 | N^0.82 | N^1.70 | N^1.81 |
+
+The neighbour lists' build, `Neighbours::new` over the cell list:
+
+| atoms | points | points timed | 1 thread (s) | 4 threads (s) | speed-up | mean list | n_max | a point on 1 thread (µs) |
+|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| 24 | 86408 | all | 0.13 | 0.05 | 2.5 | 12.56 | 24 | 1.54 |
+| 48 | 175524 | all | 0.59 | 0.16 | 3.6 | 23.40 | 48 | 3.39 |
+| 96 | 340216 | all | 2.45 | 0.79 | 3.1 | 41.11 | 96 | 7.19 |
+| 144 | 515740 | all | 5.81 | 1.87 | 3.1 | 55.87 | 144 | 11 |
+| fitted power | | | | | | N^0.83 | | N^1.11 |
+
+**What the mask buys.** A masked `ks::vxc` point costs N^1.52 for `lda,vwn`
+and N^1.60 for `pbe,pbe`, a dense one N^1.83 and N^1.89; at 144 atoms that
+is 2.0 and 1.9 times less, at 24 atoms 1.1 times. The AOs a chunk keeps
+still grow, as N^0.81, 840 of 1251 at 144 atoms, so the density and V's
+product, quadratic in them, are still growing (N^1.6 and N^1.8). The
+gradient gains less, 1.5 times at 144 atoms, as its weight term takes no
+mask. The lists' build is N^1.11 a point: the search is no longer the cost,
+the lists themselves are (N^0.83).
+
+The last piece of each row, V's product or the explicit and riding terms, is
+the difference of two runs. For the LDA's gradient it is smaller than their
+scatter, a few µs to 15, and comes out negative in places: read it as zero
+there.
 
 ### The Kohn-Sham SCF: J, K, E_xc and V_xc a build, and the whole run
 
