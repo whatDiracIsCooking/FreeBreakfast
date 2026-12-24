@@ -1,7 +1,7 @@
 # `experimental/grid/`: per-atom DFT grids (`fb-grid`)
 
 The prototype of the tree's DFT integration grid, on the host (milestones
-99, 102, 106, 116, 119 and 126): the atomic grids, their partition into a molecular grid
+99, 102, 106, 116, 119, 126 and 130): the atomic grids, their partition into a molecular grid
 by Stratmann-Scuseria-Frisch's (SSF) scheme, the SAD density integrated
 on it, each point's neighbour list, the partition's nuclear derivatives
 through third order over those lists, and the grid response of a model
@@ -12,7 +12,10 @@ and the xc gradient with every grid-response term; and the
 self-consistent density-fitted Kohn-Sham energy, its nuclear gradient and
 Hessian, its static polarizability and its excitations, for
 `lda,vwn`, `pbe,pbe` and B3LYP, of a closed shell (its triplets too) and of
-an open one. Every piece is checked
+an open one; for a closed shell, that energy's cubic contracted with two
+directions, and the energy and gradient of two meta-GGAs (TPSS, r2SCAN) and
+two range-separated hybrids (CAM-B3LYP, wB97X), with D3(BJ) on
+either if asked; and its singlets' excited-state gradients. Every piece is checked
 against PySCF's goldens (`tests/data/`, so no test needs PySCF) or
 against a central difference of the piece one order down. The last
 section is the plan for moving it into the tree.
@@ -74,7 +77,7 @@ derivation:
 | `uks_kernel` | the xc response matrices of a pair of trial densities, the linear change of `uks::vxc`'s two along `(δD_a, δD_b)` at a ground-state `[D_a, D_b]`: `ks_kernel` for two spins, through all fifteen of `Functional::eval_spin2`'s second partials, held with each spin's ∇ρ from one walk (`UksKernel::new`), the AOs evaluated again at each pair (`UksKernel::apply`), which is `fb_host_scf::ucphf`'s `SpinKernel`; at a closed shell its value at `(δD/2, −δD/2)` is the triplet response | `tests/uks_kernel.rs`, `lda,vwn` and `pbe,pbe` on water and formaldehyde: a central difference of both `V_s` along independent random `δD_s` at random `D_s` of unequal occupations; the symmetry of the form over both spins; `KsKernel::apply` at equal spin densities; the same bits on one thread |
 | `vxc_derivative` | `ks::vxc`'s matrix differentiated by every nuclear coordinate at a fixed D, the xc part of a nuclear perturbation's right-hand side: `3N` symmetric matrices in three terms, explicit (the AOs moving with their atoms, and ρ through them: a fixed grid's derivative), riding (the points on their parents) and weight (over each chunk's neighbour lists) (`vxc_derivative`, `VxcDerivative::total`), of an LDA, a GGA or a hybrid's semilocal part; and the second derivative along two directions, one matrix, as `ks_cubic` takes its own (`second`) | `tests/vxc_derivative.rs`, a five-point difference of V with the grid and the AOs rebuilt, `lda,vwn` and `pbe,pbe` on water under both schemes and formaldehyde under SSF (the points clear of its switch), B3LYP on water, at a random `D = C Cᵀ`; the sum over the atoms, zero; the same bits on one thread; `second` against a five-point difference of the first's contracted matrix on `tests/response.rs`'s seeded molecules |
 | `uks_vxc_derivative` | `uks::vxc`'s two matrices differentiated by every nuclear coordinate at fixed `[D_a, D_b]`: `vxc_derivative`'s terms per spin, each spin's density changing through its own D and both meeting in the spin-polarised second partials; the terms' sum, `3N` symmetric matrices a spin, contracted once a coordinate (`vxc_derivative`), or the three apart (`vxc_derivative_terms`) | `tests/uks_vxc_derivative.rs`, `lda,vwn` and `pbe,pbe` on water and formaldehyde at SSF level 1: a five-point difference of `uks::vxc`'s matrices with the grid and the AOs rebuilt, on the points clear of the partition's switch, at random `D_s = C_s C_sᵀ` of unequal occupations; the sum over the atoms, zero; `vxc_derivative`'s at equal spin densities; the terms' sum; the same bits on one thread |
-| `ks_scf` | the self-consistent closed-shell DF-RKS of a pure functional, (a meta-GGA's energy and gradient alone, the rest refused by name) a hybrid or, for the energy and the gradient, a range-separated hybrid: `fb_host_scf::rhf` at the functional's exact exchange, `Functional::exact_exchange` and `long_range`, with `ks::vxc` through its Fock hook, on one SSF grid (`rks`), returning the `Scf` with E_xc, the electron count and the grid; and its nuclear gradient with the grid's and the fitting set's whole response, `fb_host_scf::rhf_gradient` with `ks_gradient::gradient` as its hook's term (`gradient`); D3(BJ) on both if asked (`Options::dispersion`, refused by the Hessian and the cubic); and its static polarizability, `fb_host_scf::cphf` with `ks_kernel` as its `Kernel` (`polarizability`) | `tests/ks_scf_rsh.rs`, CAM-B3LYP and wB97X against PySCF's on water, formaldehyde and H2S; `tests/ks_scf.rs`, PySCF's `dft.RKS(mol).density_fit()` on the same three, `lda,vwn`, `pbe,pbe` and B3LYP at levels 1 and 3; the energy's central difference along a seeded orbital rotation, zero at the converged orbitals and `⟨F, δD⟩` at the Hartree-Fock ones; `tests/ks_scf_gradient.rs`, the gradient against PySCF's with `grid_response` and `auxbasis_response` at level 1, against a five-point difference of the energy along seeded directions, and its translation invariance; `tests/ks_polarizability.rs`, the polarizability against PySCF's and a difference of the dipole in a finite field; `tests/ks_scf_mgga.rs`, TPSS's and r2SCAN's energy, D and gradient against PySCF's, and each refusal |
+| `ks_scf` | the self-consistent closed-shell DF-RKS of a pure functional (a meta-GGA's energy and gradient alone, the rest refused by name), a hybrid or, for the energy and the gradient, a range-separated hybrid: `fb_host_scf::rhf` at the functional's exact exchange, `Functional::exact_exchange` and `long_range`, with `ks::vxc` through its Fock hook, on one SSF grid (`rks`), returning the `Scf` with E_xc, the electron count and the grid; and its nuclear gradient with the grid's and the fitting set's whole response, `fb_host_scf::rhf_gradient` with `ks_gradient::gradient` as its hook's term (`gradient`); D3(BJ) on both if asked (`Options::dispersion`, refused by the Hessian and the cubic); and its static polarizability, `fb_host_scf::cphf` with `ks_kernel` as its `Kernel` (`polarizability`) | `tests/ks_scf_rsh.rs`, CAM-B3LYP and wB97X against PySCF's on water, formaldehyde and H2S; `tests/ks_scf.rs`, PySCF's `dft.RKS(mol).density_fit()` on the same three, `lda,vwn`, `pbe,pbe` and B3LYP at levels 1 and 3; the energy's central difference along a seeded orbital rotation, zero at the converged orbitals and `⟨F, δD⟩` at the Hartree-Fock ones; `tests/ks_scf_gradient.rs`, the gradient against PySCF's with `grid_response` and `auxbasis_response` at level 1, against a five-point difference of the energy along seeded directions, and its translation invariance; `tests/ks_polarizability.rs`, the polarizability against PySCF's and a difference of the dipole in a finite field; `tests/ks_scf_mgga.rs`, TPSS's and r2SCAN's energy, D and gradient against PySCF's, and each refusal |
 | `ks_scf::hessian` | the nuclear Hessian of `ks_scf`'s energy, the derivative of its gradient with the grid's and the fitting set's whole response: `fb_host_scf::rhf_hessian` with `ks_hessian` over the 3N unit directions, `vxc_derivative` and `ks_kernel` as its hook's three parts; or with the grid held (`GridResponse::Fixed`), PySCF's analytic one | `tests/ks_scf_hessian.rs`, on water, formaldehyde and H2S, `lda,vwn`, `pbe,pbe` and B3LYP at level 1: seeded products against a five-point difference of `ks_scf::gradient`, every element against `ks_response`'s difference of PySCF's gradient, symmetry and translation invariance, and the held grid's against PySCF's analytic Hessian |
 | `ks_scf::cubic` | the third nuclear derivatives of `ks_scf`'s energy contracted with two directions, the derivative of its Hessian's product along the first, the grid's and the fitting set's whole response in it: `fb_host_scf::rhf_cubic`, the 2n+1 rule over the Hessian's own first-order responses, with `ks_cubic`, `vxc_derivative` and its `second`, `ks_hessian::hessian_times_density` and `ks_kernel` as its hook's parts | `tests/ks_scf_cubic.rs`, on water, formaldehyde and H2S, `lda,vwn`, `pbe,pbe` and B3LYP at level 1: against `ks_cubic.json`'s difference of the Hessian's product along two seeded pairs of directions, 1e-7; symmetry in the two directions and translation invariance, 1e-9 |
 | `ks_excitations` | the singlet and the triplet excitations of a converged `ks_scf::Rks`, dense over the occupied-virtual pairs: `A` and `B` over the SCF's fitted integrals, `ks_kernel` and the scaled exchange of the nonsymmetric transition densities (`matrices`), the triplets' without the Coulomb term and with `uks_kernel` at opposite spin densities (`triplet_matrices`), the Tamm-Dancoff states (`tda`, `triplet_tda`) and the full linear response's by `(A−B)^½ (A+B) (A−B)^½` (`tddft`, `triplet_tddft`, a triplet instability its error), each with X and Y, a singlet with its transition dipole and oscillator strength; no iterative solver. A singlet state's difference density, unrelaxed and relaxed by the Z-vector (`relaxed_density`), and its excitation energy's nuclear gradient, the grid's response in every term (`gradient`) or the grid held (`gradient_on`), to which `ks_scf::gradient` adds the ground state's | `tests/ks_excited_gradient.rs`, the total gradient against differences of PySCF's excited-state energy along three directions, its translation invariance, and what a held grid costs it at levels 1 and 3; `tests/ks_excited_density.rs`, the relaxed dipole against the excitation energy's difference over a field and against PySCF's; `tests/ks_excitations.rs`, PySCF's dense TDA and TDDFT energies, singlet and triplet, on `ks_scf`'s nine level-1 cases; the singlet TDDFT states' sum against the golden polarizability; the symmetry of `A` and `B`; the equations' and the normalisation's residuals; stretched H2's triplet instability |
@@ -162,6 +165,18 @@ SCFs; 14 s `tests/ks_excitations.rs`, a build a pair; 14 s
 `tests/ks_gradient.rs`, central differences that rebuild the grid and the
 basis; 13 s `tests/ks_polarizability.rs`, SCFs in a field; and 10 s
 `tests/ks_hessian.rs`.
+
+**Milestone 130's numbers.** Each table names its command. They were rerun
+together, in debug, on a claude.ai cloud container (4 vCPU, no card) that
+other builds shared, so no time of that run is quoted; the errors do not
+depend on it. The whole suite then took 451 s of wall time in one
+`cargo test --locked`, in debug, on that container with nothing else running:
+489 passed, and one is ignored, `lists_are_bounded_by_the_density` ("The
+neighbour lists"). Its largest files, by `cargo test`'s own line: 65 s
+`tests/ks_excited_density.rs`, SCFs in a field; 63 s
+`tests/ks_scf_cubic.rs`; 43 s `tests/ks_scf_hessian.rs`; 35 s
+`tests/ks_excitations.rs`; 34 s `tests/ks_excited_gradient.rs`; 31 s
+`tests/ks_gradient.rs`; and 21 s `tests/uks_scf_hessian.rs`.
 
 ## A Kohn-Sham SCF
 
@@ -252,6 +267,60 @@ same cc-pVDZ-JKFIT. `polarizability` and `hessian` refuse both by name.
 | formaldehyde | wB97X | 1 | −114.474507181346 | 7.4e-13 | 2.1e-11 | 8.4e-11 | 1.2e-9 | 2.2e-11 | 3.5e-14 |
 | H2S | CAM-B3LYP | 1 | −399.396448852960 | 8.5e-13 | 7.1e-12 | 3.8e-11 | 7.5e-9 | 5.5e-12 | 2.5e-14 |
 | H2S | wB97X | 1 | −399.386451845983 | 2.2e-12 | 1.1e-12 | 6.6e-11 | 3.7e-9 | 1.7e-11 | 1.3e-14 |
+
+(`cargo test --locked --test ks_scf_rsh -- --nocapture`.)
+
+**TPSS and r2SCAN** (`cargo test --locked --test ks_scf_mgga -- --nocapture`;
+the same bars, SCFs at `rhf`'s default 1e-9), against PySCF's on the same grid
+(`tests/data/README.md`, "`ks_breadth`"). What takes a second partial refuses
+both by name. Hartree, D over its largest element:
+
+| molecule | functional | level | E (hartree) | ΔE | ΔE_xc | ΔN | ΔD | Fock builds |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| water | TPSS | 1 | −76.423083232238 | 3.6e-12 | 4.1e-10 | 1.1e-14 | 3.6e-10 | 10 |
+| water | TPSS | 3 | −76.423105965904 | 3.4e-12 | 4.4e-10 | 2.7e-14 | 5.6e-10 | 10 |
+| water | r2SCAN | 1 | −76.381343217999 | 1.3e-13 | 1.2e-11 | 2.0e-14 | 1.9e-11 | 12 |
+| water | r2SCAN | 3 | −76.381370773006 | 9.9e-14 | 2.0e-11 | 1.4e-14 | 1.3e-11 | 13 |
+| formaldehyde | TPSS | 1 | −114.524380440869 | 4.9e-12 | 1.7e-10 | 1.1e-14 | 8.1e-11 | 13 |
+| formaldehyde | r2SCAN | 1 | −114.442327644144 | 2.8e-14 | 1.3e-10 | 4.3e-14 | 4.7e-10 | 13 |
+| H2S | TPSS | 1 | −399.413103873116 | 4.4e-12 | 1.2e-10 | 3.9e-14 | 4.0e-10 | 11 |
+| H2S | r2SCAN | 1 | −399.360029123967 | 1.9e-12 | 1.5e-11 | 2.1e-14 | 9.8e-11 | 12 |
+
+Their gradients at level 1, hartree/bohr:
+
+| molecule | functional | largest component | against PySCF | its xc part | sum over atoms |
+|---|---|---:|---:|---:|---:|
+| water | TPSS | 0.019235 | 1.0e-10 | 2.8e-10 | 5.1e-15 |
+| water | r2SCAN | 0.011699 | 3.5e-12 | 1.6e-11 | 3.9e-14 |
+| formaldehyde | TPSS | 0.014943 | 2.8e-11 | 4.4e-11 | 3.8e-14 |
+| formaldehyde | r2SCAN | 0.012106 | 9.1e-11 | 3.5e-10 | 3.0e-14 |
+| H2S | TPSS | 0.012672 | 6.0e-11 | 1.2e-10 | 1.2e-13 |
+| H2S | r2SCAN | 0.010540 | 1.6e-11 | 9.1e-12 | 6.7e-14 |
+
+**D3(BJ)**, two-body (`cargo test --locked --test dispersion -- --nocapture`),
+against the `dftd3` package's, hartree (bar 1e-12):
+
+| system | parameters | E (hartree) | ΔE |
+|---|---|---:|---:|
+| water | B3LYP | −0.000573874150 | 0 |
+| water | PBE | −0.000359467906 | 5.4e-20 |
+| formaldehyde | B3LYP | −0.001835137096 | 6.5e-19 |
+| formaldehyde | PBE | −0.001093339951 | 2.2e-19 |
+| H2S | B3LYP | −0.001401530856 | 4.3e-19 |
+| H2S | PBE | −0.000801485291 | 0 |
+| a seeded 12-atom H/C/N/O/S cluster | B3LYP | −0.027640057403 | 3.5e-18 |
+| the cluster | PBE | −0.016111295738 | 0 |
+
+The coordination numbers and the pairs' C6 are the package's to 4.4e-16
+relative (bar 1e-10).
+
+Its gradient, the coordination numbers' derivative in it, is the package's to
+1.2e-17 hartree/bohr on the same eight cases (bar 1e-10) and its own energy's
+five-point difference on the cluster to 4.3e-14 (bars, derived in the test, of
+at most 1.2e-12); it sums to 3.8e-19 over the atoms (1e-13). In the SCF
+(`ks_scf::Options::dispersion`), B3LYP-D3(BJ) on water at level 1 is PySCF's
+B3LYP plus the package's D3 to 3.0e-13 hartree and 1.7e-11 hartree/bohr (1e-8
+and 1e-7).
 
 ### An open shell's
 
@@ -439,6 +508,114 @@ Hessian under `GridResponse::Fixed` against that analytic one:
 | NH2 | `lda,vwn` | 0.5489 | 5.9e-8 | 1.6e-7 | 1.2e-9 | 3.1e-9 | 11 | 1.2e-9 | 4.6e-2 |
 | NH2 | `pbe,pbe` | 0.5420 | 5.9e-8 | 1.7e-7 | 2.1e-9 | 2.5e-9 | 11 to 12 | 2.2e-9 | 2.1e-2 |
 | NH2 | B3LYP | 0.5405 | 4.9e-8 | 1.4e-7 | 1.7e-9 | 2.6e-9 | 12 to 13 | 1.6e-9 | 4.3e-3 |
+
+## The Kohn-Sham cubic, against differences of the Hessian
+
+`ks_scf::cubic` (#6567) at level 1, hartree/bohr³: the energy's third nuclear
+derivatives contracted with two directions, `3N` values, at SCFs and
+responses converged to 1e-10 (`cargo test --locked --test ks_scf_cubic --
+--nocapture`). It is held to the five-point difference along the first
+direction of `ks_scf::hessian`'s product with the second, each point its own
+SCF and grid (`tests/data/README.md`, "`ks_cubic`"; bar 1e-7), on two seeded
+pairs of unit directions; "its own" is how far that difference moves when its
+step is doubled. The last two columns are the largest sum over the atoms, and
+the largest change when the directions change places, taken on the first pair
+(1e-9 both):
+
+| molecule | functional | pair | largest component | against the difference | its own | sum over atoms | asymmetry |
+|---|---|---:|---:|---:|---:|---:|---:|
+| water | `lda,vwn` | 1 | 0.8326 | 6.3e-11 | 3.0e-10 | 5.1e-12 | 2.3e-15 |
+| water | `lda,vwn` | 2 | 0.3534 | 1.9e-11 | 2.4e-11 | 6.2e-12 |  |
+| water | `pbe,pbe` | 1 | 0.8266 | 5.2e-11 | 3.5e-10 | 6.1e-12 | 3.2e-15 |
+| water | `pbe,pbe` | 2 | 0.3509 | 2.5e-11 | 2.0e-11 | 2.9e-12 |  |
+| water | B3LYP | 1 | 0.8245 | 7.4e-11 | 3.2e-10 | 3.5e-12 | 2.2e-15 |
+| water | B3LYP | 2 | 0.3499 | 4.9e-11 | 1.0e-10 | 1.4e-12 |  |
+| formaldehyde | `lda,vwn` | 1 | 0.4072 | 3.0e-10 | 3.8e-10 | 1.2e-11 | 3.1e-15 |
+| formaldehyde | `lda,vwn` | 2 | 0.2751 | 6.4e-10 | 7.5e-10 | 4.1e-12 |  |
+| formaldehyde | `pbe,pbe` | 1 | 0.4046 | 2.6e-10 | 3.5e-10 | 1.3e-11 | 3.2e-15 |
+| formaldehyde | `pbe,pbe` | 2 | 0.2737 | 7.6e-10 | 6.9e-10 | 9.1e-12 |  |
+| formaldehyde | B3LYP | 1 | 0.4043 | 3.9e-10 | 5.3e-10 | 5.7e-11 | 4.0e-15 |
+| formaldehyde | B3LYP | 2 | 0.2732 | 4.0e-10 | 1.5e-10 | 1.8e-11 |  |
+| H2S | `lda,vwn` | 1 | 0.2722 | 3.7e-10 | 9.1e-11 | 2.2e-12 | 1.4e-15 |
+| H2S | `lda,vwn` | 2 | 0.1289 | 1.3e-10 | 4.8e-11 | 2.7e-12 |  |
+| H2S | `pbe,pbe` | 1 | 0.2709 | 9.3e-11 | 8.1e-11 | 1.0e-12 | 6.4e-16 |
+| H2S | `pbe,pbe` | 2 | 0.1286 | 4.9e-11 | 3.8e-11 | 7.4e-13 |  |
+| H2S | B3LYP | 1 | 0.2716 | 5.5e-11 | 1.2e-10 | 1.2e-12 | 1.3e-15 |
+| H2S | B3LYP | 2 | 0.1289 | 4.0e-11 | 4.5e-11 | 5.3e-13 |  |
+
+No error is more than about four times the difference's own, so the table
+bounds the cubic's error and does not measure it. PySCF has no analytic cubic
+to hold it to. Without the exchange-correlation term the same contraction is
+`fb_host_scf::rhf_cubic`'s, in [its section](../host_scf/README.md#rhf_cubic).
+
+## An excited state's gradient, against PySCF
+
+`ks_excitations::relaxed_density` (#6568) and `ks_excitations::gradient`
+(#6570), for the two lowest singlet states of each case by TDA and TDDFT, at
+level 1.
+
+The relaxed density's dipole, a.u., against the five-point difference of the
+excitation energy in a uniform field along one seeded direction (water and
+formaldehyde; bar 1e-7), and each of its components against PySCF's (1e-6);
+the largest of the four states' errors (`cargo test --locked --test
+ks_excited_density -- --nocapture`):
+
+| molecule | functional | against the difference | against PySCF |
+|---|---|---:|---:|
+| water | `lda,vwn` | 7.0e-11 | 3.5e-10 |
+| water | `pbe,pbe` | 3.7e-10 | 3.6e-10 |
+| water | B3LYP | 9.4e-10 | 3.5e-11 |
+| formaldehyde | `lda,vwn` | 5.6e-10 | 6.6e-10 |
+| formaldehyde | `pbe,pbe` | 3.3e-10 | 4.1e-10 |
+| formaldehyde | B3LYP | 3.1e-10 | 4.3e-10 |
+| H2S | `lda,vwn` | not taken | 1.7e-9 |
+| H2S | `pbe,pbe` | not taken | 1.2e-9 |
+| H2S | B3LYP | not taken | 4.8e-10 |
+
+The state's total gradient, `ks_scf::gradient`'s plus the excitation
+energy's, hartree/bohr, projected on three seeded directions, against the
+differences of PySCF's total excited-state energy along them (bar 1e-7;
+`cargo test --locked --test ks_excited_gradient -- --nocapture`). A pair is
+TDA's, then TDDFT's; the last two columns are the larger of the two, "its own"
+the difference's own error (`tests/data/README.md`):
+
+| molecule | functional | state | largest component | against the difference | its own | sum over atoms |
+|---|---|---:|---:|---:|---:|---:|
+| water | `lda,vwn` | 1 | 0.098720, 0.098912 | 2.5e-9, 2.4e-9 | 1.8e-9 | 1.5e-14 |
+| water | `lda,vwn` | 2 | 0.109662, 0.109939 | 2.1e-9, 2.1e-9 | 2.3e-9 | 1.4e-14 |
+| water | `pbe,pbe` | 1 | 0.094194, 0.094339 | 3.2e-9, 3.5e-9 | 2.6e-9 | 1.2e-14 |
+| water | `pbe,pbe` | 2 | 0.103807, 0.104020 | 3.0e-9, 3.0e-9 | 2.9e-9 | 8.0e-15 |
+| water | B3LYP | 1 | 0.088315, 0.089141 | 9.0e-9, 9.0e-9 | 2.4e-9 | 1.3e-14 |
+| water | B3LYP | 2 | 0.099695, 0.099916 | 8.4e-9, 8.4e-9 | 3.1e-9 | 1.2e-14 |
+| formaldehyde | `lda,vwn` | 1 | 0.092379, 0.092945 | 5.7e-9, 5.8e-9 | 1.5e-8 | 4.9e-14 |
+| formaldehyde | `lda,vwn` | 2 | 0.051082, 0.053488 | 1.1e-8, 1.1e-8 | 8.9e-9 | 5.9e-14 |
+| formaldehyde | `pbe,pbe` | 1 | 0.106393, 0.106790 | 3.7e-9, 3.7e-9 | 1.3e-8 | 2.5e-14 |
+| formaldehyde | `pbe,pbe` | 2 | 0.048215, 0.050640 | 6.6e-9, 6.7e-9 | 4.9e-9 | 3.2e-14 |
+| formaldehyde | B3LYP | 1 | 0.096260, 0.096645 | 2.0e-10, 1.9e-10 | 1.4e-8 | 4.1e-14 |
+| formaldehyde | B3LYP | 2 | 0.046530, 0.048746 | 3.0e-9, 3.1e-9 | 6.3e-9 | 3.1e-14 |
+| H2S | `lda,vwn` | 1 | 0.110211, 0.110498 | 4.8e-9, 4.9e-9 | 2.5e-8 | 8.4e-15 |
+| H2S | `lda,vwn` | 2 | 0.074722, 0.075812 | 5.9e-9, 6.1e-9 | 2.3e-8 | 1.4e-14 |
+| H2S | `pbe,pbe` | 1 | 0.109511, 0.109761 | 4.3e-9, 4.1e-9 | 1.4e-8 | 1.3e-14 |
+| H2S | `pbe,pbe` | 2 | 0.074544, 0.075613 | 4.1e-9, 4.2e-9 | 1.4e-8 | 2.3e-14 |
+| H2S | B3LYP | 1 | 0.105142, 0.105356 | 2.6e-9, 2.7e-9 | 1.3e-8 | 2.9e-14 |
+| H2S | B3LYP | 2 | 0.070796, 0.071848 | 3.1e-9, 3.2e-9 | 1.0e-8 | 2.0e-14 |
+
+**What a held grid costs it**: the largest component of what
+`GridResponse::Fixed` (`ks_excitations::gradient_on`) leaves out of the lowest
+TDA state's gradient on water, hartree/bohr, by the same command:
+
+| functional | level | the state's gradient | the ground state's part | the excitation energy's part |
+|---|---:|---:|---:|---:|
+| `lda,vwn` | 1 | 7.7e-5 | 6.7e-5 | 5.0e-5 |
+| `lda,vwn` | 3 | 9.8e-6 | 9.1e-6 | 3.3e-6 |
+| `pbe,pbe` | 1 | 5.0e-5 | 5.0e-5 | 4.1e-5 |
+| `pbe,pbe` | 3 | 1.0e-5 | 9.2e-6 | 3.6e-6 |
+| B3LYP | 1 | 4.8e-5 | 6.6e-5 | 3.1e-5 |
+| B3LYP | 3 | 8.1e-6 | 7.3e-6 | 3.0e-6 |
+
+At level 3 it is 1.0e-5 or less, 5 to 8 times under level 1's. The ground
+state's part is the larger: 1.2 to 2.1 times the excitation energy's at level
+1, 2.4 to 2.8 times at level 3.
 
 ## What the grid's response is worth
 
@@ -819,8 +996,10 @@ difference at h = 2e-3 bohr and at 2h:
 | 4 | 18012 | 140 (0.78 %) | 2.00e-1 | 8.8e-4 | 6.6e-4 |
 | 4 | 18012 | 142 (0.79 %) | 2.63e-1 | 4.1e-4 | 4.5e-4 |
 
-That is as large as the whole grid response on these molecules, 1.6e-4 to
-3.1e-4: at τ = 1e-4 the screened energy is too rough for a gradient.
+That is as large as the whole grid response on these molecules, 2.2e-4 to
+3.1e-4 (the same test file's central-difference lines, under SSF): at τ = 1e-4
+the screened energy is too rough for a gradient. (`cargo test --locked --test
+ks_gradient -- --nocapture` prints both.)
 
 `grid_timings`' own lists, at SSF, unscreened (the timing tables below;
 the 96-atom level-3 row over every second point):
@@ -836,6 +1015,43 @@ the 96-atom level-3 row over every second point):
 The mean grows as N^0.83 from 24 to 144 atoms: the 144-atom lattice,
 14 × 14 × 8.4 bohr, is past the reach along none of its edges, and the
 lists begin to bound only on average.
+
+## The AO mask
+
+At a cutoff, `ks::vxc_masked`, `ks_density::density_masked`,
+`ks_gradient::gradient_masked` and `KsKernel::masked` run each chunk over the
+AOs that can exceed it there, `ao`'s bound (`Ao::screen`); without one they are
+the dense paths. On the 144-atom lattice at level 1, 515740 points in chunks of
+128, at 1e-10 (`cargo test --locked --test ao -- --nocapture`):
+
+| through the AOs' | AO columns masked | `n_kept²` of `nao²` |
+|---|---:|---:|
+| values | 32.6% | 48.6% |
+| first derivatives | 30.6% | 51.3% |
+| second derivatives | 28.7% | 53.8% |
+
+Of the single values there 64.9% are below 1e-10: a chunk is 128 consecutive
+points of one atom's shells, spread around the atom, so it reaches AOs that few
+of its points need.
+
+What the mask changes, against the dense path at a random `D = C Cᵀ`, on every
+eighth (V) or sixteenth (the gradient and the kernel) chunk of the 24-atom
+lattice. The bar is derived point by point (`tests/common/mask_bar.rs`):
+
+| | functional | largest change | bar |
+|---|---|---:|---:|
+| V | `lda,vwn` | 2.0e-12 | 3.5e-8 |
+| V | `pbe,pbe` | 7.5e-13 | 8.5e-8 |
+| V | TPSS exchange | 6.6e-13 | 1.3e-7 |
+| the gradient's explicit term | `lda,vwn` | 7.7e-14 | 1.9e-7 |
+| the gradient's explicit term | `pbe,pbe` | 3.3e-14 | 3.7e-7 |
+| the gradient's explicit term | TPSS exchange | 2.9e-14 | 5.1e-7 |
+| `f_xc[δD]` | `lda,vwn` | 2.0e-13 | 2.2e-8 |
+| `f_xc[δD]` | `pbe,pbe` | 1.1e-14 | 7.5e-8 |
+
+(`cargo test --locked --test ks --test ks_gradient --test ks_kernel --
+--nocapture`.) On water, formaldehyde and H2S V, the gradient and the kernel
+move by at most 1.7e-18: next to nothing is masked there.
 
 ## Host timings
 
@@ -1483,10 +1699,10 @@ above:
   `becke_d2` and `becke_d3`, running products over a list's factors,
   O(n²) a point, as its reference, with `response`'s model functional its
   end-to-end check.
-- **Still host-only and unscreened**: the neighbour search tests every
-  pair of every point (O(N) distances and O(N²) pair tests a point; a
-  cell list would bound it), and the model functional's density sums
-  every Gaussian at every point (O(N) a point).
+- **The neighbour search** goes through a cell list over the nuclei (done in
+  milestone 130, #6528), its lists the ones testing every pair gives; a
+  kernel takes the finished lists. **Still unscreened**: the model
+  functional's density sums every Gaussian at every point (O(N) a point).
 - **Locality at molecule scale is a later milestone.** On the molecules
   here the exact SSF lists are every nucleus (the section above), so the
   per-point cost grows as N^1.7 to N^2.0. #5491's measurement names the
@@ -1494,8 +1710,12 @@ above:
   `P/ΣP` (about 1e-4 to 1e-3), which changes the weights by that much
   against PySCF's; molecules much wider than the reach of about 30 bohr,
   where the exact lists bound themselves; or a narrower switch than
-  Treutler-adjusted SSF's. Branch `wip/5491` holds an unmerged screen for
-  that milestone.
+  Treutler-adjusted SSF's. The first was measured in milestone 130 and is an
+  option here, off by default (`MolecularGrid::screened`; "The neighbour
+  lists", above): τ up to 1e-3 shortens the mean list and bounds no longest
+  one, and at 1e-4 it makes the energy too rough for a gradient, by 1.7e-4 to
+  8.8e-4 hartree/bohr. A step should not take it as it is; a cutoff that
+  switches smoothly at τ is not written.
 - **The real functional (milestone 106), with the DFT step, on the
   GPU.** Each module goes where the partition goes, into the DFT step's
   kernel library and its binding crate, and stays here, or beside the
@@ -1507,7 +1727,7 @@ above:
     point on the host at any size (the timings above), nothing beside the
     products. The second partials are here (`Functional::eval2`), and so are
     both orders of two spin densities (`eval_spin`, `eval_spin2`; "Two
-    spins", below). It owes the third partials the cubic needs (below),
+    spins", below), and one density's third partials (`Functional::eval3`),
     checked against libxc's ladder (`tests/xc_*.rs`) as the first two orders
     are.
   - `ao`: a kernel over a block of points and the basis's shells,
@@ -1516,13 +1736,12 @@ above:
     whole grid's block: dense at 144 atoms in cc-pVDZ that is 5.16 GB of
     values, 20.65 GB with ∇φ (a GGA's E_xc) and 51.62 GB with ∇∇φ (a
     GGA's gradient), so it goes block by block, as `ks::vxc` and
-    `ks_gradient::gradient` go chunk by chunk here. **It owes the
-    screening the host skips**: at 144 atoms 50.6% of the AO values are
+    `ks_gradient::gradient` go chunk by chunk here. **It takes the mask**
+    (`Ao::screen`; "The AO mask", above), a per-block list of the shells that
+    can exceed a cutoff there, so that the products below cost the surviving
+    AOs and not every one: at 144 atoms 50.6% of the AO values are
     below 1e-15 in `|φ|` and 64.9% below 1e-10 (22.2% and 33.7% at 24
-    atoms), and the share grows with the molecule, so a per-block mask of
-    the shells whose values are all below a cutoff (PySCF's `non0tab`)
-    is what makes the products below cost the surviving AOs and not every
-    one.
+    atoms), and the share grows with the molecule.
   - `ks_density` and `ks`: φD and V's `φᵀB` are block GEMMs through
     `GpuResources::gemm`, `(n × nao)(nao × nao)` and `(nao × n)(n ×
     nao)`, with the per-point contractions (ρ, ∇ρ, B) a small kernel.
@@ -1620,9 +1839,73 @@ above:
     side;
   - **a closed shell's triplets** take `uks_kernel` at `(D/2, D/2)` and
     opposite trial densities, and no J: no kernel of their own.
-- **What a real functional's cubic still needs**, as a later milestone: the
-  third partials (libxc's `kxc`), of one density and of two, each against
-  libxc and a difference of the second (a GGA's fourth AO derivatives `ao` has); the kernel's own derivatives, by D and by the nuclei;
-  and D's second-order change. The grid response through it is the model's
-  pattern, `becke_d3` fused as `response::cubic_times` fuses it, at the real
-  functional's `e` and riding terms.
+- **What a step takes of the cubic (milestone 130)**, done here on the host
+  for a closed shell; its goldens are `tests/data/ks_cubic.json` and
+  `host_scf`'s `reference/data/rhf_cubic/`, both written by
+  `grid_ks_cubic_reference`:
+  - **the shape**: `(a, b) -> 3N` values, by the 2n + 1 rule over the 3N
+    first-order responses the Hessian already solves, so no second-order
+    coupled-perturbed solve (`fb_host_scf::rhf_cubic`);
+  - **the hook** (`fb_host_scf::hook::CubicHook`) is one call at the converged
+    D, returning `∂³E_xc/∂R∂a∂b`, the 3N matrices `∂V_xc/∂R` the Hessian also
+    takes, and one matrix `∂²V_xc/∂a∂b`; `∂/∂R Σ δ ∂V_xc/∂a` for a change δ of
+    D; and the kernel with its derivatives by D (`KsKernel::apply2`) and by
+    the nuclei, as a matrix along one direction and as a gradient
+    (`ks_kernel::derivative`, `ks_kernel::gradient`);
+  - **`∂V_xc/∂R` stays the size to plan for**: everything the cubic adds is
+    one matrix or 3N values a direction pair;
+  - **the fields**: the third partials at a point, the AOs through their
+    fourth derivatives for a GGA, and `becke_d3` fused over the lists, as
+    `response::cubic_times` fuses it. The sums are the gradient's own with
+    each factor carried beside its derivatives along the two directions
+    (`ks_cubic`, `vxc_derivative::second`,
+    `ks_hessian::hessian_times_density`), one body for all of them, so a
+    kernel library needs one such walk and not three.
+- **What it takes of an excited state's gradient (milestone 130)**, done here
+  for a closed shell's singlets, TDA and TDDFT (`ks_excitations`), its
+  references PySCF's (`tests/common/ks_excited.rs`):
+  - **one more coupled-perturbed solve**, the Z-vector, a single right-hand
+    side whatever the number of nuclei, with the same kernel call;
+  - **the kernel's derivatives again, the cubic's**: `KsKernel::apply2` at the
+    transition density twice, for the right-hand side, and
+    `ks_kernel::gradient` at it; and `vxc_derivative` contracted with the
+    relaxed density. The third partials enter through both;
+  - **J and K between two different densities**
+    (`fb_host_scf::jk_derivative::jk_gradient_pair`), and an exchange of the
+    transition density, which is not symmetric;
+  - **D3** is a function of the nuclei alone (`dispersion`), no kernel and no
+    grid: host work beside a step's energy and gradient.
+- **What it takes of the attenuated integrals (milestone 130)**: a
+  range-separated hybrid adds `−(β/2) K_lr` to F, K over `erf(ω r)/r`:
+  - **the operator is a parameter of the integrals** and of the fit's metric
+    (`fb_host_scf::three_center::Operator`), for the values and, in the
+    gradient, their first derivatives, so a step's three-centre and
+    two-centre kernels owe it as an argument of the Boys function;
+  - **a second fitted tensor**, `Fit::with_operator`'s, beside the Coulomb
+    one, and a second K over it;
+  - **its metric has no Cholesky factor**: the fitting functions tighter than
+    ω are alike under it. The fit keeps the eigenvectors above 1e-7, PySCF's
+    floor, and has to keep that floor to agree with it;
+  - the functional's part is a closed-shell exchange times a factor of the
+    point (`xc::cam_b3lyp::attenuate`), no new input.
+- **What it takes for a meta-GGA (milestone 130)**: τ at a point and `vtau`,
+  so ∇φD where a GGA has φD alone, three more products a block in V, and
+  `∇∇φ (∇φD)` in the gradient (`ks_density::chunk`, `ks`, `ks_gradient`).
+- **What it takes of the masks (milestone 130)**: each block's surviving AOs
+  and D's submatrix over them, the products otherwise unchanged, and V's
+  block scattered back. The host's blocks are consecutive points of one
+  atom's shells, which reach most of the neighbours; compact blocks of points
+  (PySCF's `arg_group_grids`) are what the mask still wants.
+  A masked `ks::vxc` point costs N^1.52 (`lda,vwn`) and N^1.60 (`pbe,pbe`)
+  from 24 to 144 atoms, a dense one N^1.83 and N^1.89; at 144 atoms a chunk
+  still keeps 840 of 1251 AOs ("The same calls under the AO mask").
+- **Still owed**, each a later milestone's:
+  - the open shell's cubic: the third partials of two spin densities, and
+    `uks_*` siblings of the cubic's pieces;
+  - the triplets' and the open shells' excited-state gradients;
+  - the kernels of TPSS, r2SCAN, CAM-B3LYP and wB97X: their second partials,
+    τ's response and `K_lr` in the response, without which they have no
+    polarizability, excitation or Hessian;
+  - D3's three-body term (the two-body energy and gradient are here,
+    `dispersion`), and D3's second derivatives, without which the Hessian and
+    the cubic refuse it.
