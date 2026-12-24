@@ -265,6 +265,7 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         selection: args.selection,
         substeps: args.substeps,
         propagator: args.propagator,
+        prune: None,
         spawning: Spawning {
             repeated: !args.no_repeated,
             span: args.span,

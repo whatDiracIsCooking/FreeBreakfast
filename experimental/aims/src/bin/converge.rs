@@ -353,6 +353,7 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
             refine: None,
             selection: None,
             propagator: Propagator::Orthonormal { cut: CUT },
+            prune: None,
         }
     }
 

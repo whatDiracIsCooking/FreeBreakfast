@@ -1000,6 +1000,7 @@ mod tests {
             refine: None,
             selection: None,
             propagator: Default::default(),
+            prune: None,
         };
         let (mut dirs, mut runs, mut found) = (vec![], vec![], 0);
         for k in 0..4_u64 {
