@@ -282,7 +282,136 @@ points, 0°, 10° and 80°, and 1.00 and 2.20: within 2.7e-11 hartree.
 
 ## Scaling
 
-Not measured yet (#6330).
+`src/bin/mr_scaling.rs` (#6330): all-trans 1-alkenes C4, C6, C8 and C12 in cc-pVDZ,
+CAS(2,2), at the defaults, and beside each `dlpno_ccsd` at the same thresholds on
+the n-alkane of as many carbons. The binary's first lines say how to make the
+orbitals, which are not committed.
+
+```bash
+RAYON_NUM_THREADS=4 cargo run --release --locked --bin mr_scaling -- [--dir <directory>] <carbons>
+```
+
+One run a length, a process each, on a 4-core cloud box (Xeon, 2.10 GHz, 16 GB, no
+GPU), 4 rayon threads, nothing else running: the load average of 2.7 to 3.1 as
+each began is the build's or the run's before it. Seconds are of that box, not a
+benchmark. No dense energy was made at these sizes, so nothing here is an error.
+
+### The region
+
+| | LMOs | R | n_R | Aux of R | Strong | Weak | Dropped | Prescreened |
+|---|---|---|---|---|---|---|---|---|
+| C4 | 11 | 11 | 79 | 464 | 60 | 6 | 0 | 0 |
+| C6 | 17 | 11 | 119 | 627 | 114 | 21 | 18 | 0 |
+| C8 | 23 | 11 | 158 | 627 | 168 | 40 | 68 | 0 |
+| C12 | 35 | 11 | 167 | 627 | 276 | 76 | 255 | 23 |
+
+**Read.** R is 11 LMOs from C4 on and its fitting functions are 627 from C6 on. n_R is
+the last to stop: it is every virtual orbital to C6, all but one at C8, and 167 of
+239 at C12. C8 to C12 adds 9, so it has nearly stopped and is not shown to have.
+The strong pairs are linear, 27 a carbon.
+
+| | PNO(ij) | PNO(ij), weak | V(i) | V(A) | V(ij) | W(i) | W(A) |
+|---|---|---|---|---|---|---|---|
+| C4 | 28.3 (37) | 10.0 (14) | 43.2 (57) | 56.0 (56) | 48.4 (66) | 31.1 (40) | 38.0 (38) |
+| C6 | 28.5 (39) | 10.3 (15) | 46.4 (63) | 56.0 (56) | 52.2 (74) | 31.5 (40) | 38.0 (38) |
+| C8 | 28.7 (40) | 10.5 (16) | 47.2 (63) | 56.0 (56) | 52.2 (75) | 31.5 (40) | 38.0 (38) |
+| C12 | 28.7 (40) | 10.7 (16) | 49.0 (63) | 56.0 (56) | 52.3 (75) | 31.5 (40) | 38.0 (38) |
+
+**Read.** The spaces do not grow with the length: V(A) and W(A) are the same from C4,
+the rest from C6 or C8, but for V(i)'s mean.
+
+### The energy
+
+Hartree.
+
+| | AOs | `⟨0\|H\|0⟩` | E_corr | E_CCSD | E_active | E_weak | ΔE_PNO | ΔE_crude | ΔE_DIP | ΔE_active | `\|⟨c\|c⁰⟩\|` |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| C4 | 96 | −156.1403686 | −0.5929016 | −0.4829474 | −0.1096305 | −1.8e-4 | −1.4e-4 | 0.0e0 | 0.0e0 | 0.0e0 | 0.999223 |
+| C6 | 144 | −234.2130502 | −0.9045327 | −0.7935985 | −0.1097350 | −5.9e-4 | −2.8e-4 | −9.2e-5 | 0.0e0 | −2.4e-4 | 0.999224 |
+| C8 | 192 | −312.2855071 | −1.2161313 | −1.1043475 | −0.1097511 | −1.1e-3 | −4.1e-4 | −2.4e-4 | 0.0e0 | −2.5e-4 | 0.999224 |
+| C12 | 288 | −468.4303551 | −1.8391675 | −1.7256877 | −0.1097558 | −2.2e-3 | −6.9e-4 | −5.9e-4 | −7.0e-7 | −2.6e-4 | 0.999224 |
+
+**Read.** E_active moves by 1.0e-4 from C4 to C6, by 1.6e-5 to C8 and by 4.7e-6 to C12, and
+ΔE_active and c's overlap have settled too. The rest grows with the chain, the
+closed-shell part's corrections among them.
+
+### Seconds
+
+| | Macro-iterations | Evaluations | closed-shell part | active part | the rest | active part's share |
+|---|---|---|---|---|---|---|
+| C4 | 7 | 40 | 0.22 | 0.70 | 0.12 | 67% |
+| C6 | 7 | 39 | 0.60 | 4.29 | 0.05 | 87% |
+| C8 | 7 | 39 | 1.25 | 11.90 | 0.10 | 90% |
+| C12 | 7 | 39 | 2.13 | 12.61 | 0.09 | 85% |
+
+**Read.** The active part is most of an iteration at every length: 67% at C4, 90% at C8
+and 85% at C12, where it has nearly stopped (11.9 to 12.6 s) and the closed-shell
+part grows on. C4 has the whole program and the others the capped one, which
+makes the integrals again in every evaluation. "The rest" is the
+fixed nodes at each c, H_eff and DIIS.
+
+| | reference | pairs | first order | spaces | region | transform | blocks | programs | iterations | total |
+|---|---|---|---|---|---|---|---|---|---|---|
+| C4 | 0.52 | 1.52 | 2.20 | 0.04 | 0.75 | 0.71 | 0.72 | 1.44 | 41.73 | **49.6** |
+| C6 | 1.38 | 4.07 | 12.08 | 0.06 | 1.69 | 1.90 | 2.62 | 3.95 | 192.41 | **220.2** |
+| C8 | 3.79 | 12.14 | 36.25 | 0.09 | 4.00 | 4.89 | 6.69 | 5.14 | 516.70 | **589.7** |
+| C12 | 11.11 | 32.48 | 72.17 | 0.08 | 6.16 | 14.56 | 13.28 | 4.46 | 578.20 | **732.5** |
+
+**Read.** From C8 to C12 the total goes as N_AO^0.5, one evaluation's closed-shell part as
+N^1.3 and all before the iterations as N^1.9. The last includes the first order,
+N^1.7 and half of it, which has not stopped growing: that it is made in the
+domains does not make it constant to C12. Fitted over C6 to C12 the total is
+N^1.7, but no one power fits a part that grows as n_R^3.6 (C6 to C8) and then
+stops. Two lengths and one run each make these rough.
+
+| | Strong pairs | PNOs of one | pairs | transform | blocks | an evaluation | the alkane's updates | the alkane's total |
+|---|---|---|---|---|---|---|---|---|
+| C4 | 60 / 82 | 28.3 / 29.0 | 1.52 / 1.61 | 0.71 / 0.69 | 0.72 / 0.92 | 0.22 / 0.34 | 15 | 9.0 |
+| C6 | 114 / 136 | 28.5 / 29.1 | 4.07 / 5.07 | 1.90 / 2.43 | 2.62 / 3.44 | 0.60 / 0.82 | 16 | 25.5 |
+| C8 | 168 / 190 | 28.7 / 29.0 | 12.14 / 10.84 | 4.89 / 5.05 | 6.69 / 5.99 | 1.25 / 1.18 | 16 | 43.2 |
+| C12 | 276 / 298 | 28.7 / 29.0 | 32.48 / 33.42 | 14.56 / 14.87 | 13.28 / 13.25 | 2.13 / 2.23 | 17 | 105.6 |
+
+**Read.** ccsd's part costs what ccsd on the alkane costs: an evaluation 0.6 to 0.7 of
+the alkane's at C4 and C6, which has two more LMOs, and within 6% at C8 and C12; the
+pairs, the transformation and the blocks within 12% from C8. But there are 39 or 40
+evaluations for the alkane's 16 to 18, as c is relaxed, and the active part is on
+top, so the whole is 5.5 times the alkane's run at C4, 14 at C8 and 7 at C12.
+
+### Work
+
+What the active part does in an evaluation of the residual, from its program at the region's
+sizes (`Program::work`), a multiplication and an addition counted as two flops. The
+binary prints this table too; here it was made after the runs, at their
+sizes.
+
+| | n_R | Aux of R | nodes | matrix products | flops | flops a product |
+|---|---|---|---|---|---|---|
+| C4 | 79 | 464 | 2342 | 16634 | 7.00e10 | 4.2e6 |
+| C6 | 119 | 627 | 2378 | 16670 | 4.36e11 | 2.6e7 |
+| C8 | 158 | 627 | 2378 | 16670 | 1.23e12 | 7.4e7 |
+| C12 | 167 | 627 | 2378 | 16670 | 1.51e12 | 9.0e7 |
+
+**Read.** The number of products is the plan's and does not change with the length; what a
+product does grows with n_R. The mean hides how uneven they are: from C6 on, making
+`[vv|vv]` again from B in every evaluation is about half of the flops (3.6e11 of 6.9e11
+multiplications at (10, 2, 150), `notes/execute.md`), and a product that is made in
+slabs of 32 orbitals is counted once. Over the time above it is 100 to 120 Gflop/s
+on the four cores.
+
+### Memory
+
+| | `(i μ̃\|K)` | `(μ̃ ν̃\|K)` | `(i j\|K)` | pair blocks | overlaps | amplitudes | B of R | R's overlaps | active, fixed | active, peak | process, peak |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| C4 | 0.004 | 0.017 | 0.000 | 0.384 | 0.021 | 0.001 | 0.031 | 0.007 | 0.890 | 1.453 | 2.31 |
+| C6 | 0.013 | 0.058 | 0.001 | 1.033 | 0.072 | 0.001 | 0.087 | 0.012 | 0.645 | 1.469 | 3.85 |
+| C8 | 0.029 | 0.138 | 0.002 | 1.770 | 0.146 | 0.002 | 0.147 | 0.016 | 1.291 | 2.784 | 6.87 |
+| C12 | 0.067 | 0.463 | 0.004 | 3.486 | 0.303 | 0.002 | 0.163 | 0.017 | 1.484 | 3.235 | 9.86 |
+
+**Read.** The active part stops with n_R, at 3.2 GB. The pair blocks grow as N^1.7 from C8
+to C12, where they are the largest. "Active, fixed" is partly in "active, peak", and
+`(μ̃ ν̃|K)` and `(i j|K)` are dropped before the iterations. The process's peak is 0.4 GB (C4)
+to 2.6 GB (C12) over the sum of the others; the fixed arrays not in "active, peak" are
+some of that, and the rest was not traced. Nothing longer than C12 was run.
 
 ## Conventions
 
