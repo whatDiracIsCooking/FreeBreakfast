@@ -455,6 +455,9 @@ points: every one is 0 or within 1.6e-15, so no PySCF screening is left in.
   xy, xz, yy, yz, zz (PySCF's `eval_ao(deriv=2)` order).
 - `ks_<name>_rho.npy`: (points, 5), columns `rho_columns`: ρ, ∂ρ/∂x,
   ∂ρ/∂y, ∂ρ/∂z, σ = |∇ρ|², from D at those points.
+- `ks_water_tau.npy`: (points,), τ = ½ Σ_μν D_μν ∇φ_μ · ∇φ_ν there
+  (`eval_rho` with `xctype="MGGA"`), for water alone (its row's `tau_file`
+  and `tau_shape`).
 - `ks_<name>_vxc_<functional>_level<L>.npy`: (nao, nao), V_xc from
   `numint.nr_rks` at D, for `functionals` `lda_vwn` (`lda,vwn`: Slater +
   VWN5, libxc 1 and 7) and `pbe` (`pbe,pbe`, libxc 101 and 130) at

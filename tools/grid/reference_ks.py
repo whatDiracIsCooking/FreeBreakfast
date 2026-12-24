@@ -10,7 +10,9 @@ cc-pVDZ), every value here is in the **tree's AO order and normalisation**:
   (`eval_ao`, `deriv=2`) at `N_POINTS` strided points of the level-1 grid;
 - a density matrix D per molecule, the converged RKS/PBE one, with
   trace(D S);
-- rho, its gradient and sigma = |grad rho|^2 from that D at those points;
+- rho, its gradient and sigma = |grad rho|^2 from that D at those points,
+  and for `TAU_MOLECULES` the kinetic-energy density tau there (`eval_rho`'s,
+  with its 1/2);
 - E_xc and the V_xc matrix (`numint.nr_rks`) at that D for `lda,vwn`
   (Slater + VWN5) and `pbe,pbe` on the SSF grid (`becke_scheme =
   gen_grid.stratmann`, as `reference.py`'s `ssf` golden builds it) at
@@ -94,6 +96,7 @@ XC_LEVELS = [1, 3]
 GRAD_LEVEL = 1
 POINT_LEVEL = 1
 N_POINTS = 200
+TAU_MOLECULES = ["water"]
 SCF_LEVEL = 3
 SCF_CONV_TOL = 1e-12
 
@@ -453,6 +456,13 @@ def write_molecule(out: pathlib.Path, name: str, shells, codes, dm_dir) -> dict:
         "ao": (f"{PREFIX}_{name}_ao.npy", np.ascontiguousarray(ao)),
         "rho": (f"{PREFIX}_{name}_rho.npy", rho_table),
     }
+    tau_row = {}
+    if name in TAU_MOLECULES:
+        # Rows rho, its gradient, tau: no Laplacian.
+        rows = numint.eval_rho(mol, ao[:4] / scale, dm, xctype="MGGA", with_lapl=False)
+        tau = rows[4]
+        files["tau"] = (f"{PREFIX}_{name}_tau.npy", tau)
+        tau_row = {"tau_file": files["tau"][0], "tau_shape": list(tau.shape)}
 
     energies = []
     for fname, code in codes.items():
@@ -549,6 +559,7 @@ def write_molecule(out: pathlib.Path, name: str, shells, codes, dm_dir) -> dict:
         "ao_closed_form_worst": ao_worst,
         "rho_file": files["rho"][0],
         "rho_shape": list(rho_table.shape),
+        **tau_row,
         "energies": energies,
         "gradients": gradients,
     }

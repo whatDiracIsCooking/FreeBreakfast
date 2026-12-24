@@ -186,6 +186,10 @@
     200,
     5
    ],
+   "tau_file": "ks_water_tau.npy",
+   "tau_shape": [
+    200
+   ],
    "energies": [
     {
      "functional": "lda_vwn",
