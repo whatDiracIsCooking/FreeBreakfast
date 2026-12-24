@@ -18,9 +18,10 @@
 //!   [`AVERAGED_ROOT`] equals `k3` to [`PATH`] of its largest element.
 //!
 //! The gate runs β = 10 at [`AVERAGED_ROOT`] alone, k = 2 and k = 0 over
-//! coordinates 2 and 4, the carbon's z and the oxygen's y, and checks the
-//! `2³` entries over them. Both roots' whole tensors at β = 3 and 10 are slow, the nightly's
-//! (`docs/testing.md`, "Slow cases").
+//! coordinate 2, the carbon's z, and checks its one entry (2, 2, 2).
+//! Coordinates 2 and 4, the carbon's z and the oxygen's y, and the `2³`
+//! entries over them, and both roots' whole tensors at β = 3 and 10 are
+//! slow, the nightly's (`docs/testing.md`, "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,
@@ -140,7 +141,17 @@ fn the_roots_thirds_match_the_harness(beta: f64, (coordinates, which): (&[usize]
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+fn the_second_roots_third_matches_the_harness_at_beta_10_at_one_coordinate() {
+    the_roots_thirds_match_the_harness(10.0, (&[2], Thirds::One));
+}
+
+/// Slow ("Slow cases"): the gate runs β = 10 at one coordinate.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
 fn the_second_roots_third_matches_the_harness_at_beta_10_over_two_coordinates() {
+    if fast_tests() {
+        return;
+    }
     the_roots_thirds_match_the_harness(10.0, (&[2, 4], Thirds::One));
 }
 

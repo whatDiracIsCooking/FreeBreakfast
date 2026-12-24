@@ -18,9 +18,10 @@
 //!   by `k2_averaged`, `k1` and `k0` at z = 0 in the same run to [`PATH`]
 //!   of their largest element.
 //!
-//! The gate runs β = 10 over coordinates 2 and 4, the carbon's z and the
-//! oxygen's y, and checks the `2³` entries over them. The whole tensor at
-//! β = 10 is slow, the nightly's (`docs/testing.md`, "Slow cases").
+//! The gate runs β = 10 over coordinate 2, the carbon's z, and checks its
+//! one entry (2, 2, 2). Coordinates 2 and 4, the carbon's z and the
+//! oxygen's y, and the `2³` entries over them, and the whole tensor at
+//! β = 10 are slow, the nightly's (`docs/testing.md`, "Slow cases").
 
 #![allow(
     clippy::disallowed_macros,
@@ -138,7 +139,17 @@ fn e_rho_matches_the_harness(beta: f64, coordinates: &[usize]) {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+fn e_rho_matches_the_harness_at_beta_10_at_one_coordinate() {
+    e_rho_matches_the_harness(10.0, &[2]);
+}
+
+/// Slow ("Slow cases"): the gate runs β = 10 at one coordinate.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
 fn e_rho_matches_the_harness_at_beta_10_over_two_coordinates() {
+    if fast_tests() {
+        return;
+    }
     e_rho_matches_the_harness(10.0, &[2, 4]);
 }
 
