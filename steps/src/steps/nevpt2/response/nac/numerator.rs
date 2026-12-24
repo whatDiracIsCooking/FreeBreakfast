@@ -13,7 +13,7 @@ use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::BAt;
+use fb_mcscf::nevpt2::adjoint::BRead;
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::nevpt2::nac::pair;
@@ -64,7 +64,7 @@ pub(in crate::steps::nevpt2) fn numerator<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
         (Part<'_, f64>, Part<'_, f64>),
         (
             Part<'_, f64>,
-            impl Into<BAt<'r, 'b, PinnedScratch<'a, f64>>>,
+            impl Into<BRead<'r, 'b, PinnedScratch<'a, f64>>>,
         ),
         (
             (&DeviceStringSet, &DeviceStringSet),
@@ -137,7 +137,7 @@ pub(super) fn seeded<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
         (Part<'_, f64>, Part<'_, f64>),
         (
             Part<'_, f64>,
-            impl Into<BAt<'r, 'b, PinnedScratch<'a, f64>>>,
+            impl Into<BRead<'r, 'b, PinnedScratch<'a, f64>>>,
         ),
         (
             (&DeviceStringSet, &DeviceStringSet),

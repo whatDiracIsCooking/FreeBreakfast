@@ -12,7 +12,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriManager, GradientInto};
 use fb_mcscf::gradient::MoAdjoint;
-use fb_mcscf::nevpt2::adjoint::BAt;
+use fb_mcscf::nevpt2::adjoint::BRead;
 use fb_mcscf::orbital_pairs::Pairs;
 
 use super::files::Nevpt2EigenvectorResponseOutput;
@@ -279,8 +279,8 @@ pub(super) fn couplings(
             // The QD point's spectrum once: every pair's h_PQ is in its R's
             // sign.
             let b_at = match uniform {
-                true => BAt::Owned(&mut b_end),
-                false => BAt::from(integrals.1),
+                true => BRead::from(&mut b_end),
+                false => BRead::from(integrals.1),
             };
             let (_, eigenvalues, eigenvectors) = spectrum(
                 &mut lagrange,
@@ -304,8 +304,8 @@ pub(super) fn couplings(
                     ..
                 } = {
                     let b_at = match uniform {
-                        true => BAt::Owned(&mut b_end),
-                        false => BAt::from(integrals.1),
+                        true => BRead::from(&mut b_end),
+                        false => BRead::from(integrals.1),
                     };
                     let lambda_at = match uniform {
                         true => LambdaEnd::Host(&mut lambda[..]),

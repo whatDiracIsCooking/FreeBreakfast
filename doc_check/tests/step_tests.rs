@@ -218,6 +218,12 @@ const STAYS: &[(&str, &str)] = &[
          no method crate's; water and decapentaene slow cases",
     ),
     (
+        "qd_nevpt2_b_mo_resident_device",
+        "its subject is `nevpt2_response`'s own B in the MO basis, its two claims on gpu0 and \
+         the pieces it fills and hands the readers (`fb_steps`' response), no method crate's; \
+         decapentaene's carried step a slow case beside the water",
+    ),
+    (
         "qd_nevpt2_lambda_resident_device",
         "its subject is `nevpt2_response`'s own Λ, a buffer a seed resident on gpu0 under its \
          two claims, its write and load (`fb_steps`' response), no method crate's; \

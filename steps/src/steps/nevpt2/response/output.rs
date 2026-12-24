@@ -13,6 +13,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Budget;
 use fb_mcscf::orbital_pairs::Pairs;
 
+use super::b_mo;
 use super::coupling::Coupling;
 use super::dynamic::kept::Kept;
 use super::lambda::{self, Lambda};
@@ -54,6 +55,12 @@ pub struct Nevpt2ResponseOutput {
     /// Λ's two claims on gpu0 ([`lambda::claim`]) until [`lambda::place`]
     /// carves them into the seeds.
     pub(super) claims: Option<[Claim; 2]>,
+    /// B in the MO basis's two claims on gpu0 ([`b_mo::claim`]) until
+    /// [`b_mo::take`] makes them [`Self::b_mo`].
+    pub(super) b_claims: Option<[Claim; 2]>,
+    /// B in the MO basis's pieces on gpu0, the corners store and B whole,
+    /// each none where nothing was granted; `compute` fills them.
+    pub(super) b_mo: [Option<DeviceBuf<f64>>; 2],
     /// Each class's energy, [`Class::ALL`]'s order.
     pub(super) classes: HeapBuf<f64>,
     /// PC's dropped counts, 0 under SC.
@@ -96,6 +103,7 @@ pub(super) fn budget(
         space.n_act,
     );
     let count = Pairs::new(n, nc, a)?.count();
+    let f = functional(shared, space);
     let dim = sets.0.count() * sets.1.count();
     let (r, qd) = super::qd::budget(shared, budget)?;
     let states = qd.as_ref().map_or(1, |q| q.states.len());
@@ -106,7 +114,7 @@ pub(super) fn budget(
     Ok(Nevpt2ResponseOutput {
         contraction,
         perturbers: shared.options::<Nevpt2Step>().perturbers,
-        frozen: functional(shared, space).frozen,
+        frozen: f.frozen,
         z_o: budget.device(GPU0, state * count),
         z_c: budget.device(GPU0, state * r * dim),
         zc: budget.heap(state * n * n),
@@ -114,6 +122,8 @@ pub(super) fn budget(
         lambda: (0..state).map(|_| Lambda::budget(budget, (q, n))).collect(),
         x: budget.heap(state * n * n),
         claims: Some(lambda::claim(shared, budget, (seeds, nc, (q, n)))),
+        b_claims: Some(b_mo::claim(budget, &f, lambda::on_host(shared, seeds))),
+        b_mo: [None, None],
         classes: budget.heap(8 * states),
         dropped: budget.heap(8 * states),
         report: (0..states).map(|_| Report::default()).collect(),

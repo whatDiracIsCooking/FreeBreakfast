@@ -12,7 +12,7 @@ use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, Part};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::{BAt, BMo};
+use fb_mcscf::nevpt2::adjoint::{BMo, BRead};
 use fb_mcscf::nevpt2::integrals::{Counts, LambdaRows};
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::nevpt2::nac::pair;
@@ -91,7 +91,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
         Part<'_, f64>,
         Part<'_, f64>,
         Part<'_, f64>,
-        BAt<'_, '_, PinnedScratch<'a, f64>>,
+        BRead<'_, '_, PinnedScratch<'a, f64>>,
     ),
     roots: (
         (&DeviceStringSet, &DeviceStringSet),
@@ -169,7 +169,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
     }
     let lambda = match lambda {
         Ok(lambda) => {
-            let BAt::Owned(b) = b else {
+            let BRead::Owned(b) = b else {
                 return Err(Error::config(
                     "nevpt2_response: the streamed Lagrangian takes B's host end",
                 ));
@@ -194,7 +194,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
         }
         Err(lambda) => lambda,
     };
-    let BAt::Lent(b_mo) = b else {
+    let BRead::Lent(b_mo) = b else {
         return Err(Error::config(
             "nevpt2_response: the resident Lagrangian takes B lent",
         ));
@@ -259,7 +259,7 @@ pub(super) fn backwards<'a>(
     lagrange: &mut Tenants<'a>,
     held: &mut Held<'_>,
     (integrals, roots, weights): (
-        (Part<'_, f64>, BAt<'_, '_, PinnedScratch<'a, f64>>),
+        (Part<'_, f64>, BRead<'_, '_, PinnedScratch<'a, f64>>),
         (
             (&DeviceStringSet, &DeviceStringSet),
             (Part<'_, f64>, Parity),
@@ -286,7 +286,7 @@ pub(super) fn backwards<'a>(
             "nevpt2_response: both seeds' backwards without the coupling's part",
         ));
     };
-    let (h_mo, BAt::Owned(b)) = integrals else {
+    let (h_mo, BRead::Owned(b)) = integrals else {
         return Err(Error::config(
             "nevpt2_response: both seeds' backwards takes B on its host end",
         ));

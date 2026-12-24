@@ -6,6 +6,7 @@
 //! response half. This module is private, so rustdoc publishes no page
 //! for this header; the spec is on [`Nevpt2ResponseStep`]'s page.
 
+pub(crate) mod b_mo;
 mod coupling;
 pub(in crate::steps::nevpt2) mod dynamic;
 mod edge;
@@ -68,8 +69,8 @@ use walks::walk_back as walk;
 ///    the Z-vector's;
 /// 2. h over every orbital, Cᵀ h C by two gemms, and B over every
 ///    orbital pair, `[p][q][Q]`, by one `EriManager::transform` of C by C,
-///    on its host end alone; these two are `prelude::prelude`, which
-///    another step runs over its own lease;
+///    on its host end, its granted pieces copied up from it (`b_mo`); these
+///    two are `prelude::prelude`, which another step runs over its own lease;
 /// 3. [`fb_mcscf::nevpt2::lagrangian::Tenants::lagrangian_rows`] over the
 ///    `[nevpt2] contraction`'s class walk backwards (SC's
 ///    [`fb_mcscf::nevpt2::sc_adjoint::class_energies_adjoint`], PC's
@@ -132,8 +133,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
 
     /// On the heap z^c, h̄, X, the class energies and the diagnostics (of a
     /// QD state with dynamic weights the roots' solves and weight terms
-    /// among them); Λ a seed, its leading rows on gpu0 under two claims
-    /// (the `lambda` module's); on gpu0 Z and z. Its scratch on gpu0 (the
+    /// among them); Λ a seed's leading rows and B's pieces on gpu0 under
+    /// claims (`lambda`'s, `b_mo`'s); on gpu0 Z and z. Its scratch on gpu0 (the
     /// `tenants` module's layout), the files' staging, the manager's lock and every GPU's.
     ///
     /// # Errors
@@ -183,6 +184,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let (shared, _lowerings) = (view.shared(), Lowerings::scope());
         let dims = &shared.dims;
         lambda::place(out);
+        let mut b_pieces = b_mo::take(out); // beside the `Output` the solves write
         let (space, sets) = space(shared)?;
         let pc = out.contraction == Contraction::Pc;
         let mut t = layout(shared, &space, &sets, pc, |k| held.gpu(GPU0).syevd_lwork(k))?;
@@ -222,8 +224,9 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     active_space,
                     ..
                 } = point;
-                // B on its host end alone (`layout`'s), handed to every walk's fetches by value.
-                let (h_mo, mut b) = (integrals.0, Some(h_b));
+                // B on its host end (`layout`'s), its pieces filled from it, to every reader.
+                let (h_mo, mut end) = (integrals.0, Some(h_b));
+                let mut b = b_mo::fill(held, &f, &mut end, &mut b_pieces)?;
                 let solve = scope!(info, "lagrangian");
                 let mut lagrange = t.lagrangian.carve_lent(scratch, active_space);
                 let mut info = scratch.device(GPU0, t.walk_info);
@@ -254,7 +257,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     let spectrum = qd::spectrum(
                         &mut lagrange,
                         held,
-                        ((h_mo, &mut b), roots, (weights, energies)),
+                        ((h_mo, b.reborrow()), roots, (weights, energies)),
                         (floor, &counts, uniform.then_some(&f)),
                         (&mut host_info, &mut info, &mut perturbers[..]),
                     )?;
@@ -281,7 +284,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             &mut lagrange,
                             (manager, (&dims.eri, &shared.basis)),
                             held,
-                            ((c, h), (h_mo, &mut b), roots, (weights, energies)),
+                            ((c, h), (h_mo, b.reborrow()), roots, (weights, energies)),
                             (floor, walked_as, ((at, k, pq), mult_ediff), &mut dynamic),
                             &spectrum,
                             (edge.as_mut(), sigma),
@@ -303,7 +306,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                             (&mut lagrange, (spans, scratch)),
                             (manager, (&dims.eri, &shared.basis)),
                             held,
-                            ((c, h), (h_mo, &mut b), roots, (weights, energies)),
+                            ((c, h), (h_mo, b.reborrow()), roots, (weights, energies)),
                             ((nc, a), (e_core, into)),
                             (floor, &f, mult_ediff, &mut dynamic),
                             (&spectrum, solves_state, walked.take()),
@@ -320,14 +323,14 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     }
                     // B's host end, read for the last time, stages the roots' solves.
                     if let (Some((roots, _)), Some(kept)) = (&dynamic, out.kept.as_mut()) {
-                        b = Some(roots.keep(held, b.take().expect("B is home"), kept)?);
+                        *b.end = Some(roots.keep(held, b.end.take().expect("B is home"), kept)?);
                     }
                 } else {
                     let got = lagrange.lagrangian_rows(
                         manager,
                         (&dims.eri, &shared.basis),
                         held,
-                        (c, h, h_mo, &mut b),
+                        (c, h, h_mo, b.reborrow()),
                         (roots.0, (part(&vectors, 0, dim), roots.1.1)),
                         |gpu,
                          built: &Built<'_>,
@@ -351,15 +354,14 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                     files::set(out, &got, energies[0], dropped);
                 }
                 out.rho = relaxed.rho();
-                let (coupling, h_b) = (out.coupling.is_some(), b.take().expect("B is home"));
+                let (coupling, h_b) = (out.coupling.is_some(), b.end.take().expect("B is home"));
                 keep((out, last), coupling, held, [&h_bar, &x], (h_zo, h_zc, h_b))?;
                 drop(solve);
+                out.b_mo = std::mem::take(&mut b_pieces);
                 Ok(())
             },
         )?;
-        for line in report(out) {
-            log::info!("{line}");
-        }
+        report(out).iter().for_each(|line| log::info!("{line}"));
         Ok(())
     }
 
@@ -385,15 +387,12 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     }
 }
 
-/// `nevpt2_response.json`, the multipliers and the extra adjoint (the
-/// `files` module's).
+/// `nevpt2_response.json`, the multipliers and the extra adjoint (`files`').
 impl Entry for Nevpt2ResponseStep {
     type Options = Nevpt2ResponseTable;
-
     fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutput>> {
         files(config, dims)
     }
-
     fn lines(out: &Nevpt2ResponseOutput, _: &Shared) -> Vec<String> {
         report(out)
     }

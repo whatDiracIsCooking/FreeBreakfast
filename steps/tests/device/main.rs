@@ -104,6 +104,7 @@ mod open_localization_device;
 mod orbital_signs_device;
 mod orthogonalizer_metric_files_device;
 mod population_device;
+mod qd_nevpt2_b_mo_resident_device;
 mod qd_nevpt2_carried_start_device;
 mod qd_nevpt2_coupled_device;
 mod qd_nevpt2_coupling_pairs_device;

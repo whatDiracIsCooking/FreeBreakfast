@@ -554,7 +554,8 @@ unset) claims a gpu's remainder in `mem_budget` at a `Rank`: a list of
 units, each its bytes (`Budget::claim`). `Rank` declares the order, so
 no claimant picks a number: `EriRows` (B's rows), `LambdaCore` (Λ's
 leading orbital rows through the core, frozen and correlated, at every
-seed), `LambdaRest` (Λ's other rows). A claim
+seed), `BMoCorners` (B in the MO basis's B_cv rows, then B_vc's),
+`BMoWhole` (B in the MO basis whole), `LambdaRest` (Λ's other rows). A claim
 charges nothing, so it is outside the sum and the plan is accepted or
 refused without it. In step 2, with every other charge of the gpu
 counted (the `Output`s, the packed scratch, the handle workspace),
@@ -657,13 +658,16 @@ single GPU.
   B_vc on the host, streamed through two slots, and B_aa, B_ca and B_va
   whole on gpu0, `n_aux n_act` times an orbital count; its O(N⁴) slabs a
   batch at a time, never required whole ([`nevpt2.md`](nevpt2.md), "Where
-  it runs and what it holds"). Its gradient holds B on the host and Λ a
-  buffer a seed, its leading orbital rows resident on gpu0 under two
-  ranked claims, `LambdaCore` (the core rows, which the walk's bars on
-  B_cv and B_vc are added onto there) then `LambdaRest` (the rest, which
-  the orbital source reads), and none in a Hessian's or a cubic's plan;
-  the bars on rows past the grant go down onto Λ's host rows a run at a
-  time, and what works on them is batched under a cap
+  it runs and what it holds"). Its gradient holds B in the MO basis on
+  the host and Λ a buffer a seed, with four ranked claims on gpu0 in the
+  round's order: `LambdaCore` (Λ's core rows, which the walk's bars on
+  B_cv and B_vc are added onto there), `BMoCorners` (B_cv's rows then
+  B_vc's, which the walks fetch), `BMoWhole` (B whole, which z^c's
+  batches read) and `LambdaRest` (Λ's other rows, which the orbital
+  source reads), and none in a Hessian's or a cubic's plan. B's rows are
+  resident rows, never required whole: a run outside the grant takes the
+  host route, and the bars on rows past Λ's grant go down onto Λ's host
+  rows a run at a time, and what works on them is batched under a cap
   ([`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds").
 - **Width stops mattering early.** In the prototype's single-GPU build
   (`experimental/rust/df_batched`, removed after `b0935805`) the time is flat past about 20

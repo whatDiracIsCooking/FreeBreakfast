@@ -17,8 +17,8 @@ scratch (packed)          11.25 MiB    10.55 MiB            -
   plain sum               16.00 MiB    12.37 MiB            -
   lower bound             11.25 MiB    10.55 MiB            -
 blas workspace           128.00 MiB            -            -
-remainder                  3.15 MiB            -            -
-total                    151.43 MiB    12.81 MiB     5.04 MiB
+remainder                  5.70 MiB            -            -
+total                    153.97 MiB    12.81 MiB     5.04 MiB
 cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
@@ -45,6 +45,8 @@ scratch pinned 0: packed 10.55 MiB, plain sum 12.37 MiB, lower bound 10.55 MiB (
   scf                     23.50 KiB at offset 0 B
 remainder device 0: EriRows, eri takes 186 of 186 units of 6232 bytes, 1.11 MiB
 remainder device 0: LambdaCore, nevpt2_response takes 6 of 6 units of 56544 bytes, 331.31 KiB
+remainder device 0: BMoCorners, nevpt2_response takes 35 of 35 units, 505.69 KiB
+remainder device 0: BMoWhole, nevpt2_response takes 1 of 1 units of 2148672 bytes, 2.05 MiB
 remainder device 0: LambdaRest, nevpt2_response takes 32 of 32 units of 56544 bytes, 1.73 MiB
 heap of eri: 0 bytes, 0 B, held of a slab of 1159152, its first 186 rows on a device
 heap of nevpt2_response: 0 bytes, 0 B, held of a slab of 2148672, its first 38 rows on a device

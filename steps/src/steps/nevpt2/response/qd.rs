@@ -19,7 +19,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::{device::Part, flow::Held, scope};
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::nevpt2::adjoint::{BAt, Functional};
+use fb_mcscf::nevpt2::adjoint::{BRead, Functional};
 use fb_mcscf::nevpt2::integrals::Counts;
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants, state};
 use fb_mcscf::nevpt2::qd::heff;
@@ -75,7 +75,7 @@ pub(super) fn solve<'a: 'r, 'r>(
         (Part<'_, f64>, Part<'_, f64>),
         (
             Part<'_, f64>,
-            impl Into<BAt<'r, 'r, PinnedScratch<'a, f64>>>,
+            impl Into<BRead<'r, 'r, PinnedScratch<'a, f64>>>,
         ),
         (
             (&DeviceStringSet, &DeviceStringSet),
@@ -105,7 +105,7 @@ pub(super) fn solve<'a: 'r, 'r>(
         &mut [f64],
     ),
 ) -> Result<Option<QdAdjoint<()>>> {
-    let mut b: BAt<'_, '_, _> = b.into();
+    let mut b: BRead<'_, '_, _> = b.into();
     // In a Hessian's run the divisions are refused here, before the
     // Lagrangian or any CP solve: the first point H_eff exists.
     let at_k = (energies, &eigenvalues[..], k);
@@ -209,7 +209,7 @@ pub(in crate::steps::nevpt2) fn spectrum<'a: 'r, 'r, 'b>(
     (integrals, (strings, (vectors, parity)), (weights, energies)): (
         (
             Part<'_, f64>,
-            impl Into<BAt<'r, 'b, PinnedScratch<'a, f64>>>,
+            impl Into<BRead<'r, 'b, PinnedScratch<'a, f64>>>,
         ),
         (
             (&DeviceStringSet, &DeviceStringSet),
