@@ -22,6 +22,14 @@
 //! it stands for, so the energy is stationary at the converged orbitals
 //! whatever the grid's error.
 //!
+//! **A range-separated hybrid** ([`crate::xc::Functional::long_range`],
+//! `(ω, β)`) adds `−(β/4) tr(D K_lr)` to E and `−(β/2) K_lr` to F, `K_lr` the
+//! exchange of `erf(ω r)/r` ([`fb_host_scf::rhf::Options::long_range`]), and
+//! its derivative to the gradient. [`rks`](crate::ks_scf::rks) and [`gradient`](crate::ks_scf::gradient) take one;
+//! [`polarizability`](crate::ks_scf::polarizability) and
+//! [`hessian`](crate::ks_scf::hessian) panic with its name, as every
+//! caller of a second partial does ([`crate::xc::Functional::eval2`]).
+//!
 //! **The grid** is built once, under [`crate::becke::Scheme::Ssf`], and
 //! held for the whole SCF: it depends on the nuclei alone. The AOs are evaluated chunk
 //! by chunk at every build, not kept.
@@ -138,8 +146,10 @@ pub struct Gradient {
 /// `molecule`, `basis` by name, as [`rhf`] takes them), with `functional`
 /// on the [`Scheme::Ssf`] grid of `level`.
 ///
-/// `options` is [`rhf`]'s, but for its exchange fraction, which is
-/// `functional`'s [`exact_exchange`](Functional::exact_exchange): whatever `options.exchange` holds is not read.
+/// `options` is [`rhf`]'s, but for its exchange, which is `functional`'s
+/// [`exact_exchange`](Functional::exact_exchange) and
+/// [`long_range`](Functional::long_range): whatever `options.exchange` and
+/// `options.long_range` hold is not read.
 ///
 /// # Errors
 ///
@@ -161,6 +171,7 @@ pub fn rks(
     let core = core_hamiltonian(basis, molecule);
     let options = Options {
         exchange: functional.exact_exchange(),
+        long_range: functional.long_range(),
         ..*options
     };
     // The last build's E_xc and N, or the first error: a hook returns no
@@ -218,6 +229,10 @@ pub fn gradient(rks: &Rks) -> Result<Gradient> {
 /// ∂μ_k/∂E_l`, atomic units (module doc). Its error is first order in the
 /// SCF's and in the response's residual, `options.tolerance`.
 ///
+/// # Panics
+///
+/// For a range-separated hybrid ([`Functional::eval2`]).
+///
 /// # Errors
 ///
 /// [`fb_host_scf::cphf::polarizability`]'s: the SCF is not a minimum, or
@@ -268,6 +283,10 @@ pub struct Hessian {
 /// The nuclear Hessian of `rks`'s energy, every response of the grid and of
 /// the fitting set in it unless `options` holds the grid (module doc). Its
 /// error is first order in the SCF's and in the response's residual.
+///
+/// # Panics
+///
+/// For a range-separated hybrid ([`Functional::eval2`]).
 ///
 /// # Errors
 ///

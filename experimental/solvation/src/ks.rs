@@ -92,8 +92,8 @@ pub fn term(
 
 /// The closed-shell DF-RKS of `molecule` in the cavity `pcm`, built over the
 /// same `basis`: `fb_grid::ks_scf::rks`, its arguments and its SSF grid of
-/// `level`, with the solvent's term in F. `options.exchange` is not read: the
-/// fraction is `functional`'s.
+/// `level`, with the solvent's term in F. `options.exchange` and `options.long_range`
+/// are not read: the exchange is `functional`'s.
 ///
 /// # Errors
 ///
@@ -117,6 +117,7 @@ pub fn solvated_rks(
     let core = core_hamiltonian(basis, molecule);
     let options = Options {
         exchange: functional.exact_exchange(),
+        long_range: functional.long_range(),
         ..*options
     };
     // The last build's E_xc and N, or the first error, which a hook cannot
