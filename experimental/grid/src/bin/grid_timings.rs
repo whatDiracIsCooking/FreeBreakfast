@@ -8,8 +8,7 @@
 //! nz` atoms on a simple cubic lattice of spacing 2.8 bohr (a C–O bond is
 //! 2.7), each displaced by up to 0.3 bohr per Cartesian component, its
 //! element drawn from H, C and O with weights 2 : 1 : 1, both from a
-//! SplitMix64 stream seeded 5291 (written out here: `rand` is a
-//! dev-dependency, which a binary does not get). The directions `a` and
+//! SplitMix64 stream seeded 5291 (`lattice`). The directions `a` and
 //! `b` are unit 3N-vectors from the same stream. The sizes are [`CASES`]:
 //! 24, 48, 96 and 144 atoms at level 1, and 96 at level 3, every grid
 //! partitioned by [`Scheme::Ssf`], exact and unscreened.
@@ -63,14 +62,11 @@
 //! limit in seconds, and the part to run (default all): the weights' and
 //! model functional's tables, or the real functional's.
 
-use std::process::ExitCode;
-use std::time::Instant;
+mod lattice;
 
-use fb_basis::BasisSet;
-use fb_basis::molecule::Molecule;
-use fb_basis::molecule::atom::{Atom, Element};
+use std::process::ExitCode;
+
 use fb_core::error_handling::Result;
-use fb_core::types::Double3;
 use fb_grid::ao::{Ao, components};
 use fb_grid::becke::Scheme;
 use fb_grid::becke_d1::{Riding, weight_d1_local};
@@ -83,8 +79,8 @@ use fb_grid::molecule::MolecularGrid;
 use fb_grid::neighbours::Neighbours;
 use fb_grid::response::{cubic_times, gradient, hessian_times, weight_term};
 use fb_grid::xc::Functional;
+use lattice::{Stream, cc_pvdz, lattice, on, timed};
 
-const SPACING: f64 = 2.8;
 /// The molecules: the lattice's shape and the level.
 const CASES: [([usize; 3], usize); 5] = [
     ([4, 3, 2], 1),
@@ -123,27 +119,6 @@ const KS_CALLS: [&str; 2] = [
     "xc gradient, `ks_gradient::gradient`",
 ];
 
-/// SplitMix64: uniform draws in `[lo, hi)`.
-struct Stream(u64);
-
-impl Stream {
-    fn uniform(&mut self, lo: f64, hi: f64) -> f64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut x = self.0;
-        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        x ^= x >> 31;
-        lo + (hi - lo) * (x >> 11) as f64 / (1u64 << 53) as f64
-    }
-
-    /// A unit `n`-vector.
-    fn direction(&mut self, n: usize) -> Vec<f64> {
-        let v: Vec<f64> = (0..n).map(|_| self.uniform(-1.0, 1.0)).collect();
-        let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-        v.into_iter().map(|x| x / norm).collect()
-    }
-}
-
 /// A generated molecule (module doc), its grid and the grid's riding
 /// points.
 struct Case {
@@ -158,18 +133,9 @@ struct Case {
 impl Case {
     /// The molecule of `shape` and its grid at `level`, and the grid's
     /// build time on 1 thread and on `threads`.
-    fn new([nx, ny, nz]: [usize; 3], level: usize, threads: usize) -> Result<(Self, [f64; 2])> {
+    fn new(shape: [usize; 3], level: usize, threads: usize) -> Result<(Self, [f64; 2])> {
         let mut rng = Stream(5291);
-        let (mut z, mut nuclei) = (Vec::new(), Vec::new());
-        for i in 0..nx {
-            for j in 0..ny {
-                for k in 0..nz {
-                    let site = [i, j, k].map(|n| n as f64 * SPACING);
-                    nuclei.push(site.map(|x| x + rng.uniform(-0.3, 0.3)));
-                    z.push([1, 1, 6, 8][(rng.uniform(0.0, 4.0) as usize).min(3)]);
-                }
-            }
-        }
+        let (z, nuclei) = lattice(shape, &mut rng);
         let build = |n| {
             on(n, || {
                 timed(|| MolecularGrid::new(&z, &nuclei, level, Scheme::Ssf))
@@ -240,22 +206,6 @@ impl Case {
         t.1?;
         Ok((t.0, None))
     }
-}
-
-/// `f`'s wall time in seconds, and its value.
-fn timed<T>(f: impl FnOnce() -> T) -> (f64, T) {
-    let start = Instant::now();
-    let value = f();
-    (start.elapsed().as_secs_f64(), value)
-}
-
-/// `f` on a rayon pool of `threads`.
-fn on<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> T {
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .expect("a rayon pool")
-        .install(f)
 }
 
 /// One call's times under the strided rule (module doc, "One call
@@ -376,22 +326,6 @@ fn power(x: &[f64], y: &[f64]) -> f64 {
     let sxy: f64 = lx.iter().zip(&ly).map(|(x, y)| (x - mx) * (y - my)).sum();
     let sxx: f64 = lx.iter().map(|x| (x - mx).powi(2)).sum();
     sxy / sxx
-}
-
-/// The tree's cc-pVDZ placed on `nuclei`, primitive-normalised as the
-/// tree places it.
-fn cc_pvdz(z: &[u32], nuclei: &[[f64; 3]]) -> Result<BasisSet> {
-    let atoms = z
-        .iter()
-        .zip(nuclei)
-        .map(|(&charge, &[x, y, z])| Atom {
-            position: Double3 { x, y, z },
-            element: Element::from_z(charge as u8).expect("H, C or O"),
-        })
-        .collect();
-    fb_io::basis::resolve_basis("cc-pVDZ")?
-        .primitive_normalized()
-        .place(&Molecule::new(atoms, 0, 1))
 }
 
 /// A seeded `D = C Cᵀ` (module doc, "A real functional"), `nao × nao`.
