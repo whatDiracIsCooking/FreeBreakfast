@@ -36,9 +36,24 @@ type Phase = (&'static str, Count, &'static [&'static str]);
 /// The amplitudes' fit's stages, its weight's product before its solves.
 const FIT: &[&str] = &["upload", "product", "trsm", "download", "weight"];
 
-/// `first-order B_ia`'s stages: `EriManager::transform_derivative`'s, then
-/// `EriManager::transform`'s.
-const FIRST_ORDER_B: &[&str] = &["fit", "metric", "X", "W", "solve", "carry", "transform"];
+/// `EriManager::lambda`'s stages on water, whose host slab goes up whole:
+/// the tables' wait, then the slab's staging.
+const LAMBDA: &[&str] = &["waits", "Λ's slab staged, a host loop"];
+
+/// `first-order B_ia`'s stages: `EriManager::transform_derivative`'s,
+/// `EriManager::transform`'s, then [`LAMBDA`], as the field's first-order
+/// amplitudes' are `transform`'s then it.
+const FIRST_ORDER_B: &[&str] = &[
+    "fit",
+    "metric",
+    "X",
+    "W",
+    "solve",
+    "carry",
+    "transform",
+    "waits",
+    "Λ's slab staged, a host loop",
+];
 
 /// Each step's top-level scopes, in order.
 const STEPS: [(&str, &[Phase]); 4] = [
@@ -60,14 +75,14 @@ const STEPS: [(&str, &[Phase]); 4] = [
             ("first-order B_ia", Count::Batch, FIRST_ORDER_B),
             ("response phase", Count::Batch, &[]),
             ("metric response", Count::Coordinate, &[]),
-            ("first-order Y", Count::Coordinate, &[]),
+            ("first-order Y", Count::Coordinate, LAMBDA),
             ("fit", Count::Coordinate, FIT),
             ("metric", Count::Coordinate, &[]),
             ("pass two", Count::Batch, &["rows", "gamma", "launches"]),
             (
                 "the field's first-order amplitudes",
                 Count::Times(1),
-                &["transform"],
+                &["transform", "waits", "Λ's slab staged, a host loop"],
             ),
         ],
     ),

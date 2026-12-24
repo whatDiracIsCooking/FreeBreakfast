@@ -270,8 +270,8 @@ pub(super) fn check_lambda(config: &Config, dims: &Dims) -> Result<()> {
     let files = every(config, dims).into_iter().map(|f| input.join(f.name));
     match (files.filter(|f| LAMBDA.iter().any(|l| f.ends_with(l)))).find(|f| !f.is_file()) {
         Some(missing) => Err(Error::config(format!(
-            "[{name}] load = true needs '{}', which a run with [{name}] write_lambda = false \
-             does not write",
+            "[{name}] load = true needs '{}', which is missing: a run with [{name}] \
+             write_lambda = false does not write it",
             missing.display()
         ))),
         None => Ok(()),
