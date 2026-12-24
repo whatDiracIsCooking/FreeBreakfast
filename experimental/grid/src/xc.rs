@@ -451,7 +451,7 @@ impl Functional {
     ///
     /// # Panics
     ///
-    /// For a GGA, whose third partials are not written.
+    /// For B88, LYP and B3LYP, whose third partials are not written.
     pub fn eval3(self, rho: f64, sigma: f64) -> (Xc, Xc2, Xc3) {
         match self {
             Functional::Slater => lda::slater_d3(rho),
@@ -461,12 +461,13 @@ impl Functional {
                 weighted_d3([(1.0, lda::slater_d3(rho)), (1.0, lda::vwn5_d3(rho))])
             }
             Functional::VwnRpa => lda::vwn_rpa_d3(rho),
-            Functional::PbeX
-            | Functional::PbeC
-            | Functional::Pbe
-            | Functional::B88
-            | Functional::Lyp
-            | Functional::B3lyp => {
+            Functional::PbeX => pbe::exchange_d3(rho, sigma),
+            Functional::PbeC => pbe::correlation_d3(rho, sigma),
+            Functional::Pbe => weighted_d3([
+                (1.0, pbe::exchange_d3(rho, sigma)),
+                (1.0, pbe::correlation_d3(rho, sigma)),
+            ]),
+            Functional::B88 | Functional::Lyp | Functional::B3lyp => {
                 panic!("{self:?} has no third partials at rho {rho}, sigma {sigma}")
             }
         }

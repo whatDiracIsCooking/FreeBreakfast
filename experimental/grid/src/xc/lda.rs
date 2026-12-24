@@ -510,6 +510,13 @@ pub(crate) fn pw92_log_partials(rho: f64, pw_a: f64) -> (f64, f64, f64) {
     (eps, deps, d2eps)
 }
 
+/// [`pw92_log_partials`]' three with `(ρ∂/∂ρ)³ ε_c`.
+pub(crate) fn pw92_log_partials_d3(rho: f64, pw_a: f64) -> [f64; 4] {
+    let (rs, fit) = (wigner_seitz(rho), pw_paramagnetic(pw_a));
+    let [eps, deps, d2eps] = pw92_fit_log_partials(rs, fit);
+    [eps, deps, d2eps, -pw92_theta3(rs, fit) / 27.0]
+}
+
 /// [`pw92_log_partials`] of one column's `G`, at `r_s`.
 fn pw92_fit_log_partials(rs: f64, fit: PwFit) -> [f64; 3] {
     let pw_a = fit.a;

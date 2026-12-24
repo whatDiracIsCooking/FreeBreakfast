@@ -113,6 +113,42 @@
 //! of `D_u`. `1/q` occurs only as `t/q` and as `u/q = 1/((β/γ) y)`, and here
 //! `ε` is taken by `ln_1p`, so `q > 0` at every `ρ`.
 //!
+//! **The third partials of exchange**, with `P₃ = x³ F'''`,
+//! `F''' = 6μ³κ² / (κ + μ x)⁴`:
+//!
+//! `v3rho3 = −(e_x/(27 ρ³)) [ 8 F + 272 P₁ + 1344 P₂ + 512 P₃ ]`,
+//! `v3rho2sigma = (4 e_x/(9 ρ²σ)) [ 7 P₁ + 38 P₂ + 16 P₃ ]`,
+//! `v3rhosigma2 = −(4 e_x/(3 ρσ²)) [ 3 P₂ + 2 P₃ ]`,
+//! `v3sigma3 = (e_x/σ³) P₃`,
+//!
+//! where `P₃ = 6κ w / (1 + w)⁴` once `μ x > κ`, and below it each `1/σ` is
+//! taken into `x/σ` as above.
+//!
+//! **The third partials of correlation.** With `a₃ = (ρ∂/∂ρ)³ a`,
+//!
+//! `v3rho3 = (γ/ρ²) [ −(343/27) M_ηηη + (49/3) a₁ M_ηηa − 7 a₁² M_ηaa
+//!          + a₁³ M_aaa + 3 a₁a₂ M_aa − 7 a₂ M_ηa + (a₃ − a₁) M_a + (7/3) M_η ]`,
+//! `v3rho2sigma = (γ/(ρσ)) [ (49/9) M_ηηη − (14/3) a₁ M_ηηa + a₁² M_ηaa
+//!          + (a₁ + a₂) M_ηa − (7/3) M_ηη ]`,
+//! `v3rhosigma2 = (γ/σ²) [ C₂ + a₁ (M_ηηa − M_ηa) − (7/3) (C₃ + 2 C₂) ]`,
+//! `v3sigma3 = (γρ/σ³) C₃`,
+//! `C₂ = M_ηη − M_η`,  `C₃ = M_ηηη − 3 M_ηη + 2 M_η`.
+//!
+//! In `q` and `t`, `∂/∂η = t ∂/∂t` and
+//! `∂/∂a = (1 + q) (∂/∂q − (t/q) ∂/∂t)`, so a derivative of `M` of order `n`,
+//! `m` of them in `a`, is
+//!
+//! `(1 + q) Σ_ij c_ij q^i t^j / [ q^m ((1 + g) D²)^n ]`
+//!
+//! (without the `1 + q` at `m = 0`, and in `M_a`, where it does not divide).
+//! The integers `c_ij` are tabulated, each combination with its own, so that
+//! what cancels between its terms cancels in the integers: `C₂` starts at `t²`,
+//! `C₃` at `t³`, and none reaches `t^{4n − 1}`, the terms that `H → −ε` leaves
+//! at large `t` gone. The `q^m` goes into the `a_k` beside it, `a_k/q` being of
+//! order 1. At `t <= 1` each `1/σ` takes a factor of `t`,
+//! `t/σ = (β/γ) c_c/(q ρ^{7/3})`; past it, over `t^{4n}`, the same integers are
+//! a polynomial in `u = 1/t` over `((1 + g) D_u²)^n`, `u²` its lowest power.
+//!
 //! # Two spin densities
 //!
 //! **Exchange** is its closed-shell form at `(2ρ_a, 4σ_aa)` and at
@@ -201,7 +237,7 @@
 
 use std::f64::consts::{LN_2, PI};
 
-use super::{Xc, Xc2, XcSpin, XcSpin2, lda, or_zero, spin_scaled, spin_scaled_d2};
+use super::{Xc, Xc2, Xc3, XcSpin, XcSpin2, lda, or_zero, spin_scaled, spin_scaled_d2};
 
 // gga_x_pbe.c, PBE's own parameters.
 const PBE_KAPPA: f64 = 0.8040;
@@ -486,6 +522,275 @@ pub fn correlation_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
             v2rho2: PBE_GAMMA * inner / rho,
             v2rhosigma: or_zero(v2rhosigma),
             v2sigma2: or_zero(v2sigma2),
+        },
+    )
+}
+
+/// [`exchange_d2`] and the third partials; zeros at `rho <= 0`.
+pub fn exchange_d3(rho: f64, sigma: f64) -> (Xc, Xc2, Xc3) {
+    if rho <= 0.0 {
+        return <(Xc, Xc2, Xc3)>::default();
+    }
+    let c_x = 1.0 / (4.0 * (3.0 * PI * PI).powf(2.0 / 3.0));
+    let k = -0.75 * (3.0 / PI).cbrt();
+    let r13 = rho.cbrt();
+    let r43 = rho * r13;
+    let r83 = r43 * r43;
+    let x_max = PBE_KAPPA / (PBE_MU * c_x);
+    let bracket = |f: f64, p1: f64, p2: f64, p3: f64| {
+        -(8.0 * f + 272.0 * p1 + 1344.0 * p2 + 512.0 * p3) / 27.0
+    };
+    // As in `exchange`: μ x <= κ, then w = κ / (μ x) < 1.
+    let (inner, v3rho2sigma, v3rhosigma2, v3sigma3) = if sigma <= x_max * r83 {
+        let x = if sigma == 0.0 { 0.0 } else { c_x * sigma / r83 };
+        let den = PBE_KAPPA + PBE_MU * x;
+        let f = 1.0 + PBE_KAPPA * PBE_MU * x / den;
+        let df = PBE_MU * PBE_KAPPA * PBE_KAPPA / (den * den);
+        let d2f = -2.0 * PBE_MU * df / den;
+        let d3f = -3.0 * PBE_MU * d2f / den;
+        let (xd2, xd3) = (x * d2f, x * d3f);
+        (
+            bracket(f, x * df, x * xd2, x * x * xd3),
+            k * 4.0 / 9.0 * (7.0 * df + 38.0 * xd2 + 16.0 * x * xd3) * c_x / r43 / rho / rho,
+            -k * 4.0 / 3.0 * (3.0 * d2f + 2.0 * xd3) * c_x / r43 * c_x / r83 / rho,
+            k * d3f * c_x / r43 * c_x / r83 * c_x / r83,
+        )
+    } else {
+        let w = r43 / sigma * r43 * x_max;
+        let f = 1.0 + PBE_KAPPA - PBE_KAPPA * w / (1.0 + w);
+        let p1 = PBE_KAPPA * w / ((1.0 + w) * (1.0 + w));
+        let p2 = -2.0 * p1 / (1.0 + w);
+        let p3 = -3.0 * p2 / (1.0 + w);
+        (
+            bracket(f, p1, p2, p3),
+            k * 4.0 / 9.0 * (7.0 * p1 + 38.0 * p2 + 16.0 * p3) / sigma / (r13 * r13),
+            -k * r13 * 4.0 / 3.0 * (3.0 * p2 + 2.0 * p3) / sigma / sigma,
+            k * r43 / sigma * p3 / sigma / sigma,
+        )
+    };
+    let (xc, xc2) = exchange_d2(rho, sigma);
+    (
+        xc,
+        xc2,
+        Xc3 {
+            v3rho3: or_zero(k * inner / (r13 * r13) / rho),
+            v3rho2sigma: or_zero(v3rho2sigma),
+            v3rhosigma2: or_zero(v3rhosigma2),
+            v3sigma3: or_zero(v3sigma3),
+        },
+    )
+}
+
+/// A partial of the module doc's `M`, of order `n`, as its integers `c_ij`:
+/// for each power `i` of `q`, the lowest power of `t` and the coefficients from
+/// there up.
+struct Numerator {
+    order: i32,
+    rows: &'static [(i32, i32, &'static [f64])],
+}
+
+/// Named by its derivatives, `E` for `η` and `A` for `a`.
+const M_E: Numerator = Numerator {
+    order: 1,
+    rows: &[(1, 1, &[1.0, 2.0])],
+};
+const M_A: Numerator = Numerator {
+    order: 1,
+    rows: &[(1, 0, &[-1.0, -2.0, -3.0]), (2, 1, &[-1.0, -2.0])],
+};
+const M_EE: Numerator = Numerator {
+    order: 2,
+    rows: &[
+        (1, 1, &[1.0, 4.0, 1.0, -4.0, -7.0, -4.0]),
+        (2, 4, &[-4.0, -7.0, -4.0]),
+    ],
+};
+const M_EA: Numerator = Numerator {
+    order: 2,
+    rows: &[(1, 3, &[6.0, 12.0, 12.0, 6.0]), (2, 4, &[4.0, 7.0, 4.0])],
+};
+const M_AA: Numerator = Numerator {
+    order: 2,
+    rows: &[
+        (1, 3, &[-6.0, -12.0, -12.0, -6.0]),
+        (2, 3, &[-4.0, -13.0, -16.0, -9.0]),
+        (3, 4, &[-4.0, -7.0, -4.0]),
+    ],
+};
+/// `C₂`.
+const M_C2: Numerator = Numerator {
+    order: 2,
+    rows: &[
+        (1, 3, &[-6.0, -12.0, -12.0, -6.0]),
+        (2, 2, &[-1.0, -4.0, -10.0, -12.0, -6.0]),
+    ],
+};
+const M_EEE: Numerator = Numerator {
+    order: 3,
+    rows: &[
+        (
+            1,
+            1,
+            &[1.0, 6.0, -6.0, -48.0, -93.0, -96.0, -42.0, 6.0, 21.0, 8.0],
+        ),
+        (
+            2,
+            2,
+            &[-1.0, -6.0, -41.0, -100.0, -117.0, -56.0, 20.0, 42.0, 16.0],
+        ),
+        (3, 5, &[-8.0, -21.0, -14.0, 14.0, 21.0, 8.0]),
+    ],
+};
+const M_EEA: Numerator = Numerator {
+    order: 3,
+    rows: &[
+        (1, 3, &[18.0, 60.0, 90.0, 72.0, 6.0, -36.0, -36.0, -12.0]),
+        (2, 4, &[22.0, 63.0, 66.0, 7.0, -54.0, -57.0, -20.0]),
+        (3, 5, &[8.0, 21.0, 14.0, -14.0, -21.0, -8.0]),
+    ],
+};
+const M_EAA: Numerator = Numerator {
+    order: 3,
+    rows: &[
+        (1, 3, &[-18.0, -60.0, -90.0, -72.0, -6.0, 36.0, 36.0, 12.0]),
+        (
+            2,
+            3,
+            &[-12.0, -66.0, -132.0, -126.0, -18.0, 78.0, 84.0, 30.0],
+        ),
+        (3, 4, &[-20.0, -69.0, -90.0, -33.0, 54.0, 69.0, 26.0]),
+        (4, 5, &[-8.0, -21.0, -14.0, 14.0, 21.0, 8.0]),
+    ],
+};
+const M_AAA: Numerator = Numerator {
+    order: 3,
+    rows: &[
+        (1, 3, &[24.0, 84.0, 144.0, 150.0, 84.0, 18.0, -12.0, -6.0]),
+        (
+            2,
+            3,
+            &[30.0, 144.0, 294.0, 342.0, 204.0, 30.0, -48.0, -24.0],
+        ),
+        (3, 3, &[8.0, 81.0, 222.0, 294.0, 180.0, -12.0, -86.0, -39.0]),
+        (4, 4, &[16.0, 72.0, 116.0, 70.0, -39.0, -71.0, -29.0]),
+        (5, 5, &[8.0, 21.0, 14.0, -14.0, -21.0, -8.0]),
+    ],
+};
+/// `M_ηηa − M_ηa`.
+const M_C2A: Numerator = Numerator {
+    order: 3,
+    rows: &[
+        (1, 3, &[12.0, 36.0, 36.0, -6.0, -72.0, -90.0, -60.0, -18.0]),
+        (2, 4, &[12.0, 24.0, -12.0, -90.0, -132.0, -96.0, -30.0]),
+        (3, 5, &[4.0, 6.0, -12.0, -40.0, -36.0, -12.0]),
+    ],
+};
+/// `C₃`.
+const M_C3: Numerator = Numerator {
+    order: 3,
+    rows: &[
+        (1, 3, &[-6.0, -12.0, 18.0, 84.0, 150.0, 144.0, 84.0, 24.0]),
+        (2, 4, &[6.0, 48.0, 156.0, 270.0, 276.0, 168.0, 48.0]),
+        (3, 3, &[2.0, 12.0, 36.0, 76.0, 120.0, 132.0, 84.0, 24.0]),
+    ],
+};
+
+/// A point of the module doc's `(q, t)`, `t` as itself up to 1 and as
+/// `u = 1/t` past it.
+struct MPoint {
+    q: f64,
+    /// `t`, or `u`.
+    small: f64,
+    past_one: bool,
+    /// `(1 + g) D²`, or `(1 + g) D_u²`.
+    den: f64,
+}
+
+impl MPoint {
+    fn new(q: f64, small: f64, past_one: bool) -> Self {
+        let d = 1.0 + small + small * small;
+        // g = q t (1 + t)/D = q (1 + u)/D_u.
+        let g = q * (1.0 + small) / d * if past_one { 1.0 } else { small };
+        MPoint {
+            q,
+            small,
+            past_one,
+            den: (1.0 + g) * d * d,
+        }
+    }
+
+    /// `Σ_ij c_ij q^i t^j / ((1 + g) D²)^n`, over `t^over` at `t <= 1`.
+    fn value(&self, m: &Numerator, over: i32) -> f64 {
+        let horner = |low: i32, up: &mut dyn Iterator<Item = &f64>| {
+            self.small.powi(low) * up.fold(0.0, |sum, c| sum * self.small + c)
+        };
+        let rows = m.rows.iter().map(|&(i, low, c)| {
+            let in_t = if self.past_one {
+                let top = low + c.len() as i32 - 1;
+                horner(4 * m.order - top, &mut c.iter())
+            } else {
+                horner(low - over, &mut c.iter().rev())
+            };
+            self.q.powi(i) * in_t
+        });
+        rows.sum::<f64>() / self.den.powi(m.order)
+    }
+}
+
+/// [`correlation_d2`] and the third partials; zeros at `rho <= 0`.
+pub fn correlation_d3(rho: f64, sigma: f64) -> (Xc, Xc2, Xc3) {
+    if rho <= 0.0 {
+        return <(Xc, Xc2, Xc3)>::default();
+    }
+    let [eps, logs @ ..] = lda::pw92_log_partials_d3(rho, lda::PW_MOD_A);
+    let c_c = PI / (16.0 * (3.0 * PI * PI).cbrt());
+    let r43 = rho * rho.cbrt();
+    let r73 = rho * r43;
+    let bg = PBE_BETA / PBE_GAMMA;
+    let q = (-eps / PBE_GAMMA).exp_m1();
+    // t <= 1; past ρ^{7/3}'s underflow only σ = 0 is here, and t = 0.
+    let past_one = sigma > q * r73 / (bg * c_c);
+    let small = if past_one {
+        q * (r43 / sigma * rho / (bg * c_c))
+    } else if sigma == 0.0 {
+        0.0
+    } else {
+        bg * (c_c * sigma / r73) / q
+    };
+    let m = MPoint::new(q, small, past_one);
+    // The module doc's a₁, a₂, a₃ over q, whose powers the tables carry.
+    let [a1, a2, a3] = logs.map(|l| -l / PBE_GAMMA / q);
+    let q1 = 1.0 + q;
+    let rho3 = -343.0 / 27.0 * m.value(&M_EEE, 0)
+        + 7.0 / 3.0 * m.value(&M_E, 0)
+        + (a3 - a1) * m.value(&M_A, 0)
+        + q1 * (49.0 / 3.0 * a1 * m.value(&M_EEA, 0) - 7.0 * a1 * a1 * m.value(&M_EAA, 0)
+            + a1 * a1 * a1 * m.value(&M_AAA, 0)
+            + 3.0 * a1 * a2 * m.value(&M_AA, 0)
+            - 7.0 * a2 * m.value(&M_EA, 0));
+    let rho2sigma = 49.0 / 9.0 * m.value(&M_EEE, 1) - 7.0 / 3.0 * m.value(&M_EE, 1)
+        + q1 * (a1 * a1 * m.value(&M_EAA, 1) - 14.0 / 3.0 * a1 * m.value(&M_EEA, 1)
+            + (a1 + a2) * m.value(&M_EA, 1));
+    let (c2, c3) = (m.value(&M_C2, 2), m.value(&M_C3, 2));
+    let rhosigma2 = c2 + q1 * a1 * m.value(&M_C2A, 2) - 7.0 / 3.0 * (c3 + 2.0 * c2);
+    let sigma3 = m.value(&M_C3, 3);
+    // Each 1/σ, with the factor of t `over` took out at t <= 1.
+    let by_sigma = |v: f64| {
+        if past_one {
+            v / sigma
+        } else {
+            v * (bg * c_c / r73 / q)
+        }
+    };
+    let (xc, xc2) = correlation_d2(rho, sigma);
+    (
+        xc,
+        xc2,
+        Xc3 {
+            v3rho3: or_zero(PBE_GAMMA * rho3 / rho / rho),
+            v3rho2sigma: or_zero(by_sigma(PBE_GAMMA * rho2sigma) / rho),
+            v3rhosigma2: or_zero(by_sigma(by_sigma(PBE_GAMMA * rhosigma2))),
+            v3sigma3: or_zero(by_sigma(by_sigma(by_sigma(PBE_GAMMA * sigma3)) * rho)),
         },
     )
 }
