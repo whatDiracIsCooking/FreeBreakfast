@@ -33,6 +33,22 @@ pub enum Direction {
     Momentum,
 }
 
+/// Where along its back-propagation a first child is held to [`OVERLAP_CAP`]
+/// (#6832). One that is not propagated back, a repeated child among them, is
+/// tested at the spawn under each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tested {
+    /// At the spawn, before its back-propagation.
+    #[default]
+    Spawn,
+    /// At the region's start, where it would join, and there alone.
+    Entry,
+    /// At every point of the run from the spawn back to the region's start,
+    /// by the largest overlap; the spawn first, which spares a child refused
+    /// there its back-propagation.
+    Path,
+}
+
 /// When and how a TBF spawns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spawning {
@@ -57,6 +73,11 @@ pub struct Spawning {
     /// state, the other modes' test (#6238): there TBFs on another state
     /// refuse none.
     pub span: bool,
+    /// Where a first child is held to that rule.
+    pub tested: Tested,
+    /// A child, with its changed momentum, whose overlap with its parent at the
+    /// spawn is under this is refused, [`Refusal::Apart`]; none is by default.
+    pub parent_floor: Option<f64>,
 }
 
 /// [`Spawning::new`]'s cap on the number of TBFs (#5190).
@@ -74,6 +95,8 @@ impl Spawning {
             repeated: true,
             cap: CAP,
             span: true,
+            tested: Tested::Spawn,
+            parent_floor: None,
         }
     }
 }
@@ -127,10 +150,18 @@ pub enum Refusal {
     /// (or the direction has zero length).
     Frustrated,
     /// A TBF already on the state, or in mode [`Coupling::Crude`] under
-    /// [`Spawning::span`] the span of the basis, overlaps the would-be child by this, above [`OVERLAP_CAP`].
+    /// [`Spawning::span`] the span of the basis, overlaps the would-be child
+    /// at the spawn by this, above [`OVERLAP_CAP`].
     Overlapped(f64),
     /// The basis the child would join holds this many TBFs, [`Spawning::cap`].
     Capped(usize),
+    /// [`Refusal::Overlapped`]'s test at the region's start, [`Tested::Entry`].
+    AtEntry(f64),
+    /// The largest of [`Refusal::Overlapped`]'s test over the points of the
+    /// back-propagation, the spawn's own passed, [`Tested::Path`].
+    OnPath(f64),
+    /// The child overlaps its parent by this, under [`Spawning::parent_floor`].
+    Apart(f64),
 }
 
 /// `Λ_IJ` of `tbf` (on I) towards `state` J at its current point
@@ -232,24 +263,29 @@ pub fn child<C, E: Electronic<Carried = C>>(
     couplings: Vec<(usize, usize)>,
     others: &[&Gaussian],
 ) -> Result<Result<Tbf<C>, Refusal>, trajectory::Error> {
-    let overlap = |_: &mut E, child: &Gaussian| {
-        Ok(others
-            .iter()
-            .map(|o| Pair::new(o, child).overlap().norm())
-            .fold(0.0, f64::max))
+    let refuse = |_: &mut E, child: &Gaussian| {
+        let largest = nearest(others, child);
+        Ok((largest > OVERLAP_CAP).then_some(Refusal::Overlapped(largest)))
     };
-    child_apart(electronic, parent, state, direction, couplings, overlap)
+    child_apart(electronic, parent, state, direction, couplings, refuse)
 }
 
-/// [`child`], refused where `overlap` of its Gaussian, whatever that is taken
-/// with, is above [`OVERLAP_CAP`].
+/// The largest `|S^χ|` of `child` with one of `others`, 0 with none.
+pub(crate) fn nearest(others: &[&Gaussian], child: &Gaussian) -> f64 {
+    others
+        .iter()
+        .map(|o| Pair::new(o, child).overlap().norm())
+        .fold(0.0, f64::max)
+}
+
+/// [`child`], refused where `refuse` of its Gaussian says so.
 pub(crate) fn child_apart<C, E: Electronic<Carried = C>>(
     electronic: &mut E,
     parent: &Tbf<C>,
     state: usize,
     direction: Direction,
     couplings: Vec<(usize, usize)>,
-    overlap: impl FnOnce(&mut E, &Gaussian) -> Result<f64, electronic::Error>,
+    refuse: impl FnOnce(&mut E, &Gaussian) -> Result<Option<Refusal>, electronic::Error>,
 ) -> Result<Result<Tbf<C>, Refusal>, trajectory::Error> {
     let i = parent.state();
     let g = parent.gaussian();
@@ -302,9 +338,8 @@ pub(crate) fn child_apart<C, E: Electronic<Carried = C>>(
         return Ok(Err(Refusal::Frustrated));
     };
     let gaussian = Gaussian::new(g.centre.clone(), momentum.clone(), g.phase, g.width.clone());
-    let largest = overlap(electronic, &gaussian)?;
-    if largest > OVERLAP_CAP {
-        return Ok(Err(Refusal::Overlapped(largest)));
+    if let Some(refusal) = refuse(electronic, &gaussian)? {
+        return Ok(Err(refusal));
     }
     let start = match start {
         Some(start) => start,
@@ -368,12 +403,11 @@ pub fn back_propagate<C: Clone, E: Electronic<Carried = C>>(
     dt: f64,
 ) -> Result<(Tbf<C>, Back), trajectory::Error> {
     let grid: Vec<(f64, usize)> = (0..steps).map(|k| (-(k as f64) * dt, 0)).collect();
-    back_refined(electronic, tbf, &grid, dt, None, &mut Rejections::default()).map_err(
-        |h| match h {
-            Halt::Failed(e) => e,
-            Halt::Floor(_) => unreachable!("an unrefined back-propagation has no floor"),
-        },
-    )
+    let mut none = Rejections::default();
+    back_refined(electronic, tbf, &grid, dt, None, &mut none, |_| {}).map_err(|h| match h {
+        Halt::Failed(e) => e,
+        Halt::Floor(_) => unreachable!("an unrefined back-propagation has no floor"),
+    })
 }
 
 /// [`back_propagate`] over the run's own steps back from the spawn: each of
@@ -384,7 +418,8 @@ pub fn back_propagate<C: Clone, E: Electronic<Carried = C>>(
 /// and `least` counted from the grid's step): a substep is refused by the
 /// backend's `NotConverged`, a root flip, or an energy change over its
 /// estimate, counted in `rejections`. The estimate ([`Back::verlet_bar`])
-/// is taken at the run's points, its `Δt` the largest of `steps`.
+/// is taken at the run's points, its `Δt` the largest of `steps`. `reached`
+/// is shown the TBF at the end of each of `steps`.
 pub(crate) fn back_refined<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
     mut tbf: Tbf<C>,
@@ -392,6 +427,7 @@ pub(crate) fn back_refined<C: Clone, E: Electronic<Carried = C>>(
     dt: f64,
     refine: Option<&Refine>,
     rejections: &mut Rejections,
+    mut reached: impl FnMut(&Tbf<C>),
 ) -> Result<(Tbf<C>, Back), Halt<trajectory::Error>> {
     let e0 = tbf.energy();
     let mut h2 = shadow_term(electronic, &tbf).map_err(Halt::Failed)?;
@@ -421,6 +457,7 @@ pub(crate) fn back_refined<C: Clone, E: Electronic<Carried = C>>(
         }
         excursion = excursion.max((tbf.energy() - e0).abs());
         h2 = h2.max(shadow_term(electronic, &tbf).map_err(Halt::Failed)?);
+        reached(&tbf);
     }
     let back = Back {
         steps: steps.len(),
