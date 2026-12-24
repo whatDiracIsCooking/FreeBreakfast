@@ -96,6 +96,7 @@ impl Spans {
             (dims, n_atom),
             orbitals,
             sets,
+            &ONE,
             most,
         )?;
         let sigma = SigmaSpans::new(device, &sets.0, &sets.1)?;
@@ -372,7 +373,7 @@ pub fn casscf(
                 (m, nc, a),
                 &half,
                 &z[..count],
-                (&root, (&shape.sets.0, &shape.sets.1)),
+                (&root, &ONE, (&shape.sets.0, &shape.sets.1)),
             );
             tilde
                 .iter_mut()

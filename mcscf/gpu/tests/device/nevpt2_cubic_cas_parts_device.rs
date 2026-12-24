@@ -148,6 +148,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             (&s.dims, n_atom),
             (m, w.n_core, a),
             &(s.alpha.clone(), s.beta.clone()),
+            &[1.0],
             n_atom,
         )?;
         budget.scratch(0, Kind::Device, device.bytes());
@@ -427,7 +428,7 @@ fn the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc() {
             (m, nc, a),
             &kappa_nr,
             &p.multipliers.z_o,
-            (&p.root, (&sets.0, &sets.1)),
+            (&p.root, &[1.0], (&sets.0, &sets.1)),
         )
         .iter()
         .map(|v| 0.5 * v)
@@ -515,7 +516,7 @@ fn the_whole_koo3_sum_is_the_whole_paths_sc_and_pc() {
                 (m, nc, a),
                 kappa,
                 &p.multipliers.z_o,
-                (&p.root, (&sets.0, &sets.1)),
+                (&p.root, &[1.0], (&sets.0, &sets.1)),
             )
         };
         let (_, zx) = read(&format!("responses_zx_{tag}.npy"));

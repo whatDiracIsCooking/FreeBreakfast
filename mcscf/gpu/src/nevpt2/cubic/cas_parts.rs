@@ -1,13 +1,14 @@
-//! One root's CASSCF parts along (κ_nr, c) (`docs/nevpt2_cubic.md`, "One
-//! root, assembled", "The κ_oo rows at third order"): `cas`, E_cas's
-//! state-specific k = 2, 1 and 0 at the Hessian's CP columns, and
-//! `z_terms`, Z's at the Lagrangian's (Z, z), each `(3 n_atom)³` at
-//! `(A n + B) n + C`. The CP columns carry no κ_oo, so the two are Ψ^nr's
-//! CASSCF share past k = 3, in the CASSCF cubic's global form
-//! (`docs/casscf_cubic.md`, "A state average's root"): z·∇_λ E at e^K.
+//! The CASSCF parts along (κ_nr, c) at one root or a state average
+//! (`docs/nevpt2_cubic.md`, "One root, assembled", "A QD state", "The κ_oo
+//! rows at third order"): `cas`, E_cas's state-specific k = 2, 1 and 0 at
+//! the Hessian's CP columns (one root's alone), and `z_terms`, Z's at the
+//! Lagrangian's (Z, {z_r}, Θ), each `(3 n_atom)³` at `(A n + B) n + C`.
+//! The CP columns carry no κ_oo, so the two are Ψ^nr's CASSCF share past
+//! k = 3, in the CASSCF cubic's global form (`docs/casscf_cubic.md`, "A
+//! state average's root"): z·∇_λ E at e^K.
 //!
-//! Both run over one layout ([`spans`]): the averaged one at one root of
-//! weight 1, which `df_cubic`'s z entries take, `cas` at z = z^x = 0.
+//! Both run over one layout ([`spans`]): the averaged one at the point's
+//! weights, which `df_cubic`'s z entries take, `cas` at z = z^x = 0.
 //!
 //! Eq. koo3's Ψ^nr is in the own frame; its difference from the two is
 //! the multiplier term at ½ λ_M^C ([`frame_multipliers`]). The rest of
@@ -19,27 +20,26 @@ use contracts::debug_requires;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
-use fb_core::{eq, lt};
+use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::Layout;
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
 use crate::nevpt2::cubic::koo::koo_rows;
 use crate::orbital_pairs::Pairs;
+use crate::zvector::rotating_pairs;
 
 use crate::df_cubic::{
     K2Average, K2Inputs, K2Spans, K2Tenants, K10Inputs, K10Spans, K10Tenants, k0, k0_z, k1, k1_z,
     k2_averaged, k2_z,
 };
 
-/// The one root's weight.
-const ONE: [f64; 1] = [1.0];
-
 /// [`groups`]' layout, the next tenants of `layouts` on gpu0: [`K2Spans`]
-/// then [`K10Spans`], at one root of weight 1, for `n_atom` atoms at
-/// `(n_mo, n_core, n_act)` orbitals of the manager of `dims` and the
-/// root's strings `sets`, the walks in runs of at most `most` atoms. The
-/// manager is made at a least holding `df_cubic::response_least`.
+/// then [`K10Spans`], averaged at `weights` (at root 0 of them; `[1.0]`
+/// one root's), for `n_atom` atoms at `(n_mo, n_core, n_act)` orbitals of
+/// the manager of `dims` and the roots' strings `sets`, the walks in runs
+/// of at most `most` atoms. The manager is made at a least holding
+/// `df_cubic::response_least`.
 ///
 /// # Errors
 /// [`K2Spans::averaged`]'s and [`K10Spans::new`]'s.
@@ -48,6 +48,7 @@ pub fn spans(
     (dims, n_atom): (&EriDims, usize),
     orbitals: (usize, usize, usize),
     sets: &(StringSet, StringSet),
+    weights: &[f64],
     most: usize,
 ) -> Result<(K2Spans, K10Spans)> {
     let k2 = K2Spans::averaged(
@@ -55,7 +56,7 @@ pub fn spans(
         (dims, n_atom),
         orbitals,
         (&sets.0, &sets.1),
-        (&ONE, 0),
+        (weights, 0),
         most,
     )?;
     let k10 = K10Spans::new(
@@ -64,16 +65,19 @@ pub fn spans(
         orbitals,
         sets,
         most,
-        Some((&ONE, 0)),
+        Some((weights, 0)),
     )?;
     Ok((k2, k10))
 }
 
 /// `cas` and `z_terms` (the module's) added into `into`, at `input`'s
-/// point and CP columns and the Lagrangian's multiplier `z` (the packed
-/// pairs, then the root's CI part), `zero` the null z^x: on gpu0 under the
-/// manager's lock and every GPU's, `sigma` and `sets` the root's CI
-/// tables, the tenants [`spans`]' carved.
+/// point and CP columns and the Lagrangian's multiplier `z` in the
+/// operator's layout at the point's weights (the packed pairs, every
+/// root's CI rows, then Θ at the rotating pairs), `zero` the null z^x: on
+/// gpu0 under the manager's lock and every GPU's, `sigma` and `sets` the
+/// roots' CI tables, the tenants [`spans`]' carved. At a state average
+/// the point is the average's and `cas`, root I's own terms at I's
+/// one-hot point, is not taken: `into[0]` is left as it is.
 ///
 /// # Errors
 /// `df_cubic`'s k = 2, 1 and 0 and their z entries' (`Unsupported` for a
@@ -81,7 +85,6 @@ pub fn spans(
 ///
 /// # Panics
 /// As `df_cubic::k2_averaged`'s, `k1`'s and `k0`'s.
-#[debug_requires(eq!(input.point.weights, &ONE[..]), "the point is one root of weight 1")]
 #[debug_requires(
     eq!(zero.len(), input.lambda.len())
         && eq!(input.lambda.len() % z.len(), 0)
@@ -110,7 +113,11 @@ pub fn groups(
 ) -> Status {
     let n3 = input.lambda.len() / z.len();
     let [cas, z_terms] = into;
+    let one_root = input.point.weights.len() == 1;
     for (multiplier, own) in [(&zero[..z.len()], true), (z, false)] {
+        if own && !one_root {
+            continue;
+        }
         let average = K2Average {
             point: input.point,
             rdms: input.rdms,
@@ -169,12 +176,16 @@ pub fn groups(
 }
 
 /// Each coordinate's frame multiplier λ_M^C (`docs/nevpt2_cubic.md`, "The
-/// κ_oo rows at third order") in the operator's layout, `count + dim` a
-/// coordinate: M = [κ_nr^C, K(Z)]'s nonredundant block packed by `pairs`,
-/// then its active block X carried to the root `c0` as X̂ c₀ = Σ_tu X_tu
-/// E_tu c₀ over the strings `sets` (`Layout::Full`'s determinants), its
-/// inactive block dropped. `kappa_nr` is the coordinates' κ_nr, `n_mo²`
-/// column-major each, and `z` the Lagrangian's packed orbital multiplier.
+/// κ_oo rows at third order", eq. frame) in the operator's layout at
+/// `weights`, `count + n_roots dim + n_Θ` a coordinate: M = [κ^C, K(Z)]'s
+/// nonredundant block packed by `pairs`; its active block X carried to
+/// each root c_r (`roots` side by side over the strings `sets`,
+/// `Layout::Full`'s determinants) as X̂ c_r = Σ_tu X_tu E_tu c_r, its
+/// part off every root in root r's CI rows and its part along c_s,
+/// Θ_sr = ⟨c_s|X̂|c_r⟩, at each rotating pair r < s
+/// (`zvector::rotating_pairs`; an equal pair has no row); its inactive
+/// block dropped. `kappa` is the coordinates' κ, `n_mo²` column-major
+/// each, and `z` the Lagrangian's packed orbital multiplier.
 ///
 /// ```
 /// use fb_ci::strings::StringSet;
@@ -182,37 +193,46 @@ pub fn groups(
 /// use fb_mcscf::orbital_pairs::Pairs;
 ///
 /// // One core, two active of one electron a spin, one virtual: with no κ
-/// // there is no frame.
+/// // there is no frame, at one root or at two of unequal weights (Θ a row).
 /// let (m, pairs) = (4, Pairs::new(4, 1, 2).unwrap());
 /// let set = StringSet::new(2, 1).unwrap();
-/// let c0 = [1.0, 0.0, 0.0, 0.0];
 /// let z = vec![0.5; pairs.count()];
-/// let got = frame_multipliers(&pairs, (m, 1, 2), &vec![0.0; m * m], &z, (&c0, (&set, &set)));
+/// let kappa = vec![0.0; m * m];
+/// let one = [1.0, 0.0, 0.0, 0.0];
+/// let got = frame_multipliers(&pairs, (m, 1, 2), &kappa, &z, (&one, &[1.0], (&set, &set)));
 /// assert_eq!(got, vec![0.0; pairs.count() + 4]);
+/// let two = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+/// let got = frame_multipliers(&pairs, (m, 1, 2), &kappa, &z, (&two, &[0.6, 0.4], (&set, &set)));
+/// assert_eq!(got, vec![0.0; pairs.count() + 8 + 1]);
 /// ```
 #[debug_requires(eq!(z.len(), pairs.count()), "z is the packed orbital multiplier")]
 #[debug_requires(
-    eq!(kappa_nr.len() % (n_mo * n_mo), 0),
-    "the κ_nr stack is whole coordinates"
+    eq!(kappa.len() % (n_mo * n_mo), 0),
+    "the κ stack is whole coordinates"
 )]
 #[debug_requires(
-    eq!(c0.len(), sets.0.count() * sets.1.count())
+    le!(1, weights.len())
+        && eq!(roots.len(), weights.len() * sets.0.count() * sets.1.count())
         && eq!(sets.0.n_orbitals(), n_act)
         && eq!(sets.1.n_orbitals(), n_act),
-    "the root is over the active strings' determinants"
+    "a root a weight, each over the active strings' determinants"
 )]
 #[debug_requires(lt!(n_core + n_act, n_mo + 1), "the core and active orbitals are of n_mo")]
 #[must_use]
 pub fn frame_multipliers(
     pairs: &Pairs,
     (n_mo, n_core, n_act): (usize, usize, usize),
-    kappa_nr: &[f64],
+    kappa: &[f64],
     z: &[f64],
-    (c0, sets): (&[f64], (&StringSet, &StringSet)),
+    (roots, weights, sets): (&[f64], &[f64], (&StringSet, &StringSet)),
 ) -> Vec<f64> {
     let (m, m2) = (n_mo, n_mo * n_mo);
-    let (count, dim) = (pairs.count(), c0.len());
-    let k = kappa_nr.len().checked_div(m2).unwrap_or(0);
+    let nr = weights.len();
+    let (count, lr) = (pairs.count(), roots.len());
+    let dim = lr / nr;
+    let rotating: Vec<bool> = rotating_pairs(weights).collect();
+    let size = count + lr + rotating.iter().filter(|&&r| r).count();
+    let k = kappa.len().checked_div(m2).unwrap_or(0);
     #[allow(clippy::disallowed_methods, reason = "K(Z), n_mo² on the host")]
     let zk: Vec<f64> = (0..m2)
         .map(|e| {
@@ -224,11 +244,18 @@ pub fn frame_multipliers(
             }
         })
         .collect();
+    let root = |r: usize| &roots[r * dim..][..dim];
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
     #[allow(clippy::disallowed_macros, reason = "the k columns on the host")]
-    let mut out = vec![0.0; k * (count + dim)];
+    let mut out = vec![0.0; k * size];
     #[allow(clippy::disallowed_macros, reason = "an n_act² block on the host")]
     let mut x = vec![0.0; n_act * n_act];
-    for (kappa, column) in kappa_nr.chunks(m2).zip(out.chunks_mut(count + dim)) {
+    #[allow(
+        clippy::disallowed_macros,
+        reason = "each root's ⟨c_s|X̂|c_r⟩ on the host"
+    )]
+    let mut along = vec![0.0; nr * nr];
+    for (kappa, column) in kappa.chunks(m2).zip(out.chunks_mut(size)) {
         let at = |p: usize, q: usize| -> f64 {
             (0..m)
                 .map(|r| kappa[p + m * r] * zk[r + m * q] - zk[p + m * r] * kappa[r + m * q])
@@ -246,7 +273,22 @@ pub fn frame_multipliers(
                 x[t + n_act * u] = at(n_core + t, n_core + u);
             }
         }
-        excite(&x, n_act, (c0, sets), &mut column[count..]);
+        let (ci, theta) = column[count..].split_at_mut(lr);
+        for (r, block) in ci.chunks_mut(dim).enumerate() {
+            excite(&x, n_act, (root(r), sets), block);
+            for s in 0..nr {
+                along[s + nr * r] = dot(root(s), block);
+            }
+            for s in 0..nr {
+                let o = along[s + nr * r];
+                block.iter_mut().zip(root(s)).for_each(|(b, c)| *b -= o * c);
+            }
+        }
+        let ordered = (0..nr).flat_map(|r| (r + 1..nr).map(move |s| (r, s)));
+        let kept = ordered.zip(&rotating).filter(|(_, rotates)| **rotates);
+        for (slot, ((r, s), _)) in theta.iter_mut().zip(kept) {
+            *slot = along[s + nr * r];
+        }
     }
     out
 }
@@ -354,4 +396,68 @@ pub fn rows(
         }
     }
     koo_rows(m, x_n, kappa, &w)
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_ci::strings::StringSet;
+
+    use super::{excite, frame_multipliers};
+    use crate::orbital_pairs::Pairs;
+
+    /// At one root the frame's CI rows are X̂ c₀ itself, ⟨c₀|X̂|c₀⟩ = 0 (X
+    /// antisymmetric), within 1e-14 of the largest: the one-root output.
+    #[test]
+    #[allow(clippy::disallowed_macros, reason = "a test's host arrays")]
+    fn at_one_root_the_ci_rows_are_the_excitation() {
+        let (m, nc, a) = (6, 1, 3);
+        let pairs = Pairs::new(m, nc, a).unwrap();
+        let set = StringSet::new(a, 2).unwrap();
+        let dim = set.count() * set.count();
+        let seeded = |k: usize, salt: f64| -> Vec<f64> {
+            (0..k).map(|i| ((i as f64 + 1.0) * salt).sin()).collect()
+        };
+        let mut kappa = seeded(m * m, 0.37);
+        for q in 0..m {
+            for p in 0..=q {
+                let v = kappa[p + m * q];
+                kappa[q + m * p] = -v;
+                if p == q {
+                    kappa[p + m * q] = 0.0;
+                }
+            }
+        }
+        let z = seeded(pairs.count(), 0.61);
+        let mut c0 = seeded(dim, 0.53);
+        let norm = c0.iter().map(|c| c * c).sum::<f64>().sqrt();
+        c0.iter_mut().for_each(|c| *c /= norm);
+        let got = frame_multipliers(&pairs, (m, nc, a), &kappa, &z, (&c0, &[1.0], (&set, &set)));
+        assert_eq!(got.len(), pairs.count() + dim);
+        // X: M's active block, M = [κ, K(Z)], as the function forms it.
+        let mut zk = vec![0.0; m * m];
+        for q in 0..m {
+            for p in q + 1..m {
+                if let Some(at) = pairs.position(p, q) {
+                    zk[p + m * q] = z[at];
+                    zk[q + m * p] = -z[at];
+                }
+            }
+        }
+        let mut x = vec![0.0; a * a];
+        for u in 0..a {
+            for t in 0..a {
+                let (p, q) = (nc + t, nc + u);
+                x[t + a * u] = (0..m)
+                    .map(|r| kappa[p + m * r] * zk[r + m * q] - zk[p + m * r] * kappa[r + m * q])
+                    .sum();
+            }
+        }
+        let mut want = vec![0.0; dim];
+        excite(&x, a, (&c0, (&set, &set)), &mut want);
+        let largest = want.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let off = (got[pairs.count()..].iter().zip(&want))
+            .fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
+        assert!(largest > 0.1, "the excitation is not empty: {largest}");
+        assert!(off <= 1e-14 * largest, "off {off:e} of {largest:e}");
+    }
 }
