@@ -1,5 +1,5 @@
 //! The self-consistent open-shell Kohn-Sham energy of a pure functional or
-//! a hybrid, and its nuclear gradient, density-fitted: [`fb_host_scf::uhf::uhf`] with [`uks::vxc`]
+//! a hybrid, and its nuclear gradient and Hessian, density-fitted: [`fb_host_scf::uhf::uhf`] with [`uks::vxc`]
 //! through its spin hook, PySCF's `dft.UKS(mol).density_fit()`;
 //! [`crate::ks_scf`] for two spins, and its energy at a singlet.
 //!
@@ -56,24 +56,46 @@
 //! ```
 //!
 //! The grid stands still, as in [`crate::ks_scf`]'s.
+//!
+//! **The Hessian** ([`hessian`](crate::uks_scf::hessian)) is that gradient's
+//! derivative, [`fb_host_scf::uhf_hessian::uhf_hessian`] at the SCF's
+//! exchange fraction with the xc term's three parts as its
+//! [`fb_host_scf::hook::UhfHessianHook::Spin`]:
+//!
+//! ```text
+//! ∂²E_xc/∂R∂R' |_{D_α, D_β}   uks_hessian,         over the 3N unit directions,
+//! ∂V_σ/∂R |_{D_α, D_β}        uks_vxc_derivative,  in F_σ^R,
+//! Σ_τ (∂V_σ/∂D_τ) δD_τ        uks_kernel,          wherever G_σ meets a change of the densities.
+//! ```
+//!
+//! Which of them the grid's response is in, and what
+//! [`GridResponse::Fixed`](crate::ks_hessian::GridResponse) leaves out, are
+//! [`crate::ks_scf`]'s.
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Result;
 use fb_host_scf::cphf;
-use fb_host_scf::hook::{UhfGradientHook, UhfHook};
+use fb_host_scf::hook::{
+    SpinHessianHook, SpinHessianTerm, UhfGradientHook, UhfHessianHook, UhfHook,
+};
 use fb_host_scf::rhf::{Options, core_hamiltonian};
 use fb_host_scf::ucphf;
 use fb_host_scf::uhf::{Uhf, uhf};
 use fb_host_scf::uhf_gradient::uhf_gradient;
+use fb_host_scf::uhf_hessian::uhf_hessian;
 
 use crate::ao::Ao;
 use crate::becke::Scheme;
-use crate::ks_scf::{Gradient, nuclei};
+use crate::ks_hessian::GridResponse;
+use crate::ks_scf::{Gradient, Hessian, HessianOptions, nuclei};
 use crate::molecule::MolecularGrid;
+use crate::response;
 use crate::uks;
 use crate::uks_gradient;
+use crate::uks_hessian::hessian_products;
 use crate::uks_kernel::UksKernel;
+use crate::uks_vxc_derivative::{vxc_derivative, vxc_derivative_terms};
 use crate::xc::Functional;
 
 /// A converged open-shell Kohn-Sham SCF, [`crate::ks_scf::Rks`]'s
@@ -195,4 +217,69 @@ pub fn polarizability(uks: &Uks, options: &cphf::Options) -> Result<[[f64; 3]; 3
     let kernel = UksKernel::new(&uks.grid, &ao, densities, uks.functional);
     let mut apply = |da: &[f64], db: &[f64]| kernel.apply([da, db]).into();
     ucphf::polarizability(&uks.scf, &uks.basis, Some(&mut apply), options)
+}
+
+/// The nuclear Hessian of `uks`'s energy and its terms, every response of the
+/// grid and of the fitting set in it unless `options` holds the grid (module
+/// doc): `terms` are [`uhf_hessian`]'s, the response's holding both spins',
+/// `xc` the semilocal E_xc's at fixed `D_α` and `D_β`. Its error is first
+/// order in the SCF's and in the response's residual.
+///
+/// # Errors
+///
+/// - [`hessian_products`]' and [`vxc_derivative`]'s;
+/// - [`uhf_hessian`]'s: the SCF is not a minimum, or a coordinate's
+///   equations did not converge.
+pub fn hessian(uks: &Uks, options: &HessianOptions) -> Result<Hessian> {
+    let (grid, basis, functional) = (&uks.grid, &uks.basis, uks.functional);
+    let densities = [&uks.scf.alpha, &uks.scf.beta].map(|spin| spin.density.as_slice());
+    let n3 = 3 * grid.nuclei.len();
+    let units: Vec<Vec<f64>> = (0..n3)
+        .map(|c| (0..n3).map(|r| f64::from(u8::from(r == c))).collect())
+        .collect();
+    let columns = hessian_products(grid, basis, densities, functional, options.grid, &units)?;
+    let matrix = |term: fn(&response::Gradient) -> &Vec<f64>| -> Vec<f64> {
+        (0..n3 * n3)
+            .map(|at| term(&columns[at % n3])[at / n3])
+            .collect()
+    };
+    let xc = [
+        matrix(|c| &c.explicit),
+        matrix(|c| &c.riding),
+        matrix(|c| &c.weight),
+    ];
+    // The hook is called once, at the two densities its parts are at.
+    let mut parts = Some(SpinHessianTerm {
+        second: (0..n3 * n3)
+            .map(|at| xc.iter().map(|t| t[at]).sum())
+            .collect(),
+        potentials: match options.grid {
+            GridResponse::Full => vxc_derivative(grid, basis, densities, functional)?,
+            GridResponse::Fixed => {
+                vxc_derivative_terms(grid, basis, densities, functional)?.map(|spin| spin.explicit)
+            }
+        },
+    });
+    let ao = Ao::new(basis);
+    let kernel = UksKernel::new(grid, &ao, densities, functional);
+    let mut term = |_: &[f64], _: &[f64]| parts.take().expect("the hook is called once");
+    let mut apply = |da: &[f64], db: &[f64]| kernel.apply([da, db]).into();
+    let hook = UhfHessianHook::Spin(SpinHessianHook {
+        term: &mut term,
+        kernel: Some(&mut apply),
+    });
+    let rest = uhf_hessian(
+        &uks.molecule,
+        basis,
+        &uks.aux,
+        &uks.scf,
+        Some(hook),
+        &options.response,
+    )?;
+    Ok(Hessian {
+        total: rest.total,
+        terms: rest.terms,
+        xc,
+        iterations: rest.iterations,
+    })
 }
