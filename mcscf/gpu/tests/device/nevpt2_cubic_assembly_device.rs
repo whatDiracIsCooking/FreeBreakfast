@@ -85,7 +85,7 @@ pub(crate) struct Assembly {
 }
 
 /// `t`, `n³`, projected by the symmetric `n × n` `proj` on every index.
-fn projected(t: &[f64], proj: &[f64], n: usize) -> Vec<f64> {
+pub(crate) fn projected(t: &[f64], proj: &[f64], n: usize) -> Vec<f64> {
     let mut out = t.to_vec();
     for axis in 0..3 {
         let stride = n.pow(2 - axis);
