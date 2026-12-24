@@ -288,6 +288,8 @@ bohr, 0.52917724924 Å.
   1.20, C 1.70, O 1.52, S 1.80 before it), not the electrostatics'. Where
   four spheres share a point to 1e-11 it grows sphere K by 4e-11 and starts
   over.
+- **The radii and the coefficients are single-precision literals** in the
+  source, 2e-8 of an area; the switches' `r₀` and `Δ` are double.
 - **The tensions.** `T(r; r₀, Δ) = exp(Δ/(r − r₀ − Δ))` for `r < r₀ + Δ`,
   else 0, is a bond's switch, and `σ_K` is by K's element, sums over the
   other atoms of the element named:
@@ -392,7 +394,7 @@ and nothing beside them.
 | `smd` | SMD's radii and solvent table, and its electrostatics as IEF-PCM on them | #5921 |
 | | 1.1e-15 of PySCF's surface, 8.7e-13 Eh of its electrostatic energy | |
 | `cds` | SMD's cavity-dispersion-solvent-structure term, and the SMD total energy | #5922 |
-| | not built: #5922 | |
+| | 6.1e-18 Eh of PySCF's term on the three molecules, 7.7e-13 on gly5 | |
 | `cds_gradient` | The nuclear gradient of `cds` | #5923 |
 | | not built: #5923 | |
 | `frame` | The Lebedev directions under a rotation, and the energy's spread over orientations | #5924 |
@@ -1247,7 +1249,46 @@ their 1180.
 
 ### `cds`
 
-Not built: #5922.
+`free_energy(molecule, &smd::Solvent) -> Result<f64>` is `G_CDS` in
+hartree, and `accessible_areas(molecule)` each atom's area in Å², for
+elements through xenon. SMD's energy is `smd`'s solvated SCF plus it.
+
+**The areas** are the routine's exact ones by another bookkeeping. On the
+unit sphere about an atom each neighbour covers a cap; what is left is
+bounded by the arcs of the caps' circles that no other cap covers, and its
+solid angle is, modulo 4π, minus the sum over those arcs of the solid angle
+each subtends from one fixed direction: a spherical triangle and a circular
+segment. So no polygon is traced or counted, no vertex is decided, and the
+routine's restart where four spheres meet has no counterpart. The tables are
+kept in the source's single precision: in double the term is up to 5e-10
+hartree off, and water's area 1.9e-8 of itself.
+
+`tests/cds.rs`, against `reference/cds.py` (76 s, nearly all of it
+`smd.py`'s SCFs again; the test is 2.7 s in debug), in both solvents. The
+clusters are sixteen seeded ones of 12 to 27 atoms, all eleven elements the
+tensions name in each, packed so that every switch opens and some spheres
+are buried; the three molecules open three of the nine.
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| `G_CDS`: the three molecules; the clusters; gly5 | 1e-8 Eh | 6.1e-18; 7.3e-17; 7.7e-13 |
+| the total area (`areacds`): the same | 1e-8 | 1.6e-15; 3.6e-15; 4.2e-11 |
+| SMD's total energy | 1e-8 Eh | 9.1e-13 |
+| translation; a quarter turn | 1e-12 Eh | 1.7e-18 |
+| a free sphere, lone caps and an enclosed sphere, closed forms | 1e-12 | passes |
+
+gly5's distance is the bohr its `.xyz` is read with, not the routine. The
+routine returns the total area alone, so one atom's is held only through
+the sum and through `G_CDS`, whose tensions weight the atoms differently.
+
+| Molecule | Area, Å² | `G_CDS`, mEh, water / toluene | `smd_experiment.py`'s areas instead |
+|----------|----------|-------------------------------|--------------------------------------|
+| water | 55.652 | +2.2977 / −1.3479 | −0.0073 / +0.0006 |
+| formaldehyde | 74.026 | +6.5420 / +0.7860 | +0.0029 / +0.0029 |
+| h2s | 70.494 | +1.5960 / −2.0916 | −0.0074 / −0.0025 |
+
+The Lebedev form is 7e-6 hartree away at the most, seven hundred times the
+bar.
 
 ### `cds_gradient`
 
