@@ -886,14 +886,20 @@ small eigenvalues. A mode with `ω² ≤ 0` is `Error::Imaginary`, naming it
 dependency: the matrices are 3N ≤ ~30.
 
 **Sampling** (`NormalModes::sample(seed, index)`): per mode, ascending,
-`q ~ N(0, 1/(2ω))` then `p ~ N(0, ω/2)` (0 K harmonic Wigner), back to
+`q ~ N(0, c/(2ω))` then `p ~ N(0, c ω/2)`, `c = coth(ω/2kT)` (the harmonic
+Wigner distribution at `NormalModes::at_temperature(T)`, kelvin; 0 K by
+default, `c = 1`). `NormalModes::frozen(&[k, …])` leaves modes at their
+minimum, `q = p = 0`, and refuses one past the mode count
+(`Error::NoMode`); neither changes the other modes' deviates. Back to
 Cartesian `x = x₀ + M^{-½} L q`, `p = M^{½} L p_q`. ChaCha8 seeded by
 `seed` on stream `index`, so a sample depends on the two alone. The
 displacement's second-order angular momentum is removed at the sampled
 geometry (`I ω = J`, `p_a −= m_a ω × r_a`), so every sample has zero net
 linear and angular momentum; for a linear reference only the components
 across the axis are removed, the axial one being the bends' vibrational
-angular momentum. `Sample::gaussian(widths)` is the zero-phase TBF.
+angular momentum. The removal is over all modes, so it leaves a frozen
+mode a second-order momentum. `Sample::gaussian(widths)` is the zero-phase
+TBF.
 
 **Widths** (`initial::Widths`): `α` in `exp(−α (x − R)²)`, bohr⁻².
 `Widths::default()` is H 4.7, C 22.7, N 19.0, O 12.2, from J. L. Thompson,
@@ -904,7 +910,7 @@ element for a run, and `Widths::per_coordinate(symbols)` is the run's one
 width vector, the same for every TBF; an element with none is
 `Error::UnknownElement`.
 
-**Tests** (8, in `cargo test --locked`): the file round-trips bit for bit
+**Tests** (11, in `cargo test --locked`): the file round-trips bit for bit
 and refuses malformed text by line; the Jacobi solver; a linear triatomic
 drops five rigid modes, a bent one six; an imaginary mode is refused by
 name; a sample is fixed by its seed and index; the width table and its
@@ -914,4 +920,23 @@ O–C–N–H at their unequal masses; each mode's `q` and `p` variances within 
 standard errors (`σ² √(2/(n − 1))`) of `1/(2ω)` and `ω/2`, every cross-mode
 covariance within 5 standard errors (`σ_a σ_b /√n`) of zero, and every
 sample's net linear and angular momentum under 1e-10. It runs in under a
-second in debug.
+second in debug. At a temperature (#6216, 2026-12-24;
+`cargo test --release --locked --lib initial:: -- --nocapture` prints them),
+the same molecule at 300 K, 20000 draws of seed 6216, bar 5 standard errors
+(0.05), then `σ_q²` past its classical limit in units of the next term of
+its expansion, `1/(12kT)`, bar 1:
+
+| Mode | `coth(ω/2kT)` | `q` variance / closed form | `p` variance / closed form |
+|---|---|---|---|
+| 0 | 1.2269 | 0.98815 | 0.99952 |
+| 1 | 1.1294 | 1.00469 | 0.98671 |
+| 2 | 1.0734 | 0.98958 | 0.99677 |
+| 3 | 1.0009 | 1.02599 | 0.99070 |
+| 4 | 1.0001 | 1.00924 | 0.99136 |
+| 5 | 1.0000 | 0.97356 | 1.00845 |
+
+| `ω`, hartree | `T`, K | `(σ_q² − kT/ω²) · 12kT` |
+|---|---|---|
+| 1e-4 | 300 | 0.999815 |
+| 1e-3 | 3000 | 0.999815 |
+| 2e-2 | 1e5 | 0.999934 |

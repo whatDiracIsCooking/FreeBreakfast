@@ -1,5 +1,6 @@
-//! Molecular initial conditions: normal modes from a Hessian, a 0 K harmonic
-//! Wigner sample of them, and the frozen-Gaussian widths by element.
+//! Molecular initial conditions: normal modes from a Hessian, a harmonic
+//! Wigner sample of them at a temperature, and the frozen-Gaussian widths by
+//! element.
 //!
 //! [`NormalModes::new`] mass-weights the symmetric part of a
 //! [`Hessian`](crate::hessian::Hessian), `H_ij / √(m_i m_j)`, and diagonalizes
@@ -10,8 +11,11 @@
 //! motions are thus dropped by construction, not by picking eigenvalues.
 //!
 //! [`NormalModes::sample`] draws each mode's normal coordinate and momentum
-//! from the ground state's Wigner distribution, normal with `σ_q = 1/√(2ω)`
-//! and `σ_p = √(ω/2)`, and takes them back to Cartesian positions
+//! from the thermal state's Wigner distribution, normal with
+//! `σ_q² = coth(ω/2kT) / 2ω` and `σ_p² = (ω/2) coth(ω/2kT)`, at 0 K (the
+//! default) the ground state's `1/2ω` and `ω/2`; a frozen mode
+//! ([`NormalModes::frozen`]) has `q = p_q = 0`. It takes them back to
+//! Cartesian positions
 //! `x = x₀ + M^{-½} L q` and momenta `p = M^{½} L p_q`. These carry no net
 //! linear momentum, and no angular momentum at the reference geometry (the
 //! Eckart condition), by orthogonality to the rigid motions; the angular
@@ -33,6 +37,9 @@ use crate::hessian::Hessian;
 /// far above it, a straight line written to sixteen digits far below.
 pub const LINEAR: f64 = 1e-6;
 
+/// Boltzmann's constant, hartree per kelvin (CODATA 2018).
+pub const BOLTZMANN: f64 = 3.166_811_563_455_6e-6;
+
 /// Why a molecule's normal modes or widths were refused.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
@@ -40,6 +47,8 @@ pub enum Error {
     Shape(String),
     /// Mode `mode` (0-based, in ascending order of `ω²`) has `ω² ≤ 0`.
     Imaginary { mode: usize, omega_squared: f64 },
+    /// Mode `mode` (0-based) was to be frozen, past the `modes` there are.
+    NoMode { mode: usize, modes: usize },
     /// The width table holds no width for this element.
     UnknownElement(String),
 }
@@ -55,6 +64,9 @@ impl fmt::Display for Error {
                 f,
                 "normal mode {mode} has an imaginary frequency: ω² = {omega_squared:e} hartree²"
             ),
+            Error::NoMode { mode, modes } => {
+                write!(f, "no normal mode {mode} to freeze: {modes} modes, from 0")
+            }
             Error::UnknownElement(s) => write!(f, "no frozen-Gaussian width for element {s:?}"),
         }
     }
@@ -62,7 +74,9 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// A molecule's vibrational normal modes about its reference geometry.
+/// A molecule's vibrational normal modes about its reference geometry, and
+/// the ensemble [`NormalModes::sample`] draws from: 0 K and no mode frozen
+/// until [`NormalModes::at_temperature`] and [`NormalModes::frozen`].
 #[derive(Clone, Debug)]
 pub struct NormalModes {
     geometry: Vec<f64>,
@@ -74,6 +88,10 @@ pub struct NormalModes {
     l: Vec<f64>,
     /// The reference's axis if it is linear.
     axis: Option<[f64; 3]>,
+    /// Kelvin.
+    temperature: f64,
+    /// Per mode, whether a sample leaves it at its minimum.
+    frozen: Vec<bool>,
 }
 
 /// One initial condition: Cartesian positions (bohr) and momenta.
@@ -214,7 +232,38 @@ impl NormalModes {
             frequencies: squares.iter().map(|w2| w2.sqrt()).collect(),
             l,
             axis,
+            temperature: 0.0,
+            frozen: vec![false; modes],
         })
+    }
+
+    /// These modes sampled at `temperature` kelvin.
+    ///
+    /// # Panics
+    ///
+    /// If `temperature` is negative or not finite.
+    pub fn at_temperature(mut self, temperature: f64) -> Self {
+        assert!(
+            temperature.is_finite() && temperature >= 0.0,
+            "temperature {temperature:e} K"
+        );
+        self.temperature = temperature;
+        self
+    }
+
+    /// These modes with `modes` (0-based, ascending in `ω`) alone left at
+    /// their minimum, `q = p_q = 0`; one past the mode count is an error.
+    /// The other modes' draws are the ones they have with none frozen.
+    pub fn frozen(mut self, modes: &[usize]) -> Result<Self, Error> {
+        self.frozen.fill(false);
+        let count = self.frozen.len();
+        for &mode in modes {
+            *self
+                .frozen
+                .get_mut(mode)
+                .ok_or(Error::NoMode { mode, modes: count })? = true;
+        }
+        Ok(self)
     }
 
     /// Each mode's `ω`, ascending, in hartree: 3N − 6 of them, or 3N − 5 for
@@ -243,16 +292,24 @@ impl NormalModes {
 
     /// Initial condition `index` of the set drawn with `seed`: ChaCha8 seeded
     /// by `seed` on stream `index`, so it depends on the two alone, not on
-    /// how many samples are drawn or in what order.
+    /// how many samples are drawn or in what order. The temperature scales
+    /// the same deviates and a frozen mode's are drawn and dropped, so the
+    /// samples of one index at two temperatures are correlated.
     pub fn sample(&self, seed: u64, index: u64) -> Sample {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         rng.set_stream(index);
         let modes = self.frequencies.len();
         let mut q = Vec::with_capacity(modes);
         let mut pq = Vec::with_capacity(modes);
-        for w in &self.frequencies {
-            q.push(normal(&mut rng) / (2.0 * w).sqrt());
-            pq.push(normal(&mut rng) * (w / 2.0).sqrt());
+        for (&w, &frozen) in self.frequencies.iter().zip(&self.frozen) {
+            // 1 at 0 K, which leaves the ground state's draws to the bit.
+            let thermal = if frozen {
+                0.0
+            } else {
+                thermal(w, self.temperature).sqrt()
+            };
+            q.push(normal(&mut rng) / (2.0 * w).sqrt() * thermal);
+            pq.push(normal(&mut rng) * (w / 2.0).sqrt() * thermal);
         }
         let d = self.geometry.len();
         let mut positions = self.geometry.clone();
@@ -368,6 +425,16 @@ impl Widths {
         }
         Ok(out)
     }
+}
+
+/// `coth(ω / 2kT)`, the factor of a mode's thermal Wigner variances over the
+/// ground state's: exactly 1 at 0 K and, `tanh` saturating, wherever
+/// `ω ≫ kT`.
+fn thermal(omega: f64, temperature: f64) -> f64 {
+    if temperature == 0.0 {
+        return 1.0;
+    }
+    1.0 / (omega / (2.0 * BOLTZMANN * temperature)).tanh()
 }
 
 /// A standard normal deviate, by Box–Muller.
@@ -690,6 +757,111 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// `sample`'s normal coordinates and momenta, `(q_k, p_k)` per mode.
+    fn normal_coordinates(h: &Hessian, modes: &NormalModes, sample: &Sample) -> Vec<(f64, f64)> {
+        (0..modes.frequencies().len())
+            .map(|k| {
+                let l = modes.mode(k);
+                let (mut q, mut p) = (0.0, 0.0);
+                for (i, l) in l.iter().enumerate() {
+                    let s = h.masses[i / 3].sqrt();
+                    q += l * s * (sample.positions[i] - h.geometry[i]);
+                    p += l * sample.momenta[i] / s;
+                }
+                (q, p)
+            })
+            .collect()
+    }
+
+    /// #6216's acceptance: 20000 draws at 300 K, each mode's variances within
+    /// 5 standard errors (`σ² √(2/(n − 1))`) of `coth(ω/2kT) / 2ω` and
+    /// `(ω/2) coth(ω/2kT)`, the closed form written with exponentials here.
+    /// The three softest modes' `coth` is over 5 standard errors above 1, so
+    /// a 0 K sample would fail.
+    #[test]
+    fn thermal_sample_has_the_closed_form_s_variances() {
+        let h = bent();
+        let modes = NormalModes::new(&h).unwrap().at_temperature(300.0);
+        let n = 20000;
+        let draws: Vec<Vec<(f64, f64)>> = (0..n)
+            .map(|s| normal_coordinates(&h, &modes, &modes.sample(6216, s)))
+            .collect();
+        let nf = n as f64;
+        let bound = 5.0 * (2.0 / (nf - 1.0)).sqrt();
+        let variance = |x: &dyn Fn(&(f64, f64)) -> f64, k: usize| {
+            let mean = draws.iter().map(|d| x(&d[k])).sum::<f64>() / nf;
+            draws.iter().map(|d| (x(&d[k]) - mean).powi(2)).sum::<f64>() / (nf - 1.0)
+        };
+        for (k, w) in modes.frequencies().iter().enumerate() {
+            let boltzmann = (-w / (3.166_811_563e-6 * 300.0)).exp();
+            let coth = (1.0 + boltzmann) / (1.0 - boltzmann);
+            assert!(k > 2 || coth > 1.0 + bound, "mode {k}: coth {coth}");
+            let q = variance(&|d| d.0, k) / (coth / (2.0 * w));
+            let p = variance(&|d| d.1, k) / (w / 2.0 * coth);
+            println!("mode {k}: coth {coth:.4}, variances over closed form {q:.5} {p:.5}");
+            assert!((q - 1.0).abs() < bound, "mode {k}: q {q} ± {bound}");
+            assert!((p - 1.0).abs() < bound, "mode {k}: p {p} ± {bound}");
+        }
+    }
+
+    /// At 0 K the factor is 1, so a sample is the ground state's to the bit;
+    /// it is 1 too where `ω/2kT` is large or overflows, at least 1 and
+    /// finite between, and `σ_q²` meets its classical limit `kT/ω²` within the
+    /// next term of its expansion, `1/(12 kT)`.
+    #[test]
+    fn thermal_factor_has_both_limits() {
+        let ground = NormalModes::new(&bent()).unwrap();
+        for zero in [0.0, -0.0, 1e-3, f64::from_bits(1)] {
+            let cold = ground.clone().at_temperature(zero);
+            assert_eq!(cold.sample(42, 5), ground.sample(42, 5));
+        }
+        for w in [1e-12, 1e-3, 0.02, 10.0] {
+            for t in [f64::from_bits(1), 1e-300, 1e-3, 300.0, 1e200] {
+                let c = thermal(w, t);
+                assert!(c.is_finite() && c >= 1.0, "ω {w:e}, T {t:e}: {c:e}");
+            }
+        }
+        for (w, t) in [(1e-4, 300.0), (1e-3, 3e3), (0.02, 1e5)] {
+            let kt = BOLTZMANN * t;
+            let over = thermal(w, t) / (2.0 * w) - kt / (w * w);
+            let next = 1.0 / (12.0 * kt);
+            println!(
+                "ω {w:e}, T {t:e}: σ_q² − kT/ω² is {:.6} of 1/12kT",
+                over / next
+            );
+            assert!(over > 0.0 && over < next, "ω {w:e}, T {t:e}: {over:e}");
+        }
+    }
+
+    /// A frozen mode stays at its minimum, exactly in position and in
+    /// momentum up to the rotation's removal, the others' positions as with
+    /// none frozen; all frozen is the reference at rest; a mode past the
+    /// count is refused by name.
+    #[test]
+    fn frozen_modes_stay_at_their_minimum() {
+        let h = bent();
+        let modes = NormalModes::new(&h).unwrap().at_temperature(300.0);
+        let some = modes.clone().frozen(&[0, 4]).unwrap();
+        let free = normal_coordinates(&h, &modes, &modes.sample(1, 0));
+        let held = normal_coordinates(&h, &some, &some.sample(1, 0));
+        for (k, w) in modes.frequencies().iter().enumerate() {
+            let q = if k == 0 || k == 4 { 0.0 } else { free[k].0 };
+            assert!((held[k].0 - q).abs() < 1e-12, "mode {k}: {}", held[k].0);
+            if q == 0.0 {
+                // Second order in the displacement: far under σ_p.
+                let p = held[k].1 / (w / 2.0).sqrt();
+                assert!(p.abs() < 0.1, "mode {k}: p {p} σ_p");
+            }
+        }
+        let rest = modes.clone().frozen(&[0, 1, 2, 3, 4, 5]).unwrap();
+        let s = rest.sample(1, 0);
+        assert_eq!(s.positions, h.geometry);
+        assert!(s.momenta.iter().all(|p| *p == 0.0));
+        let e = modes.frozen(&[2, 6]).unwrap_err();
+        assert_eq!(e, Error::NoMode { mode: 6, modes: 6 });
+        assert!(e.to_string().contains("no normal mode 6"));
     }
 
     /// The seed and index alone fix a sample, and different indices differ.
