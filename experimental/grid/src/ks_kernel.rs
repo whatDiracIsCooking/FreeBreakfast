@@ -85,7 +85,7 @@ mod second;
 mod tests;
 
 pub use derivative::derivative;
-pub use nuclear::gradient;
+pub use nuclear::{gradient, gradient_terms};
 
 /// The chunks [`KsKernel::apply`] runs in parallel before adding their
 /// sums, so that it holds at most this many partial matrices.
