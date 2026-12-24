@@ -15,6 +15,15 @@
 //! the transition folds as one vector's would: over the triangle Φ's rows
 //! are the triangle's, F|c⟩'s triangle is two gemvs a string, and its other
 //! half is [`fb_ci_rdm3_mirror`](crate::fb_ci_rdm3_mirror)'s.
+//!
+//! **Over a restricted space** ([`trans_rdm3`]'s, `docs/rasscf.md`, "The
+//! space") the vector is the space's, in block order, Φ is gathered over the
+//! space's own rows, so F|c⟩ is its part inside the space, and dm4f is
+//! [`trans_rdm3`]'s over the space at the extended space +1. That is exact
+//! for the f its caller gives with f_tu zeroed between RAS subspaces (F̂′,
+//! `docs/caspt2.md`, "The zeroth-order Hamiltonian"), which maps the space
+//! into itself; for f_tu whole it drops F|c⟩'s part outside the space,
+//! which would need +2, and is not that dm4f. Nothing folds there.
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -32,7 +41,9 @@ const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The doubles of scratch [`rdm4_f`] takes over `n` orbitals and `n_det`
 /// determinants of a vector declared `parity`, at a tile of `width`: F|c⟩,
-/// `n_det`, the transition dm1 and dm2 [`trans_rdm3`] writes beside dm3,
+/// `n_det` (over a restricted space the extended space's dimension, as
+/// [`rdm3_scratch_len`](super::rdm3_scratch_len)'s, which bounds the
+/// space's), the transition dm1 and dm2 [`trans_rdm3`] writes beside dm3,
 /// `n² + n⁴`, and [`trans_rdm3`]'s own, its fixed regions (the bra's Φ,
 /// which holds the vector's Φ for F|c⟩ first, the pair indices and Out) and
 /// its tile of `n² + P` doubles a determinant, `P = n² (n² + 1) / 2`. A
@@ -69,6 +80,13 @@ pub fn rdm4_f_scratch_len(n: usize, n_det: usize, width: usize, parity: Parity) 
 /// [`rdm4_f_scratch_len`]`(n, n_det, 0, parity)`. Returns the number of
 /// tiles. It does not synchronize.
 ///
+/// Over a restricted space, whose tables `alpha` carries
+/// ([`DeviceStringSet::upload_space`]), `vector` is the space's in its
+/// block order, F|c⟩ its part inside the space, and `n_det` of
+/// [`rdm4_f_scratch_len`] the extended space's dimension (the module's
+/// "Over a restricted space"): dm4f is exact for an f its caller zeroed
+/// between RAS subspaces, and the f it is given is what it reads.
+///
 /// `f` is read as `Σ_pq f_pq E_qp`, F for a symmetric f. `parity` is the
 /// vector's, as [`rdm3`](super::rdm3)'s: [`Parity::Even`] or
 /// [`Parity::Odd`] over one set for both spins walks the triangle alone,
@@ -76,9 +94,10 @@ pub fn rdm4_f_scratch_len(n: usize, n_det: usize, width: usize, parity: Parity) 
 /// determinant.
 ///
 /// # Errors
-/// `InvalidConfig` for a vector whose length is not `n_α n_β`;
+/// `InvalidConfig` for a vector whose length is not `n_α n_β`, or over a
+/// restricted space its dimension;
 /// `Unsupported` for more than 16 orbitals, the one-hop kernels' bound, and
-/// for a scratch under [`rdm4_f_scratch_len`]`(n, n_α n_β, 1, parity)`, a
+/// for a scratch under [`rdm4_f_scratch_len`]`(n, n_det, 1, parity)`, a
 /// tile of one determinant; each before anything is enqueued, `dm4f`
 /// untouched. Then the failure of an enqueue, a launch, a gemm or a gemv.
 #[debug_requires(
@@ -98,11 +117,17 @@ pub fn rdm4_f(
     let n = alpha.n_orbitals();
     let nn = n * n;
     let (n_alpha, n_beta) = (alpha.strings().len(), beta.strings().len());
-    let n_det = n_alpha * n_beta;
-    if vector.len() != n_det {
+    // The vector's rows and trans_rdm3's Φ's: every determinant, or over a
+    // restricted space the space's and the extended space's.
+    let space = alpha.dimensions();
+    let [n_vec, n_det] = space.unwrap_or([n_alpha * n_beta; 2]);
+    if vector.len() != n_vec {
+        let over = match space {
+            Some(_) => "the restricted space's".to_string(),
+            None => format!("{n_alpha} × {n_beta}"),
+        };
         return Err(Error::config(format!(
-            "rdm4_f: the vector holds {} doubles, but {n_alpha} × {n_beta} determinants are \
-             {n_det}",
+            "rdm4_f: the vector holds {} doubles, but {over} determinants are {n_vec}",
             vector.len()
         )));
     }
@@ -111,7 +136,7 @@ pub fn rdm4_f(
             "rdm4_f: {n} orbitals, past the one-hop kernels' {ONE_HOP_MAX_ORBITALS}"
         )));
     }
-    let folded = folds(alpha, beta, (parity, parity));
+    let folded = space.is_none() && folds(alpha, beta, (parity, parity));
     let walks = if folded { parity } else { Parity::None };
     let least = rdm4_f_scratch_len(n, n_det, 1, walks);
     if scratch.len() < least {
@@ -122,17 +147,20 @@ pub fn rdm4_f(
         )));
     }
     let (mut ket, mut rest) = split_at_mut(scratch, n_det);
+    let mut ket = part_mut(&mut ket, 0, n_vec);
     let (mut dm2f, mut rest) = split_at_mut(&mut rest, nn);
     let (mut dm3f, mut rest) = split_at_mut(&mut rest, n.pow(4));
-    // The vector's Φ sits where trans_rdm3 gathers its bra's, at the same
-    // rows, so it fits that region.
-    let mut phi = part_mut(&mut rest, 0, nn * walked(n_det, folded));
-    launch::gather_phi(gpu, folded, n, (alpha, beta), None, vector, &mut phi)?;
+    // The vector's Φ sits where trans_rdm3 gathers its bra's, at as many
+    // rows or fewer, so it fits that region. Over a space its rows are the
+    // space's own, reading the space's vector: F|c⟩ inside the space.
+    let mut phi = part_mut(&mut rest, 0, nn * walked(n_vec, folded));
+    let within = space.map(|_| (0, 0));
+    launch::gather_phi(gpu, folded, n, (alpha, beta), within, vector, &mut phi)?;
     if folded {
         folded_ket(gpu, (n, n_alpha, sigma(folded, parity)), &phi, f, &mut ket)?;
     } else {
         // n² is at most 2⁸ and the determinants within the gather's i32.
-        let (nn32, d32) = (nn as i32, n_det as i32);
+        let (nn32, d32) = (nn as i32, n_vec as i32);
         gpu.gemv(OP_T, nn32, d32, 1.0, &phi, nn32, f, 0.0, &mut ket)?;
     }
     trans_rdm3(

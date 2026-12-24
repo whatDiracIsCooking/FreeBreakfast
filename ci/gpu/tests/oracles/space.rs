@@ -12,9 +12,95 @@
 //! elements. [`embed`] puts one in the whole CAS sector, where the parent
 //! module's oracles take it, the space's RDMs being those of the embedded
 //! vectors; [`host_trans_dm2_within_the_space`] is dm2 with its
-//! intermediate cut to the space itself, the planted miss.
+//! intermediate cut to the space itself, the planted miss. [`RAS_SPACES`]
+//! are the device cases' spaces, [`Ras`] one of them built.
 
 use fb_ci::strings::{Space, StringSet};
+
+/// A RAS space's spec: n, (N_α, N_β), `ras = [n1, n2, n3]` and
+/// (`max_holes`, `max_electrons`).
+pub type RasSpec = (usize, (usize, usize), [usize; 3], (usize, usize));
+
+/// The four RAS spaces of the RASPT2 goldens, typed in from their specs.
+/// The first three bind; the last, at limits RAS1's one orbital and RAS3's
+/// one cannot reach, does not.
+pub const RAS_SPACES: [RasSpec; 4] = [
+    (4, (2, 2), [1, 2, 1], (1, 1)),
+    (4, (2, 1), [1, 1, 2], (1, 1)),
+    (6, (3, 3), [2, 2, 2], (2, 2)),
+    (4, (2, 2), [1, 2, 1], (2, 2)),
+];
+
+/// A RAS space: its subspaces' orbital counts, its two sets, built at one
+/// more hole and electron than its limits, the space and its extended space
+/// over them, and the CAS sector's sets of the same orbitals and electrons.
+pub struct Ras {
+    pub ras: [usize; 3],
+    pub alpha: StringSet,
+    pub beta: StringSet,
+    pub space: Space,
+    pub extended: Space,
+    pub cas: (StringSet, StringSet),
+}
+
+impl Ras {
+    /// One of [`RAS_SPACES`].
+    pub fn new((n, (na, nb), ras, (holes, electrons)): RasSpec) -> Self {
+        let [n1, _, n3] = ras;
+        let set = |e| StringSet::restricted(n, e, n1, n3, holes + 1, electrons + 1).unwrap();
+        let (alpha, beta) = (set(na), set(nb));
+        let space = Space::new(&alpha, &beta, holes, electrons).unwrap();
+        let extended = Space::new(&alpha, &beta, holes + 1, electrons + 1).unwrap();
+        let cas = (
+            StringSet::new(n, na).unwrap(),
+            StringSet::new(n, nb).unwrap(),
+        );
+        Ras {
+            ras,
+            alpha,
+            beta,
+            space,
+            extended,
+            cas,
+        }
+    }
+
+    /// The sets and the spaces, as a device case's runner takes them.
+    pub fn device(&self) -> ((&StringSet, &StringSet), Option<(&Space, &Space)>) {
+        (
+            (&self.alpha, &self.beta),
+            Some((&self.space, &self.extended)),
+        )
+    }
+
+    /// The sets and the space, as the oracles take them.
+    pub fn oracle(&self) -> (&StringSet, &StringSet, &Space) {
+        (&self.alpha, &self.beta, &self.space)
+    }
+
+    /// `c`, a vector of the space, in the CAS sector's full layout.
+    pub fn embed(&self, c: &[f64]) -> Vec<f64> {
+        embed(self.oracle(), (&self.cas.0, &self.cas.1), c)
+    }
+
+    /// `f`, `n × n` row-major, with f_tu zeroed for t and u in different
+    /// subspaces, F̂′'s active block (`docs/caspt2.md`, "The zeroth-order
+    /// Hamiltonian").
+    pub fn zeroed_between(&self, f: &[f64]) -> Vec<f64> {
+        let n = self.alpha.n_orbitals();
+        let [n1, n2, _] = self.ras;
+        let subspace = |p: usize| usize::from(p >= n1) + usize::from(p >= n1 + n2);
+        (0..n * n)
+            .map(|k| {
+                if subspace(k / n) == subspace(k % n) {
+                    f[k]
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
+}
 
 /// σ = P H P c: for every pair (ka, kb) of the sets' strings, D_K =
 /// (E c)_K over K's lists, its targets read through the space; σ_K +=
