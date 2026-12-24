@@ -89,7 +89,7 @@ pub(crate) fn largest(v: &[f64]) -> f64 {
 }
 
 /// The committed `file` of `set`, its shape and its values in C order.
-fn read(set: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
+pub(crate) fn read(set: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
     let at = nevpt2_cubic::path(file);
     let again = |e: &dyn std::fmt::Display| -> ! {
         panic!(
@@ -105,7 +105,7 @@ fn read(set: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
 }
 
 /// The ladder `[4][n3][len]` as written: D(h), D(2h), D(4h), the rounding.
-fn ladder_of(shape: &[usize], v: &[f64], h: f64) -> Ladder {
+pub(crate) fn ladder_of(shape: &[usize], v: &[f64], h: f64) -> Ladder {
     let (n3, len) = (shape[1], shape[2]);
     let layer = |k: usize| v[k * n3 * len..(k + 1) * n3 * len].to_vec();
     Ladder {

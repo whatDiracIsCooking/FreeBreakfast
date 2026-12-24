@@ -2,7 +2,8 @@
 //! QD state", "The one parametrization at third order", "Dynamic
 //! weights"): at fixed weights the unequal one every `qd_unequal_*` set
 //! reads and the equal one every `qd_equal_*` set reads, and at dynamic
-//! weights the one every `qd_dynamic_*` set reads.
+//! weights the one every `qd_dynamic_*` set reads; at the doublet the SA-3
+//! of doublets every `qd_doublet_*` set reads.
 //!
 //! - **The case**: [`H2CO`], the skew H₂CO of `qd_nevpt2.json`, C₁,
 //!   CAS(4,3), the SA-3 at [`UNEQUAL`], `casscf_nac.json`'s
@@ -13,7 +14,10 @@
 //!   ζ_sr each pair's multiplier. Or at [`DYNAMIC`]'s β
 //!   ([`Point::dynamic`]), the weights moving with the roots' energies, ω
 //!   = w(E): the SA solved at its own dynamic weights
-//!   ([`water::Sa::dynamic`]), every pair rotating and ζ zero.
+//!   ([`water::Sa::dynamic`]), every pair rotating and ζ zero. Or
+//!   [`DOUBLET_SA3`] at [`EQUAL`] ([`Point::doublet`]): the skew water
+//!   cation, Cs, its three lowest doublets, of two irreps, every pair an
+//!   equal one.
 //! - **The point** ([`Point::on`]): the SA-3 DF-CASSCF solved in the run
 //!   from the case's committed start by [`water::Sa`] at the weights to
 //!   [`water::SA_POINT_TOL_GRAD`], the roots the solver's own lowest, the
@@ -51,6 +55,11 @@
 //! - **The one parametrization** ([`Point::inputs_at`]): the one-root
 //!   point's orbitals and B ([`Case::moved`]), and the roots by the root
 //!   set's exponential ([`turned`]).
+//! - **The coupled operator's products** ([`Point::on_with`]): at fixed
+//!   equal weights, `RelaxedHessian::apply_coupled` of the point's H̃ on
+//!   each given column (κ_nr over the packed pairs, then every root's CI
+//!   part in the full layout), its orbital rows then every root's CI rows,
+//!   unweighted, solving nothing: what a minimum's gate reads.
 
 #![allow(
     clippy::disallowed_macros,
@@ -82,8 +91,16 @@ use super::super::super::rotated;
 use super::super::super::water::{
     self, BATCH, Cas, Contraction, EriS, QdMoved, QdMultipliers, Run, Sa, Shared, TOLERANCE, Water,
 };
-use super::super::point::{Case, H2CO, Inputs, PC_FLOOR};
+use super::super::point::{self as one_root, Case, H2CO, Inputs, PC_FLOOR};
 
+/// The SA-3 of doublets: [`one_root::DOUBLET`]'s skew water cation, from
+/// `nevpt2_points/`' SA-3 solve of its DF-ROHF at equal weights, the tree's
+/// own to |g| < 1e-11 (`nevpt2_open_shell_device`'s
+/// `h2o_skew_cation_sto3g_sa3`).
+pub const DOUBLET_SA3: Case = Case {
+    start: "nevpt2_points/scf_water_cation_skew_sto3g_core2_cas4_3a2b_w0.3333-0.3333-0.3333",
+    ..one_root::DOUBLET
+};
 /// The fixed unequal weights.
 pub const UNEQUAL: [f64; 3] = [0.5, 0.3, 0.2];
 /// The fixed equal weights.
@@ -194,7 +211,26 @@ impl Point {
     /// # Panics
     /// If the plan fails, the solve, the CP solve or a Lagrangian among it.
     pub fn on(case: &'static Case, weights: &[f64]) -> Point {
-        Point::weighted(case, weights, None)
+        Point::weighted(case, weights, None, Vec::new()).0
+    }
+
+    /// [`Point::on`] and the coupled CASSCF operator's products on
+    /// `columns` there (the module's "The coupled operator's products"),
+    /// at equal weights.
+    ///
+    /// # Panics
+    /// [`Point::on`]'s, a product's failure, and if a pair of `weights`
+    /// rotates.
+    pub fn on_with(
+        case: &'static Case,
+        weights: &[f64],
+        columns: &[Vec<f64>],
+    ) -> (Point, Vec<Vec<f64>>) {
+        assert!(
+            rotating_pairs(weights).all(|r| !r),
+            "the products are taken at equal weights"
+        );
+        Point::weighted(case, weights, None, columns.to_vec())
     }
 
     /// The point at `case` and the dynamic weights at β = `beta` (Eh⁻¹)
@@ -205,20 +241,26 @@ impl Point {
     /// [`Point::on`]'s, and for a β `DynamicWeights` refuses.
     pub fn on_dynamic(case: &'static Case, beta: f64) -> Point {
         let dynamic = DynamicWeights::new(beta).expect("a positive β");
-        Point::weighted(case, &EQUAL, Some(dynamic))
+        Point::weighted(case, &EQUAL, Some(dynamic), Vec::new()).0
     }
 
-    fn weighted(case: &'static Case, weights: &[f64], dynamic: Option<DynamicWeights>) -> Point {
+    fn weighted(
+        case: &'static Case,
+        weights: &[f64],
+        dynamic: Option<DynamicWeights>,
+        columns: Vec<Vec<f64>>,
+    ) -> (Point, Vec<Vec<f64>>) {
         let extra = Weighting {
             weights: weights.to_vec(),
             dynamic,
+            columns,
         };
         let plan = water::run_on(case.water(), case.bases, Probe, extra);
         let got =
             (plan.output(Probe).got.lock().expect("unpoisoned").take()).expect("the probe ran");
         let mut water = case.water();
         water.c = got.c;
-        Point {
+        let point = Point {
             case,
             weights: got.weights,
             dynamic,
@@ -233,7 +275,8 @@ impl Point {
             f_sa: got.f_sa,
             qd: got.qd,
             mu: got.mu,
-        }
+        };
+        (point, got.products)
     }
 
     /// The point at [`H2CO`] and [`UNEQUAL`].
@@ -250,6 +293,14 @@ impl Point {
     /// [`Point::on`]'s.
     pub fn equal() -> Point {
         Point::on(&H2CO, &EQUAL)
+    }
+
+    /// The point at [`DOUBLET_SA3`] and [`EQUAL`].
+    ///
+    /// # Panics
+    /// [`Point::on`]'s.
+    pub fn doublet() -> Point {
+        Point::on(&DOUBLET_SA3, &EQUAL)
     }
 
     /// The point at [`H2CO`] and the dynamic weights at [`DYNAMIC`].
@@ -479,6 +530,7 @@ struct Got {
     f_sa: Vec<f64>,
     qd: [Qd; 2],
     mu: [Vec<f64>; 2],
+    products: Vec<Vec<f64>>,
 }
 
 /// The probe's own buffers on gpu0: the Lagrangian's sums, PC's statuses,
@@ -510,14 +562,18 @@ struct ProbeOutput {
     moved: QdMoved,
     bufs: Bufs,
     roots: Option<Roots>,
+    /// The products' x_o, x_c, y_o and y_c on gpu0.
+    columns: [DeviceBuf<f64>; 4],
     got: std::sync::Mutex<Option<Got>>,
 }
 
 /// The probe's extra: the weights (at dynamic weights the solve's
-/// start's, counting the roots) and the dynamic weights' function.
+/// start's, counting the roots), the dynamic weights' function and the
+/// columns [`Point::on_with`] takes.
 struct Weighting {
     weights: Vec<f64>,
     dynamic: Option<DynamicWeights>,
+    columns: Vec<Vec<f64>>,
 }
 
 /// The point's probe, at the weights its extra holds.
@@ -632,6 +688,7 @@ impl Step<Run<ProbeOutput, Weighting>> for Probe {
                 host_info: Some(budget.pinned::<i32>(0, 1)),
             },
             roots,
+            columns: [count, nr * dim, count, nr * dim].map(|len| budget.device(0, len)),
             got: std::sync::Mutex::new(None),
         })
     }
@@ -664,6 +721,7 @@ impl Step<Run<ProbeOutput, Weighting>> for Probe {
             moved,
             bufs,
             roots: dynamic_roots,
+            columns,
             got,
         } = out;
         let mut passing = pass.take().expect("laid out once").carve(lease)?;
@@ -996,6 +1054,41 @@ impl Step<Run<ProbeOutput, Weighting>> for Probe {
                     gradient: point_lagrangian::sum((&s.basis, &s.aux, &w.molecule), &passed),
                 });
             }
+            // The coupled operator's products on the columns.
+            let mut products = Vec::with_capacity(s.extra.columns.len());
+            let [x_o, x_c, y_o, y_c] = columns;
+            let len = nr * dim;
+            for v in &s.extra.columns {
+                let mut end = bufs.host.take().expect("the staging is home");
+                for (from, to) in [
+                    (&v[..count], &mut *x_o),
+                    (&v[count..count + len], &mut *x_c),
+                ] {
+                    end[..from.len()].copy_from_slice(from);
+                    end = (held.gpu(0).stream())
+                        .upload(&mut part_mut(to, 0, from.len()), end)?
+                        .sync()?;
+                }
+                p.relaxed.apply_coupled(
+                    held,
+                    1,
+                    (&part(x_o, 0, count), &part(x_c, 0, len), &[]),
+                    (
+                        &mut part_mut(y_o, 0, count),
+                        &mut part_mut(y_c, 0, len),
+                        &mut [],
+                    ),
+                )?;
+                let mut product = Vec::with_capacity(count + len);
+                for (from, len) in [(&*y_o, count), (&*y_c, len)] {
+                    end = (held.gpu(0).stream())
+                        .download(end, &part(from, 0, len))?
+                        .sync()?;
+                    product.extend_from_slice(&end[..len]);
+                }
+                bufs.host = Some(end);
+                products.push(product);
+            }
             Ok(Got {
                 c: c0,
                 weights,
@@ -1013,6 +1106,7 @@ impl Step<Run<ProbeOutput, Weighting>> for Probe {
                 mu: mus
                     .try_into()
                     .unwrap_or_else(|_| unreachable!("a μ a contraction")),
+                products,
             })
         })?;
         *got.get_mut().expect("unpoisoned") = Some(point);

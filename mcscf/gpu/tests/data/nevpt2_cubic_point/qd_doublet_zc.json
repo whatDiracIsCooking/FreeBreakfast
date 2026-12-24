@@ -1,0 +1,70 @@
+{
+  "guard": {
+    "zc_sc": [
+      -9.51632324234447e-6,
+      -1.7724032584810647e-6,
+      2.2376731253623357e-6,
+      0.000037377643242678426
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_doublet_point.json": "1dabc5bd9b47f75103cd3f24691d96bda1dbeab82684670cf3a7a885ccca32dd",
+    "tests/data/nevpt2_cubic_point/qd_doublet_zc_ladder_sc.npy": "484f6b8fcae2634093606a1a523416f655146b7f8e228d8befbb69f090ac2b33",
+    "tests/data/nevpt2_cubic_point/qd_doublet_zcx_sc.npy": "c58f023452a0cf37b04aaf2f70c2bee979f0ffd206cfdadcd99d313c74613d4f"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_doublet_zc_device::writes_the_difference_references --test-threads=1",
+    "revision": "5d38917d60f2-dirty"
+  },
+  "record": {
+    "ladder": {
+      "f_pairs": "core then virtual, p > q, symmetrized",
+      "lines": "each coordinate's in-plane part",
+      "steps": [
+        1.0,
+        2.0,
+        4.0
+      ]
+    },
+    "sc": {
+      "h": 0.0009765625,
+      "max_bar": 1.479554005783502e-11,
+      "max_zc": 0.000037377643242678426,
+      "max_zc_response": 0.00010543439087474261,
+      "min_gap": 19.144659990696237,
+      "premise": 0.13729964274794776,
+      "resolved": 18,
+      "state": 2,
+      "visibility": 658603.9414550965,
+      "worst_ratio": 4.104555223139904
+    },
+    "sc_widths": {
+      "delta": 7.62939453125e-6,
+      "of": "the least √(2 N / N″) over every root's own SC norms along the coordinate's in-plane line, its perturber's index in QdMoved::own_norms' order",
+      "perturber": [
+        36,
+        36,
+        36,
+        36,
+        36,
+        36,
+        36,
+        36,
+        36
+      ],
+      "w": [
+        0.019475792144148556,
+        0.12536738709544135,
+        0.044696898110892315,
+        0.049549719077817043,
+        0.5253198390388605,
+        0.09306133070053059,
+        0.031882418806952154,
+        0.10531161572545937,
+        0.031769534176922826
+      ]
+    },
+    "weights": 52690
+  }
+}

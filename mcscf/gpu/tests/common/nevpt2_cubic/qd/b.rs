@@ -9,6 +9,10 @@
 //! the dynamic weights the same differences of [`lx::evaluate_dynamic`]'s
 //! L_x with ω riding ([`displaced_dynamic`], [`evaluate_dynamic`]), μ held
 //! at the point's −b_r (`point::Point::mu`), b^A's ω rows among the rows.
+//! At the Cs doublet point (`point::DOUBLET_SA3`) under SC the lines and
+//! the directions keep the point's irreps: a coordinate line's in-plane
+//! part ([`in_plane`]) and the rows across the irreps ([`cross_irrep`])
+//! zeroed.
 
 #![allow(
     clippy::disallowed_macros,
@@ -16,11 +20,14 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_mcscf::orbital_pairs::Pairs;
 
 use super::super::super::water::{self, Cas, EriS, QdMoved, Run, Sa, Shared};
+use super::super::b::inactive_pairs;
 use super::super::point::PC_FLOOR;
 use super::lx;
 use super::point::{Point, Qd};
@@ -110,6 +117,116 @@ pub fn least_width(norms: &[Vec<f64>; 3], delta: f64) -> (f64, usize) {
             (f64::INFINITY, usize::MAX),
             |l, w| if w.0 < l.0 { w } else { l },
         )
+}
+
+/// v's part in the molecule's plane, each atom's move less its share
+/// along the normal, not renormalized (`total::in_plane` at the QD point).
+pub fn in_plane(p: &Point, v: &[f64]) -> Vec<f64> {
+    let at: Vec<[f64; 3]> = (p.water.molecule.atoms().iter())
+        .map(|a| [a.position.x, a.position.y, a.position.z])
+        .collect();
+    let [u, w] = [1, 2].map(|i| [0, 1, 2].map(|k| at[i][k] - at[0][k]));
+    let n = [
+        u[1] * w[2] - u[2] * w[1],
+        u[2] * w[0] - u[0] * w[2],
+        u[0] * w[1] - u[1] * w[0],
+    ];
+    let norm = n.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let mut out = v.to_vec();
+    for atom in out.chunks_mut(3) {
+        let off: f64 = atom.iter().zip(&n).map(|(x, y)| x * y).sum::<f64>() / norm;
+        atom.iter_mut()
+            .zip(&n)
+            .for_each(|(x, y)| *x -= off * y / norm);
+    }
+    out
+}
+
+/// Each orbital's irrep at a Cs point, by h_MO's blocks there: an entry
+/// past 1e-9 joins two orbitals (`b::cross_irrep`'s rule).
+pub fn orbital_irreps(p: &Point) -> Vec<usize> {
+    let (m, h) = (p.water.n_mo, &p.h_mo);
+    let mut irrep = vec![usize::MAX; m];
+    let mut next = 0;
+    for start in 0..m {
+        if irrep[start] != usize::MAX {
+            continue;
+        }
+        let mut stack = vec![start];
+        irrep[start] = next;
+        while let Some(at) = stack.pop() {
+            for q in 0..m {
+                if irrep[q] == usize::MAX && h[at + m * q].abs() > 1e-9 {
+                    irrep[q] = next;
+                    stack.push(q);
+                }
+            }
+        }
+        next += 1;
+    }
+    irrep
+}
+
+/// The rows of `lx::n_param` that move the point out of its irreps
+/// (`b::cross_irrep` over the roots): an orbital pair's, κ_nr's or κ_oo's,
+/// across [`orbital_irreps`]; root r's over determinants of another irrep
+/// than its own, a determinant's the parity of its electrons in the
+/// active orbitals outside the first active one's irrep, a root's that of
+/// its largest component; and a pair r < s's of roots of different irreps.
+pub fn cross_irrep(p: &Point) -> Vec<bool> {
+    let w = &p.water;
+    let (m, nr) = (w.n_mo, p.weights.len());
+    let dim = p.roots.len() / nr;
+    let irrep = orbital_irreps(p);
+    let pairs = Pairs::new(m, w.n_core, w.n_act).expect("the point's pairs");
+    let [count, len, _, _] = lx::blocks(p);
+    let mut cross = vec![false; lx::n_param(p)];
+    for q in 0..m {
+        for pp in q + 1..m {
+            if let Some(at) = pairs.position(pp, q) {
+                cross[at] = irrep[pp] != irrep[q];
+            }
+        }
+    }
+    let (alpha, beta) = (
+        StringSet::new(w.n_act, w.electrons.0).expect("the point's strings"),
+        StringSet::new(w.n_act, w.electrons.1).expect("the point's strings"),
+    );
+    let other: u64 = (0..w.n_act)
+        .filter(|&k| irrep[w.n_core + k] != irrep[w.n_core])
+        .map(|k| 1 << k)
+        .sum();
+    let parity: Vec<u32> = (alpha.strings().iter())
+        .flat_map(|a| {
+            (beta.strings().iter())
+                .map(move |b| ((a & other).count_ones() + (b & other).count_ones()) % 2)
+        })
+        .collect();
+    let roots: Vec<u32> = (0..nr)
+        .map(|r| {
+            let root = &p.roots[r * dim..(r + 1) * dim];
+            let largest = (0..dim)
+                .max_by(|&i, &j| root[i].abs().total_cmp(&root[j].abs()))
+                .expect("a root");
+            parity[largest]
+        })
+        .collect();
+    for r in 0..nr {
+        for (k, &d) in parity.iter().enumerate() {
+            cross[count + r * dim + k] = d != roots[r];
+        }
+    }
+    let mut at = count + len;
+    for r in 0..nr {
+        for s in r + 1..nr {
+            cross[at] = roots[r] != roots[s];
+            at += 1;
+        }
+    }
+    for (k, &(pp, q)) in inactive_pairs(m, (w.n_core, w.n_act)).iter().enumerate() {
+        cross[at + k] = irrep[pp] != irrep[q];
+    }
+    cross
 }
 
 /// The norms probe's extra: the weights and the inputs.
