@@ -1695,6 +1695,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_equal_zc_device.rs`: `the_qd_equal_closed_form_at_the_point_is_the_lagrangians`; representatives `the_qd_equal_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_n_share_device.rs`: `qd_n_share_is_the_harnesss_n_part_sc_and_pc`, `qd_rho_share_is_the_harnesss_rho_part_sc_and_pc`; representatives `qd_n_share_packs_the_products_rows`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_pairs_share_device.rs`: `qd_pairs_share_is_the_harnesss_pairs_part_sc_and_pc`; representatives `qd_pairs_share_is_linear_in_p`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_qd_source_device.rs`: `qd_source_is_qd_unequal_b_sc_and_pc`; representatives `the_qd_unequal_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_b_device.rs`: `the_qd_lagrangian_gradient_is_the_difference_at_the_check_geometries`; representatives `the_qd_unequal_b_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_b_shares_device.rs`: `the_qd_unequal_shares_are_their_terms_differences_and_hold_the_guard`; representatives `the_qd_unequal_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_couplings_device.rs`: `the_qd_unequal_couplings_are_the_numerators`; representatives `the_qd_unequal_couplings_ladders_hold_and_the_guard_fails_on_a_changed_point`.

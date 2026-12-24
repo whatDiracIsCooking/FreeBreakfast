@@ -48,18 +48,18 @@ use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 /// What the probe takes from the point, on the host: C₀, the roots and
 /// weights, each contraction's λ = (Z, {z_r}), the coordinates' integral
 /// derivatives and x^A's κ and ċ.
-struct Extra {
-    c: Vec<f64>,
-    weights: Vec<f64>,
-    lambdas: Vec<(Vec<f64>, Vec<f64>)>,
-    h_x: Vec<f64>,
-    tau: Vec<f64>,
-    w: Vec<f64>,
-    kappa: Vec<f64>,
-    c_dot: Vec<f64>,
+pub(crate) struct Extra {
+    pub(crate) c: Vec<f64>,
+    pub(crate) weights: Vec<f64>,
+    pub(crate) lambdas: Vec<(Vec<f64>, Vec<f64>)>,
+    pub(crate) h_x: Vec<f64>,
+    pub(crate) tau: Vec<f64>,
+    pub(crate) w: Vec<f64>,
+    pub(crate) kappa: Vec<f64>,
+    pub(crate) c_dot: Vec<f64>,
 }
 
-struct ProbeOutput {
+pub(crate) struct ProbeOutput {
     sa: Sa,
     spans: Option<Spans>,
     /// h^x, τ^x, W^x and λ on gpu0, and the share's scratch.
@@ -67,11 +67,11 @@ struct ProbeOutput {
     scratch: DeviceBuf<f64>,
     host: Option<PinnedBuf<f64>>,
     /// Each contraction's share, then the solve's roots.
-    got: Mutex<Option<(Vec<ZShare>, Vec<f64>)>>,
+    pub(crate) got: Mutex<Option<(Vec<ZShare>, Vec<f64>)>>,
 }
 
 #[derive(Clone, Copy)]
-struct Probe;
+pub(crate) struct Probe;
 
 impl Step<Run<ProbeOutput, Extra>> for Probe {
     const NAME: &'static str = "qd_z_share";
