@@ -4,6 +4,7 @@
 
 use super::Sizes;
 use super::reduce::{Graph, Item, Use};
+use super::sweep::halved;
 use crate::plan::Label;
 
 /// How often every product's choice is made again, the others' standing.
@@ -24,6 +25,23 @@ pub struct Factor {
     pub inner_first: bool,
 }
 
+/// The labels of a product: summed, of the left factor alone, and of the
+/// right one alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Group {
+    Inner,
+    Rows,
+    Columns,
+}
+
+/// Which label of a product is made a slab at a time: its group's slowest.
+#[derive(Clone, Copy, Debug)]
+pub struct Cut {
+    pub group: Group,
+    /// The left factor is the integrals, the one that has the slab alone.
+    pub on_left: bool,
+}
+
 /// `coefficient × left × right`, a matrix product.
 #[derive(Clone, Copy, Debug)]
 pub struct Step {
@@ -37,6 +55,8 @@ pub struct Step {
     pub rows: usize,
     pub inner: usize,
     pub columns: usize,
+    /// In a sweep by slabs.
+    pub cut: Option<Cut>,
 }
 
 impl Step {
@@ -55,7 +75,11 @@ pub struct Layout {
 pub fn lay_out(graph: &Graph, sizes: Sizes) -> Layout {
     let mut chosen = Chosen::new(graph, sizes);
     let mut products = Vec::new();
+    let by_halves: Vec<_> = graph.sweeps.iter().filter(|x| x.halves).collect();
     for (node, made) in graph.nodes.iter().enumerate() {
+        if by_halves.iter().any(|x| x.made.contains(&node)) {
+            continue;
+        }
         for (c, item) in &made.terms {
             if let Item::Product(left, right) = item {
                 products.push(Pending::new(node, *c, left, right, graph));
@@ -68,6 +92,17 @@ pub fn lay_out(graph: &Graph, sizes: Sizes) -> Layout {
     };
     let mut places: Vec<usize> = (0..products.len()).collect();
     places.sort_by_cached_key(|&k| std::cmp::Reverse(size(&products[k])));
+    let mut halves = Vec::new();
+    for sweep in by_halves {
+        for &node in &sweep.made {
+            for term in &graph.nodes[node].terms {
+                let term = halved(term, &sweep.integrals).expect("the sweep's way");
+                let from = chosen.fix(term.factor.node, &term.factor.labels, &term.from);
+                let to = chosen.fix(node, &graph.nodes[node].labels, &term.to);
+                halves.push((node, term, from, to));
+            }
+        }
+    }
     let mut ways: Vec<Option<Way>> = vec![None; products.len()];
     for _ in 0..PASSES {
         for &k in &places {
@@ -85,6 +120,28 @@ pub fn lay_out(graph: &Graph, sizes: Sizes) -> Layout {
         let way = way.expect("every product was placed");
         steps[product.node].push(product.step(&way, &orders, sizes));
     }
+    for (node, term, from, to) in halves {
+        let factor = |node: usize, order: usize| Factor {
+            node,
+            order,
+            inner_first: true,
+        };
+        let place = |node: usize, order: &Order| {
+            let place = orders[node].iter().position(|x| x == order);
+            place.expect("it is in use")
+        };
+        steps[node].push(Step {
+            coefficient: term.coefficient,
+            left: factor(term.factor.node, place(term.factor.node, &from)),
+            right: factor(term.integrals, 0),
+            order: place(node, &to),
+            left_first: false,
+            rows: sizes.product(&term.from[2..]),
+            inner: sizes.product(&term.from[..2]),
+            columns: sizes.virtuals * sizes.virtuals,
+            cut: None,
+        });
+    }
     Layout { orders, steps }
 }
 
@@ -98,6 +155,9 @@ struct Pending<'a> {
     inner: Vec<Label>,
     rows: Vec<Label>,
     columns: Vec<Label>,
+    /// The label that is made a slab at a time, and whether the left factor
+    /// is the integrals.
+    cut: Option<(Label, bool)>,
 }
 
 /// The order of each group, and the way around that each array has them.
@@ -112,9 +172,18 @@ struct Way {
 
 impl<'a> Pending<'a> {
     fn new(node: usize, coefficient: f64, left: &'a Use, right: &'a Use, graph: &'a Graph) -> Self {
+        let mut integrals = graph.sweeps.iter().flat_map(|x| &x.integrals);
+        let cut = integrals.find_map(|x| {
+            let on_left = x.node == left.node;
+            let on = if on_left { left } else { right };
+            (x.node == on.node).then(|| (on.labels[x.axis], on_left))
+        });
         let split = |of: &[Label], by: &[Label], shared: bool| -> Vec<Label> {
             let some = of.iter().filter(|x| by.contains(x) == shared);
-            some.copied().collect()
+            let mut some: Vec<Label> = some.copied().collect();
+            // The one that is cut is the slowest.
+            some.sort_by_key(|&x| cut.is_some_and(|(y, _)| x == y));
+            some
         };
         Self {
             node,
@@ -125,6 +194,7 @@ impl<'a> Pending<'a> {
             inner: split(&left.labels, &right.labels, true),
             rows: split(&left.labels, &right.labels, false),
             columns: split(&right.labels, &left.labels, false),
+            cut,
         }
     }
 
@@ -181,6 +251,16 @@ impl<'a> Pending<'a> {
             rows: sizes.product(&self.rows),
             inner: sizes.product(&self.inner),
             columns: sizes.product(&self.columns),
+            cut: self.cut.map(|(label, on_left)| {
+                let group = if self.inner.contains(&label) {
+                    Group::Inner
+                } else if on_left {
+                    Group::Rows
+                } else {
+                    Group::Columns
+                };
+                Cut { group, on_left }
+            }),
         }
     }
 }
@@ -205,6 +285,17 @@ impl Chosen {
             weights: nodes.iter().map(|x| weight(&x.labels, x.fixed)).collect(),
             orders: vec![Vec::new(); nodes.len()],
         }
+    }
+
+    /// Has the node stored with its `labels` in the order `wanted`.
+    fn fix(&mut self, node: usize, labels: &[Label], wanted: &[Label]) -> Order {
+        let place = |x| labels.iter().position(|y| x == y).expect("a label of it");
+        let order: Order = wanted.iter().map(place).collect();
+        match self.orders[node].iter_mut().find(|x| x.0 == order) {
+            Some(found) => found.1 += 1,
+            None => self.orders[node].push((order.clone(), 1)),
+        }
+        order
     }
 
     fn count(&mut self, product: &Pending<'_>, way: &Way, by: i32) {
@@ -254,6 +345,9 @@ impl Chosen {
         for group in [&mut inner, &mut rows, &mut columns] {
             // The default last: it is nobody's.
             group.reverse();
+            if let Some((label, _)) = product.cut {
+                group.retain(|x| !x.contains(&label) || x.last() == Some(&label));
+            }
             let mut seen = Vec::new();
             group.retain(|x| {
                 !seen.contains(x) && {

@@ -15,6 +15,10 @@
 //! let residual = program.evaluate(&fixed, &amplitudes)?;
 //! ```
 //!
+//! [`Program::capped`] is the same program over fitted integrals
+//! ([`Integrals::fitted`]) in a given number of bytes, for a region whose
+//! integrals of four virtual labels are too many to hold.
+//!
 //! Every array is dense and column-major, a tensor's first axis fastest.
 //! `notes/plan.md` says what each block is and what the tensors must be,
 //! `notes/execute.md` how it is run. Both parts run over the caller's rayon
@@ -27,20 +31,23 @@ use std::time::{Duration, Instant};
 
 use contracts::debug_requires;
 use fb_core::eq;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 
 use crate::plan::{Block, Class, Label, Space, Tensor};
 use layout::lay_out;
-use reduce::{Item, Output, reduce};
+use reduce::{Graph, Item, Output, reduce};
 use run::{Arrays as Kept, Clocks, Recipes};
+use schedule::{EVALUATE, FIX, Given, NUMBER, Schedule};
 use strided::Axis;
 pub use tensors::Integrals;
-use tensors::Tensors;
+use tensors::{Fitted, Tensors};
 
 mod layout;
 mod reduce;
 mod run;
+mod schedule;
 mod strided;
+mod sweep;
 mod tensors;
 
 /// The orbitals of each space, any of them possibly none.
@@ -121,20 +128,66 @@ pub type Amplitudes = BTreeMap<Class, Vec<f64>>;
 /// A block's arrays by name.
 pub type Arrays = BTreeMap<String, Vec<f64>>;
 
+/// A tensor, and the kind of each of its labels.
+type Read = (Tensor, Vec<Label>);
+
 /// A block at given numbers of orbitals and electrons.
 #[derive(Debug)]
 pub struct Program {
     sizes: Sizes,
     recipes: Recipes,
+    schedule: Schedule,
     outputs: Vec<Output>,
     /// What the leaves read: one leaf of each kind.
-    reads: BTreeSet<(Tensor, Vec<Label>)>,
+    reads: BTreeSet<Read>,
+    /// Of these the blocks of the integrals.
+    blocks: BTreeSet<[Space; 4]>,
+    /// The fitting functions of one under a cap.
+    naux: Option<usize>,
 }
 
 /// What a [`Program`] keeps for one set of [`Operators`].
 #[derive(Clone, Debug)]
 pub struct Fixed {
     values: Vec<Option<Arc<Kept>>>,
+    /// For the sweeps of a program under a cap.
+    fitted: Option<Arc<Fitted>>,
+    /// Where an evaluation makes fixed nodes again.
+    again: Option<Arc<Owned>>,
+    peak: usize,
+}
+
+/// [`Operators`], held.
+#[derive(Debug)]
+struct Owned {
+    h: Vec<f64>,
+    f_active: Vec<f64>,
+    g: Integrals,
+    gamma: Vec<Vec<f64>>,
+}
+
+impl Fixed {
+    /// The most bytes that were held in making it: B, the blocks of the
+    /// integrals made from it and the arrays of the run.
+    #[must_use]
+    pub fn peak(&self) -> usize {
+        self.peak
+    }
+}
+
+/// How a program is run under its cap.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Room {
+    /// The bytes it takes at the most, on any number of threads: at least
+    /// what its nodes take one after another, at most the cap.
+    pub bytes: usize,
+    /// The virtual orbitals of a slab.
+    pub slab: usize,
+    /// The fixed nodes that every evaluation makes again.
+    pub remade: usize,
+    /// The integrals of four virtual labels are not made: their products go
+    /// by B's two halves.
+    pub halved: bool,
 }
 
 /// How much a program does, in multiplications of two numbers.
@@ -157,6 +210,10 @@ pub struct Timings {
     pub permutes: Duration,
     /// The matrix products, over all threads.
     pub products: Duration,
+    /// The most bytes held at once: what [`Fixed`] holds, the partial results
+    /// and the block's arrays. The amplitudes are the caller's, and a
+    /// thread's packing of its matrix products is not counted.
+    pub peak: usize,
 }
 
 impl Program {
@@ -169,24 +226,80 @@ impl Program {
     #[must_use]
     pub fn new(block: &Block, sizes: Sizes, electrons: usize) -> Self {
         let graph = reduce(block, sizes, electrons);
+        let (recipes, outputs, reads) = Self::laid_out(graph, sizes);
+        Self {
+            sizes,
+            schedule: Schedule::free(&recipes),
+            recipes,
+            outputs,
+            blocks: blocks(&reads),
+            reads,
+            naux: None,
+        }
+    }
+
+    /// The same block over integrals fitted with `naux` functions
+    /// ([`Integrals::fitted`]), in no more than `bytes`: in [`Program::fix`]
+    /// and in [`Program::evaluate`], B among them. The integrals with three
+    /// and four virtual labels are never held: a product with them is made by
+    /// slabs over one virtual label, or by B's halves where that is less work.
+    ///
+    /// # Errors
+    ///
+    /// `bytes` do not suffice; the message says how many would.
+    #[debug_requires(
+        !has_batch_label(block),
+        "no label is on both factors of a product and on its node"
+    )]
+    pub fn capped(
+        block: &Block,
+        sizes: Sizes,
+        electrons: usize,
+        naux: usize,
+        bytes: usize,
+    ) -> Result<Self> {
+        let graph = sweep::apart(reduce(block, sizes, electrons), sizes, naux)?;
+        let (mut recipes, outputs, reads) = Self::laid_out(graph, sizes);
+        let blocks = blocks(&reads);
+        let of = |spaces: &[Space; 4]| -> usize { spaces.iter().map(|&x| sizes.of(x)).product() };
+        let given = Given {
+            fitted: NUMBER * Fitted::elements(naux, sizes),
+            integrals: NUMBER * blocks.iter().map(of).sum::<usize>(),
+        };
+        let schedule = Schedule::capped(&mut recipes, bytes, given)?;
+        Ok(Self {
+            sizes,
+            recipes,
+            schedule,
+            outputs,
+            reads,
+            blocks,
+            naux: Some(naux),
+        })
+    }
+
+    fn laid_out(graph: Graph, sizes: Sizes) -> (Recipes, Vec<Output>, BTreeSet<Read>) {
         let mut reads = BTreeSet::new();
-        for (_, item) in graph.nodes.iter().flat_map(|x| &x.terms) {
-            if let Item::Leaf(tensor, labels) = item {
-                let kinds = labels.iter().map(|x| match x {
-                    Label::Orbital(space, _) => Label::Orbital(*space, 0),
-                    entry @ Label::Operator(_) => *entry,
-                });
-                reads.insert((*tensor, kinds.collect()));
+        let swept = |k: usize| {
+            let mut integrals = graph.sweeps.iter().flat_map(|x| &x.integrals);
+            integrals.any(|x| x.node == k)
+        };
+        for (k, node) in graph.nodes.iter().enumerate() {
+            for (_, item) in &node.terms {
+                if let Item::Leaf(tensor, labels) = item
+                    && !swept(k)
+                {
+                    let kinds = labels.iter().map(|x| match x {
+                        Label::Orbital(space, _) => Label::Orbital(*space, 0),
+                        entry @ Label::Operator(_) => *entry,
+                    });
+                    reads.insert((*tensor, kinds.collect()));
+                }
             }
         }
         let outputs = graph.outputs.clone();
         let layout = lay_out(&graph, sizes);
-        Self {
-            sizes,
-            recipes: Recipes::new(graph, layout, sizes),
-            outputs,
-            reads,
-        }
+        (Recipes::new(graph, layout, sizes), outputs, reads)
     }
 
     /// Everything that has no amplitude in it.
@@ -194,12 +307,81 @@ impl Program {
     /// # Errors
     ///
     /// A tensor or a block of the integrals that the program reads is not
-    /// given, or is not of its size.
+    /// given, or is not of its size; the program is under a cap, and the
+    /// integrals are not fitted or have another number of functions.
     pub fn fix(&self, operators: &Operators<'_>) -> Result<Fixed> {
-        let tensors = Tensors::Operators(operators, self.sizes);
+        let fitted = operators.g.checked(self.sizes)?;
+        if let Some(naux) = self.naux
+            && fitted.is_none_or(|x| x.naux != naux)
+        {
+            return Err(Error::config(format!(
+                "a program under a cap takes integrals fitted with its {naux} functions"
+            )));
+        }
+        let whole = fitted.map(|x| Integrals::whole(x, &self.blocks));
+        let g = whole.as_ref().unwrap_or(operators.g);
+        let tensors = Tensors {
+            operators: Some(&Operators { g, ..*operators }),
+            amplitudes: None,
+            sizes: self.sizes,
+        };
         self.check(&tensors, true)?;
-        let values = self.recipes.run(true, &[], &tensors, &Clocks::default());
-        Ok(Fixed { values })
+        let (mut values, peak) = self.recipes.run(
+            (&self.schedule, FIX),
+            &[],
+            (&tensors, None),
+            &Clocks::default(),
+        );
+        // What the fixed nodes alone read is done with.
+        for (value, stays) in values.iter_mut().zip(&self.schedule.stays) {
+            if let Some(arrays) = value.as_mut().and_then(Arc::get_mut) {
+                for (array, _) in arrays.iter_mut().zip(stays).filter(|x| !x.1) {
+                    *array = None;
+                }
+            }
+        }
+        let again = self.remade() > 0;
+        let again = again.then(|| Owned {
+            h: operators.h.to_vec(),
+            f_active: operators.f_active.to_vec(),
+            gamma: operators.gamma.to_vec(),
+            g: whole.unwrap_or_default(),
+        });
+        let sweeps = !self.recipes.sweeps.is_empty();
+        Ok(Fixed {
+            values,
+            fitted: fitted.filter(|_| sweeps).cloned(),
+            again: again.map(Arc::new),
+            peak,
+        })
+    }
+
+    /// The fixed nodes in an evaluation.
+    fn remade(&self) -> usize {
+        let member = &self.schedule.stages[EVALUATE].member;
+        let nodes = self.recipes.nodes.iter().zip(member);
+        nodes
+            .filter(|(node, member)| **member && node.fixed)
+            .count()
+    }
+
+    /// The program under a cap with slabs of at most `virtuals` orbitals, for
+    /// the check that their size changes nothing.
+    #[must_use]
+    pub fn with_slab(mut self, virtuals: usize) -> Self {
+        self.schedule.slab = self.schedule.slab.min(virtuals).max(1);
+        self
+    }
+
+    /// What a program under a cap makes of it.
+    #[must_use]
+    pub fn room(&self) -> Room {
+        Room {
+            bytes: self.schedule.peak(),
+            slab: self.schedule.slab,
+            remade: self.remade(),
+            halved: self.recipes.sweeps.iter().any(|x| x.halves),
+        }
     }
 
     /// The block's arrays, `fixed` being [`Program::fix`]'s of this program.
@@ -218,15 +400,34 @@ impl Program {
     ///
     /// [`Program::evaluate`]'s.
     #[debug_requires(
-        eq!(fixed.values.len(), self.recipes.len()),
+        eq!(fixed.values.len(), self.recipes.nodes.len()),
         "fixed is of this program"
     )]
     pub fn timed(&self, fixed: &Fixed, amplitudes: &Amplitudes) -> Result<(Arrays, Timings)> {
         let start = Instant::now();
-        let tensors = Tensors::Amplitudes(amplitudes, self.sizes);
+        let again = fixed.again.as_deref().map(|x| Operators {
+            h: &x.h,
+            f_active: &x.f_active,
+            g: &x.g,
+            gamma: &x.gamma,
+        });
+        let tensors = Tensors {
+            operators: again.as_ref(),
+            amplitudes: Some(amplitudes),
+            sizes: self.sizes,
+        };
         self.check(&tensors, false)?;
         let clocks = Clocks::default();
-        let made = self.recipes.run(false, &fixed.values, &tensors, &clocks);
+        let (made, mut peak) = self.recipes.run(
+            (&self.schedule, EVALUATE),
+            &fixed.values,
+            (&tensors, fixed.fitted.as_deref()),
+            &clocks,
+        );
+        let held = made.iter().flatten().flat_map(|x| x.iter().flatten());
+        let held: usize = held.map(Vec::len).sum();
+        let base = self.schedule.stages[EVALUATE].base;
+        peak = peak.max(base + NUMBER * (held + self.recipes.named));
         let mut out = Arrays::new();
         for output in &self.outputs {
             let array = out
@@ -242,8 +443,9 @@ impl Program {
         }
         let timings = Timings {
             wall: start.elapsed(),
-            permutes: clocks.permutes(),
-            products: clocks.products(),
+            permutes: Clocks::read(&clocks.permutes),
+            products: Clocks::read(&clocks.products),
+            peak,
         };
         Ok((out, timings))
     }
@@ -251,23 +453,27 @@ impl Program {
     /// What one [`Program::evaluate`] does.
     #[must_use]
     pub fn work(&self) -> Work {
-        self.counted(false)
+        self.counted(EVALUATE)
     }
 
     /// What one [`Program::fix`] does.
     #[must_use]
     pub fn fixed_work(&self) -> Work {
-        self.counted(true)
+        self.counted(FIX)
     }
 
     /// The numbers a [`Fixed`] of this program holds.
     #[must_use]
     pub fn fixed_elements(&self) -> usize {
-        self.recipes.kept_elements()
+        let kept = self.recipes.nodes.iter().zip(&self.schedule.kept);
+        let kept = kept.zip(&self.schedule.stays).filter(|x| *x.0.1);
+        kept.map(|((node, _), stays)| node.size * stays.iter().filter(|x| **x).count())
+            .sum()
     }
 
-    fn counted(&self, fixed: bool) -> Work {
-        let (nodes, products, multiplications) = self.recipes.work(fixed);
+    fn counted(&self, stage: usize) -> Work {
+        let stage = &self.schedule.stages[stage];
+        let (nodes, products, multiplications) = self.recipes.work(stage);
         Work {
             nodes,
             products,
@@ -317,6 +523,12 @@ impl Program {
             strided::add(&mut to[start..], from, &axes, c);
         }
     }
+}
+
+/// The blocks that hold the integrals among `reads`.
+fn blocks(reads: &BTreeSet<Read>) -> BTreeSet<[Space; 4]> {
+    let some = reads.iter().filter(|x| x.0 == Tensor::G);
+    some.map(|x| Integrals::holder(&x.1)).collect()
 }
 
 /// Whether a product is more than one matrix product: `notes/plan.md` allows
