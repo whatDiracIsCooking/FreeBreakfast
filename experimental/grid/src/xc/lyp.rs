@@ -39,12 +39,24 @@
 //! `c r ≈ 745` (`ρ ≈ 4e-11`), long before `r⁵` or `r⁸` overflows. Past it the
 //! gradient terms are returned as 0, and so is `vsigma`: `r⁵ E` is there
 //! below 1e-305. `vsigma`'s σ → 0 limit is its value at every `σ`.
+//!
+//! **The second partials.** `v2sigma2 = 0`, `e` being linear in `σ`. With
+//! `r τ' = τ − τ²` as well, `r d/dr` takes `h (1 + τ/3)` to
+//! `−(2/3) h τ (1 + τ)` and `E h (1 + δ/3)` to `−E h (2δ + δ² + τ²)/3`, and
+//! the gradient term's bracket `S = (5 − δ)(3 + 7δ) + 7 (δ − τ²)` to
+//! `S' = (δ − τ²)(39 − 14δ) − 14τ² (1 − τ)`, so
+//!
+//! `v2rho2 = −(a h/(9ρ)) [ 2τ (1 + τ) + b C_F E (2δ + δ² + τ²) ]
+//!         + (a b/648) σ r¹¹ E h [ (8 − δ) S + S' ]`,
+//! `v2rhosigma = −(a b/216) r⁸ E h S`.
+//!
+//! The local part is a sum of like signs. `S` and `(8 − δ) S + S'` are
+//! polynomials in `δ` and `τ` that change sign as `r` grows. Past `E`'s
+//! underflow the gradient terms are 0, `r¹¹ E` being there below 1e-280.
 
 use std::f64::consts::PI;
 
-use fb_core::error_handling::{Error, Result};
-
-use super::{Xc, Xc2};
+use super::{Xc, Xc2, or_zero};
 
 // gga_c_lyp.c, lyp_values.
 const LYP_A: f64 = 0.04918;
@@ -82,14 +94,31 @@ pub fn correlation(rho: f64, sigma: f64) -> Xc {
     out
 }
 
-/// [`correlation`] and its second partials.
-///
-/// # Errors
-///
-/// [`Unsupported`](fb_core::error_handling::ErrorKind::Unsupported) at every
-/// point: they are not written.
-pub fn correlation_d2(_rho: f64, _sigma: f64) -> Result<(Xc, Xc2)> {
-    Err(Error::unsupported(
-        "fb_grid::xc::lyp: Lee-Yang-Parr correlation's second partials (GGA_C_LYP) are not written",
-    ))
+/// [`correlation`] and its second partials; zeros at `rho <= 0`.
+pub fn correlation_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
+    if rho <= 0.0 {
+        return <(Xc, Xc2)>::default();
+    }
+    let c_f = 0.3 * (3.0 * PI * PI).powf(2.0 / 3.0);
+    let r = 1.0 / rho.cbrt();
+    let h = 1.0 / (1.0 + LYP_D * r);
+    let tau = LYP_D * r * h;
+    let delta = LYP_C * r + tau;
+    let ex = (-LYP_C * r).exp();
+    let local = 2.0 * tau * (1.0 + tau) + LYP_B * c_f * ex * (delta * (2.0 + delta) + tau * tau);
+    let mut second = Xc2 {
+        v2rho2: -LYP_A * h * local / 9.0 / rho,
+        ..Xc2::default()
+    };
+    // As in `correlation`: past E's underflow r¹¹ may overflow.
+    if ex > 0.0 {
+        let r3 = r * r * r;
+        let w = LYP_A * LYP_B / 216.0 * (r3 * r3 * r * r) * ex * h;
+        let tt = delta - tau * tau;
+        let slope = (5.0 - delta) * (3.0 + 7.0 * delta) + 7.0 * tt;
+        let dslope = tt * (39.0 - 14.0 * delta) - 14.0 * tau * tau * (1.0 - tau);
+        second.v2rhosigma = -w * slope;
+        second.v2rho2 += or_zero(sigma * (w * r3 / 3.0 * ((8.0 - delta) * slope + dslope)));
+    }
+    (correlation(rho, sigma), second)
 }

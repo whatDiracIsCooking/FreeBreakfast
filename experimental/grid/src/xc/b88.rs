@@ -51,12 +51,36 @@
 //! `σ > 0`. Every value is then finite wherever its magnitude is an f64:
 //! `e` and `vsigma` always, and `vrho`, which grows as `√σ/ρ` over a
 //! squared logarithm, short of `√σ/ρ` itself overflowing.
+//!
+//! **The second partials.** With `f = x/D`, `ψ = (1 − R)/D`,
+//! `S = (A + R)/D = 1 − ψ` and `T = R (1 + 1/(1 + x²))/D`, `x d/dx` takes `f`
+//! to `f ψ`, `A` to `A + R` and `R` to `R (1 + 1/(1 + x²))`, so
+//!
+//! `(x d/dx)² f = f [ ψ (2ψ − 1) − T ]`,
+//!
+//! and from `e = e_x − β √σ f(x)`, `ρ∂x/∂ρ = −(4/3) x`, `σ∂x/∂σ = x/2`,
+//!
+//! `v2rho2 = e_x''(ρ) − β (√σ/ρ²) f [ (16/9)(ψ (2ψ − 1) − T) + (4/3) ψ ]`,
+//! `v2rhosigma = (2/3) β (√σ/(ρσ)) f [ 2ψ² − T ]`,
+//! `v2sigma2 = (β/4) (√σ/σ²) f [ S (1 + 2ψ) + T ]`.
+//!
+//! `v2sigma2`'s bracket is `1` minus that of `(x d/dx)² f`, written so that
+//! no 1 is subtracted: it is positive, a sum of like signs. At `x <= 1` its
+//! `x²` is taken out, `A + R = γβ x² (asinh x / x + 1/√(1 + x²))`, and with
+//! `√σ x³ = 2 σ²/ρ⁴`
+//!
+//! `v2sigma2 = (γβ²/2) B / (ρ⁴ D²)`,
+//! `B = (asinh x/x + 1/√(1 + x²)) (1 + 2ψ) + (1 + 1/(1 + x²))/√(1 + x²)`,
+//!
+//! `4γβ²/ρ⁴` at `σ = 0`,
+//!
+//! where libxc's own form cancels to nothing. Past `x = 1`, as above in `y`:
+//! `f = 1/P`, `ψ = (y − γβ q)/P`, `S = γβ (L + q)/P` and
+//! `T = γβ q (1 + y² q²)/P`.
 
 use std::f64::consts::LN_2;
 
-use fb_core::error_handling::{Error, Result};
-
-use super::{Xc, Xc2, lda};
+use super::{Xc, Xc2, lda, or_zero};
 
 // gga_x_b88.c, b88_values.
 const B88_BETA: f64 = 0.0042;
@@ -105,14 +129,57 @@ pub fn exchange(rho: f64, sigma: f64) -> Xc {
     }
 }
 
-/// [`exchange`] and its second partials.
-///
-/// # Errors
-///
-/// [`Unsupported`](fb_core::error_handling::ErrorKind::Unsupported) at every
-/// point: they are not written.
-pub fn exchange_d2(_rho: f64, _sigma: f64) -> Result<(Xc, Xc2)> {
-    Err(Error::unsupported(
-        "fb_grid::xc::b88: Becke 88 exchange's second partials (GGA_X_B88) are not written",
-    ))
+/// [`exchange`] and its second partials; zeros at `rho <= 0`.
+pub fn exchange_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
+    if rho <= 0.0 {
+        return <(Xc, Xc2)>::default();
+    }
+    let gb = B88_GAMMA * B88_BETA;
+    let c13 = 2f64.cbrt();
+    let root = sigma.sqrt();
+    let r43 = rho * rho.cbrt();
+    // (ψ (2ψ − 1) − T) 16/9 + (4/3) ψ.
+    let bracket = |psi: f64, t: f64| 16.0 / 9.0 * (psi * (2.0 * psi - 1.0) - t) + 4.0 / 3.0 * psi;
+    // As in `exchange`: x <= 1, then y = 1/x < 1.
+    let (v2rho2, v2rhosigma, v2sigma2) = if c13 * root <= r43 {
+        let x = if sigma == 0.0 { 0.0 } else { c13 * root / r43 };
+        let h = (1.0 + x * x).sqrt();
+        // asinh x / x.
+        let l = if x == 0.0 { 1.0 } else { x.asinh() / x };
+        let d = 1.0 + gb * x * x * l;
+        let psi = (1.0 - gb * x * x / h) / d;
+        // T D / (γβ x²).
+        let t = (1.0 + 1.0 / (h * h)) / h;
+        (
+            -B88_BETA * (root / rho * x / rho) / d * bracket(psi, gb * x * x * t / d),
+            2.0 / 3.0 * B88_BETA * (2.0 * psi * psi - gb * x * x * t / d) / d * c13 / r43 / rho,
+            0.5 * B88_BETA * gb * ((l + 1.0 / h) * (1.0 + 2.0 * psi) + t)
+                / (d * d)
+                / r43
+                / r43
+                / r43,
+        )
+    } else {
+        let y = r43 / (c13 * root);
+        let h = (1.0 + y * y).sqrt();
+        let l = (1.0 + h).ln() + (LN_2 / 3.0 + 0.5 * sigma.ln() - 4.0 / 3.0 * rho.ln());
+        let p = y + gb * l;
+        let q = 1.0 / h;
+        let psi = (y - gb * q) / p;
+        let t = gb * q * (1.0 + y * y * q * q) / p;
+        (
+            -B88_BETA * bracket(psi, t) / p * (root / rho) / rho,
+            2.0 / 3.0 * B88_BETA * (2.0 * psi * psi - t) / p / root / rho,
+            0.25 * B88_BETA * (gb * (l + q) / p * (1.0 + 2.0 * psi) + t) / p / root / sigma,
+        )
+    };
+    let (_, slater) = lda::slater_d2(rho);
+    (
+        exchange(rho, sigma),
+        Xc2 {
+            v2rho2: slater.v2rho2 + or_zero(v2rho2),
+            v2rhosigma: or_zero(v2rhosigma),
+            v2sigma2: or_zero(v2sigma2),
+        },
+    )
 }

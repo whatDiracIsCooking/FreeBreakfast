@@ -248,7 +248,7 @@ fn every_value_is_finite_at_every_positive_density() {
 }
 
 fn eval2(functional: Functional, rho: f64, sigma: f64) -> (Xc, Xc2) {
-    functional.eval2(rho, sigma).expect("PBE is written")
+    functional.eval2(rho, sigma)
 }
 
 fn partials(second: Xc2) -> [f64; 3] {
@@ -444,7 +444,7 @@ fn sigma_zero_second_partials_are_the_lda_s() {
     for rho in [1e-20, 1e-6, 0.3, 42.0] {
         let x = eval2(Functional::PbeX, rho, 0.0).1;
         let c = eval2(Functional::PbeC, rho, 0.0).1;
-        let slater = Functional::Slater.eval2(rho, 0.0).expect("written").1;
+        let slater = Functional::Slater.eval2(rho, 0.0).1;
         assert!((x.v2rho2 - slater.v2rho2).abs() <= 1e-14 * slater.v2rho2.abs());
         assert!((x.v2rhosigma + c.v2rhosigma).abs() <= 1e-14 * x.v2rhosigma.abs());
         for (rho, sigma) in [

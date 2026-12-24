@@ -2,13 +2,14 @@
 //! VWN_RPA, against libxc 7.0.0's values (`tests/data/xc_*.npy`,
 //! `tests/data/README.md`'s `xc` section) over the golden's whole (ρ, s)
 //! ladder; `vrho` and `vsigma` against central differences of `e` at seeded
-//! random (ρ, σ); the σ = 0 limits; and every value finite at every ρ > 0.
+//! random (ρ, σ); the σ = 0 limits; and every value finite at every ρ > 0. The
+//! second partials (`Functional::eval2`) against `tests/data/xc2_*.npy` and
+//! against central differences of `vrho` and `vsigma`.
 
 use std::f64::consts::PI;
 use std::path::PathBuf;
 
-use fb_core::error_handling::ErrorKind;
-use fb_grid::xc::{Functional, Xc, lda};
+use fb_grid::xc::{Functional, Xc, Xc2, lda};
 use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 
@@ -263,12 +264,13 @@ fn a_density_at_or_below_zero_gives_zeros() {
     }
 }
 
-/// Every value is finite at every ρ > 0 and σ >= 0 (`b88.rs`'s and
+/// Every value and second partial is finite at every ρ > 0 and σ >= 0 (`b88.rs`'s and
 /// `lyp.rs`'s module docs, "Far from the nuclei") over `tests/xc_pbe.rs`'s
 /// ladder: a property of the closed forms, so no tolerance. The one
 /// exception is B88's `vrho`, and so the sum's, which grows as `√σ/ρ` (over a
 /// squared logarithm): where that passes 1e300 the value itself may be no
-/// f64, and it is only held not to be a NaN. No such point has σ = σ(s).
+/// f64, and it is only held not to be a NaN. No such point has σ = σ(s). (A
+/// second partial past the largest f64 is returned as 0, `xc.rs`.)
 #[test]
 fn every_value_is_finite_at_every_positive_density() {
     let mut sigmas = vec![0.0, f64::from_bits(1)];
@@ -287,7 +289,11 @@ fn every_value_is_finite_at_every_positive_density() {
                 v
             };
             for (functional, _) in CASES {
-                let got = functional.eval(rho, sigma);
+                let (got, second) = functional.eval2(rho, sigma);
+                assert!(
+                    partials(second).iter().all(|v| v.is_finite()),
+                    "{functional:?} rho {rho:e} sigma {sigma:e}: {second:?}"
+                );
                 let vrho_overflows = matches!(functional, Functional::B88 | Functional::B3lyp)
                     && sigma.sqrt() / rho > 1e300;
                 assert!(
@@ -305,16 +311,237 @@ fn every_value_is_finite_at_every_positive_density() {
     println!("finite at {checked} (functional, rho, sigma) points, vrho past 1e300 at {past}");
 }
 
-/// The second partials are not written: `eval2` says so, naming the part.
-#[test]
-fn eval2_is_unsupported_by_name() {
-    for (functional, part) in [
-        (Functional::B88, "GGA_X_B88"),
-        (Functional::Lyp, "GGA_C_LYP"),
-        (Functional::B3lyp, "GGA_X_B88"),
-    ] {
-        let error = functional.eval2(0.3, 0.2).expect_err("not written");
-        assert_eq!(error.kind, ErrorKind::Unsupported, "{functional:?}");
-        assert!(error.to_string().contains(part), "{functional:?}: {error}");
+fn partials(second: Xc2) -> [f64; 3] {
+    [second.v2rho2, second.v2rhosigma, second.v2sigma2]
+}
+
+const PARTIALS: [&str; 3] = ["v2rho2", "v2rhosigma", "v2sigma2"];
+
+/// The two GGA parts and the sum, and their second goldens (VWN_RPA's is
+/// `tests/xc_lda.rs`'s).
+const SECOND: [(Functional, &str); 3] = [
+    (Functional::B88, "xc2_gga_x_b88.npy"),
+    (Functional::Lyp, "xc2_gga_c_lyp.npy"),
+    (Functional::B3lyp, "xc2_b3lyp.npy"),
+];
+
+/// B3LYP's parts at their coefficients; any other functional alone.
+fn components(functional: Functional) -> Vec<(f64, Functional)> {
+    match functional {
+        Functional::B3lyp => vec![
+            (0.08, Functional::Slater),
+            (0.72, Functional::B88),
+            (0.19, Functional::VwnRpa),
+            (0.81, Functional::Lyp),
+        ],
+        _ => vec![(1.0, functional)],
     }
+}
+
+/// `(ρ, σ, [v2rho2, v2rhosigma, v2sigma2])` of every row of a golden.
+fn second_golden(file: &str) -> Vec<(f64, f64, [f64; 3])> {
+    let array = fb_io::npy::read_npy(&data(file)).expect("the golden reads");
+    let n = array.shape[0];
+    assert_eq!(array.shape, [45 * 21, 5], "{file}");
+    let at = |c: usize, i: usize| array.data[c * n + i];
+    (0..n)
+        .map(|i| (at(0, i), at(1, i), [at(2, i), at(3, i), at(4, i)]))
+        .collect()
+}
+
+/// The rows, `(k, j)` of the ladder `ρ = 10^(k/4 − 8)`, `s = j/2`, where the
+/// sum's `v2rho2` crosses zero in s, its exchange and its LYP cancelling:
+/// (ρ, s) = (1e-4.75, 10) and (1e-3.5, 6.5), 2.2e-3 and 1.2e-2 of the s = 0
+/// value.
+const SUM_CANCELS: [(usize, usize); 2] = [(13, 20), (18, 13)];
+
+/// The bar is [`GOLDEN_REL`] of each value itself, but for the sum's `v2rho2`
+/// at [`SUM_CANCELS`]: each part is held to `GOLDEN_REL` of itself, so there
+/// the sum is held to `GOLDEN_REL Σ_i |c_i v_i|`, its parts' bars together.
+///
+/// The s = 0 rows are compared at σ = 0: `v2sigma2` of B88 and the sum is the
+/// limit there (`tests/data/README.md`), and libxc's others, at its
+/// `sigma_threshold²`, are within 1e-16 of it.
+#[test]
+fn second_partials_match_libxc_over_the_ladder() {
+    for (functional, file) in SECOND {
+        let (mut worst, mut ratio, mut past) = ([0.0f64; 3], [0.0f64; 3], [0; 3]);
+        for (i, (rho, sigma, value)) in second_golden(file).into_iter().enumerate() {
+            let got = partials(functional.eval2(rho, sigma).1);
+            let mut bar = value.map(|v| GOLDEN_REL * v.abs());
+            if functional == Functional::B3lyp && SUM_CANCELS.contains(&(i / 21, i % 21)) {
+                bar[0] = GOLDEN_REL
+                    * components(functional)
+                        .iter()
+                        .map(|(c, f)| (c * f.eval2(rho, sigma).1.v2rho2).abs())
+                        .sum::<f64>();
+            }
+            for c in 0..3 {
+                let error = (got[c] - value[c]).abs();
+                assert!(
+                    error <= bar[c],
+                    "{file} row {i}, rho {rho} s {}: {} {} vs {}, {error:e} over bar {:e}",
+                    0.5 * (i % 21) as f64,
+                    PARTIALS[c],
+                    got[c],
+                    value[c],
+                    bar[c]
+                );
+                if value[c] != 0.0 {
+                    let rel = error / value[c].abs();
+                    worst[c] = worst[c].max(rel);
+                    ratio[c] = ratio[c].max(error / bar[c]);
+                    past[c] += usize::from(rel > GOLDEN_REL);
+                }
+            }
+        }
+        for c in 0..3 {
+            println!(
+                "{file} {}: worst relative {:.1e}, {:.2} of its bar, {} rows past 1e-12",
+                PARTIALS[c], worst[c], ratio[c], past[c]
+            );
+        }
+    }
+}
+
+/// Check (a), the second partials, at every ladder point, as
+/// `tests/xc_pbe.rs`'s: `v2rho2` against the five-point central difference of
+/// `vrho` in ρ, `v2rhosigma` against `vrho`'s in σ and `vsigma`'s in ρ,
+/// `v2sigma2` against `vsigma`'s in σ, steps `η ρ` and `η σ` (at σ = 0 the
+/// differences in ρ alone).
+///
+/// Every error is taken as an energy density (times `ρ²`, `ρσ` or `σ²`), and
+/// the point's scale is `E`, the sum over the functional's parts of the
+/// magnitudes of `e`, `ρ vrho`, `σ vsigma` and the three second partials so
+/// scaled. The bar, by analysis:
+///
+/// - truncation `h⁴ |f⁽⁵⁾| / 30`, `f` a first partial. The steepest power of ρ
+///   is LYP's gradient term's, `σ ρ^{−5/3}`, whose sixth derivative is
+///   `(5/3)(8/3)…(20/3) = 2873` of it (B88's `√σ x ∝ ρ^{−4/3}` gives 1541,
+///   Slater and VWN_RPA under 3, σ's powers less): `(2873/30) η⁴ E`.
+/// - rounding `1.5 δ/η` (the weights' absolute sum, 18/12), `δ` that of the
+///   first partials: 4 ε_mach of `E`, LYP's `exp(−c r)` adding its argument's,
+///   `c r` ε_mach with `c = 0.2533`, `r = ρ^{−1/3}`, and VWN_RPA's logarithms,
+///   which cancel to less than the `A = 0.0311` they are multiples of,
+///   4 ε_mach `ρ A`.
+const FD2_ETA: f64 = 1e-3;
+
+#[test]
+fn second_partials_are_central_differences_of_the_first() {
+    for (functional, file) in SECOND {
+        let (mut worst, mut worst_ratio) = (0.0f64, 0.0f64);
+        for (rho, sigma, _) in second_golden(file) {
+            let scaled = |f: Functional| {
+                let (value, second) = f.eval2(rho, sigma);
+                let first = [value.e, value.vrho * rho, value.vsigma * sigma];
+                let second = [
+                    second.v2rho2 * rho * rho,
+                    second.v2rhosigma * rho * sigma,
+                    second.v2sigma2 * sigma * sigma,
+                ];
+                (first, second)
+            };
+            let scale: f64 = components(functional)
+                .iter()
+                .map(|&(c, f)| {
+                    let (first, second) = scaled(f);
+                    c * first.iter().chain(&second).map(|v| v.abs()).sum::<f64>()
+                })
+                .sum();
+            // [vrho, vsigma]'s logarithmic difference along (ρ, σ)'s (a, b).
+            let difference = |a: f64, b: f64| {
+                let at = |k: f64| {
+                    let xc = functional.eval(
+                        rho * (1.0 + k * a * FD2_ETA),
+                        sigma * (1.0 + k * b * FD2_ETA),
+                    );
+                    [xc.vrho * rho, xc.vsigma * sigma]
+                };
+                let (m2, m1, p1, p2) = (at(-2.0), at(-1.0), at(1.0), at(2.0));
+                [0, 1].map(|c| (m2[c] - 8.0 * m1[c] + 8.0 * p1[c] - p2[c]) / (12.0 * FD2_ETA))
+            };
+            let mut delta = 4.0 * scale;
+            if functional != Functional::B88 {
+                delta += 0.2533 / rho.cbrt() * scale;
+            }
+            if functional == Functional::B3lyp {
+                delta += 4.0 * 0.19 * 0.0311 * rho;
+            }
+            let bar =
+                2873.0 / 30.0 * FD2_ETA.powi(4) * scale + 1.5 * f64::EPSILON * delta / FD2_ETA;
+            let (by_rho, by_sigma) = (difference(1.0, 0.0), difference(0.0, 1.0));
+            let [rr, rs, ss] = scaled(functional).1;
+            for (what, got, fd) in [
+                ("v2rho2 of vrho", rr, by_rho[0]),
+                ("v2rhosigma of vsigma", rs, by_rho[1]),
+                ("v2rhosigma of vrho", rs, by_sigma[0]),
+                ("v2sigma2 of vsigma", ss, by_sigma[1]),
+            ] {
+                let error = (got - fd).abs();
+                assert!(
+                    error <= bar,
+                    "{functional:?} rho {rho} sigma {sigma}: {what} {got} vs {fd}, \
+                     {error:e} over bar {bar:e}"
+                );
+                worst = worst.max(error / scale);
+                worst_ratio = worst_ratio.max(error / bar);
+            }
+        }
+        println!(
+            "{functional:?}: worst central difference {worst:.1e} of E, {worst_ratio:.2} of its bar"
+        );
+    }
+}
+
+/// `eval2`'s value is `eval`'s, the sum's second partials are its parts' at
+/// `eval`'s coefficients, and a density at or below 0 gives zeros.
+#[test]
+fn eval2_carries_eval_and_sums() {
+    for (rho, sigma) in [(1e-6, 1e-9), (0.3, 0.2), (0.3, 0.0), (42.0, 7.0)] {
+        for (functional, _) in SECOND {
+            assert_eq!(functional.eval2(rho, sigma).0, functional.eval(rho, sigma));
+        }
+        let part = |c: f64, f: Functional| c * f.eval2(rho, sigma).1;
+        let sum = part(0.08, Functional::Slater)
+            + part(0.72, Functional::B88)
+            + part(0.19, Functional::VwnRpa)
+            + part(0.81, Functional::Lyp);
+        assert_eq!(Functional::B3lyp.eval2(rho, sigma).1, sum);
+    }
+    for (functional, _) in SECOND {
+        for rho in [0.0, -0.0, -1e-14, -3.0] {
+            assert_eq!(functional.eval2(rho, 1.0), Default::default());
+        }
+    }
+}
+
+/// B88 scales: at fixed `s` its second partials go as `ρ^{−2/3}`, `ρ^{−7/3}`
+/// and `ρ^{−4}`, held to [`GOLDEN_REL`] far below the ladder; and at σ = 0
+/// `v2rho2` is Slater's and `v2sigma2` is `4 γ β² / ρ⁴`.
+#[test]
+fn b88_second_partials_scale_to_low_density() {
+    for s in [0.0, 1e-9, 0.1, 0.3, 3.0, 30.0] {
+        let one = partials(Functional::B88.eval2(1.0, sigma_at(1.0, s)).1);
+        for rho in [1e-15f64, 1e-30, 1e-60, 1e-76] {
+            let got = partials(Functional::B88.eval2(rho, sigma_at(rho, s)).1);
+            let r13 = rho.cbrt();
+            let scaled = [
+                got[0] * r13 * r13,
+                got[1] * r13 * rho * rho,
+                got[2] * rho * rho * rho * rho,
+            ];
+            for c in 0..3 {
+                assert!(
+                    (scaled[c] - one[c]).abs() <= GOLDEN_REL * one[c].abs(),
+                    "rho {rho:e} s {s}: {} {} vs {}",
+                    PARTIALS[c],
+                    scaled[c],
+                    one[c]
+                );
+            }
+        }
+    }
+    let limit = Functional::B88.eval2(1.0, 0.0).1;
+    assert_eq!(limit.v2rho2, Functional::Slater.eval2(1.0, 0.0).1.v2rho2);
+    assert!(close(limit.v2sigma2, 4.0 * 6.0 * 0.0042 * 0.0042));
 }
