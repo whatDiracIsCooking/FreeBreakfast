@@ -276,7 +276,72 @@ of two core or two virtual energies:
 
 ### `nevpt2_response`
 
-Not built yet (#6409).
+`relaxed(functional, point, root, second)` is `dW_I/dh = D_I + D⁽²⁾ + D_z` of
+`W_I = E_I + g_I + E2_I`, its pieces apart: the source's three (the root's own
+with `K(Δ_I)`, `∂E2/∂x` at a fixed `F̄`, `C[K(D⁽²⁾)]`), `D⁽²⁾`, the multipliers
+`z` and `D_z`'s orbital and CI shares. A static field `ε u·r` in `h` checks it
+with no nuclear derivative. `path` re-converges the point in that field.
+
+`correlation` makes `D⁽²⁾` and `∂E2/∂x` by one five-point difference an MO
+pair, a rotation and a CI element of `nevpt2.e2`. The script writes them to
+`data/nevpt2/` for every root and both contractions of water, `skewed_sa2` and
+`skewed_sa3` (IEF-PCM) and formaldehyde (both), 266 kB, and `read` reads them.
+A root of formaldehyde takes about 35 s, SC or PC. The step is 1e-5, and for
+SC no more than 1/40 of the root's least orbital spacing (3.5e-6 on
+formaldehyde's first). PC is at `SMOOTH_CUT` in the differences and in the
+re-converged energy.
+
+`test_nevpt2_response.py`, 33 tests, 230 s on a shared machine. `u` is a seeded
+general direction, the field's step 1e-5, the points converged to 1e-11:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the relaxed dipole against the difference, 8 roots, SC and PC (a.u.) | 1e-6 | 1.2e-8 |
+| `tr S D⁽²⁾` (electrons) | 1e-7 | 4.1e-10 |
+| the written differences along a random `dF̄`, `κ` and `dc`, each alone (hartree) | 1e-7 | 1.5e-9 |
+| `correlation` made again, water, PC | 1e-7 | 0 |
+| `H` on the turn of two roots, less the gap times its partner | 1e-9 | under it |
+
+**What the dropped `K(D⁽²⁾)` misses** (a.u. of dipole), all over ten times the
+bar:
+
+| Root | Solvent | SC | PC |
+|------|---------|----|----|
+| water | IEF-PCM | 1.1e-3 | 1.1e-4 |
+| formaldehyde, first | both | 1.4e-2 | 1.4e-2 |
+| formaldehyde, second | both | 9.2e-3 | 7.2e-3 |
+| `skewed_sa2`, first | IEF-PCM | 1.4e-2 | 1.4e-2 |
+| `skewed_sa2`, second | IEF-PCM | 9.0e-3 | 6.9e-3 |
+| `skewed_sa3`, first | IEF-PCM | 1.8e-1 | 1.8e-1 |
+| `skewed_sa3`, second | IEF-PCM | 5.4e-2 | 5.4e-2 |
+| `skewed_sa3`, third | IEF-PCM | 5.1e-2 | 5.2e-2 |
+
+**The field's step.** How far the difference of the re-converged `E2` is from
+the relaxed dipole, `E_I + g_I`'s part taken at a step of 1e-3, since its
+rounding is 1e-8 at 1e-5:
+
+| Root | | 3e-4 | 1e-4 | 3e-5 | 1e-5 | 3e-6 |
+|------|---|---|---|---|---|---|
+| water, IEF-PCM | SC | 4e-7 | 5e-9 | 4e-11 | 3e-10 | 5e-12 |
+| water, IEF-PCM | PC | 5e-11 | 4e-11 | 8e-11 | 1e-11 | 8e-11 |
+| formaldehyde, first, C-PCM | SC | 2e-6 | 2e-6 | 8e-8 | 1e-9 | 2e-10 |
+| formaldehyde, first, C-PCM | PC | 6e-10 | 6e-10 | 6e-10 | 8e-10 | 8e-10 |
+| formaldehyde, second, C-PCM | SC | 1e-9 | 1e-9 | 1e-9 | 1e-9 | 7e-10 |
+| formaldehyde, second, C-PCM | PC | 2e-10 | 1e-10 | 2e-10 | 3e-10 | 2e-10 |
+
+**PC along one CI element needs 1e-5**, less than `nevpt2`'s table allows, whose
+directions are random. On `skewed_sa2`'s second root a mode passes `SMOOTH_CUT`
+at a displacement of 5e-5 of the element of both electrons in the third active
+orbital, a jump of 2e-5 hartree. Steps of 3e-5 put the CI gradient there 4.8e-2
+off and the dipole 7.0e-4, and steps up to 2e-5 agree to 3e-11.
+
+**The turn of two averaged roots needs no equation of its own.** `E2_I` changes
+when root I takes in root J, where `E_SA` at equal weights does not. The
+operator takes the turn to its symmetric partner times the gap, so MINRES
+answers that part of the source with the rest, as a transition density. It is
+nothing by symmetry in formaldehyde, at most 3.5e-7 a.u. of the dipole in
+`skewed_sa2`, which the bar does not see, and 7.0e-3 (SC) and 1.1e-2 (PC) in
+`skewed_sa3`, between the first and third roots, which it does.
 
 ### `nevpt2_gradient`
 
