@@ -5,6 +5,7 @@
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
+use fb_core::primitives::{triangle_len, unpack_lower};
 
 use crate::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use crate::device::{ForkStream, Stream, upload_each};
@@ -18,31 +19,6 @@ pub fn staging(len: usize) -> (Layout, Span<f64>) {
     let mut l = Layout::new();
     let span = l.span(len);
     (l, span)
-}
-
-/// The length of the packed lower triangle of order `n`, `n (n + 1) / 2`.
-#[must_use]
-pub fn triangle_len(n: usize) -> usize {
-    n * (n + 1) / 2
-}
-
-/// The packed lower triangle at the front of `full` (`(p, q)`, `q <= p`,
-/// at `p (p + 1) / 2 + q`) written out over it as the full symmetric
-/// `n × n` matrix, in place: a host-backed GPU's copy, and a host copy.
-#[debug_requires(le!(n * n, full.len()), "full holds the n × n matrix")]
-pub fn unpack_lower_in_place(n: usize, full: &mut [f64]) {
-    // Row p of the triangle moves from p (p + 1) / 2 to n p, the last row
-    // first: its new place is at or past its old one and past every
-    // earlier row's old place, so each row moves before it is overwritten.
-    for p in (0..n).rev() {
-        let from = p * (p + 1) / 2;
-        full.copy_within(from..=from + p, n * p);
-    }
-    for p in 0..n {
-        for q in 0..p {
-            full[q * n + p] = full[p * n + q];
-        }
-    }
 }
 
 /// `dsts` split by where the bytes go: the leading GPUs with no stream of
@@ -134,7 +110,7 @@ pub fn upload(
 /// same stream there by `unpack`, the kernel a caller launches
 /// (`fb_integrals_sys::unpack_lower`), so no host unpack is on the path.
 /// On a host-backed plan each buffer's host memory takes the triangle and
-/// unpacks it in place ([`unpack_lower_in_place`]).
+/// unpacks it in place ([`unpack_lower`]).
 ///
 /// # Errors
 /// An enqueue's failure, `unpack`'s; `InvalidConfig` for a GPU of `dsts`
@@ -153,7 +129,7 @@ pub fn upload_triangle(
     let (hosts, devices) = by_stream(streams, dsts)?;
     for host in hosts {
         host[..len].copy_from_slice(&staged[..len]);
-        unpack_lower_in_place(n, host);
+        unpack_lower(n, host);
     }
     let mut triangles = devices
         .into_iter()
@@ -167,38 +143,4 @@ pub fn upload_triangle(
         unpack(s.stream(), n, tri, dst)?;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::unpack_lower_in_place;
-
-    /// The triangle at the front, written out in place, is the symmetric
-    /// matrix element for element, for every order through 9, and with a
-    /// tail past `n²`, which is left alone.
-    #[test]
-    #[allow(
-        clippy::disallowed_macros,
-        reason = "a test's matrices, outside any step's body"
-    )]
-    fn the_triangle_unpacks_in_place() {
-        let entry = |p: usize, q: usize| (p.max(q) * 100 + p.min(q)) as f64;
-        for n in 0..10 {
-            let mut full = vec![-1.0; n * n + 3];
-            let mut at = 0;
-            for p in 0..n {
-                for q in 0..=p {
-                    full[at] = entry(p, q);
-                    at += 1;
-                }
-            }
-            unpack_lower_in_place(n, &mut full);
-            for p in 0..n {
-                for q in 0..n {
-                    assert_eq!(full[p * n + q], entry(p, q), "n {n}, ({p}, {q})");
-                }
-            }
-            assert_eq!(full[n * n..], [-1.0; 3], "n {n}: the tail");
-        }
-    }
 }

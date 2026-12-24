@@ -13,11 +13,9 @@
 //! ([`read_triangle`](super::read_triangle)).
 
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{triangle_len, unpack_lower};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease, PinnedScratch};
-use fb_core_gpu::flow::{
-    Held, Placement, Slot, Step, StepStreams, View, staging, triangle_len, unpack_lower_in_place,
-    upload_triangle,
-};
+use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, staging, upload_triangle};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -91,7 +89,7 @@ impl Step<MainBus> for OverlapStep {
         });
         if let Some(host) = out.s_host.as_deref_mut() {
             host[..triangle_len(n)].copy_from_slice(&staged);
-            unpack_lower_in_place(n, host);
+            unpack_lower(n, host);
         }
         upload_s(n, out, streams, scratch, staged)
     }

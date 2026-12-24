@@ -482,8 +482,9 @@ pub(crate) mod tests {
     use fb_localization::{BlockInfo, BlockSpans};
     use std::path::{Path, PathBuf};
 
+    use fb_core::primitives::unpack_lower;
     use fb_core_gpu::budget::{Backing, DeviceBuf, Span};
-    use fb_core_gpu::flow::{Bus, Dag, Executor, unpack_lower_in_place};
+    use fb_core_gpu::flow::{Bus, Dag, Executor};
     use serde_json::Value;
 
     use crate::bus::Config;
@@ -917,7 +918,7 @@ pub(crate) mod tests {
                         let mm = minimal.n();
                         let mut s = fb_integrals_host::s_overlap::overlap(&shared.basis);
                         s.resize(n * n, 0.0);
-                        unpack_lower_in_place(n, &mut s);
+                        unpack_lower(n, &mut s);
                         let (c, _) = fixture(&format!("ibo_{case}_c"));
                         let gram = mul(&c, &mul(&s, &c, (n, n, m), false), (m, n, m), true);
                         let guard = (0..m * m)
@@ -1060,7 +1061,7 @@ pub(crate) mod tests {
                     let minimal = out.minimal.as_ref().unwrap();
                     let mut s = fb_integrals_host::s_overlap::overlap(&shared.basis);
                     s.resize(n * n, 0.0);
-                    unpack_lower_in_place(n, &mut s);
+                    unpack_lower(n, &mut s);
                     let (c, _) = fixture(&format!("livvo_{case}_c"));
                     let guard = gram_miss(&s, (&c, &c), (n, n, n), true);
                     let orthogonal = gram_miss(&s, (l, l), (n, v, v), true).max(gram_miss(

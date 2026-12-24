@@ -44,9 +44,10 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::triangle_len;
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, LockId, ManagerId};
 use fb_core_gpu::device::wwr_blas_operation;
-use fb_core_gpu::flow::{Step, staging, triangle_len};
+use fb_core_gpu::flow::{Step, staging};
 use serde::de::DeserializeOwned;
 
 use crate::bus::{MainBus, Shared};
