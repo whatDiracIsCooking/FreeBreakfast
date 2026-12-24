@@ -311,7 +311,30 @@ impl K2Spans {
         )
     }
 
-    /// The two constructors' layout past `device` and `pinned`, the
+    /// [`Self::new`]'s layout over `n_roots` roots with no average's
+    /// tenants, the next tenants of `layouts`, for [`super::mixture`]: [`k2`]
+    /// at any root's point, λ^z in that root's one-hot layout (the packed
+    /// pairs, every root's CI rows, then Θ at the pairs holding the root).
+    pub(super) fn roots(
+        layouts: (&mut Layout, &mut Layout),
+        (dims, n_atom): (&EriDims, usize),
+        orbitals: (usize, usize, usize),
+        sets: (&StringSet, &StringSet),
+        n_roots: usize,
+        most: usize,
+    ) -> Result<K2Spans> {
+        let first: Vec<f64> = (0..n_roots).map(|r| f64::from(u8::from(r == 0))).collect();
+        K2Spans::lay(
+            layouts,
+            (dims, n_atom),
+            orbitals,
+            sets,
+            (&first, 0, false),
+            most,
+        )
+    }
+
+    /// The constructors' layout past `device` and `pinned`, the
     /// average's tenants when `averaged`.
     fn lay(
         (device, pinned): (&mut Layout, &mut Layout),
