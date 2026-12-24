@@ -83,3 +83,7 @@ pub mod ks_hessian;
 /// The nuclear derivative of the exchange-correlation matrix at a fixed
 /// density matrix, with the grid's whole response.
 pub mod vxc_derivative;
+
+/// The singlet excitation energies of a converged Kohn-Sham SCF: TDA and
+/// full TDDFT, dense over the occupied-virtual pairs.
+pub mod ks_excitations;
