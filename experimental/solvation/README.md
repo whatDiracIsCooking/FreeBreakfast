@@ -1,21 +1,24 @@
 # solvation — PCM on a smooth surface over the host SCF
 
-The implicit-solvation milestone's crate (milestone 109): C-PCM, IEF-PCM
+The implicit-solvation milestones' crate (109, then 117): C-PCM, IEF-PCM
 and SS(V)PE (and COSMO, C-PCM under another scaling) on a
 switching/Gaussian cavity surface, as `pyscf.solvent.pcm` discretizes them,
 over [`experimental/host_scf`](../host_scf/README.md). A smeared surface
 charge is an s-type auxiliary function, so the surface potential and the
 Fock term are three-centre contractions, the ones the tree's
-density-fitting kernels already do. Energy, solvated SCF, gradient, the
-response kernel and the non-equilibrium split; no SMD non-electrostatics
-and no ddCOSMO.
+density-fitting kernels already do. Energy, solvated RHF and UHF, gradient,
+the response kernel, the explicit terms of the Hessian, the non-equilibrium
+split and the state-averaged field, and SMD whole; no ddCOSMO.
 
 A cargo package of its own outside the workspace (`fb-solvation`, lib
 `fb_solvation`), so neither gate builds it: no GPU, no kernel library, no
 CMake target. It is developed in the `gpu-combined` cloud environment
 (`devtools/gpu-combined.sh`), which carries cargo and PySCF.
 
-## The verdict (#5676)
+## The verdict (#5676, #5925)
+
+This is the first round's (milestone 109); "The second round" below adds
+milestone 117's, and the port plan after it is both rounds'.
 
 Every prototype met its bar, on three molecules, three methods and two
 solvents. The surface charges are an all-s auxiliary set, so the port needs
@@ -76,18 +79,163 @@ So **IEF-PCM is the method to port first beside C-PCM**; SS(V)PE comes with
 it for one more term in K, and is no better here. C-PCM alone has a
 symmetric K, a Cholesky factor and no transpose solve.
 
+### The second round (#5896)
+
+Milestone 117 checked what the first round derived or estimated, in four
+tracks. Every module met its bar. The Rust times are its test in debug and
+the Python ones its pytest file, most on a shared 4-core container
+(`common`'s vacuum CASSCFs are in every `casscf/` time), so they say which
+is slow and no more.
+
+| Module | The check | Bar | Largest seen | Time |
+|--------|-----------|-----|--------------|------|
+| **The state-averaged field** | in [`casscf/`](casscf/README.md) but for the last | | | |
+| `casscf/common` | the vacuum energies vs `casscf_gradient.json`; two starts (hartree) | 1e-8; 1e-8 | 1.8e-13; 2.5e-12 | 80 s |
+| `casscf/field` | (a) the gradient vs `E_SA`'s difference; CAS(2,1) vs the solvated RHF (hartree) | 1e-7; 1e-8 | 1.3e-8; 5.3e-13 | 70 s |
+| `casscf/explicit` | (a) vs the difference at fixed AO densities; one density vs PySCF (hartree/bohr) | 1e-7; 1e-9 | 2.3e-11; 6.9e-17 | 72 s |
+| `casscf/solve` | the gradient at the converged points; two starts (hartree) | 1e-8; 1e-9 | 3.1e-11; 2.3e-13 | 200 s |
+| `casscf/hessian_vector` | (a) vs the gradient's difference; (c) symmetry | 1e-6; 1e-10 | 9.6e-12; 9.3e-15 | 97 s |
+| `casscf/source` | (a) vs the difference of `E_I + g_I`; of the pair's element | 1e-7; 1e-7 | 3.9e-9; 3.0e-10 | 44 s |
+| `casscf/gradient` | (a) vs the difference of the re-converged `E_I + g_I` (hartree/bohr) | 1e-6 | 5.9e-10 | 211 s |
+| `casscf/coupling` | (a) vs the difference of the overlaps (bohr⁻¹) | 1e-6 | 3.1e-9 | 233 s |
+| [`state_averaged_gradient`](#state_averaged_gradient) | (a) vs `g_I`'s difference; vs `casscf/explicit` (hartree/bohr) | 1e-7; 1e-9 | 1.1e-10; 1.1e-15 | 103 s |
+| **Scale** | | | | |
+| [`matrix_free`](#matrix_free) | every product vs the stored matrices | 1e-12 | 3.6e-15 | 2 s |
+| [`iterative`](#iterative) | the charges vs the LU's, residual 1e-12; the same at gly5 | 1e-9; 1e-9 | 1.9e-10; 4.1e-10 | 1 min; 192 s by hand |
+| [`walk`](#walk) | the Fock term vs the held tensor's; water's energies (hartree) | 1e-12; 1e-10 | 3.4e-15; 4.5e-13 | 1.5 min |
+| [`point_counts`](#point_counts) | the energies at 110 to 590 points vs PySCF (hartree) | 1e-8 | 3.4e-11 | 25 s |
+| [`threshold`](#threshold) | the jump of `G` at a dropped point (hartree); of its derivative (hartree/bohr) | 1e-12; 1e-8 | 1.0e-15; 1.6e-13 | 24 s |
+| [`scale`](#scale) | gly5's walked, iterated SCF vs PySCF; formaldehyde's (hartree) | 1e-7; 1e-8 | 2.0e-9; 3.4e-11 | 22 to 49 min an SCF, by hand; 97 s |
+| **The Hessian** | | | | |
+| [`surface_derivative`](#surface_derivative) | (a) vs the products' difference; vs `surface_gradient` | 1e-7; 1e-12 | 2.4e-8; 3.0e-14 | 5 s |
+| [`surface_hessian`](#surface_hessian) | (a) vs the first derivatives' difference; (c) symmetry | 1e-6; 1e-10 | 1.4e-8; 3.9e-16 | 0.5 s |
+| [`double_layer_hessian`](#double_layer_hessian) | the same | 1e-6; 1e-10 | 3.3e-11; 2.2e-16 | 1.5 s |
+| [`esp_derivative`](#esp_derivative) | (a) vs the potential's and the Fock term's difference; vs `esp_gradient` | 1e-7; 1e-12 | 8.5e-12; 8.8e-15 | 31 s |
+| [`esp_hessian`](#esp_hessian) | (a) vs `esp_gradient`'s difference; (c) symmetry | 1e-7; 1e-10 | 2.8e-11; 4.0e-16 | 36 s |
+| [`hessian`](#hessian) | (a) vs `solvent_gradient`'s difference; vs PySCF (hartree/bohr²) | 1e-6; 1e-7 | 6.9e-9; 1.6e-14 | 2 min |
+| [`fock_derivative`](#fock_derivative) | (a) vs the Fock term's difference; vs PySCF | 1e-7; 1e-8 | 8.7e-12; 4.9e-14 | 86 s |
+| **Breadth** | | | | |
+| [`uhf`](#uhf) | the total energy, `G` vs PySCF; a singlet vs `scf` (hartree) | 1e-8; 1e-9 | 8.7e-12; 6.7e-11 | 8 s |
+| [`uhf_gradient`](#uhf_gradient) | (a) vs the energy's difference; vs PySCF (hartree/bohr) | 1e-7; 1e-7 | 5.5e-10; 1.4e-9 | 27 s |
+| [`smd`](#smd) | the surface vs PySCF's; `G` (hartree) | 1e-12; 1e-8 | 1.1e-15; 1.9e-11 | 3.4 s |
+| [`cds`](#cds) | `G_CDS`, SMD's total energy vs PySCF (hartree) | 1e-8; 1e-8 | 7.7e-13; 9.1e-13 | 2.7 s |
+| [`cds_gradient`](#cds_gradient) | (a) vs `G_CDS`'s difference; vs PySCF's routine (hartree/bohr) | 1e-7; 1e-7 | 3.1e-11; 2.6e-10 | 5.7 s |
+| [`frame`](#frame) | atoms and frame turned together: `G`; the contractions | 1e-12; 1e-11 | 1.8e-15; 5.6e-14 | 24 s |
+
+Three acceptance lines asked for what the scheme does not give, and each
+section has what is tested instead: an open derivative of S is compared
+weighted by F (`surface_derivative`), a residual of 1e-10 bounds the charges'
+error by κ times itself and not by 1e-9 (`iterative`), and gly5 has no point
+near the drop threshold until an atom is moved (`threshold`). No bar moved.
+Some differences take a smaller step than their issue asked for.
+
+**The state-averaged field: every term `nonequilibrium` derives is needed,
+and it had left one out.** What a check misses by when the term is dropped,
+all from [`casscf/`](casscf/README.md): two roots of formaldehyde at equal
+weights, and in the first two rows one of water as well:
+
+| Dropped | Off by | A bar of |
+|---------|--------|----------|
+| `q_sym` for `K⁻¹R v` in the gradient, IEF-PCM | 2.3e-6 and 9.3e-6, relative (`field`) | 1e-7 |
+| `K(δD̄)` in the second derivative | 1.7e-3 to 2.4e-3, relative (`hessian_vector`) | 1e-6 |
+| the same in the Z-vector's operator | 6.9e-5 hartree/bohr (`gradient`) | 1e-6 |
+| `K(Δ_I)`'s source in every root's CI rows | 4.7e-5 hartree/bohr (`gradient`) | 1e-6 |
+| the overlap's derivative through `D̄`, `K(Δ_I + D_z)`: **the one left out** | 2.4e-4 hartree/bohr (`gradient`) | 1e-6 |
+| `K(D_IJ)` on a coupling's right-hand side | 7.3e-4 bohr⁻¹ (`coupling`) | 1e-6 |
+| the overlap's term, `K(D_IJ + D_z)`, in a coupling | 6.7e-4 of a 4.4e-2 bohr⁻¹ element (`coupling`) | 1e-6 |
+| a coupling's Z-vector projected off every averaged root, before and after each product | 1.1e-4 bohr⁻¹ (`coupling`) | 1e-6 |
+
+One state is stationary in its own field, so its gradient needs `q_sym` and
+none of the others. The kernel in the CASSCF's own operator changes no
+result, only the count: Newton steps from the vacuum point are 9 to 11
+without it, each gaining a factor of 6 to 10, and 3 with it, quadratic; from
+the point the field's resets reach, 5 and 1 (`solve`). Unequal weights and
+dynamic ones are unchecked.
+
+**Scale: factor K while it fits, and walk the integrals.**
+
+- *The solve.* At gly5 forming and factoring K is 1.6 to 1.9 s (C-PCM) and
+  5.2 to 5.6 s (IEF-PCM), and each solve after it 0.05 s; one matrix-free
+  solve is 3.6 to 7.4 s and 16 to 19 s, and an SCF takes one or two an
+  iteration (`iterative`). Over gly5's SCF a warm
+  start saves about 40 % of the iterations (`scale`). At gly20 the
+  matrix-free solve is 116 s and 217 s; the factorization was not run there,
+  and scaling gly5's by the cube of the points, 48, puts it near 90 s and
+  270 s, once a geometry. So the iteration buys memory (7 MB against 2.2 GiB
+  for C-PCM), not time, and a port needs it only past the size where one
+  `n²` matrix fits. Its iterations grow slowly: 51 to 67 (C-PCM) and 42 to 54
+  (IEF-PCM) from gly5 to gly20.
+- *κ grows.* K with its diagonal scaled to one has κ under 80 on the three
+  molecules, but 135 (C-PCM) and 198 (IEF-PCM) at gly5, and the charges are
+  off by up to κ times the residual, so an iterative solve's tolerance is set
+  from the charges wanted.
+- *The walk.* A Fock term is two passes over `(μν|P)`, since the charges need
+  the whole potential. On the host at gly5 a pass is 60 to 90 s whether it
+  carries one density or nine, against 7 to 12 s for one J/K (`walk`). Those
+  integrals are unscreened reference code, so the ratio does not carry to a
+  GPU; that a block of densities costs one pass does.
+  Over a whole gly5 SCF the walk is 81 to 92 % of a build (`scale`): it is
+  the part a port has to make fast.
+- *The point count: 302 stays the default.* 110 points a sphere leave 13 to
+  73 μEh of the total energy and up to 1.3e-4 hartree/bohr of a gradient
+  component on the three small molecules, 302 leave 2 to 15 μEh and 2.9e-5
+  (`point_counts`). The error grows with the molecule: at gly5 it is 0.66 to
+  0.68 mEh and 0.17 to 0.18 mEh, all against 590 points (`scale`), as a part
+  of `G` 1.4 % and 0.3 %. What 110 buys
+  is 2.3 times fewer points at molecule scale (`surface`): that much off the
+  walk, 5 times off K and 12 off its factorization. The error is of one sign,
+  so between two geometries much of it cancels, and `points_per_sphere = 110`
+  is the setting for a molecule whose K does not fit at 302, not the default.
+- *The drop threshold stays at 1e-16.* A point crossing it moves `G` by
+  1.0e-15 hartree, rounding, and its derivative by 1.6e-13 (`threshold`).
+
+**The Hessian: every solvent piece is done, no total is.** `hessian` is the
+explicit second derivative and `fock_derivative` the right-hand side's term.
+A total still needs a nuclear coupled-perturbed solve: `fock_derivative` on
+its right, `response::kernel` in its product, and the same kernel wherever
+the response density meets the overlap's derivative. host_scf has had that
+solve since #6058, and since #6062 its `HessianHook`, which takes exactly
+these pieces; nothing here has put the two together. The tree has the solve
+too, so the port does not wait for a prototype's total (#6081).
+
+**Breadth.**
+
+- *The open shell* reads the total density alone, as expected, and is an
+  issue of its own (#6082). The tree's open shell is ROHF and its
+  gradient refuses one, so only the energy ports. What it will meet is a
+  degenerate π hole held by nothing but the Lebedev points: OH takes 50 to
+  105 builds by DIIS against 15 in vacuum (`uhf`).
+- *SMD* is an issue of its own (#6083): host-side, its default 590 points
+  a sphere, radii of its own and a term of the geometry alone, +1.6 to +6.5
+  mEh in water (`cds`). That term's gradient jumps where two accessible
+  spheres first touch, by 1.4e-3 hartree/bohr for two carbons in water
+  (`cds_gradient`), so it has no Hessian there and a finite-difference one
+  must not cross it.
+- *A frame that follows the molecule is not worth having.* Turning a
+  molecule moves `G` by 2.1 to 3.4 μEh at 302 points (`frame`), below the 13
+  to 18 the count itself leaves in water (`point_counts`), which no frame
+  removes; and a frame that moves with the atoms adds its own derivative to
+  every gradient and Hessian term. The frame stays the laboratory's.
+
 ### The port plan
 
 | Piece | Where it lands | On what | Waits on | Issue |
 |-------|----------------|---------|----------|-------|
 | `surface`, `matrices` | a link-free crate, `fb-solvation`; K factored once a geometry | host pool; `fb_recipes::cholesky` on gpu0 for C-PCM, an LU for the others | — | #5848 |
-| `esp` | a manager's call beside `build_jk`, over every GPU | `three_center_spherical_class` at `lp = 0`, walked in batches, no fit | #5848 | #5849 |
+| `esp`, `walk` | a manager's call beside `build_jk`, over every GPU | `three_center_spherical_class` at `lp = 0`, walked in batches for a block of densities, no fit | #5848 | #5849 |
 | `energy`, `scf` | the SCF's Fock build and energy; the `[solvent]` table | two triangular solves an iteration on gpu0 | #5848, #5849 | #5850 |
 | `surface_gradient` | `fb-solvation` | host pool, O(n²) pairs | #5848 | #5851 |
-| `esp_gradient`, `gradient` | a term of the gradient's sum step | the DF gradient's three-centre pass (`ssgeri3` at `lp = 0`), one Coulomb pair `(q_sym, D)`, no store and no metric term | #5850, #5851 | #5852 |
-| `response` | `Cphf`'s product, so the CPHF and the DF-MP2 Z-vector | `esp`'s call over a block of densities | #5850 | #5853 |
-| `nonequilibrium` | the CASSCF energy in the averaged field; `vertical` as an energy | `h + F̄` in the orbital gradient and the CI | #5853 | #5854 |
-| its Lagrangian terms | the CASSCF gradient and coupling | the terms in its section, derived and not coded | #5852, #5854 | #5855 |
+| `esp_gradient`, `gradient`, `state_averaged_gradient` | a term of the gradient's sum step | the DF gradient's three-centre pass (`ssgeri3` at `lp = 0`), Coulomb pairs alone, no store and no metric term | #5850, #5851 | #5852 |
+| `response` | `Cphf`'s product | `esp`'s call over a block of densities | #5850 | #5853 |
+| the averaged field at one state with a correlation density | the DF-MP2 gradient | `response` in the Z-vector and in W, `state_averaged_gradient`'s form | #5852, #5853 | not filed |
+| `nonequilibrium`, `casscf/field`, `casscf/solve` | the CASSCF energy in the averaged field; `vertical` as an energy | `h + F̄` in the orbital gradient and the CI | #5853 | #5854 |
+| `casscf/gradient`, `casscf/coupling` | the CASSCF gradient and coupling | the terms in the table above, in the coupled Z-vector | #5852, #5854 | #5855 |
+| `hessian`, `fock_derivative` and the derivatives under them | the DF-RHF Hessian's explicit and response parts | host pool for the surface; `ssd2eri3` and `ssxeri3` at `lp = 0` | #5852, #5853 | #6081 |
+| `uhf` | the ROHF's Fock build | #5850's term at the total density | #5850 | #6082 |
+| `smd`, `cds`, `cds_gradient` | `fb-solvation`, a model of the `[solvent]` table | host | #5852 | #6083 |
+
+`matrix_free` and `iterative` wait for a molecule whose K does not fit, and
+have no issue. NEVPT2's terms follow #5855 and have none either.
 
 Host-side: the surface, S, D, A, K and R and their contracted derivatives,
 the nuclei's potential and its derivative, and the assembly of `G`. On the
@@ -103,59 +251,27 @@ the cc-pVDZ-JKFIT set:
   primitive.
 - K is 0.59 GiB at gly10, 2.2 GiB at gly20 and 4.9 GiB at gly30, on one
   GPU, and its factorization `n³/3` (Cholesky) or `2n³/3` (LU) once a
-  geometry. Past gly30 that is the limit: K with its diagonal scaled to one
-  has κ under 80 on these molecules (`matrices`), so an iterative solve is
-  the way on.
-- 110 points a sphere is 2.3 times fewer. On the three molecules it costs 13
-  to 73 μEh of the total energy, where 302 costs 2 to 15 (`point_counts`).
+  geometry. Where it no longer fits, `iterative` is the way on, at the cost
+  above.
 
 **The `[solvent]` table** would hold:
 
 | Key | What | Default |
 |-----|------|---------|
-| `model` | `"cpcm"`, `"iefpcm"`, `"ssvpe"` (`"cosmo"` is C-PCM's `f` alone) | required |
-| `epsilon` | the static dielectric constant | required: no solvent table, so no number the config does not show |
+| `model` | `"cpcm"`, `"iefpcm"`, `"ssvpe"` (`"cosmo"` is C-PCM's `f` alone); later `"smd"` (#6083) | required |
+| `epsilon` | the static dielectric constant | required: no solvent table, so no number the config does not show; `"smd"` takes `solvent`, a name, instead |
 | `optical_epsilon` | ε∞, read by the vertical energy alone (#5854) | none; required by what reads it |
-| `points_per_sphere` | a Lebedev count that has a ξ | 302 |
-| `radii_scale` | the scale on the Bondi radii | 1.2 |
+| `points_per_sphere` | a Lebedev count that has a ξ | 302; 590 for `"smd"` |
+| `radii_scale` | the scale on the Bondi radii | 1.2; `"smd"` takes none |
 
 ### What was not done, and stays out
 
-- The Hessian in solvent: no second derivative of the surface was written.
-- Non-electrostatic terms (SMD's CDS), ddCOSMO, and a general rotation of
-  the Lebedev directions with the molecule.
-- The state-averaged field's gradient terms are derived and unchecked, and
-  NEVPT2's follow #5855 unfiled.
-- Open shells: the terms read the total density alone, so nothing but the
-  SCF's side changes, but no case here is one.
-
-### The second round (#5896)
-
-Milestone 117 checks what the plan above still derives or estimates, in
-four tracks, each a set of modules below and of prototypes in
-[`casscf/`](casscf/README.md). Its verdict is #5925's; until then every
-piece not yet built says so in its row.
-
-- **The state-averaged field** (`casscf/`, `state_averaged_gradient`): the
-  CASSCF converged in the averaged field, each root's gradient and the
-  coupling between two, so each Lagrangian term `nonequilibrium` derives is
-  held to a finite difference. In Python over PySCF, but for the explicit
-  derivative, which is in both. Ports #5854 and #5855 read it.
-- **Scale** (`matrix_free`, `iterative`, `walk`, `point_counts`,
-  `threshold`, `scale`): the charges without a stored or factored K, the
-  three-centre integrals walked and not held, what fewer points and a
-  dropped point cost, and one solvated SCF at gly5 with all of it.
-- **The Hessian** (`surface_derivative`, `surface_hessian`,
-  `double_layer_hessian`, `esp_derivative`, `esp_hessian`, `hessian`,
-  `fock_derivative`): the second derivative of `G` at a fixed density, and
-  the Fock term's derivative, a nuclear response's right-hand side.
-- **Breadth** (`uhf`, `uhf_gradient`, `smd`, `cds`, `cds_gradient`,
-  `frame`): the open shell, SMD whole, and how much the energy depends on
-  the molecule's orientation to the Lebedev grid.
-
-The Hessian, SMD's non-electrostatics, the rotation of the directions, the
-averaged field's gradient terms and the open shell are on the list just
-above as the first round left it; this round takes them up.
+- The total Hessian in solvent: its solvent pieces are here, the nuclear
+  coupled-perturbed solve is not.
+- ddCOSMO, and a frame of the Lebedev directions that follows the molecule.
+- The state-averaged field at unequal or dynamic weights, and NEVPT2's
+  terms, which are derived and unchecked.
+- An open-shell response or Hessian, and SMD's Hessian.
 
 ## The scheme
 
@@ -341,10 +457,8 @@ optimized (`Cargo.toml`'s profiles, host_scf's), its contracts on.
 
 `src/lib.rs`, `Cargo.toml` and `Cargo.lock` are fixed for each round by its
 first issue (#5665, #5896). Each module below fills its own
-`src/<module>.rs`, its test, its generator and its section here. A
-second-round module still to come is one line of source, and the line under
-its row and its section both say `not built`; each edits its own two lines
-and nothing beside them.
+`src/<module>.rs`, its test, its generator and its section here; the line
+under a second-round module's row is what it measured.
 
 | Module | What | Issue |
 |--------|------|-------|
