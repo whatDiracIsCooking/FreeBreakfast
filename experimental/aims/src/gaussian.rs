@@ -147,6 +147,27 @@ impl<'a> Pair<'a> {
         self.z.iter().map(|z| self.overlap * z).collect()
     }
 
+    /// `⟨χ_i|(r − a)ᵀ K (r − a)|χ_j⟩`, `a` being `about` and `K` row-major
+    /// D × D: `S^χ_ij [(z − a)ᵀ K (z − a) + Σ_k K_kk/2c_k]`, `χ_i* χ_j` being
+    /// a Gaussian about its complex centre `z`, of variance `1/2c_k`.
+    ///
+    /// # Panics
+    ///
+    /// If `about` or `K` does not have D or D × D entries.
+    pub fn quadratic(&self, about: &[f64], k: &[f64]) -> Complex64 {
+        let d = self.z.len();
+        assert_eq!(about.len(), d, "the point's dimension");
+        assert_eq!(k.len(), d * d, "K's dimension");
+        let from: Vec<_> = self.z.iter().zip(about).map(|(z, a)| z - a).collect();
+        let mut sum = Complex64::new(0.0, 0.0);
+        for (i, row) in k.chunks(d).enumerate() {
+            let c = self.bra.width[i] + self.ket.width[i];
+            sum += row[i] / (2.0 * c);
+            sum += from[i] * row.iter().zip(&from).map(|(k, x)| k * x).sum::<Complex64>();
+        }
+        self.overlap * sum
+    }
+
     /// `⟨χ_i|∂_k|χ_j⟩` for each k.
     pub fn gradient(&self) -> Vec<Complex64> {
         self.w.iter().map(|w| self.overlap * w).collect()
@@ -295,6 +316,28 @@ mod tests {
                     gradient[k]
                 );
             }
+        }
+    }
+
+    /// The quadratic form about seeded points, at a `K` neither diagonal nor
+    /// symmetric, against the quadrature the moments above take; `K`'s
+    /// entries and the distances are of order 1 and 3.
+    #[test]
+    fn a_quadratic_form_matches_quadrature() {
+        let mut rng = ChaCha8Rng::seed_from_u64(6235);
+        for _ in 0..20 {
+            let (gi, gj) = (draw(&mut rng, 2), draw(&mut rng, 2));
+            let mut some =
+                |n: usize| -> Vec<f64> { (0..n).map(|_| rng.random_range(-1.0..1.0)).collect() };
+            let (a, k) = (some(2), some(4));
+            let closed = Pair::new(&gi, &gj).quadratic(&a, &k);
+            let numeric = quadrature(&gi, &gj, |r| {
+                let x = [r[0] - a[0], r[1] - a[1]];
+                let form = x[0] * (k[0] * x[0] + k[1] * x[1]) + x[1] * (k[2] * x[0] + k[3] * x[1]);
+                gi.value(r).conj() * form * gj.value(r)
+            });
+            let off = (closed - numeric).norm();
+            assert!(off < QUADRATURE_BAR, "{closed} against {numeric}");
         }
     }
 

@@ -520,6 +520,8 @@ pub struct Basis<C> {
     /// last assembled, an added TBF's rows those of a function apart. The
     /// populations read it, where an added TBF still has no amplitude.
     pub(crate) coupled: Option<Matrix>,
+    /// Mode `Crude`'s common curvature ([`Basis::with_curvature`]), D × D.
+    pub(crate) curvature: Option<Vec<f64>>,
 }
 
 impl<C: Clone> Basis<C> {
@@ -553,6 +555,7 @@ impl<C: Clone> Basis<C> {
             substeps: 1,
             propagator: Propagator::Midpoint,
             coupled: None,
+            curvature: None,
         }
     }
 
@@ -593,6 +596,37 @@ impl<C: Clone> Basis<C> {
     /// How the pair elements are integrated.
     pub fn elements(&self) -> Elements {
         self.elements
+    }
+
+    /// The basis whose crude elements take every state to curve by `k` about
+    /// each TBF's centre, row-major D × D in hartree/bohr² (`note.md` §5 of
+    /// `experimental/aims`): a molecule's ground-state Hessian stands for
+    /// all its states'. Only its symmetric part counts. The TBFs move as
+    /// they do without it.
+    ///
+    /// # Panics
+    ///
+    /// If the mode is not [`Coupling::Crude`], or `k` is not D × D finite numbers.
+    pub fn with_curvature(mut self, k: Vec<f64>) -> Self {
+        assert!(
+            self.mode == Coupling::Crude,
+            "a common curvature is mode Crude's, not {:?}'s",
+            self.mode
+        );
+        let d = self.tbfs[0].gaussian().dim();
+        assert!(
+            k.len() == d * d && k.iter().all(|x| x.is_finite()),
+            "a curvature of {} numbers, not {d} by {d} finite ones",
+            k.len()
+        );
+        self.curvature = Some(k);
+        self.forget();
+        self
+    }
+
+    /// The common curvature, if there is one.
+    pub fn curvature(&self) -> Option<&[f64]> {
+        self.curvature.as_deref()
     }
 
     /// The basis whose amplitude step is `substeps` exponentials (#5422):
@@ -1019,7 +1053,11 @@ impl<C: Clone> Basis<C> {
                         .map(|k| (a[si] * o[si][k] * b[k], a[k] * o[k][sj] * b[sj]))
                         .unzip()
                 };
-                let (bra, ket, m) = (Expansion::of(ti), Expansion::of(tj), ti.masses());
+                let [bra, ket] = [ti, tj].map(|t| Expansion {
+                    curvature: self.curvature.as_deref(),
+                    ..Expansion::of(t)
+                });
+                let m = ti.masses();
                 let e = crude::elements(bra, ket, &row, &column, m, &tj.motion());
                 let h = if si == sj { &mut same } else { &mut cross };
                 (s[(i, j)], h[(i, j)], sdot[(i, j)]) = (e.s, e.h, e.sdot);
@@ -2065,9 +2103,11 @@ fn smallest_eigenvalue(s: &Matrix) -> f64 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::electronic::{Eigenvectors, Signs, Surrogate};
+    use crate::checkpoint;
+    use crate::electronic::{Eigenvectors, Persist, Signs, Surrogate};
     use crate::gaussian::Gaussian;
-    use crate::model::{Cut, Diabatic};
+    use crate::lvc::{LvcSurrogate, Vectors};
+    use crate::model::{Cut, Diabatic, Lvc};
     use crate::run::{Counted, Evaluations};
     use rand::{RngExt, SeedableRng};
     use rand_chacha::ChaCha8Rng;
@@ -2430,6 +2470,133 @@ pub(crate) mod tests {
             };
             assert_eq!(s.count, count);
         }
+    }
+
+    /// #6235: three TBFs over the three states of a seeded [`Lvc`] in two
+    /// coordinates, its `K` a full matrix given to the basis: `S` and `H` at
+    /// both ends of every step are the closed-form integrals in the model's
+    /// diabatic basis within 1e-12 of `H`'s largest element, the backend's
+    /// signs random. The orthonormal step keeps the norm. The TBFs do not see
+    /// `K`, and a basis read back from a checkpoint's field steps on to the bit.
+    #[test]
+    fn a_common_curvature_is_exact_on_the_lvc_model() {
+        let mut rng = ChaCha8Rng::seed_from_u64(6235);
+        let mut matrix = |n: usize, scale: f64| {
+            let mut m = vec![vec![0.0; n]; n];
+            for (a, b) in (0..n).flat_map(|a| (0..=a).map(move |b| (a, b))) {
+                m[a][b] = scale * rng.random_range(-1.0..1.0);
+                m[b][a] = m[a][b];
+            }
+            m
+        };
+        let mut k = matrix(2, 0.02);
+        k[0][0] += 0.04;
+        k[1][1] += 0.06;
+        let w1 = [matrix(3, 0.02), matrix(3, 0.02)];
+        let model = Lvc::new(vec![1800.0, 3000.0], &k, &matrix(3, 0.05), &w1).unwrap();
+        let mut s = LvcSurrogate::new(model.clone(), Signs::Seeded(6236));
+        let tbfs = [([-0.5, 0.2], 2), ([-0.2, 0.0], 1), ([-0.3, 0.5], 2)].map(|(r, state)| {
+            let g = Gaussian::new(r.to_vec(), vec![8.0, -5.0], 0.0, vec![5.0, 8.0]);
+            let pairs = crate::run::couplings(state, 3, Coupling::Crude);
+            Tbf::new(&mut s, g, state, model.masses(), pairs).unwrap()
+        });
+        let plain = Basis::new(tbfs.to_vec(), AMPLITUDES.to_vec(), Coupling::Crude)
+            .with_propagator(Propagator::Orthonormal { cut: 1e-8 });
+        let mut basis = plain.clone().with_curvature(model.k().to_vec());
+        basis.prepare(&mut s).unwrap();
+        let n0 = basis.norm();
+
+        // u†[T + ½⟨rᵀKr⟩ + W0 + Σ_k W1_k ⟨r_k⟩]v, u and v the two states'
+        // diabatic components in the TBFs' signs.
+        let integral = |i: &Tbf<Vectors>, j: &Tbf<Vectors>| {
+            let pair = Pair::new(i.gaussian(), j.gaussian());
+            let component =
+                |t: &Tbf<Vectors>, a| t.signs()[t.state()] * t.carried().0[a * 3 + t.state()];
+            let (mut dot, mut h) = (0.0, Complex64::new(0.0, 0.0));
+            for a in 0..3 {
+                dot += component(i, a) * component(j, a);
+                for b in 0..3 {
+                    let mut w = model.w0()[a * 3 + b] * pair.overlap();
+                    for (m, x) in model.w1().iter().zip(pair.position()) {
+                        w += m[a * 3 + b] * x;
+                    }
+                    h += component(i, a) * component(j, b) * w;
+                }
+            }
+            let scalar = pair.kinetic(model.masses()) + 0.5 * pair.quadratic(&[0.0; 2], model.k());
+            [dot * pair.overlap(), h + dot * scalar]
+        };
+        let (mut worst, mut drift) = (0.0_f64, 0.0_f64);
+        for _ in 0..200 {
+            let before = basis.tbfs().to_vec();
+            let step = basis.step_overlapping(&mut s, 2.0).unwrap();
+            for (m, tbfs) in [(&step.start, &before[..]), (&step.end, basis.tbfs())] {
+                for (i, j) in (0..3).flat_map(|i| (0..3).map(move |j| (i, j))) {
+                    let [x, h] = integral(&tbfs[i], &tbfs[j]);
+                    let off = (m.s[(i, j)] - x).norm();
+                    worst = worst.max(off.max((m.h[(i, j)] - h).norm() / m.h.max_abs()));
+                }
+            }
+            drift = drift.max((basis.norm() - n0).abs());
+        }
+        println!("worst {worst:e}, norm drift {drift:e}");
+        assert!(worst <= 1e-12, "{worst:e}");
+        assert!(drift <= 1e-12, "{drift:e}");
+
+        let mut s = LvcSurrogate::new(model.clone(), Signs::Seeded(1));
+        let mut plain = plain;
+        for _ in 0..200 {
+            plain.step_overlapping(&mut s, 2.0).unwrap();
+        }
+        for (a, b) in plain.tbfs().iter().zip(basis.tbfs()) {
+            assert_eq!(a.gaussian(), b.gaussian());
+        }
+
+        let put = |v: &Vectors| s.carried_out(v);
+        let mut w = checkpoint::Writer::new(&put);
+        w.field("basis", &basis);
+        let body = w.finish();
+        let get = |b: &[u8]| s.carried_in(b);
+        let mut back: Basis<Vectors> = checkpoint::Reader::new(&body, &get).field("basis").unwrap();
+        assert_eq!(back.curvature(), Some(model.k()));
+        let go = |b: &mut Basis<Vectors>| {
+            let mut s = LvcSurrogate::new(model.clone(), Signs::Seeded(2));
+            b.step_overlapping(&mut s, 2.0).unwrap();
+            b.amplitudes().to_vec()
+        };
+        assert_eq!(go(&mut back), go(&mut basis));
+    }
+
+    /// #6235, the phase: in one harmonic well `½ K r²` a TBF of the ground
+    /// state's width `α = ½ √(K m)` is the exact coherent state, whose
+    /// amplitude, the classical action being the TBF's own phase, is
+    /// `exp(−iωt/2)`: half the zero point from the kinetic energy and half
+    /// from `K` on the diagonal of `H`. It is so at every step to rounding,
+    /// `Ṡ` taking away what the TBF's phase and centre carry.
+    #[test]
+    fn the_curvature_completes_the_zero_point() {
+        let (m, omega) = (1800.0_f64, 0.01_f64);
+        let k = m * omega * omega;
+        let model = Lvc::new(vec![m], &[vec![k]], &[vec![0.0]], &[vec![vec![0.0]]]).unwrap();
+        let mut s = LvcSurrogate::new(model, Signs::Seeded(6237));
+        let g = Gaussian::new(vec![0.4], vec![5.0], 0.0, vec![0.5 * m * omega]);
+        let t = Tbf::new(&mut s, g, 0, &[m], vec![]).unwrap();
+        let one = vec![Complex64::new(1.0, 0.0)];
+        let mut basis = Basis::new(vec![t], one, Coupling::Crude).with_curvature(vec![k]);
+        for n in 1..=100 {
+            basis.step_overlapping(&mut s, 4.0).unwrap();
+            let exact = Complex64::new(0.0, -0.5 * omega * 4.0 * f64::from(n)).exp();
+            let off = (basis.amplitudes()[0] - exact).norm();
+            assert!(off <= 1e-12, "step {n}: {off:e}");
+        }
+    }
+
+    /// A curvature is refused by a mode whose elements have no place for it.
+    #[test]
+    #[should_panic(expected = "a common curvature is mode Crude's, not Vector's")]
+    fn only_the_crude_elements_take_a_curvature() {
+        let (_, basis) = two(Cut::WIDE, -0.3, Coupling::Vector, 6238);
+        let _ = basis.with_curvature(vec![0.0]);
     }
 
     /// Mode `Crude`'s norm through the passage: under the midpoint exponential

@@ -81,7 +81,7 @@ centre `R`. No centroid is evaluated. Swapping i and j transposes `O`,
 conjugates `z` and `S^χ`, and exchanges the two terms, so `H_ji = H_ij*`.
 
 *Diagonal:* `z = R_i` and `O = 1`, so `V_ii = E_{I_i}(R_i)` and
-`H_ii = T_ii + E_{I_i}(R_i)`, as in every other mode.
+`H_ii = T_ii + E_{I_i}(R_i)`, as in every other mode (section 5 adds to it).
 
 **What is approximate.** Two things: the second and higher orders of
 `Ĥ_el(r)` in `r − R`, and the states beyond the N. A model whose diabatic `W`
@@ -342,6 +342,64 @@ Hermitian `S` and `H` and `dS/dt = Ṡ + Ṡ†`.
   threshold moves `c†Sc` by `2 |c_i* S_ij c_j|`, which no step's bound has.
 - **What is refused.** `Elements` other than the default: there is no
   centroid and no integral left to approximate.
+
+## 5. A common curvature (#6235)
+
+`Basis::with_curvature(K)`, none by default. A molecule's stiff modes curve
+over a TBF's width, which section 1's rows leave out. Where every state
+curves alike, by one symmetric D x D `K`, each row gains one scalar term, on
+its own state:
+
+```
+row_i,K(r) = δ_{I_i K} [E_{I_i} + (r − R_i)·∇E_{I_i} + ½ (r − R_i)ᵀ K (r − R_i)]
+             + (r − R_i)·(E_K − E_{I_i}) d_{I_i K}
+```
+
+A scalar in the electronic space needs no other state. Its integral follows
+from `χ_i* χ_j` being a Gaussian about the complex centre z, of variance
+`1/2c_k`, `c_k = α_ik + α_jk` (`Pair::quadratic`):
+
+```
+⟨χ_i|(r − R)ᵀ K (r − R)|χ_j⟩ = S^χ_ij [(z − R)ᵀ K (z − R) + Σ_k K_kk/2c_k]
+```
+
+and `V_ij` gains `¼ O_{I_i I_j}` times its sum over `R = R_i` and `R = R_j`.
+`S`, `Ṡ` and the TBFs' motion do not change.
+
+**Where it is exact.** Let `W(r) = ½ rᵀKr 1 + W_0 + Σ_k r_k W_k`. About any R,
+
+```
+½ rᵀKr = ½ RᵀKR + (r − R)·KR + ½ (r − R)ᵀK(r − R)
+```
+
+The first two terms are already in the TBF's `E(R)` and `∇E(R)`, which are
+those of the whole `W`, and the third is the term added: nothing is counted
+twice. So the bra's row and the ket's are each `W(r)` itself, whatever the
+two centres, and their mean is the exact integral.
+
+**The diagonal** is no longer `T_ii + E_{I_i}(R_i)`:
+
+```
+H_ii = T_ii + E_{I_i}(R_i) + ½ Σ_k K_kk/4α_ik
+```
+
+the mean of the curvature over the TBF's own density.
+
+**The TBF's phase** stays the classical action, `γ̇ = Σ_k P_k²/2m_k − E(R)`,
+without the new term. Any `γ̇` gives the same Ψ if `Ṡ` is built with the one
+the TBF moves by, since it enters `χ` and `Ṡ` together; what `γ` does not
+carry the amplitude does, as it already does the width's kinetic energy
+`Σ_k α_k/2m_k`. In a harmonic well with `α = ½ √(Km)` the two leftovers are a
+quarter of `ω` each, and one TBF's amplitude is `exp(−iωt/2)`: Schrödinger's
+coherent state, the zero point whole. Without `K` it has half of it.
+
+**What `K` is.** Section 1's `d` terms carry the curvature that the states'
+mixing gives an adiabatic surface, `2 Σ_J (E_I − E_J) d_IJ,k d_IJ,l`. A
+surface's Hessian has it too, so the exact `K` is the Hessian less that sum;
+the ground state's Hessian at its minimum stands for `K` as far as the sum is
+small there. Where the states' own curvatures differ from `K` the error is
+again of second order in `r − R`, with the difference in the place of the
+curvature (README, "The crude elements").
 
 ## Literature
 

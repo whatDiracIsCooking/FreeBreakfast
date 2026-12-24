@@ -764,7 +764,8 @@ carrying!(Basis {
     record,
     substeps,
     propagator,
-    coupled
+    coupled,
+    curvature
 });
 
 #[cfg(test)]
