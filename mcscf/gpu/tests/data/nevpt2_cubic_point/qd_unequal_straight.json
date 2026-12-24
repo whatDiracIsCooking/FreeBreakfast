@@ -1,0 +1,83 @@
+{
+  "guard": {
+    "e_corr_pc": [
+      -0.39530998980195925
+    ],
+    "e_corr_sc": [
+      -0.3834806456247847
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_unequal_point.json": "a39e75702ae7780ad1dafe08f1d2071f00ea7af7880f3eac2fb144ac069d57d7",
+    "tests/data/nevpt2_cubic_point/qd_unequal_straight_pc.npy": "4540b4baa373edd0dacfc5d716993b306cf21dfc71ac5d22be84933a3a1cf05c",
+    "tests/data/nevpt2_cubic_point/qd_unequal_straight_sc.npy": "0f88ea7ffc2d40f11a2cf322974c052199d67a2667465d3b8f81f4c0c362b65d"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_unequal_straight_device::writes_the_difference_references --test-threads=1",
+    "revision": "3366e0149cc2-dirty"
+  },
+  "record": {
+    "columns": [
+      "value",
+      "error",
+      "ratio",
+      "d_h",
+      "d_2h",
+      "d_4h"
+    ],
+    "epsilon_g": 1e-12,
+    "files": [
+      "qd_unequal_straight_sc.npy",
+      "qd_unequal_straight_pc.npy"
+    ],
+    "h": {
+      "pc": [
+        0.0000152587890625,
+        0.0000152587890625,
+        0.000030517578125
+      ],
+      "sc": [
+        0.000030517578125,
+        0.00006103515625,
+        0.00006103515625
+      ]
+    },
+    "rungs": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "sc_widths": {
+      "of": "the least √(2 N / N″) over every root's own SC norms along the triple's lines and straight::spanned's",
+      "w": [
+        0.0004494002019181755,
+        0.0006692232009798015,
+        0.0008910495088118502
+      ]
+    },
+    "seeds": [
+      52270,
+      52271,
+      52272
+    ],
+    "sigma_e": 2e-15,
+    "triples": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        2
+      ]
+    ]
+  }
+}
