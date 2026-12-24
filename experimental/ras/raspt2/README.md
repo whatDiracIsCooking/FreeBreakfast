@@ -118,7 +118,16 @@ IPEA run is held to the oracle alone, and no outside bar is set for it.
 case (#5479). The classes' A and the couplings from RDMs have no host
 implementation; the port's device A and σ are checked against the
 goldens' determinant blocks (`h0_<class>`, `sigma_<P>_<Q>` in
-`results/goldens/`), their only check.
+`mcscf/gpu/tests/data/caspt2/raspt2/`), their only check.
+
+**The goldens moved into the tree** (#5698): their arrays are
+`mcscf/gpu/tests/data/caspt2/raspt2/` and their generator
+`tools/emit/raspt2_reference.py`, which adds XDW and RMS to the
+multistate case (`nh3_str2_631g_ras121_sa2_multistate`); the data
+README's "`caspt2/`", "The RAS cases", is their record. `results/goldens/`
+keeps `goldens.json`, the manifest the rows below read, and `goldens.py`
+stays for `experimental/ras/hexs/goldens.py`, which imports its helpers;
+its own `results/goldens/` arrays are gone.
 
 **The goldens** (rows "goldens"): `goldens.py` at the block H0, each case's
 coupled total equal to `results/oracle/`'s `fock.block` one exactly (0 on

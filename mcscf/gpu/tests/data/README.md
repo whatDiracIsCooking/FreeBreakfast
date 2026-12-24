@@ -515,7 +515,8 @@ alone, the others untouched (the open-shell ones were written so, #4704);
 `--only <case> --out <dir>` writes one case elsewhere (never here);
 `tests/pytest/test_caspt2_reference.py` holds the files to this section and
 reruns `h2o_631g_cas22_casscf`, `h2o_skew_631g_cas44_sa2` and
-`nh2_631g_cas33_casscf` against them.
+`nh2_631g_cas33_casscf` against them. `raspt2/`, the RAS references, is
+`tools/emit/raspt2_reference.py`'s ("The RAS cases" below).
 This section is that directory's README.
 
 ### The oracle
@@ -774,6 +775,80 @@ the kept range's σ^−½ amplifies their rounding (5e-11 in CH2's Srs). And
 closed-shell case that writes h1, b and ci (`closed_shell_path_cases`)
 rerun through this path from those committed arrays, each energy against
 `caspt2_cases.json`'s (1e-12).
+
+### The RAS cases
+
+`raspt2/` and its manifest `raspt2.json`: RASPT2 over F̂′
+([`docs/caspt2.md`](../../../../docs/caspt2.md), "The zeroth-order
+Hamiltonian"), f_tu zeroed between RAS subspaces, the internal space
+omitted, written by `tools/emit/raspt2_reference.py` and never
+hand-edited. Each case is one oracle pass at the RAS root embedded in
+the CAS layout (exactly zero outside the space), its H0 and E0 over F̂′
+(the oracle's `active_fock`), its core and virtuals canonical over f,
+laid out as `caspt2_cases.json`'s array for array, with `ci_ras` beside
+`ci`: the root in block order ([`docs/rasscf.md`](../../../../docs/rasscf.md),
+"The space"), as `[rasscf]` writes it. `fock` is F̂′. Every reference is
+over the tree's 6-31G and cc-pVDZ-JKFIT, built with
+`rasscf_reference.py`'s `Case`, `route` and `guard` (its uniqueness
+check not run) and `rasci_reference.py`'s space.
+
+| case | molecule, reference | ncore | `ras`, limits (holes / electrons) | [N_α, N_β] | nvirt | naux |
+|---|---|---:|---|---|---:|---:|
+| `nh3_str2_631g_ras121` | stretched NH₃, the state-specific DF-RASSCF | 3 | [1, 2, 1], 1 / 1 | [2, 2] | 8 | 139 |
+| `nh3_str2_631g_ras121_sa2` | the same space's two-root average at [0.5, 0.5], its first root over the average's Fock | 3 | [1, 2, 1], 1 / 1 | [2, 2] | 8 | 139 |
+| `nh3_cation_631g_ras112` | NH₃⁺, the doublet's DF-RASSCF over DF-ROHF | 3 | [1, 1, 2], 1 / 1 | [2, 1] | 8 | 139 |
+| `h2o_631g_ras222` | water, the DF-RASCI on the DF-RHF orbitals, non-stationary | 2 | [2, 2, 2], 2 / 2 | [3, 3] | 5 | 116 |
+| `nh3_str2_631g_ras121_random` | `nh3_str2_631g_ras121`'s orbitals, its root plus 0.1 times a seeded random singlet of the RAS space (seed 5474), normalised | 3 | [1, 2, 1], 1 / 1 | [2, 2] | 8 | 139 |
+| `nh3_str2_631g_cas44` | the same orbitals at limits that do not bind: the CAS(4,4) root, F̂′ = F̂ | 3 | [1, 2, 1], 2 / 2 | [2, 2] | 8 | 139 |
+
+**The multistate case** `nh3_str2_631g_ras121_sa2_multistate`, named for
+the average, laid out as `caspt2_multistate.json`'s, with `ci_ras`
+(n_roots × the space) beside `ci`: XMS, XDW at ζ = 50 (`xdw50`) and RMS
+over the average's two roots ([`docs/caspt2.md`](../../../../docs/caspt2.md),
+"The multistate forms"). F_IJ and U are over the average's Fock with
+f_tu whole (`rotation_fock`), every rotated state's H0 and E0 over F̂′:
+XMS's the average's, XDW's and RMS's each rotated state's own, of
+D_I = Σ_J ω_IJ γ_J̃, its core and virtuals canonical over it.
+`fock_<form>` is each rotated state's F̂′. `casscf_energies` are the
+RASSCF roots, under `caspt2_multistate.json`'s key.
+
+**The gates**, each asserted: every pass's own, as the state-specific
+cases' (the invariance and MP2 aside: no rotation is a symmetry across
+subspaces); and the multistate case's `reference_block`, `xms_e0` (each
+XMS E0 against ⟨Ĩ|F̂′|Ĩ⟩, not F_IJ's eigenvalue: U diagonalizes F_IJ over
+F̂, not over F̂′), `xdw_zeta0` (XDW at ζ = 0 against XMS in H_eff at every shift, 1e-10,
+run once and not written) and `rms_limit`, as the multistate cases'
+(`tolerances` in the manifest).
+
+**Regenerating.** One thread a process, the four references' groups in
+`--jobs` processes (4 by default), so the files do not depend on the
+count:
+
+```bash
+OMP_NUM_THREADS=1 uv run --frozen --group tools python tools/emit/raspt2_reference.py
+```
+
+The committed set was written with `--inputs mcscf/gpu/tests/data/caspt2/raspt2`
+(the manifest's `provenance`): each reference read from its state-specific
+directory's `h1` and `b` and its `ci` and `ci_ras` (the average's roots
+from the multistate case's) rather than rebuilt, those inputs the ones
+`experimental/ras/raspt2`'s `goldens.py` wrote, moved unchanged, every
+other array and number computed from them again (#5698). The multistate
+case's `h1` and `b` are in the frame canonical over the XMS Fock, as
+`fock_<form>` is, and so may differ from its average's in the sign of an
+orbital. A fresh build instead repeats the SCF and the RASSCF route: its
+arrays agree only up to the orbitals' phases, which is why a test reads
+h1, b and ci from here, and its energies to 3.5e-11 hartree (1.5e-9 at
+h2o's IPEA, on the cut below), but for `nh3_str2_631g_ras121_random`,
+whose random singlet (`caspt2_reference.random_singlet`, a combination of
+a degenerate eigenspace's eigenvectors) is not the same vector on another
+machine. An `--inputs` rerun on another machine reproduces the
+arrays to 2e-13 and every energy to 4e-11 hartree, but for an IPEA
+class energy that sits on the metric's cut (h2o's IPEA Sr moved 2e-9
+between two machines), so `--compare`'s 1e-12 is a bar on one machine.
+`--only <case> --out <dir>` writes one case elsewhere (never here), at
+any thread count; `tests/pytest/test_raspt2_reference.py` holds the files
+to this section and reruns `nh3_cation_631g_ras112` from a fresh build.
 
 ## `nevpt2/`
 

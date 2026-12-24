@@ -2,6 +2,11 @@
 """The port's RASPT2 goldens: the oracle's RAS cases at the chosen H0, in
 `mcscf/gpu/tests/data/caspt2/`'s array layout.
 
+Moved into the tree (#5698): the arrays are
+`mcscf/gpu/tests/data/caspt2/raspt2/`, their generator
+`tools/emit/raspt2_reference.py`. This module stays for
+`experimental/ras/hexs/goldens.py`, which imports its helpers.
+
 The chosen H0 is the verdict's (`README.md`, "The verdict"): OpenMolcas's,
 f_tu zeroed between RAS subspaces (`oracle.py`'s `"block"`), the internal
 space omitted. Each single-state case is one `oracle.oracle(state,
