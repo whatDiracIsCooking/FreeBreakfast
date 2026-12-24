@@ -15,4 +15,5 @@ pub mod share;
 pub mod skeleton;
 pub mod straight;
 pub mod third;
+pub mod total;
 pub mod zc;
