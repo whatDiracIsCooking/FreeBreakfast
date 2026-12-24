@@ -372,7 +372,7 @@ and nothing beside them.
 | `threshold` | What a dropped surface point costs on gly5: `tests/threshold.rs`, no module | #5909 |
 | | at the drop `G` jumps by 1.0e-15 Eh, rounding, and its derivative by 1.6e-13 Eh/bohr | |
 | `scale` | gly5's solvated SCF, walked and iterative, timed by part: `examples/gly5.rs` and `tests/scale.rs`, no module | #5910 |
-| | not built: #5910 | |
+| | 8.1e-11 Eh of PySCF; the solvent is 87 to 94 % of a build, most of it the walk; 302 points leave 0.17 to 0.18 mEh of the energy, 110 leave 0.66 to 0.68 | |
 | `surface_derivative` | The derivative of S, D, A, K and R applied to a vector, for every coordinate | #5911 |
 | | 2.4e-8 of the difference, 3.0e-14 of `surface_gradient` | |
 | `surface_hessian` | The second derivatives of S and of the areas, contracted | #5912 |
@@ -1118,7 +1118,60 @@ ignored test, 97 s, and was run by hand.
 
 ### `scale`
 
-Not built: #5910.
+No module: `examples/gly5.rs` is gly5's solvated DF-RHF through `scf`'s
+`Iterated`, where nothing of the tensor's size or of K's is held: `walk`'s
+two passes for the potential and the Fock term, and `iterative`'s solves at
+1e-10, each started from the last build's charges. 379 functions, 1861
+JKFIT functions, water, against `reference/scale.py` (PySCF, with its
+surface integrals held).
+
+`cargo run --locked --release --example gly5 -- cpcm 302`, by hand on a
+container of 4 cores, a batch of 256 points. The bar is 1e-7 hartree. Every
+SCF takes 21 builds, and the seconds are means over the last 20 (the first
+holds the fit):
+
+| Method, points a sphere | ΔE; Δ`G`, Eh | J/K, s | walk, s | solve, s | Krylov iterations, first to last build | solvent's share | SCF, s |
+|---|---|---|---|---|---|---|---|
+| C-PCM, 110 (2067) | 5.1e-11; 2.0e-9 | 7.8 | 53 | 0.5 | 42 to 7 | 0.87 | 1303 |
+| IEF-PCM, 110 | 2.1e-11; 2.0e-9 | 9.1 | 60 | 4.0 | 38 and 39 to 7 and 8 | 0.88 | 1613 |
+| C-PCM, 302 (4747) | 4.5e-11; 6.5e-10 | 8.6 | 128 | 2.9 | 58 to 7 | 0.94 | 2952 |
+| IEF-PCM, 302 | 8.1e-11; 5.6e-10 | 4.8 | 70 | 11.3 | 48 and 49 to 8 and 8 | 0.94 | 1911 |
+
+The container was shared for the first three and mostly idle for the last,
+so the seconds compare within a row and not between rows; the shares do
+not depend on it as much. An SCF is past 15 minutes, so by the issue's rule
+194 points were not run here; PySCF's are below.
+
+- **The solvent is 87 to 94 % of a build, and most of it is the walk**: 81
+  to 92 % of the build, the solve 1 to 13 %. The integrals are a reference's,
+  neither screened nor tuned (`walk`), so the share says what a port has to
+  make fast, not what it will cost there.
+- **The warm start pays late.** The iterations fall by a third over the
+  first ten builds and to 7 or 8 at the last, as the density's change does.
+
+**What the count costs at this size**, PySCF's value less its value at 590
+points (8373 kept), μEh. A measurement, not gated:
+
+| Method | | 110 | 194 | 302 |
+|---|---|---|---|---|
+| C-PCM | E | +677 | +518 | +174 |
+| C-PCM | `G` | +873 | +664 | +215 |
+| IEF-PCM | E | +656 | +501 | +175 |
+| IEF-PCM | `G` | +842 | +640 | +217 |
+
+The error grows with the molecule: 302 points leave 0.17 to 0.18 mEh of the total
+energy, against 2 to 15 μEh on the three small ones (`point_counts`), and
+110 leave 0.66 to 0.68. As a part of `G` it does not: up to 0.3 % and
+1.4 %, against 0.2 % and 1.1 % there. Nor does it fall as `1/n` from 110
+to 194, so nothing here says what 590 leave.
+
+`tests/scale.rs` (97 s in debug on a shared machine) is the same path on
+formaldehyde, three methods, two solvents, against `scf`'s golden:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| the total energy; `G` | 1e-8; 1e-8 Eh | 9.1e-13; 3.4e-11 |
+| the last build's first solve takes fewer iterations than the first's | fewer | 4 or 5 against 30 to 33 |
 
 ### `surface_derivative`
 

@@ -1,6 +1,9 @@
 //! The solvated Hartree-Fock (#5670): [`Pcm::term`] as host_scf's Fock hook,
 //! and its total nuclear gradient (#5681): [`solvent_gradient`] as host_scf's
-//! gradient hook. Nothing else.
+//! gradient hook. [`Iterated`] (#5910) is the same term where neither
+//! `(μν|P)` nor K fits: `walk`'s passes and `iterative`'s solves.
+
+use std::time::Instant;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
@@ -9,7 +12,13 @@ use fb_host_scf::rhf::{Options, Scf, rhf};
 use fb_host_scf::rhf_gradient::{NuclearGradient, rhf_gradient};
 
 use crate::energy::{Pcm, dot, symmetric_charges};
+use crate::esp::{aux_set, nuclear};
 use crate::gradient::solvent_gradient;
+use crate::iterative::{self, Solver};
+use crate::matrices::Method;
+use crate::matrix_free::Operator;
+use crate::surface::Surface;
+use crate::walk::{focks, potentials};
 
 /// A converged solvated SCF.
 #[derive(Clone, Debug)]
@@ -71,4 +80,98 @@ pub fn solvated_gradient(
     let mut hook = |_: &[f64]| term.clone();
     let scf = &solvated.scf;
     Ok(rhf_gradient(molecule, basis, aux, scf, Some(&mut hook)))
+}
+
+/// The solvent's term with nothing of the surface's size squared or of the
+/// tensor's held: a walked potential, the charges iterated from the last
+/// call's, a walked Fock term. It keeps the solutions between calls, so it
+/// is one SCF's, its [`Iterated::term`] the `fb_host_scf::hook::Hook`.
+#[derive(Clone, Debug)]
+pub struct Iterated<'a> {
+    basis: &'a BasisSet,
+    aux: BasisSet,
+    nuclear: Vec<f64>,
+    solver: Solver<'a>,
+    /// Whether `K⁻¹ R` is symmetric, so that one solve is enough.
+    symmetric: bool,
+    batch: usize,
+    /// The last `K⁻¹ R v` and `K⁻ᵀ v`.
+    last: [Option<Vec<f64>>; 2],
+}
+
+/// What one [`Iterated::term`] took.
+#[derive(Clone, Copy, Debug)]
+pub struct Cost {
+    /// The seconds of the two passes over the integrals.
+    pub walk: f64,
+    /// The seconds of the solves.
+    pub solve: f64,
+    /// The Krylov iterations of `K⁻¹ R v` and of `K⁻ᵀ v`, the second 0 for
+    /// C-PCM and COSMO.
+    pub iterations: [usize; 2],
+}
+
+impl<'a> Iterated<'a> {
+    /// The term of `molecule`, its electrons in `basis`, in the cavity
+    /// `surface`; `batch` is `walk`'s.
+    #[must_use]
+    pub fn new(
+        molecule: &Molecule,
+        basis: &'a BasisSet,
+        surface: &'a Surface,
+        method: Method,
+        epsilon: f64,
+        options: iterative::Options,
+        batch: usize,
+    ) -> Iterated<'a> {
+        Iterated {
+            basis,
+            aux: aux_set(surface),
+            nuclear: nuclear(molecule, surface),
+            solver: Solver::new(Operator::new(surface, method, epsilon), options),
+            symmetric: !method.has_double_layer(),
+            batch,
+            last: [None, None],
+        }
+    }
+
+    /// [`Pcm::term`]: the Fock term and the free energy `G` at the symmetric
+    /// density `d`, and their cost.
+    ///
+    /// # Errors
+    ///
+    /// [`Solver::solve`]'s.
+    pub fn term(&mut self, d: &[f64]) -> Result<(Vec<f64>, f64, Cost)> {
+        let start = Instant::now();
+        let mut v = potentials(self.basis, &self.aux, &[d], self.batch).swap_remove(0);
+        for (v, nuclear) in v.iter_mut().zip(&self.nuclear) {
+            *v += nuclear;
+        }
+        let mut walk = start.elapsed().as_secs_f64();
+
+        let start = Instant::now();
+        let solved = self.solver.solve(&v, self.last[0].as_deref())?;
+        let mut iterations = [solved.iterations, 0];
+        let mut q = solved.x.clone();
+        self.last[0] = Some(solved.x);
+        if !self.symmetric {
+            let transposed = self.solver.solve_transpose(&v, self.last[1].as_deref())?;
+            iterations[1] = transposed.p.iterations;
+            for (q, transposed) in q.iter_mut().zip(&transposed.charges) {
+                *q = 0.5 * (*q + transposed);
+            }
+            self.last[1] = Some(transposed.p.x);
+        }
+        let solve = start.elapsed().as_secs_f64();
+
+        let start = Instant::now();
+        let f = focks(self.basis, &self.aux, &[&q], self.batch).swap_remove(0);
+        walk += start.elapsed().as_secs_f64();
+        let cost = Cost {
+            walk,
+            solve,
+            iterations,
+        };
+        Ok((f, 0.5 * dot(&q, &v), cost))
+    }
 }
