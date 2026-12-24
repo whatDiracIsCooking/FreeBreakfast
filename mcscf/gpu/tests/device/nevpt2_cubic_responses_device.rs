@@ -57,32 +57,33 @@ use common::water::Contraction;
 const SET: &str = "responses";
 const PREFIX: &str = "";
 /// Check (c)'s directions' seeds, and the guard's weights'.
-const DIRECTIONS: [u64; 2] = [52_730, 52_731];
-const WEIGHTS: u64 = 52_732;
+pub(crate) const DIRECTIONS: [u64; 2] = [52_730, 52_731];
+pub(crate) const WEIGHTS: u64 = 52_732;
 /// Check (c)'s step along a.
-const T: f64 = 1.0 / 128.0;
+pub(crate) const T: f64 = 1.0 / 128.0;
 /// ⟨a, A b⟩ against ⟨b, A a⟩, and ⟨a, A a⟩ against the difference, of
 /// the largest term.
-const SYMMETRY: f64 = 1e-10;
-const BAR: f64 = 1e-7;
+pub(crate) const SYMMETRY: f64 = 1e-10;
+pub(crate) const BAR: f64 = 1e-7;
 /// The solve's residual, of its right-hand side's norm.
-const RESIDUAL: f64 = 1e-12;
+pub(crate) const RESIDUAL: f64 = 1e-12;
 /// The guard's bars by name: the point re-solved to |g| 1e-11 moves A by
 /// about 1e-10, ‖A⁻¹‖ by ‖A⁻¹‖² of that, 4e-7 at ‖A⁻¹‖ 66, and (Z, z)^A
 /// and ⟨a, A a⟩ by less.
 const BARS: [(&str, f64); 2] = [("pc", 1e-6), ("sc", 1e-6)];
-const SCHEMES: [(Contraction, &str); 2] = [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")];
+pub(crate) const SCHEMES: [(Contraction, &str); 2] =
+    [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")];
 
-fn dot(a: &[f64], b: &[f64]) -> f64 {
+pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-fn largest(v: &[f64]) -> f64 {
+pub(crate) fn largest(v: &[f64]) -> f64 {
     v.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
 /// The committed `<prefix><file>`, its shape and its values in C order.
-fn read(prefix: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
+pub(crate) fn read(prefix: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
     let at = nevpt2_cubic::path(&format!("{prefix}{file}"));
     let again = |e: &dyn std::fmt::Display| -> ! {
         panic!(
@@ -98,14 +99,14 @@ fn read(prefix: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
 }
 
 /// The committed b^A, z^c,A and their bars of `tag`.
-struct Committed {
-    b: Vec<f64>,
-    b_bar: Vec<f64>,
-    zcx: Vec<f64>,
-    zcx_bar: Vec<f64>,
+pub(crate) struct Committed {
+    pub(crate) b: Vec<f64>,
+    pub(crate) b_bar: Vec<f64>,
+    pub(crate) zcx: Vec<f64>,
+    pub(crate) zcx_bar: Vec<f64>,
 }
 
-fn committed(prefix: &str, tag: &str) -> Committed {
+pub(crate) fn committed(prefix: &str, tag: &str) -> Committed {
     let (_, b) = read(prefix, &format!("b_{tag}.npy"));
     let (_, b_bar) = read(prefix, &format!("b_{tag}_error_bar.npy"));
     let (_, zcx) = read(prefix, &format!("zcx_{tag}.npy"));
@@ -145,7 +146,7 @@ fn solved(p: &Point, dense: &Dense, c: &Committed) -> Solved {
 
 /// Check (c)'s directions: seeded over the (κ_nr, c) rows, in the solve's
 /// space (B Bᵀ v), unit.
-fn directions(dense: &Dense) -> Vec<Vec<f64>> {
+pub(crate) fn directions(dense: &Dense) -> Vec<Vec<f64>> {
     let n = dense.basis[0].len();
     DIRECTIONS
         .map(|seed| {
@@ -157,14 +158,14 @@ fn directions(dense: &Dense) -> Vec<Vec<f64>> {
 }
 
 /// ⟨a, A a⟩ and its largest term.
-fn quadratic(dense: &Dense, a: &[f64]) -> (f64, f64) {
+pub(crate) fn quadratic(dense: &Dense, a: &[f64]) -> (f64, f64) {
     let aa = dense.apply(a);
     let terms: Vec<f64> = a.iter().zip(&aa).map(|(x, y)| x * y).collect();
     (terms.iter().sum(), largest(&terms))
 }
 
 /// Check (c)'s symmetry: the worst |⟨a, A b⟩ − ⟨b, A a⟩| over its bar.
-fn symmetry(tag: &str, dense: &Dense, vs: &[Vec<f64>]) -> f64 {
+pub(crate) fn symmetry(tag: &str, dense: &Dense, vs: &[Vec<f64>]) -> f64 {
     let (a, b) = (&vs[0], &vs[1]);
     let (ab, ba) = (dense.apply(b), dense.apply(a));
     let scale =
@@ -184,7 +185,7 @@ fn symmetry(tag: &str, dense: &Dense, vs: &[Vec<f64>]) -> f64 {
 }
 
 /// The residuals under [`RESIDUAL`].
-fn residuals(tag: &str, s: &Solved) {
+pub(crate) fn residuals(tag: &str, s: &Solved) {
     let worst = largest(&s.residual);
     println!(
         "{tag}: the solve's residual at most {worst:.2e} of the right-hand side, its part off the \
@@ -199,7 +200,7 @@ fn residuals(tag: &str, s: &Solved) {
 }
 
 /// The largest |value| over its bar.
-fn visibility(value: &[f64], bar: &[f64]) -> f64 {
+pub(crate) fn visibility(value: &[f64], bar: &[f64]) -> f64 {
     (value.iter().zip(bar))
         .filter(|(_, e)| **e > 0.0)
         .fold(0.0_f64, |l, (v, e)| l.max(v.abs() / e))
@@ -207,7 +208,7 @@ fn visibility(value: &[f64], bar: &[f64]) -> f64 {
 
 /// Eq. zcx's first line against z^c,A: the worst |off| over twice the
 /// sum of both bars, over the pairs `from`'s bar holds.
-fn first_line(tag: &str, (from, from_bar): (&[f64], &[f64]), c: &Committed) -> f64 {
+pub(crate) fn first_line(tag: &str, (from, from_bar): (&[f64], &[f64]), c: &Committed) -> f64 {
     let mut worst = 0.0_f64;
     for (k, (&v, &e)) in from.iter().zip(from_bar).enumerate() {
         if e == 0.0 {
@@ -228,7 +229,7 @@ fn first_line(tag: &str, (from, from_bar): (&[f64], &[f64]), c: &Committed) -> f
 
 /// The guard's values: ‖A⁻¹‖, ⟨a, A a⟩ along each direction and (Z, z)^A
 /// on three seeded weights.
-fn guarded(dense: &Dense, vs: &[Vec<f64>], s: &Solved) -> Vec<f64> {
+pub(crate) fn guarded(dense: &Dense, vs: &[Vec<f64>], s: &Solved) -> Vec<f64> {
     let mut v = vec![dense.inverse_norm];
     v.extend(vs.iter().map(|a| quadratic(dense, a).0));
     v.extend((0..3).map(|k| dot(&s.value, &fd::direction(WEIGHTS + k, s.value.len()))));
@@ -289,7 +290,7 @@ pub(crate) fn the_committed_responses_hold_and_the_guard_fails_on_a_changed_inpu
     }
 }
 
-fn numbers(v: &Value) -> Vec<f64> {
+pub(crate) fn numbers(v: &Value) -> Vec<f64> {
     (v.as_array().expect("an array").iter())
         .map(|x| x.as_f64().expect("a number"))
         .collect()
