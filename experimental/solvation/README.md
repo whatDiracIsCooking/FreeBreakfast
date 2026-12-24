@@ -323,7 +323,7 @@ and nothing beside them.
 | `esp_derivative` | The derivative of the potential at every point, and of the Fock term as matrices | #5914 |
 | | 8.5e-12 of the difference, 8.8e-15 of `esp_gradient` | |
 | `esp_hessian` | The second derivative of the potential, contracted | #5915 |
-| | not built: #5915 | |
+| | 2.8e-11 of the difference, symmetric to 4.0e-16 | |
 | `hessian` | The second derivative of `G` at a fixed density | #5916 |
 | | not built: #5916 | |
 | `fock_derivative` | The nuclear derivative of the solvent's Fock term at a fixed density | #5918 |
@@ -943,7 +943,25 @@ threads, nearly all of it the difference's integrals:
 
 ### `esp_hessian`
 
-Not built: #5915.
+`potential_hessian(molecule, basis, &surface, d, q)`: `Σ_P q_P ∂²v_P` at a
+fixed density and charges, a symmetric `3 natoms × 3 natoms` matrix laid out
+as `surface_hessian`'s; `nuclear(molecule, &surface, q)` is the nuclei's part.
+
+The electrons' part is `esp_derivative`'s loop with two derivatives on the
+orbital pair, 21 of them a primitive pair, against each atom's points summed
+once: a step of an atom's points is minus the pair's. The nuclei's is S's
+off-diagonal block at `ζ_P` (`−g 1 − (g'/r) d dᵀ`), nothing for a point and
+its own nucleus.
+
+`tests/esp_hessian.rs`, seeded random `D` and `q`, 36 s in debug on two
+threads, nearly all of it the difference's gradients:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) against the difference of `potential_gradient`, five-point at 1e-3 bohr | 1e-7 | 2.8e-11 |
+| the nuclei's part against its own difference | 1e-9 | 3.7e-12 |
+| symmetry | 1e-10 | 4.0e-16 |
+| translation: each row's sum over the atoms | 1e-10 | 2.7e-15 |
 
 ### `hessian`
 
