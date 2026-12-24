@@ -13,7 +13,7 @@ use fb_grid::lebedev;
 
 /// PySCF's Bohr radius in angstrom (`pyscf/data/nist.py`), which its radii
 /// table is divided by; the tree's differs in the eleventh digit.
-const PYSCF_BOHR: f64 = 0.529_177_210_92;
+pub(crate) const PYSCF_BOHR: f64 = 0.529_177_210_92;
 
 /// The van der Waals radius of each element through xenon, angstrom, by
 /// atomic number: `pyscf/data/radii.py`'s `VDW` with hydrogen's 1.10
@@ -217,7 +217,7 @@ impl Sphere {
 
 /// The van der Waals radius of `element`, bohr, or an error where the table
 /// has none.
-fn van_der_waals(element: Element) -> Result<f64> {
+pub(crate) fn van_der_waals(element: Element) -> Result<f64> {
     let vdw = VDW.get(usize::from(element.z())).copied();
     vdw.filter(|r| *r > 0.0)
         .map(|r| r / PYSCF_BOHR)

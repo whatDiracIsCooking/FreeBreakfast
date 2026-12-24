@@ -1,0 +1,24 @@
+{
+  "solvents": [
+    {
+      "alpha": 0.82,
+      "beta": 0.35,
+      "epsilon": 78.355,
+      "gamma": -1.0,
+      "n": 1.3328,
+      "name": "water",
+      "phi": -1.0,
+      "psi": -1.0
+    },
+    {
+      "alpha": 0.0,
+      "beta": 0.14,
+      "epsilon": 2.3741,
+      "gamma": 40.2,
+      "n": 1.4961,
+      "name": "toluene",
+      "phi": 0.857,
+      "psi": 0.0
+    }
+  ]
+}
