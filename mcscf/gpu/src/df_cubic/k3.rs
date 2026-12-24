@@ -452,6 +452,10 @@ pub struct K3Average<'a> {
 /// gpu0 under the manager's lock and every GPU's, its scratch `spans`
 /// carved from `scratch`, `first`'s M¹, S^x and h^x built on `pool`. The
 /// manager is the SCF's, made at a least holding [`k3_least`].
+/// The group is whole on the entries whose three indices are all in
+/// `coordinates`, the connection pieces
+/// ([`exyz::Tenants::build`]) left out of every other entry: every
+/// coordinate gives the whole tensor.
 ///
 /// # Errors
 /// `Unsupported` for a basis past the cubic kernels
@@ -492,6 +496,11 @@ pub struct K3Average<'a> {
         && eq!(into.len(), (3 * spans.shape.atoms).pow(3)),
     "F[I^(x)] is 3 n_atom n_mo² and the accumulator (3 n_atom)³"
 )]
+#[debug_requires(
+    coordinates.clone().is_sorted_by(|a, b| a < b)
+        && coordinates.clone().all(|x| x < 3 * spans.shape.atoms),
+    "the coordinates are increasing and the molecule's"
+)]
 #[allow(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the lease and its spans, the host's derivatives, \
@@ -505,6 +514,7 @@ pub fn k3(
     (spans, scratch): (K3Spans, &Lease<'_>),
     (pool, first): (&HostPool, &dyn FirstDerivatives),
     input: &K3Inputs<'_>,
+    coordinates: impl Iterator<Item = usize> + Clone,
     into: &mut [f64],
 ) -> Status {
     body(
@@ -514,6 +524,7 @@ pub fn k3(
         (spans, scratch),
         (pool, first),
         (input, None),
+        coordinates,
         into,
     )
 }
@@ -563,6 +574,11 @@ pub fn k3(
     fits_i32!((spans.shape.q * spans.shape.m).checked_mul(spans.shape.m)),
     "n_aux n_mo² is a 32-bit extent"
 )]
+#[debug_requires(
+    coordinates.clone().is_sorted_by(|a, b| a < b)
+        && coordinates.clone().all(|x| x < 3 * spans.shape.atoms),
+    "the coordinates are increasing and the molecule's"
+)]
 #[allow(
     clippy::too_many_arguments,
     reason = "the manager, the guards, the lease and its spans, the host's derivatives, \
@@ -577,6 +593,7 @@ pub fn k3_averaged(
     (pool, first): (&HostPool, &dyn FirstDerivatives),
     input: &K3Inputs<'_>,
     average: &K3Average<'_>,
+    coordinates: impl Iterator<Item = usize> + Clone,
     into: &mut [f64],
 ) -> Status {
     body(
@@ -586,6 +603,7 @@ pub fn k3_averaged(
         (spans, scratch),
         (pool, first),
         (input, Some(average)),
+        coordinates,
         into,
     )
 }
@@ -660,6 +678,7 @@ fn body(
     (spans, scratch): (K3Spans, &Lease<'_>),
     (pool, first): (&HostPool, &dyn FirstDerivatives),
     (input, average): (&K3Inputs<'_>, Option<&K3Average<'_>>),
+    coordinates: impl Iterator<Item = usize> + Clone,
     into: &mut [f64],
 ) -> Status {
     EriManager::cubic_reach(dims)?;
@@ -1021,6 +1040,7 @@ fn body(
         (gamma, gamma2, omega),
         (&h_sx, fock_x),
         integrals,
+        coordinates.clone(),
         pieces_of(&mut pieces, n33),
     )?;
     add(into, &pieces);
@@ -1055,6 +1075,7 @@ fn body(
         (z.rdms.0, z.rdms.1, 1.0),
         (&h_sx, z.fock_x.0, z.fock_x.1),
         integrals,
+        coordinates,
         pieces_of(&mut pieces, n33),
     )?;
     add(into, &pieces);

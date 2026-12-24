@@ -243,6 +243,7 @@ impl Share<'_> {
                 densities,
                 fock_x: &*polarized.stacks.fock,
             },
+            0..3 * n_atom,
             out,
         )?;
         let (h, c) = h_c;

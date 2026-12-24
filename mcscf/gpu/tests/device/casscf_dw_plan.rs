@@ -2515,6 +2515,7 @@ impl<const S: usize, const AVERAGED: bool> Step<Run> for RootThirdS<S, AVERAGED>
                 (spans, lease),
                 first,
                 &input,
+                s.coordinates.iter().copied(),
                 &mut out.e3,
             )?,
             Some(kappa) => {
@@ -2538,6 +2539,7 @@ impl<const S: usize, const AVERAGED: bool> Step<Run> for RootThirdS<S, AVERAGED>
                     first,
                     &input,
                     &average,
+                    s.coordinates.iter().copied(),
                     &mut out.e3,
                 )?;
             }
@@ -2783,6 +2785,7 @@ impl Step<Run> for ZThirdS {
             first,
             &input,
             &average,
+            s.coordinates.iter().copied(),
             &mut out.e3,
         )?;
         out.seconds[1] = start.elapsed().as_secs_f64();

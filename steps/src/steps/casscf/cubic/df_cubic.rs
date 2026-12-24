@@ -294,6 +294,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
                 (pool, &first),
                 &input,
                 &relaxed,
+                0..n3,
                 &mut out.k3,
             );
         }
@@ -337,6 +338,7 @@ impl Step<MainBus> for DfCubic<Casscf> {
             (t.k3, scratch),
             (shared.host_pool(), &first),
             &input,
+            0..n3,
             &mut out.k3,
         )
     }
