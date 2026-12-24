@@ -10,6 +10,8 @@
 //!
 //! at a [`Qd`]'s multipliers held, at a moved point ([`evaluate`]), the QD
 //! sibling of `b.rs`'s `lagrangian_gradient`.
+//! At the dynamic weights ω is a parameter too, with μ held, and its rows
+//! follow κ_oo's ([`evaluate_dynamic`], [`blocks_dynamic`]).
 //!
 //! **The rows** ([`n_param`]): κ_nr over `Pairs`' packed order, each root's
 //! full layout side by side, a row a pair r < s (Θ_sr where the pair
@@ -55,6 +57,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::nevpt2::adjoint::orbital_source;
 use fb_mcscf::nevpt2::{qd_adjoint, zc};
@@ -68,6 +71,7 @@ use super::super::super::water::{
 use super::super::super::{kappa_of, rotated};
 use super::super::b::{inactive_pairs, product};
 use super::super::point::PC_FLOOR;
+use super::point::CONTRACTIONS;
 use super::point::{Point, Qd, turned};
 
 /// The stencil's offsets and weights, d/dε F = Σ_k w_k F(o_k s) / (12 s).
@@ -92,6 +96,18 @@ pub fn blocks(p: &Point) -> [usize; 4] {
 /// The point's parameters, [`blocks`]' sum.
 pub fn n_param(p: &Point) -> usize {
     blocks(p).iter().sum()
+}
+
+/// At dynamic weights the rows' blocks: [`blocks`]', then the weights ω,
+/// a row a root.
+pub fn blocks_dynamic(p: &Point) -> [usize; 5] {
+    let [orbital, roots, pairs, inactive] = blocks(p);
+    [orbital, roots, pairs, inactive, p.weights.len()]
+}
+
+/// The parameters at dynamic weights, [`blocks_dynamic`]' sum.
+pub fn n_param_dynamic(p: &Point) -> usize {
+    blocks_dynamic(p).iter().sum()
 }
 
 /// `(c, roots)` moved by `t` along the parameter vector `v` ([`n_param`]'s
@@ -159,6 +175,15 @@ pub struct Evaluated {
     pub values: Vec<[f64; 7]>,
 }
 
+/// What one evaluation at dynamic weights leaves ([`evaluate_dynamic`]):
+/// [`Evaluated`]'s over [`n_param_dynamic`]'s rows, a seventh share the
+/// weights' term μ·(ω − w(E)), L's six terms at each move as there (their
+/// L without it), and the weights' term at each move.
+pub struct EvaluatedDynamic {
+    pub evaluated: Evaluated,
+    pub weights_term: Vec<f64>,
+}
+
 /// One evaluation's inputs at the plan's geometry.
 struct Job {
     weights: Vec<f64>,
@@ -170,7 +195,21 @@ struct Job {
     roots: Vec<f64>,
     /// The moves L is valued at: C′ e^{t K_v}, e^{t 𝒦_v} c′ each.
     moves: Vec<(Vec<f64>, Vec<f64>)>,
+    /// At dynamic weights, ω = `weights` a free parameter.
+    dynamic: Option<Moving>,
 }
+
+/// The dynamic weights' part of a [`Job`]: w(E), μ held, and each move's
+/// ω, `weights` + t v_ω.
+struct Moving {
+    function: DynamicWeights,
+    mu: Vec<f64>,
+    omegas: Vec<Vec<f64>>,
+}
+
+/// The index of the weights' term μ·(ω − w(E)) in [`Bufs::gradient`]'s
+/// `only`, past the six terms and the core's 6.
+const WEIGHTS_TERM: usize = 7;
 
 /// L_x at R₀ + `r` (bohr, `3 A + k`) and `(c, roots)` (`n_ao × n_mo` and
 /// every root's side by side) under `qd`'s contraction and multipliers,
@@ -199,6 +238,7 @@ pub fn evaluate(
         moves: (moves.iter())
             .map(|(v, t)| moved_along(p, (c, roots), v, *t))
             .collect(),
+        dynamic: None,
     };
     let plan = water::run_on(water, p.case.bases, Probe, job);
     let got = (plan.output(Probe).got.lock().expect("unpoisoned").take()).expect("the probe ran");
@@ -213,6 +253,112 @@ pub fn evaluate(
         gradient: got.0,
         shares: got.1,
         values: got.3,
+    }
+}
+
+/// [`evaluate`] at the dynamic weights (`docs/nevpt2_cubic.md`, "Dynamic
+/// weights"): ω = `omega` a parameter of L = Ẽ(x, ω) + z·Σ_r ω_r g_r +
+/// μ·(ω − w(E)), μ the point's held (`Point::mu`), over
+/// [`n_param_dynamic`]'s rows. Every term reads its weights at ω; the
+/// rows of x gain −Σ_r μ_r W′_rs ∂E_s/∂x, the weights' term's, as a mix of
+/// the roots' E_cas, its trace 0 as W′'s rows sum to 0; and the ω rows are
+/// L_ω = p_r + a_r + μ_r, p_r = ⟨γ̄_SA + 𝒲, γ_r⟩ (E_corr's and Φ^SA's),
+/// a_r = Z·g_r + 2 z_r·(H − E_r) c_r with g_r root r's own orbital
+/// gradient, the core in it, and the pairs' 2 Θ_sr ⟨c_s|H|c_r⟩ onto ω_r,
+/// its negative onto ω_s. A move's v carries ω's rows last, and L there
+/// is valued at ω + t v_ω by `QdMoved::lagrangian` plus the weights' term
+/// at the move's own E. The value of Z·g_SA takes the core once, Σ_r ω_r
+/// g_r only where Σ ω = 1: along an ω part summing to 0 and at
+/// `point::Point::weights` moved by ẇ, which sums to 0, the two agree.
+///
+/// # Panics
+/// [`evaluate`]'s, and at a point that is not dynamic.
+pub fn evaluate_dynamic(
+    p: &Point,
+    qd: &Qd,
+    r: &[f64],
+    (c, roots, omega): (&[f64], &[f64], &[f64]),
+    moves: &[(Vec<f64>, f64)],
+) -> EvaluatedDynamic {
+    let function = p.dynamic.expect("a point at dynamic weights");
+    let at = CONTRACTIONS
+        .iter()
+        .position(|&k| k == qd.contraction)
+        .expect("one of the point's contractions");
+    let water = p.water_at(r, c.to_vec());
+    let from = n_param(p);
+    let job = Job {
+        weights: omega.to_vec(),
+        contraction: qd.contraction,
+        w: qd.w.clone(),
+        multipliers: [&qd.z_o, &qd.z_c, &qd.zc, &qd.theta, &qd.zeta].map(|v| v.to_vec()),
+        c: c.to_vec(),
+        roots: roots.to_vec(),
+        moves: (moves.iter())
+            .map(|(v, t)| moved_along(p, (c, roots), &v[..from], *t))
+            .collect(),
+        dynamic: Some(Moving {
+            function,
+            mu: p.mu[at].clone(),
+            omegas: (moves.iter())
+                .map(|(v, t)| {
+                    (omega.iter().zip(&v[from..]))
+                        .map(|(w, x)| w + t * x)
+                        .collect()
+                })
+                .collect(),
+        }),
+    };
+    let plan = water::run_on(water, p.case.bases, Probe, job);
+    let got = (plan.output(Probe).got.lock().expect("unpoisoned").take()).expect("the probe ran");
+    for (k, dropped) in got.2.iter().enumerate() {
+        assert_eq!(
+            dropped, &qd.dropped,
+            "the move {k}'s dropped counts are not the point's: the floor {PC_FLOOR:e} is not \
+             clear of a mode there"
+        );
+    }
+    EvaluatedDynamic {
+        evaluated: Evaluated {
+            gradient: got.0,
+            shares: got.1,
+            values: got.3,
+        },
+        weights_term: got.4,
+    }
+}
+
+/// `p` at `weights`, every other field reborrowed: `QdMoved::lagrangian`
+/// at a move's ω.
+fn at_weights<'q, 'a, 't>(
+    p: &'q mut SaPoint<'_, 'a, 't>,
+    weights: &'q [f64],
+) -> SaPoint<'q, 'a, 't> {
+    SaPoint {
+        c: p.c,
+        h_mo: p.h_mo,
+        b_mo: p.b_mo,
+        h_ao: p.h_ao,
+        roots: p.roots,
+        sets: p.sets,
+        weights,
+        energies: p.energies.clone(),
+        c_solved: p.c_solved.clone(),
+        gamma_sa: p.gamma_sa.clone(),
+        f_sa: p.f_sa.clone(),
+        gradient: p.gradient.clone(),
+        diagonal: p.diagonal.clone(),
+        relaxed: &mut *p.relaxed,
+        spare: &mut *p.spare,
+        host_c: p.host_c,
+        host_h: p.host_h,
+        host_b: p.host_b,
+        staging: &mut *p.staging,
+        work: &mut *p.work,
+        slab: &mut *p.slab,
+        fock: p.fock,
+        ppaa_papa: p.ppaa_papa,
+        rdms: p.rdms,
     }
 }
 
@@ -361,6 +507,25 @@ impl Bufs {
         upload(held, &mut self.host, g2, &mut self.gamma2)
     }
 
+    /// Each root's ⟨c_r|H|c_r⟩ over the active space at the orbitals `c`
+    /// (`roots` side by side), E_core in it; γ is left zero.
+    fn energies<E>(
+        &mut self,
+        s: &Shared<E>,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+        (c, roots): (&[f64], &[f64]),
+    ) -> Result<Vec<f64>> {
+        let (a, dim) = (s.water.n_act, s.dim());
+        upload(held, &mut self.host, c, &mut self.c_moved)?;
+        self.hold_rdms(held, (&vec![0.0; a * a], &vec![0.0; a.pow(4)]))?;
+        let fock = self.fock_at(s, manager, held, p, true)?;
+        (roots.chunks(dim))
+            .map(|x| Ok(dot(x, &self.sigma(s, held, p, &fock, x)?)))
+            .collect()
+    }
+
     /// H x over the active space `fock` holds.
     fn sigma<E>(
         &mut self,
@@ -433,8 +598,29 @@ impl Bufs {
         upload(held, &mut self.host, &host_b, &mut self.b_mo)?;
         upload(held, &mut self.host, zc_held, &mut self.zc)?;
 
+        // At dynamic weights the weights' term's mix −W′ᵀ μ, W′ at the
+        // roots' energies here.
+        let moving = job.dynamic.as_ref();
+        let mu_mix = match moving {
+            Some(d) if on(WEIGHTS_TERM) => {
+                let e = self.energies(s, manager, held, p, (&job.c, &job.roots))?;
+                let jacobian = d.function.jacobian(&e);
+                Some(
+                    (0..nr)
+                        .map(|s_| {
+                            -(0..nr)
+                                .map(|r| d.mu[r] * jacobian[r + nr * s_])
+                                .sum::<f64>()
+                        })
+                        .collect::<Vec<f64>>(),
+                )
+            }
+            _ => None,
+        };
+
         // E_corr[W] backwards over the contraction's QD walk, then Φ^SA's
         // at the held z^c added, then A over the sums.
+        let mut weight_bars = vec![0.0; nr];
         if !on(1) {
             upload(held, &mut self.host, &vec![0.0; mm], &mut self.h_bar)?;
             upload(held, &mut self.host, &vec![0.0; q * mm], &mut self.lambda)?;
@@ -456,7 +642,7 @@ impl Bufs {
                 scratch,
                 ..
             } = &mut *self;
-            qd_adjoint::qd_adjoint(
+            weight_bars = qd_adjoint::qd_adjoint(
                 gpu,
                 &f,
                 weights,
@@ -487,7 +673,8 @@ impl Bufs {
                 ),
                 host,
                 scratch,
-            )?;
+            )?
+            .weight_bars;
         }
         if on(5) {
             zc::adjoint(
@@ -507,6 +694,10 @@ impl Bufs {
                 &mut self.scratch,
             )?;
         }
+        let w_act = match moving {
+            Some(_) if on(5) => download(held, &mut self.host, &self.w_act, a * a)?,
+            _ => vec![0.0; a * a],
+        };
         orbital_source(
             manager,
             (&s.dims, &s.basis),
@@ -547,9 +738,12 @@ impl Bufs {
                 k += 1;
             }
         }
-        let mix: Vec<f64> = (0..nr)
+        let mut mix: Vec<f64> = (0..nr)
             .map(|r| if on(0) { job.w[r + nr * r] } else { 0.0 })
             .collect();
+        if let Some(m) = &mu_mix {
+            mix.iter_mut().zip(m).for_each(|(x, m)| *x += m);
+        }
 
         // The RDMs: γ_SA, and Γ, every CI term's quadratic form.
         let roots = &job.roots;
@@ -564,10 +758,14 @@ impl Bufs {
             into.0.iter_mut().zip(g1).for_each(|(o, g)| *o += x * g);
             into.1.iter_mut().zip(g2).for_each(|(o, g)| *o += x * g);
         };
+        let mut gammas = Vec::new();
         for r in 0..nr {
             let g = self.rdms(s, held, p, root(r))?;
             add(&mut sa, &g, weights[r]);
             add(&mut total, &g, mix[r]);
+            if moving.is_some() {
+                gammas.push(g.clone());
+            }
             let along = dot(z(r), root(r));
             let u: Vec<f64> = (z(r).iter().zip(root(r)))
                 .map(|(z, c)| z - along * c)
@@ -689,12 +887,63 @@ impl Bufs {
             }
         }
         out.extend((inactive_pairs(m, (nc, a)).iter()).map(|&(pp, qq)| orbital[pp + m * qq]));
+
+        // At dynamic weights the ω rows, last: G′_Z above is done with
+        // γ_SA, so γ_r may be held now.
+        if let Some(d) = moving {
+            let mut rows = vec![0.0; nr];
+            for (r, row) in rows.iter_mut().enumerate() {
+                if on(1) {
+                    *row += weight_bars[r];
+                }
+                if on(5) {
+                    *row += dot(&w_act, &gammas[r].0);
+                }
+                if on(2) {
+                    self.hold_rdms(held, (&gammas[r].0, &gammas[r].1))?;
+                    self.fock_at(s, manager, held, p, false)?;
+                    let g_r = download(held, &mut self.host, &self.matrices[3], s.count())?;
+                    *row += dot(z_o, &g_r);
+                }
+                if on(3) {
+                    let e = energies[r];
+                    let residual: Vec<f64> = (h_c[r].iter().zip(root(r)))
+                        .map(|(h, c)| h - e * c)
+                        .collect();
+                    *row += 2.0 * dot(z(r), &residual);
+                }
+                if on(WEIGHTS_TERM) {
+                    *row += d.mu[r];
+                }
+            }
+            if on(4) {
+                let (mut rotates, mut thetas) = (rotating_pairs(weights), theta.iter());
+                for r in 0..nr {
+                    for s_ in r + 1..nr {
+                        if rotates.next() == Some(true) {
+                            let t = thetas.next().expect("a Θ a rotating pair");
+                            let h = dot(root(s_), &h_c[r]);
+                            rows[r] += 2.0 * t * h;
+                            rows[s_] -= 2.0 * t * h;
+                        }
+                    }
+                }
+            }
+            out.extend(rows);
+        }
         Ok(out)
     }
 }
 
-/// L_x and each term's share, each move's dropped counts and L's terms.
-type Got = (Vec<f64>, Vec<Vec<f64>>, Vec<Vec<usize>>, Vec<[f64; 7]>);
+/// L_x and each term's share, each move's dropped counts and L's terms,
+/// and at dynamic weights each move's weights' term.
+type Got = (
+    Vec<f64>,
+    Vec<Vec<f64>>,
+    Vec<Vec<usize>>,
+    Vec<[f64; 7]>,
+    Vec<f64>,
+);
 
 struct ProbeOutput {
     sa: Sa,
@@ -833,29 +1082,54 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
             // G(Γ) is affine: the core's G(0), E_cas's (tr ρ = 1), comes
             // once with each term alone, so the rest take it off.
             let core = bufs.gradient(s, manager, held, &mut p, &b_rows, Some(6))?;
-            let mut shares = (0..6)
+            let terms = (0..6).chain(job.dynamic.as_ref().map(|_| WEIGHTS_TERM));
+            let mut shares = terms
                 .map(|k| bufs.gradient(s, manager, held, &mut p, &b_rows, Some(k)))
                 .collect::<Result<Vec<_>>>()?;
             for share in &mut shares[1..] {
                 share.iter_mut().zip(&core).for_each(|(x, c)| *x -= c);
             }
-            let (mut counts, mut values) = (Vec::new(), Vec::new());
-            for (c, roots) in &job.moves {
-                let (terms, dropped) = moved.lagrangian(
-                    s,
-                    manager,
-                    held,
-                    &mut p,
-                    &b_rows,
-                    job.contraction,
-                    (c, roots),
-                    &job.w,
-                    &mult,
-                )?;
+            let (mut counts, mut values, mut weights_term) = (Vec::new(), Vec::new(), Vec::new());
+            for (k, (c, roots)) in job.moves.iter().enumerate() {
+                let (terms, dropped) = match &job.dynamic {
+                    None => moved.lagrangian(
+                        s,
+                        manager,
+                        held,
+                        &mut p,
+                        &b_rows,
+                        job.contraction,
+                        (c, roots),
+                        &job.w,
+                        &mult,
+                    )?,
+                    Some(d) => {
+                        let omega = &d.omegas[k];
+                        let got = moved.lagrangian(
+                            s,
+                            manager,
+                            held,
+                            &mut at_weights(&mut p, omega),
+                            &b_rows,
+                            job.contraction,
+                            (c, roots),
+                            &job.w,
+                            &mult,
+                        )?;
+                        let e = bufs.energies(s, manager, held, &mut p, (c, roots))?;
+                        let w = d.function.weights(&e);
+                        weights_term.push(
+                            (d.mu.iter().zip(omega).zip(&w))
+                                .map(|((mu, o), w)| mu * (o - w))
+                                .sum::<f64>(),
+                        );
+                        got
+                    }
+                };
                 values.push(terms.all());
                 counts.push(dropped);
             }
-            *got = Some((gradient, shares, counts, values));
+            *got = Some((gradient, shares, counts, values, weights_term));
             Ok(())
         })
     }

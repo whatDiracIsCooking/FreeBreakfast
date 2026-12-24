@@ -5,7 +5,10 @@
 //! ([`displaced`], [`evaluate`]), which the set's generator differences
 //! along each coordinate into b^A = D_A L_x; and SC's near-null widths
 //! along a line (`docs/nevpt2_cubic.md`, "The bars"), w = √(2 N_k / N_k″)
-//! of each root's own norms ([`least_width`]), which fix SC's steps.
+//! of each root's own norms ([`least_width`]), which fix SC's steps. At
+//! the dynamic weights the same differences of [`lx::evaluate_dynamic`]'s
+//! L_x with ω riding ([`displaced_dynamic`], [`evaluate_dynamic`]), μ held
+//! at the point's −b_r (`point::Point::mu`), b^A's ω rows among the rows.
 
 #![allow(
     clippy::disallowed_macros,
@@ -46,6 +49,33 @@ pub fn evaluate(
 ) -> lx::Evaluated {
     let (r, (c, roots)) = displaced(p, (s, d));
     lx::evaluate(p, qd, &r, (&c, &roots), moves)
+}
+
+/// [`displaced`] at the dynamic weights, ω there too: the point's w(E)
+/// moved by s ẇ^d, the CP's weight slot (`Tangent::w_dot`).
+#[allow(clippy::type_complexity, reason = "R, then the inputs and ω there")]
+pub fn displaced_dynamic(
+    p: &Point,
+    (s, d): (f64, &[f64]),
+) -> (Vec<f64>, (Vec<f64>, Vec<f64>, Vec<f64>)) {
+    let (r, (c, roots)) = displaced(p, (s, d));
+    let x = p.along(d);
+    let omega = (p.weights.iter().zip(&x.w_dot))
+        .map(|(w, dot)| w + s * dot)
+        .collect();
+    (r, (c, roots, omega))
+}
+
+/// [`evaluate`] at the dynamic weights ([`lx::evaluate_dynamic`], μ held
+/// at the point's) at [`displaced_dynamic`]'s R, inputs and ω.
+pub fn evaluate_dynamic(
+    p: &Point,
+    qd: &Qd,
+    (s, d): (f64, &[f64]),
+    moves: &[(Vec<f64>, f64)],
+) -> lx::EvaluatedDynamic {
+    let (r, (c, roots, omega)) = displaced_dynamic(p, (s, d));
+    lx::evaluate_dynamic(p, qd, &r, (&c, &roots, &omega), moves)
 }
 
 /// Each root's own SC norms (`QdMoved::own_norms`) at R₀ + `r` and each of

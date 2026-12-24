@@ -181,6 +181,10 @@ pub struct Point {
     pub f_sa: Vec<f64>,
     /// [`CONTRACTIONS`]' QD states and Lagrangians.
     pub qd: [Qd; 2],
+    /// At dynamic weights each of [`CONTRACTIONS`]' μ = −(p + a), the
+    /// weights' multiplier its Lagrangian leaves (`docs/nevpt2_cubic.md`,
+    /// "Dynamic weights"), a root each; empty at fixed.
+    pub mu: [Vec<f64>; 2],
 }
 
 impl Point {
@@ -228,6 +232,7 @@ impl Point {
             tangents: got.tangents,
             f_sa: got.f_sa,
             qd: got.qd,
+            mu: got.mu,
         }
     }
 
@@ -473,6 +478,7 @@ struct Got {
     tangents: Tangent,
     f_sa: Vec<f64>,
     qd: [Qd; 2],
+    mu: [Vec<f64>; 2],
 }
 
 /// The probe's own buffers on gpu0: the Lagrangian's sums, PC's statuses,
@@ -727,7 +733,7 @@ impl Step<Run<ProbeOutput, Weighting>> for Probe {
             let tangents = physical.along(s, held, &p, &responses, &identity, &mut scratch)?;
             let weights = p.weights.to_vec();
             let rotating: Vec<bool> = rotating_pairs(&weights).collect();
-            let mut qds = Vec::new();
+            let (mut qds, mut mus) = (Vec::new(), Vec::new());
             for contraction in CONTRACTIONS {
                 // H_eff, R, state P and W^P.
                 let (totals, _) = {
@@ -956,6 +962,13 @@ impl Step<Run<ProbeOutput, Weighting>> for Probe {
                         &mut bufs.host,
                     )?
                 };
+                mus.push(if lagrangian.a.is_empty() {
+                    Vec::new()
+                } else {
+                    (lagrangian.p.iter().zip(&lagrangian.a))
+                        .map(|(p, a)| -(p + a))
+                        .collect()
+                });
                 qds.push(Qd {
                     contraction,
                     h_eff,
@@ -997,6 +1010,9 @@ impl Step<Run<ProbeOutput, Weighting>> for Probe {
                 qd: qds
                     .try_into()
                     .unwrap_or_else(|_| unreachable!("a state a contraction")),
+                mu: mus
+                    .try_into()
+                    .unwrap_or_else(|_| unreachable!("a μ a contraction")),
             })
         })?;
         *got.get_mut().expect("unpoisoned") = Some(point);
