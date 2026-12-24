@@ -276,15 +276,9 @@ systems! {
     b3lyp_gradient_matches_central_difference_52900: form_check(Functional::B3lyp, 52900, 3);
     lda_derivative_matches_central_difference_52900: matrix_check(LDA, 52900, 3);
     lda_derivative_matches_central_difference_52902: matrix_check(LDA, 52902, 4);
-}
-
-#[test]
-fn derivative_refuses_a_gga() {
-    let case = case(52900, 3);
-    let grid = MolecularGrid::new(&case.z, &case.nuclei, LEVEL, Scheme::Ssf).expect("H, C, O");
-    let refused = derivative(&grid, &case.basis, &case.dm, PBE, &case.x, &[0.0; 9]);
-    let text = refused.expect_err("a GGA").to_string();
-    assert!(text.contains("not Pbe"), "{text}");
+    pbe_derivative_matches_central_difference_52900: matrix_check(PBE, 52900, 3);
+    pbe_derivative_matches_central_difference_52902: matrix_check(PBE, 52902, 4);
+    b3lyp_derivative_matches_central_difference_52900: matrix_check(Functional::B3lyp, 52900, 3);
 }
 
 /// One thread and the caller's pool give the same bits.
@@ -305,6 +299,6 @@ fn the_results_do_not_depend_on_the_thread_count() {
     let (set, dm, x) = (&case.basis, &case.dm, &case.x);
     for functional in [LDA, PBE] {
         thread_check(|| gradient(&grid, set, dm, functional, x, &case.y).expect("the gradient"));
+        thread_check(|| derivative(&grid, set, dm, functional, x, &a).expect("the derivative"));
     }
-    thread_check(|| derivative(&grid, set, dm, LDA, x, &a).expect("the derivative"));
 }
