@@ -1,7 +1,7 @@
-//! PBE exchange and correlation, unpolarised: each a function of `ρ` and
-//! `σ = |∇ρ|²`, returning `e`, `vrho = ∂e/∂ρ` and `vsigma = ∂e/∂σ` in
-//! closed form, zeros at `ρ <= 0` ([`crate::xc`]). `σ` is a squared
-//! gradient, so never negative.
+//! PBE exchange and correlation, unpolarised, and spin-polarised ("Two spin
+//! densities", below): each a function of `ρ` and `σ = |∇ρ|²`, returning
+//! `e`, `vrho = ∂e/∂ρ` and `vsigma = ∂e/∂σ` in closed form, zeros at
+//! `ρ <= 0` ([`crate::xc`]). `σ` is a squared gradient, so never negative.
 //!
 //! The constants are libxc 7.0.0's, cited by its source file, so its
 //! values are met to rounding (`tests/xc_pbe.rs`).
@@ -112,10 +112,58 @@
 //! `u = 1/t`, where every one is `u²` times a polynomial in `u` over a power
 //! of `D_u`. `1/q` occurs only as `t/q` and as `u/q = 1/((β/γ) y)`, and here
 //! `ε` is taken by `ln_1p`, so `q > 0` at every `ρ`.
+//!
+//! # Two spin densities
+//!
+//! **Exchange** is its closed-shell form at `(2ρ_a, 4σ_aa)` and at
+//! `(2ρ_b, 4σ_bb)` ([`crate::xc`], the spin scaling), so each channel has its
+//! own `x`, and `vsigma_ab = 0`.
+//!
+//! **Correlation** (`gga_c_pbe.c`) is a function of `ρ = ρ_a + ρ_b`,
+//! `ζ = (ρ_a − ρ_b)/ρ` and the total gradient alone, `σ = σ_aa + 2σ_ab + σ_bb`
+//! (at or above 0; below it by rounding is 0). Over the modified PW92's
+//! `ε(ρ, ζ)` ([`crate::xc::lda`]) and the spin factor
+//!
+//! `φ(ζ) = [ (1 + ζ)^{2/3} + (1 − ζ)^{2/3} ] / 2`,
+//! `φ'(ζ) = [ (1 + ζ)^{−1/3} − (1 − ζ)^{−1/3} ] / 3`,
+//!
+//! it is `e = ρ (ε + H)`, `H = γφ³ ln(1 + g)`, with `γ` above replaced by
+//! `γφ³` in `q` and `y` divided by `φ²`:
+//!
+//! `a = −ε/(γφ³)`, `q = e^a − 1`, `y = c_c σ/(φ² ρ^{7/3})`,
+//! `t = (β/γ) y / q`, `g = q t (1 + t)/D`.
+//!
+//! So `e = γφ³ ρ M(a, η)` in the `M` and `η = ln y` of the second partials
+//! above, whose `M_η` and `M_a` serve here unchanged. With `κ = φ'/φ`,
+//!
+//! `ρ∂a/∂ρ = −(ρ∂ε/∂ρ)/(γφ³)`,  `∂a/∂ζ = −(∂ε/∂ζ)/(γφ³) − 3κ a`,
+//! `ρ∂η/∂ρ = −7/3`,  `∂η/∂ζ = −2κ`,  `σ∂η/∂σ = 1`,
+//!
+//! and the partials of `e/ρ` and `e` are
+//!
+//! `C = e/ρ + ρ∂(e/ρ)/∂ρ = e/ρ − M_a ρ∂ε/∂ρ − (7/3) γφ³ M_η`,
+//! `Z = ∂(e/ρ)/∂ζ = −M_a ∂ε/∂ζ + γφ³ κ (3E − 2M_η)`,  `E = M − a M_a`,
+//! `vrho_a = C + (1 − ζ) Z`,  `vrho_b = C − (1 + ζ) Z`,
+//! `vsigma_aa = vsigma_bb = γφ³ ρ M_η/σ`,  `vsigma_ab = 2 vsigma_aa`.
+//!
+//! - At `t <= 1`, `M = −a + ln(1 + g)` and `M_a = −1 + L_a` with
+//!   `L_a = t³ (2 + t)(1 + q)/((1 + g) D²)`, so `E = ln(1 + g) − a L_a`: no
+//!   `a` is subtracted from itself, and `E = 0` at `σ = 0`, where every
+//!   value is the LDA's, `κ`'s divergence at `ζ → ±1` with it.
+//!   `e/ρ = ε + H` is at least a third of `ε` in magnitude.
+//! - Once `t > 1`, where `H → −ε`, `M` is taken whole: `q − g = q/D`, so
+//!   `M = −ln(1 + q/(D (1 + g)))`, `1/D = u²/D_u`. `E`'s first term is at
+//!   most half its second, so it does not cancel.
+//!
+//! `1 ± ζ` are `2ρ_a/ρ` and `2ρ_b/ρ`. In an empty channel `(1 − ζ)^{−1/3}` is
+//! taken as 0 ([`crate::xc`], "An empty channel"): `vrho_b` diverges with it
+//! there at any `σ > 0`, and `vrho_a` has the factor `1 − ζ`. At `ζ = 0`,
+//! `φ = 1`, `κ = 0` and `∂ε/∂ζ = 0`, and what is left is the closed-shell
+//! form.
 
 use std::f64::consts::{LN_2, PI};
 
-use super::{Xc, Xc2, XcSpin, XcSpin2, lda, or_zero, unsupported};
+use super::{Xc, Xc2, XcSpin, XcSpin2, lda, or_zero, spin_scaled, unsupported};
 
 // gga_x_pbe.c, PBE's own parameters.
 const PBE_KAPPA: f64 = 0.8040;
@@ -366,8 +414,8 @@ pub fn correlation_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
 
 /// [`exchange`], spin-polarised, at a point [`super::Functional::eval_spin`]
 /// has emptied the channels of.
-pub(crate) fn exchange_spin(_rho: [f64; 2], _sigma: [f64; 3]) -> XcSpin {
-    unsupported("spin-polarised PBE exchange")
+pub(crate) fn exchange_spin(rho: [f64; 2], sigma: [f64; 3]) -> XcSpin {
+    spin_scaled(rho, sigma, exchange)
 }
 
 /// [`exchange_spin`] and its second partials.
@@ -375,10 +423,112 @@ pub(crate) fn exchange_spin_d2(_rho: [f64; 2], _sigma: [f64; 3]) -> (XcSpin, XcS
     unsupported("spin-polarised PBE exchange's second partials")
 }
 
+/// What spin-polarised correlation takes from the densities alone: the LDA
+/// it is built on and the spin factor, in the module doc's symbols.
+struct SpinBase {
+    p: lda::Polarization,
+    lda: lda::SpinEps,
+    /// `φ`.
+    phi: f64,
+    /// `κ = φ'/φ`, an empty channel's `(1 − ζ)^{−1/3}` 0.
+    kappa: f64,
+    /// `γφ³`.
+    gamma: f64,
+    /// `a = −ε/(γφ³)`.
+    a: f64,
+    /// `q = e^a − 1`.
+    q: f64,
+}
+
+impl SpinBase {
+    fn new(rho: [f64; 2]) -> Self {
+        let p = lda::Polarization::new(rho);
+        let lda = lda::pw92_mod_spin_eps(p);
+        let (up, down) = (p.up.cbrt(), p.down.cbrt());
+        let inverse = |root: f64| if root > 0.0 { 1.0 / root } else { 0.0 };
+        let phi = 0.5 * (up * up + down * down);
+        let gamma = PBE_GAMMA * phi * phi * phi;
+        let a = -lda.eps / gamma;
+        SpinBase {
+            p,
+            lda,
+            phi,
+            kappa: (inverse(up) - inverse(down)) / (3.0 * phi),
+            gamma,
+            a,
+            q: a.exp_m1(),
+        }
+    }
+}
+
 /// [`correlation`], spin-polarised, at a point [`super::Functional::eval_spin`]
 /// has emptied the channels of.
-pub(crate) fn correlation_spin(_rho: [f64; 2], _sigma: [f64; 3]) -> XcSpin {
-    unsupported("spin-polarised PBE correlation")
+pub(crate) fn correlation_spin(rho: [f64; 2], [aa, ab, bb]: [f64; 3]) -> XcSpin {
+    let SpinBase {
+        p,
+        lda,
+        phi,
+        kappa,
+        gamma,
+        a,
+        q,
+    } = SpinBase::new(rho);
+    // Summed so that the two channels may be exchanged to the bit.
+    let sigma = (aa + bb + 2.0 * ab).max(0.0);
+    let c_c = PI / (16.0 * (3.0 * PI * PI).cbrt());
+    let phi2 = phi * phi;
+    // ρ^{4/3} and ρ^{7/3}; either may underflow.
+    let r43 = p.rho * p.rho.cbrt();
+    let r73 = p.rho * r43;
+    let bg = PBE_BETA / PBE_GAMMA;
+    // e/ρ, M_η, M_a, E and vsigma; as in `correlation`, t <= 1, then
+    // u = 1/t < 1.
+    let (per_rho, me, ma, excess, vsigma) = if sigma <= q * phi2 * r73 / (bg * c_c) {
+        // q t and t; past ρ^{7/3}'s underflow (or at q = 0) only σ = 0 is
+        // here.
+        let (qt, t) = if sigma == 0.0 {
+            (0.0, 0.0)
+        } else {
+            let qt = bg * (c_c * sigma / r73) / phi2;
+            (qt, qt / q)
+        };
+        let d = 1.0 + t + t * t;
+        let g = qt * (1.0 + t) / d;
+        let den = (1.0 + g) * d * d;
+        // M_η over q t, and L_a.
+        let slope = (1.0 + 2.0 * t) / den;
+        let la = t * t * t * (2.0 + t) * (1.0 + q) / den;
+        let l = g.ln_1p();
+        let me = qt * slope;
+        // γφ³ ρ (q t/σ) = φ β c_c / ρ^{4/3}; past ρ^{4/3}'s underflow,
+        // σ = 0's ρ^{−4/3} is no f64 (module doc).
+        let vsigma = if r43 < f64::MIN_POSITIVE {
+            0.0
+        } else {
+            phi * PBE_BETA * slope * c_c / r43
+        };
+        let ma = -(1.0 + t * (2.0 + 3.0 * t)) / den - me;
+        (lda.eps + gamma * l, me, ma, l - a * la, vsigma)
+    } else {
+        // σ > 0 here.
+        let u = q * (r43 / sigma * p.rho) * phi2 / (bg * c_c);
+        let d = 1.0 + u + u * u;
+        let g = q * (1.0 + u) / d;
+        let den = (1.0 + g) * d * d;
+        let uu = u * u;
+        let me = q * uu * (2.0 + u) / den;
+        let ma = -uu * (3.0 + u * (2.0 + u)) / den - me;
+        let m = -(q * uu / (d * (1.0 + g))).ln_1p();
+        // ρ/σ is finite wherever t > 1.
+        (gamma * m, me, ma, m - a * ma, p.rho / sigma * gamma * me)
+    };
+    let common = per_rho - ma * lda.rho_drho - 7.0 / 3.0 * gamma * me;
+    let dzeta = -ma * lda.dzeta + gamma * kappa * (3.0 * excess - 2.0 * me);
+    XcSpin {
+        e: p.rho * per_rho,
+        vrho: [common + p.down * dzeta, common - p.up * dzeta],
+        vsigma: [vsigma, 2.0 * vsigma, vsigma],
+    }
 }
 
 /// [`correlation_spin`] and its second partials.

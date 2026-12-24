@@ -1,7 +1,7 @@
-//! Becke 88 exchange, unpolarised: a function of `ρ` and `σ = |∇ρ|²`,
-//! returning `e`, `vrho = ∂e/∂ρ` and `vsigma = ∂e/∂σ` in closed form, zeros
-//! at `ρ <= 0` ([`crate::xc`]). `σ` is a squared gradient, so never
-//! negative.
+//! Becke 88 exchange, unpolarised, and spin-polarised ("Two spin densities",
+//! below): a function of `ρ` and `σ = |∇ρ|²`, returning `e`,
+//! `vrho = ∂e/∂ρ` and `vsigma = ∂e/∂σ` in closed form, zeros at `ρ <= 0`
+//! ([`crate::xc`]). `σ` is a squared gradient, so never negative.
 //!
 //! The constants are libxc 7.0.0's (`gga_x_b88.c`, `GGA_X_B88`,
 //! `β = 0.0042`, `γ = 6`), so its values are met to rounding
@@ -77,10 +77,17 @@
 //! where libxc's own form cancels to nothing. Past `x = 1`, as above in `y`:
 //! `f = 1/P`, `ψ = (y − γβ q)/P`, `S = γβ (L + q)/P` and
 //! `T = γβ q (1 + y² q²)/P`.
+//!
+//! # Two spin densities
+//!
+//! Each channel's term is the closed-shell form at `(2ρ_σ, 4σ_σσ)`, halved
+//! ([`crate::xc`], the spin scaling): there
+//! `x = 2^{1/3} 2|∇ρ_σ| / (2ρ_σ)^{4/3} = |∇ρ_σ|/ρ_σ^{4/3}`, Becke's own. No
+//! term is of both, so `vsigma_ab = 0`.
 
 use std::f64::consts::LN_2;
 
-use super::{Xc, Xc2, XcSpin, XcSpin2, lda, or_zero, unsupported};
+use super::{Xc, Xc2, XcSpin, XcSpin2, lda, or_zero, spin_scaled, unsupported};
 
 // gga_x_b88.c, b88_values.
 const B88_BETA: f64 = 0.0042;
@@ -186,8 +193,8 @@ pub fn exchange_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
 
 /// [`exchange`], spin-polarised, at a point [`super::Functional::eval_spin`]
 /// has emptied the channels of.
-pub(crate) fn exchange_spin(_rho: [f64; 2], _sigma: [f64; 3]) -> XcSpin {
-    unsupported("spin-polarised Becke 88 exchange")
+pub(crate) fn exchange_spin(rho: [f64; 2], sigma: [f64; 3]) -> XcSpin {
+    spin_scaled(rho, sigma, exchange)
 }
 
 /// [`exchange_spin`] and its second partials.
