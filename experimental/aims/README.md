@@ -166,14 +166,14 @@ it.
 
 ```bash
 cd experimental/aims
-cargo test --locked                                # 168 tests, 10 min in debug on 2 shared cores
+cargo test --locked                                # 174 tests, 10 min in debug on 2 shared cores
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin <name>
 ```
 
 | Binary | What it runs |
 |---|---|
-| `cut` | the 1D cuts against the grid, gated: its 78 lines are the toy's |
+| `cut` | the 1D cuts against the grid, gated: its 78 lines are the toy's; `--model crossing`, two diabats a potential couples |
 | `cone` | the 2D cone; `--substeps`, `--selection`, `--crude` |
 | `saddle` | the toy's saddle-point rows |
 | `bath` | pyrazine: `grid`, `starts`, `samples`, `swarms` |
@@ -851,10 +851,43 @@ states").
   energies ascend within a block only. A block of one state is that diabatic state.
 - **No `d_IJ` across blocks:** `Electronic::derivative_coupled` says which pairs
   have one, and the pair elements ask for no other. One asked for all the same is
-  refused, `electronic::Error::AcrossBlocks`; the pairs a TBF stores are its
-  maker's choice, and `run::couplings` still lists every other state.
+  refused, `electronic::Error::AcrossBlocks`. A TBF that `run::alone`,
+  `run::swarm` or a spawn makes stores no pair across blocks; `run::couplings`
+  lists every other state all the same.
 - **What it asks:** under `Centroid` a pair on two states is one evaluation in
   mode `Overlap` too, where it was none; one skipped by the screen takes the mean
   of the two centres. Under `Centres` none.
 - **Mode `Crude`** with a potential is refused, `basis::Error::CrudePotential`.
-- **Not here:** the potential makes no child, its gradient no force, and it is not in time.
+- **Not here:** its gradient makes no force, and it is not in time.
+
+## Children made by a potential (`Spawning::potential_threshold`, #6839)
+
+Under `Spawning::potential_threshold`, none by default, a TBF on I also makes
+children on a state J a potential couples it to. The strength it watches there is
+`spawn::potential_strength`, `|W_IJ| / |E_I − E_J|` at its centre, dimensionless:
+openfms's rule for an intersystem crossing. All else is as for `Λ`: the region is
+where it is above its threshold, the first child is made at its maximum (for a
+constant `W` the point where the gap is least), propagated back to the region's
+start, and refused by the same tests. A pair with a `d_IJ` keeps `Λ` and
+`Spawning::threshold`, so one run can have both.
+
+- **The momentum is rescaled whole,** `Direction::Momentum`: there is no coupling
+  vector. With the threshold set, a run over blocks along another direction is
+  refused before its first step, `run::Error::Direction`.
+- **Modes** `Vector` and `Overlap`, any `Elements`; the region is read at the TBF's
+  centre under a quadrature too. No `d_IJ` is asked across the blocks.
+- **The strength is infinite at a crossing,** so a threshold sets the region's
+  length and not whether a child is made, unless it is so high that no step's end
+  lies above it. Under a threshold `x` a constant `W` between slopes `ΔF`
+  apart has the region within `W / (x ΔF)` of the crossing. Too short a region
+  loses population: on the crossing below 0.05 to 0.2 agree to 0.007, and 0.5 gives
+  0.26 for 0.42.
+- **One child is too few for a slow passage.** On `models/crossing.toml`, the wide
+  cut's two diabats, 0.419 crosses where the grid has 0.485, whatever the mode or the
+  elements: outside the issue's bar of 3 standard errors plus 0.03. What is lost is
+  the one child's (`note.md`, "A potential coupling between states"): in one
+  coordinate every later child has the first one's energy and point, so its path,
+  and is refused as overlapping it. TBFs beside the child in momentum give the
+  population back (`run::tests::children_beside_the_first_fill_what_it_leaves_out`),
+  and no setting makes them. The table: `measurements.md`, "A crossing by a potential".
+- **Not here:** an ab initio spin-orbit coupling, a triplet's components, mode `Crude`.

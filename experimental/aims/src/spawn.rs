@@ -1,7 +1,8 @@
 //! Spawning (`note.md` §9): when a TBF's coupling to another state passes a
 //! maximum, a child on that state at the parent's point.
 //!
-//! [`strength`] is the coupling a TBF watches, [`is_maximum`] the criterion
+//! [`strength`] is the coupling a TBF watches, towards a state a potential
+//! couples it to [`potential_strength`], [`is_maximum`] the criterion
 //! on three consecutive values, and [`child`] the child itself: the parent's
 //! centre, phase, `Carried` and signs, zero amplitude (the basis gives it
 //! that), and a momentum changed along a [`Direction`] so that the classical
@@ -104,6 +105,16 @@ impl Spawning {
             potential_threshold: None,
         }
     }
+
+    /// What a coupling must pass towards a state that has a `d_IJ` with the
+    /// TBF's own, or (`by_potential`) a potential: there no value does without
+    /// a [`Spawning::potential_threshold`].
+    pub(crate) fn threshold_of(&self, by_potential: bool) -> f64 {
+        match by_potential {
+            true => self.potential_threshold.unwrap_or(f64::INFINITY),
+            false => self.threshold,
+        }
+    }
 }
 
 /// What one spawn made.
@@ -195,6 +206,17 @@ pub fn strength<C>(tbf: &Tbf<C>, state: usize, mode: Coupling, dt: f64) -> Optio
     }
 }
 
+/// The strength of a potential coupling, `|W_IJ| / |E_I − E_J|` at the current
+/// point of `tbf` (on I), J = `state`: dimensionless, the first-order mixing of
+/// the two, and for a constant `W_IJ` greatest where the gap is least. Infinite
+/// at no gap, 0 at no `W_IJ`; `None` if the point has no potential.
+pub fn potential_strength<C>(tbf: &Tbf<C>, state: usize) -> Option<f64> {
+    let (point, i) = (tbf.point(), tbf.state());
+    let w = point.potential.as_ref()?[i][state].abs();
+    let gap = (point.energies[i] - point.energies[state]).abs();
+    Some(if w == 0.0 { 0.0 } else { w / gap })
+}
+
 /// `Λ_{n−1} < Λ_n ≥ Λ_{n+1}` and `Λ_n > threshold`, for `[Λ_{n−1}, Λ_n, Λ_{n+1}]`.
 pub fn is_maximum(history: [f64; 3], threshold: f64) -> bool {
     let [before, at, after] = history;
@@ -255,7 +277,8 @@ fn unit(v: &[f64]) -> Option<Vec<f64>> {
 /// and [`Direction::Momentum`] it is made first: it gives `E_J` and `∇E_J`,
 /// and the parent's point `E_I` and `∇E_I`, so nothing more is asked of the
 /// backend. [`Direction::Coupling`] first makes one extra evaluation for
-/// `d_IJ` (and the energies), and the start only once the child is made.
+/// `d_IJ` (and the energies), and the start only once the child is made; it is
+/// refused by the backend where the two states have none.
 ///
 /// # Panics
 ///
@@ -476,7 +499,8 @@ pub(crate) fn back_refined<C: Clone, E: Electronic<Carried = C>>(
 mod tests {
     use super::*;
     use crate::electronic::{Signs, Surrogate};
-    use crate::model::{Cone, Diabatic};
+    use crate::lvc::LvcSurrogate;
+    use crate::model::{Cone, Diabatic, Lvc};
     use rand::{RngExt, SeedableRng};
     use rand_chacha::ChaCha8Rng;
 
@@ -594,5 +618,32 @@ mod tests {
         assert!(!is_maximum([1.0, 2.0, 2.0], 2.5));
         assert!(!is_maximum([2.0, 2.0, 1.0], 1.0));
         assert!(!is_maximum([1.0, 2.0, 3.0], 1.0));
+    }
+
+    /// The potential's strength is `|W| / gap` at the TBF's centre from either
+    /// state, whatever the states' signs: infinite where the gap is 0 and 0
+    /// where `W` is, at no gap too; a point with no potential has none.
+    #[test]
+    fn a_potentials_strength_is_the_coupling_over_the_gap() {
+        let at = |w: f64, x: f64, blocks: &[Vec<usize>], state: usize, seed: u64| {
+            let w0 = [vec![0.0, w], vec![w, 0.0]];
+            let w1 = [vec![0.01, 0.0], vec![0.0, -0.01]];
+            let model = Lvc::new(vec![2000.0], &[vec![0.0]], &w0, &[w1.to_vec()]).unwrap();
+            let s = LvcSurrogate::new(model, Signs::Seeded(seed));
+            let mut s = s.with_blocks(blocks).unwrap();
+            let g = Gaussian::new(vec![x], vec![20.0], 0.0, vec![0.5]);
+            let t = Tbf::new(&mut s, g, state, &[2000.0], vec![]).unwrap();
+            potential_strength(&t, 1 - state)
+        };
+        let two = [vec![0], vec![1]];
+        for seed in 0..8 {
+            for state in [0, 1] {
+                let l = at(0.005, -0.5, &two, state, seed).unwrap();
+                assert!((l - 0.5).abs() <= 1e-15, "{l}");
+                assert_eq!(at(0.005, 0.0, &two, state, seed), Some(f64::INFINITY));
+                assert_eq!(at(0.0, 0.0, &two, state, seed), Some(0.0));
+                assert_eq!(at(0.005, -0.5, &[vec![0, 1]], state, seed), None);
+            }
+        }
     }
 }

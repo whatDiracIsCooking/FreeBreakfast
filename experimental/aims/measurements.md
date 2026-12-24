@@ -632,6 +632,50 @@ lines, is identical to the toy's `cut` run at 58b1064 on the same day.
 With #5186's cache it is unchanged: the 78 lines are identical to the run
 of the crate before it.
 
+## A crossing by a potential (`cut --model crossing`, #6839)
+
+```bash
+cargo run --release --locked --bin cut -- --model crossing --threads 2
+```
+
+`models/crossing.toml`, the wide cut's two diabats, a block each, their constant
+coupling `W` a potential. The packet, the 50 samples, the seed, dt and the readout
+are the cut's; children along the momentum. The population is the one on the state
+crossed to, against the grid's of the same model whole; 8 s beside other work,
+2026-12-24. "Landau–Zener" is `1 − exp(−2πW²/(vΔF))` at the packet's centre.
+
+| `W` | grid | Landau–Zener | threshold | AIMS | Δ grid | stderr |
+|---|---|---|---|---|---|---|
+| 0.005 | 0.4848 | 0.4851 | 0.05 | 0.4198 | −0.0649 | 0.0010 |
+| 0.005 | | | **0.1** | **0.4193** | **−0.0655** | 0.0010 |
+| 0.005 | | | 0.2 | 0.4263 | −0.0585 | 0.0012 |
+| 0.005 | | | 0.5 | 0.2631 | −0.2217 | 0.0012 |
+| 0.005 | | | 1 | 0.1858 | −0.2990 | 0.0008 |
+| 0.0005 | 0.0066 | 0.0066 | 0.005 | 0.0050 | −0.0016 | 0.0000 |
+| 0.0005 | | | 0.01 | 0.0050 | −0.0016 | 0.0000 |
+| 0.0005 | | | 0.02 | 0.0051 | −0.0015 | 0.0000 |
+| 0.0005 | | | 0.05 | 0.0030 | −0.0037 | 0.0000 |
+| 0.0005 | | | 0.1 | 0.0020 | −0.0046 | 0.0000 |
+
+- **The issue's bar, 3 standard errors plus 0.03, does not hold:** −0.0655 against
+  0.033, at the bold row. Modes `Vector` and `Overlap`, at the centroid and the
+  centres, are one row to the digits printed (`W` is constant and the pair's
+  elements are exact). The other rows are mode `Vector` at the centroid, not gated.
+- **Why:** one child a sample (two in some at the least threshold), and at first
+  order in `W` one child holds `1/√(1 + (ΔF/4αv)²) = 0.76` of the Landau–Zener
+  population (`note.md`, "A potential coupling between states"): 0.0050 of 0.0066.
+- **More TBFs give it back.** From one TBF at the packet's centre to t = 900 at
+  dt = 2, on state 0 the child alone, or seven that cross with it at momenta 0.8
+  apart (`run::tests::children_beside_the_first_fill_what_it_leaves_out`):
+
+  | `W` | Landau–Zener | one | seven |
+  |---|---|---|---|
+  | 0.005 | 0.4851 | 0.4215 | 0.4873 |
+  | 0.0005 | 0.00662 | 0.00506 | 0.00666 |
+
+- **The rest of the acceptance holds:** a child's energy is its parent's within
+  5.6e-17, no `d_IJ` is asked, no sample reaches the cap.
+
 ## Evaluations kept across a rebuild
 
 `run::tests::kept_evaluations_are_not_repeated` holds it on the wide cut and
