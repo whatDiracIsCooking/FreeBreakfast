@@ -186,7 +186,7 @@ where
 /// uniform perturber space")
 /// [`Tenants::qd_lagrangian_uniform_rows`] over
 /// [`qd_adjoint::pc_effective_hamiltonian_uniform_adjoint`] at H̄ = W and
-/// the floor `pc` holds, Λ on the host and B on its host end, with
+/// the floor `pc` holds, Λ by its rows and B on its host end, with
 /// `dynamic` the weights' term, the steps' tests' control
 /// (`DYNAMIC_CORRECTIONS_OFF`) taking W′ = 0 there, with `extra` the
 /// folded solve, from `start` the column's (Z, z, Θ), and the answer's τ
@@ -254,10 +254,10 @@ pub(super) fn lagrangian<'a>(
             (walked, extra, start),
         );
     }
-    let (BAt::Owned(b), LambdaEnd::Host(lambda), None) = (b, lambda, walked) else {
+    let (BAt::Owned(b), Ok(lambda), None) = (b, lambda.by_rows(), walked) else {
         return Err(Error::config(
-            "nevpt2_response: the uniform Lagrangian takes B's and Λ's host ends and walks \
-             its own seed",
+            "nevpt2_response: the uniform Lagrangian takes B's host end and Λ by its rows and \
+             walks its own seed",
         ));
     };
     lagrange.without_q_and_u =

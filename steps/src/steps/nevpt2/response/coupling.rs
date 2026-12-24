@@ -18,7 +18,8 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf};
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2ResponseStep;
-use super::files::RECORD;
+use super::files::{LAMBDA, RECORD};
+use super::lambda::Lambda;
 use super::output::Nevpt2ResponseOutput;
 use crate::bus::Shared;
 use crate::files::File;
@@ -73,7 +74,7 @@ pub(crate) struct HPq {
     pub(crate) z_c: DeviceBuf<f64>,
     pub(crate) zc: HeapBuf<f64>,
     pub(crate) h_bar: HeapBuf<f64>,
-    pub(crate) lambda: HeapBuf<f64>,
+    pub(crate) lambda: Lambda,
     pub(crate) x: HeapBuf<f64>,
     pub(crate) mix: HeapBuf<f64>,
     pub(crate) pairs: HeapBuf<f64>,
@@ -86,7 +87,7 @@ impl HPq {
     pub(crate) fn adjoint(&self) -> fb_mcscf::gradient::MoAdjoint<'_> {
         fb_mcscf::gradient::MoAdjoint {
             h_bar: &self.h_bar,
-            lambda: ([None, None], &self.lambda),
+            lambda: self.lambda.read(),
             x: &self.x,
         }
     }
@@ -142,7 +143,7 @@ pub(super) fn budget(
             z_c: budget.device(GPU0, roots * dim),
             zc: budget.heap(n * n),
             h_bar: budget.heap(n * n),
-            lambda: budget.heap(q * n * n),
+            lambda: Lambda::budget(budget, (q, n)),
             x: budget.heap(n * n),
             mix: budget.heap(roots),
             pairs: budget.heap(roots * roots),
@@ -301,15 +302,8 @@ pub(super) fn files(
             false,
             (|out| &of(out).h_pq.h_bar, |out| &mut of_mut(out).h_pq.h_bar),
         ),
-        File::host(
-            "nevpt2_hpq_adjoint_lambda.npy",
-            Vec::from([q, n, n]),
-            false,
-            (
-                |out| &of(out).h_pq.lambda,
-                |out| &mut of_mut(out).h_pq.lambda,
-            ),
-        ),
+        // The step's own: its write and load ([`super::lambda`]).
+        crate::files::own([(LAMBDA[1], Vec::from([q, n, n]))]).remove(0),
         File::host(
             "nevpt2_hpq_adjoint_x.npy",
             Vec::from([n, n]),

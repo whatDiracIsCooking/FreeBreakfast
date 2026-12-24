@@ -3,7 +3,7 @@
 
 use contracts::debug_requires;
 use fb_core::lt;
-use fb_core_gpu::budget::{DeviceBuf, HeapBuf};
+use fb_core_gpu::budget::{Claim, DeviceBuf, HeapBuf};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
 use fb_mcscf::zvector::rotating_pairs;
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 
 use super::coupling::Coupling;
 use super::dynamic::kept::Kept;
+use super::lambda::{self, Lambda};
 use super::qd::Qd;
 use super::tenants::functional;
 use crate::bus::Shared;
@@ -44,12 +45,15 @@ pub struct Nevpt2ResponseOutput {
     pub(super) z_c: DeviceBuf<f64>,
     /// z^c, `n_mo × n_mo` column-major, symmetric.
     pub(in crate::steps::nevpt2) zc: HeapBuf<f64>,
-    /// h̄, `n_mo²`; Λ, `n_aux n_mo²` in B's `[p][q][Q]`; X, `n_mo²`
-    /// column-major: E_corr + Φ's, on the host, the derivative pass's
-    /// extra MO adjoint.
+    /// h̄, `n_mo²`, and X, `n_mo²` column-major, on the host, and Λ a
+    /// state ([`Lambda`]): E_corr + Φ's, the derivative pass's extra MO
+    /// adjoint.
     pub(super) h_bar: HeapBuf<f64>,
-    pub(super) lambda: HeapBuf<f64>,
+    pub(super) lambda: Vec<Lambda>,
     pub(super) x: HeapBuf<f64>,
+    /// Λ's two claims on gpu0 ([`lambda::claim`]) until [`lambda::place`]
+    /// carves them into the seeds.
+    pub(super) claims: Option<[Claim; 2]>,
     /// Each class's energy, [`Class::ALL`]'s order.
     pub(super) classes: HeapBuf<f64>,
     /// PC's dropped counts, 0 under SC.
@@ -98,6 +102,7 @@ pub(super) fn budget(
     let coupling = super::coupling::budget(shared, budget, (r, dim, count, q));
     // h_PQ's are a coupling's own: a coupling alone's states are empty.
     let state = usize::from(super::nac::solves_state(&shared.config)) * states;
+    let seeds = state + usize::from(coupling.is_some());
     Ok(Nevpt2ResponseOutput {
         contraction,
         perturbers: shared.options::<Nevpt2Step>().perturbers,
@@ -106,8 +111,9 @@ pub(super) fn budget(
         z_c: budget.device(GPU0, state * r * dim),
         zc: budget.heap(state * n * n),
         h_bar: budget.heap(state * n * n),
-        lambda: budget.heap(state * q * n * n),
+        lambda: (0..state).map(|_| Lambda::budget(budget, (q, n))).collect(),
         x: budget.heap(state * n * n),
+        claims: Some(lambda::claim(shared, budget, (seeds, nc, (q, n)))),
         classes: budget.heap(8 * states),
         dropped: budget.heap(8 * states),
         report: (0..states).map(|_| Report::default()).collect(),
@@ -346,7 +352,7 @@ impl Nevpt2ResponseOutput {
     pub fn adjoint(&self, k: usize) -> fb_mcscf::gradient::MoAdjoint<'_> {
         fb_mcscf::gradient::MoAdjoint {
             h_bar: &self.h_bar[self.at(&self.h_bar, k)],
-            lambda: ([None, None], &self.lambda[self.at(&self.lambda, k)]),
+            lambda: self.lambda[k].read(),
             x: &self.x[self.at(&self.x, k)],
         }
     }

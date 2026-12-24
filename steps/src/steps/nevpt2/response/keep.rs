@@ -13,7 +13,7 @@ use super::Nevpt2ResponseOutput;
 /// The Lagrangian's Z and z up into `out` from their host ends, and the
 /// sums' h̄ and X down into it through `end`, each read waited on, the
 /// `at`-th state's or, at `coupling`, h_PQ's ([`Coupling::h_pq`](super::coupling::Coupling::h_pq)); the three host
-/// ends handed back. Λ is already there, formed on the host.
+/// ends handed back. Λ is already there, formed in its seed.
 ///
 /// # Errors
 /// A copy's or a read's failure.

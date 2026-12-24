@@ -13,7 +13,7 @@ use fb_core_gpu::device::{DeviceSlice, Part};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::nevpt2::adjoint::{BAt, BMo};
-use fb_mcscf::nevpt2::integrals::Counts;
+use fb_mcscf::nevpt2::integrals::{Counts, LambdaRows};
 use fb_mcscf::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mcscf::nevpt2::nac::pair;
 use fb_mcscf::nevpt2::qd_adjoint::{QdAdjoint, SeedHandoff};
@@ -23,11 +23,26 @@ use fb_mcscf::zvector::Dynamic;
 use super::super::output::Nevpt2ResponseOutput;
 use super::super::walks::backwards as backwards_walk;
 
-/// Where the Lagrangian writes Λ: on gpu0, another step's pair loop's, or
-/// on the host, the step's `Output`'s (`Tenants::qd_lagrangian_rows`).
+/// Where the Lagrangian writes Λ: on gpu0, another step's pair loop's; on
+/// the host, a host Λ's; or by its rows, the step's `Output`'s seed's
+/// (`Tenants::qd_lagrangian_rows`).
 pub(in crate::steps::nevpt2) enum LambdaEnd<'x, 'y> {
     Device(&'x mut DeviceScratch<'y, f64>),
     Host(&'x mut [f64]),
+    Rows(LambdaRows<'x>),
+}
+
+impl<'x, 'y> LambdaEnd<'x, 'y> {
+    /// Λ by its rows, a host Λ's every row on the host; or the device Λ.
+    pub(in crate::steps::nevpt2) fn by_rows(
+        self,
+    ) -> std::result::Result<LambdaRows<'x>, &'x mut DeviceScratch<'y, f64>> {
+        match self {
+            LambdaEnd::Host(lambda) => Ok(lambda.into()),
+            LambdaEnd::Rows(lambda) => Ok(lambda),
+            LambdaEnd::Device(lambda) => Err(lambda),
+        }
+    }
 }
 
 impl<'x, 'y> From<&'x mut DeviceScratch<'y, f64>> for LambdaEnd<'x, 'y> {
@@ -42,14 +57,20 @@ impl<'x> From<&'x mut [f64]> for LambdaEnd<'x, '_> {
     }
 }
 
+impl<'x> From<LambdaRows<'x>> for LambdaEnd<'x, '_> {
+    fn from(lambda: LambdaRows<'x>) -> Self {
+        LambdaEnd::Rows(lambda)
+    }
+}
+
 /// The QD Lagrangian at W = `w` over the walk [`backwards_walk`]:
 /// [`Tenants::qd_lagrangian`], or with `dynamic` the weights' term
 /// [`Tenants::qd_lagrangian_dynamic`], each with Λ on gpu0, or
-/// [`Tenants::qd_lagrangian_rows`] with Λ on the host ([`LambdaEnd`]), the steps' tests' control
+/// [`Tenants::qd_lagrangian_rows`] with Λ by its rows ([`LambdaEnd`]), the steps' tests' control
 /// (`DYNAMIC_CORRECTIONS_OFF`) taking W′ = 0 there; `qd::solve`'s call,
 /// its arguments as those take them. With `walked`, a seed's place and
 /// answer of a [`Tenants::qd_backwards_rows`] at `w` that left its h̄ in
-/// `h_bar` and its Λ in `lambda` (on the host), its rest alone,
+/// `h_bar` and its Λ in `lambda` (by its rows), its rest alone,
 /// [`Tenants::qd_rest_rows`]. With `extra`, (e, s), e over the packed
 /// pairs, the one solve is the folded one, s e joined to its orbital
 /// right-hand side ([`Tenants::qd_rest_rows`]' `extra`). From `start`, the
@@ -116,11 +137,11 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
         (@blocks $built:ident) => { &$built.blocks() };
         (@blocks $built:ident $source:ident) => { $source };
     }
-    let at_w = (weights, energies, w);
+    let (at_w, lambda) = ((weights, energies, w), lambda.by_rows());
     if let Some(seed) = walked {
-        let LambdaEnd::Host(lambda) = lambda else {
+        let Ok(lambda) = lambda else {
             return Err(Error::config(
-                "nevpt2_response: a seed's rest after E[W] backwards takes Λ on the host",
+                "nevpt2_response: a seed's rest after E[W] backwards takes Λ by its rows",
             ));
         };
         let BMo::Host(b_mo) = b.lent(counts.aux * h_mo.len())? else {
@@ -147,7 +168,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
         );
     }
     let lambda = match lambda {
-        LambdaEnd::Host(lambda) => {
+        Ok(lambda) => {
             let BAt::Owned(b) = b else {
                 return Err(Error::config(
                     "nevpt2_response: the streamed Lagrangian takes B's host end",
@@ -171,7 +192,7 @@ pub(in crate::steps::nevpt2) fn lagrangian<'a>(
                 start,
             );
         }
-        LambdaEnd::Device(lambda) => lambda,
+        Err(lambda) => lambda,
     };
     let BAt::Lent(b_mo) = b else {
         return Err(Error::config(
@@ -255,7 +276,6 @@ pub(super) fn backwards<'a>(
     ),
     h_bar: &mut DeviceScratch<'_, f64>,
 ) -> Result<[QdAdjoint<()>; 2]> {
-    let range = out.at(&out.lambda, at);
     let Nevpt2ResponseOutput {
         lambda,
         coupling: Some(coupling),
@@ -273,7 +293,7 @@ pub(super) fn backwards<'a>(
     };
     let pq = pair(eigenvalues, eigenvectors, coupling.states, mult_ediff)?;
     let ws = [w, &pq.w[..]];
-    let mut lambdas = [&mut lambda[range], &mut coupling.h_pq.lambda[..]];
+    let mut lambdas = [lambda[at].rows(), coupling.h_pq.lambda.rows()];
     let got = lagrange.qd_backwards_rows(
         held,
         (h_mo, b),

@@ -140,7 +140,7 @@ pub(super) fn solve<'a: 'r, 'r>(
         )?;
         (walked, coupling) = (Some((0, state)), Some(pq));
     }
-    let (lambda, zc) = (out.at(&out.lambda, at), out.at(&out.zc, at));
+    let zc = out.at(&out.zc, at);
     let got = super::uniform::lagrangian(
         uniform,
         lagrange,
@@ -151,7 +151,7 @@ pub(super) fn solve<'a: 'r, 'r>(
         (weights, energies, &w),
         (pc, counts, host_info, info, perturbers),
         (relaxed, diagonal, tolerance),
-        (adjoint.0, (&mut out.lambda[lambda]).into(), adjoint.1),
+        (adjoint.0, out.lambda[at].rows().into(), adjoint.1),
         (&mut out.zc[zc], z_o, z_c, &mut theta[..], &mut zeta[..]),
         dynamic.as_ref(),
         (walked, None, start),

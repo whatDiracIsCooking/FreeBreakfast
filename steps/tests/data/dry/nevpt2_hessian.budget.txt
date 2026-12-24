@@ -18,7 +18,7 @@ overlap                       968 B            -            -
 scf                        1.98 KiB            -     1.98 KiB
 outputs (sum)              2.04 MiB   825.02 KiB   994.37 KiB
 scratch (packed)          14.84 MiB     2.69 MiB            -
-  plain sum               24.93 MiB     6.04 MiB            -
+  plain sum               24.93 MiB     6.05 MiB            -
   lower bound             14.84 MiB     2.69 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                 91.69 KiB            -            -
@@ -40,7 +40,7 @@ scratch device 0: packed 14.84 MiB, plain sum 24.93 MiB, lower bound 14.84 MiB (
   orthogonalizer           2.25 KiB at offset 104.50 KiB
   overlap                     768 B at offset 146.00 KiB
   scf                     24.00 KiB at offset 0 B
-scratch pinned 0: packed 2.69 MiB, plain sum 6.04 MiB, lower bound 2.69 MiB (nevpt2_hessian_response)
+scratch pinned 0: packed 2.69 MiB, plain sum 6.05 MiB, lower bound 2.69 MiB (nevpt2_hessian_response)
   casscf                 121.00 KiB at offset 0 B
   casscf_hessian_response   119.75 KiB at offset 0 B
   core_hamiltonian         1.25 KiB at offset 104.50 KiB
@@ -51,7 +51,7 @@ scratch pinned 0: packed 2.69 MiB, plain sum 6.04 MiB, lower bound 2.69 MiB (nev
   metric                 104.50 KiB at offset 0 B
   nevpt2_hessian_response     2.69 MiB at offset 0 B
   nevpt2_hessian_skeleton     1.07 MiB at offset 0 B
-  nevpt2_response        511.50 KiB at offset 0 B
+  nevpt2_response        525.75 KiB at offset 0 B
   orthogonalizer              256 B at offset 106.75 KiB
   overlap                     768 B at offset 105.75 KiB
   scf                      2.50 KiB at offset 0 B

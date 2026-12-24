@@ -963,7 +963,7 @@ function of the counts declared in `mem_budget`'s scratch layout:
 
 | Step | On gpu0 | On the host |
 |---|---|---|
-| `nevpt2_response` | the builders' blocks B_aa, B_ca and B_va and the δs, B_cv, B_vc and B_cc never (their terms forward and back a run of the whole core's rows at a time, each run under the cap below, B_cc's diagonal resident), and the walk's four stage slots and their two pinned ends, B_cv's and B_vc's rows coming up from B's host end through two and the walk's bars on them going down onto Λ's host rows through the other two, a run of their rows at a time (`fb_mcscf::nevpt2::lagrangian::Spans::streamed`, `fb_mcscf::nevpt2::integrals::StreamedBars`): no `n_aux n_core n_virt` run on gpu0; a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; B_aa's, B_ca's and B_va's bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end alone; Λ, `n_aux n_mo²`, in the `Output`, never whole on gpu0; h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
+| `nevpt2_response` | the builders' blocks B_aa, B_ca and B_va and the δs, B_cv, B_vc and B_cc never (their terms forward and back a run of the whole core's rows at a time, each run under the cap below, B_cc's diagonal resident), and the walk's four stage slots and their two pinned ends, B_cv's and B_vc's rows coming up from B's host end through two and the walk's bars on them going down onto Λ's host rows through the other two, a run of their rows at a time (`fb_mcscf::nevpt2::lagrangian::Spans::streamed`, `fb_mcscf::nevpt2::integrals::StreamedBars`): no `n_aux n_core n_virt` run on gpu0; a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; B_aa's, B_ca's and B_va's bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end alone; Λ, `n_aux n_mo²` a seed, in the `Output`, the rows past its two claims' (on gpu0, below); h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
 | `df_gradient` | As the CASSCF gradient's | The store and its partner `n_aux n_mo²` each, charged and refused past the host cap |
 
 **B in the MO basis is on the host alone** ([`memory.md`](memory.md),
@@ -977,8 +977,19 @@ block's rows in the batch out of it, the same copies as from B whole;
 z^c takes a batch of its aux rows, which Φ and Λ^Φ need each B^L whole
 for, gathered on the host (`n_mo²` runs of the batch's width) into its
 host end and uploaded, its rows of g and w then of the batch (#4064).
-**Λ is formed on the host and is never whole on gpu0**: it is the
-`Output`'s own, on the heap, which every writer adds onto
+**Λ is the `Output`'s, a buffer a seed** (a state's, and h_PQ's), its
+leading orbital rows resident on gpu0 under two ranked claims of the
+remainder ([`memory.md`](memory.md), "Finish"), a unit a row at every
+seed: `LambdaCore`, the frozen and core rows the walks' drains write,
+then `LambdaRest`, the rest, which the orbital source reads, each claim's
+memory a run a seed, so a seed's device rows are the two pieces of its
+`LambdaRows`. The rest is on the heap, its buffer Λ's whole length with
+its device rows never touched. A short card sheds `LambdaRest` first; at
+L-RSB an 80 GB card grants Λ whole. A Hessian's or a cubic's plan claims
+no row, its readers taking Λ on the host, and the derivative pass
+downloads the device rows once through its pinned end. The `write`
+downloads a seed's device rows only when it writes Λ's files, a row at a
+time through its staging, and `load` uploads them. Every writer adds onto it
 (`fb_mcscf::nevpt2::adjoint::sc_adjoint_rows`,
 `qd_adjoint::qd_adjoint_rows`, `lagrangian::Tenants::lagrangian_rows`
 and `qd_lagrangian_rows`; #4066). The class walks add their bars on

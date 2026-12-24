@@ -281,7 +281,7 @@ pub(super) fn solve<'a: 'r, 'r>(
         (pc, (counts, uniform.is_some()), mult_ediff),
         roots.as_ref().map(|r| r.dynamic(energies)).as_ref(),
         (&mut *relaxed, diagonal, tolerance),
-        (adjoint.0, &mut k.h_pq.lambda[..], adjoint.1),
+        (adjoint.0, k.h_pq.lambda.rows(), adjoint.1),
         (&mut k.h_pq.zc[..], &mut *z_o, &mut *z_c),
         (&mut *host_info, &mut *info, &mut *perturbers),
         (walked, fold, start),

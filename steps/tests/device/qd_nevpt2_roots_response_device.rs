@@ -26,6 +26,7 @@
 
 #![allow(
     clippy::disallowed_macros,
+    clippy::disallowed_methods,
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
@@ -239,6 +240,20 @@ fn two_states_and_the_coupling_are_each_one_states() {
     let (z_o, z_c) = (common::download(0, z_o), common::download(0, z_c));
     for (k, root) in [0, 2].into_iter().enumerate() {
         let adjoint = both.adjoint(k);
+        // Λ's device rows downloaded, then its host rows.
+        let lambda = {
+            let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
+            let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+            let mut whole = Vec::new();
+            for piece in adjoint.lambda.0.iter().flatten() {
+                let pinned = ledger.budget("test").pinned::<f64>(0, piece.len());
+                let stream = Stream::new(0);
+                let pinned = stream.download(pinned, piece).unwrap();
+                whole.extend_from_slice(&pinned.sync().unwrap());
+            }
+            whole.extend_from_slice(adjoint.lambda.1);
+            whole
+        };
         let zc = read("nevpt2_inactive.npy");
         let n = zc.data.len() / 2;
         let largest = (zc.data[k * n..(k + 1) * n].iter()).fold(0.0_f64, |m, z| m.max(z.abs()));
@@ -247,7 +262,7 @@ fn two_states_and_the_coupling_are_each_one_states() {
             ("nevpt2_z_orbital.npy", &z_o[..]),
             ("nevpt2_z_ci.npy", &z_c[..]),
             ("nevpt2_adjoint_h.npy", adjoint.h_bar),
-            ("nevpt2_adjoint_lambda.npy", adjoint.lambda.1),
+            ("nevpt2_adjoint_lambda.npy", &lambda[..]),
             ("nevpt2_adjoint_x.npy", adjoint.x),
         ] {
             let got = read(file);
