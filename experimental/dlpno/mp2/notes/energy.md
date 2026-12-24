@@ -40,7 +40,7 @@ CCSD (`../../ccsd`) calls them itself, steps 4 to 6 twice.
 
 | Function | Steps | Returns |
 |---|---|---|
-| `orbitals(molecule)` | 1, 2, and step 5's metric | `Orbitals`: the reference, both bases, the LMOs with `F_ij`, the PAOs with `S̃` and `F̃`, both DOI matrices, the packed metric. No threshold enters |
+| `orbitals(molecule)`, or `Orbitals::from_reference(...)` ("Any reference") | 1, 2, and step 5's metric | `Orbitals`: the reference, both bases, the LMOs with `F_ij`, the PAOs with `S̃` and `F̃`, both DOI matrices, the packed metric. No threshold enters |
 | `pairs(orbitals, thresholds)` | 3 | `prescreen::PairList`: `L(i→j)`, `ΔE_DIP` |
 | `domains(orbitals, pair_list, thresholds)` | 4 | `Domains`, at any symmetric pair list holding the diagonal |
 | `half_transform(orbitals, domains)` | 5 | `transform::Transformed`: the `(i μ̃\|K)` slabs |
@@ -50,6 +50,42 @@ CCSD (`../../ccsd`) calls them itself, steps 4 to 6 twice.
 
 `PairState` keeps no amplitudes: they are `pno::amplitudes` of the
 exchange block and the energies beside it, in the PAOs or the PNOs.
+
+## Any reference (#6311)
+
+`Orbitals::from_reference(molecule, reference, c_local, c_internal, f_ao)`
+is steps 1 and 2 without the SCF, for a reference that is not a DF-RHF:
+
+- `c_local` (`nao × n`) are the orbitals to localize, by
+  `localize_from_fock`; `n_lmo()` is their count.
+- `c_internal` is every orbital that is not virtual: the frozen core,
+  `c_local` and anything else occupied, such as a CASSCF's active orbitals.
+  The PAOs are projected against them (`Paos::from_fock`). It must be
+  orthonormal and its span must hold `c_local`: debug contracts, to 1e-8.
+- `f_ao` is the AO Fock matrix `F_ij` and `F̃` are made from.
+
+An orbital of `c_internal` outside `c_local` is then in no LMO, no pair and
+no PAO. The later stages read only `nao` and `s` of `Orbitals::reference`,
+so its closed-shell counts, C and ε may be anything there.
+
+`orbitals` keeps its own arithmetic for two of the arrays, `F_ij = Uᵀ ε U`
+and `F̃ = Mᵀ ε M`: from an AO Fock matrix they differ in the last bits.
+Everything else is one body, `Orbitals::build`, and `dlpno_mp2`'s and
+`dlpno_ccsd`'s energies on `h2o_dimer` and `butane` at the defaults are the
+bits they were before it.
+
+`tests/energy.rs` checks `from_reference` two ways, both to 1e-10 Eh:
+
+| Check | Seen |
+|---|---|
+| the DF-RHF's own orbitals and Fock matrix against `dlpno_mp2`, `h2o_dimer` and `butane`, at zero thresholds and at the defaults | 6.7e-16 at worst |
+| `h2o` at zero thresholds, each valence orbital in turn internal but not localized: the energies without k, less those of k alone, sum to `(n − 2) E` | 3.7e-11 |
+
+`C_internalᵀ S P̃` is held to 1e-10, the bar of `tests/pao.rs`, and is not
+zero to 1e-12: it is 1.6e-12 on `h2o`. A heavy atom's 1s function lies in
+the occupied space but for a remainder of norm 1.5e-3, and scaling that
+remainder to 1 scales its rounding, and the orbitals' own orthonormality
+error, by 650.
 
 ## Decisions
 

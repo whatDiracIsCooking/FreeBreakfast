@@ -80,7 +80,7 @@ own file, its test and its `notes/<module>.md`.
 | `transform` | the sparse transformation to `(i μ̃\|K)` | `tests/transform.rs`, against the dense transformation (#5531) |
 | `prescreen` | the dipole pair estimate, its collinear bound, the pair list | `tests/prescreen.rs`, against PySCF's semicanonical pair energies (#5532) |
 | `local_fit` | a pair's exchange block from its fitting domain | `tests/local_fit.rs`, against the dense fit (#5533) |
-| `energy` | the pipeline end to end, each stage a public function returning its state (#5732) | `tests/energy.rs`: zero thresholds equal canonical DF-MP2; octane's recovery at defaults; the 60-bohr dimer's gap (#5534); the stages composed by hand (#5732) |
+| `energy` | the pipeline end to end, each stage a public function returning its state (#5732), the orbitals from any reference's too (`Orbitals::from_reference`, #6311) | `tests/energy.rs`: zero thresholds equal canonical DF-MP2; octane's recovery at defaults; the 60-bohr dimer's gap (#5534); the stages composed by hand (#5732); `from_reference` on the DF-RHF's orbitals, and with an orbital not localized (#6311) |
 | `src/bin/` | `dlpno_sweeps`, `dlpno_scaling`: the threshold sweeps and the alkane scaling | run to completion in release; their output is the tables below (#5535) |
 
 ## Conventions
