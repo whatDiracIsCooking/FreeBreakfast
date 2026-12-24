@@ -23,6 +23,7 @@
 //! Slow (`docs/testing.md`, "Slow cases"): three chains through the
 //! Hessian's response.
 
+#![cfg(test)]
 #![allow(
     clippy::disallowed_macros,
     clippy::disallowed_methods,

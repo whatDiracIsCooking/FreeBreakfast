@@ -106,7 +106,8 @@ pub(crate) struct ProbeOutput {
 #[derive(Clone, Copy)]
 pub(super) struct Probe;
 
-impl Step<MainBus> for Probe {
+// A test's probe on the bus, no step of the registry's: no `Entry`.
+impl Step<crate::bus::MainBus> for Probe {
     const NAME: &'static str = "kept tangents probe";
     type Output = ProbeOutput;
     type Reads = (
