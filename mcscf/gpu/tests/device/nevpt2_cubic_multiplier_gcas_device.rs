@@ -437,7 +437,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 }
 
 /// The head `len` of a device part down through `staging`.
-fn download_part(
+pub(crate) fn download_part(
     held: &mut Held<'_>,
     staging: &mut Option<PinnedBuf<f64>>,
     from: &fb_core_gpu::device::Part<'_, f64>,
@@ -470,7 +470,7 @@ fn z_terms_at(p: &Point) -> Got {
 }
 
 /// `u`ᵀ `matrix` `v` over the `n × n` row-major `matrix`.
-fn bilinear(matrix: &[f64], (u, v): (&[f64], &[f64])) -> f64 {
+pub(crate) fn bilinear(matrix: &[f64], (u, v): (&[f64], &[f64])) -> f64 {
     let n = u.len();
     (0..n)
         .map(|i| u[i] * (0..n).map(|j| matrix[i * n + j] * v[j]).sum::<f64>())
@@ -478,7 +478,7 @@ fn bilinear(matrix: &[f64], (u, v): (&[f64], &[f64])) -> f64 {
 }
 
 /// Σ_{p>q} A_pq B_pq over two antisymmetric `m × m` matrices.
-fn inner(a: &[f64], b: &[f64], m: usize) -> f64 {
+pub(crate) fn inner(a: &[f64], b: &[f64], m: usize) -> f64 {
     let mut v = 0.0;
     for q in 0..m {
         for p in q + 1..m {
@@ -489,7 +489,7 @@ fn inner(a: &[f64], b: &[f64], m: usize) -> f64 {
 }
 
 /// x y − y x over `m × m` column-major matrices.
-fn commutator(x: &[f64], y: &[f64], m: usize) -> Vec<f64> {
+pub(crate) fn commutator(x: &[f64], y: &[f64], m: usize) -> Vec<f64> {
     let mut out = vec![0.0; m * m];
     for j in 0..m {
         for i in 0..m {
