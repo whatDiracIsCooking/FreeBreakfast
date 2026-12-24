@@ -156,7 +156,7 @@ shape:** the table, the method, and the methods that implement it, at
 the table's line, `InvalidConfig`:
 
 ```text
-config:<line>: [cubic]: mp2 has no third derivative (implemented by: scf, casscf)
+config:<line>: [cubic]: mp2 has no third derivative (implemented by: scf, casscf, nevpt2)
 ```
 
 **A reference the property does not support is the same shape with the

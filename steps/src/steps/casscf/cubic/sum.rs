@@ -15,30 +15,36 @@
 //! and, under `[cubic]
 //! terms`, `cubic_e3.npy` to `cubic_e0.npy` and each group's norm, whole,
 //! since the CASSCF's groups do not split into Coulomb and exchange.
+//! Beside `[nevpt2]` the NEVPT2 cubic's body ([`nevpt2_sum`]) in their
+//! place, its terms' files and its keys in `cubic.json`.
 
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
-use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
+use fb_core_gpu::flow::{Held, Placement, Read, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_mcscf::cubic::dynamic::Roots;
 use fb_mcscf::df_cubic::dynamic;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
 
-use super::response::CasscfCubicResponseStep;
+use super::response::{CasscfCubicResponseOutput, CasscfCubicResponseStep};
 use super::roots::CasscfCubicRootsStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::cubes::CubicTable;
-use crate::steps::cubic::{Cubic, CubicOutput, budgeted, cubic_files, cubic_lines, modes};
+use crate::steps::cubic::{Cubic, CubicOutput, GROUPS, budgeted, cubic_files, cubic_lines, modes};
 use crate::steps::densities::{Casscf, Method, Scf};
 use crate::steps::df_cubic::DfCubic;
 use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian::sum::Hessian;
+use crate::steps::nevpt2::Nevpt2Step;
+use crate::steps::nevpt2::cubic::response::Nevpt2CubicResponseStep;
+use crate::steps::nevpt2::cubic::skeleton::Nevpt2CubicSkeletonStep;
+use crate::steps::nevpt2::cubic::sum as nevpt2_sum;
 use crate::steps::{Entry, StepKind};
 
 /// The CASSCF's `cubic` step (`[cubic]` beside `[casscf]`): one root's
@@ -53,8 +59,10 @@ impl Step<MainBus> for Cubic<Casscf> {
         CasscfHessianResponseStep,
         Hessian<Casscf>,
         DfCubic<Casscf>,
-        CasscfCubicResponseStep,
+        Option<CasscfCubicResponseStep>,
         Option<CasscfCubicRootsStep>,
+        Option<Nevpt2CubicSkeletonStep>,
+        Option<Nevpt2CubicResponseStep>,
     );
     type Request = ();
 
@@ -71,11 +79,17 @@ impl Step<MainBus> for Cubic<Casscf> {
     /// frequencies and, under `[cubic] terms`, the four groups on the heap,
     /// and at dynamic weights the converged weights.
     ///
+    /// Beside `[nevpt2]`, the NEVPT2 cubic's (`nevpt2::cubic::sum`'s
+    /// `mem_budget`).
+    ///
     /// # Errors
     /// `Cubic<Scf>`'s.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOutput> {
+        if shared.config.written::<Nevpt2Step>() {
+            return nevpt2_sum::mem_budget(shared, budget);
+        }
         let root = shared.options::<Self>().root.unwrap_or(0);
-        let mut out = budgeted(shared, budget, (None, Some(root)))?;
+        let mut out = budgeted(shared, budget, (None, Some(root)), &GROUPS)?;
         let casscf = shared.options::<CasscfStep>();
         out.dynamic = (casscf.dynamic_weights_beta)
             .filter(|_| casscf.nroots > 1)
@@ -85,11 +99,13 @@ impl Step<MainBus> for Cubic<Casscf> {
 
     /// The groups' sum, its checks and its symmetrized form on the host;
     /// then the harmonic analysis of the Hessian and the transform on
-    /// gpu0.
+    /// gpu0. Beside `[nevpt2]`, the NEVPT2 cubic's
+    /// (`nevpt2::cubic::sum`'s `compute`).
     ///
     /// # Errors
     /// The analysis's failures, its eigensolve's `Numerical`; an
-    /// enqueue's or the read's; the wrapper names the step.
+    /// enqueue's or the read's; `InvalidConfig` with a plan without the
+    /// method's steps; the wrapper names the step.
     fn compute(
         out: &mut CubicOutput,
         view: &View<'_, MainBus, Self>,
@@ -97,14 +113,17 @@ impl Step<MainBus> for Cubic<Casscf> {
         _: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
+        if view.shared().config.written::<Nevpt2Step>() {
+            return nevpt2_sum::compute(out, view, held, scratch);
+        }
         {
             let _sum = scope!("sum and symmetrize");
             sum(out, view)?;
         }
         let _modes = scope!(info, "normal modes");
         let hessian = view.read(Hessian::<Casscf>(PhantomData));
-        out.residuals = Some(residuals(view, hessian.total()));
-        let response = view.read(CasscfCubicResponseStep);
+        out.residuals = Some(residuals(view, hessian.total())?);
+        let response = cubic_response(view)?;
         out.averaged = (!response.zx_products().is_empty()).then(|| {
             (
                 response.zx_products().iter().sum(),
@@ -152,7 +171,7 @@ impl Step<MainBus> for Cubic<Casscf> {
 /// β's refusal ([`DynamicWeights::new`]).
 fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Casscf>>) -> Status {
     let k3 = view.read(DfCubic::<Casscf>(PhantomData));
-    let response = view.read(CasscfCubicResponseStep);
+    let response = cubic_response(view)?;
     let groups = [k3.k3(), response.e2(), response.e1(), response.e0()];
     let x = 3 * view.shared().dims.n_atom;
     for (i, v) in out.total.iter_mut().enumerate() {
@@ -188,24 +207,37 @@ fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Casscf>>) -> Status
 
 /// "The residuals"' worked `‖A⁻¹‖` (`docs/casscf_cubic.md`): the chain
 /// solves no system that would bound it.
-const A_INVERSE_NORM: f64 = 20.0;
+pub(crate) const A_INVERSE_NORM: f64 = 20.0;
 
 /// The largest unreduced residual τ of the solves the cubic is first order
 /// in, the CP columns' and at a state average's root z^x's too, and "The
 /// residuals"' estimate `S = 3 (τ + ‖g‖) ‖A⁻¹‖ (2 + ‖z‖) max|H|` at it,
 /// ‖g‖ the CASSCF's, z = 0 state-specific and max|H| `hessian`'s largest
 /// element.
-fn residuals(view: &View<'_, MainBus, Cubic<Casscf>>, hessian: &[f64]) -> [f64; 2] {
+fn residuals(view: &View<'_, MainBus, Cubic<Casscf>>, hessian: &[f64]) -> Result<[f64; 2]> {
     let largest = |a: &[f64]| a.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
-    let response = view.read(CasscfCubicResponseStep);
+    let response = cubic_response(view)?;
     let cp = largest(view.read(CasscfHessianResponseStep).residuals());
     let tau = cp.max(largest(response.zx_residuals()));
     let g = view.read(CasscfStep).gradient_norm();
     let z = response.z_norm();
-    [
+    Ok([
         tau,
         3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + z) * largest(hessian),
-    ]
+    ])
+}
+
+/// `casscf_cubic_response`, which `[cubic]` beside `[casscf]` alone
+/// requests.
+///
+/// # Errors
+/// `InvalidConfig` with a plan without it.
+fn cubic_response<'v>(
+    view: &'v View<'_, MainBus, Cubic<Casscf>>,
+) -> Result<Read<'v, CasscfCubicResponseOutput>> {
+    view.read_optional(CasscfCubicResponseStep).ok_or_else(|| {
+        Error::config("the cubic step beside [casscf]: the plan holds no casscf_cubic_response")
+    })
 }
 
 /// `[cubic]` beside `[casscf]`, at `at`, `[cubic]`'s line
@@ -254,12 +286,19 @@ impl Entry for Cubic<Casscf> {
     const KIND: StepKind = StepKind::Property;
     const METHOD: Option<&'static str> = Some(Casscf::ENERGY);
 
-    /// At dynamic weights `casscf_cubic_roots`, each root's D_xyz E_s and
-    /// scalars for eq. dw's sum.
+    /// `casscf_cubic_response` and at dynamic weights
+    /// `casscf_cubic_roots`, each root's D_xyz E_s and scalars for eq.
+    /// dw's sum; beside `[nevpt2]` the NEVPT2 cubic's steps
+    /// (`nevpt2::cubic::sum`'s `cubic_steps`).
     fn requests(shared: &Shared) -> Vec<&'static str> {
+        if shared.config.written::<Nevpt2Step>() {
+            return nevpt2_sum::cubic_steps(shared);
+        }
         let casscf = shared.options::<CasscfStep>();
         let dynamic = casscf.nroots > 1 && casscf.dynamic_weights_beta.is_some();
-        Vec::from_iter(dynamic.then_some(<CasscfCubicRootsStep as Step<MainBus>>::NAME))
+        let mut steps = Vec::from([<CasscfCubicResponseStep as Step<MainBus>>::NAME]);
+        steps.extend(dynamic.then_some(<CasscfCubicRootsStep as Step<MainBus>>::NAME));
+        steps
     }
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<CubicOutput>> {

@@ -6,9 +6,9 @@ use fb_core::error_handling::Status;
 use fb_scf::cubic::reduced_constant;
 use serde_json::{Value, json};
 
-use super::{Cubic, CubicOutput, GROUPS, RECORD, Record};
-use crate::bus::Shared;
-use crate::files;
+use super::{Cubic, CubicOutput, RECORD, Record};
+use crate::bus::{Config, Shared};
+use crate::files::{self, File, HostArray};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
 
@@ -36,6 +36,36 @@ pub(super) fn group_mut<const G: usize>(out: &mut CubicOutput) -> &mut [f64] {
         .map_or(&mut [], |g| &mut g[G * x3..][..x3])
 }
 
+/// The groups' files under `[cubic] terms`, `cubic_<group>.npy`, `x³`
+/// each: the four groups', or beside `[nevpt2]` its terms'.
+pub(super) fn group_files(config: &Config, x: usize) -> Vec<File<CubicOutput>> {
+    let arrays: [HostArray<CubicOutput>; 10] = [
+        (group::<0>, group_mut::<0>),
+        (group::<1>, group_mut::<1>),
+        (group::<2>, group_mut::<2>),
+        (group::<3>, group_mut::<3>),
+        (group::<4>, group_mut::<4>),
+        (group::<5>, group_mut::<5>),
+        (group::<6>, group_mut::<6>),
+        (group::<7>, group_mut::<7>),
+        (group::<8>, group_mut::<8>),
+        (group::<9>, group_mut::<9>),
+    ];
+    let names: &[&'static str] = match config.written::<crate::steps::nevpt2::Nevpt2Step>() {
+        true => &crate::steps::nevpt2::cubic::sum::FILES,
+        false => &[
+            "cubic_e3.npy",
+            "cubic_e2.npy",
+            "cubic_e1.npy",
+            "cubic_e0.npy",
+        ],
+    };
+    let shape = Vec::from([x, x, x]);
+    (names.iter().zip(arrays))
+        .map(|(name, g)| File::host(name, shape.clone(), true, g))
+        .collect()
+}
+
 /// `cubic.json` from `out` (`docs/step_files.md`, "Files"): `asymmetry`,
 /// `sum_rule`, `max_abs`, `normal_modes` (`frequencies` in cm⁻¹, `modes`,
 /// L as `3 n_atom` rows of a value a mode in Da^(−1/2), `phi` and
@@ -44,7 +74,8 @@ pub(super) fn group_mut<const G: usize>(out: &mut CubicOutput) -> &mut [f64] {
 /// E1 of the SCF's `df_cubic`'s Coulomb and exchange parts' too; beside
 /// `[casscf]`, `root`, at a state average `weights`, and computed,
 /// `response_residual` and `residual_estimate`, at a state average's root
-/// `response_products` and beside an eliminated pair `phi` and `chi`.
+/// `response_products` and beside an eliminated pair `phi` and `chi`;
+/// beside `[nevpt2]` its keys (`nevpt2::cubic::sum`'s).
 pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
     let x = 3 * shared.dims.n_atom;
     let m = out.n_modes;
@@ -81,8 +112,7 @@ pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
     });
     if let Some(groups) = out.groups.as_ref() {
         let mut terms = serde_json::Map::new();
-        for (g, (name, group)) in GROUPS
-            .iter()
+        for (g, (name, group)) in (out.names.iter())
             .zip(groups.chunks_exact(x * x * x))
             .enumerate()
         {
@@ -114,6 +144,9 @@ pub(super) fn build(out: &CubicOutput, shared: &Shared) -> Value {
         if let Some((phi, chi)) = block {
             (record["phi"], record["chi"]) = (json!(phi), json!(chi));
         }
+    }
+    for (key, value) in out.nevpt2.iter().flatten() {
+        record[key] = value.clone();
     }
     record
 }

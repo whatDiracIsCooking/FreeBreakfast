@@ -327,12 +327,13 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
         }
         return Ok((out, Vec::new()));
     };
-    // NEVPT2's gradient, Hessian and QD coupling plan no `nevpt2` energy step: its response's
-    // forward pass is the energy (`docs/nevpt2_gradient.md`, "Steps"), and
+    // NEVPT2's gradient, Hessian, cubic and QD coupling plan no `nevpt2` energy step: its
+    // response's forward pass is the energy (`docs/nevpt2_gradient.md`, "Steps"), and
     // `[nevpt2]` is held, the response's options.
     let nevpt2_gradient = method.name == Nevpt2Step::NAME
         && (config.tables.at(<Gradient<Scf> as Entry>::TABLE).is_some()
             || config.tables.at(<Hessian<Scf> as Entry>::TABLE).is_some()
+            || config.tables.at(<Cubic<Scf> as Entry>::TABLE).is_some()
             || steps::nevpt2::response::coupling_states(config).is_some());
     let mut out = Vec::new();
     let mut held = Vec::new();
@@ -352,9 +353,8 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
     );
     // The flat property tables by the run's method: the property's row of
     // that method (`docs/derivatives.md`, "One registry row an
-    // instantiation"), else of the method it is `over` but for the cubic,
-    // which NEVPT2's Hessian does not take (`docs/casscf_cubic.md`, "Out of
-    // scope"); `None` for a property the method does not implement, refused
+    // instantiation"), else of the method it is `over`; `None` for a
+    // property the method does not implement, refused
     // naming the methods that do, read from the same (`docs/derivatives.md`,
     // "The refusal").
     let target = |table: &str, method: &str| {
@@ -363,8 +363,7 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
                 r.kind == StepKind::Property && r.table == table && r.method == Some(method)
             })
         };
-        let over = registry::over(method).filter(|_| table != <Cubic<Scf> as Entry>::TABLE);
-        of(method).or_else(|| over.and_then(of))
+        of(method).or_else(|| registry::over(method).and_then(of))
     };
     let properties = [
         (<Multipoles<Scf> as Entry>::TABLE, "multipoles"),

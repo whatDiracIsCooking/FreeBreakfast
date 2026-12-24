@@ -245,9 +245,9 @@ fn what_the_casscf_cubic_does_not_take_is_refused_in_the_one_shape() {
     let error = refused("", &format!("{rasscf}[cubic]\n"));
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
     assert!(
-        error
-            .message
-            .ends_with("[cubic]: rasscf has no third derivative (implemented by: scf, casscf)"),
+        error.message.ends_with(
+            "[cubic]: rasscf has no third derivative (implemented by: scf, casscf, nevpt2)"
+        ),
         "{error}"
     );
 }

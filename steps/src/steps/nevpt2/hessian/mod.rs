@@ -65,7 +65,7 @@ pub mod skeleton;
 pub mod sum;
 
 mod body;
-mod coordinates;
+pub(super) mod coordinates;
 mod degenerate;
 mod dynamic;
 mod e_rho;

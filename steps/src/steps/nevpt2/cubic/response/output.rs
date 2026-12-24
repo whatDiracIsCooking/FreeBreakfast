@@ -49,6 +49,9 @@ pub(super) struct Report {
     /// The cubic product's raw asymmetry, max |T_ABC − T_BAC| over max
     /// |T|.
     pub(super) asymmetry: f64,
+    /// ‖(Z, z)‖, `nevpt2_response`'s multipliers' norm.
+    #[serde(default)]
+    pub(super) z_norm: f64,
 }
 
 impl Nevpt2CubicResponseOutput {
@@ -97,5 +100,11 @@ impl Nevpt2CubicResponseOutput {
     #[must_use]
     pub fn asymmetry(&self) -> f64 {
         self.report.asymmetry
+    }
+
+    /// ‖(Z, z)‖, the gradient's multipliers' norm the parts took.
+    #[must_use]
+    pub fn z_norm(&self) -> f64 {
+        self.report.z_norm
     }
 }

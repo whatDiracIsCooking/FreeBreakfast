@@ -595,7 +595,7 @@ plan's other steps past the CASSCF, as the Hessian's. Each body is
 |---|---|---|
 | `[cubic]` beside `[nevpt2]` | | The SC- or PC-NEVPT2 cubic (`contraction`) of a one-root `[casscf]`, or with `quasi_degenerate` of QD state `[cubic] root`, at fixed or dynamic weights: `load` and `write` its files, `cubic.npy` and `cubic.json`, written by default ([`step_files.md`](step_files.md), "Files") |
 | `[cubic] root` | 0 | Without `quasi_degenerate`, 0 alone; with it the QD state, H_eff's eigenvalues ascending; past the last, or other than a `[hessian] root` or `[gradient] root` beside it, `InvalidConfig` at its line |
-| `[cubic] terms` | `false` | Write each part of "One root, assembled" beside the sum, `cubic_<term>.npy`, and their norms in `cubic.json`'s `terms`: `e3`, `skeleton`, `cas`, `z_terms`, `skeleton_second`, `product`, `rotation`, `koo_rows`, `multiplier_z`, `multiplier_zc`, and `zeta`, `dynamic_third` and `term_eigen` where they apply |
+| `[cubic] terms` | `false` | Write each part of "One root, assembled" beside the sum, `cubic_<term>.npy`, and their norms in `cubic.json`'s `terms`: `e3`, `skeleton`, `cas`, `z_terms`, `skeleton_second`, `rotation`, `product`, `koo_rows`, `multiplier_z`, `multiplier_zc`, and `zeta`, `dynamic_third` and `term_eigen` where they apply |
 | `[nevpt2_cubic_skeleton]`, `[nevpt2_cubic_response]` | | Each step's table, `load` and `write` alone, its files off by default |
 | `[hessian] pc_floor` | 1e-10 | PC's floor for every part of the cubic too, one floor a run; `[cubic]` has no floor of its own |
 | `[casscf] response_tolerance` | 1e-10 | Every CP column's and multiplier response's; the cubic's steps request it at 1e-10 or under ("The residuals") |
