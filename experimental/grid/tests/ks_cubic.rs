@@ -1,13 +1,11 @@
-//! `fb_grid::ks_cubic` in the tree's cc-pVDZ, `lda,vwn`, on
+//! `fb_grid::ks_cubic` in the tree's cc-pVDZ, `lda,vwn` and `pbe,pbe`, on
 //! `tests/response.rs`'s seeded random molecules at a seeded random `D = C
 //! Cᵀ`, level 1: check (a), the contraction with two seeded directions
 //! against the five-point central difference of `ks_hessian::hessian_times`,
 //! the grid and the AOs rebuilt at every displaced geometry and D's elements
-//! unchanged; its total symmetry; a GGA refused by name; and the same bits
-//! on one thread.
+//! unchanged; its total symmetry; and the same bits on one thread.
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::ErrorKind;
 use fb_grid::ao::Ao;
 use fb_grid::becke::Scheme;
 use fb_grid::ks_cubic::cubic_times;
@@ -33,6 +31,7 @@ use hessian_rounding::hessian_rounding;
 const LEVEL: usize = 1;
 
 const LDA: Functional = Functional::SlaterVwn5;
+const PBE: Functional = Functional::Pbe;
 
 /// The difference's step (bohr, along a unit direction).
 const H: f64 = 2e-3;
@@ -150,18 +149,11 @@ systems! {
     lda_matches_central_difference_52901: LDA, Scheme::Ssf, 52901, 3;
     lda_matches_central_difference_52902: LDA, Scheme::Ssf, 52902, 4;
     lda_matches_central_difference_52903: LDA, Scheme::Ssf, 52903, 4;
+    pbe_matches_central_difference_52900: PBE, Scheme::Ssf, 52900, 3;
+    pbe_matches_central_difference_52901: PBE, Scheme::Ssf, 52901, 3;
+    pbe_matches_central_difference_52902: PBE, Scheme::Ssf, 52902, 4;
+    pbe_matches_central_difference_52903: PBE, Scheme::Ssf, 52903, 4;
     lda_under_the_original_scheme: LDA, Scheme::OriginalBecke, 52900, 3;
-}
-
-#[test]
-fn a_gga_is_refused_by_name() {
-    let case = case(52900, 3);
-    let grid = MolecularGrid::new(&case.z, &case.nuclei, 0, Scheme::Ssf).expect("the grid");
-    let zero = [0.0; 9];
-    let error = cubic_times(&grid, &case.basis, &case.dm, Functional::Pbe, &zero, &zero)
-        .expect_err("a GGA");
-    assert_eq!(error.kind, ErrorKind::Unsupported);
-    assert!(error.to_string().contains("Pbe"), "{error}");
 }
 
 /// One thread and the caller's pool give the same bits: the chunks are added
@@ -172,11 +164,14 @@ fn the_result_does_not_depend_on_the_thread_count() {
     let grid = MolecularGrid::new(&case.z, &case.nuclei, LEVEL, Scheme::Ssf).expect("the grid");
     let mut rng = XorShiftRng::seed_from_u64(65431);
     let [a, b] = [0; 2].map(|_| direction(&mut rng, 9));
-    let run = || cubic_times(&grid, &case.basis, &case.dm, LDA, &a, &b).expect("C(a, b)");
-    let single = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .expect("a pool")
-        .install(run);
-    assert_eq!(run(), single);
+    for functional in [LDA, PBE] {
+        let run =
+            || cubic_times(&grid, &case.basis, &case.dm, functional, &a, &b).expect("C(a, b)");
+        let single = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("a pool")
+            .install(run);
+        assert_eq!(run(), single, "{functional:?}");
+    }
 }

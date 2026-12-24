@@ -1,17 +1,20 @@
-//! The third nuclear derivative of an LDA's exchange-correlation energy at a
-//! fixed, closed-shell AO density matrix D, contracted with two nuclear
-//! displacements `a` and `b`, every grid-response term included: the
-//! derivative of [`ks_hessian::hessian_times`](crate::ks_hessian::hessian_times)
+//! The third nuclear derivative of an LDA's or a GGA's exchange-correlation
+//! energy (of a hybrid, its semilocal part) at a fixed, closed-shell AO
+//! density matrix D, contracted with two nuclear displacements `a` and `b`,
+//! every grid-response term included: the derivative of
+//! [`ks_hessian::hessian_times`](crate::ks_hessian::hessian_times)
 //! along `a`, D's elements held fixed.
 //!
 //! **The notation** is [`crate::ks_hessian`]'s: AO μ rides on its atom
 //! `a(μ)`, point g on its parent P with the weight `w = v W_P`, an AO's value
 //! at a point moves along `b` by `b_μ = b_P − b_a(μ)`, `x[b]` is x's
 //! derivative along `b`, and `J_μ x` the 3N-vector with `+x` at the point's
-//! parent and `−x` at `a(μ)`. The gradient at a point is
+//! parent and `−x` at `a(μ)`. With `u = 2 vsigma ∇ρ` and `y_ν = u · ∇φ_ν`
+//! (both 0 for an LDA) the gradient is
 //!
 //! ```text
-//! dE = Σ_g v e dW + w Σ_μ J_μ 2 t_μ,      t_μ = vrho ∇φ_μ (φD)_μ.
+//! dE = Σ_g v e dW + w Σ_μ J_μ 2 t_μ,
+//! t_μ = ∇φ_μ [ vrho (φD)_μ + (yD)_μ ] + (φD)_μ ∇∇φ_μ u.
 //! ```
 //!
 //! **Jets.** Each factor is carried as its value and its derivatives along
@@ -27,35 +30,36 @@
 //!
 //! ```text
 //! φ_μ:     φ_μ[a] = ∇φ_μ · a_μ,   φ_μ[b] = ∇φ_μ · b_μ,   φ_μ[a,b] = a_μ ∇∇φ_μ b_μ,
-//! ∇φ_μ:    the same of each component, one derivative up,
-//! φD:      (φD)[·] = φ[·] D,
-//! ρ:       Σ_μ φ_μ (φD)_μ, in jets,
-//! e(ρ):    e[a] = vrho ρ[a],   e[a,b] = v2rho2 ρ[a] ρ[b] + vrho ρ[a,b],
-//! vrho(ρ): the same through v2rho2 and v3rho3,
+//! ∇φ_μ:    the same of each component, one derivative up; ∇∇φ_μ two up,
+//! φD, yD:  (φD)[·] = φ[·] D,   (yD)[·] = y[·] D,
+//! ρ, ∇ρ:   Σ_μ φ_μ (φD)_μ and 2 Σ_μ ∇φ_μ (φD)_μ, in jets,
+//! σ:       ∇ρ · ∇ρ, in jets,
+//! e(ρ, σ): e[a] = vrho ρ[a] + vsigma σ[a],
+//!          e[a,b] = v2rho2 ρ[a] ρ[b] + v2rhosigma (ρ[a] σ[b] + σ[a] ρ[b])
+//!                 + v2sigma2 σ[a] σ[b] + vrho ρ[a,b] + vsigma σ[a,b],
+//! vrho, vsigma: the same, through the second and third partials,
 //! v W:     W[a] = dW · a,   W[b] = dW · b,   W[a,b] = dW[b] · a,
 //! v dW:    dW[a], dW[b] and dW[a,b],
 //! ```
 //!
 //! dW's three [`crate::becke_d2`]'s and [`crate::becke_d3`]'s over the
 //! point's neighbour list, the only nuclei they are not exactly zero at. The
-//! AOs' derivatives run through the third. No factor is formed for a
+//! AOs' derivatives run through the third, a GGA's through the fourth. No factor is formed for a
 //! coordinate of the free index: `J_μ` places each AO's three numbers.
 //!
 //! **Chunk by chunk.** Each atom's points in chunks of
 //! [`CHUNK`](crate::ks_density::CHUNK), so that a chunk has one parent and
 //! `a_μ` and `b_μ` are one vector an AO. A chunk's cost is its AOs, four
 //! products with D (an AO that moves along neither left out of the moved
-//! ones) and the weights' derivatives. Chunks run on the caller's rayon pool
+//! ones), a GGA's four more, and the weights' derivatives. Chunks run on the caller's rayon pool
 //! a fixed group at a time and are added in point order, so the result does
 //! not depend on the thread count. No threshold: every AO at every point, as
 //! [`crate::ks`].
-//!
-//! **A GGA** is refused by name: its σ terms are not written yet.
 
 use std::ops::Range;
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
 use crate::ao::{Ao, PAIRS, QUADRUPLES, TRIPLES, components};
@@ -68,7 +72,7 @@ use crate::ks_hessian::times_density;
 use crate::molecule::MolecularGrid;
 use crate::neighbours::Neighbours;
 use crate::response::listed_dot;
-use crate::xc::Functional;
+use crate::xc::{Functional, Xc, Xc2, Xc3};
 
 /// The chunks [`cubic_times`] runs in parallel before adding their sums, so
 /// that it holds at most this many partial contractions.
@@ -84,12 +88,13 @@ const GROUP: usize = 64;
 ///
 /// # Errors
 ///
-/// `Unsupported` for a GGA; [`Neighbours::new`]'s.
+/// [`Neighbours::new`]'s.
 ///
 /// # Panics
 ///
 /// If `basis` is not placed on as many atoms as `grid`, `dm` is not `nao ×
-/// nao`, or `a` or `b` is not one value per nuclear coordinate.
+/// nao`, or `a` or `b` is not one value per nuclear coordinate; and as
+/// [`Functional::eval3`].
 pub fn cubic_times(
     grid: &MolecularGrid,
     basis: &BasisSet,
@@ -98,21 +103,19 @@ pub fn cubic_times(
     a: &[f64],
     b: &[f64],
 ) -> Result<Vec<f64>> {
-    if order(functional) > 0 {
-        return Err(Error::unsupported(format!(
-            "fb_grid::ks_cubic: {functional:?} is a GGA; an LDA's cubic alone is written"
-        )));
-    }
-    let n3 = 3 * grid.nuclei.len();
-    assert_eq!(a.len(), n3, "a is one value per nuclear coordinate");
-    assert_eq!(b.len(), n3, "b is one value per nuclear coordinate");
-    let walk = Walk::new(grid, basis, dm, functional, a, b, 1);
+    let gga = order(functional) > 0;
+    contraction(&Walk::new(grid, basis, dm, functional, gga, 1, a, b))
+}
+
+/// The `ε_a ε_b` part of `walk`'s gradient, summed over the grid.
+fn contraction(walk: &Walk<'_>) -> Result<Vec<f64>> {
+    let n3 = 3 * walk.grid.nuclei.len();
     let mut sum = vec![0.0; n3];
     walk.each_chunk(
         GROUP,
         |chunk| {
             let mut out = vec![0.0; n3];
-            chunk.add_gradient(&mut out);
+            chunk.add_gradient(&mut out)?;
             Ok(out)
         },
         |part| sum.iter_mut().zip(part).for_each(|(s, p)| *s += p),
@@ -138,14 +141,42 @@ fn product(x: Jet, y: Jet) -> Jet {
     ]
 }
 
-/// `f(ρ)`'s jet from f, f' and f'' at ρ.
-fn compose([f, f1, f2]: [f64; 3], rho: Jet) -> Jet {
+/// `f(ρ, σ)`'s jet from f, its partials by ρ and by σ, and the second by ρρ,
+/// ρσ and σσ.
+fn compose(f: f64, [r, s]: [f64; 2], [rr, rs, ss]: [f64; 3], rho: Jet, sigma: Jet) -> Jet {
+    let along = |i: usize| r * rho[i] + s * sigma[i];
+    let both = rr * rho[1] * rho[2]
+        + rs * (rho[1] * sigma[2] + sigma[1] * rho[2])
+        + ss * sigma[1] * sigma[2];
+    [f, along(1), along(2), both + along(3)]
+}
+
+/// The jets of e, vrho and vsigma at ρ's and σ's.
+fn functional_jets((x, x2, x3): (Xc, Xc2, Xc3), rho: Jet, sigma: Jet) -> [Jet; 3] {
+    let second = [x2.v2rho2, x2.v2rhosigma, x2.v2sigma2];
     [
-        f,
-        f1 * rho[1],
-        f1 * rho[2],
-        f2 * rho[1] * rho[2] + f1 * rho[3],
+        compose(x.e, [x.vrho, x.vsigma], second, rho, sigma),
+        compose(
+            x.vrho,
+            [x2.v2rho2, x2.v2rhosigma],
+            [x3.v3rho3, x3.v3rho2sigma, x3.v3rhosigma2],
+            rho,
+            sigma,
+        ),
+        compose(
+            x.vsigma,
+            [x2.v2rhosigma, x2.v2sigma2],
+            [x3.v3rho2sigma, x3.v3rhosigma2, x3.v3sigma3],
+            rho,
+            sigma,
+        ),
     ]
+}
+
+/// `Σ_j x_j y_j`.
+fn product3(x: [Jet; 3], y: [Jet; 3]) -> Jet {
+    let [x, y, z] = [0, 1, 2].map(|j| product(x[j], y[j]));
+    [0, 1, 2, 3].map(|i| x[i] + y[i] + z[i])
 }
 
 /// A value of each AO at each of a chunk's points, components as
@@ -161,6 +192,8 @@ pub(crate) struct Walk<'a> {
     atom_of: Vec<usize>,
     dm: &'a [f64],
     functional: Functional,
+    /// Whether the σ terms are taken.
+    gga: bool,
     a: &'a [f64],
     b: &'a [f64],
     /// The AOs' derivative order whose jets a chunk holds.
@@ -170,22 +203,27 @@ pub(crate) struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    /// The walk at `dm` along `a` and `b`, the AOs' jets held through
-    /// derivative order `through`.
+    /// The walk at `dm` along `a` and `b`, `gga` whether `functional` has σ
+    /// terms, the AOs' jets held through the density's derivative order and
+    /// `past` it: 1 for the gradient's formula, 0 for the matrix's.
     ///
     /// # Panics
     ///
-    /// If `basis` is not placed on as many atoms as `grid`, or `dm` is not
-    /// `nao × nao`.
+    /// As [`cubic_times`].
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         grid: &'a MolecularGrid,
         basis: &'a BasisSet,
         dm: &'a [f64],
         functional: Functional,
+        gga: bool,
+        past: usize,
         a: &'a [f64],
         b: &'a [f64],
-        through: usize,
     ) -> Self {
+        let n3 = 3 * grid.nuclei.len();
+        assert_eq!(a.len(), n3, "a is one value per nuclear coordinate");
+        assert_eq!(b.len(), n3, "b is one value per nuclear coordinate");
         assert_eq!(
             basis.natoms() as usize,
             grid.nuclei.len(),
@@ -202,9 +240,10 @@ impl<'a> Walk<'a> {
             ao,
             dm,
             functional,
+            gga,
             a,
             b,
-            through,
+            through: past + usize::from(gga),
             raised: raised(),
         }
     }
@@ -269,11 +308,15 @@ fn raised() -> Vec<[usize; 3]> {
         .collect()
 }
 
-/// A chunk's partition weights: their lists, and `dW`, `dW[a]`, `dW[b]` and
-/// `dW[a,b]` over them.
-struct Weights {
+/// A chunk's partition weights: its points' lists, and `dW` and `dW[b]` over
+/// them.
+struct Weights<'w> {
+    walk: &'w Walk<'w>,
+    points: &'w [Riding],
+    volumes: &'w [f64],
     lists: Neighbours,
-    rows: [Vec<f64>; 4],
+    d1: Vec<f64>,
+    d2b: Vec<f64>,
 }
 
 /// One chunk's jets at its points, all of them on one parent.
@@ -281,8 +324,7 @@ pub(crate) struct Chunk<'w> {
     walk: &'w Walk<'w>,
     parent: usize,
     n: usize,
-    volumes: &'w [f64],
-    weights: Weights,
+    weights: Weights<'w>,
     /// The AOs through [`Walk::through`].
     ao: Blocks,
     phi_d: Blocks,
@@ -290,6 +332,8 @@ pub(crate) struct Chunk<'w> {
     e: Vec<Jet>,
     /// `w vrho` at each point.
     wv: Vec<Jet>,
+    /// `w u` at each point; empty for an LDA.
+    wu: Vec<[Jet; 3]>,
 }
 
 impl<'w> Chunk<'w> {
@@ -303,43 +347,76 @@ impl<'w> Chunk<'w> {
         let (n, nao) = (range.len(), walk.ao.nao());
         let (ao, moves) = moved(walk, parent, &walk.grid.points[range.clone()], values);
         let phi_d = walk.times_density(&ao, &moves, n);
-        let mut rho = vec![[0.0; 4]; n];
-        for mu in 0..nao {
-            let (phi, phi_d) = (columns(&ao, n, mu), columns(&phi_d, n, mu));
-            for (p, rho) in rho.iter_mut().enumerate() {
-                let term = product(at(phi, p), at(phi_d, p));
-                rho.iter_mut().zip(term).for_each(|(s, t)| *s += t);
+        // Σ_μ (component c of φ_μ) (φD)_μ.
+        let contract = |c: usize| -> Vec<Jet> {
+            let mut sum = vec![[0.0; 4]; n];
+            for mu in 0..nao {
+                let (x, y) = (columns(&ao, n, mu + nao * c), columns(&phi_d, n, mu));
+                for (p, sum) in sum.iter_mut().enumerate() {
+                    let term = product(at(x, p), at(y, p));
+                    sum.iter_mut().zip(term).for_each(|(s, t)| *s += t);
+                }
+            }
+            sum
+        };
+        let rho = contract(0);
+        let grad = walk.gga.then(|| {
+            let [x, y, z] = [1, 2, 3].map(contract);
+            (0..n)
+                .map(|p| [x[p], y[p], z[p]].map(|x| x.map(|x| 2.0 * x)))
+                .collect::<Vec<[Jet; 3]>>()
+        });
+
+        let weights = Weights::new(walk, range.clone())?;
+        let w = weights.along(&walk.grid.weights[range]);
+        let (mut e, mut wv, mut wu) = (Vec::new(), Vec::new(), Vec::new());
+        for (p, (&rho, w)) in rho.iter().zip(w).enumerate() {
+            let grad = grad.as_ref().map(|grad| grad[p]);
+            let sigma = grad.map_or([0.0; 4], |g| product3(g, g));
+            let at = walk.functional.eval3(rho[0], sigma[0]);
+            let [value, vrho, vsigma] = functional_jets(at, rho, sigma);
+            e.push(value);
+            wv.push(product(w, vrho));
+            if let Some(grad) = grad {
+                let c = product(w, vsigma).map(|x| 2.0 * x);
+                wu.push(grad.map(|g| product(c, g)));
             }
         }
-
-        let volumes = &walk.volumes[range.clone()];
-        let points = &walk.riding[range.clone()];
-        let weights = Weights::new(walk, points)?;
-        let w = weights.scalars(walk, &walk.grid.weights[range], volumes);
-        let (e, wv) = (rho.iter().zip(w))
-            .map(|(&rho, w)| {
-                let (x, x2, x3) = walk.functional.eval3(rho[0], 0.0);
-                let vrho = compose([x.vrho, x2.v2rho2, x3.v3rho3], rho);
-                (compose([x.e, x.vrho, x2.v2rho2], rho), product(w, vrho))
-            })
-            .unzip();
         Ok(Self {
             walk,
             parent,
             n,
-            volumes,
             weights,
             ao,
             phi_d,
             e,
             wv,
+            wu,
         })
     }
 
-    /// The `ε_a ε_b` part of the chunk's gradient into `out` (module doc);
-    /// the AOs' jets through the first derivatives.
-    pub(crate) fn add_gradient(&self, out: &mut [f64]) {
+    /// `w yD`, a GGA's.
+    fn slope_density(&self) -> Blocks {
         let (n, nao) = (self.n, self.walk.ao.nao());
+        let mut y: Blocks = [0; 4].map(|_| vec![0.0; n * nao]);
+        for nu in 0..nao {
+            let d = [1, 2, 3].map(|k| columns(&self.ao, n, nu + nao * k));
+            for (p, &u) in self.wu.iter().enumerate() {
+                let term = product3(u, d.map(|d| at(d, p)));
+                for (y, t) in y.iter_mut().zip(term) {
+                    y[p + n * nu] = t;
+                }
+            }
+        }
+        let all = [0; 4].map(|_| vec![true; nao]);
+        self.walk.times_density(&y, &all, n)
+    }
+
+    /// The `ε_a ε_b` part of the chunk's gradient into `out` (module doc),
+    /// its AOs held one order past the density's.
+    pub(crate) fn add_gradient(&self, out: &mut [f64]) -> Result<()> {
+        let (n, nao) = (self.n, self.walk.ao.nao());
+        let y_d = self.walk.gga.then(|| self.slope_density());
         for (mu, &c) in self.walk.atom_of.iter().enumerate() {
             let phi_d = columns(&self.phi_d, n, mu);
             let d = [1, 2, 3].map(|k| columns(&self.ao, n, mu + nao * k));
@@ -350,60 +427,84 @@ impl<'w> Chunk<'w> {
                     *t += product_ab(at(d, p), c);
                 }
             }
+            if let Some(y_d) = &y_d {
+                let y_d = columns(y_d, n, mu);
+                // ∂_k∂_jφ_μ, [k][j].
+                let h = [1, 2, 3]
+                    .map(|k| self.walk.raised[k].map(|kj| columns(&self.ao, n, mu + nao * kj)));
+                for (p, &u) in self.wu.iter().enumerate() {
+                    let (phi_d, y_d) = (at(phi_d, p), at(y_d, p));
+                    for (t, (d, h)) in t.iter_mut().zip(d.iter().zip(h)) {
+                        *t += product_ab(at(*d, p), y_d)
+                            + product_ab(phi_d, product3(u, h.map(|h| at(h, p))));
+                    }
+                }
+            }
             for (k, t) in t.into_iter().enumerate() {
                 out[3 * self.parent + k] += 2.0 * t;
                 out[3 * c + k] -= 2.0 * t;
             }
         }
-        self.weights.add(self.volumes, &self.e, out);
+        self.weights.add(&self.e, out)
     }
 }
 
-impl Weights {
-    fn new(walk: &Walk<'_>, points: &[Riding]) -> Result<Self> {
+impl<'w> Weights<'w> {
+    /// Of the points `range`.
+    fn new(walk: &'w Walk<'w>, range: Range<usize>) -> Result<Self> {
         let grid = walk.grid;
         let (z, nuclei, scheme) = (&grid.charges, &grid.nuclei, grid.scheme);
+        let points = &walk.riding[range.clone()];
         let lists = Neighbours::new(z, nuclei, scheme, points)?;
-        let rows = [
-            weight_d1_local(z, nuclei, scheme, points, &lists)?,
-            weight_d2_times_local(z, nuclei, scheme, points, &lists, walk.a)?,
-            weight_d2_times_local(z, nuclei, scheme, points, &lists, walk.b)?,
-            weight_d3_times_local(z, nuclei, scheme, points, &lists, walk.a, walk.b)?,
-        ];
-        Ok(Self { lists, rows })
-    }
-
-    /// Each row's values at point `p`'s listed nuclei.
-    fn at(&self, p: usize) -> [&[f64]; 4] {
-        let offsets = self.lists.offsets();
-        [0, 1, 2, 3].map(|i| &self.rows[i][3 * offsets[p]..3 * offsets[p + 1]])
+        Ok(Self {
+            walk,
+            points,
+            volumes: &walk.volumes[range],
+            d1: weight_d1_local(z, nuclei, scheme, points, &lists)?,
+            d2b: weight_d2_times_local(z, nuclei, scheme, points, &lists, walk.b)?,
+            lists,
+        })
     }
 
     /// `v W` at each point, `weights` its value.
-    fn scalars(&self, walk: &Walk<'_>, weights: &[f64], volumes: &[f64]) -> Vec<Jet> {
-        (weights.iter().zip(volumes).enumerate())
+    fn along(&self, weights: &[f64]) -> Vec<Jet> {
+        let (a, b) = (self.walk.a, self.walk.b);
+        (weights.iter().zip(self.volumes).enumerate())
             .map(|(p, (&w, &v))| {
-                let (list, [d1, _, d2b, _]) = (self.lists.list(p), self.at(p));
+                let list = self.lists.list(p);
+                let [d1, d2b] = [&self.d1, &self.d2b].map(|x| self.listed(x, p));
                 [
                     w,
-                    v * listed_dot(list, d1, walk.a),
-                    v * listed_dot(list, d1, walk.b),
-                    v * listed_dot(list, d2b, walk.a),
+                    v * listed_dot(list, d1, a),
+                    v * listed_dot(list, d1, b),
+                    v * listed_dot(list, d2b, a),
                 ]
             })
             .collect()
     }
 
     /// `Σ_p (v dW e)[a,b]` into `out`.
-    fn add(&self, volumes: &[f64], e: &[Jet], out: &mut [f64]) {
-        for (p, (&v, &e)) in volumes.iter().zip(e).enumerate() {
-            let rows = self.at(p);
-            for (l, &c) in self.lists.list(p).iter().enumerate() {
+    fn add(&self, e: &[Jet], out: &mut [f64]) -> Result<()> {
+        let (a, b, grid) = (self.walk.a, self.walk.b, self.walk.grid);
+        let (z, nuclei, scheme) = (&grid.charges, &grid.nuclei, grid.scheme);
+        let (points, lists) = (self.points, &self.lists);
+        let d2a = weight_d2_times_local(z, nuclei, scheme, points, lists, a)?;
+        let d3 = weight_d3_times_local(z, nuclei, scheme, points, lists, a, b)?;
+        for (p, (&v, &e)) in self.volumes.iter().zip(e).enumerate() {
+            let rows = [&self.d1, &d2a, &self.d2b, &d3].map(|x| self.listed(x, p));
+            for (l, &c) in lists.list(p).iter().enumerate() {
                 for (k, o) in out[3 * c..3 * c + 3].iter_mut().enumerate() {
                     *o += v * product_ab(rows.map(|row| row[3 * l + k]), e);
                 }
             }
         }
+        Ok(())
+    }
+
+    /// `x`'s values at point `p`'s listed nuclei.
+    fn listed<'x>(&self, x: &'x [f64], p: usize) -> &'x [f64] {
+        let offsets = self.lists.offsets();
+        &x[3 * offsets[p]..3 * offsets[p + 1]]
     }
 }
 
@@ -456,4 +557,69 @@ fn columns(x: &Blocks, n: usize, column: usize) -> [&[f64]; 4] {
 
 fn at(x: [&[f64]; 4], p: usize) -> Jet {
     x.map(|x| x[p])
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_basis::molecule::Molecule;
+    use fb_basis::molecule::atom::{Atom, Element};
+    use fb_core::types::Double3;
+
+    use super::*;
+    use crate::becke::Scheme;
+
+    /// The deterministic values the check runs at, in [−1, 1).
+    fn values(seed: u64, count: usize) -> Vec<f64> {
+        let mut state = seed;
+        (0..count)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                (state >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+            })
+            .collect()
+    }
+
+    /// The σ terms at `lda,vwn`, whose partials by σ are all zero, add
+    /// nothing: the contraction with them is the LDA's to 1e-13 of its
+    /// largest component, on a seeded `D = C Cᵀ` of water's shape.
+    #[test]
+    fn the_sigma_terms_vanish_with_the_partials_by_sigma() {
+        let charges = [8, 1, 1];
+        let nuclei = [[0.1, -0.2, 0.0], [1.6, 0.9, 0.1], [-1.4, 1.1, 0.3]];
+        let atoms = (charges.iter().zip(nuclei))
+            .map(|(&z, [x, y, z_])| Atom {
+                position: Double3 { x, y, z: z_ },
+                element: Element::from_z(z).expect("an element"),
+            })
+            .collect();
+        let basis = fb_io::basis::resolve_basis("cc-pVDZ")
+            .expect("cc-pVDZ is compiled in")
+            .primitive_normalized()
+            .place(&Molecule::new(atoms, 0, 1))
+            .expect("the basis places");
+        let grid =
+            MolecularGrid::new(&charges.map(u32::from), &nuclei, 0, Scheme::Ssf).expect("the grid");
+        let nao = Ao::new(&basis).nao();
+        let c = values(6557, nao * nao);
+        let mut dm = vec![0.0; nao * nao];
+        for mu in 0..nao {
+            for nu in 0..nao {
+                dm[mu + nao * nu] = (0..nao)
+                    .map(|i| c[mu + nao * i] * c[nu + nao * i] / nao as f64)
+                    .sum();
+            }
+        }
+        let (a, b) = (values(1, 9), values(2, 9));
+        let [lda, with_sigma] = [false, true].map(|gga| {
+            let functional = Functional::SlaterVwn5;
+            contraction(&Walk::new(&grid, &basis, &dm, functional, gga, 1, &a, &b))
+                .expect("C(a, b)")
+        });
+        let largest = lda.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+        for (x, y) in lda.iter().zip(&with_sigma) {
+            assert!((x - y).abs() <= 1e-13 * largest, "{x:e} and {y:e}");
+        }
+    }
 }

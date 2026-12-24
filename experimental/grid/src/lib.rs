@@ -99,9 +99,9 @@ pub mod uks_kernel;
 /// included.
 pub mod ks_hessian;
 
-/// The third nuclear derivative of an LDA's exchange-correlation energy at a
-/// fixed density matrix contracted with two directions, every grid-response
-/// term included.
+/// The third nuclear derivative of an LDA's or a GGA's exchange-correlation
+/// energy at a fixed density matrix contracted with two directions, every
+/// grid-response term included.
 pub mod ks_cubic;
 
 /// The nuclear Hessian of an LDA's or a GGA's exchange-correlation energy at
