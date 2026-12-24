@@ -126,7 +126,15 @@ pub fn groups(
         match own {
             true => {
                 k2_averaged(manager, dims, held, k2_tenants, input, &average, 0..n3, cas)?;
-                k1(manager, dims, held, (&mut *k10, sets), &operators, cas)?;
+                k1(
+                    manager,
+                    dims,
+                    held,
+                    (&mut *k10, sets),
+                    &operators,
+                    0..n3,
+                    cas,
+                )?;
                 k0(
                     manager,
                     dims,

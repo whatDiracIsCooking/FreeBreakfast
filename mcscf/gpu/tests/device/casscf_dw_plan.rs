@@ -1936,7 +1936,15 @@ fn cubic_groups(
     };
     out.seconds[0] = started.elapsed().as_secs_f64();
     let started = Instant::now();
-    k1(manager, &s.dims, held, (&mut k10, sets), &operators, e1)?;
+    k1(
+        manager,
+        &s.dims,
+        held,
+        (&mut k10, sets),
+        &operators,
+        s.coordinates.iter().copied(),
+        e1,
+    )?;
     out.seconds[1] = started.elapsed().as_secs_f64();
     let started = Instant::now();
     k0(

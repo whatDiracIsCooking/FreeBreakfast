@@ -376,6 +376,7 @@ impl Step<Run> for GroupsS {
             held,
             (&mut tenants, (&sets.0, &sets.1)),
             &input,
+            0..3 * s.n_atom(),
             &mut out.e1,
         )?;
         let middle = Instant::now();
