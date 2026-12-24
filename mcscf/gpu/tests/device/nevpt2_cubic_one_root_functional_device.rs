@@ -509,7 +509,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 /// Every coordinate's stacks at `p` and z^c,C's columns over them (the
 /// module's "The inputs", "The coordinates under SC"): ḣ, Ḃ, ċ off the
 /// root, κ the total and κ_nr; then z^c,C, `n_mo²` a coordinate.
-fn inputs(p: &Point, zcx: &[f64]) -> ([Vec<f64>; 5], Vec<f64>) {
+pub(crate) fn inputs(p: &Point, zcx: &[f64]) -> ([Vec<f64>; 5], Vec<f64>) {
     let w = &p.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let pairs = Pairs::new(m, nc, a).expect("the pairs");

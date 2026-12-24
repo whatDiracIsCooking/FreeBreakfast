@@ -351,6 +351,14 @@ global form's at the multiplier turned by J(K), as the harness's
 `third_nr` takes it. The sum is symmetrized, its asymmetry and its sum
 over the atoms on each index reported.
 
+The body, `one_root`, hands the caller's coordinate stacks to every
+part, so under SC no coordinate may populate a symmetry-empty perturber
+("Where there is no cubic"); the parts' integral indices are the
+nuclear Cartesians, so at a Cs point the total is the in-plane cubic
+once projected on every index. b^A's E_cas and Z shares are an input,
+the step's from `cubic_response::z_share`, and k = 3 (`e3`, `skeleton`)
+is the skeleton step's.
+
 ### A QD state
 
 H_eff(R) is symmetric, H_eff R_P = E_P R_P ([`nevpt2_hessian.md`](nevpt2_hessian.md),
@@ -613,6 +621,7 @@ holds"), from `fb_mcscf::nevpt2::cubic`'s layouts, beside the Hessian's
 | The first-order adjoints 𝔞^C | `n_mo² (n_aux + 1)` a coordinate | A run of coordinates at a time on gpu0, the widest within `[eri] mem_per_gpu`, as the Hessian's runs of atoms; k = 2 a run at a time |
 | A product line's second tangents (ḧ̄, Λ̈, ÿ) | B's size and the CI space's | One line at a time on gpu0, paired with every t_C by three gemms at once and dropped; the PC rows on the host as `pc_hessian_product_pool` declares them |
 | The parts' accumulators | `(3 n_atom)³` each | Host heap; k = 3's kernel accumulators on every GPU in the step's scratch (`EriManager::cubic_scratch`) |
+| The one-root body's tenants (`one_root::Spans`) | the product's chunk, Φ's adjoint and the CASSCF side's K2, K10, sigma, walk and operator spans | The step's scratch on gpu0: the skeleton's at the region's start, then past the step's own layouts N's and Φ's side, then past those the CASSCF side's, a lease carving each byte once |
 
 **The same departure as the energy's from [`memory.md`](memory.md),
 "Batched only"**: B in the MO basis and Λ are O(N³) and held whole on
@@ -639,6 +648,7 @@ record.
 | h^AB_PQ along the harness's directions | the committed second difference of E[W^PQ], twice its error bar plus 1e-7 hartree/bohr² | the difference's error and the solves | #5234, #5241 |
 | The total, each case, against the directional references | twice the reference's error bar plus S; under PC plus ε / kept of the largest element; at a PC-QD state plus the Hessian's η max_N \|R_NP\| Σ_M \|R_MP\| / kept_N | the reference's own error; the solves at first order; the kept span's repeatability | #5248, #6500, #5250, #5251, #5252, #5253, #5254, #5255, #5256, #5258 |
 | One root's CASSCF parts in one plan (`one_root::casscf`) against the assembly's probed `cas`, `koo_rows` and `multiplier_z`; its `z_terms` | 1e-10 of each part's largest element, under PC plus ε / kept of it; `z_terms` 2 N u Σ\|summands\| at the largest, N = n_ao² n_aux, the summands its k = 2, 1 and 0 groups' magnitudes and `k2_z`'s stencil's (`df_cubic::k2_z_magnitude`), under PC plus ε / kept of its largest | round-off, the same terms in another order; `z_terms`' k = 2 group is a central difference at step h whose w_k / h points cancel at about h⁻¹ times the share, reordered by the device from plan to plan (k = 1 and 0 repeat to 1e-13) | #6611, #6679 |
+| One root's total by the body in one plan (`one_root`) against the assembly's probed parts summed | the parts' bars added: 1e-10 of each part's largest element, `z_terms`' 2 N u Σ\|summands\| as in the row above, k = 3's zero (the same arrays); under PC each plus ε / kept of its largest; under SC both totals projected on every index and the bars through \|P\| | round-off, the same terms in another order, the bound of each part's own row | #6610, #6611, #6192 |
 | Without eq. qd3's eigenvalue terms; at equal weights without ζ's third share or ζ^A's term; at dynamic weights with W‴ = 0 | misses by more than ten times the bar | the term is what the case tests | #5251, #5252, #5254 |
 | At W′ = W″ = W‴ = 0 | the fixed-weight cubic at the converged weights | 1e-10 (layer), 1e-8 (step) | #5249, #5254 |
 | A chain run of each example against the body's committed total | 1e-9 of the largest element | two independently converged solves | #5248, #5250, #5251 |

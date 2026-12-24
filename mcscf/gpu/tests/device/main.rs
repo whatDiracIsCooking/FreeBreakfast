@@ -101,6 +101,7 @@ mod nevpt2_cubic_multiplier_zc_device;
 mod nevpt2_cubic_n_parts_device;
 mod nevpt2_cubic_n_share_device;
 mod nevpt2_cubic_one_root_casscf_device;
+mod nevpt2_cubic_one_root_device;
 mod nevpt2_cubic_one_root_functional_device;
 mod nevpt2_cubic_point_device;
 mod nevpt2_cubic_product_terms_device;
