@@ -10,7 +10,7 @@
 //! ```
 //!
 //! `C8 = 3 C6 q_A q_B` and `q = √(√Z ⟨r⁴⟩/⟨r²⟩ / 2)` a number per element.
-//! `s6`, `s8`, `a1` and `a2` are the functional's ([`Parameters`]). The
+//! `s6`, `s8`, `a1` and `a2` are the functional's ([`Parameters`](crate::dispersion::Parameters)). The
 //! three-body term is not here, nor any cutoff: every pair is summed.
 //!
 //! **The C6** (S. Grimme, J. Antony, S. Ehrlich and H. Krieg, J. Chem. Phys.
@@ -28,6 +28,13 @@
 //! coordination number `CN_i`, and `C6ref_ij` from the paper's table. Far
 //! from every reference all of an atom's exponentials underflow, so the
 //! nearest one's exponent is taken out of numerator and denominator alike.
+//!
+//! **The gradient** ([`d3bj_gradient`](crate::dispersion::d3bj_gradient))
+//! has two parts: each pair's own distance in `1 / (R⁶ + f⁶)` and
+//! `1 / (R⁸ + f⁸)`, and every distance in the coordination numbers, through
+//! which each pair's C6 follows all the other atoms. The second is
+//! `Σ_A ∂E/∂CN_A ∇CN_A`, `∂E/∂CN_A` summed over A's pairs first, with
+//! `∂w_i/∂CN = 8 w_i (CN_i − Σ_k w_k CN_k)`.
 //!
 //! **The numbers**, `dispersion/tables.rs`, are the `dftd3` package's
 //! (simple-dftd3), copied by `tools/grid/d3_reference.py`, H to Kr.
@@ -111,10 +118,52 @@ pub fn d3bj(charges: &[u32], nuclei: &[[f64; 3]], parameters: &Parameters) -> f6
         for b in 0..a {
             let r = distance(nuclei[a], nuclei[b]);
             energy -=
-                c6[a * n + b] * damped(element(charges[a]), element(charges[b]), r, parameters);
+                c6[a * n + b] * damped(element(charges[a]), element(charges[b]), r, parameters).0;
         }
     }
     energy
+}
+
+/// The derivative of [`d3bj`] by the nuclei, `3 A + k`, hartree/bohr, the
+/// coordination numbers' in it (module doc).
+///
+/// # Panics
+///
+/// [`coordination_numbers`]'.
+#[must_use]
+pub fn d3bj_gradient(charges: &[u32], nuclei: &[[f64; 3]], parameters: &Parameters) -> Vec<f64> {
+    let cn = coordination_numbers(charges, nuclei);
+    let n = charges.len();
+    let element: Vec<usize> = charges.iter().map(|&z| element(z)).collect();
+    let weights: Vec<_> = (0..n).map(|a| weights(element[a], cn[a])).collect();
+    let slopes: Vec<_> = (0..n).map(|a| slopes(element[a], &weights[a])).collect();
+    // dE/dR of each pair at fixed C6, and dE/dCN of each atom.
+    let mut along = vec![0.0; n * n];
+    let mut by_cn = vec![0.0; n];
+    for a in 0..n {
+        for b in 0..a {
+            let r = distance(nuclei[a], nuclei[b]);
+            let c6 = |u, v| contract((element[a], u), (element[b], v));
+            let (value, slope) = damped(element[a], element[b], r, parameters);
+            along[a * n + b] = -c6(&weights[a], &weights[b]) * slope;
+            by_cn[a] -= c6(&slopes[a], &weights[b]) * value;
+            by_cn[b] -= c6(&weights[a], &slopes[b]) * value;
+        }
+    }
+    let mut gradient = vec![0.0; 3 * n];
+    for a in 0..n {
+        for b in 0..a {
+            let r = distance(nuclei[a], nuclei[b]);
+            let (_, slope) = bonded(element[a], element[b], r);
+            let along = along[a * n + b] + (by_cn[a] + by_cn[b]) * slope;
+            for k in 0..3 {
+                let force = along * (nuclei[a][k] - nuclei[b][k]) / r;
+                gradient[3 * a + k] += force;
+                gradient[3 * b + k] -= force;
+            }
+        }
+    }
+    gradient
 }
 
 /// Each atom's coordination number `CN_A` (module doc).
@@ -130,7 +179,7 @@ pub fn coordination_numbers(charges: &[u32], nuclei: &[[f64; 3]]) -> Vec<f64> {
     for a in 0..charges.len() {
         for b in 0..a {
             let r = distance(nuclei[a], nuclei[b]);
-            let count = bonded(element(charges[a]), element(charges[b]), r);
+            let (count, _) = bonded(element(charges[a]), element(charges[b]), r);
             cn[a] += count;
             cn[b] += count;
         }
@@ -185,10 +234,12 @@ fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 /// What elements a and b at distance `r` add to each other's coordination
-/// number.
-fn bonded(a: usize, b: usize, r: f64) -> f64 {
+/// number, and its derivative by `r`.
+fn bonded(a: usize, b: usize, r: f64) -> (f64, f64) {
     let reach = COVALENT_RADII[a] + COVALENT_RADII[b];
-    1.0 / (1.0 + (-COUNTING * (reach / r - 1.0)).exp())
+    let count = 1.0 / (1.0 + (-COUNTING * (reach / r - 1.0)).exp());
+    let slope = -count * (1.0 - count) * COUNTING * reach / (r * r);
+    (count, slope)
 }
 
 /// The normalised weights of `element`'s references at `cn`.
@@ -207,6 +258,15 @@ fn weights(element: usize, cn: f64) -> Vec<f64> {
     weights
 }
 
+/// The derivatives of `element`'s weights `w` by its coordination number.
+fn slopes(element: usize, w: &[f64]) -> Vec<f64> {
+    let references = REFERENCE_CN[element];
+    let mean: f64 = w.iter().zip(references).map(|(w, cn)| w * cn).sum();
+    (w.iter().zip(references))
+        .map(|(w, cn)| 2.0 * WEIGHTING * w * (cn - mean))
+        .collect()
+}
+
 /// `Σ_ij u_i v_j C6ref_ij` of the references of elements a and b.
 fn contract((a, u): (usize, &[f64]), (b, v): (usize, &[f64])) -> f64 {
     if a < b {
@@ -218,9 +278,13 @@ fn contract((a, u): (usize, &[f64]), (b, v): (usize, &[f64])) -> f64 {
         .sum()
 }
 
-/// `−E / C6` of elements a and b at distance `r`.
-fn damped(a: usize, b: usize, r: f64, p: &Parameters) -> f64 {
+/// `−E / C6` of elements a and b at distance `r`, and its derivative by `r`.
+fn damped(a: usize, b: usize, r: f64, p: &Parameters) -> (f64, f64) {
     let c8 = 3.0 * R4_OVER_R2[a] * R4_OVER_R2[b];
     let f = p.a1 * c8.sqrt() + p.a2;
-    p.s6 / (r.powi(6) + f.powi(6)) + p.s8 * c8 / (r.powi(8) + f.powi(8))
+    let (six, eight) = (r.powi(6) + f.powi(6), r.powi(8) + f.powi(8));
+    let value = p.s6 / six + p.s8 * c8 / eight;
+    let slope =
+        -6.0 * p.s6 * r.powi(5) / (six * six) - 8.0 * p.s8 * c8 * r.powi(7) / (eight * eight);
+    (value, slope)
 }

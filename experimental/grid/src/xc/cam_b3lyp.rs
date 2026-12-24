@@ -15,7 +15,7 @@
 //! whole and `beta = −0.46` of the short range; its values are met to
 //! rounding, `tests/xc_cam_b3lyp.rs`.)
 //!
-//! **The short range** ([`attenuate`], for Becke 88 libxc's `GGA_X_ITYH`) is Iikura,
+//! **The short range** ([`attenuate`](crate::xc::cam_b3lyp::attenuate), for Becke 88 libxc's `GGA_X_ITYH`) is Iikura,
 //! Tsuneda, Yanai and Hirao's: a full-range closed-shell exchange `e(ρ, σ)`
 //! times the factor by which `erfc(ω r)/r` cuts the uniform gas's exchange,
 //! taken at the Fermi momentum of a gas that would have `e`. With

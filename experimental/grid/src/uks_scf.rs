@@ -196,6 +196,7 @@ pub fn gradient(uks: &Uks) -> Result<Gradient> {
     let hook = Some(UhfGradientHook::Spin(&mut hook));
     let rest = uhf_gradient(&uks.molecule, &uks.basis, &uks.aux, scf, hook);
     Ok(Gradient {
+        dispersion: vec![0.0; rest.total.len()],
         total: rest.total,
         terms: rest.terms,
         xc,
