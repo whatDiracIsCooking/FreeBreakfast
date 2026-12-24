@@ -204,6 +204,7 @@ mod nevpt2_qd_lagrangian_stationarity_device;
 mod nevpt2_qd_pairs_device;
 mod nevpt2_qd_partner_weight_device;
 mod nevpt2_qd_pc_cubic_product_device;
+mod nevpt2_qd_pc_cubic_weight_device;
 mod nevpt2_qd_pc_hessian_product_fd_device;
 mod nevpt2_qd_pc_uniform_hessian_product_device;
 mod nevpt2_qd_sc_cubic_product_device;

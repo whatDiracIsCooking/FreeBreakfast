@@ -1768,6 +1768,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_sc_adjoint_device.rs`: `each_class_in_batches_of_three_is_itself_whole`, `each_classs_bars_match_the_difference_of_its_energy`; representatives `the_whole_calls_bars_match_the_difference_of_the_energy`.
 - `mcscf/gpu/tests/device/nevpt2_pc_cubic_product_device.rs`: `the_whole_lines_second_tangent_matches_the_differences`; representatives `the_ci_lines_second_tangent_matches_the_differences`.
 - `mcscf/gpu/tests/device/nevpt2_qd_pc_cubic_product_device.rs`: `the_qd_pc_whole_lines_second_tangent_matches_the_differences`; representatives `the_qd_pc_ci_lines_second_tangent_matches_the_differences`.
+- `mcscf/gpu/tests/device/nevpt2_qd_pc_cubic_weight_device.rs`: `the_qd_pc_whole_lines_weight_slot_matches_the_differences`; representatives `the_qd_pc_ci_lines_weight_slot_matches_the_differences`.
 - `mcscf/gpu/tests/device/nevpt2_qd_sc_cubic_product_device.rs`: `the_qd_whole_lines_second_tangent_matches_the_differences`; representatives `the_qd_ci_lines_second_tangent_matches_the_differences`.
 - `mcscf/gpu/tests/device/nevpt2_qd_sc_cubic_weight_device.rs`: `the_qd_whole_lines_weight_slot_matches_the_differences`; representatives `the_qd_ci_lines_weight_slot_matches_the_differences`.
 - `mcscf/gpu/tests/device/nevpt2_sc_cubic_product_device.rs`: `the_whole_lines_second_tangent_matches_the_differences`; representatives `the_ci_lines_second_tangent_matches_the_differences`.

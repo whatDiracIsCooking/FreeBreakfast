@@ -133,6 +133,16 @@
 //! (`docs/nevpt2_cubic.md`, "Where there is no cubic"), before the line's
 //! second-order walk.
 //!
+//! **Which lifts a refusal reads.** The page's Schur-lift refusal is the
+//! Hessian's, which stands: a step reads it from
+//! [`qd_pc_hessian_product`](super::hessian_product::qd_pc_hessian_product)'s
+//! lifts along its generator u, never from this product's. The lifts here
+//! are the raw line's, the path the stencil walks, and guard that walk
+//! alone. The two share a path where every ċ_r is off the roots' span; ċ's
+//! part in the span turns and rescales the root set, which E\[W\] does
+//! not see, yet it lifts the raw line's kets (0.08–0.30 at the water point
+//! against 1e-15 along u).
+//!
 //! # Empty perturbers
 //!
 //! A cubic has no ray's limit: a coordinate that populates an empty
