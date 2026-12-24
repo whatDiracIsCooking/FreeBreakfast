@@ -277,8 +277,10 @@ pub fn kinetic_via_cartesian(basis: &BasisSet) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fb_core::primitives::max_abs;
+
     use crate::shells::{
-        assert_within, count_pairs, cross_block, max_abs, place, tail_bound, through_i, two_shells,
+        assert_within, count_pairs, cross_block, place, tail_bound, through_i, two_shells,
     };
 
     /// How many of `basis`'s shell pairs `A >= B` [`kinetic`] leaves zero as

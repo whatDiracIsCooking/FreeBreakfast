@@ -26,9 +26,9 @@
 )]
 
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{sum_rule, symmetrize};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals_host::df_hessian::{sum_rule, symmetrize};
 use fb_integrals_host::pool::HostPool;
 
 use crate::common;

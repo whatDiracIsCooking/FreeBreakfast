@@ -448,12 +448,6 @@ pub(crate) fn cross_block(v: &[f64], la: i32, lb: i32) -> Vec<f64> {
         .collect()
 }
 
-/// The largest `|x|` of `v`, 0 for none.
-#[cfg(test)]
-pub(crate) fn max_abs(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
-}
-
 /// `got` against `want`, element by element, within `bar`.
 #[cfg(test)]
 pub(crate) fn assert_within(got: &[f64], want: &[f64], bar: f64, label: &str) {

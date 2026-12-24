@@ -5,8 +5,8 @@
 //! both and the command that runs the property alone.
 
 use fb_core::primitives::{
-    checked_triangle_len, lower_index, pack_lower, split_rows, strict_index, triangle_len,
-    unpack_lower,
+    checked_triangle_len, chunk_ranges, lower_index, max_abs, pack_lower, permuted, split_rows,
+    strict_index, sum_rule, symmetrize, triangle_len, unpack_lower,
 };
 use proptest::prelude::*;
 
@@ -107,6 +107,157 @@ fn triangle_len_is_where_row_n_starts() {
             } else {
                 prop_assert_eq!(checked_triangle_len(n), None);
             }
+            Ok(())
+        },
+    );
+}
+
+/// Catches a sign kept or an element skipped: the largest magnitude is
+/// one element's, at least every other's, and the same for the negated
+/// slice; none is 0.
+#[test]
+fn max_abs_is_the_largest_magnitude() {
+    check(
+        "max_abs_is_the_largest_magnitude",
+        proptest::collection::vec(-1e6f64..1e6, 0..20),
+        |v| {
+            let got = max_abs(&v);
+            let negated: Vec<f64> = v.iter().map(|x| -x).collect();
+            prop_assert_eq!(max_abs(&negated), got);
+            prop_assert!(v.iter().all(|x| x.abs() <= got));
+            prop_assert!(v.is_empty() && got == 0.0 || v.iter().any(|x| x.abs() == got));
+            Ok(())
+        },
+    );
+}
+
+/// Catches a pair left unsymmetrized, a mean taken unevenly or an
+/// asymmetry measured after the fact: once symmetrized the matrix is its
+/// transpose, the first call returns the largest `|h − hᵀ|` before, and a
+/// second call returns zero and moves nothing.
+#[test]
+fn symmetrize_is_idempotent() {
+    check(
+        "symmetrize_is_idempotent",
+        (0usize..8).prop_flat_map(|x| (Just(x), proptest::collection::vec(-1e3f64..1e3, x * x))),
+        |(x, h)| {
+            let want = (0..x * x).fold(0.0_f64, |m, e| {
+                let (r, c) = (e / x, e % x);
+                m.max((h[r * x + c] - h[c * x + r]).abs())
+            });
+            let mut once = h.clone();
+            prop_assert_eq!(symmetrize(&mut once, x), want);
+            for r in 0..x {
+                for c in 0..x {
+                    prop_assert_eq!(once[r * x + c], once[c * x + r], "({}, {})", r, c);
+                }
+            }
+            let mut twice = once.clone();
+            prop_assert_eq!(symmetrize(&mut twice, x), 0.0);
+            prop_assert_eq!(twice, once);
+            Ok(())
+        },
+    );
+}
+
+/// Catches a sum over the wrong index or a column skipped: rows whose
+/// atoms cancel, per axis and trailing index, have a residual of zero at
+/// any trailing extent, and one element moved moves it by that much.
+#[test]
+fn sum_rule_sums_each_axis_over_the_atoms() {
+    check(
+        "sum_rule_sums_each_axis_over_the_atoms",
+        (1usize..5, 1usize..10, any::<u64>(), 1i32..100),
+        |(atoms, columns, seed, step)| {
+            let x = 3 * atoms;
+            let entry = |r: usize, y: usize| {
+                let v = (seed.wrapping_mul(r as u64 * 31 + y as u64 + 1) >> 54) as f64;
+                // The last atom's rows cancel the others', exactly in integers.
+                if r < x - 3 {
+                    v
+                } else {
+                    -(r % 3..x - 3)
+                        .step_by(3)
+                        .map(|s| (seed.wrapping_mul(s as u64 * 31 + y as u64 + 1) >> 54) as f64)
+                        .sum::<f64>()
+                }
+            };
+            let mut a: Vec<f64> = (0..x * columns)
+                .map(|e| entry(e / columns, e % columns))
+                .collect();
+            prop_assert_eq!(sum_rule(&a, x), 0.0);
+            let at = (seed as usize) % a.len();
+            a[at] += f64::from(step);
+            prop_assert_eq!(sum_rule(&a, x), f64::from(step));
+            Ok(())
+        },
+    );
+}
+
+/// Catches a stride taken from the out extents or an axis read the wrong
+/// way round: an array permuted by an axis order, then by its inverse, is
+/// itself, and the first permutation puts each element where
+/// `numpy.transpose` does.
+#[test]
+fn permuted_by_the_inverse_order_is_the_identity() {
+    check(
+        "permuted_by_the_inverse_order_is_the_identity",
+        proptest::collection::vec(1usize..4, 0..5).prop_flat_map(|dims| {
+            let order: Vec<usize> = (0..dims.len()).collect();
+            (Just(dims), Just(order).prop_shuffle())
+        }),
+        |(dims, axes)| {
+            let rank = dims.len();
+            let len: usize = dims.iter().product();
+            let data: Vec<usize> = (0..len).collect();
+            let out = permuted(&data, &dims, &axes);
+            let out_dims: Vec<usize> = axes.iter().map(|&a| dims[a]).collect();
+            let row_major = |index: &[usize], extents: &[usize]| {
+                (0..rank).fold(0, |at, k| at * extents[k] + index[k])
+            };
+            for (at, &got) in out.iter().enumerate() {
+                let mut index = vec![0; rank];
+                let mut rest = at;
+                for k in (0..rank).rev() {
+                    index[k] = rest % out_dims[k];
+                    rest /= out_dims[k];
+                }
+                let mut from = vec![0; rank];
+                for k in 0..rank {
+                    from[axes[k]] = index[k];
+                }
+                prop_assert_eq!(got, row_major(&from, &dims), "out {:?}", index);
+            }
+            let mut inverse = vec![0; rank];
+            for (k, &a) in axes.iter().enumerate() {
+                inverse[a] = k;
+            }
+            prop_assert_eq!(permuted(&out, &out_dims, &inverse), data);
+            Ok(())
+        },
+    );
+}
+
+/// Catches a range overlapped, a gap or a tail lost: the ranges of a width
+/// tile the range, in order, each but the last exactly the width and the
+/// last no wider and never empty.
+#[test]
+fn chunk_ranges_tile_the_range() {
+    check(
+        "chunk_ranges_tile_the_range",
+        (0usize..50, 0usize..50, 1usize..12),
+        |(start, len, width)| {
+            let ranges: Vec<_> = chunk_ranges(start..start + len, width).collect();
+            let mut next = start;
+            for (k, r) in ranges.iter().enumerate() {
+                prop_assert_eq!(r.start, next);
+                prop_assert!(r.start < r.end && r.end - r.start <= width, "{:?}", r);
+                if k + 1 < ranges.len() {
+                    prop_assert_eq!(r.end - r.start, width);
+                }
+                next = r.end;
+            }
+            prop_assert_eq!(next, start + len);
             Ok(())
         },
     );

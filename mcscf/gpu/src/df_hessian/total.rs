@@ -13,7 +13,8 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_basis::molecule::{Molecule, nuclear_charge};
 use fb_core::eq;
-use fb_integrals_host::df_hessian::{sum, sum_rule, symmetrize};
+use fb_core::primitives::{sum_rule, symmetrize};
+use fb_integrals_host::df_hessian::sum;
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::r_moment_gradient::moment_gradient;
 

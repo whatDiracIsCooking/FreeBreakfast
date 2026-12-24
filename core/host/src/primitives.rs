@@ -22,14 +22,18 @@
 //! The three combinatorics here are `const fn`, as the C++ ones are
 //! `constexpr`, and run the same loops, so each result is the same double.
 //!
-//! The packed lower triangle, its index, length, pack and unpack, and the
-//! index of a strict pair `r < s`, have no counterpart.
+//! The packed lower triangle, its index, length, pack and unpack, the
+//! index of a strict pair `r < s`, a slice's largest magnitude, a square's
+//! symmetrize and the translational sum rule, the axis permutation of a
+//! row-major array and the ranges of a width have no counterpart.
 
 #![forbid(unsafe_code)]
 
+use std::ops::Range;
+
 use contracts::debug_requires;
 
-use crate::{le, lt};
+use crate::{eq, le, lt};
 
 /// `n!!` over odd `n`: `n * (n - 2) * ... * 1`; the empty product, 1.0, for
 /// `n <= 1`: `double_factorial_odd`.
@@ -227,6 +231,129 @@ pub fn split_rows<T>(
         rest = later;
     }
     rows
+}
+
+/// The largest `|x|` of `v`, 0 for none; a NaN is passed over, as by
+/// [`f64::max`].
+///
+/// ```
+/// use fb_core::primitives::max_abs;
+///
+/// assert_eq!(max_abs(&[1.0, -3.0, f64::NAN, 2.0]), 3.0);
+/// assert_eq!(max_abs(&[]), 0.0);
+/// ```
+#[must_use]
+pub fn max_abs(v: &[f64]) -> f64 {
+    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
+}
+
+/// `h`, `x × x`, symmetrized in place, each pair replaced by its mean, the
+/// same sum on both sides, so exactly symmetric; returns the largest
+/// `|h − hᵀ|` before. Row- and column-major alike.
+///
+/// ```
+/// use fb_core::primitives::symmetrize;
+///
+/// let mut h = [1.0, 2.0, 4.0, 3.0];
+/// assert_eq!(symmetrize(&mut h, 2), 2.0);
+/// assert_eq!(h, [1.0, 3.0, 3.0, 3.0]);
+/// ```
+#[debug_requires(eq!(Some(h.len()), x.checked_mul(x)), "h is x × x")]
+pub fn symmetrize(h: &mut [f64], x: usize) -> f64 {
+    let mut asymmetry = 0.0_f64;
+    for r in 0..x {
+        for c in r + 1..x {
+            let (a, b) = (h[r * x + c], h[c * x + r]);
+            asymmetry = asymmetry.max((a - b).abs());
+            let mean = 0.5 * (a + b);
+            h[r * x + c] = mean;
+            h[c * x + r] = mean;
+        }
+    }
+    asymmetry
+}
+
+/// The translational sum rule's residual of `a`, `x = 3 n_atom` rows of
+/// `a.len() / x` each, zero in exact arithmetic: the largest
+/// `|Σ_A a[3 A + k][y]|` over the axis k and the trailing index y. A
+/// gradient is one column, a Hessian `x` and a cubic `x²`.
+///
+/// ```
+/// use fb_core::primitives::sum_rule;
+///
+/// // Two atoms' gradient: the x components cancel, the z ones do not.
+/// assert_eq!(sum_rule(&[1.0, 0.0, 2.0, -1.0, 0.0, 0.5], 6), 2.5);
+/// ```
+#[debug_requires(lt!(0, x) && eq!(a.len() % x, 0), "a is x rows")]
+#[must_use]
+pub fn sum_rule(a: &[f64], x: usize) -> f64 {
+    let columns = a.len() / x;
+    let mut largest = 0.0_f64;
+    for k in 0..3 {
+        for y in 0..columns {
+            let sum: f64 = (k..x).step_by(3).map(|r| a[r * columns + y]).sum();
+            largest = largest.max(sum.abs());
+        }
+    }
+    largest
+}
+
+/// `data`, row-major of extents `dims`, with its out axis `k` its axis
+/// `axes[k]`, row-major: `numpy.transpose(data, axes)`.
+///
+/// ```
+/// use fb_core::primitives::permuted;
+///
+/// // A 2 × 3 matrix transposed.
+/// assert_eq!(permuted(&[1, 2, 3, 4, 5, 6], &[2, 3], &[1, 0]), [1, 4, 2, 5, 3, 6]);
+/// ```
+#[debug_requires(eq!(axes.len(), dims.len()), "one axis of dims each")]
+#[debug_requires((0..axes.len()).all(|k| axes.contains(&k)), "axes order dims' axes")]
+#[debug_requires(
+    eq!(Some(data.len()), dims.iter().try_fold(1_usize, |p, &d| p.checked_mul(d))),
+    "data is dims' elements"
+)]
+#[must_use]
+pub fn permuted<T: Copy>(data: &[T], dims: &[usize], axes: &[usize]) -> Vec<T> {
+    let rank = dims.len();
+    let mut strides = vec![1; rank];
+    for k in (0..rank.saturating_sub(1)).rev() {
+        strides[k] = strides[k + 1] * dims[k + 1];
+    }
+    let out_dims: Vec<usize> = axes.iter().map(|&a| dims[a]).collect();
+    let mut out = Vec::with_capacity(data.len());
+    let mut index = vec![0; rank];
+    for _ in 0..data.len() {
+        let at: usize = (0..rank).map(|k| index[k] * strides[axes[k]]).sum();
+        out.push(data[at]);
+        for k in (0..rank).rev() {
+            index[k] += 1;
+            if index[k] < out_dims[k] {
+                break;
+            }
+            index[k] = 0;
+        }
+    }
+    out
+}
+
+/// `range` cut into consecutive ranges of `width`, the last shorter.
+///
+/// ```
+/// use fb_core::primitives::chunk_ranges;
+///
+/// let ranges: Vec<_> = chunk_ranges(2..9, 3).collect();
+/// assert_eq!(ranges, [2..5, 5..8, 8..9]);
+/// ```
+#[debug_requires(lt!(0, width), "width is positive")]
+pub fn chunk_ranges(
+    range: Range<usize>,
+    width: usize,
+) -> impl Iterator<Item = Range<usize>> + Clone {
+    let end = range.end;
+    range
+        .step_by(width)
+        .map(move |a| a..a.saturating_add(width).min(end))
 }
 
 #[cfg(test)]

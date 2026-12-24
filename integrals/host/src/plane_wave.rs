@@ -439,7 +439,9 @@ fn cartesian_block(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shells::{assert_within, cross_block, max_abs, tail_bound, through_i, two_shells};
+    use fb_core::primitives::max_abs;
+
+    use crate::shells::{assert_within, cross_block, tail_bound, through_i, two_shells};
 
     /// The scattering vectors the ladder takes, bohr⁻¹: zero, small and
     /// large, each off every axis.

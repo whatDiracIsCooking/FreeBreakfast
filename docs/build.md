@@ -65,7 +65,7 @@ real effect is on disk: fb-steps' test binaries are 1.7 GiB at full, of
 which 1.3 GiB is debug info, and 0.8 GiB at `line-tables-only`. At
 `line-tables-only` a contract's panic still names its file and line, but
 the backtrace's frames lose their paths (`symmetrize` in place of
-`fb_integrals_host::df_hessian::symmetrize`). A link's high share in
+`fb_core::primitives::symmetrize`). A link's high share in
 PR 3643's timings was the load of that box, not the link.
 
 Tier 3, everything that needs neither card nor library, builds with no

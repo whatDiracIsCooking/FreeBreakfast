@@ -605,9 +605,9 @@ pub fn potential_en_via_cartesian(basis: &BasisSet, charges: &[PointCharge]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shells::{
-        assert_within, count_pairs, cross_block, max_abs, place, through_i, two_shells,
-    };
+    use fb_core::primitives::max_abs;
+
+    use crate::shells::{assert_within, count_pairs, cross_block, place, through_i, two_shells};
 
     /// How many of `basis`'s shell pairs `A >= B` [`potential_en`] leaves zero
     /// as negligible in the field of `charges`, and how many pairs there are.
