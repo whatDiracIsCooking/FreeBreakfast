@@ -81,8 +81,12 @@ pub struct CasscfTable {
     /// two, C = orth(2 C₁′ − C₀′) in this run's overlap, C₁ `input`'s
     /// `casscf_orbitals.npy` and C₀ this directory's, each rotated into
     /// C₁'s frame carried to this geometry (`docs/step_files.md`, "The
-    /// CASSCF's start"); the CI is still `input`'s. Absent, the default,
-    /// the start is `input`'s orbitals alone.
+    /// CASSCF's start"); the CI is still `input`'s. Beside
+    /// `[nevpt2_response] start = "input"`, where this directory holds a
+    /// `nevpt2_response.json`, each QD column's start is extrapolated over
+    /// the two too, 2 T(λ₁) − T(λ₀), λ₁ `input`'s and λ₀ this directory's,
+    /// each carried straight to this geometry (`docs/nevpt2_gradient.md`,
+    /// "Config"). Absent, the default, the start is `input`'s alone.
     pub earlier_input: Option<PathBuf>,
     /// The Z-vector's absolute bound on its true residual, above 0, where a
     /// state average's gradient takes one (`casscf_response`,

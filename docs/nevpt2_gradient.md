@@ -911,6 +911,8 @@ the fold's u in h_PQ's mix and `Roots::correct` not called. `nac.json` holds `dy
 | `[casscf] response_tolerance` | 1e-10 | The Z-vector's, as the CASSCF gradient's. A carried dynamics step's is 1e-6 with the gate off, 1e-7 with it on: on L-RSB 1e-6 moves the gradient 2.1e-8 hartree/bohr, under τ ‖b^x‖ / μ_min (6.2e-6) and 1e-6, and the coupling 8.9e-8 relative, in 0.76 of the products (`experimental/step_tolerances/carried_step.toml`) |
 | `[nevpt2_response] symmetry_gate` | true | false skips each Lagrangian's symmetry gate, plans none of its scratch and warns once a run ("The symmetry gate") |
 | `[nevpt2_response] start` | `"zero"` | `"input"` starts each QD column (each state's, a coupling's h_PQ) from `input`'s, a run with `write = true`, carried by the MO overlap, the roots' signs aligned by their CI overlaps, and hands its `rho` to H̃: no probe column. Refused beside `load`, with no `input`, without `quasi_degenerate`, and with files of another frame or no `rho` |
+| `[casscf] earlier_input` with `start = "input"` | | Where that directory holds a `nevpt2_response.json`, each QD column starts from 2 T(λ₁) − T(λ₀), λ₁ `input`'s and λ₀ its, each point's columns carried straight to this geometry as above; ρ is still `input`'s. Without one, the first two steps of a trajectory among them, the start is `input`'s alone. Refused with its files of another frame |
+| `[nevpt2_response] write_lambda` | true | false writes every file of the step but Λ's two, which no start reads; refused beside `load = true`, and a load from such a directory is refused naming the key |
 
 **Refused when the config is read**, each `InvalidConfig` naming the keys:
 `[gradient]` or `[nac]` beside `[nevpt2]` over a `[casci]`; `[gradient]`
