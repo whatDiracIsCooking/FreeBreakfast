@@ -1,0 +1,21 @@
+# h4_skew_sto3g, the case of light_nevpt2_hessian_reference.py's
+#   h4_skew_sto3g.json: its geometry, basis, active space and weights.
+# A test adds [hessian] and the contraction.
+[molecule]
+xyz = "h4_skew_sto3g.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "sto-3g"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+[casscf]
+ncas = 2
+nelecas = 2
+conv_tol_grad = 1e-10
+[nevpt2]
+contraction = "sc"

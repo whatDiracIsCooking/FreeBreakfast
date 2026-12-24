@@ -43,6 +43,7 @@ mod multipoles_host;
 mod nevpt2_cubic_host;
 mod nevpt2_gradient_host;
 mod nevpt2_hessian_host;
+mod nevpt2_hessian_light_reference_host;
 mod nevpt2_host;
 mod property_traits_host;
 mod rasci_host;

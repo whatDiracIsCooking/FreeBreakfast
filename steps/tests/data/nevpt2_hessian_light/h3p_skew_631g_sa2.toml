@@ -1,0 +1,22 @@
+# h3p_skew_631g_sa2, the case of light_nevpt2_hessian_reference.py's
+#   h3p_skew_631g_sa2.json: its geometry, basis, active space and weights.
+# A test adds [hessian] and the contraction.
+[molecule]
+xyz = "h3p_skew_631g_sa2.xyz"
+charge = 1
+multiplicity = 1
+[basis]
+name = "6-31g"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+[casscf]
+ncas = 2
+nelecas = 2
+nroots = 2
+conv_tol_grad = 1e-10
+[nevpt2]
+quasi_degenerate = true
