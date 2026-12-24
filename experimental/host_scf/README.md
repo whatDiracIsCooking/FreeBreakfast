@@ -74,8 +74,11 @@ against PySCF or a finite difference.
 | `atoms_of(set)` | a `BasisSet` | each shell's atom by its grouping, `None` throughout for an ungrouped set | — |
 | `contract_product(basis, aux, aux_atoms, d, c)` | `nao × nao` `D`, `naux` `c`, one `Option<usize>` per aux shell | `Σ D_μν c_P ∂(μν\|P)/∂R` | contract the l limits, a grouped orbital set, `aux_atoms`' length and range, `D`'s and `c`'s sizes |
 | `contract_gamma(basis, aux, aux_atoms, gamma)` | `Γ` in the tensor's layout | `Σ_k,P Γ_kP ∂(k\|P)/∂R` | the same, `Γ`'s length |
+| `contract_gamma_with(basis, aux, aux_atoms, operator, gamma)` | the same, an `Operator` | the same under `operator` | the same, a finite `ω > 0` |
+| `contract_metric_with(aux, operator, m)` | the placed aux set, `naux × naux` `M` | `Σ_PQ M_PQ ∂(P\|Q)/∂R` under `operator`, `3 natoms` | contract aux l `<= 8`, a placed set, `M`'s size, a finite `ω > 0` |
 | **`three_center_derivative`** | | | `tests/three_center_derivative.rs` |
 | `derivative_into(basis, aux, aux_atoms, coordinate, out)` | a coordinate `3 A + k`, `out` in the tensor's layout | `∂(μν\|P)/∂R_x` | contract the l limits, `aux_atoms`' length and range, the coordinate, `out`'s length |
+| `derivative_into_with(basis, aux, aux_atoms, operator, coordinate, out)` | the same, an `Operator` | the same under `operator` | the same, a finite `ω > 0` |
 | **`three_center_hessian`** | | | `tests/three_center_hessian.rs` |
 | `contract_product` / `contract_gamma` | as `three_center_gradient`'s | the `3N × 3N` contraction of `∂²(μν\|P)/∂R∂R'` | the same |
 | **`three_center_cubic`** | | | `tests/three_center_cubic.rs` |
@@ -594,6 +597,7 @@ displaced geometries contracted the same way, so no golden file):
 | the same on water in `three_center.py`'s sets through g and l = 8 | 1e-7 | 2.6e-11 |
 | a seeded all-s set, 16 off-atom centres per molecule naming no atom, the per-aux derivative vs the difference of its own column | 1e-7 | 1.9e-11 (H2S) |
 | the translation sum rule over every centre, of the largest element | 1e-12 | 2.7e-14 (H2S) |
+| under `erf(ω r) / r`, ω = 0.3, all four systems: a seeded `Γ`'s contraction and a seeded `M`'s with the metric vs the difference, hartree/bohr, by the step's truncation and rounding (#6533) | 7.1e-8 to 2.3e-7; 3.9e-9 to 1.6e-7 | 1.1e-9; 3.8e-10 (formaldehyde) |
 
 The difference is at a step of 1e-3 bohr, by the five-point stencil
 (`h⁴`): the three-point one's `h²` truncation at that step is 2e-7 (water)

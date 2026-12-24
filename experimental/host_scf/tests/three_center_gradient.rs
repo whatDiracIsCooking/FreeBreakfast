@@ -13,6 +13,12 @@
 //! is below it), 1e-12 for the sum rule. No reference file is read but the
 //! molecules and `three_center`'s high-l sets: the difference is the
 //! reference.
+//!
+//! Under `erf(ω r) / r` at ω = 0.3 (#6533), on the same four systems, the
+//! tensor's derivative contracted with a seeded `Γ` and the metric's with a
+//! seeded `M` against the difference of `tensor_into_with` and
+//! `metric_with`, to a bar derived from the step, and the uncontracted
+//! `derivative_into_with` against the first of them.
 
 mod three_center_common;
 
@@ -22,11 +28,17 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::Atom;
 use fb_host_scf::molecules::{self, TestMolecule};
-use fb_host_scf::three_center::pair_count;
-use fb_host_scf::three_center_gradient::{Gradient, atoms_of, contract_gamma, contract_product};
+use fb_host_scf::three_center::{Operator, metric_with, pair_count, tensor_into_with};
+use fb_host_scf::three_center_derivative::derivative_into_with;
+use fb_host_scf::three_center_gradient::{
+    Gradient, atoms_of, contract_gamma, contract_gamma_with, contract_metric_with, contract_product,
+};
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
-use three_center_common::{dot, high_l, high_l_molecule, inputs, product_gamma, shell, tensor};
+use three_center_common::{
+    dot, element_rounding, five_point, high_l, high_l_molecule, inputs, product_gamma, rounding,
+    shell, systems, tensor, truncation,
+};
 
 const STEP: f64 = 1e-3;
 
@@ -319,5 +331,100 @@ fn the_per_aux_derivative_of_off_atom_points_matches_the_difference() {
             test.name,
             errors[2]
         );
+    }
+}
+
+/// `Σ |a_i b_i|`.
+fn dot_abs(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| (x * y).abs()).sum()
+}
+
+/// The bar, by analysis, is `three_center_common`'s truncation plus
+/// rounding of the five-point stencil, summed over the elements a
+/// contraction takes: `h⁴ / (30 ℓ⁴) Σ |Γ ∂(k|P)| + 1.5 δ Σ |Γ (k|P)| / h`,
+/// the first at its largest coordinate. `erf(ω r) / r` is no steeper than
+/// the `1 / r` that `ℓ` was derived for. The metric has no uncontracted
+/// derivative to sum, so its first sum is bounded by `s Σ |M (P|Q)|`: its
+/// elements change over the length `1 / ω` or longer, `s = ω`.
+#[test]
+fn the_attenuated_derivatives_match_the_difference() {
+    const OMEGA: f64 = 0.3;
+    let operator = Operator::LongRange { omega: OMEGA };
+    let tensor_under = |basis: &BasisSet, aux: &BasisSet| -> Vec<f64> {
+        let (n, naux) = (basis.nao_sphe() as usize, aux.nao_sphe() as usize);
+        let mut out = vec![f64::NAN; pair_count(n) * naux];
+        tensor_into_with(basis, aux, operator, &mut out);
+        out
+    };
+    let mut rng = ChaCha8Rng::seed_from_u64(6533);
+    for (label, test, sets) in systems() {
+        let (basis, aux) = sets(&test);
+        let aux_atoms = atoms_of(&aux);
+        let (n, naux) = (basis.nao_sphe() as usize, aux.nao_sphe() as usize);
+        let (_, _, gamma) = inputs(&mut rng, n, naux);
+        let m: Vec<f64> = (0..naux * naux)
+            .map(|_| rng.random_range(-1.0..1.0))
+            .collect();
+        // Of M's symmetric part, over the packed pairs, each once.
+        let m_packed: Vec<f64> = (0..naux)
+            .flat_map(|p| (0..=p).map(move |q| (p, q)))
+            .map(|(p, q)| {
+                let both = m[p + naux * q] + m[q + naux * p];
+                if p == q { 0.5 * both } else { both }
+            })
+            .collect();
+
+        let got = contract_gamma_with(&basis, &aux, &aux_atoms, operator, &gamma);
+        let got_metric = contract_metric_with(&aux, operator, &m);
+
+        let coordinates = 3 * test.molecule.atoms().len();
+        let (mut uncontracted, mut slope) = (Vec::new(), 0.0_f64);
+        let mut buffer = vec![f64::NAN; gamma.len()];
+        for x in 0..coordinates {
+            derivative_into_with(&basis, &aux, &aux_atoms, operator, x, &mut buffer);
+            uncontracted.push(dot(&buffer, &gamma));
+            slope = slope.max(dot_abs(&buffer, &gamma));
+        }
+
+        let (mut want, mut want_metric) = (Vec::new(), Vec::new());
+        for x in 0..coordinates {
+            let both = five_point(STEP, |by| {
+                let (basis, aux) = sets(&displaced(&test, x / 3, x % 3, by));
+                vec![
+                    dot(&tensor_under(&basis, &aux), &gamma),
+                    dot(&metric_with(&aux, operator), &m_packed),
+                ]
+            });
+            want.push(both[0]);
+            want_metric.push(both[1]);
+        }
+
+        let delta = element_rounding(&test, &basis, &aux);
+        let size = dot_abs(&tensor_under(&basis, &aux), &gamma);
+        let size_metric = dot_abs(&metric_with(&aux, operator), &m_packed);
+        let bar = truncation(STEP, slope) + rounding(STEP, delta * size);
+        let bar_metric =
+            truncation(STEP, OMEGA * size_metric) + rounding(STEP, delta * size_metric);
+        let largest_difference = |got: &[f64], want: &[f64]| {
+            assert_eq!(got.len(), want.len());
+            got.iter()
+                .zip(want)
+                .fold(0.0_f64, |w, (g, x)| w.max((g - x).abs()))
+        };
+        let error = largest_difference(&got.atoms, &want);
+        let error_metric = largest_difference(&got_metric, &want_metric);
+        let consistent = relative_error(&uncontracted, &got.atoms);
+        let sum = sum_rule(&got, &aux, &aux_atoms);
+        println!(
+            "{label:13} Γ {error:.1e} (bar {bar:.1e}, slope {slope:.1e})  M {error_metric:.1e} (bar \
+             {bar_metric:.1e})  uncontracted {consistent:.1e}  sum {sum:.1e}"
+        );
+        assert!(error <= bar, "{label}: Γ {error:e} over {bar:e}");
+        assert!(
+            error_metric <= bar_metric,
+            "{label}: M {error_metric:e} over {bar_metric:e}"
+        );
+        assert!(consistent <= SUM_RULE_BAR, "{label}: {consistent:e}");
+        assert!(sum <= SUM_RULE_BAR, "{label}: sum rule {sum:e}");
     }
 }

@@ -16,6 +16,9 @@
 //! triple none of whose shells moves, or all of whose do, is an exact zero
 //! and is not summed.
 //!
+//! **The operator** enters as in `three_center_gradient`:
+//! [`derivative_into_with`] is the derivative of the integrals under one.
+//!
 //! **The tasks** are the tensor's: one rayon task per shell pair, no pair
 //! screened, and a result that does not depend on the thread count.
 
@@ -24,7 +27,8 @@ use fb_basis::BasisSet;
 use fb_core::{eq, le, lt};
 
 use crate::three_center::{
-    AUX_MAX_MOMENTUM, MAX_MOMENTUM, aux_hermite, highest_momentum, packed_into, pair_count,
+    AUX_MAX_MOMENTUM, MAX_MOMENTUM, Operator, aux_hermite, highest_momentum, packed_into,
+    pair_count,
 };
 use crate::three_center_gradient::{Scratch, Sets, atom_bound, orbital_atoms};
 
@@ -55,7 +59,36 @@ pub fn derivative_into(
     coordinate: usize,
     out: &mut [f64],
 ) {
-    let sets = Sets::new(basis, aux, 1);
+    derivative_into_with(basis, aux, aux_atoms, Operator::Coulomb, coordinate, out);
+}
+
+/// [`derivative_into`] of the integrals under `operator`: at
+/// [`Operator::Coulomb`] the same values to the bit.
+#[debug_requires(le!(highest_momentum(basis), MAX_MOMENTUM), "no orbital shell is past g")]
+#[debug_requires(le!(highest_momentum(aux), AUX_MAX_MOMENTUM), "no aux shell is past l = 8")]
+#[debug_requires(eq!(aux_atoms.len(), aux.nshells() as usize), "one atom or none per aux shell")]
+#[debug_requires(
+    le!(atom_bound(aux_atoms), basis.natoms() as usize),
+    "every aux atom is one of the molecule's"
+)]
+#[debug_requires(
+    lt!(coordinate, 3 * basis.natoms() as usize),
+    "coordinate is one of the orbital set's atoms'"
+)]
+#[debug_requires(
+    eq!(out.len(), pair_count(basis.nao_sphe() as usize) * aux.nao_sphe() as usize),
+    "out is npairs × naux"
+)]
+#[debug_requires(operator.is_valid(), "ω is finite and above 0")]
+pub fn derivative_into_with(
+    basis: &BasisSet,
+    aux: &BasisSet,
+    aux_atoms: &[Option<usize>],
+    operator: Operator,
+    coordinate: usize,
+    out: &mut [f64],
+) {
+    let sets = Sets::new(basis, aux, 1).under(operator);
     if sets.naux == 0 {
         return;
     }
