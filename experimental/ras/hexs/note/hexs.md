@@ -241,3 +241,102 @@ positions and at most 0.024 eV between two roots of one average.
 imaginary shift is for. And at the ground partner's orbitals neither
 variant is usable for water: the orbitals must be relaxed for the core
 hole first. Whether OpenMolcas keeps the functions is #5783's.
+
+## What OpenMolcas computes
+
+`outside.py` (#5783) against `outside/energies.json` (#5774): every
+two-electron quantity over an exact factor of the conventional ERI, every
+state at OpenMolcas's own orbitals. Numbers are `results/outside/`'s.
+
+**The CI: the same projection.** The HEXS, DEXS and ground roots at one set
+of orbitals agree within 4.7e-9 hartree, about the last digit it prints for
+the ground partners and 2.3e-9 elsewhere.
+
+**The RASSCF: the 1s held is the same problem, relaxed it is not a core
+hole in either.**
+
+| Run | Here | Largest miss of a root |
+|---|---|---|
+| water, ground, held | −76.03707991 | 4.1e-9 |
+| ammonia, ground, held | −56.03445258 | 3.8e-9 |
+| water, four roots, held | −55.92471701, a saddle | 8.3e-9 |
+| ammonia, four roots, held | −41.17846544 | 2.1e-9 |
+
+Water's averaged point is a saddle of index 1 (least eigenvalue −0.0582 at
+OpenMolcas's orbitals): both programs start from symmetric orbitals and stay
+on them. The minimum over these integrals is −55.95701271, 32.3 millihartree
+lower, and `h2o_631g_hexs114_sa4` is that one, so OpenMolcas's `_sa4`
+numbers for water are not to be read against the cached state. With nothing
+held OpenMolcas's water diverges, so no number is compared; its ammonia
+converges with the 1s doubly occupied and inactive, and `rasscf.descend`
+ends there too, each root within 1e-8 of its printed energy. Neither
+program's relaxed run kept the 1s.
+
+**RASPT2: `"keep"`, with one matrix element of its own.** OpenMolcas has
+`"keep"`'s functions: the same count, refilling and in all, and the same
+refilling denominators within 1e-6. But `pt2.py`'s `"keep"` misses its E2
+by up to 7.2e-5 hartree at the relaxed roots, which have no intruder to
+blame. The miss is in VJTU and VJAI, and one number removes it: the elements
+of H0 between those two classes, linear in f_ia, times √2.
+
+| E2 here less OpenMolcas's, hartree | `"keep"` | `"keep"`, √2 | `"project"` | `"project"`, √2 |
+|---|---|---|---|---|
+| `h2o_hexs_sa4` root 1 | +2.9e-6 | +2.8e-11 | −9.5e-4 | −9.6e-4 |
+| root 2 | −7.2e-5 | −7.3e-11 | −1.2e-3 | −1.1e-3 |
+| root 3 | −2.0e-5 | +6.1e-11 | −6.5e-4 | −6.3e-4 |
+| root 4 | −2.1e-5 | +1.3e-10 | −1.1e-3 | −1.1e-3 |
+| `nh3_str2_hexs_sa4` root 1 | −5.5e-6 | +2.5e-11 | −7.5e-4 | −7.5e-4 |
+| root 2 | −9.5e-7 | −8.3e-11 | −7.1e-4 | −7.0e-4 |
+| root 3 | +1.5e-6 | −8.3e-11 | −1.4e-3 | −1.4e-3 |
+| root 4 | +1.2e-6 | +2.6e-11 | −1.3e-3 | −1.3e-3 |
+| `h2o_hexs_ci` root 1 | +2.5e-5 | −1.4e-9 | −2.4e-3 | −2.4e-3 |
+| root 2 | +8.3e-5 | −3.8e-9 | −8.3e-3 | −8.4e-3 |
+| root 3 | +2.3e-1 | −2.0e-8 | +2.2e-1 | −1.6e-2 |
+| root 4 | +2.9e-1 | −8.4e-8 | +2.5e-1 | −7.8e-2 |
+| `nh3_str2_hexs_ci` root 1 | −3.0e-5 | −1.1e-10 | −3.8e-4 | −3.5e-4 |
+| root 2 | −2.5e-5 | +3.6e-9 | −4.1e-2 | −4.1e-2 |
+| root 3 | +1.8e-2 | −1.3e-9 | +1.7e-2 | −3.4e-3 |
+| root 4 | −1.4e-1 | −3.3e-9 | −1.4e-1 | −1.0e-2 |
+
+These are at no shift; at the imaginary shift 0.2 the second column is
+within 1.8e-10 at the relaxed roots and 1.2e-7 at the ground orbitals.
+Every class of it is within 5e-7, half the last printed digit, at every
+root and shift. The large misses of the plain `"keep"` are the valence
+intruders amplifying the same element: the first-order equation there is
+near singular, and with the element right the two programs still agree.
+
+Per class at water's root 2, no shift, in 1e-6 hartree:
+
+| | VJTU | VJTI | ATVX | AIVX | VJAI | BVAT | BJAT | BJAI |
+|---|---|---|---|---|---|---|---|---|
+| `"keep"` | −38 | +0.3 | −0.6 | +6.0 | −41 | −0.2 | −0.1 | +1.1 |
+| `"keep"`, √2 | +0.3 | −0.4 | −0.3 | −0.2 | −0.4 | −0.2 | +0.2 | +0.3 |
+| `"project"`, √2 | −520 | −10 | −120 | −320 | −170 | +4.3 | −4.2 | −3.7 |
+
+**The factor is OpenMolcas's, not ours.** `test_outside.py` applies E_pq
+through PySCF's determinant code over every orbital of a small system and
+gets the oracle's elements to 1.3e-15 (2.3e-15 for the mirror pair, ATVX
+with BJAT). OpenMolcas's source has it: `caspt2/sgm.F90` gives "A&EP One-el"
+the values 1 and √2 and "A&EM One-el" ∓√3 (lines 247 and 281), where the
+particle-hole mirror, "C&GP" and "C&GM", has √½, 1 and ±√(3/2) (lines 515
+and 547), √2 smaller each. It shows only where f_ia is not zero. At a
+minimum, over the Fock of the average it minimizes, f_ia is zero, which is
+why [`raspt2`](../../raspt2/README.md)'s comparison agreed to 8e-9; over one
+root's own Fock at averaged or borrowed orbitals it is not (0.003 to 0.058
+hartree at the `_sa4` roots, 0.12 to 0.25 at the ground orbitals). The
+source line does not depend on HEXS, so a state-specific CASPT2 over any
+state-averaged reference should show it; only these cases were run. The XMS
+runs were not compared.
+
+**RASSI's dipoles** from the ground root to the four, at the `_sa4`
+orbitals, are `dipoles.spectrum`'s: |μ| and each component within 2.3e-10
+a.u., f within 3.9e-10, the overlap term included.
+
+**The recommendation, confirmed.** `"project"` stays the recommendation,
+and OpenMolcas is no argument against it: it keeps the refilling functions
+because no file of its `caspt2/` knows of HEXS, not because it chose to.
+Over the conventional integrals the two differ by 0.62 to 1.40 millihartree
+at the relaxed roots, as over DF. One thing is added: `"keep"` is the only
+variant an outside program checks, so the tree should be able to run it, as
+a test's switch, and hold it to these numbers with the factor above allowed
+for, or on a root whose f_ia is zero.

@@ -1,0 +1,135 @@
+{
+ "rasscf": {
+  "at_openmolcas_orbitals": {
+   "average_miss": -4.747974458041426e-09,
+   "energy": -76.03707991474798,
+   "gap_to_next_root": 0.986575057171919,
+   "gradient_norm": 9.103256101794752e-08,
+   "ground_1s_weight": {
+    "core": 1.5383072668350371e-18,
+    "ras1": 1.0000000000004627,
+    "ras2": 4.495546012376819e-19,
+    "virtual": 5.000710943813376e-20
+   },
+   "least_eigenvalue": 0.019384443098628957,
+   "least_mode_pairs": [
+    [
+     3,
+     0,
+     -0.8085253111009099
+    ],
+    [
+     8,
+     5,
+     0.587621871505083
+    ],
+    [
+     5,
+     0,
+     -0.024961668717050453
+    ]
+   ],
+   "minimum": false,
+   "miss": [
+    -4.747974458041426e-09
+   ],
+   "negative_eigenvalues": 0,
+   "one_s_coefficient": 0.9957837757637013,
+   "one_s_intact": true,
+   "one_s_is_first_s": true,
+   "openmolcas": [
+    -76.03707991
+   ],
+   "roots": [
+    -76.03707991474798
+   ],
+   "stationary": false
+  },
+  "drivers": {
+   "descent_steps": 0,
+   "macro_iterations": 19,
+   "mc1step_converged": true,
+   "newton_steps": 1
+  },
+  "free_openmolcas": {
+   "converged": false,
+   "inactive_overlaps_with_scf_1s": [
+    0.9975160667870998,
+    0.00011791534425280546
+   ],
+   "iterations": 201,
+   "ras1_overlap_with_scf_1s": 0.06822053990458006,
+   "rasscf_energies": [
+    -76.03830935
+   ],
+   "stopped": "No convergence after 200 iterations"
+  },
+  "route_end": {
+   "average_miss": -4.088576588401338e-09,
+   "energy": -76.03707991408858,
+   "gap_to_next_root": 0.986575059703938,
+   "gradient_norm": 2.6995013285242116e-13,
+   "ground_1s_weight": {
+    "core": 6.748466932393584e-32,
+    "ras1": 0.9999999999999993,
+    "ras2": 1.7155713969952336e-32,
+    "virtual": 8.976278975179025e-32
+   },
+   "least_eigenvalue": 0.019384442721936488,
+   "least_mode_pairs": [
+    [
+     3,
+     1,
+     0.8087205181139255
+    ],
+    [
+     9,
+     5,
+     0.587574501723616
+    ],
+    [
+     5,
+     1,
+     -0.017532233680262584
+    ]
+   ],
+   "minimum": true,
+   "miss": [
+    -4.088576588401338e-09
+   ],
+   "negative_eigenvalues": 0,
+   "one_s_coefficient": 0.9957837755266794,
+   "one_s_intact": true,
+   "one_s_is_first_s": true,
+   "openmolcas": [
+    -76.03707991
+   ],
+   "roots": [
+    -76.03707991408858
+   ],
+   "stationary": true
+  },
+  "seconds": 29.158398652999495
+ },
+ "reference": "h2o_ground",
+ "space": {
+  "determinants": 84,
+  "energies": [
+   -76.03707991474798
+  ],
+  "factor_miss": 1.9315040416670773e-15,
+  "miss": [
+   -4.747974458041426e-09
+  ],
+  "one_s_coefficient": 0.9957837757637013,
+  "one_s_is_first_s": true,
+  "openmolcas": [
+   -76.03707991
+  ],
+  "ras1_occupation": [
+   1.9999981983067023
+  ],
+  "scf_energy": -75.98397446572491,
+  "scf_miss": -2.4911628315749113e-11
+ }
+}
