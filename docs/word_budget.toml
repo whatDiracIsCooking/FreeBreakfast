@@ -4,7 +4,7 @@
 # doc_check/tests/word_budget.rs).
 
 "build.md" = 2600
-"caspt2.md" = 5500
+"caspt2.md" = 6800
 "casscf.md" = 5600
 "casscf_cubic.md" = 4000
 "casscf_gradient.md" = 5720
@@ -44,14 +44,14 @@
 "nevpt2_hessian.md" = 12700
 "overview.md" = 1600
 "programming_model.md" = 3100
-"rasscf.md" = 5100
+"rasscf.md" = 5300
 "rules.md" = 1000
-"rules/caspt2.md" = 1500
+"rules/caspt2.md" = 2000
 "rules/cc.md" = 2600
 "rules/core.md" = 8200
 "rules/devtools.md" = 2900
 "rules/integrals.md" = 700
-"rules/mcscf.md" = 5500
+"rules/mcscf.md" = 5800
 "rules/mp2.md" = 1700
 "rules/nevpt2.md" = 7834
 "rules/scf.md" = 2894

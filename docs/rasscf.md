@@ -93,6 +93,14 @@ D on the space's rows alone. S² moves spins between the two strings and
 leaves every orbital's occupation, so it maps the space into itself and
 needs no extended rows.
 
+The RDMs CASPT2 reads need no more: dm3 and dm2f, dm3f between two
+vectors of the space by the same argument, a generator at a time, and
+dm4f with the active Fock zeroed between subspaces ([`caspt2.md`](caspt2.md),
+"The zeroth-order Hamiltonian"), because that F maps the space into
+itself and dm4f is the transition dm3 between ⟨0\| and F\|0⟩. With f_tu
+whole, F\|0⟩ leaves the space and dm4f would need two more holes and
+electrons; `[caspt2]` does not build that.
+
 **Device tables.** A class a string, the block tables of the space and
 of the extended space (a block's first row, its α and β classes' first
 string and count) and the class-pair to block lookup, tenants of the
@@ -461,7 +469,9 @@ Refused by name where a config can ask: every derivative over a RAS
 reference, the gradient, the coupling and the Hessian with its dipole
 derivative (`[gradient]`, `[nac]`, `[hessian]` beside `[rasci]` or
 `[rasscf]`), and NEVPT2 over a RAS reference (`[nevpt2]` beside them).
-Not built and with no key: GAS, more than three subspaces or limits a
+CASPT2 over a RAS reference is built: `[caspt2]` beside a `[rasci]` or
+a `[rasscf]` is RASPT2 ([`caspt2.md`](caspt2.md), "The four
+references"). Not built and with no key: GAS, more than three subspaces or limits a
 subspace pair; the symmetric layout over several blocks, a contract of
 the sigma's. And the CASSCF's own out of scope ([`casscf.md`](casscf.md),
 "Out of scope"), AVAS, the conventional ERI, frozen orbitals and root

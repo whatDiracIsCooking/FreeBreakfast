@@ -2,7 +2,8 @@
 
 This page is the design of record for `[caspt2]`: the fully internally
 contracted DF-CASPT2 energy of every root of a `[casscf]` or a `[casci]`
-reference, state-specific, and with `multistate` the XMS, XDW and RMS
+reference, or of a `[rasscf]` or a `[rasci]` over a restricted active
+space (RASPT2), state-specific, and with `multistate` the XMS, XDW and RMS
 effective Hamiltonians of a state average's roots together, each over the
 density fitting of the SCF's `EriManager`, on gpu0. It is a new
 derivation: no `cpp-final` module is ported.
@@ -28,13 +29,14 @@ holds, and the issue's PR amends the page if the code proves it wrong.
 | Which ERI | Density fitting alone, the SCF's `EriManager` and its aux set; `[eri] mode = "conventional"` refused when the config is read | Every correlated method uses the ERI of the preceding SCF ([`mp2.md`](mp2.md), "The energy") |
 | Where it runs | gpu0, the manager's J/K calls and transforms aside; not split | The amplitudes are resident on one card ("Where it runs and what it holds") |
 | Which contraction | Fully internally contracted, single-state single-reference: each state, each rotated state in the multistate forms, has its own first-order space | The standard CASPT2 (Andersson, Malmqvist, Roos), and the one OpenMolcas computes, the outside comparison's |
-| H0 | The generalized Fock operator projected on the reference and on the first-order space; the classes coupled through f_it, f_ta and f_ia, solved together | The coupled H0 is what makes CASPT2 invariant to rotations within the core, active and virtual spaces |
+| H0 | The generalized Fock operator projected on the reference and on the first-order space; the classes coupled through f_it, f_ta and f_ia, solved together. Over a RAS reference f_tu is zeroed between different RAS subspaces before anything reads it (F̂′, "The zeroth-order Hamiltonian") | The coupled H0 is what makes CASPT2 invariant to rotations within the core, active and virtual spaces; over a RAS reference F̂′ is what OpenMolcas computes, within 8e-9 hartree on every RAS case of `experimental/ras/raspt2` (its README's "The verdict"), and F̂′\|0⟩ stays in the RAS space, so its 4-RDM needs no wider space than the sigma's |
 | Amplitudes | Spin-adapted by each like external pair's symmetry, ± as OpenMolcas's B±, E±, F±, G±, H±, in each class's orthonormal eigenbasis, resident on gpu0 | ± makes every class's metric block-diagonal over its external tuples, so each block is solved once and the couplings act between well-defined amplitudes; a run whose amplitudes do not fit is refused by the budget, nothing streamed |
-| The contracted 4-RDM | dm4f, the 4-RDM contracted with the active Fock in its last generator, `fb-ci`'s ("Conventions and layouts") | With F last, every f-contraction a class reads is a transition RDM between ⟨0\| and F\|0⟩, at the order of the class's metric |
+| The contracted 4-RDM | dm4f, the 4-RDM contracted with the active Fock in its last generator, `fb-ci`'s ("Conventions and layouts"); over a RAS reference with F̂′'s active block, over the space's blocks at the sigma's extended space | With F last, every f-contraction a class reads is a transition RDM between ⟨0\| and F\|0⟩, at the order of the class's metric; F̂′\|0⟩ is a vector of the RAS space, so the transition is between two vectors of it and one more hole and electron is enough ([`rasscf.md`](rasscf.md), "The space") |
 | Multistate | `multistate = "none"`, `"xms"`, `"xdw"` or `"rms"`; the XMS Fock is the average at the reference's weights, fixed or dynamic | QD-NEVPT2's choice ([`nevpt2.md`](nevpt2.md), "QD-NEVPT2"): the reference's orbitals are the CASSCF's own at those weights |
 | IPEA | `ipea = 0.0` by default, not OpenMolcas's 0.25 | At 0 the energy is invariant to active rotations; any IPEA breaks it |
 | Frozen core | `frozen_core`, spelled as `[mp2]`'s ([`mp2.md`](mp2.md), "Config"), `false` by default | One spelling for every correlated method |
 | Spin | Every root has the molecule's spin; spin-free classes over spin-summed RDMs, the Fock spin-averaged | OpenMolcas's open-shell CASPT2, with no g1 to g3 correction |
+| A RAS reference | `[caspt2]` beside a `[rasci]` or a `[rasscf]`, the same eight classes over the RAS root, **the internal space omitted**: no function is built for the CAS-sector determinants outside the RAS space ("The four references") | OpenMolcas's RASPT2, which omits it; what it is worth is reported, not built (−9.4e-5 to −1.9e-3 hartree on the prototype's cases, its least denominator 0.25, no intruder) |
 | What is built | The energy alone; no reverse pass or tangent | The shapes a gradient reads are kept ("What a gradient will read") |
 | Layouts | Row-major, the last index fastest, everywhere | The tree's tensor convention, and `nevpt2::integrals`' |
 
@@ -70,6 +72,8 @@ What it reads of other crates and modules:
   `rdm4_f`, the contracted 4-RDM.
 - **`fb_mcscf::nevpt2`**: `integrals`, and `pc`'s metrics, one-body
   blocks, right-hand sides and solve.
+- **`fb_mcscf::ras`**: over a RAS reference its `Spec`, whose subspaces
+  F̂′ zeroes between and whose space the RDMs run over.
 - **`fb-recipes`**: `einsum`'s `permute` and `contract`, and `divide_t1`.
 - **`fb-mcscf`'s own** `fock` and `canonical`.
 
@@ -116,11 +120,20 @@ the vector's string sets and swap parity. At f = 1, F\|0⟩ = N\|0⟩ and
 dm4f = N dm3, N the active electron count. dm2f and dm3f are the same
 transition's dm1 and dm2, and ⟨F⟩ = E0^act.
 
+**Over a RAS reference** every RDM is over the space's blocks
+([`rasscf.md`](rasscf.md), "The space"), the CI vector in block order,
+each intermediate over the extended space at `max_holes + 1` and
+`max_electrons + 1`: that is exact for dm1 to dm3, dm2f and dm3f, and for
+dm4f with F̂′'s active block, since F̂′\|0⟩ is again a vector of the
+space. dm4f with f_tu whole would need two more of each, and is not
+built.
+
 ## The zeroth-order Hamiltonian
 
 H0 = P0 F̂ P0 + P_K F̂ P_K + P_SD F̂ P_SD, F̂ = Σ_pq f_pq E_pq
 (`caspt2.tex`, "The zeroth-order Hamiltonian"): P0 the reference, P_K
-the rest of the CAS space, P_SD the first-order space, the span of the
+the rest of the reference's CI space (the CAS space, or the RAS space
+over a RAS reference), P_SD the first-order space, the span of the
 eight classes. E0 = ⟨0\|F̂\|0⟩. The first-order equation is
 P_SD (H0 − E0) \|Ψ1⟩ = −P_SD H \|0⟩, and E2 = ⟨0\|H\|Ψ1⟩.
 
@@ -129,6 +142,20 @@ H0**, the state's for the state-specific form, the average's for XMS,
 each rotated state's for XDW and RMS, by `fb_mcscf::canonical`. **The
 active orbitals are not rotated**: at `ipea = 0` the energy is invariant
 to an active rotation, since H0 keeps f_tu whole.
+
+**Over a RAS reference the active block is F̂′'s**: f_tu is zeroed for t
+and u in different RAS subspaces (RAS1, RAS2, RAS3 of `ras`; one subspace
+when neither limit binds, where F̂′ = F̂), every other block of f as it
+is, and F̂′ defines H0, E0 = ⟨0\|F̂′\|0⟩ and every class's A, coupling and
+dm4f. The core and virtuals are canonical over f, which F̂′ does not
+touch. F̂′ maps the RAS space into itself, so (1 − P_RAS) F̂′\|0⟩ = 0,
+where F̂ with f_tu whole has a component outside it (0.21 to 0.28 on the
+prototype's RASSCF roots). The energy is invariant to an active rotation
+within each subspace, at `ipea = 0`; a rotation across subspaces changes
+the RAS space itself and is not a symmetry. f_tu whole over a RAS
+reference is not built: it is not OpenMolcas's (4.6e-3 to 1.3e-2 hartree
+off), and its dm4f needs the extended space at +2, up to 35 times the +1
+space's dimension on a [10, 2, 10] space.
 
 ## The classes
 
@@ -330,6 +357,13 @@ basis it meets OpenMolcas's where every γ_tt is near 2 or 0, and misses
 it at a singly occupied active orbital by up to 2.3e-3 hartree, Sir's
 share the most (#6637).
 
+Over a RAS reference the convention is the same, s_P from the RAS root's
+γ_tt in the RAS orbitals as given; **OpenMolcas's RASPT2 IPEA energy
+differs from it** (2.3e-4 hartree on `nh3_str2_631g_ras121` at
+ε = 0.25, 1.8e-4 in the subspace-wise quasi-canonical orbitals,
+unexplained, where IPEA 0 agrees to 8e-9), so a RAS IPEA run is held to
+the oracle's goldens alone.
+
 ## The state-specific result
 
 `caspt2::state` is the body of `[caspt2]`: it reads the reference's
@@ -352,17 +386,21 @@ root's error, a class's refusal among them, names the root.
 
 ## The multistate forms
 
-Over a `[casscf]` of n ≥ 2 roots and weights w (`caspt2.tex`, "The
+Over a `[casscf]` or a `[rasscf]` of n ≥ 2 roots and weights w (`caspt2.tex`, "The
 multistate forms"):
 
 - **XMS.** The Fock of the average, D = Σ_I w_I γ_I, its canonical core
   and virtual shared by every state; its matrix F_IJ = ⟨I\|F̂\|J⟩ over the
-  roots from their transition dm1; its eigenvectors U, **columns
-  ascending by eigenvalue, each signed so its largest-magnitude component
-  is positive**, the rotated states \|Ĩ⟩ = Σ_J \|J⟩ U_JI. Two eigenvalues
-  within 100 ε n of F's largest are refused, `Numerical` naming the pair,
-  never rotated arbitrarily. Each rotated state is solved in its own
-  first-order space, H0 the average's Fock and E0_Ĩ = ⟨Ĩ\|F̂\|Ĩ⟩.
+  roots from their transition dm1, **over a RAS reference with f_tu
+  whole**, before F̂′ is taken (OpenMolcas's order: `grpini.F90` builds
+  ⟨I\|F\|J⟩ before `ORBCTL` zeroes the blocks); its eigenvectors U,
+  **columns ascending by eigenvalue, each signed so its largest-magnitude
+  component is positive**, the rotated states \|Ĩ⟩ = Σ_J \|J⟩ U_JI. Two
+  eigenvalues within 100 ε n of F's largest are refused, `Numerical`
+  naming the pair, never rotated arbitrarily. Each rotated state is
+  solved in its own first-order space, H0 the average's Fock (F̂′ over a
+  RAS reference) and E0_Ĩ = ⟨Ĩ\|F̂\|Ĩ⟩. A rotated state is a combination
+  of the roots, so it is a vector of the RAS space.
 - **H_eff** = ⟨Ĩ\|H\|J̃⟩ + ½ (⟨Ĩ\|H\|Ψ1_J̃⟩ + ⟨J̃\|H\|Ψ1_Ĩ⟩), the
   reference block Uᵀ R U, R = ⟨I\|H\|J⟩ over the input roots (diag(E)
   over CASSCF or CASCI roots), the off-diagonals from J̃'s amplitudes
@@ -378,26 +416,44 @@ multistate forms"):
   solve there, and H_eff as XMS's, C not symmetric and symmetrized. At
   ζ = 0 every D_I is the equal-weight average, XMS's own when the
   reference's weights are equal and only then. A core or virtual
-  rotation leaves a CAS state unchanged, so C_IJ is evaluated in J̃'s
+  rotation leaves a CAS or RAS state unchanged, so C_IJ is evaluated in J̃'s
   orbitals, its ket's: one call per ordered pair, which XMS makes over
   its one frame.
 - **RMS** is XDW at ζ = ∞: ω the identity, each rotated state's Fock from its own
   density. It reads no ζ.
 
+XDW and RMS over a RAS reference take XMS's U (so F_IJ with f_tu whole)
+and each rotated state's own F̂′ for its H0; that order is OpenMolcas's
+for XMS and untested against it for the other two.
+
 **Fixed and dynamic weights are one path**: the reference's weights
 reach the step only through the converged state average
-([`casscf.md`](casscf.md), "Dynamic weights").
+([`casscf.md`](casscf.md), "Dynamic weights";
+[`rasscf.md`](rasscf.md), "Dynamic weights").
 
-## The two references
+## The four references
 
-`[caspt2]` reads whichever of `[casscf]` and `[casci]` the config has,
-and the same things of either: C, the CI vectors, the string sets, each
-root's energy and the (n_core, n_act) split; the weights from `[casscf]`
-alone. Both, or neither, is refused when the config is read. A `[casci]`
-is non-stationary, so f_ia couples its classes; a multi-root `[casci]`
-takes equal weights for the multistate forms. **The precision follows
-the reference's CI**, as NEVPT2's ([`nevpt2.md`](nevpt2.md), "The two
-references").
+`[caspt2]` reads whichever of `[casscf]`, `[casci]`, `[rasscf]` and
+`[rasci]` the config has, and the same things of each: C, the CI
+vectors, the string sets, each root's energy and the (n_core, n_act)
+split; the weights from `[casscf]` and `[rasscf]` alone; and of a RAS
+reference its `ras`, `max_holes` and `max_electrons`
+([`rasscf.md`](rasscf.md), "Config"), its CI vectors in block order.
+More than one, or none, is refused when the config is read. A `[casci]`
+or a `[rasci]` is non-stationary, so f_ia couples its classes; a
+multi-root `[casci]` or `[rasci]` takes equal weights for the multistate
+forms. **The precision follows the reference's CI**, as NEVPT2's
+([`nevpt2.md`](nevpt2.md), "The two references").
+
+Over a RAS reference the eight classes are the same and are built on the
+RAS root: every class function carries a core hole or a virtual
+electron, so it is orthogonal to the whole CAS sector, and S, A, b and
+the couplings are products of generators in \|0⟩, exact from RDMs taken
+over the extended space. **The internal space is omitted**: the
+determinants of the CAS sector outside the RAS space, which a RAS root's
+H\|0⟩ and E_tu\|0⟩ reach, have no function, as in OpenMolcas. The
+reference is a RAS root whatever its limits; at limits that do not bind
+it is the CAS root and the energy CASPT2's.
 
 ## Frozen core
 
@@ -455,7 +511,8 @@ budget with the bytes it needs, before anything is allocated.
 
 ## Config
 
-`[caspt2]` follows a `[casscf]` or a `[casci]`:
+`[caspt2]` follows a `[casscf]`, a `[casci]`, a `[rasscf]` or a
+`[rasci]`:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -467,8 +524,8 @@ budget with the bytes it needs, before anything is allocated.
 | `frozen_core` | `false` | As `[mp2] frozen_core` ([`mp2.md`](mp2.md), "Config") |
 
 Setup refuses, before anything is allocated: `[eri] mode =
-"conventional"`; both references or neither; `[casci] load = true`,
-whose files hold no CI vectors; an unknown `multistate`;
+"conventional"`; more than one reference or none; `[casci] load = true`
+or `[rasci] load = true`, whose files hold no CI vectors; an unknown `multistate`;
 a multistate form over one root; `zeta` given with `"none"`, `"xms"` or
 `"rms"`, or negative or not finite; `shift` and `imaginary_shift` both
 nonzero; a negative shift, imaginary shift or IPEA; a `frozen_core` past
@@ -509,7 +566,10 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 in the determinant basis over the tree's basis JSON and DF integrals, its
 goldens and their layouts `mcscf/gpu/tests/data/README.md`'s "`caspt2/`". The
 functional is defined at any CI vector and orbitals, so a layer check
-runs at seeded random inputs unless its row says otherwise.
+runs at seeded random inputs unless its row says otherwise. Over a RAS
+reference it is `tools/emit/raspt2_reference.py`, the same space at the
+RAS root over F̂′ with the internal space omitted, its goldens
+`caspt2/raspt2/` in that README.
 
 | What | Against | Bar | Why |
 |---|---|---|---|
@@ -532,10 +592,20 @@ runs at seeded random inputs unless its row says otherwise.
 | Open shells | the open-shell goldens | 1e-8 hartree | as closed shells |
 | A step from a config | the crate's own result | 1e-10 hartree | the wrapper adds nothing |
 | OpenMolcas's E2 and multistate correlation energies, but IPEA at a singly occupied active (#6637) | `tests/data/caspt2_outside/` | 2e-4 hartree | the fitting error of the correlation energy, conventional against DF: DF-MP2's at the same molecules under 1e-4, or a larger aux set |
+| dm1 to dm3, dm2f, dm3f and dm4f with F̂′ of a RAS vector, block order | the host's explicit operator product over the whole CAS sector | 1e-12 relative | the extended space at +1 is exact for them; the tiles' gemm rounding |
+| F̂′'s blocks, E0 over a RAS reference | the RAS goldens | 1e-10 | the DF contraction's rounding |
+| Each class's S and A, each coupling's σ, at a RAS reference | the RAS goldens | 1e-10; 1e-10 relative | as at a CAS one; A and the couplings have no host check from RDMs, so the goldens' determinant blocks are their only one |
+| The coupled total over a RAS reference, shifted or not, IPEA, open shells, the random vector and the RASCI | the RAS goldens | 1e-8 hartree | as the coupled total |
+| A RAS reference at limits that do not bind | the CASPT2 total over the same CAS root | 1e-10 hartree | the same space |
+| XMS, XDW and RMS over a state-averaged RASSCF, F_IJ with f_tu whole, H0 F̂′ | the RAS goldens' multistate case | 1e-10; 1e-8 hartree | as XMS |
+| OpenMolcas's RASPT2 E2 and XMS correlation energies at IPEA 0 | `tests/data/caspt2_outside/`, its RAS rows | 2e-4 hartree | as the CAS rows; IPEA over a RAS reference is not compared ("IPEA") |
 
 ## Out of scope
 
 Every derivative; the conventional ERI; multi-GPU and streamed
 amplitudes; the original MS-CASPT2 and the g1 to g3 open-shell
 corrections; a rotation of the active orbitals to natural orbitals under
-IPEA; spin-orbit coupling; a mixed-spin effective Hamiltonian.
+IPEA; spin-orbit coupling; a mixed-spin effective Hamiltonian. Over a
+RAS reference: the internal space (the CAS-sector determinants outside
+the RAS space, "The four references"); f_tu whole between subspaces;
+the agreement of IPEA with OpenMolcas's ("IPEA"); GAS.
