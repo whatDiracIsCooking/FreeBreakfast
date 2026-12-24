@@ -769,7 +769,75 @@ above is what the gradient moves by when `∂H⁽²⁾/∂x` is projected off th
 
 ### `qd_nevpt2_coupling`
 
-Not built yet (#6416).
+`coupling(...)` is `⟨P|dQ/dR⟩` of two QD-NEVPT2 states but for one term,
+`h_PQ/(W_Q − W_P) + d^CAS`, by the definition of
+[`nevpt2_gradient.md`](../../../docs/nevpt2_gradient.md#the-coupling), each
+piece apart:
+
+- `h_PQ = c_Pᵀ (∂H_eff) c_Q` is `qd_nevpt2_gradient.assemble` at
+  `Effective.mixing(P, Q)`, whose trace is zero;
+- `d^CAS = Σ T_IJ ⟨I|dJ/dR⟩`, `T = ½ (c_P c_Qᵀ − c_Q c_Pᵀ)`, is
+  `coupling.py`'s three root pairs mixed (`root_couplings`), so equal weights
+  only;
+- `d^PT2 = Σ X_xy ⟨x|dy/dR⟩` is not in it: no Python of the tree computes its
+  `X`, the first-order wavefunctions' transition density. `orbital_motion` is
+  the term at any `X` a caller has, the field's response in it.
+
+`density_motion` is the same response for `tr X D̄`. Both are one Z-vector,
+`H z = −s` with `K` in the operator, then `K(D_z)` in the explicit derivative
+and in the overlap's (`answer`); a source that reads no `F̄` brings no `K` of
+its own.
+
+`test_qd_nevpt2_coupling.py`, 8 tests, 194 s on a shared machine; `skewed_sa3`,
+equal weights, IEF-PCM, along one seeded direction, the re-converged step 3e-4
+bohr:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| `h_PQ` against `c_Pᵀ H_eff c_Q`'s difference, `c` held, 3 pairs (hartree/bohr) | 1e-6 | 8.5e-8 SC, 1.0e-9 PC |
+| `d^CAS` against the mixed CASSCF overlaps', 3 pairs (bohr⁻¹) | 1e-6 | 6.7e-11 |
+| `tr X dD̄`, a seeded symmetric `X`, relative | 1e-6 | 9.3e-11 |
+| `Σ X_pq ⟨p\|dq⟩`, a seeded `X` on `d^PT2`'s blocks, relative | 1e-6 | 9.0e-10 |
+| `h_PQ` of P, Q and of Q, P (hartree/bohr) | 1e-9 | 0 |
+| `h_PQ` from the gradients at `(c_P ± c_Q)/√2`, the nuclei cancelling | 1e-9 | 2.6e-10 |
+
+`h_PQ` and `h_QP` are the same number by construction, `ρ` being symmetrized;
+the row under it is the one that could fail. Without `K` in the operator `tr X
+dD̄` is 4.2e-2 of itself off and `⟨p|dq⟩`'s sum 7.6e-2; without `K(D_z)` in the
+overlap's term 2.6e-2 and 5.2e-2; without `K(D_IJ)` in the roots' sources the
+first and third states' `d^CAS` 3.2e-3 bohr⁻¹.
+
+**The step does not matter here**, and SC's 8.5e-8 is not the difference's: it
+is the same at every step, so it is the closed side's, whose SC `∂H⁽²⁾/∂x` is
+itself written to 3.1e-8 (`qd_nevpt2`). The larger of the three pairs:
+
+| | | 1e-3 | 3e-4 | 1e-4 | 3e-5 |
+|---|---|---|---|---|---|
+| `h_PQ` | SC | 8.5e-8 | 8.5e-8 | 8.5e-8 | 8.5e-8 |
+| `h_PQ` | PC | 1.0e-9 | 1.0e-9 | 9.7e-10 | 1.2e-9 |
+| `d^CAS` | both | 3.6e-11 | 6.7e-11 | 1.8e-10 | 9.0e-10 |
+
+**The terms' sizes**: the largest element of each; `h_PQ`'s in hartree/bohr,
+named as in `qd_nevpt2_gradient`'s table, the last two in bohr⁻¹ (the script
+prints them):
+
+| States | | vacuum: root | H⁽²⁾ | `z` | `explicit`: `Σ ρ_IJ D_IJ` | `D⁽²⁾` | `D_z` | overlap: `K` of the root's | `K(D⁽²⁾)` | `K(D_z)` | `h_PQ` | `h_PQ`/gap | `d^CAS` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| first, second | SC | 3.8e-2 | 4.3e-3 | 3.5e-2 | 1.3e-3 | 1.5e-4 | 1.5e-3 | 6.5e-4 | 2.9e-5 | 6.5e-4 | 6.5e-4 | 4.2e-3 | 2.8e-1 |
+| first, third | SC | 1.7e-1 | 2.1e-2 | 1.7e-1 | 1.8e-3 | 4.4e-4 | 2.1e-3 | 1.2e-3 | 3.7e-4 | 1.6e-3 | 4.4e-2 | 1.3e-1 | 7.6e-1 |
+| second, third | SC | 1.1e-1 | 2.7e-3 | 1.0e-1 | 1.8e-3 | 3.0e-4 | 1.3e-3 | 1.2e-3 | 3.9e-5 | 1.1e-3 | 8.7e-3 | 4.3e-2 | 6.6e-1 |
+| first, second | PC | 3.8e-2 | 3.9e-3 | 3.7e-2 | 1.3e-3 | 2.6e-4 | 1.6e-3 | 6.5e-4 | 3.6e-5 | 7.0e-4 | 5.5e-4 | 3.6e-3 | 2.8e-1 |
+| first, third | PC | 1.7e-1 | 1.9e-2 | 1.9e-1 | 1.8e-3 | 4.2e-4 | 2.6e-3 | 1.2e-3 | 3.5e-4 | 2.0e-3 | 7.5e-2 | 2.1e-1 | 7.6e-1 |
+| second, third | PC | 1.1e-1 | 4.5e-3 | 1.0e-1 | 1.8e-3 | 2.8e-4 | 1.3e-3 | 1.2e-3 | 2.7e-5 | 1.1e-3 | 8.9e-3 | 4.4e-2 | 6.6e-1 |
+
+The gaps are 0.154, 0.355 and 0.201 hartree. In these states `d^CAS` is most of
+the coupling.
+
+**What the tree's definition leaves out**, and so this one: `⟨Ψ¹_P|∇Ψ¹_Q⟩`, of
+second order, and `⟨P|∇Ψ¹_Q⟩`, of first. The second is no smaller than what is
+kept: `⟨I|Ψ¹_J⟩` is zero at every geometry, so `⟨I|∇Ψ¹_J⟩ = −⟨Ψ¹_J|∇I⟩`, and
+mixed over the states it is `d^PT2` once more. The first-order sum would have
+`d^PT2` twice.
 
 ### `dw_qd_nevpt2`
 
