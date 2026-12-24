@@ -52,7 +52,7 @@ the forward is `../ccsd`'s, or `../mp2`'s through `../mp2_gradient`.
 | `fock` | the one-index terms and the hole–hole ladder backwards, a pair's term, the summed hole matrix and a pair's parts | an exact stencil, seeded, each step and the three composed | #6209 |
 | `ring` | the ring terms backwards, a pair's term and a pair's integrals | an exact stencil, seeded, the linear and the quadratic part apart and together | #6211 |
 | `singles` | the singles residual backwards, an LMO's sum and a pair's parts | an exact stencil, seeded, each step and the two composed | #6213 |
-| `energy` | the strong pairs' energies' partials, and the weak pairs' amplitudes backwards | an exact stencil and four-point differences, seeded | #6215 |
+| `energy` | the strong pairs' energies' partials, the Λ equations' right-hand side among them, and the weak pairs' amplitudes backwards | an exact stencil for the first, four-point differences for the second, seeded | #6215 |
 | `orbitals` | the orbital stage backwards, over all three transformations | differences of `frozen`'s orbital stage at converged LMOs | #6217 |
 | `crude` | the dropped pairs' energy and its derivative | equality with `classify`'s; differences of it | #6219 |
 | `residual` | the whole residual's transpose, and its integrals' adjoints | four-point differences of `Equations::residual`, seeded | #6221 |
