@@ -31,6 +31,7 @@ pub mod ensemble;
 pub mod ethylene;
 pub mod hessian;
 pub mod spawning;
+pub mod spectrum;
 pub mod trajectory;
 
 /// The PySCF call sequence, compiled in.

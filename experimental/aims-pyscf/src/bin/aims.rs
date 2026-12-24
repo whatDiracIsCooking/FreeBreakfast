@@ -6,6 +6,7 @@
 //! aims ensemble <config> --samples N [--first I] [--jobs K] [--cores C]
 //! aims average <dir>...
 //! aims analyze <config> [<dir>...]
+//! aims spectrum <config> --samples N [--first I] [--threads T] [--broadening W]
 //! ```
 //!
 //! `run` runs one initial condition, sample `I` (the file's
@@ -23,7 +24,14 @@
 //! `sample-*` directories). `analyze` prints, over the same directories
 //! (`output.dir` with none given), the file's `[analysis]` coordinates by
 //! point and state, where each spawn happened, and the initial state's
-//! lifetime (`fb_aims_pyscf::analysis`).
+//! lifetime (`fb_aims_pyscf::analysis`). `spectrum` prints samples
+//! `I .. I + N`'s excitation energies and oscillator strengths and their
+//! absorption band, each transition a Gaussian of standard deviation `W`
+//! hartree (`fb_aims_pyscf::spectrum`).
+//!
+//! With `[sampling] window`, `run` first solves the start's vertical
+//! excitation: a sample the window does not take leaves `rejected.txt` in
+//! its directory and is not run, and `ensemble` counts it and goes on.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -32,19 +40,26 @@ use std::time::{Duration, Instant};
 
 use fb_aims::checkpoint::LATEST;
 use fb_aims::run::{Ended, POPULATIONS};
+use fb_aims_pyscf::Pyscf;
 use fb_aims_pyscf::Settings;
 use fb_aims_pyscf::analysis::{self, OUTCOME};
 use fb_aims_pyscf::config::{self, Begin, Config};
 use fb_aims_pyscf::ensemble;
+use fb_aims_pyscf::spectrum::{self, Choice};
 
 /// The file a run started by `ensemble` writes its output to.
 const LOG: &str = "log.txt";
+/// The file a sample the window does not take leaves in its directory.
+const REJECTED: &str = "rejected.txt";
+/// `aims spectrum`'s broadening by default, hartree (0.054 eV).
+const BROADENING: f64 = 2e-3;
 
 const USAGE: &str = "usage:
   aims run <config> [--index I] [--threads N] [--resume] [--stop P]
   aims ensemble <config> --samples N [--first I] [--jobs K] [--cores C]
   aims average <dir>...
-  aims analyze <config> [<dir>...]";
+  aims analyze <config> [<dir>...]
+  aims spectrum <config> --samples N [--first I] [--threads T] [--broadening W]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -53,8 +68,9 @@ fn main() -> ExitCode {
         Some("ensemble") => many(&args[1..]),
         Some("average") => mean(&args[1..]),
         Some("analyze") => analyze(&args[1..]),
+        Some("spectrum") => spectrum(&args[1..]),
         _ => Err(format!(
-            "a subcommand: run, ensemble, average or analyze\n{USAGE}"
+            "a subcommand: run, ensemble, average, analyze or spectrum\n{USAGE}"
         )),
     };
     match done {
@@ -137,6 +153,9 @@ fn single(args: &[String]) -> Result<(), String> {
         threads,
         ..Settings::default()
     };
+    if begin == Begin::Start && rejected(&config, index, &settings, &dir)? {
+        return Ok(());
+    }
     let began = Instant::now();
     let ran = config::run(&config, index, settings, begin, stop).map_err(|e| e.to_string())?;
     let wall = began.elapsed().as_secs_f64();
@@ -190,6 +209,68 @@ fn single(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the window leaves sample `index` out, saying so in `dir`. A
+/// directory that holds a run already is refused, not left beside the word.
+fn rejected(config: &Config, index: u64, settings: &Settings, dir: &Path) -> Result<bool, String> {
+    let file = dir.join(REJECTED);
+    let _ = fs::remove_file(&file);
+    if config.sampling.window.is_none() {
+        return Ok(false);
+    }
+    let start = config.start(index).map_err(|e| e.to_string())?;
+    let pyscf = Pyscf::new().map_err(|e| format!("PySCF: {e}"))?;
+    let v = spectrum::vertical(&pyscf, &config.problem(), settings, &start.gaussian.centre)
+        .map_err(|e| format!("the vertical excitation: {e}"))?;
+    let choice = config.choice(index, &v).map_err(|e| e.to_string())?;
+    let (gap, f) = v.transitions[config.dynamics.initial_state - 1];
+    let text = format!("{choice:?} gap {gap:e} strength {f:e}\n");
+    print!("window: {text}");
+    if choice == Choice::Accepted {
+        return Ok(false);
+    }
+    if dir.join(POPULATIONS).exists() {
+        return Err(format!(
+            "{}: holds a run of a sample the window does not take",
+            dir.display()
+        ));
+    }
+    fs::create_dir_all(dir)
+        .and_then(|()| fs::write(&file, text))
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(true)
+}
+
+fn spectrum(args: &[String]) -> Result<(), String> {
+    let known = ["--samples=", "--first=", "--threads=", "--broadening="];
+    let (path, flags) = flags(args, &known)?;
+    let config = Config::load(Path::new(path)).map_err(|e| e.to_string())?;
+    let (mut samples, mut first, mut threads, mut broadening) = (0, 0, 2, BROADENING);
+    for (flag, value) in flags {
+        match flag {
+            "--samples" => samples = number(flag, value)?,
+            "--first" => first = number(flag, value)?,
+            "--threads" => threads = number(flag, value)?,
+            _ => broadening = number(flag, value)?,
+        }
+    }
+    if samples == 0 {
+        return Err("--samples is needed, 1 or more".into());
+    }
+    if threads == 0 {
+        return Err("--threads 0".into());
+    }
+    if !(broadening.is_finite() && broadening > 0.0) {
+        return Err(format!("--broadening {broadening}: not a positive number"));
+    }
+    let settings = Settings {
+        threads,
+        ..Settings::default()
+    };
+    let text = spectrum::report(&config, &settings, first, samples, broadening)?;
+    print!("{text}");
+    Ok(())
+}
+
 fn many(args: &[String]) -> Result<(), String> {
     let (path, flags) = flags(args, &["--samples=", "--first=", "--jobs=", "--cores="])?;
     let config = Config::load(Path::new(path)).map_err(|e| e.to_string())?;
@@ -219,12 +300,12 @@ fn many(args: &[String]) -> Result<(), String> {
     let began = Instant::now();
     let mut queue = first..first + samples;
     let mut running: Vec<(u64, Child, Instant)> = vec![];
-    let (mut ok, mut failed, mut skipped) = (0, vec![], 0);
+    let (mut ok, mut failed, mut skipped, mut outside) = (0, vec![], 0, 0);
     loop {
         while running.len() < jobs {
             let Some(index) = queue.next() else { break };
             let dir = config.run_dir(index);
-            if dir.join(OUTCOME).exists() {
+            if dir.join(OUTCOME).exists() || dir.join(REJECTED).exists() {
                 skipped += 1;
                 continue;
             }
@@ -265,7 +346,10 @@ fn many(args: &[String]) -> Result<(), String> {
                 None => k += 1,
                 Some(status) => {
                     let wall = since.elapsed().as_secs_f64();
-                    if status.success() {
+                    if status.success() && config.run_dir(*index).join(REJECTED).exists() {
+                        outside += 1;
+                        println!("sample {index}: not taken by the window, {wall:.1} s");
+                    } else if status.success() {
                         ok += 1;
                         println!("sample {index}: done in {wall:.1} s");
                     } else {
@@ -281,7 +365,8 @@ fn many(args: &[String]) -> Result<(), String> {
         }
     }
     println!(
-        "{ok} done, {skipped} already done, {} failed {failed:?}; wall {:.1} s",
+        "{ok} done, {outside} not taken by the window, {skipped} already done, {} failed \
+         {failed:?}; wall {:.1} s",
         failed.len(),
         began.elapsed().as_secs_f64()
     );

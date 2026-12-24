@@ -22,10 +22,13 @@ use fb_aims::refine::Refine;
 use fb_aims::run::{self, Counted, Ended, Files, Resumed};
 use fb_aims::selection::Selection;
 use fb_aims::spawn::{CAP, Direction, Spawning};
+use rand::{RngExt, SeedableRng};
+use rand_chacha::ChaCha8Rng;
 use serde::{Deserialize, Deserializer};
 
 use crate::analysis::Coordinate;
 use crate::electronic::SaCasscf;
+use crate::spectrum::{Choice, Vertical};
 use crate::{Converged, Problem, Pyscf, spawning};
 
 /// One configuration file, every path in it resolved against the file's
@@ -170,6 +173,15 @@ pub struct Sampling {
     /// frequency (none by default).
     #[serde(default)]
     pub frozen: Vec<usize>,
+    /// The excitation energies from the ground state to
+    /// `dynamics.initial_state`, hartree, a sample is taken in
+    /// ([`Config::choice`]); absent, every sample is.
+    #[serde(default)]
+    pub window: Option<[f64; 2]>,
+    /// The oscillator strength taken for certain in the window (1 by
+    /// default); a weaker sample is taken with its share of it.
+    #[serde(default = "strength")]
+    pub strength: f64,
 }
 
 /// Where a run writes.
@@ -290,6 +302,9 @@ fn screen() -> f64 {
 }
 fn cap() -> usize {
     CAP
+}
+fn strength() -> f64 {
+    1.0
 }
 fn every() -> usize {
     5
@@ -413,6 +428,17 @@ impl Config {
             return Err("dynamics.substeps = 0: not at least 1".into());
         }
         self.analysis.check(s.atoms.len())?;
+        if let Some([low, high]) = self.sampling.window {
+            if !(low >= 0.0 && low < high && high.is_finite()) {
+                return Err(format!(
+                    "sampling.window = [{low}, {high}]: not two energies, the lower first"
+                ));
+            }
+            if d.initial_state == 0 {
+                return Err("sampling.window: dynamics.initial_state is the ground state".into());
+            }
+        }
+        positive("sampling.strength", self.sampling.strength)?;
         let t = self.sampling.temperature;
         if !(t.is_finite() && t >= 0.0) {
             return Err(format!(
@@ -474,6 +500,43 @@ impl Config {
         let d = &self.dynamics;
         spawning::selection(&d.selection, d.selection_epsilon, self.sampling.seed, index)
             .expect("a selection Config::parse took")
+    }
+
+    /// Whether the window takes sample `index`, whose excitations are `v`:
+    /// its energy to `dynamics.initial_state` inside `sampling.window`, ends
+    /// included, and a draw under `f / sampling.strength`. It rests on the
+    /// seed, the index and the sample alone. With no window, always. A
+    /// strength above `sampling.strength` inside the window is refused: its
+    /// share would be cut to 1.
+    pub fn choice(&self, index: u64, v: &Vertical) -> Result<Choice, Error> {
+        let Some([low, high]) = self.sampling.window else {
+            return Ok(Choice::Accepted);
+        };
+        let (gap, f) = v.transitions[self.dynamics.initial_state - 1];
+        if !(low..=high).contains(&gap) {
+            return Ok(Choice::Outside);
+        }
+        let most = self.sampling.strength;
+        if f > most {
+            return Err(Error::Config(format!(
+                "sample {index} has the oscillator strength {f:.6}, above sampling.strength = {most}"
+            )));
+        }
+        Ok(if self.window_draw(index) < f / most {
+            Choice::Accepted
+        } else {
+            Choice::Dark
+        })
+    }
+
+    /// Sample `index`'s uniform draw in [0, 1): ChaCha8 seeded by
+    /// `sampling.seed` on stream `index`, as the sample's own deviates and
+    /// its selections are, 2⁴⁰ words on, where neither reaches.
+    pub(crate) fn window_draw(&self, index: u64) -> f64 {
+        let mut rng = ChaCha8Rng::seed_from_u64(self.sampling.seed);
+        rng.set_stream(index);
+        rng.set_word_pos(1 << 40);
+        rng.random()
     }
 
     /// Sample `index`'s directory, `output.dir/sample-<index>`.
