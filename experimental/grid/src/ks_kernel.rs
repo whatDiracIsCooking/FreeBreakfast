@@ -31,7 +31,7 @@
 //! **What is held and what is evaluated again.**
 //! [`KsKernel::new`](crate::ks_kernel::KsKernel::new) walks the grid once and
 //! keeps the second partials at each point, and for a GGA `vsigma` and ∇ρ:
-//! one value a point for an LDA and seven for a GGA.
+//! ρ with them, two values a point for an LDA and eight for a GGA.
 //! [`KsKernel::apply`](crate::ks_kernel::KsKernel::apply) evaluates each
 //! chunk's AO block anew, as `ks::vxc` does at every build, so nothing held
 //! grows with the points times `nao`; δρ and the contraction are `ks::vxc`'s
@@ -42,6 +42,10 @@
 //! a fixed group at a time, added in point order, so the result does not
 //! depend on the thread count; the lower triangle alone is summed and
 //! mirrored, so it is symmetric exactly.
+//!
+//! **Its derivative by the density**, `d/dt f_{D + t X}[Y]`, is
+//! [`KsKernel::apply2`](crate::ks_kernel::KsKernel::apply2), in
+//! `ks_kernel/second.rs`.
 //!
 //! **As a CPHF kernel**, `δD -> δF` of [`fb_host_scf::cphf::Kernel`]:
 //!
@@ -61,6 +65,8 @@ use crate::ks_density::{self, CHUNK, Density};
 use crate::molecule::MolecularGrid;
 use crate::xc::{Functional, Xc2};
 
+mod second;
+
 /// The chunks [`KsKernel::apply`] runs in parallel before adding their
 /// sums, so that it holds at most this many partial matrices.
 const GROUP: usize = 64;
@@ -71,6 +77,8 @@ pub struct KsKernel<'a> {
     grid: &'a MolecularGrid,
     ao: &'a Ao<'a>,
     functional: Functional,
+    /// ρ at each point, for the third partials.
+    rho: Vec<f64>,
     /// `v2rho2` at each point.
     rho2: Vec<f64>,
     /// What a GGA takes beside it at each point; empty for an LDA.
@@ -134,6 +142,7 @@ impl<'a> KsKernel<'a> {
             grid,
             ao,
             functional,
+            rho: density.rho,
             rho2,
             gga: gga.into_iter().flatten().collect(),
         }

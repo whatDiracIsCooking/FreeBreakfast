@@ -2,7 +2,8 @@
 //! their level-1 SSF grids, at a seeded random `D = C Cᵀ` and seeded random
 //! symmetric trial densities: check (a), against the five-point central
 //! difference of `ks::vxc`'s matrix along the trial density; check (c), its
-//! symmetry as a form; and the result independent of the thread count.
+//! symmetry as a form; and the result independent of the thread count. Its
+//! derivative by D, `apply2`, by check (a) against differences of `apply`.
 
 use fb_basis::BasisSet;
 use fb_grid::ao::Ao;
@@ -56,6 +57,32 @@ fn norm(x: [f64; 3]) -> f64 {
     x.iter().map(|x| x * x).sum::<f64>().sqrt()
 }
 
+/// `|∇φ_μ|` at point p of the block `phi`, 0 where it holds the values alone.
+fn slope(phi: &[f64], n: usize, nao: usize, p: usize, mu: usize) -> f64 {
+    if phi.len() == n * nao {
+        return 0.0;
+    }
+    norm([1, 2, 3].map(|k| phi[p + n * (mu + nao * k)]))
+}
+
+/// At each point `M_X = Σ_μν |X_μν φ_μ φ_ν|` and
+/// `G_X = 2 Σ_μν |X_μν| |∇φ_μ| |φ_ν|`: the terms of X's |ρ| and of its |∇ρ|.
+fn terms(phi: &[f64], n: usize, nao: usize, x: &[f64]) -> Vec<[f64; 2]> {
+    (0..n)
+        .map(|p| {
+            let mut out = [0.0; 2];
+            for nu in 0..nao {
+                let half: f64 = (0..nao)
+                    .map(|mu| (x[mu + nao * nu] * phi[p + n * mu]).abs())
+                    .sum();
+                out[0] += half * phi[p + n * nu].abs();
+                out[1] += 2.0 * half * slope(phi, n, nao, p, nu);
+            }
+            out
+        })
+        .collect()
+}
+
 /// Sums over the grid of the magnitudes the rounding bounds take.
 struct Magnitudes {
     /// The largest `Σ_g w (|δv| φ_μ² + |δu| (φ_μ² + |∇φ_μ|²))` over μ, `δv`
@@ -74,32 +101,9 @@ fn magnitudes(case: &Case, functional: Functional, a: &[f64], b: &[f64]) -> Magn
     let phi = ao.eval(&case.grid.points, order(functional));
     let mut phi_d = vec![0.0; n * nao];
     let (density, xc) = chunk(&phi, n, nao, &case.dm, functional, &mut phi_d);
-    // At each point M_X = Σ_μν |X_μν φ_μ φ_ν| and G_X = 2 Σ_μν |X_μν| |∇φ_μ|
-    // |φ_ν|: the terms of |ρ| and of |∇ρ|.
     let gga = order(functional) > 0;
-    let slope = |p: usize, mu: usize| {
-        if gga {
-            norm([1, 2, 3].map(|k| phi[p + n * (mu + nao * k)]))
-        } else {
-            0.0
-        }
-    };
-    let size = |x: &[f64]| -> Vec<[f64; 2]> {
-        (0..n)
-            .map(|p| {
-                let mut out = [0.0; 2];
-                for nu in 0..nao {
-                    let half: f64 = (0..nao)
-                        .map(|mu| (x[mu + nao * nu] * phi[p + n * mu]).abs())
-                        .sum();
-                    out[0] += half * phi[p + n * nu].abs();
-                    out[1] += 2.0 * half * slope(p, nu);
-                }
-                out
-            })
-            .collect()
-    };
-    let (m_d, m_a, m_b) = (size(&case.dm), size(a), size(b));
+    let slope = |p: usize, mu: usize| slope(&phi, n, nao, p, mu);
+    let [m_d, m_a, m_b] = [&case.dm, a, b].map(|x| terms(&phi, n, nao, x));
     let mut diagonal = vec![0.0; nao];
     let mut form = 0.0;
     for p in 0..n {
@@ -237,6 +241,94 @@ fn symmetry_check(name: &str, seed: u64, functional: Functional) {
         (ab - ba).abs()
     );
     assert!((ab - ba).abs() <= bar, "{ab:e} vs {ba:e}, bar {bar:e}");
+}
+
+/// The largest element's rounding of `f[y]` at `case`, over ε: a bound, as
+/// [`Magnitudes::potential`] is V's. The sum's additions and 8 ulps are of
+/// `v2rho2`'s terms, its size and `A (1 + α₁ r_s)/ρ`, one order up from what
+/// `vrho`'s logarithms cancel from; `v3rho3` carries D's ρ's rounding and
+/// `v2rho2` that of y's.
+fn kernel_rounding(case: &Case, functional: Functional, y: &[f64]) -> f64 {
+    let ao = Ao::new(&case.basis);
+    let (n, nao) = (case.grid.points.len(), case.nao);
+    let phi = ao.eval(&case.grid.points, order(functional));
+    let mut phi_d = vec![0.0; n * nao];
+    let density = chunk(&phi, n, nao, &case.dm, functional, &mut phi_d).0;
+    let [m_d, m_y] = [&case.dm, y].map(|x| terms(&phi, n, nao, x));
+    let mut diagonal = vec![0.0; nao];
+    for p in 0..n {
+        let (w, rho) = (case.grid.weights[p], density.rho[p]);
+        let (_, second, third) = functional.eval3(rho, 0.0);
+        let r_s = (3.0 / (4.0 * std::f64::consts::PI * rho)).cbrt();
+        let own = second.v2rho2.abs() + 0.0311 * (1.0 + 0.2137 * r_s) / rho;
+        let [[d, _], [y, _]] = [m_d[p], m_y[p]];
+        let dv = (8.0 + sum_ops(n)) * own * y
+            + 2.0 * nao as f64 * (third.v3rho3.abs() * d * y + second.v2rho2.abs() * y);
+        for (mu, out) in diagonal.iter_mut().enumerate() {
+            *out += w * dv * phi[p + n * mu].powi(2);
+        }
+    }
+    largest(diagonal)
+}
+
+/// Check (a) of `apply2`: `g[X, Y]` equals the five-point central difference
+/// of `KsKernel::new(D + t X).apply(Y)` in t, every element, X and Y seeded.
+///
+/// **The step and the bar** are [`difference_check`]'s, for a function one
+/// order up: the truncation from the difference itself,
+/// `max |D(2h) − D(h)|`, as f's series in t runs in the same `h ρ_X/ρ`; and
+/// the rounding `2 δf/h`, [`kernel_rounding`]'s bound, at h = 1e-3.
+///
+/// `g[Y, X]` is held to the same difference: g is symmetric.
+fn second_difference_check(name: &str, seed: u64, functional: Functional) {
+    const H: f64 = 1e-3;
+    let case = case(name, seed);
+    let ao = Ao::new(&case.basis);
+    let (x, y) = (symmetric(seed + 1, case.nao), symmetric(seed + 2, case.nao));
+    let kernel = KsKernel::new(&case.grid, &ao, &case.dm, functional);
+    let (got, turned) = (kernel.apply2(&x, &y), kernel.apply2(&y, &x));
+    let f = [-4.0, -2.0, -1.0, 1.0, 2.0, 4.0].map(|t| {
+        let dm: Vec<f64> = case.dm.iter().zip(&x).map(|(d, x)| d + t * H * x).collect();
+        KsKernel::new(&case.grid, &ao, &dm, functional).apply(&y)
+    });
+    let stencil = |[m2, m1, p1, p2]: [usize; 4], h: f64, i: usize| {
+        (f[m2][i] - 8.0 * f[m1][i] + 8.0 * f[p1][i] - f[p2][i]) / (12.0 * h)
+    };
+    let fd = |i: usize| stencil([1, 2, 3, 4], H, i);
+    let elements = 0..case.nao * case.nao;
+    let truncation = largest(
+        elements
+            .clone()
+            .map(|i| stencil([0, 1, 4, 5], 2.0 * H, i) - fd(i)),
+    );
+    let rounding = 2.0 * EPS * kernel_rounding(&case, functional, &y) / H;
+    let (bar, error) = (
+        truncation + rounding,
+        largest(elements.flat_map(|i| [got[i] - fd(i), turned[i] - fd(i)])),
+    );
+    println!(
+        "{functional:?}, {name}: max |g| = {:.2e}, |g − fd| = {error:.1e}, bar {bar:.1e} \
+         (truncation {truncation:.1e})",
+        largest(got.iter().copied())
+    );
+    assert!(
+        error <= bar,
+        "{functional:?}, {name}: {error:e} over {bar:e}"
+    );
+}
+
+#[test]
+fn lda_apply2_is_the_derivative_of_the_kernel() {
+    second_difference_check("water", 65420, LDA);
+    second_difference_check("formaldehyde", 65424, LDA);
+}
+
+#[test]
+#[should_panic(expected = "takes an LDA, not Pbe")]
+fn apply2_refuses_a_gga() {
+    let case = case("water", 65428);
+    let ao = Ao::new(&case.basis);
+    let _ = KsKernel::new(&case.grid, &ao, &case.dm, PBE).apply2(&case.dm, &case.dm);
 }
 
 #[test]
