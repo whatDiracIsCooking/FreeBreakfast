@@ -160,7 +160,12 @@ fn theta_v(p: &Point, seed: u64) -> (Vec<f64>, Vec<f64>) {
     let pairs: Vec<(usize, usize)> = (0..r)
         .flat_map(|low| (low + 1..r).map(move |high| (low, high)))
         .collect();
-    let weights = direction(seed, pairs.len());
+    let mut weights = direction(seed, pairs.len());
+    if std::env::var_os("FB_DIAG_UNIT").is_some() {
+        weights = (0..pairs.len())
+            .map(|i| f64::from(u8::from(i == 0)))
+            .collect();
+    }
     let mut c_dot = vec![0.0; p.roots.len()];
     for (w, &pair) in weights.iter().zip(&pairs) {
         for (to, from) in c_dot.iter_mut().zip(theta_direction(p, pair)) {
@@ -182,7 +187,22 @@ fn the_mixtures_theta_rows_are_the_shares_difference_along_v() {
     let p = Point::equal();
     let (m, n3) = (p.water.n_mo, p.coordinates());
     let rho = p.qd[0].mix.clone();
-    let x = columns(&p);
+    let mut x = columns(&p);
+    if std::env::var_os("FB_DIAG_NOCI").is_some() {
+        x.ci.fill(0.0);
+    }
+    if std::env::var_os("FB_DIAG_NOTHETA").is_some() {
+        x.theta.fill(0.0);
+    }
+    if std::env::var_os("FB_DIAG_ORB").is_some() {
+        x.ci.fill(0.0);
+        x.theta.fill(0.0);
+    }
+    if std::env::var_os("FB_DIAG_UNIT").is_some() {
+        x.ci.fill(0.0);
+        x.orbital.fill(0.0);
+        x.theta.fill(0.0);
+    }
     let pairs = x.theta.len() / n3;
     let with_z = |theta: &[f64]| -> Vec<f64> {
         let mut y: Columns = x.clone();
