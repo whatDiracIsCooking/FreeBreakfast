@@ -45,6 +45,8 @@
 //! with an AO, and each of its derivatives, below the cutoff at every point
 //! of the chunk.
 
+use std::borrow::Cow;
+
 use rayon::prelude::*;
 
 use crate::ao::{Ao, Mask, Screen, components};
@@ -220,6 +222,14 @@ impl Kept {
             sub.extend(mask.aos().iter().map(|&mu| column[mu]));
         }
         sub
+    }
+
+    /// `values`, one per AO of the basis, at these AOs.
+    pub(crate) fn of<'v, T: Copy>(&self, values: &'v [T]) -> Cow<'v, [T]> {
+        match &self.mask {
+            None => Cow::Borrowed(values),
+            Some(mask) => mask.aos().iter().map(|&mu| values[mu]).collect(),
+        }
     }
 
     /// Adds `part`'s lower triangle, over these AOs, to `v`'s (`nao ×

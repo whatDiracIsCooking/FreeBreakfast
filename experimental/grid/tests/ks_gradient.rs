@@ -6,8 +6,10 @@
 //! partition schemes at level 1, the full gradient against the five-point
 //! central difference of E_xc, the grid and the AOs rebuilt at every
 //! displaced geometry and D's elements unchanged, and the gradient's
-//! translation invariance to the same bar; and the result independent of
-//! the thread count.
+//! translation invariance to the same bar; the result independent of the
+//! thread count; and the masked gradient against the dense one, to
+//! `common/mask_bar.rs`'s bars, on the small molecules and the timing
+//! lattice's 24 atoms.
 
 use std::path::{Path, PathBuf};
 
@@ -18,7 +20,7 @@ use fb_core::types::Double3;
 use fb_grid::ao::Ao;
 use fb_grid::becke::Scheme;
 use fb_grid::ks::{chunk, order, vxc};
-use fb_grid::ks_gradient::gradient;
+use fb_grid::ks_gradient::{gradient, gradient_masked};
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::xc::Functional;
 use rand::{RngExt, SeedableRng};
@@ -26,6 +28,12 @@ use rand_xorshift::XorShiftRng;
 use serde_json::Value;
 
 mod common;
+#[path = "common/fixed_density.rs"]
+mod fixed_density;
+#[path = "../src/bin/lattice/mod.rs"]
+mod lattice;
+#[path = "common/mask_bar.rs"]
+mod mask_bar;
 
 use common::{five_point, system};
 
@@ -433,4 +441,75 @@ fn central_difference_check(functional: Functional, systems: &[(u64, usize)]) {
             );
         }
     }
+}
+
+/// The masked gradient at an AO cutoff of 1e-10 against the dense one at a
+/// seeded random `D = C Cᵀ`, on one chunk in `stride` of the level-1 SSF
+/// grid: each component of each term to `mask_bar`'s bar for it, and the
+/// sum over the atoms zero to the total's. (The explicit and riding terms
+/// cancel under any mask, `t_μk` being the same in both.)
+fn check_masked(name: &str, z: &[u32], nuclei: &[[f64; 3]], basis: &BasisSet, stride: usize) {
+    const CUTOFF: f64 = 1e-10;
+    let ao = Ao::new(basis);
+    let dm = density_matrix(65540, ao.nao());
+    let full = MolecularGrid::new(z, nuclei, LEVEL, Scheme::Ssf).expect("the grid");
+    let keep = mask_bar::in_one_chunk_in(stride, full.points.len());
+    let grid = full.restricted(&keep);
+    for functional in [LDA, PBE] {
+        let dense = gradient(&grid, basis, &dm, functional).expect("the gradient");
+        let masked =
+            gradient_masked(&grid, basis, &dm, functional, Some(CUTOFF)).expect("the gradient");
+        let reach = mask_bar::reach(&grid, &ao, &dm, functional, CUTOFF);
+        let moving = mask_bar::gradient(&grid, &ao, &dm, functional, CUTOFF, &reach);
+        let weight = mask_bar::weight_term(&full, &keep, &reach);
+        let mut worst = [0.0_f64; 3];
+        for (c, &weight_bar) in weight.iter().enumerate() {
+            let errors = [
+                masked.explicit[c] - dense.explicit[c],
+                masked.riding[c] - dense.riding[c],
+                masked.weight[c] - dense.weight[c],
+            ];
+            for (t, (error, bar)) in errors.iter().zip([moving, moving, weight_bar]).enumerate() {
+                assert!(
+                    error.abs() <= bar,
+                    "{name} {functional:?} component {c} term {t}: off {error:e}, bar {bar:e}"
+                );
+                worst[t] = worst[t].max(error.abs());
+            }
+        }
+        let total = masked.total();
+        let mut sums = 0.0_f64;
+        for k in 0..3 {
+            let sum: f64 = total.iter().skip(k).step_by(3).sum();
+            let bar = 2.0 * moving + weight.iter().skip(k).step_by(3).sum::<f64>();
+            assert!(
+                sum.abs() <= bar,
+                "{name}: the sum along {k} is {sum:e}, bar {bar:e}"
+            );
+            sums = sums.max(sum.abs());
+        }
+        let bars = weight.iter().fold(0.0_f64, |m, b| m.max(*b));
+        println!(
+            "{name} {functional:?}: explicit off {:.1e}, riding {:.1e} (bar {moving:.1e}), weight \
+             {:.1e} (bar at most {bars:.1e}); |Σ_A dE/dR_A| {sums:.1e}",
+            worst[0], worst[1], worst[2]
+        );
+    }
+}
+
+/// [`check_masked`] on `fb_host_scf::molecules`' three.
+#[test]
+fn a_masked_gradient_is_the_dense_one_on_the_small_molecules() {
+    for name in ["water", "formaldehyde", "h2s"] {
+        let (z, nuclei) = fixed_density::molecule(name);
+        check_masked(name, &z, &nuclei, &fixed_density::basis(&z, &nuclei), 1);
+    }
+}
+
+/// [`check_masked`] on the 24-atom lattice, where masks bite.
+#[test]
+fn a_masked_gradient_is_the_dense_one_on_the_lattice() {
+    let (z, nuclei) = lattice::lattice([4, 3, 2], &mut lattice::Stream(5291));
+    let basis = lattice::cc_pvdz(&z, &nuclei).expect("the basis places");
+    check_masked("24 atoms", &z, &nuclei, &basis, 16);
 }

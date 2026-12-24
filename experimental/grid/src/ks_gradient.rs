@@ -79,15 +79,20 @@
 //! at a time and are added in point order, and the weight term takes the
 //! `e_g` of every point, one value each, so the result does not depend on
 //! the thread count and no buffer grows with the points times `nao` beyond
-//! a chunk's. No threshold: every AO at every point, as [`crate::ks`].
+//! a chunk's. No threshold unless asked, as [`crate::ks`]: at a cutoff
+//! ([`gradient_masked`](crate::ks_gradient::gradient_masked)) each chunk's
+//! AO block, products and pass over the AOs run over those whose values or
+//! derivatives through the block's order can exceed it there
+//! ([`crate::ks_density`], "The surviving AOs"). The explicit and riding
+//! terms take the same `t_μk`, so they cancel over C under any mask.
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
-use crate::ao::{Ao, PAIRS, components};
+use crate::ao::{Ao, PAIRS};
 use crate::ks::{self, order};
-use crate::ks_density::CHUNK;
+use crate::ks_density::{Blocks, CHUNK};
 use crate::molecule::MolecularGrid;
 use crate::response::{Gradient, weight_term};
 use crate::xc::Functional;
@@ -116,6 +121,27 @@ pub fn gradient(
     dm: &[f64],
     functional: Functional,
 ) -> Result<Gradient> {
+    gradient_masked(grid, basis, dm, functional, None)
+}
+
+/// [`gradient`] with each chunk's work over the AOs whose values or
+/// derivatives, through one past the density's order, can exceed `cutoff`
+/// in it ([`Ao::screen`]); at `None` over every AO, [`gradient`] itself.
+///
+/// # Errors
+///
+/// As [`gradient`].
+///
+/// # Panics
+///
+/// As [`gradient`], or if `cutoff` is not positive.
+pub fn gradient_masked(
+    grid: &MolecularGrid,
+    basis: &BasisSet,
+    dm: &[f64],
+    functional: Functional,
+    cutoff: Option<f64>,
+) -> Result<Gradient> {
     let natm = grid.nuclei.len();
     assert_eq!(
         basis.natoms() as usize,
@@ -136,7 +162,7 @@ pub fn gradient(
     // The AOs through one derivative past the density's (module doc).
     let ao_order = order(functional) + 1;
     let gga = order(functional) > 0;
-    let ncomp = components(ao_order);
+    let blocks = Blocks::new(&ao, ao_order, cutoff);
     let ranges: Vec<std::ops::Range<usize>> = (0..grid.points.len())
         .step_by(CHUNK)
         .map(|start| start..(start + CHUNK).min(grid.points.len()))
@@ -153,13 +179,14 @@ pub fn gradient(
             .par_iter()
             .zip(values[ends.0..ends.1].par_chunks_mut(CHUNK))
             .map_init(
-                || (Vec::new(), Vec::new()),
-                |(ao_chunk, phi_d): &mut (Vec<f64>, Vec<f64>), (range, e)| {
+                || (Vec::new(), Vec::new(), Vec::new()),
+                |(ao_chunk, phi_d, sub): &mut (Vec<f64>, Vec<f64>, Vec<f64>), (range, e)| {
                     let points = &grid.points[range.clone()];
                     let n = points.len();
-                    ao_chunk.resize(n * nao * ncomp, 0.0);
+                    let kept = blocks.eval(points, ao_chunk);
+                    let (nao, dm) = (kept.len(), kept.restrict(dm, sub));
+                    let atom_of = kept.of(&atom_of);
                     phi_d.resize(n * nao, 0.0);
-                    ao.eval_chunk(points, ao_order, ao_chunk);
                     let (density, xc) = ks::chunk(ao_chunk, n, nao, dm, functional, phi_d);
                     let wv: Vec<f64> = (0..n)
                         .map(|p| grid.weights[range.start + p] * xc[p].vrho)

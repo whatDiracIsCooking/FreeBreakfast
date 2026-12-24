@@ -30,8 +30,9 @@
 #![allow(dead_code)]
 
 use fb_grid::ao::{Ao, components};
+use fb_grid::becke_d1::{Riding, weight_d1};
 use fb_grid::ks::{chunk, order};
-use fb_grid::ks_density::CHUNK;
+use fb_grid::ks_density::{self, CHUNK};
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::xc::Functional;
 
@@ -161,4 +162,103 @@ pub fn in_one_chunk_in(stride: usize, points: usize) -> Vec<bool> {
     (0..points)
         .map(|i| (i / CHUNK).is_multiple_of(stride))
         .collect()
+}
+
+/// The bar on any one component of [`ks_gradient`](fb_grid::ks_gradient)'s
+/// explicit term and of its riding term, `reach` taken at the same
+/// arguments. Both are sums of `2 w_g t_μk` over points and AOs (the
+/// module's doc), so the bar is `Σ_g 2 w_g Σ_μ |δt_μ|` over all of both,
+/// with `P_μ = Σ_ν |φ_ν| |D_νμ|`, `Q_μ` the same of `|∇φ|` and `R_μ = Σ_ν
+/// |D_νμ|`:
+///
+/// ```text
+/// |δt_μ| <= b [ |vrho| P_μ + |u| √3 (P_μ + Q_μ) ]                  μ lost
+///         + b R_μ [ |vrho| |∇φ_μ| + |u| (|∇∇φ_μ| + √3 |∇φ_μ|) ]      ν lost
+///         + δvrho |∇φ_μ| P_μ + δu (|∇∇φ_μ| P_μ + |∇φ_μ| Q_μ),
+/// ```
+///
+/// the matrix norm of `∇∇φ` taken as its nine entries' and b on each
+/// component of a lost AO's derivatives.
+pub fn gradient(
+    grid: &MolecularGrid,
+    ao: &Ao<'_>,
+    dm: &[f64],
+    functional: Functional,
+    cutoff: f64,
+    reach: &[Reach],
+) -> f64 {
+    let nao = ao.nao();
+    let gga = order(functional) > 0;
+    let abs_dm: Vec<f64> = dm.iter().map(|d| d.abs()).collect();
+    let row: Vec<f64> = abs_dm.chunks_exact(nao).map(|c| c.iter().sum()).collect();
+    let sqrt3 = 3.0_f64.sqrt();
+    let mut bar = 0.0;
+    for (points, reach) in grid.points.chunks(CHUNK).zip(reach.chunks(CHUNK)) {
+        let n = points.len();
+        let values = ao.eval(points, order(functional) + 1);
+        // |φ|, |∇φ| and |∇∇φ| of every AO, n × nao each.
+        let norm = |components: &[(usize, f64)]| -> Vec<f64> {
+            (0..n * nao)
+                .map(|i| {
+                    let square =
+                        |&(k, times): &(usize, f64)| times * values[i + n * nao * k].powi(2);
+                    components.iter().map(square).sum::<f64>().sqrt()
+                })
+                .collect()
+        };
+        let phi = norm(&[(0, 1.0)]);
+        let first = norm(&[(1, 1.0), (2, 1.0), (3, 1.0)]);
+        let second = if gga {
+            norm(&[(4, 1.0), (5, 2.0), (6, 2.0), (7, 1.0), (8, 2.0), (9, 1.0)])
+        } else {
+            vec![0.0; n * nao]
+        };
+        let (mut p_mu, mut q_mu) = (vec![0.0; n * nao], vec![0.0; n * nao]);
+        let _ = ks_density::chunk(&phi, n, nao, 0, &abs_dm, &mut p_mu);
+        let _ = ks_density::chunk(&first, n, nao, 0, &abs_dm, &mut q_mu);
+        for (mu, row) in row.iter().enumerate() {
+            for (p, r) in reach.iter().enumerate() {
+                let i = p + n * mu;
+                let (pm, qm, d1, d2) = (p_mu[i], q_mu[i], first[i], second[i]);
+                let lost = r.vrho * pm + r.u * sqrt3 * (pm + qm);
+                let partner = row * (r.vrho * d1 + r.u * (d2 + sqrt3 * d1));
+                let moved = r.d_vrho * d1 * pm + r.d_u * (d2 * pm + d1 * qm);
+                bar += 2.0 * r.w * (cutoff * (lost + partner) + moved);
+            }
+        }
+    }
+    bar
+}
+
+/// The bar on each component of the weight term, `Σ_g v_g δe_g |dW_g|`, on
+/// the points of `full` that `keep` flags, `reach` taken on those.
+pub fn weight_term(full: &MolecularGrid, keep: &[bool], reach: &[Reach]) -> Vec<f64> {
+    let mut points = Vec::new();
+    let mut volumes = Vec::new();
+    for (parent, range) in full.ranges.iter().enumerate() {
+        let stamp = full.stamp(parent);
+        for (j, _) in range.clone().enumerate().filter(|(_, i)| keep[*i]) {
+            points.push(Riding {
+                parent,
+                offset: stamp.points[j],
+            });
+            volumes.push(stamp.weights[j]);
+        }
+    }
+    assert_eq!(points.len(), reach.len(), "reach is on the kept points");
+    let n3 = 3 * full.nuclei.len();
+    let mut bar = vec![0.0; n3];
+    for ((points, volumes), reach) in points
+        .chunks(CHUNK)
+        .zip(volumes.chunks(CHUNK))
+        .zip(reach.chunks(CHUNK))
+    {
+        let d1 = weight_d1(&full.charges, &full.nuclei, full.scheme, points).expect("H, C, O, S");
+        for ((row, v), r) in d1.chunks_exact(n3).zip(volumes).zip(reach) {
+            for (bar, d) in bar.iter_mut().zip(row) {
+                *bar += v * r.d_e * d.abs();
+            }
+        }
+    }
+    bar
 }
