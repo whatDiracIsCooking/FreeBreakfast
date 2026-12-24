@@ -14,19 +14,19 @@
 //! molecules and `three_center`'s high-l sets: the difference is the
 //! reference.
 
+mod three_center_common;
+
 use std::time::Instant;
 
+use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::Atom;
-use fb_basis::{BasisSet, ShellStamp};
-use fb_core::primitives::lower_index;
-use fb_core::types::Double3;
 use fb_host_scf::molecules::{self, TestMolecule};
-use fb_host_scf::three_center::{pair_count, tensor_into};
+use fb_host_scf::three_center::pair_count;
 use fb_host_scf::three_center_gradient::{Gradient, atoms_of, contract_gamma, contract_product};
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
-use serde_json::Value;
+use three_center_common::{dot, high_l, high_l_molecule, inputs, product_gamma, shell, tensor};
 
 const STEP: f64 = 1e-3;
 
@@ -66,61 +66,6 @@ fn relative_error(got: &[f64], want: &[f64]) -> f64 {
         .zip(want)
         .fold(0.0_f64, |m, (g, w)| m.max((g - w).abs()));
     worst / scale
-}
-
-/// The tensor of `basis` and `aux`.
-fn tensor(basis: &BasisSet, aux: &BasisSet) -> Vec<f64> {
-    let (n, naux) = (basis.nao_sphe() as usize, aux.nao_sphe() as usize);
-    let mut out = vec![f64::NAN; pair_count(n) * naux];
-    tensor_into(basis, aux, &mut out);
-    out
-}
-
-/// A shell of `(l, exponents, coefficients)` at `at`, primitive-normalized.
-fn shell(l: i32, exponents: &[f64], coefficients: &[f64], at: [f64; 3]) -> fb_basis::Shell {
-    let [x, y, z] = at;
-    ShellStamp::zipped(l, exponents, coefficients)
-        .primitive_normalized()
-        .place(Double3 { x, y, z })
-}
-
-/// The packed `Γ_kP = (D_μν + D_νμ) c_P` (`D_μμ c_P` on the diagonal) of
-/// the product form.
-fn product_gamma(density: &[f64], c: &[f64], n: usize) -> Vec<f64> {
-    let mut gamma = vec![0.0; pair_count(n) * c.len()];
-    for mu in 0..n {
-        for nu in 0..=mu {
-            let weight = if mu == nu {
-                density[mu + n * mu]
-            } else {
-                density[mu + n * nu] + density[nu + n * mu]
-            };
-            let k = lower_index(mu, nu);
-            for (g, x) in gamma[k * c.len()..(k + 1) * c.len()].iter_mut().zip(c) {
-                *g = weight * x;
-            }
-        }
-    }
-    gamma
-}
-
-fn dot(a: &[f64], b: &[f64]) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
-}
-
-/// Seeded inputs: a symmetric `D`, a `c` and a packed `Γ`.
-fn inputs(rng: &mut ChaCha8Rng, n: usize, naux: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
-    let mut d: Vec<f64> = (0..n * n).map(|_| rng.random_range(-1.0..1.0)).collect();
-    for mu in 0..n {
-        for nu in 0..mu {
-            d[nu + n * mu] = d[mu + n * nu];
-        }
-    }
-    let c = (0..naux).map(|_| rng.random_range(-1.0..1.0)).collect();
-    let gamma = (0..pair_count(n) * naux)
-        .map(|_| rng.random_range(-1.0..1.0))
-        .collect();
-    (d, c, gamma)
 }
 
 /// The sum rule's worst direction over every centre: each atom's
@@ -255,41 +200,10 @@ fn both_forms_match_the_difference_on_every_molecule() {
     );
 }
 
-fn numbers(value: &Value) -> Vec<f64> {
-    value
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|x| x.as_f64().unwrap())
-        .collect()
-}
-
-/// One of `three_center/high_l.json`'s sets (`orbital` or `aux`) on its
-/// molecule's atoms, grouped by atom.
-fn high_l(test: &TestMolecule, which: &str) -> BasisSet {
-    let table = molecules::read_json("three_center/high_l.json").unwrap();
-    let (mut shells, mut offsets) = (Vec::new(), vec![0]);
-    for a in test.molecule.atoms() {
-        let r = a.position;
-        for entry in table[which][a.element.symbol()].as_array().unwrap() {
-            let l = entry[0].as_i64().unwrap() as i32;
-            shells.push(shell(
-                l,
-                &numbers(&entry[1]),
-                &numbers(&entry[2]),
-                [r.x, r.y, r.z],
-            ));
-        }
-        offsets.push(shells.len() as u32);
-    }
-    BasisSet::with_atoms(shells, offsets, "")
-}
-
 #[test]
 fn every_class_through_g_and_l8_matches_the_difference() {
     let mut rng = ChaCha8Rng::seed_from_u64(56600);
-    let table = molecules::read_json("three_center/high_l.json").unwrap();
-    let test = molecules::load(table["molecule"].as_str().unwrap()).unwrap();
+    let test = high_l_molecule();
     let sets = |t: &TestMolecule| (high_l(t, "orbital"), high_l(t, "aux"));
     let (basis, aux) = sets(&test);
     let top = |b: &BasisSet| b.shells().iter().map(|s| s.angular_momentum()).max();
