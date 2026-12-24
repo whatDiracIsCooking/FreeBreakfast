@@ -22,7 +22,7 @@ use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
 use fb_integrals_sys::{
     FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS, FB_THREE_CENTER_DERIVATIVE_CELL_TARGET, gather_tables,
-    packed_gather, three_center_derivative_class,
+    packed_gather, three_center_derivative_class, three_center_derivative_stack,
 };
 
 use super::fragments::broadcast;
@@ -433,7 +433,8 @@ pub(super) fn kept_on(kept: &[Vec<[i32; 4]>], rows: &Range<usize>) -> Vec<Vec<[i
 /// `P + nb (n + n_ao (m + n_ao k))`, the derivative on m's centre, into
 /// the head of `x`, held on orbital `rows` m: on `ring`'s stream behind
 /// the GPU's work so far, those rows zeroed first so a dropped pair is
-/// zero, one launch per class and aux momentum over `kept`'s pairs, each
+/// zero, one launch per class and aux momentum over `kept`'s pairs, the
+/// largest kernel stack first, each
 /// deep cell cut into sub-cells at its launch's [`Split`] over `work`
 /// ([`Sizing::Kept`]), each launch's cells staged in `pinned` from
 /// region `at` of `p` on ([`cell_spans`]) and through `cells_dev`; then
@@ -477,8 +478,16 @@ pub(super) fn derivative_block(
         }
     }
     let spans = cell_spans(p, at, &ls);
+    let mut order = (ls.iter().zip(spans))
+        .map(|(&(cl, lp, n_cell), span)| {
+            let class = &d.classes[cl];
+            let stack = three_center_derivative_stack(up.physical(), (class.la, class.lb, lp))?;
+            Ok((stack, (cl, lp, n_cell), span))
+        })
+        .collect::<fb_core::error_handling::Result<Vec<_>>>()?;
+    order.sort_by_key(|&(stack, ..)| std::cmp::Reverse(stack));
     let mut flights = Vec::new();
-    for (&(cl, lp, n_cell), span) in ls.iter().zip(spans) {
+    for (_, (cl, lp, n_cell), span) in order {
         let class = &d.classes[cl];
         let mut h = pinned.tenant(&span);
         let of_l: Vec<usize> = shells

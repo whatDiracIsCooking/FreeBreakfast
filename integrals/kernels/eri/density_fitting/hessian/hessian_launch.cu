@@ -116,3 +116,22 @@ fb_three_center_hessian_class(const wwr_stream stream, const fb_primitive_pair_c
   }
   return static_cast<fb_launch_status>(wwr_get_last_error());
 }
+
+extern "C" fb_launch_status fb_three_center_hessian_stack(const int32_t la, const int32_t lb,
+                                                          const int32_t lp, const int32_t n_dens,
+                                                          size_t *bytes) {
+  if (bytes == nullptr || n_dens < 1 || n_dens > FB_THREE_CENTER_HESSIAN_MAX_DENSITIES) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  if (la < 0 || lb < la || lb > FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM || lp < 0 ||
+      lp > FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM) {
+    return FB_LAUNCH_UNSUPPORTED;
+  }
+  const void *const kernel = n_dens == 1
+                                 ? reinterpret_cast<const void *>(ssd2eri3_kernels[la][lb][lp])
+                                 : reinterpret_cast<const void *>(ssd2eri3_d6_kernels[la][lb][lp]);
+  wwr::wwrFuncAttributes attr{};
+  const wwr_status status = wwr_func_get_attributes(&attr, kernel);
+  *bytes = attr.localSizeBytes;
+  return static_cast<fb_launch_status>(status);
+}

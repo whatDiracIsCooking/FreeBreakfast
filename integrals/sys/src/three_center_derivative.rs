@@ -25,7 +25,7 @@ use crate::mmd_records::{RECORD_F64_FIELDS, class_view};
 use crate::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
     FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS, FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM,
-    fb_three_center_derivative_class,
+    fb_three_center_derivative_class, fb_three_center_derivative_stack,
 };
 
 /// The fields of one aux record.
@@ -201,6 +201,32 @@ pub fn three_center_derivative_class<'s, H: HostSlice<i32>>(
     };
     launch_status(&format!("{KERNEL} ({la}, {lb}, {lp})"), launch)?;
     Ok(uploaded)
+}
+
+/// The per-lane stack, in bytes, of the kernel
+/// [`three_center_derivative_class`] launches for class `(la, lb, lp)` on
+/// device `physical`: what a pass orders its launches by, largest first,
+/// read by [`fb_three_center_derivative_stack`], since the runtime grows
+/// the device's stack at each launch past the largest so far, at a cost
+/// that rises with the size (`docs/memory.md`, "Caps and margins").
+///
+/// # Errors
+/// A class with no kernel or the runtime's failure, as
+/// [`fb_core_gpu::device::launch_status`] maps it.
+#[track_caller]
+pub fn three_center_derivative_stack(
+    physical: i32,
+    (la, lb, lp): (i32, i32, i32),
+) -> Result<usize> {
+    let _current = ScopedDevice::new(physical);
+    let mut bytes = 0;
+    // SAFETY: a host query of one kernel's attributes, writing one local.
+    let query = || unsafe { fb_three_center_derivative_stack(la, lb, lp, &mut bytes) };
+    launch_status(
+        &format!("fb_three_center_derivative_stack ({la}, {lb}, {lp})"),
+        query,
+    )?;
+    Ok(bytes)
 }
 
 /// Asserts that each of the `n_cell` cells in `cells` (field-major) has its

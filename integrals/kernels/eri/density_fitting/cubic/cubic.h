@@ -61,6 +61,16 @@ fb_launch_status fb_three_center_cubic_class(wwr_stream stream,
                                              const int32_t *cells, int32_t n_ao, int32_t n_aux,
                                              int32_t n_atom, const double *gamma, double *t);
 
+/// Writes into *bytes the per-lane stack of the kernel fb_three_center_cubic_class
+/// launches for class (la, lb, lp),
+/// on the current device: what a caller orders the launches of a pass by, largest
+/// first, since the runtime grows a context's stack to each new largest at
+/// that launch, at a cost that rises with the size (docs/memory.md, "Caps and
+/// margins"). Returns FB_LAUNCH_INVALID_ARGUMENT for a null bytes and
+/// FB_LAUNCH_UNSUPPORTED for a class with no kernel (as for fb_three_center_cubic_class),
+/// writing nothing; otherwise the runtime's status.
+fb_launch_status fb_three_center_cubic_stack(int32_t la, int32_t lb, int32_t lp, size_t *bytes);
+
 #ifdef __cplusplus
 }
 #endif

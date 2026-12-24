@@ -76,6 +76,18 @@ fb_launch_status fb_three_center_hessian_class(wwr_stream stream,
                                                int32_t n_atom, int32_t n_dens, const double *gamma,
                                                double *h);
 
+/// Writes into *bytes the per-lane stack of the kernel fb_three_center_hessian_class
+/// launches for class (la, lb, lp) at n_dens densities,
+/// on the current device: what a caller orders the launches of a pass by, largest
+/// first, since the runtime grows a context's stack to each new largest at
+/// that launch, at a cost that rises with the size (docs/memory.md, "Caps and
+/// margins"). Returns FB_LAUNCH_INVALID_ARGUMENT for a null bytes or an n_dens
+/// outside [1, FB_THREE_CENTER_HESSIAN_MAX_DENSITIES] and
+/// FB_LAUNCH_UNSUPPORTED for a class with no kernel (as for fb_three_center_hessian_class),
+/// writing nothing; otherwise the runtime's status.
+fb_launch_status fb_three_center_hessian_stack(int32_t la, int32_t lb, int32_t lp, int32_t n_dens,
+                                               size_t *bytes);
+
 #ifdef __cplusplus
 }
 #endif
