@@ -72,8 +72,8 @@ use crate::{
 pub const STEP_TOLERANCE: f64 = 1e-6;
 
 /// The coupled preconditioner's floors, `coupled`'s.
-const DIAGONAL_FLOOR: f64 = 1e-8;
-const DENOMINATOR_FLOOR: f64 = 1e-3;
+pub(crate) const DIAGONAL_FLOOR: f64 = 1e-8;
+pub(crate) const DENOMINATOR_FLOOR: f64 = 1e-3;
 
 /// One row's solve of one physical column.
 #[derive(Clone, Default)]
@@ -132,12 +132,12 @@ struct Input {
 
 /// The coupled solve's buffers: −b, x, the preconditioner, the overlaps,
 /// and its staging.
-struct System {
-    b: DeviceBuf<f64>,
-    x: DeviceBuf<f64>,
-    inverse: DeviceBuf<f64>,
-    overlap: DeviceBuf<f64>,
-    staging: Option<PinnedBuf<f64>>,
+pub(crate) struct System {
+    pub(crate) b: DeviceBuf<f64>,
+    pub(crate) x: DeviceBuf<f64>,
+    pub(crate) inverse: DeviceBuf<f64>,
+    pub(crate) overlap: DeviceBuf<f64>,
+    pub(crate) staging: Option<PinnedBuf<f64>>,
 }
 
 static INPUT: Mutex<Option<Input>> = Mutex::new(None);
@@ -149,7 +149,7 @@ static OUTPUT: Mutex<Option<(Vec<Row>, Vec<Column>, Vec<Solved>, Vec<Residual>, 
 /// The harness's scratch at k = 1, as `PointS::mem_budget` lays it, then
 /// the coupled PCG's at one column of `count + R L`: its spans, and the
 /// bytes it adds (device, pinned).
-fn laid(s: &Shared) -> Result<(Pcg, (usize, usize))> {
+pub(crate) fn laid(s: &Shared) -> Result<(Pcg, (usize, usize))> {
     let (m, nc, a) = s.point.space;
     let count = Pairs::new(m, nc, a)?.count();
     let dim = s.alpha.count() * s.beta.count();
@@ -171,10 +171,39 @@ fn laid(s: &Shared) -> Result<(Pcg, (usize, usize))> {
     Ok((pcg, (device.bytes() - base.0, pinned.bytes() - base.1)))
 }
 
+/// The coupled PCG's scratch past the harness's ([`laid`]) and its
+/// [`System`], from `budget` in a step's `mem_budget`.
+///
+/// # Errors
+/// `Allocation` for a buffer past the cap; the pairs'.
+pub(crate) fn system(s: &Shared, budget: &Budget<'_>) -> Result<System> {
+    let (_, extra) = laid(s)?;
+    budget.scratch(0, Kind::Device, extra.0);
+    budget.scratch(0, Kind::Pinned, extra.1);
+    let (m, nc, a) = s.point.space;
+    let count = Pairs::new(m, nc, a)?.count();
+    let roots = s.point.weights.len();
+    let order = count + s.alpha.count() * s.beta.count() * roots;
+    let dev = |what: &str, len: usize| checked(what, budget.device(0, len), len);
+    let staging = budget.pinned(0, order);
+    if staging.len() < order {
+        return Err(Error::allocation(
+            "the coupled solve's staging: past the cap",
+        ));
+    }
+    Ok(System {
+        b: dev("−b", order)?,
+        x: dev("x", order)?,
+        inverse: dev("M", order)?,
+        overlap: dev("Cᵀ δ", roots * roots)?,
+        staging: Some(staging),
+    })
+}
+
 /// `A x` at x = (`orbital`, `ci`) by one `apply_coupled`, no rotation
 /// rows, through the check's buffers (`carried`'s).
 #[allow(clippy::type_complexity, reason = "A x's two rows and the staging")]
-fn product(
+pub(crate) fn product(
     held: &mut Held<'_>,
     relaxed: &mut RelaxedHessian<'_, '_>,
     (orbital, ci): (&[f64], &[f64]),
@@ -201,7 +230,7 @@ fn product(
 
 /// Each root's block of `ci` (`dim` rows a root) off every root of
 /// `roots` (the CI vectors, `dim` each, orthonormal).
-fn off_roots(ci: &mut [f64], roots: &[f64], dim: usize) {
+pub(crate) fn off_roots(ci: &mut [f64], roots: &[f64], dim: usize) {
     for block in ci.chunks_mut(dim) {
         for root in roots.chunks(dim) {
             let along: f64 = block.iter().zip(root).map(|(x, y)| x * y).sum();
@@ -217,7 +246,7 @@ fn off_roots(ci: &mut [f64], roots: &[f64], dim: usize) {
 /// b + A λ₀ in the energy's rows (CI rows times 2 w_r), its CI rows off
 /// every root, at `column`'s tolerance; and ‖r₀‖ / ‖b‖ in the solve's
 /// coordinates.
-fn correction(
+pub(crate) fn correction(
     column: &Column,
     (y_o, y_c): (&[f64], &[f64]),
     (weights, roots): (&[f64], &[f64]),
@@ -376,27 +405,7 @@ impl Step<Run> for CoupledCarriedS {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<PointOutput> {
         let out = <PointS as Step<Run>>::mem_budget(s, budget)?;
-        let (_, extra) = laid(s)?;
-        budget.scratch(0, Kind::Device, extra.0);
-        budget.scratch(0, Kind::Pinned, extra.1);
-        let (m, nc, a) = s.point.space;
-        let count = Pairs::new(m, nc, a)?.count();
-        let roots = s.point.weights.len();
-        let order = count + s.alpha.count() * s.beta.count() * roots;
-        let dev = |what: &str, len: usize| checked(what, budget.device(0, len), len);
-        let staging = budget.pinned(0, order);
-        if staging.len() < order {
-            return Err(Error::allocation(
-                "the coupled solve's staging: past the cap",
-            ));
-        }
-        *SYSTEM.lock().unwrap() = Some(System {
-            b: dev("−b", order)?,
-            x: dev("x", order)?,
-            inverse: dev("M", order)?,
-            overlap: dev("Cᵀ δ", roots * roots)?,
-            staging: Some(staging),
-        });
+        *SYSTEM.lock().unwrap() = Some(system(s, budget)?);
         Ok(out)
     }
 

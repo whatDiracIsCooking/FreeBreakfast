@@ -1,5 +1,6 @@
 //! The carried start extrapolated over two points, 2 λ₁′ − λ₀′:
-//! `extrapolated [--lrsb <dir>] [--scratch <dir>]` (#5414).
+//! `extrapolated [--lrsb <dir>] [--verlet <dir>] [--scratch <dir>]`
+//! (#5414, #5982).
 //!
 //! The cases are `path`'s (#4853): skew water (x₁ its first hydrogen
 //! moved +0.02 bohr along x) and decapentaene
@@ -13,12 +14,20 @@
 //! 1e-6 cold, carried (k ≥ 1) and extrapolated (k = 2). Prints
 //! `extrapolated.md`'s tables and the `acceptance:` lines, and exits 1 if
 //! a gated one fails (L-RSB's are said, not gated).
+//!
+//! With `--verlet <dir>` (#5982) the path is curved: x₂ is
+//! `<dir>/decapentaene_x2.xyz` and `<dir>/lrsb_x2.xyz`, one position-Verlet
+//! step from x₀ and x₁ on root 1's gradient at x₁ (`verlet.py`), and water,
+//! which has no such step, is not run; the binary prints |x₂ − (2 x₁ − x₀)|.
+//! On either path, k = 2 runs one more row, the coupled PCG from the
+//! extrapolated λ₀ (`coupled_carried`'s solve), and the binary prints each
+//! case's sums over its three columns.
 
 use std::path::{Path, PathBuf};
 
 use fb_core::constants::BOHR_PER_ANGSTROM;
-use fb_zvector_solves::extrapolated::{Extrapolated, Lambdas, run};
-use fb_zvector_solves::path::{Along, points};
+use fb_zvector_solves::extrapolated::{COUPLED_EXTRAPOLATED, Extrapolated, Lambdas, run};
+use fb_zvector_solves::path::{Along, points, points_through, read_xyz};
 use fb_zvector_solves::{Solved, Spec, install_logger};
 
 /// Skew water's x₁: its first hydrogen moved +0.02 bohr along x (`path`'s).
@@ -47,6 +56,24 @@ fn distance(x: &Solved, y: &Solved) -> f64 {
         .map(|(p, q)| (p - q).powi(2))
         .sum::<f64>()
         .sqrt()
+}
+
+/// |x₂ − (2 x₁ − x₀)| over every atom, and |x₁ − x₀|, in Ångström.
+fn curvature(x0: &Path, x1: &Path, x2: &Path) -> (f64, f64) {
+    let read = |p: &Path| read_xyz(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let (a, b, c) = (read(x0), read(x1), read(x2));
+    assert!(
+        a.len() == b.len() && b.len() == c.len(),
+        "x0, x1 and x2: not the same atoms"
+    );
+    let (mut off, mut step) = (0.0, 0.0);
+    for ((p, q), r) in a.iter().zip(&b).zip(&c) {
+        for i in 0..3 {
+            off += (r.1[i] - (2.0 * q.1[i] - p.1[i])).powi(2);
+            step += (q.1[i] - p.1[i]).powi(2);
+        }
+    }
+    (f64::sqrt(off), f64::sqrt(step))
 }
 
 fn verdict(ok: bool, gated: bool) -> &'static str {
@@ -155,13 +182,17 @@ fn table(
 fn main() {
     install_logger();
     let mut args = std::env::args().skip(1);
-    let (mut lrsb, mut scratch) = (None, None);
+    let (mut lrsb, mut verlet, mut scratch) = (None, None, None);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--lrsb" => lrsb = args.next().map(PathBuf::from),
+            "--verlet" => verlet = args.next().map(PathBuf::from),
             "--scratch" => scratch = args.next().map(PathBuf::from),
             other => {
-                eprintln!("usage: extrapolated [--lrsb <dir>] [--scratch <dir>]; not {other}");
+                eprintln!(
+                    "usage: extrapolated [--lrsb <dir>] [--verlet <dir>] [--scratch <dir>]; \
+                     not {other}"
+                );
                 std::process::exit(2);
             }
         }
@@ -172,20 +203,21 @@ fn main() {
         std::env::temp_dir().join(format!("fb-zvector-extrapolated-{}", std::process::id()))
     });
     std::fs::create_dir_all(&scratch).expect("the scratch directory");
-    let mut cases = vec![
-        (
+    let mut cases = Vec::new();
+    if verlet.is_none() {
+        cases.push((
             Spec::water(&root),
             water_moved(&root, &scratch),
             "water",
             true,
-        ),
-        (
-            Spec::decapentaene(&root),
-            root.join("experimental/step_redundancy/moved.xyz"),
-            "decapentaene",
-            true,
-        ),
-    ];
+        ));
+    }
+    cases.extend([(
+        Spec::decapentaene(&root),
+        root.join("experimental/step_redundancy/moved.xyz"),
+        "decapentaene",
+        true,
+    )]);
     match &lrsb {
         Some(dir) => {
             let mut spec = Spec::lrsb(dir).expect("the L-RSB inputs");
@@ -201,10 +233,27 @@ fn main() {
     let mut failed = false;
     let mut lines = Vec::new();
     let mut summary = Vec::new();
+    let mut sums = Vec::new();
     for (spec, moved, short, gated) in &cases {
         let dir = scratch.join(short);
         std::fs::create_dir_all(&dir).expect("the case's scratch");
-        let along = points(spec, moved, &dir).unwrap_or_else(|e| panic!("{}: {e}", spec.name));
+        let along = match &verlet {
+            Some(v) => {
+                let x2 = v.join(format!("{short}_x2.xyz"));
+                let (off, step) = curvature(&spec.xyz, moved, &x2);
+                println!(
+                    "\n{}: x₂ {}; |x₂ − (2 x₁ − x₀)| {off:.4e} Å ({:.4e} bohr), |x₁ − x₀| \
+                     {step:.4e} Å, ratio {:.3e}",
+                    spec.name,
+                    x2.display(),
+                    off * BOHR_PER_ANGSTROM,
+                    off / step
+                );
+                points_through(spec, &[moved.clone(), x2], &dir)
+            }
+            None => points(spec, moved, &dir),
+        };
+        let along = along.unwrap_or_else(|e| panic!("{}: {e}", spec.name));
         println!("\n### {}", spec.name);
         let mut before: Vec<Lambdas> = Vec::new();
         for k in 0..along.len() {
@@ -235,25 +284,52 @@ fn main() {
                             .map_or(0, |r| r.solved.passes)
                     };
                     summary.push(format!(
-                        "| {} | {} | {} | {} | {} | {} / {} / {} |",
+                        "| {} | {} | {} | {} | {} | {} | {} / {} / {} / {} |",
                         spec.name,
                         column.name,
                         of("cold, 1e-6"),
                         of("carried"),
                         of("extrapolated"),
+                        of(COUPLED_EXTRAPOLATED),
                         passes("cold, 1e-6"),
                         passes("carried"),
                         passes("extrapolated"),
+                        passes(COUPLED_EXTRAPOLATED),
                     ));
+                }
+                for name in [
+                    "cold, 1e-6",
+                    "carried",
+                    "extrapolated",
+                    COUPLED_EXTRAPOLATED,
+                ] {
+                    let rows: Vec<_> = e.rows.iter().filter(|r| r.name == name).collect();
+                    if !rows.is_empty() {
+                        sums.push(format!(
+                            "| {} | {name} | {} | {} | {:.2} |",
+                            spec.name,
+                            rows.iter().map(|r| r.solved.products).sum::<usize>(),
+                            rows.iter().map(|r| r.solved.passes).sum::<usize>(),
+                            rows.iter().map(|r| r.solved.seconds).sum::<f64>(),
+                        ));
+                    }
                 }
             }
         }
     }
     println!(
-        "\n### k = 2, products of H̃ a solve at 1e-6\n\n| Case | Column | Cold | Carried | \
-         Extrapolated | J/K passes (cold / carried / extrapolated) |\n|---|---|---|---|---|---|"
+        "\n### k = 2, products a solve at 1e-6\n\n| Case | Column | Cold | Carried | \
+         Extrapolated | Coupled, extrapolated λ₀ | J/K passes (cold / carried / extrapolated / \
+         coupled) |\n|---|---|---|---|---|---|---|"
     );
     for line in &summary {
+        println!("{line}");
+    }
+    println!(
+        "\n### k = 2, the three columns' sums\n\n| Case | Row | Products | J/K passes | Seconds \
+         |\n|---|---|---|---|---|"
+    );
+    for line in &sums {
         println!("{line}");
     }
     println!();

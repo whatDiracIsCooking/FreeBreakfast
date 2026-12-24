@@ -54,6 +54,10 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, ResponseCounts};
 use fb_mcscf::zvector::{BlockTenants, Lambda, response_tolerance_for};
 
+use crate::coupled;
+use crate::coupled_carried::{
+    DENOMINATOR_FLOOR, DIAGONAL_FLOOR, System, correction, laid, off_roots, product, system,
+};
 use crate::path::{Along, transport};
 use crate::{
     Column, EriS, PROBE_LINES, PointOutput, PointS, RING, Residual, Run, Shared, Solved, TOLERANCE,
@@ -67,10 +71,16 @@ pub const LOOSE: f64 = 1e-6;
 /// coordinates.
 pub type Lambdas = Vec<(Vec<f64>, Vec<f64>)>;
 
+/// The coupled PCG's row from the extrapolated start (#5982).
+pub const COUPLED_EXTRAPOLATED: &str = "coupled, extrapolated λ₀";
+
 /// One row: a column solved from a start at [`LOOSE`].
 #[derive(Clone)]
 pub struct Row {
-    /// "cold, 1e-6", "carried" or "extrapolated".
+    /// "cold, 1e-6", "carried", "extrapolated" or
+    /// [`COUPLED_EXTRAPOLATED`]. The last's products are of the coupled
+    /// operator (a J/K pass and two sigmas a root, r₀'s among them), the
+    /// others' of H̃.
     pub name: &'static str,
     /// The physical column's index: 0 g_0, 1 g_1, 2 g^(01).
     pub column: usize,
@@ -98,6 +108,8 @@ pub struct Extrapolated {
 /// The step's input: the named starts, a λ₀ a column each.
 static INPUT: Mutex<Option<Vec<(&'static str, Lambdas)>>> = Mutex::new(None);
 static OUTPUT: Mutex<Option<Vec<Row>>> = Mutex::new(None);
+/// The coupled PCG's buffers, made in `mem_budget`.
+static SYSTEM: Mutex<Option<System>> = Mutex::new(None);
 
 /// The harness's [`crate::baseline`] from `start`, if given: one
 /// `BlockTenants::solve` call, its costs metered. Its probe's products
@@ -191,7 +203,9 @@ impl Step<Run> for ExtrapolatedS {
     }
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<PointOutput> {
-        <PointS as Step<Run>>::mem_budget(s, budget)
+        let out = <PointS as Step<Run>>::mem_budget(s, budget)?;
+        *SYSTEM.lock().unwrap() = Some(system(s, budget)?);
+        Ok(out)
     }
 
     #[allow(
@@ -491,6 +505,98 @@ impl Step<Run> for ExtrapolatedS {
                 });
             }
         }
+
+        // The coupled PCG from the extrapolated λ₀ (#5982), as
+        // `coupled_carried`'s row from its carried one: r₀ = b + A λ₀ by
+        // one `apply_coupled`, its CI rows off every root, `A Δ = −r₀`
+        // from zero to the column's stop, λ = λ₀ + Δ. Its preconditioner
+        // (`coupled`'s) is built outside the row's costs.
+        let mut system = SYSTEM.lock().unwrap().take().expect("the system's buffers");
+        if let Some((_, lambdas)) = starts.iter().find(|(name, _)| *name == "extrapolated") {
+            let h0 = &mut out.check[3];
+            t.sigma
+                .diagonal(held.gpu(0), &t.sets.0, &t.sets.1, &mut part_mut(h0, 0, dim))?;
+            let (h0, back) = download(held, &out.check[3], dim, staging)?;
+            staging = back;
+            let mut inverse: Vec<f64> = (diagonal.iter())
+                .map(|d| if *d > DIAGONAL_FLOOR { 1.0 / d } else { 1.0 })
+                .collect();
+            for (e, w) in p.energies.iter().zip(&p.weights) {
+                inverse.extend(
+                    (h0.iter()).map(|d| 1.0 / (2.0 * w * (d - e).abs().max(DENOMINATOR_FLOOR))),
+                );
+            }
+            let back = system.staging.take().expect("the system's staging");
+            system.staging = Some(upload(held, &inverse, &mut system.inverse, back)?);
+            let (pcg, _) = laid(s)?;
+            let mut solver = pcg.carve(lease);
+            for (j, (column, (o, c))) in loose.iter().zip(lambdas).enumerate() {
+                let (passes, waits, clock) = (
+                    manager.passes(),
+                    fb_core_gpu::device::sync_meter().0,
+                    Instant::now(),
+                );
+                let ((y_o, y_c), back) =
+                    product(held, &mut relaxed, (o, c), out.check.each_mut(), staging)?;
+                staging = back;
+                let (corrected, ratio) = correction(column, (&y_o, &y_c), (&p.weights, &p.ci));
+                let [x_o, x_c, y_o, y_c] = &mut out.check;
+                let back = system.staging.take().expect("the system's staging");
+                let (delta, back) = coupled::solve(
+                    &mut solver,
+                    held,
+                    (&mut relaxed, manager),
+                    (&out.roots, &p.ci, &p.weights, &system.inverse),
+                    std::slice::from_ref(&corrected),
+                    [
+                        &mut system.b,
+                        &mut system.x,
+                        x_o,
+                        x_c,
+                        y_o,
+                        y_c,
+                        &mut system.overlap,
+                    ],
+                    back,
+                )?;
+                system.staging = Some(back);
+                let (mut d_o, mut d_c) = delta.lambda.into_iter().next().expect("one column");
+                d_o.iter_mut().zip(o).for_each(|(d, v)| *d += v);
+                d_c.iter_mut().zip(c).for_each(|(d, v)| *d += v);
+                off_roots(&mut d_c, &p.ci, dim);
+                let solved = Solved {
+                    orbital: d_o,
+                    ci: d_c,
+                    products: delta.products + 1,
+                    counts: ResponseCounts {
+                        solve_sigmas: delta.sigmas + 2 * roots,
+                        ..ResponseCounts::default()
+                    },
+                    passes: manager.passes() - passes,
+                    waits: fb_core_gpu::device::sync_meter().0 - waits,
+                    seconds: clock.elapsed().as_secs_f64(),
+                    ..Solved::default()
+                };
+                let residual;
+                (residual, staging) = unreduced(
+                    held,
+                    &mut relaxed,
+                    (column, &p.weights),
+                    (&solved.orbital, &solved.ci),
+                    out.check.each_mut(),
+                    staging,
+                )?;
+                rows_out.push(Row {
+                    name: COUPLED_EXTRAPOLATED,
+                    column: j,
+                    start: ratio,
+                    solved,
+                    residual,
+                    tolerance: column.tolerance,
+                });
+            }
+        }
+        drop(system);
         *OUTPUT.lock().unwrap() = Some(rows_out);
         out.staging = Some(staging);
         Ok(())

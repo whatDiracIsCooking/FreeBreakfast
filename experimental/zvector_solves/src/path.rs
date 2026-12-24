@@ -60,7 +60,8 @@ pub const POINTS: usize = 3;
 /// A converged point along the step, and S at its geometry.
 #[derive(Clone)]
 pub struct Along {
-    /// x_k = x₀ + k (x₁ − x₀).
+    /// The point's index along the path: x_k = x₀ + k (x₁ − x₀) on
+    /// [`points`]' straight line.
     pub k: usize,
     /// The converged point: C, the CI and the energies.
     pub point: Point,
@@ -68,8 +69,11 @@ pub struct Along {
     pub overlap: Vec<f64>,
 }
 
-/// An xyz file's comment and atoms, in its own units (Ångström).
-fn read_xyz(path: &Path) -> Result<Vec<(String, [f64; 3])>> {
+/// An xyz file's atoms, in its own units (Ångström).
+///
+/// # Errors
+/// `InvalidConfig` for a file it cannot read or parse.
+pub fn read_xyz(path: &Path) -> Result<Vec<(String, [f64; 3])>> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| Error::config(format!("{}: {e}", path.display())))?;
     let bad = |why: &str| Error::config(format!("{}: {why}", path.display()));
@@ -174,16 +178,31 @@ fn overlap(point: &Point) -> Result<Vec<f64>> {
 /// An xyz file's read or write, x₀ and x₁ of other atoms, a run's, or S's
 /// basis.
 pub fn points(spec: &Spec, moved: &Path, scratch: &Path) -> Result<Vec<Along>> {
+    let mut later = Vec::with_capacity(POINTS - 1);
+    for k in 1..POINTS {
+        let at = scratch.join(format!("x{k}.xyz"));
+        continued(&spec.xyz, moved, k, &at)?;
+        later.push(at);
+    }
+    points_through(spec, &later, scratch)
+}
+
+/// The points from `spec`'s geometry x₀ through `later`'s x₁, x₂, …,
+/// each converged by [`converge`] into `scratch/k<k>` (which must not
+/// hold the point's directory yet), k ≥ 1 carried from k − 1's run, as
+/// [`points`] does for its straight line. #5982's Verlet path names x₂.
+///
+/// # Errors
+/// A run's, or S's basis.
+pub fn points_through(spec: &Spec, later: &[PathBuf], scratch: &Path) -> Result<Vec<Along>> {
     let first = spec.name.split(' ').next().unwrap_or("point");
     let mut input = spec.input.clone();
-    let mut along = Vec::with_capacity(POINTS);
-    for k in 0..POINTS {
+    let mut along = Vec::with_capacity(later.len() + 1);
+    for k in 0..=later.len() {
         let xyz = if k == 0 {
             spec.xyz.clone()
         } else {
-            let at = scratch.join(format!("x{k}.xyz"));
-            continued(&spec.xyz, moved, k, &at)?;
-            at
+            later[k - 1].clone()
         };
         let at = Spec {
             name: format!("{}, k = {k}", spec.name),
