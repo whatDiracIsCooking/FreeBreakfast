@@ -1,0 +1,252 @@
+//! `fb_grid::ks_kernel` in the tree's cc-pVDZ on water and formaldehyde, on
+//! their level-1 SSF grids, at a seeded random `D = C Cᵀ` and seeded random
+//! symmetric trial densities: check (a), against the five-point central
+//! difference of `ks::vxc`'s matrix along the trial density; check (c), its
+//! symmetry as a form; and the result independent of the thread count.
+
+use fb_basis::BasisSet;
+use fb_grid::ao::Ao;
+use fb_grid::becke::Scheme;
+use fb_grid::ks::{chunk, order, vxc};
+use fb_grid::ks_density::CHUNK;
+use fb_grid::ks_kernel::KsKernel;
+use fb_grid::molecule::MolecularGrid;
+use fb_grid::xc::Functional;
+
+#[path = "common/fixed_density.rs"]
+mod fixed_density;
+
+use fixed_density::{basis, density_matrix, molecule, symmetric};
+
+const LEVEL: usize = 1;
+
+/// `lda,vwn`, the LDA every case takes.
+const LDA: Functional = Functional::SlaterVwn5;
+
+const EPS: f64 = f64::EPSILON;
+
+/// A molecule's basis, its level-1 SSF grid and a seeded random D.
+struct Case {
+    basis: BasisSet,
+    grid: MolecularGrid,
+    nao: usize,
+    dm: Vec<f64>,
+}
+
+fn case(name: &str, seed: u64) -> Case {
+    let (z, nuclei) = molecule(name);
+    let basis = basis(&z, &nuclei);
+    let nao = Ao::new(&basis).nao();
+    Case {
+        grid: MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::Ssf).expect("the grid"),
+        dm: density_matrix(seed, nao),
+        nao,
+        basis,
+    }
+}
+
+fn largest(x: impl IntoIterator<Item = f64>) -> f64 {
+    x.into_iter().fold(0.0, |m, v| m.max(v.abs()))
+}
+
+/// Sums over the grid of the magnitudes the rounding bounds take.
+struct Magnitudes {
+    /// The largest `Σ_g w (|δv| φ_μ² + |δu| (φ_μ² + |∇φ_μ|²))` over μ, `δv`
+    /// and `δu` one rounding ε of `vrho` and of `2 vsigma ∇ρ`.
+    potential: f64,
+    /// `Σ_g w Σ |f| X_a X_b`, the form `⟨a, f[b]⟩` with every term's
+    /// magnitude.
+    form: f64,
+}
+
+/// [`Magnitudes`] of `functional` at `case`, the form's between `a` and `b`.
+fn magnitudes(case: &Case, functional: Functional, a: &[f64], b: &[f64]) -> Magnitudes {
+    let ao = Ao::new(&case.basis);
+    let (n, nao) = (case.grid.points.len(), case.nao);
+    let phi = ao.eval(&case.grid.points, order(functional));
+    let mut phi_d = vec![0.0; n * nao];
+    let (density, xc) = chunk(&phi, n, nao, &case.dm, functional, &mut phi_d);
+    // M_X = Σ_μν |X_μν φ_μ φ_ν| at each point: |ρ|'s terms.
+    let size = |x: &[f64]| -> Vec<f64> {
+        let mut out = vec![0.0; n];
+        for nu in 0..nao {
+            for mu in 0..nao {
+                let d = x[mu + nao * nu].abs();
+                for (p, out) in out.iter_mut().enumerate() {
+                    *out += d * (phi[p + n * mu] * phi[p + n * nu]).abs();
+                }
+            }
+        }
+        out
+    };
+    let (m_d, m_a, m_b) = (size(&case.dm), size(a), size(b));
+    let mut diagonal = vec![0.0; nao];
+    let mut form = 0.0;
+    for p in 0..n {
+        let (w, rho) = (case.grid.weights[p], density.rho[p]);
+        let second = functional.eval2(rho, 0.0).1;
+        let r_s = (3.0 / (4.0 * std::f64::consts::PI * rho)).cbrt();
+        let own = xc[p].vrho.abs() + 0.0311 * (1.0 + 0.2137 * r_s);
+        let dv = 8.0 * own + second.v2rho2.abs() * 2.0 * nao as f64 * m_d[p] + sum_ops(n) * own;
+        for (mu, d) in diagonal.iter_mut().enumerate() {
+            *d += w * dv * phi[p + n * mu].powi(2);
+        }
+        form += w * second.v2rho2.abs() * m_a[p] * m_b[p];
+    }
+    Magnitudes {
+        potential: largest(diagonal),
+        form,
+    }
+}
+
+/// The additions one matrix element passes through on `n` points: its
+/// chunk's, then the chunks'.
+fn sum_ops(n: usize) -> f64 {
+    (CHUNK + n.div_ceil(CHUNK)) as f64
+}
+
+/// Check (a): `f[δD]` equals the five-point central difference of
+/// `ks::vxc`'s matrix along δD, every element.
+///
+/// **The step and the bar.** `D(h) = f[δD] + K h⁴ + O(h⁶) + r(h)`, its
+/// rounding `|r(h)| <= 1.5 δV / h` (the stencil's `(1 + 8 + 8 + 1)/12h`).
+///
+/// - Truncation, from the difference itself, as `tests/ks_gradient.rs` takes
+///   its own: `D(2h) − D(h) = 15 K h⁴ + r(2h) − r(h)`. The bar takes the
+///   largest `|D(2h) − D(h)|` over the matrix whole, 15 times the
+///   truncation, which covers the `O(h⁶)` left out: V's series runs in
+///   `h δρ/ρ`, and `|δρ|/ρ <= ||δD||/λ_min(D) ≈ 30` (`tests/ks.rs`), so at
+///   `2h` = 2e-3 each term is at most 0.06² of the one before.
+/// - Rounding, a bound and not an estimate: an element of V is a sum over a
+///   chunk's points and then over the chunks, at most [`sum_ops`] ε of its
+///   terms' magnitudes; each ρ, two nested sums over the AOs, is off by at
+///   most `2 nao ε M`, `M = Σ |D_μν φ_μ φ_ν|`, carried by `|v2rho2|`; and
+///   each `vrho` by a few ulps of its terms (8 are taken), its size and
+///   `A (1 + α₁ r_s)`, which PW92's and VWN's logarithms cancel from. By
+///   `2|φ_μ φ_ν| <= φ_μ² + φ_ν²` the largest element is bounded by the
+///   largest diagonal one ([`Magnitudes::potential`]).
+///
+/// So `bar = max |D(2h) − D(h)| + 2 δV / h`, at h = 1e-3. A missing term or a
+/// factor 2 is off by the size of `f[δD]` itself (printed).
+fn difference_check(name: &str, seed: u64, functional: Functional) {
+    const H: f64 = 1e-3;
+    let case = case(name, seed);
+    let ao = Ao::new(&case.basis);
+    let dd = symmetric(seed + 1, case.nao);
+    let kernel = KsKernel::new(&case.grid, &ao, &case.dm, functional).expect("the kernel");
+    let got = kernel.apply(&dd);
+    let at = |t: f64| {
+        let dm: Vec<f64> = case
+            .dm
+            .iter()
+            .zip(&dd)
+            .map(|(d, x)| d + t * H * x)
+            .collect();
+        vxc(&case.grid, &ao, &dm, functional).expect("V_xc").matrix
+    };
+    let v = [-4.0, -2.0, -1.0, 1.0, 2.0, 4.0].map(at);
+    let stencil = |[m2, m1, p1, p2]: [usize; 4], h: f64, i: usize| {
+        (v[m2][i] - 8.0 * v[m1][i] + 8.0 * v[p1][i] - v[p2][i]) / (12.0 * h)
+    };
+    let fd = |i: usize| stencil([1, 2, 3, 4], H, i);
+    let fd2 = |i: usize| stencil([0, 1, 4, 5], 2.0 * H, i);
+    let elements = 0..case.nao * case.nao;
+    let truncation = largest(elements.clone().map(|i| fd2(i) - fd(i)));
+    let delta_v = EPS * magnitudes(&case, functional, &dd, &dd).potential;
+    let bar = truncation + 2.0 * delta_v / H;
+    let error = largest(elements.map(|i| got[i] - fd(i)));
+    println!(
+        "{functional:?}, {name}: max |f| = {:.2e}, |f − fd| = {error:.1e}, bar {bar:.1e} \
+         (truncation {truncation:.1e})",
+        largest(got.iter().copied())
+    );
+    assert!(
+        error <= bar,
+        "{functional:?}, {name}: {error:e} over {bar:e}"
+    );
+}
+
+/// Check (c): `⟨a, f[b]⟩ = ⟨b, f[a]⟩`, two seeded random trial densities.
+///
+/// **The bar**, a bound: each side is one sum of the terms
+/// `w f_g X_a X_b`, δρ's two nested sums over the AOs on one side and the
+/// matrix element's over the points and the trace's over the AOs on the
+/// other, so every term passes through at most `4 nao` additions, [`sum_ops`]
+/// more, and some 20 products: `2 (4 nao + sum_ops + 20) ε` of the terms'
+/// magnitudes ([`Magnitudes::form`]), both sides together.
+fn symmetry_check(name: &str, seed: u64, functional: Functional) {
+    let case = case(name, seed);
+    let ao = Ao::new(&case.basis);
+    let (a, b) = (symmetric(seed + 2, case.nao), symmetric(seed + 3, case.nao));
+    let kernel = KsKernel::new(&case.grid, &ao, &case.dm, functional).expect("the kernel");
+    // The trace column by column, so a term passes 2 nao additions.
+    let form = |x: &[f64], y: &[f64]| -> f64 {
+        x.chunks_exact(case.nao)
+            .zip(y.chunks_exact(case.nao))
+            .map(|(x, y)| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>())
+            .sum()
+    };
+    let (ab, ba) = (form(&a, &kernel.apply(&b)), form(&b, &kernel.apply(&a)));
+    let ops = 4.0 * case.nao as f64 + sum_ops(case.grid.points.len()) + 20.0;
+    let bar = 2.0 * ops * EPS * magnitudes(&case, functional, &a, &b).form;
+    println!(
+        "{functional:?}, {name}: ⟨a, f b⟩ = {ab:.6e}, off {:.1e}, bar {bar:.1e}",
+        (ab - ba).abs()
+    );
+    assert!((ab - ba).abs() <= bar, "{ab:e} vs {ba:e}, bar {bar:e}");
+}
+
+#[test]
+fn water_lda_is_the_derivative_of_v_xc() {
+    difference_check("water", 60550, LDA);
+}
+
+#[test]
+fn formaldehyde_lda_is_the_derivative_of_v_xc() {
+    difference_check("formaldehyde", 60551, LDA);
+}
+
+#[test]
+fn lda_is_symmetric() {
+    symmetry_check("water", 60552, LDA);
+    symmetry_check("formaldehyde", 60553, LDA);
+}
+
+/// One thread and the caller's pool give the same bits, and the matrix is
+/// symmetric exactly.
+#[test]
+fn the_result_does_not_depend_on_the_thread_count() {
+    let case = case("water", 60554);
+    let ao = Ao::new(&case.basis);
+    let dd = symmetric(60555, case.nao);
+    for functional in [LDA] {
+        let apply = || {
+            KsKernel::new(&case.grid, &ao, &case.dm, functional)
+                .expect("the kernel")
+                .apply(&dd)
+        };
+        let pooled = apply();
+        let single = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .expect("a pool")
+            .install(apply);
+        assert_eq!(pooled, single, "{functional:?}");
+        for mu in 0..case.nao {
+            for nu in 0..mu {
+                assert_eq!(pooled[mu + case.nao * nu], pooled[nu + case.nao * mu]);
+            }
+        }
+    }
+}
+
+/// A GGA is refused by name.
+#[test]
+fn a_gga_is_unsupported() {
+    let case = case("water", 60556);
+    let ao = Ao::new(&case.basis);
+    let error = KsKernel::new(&case.grid, &ao, &case.dm, Functional::Pbe)
+        .err()
+        .expect("not written");
+    assert!(error.to_string().contains("Pbe"), "{error}");
+}
