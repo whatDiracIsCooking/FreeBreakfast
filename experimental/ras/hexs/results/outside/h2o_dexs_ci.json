@@ -1,0 +1,23 @@
+{
+ "reference": "h2o_dexs_ci",
+ "space": {
+  "determinants": 16,
+  "energies": [
+   -32.65815236773386
+  ],
+  "factor_miss": 1.9315040416670773e-15,
+  "miss": [
+   2.266141052587045e-09
+  ],
+  "one_s_coefficient": 0.9957837757637013,
+  "one_s_is_first_s": true,
+  "openmolcas": [
+   -32.65815237
+  ],
+  "ras1_occupation": [
+   0.0
+  ],
+  "scf_energy": -75.98397446572491,
+  "scf_miss": -2.4911628315749113e-11
+ }
+}

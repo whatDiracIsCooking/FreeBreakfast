@@ -1,0 +1,135 @@
+{
+ "rasscf": {
+  "at_openmolcas_orbitals": {
+   "average_miss": -4.436181200162537e-09,
+   "energy": -56.03445258443618,
+   "gap_to_next_root": 0.2510033105252063,
+   "gradient_norm": 7.094959284144491e-08,
+   "ground_1s_weight": {
+    "core": 8.798973809725262e-19,
+    "ras1": 1.0000000000005786,
+    "ras2": 1.2590461811038301e-17,
+    "virtual": 8.440433390244029e-18
+   },
+   "least_eigenvalue": 0.10069497053049282,
+   "least_mode_pairs": [
+    [
+     3,
+     0,
+     0.8966525662856824
+    ],
+    [
+     9,
+     6,
+     0.2510995035147913
+    ],
+    [
+     7,
+     6,
+     -0.21549597970793455
+    ]
+   ],
+   "minimum": false,
+   "miss": [
+    -4.436181200162537e-09
+   ],
+   "negative_eigenvalues": 0,
+   "one_s_coefficient": 0.9962839612610674,
+   "one_s_intact": true,
+   "one_s_is_first_s": true,
+   "openmolcas": [
+    -56.03445258
+   ],
+   "roots": [
+    -56.03445258443618
+   ],
+   "stationary": false
+  },
+  "drivers": {
+   "descent_steps": 0,
+   "macro_iterations": 7,
+   "mc1step_converged": true,
+   "newton_steps": 1
+  },
+  "free_openmolcas": {
+   "converged": false,
+   "inactive_overlaps_with_scf_1s": [
+    0.9997159579354948,
+    0.000272798436140531
+   ],
+   "iterations": 201,
+   "ras1_overlap_with_scf_1s": 0.022000830946079502,
+   "rasscf_energies": [
+    -56.0359288
+   ],
+   "stopped": "No convergence after 200 iterations"
+  },
+  "route_end": {
+   "average_miss": -3.825121552836208e-09,
+   "energy": -56.03445258382512,
+   "gap_to_next_root": 0.2510033017364677,
+   "gradient_norm": 1.4990062202416863e-12,
+   "ground_1s_weight": {
+    "core": 2.260448482711755e-31,
+    "ras1": 1.0000000000000027,
+    "ras2": 7.472898818313054e-31,
+    "virtual": 1.2228011015971231e-31
+   },
+   "least_eigenvalue": 0.10069497334877328,
+   "least_mode_pairs": [
+    [
+     3,
+     1,
+     -0.8060082309148036
+    ],
+    [
+     4,
+     1,
+     0.41770116783433314
+    ],
+    [
+     10,
+     6,
+     0.23279598597344456
+    ]
+   ],
+   "minimum": true,
+   "miss": [
+    -3.825121552836208e-09
+   ],
+   "negative_eigenvalues": 0,
+   "one_s_coefficient": 0.9962839610477855,
+   "one_s_intact": true,
+   "one_s_is_first_s": true,
+   "openmolcas": [
+    -56.03445258
+   ],
+   "roots": [
+    -56.03445258382512
+   ],
+   "stationary": true
+  },
+  "seconds": 37.36518611300016
+ },
+ "reference": "nh3_str2_ground",
+ "space": {
+  "determinants": 84,
+  "energies": [
+   -56.03445258443618
+  ],
+  "factor_miss": 1.1914645692242087e-15,
+  "miss": [
+   -4.436181200162537e-09
+  ],
+  "one_s_coefficient": 0.9962839612610674,
+  "one_s_is_first_s": true,
+  "openmolcas": [
+   -56.03445258
+  ],
+  "ras1_occupation": [
+   1.9999994233332086
+  ],
+  "scf_energy": -55.91853793624644,
+  "scf_miss": -4.4643400087807095e-10
+ }
+}
