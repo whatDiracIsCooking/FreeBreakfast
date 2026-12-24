@@ -49,7 +49,7 @@ builders' second line tangent in `tangent`, `cubic_product`
 (`sc_cubic_product`, `pc_cubic_product`, `qd_sc_cubic_product`,
 `qd_pc_cubic_product`, beside `hessian_product`), `cubic_response` (b^A,
 z^c,A, ζ^A, (Z, z)^A and μ^A) and `cubic` (`product_terms`,
-`skeleton_second`, `rotation_terms`, `koo_rows`, `multiplier_z`, `phi_parts`,
+`skeleton_second`, `rotation_terms`, `koo_rows`, `cas_parts`, `multiplier_z`, `phi_parts`,
 `eigenvalue_third`, `dynamic_third`, `n_parts`, `accumulate`). Of `fb_mcscf`:
 `adjoint_xyz` beside `adjoint_xy`, `df_cubic`'s and `cubic`'s z terms at a
 caller's multipliers, `zeta_terms`' third share. `fb-steps` holds the steps
@@ -298,8 +298,12 @@ E_ABC = e3 (E_cas's and Z's k = 3, df_cubic at the Lagrangian's relaxed density)
 each `(3 n_atom)³`, named as `cubic.json`'s `terms` names them; E_cas's
 and Z's groups are the CASSCF cubic's ([`casscf_cubic.md`](casscf_cubic.md),
 "A state average's root"), Z's at a caller's multipliers at one root of
-weight 1. The sum is symmetrized, its asymmetry and its sum over the
-atoms on each index reported.
+weight 1 (`cas_parts`). Both are in that form, z·∇_λ E at e^K, not in
+the moved orbitals' own frame: since e^{K + tZ} = e^K e^{t J(K) Z},
+J(K) Z = Σ_k (−1)^k ad_K^k Z / (k + 1)!, the own frame's Z·g is the
+global form's at the multiplier turned by J(K), as the harness's
+`third_nr` takes it. The sum is symmetrized, its asymmetry and its sum
+over the atoms on each index reported.
 
 ### A QD state
 

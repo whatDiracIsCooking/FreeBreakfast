@@ -17,6 +17,11 @@
 //! - **The first** ([`path_first`]): the central difference of L along
 //!   (d, x^d) at the same steps, the NEVPT2 nuclear gradient along d, L
 //!   being stationary in the parameters and the multipliers.
+//! - **Along κ_nr alone** ([`terms_at_nr`], [`path_third_nr`],
+//!   [`path_first_nr`]): the same with x^d's κ_oo dropped and the
+//!   multipliers' terms in the CASSCF cubic's global form
+//!   (`b::evaluate_global_nr`), the path `cas_parts::groups`' parts are
+//!   along.
 //! - **One evaluation's rounding** ([`rounding`]): 64 ε of each term's
 //!   scale, |E_cas| and |E_corr| for the energies, |E_cas| (the Fock's and
 //!   H₀'s) times the multiplier's 1-norm for the contractions, L's the sum.
@@ -46,6 +51,15 @@ pub fn terms_at(p: &Point, r: &[f64]) -> [f64; 6] {
     got.pop().expect("one evaluation").terms
 }
 
+/// [`terms_at`] along κ_nr alone, in the global form (the module's).
+///
+/// # Panics
+/// If the plan fails.
+pub fn terms_at_nr(p: &Point, r: &[f64]) -> [f64; 6] {
+    let mut got = b::evaluate_global_nr(&[p], (1.0, r), point::PC_FLOOR);
+    got.pop().expect("one evaluation").terms
+}
+
 /// Each term's ladder D(k h), k in [`RUNGS`], along a triple (the
 /// module's "The third").
 #[derive(Clone, Copy, Debug)]
@@ -72,7 +86,25 @@ impl Third {
 ///
 /// # Panics
 /// [`terms_at`]'s.
-pub fn path_third(p: &Point, (a, b, c): (&[f64], &[f64], &[f64]), h: f64) -> Third {
+pub fn path_third(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> Third {
+    third_by(p, dirs, h, terms_at)
+}
+
+/// [`path_third`] along κ_nr alone ([`terms_at_nr`]).
+///
+/// # Panics
+/// [`terms_at_nr`]'s.
+pub fn path_third_nr(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> Third {
+    third_by(p, dirs, h, terms_at_nr)
+}
+
+/// [`path_third`]'s body over the evaluation `at`.
+fn third_by(
+    p: &Point,
+    (a, b, c): (&[f64], &[f64], &[f64]),
+    h: f64,
+    at: fn(&Point, &[f64]) -> [f64; 6],
+) -> Third {
     let dirs = [a, b, c];
     let mut seen: HashMap<Vec<u64>, [f64; 6]> = HashMap::new();
     let d = RUNGS.map(|k| {
@@ -84,7 +116,7 @@ pub fn path_third(p: &Point, (a, b, c): (&[f64], &[f64], &[f64]), h: f64) -> Thi
                 .map(|i| s * (0..3).map(|k| signs[k] * dirs[k][i]).sum::<f64>())
                 .collect();
             let key: Vec<u64> = r.iter().map(|x| (x + 0.0).to_bits()).collect();
-            let terms = *seen.entry(key).or_insert_with(|| terms_at(p, &r));
+            let terms = *seen.entry(key).or_insert_with(|| at(p, &r));
             let weight = signs.iter().product::<f64>() / (8.0 * s * s * s);
             sum.iter_mut()
                 .zip(terms)
@@ -101,10 +133,23 @@ pub fn path_third(p: &Point, (a, b, c): (&[f64], &[f64], &[f64]), h: f64) -> Thi
 /// # Panics
 /// [`terms_at`]'s.
 pub fn path_first(p: &Point, d: &[f64], h: f64) -> [f64; 3] {
+    first_by(p, d, h, terms_at)
+}
+
+/// [`path_first`] along κ_nr alone ([`terms_at_nr`]).
+///
+/// # Panics
+/// [`terms_at_nr`]'s.
+pub fn path_first_nr(p: &Point, d: &[f64], h: f64) -> [f64; 3] {
+    first_by(p, d, h, terms_at_nr)
+}
+
+/// [`path_first`]'s body over the evaluation `at`.
+fn first_by(p: &Point, d: &[f64], h: f64, at: fn(&Point, &[f64]) -> [f64; 6]) -> [f64; 3] {
     RUNGS.map(|k| {
         let s = k * h;
-        let at = |s: f64| terms_at(p, &d.iter().map(|x| s * x).collect::<Vec<f64>>())[0];
-        0.5 / s * (at(s) - at(-s))
+        let l = |s: f64| at(p, &d.iter().map(|x| s * x).collect::<Vec<f64>>())[0];
+        0.5 / s * (l(s) - l(-s))
     })
 }
 

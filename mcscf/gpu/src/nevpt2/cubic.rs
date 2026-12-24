@@ -28,7 +28,10 @@
 //!   and `product` over every coordinate.
 //! - [`accumulate`]: the parts' sum, symmetrized, its asymmetry and its
 //!   sum rule.
+//! - [`cas_parts`]: one root's CASSCF parts along (κ_nr, c), E_cas's k =
+//!   2, 1 and 0 and the Z terms, in the CASSCF cubic's global form.
 
+pub mod cas_parts;
 pub mod dynamic;
 pub mod eigenvalue;
 pub mod koo;
