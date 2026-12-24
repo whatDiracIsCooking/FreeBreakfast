@@ -1,0 +1,23 @@
+[package]
+name = "fb-lambda-slab"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "EriManager::lambda's slab staging at L-RSB's shapes, five ways: today's host loop, a blocked one, the blocked one on scoped threads, the call's slab up whole and a device permute, and Λ on gpu0 with the permute alone, in one process"
+
+[[bin]]
+name = "slab"
+path = "src/bin/slab.rs"
+
+[dependencies]
+# The error value.
+fb-core = { path = "../../core/host" }
+# The ledger, the budget's buffers, the stream and the geam.
+fb-core-gpu = { path = "../../core/gpu" }
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../vendor/contracts" }
+
+[profile.release]
+debug = 1
