@@ -315,6 +315,11 @@ impl<const N: usize> FirstDerivatives<N> {
         }
     }
 
+    /// The nuclear coordinates, `3N`.
+    pub(crate) fn coordinates(&self) -> usize {
+        self.overlap.len() / self.size
+    }
+
     /// `S^R` at coordinate `x`.
     pub(crate) fn overlap(&self, x: usize) -> &[f64] {
         &self.overlap[x * self.size..][..self.size]
@@ -334,7 +339,7 @@ impl<const N: usize> FirstDerivatives<N> {
         channels: &[Channel<'_>; N],
         equations: &mut impl Equations<N>,
     ) -> Result<(Vec<f64>, Vec<usize>)> {
-        let n3 = self.overlap.len() / self.size;
+        let n3 = self.coordinates();
         let mut right = Vec::with_capacity(n3);
         let mut responses = Vec::with_capacity(n3);
         for x in 0..n3 {
