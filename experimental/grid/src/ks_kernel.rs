@@ -78,11 +78,23 @@ pub struct KsKernel<'a> {
 }
 
 /// One point's ground state, as a GGA's kernel takes it beside `v2rho2`.
-struct Gga {
-    vsigma: f64,
-    v2rhosigma: f64,
-    v2sigma2: f64,
-    grad: [f64; 3],
+pub(crate) struct Gga {
+    pub(crate) vsigma: f64,
+    pub(crate) v2rhosigma: f64,
+    pub(crate) v2sigma2: f64,
+    pub(crate) grad: [f64; 3],
+}
+
+impl Gga {
+    /// The changes of `vrho` and of `u = 2 vsigma ∇ρ` that those of ρ and
+    /// ∇ρ make (module doc), `v2rho2` the point's.
+    pub(crate) fn change(&self, v2rho2: f64, d_rho: f64, d_grad: [f64; 3]) -> (f64, [f64; 3]) {
+        let d_sigma = 2.0 * (0..3).map(|k| self.grad[k] * d_grad[k]).sum::<f64>();
+        let d_vrho = v2rho2 * d_rho + self.v2rhosigma * d_sigma;
+        let d_vsigma = self.v2rhosigma * d_rho + self.v2sigma2 * d_sigma;
+        let d_u = [0, 1, 2].map(|k| 2.0 * (d_vsigma * self.grad[k] + self.vsigma * d_grad[k]));
+        (d_vrho, d_u)
+    }
 }
 
 impl<'a> KsKernel<'a> {
@@ -195,11 +207,8 @@ impl<'a> KsKernel<'a> {
         (range.zip(change.rho.iter().zip(&change.grad)))
             .map(|(g, (d_rho, d_grad))| {
                 let (w, q) = (weights[g], &self.gga[g]);
-                let d_sigma = 2.0 * (0..3).map(|k| q.grad[k] * d_grad[k]).sum::<f64>();
-                let d_vrho = self.rho2[g] * d_rho + q.v2rhosigma * d_sigma;
-                let d_vsigma = q.v2rhosigma * d_rho + q.v2sigma2 * d_sigma;
-                let wu = [0, 1, 2].map(|k| 2.0 * w * (d_vsigma * q.grad[k] + q.vsigma * d_grad[k]));
-                (w * d_vrho, wu)
+                let (d_vrho, d_u) = q.change(self.rho2[g], *d_rho, *d_grad);
+                (w * d_vrho, d_u.map(|u| w * u))
             })
             .unzip()
     }
