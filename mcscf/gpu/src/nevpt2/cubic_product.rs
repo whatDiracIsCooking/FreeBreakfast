@@ -98,6 +98,23 @@
 //! [`QdEmptyReport`] along the line and the bars' second tangent's
 //! [`QdSecondEmpty`].
 //!
+//! **The weight slot** is the line's fourth entry ẇ, summing to 0, as
+//! [`qd_sc_hessian_product`](super::hessian_product::qd_sc_hessian_product)
+//! takes a direction's: the line is (h + s ḣ, B + s Ḃ, c + s ċ, w + s ẇ), so
+//! γ_SA moves in the builders' first and second tangents, whose Ė and Ë
+//! run back as any line's, and every pass and Φ^SA's stencils run at the
+//! weights at their rung, the step under an eighth of min_r w_r / |ẇ_r|
+//! too. Beside the product the call returns **p̈**, the second line tangent
+//! of
+//!
+//! ```text
+//! p_r = ⟨γ̄_SA + 𝒲, γ_r⟩
+//! ```
+//!
+//! by the same even stencil over each pass's ⟨γ̄_SA, γ_r⟩ and ⟨𝒲, γ_r⟩ at
+//! its rung, 𝒲 = ∂Φ/∂γ_SA [`zc::adjoint`]'s and γ_r the pass's own. With
+//! no ẇ, or ẇ = 0, it is the fixed-weight line bitwise.
+//!
 //! # PC-QD
 //!
 //! [`qd_pc_cubic_product`] is SC-QD's pair walk for pair walk, as
@@ -110,8 +127,9 @@
 //! by [`pc_effective_hamiltonian_hvp`] over those base walks, the line's
 //! Schur lifts on every model state taken first; and Ë by
 //! [`pc_effective_hamiltonian_second`] over them, the kept span's rotation
-//! taken. The passes, Φ^SA's share and X and A are SC-QD's. The cubic takes
-//! no partners, so a block the line's own lifts refuse is refused
+//! taken. The passes, Φ^SA's share, the weight slot and X and A are
+//! SC-QD's. The cubic takes no partners, so a block the line's own lifts
+//! refuse is refused
 //! (`docs/nevpt2_cubic.md`, "Where there is no cubic"), before the line's
 //! second-order walk.
 //!
@@ -1413,6 +1431,8 @@ pub struct QdScCubicProduct {
     pub adjoint: QdAdjoint<Vec<ClassEnergies>>,
     /// Φ^SA = ⟨z, f^SA⟩ at the point.
     pub phi: f64,
+    /// p̈_r a root, the second line tangent of p_r = ⟨γ̄_SA + 𝒲, γ_r⟩.
+    pub p_ddot: Vec<f64>,
     /// The pair walk's report of its empty tuples along the line.
     pub report: QdEmptyReport,
     /// The bars' second tangent's empty perturbers along the line.
@@ -1522,7 +1542,7 @@ pub fn qd_sc_cubic_product_scratch(
 }
 
 /// SC-QD-NEVPT2's second line tangent of E\[W\] + Φ^SA's adjoint at the
-/// fixed multipliers `z`, along the straight line (ḣ, Ḃ, {ċ_r}) of the
+/// fixed multipliers `z`, along the straight line (ḣ, Ḃ, {ċ_r}, ẇ) of the
 /// raw inputs at the point `(h_mo, b_mo, vectors)` and the weights
 /// `weights`, any symmetric `w` (trace 0 included), all-electron, the pair
 /// walks SC's at `batch` (the module's "A QD state").
@@ -1532,16 +1552,18 @@ pub fn qd_sc_cubic_product_scratch(
 /// same strings (its integrals are left [`zc::adjoint`]'s). The line's ċ_r
 /// is at `r n_det` of its third entry, raw: no generator, no exponential,
 /// the root set's jets being the cubic's rotation terms'
-/// (`docs/nevpt2_cubic.md`, eqs. nabc and rot3). The product goes into
-/// `product`, [`product_len`] at `n n_det`: ḧ̄, Λ̈, every root's raw Ÿ_r,
-/// Ẍ and Ä, in [`qd_sc_hessian_product`](super::hessian_product::qd_sc_hessian_product)'s
-/// layouts. The host end and `work` hold [`qd_sc_cubic_product_scratch`]'s,
-/// and so does `scratch`.
+/// (`docs/nevpt2_cubic.md`, eqs. nabc and rot3); its fourth is the
+/// weights' tangent ẇ, or none (the module's "A QD state"). The product
+/// goes into `product`, [`product_len`] at `n n_det`: ḧ̄, Λ̈, every root's
+/// raw Ÿ_r, Ẍ and Ä, in [`qd_sc_hessian_product`](super::hessian_product::qd_sc_hessian_product)'s
+/// layouts, and p̈ is returned. The host end and `work` hold
+/// [`qd_sc_cubic_product_scratch`]'s, and so does `scratch`.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for a scratch under its
-/// held head or an extent past the BLAS's 32-bit dispatch, and before the
-/// adjoint runs for two roots whose overlap is more than 1e-10 from δ_rs;
+/// held head, a weight slot moving a weight of 0 or an extent past the
+/// BLAS's 32-bit dispatch, and before the adjoint runs for two roots whose
+/// overlap is more than 1e-10 from δ_rs;
 /// then [`qd_adjoint_tangent`]'s, the pair walks', the builders' first and
 /// second tangents', [`sc_effective_hamiltonian_second`]'s, the seeded
 /// passes', [`zc::adjoint`]'s and [`source_tangent`]'s; a gemm's, a read's,
@@ -1576,12 +1598,26 @@ pub fn qd_sc_cubic_product_scratch(
     "ḣ, Ḃ and every ċ_r are h's, B's and the roots' lengths"
 )]
 #[debug_requires(
+    eq!(line.3.map_or(weights.len(), <[f64]>::len), weights.len()),
+    "ẇ is one number a root"
+)]
+#[debug_requires(
+    line.3.is_none_or(|d| {
+        d.iter().sum::<f64>().abs() <= 1e-12 * d.iter().map(|x| x.abs()).sum::<f64>()
+    }),
+    "ẇ sums to 0, so the weights stay an average"
+)]
+#[debug_requires(
     eq!(product.len(), product_len(f, vectors.len())),
     "product is one direction's"
 )]
 #[allow(
     clippy::too_many_arguments,
     reason = "qd_sc_hessian_product's, one line in the directions' place"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the line's four entries, as qd_sc_hessian_product's directions"
 )]
 #[allow(
     clippy::too_many_lines,
@@ -1596,13 +1632,13 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (weights, vectors): (&[f64], Part<'_, f64>),
     (w, z): (&[f64], Part<'_, f64>),
     batch: Batch,
-    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     product: &mut impl DeviceSliceMut<f64>,
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdScCubicProduct> {
     let counts = f.counts;
-    let (adjoint, phi, report, empty) = qd_line_product(
+    let (adjoint, phi, p_ddot, report, empty) = qd_line_product(
         gpu,
         f,
         (h_mo, b_mo),
@@ -1690,6 +1726,7 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(QdScCubicProduct {
         adjoint,
         phi,
+        p_ddot,
         report,
         empty,
     })
@@ -1705,6 +1742,8 @@ pub struct QdPcCubicProduct {
     pub adjoint: QdAdjoint<Vec<pc::ClassEnergies>>,
     /// Φ^SA = ⟨z, f^SA⟩ at the point.
     pub phi: f64,
+    /// p̈_r a root, as [`QdScCubicProduct::p_ddot`].
+    pub p_ddot: Vec<f64>,
     /// The line's Schur lifts on every model state, as
     /// [`qd_pc_hessian_product`](super::hessian_product::qd_pc_hessian_product)
     /// reports a direction's.
@@ -1793,8 +1832,8 @@ pub fn qd_pc_cubic_product_pool(counts: &Counts, roots: usize) -> impl Iterator<
 /// module's "PC-QD"), every pair at the conditioning floor `floor`
 /// (`[hessian] pc_floor`): the point, W, z, the line and `product` are as
 /// there. It returns [`qd_adjoint()`](super::qd_adjoint::qd_adjoint)'s
-/// result over PC's elements, Φ^SA and the line's lifts. The host end and
-/// `work` hold [`qd_pc_cubic_product_scratch`]'s, and so does `scratch`;
+/// result over PC's elements, Φ^SA, p̈ and the line's lifts. The host end
+/// and `work` hold [`qd_pc_cubic_product_scratch`]'s, and so does `scratch`;
 /// `info` and `host_info` one `i32` each, and `pool`
 /// [`qd_pc_cubic_product_pool`]'s slabs at the roots, every one back in it
 /// by the return.
@@ -1845,12 +1884,26 @@ pub fn qd_pc_cubic_product_pool(counts: &Counts, roots: usize) -> impl Iterator<
     "ḣ, Ḃ and every ċ_r are h's, B's and the roots' lengths"
 )]
 #[debug_requires(
+    eq!(line.3.map_or(weights.len(), <[f64]>::len), weights.len()),
+    "ẇ is one number a root"
+)]
+#[debug_requires(
+    line.3.is_none_or(|d| {
+        d.iter().sum::<f64>().abs() <= 1e-12 * d.iter().map(|x| x.abs()).sum::<f64>()
+    }),
+    "ẇ sums to 0, so the weights stay an average"
+)]
+#[debug_requires(
     eq!(product.len(), product_len(f, vectors.len())),
     "product is one direction's"
 )]
 #[allow(
     clippy::too_many_arguments,
     reason = "qd_sc_cubic_product's, with the floor, the pool and the solver's flag"
+)]
+#[allow(
+    clippy::type_complexity,
+    reason = "the line's four entries, as qd_sc_hessian_product's directions"
 )]
 #[allow(
     clippy::too_many_lines,
@@ -1865,7 +1918,7 @@ pub fn qd_pc_cubic_product<H, I>(
     (weights, vectors): (&[f64], Part<'_, f64>),
     (w, z): (&[f64], Part<'_, f64>),
     (batch, floor): (Batch, f64),
-    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     product: &mut impl DeviceSliceMut<f64>,
     (host, host_info, work, pool): (&mut Option<H>, &mut Option<I>, &mut [f64], &HeldPool),
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -1891,7 +1944,7 @@ where
         host_info,
     ));
     let c_dot = line.2;
-    let (adjoint, phi, lifts, ()) = qd_line_product(
+    let (adjoint, phi, p_ddot, lifts, ()) = qd_line_product(
         gpu,
         f,
         (h_mo, b_mo),
@@ -2024,6 +2077,7 @@ where
     Ok(QdPcCubicProduct {
         adjoint,
         phi,
+        p_ddot,
         lifts,
     })
 }
@@ -2061,7 +2115,7 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
     (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
     (weights, vectors): (&[f64], Part<'_, f64>),
     (z, who): (Part<'_, f64>, &str),
-    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     product: &mut impl DeviceSliceMut<f64>,
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
@@ -2093,7 +2147,7 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
             &mut PartMut<'_, f64>,
         ) -> Result<S>,
     ),
-) -> Result<(QdAdjoint<T>, f64, R, S)> {
+) -> Result<(QdAdjoint<T>, f64, Vec<f64>, R, S)> {
     let (m, q, a, n) = (f.n_mo(), f.counts.aux, f.counts.act, weights.len());
     let (m2, bq, ny) = (m * m, q * m * m, vectors.len());
     let n_det = ny / n;
@@ -2104,6 +2158,29 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
             scratch.len()
         )));
     }
+    let (h_dot, b_dot, c_dot, w_dot) = line;
+    // ẇ = 0 is no weight slot: the fixed-weight path, bitwise.
+    let w_dot = w_dot.filter(|d| d.iter().any(|&x| x != 0.0));
+    // How far the line moves each weight, max_r |ẇ_r| / w_r, so every
+    // stencil point's weights stay an average (ẇ sums to 0).
+    let moved = w_dot.map_or(&[][..], |d| d).iter().zip(weights).try_fold(
+        0.0_f64,
+        |most, (&d, &w)| match d {
+            0.0 => Ok(most),
+            _ if w > 0.0 => Ok(most.max(d.abs() / w)),
+            _ => Err(Error::config(format!(
+                "{who}: the weight slot moves a weight of {w}, which the line would take \
+                 negative"
+            ))),
+        },
+    )?;
+    // The weights at s along the line, w + s ẇ.
+    let weights_at = |at: f64| -> Vec<f64> {
+        match w_dot {
+            Some(d) => weights.iter().zip(d).map(|(w, d)| w + at * d).collect(),
+            None => weights.to_vec(),
+        }
+    };
     let blas = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -2155,7 +2232,6 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
     };
 
     qd_orthonormal(gpu, &vectors, (n32, d32), &mut gram, host, who)?;
-    let (h_dot, b_dot, c_dot) = line;
     let (whole_m, whole_b, whole_c) = (
         Block::whole(&[m2]),
         Block::whole(&[bq]),
@@ -2174,7 +2250,7 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
         (h_mo, b_mo),
         strings,
         &vectors,
-        (h_dot, b_dot, c_dot, None),
+        (h_dot, b_dot, c_dot, w_dot),
         (
             |qd: &QdBuilt<'_>,
              sets: &mut [EnergyBars<'_>],
@@ -2222,7 +2298,7 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
         .ok_or_else(|| Error::config(format!("{who}: the line took no walk")))?;
 
     // The step: the power of two nearest an eighth of the smallest of
-    // ‖h‖ / ‖ḣ‖, ‖B‖ / ‖Ḃ‖ and ‖C‖ / ‖Ċ‖.
+    // ‖h‖ / ‖ḣ‖, ‖B‖ / ‖Ḃ‖, ‖C‖ / ‖Ċ‖ and w_r / |ẇ_r|.
     let step = {
         let mut ratio = |d: &Part<'_, f64>, x: &Part<'_, f64>, len: i32| -> Result<f64> {
             let dd = inner(d, d, len, host)?;
@@ -2233,7 +2309,8 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
         };
         let r = ratio(&h_dot, &h_mo, mi)?
             .max(ratio(&b_dot, &b_mo, bqi)?)
-            .max(ratio(&c_dot, &vectors, y32)?);
+            .max(ratio(&c_dot, &vectors, y32)?)
+            .max(moved);
         (r > 0.0).then(|| (1.0 / (8.0 * r)).log2().round().exp2())
     };
     // The inputs at s along the line.
@@ -2260,7 +2337,8 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
     if let Some(t) = step {
         for (k, weight) in ODD {
             for sign in [1.0, -1.0] {
-                shift(sign * k * t, [&mut h_s, &mut b_s, &mut c_s])?;
+                let at = sign * k * t;
+                shift(at, [&mut h_s, &mut b_s, &mut c_s])?;
                 stream.zero(&mut z_s)?;
                 permute(
                     gpu,
@@ -2274,7 +2352,7 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
                     f,
                     (h_mo, part(&b_s, 0, bq)),
                     (&mut *sigma, strings),
-                    (weights, part(&c_s, 0, ny)),
+                    (&weights_at(at), part(&c_s, 0, ny)),
                     part(&z_s, 0, m2),
                     (&mut sink, &mut lambda_t, &mut y_t, &mut w_act),
                     (&mut *host, &mut *work),
@@ -2307,7 +2385,7 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
             strings,
             &vectors,
             (h_dot, b_dot, c_dot),
-            None,
+            w_dot,
             (&mut value, &mut first_set),
             host,
             &mut work_d,
@@ -2320,7 +2398,7 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
             strings,
             &vectors,
             (b_dot, c_dot),
-            None,
+            w_dot,
             (&v, &firsts),
             &mut second_set,
             host,
@@ -2382,9 +2460,11 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
 
     // The passes along the line at the bars' Taylor line, each pair's
     // transition bars handed over at it, and Φ^SA's at z by the rung's
-    // weight, onto ḧ̄, Λ̈ and Ÿ.
+    // weight, onto ḧ̄, Λ̈ and Ÿ, at the weights there; p̈ the same stencil
+    // over p_r = ⟨γ̄_SA + 𝒲, γ_r⟩, γ_r the pass's own at the rung.
     stream.zero(&mut h_out)?;
     stream.zero(&mut y_out)?;
+    let mut p_ddot = vec![0.0; n];
     if let Some(t) = step {
         let rungs = WEIGHTS.iter().enumerate().flat_map(|(k, &w)| {
             let at = (k + 1) as f64 * t;
@@ -2401,19 +2481,25 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
             let (stores, kept, hosts) =
                 ([&e0, &e1, &e2], [&p0, &p1, &p2], [&host0, &host1, &host2]);
             let one = &mut one_pair;
-            qd_adjoint::qd_adjoint(
+            let weights_s = weights_at(at);
+            let mut gammas = Vec::new();
+            let pass = qd_adjoint::qd_adjoint(
                 gpu,
                 f,
-                weights,
+                &weights_s,
                 (part(&h_s, 0, m2), part(&b_s, 0, bq)),
                 strings,
                 (&c_s, Parity::None),
-                |_: &QdBuilt<'_>,
+                |qd: &QdBuilt<'_>,
                  sets: &mut [EnergyBars<'_>],
                  _: (&mut PartMut<'_, f64>, usize),
                  transition: &mut Handoff<'_>,
-                 _: &mut Option<H>,
+                 host: &mut Option<H>,
                  _: &mut PartMut<'_, f64>| {
+                    let pairs = qd.pairs();
+                    gammas = (0..n)
+                        .map(|r| read(gpu, host, &pairs[r * n + r].dm1))
+                        .collect::<Result<_>>()?;
                     seed_sets(gpu, (stores, scales, hosts), sets)?;
                     for (k, (bra, ket)) in off_diagonal(n).enumerate() {
                         let whole = Block::whole(&[tl]);
@@ -2463,12 +2549,18 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
                 f,
                 (h_mo, part(&b_s, 0, bq)),
                 (&mut *sigma, strings),
-                (weights, part(&c_s, 0, ny)),
+                (&weights_s, part(&c_s, 0, ny)),
                 part(&z_s, 0, m2),
                 (&mut sink, &mut lambda_out, &mut y_out, &mut w_act),
                 (&mut *host, &mut *work),
                 &mut work_d,
             )?;
+            // 𝒲 at z by the rung's weight: its share of p̈ is weighted.
+            let w_now = read(gpu, host, &w_act)?;
+            for ((p, bar), gamma) in p_ddot.iter_mut().zip(&pass.weight_bars).zip(&gammas) {
+                let along: f64 = w_now.iter().zip(gamma).map(|(x, g)| x * g).sum();
+                *p += weight * bar + along;
+            }
         }
     }
 
@@ -2490,7 +2582,7 @@ fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
         (part(&h_out, 0, m2), part(&lambda_out, 0, bq)),
         (&mut x_out, &mut a_out),
     )?;
-    Ok((adjoint, phi, report, empty))
+    Ok((adjoint, phi, p_ddot, report, empty))
 }
 
 /// One ordered pair's transition bars `got` (dm1, dm2, dm3) of `n` roots

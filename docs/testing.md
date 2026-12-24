@@ -1755,6 +1755,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_pc_cubic_product_device.rs`: `the_whole_lines_second_tangent_matches_the_differences`; representatives `the_ci_lines_second_tangent_matches_the_differences`.
 - `mcscf/gpu/tests/device/nevpt2_qd_pc_cubic_product_device.rs`: `the_qd_pc_whole_lines_second_tangent_matches_the_differences`; representatives `the_qd_pc_ci_lines_second_tangent_matches_the_differences`.
 - `mcscf/gpu/tests/device/nevpt2_qd_sc_cubic_product_device.rs`: `the_qd_whole_lines_second_tangent_matches_the_differences`; representatives `the_qd_ci_lines_second_tangent_matches_the_differences`.
+- `mcscf/gpu/tests/device/nevpt2_qd_sc_cubic_weight_device.rs`: `the_qd_whole_lines_weight_slot_matches_the_differences`; representatives `the_qd_ci_lines_weight_slot_matches_the_differences`.
 - `mcscf/gpu/tests/device/nevpt2_sc_cubic_product_device.rs`: `the_whole_lines_second_tangent_matches_the_differences`; representatives `the_ci_lines_second_tangent_matches_the_differences`.
 - `mcscf/gpu/tests/device/nevpt2_sc_device.rs`: `eight_classes_are_pyscfs_whole_and_in_batches_of_three`, `the_footprint_bounds_the_peak_and_the_budget_gives_the_whole_runs_energies`; representatives `sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies`.
 - `mcscf/gpu/tests/device/nevpt2_sc_empty_nh3_device.rs`: `the_a2_coordinates_populate_the_goldens_empty_perturbers`; representatives `the_rays_limit_matches_the_second_difference`.
