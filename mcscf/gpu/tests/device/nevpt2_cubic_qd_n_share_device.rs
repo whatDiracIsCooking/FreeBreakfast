@@ -15,6 +15,11 @@
 //!   `b::inactive_pairs`' order; the skew H₂CO is C₁, so every row is
 //!   kept.
 //!
+//! - **E_ρ's share** (the slow case): `rho_share` at the point at ρ =
+//!   diag W^P along every coordinate's MO tangents t_A against
+//!   `qd_unequal_b_shares`' part `rho` within twice its error bar, every
+//!   coordinate and every row, κ_oo's included.
+//!
 //! Slow: `qd_n_share_packs_the_products_rows` is its fast representative.
 
 #![allow(
@@ -31,6 +36,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_mcscf::nevpt2::adjoint::{Functional, TILE_BYTES};
 use fb_mcscf::nevpt2::cubic_response::qd_n_share::{QdNShare, qd_n_share};
+use fb_mcscf::nevpt2::cubic_response::rho_share::{QdRhoShare, rho_share, rho_share_scratch};
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product_pool, product_len, qd_pc_hessian_product, qd_pc_hessian_product_scratch,
     qd_sc_hessian_product, qd_sc_hessian_product_pool, qd_sc_hessian_product_scratch,
@@ -558,6 +564,110 @@ fn qd_n_share_is_the_harnesss_n_part_sc_and_pc() {
         println!(
             "{c:?}: {checked} components, |qd_n_share − n| at most {worst:.2e} of twice the bar, \
              {worst_oo:.2e} on the κ_oo rows"
+        );
+    }
+}
+
+/// b^A's E_ρ share at `p` under `qd` at ρ = diag W^P, every coordinate's
+/// column.
+///
+/// # Panics
+/// If a library call fails.
+pub(crate) fn rho_share_at(p: &Point, qd: &Qd) -> QdRhoShare {
+    let (nr, n3) = (p.weights.len(), p.coordinates());
+    let rho: Vec<f64> = (0..nr).map(|r| qd.w[r + nr * r]).collect();
+    let (mut h_dot, mut b_dot, mut c_dot) = (Vec::new(), Vec::new(), Vec::new());
+    for x in 0..n3 {
+        let mut e = vec![0.0; n3];
+        e[x] = 1.0;
+        let t = p.along(&e);
+        h_dot.extend(t.h_dot);
+        b_dot.extend(t.b_dot);
+        c_dot.extend(t.c_dot);
+    }
+    at_point(p, qd, 1, |card| {
+        let (need, host) = rho_share_scratch(card.spans, card.f.counts.act, nr);
+        let mut scratch = card.budget.device::<f64>(0, need);
+        let mut host = Some(card.budget.pinned::<f64>(0, host));
+        rho_share(
+            card.gpu,
+            &card.f,
+            (&p.h_mo, &p.b_mo),
+            ((&p.roots, p.roots.len() / nr), &rho),
+            (&h_dot, &b_dot, &c_dot),
+            (&mut *card.sigma, card.sets),
+            &mut part_mut(&mut scratch, 0, need),
+            &mut host,
+        )
+    })
+    .unwrap_or_else(|e| panic!("{:?}: the QD E_ρ share: {e}", qd.contraction))
+}
+
+/// E_ρ's share (the module's doc): `rho_share` at the point is the
+/// harness's part `rho` within twice its bar.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn qd_rho_share_is_the_harnesss_rho_part_sc_and_pc() {
+    if fb_core_gpu::device::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let start = std::time::Instant::now();
+    let p = Point::unequal();
+    println!("the QD point: {:.1} s", start.elapsed().as_secs_f64());
+    let w = &p.water;
+    let m = w.n_mo;
+    let oo = inactive_pairs(m, (w.n_core, w.n_act));
+    let n_param = lx::n_param(&p);
+    let per = n_param - oo.len();
+    let rho_part = b_shares::PARTS
+        .iter()
+        .position(|&k| k == "rho")
+        .expect("a part rho");
+    for qd in &p.qd {
+        let c = qd.contraction;
+        let start = std::time::Instant::now();
+        let share = rho_share_at(&p, qd);
+        println!("{c:?}: the share, {:.1} s", start.elapsed().as_secs_f64());
+        let shares = b_shares::read(SET, c);
+        let [rows, n3] = shares.shape;
+        assert_eq!(rows, n_param, "{c:?}: the shares' rows");
+        assert_eq!(
+            share.rows.len(),
+            per * n3,
+            "{c:?}: the (κ_nr, ξ, pairs) rows"
+        );
+        let (mut worst, mut worst_oo, mut checked) = (0.0_f64, 0.0_f64, 0);
+        for x in 0..n3 {
+            for i in 0..n_param {
+                let got = match i < per {
+                    true => share.rows[x * per + i],
+                    false => {
+                        let (pp, qq) = oo[i - per];
+                        share.koo[x * m * m + pp + m * qq]
+                    }
+                };
+                let (want, bar) = (
+                    shares.value[rho_part][i * n3 + x],
+                    shares.bar[rho_part][i * n3 + x],
+                );
+                let allowance = 2.0 * bar;
+                let ratio = (got - want).abs() / allowance;
+                assert!(
+                    ratio <= 1.0,
+                    "{c:?}: row {i}, coordinate {x}: rho_share {got:e}, part rho {want:e}, bar \
+                     {bar:e}"
+                );
+                match i < per {
+                    true => worst = worst.max(ratio),
+                    false => worst_oo = worst_oo.max(ratio),
+                }
+                checked += 1;
+            }
+        }
+        println!(
+            "{c:?}: {checked} components, |rho_share − rho| at most {worst:.2e} of twice the \
+             bar, {worst_oo:.2e} on the κ_oo rows"
         );
     }
 }
