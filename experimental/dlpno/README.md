@@ -20,7 +20,10 @@ alkane scaling, the port plan and what a (T) needs. `ccsd_gradient/` is that
 energy's analytic nuclear gradient (`fb-dlpno-ccsd-gradient`, "The CCSD
 gradient" below), in progress (milestone 123). `ccsdt/` is the
 closed-shell DLPNO-CCSDT energy over `mp2/` and `ccsd/` (`fb-dlpno-ccsdt`, "What CCSDT adds"
-below), in progress (milestone 125). Later methods are meant to
+below), in progress (milestone 125). `ic_mr_ccsd/` is a local internally
+contracted multireference CCSD energy over the same two
+(`fb-dlpno-ic-mr-ccsd`, "What a multireference adds" below), in progress
+(milestone 127). Later methods are meant to
 take the shared machinery unchanged; this file is that machinery, in this
 tree's words, digested from the papers below. The papers are not in the
 repository.
@@ -52,6 +55,19 @@ repository.
 - F. Neese, A. Hansen, D. G. Liakos, J. Chem. Phys. 131, 064103 (2009):
   LPNO-CCSD, the pair natural orbitals of a pair's semicanonical
   amplitudes.
+- Y. Guo, K. Sivalingam, E. F. Valeev, F. Neese, "SparseMaps — A systematic
+  infrastructure for reduced-scaling electronic structure methods. III.
+  Linear-scaling multireference domain-based pair natural orbital N-electron
+  valence perturbation theory", J. Chem. Phys. 144, 094111 (2016),
+  doi:10.1063/1.4942769: DLPNO-NEVPT2.
+- F. Menezes, D. Kats, H.-J. Werner, "Local complete active space
+  second-order perturbation theory using pair natural orbitals
+  (PNO-CASPT2)", J. Chem. Phys. 145, 124115 (2016), doi:10.1063/1.4963019.
+- O. Demel, J. Pittner, F. Neese, "A Local Pair Natural Orbital-Based
+  Multireference Mukherjee's Coupled Cluster Method", J. Chem. Theory
+  Comput. 11, 3104 (2015), doi:10.1021/acs.jctc.5b00334: a local
+  multireference coupled cluster, but not an internally contracted one.
+- A local icMRCCSD, which `ic_mr_ccsd/` is: none found.
 - J. M. Foster, S. F. Boys, Rev. Mod. Phys. 32, 300 (1960): the
   localization criterion `mp2/` uses.
 
@@ -243,6 +259,43 @@ of the triples residual kept.
 
 At `CcsdtThresholds::zero()` the energy is canonical DF-CCSDT over the same
 fitting set.
+
+## What a multireference adds
+
+`ic_mr_ccsd/` (milestone 127, `fb-dlpno-ic-mr-ccsd`) is the energy of one
+singlet over a CASSCF reference, its CI vector c relaxed. The dense method is
+[`../ic_mr_ccsd`](../ic_mr_ccsd/README.md)'s recommended icMRCCSD: the second
+commutator in the residual, the energy and the effective Hamiltonian, and the
+metric of the shifted doubles cut absolutely at 2η. This section is the plan
+(#6310); #6332 corrects it to what was built.
+
+- **The split.** The residual is `ccsd/`'s, over every pair of the molecule at
+  the CASSCF's generalised Fock matrix F⁰, plus an **active part**, every term
+  with an active label. So the terms with no active label are complete
+  closed-shell CCSD, not cut at the second commutator: the one difference from
+  the dense method above.
+- **The region.** The active part exists only for the LMOs near the active
+  space, those whose first-order pair energy with it is at least
+  `t_cut_active`. Their number does not grow with the molecule. The
+  first-order energies of the rest are kept (`ΔE_active`).
+- **How the active part is made.** Dense, by one executor from the generated
+  term lists, over one virtual basis of the region.
+- **Which space holds what.** The amplitudes live in natural orbitals, one
+  space for each class and key, and are carried into the region's basis and
+  out. A single and the double projected off it share one space: V(i) for LMO
+  i's, V(A) for the active space's. The active orbitals are never localized or
+  truncated.
+
+| Step | Rule | Threshold | Default |
+|---|---|---|---|
+| natural orbitals | occupation at least the cutoff | `ccsd.mp2.t_cut_pno` | 1e-7 |
+| V(i) and V(A) | the same, the cutoff × this | `ccsd.singles_pno_scale` | 0.03 |
+| region | first-order pair energy with the active space at least the cutoff | `t_cut_active` | 1e-4 Eh |
+| metric | eigenvalue over 2η, absolute; not a local cutoff | `eta` | 1e-4 |
+
+At `MrThresholds::zero()`, which keeps `eta`, the energy is the dense method's
+over the same fitting set. It covers singlets, one state, energies and at most
+four active orbitals, with a frozen core.
 
 ## The gradient
 
