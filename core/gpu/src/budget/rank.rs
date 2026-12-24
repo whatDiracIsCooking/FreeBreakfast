@@ -10,7 +10,8 @@
 /// ```
 /// use fb_core_gpu::budget::Rank;
 ///
-/// assert!(Rank::EriRows < Rank::LambdaCore && Rank::LambdaCore < Rank::LambdaRest);
+/// assert!(Rank::EriRows < Rank::LambdaCore && Rank::LambdaCore < Rank::BMoCorners);
+/// assert!(Rank::BMoCorners < Rank::BMoWhole && Rank::BMoWhole < Rank::LambdaRest);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Rank {
@@ -19,6 +20,11 @@ pub enum Rank {
     /// Λ's leading orbital rows through the core, frozen and correlated,
     /// at every seed: the rows the walks' drains write.
     LambdaCore,
+    /// B in the MO basis's corners B_cv and B_vc, a row a unit: every row
+    /// the walks fetch.
+    BMoCorners,
+    /// B in the MO basis whole, which z^c's batches read.
+    BMoWhole,
     /// Λ's other rows, the orbital sources' columns.
     LambdaRest,
 }
