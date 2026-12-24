@@ -68,10 +68,46 @@
 //! `α_kl = Σ_n 2 d_k d_l / ω_n`, whose mean over the axes is `Σ_n f_n/ω_n²`.
 //! A triplet's transition dipole is zero, the two spins' cancelling, so the
 //! triplets carry neither ([`Triplets`](crate::ks_excitations::Triplets)).
+//!
+//! **A singlet state's Lagrangian**
+//! ([`relaxed_density`](crate::ks_excitations::relaxed_density)), O and V
+//! the occupied and the virtual orbitals. The transition density
+//! `T = V X Oᵀ + O Yᵀ Vᵀ` is not symmetric, `S = T + Tᵀ`, and with the
+//! unrelaxed difference density `P`, F the Kohn-Sham matrix of D,
+//!
+//! ```text
+//! P    = V (X Xᵀ + Y Yᵀ) Vᵀ − O (Xᵀ X + Yᵀ Y) Oᵀ,
+//! ω    = tr(P F) + E₂,   E₂ = 2 ⟨T, J[T]⟩ − x ⟨T, K[T]⟩ + ½ ⟨S, f_xc[S]⟩,
+//! M    = ∂E₂/∂T = 2 J[S] + 2 f_xc[S] − 2 x K[T].
+//! ```
+//!
+//! ω is stationary in X and Y at their normalisation, and not in the
+//! orbitals. Rotating them by `u_ai` (`O` gains `V u`, `V` loses `O uᵀ`)
+//! changes D by `2 (V u Oᵀ + O uᵀ Vᵀ)`, so ω by `Σ_ai R_ai u_ai`,
+//!
+//! ```text
+//! R_ai = 4 G[P]_ai + 2 g_ai + (Q − Qᵀ)_ai,   Q = M Tᵀ − Tᵀ M,
+//! G[P] = J[P] − (x/2) K[P] + f_xc[P],        g = f_xc'[S, S],
+//! ```
+//!
+//! each in the orbitals' basis, `f_xc'[S, S]` the kernel's derivative along
+//! D ([`KsKernel::apply2`](crate::ks_kernel::KsKernel::apply2)). `P`'s
+//! occupied-virtual block is zero, so `tr(P F)` has no other term at a
+//! converged F. The Lagrangian `ω + Σ_ai z_ai F_ai` is stationary in the
+//! orbitals too at the Z-vector
+//!
+//! ```text
+//! H z = −R,   P_rel = P + ½ (V z Oᵀ + O zᵀ Vᵀ),
+//! ```
+//!
+//! H [`fb_host_scf::cphf`]'s orbital Hessian with the Kohn-Sham kernel. A
+//! perturbation `h'` of the one-electron Hamiltonian at fixed basis
+//! functions then changes ω by `tr(P_rel h')`: the state's dipole is the
+//! ground state's plus `−tr(P_rel r)`. TDA is `Y = 0` in every line.
 
 use fb_core::error_handling::{Error, Result};
-use fb_host_scf::cphf::dipole_matrices;
-use fb_host_scf::jk::{coulomb, exchange};
+use fb_host_scf::cphf::{self, dipole_matrices, solve_right_hand_sides};
+use fb_host_scf::jk::{coulomb, exchange, jk};
 use fb_host_scf::linalg::{eigh, sqrt};
 use rayon::prelude::*;
 
@@ -330,6 +366,180 @@ fn states(rks: &Rks, energies: Vec<f64>, x: Vec<f64>, y: Vec<f64>) -> Excitation
         y,
         dipoles,
         strengths,
+    }
+}
+
+/// The largest element of the Z-vector equations' residual.
+const Z_TOLERANCE: f64 = 1e-9;
+
+/// A singlet state's difference densities (module doc), the excited state's
+/// total density less the ground state's, each `nao × nao` and symmetric.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Relaxed {
+    /// P: from X and Y alone, the orbitals held.
+    pub unrelaxed: Vec<f64>,
+    /// The Z-vector, `nvir × nocc` column-major, [`Matrices`]' pair order.
+    pub z: Vec<f64>,
+    /// `P_rel`: the derivative of the excitation energy in the one-electron
+    /// Hamiltonian.
+    pub density: Vec<f64>,
+}
+
+/// The relaxed difference density of the singlet `state` of `states`,
+/// [`tda`]'s or [`tddft`]'s of `rks`, counted from 0 (module doc): four
+/// Fock builds and the Z-vector's, one a product. Its error is first order
+/// in the SCF's residual and in the Z-vector's, 1e-9.
+///
+/// # Panics
+///
+/// If `states` has no `state`.
+///
+/// # Errors
+///
+/// [`solve_right_hand_sides`]': the SCF is not a minimum, or the Z-vector
+/// equations did not converge.
+pub fn relaxed_density(rks: &Rks, states: &Excitations, state: usize) -> Result<Relaxed> {
+    let ao = Ao::new(&rks.basis);
+    let kernel = KsKernel::new(&rks.grid, &ao, &rks.scf.density, rks.functional);
+    let lagrangian = Lagrangian::new(rks, &kernel, states, state);
+    let (z, p) = lagrangian.relax(rks, &kernel)?;
+    Ok(Relaxed {
+        unrelaxed: to_ao(rks, &lagrangian.p),
+        z,
+        density: to_ao(rks, &p),
+    })
+}
+
+/// One state's terms of the module doc's Lagrangian in the basis of the
+/// orbitals, each `nmo × nmo` column-major.
+struct Lagrangian {
+    /// T: X below the diagonal block of the occupied, Yᵀ above.
+    t: Vec<f64>,
+    /// The unrelaxed P.
+    p: Vec<f64>,
+    /// M.
+    m: Vec<f64>,
+    /// `g = f_xc'[S, S]`.
+    g: Vec<f64>,
+}
+
+impl Lagrangian {
+    fn new(rks: &Rks, kernel: &KsKernel, states: &Excitations, state: usize) -> Lagrangian {
+        let scf = &rks.scf;
+        let (nmo, nocc, x) = (scf.nmo(), scf.occupied, scf.exchange);
+        let (nvir, pairs) = (nmo - nocc, (nmo - nocc) * nocc);
+        assert!(state < states.energies.len(), "states has no state {state}");
+        let of = |vectors: &[f64], a: usize, i: usize| vectors[state * pairs + a + nvir * i];
+        let mut t = vec![0.0; nmo * nmo];
+        for i in 0..nocc {
+            for a in 0..nvir {
+                t[nocc + a + nmo * i] = of(&states.x, a, i);
+                t[i + nmo * (nocc + a)] = of(&states.y, a, i);
+            }
+        }
+        // T Tᵀ + Tᵀ T is X Xᵀ + Y Yᵀ over the virtuals and Xᵀ X + Yᵀ Y over
+        // the occupied, whose sign is minus.
+        let turned = transpose(&t, nmo);
+        let mut p = transpose_product(&turned, &turned, nmo);
+        add(&mut p, 1.0, &transpose_product(&t, &t, nmo));
+        for (j, column) in p.chunks_exact_mut(nmo).enumerate() {
+            for (i, p) in column.iter_mut().enumerate() {
+                match (i < nocc, j < nocc) {
+                    (true, true) => *p = -*p,
+                    (false, false) => {}
+                    _ => *p = 0.0,
+                }
+            }
+        }
+
+        let transition = to_ao(rks, &t);
+        let mut s = transition.clone();
+        add(&mut s, 1.0, &transpose(&transition, scf.fit.nao()));
+        let mut m = coulomb(&scf.fit, &s);
+        add(&mut m, 1.0, &kernel.apply(&s));
+        if x != 0.0 {
+            add(&mut m, -x, &exchange(&scf.fit, &transition));
+        }
+        m.iter_mut().for_each(|m| *m *= 2.0);
+        Lagrangian {
+            t,
+            p,
+            m: to_mo(rks, &m),
+            g: to_mo(rks, &kernel.apply2(&s, &s)),
+        }
+    }
+
+    /// The Z-vector, and `P_rel` in the orbitals' basis.
+    fn relax(&self, rks: &Rks, kernel: &KsKernel) -> Result<(Vec<f64>, Vec<f64>)> {
+        let (nmo, nocc) = (rks.scf.nmo(), rks.scf.occupied);
+        let fock = response(rks, kernel, &self.p);
+        // Q = M Tᵀ − Tᵀ M.
+        let turned = transpose(&self.t, nmo);
+        let mut q = transpose_product(&transpose(&self.m, nmo), &turned, nmo);
+        add(&mut q, -1.0, &transpose_product(&self.t, &self.m, nmo));
+        let pairs = || (0..nocc).flat_map(move |i| (nocc..nmo).map(move |a| (a, i)));
+        let minus_r: Vec<f64> = pairs()
+            .map(|(a, i)| {
+                let (ai, ia) = (a + nmo * i, i + nmo * a);
+                -(4.0 * fock[ai] + 2.0 * self.g[ai] + q[ai] - q[ia])
+            })
+            .collect();
+        let options = cphf::Options {
+            tolerance: Z_TOLERANCE,
+            ..cphf::Options::default()
+        };
+        let mut apply = |d: &[f64]| kernel.apply(d);
+        let mut solved = solve_right_hand_sides(&rks.scf, &[&minus_r], Some(&mut apply), &options)?;
+        let z = solved.solutions.swap_remove(0);
+        let mut p = self.p.clone();
+        for ((a, i), z) in pairs().zip(&z) {
+            p[a + nmo * i] = 0.5 * z;
+            p[i + nmo * a] = 0.5 * z;
+        }
+        Ok((z, p))
+    }
+}
+
+/// `G[P] = J − (x/2) K + f_xc` of a symmetric P, both in the orbitals'
+/// basis.
+fn response(rks: &Rks, kernel: &KsKernel, p: &[f64]) -> Vec<f64> {
+    let (fit, x) = (&rks.scf.fit, rks.scf.exchange);
+    let p = to_ao(rks, p);
+    let mut f = if x == 0.0 {
+        coulomb(fit, &p)
+    } else {
+        let (mut j, k) = jk(fit, &p);
+        add(&mut j, -0.5 * x, &k);
+        j
+    };
+    add(&mut f, 1.0, &kernel.apply(&p));
+    to_mo(rks, &f)
+}
+
+/// `C p Cᵀ`: a density in the orbitals' basis over the basis functions.
+fn to_ao(rks: &Rks, p: &[f64]) -> Vec<f64> {
+    let nmo = rks.scf.nmo();
+    let c = transpose(&rks.scf.c, rks.scf.fit.nao());
+    transpose_product(&c, &transpose_product(&transpose(p, nmo), &c, nmo), nmo)
+}
+
+/// `Cᵀ F C`: an operator's matrix over the orbitals.
+fn to_mo(rks: &Rks, f: &[f64]) -> Vec<f64> {
+    let (c, n) = (&rks.scf.c, rks.scf.fit.nao());
+    transpose_product(c, &transpose_product(&transpose(f, n), c, n), n)
+}
+
+/// `Aᵀ` of a column-major `a` of `rows` rows.
+fn transpose(a: &[f64], rows: usize) -> Vec<f64> {
+    (0..rows)
+        .flat_map(|row| a.iter().skip(row).step_by(rows).copied())
+        .collect()
+}
+
+/// `a += factor b`.
+fn add(a: &mut [f64], factor: f64, b: &[f64]) {
+    for (a, b) in a.iter_mut().zip(b) {
+        *a += factor * b;
     }
 }
 
