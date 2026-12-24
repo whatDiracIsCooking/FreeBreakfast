@@ -53,6 +53,6 @@ edits its own line and nothing beside it.
 | `source` | One root's right-hand side, the CI source of every root included | #5902 |
 | | At seeded random points each root's source is the central difference of `E_I + g_I` to 3.9e-9 relative (bar 1e-7), and the pair's that of `⟨I\|H + F̄ − e\|J⟩` to 3.0e-10. Without the kernel's CI rows formaldehyde's roots miss by 4.3e-2 and 7.0e-2; without `K(D_IJ)` the pair by 5.9e-2. 14 tests in 44 s, most of it the vacuum CASSCFs | |
 | `gradient` | Each root's nuclear gradient | #5903 |
-| | not built: #5903 | |
+| | Each root's gradient is the five-point difference (5e-4 bohr, estimate at most 4.6e-8) of the re-converged `E_I + g_I` to 5.9e-10 hartree/bohr (bar 1e-6), every case and method. On formaldehyde it misses by 6.9e-5 without `K` in the Z-vector's operator, 4.7e-5 without the CI source, and 2.4e-4 without the overlap's derivative through `D̄`. The atoms sum to under 4.9e-14. 14 tests in 211 s on a shared box; `gradient.py` 31 s | |
 | `coupling` | The nonadiabatic coupling between two roots | #5904 |
 | | not built: #5904 | |

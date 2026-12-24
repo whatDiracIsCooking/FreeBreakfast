@@ -29,7 +29,7 @@ from __future__ import annotations
 import functools
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import common
 import field
@@ -137,9 +137,13 @@ def reset_field(functional: field.Functional, mo: np.ndarray) -> field.Point:
     raise AssertionError(f"{name}: Fbar still moves by {change:.1e}")
 
 
-def solve(functional: field.Functional, start: np.ndarray) -> field.Point:
+def solve(
+    functional: field.Functional, start: np.ndarray, ci: Sequence | None = None
+) -> field.Point:
     """The stationary point from the orbitals `start`, in canonical
-    orbitals; the CI vectors' signs are the diagonalizer's.
+    orbitals; the CI vectors' signs are the diagonalizer's. With `ci` too the
+    start is a point near the one sought, a neighbouring geometry's say, and
+    the Newton steps, their kernel in, are taken from it at once.
 
     `emit.canonical` refuses two orbital energies or natural occupations
     within `CANONICAL_GAP`, which would leave its orbitals ill-defined.
@@ -147,7 +151,10 @@ def solve(functional: field.Functional, start: np.ndarray) -> field.Point:
     refusal is lifted here: the point is what `mo` and `ci` say it is, and a
     turn within such a pair changes no energy, density or gradient. Two runs'
     orbitals are therefore not to be compared element by element."""
-    point, _ = newton(functional, reset_field(functional, start))
+    if ci is None:
+        point, _ = newton(functional, reset_field(functional, start))
+    else:
+        point, _ = newton(functional, functional.at(start, ci), kernel=True)
     with lib.temporary_env(common.emit, CANONICAL_GAP=0):
         state = common.emit.canonical(
             functional.case["name"],
