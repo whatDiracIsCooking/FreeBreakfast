@@ -3,11 +3,15 @@ name = "fb-srsi-reverse"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Srsi's reverse walk on the device: finish's energy and poles over a batch of y where the einsum leaves it, against the host's download and finish"
+description = "Srsi's reverse walk on the device: finish's energy and poles and the multipliers' terms over a batch of y where the einsum leaves it, against the host's download, finish, terms and upload"
 
 [[bin]]
 name = "finish"
 path = "src/bin/finish.rs"
+
+[[bin]]
+name = "terms"
+path = "src/bin/terms.rs"
 
 [dependencies]
 # The error value.
