@@ -19,15 +19,12 @@
 
 #![forbid(unsafe_code)]
 
-use crate::{FB_CI_SRSI_FINISH_BLOCKS, FB_CI_SRSI_FINISH_FIELDS};
+use crate::FB_CI_SRSI_FINISH_FIELDS;
 
-pub use crate::launch::srsi::{finish, terms};
+pub use crate::launch::srsi::{finish, finish_workspace_len, terms};
 
 /// The doubles of [`finish`]'s output.
 pub const FINISH_FIELDS: usize = FB_CI_SRSI_FINISH_FIELDS as usize;
-
-/// The doubles of [`finish`]'s partials: a row of the fields a block.
-pub const FINISH_PARTIALS: usize = FINISH_FIELDS * FB_CI_SRSI_FINISH_BLOCKS as usize;
 
 /// The doubles of [`terms`]' scratch over `tuples` tuples and `nbra` bras.
 #[must_use]

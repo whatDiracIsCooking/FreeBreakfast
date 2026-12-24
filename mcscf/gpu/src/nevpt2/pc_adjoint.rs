@@ -464,7 +464,9 @@ fn reverse_plan(
         let (on_card, kernels) = match class {
             Class::Srsi => (
                 d + counts.core + counts.virt + srsi::sums_len((counts.core, counts.virt), bras),
-                (srsi::FINISH_PARTIALS + srsi::FINISH_FIELDS).max(srsi::dots_len(count, bras)),
+                (srsi::finish_workspace_len((counts.core, counts.virt), step)
+                    + srsi::FINISH_FIELDS)
+                    .max(srsi::dots_len(count, bras)),
             ),
             _ => (0, 0),
         };
@@ -2086,7 +2088,8 @@ where
         let mut end = crate::home(walk.host, "nevpt2 PC's");
         if on_card {
             // The batch's energy and poles: the kernel's fields down.
-            let (mut partials, mut fields) = split_at_mut(&mut work, srsi::FINISH_PARTIALS);
+            let (mut partials, mut fields) =
+                split_at_mut(&mut work, srsi::finish_workspace_len((nc, nv), nb));
             let mut fields = part_mut(&mut fields, 0, srsi::FINISH_FIELDS);
             let of_y = part(&y, 0, sh * rows);
             let energies = (&ec_d, &ev_d);
@@ -4323,7 +4326,8 @@ fn uniform_adjoint_plan(
     let (on_card, kernels) = match class {
         Class::Srsi => (
             roots * big + counts.core + counts.virt,
-            srsi::FINISH_PARTIALS + roots * srsi::FINISH_FIELDS,
+            srsi::finish_workspace_len((counts.core, counts.virt), step)
+                + roots * srsi::FINISH_FIELDS,
         ),
         _ => (0, 0),
     };
@@ -4906,7 +4910,8 @@ where
         let mut end = crate::home(walk.host, "nevpt2 PC's");
         if on_card {
             // Every ket's poles: its fields a row each, down at once.
-            let (mut partials, mut fields) = split_at_mut(&mut work, srsi::FINISH_PARTIALS);
+            let (mut partials, mut fields) =
+                split_at_mut(&mut work, srsi::finish_workspace_len((nc, nv), nb));
             for (ket, of) in poles.iter().enumerate() {
                 let own = part(&y, ket * sh * rows, sh * rows);
                 let at = ket * srsi::FINISH_FIELDS;

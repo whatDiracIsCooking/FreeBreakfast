@@ -118,7 +118,7 @@ fn srsi_finish_and_terms_on_the_device_are_the_host_loops() {
         let terms = 1 + nbra;
         let sums_len = srsi::sums_len((nc, nv), nbra);
         let mut sums = upload(&budget, stream, &vec![0.0; sums_len]);
-        let mut partials = budget.device::<f64>(0, srsi::FINISH_PARTIALS);
+        let mut partials = budget.device::<f64>(0, srsi::finish_workspace_len((nc, nv), WIDTH));
         let mut fields = budget.device::<f64>(0, srsi::FINISH_FIELDS);
         let (mut core_bar, mut virt_bar) = (vec![0.0; terms * nc], vec![0.0; terms * nv]);
         let mut couplings = vec![0.0; nbra];

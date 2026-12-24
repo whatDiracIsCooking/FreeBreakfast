@@ -39,7 +39,8 @@ namespace free_breakfast::ci::device {
 namespace {
 
 constexpr int32_t kFields = FB_CI_SRSI_FINISH_FIELDS;
-constexpr int64_t kFinishBlocks = FB_CI_SRSI_FINISH_BLOCKS;
+// The most blocks finish launches, so its partials' rows.
+constexpr int64_t kFinishBlocks = 2048;
 // The most blocks the terms' grid strides over.
 constexpr int64_t kTermsBlocks = 65535;
 
@@ -325,6 +326,13 @@ __global__ void __launch_bounds__(kFourWarps)
   }
 }
 
+// The blocks finish launches over tuples: one a kFourWarps of them, at
+// least one and at most kFinishBlocks.
+int64_t finish_blocks(const int64_t tuples) {
+  const int64_t wanted = free_breakfast::math::idivup(tuples, int64_t{kFourWarps});
+  return wanted < 1 ? 1 : (wanted > kFinishBlocks ? kFinishBlocks : wanted);
+}
+
 // A batch's shape, refused as srsi.h says.
 bool shape_ok(const int32_t nb, const int32_t nv, const int32_t nc, const int32_t m,
               const int32_t b0) {
@@ -335,24 +343,34 @@ bool shape_ok(const int32_t nb, const int32_t nv, const int32_t nc, const int32_
 
 } // namespace free_breakfast::ci::device
 
+extern "C" size_t fb_ci_srsi_finish_workspace_bytes(const int32_t nb, const int32_t nv,
+                                                    const int32_t nc) {
+  using namespace free_breakfast::ci::device;
+  if (nb < 0 || nv < 0 || nc < 0) {
+    return 0;
+  }
+  const int64_t blocks = finish_blocks(int64_t{nb} * nv * nc);
+  return static_cast<size_t>(blocks) * kFields * sizeof(double);
+}
+
 extern "C" fb_launch_status fb_ci_srsi_finish(const wwr_stream stream, const int32_t nb,
                                               const int32_t nv, const int32_t nc, const int32_t m,
                                               const int32_t b0, const double *const y,
                                               const double *const lambda, const double *const ev,
                                               const double *const ec, const bool has_dead,
                                               const double dead, double *const partials,
-                                              double *const out) {
+                                              const size_t partials_bytes, double *const out) {
   using namespace free_breakfast::ci::device;
   using free_breakfast::kFourWarps;
   if (!shape_ok(nb, nv, nc, m, b0) || y == nullptr || lambda == nullptr || ev == nullptr ||
-      ec == nullptr || partials == nullptr || out == nullptr) {
+      ec == nullptr || partials == nullptr || out == nullptr ||
+      partials_bytes < fb_ci_srsi_finish_workspace_bytes(nb, nv, nc)) {
     return FB_LAUNCH_INVALID_ARGUMENT;
   }
   // The C ABI's stream is the runtime's, behind a void *.
   const auto on = static_cast<::wwr::wwrStream_t>(stream);
   const int64_t tuples = int64_t{nb} * nv * nc;
-  const int64_t wanted = free_breakfast::math::idivup(tuples, int64_t{kFourWarps});
-  const int64_t blocks = wanted < 1 ? 1 : (wanted > kFinishBlocks ? kFinishBlocks : wanted);
+  const int64_t blocks = finish_blocks(tuples);
   finish_kernel<<<static_cast<uint32_t>(blocks), kFourWarps, 0, on>>>(
       tuples, nv, nc, m, y, lambda, ev + b0, ev, ec, has_dead, dead, partials);
   finish_fold_kernel<<<1, kFourWarps, 0, on>>>(blocks, partials, out);
