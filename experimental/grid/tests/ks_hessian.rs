@@ -7,13 +7,11 @@
 //! against the difference of the explicit term with the basis alone moving;
 //! check (c), `⟨a, H b⟩ = ⟨b, H a⟩`, and `H b = 0` and `Σ_C (H b)_C = 0` at a
 //! uniform translation; many directions at once the same bits as one;
-//! and the same on one thread. And `hessian_times_density`, an LDA's, under
-//! SSF: check (a) against the five-point difference of the product at `D +
-//! t X`; its contraction with a direction against `vxc_derivative::second`'s
-//! with X; and a GGA refused by name.
+//! and the same on one thread. And `hessian_times_density`, under SSF: check (a) against the five-point difference of the product at `D +
+//! t X`; and its contraction with a direction against
+//! `vxc_derivative::second`'s with X.
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::ErrorKind;
 use fb_grid::ao::Ao;
 use fb_grid::becke::Scheme;
 use fb_grid::ks::order;
@@ -390,16 +388,6 @@ fn density_check(functional: Functional, seed: u64, natm: usize) {
     );
 }
 
-#[test]
-fn hessian_times_density_refuses_a_gga_by_name() {
-    let case = case(52900, 3);
-    let grid = MolecularGrid::new(&case.z, &case.nuclei, 0, Scheme::Ssf).expect("the grid");
-    let error = hessian_times_density(&grid, &case.basis, &case.dm, PBE, &case.dm, &[0.0; 9])
-        .expect_err("a GGA");
-    assert_eq!(error.kind, ErrorKind::Unsupported);
-    assert!(error.to_string().contains("Pbe"), "{error}");
-}
-
 /// One test per system: a debug run of one is tens of seconds.
 macro_rules! systems {
     ($($name:ident: $check:ident($functional:expr, $seed:expr, $natm:expr);)*) => {
@@ -429,6 +417,10 @@ systems! {
     lda_density_derivative_52901: density_check(LDA, 52901, 3);
     lda_density_derivative_52902: density_check(LDA, 52902, 4);
     lda_density_derivative_52903: density_check(LDA, 52903, 4);
+    pbe_density_derivative_52900: density_check(PBE, 52900, 3);
+    pbe_density_derivative_52901: density_check(PBE, 52901, 3);
+    pbe_density_derivative_52902: density_check(PBE, 52902, 4);
+    pbe_density_derivative_52903: density_check(PBE, 52903, 4);
 }
 
 /// One thread and the caller's pool give the same three terms to the bit:

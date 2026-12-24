@@ -68,9 +68,8 @@
 //!
 //! **By the density.** The product's derivative along a trial density X, D's
 //! own change, is `d/dR d/db tr(X V_xc)`
-//! ([`hessian_times_density`](crate::ks_hessian::hessian_times_density)),
-//! an LDA's: [`crate::ks_cubic`]'s sums with X in its first direction's
-//! place.
+//! ([`hessian_times_density`](crate::ks_hessian::hessian_times_density)):
+//! [`crate::ks_cubic`]'s sums with X in its first direction's place.
 //!
 //! **Chunk by chunk, many directions at once.** The points go in chunks of
 //! [`CHUNK`](crate::ks_density::CHUNK) as [`crate::ks_gradient`]'s do.
@@ -89,7 +88,7 @@ use std::array::from_fn;
 use std::ops::Range;
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use rayon::prelude::*;
 
 use crate::ao::{Ao, TRIPLES, components};
@@ -160,12 +159,13 @@ pub fn hessian_times(
 ///
 /// # Errors
 ///
-/// `Unsupported` for a GGA; [`Neighbours::new`]'s.
+/// [`Neighbours::new`]'s.
 ///
 /// # Panics
 ///
 /// If `basis` is not placed on as many atoms as `grid`, `dm` or `x` is not
-/// `nao × nao`, or `b` is not one value per nuclear coordinate.
+/// `nao × nao`, or `b` is not one value per nuclear coordinate; and as
+/// [`Functional::eval3`].
 pub fn hessian_times_density(
     grid: &MolecularGrid,
     basis: &BasisSet,
@@ -174,13 +174,8 @@ pub fn hessian_times_density(
     x: &[f64],
     b: &[f64],
 ) -> Result<Vec<f64>> {
-    if order(functional) > 0 {
-        return Err(Error::unsupported(format!(
-            "fb_grid::ks_hessian::hessian_times_density: {functional:?} is a GGA; an LDA's alone \
-             is written"
-        )));
-    }
-    let walk = ks_cubic::Walk::new(grid, basis, dm, functional, false, 1, First::Density(x), b);
+    let gga = order(functional) > 0;
+    let walk = ks_cubic::Walk::new(grid, basis, dm, functional, gga, 1, First::Density(x), b);
     ks_cubic::contraction(&walk)
 }
 
@@ -751,3 +746,6 @@ impl<'a, const N: usize, F: Channels<N>> Chunk<'a, N, F> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
