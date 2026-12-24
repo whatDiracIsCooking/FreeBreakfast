@@ -329,7 +329,7 @@ pub fn hessian(rks: &Rks, options: &HessianOptions) -> Result<Hessian> {
 
 /// The charges and positions (bohr) of `molecule`'s nuclei, as a grid takes
 /// them.
-fn nuclei(molecule: &Molecule) -> (Vec<u32>, Vec<[f64; 3]>) {
+pub(crate) fn nuclei(molecule: &Molecule) -> (Vec<u32>, Vec<[f64; 3]>) {
     molecule
         .atoms()
         .iter()
