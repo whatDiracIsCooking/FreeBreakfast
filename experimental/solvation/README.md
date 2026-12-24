@@ -370,7 +370,7 @@ and nothing beside them.
 | `point_counts` | The solvated SCF at 110, 194, 302 and 590 points a sphere: `tests/point_counts.rs`, no module | #5907 |
 | | 3.4e-11 Eh of PySCF at every count; from 590 points, 110 are 13 to 73 μEh off in the total energy and 302 are 2 to 15 | |
 | `threshold` | What a dropped surface point costs on gly5: `tests/threshold.rs`, no module | #5909 |
-| | not built: #5909 | |
+| | at the drop `G` jumps by 1.0e-15 Eh, rounding, and its derivative by 1.6e-13 Eh/bohr | |
 | `scale` | gly5's solvated SCF, walked and iterative, timed by part: `examples/gly5.rs` and `tests/scale.rs`, no module | #5910 |
 | | not built: #5910 | |
 | `surface_derivative` | The derivative of S, D, A, K and R applied to a vector, for every coordinate | #5911 |
@@ -691,6 +691,7 @@ share of `G` is of order `v² F`, under 1e-14 hartree. The energy's step is
 below rounding, and the gradient's (`∂F ~ x²`, x near 6e-6) is under
 1e-9. No molecule here has a point within a factor 1e6 of the threshold; a
 large one does (`surface`, "At molecule scale").
+`threshold` measures both on gly5.
 
 ### `esp_gradient`
 
@@ -1042,7 +1043,40 @@ A measurement, not gated:
 
 ### `threshold`
 
-Not built: #5909.
+No module: `tests/threshold.rs` moves an atom of gly5 until a point leaves
+the kept set, 302 points a sphere, C-PCM and IEF-PCM in water.
+
+No point of gly5 is near the threshold as it stands: of its 4747 the
+smallest `w F` is 3.0e-10, at F = 7.8e-9, 3e6 times over it. gly20 and gly30
+come within a factor 11 (`surface`, "At molecule scale"). But F goes as the
+cube of the switching argument, so the distance is small all the same:
+moving the atom whose sphere that point is deepest in by 6.9e-4 bohr towards
+it takes it across, at F = 2.6e-15. So a geometry step does drop points.
+
+The potential is the nuclei's plus, on each atom, a monopole that screens the
+nucleus to a seeded charge of up to half an electron, and a seeded dipole,
+all moving with their atoms: up to 0.70 a.u. on the surface, 0.37 at the
+point, `G` = −0.86 hartree. Bare nuclei would make `G` hundreds of hartree,
+whose rounding is past the bar. The two sides of the drop are neighbouring
+floating-point displacements.
+
+| Check | Bar | C-PCM | IEF-PCM |
+|-------|-----|-------|---------|
+| the jump of `G` across the drop, hartree | 1e-12 | 3.3e-16 | 1.0e-15 |
+| the jump of its derivative along the line, hartree/bohr | 1e-8 | 1.5e-13 | 1.6e-13 |
+| the derivative against the five-point difference at 1e-4 bohr, the point kept | 1e-7 | 1.5e-11 | 4.7e-13 |
+| the same, the point dropped | 1e-7 | 7.9e-12 | 2.3e-12 |
+
+The jump of `G` is rounding. The dropped charge is 1.2e-17, a tenth of
+the `v F/ζ` that `surface_gradient`'s estimate takes, because what charges
+the point is `v` less the other charges' potential there. The derivative's
+jump is that charge's own term, `½ q` times the residual potential times
+`∂ ln F` = 3/(x R_sw) = 6e5: about 1e-13. So the threshold costs an optimizer
+or a finite difference nothing, and 1e-16 can stay.
+
+The jumps are 24 s in debug on a shared machine, one geometry's S and D
+and two factored K a side; the difference, eight more geometries, is an
+ignored test, 97 s, and was run by hand.
 
 ### `scale`
 
