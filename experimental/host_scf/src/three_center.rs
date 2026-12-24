@@ -57,6 +57,18 @@
 //! in the shell order afterwards, so a result does not depend on the thread
 //! count. No pair is screened.
 //!
+//! **The operator.** Under [`Operator::LongRange`], `erf(ω r) / r` in place
+//! of `1 / r`, a primitive triple is the Coulomb one with `α` replaced by
+//! `α θ`, `θ = ω² / (ω² + α)`, in the Boys argument and in the recurrence's
+//! seeds, and `sqrt(θ)` on its prefactor (Gill and Adamson, Chem. Phys.
+//! Lett. 261, 105 (1996)): `erf(ω r) / r` is the potential of a unit charge
+//! smeared by a Gaussian of exponent `ω²`, whose own reduced exponent
+//! against `α` is `α θ`. The `HermiteCoulomb` table carries the operator
+//! and [`aux_hermite`] applies it, so nothing else here knows it.
+//! [`tensor_into_with`] and [`metric_with`] are the tensor and the metric
+//! `(P|Q)` under one; the metric's bra is an orbital shell of `P`'s
+//! primitives beside no second function.
+//!
 //! **The Boys function** is `fb-integrals-host`'s source, linked into
 //! `src/three_center/` (as `experimental/relativistic`'s `pvp` links it):
 //! the crate's `boys` module is private, and so are its Hermite expansion
@@ -69,6 +81,7 @@ use contracts::debug_requires;
 use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::primitives::{lower_index, split_rows};
 use fb_core::{eq, le};
+use fb_integrals_host::df_metric::metric;
 use rayon::prelude::*;
 
 /// The highest orbital angular momentum the module takes: g, the tree's
@@ -92,6 +105,41 @@ pub const fn pair_count(nao: usize) -> usize {
     lower_index(nao, 0)
 }
 
+/// The two-electron operator an integral is taken under.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Operator {
+    /// `1 / r`.
+    #[default]
+    Coulomb,
+    /// `erf(ω r) / r`, the long-range part of a range-separated `1 / r`.
+    LongRange {
+        /// `ω`, bohr⁻¹.
+        omega: f64,
+    },
+}
+
+impl Operator {
+    /// Whether the operator is one: a finite `ω > 0`.
+    pub(crate) fn is_valid(self) -> bool {
+        match self {
+            Operator::Coulomb => true,
+            Operator::LongRange { omega } => omega.is_finite() && omega > 0.0,
+        }
+    }
+
+    /// `(α θ, sqrt(θ))` for the reduced exponent `α` ("The operator");
+    /// `(α, 1)` of the Coulomb one.
+    fn attenuate(self, alpha: f64) -> (f64, f64) {
+        match self {
+            Operator::Coulomb => (alpha, 1.0),
+            Operator::LongRange { omega } => {
+                let theta = omega * omega / omega.mul_add(omega, alpha);
+                (alpha * theta, theta.sqrt())
+            }
+        }
+    }
+}
+
 /// The three-centre integrals `(μν|P)` of `basis` and `aux` into `out`, in
 /// the module's layout: pair `k = lower_index(μ, ν)`, `ν <= μ`, and aux
 /// function `P` at `k * naux + P` ("The layout"). Both sets are used as
@@ -103,7 +151,20 @@ pub const fn pair_count(nao: usize) -> usize {
     "out is npairs × naux"
 )]
 pub fn tensor_into(basis: &BasisSet, aux: &BasisSet, out: &mut [f64]) {
-    let sets = Sets::new(basis, aux);
+    tensor_into_with(basis, aux, Operator::Coulomb, out);
+}
+
+/// [`tensor_into`] under `operator`: at [`Operator::Coulomb`] the same
+/// values to the bit.
+#[debug_requires(le!(highest_momentum(basis), MAX_MOMENTUM), "no orbital shell is past g")]
+#[debug_requires(le!(highest_momentum(aux), AUX_MAX_MOMENTUM), "no aux shell is past l = 8")]
+#[debug_requires(operator.is_valid(), "ω is finite and above 0")]
+#[debug_requires(
+    eq!(out.len(), pair_count(basis.nao_sphe() as usize) * aux.nao_sphe() as usize),
+    "out is npairs × naux"
+)]
+pub fn tensor_into_with(basis: &BasisSet, aux: &BasisSet, operator: Operator, out: &mut [f64]) {
+    let sets = Sets::new(basis, aux, operator);
     let naux = sets.naux;
     if naux == 0 {
         return;
@@ -117,6 +178,33 @@ pub fn tensor_into(basis: &BasisSet, aux: &BasisSet, out: &mut [f64]) {
     );
 }
 
+/// The metric `(P|Q)` of `aux` under `operator`, its lower triangle
+/// packed: `(P, Q)`, `Q <= P`, at `lower_index(P, Q)`, the coefficients as
+/// `aux` holds them. At [`Operator::Coulomb`] it is
+/// `fb_integrals_host::df_metric::metric`, that function's own values.
+#[debug_requires(le!(highest_momentum(aux), AUX_MAX_MOMENTUM), "no aux shell is past l = 8")]
+#[debug_requires(operator.is_valid(), "ω is finite and above 0")]
+#[must_use]
+pub fn metric_with(aux: &BasisSet, operator: Operator) -> Vec<f64> {
+    if operator == Operator::Coulomb {
+        return metric(aux);
+    }
+    let sets = Sets::new(aux, aux, operator);
+    let naux = sets.naux;
+    let rows: Vec<Vec<f64>> = sets
+        .aux
+        .par_iter()
+        .map_init(|| sets.scratch(), |s, a| sets.metric_block(a, s))
+        .collect();
+    let mut packed = Vec::with_capacity(pair_count(naux));
+    for (a, block) in sets.aux.iter().zip(&rows) {
+        for ia in 0..a.nsph {
+            packed.extend_from_slice(&block[ia * naux..][..=a.offset + ia]);
+        }
+    }
+    packed
+}
+
 /// `v_P = Σ_μν (μν|P) D_μν` over every ordered pair `(μ, ν)`, the
 /// column-major `nao × nao` `density` taken as it is (it need not be
 /// symmetric), without the tensor: `naux` values.
@@ -128,7 +216,7 @@ pub fn tensor_into(basis: &BasisSet, aux: &BasisSet, out: &mut [f64]) {
 )]
 #[must_use]
 pub fn contract_density(basis: &BasisSet, aux: &BasisSet, density: &[f64]) -> Vec<f64> {
-    let sets = Sets::new(basis, aux);
+    let sets = Sets::new(basis, aux, Operator::Coulomb);
     let (n, naux) = (sets.nao, sets.naux);
     let d = |mu: usize, nu: usize| density[mu + n * nu];
     let rows = sets.fold_rows(|sa, blocks| {
@@ -170,7 +258,7 @@ pub fn contract_density(basis: &BasisSet, aux: &BasisSet, density: &[f64]) -> Ve
 #[debug_requires(eq!(q.len(), aux.nao_sphe() as usize), "q has naux values")]
 #[must_use]
 pub fn contract_aux(basis: &BasisSet, aux: &BasisSet, q: &[f64]) -> Vec<f64> {
-    let sets = Sets::new(basis, aux);
+    let sets = Sets::new(basis, aux, Operator::Coulomb);
     let (n, naux) = (sets.nao, sets.naux);
     let rows = sets.fold_rows(|_, blocks| {
         blocks
@@ -329,10 +417,12 @@ struct Sets {
     /// For each pair order `L`, the Hermite indices `[t, u, v]`,
     /// `t + u + v <= L`.
     hermite: Vec<Vec<[usize; 3]>>,
+    /// The two-electron operator.
+    operator: Operator,
 }
 
 impl Sets {
-    fn new(basis: &BasisSet, aux: &BasisSet) -> Sets {
+    fn new(basis: &BasisSet, aux: &BasisSet, operator: Operator) -> Sets {
         let (lo, la) = (highest_momentum(basis), highest_momentum(aux));
         let hermite = (0..=2 * lo).map(hermite_indices).collect();
         Sets {
@@ -344,13 +434,14 @@ impl Sets {
             nao: basis.nao_sphe() as usize,
             naux: aux.nao_sphe() as usize,
             hermite,
+            operator,
         }
     }
 
     /// The scratch one task's pairs share.
     fn scratch(&self) -> Scratch {
         Scratch {
-            table: HermiteCoulomb::new(2 * self.l_orbital + self.l_aux),
+            table: HermiteCoulomb::new(2 * self.l_orbital + self.l_aux).under(self.operator),
             ..Scratch::default()
         }
     }
@@ -399,6 +490,32 @@ impl Sets {
                 for c in &self.aux {
                     self.add_aux(c, &pair, hermite, s, &mut block);
                 }
+            }
+        }
+        block
+    }
+
+    /// The metric's block `(a|Q)` of aux shell `a` against every aux
+    /// function up to `a`'s own, `ia * naux + Q`, the rest 0: the block of
+    /// a pair whose second function is 1.
+    fn metric_block(&self, a: &ShellData, s: &mut Scratch) -> Vec<f64> {
+        let hermite = &self.hermite[a.l];
+        let nh = hermite.len();
+        let va = &self.views[a.l];
+        let mut block = vec![0.0; a.nsph * self.naux];
+        let axis = (a.l + 1) * (a.l + 1);
+        s.e.resize(3 * axis, 0.0);
+        s.cart.resize(va.ncart() * nh, 0.0);
+        s.sph.resize(a.nsph * nh, 0.0);
+        for &(p, kab) in &a.primitives {
+            for e in s.e.chunks_exact_mut(axis) {
+                hermite_expansion(a.l, 0, p, 0.0, 0.0, e);
+            }
+            self.pair_hermite(a.l, 0, hermite, s);
+            let (at, order) = (a.center, a.l);
+            let pair = PrimitivePair { p, at, kab, order };
+            for c in self.aux.iter().take_while(|c| c.offset <= a.offset) {
+                self.add_aux(c, &pair, hermite, s, &mut block);
             }
         }
         block
@@ -520,7 +637,8 @@ pub(crate) fn to_harmonics(
 
 /// Aux shell `c`'s `Σ_τνφ (-1)^lc E^c_τνφ R_{t+τ, u+ν, v+φ}` against one
 /// orbital primitive pair, with the integral's constants, per harmonic
-/// `mc` and Hermite index `h` of `hermite` (the pair's order): into `w` at
+/// `mc` and Hermite index `h` of `hermite` (the pair's order), under
+/// `table`'s operator: into `w` at
 /// `mc * nh + h`. `vc` is the shell's harmonics and `table` holds order
 /// `pair.order + lc`. The integral is `Σ_h E^ab_h w_h`.
 pub(crate) fn aux_hermite(
@@ -541,9 +659,10 @@ pub(crate) fn aux_hermite(
     let r = sub(at, c.center);
     let sign = if lc.is_multiple_of(2) { 1.0 } else { -1.0 };
     for &(xc, cc) in &c.primitives {
-        let alpha = p * xc / (p + xc);
+        let (alpha, damped) = table.operator.attenuate(p * xc / (p + xc));
         let scale = sign * TWO_PI_POW_5_2 / (p * xc * (p + xc).sqrt()) * kab * cc
-            / (2.0 * xc).powi(lc as i32);
+            / (2.0 * xc).powi(lc as i32)
+            * damped;
         table.fill(top, alpha, r);
         let cube = table.cube();
         for mc in 0..c.nsph {
@@ -633,6 +752,9 @@ pub(crate) struct HermiteCoulomb {
     r: Vec<f64>,
     /// The Boys values of one separation.
     f: Vec<f64>,
+    /// The operator [`aux_hermite`] fills it for; [`HermiteCoulomb::fill`]
+    /// takes the exponent as given.
+    operator: Operator,
 }
 
 impl HermiteCoulomb {
@@ -643,7 +765,15 @@ impl HermiteCoulomb {
             d,
             r: vec![0.0; d * d * d * d],
             f: vec![0.0; d],
+            operator: Operator::Coulomb,
         }
+    }
+
+    /// The table for `operator`; [`HermiteCoulomb::new`]'s is the Coulomb
+    /// one's.
+    pub(crate) fn under(mut self, operator: Operator) -> HermiteCoulomb {
+        self.operator = operator;
+        self
     }
 
     /// Fill `R^n_tuv` for `n + t + u + v <= l`, `l` at most the table's.
