@@ -32,7 +32,7 @@ One row per module of the milestone. Each module's issue fills its own row.
 | [`cvs.py`](cvs.py) | #5779 | What the projection costs: each projected root against every singlet of H, by full diagonalization, over the unprojected RAS space and over the CAS sector, with the overlap, the spread of its weight and the second-order estimate over the determinants taken out. **A HEXS root lies below the state of the RAS space it approximates by at most 2.0e-4 hartree (0.005 eV)**, the DEXS root by 4.6e-3 (0.125 eV); see "What the projection costs" below. `test_cvs.py`, 12 checks: the projector identity (1.8e-13) and P H P's roots (1.3e-13), completeness, the matched roots against the control's cached sector, the committed files. |
 | [`dipoles.py`](dipoles.py) | #5780 | Transition dipoles over one set of orbitals. `transition(bra, ket, i, j, origin)` is ⟨I\|μ\|J⟩, the active part by `rdm.trans_rdms`' dm1 at its reach (0, 0), the core and nuclear part weighted by ⟨I\|J⟩; `spectrum(ground, roots)` adds the excitation energies and f = (2/3) ΔE \|μ\|². Two states whose active orbitals or core space differ are refused by name: that is RASSI. **The overlap is not zero**: the ground root and a HEXS root are eigenvectors of two different projected H, the HEXS space inside the ground one, and they overlap by up to 1.0e-3 (water) and 3.4e-4 (ammonia). A dipole without the ⟨I\|J⟩ term moves with the origin; about the centre of nuclear charge it reads water's fourth stick as 2.1e-3 a.u. against 2.9e-4. **Water's K-edge** at the ground partner's orbitals (`results/dipoles/h2o_631g_hexs114.json`): 549.37 eV, f 9.92e-02; 549.57 eV, f 7.32e-02; 571.08 eV, f 6.40e-04; 572.46 eV, f 1.21e-06. `test_dipoles.py`, 7 checks: each dipole against the operator applied in determinants (2.8e-17), swapped (5.6e-17) and about another origin (6.3e-15), the ground state's own against PySCF's (2.4e-15), and the refusals. |
 | [`pt2.py`](pt2.py) | #5781 | RASPT2 of a core-excited root by the determinant oracle, and the class functions that refill the 1s kept or projected out. See "`pt2.py`" below. Over the four-root averages, eV above the ground partner, reference → `"keep"` / `"project"`: water 539.14 → 538.20 / 538.17, 541.93 → 540.55 / 540.51, 551.82 → 551.39 / 551.38, 552.74 → 552.54 / 552.51; stretched ammonia 401.46 → 400.74 / 400.72, 403.38 → 402.82 / 402.80, 405.94 → 405.70 / 405.66, 406.24 → 405.99 / 405.96. The variants differ by 0.44 to 1.40 millihartree. **Recommended: `"project"`** ([`note/hexs.md`](note/hexs.md), "RASPT2: the recommendation"): the refilling functions are intruders at IPEA 0.25 and move four of the eight averaged roots by more than 1 millihartree besides. `test_pt2.py`: 21 checks, the projector's two sides by a second route on a small system and the gates over every recorded root. |
-| `multistate.py` | #5782 | *To be filled by #5782*: XMS over the core-excited roots. |
+| [`multistate.py`](multistate.py) | #5782 | XMS over the four core-excited roots, each variant, by `raspt2.multistate` inside `pt2.projected`; XDW and RMS as numbers. XMS core excitations, eV above the ground partner's RASPT2, `"keep"` / `"project"`: water 538.07 / 538.04, 540.31 / 540.27, 551.20 / 551.19, 552.34 / 552.30; stretched ammonia 400.60 / 400.58, 402.71 / 402.68, 405.62 / 405.59, 405.92 / 405.88. **That is 0.13 to 0.24 eV below `pt2.py`'s single-state ones for water and 0.07 to 0.14 for ammonia**, the same in both variants to 0.006 eV. **`"keep"` is OpenMolcas's XMS within 1.0e-8 hartree**, both molecules, no factor needed; `"project"` is 0.6 to 1.3 millihartree below it. See "`multistate.py`" below. `test_multistate.py`: 23 checks, with U the identity or one root `pt2.pt2` exactly among them. |
 | [`outside/`](outside/README.md), [`outside.py`](outside.py) | #5774, #5783 | OpenMolcas's numbers (#5774) and the comparison (#5783), over an exact factor of the conventional integrals and at OpenMolcas's own orbitals. **OpenMolcas computes `"keep"`**, with one coupling of its own: its VJTU-VJAI element of H0 (f_ia's) is √2 times the operators'. With that factor put in, `"keep"` is its E2 at all 16 roots and both shifts, within 1.8e-10 hartree at the roots' own orbitals and 1.2e-7 at the ground's, valence intruders included; `"project"` is 6.2e-4 to 1.4e-3 off at the former. As `pt2.py` stands, without the factor, `"keep"` is 9.3e-7 to 7.2e-5 off there and misses the 1e-6 bar at 13 of those 16 root-and-shift pairs. The CI roots agree within 4.7e-9 hartree, the held RASSCFs within 8.3e-9 a root (**water's average is a saddle in both programs**, 32 millihartree above our minimum), RASSI's dipoles and oscillator strengths within 3.9e-10. See the note, "What OpenMolcas computes". `test_outside.py`: 23 checks. |
 | the verdict | #5784 | *To be filled by #5784*: the answers, the proposed design text and the goldens. |
 
@@ -211,3 +211,52 @@ Measured on the cloud container (4 cores, one thread a process, two
 processes side by side beside other runs, load 6 to 9): a pass 8 to 43 s
 for water and 46 to 153 s for ammonia, about 40 minutes for every state;
 `test_pt2.py` 112 s, half of it the import.
+
+## `multistate.py`
+
+`multistate.multistate(state, variant, forms=("xms",))` is
+`raspt2.multistate.multistate` over the block-diagonal active Fock, each
+rotated state's functions `variant`'s. `python -m hexs.multistate --table`
+prints the numbers below from `results/multistate/`: `<case>.json` per
+average, `<reference>_outside.json` for the comparison with OpenMolcas.
+
+eV above the ground partner's RASPT2, no shift, single-state → XMS; then
+the XMS eigenvalues' `"keep"` less `"project"` in hartree × 10³. The names
+drop `_631g_hexs114`.
+
+| State | Root | `"keep"` | moved | `"project"` | moved | Δ |
+|---|---|---|---|---|---|---|
+| `h2o_sa4` | 0 | 538.195 → 538.068 | −0.127 | 538.168 → 538.040 | −0.128 | 1.01 |
+| `h2o_sa4` | 1 | 540.546 → 540.311 | −0.235 | 540.510 → 540.274 | −0.236 | 1.38 |
+| `h2o_sa4` | 2 | 551.391 → 551.201 | −0.191 | 551.380 → 551.189 | −0.190 | 0.43 |
+| `h2o_sa4` | 3 | 552.540 → 552.336 | −0.204 | 552.506 → 552.303 | −0.204 | 1.23 |
+| `nh3_str2_sa4` | 0 | 400.739 → 400.597 | −0.142 | 400.719 → 400.576 | −0.143 | 0.79 |
+| `nh3_str2_sa4` | 1 | 402.821 → 402.706 | −0.115 | 402.802 → 402.680 | −0.121 | 0.95 |
+| `nh3_str2_sa4` | 2 | 405.702 → 405.623 | −0.079 | 405.664 → 405.587 | −0.077 | 1.33 |
+| `nh3_str2_sa4` | 3 | 405.994 → 405.922 | −0.072 | 405.957 → 405.885 | −0.072 | 1.34 |
+
+At the imaginary shift 0.2 water's moves are the same within 0.002 eV and
+ammonia's are −0.14, −0.08, −0.05 and −0.05. **Water's four roots do not
+couple**: they are one of each symmetry, so its whole move is the average's
+Fock in place of each root's own (the note, "XMS over the core-excited
+roots").
+
+**Intruders.** Ammonia's single-state roots 2 and 3 had hole-keeping
+functions at 0.0013 and 0.0056 hartree. Rotated, over the average's Fock,
+those two states' least are 0.12 and 0.08, and the second state takes one:
+0.011 in Sr, reference weight 0.77 (`"keep"`) and 0.73 (`"project"`), 0.96
+at the imaginary shift, which moves that XMS energy by 1.3 and 1.5
+millihartree. Water's least is 0.029, its weights 0.947 or more.
+
+**Against OpenMolcas** (`outside/`, #5774), its reference reached here
+over an exact factor of the conventional ERI, hartree:
+
+| Reference | roots, largest miss | XMS `"keep"`, largest miss | `"project"` less OpenMolcas |
+|---|---|---|---|
+| `h2o_hexs_sa4`, the symmetric saddle | 7.6e-9 | 1.0e-8 | −9.8e-4, −1.2e-3, −5.7e-4, −1.1e-3 |
+| `nh3_str2_hexs_sa4` | 4.8e-9 | 3.4e-9 | −7.9e-4, −9.5e-4, −1.3e-3, −1.3e-3 |
+
+Measured on the cloud container (4 cores, one thread a process, two
+processes side by side beside other runs, load 6 to 7): XMS alone 46 to 62
+s for water and 139 to 158 s for ammonia, a case with every form and check
+5.4 minutes a variant for water and 11 to 16 for ammonia.
