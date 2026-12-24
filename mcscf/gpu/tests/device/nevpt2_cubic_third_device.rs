@@ -47,18 +47,21 @@ use crate::nevpt2_cubic_straight_device::{TRIPLES, directions};
 
 use common::fd;
 use common::nevpt2_cubic::b;
-use common::nevpt2_cubic::point::Point;
+use common::nevpt2_cubic::point::{Case, DOUBLET, Point, WATER};
 use common::nevpt2_cubic::skeleton::{self, RUNGS};
 use common::nevpt2_cubic::third::{self, TERMS};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::Contraction;
 
-/// A set of L's third differences: its name, its evaluation
+/// A set of L's third differences: its name, its case and its point's
+/// files' prefix (`<prefix>point.json`), its evaluation
 /// (`third::terms_at`, or along κ_nr alone `third::terms_at_nr` and
 /// `third::terms_at_nr_own`), differenced by `third::third_by` and
 /// `third::first_by`, and its ladder's first step, bohr.
 pub(crate) struct Set {
     name: &'static str,
+    case: &'static Case,
+    prefix: &'static str,
     at: fn(&Point, &[f64]) -> [f64; 6],
     h: f64,
     /// Whether a row's ratio is checked where its spread is resolved
@@ -70,6 +73,8 @@ pub(crate) struct Set {
 /// The set (the module's doc).
 pub(crate) const THIRD: Set = Set {
     name: "third",
+    case: &WATER,
+    prefix: "",
     at: third::terms_at,
     h: 1.0 / 512.0,
     resolved: false,
@@ -79,6 +84,8 @@ pub(crate) const THIRD: Set = Set {
 /// (`nevpt2_cubic_third_nr_device`).
 pub(crate) const THIRD_NR: Set = Set {
     name: "third_nr",
+    case: &WATER,
+    prefix: "",
     at: third::terms_at_nr,
     h: 1.0 / 512.0,
     resolved: true,
@@ -88,7 +95,24 @@ pub(crate) const THIRD_NR: Set = Set {
 /// (`nevpt2_cubic_third_nr_device`).
 pub(crate) const THIRD_NR_OWN: Set = Set {
     name: "third_nr_own",
+    case: &WATER,
+    prefix: "",
     at: third::terms_at_nr_own,
+    h: 1.0 / 512.0,
+    resolved: true,
+};
+
+/// `doublet_third`, the set at `point::DOUBLET`'s point
+/// (`nevpt2_cubic_doublet_third_device`), at the water's step: at 2⁻⁸
+/// SC's E_corr ladder leaves 4 (ratio 9.0, the near-null perturbers'
+/// width, `docs/nevpt2_cubic.md`, "The bars"). Its rows are rounding-bound
+/// where the terms cancel, so a ratio is checked where its spread
+/// resolves.
+pub(crate) const DOUBLET_THIRD: Set = Set {
+    name: "doublet_third",
+    case: &DOUBLET,
+    prefix: "doublet_",
+    at: third::terms_at,
     h: 1.0 / 512.0,
     resolved: true,
 };
@@ -116,11 +140,11 @@ fn tag(c: Contraction) -> &'static str {
     TAGS.iter().find(|t| t.0 == c).expect("a tag").1
 }
 
-/// The two points, timed.
-fn points() -> [Point; 2] {
+/// `case`'s two points, timed.
+fn points(case: &'static Case) -> [Point; 2] {
     TAGS.map(|(contraction, _)| {
         let start = std::time::Instant::now();
-        let p = Point::build(contraction);
+        let p = Point::on(case, contraction, &[]).0;
         println!(
             "the {contraction:?} point: {:.1} s",
             start.elapsed().as_secs_f64()
@@ -291,7 +315,7 @@ fn the_terms_at_the_points_hold_the_guard() {
 /// The slow case's checks over `set`.
 pub(crate) fn the_terms_at_the_points_hold_the_guard_of(set: &Set) {
     let manifest = Manifest::read(set.name);
-    let points = points();
+    let points = points(set.case);
     let at = at_points(set, &points);
     let bars = bars();
     let bars: Vec<(&str, f64)> = bars.iter().map(|(n, b)| (n.as_str(), *b)).collect();
@@ -361,7 +385,7 @@ pub(crate) fn the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point_
         "the term's message names the command: {e}"
     );
     let point = (manifest.doc["inputs"].as_object().unwrap().keys())
-        .find(|k| k.ends_with("point.json"))
+        .find(|k| k.ends_with(&format!("nevpt2_cubic_point/{}point.json", set.prefix)))
         .expect("point.json is an input")
         .clone();
     let mut doc = manifest.doc.clone();
@@ -396,7 +420,7 @@ pub(crate) fn writes_the_difference_references_of(set: &Set) {
         return;
     }
     let start = std::time::Instant::now();
-    let points = points();
+    let points = points(set.case);
     let at = at_points(set, &points);
     for (p, at) in points.iter().zip(&at) {
         let own = third::terms_at(p, &vec![0.0; p.coordinates()]);
@@ -408,7 +432,7 @@ pub(crate) fn writes_the_difference_references_of(set: &Set) {
             );
         }
     }
-    let mut files = vec![nevpt2_cubic::path("point.json")];
+    let mut files = vec![nevpt2_cubic::path(&format!("{}point.json", set.prefix))];
     let mut record_sigma = serde_json::Map::new();
     let mut record_check = serde_json::Map::new();
     let mut record_visible = serde_json::Map::new();

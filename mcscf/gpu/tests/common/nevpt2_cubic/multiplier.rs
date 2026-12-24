@@ -47,7 +47,7 @@ use fb_mcscf::fock::{self, Matrices};
 
 use super::super::pass::{download, upload};
 use super::super::water::{self, Cas, EriS, Multipliers, Run, Shared};
-use super::point::{self, Point};
+use super::point::Point;
 
 /// The ladder's steps, in units of the call's h.
 pub const RUNGS: [f64; 3] = [1.0, 2.0, 4.0];
@@ -128,7 +128,7 @@ pub fn constraints_at(
         .map(|(r, kappa, c_dot)| {
             let at = point.inputs_at(r, (kappa, c_dot));
             let water = point.water_at(r, at.c.clone());
-            let plan = water::run_on(water, point::BASES, Probe, (at.c, at.root));
+            let plan = water::run_on(water, point.case.bases, Probe, (at.c, at.root));
             let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
             got.expect("the probe ran")
         })

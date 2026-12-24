@@ -519,7 +519,7 @@ fn writes_the_difference_references() {
                 "SC's v breaks the symmetry: {across:e}"
             );
         }
-        let cols = columns(tag);
+        let cols = columns("", tag);
         let along = [&dirs[0], &dirs[1], &dirs[2], &v].map(|d| cols.along(&p, d));
         let inverse_norm = responses["record"][tag]["inverse_norm"].as_f64().unwrap();
         let s = total::residual_estimate(&p, inverse_norm, reference.max_hessian);

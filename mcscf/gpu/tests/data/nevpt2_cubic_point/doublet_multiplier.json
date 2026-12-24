@@ -1,0 +1,118 @@
+{
+  "guard": {
+    "pc": [
+      -0.0008896117030979201,
+      -2.3279683975349686e-7
+    ],
+    "sc": [
+      -0.0018163046070768238,
+      -1.1487431447675907e-7
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/doublet_multiplier_pc.npy": "0beb27f22fe6bb20d471f2bdc759a4ee16c108f8cfdc8f27cca888d14ab4746e",
+    "tests/data/nevpt2_cubic_point/doublet_multiplier_sc.npy": "da6d43984db527c074d66239d0fadc533ce47fdc0547fd9dc63433b4c96dd79f",
+    "tests/data/nevpt2_cubic_point/doublet_point.json": "9287fcbc5aabfcfa4a6cd6adc49e0b0c2deb678bf99c294df635c8e0c4c4b82c",
+    "tests/data/nevpt2_cubic_point/doublet_responses.json": "17f8f461b3e80ce119a3036819384f6d504a0bf027e651b4b736af5036bc3b78",
+    "tests/data/nevpt2_cubic_point/doublet_responses_zx_pc.npy": "c3fe03c7a7c6f6dddcd5efad1b5d08fab6387cc42d5e9ded3202a40798c3351e",
+    "tests/data/nevpt2_cubic_point/doublet_responses_zx_sc.npy": "a891ca5c642dc8d43a0073a74e8100efe911520243d263bbcc5b4c878fa0418e",
+    "tests/data/nevpt2_cubic_point/doublet_zc.json": "d01d1434dca139ef857c448b0388d450caa9bff1e71a1fee03040c05a0ecf6cd",
+    "tests/data/nevpt2_cubic_point/doublet_zcx_pc.npy": "9a9130a1a387e212881325842257af657bf471923df6ad41b1c358a407b9f615",
+    "tests/data/nevpt2_cubic_point/doublet_zcx_sc.npy": "6458e038c13244725703b6e135100b93177cd5fc4ca376bdba951b7e40ca1b6e"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --release --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_doublet_multiplier_device::writes_the_difference_references --test-threads=1",
+    "revision": "3f2aee9ef953-dirty"
+  },
+  "record": {
+    "layout": {
+      "columns": [
+        "value",
+        "error",
+        "difference_error",
+        "cas",
+        "cas_error",
+        "f",
+        "f_error",
+        "ratio",
+        "d_h",
+        "d_2h",
+        "d_4h"
+      ],
+      "guard": "the point's own multipliers along the pair (0, 1): g_cas's share, f's",
+      "rows": "the straight set's triples",
+      "rungs": [
+        1.0,
+        2.0,
+        4.0
+      ],
+      "seeds": [
+        52270,
+        52271,
+        52272
+      ],
+      "triples": [
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          1,
+          2
+        ]
+      ]
+    },
+    "pc": {
+      "h": 0.001953125,
+      "path_over_bar": [
+        0.00002820486647789502,
+        0.000010903475367827847,
+        5.23290953144595e-6
+      ],
+      "visibility": [
+        [
+          6.5954194870450165,
+          5058.314403236885
+        ],
+        [
+          68.90711476493765,
+          27826.08665905148
+        ],
+        [
+          170.76194416613606,
+          63647.875858309795
+        ]
+      ]
+    },
+    "sc": {
+      "h": 0.001953125,
+      "path_over_bar": [
+        4.1765935358589786e-6,
+        6.274552822854912e-6,
+        0.00032546244073103104
+      ],
+      "visibility": [
+        [
+          94.3210170397079,
+          117119.2286648084
+        ],
+        [
+          2.8651467927962875,
+          1427.1399896448042
+        ],
+        [
+          88.10160215812873,
+          38732.97675510612
+        ]
+      ]
+    }
+  }
+}
