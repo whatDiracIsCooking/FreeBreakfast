@@ -1785,7 +1785,48 @@ and formaldehyde's by 13.
 
 ### `total_hessian`
 
-Not built yet (#6396).
+`hessian(molecule, &basis, &aux, &pcm, &solvated, &cphf::Options) ->
+Result<NuclearHessian>`: host_scf's `rhf_hessian` of a `solvated_rhf`, its
+`HessianHook` this package's three pieces:
+
+| The hook's part | Here |
+|-----------------|------|
+| `second`, `∂²G/∂R∂R'` at a fixed D | `hessian::solvent_hessian` |
+| `potentials`, `∂F_s/∂R` at a fixed D | `fock_derivative::fock_derivative` |
+| `kernel`, `δD → δF_s` | `response::kernel` |
+
+`terms` are `rhf_hessian`'s, the response's with the solvent in it; `hook` is
+the solvent's explicit share; `total`, the sum, is not symmetrized.
+`solvent_term(&pcm, d)` is the first two parts as a `HessianTerm`: what
+another model over a `Pcm` (a functional's grid terms) adds its own to before
+it calls `rhf_hessian`. `hessian` itself takes any `Pcm`, whatever its
+surface and options.
+
+`tests/total_hessian.rs`, 4.5 min in debug on two threads (the box shared), at
+SCFs converged to 1e-10 and `cphf::Options::default()`, a residual of 1e-8.
+C-PCM and IEF-PCM in water and IEF-PCM in toluene, on the three molecules:
+
+| Check | Bar, hartree/bohr² | Largest seen: water, formaldehyde, H2S |
+|-------|-----|--------------|
+| (a) every column on water, three on the others, against the difference of `solvated_gradient`, five-point at 1e-3 bohr | 1e-6 | 3.3e-9, 1.3e-8, 1.6e-9 (of 0.71, 0.73, 0.32) |
+| (c) symmetry, before any symmetrization | 1e-8 | 2.0e-9, 6.9e-9, 1.8e-9 |
+| the sums over the atoms | 1e-8 | 4.7e-11, 2.9e-11, 1.1e-9 |
+| against PySCF's, the fitting set's response in full | 1e-6 | 3.9e-8, 4.5e-8, 9.7e-9 |
+| at ε = 1, C-PCM and IEF-PCM, against `rhf_hessian` of the vacuum SCF | 1e-10 | 0, 0, 0 |
+
+The asymmetry is the response's residual, so a smaller `tolerance` lowers it.
+PySCF's distance is its own: its matrix is 4.7e-8 from the difference of its
+gradient (water, IEF-PCM in water) and up to 3.2e-8 asymmetric.
+
+**What each part is worth**, on water in C-PCM: without `kernel` the matrix is
+2.8e-2 hartree/bohr² wrong, without `potentials` 5.3e-2, and `second` itself
+is up to 3.4e-2. Symmetry and the sums over the atoms see neither of the
+first two missing (1.7e-9 and 3.9e-11 still): only the difference and PySCF
+do.
+
+One Hessian takes 2.3 to 10 s in debug, 107 to 162 products of the orbital
+Hessian. `reference/total_hessian.py` took 27 min with the box loaded, the
+printed difference included.
 
 ### `stationary`
 
