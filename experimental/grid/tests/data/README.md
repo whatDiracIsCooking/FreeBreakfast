@@ -254,6 +254,85 @@ of libxc's own first partials (relative step 1e-3, every ladder point but the
 ends of either ladder, `v2rhosigma` from both `vrho` and `vsigma`), over
 1.1e-9 of the point's energy scale; the largest is 1.2e-10, `GGA_C_PBE`'s.
 
+### `xc_spin`: `xc_spin.json`, `xc_spin_<code>.npy`
+
+The same functionals' **polarised** values, from the same generator: libxc's
+at `spin=1`, `deriv=2`, the energy density and every first and second partial
+in one array. `e = ρ ε_xc` with ρ = ρ_a + ρ_b, and its partials are with
+respect to ρ_a, ρ_b, σ_aa = |∇ρ_a|², σ_ab = ∇ρ_a·∇ρ_b and σ_bb = |∇ρ_b|².
+σ_ab is one variable, so `vsigma_ab` is the whole of its coefficient.
+
+**The columns** of a GGA's array (26), in order; an LDA's are those without
+`sigma` in their name (8):
+
+| columns | names |
+| --- | --- |
+| 0–1 | `rho_a`, `rho_b` |
+| 2–4 | `sigma_aa`, `sigma_ab`, `sigma_bb` |
+| 5 | `e` |
+| 6–7 | `vrho_a`, `vrho_b` |
+| 8–10 | `vsigma_aa`, `vsigma_ab`, `vsigma_bb` |
+| 11–13 | `v2rho2_aa`, `v2rho2_ab`, `v2rho2_bb` |
+| 14–19 | `v2rhosigma_a_aa`, `_a_ab`, `_a_bb`, `_b_aa`, `_b_ab`, `_b_bb` |
+| 20–25 | `v2sigma2_aa_aa`, `_aa_ab`, `_aa_bb`, `_ab_ab`, `_ab_bb`, `_bb_bb` |
+
+**The rows** run over four loops, the first outermost:
+
+1. the total density ρ, the case's `rho`: for an LDA all 45 of `rho_ladder`,
+   for a GGA every other one (23), so that an array is 1 MB;
+2. the polarisation ζ, `zetas` = 0, 0.3, 0.9, 1: ρ_a = ρ (1 + ζ)/2 and
+   ρ_b = ρ (1 − ζ)/2;
+3. for a GGA, s in `s_ladder` (21): each channel's own reduced gradient,
+   |∇ρ_x| = 2 (6π²)^{1/3} ρ_x^{4/3} s, which at ζ = 0 is the closed shell's;
+4. for a GGA at ζ < 1, the cosine c of the angle between the two gradients,
+   `cosines` = 1, 0, −1: σ_ab = c |∇ρ_a| |∇ρ_b|. At ζ = 1 the beta channel is
+   empty (ρ_b = σ_ab = σ_bb = 0) and there is one row.
+
+So a density has 3 + 1 rows for an LDA and 3 × 21 × 3 + 21 = 210 for a GGA.
+
+**Thresholds**, by row:
+
+- **ζ < 1**: libxc's defaults, the case's `dens_threshold` and
+  `sigma_threshold`, which it compares with each channel. A density is kept
+  when its smallest channel, 0.05 ρ, is past twice `dens_threshold`; all are.
+- **s = 0**: the row stores σ = 0 and holds libxc's values at
+  σ_aa = σ_bb = `sigma_threshold`², σ_ab = 0 (a total σ of twice that), at
+  ζ = 1 too. It matters to 1e-12 for `GGA_C_PBE`'s `v2sigma2` at ρ = 1e-8
+  alone, by 4e-11.
+- **ζ = 1**: libxc puts an empty channel at its density threshold and
+  1 − ζ at its zeta threshold, and at their defaults the row is not the empty
+  channel's (`GGA_C_LYP`'s `v2rhosigma_b_bb` at ρ = 1e3 is −3e9, not −2e-10). These rows are
+  evaluated at `empty_dens_threshold` (1e-30) and `empty_zeta_threshold`
+  (1e-60), at the next double of ρ_a for which libxc's ζ is exactly 1 (within
+  a few ulps of the stored one). They are to be compared at ρ_b = 0.
+
+**What ζ = 1 holds**: the limit ρ_b → 0⁺, but for the case's
+`dropped_columns_at_zeta1`, which diverge there, as a power of 1 − ζ or of
+ρ_b. Those hold libxc's convention, every (1 − ζ)^p and all its derivatives 0:
+the partial of the rest. An empty channel's exchange is 0 with every partial.
+`limit_columns_at_zeta1` are `GGA_C_LYP`'s (and its part of `B3LYP`'s) whose
+finite limit libxc's clamp misses, `vsigma_bb` by a third: they hold the closed
+form (the generator's `lyp_at_empty_beta`).
+
+**What is not libxc's elsewhere**: `limit_columns_at_s0`, the B88 limit of
+`xc2` above in each channel, `2 γ β² / ρ_x⁴`; and a column that is 0 by the
+functional's form, where libxc leaves rounding and the array holds 0
+(exchange's across the two channels; at ζ = 1 also its beta's, and
+`GGA_C_LYP`'s `e`, `vrho_a`, `vsigma_aa`, `v2rho2_aa` and `v2rhosigma_a_aa`).
+
+`xc_spin.json`: `pyscf_version`, `libxc_version`, `spin` (1), `deriv` (2),
+`zetas`, `cosines`, `s_ladder`, the two empty-channel thresholds, and
+`functionals`, `xc.json`'s cases with `rho` for `n_rho` and the three column
+lists named here.
+
+The generator refuses: a ζ < 1 row off `eval_xc`'s; a ζ = 0, c = 1 row off the
+`xc` and `xc2` goldens by the chain rule, over 1e-12 (`check_closed_shell`;
+at s ≥ 8 of the density's s = 0 energy scale, for `GGA_C_PBE`'s cancellation
+there); a second partial off the five-point difference of either of its first
+ones (`check_second_spin`, the interior rows); and a ζ = 1 row off a small ρ_b's
+(`check_empty`,
+which also moves the empty channel's threshold 1e5 either way).
+
 ### `ks`: `ks.json`, `ks_<name>_*.npy`
 
 Kohn-Sham references for `water` and `formaldehyde` (the geometries above)
