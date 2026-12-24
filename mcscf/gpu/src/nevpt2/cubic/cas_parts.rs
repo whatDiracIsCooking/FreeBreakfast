@@ -10,7 +10,10 @@
 //! weight 1, which `df_cubic`'s z entries take, `cas` at z = z^x = 0.
 //!
 //! Eq. koo3's Ψ^nr is in the own frame; its difference from the two is
-//! the multiplier term at ½ λ_M^C ([`frame_multipliers`]).
+//! the multiplier term at ½ λ_M^C ([`frame_multipliers`]). The rest of
+//! eq. koo3 is the multiplier term at λ̃^C = λ^C + ([κ_oo^C, Z], 0) +
+//! ½ λ_M^C, which [`frame_multipliers`] at κ_oo^C + ½ κ_nr^C forms, and
+//! the κ_oo rows ([`rows`]).
 
 use contracts::debug_requires;
 use fb_ci::sigma::Sigma;
@@ -21,6 +24,7 @@ use fb_core_gpu::budget::Layout;
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
+use crate::nevpt2::cubic::koo::koo_rows;
 use crate::orbital_pairs::Pairs;
 
 use crate::df_cubic::{
@@ -285,4 +289,69 @@ fn excite(
             }
         }
     }
+}
+
+/// Eq. koo3's rows (`koo::koo_rows`) at the source term `x_n`, the
+/// coordinates' `kappa` (κ_nr, κ_oo), `n_mo²` column-major each, and W^A
+/// from each coordinate's packed covectors over `pairs`, half of each on
+/// its entry of ∇_K's antisymmetric matrix: `shares` b^A's E_cas and Z
+/// shares, in the own frame along the whole x^A, and `gamma` the CASSCF
+/// operator's orbital rows at λ^A. W^A is their sum plus [M_A, G] on the
+/// nonredundant block, M_A = κ_oo^A + ½ κ_nr^A and G = −½ (X_N − X_Nᵀ)
+/// (`docs/nevpt2_cubic.md`, "The κ_oo rows at third order", eq. wsh).
+///
+/// ```
+/// use fb_mcscf::nevpt2::cubic::cas_parts::rows;
+/// use fb_mcscf::orbital_pairs::Pairs;
+///
+/// // With no κ_oo there are no rows.
+/// let (m, pairs) = (4, Pairs::new(4, 1, 2).unwrap());
+/// let x_n: Vec<f64> = (0..m * m).map(|e| e as f64).collect();
+/// let zero = vec![0.0; m * m];
+/// let covector = vec![0.5; pairs.count()];
+/// let got = rows(&pairs, m, &x_n, (&zero, &zero), (&covector, &covector));
+/// assert_eq!(got, vec![0.0]);
+/// ```
+#[debug_requires(eq!(x_n.len(), n_mo * n_mo), "X_N is n_mo²")]
+#[debug_requires(
+    eq!(kappa.0.len() % (n_mo * n_mo), 0)
+        && eq!(kappa.1.len(), kappa.0.len())
+        && eq!(covectors.0.len(), kappa.0.len() / (n_mo * n_mo) * pairs.count())
+        && eq!(covectors.1.len(), covectors.0.len()),
+    "the stacks are whole coordinates"
+)]
+#[must_use]
+pub fn rows(
+    pairs: &Pairs,
+    n_mo: usize,
+    x_n: &[f64],
+    kappa: (&[f64], &[f64]),
+    covectors: (&[f64], &[f64]),
+) -> Vec<f64> {
+    let (m, count) = (n_mo, pairs.count());
+    let (shares, gamma) = covectors;
+    let g = |p: usize, q: usize| -0.5 * (x_n[p + m * q] - x_n[q + m * p]);
+    let turn = |a: usize, p: usize, q: usize| {
+        let at = |r: usize, s: usize| {
+            let e = a * m * m + r + m * s;
+            kappa.1[e] + 0.5 * kappa.0[e]
+        };
+        (0..m)
+            .map(|r| at(p, r) * g(r, q) - g(p, r) * at(r, q))
+            .sum::<f64>()
+    };
+    #[allow(clippy::disallowed_macros, reason = "the k W^A on the host")]
+    let mut w = vec![0.0; kappa.0.len()];
+    for (a, block) in w.chunks_mut(m * m).enumerate() {
+        for q in 0..m {
+            for p in q + 1..m {
+                if let Some(at) = pairs.position(p, q) {
+                    let v = 0.5 * (shares[a * count + at] + gamma[a * count + at]) + turn(a, p, q);
+                    block[p + m * q] = v;
+                    block[q + m * p] = -v;
+                }
+            }
+        }
+    }
+    koo_rows(m, x_n, kappa, &w)
 }

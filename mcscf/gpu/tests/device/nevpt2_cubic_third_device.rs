@@ -68,7 +68,7 @@ pub(crate) struct Set {
 }
 
 /// The set (the module's doc).
-const THIRD: Set = Set {
+pub(crate) const THIRD: Set = Set {
     name: "third",
     at: third::terms_at,
     h: 1.0 / 512.0,

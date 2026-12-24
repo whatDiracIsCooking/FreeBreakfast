@@ -93,7 +93,7 @@ struct Extra {
 pub(crate) struct Got {
     root: Vec<f64>,
     pub(crate) a: Vec<f64>,
-    hats: Vec<Vec<f64>>,
+    pub(crate) hats: Vec<Vec<f64>>,
     b: Vec<f64>,
     one: Vec<[Vec<f64>; 3]>,
 }
