@@ -1,20 +1,54 @@
 //! The tensors a run is given, read where they lie.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use contracts::debug_requires;
+use faer::{Accum, MatMut};
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 
+use super::reduce::space;
+use super::run::{matrix, multiply};
 use super::strided::{self, Axis};
 use super::{Amplitudes, Operators, Sizes};
 use crate::plan::{Label, Space, Tensor};
 
 /// The electron repulsion integrals `(pq|rs)` by the spaces of p, q, r and
-/// s, each block column-major, p fastest.
+/// s, each block column-major, p fastest; or the fitted
+/// `(pq|rs) = Σ_K B[K, p, q] B[K, r, s]` they are made from.
 #[derive(Clone, Debug, Default)]
 pub struct Integrals {
     blocks: BTreeMap<[Space; 4], Vec<f64>>,
+    fitted: Option<Arc<Fitted>>,
+}
+
+/// B by the spaces of p and q, K fastest and then p.
+#[derive(Debug)]
+pub struct Fitted {
+    pub naux: usize,
+    blocks: Vec<([Space; 2], Vec<f64>)>,
+}
+
+impl Fitted {
+    /// The spaces of p and q, in the order that `Integrals::BLOCKS` has a
+    /// pair in.
+    const PAIRS: [[Space; 2]; 6] = {
+        use Space::{Active as A, Core as C, Virtual as V};
+        [[C, C], [C, A], [C, V], [A, A], [A, V], [V, V]]
+    };
+
+    pub fn block(&self, spaces: [Space; 2]) -> &[f64] {
+        let found = self.blocks.iter().find(|x| x.0 == spaces);
+        &found.expect("one of PAIRS").1
+    }
+
+    /// The numbers of `naux` functions' at these sizes.
+    pub fn elements(naux: usize, sizes: Sizes) -> usize {
+        let of = |[p, q]: [Space; 2]| naux * sizes.of(p) * sizes.of(q);
+        Self::PAIRS.into_iter().map(of).sum()
+    }
 }
 
 impl Integrals {
@@ -69,6 +103,69 @@ impl Integrals {
         out
     }
 
+    /// The integrals fitted with `naux` functions: `block([p, q])` is
+    /// `B[K, p, q]` with p and q of these spaces, K fastest and then p, as
+    /// `Region::block` gives it. It is asked for the six pairs of spaces of
+    /// which p's is not after q's, and `B[K, p, q] = B[K, q, p]`.
+    #[must_use]
+    pub fn fitted(naux: usize, block: impl Fn([Space; 2]) -> Vec<f64>) -> Self {
+        let blocks = Fitted::PAIRS.into_iter().map(|x| (x, block(x)));
+        let blocks = blocks.collect();
+        Self {
+            blocks: BTreeMap::new(),
+            fitted: Some(Arc::new(Fitted { naux, blocks })),
+        }
+    }
+
+    /// B, if these are fitted, of its size.
+    ///
+    /// # Errors
+    ///
+    /// A block is not of its size.
+    pub(super) fn checked(&self, sizes: Sizes) -> Result<Option<&Arc<Fitted>>> {
+        let Some(fitted) = &self.fitted else {
+            return Ok(None);
+        };
+        for (spaces, values) in &fitted.blocks {
+            let size = fitted.naux * sizes.of(spaces[0]) * sizes.of(spaces[1]);
+            if values.len() != size {
+                return Err(Error::config(format!(
+                    "B on {spaces:?}: {} elements, not {size}",
+                    values.len()
+                )));
+            }
+        }
+        Ok(Some(fitted))
+    }
+
+    /// The blocks that fitted integrals are read as, each made whole.
+    pub(super) fn whole(fitted: &Fitted, blocks: &BTreeSet<[Space; 4]>) -> Self {
+        let mut out = Self::default();
+        for &[p, q, r, s] in blocks {
+            let factor = |pair| {
+                let block = fitted.block(pair);
+                matrix(block, fitted.naux, block.len() / fitted.naux.max(1))
+            };
+            let (left, right) = (factor([p, q]), factor([r, s]));
+            let (rows, columns) = (left.ncols(), right.ncols());
+            let mut block = vec![0.0; rows * columns];
+            let to = MatMut::from_column_major_slice_mut(&mut block, rows, columns);
+            let factors = (left.transpose(), right);
+            multiply(&AtomicU64::default(), to, Accum::Replace, factors, 1.0);
+            out.insert([p, q, r, s], block);
+        }
+        out
+    }
+
+    /// Which of [`Integrals::BLOCKS`] has the integrals on these labels.
+    pub(super) fn holder(labels: &[Label]) -> [Space; 4] {
+        let turned = turns().map(|order| order.map(|k| space(labels[k])));
+        let mut turned = turned.into_iter();
+        turned
+            .find(|x| Self::BLOCKS.contains(x))
+            .expect("the 21 blocks are every one, up to the symmetry")
+    }
+
     /// Gives one block, in place of the one there was; any order of its
     /// spaces that the eight-fold symmetry allows will be found.
     pub fn insert(&mut self, spaces: [Space; 4], values: Vec<f64>) {
@@ -80,10 +177,22 @@ impl Integrals {
 /// of each label.
 type View<'a> = (&'a [f64], Vec<(usize, usize)>);
 
-/// What the leaves of a run are read from.
-pub enum Tensors<'a> {
-    Operators(&'a Operators<'a>, Sizes),
-    Amplitudes(&'a Amplitudes, Sizes),
+/// The orders of p, q, r and s that leave `(pq|rs)`.
+fn turns() -> [[usize; 4]; 8] {
+    let mut out = [[0; 4]; 8];
+    for (k, out) in out.iter_mut().enumerate() {
+        let (swap, first, second) = (k / 4 * 2, k % 2, k / 2 % 2);
+        *out = [first, 1 - first, 2 + second, 3 - second].map(|x| (x + swap) % 4);
+    }
+    out
+}
+
+/// What the leaves of a run are read from; what it does not read can lack.
+#[derive(Clone, Copy)]
+pub struct Tensors<'a> {
+    pub operators: Option<&'a Operators<'a>>,
+    pub amplitudes: Option<&'a Amplitudes>,
+    pub sizes: Sizes,
 }
 
 impl Tensors<'_> {
@@ -103,7 +212,7 @@ impl Tensors<'_> {
         let mut start = 0;
         let mut axes: Vec<(Label, Axis)> = to
             .map(|(x, to)| {
-                let length = self.sizes().length(x);
+                let length = self.sizes.length(x);
                 let from = 0;
                 (x, Axis { length, from, to })
             })
@@ -116,7 +225,7 @@ impl Tensors<'_> {
                     None => axes.push((
                         x,
                         Axis {
-                            length: self.sizes().length(x),
+                            length: self.sizes.length(x),
                             from: stride,
                             to: 0,
                         },
@@ -128,19 +237,13 @@ impl Tensors<'_> {
         strided::add(out, &data[start..], &axes, c);
     }
 
-    fn sizes(&self) -> Sizes {
-        match self {
-            Self::Operators(_, sizes) | Self::Amplitudes(_, sizes) => *sizes,
-        }
-    }
-
     /// Where the tensor on `labels` is.
     ///
     /// # Errors
     ///
     /// The array is not given or is not of its size.
     pub fn view(&self, tensor: Tensor, labels: &[Label]) -> Result<View<'_>> {
-        let sizes = self.sizes();
+        let sizes = self.sizes;
         // Each axis's length and first entry.
         let own = |x: Label| match x {
             Label::Orbital(space, _) => (sizes.of(space), 0),
@@ -151,42 +254,34 @@ impl Tensors<'_> {
             Label::Operator(_) => unreachable!("an amplitude's alone"),
         };
         let mut places: Vec<usize> = (0..labels.len()).collect();
-        let (data, axes): (Option<&[f64]>, Vec<(usize, usize)>) = match (self, tensor) {
-            (_, Tensor::One) => (Some(&[1.0]), Vec::new()),
-            (Self::Operators(x, _), Tensor::H) => {
-                (Some(x.h), labels.iter().map(|&x| every(x)).collect())
+        let own_axes = || labels.iter().map(|&x| own(x)).collect();
+        let every_axis = || labels.iter().map(|&x| every(x)).collect();
+        let operators = self.operators;
+        let (data, axes): (Option<&[f64]>, Vec<(usize, usize)>) = match tensor {
+            Tensor::One => (Some(&[1.0]), Vec::new()),
+            Tensor::H => (operators.map(|x| x.h), every_axis()),
+            Tensor::FActive => (operators.map(|x| x.f_active), every_axis()),
+            Tensor::Gamma(rank) => {
+                let gamma = operators.and_then(|x| x.gamma.get(usize::from(rank) - 1));
+                (gamma.map(|x| &x[..]), own_axes())
             }
-            (Self::Operators(x, _), Tensor::FActive) => {
-                (Some(x.f_active), labels.iter().map(|&x| every(x)).collect())
-            }
-            (Self::Operators(x, _), Tensor::Gamma(rank)) => {
-                let gamma = x.gamma.get(usize::from(rank) - 1);
-                (
-                    gamma.map(|x| &x[..]),
-                    labels.iter().map(|&x| own(x)).collect(),
-                )
-            }
-            (Self::Operators(x, _), Tensor::G) => {
-                let found = [[0, 1, 2, 3], [2, 3, 0, 1]]
-                    .into_iter()
-                    .flat_map(|[p, q, r, s]| {
-                        [[p, q, r, s], [q, p, r, s], [p, q, s, r], [q, p, s, r]]
-                    })
-                    .find_map(|order| {
-                        let spaces = order.map(|k| super::reduce::space(labels[k]));
+            Tensor::G => {
+                let found = operators.and_then(|x| {
+                    turns().into_iter().find_map(|order| {
+                        let spaces = order.map(|k| space(labels[k]));
                         Some((order, x.g.blocks.get(&spaces)?))
-                    });
+                    })
+                });
                 if let Some((order, _)) = found {
                     places = order.to_vec();
                 }
                 let axes = places.iter().map(|&k| own(labels[k])).collect();
                 (found.map(|x| &x.1[..]), axes)
             }
-            (Self::Amplitudes(x, _), Tensor::Amplitude(class)) => {
-                let t = x.get(&class);
-                (t.map(|x| &x[..]), labels.iter().map(|&x| own(x)).collect())
+            Tensor::Amplitude(class) => {
+                let t = self.amplitudes.and_then(|x| x.get(&class));
+                (t.map(|x| &x[..]), own_axes())
             }
-            _ => (None, Vec::new()),
         };
         let data =
             data.ok_or_else(|| Error::config(format!("{tensor:?} on {labels:?}: not given")))?;

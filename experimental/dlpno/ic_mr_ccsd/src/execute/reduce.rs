@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::Sizes;
+use super::sweep::Sweep;
 use crate::plan::{self, Block, Label, Space, Tensor};
 
 /// Names from here on are a product's summed labels, below it a node's own.
@@ -64,6 +65,8 @@ pub struct Output {
 pub struct Graph {
     pub nodes: Vec<Node>,
     pub outputs: Vec<Output>,
+    /// None as [`reduce`] makes it: `super::sweep` finds them.
+    pub sweeps: Vec<Sweep>,
 }
 
 /// The block's equations at these sizes: what is a sum over an empty space
@@ -91,7 +94,7 @@ pub fn reduce(block: &Block, sizes: Sizes, electrons: usize) -> Graph {
     });
     let outputs = outputs.collect();
     found.share_products(sizes);
-    ordered(&found.nodes, outputs, sizes)
+    ordered(&found.nodes, outputs, Vec::new(), sizes)
 }
 
 /// A node's terms, each factor over the first's, rounded: what tells it from
@@ -365,7 +368,7 @@ impl Found {
     }
 }
 
-fn product(a: Use, b: Use) -> Item {
+pub fn product(a: Use, b: Use) -> Item {
     if a.node <= b.node {
         Item::Product(a, b)
     } else {
@@ -506,8 +509,14 @@ fn orders(n: usize) -> Vec<Vec<usize>> {
 }
 
 /// The nodes that the outputs reach, one output's before the next's and of
-/// two children the larger's first, so that few are alive at once.
-fn ordered(nodes: &[Node], outputs: Vec<Output>, sizes: Sizes) -> Graph {
+/// two children the larger's first, so that few are alive at once. First comes
+/// each sweep: what its factors need, its integrals and what it makes.
+pub fn ordered(
+    nodes: &[Node],
+    outputs: Vec<Output>,
+    mut sweeps: Vec<Sweep>,
+    sizes: Sizes,
+) -> Graph {
     fn visit(k: usize, nodes: &[Node], sizes: Sizes, place: &mut [usize], out: &mut Vec<usize>) {
         if place[k] != usize::MAX {
             return;
@@ -528,6 +537,23 @@ fn ordered(nodes: &[Node], outputs: Vec<Output>, sizes: Sizes) -> Graph {
     }
     let mut place = vec![usize::MAX; nodes.len()];
     let mut order = Vec::new();
+    for sweep in &mut sweeps {
+        for (_, item) in sweep.made.iter().flat_map(|&k| &nodes[k].terms) {
+            if let Item::Product(a, b) = item {
+                for child in [a.node, b.node] {
+                    if !sweep.integrals.iter().any(|x| x.node == child) {
+                        visit(child, nodes, sizes, &mut place, &mut order);
+                    }
+                }
+            }
+        }
+        let integrals = sweep.integrals.iter_mut().map(|x| &mut x.node);
+        for k in integrals.chain(&mut sweep.made) {
+            place[*k] = order.len();
+            order.push(*k);
+            *k = place[*k];
+        }
+    }
     for (_, source) in outputs.iter().filter_map(|x| x.source.as_ref()) {
         visit(source.node, nodes, sizes, &mut place, &mut order);
     }
@@ -554,5 +580,9 @@ fn ordered(nodes: &[Node], outputs: Vec<Output>, sizes: Sizes) -> Graph {
             ..x
         })
         .collect();
-    Graph { nodes, outputs }
+    Graph {
+        nodes,
+        outputs,
+        sweeps,
+    }
 }
