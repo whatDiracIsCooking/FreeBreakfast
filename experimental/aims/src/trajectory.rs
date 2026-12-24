@@ -10,7 +10,7 @@
 
 use std::fmt;
 
-use crate::electronic::{self, Electronic, Point, Want};
+use crate::electronic::{self, Electronic, Point, Request, Want};
 use crate::gaussian::{Gaussian, Motion};
 
 /// Below this `|O_JJ|` a step is a root flip: a rotation past `acos 0.1 ≈ 84°`,
@@ -96,6 +96,13 @@ pub struct Tbf<C> {
     pub(crate) carried: C,
     pub(crate) signs: Vec<f64>,
     pub(crate) point: Point,
+}
+
+/// A step's first half: what it asks of the backend, and the half-step momentum.
+pub(crate) struct Drift {
+    centre: Vec<f64>,
+    want: Want,
+    half: Vec<f64>,
 }
 
 impl<C> Tbf<C> {
@@ -186,6 +193,18 @@ impl<C> Tbf<C> {
         dt: f64,
         flip: Flip,
     ) -> Result<(), Error> {
+        let drift = self.drift(dt);
+        let Request {
+            geometry,
+            want,
+            carried,
+        } = self.request(&drift);
+        let made = electronic.evaluate(geometry, want, carried)?;
+        self.arrive(electronic, drift, made, dt, flip)
+    }
+
+    /// The first half of [`Tbf::step`]: the half kick and the drift.
+    pub(crate) fn drift(&self, dt: f64) -> Drift {
         let half: Vec<f64> = self
             .gaussian
             .momentum
@@ -201,8 +220,33 @@ impl<C> Tbf<C> {
             .zip(&self.masses)
             .map(|((r, p), m)| r + dt * p / m)
             .collect();
-        let asked = want(self.state, &self.couplings, true);
-        let (raw, carried) = electronic.evaluate(&centre, &asked, Some(&self.carried))?;
+        Drift {
+            centre,
+            want: want(self.state, &self.couplings, true),
+            half,
+        }
+    }
+
+    /// The evaluation a step needs at the end of its `drift`.
+    pub(crate) fn request<'a>(&'a self, drift: &'a Drift) -> Request<'a, C> {
+        Request {
+            geometry: &drift.centre,
+            want: &drift.want,
+            carried: Some(&self.carried),
+        }
+    }
+
+    /// The second half of [`Tbf::step`] at the end of `drift`, whose
+    /// evaluation is `(raw, carried)`: the sign fixing, the half kick and the phase.
+    /// A followed flip's second evaluation is asked of `electronic`.
+    pub(crate) fn arrive<E: Electronic<Carried = C>>(
+        &mut self,
+        electronic: &mut E,
+        Drift { centre, half, .. }: Drift,
+        (raw, carried): (Point, C),
+        dt: f64,
+        flip: Flip,
+    ) -> Result<(), Error> {
         let to = match (flip, &raw.overlap) {
             (Flip::Follow, Some(o)) => exchanged(o, self.state),
             _ => None,

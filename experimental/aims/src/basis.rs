@@ -21,11 +21,11 @@ use std::ops::{Index, IndexMut};
 use num_complex::Complex64;
 
 use crate::crude::{self, Expansion};
-use crate::electronic::{self, Electronic, Overlaps, Point, Want};
+use crate::electronic::{self, Electronic, Overlaps, Point, Request, Want};
 use crate::gaussian::Pair;
 use crate::initial::jacobi;
 use crate::quadrature::{self, Nodes};
-use crate::trajectory::{self, Flip, ROOT_FLIP, Tbf, exchanged, relabel};
+use crate::trajectory::{self, Drift, Flip, ROOT_FLIP, Tbf, exchanged, relabel};
 
 /// Below this smallest eigenvalue of `S` a step is refused: `S⁻¹` would
 /// amplify rounding by more than 1e8 (`note.md` §8).
@@ -447,7 +447,7 @@ pub(crate) enum End {
     Next,
 }
 
-/// What the next evaluations of a [`Basis::step_named`] are for.
+/// What a call of a [`Basis::step_named`] is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Scope {
     /// TBF `i`'s step to its next point.
@@ -456,11 +456,23 @@ pub(crate) enum Scope {
     Pair(usize, usize, End),
 }
 
-/// A backend told which TBF or pair its next evaluations are for, until
-/// told `None`: the run's cache keys its points by it.
+/// A backend told which TBF or pair each call is for: the run's cache keys
+/// its points by it.
 pub(crate) trait Named: Electronic {
-    /// The scope of the calls that follow.
+    /// The scope of the calls that follow, until told `None`.
     fn name(&mut self, scope: Option<Scope>);
+
+    /// [`Named::name`] for the calls of `scope` after its one in a batch.
+    fn again(&mut self, _: Scope) {}
+
+    /// [`Electronic::evaluate_batch`], each request with its scope.
+    fn evaluate_named(
+        &mut self,
+        asked: &[(Scope, Request<'_, Self::Carried>)],
+    ) -> Vec<Result<(Point, Self::Carried), electronic::Error>> {
+        let requests: Vec<_> = asked.iter().map(|&(_, r)| r).collect();
+        self.evaluate_batch(&requests)
+    }
 
     /// [`Overlaps::between`] for the pair last named, bra's point first.
     /// Refused unless the implementation has a backend that gives it, so
@@ -491,6 +503,13 @@ impl<E: Electronic> Electronic for Unnamed<'_, E> {
         self.0.evaluate(geometry, want, carried)
     }
 
+    fn evaluate_batch(
+        &mut self,
+        requests: &[Request<'_, Self::Carried>],
+    ) -> Vec<Result<(Point, Self::Carried), electronic::Error>> {
+        self.0.evaluate_batch(requests)
+    }
+
     fn derivative_coupled(&self, i: usize, j: usize) -> bool {
         self.0.derivative_coupled(i, j)
     }
@@ -499,6 +518,9 @@ impl<E: Electronic> Electronic for Unnamed<'_, E> {
 impl<E: Electronic> Named for Unnamed<'_, E> {
     fn name(&mut self, _: Option<Scope>) {}
 }
+
+/// What [`Electronic::evaluate_batch`] owes.
+pub(crate) const ANSWERED: &str = "the backend answered each request before its first error";
 
 /// [`Unnamed`] with the backend's overlaps: [`Basis::step_overlapping`]'s.
 struct Overlapping<'a, E>(&'a mut E);
@@ -513,6 +535,13 @@ impl<E: Electronic> Electronic for Overlapping<'_, E> {
         carried: Option<&Self::Carried>,
     ) -> Result<(Point, Self::Carried), electronic::Error> {
         self.0.evaluate(geometry, want, carried)
+    }
+
+    fn evaluate_batch(
+        &mut self,
+        requests: &[Request<'_, Self::Carried>],
+    ) -> Vec<Result<(Point, Self::Carried), electronic::Error>> {
+        self.0.evaluate_batch(requests)
     }
 
     fn derivative_coupled(&self, i: usize, j: usize) -> bool {
@@ -1072,18 +1101,27 @@ impl<C: Clone> Basis<C> {
         self.propagator == Propagator::Midpoint && smallest < ILL_CONDITIONED
     }
 
-    /// Steps every TBF and assembles the new end; on an error the caller restores.
+    /// Steps every TBF, their evaluations one batch, and assembles the new
+    /// end; on an error the caller restores.
     fn advance<E: Electronic<Carried = C> + Named>(
         &mut self,
         electronic: &mut E,
         dt: f64,
         start: &Pieces<C>,
     ) -> Result<Pieces<C>, Error> {
+        let drifts: Vec<Drift> = self.tbfs.iter().map(|t| t.drift(dt)).collect();
+        let asked: Vec<_> = (self.tbfs.iter().zip(&drifts).enumerate())
+            .map(|(index, (t, d))| (Scope::Tbf(index), t.request(d)))
+            .collect();
         let mut flipped = vec![];
-        for (index, t) in self.tbfs.iter_mut().enumerate() {
+        let mut made = electronic.evaluate_named(&asked).into_iter();
+        for (index, (t, drift)) in self.tbfs.iter_mut().zip(drifts).enumerate() {
             let state = t.state();
-            electronic.name(Some(Scope::Tbf(index)));
-            let stepped = t.step_with(electronic, dt, self.flip);
+            let made = made.next().expect(ANSWERED);
+            electronic.again(Scope::Tbf(index));
+            let stepped = made
+                .map_err(trajectory::Error::from)
+                .and_then(|made| t.arrive(electronic, drift, made, dt, self.flip));
             electronic.name(None);
             stepped.map_err(|error| Error::Tbf { index, error })?;
             if t.state() != state {
@@ -1401,6 +1439,8 @@ fn crude_elsewhere() -> ! {
 /// (the step's start rebuilt after [`Basis::add`]) takes its value there
 /// and makes no call.
 ///
+/// The pairs' calls are one batch, made before any element.
+///
 /// Under [`Elements::Centres`] no pair makes a call: each element comes
 /// from its two TBFs' own points ([`centres_coupling`]).
 fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
@@ -1428,47 +1468,66 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
     let mut screened = 0;
     let centres = elements == Elements::Centres;
     let mut potential = no_potential(tbfs);
+    let derivative = |electronic: &E, i: usize, j: usize| {
+        i != j && mode == Coupling::Vector && electronic.derivative_coupled(i, j)
+    };
+    let mut calls = Vec::with_capacity(n * (n + 1) / 2);
     for i in 0..n {
         for j in i..n {
             let (ti, tj) = (&tbfs[i], &tbfs[j]);
             let (si, sj) = (ti.state(), tj.state());
-            let centroid = Pair::new(ti.gaussian(), tj.gaussian()).centroid();
-            let orders: &[(usize, usize)] = if i == j { &[(i, i)] } else { &[(i, j), (j, i)] };
-            let derivative =
-                si != sj && mode == Coupling::Vector && electronic.derivative_coupled(si, sj);
-            let calls = !centres && i != j && (si == sj || derivative || potential.is_some());
-            let skip = calls && Pair::new(ti.gaussian(), tj.gaussian()).overlap().norm() < screen;
+            let d = derivative(electronic, si, sj);
+            let asks = !centres && i != j && (si == sj || d || potential.is_some());
+            let pair = Pair::new(ti.gaussian(), tj.gaussian());
+            let skip = asks && pair.overlap().norm() < screen;
             screened += usize::from(skip);
-            let at = (calls && !skip).then(|| {
-                let kept = history.get(&(i, j));
-                let here = kept.filter(|c| c.geometry == centroid);
-                (kept, here)
+            calls.push(if asks && !skip {
+                let want = if si == sj {
+                    Want::default()
+                } else {
+                    pair_want((si, sj), d)
+                };
+                Call::at(pair.centroid(), want, history.get(&(i, j)), ti, flip)
+            } else {
+                Call::None
             });
+        }
+    }
+    let pairs = (0..n).flat_map(|i| (i..n).map(move |j| (i, j)));
+    let asked: Vec<_> = (pairs.zip(&calls))
+        .filter_map(|((i, j), call)| Some((Scope::Pair(i, j, end), call.request()?)))
+        .collect();
+    let mut made = if asked.is_empty() {
+        vec![]
+    } else {
+        electronic.evaluate_named(&asked)
+    }
+    .into_iter();
+    let mut calls = calls.into_iter();
+    for i in 0..n {
+        for j in i..n {
+            let (ti, tj) = (&tbfs[i], &tbfs[j]);
+            let (si, sj) = (ti.state(), tj.state());
+            let call = calls.next().expect("a call or none for each pair");
+            let orders: &[(usize, usize)] = if i == j { &[(i, i)] } else { &[(i, j), (j, i)] };
             if si == sj {
                 // §5: on the diagonal the centroid is the TBF's own centre.
-                let energy = match at {
-                    None if i == j => ti.potential(),
-                    None => 0.5 * (ti.potential() + tj.potential()),
-                    Some((_, Some(here))) => {
+                let energy = match call {
+                    Call::None if i == j => ti.potential(),
+                    Call::None => 0.5 * (ti.potential() + tj.potential()),
+                    Call::Kept(here) => {
                         centroids.insert((i, j), here.clone());
                         here.value[0]
                     }
-                    Some((kept, None)) => {
-                        let (start, signs) = match kept {
-                            Some(c) => (&c.carried, c.signs.clone()),
-                            None => (ti.carried(), ti.signs().to_vec()),
-                        };
-                        electronic.name(Some(Scope::Pair(i, j, end)));
-                        let point = electronic.evaluate(&centroid, &Want::default(), Some(start));
-                        electronic.name(None);
-                        let (point, carried) = point?;
+                    Call::Evaluate { centroid, from, .. } => {
+                        let (point, carried) = made.next().expect(ANSWERED)?;
                         let energy = point.energies[si];
                         centroids.insert(
                             (i, j),
                             Centroid {
-                                geometry: centroid.clone(),
+                                geometry: centroid,
                                 carried,
-                                signs,
+                                signs: from.signs.to_vec(),
                                 value: vec![energy],
                                 potential: None,
                             },
@@ -1484,43 +1543,32 @@ fn pieces<C: Clone, E: Electronic<Carried = C> + Named>(
                 }
                 continue;
             }
+            let at = match call {
+                Call::None => None,
+                Call::Kept(here) => Some(here.clone()),
+                Call::Evaluate {
+                    centroid,
+                    want,
+                    from,
+                } => {
+                    let made = made.next().expect(ANSWERED)?;
+                    let at = signed_centroid((si, sj), from, centroid, &want, made);
+                    Some(at.map_err(|e| e.at((i, j)))?)
+                }
+            };
             // `d_IJ`, empty where the pair takes none, and `W_IJ`.
             let (d, w) = match at {
                 None => (
-                    if centres && derivative {
+                    if centres && derivative(electronic, si, sj) {
                         centres_coupling(ti, tj)
                     } else {
                         vec![]
                     },
                     centres_potential(ti, tj),
                 ),
-                Some((kept, here)) => {
-                    let made = match (here, kept) {
-                        (Some(here), _) => here.clone(),
-                        (None, kept) => {
-                            let from = match kept {
-                                Some(c) => Reference {
-                                    carried: &c.carried,
-                                    signs: &c.signs,
-                                    threshold: ROOT_FLIP,
-                                    flip,
-                                },
-                                None => Reference::bra(ti, flip),
-                            };
-                            electronic.name(Some(Scope::Pair(i, j, end)));
-                            let made = centroid_coupling(
-                                (si, sj),
-                                from,
-                                &centroid,
-                                derivative,
-                                electronic,
-                            );
-                            electronic.name(None);
-                            made.map_err(|e| e.at((i, j)))?
-                        }
-                    };
-                    let of = (made.value.clone(), made.potential);
-                    centroids.insert((i, j), made);
+                Some(at) => {
+                    let of = (at.value.clone(), at.potential);
+                    centroids.insert((i, j), at);
                     of
                 }
             };
@@ -1638,24 +1686,94 @@ impl<'a, C> Reference<'a, C> {
     }
 }
 
-/// `d_IJ(R_c)`, if `derivative`, and `W_IJ(R_c)`, if the backend has one, in
-/// the bra's convention (`note.md` §6), with the centroid's `Carried` and
-/// signs. The call
-/// carries `from`'s `Carried`, and the centroid's state K is `s_K sign(O_KK)`
-/// times the backend's, `s` `from`'s signs; states I and J must overlap
-/// `from`'s by its threshold. Under [`Flip::Follow`] a state that went whole
-/// into another between the two points is the other here, `O_KL` for `O_KK`.
+/// What a pair's elements ask at its centroid.
+enum Call<'a, C> {
+    /// Nothing: they need no centroid, or the screen skips it.
+    None,
+    /// Nothing new: the pair's history is at this very centroid.
+    Kept(&'a Centroid<C>),
+    /// An evaluation for `want`, from `from`.
+    Evaluate {
+        centroid: Vec<f64>,
+        want: Want,
+        from: Reference<'a, C>,
+    },
+}
+
+impl<'a, C> Call<'a, C> {
+    /// The call for `want` at `centroid` of a pair of `bra`'s, whose history is `kept`.
+    fn at(
+        centroid: Vec<f64>,
+        want: Want,
+        kept: Option<&'a Centroid<C>>,
+        bra: &'a Tbf<C>,
+        flip: Flip,
+    ) -> Self {
+        let from = match kept {
+            Some(here) if here.geometry == centroid => return Call::Kept(here),
+            Some(c) => Reference {
+                carried: &c.carried,
+                signs: &c.signs,
+                threshold: ROOT_FLIP,
+                flip,
+            },
+            None => Reference::bra(bra, flip),
+        };
+        Call::Evaluate {
+            centroid,
+            want,
+            from,
+        }
+    }
+
+    /// The evaluation, if one is to be made.
+    fn request(&self) -> Option<Request<'_, C>> {
+        match self {
+            Call::Evaluate {
+                centroid,
+                want,
+                from,
+            } => Some(Request {
+                geometry: centroid,
+                want,
+                carried: Some(from.carried),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// What a pair on states I and J takes at its centroid, by its own evaluation,
+/// which carries `from`'s `Carried`: `d_IJ`, if `derivative`, and `W_IJ`, if
+/// the backend has one; as [`signed_centroid`].
 fn centroid_coupling<C, E: Electronic<Carried = C>>(
-    (i, j): (usize, usize),
+    pair: (usize, usize),
     from: Reference<'_, C>,
     centroid: &[f64],
     derivative: bool,
     electronic: &mut E,
 ) -> Result<Centroid<C>, CentroidError> {
-    let want = pair_want((i, j), derivative);
-    let (mut point, carried) = electronic
+    let want = pair_want(pair, derivative);
+    let made = electronic
         .evaluate(centroid, &want, Some(from.carried))
         .map_err(CentroidError::Electronic)?;
+    signed_centroid(pair, from, centroid.to_vec(), &want, made)
+}
+
+/// The centroid of a pair on states I and J from its evaluation `made` for
+/// `want` ([`pair_want`]) against `from`'s `Carried`: `d_IJ(R_c)` and
+/// `W_IJ(R_c)` in the bra's convention (`note.md` §6), with the centroid's
+/// `Carried` and signs. The centroid's state K is `s_K sign(O_KK)` times the
+/// backend's, `s` `from`'s signs; states I and J must overlap `from`'s by its
+/// threshold. Under [`Flip::Follow`] a state that went whole into another
+/// between the two points is the other here, `O_KL` for `O_KK`.
+fn signed_centroid<C>(
+    (i, j): (usize, usize),
+    from: Reference<'_, C>,
+    geometry: Vec<f64>,
+    want: &Want,
+    (mut point, carried): (Point, C),
+) -> Result<Centroid<C>, CentroidError> {
     let o = point
         .overlap
         .take()
@@ -1678,7 +1796,7 @@ fn centroid_coupling<C, E: Electronic<Carried = C>>(
         .map(|(l, k)| from.signs[l] * o[l][k].signum())
         .collect();
     point.sign(&signs);
-    let value = if derivative {
+    let value = if want.couplings.contains(&(i, j)) {
         point
             .coupling(i, j)
             .expect("the backend returned the wanted coupling")
@@ -1687,7 +1805,7 @@ fn centroid_coupling<C, E: Electronic<Carried = C>>(
         vec![]
     };
     Ok(Centroid {
-        geometry: centroid.to_vec(),
+        geometry,
         carried,
         signs,
         value,

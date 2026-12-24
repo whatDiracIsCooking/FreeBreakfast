@@ -26,9 +26,13 @@ use rand_chacha::ChaCha8Rng;
 use rayon::ThreadPool;
 use rayon::prelude::*;
 
-use crate::basis::{self, Basis, Coupling, Elements, End, Named, Projection, Propagator, Scope};
+use crate::basis::{
+    self, ANSWERED, Basis, Coupling, Elements, End, Named, Projection, Propagator, Scope,
+};
 use crate::checkpoint::{self, Field, Reader, Writer};
-use crate::electronic::{self, Electronic, Overlaps, Persist, Point, Signs, Surrogate, Want};
+use crate::electronic::{
+    self, Electronic, Overlaps, Persist, Point, Request, Signs, Surrogate, Want,
+};
 use crate::gaussian::{Gaussian, Pair};
 use crate::grid::Packet;
 use crate::initial::Swarm;
@@ -595,6 +599,19 @@ impl<'a, E: Electronic> Memo<'a, E> {
         };
     }
 
+    /// The key of `scope` in the current basis's next step.
+    fn named(&self, scope: Scope) -> Key {
+        match scope {
+            Scope::Tbf(i) => Key::Tbf {
+                id: self.ids[i],
+                point: self.point,
+                level: self.level,
+                sub: self.sub,
+            },
+            Scope::Pair(i, j, end) => self.pair(i, j, end),
+        }
+    }
+
     /// The key of the pair `i < j` of the current basis at one end of its step.
     fn pair(&self, i: usize, j: usize, end: End) -> Key {
         self.pair_of(self.ids[i], self.ids[j], end)
@@ -659,18 +676,110 @@ impl<'a, E: Electronic> Memo<'a, E> {
     }
 }
 
+impl<E: Electronic<Carried: Clone>> Memo<'_, E> {
+    /// What was kept at `at`, an evaluation or its refusal.
+    fn look(
+        &self,
+        at: &(Key, usize),
+        geometry: &[f64],
+    ) -> Option<Result<(Point, E::Carried), electronic::Error>> {
+        if let Some((made_at, point, c)) = self.kept.get(at) {
+            // INVARIANT: a key names the geometry its evaluation was made
+            // at: its interval's start is fixed by the levels kept in
+            // `levels`, whose change drops what it reaches (#5564).
+            debug_assert_eq!(
+                made_at.as_slice(),
+                geometry,
+                "{at:?} kept at another geometry"
+            );
+            return Some(Ok((point.clone(), c.clone())));
+        }
+        let (made_at, iterations) = self.refused.get(at)?;
+        // INVARIANT: as a kept evaluation's.
+        debug_assert_eq!(
+            made_at.as_slice(),
+            geometry,
+            "{at:?} refused at another geometry"
+        );
+        Some(Err(electronic::Error::NotConverged {
+            iterations: *iterations,
+        }))
+    }
+
+    /// Keeps what the backend `made` at `at`.
+    fn hold(
+        &mut self,
+        at: (Key, usize),
+        geometry: &[f64],
+        made: &Result<(Point, E::Carried), electronic::Error>,
+    ) {
+        if !self.keep {
+            return;
+        }
+        match made {
+            Ok((point, c)) => {
+                self.kept
+                    .insert(at, (geometry.to_vec(), point.clone(), c.clone()));
+            }
+            Err(electronic::Error::NotConverged { iterations }) => {
+                self.refused.insert(at, (geometry.to_vec(), *iterations));
+            }
+            Err(_) => {}
+        }
+    }
+}
+
 impl<E: Electronic<Carried: Clone>> Named for Memo<'_, E> {
     fn name(&mut self, scope: Option<Scope>) {
-        let key = scope.map(|s| match s {
-            Scope::Tbf(i) => Key::Tbf {
-                id: self.ids[i],
-                point: self.point,
-                level: self.level,
-                sub: self.sub,
-            },
-            Scope::Pair(i, j, end) => self.pair(i, j, end),
-        });
+        let key = scope.map(|s| self.named(s));
         self.scope(key);
+    }
+
+    fn again(&mut self, scope: Scope) {
+        self.name(Some(scope));
+        self.calls = 1;
+    }
+
+    /// The backend is asked for what is not kept, one batch of it, up to the
+    /// first refusal kept: what one call after another would ask it.
+    fn evaluate_named(
+        &mut self,
+        asked: &[(Scope, Request<'_, Self::Carried>)],
+    ) -> Vec<Result<(Point, Self::Carried), electronic::Error>> {
+        let mut known = Vec::with_capacity(asked.len());
+        let mut missing = vec![];
+        for &(scope, request) in asked {
+            let at = (self.named(scope), 0);
+            let kept = self.look(&at, request.geometry);
+            let refused = matches!(kept, Some(Err(_)));
+            if kept.is_none() {
+                missing.push(request);
+            }
+            known.push((at, request.geometry, kept));
+            if refused {
+                break;
+            }
+        }
+        let mut fresh = if missing.is_empty() {
+            vec![]
+        } else {
+            self.inner.evaluate_batch(&missing)
+        }
+        .into_iter();
+        let mut out = Vec::with_capacity(known.len());
+        for (at, geometry, kept) in known {
+            let made = kept.unwrap_or_else(|| {
+                let made = fresh.next().expect(ANSWERED);
+                self.hold(at, geometry, &made);
+                made
+            });
+            let refused = made.is_err();
+            out.push(made);
+            if refused {
+                break;
+            }
+        }
+        out
     }
 
     fn between(
@@ -697,41 +806,11 @@ impl<E: Electronic<Carried: Clone>> Electronic for Memo<'_, E> {
         };
         let at = (key, self.calls);
         self.calls += 1;
-        if let Some((made_at, point, c)) = self.kept.get(&at) {
-            // INVARIANT: a key names the geometry its evaluation was made
-            // at: its interval's start is fixed by the levels kept in
-            // `levels`, whose change drops what it reaches (#5564).
-            debug_assert_eq!(
-                made_at.as_slice(),
-                geometry,
-                "{at:?} kept at another geometry"
-            );
-            return Ok((point.clone(), c.clone()));
-        }
-        if let Some((made_at, iterations)) = self.refused.get(&at) {
-            // INVARIANT: as a kept evaluation's.
-            debug_assert_eq!(
-                made_at.as_slice(),
-                geometry,
-                "{at:?} refused at another geometry"
-            );
-            return Err(electronic::Error::NotConverged {
-                iterations: *iterations,
-            });
+        if let Some(made) = self.look(&at, geometry) {
+            return made;
         }
         let made = self.inner.evaluate(geometry, want, carried);
-        if self.keep {
-            match &made {
-                Ok((point, c)) => {
-                    self.kept
-                        .insert(at, (geometry.to_vec(), point.clone(), c.clone()));
-                }
-                Err(electronic::Error::NotConverged { iterations }) => {
-                    self.refused.insert(at, (geometry.to_vec(), *iterations));
-                }
-                Err(_) => {}
-            }
-        }
+        self.hold(at, geometry, &made);
         made
     }
 
@@ -2553,6 +2632,14 @@ pub struct Evaluations {
     pub overlaps: usize,
 }
 
+impl Evaluations {
+    /// One evaluation more, for `want`.
+    fn add(&mut self, want: &Want) {
+        self.total += 1;
+        self.coupling += usize::from(!want.couplings.is_empty());
+    }
+}
+
 impl<E> Counted<E> {
     /// `inner`, with no call counted yet.
     pub fn new(inner: E) -> Self {
@@ -2572,15 +2659,24 @@ impl<E: Electronic> Electronic for Counted<E> {
         want: &Want,
         carried: Option<&Self::Carried>,
     ) -> Result<(Point, Self::Carried), electronic::Error> {
-        self.count.total += 1;
-        if !want.couplings.is_empty() {
-            self.count.coupling += 1;
-        }
+        self.count.add(want);
         self.inner.evaluate(geometry, want, carried)
     }
 
     fn derivative_coupled(&self, i: usize, j: usize) -> bool {
         self.inner.derivative_coupled(i, j)
+    }
+
+    /// Counts the requests answered, an error among them.
+    fn evaluate_batch(
+        &mut self,
+        requests: &[Request<'_, Self::Carried>],
+    ) -> Vec<Result<(Point, Self::Carried), electronic::Error>> {
+        let made = self.inner.evaluate_batch(requests);
+        for (request, _) in requests.iter().zip(&made) {
+            self.count.add(request.want);
+        }
+        made
     }
 }
 
@@ -3842,6 +3938,276 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A backend that answers a batch last request first, each answer in its
+    /// request's place, and logs every batch's length and its single calls.
+    struct Reversed<E> {
+        inner: E,
+        batches: Vec<usize>,
+        singles: usize,
+    }
+
+    impl<E> Reversed<E> {
+        fn new(inner: E) -> Self {
+            Reversed {
+                inner,
+                batches: vec![],
+                singles: 0,
+            }
+        }
+    }
+
+    impl<E: Electronic> Electronic for Reversed<E> {
+        type Carried = E::Carried;
+
+        fn evaluate(
+            &mut self,
+            geometry: &[f64],
+            want: &Want,
+            carried: Option<&Self::Carried>,
+        ) -> Result<(Point, Self::Carried), electronic::Error> {
+            self.singles += 1;
+            self.inner.evaluate(geometry, want, carried)
+        }
+
+        fn evaluate_batch(
+            &mut self,
+            requests: &[Request<'_, Self::Carried>],
+        ) -> Vec<Result<(Point, Self::Carried), electronic::Error>> {
+            self.batches.push(requests.len());
+            let mut made: Vec<_> = (requests.iter().rev())
+                .map(|r| self.inner.evaluate(r.geometry, r.want, r.carried))
+                .collect();
+            made.reverse();
+            made
+        }
+
+        fn derivative_coupled(&self, i: usize, j: usize) -> bool {
+            self.inner.derivative_coupled(i, j)
+        }
+    }
+
+    impl<E: Overlaps> Overlaps for Reversed<E> {
+        fn between(
+            &mut self,
+            a: &Self::Carried,
+            b: &Self::Carried,
+        ) -> Result<Vec<Vec<f64>>, electronic::Error> {
+            self.inner.between(a, b)
+        }
+    }
+
+    /// #6835: a run's answers are placed by request, not by arrival. On the
+    /// cone (one sample, dt = 2 to t = 600, spawning on, the surrogate's
+    /// signs off, since a drawn sign goes by the order of the calls) a
+    /// backend that answers each batch backwards gives the default's run to
+    /// the bit and its counts, in every mode. Over [`Leash`] at 0.012 bohr
+    /// some batches hold refusals and are retaken finer: the run is again the
+    /// same, though the backwards backend made the calls after a refusal too.
+    /// (At the centres: a pair's first centroid is further than the leash
+    /// from its bra at any substep.)
+    #[test]
+    fn a_batch_answered_backwards_is_the_same_run() {
+        let model = crate::model::Cone::STANDARD;
+        let packet = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(4962), &packet);
+        let masses = [model.mass(); 2];
+        let surrogate = || Surrogate::new(model, Signs::Off);
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
+            let settings = Settings {
+                mode,
+                spawning: Spawning::new(Direction::Coupling),
+                dt: 2.0,
+                time: 600.0,
+                elements: Elements::Centroid,
+                substeps: 1,
+                refine: None,
+                selection: None,
+                propagator: Default::default(),
+                flip: Default::default(),
+                prune: None,
+            };
+            let mut s = Counted::new(surrogate());
+            let b = alone(&mut s, g.clone(), 1, &masses, 2, &settings).unwrap();
+            let o = run_overlapping(&mut s, b, 2, &settings).unwrap();
+            let mut r = Counted::new(Reversed::new(surrogate()));
+            let b = alone(&mut r, g.clone(), 1, &masses, 2, &settings).unwrap();
+            let q = run_overlapping(&mut r, b, 2, &settings).unwrap();
+            same(&o, &q);
+            assert_eq!(s.count, r.count);
+            let Reversed {
+                batches, singles, ..
+            } = &r.inner;
+            assert_eq!(batches.iter().sum::<usize>() + singles, r.count.total);
+            assert!(batches.iter().any(|&n| n > 2), "{mode:?}: {batches:?}");
+            println!(
+                "{mode:?}: {} evaluations, {singles} single, the rest in {} batches of up to {}",
+                r.count.total,
+                batches.len(),
+                batches.iter().max().unwrap()
+            );
+            if mode == Coupling::Crude {
+                continue;
+            }
+
+            let settings = Settings {
+                elements: Elements::Centres,
+                refine: Some(Refine {
+                    energy: f64::INFINITY,
+                    ..Refine::default()
+                }),
+                ..settings
+            };
+            let leash = || Leash {
+                inner: surrogate(),
+                bound: 0.012,
+                refusals: 0,
+                widest: 0.0,
+            };
+            let mut s = leash();
+            let b = alone(&mut s, g.clone(), 1, &masses, 2, &settings).unwrap();
+            let o = run(&mut s, b, 2, &settings);
+            let mut r = Reversed::new(leash());
+            let b = alone(&mut r, g.clone(), 1, &masses, 2, &settings).unwrap();
+            let q = run(&mut r, b, 2, &settings);
+            let (o, q) = (o.unwrap(), q.unwrap());
+            same(&o, &q);
+            assert_eq!(o.rejections, q.rejections);
+            assert!(r.batches.iter().any(|&n| n > 2));
+            assert!(r.inner.refusals > s.refusals && s.refusals > 0);
+            println!(
+                "{mode:?} on a leash: {:?}, {} calls refused, {} backwards",
+                o.rejections, s.refusals, r.inner.refusals
+            );
+        }
+    }
+
+    /// Four TBFs on the wide cut left of its spike, two on each state, with
+    /// amplitude ½ each.
+    fn four(
+        s: &mut impl Electronic<Carried = Eigenvectors>,
+        settings: &Settings,
+    ) -> Basis<Eigenvectors> {
+        let tbfs = [(-4.0, 1), (-3.2, 0), (-2.4, 1), (-1.6, 0)].map(|(x, state)| {
+            let g = Gaussian::new(vec![x], vec![20.0], 0.0, vec![0.5]);
+            let c = couplings(state, 2, settings.mode);
+            Tbf::new(s, g, state, &[Cut::WIDE.mass()], c).unwrap()
+        });
+        let half = vec![Complex64::new(0.5, 0.0); 4];
+        Basis::new(tbfs.into(), half, settings.mode).with_elements(settings.elements)
+    }
+
+    /// #6835: a step of four TBFs ([`four`], spawning off) is two batches,
+    /// one of its TBFs and one of its centroids (six in mode `Vector`, the
+    /// two same-state pairs in mode `Overlap`), and no single call; the
+    /// centroids at the run's start are one more. Under
+    /// [`Elements::Centres`] and in mode `Crude` a step is the TBFs' alone.
+    #[test]
+    fn a_step_is_one_batch_of_tbfs_and_one_of_centroids() {
+        const STEPS: usize = 10;
+        for (mode, elements, centroids) in [
+            (Coupling::Vector, Elements::Centroid, 6),
+            (Coupling::Overlap, Elements::Centroid, 2),
+            (Coupling::Overlap, Elements::Centres, 0),
+            (Coupling::Crude, Elements::Centroid, 0),
+        ] {
+            let settings = Settings {
+                mode,
+                spawning: Spawning {
+                    threshold: f64::INFINITY,
+                    ..Spawning::new(Direction::Coupling)
+                },
+                dt: 2.0,
+                time: 2.0 * STEPS as f64,
+                elements,
+                substeps: 1,
+                refine: None,
+                selection: None,
+                propagator: Default::default(),
+                flip: Default::default(),
+                prune: None,
+            };
+            let mut s = Reversed::new(Surrogate::new(Cut::WIDE, Signs::Off));
+            let basis = four(&mut s, &settings);
+            assert_eq!((s.singles, s.batches.len()), (4, 0));
+            run_overlapping(&mut s, basis, 2, &settings).unwrap();
+            let start = Some(centroids).filter(|&n| n > 0);
+            let step = [4].into_iter().chain(start);
+            let steps = std::iter::repeat_n(step, STEPS).flatten();
+            let expected: Vec<usize> = start.into_iter().chain(steps).collect();
+            assert_eq!(s.batches, expected, "{mode:?} {elements:?}");
+            assert_eq!(s.singles, 4, "{mode:?} {elements:?}");
+        }
+    }
+
+    /// A backend that refuses, by name, every geometry past `limit`.
+    struct Walled<E> {
+        inner: E,
+        limit: f64,
+    }
+
+    impl<E: Electronic> Electronic for Walled<E> {
+        type Carried = E::Carried;
+
+        fn evaluate(
+            &mut self,
+            geometry: &[f64],
+            want: &Want,
+            carried: Option<&Self::Carried>,
+        ) -> Result<(Point, Self::Carried), electronic::Error> {
+            if geometry[0] > self.limit {
+                return Err(electronic::Error::Backend(format!("wall: {geometry:?}")));
+            }
+            self.inner.evaluate(geometry, want, carried)
+        }
+
+        fn derivative_coupled(&self, i: usize, j: usize) -> bool {
+            self.inner.derivative_coupled(i, j)
+        }
+    }
+
+    /// #6835: of a batch's errors the first in the requests' order is the
+    /// step's, whichever the backend met first: [`four`]'s TBFs 2 and 3 are
+    /// past a wall at −3, each refused at its own geometry. The default
+    /// stops at the first, three calls; the backwards backend answers all four.
+    #[test]
+    fn a_batch_s_first_error_in_order_is_the_step_s() {
+        let settings = Settings {
+            mode: Coupling::Vector,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 2.0,
+            time: 2.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            refine: None,
+            selection: None,
+            propagator: Default::default(),
+            flip: Default::default(),
+            prune: None,
+        };
+        let walled = || Walled {
+            inner: Surrogate::new(Cut::WIDE, Signs::Off),
+            limit: f64::INFINITY,
+        };
+        let mut s = Counted::new(walled());
+        let mut basis = four(&mut s, &settings);
+        basis.step(&mut s, settings.dt).unwrap();
+        let mut backwards = basis.clone();
+        let mut r = Counted::new(Reversed::new(walled()));
+        s.count = Evaluations::default();
+        s.inner.limit = -3.0;
+        r.inner.inner.limit = -3.0;
+        let e = basis.step(&mut s, settings.dt).unwrap_err();
+        let f = backwards.step(&mut r, settings.dt).unwrap_err();
+        assert_eq!(e, f);
+        assert!(matches!(e, basis::Error::Tbf { index: 2, .. }), "{e}");
+        assert_eq!((s.count.total, r.count.total), (3, 4));
     }
 
     /// #5421: on the wide cut in mode `Overlap` (seed 4961, dt = 2 to
