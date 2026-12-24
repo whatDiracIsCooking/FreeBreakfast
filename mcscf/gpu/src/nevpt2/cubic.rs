@@ -24,6 +24,8 @@
 //! - [`phi_parts`]: Φ's Hessian parts at one z, the product's share and
 //!   the rotation cross terms, leaving Φ's adjoint for the skeleton
 //!   ([`skeleton_second`] at it, with no κ).
+//! - [`accumulate`]: the parts' sum, symmetrized, its asymmetry and its
+//!   sum rule.
 
 pub mod dynamic;
 pub mod eigenvalue;
@@ -43,11 +45,45 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
 };
 
+use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
+
 use crate::nevpt2::adjoint::{Functional, read};
 use crate::nevpt2::hessian::{rotation_scratch, rotation_terms};
 use crate::nevpt2::hessian_product::{phi_tangent, phi_tangent_scratch};
 use crate::nevpt2::zc;
 use crate::{OP_N, OP_T};
+
+/// One root's cubic from its parts (`docs/nevpt2_cubic.md`, "One root,
+/// assembled"), each `x³` at `(A x + B) x + C` over the x = 3 n_atom
+/// coordinates: their sum into `total`, symmetrized by [`symmetrize`];
+/// returns the sum's largest asymmetry before it and the symmetrized
+/// form's [`sum_rule`].
+///
+/// ```
+/// use fb_mcscf::nevpt2::cubic::accumulate;
+///
+/// // One atom: a part and its transpose in (B, C), whose sum is
+/// // symmetric in (B, C) alone until symmetrized.
+/// let first: Vec<f64> = (0..27).map(f64::from).collect();
+/// let second: Vec<f64> = (0..27).map(|i| f64::from(i / 9 * 9 + i % 3 * 3 + i / 3 % 3)).collect();
+/// let mut total = vec![0.0; 27];
+/// let (asymmetry, sum_rule) = accumulate(&[&first, &second], &mut total, 3);
+/// assert_eq!(total[1], total[3]);
+/// assert_eq!(asymmetry, 28.0);
+/// assert_eq!(sum_rule, total[26]);
+/// ```
+#[debug_requires(eq!(x % 3, 0) && eq!(total.len(), x * x * x), "total is (3 n_atom)³")]
+#[debug_requires(
+    parts.iter().all(|p| p.len() == total.len()),
+    "every part is total's size"
+)]
+pub fn accumulate(parts: &[&[f64]], total: &mut [f64], x: usize) -> (f64, f64) {
+    total.fill(0.0);
+    for part in parts {
+        total.iter_mut().zip(*part).for_each(|(t, p)| *t += p);
+    }
+    (symmetrize(total, x), sum_rule(total, x))
+}
 
 /// Σ_(AB|C) λ^C·D_AB g over the coordinates C of `run`, added onto
 /// `into`, `n³` at `(A n + B) n + C` (`docs/nevpt2_cubic.md`, "The 2n+1
