@@ -103,7 +103,8 @@ pub const fn order(functional: Functional) -> usize {
         | Functional::Tpss
         | Functional::R2scanX
         | Functional::R2scanC
-        | Functional::R2scan => 1,
+        | Functional::R2scan
+        | Functional::CamB3lyp => 1,
     }
 }
 
