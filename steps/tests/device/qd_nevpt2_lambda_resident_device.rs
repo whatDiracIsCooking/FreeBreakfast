@@ -15,19 +15,35 @@
 //! `steps/tests/data/dry/nevpt2_hessian.budget.txt` holds no claim of the
 //! step's.
 //!
-//! **The bars, by analysis, one run.** Where Λ's rows lie moves no
-//! product: the device adds are one rounded add an element, as the host
-//! loop's, and the symmetrization is exact wherever it runs
-//! (`docs/nevpt2_gradient.md`, "What it holds"), so the runs differ by
-//! the card's run-to-run reduction order alone, about 1e-15 of each
-//! quantity, which the solves carry to their stops unchanged:
-//! - **The gradients within 1e-10 hartree/bohr and the coupling within
-//!   1e-10 of its largest component**, the coupling's overall sign aligned
-//!   (each run's CASSCF picks its roots' gauge).
-//! - **Λ's two files** of the whole run against the host run's within 1e-10
-//!   of their largest element.
-//! - **The budget table** of the whole run holds both claims, `LambdaCore`
-//!   granted its units, and the core run's `LambdaRest` none.
+//! **The bars, by analysis, one run.** Every run loads one CASSCF, so all
+//! solve the same systems. Where Λ's rows lie moves the order of its sums:
+//! a resident run adds the walks' bars onto Λ on gpu0 and the orbital
+//! source reads it through its two-part slab (`docs/nevpt2_gradient.md`,
+//! "What it holds"), the all-host run does both on the host, so Λ, and
+//! with it the h_PQ and Z-vector solves' right-hand sides, differ at
+//! rounding, about √N·ε (`docs/testing.md`, "Acceptance criteria: one run,
+//! a bar from analysis"). Each solve stops at the first iterate whose
+//! residual is under `[casscf] response_tolerance` t = 1e-6 (h_PQ's at
+//! 2.3e-8 on water), and a rounding-size change of its input moves which
+//! iterate that is, so the two runs' solutions are no closer than their
+//! stops: each within 2t/ρ of the exact one, from either run
+//! (`qd_nevpt2_carried_start_device.rs`, "The bars"). The rest is linear
+//! in them:
+//! - **The gradients within 1e-8 hartree/bohr**: the stop's error through
+//!   ‖∂g‖, the rigid bar of `qd_nevpt2_gradient_and_nac_device.rs`.
+//! - **The coupling within 1e-8 / |E_Q − E_P|**, its overall sign aligned
+//!   (each run's CASSCF picks its roots' gauge): the same numerator error
+//!   over the gap the total divides it by. These two are the bars of
+//!   `qd_nevpt2_write_lambda_device.rs`, the same comparison of two
+//!   runs of the step.
+//! - **Λ's two files** of the whole run against the all-host run's within
+//!   1e-8 of their largest element: Λ holds the solves' two-electron terms
+//!   beside the amplitudes', so it carries the same stops.
+//! - **A load rewrites Λ's files byte for byte**: the loading run reads the
+//!   whole run's files into its seeds' device and host rows and writes them
+//!   again, which no sum touches.
+//! - **The budget table** of the whole run holds both claims, each granted
+//!   all its units, and the core run's `LambdaRest` none.
 
 #![allow(
     clippy::disallowed_macros,
@@ -46,8 +62,9 @@ use fb_steps::{Casscf, CasscfStep, Config, Gradient, LAMBDA_ROWS, Nac, Nevpt2, r
 /// Λ's two files.
 const LAMBDA: [&str; 2] = ["nevpt2_adjoint_lambda.npy", "nevpt2_hpq_adjoint_lambda.npy"];
 
-/// The bar (the module's).
-const BAR: f64 = 1e-10;
+/// The gradients' bar, the coupling's numerator's and Λ's files' (the
+/// module's).
+const APART: f64 = 1e-8;
 
 /// A case: its geometry, the xyz line (0-based) of the atom moved, its
 /// `[casscf]` lines, its core orbitals, and whether it is x₁'s carried
@@ -61,10 +78,12 @@ struct Case<'a> {
     carried: bool,
 }
 
-/// What a run says: the gradients, the coupling and the budget table.
+/// What a run says: the gradients, the coupling, H_eff's gap and the
+/// budget table.
 struct Said {
     gradient: Vec<f64>,
     coupling: Vec<f64>,
+    gap: f64,
     table: String,
 }
 
@@ -155,9 +174,15 @@ fn resident(case: &Case<'_>) {
     let mut loading = point(x, "");
     loading.options_mut::<CasscfStep>().active.clear();
     loading.options_mut::<CasscfStep>().load = true;
+    loading.options_mut::<CasscfStep>().write = Some(false);
     loading.input = Some(reload.clone());
+    let rewritten = dir.join("rewritten");
+    loading.output = Some(rewritten.clone());
     loading
-        .set_table("nevpt2_response", &format!("{gate}load = true\n"))
+        .set_table(
+            "nevpt2_response",
+            &format!("{gate}load = true\nwrite = true\n"),
+        )
         .unwrap();
     let loaded = said(case, "loaded", usize::MAX, loading);
     runs.push(("loaded", &loaded));
@@ -170,15 +195,15 @@ fn resident(case: &Case<'_>) {
         let aligned: Vec<f64> = (run.coupling.iter()).map(|x| x * dot.signum()).collect();
         let (gradient, coupling) = (
             worst(&run.gradient, &host.gradient, true),
-            worst(&aligned, &host.coupling, false),
-        );
-        println!(
-            "{} {label}: the gradients max |d| {gradient:.1e}, the coupling {coupling:.1e} of its \
-             largest, {:.1e} absolute (bars {BAR:.0e})",
-            case.name,
             worst(&aligned, &host.coupling, true),
         );
-        if gradient > BAR || coupling > BAR {
+        let bar = APART / host.gap;
+        println!(
+            "{} {label}: the gradients max |d| {gradient:.1e} (bar {APART:.0e}), the coupling \
+             {coupling:.1e} (bar {bar:.1e}, gap {:.3e})",
+            case.name, host.gap,
+        );
+        if gradient > APART || coupling > bar {
             failed.push(format!(
                 "{label}: the gradients {gradient:e}, the coupling {coupling:e}"
             ));
@@ -190,8 +215,14 @@ fn resident(case: &Case<'_>) {
         assert_eq!(a.shape, b.shape, "{file}'s shape");
         let d = worst(&a.data, &b.data, false);
         println!("{} {file}: max |d| {d:.1e} of its largest", case.name);
-        if d > BAR {
+        if d > APART {
             failed.push(format!("{file}: |d| = {d:e}"));
+        }
+        let bytes = |d: &Path| std::fs::read(d.join(file)).unwrap();
+        if bytes(&whole_dir) != bytes(&rewritten) {
+            failed.push(format!(
+                "{file}: the load's rewrite is not the whole run's bytes"
+            ));
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
@@ -251,23 +282,19 @@ fn said(case: &Case<'_>, label: &str, rows: usize, config: Config) -> Said {
     );
     let nac = ran.plan.output(Nac::<Nevpt2>(PhantomData));
     let response = ran.plan.output(fb_steps::Nevpt2ResponseStep);
-    println!(
-        "{} {label}: products {}, the coupling's report {:?}",
-        case.name,
-        response.products(),
-        response.coupling_report()
-    );
+    let gap = (response.coupling_report().map(|r| r.0.abs())).unwrap_or(1.0);
+    println!("{} {label}: products {}", case.name, response.products());
     Said {
         gradient: (ran.plan.output(Gradient::<Casscf>(PhantomData)).total()).to_vec(),
         coupling: nac.total().to_vec(),
+        gap,
         table: ran.table.clone(),
     }
 }
 
 /// C1 water's SA(3)-CAS(4,4) at unequal weights at one cold point, both
-/// O-H bonds stretched: [`resident`]. No symmetry, so h_PQ is not zero by
-/// it: a coupling of two irreps solves a right-hand side cancelled to its
-/// terms' rounding, its stop that rounding's.
+/// O-H bonds stretched: [`resident`]. No symmetry, so h_PQ's right-hand
+/// side is not cancelled by it to its terms' rounding.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lambda_resident_gives_the_host_steps_water() {
