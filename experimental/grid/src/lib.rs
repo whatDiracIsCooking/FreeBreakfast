@@ -4,7 +4,10 @@
 //! adjustment, PySCF's `gen_grid.stratmann` (or the original Becke one,
 //! the reference), with each point's neighbour list and the partition's
 //! nuclear derivatives through third order over those lists, fused into a
-//! model functional's gradient, Hessian product and cubic (README.md).
+//! model functional's gradient, Hessian product and cubic; and on that grid
+//! a real functional, an LDA, a GGA or a hybrid: the self-consistent
+//! density-fitted Kohn-Sham energy, its gradient, polarizability and singlet
+//! excitations, and its nuclear Hessian (README.md).
 //!
 //! Each module is its own file, so the milestone's issues never edit the
 //! same one; `tests/data/` holds the PySCF goldens they compare against.
@@ -52,7 +55,7 @@ pub mod neighbours;
 /// partials.
 pub mod xc;
 
-/// Every AO of a placed basis at points, with its first and second
+/// Every AO of a placed basis at points, with its first to third
 /// derivatives.
 pub mod ao;
 
@@ -60,15 +63,16 @@ pub mod ao;
 /// matrix.
 pub mod ks_density;
 
-/// The exchange-correlation energy and Kohn-Sham matrix of an LDA at a
-/// fixed density matrix.
+/// The exchange-correlation energy and Kohn-Sham matrix of an LDA, a GGA or
+/// a hybrid's semilocal part at a fixed density matrix.
 pub mod ks;
 
-/// The self-consistent closed-shell Kohn-Sham energy, density-fitted.
+/// The self-consistent closed-shell Kohn-Sham energy, density-fitted, with
+/// its nuclear gradient and Hessian and its static polarizability.
 pub mod ks_scf;
 
-/// The nuclear gradient of an LDA's exchange-correlation energy at a fixed
-/// density matrix, every grid-response term included.
+/// The nuclear gradient of an LDA's or a GGA's exchange-correlation energy
+/// at a fixed density matrix, every grid-response term included.
 pub mod ks_gradient;
 
 /// The exchange-correlation response matrix of a trial density at a fixed
@@ -80,7 +84,7 @@ pub mod ks_kernel;
 /// included.
 pub mod ks_hessian;
 
-/// The nuclear derivative of the exchange-correlation matrix at a fixed
+/// The nuclear derivative of an LDA's or a GGA's Kohn-Sham matrix at a fixed
 /// density matrix, with the grid's whole response.
 pub mod vxc_derivative;
 
