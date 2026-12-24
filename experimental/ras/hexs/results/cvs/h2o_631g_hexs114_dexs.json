@@ -1,0 +1,50 @@
+{
+  "case": "h2o_631g_hexs114_dexs",
+  "projected_roots": [
+    -32.658064370240346
+  ],
+  "roots": [
+    {
+      "above_ground": 43.3790097164363,
+      "cas": {
+        "completeness": -1.1102230246251565e-15,
+        "coupling": 0.32786005504090854,
+        "difference": 0.004610338793291646,
+        "difference_ev": 0.12545370858723998,
+        "least_gap": 20.144570252954537,
+        "least_gap_roots": 19.690806158890723,
+        "mean": 2.1316282072803006e-14,
+        "overlap": 0.9998951516236302,
+        "root": 40,
+        "root_energy": -32.65345403144702,
+        "second_order": 0.004696478891494408,
+        "second_order_roots": 0.004615678271331377,
+        "singlets": 50,
+        "spread": 0.0002096857595575985
+      },
+      "energy": -32.65806437024031,
+      "expectation": -32.65806437024034,
+      "ras": {
+        "completeness": -1.1102230246251565e-15,
+        "coupling": 0.32786005504090854,
+        "difference": 0.004610338793291646,
+        "difference_ev": 0.12545370858723998,
+        "least_gap": 20.144570252954537,
+        "least_gap_roots": 19.690806158890723,
+        "mean": 2.1316282072803006e-14,
+        "overlap": 0.9998951516236302,
+        "root": 40,
+        "root_energy": -32.65345403144702,
+        "second_order": 0.004696478891494408,
+        "second_order_roots": 0.004615678271331377,
+        "singlets": 50,
+        "spread": 0.0002096857595575985
+      }
+    }
+  ],
+  "spaces": {
+    "cas": 100,
+    "projected": 16,
+    "ras": 100
+  }
+}
