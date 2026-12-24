@@ -36,7 +36,8 @@ mod walk;
 mod woodbury;
 
 pub use body::{
-    BodyInputs, BodyOut, BodySpans, FirstDerivatives, ResponseZ, ZetaOut, body, body_with_zeta,
+    BodyInputs, BodyOut, BodySpans, BodyTenants, FirstDerivatives, ResponseZ, ZetaOut, body,
+    body_with_zeta,
 };
 pub use cp::{
     CpInputs, CpOutput, CpStacks, CpTenants, CpZ, cp_columns, cp_layout, cp_response,

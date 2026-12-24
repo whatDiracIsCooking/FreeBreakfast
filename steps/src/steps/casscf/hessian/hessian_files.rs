@@ -157,6 +157,12 @@ pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<DfHessianO
                     (|o| &o.zeta[1], |o| &mut o.zeta[1]),
                 ),
             ]);
+            // At `CouplingPairs` every pair's parts, a pair a row.
+            let lens = [TERMS.len() * x * x, q * q, 2 * n * n, x * x];
+            let [terms, w_pq, densities, skeleton] = lens;
+            let mixed = (count + dim * r + every) * x;
+            let lens = [terms, w_pq, densities, skeleton, mixed];
+            files.extend(super::coupling::files(lens, every));
         }
         files.extend([
             array(

@@ -48,6 +48,7 @@
 //! file.
 
 mod body;
+mod coupling;
 mod cp;
 mod cp_body;
 pub mod df;
@@ -61,6 +62,8 @@ mod total;
 
 pub(crate) use fb_mcscf::df_hessian::stack_columns;
 
+pub(crate) use coupling::Coupling;
+pub use coupling::CouplingPairs;
 pub(crate) use cp::{block_pass_least, cp_columns};
 pub(crate) use dynamic::refused as dynamic_refused;
 pub(crate) use tenants::{
@@ -219,6 +222,7 @@ impl DfHessianOutput {
             store: empty(),
             partner: empty(),
             atoms: 0,
+            coupling: None,
         }
     }
 

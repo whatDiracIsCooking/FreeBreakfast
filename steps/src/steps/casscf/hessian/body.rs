@@ -1,10 +1,9 @@
 //! `DfHessian<Casscf>`'s body, its step's `compute`: its inputs read from
-//! the bus, its scratch carved by [`BodySpans`](fb_mcscf::df_hessian::BodySpans)
+//! the bus, its scratch carved once by [`BodySpans`](fb_mcscf::df_hessian::BodySpans)
 //! and its host first derivatives from `hessian_shell`'s store, around
-//! [`fb_mcscf::df_hessian::body`]; beside a QD `[nevpt2]` its
-//! weights, multipliers and ζ `nevpt2_response`'s, around
-//! [`fb_mcscf::df_hessian::body_with_zeta`], and with dynamic
-//! weights its mix v, the walk one-hot on every root.
+//! [`BodyTenants::run`], as often as the coupling pairs ask; beside a QD
+//! `[nevpt2]` its weights, multipliers and ζ `nevpt2_response`'s, and
+//! with dynamic weights its mix v, the walk one-hot on every root.
 
 use std::ops::Range;
 
@@ -15,7 +14,7 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
 use fb_mcscf::df_hessian::{
-    self, BodyInputs, BodyOut, FirstDerivatives, HessianStacks, ResponseZ, ZetaOut,
+    BodyInputs, BodyOut, BodyTenants, FirstDerivatives, HessianStacks, ResponseZ, ZetaOut,
 };
 use fb_mcscf::zvector::rotating_pairs;
 
@@ -58,18 +57,17 @@ impl FirstDerivatives for FromStore<'_> {
 
 /// ζ a pair r < s in row order, from `nevpt2_response`'s pair matrix,
 /// ζ_sr at `r + n s` ([`fb_mcscf::zeta_terms`]' layout).
-fn zeta_of(pairs: &[f64], n: usize) -> Vec<f64> {
+pub(super) fn zeta_of(pairs: &[f64], n: usize) -> Vec<f64> {
     (0..n)
         .flat_map(|r| (r + 1..n).map(move |s| r + n * s))
         .map(|at| pairs[at])
         .collect()
 }
 
-/// The step's `compute` (its doc).
-#[allow(
-    clippy::too_many_lines,
-    reason = "the inputs off the bus, one root's, a state average's root's or a QD state's"
-)]
+/// The step's `compute` (its doc): the body's tenants carved once, then
+/// [`pass`] at the bus's own inputs, root I's (or a QD state's ρ) with
+/// `casscf_response`'s or `nevpt2_response`'s z and ζ, after the coupling
+/// pairs' passes where they are asked for.
 pub(super) fn compute(
     out: &mut DfHessianOutput,
     view: &View<'_, MainBus, DfHessian<Casscf>>,
@@ -77,16 +75,62 @@ pub(super) fn compute(
     scratch: &Lease<'_>,
 ) -> Status {
     let shared = view.shared();
+    let (space, sets) = space_of(shared)?;
+    let (laid, dynamic) = layout_weights(shared)?;
+    let spans = body_spans(shared, (&space, &sets), out.atoms, (&laid, dynamic))?;
+    let tenants = &mut spans.carve(scratch, held, &sets)?;
+    super::coupling::run(out, view, held, tenants)?;
+    set_one_hot(out, view)?;
+    let qd = !out.zeta[0].is_empty();
+    // Beside a QD [nevpt2] the Lagrangian's (Z, z, Θ) and ζ, at ρ.
+    let lagrangian = view.read_optional(Nevpt2ResponseStep).filter(|_| qd);
+    let response = view.read_optional(CasscfResponseStep);
+    let r = out.one_hot.len();
+    let z = match (&lagrangian, &response) {
+        (Some(l), _) => Some(ResponseZ {
+            device: l.multipliers(),
+            theta: l.theta(0),
+        }),
+        (None, Some(z)) => Some(ResponseZ {
+            device: z.z(),
+            theta: z.theta(),
+        }),
+        (None, None) => None,
+    };
+    let zeta = (lagrangian.as_ref()).map(|l| zeta_of(l.pairs(0).unwrap_or_default(), r));
+    let mix = match (&lagrangian, &response) {
+        (Some(l), _) => Some(l.mix(0)),
+        (None, Some(r)) => Some(r.mix()),
+        (None, None) => None,
+    };
+    pass(out, view, held, tenants, (z, zeta.as_deref(), mix))
+}
+
+/// The body at `out`'s weights (root I's one-hot, or a QD state's ρ) and
+/// `z`, ζ `zeta` beside a QD `[nevpt2]`, with dynamic weights at the mix
+/// `mix`, into `out`'s stacks, pieces and densities, over `tenants`: the
+/// step's own inputs or another's (`super::coupling`'s pairs).
+///
+/// # Errors
+/// [`compute`]'s.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the inputs off the bus, one root's, a state average's root's or a QD state's"
+)]
+pub(super) fn pass(
+    out: &mut DfHessianOutput,
+    view: &View<'_, MainBus, DfHessian<Casscf>>,
+    held: &mut Held<'_>,
+    tenants: &mut BodyTenants<'_>,
+    (z, zeta, mix): (Option<ResponseZ<'_>>, Option<&[f64]>, Option<&[f64]>),
+) -> Status {
+    let shared = view.shared();
     let aux = aux_basis::<DfHessian<Casscf>>(shared)?;
     let dims = &shared.dims;
     let (space, sets) = space_of(shared)?;
     let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
-    set_one_hot(out, view)?;
     let most = out.atoms;
-    let (laid, dynamic) = layout_weights(shared)?;
-    let spans = body_spans(shared, (&space, &sets), most, (&laid, dynamic))?;
-    // Beside a QD [nevpt2] the Lagrangian's (Z, z, Θ) and ζ, at ρ.
-    let lagrangian = view.read_optional(Nevpt2ResponseStep);
+    let (_, dynamic) = layout_weights(shared)?;
     let (one_hot, into, zeta_out) = out.body_parts();
     let r = one_hot.len();
     let averaged = r > 1;
@@ -96,25 +140,17 @@ pub(super) fn compute(
     let dim = sets.0.count() * sets.1.count();
     let (eri, metric) = (view.read(EriStep), view.read(MetricStep));
     let manager = eri.fitted()?;
-    // A state average's root reads casscf_response's z, and with dynamic
-    // weights its mix v first; a QD state nevpt2_response's in its place.
-    let response = view.read_optional(CasscfResponseStep);
-    let lagrangian = lagrangian.filter(|_| zeta_out.is_some());
-    if averaged && response.is_none() && lagrangian.is_none() {
+    // A state average's root reads casscf_response's z, a QD state
+    // nevpt2_response's in its place.
+    if averaged && z.is_none() {
         return Err(Error::config(format!(
             "the {} step: a state average's root reads casscf_response's z, which the \
              plan does not hold",
             DfHessian::<Casscf>::NAME
         )));
     }
-    // With dynamic weights the mix v: casscf_response's, or beside a QD
-    // [nevpt2] nevpt2_response's ρ + q + u.
-    let mix = match (&lagrangian, &response) {
-        _ if !dynamic => None,
-        (Some(l), _) => Some(l.mix(0)),
-        (None, Some(r)) => Some(r.mix()),
-        (None, None) => None,
-    };
+    // With dynamic weights the mix v.
+    let mix = mix.filter(|_| dynamic);
     // The converged dynamic weights' refusals, before any device work.
     if let (Some(_), Some(beta)) = (mix, shared.options::<CasscfStep>().dynamic_weights_beta) {
         dynamic::refused(weights, beta)?;
@@ -130,20 +166,6 @@ pub(super) fn compute(
         store: &store,
         charges: (!holds_first_derivatives(shared)).then(|| point_charges(&shared.molecule)),
     };
-    let z = match (&lagrangian, &response) {
-        (Some(l), _) => Some(ResponseZ {
-            device: l.multipliers(),
-            theta: l.theta(0),
-        }),
-        (None, Some(z)) => Some(ResponseZ {
-            device: z.z(),
-            theta: z.theta(),
-        }),
-        (None, None) => None,
-    };
-    let zeta = lagrangian
-        .as_ref()
-        .map(|l| zeta_of(l.pairs(0).unwrap_or_default(), r));
     let input = BodyInputs {
         basis: (&shared.basis, aux),
         molecule: &shared.molecule,
@@ -164,14 +186,13 @@ pub(super) fn compute(
         z,
         mix: mix.map(|v| (v, dw)),
     };
-    df_hessian::body_with_zeta(
+    tenants.run(
         manager,
         (&dims.eri, dims.n_atom),
         held,
-        (spans, scratch),
         (shared.host_pool(), &first),
         &input,
-        (into, zeta.as_deref().zip(zeta_out)),
+        (into, zeta.zip(zeta_out)),
     )?;
     out.spread_theta();
     Ok(())

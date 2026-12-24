@@ -193,6 +193,8 @@ impl fb_core_gpu::flow::Request for KeptTangents {
 /// `3 n_atom × 3 n_atom` at `x 3 n_atom + y`, hartree/bohr².
 pub struct Nevpt2HessianSkeletonOutput {
     pub(super) skeleton: HeapBuf<f64>,
+    /// [`Self::pairs`]'.
+    pub(super) pairs: Option<HeapBuf<f64>>,
 }
 
 impl Nevpt2HessianSkeletonOutput {
