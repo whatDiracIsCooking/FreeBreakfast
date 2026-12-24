@@ -97,7 +97,8 @@ row's 18, 18 and 24 are close to the production step's 20, 20 and 23
   the extrapolation's error is exactly what the frames' change leaves.
   Along a real trajectory λ(t) curves, and 2 λ₁′ − λ₀′ is off by about
   λ̈ Δt². The saving of 5 to 7 products a solve is therefore an upper bound
-  until two real MD steps are measured (a follow-up). `carried.md`'s residual-correction
+  until a curved path is measured: "On a Verlet path" below (#5982)
+  does, and keeps −16 of the −19. `carried.md`'s residual-correction
   form of the same start (its "second order" row) saved 10 to 11 products
   a column at 1e-10. At 1e-6 there is less of the solve left to save, and
   this row saves 5 to 7.
@@ -107,6 +108,183 @@ row's 18, 18 and 24 are close to the production step's 20, 20 and 23
   from. So the extrapolated start meets the same error bound as the
   carried start, whose gradients and coupling #4969 measured on L-RSB
   within 1e-6 at this tolerance.
+
+## On a Verlet path (#5982)
+
+The straight line above is the extrapolation's best case. Here x₂ is one
+position-Verlet step instead, so λ(t) curves:
+
+x₂ = 2 x₁ − x₀ + a(x₁) Δt²,  a = −∇E₁ / m,  Δt = 0.5 fs.
+
+∇E₁ is root 1's PC-QD-NEVPT2 gradient at x₁ (`[gradient] root = 1`), in
+hartree/bohr. The masses are the tree's `ISOTOPE_MASSES` in daltons, times
+`ELECTRON_MASSES_PER_DALTON`. Δt is 20.670687 atomic time units. a Δt² is
+in bohr, and x₂ is written in Ångström. [`verlet.py`](verlet.py) writes
+x₂ (stdlib only):
+
+```bash
+python experimental/zvector_solves/verlet.py --x0 <x0.xyz> --x1 <x1.xyz> \
+  --gradient <run>/gradient.npy --out <dir>/<case>_x2.xyz
+```
+
+The gradient runs, one `free-breakfast` run each (release, under
+`with_gpu_card cuda`, not timed):
+
+- **L-RSB.** `md_step/lrsb_carried.toml` (its `input` this machine's path
+  to `261213/02_energy/out`, x₁ `lrsb_md.xyz`) with `[gradient] root = 1`,
+  at the carried step's Z-vector settings
+  (`../step_tolerances/carried_step.toml`): `response_tolerance = 1e-6`
+  and `symmetry_gate = false`. Its gradient is within 2.1e-8 hartree/bohr
+  of the default's (#4969), which moves x₂ by under 1e-8 bohr. The run
+  gave max |dE/dR| 2.073e-2 and rms 4.250e-3 hartree/bohr, at QD state 1's
+  mix [0.043, 0.957]. x₀ is `261213/LRSB_S1_trans.xyz`, the harness's x₀.
+- **Decapentaene**, built as the harness builds its path. A CASSCF at x₀
+  (`tests/data/decapentaene.xyz`, the π CAS(10,10)
+  `[31..=37, 42, 46, 47]`) comes first. Then x₁
+  (`../step_redundancy/moved.xyz`) is carried from it (`start = "input"`),
+  with `[nevpt2]` PC-QD and `[gradient] root = 1`, at the same Z-vector
+  settings. That run gave max |dE/dR| 1.190e-1 and rms 3.933e-2
+  hartree/bohr. x₁ − x₀ is one carbon moved 0.02 bohr, not an MD step, so
+  this x₂ is the same Verlet construction on a made-up velocity. It
+  curves more than L-RSB's path does.
+
+The binary prints the curvature the step adds:
+
+| Case | \|x₂ − (2 x₁ − x₀)\| = \|a\| Δt² | \|x₁ − x₀\| | Ratio |
+|---|---|---|---|
+| decapentaene | 5.965e-3 Å (1.127e-2 bohr) | 1.058e-2 Å | 0.564 |
+| L-RSB | 3.344e-3 Å (6.319e-3 bohr) | 8.436e-2 Å | 0.0396 |
+
+### The rows
+
+These are `extrapolated`'s rows at k = 2, with one more:
+**coupled, extrapolated λ₀**. It is `coupled_carried`'s solve (#5415) from
+the extrapolated row's λ₀: r₀ = b + A λ₀ by one `apply_coupled`, then
+`coupled::solve` of A Δ = −r₀ to the column's stop, and λ = λ₀ + Δ. Its
+products are of the coupled operator, a J/K pass and two sigmas a root
+with no inner CI solve, r₀'s among them. So seconds and J/K passes
+compare across the rows, and products compare only within a kind. Its
+preconditioner is built outside the row's costs, as in `coupled_carried`.
+The history is the one above: λ_j is the carried row's λ (the cold 1e-6
+one at j = 0). The bars are the ones above too.
+
+### The run
+
+One process on one NVIDIA H100 PCIe 80 GB (x86, driver 580.196.11, preset
+`cuda`, the release binary at 4205a62db). It ran through the milestone's
+`quiet-run.sh`, which holds the box exclusive and the card's lock
+(`with_gpu_card cuda`) for the whole process. The card had 0 MiB used at
+the start. The loadavg was 1.73 1.98 1.59 at the start and 1.00 1.26 1.39
+at the end. Wall time was 475 s. HIP was not run. From the repository
+root (`--scratch` must be absolute, as above):
+
+```bash
+bash -c '. devtools/lib.sh && with_gpu_card cuda \
+  experimental/zvector_solves/target/release/extrapolated \
+  --lrsb <md_step> --verlet <dir with decapentaene_x2.xyz, lrsb_x2.xyz> \
+  --scratch <absolute dir>'
+```
+
+`<md_step>` holds a link to `lrsb_md.xyz` and a copy of
+`lrsb_carried.toml` whose `input` names this machine's path, beside a
+`261213` link (`coupled_carried.md`'s layout). With `--verlet`, water is
+not run: it has no gradient run of its own.
+
+All 102 `acceptance:` lines were ok. On decapentaene's 51 gated lines the
+worst residual was 0.776 of the tolerance and the worst ‖λ − λ_cold‖ was
+0.412 of 2 t / ρ (both on the coupled row). On L-RSB's 51 lines they were
+0.872 and 0.240.
+
+### k = 2 on the Verlet path, products a solve at 1e-6 (H100 PCIe (x86))
+
+| Case | Column | Cold | Carried | Extrapolated | Coupled, extrapolated λ₀ (coupled products) | J/K passes (cold / carried / extrapolated / coupled) |
+|---|---|---|---|---|---|---|
+| decapentaene SA(2)-CAS(10,10) | g_0, no CI rows | 11 | 8 | 7 | 20 | 24 / 20 / 18 / 40 |
+| decapentaene SA(2)-CAS(10,10) | g_1, no CI rows | 11 | 8 | 7 | 20 | 24 / 20 / 18 / 40 |
+| decapentaene SA(2)-CAS(10,10) | coupling g^(01) | 12 | 9 | 9 | 25 | 26 / 22 / 22 / 50 |
+| L-RSB SA(2)-CAS(12,12), one MD step | g_0, no CI rows | 24 | 18 | 12 | 23 | 50 / 40 / 28 / 46 |
+| L-RSB SA(2)-CAS(12,12), one MD step | g_1, no CI rows | 24 | 18 | 12 | 23 | 50 / 40 / 28 / 46 |
+| L-RSB SA(2)-CAS(12,12), one MD step | coupling g^(01) | 33 | 24 | 20 | 33 | 68 / 52 / 44 / 66 |
+
+The three columns' sums:
+
+| Case | Row | Products | J/K passes | Seconds | Straight line (above) |
+|---|---|---|---|---|---|
+| decapentaene | cold, 1e-6 | 34 | 74 | 1.12 | 34 |
+| decapentaene | carried | 25 | 62 | 0.93 | 25 |
+| decapentaene | extrapolated | 23 | 58 | 0.87 | 19 |
+| decapentaene | coupled, extrapolated λ₀ | 65 coupled | 130 | 0.69 | |
+| L-RSB | cold, 1e-6 | 81 | 168 | 32.10 | 81, 33.2 s |
+| L-RSB | carried | 60 | 132 | 25.51 | 60, 26.9 s |
+| L-RSB | extrapolated | 44 | 100 | 19.43 | 41, 18.5 s |
+| L-RSB | coupled, extrapolated λ₀ | 79 coupled | 158 | 19.90 | |
+
+‖r₀‖ / ‖b‖ on L-RSB is 4.9e-3 (g_0, g_1) and 4.0e-3 (coupling) from the
+extrapolated start, against 5.4e-2 and 5.7e-2 carried. On the straight
+line it was 3.4e-3 and 2.8e-3. On decapentaene it is 1.1e-2 and 1.2e-2,
+against 2.5e-2 and 2.7e-2 carried.
+
+#### L-RSB, k = 2 on the Verlet path
+
+| Column | Variant | ‖r₀‖ / ‖b‖ | Products | Probe's | Sigmas | J/K passes | Host waits | Seconds | Unreduced residual / tolerance | ‖λ − λ_cold‖ / (2 t / ρ) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| g_0, no CI rows | cold, 1e-10 | 1 | 62 | 20 | 4606 | 126 | 5704 | 25.07 | 0.375 | |
+| g_0, no CI rows | cold, 1e-6 | 1 | 24 | 0 | 1572 | 50 | 1996 | 9.42 | 0.477 | 0.174 |
+| g_0, no CI rows | carried | 5.390e-2 | 18 | 0 | 1271 | 40 | 1632 | 7.83 | 0.557 | 0.111 |
+| g_0, no CI rows | extrapolated | 4.853e-3 | 12 | 0 | 887 | 28 | 1144 | 5.38 | 0.593 | 0.236 |
+| g_0, no CI rows | coupled, extrapolated λ₀ | 4.853e-3 | 23 | 0 | 92 | 46 | 257 | 5.74 | 0.867 | 0.240 |
+| g_1, no CI rows | cold, 1e-10 | 1 | 42 | 0 | 3116 | 86 | 3854 | 16.94 | 0.375 | |
+| g_1, no CI rows | cold, 1e-6 | 1 | 24 | 0 | 1572 | 50 | 1996 | 9.55 | 0.477 | 0.174 |
+| g_1, no CI rows | carried | 5.390e-2 | 18 | 0 | 1271 | 40 | 1632 | 7.68 | 0.557 | 0.111 |
+| g_1, no CI rows | extrapolated | 4.853e-3 | 12 | 0 | 887 | 28 | 1144 | 5.49 | 0.593 | 0.236 |
+| g_1, no CI rows | coupled, extrapolated λ₀ | 4.853e-3 | 23 | 0 | 92 | 46 | 257 | 5.81 | 0.867 | 0.240 |
+| coupling g^(01) | cold, 1e-10 | 1 | 48 | 0 | 3477 | 98 | 4326 | 18.96 | 0.523 | |
+| coupling g^(01) | cold, 1e-6 | 1 | 33 | 0 | 2062 | 68 | 2623 | 13.13 | 0.294 | 0.074 |
+| coupling g^(01) | carried | 5.729e-2 | 24 | 0 | 1631 | 52 | 2090 | 9.99 | 0.647 | 0.183 |
+| coupling g^(01) | extrapolated | 3.954e-3 | 20 | 0 | 1382 | 44 | 1764 | 8.56 | 0.490 | 0.104 |
+| coupling g^(01) | coupled, extrapolated λ₀ | 3.954e-3 | 33 | 0 | 132 | 66 | 367 | 8.35 | 0.872 | 0.233 |
+
+#### decapentaene, k = 2 on the Verlet path
+
+| Column | Variant | ‖r₀‖ / ‖b‖ | Products | Probe's | Sigmas | J/K passes | Host waits | Seconds | Unreduced residual / tolerance | ‖λ − λ_cold‖ / (2 t / ρ) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| g_0, no CI rows | cold, 1e-10 | 1 | 29 | 11 | 2154 | 60 | 2953 | 1.00 | 0.140 | |
+| g_0, no CI rows | cold, 1e-6 | 1 | 11 | 0 | 734 | 24 | 1029 | 0.37 | 0.179 | 0.022 |
+| g_0, no CI rows | carried | 2.470e-2 | 8 | 0 | 591 | 20 | 840 | 0.30 | 0.413 | 0.088 |
+| g_0, no CI rows | extrapolated | 1.066e-2 | 7 | 0 | 528 | 18 | 757 | 0.27 | 0.566 | 0.078 |
+| g_0, no CI rows | coupled, extrapolated λ₀ | 1.066e-2 | 20 | 0 | 80 | 40 | 224 | 0.21 | 0.769 | 0.214 |
+| g_1, no CI rows | cold, 1e-10 | 1 | 18 | 0 | 1341 | 38 | 1836 | 0.64 | 0.140 | |
+| g_1, no CI rows | cold, 1e-6 | 1 | 11 | 0 | 734 | 24 | 1029 | 0.37 | 0.179 | 0.022 |
+| g_1, no CI rows | carried | 2.470e-2 | 8 | 0 | 592 | 20 | 842 | 0.30 | 0.413 | 0.088 |
+| g_1, no CI rows | extrapolated | 1.066e-2 | 7 | 0 | 528 | 18 | 757 | 0.27 | 0.566 | 0.078 |
+| g_1, no CI rows | coupled, extrapolated λ₀ | 1.066e-2 | 20 | 0 | 80 | 40 | 224 | 0.21 | 0.769 | 0.214 |
+| coupling g^(01) | cold, 1e-10 | 1 | 19 | 0 | 1383 | 40 | 1899 | 0.66 | 0.143 | |
+| coupling g^(01) | cold, 1e-6 | 1 | 12 | 0 | 782 | 26 | 1100 | 0.39 | 0.208 | 0.022 |
+| coupling g^(01) | carried | 2.675e-2 | 9 | 0 | 652 | 22 | 933 | 0.33 | 0.434 | 0.098 |
+| coupling g^(01) | extrapolated | 1.236e-2 | 9 | 0 | 660 | 22 | 943 | 0.33 | 0.373 | 0.085 |
+| coupling g^(01) | coupled, extrapolated λ₀ | 1.236e-2 | 25 | 0 | 100 | 50 | 279 | 0.26 | 0.776 | 0.412 |
+
+### The verdict on the curved path
+
+- **Extrapolated: still a win, port it (#6076).** On L-RSB the three
+  solves take 60 → 44 products of H̃ and 25.51 → 19.43 s against carried.
+  That is −16 products (−27 %) and −6.1 s. On the straight line it was
+  60 → 41, 26.9 → 18.5 s. The curvature costs 3 products of the 19 and
+  leaves ‖r₀‖ / ‖b‖ 11 to 15 times under carried's. On decapentaene,
+  whose made-up velocity makes |a| Δt² 0.56 of the step, the saving
+  shrinks to 25 → 23 (the coupling column saves none). It is still not
+  negative. Both rows meet the same bars, so the gradients' 1e-6 argument
+  above holds unchanged.
+- **The two levers do not stack on L-RSB.** The coupled PCG from the
+  extrapolated λ₀ takes 19.90 s against the block solve's 19.43 s from
+  the same start: +0.47 s, with 79 coupled products and 158 J/K passes
+  against 44 products of H̃ and 100 passes. A better start shortens both
+  solves by about as much, so the coupled PCG's cheaper products no longer
+  pay for its extra J/K passes once the start is good. On decapentaene
+  (0.69 s against 0.87 s) the coupled row is faster, but sigmas are cheap
+  at 63504 determinants, and that does not carry to L-RSB's 853776.
+  #5418's projection of the two as alternatives stands. Take the
+  extrapolated start in the block solve.
 
 The per-point tables follow. Water's are in the run's output only.
 

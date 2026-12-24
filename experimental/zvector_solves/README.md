@@ -24,6 +24,7 @@ passes and host waits.
 | [`casscf_start.md`](casscf_start.md) | #4859 | The CASSCF at point 2 from the carried start, extrapolated orbitals, and extrapolated orbitals and CI |
 | [`coupled_carried.md`](coupled_carried.md) | #5415 | The coupled PCG from a carried (x, δ) beside the block solve's carried start and the coupled PCG cold, at `response_tolerance` 1e-6 (`src/coupled_carried.rs`, `coupled_carried`) |
 | [`extrapolated.md`](extrapolated.md) | #5414 | The block solve's start extrapolated over two points, 2 λ₁′ − λ₀′, beside the carried start at 1e-6 (`src/extrapolated.rs`, `extrapolated`) |
+| [`extrapolated.md`](extrapolated.md), "On a Verlet path" | #5982 | The same rows, and the coupled PCG from the extrapolated λ₀, with x₂ one position-Verlet step on root 1's PC-QD-NEVPT2 gradient at x₁ (`verlet.py`, `extrapolated --verlet`) |
 
 ## The harness (`src/lib.rs`)
 
