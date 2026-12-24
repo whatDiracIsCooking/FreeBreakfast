@@ -12,18 +12,21 @@ use fb_mcscf::nevpt2::cubic_response::source::source;
 use fb_mcscf::nevpt2::cubic_response::z_share::z_share;
 use fb_mcscf::nevpt2::hessian::{accumulate, mixing_step};
 use fb_mcscf::nevpt2::hessian_product::{product_len, sc_hessian_product};
-use fb_mcscf::nevpt2::sc_hvp::{EmptyReport, POPULATED};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::third_derivative::ThirdDerivative;
 
 use super::super::tenants::{BATCH, Tenants, layout};
+use super::parts::{Inputs, parts};
+use super::refusal::refusal;
 use super::{Nevpt2CubicResponseOutput, Nevpt2CubicResponseStep};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::hessian_shell::HessianShellStep;
+use crate::steps::metric::MetricStep;
 use crate::steps::nevpt2::hessian::first_derivatives;
 use crate::steps::nevpt2::hessian::response::Nevpt2HessianResponseStep;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
@@ -37,7 +40,7 @@ const WEIGHTS: [f64; 1] = [1.0];
 
 /// `host` up into `dst`'s head through the pinned end `end`, handed back
 /// once the copy is done.
-fn up<'l>(
+pub(super) fn up<'l>(
     held: &mut Held<'_>,
     mut end: PinnedScratch<'l, f64>,
     host: &[f64],
@@ -50,39 +53,10 @@ fn up<'l>(
     )?)
 }
 
-/// SC's refusal of every coordinate whose population of a perturber empty
-/// by symmetry is past [`POPULATED`] of the coordinates' largest
-/// population scale (`docs/nevpt2_cubic.md`, "Where there is no cubic"),
-/// `reports` one a coordinate, each named by its index in `[hessian]
-/// coordinates` where `keyed`, else by its Cartesian.
-fn refusal(reports: &[EmptyReport], keyed: bool) -> Status {
-    let scale = reports.iter().fold(0.0_f64, |s, r| s.max(r.scale));
-    #[allow(clippy::disallowed_methods, reason = "the refused coordinates' names")]
-    let refused: Vec<String> = (reports.iter().enumerate())
-        .filter(|(_, r)| scale > 0.0 && r.population > POPULATED * scale)
-        .map(|(i, r)| {
-            let name = match keyed {
-                true => format!("coordinate {i}"),
-                false => format!("atom {}'s {}", i / 3, ["x", "y", "z"][i % 3]),
-            };
-            format!("{name} ({:.3e} of {scale:.3e})", r.population)
-        })
-        .collect();
-    match refused.is_empty() {
-        true => Ok(()),
-        false => Err(Error::numerical(format!(
-            "{}: under SC, {} populate a perturber empty by symmetry, where the energy has no \
-             third derivative: at a symmetric geometry use PC",
-            <Nevpt2CubicResponseStep as fb_core_gpu::flow::Step<MainBus>>::NAME,
-            refused.join(", ")
-        ))),
-    }
-}
-
 /// The step's `compute` (its doc).
 #[allow(
     clippy::too_many_lines,
-    reason = "the integrals, the point, the product, Z's share and the solve, in order"
+    reason = "the integrals, the point, the product, Z's share, the solve and the parts, in order"
 )]
 pub(super) fn compute(
     out: &mut Nevpt2CubicResponseOutput,
@@ -106,7 +80,8 @@ pub(super) fn compute(
     let (m, n_atom) = (n, dims.n_atom);
     let (m2, qm2, x) = (m * m, q * m * m, 3 * n_atom);
     let k = rows.len() / x;
-    let count = Pairs::new(m, nc, a)?.count();
+    let pairs = Pairs::new(m, nc, a)?;
+    let count = pairs.count();
     let dim = sets.0.count() * sets.1.count();
     let (per, len) = (count + dim, product_len(&f, dim));
     let t = layout(shared, (&space, &sets), (&f, k), |w| {
@@ -118,6 +93,7 @@ pub(super) fn compute(
         view.read(EriStep),
     );
     let (store, lagrangian) = (view.read(HessianShellStep), view.read(Nevpt2ResponseStep));
+    let (metric, cp) = (view.read(MetricStep), view.read(CasscfHessianResponseStep));
     let manager = eri.fitted()?;
     let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
     let vector = part(casscf.vectors(), 0, dim);
@@ -139,6 +115,7 @@ pub(super) fn compute(
         op,
         lambda,
         block,
+        parts: part_spans,
         work,
         h_first,
         h_end,
@@ -218,7 +195,11 @@ pub(super) fn compute(
         |held, point| {
             let Point {
                 roots,
+                e_core,
+                into,
                 integrals: point_mo,
+                fock,
+                rdms,
                 mut relaxed,
                 diagonal,
                 ..
@@ -236,6 +217,15 @@ pub(super) fn compute(
             ] {
                 io = up(held, io, host, into)?;
             }
+            let mut pt = part_spans.carve(scratch);
+            let directions =
+                [(&h_dev, m2), (&b_dev, qm2), (&c_dev, dim)].map(|(d, l)| part(d, 0, k * l));
+            io = pt.start(
+                held,
+                (rows, &mut out.host),
+                io,
+                (directions, [m2, qm2, dim]),
+            )?;
 
             let stage = scope!(info, "product");
             let mut products = dev(products);
@@ -270,6 +260,8 @@ pub(super) fn compute(
                         &mut work,
                     )?;
                     reports.extend(got.reports);
+                    let run = part(&products, 0, w * len);
+                    pt.first_order(held.gpu(GPU0), (start, w), (run, [m2, qm2, dim]))?;
                     let share = n_share(
                         held.gpu(GPU0),
                         &f,
@@ -354,46 +346,42 @@ pub(super) fn compute(
             out.report.max_zc = got.max_zc;
             out.report.residuals = got.residuals;
             out.report.products = got.products;
+            drop(_solve);
+
+            let (cp_o, cp_c, _) = cp.lambda();
+            let inputs = Inputs {
+                shared,
+                f: &f,
+                manager,
+                aux,
+                build: (c, h),
+                fit: (
+                    part(&metric.gpus()[GPU0], 0, q * q),
+                    part(&m1, 0, 3 * q * q),
+                ),
+                ao: (&s_x[..], &h_x[..]),
+                point: (point_mo.0, point_mo.1, vector),
+                zc: part(&zc, 0, m2),
+                strings,
+                active: (e_core, into),
+                fock,
+                rdms,
+                rows,
+                kappa: (kappa, kappa_nr),
+                share: &share,
+                x_n: lagrangian.adjoint(0).x,
+                cp: (&cp_o[..x * count], &cp_c[..x * dim]),
+                pairs: &pairs,
+            };
+            out.report.asymmetry = parts(
+                &inputs,
+                held,
+                (&mut pt, scratch),
+                (&mut relaxed, &mut sigma),
+                (&mut end, multipliers, &mut work),
+                out,
+            )?;
             Ok(())
         },
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A direction's report of `population` at the scale `scale`.
-    fn report(population: f64, scale: f64) -> EmptyReport {
-        EmptyReport {
-            population,
-            scale,
-            ..EmptyReport::default()
-        }
-    }
-
-    /// Three Cartesians that leave a symmetry plane populate the empty
-    /// perturbers, the six others leave them at round-off: every refused one is
-    /// named, by its Cartesian or by its index under `[hessian]
-    /// coordinates`, and none in the plane is; nothing populated is no
-    /// refusal.
-    #[test]
-    fn every_coordinate_that_populates_an_empty_perturber_is_named() {
-        #[allow(clippy::disallowed_methods, reason = "a test's planted reports")]
-        let reports: Vec<EmptyReport> = (0..9)
-            .map(|x| match x % 3 {
-                0 => report(3e-3, 0.4),
-                _ => report(1e-16, 0.4),
-            })
-            .collect();
-        let cartesian = refusal(&reports, false).unwrap_err().to_string();
-        let keyed = refusal(&reports, true).unwrap_err().to_string();
-        for (x, out) in [(0, true), (1, false), (2, false), (3, true), (6, true)] {
-            let name = format!("atom {}'s {} (", x / 3, ["x", "y", "z"][x % 3]);
-            assert_eq!(cartesian.contains(&name), out, "{name}: {cartesian}");
-            assert_eq!(keyed.contains(&format!("coordinate {x} (")), out, "{keyed}");
-        }
-        assert!(cartesian.contains("nevpt2_cubic_response") && cartesian.contains("use PC"));
-        assert!(refusal(&[report(1e-12, 0.4), report(0.0, 0.0)], false).is_ok());
-    }
 }

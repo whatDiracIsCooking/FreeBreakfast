@@ -46,6 +46,10 @@ pub(in crate::steps) struct Point<'p, 'l> {
     pub(in crate::steps) sigma: &'p Sigma<'p>,
     pub(in crate::steps) into: &'p ActiveSpaceInto<'p>,
     pub(in crate::steps) integrals: (Part<'p, f64>, Part<'p, f64>),
+    /// F^I, F^A and F at the roots' γ and Γ, and γ (`n_act²`) and Γ
+    /// (`n_act⁴`) on gpu0.
+    pub(in crate::steps) fock: &'p Matrices<'p>,
+    pub(in crate::steps) rdms: (Part<'p, f64>, Part<'p, f64>),
     pub(in crate::steps) relaxed: RelaxedHessian<'p, 'l>,
     pub(in crate::steps) gradient: &'p [f64],
     pub(in crate::steps) diagonal: &'p [f64],
@@ -239,6 +243,8 @@ pub(in crate::steps) fn prelude<'l, R>(
                 b_mo.as_ref()
                     .map_or(part(&h_mo, 0, 0), |b| part(b, 0, q * m * m)),
             ),
+            fock: &matrices,
+            rdms: (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4))),
             relaxed,
             gradient: &gradient[..count],
             diagonal: &diagonal[..count],

@@ -564,9 +564,11 @@ dynamic weights:                                                        casscf_c
   unreduced residual gated under τ; then the product's lines (N‴), k = 2,
   the rotation terms, the κ_oo rows, the multiplier terms, E_cas's (E_ρ's)
   and Z's k = 2, 1, 0, ζ's third share and the dynamic corrections. It
-  reads `nevpt2_response`, `casscf_hessian_response`'s λ^x, `df_hessian`'s
-  first-order stacks and `nevpt2_hessian_response`'s tangents, kept under
-  a request, and forms the first-order adjoints from them.
+  reads `nevpt2_response`, `casscf_hessian_response`'s λ^x and
+  `nevpt2_hessian_response`'s tangents ḣ, Ḃ, ċ, κ, κ_nr and Q, kept
+  under a request, and forms 𝔞^C from them, the Hessian's product along
+  each t_A. The parts take the Cartesians projected onto the
+  coordinates' span.
 - **`cubic`**, `Cubic<Casscf>` behind `nevpt2_response`, as `Hessian<Casscf>`
   is: the sum, at a QD state with eq. qd3's terms (`term_eigen`) from
   `nevpt2_eigenvector_response`'s every pair and `nevpt2_hessian_response`'s
