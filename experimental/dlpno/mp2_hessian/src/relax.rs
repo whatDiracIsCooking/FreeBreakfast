@@ -108,6 +108,12 @@ impl RelaxReference {
             g_derivatives: two_electron_derivatives(scf, &reference.basis, &reference.aux, &f_bar),
         }
     }
+
+    /// `G^(x)[F̄]`, F̄ the relaxed one, for each of the `3N` coordinates x in
+    /// turn.
+    pub(crate) fn two_electron_derivatives(&self) -> &[f64] {
+        &self.g_derivatives
+    }
 }
 
 /// [`Relaxed`]'s two matrices differentiated, in their layouts.
