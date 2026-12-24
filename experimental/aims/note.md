@@ -1,4 +1,4 @@
-# The crude mode's equations
+# The engine's equations
 
 What `experimental/aims` adds to the working equations of
 [`experimental/dynamics/note.md`](../dynamics/note.md), which stays its
@@ -150,6 +150,115 @@ convention: it is in the overlaps.
 - **What differs here:** the `d` terms of the rows, which make the element
   exact for a linear `W`, and adiabatic trajectories, one state a TBF. We
   know of no paper that writes the element of this section in this form.
+
+## 2. Propagator (#6210)
+
+The amplitude equation is `i S ċ = (H − i Ṡ) c` with `dS/dt = Ṡ + Ṡ†`
+(toy §3), `S` and `H` Hermitian. Nothing more is
+assumed of them here: `S` may be complex and may couple the electronic states.
+The default step (toy §8) exponentiates `S⁻¹ (H − i Ṡ)`, which is not
+Hermitian, so the norm drifts at the integrator's order, and `S⁻¹` has to
+exist. `Propagator::Orthonormal { cut }` removes both.
+
+**The generator in orthonormal coordinates.** Let the columns of `X(t)`, one
+per direction kept, satisfy `X†SX = 1`, and put `c = X b`, so that
+`c†Sc = b†b`. The equation projected on those columns is
+
+```
+i ḃ = G b,        G = X†HX − i A,        A = X†ṠX + X†SẊ
+```
+
+`A` is anti-Hermitian: `A + A† = X†(Ṡ + Ṡ†)X + X†SẊ + Ẋ†SX = d(X†SX)/dt = 0`.
+So `G` is Hermitian and the exact flow of `b` unitary, whether or not `X`
+spans every direction: with fewer it is the variational equation on the span
+kept. Splitting each term of `A` into its two parts, the Hermitian ones
+cancel, and
+
+```
+G = X† [ H − (i/2)(Ṡ − Ṡ†) ] X − (i/2)( X†SẊ − Ẋ†SX )
+```
+
+The first term needs one point's matrices alone. The second is the turning
+of the coordinates, and depends on which `X` is taken: any `X R(t)`, `R`
+unitary, is as good. Taking the one for which it vanishes, coordinates that
+do not turn, leaves only the first.
+
+**The transport between a step's two ends.** At each end take the
+coordinates of its own `S`, with `S = Σ_k λ_k u_k u_k†`,
+
+```
+S^{1/2} = Σ' √λ_k u_k u_k†,        X = Σ' u_k u_k† / √λ_k,        λ_k > cut in both sums
+```
+
+which do turn between the ends. Let `T` carry `b` from the start's to the
+end's: the end's coordinates that did not turn are `X_1 T`. About the step's
+midpoint, with `S̄ = ½ (S_0 + S_1)` and any smooth `X`,
+
+```
+X_1† S̄ X_0 = 1 + (Δt/2)( Ẋ†SX − X†SẊ ) + O(Δt²) Hermitian + O(Δt³)
+```
+
+so its anti-Hermitian part is the turning over the step, and `X_1 T` does not
+turn, to the step's order, when `T† X_1† S̄ X_0` is Hermitian and positive.
+That is the polar decomposition: `T` is the unitary factor of
+
+```
+M = X_1 S̄ X_0 = ½ ( X_1 S_0^{1/2} + S_1^{1/2} X_0 ),        T = M (M†M)^{-1/2}
+```
+
+The second form divides by `√λ` where the first divides by `λ`, and is the
+one computed. With every direction kept it is never singular:
+with `Q = S_1^{-1/2} S_0^{1/2} = W Σ V†`, `M = ½ (Q + Q^{-†}) = W ½(Σ + Σ⁻¹) V†`,
+so its singular values are 1 or more and `T = W V†` is `Q`'s own factor.
+Choosing other eigenvectors for `X_0` or `X_1` (a degenerate pair, a phase)
+changes `T` with them and leaves the step as it is.
+
+**The step.** With `K = H − (i/2)(Ṡ − Ṡ†)`,
+
+```
+b_0 = S_0^{1/2} c_n
+G_0 = X_0 K_0 X_0,        G_1 = T† X_1 K_1 X_1 T
+b = exp( −i Δt ½ (G_0 + G_1) ) b_0
+c_{n+1} = X_1 T b
+```
+
+or, over `n` substeps, the exponentials of `G` interpolated from `G_0` to
+`G_1`. Every factor is unitary, so `c†Sc` is kept to rounding. The step is
+the midpoint exponential of a smooth Hermitian generator, second order, its
+error Magnus's `(Δt²/12)[G_0, G_1]` (as `1/n²` in the substeps) and the
+curvature of `G` (not reduced by substeps).
+
+**Directions under the cut.** `S`'s small eigenvalues belong to
+combinations of TBFs that are nearly the zero function. One at or under
+`cut` is in neither sum above, so `b` never has a part on it. `T` is then a
+partial isometry, of the rank of the ends' common directions (singular values
+of `M` over ½; one dropped at a single end has 0):
+
+- a direction that goes under the cut in the step is not in `T†T`; the norm
+  `‖(1 − T†T) b_0‖²` is lost and recorded, and both generators are
+  restricted to `T†T`, so what is left moves unitarily;
+- a direction that comes back over the cut enters with no amplitude, and
+  couples from the next step on;
+- one under the cut throughout costs nothing: the span kept moves, and `b`
+  with it;
+- a basis that starts the step with part of `c` under the cut (a first
+  basis, a TBF just added) loses `Σ λ_k |u_k†c|²` over those directions, at
+  most `cut · ‖c‖²`.
+
+`Step::projected` gives the count of directions not carried and the norm
+lost; a run lists the steps that left any out as `Outcome::projected`. The
+norm is not divided out: `c†Sc` at the readout is the initial norm less the
+sum of what is recorded.
+
+**The cut.** `X K X` carries the rounding of `H` magnified by `1/cut`, and
+`c = X b` that of the norm: at 1e-8, 1e-8 relative on the direction at the
+cut (README.md, the norm of a 25-TBF swarm by cut). Duplicates to rounding have eigenvalues of `ε` times the count of TBFs,
+1e-15 or so, and any cut between drops them.
+
+`S^{±1/2}` and `(M†M)^{-1/2}` are functions of Hermitian matrices, taken from
+the real symmetric embedding `[[Re, −Im], [Im, Re]]`, whose functions are the
+embeddings of the functions, so its doubled eigenvalues need no sorting into
+complex eigenvectors.
 
 ## Literature
 

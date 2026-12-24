@@ -129,6 +129,7 @@ fn main() {
             substeps: 1,
             refine: None,
             selection: None,
+            propagator: Default::default(),
         };
         let basis = Basis::new(
             vec![parent.clone()],

@@ -26,7 +26,7 @@ use rand_chacha::ChaCha8Rng;
 use rayon::ThreadPool;
 use rayon::prelude::*;
 
-use crate::basis::{self, Basis, Coupling, Elements, End, Named, Scope};
+use crate::basis::{self, Basis, Coupling, Elements, End, Named, Projection, Propagator, Scope};
 use crate::checkpoint::{self, Field, Reader, Writer};
 use crate::electronic::{
     self, Eigenvectors, Electronic, Overlaps, Persist, Point, Signs, Surrogate, Want,
@@ -66,6 +66,9 @@ pub struct Settings {
     /// How the basis is selected at a point where no coupling region is
     /// open ([`selection`], #5424); `None`, never.
     pub selection: Option<Selection>,
+    /// How a step advances the amplitudes ([`Basis::with_propagator`];
+    /// [`alone`] builds the basis with it).
+    pub propagator: Propagator,
 }
 
 /// Why a run stopped.
@@ -124,7 +127,9 @@ pub struct Outcome<C> {
     /// The integrator's leading-order bound on that drift, summed over the
     /// steps ([`basis::Step::drift_bound`], `note.md` §8): #4960's bar. With
     /// one TBF per state `S = 1`, the step is unitary and the drift is
-    /// rounding alone, which #4960 holds to 1e-12.
+    /// rounding alone, which #4960 holds to 1e-12. Under
+    /// [`Propagator::Orthonormal`] every step is unitary, and the bound is
+    /// the norm `projected` out.
     pub norm_bound: f64,
     /// The substeps refused under [`Settings::refine`], by trigger, in the
     /// steps and the back-propagations of the run as it stands (a rebuild
@@ -132,6 +137,9 @@ pub struct Outcome<C> {
     pub rejections: Rejections,
     /// Every selection that drew ([`Settings::selection`]), in order.
     pub selections: Vec<Selected>,
+    /// Under [`Propagator::Orthonormal`], what each step that left out a
+    /// direction under the cut left out, by the time of its end.
+    pub projected: Vec<(f64, Projection)>,
 }
 
 /// The norm's drift and its bound so far, the last step's `M_n`, the
@@ -143,6 +151,9 @@ struct Track {
     previous: Option<basis::Matrix>,
     overlapped: usize,
     rejections: Rejections,
+    /// The projections of the interval being taken, moved to
+    /// [`State::projected`] once it is accepted: empty at every point.
+    projected: Vec<(f64, Projection)>,
 }
 
 impl<C: Clone> Outcome<C> {
@@ -580,7 +591,7 @@ fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
 ///
 /// # Panics
 ///
-/// If `settings`' mode, elements or substeps are not `basis`'s.
+/// If `settings`' mode, elements, substeps or propagator are not `basis`'s.
 pub fn run<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
     basis: Basis<C>,
@@ -636,6 +647,8 @@ struct State<C> {
     /// region is open, so neither is in the snapshots.
     rng: Option<ChaCha8Rng>,
     selections: Vec<Selected>,
+    /// [`Outcome::projected`] up to `at`.
+    projected: Vec<(f64, Projection)>,
 }
 
 impl<C: Clone> State<C> {
@@ -660,6 +673,11 @@ impl<C: Clone> State<C> {
             basis.substeps(),
             settings.substeps,
             "the settings' substeps are the basis's"
+        );
+        assert_eq!(
+            basis.propagator(),
+            settings.propagator,
+            "the settings' propagator is the basis's"
         );
         let at = Tick::grid(0);
         let mut history: History = vec![vec![Watch::default(); states]; basis.tbfs().len()];
@@ -694,6 +712,7 @@ impl<C: Clone> State<C> {
             output,
             rng: settings.selection.as_ref().map(Selection::generator),
             selections: vec![],
+            projected: vec![],
         }
     }
 
@@ -719,6 +738,7 @@ impl<C: Clone> State<C> {
         let t = at.time(self.settings.dt);
         self.spawns.retain(|sp| sp.joined <= t);
         self.refusals.retain(|(r, _)| *r <= t);
+        self.projected.retain(|(p, _)| *p <= t);
     }
 }
 
@@ -789,9 +809,18 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     return Ok(Some(Trigger::Energy));
                 }
             }
-            let (local, m0) = step.drift_bound(track.previous.as_ref(), c2, h);
-            track.bound += local;
-            track.previous = Some(m0);
+            match settings.propagator {
+                Propagator::Midpoint => {
+                    let (local, m0) = step.drift_bound(track.previous.as_ref(), c2, h);
+                    track.bound += local;
+                    track.previous = Some(m0);
+                }
+                Propagator::Orthonormal { .. } => track.bound += step.projected.norm,
+            }
+            if step.projected.directions > 0 {
+                let end = Tick::after(n, level, sub).time(dt);
+                track.projected.push((end, step.projected));
+            }
             track.drift = track.drift.max((basis.norm() - n0).abs());
             if settings.selection.is_some() {
                 at_end = Some(step.end);
@@ -849,6 +878,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 (Tick::after(n, level, sub), h)
             }
         };
+        s.projected.append(&mut s.track.projected);
         s.level = watched.filter(|_| !next.on_grid());
         record(&mut s.history, &s.basis, next, &settings, h);
         // An interval taken whole that ends in a region: retaken from its
@@ -1110,6 +1140,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
         norm_bound: s.track.bound,
         rejections: s.track.rejections,
         selections: s.selections.clone(),
+        projected: s.projected.clone(),
     })))
 }
 
@@ -1501,6 +1532,7 @@ fn save<E: Persist>(dir: &Path, memo: &Memo<'_, E>, s: &State<E::Carried>) -> Re
     }
     w.field("rng", &s.rng);
     w.field("selections", &s.selections);
+    w.field("projected", &s.projected);
     checkpoint::save(dir, &w.finish()).map_err(Error::Checkpoint)
 }
 
@@ -1555,6 +1587,7 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
         }
         let rng = r.field("rng")?;
         let selections = r.field("selections")?;
+        let projected = r.field("projected")?;
         r.end()?;
         Ok(Loaded {
             state: State {
@@ -1574,6 +1607,7 @@ fn load<E: Persist>(electronic: &E, path: &Path) -> Result<Loaded<E::Carried>, c
                 output: None,
                 rng,
                 selections,
+                projected,
             },
             kept: (ids, kept, refused, children, levels, next),
             backend,
@@ -1593,6 +1627,7 @@ impl<C> Field<C> for Settings {
         w.field("substeps", &self.substeps);
         w.field("refine", &self.refine);
         w.field("selection", &self.selection);
+        w.field("propagator", &self.propagator);
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         Ok(Settings {
@@ -1604,6 +1639,7 @@ impl<C> Field<C> for Settings {
             substeps: r.field("substeps")?,
             refine: r.field("refine")?,
             selection: r.field("selection")?,
+            propagator: r.field("propagator")?,
         })
     }
 }
@@ -1636,6 +1672,7 @@ impl<C> Field<C> for Track {
             previous: r.field("previous")?,
             overlapped: r.field("overlapped")?,
             rejections: r.field("rejections")?,
+            projected: vec![],
         })
     }
 }
@@ -1866,11 +1903,11 @@ impl<E: Persist> Persist for Counted<E> {
 /// One TBF at `gaussian` on `state` with `c = 1`, as a basis in
 /// `settings.mode` over `states` states: in mode `Vector` storing the pairs
 /// [`couplings`] gives; its pair elements by `settings.elements`, its
-/// amplitude step by `settings.substeps`. `masses[k]` is the mass of coordinate k.
+/// amplitude step by `settings.substeps` and `settings.propagator`. `masses[k]` is the mass of coordinate k.
 ///
 /// # Panics
 ///
-/// As [`Tbf::new`], or if `settings.substeps` is 0.
+/// As [`Tbf::new`], [`Basis::with_substeps`] and [`Basis::with_propagator`].
 pub fn alone<C: Clone, E: Electronic<Carried = C>>(
     electronic: &mut E,
     gaussian: Gaussian,
@@ -1884,7 +1921,8 @@ pub fn alone<C: Clone, E: Electronic<Carried = C>>(
     let one = vec![Complex64::new(1.0, 0.0)];
     Ok(Basis::new(vec![tbf], one, settings.mode)
         .with_elements(settings.elements)
-        .with_substeps(settings.substeps))
+        .with_substeps(settings.substeps)
+        .with_propagator(settings.propagator))
 }
 
 /// The runs of an ensemble and their mean.
@@ -2016,6 +2054,7 @@ mod tests {
                 substeps: 1,
                 refine: None,
                 selection: None,
+                propagator: Default::default(),
             };
             let e = ensemble(&cut, &packet, 4, 4961, &settings, &pool(2)).unwrap();
             for o in &e.outcomes {
@@ -2071,6 +2110,7 @@ mod tests {
                 substeps: 1,
                 refine: None,
                 selection: None,
+                propagator: Default::default(),
             };
             let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(7));
             let g = Gaussian::new(
@@ -2123,6 +2163,7 @@ mod tests {
                 substeps: 1,
                 refine: None,
                 selection: None,
+                propagator: Default::default(),
             };
             let e = ensemble(
                 &crate::model::Cone::STANDARD,
@@ -2184,6 +2225,7 @@ mod tests {
                 substeps,
                 refine: None,
                 selection: None,
+                propagator: Default::default(),
             };
             let mut s = Surrogate::new(model, Signs::Seeded(4963));
             let b = alone(&mut s, g.clone(), 1, &masses, 2, &settings).unwrap();
@@ -2220,6 +2262,131 @@ mod tests {
         for w in errors.windows(2) {
             let ratio = w[0] / w[1];
             assert!((3.0..=5.0).contains(&ratio), "{errors:?}: ratio {ratio}");
+        }
+    }
+
+    /// The cone at an offset of one width, dt = 2 to t = 600, spawning on
+    /// (seed 4962, as [`substeps_converge_at_second_order`]): the outcome in
+    /// `mode` with `propagator` at `substeps`, `copies` of the initial TBF
+    /// sharing its amplitude, each a few ulp from the last.
+    fn at_one_width(
+        mode: Coupling,
+        substeps: usize,
+        propagator: Propagator,
+        copies: usize,
+    ) -> Outcome<Eigenvectors> {
+        let cone = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let model = crate::model::Cone::STANDARD;
+        let masses = vec![model.mass(); 2];
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(4962), &cone);
+        let settings = Settings {
+            mode,
+            spawning: Spawning::new(Direction::Coupling),
+            dt: 2.0,
+            time: 600.0,
+            elements: Elements::Centroid,
+            substeps,
+            refine: None,
+            selection: None,
+            propagator,
+        };
+        let mut s = Surrogate::new(model, Signs::Seeded(4963));
+        let first = alone(&mut s, g, 1, &masses, 2, &settings).unwrap().tbfs()[0].clone();
+        let tbfs = (0..copies)
+            .map(|k| {
+                let mut t = first.clone();
+                t.gaussian.centre[0] *= 1.0 + 4.0 * k as f64 * f64::EPSILON;
+                t
+            })
+            .collect();
+        let c = vec![Complex64::new(1.0 / copies as f64, 0.0); copies];
+        let b = Basis::new(tbfs, c, mode)
+            .with_substeps(substeps)
+            .with_propagator(propagator);
+        run(&mut s, b, 2, &settings).unwrap()
+    }
+
+    /// #6210: with no direction under the cut, [`Propagator::Orthonormal`]
+    /// keeps the norm on the cone at one width within the issue's 1e-12, in
+    /// both modes at 1 to 16 substeps, where the default's drift is above
+    /// 1e-6, and makes the default's spawns. It is second order in the
+    /// substep: the amplitudes' error against 1024 substeps falls by 3 to 5
+    /// a halving. A debug build takes 64 for the reference, for its time:
+    /// an error is then `1/n² − 1/64²` of the same term, whose last ratio is 4.2.
+    #[test]
+    fn the_orthonormal_step_keeps_the_norm_on_the_cone() {
+        let propagator = Propagator::Orthonormal { cut: 1e-8 };
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            let default = at_one_width(mode, 1, Propagator::Midpoint, 1);
+            println!(
+                "{mode:?}: {} spawns, smallest eigenvalue {:e}, default's drift {:e}",
+                default.spawns.len(),
+                default.basis.record().smallest_eigenvalue,
+                default.norm_drift
+            );
+            assert!(default.norm_drift > 1e-6);
+            let runs = [1, 2, 4, 8, 16].map(|n| at_one_width(mode, n, propagator, 1));
+            for o in &runs {
+                assert_eq!(o.spawns, default.spawns);
+                assert_eq!(o.projected, vec![]);
+                assert_eq!(o.norm_bound, 0.0);
+                println!("{} substeps: drift {:e}", o.basis.substeps(), o.norm_drift);
+                assert!(o.norm_drift <= 1e-12, "{:e}", o.norm_drift);
+            }
+            let finest = if cfg!(debug_assertions) { 64 } else { 1024 };
+            let reference = at_one_width(mode, finest, propagator, 1);
+            let errors = runs.map(|o| {
+                (o.basis.amplitudes().iter())
+                    .zip(reference.basis.amplitudes())
+                    .map(|(a, b)| (a - b).norm())
+                    .fold(0.0, f64::max)
+            });
+            println!("amplitude errors against {finest} substeps {errors:?}");
+            for w in errors.windows(2) {
+                let ratio = w[0] / w[1];
+                assert!((3.0..=5.0).contains(&ratio), "{errors:?}: ratio {ratio}");
+            }
+        }
+    }
+
+    /// #6210: the same run from the initial TBF twice, the second a few ulp
+    /// away, and half the amplitude on each. The default refuses it; under
+    /// [`Propagator::Orthonormal`] it runs, spawning as the run without the
+    /// duplicate does (the duplicate's own children, found over the first's,
+    /// are refused), leaves one direction out of every step and gives the
+    /// same amplitudes, the pair's summed, populations and norm within the
+    /// issue's 1e-10.
+    #[test]
+    fn a_duplicated_tbf_changes_nothing() {
+        let propagator = Propagator::Orthonormal { cut: 1e-8 };
+        for mode in [Coupling::Vector, Coupling::Overlap] {
+            let one = at_one_width(mode, 1, propagator, 1);
+            let two = at_one_width(mode, 1, propagator, 2);
+            assert_eq!(two.spawns.len(), one.spawns.len());
+            assert_eq!(two.projected.len(), 300);
+            assert!(two.projected.iter().all(|(_, p)| p.directions == 1));
+            let lost: f64 = two.projected.iter().map(|(_, p)| p.norm).sum();
+            let apart = (one.basis.populations(2).iter())
+                .zip(two.basis.populations(2))
+                .map(|(a, b)| (a - b).abs())
+                .fold((one.basis.norm() - two.basis.norm()).abs(), f64::max);
+            let (a, b) = (one.basis.amplitudes(), two.basis.amplitudes());
+            let mut folded = b[1..].to_vec();
+            folded[0] += b[0];
+            assert_eq!(folded.len(), a.len());
+            let apart = (a.iter().zip(&folded))
+                .map(|(a, b)| (a - b).norm())
+                .fold(apart, f64::max);
+            println!(
+                "{mode:?}: {} spawns, apart {apart:e}, lost {lost:e}",
+                two.spawns.len()
+            );
+            assert!(apart <= 1e-10 && lost <= 1e-10, "{apart:e}, lost {lost:e}");
         }
     }
 
@@ -2397,6 +2564,7 @@ mod tests {
                 substeps: 1,
                 refine,
                 selection: None,
+                propagator: Default::default(),
             };
             let steps = (settings.time / settings.dt).round() as usize;
             let per = 1 << refine.map_or(0, |r| r.least);
@@ -2483,6 +2651,7 @@ mod tests {
                 substeps: 1,
                 refine: None,
                 selection: None,
+                propagator: Default::default(),
             };
             sampled(&Cut::WIDE, &cut, 4961, &settings, true)
         };
@@ -2532,6 +2701,7 @@ mod tests {
             substeps: 1,
             refine: None,
             selection: None,
+            propagator: Default::default(),
         };
         let go = |settings: &Settings, screen: f64| {
             let mut s = Counted::new(Surrogate::new(model, Signs::Seeded(4963)));
@@ -2629,6 +2799,7 @@ mod tests {
         assert_eq!(a.spawns, b.spawns);
         assert_eq!(a.refusals, b.refusals);
         assert_eq!(a.overlapped, b.overlapped);
+        assert_eq!(a.projected, b.projected);
         assert_eq!(a.norm_drift.to_bits(), b.norm_drift.to_bits());
         assert_eq!(a.norm_bound.to_bits(), b.norm_bound.to_bits());
         assert_eq!(a.basis.amplitudes(), b.basis.amplitudes());
@@ -2656,7 +2827,9 @@ mod tests {
     /// The same holds refined (#5420, every interval as two substeps), and
     /// (#5429) with a coupling region's intervals at a quarter step, the
     /// region open at the stop and its first child joining between the
-    /// grid's points.
+    /// grid's points. That last case is run again (#6210) under
+    /// [`Propagator::Orthonormal`] at a cut wide enough to leave directions
+    /// out, one record a step in time's order through every rebuild.
     #[test]
     fn a_resumed_run_is_the_uninterrupted_one() {
         let cone = Packet {
@@ -2677,16 +2850,19 @@ mod tests {
             coupling: 2,
             ..Refine::default()
         };
+        let default = Propagator::Midpoint;
+        let wide = Propagator::Orthonormal { cut: 0.3 };
         let cases = [
-            (Elements::Centroid, 1, None),
-            (Elements::Centroid, 4, None),
-            (Elements::Centroid, 1, Some(halved)),
-            (Elements::Centroid, 1, Some(coupled)),
-            (Elements::Centres, 1, None),
+            (Elements::Centroid, 1, None, default),
+            (Elements::Centroid, 4, None, default),
+            (Elements::Centroid, 1, Some(halved), default),
+            (Elements::Centroid, 1, Some(coupled), default),
+            (Elements::Centres, 1, None, default),
+            (Elements::Centroid, 1, Some(coupled), wide),
         ]
         .into_iter()
-        .flat_map(|(e, n, r)| [Coupling::Vector, Coupling::Overlap].map(|m| (e, m, n, r)));
-        for (elements, mode, substeps, refine) in cases {
+        .flat_map(|(e, n, r, p)| [Coupling::Vector, Coupling::Overlap].map(|m| (e, m, n, r, p)));
+        for (elements, mode, substeps, refine, propagator) in cases {
             let settings = Settings {
                 mode,
                 spawning: Spawning::new(Direction::Coupling),
@@ -2696,13 +2872,14 @@ mod tests {
                 substeps,
                 refine,
                 selection: None,
+                propagator,
             };
             let fresh = || Surrogate::new(model, Signs::Seeded(4963));
             let begin =
                 |s: &mut Surrogate<_>| alone(s, g.clone(), 1, &masses, 2, &settings).unwrap();
             let dir = |name: &str| {
                 root.join(format!(
-                    "{elements:?}-{mode:?}-{substeps}-{:?}-{name}",
+                    "{elements:?}-{mode:?}-{substeps}-{:?}-{propagator:?}-{name}",
                     refine.map(|r| (r.least, r.coupling))
                 ))
             };
@@ -2722,6 +2899,8 @@ mod tests {
                 panic!("no stop");
             };
             same(&whole, &plain);
+            assert_eq!(whole.projected.is_empty(), propagator == default);
+            assert!(whole.projected.is_sorted_by(|a, b| a.0 < b.0));
 
             // One step before a first child's maximum, two or more steps
             // after the start of its region.
@@ -2849,6 +3028,7 @@ mod tests {
                         ..Refine::default()
                     }),
                     selection: None,
+                    propagator: Default::default(),
                 };
                 let fine = Settings {
                     dt: coarse.dt / f64::from(1 << k),
@@ -2972,6 +3152,7 @@ mod tests {
                 ..Refine::default()
             }),
             selection: None,
+            propagator: Default::default(),
         };
         let go = |bound: f64, keep: bool| {
             let mut s = Leash {
@@ -3048,6 +3229,7 @@ mod tests {
             substeps: 1,
             refine: Some(refine),
             selection: None,
+            propagator: Default::default(),
         };
         let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
         let mut s = Surrogate::new(cut, Signs::Seeded(5423));
@@ -3130,6 +3312,7 @@ mod tests {
             substeps: 1,
             refine: None,
             selection: None,
+            propagator: Default::default(),
         };
         let cone = crate::model::Cone::STANDARD;
         // As `ensemble`'s sample 18.
@@ -3196,6 +3379,7 @@ mod tests {
                     ..Refine::default()
                 }),
                 selection: None,
+                propagator: Default::default(),
             };
             let fine = Settings {
                 dt: coarse.dt / f64::from(1 << K),
@@ -3288,6 +3472,7 @@ mod tests {
                     ..Refine::default()
                 }),
                 selection: None,
+                propagator: Default::default(),
             };
             let runs = |keep| {
                 [
@@ -3361,6 +3546,7 @@ mod tests {
                     substeps: 1,
                     refine,
                     selection: None,
+                    propagator: Default::default(),
                 };
                 let e = ensemble(&Cut::NARROW, &packet, 50, 4961, &settings, &pool).unwrap();
                 let rejections = e.outcomes.iter().fold(Rejections::default(), |mut a, o| {

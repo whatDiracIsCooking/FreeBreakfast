@@ -82,6 +82,7 @@ pub fn settings(dt: f64, time: f64, mode: Coupling, direction: Direction) -> Set
         substeps: 1,
         refine: None,
         selection: None,
+        propagator: Default::default(),
     }
 }
 

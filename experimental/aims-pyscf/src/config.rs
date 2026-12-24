@@ -378,6 +378,7 @@ impl Config {
             substeps: d.substeps,
             refine: d.refine.map(Refine::from),
             selection: self.selection(self.sampling.index),
+            propagator: Default::default(),
         }
     }
 
