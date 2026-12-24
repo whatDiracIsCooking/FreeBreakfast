@@ -3344,3 +3344,61 @@ mod where_a_child_is_tested_flips_and_pruning {
         assert!(spawned > 360, "{spawned}");
     }
 }
+
+/// #6844: Boys diabats (`fb_aims::boys`) from [`Pyscf::dipoles`], beside the
+/// seam.
+mod boys_diabats {
+    use fb_aims::boys::{Diabats, maximize};
+
+    use super::*;
+
+    fn rows(m: &Matrix) -> Vec<Vec<f64>> {
+        m.data.chunks(m.cols).map(<[f64]>::to_vec).collect()
+    }
+
+    fn diabats(pyscf: &Pyscf, problem: &Problem, point: &Converged) -> Diabats {
+        let stack = pyscf.dipoles(problem, point).unwrap();
+        maximize(&stack.iter().map(rows).collect::<Vec<_>>()).unwrap()
+    }
+
+    /// The diabats belong to the molecule, not to its place or its states'
+    /// signs: turned in space, moved and solved again cold, one CI vector then
+    /// negated, it has the same functional and, up to the diabats' order and
+    /// signs, the same `U`, both within 1e-8 (its cold energies agree to
+    /// about 1e-12 hartree, "Checked", over a gap of 6e-3).
+    #[test]
+    fn the_diabats_turn_with_the_molecule() {
+        let Some(pyscf) = backend("the_diabats_turn_with_the_molecule") else {
+            return;
+        };
+        let problem = ethylene::problem();
+        let solved = |x: &[f64]| {
+            let made = pyscf.evaluate(&problem, &settings(), x, &Want::default(), None);
+            made.unwrap().converged
+        };
+        let x = ethylene::pyramidalised(92.0, 118.0);
+        let here = diabats(&pyscf, &problem, &solved(&x));
+
+        let (a, b) = (0.7_f64.sin_cos(), (-1.1_f64).sin_cos());
+        let turned: Vec<f64> = x
+            .chunks(3)
+            .flat_map(|r| {
+                let (x, y) = (a.1 * r[0] - a.0 * r[1], a.0 * r[0] + a.1 * r[1]);
+                let (y, z) = (b.1 * y - b.0 * r[2], b.0 * y + b.1 * r[2]);
+                [x + 3.0, y - 2.0, z + 1.0]
+            })
+            .collect();
+        let mut there = solved(&turned);
+        there.ci[0].data.iter_mut().for_each(|c| *c = -*c);
+        let fresh = diabats(&pyscf, &problem, &there);
+        let functional = |d: &Diabats| *d.functional.last().unwrap();
+        let (f, g) = (functional(&here), functional(&fresh));
+        // Two states: the smaller element of `|U|` is all but signs and order.
+        let small = |d: &Diabats| d.u[0][0].abs().min(d.u[0][1].abs());
+        let (u, v) = (small(&here), small(&fresh));
+        eprintln!("functional {f} and {g}, U {u} and {v}");
+        assert!((f - g).abs() < 1e-8 * f, "{f} against {g}");
+        assert!((u - v).abs() < 1e-8, "{u} against {v}");
+        assert!(u > 0.01, "the diabats are the adiabats: {u}");
+    }
+}
