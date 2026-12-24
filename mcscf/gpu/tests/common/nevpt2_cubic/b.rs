@@ -36,6 +36,17 @@
 //!   along the same line. G′_Z and H′_Z are the five-point stencil at max
 //!   |ε K(Z)| = 0.1, exact for F and H, of degree four in C, to rounding
 //!   (the symmetry gate's F′ stencil, `nevpt2::lagrangian`).
+//!
+//! **The global form** ([`evaluate_global_nr`]): along x^d's κ_nr alone
+//! (its inactive blocks dropped), the multipliers' terms as the CASSCF
+//! cubic takes them, z·∇_λ E at e^K (`docs/casscf_cubic.md`, "A state
+//! average's root"), not in the moved point's own frame. Since
+//! e^{K + t Z} = e^K e^{t J(K) Z}, J(K) Z = Σ_k (−1)^k ad_K^k Z / (k + 1)!,
+//! Z·g_orb is ½ ⟨J(K) K(Z), G⟩ over every block, and z·g_ci the same of
+//! the root's generator: 2 (H c′)·(J′(Ω) Z_c) c′, Ω = u c₀ᵀ − c₀ uᵀ the
+//! root's rotation and Z_c = z c₀ᵀ − c₀ zᵀ, J′(Ω) Z_c = Σ_k ad_Ω^k Z_c /
+//! (k + 1)! (the series conjugated by e^Ω). At K = 0 both are the own
+//! frame's.
 
 #![allow(
     clippy::disallowed_macros,
@@ -211,6 +222,9 @@ pub struct Evaluated {
 /// One evaluation at the plan's geometry: a point's contraction, its walk's
 /// floor, C′ (`n_ao × n_mo`), c′ and the multipliers held.
 struct Eval {
+    /// The global form's K, u and c₀ ([`evaluate_global_nr`]); none for
+    /// the own frame.
+    global: Option<Global>,
     contraction: Contraction,
     floor: f64,
     c: Vec<f64>,
@@ -218,6 +232,14 @@ struct Eval {
     zc: Vec<f64>,
     z_o: Vec<f64>,
     z_c: Vec<f64>,
+}
+
+/// The global form's generators at an evaluation: K (`n_mo²`,
+/// column-major), the root's rotation u and the point's root c₀.
+struct Global {
+    k: Vec<f64>,
+    u: Vec<f64>,
+    c0: Vec<f64>,
 }
 
 /// The plan's extra: the evaluations, and the local moves `(v, t)` L is
@@ -239,13 +261,60 @@ pub fn evaluate(
     floor: f64,
     values: &[(Vec<f64>, f64)],
 ) -> Vec<Evaluated> {
+    evaluate_on(points, (s, d), floor, values, false)
+}
+
+/// [`evaluate`] along x^d's κ_nr alone and its root part, the
+/// multipliers' terms in the global form (the module's).
+///
+/// # Panics
+/// If a plan fails.
+pub fn evaluate_global_nr(points: &[&Point], (s, d): (f64, &[f64]), floor: f64) -> Vec<Evaluated> {
+    evaluate_on(points, (s, d), floor, &[], true)
+}
+
+/// x^d's κ less its inactive blocks at `p`: κ_nr alone.
+fn nonredundant(p: &Point, kappa: &mut [f64]) {
+    let w = &p.water;
+    let m = w.n_mo;
+    let pairs = Pairs::new(m, w.n_core, w.n_act).expect("the point's pairs");
+    for q in 0..m {
+        for pp in 0..m {
+            if pp == q || pairs.position(pp.max(q), pp.min(q)).is_none() {
+                kappa[pp + m * q] = 0.0;
+            }
+        }
+    }
+}
+
+/// [`evaluate`]'s and [`evaluate_global_nr`]'s body, the latter's with
+/// `global`.
+fn evaluate_on(
+    points: &[&Point],
+    (s, d): (f64, &[f64]),
+    floor: f64,
+    values: &[(Vec<f64>, f64)],
+    global: bool,
+) -> Vec<Evaluated> {
     let r: Vec<f64> = d.iter().map(|x| s * x).collect();
     let scale = |v: &[f64]| v.iter().map(|x| s * x).collect::<Vec<f64>>();
     let evals: Vec<Eval> = (points.iter())
         .map(|p| {
-            let x = p.along(d);
-            let at = p.inputs_at(&r, (&scale(&x.kappa), &scale(&x.c_dot)));
+            let mut x = p.along(d);
+            if global {
+                nonredundant(p, &mut x.kappa);
+            }
+            let (kappa, c_dot) = (scale(&x.kappa), scale(&x.c_dot));
+            let at = p.inputs_at(&r, (&kappa, &c_dot));
+            let along = dot(&p.root, &c_dot);
             Eval {
+                global: global.then(|| Global {
+                    u: (c_dot.iter().zip(&p.root))
+                        .map(|(d, c)| d - along * c)
+                        .collect(),
+                    k: kappa,
+                    c0: p.root.clone(),
+                }),
                 contraction: p.contraction,
                 floor: match p.contraction {
                     Contraction::Sc => 0.0,
@@ -359,6 +428,43 @@ pub(super) fn product(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+/// Σ_k sign^k ad_a^k x / (k + 1)!, `n × n` column-major, ad_a x = a x −
+/// x a, to the last term that moves it.
+fn series(a: &[f64], x: &[f64], n: usize, sign: f64) -> Vec<f64> {
+    let (mut term, mut out) = (x.to_vec(), x.to_vec());
+    for k in 1..40 {
+        let (left, right) = (product(a, &term, n), product(&term, a, n));
+        let scale = sign / f64::from(k + 1);
+        term = (left.iter().zip(&right))
+            .map(|(l, r)| scale * (l - r))
+            .collect();
+        let largest = term.iter().fold(0.0_f64, |l, t| l.max(t.abs()));
+        out.iter_mut().zip(&term).for_each(|(o, t)| *o += t);
+        if largest <= f64::EPSILON * f64::EPSILON {
+            break;
+        }
+    }
+    out
+}
+
+/// The generator `v cᵀ − c vᵀ`, `n × n` column-major.
+fn outer(v: &[f64], c: &[f64]) -> Vec<f64> {
+    let n = c.len();
+    (0..n * n)
+        .map(|at| {
+            let (i, j) = (at % n, at / n);
+            v[i] * c[j] - c[i] * v[j]
+        })
+        .collect()
+}
+
+/// `a x`, a `n × n` column-major.
+fn apply(a: &[f64], x: &[f64], n: usize) -> Vec<f64> {
+    (0..n)
+        .map(|i| (0..n).map(|j| a[i + n * j] * x[j]).sum())
+        .collect()
 }
 
 impl Bufs {
@@ -698,14 +804,30 @@ impl Bufs {
         let ci: f64 = (0..dim)
             .map(|i| 2.0 * (h_c[i] - energy * c[i]) * z[i])
             .sum();
-        let terms = [
-            centre.energy + e_corr + dot(&centre.g, &e.z_o) + ci + phi,
-            centre.energy,
-            e_corr,
-            dot(&centre.g, &e.z_o),
-            ci,
-            phi,
-        ];
+        let terms = match &e.global {
+            None => [
+                centre.energy + e_corr + dot(&centre.g, &e.z_o) + ci + phi,
+                centre.energy,
+                e_corr,
+                dot(&centre.g, &e.z_o),
+                ci,
+                phi,
+            ],
+            Some(global) => {
+                let orbital = 0.5 * dot(&series(&global.k, &k, m, -1.0), &g0);
+                let (omega, zc) = (outer(&global.u, &global.c0), outer(z, &global.c0));
+                let turned = series(&omega, &zc, dim, 1.0);
+                let ci = 2.0 * dot(&h_c, &apply(&turned, c, dim));
+                [
+                    centre.energy + e_corr + orbital + ci + phi,
+                    centre.energy,
+                    e_corr,
+                    orbital,
+                    ci,
+                    phi,
+                ]
+            }
+        };
         Ok(Evaluated {
             gradient,
             parts,
