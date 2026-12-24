@@ -176,7 +176,7 @@ names ([`nevpt2.md`](nevpt2.md), "SC and PC"). **The ± coordinates** of
 the paired classes (`classes`' "The ± coordinates" has the orders and
 T): each like pair p ≤ q, p < q for −, has the blocks (Ω_t ± Ω_t′)/√2 of
 metric S_± = S_d ± S_x (`caspt2.tex`, "The classes") and basis
-U_±ᵀ S_± U_± = 1, cut where PC cuts S; Sijrs's pairs run (i ≤ j) outer,
+U_±ᵀ S_± U_± = 1, cut where PC cuts S (at ε ≠ 0 OpenMolcas's, "IPEA"); Sijrs's pairs run (i ≤ j) outer,
 (r ≤ s) inner, + then −. T maps them to PC's per-tuple coordinates, so a
 per-tuple σ wraps as σ_± = Tᵀ σ T.
 **A class's Fock block** (`caspt2.tex`, "The Fock block of a class") is
@@ -192,7 +192,8 @@ own RDM expression with each ⟨X⟩ replaced by ⟨X F⟩ and each constant by
 E0^act: dm1 → dm2f, dm2 → dm3f, dm3 → dm4f. Sijrs's A is 0.
 
 **Each class block is solved once**, PC's solve with K replaced by A,
-cut at max(1e-13, 100 ε √d) of S's largest eigenvalue, U A's eigenbasis
+cut at max(1e-13, 100 ε √d) of S's largest eigenvalue (at an IPEA
+ε ≠ 0 OpenMolcas's cut, "IPEA"), U A's eigenbasis
 there, H0 − E0 there λ_k + Δ_t. A class whose S is exactly 0, one with
 no functions at its particle count (Srs over one active electron), is
 empty and contributes 0, where NEVPT2 refuses it. **The
@@ -352,10 +353,21 @@ OpenMolcas's convention (`mkbe.F90`, `mkbg.F90`; `caspt2.tex`, "IPEA"). The acti
 taken as given: nothing rotates them, to natural orbitals or to a
 diagonal f_tu as OpenMolcas does first, so **an IPEA run is not
 invariant to an active rotation**, and its references hold the orbitals
-fixed. Sijrs has no active label. In OpenMolcas's quasi-canonical active
-basis it meets OpenMolcas's where every γ_tt is near 2 or 0, and misses
-it at a singly occupied active orbital by up to 2.3e-3 hartree, Sir's
-share the most (#6637).
+fixed. Sijrs has no active label.
+
+**At ε ≠ 0 the cut is OpenMolcas's** (`sbdiag_ser.F90`), not PC's: each
+± block of Sijr, Srsi, Srs and Sij over its distinct functions, and S of
+Si, Sr and Sir, scaled to D^−½ S D^−½ by its diagonal, a function with
+S_PP ≤ 1e-10 (`ThrsHN`) dropped, the scaled eigenvalues ≤ 1e-8
+(`ThrsHS`) cut. The term is diagonal in a non-orthogonal basis, so it
+is no multiple of S: a near-null direction σ of S carries about
+½ ε s_P S_PP / σ, coupled to the kept range by about 1/√σ, and whether
+the cut keeps it moves the energy at first order. At ε = 0 the cut moves
+it only with the dropped norm. Singly occupied actives make such
+directions (Sij's two electrons into the open orbital), where PC's cut
+missed OpenMolcas by 3.4e-4 hartree at NH₂ and 2.3e-3 at ethylene's
+π¹π*¹ state. ε = 0 keeps PC's cut and every result there, so the energy
+steps by about 1e-7 hartree between ε → 0 and ε = 0.
 
 Over a RAS reference the convention is the same, s_P from the RAS root's
 γ_tt in the RAS orbitals as given; **OpenMolcas's RASPT2 IPEA energy
@@ -591,7 +603,7 @@ RAS root over F̂′ with the internal space omitted, its goldens
 | XDW's ω, each state's Fock | the oracle | 1e-8 | the coupled solve's H_ĨĨ |
 | Open shells | the open-shell goldens | 1e-8 hartree | as closed shells |
 | A step from a config | the crate's own result | 1e-10 hartree | the wrapper adds nothing |
-| OpenMolcas's E2 and multistate correlation energies, but IPEA at a singly occupied active (#6637) | `tests/data/caspt2_outside/` | 2e-4 hartree | the fitting error of the correlation energy, conventional against DF: DF-MP2's at the same molecules under 1e-4, or a larger aux set |
+| OpenMolcas's E2 and multistate correlation energies, IPEA 0.25 included | `tests/data/caspt2_outside/` | 2e-4 hartree | the fitting error of the correlation energy, conventional against DF: DF-MP2's at the same molecules under 1e-4, or a larger aux set |
 | dm1 to dm3, dm2f, dm3f and dm4f with F̂′ of a RAS vector, block order | the host's explicit operator product over the whole CAS sector | 1e-12 relative | the extended space at +1 is exact for them; the tiles' gemm rounding |
 | F̂′'s blocks, E0 over a RAS reference | the RAS goldens | 1e-10 | the DF contraction's rounding |
 | Each class's S and A, each coupling's σ, at a RAS reference | the RAS goldens | 1e-10; 1e-10 relative | as at a CAS one; A and the couplings have no host check from RDMs, so the goldens' determinant blocks are their only one |
