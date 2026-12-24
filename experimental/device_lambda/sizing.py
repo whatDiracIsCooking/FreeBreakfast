@@ -405,6 +405,10 @@ def section(
         margins[label] = {c: (caps[c] - peak, caps[c] - floor) for c in CARDS}
         out.append("| " + " | ".join(cells) + " |")
     out.append("")
+    claims, claim_lines = resident_claims(
+        (total, k, lam, drained, corner, q, n), caps, ordered=name == "lrsb"
+    )
+    out += claim_lines
     heap_cell = rows["nevpt2_response"]["heap"]
     data = {
         "printed": printed,
@@ -420,8 +424,123 @@ def section(
         "lam": lam,
         "drained": drained,
         "corner": corner,
+        "claims": claims,
     }
     return out, data
+
+
+# Seconds each resident claim takes off the x86 H100 PCIe step, by the page
+# that measured it, for the order a card that cannot hold every claim gives
+# them up in (fewest seconds a GiB first).
+SAVED = {
+    "lambda": (9.076, "`scatter.md`: Srsi's and Sijrs' drains, 9.341 to 0.265 s"),
+    "stores": (16.336, "#5748: the store, fit and rows up, 21.254 to 4.918 s (p)"),
+    "b_mo": (
+        6.484,
+        "`fetch.md`: the walks' fetches and z^c's gathers, 6.688 to 0.204 s",
+    ),
+}
+
+
+def resident_claims(counts: tuple, caps: dict, ordered: bool) -> tuple[dict, list[str]]:
+    """#6013: today's peak with each resident claim on gpu0 added in turn,
+    Λ whole (#5980), #5981's stores and partner, and B in the MO basis, and
+    (at L-RSB, whose seconds `SAVED` holds) the order they give way in."""
+    total, k, lam, drained, corner, q, n = counts
+    b_mo = 8 * q * n * n  # B in the MO basis, n_aux n_mo² (n_mo = n_ao)
+    stores = (k + 1) * 8 * q * n * n  # k Γ stores and T^w, n_aux n_ao² each
+    sizes = {"lambda": k * lam, "stores": stores, "b_mo": b_mo}
+    names = {
+        "lambda": f"Λ whole, every seed ({k} n_aux n_mo², #5980)",
+        "stores": f"#5981's Γ stores and partner T^w ({k + 1} n_aux n_ao²)",
+        "b_mo": "B in the MO basis (n_aux n_mo², #6013)",
+    }
+    out = [
+        "#### Every resident claim at once (#6013)",
+        "",
+        "Today's whole total with each claim added in turn, the remainder's B "
+        "rows kept whole. Margin = cap less peak.",
+        "",
+        "| Device 0 | Adds | Peak | 80 GB margin | 96 GB margin |",
+        "|---|---|---|---|---|",
+    ]
+    peak = total
+    out.append(
+        f"| today | | {gib(peak)} | {gib(caps['80 GB'] - peak)} "
+        f"| {gib(caps['96 GB'] - peak)} |"
+    )
+    for key in ("lambda", "stores", "b_mo"):
+        peak += sizes[key]
+        out.append(
+            f"| + {names[key]} | {gib(sizes[key])} | {gib(peak)} "
+            f"| {gib(caps['80 GB'] - peak)} | {gib(caps['96 GB'] - peak)} |"
+        )
+    every = peak
+    out.append("")
+    # The order a card short of room gives them up in: fewest seconds a GiB
+    # first, and each claim's smallest useful part before the whole of it.
+    rate = {c: SAVED[c][0] / (sizes[c] / GIB) for c in sizes}
+    order = sorted(sizes, key=lambda c: rate[c])
+    parts = {
+        "lambda": (
+            k * drained,
+            "its cv + vc corners at every seed, the rows the walks' drains write",
+        ),
+        "stores": (
+            None,
+            "any part: a claim of aux rows, those past the grant on today's host path",
+        ),
+        "b_mo": (
+            2 * corner,
+            "B_cv and B_vc alone, the walks' source (1.711 s); z^c's batches go up "
+            "from the host end by one 2D copy (`fetch.md`: 1.059 s for its 4.801)",
+        ),
+    }
+    claims = {
+        "sizes": sizes,
+        "every": every,
+        "margin": {c: caps[c] - every for c in caps},
+        "order": order,
+        "names": names,
+        "rate": rate,
+    }
+    if not ordered:
+        return claims, out
+    out += [
+        "The order a card that cannot hold every claim gives them up in, fewest "
+        "seconds saved a GiB first:",
+        "",
+        "| Claim | GiB | Seconds saved on x86 (by) | s / GiB | What it keeps when "
+        "cut | Kept GiB |",
+        "|---|---|---|---|---|---|",
+    ]
+    for c in order:
+        kept, what = parts[c]
+        out.append(
+            f"| {names[c]} | {gib(sizes[c])} | {SAVED[c][0]:.3f} ({SAVED[c][1]}) "
+            f"| {rate[c]:.2f} | {what} | {'-' if kept is None else gib(kept)} |"
+        )
+    out.append("")
+    return claims, out
+
+
+def claims_verdict(d: dict) -> list[str]:
+    """#6013's line: every claim at once at 80 GB, and what goes first."""
+    c = d["claims"]
+    m = c["margin"]["80 GB"]
+    first = c["names"][c["order"][0]]
+    fit = "GO" if m >= 0 else "NO-GO"
+    return [
+        f"**{fit} at 80 GB for every resident claim at once** (#6013): today's "
+        f"{d['total_cell']}, Λ whole {gib(c['sizes']['lambda'])}, #5981's stores "
+        f"and partner {gib(c['sizes']['stores'])} and B in the MO basis "
+        f"{gib(c['sizes']['b_mo'])} peak at {gib(c['every'])}, a margin of "
+        f"{gib(m)} under the 80 GB card's {gib(d['caps']['80 GB'])} "
+        f"({gib(c['margin']['96 GB'])} at 96 GB). On a card that cannot hold "
+        f"them all, {first} goes first (the fewest seconds a GiB, "
+        f"{c['rate'][c['order'][0]]:.2f}), and B's MO rows last "
+        f"({c['rate']['b_mo']:.2f} s a GiB)."
+    ]
 
 
 def verdict(d: dict) -> list[str]:
@@ -496,7 +615,7 @@ def main() -> None:
         data[name] = d
     lrsb = data["lrsb"]
     head = [
-        "# Λ on the device: sized against 80 and 96 GB",
+        "# Λ and B on the device: sized against 80 and 96 GB",
         "",
         "Written by `sizing.py` from the carried step's plan, `free-breakfast "
         "--budget-only` with no card (`README.md` says how). Bytes are the plan's "
@@ -509,6 +628,8 @@ def main() -> None:
         "",
         *verdict(lrsb),
         "",
+        *claims_verdict(lrsb),
+        "",
         "Acceptance:",
         "",
         *acceptance(data),
@@ -517,7 +638,7 @@ def main() -> None:
         "",
     ]
     (HERE / "sizing.md").write_text("\n".join(head + sections).rstrip() + "\n")
-    print("\n".join(head[6:9]))
+    print("\n".join(head[6:11]))
 
 
 if __name__ == "__main__":

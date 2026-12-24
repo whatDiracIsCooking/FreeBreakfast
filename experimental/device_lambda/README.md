@@ -8,14 +8,19 @@ of the 11.5 s. #5413 sized Λ on the card (`sizing.py`, [`sizing.md`](sizing.md)
 GO at 80 GB, Λ whole at three seeds, a 49.29 GiB margin). #5417 prototypes
 the drain of the two classes that lead, Srsi and Sijrs, as a device add onto
 Λ's rows held on gpu0 (`src/bin/scatter.rs`, [`scatter.md`](scatter.md)). It
-changes no workspace crate.
+changes no workspace crate. #6013 asks the same of B in the MO basis, the
+walks' source: `sizing.py` adds it, #5980's Λ and #5981's stores to the
+table, and `src/bin/fetch.rs` times the walks' fetches and z^c's gathers
+from B's rows resident on gpu0 ([`fetch.md`](fetch.md)).
 
 | File | What |
 |---|---|
-| `sizing.py` | #5413: reads the carried step's plan (`free-breakfast --budget-only`, no card) and writes the table. Standard library only |
-| [`sizing.md`](sizing.md) | #5413: the table, the verdict and the acceptance lines |
+| `sizing.py` | #5413, #6013: reads the carried step's plan (`free-breakfast --budget-only`, no card) and writes the table. Standard library only |
+| [`sizing.md`](sizing.md) | #5413, #6013: the tables, the verdicts (Λ resident; every resident claim at once and which goes first) and the acceptance lines |
 | `src/bin/scatter.rs` | #5417: Srsi's and Sijrs' drains at a frame's shapes, today's download and host scatter against the device add, in one process, and the check |
 | [`scatter.md`](scatter.md) | #5417: the timings at L-RSB's and decapentaene's shapes on one H100 PCIe (x86), the check and the verdict |
+| `src/bin/fetch.rs` | #6013: the walks' fetches of B_cv's and B_vc's runs and z^c's gathers of B's aux rows at L-RSB's shapes, today's pinned host end against B resident on gpu0, in one process, and the check |
+| [`fetch.md`](fetch.md) | #6013: the timings on one H100 PCIe (x86), the check and the verdict on #4661 |
 
 ## Running the sizing
 
@@ -120,3 +125,21 @@ first, then the device path:
 A product by 1 and the identity's adds of zero are exact, so each element
 gets the host's one rounded add: the device rows should equal the host's
 bitwise, and the check holds them to 1e-10 of Λ's largest element.
+
+## Running the fetch prototype
+
+Built as the drain prototype is, then, CUDA:
+
+```sh
+bash -c '. devtools/lib.sh && with_gpu_card cuda \
+    experimental/device_lambda/target/release/fetch'
+```
+
+L-RSB's shapes alone, no input files: the frame and each class's fetch
+count are typed in from `walks.md`, and B is seeded. It holds B twice, 5.40
+GiB pinned and 5.40 GiB on gpu0, and prints `fetch.md`'s tables. Each
+fetch is a run of the rows a seed's bar slot holds, 24 of B_vc or 5 of
+B_cv, the class's block swept from row 0 and round again (as the drains
+are above); z^c's batches are its own, 59 aux rows at the 256 MiB tile,
+44 a pass, three passes. Each path's block is downloaded after its fetch,
+untimed, and the two held to each other bitwise.

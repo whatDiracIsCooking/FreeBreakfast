@@ -1,10 +1,12 @@
-# Λ on the device: sized against 80 and 96 GB
+# Λ and B on the device: sized against 80 and 96 GB
 
 Written by `sizing.py` from the carried step's plan, `free-breakfast --budget-only` with no card (`README.md` says how). Bytes are the plan's printed cells (two decimals, `fb_core_gpu::budget::bytes`) or products of the counts it printed; none typed in. Card: none read; each cap is the defaulted rule's, at an 80 GB card as this box's H100 PCIe (x86) reads (81559 MiB) and at a 96 GiB one.
 
 ## The verdict
 
 **GO at 80 GB**, margin 49.29 GiB: Λ whole on the device at all 3 seeds (16.19 GiB) beside everything the step declares today, B's resident rows kept whole, is 49.29 GiB under the 80 GB card's defaulted cap (75.65 GiB); 52.00 GiB without the elastic remainder. Today's margin is 65.48 GiB. No class needs its rows alone: Srsi's and Sijrs' corners fit with the rest.
+
+**GO at 80 GB for every resident claim at once** (#6013): today's 10.17 GiB, Λ whole 16.19 GiB, #5981's stores and partner 21.58 GiB and B in the MO basis 5.40 GiB peak at 53.33 GiB, a margin of 22.31 GiB under the 80 GB card's 75.65 GiB (37.87 GiB at 96 GB). On a card that cannot hold them all, Λ whole, every seed (3 n_aux n_mo², #5980) goes first (the fewest seconds a GiB, 0.56), and B's MO rows last (1.20 s a GiB).
 
 Acceptance:
 
@@ -84,6 +86,25 @@ Each with Λ's bytes added to today's whole total (the remainder's B rows kept w
 | Λ's cv corner alone, every seed | 12.33 GiB | 9.62 GiB | 63.32 GiB | 66.03 GiB | 78.87 GiB | 81.58 GiB |
 | Λ's cv + vc corners, one seed at a time | 11.61 GiB | 8.90 GiB | 64.04 GiB | 66.75 GiB | 79.59 GiB | 82.30 GiB |
 
+#### Every resident claim at once (#6013)
+
+Today's whole total with each claim added in turn, the remainder's B rows kept whole. Margin = cap less peak.
+
+| Device 0 | Adds | Peak | 80 GB margin | 96 GB margin |
+|---|---|---|---|---|
+| today | | 10.17 GiB | 65.48 GiB | 81.03 GiB |
+| + Λ whole, every seed (3 n_aux n_mo², #5980) | 16.19 GiB | 26.36 GiB | 49.29 GiB | 64.84 GiB |
+| + #5981's Γ stores and partner T^w (4 n_aux n_ao²) | 21.58 GiB | 47.94 GiB | 27.71 GiB | 43.26 GiB |
+| + B in the MO basis (n_aux n_mo², #6013) | 5.40 GiB | 53.33 GiB | 22.31 GiB | 37.87 GiB |
+
+The order a card that cannot hold every claim gives them up in, fewest seconds saved a GiB first:
+
+| Claim | GiB | Seconds saved on x86 (by) | s / GiB | What it keeps when cut | Kept GiB |
+|---|---|---|---|---|---|
+| Λ whole, every seed (3 n_aux n_mo², #5980) | 16.19 GiB | 9.076 (`scatter.md`: Srsi's and Sijrs' drains, 9.341 to 0.265 s) | 0.56 | its cv + vc corners at every seed, the rows the walks' drains write | 4.32 GiB |
+| #5981's Γ stores and partner T^w (4 n_aux n_ao²) | 21.58 GiB | 16.336 (#5748: the store, fit and rows up, 21.254 to 4.918 s (p)) | 0.76 | any part: a claim of aux rows, those past the grant on today's host path | - |
+| B in the MO basis (n_aux n_mo², #6013) | 5.40 GiB | 6.484 (`fetch.md`: the walks' fetches and z^c's gathers, 6.688 to 0.204 s) | 1.20 | B_cv and B_vc alone, the walks' source (1.711 s); z^c's batches go up from the host end by one 2D copy (`fetch.md`: 1.059 s for its 4.801) | 1.44 GiB |
+
 ### Decapentaene π SA(2)-CAS(10,10), cc-pVDZ / cc-pVDZ-JKFIT
 
 The plan: `free-breakfast experimental/step_redundancy/step.toml --budget-only`, memory budget accepted; cards: none read, a defaulted device cap none and a solver work buffer 0. 200 AOs (= orbitals), 976 aux functions, 1 GPU; the frame 31 core, 10 active, 159 virtual; 3 seeds (`[gradient] roots` and `[nac]`), tile cap 256 MiB.
@@ -152,3 +173,14 @@ Each with Λ's bytes added to today's whole total (the remainder's B rows kept w
 | Λ's cv + vc corners, every seed | 3.45 GiB | 3.30 GiB | 72.20 GiB | 72.35 GiB | 87.75 GiB | 87.90 GiB |
 | Λ's cv corner alone, every seed | 3.34 GiB | 3.19 GiB | 72.31 GiB | 72.46 GiB | 87.86 GiB | 88.01 GiB |
 | Λ's cv + vc corners, one seed at a time | 3.30 GiB | 3.15 GiB | 72.35 GiB | 72.49 GiB | 87.90 GiB | 88.05 GiB |
+
+#### Every resident claim at once (#6013)
+
+Today's whole total with each claim added in turn, the remainder's B rows kept whole. Margin = cap less peak.
+
+| Device 0 | Adds | Peak | 80 GB margin | 96 GB margin |
+|---|---|---|---|---|
+| today | | 3.23 GiB | 72.42 GiB | 87.97 GiB |
+| + Λ whole, every seed (3 n_aux n_mo², #5980) | 0.87 GiB | 4.10 GiB | 71.54 GiB | 87.10 GiB |
+| + #5981's Γ stores and partner T^w (4 n_aux n_ao²) | 1.16 GiB | 5.27 GiB | 70.38 GiB | 85.93 GiB |
+| + B in the MO basis (n_aux n_mo², #6013) | 0.29 GiB | 5.56 GiB | 70.09 GiB | 85.64 GiB |
