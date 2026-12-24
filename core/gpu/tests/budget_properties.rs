@@ -39,7 +39,13 @@ const WORKSPACE: u64 = HANDLE_WORKSPACE_BYTES as u64;
 const NAMES: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
 
 /// The ranks a claim is drawn at.
-const RANKS: [Rank; 3] = [Rank::EriRows, Rank::LambdaCore, Rank::LambdaRest];
+const RANKS: [Rank; 5] = [
+    Rank::EriRows,
+    Rank::LambdaCore,
+    Rank::BMoCorners,
+    Rank::BMoWhole,
+    Rank::LambdaRest,
+];
 
 fn cap(used: u64) -> Cap {
     Cap {
