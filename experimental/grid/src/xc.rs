@@ -22,6 +22,13 @@
 //! every nucleus), where `ρ^{1/3}` and `r_s` have no meaning; every
 //! functional returns `e = vrho = vsigma = 0` there, its second partials 0 too. Above 0 no threshold
 //! cuts, unlike libxc's `dens_threshold` (1e-15): a caller screens.
+//!
+//! **A second partial past the largest f64 is returned as 0.** At σ of the
+//! order of `ρ^{8/3}` a GGA's `v2rhosigma` goes as `ρ^{−7/3}` and its
+//! `v2sigma2` as `ρ^{−4}`, which no f64 holds at `ρ ≲ 1e-132` and
+//! `ρ ≲ 1e-77`. What a caller contracts them with there, products of two of
+//! `∇ρ·∇δρ` and `δρ`, is no larger than `σ²` and `σρ`, and the energies
+//! `v2sigma2 σ²` and `v2rhosigma σρ` are of the order of `e`, below 1e-102.
 
 use fb_core::error_handling::Result;
 
@@ -109,6 +116,12 @@ impl std::ops::Add for Xc2 {
     }
 }
 
+/// `v`, or 0 where its magnitude is past the largest f64 (the module doc); a
+/// NaN stays one.
+fn or_zero(v: f64) -> f64 {
+    if v.is_infinite() { 0.0 } else { v }
+}
+
 /// `Σ_i c_i part_i`, in the parts' order, of values with their second
 /// partials.
 fn weighted<const N: usize>(parts: [(f64, (Xc, Xc2)); N]) -> (Xc, Xc2) {
@@ -179,7 +192,7 @@ impl Functional {
     ///
     /// [`Unsupported`](fb_core::error_handling::ErrorKind::Unsupported),
     /// naming the part, for a functional whose second partials are not
-    /// written: the GGAs, [`Functional::Pbe`] and [`Functional::B3lyp`].
+    /// written: [`Functional::B88`], [`Functional::Lyp`] and [`Functional::B3lyp`].
     pub fn eval2(self, rho: f64, sigma: f64) -> Result<(Xc, Xc2)> {
         Ok(match self {
             Functional::Slater => lda::slater_d2(rho),
@@ -188,11 +201,11 @@ impl Functional {
             Functional::SlaterVwn5 => {
                 weighted([(1.0, lda::slater_d2(rho)), (1.0, lda::vwn5_d2(rho))])
             }
-            Functional::PbeX => pbe::exchange_d2(rho, sigma)?,
-            Functional::PbeC => pbe::correlation_d2(rho, sigma)?,
+            Functional::PbeX => pbe::exchange_d2(rho, sigma),
+            Functional::PbeC => pbe::correlation_d2(rho, sigma),
             Functional::Pbe => weighted([
-                (1.0, pbe::exchange_d2(rho, sigma)?),
-                (1.0, pbe::correlation_d2(rho, sigma)?),
+                (1.0, pbe::exchange_d2(rho, sigma)),
+                (1.0, pbe::correlation_d2(rho, sigma)),
             ]),
             Functional::B88 => b88::exchange_d2(rho, sigma)?,
             Functional::Lyp => lyp::correlation_d2(rho, sigma)?,

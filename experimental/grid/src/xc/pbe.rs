@@ -68,12 +68,54 @@
 //!   `|∇ρ|²` that underflowed (any gradient of so small a density does), and
 //!   a decaying density's true `x` and `t` there are large, where `vsigma`
 //!   is about 0.
+//!
+//! **The second partials of exchange.** With `ρ∂x/∂ρ = −(8/3) x`,
+//! `σ∂x/∂σ = x`, `P₁ = x F'` and `P₂ = x² F''`,
+//! `F'' = −2μ²κ² / (κ + μ x)³`,
+//!
+//! `v2rho2 = (e_x/ρ²) [ (4/9) F + (8/3) P₁ + (64/9) P₂ ]`,
+//! `v2rhosigma = −(e_x/(ρσ)) [ (4/3) P₁ + (8/3) P₂ ]`,
+//! `v2sigma2 = (e_x/σ²) P₂`,
+//!
+//! where `P₂ = −2κ w / (1 + w)³` once `μ x > κ`, and at `μ x <= κ` the
+//! `1/σ` of the last two is taken into `x/σ = c_x/ρ^{8/3}`, so that they have
+//! their limits at `σ = 0`.
+//!
+//! **The second partials of correlation** are written so that `ε + H` never
+//! cancels, as it does at large `t`, where `H → −ε`. With `a = −ε/γ`,
+//! `q = e^a − 1`, `t = A y = (β/γ) y / q` and `G = t (1 + t)/D`,
+//! `e = γ ρ M` in one function `M = ln((1 + q G)/(1 + q))` of `a` and
+//! `η = ln y`. As `G − 1 = −1/D`, its first two orders are sums of
+//! like-signed terms, but for `M_ηη`'s two, whose sign does change: with
+//! `g = q G`,
+//!
+//! - `M_η = q t (1 + 2t) / (D² (1 + g))`,
+//! - `M_a = −[ (1 + 2t + 3t²)/D² + M_η (1 + g) ] / (1 + g)`,
+//! - `M_ηη = [ q t (1 + 3t − 3t² − 4t³)/D³ − q² t⁴ S/D⁴ ] / (1 + g)²`,
+//!   `S = 4 + 7t + 4t²`,
+//! - `M_ηa = (1 + q) [ 6t³ (1 + t)/D³ + q t⁴ S/D⁴ ] / (1 + g)²`,
+//! - `M_aa = −(1 + q) [ 6t³ (1 + t)/(q D³) + t³ (4 + 13t + 16t² + 9t³)/D⁴
+//!   + q t⁴ S/D⁴ ] / (1 + g)²`,
+//! - `M_ηη − M_η = −[ 6q t³ (1 + t)/D³
+//!   + q² t² (1 + 4t + 10t² + 12t³ + 6t⁴)/D⁴ ] / (1 + g)²`.
+//!
+//! With `a₁ = ρ∂a/∂ρ` and `a₂ = (ρ∂/∂ρ)² a` from PW92's own second
+//! derivative ([`crate::xc::lda`]) and `ρ∂η/∂ρ = −7/3`, `σ∂η/∂σ = 1`,
+//!
+//! `v2rho2 = (γ/ρ) [ (49/9) M_ηη − (7/3) M_η − (14/3) a₁ M_ηa + a₁² M_aa
+//!          + (a₁ + a₂) M_a ]`,
+//! `v2rhosigma = (γ/σ) [ M_η − (7/3) M_ηη + a₁ M_ηa ]`,
+//! `v2sigma2 = (γρ/σ²) (M_ηη − M_η)`.
+//!
+//! At `t <= 1` each `1/σ` is taken into `q t/σ = (β/γ) c_c/ρ^{7/3}`, a factor
+//! of every term, so `σ = 0` is no 0/0. Once `t > 1` the forms are taken in
+//! `u = 1/t`, where every one is `u²` times a polynomial in `u` over a power
+//! of `D_u`. `1/q` occurs only as `t/q` and as `u/q = 1/((β/γ) y)`, and here
+//! `ε` is taken by `ln_1p`, so `q > 0` at every `ρ`.
 
 use std::f64::consts::{LN_2, PI};
 
-use fb_core::error_handling::{Error, Result};
-
-use super::{Xc, Xc2, lda};
+use super::{Xc, Xc2, lda, or_zero};
 
 // gga_x_pbe.c, PBE's own parameters.
 const PBE_KAPPA: f64 = 0.8040;
@@ -191,26 +233,133 @@ pub fn correlation(rho: f64, sigma: f64) -> Xc {
     }
 }
 
-/// [`exchange`] and its second partials.
-///
-/// # Errors
-///
-/// [`Unsupported`](fb_core::error_handling::ErrorKind::Unsupported) at every
-/// point: they are not written.
-pub fn exchange_d2(_rho: f64, _sigma: f64) -> Result<(Xc, Xc2)> {
-    Err(Error::unsupported(
-        "fb_grid::xc::pbe: PBE exchange's second partials (GGA_X_PBE) are not written",
-    ))
+/// [`exchange`] and its second partials; zeros at `rho <= 0`.
+pub fn exchange_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
+    if rho <= 0.0 {
+        return <(Xc, Xc2)>::default();
+    }
+    let c_x = 1.0 / (4.0 * (3.0 * PI * PI).powf(2.0 / 3.0));
+    // e_x = k ρ^{4/3}, whose power underflows before those below overflow.
+    let k = -0.75 * (3.0 / PI).cbrt();
+    let r13 = rho.cbrt();
+    let r43 = rho * r13;
+    let r83 = r43 * r43;
+    let x_max = PBE_KAPPA / (PBE_MU * c_x);
+    let bracket = |f: f64, p1: f64, p2: f64| 4.0 / 9.0 * f + 8.0 / 3.0 * p1 + 64.0 / 9.0 * p2;
+    // As in `exchange`: μ x <= κ, then w = κ / (μ x) < 1.
+    let (inner, v2rhosigma, v2sigma2) = if sigma <= x_max * r83 {
+        let x = if sigma == 0.0 { 0.0 } else { c_x * sigma / r83 };
+        let den = PBE_KAPPA + PBE_MU * x;
+        let f = 1.0 + PBE_KAPPA * PBE_MU * x / den;
+        let df = PBE_MU * PBE_KAPPA * PBE_KAPPA / (den * den);
+        let d2f = -2.0 * PBE_MU * df / den;
+        (
+            bracket(f, x * df, x * x * d2f),
+            -k * (4.0 / 3.0 * df + 8.0 / 3.0 * x * d2f) * c_x / r43 / rho,
+            k * d2f * c_x / r43 * c_x / r43 / r43,
+        )
+    } else {
+        let w = r43 / sigma * r43 * x_max;
+        let f = 1.0 + PBE_KAPPA - PBE_KAPPA * w / (1.0 + w);
+        let p1 = PBE_KAPPA * w / ((1.0 + w) * (1.0 + w));
+        let p2 = -2.0 * p1 / (1.0 + w);
+        (
+            bracket(f, p1, p2),
+            -k * r13 * (4.0 / 3.0 * p1 + 8.0 / 3.0 * p2) / sigma,
+            k * r43 / sigma * p2 / sigma,
+        )
+    };
+    (
+        exchange(rho, sigma),
+        Xc2 {
+            v2rho2: k * inner / (r13 * r13),
+            v2rhosigma: or_zero(v2rhosigma),
+            v2sigma2: or_zero(v2sigma2),
+        },
+    )
 }
 
-/// [`correlation`] and its second partials.
-///
-/// # Errors
-///
-/// [`Unsupported`](fb_core::error_handling::ErrorKind::Unsupported) at every
-/// point: they are not written.
-pub fn correlation_d2(_rho: f64, _sigma: f64) -> Result<(Xc, Xc2)> {
-    Err(Error::unsupported(
-        "fb_grid::xc::pbe: PBE correlation's second partials (GGA_C_PBE) are not written",
-    ))
+/// [`correlation`] and its second partials; zeros at `rho <= 0`.
+pub fn correlation_d2(rho: f64, sigma: f64) -> (Xc, Xc2) {
+    if rho <= 0.0 {
+        return <(Xc, Xc2)>::default();
+    }
+    let (eps, deps, d2eps) = lda::pw92_log_partials(rho, lda::PW_MOD_A);
+    let (a1, a2) = (-deps / PBE_GAMMA, -d2eps / PBE_GAMMA);
+    let c_c = PI / (16.0 * (3.0 * PI * PI).cbrt());
+    let r43 = rho * rho.cbrt();
+    let r73 = rho * r43;
+    let bg = PBE_BETA / PBE_GAMMA;
+    let q = (-eps / PBE_GAMMA).exp_m1();
+    // v2rho2 ρ/γ from (M_η, M_ηη, M_ηa, M_a, M_aa).
+    let bracket = |[me, mee, mea, ma, maa]: [f64; 5]| {
+        49.0 / 9.0 * mee - 7.0 / 3.0 * me - 14.0 / 3.0 * a1 * mea + a1 * a1 * maa + (a1 + a2) * ma
+    };
+    let (inner, v2rhosigma, v2sigma2) = if sigma <= q * r73 / (bg * c_c) {
+        // t <= 1; past ρ^{7/3}'s underflow only σ = 0 is here, and t = 0.
+        let qt = if sigma == 0.0 {
+            0.0
+        } else {
+            bg * (c_c * sigma / r73)
+        };
+        let t = qt / q;
+        // qt / σ.
+        let slope = bg * c_c / r73;
+        let d = 1.0 + t + t * t;
+        let (d2, d3, d4) = (d * d, d * d * d, d * d * d * d);
+        let g = qt * (1.0 + t) / d;
+        let (g1, g2) = (1.0 + g, (1.0 + g) * (1.0 + g));
+        let s = 4.0 + t * (7.0 + 4.0 * t);
+        // t / q × 6 (1 + t) / D³.
+        let tq = t / q * 6.0 * (1.0 + t) / d3;
+        // M_η, M_ηη and M_ηa over q t.
+        let me = (1.0 + 2.0 * t) / (d2 * g1);
+        let mee = ((1.0 + t * (3.0 - t * (3.0 + 4.0 * t))) / d3 - qt * t * t * s / d4) / g2;
+        let mea = (1.0 + q) * t * (tq + t * t * s / d4) / g2;
+        let ma = -((1.0 + t * (2.0 + 3.0 * t)) / d2 + me * g1 * qt) / g1;
+        let maa = -(1.0 + q)
+            * t
+            * t
+            * (tq + (t * (4.0 + t * (13.0 + t * (16.0 + 9.0 * t))) + qt * t * s) / d4)
+            / g2;
+        // (M_η − M_ηη) / (q t)².
+        let curve = (tq + (1.0 + t * (4.0 + t * (10.0 + t * (12.0 + 6.0 * t)))) / d4) / g2;
+        (
+            bracket([qt * me, qt * mee, qt * mea, ma, maa]),
+            PBE_GAMMA * (me - 7.0 / 3.0 * mee + a1 * mea) * slope,
+            -PBE_GAMMA * curve * rho * slope * slope,
+        )
+    } else {
+        // t > 1: in u = 1/t < 1, and v = u/q; σ > 0 here.
+        let v = r43 / sigma * rho / (bg * c_c);
+        let u = q * v;
+        let d = 1.0 + u + u * u;
+        let (d2, d3, d4) = (d * d, d * d * d, d * d * d * d);
+        let g = q * (1.0 + u) / d;
+        let (g1, g2) = (1.0 + g, (1.0 + g) * (1.0 + g));
+        let uu = u * u;
+        let s = 4.0 + u * (7.0 + 4.0 * u);
+        let six = 6.0 * (1.0 + u) / d3;
+        let me = q * uu * (2.0 + u) / (d2 * g1);
+        let mee = q * uu * ((u * (u * (u + 3.0) - 3.0) - 4.0) / d3 - q * s / d4) / g2;
+        let mea = (1.0 + q) * uu * (six + q * s / d4) / g2;
+        let ma = -(uu * (3.0 + u * (2.0 + u)) / d2 + me * g1) / g1;
+        let maa = -(1.0 + q)
+            * (u * v * six + uu * (9.0 + u * (16.0 + u * (13.0 + 4.0 * u)) + q * s) / d4)
+            / g2;
+        let curve = q * uu * (six + q * (6.0 + u * (12.0 + u * (10.0 + u * (4.0 + u)))) / d4) / g2;
+        (
+            bracket([me, mee, mea, ma, maa]),
+            PBE_GAMMA * (me - 7.0 / 3.0 * mee + a1 * mea) / sigma,
+            -PBE_GAMMA * (rho / sigma) * curve / sigma,
+        )
+    };
+    (
+        correlation(rho, sigma),
+        Xc2 {
+            v2rho2: PBE_GAMMA * inner / rho,
+            v2rhosigma: or_zero(v2rhosigma),
+            v2sigma2: or_zero(v2sigma2),
+        },
+    )
 }

@@ -274,6 +274,20 @@ pub fn pw92_d2(rho: f64) -> (Xc, Xc2) {
     with_v2rho2(pw92(rho), (d2eps - 2.0 * deps) / (9.0 * rho))
 }
 
+/// PW92's `ε_c` and its `ρ∂/∂ρ` and `(ρ∂/∂ρ)²` at `rho > 0` and the fit's
+/// `A` (`pw_a`). Its `ε` is by `ln_1p`, so nonzero at every `ρ`, unlike
+/// [`pw92_eps`]'s, which rounds to 0 at `ρ ≲ 1e-28`.
+pub(crate) fn pw92_log_partials(rho: f64, pw_a: f64) -> (f64, f64, f64) {
+    let rs = wigner_seitz(rho);
+    let [b1, b2, b3, b4] = PW_BETA;
+    let r12 = rs.sqrt();
+    let d = 2.0 * pw_a * (b1 * r12 + b2 * rs + b3 * rs * r12 + b4 * rs * rs);
+    let eps = -2.0 * pw_a * (1.0 + PW_ALPHA1 * rs) * (1.0 / d).ln_1p();
+    // ρ∂/∂ρ = −(1/3) r_s∂/∂r_s.
+    let (deps, d2eps) = pw92_rs_d2(rs, pw_a);
+    (eps, -deps / 3.0, (deps + d2eps) / 9.0)
+}
+
 /// Modified PW92 correlation, libxc's `LDA_C_PW_MOD`, the LDA PBE
 /// correlation reduces to at `σ = 0`; zeros at `rho <= 0`.
 pub fn pw92_mod(rho: f64) -> Xc {
