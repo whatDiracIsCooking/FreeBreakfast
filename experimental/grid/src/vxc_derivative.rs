@@ -92,7 +92,7 @@ use rayon::prelude::*;
 use crate::ao::{Ao, PAIRS, components};
 use crate::becke_d1::{Riding, weight_d1_local};
 use crate::ks::{self, add_lower, order};
-use crate::ks_cubic::{self, Blocks, Chunk, at, columns, product, product3};
+use crate::ks_cubic::{self, Blocks, Chunk, First, at, columns, product, product3};
 use crate::ks_density::{self, CHUNK, Density};
 use crate::ks_kernel::{Gga, add_potential};
 use crate::molecule::MolecularGrid;
@@ -227,7 +227,7 @@ pub fn second(
     b: &[f64],
 ) -> Result<Vec<f64>> {
     let gga = order(functional) > 0;
-    let walk = ks_cubic::Walk::new(grid, basis, dm, functional, gga, 0, a, b);
+    let walk = ks_cubic::Walk::new(grid, basis, dm, functional, gga, 0, First::Nuclei(a), b);
     second_of(&walk, dm.len())
 }
 

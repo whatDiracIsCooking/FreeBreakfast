@@ -47,6 +47,12 @@
 //! AOs' derivatives run through the third, a GGA's through the fourth. No factor is formed for a
 //! coordinate of the free index: `J_μ` places each AO's three numbers.
 //!
+//! **A trial density in `a`'s place.** The same formula with `a` a symmetric
+//! X, the density matrix `D + ε_a X` and nothing else moving along it, is
+//! [`ks_hessian::hessian_times_density`](crate::ks_hessian::hessian_times_density):
+//! `φ[a]`, `φ[a,b]`, `W[a]` and `W[a,b]` are 0, and `(φD)[a] = φX` and
+//! `(φD)[a,b] = φ[b] X`.
+//!
 //! **Chunk by chunk.** Each atom's points in chunks of
 //! [`CHUNK`](crate::ks_density::CHUNK), so that a chunk has one parent and
 //! `a_μ` and `b_μ` are one vector an AO. A chunk's cost is its AOs, four
@@ -104,11 +110,20 @@ pub fn cubic_times(
     b: &[f64],
 ) -> Result<Vec<f64>> {
     let gga = order(functional) > 0;
-    contraction(&Walk::new(grid, basis, dm, functional, gga, 1, a, b))
+    contraction(&Walk::new(
+        grid,
+        basis,
+        dm,
+        functional,
+        gga,
+        1,
+        First::Nuclei(a),
+        b,
+    ))
 }
 
 /// The `ε_a ε_b` part of `walk`'s gradient, summed over the grid.
-fn contraction(walk: &Walk<'_>) -> Result<Vec<f64>> {
+pub(crate) fn contraction(walk: &Walk<'_>) -> Result<Vec<f64>> {
     let n3 = 3 * walk.grid.nuclei.len();
     let mut sum = vec![0.0; n3];
     walk.each_chunk(
@@ -183,6 +198,15 @@ pub(crate) fn product3(x: [Jet; 3], y: [Jet; 3]) -> Jet {
 /// [`crate::ao`] lays them out, and its derivatives: a [`Jet`] of arrays.
 pub(crate) type Blocks = [Vec<f64>; 4];
 
+/// What the first derivative is along.
+#[derive(Clone, Copy)]
+pub(crate) enum First<'a> {
+    /// A nuclear displacement.
+    Nuclei(&'a [f64]),
+    /// A symmetric trial density, `nao × nao`, D's own change.
+    Density(&'a [f64]),
+}
+
 /// What every chunk reads.
 pub(crate) struct Walk<'a> {
     grid: &'a MolecularGrid,
@@ -194,7 +218,7 @@ pub(crate) struct Walk<'a> {
     functional: Functional,
     /// Whether the σ terms are taken.
     gga: bool,
-    a: &'a [f64],
+    a: First<'a>,
     b: &'a [f64],
     /// The AOs' derivative order whose jets a chunk holds.
     through: usize,
@@ -218,11 +242,10 @@ impl<'a> Walk<'a> {
         functional: Functional,
         gga: bool,
         past: usize,
-        a: &'a [f64],
+        a: First<'a>,
         b: &'a [f64],
     ) -> Self {
         let n3 = 3 * grid.nuclei.len();
-        assert_eq!(a.len(), n3, "a is one value per nuclear coordinate");
         assert_eq!(b.len(), n3, "b is one value per nuclear coordinate");
         assert_eq!(
             basis.natoms() as usize,
@@ -231,6 +254,12 @@ impl<'a> Walk<'a> {
         );
         let ao = Ao::new(basis);
         assert_eq!(dm.len(), ao.nao() * ao.nao(), "dm is nao × nao");
+        match a {
+            First::Nuclei(a) => {
+                assert_eq!(a.len(), n3, "a is one value per nuclear coordinate");
+            }
+            First::Density(x) => assert_eq!(x.len(), dm.len(), "x is nao × nao"),
+        }
         let (riding, volumes) = grid.riding();
         Self {
             grid,
@@ -283,7 +312,15 @@ impl<'a> Walk<'a> {
     /// `x D` in jets, from `moves`, the AOs each of `x`'s derivatives is not
     /// zero at.
     fn times_density(&self, x: &Blocks, moves: &[Vec<bool>; 4], n: usize) -> Blocks {
-        [0, 1, 2, 3].map(|i| times_density(&x[i], &moves[i], self.dm, n, self.ao.nao()))
+        let nao = self.ao.nao();
+        let mut out = [0, 1, 2, 3].map(|i| times_density(&x[i], &moves[i], self.dm, n, nao));
+        if let First::Density(trial) = self.a {
+            for (from, to) in [(0, 1), (2, 3)] {
+                let more = times_density(&x[from], &moves[from], trial, n, nao);
+                out[to].iter_mut().zip(more).for_each(|(o, x)| *o += x);
+            }
+        }
+        out
     }
 }
 
@@ -468,28 +505,32 @@ impl<'w> Weights<'w> {
 
     /// `v W` at each point, `weights` its value.
     fn along(&self, weights: &[f64]) -> Vec<Jet> {
-        let (a, b) = (self.walk.a, self.walk.b);
+        let b = self.walk.b;
         (weights.iter().zip(self.volumes).enumerate())
             .map(|(p, (&w, &v))| {
                 let list = self.lists.list(p);
                 let [d1, d2b] = [&self.d1, &self.d2b].map(|x| self.listed(x, p));
-                [
-                    w,
-                    v * listed_dot(list, d1, a),
-                    v * listed_dot(list, d1, b),
-                    v * listed_dot(list, d2b, a),
-                ]
+                let [w_a, w_ab] = match self.walk.a {
+                    First::Nuclei(a) => [d1, d2b].map(|row| v * listed_dot(list, row, a)),
+                    First::Density(_) => [0.0; 2],
+                };
+                [w, w_a, v * listed_dot(list, d1, b), w_ab]
             })
             .collect()
     }
 
     /// `Σ_p (v dW e)[a,b]` into `out`.
     fn add(&self, e: &[Jet], out: &mut [f64]) -> Result<()> {
-        let (a, b, grid) = (self.walk.a, self.walk.b, self.walk.grid);
+        let (b, grid) = (self.walk.b, self.walk.grid);
         let (z, nuclei, scheme) = (&grid.charges, &grid.nuclei, grid.scheme);
         let (points, lists) = (self.points, &self.lists);
-        let d2a = weight_d2_times_local(z, nuclei, scheme, points, lists, a)?;
-        let d3 = weight_d3_times_local(z, nuclei, scheme, points, lists, a, b)?;
+        let [d2a, d3] = match self.walk.a {
+            First::Nuclei(a) => [
+                weight_d2_times_local(z, nuclei, scheme, points, lists, a)?,
+                weight_d3_times_local(z, nuclei, scheme, points, lists, a, b)?,
+            ],
+            First::Density(_) => [0; 2].map(|_| vec![0.0; self.d1.len()]),
+        };
         for (p, (&v, &e)) in self.volumes.iter().zip(e).enumerate() {
             let rows = [&self.d1, &d2a, &self.d2b, &d3].map(|x| self.listed(x, p));
             for (l, &c) in lists.list(p).iter().enumerate() {
@@ -518,13 +559,17 @@ fn moved(
 ) -> (Blocks, [Vec<bool>; 4]) {
     let (n, nao) = (points.len(), walk.ao.nao());
     let block = n * nao;
-    let above = walk.through + 2;
+    let above = walk.through + if let First::Nuclei(_) = walk.a { 2 } else { 1 };
     values.resize(block * components(above), 0.0);
     walk.ao.eval_chunk(points, above, values);
     let kept = components(walk.through);
     let mut ao: Blocks = [0; 4].map(|_| vec![0.0; block * kept]);
     ao[0].copy_from_slice(&values[..block * kept]);
-    let (a, b) = (walk.motions(walk.a, parent), walk.motions(walk.b, parent));
+    let a = match walk.a {
+        First::Nuclei(a) => Some(walk.motions(a, parent)),
+        First::Density(_) => None,
+    };
+    let b = walk.motions(walk.b, parent);
     // out += s (component c of AO μ).
     let add = |out: &mut [f64], s: f64, c: usize, mu: usize| {
         for (o, x) in out.iter_mut().zip(&values[n * (mu + nao * c)..][..n]) {
@@ -535,9 +580,12 @@ fn moved(
         for mu in 0..nao {
             let slot = n * (mu + nao * c)..n * (mu + nao * c + 1);
             for (k, &up) in walk.raised[c].iter().enumerate() {
-                let (a, b) = (a[mu][k], b[mu]);
-                add(&mut ao[1][slot.clone()], a, up, mu);
+                let b = b[mu];
                 add(&mut ao[2][slot.clone()], b[k], up, mu);
+                let Some(a) = a.as_ref().map(|a| a[mu][k]) else {
+                    continue;
+                };
+                add(&mut ao[1][slot.clone()], a, up, mu);
                 for (l, &up) in walk.raised[up].iter().enumerate() {
                     add(&mut ao[3][slot.clone()], a * b[l], up, mu);
                 }
@@ -545,7 +593,7 @@ fn moved(
         }
     }
     let moves = |x: &[[f64; 3]]| -> Vec<bool> { x.iter().map(|x| *x != [0.0; 3]).collect() };
-    let (a, b) = (moves(&a), moves(&b));
+    let (a, b) = (a.map_or(vec![false; nao], |a| moves(&a)), moves(&b));
     let both = a.iter().zip(&b).map(|(a, b)| *a && *b).collect();
     (ao, [vec![true; nao], a, b, both])
 }
@@ -614,8 +662,17 @@ mod tests {
         let (a, b) = (values(1, 9), values(2, 9));
         let [lda, with_sigma] = [false, true].map(|gga| {
             let functional = Functional::SlaterVwn5;
-            contraction(&Walk::new(&grid, &basis, &dm, functional, gga, 1, &a, &b))
-                .expect("C(a, b)")
+            contraction(&Walk::new(
+                &grid,
+                &basis,
+                &dm,
+                functional,
+                gga,
+                1,
+                First::Nuclei(&a),
+                &b,
+            ))
+            .expect("C(a, b)")
         });
         let largest = lda.iter().fold(0.0f64, |m, x| m.max(x.abs()));
         for (x, y) in lda.iter().zip(&with_sigma) {
