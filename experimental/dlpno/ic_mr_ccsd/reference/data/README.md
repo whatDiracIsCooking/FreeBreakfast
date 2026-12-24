@@ -86,3 +86,41 @@ says what each file is. `cas44_weak` is the one that loses singles to the cut.
 ```bash
 uv run --group tools --python 3.13 python experimental/dlpno/ic_mr_ccsd/reference/active.py [--check]
 ```
+
+## `<case>/dense.json`, `h2o_sym/random/` — `reference/dense.py` (#6317)
+
+The dense method the local one converges to (`../../notes/method.md`), over
+the orbitals above. Energies in hartree.
+
+- `order` and `eta`: the commutator's, 2, and the metric's.
+- `closed_shell_ccsd`: the CCSD of the core and virtual orbitals alone, at the
+  CASSCF's generalised Fock matrix: its `correlation` energy, `iterations`.
+- `fixed`, at the CASSCF's own c, and `relaxed`, each with
+  - `energy`, the total one, and `correlation`, that less `e_ref`;
+  - `closed_shell` and `active`, the correlation energy's two parts;
+  - `kept`, the functions the metric's cut keeps, by class;
+  - `overlap`, |⟨c|c⁰⟩|, c⁰ the CASSCF's;
+  - `iterations`, amplitude updates, and `macro_iterations`; the relaxed solve
+    starts from the fixed one, so both count what it adds.
+- `seconds`, wherever they stand, are of a shared 4-core cloud box, one to two
+  threads: an order of magnitude, no benchmark.
+- `random_energy`, `h2o_sym` alone: the total energy at `random/`.
+
+`h2o_sym/random/` is one seeded random point, not a solution: `ci`, a singlet;
+the raw amplitudes `t_<class>`; the raw residual `r_<class>` there, both parts
+in it; and `heff`, over the CAS determinants, without the constant (the nuclear
+repulsion and the frozen core's own energy) that `random_energy` has. A class's axes are `../../notes/plan.md`'s, so `t_Sijrs` is
+half of the closed-shell `t_ij^rs`. `heff[row, column]` numbers a determinant
+β string fastest; for a singlet's equal spins α fastest is the same matrix.
+
+Regenerate, or check against determinants, PySCF and the committed files, from
+the worktree root (by default `--check` runs the water cases and
+`ethylene_90`):
+
+```bash
+OMP_NUM_THREADS=2 uv run --group tools --python 3.13 python experimental/dlpno/ic_mr_ccsd/reference/dense.py
+OMP_NUM_THREADS=2 uv run --group tools --python 3.13 python experimental/dlpno/ic_mr_ccsd/reference/dense.py --check
+```
+
+The arrays belong to the committed `c.npy`: made again after new orbitals, the
+energies stay and the arrays do not.

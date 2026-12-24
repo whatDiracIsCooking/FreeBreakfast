@@ -1,0 +1,56 @@
+{
+  "closed_shell_ccsd": {
+    "correlation": -0.1276949245332067,
+    "iterations": 14,
+    "seconds": 2.1
+  },
+  "eta": 0.0001,
+  "fixed": {
+    "active": -0.05742443630556272,
+    "closed_shell": -0.12165506704665029,
+    "correlation": -0.179079503352213,
+    "energy": -78.21259820809723,
+    "iterations": 17,
+    "kept": {
+      "Si": 0,
+      "Sij": 15,
+      "Sijr": 850,
+      "Sijrs": 3655,
+      "Sir": 255,
+      "Sr": 0,
+      "Srs": 153,
+      "Srsi": 2890,
+      "at": 34,
+      "ia": 85,
+      "it": 10
+    },
+    "macro_iterations": 1,
+    "overlap": 0.9999999999999999,
+    "seconds": 52.4
+  },
+  "name": "ethylene",
+  "order": 2,
+  "relaxed": {
+    "active": -0.05805306101334,
+    "closed_shell": -0.12154740655436964,
+    "correlation": -0.17960046756770964,
+    "energy": -78.21311917231273,
+    "iterations": 20,
+    "kept": {
+      "Si": 0,
+      "Sij": 15,
+      "Sijr": 850,
+      "Sijrs": 3655,
+      "Sir": 255,
+      "Sr": 0,
+      "Srs": 153,
+      "Srsi": 2890,
+      "at": 34,
+      "ia": 85,
+      "it": 10
+    },
+    "macro_iterations": 7,
+    "overlap": 0.9993394968660172,
+    "seconds": 78.1
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "closed_shell_ccsd": {
+    "correlation": -0.3258072653692687,
+    "iterations": 16,
+    "seconds": 3.8
+  },
+  "eta": 0.0001,
+  "fixed": {
+    "active": -0.06391456495078107,
+    "closed_shell": -0.31933749427517166,
+    "correlation": -0.38325205922595273,
+    "energy": -156.45298894555168,
+    "iterations": 23,
+    "kept": {
+      "Si": 0,
+      "Sij": 66,
+      "Sijr": 8470,
+      "Sijrs": 74305,
+      "Sir": 1155,
+      "Sr": 0,
+      "Srs": 630,
+      "Srsi": 26950,
+      "at": 70,
+      "ia": 385,
+      "it": 22
+    },
+    "macro_iterations": 1,
+    "overlap": 1.0,
+    "seconds": 381.9
+  },
+  "name": "butene",
+  "order": 2,
+  "relaxed": {
+    "active": -0.06455392847965152,
+    "closed_shell": -0.31925364025213104,
+    "correlation": -0.38380756873178257,
+    "energy": -156.4535444550575,
+    "iterations": 24,
+    "kept": {
+      "Si": 0,
+      "Sij": 66,
+      "Sijr": 8470,
+      "Sijrs": 74305,
+      "Sir": 1155,
+      "Sr": 0,
+      "Srs": 630,
+      "Srsi": 26950,
+      "at": 70,
+      "ia": 385,
+      "it": 22
+    },
+    "macro_iterations": 7,
+    "overlap": 0.9992771719976643,
+    "seconds": 575.5
+  }
+}
