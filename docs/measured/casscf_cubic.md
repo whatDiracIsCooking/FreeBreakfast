@@ -77,3 +77,36 @@ Where the time goes:
   residual 8.9e-11, `residual_estimate` 1.3e-8, asymmetry 1.2e-10, sum
   rule 2.2e-9, max |E| 1.48 hartree/bohr³; the groups' norms k = 3 to 0
   6290, 7195, 1287 and 134.
+
+## The LiH gate cases, where a small chain's time goes
+
+2026-12-24, the NVIDIA GH200 480GB, CUDA, at 8b39bfe0d and with the
+rotated densities' two-factor walk beside it (#5943): the push gate's
+`casscf_sa_cubic_device` case, LiH at 3.2 bohr, STO-3G /
+def2-universal-JKFIT (6 AOs), SA-2 CAS(2,2) at (0.7, 0.3), root 1, run
+once by the debug `free-breakfast` binary at `log_level = "debug"`,
+under the card's lock, and once under `nsys profile -t cuda`.
+
+| | 8b39bfe0d | two-factor walk |
+|---|---|---|
+| `casscf_cubic_response` | 4.54 s | 4.21 s |
+| its `rotated jk derivative`, 72 calls | 0.59 s, 288 walks | 144 walks |
+| `casscf_cubic_device`'s gate case, in the test process after none | 4.65 s | 4.58 s |
+| `casscf_sa_cubic_device`'s, after it | 5.68 s | 5.28 s |
+| `casscf_sa_equal_cubic_device`'s, after both | 6.11 s | 5.61 s |
+
+- **A chain's first launches are about 1.9 s of it.** The first launch
+  of each derivative kernel a class takes 30 to 230 ms in
+  `cudaLaunchKernel`: `ssxeri3`'s five classes 0.22 s, `ssd2eri3`'s
+  seven 0.85 s and `ssd2eri3_d6`'s four 0.86 s, all of `df_hessian`'s
+  and `df_cubic`'s explicit passes (0.86 s and 0.90 s at 2 and 5 calls,
+  against 1.9 ms a call in the response). `CUDA_MODULE_LOADING=EAGER`
+  moved none of it. A case timed alone in its own process pays it
+  whole.
+- **The response is launch-bound**: 477k kernel launches in the run, 2.25 s of
+  kernel time in all. Its scopes, per call each a 6-AO matrix's work:
+  `jk derivative` 1.08 s over 216 calls (864 walks), `cross terms` 0.30
+  s, `explicit pass` 0.29 s (156), `r gauge` 0.18 s, `g of tau` 0.14 s,
+  `b derivative` 0.13 s; of 24 `run`s and 12 `fock_rotated`s a
+  coordinate, ten of the latter are k = 2's second-order stencil, each
+  point its own orbitals, so no two share a walk's densities.

@@ -68,7 +68,9 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut, split_at_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum, ResidentScratch};
@@ -224,8 +226,7 @@ pub struct Spans {
 }
 
 /// [`Tenants::fock_rotated`]'s own tenants past [`Spans::new`]'s: on the
-/// device C̃ = C K, the second factor of a rotated density (`2 C_core`,
-/// then `C_act γ`), the rotated F^I and F^A stacks and A_L, B̃ over
+/// device C̃ = C K, a rotated density's two factors (`2 n_ao k` each), the rotated F^I and F^A stacks and A_L, B̃ over
 /// `(C, C̃_act)`, `Ỹ` and the active pairs symmetrized; pinned, the three stacks' host ends
 /// and K's.
 struct RotationSpans {
@@ -340,7 +341,7 @@ impl Spans {
 
     /// These spans with [`Tenants::fock_rotated`]'s own laid out past them,
     /// the next tenants of `device` and `pinned` on gpu0: C̃ = C K, a
-    /// rotated density's second factor, the rotated F^I^x and F^A^x stacks
+    /// rotated density's two factors, the rotated F^I^x and F^A^x stacks
     /// and A_L of a run, B̃ over `(C, C̃_act)`, `Ỹ` and a symmetrized active block, and the
     /// three stacks' and K's host ends. [`Tenants::run`] is the same in either.
     #[must_use]
@@ -357,7 +358,7 @@ impl Spans {
         let w = 3 * atoms;
         self.rotation = Some(RotationSpans {
             c_rot: device.span(n * m),
-            factor: device.span(n * nc.max(a)),
+            factor: device.span(4 * n * nc.max(a)),
             stacks: std::array::from_fn(|_| device.span(w * m * m)),
             act: device.span(w * m * a),
             b: device.span(q * m * a),
@@ -1667,8 +1668,8 @@ impl Tenants<'_> {
     ///
     /// | Piece | How |
     /// |---|---|
-    /// | `F^I_L = F^I^x K + Cᵀ G^x[dD_c] C` | `dD_c = 2 (C̃_c C_cᵀ + C_c C̃_cᵀ)`, by the polarization `½ (G^x[D(P₊)] − G^x[D(P₋)])` of [`EriManager::jk_derivative`]'s closed-shell `2 P Pᵀ` at `P± = C_core ± C̃_core`: an identity of the bilinear form, no difference quotient |
-    /// | `F^A_L = F^A^x K + Cᵀ G^x[dD_a] C` | `dD_a = C̃_a γ C_aᵀ + C_a γ C̃_aᵀ`, the same at `P γ Pᵀ`, the factors `(P, ½ P γ)`, `P± = C_act ± C̃_act` |
+    /// | `F^I_L = F^I^x K + Cᵀ G^x[dD_c] C` | `dD_c = 2 (C̃_c C_cᵀ + C_c C̃_cᵀ)`, half [`EriManager::jk_derivative`]'s G^x at the two factors `L = [P₊ P₋]`, `R = [P₊ −P₋]`, `P± = C_core ± C̃_core`, at once: `D(P₊) − D(P₋)` of the closed-shell `2 P Pᵀ`, an identity of the bilinear form, no difference quotient |
+    /// | `F^A_L = F^A^x K + Cᵀ G^x[dD_a] C` | `dD_a = C̃_a γ C_aᵀ + C_a γ C̃_aᵀ`, the same at `P γ Pᵀ`, `R = ½ [P₊ γ  −P₋ γ]`, `P± = C_act ± C̃_act` |
     /// | `A_L = Σ_uvw [(pũ\|vw)^x + (pu\|ṽw)^x + (pu\|vw̃)^x] Γ_tuvw` | `B̃^xᵀ Y + B̃ᵀ Y^x + B^xᵀ Ỹ + Bᵀ Ỹ^x`, B̃ and B̃^x the transform and the derivative transform over `(C, C̃_act)`, `Ỹ = (B̃_aa + B̃_aaᵀ) Γ` with each active pair transposed (Γ is symmetric in a pair only with the other's): a second walk |
     /// | the result | `assemble(F^I_L, F^A_L, A_L) + F^[x] Kᵀ` on the host, every column filled |
     ///
@@ -1779,7 +1780,7 @@ impl Tenants<'_> {
         } = rotation
             .as_mut()
             .expect("the spans were laid out with the rotation");
-        let [hx, _, fi, fa, gc, ga] = stacks;
+        let [hx, _, fi, fa, gc, _] = stacks;
 
         // 1. h^x in the MO basis, F^I^x's start at it, ½ C_act γ and C̃ = C K.
         let stage = scope!("to MO");
@@ -1919,13 +1920,16 @@ impl Tenants<'_> {
 
         stage.end([held.gpu(GPU0).stream()])?;
 
-        // 4. G^x of the rotated densities onto them, each by the
-        //    polarization of a closed-shell density at P± = X ± X̃, X̃ = C̃'s
-        //    columns of X: `D(P₊) − D(P₋)` is exactly twice the rotated
-        //    density, so `½ (G^x(P₊) − G^x(P₋))` is G^x of it, an identity
-        //    of the bilinear form and no difference quotient. The core's
-        //    `2 P Pᵀ` at (P, None), the active density's `P γ Pᵀ` at
-        //    (P, ½ P γ); each pair's G^x into the two free stacks.
+        // 4. G^x of the rotated densities onto them, each the symmetric
+        //    part of a non-symmetric pair `(X, X̃)`, X̃ = C̃'s columns of X,
+        //    as one two-factor walk at 2 k columns: `L = [P₊ P₋]` and
+        //    `R = [r₊ −r₋]`, `P± = X ± X̃`, `r± = P±` for the core's
+        //    `2 P Pᵀ` and `½ P± γ` for the active density's `P γ Pᵀ`, so
+        //    `2 L Rᵀ = D(P₊) − D(P₋)` is exactly twice the rotated density
+        //    and half its G^x is G^x of it, an identity of the bilinear
+        //    form and no difference quotient. The columns go in chunks of
+        //    at most n_ao, the manager's widest factor, each walk's G^x
+        //    added to the last's: one walk unless `2 k > n_ao`.
         let stage = scope!("rotated jk derivative");
         for (columns, k, into) in [(0, nc, &mut *fil), (nc, a, &mut *fal)] {
             if k == 0 {
@@ -1935,14 +1939,16 @@ impl Tenants<'_> {
                 part(&c, n * columns, n * k),
                 part(c_rot, n * columns, n * k),
             );
-            let active = columns == nc;
-            for (sign, sum) in [(1.0, &mut *gc), (-1.0, &mut *ga)] {
-                {
-                    let gpu = held.gpu(GPU0);
-                    let mut p = part_mut(factor, 0, n * k);
+            let (nk, ki, active) = (n * k, k as i32, columns == nc);
+            let (mut lefts, mut rights) = split_at_mut(&mut *factor, 2 * nk);
+            {
+                let gpu = held.gpu(GPU0);
+                for (sign, side) in [(1.0, 0), (-1.0, 1)] {
+                    let mut p = part_mut(&mut lefts, side * nk, nk);
                     gpu.geam(
-                        OP_N, OP_N, ni, k as i32, 1.0, &x, ni, sign, &x_rot, ni, &mut p, ni,
+                        OP_N, OP_N, ni, ki, 1.0, &x, ni, sign, &x_rot, ni, &mut p, ni,
                     )?;
+                    let mut r = part_mut(&mut rights, side * nk, nk);
                     if active {
                         gpu.gemm(
                             OP_N,
@@ -1950,28 +1956,39 @@ impl Tenants<'_> {
                             ni,
                             ai,
                             ai,
-                            0.5,
-                            &part(factor, 0, n * a),
+                            0.5 * sign,
+                            &part(&lefts, side * nk, nk),
                             ni,
                             &gamma,
                             ai,
                             0.0,
-                            right,
+                            &mut r,
                             ni,
+                        )?;
+                    } else {
+                        gpu.geam(
+                            OP_N, OP_N, ni, ki, sign, &x, ni, 1.0, &x_rot, ni, &mut r, ni,
                         )?;
                     }
                 }
-                let second = active.then(|| part(right, 0, n * a));
+            }
+            for (i, start) in (0..2 * k).step_by(n).enumerate() {
+                let cols = start..(start + n).min(2 * k);
+                let beta = if i == 0 { 0.0 } else { 1.0 };
                 manager.jk_derivative(
                     dims,
                     bases,
                     held,
                     records,
                     atoms.clone(),
-                    (part(factor, 0, n * k), second, k),
+                    (
+                        part(&lefts, n * cols.start, n * cols.len()),
+                        Some(part(&rights, n * cols.start, n * cols.len())),
+                        cols.len(),
+                    ),
                     m1,
                     atoms.len(),
-                    fock_carry((c, n, m, first), sum, (square, half), 0.0),
+                    fock_carry((c, n, m, first), gc, (square, half), beta),
                 )?;
             }
             let gpu = held.gpu(GPU0);
@@ -1981,31 +1998,17 @@ impl Tenants<'_> {
                 OP_N,
                 wmi,
                 1,
+                1.0,
+                &part(into, 0, whole),
+                wmi,
                 0.5,
                 &part(gc, 0, whole),
-                wmi,
-                -0.5,
-                &part(ga, 0, whole),
                 wmi,
                 &mut part_mut(hx, 0, whole),
                 wmi,
             )?;
-            gpu.geam(
-                OP_N,
-                OP_N,
-                wmi,
-                1,
-                1.0,
-                &part(into, 0, whole),
-                wmi,
-                1.0,
-                &part(hx, 0, whole),
-                wmi,
-                &mut part_mut(gc, 0, whole),
-                wmi,
-            )?;
             gpu.stream()
-                .copy_device(&mut part_mut(into, 0, whole), &part(gc, 0, whole))?;
+                .copy_device(&mut part_mut(into, 0, whole), &part(hx, 0, whole))?;
         }
 
         stage.end([held.gpu(GPU0).stream()])?;
