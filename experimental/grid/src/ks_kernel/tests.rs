@@ -2,6 +2,7 @@
 //! functional reaches from outside, an LDA taken through the arms a GGA takes,
 //! its ∇ρ nonzero.
 
+use super::derivative::matrix_derivative;
 use super::nuclear::form_gradient;
 use super::*;
 use crate::becke::Scheme;
@@ -65,6 +66,23 @@ fn gradient_at_zero_sigma_partials_is_the_lda_s() {
     let (x, y) = (symmetric(65611, nao), symmetric(65612, nao));
     let [lda, gga] = [0, 1]
         .map(|order| form_gradient(&grid, &set, [&dm, &x, &y], LDA, order).expect("a gradient"));
+    let off = largest_difference(&gga, &lda);
+    println!("off {off:.1e}");
+    assert!(off <= BAR, "{off:e}");
+}
+
+#[test]
+fn derivative_at_zero_sigma_partials_is_the_lda_s() {
+    let (z, nuclei) = molecule("water");
+    let set = basis(&z, &nuclei);
+    let nao = Ao::new(&set).nao();
+    let grid = MolecularGrid::new(&z, &nuclei, 1, Scheme::Ssf).expect("the grid");
+    let dm = density_matrix(65600, nao);
+    let x = symmetric(65601, nao);
+    let a = [0.3, -0.2, 0.5, -0.1, 0.4, 0.2, -0.4, 0.1, 0.3];
+    let [lda, gga] = [0, 1].map(|order| {
+        matrix_derivative(&grid, &set, [&dm, &x], LDA, &a, order).expect("a derivative")
+    });
     let off = largest_difference(&gga, &lda);
     println!("off {off:.1e}");
     assert!(off <= BAR, "{off:e}");
