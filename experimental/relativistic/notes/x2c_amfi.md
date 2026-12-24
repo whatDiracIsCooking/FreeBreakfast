@@ -124,15 +124,11 @@ One run each, the cloud container, 2 threads.
   (CASCI and all three operators); 8.99 s in all. I needed no trimming.
 - `cargo test --locked --test x2c_amfi` (debug): O 0.1 s, S 0.5 s, Br 6.2–6.6
   s, I 23.1 s a block (bar: 2 minutes); thioformaldehyde's operator
-  0.94 s; the file 72.7 s.
-
-An I block holds `so2e`'s full `3 N⁴` array while it is built (N = 105,
-2.9 GB); the test builds its blocks one at a time.
+  0.94 s; the file 72.7 s. Since #6163 the mean field is `so2e::contract`,
+  which holds no `3 N⁴` array: Br 0.4–0.5 s, I 0.9 s, the file 5.9 s
+  (`notes/so2e.md`).
 
 ## Follow-ups
 
 - Bake the X2C-AMFI blocks per (element, basis) beside the SAD stamps, as
   for AMFI: the port's job.
-- `so2e::one_center` stores the whole `3 N⁴` array; a contraction at the
-  density as the integrals are formed would take an atom past I's 2.9 GB
-  (an idea, not needed by any bar here).

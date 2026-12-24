@@ -165,7 +165,7 @@ its 80 files byte for byte (rerun below).
 | `⟨z\|H\|c⟩` vs its transition RDMs, relative | generator | 1e-12 | 5.6e-16 |
 | the multipliers along each direction vs the forward responses (`responses`' `U`, `dc_I/dt`, `H^t`), of the largest | generator | 1e-9 | 1.1e-11 |
 | the point vs the harness's `C` | generator | 1e-9 | 0.0 |
-| committed files vs recomputation (`--check`) | generator | 1e-9 | 0.0 |
+| committed files vs recomputation (`--check`; the right-hand sides rewritten since, #6163) | generator | 1e-9 | 1.1e-13 |
 | **measured, not gated**: `dE_I` through this solve vs PySCF's `grad.casci`, of the largest | generator | 1e-6 | 7.9e-6 |
 
 All of check (b) and check (a) pass, both molecules, both operators, both
