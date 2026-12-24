@@ -9,6 +9,13 @@
 //! - [`finish`] is the same on the device (`kernels/finish.cu`): the
 //!   batch's energy, the scale of its bar and its poles, six doubles down
 //!   in place of y's rows.
+//! - [`host::Terms`] is `pc_adjoint.rs`'s `Terms::walk` at `Class::Srsi`:
+//!   the multipliers' seed-free terms, the bras' couplings and the
+//!   orbital energies' bars' terms of one batch, on the host after the
+//!   walk's download, before their upload.
+//! - [`terms`] is the same on the device (`kernels/terms.cu`): its rows
+//!   left on the card where the seeds' gemms read them, its sums in a
+//!   buffer of [`sums_len`] doubles.
 //!
 //! A kernel is a `kernels/<name>.cu` with its C ABI in `kernels/<name>.h`
 //! (`build.rs` compiles every one into `libfb_srsi_reverse.so`), its
@@ -58,6 +65,51 @@ unsafe extern "C" {
         partials: *mut f64,
         out: *mut f64,
     ) -> fb_launch_status;
+
+    /// terms.cu: Srsi's multipliers' terms over the batch `[b0, b0 + nb)`
+    /// with `nbra` bras, into `a_terms` (`g`, each `g_I`), `y_terms` (`p`,
+    /// each `q_I`), `w` and `delta`, and `sums` ([`sums_len`]), `dots` its
+    /// scratch ([`dots_len`]).
+    fn fb_srsi_terms(
+        stream: wwr_stream,
+        nb: i32,
+        nv: i32,
+        nc: i32,
+        m: i32,
+        b0: i32,
+        nbra: i32,
+        y: *const f64,
+        ys: *const f64,
+        lambda: *const f64,
+        ev: *const f64,
+        ec: *const f64,
+        a_terms: *mut f64,
+        y_terms: *mut f64,
+        w: *mut f64,
+        delta: *mut f64,
+        dots: *mut f64,
+        sums: *mut f64,
+    ) -> fb_launch_status;
+}
+
+/// The signed outputs of [`terms`]'s sums at `nbra` bras over `nc` core
+/// and `nv` virtual orbitals: the core orbitals' bars' terms, the ket's
+/// then each bra's (`(1 + nbra) nc`), the virtual orbitals' laid the same
+/// (`(1 + nbra) nv`), then each bra's coupling; `sums` holds twice this,
+/// each output's sum of absolute terms after the signed ones.
+pub fn outputs(nbra: usize, nc: usize, nv: usize) -> usize {
+    (1 + nbra) * (nc + nv) + nbra
+}
+
+/// [`terms`]'s `sums`' doubles.
+pub fn sums_len(nbra: usize, nc: usize, nv: usize) -> usize {
+    2 * outputs(nbra, nc, nv)
+}
+
+/// [`terms`]'s scratch over `batch` at `nbra` bras
+/// (`2 FB_SRSI_TERMS_DOT_ROWS(nbra)` doubles a tuple).
+pub fn dots_len(batch: Batch, nbra: usize) -> usize {
+    2 * (1 + 2 * nbra) * batch.tuples()
 }
 
 /// One batch's orbitals: `nc` core, `nv` virtual, `m` modes, the virtual
@@ -109,6 +161,62 @@ pub struct Finish {
 /// this times its tuple's largest carries nothing.
 pub fn noise_floor(dim: usize) -> f64 {
     NOISE * f64::EPSILON * (dim as f64).sqrt()
+}
+
+/// The harnesses' seeded inputs: L-RSB's shapes, the real run's orbital
+/// energies' ranges, and the generator.
+pub mod inputs {
+    /// L-RSB's core orbitals; with its virtual orbitals and Srsi's modes:
+    /// SA(2)-CAS(12,12), `d = 2n = 24`, none dropped (`02_energy/run.log`:
+    /// "Srsi … (0 dropped)").
+    pub const NC: usize = 87;
+    /// L-RSB's virtual orbitals.
+    pub const NV: usize = 431;
+    /// Srsi's modes at L-RSB.
+    pub const M: usize = 24;
+
+    /// The reverse walk's batch width at L-RSB: 14 batches a sweep
+    /// (`walks.md`'s 112 slabs over 4 sweeps, 2 a batch), the smallest width
+    /// that makes 14 of 431.
+    pub const WIDTH: usize = 31;
+
+    /// The real run's orbital energies' ranges, hartree
+    /// (`.temp/nevpt2/rsb/sim/261213/02_energy/out/casscf_orbital_energies.npy`):
+    /// its 87 core and 431 virtual orbitals.
+    pub const CORE: (f64, f64) = (-15.745956253932055, -0.5062681689644362);
+    /// The virtual orbitals' range, as the core's.
+    pub const VIRT: (f64, f64) = (0.06862656062365473, 3.3629205848359818);
+
+    /// λ's range, chosen to match the run's active orbital energies
+    /// `[-0.568, 0.209]`: Srsi's λ are the active space's one-particle levels.
+    pub const LAMBDA: (f64, f64) = (-0.5681395232634243, 0.20878367107626006);
+
+    /// The unit round-off, `2⁻⁵³`.
+    pub const U: f64 = f64::EPSILON / 2.0;
+
+    /// A fixed LCG: the next value in `[0, 1)`, 53 random bits.
+    pub struct Lcg(pub u64);
+
+    impl Lcg {
+        /// The next value in `[0, 1)`.
+        pub fn unit(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 11) as f64) / ((1u64 << 53) as f64)
+        }
+
+        /// The next value in `[lo, hi)`.
+        pub fn within(&mut self, (lo, hi): (f64, f64)) -> f64 {
+            lo + (hi - lo) * self.unit()
+        }
+
+        /// `n` values in `range`.
+        pub fn fill(&mut self, n: usize, range: (f64, f64)) -> Vec<f64> {
+            (0..n).map(|_| self.within(range)).collect()
+        }
+    }
 }
 
 /// The host path, as the reverse walk runs it today.
@@ -202,6 +310,206 @@ pub mod host {
             largest: poles.largest,
         }
     }
+
+    /// `pc_adjoint.rs`'s `Terms`, its fields as the walk lends them from
+    /// its host end: the ket's `g`, each bra's `g_I`, the ket's `ȳ` on its
+    /// own rows `p`, each bra's term of it `q`, the ket's weights `w`, each
+    /// bra's `y`, the bras' couplings and the orbitals' bars' terms, the
+    /// ket's then each bra's.
+    pub struct Terms<'b> {
+        /// The ket's own amplitudes `g = y / (λ + Δ)`.
+        pub g: &'b mut [f64],
+        /// Each bra's `g_I`.
+        pub gb: &'b mut [f64],
+        /// The ket's `ȳ` on its own rows at a unit weight.
+        pub p: &'b mut [f64],
+        /// Each bra's term of it.
+        pub q: &'b mut [f64],
+        /// The ket's weights.
+        pub w: &'b mut [f64],
+        /// Each bra's `y`, the read's rows each.
+        pub ys: &'b [f64],
+        /// Each bra's coupling, added onto.
+        pub couplings: &'b mut [f64],
+        /// The core orbitals' bars, a term's at its index times their count.
+        pub core_bar: &'b mut [f64],
+        /// The virtual orbitals', laid as the core's.
+        pub virt_bar: &'b mut [f64],
+    }
+
+    impl Terms<'_> {
+        /// `Terms::walk` at `Class::Srsi` (`Pair::Exchange`, `each_tuple`'s
+        /// Srsi arm in line): the read `y` of `batch` (its direct rows,
+        /// then its exchange rows) over the modes `λ`.
+        pub fn walk(
+            &mut self,
+            batch: Batch,
+            y: &[f64],
+            lambda: &[f64],
+            (ec, ev): (&[f64], &[f64]),
+        ) {
+            let Batch { nc, nv, b0, nb, .. } = batch;
+            let m = lambda.len();
+            let rows = self.g.len();
+            let mut each = |t: usize, delta: f64, virt: &[usize], core: &[usize]| {
+                let o = t * m;
+                let yo = &y[o..o + m];
+                let w_out = &mut self.w[o..o + m];
+                let (g_out, p_out) = (&mut self.g[o..o + m], &mut self.p[o..o + m]);
+                let mut own = 0.0;
+                for (k, &l) in lambda.iter().enumerate() {
+                    let den = l + delta;
+                    let g = yo[k] / den;
+                    let gx = y[rows + o + k] / den;
+                    let (w, p) = (2.0 * g - gx, -(4.0 * g - gx));
+                    (g_out[k], w_out[k], p_out[k]) = (g, w, p);
+                    own += g * w;
+                }
+                for &v in virt {
+                    self.virt_bar[v] += own;
+                }
+                for &i in core {
+                    self.core_bar[i] -= own;
+                }
+                for r in 0..self.couplings.len() {
+                    let at = r * rows + o;
+                    let yb = &self.ys[at..at + m];
+                    let mut coupling = self.couplings[r];
+                    let mut bra = 0.0;
+                    for (k, &l) in lambda.iter().enumerate() {
+                        let gb = yb[k] / (l + delta);
+                        self.gb[at + k] = gb;
+                        self.q[at + k] = -2.0 * gb;
+                        coupling -= yb[k] * w_out[k];
+                        bra += gb * w_out[k];
+                    }
+                    self.couplings[r] = coupling;
+                    for &v in virt {
+                        self.virt_bar[(1 + r) * nv + v] += bra;
+                    }
+                    for &i in core {
+                        self.core_bar[(1 + r) * nc + i] -= bra;
+                    }
+                }
+            };
+            for r in 0..nb {
+                for (s, &e_s) in ev.iter().enumerate() {
+                    for (i, &e_i) in ec.iter().enumerate() {
+                        let t = (r * nv + s) * nc + i;
+                        let delta = ev[b0 + r] + e_s - e_i;
+                        each(t, delta, &[b0 + r, s], &[i]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `pc_adjoint.rs`'s `deltas` at `Class::Srsi`: each tuple's
+    /// `e_r + e_s − e_i` into `into`, in the walk's host end.
+    pub fn deltas(batch: Batch, (ec, ev): (&[f64], &[f64]), into: &mut [f64]) {
+        let Batch { b0, nb, .. } = batch;
+        let all = ev[b0..b0 + nb].iter().flat_map(|&e_r| {
+            ev.iter()
+                .flat_map(move |&e_s| ec.iter().map(move |&e_i| e_r + e_s - e_i))
+        });
+        for (to, d) in into.iter_mut().zip(all) {
+            *to = d;
+        }
+    }
+}
+
+/// [`host::Terms::walk`] on the device, queued on `gpu`'s stream, over
+/// `y` (the batch's direct then exchange rows), `ys` (`nbra` bras' rows),
+/// `lambda`, `ev` and `ec`: into `a_terms` the ket's `g` then each bra's
+/// `g_I`, into `y_terms` the ket's `p` then each bra's `q_I`, into `w`
+/// the ket's weights and into `delta` each tuple's Δ, each laid as the
+/// walk's host end lays them; into `sums` the batch's [`outputs`] (the
+/// terms the host adds onto its orbital bars and couplings, which are not
+/// added to here) and their sums of absolute terms. `dots` holds
+/// [`dots_len`].
+///
+/// # Errors
+/// A buffer too short for the batch, a dimension past `i32`, or the
+/// launch's status.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the batch, its inputs and its outputs"
+)]
+pub fn terms(
+    gpu: &GpuResources,
+    (batch, nbra): (Batch, usize),
+    (y, ys): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    lambda: &impl DeviceSlice<f64>,
+    (ec, ev): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    (a_terms, y_terms): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    (w, delta): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    dots: &mut impl DeviceSliceMut<f64>,
+    sums: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let Batch { nc, nv, m, b0, nb } = batch;
+    let rows = batch.tuples() * m;
+    let fits = |x: usize| i32::try_from(x).is_ok();
+    if y.len() < batch.y_len()
+        || ys.len() < nbra * rows
+        || lambda.len() != m
+        || ec.len() != nc
+        || ev.len() != nv
+        || b0 + nb > nv
+        || a_terms.len() < (1 + nbra) * rows
+        || y_terms.len() < (1 + nbra) * rows
+        || w.len() < rows
+        || delta.len() < batch.tuples()
+        || dots.len() < dots_len(batch, nbra)
+        || sums.len() < sums_len(nbra, nc, nv)
+        || ![nc, nv, m, b0, nb, nbra].into_iter().all(fits)
+    {
+        return Err(Error::config(format!(
+            "srsi terms: {batch:?} at {nbra} bras over y {}, ys {}, λ {}, ec {}, ev {}, a {}, \
+             ȳ {}, w {}, Δ {}, dots {}, sums {}",
+            y.len(),
+            ys.len(),
+            lambda.len(),
+            ec.len(),
+            ev.len(),
+            a_terms.len(),
+            y_terms.len(),
+            w.len(),
+            delta.len(),
+            dots.len(),
+            sums.len()
+        )));
+    }
+    let (a_terms, y_terms) = (write_address(a_terms), write_address(y_terms));
+    let (w, delta) = (write_address(w), write_address(delta));
+    let (dots, sums) = (write_address(dots), write_address(sums));
+    let stream = gpu.stream().raw();
+    // SAFETY: y holds the batch's direct and exchange rows, ys nbra bras'
+    // rows, λ m doubles, ec and ev nc and nv, and a_terms, y_terms, w,
+    // delta, dots and sums what the kernels write (each checked above);
+    // every dimension fits an i32.
+    let launch = || unsafe {
+        fb_srsi_terms(
+            stream,
+            nb as i32,
+            nv as i32,
+            nc as i32,
+            m as i32,
+            b0 as i32,
+            nbra as i32,
+            y.as_ptr(),
+            ys.as_ptr(),
+            lambda.as_ptr(),
+            ev.as_ptr(),
+            ec.as_ptr(),
+            a_terms,
+            y_terms,
+            w,
+            delta,
+            dots,
+            sums,
+        )
+    };
+    launch_status("fb_srsi_terms", launch)
 }
 
 /// [`host::finish`] on the device, queued on `gpu`'s stream: over `y`,

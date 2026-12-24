@@ -19,52 +19,8 @@ use std::time::Instant;
 
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::part;
+use fb_srsi_reverse::inputs::{CORE, LAMBDA, Lcg, M, NC, NV, U, VIRT, WIDTH};
 use fb_srsi_reverse::{BLOCKS, Batch, Card, FIELDS, Finish, finish, host, noise_floor, read_out};
-
-/// L-RSB's core and virtual orbitals and Srsi's modes: SA(2)-CAS(12,12),
-/// `d = 2n = 24`, none dropped (`02_energy/run.log`: "Srsi … (0 dropped)").
-const NC: usize = 87;
-const NV: usize = 431;
-const M: usize = 24;
-
-/// The reverse walk's batch width at L-RSB: 14 batches a sweep
-/// (`walks.md`'s 112 slabs over 4 sweeps, 2 a batch), the smallest width
-/// that makes 14 of 431.
-const WIDTH: usize = 31;
-
-/// The real run's orbital energies' ranges, hartree
-/// (`.temp/nevpt2/rsb/sim/261213/02_energy/out/casscf_orbital_energies.npy`):
-/// its 87 core and 431 virtual orbitals.
-const CORE: (f64, f64) = (-15.745956253932055, -0.5062681689644362);
-const VIRT: (f64, f64) = (0.06862656062365473, 3.3629205848359818);
-
-/// λ's range, chosen to match the run's active orbital energies
-/// `[-0.568, 0.209]`: Srsi's λ are the active space's one-particle levels.
-const LAMBDA: (f64, f64) = (-0.5681395232634243, 0.20878367107626006);
-
-/// The unit round-off, `2⁻⁵³`.
-const U: f64 = f64::EPSILON / 2.0;
-
-/// A fixed LCG: the next value in `[0, 1)`, 53 random bits.
-struct Lcg(u64);
-
-impl Lcg {
-    fn unit(&mut self) -> f64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((self.0 >> 11) as f64) / ((1u64 << 53) as f64)
-    }
-
-    fn within(&mut self, (lo, hi): (f64, f64)) -> f64 {
-        lo + (hi - lo) * self.unit()
-    }
-
-    fn fill(&mut self, n: usize, range: (f64, f64)) -> Vec<f64> {
-        (0..n).map(|_| self.within(range)).collect()
-    }
-}
 
 /// Equal, a NaN equal to a NaN.
 fn same(a: f64, b: f64) -> bool {
