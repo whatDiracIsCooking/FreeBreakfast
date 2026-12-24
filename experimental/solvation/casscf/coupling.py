@@ -14,10 +14,11 @@ symmetrized transition density `D_IJ` for the root's and no nuclei:
 - `multipliers`: `gradient.respond` at `H z = -s_IJ`, `s_IJ` the
   `source.pair_source`, and `K(D_IJ)` with it in the overlap's term.
 
-The Z-vector has no component along any averaged root. The turn of two roots
-into each other is what the gap divides, not a rotation `E_SA` determines: at
-equal weights it leaves `Dbar` and `E_SA` as they are. So `s_IJ` and the
-operator are projected off all the roots, and unequal weights are refused.
+The Z-vector solved here has no component along any averaged root. The turn of
+two roots into each other is what the gap divides, not a rotation `E_SA`
+determines: at equal weights it leaves `Dbar` and `E_SA` as they are. So `s_IJ`
+and the operator are projected off all the roots, and unequal weights are
+refused; at those a caller gives the Z-vector, `unequal`'s.
 
 The CSF term, `<I|J>`'s derivative by the basis functions' centres, is PySCF's
 own: the field is no function of them beyond what the numerator carries.
@@ -111,19 +112,11 @@ def _csf_term(
     )
 
 
-def coupling(
-    functional: field.Functional,
-    point: field.Point,
-    bra: int,
-    ket: int,
-    pair_kernel: bool = True,
-) -> Coupling:
-    """`<I|dJ/dR>` at a converged `point`, I = `bra`, J = `ket`.
-    `pair_kernel` leaves `K(D_IJ)` out of the right-hand side: wrong, and for
-    showing it."""
+def _multipliers(
+    functional: field.Functional, point: field.Point, bra: int, ket: int, source_of
+) -> np.ndarray:
+    """The Z-vector at equal weights, off every averaged root."""
     assert np.ptp(functional.weights) < 1e-12, "the roots' weights differ"
-    density = source.pair_density(functional, point, bra, ket)
-    source_of = source.pair_source if pair_kernel else source.pair_gradient
     rhs = -off_the_roots(functional, point, source_of(functional, point, bra, ket))
     hessian = HessianVector(functional, point)
 
@@ -132,11 +125,29 @@ def coupling(
         return off_the_roots(functional, point, hessian(projected))
 
     # The preconditioner may put a component along the roots back.
-    z = off_the_roots(
+    return off_the_roots(
         functional,
         point,
         solve.linear_solve(hessian, product, rhs, gradient.MULTIPLIER_RTOL),
     )
+
+
+def coupling(
+    functional: field.Functional,
+    point: field.Point,
+    bra: int,
+    ket: int,
+    pair_kernel: bool = True,
+    z: np.ndarray | None = None,
+) -> Coupling:
+    """`<I|dJ/dR>` at a converged `point`, I = `bra`, J = `ket`.
+    `pair_kernel` leaves `K(D_IJ)` out of the right-hand side: wrong, and for
+    showing it. `z` is a Z-vector to take instead of solving for the one of
+    equal weights; the weights are then any."""
+    if z is None:
+        source_of = source.pair_source if pair_kernel else source.pair_gradient
+        z = _multipliers(functional, point, bra, ket, source_of)
+    density = source.pair_density(functional, point, bra, ket)
     e_bra, e_ket = (source.pair_element(functional, point, r, r) for r in (bra, ket))
     return Coupling(
         state=_state_term(functional, point, bra, ket),

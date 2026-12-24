@@ -85,7 +85,69 @@ Each module fills its own section.
 
 ### `unequal`
 
-Not built yet (#6401).
+A turn of two averaged roots, `c_I + t c_J` and `c_J − t c_I`, changes `D̄`
+by `2t (w_I − w_J) D_IJ`. At equal weights that is zero; at unequal ones `F̄`
+moves with the turns, so they stay in the Z-vector's space, each CI row
+projected off its own root and no other.
+
+- *Gradient.* `gradient.root_gradient` is that already and takes any weights:
+  nothing in it changed.
+- *Coupling.* The numerator is still `⟨I|d(H + F̄)|J⟩`, over the gap. The CI
+  rows of its source at a fixed `F̄`, `e_J c_J` and `e_I c_I`, are its own
+  derivative by the turn, which the gap divides: they stay out. Those of
+  `K(D_IJ)` stay whole. Everything else is `coupling.py`'s.
+
+The operator is not singular along the turns. Over the two rows' components
+`(⟨J|δc_I⟩, ⟨I|δc_J⟩)` it is, less the kernel,
+`diag(2w_I (e_J − e_I), 2w_J (e_I − e_J))`: SA-2 at (0.7, 0.3) has 0.217 and
+−0.093, and the kernel moves them by 1e-3. On a turn that is
+`2 (w_I − w_J)(e_J − e_I)`, zero at equal weights, but the two rows by
+themselves are not singular there either: the solve gives a turn, which
+changes no density, and the coupling is `coupling.py`'s.
+
+| Function | What |
+|----------|------|
+| `pair_source` | the right-hand side of a pair, the element's own turns out and `K(D_IJ)`'s in |
+| `multipliers` | `z` of `H z = −s` for any source, the turns in its space |
+| `coupling` | the two and `coupling.coupling(..., z=z)`, whose new `z` replaces its own solve and lifts its refusal of unequal weights |
+
+`test_unequal.py`, 17 tests in 346 s on a shared box, two thirds of it the
+displaced CASSCFs; skewed formaldehyde, SA-2 at (0.7, 0.3) and SA-3 at
+(0.5, 0.3, 0.2), every root and pair, C-PCM and IEF-PCM:
+
+| Check | Bar | Largest seen |
+|-------|-----|--------------|
+| (a) each root's gradient against the difference of the re-converged `E_I + g_I` (hartree/bohr) | 1e-6 | 2.4e-8 |
+| (a) each coupling against the difference of the overlaps, both orders (bohr⁻¹) | 1e-6 | 6.3e-8 |
+| antisymmetry in the pair (bohr⁻¹) | 1e-9 | 1.1e-14 |
+| at equal weights, `coupling.coupling`'s (bohr⁻¹) | 1e-9 | 7.8e-13 |
+| at equal weights, `gradient.root_gradient`'s multipliers (hartree/bohr) | 1e-9 | 0, the same solve |
+
+The difference is three-point at 5e-4 bohr, and what is seen is its
+truncation: the five-point value at the same step, by hand in IEF-PCM, is
+2.4e-8 (energies) and 6.3e-8 (overlaps) from it, and the gradients are 3.5e-10
+and the couplings 2.0e-11 from that one.
+
+What leaving the turns out misses by, along the difference's direction, and the
+largest of the twelve elements in brackets. *Source*: the source's
+components along the roots dropped, the operator whole. *Both*: the Z-vector
+solved off every averaged root, `coupling.py`'s recipe at unequal weights.
+IEF-PCM; C-PCM's couplings are the same to a tenth of each:
+
+| | Source | Both |
+|--|--------|------|
+| SA-2 ⟨0\|d1⟩, bohr⁻¹ | 1.1e-4 (7.6e-4) | 2.3e-3 (1.5e-2) |
+| SA-3 ⟨0\|d1⟩ | 7.2e-5 (4.4e-4) | 8.8e-4 (6.9e-3) |
+| SA-3 ⟨0\|d2⟩ | 1.5e-3 (4.6e-3) | 7.5e-3 (2.3e-2) |
+| SA-3 ⟨1\|d2⟩ | 1.6e-6 (2.2e-5) | 6.6e-4 (6.1e-3) |
+| SA-2 roots 0, 1, hartree/bohr | 1.7e-7, 3.9e-7 (2.6e-6) | 8.5e-7, 2.0e-6 (1.3e-5) |
+| SA-3 roots 0, 1, 2 | 2.5e-5, 2.3e-4, 2.9e-4 (8.9e-4) | 3.1e-5, 1.2e-3, 1.7e-3 (5.4e-3) |
+
+So a coupling needs them in both places. SA-3's ⟨1|d2⟩ hardly reads the
+source's share along this direction, 1.6 times the bar, so the test holds
+the largest miss of a case to ten times the bar and not each pair's. SA-2's
+gradients read them little too, and the test's gradient is SA-3's root 0.
+The *source* couplings and that gradient are tested; the rest is by hand.
 
 ### `dynamic`
 
