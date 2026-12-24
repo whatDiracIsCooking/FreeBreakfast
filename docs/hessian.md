@@ -1201,6 +1201,10 @@ In `fb-integrals`, `integrals/gpu/src/df_eri/`:
   atoms of the call and a `ResidentScratch` of the records, the
   transform's, formed by its first call, so a step calls it a batch of
   atoms at a time as `transform_derivative` is called.
+  `EriManager::jk_derivative_densities` is the same call over several
+  densities at one `k`, each with its own fit and stacks, a group of
+  them a walk: each aux block's X is built once for the group, and the
+  run's trsm and `Σ_Q B_Q G_Q` take the group's G side by side (#6151).
 
 ### The kernels
 
