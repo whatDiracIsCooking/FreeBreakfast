@@ -25,6 +25,12 @@
 //! with each pair's RDMs moved along themselves, so the stack moves and
 //! h̄'s pass through the direction's RDMs is read.
 //!
+//! The gate runs the second difference along a alone, at
+//! `h8_sto3g_sa3_polished` and the default floor
+//! (`along_one_direction_the_uniform_product_is_the_second_difference`);
+//! the symmetry, the stencil at 2h, the cation and the moved RDMs are the
+//! nightly's (`docs/testing.md`, "Slow cases").
+//!
 //! **A direction's ḣ is diagonal.** The product takes h's off-diagonal
 //! as zero (it takes no turning frame's tangent), so each direction's integrals
 //! are projected, on the host, off the three gradients of ḣ_rs, r < s,
@@ -439,8 +445,14 @@ fn largest(terms: &[f64]) -> f64 {
 }
 
 /// The module's two (c) checks at `case`, `floor`, the RDMs' share `rdms`
-/// and the stencil's `step`.
-fn symmetric_and_the_second_difference(case: &str, (floor, rdms): (f64, f64), step: f64) {
+/// and the stencil's `step`; with `symmetric` false, the second
+/// difference alone, along a alone and at `step` alone.
+fn symmetric_and_the_second_difference(
+    case: &str,
+    (floor, rdms): (f64, f64),
+    step: f64,
+    symmetric: bool,
+) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -460,26 +472,22 @@ fn symmetric_and_the_second_difference(case: &str, (floor, rdms): (f64, f64), st
         direction(SEED + 1, &at, c.act, rdms),
     );
     let (bases, h_bar) = base_walks(&budget, &gpu, (&c, floor), &at, (&h, &w));
-    let got = product(
-        &budget,
-        &gpu,
-        (&c, floor),
-        &at,
-        &w,
-        (&bases, &h_bar),
-        &[&a, &b],
-    );
-    let (ab, ba, aa) = (terms(&got[1], &a), terms(&got[0], &b), terms(&got[0], &a));
+    let dirs: &[&Point] = if symmetric { &[&a, &b] } else { &[&a] };
+    let got = product(&budget, &gpu, (&c, floor), &at, &w, (&bases, &h_bar), dirs);
+    let aa = terms(&got[0], &a);
     let sum = |t: &[f64]| t.iter().sum::<f64>();
-    let scale = largest(&ab).max(largest(&ba));
-    let skew = (sum(&ab) - sum(&ba)).abs();
     let stencil = |step: f64| -> Vec<Vec<ClassEnergies>> {
         [-2.0, -1.0, 0.0, 1.0, 2.0]
             .iter()
             .map(|&k| forward(&budget, &gpu, (&c, floor), &at.moved(&a, k * step)))
             .collect()
     };
-    let (narrow, wide) = (stencil(step), stencil(2.0 * step));
+    let narrow = stencil(step);
+    let wide = if symmetric {
+        stencil(2.0 * step)
+    } else {
+        Vec::new()
+    };
     for k in 0..Class::ALL.len() {
         let kept = narrow[2][0].classes[k].dropped;
         for got in narrow.iter().chain(&wide) {
@@ -496,25 +504,34 @@ fn symmetric_and_the_second_difference(case: &str, (floor, rdms): (f64, f64), st
         let f: Vec<f64> = v.iter().map(|g| value(g)).collect();
         (-f[0] + 16.0 * f[1] - 30.0 * f[2] + 16.0 * f[3] - f[4]) / (12.0 * h * h)
     };
-    let (diff, diff_wide) = (second(&narrow, step), second(&wide, 2.0 * step));
-    let (miss, miss_wide) = ((sum(&aa) - diff).abs(), (sum(&aa) - diff_wide).abs());
+    let diff = second(&narrow, step);
+    let miss = (sum(&aa) - diff).abs();
     eprintln!(
         "{case} at the floor {floor:e}, RDMs' share {rdms}: h's largest off-diagonal {off:.1e}; \
-         ⟨a, H b⟩ {:.12e}, ⟨b, H a⟩ {:.12e}, skew {:.1e} of the largest term {scale:.1e}; ⟨a, H \
-         a⟩ {:.12e}, second difference {diff:.12e}, off {:.1e} (at 2h {:.1e}) of the largest \
-         term {:.1e} at the step {step:e}",
-        sum(&ab),
-        sum(&ba),
-        skew / scale,
+         ⟨a, H a⟩ {:.12e}, second difference {diff:.12e}, off {:.1e} of the largest term {:.1e} \
+         at the step {step:e}",
         sum(&aa),
         miss / largest(&aa),
-        miss_wide / largest(&aa),
         largest(&aa),
     );
-    assert!(
-        skew <= SYMMETRY * scale,
-        "{case}: ⟨a, H b⟩ against ⟨b, H a⟩ skew {skew:e}, over {SYMMETRY:e} of {scale:e}"
-    );
+    if symmetric {
+        let (ab, ba) = (terms(&got[1], &a), terms(&got[0], &b));
+        let scale = largest(&ab).max(largest(&ba));
+        let skew = (sum(&ab) - sum(&ba)).abs();
+        let miss_wide = (sum(&aa) - second(&wide, 2.0 * step)).abs();
+        eprintln!(
+            "{case}: ⟨a, H b⟩ {:.12e}, ⟨b, H a⟩ {:.12e}, skew {:.1e} of the largest term \
+             {scale:.1e}; the second difference at 2h off {:.1e}",
+            sum(&ab),
+            sum(&ba),
+            skew / scale,
+            miss_wide / largest(&aa),
+        );
+        assert!(
+            skew <= SYMMETRY * scale,
+            "{case}: ⟨a, H b⟩ against ⟨b, H a⟩ skew {skew:e}, over {SYMMETRY:e} of {scale:e}"
+        );
+    }
     assert!(
         miss <= DIFFERENCE * largest(&aa),
         "{case}: ⟨a, H a⟩ {:e} against the second difference {diff:e}, over {DIFFERENCE:e} of \
@@ -524,32 +541,46 @@ fn symmetric_and_the_second_difference(case: &str, (floor, rdms): (f64, f64), st
     );
 }
 
+/// The gate's: the second difference along a alone, at `STEP`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn along_one_direction_the_uniform_product_is_the_second_difference() {
+    symmetric_and_the_second_difference(CASE, (FLOOR, 0.0), STEP, false);
+}
+
+/// Slow (`docs/testing.md`, "Slow cases"): two directions' products and
+/// the stencil at 2h;
+/// `along_one_direction_the_uniform_product_is_the_second_difference` is
+/// its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_uniform_product_is_symmetric_and_the_second_difference() {
-    symmetric_and_the_second_difference(CASE, (FLOOR, 0.0), STEP);
+    if fb_core_gpu::device::fast_tests() {
+        return;
+    }
+    symmetric_and_the_second_difference(CASE, (FLOOR, 0.0), STEP, true);
 }
 
 /// Slow (`docs/testing.md`, "Slow cases"): a product's second difference;
-/// `the_uniform_product_is_symmetric_and_the_second_difference` is its family's
-/// representative.
+/// `along_one_direction_the_uniform_product_is_the_second_difference` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_the_cation_the_uniform_product_is_symmetric_and_the_second_difference() {
     if fb_core_gpu::device::fast_tests() {
         return;
     }
-    symmetric_and_the_second_difference(CATION, (FLOOR, 0.0), STEP);
+    symmetric_and_the_second_difference(CATION, (FLOOR, 0.0), STEP, true);
 }
 
 /// Slow (`docs/testing.md`, "Slow cases"): a product's second difference;
-/// `the_uniform_product_is_symmetric_and_the_second_difference` is its family's
-/// representative.
+/// `along_one_direction_the_uniform_product_is_the_second_difference` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_uniform_product_moving_the_rdms_is_symmetric_and_the_second_difference() {
     if fb_core_gpu::device::fast_tests() {
         return;
     }
-    symmetric_and_the_second_difference(CASE, (RAISED, 1.0), RAISED_STEP);
+    symmetric_and_the_second_difference(CASE, (RAISED, 1.0), RAISED_STEP, true);
 }

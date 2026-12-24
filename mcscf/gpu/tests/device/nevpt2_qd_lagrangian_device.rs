@@ -68,10 +68,13 @@
 //! The W form's refusals are `lagrangian.rs`'s unit test
 //! `a_wrong_w_or_weight_is_refused`.
 //!
-//! One plan a contraction, each built once for the binary. Each check's
-//! `_pc` case is the gate's; its `_sc_and_pc` case adds SC's plan and is
-//! the nightly's (`docs/testing.md`, "Slow cases"), and SC's half
-//! of `at_one_root_the_gate_is_the_single_states` is
+//! One plan a contraction, each built once for the binary. The gate runs
+//! a plan of its own, PC's one-root point and SA2's calls at W₁, W₂ and
+//! W₁ + W₂: the Z-vector, linearity and one root there
+//! (`at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc`).
+//! Each check's `_pc` case and its `_sc_and_pc` case, which adds SC's
+//! plan, are the nightly's (`docs/testing.md`, "Slow cases"), and SC's
+//! half of `at_one_root_the_gate_is_the_single_states` is
 //! `at_one_root_it_is_the_single_state_lagrangian_sc_and_pc`'s.
 
 #![allow(
@@ -233,6 +236,21 @@ struct ProbeOutput {
 #[derive(Clone, Copy)]
 struct Probe;
 
+/// The bus's extra: the contraction, and whether the plan is the gate's,
+/// the one-root point and SA2's calls at W₁, W₂ and W₁ + W₂ alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Pass {
+    contraction: Contraction,
+    gate: bool,
+}
+
+impl Pass {
+    /// The weight sets the plan runs.
+    fn sets(self) -> usize {
+        if self.gate { 1 } else { 2 }
+    }
+}
+
 /// The head `len` of `device` down through `staging`.
 fn download(
     held: &mut Held<'_>,
@@ -252,7 +270,7 @@ fn download(
 }
 
 /// h̄, Λ and X down.
-fn sums(held: &mut Held<'_>, s: &Shared<Contraction>, b: &mut Bufs) -> Result<[Vec<f64>; 3]> {
+fn sums(held: &mut Held<'_>, s: &Shared<Pass>, b: &mut Bufs) -> Result<[Vec<f64>; 3]> {
     let f = s.functional();
     let (mm, q) = (f.n_mo() * f.n_mo(), f.counts.aux);
     Ok([
@@ -274,7 +292,7 @@ fn sums(held: &mut Held<'_>, s: &Shared<Contraction>, b: &mut Bufs) -> Result<[V
 )]
 fn qd_at(
     tenants: &mut Tenants<'_>,
-    s: &Shared<Contraction>,
+    s: &Shared<Pass>,
     manager: &EriManager,
     held: &mut Held<'_>,
     point: (
@@ -368,7 +386,7 @@ fn qd_at(
 )]
 fn dynamic_refused(
     tenants: &mut Tenants<'_>,
-    s: &Shared<Contraction>,
+    s: &Shared<Pass>,
     manager: &EriManager,
     held: &mut Held<'_>,
     point: (
@@ -465,30 +483,26 @@ struct Call {
     columns: usize,
 }
 
-impl Step<Run<ProbeOutput, Contraction>> for Probe {
+impl Step<Run<ProbeOutput, Pass>> for Probe {
     const NAME: &'static str = "probe";
     type Output = ProbeOutput;
     type Reads = (EriS,);
     type Request = ();
 
-    fn slot(bus: &Run<ProbeOutput, Contraction>) -> &Slot<ProbeOutput> {
+    fn slot(bus: &Run<ProbeOutput, Pass>) -> &Slot<ProbeOutput> {
         &bus.probe
     }
 
-    fn placement(_: &Shared<Contraction>) -> Placement {
+    fn placement(_: &Shared<Pass>) -> Placement {
         Placement::AllGpus
     }
 
-    fn demands(
-        s: &Shared<Contraction>,
-        _: usize,
-        on: &mut Demands<'_, Run<ProbeOutput, Contraction>, Self>,
-    ) {
+    fn demands(s: &Shared<Pass>, _: usize, on: &mut Demands<'_, Run<ProbeOutput, Pass>, Self>) {
         let (device, pinned) = Cas::demands(s);
         on.bytes(EriS, device, pinned);
     }
 
-    fn mem_budget(s: &Shared<Contraction>, budget: &Budget<'_>) -> Result<ProbeOutput> {
+    fn mem_budget(s: &Shared<Pass>, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let f = s.functional();
         let (m, q) = (f.n_mo(), f.counts.aux);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
@@ -555,7 +569,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
     #[allow(clippy::too_many_lines, reason = "the probe, step by step")]
     fn compute(
         out: &mut ProbeOutput,
-        view: &View<'_, Run<ProbeOutput, Contraction>, Self>,
+        view: &View<'_, Run<ProbeOutput, Pass>, Self>,
         held: &mut Held<'_>,
         _: &StepStreams,
         lease: &Lease<'_>,
@@ -584,7 +598,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
             unreachable!("three layouts")
         };
         out.cas.run(s, manager, held, lease, |held, p| {
-            let contraction = s.extra;
+            let contraction = s.extra.contraction;
             let (mut inactive, mut z_o, mut z_c) =
                 (vec![0.0; mm], vec![0.0; count], vec![0.0; dim]);
             let single_gate = {
@@ -645,15 +659,16 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
 
         // The state averages: W₁, W₂ and W₁ + W₂.
         let got = &mut out.got;
-        for ((sa, tenants), by_coupled) in
-            (out.sa.iter_mut().zip([two, three])).zip(coupled.iter_mut())
+        for ((sa, tenants), by_coupled) in (out.sa.iter_mut().zip([two, three]))
+            .zip(coupled.iter_mut())
+            .take(s.extra.sets())
         {
             sa.run(s, manager, held, lease, |held, p| {
                 let n = p.weights.len();
                 let w1 = seeded_w(W_SEEDS[0], n, 1.0);
                 let w2 = seeded_w(W_SEEDS[1], n, 0.0);
                 let w12: Vec<f64> = w1.iter().zip(&w2).map(|(a, b)| a + b).collect();
-                let contraction = s.extra;
+                let contraction = s.extra.contraction;
                 let mut at = Vec::new();
                 let mut residuals = [0.0; 3];
                 let mut couplings = Vec::new();
@@ -678,6 +693,18 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                     at.push(call.outputs);
                     residuals[k] = call.residual;
                     couplings = call.couplings;
+                }
+                if s.extra.gate {
+                    got.push(Got {
+                        name: format!("{contraction:?} at {:?}", p.weights),
+                        at: at.try_into().unwrap_or_else(|_| unreachable!()),
+                        residuals,
+                        states: Vec::new(),
+                        fold: None,
+                        started: None,
+                        coupled: Coupled::default(),
+                    });
+                    return Ok(());
                 }
 
                 // SA3's folded solves at W₂, and s e's λ on the same H̃.
@@ -906,7 +933,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
     }
     fn load(
         _: &mut Self::Output,
-        _: &View<'_, Run<ProbeOutput, Contraction>, Self>,
+        _: &View<'_, Run<ProbeOutput, Pass>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
         _: &Lease<'_>,
@@ -915,7 +942,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
     }
     fn write(
         _: &Self::Output,
-        _: &View<'_, Run<ProbeOutput, Contraction>, Self>,
+        _: &View<'_, Run<ProbeOutput, Pass>, Self>,
         _: &mut Held<'_>,
         _: &StepStreams,
         _: &Lease<'_>,
@@ -927,11 +954,13 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
 /// The plan at `contraction`, built once for the binary: two SA solves, a
 /// one-root point and the contraction's calls are the binary's cost, and
 /// every case at `contraction` reads the same outputs.
-fn plan(contraction: Contraction) -> &'static Plan<Run<ProbeOutput, Contraction>> {
-    static PLANS: [OnceLock<Plan<Run<ProbeOutput, Contraction>>>; 2] =
-        [OnceLock::new(), OnceLock::new()];
+fn plan(contraction: Contraction) -> &'static Plan<Run<ProbeOutput, Pass>> {
+    static PLANS: [OnceLock<Plan<Run<ProbeOutput, Pass>>>; 2] = [OnceLock::new(), OnceLock::new()];
     let at = usize::from(contraction == Contraction::Pc);
-    PLANS[at].get_or_init(|| water::run(Probe, contraction))
+    PLANS[at].get_or_init(|| {
+        let gate = false;
+        water::run(Probe, Pass { contraction, gate })
+    })
 }
 
 /// The largest absolute element.
@@ -949,10 +978,10 @@ fn worst(a: &[f64], b: &[f64]) -> (f64, f64) {
     (w, largest(a).max(largest(b)))
 }
 
-/// The Z-vector's residual (the module's doc) at `contraction`.
-fn zvectors(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
-    assert_eq!(got.len(), 2);
+/// The Z-vector's residual (the module's doc) over `plan`'s weight sets.
+fn zvectors(plan: &Plan<Run<ProbeOutput, Pass>>) {
+    let got = &plan.output(Probe).got;
+    assert_eq!(got.len(), plan.bus().shared.extra.sets());
     for g in got {
         for (k, r) in g.residuals.iter().enumerate() {
             assert!(
@@ -965,10 +994,10 @@ fn zvectors(contraction: Contraction) {
     }
 }
 
-/// Linearity in W (the module's doc) at `contraction`.
-fn linear(contraction: Contraction) {
-    let got = &plan(contraction).output(Probe).got;
-    assert_eq!(got.len(), 2);
+/// Linearity in W (the module's doc) over `plan`'s weight sets.
+fn linear(plan: &Plan<Run<ProbeOutput, Pass>>) {
+    let got = &plan.output(Probe).got;
+    assert_eq!(got.len(), plan.bus().shared.extra.sets());
     for g in got {
         for (k, name) in NAMES.iter().enumerate() {
             let sum: Vec<f64> = g.at[0][k]
@@ -990,10 +1019,10 @@ fn linear(contraction: Contraction) {
     }
 }
 
-/// One root against the single state (the module's doc) at
-/// `contraction`: every output, and the gates.
-fn one_root(contraction: Contraction) {
-    let one_root = &plan(contraction).output(Probe).one_root;
+/// One root against the single state (the module's doc) on `plan`:
+/// every output.
+fn one_root(plan: &Plan<Run<ProbeOutput, Pass>>) {
+    let one_root = &plan.output(Probe).one_root;
     assert_eq!(one_root.len(), 1);
     let names = ["z^c", "Z", "z", "h̄", "Λ", "X"];
     for o in one_root {
@@ -1029,9 +1058,9 @@ fn gate(contraction: Contraction) {
     }
 }
 
-/// At one root, the gate against the single state's at `contraction`.
-fn one_root_gate(contraction: Contraction) {
-    let one_root = &plan(contraction).output(Probe).one_root;
+/// At one root, the gate against the single state's on `plan`.
+fn one_root_gate(plan: &Plan<Run<ProbeOutput, Pass>>) {
+    let one_root = &plan.output(Probe).one_root;
     assert_eq!(one_root.len(), 1);
     for o in one_root {
         let [single, qd] = o.gates;
@@ -1127,15 +1156,36 @@ fn zero_extra(contraction: Contraction) {
     assert_eq!(fold.warnings, 1, "the folded solves' warnings");
 }
 
-// Each `_pc` case below is the gate's; its `_sc_and_pc` twin adds SC's
-// plan, two SA solves and a one-root point again with SC's calls, and is
-// the nightly's, the `_pc` case its fast representative (`docs/testing.md`,
-// "Slow cases").
+// The gate runs the gate's plan, PC's one-root point and SA2's calls at
+// W₁, W₂ and W₁ + W₂. Each `_pc` case below reads the whole PC plan, and
+// its `_sc_and_pc` twin adds SC's, two SA solves and a one-root point
+// again with SC's calls; both are the nightly's (`docs/testing.md`, "Slow
+// cases").
 
+/// The gate's: at SA2 the Z-vector's residual and linearity in W, and one
+/// root against the single state, its outputs and its gate, PC's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc() {
+    let (contraction, gate) = (Contraction::Pc, true);
+    let plan = water::run(Probe, Pass { contraction, gate });
+    zvectors(&plan);
+    linear(&plan);
+    one_root(&plan);
+    one_root_gate(&plan);
+}
+
+/// Slow (`docs/testing.md`, "Slow cases"): the whole plan's;
+/// `at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_zvectors_residual_is_under_the_tolerance_pc() {
-    zvectors(Contraction::Pc);
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    zvectors(plan(Contraction::Pc));
 }
 
 /// The QD Z-vector's residual at the water's SA2 and SA3, SC beside PC,
@@ -1148,14 +1198,21 @@ fn the_qd_zvectors_residual_is_under_the_tolerance_sc_and_pc() {
         return;
     }
     for contraction in [Contraction::Sc, Contraction::Pc] {
-        zvectors(contraction);
+        zvectors(plan(contraction));
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the whole plan's;
+/// `at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_outputs_are_linear_in_w_pc() {
-    linear(Contraction::Pc);
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    linear(plan(Contraction::Pc));
 }
 
 /// The plans' outputs linear in W, SC beside PC.
@@ -1167,14 +1224,21 @@ fn the_outputs_are_linear_in_w_sc_and_pc() {
         return;
     }
     for contraction in [Contraction::Sc, Contraction::Pc] {
-        linear(contraction);
+        linear(plan(contraction));
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the whole plan's;
+/// `at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_one_root_it_is_the_single_state_lagrangian_pc() {
-    one_root(Contraction::Pc);
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    one_root(plan(Contraction::Pc));
 }
 
 /// The plans at one root against the single-state Lagrangian, its outputs
@@ -1187,14 +1251,21 @@ fn at_one_root_it_is_the_single_state_lagrangian_sc_and_pc() {
         return;
     }
     for contraction in [Contraction::Sc, Contraction::Pc] {
-        one_root(contraction);
-        one_root_gate(contraction);
+        one_root(plan(contraction));
+        one_root_gate(plan(contraction));
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the whole plan's;
+/// `at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_gate_holds_at_every_qd_state_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     gate(Contraction::Pc);
 }
 
@@ -1211,9 +1282,16 @@ fn the_gate_holds_at_every_qd_state_sc_and_pc() {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the whole plan's;
+/// `at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_folded_solve_is_the_sum_of_its_two_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     folded(Contraction::Pc);
 }
 
@@ -1231,18 +1309,33 @@ fn the_folded_solve_is_the_sum_of_its_two_sc_and_pc() {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the whole plan's;
+/// `at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_zero_extra_is_no_extra_but_the_gate_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     zero_extra(Contraction::Pc);
 }
 
 /// PC's; SC's is `at_one_root_it_is_the_single_state_lagrangian_sc_and_pc`'s,
 /// over the same plan.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the whole plan's;
+/// `at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_one_root_the_gate_is_the_single_states() {
-    one_root_gate(Contraction::Pc);
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    one_root_gate(plan(Contraction::Pc));
 }
 
 /// The coupled solve against the block solve's (the module's doc) at
@@ -1306,9 +1399,16 @@ fn coupled_refusals(contraction: Contraction) {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the whole plan's;
+/// `at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_coupled_solve_is_the_block_solves_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     coupled_solve(Contraction::Pc);
 }
 
@@ -1326,9 +1426,16 @@ fn the_coupled_solve_is_the_block_solves_sc_and_pc() {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the whole plan's;
+/// `at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_coupled_solve_refuses_a_start_dynamic_weights_and_rotations_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     coupled_refusals(Contraction::Pc);
 }
 
@@ -1402,9 +1509,16 @@ fn started(contraction: Contraction) {
     );
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the whole plan's;
+/// `at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc`
+/// is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_start_takes_no_product_from_its_own_lambda_and_fewer_moved_pc() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     started(Contraction::Pc);
 }
 
