@@ -1869,7 +1869,64 @@ function is 1e-16.
 
 ### `cds_hessian`
 
-Not built yet (#6398).
+`free_energy_hessian(molecule, &smd::Solvent) -> Result<Vec<f64>>`:
+`∂²G_CDS/∂R∂R'` in closed form, hartree/bohr², `solvent_hessian`'s layout,
+not symmetrized. With `A_K = r² Ω_K` and `σ_K` holding `σ_M`,
+
+```text
+∂²G_CDS = Σ_K A_K ∂²σ_K + ∂σ_K ⊗ ∂A_K + ∂A_K ⊗ ∂σ_K + σ_K ∂²A_K.
+```
+
+**The tensions' part** is a sum of squares of linear forms in the distances:
+the switches' `T''`, the C-N sum squared, and N-C's `n^1.3` with
+`n = Σ T h²`, `h` a sum of switches itself.
+
+**The areas' part.** `cds_gradient`'s slope is `∂Ω_K/∂R_J = ∫ w_J(x) dφ` over
+the exposed arcs of J's circle, `w_J(x) = u_J/r_K − x/d_J`. Its derivative is
+the integrand's with the arcs' angles held, and the motion of their ends. An
+end is a vertex, where the circles of J and M cross, and there
+`w_J · δR_J` is the rate at which J's circle sweeps past `x`, so
+
+```text
+∂²Ω_K/∂R_J∂R_M = Σ_vertices ∓ w_J ⊗ w_M / D,   D = det(u_J, u_M, x),
+```
+
+the sign the end's, + where the arc starts. K takes the negative of the sums.
+
+**Where there is no Hessian it returns an error that names the atoms:**
+
+| Where | What happens there | Refused within |
+|-------|--------------------|----------------|
+| two accessible spheres touch, from outside or from inside | the gradient jumps | 1e-3 Å of that distance |
+| three meet in a single point: two circles on a sphere are tangent | `D = 0`, an arc's end moves infinitely fast | 1e-3 Å between the two circles, on the sphere, crossing or not |
+| four share an arc's end | the Hessian jumps, finite on each side | 1e-10 of a radius, where the fourth cannot be told apart |
+
+The first two only where no other sphere covers the place: there nothing
+happens, and the matrix is right. One of `cds`' sixteen clusters (27 atoms) is
+refused as it stands, a nitrogen and a carbon 9.6e-4 Å short of touching.
+
+`tests/cds_hessian.rs`, 3.6 s in debug, in both solvents: the three molecules,
+each at three seeded displacements of up to 0.2 bohr a coordinate, and the
+other fifteen clusters, 12 to 26 atoms with C, N and O in each:
+
+| Check | Bar, hartree/bohr² | Largest seen: molecules; clusters |
+|-------|--------------------|-----------------------------------|
+| (a) the difference of `free_energy_gradient`, five-point at 1e-4 bohr | 1e-7 | 5.2e-13; 5.3e-12 (of 2.0e-2; 2.1e-2) |
+| (c) symmetry, as it stands | 1e-12 | 1.7e-18; 5.7e-17 |
+| translation | 1e-10 | 4.3e-18; 1.2e-17 |
+| `H (ω × R)` against `ω × g`, about each axis | 1e-10 | 7.6e-18; 8.7e-17 |
+| a contact and a triple point, at them and to each side within the distance | an error naming the atoms | passes |
+| past the distance, and at a covered contact or triple point, (a) again | 1e-7 | 3.5e-12 |
+
+**The step.** Over the same cases, truncation and rounding, the largest seen:
+
+| Step, bohr | 1e-2 | 1e-3 | 1e-4 | 1e-5 |
+|------------|------|------|------|------|
+| (a) | 1.0e-3 | 1.4e-5 | 5.3e-12 | 2.0e-12 |
+
+At 1e-3 two rows of 48 are over 1e-7, both one cluster's, where a step crosses
+a place without a Hessian; the next largest is 5.4e-8. The molecules'
+largest there is 5.1e-9.
 
 ### `smd_hessian`
 
