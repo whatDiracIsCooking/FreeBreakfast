@@ -1,24 +1,26 @@
 # solvation — PCM on a smooth surface over the host SCF
 
-The implicit-solvation milestones' crate (109, then 117): C-PCM, IEF-PCM
+The implicit-solvation milestones' crate (109, 117, 128): C-PCM, IEF-PCM
 and SS(V)PE (and COSMO, C-PCM under another scaling) on a
 switching/Gaussian cavity surface, as `pyscf.solvent.pcm` discretizes them,
 over [`experimental/host_scf`](../host_scf/README.md). A smeared surface
 charge is an s-type auxiliary function, so the surface potential and the
 Fock term are three-centre contractions, the ones the tree's
-density-fitting kernels already do. Energy, solvated RHF and UHF, gradient,
-the response kernel, the explicit terms of the Hessian, the non-equilibrium
-split and the state-averaged field, and SMD whole; no ddCOSMO.
+density-fitting kernels already do. Solvated RHF, UHF and Kohn-Sham, their
+gradients and response, the closed shells' Hessians, frequencies and
+dynamics, excitations, the state-averaged field through NEVPT2, and SMD
+whole; no ddCOSMO.
 
 A cargo package of its own outside the workspace (`fb-solvation`, lib
 `fb_solvation`), so neither gate builds it: no GPU, no kernel library, no
 CMake target. It is developed in the `gpu-combined` cloud environment
 (`devtools/gpu-combined.sh`), which carries cargo and PySCF.
 
-## The verdict (#5676, #5925)
+## The verdict (#5676, #5925, #6418)
 
-This is the first round's (milestone 109); "The second round" below adds
-milestone 117's, and the port plan after it is both rounds'.
+This is the first round's (milestone 109); "The second round" and "The
+third round" below add milestones 117's and 128's, and the port plan after
+them is all three rounds'.
 
 Every prototype met its bar, on three molecules, three methods and two
 solvents. The surface charges are an all-s auxiliary set, so the port needs
@@ -150,7 +152,7 @@ none of the others. The kernel in the CASSCF's own operator changes no
 result, only the count: Newton steps from the vacuum point are 9 to 11
 without it, each gaining a factor of 6 to 10, and 3 with it, quadratic; from
 the point the field's resets reach, 5 and 1 (`solve`). Unequal weights and
-dynamic ones are unchecked.
+dynamic ones are the third round's.
 
 **Scale: factor K while it fits, and walk the integrals.**
 
@@ -189,14 +191,13 @@ dynamic ones are unchecked.
 - *The drop threshold stays at 1e-16.* A point crossing it moves `G` by
   1.0e-15 hartree, rounding, and its derivative by 1.6e-13 (`threshold`).
 
-**The Hessian: every solvent piece is done, no total is.** `hessian` is the
-explicit second derivative and `fock_derivative` the right-hand side's term.
-A total still needs a nuclear coupled-perturbed solve: `fock_derivative` on
-its right, `response::kernel` in its product, and the same kernel wherever
-the response density meets the overlap's derivative. host_scf has had that
-solve since #6058, and since #6062 its `HessianHook`, which takes exactly
-these pieces; nothing here has put the two together. The tree has the solve
-too, so the port does not wait for a prototype's total (#6081).
+**The Hessian: every solvent piece is done.** `hessian` is the explicit
+second derivative and `fock_derivative` the right-hand side's term. A total
+needs a nuclear coupled-perturbed solve too: `fock_derivative` on its right,
+`response::kernel` in its product, and the same kernel wherever the response
+density meets the overlap's derivative. host_scf's `HessianHook` (#6062) takes
+exactly these pieces, and the third round's `total_hessian` puts the two
+together.
 
 **Breadth.**
 
@@ -219,40 +220,129 @@ too, so the port does not wait for a prototype's total (#6081).
 
 ### The third round (#6395)
 
-Milestone 128 takes up what the second round left out: the total Hessian,
-SMD's derivatives, dynamics, Kohn-Sham, and the averaged field at unequal
-and dynamic weights and under NEVPT2. The table's checks and errors are the
-verdict's to fill (#6418); until then each module's section has its own.
+Milestone 128 took up what the second round left out. Every module met its
+bar, and none was raised. Times are as the second round's: each its own test,
+on a shared 4-core container.
 
-| Module | What | Issue |
-|--------|------|-------|
-| **The total Hessian** | | |
-| [`total_hessian`](#total_hessian) | The total nuclear Hessian of the solvated DF-RHF | #6396 |
-| [`stationary`](#stationary) | Relaxed geometries and harmonic frequencies in solvent | #6404 |
-| **SMD's derivatives** | | |
-| [`smd_gradient`](#smd_gradient) | SMD's total energy and its nuclear gradient | #6397 |
-| [`cds_hessian`](#cds_hessian) | The second derivative of `cds` | #6398 |
-| [`smd_hessian`](#smd_hessian) | SMD's total nuclear Hessian | #6405 |
-| **Dynamics** | | |
-| [`dynamics`](#dynamics) | Velocity Verlet on the solvated surface | #6399 |
-| **Kohn-Sham** | | |
-| [`ks`](#ks) | The solvated DF-RKS energy | #6400 |
-| [`ks_gradient`](#ks_gradient) | The total nuclear gradient of the solvated DF-RKS | #6406 |
-| [`ks_response`](#ks_response) | The solvent's and the functional's kernel together, and the polarizability | #6407 |
-| [`excitations`](#excitations) | Singlet TDA and TDDFT energies in solvent, and the state-specific correction | #6410 |
-| [`ks_hessian`](#ks_hessian) | The total nuclear Hessian of the solvated DF-RKS | #6411 |
-| **The averaged field, in [`casscf/`](casscf/README.md)** | | |
-| `casscf/unequal` | A root's gradient and a coupling at unequal fixed weights | #6401 |
-| `casscf/dynamic` | The dynamically weighted CASSCF converged in its own averaged field | #6402 |
-| `casscf/dynamic_gradient` | A root's gradient under dynamic weights | #6408 |
-| `casscf/dynamic_coupling` | The coupling under dynamic weights | #6412 |
-| `casscf/nevpt2` | SC- and PC-NEVPT2 energies over the averaged field's Hamiltonian | #6403 |
-| `casscf/nevpt2_response` | The correlation density in the field's source, on relaxed dipoles | #6409 |
-| `casscf/nevpt2_gradient` | NEVPT2's nuclear gradient | #6413 |
-| `casscf/qd_nevpt2` | QD-NEVPT2 energies and relaxed dipoles | #6414 |
-| `casscf/qd_nevpt2_gradient` | QD-NEVPT2's nuclear gradient | #6415 |
-| `casscf/qd_nevpt2_coupling` | The coupling of two QD-NEVPT2 states | #6416 |
-| `casscf/dw_qd_nevpt2` | QD-NEVPT2's gradient under dynamic weights | #6417 |
+| Module | The check | Bar | Largest seen | Time |
+|--------|-----------|-----|--------------|------|
+| **The total Hessian** | | | | |
+| [`total_hessian`](#total_hessian) | (a) vs the difference of `solvated_gradient`; (c) symmetry; vs PySCF (hartree/bohr²) | 1e-6; 1e-8; 1e-6 | 1.3e-8; 6.9e-9; 4.5e-8 | 4.5 min |
+| [`stationary`](#stationary) | the gradient at the relaxed point (hartree/bohr); the wavenumbers vs PySCF's; the translations (cm⁻¹) | 1e-6; 0.1; 0.1 | 2.3e-10; 1.4e-4; 3.0e-2 | 3.2 min |
+| **SMD's derivatives** | | | | |
+| [`smd_gradient`](#smd_gradient) | (a) vs the energy's difference; vs PySCF (hartree/bohr) | 1e-7; 1e-7 | 3.2e-9; 2.0e-11 | 4 min |
+| [`cds_hessian`](#cds_hessian) | (a) vs `cds_gradient`'s difference; (c) symmetry (hartree/bohr²) | 1e-7; 1e-12 | 5.3e-12; 5.7e-17 | 3.6 s |
+| [`smd_hessian`](#smd_hessian) | (a) vs `smd_gradient`'s difference; (c) symmetry; the electrostatic part vs PySCF (hartree/bohr²) | 1e-6; 1e-8; 1e-6 | 7.7e-8; 4.7e-9; 3.8e-8 | 90 s |
+| **Dynamics** | | | | |
+| [`dynamics`](#dynamics) | the energy's deviation, a step's over half of it; the linear momentum (a.u.) | 3.5 to 4.5; 1e-10 | 3.966; 2.7e-12 | 123 s |
+| **Kohn-Sham** | | | | |
+| [`ks`](#ks) | the total energy vs PySCF (hartree); (a) the Fock term, relative | 1e-8; 1e-7 | 2.4e-12; 4.9e-10 | 35 s |
+| [`ks_gradient`](#ks_gradient) | (a) vs the energy's difference; vs PySCF (hartree/bohr) | 1e-7; 1e-7 | 3.9e-9; 2.3e-11 | 3 to 4 min |
+| [`ks_response`](#ks_response) | (a) vs the Fock term's difference; (c) symmetry; the polarizability vs PySCF (a.u.) | 1e-7; 1e-10; 1e-5 | 9.2e-11; 8.2e-14; 1.0e-7 | 3.6 min |
+| [`excitations`](#excitations) | TDA and TDDFT energies vs PySCF; the corrected shift vs `vertical` (hartree) | 1e-6; 1e-10 | 2.6e-11; 1.7e-16 | 1.3 to 1.8 min |
+| [`ks_hessian`](#ks_hessian) | (a) vs `ks_gradient`'s difference; (c) symmetry; the grid held, vs PySCF (hartree/bohr²) | 1e-6; 1e-7; 1e-5 | 2.8e-8; 8.3e-9; 8.6e-9 | 2.7 min |
+| **The averaged field** | in [`casscf/`](casscf/README.md) | | | |
+| [`casscf/unequal`](casscf/README.md#unequal) | (a) the gradient (hartree/bohr) and the coupling (bohr⁻¹) vs their differences | 1e-6; 1e-6 | 2.4e-8; 6.3e-8 | 346 s |
+| [`casscf/dynamic`](casscf/README.md#dynamic) | the gradient at the points; the weights vs their energies'; two solvers and two starts (hartree) | 1e-8; 1e-10; 1e-9 | 6.4e-14; 2.6e-14; 5.0e-11 | 6 min |
+| [`casscf/dynamic_gradient`](casscf/README.md#dynamic_gradient) | (a) vs the difference of the re-converged `E_I + g_I` (hartree/bohr); (b) the weights' block | 1e-6; 1e-10 | 9.0e-10; 9.9e-15 | 293 s |
+| [`casscf/dynamic_coupling`](casscf/README.md#dynamic_coupling) | (a) vs the difference of the overlaps; antisymmetry (bohr⁻¹) | 1e-6; 1e-9 | 1.6e-10; 2.7e-12 | 324 s |
+| [`casscf/nevpt2`](casscf/README.md#nevpt2) | no field, vs the golden; SC in the field vs PySCF; PC vs block2 (hartree) | 1e-8; 1e-10; 1e-7 | 2.4e-12; 5.2e-15; 7.2e-12 | 110 s |
+| [`casscf/nevpt2_response`](casscf/README.md#nevpt2_response) | (a) the relaxed dipole vs the re-converged difference (a.u.) | 1e-6 | 1.2e-8 | 230 s |
+| [`casscf/nevpt2_gradient`](casscf/README.md#nevpt2_gradient) | (a) vs the re-converged difference (hartree/bohr) | 1e-6 | 1.0e-8 | 264 s |
+| [`casscf/qd_nevpt2`](casscf/README.md#qd_nevpt2) | no field, vs the golden; the couplings in the field vs brute force (hartree); (a) the relaxed dipoles (a.u.) | 1e-8; 1e-8; 1e-6 | 7.6e-11; 4.5e-14; 7.2e-9 | 184 s |
+| [`casscf/qd_nevpt2_gradient`](casscf/README.md#qd_nevpt2_gradient) | (a) each state; a pair's mix, vs the re-converged difference (hartree/bohr) | 1e-6; 1e-6 | 1.2e-8; 1.3e-7 | 261 s |
+| [`casscf/qd_nevpt2_coupling`](casscf/README.md#qd_nevpt2_coupling) | (a) `h_PQ` (hartree/bohr) and `d^CAS` (bohr⁻¹) vs the re-converged differences; (a) the response to a given `X`, relative | 1e-6; 1e-6; 1e-6 | 8.5e-8; 6.7e-11; 9.3e-11 | 194 s |
+| [`casscf/dw_qd_nevpt2`](casscf/README.md#dw_qd_nevpt2) | (a) vs the re-converged difference (hartree/bohr); (a) the derivative by the weights, relative | 1e-6; 1e-7 | 4.3e-8; 4.2e-8 | 280 s |
+
+In one run each, on two threads of that container: the crate's whole suite, 125
+passed and 6 left for hand, in 27 min, and the whole of `casscf/`, 377 passed
+and none skipped, in 32 min.
+
+Two things asked for are not what the scheme or the tree gives. Dropping the
+turns' source was to miss every coupling at unequal weights, and one pair of
+three reads it by only 1.6e-6 (`unequal`). And a QD coupling's `d^PT2` needs a
+density no Python of the tree computes, so it is checked as the response to a
+given one (`qd_nevpt2_coupling`). Some differences take another step than their
+issue asked for, and each section says which.
+
+**The averaged field: what the weights and NEVPT2 add.** The second round's
+"Dropped" table, carried on, from [`casscf/`](casscf/README.md)'s sections;
+IEF-PCM and skewed formaldehyde where no molecule is named, every bar 1e-6:
+
+| Dropped | Off by |
+|---------|--------|
+| *Unequal fixed weights* | |
+| the averaged roots' turns, projected off a coupling's source and Z-vector as at equal weights | 6.6e-4 to 7.5e-3 bohr⁻¹ (`unequal`) |
+| the turns in the source `K(D_IJ)` alone | 1.1e-4 (two roots); 1.6e-6 to 1.5e-3 (three) (`unequal`) |
+| *Dynamic weights*, β = 3; 10 Eh⁻¹ | |
+| the weights' response whole, in a gradient | 1.1e-3 to 1.0e-2; 5.2e-3 to 7.6e-2 hartree/bohr (`dynamic_gradient`) |
+| `K(Σ δw_r D_r)`, the field the weights move | 2.6e-5 to 3.8e-4; 2.6e-4 to 2.1e-3 hartree/bohr (`dynamic_gradient`) |
+| the weights' response whole, in a coupling, the largest pair | 8.7e-3; 3.6e-2 bohr⁻¹ (`dynamic_coupling`) |
+| *NEVPT2* | |
+| `K(D⁽²⁾)` in the source, on a relaxed dipole | 7.2e-3 to 1.4e-2 a.u., formaldehyde (`nevpt2_response`) |
+| the same, on a gradient | 3.8e-4 to 6.8e-4 hartree/bohr, formaldehyde; 2.5e-3 to 9.2e-3, skewed (`nevpt2_gradient`) |
+| the explicit derivative at `D⁽²⁾` | 2.3e-4 to 5.0e-4, formaldehyde (`nevpt2_gradient`) |
+| `K(D⁽²⁾)` in the overlap's term | 1.3e-4 to 1.4e-4, formaldehyde (`nevpt2_gradient`) |
+| *QD-NEVPT2* | |
+| `K(D⁽²⁾)` in the source, on a state's gradient | 5.0e-3 to 1.5e-2 hartree/bohr (`qd_nevpt2_gradient`) |
+| the multiplier of two averaged roots' turn, the largest element | 2.5e-4 to 1.1e-2 hartree/bohr (`qd_nevpt2_gradient`) |
+| `K(D_IJ)` in the roots' sources of `d^CAS`, the largest pair | 3.2e-3 bohr⁻¹ (`qd_nevpt2_coupling`) |
+| `K(D_z)` in the overlap's term of a given `X`'s response | 2.6e-2 and 5.2e-2, relative (`qd_nevpt2_coupling`) |
+| `K(Σ δw_r D_r)`, β = 3; 10 | 1.9e-5 to 1.9e-4; 2.7e-4 to 2.1e-3 hartree/bohr (`dw_qd_nevpt2`) |
+| the weights' response whole | 1.1e-4 to 8.4e-3; 2.2e-3 to 5.8e-2 hartree/bohr (`dw_qd_nevpt2`) |
+
+- *Nothing derived was wrong, and the turns were the gap.* At equal weights a
+  turn of two averaged roots moves no density, and a coupling must be solved
+  off it; at unequal weights it moves `F̄` and must be solved for (`unequal`);
+  and NEVPT2's energy moves with it even at equal weights. A solve that keeps
+  the turns in its space answers all of it with no equation more
+  (`nevpt2_response`). Formaldehyde's symmetry hides the term: only
+  `skewed_sa3` shows it.
+- *Dynamic weights need a descent.* From the equal weights' point Newton
+  alone converges at β = 3 to a saddle 41 mEh up, its gradient at 1e-10.
+  Resetting the weights outside takes 11 settings at β = 3 and 20 at 10;
+  solved with the step, 3 + 4 and 4 + 5 steps in all (`dynamic`).
+- *PC-NEVPT2 off the stationary point is a choice of form.* The prototype's is
+  symmetric there and the tree's commutator is not, so `D⁽²⁾` and the
+  multipliers of the two are not comparable one by one, and the gradient is
+  (`nevpt2`).
+- *QD-NEVPT2 under dynamic weights needs no new equation*: `dynamic_gradient`'s
+  system takes QD's source, and the derivative by the weights is the vacuum's
+  and `tr K(d) D_r` (`dw_qd_nevpt2`).
+
+**The Hessian and frequencies.** The solvent's kernel, left out, is 2.8e-2
+hartree/bohr² of water's Hessian, and its Fock derivative 5.3e-2; symmetry and
+the sums over the atoms see neither missing, so a port is to be held to a
+difference (`total_hessian`). In water the stretches move by up to 48 cm⁻¹
+(`stationary`).
+
+**302 points stay the default, for frequencies and for dynamics.**
+
+- *Frequencies.* The laboratory's directions leave the rotations at up to 103
+  cm⁻¹ at 110 points and 69 at 590, some of them imaginary, so they are
+  projected out before a mode is counted; that moves a vibration by 4.2e-3
+  cm⁻¹ at the most. What is left at 302 points is 1.8 cm⁻¹ of a bend between
+  orientations, and going to 590 changes as much, 1.5 (`stationary`).
+- *Dynamics.* The energy is conserved as well at 110 points as at 590, with no
+  drift. The angular momentum is not: over 300 fs it moves by up to 4.5 % at
+  110, 0.97 % at 302 and 0.49 % at 590, which costs 1.6 to 1.9 times 302's time
+  (`dynamics`).
+- *The frame stays the laboratory's.* A following one would hold those errors
+  constant and not lower them (`stationary`).
+
+**SMD has a Hessian** wherever no two accessible spheres are about to touch
+and no three meet in a point; within 1e-3 Å of either it is refused, the
+atoms named (`cds_hessian`). It stays at SMD's 590 points: 302 change it by up
+to 3.1e-4 hartree/bohr², and at 590 the explicit term takes 2.1 to 5.6 s and
+13 to 35 MiB on the three molecules (`smd_hessian`).
+
+**Kohn-Sham adds nothing to the solvent.** The two terms are summed, in the
+Fock matrix, the gradient, the kernel and the Hessian (`ks` to `ks_hessian`).
+What is new is the choice of the cavity that answers: at the optical ε∞ for an
+excitation or a fast field, at ε for a static one. Most of an excitation's
+shift is the ground state's field in the orbital energies; the state's own
+density moves it by 0.05 to 0.33 eV more, its transition density by 0.004 to
+0.11 (`excitations`).
 
 ### The port plan
 
@@ -265,14 +355,20 @@ verdict's to fill (#6418); until then each module's section has its own.
 | `esp_gradient`, `gradient`, `state_averaged_gradient` | a term of the gradient's sum step | the DF gradient's three-centre pass (`ssgeri3` at `lp = 0`), Coulomb pairs alone, no store and no metric term | #5850, #5851 | #5852 |
 | `response` | `Cphf`'s product | `esp`'s call over a block of densities | #5850 | #5853 |
 | the averaged field at one state with a correlation density | the DF-MP2 gradient | `response` in the Z-vector and in W, `state_averaged_gradient`'s form | #5852, #5853 | not filed |
-| `nonequilibrium`, `casscf/field`, `casscf/solve` | the CASSCF energy in the averaged field; `vertical` as an energy | `h + F̄` in the orbital gradient and the CI | #5853 | #5854 |
-| `casscf/gradient`, `casscf/coupling` | the CASSCF gradient and coupling | the terms in the table above, in the coupled Z-vector | #5852, #5854 | #5855 |
-| `hessian`, `fock_derivative` and the derivatives under them | the DF-RHF Hessian's explicit and response parts | host pool for the surface; `ssd2eri3` and `ssxeri3` at `lp = 0` | #5852, #5853 | #6081 |
+| `nonequilibrium`, `casscf/field`, `casscf/solve`, `casscf/dynamic` | the CASSCF energy in the averaged field, at fixed and dynamic weights; `vertical` as an energy | `h + F̄` in the orbital gradient and the CI | #5853 | #5854 |
+| `casscf/gradient`, `casscf/coupling`, `casscf/unequal` | the CASSCF gradient and coupling at fixed weights | the terms in the second round's table, in the coupled Z-vector; the roots' turns in its space at unequal weights | #5852, #5854 | #5855 |
+| `hessian`, `fock_derivative` and the derivatives under them; `total_hessian`, `stationary` | the DF-RHF Hessian's explicit and response parts, and its projected frequencies | host pool for the surface; `ssd2eri3` and `ssxeri3` at `lp = 0` | #5852, #5853 | #6081 |
 | `uhf` | the ROHF's Fock build | #5850's term at the total density | #5850 | #6082 |
-| `smd`, `cds`, `cds_gradient` | `fb-solvation`, a model of the `[solvent]` table | host | #5852 | #6083 |
+| `smd`, `cds`, `cds_gradient`, `smd_gradient` | `fb-solvation`, a model of the `[solvent]` table | host | #5852 | #6083 |
+| `cds_hessian`, `smd_hessian` | `fb-solvation`; one more term of the Hessian's sum | host | whichever of #6081 and #6083 lands second takes it | #6081 |
+| `casscf/nevpt2`, `casscf/qd_nevpt2` | the NEVPT2 and QD-NEVPT2 energies | `h + F̄` for `h`, nothing else | #5854 | #6652 |
+| `casscf/nevpt2_response`, `casscf/nevpt2_gradient`, `casscf/qd_nevpt2_gradient`, `casscf/qd_nevpt2_coupling` | the NEVPT2 and QD-NEVPT2 gradient and coupling | `D⁽²⁾` joins the density in the source, the explicit term and the overlap's | #5855, #6652 | #6653 |
+| `casscf/dynamic_gradient`, `casscf/dynamic_coupling`, `casscf/dw_qd_nevpt2` | the gradients and couplings at dynamic weights | the tree's `nroots × nroots` weight solve, with the field the weights move in it | #5855, #6653 | #6654 |
+| `ks`, `ks_gradient`, `ks_response`, `excitations`, `ks_hessian` | the tree has no DFT | the two terms summed | the tree having DFT | not filed |
+| `dynamics` | the tree has no integrator: a caller's, over the gradient | — | — | not filed |
 
 `matrix_free` and `iterative` wait for a molecule whose K does not fit, and
-have no issue. NEVPT2's terms follow #5855 and have none either.
+have no issue.
 
 Host-side: the surface, S, D, A, K and R and their contracted derivatives,
 the nuclei's potential and its derivative, and the assembly of `G`. On the
@@ -303,12 +399,16 @@ the cc-pVDZ-JKFIT set:
 
 ### What was not done, and stays out
 
-- The total Hessian in solvent: its solvent pieces are here, the nuclear
-  coupled-perturbed solve is not.
 - ddCOSMO, and a frame of the Lebedev directions that follows the molecule.
-- The state-averaged field at unequal or dynamic weights, and NEVPT2's
-  terms, which are derived and unchecked.
-- An open-shell response or Hessian, and SMD's Hessian.
+- An open-shell response or Hessian, and any of Kohn-Sham's open shells.
+- A relaxed density of an excited state in solvent, and an excited state's
+  gradient over Kohn-Sham (`excitations` has the unrelaxed one).
+- The solvent answering the correlated density: NEVPT2's here is the
+  CASSCF's, by decision (`nonequilibrium`).
+- The CASSCF's and NEVPT2's Hessians in solvent.
+- The coupling of two QD-NEVPT2 states under dynamic weights, and the density of
+  `d^PT2`.
+- A thermostat, or a dynamics on any surface but the closed-shell DF-RHF's.
 
 ## The scheme
 
@@ -495,7 +595,7 @@ optimized (`Cargo.toml`'s profiles, host_scf's), its contracts on.
 `src/lib.rs`, `Cargo.toml` and `Cargo.lock` are fixed for each round by its
 first issue (#5665, #5896, #6395). Each module below fills its own
 `src/<module>.rs`, its test, its generator and its section here; the line
-under a second-round module's row is what it measured.
+under a later round's module's row is what it measured.
 
 | Module | What | Issue |
 |--------|------|-------|
@@ -551,16 +651,27 @@ under a second-round module's row is what it measured.
 | `frame` | The Lebedev directions under a rotation, and the energy's spread over orientations | #5924 |
 | | atoms and frame turned together: `G` to 1.8e-15; the atoms alone: 5 to 17 μEh of range at 110 points, 2 to 3 at 302 | |
 | `total_hessian` | The total nuclear Hessian of the solvated DF-RHF | #6396 |
+| | 1.3e-8 of the difference, asymmetric by 6.9e-9, 4.5e-8 of PySCF (hartree/bohr²); 2.3 to 10 s a Hessian | |
 | `stationary` | Relaxed geometries and harmonic frequencies in solvent | #6404 |
+| | wavenumbers 1.4e-4 cm⁻¹ of PySCF; the rotations up to 103 cm⁻¹ unprojected; projecting moves a vibration by 4.2e-3 at the most | |
 | `smd_gradient` | SMD's total energy and its nuclear gradient | #6397 |
+| | 3.2e-9 of the difference, 2.0e-11 of PySCF (hartree/bohr) | |
 | `cds_hessian` | The second derivative of `cds` | #6398 |
+| | 5.3e-12 of the difference, symmetric to 5.7e-17 (hartree/bohr²); refused within 1e-3 Å of two spheres touching | |
 | `smd_hessian` | SMD's total nuclear Hessian | #6405 |
+| | 7.7e-8 of the difference, 3.8e-8 of PySCF's electrostatic part (hartree/bohr²) | |
 | `dynamics` | Velocity Verlet on the solvated surface | #6399 |
+| | half the step, a quarter of the energy's deviation (3.966); over 300 fs no drift, and the angular momentum off by up to 4.5 % at 110 points, 0.97 % at 302 | |
 | `ks` | The solvated DF-RKS energy | #6400 |
+| | 2.4e-12 Eh of PySCF, three functionals; at ε = 1 the vacuum's exactly | |
 | `ks_gradient` | The total nuclear gradient of the solvated DF-RKS | #6406 |
+| | 3.9e-9 of the difference, 2.3e-11 of PySCF (hartree/bohr) | |
 | `ks_response` | The solvent's and the functional's kernel together, and the polarizability | #6407 |
+| | 9.2e-11 of the difference, symmetric to 8.2e-14; the polarizability 1.0e-7 a.u. of PySCF | |
 | `excitations` | Singlet TDA and TDDFT energies in solvent, and the state-specific correction | #6410 |
+| | 2.6e-11 Eh of PySCF, both regimes; the shift 1.7e-16 of `vertical`'s | |
 | `ks_hessian` | The total nuclear Hessian of the solvated DF-RKS | #6411 |
+| | 2.8e-8 of the difference, asymmetric by 8.3e-9; the grid held, 8.6e-9 of PySCF (hartree/bohr²) | |
 
 ### The molecules, the solvents and the harness
 
@@ -1011,9 +1122,17 @@ What the state-averaged field adds to those Lagrangians, with
   is the gap's to divide: the Z-vector is solved off every averaged root.
 - **NEVPT2** in this reference field (the solvent answers the CASSCF
   density, not the correlated one) reads `D̄` through `F̄` alone, so its
-  unrelaxed correlation density `D⁽²⁾` joins the source: `K(Δ_I + D⁽²⁾)`,
-  and `D⁽²⁾` joins `D_I` in `q̄·∂v`, `q[·]·∂v̄` and `v̄ᵀ ∂Q₀`. QD-NEVPT2 is
-  the same at its mixed densities.
+  unrelaxed correlation density `D⁽²⁾` joins the source, `K(Δ_I + D⁽²⁾)`,
+  the overlap's term, `K(Δ_I + D⁽²⁾ + D_z)`, and `D_I` in `q̄·∂v`, `q[·]·∂v̄`
+  and `v̄ᵀ ∂Q₀`, without the nuclei. Its energy moves with a turn of two
+  averaged roots, at equal weights too, so the solve keeps the turns.
+  QD-NEVPT2 is the same at its mixed densities
+  ([`casscf/`](casscf/README.md#nevpt2_gradient)).
+- **Unequal weights** put the turns into the Z-vector's space and `K(D_IJ)`'s
+  part along them into a coupling's source
+  ([`casscf/`](casscf/README.md#unequal)); **dynamic ones** add a multiplier a
+  weight and `K(Σ_r δw_r D_r)`
+  ([`casscf/`](casscf/README.md#dynamic_gradient)).
 
 ### `state_averaged_gradient`
 
@@ -1505,7 +1624,7 @@ are. SS(V)PE's `∂²K` is IEF-PCM's with its two vectors exchanged and averaged
 
 **Not here**: the coupled term through the density's response, which is
 `fock_derivative`'s right-hand side and `response::kernel` in a nuclear
-coupled-perturbed solve. host_scf has none, so no total Hessian in solvent.
+coupled-perturbed solve: `total_hessian` puts them together.
 
 `tests/hessian.rs`, 2 min in debug on two threads (the box shared), 100 s of
 it the difference's 264 gradients:

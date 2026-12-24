@@ -8,7 +8,8 @@ each root's nuclear gradient and the coupling between two roots, so that
 each term that section derives is held to a finite difference. Plain Python
 over PySCF and numpy, no GPU, no build. The formulas stay in that README;
 here is what each module does and what it measured. What the numbers mean
-for the port is in [`../README.md`](../README.md#the-second-round-5896).
+for the port is in [`../README.md`](../README.md#the-second-round-5896),
+there and in "The third round".
 
 ## Running it
 
@@ -68,20 +69,31 @@ what it measured.
 | `coupling` | The nonadiabatic coupling between two roots | #5904 |
 | | Formaldehyde's ⟨I\|dJ/dR⟩ is the five-point difference of the overlaps to 3.1e-9 bohr⁻¹ (bar 1e-6), both orders, C-PCM and IEF-PCM; antisymmetric to 7.8e-16. Without `K(D_IJ)` on the right-hand side it misses by 7.3e-4, and the overlap's derivative through `D̄` is 6.7e-4 of its 4.4e-2. The Z-vector is solved off every averaged root, the right-hand side and the operator projected before and after; without that a Krylov solve leaves a component there that its residual does not show, and the coupling was 1.1e-4 bohr⁻¹ off. Equal weights only: others are refused. With no solvent its parts are PySCF's to 1.7e-14. 9 tests in 233 s on a shared box | |
 | `unequal` | A root's gradient and a coupling at unequal fixed weights | #6401 |
+| | Skewed formaldehyde, two and three roots: gradients 2.4e-8 hartree/bohr and couplings 6.3e-8 bohr⁻¹ from their differences, the three-point difference's own truncation. A coupling solved off the roots' turns misses by up to 7.5e-3. 17 tests in 346 s | |
 | `dynamic` | The dynamically weighted CASSCF converged in its own averaged field | #6402 |
+| | The gradient 6.4e-14 at the written points, the weights their energies' to 2.6e-14; 3 + 4 steps at β = 3 and 4 + 5 at 10, against 11 and 20 settings of the weights from outside; Newton alone finds a saddle. 37 tests in 6 min | |
 | `dynamic_gradient` | A root's gradient under dynamic weights | #6408 |
+| | 9.0e-10 hartree/bohr from the difference; without the field the weights move, 2.6e-5 to 2.1e-3. 16 tests in 293 s | |
 | `dynamic_coupling` | The coupling under dynamic weights | #6412 |
+| | 1.6e-10 bohr⁻¹ from the difference; without the weights' response up to 3.6e-2. 10 tests in 324 s | |
 | `nevpt2` | SC- and PC-NEVPT2 energies over the averaged field's Hamiltonian | #6403 |
+| | SC 5.2e-15 hartree from PySCF's in the field, PC 7.2e-12 from block2's; the steps every later module differences at. 55 tests in 110 s | |
 | `nevpt2_response` | The correlation density in the field's source, on relaxed dipoles | #6409 |
+| | Relaxed dipoles 1.2e-8 a.u. from the difference; without `K(D⁽²⁾)` 1.4e-2 on formaldehyde, 1.8e-1 on `skewed_sa3`. 33 tests in 230 s | |
 | `nevpt2_gradient` | NEVPT2's nuclear gradient | #6413 |
+| | 1.0e-8 hartree/bohr from the difference; without `K(D⁽²⁾)` in the source 6.8e-4 on formaldehyde. 10 tests in 264 s | |
 | `qd_nevpt2` | QD-NEVPT2 energies and relaxed dipoles | #6414 |
+| | The couplings 4.5e-14 hartree from brute force in the field, the relaxed dipoles 7.2e-9 a.u. from the difference. 13 tests in 184 s | |
 | `qd_nevpt2_gradient` | QD-NEVPT2's nuclear gradient | #6415 |
+| | 1.2e-8 hartree/bohr from the difference, a pair's mix 1.3e-7; without `K(D⁽²⁾)` up to 1.5e-2. 8 tests in 261 s | |
 | `qd_nevpt2_coupling` | The coupling of two QD-NEVPT2 states | #6416 |
+| | `h_PQ` 8.5e-8 hartree/bohr and `d^CAS` 6.7e-11 bohr⁻¹ from their differences; `d^PT2`'s density has no Python here, its response is checked at a seeded one. 8 tests in 194 s | |
 | `dw_qd_nevpt2` | QD-NEVPT2's gradient under dynamic weights | #6417 |
+| | 4.3e-8 hartree/bohr from the difference; without the field the weights move, 1.9e-5 to 2.1e-3. 10 tests in 280 s | |
 
 ## The third round (#6395)
 
-Each module fills its own section.
+Each module has its own section.
 
 ### `unequal`
 
