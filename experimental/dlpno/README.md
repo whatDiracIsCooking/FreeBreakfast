@@ -18,8 +18,14 @@ zero thresholds equal canonical DF-CCSD, the defaults recover 99.88% of it on
 butane and 99.85% on octane, and its README has the threshold sweeps, the
 alkane scaling, the port plan and what a (T) needs. `ccsd_gradient/` is that
 energy's analytic nuclear gradient (`fb-dlpno-ccsd-gradient`, "The CCSD
-gradient" below), in progress (milestone 123). `ccsdt/` is the
-closed-shell DLPNO-CCSDT energy over `mp2/` and `ccsd/` (`fb-dlpno-ccsdt`, "What CCSDT adds"
+gradient" below), complete and closed out (#6231): within 1e-10 Eh/bohr of
+a finite difference of canonical DF-CCSD at zero thresholds and within 1e-11
+of one of the frozen energy at the defaults
+(`ccsd_gradient/notes/gradient.md`), at about four times one energy's cost,
+and at the defaults 1.3e-4 and 1.5e-4 from the canonical gradient on butane
+and the water dimer (`ccsd_gradient/notes/study.md`); its README has the
+study's tables, the port plan and what a (T) gradient would add. `ccsdt/` is
+the closed-shell DLPNO-CCSDT energy over `mp2/` and `ccsd/` (`fb-dlpno-ccsdt`, "What CCSDT adds"
 below), in progress (milestone 125). `ic_mr_ccsd/` is a local internally
 contracted multireference CCSD energy over the same two
 (`fb-dlpno-ic-mr-ccsd`, "What a multireference adds" below), in progress
@@ -705,20 +711,29 @@ coupled-perturbed right-hand side, and `z^y = H⁻¹ r^y`, so it is
 
 `ccsd_gradient/` (milestone 123, `fb-dlpno-ccsd-gradient`) is the analytic
 nuclear gradient of the DLPNO-CCSD correlation energy, `ccsd/`'s pipeline
-differentiated in reverse. The notation is "The gradient"'s, and only what
-CCSD adds to that section is here. K, L are fitting functions, k, l, m
+differentiated in reverse, built and closed out (#6231). The notation is "The
+gradient"'s, and only what CCSD adds to that section is here. K, L are fitting functions, k, l, m
 LMOs, a to d orbitals of the space at hand; p and q are kept pairs `[i, j]`,
 `i ≤ j`, stored once; e is one of a pair's two ends; `x^e` is a pair's
 matrix with end e's orbital first (x or `xᵀ`); `u = 2t − tᵀ` for a doubles
-block and `L[K] = 2K − Kᵀ` for an exchange block. Every equation below is
-held by the module that implements it; one found wrong is corrected here.
-While this was written, everything from the spaces, the integral sets, the
-metric, the LMO Fock matrix and the amplitudes to L was checked in one piece
-against complex steps of a Python transcription of `ccsd/`'s residual and
-energy on random data (four LMOs, two pairs missing, one weak, cut domains
-and slabs): 3e-14 relative in every input. The weak pairs, the two cuts and
-the new transformations were checked apart, the first and the last the same
-way, the cuts by a four-point difference (5e-12).
+block and `L[K] = 2K − Kᵀ` for an exchange block. Every equation below was
+written before the code and is now a module's, checked by that module's test
+against a finite difference of its forward; none was found wrong, and the
+whole passes both gates of `ccsd_gradient/README.md`, "The close-out":
+
+| Here | In `ccsd_gradient` |
+|---|---|
+| "What is differentiated in CCSD" | `frozen` |
+| "The Lagrangian" | `lambda::solve`, over `residual::Point::transpose` |
+| "The energy backwards", "The weak pairs" | `energy` |
+| "The carries", "The spaces' adjoints" | `spaces` |
+| "The residual backwards" | `own_terms` (the ladder, the exchange part), `fock`, `ring`, `singles`, put together by `residual` |
+| "The dressing backwards" | `dress` |
+| "The fitted blocks" | `blocks` |
+| "Two cuts of one density" | `pno`; every pair's chain and the pair stage as a whole, `pairs` |
+| "The two new transformations" | `transform_vv`; the orbital stage as a whole, `orbitals` |
+| "The dropped pairs" | `crude` |
+| the whole | `gradient::gradient`, or `frozen_gradient` at captured choices |
 
 ### What is differentiated in CCSD
 
@@ -770,7 +785,10 @@ symmetric.
 
 At the solution every integral, Fock and overlap adjoint is a partial of L at
 fixed t and λ. **One reverse function per forward one, used twice**: for
-`t̄` in the iterations, and for everything else in one pass after them.
+`t̄` in the iterations, and for everything else in one pass after them. The
+iterations do need the dressed blocks' adjoints, which reach `t̄_1` through the
+dressing; what they leave out is `B̄_kc`'s and the overlaps', and everything
+undressed.
 
 ### The energy backwards
 
@@ -979,8 +997,9 @@ M's antisymmetric part, relative, is a check that no block was left out.
 It is zero for each pair's set apart, whatever t and λ are. For a strong
 pair the energy's share of `B̄_kc` is in it (invariant by itself).
 
-`eo` and `vo` are copies of `oo` and of `ov`'s two ends, so after M their
-adjoints are added into those. Then, Q the space's orbitals over its PAOs
+`eo` and `vo` are copies of `oo` and of `ov`'s two ends, so their adjoints
+are added into those, before M, which is the same sum over fewer products
+(`ccsd_gradient/notes/blocks.md`). Then, Q the space's orbitals over its PAOs
 and J^K the matrix `(μ̃ ν̃|K)`:
 
     I_kc = Σ_μ̃ (k μ̃|K) Q_μ̃c:    (k μ̃|K)‾ += Σ_c Q_μ̃c Ī_kc,   Q̄_μ̃c += Σ_kK (k μ̃|K) Ī_kc
@@ -1063,11 +1082,13 @@ Called as they are, all in `mp2_gradient`:
 
 | Function | What |
 |---|---|
+| `frozen::{orbital_stage, pair_stage}` | the forward: the half slabs and the PAOs; the domains, fits and PNOs, with no partner and no iteration |
 | `pno::{exchange, correction, absorb_fock, subspace, density}` | a pair's chain, twice `subspace` for a diagonal pair |
 | `pao::invariant_domain_adjoint` | the domain, from `T̄_D` and the whole `φ̄` |
 | `local_fit::exchange_block_adjoint` | the MP2 exchange block K the PNOs are made from: a second reader of the slabs and the metric beside the fitted blocks |
 | `transform::transform_adjoint` | `(i μ̃\|K)` |
 | `pao::projector_adjoint`, `localize::localize_adjoint` | the PAOs and the Foster–Boys maximum, once each, after all three transformations |
+| `orbitals::orbitals_adjoint` | the dropped pairs' orbital stage alone; the kept pairs' has two more integral sets, so its pieces are called apart |
 | `explicit::explicit_gradient`, `gradient::relax`, `fock_gradient` | the geometry and the orbital response, from the same `FrozenAdjoint` |
 
 `F̄_ij` is the sum of the dressings' (`F̄_ke` of every pair and every second
@@ -1077,11 +1098,13 @@ set), the weak pairs', the pair densities' and `ΔE_PNO`'s, symmetrized.
 
 - **Converged t and λ.** L's derivative is first order in both residuals.
   The symmetry of `dᵀ d̄` and of the domain's rotation is what sees it;
-  M's does not.
+  M's does not. `pairs_adjoint` refuses either above 1e-8, which a solve
+  stopped at 1e-5 does not pass (`ccsd_gradient/notes/pairs.md`); the
+  gradient's own stop at 1e-12.
 - **Singles spaces cut deeper.** Their `1/(n_a − n_x)` is at smaller
-  occupations than a pair's: the smallest gaps at the defaults are
-  5.9e-9 on h2o_dimer and 1.4e-9 on butane, against the pairs' 3.9e-8 and
-  2.5e-8.
+  occupations than a pair's: the smallest gaps at the defaults are 5.9e-9 on
+  h2o_dimer and 1.4e-9 on butane, against the pairs' 3.9e-8 and 2.5e-8
+  (`ccsd_gradient/notes/gradient.md`).
 - **More to step.** Beside a map, a rank and a count, a pair's class can
   change with the geometry, and the DLPNO surface steps there.
 
