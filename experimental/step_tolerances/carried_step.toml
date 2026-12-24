@@ -14,7 +14,9 @@
 #   orbitals extrapolated over the last two steps.
 # - [nevpt2_response] start = "input" (#4983): each QD column started from the
 #   last step's, carried here, and its rho handed to H~, so no probe column;
-#   write = true leaves this step's for the next.
+#   write = true leaves this step's for the next, and write_lambda = false
+#   leaves out Lambda's two files, which no start reads (#5977; 12.56 s of the
+#   step's 12.64 s write on an x86 H100 PCIe, ../step_redundancy/write.md).
 # - The block solve (`[casscf] response_solve` unset): the coupled solve
 #   (#4985) refuses start = "input", and cold it saves 0.4 s of the
 #   Z-vectors' 27.4 s where the carried start saves 10 s
@@ -62,3 +64,4 @@ states = [0, 1]
 symmetry_gate = false  # needed at response_tolerance 1e-6
 start = "input"
 write = true
+write_lambda = false   # the next start reads no Lambda (#5977)

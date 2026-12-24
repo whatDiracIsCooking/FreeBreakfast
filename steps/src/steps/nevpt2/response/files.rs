@@ -22,10 +22,11 @@
 //! and z its slab of `nevpt2_z_*`, its Θ the record's
 //! `quasi_degenerate.theta` at the rotating pairs, and h_PQ's the
 //! coupling's `nevpt2_hpq_z_*` and `numerator`'s Θ (with `[nac] pieces =
-//! false` the folded column's).
+//! false` the folded column's). With `[nevpt2_response] write_lambda =
+//! false` the list holds neither Λ ([`LAMBDA`]), which no start reads.
 
 use fb_ci::strings::StringSet;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_mcscf::nevpt2::sc::Class;
 use fb_mcscf::orbital_pairs::Pairs;
 use serde::{Deserialize, Serialize};
@@ -50,6 +51,9 @@ pub(super) const RECORD: &str = "nevpt2_response.json";
 /// The states' Z and z files.
 pub(super) const Z_ORBITAL: &str = "nevpt2_z_orbital.npy";
 pub(super) const Z_CI: &str = "nevpt2_z_ci.npy";
+/// Λ's two files, a state's and h_PQ's: `n_aux n_mo²` a column, B's size
+/// class, which `[nevpt2_response] write_lambda = false` leaves unwritten.
+pub(super) const LAMBDA: [&str; 2] = ["nevpt2_adjoint_lambda.npy", "nevpt2_hpq_adjoint_lambda.npy"];
 
 /// One class in the record.
 #[derive(Serialize, Deserialize)]
@@ -236,8 +240,44 @@ fn set_record(out: &mut Nevpt2ResponseOutput, _: &Shared, value: serde_json::Val
     Ok(())
 }
 
-/// The record, the multipliers and the extra adjoint (the module doc).
+/// The record, the multipliers and the extra adjoint (the module doc),
+/// with `write_lambda = false` but Λ's ([`LAMBDA`]).
 pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutput>> {
+    let mut files = every(config, dims);
+    if !config.options::<Nevpt2ResponseStep>().write_lambda {
+        files.retain(|f| !LAMBDA.contains(&f.name));
+    }
+    files
+}
+
+/// `write_lambda`'s refusals, each `InvalidConfig` naming the key: false
+/// beside `load`, and a load from an `input` without a Λ file of the
+/// config's list, which a run with it false wrote.
+pub(super) fn check_lambda(config: &Config, dims: &Dims) -> Result<()> {
+    let table = config.options::<Nevpt2ResponseStep>();
+    let name = Nevpt2ResponseStep::TABLE;
+    if table.load && !table.write_lambda {
+        return Err(Error::config(format!(
+            "[{name}] write_lambda = false beside load = true: a loaded step writes the files \
+             it read, Λ's among them"
+        )));
+    }
+    let Some(input) = config.input.as_ref().filter(|_| table.load) else {
+        return Ok(());
+    };
+    let files = every(config, dims).into_iter().map(|f| input.join(f.name));
+    match (files.filter(|f| LAMBDA.iter().any(|l| f.ends_with(l)))).find(|f| !f.is_file()) {
+        Some(missing) => Err(Error::config(format!(
+            "[{name}] load = true needs '{}', which a run with [{name}] write_lambda = false \
+             does not write",
+            missing.display()
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Every file of the step's list, Λ's among them.
+fn every(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutput>> {
     let space = config.options::<CasscfStep>().space(config, dims).ok();
     let (m, q) = (dims.n_ao, dims.eri.n_aux);
     let count = space
@@ -288,7 +328,7 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutp
             (|out| &out.h_bar, |out| &mut out.h_bar),
         ),
         File::host(
-            "nevpt2_adjoint_lambda.npy",
+            LAMBDA[0],
             each(Vec::from([q, m, m])),
             false,
             (|out| &out.lambda, |out| &mut out.lambda),

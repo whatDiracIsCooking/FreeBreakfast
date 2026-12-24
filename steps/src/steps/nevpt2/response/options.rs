@@ -14,7 +14,8 @@ use crate::steps::gradient::sum::Gradient;
 use crate::steps::nac::Nac;
 use crate::steps::nevpt2::Nevpt2Step;
 
-/// `[nevpt2_response]`: its `load`, `write`, `symmetry_gate` and `start`, the
+/// `[nevpt2_response]`: its `load`, `write`, `write_lambda`, `symmetry_gate`
+/// and `start`, the
 /// step's other options being `[nevpt2]`'s and `[casscf]`'s. Where the config asks for
 /// `[gradient]` beside `[nevpt2]`, setup refuses, each `InvalidConfig`
 /// naming its key (`docs/nevpt2_gradient.md`, "Config"): a `[casci]`
@@ -36,6 +37,13 @@ pub struct Nevpt2ResponseTable {
     /// Whether the step writes its files at its end; absent, the step's
     /// default, true ([`Config::writes`]).
     pub write: Option<bool>,
+    /// Whether the write takes Λ's two files, `nevpt2_adjoint_lambda.npy`
+    /// and `nevpt2_hpq_adjoint_lambda.npy`, the stores the write's own
+    /// exception leaves out (`docs/step_files.md`, "The idea"). Default true; false writes every other
+    /// file, which a later `start = "input"` reads all of, and a later
+    /// load from it is refused at setup naming this key. Setup refuses
+    /// it false beside `load`, whose write is the loaded files'.
+    pub write_lambda: bool,
     /// Whether each Lagrangian's symmetry gate runs
     /// (`docs/nevpt2_gradient.md`, "The symmetry gate"). Default true;
     /// false skips it, plans none of its scratch, reports its six blocks
@@ -73,6 +81,7 @@ impl Default for Nevpt2ResponseTable {
         Nevpt2ResponseTable {
             load: false,
             write: None,
+            write_lambda: true,
             symmetry_gate: true,
             start: Nevpt2ResponseStart::Zero,
         }
@@ -88,10 +97,12 @@ impl Table for Nevpt2ResponseTable {
         self.write
     }
 
-    /// [`Nevpt2ResponseStart::Input`]'s refusals, then those of the
-    /// table's doc, in its order.
+    /// [`Nevpt2ResponseStart::Input`]'s refusals, `write_lambda`'s
+    /// ([`super::files::check_lambda`]), then those of the table's doc,
+    /// in its order.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         super::start::check(config, dims)?;
+        super::files::check_lambda(config, dims)?;
         if super::nac::states(config).is_some() {
             coupling(config, dims)?;
         }
