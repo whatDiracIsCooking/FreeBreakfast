@@ -2,13 +2,23 @@
 //! sampled from the initial wavepacket's Wigner distribution, each run alone
 //! with spawning, the final lower-state population averaged and set beside
 //! the grid's. `cargo run --release --locked --bin cut`.
+//!
+//! `cut --model crossing [--threads n]` runs instead the wide cut's two diabats
+//! left undiagonalised, children made by the potential between them ([`crossing`]).
+
+use std::path::Path;
+
+use rand::SeedableRng;
+use rand_chacha::ChaCha8Rng;
+use rayon::prelude::*;
 
 use fb_aims::basis::{Coupling, Elements};
 use fb_aims::electronic::{Eigenvectors, Signs, Surrogate};
 use fb_aims::gaussian::Gaussian;
-use fb_aims::grid::{Axis, Packet, Wavepacket};
-use fb_aims::model::{Cut, Diabatic};
-use fb_aims::run::{Ensemble, Settings, alone, ensemble, pool, run};
+use fb_aims::grid::{Axis, Packet, Snapshot, Wavepacket};
+use fb_aims::lvc::{LvcSurrogate, Vectors};
+use fb_aims::model::{Cut, Diabatic, Lvc};
+use fb_aims::run::{Counted, Ensemble, Settings, alone, ensemble, pool, run, wigner};
 use fb_aims::spawn::{Direction, Spawning};
 
 /// The issue's sample count and the run's one seed.
@@ -50,15 +60,19 @@ fn packet() -> Packet {
 /// The grid's lower-state population at the readout: [−16, 16) in 640 points
 /// at dt = 1, the setup of `grid`'s tests.
 fn grid(cut: Cut) -> f64 {
+    let s = readout(&cut);
+    s.adiabatic[LOWER] / s.norm
+}
+
+fn readout<M: Clone + Into<Lvc>>(model: &M) -> Snapshot {
     let axis = Axis {
         min: -16.0,
         max: 16.0,
         n: 640,
     };
-    let mut w = Wavepacket::new(&cut, &[axis], &packet(), 1.0).expect("the grid's packet");
+    let mut w = Wavepacket::new(model, &[axis], &packet(), 1.0).expect("the grid's packet");
     w.run_to(TIME).expect("the grid's run");
-    let s = w.observe();
-    s.adiabatic[LOWER] / s.norm
+    w.observe()
 }
 
 struct Row {
@@ -72,7 +86,7 @@ struct Row {
     back: f64,
 }
 
-fn summarize(e: &Ensemble<Eigenvectors>) -> Row {
+fn summarize<C: Clone>(e: &Ensemble<C>) -> Row {
     let n = e.outcomes.len() as f64;
     let lower: Vec<f64> = e.outcomes.iter().map(|o| o.populations(2)[LOWER]).collect();
     let mean = e.populations[LOWER];
@@ -132,6 +146,142 @@ fn line(mode: Coupling, label: &str, r: &Row, reference: f64) -> String {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        [] => cuts(),
+        ["--model", "crossing"] => crossing(0),
+        ["--model", "crossing", "--threads", n] if n.parse::<usize>().is_ok() => {
+            crossing(n.parse().unwrap())
+        }
+        _ => {
+            eprintln!("usage: cut [--model crossing [--threads N]]");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// The crossing's gated `Spawning::potential_threshold`.
+const MIXING: f64 = 0.1;
+/// The issue's bar beyond three standard errors on the population that crosses,
+/// an estimate: the size of the cuts' own departures.
+const CROSSING_BAR: f64 = 0.03;
+
+/// `models/crossing.toml`, whose coupling is a potential between its two
+/// diabats, a block each: the population of state 0 after one passage, 50
+/// samples from state 1, against the grid's of the same model whole. The rows
+/// at the gated threshold are held to the issue's bars; those at others and at
+/// a tenth of the coupling, with the Landau-Zener value, are not.
+fn crossing(threads: usize) {
+    let pool = pool(threads);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("models/crossing.toml");
+    let whole = Lvc::read(&path).expect("the model");
+    let w0: Vec<Vec<f64>> = (whole.w0().chunks(2))
+        .map(|row| row.iter().map(|x| x / 10.0).collect())
+        .collect();
+    let w1: Vec<Vec<f64>> = whole.w1()[0].chunks(2).map(<[f64]>::to_vec).collect();
+    let tenth = Lvc::new(whole.masses().to_vec(), &[whole.k().to_vec()], &w0, &[w1])
+        .expect("the model at a tenth of the coupling");
+    println!(
+        "two diabats, {SAMPLES} samples, seed {SEED}, dt = {DT}, readout t = {TIME}, \
+         direction P, back-propagation and repeated spawning on"
+    );
+    let mut all = true;
+    let thresholds = [MIXING, 0.05, 0.2, 0.5, 1.0];
+    let tenths = thresholds.map(|x| x / 10.0);
+    for (name, model, thresholds) in [
+        ("the coupling", &whole, thresholds),
+        ("a tenth of it", &tenth, tenths),
+    ] {
+        let s = pool.install(|| readout(model));
+        let reference = s.diabatic[LOWER] / s.norm;
+        println!(
+            "\n{name}, W = {}: grid population of state 0 {reference:.4}, Landau-Zener {:.4}",
+            model.w0()[1],
+            landau_zener(model)
+        );
+        println!("{HEADER}   d asked  capped  verdict");
+        for (n, threshold) in thresholds.into_iter().enumerate() {
+            let gated = name == "the coupling" && n == 0;
+            for mode in [Coupling::Vector, Coupling::Overlap] {
+                for elements in [Elements::Centroid, Elements::Centres] {
+                    // The rest at one row each: the four agree to the digits printed.
+                    if !gated && (mode, elements) != (Coupling::Vector, Elements::Centroid) {
+                        continue;
+                    }
+                    let spawning = Spawning {
+                        potential_threshold: Some(threshold),
+                        ..Spawning::new(Direction::Momentum)
+                    };
+                    let s = settings(mode, spawning, DT, elements);
+                    let e = pool.install(|| crossings(model, &s));
+                    let r = summarize(&e);
+                    let asked: usize = e.evaluations.iter().map(|c| c.coupling).sum();
+                    let outcomes = e.outcomes.iter();
+                    let capped = outcomes
+                        .filter(|o| o.basis.tbfs().len() == spawning.cap)
+                        .count();
+                    let pass = (r.mean - reference).abs() <= 3.0 * r.stderr + CROSSING_BAR
+                        && r.energy <= 1e-12
+                        && asked == 0;
+                    all &= pass || !gated;
+                    let verdict = match (gated, pass) {
+                        (false, _) => "(not gated)",
+                        (true, true) => "PASS",
+                        (true, false) => "FAIL",
+                    };
+                    let label = format!("{threshold}");
+                    println!(
+                        "{} {asked:>9} {capped:>7}  {verdict} {elements:?}",
+                        line(mode, &label, &r, reference)
+                    );
+                }
+            }
+        }
+    }
+    println!(
+        "\nbar: |Δ grid| <= 3 stderr + {CROSSING_BAR} at the threshold {MIXING}, child energy \
+         within 1e-12, no d asked: {}",
+        if all { "PASS" } else { "FAIL" }
+    );
+}
+
+/// `1 − exp(−2π W² / (v |F_0 − F_1|))` at the packet's centre, its speed at the
+/// crossing, x = 0, by the energy of its state's straight line.
+fn landau_zener(model: &Lvc) -> f64 {
+    let (p, m, f) = (packet(), model.masses()[0], &model.w1()[0]);
+    let kinetic = p.momentum[0].powi(2) / (2.0 * m) + f[3] * p.centre[0];
+    let v = (2.0 * kinetic / m).sqrt();
+    let w = model.w0()[1];
+    1.0 - (-std::f64::consts::TAU * w * w / (v * (f[0] - f[3]).abs())).exp()
+}
+
+/// [`ensemble`]'s samples and seeds over `model`'s two diabats, a block each.
+fn crossings(model: &Lvc, s: &Settings) -> Ensemble<Vectors> {
+    let p = packet();
+    let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+    let starts: Vec<Gaussian> = (0..SAMPLES).map(|_| wigner(&mut rng, &p)).collect();
+    let (outcomes, evaluations): (Vec<_>, Vec<_>) = (starts.into_par_iter().enumerate())
+        .map(|(k, g)| {
+            let e = LvcSurrogate::new(model.clone(), Signs::Seeded(SEED + 1 + k as u64));
+            let mut e = Counted::new(e.with_blocks(&[vec![0], vec![1]]).expect("two blocks"));
+            let basis = alone(&mut e, g, p.state, model.masses(), 2, s).expect("the TBF");
+            let o = run(&mut e, basis, 2, s).expect("the run");
+            (o, e.count)
+        })
+        .unzip();
+    let mean = |state: usize| {
+        let all = outcomes.iter().map(|o| o.populations(2)[state]);
+        all.sum::<f64>() / SAMPLES as f64
+    };
+    Ensemble {
+        evaluations,
+        populations: vec![mean(0), mean(1)],
+        outcomes,
+    }
+}
+
+fn cuts() {
     let pool = pool(0);
     let directions = [
         (Direction::Coupling, "d"),

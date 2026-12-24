@@ -1,0 +1,10 @@
+# Two diabatic states that cross, coupled by a constant: the wide cut
+# (`model::Cut::WIDE`: a mass of 2000, slopes of 0.01 either way, 0.005 between
+# the two) in x alone. `cut --model crossing` leaves the two states
+# undiagonalised, a block each, so that their coupling is a potential
+# (`Point::potential`), as a spin-orbit coupling between two spins is.
+
+masses = [2000.0]
+k = [[0.0]]
+w0 = [[0.0, 0.005], [0.005, 0.0]]
+w1 = [[[0.01, 0.0], [0.0, -0.01]]]

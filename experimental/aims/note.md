@@ -596,6 +596,20 @@ zero at one momentum. No gradient of `W` is asked for.
 - **Signs.** `W_IJ` changes with the sign of either state, as `d_IJ` does, and
   is put in the bra's convention by the same overlaps (toy §6).
 - **The motion** is still on `E_I`: a potential exerts no force on a TBF.
+- **A crossing of two diabats by one child (#6839).** Let their slopes differ by
+  `ΔF`, a TBF pass at speed `v` and its child be made where they cross. The two
+  momenta part by `ΔF t`, so the pair's element fades as
+  `W |S^χ| ≈ W exp(−(ΔF t)²/8α)`, while its phase runs as `ΔF v t²/2`. At first
+  order in `W` the amplitude is the integral of the two over t, and the
+  population that crosses is
+
+  ```
+  P / P_LZ = 1 / √(1 + (ΔF/4αv)²),        P_LZ = 2π W² / (v ΔF)
+  ```
+
+  with `P_LZ` the integral without the fading, what the whole wavefunction
+  gives. The rest needs child Gaussians at other momenta: it is the basis's
+  error, not the element's, which is exact for a constant `W`.
 - **Mode `Crude`** has no such element. Its rows (§1) expand `Ĥ_el` to first
   order about a centre, and the potential's row would need `∇W`; at zeroth order
   beside first it would be neither form. It is refused.

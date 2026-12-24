@@ -37,7 +37,7 @@ use crate::initial::Swarm;
 use crate::model::Diabatic;
 use crate::refine::{self, Floor, Halt, Refine, Rejections, Trigger};
 use crate::selection::{self, Selected, Selection};
-use crate::spawn::{self, Spawn, Spawning, Tested};
+use crate::spawn::{self, Direction, Spawn, Spawning, Tested};
 use crate::trajectory::{self, Tbf};
 
 /// The settings of one run.
@@ -133,6 +133,10 @@ pub enum Error {
     /// A substep at [`Settings::refine`]'s floor was refused, in a step or
     /// a back-propagation.
     Floor(Floor),
+    /// A child was asked for on a potential ([`Spawning::potential_threshold`])
+    /// with its momentum changed along this, not [`Direction::Momentum`]: the
+    /// two states have no coupling vector.
+    Direction(Direction),
 }
 
 impl fmt::Display for Error {
@@ -146,6 +150,10 @@ impl fmt::Display for Error {
             }
             Error::Checkpoint(e) => write!(f, "checkpoint: {e}"),
             Error::Floor(e) => write!(f, "{e}"),
+            Error::Direction(d) => write!(
+                f,
+                "a child made by a potential takes the direction Momentum, not {d:?}"
+            ),
         }
     }
 }
@@ -239,6 +247,19 @@ pub fn couplings(state: usize, states: usize, mode: Coupling) -> Vec<(usize, usi
     }
 }
 
+/// Those of [`couplings`] that `electronic` has a `d_IJ` for: none across two
+/// blocks of states ([`Electronic::derivative_coupled`]).
+fn stored<E: Electronic>(
+    electronic: &E,
+    state: usize,
+    states: usize,
+    mode: Coupling,
+) -> Vec<(usize, usize)> {
+    let mut pairs = couplings(state, states, mode);
+    pairs.retain(|&(i, j)| electronic.derivative_coupled(i, j));
+    pairs
+}
+
 /// A point of the run: the grid's point `n` (`t = n·dt`), or, within the
 /// interval from it, the end of substep `at` of `2^level` (an interval taken
 /// in a coupling region, [`Refine::coupling`], #5429), in lowest terms: `at`
@@ -318,8 +339,10 @@ fn open(history: &History) -> bool {
 }
 
 /// Reads `Λ` at point `k` of every TBF into `history`, mode `Overlap`'s
-/// over the step of `step` that ended there.
-fn record<C: Clone>(
+/// over the step of `step` that ended there, and between two states with no
+/// `d_IJ` in `electronic` the potential's ([`spawn::potential_strength`]).
+fn record<C: Clone, E: Electronic>(
+    electronic: &E,
     history: &mut History,
     basis: &Basis<C>,
     k: Tick,
@@ -332,7 +355,12 @@ fn record<C: Clone>(
             if j == t.state() {
                 continue;
             }
-            let at_centre = spawn::strength(t, j, settings.mode, step);
+            let by_potential = !electronic.derivative_coupled(t.state(), j);
+            let at_centre = if by_potential {
+                spawn::potential_strength(t, j)
+            } else {
+                spawn::strength(t, j, settings.mode, step)
+            };
             if let Some(l) = at_centre {
                 w.values.push(l);
                 if w.values.len() > 3 {
@@ -348,7 +376,7 @@ fn record<C: Clone>(
                 _ => at_centre,
             };
             if let Some(l) = gate {
-                if l > settings.spawning.threshold {
+                if l > settings.spawning.threshold_of(by_potential) {
                     w.entry.get_or_insert(k);
                 } else {
                     w.entry = None;
@@ -775,7 +803,7 @@ fn offspring<C: Clone, E: Electronic<Carried = C>>(
         ..
     } = settings.spawning;
     let parent = &basis.tbfs()[i];
-    let pairs = couplings(j, states, settings.mode);
+    let pairs = stored(memo, j, states, settings.mode);
     memo.scope(Some(key));
     let made = spawn::child_apart(memo, parent, j, direction, pairs, |memo, child| {
         if tested {
@@ -845,7 +873,11 @@ fn back_reach<C: Clone, E: Electronic<Carried = C>>(
 
 /// Runs `basis` from t = 0 to the readout, spawning (`note.md` §9) on
 /// `states` states. A TBF on state I in mode `Vector` must store the pairs
-/// [`couplings`] gives ([`alone`] builds one such TBF).
+/// [`couplings`] gives, less those with no `d_IJ`
+/// ([`Electronic::derivative_coupled`]); [`alone`] builds one such TBF.
+/// Towards a state with none, `Λ` is the potential's
+/// ([`spawn::potential_strength`]) and the threshold
+/// [`Spawning::potential_threshold`].
 ///
 /// The first child of each coupling region (a TBF's excursion of `Λ` towards
 /// one state above the threshold) is made at the excursion's first maximum
@@ -1022,10 +1054,17 @@ impl<C: Clone> State<C> {
             "the settings' propagator is the basis's"
         );
         check_overlaps(settings.mode, memo);
+        let direction = settings.spawning.direction;
+        if settings.spawning.potential_threshold.is_some()
+            && direction != Direction::Momentum
+            && (0..states).any(|i| (0..i).any(|j| !memo.derivative_coupled(i, j)))
+        {
+            return Err(Error::Direction(direction));
+        }
         let at = Tick::grid(0);
         (basis.prepare_named(memo)).map_err(|error| Error::Basis { time: 0.0, error })?;
         let mut history: History = vec![vec![Watch::default(); states]; basis.tbfs().len()];
-        record(&mut history, &basis, at, settings, settings.dt);
+        record(memo, &mut history, &basis, at, settings, settings.dt);
         let first = Regions::new();
         let mut track = Track::default();
         if let Some(rule) = &settings.prune {
@@ -1248,7 +1287,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
         };
         s.projected.append(&mut s.track.projected);
         s.level = watched.filter(|_| !next.on_grid());
-        record(&mut s.history, &s.basis, next, &settings, h);
+        record(memo, &mut s.history, &s.basis, next, &settings, h);
         // An interval taken whole that ends in a region: retaken from its
         // start at the region's level.
         if let (None, Some(level)) = (watched, coupling)
@@ -1272,7 +1311,9 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 else {
                     continue;
                 };
-                if !spawn::is_maximum(last, spawning.threshold) || !s.first.insert((i, j, entry)) {
+                let by_potential = !memo.derivative_coupled(s.basis.tbfs()[i].state(), j);
+                let threshold = spawning.threshold_of(by_potential);
+                if !spawn::is_maximum(last, threshold) || !s.first.insert((i, j, entry)) {
                     continue;
                 }
                 let start = if spawning.back_propagation {
@@ -2562,7 +2603,7 @@ pub fn alone<C: Clone, E: Electronic<Carried = C>>(
     states: usize,
     settings: &Settings,
 ) -> Result<Basis<C>, Error> {
-    let c = couplings(state, states, settings.mode);
+    let c = stored(electronic, state, states, settings.mode);
     let tbf = Tbf::new(electronic, gaussian, state, masses, c).map_err(Error::Start)?;
     let one = vec![Complex64::new(1.0, 0.0)];
     Ok(Basis::new(vec![tbf], one, settings.mode)
@@ -2624,7 +2665,7 @@ pub fn swarm<C: Clone, E: Electronic<Carried = C>>(
         let nearest = (basis.tbfs().iter())
             .min_by(|a, b| away(a).total_cmp(&away(b)))
             .expect("the first member");
-        let pairs = couplings(state, states, settings.mode);
+        let pairs = stored(electronic, state, states, settings.mode);
         let mut tbf =
             joined(electronic, nearest, g.clone(), pairs, HALVINGS).map_err(Error::Start)?;
         // No step ends here: mode `Overlap` would read one from it.
@@ -2767,7 +2808,6 @@ mod tests {
     use crate::initial::{self, Placement};
     use crate::lvc::{LvcSurrogate, Vectors};
     use crate::model::{Cut, Lvc};
-    use crate::spawn::Direction;
 
     /// The issue's gated bars other than the population, on a reduced
     /// ensemble (4 samples, the binary's seed, dt = 2 to t = 900) so that it
@@ -5594,6 +5634,292 @@ mod tests {
                 panic!("no stop");
             };
             same(&old, &plain);
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A backend that keeps every pair whose `d_IJ` was asked for.
+    struct Asked {
+        inner: LvcSurrogate,
+        pairs: HashSet<(usize, usize)>,
+    }
+
+    impl Electronic for Asked {
+        type Carried = Vectors;
+
+        fn evaluate(
+            &mut self,
+            geometry: &[f64],
+            want: &Want,
+            carried: Option<&Vectors>,
+        ) -> Result<(Point, Vectors), electronic::Error> {
+            self.pairs.extend(&want.couplings);
+            self.inner.evaluate(geometry, want, carried)
+        }
+
+        fn derivative_coupled(&self, i: usize, j: usize) -> bool {
+            self.inner.derivative_coupled(i, j)
+        }
+    }
+
+    /// `models/crossing.toml`'s diabats, a block each, and the settings of a
+    /// run past their crossing with children made by the potential.
+    fn diabats(mode: Coupling, elements: Elements) -> (LvcSurrogate, Settings) {
+        let path = [env!("CARGO_MANIFEST_DIR"), "models", "crossing.toml"];
+        let model = Lvc::read(&path.iter().collect::<PathBuf>()).unwrap();
+        assert_eq!(model, Cut::WIDE.into());
+        let s = LvcSurrogate::new(model, Signs::Seeded(6839));
+        let settings = Settings {
+            mode,
+            spawning: Spawning {
+                potential_threshold: Some(0.1),
+                ..Spawning::new(Direction::Momentum)
+            },
+            dt: 2.0,
+            time: 600.0,
+            elements,
+            substeps: 1,
+            refine: None,
+            selection: None,
+            propagator: Default::default(),
+            prune: None,
+        };
+        (s.with_blocks(&[vec![0], vec![1]]).unwrap(), settings)
+    }
+
+    /// The parent on state 1 at the packet's centre, 4 bohr before the crossing.
+    fn towards(s: &mut impl Electronic<Carried = Vectors>, settings: &Settings) -> Basis<Vectors> {
+        let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
+        alone(s, g, 1, &[2000.0], 2, settings).unwrap()
+    }
+
+    /// #6839: children are made by a potential, in modes `Vector` and `Overlap`
+    /// and by every pair element. The first is made at the step where the
+    /// parent's gap `0.02 |x|` is least, `x = −4 + 0.01 t + t²/400000` (Verlet
+    /// is exact on a line), and joins where `0.005 / gap` first passed 0.1;
+    /// every child's energy is its parent's within 1e-12 and no `d_IJ` is asked
+    /// for. The population crosses. The run that keeps no evaluation is the
+    /// same. With no threshold, or one the strength never passes, no child is made.
+    #[test]
+    fn a_potential_makes_children_at_the_least_gap() {
+        for elements in [
+            Elements::Centroid,
+            Elements::Centres,
+            Elements::Quadrature(5),
+        ] {
+            for mode in [Coupling::Vector, Coupling::Overlap] {
+                let (s, settings) = diabats(mode, elements);
+                let ran = |settings: &Settings, keep| {
+                    let mut s = Counted::new(s.clone());
+                    let basis = towards(&mut s, settings);
+                    let o = run_kept(&mut s, None, basis, 2, settings, keep).unwrap();
+                    (o, s.count)
+                };
+                let (o, count) = ran(&settings, true);
+                assert_eq!(count.coupling, 0);
+                assert!(!o.spawns.is_empty());
+                for s in &o.spawns {
+                    assert!(s.energy_error.abs() <= 1e-12, "{s:?}");
+                }
+                let gap = |n: &usize| {
+                    let t = 2.0 * *n as f64;
+                    0.02 * (-4.0 + 0.01 * t + t * t / 4e5).abs()
+                };
+                let least = (0..300).min_by(|a, b| gap(a).total_cmp(&gap(b))).unwrap();
+                let entry = (0..300).find(|n| 0.005 / gap(n) > 0.1).unwrap();
+                let first = &o.spawns[0];
+                assert_eq!((first.parent, first.state), (0, 0));
+                assert_eq!(
+                    (first.time, first.joined),
+                    (2.0 * least as f64, 2.0 * entry as f64)
+                );
+                let crossed = o.populations(2)[0];
+                assert!((0.3..0.7).contains(&crossed), "{crossed}");
+                let (u, uncounted) = ran(&settings, false);
+                assert_eq!((&o.spawns, &o.refusals), (&u.spawns, &u.refusals));
+                assert_eq!(o.basis.amplitudes(), u.basis.amplitudes());
+                assert!(uncounted.total > count.total);
+
+                for threshold in [None, Some(1e3)] {
+                    let mut settings = settings;
+                    settings.spawning.potential_threshold = threshold;
+                    let (o, _) = ran(&settings, true);
+                    assert!(o.spawns.is_empty() && o.refusals.is_empty());
+                }
+            }
+        }
+    }
+
+    /// #6839: what one child leaves out of the population that crosses, the
+    /// basis does and not the potential's elements. The child's momentum parts
+    /// from the parent's at the forces' difference `ΔF`, so the coupling fades
+    /// about the crossing by `exp(−(ΔF t)²/8α)`: at first order in `W` that
+    /// takes `1/√(1 + (ΔF/4αv)²)`, 0.76, of the Landau-Zener population at a
+    /// tenth of the coupling. Seven TBFs on state 0 that cross with the
+    /// child, their momenta 0.8 apart about its own, give it to 1 %, and the
+    /// whole coupling's to 0.01.
+    #[test]
+    fn children_beside_the_first_fill_what_it_leaves_out() {
+        let (_, settings) = diabats(Coupling::Overlap, Elements::Centroid);
+        let shut = Settings {
+            spawning: Spawning::new(Direction::Momentum),
+            propagator: Propagator::Orthonormal { cut: 1e-6 },
+            time: 900.0,
+            ..settings
+        };
+        let (dt, v) = (settings.dt, 560_f64.sqrt() / 2000.0);
+        let ran = |w: f64, count: usize| {
+            let w0 = [vec![0.0, w], vec![w, 0.0]];
+            let w1 = vec![vec![0.01, 0.0], vec![0.0, -0.01]];
+            let model = Lvc::new(vec![2000.0], &[vec![0.0]], &w0, &[w1]).unwrap();
+            let s = LvcSurrogate::new(model, Signs::Seeded(6839));
+            let mut s = s.with_blocks(&[vec![0], vec![1]]).unwrap();
+            let mut basis = towards(&mut s, &shut);
+            let mut at = basis.tbfs()[0].clone();
+            let steps = (366.0 / dt) as usize;
+            for _ in 0..steps {
+                at.step(&mut s, dt).unwrap();
+            }
+            let child = spawn::child(&mut s, &at, 0, Direction::Momentum, vec![], &[]);
+            let child = child.unwrap().unwrap();
+            for k in 0..count {
+                let off = 0.8 * (k as f64 - (count - 1) as f64 / 2.0);
+                let p = child.gaussian().momentum[0] + off;
+                let beside = child.clone().with_momentum(vec![p]);
+                let (tbf, _) = spawn::back_propagate(&mut s, beside, steps, dt).unwrap();
+                basis.add(tbf);
+            }
+            let crossed = run(&mut s, basis, 2, &shut).unwrap().populations(2)[0];
+            let exact = 1.0 - (-std::f64::consts::TAU * w * w / (v * 0.02)).exp();
+            println!("W = {w}, {count} on state 0: {crossed:.5}, Landau-Zener {exact:.5}");
+            (crossed, exact)
+        };
+        let part = 1.0 / (1.0 + (0.02 / (2.0 * v)).powi(2)).sqrt();
+        let (one, exact) = ran(5e-4, 1);
+        assert!((one / exact - part).abs() < 0.02, "{} {part}", one / exact);
+        let (seven, _) = ran(5e-4, 7);
+        assert!((seven / exact - 1.0).abs() < 0.01, "{}", seven / exact);
+        let (one, exact) = ran(5e-3, 1);
+        assert!(exact - one > 0.05, "{one} {exact}");
+        let (seven, _) = ran(5e-3, 7);
+        assert!((seven - exact).abs() < 0.01, "{seven} {exact}");
+    }
+
+    /// #6839: another direction than the momentum is refused by its name where a
+    /// potential makes children, before any step, and only there.
+    #[test]
+    fn a_potential_child_takes_the_momentum_alone() {
+        let (mut s, settings) = diabats(Coupling::Overlap, Elements::Centroid);
+        for direction in [Direction::Coupling, Direction::GradientDifference] {
+            let mut settings = settings;
+            settings.time = 20.0;
+            settings.spawning.direction = direction;
+            let basis = towards(&mut s, &settings);
+            let refused = run(&mut s, basis, 2, &settings).unwrap_err();
+            assert_eq!(refused, Error::Direction(direction));
+            let text = refused.to_string();
+            assert!(text.contains(&format!("{direction:?}")), "{text}");
+            settings.spawning.potential_threshold = None;
+            let basis = towards(&mut s, &settings);
+            run(&mut s, basis, 2, &settings).unwrap();
+        }
+    }
+
+    /// #6839: of three states in two blocks, {0, 1} and {2}, a run in mode
+    /// `Vector` asks for the `d` of 0 and 1 and for none across the blocks, and
+    /// makes children by both couplings, each by its own threshold: with either
+    /// shut, the other's alone. State 2 meets the pair at x = 0, where their gap is
+    /// 0.01, with a potential of 0.003 to each.
+    #[test]
+    fn each_coupling_makes_its_own_children() {
+        let (_, mut settings) = diabats(Coupling::Vector, Elements::Centroid);
+        settings.spawning.threshold = 1e-3;
+        let w0 = [
+            vec![0.0, 0.005, 0.003],
+            vec![0.005, 0.0, 0.003],
+            vec![0.003, 0.003, 0.0],
+        ];
+        let mut w1 = vec![vec![0.0; 3]; 3];
+        (w1[0][0], w1[1][1]) = (0.01, -0.01);
+        let model = Lvc::new(vec![2000.0], &[vec![0.0]], &w0, &[w1]).unwrap();
+        let ran = |settings: &Settings| {
+            let inner = LvcSurrogate::new(model.clone(), Signs::Seeded(6839));
+            let mut s = Asked {
+                inner: inner.with_blocks(&[vec![0, 1], vec![2]]).unwrap(),
+                pairs: HashSet::new(),
+            };
+            let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
+            let basis = alone(&mut s, g, 1, &[2000.0], 3, settings).unwrap();
+            let o = run(&mut s, basis, 3, settings).unwrap();
+            assert_eq!(s.pairs, HashSet::from([(0, 1), (1, 0)]));
+            let of = |i: usize| o.basis.tbfs()[i].state();
+            let across = |s: &&Spawn| (s.state == 2) != (of(s.parent) == 2);
+            for s in &o.spawns {
+                assert!(s.energy_error.abs() <= 1e-12, "{s:?}");
+            }
+            let n = o.spawns.iter().filter(across).count();
+            (n, o.spawns.len() - n)
+        };
+        let (across, inside) = ran(&settings);
+        assert!(across > 0 && inside > 0, "{across} {inside}");
+        let mut shut = settings;
+        shut.spawning.potential_threshold = None;
+        let (across, inside) = ran(&shut);
+        assert!(across == 0 && inside > 0, "{across} {inside}");
+        let mut shut = settings;
+        shut.spawning.threshold = 1e3;
+        let (across, inside) = ran(&shut);
+        assert!(across > 0 && inside == 0, "{across} {inside}");
+    }
+
+    /// #6839: a run whose children a potential makes, stopped within the region
+    /// before its first child, at the child and past it, and resumed by a
+    /// backend seeded otherwise, is the uninterrupted one to the bit, its counts
+    /// included; and so with a coupling region's steps at a quarter.
+    #[test]
+    fn a_resumed_run_makes_the_same_potential_children() {
+        let root = std::env::temp_dir().join(format!("fb-aims-6839-{}", std::process::id()));
+        let quarter = Refine {
+            coupling: 2,
+            ..Refine::default()
+        };
+        for (mode, refine) in [Coupling::Vector, Coupling::Overlap]
+            .into_iter()
+            .flat_map(|m| [None, Some(quarter)].map(|r| (m, r)))
+        {
+            let (s, mut settings) = diabats(mode, Elements::Centroid);
+            settings.refine = refine;
+            let begin = |name: &str, stop| {
+                let mut s = Counted::new(s.clone());
+                let basis = towards(&mut s, &settings);
+                let files = Files {
+                    dir: root.join(format!("{mode:?}-{}-{name}", refine.is_some())),
+                    every: 0,
+                    stop,
+                };
+                let ended = start(&mut s, basis, 2, &settings, &files).unwrap();
+                (ended, s.count, files)
+            };
+            let (Ended::Done(whole), count, _) = begin("whole", None) else {
+                panic!("no stop")
+            };
+            let first = &whole.spawns[0];
+            let [joined, at] = [first.joined, first.time].map(|t| (t / settings.dt) as usize);
+            assert!(joined + 5 < at);
+            for stop in [at - 1, at, at + 1, at + 20] {
+                let (ended, _, mut files) = begin(&format!("{stop}"), Some(stop));
+                assert!(matches!(ended, Ended::Stopped { .. }));
+                files.stop = None;
+                let model = s.model().clone();
+                let other = LvcSurrogate::new(model, Signs::Seeded(1));
+                let mut other = Counted::new(other.with_blocks(&[vec![0], vec![1]]).unwrap());
+                let (ended, _) = resume(&mut other, &files).unwrap();
+                let Ended::Done(cut) = ended else {
+                    panic!("no stop")
+                };
+                same(&cut, &whole);
+                assert_eq!(other.count, count, "{mode:?} {stop}");
+            }
         }
         fs::remove_dir_all(&root).unwrap();
     }
