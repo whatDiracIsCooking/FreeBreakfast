@@ -1,0 +1,55 @@
+[package]
+name = "fb-dlpno-ic-mr-ccsd"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Local internally contracted multireference CCSD energies of a singlet on the host, prototyped against the dense method, over fb-dlpno-ccsd and fb-dlpno-mp2"
+
+[lib]
+name = "fb_dlpno_ic_mr_ccsd"
+path = "src/lib.rs"
+
+# The whole milestone's dependency set, fixed here (#6310) so that no later
+# module touches this file or Cargo.lock.
+[dependencies]
+# m112's crate: the closed-shell part, its pairs, spaces and residual.
+fb-dlpno-ccsd = { path = "../ccsd" }
+# m105's crate: the LMOs, PAOs, sparse maps, the local fit, the PNOs and the
+# orbital stage from a CASSCF's orbitals.
+fb-dlpno-mp2 = { path = "../mp2" }
+# The core Hamiltonian and the fitted J and K of the generalised Fock matrix.
+fb-host-scf = { path = "../../host_scf" }
+# Each module's preconditions, written with fb-core's value checks.
+contracts = "0.6.11"
+# The device-free crates fb-dlpno-mp2 takes: the molecule and its shells,
+# the errors, the carried sets and the .npy reader, the Coulomb metric, the
+# SAD stamps fb-grid reads, and its molecular grid.
+fb-basis = { path = "../../../basis" }
+fb-core = { path = "../../../core/host" }
+fb-grid = { path = "../../grid" }
+fb-integrals-host = { path = "../../../integrals/host" }
+fb-io = { path = "../../../io" }
+fb-stamps = { path = "../../../stamps" }
+# The executor's products and the nonsymmetric eigenproblem of the CI
+# vector, on one thread; no default features, as mp2 takes it.
+faer = { version = "0.24", default-features = false, features = ["std"] }
+# plan: the generated equations, one gzipped JSON file. The default backend
+# is miniz_oxide, plain Rust.
+flate2 = "1"
+# Every module's parallel loops (nodes, LMOs, pairs), on the caller's pool.
+rayon = "1.12"
+# goldens and plan: the headers and the nodes, each float read
+# back to the bit Python wrote.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Seeded random inputs: the tests' tensors, CI vectors and amplitudes.
+rand = { version = "0.10", default-features = false }
+rand_xorshift = "0.5"
+
+# The end-to-end cases run the host integrals and the coupled-cluster
+# iterations.
+[profile.test]
+opt-level = 3
+
+# The workspace's patch: its crates are built against vendor/contracts.
+[patch.crates-io]
+contracts = { path = "../../../vendor/contracts" }
