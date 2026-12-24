@@ -39,7 +39,7 @@ backend", below).
 | `config` | The `aims` binary's TOML file, `Config` (`parse`, `load`, `start`: sample `index` from the Hessian file), and `run`, one sample over `SaCasscf`, started or resumed ("The `aims` binary") |
 | `ensemble` | `average`: an ensemble's populations per point, mean and standard error ("The `aims` binary") |
 | `analysis` | `report`: internal coordinates by state, the spawns' places and the lifetime, from the output files ("Analysis") |
-| `spectrum` | `Pyscf::transition_dipoles`, `vertical` (a geometry's excitation energies and oscillator strengths), `band` and `report` ("Spectrum") |
+| `spectrum` | `Pyscf::dipoles`, `dipoles_following` and `transition_dipoles` ("The dipole matrices"), `vertical` (a geometry's excitation energies and oscillator strengths), `band` and `report` ("Spectrum") |
 | `src/bin/aims.rs`, `examples/` | `aims run`, `aims ensemble`, `aims average`, `aims analyze`, `aims spectrum`; the ethylene config and its S0 Hessian ("The `aims` binary") |
 
 Calls are made one at a time: `evaluate` holds a process-wide mutex across
@@ -1088,6 +1088,7 @@ and a lifetime with no delay comes out up to 6 % short.
 **The transition dipole** (`Pyscf::transition_dipoles`):
 `μ_IJ = −⟨φ_I|Σ r|φ_J⟩`, a.u., from PySCF's spin-summed transition density
 of the point's own CI vectors and the active orbitals' position integrals.
+The strengths below read it from `Pyscf::dipoles` ("The dipole matrices").
 The core and the nuclei enter only times `⟨φ_I|φ_J⟩ = 0`, so it does not
 depend on the origin; it changes sign with either CI vector, its square
 does not. A state whose `⟨S²⟩` is not the problem's is refused by name: its
@@ -1143,8 +1144,8 @@ skips them when run again (delete the directories after changing the window).
 
 | Check | Bar | Measured |
 |---|---|---|
-| `μ_k²` against the fixed pair's energies at F = 0.05, ethylene twisted 30° (seed 6230) | 1.0e-10, 50 times the energies' rounding `Δ ε\|E\| / F²` | 7.1e-13, 2.5e-13, 1.1e-13 (x, y, z) |
-| `μ` with the molecule moved by (10, −7, 3) bohr | 1e-9 | 9.0e-12 |
+| `μ_k²` against the fixed pair's energies at F = 0.05, ethylene twisted 30° (seed 6230) | 1.0e-10, 50 times the energies' rounding `Δ ε\|E\| / F²` | 1.4e-13, 1.7e-13, 6.5e-14 (x, y, z) |
+| `μ` with the molecule moved by (10, −7, 3) bohr | 1e-9 | 2.3e-16 |
 | `μ²` with a CI vector's sign changed | the same bits | the same |
 | The band's integral over the mean strength, less 1 | 2e-9, the Gaussian's tails | 2.7e-11 at most, 3 seeded ensembles |
 | The share taken of 4000 made-up samples | 5 standard errors | 1.2 at most (968 taken, 1000 expected) |
@@ -1866,6 +1867,49 @@ cargo run --release --locked --bin spawn -- --time 150 --every 5 --mode crude \
 cargo run --release --locked --bin spawn -- --time 150 --every 5 --mode vector \
     --elements centres --propagator orthonormal --cut 1e-6 --swarm 3 --seed 6240 --out centres3
 ```
+
+## The dipole matrices (`Pyscf::dipoles`, #6834)
+
+`Pyscf::dipoles(problem, point)` is `⟨φ_I|μ|φ_J⟩`, a.u., among all N states
+of a converged point: one N × N matrix for each of x, y and z, symmetric to
+the bit, with no CASSCF solved.
+
+- **On the diagonal**, each state's own dipole, electrons and nuclei:
+  `Σ_A Z_A R_A − 2 Σ_core ⟨i|r|i⟩ − Σ_pq γ^II_pq ⟨p|r|q⟩`. The origin is the
+  centre of nuclear charge, where the nuclei's sum is 0.
+- **Off it**, `transition_dipoles`' elements, by the same code.
+- **Unrelaxed**, all of them: the states' own densities, no orbital response
+  ("Spectrum" says what that leaves out). A diagonal element is therefore not
+  the derivative of the state's SA-CASSCF energy in a field.
+- A state whose `⟨S²⟩` is not the problem's is refused by name.
+
+**The signs.** An element off the diagonal has the sign of its two CI vectors,
+and PySCF fixes neither. `Pyscf::dipoles_following(problem, previous, point)`
+multiplies each state's row and column by the sign of its diagonal in
+`between`'s overlap (`Overlap::signs`), so the stack comes in the signs of
+`previous`'s CI vectors.
+
+- The overlap is `Frame::Follow`'s whatever a run's `Settings::frame`: it
+  needs no matching coupling here, only a sign, and it does not fall when the
+  molecule moves as a whole.
+- `previous`'s signs are the ones it was returned with. Along a trajectory,
+  multiply `Overlap::signs` up from the first point and apply the product to
+  `dipoles`, or keep one `previous`; following only the last raw point undoes
+  a flip for one step. A TBF's `signs()` are such a product.
+- Where two states change places the diagonal is near 0 and its sign says
+  nothing. It is not refused here.
+
+**Checked** (`cargo test --release --locked --lib dipole_matrices`, 2 tests,
+2026-12-24), at the three singlets of ethylene's (2, 2) space, twisted 30°
+and displaced up to 0.05 bohr (seed 6834):
+
+| Check | Bar | Measured |
+|---|---|---|
+| Each state's dipole against PySCF's `make_rdm1` of its CI vector and `dip_moment` | 1e-10 | 5.6e-15 |
+| `μ_IJ` against half the difference of the same for `(φ_I ± φ_J)/√2` | 1e-10 | 3.3e-15 |
+| `μ_IJ` against `transition_dipoles`, both orders | 1e-12 | 4.4e-16 |
+| A point with one CI vector negated, following the point (each state in turn) | 1e-12 | 0; without the signs, 2.2 to 3.3 |
+| The molecule moved by (10, −7, 3) bohr and solved again cold | 1e-9 | 1.8e-13 |
 
 ## Build and run
 

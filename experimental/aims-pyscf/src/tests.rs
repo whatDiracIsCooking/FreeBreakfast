@@ -2784,3 +2784,178 @@ mod sample_8 {
         }
     }
 }
+
+/// #6834: the N × N dipole matrices ([`Pyscf::dipoles`]), at the three
+/// singlets of ethylene's (2, 2) space, twisted by 30° and displaced (seed
+/// 6834), so that every element is another number.
+mod dipole_matrices {
+    use super::*;
+
+    /// Each state's dipole from PySCF's `make_rdm1` and `dip_moment`, and
+    /// that of any CI vector.
+    const RDM1: &str = r#"
+from pyscf import mcscf, scf
+
+def dipole(module, symbols, basis, ncas, nelec, geometry, mo, ci):
+    mol = module._molecule(symbols, geometry, basis)
+    mc = mcscf.CASCI(scf.RHF(mol), ncas, nelec)
+    dm = mc.make_rdm1(mo_coeff=mo, ci=ci)
+    return scf.hf.dip_moment(mol, dm, unit="AU", verbose=0).tolist()
+"#;
+
+    fn problem() -> Problem {
+        Problem {
+            nstates: 3,
+            ..ethylene::problem()
+        }
+    }
+
+    fn solved(pyscf: &Pyscf, x: &[f64]) -> Converged {
+        pyscf
+            .evaluate(&problem(), &settings(), x, &Want::default(), None)
+            .unwrap()
+            .converged
+    }
+
+    /// `point` with `state`'s CI vector negated.
+    fn negated(point: &Converged, state: usize) -> Converged {
+        let mut out = point.clone();
+        out.ci[state].data.iter_mut().for_each(|c| *c = -*c);
+        out
+    }
+
+    /// The largest difference of two stacks' elements.
+    fn apart(a: &[Matrix; 3], b: &[Matrix; 3]) -> f64 {
+        let pairs = a
+            .iter()
+            .zip(b)
+            .flat_map(|(a, b)| a.data.iter().zip(&b.data));
+        pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f64::max)
+    }
+
+    /// PySCF's `make_rdm1` dipole of the CI vector `ci` at `point`.
+    fn of_density(pyscf: &Pyscf, point: &Converged, ci: &Matrix) -> Vec<f64> {
+        let problem = problem();
+        Python::attach(|py| {
+            let code = CString::new(RDM1).unwrap();
+            let module = PyModule::from_code(py, &code, c"rdm1.py", c"rdm1").unwrap();
+            let args = (
+                pyscf.module.bind(py),
+                problem.symbols.clone(),
+                problem.basis.as_str(),
+                problem.ncas,
+                (1, 1),
+                PyArray1::from_slice(py, &point.geometry)
+                    .reshape([6, 3])
+                    .unwrap(),
+                to_numpy(py, &point.mo).unwrap(),
+                to_numpy(py, ci).unwrap(),
+            );
+            let made = module.getattr("dipole").unwrap().call1(args).unwrap();
+            made.extract().unwrap()
+        })
+    }
+
+    /// On the diagonal, each state's dipole from PySCF's own density of that
+    /// state within 1e-10. Off it, `transition_dipoles` within 1e-12 and,
+    /// since the two share their code, half the difference of the dipoles
+    /// PySCF's density gives `(φ_I ± φ_J)/√2`, within 1e-10. Symmetric to
+    /// the bit.
+    #[test]
+    fn the_matrices_against_pyscf_s_densities() {
+        let Some(pyscf) = backend("the_matrices_against_pyscf_s_densities") else {
+            return;
+        };
+        let problem = problem();
+        let point = solved(&pyscf, &ethylene::twisted(30.0, 6834, 0.05));
+        let stack = pyscf.dipoles(&problem, &point).unwrap();
+        let (mut diagonal, mut off, mut listed) = (0.0_f64, 0.0_f64, 0.0_f64);
+        for i in 0..3 {
+            let own = of_density(&pyscf, &point, &point.ci[i]);
+            for (m, d) in stack.iter().zip(&own) {
+                diagonal = diagonal.max((m.data[4 * i] - d).abs());
+            }
+            for j in (0..3).filter(|&j| j != i) {
+                let mix = |sign: f64| {
+                    let mut c = point.ci[i].clone();
+                    for (a, b) in c.data.iter_mut().zip(&point.ci[j].data) {
+                        *a = (*a + sign * b) * std::f64::consts::FRAC_1_SQRT_2;
+                    }
+                    of_density(&pyscf, &point, &c)
+                };
+                let (plus, minus) = (mix(1.0), mix(-1.0));
+                let one = pyscf
+                    .transition_dipoles(&problem, &point, &[(i, j)])
+                    .unwrap()[0];
+                for (k, m) in stack.iter().enumerate() {
+                    let x = m.data[3 * i + j];
+                    assert_eq!(x.to_bits(), m.data[3 * j + i].to_bits());
+                    off = off.max((x - 0.5 * (plus[k] - minus[k])).abs());
+                    listed = listed.max((x - one[k]).abs());
+                }
+            }
+        }
+        eprintln!("{stack:?}");
+        eprintln!(
+            "from densities: diagonal {diagonal:.1e}, off it {off:.1e}; transition_dipoles {listed:.1e}"
+        );
+        assert!(diagonal <= 1e-10, "{diagonal}");
+        assert!(off <= 1e-10, "{off}");
+        assert!(listed <= 1e-12, "{listed}");
+        // A diagonal of zeros would not see the core's or the nuclei's term.
+        for i in 0..3 {
+            assert!(stack.iter().any(|m| m.data[4 * i].abs() > 1e-3));
+        }
+    }
+
+    /// A point with a state's CI vector negated gives, following the point,
+    /// the point's own stack within 1e-12, where the raw one has that
+    /// state's row and column reversed. `previous`'s signs are the ones
+    /// taken, so past a negated point the signs are multiplied up.
+    ///
+    /// The molecule moved by (10, −7, 3) bohr and solved again cold, where
+    /// the overlap in space is 0: no element changes by more than 1e-9.
+    #[test]
+    fn a_stack_follows_the_signs_of_the_carried_point() {
+        let Some(pyscf) = backend("a_stack_follows_the_signs_of_the_carried_point") else {
+            return;
+        };
+        let problem = problem();
+        let x = ethylene::twisted(30.0, 6834, 0.05);
+        let point = solved(&pyscf, &x);
+        let stack = pyscf.dipoles(&problem, &point).unwrap();
+        for state in 0..3 {
+            let other = negated(&point, state);
+            let raw = pyscf.dipoles(&problem, &other).unwrap();
+            assert!(apart(&raw, &stack) > 0.1, "{raw:?}");
+            let followed = pyscf.dipoles_following(&problem, &point, &other).unwrap();
+            eprintln!(
+                "state {state} negated: raw {:.1e}, followed {:.1e}",
+                apart(&raw, &stack),
+                apart(&followed, &stack)
+            );
+            assert!(apart(&followed, &stack) <= 1e-12);
+
+            let on = pyscf.dipoles_following(&problem, &other, &point).unwrap();
+            assert!(apart(&on, &raw) <= 1e-12);
+            let signs = |a: &Converged, b: &Converged| {
+                let made = pyscf.between(&problem, Frame::Follow, a, b).unwrap();
+                made.signs()
+            };
+            let (there, back) = (signs(&point, &other), signs(&other, &point));
+            assert_eq!(there[state], -1.0);
+            assert!(there.iter().zip(&back).all(|(a, b)| a * b == 1.0));
+        }
+
+        let shift = [10.0, -7.0, 3.0];
+        let away: Vec<f64> = x
+            .iter()
+            .enumerate()
+            .map(|(i, r)| r + shift[i % 3])
+            .collect();
+        let away = solved(&pyscf, &away);
+        let moved = pyscf.dipoles_following(&problem, &point, &away).unwrap();
+        eprintln!("moved: {:.1e}", apart(&moved, &stack));
+        assert!(apart(&moved, &stack) <= 1e-9);
+    }
+}
