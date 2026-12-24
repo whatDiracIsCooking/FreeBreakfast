@@ -35,6 +35,10 @@
 //!   range, which the σ wrap `Tᵀ σ T` rests on. Sijrs's ± basis is
 //!   orthonormal by construction; the last check is its.
 //!
+//! The gate runs T's identities at CAS(2,2) and at the frozen O 1s
+//! (`t_is_the_projection_onto_the_kept_range_at_two_cases`); every case is
+//! slow, the nightly's (`docs/testing.md`, "Slow cases").
+//!
 //! One run each, the bars by that analysis (`docs/testing.md`,
 //! "Acceptance criteria: one run, a bar from analysis"). The cases, their
 //! inputs and `relabel` are `caspt2_fixture.rs`'s.
@@ -47,7 +51,7 @@
 )]
 
 use fb_core_gpu::budget::Budget;
-use fb_core_gpu::device::{GpuResources, syevd_lwork};
+use fb_core_gpu::device::{GpuResources, fast_tests, syevd_lwork};
 use fb_mcscf::caspt2::Inputs;
 use fb_mcscf::caspt2::classes::{
     Paired, block_scratch, class_block, class_energy, class_scratch, paired,
@@ -87,6 +91,10 @@ const PAIRED: [Class; 5] = [
 ];
 /// The ± coordinates' identities, relative to their largest.
 const PM: f64 = 1e-12;
+/// The gate's cases of T's identities: CAS(2,2) and the frozen O 1s at
+/// CAS(4,4), every paired class at both active sizes and the frozen
+/// offset; the rest are the slow case's.
+const GATE_CASES: [&str; 2] = ["h2o_631g_cas22_casscf", "h2o_631g_cas44_casscf_fc"];
 
 /// The class's uncoupled energy at `batch`, over the scratch of its
 /// widest batch.
@@ -410,13 +418,16 @@ fn gram(
     out
 }
 
-/// Each paired class with perturbers at each case.
-fn each_paired(mut check: impl FnMut(&Case, Class, &Inputs<'_>, &Budget<'_>, &GpuResources)) {
+/// Each paired class with perturbers at each of `cases`.
+fn each_paired(
+    cases: &[&'static str],
+    mut check: impl FnMut(&Case, Class, &Inputs<'_>, &Budget<'_>, &GpuResources),
+) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for name in CASES {
+    for name in cases {
         let case = Case::read(name);
         let card = OnCard::new(&budget, &gpu, &case);
         let inputs = card.inputs(&case);
@@ -429,7 +440,7 @@ fn each_paired(mut check: impl FnMut(&Case, Class, &Inputs<'_>, &Budget<'_>, &Gp
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pm_bases_are_orthonormal_in_their_metrics() {
-    each_paired(|case, class, inputs, budget, gpu| {
+    each_paired(&CASES, |case, class, inputs, budget, gpu| {
         let n = case.space.counts.act;
         let d = basis(class, n);
         if class == Class::Sijrs || n == 0 {
@@ -472,7 +483,7 @@ fn pm_bases_are_orthonormal_in_their_metrics() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pm_energies_are_pcs() {
-    each_paired(|case, class, inputs, budget, gpu| {
+    each_paired(&CASES, |case, class, inputs, budget, gpu| {
         let want = energy(budget, gpu, class, inputs, Batch::Budget);
         let (pc, pm) = pm(budget, gpu, class, inputs);
         assert_eq!(
@@ -491,10 +502,9 @@ fn pm_energies_are_pcs() {
     });
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn t_is_the_projection_onto_the_kept_range() {
-    each_paired(|case, class, inputs, budget, gpu| {
+/// T's two identities at each paired class of `cases`.
+fn t_is_the_projection_onto_the_kept_range_at(cases: &[&'static str]) {
+    each_paired(cases, |case, class, inputs, budget, gpu| {
         let c = case.space.counts;
         let n = c.act;
         if class != Class::Sijrs && n == 0 {
@@ -584,4 +594,20 @@ fn t_is_the_projection_onto_the_kept_range() {
             case.name
         );
     });
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn t_is_the_projection_onto_the_kept_range_at_two_cases() {
+    t_is_the_projection_onto_the_kept_range_at(&GATE_CASES);
+}
+
+/// Slow ("Slow cases"): the gate runs [`GATE_CASES`].
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn t_is_the_projection_onto_the_kept_range() {
+    if fast_tests() {
+        return;
+    }
+    t_is_the_projection_onto_the_kept_range_at(&CASES);
 }
