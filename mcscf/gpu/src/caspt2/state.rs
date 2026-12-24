@@ -10,8 +10,10 @@
 //! 1. dm1, dm2 and dm3 by `trans_rdm3` of the root with itself, and the
 //!    root's ⟨S²⟩ from dm2, a root not at the molecule's spin refused;
 //! 2. f = [`super::fock`] at γ_r, the core and the virtuals canonical over
-//!    it ([`super::canonicalize`], C the identity, so it leaves R), and
-//!    E0 ([`super::Canonical::e0`]); Rᵀ F^I R;
+//!    it ([`super::canonicalize`], C the identity, so it leaves R), over a
+//!    RAS reference f_tu zeroed between its subspaces
+//!    ([`super::block_diagonal`]), and E0 ([`super::Canonical::e0`]);
+//!    Rᵀ F^I R;
 //! 3. B over the canonical orbitals, `B'_Q = Rᵀ B_Q R` by one gemm and one
 //!    strided-batched gemm, and its MO blocks over the correlated core
 //!    sliced out of it;
@@ -28,6 +30,13 @@
 //! spin-summed, and the molecule's spin S = |N_α − N_β| / 2, the sets'.
 //! A root whose ⟨S²⟩, from its dm2, is off S(S+1) is `Unsupported`,
 //! naming its ⟨S²⟩ and the root.
+//!
+//! **A RAS reference** (`docs/caspt2.md`, "The four references") takes
+//! this path with its spec ([`Spans::restricted`]): its CI vectors are
+//! the space's in block order, over string sets whose α copy carries the
+//! space's tables (`fb_ci::strings::DeviceStringSet::upload_space`), so
+//! the RDMs are `fb-ci`'s over the space's blocks at the extended space,
+//! and H0 is F̂′'s. The internal space is omitted.
 //!
 //! **The frozen core** (`docs/caspt2.md`, "Frozen core") is
 //! [`Space::frozen`]: F^I, f, the canonicalization and E0 run over the
@@ -54,11 +63,11 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::sigma_it::basis;
 use super::{
-    CLASSES, Canonical, FockBlock, Inputs, Options, Shift, Solution, Space, canonicalize,
-    canonicalize_scratch, fock, fock_host_len, fock_scratch, solve, solve_scratch,
+    CLASSES, Canonical, FockBlock, Inputs, Options, Shift, Solution, Space, block_diagonal,
+    canonicalize, canonicalize_scratch, fock, fock_host_len, fock_scratch, solve, solve_scratch,
 };
 use crate::nevpt2::integrals::MoBlocks;
-use crate::{OP_N, OP_T};
+use crate::{OP_N, OP_T, casci, ras};
 
 /// gpu0, where it runs.
 const GPU0: usize = 0;
@@ -71,7 +80,8 @@ pub struct Reference<'a> {
     pub h: Part<'a, f64>,
     /// B in the orbitals, `[p][q][Q]` over every orbital, `n_mo² n_aux`.
     pub b: Part<'a, f64>,
-    /// Root r's CI vector at `[r dim, (r + 1) dim)`, the full layout.
+    /// Root r's CI vector at `[r dim, (r + 1) dim)`, the full layout, or
+    /// over a RAS reference the space's in block order.
     pub vectors: Part<'a, f64>,
     /// The roots' swap parity as the caller vouches for it, every root's
     /// the same (`fb_mcscf::nevpt2::state::Reference::parity_of`), or
@@ -109,8 +119,11 @@ pub struct Results {
 /// one layout `mem_budget` declares and the body carves.
 pub struct Spans {
     space: Space,
-    /// A CI vector's length, the full layout.
+    /// A CI vector's length, the full layout or the RAS space's.
     dim: usize,
+    /// A RAS reference's spec and its extended space's dimension, the
+    /// rows its RDMs walk.
+    ras: Option<(ras::Spec, usize)>,
     /// The roots.
     roots: usize,
     /// F^I, f, the canonical f, Rᵀ F^I R, C (the identity, then R) and R.
@@ -154,12 +167,50 @@ impl Spans {
         (dim, roots, width): (usize, usize, usize),
         lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Spans> {
-        Spans::sized(device, pinned, space, (dim, roots, width), lwork, (0, 0))
+        Spans::sized(
+            device,
+            pinned,
+            space,
+            (dim, roots, width),
+            None,
+            lwork,
+            (0, 0),
+        )
     }
 
-    /// [`Spans::new`]'s tenants, the work region at least `least.0`
-    /// doubles and the host end at least `least.1`: what the multistate
-    /// couplings take beside them.
+    /// [`Spans::new`]'s tenants over the RAS reference `spec`, for `roots`
+    /// roots of its space's CI vectors in block order, their RDMs' tiles
+    /// `width` rows of its extended space wide (`docs/rasscf.md`, "The
+    /// space").
+    ///
+    /// # Errors
+    /// [`Spans::new`]'s, and the space's refusals
+    /// ([`casci::determinants`]').
+    #[debug_requires(le!(1, space.counts.act), "an active space")]
+    #[debug_requires(
+        eq!(spec.ras().iter().sum::<usize>(), space.counts.act),
+        "the spec is over the active orbitals"
+    )]
+    pub fn restricted(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        space: Space,
+        spec: &ras::Spec,
+        (roots, width): (usize, usize),
+        lwork: impl FnMut(usize) -> Result<usize>,
+    ) -> Result<Spans> {
+        let (_, spaces) = casci::determinants(space.counts.act, spec.nelec(), Some(spec))?;
+        let (over, extended) = spaces
+            .ok_or_else(|| Error::config("caspt2: the RAS spec makes no restricted space"))?;
+        let at = (over.dimension(), roots, width);
+        let ras = Some((*spec, extended.dimension()));
+        Spans::sized(device, pinned, space, at, ras, lwork, (0, 0))
+    }
+
+    /// [`Spans::new`]'s tenants, over a RAS reference's spec and extended
+    /// space with `ras` ([`Spans::restricted`]), the work region at least
+    /// `least.0` doubles and the host end at least `least.1`: what the
+    /// multistate couplings take beside them.
     ///
     /// # Errors
     /// [`Spans::new`]'s.
@@ -168,6 +219,7 @@ impl Spans {
         pinned: &mut Layout,
         space: Space,
         (dim, roots, width): (usize, usize, usize),
+        ras: Option<(ras::Spec, usize)>,
         mut lwork: impl FnMut(usize) -> Result<usize>,
         least: (usize, usize),
     ) -> Result<Spans> {
@@ -180,18 +232,21 @@ impl Spans {
                 "caspt2: B's {m} × {m} × {q} rows are past the BLAS's 32-bit dimension"
             )));
         }
-        let width = width.clamp(1, dim.max(1));
+        // The RDMs' rows: every determinant, or the extended space's.
+        let rows = ras.map_or(dim, |(_, extended)| extended);
+        let width = width.clamp(1, rows.max(1));
         let work = solve_device
             .max(canonicalize_scratch(&space, m, &mut lwork)?)
             .max(fock_scratch(&space, 1))
             .max(m * m * q)
-            .max(rdm3_scratch_len(a, dim, width, Parity::None))
-            .max(rdm4_f_scratch_len(a, dim, width, Parity::None))
+            .max(rdm3_scratch_len(a, rows, width, Parity::None))
+            .max(rdm4_f_scratch_len(a, rows, width, Parity::None))
             .max(least.0);
         let lens = space.counts.lens();
         Ok(Spans {
             space,
             dim,
+            ras,
             roots,
             squares: [(); 6].map(|()| device.span(m * m)),
             rotated: device.span(m * m * q),
@@ -239,6 +294,7 @@ impl Spans {
         let [dm1, dm2, dm3, dm4f, f_act] = self.rdms.map(dev);
         Body {
             space: self.space,
+            ras: self.ras.map(|(spec, _)| spec),
             inactive,
             f,
             canonical,
@@ -293,6 +349,10 @@ impl Tenants<'_> {
             && eq!(results.len(), self.spans.roots),
         "a vector, an energy and a result a root"
     )]
+    #[debug_requires(
+        eq!(sets.0.dimensions(), self.spans.ras.map(|(_, extended)| [self.spans.dim, extended])),
+        "the sets carry the RAS space's tables exactly when the spans are over one"
+    )]
     pub fn roots(
         self,
         gpu: &GpuResources,
@@ -326,6 +386,8 @@ impl Tenants<'_> {
 /// at a time, its frame left in them for its couplings.
 pub(super) struct Body<'a> {
     space: Space,
+    /// A RAS reference's spec, F̂′'s subspaces.
+    ras: Option<ras::Spec>,
     /// F^I, f, the canonical f, Rᵀ F^I R, C (the identity, then R) and R.
     inactive: DeviceScratch<'a, f64>,
     f: DeviceScratch<'a, f64>,
@@ -435,8 +497,8 @@ impl Body<'_> {
 
     /// One state's stages 1 to 5 (the module's): `state`'s vector over
     /// `sets` and its RDMs, its frame from the Fock of `density`, or of
-    /// its own γ with none, its E0 over that Fock at its own γ, and its
-    /// solve; its [`Results`], the total its energy plus E2, with the
+    /// its own γ with none, F̂′'s over a RAS reference, its E0 over that
+    /// Fock at its own γ, and its solve; its [`Results`], the total its energy plus E2, with the
     /// solve and the frame's energies. The frame stays in the body for
     /// [`Body::couplings`].
     ///
@@ -502,7 +564,10 @@ impl Body<'_> {
 
         // 2: its frame's Fock, canonical, E0 and Rᵀ F^I R.
         let stage = scope!(info, "fock");
-        let fock_c = self.frame(gpu, hb, density.unwrap_or(&g[..a * a]))?;
+        let mut fock_c = self.frame(gpu, hb, density.unwrap_or(&g[..a * a]))?;
+        if let Some(spec) = &self.ras {
+            block_diagonal(gpu, &space, spec, &mut self.canonical, &mut fock_c)?;
+        }
         let e0 = fock_c.e0(&g[..a * a]);
         self.gamma = Some(g);
         let mut t = part_mut(&mut self.work, 0, m * m);
@@ -634,6 +699,7 @@ impl Body<'_> {
             dm2: part(&self.dm2, 0, self.dm2.len()),
             dm3: part(&self.dm3, 0, self.dm3.len()),
             dm4f: Some(part(&self.dm4f, 0, self.dm4f.len())),
+            ras: self.ras,
         };
         let solved = solve(
             gpu,
@@ -695,6 +761,7 @@ impl Body<'_> {
             dm2: part(&self.dm2, 0, self.dm2.len()),
             dm3: part(&self.dm3, 0, self.dm3.len()),
             dm4f: Some(part(&self.dm4f, 0, self.dm4f.len())),
+            ras: self.ras,
         };
         super::couplings(
             gpu,

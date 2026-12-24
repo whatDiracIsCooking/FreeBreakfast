@@ -7,9 +7,12 @@
 //!   average's Σ_I w_I γ_I from `(h, B, γ)` in the MO basis, the core and
 //!   the virtuals then made canonical over it ([`canonicalize`]), its
 //!   blocks read through [`Space::block`], and E0 ([`Canonical::e0`]).
+//! - **F̂′** ([`block_diagonal`]): over a RAS reference, f_tu zeroed
+//!   between the RAS subspaces.
 //! - **A state's inputs** ([`Inputs`]): everything a class reads, the
 //!   MO blocks of B as `nevpt2::integrals` lays them out, the canonical
-//!   Fock and its energies, F^I, and the RDMs and dm4f.
+//!   Fock and its energies, F^I, the RDMs and dm4f, and a RAS
+//!   reference's spec.
 //! - **The classes** ([`classes`]): the eight, each one's metric and Fock
 //!   block and its uncoupled energy, and the paired classes' ± coordinates
 //!   beside PC's per-tuple ones.
@@ -72,6 +75,12 @@
 //! `Rᵀ f R`. The active orbitals are not rotated, so γ, the RDMs and E0
 //! stay.
 //!
+//! **Over a RAS reference the active block is F̂′'s** (`docs/caspt2.md`,
+//! "The zeroth-order Hamiltonian"): [`block_diagonal`] zeroes f_tu for t
+//! and u in different subspaces of the reference's [`ras::Spec`], after
+//! the canonicalization, which F̂′ does not touch, and before anything
+//! reads f_tu: E0, every class's A, the couplings and dm4f.
+//!
 //! **The frozen core is split by reader** (`docs/caspt2.md`, "Frozen
 //! core"), as NEVPT2's: f, its canonicalization and E0 run over the whole
 //! core, the frozen orbitals its lowest [`Space::frozen`], and the blocks
@@ -83,7 +92,7 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, Pending, part, part_mut,
@@ -93,7 +102,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::einsum::Block;
 
 use crate::nevpt2::integrals::{Counts, MoBlocks};
-use crate::{OP_N, OP_T, canonical};
+use crate::{OP_N, OP_T, canonical, ras};
 
 pub mod classes;
 pub mod ipea;
@@ -363,6 +372,20 @@ pub struct Canonical {
 }
 
 impl Canonical {
+    /// Whether f_tu is F̂′'s over `spec`: zero between its subspaces.
+    #[debug_requires(
+        eq!(self.f_act.len(), spec.ras().iter().sum::<usize>().pow(2)),
+        "f_tu is over the spec's orbitals"
+    )]
+    #[must_use]
+    pub(crate) fn block_diagonal_in(&self, spec: &ras::Spec) -> bool {
+        let a = self.f_act.len().isqrt();
+        (0..a * a).all(|k| {
+            let (t, u) = (k / a, k % a);
+            subspace(spec, t) == subspace(spec, u) || self.f_act[k] == 0.0
+        })
+    }
+
     /// E0^act = Σ_tu f_tu γ_tu of the state whose active density is
     /// `gamma`, `n_act²`.
     #[debug_requires(eq!(gamma.len(), self.f_act.len()), "γ is n_act²")]
@@ -488,6 +511,50 @@ where
     Ok((canonical, host, host_info))
 }
 
+/// F̂′ over `spec`'s subspaces (the module's "The Fock"): f_tu zeroed for
+/// t and u in different RAS subspaces in `fock` (`n_mo²`, enqueued on
+/// `gpu`'s stream) and in `canonical`'s f_tu, every other element as it
+/// is.
+///
+/// # Errors
+/// An enqueue's failure.
+#[debug_requires(
+    eq!(spec.ras().iter().sum::<usize>(), space.counts.act)
+        && eq!(canonical.f_act.len(), space.counts.act.pow(2)),
+    "the spec and f_tu are over the active orbitals"
+)]
+#[debug_requires(le!(space.n_mo().pow(2), fock.len()), "f holds n_mo²")]
+pub fn block_diagonal(
+    gpu: &GpuResources,
+    space: &Space,
+    spec: &ras::Spec,
+    fock: &mut impl DeviceSliceMut<f64>,
+    canonical: &mut Canonical,
+) -> Status {
+    let (m, nc, a) = (space.n_mo(), space.n_core(), space.counts.act);
+    let [n1, n2, _] = spec.ras();
+    let starts = [0, n1, n1 + n2, a];
+    for t in 0..a {
+        for s in 0..3 {
+            let (from, to) = (starts[s], starts[s + 1]);
+            if s == subspace(spec, t) || from == to {
+                continue;
+            }
+            canonical.f_act[t * a + from..t * a + to].fill(0.0);
+            let at = (nc + t) * m + nc + from;
+            gpu.stream().zero(&mut part_mut(fock, at, to - from))?;
+        }
+    }
+    Ok(())
+}
+
+/// The RAS subspace of `spec`'s active orbital `t`: 0, 1 or 2 for RAS1,
+/// RAS2 and RAS3.
+fn subspace(spec: &ras::Spec, t: usize) -> usize {
+    let [n1, n2, _] = spec.ras();
+    usize::from(t >= n1) + usize::from(t >= n1 + n2)
+}
+
 /// One state's arrays the classes read, each dense row-major on gpu0 but
 /// the canonical energies, which the host reads: the energy is a
 /// function of `(h, B, c)` through them, B through the MO blocks and the
@@ -521,4 +588,7 @@ pub struct Inputs<'a> {
     /// (`fb_ci::rdm::rdm4_f`'s): Sr's and Si's Fock blocks read it, and
     /// refuse inputs that hold none.
     pub dm4f: Option<Part<'a, f64>>,
+    /// A RAS reference's spec, whose subspaces f_tu is zero between
+    /// ([`block_diagonal`]); none over a CAS.
+    pub ras: Option<ras::Spec>,
 }

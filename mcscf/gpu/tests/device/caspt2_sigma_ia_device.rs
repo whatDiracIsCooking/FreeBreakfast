@@ -93,7 +93,7 @@ fn basis(class: Class, n: usize) -> usize {
 /// at PC's tuples and basis, `[tuple][λ]` (the `sigma_ia` module's
 /// layout over the raw functions).
 fn at_pc(class: Class, case: &Case, name: &str) -> Vec<f64> {
-    let data = npy(&format!("caspt2/{}", case.name), name);
+    let data = npy(&case.dir, name);
     let (d, tuples, labels) = shape(class, case);
     let c = case.space.counts;
     let (n, nc, nv) = (c.act, c.core, c.virt);
@@ -130,7 +130,7 @@ fn at_pc(class: Class, case: &Case, name: &str) -> Vec<f64> {
 
 /// The basis a check runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Basis {
+pub(crate) enum Basis {
     /// U = 1, the amplitudes the raw probe.
     Unit,
     /// PC's per-tuple U, `class_energy`'s.
@@ -139,6 +139,9 @@ enum Basis {
     /// `Tᵀ σ T`; the rest as `Pc`.
     Pm,
 }
+
+/// Every basis.
+const EVERY: [Basis; 3] = [Basis::Unit, Basis::Pc, Basis::Pm];
 
 /// Whether `class` takes ± coordinates.
 fn pairs_up(class: Class) -> bool {
@@ -393,18 +396,21 @@ fn apply(
     to.wrap(&read(budget, gpu.stream(), &part(&out, 0, to.y.len())))
 }
 
-/// Each pair at each case in each basis: the two sides, and σ up (into
-/// the larger class) and down, in their coordinates.
-fn each(mut check: impl FnMut(&Case, Basis, (&Side, &Side), (&[f64], &[f64]))) {
+/// Each pair at each of `cases` in each of `bases`: the two sides, and σ
+/// up (into the larger class) and down, in their coordinates.
+fn each(
+    cases: impl IntoIterator<Item = Case>,
+    bases: &[Basis],
+    mut check: impl FnMut(&Case, Basis, (&Side, &Side), (&[f64], &[f64])),
+) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for name in CASES {
-        let case = Case::read(name);
+    for case in cases {
         let card = OnCard::new(&budget, &gpu, &case);
         let inputs = card.inputs(&case);
-        for basis_of in [Basis::Unit, Basis::Pc, Basis::Pm] {
+        for &basis_of in bases {
             for (small, big) in PAIRS {
                 let (q, p) = (
                     Side::new(&budget, &gpu, (small, basis_of), &case, &inputs),
@@ -421,42 +427,56 @@ fn each(mut check: impl FnMut(&Case, Basis, (&Side, &Side), (&[f64], &[f64]))) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_pair_matches_the_oracle() {
-    each(|case, basis_of, (q, p), (upward, downward)| {
-        for (from, to, got) in [(q, p, upward), (p, q, downward)] {
-            let (f, t) = (from.class, to.class);
-            let raw = at_pc(t, case, &format!("sigma_{t:?}_{f:?}"));
-            let want = to.covariant(&raw);
-            let scale = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-            let miss = largest(got, &want);
-            assert!(scale > 0.0, "{}: {f:?} → {t:?}'s σ is zero", case.name);
-            assert!(
-                miss <= BLOCK * scale,
-                "{} at {basis_of:?}: {f:?} → {t:?}'s σ off the oracle's by {miss:e} of {scale:e}",
-                case.name
-            );
-        }
-    });
+    pairs_match(CASES.map(Case::read), &EVERY);
+}
+
+/// Each f_ia pair both ways in each of `bases` at each of `cases` against
+/// its oracle's σ.
+pub(crate) fn pairs_match(cases: impl IntoIterator<Item = Case>, bases: &[Basis]) {
+    each(
+        cases,
+        bases,
+        |case, basis_of, (q, p), (upward, downward)| {
+            for (from, to, got) in [(q, p, upward), (p, q, downward)] {
+                let (f, t) = (from.class, to.class);
+                let raw = at_pc(t, case, &format!("sigma_{t:?}_{f:?}"));
+                let want = to.covariant(&raw);
+                let scale = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+                let miss = largest(got, &want);
+                assert!(scale > 0.0, "{}: {f:?} → {t:?}'s σ is zero", case.name);
+                assert!(
+                    miss <= BLOCK * scale,
+                    "{} at {basis_of:?}: {f:?} → {t:?}'s σ off the oracle's by {miss:e} of {scale:e}",
+                    case.name
+                );
+            }
+        },
+    );
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_pair_is_symmetric() {
-    each(|case, basis_of, (q, p), (upward, downward)| {
-        let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
-        let norm = |x: &[f64]| dot(x, x).sqrt();
-        let (yp, yq) = (p.coordinates(), q.coordinates());
-        let (a, b) = (dot(yp, upward), dot(yq, downward));
-        let scale = (norm(yp) * norm(upward)).max(norm(yq) * norm(downward));
-        let miss = (a - b).abs();
-        assert!(
-            miss <= SYMMETRY * scale,
-            "{} at {basis_of:?}: ⟨y_{:?}, σ(y_{:?})⟩ = {a} off ⟨y_{:?}, σ(y_{:?})⟩ = {b} by {miss:e} \
+    each(
+        CASES.map(Case::read),
+        &EVERY,
+        |case, basis_of, (q, p), (upward, downward)| {
+            let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
+            let norm = |x: &[f64]| dot(x, x).sqrt();
+            let (yp, yq) = (p.coordinates(), q.coordinates());
+            let (a, b) = (dot(yp, upward), dot(yq, downward));
+            let scale = (norm(yp) * norm(upward)).max(norm(yq) * norm(downward));
+            let miss = (a - b).abs();
+            assert!(
+                miss <= SYMMETRY * scale,
+                "{} at {basis_of:?}: ⟨y_{:?}, σ(y_{:?})⟩ = {a} off ⟨y_{:?}, σ(y_{:?})⟩ = {b} by {miss:e} \
              of {scale:e}",
-            case.name,
-            p.class,
-            q.class,
-            q.class,
-            p.class
-        );
-    });
+                case.name,
+                p.class,
+                q.class,
+                q.class,
+                p.class
+            );
+        },
+    );
 }

@@ -1,0 +1,425 @@
+//! `fb_mcscf::caspt2` over a RAS reference on GPU 0 (tier 4;
+//! `docs/caspt2.md`, "The zeroth-order Hamiltonian", "The four
+//! references", "The bars"), against the RAS goldens of
+//! `tests/data/caspt2/raspt2/` (`tools/emit/raspt2_reference.py`'s): the
+//! RASSCF, its average's first root over the average's Fock, the doublet,
+//! the RASCI, the seeded random vector and the control at limits that do
+//! not bind.
+//!
+//! - **F̂′** (`ras_fock_and_e0_match_the_goldens`): f from the golden's
+//!   `(h, B)` at the root's γ by `caspt2::fock`, f_tu zeroed between the
+//!   subspaces by `caspt2::block_diagonal`, against `fock.npy` (F̂′) and E0
+//!   against the manifest's, each within 1e-10, the DF contraction's
+//!   rounding; the zeroed elements exactly 0.
+//! - **The pieces over F̂′** (`ras_classes_match_the_goldens`,
+//!   `ras_couplings_match_the_goldens`, `ras_coupled_totals_match_the_goldens`):
+//!   the CAS cases' checks over every RAS case's `Inputs`, F̂′ the
+//!   golden's and dm1 to dm4f of the root embedded in the CAS layout, which
+//!   is exactly the RAS root: each class's S and A within 1e-10, its
+//!   uncoupled energy within 1e-9 hartree, each coupling's σ within 1e-10
+//!   of its largest, and the coupled E_shift and E2 at every shift within
+//!   1e-8 hartree. A and the couplings have no host check from RDMs, so
+//!   the goldens' determinant blocks are their only one. σ is held at
+//!   U = 1, the raw block's action on the probe (f_ia's at the two cases
+//!   where it is not zero, the RASCI and the random vector): in the kept
+//!   bases the RASCI's Sr and Si metrics keep an eigenvalue at 1.1e-11 of
+//!   30, just above PC's cut, whose κ of 3e12 amplifies S's rounding past
+//!   the bar (4e-10 of the largest) though σ itself is within it.
+//! - **The state path** (`ras_state_totals_match_the_goldens`): the body of
+//!   `[caspt2]` over the golden's `(h, B)` and its root in block order, the
+//!   string sets carrying the space's tables, so the RDMs are `fb-ci`'s over
+//!   the space's blocks and H0 the body's own F̂′: E0 within 1e-10, E_shift,
+//!   E2 and the total within 1e-8 hartree at every shift, at the four
+//!   cases whose H0 is the root's own Fock (the average's first root is
+//!   over the average's, which a state-specific run does not build).
+//! - **The control** (`the_control_is_caspt2`): at limits that do not bind
+//!   the reference is the CAS root, so CASPT2's path over it is the
+//!   golden's total, within 1e-10 hartree at every shift: the same space.
+//! - **A rotation within a subspace** (`a_rotation_within_a_subspace_leaves_the_energy`):
+//!   at `ipea = 0` the RASSCF's total is unmoved within 1e-10 hartree by a
+//!   rotation of its two RAS2 orbitals, the CI vector turned with them on
+//!   the host (exp(θ K̂) over the CAS layout, then the block order), two
+//!   solves each to a residual of 1e-10, the error quadratic in it.
+//! - **Multistate is refused** (`multistate_over_a_ras_reference_is_refused`):
+//!   XMS over a RAS space's sets is `Unsupported`, naming the RAS reference.
+//!
+//! One run each, the bars by that analysis (`docs/testing.md`,
+//! "Acceptance criteria: one run, a bar from analysis"). The cases'
+//! inputs are `caspt2_fixture.rs`'s.
+
+#![allow(
+    clippy::disallowed_macros,
+    clippy::disallowed_methods,
+    reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \
+              not a task"
+)]
+
+use fb_ci::rdm::Parity;
+use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::ErrorKind;
+use fb_core_gpu::budget::{Kind, Layout};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, part};
+use fb_mcscf::casci;
+use fb_mcscf::caspt2::multistate::Spans;
+use fb_mcscf::caspt2::state::Reference;
+use fb_mcscf::caspt2::{
+    Canonical, Options, Shift, block_diagonal, fock, fock_host_len, fock_scratch,
+};
+
+use crate::caspt2_classes_device::{blocks_match, uncoupled_energies_match};
+use crate::caspt2_fixture::{
+    Case, RAS_CASES, Raw, apply, device, dm1_of, largest, ledger, read, runs, state,
+};
+use crate::caspt2_sigma_ia_device::{Basis, pairs_match};
+use crate::caspt2_sigma_it_device::at_unit_against_the_oracle;
+use crate::caspt2_sigma_ta_device::oracle_blocks;
+use crate::caspt2_solve_device::coupled_totals_match;
+use crate::nevpt2_reference::npy;
+
+/// F̂′ and E0 against the goldens'.
+const FOCK: f64 = 1e-10;
+/// E_shift, E2 and the total against the goldens'.
+const TOTAL: f64 = 1e-8;
+/// The control against CASPT2's path, and the rotation.
+const SAME: f64 = 1e-10;
+/// The solve's stop for the bars above.
+const RESIDUAL: f64 = 1e-10;
+/// The cases whose H0 is the root's own Fock, with a spec.
+const OWN_FOCK: [&str; 4] = [
+    "nh3_str2_631g_ras121",
+    "nh3_cation_631g_ras112",
+    "h2o_631g_ras222",
+    "nh3_str2_631g_ras121_random",
+];
+/// The control at limits that do not bind.
+const CONTROL: &str = "nh3_str2_631g_cas44";
+
+/// Every RAS case.
+fn cases() -> impl Iterator<Item = Case> {
+    RAS_CASES.into_iter().map(Case::ras)
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ras_fock_and_e0_match_the_goldens() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let on = gpu.stream();
+    for name in OWN_FOCK {
+        let case = Case::ras(name);
+        let spec = case.ras.expect("a RAS case");
+        let (space, gamma) = (case.space, case.dm1().to_vec());
+        let (m, nc, a) = (space.n_mo(), space.n_core(), space.counts.act);
+        let (h, b) = (device(&budget, on, &case.h), device(&budget, on, &case.b));
+        let mut f = budget.device::<f64>(0, m * m);
+        let mut work = budget.device::<f64>(0, fock_scratch(&space, m));
+        let host = budget.pinned::<f64>(0, fock_host_len(&space));
+        let up = fock(&gpu, &space, &h, &b, &gamma, host, &mut f, &mut work).unwrap();
+        up.sync().unwrap();
+        let whole = read(&budget, on, &f);
+        let diagonal = |p: usize| whole[p * (m + 1)];
+        let mut canonical = Canonical {
+            e_core: (0..nc).map(diagonal).collect(),
+            f_act: (0..a * a)
+                .map(|k| whole[(nc + k / a) * m + nc + k % a])
+                .collect(),
+            e_virt: (nc + a..m).map(diagonal).collect(),
+        };
+        block_diagonal(&gpu, &space, &spec, &mut f, &mut canonical).unwrap();
+        let got = read(&budget, on, &f);
+        let want = npy(&case.dir, "fock");
+        let miss = largest(&got, &want);
+        println!("{name}: F̂′ off the golden's by {miss:.2e}");
+        assert!(miss <= FOCK, "{name}: F̂′ off the golden's by {miss:e}");
+        let [n1, n2, _] = spec.ras();
+        let sub = |t: usize| usize::from(t >= n1) + usize::from(t >= n1 + n2);
+        for k in 0..a * a {
+            let (t, u) = (k / a, k % a);
+            if sub(t) != sub(u) {
+                let (dev, host) = (got[(nc + t) * m + nc + u], canonical.f_act[k]);
+                assert!(
+                    dev == 0.0 && host == 0.0,
+                    "{name}: f_{t}{u} between subspaces is {dev} on the card, {host} on the host"
+                );
+            }
+        }
+        let e0 = canonical.e0(&gamma);
+        let miss = (e0 - case.e0).abs();
+        println!("{name}: E0 {e0:.12} off the golden's by {miss:.2e}");
+        assert!(
+            miss <= FOCK,
+            "{name}: E0 {e0} off the golden's {} by {miss:e}",
+            case.e0
+        );
+    }
+}
+
+/// Every class's S, A and uncoupled energy at every RAS case.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ras_classes_match_the_goldens() {
+    blocks_match(cases());
+    uncoupled_energies_match(cases());
+}
+
+/// Every coupling's σ at every RAS case, f_ia's where it is not zero.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ras_couplings_match_the_goldens() {
+    at_unit_against_the_oracle(cases());
+    oracle_blocks(cases(), false);
+    pairs_match(
+        ["h2o_631g_ras222", "nh3_str2_631g_ras121_random"]
+            .into_iter()
+            .map(Case::ras),
+        &[Basis::Unit],
+    );
+}
+
+/// The coupled solve over every RAS case's inputs at every shift.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ras_coupled_totals_match_the_goldens() {
+    coupled_totals_match(cases());
+}
+
+/// The state body at `case`'s four shifts against `want`, the bar `bar`.
+fn state_totals(gpu: &GpuResources, case: &Case, raw: &Raw, bar: f64) {
+    let name = case.name;
+    for (key, shift, ipea) in runs(&case.record) {
+        let started = std::time::Instant::now();
+        let got = state(gpu, raw, (shift, ipea), RESIDUAL)
+            .unwrap_or_else(|e| panic!("{name} {key}: {e}"))[0];
+        let want = &case.record["energies"][key];
+        let of = |which: &str| want[which].as_f64().expect("a coupled total");
+        println!(
+            "{name} {key}: E0 {:.12} E2 {:.12}, {} sweeps, residual {:.2e}, {:.2} s",
+            got.e0,
+            got.e2,
+            got.iterations,
+            got.residual,
+            started.elapsed().as_secs_f64()
+        );
+        let e_ref = raw.energies[0];
+        for (what, got, want, bar) in [
+            ("E0", got.e0, case.e0, FOCK),
+            ("E_shift", got.e_shift, of("total"), bar),
+            ("E2", got.e2, of("corrected"), bar),
+            ("the total", got.total, e_ref + of("corrected"), bar),
+        ] {
+            let miss = (got - want).abs();
+            assert!(
+                miss <= bar,
+                "{name} {key}: {what} {got} is off the golden's {want} by {miss:e}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn ras_state_totals_match_the_goldens() {
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for name in OWN_FOCK {
+        let case = Case::ras(name);
+        state_totals(&gpu, &case, &Raw::of(&case), TOTAL);
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_control_is_caspt2() {
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let case = Case::ras(CONTROL);
+    assert!(case.ras.is_none(), "the control's limits do not bind");
+    state_totals(&gpu, &case, &Raw::of(&case), SAME);
+}
+
+/// `ci` (`n_α × n_β`, Fortran) in the block order of `raw`'s RAS space,
+/// and its weight outside the space.
+fn block_order(raw: &Raw, ci: &[f64]) -> (Vec<f64>, f64) {
+    let a = raw.space.counts.act;
+    let spec = raw.ras.expect("a RAS reference");
+    let cas = (
+        StringSet::new(a, raw.electrons.0).unwrap(),
+        StringSet::new(a, raw.electrons.1).unwrap(),
+    );
+    let ((alpha, beta), spaces) = casci::determinants(a, raw.electrons, Some(&spec)).unwrap();
+    let (over, _) = spaces.expect("the space");
+    let na = cas.0.count();
+    let mut out = vec![0.0; over.dimension()];
+    let mut outside = 0.0;
+    for (ia, &sa) in cas.0.strings().iter().enumerate() {
+        for (ib, &sb) in cas.1.strings().iter().enumerate() {
+            let x = ci[ia + na * ib];
+            let at = (alpha.address(sa))
+                .zip(beta.address(sb))
+                .and_then(|(ra, rb)| over.element(ra, rb));
+            match at {
+                Some(e) => out[e] = x,
+                None => outside += x * x,
+            }
+        }
+    }
+    (out, outside)
+}
+
+/// exp(θ (E_ut − E_tu)) `ci` over the CAS strings of `raw`, `ci`
+/// `n_α × n_β` Fortran, by its series.
+fn turned_ci(raw: &Raw, (t, u): (usize, usize), theta: f64, ci: &[f64]) -> Vec<f64> {
+    let a = raw.space.counts.act;
+    let sets = (
+        &StringSet::new(a, raw.electrons.0).unwrap(),
+        &StringSet::new(a, raw.electrons.1).unwrap(),
+    );
+    let mut term = ci.to_vec();
+    let mut sum = ci.to_vec();
+    for n in 1..60 {
+        let up = apply(a, sets, (u, t), &term);
+        let down = apply(a, sets, (t, u), &term);
+        term = (up.iter().zip(&down))
+            .map(|(x, y)| theta * (x - y) / f64::from(n))
+            .collect();
+        sum.iter_mut().zip(&term).for_each(|(s, x)| *s += x);
+    }
+    sum
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_rotation_within_a_subspace_leaves_the_energy() {
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let case = Case::ras(OWN_FOCK[0]);
+    let raw = Raw::of(&case);
+    let spec = raw.ras.expect("a RAS case");
+    assert_eq!(spec.ras(), [1, 2, 1], "RAS2 holds active orbitals 1 and 2");
+    let ci = npy(&case.dir, "ci");
+    let (mapped, outside) = block_order(&raw, &ci);
+    assert!(
+        largest(&mapped, &raw.ci) <= 1e-15 && outside <= 1e-30,
+        "the block order of the embedded root is the golden's ci_ras"
+    );
+    let (m, nc) = (raw.space.n_mo(), raw.space.n_core());
+    let (t, u, theta) = (1, 2, 0.3_f64);
+    let (cos, sin) = (theta.cos(), theta.sin());
+    let mut w = vec![0.0; m * m];
+    for k in 0..m {
+        w[k * m + k] = 1.0;
+    }
+    let (p, q) = (nc + t, nc + u);
+    (w[p * m + p], w[p * m + q], w[q * m + p], w[q * m + q]) = (cos, -sin, sin, cos);
+    let mut turned = raw.turned(&w);
+    // The CI turned with the orbitals: whichever sign of θ carries γ to
+    // Wᵀ γ W.
+    let a = raw.space.counts.act;
+    let gamma = case.dm1();
+    let small = |x: usize, k: usize| w[(nc + x) * m + nc + k];
+    let want: Vec<f64> = (0..a * a)
+        .map(|kl| {
+            let (k, l) = (kl / a, kl % a);
+            (0..a * a)
+                .map(|pq| small(pq / a, k) * gamma[pq] * small(pq % a, l))
+                .sum()
+        })
+        .collect();
+    let (vector, miss) = [theta, -theta]
+        .map(|angle| {
+            let v = turned_ci(&raw, (t, u), angle, &ci);
+            let rotated = dm1_of(a, raw.electrons, &v);
+            (v, largest(&rotated, &want))
+        })
+        .into_iter()
+        .fold(
+            (vec![], f64::INFINITY),
+            |l, x| if x.1 < l.1 { x } else { l },
+        );
+    assert!(miss <= 1e-12, "the turned CI's γ is Wᵀ γ W within {miss:e}");
+    let (vector, outside) = block_order(&raw, &vector);
+    assert!(
+        outside <= 1e-28,
+        "the turned root stays in the RAS space: {outside:e} outside"
+    );
+    turned.ci = vector;
+    let plain = state(&gpu, &raw, (Shift::None, 0.0), RESIDUAL).unwrap()[0];
+    let rotated = state(&gpu, &turned, (Shift::None, 0.0), RESIDUAL).unwrap()[0];
+    for (what, x, y) in [
+        ("E0", plain.e0, rotated.e0),
+        ("the total", plain.total, rotated.total),
+    ] {
+        let miss = (x - y).abs();
+        println!("{what}: {x:.12} against {y:.12} turned, |d| {miss:.1e}");
+        assert!(
+            miss <= SAME,
+            "{what} moves by {miss:e} under a rotation within RAS2"
+        );
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn multistate_over_a_ras_reference_is_refused() {
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let raw = Raw::of(&Case::ras(OWN_FOCK[0]));
+    let (space, a) = (raw.space, raw.space.counts.act);
+    let spec = raw.ras.expect("a RAS case");
+    let ((alpha, beta), spaces) = casci::determinants(a, raw.electrons, Some(&spec)).unwrap();
+    let (over, extended) = spaces.expect("the space");
+    let dim = over.dimension();
+    let (mut at, mut pinned) = (Layout::new(), Layout::new());
+    let strings = [&alpha, &beta].map(|set| at.span(DeviceStringSet::staging_len(set)));
+    let staging = [&alpha, &beta].map(|set| pinned.span::<u64>(DeviceStringSet::staging_len(set)));
+    let inputs = [raw.h.len(), raw.b.len(), raw.ci.len()].map(|len| at.span::<f64>(len));
+    let spans = Spans::new(&mut at, &mut pinned, space, (dim, 1, dim), |k| {
+        gpu.syevd_lwork(k)
+    })
+    .unwrap();
+    let ledger = ledger();
+    let budget = ledger.budget("caspt2");
+    budget.scratch(0, Kind::Device, at.bytes());
+    budget.scratch(0, Kind::Pinned, pinned.bytes());
+    ledger.finish(&["caspt2"], &[vec![]]).unwrap();
+    let lease = ledger.lease("caspt2");
+    let stream = gpu.stream();
+    let ([sa, sb], [ta, tb]) = (strings, staging);
+    let mut first = DeviceStringSet::new(lease.device(0, sa), &alpha);
+    let up = first.upload_space(stream, &alpha, (&over, &extended), lease.pinned(0, ta));
+    up.unwrap().sync().unwrap();
+    let mut second = DeviceStringSet::new(lease.device(0, sb), &beta);
+    second
+        .upload(stream, &beta, lease.pinned(0, tb))
+        .unwrap()
+        .sync()
+        .unwrap();
+    let [h, b, c] = inputs.map(|span| lease.device(0, span));
+    let reference = Reference {
+        h: part(&h, 0, h.len()),
+        b: part(&b, 0, b.len()),
+        vectors: part(&c, 0, c.len()),
+        parity: Parity::None,
+        energies: &raw.energies,
+    };
+    let refused = spans
+        .carve(&lease)
+        .states(
+            &gpu,
+            &reference,
+            (&[1.0], None),
+            (&first, &second),
+            (Shift::None, 0.0),
+            &Options::default(),
+        )
+        .expect_err("XMS over a RAS reference is refused");
+    let message = refused.to_string();
+    println!("{message}");
+    assert_eq!(refused.kind, ErrorKind::Unsupported, "{message}");
+    assert!(
+        message.contains("RAS reference"),
+        "the refusal names the RAS reference: {message}"
+    );
+}

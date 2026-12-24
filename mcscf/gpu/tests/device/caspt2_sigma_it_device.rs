@@ -365,9 +365,10 @@ fn apply(
     read(budget, on, &part(&out, 0, to_len))
 }
 
-/// Each pair of [`PAIRS`] (its index) at each of the oracle's cases with
-/// a core and an active orbital, over its two bases and its factors.
+/// Each pair of [`PAIRS`] (its index) at each of `cases` with a core and
+/// an active orbital, over its two bases and its factors.
 fn each_pair(
+    cases: impl IntoIterator<Item = Case>,
     mut check: impl FnMut(
         &Case,
         usize,
@@ -379,7 +380,7 @@ fn each_pair(
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for case in CASES.into_iter().map(Case::read) {
+    for case in cases {
         if case.space.counts.act == 0 || case.space.counts.core == 0 {
             continue;
         }
@@ -415,16 +416,16 @@ fn miss(got: &[f64], want: &[f64]) -> (f64, f64) {
     (miss, scale)
 }
 
-/// σ both ways against the oracle's, per tuple or (`pm`) a paired class's
-/// side in its ± coordinates.
-fn against_the_oracle(pm: bool) {
-    each_pair(|case, _, (bp, bq), run| {
+/// σ both ways at each of `cases` against its oracle's, per tuple or
+/// (`pm`) a paired class's side in its ± coordinates.
+fn against_the_oracle(cases: impl IntoIterator<Item = Case>, pm: bool) {
+    each_pair(cases, |case, _, (bp, bq), run| {
         let (name, c) = (case.name, case.space.counts);
-        let dir = format!("caspt2/{name}");
+        let dir = &case.dir;
         for (bt, bf) in [(bp, bq), (bq, bp)] {
             let (to, from) = (bt.class, bf.class);
-            let probe = to_pc(from, case, &npy(&dir, &format!("probe_{from:?}")));
-            let raw = to_pc(to, case, &npy(&dir, &format!("sigma_{to:?}_{from:?}")));
+            let probe = to_pc(from, case, &npy(dir, &format!("probe_{from:?}")));
+            let raw = to_pc(to, case, &npy(dir, &format!("sigma_{to:?}_{from:?}")));
             let want = into_basis(bt, false, &raw);
             let (got, want) = if pm {
                 let z = to_pm(bf, &covariant(bf, &c, &probe));
@@ -443,16 +444,89 @@ fn against_the_oracle(pm: bool) {
     });
 }
 
+/// The identity basis of `class` over `n` active orbitals: its raw
+/// functions, Sijrs's its own.
+fn identity(class: Class, n: usize) -> Basis {
+    let d = if class == Class::Sijrs {
+        1
+    } else {
+        pc_basis(class, n)
+    };
+    let mut u = vec![0.0; d * d];
+    for k in 0..d {
+        u[k * (d + 1)] = 1.0;
+    }
+    Basis {
+        class,
+        d,
+        s: Vec::new(),
+        u,
+        m: d,
+        pm: None,
+    }
+}
+
+/// σ both ways at U = 1, the raw block's action on the oracle's probe,
+/// at each of `cases` with a core and an active orbital, against its
+/// oracle's `sigma_<P>_<Q>` within 1e-10 of the largest: one contraction,
+/// the same sums in another order, and no class's conditioning between.
+pub(crate) fn at_unit_against_the_oracle(cases: impl IntoIterator<Item = Case>) {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for case in cases {
+        let (name, n) = (case.name, case.space.counts.act);
+        if n == 0 || case.space.counts.core == 0 {
+            continue;
+        }
+        let card = OnCard::new(&budget, &gpu, &case);
+        let inputs = card.inputs(&case);
+        for (p, q) in PAIRS {
+            let (ip, iq) = (identity(p, n), identity(q, n));
+            let h = factors(&budget, &gpu, (p, q), &inputs, (&ip, &iq));
+            for (to, from) in [(p, q), (q, p)] {
+                let probe = to_pc(from, &case, &npy(&case.dir, &format!("probe_{from:?}")));
+                let want = to_pc(
+                    to,
+                    &case,
+                    &npy(&case.dir, &format!("sigma_{to:?}_{from:?}")),
+                );
+                let kept = if (to, from) == (p, q) {
+                    (ip.m, iq.m)
+                } else {
+                    (iq.m, ip.m)
+                };
+                let got = apply(
+                    &budget,
+                    &gpu,
+                    (to, from),
+                    &inputs,
+                    &h,
+                    kept,
+                    &probe,
+                    want.len(),
+                );
+                let (miss, scale) = miss(&got, &want);
+                assert!(
+                    miss <= ORACLE * scale,
+                    "{name}: σ {to:?} ← {from:?} at U = 1 off the oracle's by {miss:e} of {scale:e}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sigma_matches_the_oracle() {
-    against_the_oracle(false);
+    against_the_oracle(CASES.map(Case::read), false);
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pm_sigma_matches_the_oracle() {
-    against_the_oracle(true);
+    against_the_oracle(CASES.map(Case::read), true);
 }
 
 /// `len` numbers in ±½ from `seed` (splitmix64).
@@ -491,7 +565,7 @@ fn coordinates(case: &Case, b: &Basis, pm: bool) -> usize {
 /// coordinates.
 fn symmetric(pm: bool, seed: u64) {
     let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
-    each_pair(|case, k, (bp, bq), run| {
+    each_pair(CASES.map(Case::read), |case, k, (bp, bq), run| {
         let name = case.name;
         let (p, q) = (bp.class, bq.class);
         let a = seeded(seed + 2 * k as u64, coordinates(case, bp, pm));

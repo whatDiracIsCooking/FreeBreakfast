@@ -573,6 +573,10 @@ impl Operator<'_, '_> {
     "dm1 is n_act², dm2 n_act⁴ and dm3 n_act⁶"
 )]
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
+#[debug_requires(
+    inputs.ras.is_none_or(|spec| inputs.canonical.block_diagonal_in(&spec)),
+    "over a RAS reference f_tu is F̂′'s, zero between the subspaces"
+)]
 #[allow(
     clippy::too_many_arguments,
     reason = "the state, its shifts, the stop and the four tenants"

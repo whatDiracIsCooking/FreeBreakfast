@@ -94,7 +94,8 @@ impl Spans {
         let classes = syevd_lwork(1..=largest, &mut lwork)?;
         let (work, host) = couplings_scratch(&space, dim, Parity::None, classes)?;
         let least = (work.max(scratch_len(a, dim)), host);
-        let state = state::Spans::sized(device, pinned, space, (dim, roots, width), lwork, least)?;
+        let at = (dim, roots, width);
+        let state = state::Spans::sized(device, pinned, space, at, None, lwork, least)?;
         let pairs = model_dm1_len(roots, a);
         Ok(Spans {
             state,
@@ -132,9 +133,11 @@ impl Tenants<'_> {
     /// `f64::INFINITY`, which read no weights.
     ///
     /// # Errors
-    /// An enqueue's or a read's; [`super::rotation`]'s `Numerical` for a
-    /// degenerate pair; a state's, [`state::Tenants::roots`]' for one
-    /// root, carrying the rotated state; and [`super::couplings`]'.
+    /// `Unsupported` for `sets` over a RAS space, whose multistate forms
+    /// are not built; an enqueue's or a read's; [`super::rotation`]'s
+    /// `Numerical` for a degenerate pair; a state's,
+    /// [`state::Tenants::roots`]' for one root, carrying the rotated
+    /// state; and [`super::couplings`]'.
     ///
     /// # Panics
     /// If an earlier read failed, which took a host end with it.
@@ -157,6 +160,11 @@ impl Tenants<'_> {
         (shift, ipea): (Shift, f64),
         options: &Options,
     ) -> Result<Results> {
+        if sets.0.dimensions().is_some() {
+            return Err(Error::unsupported(
+                "caspt2 multistate: XMS, XDW and RMS over a RAS reference are not built",
+            ));
+        }
         let (scratch, me) = (self.scratch, self.spans);
         let ((dim, n), a) = (me.state.shape(), me.state.space().counts.act);
         let (energies, parity) = (reference.energies, reference.parity);

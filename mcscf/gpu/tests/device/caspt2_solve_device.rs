@@ -98,12 +98,18 @@ fn solved(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn coupled_totals_match_the_oracle() {
+    coupled_totals_match(CASES.map(Case::read));
+}
+
+/// The coupled E_shift and E2 at each of `cases`' four shifts against its
+/// oracle's.
+pub(crate) fn coupled_totals_match(cases: impl IntoIterator<Item = Case>) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for name in CASES {
-        let case = Case::read(name);
+    for case in cases {
+        let name = case.name;
         let card = OnCard::new(&budget, &gpu, &case);
         let inputs = card.inputs(&case);
         let shifts = &case.record["shifts"];

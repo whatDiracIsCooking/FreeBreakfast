@@ -413,9 +413,10 @@ fn apply(
     out
 }
 
-/// Each pair at each case with a core, an active and a virtual orbital,
-/// over the two classes' solved bases.
+/// Each pair at each of `cases` with a core, an active and a virtual
+/// orbital, over the two classes' solved bases.
 fn each_pair(
+    cases: impl IntoIterator<Item = Case>,
     mut check: impl FnMut(
         &Case,
         usize,
@@ -428,7 +429,7 @@ fn each_pair(
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for case in CASES.into_iter().map(Case::read) {
+    for case in cases {
         let c = case.space.counts;
         if c.act * c.core * c.virt == 0 {
             continue;
@@ -459,20 +460,29 @@ fn miss(got: &[f64], want: &[f64]) -> (f64, f64) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sigma_ta_is_the_oracles_block() {
-    each_pair(|case, _, pair, (sl, su), run| {
+    oracle_blocks(CASES.map(Case::read), true);
+}
+
+/// Each f_ta pair toward each side at each of `cases` against its oracle's
+/// block, at U = 1 and, `in_bases`, in the classes' bases.
+pub(crate) fn oracle_blocks(cases: impl IntoIterator<Item = Case>, in_bases: bool) {
+    each_pair(cases, |case, _, pair, (sl, su), run| {
         let (name, n) = (case.name, case.space.counts.act);
-        let dir = format!("caspt2/{name}");
+        let dir = &case.dir;
         let (il, iu) = (identity(sl.class, n), identity(su.class, n));
         for (toward, bf, bt) in [(Toward::Lower, su, sl), (Toward::Upper, sl, su)] {
             let (from, to) = (bf.class, bt.class);
-            let probe = to_pc(from, case, &npy(&dir, &format!("probe_{from:?}")));
-            let want = to_pc(to, case, &npy(&dir, &format!("sigma_{to:?}_{from:?}")));
+            let probe = to_pc(from, case, &npy(dir, &format!("probe_{from:?}")));
+            let want = to_pc(to, case, &npy(dir, &format!("sigma_{to:?}_{from:?}")));
             let (miss_raw, scale) = miss(&run(toward, (&il, &iu), &probe), &want);
             assert!(
                 miss_raw <= BLOCK * scale,
                 "{name}: {pair:?} toward {toward:?} at U = 1 off the oracle's by {miss_raw:e} of \
                  {scale:e}"
             );
+            if !in_bases {
+                continue;
+            }
             // In the bases: t_Q = U_Qᵀ S_Q probe, against U_Pᵀ sigma.
             let t = into_basis(bf, true, &probe);
             let want = into_basis(bt, false, &want);
@@ -489,13 +499,13 @@ fn sigma_ta_is_the_oracles_block() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn pm_sigma_ta_is_the_oracles_block() {
-    each_pair(|case, _, pair, (sl, su), run| {
+    each_pair(CASES.map(Case::read), |case, _, pair, (sl, su), run| {
         let (name, c) = (case.name, case.space.counts);
-        let dir = format!("caspt2/{name}");
+        let dir = &case.dir;
         for (toward, bf, bt) in [(Toward::Lower, su, sl), (Toward::Upper, sl, su)] {
             let (from, to) = (bf.class, bt.class);
-            let probe = to_pc(from, case, &npy(&dir, &format!("probe_{from:?}")));
-            let raw = to_pc(to, case, &npy(&dir, &format!("sigma_{to:?}_{from:?}")));
+            let probe = to_pc(from, case, &npy(dir, &format!("probe_{from:?}")));
+            let raw = to_pc(to, case, &npy(dir, &format!("sigma_{to:?}_{from:?}")));
             let z = to_pm(bf, &covariant(bf, &c, &probe));
             let got = to_pm(bt, &run(toward, (sl, su), &to_tuples(bf, &z)));
             let want = to_pm(bt, &into_basis(bt, false, &raw));
@@ -512,7 +522,7 @@ fn pm_sigma_ta_is_the_oracles_block() {
 /// ⟨a, σ_lower(b)⟩ against ⟨b, σ_upper(a)⟩, per tuple or (`pm`) in the ±
 /// coordinates.
 fn symmetric(pm: bool, seed: u64) {
-    each_pair(|case, k, pair, (sl, su), run| {
+    each_pair(CASES.map(Case::read), |case, k, pair, (sl, su), run| {
         let c = case.space.counts;
         let a = seeded(seed + 2 * k as u64, coordinates(&c, sl, pm));
         let b = seeded(seed + 1 + 2 * k as u64, coordinates(&c, su, pm));
