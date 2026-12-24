@@ -101,6 +101,7 @@ mod nevpt2_cubic_multiplier_gcas_device;
 mod nevpt2_cubic_n_share_device;
 mod nevpt2_cubic_point_device;
 mod nevpt2_cubic_product_terms_device;
+mod nevpt2_cubic_qd_body_functional_device;
 mod nevpt2_cubic_qd_coupling_share_device;
 mod nevpt2_cubic_qd_doublet_b_device;
 mod nevpt2_cubic_qd_doublet_point_device;
