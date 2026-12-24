@@ -1219,6 +1219,265 @@ lines, is identical to the toy's `cut` run at 58b1064 on the same day.
 With #5186's cache it is unchanged: the 78 lines are identical to the run
 of the crate before it.
 
+## Does the basis converge to the grid? (`converge`, #6238)
+
+One packet started as a coherent swarm of growing size, one amplitude vector,
+spawning on, against the grid (2026-12-24). Fixed before any row was read: seed
+6238, `Placement::Lattice` at spacing 1 and `Placement::Wigner` at scale 1, dt =
+1, `Propagator::Orthonormal` and the swarm at the cut 1e-6,
+`Elements::Centroid`, direction `d`, back-propagated and repeated spawning, 60
+TBFs at most, t = 900 on the cuts and 600 on the cone. Mode `Crude` is run under
+both refusals of a child: `span`, the default (`Spawning::span`, #6232), and
+`state`, the other modes' test against the TBFs of the child's own state.
+
+**`state` was added after the wide cut's `span` rows had been read**, so the
+wide cut is no evidence for it; the narrow cut and the cone are, run after it
+with nothing else changed.
+
+```bash
+C="cargo run --release --locked --bin converge -- --threads 2"
+$C --model wide --size 1,3,5,9,15      # 8 min; narrow 4 min
+$C --model wide --size 33              # 19 min; narrow 7 min
+$C --model cone1 --size 1,3,5 --mode crude --placement lattice   # 11 min
+$C --model cone1 --size 1,3,5 --mode crude --placement wigner    # 16 min
+$C --check --model wide --size 1,3,5   # 1 and 4 threads, to the bit
+```
+
+The cone's other rows are the same with `cone0`, `cone3` and the other modes and
+sizes, a command each: a swarm near the cap takes up to half an hour a row.
+
+**Left out, for time:** Wigner sets of 33 everywhere; on the cone 2 Wigner sets
+a size for the cuts' 10, no lattice of 33, no Wigner 15 but `Vector`'s and
+`Overlap`'s at offset 0, no Wigner 9 at one and three widths, and at three
+widths `Crude`'s lattices from 5 on, its Wigner 5 and `Vector`'s lattice of 15,
+where one command passed 30 minutes. These cuts were made for the rows' cost,
+some after the first cone rows had been read; at three widths they fall on
+`Crude` more than on the others.
+
+**The start is not what separates the modes.** A swarm in modes `Vector` and
+`Overlap` stands for the packet on the adiabatic state, in `Crude` on states
+frozen at the TBFs' centres, so each row is held to the grid run from its own
+start. The two starts' lower populations are both 0.5149 and both 0.9738 on the
+cuts (2e-5 apart), and adiabatic 0.5812, 0.4234, 0.0344 against frozen 0.5869,
+0.4271, 0.0395 on the cone at offsets 0, one and three widths.
+
+Lower population less the grid's, lattice. (cap): the run was refused a child at
+60 TBFs, so its row says nothing about convergence in the initial TBFs.
+
+| model | initial TBFs | `Vector` | `Overlap` | `Crude` (span) | `Crude` (state) |
+|---|---|---|---|---|---|
+| wide | 1 | −0.0891 | −0.0894 | +0.0948 | +0.0948 |
+| wide | 3 | −0.1917 | −0.2000 | −0.1338 | +0.0109 |
+| wide | 5 | −0.1226 | −0.1657 | −0.0694 | −0.0026 |
+| wide | 9 | −0.0362 | −0.2638 | −0.3833 | −0.0142 |
+| wide | 15 | −0.1156 | −0.2794 | −0.3771 | +0.0052 |
+| wide | 33 | −0.0537 | −0.0851 | −0.5091 | −0.1356 |
+| narrow | 1 | −0.0093 | −0.0093 | +0.0106 | +0.0106 |
+| narrow | 3 | −0.4643 | −0.5103 | −0.3446 | −0.4878 |
+| narrow | 5 | refused | −0.3212 | −0.2674 | −0.0310 |
+| narrow | 9 | refused | −0.6646 | −0.7842 | +0.0001 |
+| narrow | 15 | refused | −0.6718 | −0.8297 | −0.1077 |
+| narrow | 33 | refused | −0.7091 | −0.9631 | −0.6239 |
+| cone, 0 | 1 | refused | refused | refused | refused |
+| cone, 0 | 3 | refused | refused | refused | refused |
+| cone, 0 | 5 | refused | refused | refused | refused |
+| cone, 0 | 9 | refused | refused | refused | refused |
+| cone, 0 | 15 | refused | refused | refused | refused |
+| cone, 1 | 1 | −0.2092 | −0.2090 | +0.0709 | +0.0573 |
+| cone, 1 | 3 | −0.2060 (cap) | −0.2293 (cap) | +0.0335 | +0.0314 (cap) |
+| cone, 1 | 5 | −0.2190 (cap) | −0.2412 (cap) | −0.0373 (cap) | −0.0028 (cap) |
+| cone, 1 | 9 | refused | −0.3210 (cap) | −0.0933 (cap) | −0.0723 (cap) |
+| cone, 1 | 15 | refused | −0.2801 (cap) | −0.2962 (cap) | −0.2482 (cap) |
+| cone, 3 | 1 | −0.0344 | −0.0344 | −0.0357 | −0.0353 |
+| cone, 3 | 3 | −0.0343 (cap) | −0.0343 (cap) | −0.0259 (cap) | −0.0174 (cap) |
+| cone, 3 | 5 | −0.0341 (cap) | −0.0342 (cap) | not run | not run |
+| cone, 3 | 9 | +0.0152 (cap) | +0.0169 (cap) | not run | not run |
+| cone, 3 | 15 | not run | +0.0146 (cap) | not run | not run |
+
+The same over Wigner sets: the mean of the sets that ran and its standard error
+(over 2 sets on the cone, so hardly an error bar there).
+
+| model | initial TBFs | sets | `Vector` | `Overlap` | `Crude` (span) | `Crude` (state) |
+|---|---|---|---|---|---|---|
+| wide | 1 | 10 | −0.088 ± 0.003 | −0.088 ± 0.003 | +0.094 ± 0.003 | +0.094 ± 0.003 |
+| wide | 3 | 10 | −0.229 ± 0.037 | −0.243 ± 0.036 | −0.106 ± 0.060 | −0.045 ± 0.028 |
+| wide | 5 | 10 | −0.090 ± 0.053 | −0.209 ± 0.054 | −0.255 ± 0.041 | −0.029 ± 0.017 |
+| wide | 9 | 10 | −0.279 ± 0.044 | −0.302 ± 0.020 | −0.341 ± 0.017 | −0.094 ± 0.028 |
+| wide | 15 | 10 | −0.277 ± 0.029 | −0.268 ± 0.038 | −0.409 ± 0.015 | −0.241 ± 0.045 |
+| narrow | 1 | 10 | −0.009 ± 0.000 | −0.009 ± 0.000 | +0.011 ± 0.000 | +0.011 ± 0.000 |
+| narrow | 3 | 10 | −0.707 ± 0.090 (1 refused) | −0.630 ± 0.081 | −0.582 ± 0.076 | −0.140 ± 0.039 |
+| narrow | 5 | 10 | −0.587 ± 0.065 (3 refused) | −0.612 ± 0.073 | −0.606 ± 0.070 | −0.109 ± 0.027 |
+| narrow | 9 | 10 | all refused | −0.745 ± 0.040 | −0.849 ± 0.025 | −0.689 ± 0.072 |
+| narrow | 15 | 10 | −0.742 (9 refused) | −0.734 ± 0.022 | −0.928 ± 0.014 | −0.750 ± 0.039 |
+| cone, 0 | 1 | 2 | +0.326 ± 0.024 | +0.324 ± 0.024 | +0.161 ± 0.008 | +0.120 ± 0.010 |
+| cone, 0 | 3 | 2 | −0.399 (1 refused) | −0.024 ± 0.336 | −0.011 ± 0.046 | +0.106 ± 0.054 |
+| cone, 0 | 5 | 2 | all refused | −0.005 ± 0.035 (1 cap) | −0.013 ± 0.092 | +0.022 ± 0.038 (1 cap) |
+| cone, 0 | 9 | 2 | all refused | −0.283 ± 0.041 (2 cap) | −0.165 ± 0.001 (2 cap) | −0.076 ± 0.051 (2 cap) |
+| cone, 0 | 15 | 2 | all refused | −0.372 ± 0.011 (2 cap) | not run | not run |
+| cone, 1 | 1 | 2 | −0.125 ± 0.121 | −0.125 ± 0.120 | +0.061 ± 0.031 | +0.048 ± 0.016 |
+| cone, 1 | 3 | 2 | −0.330 (1 refused, 1 cap) | −0.085 ± 0.239 (1 cap) | +0.091 ± 0.010 | +0.078 ± 0.008 (1 cap) |
+| cone, 1 | 5 | 2 | −0.209 (1 refused, 1 cap) | −0.106 ± 0.128 (2 cap) | +0.043 ± 0.046 (1 cap) | +0.015 ± 0.026 (2 cap) |
+| cone, 3 | 1 | 2 | −0.044 ± 0.022 | −0.044 ± 0.022 | −0.039 ± 0.013 | −0.038 ± 0.012 |
+| cone, 3 | 3 | 2 | −0.031 ± 0.003 (1 cap) | −0.031 ± 0.004 (1 cap) | +0.000 ± 0.001 (1 cap) | +0.010 ± 0.001 (1 cap) |
+| cone, 3 | 5 | 2 | −0.023 ± 0.008 (2 cap) | −0.025 ± 0.006 (2 cap) | not run | not run |
+
+**The price of either rule in mode `Crude`**, `span` / `state`. Lattice:
+
+| model | initial TBFs | TBFs | fidelity | least eigenvalue of `S` | projected out | norm off |
+|---|---|---|---|---|---|---|
+| wide | 1 | 2 / 2 | 0.900 / 0.900 | 1e0 / 1e0 | 0 / 0 | 2e−13 / 2e−13 |
+| wide | 3 | 5 / 6 | 0.711 / 0.987 | 2e−1 / 2e−1 | 0 / 0 | 5e−12 / 6e−12 |
+| wide | 5 | 8 / 9 | 0.651 / 0.906 | 3e−2 / 3e−2 | 0 / 0 | 9e−12 / 1e−11 |
+| wide | 9 | 12 / 15 | 0.399 / 0.969 | 4e−4 / 4e−4 | 0 / 0 | 1e−11 / 2e−11 |
+| wide | 15 | 19 / 25 | 0.415 / 0.975 | 8e−5 / 5e−5 | 0 / 0 | 3e−11 / 4e−11 |
+| wide | 33 | 37 / 53 | 0.238 / 0.031 | 4e−6 / 7e−8 | 0 / 2e−2 | 7e−11 / 9e−11 |
+| narrow | 1 | 2 / 2 | 0.970 / 0.970 | 1e0 / 1e0 | 0 / 0 | 1e−13 / 1e−13 |
+| narrow | 3 | 5 / 5 | 0.474 / 0.479 | 2e−1 / 2e−1 | 0 / 0 | 4e−12 / 4e−12 |
+| narrow | 5 | 8 / 9 | 0.591 / 0.906 | 2e−2 / 2e−2 | 0 / 0 | 9e−12 / 1e−11 |
+| narrow | 9 | 11 / 15 | 0.067 / 0.997 | 3e−4 / 3e−4 | 0 / 0 | 1e−11 / 2e−11 |
+| narrow | 15 | 19 / 26 | 0.045 / 0.897 | 9e−6 / 9e−6 | 0 / 0 | 3e−11 / 4e−11 |
+| narrow | 33 | 36 / 53 | 0.002 / 0.076 | 2e−7 / 7e−8 | 2e−2 / 7e−2 | 6e−11 / 7e−11 |
+| cone, 1 | 1 | 24 / 26 | 0.624 / 0.650 | 1e−1 / 4e−2 | 0 / 0 | 9e−12 / 1e−11 |
+| cone, 1 | 3 | 59 / 60 (cap) | 0.647 / 0.679 | 8e−2 / 2e−2 | 0 / 0 | 3e−11 / 4e−11 |
+| cone, 1 | 5 | 60 (cap) / 60 (cap) | 0.569 / 0.630 | 3e−2 / 3e−2 | 0 / 0 | 4e−11 / 4e−11 |
+| cone, 1 | 9 | 60 (cap) / 60 (cap) | 0.707 / 0.752 | 2e−2 / 3e−3 | 0 / 0 | 4e−11 / 6e−11 |
+| cone, 1 | 15 | 60 (cap) / 60 (cap) | 0.451 / 0.527 | 3e−3 / 1e−3 | 0 / 0 | 6e−11 / 7e−11 |
+| cone, 3 | 1 | 31 / 42 | 0.752 / 0.753 | 9e−2 / 3e−2 | 0 / 0 | 1e−11 / 1e−11 |
+| cone, 3 | 3 | 60 (cap) / 60 (cap) | 0.771 / 0.763 | 8e−2 / 2e−2 | 0 / 0 | 4e−11 / 4e−11 |
+
+Wigner sets, the mean fidelity and the worst of each other column:
+
+| model | initial TBFs | mean fidelity | least eigenvalue | projected, largest | norm off, largest |
+|---|---|---|---|---|---|
+| wide | 1 | 0.900 / 0.900 | 1e0 / 1e0 | 0 / 0 | 2e−13 / 2e−13 |
+| wide | 3 | 0.661 / 0.757 | 6e−4 / 6e−4 | 0 / 0 | 4e−12 / 4e−12 |
+| wide | 5 | 0.540 / 0.867 | 1e−7 / 1e−7 | 7e−2 / 3e−2 | 9e−12 / 9e−12 |
+| wide | 9 | 0.554 / 0.839 | 1e−8 / 1e−8 | 2e−1 / 3e−2 | 5e−11 / 2e−11 |
+| wide | 15 | 0.498 / 0.393 | 4e−12 / 6e−13 | 2e−1 / 1e−1 | 4e−11 / 4e−11 |
+| narrow | 1 | 0.970 / 0.970 | 1e0 / 1e0 | 0 / 0 | 2e−13 / 2e−13 |
+| narrow | 3 | 0.330 / 0.726 | 6e−4 / 6e−4 | 0 / 0 | 4e−12 / 4e−12 |
+| narrow | 5 | 0.283 / 0.797 | 6e−8 / 6e−8 | 1e−1 / 8e−2 | 1e−11 / 1e−11 |
+| narrow | 9 | 0.072 / 0.197 | 8e−10 / 8e−10 | 5e−1 / 5e−1 | 1e−10 / 3e−11 |
+| narrow | 15 | 0.023 / 0.054 | 3e−13 / 3e−13 | 5e−1 / 2e−1 | 3e−11 / 4e−11 |
+| cone, 0 | 1 | 0.515 / 0.541 | 1e−1 / 4e−2 | 0 / 0 | 3e−12 / 4e−12 |
+| cone, 0 | 3 | 0.376 / 0.521 | 1e−1 / 3e−2 | 0 / 0 | 1e−11 / 2e−11 |
+| cone, 0 | 5 | 0.544 / 0.630 | 5e−2 / 2e−2 | 0 / 0 | 3e−11 / 4e−11 |
+| cone, 0 | 9 | 0.599 / 0.690 | 5e−3 / 5e−3 | 0 / 0 | 4e−11 / 5e−11 |
+| cone, 1 | 1 | 0.639 / 0.646 | 1e−1 / 4e−2 | 0 / 0 | 5e−12 / 6e−12 |
+| cone, 1 | 3 | 0.652 / 0.675 | 1e−1 / 3e−2 | 0 / 0 | 2e−11 / 3e−11 |
+| cone, 1 | 5 | 0.642 / 0.664 | 5e−2 / 7e−3 | 0 / 0 | 4e−11 / 4e−11 |
+| cone, 3 | 1 | 0.755 / 0.758 | 9e−2 / 2e−2 | 0 / 0 | 6e−12 / 8e−12 |
+| cone, 3 | 3 | 0.808 / 0.813 | 8e−2 / 3e−2 | 0 / 0 | 3e−11 / 3e−11 |
+
+The fidelity is the run's wavefunction with the grid's from the same start. The
+norm off is what the whole `S`'s norm moved beyond what the record says was
+projected out.
+
+**What it shows.**
+
+- **No mode converges to the grid as TBFs are added.** On the cuts, where no row
+  reaches the cap, the error does not settle with the size in any mode, it is
+  largest at 33 lattice TBFs in `Crude` under both rules, and every mode is
+  further off at 15 Wigner TBFs than at 1.
+- **`Crude` under `state` comes nearest, and does not hold.** Its lattices of 3
+  to 15 are within 0.015 of the grid's 0.5149 on the wide cut; on the narrow one
+  that of 9 is within 1e-4 but those of 3 and 15 are 0.49 and 0.11 off. At 33 it
+  is 0.14 and 0.62 off, and drawn sets of 9 and 15 are off by 0.09 and 0.24
+  (wide), 0.69 and 0.75 (narrow).
+- **`Crude` under `span`, the default, gets worse with size:** 0.38 and 0.83
+  below the grid at 15, 0.51 and 0.96 at 33. It starves the lower state.
+- **The rows that did not choose the rule mostly side with `state`.** On the
+  narrow cut it is the nearer at 5, 9, 15 and 33 lattice TBFs and in the mean of
+  every Wigner size from 3, and at one width at every size. It is the further
+  off at the narrow lattice of 3 (0.49 against 0.34), and on the cone in the
+  mean of Wigner sets of 3 and 5 at offset 0 (0.106 and 0.022 against 0.011 and
+  0.013, two sets each) and of 3 at three widths (0.010 against 0.000).
+- **Its price:** more TBFs and overlaps, and a basis nearer to dependent only
+  where it is large: at 33 the least eigenvalue of `S` is 7e-8 on both cuts
+  against 4e-6 and 2e-7, and 2e-2 and 7e-2 of the norm is projected out against
+  0 and 2e-2. Drawn sets start near-dependent, and there either rule loses norm,
+  up to 0.5.
+- **`Vector` and `Overlap`** never come within 0.03 of the grid on the wide cut
+  and only at one TBF on the narrow one. `Vector` cannot run the narrow lattices
+  from 5 on: a pair's state at its centroid has no decided sign. At one width
+  both are 0.2 or more low at every lattice size.
+- **The cone does not test convergence.** Most rows from 3 initial TBFs on at
+  one and three widths, and all from 9 on at offset 0, reach the cap.
+- **Offset 0, lattice: every mode refuses at every size.** The lattice's centre
+  TBF runs through the intersection itself, where its state exchanges whole in
+  one step (`root flip`); #6243 found the same in pyrazine. The drawn sets run.
+
+**Why `span` starves the lower state.** It tests the child at one instant. By
+the spike neighbouring TBFs' frozen upper states turn into one another, so
+together they span the lower one there; but a child on the lower surface leaves
+that span as it moves, and refused, it leaves nothing on the lower surface once
+the TBFs part.
+
+**What a single spawned TBF leaves out.** From one TBF the cuts give one parent
+and one child. In mode `Crude` that is a fidelity of 0.90 on the wide cut and
+0.97 on the narrow, 0.09 and 0.01 too much below: transfer is made at one place
+and one time where the packet's happens over its width. On the cone one TBF
+makes 24 to 42 and still has a fidelity of 0.62 to 0.75 (one and three widths);
+at three widths it gives almost none of the grid's 0.034 to 0.040, which
+presumably crosses in the part of the packet that passes nearer the intersection
+than its centre.
+
+**The node.** At offset 0 the grid's density behind the intersection vanishes on
+y = 0 on the *upper* state, by symmetry; the lower one peaks there. The upper
+density on that line over its largest at any y; the node `appears` below 0.1. A
+drawn set is not symmetric, so its own exact value is not 0.
+
+| model | initial TBFs | placement | exact | `Vector` | `Overlap` | `Crude` (span) | `Crude` (state) |
+|---|---|---|---|---|---|---|---|
+| cone, 0 | 1 | Wigner 0 | 0.093 | 0.936 | 0.940 | 0.040 | 0.039 |
+| cone, 0 | 3 | Wigner 0 | 0.043/0.044 | – | 0.363 | 0.809 | 0.075 |
+| cone, 0 | 5 | Wigner 0 | 0.027/0.029 | – | 0.931 | 0.595 | 0.218 |
+| cone, 0 | 9 | Wigner 0 | 0.003/0.006 | – | 1.000 | 0.165 | 0.098 |
+| cone, 0 | 15 | Wigner 0 | 0.000 | – | 1.000 | – | – |
+| cone, 0 | 1 | Wigner 1 | 0.022/0.023 | 0.958 | 0.963 | 0.086 | 0.049 |
+| cone, 0 | 3 | Wigner 1 | 0.011/0.014 | 1.000 | 1.000 | 0.909 | 0.804 |
+| cone, 0 | 5 | Wigner 1 | 0.005/0.008 | – | 0.349 | 0.385 | 0.301 |
+| cone, 0 | 9 | Wigner 1 | 0.002/0.008 | – | 0.867 | 0.137 | 0.205 |
+| cone, 0 | 15 | Wigner 1 | 0.000 | – | 0.694 | – | – |
+| cone, 1 | 1 | lattice | 0.031/0.034 | 0.558 | 0.564 | 0.387 | 0.288 |
+| cone, 1 | 3 | lattice | 0.031/0.034 | 0.599 | 0.602 | 0.182 | 0.166 |
+| cone, 1 | 5 | lattice | 0.031/0.034 | 0.882 | 0.930 | 0.448 | 0.362 |
+| cone, 1 | 9 | lattice | 0.031/0.034 | – | 0.948 | 0.194 | 0.058 |
+| cone, 1 | 15 | lattice | 0.031/0.034 | – | 0.420 | 0.226 | 0.221 |
+
+At offset 0 it does not appear in any row of `Vector` or `Overlap` (0.35 to
+1.0). In mode `Crude` it does from one TBF (0.04 to 0.09) and is lost again at 3
+and 5 but for one set under `state`; at 9 one of the two sets has it under
+`state` (0.098), none under `span`. At one width the grid has it (0.03) and of
+the rows here only `state` at 9 (0.058). At three widths the packet passes clear
+of the line and the ratio tests nothing.
+
+**The norm.** All `Crude` rows that ran but one keep it to 1e-10. **The one
+misses the bar:** narrow, Wigner set 2 of 9 TBFs, `span`, at 1.1e-10. It looks
+like rounding in reading `c†Sc`: that run's `|c|²` reaches 2.5e5 (a basis at a
+least eigenvalue of 5e-8), so ten TBFs' sum carries up to about `n u |c|²` =
+3e-10. It does not grow with the 900 steps: sampled every 50, the norm is off by
+7e-13 at t = 650, 9e-11 at 700, 5e-12 at 850. `converge` prints FAIL and exits
+with a failure for it.
+
+**Half the step** (`--dt 0.5`, the cuts' `Crude` lattices to 15) moves every row
+by less than 0.007 but one: the narrow cut's 15 under `state`, −0.108 to −0.011.
+That row's error at dt = 1 is mostly the step's.
+
+**Against the draft's trial** (wide cut; 1, 3, 5, 9, 15 TBFs; its placement and
+rule are not recorded): it had `Crude` at 0.610, 0.492, 0.535, 0.513, 0.518;
+here the lattice gives 0.610, 0.381, 0.446, 0.132, 0.138 under `span` and 0.610,
+0.526, 0.512, 0.501, 0.520 under `state`. It had `Vector` at 0.426, 0.232,
+0.044, 0.253 and a refusal; here 0.426, 0.323, 0.392, 0.479, 0.399 and none.
+
+Evaluations and overlaps, lattice of 5 initial TBFs:
+
+| model | `Vector` | `Overlap` | `Crude` (span) | `Crude` (state) |
+|---|---|---|---|---|
+| wide | 36817 | 23342 | 8340 + 19509 | 10684 + 26133 |
+| narrow | refused | 20730 | 7055 + 18454 | 8518 + 24212 |
+| cone, 1 (cap) | 539747 | 280216 | 26996 + 451390 | 28696 + 511051 |
+
 ## Build and run
 
 The toolchain is `~/.cargo` from rustup, or the image's `/opt/rust`.
