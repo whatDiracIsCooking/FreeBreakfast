@@ -7,6 +7,7 @@
     reason = "each test of the derivatives uses its own part of this"
 )]
 
+use fb_basis::molecule::Molecule;
 use fb_basis::{BasisSet, ShellStamp};
 use fb_core::primitives::lower_index;
 use fb_core::types::Double3;
@@ -69,6 +70,44 @@ pub fn inputs(rng: &mut ChaCha8Rng, n: usize, naux: usize) -> (Vec<f64>, Vec<f64
         .map(|_| rng.random_range(-1.0..1.0))
         .collect();
     (d, c, gamma)
+}
+
+/// `‖Γ ∘ (μν|P)‖_F`: the size of a sum of `Γ_kP (k|P)` whose terms' errors
+/// add at random, each of its own term's size.
+pub fn random_sum(gamma: &[f64], tensor: &[f64]) -> f64 {
+    let squares = gamma.iter().zip(tensor).map(|(g, x)| (g * x).powi(2));
+    squares.sum::<f64>().sqrt()
+}
+
+/// A seeded random displacement of `natoms` atoms, `3N`, that moves none by
+/// more than half a bohr, so that no separation changes by more than one.
+pub fn direction(rng: &mut ChaCha8Rng, natoms: usize) -> Vec<f64> {
+    let bound = 0.5 / 3.0_f64.sqrt();
+    (0..3 * natoms)
+        .map(|_| rng.random_range(-bound..bound))
+        .collect()
+}
+
+/// `test` moved by `by` times the `3N` displacement `along`.
+pub fn displaced_along(test: &TestMolecule, along: &[f64], by: f64) -> TestMolecule {
+    let (all, _) = along.as_chunks::<3>();
+    let moved = test.molecule.atoms().iter().zip(all).map(|(atom, d)| {
+        let mut atom = *atom;
+        atom.position.x += by * d[0];
+        atom.position.y += by * d[1];
+        atom.position.z += by * d[2];
+        atom
+    });
+    let (charge, multiplicity) = (test.molecule.charge(), test.molecule.multiplicity());
+    TestMolecule {
+        molecule: Molecule::new(moved.collect(), charge, multiplicity),
+        ..test.clone()
+    }
+}
+
+/// The row-major `m` times the vector `x`.
+pub fn times(m: &[f64], x: &[f64]) -> Vec<f64> {
+    m.chunks_exact(x.len()).map(|row| dot(row, x)).collect()
 }
 
 fn numbers(value: &Value) -> Vec<f64> {

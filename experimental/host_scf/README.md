@@ -75,6 +75,8 @@ against PySCF or a finite difference.
 | `derivative_into(basis, aux, aux_atoms, coordinate, out)` | a coordinate `3 A + k`, `out` in the tensor's layout | `∂(μν\|P)/∂R_x` | contract the l limits, `aux_atoms`' length and range, the coordinate, `out`'s length |
 | **`three_center_hessian`** | | | `tests/three_center_hessian.rs` |
 | `contract_product` / `contract_gamma` | as `three_center_gradient`'s | the `3N × 3N` contraction of `∂²(μν\|P)/∂R∂R'` | the same |
+| **`three_center_cubic`** | | | `tests/three_center_cubic.rs` |
+| `contract_gamma(basis, aux, gamma, a, b)` | `Γ` in the tensor's layout, two `3N` directions | `Σ_k,P Γ_kP ∂³(k\|P)/∂R∂a∂b`, `3N` values | contract the l limits, both sets on one molecule, `Γ`'s and the directions' lengths |
 | **`jk`** | | | `tests/jk.rs` |
 | `CHUNK` | — | 16, the fitting functions per exchange task | — |
 | `Fit::new(basis, aux)` | both sets | `B = L⁻¹ (P\|μν)` | Err `numerical` if the metric has no Cholesky factor; `tensor_into`'s contracts |
@@ -443,6 +445,7 @@ and test. Milestone 110's modules (`uhf` and the gradients) add their line to
 | `three_center_gradient` | Its nuclear derivatives, contracted | #5660 |
 | `three_center_derivative` | Its nuclear derivative on one coordinate, uncontracted | #6048 |
 | `three_center_hessian` | Its second nuclear derivatives, contracted | #6047 |
+| `three_center_cubic` | Its third nuclear derivative along two directions, contracted | #6518 |
 | `jk` | The fitted J and K of a symmetric density, and the K of any | #5659, #6049 |
 | `jk_derivative` | Their nuclear derivatives as matrices, at a fixed density | #6052 |
 | `rhf` | The closed-shell DF-RHF | #5661 |

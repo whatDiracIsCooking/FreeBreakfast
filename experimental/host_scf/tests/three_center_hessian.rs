@@ -22,16 +22,9 @@ use gradient::atoms_of;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
 use three_center_common::{
-    element_rounding, five_point, inputs, product_gamma, rounding, steepest, systems, tensor,
-    truncation,
+    element_rounding, five_point, inputs, product_gamma, random_sum, rounding, steepest, systems,
+    tensor, truncation,
 };
-
-/// `‖Γ ∘ (μν|P)‖_F`: the size of a sum of `Γ_kP (k|P)` whose terms' errors
-/// add at random, each of its own term's size.
-fn random_sum(gamma: &[f64], tensor: &[f64]) -> f64 {
-    let squares = gamma.iter().zip(tensor).map(|(g, x)| (g * x).powi(2));
-    squares.sum::<f64>().sqrt()
-}
 
 /// The rounding of one component of a contracted gradient: the seeded `Γ`'s
 /// signs are random, so its terms' errors add as [`random_sum`]; each term

@@ -16,6 +16,7 @@ pub mod linalg;
 pub mod molecules;
 
 pub mod three_center;
+pub mod three_center_cubic;
 pub mod three_center_derivative;
 pub mod three_center_gradient;
 pub mod three_center_hessian;
