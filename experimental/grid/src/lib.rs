@@ -72,7 +72,7 @@ pub mod ks;
 pub mod uks;
 
 /// The self-consistent closed-shell Kohn-Sham energy, density-fitted, with
-/// its nuclear gradient and Hessian and its static polarizability.
+/// its nuclear gradient, Hessian and cubic and its static polarizability.
 pub mod ks_scf;
 
 /// The self-consistent open-shell Kohn-Sham energy, density-fitted.

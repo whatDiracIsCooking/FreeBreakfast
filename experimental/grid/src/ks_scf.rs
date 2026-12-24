@@ -1,5 +1,6 @@
 //! The self-consistent closed-shell Kohn-Sham energy of a pure functional,
-//! a meta-GGA among them, or a hybrid, and its nuclear gradient and Hessian, density-fitted:
+//! a meta-GGA among them, or a hybrid, and its nuclear gradient, Hessian and
+//! cubic, density-fitted:
 //! [`fb_host_scf::rhf::rhf`] with [`ks::vxc`] through its Fock hook, PySCF's `dft.RKS(mol).density_fit()`.
 //!
 //! **The equations.** With `D = 2 C_occ C_occᵀ`, `h = T + V`, J and K
@@ -26,9 +27,9 @@
 //! `(ω, β)`) adds `−(β/4) tr(D K_lr)` to E and `−(β/2) K_lr` to F, `K_lr` the
 //! exchange of `erf(ω r)/r` ([`fb_host_scf::rhf::Options::long_range`]), and
 //! its derivative to the gradient. [`rks`](crate::ks_scf::rks) and [`gradient`](crate::ks_scf::gradient) take one;
-//! [`polarizability`](crate::ks_scf::polarizability) and
-//! [`hessian`](crate::ks_scf::hessian) panic with its name, as every
-//! caller of a second partial does ([`crate::xc::Functional::eval2`]).
+//! [`polarizability`](crate::ks_scf::polarizability),
+//! [`hessian`](crate::ks_scf::hessian) and [`cubic`](crate::ks_scf::cubic)
+//! panic with its name, as every caller of a second partial does ([`crate::xc::Functional::eval2`]).
 //!
 //! **The grid** is built once, under [`crate::becke::Scheme::Ssf`], and
 //! held for the whole SCF: it depends on the nuclei alone. The AOs are evaluated chunk
@@ -86,28 +87,48 @@
 //! Hessian computes: not the derivative of any gradient here, and not
 //! translation invariant.
 //!
+//! **The cubic** ([`cubic`](crate::ks_scf::cubic)) is that Hessian's
+//! derivative along `a` times `b`, the grid's whole response in it:
+//! [`fb_host_scf::rhf_cubic::rhf_cubic`] at the SCF's exchange fraction, by
+//! the 2n+1 rule over the first-order responses the Hessian solves, with the
+//! xc term's parts as its hook ([`fb_host_scf::hook`], "The cubic's terms"),
+//! `δ` and `δ'` changes of D:
+//!
+//! ```text
+//! ∂³E_xc/∂R∂a∂b |_D          ks_cubic,
+//! ∂V_xc/∂R, ∂²V_xc/∂a∂b |_D  vxc_derivative, and its second,
+//! ∂/∂R Σ δ ∂V_xc/∂a          ks_hessian::hessian_times_density,
+//! f_xc[δ], ∂f_xc[δ]/∂D δ'    ks_kernel, apply and apply2,
+//! ∂f_xc[δ]/∂a                ks_kernel::derivative,
+//! ∂/∂R Σ δ f_xc[δ']          ks_kernel::gradient.
+//! ```
+//!
 //! **A meta-GGA** has the energy and the gradient alone: its second partials
-//! are not written, so the polarizability and the Hessian are errors that
-//! name it.
+//! are not written, so the polarizability, the Hessian and the cubic are errors
+//! that name it.
+
+use std::cell::RefCell;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::{Error, Result};
 use fb_host_scf::cphf;
-use fb_host_scf::hook::{HessianHook, HessianTerm};
+use fb_host_scf::hook::{CubicHook, CubicKernel, CubicTerm, HessianHook, HessianTerm};
 use fb_host_scf::rhf::{Options, Scf, core_hamiltonian, rhf};
+use fb_host_scf::rhf_cubic::rhf_cubic;
 use fb_host_scf::rhf_gradient::rhf_gradient;
 use fb_host_scf::rhf_hessian::rhf_hessian;
 
 use crate::ao::Ao;
 use crate::becke::Scheme;
 use crate::ks;
+use crate::ks_cubic;
 use crate::ks_gradient;
-use crate::ks_hessian::{GridResponse, hessian_products};
-use crate::ks_kernel::KsKernel;
+use crate::ks_hessian::{GridResponse, hessian_products, hessian_times_density};
+use crate::ks_kernel::{self, KsKernel};
 use crate::molecule::MolecularGrid;
 use crate::response;
-use crate::vxc_derivative::vxc_derivative;
+use crate::vxc_derivative::{self, vxc_derivative};
 use crate::xc::Functional;
 
 /// A converged closed-shell Kohn-Sham SCF.
@@ -308,7 +329,7 @@ pub struct Hessian {
 /// # Errors
 ///
 /// - a meta-GGA, refused by name;
-/// - [`hessian_products`]' and [`vxc_derivative`]'s;
+/// - [`hessian_products`]' and [`vxc_derivative()`]'s;
 /// - [`rhf_hessian`]'s: the SCF is not a minimum, or a coordinate's
 ///   equations did not converge.
 pub fn hessian(rks: &Rks, options: &HessianOptions) -> Result<Hessian> {
@@ -363,6 +384,73 @@ pub fn hessian(rks: &Rks, options: &HessianOptions) -> Result<Hessian> {
         xc,
         iterations: rest.iterations,
     })
+}
+
+/// The third nuclear derivatives of `rks`'s energy contracted with `a` and
+/// `b` (`3 natoms` values each), along each coordinate `3 A + k`,
+/// hartree/bohr³: the derivative along `a` of [`hessian`]'s product with
+/// `b`, every response of the grid and of the fitting set in it (module
+/// doc). Symmetric in the two directions to the residuals of the SCF and of
+/// the response, `options.tolerance`, in which its error is first order.
+///
+/// # Errors
+///
+/// - a meta-GGA, refused by name;
+/// - [`ks_cubic::cubic_times`]', [`vxc_derivative()`]'s and the kernel's;
+/// - [`rhf_cubic`]'s: the SCF is not a minimum, or a coordinate's equations
+///   did not converge.
+///
+/// # Panics
+///
+/// If `a` or `b` is not `3 natoms` values, and for a range-separated hybrid
+/// ([`Functional::eval3`]).
+pub fn cubic(rks: &Rks, a: &[f64], b: &[f64], options: &cphf::Options) -> Result<Vec<f64>> {
+    let (grid, basis, functional) = (&rks.grid, &rks.basis, rks.functional);
+    refuse_meta_gga(functional, "cubic")?;
+    let density = &rks.scf.density[..];
+    // The hook is called once, at `scf.density`, the D its parts are at.
+    let mut parts = Some(CubicTerm {
+        third: ks_cubic::cubic_times(grid, basis, density, functional, a, b)?,
+        potentials: vxc_derivative(grid, basis, density, functional)?.total(),
+        second: vxc_derivative::second(grid, basis, density, functional, a, b)?,
+    });
+    let ao = Ao::new(basis);
+    let kernel = KsKernel::new(grid, &ao, density, functional);
+    // The first error of a part, which a hook cannot return: it hands
+    // `rhf_cubic` zeros and is reported after.
+    let failed = RefCell::new(None);
+    let checked = |part: Result<Vec<f64>>, len: usize| {
+        part.unwrap_or_else(|e| {
+            failed.borrow_mut().get_or_insert(e);
+            vec![0.0; len]
+        })
+    };
+    let (n3, size) = (a.len(), density.len());
+    let hook = CubicHook {
+        term: Box::new(|_, _, _| parts.take().expect("the hook is called once")),
+        potential_gradient: Box::new(|x, along| {
+            let part = hessian_times_density(grid, basis, density, functional, x, along);
+            checked(part, n3)
+        }),
+        kernel: Some(CubicKernel {
+            response: Box::new(|x| kernel.apply(x)),
+            second: Box::new(|x, y| kernel.apply2(x, y)),
+            derivative: Box::new(|x, along| {
+                let part = ks_kernel::derivative(grid, basis, density, functional, x, along);
+                checked(part, size)
+            }),
+            gradient: Box::new(|x, y| {
+                let part = ks_kernel::gradient(grid, basis, density, functional, x, y);
+                checked(part, n3)
+            }),
+        }),
+    };
+    let (molecule, aux) = (&rks.molecule, &rks.aux);
+    let out = rhf_cubic(molecule, basis, aux, &rks.scf, a, b, Some(hook), options);
+    match failed.into_inner() {
+        Some(e) => Err(e),
+        None => out,
+    }
 }
 
 /// The charges and positions (bohr) of `molecule`'s nuclei, as a grid takes

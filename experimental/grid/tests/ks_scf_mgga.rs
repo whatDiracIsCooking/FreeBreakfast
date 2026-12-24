@@ -17,7 +17,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use fb_grid::ks_cubic::cubic_times;
 use fb_grid::ks_excitations::{matrices, triplet_matrices};
-use fb_grid::ks_scf::{HessianOptions, Rks, gradient, hessian, polarizability, rks};
+use fb_grid::ks_scf::{self, HessianOptions, Rks, gradient, hessian, polarizability, rks};
 use fb_grid::xc::Functional;
 use fb_host_scf::rhf::Options;
 use fb_host_scf::{cphf, molecules};
@@ -105,15 +105,16 @@ fn the_response_refuses_a_meta_gga_by_name() {
     for functional in [Functional::Tpss, Functional::R2scan] {
         let scf = converged("water", 1, functional);
         let name = format!("{functional:?} is a meta-GGA");
+        let still = vec![0.0; 3 * scf.grid.nuclei.len()];
         let errors = [
             polarizability(&scf, &cphf::Options::default()).err(),
             hessian(&scf, &HessianOptions::default()).err(),
+            ks_scf::cubic(&scf, &still, &still, &cphf::Options::default()).err(),
         ];
         for error in errors {
             let error = error.expect("refused").to_string();
             assert!(error.contains(&name), "{error}");
         }
-        let still = vec![0.0; 3 * scf.grid.nuclei.len()];
         let cubic = || {
             let _ = cubic_times(
                 &scf.grid,
