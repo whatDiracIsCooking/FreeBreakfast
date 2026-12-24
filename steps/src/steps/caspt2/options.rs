@@ -8,18 +8,20 @@ use serde::{Deserialize, Serialize};
 use super::Caspt2Step;
 use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
-use crate::steps::casci::CasciStep;
-use crate::steps::casscf::CasscfStep;
+use crate::steps::casci::{CasciStep, RasciStep};
+use crate::steps::casscf::{CasscfStep, RasscfStep};
 use crate::steps::eri::EriStep;
 
 /// `[caspt2]`: the state-specific, fully internally contracted CASPT2 of
-/// every root of a `[casscf]` or a `[casci]`, over the SCF's fitted ERI
-/// (`docs/caspt2.md`, "Config"), every key at its default when absent.
-/// Setup refuses, each before anything is allocated and before any SCF
-/// runs, naming its key at the table's line: `[eri] mode =
-/// "conventional"`, `Unsupported`; both references or neither, and
-/// `[casci] load = true`, whose files hold no CI vectors,
-/// `InvalidConfig`; a `multistate` form over one root, and `zeta` given
+/// every root of a `[casscf]`, a `[casci]`, a `[rasscf]` or a `[rasci]`,
+/// over the SCF's fitted ERI (`docs/caspt2.md`, "Config"), every key at
+/// its default when absent. Setup refuses, each before anything is
+/// allocated and before any SCF runs, naming its key at the table's line:
+/// `[eri] mode = "conventional"`, `Unsupported`; more than one reference
+/// or none, naming the four tables, and `[casci] load = true` or `[rasci]
+/// load = true`, whose files hold no CI vectors, `InvalidConfig`; a
+/// `multistate` form over a RAS reference, whose multistate forms are not
+/// built, `Unsupported`; a `multistate` form over one root, and `zeta` given
 /// beside `"none"`, `"xms"` or `"rms"`, which read none, or negative or
 /// non-finite, `InvalidConfig`; a
 /// `frozen_core` past the reference's core, `true` resolving past it
@@ -157,27 +159,52 @@ impl Table for Caspt2Table {
             )));
         }
         let refused = |why: &str| Err(Error::config(format!("{at}: [caspt2] {why}")));
-        match (
-            config.written::<CasscfStep>(),
-            config.written::<CasciStep>(),
-        ) {
-            (true, true) => {
-                return refused("beside both [casscf] and [casci]: it reads one reference");
-            }
-            (false, false) => {
+        let written = [
+            (CasscfStep::TABLE, config.written::<CasscfStep>()),
+            (CasciStep::TABLE, config.written::<CasciStep>()),
+            (RasscfStep::TABLE, config.written::<RasscfStep>()),
+            (RasciStep::TABLE, config.written::<RasciStep>()),
+        ];
+        let tables: Vec<String> = (written.iter())
+            .filter(|(_, w)| *w)
+            .map(|(t, _)| format!("[{t}]"))
+            .collect();
+        match tables.len() {
+            0 => {
                 return refused(
-                    "needs a reference, [casscf] or [casci], and the config has neither",
+                    "needs a reference, one of [casscf], [casci], [rasscf] and [rasci], and the \
+                     config has none",
                 );
             }
-            _ => (),
+            1 => (),
+            _ => {
+                return refused(&format!(
+                    "beside {}: it reads one reference",
+                    tables.join(" and ")
+                ));
+            }
         }
-        if config.written::<CasciStep>() && config.options::<CasciStep>().load {
-            return refused(
-                "over [casci] load = true: casci's files hold no C or CI vectors, which it reads",
+        let loaded = (config.written::<CasciStep>() && config.options::<CasciStep>().load)
+            .then_some(CasciStep::TABLE)
+            .or(
+                (config.written::<RasciStep>() && config.options::<RasciStep>().load)
+                    .then_some(RasciStep::TABLE),
             );
+        if let Some(table) = loaded {
+            return refused(&format!(
+                "over [{table}] load = true: {table}'s files hold no C or CI vectors, which it \
+                 reads"
+            ));
         }
-        let (space, _, roots) = super::tenants::space(config, dims)?;
+        let over = super::tenants::space(config, dims)?;
+        let (space, roots) = (&over.space, over.roots);
         let spelled = serde_json::to_value(self.multistate).unwrap_or_default();
+        if self.multistate != Multistate::None && over.ras.is_some() {
+            return Err(Error::unsupported(format!(
+                "{at}: [caspt2] multistate = {spelled} over a RAS reference: its multistate \
+                 forms are not built; set multistate = \"none\""
+            )));
+        }
         if self.multistate != Multistate::None && roots < 2 {
             return refused(&format!(
                 "multistate = {spelled} over one root: the multistate forms take a reference of \

@@ -900,6 +900,7 @@ fn a_run_is_its_tables() {
             format!("{scf} casscf nevpt2_response df_gradient nac"),
         ),
         ("rasci", format!("{scf} rasci")),
+        ("raspt2", format!("{scf} rasscf caspt2")),
         ("rasscf", format!("{scf} rasscf")),
         ("rasscf_dw", format!("{scf} rasscf")),
         ("rasscf_sa", format!("{scf} rasscf")),

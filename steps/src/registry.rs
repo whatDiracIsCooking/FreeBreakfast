@@ -434,9 +434,9 @@ steps! {
     casscf::cubic::roots::CasscfCubicRootsStep,
     cubic::Cubic<Casscf>,
     nevpt2::Nevpt2Step,
-    caspt2::Caspt2Step,
     casci::RasciStep,
     casscf::RasscfStep,
+    caspt2::Caspt2Step,
 }
 
 /// The run's method by its energy step's name ([`Config::method`]), the

@@ -3,12 +3,14 @@
 //! the parse, before anything is allocated and before any SCF runs, each
 //! naming its key.
 //!
-//! - Water's CAS(4,4) under `[casscf]`, and under `[casci]`, plans the
-//!   chain to the reference and `caspt2`, the run's method, and budgets
-//!   dry.
+//! - Water's CAS(4,4) under `[casscf]`, and under `[casci]`, and its
+//!   [2, 2, 2] under `[rasscf]` and under `[rasci]`, plans the chain to
+//!   the reference and `caspt2`, the run's method, and budgets dry.
 //! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
-//! - Both references, none, and `[casci] load = true`, `InvalidConfig`
-//!   naming the tables.
+//! - Two references, none, and `[casci] load = true` or `[rasci] load =
+//!   true`, `InvalidConfig` naming the tables; a multistate form over a
+//!   RAS reference, `Unsupported` naming `multistate`; and `[nevpt2]`
+//!   beside `[rasscf]`, naming both tables.
 //! - A multistate form over one root, `zeta` beside `"none"`, `"xms"`
 //!   or `"rms"` (RMS reads no ζ), a negative `zeta`, a `frozen_core` past the reference's core (a count,
 //!   or `true` over a 1s active), a negative `shift`, `imaginary_shift`
@@ -52,6 +54,9 @@ fn refused(key: &str, kind: ErrorKind, result: Result<Run>) -> Error {
 const FITTED: &str = "aux_basis = \"cc-pvdz-jkfit\"\n";
 const CASSCF: &str = "[casscf]\nncas = 4\nnelecas = 4\n";
 const CASCI: &str = "[casci]\nncas = 4\nnelecas = 4\nnroots = 3\n";
+/// Water's [2, 2, 2] at two holes and two electrons, `rasscf.toml`'s keys
+/// after the table's name.
+const RAS: &str = "ras = [2, 2, 2]\nnelecas = 6\nmax_holes = 2\nmax_electrons = 2\n";
 
 /// The CAS(4,4) plans `caspt2` after the CASSCF, and after the CASCI
 /// (over three roots), and budgets dry.
@@ -86,13 +91,64 @@ fn the_conventional_eri_and_the_references_are_refused() {
         ErrorKind::InvalidConfig,
         dry(FITTED, "[caspt2]\n"),
     );
-    assert!(error.message.contains("[casscf]"), "{error}");
+    for table in ["[casscf]", "[rasscf]", "[rasci]"] {
+        assert!(error.message.contains(table), "{table}: {error}");
+    }
     let loaded = format!("{CASCI}load = true\n[caspt2]\n");
     refused(
         "load = true",
         ErrorKind::InvalidConfig,
         dry(FITTED, &loaded),
     );
+}
+
+/// Water's [2, 2, 2] under `[rasscf]`, and its two roots under `[rasci]`,
+/// plan `caspt2` after the reference and budget dry.
+#[test]
+fn waters_raspt2_plans_over_either_ras_reference() {
+    for (reference, step) in [
+        (format!("[rasscf]\n{RAS}"), "rasscf"),
+        (format!("[rasci]\n{RAS}nroots = 2\n"), "rasci"),
+    ] {
+        let run = dry(FITTED, &format!("{reference}[caspt2]\n"))
+            .unwrap_or_else(|e| panic!("{step}: {e}"));
+        for step in ["scf", "eri", step, "caspt2"] {
+            assert!(run.table.contains(step), "{step}: {}", run.table);
+        }
+        assert!(run.plan.output(Caspt2Step).results().is_empty());
+    }
+}
+
+/// Beside a RAS reference: a second reference, CAS or RAS, naming both
+/// tables; `[rasci] load = true`, naming it; a multistate form,
+/// `Unsupported` naming `multistate`; and `[nevpt2]` beside `[rasscf]`,
+/// still refused naming both tables.
+#[test]
+fn the_ras_references_refusals_name_their_tables() {
+    let (rasscf, rasci) = (format!("[rasscf]\n{RAS}"), format!("[rasci]\n{RAS}"));
+    for (pair, other) in [
+        (format!("{CASSCF}{rasscf}"), "[casscf]"),
+        (format!("{CASCI}{rasci}"), "[casci]"),
+        (format!("{rasscf}{rasci}"), "[rasci]"),
+    ] {
+        let tables = format!("{pair}[caspt2]\n");
+        let error = refused(other, ErrorKind::InvalidConfig, dry(FITTED, &tables));
+        assert!(error.message.contains("[ras"), "{error}");
+    }
+    let loaded = format!("{rasci}load = true\n[caspt2]\n");
+    let error = refused(
+        "load = true",
+        ErrorKind::InvalidConfig,
+        dry(FITTED, &loaded),
+    );
+    assert!(error.message.contains("[rasci]"), "{error}");
+    for form in ["xms", "xdw", "rms"] {
+        let tables = format!("{rasscf}nroots = 2\n[caspt2]\nmultistate = \"{form}\"\n");
+        refused("multistate", ErrorKind::Unsupported, dry(FITTED, &tables));
+    }
+    let tables = format!("{rasscf}[nevpt2]\n");
+    let error = refused("[nevpt2]", ErrorKind::InvalidConfig, dry(FITTED, &tables));
+    assert!(error.message.contains("[rasscf]"), "{error}");
 }
 
 /// Each key past what is built, or out of range, refused naming itself.
