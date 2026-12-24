@@ -50,8 +50,8 @@
 //!   by the blocked host loop (`EriManager::cap_lambda_slab`), one plan on
 //!   one GPU at one batch width: each the bits of the all-host call by the
 //!   host loop, and within the bar of the host's sum; on two logical GPUs
-//!   of one card the host part's two ways within the bar and the same
-//!   bits, and a device part refused.
+//!   of one card, each GPU's rows of the device part through the host,
+//!   every call within the bar and the same bits.
 //!
 //! Both Λ start as NaN, so an element the call did not write fails the
 //! case.
@@ -68,7 +68,7 @@ use std::sync::{Arc, OnceLock};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
-use fb_core::error_handling::{ErrorKind, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -388,11 +388,10 @@ struct PartsOutput {
     h_slab: Option<PinnedBuf<f64>>,
     /// Λ° a call of [`PARTS`], NaN until written.
     lambda: Vec<Vec<f64>>,
-    /// The aux batch width each call ran at, the GPUs whose host part
-    /// went up whole, and whether the call was refused `Unsupported`.
+    /// The aux batch width each call ran at, and the GPUs whose host part
+    /// went up whole.
     widths: Vec<usize>,
     up: Vec<usize>,
-    refused: Vec<bool>,
 }
 
 /// The calls of the parts' run, Λ° each: the free orbitals on gpu0, and
@@ -437,7 +436,6 @@ impl Step<Run> for Parts {
             lambda: vec![vec![f64::NAN; n * o]; PARTS.len()],
             widths: vec![0; PARTS.len()],
             up: vec![0; PARTS.len()],
-            refused: vec![false; PARTS.len()],
         })
     }
 
@@ -463,18 +461,14 @@ impl Step<Run> for Parts {
         for (k, &(l_dev, cap)) in PARTS.iter().enumerate() {
             EriManager::cap_lambda_slab(cap);
             let device = (l_dev > 0).then(|| part(&out.slab, 0, column * l_dev));
-            match eri.manager.lambda(
+            out.widths[k] = eri.manager.lambda(
                 &s.dims,
                 &s.basis,
                 held,
                 ((device, &s.slab[0][column * l_dev..]), o),
                 (part(&out.c, n * OCCUPIED, n * v), v),
                 &mut out.lambda[k],
-            ) {
-                Ok(width) => out.widths[k] = width,
-                Err(e) if e.kind == ErrorKind::Unsupported => out.refused[k] = true,
-                Err(e) => return Err(e),
-            }
+            )?;
             out.up[k] = EriManager::cap_lambda_slab(None);
         }
         Ok(())
@@ -891,17 +885,7 @@ fn parts_on(devices: &[i32], mem_per_gpu: u64) -> PartsFound {
     let host = host_lambda(&s.dims, &s.basis, &b, &s.slab[0], &s.c[n * OCCUPIED..]);
     let largest = host.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
     let bar = (q * n) as f64 * f64::EPSILON;
-    let several = devices.len() > 1;
     for (k, lambda) in parts.lambda.iter().enumerate() {
-        assert_eq!(
-            parts.refused[k],
-            several && PARTS[k].0 > 0,
-            "{:?} on {devices:?}: a device part is refused on several GPUs alone",
-            PARTS[k]
-        );
-        if parts.refused[k] {
-            continue;
-        }
         let off = lambda
             .iter()
             .zip(&host)
@@ -926,7 +910,7 @@ fn parts_on(devices: &[i32], mem_per_gpu: u64) -> PartsFound {
         );
     }
     assert!(
-        (parts.widths.iter().zip(&parts.refused)).all(|(w, no)| *no || *w == parts.widths[0]),
+        parts.widths.iter().all(|w| *w == parts.widths[0]),
         "one width: {:?}",
         parts.widths
     );
@@ -975,15 +959,18 @@ fn the_slabs_parts_give_the_all_host_calls_bits() {
 }
 
 /// And on two logical GPUs of one card, each with half its share
-/// resident: the all-host call by either way up within the bar of the
-/// host's sum and the same bits, and a device part refused `Unsupported`,
-/// since gpu0 reaches none of B's rows resident on the other GPU.
+/// resident, so gpu0 reaches none of B's rows resident on the other GPU
+/// and that GPU's rows of a device part cross through the host: every
+/// call within the bar of the host's sum and the bits of the all-host
+/// call, the device part's rows permuted on gpu0 and copied exactly.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_slabs_parts_on_two_gpus_of_one_card_give_the_host_sum() {
     let (_, _, dims) = bases("h2o");
     let found = parts_on(&[0, 0], limit_holding(&dims, 2, dims.n_aux / 4));
-    assert_eq!(found.up, [0, 2, 0, 0, 0], "each call's way up on each GPU");
-    let differ = off_bits(&found.lambda[0], &found.lambda[1]);
-    assert_eq!(differ, 0, "{:?} against {:?}", PARTS[0], PARTS[1]);
+    assert_eq!(found.up, [0, 2, 2, 0, 0], "each call's way up on each GPU");
+    for (k, lambda) in found.lambda.iter().enumerate() {
+        let differ = off_bits(lambda, &found.lambda[0]);
+        assert_eq!(differ, 0, "{:?} against {:?}", PARTS[k], PARTS[0]);
+    }
 }
