@@ -96,8 +96,9 @@ dimensionless coordinates is written as one.
 
 `lvc::LvcSurrogate` is it behind `Electronic`, `Overlaps` and `Persist`, with
 `Surrogate`'s random signs, over the cyclic Jacobi of `initial`. It is driven
-through `run::alone` and `run::run` with `Lvc::masses`; `run::ensemble` and
-`grid` take a two-state `Diabatic` of one mass, which it is not. Its checks,
+through `run::alone` and `run::run` with `Lvc::masses`; `run::ensemble` takes
+a two-state `Diabatic` of one mass, which it is not. `grid` takes any `Lvc` of
+up to four coordinates (the next section). Its checks,
 2026-12-24 (`cargo test --release --locked --lib lvc -- --nocapture`):
 
 | Check | Measured | Bar |
@@ -109,6 +110,39 @@ through `run::alone` and `run::run` with `Lvc::masses`; `run::ensemble` and
 | N = 3, D = 4, 100 points: gradients against central differences of the energies | at most 0.06 of the bar | the difference's truncation bound |
 | … `d_IJ` (up to 0.59) against central differences of the overlap | at most 0.03 of the bar | the difference's truncation bound |
 | One TBF at masses (2000, 500, 1000, 4000), 400 steps of 2: energy excursion | 5.1e-7 | 1.7e-6, its Verlet estimate |
+
+## The grid on N states and up to four coordinates (`grid`)
+
+`grid::Wavepacket` propagates any `Lvc`, a `Cone` or a `Cut` among them, on
+one to four axes, a mass each (#6224). A kinetic step is one pass per axis (a
+line's FFT, its phases, the inverse), the half steps between two potential
+steps are taken as one, and all of it runs on the caller's `rayon` pool
+(`run::pool(n).install`), the same to the bit on any thread count. The edge is
+checked once a step, at its middle, and at the readout. `Snapshot` holds the N
+adiabatic and diabatic populations, and `Wavepacket::autocorrelation` is
+`⟨ψ(0)|ψ(t)⟩`, the initial state made again and not kept.
+
+`grid::bytes(states, axes)` counts the memory, `16 (N + 1 + N(N + 1)/2)` bytes
+a point, and a grid over `grid::MEMORY_CAP`, 4 GiB, is refused with its size
+before anything is allocated. Checks, 2026-12-24
+(`cargo test --release --locked --lib grid -- --nocapture`):
+
+| Check | Measured | Bar |
+|---|---|---|
+| Lower population against the two-state grid it replaces: cuts at t = 900 | 2.2e-14 (wide), 2.6e-14 (narrow) | 1e-10 |
+| … the cone at t = 500, through the intersection and at offset 0.5 | 1.2e-14, 6.6e-15 | 1e-10 |
+| 3 oscillators after one period, 32 and 64 steps: distance from the start | 6.176e-2, 1.525e-2 (ratio 4.05) | 1 % of the splitting error's closed form, 6.167e-2 and 1.524e-2 |
+| 4 oscillators, the same | 1.0860e-1, 2.6805e-2 (ratio 4.05) | 1 % of 1.0851e-1 and 2.6797e-2 |
+| 3 states on 3 axes and 2 on 4, uncoupled axes: populations, moments, energy, autocorrelation against the axes alone | within the bar | 1e-10 |
+
+Two states on four axes, one run of 4 threads on a container shared with other
+builds (load 8 on 4 cores, so an upper bound, and no measure of the scaling):
+
+| Points | Memory | Setup | A step | `observe` | `autocorrelation` |
+|---|---|---|---|---|---|
+| 32⁴ | 0.10 GB | 0.6 s | 0.11 s | 0.25 s | 0.21 s |
+| 48⁴ | 0.51 GB | 2.7 s | 0.50 s | 1.2 s | 1.1 s |
+| 64⁴ | 1.61 GB | 7.4 s | 1.4 s | 3.6 s | 3.5 s |
 
 ## Evaluations kept across a rebuild
 

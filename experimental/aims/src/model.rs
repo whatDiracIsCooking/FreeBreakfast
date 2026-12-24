@@ -330,6 +330,26 @@ impl From<Cone> for Lvc {
     }
 }
 
+/// The cut as a linear-vibronic model in x alone: `W0 = ½ k b² · 1 + λ b σx`.
+impl From<Cut> for Lvc {
+    fn from(cut: Cut) -> Self {
+        let Cone {
+            mass,
+            k,
+            kappa,
+            lambda,
+        } = cut.cone;
+        let (h, c) = (0.5 * k * cut.b * cut.b, lambda * cut.b);
+        Lvc {
+            states: 2,
+            masses: vec![mass],
+            k: vec![k],
+            w0: vec![h, c, c, h],
+            w1: vec![vec![kappa, 0.0, 0.0, -kappa]],
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,6 +380,25 @@ mod tests {
         let w = model.w(&[2.0, -1.0]);
         for (x, want) in w.iter().zip([0.024, -0.019, -0.019, 0.034]) {
             assert!((x - want).abs() <= 1e-15, "{w:?}");
+        }
+    }
+
+    /// A cut's `W` as an `Lvc` is the cut's own, `k b²` included (1e-15, rounding).
+    #[test]
+    fn a_cut_is_an_lvc() {
+        let cut = Cut {
+            cone: Cone {
+                k: 0.002,
+                ..Cone::STANDARD
+            },
+            b: 0.5,
+        };
+        let model = Lvc::from(cut);
+        assert_eq!(model.masses(), [cut.mass()]);
+        for x in [-3.0, 0.0, 1.7] {
+            for (a, b) in model.w(&[x]).iter().zip(cut.w(&[x]).concat()) {
+                assert!((a - b).abs() <= 1e-15, "at {x}: {a} against {b}");
+            }
         }
     }
 
