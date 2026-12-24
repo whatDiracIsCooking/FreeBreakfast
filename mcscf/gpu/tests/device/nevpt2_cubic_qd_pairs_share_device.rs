@@ -48,7 +48,7 @@ const PAIRS: usize = 3;
 
 /// p_sr a pair r < s (`qd::lx`'s fold): ζ_sr, and 2 (w_r − w_s) Θ_sr
 /// where the pair rotates and `theta`.
-fn coefficients(p: &Point, qd: &Qd, theta: bool) -> Vec<f64> {
+pub(crate) fn coefficients(p: &Point, qd: &Qd, theta: bool) -> Vec<f64> {
     let (w, n) = (&p.weights, p.weights.len());
     let (mut rotates, mut thetas) = (rotating_pairs(w), qd.theta.iter());
     let mut out = Vec::new();

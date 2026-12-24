@@ -77,7 +77,7 @@ fn point() -> Point {
 }
 
 /// A committed `[n_param, 3 n_atom]` array of b^A's set.
-fn committed_b(file: &str) -> Vec<f64> {
+pub(crate) fn committed_b(file: &str) -> Vec<f64> {
     let at = nevpt2_cubic::path(file);
     let again = |e: &dyn std::fmt::Display| -> ! {
         panic!(

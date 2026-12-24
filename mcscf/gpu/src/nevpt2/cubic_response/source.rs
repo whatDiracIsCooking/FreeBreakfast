@@ -16,7 +16,8 @@ use fb_core::eq;
 use super::n_share::NShare;
 use super::z_share::ZShare;
 
-/// What [`source`] returns, in [`NShare`]'s layout.
+/// What [`source`] returns, in [`NShare`]'s layout, and
+/// [`super::qd_source::qd_source`], in its shares'.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Source {
