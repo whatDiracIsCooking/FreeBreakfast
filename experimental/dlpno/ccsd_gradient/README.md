@@ -47,7 +47,7 @@ the forward is `../ccsd`'s, or `../mp2`'s through `../mp2_gradient`.
 | `blocks` | a pair's fitted blocks backwards, to the integral sets, the metric and the space | four-point differences, seeded; the symmetry of M | #6202 |
 | `dress` | the T1 dressing and its Coulomb vector backwards | an exact stencil, seeded, zero singles among the points | #6203 |
 | `transform_vv` | the `(μ̃ ν̃\|K)` and `(i j\|K)` transformations backwards | exact stencils, seeded; the dense formula at full maps | #6204 |
-| `pno` | two kept spaces of one pair density, backwards | four-point differences, seeded | #6205 |
+| `pno` | two kept spaces of one pair density, backwards, with the pair's own energy: from `Q̄` to `T̄_D`, `φ̄` and `K̄` | four-point differences at both counts, seeded; two equal cuts are one | #6205 |
 | `own_terms` | the ladder and the ring's exchange part backwards | an exact stencil, seeded | #6207 |
 | `fock` | the one-index terms and the hole–hole ladder backwards | an exact stencil, seeded | #6209 |
 | `ring` | the ring terms backwards | an exact stencil, seeded | #6211 |
