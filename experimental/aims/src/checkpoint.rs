@@ -542,7 +542,8 @@ fields!(Spawning {
     cap,
     span,
     tested,
-    parent_floor
+    parent_floor;
+    potential_threshold
 });
 fields!(Back {
     steps,
@@ -874,6 +875,10 @@ mod tests {
         trip(Refusal::AtEntry(0.75));
         trip(Refusal::OnPath(0.75));
         trip(Refusal::Apart(0.25));
+        trip(Spawning {
+            potential_threshold: Some(0.1),
+            ..Spawning::new(Direction::Momentum)
+        });
         trip(HashMap::from([
             ((3usize, 1usize), vec![1.0]),
             ((0, 2), vec![]),
