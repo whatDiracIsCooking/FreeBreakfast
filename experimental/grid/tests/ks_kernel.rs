@@ -4,7 +4,10 @@
 //! difference of `ks::vxc`'s matrix along the trial density; check (c), its
 //! symmetry as a form; and the result independent of the thread count. Its
 //! derivative by D, `apply2`, by check (a) against differences of `apply`
-//! (`src/ks_kernel/tests.rs` holds its GGA terms at zero σ partials).
+//! (`src/ks_kernel/tests.rs` holds its GGA terms at zero σ partials). And
+//! the masked kernel against the dense one, to `common/mask_bar.rs`'s bar,
+//! its symmetry, and its `apply2` against differences of it, on those and
+//! on the timing lattice's 24 atoms.
 
 use fb_basis::BasisSet;
 use fb_grid::ao::Ao;
@@ -19,6 +22,10 @@ use fb_grid::xc::Functional;
 mod fixed_density;
 #[path = "common/kernel_sizes.rs"]
 mod kernel_sizes;
+#[path = "../src/bin/lattice/mod.rs"]
+mod lattice;
+#[path = "common/mask_bar.rs"]
+mod mask_bar;
 
 use fixed_density::{basis, density_matrix, molecule, symmetric};
 use kernel_sizes::{Sizes, norm, slope, terms};
@@ -262,15 +269,27 @@ fn kernel_rounding(case: &Case, functional: Functional, y: &[f64]) -> f64 {
 ///
 /// `g[Y, X]` is held to the same difference: g is symmetric.
 fn second_difference_check(name: &str, seed: u64, functional: Functional) {
+    second_difference_check_at(name, &case(name, seed), seed, functional, None);
+}
+
+/// [`second_difference_check`] at `case`, both sides masked at `cutoff`: a
+/// mask does not depend on D, so the masked `apply2` is the masked
+/// `apply`'s derivative as the dense one is the dense one's.
+fn second_difference_check_at(
+    name: &str,
+    case: &Case,
+    seed: u64,
+    functional: Functional,
+    cutoff: Option<f64>,
+) {
     const H: f64 = 1e-3;
-    let case = case(name, seed);
     let ao = Ao::new(&case.basis);
     let (x, y) = (symmetric(seed + 1, case.nao), symmetric(seed + 2, case.nao));
-    let kernel = KsKernel::new(&case.grid, &ao, &case.dm, functional);
+    let kernel = KsKernel::masked(&case.grid, &ao, &case.dm, functional, cutoff);
     let (got, turned) = (kernel.apply2(&x, &y), kernel.apply2(&y, &x));
     let f = [-4.0, -2.0, -1.0, 1.0, 2.0, 4.0].map(|t| {
         let dm: Vec<f64> = case.dm.iter().zip(&x).map(|(d, x)| d + t * H * x).collect();
-        KsKernel::new(&case.grid, &ao, &dm, functional).apply(&y)
+        KsKernel::masked(&case.grid, &ao, &dm, functional, cutoff).apply(&y)
     });
     let stencil = |[m2, m1, p1, p2]: [usize; 4], h: f64, i: usize| {
         (f[m2][i] - 8.0 * f[m1][i] + 8.0 * f[p1][i] - f[p2][i]) / (12.0 * h)
@@ -282,7 +301,7 @@ fn second_difference_check(name: &str, seed: u64, functional: Functional) {
             .clone()
             .map(|i| stencil([0, 1, 4, 5], 2.0 * H, i) - fd(i)),
     );
-    let rounding = 2.0 * EPS * kernel_rounding(&case, functional, &y) / H;
+    let rounding = 2.0 * EPS * kernel_rounding(case, functional, &y) / H;
     let (bar, error) = (
         truncation + rounding,
         largest(elements.flat_map(|i| [got[i] - fd(i), turned[i] - fd(i)])),
@@ -389,5 +408,87 @@ fn the_result_does_not_depend_on_the_thread_count() {
                 assert_eq!(pooled[mu + case.nao * nu], pooled[nu + case.nao * mu]);
             }
         }
+    }
+}
+
+/// The AO cutoff the masked kernel is held at.
+const CUTOFF: f64 = 1e-10;
+
+/// The masked kernel at an AO cutoff of 1e-10 at `case`'s D: every element
+/// of `f[δD]` along a seeded random symmetric δD against the dense one's to
+/// `mask_bar::kernel`'s bar; the matrix symmetric exactly; and the form
+/// symmetric, `⟨X, f[Y]⟩ = ⟨Y, f[X]⟩`, to 1e-13 relative: each side is a sum
+/// of `nao²` products of size `Σ_μν |X_μν f[Y]_μν|`, some 10 to 60 times it
+/// at these seeds.
+fn check_masked(name: &str, case: &Case, functional: Functional) {
+    let ao = Ao::new(&case.basis);
+    let (x, y) = (symmetric(65550, case.nao), symmetric(65551, case.nao));
+    let masked = KsKernel::masked(&case.grid, &ao, &case.dm, functional, Some(CUTOFF));
+    let fx = masked.apply(&x);
+    let dense = KsKernel::new(&case.grid, &ao, &case.dm, functional).apply(&x);
+    let reach = mask_bar::kernel(&case.grid, &ao, &case.dm, &x, functional, CUTOFF);
+    let [_, _, bar] = mask_bar::energy_and_matrix(&reach, CUTOFF);
+    let error = largest(fx.iter().zip(&dense).map(|(a, b)| a - b));
+    assert!(
+        error <= bar,
+        "{name} {functional:?}: off {error:e}, bar {bar:e}"
+    );
+    for mu in 0..case.nao {
+        for nu in 0..mu {
+            assert_eq!(fx[mu + case.nao * nu], fx[nu + case.nao * mu]);
+        }
+    }
+
+    let fy = masked.apply(&y);
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let size: f64 = x.iter().zip(&fy).map(|(a, b)| (a * b).abs()).sum();
+    let (xy, yx) = (dot(&x, &fy), dot(&y, &fx));
+    println!(
+        "{name} {functional:?}: f[δD] off {error:.1e} of {:.1e} (bar {bar:.1e}); ⟨X, f[Y]⟩ \
+         {xy:.3e}, less ⟨Y, f[X]⟩ {:.1e} of it, {:.1e} of its size",
+        largest(dense),
+        (xy - yx).abs() / xy.abs(),
+        (xy - yx).abs() / size
+    );
+    assert!((xy - yx).abs() <= 1e-13 * xy.abs(), "{name} {functional:?}");
+}
+
+#[test]
+fn the_masked_kernel_is_the_dense_one_on_the_small_molecules() {
+    for name in ["water", "formaldehyde", "h2s"] {
+        let case = case(name, 65552);
+        for functional in [LDA, PBE] {
+            check_masked(name, &case, functional);
+        }
+    }
+}
+
+/// One chunk in `stride` of the 24-atom lattice's grid, where masks bite.
+fn lattice_case(stride: usize) -> Case {
+    let (z, nuclei) = lattice::lattice([4, 3, 2], &mut lattice::Stream(5291));
+    let basis = lattice::cc_pvdz(&z, &nuclei).expect("the basis places");
+    let nao = Ao::new(&basis).nao();
+    let grid = MolecularGrid::new(&z, &nuclei, LEVEL, Scheme::Ssf).expect("the grid");
+    Case {
+        grid: mask_bar::one_chunk_in(stride, &grid),
+        dm: density_matrix(65553, nao),
+        nao,
+        basis,
+    }
+}
+
+#[test]
+fn the_masked_kernel_is_the_dense_one_on_the_lattice() {
+    let case = lattice_case(16);
+    for functional in [LDA, PBE] {
+        check_masked("24 atoms", &case, functional);
+    }
+}
+
+#[test]
+fn the_masked_apply2_is_the_derivative_of_the_masked_kernel() {
+    let case = lattice_case(64);
+    for functional in [LDA, PBE] {
+        second_difference_check_at("24 atoms", &case, 65554, functional, Some(CUTOFF));
     }
 }

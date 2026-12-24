@@ -43,6 +43,13 @@
 //! depend on the thread count; the lower triangle alone is summed and
 //! mirrored, so it is symmetric exactly.
 //!
+//! **Over the surviving AOs.** [`KsKernel::masked`](crate::ks_kernel::KsKernel::masked)
+//! takes `ks::vxc_masked`'s cutoff: the ground state's density and both of
+//! `apply`'s products run over each chunk's surviving AOs
+//! ([`crate::ks_density`], "The surviving AOs"). The same AOs make δρ and
+//! take the contraction, so the masked f is a symmetric form as the dense
+//! one is.
+//!
 //! **Its derivative by the density**, `d/dt f_{D + t X}[Y]`, is
 //! [`KsKernel::apply2`](crate::ks_kernel::KsKernel::apply2), in
 //! `ks_kernel/second.rs`.
@@ -65,9 +72,9 @@ use std::ops::Range;
 
 use rayon::prelude::*;
 
-use crate::ao::{Ao, components};
+use crate::ao::Ao;
 use crate::ks::{self, add_lower, order};
-use crate::ks_density::{self, CHUNK, Density};
+use crate::ks_density::{self, Blocks, CHUNK, Density, Kept};
 use crate::molecule::MolecularGrid;
 use crate::xc::{Functional, Xc2};
 
@@ -89,6 +96,8 @@ const GROUP: usize = 64;
 pub struct KsKernel<'a> {
     grid: &'a MolecularGrid,
     ao: &'a Ao<'a>,
+    /// [`KsKernel::masked`]'s.
+    cutoff: Option<f64>,
     functional: Functional,
     /// ρ at each point, for the third partials.
     rho: Vec<f64>,
@@ -131,8 +140,27 @@ impl<'a> KsKernel<'a> {
         dm: &[f64],
         functional: Functional,
     ) -> Self {
-        let gga = order(functional) > 0;
-        let density = ks_density::density(ao, dm, &grid.points, order(functional));
+        Self::masked(grid, ao, dm, functional, None)
+    }
+
+    /// [`new`](Self::new) with each chunk's work, here and in every
+    /// [`apply`](Self::apply) and [`apply2`](Self::apply2), over the AOs whose values, and for a GGA
+    /// first derivatives, can exceed `cutoff` in it ([`Ao::screen`]); at
+    /// `None` over every AO, [`new`](Self::new) itself.
+    ///
+    /// # Panics
+    ///
+    /// As [`new`](Self::new), or if `cutoff` is not positive.
+    pub fn masked(
+        grid: &'a MolecularGrid,
+        ao: &'a Ao<'a>,
+        dm: &[f64],
+        functional: Functional,
+        cutoff: Option<f64>,
+    ) -> Self {
+        let order = order(functional);
+        let gga = order > 0;
+        let density = ks_density::density_masked(ao, dm, &grid.points, order, cutoff);
         let point = |p: usize| -> (f64, Option<Gga>) {
             let sigma = if gga { density.sigma[p] } else { 0.0 };
             let (xc, second) = functional.eval2(density.rho[p], sigma);
@@ -154,6 +182,7 @@ impl<'a> KsKernel<'a> {
         Self {
             grid,
             ao,
+            cutoff,
             functional,
             rho: density.rho,
             rho2,
@@ -176,43 +205,48 @@ impl<'a> KsKernel<'a> {
             .step_by(CHUNK)
             .map(|start| start..(start + CHUNK).min(points))
             .collect();
+        let blocks = Blocks::new(self.ao, order(self.functional), self.cutoff);
         let mut out = vec![0.0; nao * nao];
         for group in ranges.chunks(GROUP) {
-            let parts: Vec<Vec<f64>> = group
+            let parts: Vec<(Kept, Vec<f64>)> = group
                 .par_iter()
                 .map_init(
-                    || (Vec::new(), Vec::new()),
-                    |(values, phi_d), range| self.chunk(range.clone(), dd, values, phi_d),
+                    || (Vec::new(), Vec::new(), Vec::new()),
+                    |(values, phi_d, sub), range| {
+                        self.chunk(&blocks, range.clone(), dd, values, phi_d, sub)
+                    },
                 )
                 .collect();
-            for part in &parts {
-                out.iter_mut().zip(part).for_each(|(s, p)| *s += p);
+            for (kept, part) in &parts {
+                kept.scatter_lower(part, &mut out);
             }
         }
         ks::mirror(&mut out, nao);
         out
     }
 
-    /// The points `range`'s contribution to `f[dd]`'s lower triangle,
-    /// `values` and `phi_d` the worker's buffers, resized here.
+    /// The points `range`'s contribution to `f[dd]`'s lower triangle over
+    /// the AOs of the chunk's block, and those AOs; `values`, `phi_d` and
+    /// `sub` the worker's buffers, resized here.
     fn chunk(
         &self,
+        blocks: &Blocks<'_>,
         range: Range<usize>,
         dd: &[f64],
         values: &mut Vec<f64>,
         phi_d: &mut Vec<f64>,
-    ) -> Vec<f64> {
-        let (n, nao, order) = (range.len(), self.ao.nao(), order(self.functional));
-        values.resize(n * nao * components(order), 0.0);
+        sub: &mut Vec<f64>,
+    ) -> (Kept, Vec<f64>) {
+        let kept = blocks.eval(&self.grid.points[range.clone()], values);
+        let (n, nao, order) = (range.len(), kept.len(), order(self.functional));
         phi_d.resize(n * nao, 0.0);
-        self.ao
-            .eval_chunk(&self.grid.points[range.clone()], order, values);
+        let dd = kept.restrict(dd, sub);
         let change = ks_density::chunk(values, n, nao, order, dd, phi_d);
         let (wv, wu) = self.potential(range, &change);
         let mut v = vec![0.0; nao * nao];
         // φ δD's buffer, which δρ no longer needs, takes B.
         add_potential(values, n, nao, &wv, &wu, phi_d, &mut v);
-        v
+        (kept, v)
     }
 
     /// `w δvrho`, and `w δu` (empty for an LDA), at the points `range`, from

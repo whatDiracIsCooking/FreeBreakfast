@@ -32,7 +32,7 @@
 use fb_grid::ao::{Ao, components};
 use fb_grid::becke_d1::{Riding, weight_d1};
 use fb_grid::ks::{chunk, order};
-use fb_grid::ks_density::{self, CHUNK};
+use fb_grid::ks_density::{self, CHUNK, density};
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::xc::Functional;
 
@@ -261,4 +261,71 @@ pub fn weight_term(full: &MolecularGrid, keep: &[bool], reach: &[Reach]) -> Vec<
         }
     }
     bar
+}
+
+/// [`reach`] for the matrix the kernel makes of the trial density `dd`
+/// ([`KsKernel`](fb_grid::ks_kernel::KsKernel)'s module doc): `vrho` and
+/// `u` hold `|δvrho|` and `|δu|` there and `d_vrho` and `d_u` bounds on
+/// what a mask changes in them, so [`energy_and_matrix`]'s last bar is
+/// `f[δD]`'s. With x and `∇x` the trial density's, `s = 2 ∇ρ · ∇x` and
+/// `t = v2rhosigma x + v2sigma2 s`,
+///
+/// ```text
+/// δvrho = v2rho2 x + v2rhosigma s,   δu = 2 (t ∇ρ + vsigma ∇x),
+/// ```
+///
+/// each product's change at most `Δa |b| + (|a| + Δa) Δb`, the ground
+/// state's and x's own changes [`reach`]'s and a partial's twice its first
+/// order's, by the partials one order up (`δσ = 2 |∇ρ| |δ∇ρ|`).
+///
+/// That holds where δρ is small beside ρ. Where `ρ < 4 δρ` the ground state
+/// is itself within the mask's reach, `ρ ~ (b R)²` or below 1e-16; there
+/// δvrho and δu are taken to change by four times themselves: `δvrho φ²` and
+/// `δu ∇(φ²)` scale as `ρ^{4/3}`, 1e-21 a point, at the dense density and,
+/// D's submatrix being as positive definite as D, at the masked one.
+pub fn kernel(
+    grid: &MolecularGrid,
+    ao: &Ao<'_>,
+    dm: &[f64],
+    dd: &[f64],
+    functional: Functional,
+    cutoff: f64,
+) -> Vec<Reach> {
+    let gga = order(functional) > 0;
+    let ground = density(ao, dm, &grid.points, order(functional));
+    let trial = density(ao, dd, &grid.points, order(functional));
+    // |a b| and the bound on its change, from those of a and b.
+    let product = |(a, da): (f64, f64), (b, db): (f64, f64)| (a * b, da * b + (a + da) * db);
+    let sum = |(a, da): (f64, f64), (b, db): (f64, f64)| (a + b, da + db);
+    let twice = |(a, da): (f64, f64)| (2.0 * a, 2.0 * da);
+    let mut out = reach(grid, ao, dm, functional, cutoff);
+    for (p, (r, x)) in out
+        .iter_mut()
+        .zip(reach(grid, ao, dd, functional, cutoff))
+        .enumerate()
+    {
+        let rho = ground.rho[p];
+        let g = if gga { ground.sigma[p].sqrt() } else { 0.0 };
+        let (xc, second, third) = functional.eval3(rho, g * g);
+        let d_sigma = 2.0 * g * r.d_grad;
+        let partial = |f: f64, by_rho: f64, by_sigma: f64| {
+            let change = 2.0 * (by_rho.abs() * r.d_rho + by_sigma.abs() * d_sigma);
+            (f.abs(), change)
+        };
+        let vsigma = partial(xc.vsigma, second.v2rhosigma, second.v2sigma2);
+        let f_rr = partial(second.v2rho2, third.v3rho3, third.v3rho2sigma);
+        let f_rs = partial(second.v2rhosigma, third.v3rho2sigma, third.v3rhosigma2);
+        let f_ss = partial(second.v2sigma2, third.v3rhosigma2, third.v3sigma3);
+        let slope = if gga { trial.sigma[p].sqrt() } else { 0.0 };
+        let (x, dx) = ((trial.rho[p].abs(), x.d_rho), (slope, x.d_grad));
+        let g = (g, r.d_grad);
+        let s = twice(product(g, dx));
+        let t = sum(product(f_rs, x), product(f_ss, s));
+        (r.vrho, r.d_vrho) = sum(product(f_rr, x), product(f_rs, s));
+        (r.u, r.d_u) = twice(sum(product(t, g), product(vsigma, dx)));
+        if rho < 4.0 * r.d_rho {
+            (r.d_vrho, r.d_u) = (4.0 * r.vrho, 4.0 * r.u);
+        }
+    }
+    out
 }

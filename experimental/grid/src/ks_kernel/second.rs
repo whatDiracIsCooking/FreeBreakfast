@@ -18,9 +18,11 @@
 //! u[X, Y]      = 2 ( vsigma[X, Y] ∇ρ + vsigma[X] ∇ρ_Y + vsigma[Y] ∇ρ_X ).
 //! ```
 //!
-//! It is symmetric in X and Y. The grid and the AOs are fixed, as [`KsKernel::apply`]'s, and so
-//! are the chunks and their order. The third partials are evaluated at each
-//! call from the ground state's density, which the kernel holds: a few
+//! It is symmetric in X and Y. The grid and the AOs are fixed, as
+//! [`KsKernel::apply`]'s, and so are the chunks, their order and the AOs
+//! [`KsKernel::masked`] keeps in each, which do not depend on D: under a
+//! cutoff this is the masked kernel's derivative. The third partials are
+//! evaluated at each call from the ground state's density, which the kernel holds: a few
 //! logarithms and exponentials a point beside `nao²` products.
 
 use std::ops::Range;
@@ -28,9 +30,8 @@ use std::ops::Range;
 use rayon::prelude::*;
 
 use super::{GROUP, Gga, KsKernel, add_potential};
-use crate::ao::components;
 use crate::ks;
-use crate::ks_density::{self, CHUNK, Density};
+use crate::ks_density::{self, Blocks, CHUNK, Density, Kept};
 use crate::xc::Xc3;
 
 impl KsKernel<'_> {
@@ -51,17 +52,22 @@ impl KsKernel<'_> {
             .step_by(CHUNK)
             .map(|start| start..(start + CHUNK).min(points))
             .collect();
+        // A GGA's arms by what is held, not by the functional
+        // (`ks_kernel/tests.rs` takes an LDA through them).
+        let blocks = Blocks::new(self.ao, usize::from(!self.gga.is_empty()), self.cutoff);
         let mut out = vec![0.0; nao * nao];
         for group in ranges.chunks(GROUP) {
-            let parts: Vec<Vec<f64>> = group
+            let parts: Vec<(Kept, Vec<f64>)> = group
                 .par_iter()
                 .map_init(
-                    || (Vec::new(), Vec::new()),
-                    |(values, phi_d), range| self.chunk2(range.clone(), [x, y], values, phi_d),
+                    || (Vec::new(), Vec::new(), Vec::new()),
+                    |(values, phi_d, sub), range| {
+                        self.chunk2(&blocks, range.clone(), [x, y], values, phi_d, sub)
+                    },
                 )
                 .collect();
-            for part in &parts {
-                out.iter_mut().zip(part).for_each(|(s, p)| *s += p);
+            for (kept, part) in &parts {
+                kept.scatter_lower(part, &mut out);
             }
         }
         ks::mirror(&mut out, nao);
@@ -72,22 +78,23 @@ impl KsKernel<'_> {
     /// [`KsKernel::apply`]'s chunk.
     fn chunk2(
         &self,
+        blocks: &Blocks<'_>,
         range: Range<usize>,
         xy: [&[f64]; 2],
         values: &mut Vec<f64>,
         phi_d: &mut Vec<f64>,
-    ) -> Vec<f64> {
-        let (n, nao) = (range.len(), self.ao.nao());
+        sub: &mut Vec<f64>,
+    ) -> (Kept, Vec<f64>) {
+        let kept = blocks.eval(&self.grid.points[range.clone()], values);
+        let (n, nao) = (range.len(), kept.len());
         let order = usize::from(!self.gga.is_empty());
-        values.resize(n * nao * components(order), 0.0);
         phi_d.resize(n * nao, 0.0);
-        self.ao
-            .eval_chunk(&self.grid.points[range.clone()], order, values);
-        let changes = xy.map(|d| ks_density::chunk(values, n, nao, order, d, phi_d));
+        let changes =
+            xy.map(|d| ks_density::chunk(values, n, nao, order, kept.restrict(d, sub), phi_d));
         let (wv, wu) = self.potential2(range, &changes);
         let mut v = vec![0.0; nao * nao];
         add_potential(values, n, nao, &wv, &wu, phi_d, &mut v);
-        v
+        (kept, v)
     }
 
     /// `w` times the second changes of `vrho` and of `u` (empty for an LDA)
