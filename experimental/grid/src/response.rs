@@ -213,7 +213,7 @@ pub fn gradient(grid: &MolecularGrid) -> Result<Gradient> {
     let model = Model::new(grid)?;
     let natm = grid.nuclei.len();
     let n3 = 3 * natm;
-    let (riding, _) = grid.riding();
+    let (riding, _) = grid.riding_screened();
     // The per-point values the weight term takes, one f64 a point.
     let mut values = vec![0.0; grid.points.len()];
     let mut sum = Gradient {
@@ -278,7 +278,10 @@ pub fn gradient(grid: &MolecularGrid) -> Result<Gradient> {
 /// ([`weight_d1_local`]), each point's `v_i e_i dW_P` added at its listed
 /// nuclei alone, so no buffer grows with the points times N, and the
 /// chunks added in point order, so the result does not depend on the
-/// thread count.
+/// thread count. On a screened grid ([`MolecularGrid::screened`]) the lists
+/// are the screen's and `dW_P` the screened weight's, each point's kept
+/// nuclei taken as fixed: the jump of `W_P` where a nucleus crosses τ is in
+/// no derivative.
 ///
 /// # Errors
 ///
@@ -290,7 +293,7 @@ pub fn gradient(grid: &MolecularGrid) -> Result<Gradient> {
 pub fn weight_term(grid: &MolecularGrid, values: &[f64]) -> Result<Vec<f64>> {
     assert_eq!(values.len(), grid.points.len(), "one value per point");
     let n3 = 3 * grid.nuclei.len();
-    let (riding, volumes) = grid.riding();
+    let (riding, volumes) = grid.riding_screened();
     let (charges, nuclei, scheme) = (&grid.charges, &grid.nuclei, grid.scheme);
     let mut sum = vec![0.0; n3];
     for group in chunks(grid.points.len()).chunks(GROUP) {
@@ -303,7 +306,7 @@ pub fn weight_term(grid: &MolecularGrid, values: &[f64]) -> Result<Vec<f64>> {
                 // lists (at most CHUNK n_max indices) and its local dW (3
                 // values per listed nucleus, at most 3 CHUNK n_max).
                 let points = &riding[range.clone()];
-                let lists = Neighbours::new(charges, nuclei, scheme, points)?;
+                let lists = Neighbours::screened(charges, nuclei, scheme, points, grid.screen)?;
                 let dw = weight_d1_local(charges, nuclei, scheme, points, &lists)?;
                 let offsets = lists.offsets();
                 let mut part = vec![0.0; n3];

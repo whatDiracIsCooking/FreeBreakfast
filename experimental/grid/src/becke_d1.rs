@@ -72,6 +72,16 @@
 //! product with an exact 0. So the local derivative is the dense one's
 //! listed blocks, and the dense one is exactly 0 at every unlisted
 //! nucleus.
+//!
+//! **Under the density screen** ([`crate::becke`]'s module doc) the weight
+//! is `w_P = P_P / Z` with `Z` over the kept nuclei, 0 for a dropped parent,
+//! and away from a nucleus crossing τ the kept set is fixed. So its
+//! derivative is the formulas above with every sum over A taken over the
+//! kept nuclei: over a screened list
+//! ([`Neighbours::screened`](crate::neighbours::Neighbours::screened))
+//! [`weight_d1_local`](crate::becke_d1::weight_d1_local) leaves the marked
+//! nuclei's products out, though they still move the kept ones' factors.
+//! The jump at τ is not in it.
 
 use fb_core::error_handling::Result;
 use rayon::prelude::*;
@@ -154,13 +164,14 @@ pub fn weight_d1(
         return Ok(out);
     }
     let every: Vec<usize> = (0..natm).collect();
+    let none = vec![false; natm];
     out.par_chunks_mut(n3).zip(points).for_each_init(
         || Scratch::new(natm),
         |scratch, (row, point)| {
             point_d1(
                 &becke,
                 nuclei,
-                &every,
+                (&every, &none),
                 point.parent,
                 point.offset,
                 scratch,
@@ -173,11 +184,12 @@ pub fn weight_d1(
 
 /// The derivative of every riding point's weight `w_parent` with respect to
 /// the coordinates of the nuclei in its list of `lists` only (built by
-/// [`Neighbours::new`] over the same nuclei, scheme and points), in
+/// [`Neighbours::new`] over the same nuclei, scheme and points, or by
+/// [`Neighbours::screened`] for the screened weight's), in
 /// [`crate::neighbours`]'s layout: point i's derivative along coordinate k
 /// of the j-th nucleus of its list is element `3 (offsets[i] + j) + k`.
-/// Each block equals [`weight_d1`]'s for that nucleus (module doc), whose
-/// other blocks are exactly 0. Parallel over points on the caller's rayon
+/// Unscreened, each block equals [`weight_d1`]'s for that nucleus (module
+/// doc), whose other blocks are exactly 0. Parallel over points on the caller's rayon
 /// pool; one point is O(n²) in its list's length n. A charge past the
 /// radii table is [`Becke::new`]'s error.
 ///
@@ -217,7 +229,7 @@ pub fn weight_d1_local(
             point_d1(
                 &becke,
                 nuclei,
-                lists.list(i),
+                (lists.list(i), lists.dropped(i)),
                 lists.parent(i),
                 point.offset,
                 scratch,
@@ -268,11 +280,11 @@ impl Scratch {
 /// `dw_P` of one riding point over the nuclei `list`, its parent at
 /// position `parent` and its offset `offset`, into `row` (`3 n`, block j
 /// for `list[j]`): the module doc's formulas in order, the others' products
-/// by running products.
+/// by running products; the nuclei `dropped` flags have product 0.
 fn point_d1(
     becke: &Becke,
     nuclei: &[[f64; 3]],
-    list: &[usize],
+    (list, dropped): (&[usize], &[bool]),
     parent: usize,
     offset: [f64; 3],
     t: &mut Scratch,
@@ -306,6 +318,9 @@ fn point_d1(
             t.pairs[a * n + b] = pair;
         }
     }
+    for (product, _) in t.products.iter_mut().zip(dropped).filter(|(_, d)| **d) {
+        *product = 0.0;
+    }
     let z: f64 = t.products[..n].iter().sum();
     let w = t.products[p] / z;
     // dZ and dP_P, atom by atom: dP_a = Σ_c O_ac d s(ν_ac), with O_ac the
@@ -313,7 +328,7 @@ fn point_d1(
     // its sign flipped for a < c, through dμ at its columns a, c and P.
     row.fill(0.0);
     t.dz[..3 * n].fill(0.0);
-    for a in 0..n {
+    for a in (0..n).filter(|&a| !dropped[a]) {
         let factor = |c: usize| -> f64 {
             match c.cmp(&a) {
                 std::cmp::Ordering::Less => t.pairs[a * n + c].s,

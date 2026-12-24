@@ -7,7 +7,8 @@
 //! partition schemes at level 1, the full gradient against the five-point
 //! central difference of E_xc, the grid and the AOs rebuilt at every
 //! displaced geometry and D's elements unchanged, and the gradient's
-//! translation invariance to the same bar; the result independent of the
+//! translation invariance to the same bar; the same check on a screened
+//! grid, away from the screen's jumps; the result independent of the
 //! thread count; and the masked gradient against the dense one, to
 //! `common/mask_bar.rs`'s bars, on the small molecules and the timing
 //! lattice's 24 atoms.
@@ -19,8 +20,9 @@ use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::types::Double3;
 use fb_grid::ao::Ao;
-use fb_grid::becke::Scheme;
+use fb_grid::becke::{Becke, Scheme};
 use fb_grid::ks::{chunk, order, products, vxc};
+use fb_grid::ks_density::density;
 use fb_grid::ks_gradient::{gradient, gradient_masked};
 use fb_grid::molecule::MolecularGrid;
 use fb_grid::xc::Functional;
@@ -28,6 +30,8 @@ use rand::{RngExt, SeedableRng};
 use rand_xorshift::XorShiftRng;
 use serde_json::Value;
 
+#[path = "common/clear_grid.rs"]
+mod clear_grid;
 mod common;
 #[path = "common/fixed_density.rs"]
 mod fixed_density;
@@ -541,4 +545,131 @@ fn a_masked_gradient_is_the_dense_one_on_the_lattice() {
     let (z, nuclei) = lattice::lattice([4, 3, 2], &mut lattice::Stream(5291));
     let basis = lattice::cc_pvdz(&z, &nuclei).expect("the basis places");
     check_masked("24 atoms", (&z, &nuclei), &basis, 16, &[LDA, PBE, TPSS]);
+}
+
+/// The nuclei a screen at `tau` keeps at each of `grid`'s points, `natm`
+/// flags a point.
+fn kept(grid: &MolecularGrid, tau: f64) -> Vec<bool> {
+    Becke::new(&grid.charges, &grid.nuclei, grid.scheme)
+        .expect("H, C, O")
+        .screened_weights(&grid.points, tau)
+        .iter()
+        .map(|&w| w > 0.0)
+        .collect()
+}
+
+/// Check (a) on the grid screened at τ = 1e-4, SSF, `lda,vwn`: the gradient
+/// against the five-point difference of the screened E_xc on every seeded
+/// system, over the points clear of the switch
+/// (`clear_grid::clear_of_switch`) whose kept nuclei are the same at every
+/// displaced geometry of every coordinate's stencil. On those the screened
+/// weight is, at the stencil's nodes, one smooth function, so the step and
+/// the bar are [`gradient_matches_central_difference`]'s. Then translation
+/// invariance to 1e-12 over the whole grid; and, printed, the share of
+/// points a kept set changes at and what the whole grid's gradient is off
+/// its own difference at h and at 2h: the jumps', no bar.
+///
+/// An energy is `Σ_g w_g e_g` with `e_g` from the density at that geometry,
+/// so one density a geometry serves both sets of points.
+#[test]
+fn screened_gradient_matches_central_difference() {
+    const TAU: f64 = 1e-4;
+    const NODES: [f64; 6] = [-4.0, -2.0, -1.0, 1.0, 2.0, 4.0];
+    let h: f64 = 2e-3;
+    for (seed, natm) in SYSTEMS {
+        let (z, nuclei) = system(seed, natm);
+        let set = basis(&z, &nuclei);
+        let nao = Ao::new(&set).nao();
+        let dm = density_matrix(seed, nao);
+        let screened = |at: &[[f64; 3]]| {
+            MolecularGrid::screened(&z, at, LEVEL, Scheme::Ssf, TAU).expect("H, C, O at level 1")
+        };
+        let full = screened(&nuclei);
+        let n = full.points.len();
+        let reference = kept(&full, TAU);
+
+        // Each displaced geometry's w e, and the points it changes a kept
+        // set at.
+        let mut crossed = vec![false; n];
+        let terms: Vec<[Vec<f64>; 6]> = (0..3 * natm)
+            .map(|c| {
+                NODES.map(|t| {
+                    let mut at = nuclei.clone();
+                    at[c / 3][c % 3] += t * h;
+                    let grid = screened(&at);
+                    let moved = kept(&grid, TAU);
+                    for ((x, a), b) in crossed
+                        .iter_mut()
+                        .zip(moved.chunks_exact(natm))
+                        .zip(reference.chunks_exact(natm))
+                    {
+                        *x |= a != b;
+                    }
+                    let set = basis(&z, &at);
+                    let rho = density(&Ao::new(&set), &dm, &grid.points, 0).rho;
+                    grid.weights
+                        .iter()
+                        .zip(rho)
+                        .map(|(w, rho)| w * LDA.eval(rho, 0.0).e)
+                        .collect()
+                })
+            })
+            .collect();
+        let clear = clear_grid::clear_of_switch(&full, 4.0 * h);
+        let keep: Vec<bool> = clear.iter().zip(&crossed).map(|(c, x)| *c && !x).collect();
+        let excluded = crossed.iter().filter(|&&x| x).count();
+        assert!(excluded > 0 && keep.iter().filter(|&&k| k).count() > n / 2);
+
+        let difference = |c: usize, step: f64, keep: &dyn Fn(usize) -> bool| {
+            five_point(step, |x: f64| {
+                let t = (x / h).round();
+                let node = NODES.iter().position(|&s| s == t).expect("a node");
+                let term = &terms[c][node];
+                (0..n).filter(|&i| keep(i)).map(|i| term[i]).sum::<f64>()
+            })
+        };
+        let grid = full.restricted(&keep);
+        let ours = gradient(&grid, &set, &dm, LDA)
+            .expect("the gradient")
+            .total();
+        let whole = gradient(&full, &set, &dm, LDA)
+            .expect("the gradient")
+            .total();
+        let delta_e = energy_rounding(LDA, &grid, &set, &dm);
+        let (mut worst, mut least_bar) = (0.0f64, f64::INFINITY);
+        let mut jumps = [0.0f64; 2];
+        for c in 0..3 * natm {
+            let [fd, fd2] = [h, 2.0 * h].map(|step| difference(c, step, &|i| keep[i]));
+            let bar = (fd2 - fd).abs() + 3.0 * delta_e / h;
+            let error = (ours[c] - fd).abs();
+            assert!(
+                error <= bar,
+                "seed {seed}, coordinate {c}: |g − fd| = {error:e} over bar {bar:e} (g = {:e})",
+                ours[c]
+            );
+            (worst, least_bar) = (worst.max(error), least_bar.min(bar));
+            for (jump, step) in jumps.iter_mut().zip([h, 2.0 * h]) {
+                *jump = jump.max((whole[c] - difference(c, step, &|_| true)).abs());
+            }
+        }
+        let mut drift = 0.0f64;
+        for k in 0..3 {
+            let sum: f64 = (0..natm).map(|c| whole[3 * c + k]).sum();
+            assert!(
+                sum.abs() <= 1e-12,
+                "seed {seed}, direction {k}: Σ = {sum:e}"
+            );
+            drift = drift.max(sum.abs());
+        }
+        println!(
+            "seed {seed}, {natm} atoms, τ {TAU:e}: |g − fd| {worst:.1e} (least bar {least_bar:.1e}) \
+             on {} of {n} points; {excluded} points ({:.2} %) cross τ; all points included, max |g| \
+             {:.2e}, |g − fd| {:.1e} at h, {:.1e} at 2h; |Σ_C g| {drift:.1e}",
+            grid.points.len(),
+            100.0 * excluded as f64 / n as f64,
+            whole.iter().fold(0.0f64, |m, g| m.max(g.abs())),
+            jumps[0],
+            jumps[1]
+        );
+    }
 }
