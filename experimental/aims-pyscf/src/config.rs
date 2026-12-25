@@ -2,7 +2,7 @@
 //! initial condition per run of it (README, "The `aims` binary").
 //!
 //! [`Config::parse`] reads the tables, `[system]`, `[dynamics]`,
-//! `[sampling]`, `[output]` and `[analysis]`, refusing an unknown key by name, and checks
+//! `[sampling]`, `[output]`, `[analysis]` and `[field]`, refusing an unknown key by name, and checks
 //! every value it can without the Hessian; [`Config::start`] reads the
 //! Hessian file, refuses a mode with `ω² ≤ 0` by name, and draws sample
 //! `index`; [`run`] runs it over [`Backend`], from the start or resumed
@@ -15,6 +15,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use fb_aims::basis::{CENTROID_SCREEN, Coupling, Elements, Propagator};
+use fb_aims::field::{Envelope, Pulse};
 use fb_aims::gaussian::Gaussian;
 use fb_aims::hessian::Hessian;
 use fb_aims::initial::{NormalModes, Widths};
@@ -44,6 +45,9 @@ pub struct Config {
     /// `[analysis]`: what `aims analyze` reads; no run does.
     #[serde(default)]
     pub analysis: Analysis,
+    /// `[field]`: the light pulse the run is under (#6845); absent, none.
+    #[serde(default)]
+    pub field: Option<Field>,
 }
 
 /// The molecule and the state-averaged active space.
@@ -93,6 +97,12 @@ pub struct Dynamics {
     /// `Λ_spawn`, a.u.⁻¹ (1e-3 by default).
     #[serde(default = "spawn_threshold")]
     pub spawn_threshold: f64,
+    /// Under `[field]`, the light's coupling over the gap, `|Σ_c μ^c_IJ ε_c|`
+    /// with the carrier left out over `|E_I − E_J|`, above which a TBF makes
+    /// its child by the pulse ([`FIELD_THRESHOLD`] by default); refused with
+    /// no field, this backend's states having no other potential.
+    #[serde(default)]
+    pub potential_threshold: Option<f64>,
     /// The `|S^χ|` under which a pair makes no centroid call, or in mode
     /// `"crude"` no overlap
     /// (`fb_aims::basis::CENTROID_SCREEN` by default); no effect under
@@ -266,6 +276,81 @@ pub struct Output {
     /// A checkpoint every this many points (5 by default; 0, none).
     #[serde(default = "every")]
     pub every: usize,
+}
+
+/// `dynamics.potential_threshold` under `[field]` by default. A child by the
+/// pulse joins where the coupling over the gap first passes it, and misses the
+/// pulse before: under 1 % of the envelope's area if the peak is 8 times it or
+/// more (README, "Under a light pulse").
+pub const FIELD_THRESHOLD: f64 = 1e-5;
+
+/// A sin² pulse, `ε(t) = polarisation × amplitude × sin²(π (t − centre +
+/// duration/2) / duration) × cos(omega (t − centre) + phase)` for `duration`
+/// about `centre` and 0 outside, in atomic units from the run's t = 0.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Field {
+    /// x, y and z, as given: a vector that is not a unit one scales the pulse.
+    pub polarisation: [f64; 3],
+    /// The field strength at the envelope's top.
+    pub amplitude: f64,
+    /// The carrier's angular frequency.
+    pub omega: f64,
+    /// The time from the pulse's first zero to its last.
+    pub duration: f64,
+    /// The time of the envelope's top.
+    pub centre: f64,
+    /// The carrier's phase at `centre`, radians (0 by default).
+    #[serde(default)]
+    pub phase: f64,
+}
+
+impl Field {
+    /// The pulse, as `fb_aims` takes it.
+    pub fn pulse(&self) -> Pulse {
+        Pulse {
+            amplitude: self.amplitude,
+            envelope: Envelope::SinSquared {
+                duration: self.duration,
+            },
+            omega: self.omega,
+            centre: self.centre,
+            phase: self.phase,
+        }
+    }
+
+    /// Refuses, naming the key, a number the engine would panic on, a
+    /// polarisation of 0 and a mode that takes no field.
+    fn check(&self, mode: Coupling) -> Result<(), String> {
+        let p = self.polarisation;
+        if !p.iter().all(|x| x.is_finite()) || p == [0.0; 3] {
+            return Err(format!("field.polarisation = {p:?}: not a direction"));
+        }
+        for (key, x) in [
+            ("amplitude", self.amplitude),
+            ("omega", self.omega),
+            ("centre", self.centre),
+            ("phase", self.phase),
+        ] {
+            if !x.is_finite() {
+                return Err(format!("field.{key} = {x}: not a number"));
+            }
+        }
+        if !(self.duration.is_finite() && self.duration > 0.0) {
+            return Err(format!(
+                "field.duration = {}: not a positive number",
+                self.duration
+            ));
+        }
+        if mode == Coupling::Crude {
+            return Err(
+                "field: refused in mode \"crude\", which has no element for it; \
+                 dynamics.mode takes \"vector\" or \"overlap\""
+                    .into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 /// What `aims analyze` prints (`crate::analysis`): coordinates by atom
@@ -499,6 +584,17 @@ impl Config {
             return Err(format!("dynamics.time = {}: negative", d.time));
         }
         positive("dynamics.spawn_threshold", d.spawn_threshold)?;
+        if let Some(x) = d.potential_threshold {
+            positive("dynamics.potential_threshold", x)?;
+            if self.field.is_none() {
+                return Err(format!(
+                    "dynamics.potential_threshold = {x}: refused without [field]"
+                ));
+            }
+        }
+        if let Some(f) = &self.field {
+            f.check(d.mode)?;
+        }
         if !(d.screen.is_finite() && d.screen >= 0.0) {
             return Err(format!("dynamics.screen = {}: negative", d.screen));
         }
@@ -570,7 +666,7 @@ impl Config {
     /// The run's settings: the file's mode and elements,
     /// `Spawning::new` along the file's direction at its threshold and cap,
     /// its refusal rule and where it looks, its root flips and pruning, the file's refinement and selection (sample `sampling.index`'s,
-    /// [`Config::selection`]), and its propagator.
+    /// [`Config::selection`]), its propagator and its pulse.
     ///
     /// # Panics
     ///
@@ -582,6 +678,8 @@ impl Config {
             mode: d.mode,
             spawning: Spawning {
                 threshold: d.spawn_threshold,
+                potential_threshold: (self.field)
+                    .map(|_| d.potential_threshold.unwrap_or(FIELD_THRESHOLD)),
                 cap: d.cap,
                 span: spawning::refuse_by(d.refuse_by.as_deref(), d.mode)
                     .expect("a rule Config::parse took"),
@@ -598,7 +696,7 @@ impl Config {
             propagator: self.propagator(),
             prune: d.prune.map(Prune::from),
             flip: d.flip,
-            field: None,
+            field: self.field.map(|f| (f.pulse(), f.polarisation)),
         }
     }
 

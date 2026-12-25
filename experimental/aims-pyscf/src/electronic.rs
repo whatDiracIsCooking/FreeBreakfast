@@ -3,7 +3,7 @@
 //!
 //! A [`Want`] maps onto one call: the energies always, the asked states'
 //! gradients, the asked pairs' couplings and, if asked, the state overlap
-//! with the carried point; nothing unasked is computed. The carried state
+//! with the carried point, and the dipoles; nothing unasked is computed. The carried state
 //! is [`Converged`], the point's geometry, orbitals and CI vectors as owned
 //! arrays, which is also the next call's start. States come back with the
 //! signs PySCF gives them: `fb_aims`' `Tbf` aligns them by the overlap.
@@ -155,19 +155,27 @@ impl Electronic for SaCasscf {
             gradients[state] = Some(gradient);
         }
         let overlap = made.overlap.map(|o| rows(&o.states));
+        // In the signs of this point's own CI vectors, as the couplings and the
+        // overlap are: `fb_aims` aligns all three by that overlap, once.
+        let dipoles = if want.dipoles {
+            let stack = self.pyscf.dipoles(problem, &made.converged)?;
+            Some(stack.iter().map(rows).collect())
+        } else {
+            None
+        };
         let point = Point {
             energies: made.energies,
             gradients,
             couplings: made.couplings,
             overlap,
             potential: None,
-            dipoles: None,
+            dipoles,
         };
         Ok((point, made.converged))
     }
 }
 
-fn rows(m: &Matrix) -> Vec<Vec<f64>> {
+pub(crate) fn rows(m: &Matrix) -> Vec<Vec<f64>> {
     m.data.chunks_exact(m.cols).map(<[f64]>::to_vec).collect()
 }
 
