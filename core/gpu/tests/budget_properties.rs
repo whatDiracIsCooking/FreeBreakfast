@@ -8,7 +8,7 @@
 //! packer's postconditions under finish,
 //! and the tenant records' invariant are the checks, and the calls'
 //! always-on contracts and panics hold the rest. So the file is compiled
-//! in a debug build alone, where the debug contracts are on. Neither
+//! in a debug build alone, where the debug contracts are on. No
 //! property needs a device: the ledger is dry, and the buffers are on the
 //! plain heap ([`Backing::Host`]).
 //!
@@ -21,7 +21,9 @@
 
 use std::mem::ManuallyDrop;
 
-use fb_core_gpu::budget::{Backing, Cap, Caps, Kind, Layout, Ledger, Rank, Resident, widest};
+use fb_core_gpu::budget::{
+    Backing, Cap, Caps, Kind, Layout, Ledger, Rank, Resident, rows_under, widest, widest_in,
+};
 use fb_core_gpu::device::HANDLE_WORKSPACE_BYTES;
 use proptest::prelude::*;
 
@@ -364,6 +366,47 @@ fn the_widest_is_the_linear_scans() {
             };
             let scan = widths.iter().copied().filter(|&w| fits(w)).max();
             prop_assert_eq!(widest(&widths, room, bytes), scan);
+            Ok(())
+        },
+    );
+}
+
+/// `widest_in`'s search against a linear scan for a monotone predicate,
+/// true up to a random widest and false past it, over a random range:
+/// the largest of the range that fits, none when its least does not; and
+/// none for a predicate false everywhere.
+#[test]
+fn the_widest_in_a_range_is_the_linear_scans() {
+    check(
+        "the_widest_in_a_range_is_the_linear_scans",
+        (0..2000usize, 0..2000usize, 0..2000usize),
+        |(lo, hi, widest)| {
+            let fits = |w: usize| w <= widest;
+            let scan = (lo..=hi).filter(|&w| fits(w)).max();
+            prop_assert_eq!(widest_in(lo, hi, fits), scan);
+            prop_assert_eq!(widest_in(lo, hi, |_| false), None);
+            Ok(())
+        },
+    );
+}
+
+/// `rows_under` is in `[1, rows]` (one when `rows` is 0), and its rows'
+/// bytes are within the cap whenever one row is.
+#[test]
+fn rows_under_the_cap_are_within_it() {
+    check(
+        "rows_under_the_cap_are_within_it",
+        (0..1usize << 40, 0..1usize << 24, 0..1usize << 20),
+        |(cap_bytes, bytes_per_row, rows)| {
+            let got = rows_under(cap_bytes, bytes_per_row, rows);
+            prop_assert!((1..=rows.max(1)).contains(&got), "{got} of {rows}");
+            if bytes_per_row <= cap_bytes {
+                prop_assert!(got * bytes_per_row <= cap_bytes, "{got} × {bytes_per_row}");
+            }
+            if got < rows {
+                // As many as the cap holds: one more is past it.
+                prop_assert!((got + 1) * bytes_per_row > cap_bytes || bytes_per_row > cap_bytes);
+            }
             Ok(())
         },
     );

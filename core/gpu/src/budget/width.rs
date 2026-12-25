@@ -1,5 +1,6 @@
 //! A step's adaptive width: the widest of its admissible widths whose
-//! bytes fit its room in both kinds (`docs/memory.md`, "Adaptive widths").
+//! bytes fit its room in both kinds (`docs/memory.md`, "Adaptive widths"),
+//! the same search over a range of widths, and a chunk's rows under a cap.
 
 use contracts::debug_requires;
 
@@ -48,4 +49,59 @@ pub fn widest(
     };
     let count = widths.partition_point(fits);
     count.checked_sub(1).map(|last| widths[last])
+}
+
+/// The widest of `lo..=hi` that `fits`; `None` when `lo` does not, or the
+/// range is empty, which the caller refuses in its own words.
+///
+/// The search is [`widest`]'s over a range of widths rather than a list,
+/// for a fit that is a predicate and not a layout's two kinds (a share of
+/// a buffer already made, say). `fits` is monotone, true up to the widest
+/// and false past it, and is called at about `log₂ (hi - lo)` widths.
+///
+/// ```
+/// use fb_core_gpu::budget::widest_in;
+///
+/// // A batch of `w` rows of 3 KiB within 20 KiB.
+/// let fits = |w: usize| (3 * w) << 10 <= 20 << 10;
+/// assert_eq!(widest_in(1, 100, fits), Some(6));
+/// // The range stops below the fit.
+/// assert_eq!(widest_in(1, 4, fits), Some(4));
+/// // Not even the least fits.
+/// assert_eq!(widest_in(7, 100, fits), None);
+/// ```
+pub fn widest_in(lo: usize, hi: usize, mut fits: impl FnMut(usize) -> bool) -> Option<usize> {
+    if lo > hi || !fits(lo) {
+        return None;
+    }
+    let (mut lo, mut hi) = (lo, hi);
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        if fits(mid) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    Some(lo)
+}
+
+/// How many of `rows` rows of `bytes_per_row` each a chunk of
+/// `cap_bytes` takes: as many as it holds, at least one, so a row past the
+/// cap still makes progress, and at most `rows` (one when `rows` is 0); a
+/// row of no bytes takes them all.
+///
+/// ```
+/// use fb_core_gpu::budget::rows_under;
+///
+/// assert_eq!(rows_under(1 << 20, 3 << 10, 1000), 341);
+/// assert_eq!(rows_under(1 << 20, 3 << 10, 100), 100);
+/// // One row is past the cap: it goes alone.
+/// assert_eq!(rows_under(1 << 10, 3 << 10, 100), 1);
+/// ```
+pub fn rows_under(cap_bytes: usize, bytes_per_row: usize, rows: usize) -> usize {
+    cap_bytes
+        .checked_div(bytes_per_row)
+        .unwrap_or(usize::MAX)
+        .clamp(1, rows.max(1))
 }
