@@ -58,7 +58,7 @@ use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut, wwr_blas_operation};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::nevpt2::hessian_tangents::{tangents, tangents_scratch};
@@ -69,8 +69,8 @@ use crate::common;
 
 use common::water::{self, Cas, EriS, Run, Shared};
 use common::{fd, singlet};
+use fb_core_gpu::device::OP_N;
 
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const TEST: &str = "nevpt2_hessian_tangents_device";
 /// The step, the inputs' seed and the guard weights' seeds.
 const TAKEN: fd::Taken = fd::Taken {

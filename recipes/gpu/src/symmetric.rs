@@ -15,24 +15,13 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, wwr_blas_operation,
-    wwr_blas_side_mode,
-};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
 
 use crate::inverse_sqrt;
+use fb_core_gpu::device::{OP_N, OP_T, RIGHT};
 
 /// The GPU the functions run on.
 const GPU0: usize = 0;
-
-/// BLAS's untransposed operand.
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-
-/// BLAS's transposed operand.
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
-
-/// The diagonal scales columns.
-const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
 
 /// What [`Eigensolver::inverse_root`] does with an eigenvalue at or below
 /// the floor it carries.

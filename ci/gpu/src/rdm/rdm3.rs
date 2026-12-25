@@ -148,6 +148,7 @@ use fb_recipes::transpose;
 use crate::launch::rdm as launch;
 use crate::launch::rdm::{ONE_HOP_MAX_ORBITALS, wedge_rows};
 use crate::strings::DeviceStringSet;
+use fb_core::primitives::triangle_len;
 
 /// A CI vector's parity under the swap of its α and β strings,
 /// `c(I_β, I_α) = ±c(I_α, I_β)`, as the caller of [`rdm3`] and
@@ -186,7 +187,7 @@ pub(super) fn folds(
 pub(super) fn walked(n_det: usize, folded: bool) -> usize {
     if folded {
         let m = n_det.isqrt();
-        m * (m + 1) / 2
+        triangle_len(m)
     } else {
         n_det
     }
@@ -265,7 +266,7 @@ fn folded_dm1(
     // n² is at most 2⁸ and m within the gathers' i32.
     let (nn32, m32) = (nn as i32, m as i32);
     for a in 0..m {
-        let row = a * (a + 1) / 2 * nn;
+        let row = triangle_len(a) * nn;
         let rows = part(phi, row, (a + 1) * nn);
         let own = part(ket, a * m, a + 1);
         let beta = if a == 0 { 0.0 } else { 1.0 };
@@ -1953,22 +1954,10 @@ mod tests {
     use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout as Scratch, Ledger};
     use fb_core_gpu::device::Stream;
 
+    use fb_core::testing::Seeded;
+
     use super::*;
     use crate::strings::StringSet;
-
-    /// Uniform in [-1, 1): splitmix64.
-    fn uniform(state: &mut u64) -> f64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^= z >> 31;
-        (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-    }
-
-    fn random(len: usize, state: &mut u64) -> Vec<f64> {
-        (0..len).map(|_| uniform(state)).collect()
-    }
 
     fn dot(a: &[f64], b: &[f64]) -> f64 {
         a.iter().zip(b).map(|(x, y)| x * y).sum()
@@ -2046,7 +2035,9 @@ mod tests {
             let (nn, n_det) = (n * n, alpha.count() * beta.count());
             let rows = walked(n_det, folded);
             let (begin, width) = (3, rows - 5);
-            let mut state = 4667 + (n * 100 + na * 10 + nb) as u64 + parity.unsigned_abs() as u64;
+            let mut state = Seeded::splitmix64(
+                4667 + (n * 100 + na * 10 + nb) as u64 + parity.unsigned_abs() as u64,
+            );
             let what = |name: &str| format!("({n}, {na}, {nb}) parity {parity}: {name}");
 
             // The pair indices, as rdm3 builds them.
@@ -2056,8 +2047,8 @@ mod tests {
             launch::pair_index(&gpu, n, dev_b, &mut ib).unwrap();
 
             // Φ: c → Φ.
-            let c = random(n_det, &mut state);
-            let y = random(rows * nn, &mut state);
+            let c = state.uniform(n_det);
+            let y = state.uniform(rows * nn);
             let (cd, yd) = (device(&budget, stream, &c), device(&budget, stream, &y));
             let mut phi = budget.device::<f64>(0, rows * nn);
             launch::gather_phi(&gpu, folded, n, sets, None, &cd, &mut phi).unwrap();
@@ -2074,11 +2065,11 @@ mod tests {
             ));
 
             // B with W and without: (c, Φ̃) → B over the tile.
-            let tilde = random(rows * nn, &mut state);
+            let tilde = state.uniform(rows * nn);
             let td = device(&budget, stream, &tilde);
             for with_w in [true, false] {
                 let len = width * nn * if with_w { 3 } else { 1 };
-                let y = random(len, &mut state);
+                let y = state.uniform(len);
                 let yd = device(&budget, stream, &y);
                 let mut b = budget.device::<f64>(0, len);
                 launch::gather_b(
@@ -2117,7 +2108,7 @@ mod tests {
             }
 
             // L2 over every pair and over the wedge: Φ → L2 over the tile.
-            let phi_x = random(rows * nn, &mut state);
+            let phi_x = state.uniform(rows * nn);
             let pd = device(&budget, stream, &phi_x);
             let beta_index = if one {
                 part(&ia, 0, nn * beta.count())
@@ -2126,7 +2117,7 @@ mod tests {
             };
             for wedge in [false, true] {
                 let len = width * launch::l2_rows(n, wedge);
-                let y = random(len, &mut state);
+                let y = state.uniform(len);
                 let yd = device(&budget, stream, &y);
                 let mut l2 = budget.device::<f64>(0, len);
                 launch::gather_l2(
@@ -2211,14 +2202,16 @@ mod tests {
             let n_det = alpha.count() * beta.count();
             let columns = walked(n_det, folded);
             let (begin, width) = (3, columns - 5);
-            let mut state = 4668 + (n * 100 + na * 10 + nb) as u64 + parity.unsigned_abs() as u64;
+            let mut state = Seeded::splitmix64(
+                4668 + (n * 100 + na * 10 + nb) as u64 + parity.unsigned_abs() as u64,
+            );
             let what = |name: &str| format!("({n}, {na}, {nb}) parity {parity}: {name}");
 
             // The rebuild: (Out's tensor, y) → x, each of one and three tensors.
             for (tensors, block) in [(1, 0), (3, 0), (3, 2)] {
-                let out = random(tensors * nn * rows, &mut state);
-                let y = random(n4, &mut state);
-                let x_bar = random(n6, &mut state);
+                let out = state.uniform(tensors * nn * rows);
+                let y = state.uniform(n4);
+                let x_bar = state.uniform(n6);
                 let (od, yd, xd) = (
                     device(&budget, stream, &out),
                     device(&budget, stream, &y),
@@ -2241,9 +2234,9 @@ mod tests {
 
             // The traced dm2: (Out's dm3, dm1) → dm2.
             let electrons = na + nb;
-            let out = random(3 * nn * rows, &mut state);
-            let dm1 = random(nn, &mut state);
-            let dm2_bar = random(n4, &mut state);
+            let out = state.uniform(3 * nn * rows);
+            let dm1 = state.uniform(nn);
+            let dm2_bar = state.uniform(n4);
             let (od, d1d, d2d) = (
                 device(&budget, stream, &out),
                 device(&budget, stream, &dm1),
@@ -2269,7 +2262,7 @@ mod tests {
 
             // dm1 = ⟨bra|E_pq|ket⟩, Φ of the bra against the ket: its bar on
             // the bra, and transposed on the ket.
-            let (bra, ket) = (random(n_det, &mut state), random(n_det, &mut state));
+            let (bra, ket) = (state.uniform(n_det), state.uniform(n_det));
             let (bd, kd) = (device(&budget, stream, &bra), device(&budget, stream, &ket));
             let mut phi = budget.device::<f64>(0, n_det * nn);
             launch::gather_phi(&gpu, false, n, sets, None, &bd, &mut phi).unwrap();
@@ -2277,7 +2270,7 @@ mod tests {
             let (nn32, d32) = (nn as i32, n_det as i32);
             gpu.gemv(OP_N, nn32, d32, 1.0, &phi, nn32, &kd, 0.0, &mut dm1)
                 .unwrap();
-            let x = random(nn, &mut state);
+            let x = state.uniform(nn);
             let xd = device(&budget, stream, &x);
             let fx = dot(&read(&budget, stream, &dm1), &x);
             for (transpose, v, onto, name) in [
@@ -2293,10 +2286,7 @@ mod tests {
             }
 
             // The two-hop gather over the wedge: (bra, ket) → (R, L2).
-            let (r_bar, l2_bar) = (
-                random(width * nn, &mut state),
-                random(width * rows, &mut state),
-            );
+            let (r_bar, l2_bar) = (state.uniform(width * nn), state.uniform(width * rows));
             let (rbd, lbd) = (
                 device(&budget, stream, &r_bar),
                 device(&budget, stream, &l2_bar),

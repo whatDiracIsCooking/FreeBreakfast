@@ -21,6 +21,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind, log_widths};
+use fb_core::primitives::triangle_len;
 
 /// The `mp2` step: all-GPU, reading B_ia and the SCF's orbital energies,
 /// and `mp2_density`'s energy where it is planned.
@@ -240,7 +241,7 @@ impl Step<MainBus> for Mp2Step {
             format_args!(
                 "pair blocks of {w} of the {o} active occupied, {blocks} blocks and {} block \
                  pairs, B_ia {}, within {} B ([mp2] mem_per_gpu{})",
-                blocks * (blocks + 1) / 2,
+                triangle_len(blocks),
                 if phase.resident() {
                     "resident"
                 } else {

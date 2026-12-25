@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::triangle_len;
 use fb_core::testing::bits;
 use fb_io::npy::{
     NpyArray, element_count, npy_header, npy_to_bytes, parse_npy, read_npy, read_npy_c_into,
@@ -708,7 +709,7 @@ fn the_lower_triangle_reads_packed_from_either_order() {
     write_npy_c(&c_path, &[n, n], &c).unwrap();
     write_npy(&f_path, &[n, n], &f).unwrap();
     for path in [&c_path, &f_path] {
-        let mut out = vec![f64::NAN; n * (n + 1) / 2];
+        let mut out = vec![f64::NAN; triangle_len(n)];
         read_npy_lower_into(path, n, &mut out).unwrap();
         assert_eq!(bits(&out), bits(&want), "{}", path.display());
     }
@@ -721,7 +722,7 @@ fn the_lower_triangle_reads_packed_from_either_order() {
     let bytes = std::fs::read(&f_path).unwrap();
     let cut = dir.join("cut.npy");
     std::fs::write(&cut, &bytes[..bytes.len() - 8]).unwrap();
-    let error = read_npy_lower_into(&cut, n, &mut vec![0.0; n * (n + 1) / 2]).unwrap_err();
+    let error = read_npy_lower_into(&cut, n, &mut vec![0.0; triangle_len(n)]).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Io);
     assert!(error.message.contains("cut.npy"), "{}", error.message);
 }

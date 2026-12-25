@@ -65,6 +65,7 @@ use crate::nevpt2::pc;
 use crate::nevpt2::qd::{heff as heff_eigen, pc_effective_hamiltonian};
 use crate::nevpt2::sc::{Batch, Class, EnergyInputs};
 use crate::{OP_N, OP_T};
+use fb_core::primitives::triangle_len;
 
 /// The doubles [`model_dm1`] takes on the device and on the host: one
 /// `n_act²` transition dm1 for each pair I ≤ J of `roots`.
@@ -74,7 +75,7 @@ use crate::{OP_N, OP_T};
 /// ```
 #[must_use]
 pub fn model_dm1_len(roots: usize, n_act: usize) -> usize {
-    roots * (roots + 1) / 2 * n_act * n_act
+    triangle_len(roots) * n_act * n_act
 }
 
 /// Every γ^IJ of the `roots` vectors of `vectors`, each `rows` long in

@@ -10,7 +10,8 @@
 
 use crate::common;
 
-use common::{device, gpu0, host, ledger, uniform};
+use common::{device, gpu0, host, ledger};
+use fb_core::testing::Seeded;
 use fb_recipes::{axpby, axpy, column_dots, dot};
 
 /// One block of the launches: four warps of the widest warp, 64 lanes.
@@ -24,9 +25,9 @@ const U: f64 = f64::EPSILON / 2.0;
 
 /// `n` seeded values spread over eight decades, so a product and a sum
 /// round.
-fn spread(n: usize, state: &mut u64) -> Vec<f64> {
+fn spread(n: usize, state: &mut Seeded) -> Vec<f64> {
     (0..n)
-        .map(|_| uniform(state) * 10f64.powf(4.0 * uniform(state)))
+        .map(|_| state.next_f64() * 10f64.powf(4.0 * state.next_f64()))
         .collect()
 }
 
@@ -69,7 +70,7 @@ fn axpby_f64_is_the_hosts_rounding_for_every_element() {
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    let mut state = 23;
+    let mut state = Seeded::splitmix64(23);
     let len = 512 * BLOCK + 3;
     let x = spread(len, &mut state);
     let y = spread(len, &mut state);
@@ -140,7 +141,7 @@ fn dot_is_the_hosts_sum_within_its_bound() {
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    let mut state = 29;
+    let mut state = Seeded::splitmix64(29);
     let n = 1024 * BLOCK + 5;
     let x = spread(n, &mut state);
     let y = spread(n, &mut state);
@@ -173,7 +174,7 @@ fn column_dots_are_the_hosts_sums_within_their_bound() {
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    let mut state = 31;
+    let mut state = Seeded::splitmix64(31);
     for (n, m) in [(4 * BLOCK + 7, 5), (3, MAX_BLOCKS + 9)] {
         let x = spread(n * m, &mut state);
         let y = spread(n * m, &mut state);

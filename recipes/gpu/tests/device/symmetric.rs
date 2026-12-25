@@ -18,7 +18,8 @@
 
 use crate::common;
 
-use common::{device, gpu0, ledger, uniform};
+use common::{device, gpu0, ledger};
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{DeviceBuf, Kind, Layout};
 use fb_core_gpu::device::{DeviceSlice, GpuResources};
 use fb_recipes::symmetric::{Cut, Eigensolver, Symmetric};
@@ -51,12 +52,12 @@ fn mul(a: &[f64], transposed: bool, b: &[f64], (m, k, n): (usize, usize, usize))
 /// A seeded `n × n` orthogonal matrix: `n` Householder reflections of
 /// uniform vectors, applied to the identity.
 fn orthogonal(n: usize, seed: u64) -> Vec<f64> {
-    let mut state = seed;
+    let mut state = Seeded::splitmix64(seed);
     let mut q: Vec<f64> = (0..n * n)
         .map(|ix| f64::from(u8::from(ix % (n + 1) == 0)))
         .collect();
     for _ in 0..n {
-        let v: Vec<f64> = (0..n).map(|_| uniform(&mut state)).collect();
+        let v: Vec<f64> = (0..n).map(|_| state.next_f64()).collect();
         let vv: f64 = v.iter().map(|x| x * x).sum();
         for j in 0..n {
             let dot: f64 = (0..n).map(|i| v[i] * q[i + n * j]).sum();
@@ -85,11 +86,11 @@ fn transpose(a: &[f64], n: usize) -> Vec<f64> {
 
 /// A seeded symmetric `n × n` matrix with entries in [-1, 1).
 fn symmetric(n: usize, seed: u64) -> Vec<f64> {
-    let mut state = seed;
+    let mut state = Seeded::splitmix64(seed);
     let mut a = vec![0.0; n * n];
     for j in 0..n {
         for i in 0..=j {
-            let x = uniform(&mut state);
+            let x = state.next_f64();
             (a[i + n * j], a[j + n * i]) = (x, x);
         }
     }
@@ -308,8 +309,8 @@ fn the_generalized_problem_matches_the_host_jacobi() {
 fn lowdin_orthonormalizes_columns_against_a_metric() {
     const R: usize = 8;
     let (s, _) = spectral(&orthogonal(N, 6863), &spectrum(N, 0, 100.0), 1.0);
-    let mut state = 6864;
-    let b: Vec<f64> = (0..N * R).map(|_| uniform(&mut state)).collect();
+    let mut state = Seeded::splitmix64(6864);
+    let b: Vec<f64> = (0..N * R).map(|_| state.next_f64()).collect();
     let m = jacobi(mul(&b, true, &mul(&s, false, &b, (N, N, R)), (R, N, R)), R);
     let kappa = m[R - 1] / m[0];
     let ((), read) = run(

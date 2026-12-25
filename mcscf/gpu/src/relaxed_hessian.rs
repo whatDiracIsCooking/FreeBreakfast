@@ -154,6 +154,7 @@ use crate::orbital_pairs::Pairs;
 use crate::third_derivative::Rotations;
 use crate::zvector::rotating_pairs;
 use crate::{OP_N, OP_T};
+use fb_core::primitives::lower_index;
 
 /// The GPU the response runs on: the privileged one.
 const GPU0: usize = 0;
@@ -2177,7 +2178,7 @@ fn precondition(
         let m = s.strings;
         for ia in 0..m {
             for ib in 0..=ia {
-                d[ia * (ia + 1) / 2 + ib] = d[ia * m + ib];
+                d[lower_index(ia, ib)] = d[ia * m + ib];
             }
         }
     }

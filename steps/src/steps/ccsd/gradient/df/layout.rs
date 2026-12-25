@@ -3,6 +3,8 @@
 //! n q)`, the aux index fastest, as `EriManager::gradient_stores` reads
 //! them.
 
+use fb_core::primitives::{lower_index, triangle_len};
+
 /// S⁰ into `store` from Γ3_rel in aux rows (`Γ3_Q,pq` at `q + n (p + n
 /// Q)`), into the store's layout, `(Q, p, q)` at `Q + n_aux (p + n q)`,
 /// times −½.
@@ -25,11 +27,7 @@ pub(super) fn partner_of(
     partner: &mut [f64],
 ) {
     let n = n_occ + n_vir;
-    let (n_oo, n_vo, n_vv) = (
-        n_occ * (n_occ + 1) / 2,
-        n_vir * n_occ,
-        n_vir * (n_vir + 1) / 2,
-    );
+    let (n_oo, n_vo, n_vv) = (triangle_len(n_occ), n_vir * n_occ, triangle_len(n_vir));
     let mut put = |aux: usize, p: usize, r: usize, x: f64| {
         partner[aux + q * (p + n * r)] = x;
         partner[aux + q * (r + n * p)] = x;
@@ -38,7 +36,7 @@ pub(super) fn partner_of(
         let row = &oo[n_oo * aux..n_oo * (aux + 1)];
         for i in 0..n_occ {
             for j in 0..=i {
-                put(aux, i, j, row[i * (i + 1) / 2 + j]);
+                put(aux, i, j, row[lower_index(i, j)]);
             }
         }
         let row = &vo[n_vo * aux..n_vo * (aux + 1)];
@@ -50,7 +48,7 @@ pub(super) fn partner_of(
         let row = &vv[n_vv * aux..n_vv * (aux + 1)];
         for a in 0..n_vir {
             for b in 0..=a {
-                put(aux, n_occ + a, n_occ + b, row[a * (a + 1) / 2 + b]);
+                put(aux, n_occ + a, n_occ + b, row[lower_index(a, b)]);
             }
         }
     }
@@ -82,7 +80,7 @@ mod tests {
                 }
             }
         }
-        let (n_oo, n_vv) = (no * (no + 1) / 2, v * (v + 1) / 2);
+        let (n_oo, n_vv) = (triangle_len(no), triangle_len(v));
         let (mut oo, mut vo, mut vv) = (
             vec![0.0; q * n_oo],
             vec![0.0; q * v * no],
@@ -92,7 +90,7 @@ mod tests {
             let at = |p: usize, r: usize| b[aux * n * n + p * n + r];
             for i in 0..no {
                 for j in 0..=i {
-                    oo[aux * n_oo + i * (i + 1) / 2 + j] = at(i, j);
+                    oo[aux * n_oo + lower_index(i, j)] = at(i, j);
                 }
                 for a in 0..v {
                     vo[aux * v * no + a + v * i] = at(no + a, i);
@@ -100,7 +98,7 @@ mod tests {
             }
             for a in 0..v {
                 for c in 0..=a {
-                    vv[aux * n_vv + a * (a + 1) / 2 + c] = at(no + a, no + c);
+                    vv[aux * n_vv + lower_index(a, c)] = at(no + a, no + c);
                 }
             }
         }

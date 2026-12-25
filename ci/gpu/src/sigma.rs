@@ -121,6 +121,7 @@ use fb_core_gpu::device::{
 use crate::launch::sigma as launch;
 pub use crate::launch::sigma::{pack, unpack};
 use crate::strings::{DeviceStringSet, MAX_CLASSES, Space, StringSet};
+use fb_core::primitives::lower_index;
 
 /// The bytes of D one chunk of determinants may take: big enough that the
 /// gemm over a chunk is a wide one, small enough that G dominates the
@@ -352,7 +353,7 @@ fn rows(shape: [(usize, usize); 2], space: Option<[usize; 2]>, layout: Layout) -
     let [(m, _), (m_b, _)] = shape;
     space.unwrap_or(match layout {
         Layout::Full => [m * m_b; 2],
-        Layout::Symmetric => [m * (m + 1) / 2; 2],
+        Layout::Symmetric => [triangle_len(m); 2],
     })
 }
 
@@ -482,7 +483,7 @@ impl Sigma<'_> {
         let n = self.n;
         let p = triangle_len(n);
         let at = |t: usize, u: usize, v: usize, w: usize| eri[((t * n + u) * n + v) * n + w];
-        let pair = |t: usize, u: usize| t * (t + 1) / 2 + u;
+        let pair = |t: usize, u: usize| lower_index(t, u);
         let (contraction, terms) = staging[..self.staging_len()].split_at_mut(p * (p + 1));
         for v in 0..n {
             for w in 0..=v {

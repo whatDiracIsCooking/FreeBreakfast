@@ -118,7 +118,8 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
+use fb_core_gpu::device::OP_N;
+use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Bus, Held, Placement, Plan, Slot, Step, StepStreams, View, fan_out};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriManager, JkSum};
 use fb_integrals_host::df_gradient::{
@@ -140,7 +141,6 @@ const DENSITY_BAR: f64 = 1e-8;
 const RESIDUAL_BAR: f64 = 1e-9;
 /// The bar on `tr P_ij + tr P_ab`.
 const TRACE_BAR: f64 = 1e-10;
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 
 /// This file's own inputs beside the system: the committed z and the
 /// density phase's grant.

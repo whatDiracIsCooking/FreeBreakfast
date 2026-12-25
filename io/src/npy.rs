@@ -47,6 +47,7 @@ use fb_core::primitives::permuted;
 
 #[cfg(doc)]
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::lower_index;
 
 /// The 6-byte magic that opens every `.npy` file: `kMagic`.
 const MAGIC: &[u8; 6] = b"\x93NUMPY";
@@ -341,7 +342,7 @@ pub fn read_npy_lower_into(path: &Path, n: usize, out: &mut [f64]) -> Status {
         file.read_exact(bytes).map_err(|_| short(path, count))?;
         for &element in bytes.as_chunks::<ELEMENT_BYTES>().0 {
             if col <= row {
-                out[row * (row + 1) / 2 + col] = f64::from_le_bytes(element);
+                out[lower_index(row, col)] = f64::from_le_bytes(element);
             }
             let (fast, slow) = if file_fortran {
                 (&mut row, &mut col)

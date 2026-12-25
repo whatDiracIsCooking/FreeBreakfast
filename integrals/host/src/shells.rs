@@ -411,7 +411,7 @@ pub(crate) fn count_pairs(
                 .count()
         })
         .sum();
-    (count, data.len() * (data.len() + 1) / 2)
+    (count, fb_core::primitives::triangle_len(data.len()))
 }
 
 /// Every pair of momenta `(la, lb)` through i.

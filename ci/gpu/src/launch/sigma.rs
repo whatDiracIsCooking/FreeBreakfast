@@ -36,7 +36,7 @@ pub(crate) const MAX_ORBITALS: usize = 64;
 pub(crate) fn rows(symmetric: bool, alpha: &DeviceStringSet, beta: &DeviceStringSet) -> usize {
     let m = alpha.strings().len();
     if symmetric {
-        m * (m + 1) / 2
+        triangle_len(m)
     } else {
         m * beta.strings().len()
     }
@@ -443,7 +443,7 @@ pub(crate) fn unpack_rdm1(
 /// sync.
 #[requires(le!(1, n_strings), "a string")]
 #[requires(fits_i32!(n_strings) && fits_i32!(k), "the counts fit a 32-bit index")]
-#[requires(le!(k * (n_strings * (n_strings + 1) / 2), x.len()), "x holds the k packed vectors")]
+#[requires(le!(k * triangle_len(n_strings), x.len()), "x holds the k packed vectors")]
 #[requires(le!(k * n_strings * n_strings, y.len()), "y holds the k full vectors")]
 #[track_caller]
 pub fn unpack(
@@ -484,7 +484,7 @@ pub fn unpack(
 #[requires(le!(1, n_strings), "a string")]
 #[requires(fits_i32!(n_strings) && fits_i32!(k), "the counts fit a 32-bit index")]
 #[requires(le!(k * n_strings * n_strings, x.len()), "x holds the k full vectors")]
-#[requires(le!(k * (n_strings * (n_strings + 1) / 2), y.len()), "y holds the k packed vectors")]
+#[requires(le!(k * triangle_len(n_strings), y.len()), "y holds the k packed vectors")]
 #[track_caller]
 pub fn pack(
     gpu: &GpuResources,

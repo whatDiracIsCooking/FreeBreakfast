@@ -2,6 +2,7 @@
 //! shells that builds no array.
 
 use fb_basis::BasisSet;
+use fb_core::primitives::triangle_len;
 
 /// One class of orbital shell pairs, counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,7 +84,7 @@ impl EriDims {
             n_ao: basis.nao_sphe() as usize,
             n_shell,
             n_prim: prims(basis),
-            n_shell_pair: n_shell * (n_shell + 1) / 2,
+            n_shell_pair: triangle_len(n_shell),
             n_col: classes.iter().map(|c| c.n_pair * c.sph()).sum(),
             classes,
             n_aux: aux.map_or(0, |a| a.nao_sphe() as usize),

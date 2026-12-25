@@ -44,7 +44,7 @@ use crate::common::cut;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::primitives::max_abs;
-use fb_core::testing::fast_tests;
+use fb_core::testing::{Seeded, fast_tests};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{DeviceSlice, Stream};
@@ -520,17 +520,7 @@ impl Geometry {
 /// `Γ`, `n_ao × n_ao × n_aux` uniform in [-1, 1) from [`SEED`]
 /// (splitmix64), with no symmetry in `(m, n)`.
 fn gamma(len: usize) -> Vec<f64> {
-    let mut state = SEED;
-    (0..len)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * ((z >> 11) as f64 / (1u64 << 53) as f64) - 1.0
-        })
-        .collect()
+    Seeded::splitmix64(SEED).uniform(len)
 }
 
 /// The blocks assembled over the three centres against the contracted

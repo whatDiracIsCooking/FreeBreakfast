@@ -59,6 +59,7 @@ use fb_mcscf::nevpt2::sc::Class;
 
 use crate::caspt2_fixture::{Case, Raw, ledger, state};
 use crate::nevpt2_reference::{json, npy};
+use fb_core::primitives::{lower_index, triangle_len};
 
 /// Each E2 and correlation part against OpenMolcas's, hartree.
 const BAR: f64 = 2e-4;
@@ -96,11 +97,11 @@ fn strings(a: usize, n: usize) -> usize {
 /// order, p ≥ q.
 fn unpacked(dir: &str, m: usize, q: usize) -> Vec<f64> {
     let packed = npy(dir, "b_packed");
-    assert_eq!(packed.len(), q * m * (m + 1) / 2, "{dir}: B over the pairs");
+    assert_eq!(packed.len(), q * triangle_len(m), "{dir}: B over the pairs");
     let mut b = vec![0.0; m * m * q];
     for p in 0..m {
         for r in 0..=p {
-            let from = &packed[q * (p * (p + 1) / 2 + r)..][..q];
+            let from = &packed[q * lower_index(p, r)..][..q];
             b[(p * m + r) * q..][..q].copy_from_slice(from);
             b[(r * m + p) * q..][..q].copy_from_slice(from);
         }

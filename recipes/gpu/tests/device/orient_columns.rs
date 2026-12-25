@@ -12,7 +12,8 @@ use crate::common;
 
 use std::collections::BTreeSet;
 
-use common::{device, gpu0, host, ledger, uniform};
+use common::{device, gpu0, host, ledger};
+use fb_core::testing::Seeded;
 use fb_recipes::orient_columns;
 
 /// The tie window `orient_columns` documents, relative to a column's
@@ -104,15 +105,15 @@ fn syevds_vectors_of_noisy_symmetry_zeros_take_one_sign_pattern() {
     // The three blocks, fixed: block k's diagonal near 4k to 4k + 3, its
     // off-diagonal at most 0.2, keeps every eigenvalue apart (the gap is
     // held below).
-    let mut state = 1144;
+    let mut state = Seeded::splitmix64(1144);
     let mut blocks = [[0.0; 16]; 3];
     for (k, block) in blocks.iter_mut().enumerate() {
         for j in 0..4 {
             for i in 0..=j {
                 let x = if i == j {
-                    (4 * k + i) as f64 + 0.25 * uniform(&mut state)
+                    (4 * k + i) as f64 + 0.25 * state.next_f64()
                 } else {
-                    0.2 * uniform(&mut state)
+                    0.2 * state.next_f64()
                 };
                 block[i + 4 * j] = x;
                 block[j + 4 * i] = x;
@@ -129,7 +130,7 @@ fn syevds_vectors_of_noisy_symmetry_zeros_take_one_sign_pattern() {
 
     let mut oriented = BTreeSet::new();
     let mut raw = BTreeSet::new();
-    let mut noise = 9001;
+    let mut noise = Seeded::splitmix64(9001);
     for _ in 0..DRAWS {
         let mut a = [0.0; N * N];
         for j in 0..N {
@@ -137,7 +138,7 @@ fn syevds_vectors_of_noisy_symmetry_zeros_take_one_sign_pattern() {
                 let x = if i % 3 == j % 3 {
                     blocks[i % 3][i / 3 + 4 * (j / 3)]
                 } else {
-                    NOISE * uniform(&mut noise).signum()
+                    NOISE * noise.next_f64().signum()
                 };
                 a[i + N * j] = x;
                 a[j + N * i] = x;

@@ -120,17 +120,14 @@ fn product(n: usize, a: &[f64], b: &[f64], out: &mut [f64]) {
     reason = "a unit test's own small arrays, outside any step's body"
 )]
 mod tests {
+    use fb_core::testing::Seeded;
+
     use super::{TERMS, part};
 
     /// A seeded `n × n` matrix, symmetric where `symmetric`.
     fn matrix(n: usize, seed: u64, symmetric: bool) -> Vec<f64> {
-        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
-        let mut next = || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            (state >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
-        };
+        let mut state = Seeded::xorshift64(seed);
+        let mut next = || 0.5 * state.next_f64();
         let mut m: Vec<f64> = (0..n * n).map(|_| next()).collect();
         if symmetric {
             for p in 0..n {

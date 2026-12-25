@@ -7,14 +7,13 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use crate::common;
-
 use std::sync::Arc;
 
-use common::uniform;
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, PinnedBuf};
-use fb_core_gpu::device::{Part, PartMut, part, part_mut, wwr_blas_operation};
+use fb_core_gpu::device::OP_N;
+use fb_core_gpu::device::{Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
@@ -24,8 +23,6 @@ use fb_recipes::LinearOperator;
 const N: usize = 16;
 /// The columns the product is over, their original indices.
 const COLUMNS: [usize; 3] = [0, 2, 5];
-/// BLAS's untransposed operand.
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 
 /// A and X on the host, column-major, `N × N` and `N × COLUMNS.len()`.
 struct Case {
@@ -212,9 +209,9 @@ impl Step<Run> for Probe {
 #[ignore = "tier 4: needs a GPU"]
 fn a_closure_and_a_type_give_the_same_product() {
     let k = COLUMNS.len();
-    let mut state = 2869;
-    let a: Vec<f64> = (0..N * N).map(|_| uniform(&mut state)).collect();
-    let x: Vec<f64> = (0..N * k).map(|_| uniform(&mut state)).collect();
+    let mut state = Seeded::splitmix64(2869);
+    let a: Vec<f64> = (0..N * N).map(|_| state.next_f64()).collect();
+    let x: Vec<f64> = (0..N * k).map(|_| state.next_f64()).collect();
     let (mut exact, mut scale) = (vec![0.0; N * k], vec![0.0; N * k]);
     for j in 0..k {
         for i in 0..N {

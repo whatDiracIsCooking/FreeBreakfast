@@ -302,8 +302,8 @@ pub fn perturbers(class: Class, counts: &Counts) -> usize {
     }
     match class {
         Class::Sijrs => 0,
-        Class::Sijr => nv * nc * (nc + 1) / 2,
-        Class::Srsi => nv * (nv + 1) / 2 * nc,
+        Class::Sijr => nv * triangle_len(nc),
+        Class::Srsi => triangle_len(nv) * nc,
         Class::Srs => nv * nv,
         Class::Sij => nc * nc,
         Class::Sr => nv,
@@ -355,6 +355,7 @@ pub(super) enum Src {
 
 use Intermediate as I;
 use Src::{Dm1, Dm2, Dm3, H1eV, Made, Slab};
+use fb_core::primitives::triangle_len;
 
 /// A table's term: the C++'s string, its scale and its operands in the
 /// string's order.
@@ -1452,19 +1453,16 @@ fn finish(
 
 #[cfg(test)]
 mod tests {
+    use fb_core::testing::Seeded;
+
     use super::{Class, Counts, finish, nearer, sijrs_nearest};
 
     /// A constructed spread of `len` values in `[lo, lo + width)`, the
     /// same every run.
     fn spread(len: usize, seed: u64, (lo, width): (f64, f64)) -> Vec<f64> {
-        let mut x = seed;
+        let mut x = Seeded::lcg64(seed);
         (0..len)
-            .map(|_| {
-                x = x
-                    .wrapping_mul(6364136223846793005)
-                    .wrapping_add(1442695040888963407);
-                lo + width * ((x >> 11) as f64 / (1u64 << 53) as f64)
-            })
+            .map(|_| lo + width * (0.5 * (x.next_f64() + 1.0)))
             .collect()
     }
 

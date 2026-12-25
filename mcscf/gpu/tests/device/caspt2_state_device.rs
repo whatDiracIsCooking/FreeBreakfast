@@ -31,6 +31,7 @@
               not a task"
 )]
 
+use fb_core::testing::Seeded;
 use fb_core_gpu::device::GpuResources;
 use fb_mcscf::caspt2::{Shift, Space};
 
@@ -57,13 +58,8 @@ const SAME: f64 = 1e-10;
 /// seeded block.
 fn core_and_virtual_turn(space: &Space, seed: u64) -> Vec<f64> {
     let (m, nc, a) = (space.n_mo(), space.n_core(), space.counts.act);
-    let mut state = seed;
-    let mut next = || {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
-    };
+    let mut state = Seeded::lcg64(seed);
+    let mut next = || 0.5 * state.next_f64();
     let mut w = vec![0.0; m * m];
     for k in nc..nc + a {
         w[k * m + k] = 1.0;

@@ -73,6 +73,7 @@ use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, UNEQUAL, turned};
 use common::nevpt2_cubic::{self, Manifest};
 use common::water::{self, Contraction};
 use fb_core::primitives::max_abs;
+use fb_core::primitives::triangle_len;
 use fb_core::stencil::FIRST_5;
 
 /// The set.
@@ -239,7 +240,7 @@ pub(crate) fn stacked(h: &[f64], b: &[f64], c: &[f64]) -> Vec<f64> {
 /// The stacked blocks' lengths at `n_mo²` h and `n_aux n_mo²` B.
 pub(crate) fn lens(h: usize, b: usize, c: usize) -> [usize; 3] {
     let m = h.isqrt();
-    [h, b / h * m * (m + 1) / 2, c]
+    [h, b / h * triangle_len(m), c]
 }
 
 /// The five-point central difference of the inputs along (d, x^d).

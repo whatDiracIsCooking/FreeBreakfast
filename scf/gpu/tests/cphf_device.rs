@@ -130,6 +130,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::dense::matmul;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::triangle_len;
 use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{
@@ -1004,7 +1005,7 @@ impl Step<Run> for Responder {
             EriManager::mo_store_lens(s.dims.n_aux, (o, n - o)).unwrap()
         };
         let triangle = if r.products == Products::Triangle {
-            vo * (vo + 1) / 2
+            triangle_len(vo)
         } else {
             0
         };
@@ -2076,7 +2077,7 @@ impl Step<Run> for InnerOuter {
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         lock_eri_and_every_gpu(budget);
         let len =
-            EriManager::kept_exchange_len(s.dims.n_aux, (o, n - o), o * (o + 1) / 2, budget.gpus())
+            EriManager::kept_exchange_len(s.dims.n_aux, (o, n - o), triangle_len(o), budget.gpus())
                 .expect("the case's blocks fit a usize");
         Ok(Outer {
             blocks: (0..budget.gpus())
@@ -2206,7 +2207,7 @@ fn inner_outer_against_the_store(m: &str, nocc: usize) {
     let kappa = (s.eps[n - 1] - s.eps[0]) / lambda_min;
     let norm = |c: &[f64]| c.iter().map(|e| e * e).sum::<f64>().sqrt();
     assert_eq!(outer.solves.len(), TAUS.len() + 1, "{m}: a solve a tau");
-    let pairs = o * (o + 1) / 2;
+    let pairs = triangle_len(o);
     for solve in &outer.solves {
         let (tau, u, counts, kept) = (solve.tau, &solve.u, solve.counts, solve.kept);
         let residuals = &solve.residuals;
@@ -2334,7 +2335,7 @@ impl Step<Run> for Screening {
         let v = n - o;
         let vo = v * o;
         lock_eri_and_every_gpu(budget);
-        let len = EriManager::kept_exchange_len(q, (o, v), o * (o + 1) / 2, budget.gpus())
+        let len = EriManager::kept_exchange_len(q, (o, v), triangle_len(o), budget.gpus())
             .expect("gly5's blocks fit a usize");
         let lens = EriManager::mo_store_lens(q, (o, v)).expect("gly5's store fits a usize");
         Ok(Screened {
@@ -2520,7 +2521,7 @@ impl Step<Run> for Screening {
             out.columns
                 .push((frob(&off) / mb, parts.iter().sum(), parts));
         }
-        (out.kept, out.pairs) = (kept.pairs.len(), o * (o + 1) / 2);
+        (out.kept, out.pairs) = (kept.pairs.len(), triangle_len(o));
         Ok(())
     }
     fn load(

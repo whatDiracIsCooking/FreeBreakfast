@@ -15,16 +15,15 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use std::sync::Arc;
 
-use common::uniform;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
 };
-use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, wwr_blas_operation};
+use fb_core_gpu::device::OP_N;
+use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
@@ -37,19 +36,18 @@ const PAIRS: usize = 3;
 const K: usize = 4;
 /// The residuals' bar.
 const TOLERANCE: f64 = 1e-10;
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 
 /// A, column-major, symmetric and diagonally dominant, its diagonal
 /// spread over `[1, N]`.
 fn operator() -> Vec<f64> {
-    let mut state = 3062;
+    let mut state = Seeded::splitmix64(3062);
     let mut a = vec![0.0; N * N];
     for c in 0..N {
         for r in 0..=c {
             let v = if r == c {
                 1.0 + c as f64
             } else {
-                0.1 * uniform(&mut state)
+                0.1 * state.next_f64()
             };
             a[r + N * c] = v;
             a[c + N * r] = v;

@@ -89,6 +89,7 @@ use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics, cartesian_powers};
 use fb_core::le;
 use fb_core::primitives::lower_index;
+use fb_core::primitives::triangle_len;
 
 /// A point charge: a nucleus, at `position` in bohr, of charge `charge`
 /// (its Z).
@@ -206,7 +207,7 @@ impl Scratch {
     fn new(l_max: usize) -> Scratch {
         let d = 2 * l_max + 1;
         let side = l_max + 1;
-        let ncart = side * (side + 1) / 2;
+        let ncart = triangle_len(side);
         let nsph = 2 * l_max + 1;
         let axis = || vec![0.0; side * side * d];
         Scratch {

@@ -9,6 +9,7 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::le;
 use fb_core::primitives::lower_index;
+use fb_core::primitives::triangle_len;
 
 /// The rows of the packed pairs where each shell's row block starts, in
 /// order, and `n_pp` last: shell `s`'s rows are the pairs `(m, n)` whose
@@ -47,7 +48,7 @@ pub(crate) fn largest_block(cuts: &[usize]) -> usize {
 #[debug_requires(!cuts.is_empty(), "the cuts end at n_pp")]
 pub(crate) fn runs_by_area(cuts: &[usize], n_gpus: usize) -> Vec<Range<usize>> {
     let n_pp = cuts[cuts.len() - 1];
-    let area = |r: usize| (r * (r + 1) / 2) as f64;
+    let area = |r: usize| triangle_len(r) as f64;
     let whole = area(n_pp);
     let mut ends: Vec<usize> = (1..n_gpus)
         .map(|g| {
@@ -229,7 +230,7 @@ mod tests {
         }
         // Two GPUs: each near half the triangle's 45,150 elements.
         let runs = runs_by_area(&cuts, 2);
-        let area = |r: usize| r * (r + 1) / 2;
+        let area = |r: usize| triangle_len(r);
         let first = area(runs[0].end);
         assert!(first.abs_diff(45_150 / 2) < 45_150 / 6, "{runs:?}");
         assert!(cut_batches(&cuts, 0..300, largest_block(&cuts) - 1).is_none());

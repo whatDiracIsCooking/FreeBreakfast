@@ -55,6 +55,7 @@ use fb_ci::solver::{Solver as CiSolver, Solving};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::unpack_lower;
+use fb_core::testing::Seeded;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
@@ -2018,13 +2019,10 @@ pub(crate) struct ERho {
 /// [`ERhoS`]' seeded ρ over `roots` roots, entries of alternating sign
 /// and magnitudes in [0.25, 1): no mixture.
 pub(crate) fn rho(roots: usize) -> Vec<f64> {
-    let mut state: u64 = 5219;
+    let mut state = Seeded::lcg64(5219);
     (0..roots)
         .map(|s| {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            let u = (state >> 11) as f64 / (1_u64 << 53) as f64;
+            let u = 0.5 * (state.next_f64() + 1.0);
             let sign = if s % 2 == 0 { 1.0 } else { -1.0 };
             sign * (0.25 + 0.75 * u)
         })

@@ -10,20 +10,19 @@
 
 use crate::common;
 
-use common::{device, gpu0, host, ledger, uniform};
+use common::{device, gpu0, host, ledger};
+use fb_core::testing::Seeded;
 use fb_core_gpu::device::wwr_blas_operation;
+use fb_core_gpu::device::{OP_N, OP_T};
 use fb_recipes::{congruence, congruence_strided};
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// `op(L)` `m × p`, A `p × q`, `op(R)` `q × n`: every extent distinct.
 const DIMS: (usize, usize, usize, usize) = (7, 11, 13, 5);
 const ALPHA: f64 = -1.25;
 const BETA: f64 = 0.75;
 
-fn seeded(state: &mut u64, len: usize) -> Vec<f64> {
-    (0..len).map(|_| uniform(state)).collect()
+fn seeded(state: &mut Seeded, len: usize) -> Vec<f64> {
+    (0..len).map(|_| state.next_f64()).collect()
 }
 
 /// Entry `(i, j)` of `op(x)`, `x` stored column-major at `ld`.
@@ -85,7 +84,7 @@ fn the_product_is_the_hosts_at_every_pair_of_ops() {
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    let mut state = 0x6857;
+    let mut state = Seeded::splitmix64(0x6857);
     for op_l in [OP_N, OP_T] {
         for op_r in [OP_N, OP_T] {
             let (l, a, r, out0) = (
@@ -140,13 +139,13 @@ fn the_stack_is_the_single_call_on_each_matrix() {
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    let mut state = 0x6857_0001;
+    let mut state = Seeded::splitmix64(0x6857_0001);
     let (op_l, op_r) = (OP_T, OP_N);
     let (l, r) = (seeded(&mut state, m * p), seeded(&mut state, q * n));
     let mut a = vec![f64::NAN; stride * batch];
     for i in 0..batch {
         for v in &mut a[i * stride..i * stride + p * q] {
-            *v = uniform(&mut state);
+            *v = state.next_f64();
         }
     }
     let out0 = seeded(&mut state, m * n * batch);

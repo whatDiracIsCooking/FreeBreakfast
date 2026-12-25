@@ -17,10 +17,8 @@
 use contracts::requires;
 use fb_core::error_handling::Status;
 use fb_core::fits_i32;
+use fb_core_gpu::device::OP_N;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, wwr_blas_operation};
-
-/// BLAS's untransposed operand.
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 
 /// The leading dimension of a matrix of `rows` rows, the gemm's least.
 fn ld(rows: usize) -> i32 {

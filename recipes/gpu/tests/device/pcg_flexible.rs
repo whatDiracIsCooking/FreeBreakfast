@@ -8,23 +8,20 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use crate::common;
-
 use std::sync::Arc;
 
-use common::uniform;
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
 };
-use fb_core_gpu::device::{Part, PartMut, wwr_blas_operation};
+use fb_core_gpu::device::OP_N;
+use fb_core_gpu::device::{Part, PartMut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_recipes::pcg::{FlexibleCounts, Pcg};
 
-/// BLAS's untransposed operand.
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 /// The outer's absolute tolerance on each column's recurrence `‖r‖`.
 const TOL: f64 = 1e-10;
 /// The inner's stop, relative to its right-hand side's norm: the CPHF's
@@ -357,8 +354,8 @@ const DELTA: f64 = 1e-4;
 #[ignore = "tier 4: needs a GPU"]
 fn the_outer_reaches_the_tolerance_the_inner_alone_cannot() {
     let k = 4;
-    let mut state = 3558;
-    let v: Vec<f64> = (0..N).map(|_| uniform(&mut state)).collect();
+    let mut state = Seeded::splitmix64(3558);
+    let v: Vec<f64> = (0..N).map(|_| state.next_f64()).collect();
     let vv: f64 = v.iter().map(|e| e * e).sum();
     let h = |r: usize, c: usize| f64::from(u8::from(r == c)) - 2.0 * v[r] * v[c] / vv;
     let lambda: Vec<f64> = (0..N)
@@ -381,7 +378,7 @@ fn the_outer_reaches_the_tolerance_the_inner_alone_cannot() {
     let mut a_inner = a.clone();
     for c in 0..N {
         for r in 0..=c {
-            let e = DELTA * uniform(&mut state);
+            let e = DELTA * state.next_f64();
             a_inner[r + N * c] += e;
             if r != c {
                 a_inner[c + N * r] += e;
@@ -392,7 +389,7 @@ fn the_outer_reaches_the_tolerance_the_inner_alone_cannot() {
     let scales = [1.0, 0.1, 0.0, 1.0];
     let mut b = Vec::new();
     for scale in scales {
-        let col: Vec<f64> = (0..N).map(|_| uniform(&mut state)).collect();
+        let col: Vec<f64> = (0..N).map(|_| state.next_f64()).collect();
         let norm = norm2(&col);
         b.extend(col.iter().map(|e| e * scale / norm));
     }

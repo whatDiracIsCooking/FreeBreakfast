@@ -25,6 +25,7 @@
 
 use contracts::debug_requires;
 use fb_core::error_handling::Status;
+use fb_core::primitives::{lower_index, triangle_len};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, part, part_mut};
 
@@ -142,7 +143,7 @@ pub fn separable(
 ) {
     let n_occ = n_frz + n_act;
     let n = n_occ + n_vir;
-    let (n_oo, n_vo) = (n_occ * (n_occ + 1) / 2, n_vir * n_occ);
+    let (n_oo, n_vo) = (triangle_len(n_occ), n_vir * n_occ);
     // Dz's frozen-active element at (p, q), both occupied.
     let dz_oo = |p: usize, q: usize| match (p < n_frz, q < n_frz) {
         (true, false) => x[p + n_frz * (q - n_frz)],
@@ -154,7 +155,7 @@ pub fn separable(
         let vo = &vo[n_vo * q_aux..n_vo * (q_aux + 1)];
         let b_oo = |i: usize, j: usize| {
             let (hi, lo) = if i >= j { (i, j) } else { (j, i) };
-            oo[hi * (hi + 1) / 2 + lo]
+            oo[lower_index(hi, lo)]
         };
         let d: f64 = 2.0 * (0..n_occ).map(|i| b_oo(i, i)).sum::<f64>();
         let mut dz = 0.0;
@@ -315,13 +316,13 @@ mod tests {
                 }
             }
         }
-        let n_oo = no * (no + 1) / 2;
+        let n_oo = triangle_len(no);
         let mut oo = vec![0.0; q * n_oo];
         let mut vo = vec![0.0; q * v * no];
         for qa in 0..q {
             for i in 0..no {
                 for j in 0..=i {
-                    oo[qa * n_oo + i * (i + 1) / 2 + j] = b[qa * n * n + i * n + j];
+                    oo[qa * n_oo + lower_index(i, j)] = b[qa * n * n + i * n + j];
                 }
                 for a in 0..v {
                     vo[qa * v * no + a + v * i] = b[qa * n * n + (no + a) * n + i];
