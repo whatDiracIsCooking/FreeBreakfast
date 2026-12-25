@@ -1,6 +1,6 @@
 # aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
-A host-only experiment (milestone 97, #5181, #5182, #5185, #5189, #5190, #5191, #5423, #5425, #6226, #6240): PySCF run inside the
+A host-only experiment (milestones 97, 101, 124 and 143): PySCF run inside the
 Rust process through PyO3, with no worker process and no wire format unless a
 run asks for several ("Worker processes"). Each
 call gives the N state energies of a state-averaged CASSCF (equal weights),
@@ -980,6 +980,24 @@ They were mode `"vector"` by the midpoint, which every table of `aims run` and
 gives them again. A file that sets `elements = "centres"` has to name its mode
 now, or is refused. `spawn`'s own defaults are as they were, so its commands
 here stand.
+
+**The fourth round (milestone 143) changed none of them**; `fb_aims`' README, "The
+defaults, and what to use", says why for `mode`, `propagator`, `tested`, `flip`,
+`selection` and `[dynamics.prune]`. What ethylene adds:
+
+- **`propagator = "orthonormal"`** in mode `"crude"`: the midpoint loses 6.3 % of the
+  norm by t = 100 at dt = 10, and this one is the nearer to dt = 2.5 at no
+  evaluation more ("The time step").
+- **`dt`** has no default, and the example's 10 is not shown to be small enough:
+  beside the seam S0 at t = 100 is 0.858 at 10 and 0.868 at 2.5, and has not settled
+  between 5 and 2.5 ("The time step"). Under `[field]` it has to resolve the gap
+  ("Under a light pulse").
+- **`workers`** stays 1: two save 11 to 12 % of a single run with the box to itself,
+  and were slower beside other work ("Worker processes"). For an ensemble use
+  `--jobs`: two jobs took 37 to 40 % less time than two workers over the same ten
+  samples ("The ensemble again, three ways").
+- **`[dynamics.prune]`** stays off. Those ten samples say nothing for or against it:
+  nothing could be removed at its default `time` by t = 400.
 
 The run is #5190's (`spawning::settings`): the file's mode (`Crude` by
 default), its elements (in the other modes at the centroid by default, "At the

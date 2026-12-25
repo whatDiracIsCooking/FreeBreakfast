@@ -6,8 +6,10 @@ is dated; a count or a time is of the container it was run on, two threads unles
 it says otherwise. `note.md §n` is the toy's note, as in the README.
 
 **In one paragraph.** From independent samples mode `Crude` is the nearest to the
-grid on pyrazine and no better than the others on the cuts ("The engine on
-pyrazine", "Does the basis converge to the grid?"). As initial
+grid on pyrazine and on three of four drawn models, the fourth being undecided, and
+no better than the others on the cuts ("The engine on pyrazine", "The choice of mode
+on the family", "Does the basis converge to the grid?"). Neither a selection nor
+pruning pays on pyrazine ("Selection in mode `Crude`", "Pruning dead TBFs"). As initial
 TBFs are added no mode converges at the shipped cut of `S`; at 1e-3 mode `Crude`
 settles on the cuts' lattices ("Where a refusal looks, and why 33 fails"). The amplitude step, the kept evaluations, a restart and a refined
 interval are each held to an identity or an order by a test.
