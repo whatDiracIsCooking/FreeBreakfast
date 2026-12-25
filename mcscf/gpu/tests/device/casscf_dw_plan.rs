@@ -35,7 +35,7 @@
 //! [`ZCubicS`] and [`ZThirdS`] (`k3_average`, then `k3_averaged`). At
 //! [`Thirds::Rho`], beside every root's, [`ERhoS`] runs E_ρ's groups by
 //! `mixture` at [`rho`]'s seeded ρ. [`one_coordinate`] is the plan the
-//! dynamic cubic's gate cases share, built once for the binary.
+//! dynamic cubic's cases share, built once for the binary.
 
 #![allow(
     clippy::disallowed_macros,
@@ -2855,7 +2855,7 @@ pub(crate) enum Thirds {
 
 /// [`thirds_at`] at `dw_casscf_cubic.json`'s point at β = 10 over
 /// coordinate 2, the carbon's z, at [`Thirds::All`], built once for the
-/// binary: the plan the dynamic cubic's gate cases share.
+/// binary: the plan the dynamic cubic's cases share.
 pub(crate) fn one_coordinate() -> &'static Plan<Run> {
     static PLAN: OnceLock<Plan<Run>> = OnceLock::new();
     PLAN.get_or_init(|| {

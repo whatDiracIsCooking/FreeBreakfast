@@ -322,9 +322,9 @@ fn waters_hessian_matches_the_reference() {
 
 /// Water in cc-pVDZ at the skew geometry, oxygen's 1s frozen.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): the frozen
-/// core's chain, which `the_three_parts_sum_to_the_total` runs again and
-/// holds to the same reference, is its family's representative.
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): the frozen core's
+/// chain, which `waters_hessian_matches_the_reference` runs again and holds to
+/// the same reference, is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_hessian_with_its_core_frozen_matches_the_reference() {
@@ -377,9 +377,15 @@ fn carbon_monoxides_hessian_matches_the_reference() {
 /// `[hessian] terms` on water with its core frozen: the three parts by
 /// name, each its step's, sum to the unsymmetrized total within
 /// [`TERMS_BAR`], and the total is the reference's.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the whole MP2 Hessian again;
+/// `waters_hessian_matches_the_reference` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_three_parts_sum_to_the_total() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let mut config = loaded("h2o_skew_ccpvdz", 1);
     config

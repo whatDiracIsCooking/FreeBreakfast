@@ -41,8 +41,8 @@
 //!   solve's to the bit, every unreduced residual under the tolerance, λ
 //!   the first's within 1e-7 of each block's largest, and the second's
 //!   products of H̃ (`ResponseCounts::columns`) its columns' alone, the
-//!   first's probe's fewer, counted. The three unequal weights' alone is
-//!   the fast tier's.
+//!   first's probe's fewer, counted. The three unequal weights' has a
+//!   case alone.
 //! - **A state-specific excited root is refused** (`Divergence`): the
 //!   second root of the equal-weight pair at its orbitals, alone. Its CI
 //!   block `H₀ − E_1`, off that root alone, has the first root below it,
@@ -1210,10 +1210,18 @@ fn stretched_water_lambda_matches_the_fixture() {
 
 /// Two block solves on one H̃, the second reusing the first's ρ
 /// ([`check_again`]), at the three unequal weights, whose columns carry
-/// all three kinds of rows: the fast tier's.
+/// all three kinds of rows.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): two block solves;
+/// `a_step_on_the_carried_rho_and_lambda_runs_no_probe_and_fewer_products` and
+/// `the_cp_orientation_reaches_its_bar_past_the_roots_z_vectors` are its
+/// family's representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_second_solve_on_one_h_reuses_the_probe() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let mut reference = water();
     reference.cases.retain(|c| c.name == BY_HAND);
     check_all(&run(reference));

@@ -25,8 +25,8 @@
 //!   `7.55 σ_E / h₃³`, σ_E = 4 ε |E|.
 //!
 //! The guard is E\[W\] and Φ^SA at the point, within 1e-10. Along neither
-//! line is a perturber empty. The whole line is slow, and the CI line is
-//! its representative on the push gate.
+//! line is a perturber empty. Both lines are slow: the push gate's is
+//! `nevpt2_qd_sc_cubic_weight_device`'s CI line, the weights moving too.
 
 #![allow(
     clippy::disallowed_macros,
@@ -401,11 +401,17 @@ fn check(k: usize) {
     );
 }
 
-/// The CI line (0, 0, {ċ_r}), the push gate's representative of the slow
-/// whole line.
+/// The CI line (0, 0, {ċ_r}), beside the slow whole line.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): three products of the CI line;
+/// `the_qd_ci_lines_weight_slot_matches_the_differences` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_ci_lines_second_tangent_matches_the_differences() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     check(1);
 }
 

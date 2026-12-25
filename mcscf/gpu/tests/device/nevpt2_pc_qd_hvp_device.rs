@@ -534,7 +534,8 @@ fn largest(xs: impl Iterator<Item = f64>) -> f64 {
     xs.fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
-/// Slow: `at_one_root_and_unit_weight_it_is_the_class_product` is its fast representative.
+/// Slow: `at_root_0_and_unit_weight_it_is_the_class_product` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_products_match_the_difference_of_the_bars_and_are_symmetric() {
@@ -593,7 +594,8 @@ fn the_products_match_the_difference_of_the_bars_and_are_symmetric() {
     eprintln!("the worst against the difference: {worst:.1e} of its largest term");
 }
 
-/// Slow: `at_one_root_and_unit_weight_it_is_the_class_product` is its fast representative.
+/// Slow: `at_root_0_and_unit_weight_it_is_the_class_product` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_product_is_linear_in_w() {
@@ -625,15 +627,14 @@ fn the_product_is_linear_in_w() {
     );
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn at_one_root_and_unit_weight_it_is_the_class_product() {
+/// The call at each of `roots` alone, W = 1, against the class product.
+fn one_root_is_the_class_product(roots: std::ops::Range<usize>) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     let (c, at) = load(CASE);
-    for root in 0..at.n {
+    for root in roots {
         // The root's own entry alone, as a one-state point.
         let mut fields = at.fields[..SHARED.len()].to_vec();
         fields.extend((0..RDMS.len()).map(|k| at.fields[at.rdm(root, root, k)].clone()));
@@ -662,6 +663,25 @@ fn at_one_root_and_unit_weight_it_is_the_class_product() {
             );
         }
     }
+}
+
+/// The gate's: root 0.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_root_0_and_unit_weight_it_is_the_class_product() {
+    one_root_is_the_class_product(0..1);
+}
+
+/// Slow (`docs/testing.md`, "Slow cases"): every class at each root;
+/// `at_root_0_and_unit_weight_it_is_the_class_product` is its family's
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_one_root_and_unit_weight_it_is_the_class_product() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    one_root_is_the_class_product(0..load(CASE).1.n);
 }
 
 /// Writes `tests/data/nevpt2_pc_qd_hvp_device_fd.json` (`fd::command(TEST)`):

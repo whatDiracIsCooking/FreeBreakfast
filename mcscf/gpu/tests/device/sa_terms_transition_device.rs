@@ -827,7 +827,7 @@ fn off(x: &[f64], y: &[f64]) -> f64 {
 /// Check (a), then path agreement, over one plan.
 ///
 /// Slow (`docs/testing.md`, "Slow cases"): a difference along the orbitals;
-/// `z_c_at_every_pair_agrees_with_the_rotating_pairs_layout` is its family's
+/// `lxl_at_every_pairs_rotation_is_the_fixtures` is its family's
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

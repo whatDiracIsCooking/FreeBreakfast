@@ -237,9 +237,16 @@ fn every_state_reaches_the_richardson_values(name: &str) {
 }
 
 /// The H₈ ring in STO-3G, three roots at equal weights, one core orbital.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): a run a state and a contraction;
+/// `the_uniform_states_gradients_are_the_references_and_load_back` is its
+/// family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h8_ring_sa3_states_are_the_richardson_values() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     every_state_reaches_the_richardson_values("h8_ring_sto3g_sa3");
 }
 

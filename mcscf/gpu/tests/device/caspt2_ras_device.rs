@@ -189,9 +189,15 @@ fn ras_classes_match_the_goldens() {
 }
 
 /// Every coupling's σ at every RAS case, f_ia's where it is not zero.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): every RAS case's couplings;
+/// `ras_xms_matches_the_goldens` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ras_couplings_match_the_goldens() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     at_unit_against_the_oracle(cases());
     oracle_blocks(cases(), false);
     pairs_match(
@@ -249,12 +255,29 @@ fn state_totals(gpu: &GpuResources, case: &Case, raw: &Raw, bar: f64) {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): every RAS case's coupled solves;
+/// `one_ras_cases_state_totals_match_the_goldens` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ras_state_totals_match_the_goldens() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    own_fock_totals(&OWN_FOCK);
+}
+
+/// The gate's: one RAS case, its four shifts and its IPEA run.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn one_ras_cases_state_totals_match_the_goldens() {
+    own_fock_totals(&OWN_FOCK[..1]);
+}
+
+/// Each named case's totals at every run of its record.
+fn own_fock_totals(names: &[&'static str]) {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for name in OWN_FOCK {
+    for name in names {
         let case = Case::ras(name);
         state_totals(&gpu, &case, &Raw::of(&case), TOTAL);
     }

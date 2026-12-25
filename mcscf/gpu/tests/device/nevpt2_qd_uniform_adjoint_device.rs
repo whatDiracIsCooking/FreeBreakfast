@@ -312,13 +312,12 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
+/// The module's checks at [`CASES`]' `at`.
 #[allow(
     clippy::too_many_lines,
     reason = "each case's point, its adjoint, its forward and the stencil, in order"
 )]
-fn uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_the_roots() {
+fn e_w_bars(at: std::ops::Range<usize>) {
     fb_ci::check_library().unwrap();
     let books = ledger();
     let budget = books.budget("test");
@@ -326,7 +325,10 @@ fn uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_
     let gpu = gpu.lock().unwrap();
     let stream = gpu.stream();
 
-    for ((case, &(n_alpha, n_beta)), differenced) in CASES.iter().zip(&SPINS).zip(DIFFERENCED) {
+    for ((case, &(n_alpha, n_beta)), differenced) in (CASES.iter().zip(&SPINS).zip(DIFFERENCED))
+        .skip(at.start)
+        .take(at.len())
+    {
         let dir = case_dir(case);
         let (aa, _) = must(&dir, "B_aa");
         let (cv, _) = must(&dir, "B_cv");
@@ -636,4 +638,24 @@ fn uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_
             );
         }
     }
+}
+
+/// The gate's: H₈, one of the differenced cases.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_h8_uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_the_roots() {
+    e_w_bars(0..1);
+}
+
+/// Slow (`docs/testing.md`, "Slow cases"): three cases' five-point
+/// differences;
+/// `at_h8_uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_the_roots`
+/// is its representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_the_roots() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    e_w_bars(0..CASES.len());
 }

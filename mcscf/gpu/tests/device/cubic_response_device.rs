@@ -873,14 +873,20 @@ fn b_and_zx_match(plan: &Plan<Run>) {
     );
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the chain through z^x's solve;
+/// `the_dynamic_cubics_pieces_match_the_harness_at_beta_10` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn b_and_zx_match_the_harness_at_unequal_weights() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     b_and_zx_match(&run("h2o_631g_sa2_unequal"));
 }
 
 /// Slow (`docs/testing.md`, "Slow cases"): the equal-weight block's solves;
-/// `b_and_zx_match_the_harness_at_unequal_weights` is its family's
+/// `the_dynamic_cubics_pieces_match_the_harness_at_beta_10` is its family's
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

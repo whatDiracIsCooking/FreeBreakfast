@@ -153,14 +153,21 @@ fn every_state_is_the_reference(file: &str, variant: &str, row: &str) {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): a solve and a pass a state;
+/// `the_uniform_states_gradients_are_the_references_and_load_back` and
+/// `the_water_cation_couples_as_the_reference` are its family's
+/// representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_at_equal_weights_is_the_reference() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     every_state_is_the_reference("h2co_skew_ccpvdz_sa3", "equal", "h2co_skew_ccpvdz");
 }
 
 /// Slow (`docs/testing.md`, "Slow cases"): a gradient's whole chain;
-/// `h2co_at_equal_weights_is_the_reference` is its family's representative.
+/// `the_uniform_states_gradients_are_the_references_and_load_back` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_at_beta_3_is_the_reference() {
@@ -171,7 +178,7 @@ fn h2co_at_beta_3_is_the_reference() {
 }
 
 /// Slow (`docs/testing.md`, "Slow cases"): a gradient's whole chain;
-/// `h2co_at_equal_weights_is_the_reference` is its family's representative.
+/// `the_uniform_states_gradients_are_the_references_and_load_back` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_with_a_frozen_core_is_the_reference() {
@@ -182,7 +189,7 @@ fn h2co_with_a_frozen_core_is_the_reference() {
 }
 
 /// Slow (`docs/testing.md`, "Slow cases"): a gradient's whole chain;
-/// `h2co_at_equal_weights_is_the_reference` is its family's representative.
+/// `the_uniform_states_gradients_are_the_references_and_load_back` is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cation_is_the_reference() {
@@ -192,7 +199,7 @@ fn the_water_cation_is_the_reference() {
     every_state_is_the_reference("h2o_skew_cation_sto3g_sa3", "qd", "water_cation_skew_sto3g");
 }
 
-/// Slow: `h2co_at_equal_weights_is_the_reference` is its fast
+/// Slow: `the_uniform_states_gradients_are_the_references_and_load_back` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -264,16 +271,21 @@ fn every_pair_is_the_reference(file: &str, variant: &str, row: &str) {
     }
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): three solves and three passes a
+/// pair; `the_water_cation_couples_as_the_reference` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_at_equal_weights_couples_as_the_reference() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     every_pair_is_the_reference("h2co_skew_ccpvdz_sa3", "equal", "h2co_skew_ccpvdz");
 }
 
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 1.6 s alone
-/// on the GH200, against the bar's 1.5 s;
-/// [`h2co_at_equal_weights_couples_as_the_reference`] is its fast
-/// representative.
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 1.6 s alone on
+/// the GH200, against the bar's 1.5 s;
+/// [`the_water_cation_couples_as_the_reference`] is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_at_beta_3_couples_as_the_reference() {
@@ -283,9 +295,15 @@ fn h2co_at_beta_3_couples_as_the_reference() {
     every_pair_is_the_reference("h2co_skew_ccpvdz_sa3", "beta3", "h2co_skew_ccpvdz");
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): three solves and three passes a
+/// pair; `the_water_cation_couples_as_the_reference` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h2co_with_a_frozen_core_couples_as_the_reference() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     every_pair_is_the_reference("h2co_skew_ccpvdz_sa3", "frozen", "h2co_skew_ccpvdz");
 }
 

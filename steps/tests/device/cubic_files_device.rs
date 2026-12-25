@@ -124,7 +124,7 @@ fn round_trip<S: Step<MainBus>>(name: &str, files: &[&str], terms: impl Fn(&Run)
 /// its bar.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `waters_cubic_round_trips_through_its_files` is its family's
+/// `carbon_monoxides_cubic_round_trips_through_its_files` is its family's
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -154,7 +154,8 @@ fn waters_loaded_one_electron_cubic_gives_the_same_cubic() {
 /// Water's fit parts written, then loaded: the six files each the part's
 /// bytes, the loaded `Output` bitwise, the cubic after it at its bar.
 ///
-/// Slow: `waters_cubic_round_trips_through_its_files` is its fast representative.
+/// Slow: `carbon_monoxides_cubic_round_trips_through_its_files` is its fast
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_df_cubic_gives_the_same_cubic() {
@@ -185,7 +186,7 @@ fn waters_loaded_df_cubic_gives_the_same_cubic() {
 /// bar.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `waters_cubic_round_trips_through_its_files` is its family's
+/// `carbon_monoxides_cubic_round_trips_through_its_files` is its family's
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -215,17 +216,40 @@ fn record(run: &Run) -> Value {
 /// [`FREQUENCY_BAR`] and Φ at its bar of the modes' turn (the header's),
 /// the transform made again over the Hessian the loading run makes again.
 /// Nothing reads the cubic, so its round trip is its whole test.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): two chains to the cubic;
+/// `carbon_monoxides_cubic_round_trips_through_its_files` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: a round trip, which runs the chain to write its files.
 fn waters_cubic_round_trips_through_its_files() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    the_cubic_round_trips(WATER, "cubic_files_device_cubic");
+}
+
+/// The same on carbon monoxide in 6-31G, two atoms and one mode: the
+/// gate's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn carbon_monoxides_cubic_round_trips_through_its_files() {
+    let tables = WATER
+        .replace("h2o.xyz", "co.xyz")
+        .replace("\"cc-pvdz\"", "\"6-31g\"");
+    the_cubic_round_trips(&tables, "cubic_files_device_co");
+}
+
+/// The round trip of the cubic of `tables`, its directories by `name`.
+// FULL CHAIN: a round trip, which runs the chain to write its files.
+fn the_cubic_round_trips(tables: &str, name: &str) {
     let _card = common::hold_the_card();
     // cubic.json's normal modes are the loading run's transform: its read
     // keys are compared below, not its bytes.
     let (ran, loaded) = common::round_trip_reporting::<Cubic<Scf>>(
-        &format!("{WATER}[cubic]\n"),
+        &format!("{tables}[cubic]\n"),
         Backing::Real,
-        "cubic_files_device_cubic",
+        name,
         &["cubic.npy", "cubic.json"],
         &["cubic.json"],
     );
@@ -257,7 +281,7 @@ fn waters_cubic_round_trips_through_its_files() {
     assert_eq!(b.frequencies().len(), m, "the modes");
     let off = max_abs_difference(b.frequencies(), a.frequencies());
     println!(
-        "water: loaded cubic bitwise, frequencies {:?} cm⁻¹ within {off:.1e} (bar \
+        "{name}: loaded cubic bitwise, frequencies {:?} cm⁻¹ within {off:.1e} (bar \
          {FREQUENCY_BAR:e})",
         b.frequencies()
     );
@@ -308,7 +332,7 @@ fn waters_cubic_round_trips_through_its_files() {
         .collect();
     let off = max_abs_difference(&phi, a.normal_mode_constants());
     println!(
-        "water: Φ within {off:.2e} of max |Φ| {:.4e} (bar {bar:.2e}: least gap {gap:.3e}, turn \
+        "{name}: Φ within {off:.2e} of max |Φ| {:.4e} (bar {bar:.2e}: least gap {gap:.3e}, turn \
          {turn:.1e})",
         max_abs(a.normal_mode_constants())
     );
@@ -321,10 +345,9 @@ fn waters_cubic_round_trips_through_its_files() {
 /// load beside `[cubic] terms` refused at a dry setup. No load reads the
 /// groups, so this is their whole test.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): the chain
-/// again with `[cubic] terms`;
-/// `waters_cubic_round_trips_through_its_files`, the cubic's files written
-/// and read back, is its family's representative.
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): the chain again with
+/// `[cubic] terms`; `carbon_monoxides_cubic_round_trips_through_its_files`,
+/// the cubic's files written and read back, is its family's representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: the run writing the groups runs the chain.

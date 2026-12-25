@@ -20,13 +20,13 @@
 //!   are linear in the three together);
 //! - the total against `cubic`.
 //!
-//! The products are host arithmetic on each root's path, so the gate
-//! checks them at β = 10 over the whole tensor, in the plan the family's
-//! gate cases share ([`one_coordinate`]: the paths do not depend on its
-//! coordinate); from a plan of its own they are slow. The total reads every
-//! root's runs over every coordinate: the whole tensors at β = 3 and 10
-//! are slow, the nightly's (`docs/testing.md`, "Slow cases"), and they
-//! check the products too.
+//! Every case is slow, the nightly's (`docs/testing.md`, "Slow cases").
+//! The products are host arithmetic on each root's path, checked at β = 10
+//! over the whole tensor, in the plan the family shares
+//! ([`one_coordinate`]: the paths do not depend on its coordinate) and from
+//! a plan of its own. The total reads every root's runs over every
+//! coordinate: the whole tensors at β = 3 and 10, which check the products
+//! too.
 
 #![allow(
     clippy::disallowed_macros,
@@ -139,9 +139,15 @@ fn products_match(plan: &Plan<Run>, h: &Value) {
     );
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the shared plan's nineteen steps;
+/// `the_dynamic_cubics_pieces_match_the_harness_at_beta_10` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_products_match_the_harness_in_the_shared_plan() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let plan = one_coordinate();
     let (_, h) = case_of(HARNESS, plan.bus().shared.beta);
     converged(plan);

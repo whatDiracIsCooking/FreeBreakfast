@@ -18,12 +18,11 @@
 //!   by `k2_averaged`, `k1` and `k0` at z = 0 in the same run to [`PATH`]
 //!   of their largest element.
 //!
-//! The gate checks β = 10's one entry (2, 2, 2) at coordinate 2, the
-//! carbon's z, in the plan the family's gate cases share
-//! ([`one_coordinate`]). The same entry from a plan of its own,
+//! Every case is slow, the nightly's (`docs/testing.md`, "Slow cases"):
+//! β = 10's one entry (2, 2, 2) at coordinate 2, the carbon's z, in the
+//! plan the family shares ([`one_coordinate`]) and from a plan of its own,
 //! coordinates 2 and 4, the carbon's z and the oxygen's y, and the `2³`
-//! entries over them, and the whole tensor at β = 10 are slow, the
-//! nightly's (`docs/testing.md`, "Slow cases").
+//! entries over them, and the whole tensor at β = 10.
 
 #![allow(
     clippy::disallowed_macros,
@@ -144,9 +143,15 @@ fn e_rho_matches(plan: &Plan<Run>) {
     );
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the shared plan's nineteen steps;
+/// `k2_first_order_values_are_the_harness_g_xy_a` and
+/// `k3_at_one_root_is_the_state_specific` are its family's representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn e_rho_matches_the_harness_in_the_shared_plan() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     e_rho_matches(one_coordinate());
 }
 

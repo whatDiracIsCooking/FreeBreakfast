@@ -61,7 +61,7 @@
 )]
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
@@ -1438,18 +1438,31 @@ fn check(s: &Shared, body: &Body, cp: &Cp, got: &Hessian) {
 /// Each of `jobs` through a plan of its own, checked.
 fn roots_match(jobs: &[(&str, usize)]) {
     for &job in jobs {
-        let plan = run(job);
-        let s = &plan.bus().shared;
-        let (body, cp) = (plan.output(BodyS), plan.output(CpS));
-        check(s, &body, &cp, &hessian(s, &body, &cp));
+        matches(&run(job));
     }
+}
+
+/// `plan`'s root against the fixture.
+fn matches(plan: &Plan<Run>) {
+    let s = &plan.bus().shared;
+    let (body, cp) = (plan.output(BodyS), plan.output(CpS));
+    check(s, &body, &cp, &hessian(s, &body, &cp));
+}
+
+/// The job of [`third_root`].
+const THIRD_ROOT: (&str, usize) = ("h2o_631g_sa3_unequal", 2);
+
+/// (0.5, 0.3, 0.2)'s third root, run once for the binary.
+fn third_root() -> &'static Plan<Run> {
+    static PLAN: OnceLock<Plan<Run>> = OnceLock::new();
+    PLAN.get_or_init(|| run(THIRD_ROOT))
 }
 
 /// (0.5, 0.3, 0.2)'s third root: the fast tier's (the module's list).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_state_averages_root_matches_the_fixture() {
-    roots_match(&[("h2o_631g_sa3_unequal", 2)]);
+    matches(third_root());
 }
 
 /// Three equal weights' second root, with the controls: the fast tier's
@@ -1759,9 +1772,8 @@ fn the_body_takes_zetas_shares_and_nothing_else_sees_zeta() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_cp_columns_alone_are_the_responses_columns() {
-    let job = ("h2o_631g_sa3_unequal", 2);
-    let whole = run(job);
-    let alone = run_with(job, |job| job.columns_only = true);
+    let whole = third_root();
+    let alone = run_with(THIRD_ROOT, |job| job.columns_only = true);
     let (w, a) = (whole.output(CpS), alone.output(CpS));
     same("λ^x", &a.lambda, &w.lambda, FLOOR_BAR);
     let worst = a.residuals.iter().fold(0.0_f64, |l, r| l.max(*r));

@@ -568,9 +568,9 @@ fn line(model: &Model, rows: &[f64], alpha: &[f64]) -> Line {
     }
 }
 
-#[test]
-fn the_rows_close_the_third_difference_of_the_invariant_model() {
-    for seed in [13, 43] {
+/// The lines' closure with the rows, and the miss without, at each seed.
+fn the_rows_close(seeds: &[u64]) {
+    for &seed in seeds {
         // The inputs' and κ_nr's truncation, the line at h against 2h.
         let models = [FIRST, 2.0 * FIRST].map(|h| {
             let model = Model::new(seed, h);
@@ -604,6 +604,23 @@ fn the_rows_close_the_third_difference_of_the_invariant_model() {
             "seed {seed}: without the rows only {without:.2e}, under 1e3 × {bars:.2e}"
         );
     }
+}
+
+/// The gate's: one seed.
+#[test]
+fn the_rows_close_the_third_difference_at_one_seed() {
+    the_rows_close(&[13]);
+}
+
+/// Slow (`docs/testing.md`, "Slow cases"): the model's third differences on
+/// every line; `the_rows_close_the_third_difference_at_one_seed` is its family's
+/// representative.
+#[test]
+fn the_rows_close_the_third_difference_of_the_invariant_model() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    the_rows_close(&[13, 43]);
 }
 
 #[test]

@@ -121,9 +121,18 @@ fn worst(ours: &[f64], want: &[f64], bar: &[f64]) -> (f64, f64) {
 }
 
 /// Check (a): the skeleton and the group against the harness's arrays.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): the chain through both k = 3 steps
+/// in cc-pVDZ;
+/// `k2_over_two_coordinates_is_the_single_builds_and_the_rotations_difference`
+/// and `the_stretched_waters_k3_matches_the_harness` are its family's
+/// representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skeleton_and_k3_at_the_harness_point_are_its_arrays() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let _card = common::hold_the_card();
     let start = Instant::now();
     let plan = ran(config(""));
@@ -159,10 +168,10 @@ fn the_skeleton_and_k3_at_the_harness_point_are_its_arrays() {
 /// The round trip: the first run writes the two files, a second loads
 /// both steps from them beside the run directory's.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 2.7 s alone
-/// on the GH200, against the bar's 1.5 s;
-/// [`the_skeleton_and_k3_at_the_harness_point_are_its_arrays`] is its fast
-/// representative.
+/// Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 2.7 s alone on
+/// the GH200, against the bar's 1.5 s;
+/// [`k2_over_two_coordinates_is_the_single_builds_and_the_rotations_difference`]
+/// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skeleton_and_k3_round_trip_through_their_files() {

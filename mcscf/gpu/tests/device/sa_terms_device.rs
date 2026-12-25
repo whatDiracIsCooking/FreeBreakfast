@@ -772,7 +772,7 @@ fn field(s: &Shared, c: &[f64]) -> Vec<f64> {
 }
 
 /// The plan on gpu0, budgeted and run.
-fn run(every_pair: bool) -> Plan<Run> {
+fn run(every_pair: bool, averages: &[&str]) -> Plan<Run> {
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data().join("casscf_hessian.json")).expect("the fixture"),
     )
@@ -810,7 +810,7 @@ fn run(every_pair: bool) -> Plan<Run> {
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
     let n3 = 3 * molecule.natoms() as usize;
-    let cases = CASES
+    let cases = averages
         .iter()
         .map(|name| {
             let case = all.iter().find(|c| c["name"] == *name).expect("the case");
@@ -952,11 +952,9 @@ fn run(every_pair: bool) -> Plan<Run> {
     plan
 }
 
-/// Every check, over one run.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights() {
-    let plan = run(false);
+/// The one-run checks (the module's doc) at the state averages `averages`.
+fn lxl_and_lxf_match(averages: &[&str]) {
+    let plan = run(false, averages);
     let s = &plan.bus().shared;
     let n3 = 3 * s.molecule.natoms() as usize;
     let probe = plan.output(ProbeS);
@@ -1059,6 +1057,27 @@ fn lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights() {
             );
         }
     }
+}
+
+/// The gate's: two roots at weights (0.7, 0.3).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn lxl_and_lxf_are_the_fixtures_and_linear_at_unequal_weights() {
+    lxl_and_lxf_match(&["h2o_631g_sa2_unequal"]);
+}
+
+/// The four state averages.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): ten roots' walks;
+/// `lxl_and_lxf_are_the_fixtures_and_linear_at_unequal_weights` is its
+/// family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn lxl_and_lxf_are_the_fixtures_and_linear_in_the_weights() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    lxl_and_lxf_match(&CASES);
 }
 
 /// The Every run's results: each equal-pair case's L_xλ with no right-hand
@@ -1305,7 +1324,7 @@ impl Step<Run> for EveryS {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lxl_at_every_pairs_rotation_is_the_fixtures() {
-    let plan = run(true);
+    let plan = run(true, &CASES);
     let s = &plan.bus().shared;
     let n3 = 3 * s.molecule.natoms() as usize;
     let got = plan.output(EveryS);

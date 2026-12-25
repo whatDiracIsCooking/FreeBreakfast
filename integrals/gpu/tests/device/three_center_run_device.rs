@@ -1,7 +1,7 @@
 //! `EriManager::three_center_run` and `EriManager::fit` over several
 //! stores against one partner, the derivative pass of several adjoints at
-//! once (tier 4), against each adjoint's own pass: on decapentaene in
-//! cc-pVDZ / cc-pVDZ-JKFIT, and on ZnH₂ in cc-pVTZ / cc-pVTZ-acCD-6-6, g
+//! once (tier 4), against each adjoint's own pass: on water and on
+//! decapentaene in cc-pVDZ / cc-pVDZ-JKFIT, and on ZnH₂ in cc-pVTZ / cc-pVTZ-acCD-6-6, g
 //! shells on the zinc and l = 7 and 8 in its fitting set. A plan of two
 //! steps on every GPU, as the steps run them: one that builds the
 //! manager's B from the host's metric, and a probe.
@@ -626,10 +626,23 @@ fn shared_pass_checks(probe: &ProbeOutput) {
     );
 }
 
-/// Decapentaene in cc-pVDZ / cc-pVDZ-JKFIT (the module docs).
+/// Water in cc-pVDZ / cc-pVDZ-JKFIT (the module docs): the gate's.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_shared_pass_on_water_is_each_adjoints_own() {
+    shared_pass_is_each_adjoints_own("h2o.xyz", "cc-pvdz", "cc-pvdz-jkfit");
+}
+
+/// Decapentaene in cc-pVDZ / cc-pVDZ-JKFIT (the module docs). Slow
+/// (`docs/testing.md`, "Slow cases"): twelve atoms' passes;
+/// `the_shared_pass_on_water_is_each_adjoints_own` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_shared_pass_on_decapentaene_is_each_adjoints_own() {
+    if fast_tests() {
+        return;
+    }
     shared_pass_is_each_adjoints_own("decapentaene.xyz", "cc-pvdz", "cc-pvdz-jkfit");
 }
 
@@ -637,7 +650,7 @@ fn the_shared_pass_on_decapentaene_is_each_adjoints_own() {
 /// 8 in its fitting set, through the several-density kernels' top classes
 /// (the module docs). Slow (`docs/testing.md`, "Slow cases"): about 30 s
 /// on an H100, the two passes over the larger sets;
-/// `the_shared_pass_on_decapentaene_is_each_adjoints_own` is its family's
+/// `the_shared_pass_on_water_is_each_adjoints_own` is its family's
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]

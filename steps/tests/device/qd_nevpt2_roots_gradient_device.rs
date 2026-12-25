@@ -86,9 +86,17 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
 /// `roots = [0, 2]` beside the coupling: one pass a state then the
 /// coupling's, each state's three-centre and one-electron terms and the
 /// coupling's total the one-state plans' within the module's bars.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): three plans;
+/// `h8_rings_shared_pass_is_a_pass_an_adjoint` and
+/// `a_roots_plans_gradient_json_loads_back_byte_for_byte` are its family's
+/// representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_states_pass_and_terms_are_its_plans() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let both = to_nac("roots = [0, 2]\n");
     let (pass, one, nac) = (
         both.output(DfGradient::<Casscf>(PhantomData)),

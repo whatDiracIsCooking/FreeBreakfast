@@ -442,9 +442,16 @@ fn lifts(
         .collect()
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): a ladder of displaced metrics;
+/// `at_one_root_it_is_class_lift` and
+/// `the_doublets_spin_null_modes_do_not_lift` are its family's
+/// representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_null_block_rises_as_half_t_squared_l() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     let mut checked = 0;
     for name in ["h2co_ccpvdz_sa2", "h6_631g_sa2"] {
         with_case(name, |budget, gpu, sets, case| {

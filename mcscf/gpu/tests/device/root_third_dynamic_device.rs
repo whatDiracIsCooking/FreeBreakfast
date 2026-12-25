@@ -17,13 +17,12 @@
 //! - **Path agreement**: at z = 0, `k3_averaged` at
 //!   [`AVERAGED_ROOT`] equals `k3` to [`PATH`] of its largest element.
 //!
-//! The gate checks β = 10's one entry (2, 2, 2) at [`AVERAGED_ROOT`]
-//! alone, k = 2 and k = 0 over coordinate 2, the carbon's z, in the plan
-//! the family's gate cases share ([`one_coordinate`]). The same entry
-//! from a plan of its own, coordinates 2 and 4, the carbon's z and the
-//! oxygen's y, and the `2³` entries over them, and both roots' whole
-//! tensors at β = 3 and 10 are slow, the nightly's (`docs/testing.md`,
-//! "Slow cases").
+//! Every case is slow, the nightly's (`docs/testing.md`, "Slow cases"):
+//! β = 10's one entry (2, 2, 2) at [`AVERAGED_ROOT`] alone, k = 2 and
+//! k = 0 over coordinate 2, the carbon's z, in the plan the family shares
+//! ([`one_coordinate`]) and from a plan of its own, coordinates 2 and 4,
+//! the carbon's z and the oxygen's y, and the `2³` entries over them, and
+//! both roots' whole tensors at β = 3 and 10.
 
 #![allow(
     clippy::disallowed_macros,
@@ -148,9 +147,15 @@ fn the_roots_thirds_match(plan: &Plan<Run>, both: bool) {
     assert!(gap <= path, "k3_averaged at z = 0 is off by {gap:e}");
 }
 
+/// Slow (`docs/testing.md`, "Slow cases"): the shared plan's nineteen steps;
+/// `k2_first_order_values_are_the_harness_g_xy_a` and
+/// `k3_at_one_root_is_the_state_specific` are its family's representatives.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_second_roots_third_matches_the_harness_in_the_shared_plan() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
     the_roots_thirds_match(one_coordinate(), false);
 }
 

@@ -351,7 +351,8 @@ fn paired(got: &(Bars, Vec<f64>), (a, ah): (&Point, &[f64])) -> Vec<f64> {
     t
 }
 
-/// Slow: `at_one_root_the_uniform_walk_is_the_class_energy` is its fast representative.
+/// Slow: `along_one_direction_the_uniform_product_is_the_second_difference` is
+/// its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_a_turning_frame_every_classs_uniform_product_is_symmetric_and_the_second_difference() {
