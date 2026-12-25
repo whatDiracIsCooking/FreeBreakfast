@@ -1263,6 +1263,13 @@ in orthonormal coordinates; one child is by the midpoint.
   | 0.005 | 0.4851 | 0.4215 | 0.4873 |
   | 0.0005 | 0.00662 | 0.00506 | 0.00666 |
 
+  `Spawning::beside` makes the same run (#7069, `run::tests::children_made_beside_are_the_ones_placed_by_hand`):
+  three each side at an overlap of `exp(−0.16)`, 0.8 apart, and the threshold 0.05,
+  open from t = 0. The seven placed in the order it adds them end at its Gaussians,
+  amplitudes and populations to the bit, and so do seven at 0.85 placed where the
+  threshold 0.1 has them join, in modes `Vector` and `Overlap`. Placed by momentum, as
+  the table's were, the population is 8e-13 apart, rounding over the cut of 1e-6.
+
 - **The rest of the acceptance holds:** the first child's energy is its parent's within
   5.6e-17 (those beside it have their own), no `d_IJ` is asked, no sample reaches the cap.
 
