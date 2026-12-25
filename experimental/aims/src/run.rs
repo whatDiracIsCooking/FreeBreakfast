@@ -393,7 +393,8 @@ struct Watch {
 /// children, per state again by the field, state J's at `states + J`: its
 /// child's [`Key::Spawn`], [`Made`] and [`Regions`] are then no coupling's. The
 /// numbers from `2 states` on are no watch's: [`decided`] and [`Made`] use them for
-/// the children made beside another.
+/// the children made beside another, and [`Regions`] those from `3 states` on for
+/// the repeated children of a region ([`repeat`]).
 type History = Vec<Vec<Watch>>;
 
 /// The watch that is `j` ([`History`]) once two of the `states` have exchanged.
@@ -512,6 +513,19 @@ type Regions = HashSet<(usize, usize, Tick)>;
 fn decided(first: &Regions, (i, j, entry): (usize, usize, Tick), states: usize) -> bool {
     first.contains(&(i, j, entry))
         || (first.iter()).any(|&(k, l, made)| (k, l) == (i, j + 2 * states) && entry <= made)
+}
+
+/// The mark in [`Regions`] of the next repeated child of TBF `i`'s region of watch
+/// `j` that began at `entry`, under [`Spawning::repeats`]; none once it has `most`.
+fn repeat(
+    first: &Regions,
+    (i, j, entry): (usize, usize, Tick),
+    states: usize,
+    most: usize,
+) -> Option<(usize, usize, Tick)> {
+    (0..most)
+        .map(|k| (i, j + (3 + k) * states, entry))
+        .find(|mark| !first.contains(mark))
 }
 
 /// The basis, the watches, the regions and the TBFs' identities at one
@@ -1024,7 +1038,7 @@ fn offspring<C: Clone, E: Electronic<Carried = C>>(
                     }
                 })
             })?;
-            if x > spawn::OVERLAP_CAP {
+            if x > settings.spawning.most_overlap() {
                 return Ok(Some(spawn::Refusal::Overlapped(x)));
             }
         }
@@ -1090,7 +1104,8 @@ fn back_reach<C: Clone, E: Electronic<Carried = C>>(
 /// runs on from there; what the run had made after `t_0` is made again. With
 /// [`Spawning::repeated`], the parent then spawns at each later point of the
 /// same region where no TBF on the state overlaps the would-be child above
-/// [`spawn::OVERLAP_CAP`], the child joining there. Where the coupling is a
+/// [`spawn::OVERLAP_CAP`] (or [`Spawning::overlap_cap`]), at most
+/// [`Spawning::repeats`] times, the child joining there. Where the coupling is a
 /// potential, [`Spawning::beside`] makes more with the first, spread in momentum;
 /// they make none at the crossing they were made at.
 ///
@@ -1288,6 +1303,10 @@ impl<C: Clone> State<C> {
                 "the overlap of children beside each other is between 0 and 1"
             );
         }
+        assert!(
+            (settings.spawning.overlap_cap).is_none_or(|x| x > 0.0 && x <= 1.0),
+            "a child's largest overlap is between 0 and 1"
+        );
         let direction = settings.spawning.direction;
         if settings.spawning.potential_threshold.is_some()
             && direction != Direction::Momentum
@@ -1684,7 +1703,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                 };
                 let refuse_beside = |child: &Gaussian| {
                     let x = spawn::nearest(&on(at, j), child);
-                    if !later && x > spawn::OVERLAP_CAP {
+                    if !later && x > spawning.most_overlap() {
                         return Some(spawn::Refusal::Overlapped(x));
                     }
                     let x = Pair::new(parent.gaussian(), child).overlap().norm();
@@ -1770,7 +1789,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                             time: t,
                             error: e.into(),
                         })?;
-                        if x > spawn::OVERLAP_CAP {
+                        if x > spawning.most_overlap() {
                             refused.push(if later {
                                 spawn::Refusal::AtEntry(x)
                             } else {
@@ -1859,6 +1878,11 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     if !s.first.contains(&(i, j, entry)) {
                         continue;
                     }
+                    let mark = (spawning.repeats)
+                        .map(|most| repeat(&s.first, (i, j, entry), states, most));
+                    if mark == Some(None) {
+                        continue;
+                    }
                     let joining = s.basis.tbfs().len();
                     if joining >= spawning.cap {
                         s.refusals.push((t1, spawn::Refusal::Capped(joining)));
@@ -1896,6 +1920,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                                 ),
                                 beside: None,
                             });
+                            s.first.extend(mark.flatten());
                             s.basis.add(child);
                             s.history.push(watches(states, &settings));
                             let id = memo.child(parent_id, j, (next, s.level.unwrap_or(0)), next);
@@ -3530,6 +3555,83 @@ mod tests {
         }
         assert_eq!(counts[0], 1);
         assert!(counts[1] > 1, "{counts:?}");
+    }
+
+    /// #7072: [`Spawning::repeats`] and [`Spawning::overlap_cap`] on the run above.
+    /// Unset, or set to what they replace, they change nothing; at no repeat the run
+    /// is the one with [`Spawning::repeated`] off, at `n` the parent's one region has
+    /// the unbounded run's first `n`, and stopped within the region after
+    /// that and resumed it makes no other. A larger overlap makes more, each parent's
+    /// next sooner.
+    #[test]
+    fn a_region_makes_as_many_repeats_as_asked() {
+        let ran = |set: &dyn Fn(&mut Spawning), stop: Option<(&Path, usize)>| {
+            let mut settings = Settings {
+                mode: Coupling::Overlap,
+                spawning: Spawning {
+                    threshold: 4e-5,
+                    ..Spawning::new(Direction::Coupling)
+                },
+                dt: 2.0,
+                time: 900.0,
+                elements: Elements::Centroid,
+                substeps: 1,
+                refine: None,
+                selection: None,
+                prune: None,
+                propagator: Default::default(),
+                flip: Default::default(),
+                field: None,
+                norm_step: None,
+                norm_run: None,
+            };
+            set(&mut settings.spawning);
+            let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(7));
+            let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
+            let b = alone(&mut s, g, 1, &[Cut::WIDE.mass()], 2, &settings).unwrap();
+            let Some((dir, stop)) = stop else {
+                return run(&mut s, b, 2, &settings).unwrap();
+            };
+            let files = |stop| Files {
+                dir: dir.to_owned(),
+                every: 10,
+                stop,
+                deadline: None,
+                stop_file: None,
+            };
+            let ended = start_overlapping(&mut s, b, 2, &settings, &files(Some(stop))).unwrap();
+            assert!(matches!(ended, Ended::Stopped { point, .. } if point == stop));
+            let mut other = Surrogate::new(Cut::WIDE, Signs::Seeded(8));
+            let Ended::Done(o) = resume_overlapping(&mut other, &files(None)).unwrap().0 else {
+                panic!("no stop");
+            };
+            *o
+        };
+        let of_parent = |o: &Outcome<_>| -> Vec<f64> {
+            (o.spawns[1..].iter().filter(|s| s.parent == 0))
+                .map(|s| s.time)
+                .collect()
+        };
+        let plain = ran(&|_| (), None);
+        let far = of_parent(&plain);
+        same(&ran(&|s| s.repeats = Some(1000), None), &plain);
+        same(
+            &ran(&|s| s.overlap_cap = Some(spawn::OVERLAP_CAP), None),
+            &plain,
+        );
+        let none = ran(&|s| s.repeated = false, None);
+        same(&ran(&|s| s.repeats = Some(0), None), &none);
+
+        let near = of_parent(&ran(&|s| s.overlap_cap = Some(0.9), None));
+        println!("repeats of the parent at {far:?}, at an overlap of 0.9 at {near:?}");
+        assert!(!far.is_empty() && near.len() > 2 && near[0] < far[0]);
+        let two = |s: &mut Spawning| (s.overlap_cap, s.repeats) = (Some(0.9), Some(2));
+        let twice = ran(&two, None);
+        assert_eq!(of_parent(&twice), near[..2]);
+        let dir = std::env::temp_dir().join(format!("fb-aims-7072-{}", std::process::id()));
+        let between = (near[1] + 0.5 * (near[2] - near[1])) / 2.0;
+        same(&ran(&two, Some((&dir, between as usize))), &twice);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// On the cone at zero offset, the TBFs nearest the intersection: two

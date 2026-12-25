@@ -352,6 +352,49 @@ finished at all three (sample 21 stops at a root flip once the cap lets its TBF
 - Not run, for time: the same under `own state`, and the modes at the centres by
   `Propagator::Midpoint`.
 
+## What the rest of the samples' error is (`bath samples --place`, `bath elements`, #7072)
+
+One lever at a time on pyrazine, mode `Crude` under `span`, the first 30 of the
+samples above, everything a row does not name as there: the cap, where and when
+children are made, and the elements.
+
+```bash
+B="cargo run --release --locked --bin bath --"
+C="$B samples --mode crude --rule span --samples 30 --threads 2 --keep DIR"
+$C --cap 20,60,100 --place shipped
+$C --place shipped,first,second,dense
+$B elements --samples 4 --nodes 3,7,11 --threads 2
+```
+
+- **The cap:** 100, beside 60 and 20 made again.
+- **The place,** at the cap of 20, so for one number of TBFs: `first`, one child a
+  region (`Spawning::repeated` off); `second`, that and one more, made at the first
+  later point of the region its overlap allows (`Spawning::repeats` = 1); `shipped`,
+  as many of those as it allows; `dense`, as many as an overlap of 0.9 allows in place
+  of 0.6 (`Spawning::overlap_cap`).
+- **The elements:** every pair of a sample's last basis, by Gauss–Hermite quadrature on
+  the nodes of `Elements::Quadrature`, at least 3, 7 and 11 a coordinate. That
+  setting itself is no row: mode `Crude` does not take it, since its states follow r.
+
+**Written before a row was read:**
+
+- **An error** is as above: the rms over the 63 times of the mean curve less the
+  frozen start's grid, one a population, over the samples that finished in every row
+  compared.
+- **A lever accounts for a share of a population's error** when its row moves that error,
+  either way, by more than two of the *paired* standard errors, the jackknife's of the
+  difference over the same samples. The paired one decides because the rows share
+  their samples; the two rows' own errors combined are given beside it and decide
+  nothing. The cap is asked twice: 100 against 60 is what item 1 of the README's list asks
+  (more TBFs than 60), 100 against 20 the whole of it. A place is asked against
+  `shipped`.
+- **The elements** have no row to run again. Their share is bounded: `‖ΔH‖_F` over the
+  smallest eigenvalue of `S`, times 120 fs, bounds what their difference does to the
+  wavefunction, and twice that a population. Under 1e-3 they account for nothing.
+- **The draw.** 30 samples leave an error of their own, whatever the TBFs do. The rms
+  standard error of the mean curve says how much; it is given beside each row, and
+  decides nothing.
+
 ## The choice of mode on the family (`bath samples --model`, #6842)
 
 Whether four more models with a bath make pyrazine's choice of mode: the drawn

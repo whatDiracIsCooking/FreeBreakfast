@@ -28,7 +28,9 @@
 //! `--propagator midpoint`, `--samples n` (the first n), `--prune` (after each
 //! row the same one under `run::Prune`'s defaults, and what that took from the
 //! norm), `--flip refuse|follow` (a TBF whose state turns whole in a step:
-//! `Settings::flip`), `--selection energy|decoherence [--epsilon e]` (after each row the same
+//! `Settings::flip`), `--place shipped,first,second,dense` (where children are made,
+//! a row each: [`Place`]; it adds what the number of samples alone leaves to
+//! the error), `--selection energy|decoherence [--epsilon e]` (after each row the same
 //! one under that `Selection`, its draws on the sample's stream; both flags give
 //! the four rows, and [`paid`]'s table), and `--keep dir`, which
 //! writes each finished sample there and reads the ones it finds: a command
@@ -37,6 +39,11 @@
 //! cap beside the others over those that finished at all ([`Compared`]). The
 //! populations are the wavefunction's own ([`populations`]), not the engine's
 //! shares, so that all modes are read as the grid is.
+//!
+//! `bath elements [--samples n] [--cap n] [--nodes n,...]` runs the first samples
+//! in mode `Crude` and sets the elements of each one's last basis beside
+//! Gauss–Hermite quadrature on `Elements::Quadrature`'s nodes, at least so many a
+//! coordinate ([`Apart`]).
 //!
 //! `bath family --seed s --count n` draws n two-state, three-mode models and
 //! writes them to `models/family/<k>.toml` ([`member`]). Every other command
@@ -58,6 +65,7 @@ use fb_aims::grid::{self, Axis, Packet, Wavepacket};
 use fb_aims::initial::{self, Placement};
 use fb_aims::lvc::{LvcSurrogate, Vectors};
 use fb_aims::model::Lvc;
+use fb_aims::quadrature;
 use fb_aims::run::{self, Counted, Draws, Prune, Settings, pool};
 use fb_aims::selection::Selection;
 use fb_aims::spawn::{Direction, Refusal, Spawning};
@@ -135,6 +143,14 @@ const SWARM_POINTS: usize = 16000;
 const EPSILON: f64 = 1e-3;
 const MODES: [Coupling; 3] = [Coupling::Crude, Coupling::Vector, Coupling::Overlap];
 const UPPER: usize = 1;
+/// [`Place::Dense`]'s overlap for [`fb_aims::spawn::OVERLAP_CAP`]'s 0.6: a child
+/// at 0.9 of the basis's span brings 0.19 of its norm.
+const DENSE: f64 = 0.9;
+/// `elements`' samples and node counts a coordinate where no flag names others.
+const ELEMENT_SAMPLES: u64 = 4;
+const NODES: [usize; 3] = [3, 7, 11];
+/// A pair that takes more nodes than this is left out of `elements`' table.
+const MOST_NODES: usize = 30_000;
 
 /// One time of a curve.
 #[derive(Clone, Copy)]
@@ -501,9 +517,25 @@ fn usage() -> ! {
          samples also: [--elements centroid|centres] [--cap n,...] [--rule span|state]\n       \
          [--propagator orthonormal|midpoint] [--samples n] [--prune] [--keep dir]\n       \
          [--flip refuse|follow] [--selection energy|decoherence [--epsilon e]]\n       \
+         [--place shipped|first|second|dense,...]\n       \
+         bath elements [--samples n] [--cap n] [--nodes n,...] [--threads n]\n       \
          all but family also: [--model file.toml]"
     );
     exit(2)
+}
+
+/// Where and when children are made (#7072).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// `Spawning::new`'s: the first at the region's maximum, back to its start,
+    /// and as many repeated as the overlap allows.
+    Shipped,
+    /// The first alone.
+    First,
+    /// The first and one repeated, at the first point the overlap allows.
+    Second,
+    /// Repeated up to an overlap of [`DENSE`], the first child's test too.
+    Dense,
 }
 
 /// How one row of the engine's tables is run.
@@ -527,6 +559,7 @@ struct Case {
     selection: Option<Selection>,
     /// What becomes of a TBF whose state turns whole in a step.
     flip: Flip,
+    place: Place,
     /// The runs averaged; a swarm's is one.
     samples: u64,
 }
@@ -582,6 +615,12 @@ impl Case {
         if self.flip == Flip::Follow {
             out += ", followed";
         }
+        out += match self.place {
+            Place::Shipped => "",
+            Place::First => ", first alone",
+            Place::Second => ", one repeat",
+            Place::Dense => ", dense",
+        };
         out
     }
 
@@ -603,6 +642,9 @@ impl Case {
             spawning: Spawning {
                 cap: self.cap,
                 span: self.span,
+                repeated: self.place != Place::First,
+                repeats: (self.place == Place::Second).then_some(1),
+                overlap_cap: (self.place == Place::Dense).then_some(DENSE),
                 ..Spawning::new(Direction::Coupling)
             },
             dt: self.dt,
@@ -903,8 +945,8 @@ fn compare(curves: [&[Vec<f64>]; 2], reference: [&[f64]; 2]) -> Compared {
 
 /// `samples`' counts a run, then its rows compared ([`Compared`]): at several
 /// caps every two of them over the samples that finished at all, else each beside
-/// the first over those that finished in both.
-fn compared(cases: &[Case], ran: &[Vec<Ran>], references: &[Vec<Row>; 2]) {
+/// the first over those that finished in both. With `places`, [`drawn`] first.
+fn compared(cases: &[Case], ran: &[Vec<Ran>], references: &[Vec<Row>; 2], places: bool) {
     println!("\n| run | finished | at the cap | TBFs, mean | evaluations | overlaps |");
     println!("|---|---|---|---|---|---|");
     for (case, runs) in cases.iter().zip(ran) {
@@ -947,6 +989,9 @@ fn compared(cases: &[Case], ran: &[Vec<Ran>], references: &[Vec<Row>; 2]) {
         .flat_map(|b| (0..b).map(move |a| (a, b)))
         .filter(|&(a, _)| caps || a == 0)
         .collect();
+    if places {
+        drawn(cases, ran, references);
+    }
     println!(
         "\n| a | b | samples | population | error of a | error of b | b less a | errors combined | \
          paired | change | its error |"
@@ -1091,6 +1136,16 @@ fn points_of(index: u64, row: usize) -> ChaCha8Rng {
 
 /// `case`'s run, a sample's its `index`-th.
 fn ran(model: &Lvc, case: &Case, index: u64) -> Ran {
+    ran_to(model, case, index, &mut |_, _| ())
+}
+
+/// [`ran`], `last` given the backend and the basis at 120 fs.
+fn ran_to(
+    model: &Lvc,
+    case: &Case,
+    index: u64,
+    last: &mut dyn FnMut(&mut Counted<LvcSurrogate>, &Basis<Vectors>),
+) -> Ran {
     let settings = Settings {
         selection: case.selection.map(|rule| rule.on(index)),
         ..case.settings()
@@ -1168,6 +1223,9 @@ fn ran(model: &Lvc, case: &Case, index: u64) -> Ran {
             out.pruned = case.prune.then_some((removed, o.pruned));
             out.draws = case.selection.map(|_| o.selections.len());
             out.norm[1] = o.projected.iter().fold(0.0, |sum, (_, p)| sum + p.norm);
+            out.calls = [backend.count.total, backend.count.overlaps];
+            last(&mut backend, &o.basis);
+            return out;
         }
         Err(e) => {
             // A rebuild that was refused leaves rows past where it stopped.
@@ -1192,8 +1250,8 @@ fn range(n: impl Iterator<Item = usize> + Clone) -> String {
 }
 
 /// The rows of `cases`: what each run left and how far it is from both curves,
-/// then the curves themselves at every tenth time.
-fn engine(model: &Model, cases: &[Case], keep: Option<&Path>) {
+/// then the curves themselves at every tenth time; `places` is [`compared`]'s.
+fn engine(model: &Model, cases: &[Case], keep: Option<&Path>, places: bool) {
     let references = ["frozen", "adiabatic"].map(|start| (start, kept(model, start)));
     println!(
         "| run | against | S1: rms | largest | lower: rms | largest | \\|C\\|: rms | largest | \
@@ -1316,8 +1374,175 @@ fn engine(model: &Model, cases: &[Case], keep: Option<&Path>) {
     }
     if cases[0].swarm.is_none() {
         let [(_, frozen), (_, adiabatic)] = references;
-        compared(cases, &ran, &[frozen, adiabatic]);
+        compared(cases, &ran, &[frozen, adiabatic], places);
     }
+}
+
+/// The error a row's number of samples alone would leave: the root mean square over
+/// the times of the standard error of the mean `curves[sample][time]`.
+fn chance(curves: &[Vec<f64>]) -> f64 {
+    let n = curves.len() as f64;
+    rms((0..curves[0].len()).map(|t| {
+        let m = curves.iter().map(|c| c[t]).sum::<f64>() / n;
+        let v = curves.iter().map(|c| (c[t] - m).powi(2)).sum::<f64>();
+        (v / (n * (n - 1.0))).sqrt()
+    }))
+}
+
+/// Each row's error over its finished samples, [`chance`]'s part of it, and what is
+/// left once that is taken out in squares, which over many draws of the samples
+/// is the error of the mean of all.
+fn drawn(cases: &[Case], ran: &[Vec<Ran>], references: &[Vec<Row>; 2]) {
+    println!(
+        "\n| run | samples | population | error | of the draw | left |\n|---|---|---|---|---|---|"
+    );
+    for (case, runs) in cases.iter().zip(ran) {
+        let whole: Vec<&Ran> = runs.iter().filter(|r| r.refused.is_none()).collect();
+        if whole.len() < 2 {
+            continue;
+        }
+        let reference = &references[usize::from(case.mode != Coupling::Crude)];
+        type Of = fn(&Row) -> f64;
+        let populations: [(&str, Of); 2] = [("S1", |r| r.s1), ("lower", |r| r.lower)];
+        for (name, of) in populations {
+            let curves: Vec<Vec<f64>> = (whole.iter())
+                .map(|r| r.curve.iter().map(of).collect())
+                .collect();
+            let grid: Vec<f64> = reference.iter().map(of).collect();
+            let c = compare([&curves, &curves], [&grid, &grid]);
+            let by_chance = chance(&curves);
+            println!(
+                "| {} | {} | {name} | {:.4} ± {:.4} | {by_chance:.4} | {:.4} |",
+                case.name(),
+                whole.len(),
+                c.error[0],
+                c.spread[0],
+                (c.error[0].powi(2) - by_chance.powi(2)).max(0.0).sqrt()
+            );
+        }
+    }
+}
+
+/// How far mode `Crude`'s elements of one basis are from quadrature.
+#[derive(Clone)]
+struct Apart {
+    /// The pairs integrated, a TBF with itself among them.
+    pairs: usize,
+    /// The pairs left out, over [`quadrature::MAX_NODES`] a coordinate or
+    /// [`MOST_NODES`] in all, and the largest `|S^χ|` of one.
+    left_out: (usize, f64),
+    /// The most nodes a pair took.
+    nodes: usize,
+    /// The largest `|ΔS_ij|` and `|ΔH_ij|`.
+    largest: [f64; 2],
+    /// `‖ΔH‖_F` over the smallest eigenvalue of `S`: what the elements' difference
+    /// adds to the generator in the orthonormal basis at most, and over a time `t`
+    /// to the wavefunction at most `t` times.
+    rate: f64,
+}
+
+/// `basis`'s `S` and `H` beside `⟨χ_i|φ_i†(…)φ_j|χ_j⟩` with the electronic
+/// Hamiltonian, `Σ_K |K(r)⟩ E_K(r) ⟨K(r)|`, evaluated at the nodes of
+/// [`quadrature::nodes`] at `base`, `Elements::Quadrature`'s own, which mode `Crude`
+/// does not take: there the TBFs' electronic states follow r. The kinetic
+/// integral is the closed form.
+fn apart_from_nodes(
+    backend: &mut Counted<LvcSurrogate>,
+    basis: &Basis<Vectors>,
+    masses: &[f64],
+    base: usize,
+) -> Apart {
+    let step = (basis.clone().step_overlapping(backend, STEP)).unwrap_or_else(|e| fail(e));
+    let (s, h, tbfs) = (&step.start.s, &step.start.h, basis.tbfs());
+    let mut reader = LvcSurrogate::new(backend.inner.model().clone(), Signs::Off);
+    let mut out = Apart {
+        pairs: 0,
+        left_out: (0, 0.0),
+        nodes: 0,
+        largest: [0.0; 2],
+        rate: 0.0,
+    };
+    let mut squares = 0.0;
+    for (j, ket) in tbfs.iter().enumerate() {
+        for (i, bra) in tbfs[..=j].iter().enumerate() {
+            let pair = Pair::new(bra.gaussian(), ket.gaussian());
+            let count: Option<usize> = (bra.gaussian().momentum.iter())
+                .zip(&ket.gaussian().momentum)
+                .zip(bra.gaussian().width.iter().zip(&ket.gaussian().width))
+                .map(|((p, q), (a, b))| quadrature::rule_size((q - p).abs() / (a + b).sqrt(), base))
+                .product();
+            if count.is_none_or(|n| n > MOST_NODES) {
+                out.left_out.0 += 1;
+                out.left_out.1 = out.left_out.1.max(pair.overlap().norm());
+                continue;
+            }
+            let nodes = quadrature::nodes(bra.gaussian(), ket.gaussian(), base)
+                .expect("every coordinate has a rule");
+            let [v, w] = [bra, ket].map(|t| vector(t.carried(), t.signs(), t.state()));
+            let mut overlap = Complex64::new(0.0, 0.0);
+            let mut potential = overlap;
+            for (r, weight) in nodes.points.iter().zip(&nodes.weights) {
+                let (point, here) =
+                    (reader.evaluate(r, &Want::default(), None)).unwrap_or_else(|e| fail(e));
+                let along = |v: [f64; 2], k| {
+                    let u = vector(&here, &[1.0; 2], k);
+                    v[0] * u[0] + v[1] * u[1]
+                };
+                let at: f64 = (0..2)
+                    .map(|k| along(v, k) * point.energies[k] * along(w, k))
+                    .sum();
+                overlap += weight;
+                potential += weight * at;
+            }
+            let dot = v[0] * w[0] + v[1] * w[1];
+            let off = [
+                (dot * overlap - s[(i, j)]).norm(),
+                (dot * pair.kinetic(masses) + potential - h[(i, j)]).norm(),
+            ];
+            out.pairs += 1;
+            out.nodes = out.nodes.max(nodes.points.len());
+            out.largest = std::array::from_fn(|k| out.largest[k].max(off[k]));
+            squares += if i == j { 1.0 } else { 2.0 } * off[1] * off[1];
+        }
+    }
+    out.rate = squares.sqrt() / s.eigenvalues()[0];
+    out
+}
+
+/// `elements`' table, a line for each sample and node count.
+fn elements(model: &Lvc, case: &Case, nodes: &[usize]) {
+    println!(
+        "| sample | TBFs | nodes, least | most a pair | pairs | left out | their largest overlap | \
+         largest dS | largest dH | on the wavefunction over 120 fs, at most |"
+    );
+    println!("|{}", "---|".repeat(10));
+    let lines: Vec<String> = (0..case.samples)
+        .into_par_iter()
+        .map(|index| {
+            let mut out = String::new();
+            let run = ran_to(model, case, index, &mut |backend, basis| {
+                for &n in nodes {
+                    let a = apart_from_nodes(backend, basis, model.masses(), n);
+                    out += &format!(
+                        "| {index} | {} | {n} | {} | {} | {} | {:.1e} | {:.1e} | {:.1e} | {:.1e} |\n",
+                        basis.tbfs().len(),
+                        a.nodes,
+                        a.pairs,
+                        a.left_out.0,
+                        a.left_out.1,
+                        a.largest[0],
+                        a.largest[1],
+                        a.rate * EVERY * ROWS as f64
+                    );
+                }
+            });
+            if let Some(why) = run.refused {
+                out = format!("| {index} | refused: {why} |\n");
+            }
+            out
+        })
+        .collect();
+    print!("{}", lines.concat());
 }
 
 /// The modes' rows of one start, mode `Crude`'s under both refusal rules.
@@ -1334,6 +1559,7 @@ fn each(swarm: Option<(Placement, usize)>) -> Vec<Case> {
         prune: false,
         selection: None,
         flip: Flip::Refuse,
+        place: Place::Shipped,
         samples: swarm.map_or(SAMPLES, |_| 1),
     };
     let crude = [true, false].map(|span| case(Coupling::Crude, span));
@@ -1375,7 +1601,7 @@ fn swarms() -> Vec<Case> {
 }
 
 /// The `--flag value` pairs of the command line, and `--prune`, which has none.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct Flags {
     threads: usize,
     mode: Option<Coupling>,
@@ -1389,6 +1615,9 @@ struct Flags {
     selection: Option<Selection>,
     epsilon: Option<f64>,
     flip: Option<Flip>,
+    places: Vec<Place>,
+    /// `elements`' alone.
+    nodes: Vec<usize>,
     keep: Option<PathBuf>,
     model: Option<PathBuf>,
 }
@@ -1442,6 +1671,22 @@ impl Flags {
                 }
                 ("--flip", "refuse") => out.flip = Some(Flip::Refuse),
                 ("--flip", "follow") => out.flip = Some(Flip::Follow),
+                ("--place", list) => {
+                    let place = |name| match name {
+                        "shipped" => Some(Place::Shipped),
+                        "first" => Some(Place::First),
+                        "second" => Some(Place::Second),
+                        "dense" => Some(Place::Dense),
+                        _ => None,
+                    };
+                    out.places = list.split(',').map(place).collect::<Option<_>>()?;
+                }
+                ("--nodes", list) => {
+                    let nodes: Option<Vec<usize>> =
+                        list.split(',').map(|n| n.parse().ok()).collect();
+                    let odd = |n: &usize| n % 2 == 1 && *n <= quadrature::MAX_NODES;
+                    out.nodes = nodes.filter(|n| n.iter().all(odd))?;
+                }
                 ("--keep", dir) => out.keep = Some(dir.into()),
                 ("--model", file) => out.model = Some(file.into()),
                 _ => return None,
@@ -1465,7 +1710,26 @@ impl Flags {
             || self.prune
             || self.selection.is_some()
             || self.flip.is_some()
+            || !self.places.is_empty()
             || self.keep.is_some()
+    }
+
+    /// `elements`' case, `None` for a flag it does not take.
+    fn for_elements(&self) -> Option<Case> {
+        let known = Flags {
+            threads: self.threads,
+            samples: self.samples,
+            caps: self.caps.clone(),
+            nodes: self.nodes.clone(),
+            model: self.model.clone(),
+            ..Flags::default()
+        };
+        let case = Case {
+            samples: self.samples.unwrap_or(ELEMENT_SAMPLES),
+            cap: self.caps.first().copied().unwrap_or(SAMPLE_CAP),
+            ..each(None)[0]
+        };
+        (*self == known && self.caps.len() < 2).then_some(case)
     }
 
     /// Where samples are kept: `--keep`'s directory, and with `--model` the
@@ -1494,6 +1758,13 @@ impl Flags {
                     flip: self.flip.unwrap_or(c.flip),
                     ..c
                 })
+            })
+            .flat_map(|c| {
+                let places = match &self.places[..] {
+                    [] => vec![c.place],
+                    places => places.to_vec(),
+                };
+                places.into_iter().map(move |place| Case { place, ..c })
             })
             .flat_map(|c| {
                 let selected = self.selection.map(|_| Case {
@@ -1530,9 +1801,22 @@ fn main() {
         std::fs::create_dir_all(dir).unwrap_or_else(|e| fail(format!("{}: {e}", dir.display())));
     }
     let run = |cases| {
-        pool(flags.threads).install(|| engine(&model(), &flags.of(cases), keep.as_deref()));
+        let places = !flags.places.is_empty();
+        let cases = flags.of(cases);
+        pool(flags.threads).install(|| engine(&model(), &cases, keep.as_deref(), places));
     };
     match command {
+        ["elements"] => {
+            let Some(case) = flags.for_elements() else {
+                usage()
+            };
+            let nodes = match &flags.nodes[..] {
+                [] => &NODES,
+                nodes => nodes,
+            };
+            pool(flags.threads).install(|| elements(&model().lvc, &case, nodes));
+        }
+        _ if !flags.nodes.is_empty() => usage(),
         ["samples"] => run(each(None)),
         _ if flags.only_samples() => usage(),
         ["swarms"] => run(swarms()),
@@ -1578,6 +1862,7 @@ mod tests {
                     prune: false,
                     selection: None,
                     flip: Flip::Refuse,
+                    place: Place::Shipped,
                     samples: 1,
                 };
                 let settings = Settings {
@@ -1761,6 +2046,77 @@ mod tests {
             assert_eq!(follows, value == "follow");
         }
         assert!(Flags::read(&["--flip", "whole"]).is_none());
+
+        let place = |list| Flags::read(&[&args[..4], &["--place", list]].concat());
+        let cases = place("shipped,first,second,dense").unwrap().of(each(None));
+        let files: Vec<String> = cases.iter().map(|c| c.file(0)).collect();
+        assert_eq!(
+            files,
+            [
+                "crude-span-0.txt",
+                "crude-span-firstalone-0.txt",
+                "crude-span-onerepeat-0.txt",
+                "crude-span-dense-0.txt"
+            ]
+        );
+        assert_eq!(
+            cases[0].settings().spawning,
+            each(None)[0].settings().spawning
+        );
+        let of = |k: usize| {
+            let s = cases[k].settings().spawning;
+            (s.repeated, s.repeats, s.overlap_cap)
+        };
+        assert_eq!(of(1), (false, None, None));
+        assert_eq!(of(2), (true, Some(1), None));
+        assert_eq!(of(3), (true, None, Some(DENSE)));
+        assert!(place("sparse").is_none());
+
+        assert!(Flags::read(&["--nodes", "3,8"]).is_none());
+        let case = |args: &[&str]| Flags::read(args).unwrap().for_elements();
+        let one = case(&["--samples", "2", "--cap", "5", "--nodes", "3"]).unwrap();
+        assert_eq!(
+            (one.samples, one.cap, one.file(0)),
+            (2, 5, "crude-span-cap5-0.txt".into())
+        );
+        assert!(case(&["--flip", "follow"]).is_none() && case(&["--cap", "3,5"]).is_none());
+    }
+
+    /// #7072: mode `Crude`'s elements on a sample's last basis are the integrals of
+    /// the model's Hamiltonian, by quadrature to rounding from 7 nodes; without the
+    /// curvature they are not.
+    #[test]
+    fn the_crude_elements_are_the_integrals() {
+        let model = Model::read(models(PYRAZINE)).lvc;
+        let case = Case {
+            cap: 3,
+            ..each(None)[0]
+        };
+        for curved in [true, false] {
+            let mut off = vec![];
+            let case = Case { curved, ..case };
+            ran_to(&model, &case, 0, &mut |backend, basis| {
+                off = [3, 7]
+                    .map(|n| apart_from_nodes(backend, basis, model.masses(), n))
+                    .to_vec();
+            });
+            for a in &off {
+                let ([ds, dh], (left_out, overlap)) = (a.largest, a.left_out);
+                println!(
+                    "curved {curved}: dS {ds:.1e}, dH {dh:.1e}, {left_out} out, {overlap:.1e}"
+                );
+                assert!(a.pairs >= 5 && a.pairs + left_out == 6 && overlap < 1e-5);
+                assert!(ds <= 1e-10);
+            }
+            assert_eq!(off[1].largest[1] <= 1e-12, curved);
+        }
+    }
+
+    /// The spread of `n` samples' mean, constant over the times.
+    #[test]
+    fn the_draw_leaves_the_standard_error() {
+        let curves: Vec<Vec<f64>> = [0.0, 1.0, 2.0].iter().map(|&x| vec![x; 4]).collect();
+        assert!((chance(&curves) - (1.0_f64 / 3.0).sqrt()).abs() < 1e-15);
     }
 
     /// `ensemble` over the model gives each of `case`'s samples to the bit: the
