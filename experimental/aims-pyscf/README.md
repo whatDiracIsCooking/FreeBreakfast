@@ -1,6 +1,6 @@
 # aims-pyscf — SA-CASSCF energies, gradients, couplings and overlaps from PySCF, in-process
 
-A host-only experiment (milestones 97, 101, 124 and 143): PySCF run inside the
+A host-only experiment (milestones 97, 101, 124, 143 and 145): PySCF run inside the
 Rust process through PyO3, with no worker process and no wire format unless a
 run asks for several ("Worker processes"). Each
 call gives the N state energies of a state-averaged CASSCF (equal weights),
@@ -19,7 +19,7 @@ backend", below).
 | `src/sa_casscf.py` | The PySCF call sequence, one stateless function, `include_str!`ed and loaded with `PyModule::from_code`. It makes no decision: every setting arrives from Rust |
 | `Pyscf` | The embedded interpreter with its own copy of the module loaded (`Pyscf::new`); `evaluate(problem, settings, geometry, want, start) -> Point`; `between(problem, frame, a, b) -> Overlap`, two converged points' ("Orbitals that follow the nuclei"); `calls() -> Calls` |
 | `Problem` | Symbols, basis name, `charge`, `ncas`, `nelecas`, `two_s` (held by PySCF's spin penalty, `fix_spin_`, and checked at every call), `nstates` |
-| `Settings` | Every solver setting, the orbital `Carry`, the `Frame` of the couplings and overlaps ("Orbitals that follow the nuclei") and PySCF's thread count, the one thread option (`lib.num_threads`). `Default` is the set below |
+| `Settings` | Every solver setting, the orbital `Carry`, the `Frame` of the couplings and overlaps ("Orbitals that follow the nuclei") and PySCF's own thread count (`lib.num_threads`), which numpy's and scipy's BLAS do not follow: theirs is `OMP_NUM_THREADS` ("Worker processes"). `Default` is the set below |
 | `Want` | What a call computes beyond the energies: `gradients` (states; one kernel per distinct state), `couplings` (ordered pairs `(I, J)`), `overlap` (a carried `Converged`) |
 | `Overlap` | `states`, `O_IJ = ⟨φ_I(R_carried)|φ_J(R)⟩`, `core_active`, the largest core–active MO overlap element, and `singular`, its singular values |
 | `Point`, `Converged`, `Matrix` | Energies, `(state, gradient)` per wanted state, macro iterations and wall time; the converged MOs (AO × MO) and one CI vector per state, row-major `Vec<f64>` with shapes, owned on the Rust side |
@@ -78,7 +78,7 @@ from first principles. At a 0.02 bohr move, `Overlap` started the SA energy
 `Settings::default()`: `conv_tol` 1e-10 (the issue's), `conv_tol_grad` 1e-7,
 the CI solver's `conv_tol` 1e-12, the augmented Hessian's `ah_conv_tol`
 1e-14, `ah_start_tol` 1e-4 and `ah_max_cycle` 60, 100 macro iterations at
-most, the cold RHF at 1e-12, one thread. Why each is tighter than PySCF's:
+most, the cold RHF at 1e-12, one PySCF thread. Why each is tighter than PySCF's:
 
 - A state's energy, unlike the average, is not stationary in the orbitals:
   it carries an error first-order in the orbitals' residual. At PySCF's
@@ -1078,9 +1078,10 @@ gives them again. A file that sets `elements = "centres"` has to name its mode
 now, or is refused. `spawn`'s own defaults are as they were, so its commands
 here stand.
 
-**The fourth round (milestone 143) changed none of them**; `fb_aims`' README, "The
-defaults, and what to use", says why for `mode`, `propagator`, `tested`, `flip`,
-`selection` and `[dynamics.prune]`. What ethylene adds:
+**Neither the fourth round (milestone 143) nor the fifth (145) changed one of them**;
+`fb_aims`' README, "The defaults, and what to use", says why for `mode`, `propagator`,
+`cap`, `tested`, `flip`, `selection`, the norm's bounds and `[dynamics.prune]`. What the
+molecules add:
 
 - **`propagator = "orthonormal"`** in mode `"crude"`: the midpoint loses 6.3 % of the
   norm by t = 100 at dt = 10, and this one is the nearer to dt = 2.5 at no
@@ -1089,13 +1090,31 @@ defaults, and what to use", says why for `mode`, `propagator`, `tested`, `flip`,
   beside the seam S0 at t = 100 is 0.858 at 10 and 0.868 at 2.5, and has not settled
   between 5 and 2.5 ("The time step"). Under `[field]` it need not resolve the gap,
   which the substeps do ("Under a light pulse").
-- **`workers`** stays 1: two save 11 to 12 % of a single run with the box to itself,
-  and were slower beside other work ("Worker processes"). At three states and
-  10 TBFs two on the same 2 threads halve a step ("What a 100 fs sample costs"). For an ensemble use
-  `--jobs`: two jobs took 37 to 40 % less time than two workers over the same ten
-  samples ("The ensemble again, three ways").
-- **`[dynamics.prune]`** stays off. Those ten samples say nothing for or against it:
-  nothing could be removed at its default `time` by t = 400.
+- **`workers`** stays 1, the tables being split: two save 11 to 12 % of a single run of
+  2 to 5 TBFs with the box to itself, and were slower beside other work ("Worker
+  processes"); at three states and 10 TBFs two on the same 2 threads halve a step ("What
+  a 100 fs sample costs"). Take 2 for a run that stays at its cap. For an ensemble whose
+  samples are mostly one TBF use `--jobs`: two jobs took 37 to 40 % less time than two
+  workers over the same ten samples ("The ensemble again, three ways"). At the cap
+  the two were not compared.
+- **`spawn_threshold`** stays 1e-3. At three states take 5e-3, which the budget asks for
+  and no table shows to be as good: S1 is 0.003 apart at t = 580 ("What a 100 fs
+  sample costs"). The ensemble ran at 5e-3 only and says nothing on the choice.
+- **`cap`** stays 20, for the engine's tables. 10 is what a 50 fs ensemble at three
+  states can pay, at a step of 26 s for 52; it filled in seven samples of eight,
+  from t = 690 at the earliest, and then refused 19 to 223 spawns. What that does to the
+  curve is not known: no sample ran at another ("The ethylene ensemble to 50 fs").
+- **`[dynamics.prune]`** stays off. By t = 400 nothing could be removed at its default
+  `time`; at three states it took 3 TBFs in eight samples to 50 fs, 1.5e-4 of the norm at the
+  most ("The ethylene ensemble to 50 fs"). It frees a place under a full cap, so it goes
+  with a low one.
+- **`[dynamics.siblings]`** makes no child here, whatever it says ("The norm's bounds and
+  the siblings").
+- **`states` and the active space** are the molecule's and have no default. Two states and
+  the RHF's frontier pair served ethylene to t = 400; at three, three samples of eight
+  stopped by 50 fs on a change of solution ("The ethylene ensemble to 50 fs"). Of
+  methaniminium two states make one S1 at four samples of ten and another at six, so
+  look at `trajectory --pi` before an ensemble ("A second molecule").
 
 The run is #5190's (`spawning::settings`): the file's mode (`Crude` by
 default), its elements (in the other modes at the centroid by default, "At the
@@ -2555,8 +2574,9 @@ units and needed, but `phase` (0). Without the table a run is as it was.
   refused without one, this backend having no other potential. The pulse before
   that is lost to it: under 1 % of the envelope's area if the coupling's peak over
   the gap is 8 times the threshold or more.
-- **Mode `"crude"`, the default, takes no field** and is refused by name: name
-  `mode = "vector"` or `"overlap"`.
+- **Every mode takes it**, `"crude"`, the default, since #7080: the engine has the light's
+  element there from #7076. The rows below are mode `"vector"`'s, at the
+  centres, where none is named.
 - **`substeps` resolves the carrier and the gap, `dt` the nuclei.** Between a TBF and
   its child the light's element turns by `Δ dt` a step. It is interpolated across the
   step without that turn, which each substep has back at its midpoint (#6976,
@@ -2577,6 +2597,8 @@ has the last sign on it twice, which is wrong whenever a state turns.
 | The linear model below: one child at dt = 0.375 against the grid | 5 % | 2.9 % |
 | The same with S1 flat, every dt from 5 down: of the transfer, at least (#6976) | 0.95 | 0.9965 |
 | With the slope, every dt from 5 down against dt = 0.375 (#6976) | 5 % | 0.3 % |
+| The first row in mode `"crude"`, by the overlaps of the points' states in the frame that follows the nuclei (#7080) | 1e-12 | 0, of S1 = 0.286, over 6 overlaps; 0.28 off with the dipoles following too |
+| The linear model in mode `"crude"`, the same three bars (#7080) | the same | 2.9 %, 0.9965, 0.3 % |
 | `[field]`'s keys and refusals; no field and no threshold in the example without one | equal | equal |
 
 PySCF itself turned a state 12 to 18 times in that run's 20 calls. With `[field]` absent,
@@ -2602,7 +2624,8 @@ pulse's top, t = 82.5, and joined at its first point:
 
 The first two are 99.75 apart, against 100 within 5 %. At dt = 5, 33 steps for 88 and
 the default threshold, `aims run` gives 7.504e-3, a ratio of 0.751 and 0.2 % from
-the row's, in 114 evaluations and 5.7 minutes. Before #6976, with the light's element
+the row's, in 114 evaluations and 5.7 minutes. In mode `"crude"` (#7080) the same run gives 7.504e-3
+too, in 114 evaluations and 33 overlaps. Before #6976, with the light's element
 on a line across the step, the ratios were 0.693, 0.691 and 0.547 at dt = 1.875 and 0.403
 at dt = 5, where neither the substeps nor the threshold mended it.
 
@@ -2612,7 +2635,7 @@ for it to fail: over the packet's own density the gap spreads by
 `√(Σ ΔF² / 4α)` = 0.0192 hartree, so part of the packet is off resonance. On a
 linear model with ethylene's gap, dipole and spread
 (`the_pulse_on_a_linear_model_of_ethylene`, no PySCF, under a second), as ratios
-to first order at the centre:
+to first order at the centre, AIMS' the same in modes `Vector` and `Crude`:
 
 | | ratio |
 |---|---|

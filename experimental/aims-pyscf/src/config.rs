@@ -426,9 +426,9 @@ impl Field {
         }
     }
 
-    /// Refuses, naming the key, a number the engine would panic on, a
-    /// polarisation of 0 and a mode that takes no field.
-    fn check(&self, mode: Coupling) -> Result<(), String> {
+    /// Refuses, naming the key, a number the engine would panic on and a
+    /// polarisation of 0.
+    fn check(&self) -> Result<(), String> {
         let p = self.polarisation;
         if !p.iter().all(|x| x.is_finite()) || p == [0.0; 3] {
             return Err(format!("field.polarisation = {p:?}: not a direction"));
@@ -448,13 +448,6 @@ impl Field {
                 "field.duration = {}: not a positive number",
                 self.duration
             ));
-        }
-        if mode == Coupling::Crude {
-            return Err(
-                "field: refused in mode \"crude\", which has no element for it; \
-                 dynamics.mode takes \"vector\" or \"overlap\""
-                    .into(),
-            );
         }
         Ok(())
     }
@@ -720,7 +713,7 @@ impl Config {
             }
         }
         if let Some(f) = &self.field {
-            f.check(d.mode)?;
+            f.check()?;
         }
         if !(d.screen.is_finite() && d.screen >= 0.0) {
             return Err(format!("dynamics.screen = {}: negative", d.screen));

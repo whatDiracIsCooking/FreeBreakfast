@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 
-use fb_aims::electronic::{self as aims, Electronic, Persist, Signs};
+use fb_aims::basis::Coupling;
+use fb_aims::electronic::{self as aims, Electronic, Overlaps, Persist, Signs};
 use fb_aims::field::{Envelope, Pulse};
 use fb_aims::gaussian::Gaussian;
 use fb_aims::grid::{Axis, Packet, Wavepacket};
@@ -13,9 +14,9 @@ use fb_aims::run::{self, Outcome};
 
 use super::the_aims_binary::{example, examples, refusal, vector_example};
 use super::{backend, settings};
-use crate::Converged;
 use crate::config::{Config, FIELD_THRESHOLD, Siblings};
 use crate::electronic::SaCasscf;
+use crate::{Converged, Frame, Settings};
 
 fn pulse_example() -> String {
     std::fs::read_to_string(examples().join("ethylene_pulse.toml")).unwrap()
@@ -24,8 +25,8 @@ fn pulse_example() -> String {
 /// With no `[field]` the example's settings have no pulse and no threshold for
 /// one, as they had before the key; with one, the pulse is the file's, its
 /// phase 0 by default and its children's threshold [`FIELD_THRESHOLD`]. An
-/// unknown key, a missing one, a value no pulse has, mode `"crude"` and a
-/// threshold with no field are refused by name.
+/// unknown key, a missing one, a value no pulse has and a threshold with no
+/// field are refused by name. Every mode takes one, `"crude"` too.
 #[test]
 fn a_config_s_field() {
     for text in [example(), vector_example()] {
@@ -85,8 +86,12 @@ fn a_config_s_field() {
     }
     let m = refusal(&with("", &format!("{keys}phase = inf")));
     assert!(m.contains("field.phase = inf"), "{m}");
-    let m = refusal(&format!("{}\n[field]\n{keys}", example()));
-    assert!(m.contains("field: refused in mode \"crude\""), "{m}");
+    let c = Config::parse(&format!("{}\n[field]\n{keys}", example()), &examples()).unwrap();
+    let s = c.settings();
+    pulse.phase = 0.0;
+    assert_eq!((s.mode, c.frame()), (Coupling::Crude, Frame::Follow));
+    assert_eq!(s.field, Some((pulse, [0.0, 0.6, -0.8])));
+    assert_eq!(s.spawning.potential_threshold, Some(FIELD_THRESHOLD));
     let m = refusal(&with("potential_threshold = 0.0", keys));
     assert!(m.contains("dynamics.potential_threshold = 0"), "{m}");
     let m = refusal(&text.replace("dt = 10.0", "dt = 10.0\npotential_threshold = 0.02"));
@@ -100,6 +105,8 @@ fn a_config_s_field() {
 struct Kept {
     inner: SaCasscf,
     made: HashMap<Vec<u8>, (aims::Point, Converged)>,
+    /// `between`'s, by the two points' bytes.
+    overlaps: HashMap<[Vec<u8>; 2], Vec<Vec<f64>>>,
     /// States PySCF returned negated beside the carried point's.
     turned: usize,
 }
@@ -109,6 +116,7 @@ impl Kept {
         Kept {
             inner,
             made: HashMap::new(),
+            overlaps: HashMap::new(),
             turned: 0,
         }
     }
@@ -144,6 +152,18 @@ impl Electronic for Kept {
             self.turned += (0..o.len()).filter(|&k| o[k][k] < 0.0).count();
         }
         self.made.insert(key, made.clone());
+        Ok(made)
+    }
+}
+
+impl Overlaps for Kept {
+    fn between(&mut self, a: &Converged, b: &Converged) -> Result<Vec<Vec<f64>>, aims::Error> {
+        let key = [a, b].map(|c| self.inner.carried_out(c));
+        if let Some(made) = self.overlaps.get(&key) {
+            return Ok(made.clone());
+        }
+        let made = self.inner.between(a, b)?;
+        self.overlaps.insert(key, made.clone());
         Ok(made)
     }
 }
@@ -214,12 +234,27 @@ impl Electronic for Turning<'_> {
     }
 }
 
-/// `config`'s run over `backend`, as `config::run` starts it, with no files.
-fn over<E: Electronic<Carried: Clone>>(backend: &mut E, config: &Config) -> Outcome<E::Carried> {
+impl Overlaps for Turning<'_> {
+    fn between(
+        &mut self,
+        a: &Self::Carried,
+        b: &Self::Carried,
+    ) -> Result<Vec<Vec<f64>>, aims::Error> {
+        let mut o = self.kept.between(&a.0, &b.0)?;
+        for (row, s) in o.iter_mut().zip(a.1) {
+            row.iter_mut().zip(b.1).for_each(|(x, t)| *x *= s * t);
+        }
+        Ok(o)
+    }
+}
+
+/// `config`'s run over `backend`, as `config::run` starts it, with no files and
+/// no curvature.
+fn over<E: Overlaps<Carried: Clone>>(backend: &mut E, config: &Config) -> Outcome<E::Carried> {
     let (s, start) = (config.settings(), config.start(0).unwrap());
     let c = config.dynamics.initial_state;
     let basis = run::alone(backend, start.gaussian, c, &start.masses, 2, &s).unwrap();
-    run::run(backend, basis, 2, &s).unwrap()
+    run::run_overlapping(backend, basis, 2, &s).unwrap()
 }
 
 /// The engine aligns the dipoles itself, by the overlap that aligns the
@@ -234,44 +269,62 @@ fn over<E: Electronic<Carried: Clone>>(backend: &mut E, config: &Config) -> Outc
 /// dipoles following the carried point they are not, by over 1e-2: there each
 /// step's end has the light's coupling of the wrong sign when the state turned
 /// in that step.
+///
+/// In mode `"crude"` too, in the frame that follows the nuclei, where a pair's
+/// element is a TBF's dipoles through the overlap of the two points' states
+/// ([`Overlaps::between`]), in whatever signs each point has.
 #[test]
 fn a_state_that_turns_between_points_keeps_its_light() {
     let test = "a_state_that_turns_between_points_keeps_its_light";
-    let Some(pyscf) = backend(test) else {
-        return;
-    };
     let text = pulse_example()
         .replace("dt = 1.875", "dt = 5.0")
         .replace("time = 165.0", "time = 25.0")
         .replace("duration = 165.0", "duration = 30.0")
         .replace("centre = 82.5", "centre = 10.0");
-    let mut config = Config::parse(&text, &examples()).unwrap();
-    config.field.as_mut().unwrap().amplitude = 0.05;
-    let mut kept = Kept::new(SaCasscf::new(pyscf, config.problem(), settings()));
-    let plain = over(&mut kept, &config);
-    assert_eq!(plain.spawns.len(), 1);
-    let calls = kept.made.len();
-    let mut run = |following: bool| {
-        let mut turning = Turning {
-            kept: &mut kept,
-            following,
-            calls: 0,
+    let crude = text
+        .replace("mode = \"vector\"", "mode = \"crude\"")
+        .replace("elements = \"centres\"\n", "");
+    for (text, mode) in [(text, Coupling::Vector), (crude, Coupling::Crude)] {
+        let Some(pyscf) = backend(test) else {
+            return;
         };
-        over(&mut turning, &config).populations(2)[1]
-    };
-    let (raw, twice) = (run(false), run(true));
-    let s1 = plain.populations(2)[1];
-    eprintln!(
-        "S1 {s1:.6}; state 1 turning, {:.1e} off, and {:.1e} with its dipoles followed too; \
-         {calls} calls, {} states PySCF turned itself",
-        (raw - s1).abs(),
-        (twice - s1).abs(),
-        kept.turned
-    );
-    assert_eq!(kept.made.len(), calls, "the same evaluations");
-    assert!(s1 > 0.05, "{s1}");
-    assert!((raw - s1).abs() <= 1e-12, "{raw} against {s1}");
-    assert!((twice - s1).abs() > 1e-2, "{twice} against {s1}");
+        let mut config = Config::parse(&text, &examples()).unwrap();
+        assert_eq!(config.settings().mode, mode);
+        config.field.as_mut().unwrap().amplitude = 0.05;
+        let settings = Settings {
+            frame: config.frame(),
+            ..settings()
+        };
+        let mut kept = Kept::new(SaCasscf::new(pyscf, config.problem(), settings));
+        let plain = over(&mut kept, &config);
+        assert_eq!(plain.spawns.len(), 1);
+        let calls = (kept.made.len(), kept.overlaps.len());
+        assert_eq!(calls.1 > 0, mode == Coupling::Crude);
+        let mut run = |following: bool| {
+            let mut turning = Turning {
+                kept: &mut kept,
+                following,
+                calls: 0,
+            };
+            over(&mut turning, &config).populations(2)[1]
+        };
+        let (raw, twice) = (run(false), run(true));
+        let s1 = plain.populations(2)[1];
+        eprintln!(
+            "{mode:?}: S1 {s1:.6}; state 1 turning, {:.1e} off, and {:.1e} with its dipoles \
+             followed too; {} calls and {} overlaps, {} states PySCF turned itself",
+            (raw - s1).abs(),
+            (twice - s1).abs(),
+            calls.0,
+            calls.1,
+            kept.turned
+        );
+        let now = (kept.made.len(), kept.overlaps.len());
+        assert_eq!(now, calls, "the same evaluations and overlaps");
+        assert!(s1 > 0.05, "{s1}");
+        assert!((raw - s1).abs() <= 1e-12, "{raw} against {s1}");
+        assert!((twice - s1).abs() > 1e-2, "{twice} against {s1}");
+    }
 }
 
 /// First-order perturbation theory with the nuclei held, `|∫ μ ε(t) g(t)
@@ -348,7 +401,7 @@ const PLANAR: (f64, f64, f64) = (0.375_265_22, 1.530_167_59, 0.019_248_22);
 /// element turns by `Δ dt` between a step's ends, 1.9 radians at dt = 5, where a
 /// line across the step kept `sinc⁴(Δ dt / 2)` = 0.55 of the transfer; without
 /// its turn (#6976) at least 0.95 is kept where S1 is flat, and with the slope
-/// dt = 5 is within 5 % of dt = 0.375.
+/// dt = 5 is within 5 % of dt = 0.375. In mode `"crude"` too, by its own element.
 ///
 /// `[dynamics.siblings]` (#7077) makes no child beside the pulse's own: the run is
 /// the same with it.
@@ -374,8 +427,12 @@ fn the_pulse_on_a_linear_model_of_ethylene() {
     };
     let dipole = vec![vec![0.0, mu], vec![mu, 0.0]];
     let none = vec![vec![0.0; 2]; 2];
-    let aims = |slope: f64, dt: f64, substeps: usize, siblings: Option<Siblings>| {
-        let mut c = example.clone();
+    let crude = pulse_example()
+        .replace("mode = \"vector\"", "mode = \"crude\"")
+        .replace("elements = \"centres\"\n", "");
+    let crude = Config::parse(&crude, &examples()).unwrap();
+    let aims = |c: &Config, slope: f64, dt: f64, substeps: usize, siblings: Option<Siblings>| {
+        let mut c = c.clone();
         c.dynamics.siblings = siblings;
         (c.dynamics.dt, c.dynamics.substeps) = (dt, substeps);
         let s = c.settings();
@@ -384,7 +441,7 @@ fn the_pulse_on_a_linear_model_of_ethylene() {
         let mut e = surrogate.with_dipole(&stack).unwrap();
         let g = Gaussian::new(vec![0.0], vec![0.0], 0.0, vec![WIDTH]);
         let basis = run::alone(&mut e, g, 0, &[MASS], 2, &s).unwrap();
-        let made = run::run(&mut e, basis, 2, &s).unwrap();
+        let made = run::run_overlapping(&mut e, basis, 2, &s).unwrap();
         assert!(made.norm_drift <= 1e-10, "{}", made.norm_drift);
         made.populations(2)[1] / whole
     };
@@ -408,34 +465,38 @@ fn the_pulse_on_a_linear_model_of_ethylene() {
     let over = held(spread).over_the_packet() / whole;
     let one = held(spread).one_child(82.5) / whole;
     eprintln!("grid {exact:.4}; held: over the packet {over:.4}, into one child {one:.4}");
-    let mut rows = vec![];
-    for (dt, substeps) in [
-        (5.0, 4),
-        (5.0, 32),
-        (2.5, 4),
-        (1.875, 4),
-        (0.9375, 4),
-        (0.375, 4),
-    ] {
-        let fine = [0.0, slope].map(|slope| aims(slope, dt, substeps, None));
-        rows.push(fine);
-        let x = 0.5 * gap * dt;
-        eprintln!(
-            "dt {dt}, {substeps} substeps: flat {:.4} (sinc⁴ {:.4}), linear {:.4}",
-            fine[0],
-            (x.sin() / x).powi(4),
-            fine[1]
-        );
+    for c in [&example, &crude] {
+        let mode = c.dynamics.mode;
+        let mut rows = vec![];
+        for (dt, substeps) in [
+            (5.0, 4),
+            (5.0, 32),
+            (2.5, 4),
+            (1.875, 4),
+            (0.9375, 4),
+            (0.375, 4),
+        ] {
+            let fine = [0.0, slope].map(|slope| aims(c, slope, dt, substeps, None));
+            rows.push(fine);
+            let x = 0.5 * gap * dt;
+            eprintln!(
+                "{mode:?}, dt {dt}, {substeps} substeps: flat {:.4} (sinc⁴ {:.4}), linear {:.4}",
+                fine[0],
+                (x.sin() / x).powi(4),
+                fine[1]
+            );
+        }
+        let fine = rows[rows.len() - 1];
+        for [flat, linear] in &rows {
+            assert!(*flat >= 0.95, "{rows:?}");
+            assert!((linear / fine[1] - 1.0).abs() <= 0.05, "{rows:?}");
+        }
+        assert!((fine[0] - 1.0).abs() < 0.02, "{}", fine[0]);
+        assert!((fine[1] / exact - 1.0).abs() < 0.05, "{fine:?}, {exact}");
     }
-    let fine = rows[rows.len() - 1];
-    for [flat, linear] in &rows {
-        assert!(*flat >= 0.95, "{rows:?}");
-        assert!((linear / fine[1] - 1.0).abs() <= 0.05, "{rows:?}");
-    }
-    let [with, without] = [Some(Siblings::default()), None].map(|s| aims(slope, 5.0, 4, s));
+    let [with, without] =
+        [Some(Siblings::default()), None].map(|s| aims(&example, slope, 5.0, 4, s));
     assert_eq!(with, without);
-    assert!((fine[0] - 1.0).abs() < 0.02, "{}", fine[0]);
-    assert!((fine[1] / exact - 1.0).abs() < 0.05, "{fine:?}, {exact}");
     assert!((over / exact - 1.0).abs() < 0.05, "{over}, {exact}");
     assert!(exact < 0.8, "{exact}");
 }

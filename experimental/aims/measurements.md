@@ -385,7 +385,7 @@ $B elements --samples 4 --nodes 3,7,11 --threads 2
   either way, by more than two of the *paired* standard errors, the jackknife's of the
   difference over the same samples. The paired one decides because the rows share
   their samples; the two rows' own errors combined are given beside it and decide
-  nothing. The cap is asked twice: 100 against 60 is what item 1 of the README's list asks
+  nothing. The cap is asked twice: 100 against 60 is what the README's list asked
   (more TBFs than 60), 100 against 20 the whole of it. A place is asked against
   `shipped`.
 - **The elements** have no row to run again. Their share is bounded: `‖ΔH‖_F` over the
