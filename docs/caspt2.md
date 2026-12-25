@@ -37,6 +37,7 @@ holds, and the issue's PR amends the page if the code proves it wrong.
 | Frozen core | `frozen_core`, spelled as `[mp2]`'s ([`mp2.md`](mp2.md), "Config"), `false` by default | One spelling for every correlated method |
 | Spin | Every root has the molecule's spin; spin-free classes over spin-summed RDMs, the Fock spin-averaged | OpenMolcas's open-shell CASPT2, with no g1 to g3 correction |
 | A RAS reference | `[caspt2]` beside a `[rasci]` or a `[rasscf]`, the same eight classes over the RAS root, **the internal space omitted**: no function is built for the CAS-sector determinants outside the RAS space ("The four references") | OpenMolcas's RASPT2, which omits it; what it is worth is reported, not built (−9.4e-5 to −1.9e-3 hartree on the prototype's cases, its least denominator 0.25, no intruder) |
+| A core-excited reference | `min_holes` above 0: the class functions that refill the core, those whose determinants have fewer than `min_holes` holes in RAS1, are **projected out** of the first-order space ("The classes") | The CI has no element between the core-open and the core-full determinants, so the first-order space has none either. Kept, they move an averaged root by 0.4 to 1.4 millihartree and are intruders at IPEA 0.25, down to 0.0025 hartree (`experimental/ras/hexs`, its README's "The verdict"). OpenMolcas keeps them: its CASPT2 does not know of HEXS |
 | What is built | The energy alone; no reverse pass or tangent | The shapes a gradient reads are kept ("What a gradient will read") |
 | Layouts | Row-major, the last index fastest, everywhere | The tree's tensor convention, and `nevpt2::integrals`' |
 
@@ -127,7 +128,9 @@ each intermediate over the extended space at `max_holes + 1` and
 `max_electrons + 1`: that is exact for dm1 to dm3, dm2f and dm3f, and for
 dm4f with F̂′'s active block, since F̂′\|0⟩ is again a vector of the
 space. dm4f with f_tu whole would need two more of each, and is not
-built.
+built. Under a lower limit the extended space is also one hole below
+`min_holes`, and every row of the table is exact there with F̂′'s active
+block, dm4f among them.
 
 ## The zeroth-order Hamiltonian
 
@@ -156,7 +159,10 @@ within each subspace, at `ipea = 0`; a rotation across subspaces changes
 the RAS space itself and is not a symmetry. f_tu whole over a RAS
 reference is not built: it is not OpenMolcas's (4.6e-3 to 1.3e-2 hartree
 off), and its dm4f needs the extended space at +2, up to 35 times the +1
-space's dimension on a [10, 2, 10] space.
+space's dimension on a [10, 2, 10] space. A lower limit binds by itself:
+with `min_holes` above 0, f_tu between RAS1 and the rest is zeroed even
+where `max_holes` is the most RAS1 can hold, since f_{1s,t} would carry
+F̂\|0⟩ out of the space.
 
 ## The classes
 
@@ -200,6 +206,38 @@ no functions at its particle count (Srs over one active electron), is
 empty and contributes 0, where NEVPT2 refuses it. **The
 uncoupled energy** of a class is PC's finish with A for K,
 E_t = −c Σ_k (Uᵀ b_t)_k² / (λ_k + Δ_t), c PC's weight.
+
+**The core-refilling functions.** Over a reference with
+`min_holes = max_holes` above 0 every determinant of \|0⟩ has the same
+number of holes in RAS1, and each function E_pq E_rs\|0⟩ changes it by a
+fixed amount: one down for each active label in RAS1 it creates into, one
+up for each it annihilates from. A label whose count falls is struck. With
+[x] = 1 for x in RAS1 and 0 elsewhere:
+
+| Class | Struck where |
+|---|---|
+| Sr | [u] > [t] + [v] |
+| Si | [t] + [u] > [v] |
+| Sijr | [t] > 0 |
+| Sij | [t] + [u] > 0 |
+| Sir, both blocks | [t] > [u] |
+| Sijrs, Srsi, Srs | nowhere |
+
+A struck label is taken out of S, A and b before S is cut, and out of both
+sides of every coupling. S and A have no element between a struck label
+and a kept one, since F̂′ keeps the count, so the cut of the kept block is
+its own and nothing else in a class changes. The refilling functions'
+H0 − E0 is −21 to −12 hartree at the relaxed roots of
+`experimental/ras/hexs`, minus the core hole's energy plus the function's
+own.
+
+Where `max_holes` is above `min_holes` a function has determinants on both
+sides and striking labels is not the projection; `[caspt2]` refuses that
+reference.
+
+**A test's switch keeps them**, `Refilling::Keep` in `caspt2`'s `Inputs`,
+with no config key: it is what OpenMolcas computes, so it is the only one
+an outside program checks.
 
 ## The couplings
 
@@ -414,7 +452,11 @@ multistate forms"):
   naming the pair, never rotated arbitrarily. Each rotated state is
   solved in its own first-order space, H0 the average's Fock (F̂′ over a
   RAS reference) and E0_Ĩ = ⟨Ĩ\|F̂\|Ĩ⟩. A rotated state is a combination
-  of the roots, so it is a vector of the RAS space.
+  of the roots, so it is a vector of the RAS space. Over a core-excited
+  reference F_IJ is the same over f and over F̂′: every root has the same
+  number of core holes and f_{1s,t} changes it. A rotated state has that
+  number too, so one set of struck labels serves every state and
+  coupling.
 - **H_eff** = ⟨Ĩ\|H\|J̃⟩ + ½ (⟨Ĩ\|H\|Ψ1_J̃⟩ + ⟨J̃\|H\|Ψ1_Ĩ⟩), the
   reference block Uᵀ R U, R = ⟨I\|H\|J⟩ over the input roots (diag(E)
   over CASSCF or CASCI roots), the off-diagonals from J̃'s amplitudes
@@ -451,7 +493,7 @@ reach the step only through the converged state average
 `[rasci]` the config has, and the same things of each: C, the CI
 vectors, the string sets, each root's energy and the (n_core, n_act)
 split; the weights from `[casscf]` and `[rasscf]` alone; and of a RAS
-reference its `ras`, `max_holes` and `max_electrons`
+reference its `ras`, `min_holes`, `max_holes` and `max_electrons`
 ([`rasscf.md`](rasscf.md), "Config"), its CI vectors in block order.
 More than one, or none, is refused when the config is read. A `[casci]`
 or a `[rasci]` is non-stationary, so f_ia couples its classes; a
@@ -468,6 +510,15 @@ determinants of the CAS sector outside the RAS space, which a RAS root's
 H\|0⟩ and E_tu\|0⟩ reach, have no function, as in OpenMolcas. The
 reference is a RAS root whatever its limits; at limits that do not bind
 it is the CAS root and the energy CASPT2's.
+
+A `[rasci]` or a `[rasscf]` with `min_holes` above 0 is a reference like
+any other: a root is a vector of the CAS sector with zeros, and S, A, b
+and the couplings are exact at the extended space. **It should be a
+`[rasscf]`'s root, not a `[rasci]`'s at the ground state's orbitals.**
+There the orbitals are not relaxed for the hole and the valence part of
+H0 has small and negative denominators: water's four roots have ⟨Ψ1\|Ψ1⟩
+of 1.3 to 74 and energies that mean nothing. The reference weight a run
+prints shows it; nothing refuses it.
 
 ## Frozen core
 
@@ -546,6 +597,8 @@ nonzero; a negative shift, imaginary shift or IPEA; a `frozen_core` past
 the core; and an unknown key, each naming its key. A multistate form
 beside a state-averaged `[rasscf]`, fixed or dynamic, or a multi-root
 `[rasci]` runs over its RAS roots as over a CAS reference's.
+Setup also refuses a RAS reference whose `min_holes` is above 0 and below
+its `max_holes`, `Unsupported` naming both keys ("The classes").
 With `multistate` the step's body is `fb_mcscf::caspt2::multistate`'s,
 the state-specific stages once a rotated state.
 
@@ -615,6 +668,20 @@ RAS root over F̂′ with the internal space omitted, its goldens
 | A RAS reference at limits that do not bind | the CASPT2 total over the same CAS root | 1e-10 hartree | the same space |
 | XMS, XDW and RMS over a state-averaged RASSCF, F_IJ with f_tu whole, H0 F̂′ | the RAS goldens' multistate case | 1e-10; 1e-8 hartree | as XMS |
 | OpenMolcas's RASPT2 E2, IPEA 0.25 included, and XMS correlation energies at IPEA 0 | `tests/data/caspt2_outside/`, its RAS rows | 2e-4 hartree | as the CAS rows: DF-MP2's error under 1e-4; IPEA in OpenMolcas's frame ("IPEA") |
+| Each class's S, A and b over a core-excited root, the struck labels' rows zero | the HEXS goldens (`caspt2/hexs/`) | 1e-10 | as at a RAS one |
+| Each coupling's σ there | the HEXS goldens | 1e-10 relative | one contraction |
+| The coupled total of each root of the averages and of the state-specific minima, at every shift | the HEXS goldens | 1e-8 hartree; at IPEA 0.25 too, whose least denominator at water's `_ss` is 0.79 with the functions projected and 0.0025 with them kept | as the coupled total |
+| XMS over the four roots | the HEXS goldens' XMS cases | U and F_IJ 1e-10; H_eff 1e-8 hartree | as XMS |
+| The refilling functions kept and, uncoupled, alone | E2(keep) − E2(project), class by class | 1e-12 hartree | the two sides share no element of S or A |
+| OpenMolcas's RASPT2 E2 at IPEA 0 over ammonia's four averaged roots, the functions kept | `tests/data/caspt2_outside/`, its HEXS rows | 2e-4 hartree | as the CAS rows; the variant apart, `"project"` is 6e-4 to 1.4e-3 from it. Water's average there is the symmetric saddle and is not compared |
+
+**OpenMolcas's one element that is not this page's.** Its H0 between VJTU
+and VJAI (Si and Sijr, through f_ia) is √2 times the operators'
+(`caspt2/sgm.F90`: 1 and √2 where the mirror pair, Sr and Srsi, has √½ and
+1). It is zero where f_ia is, at a state-specific minimum and in XMS over
+an average's own stationary point (`"keep"` is its XMS within 1.1e-8), and
+up to 7.2e-5 hartree over one root's Fock at averaged orbitals, inside the
+bar above. A comparison at a tighter bar has to put it in.
 
 ## Out of scope
 
@@ -624,4 +691,6 @@ corrections; a rotation of the active orbitals to natural orbitals under
 IPEA; spin-orbit coupling; a mixed-spin effective Hamiltonian. Over a
 RAS reference: the internal space (the CAS-sector determinants outside
 the RAS space, "The four references"); f_tu whole between subspaces;
-GAS.
+GAS. Over a core-excited reference: `min_holes` below `max_holes`; the
+core-refilling part of the internal space, which is omitted with the
+rest.

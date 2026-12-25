@@ -29,6 +29,9 @@ Where a milestone issue and this page disagree, the page holds.
 | Where the CI runs | gpu0, fp64 alone | The CASSCF's: the space is smaller than the CAS it restricts, so there is still nothing to split |
 | The layout over several blocks | The full one alone; `Layout::Symmetric` over a space of more than one block is a caller's error | The symmetric layout packs one square block's triangle; over several blocks the string swap maps block (a, b) onto (b, a), which is a pairing of blocks the packing does not have. It halves a singlet's sigma, which a RAS space, already smaller than its CAS, does not need. A CAS keeps it where it is used today |
 | The CI response's spin over several blocks | The CI-relaxed Hessian's response over a space of more than one block carries the CI solver's penalty λ (S² − S(S+1)) after its sigma (`fb_ci::solver::penalize`, the solve's own λ = 1 hartree): its operator `P (H₀ − E_r) P`, the roots' residuals off them and the coupled product's CI rows. A CAS's response, the symmetric layout's or the full one's over `N_α ≠ N_β`, is unchanged | The full layout holds every spin of the sector, where the CASSCF's symmetric layout kept a singlet's response out of the triplets: with a triplet below an averaged root and a preconditioner that is not spin-free the operator is indefinite (#4556: at `nh3_631g_ras121_sa2`'s SCF orbitals, root 1 at −55.871 hartree, the response's `pcg` met `p·Ap = −6.9e-12`). The roots are of spin S and H′ keeps spin, so the response's solution is unchanged, and the penalty lifts every higher spin by at least 2λ: the operator is positive off the roots when they are the sector's lowest of spin S |
+| The lower limit | `min_holes`, a limit on RAS1's holes from below, α and β together, 0 by default: a filter on the same class pairs, no shift of the Hamiltonian and no new string set. 1 is OpenMolcas's HEXS, 2 its DEXS | Both limits read a string's class alone, so the space stays a list of blocks and every launch over a block table is unchanged. It is what OpenMolcas computes: the core-excited roots agree within 4.7e-9 hartree (`experimental/ras/hexs`, its README's "The verdict") |
+| The 1s in a RASSCF over a core hole | Held: `hold_ras1 = true` leaves every pair of RAS1's orbitals out of the minimization, and `[rasscf]` with `min_holes` above 0 is refused without it | The projection fixes how many electrons RAS1 holds, not which orbital it is. Relaxed, the minimum has the 1s doubly occupied in the core and the hole in an orbital of 2s and 3s functions, 14.6 to 19.5 hartree lower, and the point that keeps the hole is a saddle of index 4. Holding costs 0.16 to 0.40 eV on an absolute position |
+| The extended space under a lower limit | `min_holes − 1` below as `max_holes + 1` above, for the sigma and every RDM the tree reads | Each is exact there and at no smaller reach; at `min_holes = 1` it is the extended space of no lower limit |
 | The orbital step | The CASSCF's, over `Pairs` with the inter-subspace active pairs | A rotation across subspaces changes the energy once the space is restricted; one within a subspace still does not |
 
 ## The space
@@ -36,8 +39,12 @@ Where a milestone issue and this page disagree, the page holds.
 **The subspaces.** `ras = [n1, n2, n3]` splits the n_cas = n1 + n2 + n3
 active orbitals, in their order, into RAS1 [0, n1), RAS2 [n1, n1 + n2) and
 RAS3 [n1 + n2, n_cas), active indices. A determinant is in the space when
-RAS1 has at most `max_holes` holes and RAS3 at most `max_electrons`
-electrons, α and β together; RAS2 is unrestricted.
+RAS1 has at least `min_holes` and at most `max_holes` holes and RAS3 at
+most `max_electrons` electrons, α and β together; RAS2 is unrestricted.
+`min_holes` is 0 where it is not given. With RAS1 the core orbitals of one
+atom, `min_holes = 1` takes out every determinant with a full core, and
+the lowest roots are the core-excited states: the core-valence separation
+of a RAS wavefunction (HEXS; at 2 holes DEXS). The limit is on RAS1 only.
 
 **The class of a string.** A string of one spin has h holes in RAS1 (n1
 less its electrons there) and e electrons in RAS3; (h, e) is its class.
@@ -48,17 +55,20 @@ conventions"). Each class has a first address and a count, and `address`
 is over that order. The set built is the extended space's (below): every
 string of a class some determinant of it can take. A CAS is one class, (0, 0)
 with n1 = n3 = 0, whose order is `cistring`'s: `StringSet::new` is that
-case and gives exactly what it gives today.
+case and gives exactly what it gives today. A lower limit changes no
+string set: a string with fewer holes than `min_holes` still pairs with
+one that has more, and the extended space reads the strings of the pairs
+left out.
 
 **The replacement lists** keep the fixed stride `N (n − N + 1)` and their
 order. A replacement whose target string is outside the set carries
 `u32::MAX`, a target no set holds, which the kernels skip.
 
 **The blocks.** A pair of classes (h_α, e_α), (h_β, e_β) is allowed when
-h_α + h_β ≤ `max_holes` and e_α + e_β ≤ `max_electrons`. A CI vector is
-the concatenation of the allowed pairs' blocks, **α class major**, β class
-ascending within it, each block **alpha-major** over its two classes'
-strings: the determinant (I_α, I_β) of block b is element
+`min_holes` ≤ h_α + h_β ≤ `max_holes` and e_α + e_β ≤ `max_electrons`. A
+CI vector is the concatenation of the allowed pairs' blocks, **α class
+major**, β class ascending within it, each block **alpha-major** over its
+two classes' strings: the determinant (I_α, I_β) of block b is element
 
 ```text
 first(b) + (I_α − first_α(c_α)) n_β(c_β) + (I_β − first_β(c_β))
@@ -72,11 +82,12 @@ class pair is not allowed has no element. A CAS is one block and
 
 **The extended space.** The sigma's intermediate D
 ([`casscf.md`](casscf.md), "The CI"; `fb_ci::sigma`) and the RDMs' run
-over the space at the limits `max_holes + 1` and `max_electrons + 1`.
-Its string sets are the ones built, for both: the space's blocks are a
-subset of the extended space's, each over the same strings, so a
-determinant has one string address in both and a block table each. Why
-one more of each is enough: between two vectors b and c of the space,
+over the space at the limits `min_holes − 1` (0 at 0), `max_holes + 1` and
+`max_electrons + 1`. Its string sets are the ones built, for both: the
+space's blocks are a subset of the extended space's, each over the same
+strings, so a determinant has one string address in both and a block table
+each. Why one more of each is enough: between two vectors b and c of the
+space,
 
 ```text
 ⟨b| E_tu E_vw |c⟩ = Σ_K ⟨b|E_tu|K⟩ ⟨K|E_vw|c⟩
@@ -84,14 +95,14 @@ one more of each is enough: between two vectors b and c of the space,
 
 over every determinant K of the sector, and ⟨K|E_vw|c⟩ is non-zero only
 for K one replacement from a determinant of the space. A replacement moves
-one electron, which adds at most one hole to RAS1 and at most one electron
-to RAS3, both at once when it moves from RAS1 to RAS3, so every K that
-contributes is in the extended space, and the sum over its rows is
-complete. σ is that sum with c's coefficients contracted by the
-integrals; Γ is it between two vectors; γ and the one-electron term read
-D on the space's rows alone. S² moves spins between the two strings and
-leaves every orbital's occupation, so it maps the space into itself and
-needs no extended rows.
+one electron, which adds at most one hole to RAS1 or takes at most one
+from it, and adds at most one electron to RAS3, a hole and an electron at
+once when it moves from RAS1 to RAS3, so every K that contributes is in
+the extended space, and the sum over its rows is complete. σ is that sum
+with c's coefficients contracted by the integrals; Γ is it between two
+vectors; γ and the one-electron term read D on the space's rows alone. S²
+moves spins between the two strings and leaves every orbital's occupation,
+so it maps the space into itself and needs no extended rows.
 
 The RDMs CASPT2 reads need no more: dm3 and dm2f, dm3f between two
 vectors of the space by the same argument, a generator at a time, and
@@ -100,6 +111,20 @@ dm4f with the active Fock zeroed between subspaces ([`caspt2.md`](caspt2.md),
 itself and dm4f is the transition dm3 between ⟨0\| and F\|0⟩. With f_tu
 whole, F\|0⟩ leaves the space and dm4f would need two more holes and
 electrons; `[caspt2]` does not build that.
+
+A product of k generators between two vectors of one space needs ⌊k/2⌋
+each way, so dm3 needs no more under a lower limit either. **Between two
+spaces it can**: when the bra's space has no lower limit it bounds no
+intermediate from below, and the downward reach is k − 1, stopping at 0
+holes. That is still 1 for dm2, and for every density at `min_holes = 1`;
+the tree forms no dm3 between a ground and a DEXS space. A transition dm1
+has no intermediate and needs none.
+
+**What a lower limit saves** is the CI vector, not the intermediates. At
+`min_holes = 1` the extended space is the one with no lower limit
+(`[2, 4, 8]`, one hole and one electron, three electrons a spin: 1760
+determinants for 2180, 31800 extended either way); at 2 it is 2 % smaller
+(171508 for 175080 at two holes and two electrons).
 
 **Device tables.** A class a string, the block tables of the space and
 of the extended space (a block's first row, its α and β classes' first
@@ -147,6 +172,32 @@ A rotation of the active orbitals among themselves is the one-index
 transform of [`casscf.md`](casscf.md)'s H′ with p over the active
 orbitals too.
 
+**A held RAS1.** `hold_ras1 = true` drops RAS1's block and the core
+block's RAS1 rows: every pair with a RAS1 orbital in it, against the core,
+RAS2, RAS3 and the virtuals. The packed vector, g, H, the convergence test
+and ‖g‖ are over the pairs left, and RAS1's orbitals stay the start's to
+rounding. It is not a statement that those pairs are redundant: under
+exactly one hole none is. With one RAS1 orbital and exactly one hole the
+1s holds one electron in every determinant, and a generator that fills
+or empties it leaves the space. At two holes it is empty in every
+determinant and is one more virtual, so 1s–virtual alone is redundant.
+Dropping them is what keeps the core hole in the 1s, since the energy over
+every pair has no minimum there.
+
+The ground state a core-excited one is compared with needs it too. With
+the 1s in RAS1 and at most one hole there, a hole in a valence orbital
+correlates more than one in the 1s, so over every pair the 1s rotates out
+of RAS1 and the loop does not converge (water and stretched ammonia of
+`experimental/ras/hexs`, in OpenMolcas too).
+
+**A held loop may stop at a symmetric saddle.** Averaged over water's four
+core-excited roots, a start with the molecule's symmetry stops at a point
+of least eigenvalue −0.058: the gradient has no component along the mode,
+which mixes orbitals of different symmetries. The minimum it leads to is
+32 millihartree lower and symmetric again, with a core orbital and a RAS2
+one of different symmetries exchanged. OpenMolcas stops there too. The
+loop does not look for it ([`casscf.md`](casscf.md), "The loop").
+
 **Canonicalization** is the CASSCF's: the core and the virtuals alone, in
 the state-averaged Fock. The active orbitals stay as the loop left them,
 since a rotation within a subspace is redundant and one across subspaces
@@ -154,9 +205,10 @@ is not.
 
 ## The refusals
 
-`fb_mcscf::ras`'s spec is built from `ras`, N_α, N_β, `max_holes` and
-`max_electrons`, and refuses at construction, `InvalidConfig` naming the
-key:
+`fb_mcscf::ras`'s spec is built from `ras`, N_α, N_β, `min_holes`,
+`max_holes` and `max_electrons`, and refuses at construction,
+`InvalidConfig` naming the key (the two of `hold_ras1`, a key of
+`[rasscf]` and none of the spec's, are that table's):
 
 - **`max_holes = 0`**: RAS1 is always full, so it is core, and its
   rotations against the core are redundant. Put it in the core.
@@ -166,7 +218,17 @@ key:
   none, and its subspace's rotations against RAS2 are redundant. RAS1
   holds at most Σ_σ min(n1, n_cas − N_σ) holes, RAS3 at most
   Σ_σ min(n3, N_σ) electrons; at N_α = N_β these are min(2 n1, 2 n_cas − N)
-  and min(2 n3, N). Merge the space into RAS2.
+  and min(2 n3, N). Merge the space into RAS2. **With `min_holes` above
+  0**, `max_holes` may be the most RAS1 can hold, since the space is
+  restricted from below and RAS1 is still not RAS2; above the most it is
+  refused.
+- **`min_holes` above `max_holes`**: no determinant meets both.
+- **`min_holes` above 0 with n1 = 0**: there is no RAS1 to hold a hole.
+- **`min_holes` above the holes RAS1 can hold**,
+  Σ_σ min(n1, n_cas − N_σ).
+- **`[rasscf]` with `min_holes` above 0 and `hold_ras1` not `true`**,
+  naming both keys: its minimum is not a core-hole state ("The pairs").
+- **`hold_ras1 = true` with n1 = 0**: there is nothing to hold.
 - **n1 = n3 = 0**: the space is a CAS. Use `[casci]` or `[casscf]`.
 - **A limit given for an empty space**: `max_holes` with n1 = 0,
   `max_electrons` with n3 = 0. Each limit is required when its space is
@@ -223,17 +285,29 @@ takes `[casci]`'s keys and `[rasscf]` `[casscf]`'s
 |---|---|---|
 | `ras` | (required) | `[n1, n2, n3]`, the orbitals of RAS1, RAS2 and RAS3; n_cas is their sum |
 | `max_holes` | (required when n1 > 0) | The most holes in RAS1, α and β together |
+| `min_holes` | `0` | The fewest holes in RAS1, α and β together; 1 is HEXS, 2 DEXS |
 | `max_electrons` | (required when n3 > 0) | The most electrons in RAS3, α and β together |
 | `active` | the frontier orbitals | The active orbitals' 0-based indices in the SCF's order; **in the order given, the first n1 are RAS1, the next n2 RAS2, the last n3 RAS3**. Left out, the n_cas frontier orbitals ascending, so RAS1 the lowest |
+| `hold_ras1` | `false` | `[rasscf]` alone: RAS1's orbitals are the start's, every pair of theirs left out ("The pairs"). Required with `min_holes` above 0 |
+| `transition_dipoles` | `false` | `[rasci]` alone, with `start = "input"`: the dipoles from the input run's roots to this one's ("Transition dipoles") |
 
 `ncas` is not a key of either: it would restate `ras`'s sum. `nelecas`,
 `nroots` and `start` are `[casci]`'s; `[rasscf]` adds `weights`,
 `conv_tol`, `conv_tol_grad` and `max_cycle` at `[casscf]`'s defaults, and
 `dynamic_weights_beta` as `[casscf]`'s ("Dynamic weights"). `[rasci] start =
 "input"` takes a `[rasscf]` run's orbitals, `[rasscf] start = "input"` a
-`[rasscf]` run's orbitals and CI and refuses a spec that differs from
-the one written beside them ([`step_files.md`](step_files.md), "The
-CASSCF's start", which #3473 and #3476 extend).
+`[rasscf]` run's orbitals and CI, and refuses one whose space, `ras`,
+`nelecas` and core, differs from the one written beside them
+([`step_files.md`](step_files.md), "The CASSCF's start", which #3473 and
+#3476 extend). **Over a file whose limits differ** (`min_holes`,
+`max_holes`, `max_electrons`, `nroots`) in the same space it takes the
+orbitals and not the CI; an `active` naming other columns than the file's
+active ones is refused either way.
+
+A core-excited calculation is two runs: a `[rasscf]` of the ground state
+with the 1s in RAS1, `max_holes = 1` and `hold_ras1 = true`, and then, from
+its files, `[rasci] start = "input"` with `min_holes = 1` for the roots at
+its orbitals or `[rasscf] start = "input"` for their own.
 
 Setup refuses, before anything is allocated: each of "The refusals",
 naming its key; a `nelecas` and multiplicity that do not fit n_cas, as
@@ -273,6 +347,32 @@ writes ([`casscf.md`](casscf.md), "What a run writes"), the CI vectors in
 the space's block order with the spec beside them, so a restart checks
 it. The files and their loads are [`step_files.md`](step_files.md)'s,
 added by the steps' issues (#3473, #3476).
+
+## Transition dipoles
+
+`[rasci] transition_dipoles = true`, with `start = "input"`, gives the
+dipoles from each root J of the `[rasscf]` run in `input` to each root I
+of this one, the two over one set of orbitals:
+
+```text
+⟨J|μ|I⟩ = −Σ_tu r_tu ⟨J|E_tu|I⟩ + ⟨J|I⟩ (Σ_A Z_A R_A − 2 Σ_i r_ii)
+```
+
+with r about the centre of nuclear charge. **The second term is not
+zero.** The ground state and a core-excited one are eigenvectors of two
+projected Hamiltonians, the second's space inside the first's, and they
+overlap, by up to 1.0e-3 on `experimental/ras/hexs`' molecules. Without
+the term the dipole of a neutral molecule moves with the origin; with it,
+it does not. f = ⅔ (E_I − E_J) \|μ\|². The transition dm1 is `fb-ci`'s
+`trans_rdm1` over the smallest space that holds both, each vector copied
+block by block into its layout with zeros elsewhere: no intermediate
+leaves either space.
+
+Refused by name: `transition_dipoles` without `start = "input"`; an input
+without `rasscf_ci.npy` and `rasscf.json`; and an input whose `ras`,
+`active` or `nelecas` is not this run's. Between two sets of states that
+each have orbitals of their own, a ground RASSCF and a core-excited one,
+the dipole needs biorthogonal orbitals and is not built ("Out of scope").
 
 ## The references
 
@@ -397,6 +497,14 @@ PySCF has no RAS, so every reference restricts PySCF's CAS:
   case, β and the quantity. **The case**: `nh3_str2_631g_ras121_sa2` at
   β = 3 Eh⁻¹; at β = 5, 6, 8 and 10 it has more than one fixed point
   (the paragraph "Several fixed points past β = 3" above).
+- **The core-excited references**, `tools/emit/hexs_reference.py`: water
+  and the stretched ammonia over `ras = [1, 4, 0]`, the heavy atom's 1s in
+  RAS1, by the generators above with the lower limit in the projector and
+  the held pairs in the RASSCF. It writes a held minimum only when it
+  passes the guard over the held pairs, and beside it the uniqueness
+  check's verdict, its turns over those pairs: a minimum that fails keeps
+  its arrays for the checks at fixed orbitals and is no reference for a
+  loop.
 
 ## The bars
 
@@ -460,6 +568,27 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
   function of the final energies at 1e-8, the convergence condition's
   own bound.
 
+- **The space under a lower limit**: the blocks and their order, exact,
+  against a filter of every determinant.
+- **The RDMs over it**: 1e-12 relative against the whole-sector product at
+  the extended space; planted, at `min_holes` in place of `min_holes − 1`
+  the dm2 of a random vector misses by more than 1e-2 (the least miss
+  `experimental/ras/hexs` met below any density's reach is 5.3e-2).
+- **HEXS and DEXS RASCI**: the roots at the goldens' orbitals within 1e-10
+  hartree, as the CI's; from the run's own ground RASSCF within 1e-6. That
+  run's orbitals are within ‖g‖ over the least eigenvalue,
+  1e-9 / 0.019 = 5e-8, of the golden's, a core-excited root is not
+  stationary there and is first order in that at a gradient of order 1,
+  and the bar is a decade over it.
+- **The HEXS RASSCF**: each root within 1e-8 hartree, ‖g‖ over the held
+  pairs under `conv_tol_grad`, started at the ground partner's orbitals,
+  on the minima whose reference passes the uniqueness check ("The
+  references"); RAS1's orbital the start's within 1e-10.
+- **The transition dipoles**: each component within 1e-10 a.u. at the
+  goldens' vectors and orbitals, a root's sign free, and unchanged by a
+  moved origin at 1e-10; from a run's own files within 1e-6, the RASCI's
+  reason.
+
 A CAS is the one-block case of every piece, so the CASSCF's tests,
 passing unchanged at their bars, are the RAS path's regression.
 
@@ -473,6 +602,9 @@ CASPT2 over a RAS reference is built: `[caspt2]` beside a `[rasci]` or
 a `[rasscf]` is RASPT2 ([`caspt2.md`](caspt2.md), "The four
 references"). Not built and with no key: GAS, more than three subspaces or limits a
 subspace pair; the symmetric layout over several blocks, a contract of
-the sigma's. And the CASSCF's own out of scope ([`casscf.md`](casscf.md),
+the sigma's; a lower limit on any subspace but RAS1; a RASSCF that relaxes
+the 1s to its core-hole saddle; transition densities and couplings between
+states of different orbitals (RASSI), and spin-orbit coupling between
+core-hole states. And the CASSCF's own out of scope ([`casscf.md`](casscf.md),
 "Out of scope"), AVAS, the conventional ERI, frozen orbitals and root
 following among them.
