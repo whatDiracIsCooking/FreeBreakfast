@@ -115,6 +115,7 @@ use fb_mcscf::nevpt2::tangent::{
 use crate::common;
 
 use common::fd;
+use fb_core::primitives::lower_index;
 
 /// The value against the builders' and the host's, and the linearity, of
 /// the largest element.
@@ -1242,7 +1243,7 @@ fn run(step: Option<f64>) -> Plan<Run> {
     let mut metric = vec![0.0; q * q];
     for p in 0..q {
         for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
+            let v = packed[lower_index(p, r)];
             metric[p + q * r] = v;
             metric[r + q * p] = v;
         }

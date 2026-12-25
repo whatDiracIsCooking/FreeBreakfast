@@ -60,16 +60,13 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::types::Double3;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{GpuResources, part, part_mut, wwr_blas_operation};
+use fb_core_gpu::device::{GpuResources, part, part_mut};
 
 use crate::orient_columns;
+use fb_core_gpu::device::{OP_N, OP_T};
 
 /// The GPU the analysis runs on: the privileged one.
 const GPU0: usize = 0;
-/// BLAS's untransposed operand.
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-/// BLAS's transposed operand.
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The rigid motions at most: three translations and three rotations.
 const RIGID: usize = 6;

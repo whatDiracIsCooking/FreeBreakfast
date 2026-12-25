@@ -16,11 +16,10 @@
 
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{GpuResources, part, part_mut, wwr_blas_operation};
+use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_core_gpu::device::{OP_N, OP_T};
 use fb_core_gpu::turn_read;
 
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// gpu0, where the transform runs.
 const GPU0: usize = 0;
 

@@ -1383,9 +1383,9 @@ impl DensityPhase {
     /// As [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
     #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(store[0].len(), self.n_aux * self.n_occ() * (self.n_occ() + 1) / 2)
+        eq!(store[0].len(), self.n_aux * triangle_len(self.n_occ()))
             && eq!(store[1].len(), self.n_aux * self.n_vir * self.n_occ())
-            && eq!(store[2].len(), self.n_aux * self.n_vir * (self.n_vir + 1) / 2),
+            && eq!(store[2].len(), self.n_aux * triangle_len(self.n_vir)),
         "the MO store's three blocks, every occupied orbital's"
     )]
     #[debug_requires(
@@ -1753,9 +1753,9 @@ impl DensityPhase {
     /// As [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
     #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(store[0].len(), self.n_aux * self.n_occ() * (self.n_occ() + 1) / 2)
+        eq!(store[0].len(), self.n_aux * triangle_len(self.n_occ()))
             && eq!(store[1].len(), self.n_aux * self.n_vir * self.n_occ())
-            && eq!(store[2].len(), self.n_aux * self.n_vir * (self.n_vir + 1) / 2),
+            && eq!(store[2].len(), self.n_aux * triangle_len(self.n_vir)),
         "the MO store's three blocks, every occupied orbital's"
     )]
     #[debug_requires(
@@ -1851,9 +1851,9 @@ impl DensityPhase {
     /// As [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
     #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(store[0].len(), self.n_aux * self.n_occ() * (self.n_occ() + 1) / 2)
+        eq!(store[0].len(), self.n_aux * triangle_len(self.n_occ()))
             && eq!(store[1].len(), self.n_aux * self.n_vir * self.n_occ())
-            && eq!(store[2].len(), self.n_aux * self.n_vir * (self.n_vir + 1) / 2),
+            && eq!(store[2].len(), self.n_aux * triangle_len(self.n_vir)),
         "the MO store's three blocks, every occupied orbital's"
     )]
     #[debug_requires(

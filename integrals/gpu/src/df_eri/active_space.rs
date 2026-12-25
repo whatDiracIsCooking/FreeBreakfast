@@ -18,6 +18,7 @@ use fb_core_gpu::flow::Held;
 
 use super::layout::Regions;
 use super::{Density, EriDims, EriManager, GPU0, JkSum};
+use fb_core::primitives::triangle_len;
 
 /// What [`EriManager::active_space`] leaves on gpu0 beside E_core, each
 /// column-major and in the layouts of `cpp-final:src/integrals/active_space`.
@@ -105,7 +106,7 @@ impl EriManager {
         (n_mo, n_act): (usize, usize),
         ring: usize,
     ) -> (usize, usize) {
-        let pass = Self::jk_least(dims, (None, 1), (n_act * (n_act + 1) / 2, ring));
+        let pass = Self::jk_least(dims, (None, 1), (triangle_len(n_act), ring));
         let transform = Self::transform_least(dims, (n_act, n_mo));
         (pass.0.max(transform.0), pass.1.max(transform.1))
     }
@@ -181,7 +182,7 @@ impl EriManager {
         (n_mo, n_act): (usize, usize),
     ) -> ActiveSpaceScratch<Span<f64>> {
         let (n, q) = (dims.n_ao, dims.n_aux);
-        let n_pairs = n_act * (n_act + 1) / 2;
+        let n_pairs = triangle_len(n_act);
         ActiveSpaceScratch {
             shape: (n, q, n_mo, n_act),
             g: device.span(n * n),

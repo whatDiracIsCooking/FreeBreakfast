@@ -1366,7 +1366,7 @@ impl EriManager {
         // The fit, every GPU over its share of the packed occupied pairs,
         // each pair i ≤ j of a factor once.
         let stage = scope!("fit");
-        let packed: usize = exchange.iter().map(|f| f.1 * (f.1 + 1) / 2).sum();
+        let packed: usize = exchange.iter().map(|f| triangle_len(f.1)).sum();
         let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
             .zip(ons.iter_mut())
             .zip(self.l.iter())

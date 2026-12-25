@@ -8,7 +8,8 @@
 
 use crate::common;
 
-use common::{device, gpu0, host, ledger, uniform};
+use common::{device, gpu0, host, ledger};
+use fb_core::testing::Seeded;
 use fb_recipes::{JACOBI_MAX_ORDER, jacobi};
 
 /// `jacobi`'s eigenpairs of a symmetric matrix with entries of order one,
@@ -30,11 +31,11 @@ fn jacobi_diagonalizes_a_symmetric_matrix() {
     let held = gpu.lock().unwrap();
     for n in [1, 24, JACOBI_MAX_ORDER] {
         let (lda, ldv) = (n + 3, n + 1);
-        let mut state = 2519 + n as u64;
+        let mut state = Seeded::splitmix64(2519 + n as u64);
         let mut a = vec![f64::NAN; lda * n];
         for j in 0..n {
             for i in 0..=j {
-                let x = uniform(&mut state);
+                let x = state.next_f64();
                 a[i + j * lda] = x;
                 a[j + i * lda] = x;
             }

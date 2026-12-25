@@ -31,3 +31,11 @@ it is its own. The reference is each item's doc comment.
 | `fb_recipes::symmetric` | The symmetric matrix functions over the guard's eigensolver: the inverse square root with its floor or drop of the small eigenvalues, Löwdin's orthonormalization and the generalized eigenproblem |
 | `fb_kernel_abi` | The launch statuses and the load check every kernel library shares above its binding crate; its own crate because only the crates over a kernel library read it, not `fb-core`'s many readers |
 | `fb_device_check` | The tier-3 checks on the kernel libraries' launch wrappers, header sources and committed bindings; its own crate because it is selected by `devtools/rust-bindings.py`'s paths and links nothing |
+
+What `core/` holds is not copied outside it: a `const` of a BLAS
+enum is `fb_core_gpu::device`'s, an `x * (x + 1) / 2` is `triangle_len`
+or `lower_index`, a test's splitmix64 or congruential stream is
+`Seeded`'s and its `max_abs_diff` `fb_core::testing`'s, and a
+central-difference weight is `fb_core::stencil`'s. A copy that differs on
+purpose says so above it, in one line, `// Not <item>: <why>` or
+`// Stays: <why>`, naming the item.

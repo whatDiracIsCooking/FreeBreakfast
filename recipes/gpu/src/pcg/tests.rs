@@ -22,6 +22,7 @@ use super::*;
 use std::sync::Arc;
 
 use fb_core::error_handling::ErrorKind;
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Ledger, LockId, PinnedBuf};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Locks, Placement, Slot, Step, StepStreams, View};
 
@@ -619,16 +620,6 @@ fn an_indefinite_operator_is_a_divergence() {
     assert_eq!(trace.len(), 1, "it stops at the first sweep's p·Ap");
 }
 
-/// Uniform in [-1, 1) from `state`, splitmix64.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
 /// The order of the grouped solve's systems: past the inner dimension
 /// from which `GpuResources` takes a dot or a few-column product as
 /// gemvs, a column at a time, so a product's arithmetic on a column is
@@ -641,11 +632,11 @@ const GROUPED_N: usize = 1024;
 /// `[10⁻⁶, 1]`.
 fn random_system(seed: u64, width: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let n = GROUPED_N;
-    let mut state = seed;
-    let v: Vec<f64> = (0..n).map(|_| uniform(&mut state)).collect();
+    let mut state = Seeded::splitmix64(seed);
+    let v: Vec<f64> = (0..n).map(|_| state.next_f64()).collect();
     let vv: f64 = v.iter().map(|e| e * e).sum();
     let lambda: Vec<f64> = (0..n)
-        .map(|_| 1.0 + (KAPPA - 1.0) * 0.5 * (1.0 + uniform(&mut state)))
+        .map(|_| 1.0 + (KAPPA - 1.0) * 0.5 * (1.0 + state.next_f64()))
         .collect();
     // H Λ H = Λ − (2 / vᵀv) (Λ v vᵀ + v vᵀ Λ) + (4 vᵀΛv / (vᵀv)²) v vᵀ.
     let vlv: f64 = (0..n).map(|i| v[i] * lambda[i] * v[i]).sum();
@@ -663,8 +654,8 @@ fn random_system(seed: u64, width: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let diagonal = (0..n).map(|i| 1.0 / a[i + n * i]).collect();
     let mut b = Vec::new();
     for _ in 0..width {
-        let col: Vec<f64> = (0..n).map(|_| uniform(&mut state)).collect();
-        let size = 10f64.powf(-3.0 * (1.0 + uniform(&mut state)));
+        let col: Vec<f64> = (0..n).map(|_| state.next_f64()).collect();
+        let size = 10f64.powf(-3.0 * (1.0 + state.next_f64()));
         let scale = size / norm2(&col);
         b.extend(col.iter().map(|e| e * scale));
     }

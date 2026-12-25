@@ -9,8 +9,8 @@
 
 use crate::common;
 
-use common::{device, gpu0, host, ledger, uniform};
-use fb_core::testing::fast_tests;
+use common::{device, gpu0, host, ledger};
+use fb_core::testing::{Seeded, fast_tests};
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::GpuResources;
 use fb_recipes::{FB_HESSENBERG_QR_MAX_ORDER, hessenberg_qr, hessenberg_qr_workspace_bytes};
@@ -112,15 +112,15 @@ fn real_spectrum(orders: &[usize]) {
     let held = gpu.lock().unwrap();
     for &m in orders {
         let (lda, ldv) = (m + 3, m + 1);
-        let mut state = 3483 + m as u64;
-        let d: Vec<f64> = (0..m).map(|_| 1.25 + 0.25 * uniform(&mut state)).collect();
+        let mut state = Seeded::splitmix64(3483 + m as u64);
+        let d: Vec<f64> = (0..m).map(|_| 1.25 + 0.25 * state.next_f64()).collect();
         let mut a = vec![f64::NAN; lda * m];
         for j in 0..m {
             for i in 0..=j {
                 let s = if i == j {
                     (i + 1) as f64
                 } else {
-                    0.5 * uniform(&mut state)
+                    0.5 * state.next_f64()
                 };
                 a[i + j * lda] = d[i] * s;
                 a[j + i * lda] = d[j] * s;

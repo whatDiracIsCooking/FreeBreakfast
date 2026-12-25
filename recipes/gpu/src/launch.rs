@@ -23,6 +23,7 @@ use crate::{
     fb_identity_f64, fb_inverse_sqrt, fb_jacobi, fb_mirror_triangle, fb_orient_columns,
     fb_recipes_divide_t1, fb_recipes_divide_t2, fb_trsm_diagonal_f64,
 };
+use fb_core_gpu::device::{OP_N, OP_T};
 
 /// The order of [`cholesky`]'s tile, whose scratch is its square.
 pub const CHOLESKY_TILE: usize = FB_CHOLESKY_TILE as usize;
@@ -30,9 +31,6 @@ pub const CHOLESKY_TILE: usize = FB_CHOLESKY_TILE as usize;
 /// The largest order [`jacobi`] diagonalizes: its kernel holds the matrix
 /// in one block's shared memory.
 pub const JACOBI_MAX_ORDER: usize = FB_JACOBI_MAX_ORDER as usize;
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The order of a triangular solve's A: m on the left, n on the right.
 fn order(side: wwr_blas_side_mode, m: i32, n: i32) -> i32 {

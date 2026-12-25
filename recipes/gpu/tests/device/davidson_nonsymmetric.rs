@@ -33,16 +33,15 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use std::sync::Arc;
 
-use common::uniform;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
 };
 use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, sync_meter, wwr_blas_operation};
+use fb_core_gpu::device::{OP_N, OP_T};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
@@ -66,17 +65,15 @@ const FLOOR: f64 = 1e-8;
 /// pair j converges, so its correction is its own Ritz vector, already in
 /// V, and the solve falls back on its residuals.
 const OFFSET: f64 = 0.1;
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// `diag(1..n) + 1e-2 N`, column-major, N strictly upper triangular and
 /// uniform in [−1, 1).
 fn triangular() -> Vec<f64> {
-    let mut state = 3504;
+    let mut state = Seeded::splitmix64(3504);
     let mut a = vec![0.0; N * N];
     for c in 0..N {
         for r in 0..c {
-            a[r + N * c] = 1e-2 * uniform(&mut state);
+            a[r + N * c] = 1e-2 * state.next_f64();
         }
         a[c + N * c] = (c + 1) as f64;
     }
@@ -95,8 +92,8 @@ fn complex() -> Vec<f64> {
 /// The start: the unit vectors at the four smallest diagonal entries,
 /// each plus 1e-2 of a uniform vector, side by side.
 fn start() -> Vec<f64> {
-    let mut state = 3483;
-    let mut v: Vec<f64> = (0..N * K).map(|_| 1e-2 * uniform(&mut state)).collect();
+    let mut state = Seeded::splitmix64(3483);
+    let mut v: Vec<f64> = (0..N * K).map(|_| 1e-2 * state.next_f64()).collect();
     for j in 0..K {
         v[j + N * j] += 1.0;
     }

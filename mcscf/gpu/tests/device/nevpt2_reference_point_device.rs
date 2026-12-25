@@ -41,7 +41,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease};
-use fb_core_gpu::device::{part, part_mut, split_at_mut, wwr_blas_operation};
+use fb_core_gpu::device::{part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mcscf::nevpt2::tangent::builders_tangent;
 
@@ -50,8 +50,8 @@ use crate::common;
 use common::fd;
 use common::reference_point::{self, GAUGE, Golden, Inputs, Physical, Tangent};
 use common::water::{self, EriS, Run, Sa, Shared};
+use fb_core_gpu::device::OP_N;
 
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 const TEST: &str = "nevpt2_reference_point_device";
 /// The golden.
 const CASE: &str = "nh3_cs_sto3g";

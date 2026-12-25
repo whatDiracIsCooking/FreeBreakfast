@@ -95,7 +95,7 @@ use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::{Solver as CiSolver, Solving};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::testing::fast_tests;
+use fb_core::testing::{Seeded, fast_tests};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
@@ -652,15 +652,8 @@ fn descending_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
 
 /// A fixed pseudo-random sequence in (−½, ½).
 fn arbitrary(len: usize, seed: u64) -> Vec<f64> {
-    let mut x = seed;
-    (0..len)
-        .map(|_| {
-            x = x
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (x >> 11) as f64 / (1_u64 << 53) as f64 - 0.5
-        })
-        .collect()
+    let mut x = Seeded::lcg64(seed);
+    (0..len).map(|_| 0.5 * x.next_f64()).collect()
 }
 
 /// The full layout's length of the probe's CI.

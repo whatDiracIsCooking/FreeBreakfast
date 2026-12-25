@@ -252,9 +252,12 @@ binding crate's header, the forked files under `<module>/kernels/` and
 
 **Checks.** Nothing beyond the dependencies' own. A helper is written
 once: a free function with the name and signature of one in another file
-is a copy, today's copies are listed, and the list only shrinks. Any other
-duplicate, a renamed copy among them, is caught in review, which is why the
-issue names what it reuses.
+is a copy, today's copies are listed, and the list only shrinks. So is a
+local copy of what `core/` holds, of the kinds
+[`crates/core.md`](crates/core.md), "What is here", names, unless a
+one-line comment above it says why it differs. Any other duplicate, a
+renamed copy among them, is caught in review, which is why the issue names
+what it reuses.
 
 ### What it says about itself
 

@@ -10,19 +10,11 @@
 
 use crate::common;
 
-use common::{device, gpu0, host, ledger, uniform};
-use fb_core::testing::fast_tests;
-use fb_core_gpu::device::{
-    wwr_blas_diag_type, wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode, wwr_half,
-};
+use common::{device, gpu0, host, ledger};
+use fb_core::testing::{Seeded, fast_tests};
+use fb_core_gpu::device::{LEFT, LOWER, OP_N, OP_T, RIGHT, UPPER};
+use fb_core_gpu::device::{wwr_blas_diag_type, wwr_half};
 use fb_recipes::{CHOLESKY_TILE, axpy, cast, cholesky, inverse_sqrt, mirror_triangle, trsm};
-
-const N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
-const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
-const UPPER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_UPPER;
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
 
 /// The order of the recipes' acceptance cases.
 const ORDER: usize = 512;
@@ -45,12 +37,12 @@ fn relative(x: &[f64], want: &[f64]) -> f64 {
 /// A diagonally dominant lower-triangular `n × n` L, column-major: the
 /// diagonal in [1.5, 2.5), each off-diagonal entry under `1/n`, so each
 /// row's off-diagonal sum is under 1.
-fn dominant_lower(n: usize, state: &mut u64) -> Vec<f64> {
+fn dominant_lower(n: usize, state: &mut Seeded) -> Vec<f64> {
     let mut l = vec![0.0; n * n];
     for j in 0..n {
-        l[j + j * n] = 2.0 + 0.5 * uniform(state);
+        l[j + j * n] = 2.0 + 0.5 * state.next_f64();
         for i in j + 1..n {
-            l[i + j * n] = uniform(state) / n as f64;
+            l[i + j * n] = state.next_f64() / n as f64;
         }
     }
     l
@@ -95,14 +87,14 @@ fn trsm_matches_a_host_solve() {
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    let mut state = 1808;
+    let mut state = Seeded::splitmix64(1808);
     let l = dominant_lower(k, &mut state);
     let lt = |i: usize, j: usize| l[j + i * k];
     for (side, fill, op) in [
-        (LEFT, LOWER, N),
-        (LEFT, UPPER, T),
-        (RIGHT, LOWER, T),
-        (RIGHT, UPPER, N),
+        (LEFT, LOWER, OP_N),
+        (LEFT, UPPER, OP_T),
+        (RIGHT, LOWER, OP_T),
+        (RIGHT, UPPER, OP_N),
     ] {
         let upper = fill == UPPER;
         // A holds L (lower) or Lᵀ (upper), NaN elsewhere.
@@ -116,7 +108,7 @@ fn trsm_matches_a_host_solve() {
         }
         // op(A) dense, then M: op(A) on the left, op(A)ᵀ on the right.
         let a_at = |i: usize, j: usize| if upper { lt(i, j) } else { l[i + j * k] };
-        let op_a = |i: usize, j: usize| if op == N { a_at(i, j) } else { a_at(j, i) };
+        let op_a = |i: usize, j: usize| if op == OP_N { a_at(i, j) } else { a_at(j, i) };
         let left = side == LEFT;
         let mut m = vec![0.0; k * k];
         for j in 0..k {
@@ -126,10 +118,10 @@ fn trsm_matches_a_host_solve() {
         }
         // op(A) is lower for (lower, N) and (upper, T); M is its transpose
         // on the right.
-        let op_lower = (fill == LOWER) == (op == N);
+        let op_lower = (fill == LOWER) == (op == OP_N);
         let lower_m = op_lower == left;
         let (rows, cols) = if left { (k, rhs) } else { (rhs, k) };
-        let b: Vec<f64> = (0..rows * cols).map(|_| uniform(&mut state)).collect();
+        let b: Vec<f64> = (0..rows * cols).map(|_| state.next_f64()).collect();
         let mut want = vec![0.0; rows * cols];
         if left {
             for c in 0..cols {
@@ -192,12 +184,12 @@ fn cholesky_matches_a_host_factor() {
             println!("this backend has no fp64 emulation: the native factor alone");
             break;
         }
-        let mut state = 410;
+        let mut state = Seeded::splitmix64(410);
         let mut a = vec![upper; n * n];
         for j in 0..n {
-            a[j + j * n] = 2.0 + 0.5 * uniform(&mut state);
+            a[j + j * n] = 2.0 + 0.5 * state.next_f64();
             for i in j + 1..n {
-                a[i + j * n] = uniform(&mut state) / n as f64;
+                a[i + j * n] = state.next_f64() / n as f64;
             }
         }
         // The host's factor, column by column, over the lower triangle.
@@ -246,9 +238,9 @@ fn inverse_sqrt_matches_the_host() {
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    let mut state = 7;
+    let mut state = Seeded::splitmix64(7);
     let mut values: Vec<f64> = (0..1000)
-        .map(|_| 10f64.powf(6.0 * uniform(&mut state)))
+        .map(|_| 10f64.powf(6.0 * state.next_f64()))
         .collect();
     values.extend([FLOOR, 0.5 * FLOOR, 0.0, -1.0]);
     let mut data = device(&budget, held.stream(), &values);
@@ -277,15 +269,15 @@ fn a_syrk_mirrored_is_the_symmetric_product() {
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    let mut state = 11;
-    let a: Vec<f64> = (0..n * k).map(|_| uniform(&mut state)).collect();
+    let mut state = Seeded::splitmix64(11);
+    let a: Vec<f64> = (0..n * k).map(|_| state.next_f64()).collect();
     let c0: Vec<f64> = (0..n * n)
         .map(|ix| if ix % n < ix / n { f64::NAN } else { 0.0 })
         .collect();
     let a_dev = device(&budget, held.stream(), &a);
     let mut c = device(&budget, held.stream(), &c0);
     let (ni, ki) = (n as i32, k as i32);
-    held.syrk(LOWER, N, ni, ki, 2.0, &a_dev, ni, 1.0, &mut c, ni)
+    held.syrk(LOWER, OP_N, ni, ki, 2.0, &a_dev, ni, 1.0, &mut c, ni)
         .unwrap();
     mirror_triangle(&held, LOWER, ni, &mut c, ni).unwrap();
     let got = host(&budget, held.stream(), &c, n * n);
@@ -355,9 +347,9 @@ fn cast_f64_to_f32_rounds_to_nearest_even() {
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    let mut state = 11;
+    let mut state = Seeded::splitmix64(11);
     let mut values: Vec<f64> = (0..1000)
-        .map(|_| uniform(&mut state) * 10f64.powf(30.0 * uniform(&mut state)))
+        .map(|_| state.next_f64() * 10f64.powf(30.0 * state.next_f64()))
         .collect();
     let ulp = 2f64.powi(-23);
     values.extend([
@@ -392,9 +384,9 @@ fn cast_f32_to_f64_is_exact() {
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    let mut state = 13;
+    let mut state = Seeded::splitmix64(13);
     let mut values: Vec<f32> = (0..1000)
-        .map(|_| (uniform(&mut state) * 10f64.powf(30.0 * uniform(&mut state))) as f32)
+        .map(|_| (state.next_f64() * 10f64.powf(30.0 * state.next_f64())) as f32)
         .collect();
     values.extend([1e-40, 0.0, -0.0, f32::INFINITY, f32::NEG_INFINITY, f32::MAX]);
     let src = device(&budget, held.stream(), &values);
@@ -436,9 +428,9 @@ fn cast_f64_to_f16_rounds_once_to_nearest_even() {
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    let mut state = 17;
+    let mut state = Seeded::splitmix64(17);
     let mut values: Vec<f64> = (0..1000)
-        .map(|_| uniform(&mut state) * 2f64.powf(30.0 * uniform(&mut state) - 10.0))
+        .map(|_| state.next_f64() * 2f64.powf(30.0 * state.next_f64() - 10.0))
         .collect();
     values.extend(known.map(|(x, _)| x));
     values.push(f64::NAN);
@@ -494,13 +486,13 @@ fn axpy_is_the_hosts_fma_for_every_element() {
     let budget = ledger.budget("test");
     let gpu = gpu0();
     let held = gpu.lock().unwrap();
-    let mut state = 17;
+    let mut state = Seeded::splitmix64(17);
     let len = 1 << 16;
     let x: Vec<f32> = (0..len)
-        .map(|_| (uniform(&mut state) * 10f64.powf(4.0 * uniform(&mut state))) as f32)
+        .map(|_| (state.next_f64() * 10f64.powf(4.0 * state.next_f64())) as f32)
         .collect();
     let y: Vec<f64> = (0..len)
-        .map(|_| uniform(&mut state) * 10f64.powf(4.0 * uniform(&mut state)))
+        .map(|_| state.next_f64() * 10f64.powf(4.0 * state.next_f64()))
         .collect();
     let alpha = std::f64::consts::FRAC_1_SQRT_2;
     let src = device(&budget, held.stream(), &x);

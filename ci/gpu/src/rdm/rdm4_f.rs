@@ -36,6 +36,7 @@ use super::rdm3::{Parity, folds, sigma, trans_fixed, trans_rdm3, walked};
 use crate::launch::rdm as launch;
 use crate::launch::rdm::{ONE_HOP_MAX_ORBITALS, wedge_rows};
 use crate::strings::DeviceStringSet;
+use fb_core::primitives::triangle_len;
 
 /// The doubles of scratch [`rdm4_f`] takes over `n` orbitals and `n_det`
 /// determinants of a vector declared `parity`, at a tile of `width`: F|c⟩,
@@ -190,7 +191,7 @@ fn folded_ket(
     let nn32 = nn as i32;
     gpu.stream().zero(ket)?;
     for a in 0..m {
-        let row = a * (a + 1) / 2 * nn;
+        let row = triangle_len(a) * nn;
         if a > 0 {
             let lower = part(phi, row, a * nn);
             let mut own = part_mut(ket, a * m, a);

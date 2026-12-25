@@ -6,6 +6,7 @@
 use std::ops::Range;
 
 use fb_core::error_handling::Status;
+use fb_core::primitives::{lower_index, triangle_len};
 use fb_core_gpu::budget::{HeapBuf, PinnedScratch};
 use fb_core_gpu::device::{GpuResources, Part};
 use fb_core_gpu::turn_read;
@@ -127,7 +128,7 @@ pub(super) fn partner(
 /// `n × n` block over `n_occ` occupied orbitals first.
 pub(super) fn unpack(n_occ: usize, n: usize, [oo, vo, vv]: [&[f64]; 3], r: usize, out: &mut [f64]) {
     let v = n - n_occ;
-    let (n_oo, n_vo, n_vv) = (n_occ * (n_occ + 1) / 2, v * n_occ, v * (v + 1) / 2);
+    let (n_oo, n_vo, n_vv) = (triangle_len(n_occ), v * n_occ, triangle_len(v));
     let (oo, vo, vv) = (
         &oo[r * n_oo..][..n_oo],
         &vo[r * n_vo..][..n_vo],
@@ -136,11 +137,11 @@ pub(super) fn unpack(n_occ: usize, n: usize, [oo, vo, vv]: [&[f64]; 3], r: usize
     for p in 0..n {
         for q in 0..=p {
             let x = match (p < n_occ, q < n_occ) {
-                (true, true) => oo[p * (p + 1) / 2 + q],
+                (true, true) => oo[lower_index(p, q)],
                 (false, true) => vo[(p - n_occ) + v * q],
                 _ => {
                     let (a, b) = (p - n_occ, q - n_occ);
-                    vv[a * (a + 1) / 2 + b]
+                    vv[lower_index(a, b)]
                 }
             };
             (out[p * n + q], out[q * n + p]) = (x, x);
@@ -151,7 +152,7 @@ pub(super) fn unpack(n_occ: usize, n: usize, [oo, vo, vv]: [&[f64]; 3], r: usize
 /// The symmetric `x`, `n × n`, into row `r` of the store's three layouts.
 fn pack(n_occ: usize, n: usize, x: &[f64], r: usize, [oo, vo, vv]: [&mut HeapBuf<f64>; 3]) {
     let v = n - n_occ;
-    let (n_oo, n_vo, n_vv) = (n_occ * (n_occ + 1) / 2, v * n_occ, v * (v + 1) / 2);
+    let (n_oo, n_vo, n_vv) = (triangle_len(n_occ), v * n_occ, triangle_len(v));
     let (oo, vo, vv) = (
         &mut oo[r * n_oo..][..n_oo],
         &mut vo[r * n_vo..][..n_vo],
@@ -161,11 +162,11 @@ fn pack(n_occ: usize, n: usize, x: &[f64], r: usize, [oo, vo, vv]: [&mut HeapBuf
         for q in 0..=p {
             let y = x[p * n + q];
             match (p < n_occ, q < n_occ) {
-                (true, true) => oo[p * (p + 1) / 2 + q] = y,
+                (true, true) => oo[lower_index(p, q)] = y,
                 (false, true) => vo[(p - n_occ) + v * q] = y,
                 _ => {
                     let (a, b) = (p - n_occ, q - n_occ);
-                    vv[a * (a + 1) / 2 + b] = y;
+                    vv[lower_index(a, b)] = y;
                 }
             }
         }

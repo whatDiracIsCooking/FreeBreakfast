@@ -11,6 +11,7 @@ use crate::registry::{Entry, Table};
 use crate::steps::casscf::options::ORBITALS;
 use crate::steps::check_file;
 use crate::steps::selection::Space;
+use fb_core::primitives::triangle_len;
 use fb_core_gpu::flow::Step;
 
 /// `[casci]`: the CASCI over the SCF's orbitals, RHF or ROHF, an active
@@ -148,7 +149,7 @@ impl Table for CasciTable {
         let (na, nb) = space.electrons;
         let m = StringSet::new(space.n_act, na)?.count();
         let dim = match na == nb {
-            true => m * (m + 1) / 2,
+            true => triangle_len(m),
             false => m * StringSet::new(space.n_act, nb)?.count(),
         };
         let at = config.tables.at(CasciStep::TABLE).unwrap_or_default();

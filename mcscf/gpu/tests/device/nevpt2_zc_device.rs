@@ -94,6 +94,7 @@ use fb_mcscf::nevpt2::zc;
 use crate::common;
 
 use common::fd;
+use fb_core::primitives::lower_index;
 
 /// The roots and the state average's weights, unequal.
 const ROOTS: usize = 3;
@@ -1403,7 +1404,7 @@ fn run(step: Option<f64>) -> Plan<Run> {
     let mut metric = vec![0.0; q * q];
     for p in 0..q {
         for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
+            let v = packed[lower_index(p, r)];
             metric[p + q * r] = v;
             metric[r + q * p] = v;
         }

@@ -33,6 +33,7 @@ use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::hessian::pieces::{Localizing, localize};
 use crate::steps::scf::ScfOutput;
+use fb_core::primitives::triangle_len;
 
 /// `[scf.response] kept_pair_threshold`, τ, where it is set.
 pub(crate) fn threshold(shared: &Shared) -> Option<f64> {
@@ -44,7 +45,7 @@ pub(crate) fn threshold(shared: &Shared) -> Option<f64> {
 /// fewer or the key is absent.
 fn planned_pairs(shared: &Shared) -> usize {
     let o = shared.dims.n_beta;
-    let all = o * (o + 1) / 2;
+    let all = triangle_len(o);
     let cap = shared.options::<HessianResponseStep>().max_kept_pairs;
     cap.map_or(all, |c| c.min(all))
 }
@@ -184,7 +185,7 @@ pub(crate) fn build<'l>(
         "hessian_response: the kept exchange keeps {} of {} occupied pairs at \
          kept_pair_threshold = {tau}",
         kept.pairs.len(),
-        o * (o + 1) / 2
+        triangle_len(o)
     );
     Ok(Some((kept, blocks)))
 }

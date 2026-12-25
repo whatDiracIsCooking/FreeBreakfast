@@ -22,14 +22,10 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{fits_i32, le};
 use fb_core_gpu::budget::DeviceScratch;
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, wwr_blas_operation,
-};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
 
 use super::{FB_DIIS_SOLVE_MAX_DIM, diis_solve, ediis_solve};
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+use fb_core_gpu::device::{OP_N, OP_T};
 
 /// The DIIS cursor: host state of one body. The history itself is a
 /// [`DiisRing`] of the step's scratch and lives exactly as long as the

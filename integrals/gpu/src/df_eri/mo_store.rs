@@ -17,6 +17,7 @@ use fb_core_gpu::device::{DeviceSlice, Part, part};
 use fb_core_gpu::flow::Held;
 
 use super::{EriDims, EriManager};
+use fb_core::primitives::{lower_index, triangle_len};
 
 /// The block a transform of the build fills.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -324,10 +325,10 @@ impl EriManager {
                     } else {
                         (&mut *vv, n_vir)
                     };
-                    let width = side * (side + 1) / 2;
+                    let width = triangle_len(side);
                     let at = |col: usize| {
                         let (j, p) = (col % r, p0 + col / r);
-                        (j <= p).then(|| p * (p + 1) / 2 + j)
+                        (j <= p).then(|| lower_index(p, j))
                     };
                     scatter(slab, q, k * r, at, (dst, width));
                 }

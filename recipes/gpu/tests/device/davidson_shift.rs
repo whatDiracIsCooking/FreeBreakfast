@@ -17,17 +17,16 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use std::sync::Arc;
 
-use common::uniform;
 use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
 };
-use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, wwr_blas_operation};
+use fb_core_gpu::device::OP_N;
+use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
@@ -43,13 +42,12 @@ const ITERATIONS: usize = 100;
 const TOLERANCE: f64 = 1e-8;
 /// The shifted denominators' floor, the CASSCF's.
 const FLOOR: f64 = 1e-8;
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 
 /// The augmented Hessian, column-major: M's diagonal spread over
 /// `[−0.3, 5]` with entries of 1e-5 and −2e-4 among them, its off-diagonal
 /// 0.05 of a uniform, and the gradient 0.1 of one.
 fn operator() -> Vec<f64> {
-    let mut state = 3254;
+    let mut state = Seeded::splitmix64(3254);
     let mut a = vec![0.0; N * N];
     for c in 1..N {
         for r in 1..=c {
@@ -62,12 +60,12 @@ fn operator() -> Vec<f64> {
                     _ => 0.02 + 5.0 * (c - 5) as f64 / (N - 6) as f64,
                 }
             } else {
-                0.05 * uniform(&mut state)
+                0.05 * state.next_f64()
             };
             a[r + N * c] = v;
             a[c + N * r] = v;
         }
-        let g = 0.1 * uniform(&mut state);
+        let g = 0.1 * state.next_f64();
         a[c] = g;
         a[N * c] = g;
     }

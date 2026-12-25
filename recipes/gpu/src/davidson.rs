@@ -116,26 +116,17 @@ use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
-    wwr_blas_operation, wwr_blas_side_mode,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
 use crate::JACOBI_MAX_ORDER;
+use fb_core_gpu::device::{LEFT, OP_N, OP_T, RIGHT};
 
 mod nonsymmetric;
 
 /// The GPU the solver runs on: the privileged one.
 const GPU0: usize = 0;
-
-/// BLAS's untransposed operand.
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-/// BLAS's transposed operand.
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
-/// `dgmm`'s diagonal on the left: `diag(x) A`.
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-/// `dgmm`'s diagonal on the right: `A diag(x)`.
-const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
 
 /// The kept share: an eigenvalue of the corrections' normalized Gram
 /// matrix at or under it is dropped, and so is a correction whose norm

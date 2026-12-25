@@ -101,7 +101,12 @@ zero through `Stream::zero`, BLAS and the dense solver through
 `fb_core_gpu::device::GpuResources` (`gemm`, `syevd`, …), the recipes
 through `fb-recipes`' functions over that guard (`trsm`, `cholesky`,
 `inverse_sqrt`, …), a kernel launch through its binding crate's safe API,
-and device memory through `fb_core_gpu::budget`'s buffers.
+and device memory through `fb_core_gpu::budget`'s buffers. The BLAS mode
+constants are `fb_core_gpu::device`'s (`OP_N`, `LEFT`, `LOWER`, …), a
+packed triangle's index and length `fb_core::primitives`' `lower_index`
+and `triangle_len`, a test's seeded stream and comparer
+`fb_core::testing`'s `Seeded` and `max_abs_diff`, and a stencil's weights
+`fb_core::stencil`'s (`doc_check/tests/absorbed_copies.rs`).
 
 **A new rule joins the register.** `docs/rules.md` and its area files
 under `docs/rules/` list every rule these docs state and what checks it; a

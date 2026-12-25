@@ -19,6 +19,7 @@ use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::response::{Nevpt2ResponseStart, Nevpt2ResponseStep};
 use crate::steps::selection::Space;
 use crate::{Hessian, Scf};
+use fb_core::primitives::triangle_len;
 
 /// `[casscf]`: the state-averaged DF-CASSCF from the SCF's orbitals, RHF
 /// or ROHF, an active space named by index
@@ -261,7 +262,7 @@ impl Table for CasscfTable {
         let (na, nb) = space.electrons;
         let m = StringSet::new(space.n_act, na)?.count();
         let distinct = match na == nb {
-            true => m * (m + 1) / 2,
+            true => triangle_len(m),
             false => m * StringSet::new(space.n_act, nb)?.count(),
         };
         if self.nroots == 0 || self.nroots > distinct {

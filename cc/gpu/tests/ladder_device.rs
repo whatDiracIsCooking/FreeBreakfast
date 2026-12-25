@@ -23,6 +23,7 @@ use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_core::error_handling::ErrorKind;
 use fb_core::primitives::max_abs;
+use fb_core::primitives::triangle_len;
 use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, part};
@@ -558,7 +559,7 @@ fn a_deal_covers_every_element_once() {
         let phase = LadderPhase::new(q, o, v, grant(width, true)).unwrap();
         assert_eq!(phase.width(), width);
         let blocks = v.div_ceil(width);
-        assert_eq!(phase.tasks(), blocks * (blocks + 1) / 2);
+        assert_eq!(phase.tasks(), triangle_len(blocks));
         for n in [1, 2, 3, phase.tasks() + 1] {
             let mut slices = vec![f64::NAN; phase.slices_len()];
             let dealt = phase.deal(n, &mut slices);
