@@ -24,7 +24,7 @@
 //! factors, `G C_o` blocks and sums at the pass's width, at an open shell
 //! the spin Fock matrices, and each mode's gaps and preconditioner with
 //! their pinned end, Ritz vectors and Davidson at a subspace of
-//! [`subspace`]. The `stability` step of `fb-steps` declares it in its
+//! [`default_subspace`]. The `stability` step of `fb-steps` declares it in its
 //! `mem_budget`, carves its lease, calls [`check`] and says the verdict.
 
 #![forbid(unsafe_code)]
@@ -64,13 +64,6 @@ pub fn mode((n, a, o): (usize, usize, usize), triplet: bool) -> (usize, usize) {
     } else {
         (0, rotations(a, o))
     }
-}
-
-/// The check's subspace at `roots` pairs of an operator of order `vo`:
-/// the Davidson's default ([`default_subspace`]).
-#[must_use]
-pub fn subspace(vo: usize, roots: usize) -> usize {
-    default_subspace(roots, vo)
 }
 
 /// The check's scratch on gpu0 ([`layout`]).
@@ -132,7 +125,7 @@ pub fn layout(
         let (constants, h_constants) = (device.span(2 * vo), pinned.span(2 * vo));
         let block = fb_orbital_opt::follow::davidson_block(vo, roots);
         let vectors = device.span(vo * block);
-        let s = subspace(vo, roots);
+        let s = default_subspace(roots, vo);
         let davidson = Davidson::new(&mut device, &mut pinned, vo, block, s, &mut lwork)?;
         solves[m] = Some(Solve {
             constants,

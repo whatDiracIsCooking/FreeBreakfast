@@ -6,6 +6,7 @@ use fb_core::error_handling::Status;
 use fb_core_gpu::budget::DeviceBuf;
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_core_gpu::scope;
+use fb_recipes::congruence;
 use fb_recipes::diis::{DiisTurn, Spins};
 
 use crate::driver::Tenants;
@@ -164,8 +165,9 @@ impl Tenants<'_> {
         gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*f, ni, d, ni, 0.0, t1, ni)?;
         gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*t1, ni, s, ni, 0.0, t2, ni)?;
         gpu.geam(OP_N, OP_T, ni, ni, 1.0, &*t2, ni, -1.0, &*t2, ni, t1, ni)?;
-        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, &*t1, ni, x, ni, 0.0, t2, ni)?;
-        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, x, ni, &*t2, ni, 0.0, error, ni)?;
+        // X is symmetric, so Xᵀ (M - Mᵀ) X is X ((M - Mᵀ) X).
+        let x_n = (OP_N, x);
+        congruence(gpu, (n, n, n, n), x_n, &*t1, x_n, (1.0, 0.0), t2, error)?;
         gpu.gemv(
             OP_T,
             n2i,

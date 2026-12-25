@@ -84,10 +84,6 @@ const COPIES: &[(&str, &[&str])] = &[
         &["tools/stamps/src/accd.rs", "tools/stamps/src/main.rs"],
     ),
     (
-        "subspace",
-        &["orbital_opt/gpu/src/follow.rs", "scf/gpu/src/stability.rs"],
-    ),
-    (
         "terms",
         &[
             "integrals/host/src/v_potential_en_cubic.rs",

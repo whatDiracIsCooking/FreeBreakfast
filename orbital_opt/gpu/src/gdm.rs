@@ -466,6 +466,7 @@ pub(crate) fn transport(
 ) -> Status {
     // In range: the layout refused a ring past i32.
     let (vi, oi, bi, vo) = (v as i32, o as i32, b as i32, (v * o) as i64);
+    // Not `fb_recipes::congruence_strided`, which takes `X_j U_o` first.
     gpu.gemm(
         OP_T,
         OP_N,

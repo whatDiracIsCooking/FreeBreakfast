@@ -53,6 +53,8 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, wwr_blas_operation,
 };
 
+use fb_recipes::congruence;
+
 use crate::{OP_N, OP_T};
 
 /// The C++ `kOpenBlockBetaWeight`: the open-open block of the Roothaan
@@ -150,6 +152,7 @@ impl<'l> Open<'l> {
         let g = gpu.gpu();
         let dev = |span| scratch.device(g, span);
         let mut identity = dev(spans.identity);
+        // Not `fb_recipes::identity`: the guess lays this pinned source out too.
         let mut h_identity = scratch.pinned(g, spans.h_identity);
         h_identity.fill(0.0);
         h_identity.iter_mut().step_by(n + 1).for_each(|v| *v = 1.0);
@@ -324,7 +327,8 @@ pub(crate) fn pyscf_fock(
     // In range: the layout refused an n² past i32.
     let ni = n as i32;
     let eighth = 0.5 * (0.5 - (1.0 - OPEN_BLOCK_BETA_WEIGHT));
-    // (Fa - Fb)/8, its Po, Poᵀ of that: G; G + Gᵀ, then F + it.
+    // (Fa - Fb)/8, its Po, Poᵀ of that: G; G + Gᵀ, then F + it. Not
+    // `fb_recipes::congruence`: G is formed in place of its own operand.
     gpu.geam(
         OP_N, OP_N, ni, ni, eighth, &o.fa, ni, -eighth, &o.fb, ni, t1, ni,
     )?;
@@ -389,36 +393,17 @@ pub(crate) fn canonical_open(
     let (ni, mi) = (n as i32, m as i32);
     gpu.stream()
         .copy_device(&mut o.c_open, &part(&*c, n * n_beta, n * m))?;
-    gpu.gemm(
-        OP_N,
-        OP_N,
-        ni,
-        mi,
-        ni,
-        1.0,
+    congruence(
+        gpu,
+        (m, n, n, m),
+        (OP_T, &o.c_open),
         fc,
-        ni,
-        &o.c_open,
-        ni,
-        0.0,
+        (OP_N, &o.c_open),
+        (1.0, 0.0),
         &mut o.fc_c_open,
-        ni,
-    )?;
-    gpu.gemm(
-        OP_T,
-        OP_N,
-        mi,
-        mi,
-        ni,
-        1.0,
-        &o.c_open,
-        ni,
-        &o.fc_c_open,
-        ni,
-        0.0,
         &mut o.block,
-        mi,
     )?;
+    // Not `fb_recipes::symmetric`'s `generalized`, which reads the flag at once.
     gpu.syevd(m, &mut o.block, &mut o.w, work, &mut o.info)?;
     gpu.gemm(
         OP_N,

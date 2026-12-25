@@ -44,7 +44,7 @@
 //! `fb_io::basis::resolve_basis("minao")`), the host pool the overlap runs
 //! on, and the eigenvalues' inverse square root above the floor
 //! (`fb_recipes::inverse_sqrt` at `fb_scf::EIGENVALUE_FLOOR`): this crate
-//! takes no edge to `fb-io`, `fb-recipes` or `fb-scf`.
+//! takes no edge to `fb-io` or `fb-scf`.
 
 use fb_basis::molecule::Molecule;
 use fb_basis::{BasisSet, BasisStamp};
@@ -53,6 +53,7 @@ use fb_core::primitives::lower_index;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, PartMut, part_mut};
 use fb_integrals_host::pool::HostPool;
+use fb_recipes::congruence;
 
 use crate::{GPU0, OP_N, OP_T, RIGHT};
 
@@ -195,6 +196,7 @@ pub fn iao_layout(
 }
 
 /// The eigensolve's scratch, `r × r` at most `m`.
+// Not `fb_recipes::symmetric`: its solves run at two orders, their flags read once after the last.
 struct Eigen<'l> {
     vectors: DeviceScratch<'l, f64>,
     values: DeviceScratch<'l, f64>,
@@ -245,11 +247,9 @@ impl Eigen<'_> {
         solve: usize,
     ) -> Status {
         let (ni, ri) = (n as i32, r as i32);
-        gpu.gemm(OP_N, OP_N, ni, ri, ni, 1.0, s, ni, &*x, ni, 0.0, sx, ni)?;
         let mut m = part_mut(&mut self.vectors, 0, r * r);
-        gpu.gemm(
-            OP_T, OP_N, ri, ri, ni, 1.0, &*x, ni, &*sx, ni, 0.0, &mut m, ri,
-        )?;
+        let (x_t, x_n) = ((OP_T, &*x), (OP_N, &*x));
+        congruence(gpu, (r, n, n, r), x_t, s, x_n, (1.0, 0.0), sx, &mut m)?;
         self.inverse_root(gpu, inverse_sqrt, r, solve)?;
         let root = part_mut(&mut self.root, 0, r * r);
         gpu.gemm(

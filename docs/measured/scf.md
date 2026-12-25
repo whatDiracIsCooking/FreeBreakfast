@@ -220,3 +220,11 @@ separate in 100 iterations (#2502). The start's all-pairs vector is
 for F2 at 3.0 Å: from one smallest-gap unit vector its saddle point
 read stable (0.3507 Eh) against its −1.17e-2 Eh mode. As the page
 carried them on 2026-12-22 at a860a6d2a, which named no card for either.
+
+## The Davidson's subspace
+
+`fb_recipes::davidson::default_subspace` is eight vectors a root and at
+least 24: at one root from three unit vectors, gly10's lowest
+orbital-Hessian eigenvalue converged in 71 iterations at a subspace of
+24 against 93 at 8, of the default 100. As `default_subspace`'s doc
+comment carried it on 2026-12-25, which named no card.

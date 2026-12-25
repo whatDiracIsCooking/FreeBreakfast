@@ -19,7 +19,7 @@ use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part};
 use fb_core_gpu::flow::Held;
 use fb_recipes::LinearOperator;
-use fb_recipes::davidson::{Davidson, Eigensolver, Start};
+use fb_recipes::davidson::{Davidson, Eigensolver, Start, default_subspace};
 
 use crate::GPU0;
 
@@ -60,15 +60,6 @@ pub struct FollowSpans {
     h_residuals: Span<f64>,
 }
 
-/// The Davidson's subspace at `roots` pairs of an operator of order `vo`:
-/// eight vectors a root and at least 24, at most the operator's order (the
-/// stability check's and the follow's). At one root from three unit
-/// vectors, gly10's lowest converged in 71 iterations at 24 against 93 at
-/// 8, of the default 100.
-fn subspace(vo: usize, roots: usize) -> usize {
-    (8 * roots).max(24).min(vo)
-}
-
 impl FollowSpans {
     /// The follow's spans at `n` AOs and `o` occupied orbitals, after the
     /// loop's in `dev` and `pin`.
@@ -91,7 +82,7 @@ impl FollowSpans {
         let v = n - o;
         let vo = v * o;
         let (k, w) = (follow.roots.min(vo), follow.width);
-        let (block, s) = (davidson_block(vo, k), subspace(vo, k));
+        let (block, s) = (davidson_block(vo, k), default_subspace(k, vo));
         let fits = |e: Option<usize>| e.is_some_and(|e| i32::try_from(e).is_ok());
         if !(fits(vo.checked_mul(s)) && fits(w.checked_mul(n * o))) {
             return Err(Error::unsupported(format!(
@@ -250,16 +241,7 @@ pub fn davidson_block(vo: usize, roots: usize) -> usize {
 /// ```
 #[must_use]
 pub fn davidson_start(gaps: &[f64], inverse: &[f64], roots: usize) -> (Vec<usize>, Option<f64>) {
-    let k = roots.max(START_UNITS);
-    #[allow(clippy::disallowed_methods, reason = "the start's indices, k of them")]
-    let mut best: Vec<usize> = Vec::with_capacity(k + 1);
-    for (i, &value) in gaps.iter().enumerate() {
-        let at = best.partition_point(|&j| gaps[j] <= value);
-        if at < k {
-            best.insert(at, i);
-            best.truncate(k);
-        }
-    }
+    let best = Start::lowest(gaps, roots.max(START_UNITS));
     let rest: f64 = (inverse.iter().enumerate())
         .filter(|(i, _)| !best.contains(i))
         .map(|(_, d)| d * d)

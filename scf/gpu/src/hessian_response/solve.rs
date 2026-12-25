@@ -8,14 +8,16 @@ use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::primitives::chunk_ranges;
 use fb_core_gpu::device::{DeviceSlice, ForkStream, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::r_moment::{components, moment_into};
+use fb_recipes::congruence_strided;
 
-use super::{DIPOLE, ResponseTenants, batches, columns, right_hand_sides, to_mo};
+use super::{DIPOLE, ResponseTenants, columns, right_hand_sides};
 use crate::{GPU0, OP_N, OP_T, Product};
 
 /// The host stacks [`ResponseTenants::solve`] reads and fills, the
@@ -99,11 +101,13 @@ impl ResponseTenants<'_> {
                 .upload(&mut part_mut(&mut self.sx, 0, nc * n2), h_mu)?;
             side.record_join()?;
             side.join_into(gpu.stream())?;
-            to_mo(
+            congruence_strided(
                 gpu,
-                (n, o, nc),
-                &c,
-                (&self.sx, n2),
+                (n, n, n, o),
+                (OP_T, &c),
+                (&self.sx, n2, nc),
+                (OP_N, &c),
+                (1.0, 0.0),
                 &mut self.cphf.half,
                 &mut self.cphf.left,
             )?;
@@ -128,6 +132,7 @@ impl ResponseTenants<'_> {
             // upload's turn.
             let field = keep && order == 1;
             if field {
+                // Not `fb_recipes::congruence_strided`: the stack is carried in place.
                 let three = DIPOLE as i32;
                 gpu.gemm_strided_batched(
                     OP_N,
@@ -277,7 +282,7 @@ impl ResponseTenants<'_> {
                 self.block
             )));
         }
-        for atoms in batches(n_atom, self.atoms) {
+        for atoms in chunk_ranges(0..n_atom, self.atoms) {
             let _batch = scope!(trace, "batch");
             let g_and_b = scope!("G and B");
             let (x0, len) = (3 * atoms.start, 3 * atoms.len());
@@ -497,7 +502,7 @@ impl ResponseTenants<'_> {
             // The CPHF a block of coordinates at a time, each block's B
             // uploaded from the heap, the last with the moments' columns.
             let x = 3 * n_atom;
-            for block in batches(x, self.block) {
+            for block in chunk_ranges(0..x, self.block) {
                 let _block = scope!(trace, "block");
                 let (x0, len) = (block.start, block.len());
                 let vob = len * vo;
@@ -871,9 +876,9 @@ mod tests {
     /// The batches cover every atom once, in order, the last shorter.
     #[test]
     fn the_batches_cover_every_atom() {
-        let cut: Vec<_> = batches(7, 3).collect();
+        let cut: Vec<_> = chunk_ranges(0..7, 3).collect();
         assert_eq!(cut, [0..3, 3..6, 6..7]);
-        let whole: Vec<_> = batches(4, 4).map(|r| (r.start, r.end)).collect();
+        let whole: Vec<_> = chunk_ranges(0..4, 4).map(|r| (r.start, r.end)).collect();
         assert_eq!(whole, [(0, 4)]);
     }
 }

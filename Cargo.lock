@@ -394,6 +394,7 @@ dependencies = [
  "fb-integrals-host",
  "fb-io",
  "fb-localization-sys",
+ "fb-recipes",
  "log",
 ]
 

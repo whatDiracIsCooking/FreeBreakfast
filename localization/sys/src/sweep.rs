@@ -1,6 +1,6 @@
 //! The Pipek-Mezey launches on the step layer, over `fb_core_gpu::device`'s
 //! stream and slices: [`pm_populations`], [`pm_schedule`] and
-//! [`pm_sweep`], [`pm_functional`] and [`pm_identity`]
+//! [`pm_sweep`] and [`pm_functional`]
 //! (`docs/gpu_layer.md`, "The runtime", "The safe wrapper").
 //!
 //! **Why a launch may trust its indices.** Three launches follow indices
@@ -19,14 +19,14 @@ use std::ops::DerefMut;
 
 use contracts::requires;
 use fb_core::error_handling::{Result, Status};
-use fb_core::{eq, fits_i32, le};
+use fb_core::{fits_i32, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSliceMut, Pending, ScopedDevice, Stream, launch_status,
     part_mut, write_address,
 };
 
 use crate::{
-    FB_PM_MAX_OCCUPIED, fb_pm_functional, fb_pm_identity, fb_pm_pair_angles, fb_pm_populations,
+    FB_PM_MAX_OCCUPIED, fb_pm_functional, fb_pm_pair_angles, fb_pm_populations,
     fb_pm_rotate_columns, fb_pm_rotate_populations, fill_round_robin, padded,
 };
 
@@ -348,24 +348,6 @@ pub fn pm_functional(
         )
     };
     launch_status("fb_pm_functional", launch)
-}
-
-/// The `n × n` identity into `u`, column-major, on `stream`
-/// ([`fb_pm_identity`]).
-///
-/// # Errors
-/// The launch's failure.
-#[requires(
-    le!(1, n) && le!(n, FB_PM_MAX_OCCUPIED as usize),
-    "pm_identity: n is within 1..=FB_PM_MAX_OCCUPIED"
-)]
-#[requires(eq!(n * n, u.len()), "pm_identity: u is n × n")]
-#[track_caller]
-pub fn pm_identity(stream: &Stream, n: usize, u: &mut impl DeviceSliceMut<f64>) -> Status {
-    let _current = ScopedDevice::new(stream.physical());
-    // SAFETY: u is n² doubles (the contracts); the launch only enqueues.
-    let launch = || unsafe { fb_pm_identity(stream.raw(), n as i32, write_address(u)) };
-    launch_status("fb_pm_identity", launch)
 }
 
 #[cfg(test)]

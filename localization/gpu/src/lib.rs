@@ -69,25 +69,15 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, part, part_mut, wwr_blas_operation, wwr_blas_side_mode,
-};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, LEFT, OP_N, OP_T, RIGHT, part, part_mut};
 use fb_core_gpu::turn_read;
 use fb_localization_sys::{
-    Angles, FB_PM_MAX_OCCUPIED, pm_functional, pm_identity, pm_populations, pm_schedule,
-    pm_schedule_len, pm_sweep,
+    Angles, FB_PM_MAX_OCCUPIED, pm_functional, pm_populations, pm_schedule, pm_schedule_len,
+    pm_sweep,
 };
 
 /// The GPU the driver runs on.
 const GPU0: usize = 0;
-/// BLAS's untransposed operand.
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-/// BLAS's transposed operand.
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
-/// `dgmm`'s diagonal on the left: `diag(x) A`.
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-/// `dgmm`'s diagonal on the right: `A diag(x)`.
-const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
 
 /// What a block's loop is run with: the caller's table's keys, each
 /// documented with its default on `fb_steps::LocalizationTable`.
@@ -343,7 +333,7 @@ where
         let (stream, (h, d)) = (gpu.stream(), offsets);
         drop(pm_populations(stream, m, n, &c_b, &w, h, d, &mut pops)?);
     }
-    pm_identity(gpu.stream(), m, &mut u)?;
+    fb_recipes::identity(gpu, m, &mut u)?;
 
     let (mut h_scalars, mut h_t) = (
         scratch.pinned(GPU0, spans.h_scalars),

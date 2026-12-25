@@ -277,7 +277,7 @@ mod roothaan;
 pub mod stability;
 mod turn;
 
-use fb_core_gpu::device::{wwr_blas_operation, wwr_blas_side_mode};
+use fb_core_gpu::device::{LEFT, OP_N, OP_T, RIGHT};
 use fb_orbital_opt::follow::Follow;
 use fb_orbital_opt::gdm::Algorithm;
 use serde::Deserialize;
@@ -295,15 +295,6 @@ pub use roothaan::closed_density;
 
 /// The GPU the loop runs on, but for its J/K calls: the privileged one.
 const GPU0: usize = 0;
-
-/// BLAS's untransposed operand.
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-/// BLAS's transposed operand.
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
-/// `dgmm`'s diagonal on the left: `diag(x) A`.
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-/// `dgmm`'s diagonal on the right: `A diag(x)`.
-const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
 
 /// What the loop is run with: the `[scf]` table's keys it reads, checked
 /// by the table's parser, and whether its first passes are fp32 (`[eri]

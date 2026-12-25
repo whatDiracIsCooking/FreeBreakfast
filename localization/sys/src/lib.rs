@@ -23,8 +23,7 @@ mod sweep;
 
 pub use bindings::*;
 pub use sweep::{
-    Angles, Schedule, pm_functional, pm_identity, pm_populations, pm_schedule, pm_schedule_len,
-    pm_sweep,
+    Angles, Schedule, pm_functional, pm_populations, pm_schedule, pm_schedule_len, pm_sweep,
 };
 
 use fb_kernel_abi::Backend;

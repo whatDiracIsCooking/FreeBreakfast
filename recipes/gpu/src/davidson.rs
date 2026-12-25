@@ -269,9 +269,8 @@ impl Start<'_> {
 
 /// The subspace of a solve of `roots` pairs over an operator of order
 /// `order` whose caller sets no bound of its own: eight vectors a root and
-/// at least 24, at most the order. At one root from three unit vectors,
-/// gly10's lowest orbital-Hessian eigenvalue converged in 71 iterations at
-/// 24 against 93 at 8, of the default 100.
+/// at least 24, at most the order (`docs/measured/scf.md`, "The Davidson's
+/// subspace").
 ///
 /// ```
 /// use fb_recipes::davidson::default_subspace;

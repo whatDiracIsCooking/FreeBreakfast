@@ -24,6 +24,7 @@ fb-core.workspace = true
 fb-integrals-host.workspace = true
 # The Pipek-Mezey launches: the populations, the sweep, L and the schedule.
 fb-localization-sys.workspace = true
+fb-recipes.workspace = true
 # The sweeps' debug line and the converged line.
 log.workspace = true
 

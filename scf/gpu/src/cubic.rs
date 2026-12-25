@@ -93,6 +93,7 @@ use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_basis::molecule::{Molecule, nuclear_repulsion_cubic_into};
 use fb_core::le;
+use fb_core::primitives::chunk_ranges;
 use fb_core_gpu::budget::{Layout, Lease, Span, widest};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{CubicResponseSpans, EriDims, EriManager, sum_splits};
@@ -204,7 +205,7 @@ pub fn one_electron(
         term.fill(0.0);
     }
     let n_vir = n - n_occ;
-    for zs in (0..x3).step_by(width).map(|z| z..(z + width).min(x3)) {
+    for zs in chunk_ranges(0..x3, width) {
         let k = zs.len();
         for (j, z) in zs.clone().enumerate() {
             let sz = &s_x[z * n * n..][..n * n];
