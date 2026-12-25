@@ -110,19 +110,17 @@
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::triangle_len;
 use fb_core::{eq, le};
-use fb_core_gpu::budget::{DeviceScratch, Layout as Scratch, Lease, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout as Scratch, Lease, Span, rows_under, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, Pending, Stream, part, part_mut,
-    split_at_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, OP_N, OP_T, Pending, Stream, part,
+    part_mut, split_at_mut,
 };
 
-use crate::launch::sigma::{self as launch, pairs};
+use crate::launch::sigma as launch;
 pub use crate::launch::sigma::{pack, unpack};
 use crate::strings::{DeviceStringSet, MAX_CLASSES, Space, StringSet};
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The bytes of D one chunk of determinants may take: big enough that the
 /// gemm over a chunk is a wide one, small enough that G dominates the
@@ -343,7 +341,7 @@ impl SigmaSpans {
 
 /// The doubles of the integrals' table over n orbitals.
 fn table_len(n: usize) -> usize {
-    let p = pairs(n);
+    let p = triangle_len(n);
     p * (p + 1) + n * (1 + 2 * n)
 }
 
@@ -360,13 +358,13 @@ fn rows(shape: [(usize, usize); 2], space: Option<[usize; 2]>, layout: Layout) -
 
 /// The rows of one chunk of D, over `rows` of them.
 fn chunk(n: usize, rows: usize) -> usize {
-    let per_row = size_of::<f64>() * pairs(n);
-    (CHUNK_BYTES / per_row).clamp(1, rows.max(1))
+    let per_row = size_of::<f64>() * triangle_len(n);
+    rows_under(CHUNK_BYTES, per_row, rows)
 }
 
 /// [`SigmaSpans::scratch_len`]'s doubles: G and a chunk of D over `rows`.
 fn scratch_doubles(n: usize, rows: usize) -> usize {
-    rows * (pairs(n) + 1) + chunk(n, rows) * pairs(n)
+    rows * (triangle_len(n) + 1) + chunk(n, rows) * triangle_len(n)
 }
 
 /// The string-block passes of a product in `layout` over sets of `shape`,
@@ -396,17 +394,8 @@ fn block_doubles(n: usize, shape: [(usize, usize); 2], layout: Layout, strings: 
 /// The most strings, at most `major`, whose block of `minor` rows a string
 /// has its G and D within `len` doubles; 0 when not one string's does.
 fn block_width(n: usize, (major, minor): (usize, usize), len: usize) -> usize {
-    // scratch_doubles grows with the rows: bisect the widths that fit.
-    let (mut lo, mut hi) = (0, major);
-    while lo < hi {
-        let mid = lo + (hi - lo).div_ceil(2);
-        if scratch_doubles(n, mid * minor) <= len {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    lo
+    // scratch_doubles grows with the rows.
+    widest_in(0, major, |w| scratch_doubles(n, w * minor) <= len).unwrap_or(0)
 }
 
 /// σ = Hc, diag(H) and the 1-RDM on one GPU, over two string sets'
@@ -491,7 +480,7 @@ impl Sigma<'_> {
         H: HostSlice<f64> + std::ops::DerefMut<Target = [f64]>,
     {
         let n = self.n;
-        let p = pairs(n);
+        let p = triangle_len(n);
         let at = |t: usize, u: usize, v: usize, w: usize| eri[((t * n + u) * n + v) * n + w];
         let pair = |t: usize, u: usize| t * (t + 1) / 2 + u;
         let (contraction, terms) = staging[..self.staging_len()].split_at_mut(p * (p + 1));
@@ -645,7 +634,7 @@ impl Sigma<'_> {
         shift: impl Fn(usize) -> f64,
     ) -> Status {
         let symmetric = layout == Layout::Symmetric;
-        let (n, p) = (self.n, pairs(self.n));
+        let (n, p) = (self.n, triangle_len(self.n));
         // The vector's rows, and G's and D's: the extended space's over a
         // restricted one, else the same.
         let [rows, extended] = rows(self.shape, self.space, layout);
@@ -728,7 +717,7 @@ impl Sigma<'_> {
             )));
         }
         let symmetric = layout == Layout::Symmetric;
-        let (n, p) = (self.n, pairs(self.n));
+        let (n, p) = (self.n, triangle_len(self.n));
         let rows = self.dim(layout);
         let (passes, count) = passes(self.shape, layout);
         let passes = &passes[..count];
@@ -829,7 +818,7 @@ impl Sigma<'_> {
         beta: &DeviceStringSet,
         diagonal: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
-        let p = pairs(self.n);
+        let p = triangle_len(self.n);
         let terms = part(&self.table, p * (p + 1), self.n * (1 + 2 * self.n));
         let over = self.over(0, 0).map(|(rows, _)| rows);
         launch::diagonal(
@@ -894,7 +883,7 @@ impl Sigma<'_> {
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
         let symmetric = layout == Layout::Symmetric;
-        let (n, p) = (self.n, pairs(self.n));
+        let (n, p) = (self.n, triangle_len(self.n));
         let [rows, extended] = rows(self.shape, self.space, layout);
         // A chunk of D as wide as the scratch holds, which whole is
         // `scratch_len`'s chunk or wider.

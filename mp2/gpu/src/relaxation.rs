@@ -12,12 +12,9 @@
 use contracts::debug_requires;
 use fb_core::error_handling::Status;
 use fb_core::le;
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, wwr_blas_operation};
-
-use crate::lagrangian::dim;
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, blas_extent, part,
+};
 
 /// X's part that holds no z, in the MO basis, into `x_mo`, `n × n`, and
 /// `C_occ diag(ε_occ)` into `c_eps`, `n × o`, at `n` AOs and `o` occupied
@@ -151,7 +148,7 @@ pub fn relaxed_densities<C: DeviceSlice<f64>>(
         &mut impl DeviceSliceMut<f64>,
     ),
 ) -> Status {
-    let (dn, d_occ) = (dim(step, n)?, dim(step, o)?);
+    let (dn, d_occ) = (blas_extent(step, n)?, blas_extent(step, o)?);
     let c_o = part(c, 0, n * o);
     // P_AO = P⁰_AO + (C_vir z) C_occᵀ + C_occ (C_vir z)ᵀ.
     gpu.gemm(

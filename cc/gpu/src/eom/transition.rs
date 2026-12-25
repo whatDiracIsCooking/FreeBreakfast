@@ -13,21 +13,15 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Part, PartMut, Ring, part,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, OP_N, OP_T, Part, PartMut,
+    Ring, blas_extent, part, split_at_mut,
 };
 use fb_recipes::einsum::{Block, contract, permute};
-use wwr_sys::wwr_blas_operation;
 
 use crate::ccsd::residual::scratch;
-
-/// No transpose, for the gemm of `(ia|jb)`.
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-/// Transpose, for the gemm of `(ia|jb)`.
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// EOM-CCSD's one-particle transition densities of one root on gpu0, over
 /// `n_frz` frozen and `n_act` active occupied orbitals and `n_vir`
@@ -267,14 +261,7 @@ impl TransitionPhase {
     ) -> Status {
         let (o, v, row) = (self.n_act, self.n_vir, self.n_vir * self.n_occ());
         let ov = o * v;
-        let extent = |x: usize| {
-            i32::try_from(x).map_err(|_| {
-                Error::unsupported(format!(
-                    "the transition densities' (ia|jb): an extent of {x} is past the gemm's \
-                     32-bit index"
-                ))
-            })
-        };
+        let extent = |x| blas_extent("the transition densities' (ia|jb): an extent", x);
         let (ovi, qi, rowi) = (extent(ov)?, extent(n_aux)?, extent(row)?);
         let sp = self.specs();
         let (mut iajb, mut cs) = split_at_mut(scratch, ov * ov);

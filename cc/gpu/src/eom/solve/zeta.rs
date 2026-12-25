@@ -10,7 +10,9 @@
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{
+    Budget, DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span, widest_in,
+};
 use fb_core_gpu::device::{ForkStream, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::{scope, turn_read};
@@ -112,16 +114,10 @@ impl Phases {
                 .ok()
                 .filter(|d| Self::density_bytes(d) <= grant)
         };
-        let (mut lo, mut hi) = (DensityPhase::least_bytes(q, f, o, v), grant);
-        let mut density = fits(lo)
+        let least = DensityPhase::least_bytes(q, f, o, v);
+        let density = widest_in(least, grant.max(least), |bytes| fits(bytes).is_some())
+            .and_then(fits)
             .ok_or_else(|| Error::config("ζ's density phase is past the grant at its least"))?;
-        while lo < hi {
-            let mid = lo + (hi - lo).div_ceil(2);
-            match fits(mid) {
-                Some(d) => (lo, density) = (mid, d),
-                None => hi = mid - 1,
-            }
-        }
         Ok(Phases {
             lambda,
             ladder,

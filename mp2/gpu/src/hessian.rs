@@ -17,10 +17,11 @@ use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::symmetrize;
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    ForkStream, GpuResources, Part, part, part_mut, wwr_blas_diag_type, wwr_blas_fill_mode,
-    wwr_blas_operation, wwr_blas_side_mode,
+    ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part, RIGHT, blas_extent, part,
+    part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::{scope, turn_read};
@@ -37,14 +38,6 @@ pub use response::{
     ResponseBuffers, ResponseInputs, ResponseTenants, response_part, response_tenants,
 };
 
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
-const LEFT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_LEFT;
-const RIGHT: wwr_blas_side_mode = wwr_blas_side_mode::WWR_BLAS_SIDE_RIGHT;
-/// The metric factor's triangle.
-const LOWER: wwr_blas_fill_mode = wwr_blas_fill_mode::WWR_BLAS_FILL_MODE_LOWER;
-/// The metric factor's diagonal, read.
-const NON_UNIT: wwr_blas_diag_type = wwr_blas_diag_type::WWR_BLAS_DIAG_NON_UNIT;
 /// gpu0, where the fit runs.
 const GPU0: usize = 0;
 /// The field's components.
@@ -321,11 +314,8 @@ pub fn fit_coordinate<'a>(
     )?;
     stage.end([gpu.stream()])?;
     let stage = scope!(trace, "weight");
-    for (col, out) in omega.chunks_mut(q).enumerate() {
-        for (row, w) in out.iter_mut().enumerate() {
-            *w = 0.5 * (x[row + q * col] + x[col + q * row]);
-        }
-    }
+    omega.copy_from_slice(&x[..q * q]);
+    symmetrize(omega, q);
     *h_y = Some(x);
     drop(stage);
     Ok(())
@@ -1179,14 +1169,10 @@ pub fn tenants(
     t
 }
 
-/// A gemm's dimension.
+/// A gemm's dimension, refused as `mp2_hessian_amplitudes`'.
 ///
 /// # Errors
-/// `Unsupported` past an `i32`.
+/// [`blas_extent`]'s.
 pub fn dim(n: usize) -> Result<i32> {
-    i32::try_from(n).map_err(|_| {
-        Error::unsupported(format!(
-            "mp2_hessian_amplitudes: {n} is past a gemm's dimension"
-        ))
-    })
+    blas_extent("mp2_hessian_amplitudes: a gemm's dimension", n)
 }

@@ -24,12 +24,15 @@ use std::ops::{Deref, DerefMut};
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::{chunk_ranges, lower_index, triangle_len};
 use fb_core::{eq, fits_i32, le, lt};
+use fb_core_gpu::budget::widest_in;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Part, PartMut,
     Ring, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
+use fb_recipes::identity;
 
 use fb_recipes::einsum::{Block, contract, most_bytes, permute};
 
@@ -294,16 +297,7 @@ impl DensityPhase {
             .unwrap_or((1, false));
         // Each family's length grows with the batch: the widest that fits.
         let fits = |nb: usize| phase.batch_len(nb).max(phase.fock_len(nb)) <= words;
-        let (mut lo, mut hi) = (1, n_aux);
-        while lo < hi {
-            let mid = lo + (hi - lo).div_ceil(2);
-            if fits(mid) {
-                lo = mid;
-            } else {
-                hi = mid - 1;
-            }
-        }
-        phase.batch = lo;
+        phase.batch = widest_in(1, n_aux, fits).unwrap_or(1);
         Ok(phase)
     }
 
@@ -417,13 +411,13 @@ impl DensityPhase {
     /// virtual and width.
     fn row_blocks(&self) -> impl Iterator<Item = (usize, usize)> + use<> {
         let (v, w) = (self.n_vir, self.width);
-        (0..v).step_by(w).map(move |a0| (a0, w.min(v - a0)))
+        chunk_ranges(0..v, w).map(|block| (block.start, block.len()))
     }
 
     /// The aux batches in order, each its first row and row count.
     fn batches(&self) -> impl Iterator<Item = (usize, usize)> + use<> {
         let (q, nb) = (self.n_aux, self.batch);
-        (0..q).step_by(nb).map(move |q0| (q0, nb.min(q - q0)))
+        chunk_ranges(0..q, nb).map(|batch| (batch.start, batch.len()))
     }
 
     /// `host` cut into the tasks' parts of `lens` doubles in order, dealt
@@ -704,13 +698,15 @@ impl DensityPhase {
                     if resident && !up {
                         // B_vv whole, a block at a time through the staging,
                         // the first behind what the caller enqueued.
-                        for (c0, wc) in self.row_blocks() {
-                            let len = run * wc;
-                            let mut host = staging.home()?;
-                            host[..len].copy_from_slice(&b_vv[run * c0..][..len]);
-                            let dst = &mut part_mut(slot(&mut slots, 0)?, run * c0, len);
-                            staging = Ring::upload(gpu.stream(), ring, host, dst, c0 == 0)?;
-                        }
+                        let (src, dst) = (&b_vv[..run * v], slot(&mut slots, 0)?);
+                        staging = Ring::upload_chunked(
+                            gpu.stream(),
+                            ring,
+                            staging.home()?,
+                            src,
+                            dst,
+                            true,
+                        )?;
                         up = true;
                     }
                     if !resident {
@@ -1517,11 +1513,7 @@ impl DensityPhase {
         let mut landing = Ring::<L, false>::Home(landing);
         // The intermediates, from the unit matrix in XM.
         let stage = scope!(trace, "intermediates");
-        let mut host = staging.home()?;
-        host[..n * n].fill(0.0);
-        (0..n).for_each(|p| host[p * (n + 1)] = 1.0);
-        let dst = &mut part_mut(slot(&mut slots, XM)?, 0, n * n);
-        staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
+        identity(gpu, n, &mut part_mut(slot(&mut slots, XM)?, 0, n * n))?;
         exec(gpu, &self.setup_ops(), &mut slots, &inputs, SLOTS)?;
         if d.is_some() {
             exec(gpu, &self.d_ops(), &mut slots, &inputs, SLOTS)?;
@@ -1966,10 +1958,10 @@ impl DensityPhase {
             out[p * n + r] = x;
             out[r * n + p] = x;
         };
-        let row = &oo[qq * no * (no + 1) / 2..];
+        let row = &oo[qq * triangle_len(no)..];
         for i in 0..no {
             for j in 0..=i {
-                put(i, j, row[i * (i + 1) / 2 + j]);
+                put(i, j, row[lower_index(i, j)]);
             }
         }
         let row = &vo[qq * v * no..];
@@ -1978,10 +1970,10 @@ impl DensityPhase {
                 put(no + a, i, row[a + v * i]);
             }
         }
-        let row = &vv[qq * v * (v + 1) / 2..];
+        let row = &vv[qq * triangle_len(v)..];
         for a in 0..v {
             for b in 0..=a {
-                put(no + a, no + b, row[a * (a + 1) / 2 + b]);
+                put(no + a, no + b, row[lower_index(a, b)]);
             }
         }
     }

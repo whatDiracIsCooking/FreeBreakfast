@@ -11,15 +11,12 @@ use contracts::debug_requires;
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, Ring, part, part_mut,
-    split_at_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, OP_N, OP_T, Ring, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
 
 use crate::{amplitudes, density_factors, pair_energies};
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The density phase of a closed-shell DF-MP2 gradient on one GPU, cut
 /// from the device bytes its caller grants: the amplitude half of the

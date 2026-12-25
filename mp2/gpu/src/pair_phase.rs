@@ -10,15 +10,12 @@ use contracts::debug_requires;
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Ring, part, part_mut,
-    split_at_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, OP_N, OP_T, Ring, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
 
 use crate::pair_energies;
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The pair phase of a closed-shell DF-MP2 energy on one GPU, cut from the
 /// device bytes its caller grants: the occupied block width and which of
@@ -346,12 +343,13 @@ impl PairPhase {
             // every copy on the ring is joined back into
             // (`docs/diagnostics.md`, "Scopes").
             let stage = scope!(trace, "rows");
-            while self.resident && up < i0 + ni {
-                let len = run * w.min(o - up);
+            if self.resident && up < i0 + ni {
+                let len = run * (i0 + ni - up);
                 let dst = &mut part_mut(&mut b, run * up, len);
                 let src = &b_ia[run * up..][..len];
-                staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, up == 0)?;
-                up += w;
+                staging =
+                    Ring::upload_chunked(gpu.stream(), ring, staging.home()?, src, dst, up == 0)?;
+                up = i0 + ni;
             }
             if !self.resident && held_i != Some(i0) {
                 let dst = &mut part_mut(&mut b, 0, run * ni);

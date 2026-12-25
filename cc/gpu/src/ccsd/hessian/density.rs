@@ -24,6 +24,7 @@ use std::ops::{Deref, DerefMut};
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
+use fb_core::primitives::triangle_len;
 use fb_core::{fits_i32, le, lt};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, part,
@@ -174,9 +175,9 @@ impl Tangent {
         {
             let [q, f, o, v] = self.phase.extents();
             let no = f + o;
-            store[0].len() == q * no * (no + 1) / 2
+            store[0].len() == q * triangle_len(no)
                 && store[1].len() == q * v * no
-                && store[2].len() == q * v * (v + 1) / 2
+                && store[2].len() == q * triangle_len(v)
         },
         "the MO store's three blocks, every occupied orbital's"
     )]

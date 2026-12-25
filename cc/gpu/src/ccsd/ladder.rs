@@ -15,16 +15,13 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::HeapBuf;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Part, PartMut,
-    Ring, part, part_mut, split_at_mut, wwr_blas_operation,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T,
+    Part, PartMut, Ring, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, contract, permute};
 
 use crate::ccsd::Vv;
-
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// The contraction of a task's tile with the amplitudes: the tile is
 /// `[a, c, b, d]` as its gemm leaves it, the slice `[i, j, a, b]`.
@@ -928,14 +925,16 @@ impl LadderPhase {
             // the ring is joined back into (`docs/diagnostics.md`,
             // "Scopes").
             let stage = scope!(trace, "rows");
-            while self.resident && !self.in_place && up < a0 + na {
-                let len = run * w.min(v - up);
+            if self.resident && !self.in_place && up < a0 + na {
+                let len = run * (a0 + na - up);
                 for s in 0..n_slabs {
                     let dst = &mut part_mut(&mut b, at(s, up, false), len);
                     let src = &host(s)[run * up..][..len];
-                    staging = Ring::upload(gpu.stream(), ring, staging.fill(src)?, dst, up == 0)?;
+                    let fork = up == 0;
+                    staging =
+                        Ring::upload_chunked(gpu.stream(), ring, staging.home()?, src, dst, fork)?;
                 }
-                up += w;
+                up = a0 + na;
             }
             if !self.resident && held_a != Some(a0) {
                 for s in 0..n_slabs {

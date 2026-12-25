@@ -7,11 +7,13 @@
 use std::ops::{Deref, DerefMut};
 
 use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::budget::widest_in;
 use fb_core_gpu::device::{
     DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Part, Ring, part_mut,
     split_at_mut,
 };
 use fb_core_gpu::scope;
+use fb_recipes::identity;
 
 use super::{
     At, BLOCKS, BT, DensityPhase, G, H, IN, Op, SLOTS, XM, Z, download, exec, scratch_len, slot,
@@ -219,19 +221,7 @@ impl DensityPhase {
         };
         let words = device_bytes / size_of::<f64>();
         let fits = |nb: usize| phase.tangent_len(nb) <= words;
-        if !fits(1) {
-            return None;
-        }
-        let (mut lo, mut hi) = (1, n_aux);
-        while lo < hi {
-            let mid = lo + (hi - lo).div_ceil(2);
-            if fits(mid) {
-                lo = mid;
-            } else {
-                hi = mid - 1;
-            }
-        }
-        phase.batch = lo;
+        phase.batch = widest_in(1, n_aux.max(1), fits)?;
         Some(phase)
     }
 
@@ -329,11 +319,7 @@ impl DensityPhase {
         for s in TWIN..2 * TWIN {
             gpu.stream().zero(slot(&mut slots, s)?)?;
         }
-        let mut host = staging.home()?;
-        host[..n * n].fill(0.0);
-        (0..n).for_each(|p| host[p * (n + 1)] = 1.0);
-        let dst = &mut part_mut(slot(&mut slots, XM)?, 0, n * n);
-        staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
+        identity(gpu, n, &mut part_mut(slot(&mut slots, XM)?, 0, n * n))?;
         exec(gpu, &setup, &mut slots, &inputs, cs)?;
         if d.is_some() && h.is_none() {
             exec(gpu, &d_ops, &mut slots, &inputs, cs)?;

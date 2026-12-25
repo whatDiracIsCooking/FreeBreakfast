@@ -4,6 +4,7 @@
 //! read back; and the stopping rule's measure of the update.
 
 use fb_core::error_handling::{Error, Result};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{GpuResources, Pending, part, part_mut, split_at_mut};
 use fb_core_gpu::{scope, turn_read};
@@ -151,7 +152,7 @@ impl Context<'_> {
 /// The Jacobi update `[Δλ2, Δλ1] = g / D`'s largest element's magnitude
 /// and its 2-norm.
 fn measure(step: &[f64]) -> (f64, f64) {
-    let largest = step.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let largest = max_abs(step);
     let squares: f64 = step.iter().map(|x| x * x).sum();
     (largest, squares.sqrt())
 }

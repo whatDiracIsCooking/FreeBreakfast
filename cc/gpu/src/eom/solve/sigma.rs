@@ -7,11 +7,12 @@ use std::sync::Mutex;
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Status};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, ForkStream, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, ForkStream, OP_N, OP_T, part, part_mut, split_at_mut,
+};
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
-use wwr_sys::wwr_blas_operation;
 
 use super::cut::{Gpu0, OnGpu, Phases, Work};
 use super::{Context, GPU0};
@@ -19,11 +20,6 @@ use crate::ccsd::dress::Dressed;
 use crate::ccsd::hessian::omega;
 use crate::ccsd::iteration::{Cut, b_vv, fill_fock, home, up_at};
 use crate::ccsd::residual::ResidualPhase;
-
-/// No transpose, for the gemm of `(ia|jb)`.
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-/// Transpose, for the gemm of `(ia|jb)`.
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 
 /// A sigma over every GPU at the amplitudes (the parent's module doc,
 /// "The right sigma"): the cut and its phases, what the dress reads, the

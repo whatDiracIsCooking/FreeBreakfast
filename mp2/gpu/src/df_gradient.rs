@@ -12,15 +12,12 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceBuf, Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut, wwr_blas_operation};
+use fb_core_gpu::device::{DeviceSlice, OP_N, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store};
 
-use crate::lagrangian::dim;
-
 const GPU0: usize = 0;
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
 
 /// The three-center term's tenants of the caller's step scratch at `n`
 /// AOs, the one layout `mem_budget` declares and [`DfGradient::run`]
@@ -221,7 +218,7 @@ impl DfGradient {
         let mut d_rel = scratch.device(GPU0, self.d_rel);
         {
             let gpu = held.gpu(GPU0);
-            let dn = dim(step, n)?;
+            let dn = blas_extent(step, n)?;
             // Nothing rewrites these host ends: the `Pending`s are
             // dropped, the bytes carved to the step's end.
             drop(gpu.stream().upload(&mut d_bar, h_d_bar)?);

@@ -9,17 +9,16 @@
 use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut, wwr_blas_operation};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, OP_N, OP_T, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::pool::HostPool;
+use fb_recipes::congruence;
 
 use super::{dim, dot, dot_rows, fock_block, orbital_response};
 
-const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;
-const OP_T: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_T;
 /// gpu0, where the products run.
 const GPU0: usize = 0;
 /// The field's components.
@@ -582,38 +581,18 @@ fn to_mo(
     out: &mut DeviceScratch<'_, f64>,
     scale: f64,
 ) -> Status {
-    let dn = dim(n)?;
     let n2 = n * n;
     for k in 0..count {
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            dn,
-            dn,
-            dn,
-            1.0,
-            &part(&x, k * n2, n2),
-            dn,
-            right,
-            dn,
-            0.0,
+        let (x, out) = (&part(&x, k * n2, n2), &mut part_mut(out, k * n2, n2));
+        congruence(
+            gpu,
+            (n, n, n, n),
+            (OP_T, c),
+            x,
+            (OP_N, right),
+            (scale, 1.0),
             work,
-            dn,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            dn,
-            dn,
-            dn,
-            scale,
-            c,
-            dn,
-            &*work,
-            dn,
-            1.0,
-            &mut part_mut(out, k * n2, n2),
-            dn,
+            out,
         )?;
     }
     Ok(())

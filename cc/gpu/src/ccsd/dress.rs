@@ -19,7 +19,9 @@ use std::sync::{Mutex, PoisonError};
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
+use fb_core::primitives::triangle_len;
 use fb_core::{eq, lt};
+use fb_core_gpu::budget::widest_in;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, PartMut, Ring,
     part, part_mut, split_at_mut,
@@ -171,17 +173,13 @@ impl DressPhase {
             )));
         }
         // The widest fitting width: the doubles grow with it.
-        let (mut lo, mut hi) = (n_aux.min(1), n_aux);
-        while lo < hi {
-            let mid = hi - (hi - lo) / 2;
-            if fits(mid) { lo = mid } else { hi = mid - 1 }
-        }
+        let least = n_aux.min(1);
         Ok(DressPhase {
             n_aux,
             n_frz,
             n_act,
             n_vir,
-            width: lo,
+            width: widest_in(least, n_aux, fits).unwrap_or(least),
             stacks,
         })
     }
@@ -262,7 +260,7 @@ impl DressPhase {
     pub fn staging_len(&self) -> usize {
         let (n, active) = (self.n_mo(), self.n_act + self.n_vir);
         (3 * n * n)
-            .max(self.width * (n * (n + 1) / 2))
+            .max(self.width * triangle_len(n))
             .max(self.width * active * active + n * n)
     }
 
@@ -912,13 +910,7 @@ impl DressPhase {
         vv: &[f64],
         to: &mut impl DeviceSliceMut<f64>,
     ) -> Result<H> {
-        let len = HostSlice::len(&staging);
-        let mut staging = Ring::Home(staging);
-        for (p, run) in vv.chunks(len).enumerate() {
-            let dst = &mut part_mut(to, p * len, run.len());
-            staging = Ring::upload(gpu.stream(), ring, staging.fill(run)?, dst, p == 0)?;
-        }
-        staging.home()
+        Ring::upload_chunked(gpu.stream(), ring, staging, vv, to, true)?.home()
     }
 
     /// The batch's `m` rows from aux row `q0` of the store's three blocks
@@ -939,7 +931,7 @@ impl DressPhase {
     /// triangle, the vir-occ block and the virtual triangle.
     pub(crate) fn packed_rows(&self) -> [usize; 3] {
         let (n_occ, v) = (self.n_occ(), self.n_vir);
-        [n_occ * (n_occ + 1) / 2, v * n_occ, v * (v + 1) / 2]
+        [triangle_len(n_occ), v * n_occ, triangle_len(v)]
     }
 
     /// The batch's `m` packed rows, as [`pack`](DressPhase::pack) laid
