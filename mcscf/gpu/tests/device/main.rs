@@ -95,6 +95,7 @@ mod nevpt2_cubic_doublet_straight_device;
 mod nevpt2_cubic_doublet_third_device;
 mod nevpt2_cubic_doublet_total_device;
 mod nevpt2_cubic_doublet_zc_device;
+mod nevpt2_cubic_dynamic_response_device;
 mod nevpt2_cubic_frame_multipliers_device;
 mod nevpt2_cubic_multiplier_device;
 mod nevpt2_cubic_multiplier_f_device;

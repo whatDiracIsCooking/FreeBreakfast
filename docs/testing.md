@@ -1670,6 +1670,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_third_device.rs`: `the_doublets_terms_at_the_points_hold_the_guard`; representatives `the_doublets_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_total_device.rs`: `the_doublets_totals_guard_holds`; representatives `the_doublets_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_doublet_zc_device.rs`: `the_doublets_closed_form_at_the_point_is_the_lagrangians`; representatives `the_doublets_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_dynamic_response_device.rs`: `the_dynamic_qd_responses_and_mu_are_the_harnesss_sc`; representatives `the_committed_qd_dynamic_responses_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_frame_multipliers_device.rs`: `over_a_state_average_the_frame_is_the_difference_of_e_sa`; representatives `at_one_root_the_ci_rows_are_the_excitation`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_device.rs`: `the_terms_hold_their_guard`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_multiplier_f_device.rs`: `the_f_share_is_the_hessians_phi_parts_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.

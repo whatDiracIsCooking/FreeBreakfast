@@ -224,7 +224,7 @@ fn read(file: &str) -> Vec<f64> {
 /// coordinate, each root's rows in its own spin sector as the harness's
 /// basis keeps them (the difference's round-off off it is no row of
 /// A_SA), then the κ_oo rows as G's antisymmetric blocks.
-fn committed_source(p: &Point, b: &[f64]) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn committed_source(p: &Point, b: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let w = &p.water;
     let (m, n3) = (w.n_mo, p.coordinates());
     let oo = inactive_pairs(m, (w.n_core, w.n_act));
@@ -284,7 +284,7 @@ fn equal_theta(p: &Point) -> Vec<f64> {
 
 /// The largest |got − want| over twice `bar` plus `extra`, every
 /// component; a failure past 1 names it.
-fn worst(what: &str, got: &[f64], (want, bar): (&[f64], &[f64]), extra: f64) -> f64 {
+pub(crate) fn worst(what: &str, got: &[f64], (want, bar): (&[f64], &[f64]), extra: f64) -> f64 {
     assert_eq!(got.len(), want.len(), "{what}: the layout");
     let mut most = 0.0_f64;
     for (i, ((g, w), b)) in got.iter().zip(want).zip(bar).enumerate() {
