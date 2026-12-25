@@ -587,7 +587,9 @@ and densities kept under `coupling_pairs`; under `every_pair` that
 step adds each state's gradient.
 `df_hessian`, `nevpt2_hessian_skeleton` and `nevpt2_hessian_response`
 take `CouplingPairs` for each pair's term (i) parts, at its kept
-multipliers and adjoint.
+multipliers and adjoint; at dynamic weights `casscf_hessian_response`
+takes it for each pair's z·H_r·λ^x, its (Z, z, Θ) a further column of
+each root's one-hot product past z.
 Without them both run as today. A QD state's refusals come before the
 plan's other steps past the CASSCF, as the Hessian's. Each body is
 `fb_mcscf::nevpt2::cubic`'s, the step its wrapper
