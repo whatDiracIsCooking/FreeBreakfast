@@ -26,9 +26,10 @@
 //!
 //! **Between two bases.** [`overlap_mixed`] is `S[μ][ν] = <μ|ν>` for `μ` of
 //! one basis and `ν` of another, each at its own geometry, so it is no
-//! triangle: every ordered shell pair, `n_bra × n_ket` values. Each pair's
-//! block is the square's, under the same screen, one rayon task per bra
-//! center, whose rows are one contiguous slice. A basis against itself is
+//! triangle: every ordered shell pair, an `n_bra × n_ket` column-major
+//! matrix. Each pair's block is the square's, under the same screen, one
+//! rayon task per ket center, whose columns are one contiguous slice. A
+//! basis against itself is
 //! [`overlap`]'s S to rounding, not bitwise: a pair `A < B` comes from
 //! its own block, not the mirror of `<B|A>`'s.
 //!
@@ -208,9 +209,8 @@ pub fn overlap_into(basis: &BasisSet, s: &mut [f64]) {
 }
 
 /// The overlap `S[μ][ν] = <μ|ν>` between `bra`'s spherical functions and
-/// `ket`'s, each basis at its own centers, row-major: `n_bra × n_ket`
-/// values for `n = nao_sphe`, `(μ, ν)` at `μ n_ket + ν`, which is the
-/// column-major `n_ket × n_bra` `Sᵀ` a BLAS call reads.
+/// `ket`'s, each basis at its own centers: the column-major `n_bra × n_ket`
+/// matrix for `n = nao_sphe`, `(μ, ν)` at `μ + ν n_bra`.
 ///
 /// Every ordered shell pair is formed directly in the solid harmonics, by
 /// the block and screen of [`overlap`] (the module's "Between two bases");
@@ -239,14 +239,14 @@ pub fn overlap_into(basis: &BasisSet, s: &mut [f64]) {
 /// for mu in 0..4 {
 ///     for nu in 0..=mu {
 ///         let packed = square[lower_index(mu, nu)];
-///         assert!((mixed[mu * 4 + nu] - packed).abs() <= 1e-15);
-///         assert!((mixed[nu * 4 + mu] - packed).abs() <= 1e-15);
+///         assert!((mixed[mu + nu * 4] - packed).abs() <= 1e-15);
+///         assert!((mixed[nu + mu * 4] - packed).abs() <= 1e-15);
 ///     }
 /// }
 ///
 /// // Two geometries: the swapped call is the transpose, and S is not symmetric.
 /// let (forth, back) = (overlap_mixed(&here, &moved), overlap_mixed(&moved, &here));
-/// let at = |m: &[f64], mu: usize, nu: usize| m[mu * 4 + nu];
+/// let at = |m: &[f64], mu: usize, nu: usize| m[mu + nu * 4];
 /// let (mut transposed, mut symmetric) = (true, true);
 /// for mu in 0..4 {
 ///     for nu in 0..4 {
@@ -266,9 +266,9 @@ pub fn overlap_mixed(bra: &BasisSet, ket: &BasisSet) -> Vec<f64> {
 /// [`overlap_mixed`] written into the caller's `s`, every value of it, so a
 /// step builds it in its staging and allocates nothing of its size.
 ///
-/// One rayon task per center of `bra`. Its functions' rows are one
+/// One rayon task per center of `ket`. Its functions' columns are one
 /// contiguous slice of `s`, so the tasks write disjoint `&mut` slices and
-/// share only what they read; each zeroes its rows first.
+/// share only what they read; each zeroes its columns first.
 #[debug_requires(
     s.len() == bra.nao_sphe() as usize * ket.nao_sphe() as usize,
     "s is the n_bra × n_ket matrix"
@@ -280,29 +280,32 @@ pub fn overlap_mixed_into(bra: &BasisSet, ket: &BasisSet, s: &mut [f64]) {
     let views: Vec<SolidHarmonics> = (0..=l_max as i32).map(SolidHarmonics::new).collect();
     let bras = ShellData::all(bra, hobson);
     let kets = ShellData::all(ket, hobson);
-    let centers = centers(&bras, n_bra);
-    let mut rows = Vec::with_capacity(centers.len());
+    let centers = centers(&kets, n_ket);
+    let mut columns = Vec::with_capacity(centers.len());
     let mut rest = s;
     for center in &centers {
-        let (mine, later) = rest.split_at_mut(center.rows.len() * n_ket);
-        rows.push(mine);
+        let (mine, later) = rest.split_at_mut(center.rows.len() * n_bra);
+        columns.push(mine);
         rest = later;
     }
-    rows.into_par_iter().zip(&centers).for_each_init(
+    columns.into_par_iter().zip(&centers).for_each_init(
         || Scratch::new(l_max),
-        |scratch, (rows, center)| {
-            rows.fill(0.0);
-            for a in &bras[center.shells.clone()] {
-                for b in &kets {
+        |scratch, (columns, center)| {
+            columns.fill(0.0);
+            for b in &kets[center.shells.clone()] {
+                for a in &bras {
                     let r = sub(a.center, b.center);
                     if pair_is_negligible(a, b, norm2(r), a.l + b.l, 1.0) {
                         continue;
                     }
                     block(a, &views[a.l], b, &views[b.l], r, scratch);
+                    // `block` is bra-row-major: function `ia` of `a` holds
+                    // its `nsph_b` values against `b`'s in one chunk.
                     let nsb = b.nsph();
                     for (ia, values) in scratch.out.chunks_exact(nsb).take(a.nsph()).enumerate() {
-                        let at = (a.row0 + ia - center.rows.start) * n_ket + b.row0;
-                        rows[at..at + nsb].copy_from_slice(values);
+                        for (ib, &v) in values.iter().enumerate() {
+                            columns[a.row0 + ia + (b.row0 + ib - center.rows.start) * n_bra] = v;
+                        }
                     }
                 }
             }
