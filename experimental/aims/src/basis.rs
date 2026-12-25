@@ -727,6 +727,8 @@ impl<C: Clone> Basis<C> {
     /// midpoint exponential to the bit. Magnus's commutator term falls as
     /// `1/n²`; what the interpolant misses of a curved `M` does not
     /// ([`Step::drift_bound`]).
+    /// A field's part is interpolated without the
+    /// turn it makes at the gap, which the substeps resolve (`note.md` §9).
     ///
     /// # Panics
     ///
@@ -1133,21 +1135,22 @@ impl<C: Clone> Basis<C> {
             assemble(&start, &from, before.as_deref(), node_tau),
             assemble(&end, &to, tau.as_deref(), node_tau),
         );
-        let drive = self
-            .light
-            .map(|l| Drive::new(&l, [&start, &end], dt, self.substeps));
+        let drive = self.light.map(|l| {
+            Drive::new(
+                &l,
+                [(&start, &saved), (&end, &self.tbfs)],
+                dt,
+                self.substeps,
+            )
+        });
         let drive = drive.as_ref();
         let c = &self.amplitudes;
         let (c, projected) = match self.propagator {
             Propagator::Midpoint => {
                 let (m0, m1) = (generator(&start_m), generator(&end_m));
-                let drive = drive.map(|d| {
-                    d.with([
-                        solve(&start_m.s, d.0[0].clone()),
-                        solve(&end_m.s, d.0[1].clone()),
-                    ])
-                });
-                let c = exponentials(&m0, &m1, dt, self.substeps, c.clone(), drive.as_ref());
+                let field =
+                    drive.map(|d| d.within(|d0| solve(&start_m.s, d0), |d1| solve(&end_m.s, d1)));
+                let c = exponentials(&m0, &m1, dt, self.substeps, c.clone(), field.as_deref());
                 (c, Projection::default())
             }
             Propagator::Orthonormal { cut } => {
@@ -1156,7 +1159,7 @@ impl<C: Clone> Basis<C> {
             }
         };
         self.amplitudes = c;
-        if let (Some(l), Some(Drive([d0, d1], _))) = (&mut self.light, drive) {
+        if let (Some(l), Some(Drive { ends: [d0, d1], .. })) = (&mut self.light, drive) {
             for (m, d, t) in [(&mut start_m, d0, l.time), (&mut end_m, d1, l.time + dt)] {
                 m.h = add(&m.h, d, -l.pulse.at(t));
             }
@@ -1387,42 +1390,91 @@ fn generator(m: &Matrices) -> Matrix {
     solve(&m.s, rhs)
 }
 
-/// A field over one amplitude step: its elements of the generator at the
-/// step's two ends, and `ε` at each substep's midpoint.
+/// A field over one amplitude step: its elements at the step's two ends as
+/// assembled, whatever the mode, and `ε` at each substep's midpoint.
 #[derive(Clone, Debug)]
-struct Drive([Matrix; 2], Vec<f64>);
+struct Drive {
+    ends: [Matrix; 2],
+    /// How far the phase of each pair's overlap turns over the step.
+    turns: Vec<f64>,
+    strengths: Vec<f64>,
+}
 
 impl Drive {
-    /// Over the step of `dt` from `light`'s time in `substeps`, its elements
-    /// the dipole's, in no generator yet.
-    fn new<C>(light: &Light, ends: [&Pieces<C>; 2], dt: f64, substeps: usize) -> Self {
-        let dipole = |p: &Pieces<C>| {
+    /// Over the step of `dt` from `light`'s time in `substeps`, between two
+    /// ends of the same TBFs.
+    fn new<C>(light: &Light, ends: [(&Pieces<C>, &[Tbf<C>]); 2], dt: f64, substeps: usize) -> Self {
+        let dipole = |(p, _): (&Pieces<C>, _)| {
             p.dipole
                 .clone()
                 .expect("the dipole's elements, under a field")
         };
         let at = |j| light.time + (j as f64 + 0.5) / substeps as f64 * dt;
-        let strengths = (0..substeps).map(|j| light.pulse.at(at(j))).collect();
-        Drive(ends.map(dipole), strengths)
+        Drive {
+            ends: ends.map(dipole),
+            turns: turns(ends.map(|(_, tbfs)| tbfs)),
+            strengths: (0..substeps).map(|j| light.pulse.at(at(j))).collect(),
+        }
     }
 
-    /// The same field with these elements.
-    fn with(&self, ends: [Matrix; 2]) -> Self {
-        Drive(ends, self.1.clone())
+    /// The field's part of the generator, `−ε D`, at each substep's midpoint
+    /// (`note.md` §9): the ends' elements without the turn of their pair's
+    /// overlap, interpolated linearly, and turned as far as the overlap has
+    /// by the midpoint. `start` and `end` take a matrix over the TBFs into
+    /// the generator's coordinates at each end.
+    fn within(
+        &self,
+        start: impl Fn(Matrix) -> Matrix,
+        end: impl Fn(Matrix) -> Matrix,
+    ) -> Vec<Matrix> {
+        let [d0, d1] = &self.ends;
+        // `by` of the step's turn put on `d`'s elements.
+        let turned = |d: &Matrix, by: f64| {
+            let data = d.data.iter().zip(&self.turns);
+            Matrix {
+                n: d.n,
+                data: data.map(|(x, t)| x * Complex64::cis(by * t)).collect(),
+            }
+        };
+        let n = self.strengths.len() as f64;
+        (self.strengths.iter().enumerate())
+            .map(|(j, &e)| {
+                if e == 0.0 {
+                    return Matrix::zeros(d0.n);
+                }
+                let s = (j as f64 + 0.5) / n;
+                let (a, b) = (start(turned(d0, s)), end(turned(d1, s - 1.0)));
+                a.combine((-e * (1.0 - s)).into(), &b, (-e * s).into())
+            })
+            .collect()
     }
 }
 
+/// How far the phase of each pair's overlap turns between two ends of the same
+/// TBFs, row major and antisymmetric.
+fn turns<C>(ends: [&[Tbf<C>]; 2]) -> Vec<f64> {
+    let n = ends[0].len();
+    let mut turns = vec![0.0; n * n];
+    for i in 0..n {
+        for j in i + 1..n {
+            let [from, to] =
+                ends.map(|tbfs| Pair::new(tbfs[i].gaussian(), tbfs[j].gaussian()).phase());
+            (turns[i * n + j], turns[j * n + i]) = (to - from, from - to);
+        }
+    }
+    turns
+}
+
 /// `c` through the exponentials of `substeps` midpoints of the generator
-/// interpolated linearly from `m0` to `m1` over `dt`. Under a field `drive`
-/// the generator has `−ε` times its elements, interpolated likewise, with `ε`
-/// at the midpoint itself.
+/// interpolated linearly from `m0` to `m1` over `dt`, a field's part at each
+/// midpoint ([`Drive::within`]) added.
 fn exponentials(
     m0: &Matrix,
     m1: &Matrix,
     dt: f64,
     substeps: usize,
     mut c: Vec<Complex64>,
-    drive: Option<&Drive>,
+    field: Option<&[Matrix]>,
 ) -> Vec<Complex64> {
     let n = substeps as f64;
     let h = dt / n;
@@ -1433,10 +1485,9 @@ fn exponentials(
             m1,
             Complex64::new(0.0, -(h * s)),
         );
-        if let Some(Drive([d0, d1], strengths)) = drive {
-            let e = Complex64::new(0.0, h * strengths[j]);
-            let field = d0.combine(e * (1.0 - s), d1, e * s);
-            a = add(&a, &field, 1.0);
+        if let Some(field) = field {
+            let one = Complex64::new(1.0, 0.0);
+            a = a.combine(one, &field[j], Complex64::new(0.0, -h));
         }
         c = expm(&a).apply(&c);
     }
@@ -1531,22 +1582,20 @@ fn orthonormal(
 
     let mut g0 = f0.generator(start);
     let g1 = back.mul(&f1.generator(end)).mul(&t);
-    let mut drive = drive.map(|d| {
-        let end = back.mul(&f1.within(&d.0[1])).mul(&t);
-        d.with([f0.within(&d.0[0]), end])
-    });
+    let mut field =
+        drive.map(|d| d.within(|d0| f0.within(&d0), |d1| back.mul(&f1.within(&d1)).mul(&t)));
     if rank < f0.rank {
         let kept = back.mul(&t);
         g0 = kept.mul(&g0).mul(&kept);
-        if let Some(Drive([d0, _], _)) = &mut drive {
-            *d0 = kept.mul(d0).mul(&kept);
+        for element in field.iter_mut().flatten() {
+            *element = kept.mul(element).mul(&kept);
         }
         let whole = b;
         b = kept.apply(&whole);
         let dropped: Vec<_> = whole.iter().zip(&b).map(|(x, y)| x - y).collect();
         lost += norm(&dropped);
     }
-    let b = exponentials(&g0, &g1, dt, substeps, b, drive.as_ref());
+    let b = exponentials(&g0, &g1, dt, substeps, b, field.as_deref());
     let projected = Projection {
         directions: c.len() - rank,
         norm: lost,
@@ -4293,11 +4342,14 @@ pub(crate) mod tests {
     /// TBF on each at one centre. The two Gaussians stay one, so state 1 holds
     /// Rabi's `4V²/Ω² sin²(Ωt/2)`, `Ω² = Δ'² + 4V²`, with `V` the transition
     /// dipole's part (component 0) and `Δ'` the gap the states' own dipoles
-    /// (component 1) leave: 0.002 of Δ = 0.003. Bar 1e-8, over one cycle.
+    /// (component 1) leave: 0.002 of Δ = 0.003. Bar 1e-8, over one cycle, in
+    /// 20000 steps and in 4 of 5000 substeps, whose element turns by 2 radians a
+    /// step (#6976).
     ///
     /// The error is the amplitude step's: the element between the two turns by
-    /// `Δ dt` a step, which its line across the step misses by `(Δ dt)²/12`,
-    /// `V t` times over a run, 4e-9 at the 20000 steps here.
+    /// `Δ h` a substep, whose midpoint overstates it by `(Δ h)²/24` = 7e-9 of
+    /// itself, and the population by twice that, 4e-9. A line across the step
+    /// would keep `sinc²(Δ dt / 2)` = 0.71 of it in the 4.
     #[test]
     fn a_constant_field_on_flat_surfaces_is_rabis_formula() {
         let mu = [
@@ -4307,9 +4359,7 @@ pub(crate) mod tests {
         let field = (pulse(1e-3, Envelope::Constant, 0.0), [0.75, 1.0, 0.0]);
         let (gap, v): (f64, f64) = (0.002, 6e-4);
         let rabi = gap.hypot(2.0 * v);
-        let steps = 20_000;
-        let dt = std::f64::consts::TAU / rabi / steps as f64;
-        for (mode, elements, propagator) in [
+        let modes = [
             (Coupling::Vector, Elements::Centroid, Propagator::Midpoint),
             (Coupling::Overlap, Elements::Centres, Propagator::Midpoint),
             (
@@ -4317,23 +4367,79 @@ pub(crate) mod tests {
                 Elements::Centroid,
                 Propagator::Orthonormal { cut: 1e-8 },
             ),
-        ] {
+        ];
+        let of = |of| [(20_000, 1), (4, 5_000)].map(|steps| (of, steps));
+        for ((mode, elements, propagator), (steps, substeps)) in modes.into_iter().flat_map(of) {
+            let dt = std::f64::consts::TAU / rabi / f64::from(steps);
             let (mut s, basis) = flat(gap + 0.001, &mu, false, (mode, elements), field);
-            let mut basis = basis.with_propagator(propagator);
+            let mut basis = basis.with_propagator(propagator).with_substeps(substeps);
             let (mut worst, mut top) = (0.0_f64, 0.0_f64);
             for n in 1..=steps {
                 basis.step(&mut s, dt).unwrap();
-                let exact = (2.0 * v / rabi * (0.5 * rabi * n as f64 * dt).sin()).powi(2);
+                let exact = (2.0 * v / rabi * (0.5 * rabi * f64::from(n) * dt).sin()).powi(2);
                 let p = basis.populations(2);
                 worst = worst
                     .max((p[1] - exact).abs())
                     .max((p[0] + exact - 1.0).abs());
                 top = top.max(p[1]);
             }
-            println!("{mode:?} {elements:?} {propagator:?}: {worst:e} off, up to {top:.4}");
+            println!(
+                "{mode:?} {elements:?} {propagator:?}, {steps} steps of {substeps}: {worst:e} \
+                 off, up to {top:.4}"
+            );
             assert!(top > 0.2, "{top}");
             assert!(worst <= 1e-8, "{mode:?} {elements:?}: {worst:e}");
         }
+    }
+
+    /// The turn taken out is the overlap's, not the two `γ`'s alone, whose
+    /// kinetic energies the momenta's part takes back (`note.md` §9). Two free
+    /// Gaussians of momenta 15 and 19 on surfaces 0.05 apart, over 40 a.u.: their
+    /// overlap turns by the gap alone, 2 radians to 1e-12, where the phases turn
+    /// by another 1.5, and an element that is that overlap is off at the midpoint
+    /// by no more than its size changes over the step.
+    #[test]
+    fn the_turn_taken_out_is_the_overlaps() {
+        let (gap, dt) = (0.05, 40.0);
+        let mu = [vec![vec![0.0, 1.0], vec![1.0, 0.0]]];
+        let light = (pulse(1.0, Envelope::Constant, 0.0), [1.0, 0.0, 0.0]);
+        let of = (Coupling::Overlap, Elements::Centres);
+        let (mut s, basis) = flat(gap, &mu, true, of, light);
+        let a = basis.tbfs[0].clone();
+        let b = a.followed(&mut s, gaussian(0.2, 19.0), 1, vec![]).unwrap();
+        let mut at = vec![vec![a, b]];
+        for _ in 0..2 {
+            let mut tbfs = at[at.len() - 1].clone();
+            for t in &mut tbfs {
+                t.step(&mut s, 0.5 * dt).unwrap();
+            }
+            at.push(tbfs);
+        }
+        let turns = turns([&at[0], &at[2]]);
+        assert!((turns[1] + gap * dt).abs() <= 1e-12, "{turns:?}");
+        let phase = |k: usize| at[k][1].gaussian().phase - at[k][0].gaussian().phase;
+        let alone = phase(2) - phase(0);
+        assert!((alone - turns[1]).abs() > 1.5, "{alone}");
+
+        let overlap = |k: usize| Pair::new(at[k][0].gaussian(), at[k][1].gaussian()).overlap();
+        let element = |k| {
+            let mut m = Matrix::zeros(2);
+            hermitian(&mut m, (0, 1), overlap(k));
+            m
+        };
+        let drive = Drive {
+            ends: [element(0), element(2)],
+            turns,
+            strengths: vec![1.0],
+        };
+        let got = drive.within(|d| d, |d| d);
+        assert!(got[0].hermiticity() <= 1e-15);
+        let (error, change) = (
+            (got[0][(0, 1)] + overlap(1)).norm(),
+            (overlap(2).norm() - overlap(0).norm()).abs(),
+        );
+        println!("{error:e} off, of a change of {change:e}; the phases turn by {alone}");
+        assert!(change < 1e-2 && error <= change, "{error:e}, {change:e}");
     }
 
     /// On two degenerate flat surfaces the generators at all times commute, so

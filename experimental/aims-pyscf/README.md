@@ -993,8 +993,8 @@ defaults, and what to use", says why for `mode`, `propagator`, `tested`, `flip`,
   evaluation more ("The time step").
 - **`dt`** has no default, and the example's 10 is not shown to be small enough:
   beside the seam S0 at t = 100 is 0.858 at 10 and 0.868 at 2.5, and has not settled
-  between 5 and 2.5 ("The time step"). Under `[field]` it has to resolve the gap
-  ("Under a light pulse").
+  between 5 and 2.5 ("The time step"). Under `[field]` it need not resolve the gap,
+  which the substeps do ("Under a light pulse").
 - **`workers`** stays 1: two save 11 to 12 % of a single run with the box to itself,
   and were slower beside other work ("Worker processes"). For an ensemble use
   `--jobs`: two jobs took 37 to 40 % less time than two workers over the same ten
@@ -2405,10 +2405,11 @@ units and needed, but `phase` (0). Without the table a run is as it was.
   the gap is 8 times the threshold or more.
 - **Mode `"crude"`, the default, takes no field** and is refused by name: name
   `mode = "vector"` or `"overlap"`.
-- **`dt` has to resolve the gap**, not the carrier alone. Between a TBF and its child
-  the light's element turns by `Δ dt` a step, and its line across the step is short
-  by `sinc²(Δ dt / 2)` in amplitude, which no `substeps` mends. At ethylene's gap
-  the population keeps `sinc⁴` = 0.55 at dt = 5, 0.86 at 2.5 and 0.92 at 1.875.
+- **`substeps` resolves the carrier and the gap, `dt` the nuclei.** Between a TBF and
+  its child the light's element turns by `Δ dt` a step. It is interpolated across the
+  step without that turn, which each substep has back at its midpoint (#6976,
+  `fb_aims`' `note.md`, "A field"). A line across the step, before #6976, kept
+  `sinc⁴(Δ dt / 2)` of the population: 0.55 at ethylene's gap and dt = 5, 0.92 at 1.875.
 - **A resumed run** has its checkpoint's pulse, as its other settings.
 
 **The dipoles are `Pyscf::dipoles`, not `dipoles_following`.** `Point::dipoles` is
@@ -2421,7 +2422,9 @@ has the last sign on it twice, which is wrong whenever a state turns.
 | Check | Bar | Measured |
 |---|---|---|
 | Ethylene over 25 a.u. in a strong pulse, state 1 turning at every second call: S1 against the same run as PySCF answers | 1e-12 | 0, of S1 = 0.159; 6.2e-2 off with the dipoles following too |
-| The linear model below: one child at dt = 0.375 against the grid | 5 % | 3.2 % |
+| The linear model below: one child at dt = 0.375 against the grid | 5 % | 2.9 % |
+| The same with S1 flat, every dt from 5 down: of the transfer, at least (#6976) | 0.95 | 0.9965 |
+| With the slope, every dt from 5 down against dt = 0.375 (#6976) | 5 % | 0.3 % |
 | `[field]`'s keys and refusals; no field and no threshold in the example without one | equal | equal |
 
 PySCF itself turned a state 12 to 18 times in that run's 20 calls. With `[field]` absent,
@@ -2464,14 +2467,16 @@ to first order at the centre:
 | The grid: the exact answer | 0.764 |
 | First order at held nuclei, averaged over the packet | 0.771 |
 | The same into one child, whose momentum parts from its parent's | 0.744 |
-| AIMS, dt = 5, 4 substeps (32) | 0.398 (0.405) |
-| AIMS, dt = 2.5 | 0.637 |
-| AIMS, dt = 1.875 | 0.681 |
-| AIMS, dt = 0.9375 | 0.726 |
-| AIMS, dt = 0.375 | 0.740 |
+| AIMS, dt = 5, 4 substeps (32) | 0.740 (0.740) |
+| AIMS, dt = 2.5 | 0.742 |
+| AIMS, dt = 1.875 | 0.742 |
+| AIMS, dt = 0.9375 | 0.742 |
+| AIMS, dt = 0.375 | 0.742 |
 
-With S1 flat, so that nothing parts, the same runs give 0.535, 0.856, 0.915, 0.976
-and 0.993 from dt = 5 down.
+With S1 flat, so that nothing parts, the same runs give 0.9965 at dt = 5 and 0.9967
+from 2.5 down. With the light's element on a line across the step (before #6976)
+they were 0.398 (0.405), 0.637, 0.681, 0.726 and 0.740, and 0.535, 0.856, 0.915,
+0.976 and 0.993 flat.
 
 ## Build and run
 

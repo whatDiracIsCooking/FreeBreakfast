@@ -705,13 +705,59 @@ with `D` taken as `H^W` is in §8, for a pair on one state too. `H(t)` is Hermit
 at every t, as `D` is and `ε` is real.
 
 - **The step.** Substep j of n over a step from t to `t + Δt`, its midpoint at
-  `s_j = (j + ½)/n`, takes `H` and `D` interpolated linearly between the step's
-  ends at `s_j` and `ε` at `t + s_j Δt` itself. `D` changes with the nuclei and `ε`
-  with the carrier, so interpolating their product would leave an error of
-  `ω²Δt²/8` in `ε`, which no substep reduces. The local error is the midpoint
-  exponential's, of order `(Δt/n)³`, and `D`'s interpolation is `H`'s.
-- **In the orthonormal coordinates** (§2) `D` is carried as `H` is, by the same
-  roots and the same `T`; the step is then unitary under a field too.
+  `s_j = (j + ½)/n`, takes `H` interpolated linearly between the step's ends at
+  `s_j`, `D` without its turn (below) and `ε` at `t + s_j Δt` itself. `D` changes
+  with the nuclei and `ε` with the carrier, so interpolating their product would
+  leave an error of `ω²Δt²/8` in `ε`, which no substep reduces. The local error is
+  the midpoint exponential's, of order `(Δt/n)³`, and `D`'s interpolation's.
+- **`D` turns at the gap** (#6976). `D_ij` is a slow factor times
+  `S^χ_ij = ⟨χ_i|χ_j⟩ = |S^χ_ij| exp(iθ_ij)`, in each `Elements` and mode. With one
+  width per coordinate, `P̄ = ½ (P_i + P_j)` and `δ = R_i − R_j`,
+
+  ```
+  θ_ij = γ_j − γ_i + P̄·δ
+  ```
+
+  and as `γ̇ = T − E`, `Ṙ = P/m`, `Ṗ = F = −∇E`, each on its TBF's own surface,
+
+  ```
+  θ̇_ij = (T_j − T_i) − (E_j − E_i) + P̄·(P_i − P_j)/m + F̄·δ
+       = −[ E_J(R_j) − E_I(R_i) − ½ (F_i + F_j)·δ ]            P̄·(P_i − P_j)/m = T_i − T_j
+       = −Δ_IJ(R̄) + O(δ²)                                      Δ_IJ = E_J − E_I, R̄ the middle
+  ```
+
+  since `E_I(R̄) = E_I(R_i) + ½ F_i·δ + O(δ²)` and `E_J(R̄) = E_J(R_j) − ½ F_j·δ + O(δ²)`.
+  Two TBFs on one state do not turn. The generator's other elements do not
+  either: each TBF's energy is in its `γ`, so what is left on `H − iṠ`'s diagonal
+  is the zero-point term.
+- **A line between the ends of such an element is short.** Under a resonant carrier
+  the step's integral, with `x = Δ Δt`, keeps
+
+  ```
+  ∫₀¹ [ (1 − s) + s e^{−ix} ] e^{ixs} ds = sinc²(x/2)
+  ```
+
+  of the amplitude, 0.74 at Δ = 0.375 and Δt = 5, however fine the substeps.
+- **The turn taken out.** `D̃(s) = e^{−iθ(s)} D(s)`, elementwise, is slow. With
+  `ϑ_ij = θ_ij(1) − θ_ij(0)` over the step and `θ` linear in it,
+
+  ```
+  D(s) = (1 − s) D(0) ∘ e^{i s ϑ}  +  s D(1) ∘ e^{−i(1 − s) ϑ}
+  ```
+
+  `θ` is the closed form's sum, not the argument of `S^χ_ij`, so `ϑ` is known at any
+  number of turns. `ϑ` is antisymmetric: `D(s)` is Hermitian. What is left is the
+  line's error in `|S^χ|` and `μ`, and `θ`'s own bend, `Δ̇ Δt²/8`; the turn itself is
+  the substeps', whose midpoint is `(Δ Δt/n)²/24` over.
+- **Whose phase.** The turn of `γ_j − γ_i` alone is another by `T_j − T_i`, which the
+  momenta's part takes back. For two TBFs that have parted, on one state above
+  all, it would put a turn on `D` that is not there. Where a child has its
+  parent's momentum the two are the same.
+- **In the generator's coordinates.** `D(s)`'s first term takes the start's own
+  (`S⁻¹`, or §2's `X`) and its second the end's (`S⁻¹`, or `X T`), as `H`'s two ends do.
+  These hold `S` alone, of one state's pairs, and so do not turn with the gap. In
+  the orthonormal coordinates both terms are Hermitian; the step is then unitary
+  under a field too.
 - **Two TBFs at one centre** on flat surfaces stay one Gaussian, and the two
   amplitudes are Rabi's two-level problem exactly.
 - **The child.** Absorption changes the state and not the nuclei: the photon's

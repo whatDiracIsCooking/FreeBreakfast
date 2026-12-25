@@ -91,6 +91,7 @@ pub struct Pair<'a> {
     bra: &'a Gaussian,
     ket: &'a Gaussian,
     overlap: Complex64,
+    phase: f64,
     /// Per coordinate, `z_k = R̄_k + i ΔP_k / (2c_k)`.
     z: Vec<Complex64>,
     /// Per coordinate, `w_k = −2 b_k (z_k − R_jk) + i P_jk`.
@@ -132,6 +133,7 @@ impl<'a> Pair<'a> {
             bra,
             ket,
             overlap: prefactor.sqrt() * exponent.exp(),
+            phase: exponent.im,
             z,
             w,
         }
@@ -140,6 +142,13 @@ impl<'a> Pair<'a> {
     /// `S^χ_ij = ⟨χ_i|χ_j⟩`.
     pub fn overlap(&self) -> Complex64 {
         self.overlap
+    }
+
+    /// The phase of `S^χ_ij` as the sum it is of the two `γ` and what their
+    /// centres and momenta add: not brought into one turn, so that it is
+    /// continuous as the pair moves.
+    pub(crate) fn phase(&self) -> f64 {
+        self.phase
     }
 
     /// `⟨χ_i|r_k|χ_j⟩` for each k.

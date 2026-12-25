@@ -344,11 +344,11 @@ const PLANAR: (f64, f64, f64) = (0.375_265_22, 1.530_167_59, 0.019_248_22);
 ///
 /// What it shows, printed as ratios to first order at the centre: the grid's
 /// own answer is under 0.8, as the packet's spread of gaps makes it (`Held`),
-/// and one child, once dt resolves the *gap*, is within 5 % of the grid. The
-/// light's element turns by `Δ dt` between a step's ends, and its line across
-/// the step is short of it by `sinc²(Δ dt / 2)`, whatever the substeps: that
-/// is 0.74 of the amplitude at dt = 5, which the flat model's rows, where the
-/// nuclei do nothing, show alone.
+/// and one child is within 5 % of the grid, at every dt from 5 down. The light's
+/// element turns by `Δ dt` between a step's ends, 1.9 radians at dt = 5, where a
+/// line across the step kept `sinc⁴(Δ dt / 2)` = 0.55 of the transfer; without
+/// its turn (#6976) at least 0.95 is kept where S1 is flat, and with the slope
+/// dt = 5 is within 5 % of dt = 0.375.
 #[test]
 fn the_pulse_on_a_linear_model_of_ethylene() {
     const MASS: f64 = 21_894.713_607_856_298;
@@ -404,7 +404,7 @@ fn the_pulse_on_a_linear_model_of_ethylene() {
     let over = held(spread).over_the_packet() / whole;
     let one = held(spread).one_child(82.5) / whole;
     eprintln!("grid {exact:.4}; held: over the packet {over:.4}, into one child {one:.4}");
-    let mut fine = [0.0; 2];
+    let mut rows = vec![];
     for (dt, substeps) in [
         (5.0, 4),
         (5.0, 32),
@@ -413,7 +413,8 @@ fn the_pulse_on_a_linear_model_of_ethylene() {
         (0.9375, 4),
         (0.375, 4),
     ] {
-        fine = [0.0, slope].map(|slope| aims(slope, dt, substeps));
+        let fine = [0.0, slope].map(|slope| aims(slope, dt, substeps));
+        rows.push(fine);
         let x = 0.5 * gap * dt;
         eprintln!(
             "dt {dt}, {substeps} substeps: flat {:.4} (sinc⁴ {:.4}), linear {:.4}",
@@ -421,6 +422,11 @@ fn the_pulse_on_a_linear_model_of_ethylene() {
             (x.sin() / x).powi(4),
             fine[1]
         );
+    }
+    let fine = rows[rows.len() - 1];
+    for [flat, linear] in &rows {
+        assert!(*flat >= 0.95, "{rows:?}");
+        assert!((linear / fine[1] - 1.0).abs() <= 0.05, "{rows:?}");
     }
     assert!((fine[0] - 1.0).abs() < 0.02, "{}", fine[0]);
     assert!((fine[1] / exact - 1.0).abs() < 0.05, "{fine:?}, {exact}");
