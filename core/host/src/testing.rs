@@ -2,7 +2,8 @@
 //! from them, the comparers of a result against its reference, and the
 //! gates' fast switch. A test build alone: `cfg(test)` for this crate's
 //! own tests, and the crate's `test-support` feature, which a dependent's
-//! dev-dependency turns on, for theirs.
+//! dev-dependency turns on, for theirs. [`fd`] is the finite-difference
+//! references' Richardson ladder.
 //!
 //! **A stream's sequence is pinned.** The committed references were taken
 //! over the copies these replace, so each generator here is the bit-for-bit
@@ -17,6 +18,8 @@
 use contracts::debug_requires;
 
 use crate::eq;
+
+pub mod fd;
 
 /// A seeded stream of 64-bit words, the generator one of three.
 #[derive(Clone, Debug)]
