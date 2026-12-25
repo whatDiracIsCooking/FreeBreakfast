@@ -325,6 +325,9 @@ impl IndexMut<(usize, usize)> for Matrix {
     }
 }
 
+/// An `S` and its inverse on the span [`Basis::projection`] keeps.
+pub(crate) type Inverse = (Matrix, Matrix);
+
 /// `S`, `H` and `Ṡ` at one end of a step, and `S`'s smallest eigenvalue.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Matrices {
@@ -893,13 +896,22 @@ impl<C: Clone> Basis<C> {
     /// eigenvalues under [`ILL_CONDITIONED`], or under
     /// [`Propagator::Orthonormal`]'s cut. In mode [`Coupling::Crude`] it
     /// panics as [`Basis::populations`].
-    pub(crate) fn projection(&self, s: &[Complex64]) -> f64 {
+    ///
+    /// `held` is the last `S` asked of and its inverse on that span, made anew where
+    /// this basis's `S` is another: a point's would-be children are many and
+    /// its diagonalization dear.
+    pub(crate) fn projection(&self, s: &[Complex64], held: &mut Option<Inverse>) -> f64 {
         let cut = match self.propagator {
             Propagator::Midpoint => ILL_CONDITIONED,
             Propagator::Orthonormal { cut } => cut,
         };
-        let spectrum = Spectrum::new(&self.overlap());
-        let inverse = spectrum.function(|x| if x > cut { 1.0 / x } else { 0.0 });
+        let overlap = self.overlap();
+        if held.as_ref().is_none_or(|(of, _)| *of != *overlap) {
+            let spectrum = Spectrum::new(&overlap);
+            let inverse = spectrum.function(|x| if x > cut { 1.0 / x } else { 0.0 });
+            *held = Some((overlap.into_owned(), inverse));
+        }
+        let inverse = &held.as_ref().expect("made above").1;
         let square: f64 = (s.iter().zip(inverse.apply(s)))
             .map(|(a, b)| (a.conj() * b).re)
             .sum();
