@@ -100,7 +100,8 @@ use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, PartMut, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, PartMut, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::scope;
 use fb_recipes::divide_t1;
@@ -118,7 +119,6 @@ use super::sc_adjoint::{
     EnergyBars, Report, Seed, fixed, fixed_into, onto_energies, reverse, sijrs_along,
 };
 use super::sc_hvp::{LINE, hvp_scratch, line_step, moved, shift, shifted_lens};
-use crate::OP_N;
 
 /// The second derivative of `class`'s bars at the state `inputs` over the MO
 /// blocks `blocks` on gpu0 along the line whose first and second tangents
@@ -963,6 +963,7 @@ fn sijrs_curve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             plan.pinned
         )));
     }
+    // Not `blas_extent`, whose refusal is `Unsupported`.
     let int = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -1050,6 +1051,8 @@ fn sijrs_curve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             1.0,
             (&mut g, &laid),
         )?;
+        // 1 × 1 gemms, not `fb_recipes::dot`: each sums onto the slabs
+        // before, in its order.
         let mut norm = part_mut(&mut acc, 0, 1);
         gpu.gemm(OP_N, OP_N, 1, 1, k, 1.0, &gl, 1, &g, k, 1.0, &mut norm, 1)?;
         divide_t1(gpu, &eps_occ, &eps_vir, &mut g)?;

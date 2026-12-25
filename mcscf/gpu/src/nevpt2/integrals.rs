@@ -164,17 +164,17 @@ use std::ops::{DerefMut, Range};
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, le};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
+    part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
-
-use crate::{OP_N, OP_T};
 
 /// gpu0, where every block lives.
 const GPU0: usize = 0;
@@ -1688,6 +1688,7 @@ fn build(
     if len == 0 {
         return Ok(());
     }
+    // Not `blas_extent`, whose refusal is `Unsupported`.
     let dispatch = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -1887,6 +1888,7 @@ fn reverse(
     if rows * cols == 0 || q == 0 {
         return Ok(());
     }
+    // Not `blas_extent`, whose refusal is `Unsupported`.
     let dispatch = |what: &str, extent: usize| {
         i32::try_from(extent).map_err(|_| {
             Error::config(format!(
@@ -2018,12 +2020,7 @@ fn tiles(
     range: &Range<usize>,
     nz: usize,
 ) -> Vec<(Range<usize>, Range<usize>)> {
-    let cut = |r: Range<usize>, w: usize| {
-        let w = w.max(1);
-        r.clone()
-            .step_by(w)
-            .map(move |a| a..a.saturating_add(w).min(r.end))
-    };
+    let cut = |r: Range<usize>, w: usize| chunk_ranges(r, w.max(1));
     cut(range.clone(), blocks.run(counts, x))
         .flat_map(|xr| cut(0..nz, blocks.run(counts, y)).map(move |zr| (xr.clone(), zr)))
         .collect()

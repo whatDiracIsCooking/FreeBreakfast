@@ -69,7 +69,7 @@
 //! reads `y` back. The finish is elementwise in the tuples, so a batch
 //! only reassociates the class's sum. The batch is the caller's width, 0
 //! the whole extent, or the widest the scratch and the host end hold
-//! (`fb_core_gpu::budget::widest`), as SC's.
+//! (`fb_core_gpu::budget::widest_in`), as SC's.
 //!
 //! # A transition entry
 //!
@@ -152,19 +152,20 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_core::dense::jacobi;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::{chunk_ranges, max_abs};
 use fb_core::{eq, le};
-use fb_core_gpu::budget::widest;
+use fb_core_gpu::budget::widest_in;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
-    syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, RIGHT, part,
+    part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
+use fb_recipes::{Parity, congruence, symmetrize, transpose};
 
 use super::integrals::{BlockSource, Counts, ExtBlock, slab};
 use super::intermediates::{Intermediate, einsum, einsum_scratch, make, make_transition};
 use super::sc::{self, Batch, Class, EnergyInputs, without_overlap};
-use crate::{OP_N, OP_T, RIGHT};
 
 /// The cut's floor, relative to S's largest eigenvalue: the C++'s
 /// `kPcTau`.
@@ -315,6 +316,7 @@ pub(super) fn transition_matrices(class: Class) -> &'static [Intermediate] {
 /// # Errors
 /// `InvalidConfig` naming the class past it.
 pub(super) fn dispatch(class: Class, x: usize) -> Result<i32> {
+    // Not `blas_extent`, whose refusal is `Unsupported`.
     i32::try_from(x).map_err(|_| {
         Error::config(format!(
             "nevpt2 PC {class:?}: a basis of {x} is past the BLAS's 32-bit dispatch"
@@ -600,13 +602,8 @@ fn fit(
     room: (usize, usize),
 ) -> Result<usize> {
     let extent = sizes(class, counts).1;
-    let widths: Vec<usize> = (1..=extent.max(1)).collect();
-    let bytes = |d: usize| d.saturating_mul(size_of::<f64>());
-    let room_bytes = (bytes(room.0) as u64, bytes(room.1) as u64);
-    let fits = widest(&widths, room_bytes, |w| {
-        plan(class, counts, w, lwork, bras).map_or((usize::MAX, usize::MAX), |p| {
-            (bytes(p.device), bytes(p.pinned))
-        })
+    let fits = widest_in(1, extent.max(1), |w| {
+        plan(class, counts, w, lwork, bras).is_ok_and(|p| p.device <= room.0 && p.pinned <= room.1)
     });
     fits.ok_or_else(|| {
         let least = plan(class, counts, 1, lwork, bras).map_or((0, 0), |p| (p.device, p.pinned));
@@ -1726,8 +1723,8 @@ where
 
         // S and K symmetrized: ½ (A + Aᵀ), which row-major is its
         // column-major self.
-        gpu.geam(OP_N, OP_T, di, di, 0.5, &v, di, 0.5, &v, di, &mut s_sym, di)?;
-        gpu.geam(OP_N, OP_T, di, di, 0.5, &w, di, 0.5, &w, di, &mut k_sym, di)?;
+        symmetrize(gpu, d, (0.5, Parity::Symmetric), &v, &mut s_sym)?;
+        symmetrize(gpu, d, (0.5, Parity::Symmetric), &w, &mut k_sym)?;
         if let Some(diagonal) = k_diagonal {
             // K += diag(δ): δ up into λ's slot, which K′'s eigensolve
             // writes later, and K's diagonal, stride d + 1, through kx,
@@ -1738,9 +1735,7 @@ where
             gpu.geam(
                 OP_N, OP_N, 1, di, 1.0, &k_sym, stride, 1.0, &delta, 1, &mut kx, 1,
             )?;
-            gpu.geam(
-                OP_N, OP_N, 1, di, 1.0, &kx, 1, 0.0, &kx, 1, &mut k_sym, stride,
-            )?;
+            gpu.stream().copy_2d(&mut k_sym, stride, &kx, 1, 1, di)?;
         }
 
         // At the scaled cut, D^−½ over the functions that pass 1e-10 and
@@ -1750,20 +1745,8 @@ where
             Cut::Scaled(multiplicity) => {
                 let stride = dispatch(d + 1)?;
                 let mut diagonal = part_mut(&mut inv, 0, d);
-                gpu.geam(
-                    OP_N,
-                    OP_N,
-                    1,
-                    di,
-                    1.0,
-                    &s_sym,
-                    stride,
-                    0.0,
-                    &s_sym,
-                    stride,
-                    &mut diagonal,
-                    1,
-                )?;
+                gpu.stream()
+                    .copy_2d(&mut diagonal, 1, &s_sym, stride, 1, di)?;
                 let diagonal = self.read(&diagonal, <[f64]>::to_vec)?;
                 Some(
                     diagonal
@@ -1784,7 +1767,7 @@ where
             let mut by = part_mut(&mut inv, 0, d);
             self.put(&mut by, scale.iter().copied())?;
             gpu.dgmm(RIGHT, di, di, &s_sym, di, &by, &mut x, di)?;
-            gpu.geam(OP_T, OP_N, di, di, 1.0, &x, di, 0.0, &x, di, &mut kx, di)?;
+            transpose(gpu, (d, d, 1), &x, &mut kx)?;
             gpu.dgmm(RIGHT, di, di, &kx, di, &by, &mut v, di)?;
         } else {
             gpu.stream().copy_device(&mut v, &s_sym)?;
@@ -1827,7 +1810,8 @@ where
         let mi = dispatch(m)?;
 
         // X = V_kept diag(σ_kept^−½), d × m column-major: V's last m
-        // columns.
+        // columns. Not `Eigensolver::inverse_root`: its cut and its
+        // σ^−½ are the host's, from the eigenvalues already read.
         let kept = &sigma[dropped..];
         let mut inv_kept = part_mut(&mut inv, 0, m);
         self.put(&mut inv_kept, kept.iter().map(|e| 1.0 / e.sqrt()))?;
@@ -1837,18 +1821,22 @@ where
             // X = D^−½ X: Xᵀ into kx, times D^−½ into w, back into x.
             let mut by = part_mut(&mut inv, 0, d);
             self.put(&mut by, scale.iter().copied())?;
-            gpu.geam(OP_T, OP_N, mi, di, 1.0, &x, di, 0.0, &x, di, &mut kx, mi)?;
+            transpose(gpu, (d, m, 1), &x, &mut kx)?;
             gpu.dgmm(RIGHT, mi, di, &kx, mi, &by, &mut w, mi)?;
-            gpu.geam(OP_T, OP_N, di, mi, 1.0, &w, mi, 0.0, &kx, di, &mut x, di)?;
+            transpose(gpu, (m, d, 1), &w, &mut x)?;
         }
 
         // K′ = Xᵀ K X, m × m, then K′ = W diag(λ) Wᵀ in place.
-        gpu.gemm(
-            OP_N, OP_N, di, mi, di, 1.0, &k_sym, di, &x, di, 0.0, &mut kx, di,
-        )?;
         let mut w = part_mut(&mut w, 0, m * m);
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, di, 1.0, &x, di, &kx, di, 0.0, &mut w, mi,
+        congruence(
+            gpu,
+            (m, d, d, m),
+            (OP_T, &x),
+            &k_sym,
+            (OP_N, &x),
+            (1.0, 0.0),
+            &mut kx,
+            &mut w,
         )?;
         let mut lambda = part_mut(&mut lambda, 0, m);
         self.eigensolve(class, m, &mut w, &mut lambda, &mut work, info)?;
@@ -2164,10 +2152,7 @@ pub(crate) fn finish_shifted(
     let mut add = |t: usize, partner: Option<usize>, c: f64, delta: f64| {
         let own = row(t);
         let partner = partner.map(row);
-        let scale = own
-            .iter()
-            .chain(partner.into_iter().flatten())
-            .fold(0.0_f64, |a, y| a.max(y.abs()));
+        let scale = max_abs(own).max(partner.map_or(0.0, max_abs));
         let mut coupled = 0.0;
         for (k, (&yk, &l)) in own.iter().zip(lambda).enumerate() {
             if !poles.live(yk, partner.map(|p| p[k]), scale) {
@@ -2441,13 +2426,8 @@ fn uniform_step<H: HostSliceMut<f64>>(
         Batch::Width(w) => w,
         Batch::Budget => {
             let extent = sizes(class, counts).1;
-            let widths: Vec<usize> = (1..=extent.max(1)).collect();
-            let bytes = |x: usize| x.saturating_mul(size_of::<f64>());
-            let room = (bytes(scratch.len()) as u64, bytes(host_len) as u64);
-            widest(&widths, room, |w| {
-                plan_at(w).map_or((usize::MAX, usize::MAX), |p| {
-                    (bytes(p.device), bytes(p.pinned))
-                })
+            widest_in(1, extent.max(1), |w| {
+                plan_at(w).is_ok_and(|p| p.device <= scratch.len() && p.pinned <= host_len)
             })
             .unwrap_or(1)
         }
@@ -2848,8 +2828,8 @@ where
         )]
         let mut u_host: Vec<f64> = Vec::with_capacity(len);
         let chunk = walk.host.as_ref().map_or(1, |e| e.len().max(1));
-        for at in (0..len).step_by(chunk) {
-            let piece = part(&region, at, chunk.min(len - at));
+        for run in chunk_ranges(0..len, chunk) {
+            let piece = part(&region, run.start, run.len());
             #[allow(
                 clippy::disallowed_methods,
                 reason = "into u_host's reserved capacity, never past it"
@@ -3025,7 +3005,8 @@ where
         let (mut inv, mut work) = split_at_mut(&mut rest, dim);
 
         // Read in place: the block's column-major view at `ld` is its
-        // transpose, which the symmetrization does not see.
+        // transpose, which the symmetrization does not see. A `geam`, not
+        // `fb_recipes::symmetrize`: the block's leading dimension is `ld`.
         let s = part(s, from, s.len() - from);
         let a = part(a, from, a.len() - from);
         gpu.geam(OP_N, OP_T, di, di, 0.5, &s, ldi, 0.5, &s, ldi, &mut v, di)?;
@@ -3055,9 +3036,12 @@ where
         let mut inv = part_mut(&mut inv, 0, m);
         self.put(&mut inv, kept.iter().map(|e| 1.0 / e.sqrt()))?;
         let v_kept = part(&v, dropped * dim, dim * m);
+        // Not `Eigensolver::inverse_root`: its cut and its σ^−½ are the
+        // host's, from the eigenvalues already read.
         gpu.dgmm(RIGHT, di, mi, &v_kept, di, &inv, &mut x, di)?;
         // A X over the eigenvectors, then A′ = W over A's symmetrization,
-        // then U over A X.
+        // then U over A X; not `fb_recipes::congruence`, whose out cannot
+        // be A's own storage.
         gpu.gemm(
             OP_N, OP_N, di, mi, di, 1.0, &a_sym, di, &x, di, 0.0, &mut v, di,
         )?;

@@ -21,7 +21,7 @@
 //!
 //! **The batch** ([`Batch`]) is the caller's width, 0 the whole extent, or
 //! the widest the scratch and the host end hold, fitted to them by
-//! `fb_core_gpu::budget::widest` when the class's walk starts
+//! `fb_core_gpu::budget::widest_in` when the class's walk starts
 //! (`docs/memory.md`, "Adaptive widths"): its bytes at a width are its
 //! layout's ([`scratch`]), and a class none of whose widths fits, not one
 //! row of its batch axis, is refused.
@@ -73,9 +73,10 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::widest;
+use fb_core_gpu::budget::widest_in;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, Part, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::turn_read;
 use fb_recipes::divide_t1;
@@ -83,7 +84,6 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::integrals::{BlockSource, Counts, ExtBlock, slab};
 use super::intermediates::{Intermediate, make, quadratic, quadratic_scratch};
-use crate::OP_N;
 
 /// PySCF's `NUMERICAL_ZERO`: a perturber whose norm is at most this is
 /// dropped, and a one-function class whose ⟨Y, Y⟩ is falls back to it.
@@ -593,13 +593,8 @@ pub(super) fn fit(
     room: (usize, usize),
     plan: impl Fn(usize) -> Result<Plan>,
 ) -> Result<usize> {
-    let widths: Vec<usize> = (1..=extent(class, counts).max(1)).collect();
-    let bytes = |d: usize| d.saturating_mul(size_of::<f64>());
-    let room_bytes = (bytes(room.0) as u64, bytes(room.1) as u64);
-    let fits = widest(&widths, room_bytes, |w| {
-        plan(w).map_or((usize::MAX, usize::MAX), |p| {
-            (bytes(p.device), bytes(p.pinned))
-        })
+    let fits = widest_in(1, extent(class, counts).max(1), |w| {
+        plan(w).is_ok_and(|p| p.device <= room.0 && p.pinned <= room.1)
     });
     fits.ok_or_else(|| {
         let least = plan(1).map_or((0, 0), |p| (p.device, p.pinned));
@@ -994,6 +989,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
             let b1 = (b0 + step).min(nc);
             let nb = b1 - b0;
             let len = nb * nv * nc * nv;
+            // Not `blas_extent`, whose refusal is `Unsupported`.
             let k = i32::try_from(len).map_err(|_| {
                 Error::config(format!(
                     "nevpt2 Sijrs: a slab of {len} is past the BLAS's 32-bit dispatch"
@@ -1019,7 +1015,8 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
             permute(gpu, 2.0, (&gpr, &laid), 0.0, (&mut g, &laid))?;
             let swapped = laid.permuted(&[0, 1, 3, 2]);
             permute(gpu, -1.0, (&gpr, &swapped), 1.0, (&mut g, &laid))?;
-            // Σ g θ, then θ / D, then Σ g θ / D, each a 1 × 1 gemm.
+            // Σ g θ, then θ / D, then Σ g θ / D, each a 1 × 1 gemm, not
+            // `fb_recipes::dot`: it sums onto the slabs before, in its order.
             let mut norm = part_mut(&mut acc, 0, 1);
             gpu.gemm(OP_N, OP_N, 1, 1, k, 1.0, &gpr, 1, &g, k, 1.0, &mut norm, 1)?;
             let eps_vir = part(&w, b0 * nv * nv, nb * nv * nv);
@@ -1262,6 +1259,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
             return Ok(None);
         }
         let n4 = n.pow(4);
+        // Not `blas_extent`, whose refusal is `Unsupported`.
         let k = i32::try_from(n4).map_err(|_| {
             Error::config(format!(
                 "nevpt2 {class:?}: n_act⁴ is past the BLAS's 32-bit dispatch"
@@ -1278,6 +1276,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
         };
         let mut acc = part_mut(&mut acc, 0, 2);
         gpu.stream().zero(&mut acc)?;
+        // 1 × 1 gemms, not `fb_recipes::dot`, which sums in another order.
         for (at, x) in [(0, m_h), (1, y)] {
             let mut to = part_mut(&mut acc, at, 1);
             gpu.gemm(OP_N, OP_N, 1, 1, k, 1.0, &x, 1, &y, k, 1.0, &mut to, 1)?;
@@ -1311,6 +1310,7 @@ pub(super) fn without_overlap(
             permute(gpu, -2.0, (&delta, &two), 1.0, (out, &two))
         }
         I::Hdm2 => {
+            // Not `blas_extent`, whose refusal is `Unsupported`.
             let n2 = i32::try_from(n * n).map_err(|_| {
                 Error::config("nevpt2 Hdm2: n_act² is past the BLAS's 32-bit dispatch")
             })?;

@@ -156,7 +156,7 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_T, Part, PartMut, part, part_mut,
     split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
@@ -168,7 +168,6 @@ use super::adjoint::{
 use super::intermediates::{einsum, einsum_scratch, quadratic, reversed_f3, reversed_f3_scratch};
 use super::qd_adjoint::{self, QdBuilt, off_diagonal, own_len, traces};
 use super::sc_adjoint::transition_len;
-use crate::OP_T;
 
 use Field as F;
 
@@ -535,6 +534,7 @@ fn axpby(
     beta: f64,
     to: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    // A permute, not `fb_recipes::axpby`, whose one fma rounds otherwise.
     let whole = Block::whole(&[from.len()]);
     permute(gpu, alpha, (from, &whole), beta, (to, &whole))
 }
@@ -567,6 +567,7 @@ fn check<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
              under the {need} and {pinned} a tile of one determinant takes"
         )));
     }
+    // Not `blas_extent`, whose refusal is `Unsupported`.
     i32::try_from(n_det).map_err(|_| {
         Error::config(format!(
             "nevpt2 builders' tangent: {n_det} determinants are past the BLAS's 32-bit dispatch"
@@ -743,6 +744,7 @@ fn own_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let mut tile = tile_of(cap, work, c.len(), |w| {
         rdm3_scratch_len(a, c.len(), w, Parity::None)
     });
+    // A gemv, not `fb_recipes::dot`, which sums in another order.
     gpu.gemv(OP_T, n_det32, 1, 1.0, &cd, n_det32, &cd, 0.0, norm)?;
     let squared = read(gpu, host, &*norm)?[0];
     if squared > 0.0 {
