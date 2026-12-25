@@ -24,6 +24,14 @@
 //! (the pool it is called in sets the thread count: a step's
 //! [`HostPool`](crate::pool::HostPool), or rayon's global one by `RAYON_NUM_THREADS`).
 //!
+//! **Between two bases.** [`overlap_mixed`] is `S[μ][ν] = <μ|ν>` for `μ` of
+//! one basis and `ν` of another, each at its own geometry, so it is no
+//! triangle: every ordered shell pair, `n_bra × n_ket` values. Each pair's
+//! block is the square's, under the same screen, one rayon task per bra
+//! center, whose rows are one contiguous slice. A basis against itself is
+//! [`overlap`]'s S to rounding, not bitwise: a pair `A < B` comes from
+//! its own block, not the mirror of `<B|A>`'s.
+//!
 //! **Directly spherical.** [`overlap`] never forms a Cartesian integral. A
 //! column of a shell's harmonic block is a harmonic polynomial `H` of
 //! degree `l`, and Hobson's theorem gives
@@ -61,12 +69,13 @@
 //! whose tight primitives are skipped).
 
 use crate::shells::{
-    ShellData, centers, gaussian_derivatives, harmonic_sum, hobson, is_negligible, norm2,
-    obara_saika, pair_is_negligible, per_center, ss_overlap, via_cartesian,
+    ShellData, centers, gaussian_derivatives, harmonic_sum, hobson, is_negligible, l_max, norm2,
+    obara_saika, pair_is_negligible, per_center, ss_overlap, sub, via_cartesian,
 };
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics};
 use fb_core::primitives::lower_index;
+use rayon::prelude::*;
 
 /// What a block is built in: a few hundred doubles at i, one per rayon job.
 struct Scratch {
@@ -194,6 +203,109 @@ pub fn overlap_into(basis: &BasisSet, s: &mut [f64]) {
             }
             block(a, &views[a.l], b, &views[b.l], r, scratch);
             Some((&scratch.out[..], 1.0))
+        },
+    );
+}
+
+/// The overlap `S[μ][ν] = <μ|ν>` between `bra`'s spherical functions and
+/// `ket`'s, each basis at its own centers, row-major: `n_bra × n_ket`
+/// values for `n = nao_sphe`, `(μ, ν)` at `μ n_ket + ν`, which is the
+/// column-major `n_ket × n_bra` `Sᵀ` a BLAS call reads.
+///
+/// Every ordered shell pair is formed directly in the solid harmonics, by
+/// the block and screen of [`overlap`] (the module's "Between two bases");
+/// a negligible pair is left zero. The coefficients are used as each basis
+/// holds them; place both `primitive_normalized()`.
+///
+/// A fresh matrix: [`overlap_mixed_into`] into a `Vec` of its own.
+///
+/// ```
+/// use fb_basis::{BasisSet, Shell};
+/// use fb_core::primitives::lower_index;
+/// use fb_core::types::Double3;
+/// use fb_integrals_host::s_overlap::{overlap, overlap_mixed};
+///
+/// let at = |z| Double3 { x: 0.0, y: 0.0, z };
+/// let water_like = |shift| {
+///     BasisSet::new(vec![
+///         Shell::zipped(0, &[0.8], &[1.0], at(shift)),
+///         Shell::zipped(1, &[0.5], &[1.0], at(shift + 1.2)),
+///     ])
+/// };
+/// let (here, moved) = (water_like(0.0), water_like(0.3));
+///
+/// // One basis on both sides: `overlap`'s S, both triangles.
+/// let (mixed, square) = (overlap_mixed(&here, &here), overlap(&here));
+/// for mu in 0..4 {
+///     for nu in 0..=mu {
+///         let packed = square[lower_index(mu, nu)];
+///         assert!((mixed[mu * 4 + nu] - packed).abs() <= 1e-15);
+///         assert!((mixed[nu * 4 + mu] - packed).abs() <= 1e-15);
+///     }
+/// }
+///
+/// // Two geometries: the swapped call is the transpose, and S is not symmetric.
+/// let (forth, back) = (overlap_mixed(&here, &moved), overlap_mixed(&moved, &here));
+/// let at = |m: &[f64], mu: usize, nu: usize| m[mu * 4 + nu];
+/// let (mut transposed, mut symmetric) = (true, true);
+/// for mu in 0..4 {
+///     for nu in 0..4 {
+///         transposed &= (at(&forth, mu, nu) - at(&back, nu, mu)).abs() <= 1e-15;
+///         symmetric &= (at(&forth, mu, nu) - at(&forth, nu, mu)).abs() <= 1e-3;
+///     }
+/// }
+/// assert!(transposed && !symmetric);
+/// ```
+#[must_use]
+pub fn overlap_mixed(bra: &BasisSet, ket: &BasisSet) -> Vec<f64> {
+    let mut s = vec![0.0; bra.nao_sphe() as usize * ket.nao_sphe() as usize];
+    overlap_mixed_into(bra, ket, &mut s);
+    s
+}
+
+/// [`overlap_mixed`] written into the caller's `s`, every value of it, so a
+/// step builds it in its staging and allocates nothing of its size.
+///
+/// One rayon task per center of `bra`. Its functions' rows are one
+/// contiguous slice of `s`, so the tasks write disjoint `&mut` slices and
+/// share only what they read; each zeroes its rows first.
+#[debug_requires(
+    s.len() == bra.nao_sphe() as usize * ket.nao_sphe() as usize,
+    "s is the n_bra × n_ket matrix"
+)]
+pub fn overlap_mixed_into(bra: &BasisSet, ket: &BasisSet, s: &mut [f64]) {
+    let n_bra = bra.nao_sphe() as usize;
+    let n_ket = ket.nao_sphe() as usize;
+    let l_max = l_max(bra).max(l_max(ket));
+    let views: Vec<SolidHarmonics> = (0..=l_max as i32).map(SolidHarmonics::new).collect();
+    let bras = ShellData::all(bra, hobson);
+    let kets = ShellData::all(ket, hobson);
+    let centers = centers(&bras, n_bra);
+    let mut rows = Vec::with_capacity(centers.len());
+    let mut rest = s;
+    for center in &centers {
+        let (mine, later) = rest.split_at_mut(center.rows.len() * n_ket);
+        rows.push(mine);
+        rest = later;
+    }
+    rows.into_par_iter().zip(&centers).for_each_init(
+        || Scratch::new(l_max),
+        |scratch, (rows, center)| {
+            rows.fill(0.0);
+            for a in &bras[center.shells.clone()] {
+                for b in &kets {
+                    let r = sub(a.center, b.center);
+                    if pair_is_negligible(a, b, norm2(r), a.l + b.l, 1.0) {
+                        continue;
+                    }
+                    block(a, &views[a.l], b, &views[b.l], r, scratch);
+                    let nsb = b.nsph();
+                    for (ia, values) in scratch.out.chunks_exact(nsb).take(a.nsph()).enumerate() {
+                        let at = (a.row0 + ia - center.rows.start) * n_ket + b.row0;
+                        rows[at..at + nsb].copy_from_slice(values);
+                    }
+                }
+            }
         },
     );
 }
