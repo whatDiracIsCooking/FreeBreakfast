@@ -180,20 +180,15 @@ pub struct Solver<'l> {
 /// energy, the frozen ones first.
 fn units(cut: &Cut, eps: &[f64], roots: usize) -> Vec<usize> {
     let (f, o, v, l2) = (cut.f, cut.o, cut.v, cut.l2());
-    let key = |(a, i): (usize, usize)| (eps[f + o + a] - eps[f + i], a, i);
-    let mut chosen: Vec<(usize, usize)> = Vec::new();
-    for _ in 0..roots {
-        let next = (0..v)
-            .flat_map(|a| (0..o).map(move |i| (a, i)))
-            .filter(|ai| !chosen.contains(ai))
-            .min_by(|&x, &y| {
-                let (kx, ky) = (key(x), key(y));
-                kx.0.total_cmp(&ky.0).then((kx.1, kx.2).cmp(&(ky.1, ky.2)))
-            });
-        // In range: setup holds roots at most o v.
-        chosen.extend(next);
-    }
-    chosen.into_iter().map(|(a, i)| l2 + i * v + a).collect()
+    // The singles' differences in (a, i) order, so a tie takes the
+    // earlier (a, i).
+    let gaps: Vec<f64> = (0..v)
+        .flat_map(|a| (0..o).map(move |i| eps[f + o + a] - eps[f + i]))
+        .collect();
+    Start::lowest(&gaps, roots)
+        .into_iter()
+        .map(|ai| l2 + (ai % o) * v + ai / o)
+        .collect()
 }
 
 /// The orbital-energy differences d into `d`, the `[R2, R1]` layout.
