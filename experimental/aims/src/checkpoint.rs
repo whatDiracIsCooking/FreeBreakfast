@@ -711,9 +711,10 @@ impl<C> Field<C> for ChaCha8Rng {
 }
 
 /// [`fields`] of a struct some of whose fields are the backend's `C`. Those
-/// after a `;` are their defaults where a checkpoint has none.
+/// after a `;` are their defaults where a checkpoint has none, those after a `|`
+/// always: what is made again from the rest.
 macro_rules! carrying {
-    ($t:ident { $($f:ident),* $(; $($o:ident),*)? }) => {
+    ($t:ident { $($f:ident),* $(; $($o:ident),*)? $(| $($k:ident),*)? }) => {
         impl<C> Field<C> for $t<C> {
             fn put(&self, w: &mut Writer<'_, C>) {
                 $(w.field(stringify!($f), &self.$f);)*
@@ -723,6 +724,7 @@ macro_rules! carrying {
                 Ok($t {
                     $($f: r.field(stringify!($f))?,)*
                     $($($o: r.optional(stringify!($o))?.unwrap_or_default(),)*)?
+                    $($($k: Default::default(),)*)?
                 })
             }
         }
@@ -878,6 +880,7 @@ carrying!(Basis {
     curvature;
     flip,
     light
+    | spectrum
 });
 
 #[cfg(test)]
