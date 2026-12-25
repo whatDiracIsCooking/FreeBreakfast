@@ -6,7 +6,9 @@
 //! pairs of those vectors (`trans_rdm.json`); and the three over a
 //! restricted space against the host oracles over its determinants
 //! (`oracles/space.rs`) and `rdm12` against the masked `fci.direct_spin1`'s
-//! state averages of `ras_direct_spin1.json`.
+//! state averages of `ras_direct_spin1.json`. The oracles hold the three
+//! under a lower limit on RAS1's holes too, and `trans_rdm1` between two
+//! spaces' vectors through `Space::embed`.
 //!
 //! The bars, by analysis (`docs/casscf.md`, "The bars"): against the
 //! oracle, 1e-12 of the largest element of each, since both sum the same
@@ -32,7 +34,7 @@ use fb_core::testing::{Seeded, fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream};
 use fb_core_gpu::testing::{download, upload};
-use oracles::space::{host_trans_rdm1_space, host_trans_rdm12_space};
+use oracles::space::{LOWER_SPACES, Ras, host_trans_rdm1_space, host_trans_rdm12_space};
 use oracles::{host_rdm12, host_trans_rdm1, host_trans_rdm12};
 use std::f64::consts::FRAC_1_SQRT_2;
 
@@ -656,18 +658,20 @@ struct Restricted {
 }
 
 impl Restricted {
-    /// N_α and N_β in n orbitals, RAS1 and RAS3 of `n1` and `n3`, at most
-    /// `holes` holes and `electrons` electrons.
+    /// N_α and N_β in n orbitals, RAS1 and RAS3 of `n1` and `n3`, `fewest`
+    /// to `holes` holes and at most `electrons` electrons, the extended
+    /// space one hole below as one above.
     fn new(
         n: usize,
         (na, nb): (usize, usize),
         (n1, n3): (usize, usize),
-        (holes, electrons): (usize, usize),
+        (fewest, holes, electrons): (usize, usize, usize),
     ) -> Self {
         let set = |e| StringSet::restricted(n, e, n1, n3, holes + 1, electrons + 1).unwrap();
         let (alpha, beta) = (set(na), set(nb));
-        let space = Space::new(&alpha, &beta, holes, electrons).unwrap();
-        let extended = Space::new(&alpha, &beta, holes + 1, electrons + 1).unwrap();
+        let space = Space::new(&alpha, &beta, fewest, holes, electrons).unwrap();
+        let below = fewest.saturating_sub(1);
+        let extended = Space::new(&alpha, &beta, below, holes + 1, electrons + 1).unwrap();
         Restricted {
             alpha,
             beta,
@@ -717,7 +721,7 @@ fn ras_case(case: &serde_json::Value) -> (Restricted, impl Fn(&[f64]) -> Vec<f64
         int("n_orbitals"),
         (int("n_alpha"), int("n_beta")),
         (ras[0], ras[2]),
-        (int("max_holes"), int("max_electrons")),
+        (0, int("max_holes"), int("max_electrons")),
     );
     // (I_α, I_β, element of the full layout), by element of the space.
     let dets: Vec<[usize; 3]> = (case["determinants"].as_array().unwrap().iter())
@@ -732,8 +736,8 @@ fn ras_case(case: &serde_json::Value) -> (Restricted, impl Fn(&[f64]) -> Vec<f64
 }
 
 /// A larger restricted space: n orbitals, N_α and N_β, RAS1 and RAS3, and
-/// the limits on holes and electrons.
-type Larger = (usize, (usize, usize), (usize, usize), (usize, usize));
+/// the limits: the fewest and the most holes, and the most electrons.
+type Larger = (usize, (usize, usize), (usize, usize), (usize, usize, usize));
 
 /// `rdm12`, `trans_rdm1` and `trans_rdm12` over a restricted space against
 /// the host oracles over the space's determinants (`oracles/space.rs`),
@@ -772,7 +776,6 @@ fn restricted_space(stored: bool, larger: &[Larger]) {
     let weights = [0.6, 0.4];
     for (name, r, x) in &cases {
         let dim = r.space.dimension();
-        assert!(r.space.blocks().len() > 1, "{name}: a space of one block");
         assert!(
             r.extended.dimension() > dim,
             "{name}: the extended space adds rows"
@@ -825,8 +828,95 @@ fn restricted_space(stored: bool, larger: &[Larger]) {
 fn the_restricted_space_matches_the_host_oracles() {
     restricted_space(
         true,
-        &[(8, (4, 4), (2, 2), (1, 1)), (9, (5, 3), (3, 3), (2, 2))],
+        &[
+            (8, (4, 4), (2, 2), (0, 1, 1)),
+            (9, (5, 3), (3, 3), (0, 2, 2)),
+        ],
     );
+}
+
+/// [`restricted_space`] under a lower limit on RAS1's holes, on
+/// [`LOWER_SPACES`]: the extended space one hole below the space's least
+/// as one above its most (`experimental/ras/hexs/results/rdm/reach.json`
+/// measured the reach exact within 2.7e-15).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn under_a_lower_limit_the_space_matches_the_host_oracles() {
+    let spaces = LOWER_SPACES.map(|(n, sector, [n1, _, n3], limits)| (n, sector, (n1, n3), limits));
+    restricted_space(false, &spaces);
+}
+
+/// Planted: the dm2 of a seeded random unit vector of [2, 3, 1]'s space at
+/// three holes, its extended space's lower limit left at the space's, the
+/// determinants of two holes left out of the intermediate, misses the
+/// oracle's by more than 1e-2 of its largest element (`reach.json`
+/// measured 0.36 on its vector): one hole below is what makes the sum
+/// complete.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn an_extended_space_no_hole_below_the_lower_limit_misses() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let ras = Ras::new(LOWER_SPACES[3]);
+    let (_, _, _, (fewest, holes, electrons)) = LOWER_SPACES[3];
+    let short = Space::new(&ras.alpha, &ras.beta, fewest, holes + 1, electrons + 1).unwrap();
+    let mut rng = Seeded::splitmix64(60_280);
+    let c = unit_block(ras.space.dimension(), 1, &mut rng);
+    let sets = (&ras.alpha, &ras.beta);
+    let spaces = Some((&ras.space, &short));
+    let (_, dm2) = run_over(&budget, &gpu, sets, spaces, Layout::Full, &[1.0], &c);
+    let (_, want) = host_trans_rdm12_space(ras.oracle(), &c, &c);
+    let miss = relative(&dm2, &want);
+    assert!(miss > 1e-2, "no hole below misses by only {miss:e}");
+}
+
+/// The transition 1-RDM between two spaces' vectors, a dipole's: a seeded
+/// random unit vector of [2, 3, 1] at up to two holes, its bra, and one of
+/// the same space at one hole at least, its ket put into the first's
+/// layout by `Space::embed`. The copy is the ket at each determinant's
+/// element there and zero elsewhere, exactly, and `trans_rdm1` over the
+/// larger space is within 1e-12 of the largest element of the host's
+/// ⟨bra|E_pq|ket⟩ over the whole CAS sector.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm1_between_two_spaces_is_the_embedded_kets() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (n, sector, subspaces, (_, holes, electrons)) = LOWER_SPACES[2];
+    let ground = Ras::new((n, sector, subspaces, (0, holes, electrons)));
+    let holed = Ras::new(LOWER_SPACES[2]);
+    let (large, small) = (ground.space.dimension(), holed.space.dimension());
+    assert!(small < large);
+    let mut rng = Seeded::splitmix64(60_281);
+    let bra = unit_block(large, 1, &mut rng);
+    let ket = unit_block(small, 1, &mut rng);
+    let mut want = vec![0.0; large];
+    for a in 0..ground.alpha.count() {
+        for b in 0..ground.beta.count() {
+            if let Some(at) = holed.space.element(a, b) {
+                want[ground.space.element(a, b).unwrap()] = ket[at];
+            }
+        }
+    }
+    let stream = gpu.stream();
+    let vector = upload(&budget, 0, stream, &ket).unwrap();
+    let mut out = budget.device::<f64>(0, large);
+    stream.fill(&mut out, 0xff).unwrap();
+    (holed.space)
+        .embed(stream, &ground.space, &vector, &mut out)
+        .unwrap();
+    let wide = download(&budget, 0, stream, &out).unwrap();
+    assert_eq!(wide, want, "the ket in the larger space's layout");
+    let (sets, spaces) = ground.device();
+    let (gamma, _, _) = run_trans_over(&budget, &gpu, sets, spaces, Layout::Full, (&bra, &wide));
+    let cas = (&ground.cas.0, &ground.cas.1);
+    let (bra, ket) = (ground.embed(&bra), holed.embed(&ket));
+    let err = relative(&gamma, &host_trans_rdm1(cas.0, cas.1, &bra, &ket));
+    assert!(err < 1e-12, "trans_rdm1 off the CAS sector's by {err:e}");
 }
 
 /// [`restricted_space`] over 10 orbitals and (5, 5) at two holes and two
@@ -839,7 +929,7 @@ fn the_restricted_space_of_10_orbitals_matches_the_host_oracles() {
     if fast_tests() {
         return;
     }
-    restricted_space(false, &[(10, (5, 5), (3, 3), (2, 2))]);
+    restricted_space(false, &[(10, (5, 5), (3, 3), (0, 2, 2))]);
 }
 
 /// Against the masked `fci.direct_spin1`: on every case of

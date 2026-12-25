@@ -48,6 +48,16 @@ integrals (E_core, h_eff, (tu|vw)) it is over, and carries:
   `make_rdm12`'s spin-summed `rdm1` and `rdm2`, dm2[p, q, r, s] =
   <p+ r+ s q>, n^4 row-major, never over part of a degenerate level.
 
+`lower_limit` is the same spaces with at least `min_holes` = 1 hole in
+RAS1, alpha and beta together, over every case with a RAS1 (a core-hole
+space, docs/rasscf.md "The space"): `case`, the case whose integrals, spec
+and electrons it takes, `min_holes`, `dimension` and `energies`, as many
+roots as the case stores, E_core included. They are `dense`'s, a second
+route: H over the whole sector element by element (`direct_spin1.pspace`),
+the rows and columns of the determinants the definition keeps, counted one
+by one, diagonalized with no penalty between S^2's eigenvectors of the
+sector's spin.
+
 Arrays are `{"shape", "values"}`, row-major.
 
     OMP_NUM_THREADS=12 uv run --frozen --group tools python \\
@@ -309,6 +319,57 @@ class RasFCI(direct_spin1.FCISolver):
         return self.eci, self.ci
 
 
+def dense(h1, eri, norb, nelec, ras, holes: tuple[int, int], elec: int):
+    """Every root of P H P at the sector's spin, ascending, with no E_core,
+    and the dimension of P, the determinants of `holes[0]` to `holes[1]`
+    holes in RAS1 and at most `elec` electrons in RAS3."""
+    strings = [cistring.make_strings(range(norb), n) for n in nelec]
+    shape = tuple(len(s) for s in strings)
+    classes = [[string_class(int(s), ras) for s in spin] for spin in strings]
+    keep = [
+        ia * shape[1] + ib
+        for ia, (ha, ea) in enumerate(classes[0])
+        for ib, (hb, eb) in enumerate(classes[1])
+        if holes[0] <= ha + hb <= holes[1] and ea + eb <= elec
+    ]
+    size = shape[0] * shape[1]
+    address, h = direct_spin1.pspace(h1, eri, norb, nelec, np=size)
+    order = numpy.argsort(address)
+    h = h[numpy.ix_(order, order)][numpy.ix_(keep, keep)]
+    unit = numpy.zeros((len(keep), size))
+    unit[range(len(keep)), keep] = 1.0
+    s2 = numpy.array(
+        [
+            spin_op.contract_ss(c.reshape(shape), norb, nelec).reshape(-1)[keep]
+            for c in unit
+        ]
+    )
+    # S^2 keeps every occupation, so it commutes with P. Its eigenvectors of
+    # the sector's spin first, then H between them: a root degenerate with
+    # one of another spin, which N2 has, is not lost to a mixture.
+    spins, v = numpy.linalg.eigh(0.5 * (s2 + s2.T))
+    v = v[:, numpy.abs(spins - target_s2(nelec)) < SPIN]
+    return numpy.linalg.eigvalsh(v.T @ h @ v), len(keep)
+
+
+def lower_limit_case(spec, sources: dict) -> dict:
+    """The lowest roots of `spec`'s space with one hole at least in RAS1."""
+    name, source, nelec, ras, holes, elec, nroots, _ = spec
+    src = sources[source]
+    h1 = numpy.array(src["h1"]["values"]).reshape(src["h1"]["shape"])
+    eri = numpy.array(src["eri"]["values"]).reshape(src["eri"]["shape"])
+    n = src["n_orbitals"]
+    energies, dimension = dense(h1, eri, n, nelec, ras, (1, holes), elec)
+    if len(energies) < nroots:
+        raise ValueError(f"{name}: {len(energies)} roots with a hole, not {nroots}")
+    return {
+        "case": name,
+        "min_holes": 1,
+        "dimension": dimension,
+        "energies": [float(e + src["e_core"]) for e in energies[:nroots]],
+    }
+
+
 def array(a) -> dict:
     a = numpy.asarray(a)
     return {"shape": list(a.shape), "values": [float(x) for x in a.reshape(-1)]}
@@ -412,6 +473,7 @@ def main() -> None:
         },
         "residual_bar": RESIDUAL,
         "cases": [ras_case(spec, sources, seed) for seed, spec in enumerate(CASES)],
+        "lower_limit": [lower_limit_case(s, sources) for s in CASES if s[3][0] > 0],
     }
     OUT.write_text(json.dumps(document, separators=(",", ":")) + "\n")
     for case in document["cases"]:
@@ -419,6 +481,11 @@ def main() -> None:
             f"{case['name']}: {case['dimension']} determinants, "
             f"{len(case['blocks'])} blocks, roots "
             + ", ".join(f"{r['energy']:.10f}" for r in case["roots"])
+        )
+    for case in document["lower_limit"]:
+        print(
+            f"{case['case']}, one hole at least: {case['dimension']} determinants, "
+            "roots " + ", ".join(f"{e:.10f}" for e in case["energies"])
         )
     print(f"wrote {OUT.relative_to(ROOT)}")
 

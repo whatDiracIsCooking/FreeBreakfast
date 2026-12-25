@@ -60,10 +60,12 @@
 #![forbid(unsafe_code)]
 
 use contracts::{debug_requires, requires};
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, HostSlice, Part, Pending, Stream, part};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, HostSlice, Part, Pending, Stream, part, part_mut,
+};
 
 use crate::fb_ci_space;
 
@@ -166,10 +168,11 @@ impl StringSet {
     /// `max_electrons` electrons in the last `n_ras3`, enumerated by class,
     /// and their replacement lists built.
     ///
-    /// The limits are one string's. A [`Space`] at limits H and E and its
-    /// extended space at H + 1 and E + 1 take each spin's set built at
-    /// H + 1 and E + 1, or tighter by the other spin's fewest holes and
-    /// electrons: every class an extended determinant can take.
+    /// The limits are one string's. A [`Space`] of at most H holes and E
+    /// electrons, whatever its fewest holes, and its extended space at
+    /// H + 1 and E + 1 take each spin's set built at H + 1 and E + 1, or
+    /// tighter by the other spin's fewest holes and electrons: every class
+    /// an extended determinant can take.
     ///
     /// ```
     /// use fb_ci::strings::{Class, StringSet};
@@ -479,11 +482,13 @@ pub struct Block {
 }
 
 /// The layout of a CI vector over an α and a β [`StringSet`]: the
-/// determinants with at most `max_holes` holes in RAS1 and at most
-/// `max_electrons` electrons in RAS3, α and β together.
+/// determinants with at least `min_holes` and at most `max_holes` holes in
+/// RAS1 and at most `max_electrons` electrons in RAS3, α and β together.
 ///
-/// A pair of classes is allowed when `h_α + h_β ≤ max_holes` and
-/// `e_α + e_β ≤ max_electrons`. The vector is the allowed pairs' blocks,
+/// A pair of classes is allowed when `min_holes ≤ h_α + h_β ≤ max_holes`
+/// and `e_α + e_β ≤ max_electrons`. A lower limit takes blocks away and
+/// changes no set: a string of fewer holes than `min_holes` still pairs
+/// with one of more. The vector is the allowed pairs' blocks,
 /// α class major and β class ascending within it, each block alpha-major
 /// over its two classes' strings: the determinant `(I_α, I_β)` of block b,
 /// over classes `c_α` and `c_β`, is element
@@ -492,9 +497,10 @@ pub struct Block {
 /// layout.
 ///
 /// The extended space, which the sigma's intermediate and the RDMs run
-/// over, is `Space::new` over the same two sets at `max_holes + 1` and
-/// `max_electrons + 1`: its blocks hold the space's, at other elements,
-/// and a string has one address in both.
+/// over, is `Space::new` over the same two sets at `min_holes − 1` (0 at
+/// 0), `max_holes + 1` and `max_electrons + 1`, a replacement filling a
+/// hole as well as making one: its blocks hold the space's, at other
+/// elements, and a string has one address in both.
 ///
 /// ```
 /// use fb_ci::strings::{Space, StringSet};
@@ -502,8 +508,8 @@ pub struct Block {
 /// // Two electrons a spin in RAS1 [0, 2), RAS2 [2, 4), RAS3 [4, 6), at
 /// // most one hole and one electron, and the sets for the extended space.
 /// let set = StringSet::restricted(6, 2, 2, 2, 2, 2).unwrap();
-/// let space = Space::new(&set, &set, 1, 1).unwrap();
-/// let extended = Space::new(&set, &set, 2, 2).unwrap();
+/// let space = Space::new(&set, &set, 0, 1, 1).unwrap();
+/// let extended = Space::new(&set, &set, 0, 2, 2).unwrap();
 /// // Classes (0, 0), (1, 0), (1, 1), (2, 0), (2, 1), (2, 2) of 1, 4, 4,
 /// // 1, 4 and 1 strings; (0, 0) with the first three, and those two with
 /// // (0, 0).
@@ -513,6 +519,10 @@ pub struct Block {
 /// assert_eq!(space.element(0, 0), Some(0));
 /// // Both spins in RAS3: four holes and four electrons, in neither.
 /// assert_eq!(space.element(set.count() - 1, set.count() - 1), None);
+/// // With one hole at least, (0, 0) with itself is left out.
+/// let holed = Space::new(&set, &set, 1, 1, 1).unwrap();
+/// assert_eq!((holed.blocks().len(), holed.dimension()), (4, 16));
+/// assert_eq!(holed.element(0, 0), None);
 /// ```
 #[derive(Clone, Debug)]
 pub struct Space {
@@ -549,6 +559,7 @@ impl Space {
     pub fn new(
         alpha: &StringSet,
         beta: &StringSet,
+        min_holes: usize,
         max_holes: usize,
         max_electrons: usize,
     ) -> Result<Space> {
@@ -556,7 +567,8 @@ impl Space {
         let mut dimension = 0_u64;
         for (a, ca) in alpha.classes.iter().enumerate() {
             for (b, cb) in beta.classes.iter().enumerate() {
-                if ca.holes + cb.holes <= max_holes && ca.electrons + cb.electrons <= max_electrons
+                if (min_holes..=max_holes).contains(&(ca.holes + cb.holes))
+                    && ca.electrons + cb.electrons <= max_electrons
                 {
                     blocks.push(Block {
                         first: dimension as usize,
@@ -570,8 +582,8 @@ impl Space {
         }
         if dimension >= INDEX_END {
             return Err(Error::config(format!(
-                "ci space: {} by {} strings at {max_holes} holes and {max_electrons} electrons \
-                 are more determinants than an int32_t counts",
+                "ci space: {} by {} strings at {min_holes} to {max_holes} holes and \
+                 {max_electrons} electrons are more determinants than an int32_t counts",
                 alpha.count(),
                 beta.count()
             )));
@@ -612,12 +624,52 @@ impl Space {
             (c < classes.len()).then_some(c)
         };
         let (a, b) = (class(&self.alpha, alpha)?, class(&self.beta, beta)?);
-        let block = self.blocks[self
-            .blocks
-            .binary_search_by_key(&(a, b), |k| (k.alpha, k.beta))
-            .ok()?];
+        let block = self.block(a, b)?;
         let (ca, cb) = (self.alpha[a], self.beta[b]);
         Some(block.first + (alpha - ca.first) * cb.count + (beta - cb.first))
+    }
+
+    /// The block of α class `alpha` and β class `beta`, `None` when the
+    /// pair is not allowed.
+    fn block(&self, alpha: usize, beta: usize) -> Option<Block> {
+        let at = (self.blocks).binary_search_by_key(&(alpha, beta), |k| (k.alpha, k.beta));
+        at.ok().map(|at| self.blocks[at])
+    }
+
+    /// Enqueue on `stream` the copy of `vector`, one of this space, into
+    /// `out`, one of `larger`: each block, the same determinants in the
+    /// same order in both, at its element there, and zero at every other.
+    /// What a transition density between two spaces takes:
+    /// [`trans_rdm1`](crate::rdm::trans_rdm1) over a space that holds both
+    /// (`docs/rasscf.md`, "Transition dipoles").
+    ///
+    /// # Errors
+    /// An enqueue's failure.
+    #[debug_requires(
+        self.classes() == larger.classes()
+            && self.blocks.iter().all(|b| larger.block(b.alpha, b.beta).is_some()),
+        "the larger space is over the same sets and holds every block of this one"
+    )]
+    #[debug_requires(
+        eq!(vector.len(), self.dimension) && eq!(out.len(), larger.dimension),
+        "one vector of each space"
+    )]
+    pub fn embed(
+        &self,
+        stream: &Stream,
+        larger: &Space,
+        vector: &impl DeviceSlice<f64>,
+        out: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        stream.zero(out)?;
+        for block in &self.blocks {
+            if let Some(to) = larger.block(block.alpha, block.beta) {
+                let len = self.alpha[block.alpha].count * self.beta[block.beta].count;
+                let from = part(vector, block.first, len);
+                stream.copy_device(&mut part_mut(out, to.first, len), &from)?;
+            }
+        }
+        Ok(())
     }
 }
 

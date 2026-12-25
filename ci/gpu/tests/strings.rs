@@ -4,7 +4,7 @@
 //! committed table, and the shapes `new` refuses; a restricted set's
 //! classes the brute-force filter of every pattern, its lists the
 //! unrestricted set's mapped through its addresses, and a `Space`'s blocks
-//! the brute-force count of the determinants meeting both limits.
+//! the brute-force count of the determinants meeting every limit.
 //! Integers throughout, so every comparison is exact.
 
 use fb_ci::strings::{Class, Replacement, Space, StringSet};
@@ -273,9 +273,10 @@ fn a_one_class_set_is_news() {
 }
 
 /// For every pair of sectors in each n of `orbitals`, every RAS1 and RAS3
-/// and every limit up to one past twice the subspace, a space and its
-/// extended space over the sets built for the extended one: the dimension
-/// is the brute-force count of the pattern pairs meeting both limits, the
+/// and every upper limit up to one past twice the subspace, at 0, 1 and 2
+/// holes at least, a space and its extended space, one hole below as one
+/// above, over the sets built for the extended one: the dimension
+/// is the brute-force count of the pattern pairs meeting the limits, the
 /// blocks are the allowed class pairs in α-major order and tile
 /// `[0, dimension)` in turn, `element` maps the determinants meeting the
 /// limits one to one onto `[0, dimension)` by the block formula and every
@@ -288,23 +289,30 @@ fn spaces_blocks(orbitals: std::ops::RangeInclusive<usize>) {
                 for (h, x) in (0..=2 * n1 + 1).flat_map(|h| (0..=2 * n3 + 1).map(move |x| (h, x))) {
                     let alpha = StringSet::restricted(n, na, n1, n3, h + 1, x + 1).unwrap();
                     let beta = StringSet::restricted(n, nb, n1, n3, h + 1, x + 1).unwrap();
-                    let space = Space::new(&alpha, &beta, h, x).unwrap();
-                    let extended = Space::new(&alpha, &beta, h + 1, x + 1).unwrap();
-                    let shape = format!(
-                        "n {n}, N {na} {nb}, ras1 {n1}, ras3 {n3}, holes {h}, electrons {x}"
-                    );
-                    check_space(&alpha, &beta, &space, (n, n1, n3, h, x), &shape);
-                    check_space(&alpha, &beta, &extended, (n, n1, n3, h + 1, x + 1), &shape);
-                    let pairs = |s: &Space| -> Vec<(usize, usize)> {
-                        s.blocks().iter().map(|b| (b.alpha, b.beta)).collect()
-                    };
-                    let within: Vec<(usize, usize)> = (pairs(&extended).into_iter())
-                        .filter(|&(a, b)| {
-                            let (ca, cb) = (alpha.classes()[a], beta.classes()[b]);
-                            ca.holes + cb.holes <= h && ca.electrons + cb.electrons <= x
-                        })
-                        .collect();
-                    assert_eq!(pairs(&space), within, "{shape}");
+                    for low in 0..=2 {
+                        let space = Space::new(&alpha, &beta, low, h, x).unwrap();
+                        let below = low.saturating_sub(1);
+                        let extended = Space::new(&alpha, &beta, below, h + 1, x + 1).unwrap();
+                        let shape = format!(
+                            "n {n}, N {na} {nb}, ras1 {n1}, ras3 {n3}, holes {low} to {h}, \
+                             electrons {x}"
+                        );
+                        let sets = (&alpha, &beta);
+                        check_space(sets, &space, (n, n1, n3), (low, h, x), &shape);
+                        let limits = (below, h + 1, x + 1);
+                        check_space(sets, &extended, (n, n1, n3), limits, &shape);
+                        let pairs = |s: &Space| -> Vec<(usize, usize)> {
+                            s.blocks().iter().map(|b| (b.alpha, b.beta)).collect()
+                        };
+                        let within: Vec<(usize, usize)> = (pairs(&extended).into_iter())
+                            .filter(|&(a, b)| {
+                                let (ca, cb) = (alpha.classes()[a], beta.classes()[b]);
+                                (low..=h).contains(&(ca.holes + cb.holes))
+                                    && ca.electrons + cb.electrons <= x
+                            })
+                            .collect();
+                        assert_eq!(pairs(&space), within, "{shape}");
+                    }
                 }
             }
         }
@@ -335,18 +343,19 @@ fn a_spaces_blocks_at_six_orbitals_are_the_determinants_meeting_both_limits() {
     reason = "a test marks the elements it has seen on the plain heap: the harness allocates, not a step's body"
 )]
 fn check_space(
-    alpha: &StringSet,
-    beta: &StringSet,
+    (alpha, beta): (&StringSet, &StringSet),
     space: &Space,
-    (n, n1, n3, h, x): (usize, usize, usize, usize, usize),
+    (n, n1, n3): (usize, usize, usize),
+    (low, h, x): (usize, usize, usize),
     shape: &str,
 ) {
+    let meets = |holes: usize, electrons: usize| low <= holes && holes <= h && electrons <= x;
     let mut end = 0;
     let mut last = None;
     for block in space.blocks() {
         let (ca, cb) = (alpha.classes()[block.alpha], beta.classes()[block.beta]);
         assert!(
-            ca.holes + cb.holes <= h && ca.electrons + cb.electrons <= x,
+            meets(ca.holes + cb.holes, ca.electrons + cb.electrons),
             "{shape}"
         );
         assert!(
@@ -358,8 +367,7 @@ fn check_space(
         end += ca.count * cb.count;
     }
     assert_eq!(end, space.dimension(), "{shape}");
-    let allowed =
-        |ca: &Class, cb: &Class| ca.holes + cb.holes <= h && ca.electrons + cb.electrons <= x;
+    let allowed = |ca: &Class, cb: &Class| meets(ca.holes + cb.holes, ca.electrons + cb.electrons);
     let blocks = (alpha.classes().iter())
         .flat_map(|ca| beta.classes().iter().map(move |cb| (ca, cb)))
         .filter(|(ca, cb)| allowed(ca, cb))
@@ -376,7 +384,7 @@ fn check_space(
             let ((ha, ea), (hb, eb)) = (class_of(sa, n, n1, n3), class_of(sb, n, n1, n3));
             let element = (alpha.address(sa).zip(beta.address(sb)))
                 .and_then(|(ia, ib)| space.element(ia, ib));
-            if ha + hb > h || ea + eb > x {
+            if !meets(ha + hb, ea + eb) {
                 assert_eq!(element, None, "{shape}: {sa:#b} {sb:#b} outside");
                 continue;
             }
@@ -433,11 +441,11 @@ fn the_refused_restrictions_and_spaces_are_config_errors() {
     assert_eq!(err.kind, ErrorKind::InvalidConfig);
     // C(20, 7)² = 77520², past 2³¹.
     let set = StringSet::new(20, 7).unwrap();
-    let err = Space::new(&set, &set, 0, 0).unwrap_err();
+    let err = Space::new(&set, &set, 0, 0, 0).unwrap_err();
     assert_eq!(err.kind, ErrorKind::InvalidConfig);
     let small = StringSet::new(20, 1).unwrap();
     assert_eq!(
-        Space::new(&set, &small, 0, 0).unwrap().dimension(),
+        Space::new(&set, &small, 0, 0, 0).unwrap().dimension(),
         77520 * 20
     );
 }

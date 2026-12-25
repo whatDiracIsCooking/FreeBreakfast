@@ -59,8 +59,8 @@ fn the_sizes_are_the_layouts() {
 #[test]
 fn restricted_sizes_are_the_spaces() {
     let set = StringSet::restricted(6, 3, 2, 2, 2, 2).unwrap();
-    let space = Space::new(&set, &set, 1, 1).unwrap();
-    let extended = Space::new(&set, &set, 2, 2).unwrap();
+    let space = Space::new(&set, &set, 0, 1, 1).unwrap();
+    let extended = Space::new(&set, &set, 0, 2, 2).unwrap();
     let (dim, rows) = (space.dimension(), extended.dimension());
     let mut device = Scratch::new();
     let sigma = SigmaSpans::restricted(&mut device, &set, &set, (&space, &extended)).unwrap();
@@ -76,7 +76,7 @@ fn restricted_sizes_are_the_spaces() {
     assert_eq!((dim, rows), (60, 236));
 
     let cas = StringSet::new(6, 3).unwrap();
-    let one = Space::new(&cas, &cas, 0, 0).unwrap();
+    let one = Space::new(&cas, &cas, 0, 0, 0).unwrap();
     let through = SigmaSpans::restricted(&mut Scratch::new(), &cas, &cas, (&one, &one)).unwrap();
     let plain = SigmaSpans::new(&mut Scratch::new(), &cas, &cas).unwrap();
     for layout in [Layout::Full, Layout::Symmetric] {
@@ -93,8 +93,8 @@ fn restricted_sizes_are_the_spaces() {
 #[should_panic(expected = "the symmetric layout is not over a space of more than one block")]
 fn the_symmetric_layout_over_several_blocks_is_refused() {
     let set = StringSet::restricted(6, 3, 2, 2, 2, 2).unwrap();
-    let space = Space::new(&set, &set, 1, 1).unwrap();
-    let extended = Space::new(&set, &set, 2, 2).unwrap();
+    let space = Space::new(&set, &set, 0, 1, 1).unwrap();
+    let extended = Space::new(&set, &set, 0, 2, 2).unwrap();
     let sigma =
         SigmaSpans::restricted(&mut Scratch::new(), &set, &set, (&space, &extended)).unwrap();
     let _ = sigma.dim(Layout::Symmetric);

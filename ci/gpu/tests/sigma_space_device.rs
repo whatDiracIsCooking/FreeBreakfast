@@ -2,7 +2,8 @@
 //! diag(H) and the 1-RDM against the host oracles over the space
 //! (`oracles/space.rs`), σ and diag(H) against the masked
 //! `fci.direct_spin1` of `ras_direct_spin1.json`, and a space no limit
-//! restricts against the CAS path through the element map.
+//! restricts against the CAS path through the element map. The oracles
+//! hold it under a lower limit on RAS1's holes too.
 //!
 //! The bars, by analysis (`docs/rasscf.md`, "The bars"): against the
 //! oracles and the CAS path, 1e-12 of the largest element, since each sums
@@ -27,7 +28,7 @@ use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch, Ledger};
 use fb_core_gpu::device::{GpuResources, Stream, part};
 use fb_core_gpu::testing::{download, upload};
-use oracles::space::{host_diagonal_space, host_rdm1_space, host_sigma_space};
+use oracles::space::{LOWER_SPACES, host_diagonal_space, host_rdm1_space, host_sigma_space};
 
 /// A seeded H over n orbitals: `h_eff` symmetric and `eri` with the
 /// 8-fold symmetry, entries of order one.
@@ -92,18 +93,20 @@ struct Restricted {
 }
 
 impl Restricted {
-    /// N_α and N_β in n orbitals, RAS1 and RAS3 of `n1` and `n3`, at most
-    /// `holes` holes and `electrons` electrons.
+    /// N_α and N_β in n orbitals, RAS1 and RAS3 of `n1` and `n3`, `fewest`
+    /// to `holes` holes and at most `electrons` electrons, the extended
+    /// space one hole below as one above.
     fn new(
         n: usize,
         (na, nb): (usize, usize),
         (n1, n3): (usize, usize),
-        (holes, electrons): (usize, usize),
+        (fewest, holes, electrons): (usize, usize, usize),
     ) -> Self {
         let set = |e| StringSet::restricted(n, e, n1, n3, holes + 1, electrons + 1).unwrap();
         let (alpha, beta) = (set(na), set(nb));
-        let space = Space::new(&alpha, &beta, holes, electrons).unwrap();
-        let extended = Space::new(&alpha, &beta, holes + 1, electrons + 1).unwrap();
+        let space = Space::new(&alpha, &beta, fewest, holes, electrons).unwrap();
+        let below = fewest.saturating_sub(1);
+        let extended = Space::new(&alpha, &beta, below, holes + 1, electrons + 1).unwrap();
         Restricted {
             alpha,
             beta,
@@ -246,7 +249,7 @@ fn ras_case(case: &serde_json::Value, spin1: &serde_json::Value) -> (Restricted,
         int("n_orbitals"),
         (int("n_alpha"), int("n_beta")),
         (ras[0], ras[2]),
-        (int("max_holes"), int("max_electrons")),
+        (0, int("max_holes"), int("max_electrons")),
     );
     let source = (spin1["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == case["integrals"])
@@ -259,9 +262,38 @@ fn ras_case(case: &serde_json::Value, spin1: &serde_json::Value) -> (Restricted,
     (restricted, integrals)
 }
 
-/// Each restricted space against the oracles: σ of a block of two random
-/// unit vectors of the space, diag(H) and each column's 1-RDM within 1e-12
-/// of the largest element of the oracles', on the five spaces of
+/// Each restricted space, named, with its integrals, against the oracles:
+/// σ of a block of two random unit vectors of the space, diag(H) and each
+/// column's 1-RDM within 1e-12 of the largest element of the oracles'.
+fn matches_the_oracles(
+    (budget, gpu): (&Budget<'_>, &GpuResources),
+    cases: &[(String, Restricted, Integrals)],
+) {
+    for (name, r, (e_core, h, eri)) in cases {
+        let dim = r.space.dimension();
+        let mut rng = Seeded::splitmix64(17 + dim as u64);
+        let x = unit_block(dim, 2, &mut rng);
+        let got = run(
+            (budget, gpu),
+            (&r.alpha, &r.beta),
+            Some((&r.space, &r.extended)),
+            (*e_core, h, eri),
+            &x,
+        );
+        for (j, c) in x.chunks(dim).enumerate() {
+            let want = host_sigma_space(r.oracle(), *e_core, h, eri, c);
+            let err = relative(&got.sigma[j * dim..(j + 1) * dim], &want);
+            assert!(err < 1e-12, "{name}, column {j}: sigma off by {err:e}");
+            let err = relative(&got.rdm1[j], &host_rdm1_space(r.oracle(), c));
+            assert!(err < 1e-12, "{name}, column {j}: rdm1 off by {err:e}");
+        }
+        let want = host_diagonal_space(r.oracle(), *e_core, h, eri);
+        let err = relative(&got.diagonal, &want);
+        assert!(err < 1e-12, "{name}: diagonal off by {err:e}");
+    }
+}
+
+/// [`matches_the_oracles`] on the five spaces of
 /// `ras_direct_spin1.json` over their own integrals (a singlet over three
 /// subspaces, a doublet, a triplet, an empty RAS1, an empty RAS3) and on
 /// random integrals over larger ones: CAS(8,8) at one hole and one
@@ -285,9 +317,9 @@ fn the_restricted_space_matches_the_host_oracles() {
         })
         .collect();
     for (n, sector, subspaces, limits) in [
-        (8, (4, 4), (2, 2), (1, 1)),
-        (9, (5, 3), (3, 3), (2, 2)),
-        (10, (5, 5), (3, 3), (2, 2)),
+        (8, (4, 4), (2, 2), (0, 1, 1)),
+        (9, (5, 3), (3, 3), (0, 2, 2)),
+        (10, (5, 5), (3, 3), (0, 2, 2)),
     ] {
         let (h, eri) = integrals(n, 4371 + n as u64);
         let name = format!("n {n}, {sector:?}, RAS1 and RAS3 {subspaces:?} at {limits:?}");
@@ -297,29 +329,30 @@ fn the_restricted_space_matches_the_host_oracles() {
             (-3.25, h, eri),
         ));
     }
-    for (name, r, (e_core, h, eri)) in &cases {
-        let dim = r.space.dimension();
+    for (name, r, _) in &cases {
         assert!(r.space.blocks().len() > 1, "{name}: a space of one block");
-        let mut rng = Seeded::splitmix64(17 + dim as u64);
-        let x = unit_block(dim, 2, &mut rng);
-        let got = run(
-            (&budget, &gpu),
-            (&r.alpha, &r.beta),
-            Some((&r.space, &r.extended)),
-            (*e_core, h, eri),
-            &x,
-        );
-        for (j, c) in x.chunks(dim).enumerate() {
-            let want = host_sigma_space(r.oracle(), *e_core, h, eri, c);
-            let err = relative(&got.sigma[j * dim..(j + 1) * dim], &want);
-            assert!(err < 1e-12, "{name}, column {j}: sigma off by {err:e}");
-            let err = relative(&got.rdm1[j], &host_rdm1_space(r.oracle(), c));
-            assert!(err < 1e-12, "{name}, column {j}: rdm1 off by {err:e}");
-        }
-        let want = host_diagonal_space(r.oracle(), *e_core, h, eri);
-        let err = relative(&got.diagonal, &want);
-        assert!(err < 1e-12, "{name}: diagonal off by {err:e}");
     }
+    matches_the_oracles((&budget, &gpu), &cases);
+}
+
+/// [`matches_the_oracles`] under a lower limit on RAS1's holes, on
+/// [`LOWER_SPACES`] over random integrals: the extended space one hole
+/// below the space's least, the determinants a generator that fills a hole
+/// reaches among its rows.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn under_a_lower_limit_the_space_matches_the_host_oracles() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let cases = LOWER_SPACES.map(|(n, sector, [n1, n2, n3], limits)| {
+        let (h, eri) = integrals(n, 6028 + n as u64);
+        let r = Restricted::new(n, sector, (n1, n3), limits);
+        let name = format!("{:?} at {limits:?}", [n1, n2, n3]);
+        (name, r, (-3.25, h, eri))
+    });
+    matches_the_oracles((&budget, &gpu), &cases);
 }
 
 /// Against the masked `fci.direct_spin1`: on every case of
@@ -392,7 +425,7 @@ fn a_space_no_limit_restricts_is_the_cas() {
         (8, (4, 4), (3, 2)),
     ] {
         // At these limits every string, and every pair, is allowed.
-        let r = Restricted::new(n, (na, nb), (n1, n3), (2 * n1, 2 * n3));
+        let r = Restricted::new(n, (na, nb), (n1, n3), (0, 2 * n1, 2 * n3));
         let cas = (
             StringSet::new(n, na).unwrap(),
             StringSet::new(n, nb).unwrap(),

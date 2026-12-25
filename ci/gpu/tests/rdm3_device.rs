@@ -79,7 +79,7 @@ use fb_core::testing::{Seeded, fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut};
 use fb_core_gpu::testing::{download, upload};
-use oracles::space::{RAS_SPACES, Ras};
+use oracles::space::{LOWER_SPACES, RAS_SPACES, Ras, RasSpec};
 use oracles::{host_rdm3, host_trans_rdm1, host_trans_rdm3};
 use std::path::{Path, PathBuf};
 
@@ -2095,7 +2095,7 @@ fn trans_rdm3_f3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vect
     assert_eq!(tiles, Ok(n_det), "the least scratch");
 }
 
-/// Over the three binding RAS spaces: the transition dm1, dm2 and dm3 of two
+/// Over each RAS space of `specs`: the transition dm1, dm2 and dm3 of two
 /// seeded random unit vectors of the space, in both orders, and of one with
 /// itself, within 1e-12 of the largest element of the host's operator
 /// products over the whole CAS sector on the embedded vectors
@@ -2105,14 +2105,12 @@ fn trans_rdm3_f3_adjoint_refuses_a_budget_under_one_determinant_and_a_wrong_vect
 /// by the oracle in another, so ~1e-15 a term (`experimental/ras/raspt2/
 /// rdm.py` measured 7.8e-16); an intermediate the extended space missed
 /// would miss by O(0.1), as the planted case shows.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn trans_rdm3_over_a_ras_space_matches_the_cas_sectors_products() {
+fn trans_rdm3_over(specs: &[RasSpec]) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for spec in &RAS_SPACES[..3] {
+    for spec in specs {
         let ras = Ras::new(*spec);
         let n = spec.0;
         let (dim, ext) = (ras.space.dimension(), ras.extended.dimension());
@@ -2146,6 +2144,22 @@ fn trans_rdm3_over_a_ras_space_matches_the_cas_sectors_products() {
             }
         }
     }
+}
+
+/// [`trans_rdm3_over`] the three binding spaces of the RASPT2 goldens.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm3_over_a_ras_space_matches_the_cas_sectors_products() {
+    trans_rdm3_over(&RAS_SPACES[..3]);
+}
+
+/// [`trans_rdm3_over`] [`LOWER_SPACES`], the extended space one hole below
+/// the space's least as one above its most: dm3 needs no more than dm2,
+/// ⌊3/2⌋ each way.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn trans_rdm3_under_a_lower_limit_matches_the_cas_sectors_products() {
+    trans_rdm3_over(&LOWER_SPACES);
 }
 
 /// At limits that do not bind, [1, 2, 1] at two holes and two electrons

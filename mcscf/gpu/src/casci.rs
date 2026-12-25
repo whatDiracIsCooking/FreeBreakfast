@@ -100,8 +100,8 @@ pub fn determinants(
     let ([n1, _, n3], h, e) = (spec.ras(), spec.max_holes(), spec.max_electrons());
     let set = |n_e| StringSet::restricted(n_act, n_e, n1, n3, h + 1, e + 1);
     let (alpha, beta) = (set(nelec.0)?, set(nelec.1)?);
-    let space = Space::new(&alpha, &beta, h, e)?;
-    let extended = Space::new(&alpha, &beta, h + 1, e + 1)?;
+    let space = Space::new(&alpha, &beta, 0, h, e)?;
+    let extended = Space::new(&alpha, &beta, 0, h + 1, e + 1)?;
     Ok(((alpha, beta), Some((space, extended))))
 }
 

@@ -13,22 +13,35 @@
 //! module's oracles take it, the space's RDMs being those of the embedded
 //! vectors; [`host_trans_dm2_within_the_space`] is dm2 with its
 //! intermediate cut to the space itself, the planted miss. [`RAS_SPACES`]
-//! are the device cases' spaces, [`Ras`] one of them built.
+//! and [`LOWER_SPACES`] are the device cases' spaces, [`Ras`] one of them
+//! built.
 
 use fb_ci::strings::{Space, StringSet};
 
 /// A RAS space's spec: n, (N_α, N_β), `ras = [n1, n2, n3]` and
-/// (`max_holes`, `max_electrons`).
-pub type RasSpec = (usize, (usize, usize), [usize; 3], (usize, usize));
+/// (`min_holes`, `max_holes`, `max_electrons`).
+pub type RasSpec = (usize, (usize, usize), [usize; 3], (usize, usize, usize));
 
 /// The four RAS spaces of the RASPT2 goldens, typed in from their specs.
 /// The first three bind; the last, at limits RAS1's one orbital and RAS3's
 /// one cannot reach, does not.
 pub const RAS_SPACES: [RasSpec; 4] = [
-    (4, (2, 2), [1, 2, 1], (1, 1)),
-    (4, (2, 1), [1, 1, 2], (1, 1)),
-    (6, (3, 3), [2, 2, 2], (2, 2)),
-    (4, (2, 2), [1, 2, 1], (2, 2)),
+    (4, (2, 2), [1, 2, 1], (0, 1, 1)),
+    (4, (2, 1), [1, 1, 2], (0, 1, 1)),
+    (6, (3, 3), [2, 2, 2], (0, 2, 2)),
+    (4, (2, 2), [1, 2, 1], (0, 2, 2)),
+];
+
+/// Four RAS spaces with a lower limit on RAS1's holes, those
+/// `experimental/ras/hexs/results/rdm/reach.json` measured the extended
+/// space's reach on: one hole and two in RAS1's one orbital, one to two in
+/// two orbitals, and three there, whose extended space's lower limit is
+/// above 0.
+pub const LOWER_SPACES: [RasSpec; 4] = [
+    (5, (3, 3), [1, 4, 0], (1, 1, 0)),
+    (5, (3, 3), [1, 4, 0], (2, 2, 0)),
+    (6, (3, 3), [2, 3, 1], (1, 2, 1)),
+    (6, (3, 3), [2, 3, 1], (3, 3, 1)),
 ];
 
 /// A RAS space: its subspaces' orbital counts, its two sets, built at one
@@ -44,13 +57,15 @@ pub struct Ras {
 }
 
 impl Ras {
-    /// One of [`RAS_SPACES`].
-    pub fn new((n, (na, nb), ras, (holes, electrons)): RasSpec) -> Self {
+    /// The space of a spec, its extended space one hole below as one
+    /// above.
+    pub fn new((n, (na, nb), ras, (fewest, holes, electrons)): RasSpec) -> Self {
         let [n1, _, n3] = ras;
         let set = |e| StringSet::restricted(n, e, n1, n3, holes + 1, electrons + 1).unwrap();
         let (alpha, beta) = (set(na), set(nb));
-        let space = Space::new(&alpha, &beta, holes, electrons).unwrap();
-        let extended = Space::new(&alpha, &beta, holes + 1, electrons + 1).unwrap();
+        let space = Space::new(&alpha, &beta, fewest, holes, electrons).unwrap();
+        let below = fewest.saturating_sub(1);
+        let extended = Space::new(&alpha, &beta, below, holes + 1, electrons + 1).unwrap();
         let cas = (
             StringSet::new(n, na).unwrap(),
             StringSet::new(n, nb).unwrap(),
