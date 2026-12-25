@@ -165,7 +165,8 @@ pub(super) fn hessian_files(config: &Config, dims: &Dims) -> Vec<File<DfHessianO
             let lens = [
                 terms, w_pq, densities, skeleton, mixed, rhs[0], rhs[1], rhs[2],
             ];
-            files.extend(super::coupling::files(lens, every));
+            let z_g_x = if dynamic { r * nx } else { 0 };
+            files.extend(super::coupling_dw::files(lens, every, z_g_x));
         }
         files.extend([
             array(

@@ -208,7 +208,7 @@ impl Step<MainBus> for DfHessian<Casscf> {
         };
         // At the request every pair's parts beside the state's.
         if budget.request::<CouplingPairs>().0 {
-            coupling::refused(qd, dynamic)?;
+            coupling::refused(qd)?;
             out.coupling = Some(coupling::new(budget, &out, every, (count, dim * r)));
         }
         // A load of every root's stacks where they are held, not walked.

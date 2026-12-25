@@ -26,6 +26,17 @@
 //!   under the NaN fill and none equal to another's; the files written.
 //! - **Without the request**, and at fixed weights under it, no weights
 //!   kept and no file written.
+//! - **`df_hessian`'s pairs at dynamic weights** (`casscf::hessian::coupling`
+//!   at each pair's v): the state's E_xy pieces, W_PQ, D and W rebuilt the
+//!   pairs' way at its v and (Z, z, Θ), its root right-hand side Σ_s v_s
+//!   RHS(e_s), and its z·G_s^x through the pairs' path at its z, against
+//!   its own pass, within [`LINEAR`] of each one's largest element: each
+//!   is affine in v and linear in z at fixed parameters, so the two differ
+//!   by a sum's round-off. Each pair's parts, z·G_s^x and skeleton finite
+//!   under the NaN fill and none another pair's but ζ's, zero at dynamic
+//!   weights within [`LINEAR`] of the pair's E_xy pieces; without the
+//!   request none kept or written, the state's own within [`SAME`] of the
+//!   request's at the same CASSCF, loaded from the request's run.
 //!
 //! **`casscf_hessian_response` under `CouplingPairs`**, SC and PC: each
 //! pair's z·H_r·λ^x as a further column of each root's one-hot product,
@@ -54,11 +65,12 @@ use std::path::Path;
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan};
+
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfStep, Config, CoreHamiltonianStep, CouplingPairs,
     DfHessian, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
-    Nevpt2EigenvectorResponseStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep,
-    PairRequest, ScfStep,
+    Nevpt2EigenvectorResponseStep, Nevpt2HessianSkeletonStep, Nevpt2ResponseStep,
+    OrthogonalizerStep, OverlapStep, PairRequest, ScfStep,
 };
 
 /// The case, its SCF loaded.
@@ -77,8 +89,10 @@ const GUARD: f64 = 1e-8;
 const LINEAR: f64 = 1e-10;
 /// |Σ v| of a pair: `hessian_share::mixture`'s tolerance.
 const TRACE: f64 = 1e-12;
-/// λ^x and D_x a_r with the request against without it, of their
-/// largest elements: the same solve in another run, its sums' round-off.
+/// A part with the request against without it, of its largest element:
+/// the same passes at the same inputs, `df_hessian`'s at the same CASSCF
+/// with the NEVPT2 solves' last digits apart, λ^x and D_x a_r the same
+/// solve in another run, its sums' round-off.
 const SAME: f64 = 1e-10;
 /// `casscf_hessian_response`'s pairs' file.
 const PAIRS_FILE: &str = "casscf_pairs_h_lambda.npy";
@@ -179,15 +193,10 @@ fn inverse(a: &[f64], n: usize) -> Vec<f64> {
     inv
 }
 
-/// The state at (P, P), the pairs and the files under `contraction` (the
-/// module's doc).
-fn check(contraction: &str) {
-    let output = common::fresh_output(&format!("qd_nevpt2_dw_coupling_{contraction}"));
-    let both = PairRequest {
-        every_pair: true,
-        coupling_pairs: true,
-    };
-    let plan = to_pairs(config(contraction, true, &output), Some(both));
+/// The state at (P, P), the pairs and the files of `plan`'s
+/// `nevpt2_eigenvector_response` under `contraction`, its files in
+/// `output` (the module's doc).
+fn check(contraction: &str, plan: &Plan<MainBus>, output: &Path) {
     let casscf = plan.output(CasscfStep);
     let text = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(POINT)).unwrap();
     let point: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -321,24 +330,203 @@ fn none_kept(plan: &Plan<MainBus>, output: &Path, what: &str) {
     }
 }
 
-/// The module's doc, SC then PC; then, under SC, without the request at
-/// dynamic weights and at fixed weights under it.
-/// Slow: two cc-pVDZ chains at dynamic weights from the SCF and a third
-/// to the step (`docs/testing.md`, "Slow cases").
+/// `df_hessian`'s pair files and `nevpt2_hessian_skeleton`'s.
+const DF_FILES: [&str; 10] = [
+    "casscf_pair_explicit_hessian.npy",
+    "casscf_pair_hessian_metric_weight.npy",
+    "casscf_pair_hessian_densities.npy",
+    "casscf_pair_zeta_skeleton.npy",
+    "casscf_pair_zeta_mixed.npy",
+    "casscf_pair_root_rhs_orbital.npy",
+    "casscf_pair_root_rhs_ci.npy",
+    "casscf_pair_root_rhs_theta.npy",
+    "casscf_pair_z_g_x.npy",
+    "nevpt2_hessian_skeleton_pairs.npy",
+];
+
+/// The chain to `df_hessian` and `nevpt2_hessian_skeleton` under
+/// `contraction` at dynamic weights, at [`CouplingPairs`] where `asked`,
+/// the files written into `output`: the SCF and the CASSCF written there
+/// too, or with `from` both loaded from that run's directory, so two runs
+/// compared are at the same orbitals and roots, whose phases and last
+/// digits two CASSCFs may pick apart.
+// FULL CHAIN: the SCF is loaded through common::loaded; at β = 3 the CASSCF
+// is another shape than the run directory holds, and this slow case runs it.
+fn to_df(contraction: &str, output: &Path, asked: bool, from: Option<&Path>) -> Plan<MainBus> {
+    let mut config = config(contraction, true, output);
+    if let Some(from) = from {
+        config.input = Some(from.to_path_buf());
+        config.options_mut::<CasscfStep>().load = true;
+    } else {
+        config.options_mut::<ScfStep>().write = Some(true);
+        config.options_mut::<CasscfStep>().write = Some(true);
+    }
+    config.options_mut::<DfHessian<Casscf>>().write = Some(true);
+    config.options_mut::<Nevpt2HessianSkeletonStep>().write = Some(true);
+    let executor =
+        Executor::new(config.resources.host_task_threads + config.resources.devices.len());
+    let mut dag = Dag::new();
+    dag.add(OverlapStep)
+        .add(CoreHamiltonianStep)
+        .add(GuessStep)
+        .add(OrthogonalizerStep)
+        .add(MetricStep)
+        .add(EriStep)
+        .add(ScfStep)
+        .add(CasscfStep)
+        .add(Nevpt2ResponseStep)
+        .add(Nevpt2EigenvectorResponseStep)
+        .add(HessianShellStep)
+        .add(DfHessian::<Casscf>(PhantomData))
+        .add(Nevpt2HessianSkeletonStep);
+    if asked {
+        let both = PairRequest {
+            every_pair: true,
+            coupling_pairs: true,
+        };
+        dag.request(DfHessian::<Casscf>(PhantomData), CouplingPairs(true))
+            .request(Nevpt2HessianSkeletonStep, CouplingPairs(true))
+            .request(Nevpt2EigenvectorResponseStep, both);
+    }
+    let bus = MainBus::setup(config, Backing::Real).unwrap();
+    std::fs::create_dir_all(output).unwrap();
+    let plan = dag.build(bus).unwrap();
+    plan.budget(&executor).unwrap();
+    let started = std::time::Instant::now();
+    plan.execute(&executor).unwrap();
+    println!(
+        "{contraction} asked {asked}: ran in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+    plan
+}
+
+/// The state's own E_xy pieces, W_PQ, D then W, root right-hand side and
+/// skeleton of `plan`.
+fn own_df(plan: &Plan<MainBus>) -> Vec<Vec<f64>> {
+    let df = plan.output(DfHessian::<Casscf>(PhantomData));
+    let terms = df.terms().flat_map(|(_, t)| t.iter().copied()).collect();
+    let [o, c, t] = df.root_rhs();
+    let skeleton = plan.output(Nevpt2HessianSkeletonStep).skeleton().to_vec();
+    Vec::from([
+        terms,
+        df.w().to_vec(),
+        [df.d(), df.energy_weighted()].concat(),
+        [o, c, t].concat(),
+        skeleton,
+    ])
+}
+
+/// `df_hessian`'s pairs at dynamic weights of `asked` under
+/// `contraction`, its files in `output`, then without the request at its
+/// CASSCF (the module's doc).
+fn check_df(contraction: &str, asked: &Plan<MainBus>, output: &Path) {
+    let df = asked.output(DfHessian::<Casscf>(PhantomData));
+    let rebuilt = df.coupling_state().expect("the state's rebuilt pieces");
+    let terms: Vec<f64> = df.terms().flat_map(|(_, t)| t.iter().copied()).collect();
+    let densities = [df.d(), df.energy_weighted()].concat();
+    let [o, c, t] = df.root_rhs();
+    let [z_pairs, z_state] = df.coupling_z_g_x().expect("z·G_s^x at dynamic weights");
+    let direct = [&terms[..], df.w(), &densities[..], o, c, t, df.z_g_x()];
+    let names = [
+        "E_xy's pieces",
+        "W_PQ",
+        "D and W",
+        "the root RHS's orbital",
+        "the root RHS's CI",
+        "the root RHS's Θ",
+        "z·G_s^x",
+    ];
+    let rebuilt = rebuilt.into_iter().chain([z_state]);
+    for (what, (got, want)) in names.into_iter().zip(rebuilt.zip(direct)) {
+        let off = common::max_abs_difference(got, want);
+        let top = max_abs(want);
+        println!(
+            "{contraction}: {what} the pairs' way at the state's v off {off:.2e} of {top:.3e}"
+        );
+        assert!(
+            off <= LINEAR * top,
+            "{contraction}: {what} rebuilt: {off:e}"
+        );
+    }
+    let parts = df.coupling_pairs().expect("every pair's parts");
+    let skeletons = asked
+        .output(Nevpt2HessianSkeletonStep)
+        .pairs()
+        .expect("the skeletons")
+        .to_vec();
+    let pairs = 3;
+    let of = |p: &[f64], at: usize| p[at * p.len() / pairs..(at + 1) * p.len() / pairs].to_vec();
+    let each: Vec<Vec<Vec<f64>>> = (0..pairs)
+        .map(|at| {
+            (parts.iter().copied().chain([z_pairs, &skeletons[..]]))
+                .map(|p| of(p, at))
+                .collect()
+        })
+        .collect();
+    for (at, mine) in each.iter().enumerate() {
+        for (i, (name, part)) in DF_FILES.iter().zip(mine).enumerate() {
+            assert!(part.iter().all(|v| v.is_finite()), "pair {at}: {name}");
+            let top = max_abs(part);
+            println!("{contraction} pair {at}: max |{name}| {top:.3e}");
+            if [3, 4].contains(&i) {
+                let scale = max_abs(&mine[0]);
+                assert!(
+                    top <= LINEAR * scale,
+                    "pair {at}: ζ's {name}, {top:e} of {scale:e}"
+                );
+                continue;
+            }
+            for (other, theirs) in each.iter().enumerate().skip(at + 1) {
+                assert!(*part != theirs[i], "pair {at}: {name} is pair {other}'s");
+            }
+        }
+    }
+    for name in DF_FILES {
+        assert!(output.join(name).is_file(), "{name} is written");
+    }
+    let plain = common::fresh_output(&format!("qd_nevpt2_dw_coupling_df_plain_{contraction}"));
+    let bare = to_df(contraction, &plain, false, Some(output));
+    none_kept(&bare, &plain, "without the request");
+    let df = bare.output(DfHessian::<Casscf>(PhantomData));
+    assert!(
+        df.coupling_pairs().is_none() && df.coupling_z_g_x().is_none(),
+        "none kept"
+    );
+    for name in DF_FILES {
+        assert!(!plain.join(name).exists(), "{name} is not written");
+    }
+    for (k, (a, b)) in own_df(asked).iter().zip(&own_df(&bare)).enumerate() {
+        let off = common::max_abs_difference(a, b);
+        println!(
+            "{contraction}: own part {k} without the request off {off:.2e} of {:.3e}",
+            max_abs(a)
+        );
+        assert!(
+            off <= SAME * max_abs(a),
+            "{contraction}: own part {k}: {off:e}"
+        );
+    }
+}
+
+/// The module's doc, SC then PC, each over one chain to `df_hessian`
+/// and `nevpt2_hessian_skeleton` at the requests, then one without them at
+/// its CASSCF; then, under SC, at fixed weights under the request.
+/// Slow: two cc-pVDZ chains at dynamic weights from the SCF, two from
+/// their CASSCFs and a third to `nevpt2_eigenvector_response`
+/// (`docs/testing.md`, "Slow cases").
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn each_pairs_mix_a_and_p_are_kept_and_the_states_are_nevpt2_responses() {
+fn each_pairs_passes_at_dynamic_weights_are_the_states_own_through_the_pairs_path() {
     if fb_core::testing::fast_tests() {
         return;
     }
-    check("sc");
-    check("pc");
-    let plain = common::fresh_output("qd_nevpt2_dw_coupling_plain");
-    none_kept(
-        &to_pairs(config("sc", true, &plain), None),
-        &plain,
-        "without the request",
-    );
+    for contraction in ["sc", "pc"] {
+        let output = common::fresh_output(&format!("qd_nevpt2_dw_coupling_{contraction}"));
+        let plan = to_df(contraction, &output, true, None);
+        check(contraction, &plan, &output);
+        check_df(contraction, &plan, &output);
+    }
     let fixed = common::fresh_output("qd_nevpt2_dw_coupling_fixed");
     let request = PairRequest {
         every_pair: true,
