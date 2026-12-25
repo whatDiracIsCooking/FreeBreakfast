@@ -153,7 +153,7 @@ const OPEN_SHELL_CASE: &str = "h2o_cation_ccpvdz_cas54";
 // push gate about what the load saves.
 /// Slow: `fb-mcscf`'s `the_doublets_sc_and_pc_are_pyscfs_and_block2s` is its fast representative.
 fn an_open_shells_pc_over_the_casscf_is_block2s() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

@@ -42,6 +42,9 @@ use crate::common;
 
 use std::sync::Arc;
 
+use fb_core::dense::matmul;
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
@@ -130,14 +133,7 @@ fn counts(plan: &Plan<MainBus>) -> (usize, usize, usize, usize, usize) {
 /// `n × n`: a `k × k` block of a density carried to the AO basis.
 fn add_block(n: usize, c: &[f64], first: usize, k: usize, p: &[f64], into: &mut [f64]) {
     let c = &c[n * first..n * (first + k)];
-    let mut half = vec![0.0; n * k];
-    for q in 0..k {
-        for r in 0..k {
-            for m in 0..n {
-                half[m + n * q] += c[m + n * r] * p[r + k * q];
-            }
-        }
-    }
+    let half = matmul(c, p, n, k, k);
     for nn in 0..n {
         for q in 0..k {
             for m in 0..n {
@@ -200,7 +196,6 @@ fn the_steps_round_trip_through_their_files() {
             "the loaded step writes {file}'s bytes as read"
         );
     }
-    let bits = |a: &[f64]| a.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     let (a, b) = (wrote.output(Mp2DensityStep), read.output(Mp2DensityStep));
     assert_eq!(bits(b.gamma()), bits(a.gamma()), "Γ");
     assert_eq!(bits(b.p_ij()), bits(a.p_ij()), "P_ij");
@@ -252,8 +247,8 @@ fn check_relaxed(name: &str, plan: &Plan<MainBus>) {
     println!(
         "{name}: the relaxed density, largest {:.3e}, {off:.2e} off PySCF's; max |z| {:.3e}, {} \
          sweeps, true residual {:.2e}",
-        common::max_abs(&reference),
-        common::max_abs(out.z()),
+        max_abs(&reference),
+        max_abs(out.z()),
         out.sweeps(),
         out.residual()
     );
@@ -282,8 +277,7 @@ fn check_relaxed(name: &str, plan: &Plan<MainBus>) {
     }
     let mut carried = vec![0.0; n * n];
     add_block(n, c, 0, n, p_mo, &mut carried);
-    let bar =
-        2.0 * (n * n) as f64 * f64::EPSILON * common::max_abs(c).powi(2) * common::max_abs(p_mo);
+    let bar = 2.0 * (n * n) as f64 * f64::EPSILON * max_abs(c).powi(2) * max_abs(p_mo);
     let off = common::max_abs_difference(&carried, out.p_ao());
     println!("{name}: C P Cᵀ from the MO basis, {off:.2e} off P_AO, bar {bar:.2e}");
     assert!(off <= bar, "{name}: the MO basis's density, {off:e}");

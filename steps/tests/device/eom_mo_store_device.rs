@@ -29,6 +29,7 @@ use crate::common;
 
 use std::path::{Path, PathBuf};
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, MoStoreStep, run};
 
@@ -85,7 +86,7 @@ fn the_committed_eom_mo_store_is_the_trees() {
             .unwrap_or_else(|e| panic!("{e}; write it with {REGENERATE}"))
             .data;
         assert_eq!(got.len(), want.len(), "{name}: its length");
-        let largest = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let largest = max_abs(&want);
         let miss = (got.iter().zip(&want))
             .map(|(g, w)| (g - w).abs())
             .fold(0.0_f64, f64::max);

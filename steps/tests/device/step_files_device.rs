@@ -16,14 +16,16 @@ use crate::common;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{OrthogonalizerStep, OverlapStep};
 
-use common::{max_abs, max_abs_difference};
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 
 /// X's bar, relative to its largest element: `steps_device.rs`'s.
 const X_BAR: f64 = 1e-10;
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// Water's chain to the orthogonalizer with the overlap written, then

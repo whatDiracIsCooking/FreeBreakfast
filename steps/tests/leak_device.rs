@@ -45,7 +45,7 @@ mod common;
 use std::sync::Arc;
 
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Backing, Budget, Caps, Lease, Ledger, bytes, live_bytes};
+use fb_core_gpu::budget::{Backing, Budget, Lease, Ledger, bytes, live_bytes};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Held, Locks, Slot, Step, StepStreams, View};
 use fb_steps::{Config, ScfStep, run};
 
@@ -247,9 +247,8 @@ impl Step<Planted> for Leak {
 fn a_planted_leak_fails_the_check() {
     let _card = common::hold_the_card();
     let broken = leaks(&[0], || {
-        let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
         let bus = Arc::new(Planted {
-            ledger: Ledger::new(caps, Backing::Real, [0].to_vec(), false),
+            ledger: fb_core_gpu::testing::ledger(&[0]).unwrap(),
             locks: Locks::new(&[0]),
             leak: Slot::new(),
         });

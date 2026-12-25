@@ -40,6 +40,7 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::Path;
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
@@ -167,7 +168,7 @@ fn check_a(contraction: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn term_i_of_qd_state_two_is_the_harness_second_difference_sc_and_pc() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     check_a("sc");
@@ -271,7 +272,7 @@ fn own(plan: &Plan<MainBus>) -> [Vec<f64>; 3] {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn each_pairs_passes_are_finite_and_its_own_and_absent_without_the_request() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let ran = common::fresh_output("qd_nevpt2_coupling_hessian_pairs");
@@ -281,10 +282,10 @@ fn each_pairs_passes_are_finite_and_its_own_and_absent_without_the_request() {
         for (i, (name, part)) in PAIR_FILES.iter().zip(parts).enumerate() {
             assert!(!part.is_empty(), "pair {at}: {name} is kept");
             assert!(part.iter().all(|v| v.is_finite()), "pair {at}: {name}");
-            let top = common::max_abs(part);
+            let top = max_abs(part);
             println!("pair {at}: max |{name}| {top:.3e}");
             if [3, 4].contains(&i) {
-                let scale = common::max_abs(&parts[0]);
+                let scale = max_abs(&parts[0]);
                 assert!(
                     top <= SAME * scale,
                     "pair {at}: ζ's {name} at unequal weights, {top:e} of {scale:e}"
@@ -309,7 +310,7 @@ fn each_pairs_passes_are_finite_and_its_own_and_absent_without_the_request() {
         .zip(rebuilt.into_iter().zip(direct))
     {
         let off = common::max_abs_difference(got, want);
-        let top = common::max_abs(want);
+        let top = max_abs(want);
         println!("{what} rebuilt at the state's ρ off {off:.2e} of {top:.3e}");
         assert!(off <= LINEAR * top, "{what} rebuilt: {off:e}");
     }
@@ -328,7 +329,7 @@ fn each_pairs_passes_are_finite_and_its_own_and_absent_without_the_request() {
         .zip(own(&asked).iter().zip(&own(&bare)))
     {
         let off = common::max_abs_difference(a, b);
-        let top = common::max_abs(a);
+        let top = max_abs(a);
         println!("{what} without the request off {off:.2e} of {top:.3e}");
         assert!(off <= SAME * top, "{what}: {off:e}");
     }

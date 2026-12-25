@@ -31,9 +31,9 @@ use fb_orbital_opt::gdm::Algorithm;
 use fb_scf::Accelerator;
 use fb_steps::{Config, EriStep, MainBus, ScfStep, StabilityStep, for_each_pair, run};
 
-use common::{
-    BENZENE_ENERGY, ENERGY_BAR, ETHYLENE_ENERGY, WATER_ENERGY, converged, energy, fast_tests,
-};
+use common::{BENZENE_ENERGY, ENERGY_BAR, ETHYLENE_ENERGY, WATER_ENERGY, converged, energy};
+use fb_core::primitives::{lower_index, triangle_len};
+use fb_core::testing::fast_tests;
 
 /// `(file, recorded, PySCF)`: v0.0.2's recorded energy and PySCF's DF-RHF.
 const WATER: (&str, f64, f64) = ("h2o.xyz", WATER_ENERGY, -76.026_751_140_542_9);
@@ -224,7 +224,7 @@ fn a_generated_aux_basis_gives_the_committed_sets_energy() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn benzenes_and_ethylenes_energies_match_the_recorded_ones() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     against_the_record(BENZENE);
@@ -283,7 +283,7 @@ fn forced_batches_and_rings_of_one_give_waters_energy() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn several_gpus_give_benzenes_energy_on_one() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let (one, _) = energy(&converged(common::chain(BENZENE.0)));
@@ -361,7 +361,7 @@ fn several_gpus_give_benzenes_energy_on_one() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn sync_stages_times_the_loop_by_stage() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -692,10 +692,7 @@ fn waters_b_matches_pyscf() {
     let eri = eri.fitted().unwrap();
     let (n_aux, n_col) = (eri.n_aux(), eri.n_col());
     let reference = fb_io::npy::read_npy(&common::data("b_h2o_cc-pvdz_cc-pvdz-jkfit.npy")).unwrap();
-    assert_eq!(
-        reference.shape,
-        [n_aux, shared.dims.n_ao * (shared.dims.n_ao + 1) / 2]
-    );
+    assert_eq!(reference.shape, [n_aux, triangle_len(shared.dims.n_ao)]);
     // Each pair column's AOs, in B's order: the classes ascending, each
     // class's pairs in the walk's order, a pair's columns bra-major.
     let classes = &shared.dims.eri.classes;
@@ -729,7 +726,7 @@ fn waters_b_matches_pyscf() {
     let (b, _) = eri.b_whole().unwrap();
     let (mut largest, mut worst) = (0.0f64, 0.0f64);
     for (col, &(m, n)) in aos.iter().enumerate() {
-        let p = m.max(n) * (m.max(n) + 1) / 2 + m.min(n);
+        let p = lower_index(m.max(n), m.min(n));
         for q in 0..n_aux {
             let want = reference.data[q + n_aux * p];
             largest = largest.max(want.abs());
@@ -802,7 +799,7 @@ fn the_mixed_loop_gives_the_fp64_loops_energy() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_bar_under_the_floor_switches_at_the_cap() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let (fp32, cap) = mixed_against_fp64(BENZENE.0, 1e-8);
@@ -824,7 +821,7 @@ fn a_bar_under_the_floor_switches_at_the_cap() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ediis_converges_to_the_default_loops_energy() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     for xyz in [WATER.0, BENZENE.0] {
@@ -883,7 +880,7 @@ fn ediis_finds_stretched_f2s_lower_solution() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gdm_converges_to_the_default_loops_energy() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     for xyz in [WATER.0, BENZENE.0] {
@@ -958,7 +955,7 @@ fn diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn trah_converges_to_the_default_loops_energy() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     for xyz in [WATER.0, BENZENE.0] {

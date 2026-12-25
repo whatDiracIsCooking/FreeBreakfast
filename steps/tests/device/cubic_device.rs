@@ -121,7 +121,9 @@ use common::dimer::{
     REDUCED_EXPONENT, TIGHT_COMMUTATOR, at_defaults, column_sensitivities, largest_distance,
     orbital_hessian_bounds, stretched_dimer,
 };
-use common::{fast_tests, max_abs, max_abs_difference};
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
+use fb_core::testing::fast_tests;
 
 /// The run's tolerances over the reference's: the generator's `TIGHT`.
 const TIGHT: f64 = 30.0;
@@ -178,15 +180,7 @@ fn config(case: &Value, name: &str) -> Config {
 fn metric(aux: &BasisSet) -> Vec<f64> {
     let packed = fb_integrals_host::df_metric::metric(aux);
     let q = aux.nao_sphe() as usize;
-    let mut m = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            m[p + q * r] = v;
-            m[r + q * p] = v;
-        }
-    }
-    m
+    common::unpack(&packed, q)
 }
 
 /// κ(M) of the metric `m`, `q × q`: `λ_max / λ_min`, each by 300 power

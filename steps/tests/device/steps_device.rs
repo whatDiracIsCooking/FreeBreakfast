@@ -29,57 +29,19 @@ use fb_core_gpu::flow::{Bus, Executor};
 use fb_scf::EIGENVALUE_FLOOR;
 use fb_steps::{MainBus, OrthogonalizerStep, plan};
 
-use common::{max_abs, max_abs_difference};
+use common::max_abs_difference;
+use fb_core::dense::{ascending, jacobi};
+use fb_core::primitives::max_abs;
 
 /// The bar: X's error relative to its largest element.
 const BAR: f64 = 1e-10;
 
 /// The eigenvalues (ascending) and eigenvectors (column-major) of the
-/// symmetric `n × n` `a`, by cyclic Jacobi to round-off.
-fn jacobi(mut a: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
+/// symmetric `n × n` `a`.
+fn eigh(mut a: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
     let mut v = vec![0.0; n * n];
-    for i in 0..n {
-        v[i + n * i] = 1.0;
-    }
-    for _ in 0..100 {
-        let off: f64 = (0..n)
-            .flat_map(|j| (0..j).map(move |i| (i, j)))
-            .map(|(i, j)| a[i + n * j] * a[i + n * j])
-            .sum();
-        if off < 1e-32 {
-            break;
-        }
-        for p in 0..n {
-            for q in p + 1..n {
-                let apq = a[p + n * q];
-                if apq == 0.0 {
-                    continue;
-                }
-                let theta = (a[q + n * q] - a[p + n * p]) / (2.0 * apq);
-                let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
-                let t = if theta == 0.0 { 1.0 } else { t };
-                let c = 1.0 / (t * t + 1.0).sqrt();
-                let s = t * c;
-                for k in 0..n {
-                    let (akp, akq) = (a[k + n * p], a[k + n * q]);
-                    a[k + n * p] = c * akp - s * akq;
-                    a[k + n * q] = s * akp + c * akq;
-                }
-                for k in 0..n {
-                    let (apk, aqk) = (a[p + n * k], a[q + n * k]);
-                    a[p + n * k] = c * apk - s * aqk;
-                    a[q + n * k] = s * apk + c * aqk;
-                }
-                for k in 0..n {
-                    let (vkp, vkq) = (v[k + n * p], v[k + n * q]);
-                    v[k + n * p] = c * vkp - s * vkq;
-                    v[k + n * q] = s * vkp + c * vkq;
-                }
-            }
-        }
-    }
-    let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|&i, &j| a[i + n * i].total_cmp(&a[j + n * j]));
+    jacobi(&mut a, &mut v, n);
+    let order = ascending(&a, n);
     let values = order.iter().map(|&i| a[i + n * i]).collect();
     let vectors = order
         .iter()
@@ -90,15 +52,8 @@ fn jacobi(mut a: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
 
 /// The host's S^(-1/2) of the packed `s`, and κ₂(S).
 fn host_x(packed: &[f64], n: usize) -> (Vec<f64>, f64) {
-    let mut s = vec![0.0; n * n];
-    for p in 0..n {
-        for q in 0..=p {
-            let v = packed[p * (p + 1) / 2 + q];
-            s[p + n * q] = v;
-            s[q + n * p] = v;
-        }
-    }
-    let (w, v) = jacobi(s, n);
+    let s = common::unpack(packed, n);
+    let (w, v) = eigh(s, n);
     let scale: Vec<f64> = w
         .iter()
         .map(|&w| {
@@ -179,14 +134,7 @@ fn the_metric_reaches_every_gpu(devices: &str) {
     let shared = plan.bus().shared();
     let q = shared.dims.eri.n_aux;
     let packed = fb_integrals_host::df_metric::metric(shared.aux.as_ref().unwrap());
-    let mut want = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            want[p * q + r] = v;
-            want[r * q + p] = v;
-        }
-    }
+    let want = common::unpack(&packed, q);
     let metric = plan.output(fb_steps::MetricStep);
     let gpus = metric.gpus();
     assert_eq!(gpus.len(), physical.len());

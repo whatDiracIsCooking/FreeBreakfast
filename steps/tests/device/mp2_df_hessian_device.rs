@@ -38,6 +38,7 @@ use crate::common;
 
 use std::marker::PhantomData;
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::flow::{Bus, Plan};
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_steps::{Config, DfGradient, DfHessian, EriStep, MainBus, Mp2, OneElectronHessian};
@@ -95,7 +96,7 @@ pub(crate) fn explicit(plan: &Plan<MainBus>) -> Vec<f64> {
     ];
     for (name, piece) in pieces {
         assert!(piece.iter().all(|x| x.is_finite()), "{name}: finite");
-        println!("{name}: largest {:.3e}", common::max_abs(piece));
+        println!("{name}: largest {:.3e}", max_abs(piece));
     }
     (0..df.three_center().len())
         .map(|i| pieces.iter().map(|(_, p)| p[i]).sum())
@@ -110,7 +111,7 @@ pub(crate) fn explicit(plan: &Plan<MainBus>) -> Vec<f64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_explicit_part_matches_the_dense_script() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -124,10 +125,10 @@ fn waters_explicit_part_matches_the_dense_script() {
         println!(
             "{frozen} frozen: the explicit part's largest {:.3e}, {off:.2e} off the dense \
              script's",
-            common::max_abs(&want)
+            max_abs(&want)
         );
         assert!(
-            off <= REFERENCE_BAR * common::max_abs(&want),
+            off <= REFERENCE_BAR * max_abs(&want),
             "{frozen} frozen: {off:e} off the reference"
         );
     }
@@ -145,13 +146,13 @@ fn waters_explicit_part_matches_the_dense_script() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_narrowest_batches_and_two_gpus_give_the_plain_explicit_part() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
     let plain = common::planned_and_run(water(1));
     let want = explicit(&plain);
-    let largest = common::max_abs(&want);
+    let largest = max_abs(&want);
     let mut narrow = water(1);
     narrow.options_mut::<EriStep>().mem_per_gpu = Some(common::mp2_hessian_least_eri(&narrow, 1));
     let mut two = water(1);

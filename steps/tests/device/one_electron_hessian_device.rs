@@ -46,6 +46,7 @@ use fb_steps::{
 use serde_json::Value;
 
 use common::max_abs_difference;
+use fb_core::primitives::max_abs;
 
 /// The bar on each element of a term, hartree/bohr².
 const TERM_BAR: f64 = 1e-8;
@@ -158,7 +159,7 @@ fn a_run_at_a_time_past_the_cap_gives_the_whole_stores_terms() {
         ("overlap", got.overlap(), want.overlap()),
     ] {
         let worst = max_abs_difference(got, want);
-        let bar = 1e-10 * common::max_abs(want);
+        let bar = 1e-10 * max_abs(want);
         report += &format!(" {key} {worst:.1e} (bar {bar:.1e})");
         fails |= worst.is_nan() || worst > bar;
     }

@@ -44,6 +44,7 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Read};
 use fb_steps::{
@@ -83,10 +84,6 @@ fn read(file: &str) -> Vec<f64> {
     fb_io::npy::read_npy(&mcscf_data(file)).unwrap().data
 }
 
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 fn cubic(run: &Run) -> Read<'_, CubicOutput> {
     run.plan.output(Cubic::<Casscf>(PhantomData))
 }
@@ -94,11 +91,11 @@ fn cubic(run: &Run) -> Read<'_, CubicOutput> {
 /// The run's τ, the CP columns' and z^x's largest unreduced residual, and
 /// S at it ("The residuals").
 fn residuals(run: &Run) -> (f64, f64) {
-    let cp = largest(run.plan.output(CasscfHessianResponseStep).residuals());
+    let cp = max_abs(run.plan.output(CasscfHessianResponseStep).residuals());
     let response = run.plan.output(CasscfCubicResponseStep);
-    let tau = cp.max(largest(response.zx_residuals()));
+    let tau = cp.max(max_abs(response.zx_residuals()));
     let g = run.plan.output(CasscfStep).gradient_norm();
-    let h = largest(run.plan.output(Hessian::<Casscf>(PhantomData)).total());
+    let h = max_abs(run.plan.output(Hessian::<Casscf>(PhantomData)).total());
     let s = 3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + response.z_norm()) * h;
     (tau, s)
 }
@@ -212,7 +209,7 @@ fn the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_tr
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_averaged_cubic_is_the_harnesss() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -309,13 +306,13 @@ fn at_the_harness((name, average): (&str, &str), files: (&serde_json::Value, &se
     let g = ran.plan.output(CasscfStep).gradient_norm();
     let z = ran.plan.output(CasscfCubicResponseStep).z_norm();
     let at_root = &case["roots"][usize::try_from(root).unwrap()];
-    let h_max = largest(&read(at_root["arrays"]["hessian"].as_str().unwrap()));
+    let h_max = max_abs(&read(at_root["arrays"]["hessian"].as_str().unwrap()));
     let term = number("residual_term");
     let s = 3.0 * (tau + g) * number("a_inv_norm") * (2.0 + z) * h_max;
     let entry = &harness["arrays"]["cubic"];
     let want = read(entry["file"].as_str().unwrap());
     let error_bar = entry["error_bar"].as_f64().unwrap();
-    let bar = 2.0 * error_bar + f64::EPSILON * KAPPA * largest(&want) + term + s;
+    let bar = 2.0 * error_bar + f64::EPSILON * KAPPA * max_abs(&want) + term + s;
     let out = cubic(&ran);
     let total = out.total();
     let mut gap = 0.0_f64;
@@ -330,10 +327,10 @@ fn at_the_harness((name, average): (&str, &str), files: (&serde_json::Value, &se
     println!(
         "{name} cubic: {gap:.2e} of max {:.3e} (bar {bar:.2e}: error bar {error_bar:.1e}, \
          residual term {term:.1e}, S {s:.1e} at τ {tau:.1e})",
-        largest(&want)
+        max_abs(&want)
     );
     assert!(
-        largest(&want) > 0.0 && gap <= bar,
+        max_abs(&want) > 0.0 && gap <= bar,
         "{name}: check (a): off by {gap:e} (bar {bar:e})"
     );
 }

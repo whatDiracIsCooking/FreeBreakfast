@@ -32,6 +32,7 @@ use fb_steps::{
 };
 
 use common::ENERGY_BAR;
+use fb_core::testing::bits;
 
 /// Water's chain to the SCF under the NaN fill, `[<step>]` last.
 fn text(step: &str) -> String {
@@ -43,7 +44,7 @@ fn text(step: &str) -> String {
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// `file` of the run's output, `[n, n]`, read back.
@@ -87,7 +88,7 @@ fn downstream(what: &str, ran: &Run, loaded: &Run) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_orthogonalizer_gives_the_same_energy() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -119,7 +120,7 @@ fn waters_loaded_orthogonalizer_gives_the_same_energy() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_loaded_metric_gives_the_same_energy() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

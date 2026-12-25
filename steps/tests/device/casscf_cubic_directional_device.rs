@@ -31,6 +31,7 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::Path;
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfHessianResponseStep, CasscfStep, Config, Cubic, Hessian, run};
 
@@ -42,17 +43,13 @@ const ENERGY_BAR: f64 = 1e-8;
 /// "The residuals"' worked `3 ‖A⁻¹‖ (2 + ‖z‖)`, at ‖A⁻¹‖ = 20, ‖z‖ = 1.
 const WORKED: f64 = 180.0;
 
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// Check (a) after the point (the module's list).
 // FULL CHAIN: the end-to-end check is the chain's: the reference's CASSCF
 // converged from the SCF at its own config, and this run's must too.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_formaldehydes_cubic_is_the_directional_difference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -103,8 +100,8 @@ fn the_skew_formaldehydes_cubic_is_the_directional_difference() {
     assert!(off <= epsilon, "the Hessian: {off:e} against {epsilon:e}");
 
     // Check (a).
-    let tau = largest(ran.plan.output(CasscfHessianResponseStep).residuals());
-    let s = WORKED * (tau + g) * largest(&h);
+    let tau = max_abs(ran.plan.output(CasscfHessianResponseStep).residuals());
+    let s = WORKED * (tau + g) * max_abs(&h);
     let v: Vec<f64> = (case["direction"].as_array().unwrap().iter())
         .map(|d| d.as_f64().unwrap())
         .collect();
@@ -127,10 +124,10 @@ fn the_skew_formaldehydes_cubic_is_the_directional_difference() {
     println!(
         "{CASE} Σ_z E^xyz v_z: {gap:.2e} of max {:.3e} (bar {bar:.2e}: bound {bound:.1e}, S \
          {s:.1e} at τ {tau:.1e}, ‖g‖ {g:.1e})",
-        largest(&want)
+        max_abs(&want)
     );
     assert!(
-        largest(&want) > 0.0 && gap <= bar,
+        max_abs(&want) > 0.0 && gap <= bar,
         "check (a): off by {gap:e} (bar {bar:e})"
     );
 }

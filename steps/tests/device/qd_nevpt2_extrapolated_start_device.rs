@@ -35,6 +35,7 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfStep, Config, Gradient, Nac, Nevpt2, Nevpt2ResponseStep, run};
 
@@ -164,7 +165,7 @@ fn extrapolates(case: &Case<'_>) {
     let aligned: Vec<f64> = (carried.coupling.iter())
         .map(|x| x * dot.signum())
         .collect();
-    let largest = (aligned.iter()).fold(0.0_f64, |m, x| m.max(x.abs()));
+    let largest = max_abs(&aligned);
     let (gradient, coupling) = (
         worst(&extrapolated.gradient, &carried.gradient),
         worst(&extrapolated.coupling, &aligned) / largest,
@@ -191,7 +192,7 @@ fn extrapolates(case: &Case<'_>) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn an_extrapolated_start_is_the_carried_steps_in_no_more_products_water() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -210,7 +211,7 @@ fn an_extrapolated_start_is_the_carried_steps_in_no_more_products_water() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn an_extrapolated_start_is_the_carried_steps_in_no_more_products_decapentaene() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

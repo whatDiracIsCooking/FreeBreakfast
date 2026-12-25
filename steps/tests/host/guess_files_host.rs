@@ -9,6 +9,7 @@
 use crate::common;
 
 use fb_core::error_handling::ErrorKind;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, GuessStep, run};
@@ -19,7 +20,7 @@ const GUESS: &str = "[molecule]\nxyz = \"h2o.xyz\"\n\
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// The guess's round trip: `guess.npy` written, D square `n_ao × n_ao`;

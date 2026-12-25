@@ -48,6 +48,8 @@ use crate::common;
 use std::marker::PhantomData;
 
 use fb_core::error_handling::Result;
+use fb_core::primitives::max_abs;
+use fb_core::primitives::{lower_index, triangle_len};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, Step};
 use fb_integrals_host::df_metric_hessian::metric_hessian;
@@ -186,7 +188,7 @@ fn explicit(plan: &Plan<MainBus>) -> Vec<f64> {
     ];
     for (name, piece) in pieces {
         assert!(piece.iter().all(|x| x.is_finite()), "{name}: finite");
-        println!("{name}: largest {:.3e}", common::max_abs(piece));
+        println!("{name}: largest {:.3e}", max_abs(piece));
     }
     (0..three_center.len())
         .map(|i| pieces.iter().map(|(_, p)| p[i]).sum())
@@ -204,7 +206,7 @@ fn waters_ccsd_explicit_part_matches_the_dense_script() {
         let want = reference(frozen);
         assert_eq!(got.len(), want.len(), "3 n_atom × 3 n_atom");
         let off = common::max_abs_difference(&got, &want);
-        let largest = common::max_abs(&want);
+        let largest = max_abs(&want);
         println!(
             "{frozen} frozen: the explicit part's largest {largest:.3e}, {off:.2e} off the \
              dense script's, {:.2e} of it",
@@ -237,7 +239,7 @@ fn diagonal(n: usize, n_occ: usize, value: impl Fn(usize) -> f64) -> Vec<f64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_scf_densities_give_the_scfs_explicit_terms() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -282,11 +284,11 @@ fn the_scf_densities_give_the_scfs_explicit_terms() {
     let q = first.output(CcsdDensityStep).gamma3().len() / (n * n);
     let eps = scf_out.epsilon().to_vec();
     // Γ3_HF from the store's occupied triangle, in aux rows.
-    let n_oo = n_occ * (n_occ + 1) / 2;
+    let n_oo = triangle_len(n_occ);
     let mut g3 = vec![0.0; q * n * n];
     for (qa, slab) in g3.chunks_exact_mut(n * n).enumerate() {
         let oo = &store.oo()[n_oo * qa..n_oo * (qa + 1)];
-        let b = |i: usize, j: usize| oo[i.max(j) * (i.max(j) + 1) / 2 + i.min(j)];
+        let b = |i: usize, j: usize| oo[lower_index(i.max(j), i.min(j))];
         let d: f64 = 2.0 * (0..n_occ).map(|i| b(i, i)).sum::<f64>();
         for i in 0..n_occ {
             for j in 0..n_occ {
@@ -328,7 +330,7 @@ fn the_scf_densities_give_the_scfs_explicit_terms() {
         let off = common::max_abs_difference(got, want);
         println!(
             "the SCF's densities: the {name} term {off:.1e} off the DF-RHF one, largest {:.3e}",
-            common::max_abs(want)
+            max_abs(want)
         );
         assert!(off <= SCF_BAR, "the {name} term by the same path, {off:e}");
     }
@@ -364,12 +366,12 @@ fn least_eri() -> u64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_narrowest_batch_gives_the_plain_explicit_part() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
     let want = explicit(&ran(water(1)));
-    let largest = common::max_abs(&want);
+    let largest = max_abs(&want);
     let eri = least_eri();
     println!("the least [eri] mem_per_gpu = {eri}");
     let mut narrow = water(1);

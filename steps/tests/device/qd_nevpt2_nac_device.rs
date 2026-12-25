@@ -306,7 +306,7 @@ fn every_pair(case: &str, contraction: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h8_ring_sc_coupling_is_the_brute_force_and_the_differences() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     every_pair(RING, "sc");
@@ -392,7 +392,7 @@ fn h8_ring_sc_folded_coupling_is_the_pieces_total() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn dw_water_pc_folded_coupling_is_the_pieces_total() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let base = common::fresh_output("qd_nevpt2_nac_fold_dw");

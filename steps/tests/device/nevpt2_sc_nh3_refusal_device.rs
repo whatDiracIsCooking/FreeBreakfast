@@ -89,7 +89,7 @@ fn named_pairs(message: &str) -> Vec<(usize, usize)> {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_sc_hessian_of_cs_ammonia_refuses_its_a2_block() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

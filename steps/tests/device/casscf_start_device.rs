@@ -169,7 +169,7 @@ fn waters_extrapolated_start_starts_closer() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn decapentaenes_extrapolated_start_converges_in_three() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

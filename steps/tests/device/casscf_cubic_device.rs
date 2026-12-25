@@ -33,6 +33,7 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Read};
 use fb_steps::{
@@ -73,10 +74,6 @@ fn named<'a>(file: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
     (file["cases"].as_array().unwrap().iter())
         .find(|c| c["name"] == name)
         .expect("the case")
-}
-
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
 }
 
 /// The case's config writing into `output`, or with `load` reading every
@@ -186,14 +183,14 @@ fn the_planned_cubic_is_the_harnesss_and_round_trips() {
     .fold(0.0_f64, |l, r| l.max(*r));
     let g = first.plan.output(CasscfStep).gradient_norm();
     let number = |key: &str| harness[key].as_f64().expect("a number");
-    let h_max = largest(&read(
+    let h_max = max_abs(&read(
         case["roots"][0]["arrays"]["hessian"].as_str().unwrap(),
     ));
     let s = number("residual_term") + 3.0 * (tau + g) * number("a_inv_norm") * 2.0 * h_max;
     let entry = &harness["arrays"]["cubic"];
     let want = read(entry["file"].as_str().unwrap());
     let error_bar = entry["error_bar"].as_f64().unwrap();
-    let bar = 2.0 * error_bar + f64::EPSILON * KAPPA * largest(&want) + s;
+    let bar = 2.0 * error_bar + f64::EPSILON * KAPPA * max_abs(&want) + s;
     let at = |x: usize, y: usize, z: usize| (x * n3 + y) * n3 + z;
     let mut gap = 0.0_f64;
     for x in 0..n3 {
@@ -206,12 +203,12 @@ fn the_planned_cubic_is_the_harnesss_and_round_trips() {
     println!(
         "{CASE} cubic: {gap:.2e} of max {:.3e} (bar {bar:.2e}: error bar {error_bar:.1e}, S \
          {s:.1e} at τ {tau:.1e}, ‖g‖ {g:.1e}); asymmetry {:.1e}, sum rule {:.1e}",
-        largest(&want),
+        max_abs(&want),
         out.asymmetry(),
         out.sum_rule()
     );
     assert!(
-        largest(&want) > 0.0 && gap <= bar,
+        max_abs(&want) > 0.0 && gap <= bar,
         "check (a): off by {gap:e} (bar {bar:e})"
     );
     // The groups as written sum to the total before it was symmetrized.
@@ -264,8 +261,8 @@ fn the_planned_cubic_is_the_harnesss_and_round_trips() {
             }
         }
     }
-    println!("{CASE} Φ: {off:.2e} of max {:.3e}", largest(phi));
-    assert!(off <= 1e-12 * largest(phi), "Φ off by {off:e}");
+    println!("{CASE} Φ: {off:.2e} of max {:.3e}", max_abs(phi));
+    assert!(off <= 1e-12 * max_abs(phi), "Φ off by {off:e}");
     let (total, checks) = (total.to_vec(), [out.asymmetry(), out.sum_rule()]);
     drop(out);
     drop(first);

@@ -40,6 +40,8 @@
 
 use crate::common;
 
+use fb_core::primitives::{lower_index, triangle_len};
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{
     CcsdDensityStep, CcsdResponseStep, CcsdStep, Config, MoStoreStep, Run, ScfStep, run,
@@ -200,7 +202,7 @@ fn water_with_its_core_frozen_matches_the_dense_relaxation() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_scf_densities_give_no_relaxation_and_the_scfs_w() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -220,11 +222,11 @@ fn the_scf_densities_give_no_relaxation_and_the_scfs_w() {
     let eps = scf.epsilon().to_vec();
     let c = scf.c().to_vec();
     // Γ3_HF from the store's occupied triangle.
-    let n_oo = n_occ * (n_occ + 1) / 2;
+    let n_oo = triangle_len(n_occ);
     let mut g3 = vec![0.0; q * n * n];
     for (qa, slab) in g3.chunks_exact_mut(n * n).enumerate() {
         let oo = &store.oo()[n_oo * qa..n_oo * (qa + 1)];
-        let b = |i: usize, j: usize| oo[i.max(j) * (i.max(j) + 1) / 2 + i.min(j)];
+        let b = |i: usize, j: usize| oo[lower_index(i.max(j), i.min(j))];
         let d: f64 = 2.0 * (0..n_occ).map(|i| b(i, i)).sum::<f64>();
         for i in 0..n_occ {
             for j in 0..n_occ {
@@ -269,7 +271,6 @@ fn the_scf_densities_give_no_relaxation_and_the_scfs_w() {
     let out = second.plan.output(CcsdResponseStep);
     assert!(out.z().iter().all(|z| z.to_bits() == 0), "z is zero");
     assert_eq!(out.sweeps(), 0, "no sweep");
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(bits(out.gamma3()), bits(&g3), "Γ3_rel is the loaded Γ3");
     let want = to_ao(&c, &diagonal(n, n_occ, |i| 2.0 * eps[i]), n);
     let miss = common::max_abs_difference(out.w_ao(), &want);
@@ -290,7 +291,7 @@ fn the_scf_densities_give_no_relaxation_and_the_scfs_w() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_relaxation_round_trips_through_its_files() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -313,7 +314,6 @@ fn the_relaxation_round_trips_through_its_files() {
         first.plan.output(CcsdResponseStep),
         loaded.plan.output(CcsdResponseStep),
     );
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     for (what, x, y) in [
         ("z", a.z(), b.z()),
         ("D_rel", a.d_mo(), b.d_mo()),

@@ -28,6 +28,7 @@ use fb_core_gpu::flow::Bus;
 use fb_steps::{CoreHamiltonianStep, Run, ScfStep};
 
 use common::ENERGY_BAR;
+use fb_core::testing::bits;
 
 /// Water's chain to the SCF under the NaN fill, `[core_hamiltonian]` last.
 const TEXT: &str = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[scf]\n\
@@ -36,7 +37,7 @@ const TEXT: &str = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// Water's chain with H written, then loaded: `core_hamiltonian.npy` is

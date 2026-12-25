@@ -43,24 +43,11 @@
 
 use crate::common;
 
+use fb_core::dense::matmul;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{LocalizationStep, ScfStep, run};
 use serde_json::Value;
-
-/// `a b`, `a` `r × k` and `b` `k × c`, column-major.
-fn mul(a: &[f64], b: &[f64], r: usize, k: usize, c: usize) -> Vec<f64> {
-    let mut out = vec![0.0; r * c];
-    for j in 0..c {
-        for l in 0..k {
-            let blj = b[l + k * j];
-            for i in 0..r {
-                out[i + r * j] += a[i + r * l] * blj;
-            }
-        }
-    }
-    out
-}
 
 /// `aᵀ`, `a` `r × c`.
 fn transpose(a: &[f64], r: usize, c: usize) -> Vec<f64> {
@@ -111,13 +98,13 @@ fn water_at(exponent: i32, mode: &str, livvo: bool) {
     let s = common::unpack(&fb_integrals_host::s_overlap::overlap(&shared.basis), n);
 
     // F = (S C) diag(ε) (S C)ᵀ, then f_i = c_iᵀ F c_i.
-    let sc = mul(&s, &c, n, n, n);
+    let sc = matmul(&s, &c, n, n, n);
     let mut sc_eps = sc.clone();
     for (j, e) in epsilon.iter().enumerate() {
         sc_eps[n * j..n * (j + 1)].iter_mut().for_each(|v| *v *= e);
     }
-    let f = mul(&sc_eps, &transpose(&sc, n, n), n, n, n);
-    let fc = mul(&f, &c_local, n, n, m);
+    let f = matmul(&sc_eps, &transpose(&sc, n, n), n, n, n);
+    let fc = matmul(&f, &c_local, n, n, m);
     let key: Vec<f64> = (0..m)
         .map(|i| (0..n).map(|r| c_local[r + n * i] * fc[r + n * i]).sum())
         .collect();
@@ -132,9 +119,9 @@ fn water_at(exponent: i32, mode: &str, livvo: bool) {
         );
     }
 
-    let gram = mul(
+    let gram = matmul(
         &transpose(&c_local, n, m),
-        &mul(&s, &c_local, n, n, m),
+        &matmul(&s, &c_local, n, n, m),
         m,
         n,
         m,
@@ -169,8 +156,14 @@ fn water_at(exponent: i32, mode: &str, livvo: bool) {
         let extras = local.livvo().expect("the LIVVOs");
         let livvo = extras.orbitals();
         let (l, v) = (livvo.c(), livvo.n_cols());
-        let gram = mul(&transpose(l, n, v), &mul(&s, l, n, n, v), v, n, v);
-        let overlap = mul(&transpose(&c[..n * m], n, m), &mul(&s, l, n, n, v), m, n, v);
+        let gram = matmul(&transpose(l, n, v), &matmul(&s, l, n, n, v), v, n, v);
+        let overlap = matmul(
+            &transpose(&c[..n * m], n, m),
+            &matmul(&s, l, n, n, v),
+            m,
+            n,
+            v,
+        );
         let off = (0..v * v)
             .map(|k| (gram[k] - f64::from(u8::from(k.is_multiple_of(v + 1)))).abs())
             .chain(overlap.iter().map(|x| x.abs()))

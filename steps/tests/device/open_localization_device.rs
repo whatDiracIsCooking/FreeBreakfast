@@ -77,7 +77,8 @@ use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, LocalizationStep, ScfStep, run};
 use serde_json::Value;
 
-use common::{max_abs, max_abs_difference};
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
 
 /// The SCF's residual tolerance, `ScfTable`'s default.
 const COMMUTATOR_TOLERANCE: f64 = 1e-7;
@@ -359,7 +360,7 @@ fn localizes_like_pyscf(name: &str, mode: &str, exponent: i32) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_cation_p2_localizes_like_pyscf() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -372,7 +373,7 @@ fn water_cation_p2_localizes_like_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_cation_p4_localizes_like_pyscf() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -400,7 +401,7 @@ fn ch2_triplet_p4_localizes_like_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_cation_ibo_p2_localizes_like_pyscf() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -413,7 +414,7 @@ fn water_cation_ibo_p2_localizes_like_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_cation_ibo_p4_localizes_like_pyscf() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -434,7 +435,7 @@ fn ch2_triplet_ibo_p2_localizes_like_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ch2_triplet_ibo_p4_localizes_like_pyscf() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

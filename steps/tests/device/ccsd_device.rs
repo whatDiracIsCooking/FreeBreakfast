@@ -40,6 +40,7 @@
 
 use crate::common;
 
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{CcsdStep, Config, Run, ScfStep, run};
@@ -134,7 +135,7 @@ fn water_with_all_electrons_matches_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn carbon_monoxide_with_its_cores_frozen_matches_pyscf() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -184,7 +185,7 @@ fn same(what: &str, found: f64, widest: f64) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_least_grant_gives_the_widest_runs_energy() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -212,7 +213,7 @@ fn the_least_grant_gives_the_widest_runs_energy() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_logical_gpus_give_one_gpus_energy() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -244,7 +245,6 @@ fn the_amplitudes_round_trip_with_no_iteration() {
     assert!(second.loaded("ccsd"), "the amplitudes are the files'");
     let (a, b) = (first.plan.output(CcsdStep), second.plan.output(CcsdStep));
     assert_eq!(b.iterations(), a.iterations(), "the record's count");
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(bits(a.t1()), bits(b.t1()));
     assert_eq!(bits(a.t2()), bits(b.t2()));
     for (x, y) in [

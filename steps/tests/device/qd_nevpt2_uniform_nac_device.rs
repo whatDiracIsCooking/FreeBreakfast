@@ -36,6 +36,7 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::Path;
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, Nac, Nevpt2, Nevpt2ResponseStep, run};
 
@@ -153,7 +154,7 @@ fn the_uniform_coupling_is_the_differences_and_folds_to_its_pieces() {
         .output(Nac::<Nevpt2>(PhantomData))
         .total()
         .to_vec();
-    let largest = total.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let largest = max_abs(&total);
     let worst = (summed.iter().zip(&total)).fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
     println!("folded against the pieces: max |d| {worst:.1e} of {largest:.3e}");
     assert!(

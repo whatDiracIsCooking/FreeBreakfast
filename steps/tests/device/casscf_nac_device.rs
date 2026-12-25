@@ -44,6 +44,7 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, Config, Nac, Run, run};
 
@@ -87,11 +88,6 @@ fn rows(v: &serde_json::Value) -> Vec<f64> {
 fn off(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len());
     (a.iter().zip(b)).fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
-}
-
-/// The largest |a_i|.
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
 }
 
 /// `case`'s CAS(4,3) at its weights, `[nac] states = states`, the SCF and
@@ -149,7 +145,7 @@ fn matches_pyscf(bra: usize, ket: usize) -> Vec<f64> {
     let (h, csf, total) = (rows(&want["h"]), rows(&want["csf"]), rows(&want["total"]));
     let dot: f64 = out.numerator().iter().zip(&h).map(|(x, y)| x * y).sum();
     let sign = dot.signum();
-    let size = largest(&total);
+    let size = max_abs(&total);
     for (what, got, want) in [
         ("the numerator", out.numerator(), &h),
         ("the CSF term", out.csf(), &csf),
@@ -160,7 +156,7 @@ fn matches_pyscf(bra: usize, ket: usize) -> Vec<f64> {
         println!(
             "({bra}, {ket}) at s_I s_J = {sign}: {what:13} off {miss:.2e} (max {:.2e}, the \
              total's {size:.2e})",
-            largest(want)
+            max_abs(want)
         );
         assert!(
             miss <= COUPLING_BAR * size,
@@ -179,6 +175,6 @@ fn skew_formaldehyde_coupling_matches_pyscfs_and_is_antisymmetric() {
     let backward = matches_pyscf(1, 0);
     let minus: Vec<f64> = forward.iter().map(|x| -x).collect();
     let miss = off(&backward, &minus);
-    println!("d_10 + d_01: {miss:.2e} (max {:.2e})", largest(&forward));
-    assert!(miss <= ANTISYMMETRY_BAR * largest(&forward), "d_10 = −d_01");
+    println!("d_10 + d_01: {miss:.2e} (max {:.2e})", max_abs(&forward));
+    assert!(miss <= ANTISYMMETRY_BAR * max_abs(&forward), "d_10 = −d_01");
 }

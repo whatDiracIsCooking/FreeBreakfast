@@ -42,6 +42,7 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfStep, Config, Hessian, Nevpt2EigenvectorResponseStep, Run, run};
 
@@ -225,8 +226,8 @@ fn every_state_matches(file: &str, variant: &str) {
         let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
         let mut largest = 0.0_f64;
         for (name, part) in out.terms() {
-            println!("{name}: max |part| {:.6e}", common::max_abs(part));
-            largest = largest.max(common::max_abs(part));
+            println!("{name}: max |part| {:.6e}", max_abs(part));
+            largest = largest.max(max_abs(part));
         }
         let read = |name: &str| -> serde_json::Value {
             serde_json::from_str(&std::fs::read_to_string(path.join(name)).unwrap()).unwrap()
@@ -234,7 +235,7 @@ fn every_state_matches(file: &str, variant: &str) {
         let record = read("hessian.json");
         let repeat = repeatability(&record, largest);
         let (ratio, at) = worst_ratio(case(&file, variant), out.total(), state, repeat);
-        let top = common::max_abs(out.total());
+        let top = max_abs(out.total());
         let bar = ASYMMETRY + least_kept(&record["kept"]).map_or(0.0, |k| f64::EPSILON / k);
         println!(
             "{variant} state {state}: worst {ratio:.3} of its bar at {at} (repeatability \
@@ -282,7 +283,7 @@ fn every_state_matches(file: &str, variant: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_uniform_states_hessians_match_the_differences_at_equal_weights() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -296,7 +297,7 @@ fn the_uniform_states_hessians_match_the_differences_at_equal_weights() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_uniform_states_hessians_match_the_differences_at_dynamic_weights() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -310,7 +311,7 @@ fn the_uniform_states_hessians_match_the_differences_at_dynamic_weights() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_uniform_doublets_hessians_match_the_differences() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

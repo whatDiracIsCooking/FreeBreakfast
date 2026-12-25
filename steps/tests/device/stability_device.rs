@@ -32,7 +32,7 @@ use std::sync::Arc;
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
+    Backing, Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
 };
 use fb_core_gpu::device::{DeviceSlice, sync_meter, wwr_blas_operation};
 use fb_core_gpu::flow::{
@@ -43,6 +43,7 @@ use fb_scf::Accelerator;
 use fb_steps::{Config, ScfStep, StabilityCheck, StabilityStep};
 
 use common::converged;
+use fb_core::testing::bits;
 
 /// The chain's config of `xyz` with `[scf.stability]` at its defaults but
 /// `extra`, and the SCF's tolerances `scf`.
@@ -419,7 +420,7 @@ fn stretched_f2s_higher_solution_is_unstable() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gly10s_check_converges_at_the_defaults() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -452,7 +453,7 @@ fn gly10s_check_converges_at_the_defaults() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_stability_files_round_trip() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -464,7 +465,6 @@ fn the_stability_files_round_trip() {
         ran.plan.output(StabilityStep),
         loaded.plan.output(StabilityStep),
     );
-    let bits = |v: &[f64]| v.iter().map(|e| e.to_bits()).collect::<Vec<_>>();
     for (a, b) in [(a.singlet(), b.singlet()), (a.triplet(), b.triplet())] {
         let (a, b) = (a.unwrap(), b.unwrap());
         assert_eq!(bits(a.eigenvalues()), bits(b.eigenvalues()));
@@ -668,9 +668,8 @@ impl Step<Waits> for WaitsProbe {
 #[ignore = "tier 4: needs a GPU"]
 fn a_davidson_iteration_makes_one_host_wait() {
     let _card = common::hold_the_card();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Waits {
-        ledger: Ledger::new(caps, Backing::Real, Vec::from([0]), false),
+        ledger: fb_core_gpu::testing::ledger(&[0]).unwrap(),
         locks: Locks::new(&[0]),
         probe: Slot::new(),
     });

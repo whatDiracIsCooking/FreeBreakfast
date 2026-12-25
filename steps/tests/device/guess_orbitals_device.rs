@@ -49,7 +49,9 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, GuessStep, OverlapStep, ScfStep, run};
 
-use common::{ENERGY_BAR, max_abs, max_abs_difference};
+use common::{ENERGY_BAR, max_abs_difference};
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 
 /// D's bar, relative to its largest element: `rohf_device.rs`'s.
 const DENSITY_BAR: f64 = 1e-12;
@@ -65,7 +67,7 @@ const MOVED: &str = "3\nwater, oxygen moved 0.02 bohr\n\
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// Water's chain in cc-pVDZ over cc-pVDZ-JKFIT with the `[molecule]`
@@ -231,7 +233,7 @@ fn water_carried_from_a_nearby_geometry_reaches_its_energy() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_water_cation_carried_from_a_nearby_geometry_reaches_its_energy() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     carried_reaches_the_moved_energy(

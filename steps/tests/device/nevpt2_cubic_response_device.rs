@@ -66,6 +66,7 @@ use std::time::Instant;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 
+use fb_core::testing::bits;
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfStep, Config, CoreHamiltonianStep, DfHessian, EriStep,
     GuessStep, HessianShellStep, MainBus, MetricStep, Nevpt2CubicResponseStep,
@@ -667,7 +668,6 @@ fn b_the_responses_and_the_parts_round_trip_through_their_files() {
     let mut writing = config(Some(&q), "write = true\n", "sc");
     writing.output = Some(first.clone());
     let plan = ran(writing).expect("the writing chain runs");
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     let held = |plan: &Plan<MainBus>| {
         let out = plan.output(Nevpt2CubicResponseStep);
         let (residuals, products) = out.residuals();

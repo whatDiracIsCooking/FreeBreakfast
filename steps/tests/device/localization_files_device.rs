@@ -34,6 +34,7 @@
 use crate::common;
 
 use fb_core::error_handling::ErrorKind;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, LocalizationStep, ScfStep, run};
@@ -48,7 +49,7 @@ const LOCALIZATION: &str = concat!(
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// Water's localization written, then loaded: `localized_orbitals.npy`

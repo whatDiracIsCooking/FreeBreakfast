@@ -29,6 +29,7 @@ use crate::common;
 use std::marker::PhantomData;
 use std::path::Path;
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{
     Casscf, CasscfCubicResponseStep, CasscfHessianResponseStep, CasscfStep, Config, Cubic, Hessian,
@@ -38,17 +39,13 @@ use fb_steps::{
 /// "The residuals"' worked ‖A⁻¹‖.
 const A_INVERSE_NORM: f64 = 20.0;
 
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |l, v| l.max(v.abs()))
-}
-
 /// Check (a) (the module doc).
 // FULL CHAIN: the end-to-end check is the chain's: the reference's CASSCF
 // converged from the SCF at its own config, and this run's must too.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_skew_formaldehydes_averaged_cubic_is_the_directional_difference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -80,12 +77,12 @@ fn along_the_direction(case_name: &str) {
         "{case_name}: the chain in {:.2} s",
         started.elapsed().as_secs_f64()
     );
-    let cp = largest(ran.plan.output(CasscfHessianResponseStep).residuals());
+    let cp = max_abs(ran.plan.output(CasscfHessianResponseStep).residuals());
     let response = ran.plan.output(CasscfCubicResponseStep);
-    let (tau, z) = (cp.max(largest(response.zx_residuals())), response.z_norm());
+    let (tau, z) = (cp.max(max_abs(response.zx_residuals())), response.z_norm());
     drop(response);
     let g = ran.plan.output(CasscfStep).gradient_norm();
-    let h = largest(ran.plan.output(Hessian::<Casscf>(PhantomData)).total());
+    let h = max_abs(ran.plan.output(Hessian::<Casscf>(PhantomData)).total());
     let s = 3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + z) * h;
     let v: Vec<f64> = (case["direction"].as_array().unwrap().iter())
         .map(|d| d.as_f64().unwrap())
@@ -111,10 +108,10 @@ fn along_the_direction(case_name: &str) {
     println!(
         "{case_name} Σ_z E^xyz v_z: {gap:.2e} of max {:.3e} (bar {bar:.2e}: bound {bound:.1e}, S \
          {s:.1e} at τ {tau:.1e})",
-        largest(&want)
+        max_abs(&want)
     );
     assert!(
-        largest(&want) > 0.0 && gap <= bar,
+        max_abs(&want) > 0.0 && gap <= bar,
         "check (a): off by {gap:e} (bar {bar:e})"
     );
 }

@@ -35,6 +35,7 @@ use fb_steps::{
 };
 
 use common::max_abs_difference;
+use fb_core::testing::bits;
 
 /// The gradient's bar on each component, hartree/bohr:
 /// `gradient_device.rs`'s.
@@ -48,7 +49,7 @@ const WATER: &str = "[scf]\n[molecule]\nxyz = \"h2o.xyz\"\n\
 
 /// Whether `a` and `b` hold the same bits.
 fn bitwise(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    bits(a) == bits(b)
 }
 
 /// `file` of `run`'s output is `n_atom × 3` and holds `g`, at `3 A + k`,

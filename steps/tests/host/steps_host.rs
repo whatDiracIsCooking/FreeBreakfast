@@ -46,7 +46,8 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 
-use common::fast_tests;
+use fb_core::primitives::triangle_len;
+use fb_core::testing::fast_tests;
 use fb_stamps::accd::coulomb_distance;
 use fb_steps::{
     CoreHamiltonianStep, DEFAULT_MEM_PER_GPU, Densities, DfHessian, EriManager, EriStep, Gradient,
@@ -80,7 +81,7 @@ fn the_metric_stages_once_for_every_gpu() {
         .filter(|r| r.step == "metric" && r.kind == Kind::Pinned)
         .map(|r| (r.gpu, r.bytes))
         .collect();
-    let triangle = aligned(q * (q + 1) / 2 * 8);
+    let triangle = aligned(triangle_len(q) * 8);
     assert_eq!(pinned, [(0, triangle)]);
     let device: Vec<(usize, u64)> = ledger
         .regions()
@@ -109,10 +110,7 @@ fn a_dry_budget_of_gly10_is_exact() {
     assert_eq!((dims.n_ao, dims.eri.n_aux), (734, 3606));
     assert_eq!(dims.n_ao, dims.eri.n_ao, "one count");
     assert_eq!(dims.eri.n_col, 270_497);
-    assert_eq!(
-        dims.eri.n_shell_pair,
-        dims.eri.n_shell * (dims.eri.n_shell + 1) / 2
-    );
+    assert_eq!(dims.eri.n_shell_pair, triangle_len(dims.eri.n_shell));
     assert_eq!(
         dims.eri.classes.iter().map(|c| c.n_pair).sum::<usize>(),
         dims.eri.n_shell_pair
@@ -143,7 +141,7 @@ fn a_dry_budget_of_gly10_is_exact() {
         Some(aligned(l.bytes()))
     );
     assert_eq!(region("orthogonalizer", Kind::Pinned), Some(ALIGN));
-    let triangle = |m: usize| aligned(m * (m + 1) / 2 * 8);
+    let triangle = |m: usize| aligned(triangle_len(m) * 8);
     assert_eq!(region("guess", Kind::Pinned), Some(square(n)));
     // The packed triangle, staged on the host and its device end in each
     // GPU's scratch; T's and V's side by side in the core Hamiltonian's.
@@ -1214,8 +1212,8 @@ fn host_steps_pass_the_record(xyz: &str) {
     let (n, q) = (shared.dims.n_ao, shared.dims.eri.n_aux);
     let aux = shared.aux.as_ref().unwrap();
     let charges = fb_integrals_host::v_potential_en::point_charges(&shared.molecule);
-    let mut s = vec![0.0; n * (n + 1) / 2];
-    let mut m = vec![0.0; q * (q + 1) / 2];
+    let mut s = vec![0.0; triangle_len(n)];
+    let mut m = vec![0.0; triangle_len(q)];
     let ((), largest) = shared.host_pool().install(|| {
         fb_core_gpu::budget::AllocationRecord::watch(|| {
             fb_integrals_host::s_overlap::overlap_into(&shared.basis, &mut s);
@@ -1702,7 +1700,7 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     // triangle built from them, `explicit_orbital_hessian`'s unset default
     // where the host holds both.
     let mo_store: usize = EriManager::mo_store_lens(q, (o, n - o)).map_or(0, |l| l.iter().sum());
-    let triangle = vo * (vo + 1) / 2;
+    let triangle = triangle_len(vo);
     let heap =
         4 * x * x + 3 * x * x + response + x * x + x + x + 3 * x + store + mo_store + triangle;
     assert_eq!(with - without, 8 * heap as u64);

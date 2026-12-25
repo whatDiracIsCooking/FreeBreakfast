@@ -20,6 +20,7 @@
 use serde_json::Value;
 
 use crate::common;
+use fb_core::primitives::symmetrize;
 
 /// The Hessians' symmetry, hartree/bohr².
 const SYMMETRY_BAR: f64 = 1e-8;
@@ -62,13 +63,6 @@ fn square(value: &Value, n: usize) -> Vec<f64> {
             row.iter().map(|x| x.as_f64().unwrap())
         })
         .collect()
-}
-
-/// The largest `|a_xy − a_yx|` of an `n × n` matrix.
-fn asymmetry(a: &[f64], n: usize) -> f64 {
-    (0..n)
-        .flat_map(|x| (0..n).map(move |y| (a[x * n + y] - a[y * n + x]).abs()))
-        .fold(0.0, f64::max)
 }
 
 #[test]
@@ -121,7 +115,7 @@ fn each_case_loads_at_its_shapes_and_its_hessians_are_symmetric() {
             (&hessian, "the Richardson Hessian"),
             (&sum, "the parts' sum"),
         ] {
-            let off = asymmetry(a, n);
+            let off = symmetrize(&mut a.to_vec(), n);
             assert!(off < SYMMETRY_BAR, "{name}: {what}'s asymmetry {off:e}");
         }
         let apart = (hessian.iter().zip(&sum))

@@ -41,6 +41,7 @@
 
 use crate::common;
 
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, ScopeTime};
 use fb_steps::{CcsdLambdaStep, CcsdStep, Config, Run, run};
@@ -186,7 +187,7 @@ fn water(limit: Option<u64>, devices: &[i32]) -> (Vec<f64>, Run) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_logical_gpus_and_the_narrowest_blocks_give_the_plain_runs_lambda() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -232,7 +233,6 @@ fn lambda_round_trips_with_no_iteration() {
         first.plan.output(CcsdLambdaStep),
         second.plan.output(CcsdLambdaStep),
     );
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     assert_eq!(bits(a.l1()), bits(b.l1()));
     assert_eq!(bits(a.l2()), bits(b.l2()));
     assert_eq!(a.iterations(), b.iterations(), "the record's count");

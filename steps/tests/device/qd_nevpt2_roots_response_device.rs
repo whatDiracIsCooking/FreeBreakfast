@@ -35,8 +35,8 @@ use crate::common;
 use std::path::PathBuf;
 
 use fb_core::error_handling::{ErrorKind, Status};
-use fb_core_gpu::budget::{Backing, Caps, Kind, Ledger};
-use fb_core_gpu::device::{DeviceSlice, Part, Stream};
+use fb_core_gpu::budget::{Backing, Kind};
+use fb_core_gpu::device::{Part, Stream};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
     CasscfStep, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep, Nevpt2ResponseStep,
@@ -121,16 +121,9 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
 
 /// `part`, on gpu0, brought back on a stream of the test's own
 /// (`common::download`'s, of a part).
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a test's read of an Output, outside any step's body"
-)]
 fn fetch(part: &Part<'_, f64>) -> Vec<f64> {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
-    let host = ledger.budget("test").pinned::<f64>(0, part.len());
-    let host = Stream::new(0).download(host, part).unwrap().sync().unwrap();
-    host.to_vec()
+    let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
+    fb_core_gpu::testing::download(&ledger.budget("test"), 0, &Stream::new(0), part).unwrap()
 }
 
 /// `out`'s carried start at the CASSCF's `weights`, on the host: ρ and
@@ -242,14 +235,13 @@ fn two_states_and_the_coupling_are_each_one_states() {
         let adjoint = both.adjoint(k);
         // Λ's device rows downloaded, then its host rows.
         let lambda = {
-            let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-            let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+            let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
             let mut whole = Vec::new();
             for piece in adjoint.lambda.0.iter().flatten() {
-                let pinned = ledger.budget("test").pinned::<f64>(0, piece.len());
                 let stream = Stream::new(0);
-                let pinned = stream.download(pinned, piece).unwrap();
-                whole.extend_from_slice(&pinned.sync().unwrap());
+                let piece =
+                    fb_core_gpu::testing::download(&ledger.budget("test"), 0, &stream, piece);
+                whole.extend_from_slice(&piece.unwrap());
             }
             whole.extend_from_slice(adjoint.lambda.1);
             whole

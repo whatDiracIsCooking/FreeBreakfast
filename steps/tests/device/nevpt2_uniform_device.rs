@@ -199,7 +199,7 @@ fn under_a_frozen_core() {
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, its first run writing what the second reads.
 fn the_uniform_record_round_trips_and_the_other_space_refuses_it() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let base = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\

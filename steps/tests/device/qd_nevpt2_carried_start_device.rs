@@ -232,7 +232,7 @@ fn decapentaene(name: &str, contraction: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -244,7 +244,7 @@ fn a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene_pc() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

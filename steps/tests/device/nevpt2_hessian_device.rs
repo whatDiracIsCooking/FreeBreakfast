@@ -66,6 +66,8 @@ use std::path::Path;
 use fb_core_gpu::budget::Backing;
 use std::marker::PhantomData;
 
+use fb_core::primitives::max_abs;
+use fb_core::primitives::symmetrize;
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfStep, Config, DfHessian, Hessian,
     Nevpt2HessianResponseStep, Nevpt2HessianSkeletonStep, Run, run,
@@ -214,7 +216,7 @@ fn the_hessian_within(
     let (hessian, bar) = (square(&want_h["hessian"]), square(&want_h["bar"]));
     let largest = bar.iter().fold(0.0_f64, |l, b| l.max(*b));
     for (name, part) in out.terms() {
-        let top = part.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+        let top = max_abs(part);
         println!("{name}: max |part| {top:.6e}");
     }
     if want.get("casscf").is_some() {
@@ -251,7 +253,7 @@ fn the_hessian_within(
         out.frequencies()
     );
     assert!(ratio <= allowed, "element {at} at {ratio} of its bar");
-    let top = common::max_abs(out.total());
+    let top = max_abs(out.total());
     let asymmetry = out.asymmetry();
     assert!(
         asymmetry <= ASYMMETRY * top && asymmetry <= largest,
@@ -351,7 +353,7 @@ fn the_degenerate_pairs_within(
     let without = (0..sum.len())
         .map(|i| (symmetric(&sum, i) - hessian[i]).abs() / bar[i])
         .fold(0.0_f64, f64::max);
-    let part = part.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+    let part = max_abs(&part);
     println!(
         "{name}: the pairs' part {part:.3e}; without it the worst element {without:.1} bars; \
          clusters {}",
@@ -371,7 +373,7 @@ fn the_degenerate_pairs_within(
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_sc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -387,7 +389,7 @@ fn the_sc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -405,7 +407,7 @@ fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -423,7 +425,7 @@ fn the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_referen
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_cs_ammonia_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -463,7 +465,7 @@ fn the_pc_hessian_of_skew_h4_matches_the_reference() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_skew_formaldehyde_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -485,7 +487,7 @@ fn the_pc_hessian_of_skew_formaldehyde_matches_the_reference() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -502,7 +504,7 @@ fn the_pc_hessian_of_hcn_in_its_coordinates_matches_the_reference() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -523,7 +525,7 @@ fn the_pc_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_td_methane_takes_its_degenerate_clusters() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -546,7 +548,7 @@ fn the_pc_hessian_of_td_methane_takes_its_degenerate_clusters() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -579,7 +581,7 @@ fn the_pc_hessian_of_near_degenerate_formaldehyde_divides_its_pair() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -604,7 +606,7 @@ fn the_pc_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_split_ammonia_takes_its_pairs_past_the_floor() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -632,7 +634,7 @@ fn the_pc_hessian_of_split_ammonia_takes_its_pairs_past_the_floor() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_split_methane_takes_its_near_degenerate_cluster() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -662,7 +664,7 @@ fn the_pc_hessian_of_split_methane_takes_its_near_degenerate_cluster() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_hessian_of_hexatriene_takes_its_distant_equivalent_atoms_pairs() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -732,7 +734,7 @@ fn pc_hessian_of_the_family(s: f64, output: &str) -> (Vec<f64>, serde_json::Valu
 // FULL CHAIN: a scan: each geometry of `nh3_near_631g`'s family is the
 // case's own, at offsets 2.7e-7 bohr apart.
 fn the_pc_hessian_is_continuous_across_the_reach() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -813,7 +815,7 @@ fn after(message: &str, named: &str) -> Option<f64> {
 // FULL CHAIN: the case edits `hcn_sto3g`'s active space to CAS(6,6), a
 // shape its one reader would need a run directory of its own for.
 fn a_schur_lift_within_a_millibohr_is_refused_naming_each_coordinate() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -958,7 +960,7 @@ fn refused_with(
 // FULL CHAIN: the case's first run writes the SCF-QD energy and the
 // CASSCF that its CASCI and its edited runs load.
 fn the_qd_divisions_are_refused_before_the_lagrangian_and_any_cp_solve() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1041,7 +1043,7 @@ fn total(run: &Run) -> Vec<f64> {
 /// The Hessians of two runs within 1e-10 of the largest element.
 fn same_hessian(what: &str, (a, b): (&Run, &Run)) {
     let (a, b) = (total(a), total(b));
-    let top = common::max_abs(&a);
+    let top = max_abs(&a);
     let off = common::max_abs_difference(&a, &b);
     println!("{what}: the loading run's Hessian off by {off:.2e} of {top:.3e}");
     assert!(off <= 1e-10 * top, "{what}: {off:e}");
@@ -1058,7 +1060,7 @@ fn same_hessian(what: &str, (a, b): (&Run, &Run)) {
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, its first run writing what the second reads.
 fn the_nevpt2_hessians_steps_round_trip_through_their_files() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1119,15 +1121,7 @@ fn the_nevpt2_hessians_steps_round_trip_through_their_files() {
 
 /// Each `x × x` row-major part's `max |P − Pᵀ|` and `max |P|`.
 fn asymmetry_of(p: &[f64]) -> (f64, f64) {
-    let x = p.len().isqrt();
-    let (mut skew, mut top) = (0.0_f64, 0.0_f64);
-    for i in 0..x {
-        for j in 0..x {
-            skew = skew.max((p[i * x + j] - p[j * x + i]).abs());
-            top = top.max(p[i * x + j].abs());
-        }
-    }
-    (skew, top)
+    (symmetrize(&mut p.to_vec(), p.len().isqrt()), max_abs(p))
 }
 
 /// The turn of each atom's x and y a quarter about z over `n_atom` atoms
@@ -1281,7 +1275,7 @@ fn the_qd_state_matches(
     }
     let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     for (part, p) in out.terms() {
-        println!("{part}: max |part| {:.6e}", common::max_abs(p));
+        println!("{part}: max |part| {:.6e}", max_abs(p));
     }
     let (hessian, bar) = (square(&want["hessian"]), square(&want["bar"]));
     let largest = bar.iter().fold(0.0_f64, |l, b| l.max(*b));
@@ -1318,7 +1312,7 @@ fn the_qd_state_matches(
     }
     assert!(worst <= 1.0, "element {at} at {worst} of its bar");
     let (asymmetry, sum_rule) = (out.asymmetry(), out.sum_rule());
-    let top = common::max_abs(total);
+    let top = max_abs(total);
     assert!(
         asymmetry <= ASYMMETRY * top && asymmetry <= largest,
         "asymmetry {asymmetry:e}"
@@ -1431,7 +1425,7 @@ fn the_qd_state_matches(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_first_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1449,7 +1443,7 @@ fn the_first_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_second_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1461,7 +1455,7 @@ fn the_second_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_third_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1480,7 +1474,7 @@ fn the_third_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
 // FULL CHAIN: the skew formaldehyde at 0.4/0.2/0.4 is another shape than
 // its run directory's, and this slow case is its one reader.
 fn every_qd_states_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1505,7 +1499,7 @@ fn every_qd_states_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_r
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1528,7 +1522,7 @@ fn the_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_qd_hessian_of_h4_matches_the_reference_at_state_one() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1601,7 +1595,7 @@ fn pc_qd_record(record: &serde_json::Value, roots: usize) {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1647,7 +1641,7 @@ fn the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_one() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1669,7 +1663,7 @@ fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_one() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_pc_qd_hessians_of_skew_formaldehyde_match_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1691,7 +1685,7 @@ fn the_pc_qd_hessians_of_skew_formaldehyde_match_the_reference() {
 // FULL CHAIN: the skew formaldehyde at 0.4/0.4/0.2 is another shape than
 // its run directory's, and this slow case is its one reader.
 fn the_pc_qd_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_reference() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1714,7 +1708,7 @@ fn the_pc_qd_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_referen
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn a_pc_qd_ket_kept_under_1e_10_is_refused() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1771,7 +1765,7 @@ fn a_pc_qd_ket_kept_under_1e_10_is_refused() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1803,7 +1797,7 @@ fn the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares() {
     assert!((sum - 1.0).abs() <= 1e-12, "ρ {rho:?} sums to {sum}");
     let [skeleton, mixed] = df.zeta();
     for (name, share) in [("∂²T/∂R∂R", skeleton), ("∂²T/∂R∂λ", mixed)] {
-        let top = common::max_abs(share);
+        let top = max_abs(share);
         println!("ζ's {name}: max {top:.6e}");
         assert!(top.is_finite() && top > 0.0, "ζ's {name}: max {top:e}");
     }
@@ -1829,10 +1823,7 @@ fn the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares() {
         } else {
             fb_io::npy::read_npy_into(&path, &shape, &mut read).unwrap();
         }
-        let (off, top) = (
-            common::max_abs_difference(&read, held),
-            common::max_abs(held),
-        );
+        let (off, top) = (common::max_abs_difference(&read, held), max_abs(held));
         println!("{file}: {off:.1e} of max {top:.6e}");
         assert!(off <= 1e-12 * top, "{file}: off by {off:e} of {top:e}");
     }
@@ -1879,7 +1870,7 @@ const ROUNDING: f64 = 1e-7;
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1964,7 +1955,7 @@ fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
         "largest element across irreps {across:.2e} at ({}, {}), max |H| {:.6e}",
         labels[across_at / k],
         labels[across_at % k],
-        common::max_abs(&total)
+        max_abs(&total)
     );
     assert!(across <= ACROSS_IRREPS, "across irreps {across:e}");
 
@@ -2030,7 +2021,7 @@ fn the_coupled_qd_state_zero_of_h2nb_matches_its_ladder() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn sc_qd_refuses_a_degenerate_inactive_pair_naming_it() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -2079,7 +2070,7 @@ fn sc_qd_refuses_a_degenerate_inactive_pair_naming_it() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_coupled_qd_state_one_of_h2nb_is_refused_on_root_ones_si() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -2134,7 +2125,7 @@ fn the_coupled_qd_state_one_of_h2nb_is_refused_on_root_ones_si() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_coupled_pc_qd_states_of_h2nb_refuse_the_expected_blocks() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -2317,7 +2308,7 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
             }
         }
         let (i, j) = (worst_at / k, worst_at % k);
-        let top = common::max_abs(&h);
+        let top = max_abs(&h);
         println!(
             "state {state} over {taken:?} in {seconds:.1} s: worst element ({}, {}) {:.10} \
              against {:.10}, {worst:.3} of its bar {:.2e} (allowed {H2NB_BARS}); asymmetry \
@@ -2360,7 +2351,7 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_coupled_pc_qd_states_of_h2nb_match_off_the_refused_coordinates() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -2381,7 +2372,7 @@ fn the_coupled_pc_qd_states_of_h2nb_match_off_the_refused_coordinates() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_coupled_pc_qd_state_zero_of_h2nb_matches_along_the_a1_vibrations() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -2465,13 +2456,13 @@ fn the_pc_qd_degenerate_pairs_match(name: &str, text: &str, pairs: &[[usize; 2]]
     }
     let mut part = 0.0_f64;
     for (name, p) in out.terms() {
-        println!("{name}: max |part| {:.6e}", common::max_abs(p));
+        println!("{name}: max |part| {:.6e}", max_abs(p));
         if name == "degenerate" {
             part = (p.iter().zip(&bar)).fold(0.0, |m, (v, b)| m.max(v.abs() / b));
         }
     }
     let (asymmetry, sum_rule) = (out.asymmetry(), out.sum_rule());
-    let top = common::max_abs(total);
+    let top = max_abs(total);
     println!(
         "{name} state {state}: worst element ({}, {}): {:.10} against {:.10}, {worst:.3} of its \
          bar {:.2e} (allowed 2); the pairs' part {part:.1} bars; asymmetry {asymmetry:.2e} \
@@ -2510,7 +2501,7 @@ fn the_pc_qd_degenerate_pairs_match(name: &str, text: &str, pairs: &[[usize; 2]]
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_qd_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -2539,7 +2530,7 @@ fn the_pc_qd_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_qd_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -2574,7 +2565,7 @@ fn the_pc_qd_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
 // (gfx1200, release), and each has at most two push cases or three slow
 // ones: a run directory's guard, about 0.6 s, costs what they save.
 fn the_pc_qd_hessian_takes_a_degenerate_cluster_whole() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -2587,9 +2578,9 @@ fn the_pc_qd_hessian_takes_a_degenerate_cluster_whole() {
         serde_json::from_value(record["degenerate_clusters"].clone()).unwrap();
     let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
     let (asymmetry, sum_rule) = (out.asymmetry(), out.sum_rule());
-    let top = common::max_abs(out.total());
-    let part = (out.terms().find(|(name, _)| *name == "degenerate"))
-        .map_or(0.0, |(_, p)| common::max_abs(p));
+    let top = max_abs(out.total());
+    let part =
+        (out.terms().find(|(name, _)| *name == "degenerate")).map_or(0.0, |(_, p)| max_abs(p));
     println!(
         "{} pairs, clusters {clusters:?}; the pairs' part {part:.3e}; asymmetry {asymmetry:.2e} \
          ({:.2e} of max |H| {top:.3e}), sum rule {sum_rule:.2e}",

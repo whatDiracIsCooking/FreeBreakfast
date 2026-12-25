@@ -38,6 +38,7 @@ use std::marker::PhantomData;
 
 use crate::common;
 
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_integrals_host::r_moment::components;
@@ -134,7 +135,6 @@ fn waters_mp2_moments_match_pyscfs_relaxed_df_mp2_and_round_trip() {
     let loaded_dir = config.output.clone().unwrap();
     let loaded = run(config, Backing::Real).unwrap();
     assert!(loaded.loaded("multipoles"), "the moments are the file's");
-    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
     let back = loaded.plan.output(Multipoles::<Mp2>(PhantomData));
     let back = back.moments();
     for order in 1..=3 {

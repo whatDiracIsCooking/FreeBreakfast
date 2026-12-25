@@ -118,7 +118,7 @@ fn the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s() {
 // FULL CHAIN: a round trip, its first run writing what the second reads.
 /// Slow: `the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s` is its fast representative.
 fn nevpt2_response_files_round_trip() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

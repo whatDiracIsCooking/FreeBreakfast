@@ -38,6 +38,7 @@
 
 use crate::common;
 
+use fb_core::primitives::max_abs;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
     Config, EriManager, EriStep, HessianResponseStep, Mp2HessianAmplitudesStep,
@@ -88,7 +89,7 @@ fn dense(frozen: usize, key: &str) -> Vec<f64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_response_part_matches_the_dense_script_and_sums_symmetric() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -101,10 +102,10 @@ fn waters_response_part_matches_the_dense_script_and_sums_symmetric() {
         assert_eq!(out.total().len(), part.len());
         assert!(out.total().iter().all(|h| h.is_finite()));
         for (name, term) in out.terms() {
-            println!("frozen {frozen}: {name} max {:.3e}", common::max_abs(term));
+            println!("frozen {frozen}: {name} max {:.3e}", max_abs(term));
         }
         let off = common::max_abs_difference(out.total(), &part);
-        let largest = common::max_abs(&part);
+        let largest = max_abs(&part);
         println!(
             "frozen {frozen}: the response part {off:.2e} off the dense script's, of \
              {largest:.3e} ({:.2e}; bar {PART_BAR:e} of it)",
@@ -125,7 +126,7 @@ fn waters_response_part_matches_the_dense_script_and_sums_symmetric() {
                 asymmetry = asymmetry.max((sum[x * x_all + y] - sum[y * x_all + x]).abs());
             }
         }
-        let bar = PART_BAR * (largest + common::max_abs(&dense(frozen, "amplitudes")));
+        let bar = PART_BAR * (largest + max_abs(&dense(frozen, "amplitudes")));
         println!(
             "frozen {frozen}: the two parts' sum asymmetric by {asymmetry:.2e} (bar {bar:.2e})"
         );
@@ -144,7 +145,7 @@ fn waters_response_part_matches_the_dense_script_and_sums_symmetric() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn one_atom_a_batch_and_two_gpus_give_the_plain_response_part() {
-    if common::fast_tests() {
+    if fb_core::testing::fast_tests() {
         return;
     }
     let _card = common::hold_the_card();
@@ -167,10 +168,7 @@ fn one_atom_a_batch_and_two_gpus_give_the_plain_response_part() {
             assert!(limit < whole, "{limit} holds P's factors whole, {whole}");
         }
         let got = plan.output(Mp2HessianResponseStep).total().to_vec();
-        let (off, largest) = (
-            common::max_abs_difference(&got, &want),
-            common::max_abs(&want),
-        );
+        let (off, largest) = (common::max_abs_difference(&got, &want), max_abs(&want));
         println!("{what}: {off:.2e} off the plain run, of {largest:.3e}");
         assert!(off <= PLACEMENT_BAR * largest, "{what}: {off:e}");
     }
