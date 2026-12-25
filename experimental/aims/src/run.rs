@@ -650,6 +650,8 @@ struct Memo<'a, E: Electronic> {
     /// and its iterations: a refusal is kept too, so that a rebuild repeats
     /// none.
     refused: HashMap<(Key, usize), (Vec<f64>, usize)>,
+    /// The last `S` a would-be child was projected on, with its inverse.
+    inverse: Option<basis::Inverse>,
     /// Each child's identity by [`Made`].
     children: HashMap<Made, Id>,
     /// The level each interval from the frontier on was last taken at, the
@@ -673,6 +675,7 @@ impl<'a, E: Electronic> Memo<'a, E> {
             kept: HashMap::new(),
             held: HashMap::new(),
             refused: HashMap::new(),
+            inverse: None,
             children: HashMap::new(),
             levels: HashMap::new(),
             next: tbfs,
@@ -965,11 +968,13 @@ fn on<C: Clone>(basis: &Basis<C>, state: usize) -> Vec<&Gaussian> {
 /// on `state` in the sign `sign`: under `span` its projection onto the whole
 /// basis ([`Basis::projection`]), `overlap(k, t)` the overlap of TBF `k`'s
 /// state with the child's, asked for only where the screen keeps the pair;
-/// else its largest nuclear overlap with a TBF on `state`.
+/// else its largest nuclear overlap with a TBF on `state`. `held` is
+/// [`Basis::projection`]'s.
 fn reach<C: Clone>(
     basis: &Basis<C>,
     (child, state, sign): (&Gaussian, usize, f64),
     span: bool,
+    held: &mut Option<basis::Inverse>,
     mut overlap: impl FnMut(usize, &Tbf<C>) -> Result<f64, electronic::Error>,
 ) -> Result<f64, electronic::Error> {
     if !span {
@@ -985,7 +990,7 @@ fn reach<C: Clone>(
         };
         s.push(t.signs()[t.state()] * o * sign * chi);
     }
-    Ok(basis.projection(&s))
+    Ok(basis.projection(&s, held))
 }
 
 /// Whether the settings refuse a child by its projection onto the span of
@@ -1025,7 +1030,8 @@ fn offspring<C: Clone, E: Electronic<Carried = C>>(
     let made = spawn::child_apart(memo, parent, j, direction, pairs, |memo, child| {
         if tested {
             let as_child = (child, j, parent.signs()[j]);
-            let x = reach(basis, as_child, by_span(settings), |k, t| {
+            let mut held = memo.inverse.take();
+            let x = reach(basis, as_child, by_span(settings), &mut held, |k, t| {
                 Ok(match k.cmp(&i) {
                     Ordering::Equal => f64::from(t.state() == j),
                     Ordering::Less => {
@@ -1038,6 +1044,7 @@ fn offspring<C: Clone, E: Electronic<Carried = C>>(
                     }
                 })
             })?;
+            memo.inverse = held;
             if x > settings.spawning.most_overlap() {
                 return Ok(Some(spawn::Refusal::Overlapped(x)));
             }
@@ -1070,7 +1077,7 @@ fn back_reach<C: Clone, E: Electronic<Carried = C>>(
         let (basis, .., ids) = snapshot;
         let j = child.state();
         let as_child = (child.gaussian(), j, child.signs()[j]);
-        let x = reach(basis, as_child, by_span(settings), |k, t| {
+        let x = reach(basis, as_child, by_span(settings), &mut None, |k, t| {
             let key = if n == 0 {
                 memo.stand(*point, level.unwrap_or(0));
                 memo.pair_of(ids[k], id, End::Now)
