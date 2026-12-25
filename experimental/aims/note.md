@@ -792,6 +792,46 @@ D_ij = S^χ_ij ½ [ Σ_K μ_{I_i K}(R_i) O_{K I_j} + Σ_K O_{I_i K} μ_{K I_j}(R
   couple, it is near its parent through the whole pulse; set equal at the
   start it has left by the top.
 
+## 10. What independent samples average to (#7096)
+
+`run::Draws`, `initial::wigner`. A sample is one TBF `|χ_RP⟩|φ(R)⟩`, `χ` of the
+packet's own width `α` and `φ(R)` the start's adiabatic state at its centre, with
+`(R, P)` drawn from the packet's Wigner distribution `W_0`. The runs share no
+phase, so over many of them a population is that of
+
+```
+ρ_0 = ∫ dR dP W_0(R, P) |χ_RP⟩⟨χ_RP| ⊗ |φ(R)⟩⟨φ(R)|
+```
+
+propagated, whatever propagates it. An exact propagation starts from `ρ_0` too.
+
+**Its variance is twice the packet's.** The Wigner function of `χ_RP` is `W_0`
+moved to `(R, P)`, so the nuclear part of `ρ_0` has `W_0 ∗ W_0`, and variances add
+under a convolution. In each coordinate, with `ħ = 1`,
+
+```
+Var r = 1/(4α) + 1/(4α) = 1/(2α),        Var p = α + α = 2α
+```
+
+**For a ground state of frequency ω** the energy is quadratic in both, so each mode
+holds `ω` where the packet holds `ω/2`. A Gaussian Wigner function with
+`Var = n̄ + ½` in the mode's own units is a thermal state's, here `n̄ = ½`: `ρ_0` is
+the oscillator at `kT = ω / ln 3` and not at rest, and holds `1/(1 + n̄) = 2/3` of
+the packet a mode, 0.198 over four. On pyrazine the energy over the packet's is
+`½ Σω = 0.226` eV.
+
+**No other draw mends it.** `|ψ_0⟩⟨ψ_0|` is pure and a mixture of different states is
+not, so of all averages over single Gaussians of the packet's width only the one
+whose every sample is the packet starts as it. Drawing the centres nearer lowers the
+extra variance, `1/(4α)` times the square of the scale, and gives up the spread of
+starts the average is made for. A swarm (§3) has the phases that make it pure.
+
+**The state.** `φ(R)` differs from sample to sample, where the packet of a vertical
+excitation has one. The mean share of the other diabat at the start is
+`∫ |ψ_0(r)|² sin²θ(r) dr`, `θ` the mixing angle of the adiabatic states against those
+at the packet's centre: `R` is distributed as the packet's density. The packet has
+none.
+
 ## Literature
 
 - D. V. Makhov, W. J. Glover, T. J. Martínez and D. V. Shalashilin, "Ab
