@@ -356,6 +356,7 @@ pub(super) fn report(
         rotation_shift: pc.map(|pc| pc.rotation_shift).or(pc_qd.map(|qd| qd.1)),
         max_theta: matches!(product, Product::Qd(_)).then_some(found.max_theta),
         zeta_shares,
+        coupling_asymmetry: None,
     }
 }
 

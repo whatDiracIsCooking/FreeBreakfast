@@ -8,26 +8,22 @@ use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mcscf::nevpt2::hessian_product::{
-    pc_hessian_product_pool, qd_pc_uniform_hessian_product_pool,
+    pc_hessian_product_pool, qd_pc_uniform_hessian_product_pool, qd_sc_hessian_product_pool,
 };
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 use serde_json::json;
 
-use super::body;
 use super::coordinates::coordinates;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 pub use super::files::Nevpt2HessianResponseOutput;
 use super::files::{PARTS, Report};
-use super::qd_pairs;
-use super::request;
 pub use super::request::Nevpt2HessianRequest;
-use super::rho_zeta;
+use super::skeleton::Nevpt2HessianSkeletonStep;
 use super::tenants::layout;
-use super::z_terms;
+use super::{body, hab, qd_pairs, request, rho_zeta, z_terms};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
@@ -161,6 +157,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         DfHessian<Casscf>,
         CasscfHessianResponseStep,
         Option<Nevpt2EigenvectorResponseStep>,
+        Option<Nevpt2HessianSkeletonStep>,
     );
     type Request = Nevpt2HessianRequest;
 
@@ -271,6 +268,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
             z_pairs: z_terms::pairs(shared, budget)?,
             rho_pairs: request::pairs(shared, budget, rho_zeta::PARTS),
             product_pairs: request::pairs(shared, budget, qd_pairs::BLOCKS),
+            couplings: request::pairs(shared, budget, 1),
         })
     }
 
@@ -295,7 +293,8 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let _lowerings = Lowerings::scope();
-        body::compute(out, view, held, scratch)
+        body::compute(out, view, held, scratch)?;
+        hab::couplings(out, view)
     }
 
     /// # Errors

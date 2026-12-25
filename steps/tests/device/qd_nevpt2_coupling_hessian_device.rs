@@ -6,14 +6,19 @@
 //! state 2, SC and PC (PC at `[hessian] pc_floor` = 1e-10, the harness's).
 //!
 //! **The bars, by analysis, one run:**
-//! - **Check (a)**: term (i) at W^P, the Hessian less its `term_ii`,
-//!   along the harness's direction pairs (a, a), (a, b) and (b, c)
-//!   (`nevpt2_cubic_qd_unequal_couplings_device`'s, seeds [`SEEDS`])
-//!   against the Q = P element of
-//!   `qd_unequal_couplings_second_<sc|pc>.npy`, D_uv of R_Pᵀ H_eff R_P at
-//!   R₀'s R: within twice that element's Richardson bar from its three
+//! - **Check (a)**: term (i) at W^P, the Hessian less its `term_ii`, and
+//!   at each Q ≠ P `nevpt2_hessian_response`'s h^AB_PQ under
+//!   `coupling_pairs`, along the harness's direction pairs (a, a), (a, b)
+//!   and (b, c) (`nevpt2_cubic_qd_unequal_couplings_device`'s, seeds
+//!   [`SEEDS`]) against element Q of
+//!   `qd_unequal_couplings_second_<sc|pc>.npy`, D_uv of R_Pᵀ H_eff R_Q at
+//!   R₀'s R (`qd_unequal_point.json`'s, Ψ_P Ψ_Q's sign matched to the
+//!   run's by ρ_s = R_sP R_sQ): within twice that element's Richardson bar from its three
 //!   rungs (R(h) = (4 D(h) − D(2h)) / 3, `couplings::richardson`'s form,
-//!   at the record's step and rounding) plus [`CHECK_A`].
+//!   at the record's step and rounding) plus [`CHECK_A`]. Under PC each
+//!   Q ≠ P element with its pair's E_ρ share (`cp` and `root_hessian`)
+//!   dropped misses by more than ten bars: the trace-0 W^PQ's path is
+//!   seen.
 //! - **The pairs' passes** at [`CouplingPairs`], `df_hessian`'s (its root
 //!   right-hand sides among them), `nevpt2_hessian_skeleton`'s and
 //!   `nevpt2_hessian_response`'s Z terms, E_ρ and ζ parts, and product
@@ -50,14 +55,15 @@ use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfStep, Config, CoreHamiltonianStep, CouplingPairs,
     DfHessian, EriStep, GuessStep, Hessian, HessianShellStep, MainBus, MetricStep,
     Nevpt2EigenvectorResponseStep, Nevpt2HessianRequest, Nevpt2HessianResponseStep,
-    Nevpt2HessianSkeletonStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep, Run, ScfStep,
-    run,
+    Nevpt2HessianSkeletonStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 
 /// The case.
 const CASE: &str = "h2co_skew_ccpvdz_sa3_weighted";
 /// The harness's set, beside `fb-mcscf`'s tests.
 const SET: &str = "../mcscf/gpu/tests/data/nevpt2_cubic_point/qd_unequal_couplings";
+/// The point the set is taken at, whose R at R₀ the set's M is over.
+const POINT: &str = "../mcscf/gpu/tests/data/nevpt2_cubic_point/qd_unequal_point";
 /// The straight set's seeds of the directions a, b and c.
 const SEEDS: [u64; 3] = [52_270, 52_271, 52_272];
 /// The direction pairs, `couplings::PAIRS`'.
@@ -69,7 +75,7 @@ const CHECK_A: f64 = 1e-7;
 /// The pairs' files: `df_hessian`'s, `nevpt2_hessian_skeleton`'s, then
 /// `nevpt2_hessian_response`'s Z terms', E_ρ and ζ parts' and product
 /// and rotation rows'.
-const PAIR_FILES: [&str; 12] = [
+const PAIR_FILES: [&str; 13] = [
     "casscf_pair_explicit_hessian.npy",
     "casscf_pair_hessian_metric_weight.npy",
     "casscf_pair_hessian_densities.npy",
@@ -82,6 +88,7 @@ const PAIR_FILES: [&str; 12] = [
     "nevpt2_hessian_pair_z_terms.npy",
     "nevpt2_hessian_pair_e_rho.npy",
     "nevpt2_hessian_pair_product.npy",
+    "nevpt2_hessian_couplings.npy",
 ];
 /// The state's own parts with the request against without it, of their
 /// largest element: the same passes at the same inputs.
@@ -116,8 +123,9 @@ fn contract(h: &[f64], a: &[f64], b: &[f64]) -> f64 {
         .sum()
 }
 
-/// The harness's R(h) and bar of each direction pair's Q = P element.
-fn harness(contraction: &str) -> [(f64, f64); 3] {
+/// The harness's R(h) and bar of each direction pair's element Q, and
+/// its R at R₀, column Q at `Q n`.
+fn harness(contraction: &str, q: usize) -> ([(f64, f64); 3], Vec<f64>) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let d = fb_io::npy::read_npy(&dir.join(format!("{SET}_second_{contraction}.npy")))
         .unwrap()
@@ -127,21 +135,31 @@ fn harness(contraction: &str) -> [(f64, f64); 3] {
     let r = &record["record"][contraction];
     assert_eq!(r["state"].as_u64(), Some(STATE as u64), "the harness's P");
     let h = r["h_second"].as_f64().unwrap();
-    let sigma = r["sigma_second"][STATE].as_f64().unwrap();
+    let sigma = r["sigma_second"][q].as_f64().unwrap();
     // [rung][pair][Q], read first axis fastest.
-    let at = |rung: usize, pair: usize| d[rung + 3 * (pair + PAIRS.len() * STATE)];
+    let at = |rung: usize, pair: usize| d[rung + 3 * (pair + PAIRS.len() * q)];
     // couplings::richardson at p = 2: the rounding (4 + 1/4)/3 σ / h².
     let rounding = (4.0 + 0.25) / 3.0 * sigma / (h * h);
-    [0, 1, 2].map(|pair| {
+    let point = std::fs::read_to_string(dir.join(format!("{POINT}.json"))).unwrap();
+    let point: serde_json::Value = serde_json::from_str(&point).unwrap();
+    let states = point["record"]["states"].as_array().unwrap();
+    let state = (states.iter())
+        .find(|s| s["contraction"] == contraction)
+        .unwrap();
+    let r: Vec<f64> = (state["eigenvectors"].as_array().unwrap().iter())
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    let ladders = [0, 1, 2].map(|pair| {
         let [d1, d2, d4] = [0, 1, 2].map(|rung| at(rung, pair));
         let (r1, r2): (f64, f64) = ((4.0 * d1 - d2) / 3.0, (4.0 * d2 - d4) / 3.0);
         (r1, (r1 - r2).abs() + rounding)
-    })
+    });
+    (ladders, r)
 }
 
-/// Term (i) of `ran`'s Hessian: its total less its `term_ii`.
-fn term_i(ran: &Run) -> Vec<f64> {
-    let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
+/// Term (i) of `plan`'s Hessian: its total less its `term_ii`.
+fn term_i(plan: &Plan<MainBus>) -> Vec<f64> {
+    let out = plan.output(Hessian::<Casscf>(PhantomData));
     let (_, ii) = out
         .terms()
         .find(|(name, _)| *name == "term_ii")
@@ -149,47 +167,100 @@ fn term_i(ran: &Run) -> Vec<f64> {
     out.total().iter().zip(ii).map(|(t, i)| t - i).collect()
 }
 
-/// Check (a) under `contraction` (the module's doc).
-fn check_a(contraction: &str) {
+/// `a · b`.
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+/// Check (a) under `contraction` (the module's doc): at Q = P term (i),
+/// at Q ≠ P h^AB_PQ, each in the harness's sign of Ψ_P and Ψ_Q; and with
+/// E_ρ's share of each pair dropped where `drop`, each Q ≠ P element past
+/// ten of its bars.
+fn check_a(contraction: &str, drop: bool) {
     let output = common::fresh_output(&format!("qd_nevpt2_coupling_hessian_{contraction}"));
-    let started = std::time::Instant::now();
-    let ran = run(loaded(contraction, &output, ""), Backing::Real).expect("the Hessian's run");
-    println!(
-        "{contraction}: ran in {:.1} s",
-        started.elapsed().as_secs_f64()
-    );
-    let h = term_i(&ran);
-    let n = 3 * ran.plan.bus().shared().dims.n_atom;
+    let plan = to_pairs(contraction, &output, true, true);
+    let h = term_i(&plan);
+    let n = 3 * plan.bus().shared().dims.n_atom;
+    let xx = n * n;
+    let response = plan.output(Nevpt2HessianResponseStep);
+    let couplings = response.couplings().expect("h^AB_PQ at the request");
+    let rho = response.rho_pairs().expect("E_ρ's pairs at the request");
+    let eigenvector = plan.output(Nevpt2EigenvectorResponseStep);
+    let (_, vectors) = eigenvector.spectrum();
+    let roots = vectors.len().isqrt();
     let dirs = SEEDS.map(|seed| common::fd::direction(seed, n));
-    for ((u, v), (want, bar)) in PAIRS.into_iter().zip(harness(contraction)) {
-        let got = contract(&h, &dirs[u], &dirs[v]);
-        let allowed = 2.0 * bar + CHECK_A;
-        let miss = (got - want).abs();
-        println!(
-            "{contraction} ({u}, {v}): term (i) {got:.10e} against {want:.10e}, off {miss:.2e} \
-             of {allowed:.2e}"
-        );
-        assert!(miss <= allowed, "{contraction} ({u}, {v}): off {miss:e}");
+    for q in 0..roots {
+        let (ladders, r0) = harness(contraction, q);
+        // ρ_s = R_sP R_sQ in the run's roots and the harness's: each
+        // root's CI sign and each column's cancel in h^AB_PQ's sign but
+        // for s_P s_Q, ρ's sign against the harness's.
+        let rho_of = |r: &[f64]| -> Vec<f64> {
+            (0..roots)
+                .map(|s| r[s + roots * STATE] * r[s + roots * q])
+                .collect()
+        };
+        let (p_, q_) = (STATE.min(q), STATE.max(q));
+        // Row order over p < q.
+        let pair = (0..p_).map(|p| roots - 1 - p).sum::<usize>() + q_ - p_ - 1;
+        let (block, e_rho) = if q == STATE {
+            (h.clone(), None)
+        } else {
+            let at = |p: &[f64], len: usize| p[pair * len..(pair + 1) * len].to_vec();
+            let e_rho = at(rho, rho.len() / 3);
+            let share: Vec<f64> = (0..xx).map(|i| e_rho[i] + e_rho[xx + i]).collect();
+            (at(couplings, xx), Some(share))
+        };
+        let gauge = dot(&rho_of(vectors), &rho_of(&r0)).signum();
+        for ((u, v), (want, bar)) in PAIRS.into_iter().zip(ladders) {
+            let both = |m: &[f64]| {
+                gauge * 0.5 * (contract(m, &dirs[u], &dirs[v]) + contract(m, &dirs[v], &dirs[u]))
+            };
+            let got = both(&block);
+            let allowed = 2.0 * bar + CHECK_A;
+            let miss = (got - want).abs();
+            println!(
+                "{contraction} Q = {q} ({u}, {v}): {got:.10e} against {want:.10e}, off \
+                 {miss:.2e} of {allowed:.2e}, |value| {:.1} bars",
+                want.abs() / bar
+            );
+            assert!(
+                miss <= allowed,
+                "{contraction} Q = {q} ({u}, {v}): off {miss:e}"
+            );
+            if let (true, Some(share)) = (drop, &e_rho) {
+                let dropped = (got - both(share) - want).abs();
+                println!(
+                    "{contraction} Q = {q} ({u}, {v}): without E_ρ's share off {dropped:.2e}, \
+                     {:.1} bars",
+                    dropped / bar
+                );
+                assert!(
+                    dropped > 10.0 * bar,
+                    "{contraction} Q = {q} ({u}, {v}): E_ρ unseen"
+                );
+            }
+        }
     }
 }
 
-/// Check (a) under SC, then PC.
+/// Check (a) under SC, then PC, E_ρ's drop under PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn term_i_of_qd_state_two_is_the_harness_second_difference_sc_and_pc() {
+fn term_i_and_each_couplings_h_ab_pq_are_the_harness_second_differences_sc_and_pc() {
     if fb_core::testing::fast_tests() {
         return;
     }
-    check_a("sc");
-    check_a("pc");
+    check_a("sc", false);
+    check_a("pc", true);
 }
 
 /// The plan to `df_hessian`, `nevpt2_hessian_skeleton` and
-/// `nevpt2_hessian_response` under SC, at [`CouplingPairs`] where `asked`,
-/// its files written into `output`.
-fn to_pairs(label: &str, output: &Path, asked: bool) -> Plan<MainBus> {
+/// `nevpt2_hessian_response` under `contraction`, then the Hessian where
+/// `hessian`, at [`CouplingPairs`] where `asked`, its files written into
+/// `output`.
+fn to_pairs(contraction: &str, output: &Path, asked: bool, hessian: bool) -> Plan<MainBus> {
     let config = loaded(
-        "sc",
+        contraction,
         output,
         "[df_hessian]\nwrite = true\n[nevpt2_hessian_skeleton]\nwrite = true\n\
          [nevpt2_hessian_response]\nwrite = true\n",
@@ -212,6 +283,9 @@ fn to_pairs(label: &str, output: &Path, asked: bool) -> Plan<MainBus> {
         .add(Nevpt2HessianSkeletonStep)
         .add(CasscfHessianResponseStep)
         .add(Nevpt2HessianResponseStep);
+    if hessian {
+        dag.add(Hessian::<Casscf>(PhantomData));
+    }
     if asked {
         let both = Nevpt2HessianRequest {
             kept_tangents: false,
@@ -227,18 +301,20 @@ fn to_pairs(label: &str, output: &Path, asked: bool) -> Plan<MainBus> {
     plan.budget(&executor).unwrap();
     let started = std::time::Instant::now();
     plan.execute(&executor).unwrap();
+    let label = format!("{contraction} asked {asked}");
     println!("{label}: ran in {:.1} s", started.elapsed().as_secs_f64());
     plan
 }
 
 /// Every pair's parts of `plan`, [`PAIR_FILES`]' order, a pair's each.
-fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 12]>> {
+fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 13]>> {
     let df = plan.output(DfHessian::<Casscf>(PhantomData));
     let skeleton = plan.output(Nevpt2HessianSkeletonStep);
     let (parts, skeletons) = (df.coupling_pairs()?, skeleton.pairs()?);
     let response = plan.output(Nevpt2HessianResponseStep);
     let (z_terms, rho) = (response.z_pairs()?.to_vec(), response.rho_pairs()?.to_vec());
     let product = response.product_pairs()?.to_vec();
+    let couplings = response.couplings()?.to_vec();
     let pairs = 3;
     Some(
         (0..pairs)
@@ -260,6 +336,7 @@ fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 12]>> {
                     of(&z_terms),
                     of(&rho),
                     of(&product),
+                    of(&couplings),
                 ]
             })
             .collect(),
@@ -306,7 +383,7 @@ fn each_pairs_passes_are_finite_and_its_own_and_absent_without_the_request() {
         return;
     }
     let ran = common::fresh_output("qd_nevpt2_coupling_hessian_pairs");
-    let asked = to_pairs("asked", &ran, true);
+    let asked = to_pairs("sc", &ran, true, false);
     let pairs = pair_parts(&asked).expect("every pair's parts at the request");
     for (at, parts) in pairs.iter().enumerate() {
         for (i, (name, part)) in PAIR_FILES.iter().zip(parts).enumerate() {
@@ -352,7 +429,7 @@ fn each_pairs_passes_are_finite_and_its_own_and_absent_without_the_request() {
     }
 
     let plain = common::fresh_output("qd_nevpt2_coupling_hessian_plain");
-    let bare = to_pairs("plain", &plain, false);
+    let bare = to_pairs("sc", &plain, false, false);
     assert!(
         pair_parts(&bare).is_none(),
         "nothing kept without the request"
