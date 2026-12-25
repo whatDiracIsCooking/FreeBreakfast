@@ -172,6 +172,30 @@ pub enum Start<'s> {
 }
 
 impl Start<'_> {
+    /// The indices of the `k` lowest entries of `diagonal`, all of them
+    /// when it is shorter, ascending in value, the earlier index first
+    /// among equals: a [`Start::Units`] or [`Start::Dense`] block's unit
+    /// vectors from the operator's diagonal.
+    ///
+    /// ```
+    /// use fb_recipes::davidson::Start;
+    /// let diagonal = [3.0, 1.0, 2.0, 1.0, 5.0, 0.5];
+    /// assert_eq!(Start::lowest(&diagonal, 3), [5, 1, 3]);
+    /// assert_eq!(Start::lowest(&diagonal, 9), [5, 1, 3, 2, 0, 4]);
+    /// ```
+    #[must_use]
+    pub fn lowest(diagonal: &[f64], k: usize) -> Vec<usize> {
+        let mut kept: Vec<usize> = Vec::new();
+        for (i, &value) in diagonal.iter().enumerate() {
+            let at = kept.partition_point(|&j| diagonal[j] <= value);
+            if at < k {
+                kept.insert(at, i);
+                kept.truncate(k);
+            }
+        }
+        kept
+    }
+
     /// The block's width before a vector start drops any: at most the
     /// solve's k.
     fn width(&self, n: usize) -> usize {
@@ -241,6 +265,23 @@ impl Start<'_> {
         }
         Ok(Some(k))
     }
+}
+
+/// The subspace of a solve of `roots` pairs over an operator of order
+/// `order` whose caller sets no bound of its own: eight vectors a root and
+/// at least 24, at most the order. At one root from three unit vectors,
+/// gly10's lowest orbital-Hessian eigenvalue converged in 71 iterations at
+/// 24 against 93 at 8, of the default 100.
+///
+/// ```
+/// use fb_recipes::davidson::default_subspace;
+/// assert_eq!(default_subspace(1, 95), 24);
+/// assert_eq!(default_subspace(5, 95), 40);
+/// assert_eq!(default_subspace(1, 10), 10);
+/// ```
+#[must_use]
+pub fn default_subspace(roots: usize, order: usize) -> usize {
+    roots.saturating_mul(8).max(24).min(order)
 }
 
 /// The corrections' preconditioner ([`Eigensolver::solve`]'s step 2). A
@@ -1306,6 +1347,19 @@ fn corrections(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tie takes the earlier index, also where it straddles the k-th
+    /// place, and the indices are ascending in value; k past the length
+    /// takes every index, and k of 0 none.
+    #[test]
+    fn the_lowest_entries_break_ties_by_index() {
+        let diagonal = [2.0, 1.0, 2.0, 1.0, 2.0, 0.5, 1.0];
+        assert_eq!(Start::lowest(&diagonal, 3), [5, 1, 3]);
+        assert_eq!(Start::lowest(&diagonal, 5), [5, 1, 3, 6, 0]);
+        assert_eq!(Start::lowest(&diagonal, 9), [5, 1, 3, 6, 0, 2, 4]);
+        assert!(Start::lowest(&diagonal, 0).is_empty());
+        assert!(Start::lowest(&[], 2).is_empty());
+    }
 
     /// The new block keeps the unconverged pairs' corrections, normalized
     /// and orthonormal in their Gram metric, and drops a converged pair's,

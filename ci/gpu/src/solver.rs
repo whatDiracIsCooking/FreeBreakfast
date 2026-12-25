@@ -378,7 +378,7 @@ impl Solving<'_> {
             lowest = lowest.min(d);
             largest = largest.max(d.abs());
         }
-        let units = lowest_elements(&h[..length], k - 1);
+        let units = Start::lowest(&h[..length], k - 1);
         let norm: f64 = h[..length]
             .iter()
             .enumerate()
@@ -576,23 +576,4 @@ fn spin(na: usize, nb: usize) -> (f64, f64) {
         0.25 * two_sz * (two_sz + 2.0) + nb as f64,
         0.25 * two_s * (two_s + 2.0),
     )
-}
-
-/// The indices of the `count` lowest of `values`, ascending in value and
-/// ties to the lower index: an insertion into a list of at most `count`.
-fn lowest_elements(values: &[f64], count: usize) -> Vec<usize> {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the start's indices, at most 2 nroots"
-    )]
-    let mut kept: Vec<usize> = Vec::with_capacity(count + 1);
-    for (i, &v) in values.iter().enumerate() {
-        if kept.len() == count && kept.last().is_none_or(|&l| values[l] <= v) {
-            continue;
-        }
-        let at = kept.partition_point(|&l| values[l] <= v);
-        kept.insert(at, i);
-        kept.truncate(count);
-    }
-    kept
 }

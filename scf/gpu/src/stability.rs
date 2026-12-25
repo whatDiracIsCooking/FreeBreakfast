@@ -36,7 +36,7 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
-use fb_recipes::davidson::{Davidson, Eigensolver, Start};
+use fb_recipes::davidson::{Davidson, Eigensolver, Start, default_subspace};
 
 use crate::{GPU0, OrbitalHessian};
 
@@ -66,14 +66,11 @@ pub fn mode((n, a, o): (usize, usize, usize), triplet: bool) -> (usize, usize) {
     }
 }
 
-/// The Davidson's subspace at `roots` pairs of an operator of order `vo`:
-/// eight vectors a root and at least 24, at most the operator's order (the
-/// stability check's and the follow's). At one root from three unit
-/// vectors, gly10's lowest converged in 71 iterations at 24 against 93 at
-/// 8, of the default 100.
+/// The check's subspace at `roots` pairs of an operator of order `vo`:
+/// the Davidson's default ([`default_subspace`]).
 #[must_use]
 pub fn subspace(vo: usize, roots: usize) -> usize {
-    (8 * roots).max(24).min(vo)
+    default_subspace(roots, vo)
 }
 
 /// The check's scratch on gpu0 ([`layout`]).
