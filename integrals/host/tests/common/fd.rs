@@ -11,6 +11,7 @@
     reason = "each test binary uses its own part of the references' helper"
 )]
 
+use fb_core::testing::{Seeded, max_abs_diff};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -72,17 +73,7 @@ pub struct Taken {
 /// A unit direction in `n` coordinates from `seed`: uniform entries in
 /// [-1, 1) (splitmix64), normalized, so every atom moves along a skew line.
 pub fn direction(seed: u64, n: usize) -> Vec<f64> {
-    let mut state = seed;
-    let v: Vec<f64> = (0..n)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-        })
-        .collect();
+    let v = Seeded::splitmix64(seed).uniform(n);
     let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
     v.into_iter().map(|x| x / norm).collect()
 }
@@ -95,14 +86,6 @@ pub fn along(m: &[f64], v: &[f64]) -> Vec<f64> {
     (0..n)
         .map(|y| (0..n).map(|x| m[x * n + y] * v[x]).sum())
         .collect()
-}
-
-/// The largest `|a_i - b_i|`.
-fn worst(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len(), "the lengths");
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
 }
 
 /// `test`'s committed reference for `key`, taken at `taken`.
@@ -154,7 +137,7 @@ pub fn read(test: &str, taken: &Taken, key: &str) -> Case {
 /// If it moved past `bar`, naming the command that writes the reference
 /// again.
 pub fn guard(test: &str, reference: &Case, got: &[f64], bar: f64) -> f64 {
-    let moved_by = worst(got, &reference.value);
+    let moved_by = max_abs_diff(got, &reference.value);
     assert!(
         moved_by <= bar,
         "the differenced quantity moved by {moved_by:e} (bar {bar:e}) since the reference was \

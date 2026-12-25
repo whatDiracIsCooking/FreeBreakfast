@@ -43,10 +43,12 @@ use crate::common::cut;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
+use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{DeviceSlice, Stream};
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
@@ -132,27 +134,6 @@ fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
     atom_of
 }
 
-/// A real ledger on device 0, for the buffers.
-fn ledger() -> Ledger {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
-}
-
-/// `data` uploaded into a device buffer.
-fn device<T: Plain>(budget: &Budget<'_>, stream: &Stream, data: &[T]) -> DeviceBuf<T> {
-    let mut host = budget.pinned::<T>(0, data.len());
-    host.copy_from_slice(data);
-    let mut d = budget.device::<T>(0, data.len());
-    drop(stream.upload(&mut d, host).unwrap().sync().unwrap());
-    d
-}
-
-/// `d` downloaded.
-fn host(budget: &Budget<'_>, stream: &Stream, d: &DeviceBuf<f64>) -> Vec<f64> {
-    let h = budget.pinned::<f64>(0, d.len());
-    stream.download(h, d).unwrap().sync().unwrap().to_vec()
-}
-
 /// One shell pair of a class: its record range, its shells' first
 /// spherical functions and their atoms.
 struct Pair {
@@ -212,7 +193,7 @@ impl Geometry {
                 h_shells[centre_at(n_shell, n_prim, axis) + s] = x;
             }
         }
-        let d_shells = device(budget, stream, &h_shells);
+        let d_shells = testing::upload(budget, 0, stream, &h_shells).unwrap();
 
         let mut ls: Vec<(i32, i32)> = Vec::new();
         let mut by_class: Vec<Vec<(u32, u32)>> = Vec::new();
@@ -327,7 +308,7 @@ impl Geometry {
             ao_atom,
             classes,
             n_aux_rec,
-            aux: device(budget, stream, &h_aux),
+            aux: testing::upload(budget, 0, stream, &h_aux).unwrap(),
             aux_shells,
         }
     }
@@ -335,7 +316,7 @@ impl Geometry {
     /// `Σ_mnP Γ_mnP d(mn|P)/dR`, `n_atom × 3`, through
     /// `three_center_gradient_class`, one launch per class.
     fn gradient(&self, budget: &Budget<'_>, stream: &Stream, gamma: &[f64]) -> Vec<f64> {
-        let d_gamma = device(budget, stream, gamma);
+        let d_gamma = testing::upload(budget, 0, stream, gamma).unwrap();
         let mut g = budget.device::<f64>(0, 3 * self.n_atom);
         stream.zero(&mut g).unwrap();
         // One cells buffer for every launch, grown by doubling, so the
@@ -410,7 +391,7 @@ impl Geometry {
                 );
             }
         }
-        host(budget, stream, &g)
+        testing::download(budget, 0, stream, &g).unwrap()
     }
 
     /// Aux atom `b`'s block on the row window `rows`, `3 × n_row × n_ao ×
@@ -433,7 +414,8 @@ impl Geometry {
             .expect("the atom has aux shells");
         let n_blk: usize = mine.iter().map(|s| (2 * s.l + 1) as usize).sum();
         let n_ao = self.n_ao;
-        let mut x = device(budget, stream, &vec![0.0; 3 * n_ao * n_ao * n_blk]);
+        let mut x =
+            testing::upload(budget, 0, stream, &vec![0.0; 3 * n_ao * n_ao * n_blk]).unwrap();
         // One cells buffer for every launch, grown by doubling, as in
         // `gradient`.
         let mut d_cells = budget.device::<i32>(0, 0);
@@ -497,7 +479,11 @@ impl Geometry {
                 );
             }
         }
-        (host(budget, stream, &x), aux0 as usize, n_blk)
+        (
+            testing::download(budget, 0, stream, &x).unwrap(),
+            aux0 as usize,
+            n_blk,
+        )
     }
 
     /// `Σ_mnP Γ_mnP d(mn|P)/dR`, `n_atom × 3`, assembled on the host from
@@ -551,7 +537,7 @@ fn gamma(len: usize) -> Vec<f64> {
 /// gradient, for the sets `names` on `m`.
 fn check(m: &Molecule, names: (&str, &str)) {
     check_library().expect("the library is the bindings'");
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let here = Geometry::new(&budget, &stream, m, names);
@@ -559,7 +545,7 @@ fn check(m: &Molecule, names: (&str, &str)) {
     let want = here.gradient(&budget, &stream, &gamma);
     let (got, product) = here.assembled(&budget, &stream, &gamma);
 
-    let largest = want.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let largest = max_abs(&want);
     let worst = got
         .iter()
         .zip(&want)
@@ -623,7 +609,7 @@ fn assembled_blocks_match_the_contracted_gradient_at_g_and_l_8() {
 #[ignore = "tier 4: needs a GPU"]
 fn a_row_window_is_the_whole_blocks_rows() {
     check_library().expect("the library is the bindings'");
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let here = Geometry::new(&budget, &stream, &water(), ("cc-pvdz", "cc-pvdz-jkfit"));
@@ -662,7 +648,7 @@ fn a_row_window_is_the_whole_blocks_rows() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn an_aux_shell_past_the_block_is_refused_before_anything_is_enqueued() {
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let here = Geometry::new(&budget, &stream, &water(), ("cc-pvdz", "cc-pvdz-jkfit"));
@@ -717,6 +703,6 @@ fn an_aux_shell_past_the_block_is_refused_before_anything_is_enqueued() {
         message.contains("fb_three_center_derivative_class: cell 0's aux block [1, 2)"),
         "{message}"
     );
-    let x = host(&budget, &stream, &x);
+    let x = testing::download(&budget, 0, &stream, &x).unwrap();
     assert!(x.iter().all(|&v| v == 0.0), "nothing was written: {x:?}");
 }

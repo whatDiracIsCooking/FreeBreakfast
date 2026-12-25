@@ -69,6 +69,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -77,6 +78,7 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
 /// The frozen columns, and the occupied ones: the active block is columns
@@ -631,15 +633,9 @@ fn bus_on(name: &str, devices: &[i32], mem_per_gpu: Option<u64>) -> Arc<Run> {
     let (basis, aux, dims) = bases(name);
     let (n, q) = (dims.n_ao, dims.n_aux);
     let (o, v) = blocks(&dims);
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let x = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = x;
-            metric[r + q * p] = x;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     // The DCT-IV basis: orthonormal columns, dense.
     let c: Vec<f64> = (0..n * n)
         .map(|i| {
@@ -659,9 +655,8 @@ fn bus_on(name: &str, devices: &[i32], mem_per_gpu: Option<u64>) -> Arc<Run> {
             transposed[q * (i + o * a)..][..q].copy_from_slice(&gamma[q * (a + v * i)..][..q]);
         }
     }
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
     Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared: Shared {
             basis,
@@ -752,7 +747,7 @@ fn check(what: &str, name: &str, found: &Found) {
             lambda.iter().all(|x| x.is_finite()),
             "{what}, {name}, {which}: every element is written"
         );
-        let largest = host.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+        let largest = max_abs(host);
         let (of_host, of_wide) = (off(lambda, host), off(lambda, &wide.lambda[k]));
         println!(
             "{what}, {name}, {which}: batches of {} rows, resident {:?} of {}, max |Λ| = \
@@ -883,7 +878,7 @@ fn parts_on(devices: &[i32], mem_per_gpu: u64) -> PartsFound {
     let (n, q) = (s.dims.n_ao, s.dims.n_aux);
     let (b, _) = plan.output(EriS).manager.b_whole().expect("B is read back");
     let host = host_lambda(&s.dims, &s.basis, &b, &s.slab[0], &s.c[n * OCCUPIED..]);
-    let largest = host.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    let largest = max_abs(&host);
     let bar = (q * n) as f64 * f64::EPSILON;
     for (k, lambda) in parts.lambda.iter().enumerate() {
         let off = lambda

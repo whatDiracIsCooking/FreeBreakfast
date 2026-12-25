@@ -60,6 +60,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -68,6 +69,7 @@ use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
 
 /// The bar, relative to the slab's largest element.
@@ -504,15 +506,9 @@ fn host_transform(
 fn plan_on(devices: &[i32], mem_per_gpu: Option<u64>, declares: bool) -> (Plan<Run>, Executor) {
     let (basis, aux, dims) = bases();
     let (n, q) = (dims.n_ao, dims.n_aux);
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     // The DCT-IV basis: orthonormal columns, dense.
     let c: Vec<f64> = (0..n * n)
         .map(|i| {
@@ -521,9 +517,8 @@ fn plan_on(devices: &[i32], mem_per_gpu: Option<u64>, declares: bool) -> (Plan<R
             (2.0 / n as f64).sqrt() * angle.cos()
         })
         .collect();
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared: Shared {
             basis: basis.clone(),
@@ -581,7 +576,7 @@ fn check(what: &str, found: &Found) {
         found.slab.iter().all(|v| v.is_finite()),
         "{what}: every element of the slab is written"
     );
-    let largest = found.host.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let largest = max_abs(&found.host);
     let off = (found.slab.iter().zip(&found.host)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
     println!(
         "{what}: batches of {} rows, resident {:?} of {}, max |B_Q,pq| = {largest:.3e}, max \
@@ -594,7 +589,7 @@ fn check(what: &str, found: &Found) {
     assert!(largest > 1e-2, "{what}: the slab is not empty");
     assert!(off <= BAR * largest, "{what}: {off:e} of {largest:e}");
     // The slab's parts against the all-host call's slab.
-    let top = found.slab.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let top = max_abs(&found.slab);
     assert_eq!(found.parts.len(), PARTS.len(), "{what}: a slab a part");
     for (rows, slab) in PARTS.iter().zip(&found.parts) {
         assert!(

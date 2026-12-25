@@ -11,14 +11,15 @@
 
 use crate::common;
 
-use common::{device, filled, ledger, read};
+use common::{device, filled, read};
 use fb_core_gpu::device::Stream;
+use fb_core_gpu::testing;
 use fb_integrals_sys::transpose_squares;
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn every_block_lands_where_the_hosts_transpose_puts_it() {
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     // One square of single doubles; three of 37 × 37 blocks of 5, whose

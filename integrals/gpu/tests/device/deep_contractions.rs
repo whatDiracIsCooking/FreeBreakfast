@@ -47,12 +47,15 @@
     reason = "a probe's own ledger, host arrays and printout, outside any step's body"
 )]
 
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, relative_diff};
 use std::time::Instant;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
-use fb_core_gpu::device::{DeviceSlice, Stream};
+use fb_core_gpu::budget::{Budget, DeviceBuf};
+use fb_core_gpu::device::Stream;
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_GRADIENT_CELL_TARGET,
@@ -65,27 +68,6 @@ use fb_integrals_sys::{
 const AUX_FIELDS: usize = FB_THREE_CENTER_AUX_FIELDS as usize;
 /// The most cells a probe launch is made with.
 const MAX_CELLS: i64 = 16_000_000;
-
-/// A real ledger on device 0, for the buffers.
-fn ledger() -> Ledger {
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
-}
-
-/// `data` uploaded into a device buffer.
-fn device<T: Plain>(budget: &Budget<'_>, stream: &Stream, data: &[T]) -> DeviceBuf<T> {
-    let mut host = budget.pinned::<T>(0, data.len());
-    host.copy_from_slice(data);
-    let mut d = budget.device::<T>(0, data.len());
-    drop(stream.upload(&mut d, host).unwrap().sync().unwrap());
-    d
-}
-
-/// `d` read back.
-fn host(budget: &Budget<'_>, stream: &Stream, d: &DeviceBuf<f64>) -> Vec<f64> {
-    let h = budget.pinned::<f64>(0, d.len());
-    stream.download(h, d).unwrap().sync().unwrap().to_vec()
-}
 
 /// Each shell's atom.
 fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
@@ -163,7 +145,7 @@ impl Geometry {
                 h_shells[centre_at(n_shell, n_prim, axis) + s] = x;
             }
         }
-        let d_shells = device(budget, stream, &h_shells);
+        let d_shells = testing::upload(budget, 0, stream, &h_shells).unwrap();
 
         let mut ls: Vec<(i32, i32)> = Vec::new();
         let mut by_class: Vec<Vec<(u32, u32)>> = Vec::new();
@@ -271,7 +253,7 @@ impl Geometry {
             n_atom: basis.natoms() as usize,
             classes,
             n_aux_rec,
-            aux: device(budget, stream, &h_aux),
+            aux: testing::upload(budget, 0, stream, &h_aux).unwrap(),
             aux_shells,
         }
     }
@@ -501,7 +483,7 @@ impl Geometry {
         // The cells' buffers from a ledger of their own: a ledger counts
         // the bytes it ever gave, so one per launch keeps the run's many
         // launches under the cap.
-        let cell_ledger = ledger();
+        let cell_ledger = testing::ledger(&[0]).unwrap();
         let budget = cell_ledger.budget("cells");
         let mut h = budget.pinned::<i32>(0, fields * n_cell);
         for (k, row) in rows.iter().enumerate() {
@@ -607,21 +589,6 @@ impl Geometry {
     }
 }
 
-/// `len` numbers uniform in [-1, 1) (splitmix64).
-fn uniform(len: usize) -> Vec<f64> {
-    let mut state = 0x2527u64;
-    (0..len)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            2.0 * ((z >> 11) as f64 / (1u64 << 53) as f64) - 1.0
-        })
-        .collect()
-}
-
 /// The system `FB_PROBE_SYSTEM` names: its molecule and its sets.
 fn system() -> (String, Molecule, (&'static str, &'static str)) {
     let name = std::env::var("FB_PROBE_SYSTEM").unwrap_or_else(|_| "znh2".into());
@@ -638,15 +605,6 @@ fn system() -> (String, Molecule, (&'static str, &'static str)) {
     let text = std::fs::read_to_string(format!("{root}/{path}")).expect("the xyz file");
     let m = fb_io::xyz::parse_xyz(&text, 0, 1).expect("an XYZ");
     (name, m, names)
-}
-
-/// The largest relative difference of `b` from `a`.
-fn rel(a: &[f64], b: &[f64]) -> f64 {
-    let big = a.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-    a.iter()
-        .zip(b)
-        .fold(0.0f64, |m, (x, y)| m.max((x - y).abs()))
-        / big
 }
 
 /// One launch's line: the family, the split, the class, the aux atom
@@ -674,7 +632,7 @@ fn deep_contractions_probe() {
         return;
     }
     check_library().expect("the library is the bindings'");
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("probe");
     let stream = Stream::new(0);
     let (name, m, names) = system();
@@ -726,7 +684,13 @@ fn deep_contractions_probe() {
     let wants = |f: Family| families.contains(&f);
     let mut out = Out {
         gamma: if wants(Family::Ssgeri3) || wants(Family::Ssd2eri3) {
-            device(&budget, &stream, &uniform(n_ao * n_ao * n_aux))
+            testing::upload(
+                &budget,
+                0,
+                &stream,
+                &Seeded::splitmix64(0x2527).uniform(n_ao * n_ao * n_aux),
+            )
+            .unwrap()
         } else {
             budget.device::<f64>(0, 1)
         },
@@ -751,10 +715,10 @@ fn deep_contractions_probe() {
     for family in families {
         let t = Instant::now();
         let whole = here.pass(&stream, family, Split::Whole, &mut out);
-        let whole_acc = host(&budget, &stream, &out.acc);
+        let whole_acc = testing::download(&budget, 0, &stream, &out.acc).unwrap();
         let wall = t.elapsed().as_secs_f64();
         let budgeted = here.pass(&stream, family, Split::Budget(family.target()), &mut out);
-        let budget_acc = host(&budget, &stream, &out.acc);
+        let budget_acc = testing::download(&budget, 0, &stream, &out.acc).unwrap();
         let sum = |v: &[Launch]| v.iter().map(|l| l.secs).sum::<f64>();
         let exact = matches!(family, Family::Ssgeri3 | Family::Ssd2eri3);
         eprintln!(
@@ -764,7 +728,7 @@ fn deep_contractions_probe() {
             sum(&whole),
             sum(&budgeted),
             if exact {
-                format!(" agreement {:.1e}", rel(&whole_acc, &budget_acc))
+                format!(" agreement {:.1e}", relative_diff(&budget_acc, &whole_acc))
             } else {
                 " (time only)".into()
             }
@@ -774,15 +738,15 @@ fn deep_contractions_probe() {
         // is read.
         if exact && std::env::var("FB_PROBE_FLOOR").is_ok() {
             let _ = here.pass(&stream, family, Split::Whole, &mut out);
-            let again = host(&budget, &stream, &out.acc);
+            let again = testing::download(&budget, 0, &stream, &out.acc).unwrap();
             let _ = here.pass(&stream, family, Split::Aux, &mut out);
-            let aux = host(&budget, &stream, &out.acc);
+            let aux = testing::download(&budget, 0, &stream, &out.acc).unwrap();
             eprintln!(
                 "floor {} whole again {:.1e} aux split {:.1e} largest {:.3e}",
                 family.name(),
-                rel(&whole_acc, &again),
-                rel(&whole_acc, &aux),
-                whole_acc.iter().fold(0.0f64, |m, x| m.max(x.abs()))
+                relative_diff(&again, &whole_acc),
+                relative_diff(&aux, &whole_acc),
+                max_abs(&whole_acc)
             );
         }
         // With FB_PROBE_ALL set, every launch whole and under the budget.

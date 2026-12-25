@@ -83,15 +83,15 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
@@ -597,15 +597,9 @@ fn run_on(
         .unwrap();
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let (n_occ, c, r) = match given {
         Given::Occupied => (case.n_occ, case.c.clone(), None),
         Given::OccupiedTwice => (case.n_occ, case.c.clone(), Some(case.c.clone())),
@@ -615,9 +609,8 @@ fn run_on(
         }
         Given::Pair(l, r, k) => (k, l.to_vec(), r.map(<[f64]>::to_vec)),
     };
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared: Shared {
             basis,
@@ -661,7 +654,7 @@ fn worst(a: &[f64], b: &[f64]) -> (f64, f64) {
         .iter()
         .zip(b)
         .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-    (off, b.iter().fold(0.0_f64, |m, v| m.max(v.abs())))
+    (off, max_abs(b))
 }
 
 /// Every check of the module's list on `name`.

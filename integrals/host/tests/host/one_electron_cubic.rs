@@ -65,7 +65,7 @@
 //! contraction at a random M).
 
 use crate::common;
-use crate::one_electron_hessian::fast_tests;
+use fb_core::testing::fast_tests;
 
 use std::collections::BTreeMap;
 
@@ -74,6 +74,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::{
     Molecule, nuclear_charge, nuclear_repulsion_cubic, nuclear_repulsion_hessian,
 };
+use fb_core::primitives::max_abs;
 use fb_integrals_host::s_overlap_cubic::overlap_cubic;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_cubic::kinetic_cubic;
@@ -198,11 +199,6 @@ fn v_terms_scale(basis: &BasisSet, charges: &[PointCharge], w: &[f64]) -> f64 {
         }
     }
     max_abs(&sum)
-}
-
-/// The largest magnitude of `v`.
-fn max_abs(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
 /// The random symmetric M of the skew water.
@@ -360,6 +356,7 @@ fn writes_the_difference_references() {
     let mut cases = BTreeMap::new();
     for integral in [Integral::S, Integral::T, Integral::V, Integral::Vnn] {
         let h = |by: f64, v: &[f64]| integral.hessian(&displaced(&m, by, v), &w);
+        // FIRST_5 summed as the committed reference was, not as fb_core::stencil sums.
         let difference = DIRECTIONS
             .iter()
             .map(|&seed| {

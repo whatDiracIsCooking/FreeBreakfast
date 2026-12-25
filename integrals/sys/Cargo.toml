@@ -25,3 +25,5 @@ fb-core = { workspace = true, features = ["test-support"] }
 # The placed basis the conventional ERI's test forms its records from.
 fb-basis.workspace = true
 fb-io.workspace = true
+# The real ledger the device cases hold their buffers in (fb_core_gpu::testing).
+fb-core-gpu = { workspace = true, features = ["test-support"] }

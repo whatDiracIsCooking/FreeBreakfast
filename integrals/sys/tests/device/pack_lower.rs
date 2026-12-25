@@ -14,8 +14,10 @@ use crate::common;
 
 use std::ptr::{NonNull, null, null_mut};
 
-use common::{SENTINEL, device, filled, ledger, read, refusal};
+use common::{SENTINEL, device, filled, read, refusal};
+use fb_core::primitives::triangle_len;
 use fb_core_gpu::device::Stream;
+use fb_core_gpu::testing;
 use fb_integrals_sys::{FB_LAUNCH_INVALID_ARGUMENT, FB_LAUNCH_SUCCESS, fb_pack_lower, pack_lower};
 
 /// A square of order `n` with every element distinct and no symmetry,
@@ -28,7 +30,7 @@ fn unsymmetric(n: usize) -> Vec<f64> {
 /// The triangle the square packs to, on the host: `(p, q)`, `q < p`, its
 /// `(p, q) + (q, p)`, and `(p, p)` its `(p, p)`.
 fn packed_sum(n: usize, full: &[f64]) -> Vec<f64> {
-    let mut packed = Vec::with_capacity(n * (n + 1) / 2);
+    let mut packed = Vec::with_capacity(triangle_len(n));
     for p in 0..n {
         for q in 0..=p {
             packed.push(if p == q {
@@ -44,7 +46,7 @@ fn packed_sum(n: usize, full: &[f64]) -> Vec<f64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_pack_is_the_hosts_bit_for_bit() {
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     // 0 and 1 the edges; 37, whose 703 packed elements end inside a block;
@@ -53,7 +55,7 @@ fn the_pack_is_the_hosts_bit_for_bit() {
     // 64-bit k.
     for n in [0, 1, 37, 2900] {
         let host = unsymmetric(n);
-        let mut packed = filled::<f64>(&budget, &stream, n * (n + 1) / 2);
+        let mut packed = filled::<f64>(&budget, &stream, triangle_len(n));
         if n == 0 {
             let full = filled::<f64>(&budget, &stream, 0);
             pack_lower(&stream, n, &full, &mut packed).unwrap();
@@ -93,14 +95,14 @@ fn the_pack_launcher_refuses_a_negative_order_or_a_null_array() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_short_slice_is_refused_by_the_pack_before_anything_is_enqueued() {
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let n = 5;
     let full = device(&budget, &stream, &unsymmetric(n));
     let short_full = device(&budget, &stream, &unsymmetric(n)[1..]);
-    let mut packed = filled::<f64>(&budget, &stream, n * (n + 1) / 2);
-    let mut short_packed = filled::<f64>(&budget, &stream, n * (n + 1) / 2 - 1);
+    let mut packed = filled::<f64>(&budget, &stream, triangle_len(n));
+    let mut short_packed = filled::<f64>(&budget, &stream, triangle_len(n) - 1);
     stream.sync().unwrap();
     let messages = [
         refusal(|| drop(pack_lower(&stream, n, &short_full, &mut packed))),

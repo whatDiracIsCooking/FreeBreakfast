@@ -18,8 +18,8 @@
 
 use fb_basis::BasisSet;
 use fb_core::testing::Seeded;
-use fb_core_gpu::budget::{Backing, Caps, Ledger};
-use fb_core_gpu::device::{DeviceSlice, Stream};
+use fb_core_gpu::device::Stream;
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::for_each_pair;
 use fb_integrals_sys::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM,
@@ -109,21 +109,10 @@ fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
 /// it is the sum of.
 pub fn centres(basis: &BasisSet, aux: &BasisSet, gamma: &[f64]) -> [Centres; 2] {
     check_library().expect("the library is the bindings'");
-    let ledger = Ledger::new(
-        Caps::read(&[0], &[None], None, Backing::Real).unwrap(),
-        Backing::Real,
-        vec![0],
-        false,
-    );
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("centres");
     let stream = Stream::new(0);
-    let up = |data: &[f64]| {
-        let mut h = budget.pinned::<f64>(0, data.len());
-        h.copy_from_slice(data);
-        let mut d = budget.device::<f64>(0, data.len());
-        drop(stream.upload(&mut d, h).unwrap().sync().unwrap());
-        d
-    };
+    let up = |data: &[f64]| testing::upload(&budget, 0, &stream, data).unwrap();
 
     // The orbital shells' records, a class at a time, and each class's
     // pairs: record range, spherical offsets, atoms.
@@ -327,8 +316,7 @@ pub fn centres(basis: &BasisSet, aux: &BasisSet, gamma: &[f64]) -> [Centres; 2] 
     let n = 3 * n_atom;
     let [h, t] = out;
     [(h, 2), (t, 3)].map(|(o, order)| {
-        let host = budget.pinned::<f64>(0, o.len());
-        let split = stream.download(host, &o).unwrap().sync().unwrap().to_vec();
+        let split = testing::download(&budget, 0, &stream, &o).unwrap();
         let terms = |i: usize| {
             (0..3usize.pow(order)).map(move |r| {
                 (0..order).fold(0, |acc, d| {

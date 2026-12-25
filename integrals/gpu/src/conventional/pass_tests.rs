@@ -35,9 +35,11 @@
 use std::ops::Range;
 use std::path::Path;
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+use fb_core::primitives::max_abs;
+use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::launch::unpack_lower;
+use fb_core_gpu::testing;
 use fb_integrals_sys::pack_lower;
 
 use super::pass::{pass, pass_layout};
@@ -107,8 +109,7 @@ fn the_pass_is_pyscfs_j(n_gpus: usize) {
 
     let gpus: Vec<_> = (0..n_gpus).map(|g| GpuResources::new(g, 0)).collect();
     let mut held: Vec<_> = gpus.iter().map(|g| g.lock().unwrap()).collect();
-    let caps = Caps::read(&vec![0; n_gpus], &vec![None; n_gpus], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0; n_gpus], false);
+    let ledger = testing::ledger(&vec![0; n_gpus]).unwrap();
     let budget = ledger.budget("test");
 
     for k in [1, 3] {
@@ -172,7 +173,7 @@ fn the_pass_is_pyscfs_j(n_gpus: usize) {
             let got = gpu0.stream().download(back, &f).unwrap().sync().unwrap();
             for i in 0..k {
                 let (got, want) = (&got[i * n * n..][..n * n], &js[i * n * n..][..n * n]);
-                let largest = want.iter().fold(0f64, |m, v| m.max(v.abs()));
+                let largest = max_abs(want);
                 let error = (got.iter().zip(want)).fold(0f64, |m, (g, w)| m.max((g - w).abs()));
                 assert!(
                     error <= BAR * largest,

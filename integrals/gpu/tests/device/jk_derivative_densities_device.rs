@@ -32,13 +32,14 @@ use std::time::Instant;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-};
+use fb_core::primitives::{max_abs, unpack_lower};
+use fb_core::testing::Seeded;
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
@@ -332,14 +333,6 @@ impl Step<Run> for Probe {
     }
 }
 
-/// A seeded value in `[-½, ½)`.
-fn seeded(state: &mut u64) -> f64 {
-    *state = state
-        .wrapping_mul(6_364_136_223_846_793_005)
-        .wrapping_add(1_442_695_040_888_963_407);
-    (*state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
-}
-
 /// HF in cc-pVTZ / cc-pVTZ-JKFIT, and the seeded factors.
 fn shared() -> Shared {
     let molecule = fb_io::xyz::parse_xyz("2\n\nF 0 0 0\nH 0.1 0.2 0.92\n", 0, 1).unwrap();
@@ -355,23 +348,17 @@ fn shared() -> Shared {
     }
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
-    let mut state = 6151;
-    let lefts: Vec<f64> = (0..n * K * M).map(|_| seeded(&mut state)).collect();
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
+    let mut stream = Seeded::lcg64(6151);
+    let lefts: Vec<f64> = (0..n * K * M).map(|_| 0.5 * stream.next_f64()).collect();
     let mut rights = vec![0.0; n * K * M];
     for i in 0..M {
         let mut p = [0.0; K * K];
         for a in 0..K {
             for b in 0..=a {
-                let v = seeded(&mut state);
+                let v = 0.5 * stream.next_f64();
                 p[a + K * b] = v;
                 p[b + K * a] = v;
             }
@@ -397,7 +384,7 @@ fn shared() -> Shared {
 fn worst(a: &[f64], b: &[f64]) -> (f64, f64) {
     assert!(a.iter().all(|v| v.is_finite()), "not finite");
     let off = (a.iter().zip(b)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-    (off, b.iter().fold(0.0_f64, |m, v| m.max(v.abs())))
+    (off, max_abs(b))
 }
 
 #[test]
@@ -405,9 +392,8 @@ fn worst(a: &[f64], b: &[f64]) -> (f64, f64) {
 fn derivative_jk_over_several_densities_matches_a_call_a_density() {
     let s = shared();
     let (n, n_atom) = (s.dims.n_ao, s.basis.natoms() as usize);
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, vec![0], false),
+        ledger: testing::ledger(&[0]).unwrap(),
         locks: Locks::new(&[0]),
         shared: s,
         eri: Slot::new(),

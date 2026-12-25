@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::common::{self, BAR, data, molecule, moved, same_bits_on_one_and_eight_threads};
 use fb_basis::{BasisSet, Shell, spherical_transform_matrix};
-use fb_core::primitives::{lower_index, max_abs};
+use fb_core::primitives::{lower_index, max_abs, permuted};
 use fb_core::types::Double3;
 use fb_integrals_host::s_overlap::{overlap, overlap_mixed, overlap_mixed_into};
 
@@ -40,13 +40,6 @@ fn expect_matches(label: &str, got: &[f64], want: &[f64]) {
         "{label}: max |got - ref| = {worst:e} > {:e}",
         BAR * scale
     );
-}
-
-/// The row-major `n × m` transpose of the row-major `m × n` `s`.
-fn transpose(s: &[f64], m: usize, n: usize) -> Vec<f64> {
-    (0..n)
-        .flat_map(|j| (0..m).map(move |i| s[i * n + j]))
-        .collect()
 }
 
 /// The Cartesian `cart`, row-major over `bra`'s and `ket`'s Cartesian
@@ -138,7 +131,7 @@ fn check_both_ways(stem: &str) {
     let (rows, cols, want) = fixture(stem);
     let (nr, nc) = (rows.nao_sphe() as usize, cols.nao_sphe() as usize);
     expect_matches(&format!("{stem}, rows × cols"), &mixed(&rows, &cols), &want);
-    let back = transpose(&mixed(&cols, &rows), nc, nr);
+    let back = permuted(&mixed(&cols, &rows), &[nc, nr], &[1, 0]);
     expect_matches(&format!("{stem}, cols × rows"), &back, &want);
 }
 

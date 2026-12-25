@@ -47,6 +47,7 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{
     Backing, Budget, Cap, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -55,6 +56,7 @@ use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 
 use super::{ConventionalManager, Slab, pidx};
 use crate::df_eri::{Density, EriDims, GPU0, JkSum};
@@ -415,7 +417,7 @@ fn products_are_pyscfs(what: &str, with_x: bool, found: &[Call]) {
             .collect()
     };
     let close = |call: &str, got: &[f64], want: &[f64]| {
-        let largest = want.iter().fold(0f64, |m, v| m.max(v.abs()));
+        let largest = max_abs(want);
         let error = (got.iter().zip(want)).fold(0f64, |m, (g, w)| m.max((g - w).abs()));
         println!("{what}, {call}: off by {error:e} of largest {largest:e}");
         assert!(largest > 0.1, "{what}, {call}: the reference is not empty");
@@ -574,12 +576,7 @@ fn run_on(p: Plan<'_>) -> Found {
     let table = plan.bus().ledger().table();
     plan.execute(&executor).unwrap();
     let ledger = plan.bus().ledger();
-    let reader = Ledger::new(
-        Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap(),
-        Backing::Real,
-        devices.to_vec(),
-        false,
-    );
+    let reader = testing::ledger(devices).unwrap();
     let manager = plan.output(Eri);
     let touched = (manager.slabs.iter())
         .map(|h| {
@@ -703,7 +700,7 @@ fn reference(slab: Slab) -> Vec<f64> {
 /// `got` against `want`, within [`BAR`] of its largest element.
 fn check(what: &str, got: &[f64], want: &[f64]) {
     assert_eq!(got.len(), want.len(), "{what}: the packed rows' length");
-    let max = want.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let max = max_abs(want);
     let (mut worst, mut at) = (0.0f64, 0);
     for (k, (g, w)) in got.iter().zip(want).enumerate() {
         let err = (g - w).abs();
@@ -1374,7 +1371,7 @@ fn the_screened_slabs_are_within_the_reported_bound_of_the_unscreened() {
                 let scales: f64 = slab.passes().iter().map(|p| p.scale.abs()).sum();
                 let tasks: usize = dropped.iter().map(|d| d.0).sum();
                 let bound: f64 = dropped.iter().map(|d| d.1).sum();
-                let max = want.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+                let max = max_abs(want);
                 let rounding = 8.0 * f64::EPSILON * max;
                 let (mut worst, mut sum, mut changed) = (0.0f64, 0.0, 0usize);
                 for (g, w) in got.iter().zip(want) {

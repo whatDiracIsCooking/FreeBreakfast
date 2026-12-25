@@ -18,9 +18,10 @@
 
 use crate::common;
 
-use common::{SENTINEL, device, filled, ledger, pinned, read, refusal};
+use common::{SENTINEL, device, filled, pinned, read, refusal};
 use fb_core_gpu::budget::DeviceBuf;
 use fb_core_gpu::device::{DeviceSlice, PartMut, Stream, part_mut};
+use fb_core_gpu::testing;
 use fb_integrals_sys::{
     RECORD_F64_FIELDS, RECORD_I32_FIELDS, gather_tables, mmd_records, packed_gather,
 };
@@ -53,7 +54,7 @@ fn nothing_enqueued(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_records_refuse_a_short_slice_or_a_stray_index_before_anything_is_enqueued() {
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let (n_shell, n_prim, n_pairs, n_rec) = (2, 3, 1, 2);
@@ -195,7 +196,7 @@ fn the_records_refuse_a_short_slice_or_a_stray_index_before_anything_is_enqueued
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_gather_refuses_a_short_slice_or_a_stray_index_before_anything_is_enqueued() {
-    let ledger = ledger();
+    let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let (n_ao, n_columns, b) = (3, 2, 1);

@@ -63,14 +63,14 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
@@ -533,18 +533,11 @@ fn calls_on(
     let (basis, aux) = bases(case);
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared: Shared {
             basis,
@@ -596,24 +589,17 @@ fn unit(case: &Case) -> f64 {
     (dims.n_aux * dims.n_ao) as f64 * f64::EPSILON * case.kappa
 }
 
-/// The largest `|v|` of `values`.
-fn largest(values: &[f64]) -> f64 {
-    values.iter().fold(0.0_f64, |m, v| m.max(v.abs()))
-}
-
 /// The bar, `n_aux n_ao ε κ(L)` of the reference's largest element, and
 /// that element (module docs).
 fn bar(case: &Case) -> (f64, f64) {
-    let largest = largest(&case.bx);
+    let largest = max_abs(&case.bx);
     (unit(case) * largest, largest)
 }
 
 /// The largest difference of `a` from `b`.
 fn worst(a: &[f64], b: &[f64]) -> f64 {
     assert!(a.iter().all(|v| v.is_finite()), "not finite");
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
+    fb_core::testing::max_abs_diff(a, b)
 }
 
 /// Against PySCF, the sum over the atoms per axis, and one atom a run at
@@ -746,7 +732,7 @@ const DIFFERENCE_BAR: f64 = 1e-8;
 /// carries the difference through `L⁻¹`, amplifying it by at most κ(L).
 /// It is 9.6e-10 of the largest element, the module's bar.
 fn plan_bar(case: &Case, compared: &[f64]) -> f64 {
-    unit(case) * largest(compared)
+    unit(case) * max_abs(compared)
 }
 
 /// `blocks`' coordinates `coords`, `blk` elements a block.
@@ -768,7 +754,7 @@ fn the_whole_responses_blocks_are_the_central_difference() {
     assert_eq!(runs, vec![0..n_atom], "every atom in one run");
     let blk = all.len() / (3 * n_atom);
     let got = picked(&all, blk, &case.coords);
-    let largest = case.bx.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let largest = max_abs(&case.bx);
     let off = worst(&got, &case.bx);
     println!(
         "coordinates {:?}: max |r^x| = {largest:.3e}, max |against the difference| = {off:.2e}, \
@@ -804,9 +790,9 @@ fn the_narrowest_batch_and_two_gpus_give_the_plain_responses_blocks() {
         "one atom a run at {narrowest} bytes: {narrow:.2e}; two GPUs: {gpus:.2e}; bar {bar:.2e}, \
          {:.2e} of the largest {:.3e}",
         unit(&case),
-        largest(&plain)
+        max_abs(&plain)
     );
-    assert!(largest(&plain) > 0.1, "the blocks are not empty");
+    assert!(max_abs(&plain) > 0.1, "the blocks are not empty");
     assert!(
         narrow <= bar && gpus <= bar,
         "{narrow:e}, {gpus:e} over {bar:e}"
@@ -875,9 +861,9 @@ fn the_transform_on_the_jk_walk_a_run_of_functions_at_a_time_is_the_transform_al
     println!(
         "on the walk against alone: {off:.2e}, bar {bar:.2e} ({:.2e} of the largest {:.3e})",
         unit(&alone),
-        largest(&want)
+        max_abs(&want)
     );
-    assert!(largest(&want) > 0.1, "the blocks are not empty");
+    assert!(max_abs(&want) > 0.1, "the blocks are not empty");
     assert!(off <= bar, "on the walk: {off:e} over {bar:e}");
 }
 
@@ -921,7 +907,7 @@ fn the_whole_blocks_occupied_virtual_block_is_the_ov_calls() {
             "response {response}: the whole block's ov against the ov call's: {off:.2e}, bar \
              {bar:.2e}"
         );
-        assert!(largest(&whole_ov) > 0.1, "response {response}: not empty");
+        assert!(max_abs(&whole_ov) > 0.1, "response {response}: not empty");
         assert!(off <= bar, "response {response}: {off:e} over {bar:e}");
     }
 }

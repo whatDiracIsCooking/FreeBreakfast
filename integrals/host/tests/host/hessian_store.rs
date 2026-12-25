@@ -55,7 +55,7 @@
 //! bound (the module's "V's kept pairs"), an estimate.
 
 use crate::common;
-use crate::one_electron_hessian::fast_tests;
+use fb_core::testing::fast_tests;
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -65,6 +65,7 @@ use common::{
 };
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_core::primitives::{max_abs, triangle_len};
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::{
     metric_derivative_into, metric_first_contract, metric_first_gather, metric_first_into,
@@ -159,11 +160,6 @@ fn cases() -> [(&'static str, Molecule, &'static str); 2] {
         ("water cc-pvdz", skew_water(), "cc-pvdz"),
         ("ammonia sto-3g", skew_ammonia(), "sto-3g"),
     ]
-}
-
-/// The largest magnitude of `v`.
-fn max_abs(v: &[f64]) -> f64 {
-    v.iter().fold(0.0_f64, |m, x| m.max(x.abs()))
 }
 
 /// `op`'s store on `basis` against `charges` at `threshold`, with its
@@ -420,13 +416,14 @@ fn writes_the_difference_references() {
                 let m = displaced(&m, by, v);
                 derivatives(op, &orbital(name, &m), &point_charges(&m))
             };
+            // FIRST_5 summed as the committed reference was, not as fb_core::stencil sums.
             let difference = DIRECTIONS
                 .iter()
                 .map(|&seed| {
                     let v = fd::direction(seed, n3);
                     let (plus, minus) = (dx(H, &v), dx(-H, &v));
                     let (plus2, minus2) = (dx(2.0 * H, &v), dx(-2.0 * H, &v));
-                    let mut d = Vec::with_capacity(n * (n + 1) / 2 * n3);
+                    let mut d = Vec::with_capacity(triangle_len(n) * n3);
                     for p in 0..n {
                         for q in 0..=p {
                             for r in 0..n3 {

@@ -52,15 +52,14 @@ use std::sync::Arc;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::{Result, Status};
-use fb_core::primitives::lower_index;
+use fb_core::primitives::unpack_lower;
 use fb_core::testing::fast_tests;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientInto, JkSum};
 use fb_integrals_host::df_gradient::{one_electron_terms, sum, two_electron_term};
 use serde_json::Value;
@@ -367,14 +366,9 @@ fn read(stem: &str, key: &str, shape: &[usize]) -> Vec<f64> {
 
 /// A packed lower triangle `n (n + 1) / 2` as the full `n × n`.
 fn unpack(n: usize, packed: &[f64]) -> Vec<f64> {
-    let mut full = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = packed[lower_index(p, r)];
-            full[p + n * r] = v;
-            full[r + n * p] = v;
-        }
-    }
+    let mut full = packed.to_vec();
+    full.resize(n * n, 0.0);
+    unpack_lower(n, &mut full);
     full
 }
 
@@ -424,9 +418,8 @@ fn bus(case: &Value) -> Arc<Run> {
     let v = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
     let h = unpack(n, &t.iter().zip(&v).map(|(t, v)| t + v).collect::<Vec<_>>());
     let s = unpack(n, &fb_integrals_host::s_overlap::overlap(&basis));
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, vec![0], false),
+        ledger: testing::ledger(&[0]).unwrap(),
         locks: Locks::new(&[0]),
         shared: Shared {
             molecule: m,

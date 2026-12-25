@@ -30,11 +30,13 @@ use std::sync::Arc;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Backing, Budget, Cap, Caps, Lease, Ledger, LockId, ManagerId};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 
 use super::{ConventionalManager, Slab};
 use crate::df_eri::EriDims;
@@ -194,12 +196,7 @@ fn built(
     plan.budget(&executor).unwrap();
     let table = plan.bus().ledger().table();
     plan.execute(&executor).unwrap();
-    let reader = Ledger::new(
-        Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap(),
-        Backing::Real,
-        devices.to_vec(),
-        false,
-    );
+    let reader = testing::ledger(devices).unwrap();
     let read = reader.budget("read");
     let manager = plan.output(Eri);
     let slabs = [Slab::G, Slab::X]
@@ -247,7 +244,7 @@ fn drops_within_the_reported_bound(name: &str) {
             let scales: f64 = slab.passes().iter().map(|p| p.scale.abs()).sum();
             let tasks: usize = dropped.iter().map(|d| d.0).sum();
             let bound: f64 = dropped.iter().map(|d| d.1).sum();
-            let max = want.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let max = max_abs(want);
             let rounding = 8.0 * f64::EPSILON * max;
             let (mut worst, mut sum, mut changed) = (0.0f64, 0.0, 0usize);
             for (k, (g, w)) in got.iter().zip(want).enumerate() {

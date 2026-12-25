@@ -56,14 +56,14 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::types::Double3;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
-};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
 
 /// The densities of the many-density pass.
@@ -493,18 +493,11 @@ fn run_on(devices: &[i32], mem_per_gpu: Option<u64>, job: Job, refuse: bool) -> 
     let (basis, aux) = bases();
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared: Shared {
             basis,
@@ -543,7 +536,7 @@ fn agree(what: &str, got: &Found, want: &Found) {
 fn agree_within(what: &str, got: &Found, want: &Found, bar: f64) {
     for (t, (g, w)) in got.jk.iter().zip(&want.jk).enumerate() {
         assert!(g.iter().all(|v| v.is_finite()), "{what}: not finite");
-        let largest = w.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let largest = max_abs(w);
         let off = g
             .iter()
             .zip(w)

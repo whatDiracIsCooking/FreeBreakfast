@@ -26,6 +26,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::{max_abs, unpack_lower};
 use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
@@ -35,6 +36,7 @@ use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
     Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch, Store,
 };
@@ -524,16 +526,9 @@ fn run_on(
         .unwrap();
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let shared = Shared {
         basis,
         aux: aux.clone(),
@@ -543,7 +538,7 @@ fn run_on(
         job,
     };
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared,
         eri: Slot::new(),
@@ -610,7 +605,7 @@ fn gradient(out: &Found, aux: &BasisSet, split: bool) -> Vec<f64> {
 /// The largest difference of `a` from `b`.
 fn worst(a: &[f64], b: &[f64]) -> f64 {
     assert!(a.iter().all(|v| v.is_finite()), "not finite: {a:?}");
-    a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs()))
+    fb_core::testing::max_abs_diff(a, b)
 }
 
 /// The atoms of `m` moved by `by` along `v`, `3 A + k`, bohr.
@@ -659,7 +654,7 @@ fn the_pass_matches_the_energys_difference_on_a_skew_water() {
         let along: f64 = got.iter().zip(&v).map(|(g, x)| g * x).sum();
         off = off.max((along - want[0]).abs());
     }
-    let largest = got.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let largest = max_abs(&got);
     println!(
         "directions {DIRECTIONS:#x?}: guard moved {moved_by:.2e} of {guard_bar:.2e}; max |g| = \
          {largest:.3e}; max |g · v - difference| = {off:.2e}"
@@ -810,7 +805,7 @@ fn the_pass_from_the_mo_store_is_the_pass_from_pass_one() {
         let want = gradient(&plain, &aux, split);
         let got = gradient(&stored, &aux, split);
         let (off, pairs) = (worst(&got, &want), worst(&stored.pairs, &plain.pairs));
-        let largest = want.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let largest = max_abs(&want);
         println!(
             "{what}: max |g| = {largest:.3e}, max |from the store - from pass one| = {off:.2e}, \
              the fitted pairs' {pairs:.2e}"
@@ -1121,7 +1116,7 @@ fn the_packed_fit_is_the_sum_over_every_column() {
                 }
             }
         }
-        let bar = (q * N_OCC * N_OCC) as f64 * f64::EPSILON * largest(&w);
+        let bar = (q * N_OCC * N_OCC) as f64 * f64::EPSILON * max_abs(&w);
         let off = worst(w_k, &w);
         println!("{what}: max |Wᴷ - Σ c cᵀ| = {off:.3e}, bar {bar:.3e}");
         assert!(
@@ -1432,18 +1427,11 @@ fn fit_bus(devices: &[i32]) -> (Arc<Run>, Vec<f64>) {
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared: Shared {
             basis,
@@ -1463,11 +1451,6 @@ fn fit_bus(devices: &[i32]) -> (Arc<Run>, Vec<f64>) {
         stores: std::array::from_fn(|_| Slot::new()),
     });
     (bus, metric)
-}
-
-/// The largest magnitude of `a`.
-fn largest(a: &[f64]) -> f64 {
-    a.iter().fold(0.0, |m, x| m.max(x.abs()))
 }
 
 /// `EriManager::fit` on water, a seeded store A and partner B
@@ -1536,7 +1519,7 @@ fn the_fit_over_a_callers_store_leaves_the_solve_and_its_metric_weight() {
         .map(|i| (0..q).map(|j| inverse[i + q * j].abs()).sum::<f64>())
         .fold(0.0, f64::max);
     let kappa = norm * inverse_norm;
-    let bar = q as f64 * f64::EPSILON * kappa * largest(&s);
+    let bar = q as f64 * f64::EPSILON * kappa * max_abs(&s);
     let mut w = vec![0.0; q * q];
     for (sc, tc) in s.chunks(q).zip(t.chunks(q)) {
         for qq in 0..q {
@@ -1545,8 +1528,8 @@ fn the_fit_over_a_callers_store_leaves_the_solve_and_its_metric_weight() {
             }
         }
     }
-    let w_bar = q as f64 * f64::EPSILON * kappa * largest(&w) * m as f64;
-    let same_bar = m as f64 * f64::EPSILON * largest(&w);
+    let w_bar = q as f64 * f64::EPSILON * kappa * max_abs(&w) * m as f64;
+    let same_bar = m as f64 * f64::EPSILON * max_abs(&w);
     let ([two, two_one], [w_two, w_two_one], _) = fit_on(&[0, 0]);
     println!(
         "{m} columns of {q} rows, κ₁(L) = {kappa:.3e}: the store's bar {bar:.3e}, the weight's \
@@ -1806,18 +1789,11 @@ fn water_run(devices: &[i32], mem_per_gpu: Option<u64>) -> Arc<Run> {
     let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     let dims = EriDims::count(&basis, Some(&aux));
     let q = dims.n_aux;
-    let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = vec![0.0; q * q];
-    for p in 0..q {
-        for r in 0..=p {
-            let v = packed[p * (p + 1) / 2 + r];
-            metric[p + q * r] = v;
-            metric[r + q * p] = v;
-        }
-    }
-    let caps = Caps::read(devices, &vec![None; devices.len()], None, Backing::Real).unwrap();
+    let mut metric = fb_integrals_host::df_metric::metric(&aux);
+    metric.resize(q * q, 0.0);
+    unpack_lower(q, &mut metric);
     Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), false),
+        ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared: Shared {
             basis,
@@ -1907,17 +1883,17 @@ fn pass_two_over_a_store_of_every_orbital_is_the_sum_of_its_pieces() {
     }
     let plain = store_on(&[0], None);
     let whole = &plain.terms[WHOLE][0];
-    let size = largest(whole);
+    let size = max_abs(whole);
     println!(
         "max |term| = {size:.3e}, the DF-RHF pass's {:.3e}; one batch of {} rows",
-        largest(&plain.hf),
+        max_abs(&plain.hf),
         plain.width
     );
     assert!(size > 1e-2, "the term is not empty: {whole:?}");
     assert_eq!(plain.width, plain.n_aux, "the widest pass is one batch");
     let pieces = sum(&plain.terms[OCCUPIED][0], &plain.terms[REST][0]);
     assert!(
-        largest(&plain.terms[OCCUPIED][0]) > 1e-3 && largest(&plain.terms[REST][0]) > 1e-3,
+        max_abs(&plain.terms[OCCUPIED][0]) > 1e-3 && max_abs(&plain.terms[REST][0]) > 1e-3,
         "neither piece is empty"
     );
     let apart = sum(&plain.terms[SPLIT][0], &plain.terms[SPLIT][1]);
@@ -2147,7 +2123,7 @@ fn pass_two_over_several_densities_is_each_density_alone() {
             .enumerate()
         {
             assert!(
-                largest(want) > 1e-3,
+                max_abs(want) > 1e-3,
                 "{what}: density {d}'s term is not empty"
             );
             let off = worst(got, want);
@@ -2320,7 +2296,7 @@ fn pass_two_with_no_pair_is_the_pass_with_a_zero_pair() {
         .zip(zero.chunks_exact(len))
         .enumerate()
     {
-        assert!(largest(want) > 1e-3, "density {d}'s term is not empty");
+        assert!(max_abs(want) > 1e-3, "density {d}'s term is not empty");
         let off = worst(got, want);
         println!("density {d}: max |no pair − zero pair| = {off:.2e}");
         assert!(
@@ -2330,7 +2306,7 @@ fn pass_two_with_no_pair_is_the_pass_with_a_zero_pair() {
     }
     let [[j_none, k_none], [j_zero, k_zero]] = &out.split;
     assert!(
-        largest(k_zero) > 1e-3,
+        max_abs(k_zero) > 1e-3,
         "the store's split term is not empty"
     );
     for (what, got, want) in [("pairs'", j_none, j_zero), ("store's", k_none, k_zero)] {
@@ -2601,7 +2577,7 @@ fn the_stores_twin_is_the_fit_the_weight_and_pass_two_by_hand() {
     plan.budget(&executor).unwrap();
     plan.execute(&executor).unwrap();
     let relative = |what: &str, got: &[f64], want: &[f64]| {
-        let scale = largest(want);
+        let scale = max_abs(want);
         assert!(scale > 1e-6, "{what} is not empty");
         let off = worst(got, want) / scale;
         println!("{what}: max |twin − hand| / largest = {off:.2e}");
@@ -2611,7 +2587,7 @@ fn the_stores_twin_is_the_fit_the_weight_and_pass_two_by_hand() {
         );
     };
     let absolute = |what: &str, got: &[f64], want: &[f64]| {
-        assert!(largest(want) > 1e-3, "{what} is not empty");
+        assert!(max_abs(want) > 1e-3, "{what} is not empty");
         let off = worst(got, want);
         println!("{what}: max |twin − hand| = {off:.2e}");
         assert!(off <= SAME_BAR, "{what}: off the hand's by {off:e}");

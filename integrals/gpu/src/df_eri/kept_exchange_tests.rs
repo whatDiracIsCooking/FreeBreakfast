@@ -38,8 +38,9 @@
     reason = "a test's small host arrays, outside any step's body"
 )]
 
-use fb_core_gpu::budget::{Backing, Caps, Ledger};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core::primitives::{lower_index, triangle_len};
+use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_core_gpu::testing;
 
 use super::kept_exchange::{build, product};
 use super::{EriManager, GPU0, GpuState};
@@ -56,8 +57,7 @@ fn value(seed: usize) -> f64 {
 
 /// The packed pair of `p` and `q`.
 fn tri(p: usize, q: usize) -> usize {
-    let (hi, lo) = (p.max(q), p.min(q));
-    hi * (hi + 1) / 2 + lo
+    lower_index(p.max(q), p.min(q))
 }
 
 /// A seeded rotation of three orbitals, column-major: three plane
@@ -88,11 +88,11 @@ fn rotation() -> Vec<f64> {
 )]
 fn against_the_host(n_gpus: usize, room: (usize, usize)) {
     let (o, v, q) = (OCC, VIR, AUX);
-    let (n, o2, n_oo) = (o * v, o * o, o * (o + 1) / 2);
+    let (n, o2, n_oo) = (o * v, o * o, triangle_len(o));
     let lens = EriManager::mo_store_lens(q, (o, v)).unwrap();
     let [oo, vo, vv]: [Vec<f64>; 3] =
         std::array::from_fn(|k| (0..lens[k]).map(|i| value(1000 * k + i)).collect());
-    let n_vv = v * (v + 1) / 2;
+    let n_vv = triangle_len(v);
     let u = rotation();
     let o_q = |r: usize, i: usize, j: usize| oo[r * n_oo + tri(i, j)];
     let w_q = |r: usize, a: usize, i: usize| vo[r * n + a + v * i];
@@ -151,8 +151,7 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
 
     let gpus: Vec<_> = (0..n_gpus).map(|g| GpuResources::new(g, 0)).collect();
     let mut held: Vec<_> = gpus.iter().map(|g| g.lock().unwrap()).collect();
-    let caps = Caps::read(&vec![0; n_gpus], &vec![None; n_gpus], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0; n_gpus], false);
+    let ledger = testing::ledger(&vec![0; n_gpus]).unwrap();
     let budget = ledger.budget("test");
     let mut state: Vec<GpuState> = (0..n_gpus)
         .map(|g| GpuState {
@@ -167,28 +166,10 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
     let mut bufs: Vec<_> = (0..n_gpus).map(|g| budget.device::<f32>(g, len)).collect();
     let mut refs: Vec<&mut GpuResources> = held.iter_mut().map(|g| &mut **g).collect();
     let up = |refs: &[&mut GpuResources], host: &[f64]| {
-        let mut d = budget.device::<f64>(GPU0, host.len());
-        let mut staged = budget.pinned::<f64>(GPU0, host.len());
-        staged.copy_from_slice(host);
-        drop(
-            refs[GPU0]
-                .stream()
-                .upload(&mut d, staged)
-                .unwrap()
-                .sync()
-                .unwrap(),
-        );
-        d
+        testing::upload(&budget, GPU0, refs[GPU0].stream(), host).unwrap()
     };
     let down = |refs: &[&mut GpuResources], d: &fb_core_gpu::budget::DeviceBuf<f64>| {
-        let back = budget.pinned::<f64>(GPU0, d.len());
-        refs[GPU0]
-            .stream()
-            .download(back, d)
-            .unwrap()
-            .sync()
-            .unwrap()
-            .to_vec()
+        testing::download(&budget, GPU0, refs[GPU0].stream(), d).unwrap()
     };
     let x: Vec<f64> = (0..COLUMNS * n).map(|i| value(7000 + i)).collect();
     let gap: Vec<f64> = (0..n).map(|i| 0.5 + (i % 5) as f64).collect();

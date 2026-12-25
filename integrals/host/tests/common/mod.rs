@@ -12,7 +12,8 @@
 
 use std::path::{Path, PathBuf};
 
-use fb_core::primitives::lower_index;
+use fb_core::primitives::{lower_index, max_abs};
+use fb_core::testing::Seeded;
 
 pub mod fd;
 
@@ -85,7 +86,7 @@ pub fn compare(label: &str, got: &[f64], reference: &Path, n: usize) {
     let want = fb_io::npy::read_npy(reference).expect("the reference reads");
     assert_eq!(want.shape, [n, n], "{label}: the function count");
     assert_eq!(got.len(), lower_index(n, 0), "{label}: the packed length");
-    let scale = want.data.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let scale = max_abs(&want.data);
     let mut worst = 0.0_f64;
     for p in 0..n {
         for q in 0..=p {
@@ -108,19 +109,12 @@ pub fn compare(label: &str, got: &[f64], reference: &Path, n: usize) {
 /// (splitmix64): the `Γ` a derivative is contracted with, no structure to
 /// hide a term.
 pub fn random_symmetric(seed: u64, n: usize) -> Vec<f64> {
-    let mut state = seed;
-    let mut next = || {
-        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        2.0 * (z >> 11) as f64 / (1_u64 << 53) as f64 - 1.0
-    };
+    // One draw per upper element, as the references were taken: not `Seeded::symmetric`.
+    let mut stream = Seeded::splitmix64(seed);
     let mut w = vec![0.0; n * n];
     for j in 0..n {
         for i in 0..=j {
-            let v = next();
+            let v = stream.next_f64();
             w[i + n * j] = v;
             w[j + n * i] = v;
         }
