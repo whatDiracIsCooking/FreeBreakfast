@@ -499,7 +499,7 @@ by `fb_aims::run` and checkpointed.
 - **A cold retry** (#5190): a warm call whose CASSCF stops at its cap
   (`NotConverged`) is made once more from the RHF, the overlap still taken
   against the carried point, and counted (`SaCasscf::retries`); if that
-  fails too the call is `NotConverged`. Measured on #5189's stall
+  fails too, or its RHF does, the call is `NotConverged`. Measured on #5189's stall
   (`trajectory --steps 26 --threads 4`, S1 from `ethylene_s0()`, seed
   5189, dt = 10): step 21's warm CASSCF hit the 100-iteration cap, its
   cold retry converged in 32 macro iterations (23.8 s for the step), and
@@ -2718,6 +2718,27 @@ By TBFs, the plain steps' mean and the fit, s: with one worker 5.3 and 4.9 at 1,
 - **`prune`** removed one TBF of sample 9, at t = 1060, of norm 3.5e-5; a child took the place at
   t = 1150. It costs nothing, and it is what empties a place under a full cap.
 - **`substeps`** 4 is in every row; it makes no evaluation.
+
+**Where the RHF does not converge (#7128).** Sample 1 ended at t = 640, every time it was
+resumed, with "the RHF behind the cold start did not converge". Its first child is made
+there, and the call was the one for the child's direction (`fb_aims::spawn::child`), which
+starts from the RHF at the parent's centre: cold by request, no retry of a stalled warm one.
+DIIS goes round there between −77.7831 and −77.7843 hartree, after 500 iterations as after 50;
+the RHF's minimum, by a second-order solver, is −77.7895. The parent has its own converged
+point at that geometry:
+
+| Start | macro iterations | energies (hartree) | overlap with the parent's states |
+|---|---|---|---|
+| the parent's point | 2 | −77.829228, −77.750286, −77.670690 | ±1 |
+| its point a step before, or a step after | 5 | the same | 0.997 or more |
+| the second-order RHF | 6 | the same | ±1 |
+
+So the state is sound and only the RHF fails. A direction's call that is `NotConverged` is
+now made once more from the parent's point, which is its own solution by construction, as a
+second-order RHF's need not be (#7107). A call that converges is made as before. For this
+an RHF that does not converge is `NotConverged` too, at 0 iterations, and no longer a
+backend's error: under `[dynamics.refine]` a step refused by it, warm and then cold, is halved.
+`tests::sample_1_of_sa3` holds the call.
 
 **What 12 hours buy.** D's two samples, from the table: 2220 s to step 122 and 1500 s to
 step 110. From there each step is one of 10 TBFs at 25.9 s, and the second piece of sample 9, with a

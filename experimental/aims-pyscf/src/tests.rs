@@ -3102,6 +3102,115 @@ mod sample_8 {
     }
 }
 
+/// #7128: sample 1 of `examples/ethylene_sa3.toml` at t = 640, where its first
+/// child is made. The RHF there does not converge (DIIS goes round some 5e-3
+/// hartree over the minimum, in 500 iterations as in 50), and the direction's
+/// call started from it.
+mod sample_1_of_sa3 {
+    use fb_aims::electronic::{self as aims, Electronic, Want};
+    use fb_aims::gaussian::Gaussian;
+    use fb_aims::initial::Widths;
+    use fb_aims::spawn::{Direction, child};
+    use fb_aims::trajectory::Tbf;
+
+    use super::{backend, settings};
+    use crate::electronic::SaCasscf;
+    use crate::trajectory::per_coordinate;
+    use crate::{Problem, ethylene, hessian};
+
+    /// The parent's centre a step earlier, t = 630, bohr, as bits.
+    #[rustfmt::skip]
+    const BEFORE: [u64; 18] = [
+        0x3fb699bfad72390f, 0x3faabd3aea380756, 0x3ff6bdb059c7f5ad, 0x3fc79bc8f213f403,
+        0xbfb26aa3a601db54, 0xbff71848a57c636e, 0x3fd2e7c8e0ae07e5, 0x3ffcf1f5f9b0c9d1,
+        0x400508995cb17479, 0xbffbb8ee32e7e200, 0xbfef44a37523e24a, 0x3ffc044885fdc83f,
+        0xbffcb7e322be9fa1, 0x3fed54b0218e2e5f, 0xbff405bccecb9429, 0xbf91fad10d4aeb46,
+        0xbff837c6e046b4df, 0xc006ec1f4b9a85c1,
+    ];
+    /// At t = 640, likewise.
+    #[rustfmt::skip]
+    const SPAWN: [u64; 18] = [
+        0x3fb5af9984ae3480, 0x3fa9979fc56a7dc8, 0x3ff6a51ec0be4b6a, 0x3fc847fb9ece9843,
+        0xbfb1c97fbd06b87b, 0xbff7151296bff382, 0x3fd40d0122265255, 0x3ffd045d7c07f804,
+        0x400526dc0aeda1ba, 0xbffbfc437e296ebd, 0xbfedd7ebaae025f5, 0x3ffc3509b6c346f9,
+        0xbffcec6ae65c61bf, 0x3feb42ddd11b7151, 0xbff363dc6d7a75c9, 0xbf9addbad42570c3,
+        0xbff8024e886a7f8e, 0xc006f4740bcaf973,
+    ];
+
+    /// The parent goes over the step warm, on the same states: each one's
+    /// overlap with itself is 0.99 or more (1 - |d·δ|²/2, δ the step's 0.096
+    /// bohr and d the couplings), and its own energy's change is its mean
+    /// gradient along the step within 1e-5 hartree (the trapezoid rule's
+    /// error, third order in δ: 9.6e-6 here, and -9.2e-6 to 2.3e-6 without a
+    /// jump over the run's next six steps). The cold call is `NotConverged`, and the child
+    /// is made all the same, at the parent's point: energies within 1e-8
+    /// hartree and overlaps of 1 within 1e-8, its classical energy the parent's.
+    #[test]
+    fn the_first_child_is_made_where_the_rhf_does_not_converge() {
+        let Some(pyscf) = backend("the_first_child_is_made_where_the_rhf_does_not_converge") else {
+            return;
+        };
+        let at = |bits: &[u64]| bits.iter().map(|&b| f64::from_bits(b)).collect::<Vec<_>>();
+        let problem = Problem {
+            nstates: 3,
+            ..ethylene::problem()
+        };
+        let masses = per_coordinate(&hessian::masses(&pyscf, &problem.symbols).unwrap());
+        let widths = Widths::default().per_coordinate(&problem.symbols).unwrap();
+        let mut s = SaCasscf::new(pyscf, problem, settings());
+        let g = |x: Vec<f64>| Gaussian::new(x, vec![0.0; 18], 0.0, widths.clone());
+        let pairs = vec![(1, 0), (1, 2)];
+        let before = Tbf::new(&mut s, g(at(&BEFORE)), 1, &masses, pairs.clone()).unwrap();
+        let parent = Tbf::continuing(
+            &mut s,
+            g(at(&SPAWN)),
+            1,
+            &masses,
+            pairs,
+            before.carried(),
+            before.signs(),
+        )
+        .unwrap();
+        let own = |t: &Tbf<_>| -> Vec<f64> {
+            let o = t.point().overlap.as_ref().unwrap();
+            (0..3).map(|i| o[i][i]).collect()
+        };
+        let kept = own(&parent);
+        let mean: f64 = (0..18)
+            .map(|k| {
+                let slope = |t: &Tbf<_>| t.point().gradient(1).unwrap()[k];
+                0.5 * (slope(&before) + slope(&parent))
+                    * (parent.gaussian().centre[k] - before.gaussian().centre[k])
+            })
+            .sum();
+        let off = parent.potential() - before.potential() - mean;
+        eprintln!("over the step: overlaps {kept:?}, energy off the gradient's {off:.1e}");
+        assert!(kept.iter().all(|o| *o >= 0.99), "{kept:?}");
+        assert!(off.abs() <= 1e-5, "{off:e}");
+        assert_eq!(s.retries(), 0);
+
+        let cold = s.evaluate(&at(&SPAWN), &Want::default(), None).map(drop);
+        assert_eq!(cold, Err(aims::Error::NotConverged { iterations: 0 }));
+
+        let made = child(&mut s, &parent, 0, Direction::Coupling, vec![(0, 1)], &[])
+            .unwrap()
+            .unwrap();
+        for (i, (c, p)) in (made.point().energies.iter())
+            .zip(&parent.point().energies)
+            .enumerate()
+        {
+            assert!((c - p).abs() <= 1e-8, "state {i}: child {c}, parent {p}");
+        }
+        assert!(
+            own(&made).iter().all(|o| (o - 1.0).abs() <= 1e-8),
+            "{:?}",
+            own(&made)
+        );
+        let off = made.energy() - parent.energy();
+        assert!(off.abs() <= 1e-8, "{off:e}");
+    }
+}
+
 /// #6834: the N × N dipole matrices ([`Pyscf::dipoles`]), at the three
 /// singlets of ethylene's (2, 2) space, twisted by 30° and displaced (seed
 /// 6834), so that every element is another number.

@@ -467,7 +467,16 @@ def evaluate(
         mf.conv_tol = settings["scf_conv_tol"]
         mf.kernel()
         if not mf.converged:
-            raise RuntimeError("the RHF behind the cold start did not converge")
+            return {
+                "converged": False,
+                "iterations": 0,
+                "energies": np.empty(0),
+                "gradients": [],
+                "couplings": [],
+                "overlap": None,
+                "mo": np.empty((0, 0)),
+                "ci": [],
+            }
         mo0, ci0 = None, None
     else:
         mo0 = _start(mol, symbols, basis, charge, start, settings["carry"])

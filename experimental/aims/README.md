@@ -226,9 +226,11 @@ back-propagation's, a followed flip's second and a quadrature's nodes are single
 calls.
 
 **A spawn:** an evaluation for the direction, made or refused, and one for the
-child; along ∇ΔE one serves both. A first child adds 2 for its Verlet estimate
-and 3 a step back. A child joining M TBFs in mode `Crude` adds M `between`. A flip that is
-followed is one evaluation more, at the same geometry.
+child. The direction's has no carried point, and where the backend does not converge
+without one (`NotConverged`) it is made once more from the parent's (#7128); along
+∇ΔE one serves both. A first child adds 2 for its Verlet estimate and 3 a step back.
+A child joining M TBFs in mode `Crude` adds M `between`. A flip that is followed is
+one evaluation more, at the same geometry.
 `run::tests::kept_evaluations_are_not_repeated` holds these counts exactly, and
 measured on ethylene, CAS(2,2), dt = 10 to t = 150, they are 93 evaluations in
 mode `Crude`, with 89 overlaps, and 93 in `Vector` at the centres
