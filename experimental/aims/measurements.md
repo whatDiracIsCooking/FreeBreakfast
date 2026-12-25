@@ -465,6 +465,49 @@ step, the next and every would-be child, and Jacobi's rotations run over rows: f
 cap of 20 take 8 s of CPU where they took 19, built with
 `RUSTFLAGS="-C target-cpu=native"`, and their files are the same to the byte.
 
+## What the samples' average can reach (`bath exact`, #7096)
+
+The same 30 samples each run on the grid, so by no engine at all, and averaged as the
+engine's are: what an exact engine would give from this start. `note.md` §10 says why
+that is not the packet's curve: the samples together have twice its variance in every
+coordinate and momentum.
+
+```bash
+B="cargo run --release --locked --bin bath -- exact"
+$B --samples 30 --cap 20,60 --threads 2 --keep DIR
+$B half --samples 30 --threads 2 --keep DIR
+```
+
+- **The start** of a sample's grid is the engine's TBF: the packet's Gaussian at the
+  drawn centre and momentum, times one constant vector, the upper adiabatic state at
+  that centre (`grid::Wavepacket::frozen`), since a TBF of mode `Crude` holds its own
+  centre's state. It is not diabatic S2 but for a sample at Q = 0.
+- **The box** of each is its own: where the packet's run in the frozen box above has
+  all but 1e-8 of itself, wider at every end by the sample's distance `hypot(q, p)` in
+  the mode, which is how far the common oscillator carries it, in coordinates and in
+  momenta. dt = 20, the base run's above. A run is made again wider if over 1e-8
+  comes to the outer 5 % of a coordinate at any step or of the momenta at any second
+  row.
+- **The engine's rows** are #7072's, mode `Crude` under `span` at caps of 20 and 60.
+
+**Written before a row was read:**
+
+- **The errors** are the rms over the 63 times of (a) the exact samples' mean less the
+  packet's grid, (b) the engine's mean less the exact samples' mean, (c) the
+  engine's mean less the packet's grid, the last the one above. All three are over the
+  samples whose engine run finished, their standard errors the jackknife's.
+- **The average accounts for a share of a population's error** when (c) exceeds (b) by
+  more than two paired standard errors, the jackknife's of (c) less (b) over the same
+  samples.
+- **The draw.** (b) compares the same samples, so what 30 of them leave by their number
+  is mostly not in it, and it is in (a) and (c). A share is then the average's of
+  these 30: the mixture's and the draw's together. The rms standard error of the mean
+  curve is beside (a), and what is left of (a) once it is taken out in squares is the
+  mixture's own.
+- **Convergence:** the sample whose box takes the most points, at half the step. The
+  rms over the times of what a population moves by is to be under a tenth of the rms
+  standard error of the exact samples' mean curve; the largest is beside it.
+
 ## The choice of mode on the family (`bath samples --model`, #6842)
 
 Whether four more models with a bath make pyrazine's choice of mode: the drawn

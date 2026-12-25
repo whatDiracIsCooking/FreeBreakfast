@@ -48,6 +48,14 @@
 //! Gauss–Hermite quadrature on `Elements::Quadrature`'s nodes, at least so many a
 //! coordinate ([`Apart`]).
 //!
+//! `bath exact [--samples n] [--cap n,...] [--keep dir]` runs the same samples each
+//! on the grid, from the Gaussian and the constant state its run of the engine in
+//! mode `Crude` starts from, and sets three errors beside each other: their average
+//! against the packet's curve, the engine's average against theirs, and the
+//! engine's against the packet's ([`shares`]). `bath exact half` runs the one of
+//! them that takes the most points again at half the step. It is for pyrazine
+//! alone, whose box is [`EXTENT`].
+//!
 //! `bath family --seed s --count n` draws n two-state, three-mode models and
 //! writes them to `models/family/<k>.toml` ([`member`]). Every other command
 //! takes `--model file`, another two-state model in dimensionless coordinates
@@ -100,6 +108,20 @@ const ADIABATIC: &Bounds = &[
     (-10.0, 8.5, 38, 50),
     (-12.5, 12.5, 68, 90),
 ];
+/// Where the packet stays, frozen start, 120 fs, v6a, v1, v9a, v10a: the least and
+/// the greatest coordinate and the greatest momentum with 1e-8 of it outside, read
+/// off its run in [`FROZEN`]. [`moved`] makes a sample's box of it.
+const EXTENT: [(f64, f64, f64); 4] = [
+    (-8.4, 9.4, 8.0),
+    (-7.7, 6.3, 6.5),
+    (-6.7, 4.7, 5.25),
+    (-8.4, 8.4, 6.6),
+];
+/// The outer fraction of the momenta a grid holds that a sample stays out of, to
+/// [`grid::EDGE_POPULATION`]: a momentum past the last comes back as another.
+const MOMENTUM_EDGE: f64 = 0.05;
+/// `exact`'s samples where `--samples` does not say, #7072's.
+const EXACT_SAMPLES: u64 = 30;
 /// How many rows the adiabatic start is refined over, 23 fs, for the cost of its
 /// box: the packet is through the intersection by then.
 const REFINED_ROWS: usize = 12;
@@ -421,9 +443,13 @@ fn grid(model: &Model, start: &str) {
 
 /// The curve `bath grid <start>` wrote.
 fn kept(model: &Model, start: &str) -> Vec<Row> {
-    let path = model.curve(start);
+    rows_in(&model.curve(start))
+}
+
+/// The rows of a curve's file.
+fn rows_in(path: &Path) -> Vec<Row> {
     let text =
-        std::fs::read_to_string(&path).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
+        std::fs::read_to_string(path).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
     text.lines()
         .filter(|l| !l.starts_with('#'))
         .map(|l| {
@@ -525,6 +551,7 @@ fn usage() -> ! {
          [--place shipped|first|second|dense,...]\n       \
          bath elements [--samples n] [--cap n] [--nodes n,...] [--threads n]\n       \
          swarms also: [--rule span|state] [--cut c] [--drawn n,...] [--draw k]\n       \
+         bath exact [half] [--samples n] [--cap n,...] [--keep dir] [--threads n]\n       \
          all but family also: [--model file.toml]"
     );
     exit(2)
@@ -1445,6 +1472,328 @@ fn drawn(cases: &[Case], ran: &[Vec<Ran>], references: &[Vec<Row>; 2]) {
     }
 }
 
+/// Sample `index` of [`ran`]'s as the grid starts it: [`Wavepacket::frozen`] gives it
+/// the state at its own centre at every point, which is what the TBF of mode `Crude`
+/// holds.
+fn sampled(model: &Lvc, index: u64) -> Packet {
+    let p = excited(model.dim());
+    let g = Draws::Streams(SEED).sample(index, &p).0;
+    Packet {
+        centre: g.centre,
+        momentum: g.momentum,
+        ..p
+    }
+}
+
+/// The least even number from `n` with no prime factor over 5, a fast FFT's.
+fn smooth(n: f64) -> usize {
+    let mut n = (0.5 * n).ceil() as usize * 2;
+    while [2, 3, 5].iter().fold(n, |mut n, p| {
+        while n.is_multiple_of(*p) {
+            n /= p;
+        }
+        n
+    }) != 1
+    {
+        n += 2;
+    }
+    n
+}
+
+/// A box for `packet`, a displaced ground state, `margin` wider than it asks for at
+/// each end in coordinate and momentum.
+///
+/// The model is a harmonic oscillator common to the states and terms linear in Q, so
+/// the packet displaced by (q, p) in a mode is, in the frame that turns with that
+/// oscillator, the packet at rest under the same slopes and a W0 that moves: it goes
+/// out of [`EXTENT`] by no more than hypot(q, p), up to what the moved W0 does.
+/// The edge checks of [`exact_run`] decide.
+fn moved(packet: &Packet, margin: f64) -> Vec<Axis> {
+    let away = packet.centre.iter().zip(&packet.momentum);
+    (EXTENT.iter().zip(away))
+        .map(|(&(min, max, momentum), (q, p))| {
+            let by = q.hypot(*p) + margin;
+            let half = (0.5 * (max - min) + by) / (1.0 - 2.0 * grid::EDGE_FRACTION);
+            let middle = 0.5 * (max + min);
+            let most = (momentum + by) / (1.0 - MOMENTUM_EDGE);
+            Axis {
+                min: middle - half,
+                max: middle + half,
+                n: smooth(2.0 * half * most / std::f64::consts::PI),
+            }
+        })
+        .collect()
+}
+
+/// The largest population over the axes in the outer [`MOMENTUM_EDGE`] of the
+/// momenta the grid holds.
+fn outer_momenta(w: &Wavepacket) -> f64 {
+    let axes = w.axes();
+    let dv: f64 = axes.iter().map(Axis::spacing).product();
+    let mut planner = FftPlanner::new();
+    let mut stride = 1;
+    let mut most = 0.0_f64;
+    for axis in axes.iter().rev() {
+        let n = axis.n;
+        let forward = planner.plan_fft_forward(n);
+        let outer = |j: usize| j.min(n - j) as f64 > (1.0 - MOMENTUM_EDGE) * 0.5 * n as f64;
+        let mut out = 0.0;
+        for psi in w.components() {
+            // The lines of one run of `stride` together, summed in order.
+            let parts: Vec<f64> = (psi.par_chunks_exact(n * stride))
+                .map(|slab| {
+                    let mut lines = vec![Complex64::new(0.0, 0.0); slab.len()];
+                    for (j, row) in slab.chunks_exact(stride).enumerate() {
+                        (row.iter().enumerate()).for_each(|(i, z)| lines[i * n + j] = *z);
+                    }
+                    forward.process(&mut lines);
+                    (lines
+                        .chunks_exact(n)
+                        .flat_map(|line| line.iter().enumerate()))
+                    .filter(|(j, _)| outer(*j))
+                    .map(|(_, z)| z.norm_sqr())
+                    .sum()
+                })
+                .collect();
+            out += parts.iter().sum::<f64>();
+        }
+        most = most.max(out * dv / n as f64);
+        stride *= n;
+    }
+    most
+}
+
+/// `packet`'s curve on the grid from [`Wavepacket::frozen`], and a line of what it
+/// took. A run that comes to the edge of its box, or, by [`outer_momenta`] at every
+/// second row, of its momenta, is made again half a unit wider at each end.
+fn exact_run(model: &Lvc, packet: &Packet, dt: f64) -> (Vec<Row>, String) {
+    let clock = Instant::now();
+    for margin in [0.0, 0.5, 1.0, 1.5] {
+        let axes = moved(packet, margin);
+        let mut momenta = 0.0_f64;
+        let mut norm = 0.0_f64;
+        let mut run = || -> Result<Vec<Row>, grid::Error> {
+            let mut w = Wavepacket::frozen(model, &axes, packet, dt)?;
+            let mut curve = vec![];
+            for i in 0..=ROWS {
+                w.run_to(EVERY * i as f64)?;
+                let s = w.observe();
+                norm = norm.max((s.norm - 1.0).abs());
+                if i % 2 == 0 {
+                    momenta = momenta.max(outer_momenta(&w));
+                    if momenta > grid::EDGE_POPULATION {
+                        break;
+                    }
+                }
+                curve.push(Row {
+                    time: s.time,
+                    s1: s.diabatic[0],
+                    lower: s.adiabatic[0],
+                    autocorrelation: w.autocorrelation(),
+                });
+            }
+            Ok(curve)
+        };
+        let points: Vec<usize> = axes.iter().map(|a| a.n).collect();
+        match run() {
+            Ok(curve) if curve.len() == ROWS + 1 => {
+                let line = format!(
+                    "{points:?} points, dt = {dt}, margin {margin}, |norm - 1| <= {norm:.1e}, \
+                     outer momenta <= {momenta:.1e}, {:.0} s",
+                    clock.elapsed().as_secs_f64()
+                );
+                return (curve, line);
+            }
+            Ok(_) => eprintln!("{points:?}: {momenta:.1e} in the outer momenta"),
+            Err(e @ grid::Error::Edge { .. }) => eprintln!("{points:?}: {e}"),
+            Err(e) => fail(e),
+        }
+    }
+    fail("a sample leaves every box")
+}
+
+/// [`exact_run`] of sample `index`, or the one `keep` holds of it.
+fn exact_sample(model: &Lvc, index: u64, dt: f64, keep: Option<&Path>) -> Vec<Row> {
+    let step = if dt == DT {
+        String::new()
+    } else {
+        format!("-dt{dt}")
+    };
+    let path = keep.map(|dir| dir.join(format!("exact{step}-{index}.txt")));
+    if let Some(path) = path.as_ref().filter(|p| p.exists()) {
+        return rows_in(path);
+    }
+    let packet = sampled(model, index);
+    let (curve, line) = exact_run(model, &packet, dt);
+    eprintln!("sample {index}: {line}");
+    if let Some(path) = path {
+        let mut text = format!("# sample {index}: {line}\n");
+        for r in &curve {
+            let c = r.autocorrelation;
+            text += &format!(
+                "{:e} {:e} {:e} {:e} {:e}\n",
+                r.time, r.s1, r.lower, c.re, c.im
+            );
+        }
+        let half = path.with_extension("half");
+        std::fs::write(&half, text)
+            .and_then(|()| std::fs::rename(&half, &path))
+            .unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
+    }
+    curve
+}
+
+/// A population's name and where a [`Row`] holds it.
+type Population = (&'static str, fn(&Row) -> f64);
+const POPULATIONS: [Population; 2] = [("S1", |r| r.s1), ("lower", |r| r.lower)];
+
+/// The engine's error parted over one set of samples, one population.
+struct Shares {
+    /// The rms over the times of (a) the exact samples' mean less the packet's
+    /// curve, (b) the engine's mean less theirs, (c) the engine's less the packet's.
+    error: [f64; 3],
+    /// Their jackknife standard errors.
+    spread: [f64; 3],
+    /// (c) less (b), and the jackknife standard error of that over the samples.
+    gap: [f64; 2],
+    /// [`chance`] of (a)'s and of (b)'s curves.
+    drawn: [f64; 2],
+}
+
+/// [`Shares`] from `[sample][time]` of both and the packet's curve.
+fn shares(exact: &[Vec<f64>], engine: &[Vec<f64>], packet: &[f64]) -> Shares {
+    let zeros = vec![0.0; packet.len()];
+    let less: Vec<Vec<f64>> = (engine.iter().zip(exact))
+        .map(|(a, b)| a.iter().zip(b).map(|(a, b)| a - b).collect())
+        .collect();
+    let of = compare([&less, engine], [&zeros, packet]);
+    let average = compare([exact, exact], [packet, packet]);
+    Shares {
+        error: [average.error[0], of.error[0], of.error[1]],
+        spread: [average.spread[0], of.spread[0], of.spread[1]],
+        gap: [of.error[1] - of.error[0], of.paired],
+        drawn: [chance(exact), chance(&less)],
+    }
+}
+
+/// `exact`'s tables: [`Shares`] of each case over its samples that finished, and the
+/// mean curves of the first at every tenth time.
+fn exact(model: &Model, cases: &[Case], keep: Option<&Path>) {
+    let packet = kept(model, "frozen");
+    let grids: Vec<Vec<Row>> = (0..cases[0].samples)
+        .map(|index| exact_sample(&model.lvc, index, DT, keep))
+        .collect();
+    println!(
+        "| run | samples | population | (a) exact samples, packet | of the draw | left | \
+         (b) engine, exact samples | of the draw | (c) engine, packet | (c) less (b) | paired | share |"
+    );
+    println!("|{}", "---|".repeat(12));
+    for (k, case) in cases.iter().enumerate() {
+        let runs: Vec<Ran> = (0..case.samples)
+            .into_par_iter()
+            .map(|index| kept_or_ran(&model.lvc, case, index, keep))
+            .collect();
+        let both: Vec<(&Vec<Row>, &Ran)> = (grids.iter().zip(&runs))
+            .filter(|(_, r)| r.refused.is_none())
+            .collect();
+        if both.len() < 2 {
+            continue;
+        }
+        let mut means = vec![];
+        for (name, of) in POPULATIONS {
+            let own: Vec<f64> = packet.iter().map(of).collect();
+            let (a, b): (Vec<Vec<f64>>, Vec<Vec<f64>>) = (both.iter())
+                .map(|(g, r)| {
+                    let engine = r.curve.iter().map(of).collect();
+                    (g.iter().map(of).collect(), engine)
+                })
+                .unzip();
+            let s = shares(&a, &b, &own);
+            let cell = |k: usize| format!("{:.4} ± {:.4}", s.error[k], s.spread[k]);
+            println!(
+                "| {} | {} | {name} | {} | {:.4} | {:.4} | {} | {:.4} | {} | {:+.4} | {:.4} | {} |",
+                case.name(),
+                both.len(),
+                cell(0),
+                s.drawn[0],
+                (s.error[0].powi(2) - s.drawn[0].powi(2)).max(0.0).sqrt(),
+                cell(1),
+                s.drawn[1],
+                cell(2),
+                s.gap[0],
+                s.gap[1],
+                if s.gap[0] > 2.0 * s.gap[1] {
+                    "yes"
+                } else {
+                    "no"
+                }
+            );
+            means.push((name, own, a, b));
+        }
+        if k > 0 {
+            continue;
+        }
+        let start = (both.iter()).fold(0.0_f64, |most, (g, r)| {
+            most.max((g[0].s1 - r.curve[0].s1).abs())
+        });
+        eprintln!(
+            "{}: S1 at t = 0 of a sample and of its grid at most {start:.4} apart",
+            case.name()
+        );
+        eprintln!(
+            "| t (fs) | population | packet | exact samples | engine |\n|---|---|---|---|---|"
+        );
+        for (name, own, a, b) in means {
+            for t in (0..=ROWS).step_by(10) {
+                let mean = |c: &[Vec<f64>]| {
+                    let at: Vec<Vec<f64>> = c.iter().map(|c| vec![c[t]]).collect();
+                    let m = at.iter().map(|c| c[0]).sum::<f64>() / at.len() as f64;
+                    format!("{m:.4} ± {:.4}", chance(&at))
+                };
+                eprintln!(
+                    "| {:.1} | {name} | {:.4} | {} | {} |",
+                    packet[t].time * FS,
+                    own[t],
+                    mean(&a),
+                    mean(&b)
+                );
+            }
+        }
+    }
+}
+
+/// The one of the first `samples` whose box takes the most points, so the one of the
+/// highest energy to within a mode's own weight, at half the step beside the whole,
+/// against a tenth of the standard error of the samples' mean curve.
+fn exact_half(model: &Lvc, samples: u64, keep: Option<&Path>) {
+    let points = |index: &u64| -> usize {
+        let axes = moved(&sampled(model, *index), 0.0);
+        axes.iter().map(|a| a.n).product()
+    };
+    let index = (0..samples).max_by_key(points).unwrap_or(0);
+    let half = exact_sample(model, index, 0.5 * DT, keep);
+    let all: Vec<Vec<Row>> = (0..samples)
+        .map(|index| exact_sample(model, index, DT, keep))
+        .collect();
+    println!(
+        "| sample | points | population | rms | largest | a tenth of the standard error, rms |"
+    );
+    println!("|{}", "---|".repeat(6));
+    for (name, of) in POPULATIONS {
+        let of_all: Vec<Vec<f64>> = all.iter().map(|c| c.iter().map(of).collect()).collect();
+        let change: Vec<f64> = (half.iter().zip(&all[index as usize]))
+            .map(|(a, b)| of(a) - of(b))
+            .collect();
+        println!(
+            "| {index} | {} | {name} | {:.1e} | {:.1e} | {:.1e} |",
+            points(&index),
+            rms(change.iter().copied()),
+            change.iter().fold(0.0_f64, |a, x| a.max(x.abs())),
+            0.1 * chance(&of_all)
+        );
+    }
+}
+
 /// How far mode `Crude`'s elements of one basis are from quadrature.
 #[derive(Clone)]
 struct Apart {
@@ -1777,6 +2126,22 @@ impl Flags {
         self.cut.is_some() || !self.drawn.is_empty() || self.draw > 0
     }
 
+    /// `exact`'s cases, a cap each; `None` for a flag it does not take.
+    fn for_exact(&self) -> Option<Vec<Case>> {
+        let known = Flags {
+            threads: self.threads,
+            samples: self.samples,
+            caps: self.caps.clone(),
+            keep: self.keep.clone(),
+            ..Flags::default()
+        };
+        let first = Case {
+            samples: self.samples.unwrap_or(EXACT_SAMPLES),
+            ..each(None)[0]
+        };
+        (*self == known).then(|| Flags::of(self, vec![first]))
+    }
+
     /// Where samples are kept: `--keep`'s directory, and with `--model` the
     /// file's stem under it, since a sample's file does not name its model.
     fn kept_in(&self) -> Option<PathBuf> {
@@ -1863,6 +2228,16 @@ fn main() {
                 nodes => nodes,
             };
             pool(flags.threads).install(|| elements(&model().lvc, &case, nodes));
+        }
+        ["exact", half @ ..] => {
+            let Some(cases) = flags.for_exact().filter(|_| matches!(half, [] | ["half"])) else {
+                usage()
+            };
+            let model = model();
+            pool(flags.threads).install(|| match half {
+                [] => exact(&model, &cases, keep.as_deref()),
+                _ => exact_half(&model.lvc, cases[0].samples, keep.as_deref()),
+            });
         }
         _ if !flags.nodes.is_empty() => usage(),
         ["samples"] if !flags.only_swarms() => run(each(None)),
@@ -2186,6 +2561,105 @@ mod tests {
             }
             assert_eq!(off[1].largest[1] <= 1e-12, curved);
         }
+    }
+
+    /// #7096: a sample's grid starts from the engine's TBF: the same Gaussian and, by
+    /// the state at its own centre, the same populations.
+    #[test]
+    fn an_exact_sample_starts_as_the_engines() {
+        let model = Model::read(models(PYRAZINE)).lvc;
+        let case = each(None)[0];
+        for index in 0..4 {
+            let packet = sampled(&model, index);
+            let (g, signs) = Draws::Streams(SEED).sample(index, &excited(4));
+            let mut backend = Counted::new(LvcSurrogate::new(model.clone(), signs));
+            let settings = case.settings();
+            let start = run::alone(&mut backend, g, UPPER, model.masses(), 2, &settings);
+            let start = start.unwrap();
+            let t = &start.tbfs()[0];
+            // A small box about its centre, which holds the start alone.
+            let axes: Vec<Axis> = (packet.centre.iter())
+                .map(|x| Axis {
+                    min: x - 6.0,
+                    max: x + 6.0,
+                    n: 16,
+                })
+                .collect();
+            let w = Wavepacket::frozen(&model, &axes, &packet, DT).unwrap();
+            let v = vector(t.carried(), t.signs(), t.state());
+            let mut overlap = Complex64::new(0.0, 0.0);
+            for i in 0..w.components()[0].len() {
+                let x = t.gaussian().value(&w.point(i)).conj();
+                overlap += x * (w.components()[0][i] * v[0] + w.components()[1][i] * v[1]);
+            }
+            let overlap = overlap.norm() * axes.iter().map(Axis::spacing).product::<f64>();
+            assert!((overlap - 1.0).abs() < 1e-7, "sample {index}: {overlap}");
+            assert!((w.observe().diabatic[0] - v[0] * v[0]).abs() < 1e-12);
+        }
+    }
+
+    /// `note.md` §10: the samples' centres have the packet's own variance, ½ in every
+    /// coordinate and momentum, and each sample another ½ about its centre. The
+    /// bar is four standard errors, `½ √(2/n)` each.
+    #[test]
+    fn the_samples_have_twice_the_packets_variance() {
+        let model = Model::read(models(PYRAZINE)).lvc;
+        let n = 4000;
+        let drawn: Vec<Packet> = (0..n).map(|index| sampled(&model, index)).collect();
+        let bar = 4.0 * 0.5 * (2.0 / n as f64).sqrt();
+        for k in 0..4 {
+            for of in [|p: &Packet, k| p.centre[k], |p: &Packet, k| p.momentum[k]] {
+                let v = drawn.iter().map(|p| of(p, k).powi(2)).sum::<f64>() / n as f64;
+                assert!((v - 0.5).abs() < bar, "mode {k}: {v}");
+            }
+        }
+    }
+
+    /// The box of the packet itself is [`EXTENT`] inside the edges, and a sample's is
+    /// wider at every end by its distance; its points hold its momenta.
+    #[test]
+    fn a_samples_box_moves_with_it() {
+        assert_eq!([31.0, 32.0, 32.1, 41.0].map(smooth), [32, 32, 36, 48]);
+        let model = Model::read(models(PYRAZINE)).lvc;
+        let mut packet = excited(4);
+        for (q, p) in [(0.0, 0.0), (0.6, -0.8)] {
+            (packet.centre[2], packet.momentum[2]) = (q, p);
+            let axis = moved(&packet, 0.0)[2];
+            let band = grid::EDGE_FRACTION * (axis.max - axis.min);
+            let by = q.hypot(p);
+            let (min, max, momentum) = EXTENT[2];
+            assert!((axis.min + band - (min - by)).abs() < 1e-12);
+            assert!((axis.max - band - (max + by)).abs() < 1e-12);
+            let most = std::f64::consts::PI / axis.spacing();
+            assert!(most * (1.0 - MOMENTUM_EDGE) >= momentum + by);
+        }
+        // A start at rest has none of its momenta out there, one at the last holds a bin there.
+        let axes = [(); 4].map(|()| Axis {
+            min: -6.0,
+            max: 6.0,
+            n: 32,
+        });
+        let outer = [0.0, 8.3].map(|p| {
+            packet = excited(4);
+            packet.momentum[1] = p;
+            outer_momenta(&Wavepacket::frozen(&model, &axes, &packet, DT).unwrap())
+        });
+        assert!(outer[0] < 1e-12 && outer[1] > 0.2, "{outer:?}");
+    }
+
+    /// By hand, one time and three samples: the engine 0.2 over the exact samples and
+    /// they 0.1 over the packet.
+    #[test]
+    fn the_shares_are_the_parts() {
+        let exact: Vec<Vec<f64>> = [0.4, 0.5, 0.6].map(|x| vec![x]).to_vec();
+        let engine: Vec<Vec<f64>> = [0.6, 0.7, 0.8].map(|x| vec![x]).to_vec();
+        let s = shares(&exact, &engine, &[0.4]);
+        let se = 0.1 / 3.0_f64.sqrt();
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-14, "{a} for {b}");
+        (s.error.iter().zip([0.1, 0.2, 0.3])).for_each(|(a, b)| near(*a, b));
+        (s.spread.iter().zip([se, 0.0, se])).for_each(|(a, b)| near(*a, b));
+        (s.gap.iter().zip([0.1, se])).for_each(|(a, b)| near(*a, b));
+        (s.drawn.iter().zip([se, 0.0])).for_each(|(a, b)| near(*a, b));
     }
 
     /// The spread of `n` samples' mean, constant over the times.
