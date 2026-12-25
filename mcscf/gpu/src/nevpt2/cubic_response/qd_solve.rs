@@ -71,6 +71,9 @@ pub struct QdResponses {
     pub ci: Vec<f64>,
     /// Θ^A, a rotating pair r < s in order, likewise.
     pub theta: Vec<f64>,
+    /// 𝒲 of Φ's adjoint at z^c,A ([`zc::adjoint`]'s), the active
+    /// `n_act²` a coordinate.
+    pub w: Vec<f64>,
     /// Each column's products of H̃.
     pub products: Vec<usize>,
     /// Each column's unreduced residual.
@@ -323,6 +326,7 @@ pub fn qd_solve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let root = |r: usize| &c_host[r * l..(r + 1) * l];
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
     let n_rot = rotating.len();
+    let mut w_cols = Vec::with_capacity(k * a2);
     let (mut rhs_o, mut rhs_c, mut rhs_t) = (
         vec![0.0; k * count],
         vec![0.0; k * ny],
@@ -359,6 +363,7 @@ pub fn qd_solve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         )?;
         let x_host = read(gpu, host, &part(&x, 0, m2))?;
         let y_host = read(gpu, host, &part(&y, 0, ny))?;
+        w_cols.extend(read(gpu, host, &part(&w_act, 0, a2))?);
         let mut column = rows[col * per..(col + 1) * per].to_vec();
         for (g, z) in gradients.iter().zip(&zeta[col * equal.len()..]) {
             column.iter_mut().zip(g).for_each(|(c, g)| *c += z * g);
@@ -440,6 +445,7 @@ pub fn qd_solve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         orbital,
         ci,
         theta: theta_a,
+        w: w_cols,
         products,
         residuals,
     })
