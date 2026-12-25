@@ -5,7 +5,7 @@
 //! probe and inputs, `casscf` run at the fixtures' (Z, {z_r}, Θ)^C and ζ^C
 //! and again at ζ^C alone.
 //!
-//! **Check (a), ζ^C's share**: what ζ^C moves, `zeta_hessian` and
+//! **ζ^C's share**: what ζ^C moves, `zeta_hessian` and
 //! `koo_rows`' share (W^A's ζ^A ∇_K T, the call at ζ^C alone less
 //! `cas_parts::rows` at b^A's shares alone), contracted along the triple,
 //! against the harness's ζ^C·D_AB g along the whole path, κ_oo in it
@@ -15,15 +15,15 @@
 //! `zeta_hessian` case's. A triple whose term is within its bar is
 //! printed and not counted.
 //!
-//! **The whole multiplier term**, printed and not held: the call at λ^C
-//! and ζ^C less `rows` at the shares alone, `multiplier_z`'s λ^C share,
-//! against `qd_equal_multiplier_<sc|pc>`'s g_cas share (`cas`), at twice
-//! the row's difference error plus b^A's shares' bars through `rows`
-//! (`qd::rows_bar`) plus S = ‖A⁻¹‖ τ of the larger side, under PC plus
-//! ε / kept of the larger. Both sides are at the same committed λ^C and
-//! ζ^C, so the responses' own bars, which `cas_error` carries, cancel. Its
-//! (Z, {z_r})^C part misses that bar by up to about three times at this
-//! point, where ζ^C's closes.
+//! **Check (a), the whole multiplier term**: the call at λ^C and ζ^C less
+//! `rows` at the shares alone, `multiplier_z`'s λ^C share (every pair's
+//! θ^A in its CP columns), against `qd_equal_multiplier_<sc|pc>`'s g_cas
+//! share (`cas`), at twice the row's difference error plus b^A's shares'
+//! bars through `rows` (`qd::rows_bar`) plus S = ‖A⁻¹‖ τ of the larger
+//! side, under PC plus ε / kept of the larger. Both sides are at the same
+//! committed λ^C and ζ^C, so the responses' own bars, which `cas_error`
+//! carries, cancel. A triple the fixture records within its difference
+//! error is printed and not counted.
 //!
 //! Slow: the point's plan and this one.
 
@@ -78,7 +78,7 @@ const SHARES: std::ops::Range<usize> = 1..4;
     clippy::too_many_lines,
     reason = "the fixtures, then each triple's ζ^C share and whole term"
 )]
-fn the_qd_multiplier_terms_zeta_share_closes_at_equal_weights_sc_and_pc() {
+fn the_qd_multiplier_term_and_its_zeta_share_close_at_equal_weights_sc_and_pc() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
@@ -128,6 +128,7 @@ fn the_qd_multiplier_terms_zeta_share_closes_at_equal_weights_sc_and_pc() {
             Contraction::Sc => None,
             Contraction::Pc => Reference::read_case("qd_equal_", contraction).least_kept,
         };
+        let doc = Manifest::read("qd_equal_multiplier").doc["record"].clone();
         let shares_bar = rows_bar("qd_equal_b_shares", &p, k, SHARES);
         let b = b_shares::read("qd_equal_b_shares", contraction);
         let shares: Vec<f64> = (0..n * count)
@@ -145,7 +146,7 @@ fn the_qd_multiplier_terms_zeta_share_closes_at_equal_weights_sc_and_pc() {
             (&shares, &zero),
         );
         let (whole, bare) = (&got.parts[k], &got.bare[k]);
-        let mut counted = 0;
+        let (mut counted, mut whole_counted) = (0, 0);
         for (row, triple) in TRIPLES.iter().enumerate() {
             let d = triple.map(|i| &dirs[i][..]);
             let abs_d = triple.map(|i| dirs[i].iter().map(|v| v.abs()).collect::<Vec<f64>>());
@@ -183,7 +184,7 @@ fn the_qd_multiplier_terms_zeta_share_closes_at_equal_weights_sc_and_pc() {
                     ));
                 }
             }
-            // The whole term, printed.
+            // The whole term.
             let (koo, mz) = (
                 along(&whole[KOO], d) - koo_alone,
                 along(&whole[MZ], d) - along(&bare[MZ], d),
@@ -197,15 +198,33 @@ fn the_qd_multiplier_terms_zeta_share_closes_at_equal_weights_sc_and_pc() {
             let s = inverse_norm * TAU * larger;
             let kept = least_kept.map_or(0.0, |kept| f64::EPSILON / kept * larger);
             let bar = 2.0 * difference + along(&shares_bar, abs_d) + s + kept;
+            let (miss, seen) = (
+                (analytic - cas).abs(),
+                (doc[t]["visibility"][row][1].as_f64()).unwrap_or(0.0),
+            );
             println!(
                 "{contraction:?} {triple:?}: the whole term {analytic:+.10e} (κ_oo rows \
                  {koo:+.6e}, multiplier_z {mz:+.6e}) against cas {cas:+.10e}, off {:+.3e}, {:.3} \
-                 of the bar {bar:.3e}; its (Z, {{z_r}})^C part off {:+.3e}; not held",
+                 of the bar {bar:.3e}; visibility {seen:.1}",
                 analytic - cas,
-                (analytic - cas).abs() / bar,
-                (analytic - (koo_zeta + zeta)) - (cas - want)
+                miss / bar
             );
+            if seen <= 1.0 {
+                println!("{contraction:?} {triple:?}: within its difference error, not counted");
+                continue;
+            }
+            whole_counted += 1;
+            if miss > bar {
+                past.push(format!(
+                    "{contraction:?} {triple:?}: the whole term {analytic:e} against {cas:e}, \
+                     off {miss:e}, past {bar:e}"
+                ));
+            }
         }
+        assert!(
+            whole_counted > 0,
+            "{contraction:?}: no triple's whole term is visible"
+        );
         assert!(
             counted > 0,
             "{contraction:?}: no triple's ζ^C share is visible"

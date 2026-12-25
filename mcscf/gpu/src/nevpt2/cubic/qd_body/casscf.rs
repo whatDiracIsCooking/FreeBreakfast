@@ -10,7 +10,9 @@
 //! RDMs); `multiplier_z` by [`multiplier_z`] over
 //! [`sa_terms::Tenants::z_terms`] at λ̃^C = λ^C +
 //! [`cas_parts::frame_multipliers`] at κ_oo^C + ½ κ_nr^C, every root's CI
-//! rows and Θ at the rotating pairs; and `zeta_hessian`, ζ's Hessian
+//! rows and Θ at the rotating pairs, along the CP columns with every
+//! pair's θ^A where a pair is equal ([`Rotations::Every`], Θ zero there);
+//! and `zeta_hessian`, ζ's Hessian
 //! shares at ζ^C in the multiplier term, D_AB (ζ^C·T) by [`multiplier_z`]
 //! over [`zeta_terms`]' three shares, ζ unturned. Each `(3 n_atom)³` over
 //! the caller's coordinates, unsummed. E_ρ's k = 3 is the skeleton step's,
@@ -23,9 +25,8 @@
 //! coordinate at ζ^C, the pairs' n(n−1)/2 against the coordinates' 3
 //! n_atom, and the block of coordinate C is the pairs' folded on the host.
 //! Each pair's block is the QD Hessian's ζ share: ∂²T/∂R∂R, ∂²T/∂R∂λ
-//! against the CP columns x^A at
-//! [`Rotations::Every`](crate::third_derivative::Rotations::Every) both
-//! ways round, and Λᵀ (∂²T/∂λ∂λ) Λ over them.
+//! against the CP columns x^A at [`Rotations::Every`] both ways round,
+//! and Λᵀ (∂²T/∂λ∂λ) Λ over them.
 //!
 //! **One coordinate set**, as `one_root::casscf`'s: every stack it takes
 //! is a column a coordinate in the caller's order, and the integral
@@ -53,7 +54,7 @@ use crate::hessian_response::Columns;
 use crate::home;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
-use crate::third_derivative::{self, ThirdDerivative};
+use crate::third_derivative::{self, Rotations, ThirdDerivative};
 use crate::zeta_terms::xx::{self, Blocks};
 use crate::zeta_terms::{self, Polarized};
 use crate::zvector::rotating_pairs;
@@ -66,7 +67,8 @@ const GPU0: usize = 0;
 /// caller's layouts hold: [`ResponseSpans::mixture`]'s, then
 /// [`cas_parts::spans`]' at the weights, a sigma, the Z terms' (the
 /// explicit pass's, the walk's, the operator's, the connection's and
-/// [`sa_terms::Spans::with_terms`]'), and on gpu0 a multiplier, the
+/// [`sa_terms::Spans::with_terms`]', and where a pair is equal its
+/// [`Rotations::Every`] twin's), and on gpu0 a multiplier at every pair, the
 /// coupled product's columns and rows, and their pinned host end; then
 /// ζ's ([`zeta_terms::Spans`]' and [`xx::Spans`]' over the coordinates'
 /// columns), the CP columns at every pair's rotation and ζ's folded RDMs
@@ -83,6 +85,7 @@ pub struct Spans {
     op: third_derivative::Spans,
     connection: exy::Spans,
     terms: sa_terms::Spans,
+    terms_every: Option<sa_terms::Spans>,
     multiplier: Span<f64>,
     coupled: [Span<f64>; 4],
     host: Span<f64>,
@@ -135,7 +138,6 @@ impl Spans {
         let r = weights.len();
         let count = Pairs::new(m, nc, a)?.count();
         let lr = r * sets.0.count() * sets.1.count();
-        let size = count + lr + rotating_pairs(weights).filter(|&p| p).count();
         let mix = ResponseSpans::mixture(
             (&mut *device, &mut *pinned),
             (dims, n_atom),
@@ -186,7 +188,21 @@ impl Spans {
             (most, most),
         )?
         .with_terms((&mut *device, &mut *pinned), n_atom);
-        let multiplier = device.span(size);
+        let terms_every = match rotating_pairs(weights).all(|rotates| rotates) {
+            true => None,
+            false => Some(
+                sa_terms::Spans::with_rotations(
+                    (&mut *device, &mut *pinned),
+                    dims,
+                    orbitals,
+                    (dim, weights),
+                    (most, most),
+                    Rotations::Every,
+                )?
+                .with_terms((&mut *device, &mut *pinned), n_atom),
+            ),
+        };
+        let multiplier = device.span(count + lr + r * (r - 1) / 2);
         let coupled = [count, lr, count, lr].map(|len| device.span(len));
         let n3 = 3 * n_atom;
         let every = count + lr + r * (r - 1) / 2;
@@ -227,6 +243,7 @@ impl Spans {
             op,
             connection,
             terms,
+            terms_every,
             multiplier,
             coupled,
             host,
@@ -283,6 +300,7 @@ impl Spans {
             op: self.op.carve(lease),
             connection: self.connection.carve(lease),
             terms: self.terms.carve(lease),
+            terms_every: self.terms_every.map(|spans| spans.carve(lease)),
             multiplier: dev(self.multiplier),
             coupled: self.coupled.map(dev),
             host: Some(lease.pinned(GPU0, self.host)),
@@ -311,6 +329,7 @@ pub struct Tenants<'a> {
     op: third_derivative::Tenants<'a>,
     connection: exy::Tenants<'a>,
     terms: sa_terms::Tenants<'a>,
+    terms_every: Option<sa_terms::Tenants<'a>>,
     multiplier: DeviceScratch<'a, f64>,
     coupled: [DeviceScratch<'a, f64>; 4],
     host: Option<PinnedScratch<'a, f64>>,
@@ -427,6 +446,7 @@ pub fn casscf(
         op: op_tenants,
         connection,
         terms,
+        terms_every,
         multiplier,
         coupled,
         host,
@@ -543,6 +563,19 @@ pub fn casscf(
     let (s_x, h_x) = average.first;
     #[allow(clippy::disallowed_macros, reason = "one coordinate's n² block")]
     let mut block = vec![0.0; n * n];
+    // The CP columns with the equal pairs' θ^A, for an average with any.
+    let wide = shape.every;
+    let mut stacks: [Vec<f64>; 3] = Default::default();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the CP columns' three stacks, a column a coordinate"
+    )]
+    for column in average.lambda[..n * wide].chunks(wide) {
+        stacks[0].extend_from_slice(&column[..count]);
+        stacks[1].extend_from_slice(&column[count..count + lr]);
+        stacks[2].extend_from_slice(&column[count + lr..]);
+    }
+    let wide_columns = Columns::new((&stacks[0], &stacks[1], &stacks[2]), (count, lr), n);
     multiplier_z(
         0..n,
         &mut block,
@@ -562,6 +595,51 @@ pub fn casscf(
                 .iter_mut()
                 .zip(&lambdas[c * size..][..size])
                 .for_each(|(t, l)| *t += l);
+            if let Some(every_terms) = terms_every.as_mut() {
+                // Every pair's rotation a parameter, Θ zero at an equal pair.
+                #[allow(clippy::disallowed_macros, reason = "λ̃^C at every pair")]
+                let mut padded = vec![0.0; wide];
+                padded[..count + lr].copy_from_slice(&tilde[..count + lr]);
+                let mut slots = tilde[count + lr..].iter();
+                for (to, rotates) in padded[count + lr..].iter_mut().zip(rotating_pairs(weights)) {
+                    if rotates {
+                        *to = *slots.next().unwrap_or(&0.0);
+                    }
+                }
+                let mut end = home(host, "the multiplier's");
+                end[..wide].copy_from_slice(&padded);
+                let end = turn_read!(
+                    held.gpu(GPU0)
+                        .stream()
+                        .upload(&mut part_mut(&mut *multiplier, 0, wide), end)?
+                )?;
+                *host = Some(end);
+                let mut op = ThirdDerivative::with_rotations(
+                    manager,
+                    (dims, average.basis.0),
+                    held,
+                    (point.c, point.h),
+                    sets,
+                    (part(&point.roots, 0, lr), weights),
+                    part(&*multiplier, 0, wide),
+                    &mut *op_tenants,
+                    Rotations::Every,
+                )?;
+                return every_terms.z_terms(
+                    manager,
+                    bases,
+                    held,
+                    (&mut *walk, &mut *sigma, sets),
+                    (&mut *connection, &mut *explicit),
+                    &mut op,
+                    (s_x, h_x, average.charges),
+                    average.fit,
+                    point,
+                    average.active,
+                    (&wide_columns, &padded),
+                    block,
+                );
+            }
             let mut end = home(host, "the multiplier's");
             end[..size].copy_from_slice(&tilde);
             let end = turn_read!(
