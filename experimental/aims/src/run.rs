@@ -89,6 +89,21 @@ pub struct Settings {
     /// child per state by it ([`run`]). No force: the dipole's gradient is left
     /// out. [`alone`] builds the basis under it. Refused in mode [`Coupling::Crude`].
     pub field: Option<(Pulse, [f64; 3])>,
+    /// The most the norm `c†Sc` may change by over one step, or over one
+    /// substep under [`Settings::refine`], either way (#7068); `None`, any
+    /// change. Past it the step is refused: retaken finer
+    /// ([`Trigger::Norm`]), or without a refinement [`Error::NormStep`]. Under
+    /// [`Propagator::Orthonormal`], which keeps the norm of what it carries, the
+    /// bound is on what the step projected out ([`Projection::norm`]).
+    pub norm_step: Option<f64>,
+    /// The most the norm may have drifted by from the run's start, either way,
+    /// at any step's end, what was [`Outcome::pruned`] counted with it
+    /// ([`Outcome::norm_drift`]); `None`, any drift. At the first point past it
+    /// the run ends with [`Error::NormRun`]. Under
+    /// [`Propagator::Orthonormal`] the bound is on what the steps projected out
+    /// in all ([`Outcome::norm_bound`]). A point counts when the run reaches it,
+    /// as a refused step does, though a rebuild might have gone back past it.
+    pub norm_run: Option<f64>,
 }
 
 /// The rule that removes a dead TBF (#6830): one whose Mulliken population
@@ -153,6 +168,17 @@ pub enum Error {
     /// with its momentum changed along this, not [`Direction::Momentum`]: the
     /// two states have no coupling vector.
     Direction(Direction),
+    /// The step from `time` changed the norm by `change`, over
+    /// [`Settings::norm_step`], with no [`Settings::refine`] to retake it.
+    NormStep { time: f64, change: f64, bound: f64 },
+    /// At `time` the norm, `norm` there, had `drift`ed past
+    /// [`Settings::norm_run`].
+    NormRun {
+        time: f64,
+        norm: f64,
+        drift: f64,
+        bound: f64,
+    },
 }
 
 impl fmt::Display for Error {
@@ -169,6 +195,23 @@ impl fmt::Display for Error {
             Error::Direction(d) => write!(
                 f,
                 "a child made by a potential takes the direction Momentum, not {d:?}"
+            ),
+            Error::NormStep {
+                time,
+                change,
+                bound,
+            } => write!(
+                f,
+                "step from t = {time}: the norm changed by {change:e}, over the step's bound {bound:e}"
+            ),
+            Error::NormRun {
+                time,
+                norm,
+                drift,
+                bound,
+            } => write!(
+                f,
+                "at t = {time} the norm is {norm}: it has drifted by {drift:e}, over the run's bound {bound:e}"
             ),
         }
     }
@@ -1449,6 +1492,7 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
             (memo.point, memo.level, memo.sub) = (n, level, sub);
             basis.stand(Tick { n, level, at: sub }.time(dt));
             let before = settings.refine.map(|_| basis.tbfs().to_vec());
+            let norm = settings.norm_step.map(|bound| (bound, basis.norm()));
             let step = match basis.step_named(memo, h) {
                 Ok(step) => step,
                 Err(error) => {
@@ -1465,6 +1509,22 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     .any(|(b, a)| refine::energy_refused(r, b, a, h));
                 if refused {
                     return Ok(Some(Trigger::Energy));
+                }
+            }
+            if let Some((bound, norm)) = norm {
+                let change = match settings.propagator {
+                    Propagator::Midpoint => (basis.norm() - norm).abs(),
+                    Propagator::Orthonormal { .. } => step.projected.norm,
+                };
+                if change > bound {
+                    return match settings.refine {
+                        Some(_) => Ok(Some(Trigger::Norm)),
+                        None => Err(Error::NormStep {
+                            time: t,
+                            change,
+                            bound,
+                        }),
+                    };
                 }
             }
             match settings.propagator {
@@ -1770,6 +1830,22 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
                     memo.ids.clone(),
                 );
                 continue 'steps;
+            }
+        }
+
+        // The norm at the step's end, where no refusal and no child has gone back.
+        if let Some(bound) = settings.norm_run {
+            let drift = match settings.propagator {
+                Propagator::Midpoint => s.track.drift,
+                Propagator::Orthonormal { .. } => s.track.bound,
+            };
+            if drift > bound {
+                return Err(Error::NormRun {
+                    time: next.time(dt),
+                    norm: s.basis.norm(),
+                    drift,
+                    bound,
+                });
             }
         }
 
@@ -2682,6 +2758,8 @@ impl<C> Field<C> for Settings {
         w.field("prune", &self.prune);
         w.field("flip", &self.flip);
         w.field("field", &self.field);
+        w.field("norm_step", &self.norm_step);
+        w.field("norm_run", &self.norm_run);
     }
     fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
         Ok(Settings {
@@ -2697,6 +2775,8 @@ impl<C> Field<C> for Settings {
             prune: r.optional("prune")?.flatten(),
             flip: r.optional("flip")?.unwrap_or_default(),
             field: r.optional("field")?.flatten(),
+            norm_step: r.optional("norm_step")?.flatten(),
+            norm_run: r.optional("norm_run")?.flatten(),
         })
     }
 }
@@ -3361,6 +3441,8 @@ mod tests {
                 propagator: Default::default(),
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let e = ensemble(&cut, &packet, 4, 4961, &settings, &pool(2)).unwrap();
             for o in &e.outcomes {
@@ -3420,6 +3502,8 @@ mod tests {
                 propagator: Default::default(),
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let mut s = Surrogate::new(Cut::WIDE, Signs::Seeded(7));
             let g = Gaussian::new(
@@ -3476,6 +3560,8 @@ mod tests {
                 propagator: Default::default(),
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let e = ensemble(
                 &crate::model::Cone::STANDARD,
@@ -3541,6 +3627,8 @@ mod tests {
                 propagator: Default::default(),
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let mut s = Surrogate::new(model, Signs::Seeded(4963));
             let b = alone(&mut s, g.clone(), 1, &masses, 2, &settings).unwrap();
@@ -3590,6 +3678,17 @@ mod tests {
         propagator: Propagator,
         copies: usize,
     ) -> Outcome<Eigenvectors> {
+        at_one_width_within(mode, substeps, propagator, copies, [None; 2]).unwrap()
+    }
+
+    /// [`at_one_width`] under [`Settings::norm_step`] and [`Settings::norm_run`].
+    fn at_one_width_within(
+        mode: Coupling,
+        substeps: usize,
+        propagator: Propagator,
+        copies: usize,
+        bounds: [Option<f64>; 2],
+    ) -> Result<Outcome<Eigenvectors>, Error> {
         let cone = Packet {
             state: 1,
             centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
@@ -3612,6 +3711,8 @@ mod tests {
             propagator,
             flip: Default::default(),
             field: None,
+            norm_step: bounds[0],
+            norm_run: bounds[1],
         };
         let mut s = Surrogate::new(model, Signs::Seeded(4963));
         let first = alone(&mut s, g, 1, &masses, 2, &settings).unwrap().tbfs()[0].clone();
@@ -3626,7 +3727,7 @@ mod tests {
         let b = Basis::new(tbfs, c, mode)
             .with_substeps(substeps)
             .with_propagator(propagator);
-        run(&mut s, b, 2, &settings).unwrap()
+        run(&mut s, b, 2, &settings)
     }
 
     /// #6210: with no direction under the cut, [`Propagator::Orthonormal`]
@@ -3743,6 +3844,8 @@ mod tests {
                 propagator: Propagator::Orthonormal { cut },
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let go = |seed| {
                 let mut s = Counted::new(Surrogate::new(Cut::WIDE, Signs::Seeded(seed)));
@@ -3806,6 +3909,8 @@ mod tests {
             propagator: Default::default(),
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let at = |x: f64, y: f64| Gaussian::new(vec![x, y], vec![0.0; 2], 0.0, vec![0.5; 2]);
         let masses = [model.mass(); 2];
@@ -4023,6 +4128,8 @@ mod tests {
                 propagator: Propagator::Orthonormal { cut: 1e-6 },
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let ran = |keep| {
                 let mut e = LvcSurrogate::new(model.clone(), Signs::Seeded(6249));
@@ -4059,6 +4166,8 @@ mod tests {
             propagator: Default::default(),
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let g = wigner(&mut ChaCha8Rng::seed_from_u64(4961), &packet);
         let made = |settings: &Settings| {
@@ -4153,6 +4262,8 @@ mod tests {
                 propagator: Default::default(),
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let steps = (settings.time / settings.dt).round() as usize;
             let per = 1 << refine.map_or(0, |r| r.least);
@@ -4318,6 +4429,8 @@ mod tests {
                 flip: Default::default(),
                 prune: None,
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let mut s = Counted::new(surrogate());
             let b = alone(&mut s, g.clone(), 1, &masses, 2, &settings).unwrap();
@@ -4419,6 +4532,8 @@ mod tests {
                 flip: Default::default(),
                 prune: None,
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let mut s = Reversed::new(Surrogate::new(Cut::WIDE, Signs::Off));
             let basis = four(&mut s, &settings);
@@ -4478,6 +4593,8 @@ mod tests {
             flip: Default::default(),
             prune: None,
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let walled = || Walled {
             inner: Surrogate::new(Cut::WIDE, Signs::Off),
@@ -4524,6 +4641,8 @@ mod tests {
                 propagator: Default::default(),
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             sampled(&Cut::WIDE, &cut, 4961, &settings, true)
         };
@@ -4577,6 +4696,8 @@ mod tests {
             propagator: Default::default(),
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let go = |settings: &Settings, screen: f64| {
             let mut s = Counted::new(Surrogate::new(model, Signs::Seeded(4963)));
@@ -4760,6 +4881,8 @@ mod tests {
             prune: None,
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let dir = std::env::temp_dir().join(format!("fb-aims-6220-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -4793,6 +4916,8 @@ mod tests {
             prune: None,
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let _ = run(&mut s, basis, 2, &settings);
     }
@@ -4821,6 +4946,8 @@ mod tests {
             prune: None,
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let key = |parent| Key::Spawn {
             parent,
@@ -4892,6 +5019,8 @@ mod tests {
                 prune: None,
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let (mut s, mut basis) = crude(Signs::Seeded(6238), &places, &one);
             basis.prepare(&mut s).unwrap();
@@ -4939,6 +5068,8 @@ mod tests {
             propagator: Propagator::Orthonormal { cut },
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let go = |seed| {
             let mut s = Counted::new(Surrogate::new(Cut::WIDE, Signs::Seeded(seed)));
@@ -4985,6 +5116,8 @@ mod tests {
             prune: None,
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let root = std::env::temp_dir().join(format!("fb-aims-6218-{}", std::process::id()));
         let files = |name: &str, stop| Files {
@@ -5072,6 +5205,8 @@ mod tests {
                 prune: None,
                 flip: Flip::Refuse,
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let run = |settings: &Settings| {
                 let mut s = Surrogate::new(model, Signs::Seeded(6833));
@@ -5173,6 +5308,8 @@ mod tests {
                 prune: None,
                 flip: Flip::Follow,
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let fresh = |seed| Surrogate::new(model, Signs::Seeded(seed));
             let begin = |s: &mut Surrogate<_>| {
@@ -5310,6 +5447,8 @@ mod tests {
                 prune: None,
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let steps = 300;
             let dir = |name: &str| root.join(format!("{mode:?}-{}-{name}", refine.is_some()));
@@ -5485,6 +5624,8 @@ mod tests {
                 propagator,
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let fresh = || Surrogate::new(model, Signs::Seeded(4963));
             let begin =
@@ -5652,6 +5793,8 @@ mod tests {
                     propagator: Default::default(),
                     flip: Default::default(),
                     field: None,
+                    norm_step: None,
+                    norm_run: None,
                 };
                 let fine = Settings {
                     dt: coarse.dt / f64::from(1 << k),
@@ -5780,6 +5923,8 @@ mod tests {
             propagator: Default::default(),
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let go = |bound: f64, keep: bool| {
             let mut s = Leash {
@@ -5832,6 +5977,273 @@ mod tests {
         println!("{e}");
     }
 
+    /// [`basis::tests::THREE`] on the wide cut in mode `Crude`, all overlapping,
+    /// through the passage at dt = 2 to t = 800, spawning shut: under
+    /// [`Propagator::Midpoint`] the run whose norm drifts by 1.3e-4
+    /// (`basis::tests::crude_norm_drift_is_the_integrators`), `bounds` its
+    /// [`Settings::norm_step`] and [`Settings::norm_run`]. With it the norm at
+    /// every point reached, the start's first.
+    fn losing(
+        refine: Option<Refine>,
+        bounds: [Option<f64>; 2],
+    ) -> (Result<Outcome<Eigenvectors>, Error>, Vec<f64>) {
+        use crate::basis::tests::{AMPLITUDES, THREE, crude};
+        let (mut s, basis) = crude(Signs::Seeded(6221), &THREE, &AMPLITUDES);
+        let settings = Settings {
+            mode: Coupling::Crude,
+            spawning: Spawning {
+                threshold: f64::INFINITY,
+                ..Spawning::new(Direction::Coupling)
+            },
+            dt: 2.0,
+            time: 800.0,
+            elements: Elements::Centroid,
+            substeps: 1,
+            refine,
+            selection: None,
+            propagator: Propagator::Midpoint,
+            prune: None,
+            flip: Default::default(),
+            field: None,
+            norm_step: bounds[0],
+            norm_run: bounds[1],
+        };
+        let mut norms = vec![];
+        let o = run_watched(&mut s, basis, 2, &settings, 1, &mut |_, b| {
+            norms.push(b.norm())
+        });
+        (o, norms)
+    }
+
+    /// The refinement that only the norm's bound starts.
+    const BY_NORM: Refine = Refine {
+        levels: 3,
+        energy: f64::INFINITY,
+        least: 0,
+        coupling: 0,
+    };
+
+    /// #7068: at a bound of half the largest step's change of the norm, the run
+    /// that loses norm is refused at the first step past it, named with its
+    /// change, and with [`Settings::refine`] runs to the readout, every interval's
+    /// change within the bound: the midpoint's error is third order in a step,
+    /// so a halving leaves a quarter of the interval's. No other trigger fired.
+    /// A bound at the largest change itself refuses nothing and leaves the run
+    /// as it is to the bit; at the floor the refusal is [`Error::Floor`].
+    #[test]
+    fn a_step_that_changes_the_norm_is_refused_and_retaken_finer() {
+        let (plain, norms) = losing(None, [None; 2]);
+        let plain = plain.unwrap();
+        assert_eq!(norms.len(), 401);
+        let changes =
+            |norms: &[f64]| -> Vec<f64> { norms.windows(2).map(|w| (w[1] - w[0]).abs()).collect() };
+        let free = changes(&norms);
+        let largest = free.iter().copied().fold(0.0, f64::max);
+        let bound = largest / 2.0;
+        let first = free.iter().position(|&x| x > bound).unwrap();
+
+        let (refused, reached) = losing(None, [Some(bound), None]);
+        let refused = refused.unwrap_err();
+        assert_eq!(
+            refused,
+            Error::NormStep {
+                time: 2.0 * first as f64,
+                change: free[first],
+                bound,
+            }
+        );
+        assert_eq!(reached, norms[..=first]);
+        let text = refused.to_string();
+        assert!(text.contains("the norm changed by"), "{text}");
+
+        let (refined, reached) = losing(Some(BY_NORM), [Some(bound), None]);
+        let refined = refined.unwrap();
+        assert_eq!(reached.len(), 401);
+        let kept = changes(&reached).into_iter().fold(0.0, f64::max);
+        assert!(kept <= bound, "{kept:e} over {bound:e}");
+        assert!(refined.rejections.norm > 0);
+        assert_eq!(refined.rejections.total(), refined.rejections.norm);
+        assert!(refined.norm_drift < plain.norm_drift);
+        println!(
+            "drift {:.2e}, largest step {largest:.2e}; bound {bound:.2e}: {text}; refined, \
+             {} refused, largest interval {kept:.2e}, drift {:.2e}",
+            plain.norm_drift, refined.rejections.norm, refined.norm_drift
+        );
+
+        let (whole, _) = losing(None, [Some(largest), Some(plain.norm_drift)]);
+        same(&whole.unwrap(), &plain);
+        let (floor, _) = losing(
+            Some(Refine {
+                levels: 0,
+                ..BY_NORM
+            }),
+            [Some(bound), None],
+        );
+        assert_eq!(
+            floor.unwrap_err(),
+            Error::Floor(Floor {
+                time: 2.0 * first as f64,
+                substep: 2.0,
+                trigger: Trigger::Norm,
+            })
+        );
+    }
+
+    /// #7068: at a bound of half its drift the same run, not refined, ends at
+    /// the first point past it, told with the norm there. Refined by a bound on
+    /// the step that keeps the drift under it, it does not.
+    #[test]
+    fn a_run_ends_where_its_norm_has_drifted() {
+        let (plain, norms) = losing(None, [None; 2]);
+        let bound = plain.unwrap().norm_drift / 2.0;
+        let drift = |norm: &f64| (norm - norms[0]).abs();
+        let first = norms.iter().position(|x| drift(x) > bound).unwrap();
+        let (ended, reached) = losing(None, [None, Some(bound)]);
+        let ended = ended.unwrap_err();
+        assert_eq!(
+            ended,
+            Error::NormRun {
+                time: 2.0 * first as f64,
+                norm: norms[first],
+                drift: drift(&norms[first]),
+                bound,
+            }
+        );
+        assert_eq!(reached, norms[..first]);
+        println!("{ended}");
+        // A finer step everywhere has a quarter of the drift.
+        let finer = Refine {
+            least: 1,
+            ..BY_NORM
+        };
+        let o = losing(Some(finer), [None, Some(bound)]).0.unwrap();
+        assert!(o.norm_drift <= bound, "{:e}", o.norm_drift);
+    }
+
+    /// #7068: under [`Propagator::Orthonormal`] both bounds are on what the
+    /// steps projected out, not on the norm: the cone's run at a cut that leaves
+    /// directions out is refused at the step that first loses more than half the
+    /// most any does, and ends where the losses first pass half their sum.
+    #[test]
+    fn the_orthonormal_steps_bounds_are_on_what_it_projects_out() {
+        let wide = Propagator::Orthonormal { cut: 0.3 };
+        let ran = |bounds| at_one_width_within(Coupling::Overlap, 1, wide, 1, bounds);
+        let plain = ran([None; 2]).unwrap();
+        let lost = &plain.projected;
+        let bound = lost.iter().map(|(_, p)| p.norm).fold(0.0, f64::max) / 2.0;
+        assert!(bound > 0.0);
+        let (time, p) = lost.iter().find(|(_, p)| p.norm > bound).unwrap();
+        let refused = ran([Some(bound), None]).unwrap_err();
+        println!("{refused}");
+        assert_eq!(
+            refused,
+            Error::NormStep {
+                time: time - 2.0,
+                change: p.norm,
+                bound,
+            }
+        );
+
+        let bound = plain.norm_bound / 2.0;
+        let mut drift = 0.0;
+        let (time, _) = (lost.iter())
+            .find(|(_, p)| {
+                drift += p.norm;
+                drift > bound
+            })
+            .unwrap();
+        let ended = ran([None, Some(bound)]).unwrap_err();
+        println!("{ended}");
+        let Error::NormRun {
+            time: t, drift: d, ..
+        } = ended
+        else {
+            panic!("{ended}");
+        };
+        assert_eq!((t, d), (*time, drift));
+    }
+
+    /// #7068: a run with both bounds, stopped before an interval the norm's
+    /// bound refines and within the refined stretch, resumes to the
+    /// uninterrupted one to the bit with its refusals; and a checkpoint from
+    /// before the bounds and their count, made by hand by dropping their lines,
+    /// reads as one without.
+    #[test]
+    fn a_resumed_run_keeps_the_norms_bounds() {
+        let root = std::env::temp_dir().join(format!("fb-aims-7068-{}", std::process::id()));
+        use crate::basis::tests::{AMPLITUDES, THREE, crude};
+        let free = losing(None, [None; 2]).1;
+        let change = |w: &[f64]| (w[1] - w[0]).abs();
+        let bound = free.windows(2).map(change).fold(0.0, f64::max) / 2.0;
+        let at = free.windows(2).position(|w| change(w) > bound).unwrap();
+        let go = |name: &str, stop, bounds: [Option<f64>; 2]| {
+            let (mut s, basis) = crude(Signs::Seeded(6221), &THREE, &AMPLITUDES);
+            let settings = Settings {
+                mode: Coupling::Crude,
+                spawning: Spawning {
+                    threshold: f64::INFINITY,
+                    ..Spawning::new(Direction::Coupling)
+                },
+                dt: 2.0,
+                time: 800.0,
+                elements: Elements::Centroid,
+                substeps: 1,
+                refine: Some(BY_NORM),
+                selection: None,
+                propagator: Propagator::Midpoint,
+                prune: None,
+                flip: Default::default(),
+                field: None,
+                norm_step: bounds[0],
+                norm_run: bounds[1],
+            };
+            let files = Files {
+                dir: root.join(name),
+                stop,
+                ..Default::default()
+            };
+            start_overlapping(&mut s, basis, 2, &settings, &files).unwrap()
+        };
+        let on = |name: &str| {
+            let files = Files {
+                dir: root.join(name),
+                ..Default::default()
+            };
+            let mut s = Counted::new(Surrogate::new(Cut::WIDE, Signs::Seeded(1)));
+            let (ended, _) = resume_overlapping(&mut s, &files).unwrap();
+            let Ended::Done(o) = ended else {
+                panic!("no stop");
+            };
+            o
+        };
+        let bounds = [Some(bound), Some(1.0)];
+        let Ended::Done(whole) = go("whole", None, bounds) else {
+            panic!("no stop");
+        };
+        for stop in [at, at + 2] {
+            let name = format!("{stop}");
+            go(&name, Some(stop), bounds);
+            let resumed = on(&name);
+            same(&resumed, &whole);
+            assert_eq!(resumed.rejections, whole.rejections);
+        }
+
+        let Ended::Done(whole) = go("plain", None, [None; 2]) else {
+            panic!("no stop");
+        };
+        go("old", Some(at), [None; 2]);
+        let old = root.join("old");
+        let body = checkpoint::body(&old.join(checkpoint::LATEST)).unwrap();
+        let without: Vec<&str> = (body.lines())
+            .filter(|l| !["norm_step -", "norm_run -", "norm 0"].contains(l))
+            .collect();
+        // The bounds once, the count in the record and in the one snapshot.
+        assert_eq!(without.len() + 4, body.lines().count());
+        checkpoint::save(&old, &without.join("\n")).unwrap();
+        same(&on("old"), &whole);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     /// #5420, the energy trigger: one TBF alone on the narrow cut at
     /// dt = 50, spawning off, refinement at its defaults. The run is
     /// replayed here TBF by TBF (its motion does not depend on the
@@ -5860,6 +6272,8 @@ mod tests {
             propagator: Default::default(),
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
         let mut s = Surrogate::new(cut, Signs::Seeded(5423));
@@ -5946,6 +6360,8 @@ mod tests {
             propagator: Default::default(),
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let cone = crate::model::Cone::STANDARD;
         // As `ensemble`'s sample 18.
@@ -6016,6 +6432,8 @@ mod tests {
                 propagator: Default::default(),
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let fine = Settings {
                 dt: coarse.dt / f64::from(1 << K),
@@ -6114,6 +6532,8 @@ mod tests {
                 propagator: Default::default(),
                 flip: Default::default(),
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let runs = |keep| {
                 [
@@ -6198,6 +6618,8 @@ mod tests {
                     propagator: Default::default(),
                     flip: Default::default(),
                     field: None,
+                    norm_step: None,
+                    norm_run: None,
                 };
                 let e = ensemble(&Cut::NARROW, &packet, 50, 4961, &settings, &pool).unwrap();
                 let rejections = e.outcomes.iter().fold(Rejections::default(), |mut a, o| {
@@ -6250,6 +6672,8 @@ mod tests {
             propagator: Default::default(),
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         (LvcSurrogate::new(model, Signs::Seeded(6832)), settings)
     }
@@ -6541,6 +6965,8 @@ mod tests {
             }),
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         }
     }
 
@@ -6902,6 +7328,8 @@ mod tests {
             prune: None,
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         (s.with_blocks(&[vec![0], vec![1]]).unwrap(), settings)
     }
@@ -7268,6 +7696,8 @@ mod tests {
                 prune: None,
                 flip: Flip::Refuse,
                 field: None,
+                norm_step: None,
+                norm_run: None,
             };
             let pool = pool(2);
             let a = ensemble(&cone, &packet, 3, 4962, &settings, &pool).unwrap();
@@ -7329,6 +7759,8 @@ mod tests {
             prune: None,
             flip: Flip::Refuse,
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         for draws in [Draws::InTurn(1), Draws::Streams(1)] {
             let of = |n| ensemble(&model, &packet, n, draws, &settings, &pool(2)).unwrap();
@@ -7406,6 +7838,8 @@ mod tests {
                 field: Some((pulse, along)),
                 prune: None,
                 flip: Flip::Refuse,
+                norm_step: None,
+                norm_run: None,
             };
             let dir = |name: &str| root.join(format!("{mode:?}-{}-{name}", refine.is_some()));
             let files = |name: &str, stop| Files {
@@ -7493,7 +7927,7 @@ mod tests {
                 },
             );
             let body = w.finish();
-            let before = body.strip_suffix("\nfield -").unwrap();
+            let (before, _) = body.split_once("\nfield -").unwrap();
             let unit = |_: &[u8]| Ok(());
             let back: Settings = Reader::new(before, &unit).field("settings").unwrap();
             assert_eq!(
@@ -7538,6 +7972,8 @@ mod tests {
                 field: Some((pulse, [1.0, 0.0, 0.0])),
                 prune: None,
                 flip: Flip::Refuse,
+                norm_step: None,
+                norm_run: None,
             };
             let b = alone(&mut s, g.clone(), 0, &[2000.0], 2, &settings).unwrap();
             let mut joined = None;
@@ -7599,6 +8035,8 @@ mod tests {
             propagator: Propagator::Orthonormal { cut: 1e-6 },
             field: Some((constant, [1.0, 0.0, 0.0])),
             flip: Flip::Refuse,
+            norm_step: None,
+            norm_run: None,
         };
         let g = Gaussian::new(vec![-1.5], vec![20.0], 0.0, vec![0.5]);
         let b = alone(&mut s, g, 0, &[2000.0], 2, &settings).unwrap();
@@ -7663,6 +8101,8 @@ mod tests {
                 prune: None,
                 flip: Flip::Follow,
                 field: Some((pulse, [1.0, 0.0, 0.0])),
+                norm_step: None,
+                norm_run: None,
             };
             let begin = |s: &mut LvcSurrogate| {
                 let g = Gaussian::new(vec![-1.0], vec![20.0], 0.0, vec![0.5]);

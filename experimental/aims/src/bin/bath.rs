@@ -618,6 +618,8 @@ impl Case {
             prune: self.prune.then(Prune::default),
             flip: self.flip,
             field: None,
+            norm_step: None,
+            norm_run: None,
         }
     }
 }

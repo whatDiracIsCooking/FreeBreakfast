@@ -1644,6 +1644,8 @@ mod the_aims_binary {
             prune: None,
             flip: Default::default(),
             field: None,
+            norm_step: None,
+            norm_run: None,
         };
         let mut finals = vec![];
         let mut dirs = vec![];
@@ -3197,6 +3199,8 @@ mod where_a_child_is_tested_flips_and_pruning {
             prune: None,
             field: None,
             flip: Flip::Refuse,
+            norm_step: None,
+            norm_run: None,
         };
         assert_eq!(before.spawning.tested, Tested::Spawn);
         assert_eq!(before.spawning.parent_floor, None);

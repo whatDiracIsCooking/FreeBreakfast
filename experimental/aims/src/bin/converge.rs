@@ -439,6 +439,8 @@ impl<M: Diabatic + Clone + Into<Lvc> + Send + Sync> Study<M> {
             prune: None,
             flip: self.flip,
             field: None,
+            norm_step: None,
+            norm_run: None,
         }
     }
 

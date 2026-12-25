@@ -416,7 +416,8 @@ named!(Trigger {
     NotConverged,
     Overlap,
     Energy,
-    Coupling
+    Coupling,
+    Norm
 });
 named!(Tested { Spawn, Entry, Path });
 named!(Flip { Refuse, Follow });
@@ -610,12 +611,6 @@ fields!(Refine {
     levels,
     energy,
     least,
-    coupling
-});
-fields!(Rejections {
-    not_converged,
-    overlap,
-    energy,
     coupling
 });
 fields!(Prune { population, time });
@@ -814,6 +809,25 @@ impl<C> Field<C> for basis::Centroid<C> {
             value: r.field("value")?,
             potential: r.optional("potential")?.flatten(),
             dipole: r.optional("dipole")?.flatten(),
+        })
+    }
+}
+
+impl<C> Field<C> for Rejections {
+    fn put(&self, w: &mut Writer<'_, C>) {
+        w.field("not_converged", &self.not_converged);
+        w.field("overlap", &self.overlap);
+        w.field("energy", &self.energy);
+        w.field("coupling", &self.coupling);
+        w.field("norm", &self.norm);
+    }
+    fn get(r: &mut Reader<'_, C>) -> Result<Self, String> {
+        Ok(Rejections {
+            not_converged: r.field("not_converged")?,
+            overlap: r.field("overlap")?,
+            energy: r.field("energy")?,
+            coupling: r.field("coupling")?,
+            norm: r.optional("norm")?.unwrap_or_default(),
         })
     }
 }

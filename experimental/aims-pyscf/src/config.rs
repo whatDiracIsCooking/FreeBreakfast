@@ -697,6 +697,8 @@ impl Config {
             prune: d.prune.map(Prune::from),
             flip: d.flip,
             field: self.field.map(|f| (f.pulse(), f.polarisation)),
+            norm_step: None,
+            norm_run: None,
         }
     }
 

@@ -95,6 +95,8 @@ pub fn settings(dt: f64, time: f64, mode: Coupling, direction: Direction) -> Set
         prune: None,
         flip: Default::default(),
         field: None,
+        norm_step: None,
+        norm_run: None,
     }
 }
 

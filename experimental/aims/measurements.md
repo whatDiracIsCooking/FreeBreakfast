@@ -1553,6 +1553,19 @@ The tests, measured 2026-12-23 (`cargo test --locked`):
   `Overlap` (2534).
 - With `refine = None` the `cut` binary's 78 lines are identical to the run
   before the change.
+- **The norm's bounds** (#7068, 2026-12-25), on the run of "The crude elements": three
+  TBFs on the wide cut, mode `Crude`, `Midpoint`, dt = 2 to t = 800, the start's norm
+  1.31. It drifts by 1.30e-4, 3.40e-6 in its worst step. Each bound is half of what
+  was measured (`cargo test --locked --lib -- --nocapture changes_the_norm drifted
+  projects_out`):
+
+  | bound | without `refine` | with it, the energy's trigger off |
+  |---|---|---|
+  | `norm_step` 1.70e-6 | refused at the step from t = 46, 1.72e-6 | to the readout: 34 refused, an interval's change at most 1.67e-6, drift 6.1e-5 |
+  | `norm_run` 6.48e-5 | ends at t = 124, drift 6.60e-5 | to the readout, every interval halved (`least` 1) |
+
+  Under `Orthonormal` on the cone at a cut of 0.3, which leaves directions out, both
+  read what is projected out: one step of 4.7e-2, from t = 522, passes either.
 
 ## A smaller step inside a coupling region
 

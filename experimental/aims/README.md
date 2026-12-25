@@ -58,6 +58,7 @@ the propagator, and a file names another.
 | `Selection` | none | none | On pyrazine in mode `Crude` it saves 3 to 24 % of the evaluations and needs 1.6 to 3.5 times the samples, whatever the `epsilon` ("Selection in mode `Crude`"); on the cone 20 to 27 % for 1.7 times ("Selection on the cone") |
 | `Settings::prune` | none | none | On pyrazine it finds two dead TBFs in 30 samples and saves nothing ("Pruning dead TBFs"). On ethylene to t = 400 none could be removed at its default `time` (`experimental/aims-pyscf/README.md`, "The ensemble again, three ways") |
 | `Settings::flip` | `Refuse` | `Refuse` for samples; `Follow` to run a lattice on the symmetry plane | It removes the refusal and not the error: followed, the cone's lattices of 1, 3 and 5 put everything below, 0.41 to 0.42 over the grid ("A state that exchanges whole"). On two drawn models every sample then finishes, and the errors with the lost ones in are smaller in eleven comparisons of twelve and larger by a tenth of a standard error in one, where the rule asked for none ("The flips followed, on models 0 and 3") |
+| `Settings::norm_step`, `norm_run` | none | none by the tables; `norm_run` at the drift an answer can stand, to end a run past it | No table was run with either. `Midpoint` can lose 6.4 % of the norm and go on (the row of the propagator); a bound makes that a refusal ("Refused steps retried finer") |
 | `Settings::substeps` | 1 | 1; 4 where the electronic step is dear | "What the amplitude step costs" |
 | `Spawning::potential_threshold` | none | 0.05 or less for a crossing by a potential, with `beside`; for a pulse an eighth or less of its coupling's peak over the gap | With children beside the first the population that crosses is the grid's to 0.003 at 0.07 and under, and swings by up to 0.09 from 0.1 to 0.2 ("A crossing by a potential"). A child of the pulse joins where the threshold is passed and loses the pulse before it (`experimental/aims-pyscf/README.md`, "Under a light pulse") |
 | `Spawning::beside` | none | three each side at an overlap of 0.85, for a crossing by a potential | One child leaves the population 0.065 short of the grid, seven 0.0002 at a threshold of 0.05; at 0.1, by the same elements, for 8.7 times the evaluations ("A crossing by a potential"). One crossing of one coordinate, no other |
@@ -747,6 +748,30 @@ substep from its two ends' gradients (`h² vᵀ∇∇E v ≈ ΔRᵀ ΔG`) and th
 gradient term the larger end's: `|ΔRᵀ ΔG|/6 + h² max ∇Eᵀ M⁻¹ ∇E/12`. The
 factor's default is 1, since the estimate is already a bound at leading
 order.
+
+**A norm that changes is a refusal too, if bounded** (#7068). Both bounds are
+`Option<f64>` in the settings, not in `Refine`, and `None` by default:
+
+- **`Settings::norm_step`** is the most `c†Sc` may change by over one step, or one
+  substep under `refine`, up or down. Past it the step is retaken finer
+  (`Trigger::Norm`, counted in `Rejections::norm`), read after the energy's trigger;
+  without `refine` the run stops with `run::Error::NormStep`: the time, the change
+  and the bound. `Midpoint`'s change is third order in the step, so a halving leaves
+  an interval a quarter of it.
+- **`Settings::norm_run`** is the most it may have drifted by since the start
+  (`Outcome::norm_drift`, so from the start's own norm, a swarm's captured fraction,
+  and not from what was pruned). The run ends at the first point past it with
+  `run::Error::NormRun`: the time, the norm, the drift and the bound. No retry: the
+  last checkpoint is of a point before it.
+- **Under `Propagator::Orthonormal`,** which keeps the norm of what it carries, they
+  are on what a step projected out, and on its sum over the run
+  (`Outcome::norm_bound`). What a cut leaves out does not shrink with the step where
+  `S` itself has a direction under it: `norm_step` then ends at the floor.
+- **A point counts when it is reached,** as with every refusal, though a rebuild for a
+  child might have gone back past it.
+
+On the run of three TBFs that loses 1.3e-4 (`measurements.md`, "The crude elements")
+at half its largest step's change: `measurements.md`, "Refused steps retried finer".
 
 What its tests hold: `measurements.md`, the same title.
 
