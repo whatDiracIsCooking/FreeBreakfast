@@ -76,6 +76,24 @@
 //!   and no file written, and every part within [`SAME`] of the
 //!   request's largest element, ζ's of its shares' (`zeta_shares`): zero
 //!   at dynamic weights, the part is their sum's residue.
+//!
+//! **h^AB_PQ at dynamic weights** (`docs/nevpt2_cubic.md`, "A QD state",
+//! eq. hab), SC and PC, of the same runs:
+//! - **Check (a)**: each Q ≠ P's h^AB_PQ, every pair's part at its v and
+//!   its `dynamic_first` and `dynamic_second` summed, along the set's
+//!   direction pairs (a, a), (a, b) and (b, c) (seeds [`SEEDS`]) against
+//!   element Q of `qd_dynamic_couplings_second_<sc|pc>.npy`, R(h) from
+//!   its rungs, in the set's sign of Ψ_P Ψ_Q (sign(ρ_run · ρ_set), R the
+//!   point's): within twice the record's `over` bar plus [`CHECK_A`].
+//! - **The drop leg** (`DYNAMIC_CORRECTIONS_OFF`, W′ = W″ = 0, at each
+//!   run's CASSCF): each pair's kept v its ρ = diag W^PQ exactly, so the
+//!   control reaches the pairs' q and u as it does the state's; each
+//!   element within twice the fixed-weight control's bar
+//!   (`qd_dynamic_couplings_control_<sc|pc>.npy`, R(h) from its rungs)
+//!   plus [`CHECK_A`]; and each element the weights' terms resolve,
+//!   |R − the control| past [`TEN`] bars, missing R by more than ten bars:
+//!   under PC every Q ≠ P element, under SC Q = 0's (SC's Q = 1 are 1 to
+//!   4 bars from the control, and unresolved).
 
 #![allow(
     clippy::disallowed_macros,
@@ -90,7 +108,7 @@ use std::path::Path;
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::{Dag, Executor, Plan};
+use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfStep, Config, CoreHamiltonianStep, CouplingPairs,
@@ -789,7 +807,12 @@ fn each_pairs_d_a_and_corrections_at_dynamic_weights_are_the_states_through_the_
         return;
     }
     let (asked, from, lambda) = check_response("sc");
-    check_response("pc");
+    check_a("sc", &asked);
+    let (pc, from_pc, _) = check_response("pc");
+    check_a("pc", &pc);
+    drop(pc);
+    dropped("sc", &from);
+    dropped("pc", &from_pc);
     let plain = common::fresh_output("qd_nevpt2_dw_pairs_response_plain");
     let plan = to_response("sc", &plain, false, Some(&from));
     let (cp, response) = (
@@ -834,5 +857,215 @@ fn each_pairs_d_a_and_corrections_at_dynamic_weights_are_the_states_through_the_
             off <= SAME * scale,
             "{name} off {off:e} without the request"
         );
+    }
+}
+
+/// The harness's h^AB_PQ set at the dynamic point, beside `fb-mcscf`'s
+/// tests.
+const COUPLINGS: &str = "../mcscf/gpu/tests/data/nevpt2_cubic_point/qd_dynamic_couplings";
+/// The set's seeds of the directions a, b and c.
+const SEEDS: [u64; 3] = [52_270, 52_271, 52_272];
+/// The direction pairs, `couplings::PAIRS`'.
+const DIRECTION_PAIRS: [(usize, usize); 3] = [(0, 0), (0, 1), (1, 2)];
+/// Check (a)'s allowance past twice an element's bar, hartree/bohr².
+const CHECK_A: f64 = 1e-7;
+/// The bars a dropped term's miss is past, where it resolves.
+const TEN: f64 = 10.0;
+
+/// One element of the set: Q, the direction pair, R(h) and its bar
+/// (the record's `over`), and the fixed-weight control's R(h) and bar.
+struct Element {
+    q: usize,
+    pair: usize,
+    value: (f64, f64),
+    control: (f64, f64),
+}
+
+/// R(h) = (4 D(h) − D(2h)) / 3 of a ladder `[D(h), D(2h), D(4h)]` and
+/// its bar, |R(h) − R(2h)| plus the rounding (4 + 1/4)/3 σ / h²
+/// (`couplings::richardson`'s form at p = 2).
+fn richardson([d1, d2, d4]: [f64; 3], h: f64, sigma: f64) -> (f64, f64) {
+    let (r1, r2) = ((4.0 * d1 - d2) / 3.0, (4.0 * d2 - d4) / 3.0);
+    (r1, (r1 - r2).abs() + (4.0 + 0.25) / 3.0 * sigma / (h * h))
+}
+
+/// The set's Q ≠ P elements under `contraction`, and the point's R
+/// (column Q at `Q n`).
+fn the_set(contraction: &str) -> (Vec<Element>, Vec<f64>) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |what: &str| {
+        let file = dir.join(format!("{COUPLINGS}_{what}_{contraction}.npy"));
+        fb_io::npy::read_npy(&file).unwrap().data
+    };
+    let (second, control) = (read("second"), read("control"));
+    let text = std::fs::read_to_string(dir.join(format!("{COUPLINGS}.json"))).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let (r, c) = (
+        &record["record"][contraction],
+        &record["record"]["control"][contraction],
+    );
+    assert_eq!(r["state"].as_u64(), Some(STATE as u64), "the set's P");
+    let over = r["over"].as_array().unwrap();
+    let mut elements = Vec::new();
+    for q in (0..3).filter(|&q| q != STATE) {
+        for (pair, (u, v)) in DIRECTION_PAIRS.into_iter().enumerate() {
+            // [rung][pair][Q], read first axis fastest.
+            let ladder = |d: &[f64]| [0, 1, 2].map(|rung| d[rung + 3 * (pair + 3 * q)]);
+            let sigma = |r: &serde_json::Value, key: &str| r[key][q].as_f64().unwrap();
+            let (value, _) = richardson(
+                ladder(&second),
+                r["h_second"].as_f64().unwrap(),
+                sigma(r, "sigma_second"),
+            );
+            let bar = (over.iter())
+                .find(|o| {
+                    o["q"].as_u64() == Some(q as u64) && o["pair"] == serde_json::json!([u, v])
+                })
+                .and_then(|o| o["bar"].as_f64())
+                .expect("the record's bar of each Q ≠ P element");
+            let control = richardson(
+                ladder(&control),
+                c["h"].as_f64().unwrap(),
+                sigma(c, "sigma"),
+            );
+            elements.push(Element {
+                q,
+                pair,
+                value: (value, bar),
+                control,
+            });
+        }
+    }
+    let point = std::fs::read_to_string(dir.join(POINT)).unwrap();
+    let point: serde_json::Value = serde_json::from_str(&point).unwrap();
+    let states = point["record"]["states"].as_array().unwrap();
+    let state = (states.iter())
+        .find(|s| s["contraction"] == contraction)
+        .unwrap();
+    let vectors = (state["eigenvectors"].as_array().unwrap().iter())
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    (elements, vectors)
+}
+
+/// `plan`'s h^AB_PQ at each of `elements`, along its direction pair,
+/// in the set's sign of Ψ_P Ψ_Q: sign(ρ_run · ρ_set), ρ_s = R_sP R_sQ
+/// (each root's CI sign and each column's cancel in h^AB_PQ but for
+/// s_P s_Q, ρ's sign against the set's).
+fn contracted(plan: &Plan<MainBus>, (elements, r0): (&[Element], &[f64])) -> Vec<f64> {
+    let response = plan.output(Nevpt2HessianResponseStep);
+    let couplings = response.couplings().expect("h^AB_PQ at the request");
+    let ev = plan.output(Nevpt2EigenvectorResponseStep);
+    let (_, vectors) = ev.spectrum();
+    let roots = vectors.len().isqrt();
+    let n = 3 * plan.bus().shared().dims.n_atom;
+    let dirs = SEEDS.map(|seed| common::fd::direction(seed, n));
+    let contract = |h: &[f64], a: &[f64], b: &[f64]| -> f64 {
+        (0..n)
+            .map(|i| a[i] * (0..n).map(|j| h[i * n + j] * b[j]).sum::<f64>())
+            .sum()
+    };
+    let rho = |r: &[f64], q: usize| -> Vec<f64> {
+        (0..roots)
+            .map(|s| r[s + roots * STATE] * r[s + roots * q])
+            .collect()
+    };
+    (elements.iter())
+        .map(|e| {
+            let (p, q) = (STATE.min(e.q), STATE.max(e.q));
+            // Row order over p < q.
+            let at = (0..p).map(|s| roots - 1 - s).sum::<usize>() + q - p - 1;
+            let h = &couplings[at * n * n..(at + 1) * n * n];
+            let gauge = (rho(vectors, e.q).iter().zip(rho(r0, e.q)))
+                .map(|(a, b)| a * b)
+                .sum::<f64>()
+                .signum();
+            let (u, v) = DIRECTION_PAIRS[e.pair];
+            gauge * 0.5 * (contract(h, &dirs[u], &dirs[v]) + contract(h, &dirs[v], &dirs[u]))
+        })
+        .collect()
+}
+
+/// Check (a) of `plan` under `contraction` (the module's doc): each Q ≠
+/// P element within twice its bar plus [`CHECK_A`]; and each one's
+/// visibility, |R − the control| in bars.
+fn check_a(contraction: &str, plan: &Plan<MainBus>) {
+    let (elements, r0) = the_set(contraction);
+    for (e, got) in elements.iter().zip(contracted(plan, (&elements, &r0))) {
+        let ((want, bar), (held, _)) = (e.value, e.control);
+        let (miss, allowed) = ((got - want).abs(), 2.0 * bar + CHECK_A);
+        println!(
+            "{contraction} Q = {} {:?}: {got:.10e} against {want:.10e}, off {miss:.2e} of \
+             {allowed:.2e}; the weights' terms {:.1} bars",
+            e.q,
+            DIRECTION_PAIRS[e.pair],
+            (want - held).abs() / bar
+        );
+        assert!(
+            miss <= allowed,
+            "{contraction} Q = {} {:?}: off {miss:e}",
+            e.q,
+            DIRECTION_PAIRS[e.pair]
+        );
+    }
+}
+
+/// The drop leg under `contraction`, at the CASSCF of the run in `from`
+/// (the module's doc): with `DYNAMIC_CORRECTIONS_OFF` set, each pair's
+/// kept v its ρ = diag W^PQ exactly (the control reaches the pairs' q and
+/// u), each Q ≠ P element within check (a)'s bar of the fixed-weight
+/// control's, and each one the weights' terms resolve (|R − the control|
+/// past ten bars) missing R by more than ten bars.
+fn dropped(contraction: &str, from: &Path) {
+    let output = common::fresh_output(&format!("qd_nevpt2_dw_pairs_dropped_{contraction}"));
+    let plan = {
+        let _card = common::hold_the_card();
+        fb_steps::DYNAMIC_CORRECTIONS_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+        let plan = std::panic::catch_unwind(|| to_response(contraction, &output, true, Some(from)));
+        fb_steps::DYNAMIC_CORRECTIONS_OFF.store(false, std::sync::atomic::Ordering::Relaxed);
+        plan.unwrap_or_else(|e| std::panic::resume_unwind(e))
+    };
+    let ev = plan.output(Nevpt2EigenvectorResponseStep);
+    let (_, vectors) = ev.spectrum();
+    let r = vectors.len().isqrt();
+    let at_pairs = (0..r).flat_map(|p| (p + 1..r).map(move |q| (p, q)));
+    for (at, (p, q)) in at_pairs.enumerate() {
+        let kept = ev.weights(at).expect("each pair's v at dynamic weights");
+        let off = (0..r)
+            .map(|s| (kept.mix[s] - vectors[s + r * p] * vectors[s + r * q]).abs())
+            .fold(0.0_f64, f64::max);
+        println!("{contraction} dropped: pair ({p}, {q})'s v off its ρ by {off:.2e}");
+        assert_eq!(
+            off, 0.0,
+            "{contraction}: the control keeps pair ({p}, {q})'s q and u"
+        );
+    }
+    drop(ev);
+    let (elements, r0) = the_set(contraction);
+    for (e, got) in elements.iter().zip(contracted(&plan, (&elements, &r0))) {
+        let ((want, bar), (held, held_bar)) = (e.value, e.control);
+        let (miss, against) = ((got - want).abs(), (got - held).abs());
+        let resolves = (want - held).abs() > TEN * bar;
+        println!(
+            "{contraction} dropped Q = {} {:?}: off {miss:.2e}, {:.1} bars (resolves: \
+             {resolves}); against the control off {against:.2e}, of its bar {held_bar:.2e}",
+            e.q,
+            DIRECTION_PAIRS[e.pair],
+            miss / bar
+        );
+        assert!(
+            against <= 2.0 * held_bar + CHECK_A,
+            "{contraction} Q = {} {:?}: the control's run is not the fixed-weight control",
+            e.q,
+            DIRECTION_PAIRS[e.pair]
+        );
+        if resolves {
+            assert!(
+                miss > TEN * bar,
+                "{contraction} Q = {} {:?}: the weights' terms unseen",
+                e.q,
+                DIRECTION_PAIRS[e.pair]
+            );
+        }
     }
 }

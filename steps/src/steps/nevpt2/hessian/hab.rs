@@ -6,7 +6,11 @@
 //! state's at W^P, over the pair's parts: `df_hessian`'s E_xy pieces and
 //! its D, W and W_PQ's whole terms, `nevpt2_hessian_skeleton`'s skeleton,
 //! and the step's own Z terms, E_ρ and ζ parts, product and rotation
-//! rows. d²V_nn is E[W]'s through tr W, which is 0 at W^PQ.
+//! rows, and at `[casscf] dynamic_weights_beta` its `dynamic_first` and
+//! `dynamic_second` (`docs/nevpt2_hessian.md`, "Dynamic weights"; each part
+//! then at the pair's mix v, the product with the weight slot), H′ alone
+//! not symmetric, the sum symmetrized after. d²V_nn is E[W]'s through tr
+//! W, which is 0 at W^PQ.
 
 use std::marker::PhantomData;
 
@@ -58,6 +62,8 @@ pub(super) fn couplings(
         out.rho_pairs.as_deref().unwrap_or_default(),
         out.product_pairs.as_deref().unwrap_or_default(),
     );
+    // At dynamic weights each pair's two corrections, none at fixed ones.
+    let corrections = out.dynamic_pairs().map(|[c, _]| c);
     let pi = projector(shared);
     let projected = |p: &[f64]| -> Vec<f64> {
         let mut p = p.to_vec();
@@ -114,7 +120,9 @@ pub(super) fn couplings(
                 .as_slice(),
             ),
         ];
-        let named: Vec<(&str, Vec<f64>)> = (own.iter())
+        let dynamic =
+            (corrections.iter()).map(|c| (*c, ["dynamic_first", "dynamic_second"].as_slice()));
+        let named: Vec<(&str, Vec<f64>)> = (own.iter().copied().chain(dynamic))
             .flat_map(|(p, names)| {
                 let blocks: Vec<Vec<f64>> = of(p, at).chunks_exact(xx).map(&projected).collect();
                 names.iter().copied().zip(blocks)
