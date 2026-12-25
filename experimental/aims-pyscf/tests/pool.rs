@@ -142,13 +142,32 @@ fn a_batch_s_answers_are_in_their_requests_places() {
 }
 
 /// `spawning::beside_seam`'s run in mode `Crude`, dt = 10 to t = 50 (its gated
-/// test's), on two workers of one PySCF thread beside this process at two:
-/// the same evaluations, overlaps, retries and spawns, every TBF's classical
+/// test's), on two workers beside this process, one PySCF thread each: the
+/// same evaluations, overlaps, retries and spawns, every TBF's classical
 /// and adiabatic energies at every point within 1e-9 hartree (the CASSCF's
 /// `conv_tol` is 1e-10 and the polish leaves its square), and the
 /// populations within 1e-6.
+///
+/// A warm start can fail to converge by its last bits, so the retries are
+/// equal only where those are. At two threads PySCF adds its threads' parts
+/// in no fixed order, and one call has many answers: hence one thread. And
+/// `Settings::threads` does not reach numpy's and scipy's BLAS, which take
+/// `OMP_NUM_THREADS` when they are loaded and round otherwise at two than at
+/// a worker's one: hence a process of the test's own, where it is 1.
 #[test]
 fn two_workers_make_the_run_of_one() {
+    const THREADS: &str = "OMP_NUM_THREADS";
+    if std::env::var(THREADS).as_deref() != Ok("1") {
+        let made = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "two_workers_make_the_run_of_one", "--nocapture"])
+            .env(THREADS, "1")
+            .output()
+            .unwrap();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        println!("{}{}", text(&made.stdout), text(&made.stderr));
+        assert!(made.status.success(), "{}", made.status);
+        return;
+    }
     let Some(py) = pyscf("two_workers_make_the_run_of_one") else {
         return;
     };
@@ -163,8 +182,8 @@ fn two_workers_make_the_run_of_one() {
         propagator: spawning::propagator(None, None, mode).unwrap(),
         ..spawning::settings(10.0, 50.0, mode, Direction::Coupling)
     };
-    let settings = |threads| Settings {
-        threads,
+    let settings = Settings {
+        threads: 1,
         frame: Frame::Follow,
         ..Settings::default()
     };
@@ -199,8 +218,8 @@ fn two_workers_make_the_run_of_one() {
             counted.inner.retries(),
         )
     };
-    let one = go(here(py, &settings(2)), "one");
-    let two = go(pool(&settings(1), 2), "two");
+    let one = go(here(py, &settings), "one");
+    let two = go(pool(&settings, 2), "two");
     assert_eq!(one, two);
     assert!(!one.0.is_empty(), "nothing spawned");
 

@@ -605,11 +605,19 @@ cargo run --release --locked --bin spawn -- --time 150 --every 5 --mode crude \
 **The tests** (`tests/pool.rs`, an integration test, since a worker is the
 `aims` binary; `cargo test --locked --test pool`):
 
-- `two_workers_make_the_run_of_one`: the same start to t = 50, two workers of
-  one thread beside this process at two: spawns, refusals, counts and retries
-  equal, and at every point every TBF's energies within 1e-9 hartree (worst
-  1.9e-11) and the populations within 1e-6 (1.4e-9). 115 s and 116 s: one TBF and
-  its back-propagation are most of it.
+- `two_workers_make_the_run_of_one`: the same start to t = 50, two workers
+  beside this process, one thread each: spawns, refusals, counts and retries
+  equal, and at every point every TBF's energies within 1e-9 hartree and the
+  populations within 1e-6 (both differ by 0). 145 s and 114 s: one TBF and
+  its back-propagation are most of it. A warm start beside its convergence
+  bar goes by its last bits, so the retries are equal only where every bit is
+  (2026-12-25, #7101; one captured call 25 times, then whole runs): at two
+  PySCF threads the call has 25 answers, 0 to 2 of them unconverged; at one it
+  has one. And `threads` leaves numpy's and scipy's BLAS at `OMP_NUM_THREADS`,
+  which a worker has at its own `threads`: at one PySCF thread two runs under 1
+  and two workers' write the same bytes with no retry, and two under 2 the
+  same bytes as each other, not as those, with 2 retries. So the test runs
+  itself in a process with `OMP_NUM_THREADS=1`.
 - `a_batch_s_answers_are_in_their_requests_places`: five geometries to two
   workers, a refusal in the middle, and a checkpoint's frame given to a pool
   already started.
