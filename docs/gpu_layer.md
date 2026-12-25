@@ -837,8 +837,12 @@ GPUs onto one of them.
   `fb_cc::ccsd::density::DensityPhase::ladder_terms`,
   `fb_cc::ccsd::density::DensityPhase::densities`,
   `fb_cc::ccsd::density::DensityPhase::twins`,
-  `fb_cc::ccsd::density::DensityPhase::run_fock_share` and
-  `fb_cc::ccsd::density::download`). A ring of one is one type,
+  `fb_cc::ccsd::density::DensityPhase::run_fock_share`,
+  `fb_cc::ccsd::density::download`,
+  `fb_integrals::df_eri::EriManager::active_space`,
+  `fb_integrals::df_eri::EriManager::first_order_store`,
+  `fb_integrals::df_eri::hessian::cross_columns` and
+  `fb_integrals::df_eri::hessian::gather`). A ring of one is one type,
   `fb_core_gpu::device::Ring`: its host end home or held by the
   `Pending` of the copy that last used it, `Ring::upload` and
   `Ring::download` its copies, each forked from the GPU's stream (an
