@@ -18,8 +18,11 @@
 //!     Φ's adjoint (`zc::adjoint`'s h̄^Φ and Λ^Φ), κ the total;
 //!   - the skeleton, `adjoint_xy::Tenants::build` at Φ's adjoint with
 //!     X^Φ = 2 h h̄^Φ + 2 Σ_Q B_Q Λ^Φ_Q, and the host's kinetic, potential,
-//!     overlap and metric Hessians at its forms, in a plan of its own
-//!     (its tenants at the region's start, C₀ and h_AO uploaded, no CASCI).
+//!     overlap and metric Hessians at its forms, in the products' plan
+//!     beside the `water::Cas` (its tenants at the region's start), at the
+//!     point's own C₀ and h_AO uploaded: the Cas's C is C₀ canonicalized
+//!     again, its columns' signs the eigensolver's from run to run, and
+//!     Φ's adjoint is in C₀'s orbitals.
 //! - **The κ_oo rows are not Φ's**: they are Z·g's second derivative along
 //!   κ_oo (the Hessian page's "The κ_oo rows", eq. koo3's BCH term), which
 //!   the Z-vector equation writes through X_N, and Φ's share of X_N moves
@@ -28,7 +31,9 @@
 //!   check holds it past ten allowances, so it is seen.
 //! - **Check (a)**: the product, τκ, κκ and the skeleton against the term,
 //!   within twice the term's bar plus [`RELATIVE`] of the largest of the
-//!   term and the parts, each pair, SC and PC.
+//!   term and the parts, each pair, SC and PC; and the skeleton beside the
+//!   Cas against the same in a plan of its own (no Cas, no CASCI) within
+//!   that allowance.
 //!
 //! Slow: `nevpt2_cubic_multiplier_device`'s fast case is the harness's.
 
@@ -43,8 +48,9 @@ use std::sync::Mutex;
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::{self, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_integrals::df_eri::EriManager;
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
@@ -84,9 +90,10 @@ const RELATIVE: f64 = 1e-7;
 /// Which plan a probe is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
-    /// The products, Φ's adjoint and the rotation terms.
+    /// The products, Φ's adjoint, the rotation terms and the skeleton at
+    /// that adjoint, its tenants laid before the Cas's.
     Rest,
-    /// The skeleton at Φ's adjoint, its tenants at the region's start.
+    /// The skeleton at the rest's adjoint alone, its own plan.
     Skeleton,
 }
 
@@ -187,12 +194,12 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let (m2, qm2) = (m * m, q * m * m);
         let n_atom = s.water.molecule.natoms() as usize;
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let skeleton = (s.extra.part == Part::Skeleton).then(|| {
-            let spans = adjoint_xy::Spans::new(&s.dims, n_atom, m, 1);
-            let _: Span<u8> = device.span(spans.gpu0().0);
-            let _: Span<u8> = pinned.span(spans.gpu0().1);
-            spans
-        });
+        // The skeleton's tenants first, at the region's start, where its
+        // explicit pass and walk carve their resident scratch.
+        let spans = adjoint_xy::Spans::new(&s.dims, n_atom, m, 1);
+        let _: Span<u8> = device.span(spans.gpu0().0);
+        let _: Span<u8> = pinned.span(spans.gpu0().1);
+        let skeleton = Some(spans);
         let cas = (s.extra.part == Part::Rest)
             .then(|| Cas::new(s, budget, (&mut device, &mut pinned)))
             .transpose()?;
@@ -259,9 +266,8 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let e = &s.extra;
         let manager = &view.read(EriS).manager;
         let f = s.functional();
-        let (n, m, q, dim) = (s.dims.n_ao, f.n_mo(), f.counts.aux, s.dim());
+        let (m, q, dim) = (f.n_mo(), f.counts.aux, s.dim());
         let (m2, qm2) = (m * m, q * m * m);
-        let x = 3 * s.water.molecule.natoms() as usize;
         let floor = match e.contraction {
             Contraction::Sc => 0.0,
             Contraction::Pc => point::PC_FLOOR,
@@ -275,76 +281,31 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         } = out;
         let mut scratch = lease.device(0, scratch.take().expect("laid out once"));
         if e.part == Part::Skeleton {
-            let mut seen = Got::default();
-            let host = &mut bufs.host;
-            upload(held, host, &s.water.c, &mut bufs.c)?;
-            upload(held, host, &s.water.h, &mut bufs.h_ao)?;
             let (h_bar, lambda) = e.adjoint.as_ref().expect("Φ's adjoint");
-            // X^Φ = 2 h h̄ + 2 Σ_Q B_Q Λ_Q, B and Λ at Q + n_aux (p + n_mo r).
-            let mut x_phi = vec![0.0; m2];
-            for j in 0..m {
-                for i in 0..m {
-                    let mut v = 0.0;
-                    for r in 0..m {
-                        v += e.h_mo[i + m * r] * h_bar[r + m * j];
-                        let (b, l) = (
-                            &e.b_mo[q * (i + m * r)..][..q],
-                            &lambda[q * (r + m * j)..][..q],
-                        );
-                        v += b.iter().zip(l).map(|(u, w)| u * w).sum::<f64>();
-                    }
-                    x_phi[i + m * j] = 2.0 * v;
-                }
-            }
-            let (s_x, h_x) = reference_point::one_electron(s);
-            let mut m1 = vec![0.0; 3 * q * q];
-            metric_derivative_into(&s.aux, &mut m1);
-            upload(held, host, &s.metric, &mut bufs.metric)?;
-            upload(held, host, &m1, &mut bufs.m1)?;
-            let fit = (part(&bufs.metric, 0, q * q), part(&bufs.m1, 0, 3 * q * q));
-            let (mut phi, mut density, mut weight, mut w_pq) = (
-                vec![0.0; x * x],
-                vec![0.0; n * n],
-                vec![0.0; n * n],
-                vec![0.0; q * q],
-            );
+            upload(held, &mut bufs.host, &s.water.c, &mut bufs.c)?;
+            upload(held, &mut bufs.host, &s.water.h, &mut bufs.h_ao)?;
             let mut tenants = skeleton.take().expect("laid out once").carve(lease);
-            tenants.build(
-                manager,
-                (&s.dims, (&s.basis, &s.aux)),
-                held,
+            let (c, h_ao) = (
                 part(&bufs.c, 0, s.water.c.len()),
                 part(&bufs.h_ao, 0, s.water.h.len()),
-                fit,
-                (&s_x, &h_x),
-                &MoAdjoint {
-                    h_bar,
-                    lambda: ([None, None], lambda),
-                    x: &x_phi,
-                },
-                Skeleton {
-                    phi: &mut phi,
-                    density: &mut density,
-                    weight: &mut weight,
-                    w: &mut w_pq,
-                },
-            )?;
-            let charges = point_charges(&s.water.molecule);
-            let terms = e.pool.install(|| {
-                [
-                    kinetic_hessian(&s.basis, &density),
-                    potential_en_hessian(&s.basis, &charges, &density),
-                    overlap_hessian(&s.basis, &weight),
-                    metric_hessian(&s.aux, &w_pq),
-                ]
-            });
-            seen.skeleton = (0..x * x)
-                .map(|at| phi[at] + terms.iter().map(|t| t[at]).sum::<f64>())
-                .collect();
+            );
+            let seen = Got {
+                skeleton: skeleton_at(
+                    s,
+                    manager,
+                    held,
+                    (&mut bufs.host, &mut bufs.metric, &mut bufs.m1),
+                    &mut tenants,
+                    (c, h_ao),
+                    (h_bar, lambda),
+                )?,
+                ..Got::default()
+            };
             *got.get_mut().expect("unpoisoned") = Some(seen);
             return Ok(());
         }
         let cas = cas.as_mut().expect("the rest's");
+        let spans = skeleton.take().expect("laid out once");
         let seen = cas.run(s, manager, held, lease, |held, p| {
             let mut seen = Got::default();
             let host = &mut bufs.host;
@@ -451,10 +412,29 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 &mut *host,
                 &mut scratch,
             )?);
-            seen.adjoint = Some((
+            let adjoint = (
                 download(held, host, &bufs.h_bar, m2)?,
                 download(held, host, &bufs.lambda, qm2)?,
-            ));
+            );
+            // The adjoint is in the point's orbitals, C₀; the Cas's own C
+            // (`p.c`) is C₀ re-canonicalized, its columns' signs the
+            // eigensolver's, so the skeleton takes C₀ and h_AO up.
+            upload(held, host, &s.water.c, &mut bufs.c)?;
+            upload(held, host, &s.water.h, &mut bufs.h_ao)?;
+            let mut tenants = spans.carve(lease);
+            seen.skeleton = skeleton_at(
+                s,
+                manager,
+                held,
+                (&mut bufs.host, &mut bufs.metric, &mut bufs.m1),
+                &mut tenants,
+                (
+                    part(&bufs.c, 0, s.water.c.len()),
+                    part(&bufs.h_ao, 0, s.water.h.len()),
+                ),
+                (&adjoint.0, &adjoint.1),
+            )?;
+            seen.adjoint = Some(adjoint);
             Ok(seen)
         })?;
         *got.get_mut().expect("unpoisoned") = Some(seen);
@@ -480,6 +460,88 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     ) -> Status {
         Ok(())
     }
+}
+
+/// The skeleton at Φ's adjoint over `c` and `h_ao` in `tenants`, the
+/// device's part and the host's four Hessians summed.
+fn skeleton_at(
+    s: &Shared<Extra>,
+    manager: &EriManager,
+    held: &mut Held<'_>,
+    (host, metric, m1_d): (
+        &mut Option<PinnedBuf<f64>>,
+        &mut DeviceBuf<f64>,
+        &mut DeviceBuf<f64>,
+    ),
+    tenants: &mut adjoint_xy::Tenants<'_>,
+    (c, h_ao): (device::Part<'_, f64>, device::Part<'_, f64>),
+    (h_bar, lambda): (&[f64], &[f64]),
+) -> Result<Vec<f64>> {
+    let e = &s.extra;
+    let f = s.functional();
+    let (n, m, q) = (s.dims.n_ao, f.n_mo(), f.counts.aux);
+    let m2 = m * m;
+    let x = 3 * s.water.molecule.natoms() as usize;
+    // X^Φ = 2 h h̄ + 2 Σ_Q B_Q Λ_Q, B and Λ at Q + n_aux (p + n_mo r).
+    let mut x_phi = vec![0.0; m2];
+    for j in 0..m {
+        for i in 0..m {
+            let mut v = 0.0;
+            for r in 0..m {
+                v += e.h_mo[i + m * r] * h_bar[r + m * j];
+                let (b, l) = (
+                    &e.b_mo[q * (i + m * r)..][..q],
+                    &lambda[q * (r + m * j)..][..q],
+                );
+                v += b.iter().zip(l).map(|(u, w)| u * w).sum::<f64>();
+            }
+            x_phi[i + m * j] = 2.0 * v;
+        }
+    }
+    let (s_x, h_x) = reference_point::one_electron(s);
+    let mut m1 = vec![0.0; 3 * q * q];
+    metric_derivative_into(&s.aux, &mut m1);
+    upload(held, host, &s.metric, metric)?;
+    upload(held, host, &m1, m1_d)?;
+    let fit = (part(metric, 0, q * q), part(m1_d, 0, 3 * q * q));
+    let (mut phi, mut density, mut weight, mut w_pq) = (
+        vec![0.0; x * x],
+        vec![0.0; n * n],
+        vec![0.0; n * n],
+        vec![0.0; q * q],
+    );
+    tenants.build(
+        manager,
+        (&s.dims, (&s.basis, &s.aux)),
+        held,
+        c,
+        h_ao,
+        fit,
+        (&s_x, &h_x),
+        &MoAdjoint {
+            h_bar,
+            lambda: ([None, None], lambda),
+            x: &x_phi,
+        },
+        Skeleton {
+            phi: &mut phi,
+            density: &mut density,
+            weight: &mut weight,
+            w: &mut w_pq,
+        },
+    )?;
+    let charges = point_charges(&s.water.molecule);
+    let terms = e.pool.install(|| {
+        [
+            kinetic_hessian(&s.basis, &density),
+            potential_en_hessian(&s.basis, &charges, &density),
+            overlap_hessian(&s.basis, &weight),
+            metric_hessian(&s.aux, &w_pq),
+        ]
+    });
+    Ok((0..x * x)
+        .map(|at| phi[at] + terms.iter().map(|t| t[at]).sum::<f64>())
+        .collect())
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -554,7 +616,7 @@ fn the_f_share_is_the_hessians_phi_parts_sc_and_pc() {
         let p = Point::build(contraction);
         let dirs = directions(&p);
         let rest = run(&p, &dirs, Part::Rest, None);
-        let skeleton = run(&p, &dirs, Part::Skeleton, rest.adjoint.clone());
+        let apart = run(&p, &dirs, Part::Skeleton, rest.adjoint.clone());
         println!(
             "{contraction:?}: the point and the Φ parts, {:.1} s",
             start.elapsed().as_secs_f64()
@@ -572,20 +634,21 @@ fn the_f_share_is_the_hessians_phi_parts_sc_and_pc() {
             let (value, bar) =
                 multiplier::multiplier_term(&p, (&dirs[i], &dirs[j]), &own, h).richardson(1);
             let product = rest.products[0][i * K + j] - rest.products[1][i * K + j];
-            let skeleton = bilinear(&skeleton.skeleton, (&dirs[i], &dirs[j]));
+            let skeleton = bilinear(&rest.skeleton, (&dirs[i], &dirs[j]));
+            let alone = bilinear(&apart.skeleton, (&dirs[i], &dirs[j]));
             let (tau, kappa, koo) = (r.tau[i + K * j], r.kappa[i + K * j], r.kappa_oo[i + K * j]);
             let parts = [product, tau, kappa, skeleton];
             println!(
                 "{contraction:?} ({i}, {j}): term {value:.10e} ± {bar:.2e}; product {product:.6e}, \
                  τκ {tau:.6e}, κκ {kappa:.6e}, skeleton {skeleton:.6e}; the κ_oo rows' z^c share \
-                 {koo:.6e}"
+                 {koo:.6e}; the skeleton in its own plan {alone:.6e}"
             );
-            rows.push((i, j, value, bar, parts, koo));
+            rows.push((i, j, value, bar, parts, koo, alone));
         }
         let largest = (rows.iter())
-            .flat_map(|(_, _, value, _, parts, _)| std::iter::once(*value).chain(*parts))
+            .flat_map(|(_, _, value, _, parts, _, _)| std::iter::once(*value).chain(*parts))
             .fold(0.0_f64, |l, v| l.max(v.abs()));
-        for (i, j, value, bar, parts, koo) in rows {
+        for (i, j, value, bar, parts, koo, alone) in rows {
             let sum: f64 = parts.iter().sum();
             let allowance = 2.0 * bar + RELATIVE * largest;
             let miss = (sum - value).abs();
@@ -594,6 +657,12 @@ fn the_f_share_is_the_hessians_phi_parts_sc_and_pc() {
                  {allowance:.3e}; with the κ_oo rows' share {:.3e}",
                 miss / allowance,
                 (sum + koo - value).abs()
+            );
+            assert!(
+                (parts[3] - alone).abs() <= allowance,
+                "{contraction:?} ({i}, {j}): the skeleton beside the Cas {:e} against its own \
+                 plan's {alone:e}, past {allowance:e}",
+                parts[3]
             );
             assert!(
                 miss <= allowance,
