@@ -12,6 +12,9 @@
 //! runtime"). Beside them, [`congruence`] and [`congruence_strided`],
 //! the triple product `α op(L) A op(R) + β out` of one matrix or of a
 //! strided stack by two of the guard's gemms through the caller's scratch;
+//! [`symmetrize`] and [`symmetrize_in_place`], `α (A ± Aᵀ)` by the
+//! [`Parity`] of its sign, and [`transpose`], each matrix of a stack
+//! transposed, over the guard's `geam`;
 //! [`davidson`]: the block Davidson on gpu0, the
 //! lowest eigenpairs of a symmetric operator known only as the caller's
 //! function, and the lowest real ones of a nonsymmetric operator by its
@@ -64,6 +67,7 @@ mod launch;
 mod operator;
 pub mod pcg;
 pub mod symmetric;
+mod transpose;
 
 pub use bindings::*;
 pub use congruence::{congruence, congruence_strided};
@@ -73,6 +77,7 @@ pub use launch::{
     inverse_sqrt, jacobi, mirror_triangle, orient_columns, trsm,
 };
 pub use operator::LinearOperator;
+pub use transpose::{Parity, symmetrize, symmetrize_in_place, transpose};
 
 use fb_kernel_abi::Backend;
 

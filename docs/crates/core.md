@@ -27,7 +27,7 @@ it is its own. The reference is each item's doc comment.
 | `fb_core::pack` | Step scratch packed by the DAG and the locks |
 | `fb_core::testing` | What the crates' tests share, behind the `test-support` feature: the seeded streams and fills, the comparers and the gates' fast switch |
 | `fb_core::testing::fd` | The finite-difference references' Richardson ladder: its value, its bar and its ratio check |
-| `fb_recipes` | The kernels and algorithms more than one method calls, as functions over a GPU's guard, the two-gemm `congruence` among them, over its own kernel library `libfb_recipes_kernels.so`; its own crate because it links that library |
+| `fb_recipes` | The kernels and algorithms more than one method calls, as functions over a GPU's guard, the two-gemm `congruence` and `symmetrize` and `transpose` over `geam` among them, over its own kernel library `libfb_recipes_kernels.so`; its own crate because it links that library |
 | `fb_recipes::symmetric` | The symmetric matrix functions over the guard's eigensolver: the inverse square root with its floor or drop of the small eigenvalues, Löwdin's orthonormalization and the generalized eigenproblem |
 | `fb_kernel_abi` | The launch statuses and the load check every kernel library shares above its binding crate; its own crate because only the crates over a kernel library read it, not `fb-core`'s many readers |
 | `fb_device_check` | The tier-3 checks on the kernel libraries' launch wrappers, header sources and committed bindings; its own crate because it is selected by `devtools/rust-bindings.py`'s paths and links nothing |
