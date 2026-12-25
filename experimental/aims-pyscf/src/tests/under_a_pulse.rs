@@ -14,7 +14,7 @@ use fb_aims::run::{self, Outcome};
 use super::the_aims_binary::{example, examples, refusal, vector_example};
 use super::{backend, settings};
 use crate::Converged;
-use crate::config::{Config, FIELD_THRESHOLD};
+use crate::config::{Config, FIELD_THRESHOLD, Siblings};
 use crate::electronic::SaCasscf;
 
 fn pulse_example() -> String {
@@ -349,6 +349,9 @@ const PLANAR: (f64, f64, f64) = (0.375_265_22, 1.530_167_59, 0.019_248_22);
 /// line across the step kept `sinc⁴(Δ dt / 2)` = 0.55 of the transfer; without
 /// its turn (#6976) at least 0.95 is kept where S1 is flat, and with the slope
 /// dt = 5 is within 5 % of dt = 0.375.
+///
+/// `[dynamics.siblings]` (#7077) makes no child beside the pulse's own: the run is
+/// the same with it.
 #[test]
 fn the_pulse_on_a_linear_model_of_ethylene() {
     const MASS: f64 = 21_894.713_607_856_298;
@@ -371,8 +374,9 @@ fn the_pulse_on_a_linear_model_of_ethylene() {
     };
     let dipole = vec![vec![0.0, mu], vec![mu, 0.0]];
     let none = vec![vec![0.0; 2]; 2];
-    let aims = |slope: f64, dt: f64, substeps: usize| {
+    let aims = |slope: f64, dt: f64, substeps: usize, siblings: Option<Siblings>| {
         let mut c = example.clone();
+        c.dynamics.siblings = siblings;
         (c.dynamics.dt, c.dynamics.substeps) = (dt, substeps);
         let s = c.settings();
         let surrogate = LvcSurrogate::new(model(slope), Signs::Seeded(6845));
@@ -413,7 +417,7 @@ fn the_pulse_on_a_linear_model_of_ethylene() {
         (0.9375, 4),
         (0.375, 4),
     ] {
-        let fine = [0.0, slope].map(|slope| aims(slope, dt, substeps));
+        let fine = [0.0, slope].map(|slope| aims(slope, dt, substeps, None));
         rows.push(fine);
         let x = 0.5 * gap * dt;
         eprintln!(
@@ -428,6 +432,8 @@ fn the_pulse_on_a_linear_model_of_ethylene() {
         assert!(*flat >= 0.95, "{rows:?}");
         assert!((linear / fine[1] - 1.0).abs() <= 0.05, "{rows:?}");
     }
+    let [with, without] = [Some(Siblings::default()), None].map(|s| aims(slope, 5.0, 4, s));
+    assert_eq!(with, without);
     assert!((fine[0] - 1.0).abs() < 0.02, "{}", fine[0]);
     assert!((fine[1] / exact - 1.0).abs() < 0.05, "{fine:?}, {exact}");
     assert!((over / exact - 1.0).abs() < 0.05, "{over}, {exact}");

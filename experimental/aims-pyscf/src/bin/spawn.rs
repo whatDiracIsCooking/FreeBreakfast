@@ -12,7 +12,7 @@
 //!     [--curvature HESSIAN] [--refuse-by basis] [--swarm 1] [--swarm-scale 0.4] [--stop P]
 //!     [--tested spawn] [--parent-floor X] [--flip refuse] [--prune-population 1e-3]
 //!     [--prune-time 200]
-//!     [--workers 1]
+//!     [--workers 1] [--wall S] [--stop-file F] [--norm-step X] [--norm-run X]
 //! ```
 //!
 //! `--mode` is `vector`, `overlap` or `crude`, `--direction` `coupling`,
@@ -44,6 +44,14 @@
 //! `parent_floor` and `flip`; either `--prune-*` flag removes TBFs that carry
 //! nothing, the other at `Prune::default()`'s value (`spawning::prune`).
 //!
+//! `--wall S` stops the run after the first step that ends `S` seconds or more
+//! after the process's start, and `--stop-file F` once `F` is there, each after a
+//! checkpoint; the process then exits with 3 or 4 (`config::AT_LIMIT`,
+//! `config::AT_FILE`), and `--resume` goes on. `--norm-step` and `--norm-run`
+//! bound the norm's change over a step and over the run (`spawning::bound`; none
+//! by default). `--siblings` and `--siblings-overlap` (`spawning::siblings`) are
+//! refused: this run has no potential for them to go with.
+//!
 //! The run writes into `--out`: `populations.txt` (per point `t`, the norm
 //! and each state's population over it), `tbfs.txt` and `amplitudes.txt`
 //! (per point and TBF) and a checkpoint every `--every` points; `--resume`
@@ -62,10 +70,11 @@ use fb_aims::gaussian::{Gaussian, Pair};
 use fb_aims::hessian::Hessian;
 use fb_aims::initial::{self, Widths};
 use fb_aims::refine::Refine;
-use fb_aims::run::{self, Counted, Ended, Files, Prune};
+use fb_aims::run::{self, Counted, Ended, Files, Prune, StoppedBy};
 use fb_aims::selection::Selection;
 use fb_aims::spawn::{Direction, Spawning, Tested};
 use fb_aims::trajectory::Flip;
+use fb_aims_pyscf::config;
 use fb_aims_pyscf::pool::{self, Backend};
 use fb_aims_pyscf::spawning::{self, STATES};
 use fb_aims_pyscf::trajectory::per_coordinate;
@@ -98,6 +107,10 @@ struct Args {
     flip: Flip,
     prune: Option<Prune>,
     workers: usize,
+    wall: Option<f64>,
+    stop_file: Option<PathBuf>,
+    norm_step: Option<f64>,
+    norm_run: Option<f64>,
 }
 
 const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap|crude] \
@@ -107,7 +120,7 @@ const USAGE: &str = "usage: spawn [--dt T] [--time T] [--mode vector|overlap|cru
     [--seed S] [--substeps N] [--no-repeated] [--propagator midpoint|orthonormal] [--cut C] \
     [--frame space|follow] [--curvature HESSIAN] [--refuse-by basis|state] [--swarm N] [--swarm-scale X] [--stop P] \
     [--tested spawn|entry|path] [--parent-floor X] [--flip refuse|follow] [--prune-population X] [--prune-time T] \
-    [--workers K]";
+    [--workers K] [--wall S] [--stop-file F] [--norm-step X] [--norm-run X]";
 
 fn parse() -> Result<Args, String> {
     let mut args = Args {
@@ -137,7 +150,12 @@ fn parse() -> Result<Args, String> {
         flip: Flip::default(),
         prune: None,
         workers: 1,
+        wall: None,
+        stop_file: None,
+        norm_step: None,
+        norm_run: None,
     };
+    let mut siblings = None;
     let (mut selection, mut epsilon) = ("none".to_owned(), spawning::SELECTION_EPSILON);
     let (mut propagator, mut cut, mut frame) = ("midpoint".to_owned(), None, None);
     let mut refuse_by = None;
@@ -203,6 +221,18 @@ fn parse() -> Result<Args, String> {
                 args.prune.get_or_insert_default().time = value.parse().map_err(|e| bad(&e))?;
             }
             "--workers" => args.workers = value.parse().map_err(|e| bad(&e))?,
+            "--wall" => args.wall = Some(value.parse().map_err(|e| bad(&e))?),
+            "--stop-file" => args.stop_file = Some(PathBuf::from(value)),
+            "--norm-step" => args.norm_step = Some(value.parse().map_err(|e| bad(&e))?),
+            "--norm-run" => args.norm_run = Some(value.parse().map_err(|e| bad(&e))?),
+            "--siblings" => {
+                siblings.get_or_insert(spawning::SIBLINGS).each_side =
+                    value.parse().map_err(|e| bad(&e))?;
+            }
+            "--siblings-overlap" => {
+                siblings.get_or_insert(spawning::SIBLINGS).overlap =
+                    value.parse().map_err(|e| bad(&e))?;
+            }
             "--substeps" => match value.parse() {
                 Ok(n) if n >= 1 => args.substeps = n,
                 Ok(_) => return Err(format!("{flag} {value}: not at least 1")),
@@ -234,6 +264,10 @@ fn parse() -> Result<Args, String> {
     if let Some(p) = args.prune {
         spawning::prune(p).map_err(|e| format!("--prune-{e}"))?;
     }
+    spawning::bound("norm-step", args.norm_step).map_err(flag)?;
+    spawning::bound("norm-run", args.norm_run).map_err(flag)?;
+    spawning::siblings(siblings, false).map_err(flag)?;
+    config::deadline(args.wall, Instant::now()).map_err(flag)?;
     pool::share(args.threads, args.workers, 1, pool::cores()).map_err(flag)?;
     if args.swarm == 0 {
         return Err("--swarm 0: no TBF".to_owned());
@@ -245,6 +279,8 @@ fn parse() -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
+    // The wall-time limit is counted from here.
+    let start = Instant::now();
     // What a pool starts; not for a person.
     if std::env::args().nth(1).as_deref() == Some("worker") {
         return match pool::serve() {
@@ -262,8 +298,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match go(&args) {
-        Ok(()) => ExitCode::SUCCESS,
+    match go(&args, start) {
+        Ok(status) => ExitCode::from(status),
         Err(err) => {
             eprintln!("spawn: {err}");
             ExitCode::FAILURE
@@ -304,7 +340,7 @@ fn swarm(
     Ok(basis.with_screen(CENTROID_SCREEN))
 }
 
-fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
+fn go(args: &Args, start: Instant) -> Result<u8, Box<dyn std::error::Error>> {
     let problem = ethylene::problem();
     let pyscf = Pyscf::new()?;
     let masses = per_coordinate(&hessian::masses(&pyscf, &problem.symbols)?);
@@ -318,6 +354,8 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         propagator: args.propagator,
         prune: args.prune,
         flip: args.flip,
+        norm_step: args.norm_step,
+        norm_run: args.norm_run,
         spawning: Spawning {
             repeated: !args.no_repeated,
             span: args.span,
@@ -342,7 +380,8 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         dir: args.out.clone(),
         every: args.every,
         stop: args.stop,
-        ..Default::default()
+        deadline: config::deadline(args.wall, start)?,
+        stop_file: args.stop_file.clone(),
     };
     println!(
         "ethylene SA-2-CASSCF(2,2)/6-31G*, one TBF on S1 beside the seam (twist {}°, \
@@ -376,6 +415,12 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
             args.tested, args.parent_floor, args.flip, args.prune
         );
     }
+    if (args.norm_step, args.norm_run) != (None, None) {
+        println!(
+            "the norm's bounds: {:?} a step, {:?} the run",
+            args.norm_step, args.norm_run
+        );
+    }
     if args.workers > 1 {
         println!("{} workers, {each} PySCF threads each", args.workers);
     }
@@ -407,9 +452,12 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let wall = began.elapsed().as_secs_f64();
     let outcome = match ended {
         Ended::Done(outcome) => outcome,
-        Ended::Stopped { point, .. } => {
+        Ended::Stopped { point, by } => {
             println!("stopped at point {point}, its checkpoint written; wall {wall:.1} s");
-            return Ok(());
+            if by != StoppedBy::Point {
+                println!("stopped by the {by:?}, --resume goes on");
+            }
+            return Ok(config::status(by));
         }
     };
     let steps = (args.time / args.dt).round().max(1.0);
@@ -487,9 +535,9 @@ fn go(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let r = outcome.rejections;
     println!(
         "substeps refused: {} not converged, {} by an overlap, {} by the energy, {} by a \
-         coupling region opening",
-        r.not_converged, r.overlap, r.energy, r.coupling
+         coupling region opening, {} by the norm",
+        r.not_converged, r.overlap, r.energy, r.coupling, r.norm
     );
     println!("wall: {wall:.1} s, {:.2} s per step", wall / steps);
-    Ok(())
+    Ok(0)
 }

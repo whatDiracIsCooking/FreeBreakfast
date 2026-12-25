@@ -1017,6 +1017,8 @@ aims analyze <config> [<dir>...]     # "Analysis"
 aims spectrum <config> --samples N [--first I] [--threads T] [--broadening W]   # "Spectrum"
 aims minimum <config> [--threads N] [--out FILE]   # "A minimum and its Hessian for any `[system]`"
 aims hessian <config> [--threads N] [--out FILE]   # the same
+# run and ensemble also: [--wall S] [--stop-file F] [--norm-step X] [--norm-run X]
+#   [--siblings N] [--siblings-overlap X], each over the file's key of its name
 ```
 
 **The file** (`config::Config`, the example `examples/ethylene.toml`):
@@ -1035,10 +1037,12 @@ call, naming the key (`dynamics.initial_state = 2: not below system.states
 | `[dynamics]`, crude | `propagator` (`"midpoint"` or `"orthonormal"`; the mode's, `"orthonormal"` in mode `"crude"`, else `"midpoint"`) and `cut` (`spawning::CUT`, 1e-6; refused with the midpoint) in any mode, `frame` (`"space"` or `"follow"`; the mode's, `"follow"` in mode `"crude"`, which refuses `"space"`), and in mode `"crude"` alone `curvature` (`true`: the sampling Hessian) and `refuse_by` (`"basis"` or `"state"`; `"basis"`): "Mode `Crude`" |
 | `[dynamics]`, children and flips | `tested` (`"spawn"`, `"entry"` or `"path"`; `"spawn"`), `parent_floor` (an overlap between 0 and 1; none), `flip` (`"refuse"` or `"follow"`; `"refuse"`): "Where a child is tested, flips and pruning" |
 | `[dynamics.prune]` | `population` (between 0 and 1; 1e-3), `time` (a.u., 0 or more; 200): `fb_aims::run::Prune`'s, absent by default (none removed) |
+| `[dynamics]`, the norm | `norm_step` (the most it may change by over a step, past which the step is refused; none), `norm_run` (the most it may have drifted by, past which the run fails; none): `fb_aims::run::Settings`', "The norm's bounds and the siblings" |
+| `[dynamics.siblings]` | `each_side` (at least 1; 3), `overlap` (between 0 and 1; 0.85): `fb_aims::spawn::Spawning::beside`, absent by default (none), refused without `[field]` and of no effect on its child: the same paragraph |
 | `[dynamics]`, selection | `selection` (`"none"`, `"energy"` or `"decoherence"`; `"none"`), `selection_epsilon` (1e-4): `fb_aims::selection`'s, drawn on the sample's stream ("Selection") |
 | `[field]` | optional, a light pulse: `polarisation` (x, y, z), `amplitude`, `omega`, `duration`, `centre`, `phase` (0); with it `[dynamics]` takes `potential_threshold` (1e-5): "Under a light pulse" |
 | `[sampling]` | `hessian` (an `fb_aims::hessian` file), `seed`, `index` (0; `--index` overrides it), `temperature` (kelvin; 0), `frozen` (the normal modes left at their minimum, from 0 in ascending frequency; none), `window` (`[low, high]`, hartree; absent, every sample is taken) and `strength` (1): "Spectrum" |
-| `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points) |
+| `[output]` | `dir` (sample `i` writes into `dir/sample-<i>`), `every` (a checkpoint every 5 points), `wall` (seconds; none), `stop_file` (a path; none): "A wall-time limit and a stop file" |
 | `[analysis]` | optional, read by `aims analyze` alone: `bonds`, `angles`, `dihedrals`, `pyramidalisations` (lists of atom indices from 0), `histogram` (bins; 0, none), `resamples` (1000), `seed` (0): "Analysis" |
 
 **The defaults are mode `"crude"` by the orthonormal propagator** since
@@ -1088,8 +1092,8 @@ checkpoint, `populations.txt`, `tbfs.txt` and `amplitudes.txt` are
   readout it writes `outcome.txt` (the final populations, norm, drift and
   its bound, TBFs, spawns, refusals, evaluations, cold retries, the
   substeps refused by trigger, `rejected_not_converged`,
-  `rejected_overlap`, `rejected_energy` and `rejected_coupling`, wall
-  time; and the selections, "Selection").
+  `rejected_overlap`, `rejected_energy`, `rejected_coupling` and
+  `rejected_norm`, wall time; and the selections, "Selection").
 - **`aims ensemble`**: samples `I .. I + N`, each an `aims run` process,
   `K` at a time with `C / K` PySCF threads and `OMP_NUM_THREADS` each (`C`
   the machine's cores by default), each one's output in its directory's
@@ -1104,6 +1108,54 @@ checkpoint, `populations.txt`, `tbfs.txt` and `amplitudes.txt` are
   CASSCF that did not converge) counts until it stopped; runs whose times
   disagree are refused naming the run. A directory with no
   `populations.txt` stands for its `sample-*` directories.
+
+**A wall-time limit and a stop file** (#7077) are `run::Files`' `deadline` and
+`stop_file` (`fb_aims`' README, "Checkpoint and restart"): `[output] wall` or `--wall`,
+in seconds, and `[output] stop_file` or `--stop-file`; `spawn` has the two flags. A
+run stops after the first step that ends past the limit, or once the file is
+there, its checkpoint written.
+
+| Exit status of `aims run`, `aims ensemble` and `spawn` | |
+|---|---|
+| 0 | nothing left to do: at the readout, every sample done or left out by the window, or at `--stop` |
+| 3 | stopped by the limit (or, of an ensemble, samples not started for it): the same command goes on, `--resume` for one run |
+| 4 | stopped by the stop file: the same, once the file is gone |
+| 1 | failed; of an ensemble, only when nothing is left but the samples that failed |
+
+- **The limit is one invocation's**, from the start of its process. `aims ensemble`
+  counts it from its own start and gives each sample what is left: samples in
+  sequence share the one limit, those at the same time end at the same instant, and
+  none is started once it is past. A sample stopped is resumed first by the same
+  command, those not started after it.
+- **Leave room under a hard limit.** The step in hand at the limit is finished, and a
+  sample started just before it still takes its start and one step, so a
+  command ends up to that much late: one step of a run with many TBFs, or a child's
+  way back, is minutes. Every invocation takes at least one step, so a loop
+  ends however short the limit.
+- **A failed sample is tried again** by each invocation, from its last checkpoint, as
+  before; with others still to go the status is 3, and the summary names it.
+- **A resumed run has its own limit and file**, those of its command or file: neither
+  is a setting of the run, and no checkpoint holds them.
+
+```bash
+# to the end, in pieces under half an hour:
+while aims ensemble ethylene.toml --samples 10 --wall 1500; [ $? -eq 3 ]; do :; done
+```
+
+**The norm's bounds and the siblings** (#7077) are the engine's settings, each off by
+default: `norm_step`, `norm_run` (#7068; its README, "Refused steps retried finer") and
+`[dynamics.siblings]`, which is `Spawning::beside` (#6927, #7069; "Children made by a
+potential"). A value out of range is refused naming the key. A resumed run takes
+its checkpoint's, whatever the file or a flag says.
+
+- **`norm_step`** retakes a step finer under `[dynamics.refine]`, counted by
+  `rejected_norm` in `outcome.txt`, and ends the run without it. Under the
+  orthonormal propagator, mode `"crude"`'s, both bounds are on what it projects out.
+- **`siblings` makes no child with this backend yet.** They stand beside a child made
+  by a potential, never beside a field's or a coupling's, and `SaCasscf`'s states have
+  no potential between them. The key is read, checked and carried for a backend that
+  has one; `aims run` says that it has no effect. Without `[field]`, where there is no
+  `potential_threshold` for it to go with, it is refused, by `spawn` always.
 
 **Where a child is tested, flips and pruning** (#6846) are three of the
 engine's settings, each off by default, in any mode; `fb_aims`' README has what
@@ -1145,6 +1197,10 @@ runs in mode `"vector"` but where a test names another):
   One TBF from the Franck–Condon region spawns nothing in 60 a.u., so the
   populations are 0 and 1 throughout and that half of the bar is weak;
   the energies carry it.
+  Since #7077 a third run is cut by a wall-time limit shorter than a step: six
+  pieces of one step, each but the last stopped by the limit, the same
+  bars and evaluations. Checked (2026-12-25), debug, 2 PySCF threads: 1.56e-13
+  hartree and 4.4e-16.
 - `average_of_three_model_runs_is_their_mean`: three seeded runs on the
   cone (`fb_aims::model::Cone::STANDARD` behind a `Surrogate`, Wigner
   draws of seeds 5191 to 5193, dt 2 to t = 400) written by
@@ -1159,7 +1215,11 @@ runs in mode `"vector"` but where a test names another):
   Hessian with mode 3 made imaginary (`H − 2ω² M^½ l lᵀ M^½`), refused
   naming the file and mode 0; the example's own samples are fixed by
   their index.
-- `tests::where_a_child_is_tested_flips_and_pruning`, 3 tests with no PySCF:
+- `tests/limits.rs` (#7077), over the binaries: each new flag refused as its key
+  is, by `aims run`, `aims ensemble` and `spawn`; an ensemble under a stop file
+  starts nothing and exits with 4; and, over PySCF, two samples of two steps under
+  a limit of a second are done by the fourth of the same command (3, 3, 3, 0).
+- `tests::where_a_child_is_tested_flips_and_pruning`, 5 tests with no PySCF:
   the settings of a file without the keys, each key's, each refusal, and the
   720 combinations of them with the modes, elements, selections and refinement,
   each run on the cone.
@@ -1520,7 +1580,8 @@ CASSCF changed.
   defaults). A resumed run takes its checkpoint's refinement.
 - **`outcome.txt`** keeps `cold_retries` and gains the substeps refused
   by trigger beside it: `rejected_not_converged`, `rejected_overlap`,
-  `rejected_energy`, `rejected_coupling`. `spawn` prints the same four.
+  `rejected_energy`, `rejected_coupling`, and since #7077 `rejected_norm`.
+  `spawn` prints the same five.
   A run stopped at the floor writes no `outcome.txt`: `aims run` fails
   with the floor's error, naming the interval, the substep and the
   trigger.

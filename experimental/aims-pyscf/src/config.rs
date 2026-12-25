@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use fb_aims::basis::{CENTROID_SCREEN, Coupling, Elements, Propagator};
 use fb_aims::field::{Envelope, Pulse};
@@ -20,9 +21,9 @@ use fb_aims::gaussian::Gaussian;
 use fb_aims::hessian::Hessian;
 use fb_aims::initial::{NormalModes, Widths};
 use fb_aims::refine::Refine;
-use fb_aims::run::{self, Counted, Ended, Files, Prune, Resumed};
+use fb_aims::run::{self, Counted, Ended, Files, Prune, Resumed, StoppedBy};
 use fb_aims::selection::Selection;
-use fb_aims::spawn::{CAP, Direction, Spawning, Tested};
+use fb_aims::spawn::{Beside, CAP, Direction, Spawning, Tested};
 use fb_aims::trajectory::Flip;
 use rand::{RngExt, SeedableRng};
 use rand_chacha::ChaCha8Rng;
@@ -195,6 +196,49 @@ pub struct Dynamics {
     /// removed (`fb_aims::run::Prune`, #6830); absent, none is.
     #[serde(default)]
     pub prune: Option<Pruning>,
+    /// The most the norm may change by over one step, past which the step is
+    /// refused; absent, any change (`fb_aims::run::Settings::norm_step`, #7068).
+    #[serde(default)]
+    pub norm_step: Option<f64>,
+    /// The most the norm may have drifted by since the start, past which the
+    /// run ends as failed; absent, any drift
+    /// (`fb_aims::run::Settings::norm_run`, #7068).
+    #[serde(default)]
+    pub norm_run: Option<f64>,
+    /// `[dynamics.siblings]`: the children made beside the first where a
+    /// potential makes it, `fb_aims::spawn::Spawning::beside` (#6927, #7069);
+    /// absent, none. It goes with `potential_threshold` and is refused where
+    /// that is, without `[field]`; and a field's own child has none beside it, so
+    /// that with this backend, whose states have no other potential, none is made.
+    #[serde(default)]
+    pub siblings: Option<Siblings>,
+}
+
+/// `[dynamics.siblings]`, each key `fb_aims::spawn::Beside`'s, by default
+/// [`spawning::SIBLINGS`]'.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct Siblings {
+    /// The children either way of the first's momentum, at least 1 (3).
+    pub each_side: usize,
+    /// The overlap `|S^χ|` of each with the next, between 0 and 1 (0.85).
+    pub overlap: f64,
+}
+
+impl Default for Siblings {
+    fn default() -> Self {
+        let Beside { each_side, overlap } = spawning::SIBLINGS;
+        Siblings { each_side, overlap }
+    }
+}
+
+impl From<Siblings> for Beside {
+    fn from(s: Siblings) -> Self {
+        Beside {
+            each_side: s.each_side,
+            overlap: s.overlap,
+        }
+    }
 }
 
 /// `[dynamics.prune]`, each key `fb_aims::run::Prune`'s and its default.
@@ -296,7 +340,50 @@ pub struct Output {
     /// A checkpoint every this many points (5 by default; 0, none).
     #[serde(default = "every")]
     pub every: usize,
+    /// The wall-time limit of one invocation, seconds from its start: the run
+    /// stops after the first step that ends past it, its checkpoint written
+    /// ([`deadline`], `fb_aims::run::Files::deadline`); absent, none.
+    #[serde(default)]
+    pub wall: Option<f64>,
+    /// A run stops once this file is there, its checkpoint written, and a
+    /// resumed one too while it stays (`fb_aims::run::Files::stop_file`);
+    /// absent, none.
+    #[serde(default)]
+    pub stop_file: Option<PathBuf>,
 }
+
+/// The instant `wall` seconds after `began`, a process's start.
+///
+/// # Errors
+///
+/// A `wall` that is not positive, or past what a clock holds, the message
+/// naming the key (`wall = 0: ...`).
+pub fn deadline(wall: Option<f64>, began: Instant) -> Result<Option<Instant>, String> {
+    let Some(wall) = wall else { return Ok(None) };
+    Duration::try_from_secs_f64(wall)
+        .ok()
+        .filter(|_| wall > 0.0)
+        .and_then(|d| began.checked_add(d))
+        .map(Some)
+        .ok_or_else(|| format!("wall = {wall}: not a number of seconds above 0"))
+}
+
+/// The exit status of a run that `by` stopped: [`AT_LIMIT`], [`AT_FILE`], or 0
+/// at the point it was asked to stop at.
+pub fn status(by: StoppedBy) -> u8 {
+    match by {
+        StoppedBy::Point => 0,
+        StoppedBy::Deadline => AT_LIMIT,
+        StoppedBy::File => AT_FILE,
+    }
+}
+
+/// The exit status of a process its wall-time limit stopped before the end: the
+/// same command (`--resume` for one run) goes on.
+pub const AT_LIMIT: u8 = 3;
+/// The exit status of a process the stop file stopped before the end: the same
+/// command goes on once the file is gone.
+pub const AT_FILE: u8 = 4;
 
 /// `dynamics.potential_threshold` under `[field]` by default. A child by the
 /// pulse joins where the coupling over the gap first passes it, and misses the
@@ -574,8 +661,19 @@ impl Config {
         for path in [&mut c.system.geometry, &mut c.minimum.start] {
             *path = path.take().map(|p| base.join(p));
         }
-        c.check().map_err(Error::Config)?;
-        Ok(c)
+        c.output.stop_file = match c.output.stop_file {
+            // Joined, it would be the directory, which is always there.
+            Some(p) if !p.as_os_str().is_empty() => Some(base.join(p)),
+            p => p,
+        };
+        c.checked()
+    }
+
+    /// `self`, if [`Config::parse`] would take its values: for one changed
+    /// since, by a flag.
+    pub fn checked(self) -> Result<Self, Error> {
+        self.check().map_err(Error::Config)?;
+        Ok(self)
     }
 
     fn check(&self) -> Result<(), String> {
@@ -650,6 +748,13 @@ impl Config {
         spawning::parent_floor(d.parent_floor).map_err(key)?;
         if let Some(p) = d.prune {
             spawning::prune(p.into()).map_err(|e| format!("dynamics.prune.{e}"))?;
+        }
+        spawning::bound("norm_step", d.norm_step).map_err(key)?;
+        spawning::bound("norm_run", d.norm_run).map_err(key)?;
+        spawning::siblings(d.siblings.map(Beside::from), self.field.is_some()).map_err(key)?;
+        deadline(self.output.wall, Instant::now()).map_err(|e| format!("output.{e}"))?;
+        if (self.output.stop_file.as_ref()).is_some_and(|p| p.as_os_str().is_empty()) {
+            return Err("output.stop_file = \"\": not a file".into());
         }
         self.analysis.check(s.atoms.len())?;
         if let Some([low, high]) = self.sampling.window {
@@ -733,6 +838,7 @@ impl Config {
                     .expect("a rule Config::parse took"),
                 tested: d.tested,
                 parent_floor: d.parent_floor,
+                beside: d.siblings.map(Beside::from),
                 ..Spawning::new(d.direction)
             },
             dt: d.dt,
@@ -745,8 +851,8 @@ impl Config {
             prune: d.prune.map(Prune::from),
             flip: d.flip,
             field: self.field.map(|f| (f.pulse(), f.polarisation)),
-            norm_step: None,
-            norm_run: None,
+            norm_step: d.norm_step,
+            norm_run: d.norm_run,
         }
     }
 
@@ -887,15 +993,17 @@ pub struct Ran {
 /// Sample `index` of `config` over [`Backend`], `system.workers` of them, at
 /// `settings` (PySCF's threads among them, shared by the workers; its frame is
 /// the file's), into [`Config::run_dir`]: a
-/// checkpoint every `output.every` points and at `stop` if given. A resumed
+/// checkpoint every `output.every` points and at `stop` if given, or where
+/// `output.wall`, counted from `began`, or `output.stop_file` stops it. A resumed
 /// run is the checkpoint's: its mode, frame, propagator, curvature and other
-/// settings, whatever the file now says.
+/// settings, whatever the file now says; `[output]` is the file's.
 pub fn run(
     config: &Config,
     index: u64,
     settings: crate::Settings,
     begin: Begin,
     stop: Option<usize>,
+    began: Instant,
 ) -> Result<Ran, Error> {
     let settings = crate::Settings {
         frame: config.frame(),
@@ -909,7 +1017,9 @@ pub fn run(
         dir: config.run_dir(index),
         every: config.output.every,
         stop,
-        ..Default::default()
+        deadline: deadline(config.output.wall, began)
+            .map_err(|e| Error::Config(format!("output.{e}")))?,
+        stop_file: config.output.stop_file.clone(),
     };
     let s = run::Settings {
         selection: config.selection(index),

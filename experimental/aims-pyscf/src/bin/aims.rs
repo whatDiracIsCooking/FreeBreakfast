@@ -11,6 +11,10 @@
 //! aims hessian <config> [--threads N] [--out FILE]
 //! ```
 //!
+//! `run` and `ensemble` take besides `[--wall S] [--stop-file F] [--norm-step X]
+//! [--norm-run X] [--siblings N] [--siblings-overlap X]`, each over the file's key
+//! of its name.
+//!
 //! `run` runs one initial condition, sample `I` (the file's
 //! `sampling.index` without `--index`), into `output.dir/sample-<I>`, from
 //! the start or, with `--resume`, from its checkpoint; at the readout it
@@ -21,7 +25,13 @@
 //! (`C` the machine's cores by default), each one's output in its
 //! directory's `log.txt`: a sample with an `outcome.txt` is skipped, one
 //! with a checkpoint resumed, so an ensemble stopped is continued by the
-//! same command. `average` prints, per point, the runs that reached it and
+//! same command. A wall-time limit (`output.wall`, `--wall`, seconds) is the
+//! whole invocation's: from the ensemble's start, each sample given what is left
+//! and none started once it is past; the same command goes on. Either stopped by
+//! it exits with 3, by the stop file with 4, on a failure with 1 and with 0 only
+//! when nothing is left to do (`config::AT_LIMIT`, `config::AT_FILE`).
+//!
+//! `average` prints, per point, the runs that reached it and
 //! each state's mean population and standard error, and with a run that
 //! prunes the mean norm and what was pruned, over the run directories given (a directory with no populations file stands for its
 //! `sample-*` directories). `analyze` prints, over the same directories
@@ -53,7 +63,7 @@ use std::time::{Duration, Instant};
 
 use fb_aims::basis::Coupling;
 use fb_aims::checkpoint::LATEST;
-use fb_aims::run::{Ended, POPULATIONS};
+use fb_aims::run::{Ended, POPULATIONS, StoppedBy};
 use fb_aims_pyscf::Pyscf;
 use fb_aims_pyscf::Settings;
 use fb_aims_pyscf::analysis::{self, OUTCOME};
@@ -79,13 +89,27 @@ const USAGE: &str = "usage:
   aims analyze <config> [<dir>...]
   aims spectrum <config> --samples N [--first I] [--threads T] [--broadening W]
   aims minimum <config> [--threads N] [--out FILE]
-  aims hessian <config> [--threads N] [--out FILE]";
+  aims hessian <config> [--threads N] [--out FILE]
+run and ensemble also: [--wall S] [--stop-file F] [--norm-step X] [--norm-run X]
+  [--siblings N] [--siblings-overlap X]";
+
+/// The flags of `run` and `ensemble` that stand for a key of the file ([`set`]).
+const KEYS: [&str; 6] = [
+    "--wall=",
+    "--stop-file=",
+    "--norm-step=",
+    "--norm-run=",
+    "--siblings=",
+    "--siblings-overlap=",
+];
 
 fn main() -> ExitCode {
+    // The wall-time limit is counted from here.
+    let start = Instant::now();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let done = match args.first().map(String::as_str) {
-        Some("run") => single(&args[1..]),
-        Some("ensemble") => many(&args[1..]),
+        Some("run") => return exit(single(&args[1..], start)),
+        Some("ensemble") => return exit(many(&args[1..], start)),
         Some("average") => mean(&args[1..]),
         Some("analyze") => analyze(&args[1..]),
         Some("spectrum") => spectrum(&args[1..]),
@@ -97,8 +121,13 @@ fn main() -> ExitCode {
             "a subcommand: run, ensemble, average, analyze, spectrum, minimum or hessian\n{USAGE}"
         )),
     };
+    exit(done.map(|()| 0))
+}
+
+/// The process's status, or 1 and why it failed.
+fn exit(done: Result<u8, String>) -> ExitCode {
     match done {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(status) => ExitCode::from(status),
         Err(e) => {
             eprintln!("aims: {e}");
             ExitCode::FAILURE
@@ -136,12 +165,36 @@ fn number<T: std::str::FromStr>(flag: &str, value: Option<&str>) -> Result<T, St
     v.parse().map_err(|_| format!("{flag} {v}: not a number"))
 }
 
-fn single(args: &[String]) -> Result<(), String> {
-    let (path, flags) = flags(args, &["--index=", "--threads=", "--resume", "--stop="])?;
-    let config = Config::load(Path::new(path)).map_err(|e| e.to_string())?;
+/// Puts one of [`KEYS`]' flags in its key's place; false for another flag. The
+/// values are checked with the file's ([`Config::checked`]).
+fn set(config: &mut Config, flag: &str, value: Option<&str>) -> Result<bool, String> {
+    let (d, o) = (&mut config.dynamics, &mut config.output);
+    match flag {
+        "--wall" => o.wall = Some(number(flag, value)?),
+        "--stop-file" => o.stop_file = value.map(PathBuf::from),
+        "--norm-step" => d.norm_step = Some(number(flag, value)?),
+        "--norm-run" => d.norm_run = Some(number(flag, value)?),
+        "--siblings" => d.siblings.get_or_insert_default().each_side = number(flag, value)?,
+        "--siblings-overlap" => d.siblings.get_or_insert_default().overlap = number(flag, value)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn single(args: &[String], start: Instant) -> Result<u8, String> {
+    let known = [
+        &["--index=", "--threads=", "--resume", "--stop="],
+        &KEYS[..],
+    ]
+    .concat();
+    let (path, flags) = flags(args, &known)?;
+    let mut config = Config::load(Path::new(path)).map_err(|e| e.to_string())?;
     let (mut index, mut threads, mut begin, mut stop) =
         (config.sampling.index, 2, Begin::Start, None);
     for (flag, value) in flags {
+        if set(&mut config, flag, value)? {
+            continue;
+        }
         match flag {
             "--index" => index = number(flag, value)?,
             "--threads" => threads = number(flag, value)?,
@@ -149,6 +202,7 @@ fn single(args: &[String]) -> Result<(), String> {
             _ => begin = Begin::Resume,
         }
     }
+    let config = config.checked().map_err(|e| e.to_string())?;
     if threads == 0 {
         return Err("--threads 0".into());
     }
@@ -192,6 +246,21 @@ fn single(args: &[String]) -> Result<(), String> {
             d.tested, d.parent_floor, d.flip, d.prune
         );
     }
+    if (d.norm_step, d.norm_run) != (None, None) {
+        println!(
+            "the norm's bounds: {:?} a step, {:?} the run",
+            d.norm_step, d.norm_run
+        );
+    }
+    if let Some(s) = d.siblings {
+        println!("{s:?}: of no effect here, no child of this backend is made by a potential");
+    }
+    if (&config.output.wall, &config.output.stop_file) != (&None, &None) {
+        println!(
+            "stopped {:?} s after the start, or by the file {:?}",
+            config.output.wall, config.output.stop_file
+        );
+    }
     if config.system.workers > 1 {
         println!(
             "{} workers, {each} PySCF threads each",
@@ -210,10 +279,11 @@ fn single(args: &[String]) -> Result<(), String> {
         ..Settings::default()
     };
     if begin == Begin::Start && rejected(&config, index, &settings, &dir)? {
-        return Ok(());
+        return Ok(0);
     }
     let began = Instant::now();
-    let ran = config::run(&config, index, settings, begin, stop).map_err(|e| e.to_string())?;
+    let ran =
+        config::run(&config, index, settings, begin, stop, start).map_err(|e| e.to_string())?;
     let wall = began.elapsed().as_secs_f64();
     if let Some(r) = &ran.resumed {
         println!("resumed from {}", r.from.display());
@@ -224,9 +294,14 @@ fn single(args: &[String]) -> Result<(), String> {
     let counts = ran.backend.count;
     let retries = ran.backend.inner.retries();
     let outcome = match ran.ended {
-        Ended::Stopped { point, .. } => {
-            println!("stopped at point {point}, its checkpoint written; wall {wall:.1} s");
-            return Ok(());
+        Ended::Stopped { point, by } => {
+            let by_what = match by {
+                StoppedBy::Point => "",
+                StoppedBy::Deadline => " by the wall-time limit",
+                StoppedBy::File => " by the stop file",
+            };
+            println!("stopped{by_what} at point {point}, its checkpoint written; wall {wall:.1} s");
+            return Ok(config::status(by));
         }
         Ended::Done(outcome) => outcome,
     };
@@ -234,7 +309,8 @@ fn single(args: &[String]) -> Result<(), String> {
     let mut text = format!(
         "populations {:?}\nnorm {:e}\nnorm_drift {:e}\nnorm_bound {:e}\ntbfs {}\nspawns {}\n\
          refusals {}\nevaluations {}\ncoupling_evaluations {}\ncold_retries {}\n\
-         rejected_not_converged {}\nrejected_overlap {}\nrejected_energy {}\nrejected_coupling {}\nwall {wall:.1}\n",
+         rejected_not_converged {}\nrejected_overlap {}\nrejected_energy {}\nrejected_coupling {}\n\
+         rejected_norm {}\nwall {wall:.1}\n",
         outcome.populations(states),
         outcome.basis.norm(),
         outcome.norm_drift,
@@ -249,6 +325,7 @@ fn single(args: &[String]) -> Result<(), String> {
         outcome.rejections.overlap,
         outcome.rejections.energy,
         outcome.rejections.coupling,
+        outcome.rejections.norm,
     );
     if outcome.basis.mode() == Coupling::Crude {
         text += &format!("overlaps {}\n", counts.overlaps);
@@ -279,7 +356,7 @@ fn single(args: &[String]) -> Result<(), String> {
     }
     fs::write(dir.join(OUTCOME), &text).map_err(|e| format!("{}: {e}", dir.display()))?;
     print!("{text}");
-    Ok(())
+    Ok(0)
 }
 
 /// Whether the window leaves sample `index` out, saying so in `dir`. A
@@ -457,12 +534,25 @@ fn curvature(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn many(args: &[String]) -> Result<(), String> {
-    let (path, flags) = flags(args, &["--samples=", "--first=", "--jobs=", "--cores="])?;
-    let config = Config::load(Path::new(path)).map_err(|e| e.to_string())?;
+fn many(args: &[String], start: Instant) -> Result<u8, String> {
+    let known = [
+        &["--samples=", "--first=", "--jobs=", "--cores="],
+        &KEYS[..],
+    ]
+    .concat();
+    let (path, flags) = flags(args, &known)?;
+    let mut config = Config::load(Path::new(path)).map_err(|e| e.to_string())?;
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let (mut samples, mut first, mut jobs, mut cores) = (None, 0_u64, 1_usize, cores);
+    // What each sample's run is given as it is; the limit is what is left of it.
+    let mut given: Vec<&str> = vec![];
     for (flag, value) in flags {
+        if set(&mut config, flag, value)? {
+            if flag != "--wall" {
+                given.extend([flag, value.unwrap_or_default()]);
+            }
+            continue;
+        }
         match flag {
             "--samples" => samples = Some(number::<u64>(flag, value)?),
             "--first" => first = number(flag, value)?,
@@ -470,6 +560,8 @@ fn many(args: &[String]) -> Result<(), String> {
             _ => cores = number(flag, value)?,
         }
     }
+    let config = config.checked().map_err(|e| e.to_string())?;
+    let limit = config::deadline(config.output.wall, start)?;
     let samples = samples.ok_or("--samples is needed")?;
     if jobs == 0 || cores < jobs {
         return Err(format!(
@@ -488,12 +580,22 @@ fn many(args: &[String]) -> Result<(), String> {
     let mut queue = first..first + samples;
     let mut running: Vec<(u64, Child, Instant)> = vec![];
     let (mut ok, mut failed, mut skipped, mut outside) = (0, vec![], 0, 0);
+    // Stopped by the limit, by the file, and not started by either.
+    let (mut stopped, mut filed, mut waiting) = (vec![], vec![], vec![]);
+    let mut by_file = false;
     loop {
         while running.len() < jobs {
             let Some(index) = queue.next() else { break };
             let dir = config.run_dir(index);
             if dir.join(OUTCOME).exists() || dir.join(REJECTED).exists() {
                 skipped += 1;
+                continue;
+            }
+            let left = limit.map(|l| l.saturating_duration_since(Instant::now()));
+            let file = config.output.stop_file.as_ref().is_some_and(|f| f.exists());
+            if file || left.is_some_and(|l| l.is_zero()) {
+                waiting.push(index);
+                by_file |= file;
                 continue;
             }
             fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -509,6 +611,11 @@ fn many(args: &[String]) -> Result<(), String> {
                 .args(["run", path, "--index", &index.to_string()])
                 .args(["--threads", &threads.to_string()])
                 .args(resume.then_some("--resume"))
+                .args(&given)
+                .args(left.iter().flat_map(|l| {
+                    let left = l.as_secs_f64().max(1e-3);
+                    ["--wall".to_owned(), format!("{left:.3}")]
+                }))
                 .env("OMP_NUM_THREADS", threads.to_string())
                 .stdin(Stdio::null())
                 .stdout(log)
@@ -536,6 +643,12 @@ fn many(args: &[String]) -> Result<(), String> {
                     if status.success() && config.run_dir(*index).join(REJECTED).exists() {
                         outside += 1;
                         println!("sample {index}: not taken by the window, {wall:.1} s");
+                    } else if status.code() == Some(config::AT_LIMIT.into()) {
+                        stopped.push(*index);
+                        println!("sample {index}: stopped by the wall-time limit, {wall:.1} s");
+                    } else if status.code() == Some(config::AT_FILE.into()) {
+                        filed.push(*index);
+                        println!("sample {index}: stopped by the stop file, {wall:.1} s");
                     } else if status.success() {
                         ok += 1;
                         println!("sample {index}: done in {wall:.1} s");
@@ -557,8 +670,21 @@ fn many(args: &[String]) -> Result<(), String> {
         failed.len(),
         began.elapsed().as_secs_f64()
     );
+    let by_file = by_file || !filed.is_empty();
+    if by_file || !stopped.is_empty() || !waiting.is_empty() {
+        stopped.extend(filed);
+        let (what, then, status) = match by_file {
+            true => ("stop file", " once the file is gone", config::AT_FILE),
+            false => ("wall-time limit", "", config::AT_LIMIT),
+        };
+        println!(
+            "stopped by the {what}: {stopped:?} resumable, {waiting:?} not started; the same \
+             command goes on{then}"
+        );
+        return Ok(status);
+    }
     if failed.is_empty() {
-        Ok(())
+        Ok(0)
     } else {
         Err(format!("{} samples failed", failed.len()))
     }
