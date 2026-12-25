@@ -18,11 +18,14 @@
 //!   and the packed lower triangle.
 //! - [`dense`]: the small dense linear algebra on the host: the cyclic
 //!   Jacobi eigensolver, a product and a pivoted solve.
+//! - [`stencil`]: the central-difference stencils, exact rationals, and
+//!   their host accumulate.
 //! - [`pack`]: step scratch packed into one slab by the step DAG's
 //!   transitive closure.
 //! - `testing`, in a test build alone (`cfg(test)`, or the crate's
 //!   `test-support` feature): the tests' seeded streams and fills, their
-//!   comparers, and the gates' fast switch, `fast_tests`.
+//!   comparers, the finite-difference ladder, and the gates' fast switch,
+//!   `fast_tests`.
 //!
 //! `log` is the crate's one module allowed `unsafe`, for its two `libc`
 //! calls; every other module forbids it (`docs/programming_model.md`,
@@ -34,6 +37,7 @@ pub mod error_handling;
 pub mod log;
 pub mod pack;
 pub mod primitives;
+pub mod stencil;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod types;
