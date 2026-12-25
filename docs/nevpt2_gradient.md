@@ -548,17 +548,27 @@ neither a state's nor a coupling's is refused, `InvalidConfig`.
 
 ### The coupling
 
-With Ψ̃_P = Σ_M (|M⟩ + |Ψ⁽¹⁾_M⟩) R_MP, R H_eff's eigenvectors over the
-CASSCF roots (`nevpt2.tex`, "The derivative coupling"; Park 2020 Eqs.
-45–50):
+With Ψ⁽⁰⁾_P = Σ_M |M⟩ R_MP and Ψ̃_P = Σ_M (|M⟩ + |Ψ⁽¹⁾_M⟩) R_MP, R H_eff's
+eigenvectors over the CASSCF roots (`nevpt2.tex`, "The derivative
+coupling"; Park 2020 Eqs. 45–50):
 
 ```text
-d_PQ  = ⟨Ψ_P|∇Ψ_Q⟩ = h_PQ / (E_Q − E_P) + d^CAS + d^PT2
+d_PQ  = ½ [⟨Ψ⁽⁰⁾_P|∇Ψ̃_Q⟩ + ⟨Ψ̃_P|∇Ψ⁽⁰⁾_Q⟩]
+      = h_PQ / (E_Q − E_P) + d^CAS + d^PT2
 h_PQ  = R_Pᵀ (∇H_eff) R_Q = G(W^PQ)          W^PQ = ½ (R_P R_Qᵀ + R_Q R_Pᵀ),  tr W^PQ = 0
 T^PQ  = ½ (R_P R_Qᵀ − R_Q R_Pᵀ)
 d^CAS = Σ_MN T^PQ_MN ⟨M|∇N⟩                   d^PT2 = Σ_xy D^PT2_xy ⟨φ_x|∇φ_y⟩
 D^PT2_xy = Σ_MN T_MN ⟨Ψ⁽¹⁾_M|E_xy|N⟩
 ```
+
+**d_PQ is the average of two mixed overlaps, not ⟨Ψ̃_P|∇Ψ̃_Q⟩.** It is
+Park and Shiozaki's definition for (X)MS-CASPT2 (2017, Eq. 30), whose
+second-order energy has the nuclear kinetic energy between a reference
+state and a corrected one. ⟨M|Ψ⁽¹⁾_N⟩ = 0 at every geometry, so
+⟨M|∇Ψ⁽¹⁾_N⟩ = −⟨Ψ⁽¹⁾_N|∇M⟩: the average's two first-order terms are equal
+and make one d^PT2, the average's ½ being T^PQ's. ⟨Ψ̃_P|∇Ψ̃_Q⟩ has both at full weight,
+2 d^PT2, and ⟨Ψ⁽¹⁾_M|∇Ψ⁽¹⁾_N⟩ at second order, so a difference of the
+corrected states' own overlaps is not d_PQ.
 
 - **h_PQ** is the W form at W^PQ, the core off; its Z-vector at the
   gap-scaled tolerance. **d^NEV** = h_PQ / (E_Q − E_P) is R's own

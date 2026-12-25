@@ -136,7 +136,7 @@ differences recover their derivative with no truncation error.
   second-order $2\times2$ (\#967); and both the analytic and the
   semi-numerical QD Hessian in the pipeline (\S\ref{sec:qd-build}, \#968).
 \item The QD interstate coupling $\mathbf h_{PQ}$, and the full derivative
-  coupling $\mathbf d_{PQ} = \langle\Psi_P|\nabla\Psi_Q\rangle$, including the
+  coupling $\mathbf d_{PQ}$ (\S\ref{sec:nac}), including the
   PT2 term \cite{park2020,park2017}.
 \item For conical-intersection searches: $\mathbf g_P$, $\mathbf g_Q$ and
   $\mathbf h_{PQ}$ at one set of $\Heff$ eigenvectors with no refusal of a
@@ -1703,11 +1703,14 @@ $R_P$'s sign times $R_Q$'s, and so the roots' phases only through them.
 
 \subsection{The derivative coupling}
 
-With $\tilde\Psi_P = \sum_M(|M\rangle + |\Psi^{(1)}_M\rangle)R_{MP}$, Park's
+With $\Psi^{(0)}_P = \sum_M|M\rangle R_{MP}$ and
+$\tilde\Psi_P = \sum_M(|M\rangle + |\Psi^{(1)}_M\rangle)R_{MP}$, Park's
 Eqs.~45--50 \cite{park2020} (after the MS-CASPT2 derivation of Park and
 Shiozaki \cite{park2017}) give
 \begin{align}
-  \mathbf d_{PQ} &= \mathbf d^{\mathrm{NEV}}_{PQ} + \mathbf d^{\mathrm{CAS}}_{PQ} + \mathbf d^{\mathrm{PT2}}_{PQ},\qquad
+  \mathbf d_{PQ} &= \tfrac12\bigl[\langle\Psi^{(0)}_P|\nabla\tilde\Psi_Q\rangle
+    + \langle\tilde\Psi_P|\nabla\Psi^{(0)}_Q\rangle\bigr]\\
+  &= \mathbf d^{\mathrm{NEV}}_{PQ} + \mathbf d^{\mathrm{CAS}}_{PQ} + \mathbf d^{\mathrm{PT2}}_{PQ},\qquad
   T^{PQ}_{MN} = \tfrac12\bigl(R_{MP}R_{NQ} - R_{MQ}R_{NP}\bigr),\\
   \mathbf d^{\mathrm{CAS}}_{PQ} &= \sum_{MN}T^{PQ}_{MN}\langle M|\nabla N\rangle,\qquad
   \mathbf d^{\mathrm{PT2}}_{PQ} = \sum_{MN}T^{PQ}_{MN}\langle\Psi^{(1)}_M|\nabla N\rangle
@@ -1719,6 +1722,17 @@ reaches it only through $|N\rangle$'s orbitals, with
   D^{\mathrm{PT2}}_{xy} = \sum_{MN}T_{MN}\langle\Psi^{(1)}_M|E_{xy}|N\rangle .
   \label{eq:dpt2}
 \end{equation}
+The average of the two mixed overlaps is the definition Park and Shiozaki
+derive for (X)MS-CASPT2 (Eq.~30 of Ref.~\cite{park2017}), whose second-order
+energy has the nuclear kinetic energy between a reference state and a
+corrected one. It is not
+$\langle\tilde\Psi_P|\nabla\tilde\Psi_Q\rangle$:
+$\langle M|\Psi^{(1)}_N\rangle = 0$ at every geometry, so
+$\langle M|\nabla\Psi^{(1)}_N\rangle = -\langle\Psi^{(1)}_N|\nabla M\rangle$,
+the average's two first-order terms are equal and make one
+$\mathbf d^{\mathrm{PT2}}$, and the corrected states' own overlap would hold
+$2\mathbf d^{\mathrm{PT2}}$ and a second-order term.
+
 Both $\mathbf d^{\mathrm{CAS}}$ and $\mathbf d^{\mathrm{PT2}}$ are one
 \code{mcscf::df\_nac} combination
 \begin{equation}
