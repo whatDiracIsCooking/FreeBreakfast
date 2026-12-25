@@ -1,0 +1,121 @@
+{
+  "guard": {
+    "sc": [
+      209.74577532034996,
+      17.571584896988846,
+      5.8835368296327415,
+      -0.7475592406387824,
+      0.23909363837808575,
+      -0.7054648931242866
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_doublet_b.json": "20aea12209b7867d2fa61efb64f73c5e12c357c6177afa3b5013e729abc51728",
+    "tests/data/nevpt2_cubic_point/qd_doublet_b_sc.npy": "995986b64f501abb9a900f9ab62965b244736ae5243d7db1a90050c0be1cbfb8",
+    "tests/data/nevpt2_cubic_point/qd_doublet_b_sc_error_bar.npy": "f589a0c40311e83afa9bc219e3ac9bc80d292b3a430451d0cad81dc094f15554",
+    "tests/data/nevpt2_cubic_point/qd_doublet_point.json": "1dabc5bd9b47f75103cd3f24691d96bda1dbeab82684670cf3a7a885ccca32dd",
+    "tests/data/nevpt2_cubic_point/qd_doublet_responses_zcx_from_b_sc.npy": "616c69b41145d61c4f4cecb86c291cb0ef4123352affe06908d7450c0fe199dd",
+    "tests/data/nevpt2_cubic_point/qd_doublet_responses_zetax_sc.npy": "d7ec29c7cb9e84ffc6e2276dc62cb9a8e0e888bbbf4fe4a0fffd75429848c59e",
+    "tests/data/nevpt2_cubic_point/qd_doublet_responses_zx_sc.npy": "736aa53c430c6a8723bc31784cf5426ad106fea0cc7d561b9c03bcc0beb6e253",
+    "tests/data/nevpt2_cubic_point/qd_doublet_zc.json": "cdea4cf1a841651ed0228981f8303123d9d8ae59a69506f5263d8e7e5f747346",
+    "tests/data/nevpt2_cubic_point/qd_doublet_zcx_sc.npy": "c58f023452a0cf37b04aaf2f70c2bee979f0ffd206cfdadcd99d313c74613d4f"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_doublet_responses_device::writes_the_difference_references --test-threads=1",
+    "revision": "9a80494c2307-dirty"
+  },
+  "record": {
+    "check_c": {
+      "at_2t": [
+        17.57158485452722,
+        5.883536807222602
+      ],
+      "difference": [
+        17.571584894903935,
+        5.8835368291086825
+      ],
+      "directions": [
+        52730,
+        52731
+      ],
+      "t": 0.0078125
+    },
+    "contractions": [
+      "sc"
+    ],
+    "cross_irrep_rows": [
+      1,
+      6,
+      11,
+      14,
+      16,
+      18,
+      20,
+      22,
+      24,
+      27,
+      29,
+      31,
+      32,
+      34,
+      36,
+      39,
+      41,
+      43,
+      45,
+      47,
+      49,
+      50,
+      52,
+      54,
+      57,
+      59,
+      61,
+      63,
+      65,
+      67,
+      69,
+      71,
+      73,
+      74,
+      76,
+      78,
+      81,
+      83,
+      85,
+      86,
+      87
+    ],
+    "denominator": {
+      "bar": 1e-9,
+      "worst": 0.00016112650926641004
+    },
+    "layout": {
+      "guard": "inverse_norm, <a, A a> per direction, zx on three seeded weights",
+      "zcx_from_b": "[2][3 n_atom][n_mo²] as qd_doublet_zcx",
+      "zetax": "[2][3 n_atom][3]: value, then bar; the pairs r < s in order",
+      "zx": "[2][3 n_atom][n_cas]: value, then bar; kappa_nr in Pairs' order, each root's full layout (no pair rotates), the rows across the irreps zero"
+    },
+    "operator": {
+      "asymmetry": 6.475972507995065e-16,
+      "basis": 37,
+      "inverse_norm": 209.74577532034996,
+      "rows": 86,
+      "symmetry_over_bar": 1.9919607522283487e-6
+    },
+    "sc": {
+      "first_line": 0.0005903918072394841,
+      "max_bar": 0.00003322417801898819,
+      "max_phi": 0.00418320031357728,
+      "max_response": 10.95363931060547,
+      "max_zeta": 0.23716691218218652,
+      "max_zeta_bar": 8.590908134096959e-8,
+      "outside": 6.951649468824245e-10,
+      "residual": 1.1544177660219227e-14,
+      "visibility": 329688.7978491229,
+      "zeta_visibility": 2760673.3593260166
+    },
+    "weights": 52732
+  }
+}
