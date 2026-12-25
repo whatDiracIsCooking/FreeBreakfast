@@ -30,6 +30,7 @@
 #![allow(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use fb_core::primitives::max_abs;
+use fb_core::testing::fd::extrapolated;
 use fb_core::testing::{Seeded, max_abs_diff};
 use fb_mcscf::dynamic_weights::{DynamicWeights, Jet};
 
@@ -73,10 +74,12 @@ fn ladder(
             "{what}: the misses {misses:?} do not quarter ({ratio})"
         );
     }
+    // Kept: steps descending, ratios of the misses against the analytic
+    // value, and a bar of a fifth of |R(2h) − R(h)|.
     let richardson = |fine: &[f64], coarse: &[f64]| -> Vec<f64> {
         fine.iter()
             .zip(coarse)
-            .map(|(f, c)| (4.0 * f - c) / 3.0)
+            .map(|(f, c)| extrapolated(*f, *c))
             .collect()
     };
     let (coarse, fine) = (richardson(&d[1], &d[0]), richardson(&d[2], &d[1]));

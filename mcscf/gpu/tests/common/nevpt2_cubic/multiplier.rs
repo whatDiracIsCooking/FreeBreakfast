@@ -39,6 +39,7 @@ use std::sync::Mutex;
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::fd::extrapolated;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -232,16 +233,20 @@ impl Term {
 
     /// `share`'s R(h) and its error bar (the module's "The term"); share 2
     /// is the two shares' sum.
+    // Kept: one scalar whose rounding is already over h², its weight 1.5,
+    // not fd::Ladder's 17/12, and the propagated bars added.
     pub fn richardson(&self, share: usize) -> (f64, f64) {
         let (ladder, rounding, propagated) = self.of(share);
         let [d1, d2, d4] = ladder;
-        let (r1, r2) = ((4.0 * d1 - d2) / 3.0, (4.0 * d2 - d4) / 3.0);
+        let (r1, r2) = (extrapolated(d1, d2), extrapolated(d2, d4));
         (r1, (r1 - r2).abs() + 1.5 * rounding + propagated)
     }
 
     /// `share`'s ladder ratio (D(2h) − D(4h)) / (D(h) − D(2h)), and whether
     /// its spread |D(h) − D(2h)| is past ten times its rounding, 1.25 σ / h²,
     /// so that the ratio shows the stencil's order.
+    // Kept: a (ratio, resolved) pair at 12.5 rounding, not fd::Ladder's
+    // 10 · (1.25 σ / h²) and its Err.
     pub fn ratio(&self, share: usize) -> (f64, bool) {
         let (ladder, rounding, _) = self.of(share);
         let [d1, d2, d4] = ladder;

@@ -18,6 +18,7 @@
 )]
 
 use fb_core::testing;
+use fb_core::testing::fd::extrapolated;
 use fb_mcscf::nevpt2::cubic::eigenvalue::eigenvalue_third;
 
 /// States and coordinates.
@@ -232,9 +233,11 @@ fn inputs(model: &Model) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
 
 /// The third derivative of `f` at 0, Richardson over h and 2h, and the
 /// ladder's spread.
+// Kept: the spread apart from the rounding, which the bar doubles, and the
+// four-point third difference's rounding weight, not fd::Ladder's corners'.
 fn richardson(f: &dyn Fn(f64) -> f64, h: f64) -> (f64, f64) {
     let d = |s: f64| (f(2.0 * s) - 2.0 * f(s) + 2.0 * f(-s) - f(-2.0 * s)) / (2.0 * s.powi(3));
-    let r = |s: f64| (4.0 * d(s) - d(2.0 * s)) / 3.0;
+    let r = |s: f64| extrapolated(d(s), d(2.0 * s));
     let value = r(h);
     (value, (value - r(2.0 * h)).abs())
 }

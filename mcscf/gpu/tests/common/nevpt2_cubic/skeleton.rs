@@ -48,6 +48,8 @@ use std::sync::Mutex;
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::{Result, Status};
+use fb_core::stencil::FIRST_5;
+use fb_core::testing::fd::{self, Ratios};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -59,8 +61,6 @@ use super::super::water::{self, Cas, EriS, Run, Shared};
 use super::b::product;
 use super::point::{Inputs, Point};
 
-/// The stencil's offsets and weights, d/dε E = Σ_k w_k E(o_k ε) / (12 ε).
-const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
 /// The stencil's reach: max |ε K(Z)|.
 const REACH: f64 = 0.1;
 
@@ -312,14 +312,13 @@ impl<'p> Functionals<'p> {
         };
         let largest = d.k.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
         let eps = REACH / largest;
-        let mut zg = 0.0;
-        for (o_k, w_k) in STENCIL {
+        let zg = FIRST_5.accumulate(eps, |o_k| {
             let step: Vec<f64> = (0..m * m)
-                .map(|e| f64::from(u8::from(e % m == e / m)) + o_k * eps * d.k[e])
+                .map(|e| f64::from(u8::from(e % m == e / m)) + f64::from(o_k) * eps * d.k[e])
                 .collect();
-            zg += w_k * at(Some(&product(&base, &step, m)), &d.root, 1.0);
-        }
-        self.root(k, inputs, turn) + at(turn, &d.transition, 0.0) + zg / (12.0 * eps)
+            [at(Some(&product(&base, &step, m)), &d.root, 1.0)]
+        })[0];
+        self.root(k, inputs, turn) + at(turn, &d.transition, 0.0) + zg
     }
 
     /// The root's share of point `k`'s relaxed functional at `inputs`'
@@ -518,68 +517,35 @@ pub struct Ladder {
     pub sigma: f64,
 }
 
-/// The ratio check's tolerance about 4, and the spread past which an
-/// element is resolved, in units of its rounding.
+/// The ratio check's tolerance about 4.
 pub const RATIO: (f64, f64) = (4.0, 0.8);
-pub const RESOLVED: f64 = 10.0;
-
-/// What [`Ladder::ratios`] found.
-#[derive(Debug)]
-pub struct Ratios {
-    pub resolved: usize,
-    pub worst: f64,
-}
+/// The spread past which an element is resolved, in units of its rounding.
+pub use fb_core::testing::fd::RESOLVED;
 
 impl Ladder {
-    /// R(h) = (4 D(h) − D(2h)) / 3 and its error bar, |R(h) − R(2h)| plus
-    /// R(h)'s rounding, `(4 + 1/8) / 3 σ / h³` (a corner's weight is
-    /// 1 / 8 s³, eight of them), each element.
-    pub fn richardson(&self) -> (Vec<f64>, Vec<f64>) {
-        let [d1, d2, d4] = &self.d;
-        let rounding = 1.375 * self.sigma / self.h.powi(3);
-        (0..d1.len())
-            .map(|e| {
-                let r1 = (4.0 * d1[e] - d2[e]) / 3.0;
-                let r2 = (4.0 * d2[e] - d4[e]) / 3.0;
-                (r1, (r1 - r2).abs() + rounding)
-            })
-            .unzip()
+    /// The third difference's [`fd::Ladder`]: a corner's weight is
+    /// 1 / 8 s³, eight of them, so D(s)'s rounding is σ / s³.
+    fn fd(&self) -> fd::Ladder<'_> {
+        fd::Ladder {
+            d: [&self.d[0], &self.d[1], &self.d[2]],
+            h: self.h,
+            derivative: 3,
+            sigma: std::slice::from_ref(&self.sigma),
+        }
     }
 
-    /// The ratio (D(2h) − D(4h)) / (D(h) − D(2h)) over the elements whose
-    /// spread is past [`RESOLVED`] times its rounding `(1 + 1/8) σ / h³`.
+    /// R(h) = (4 D(h) − D(2h)) / 3 and its error bar, |R(h) − R(2h)| plus
+    /// R(h)'s rounding, `(4 + 1/8) / 3 σ / h³`, each element.
+    pub fn richardson(&self) -> (Vec<f64>, Vec<f64>) {
+        self.fd().richardson()
+    }
+
+    /// [`fd::Ladder::ratios`] over every element, against [`RATIO`].
     ///
     /// # Errors
-    /// The first such ratio off 4 by more than [`RATIO`]'s tolerance, or
-    /// no element resolved.
+    /// [`fd::Ladder::ratios`]'.
     pub fn ratios(&self) -> std::result::Result<Ratios, String> {
-        let [d1, d2, d4] = &self.d;
-        let noise = 1.125 * self.sigma / self.h.powi(3);
-        let mut out = Ratios {
-            resolved: 0,
-            worst: RATIO.0,
-        };
-        for e in 0..d1.len() {
-            let (s1, s2) = (d1[e] - d2[e], d2[e] - d4[e]);
-            if s1.abs() <= RESOLVED * noise {
-                continue;
-            }
-            out.resolved += 1;
-            let ratio = s2 / s1;
-            if (ratio - RATIO.0).abs() > (out.worst - RATIO.0).abs() {
-                out.worst = ratio;
-            }
-            if (ratio - RATIO.0).abs() > RATIO.1 {
-                return Err(format!(
-                    "element {e}: the ladder's ratio is {ratio} (spreads {s1:e}, {s2:e}, \
-                     rounding {noise:e})"
-                ));
-            }
-        }
-        match out.resolved {
-            0 => Err("no element's spread is past ten times its rounding".to_owned()),
-            _ => Ok(out),
-        }
+        self.fd().ratios(0..1, RATIO)
     }
 }
 

@@ -47,6 +47,7 @@
 
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::fd::{RESOLVED, extrapolated};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -66,7 +67,7 @@ use super::super::super::water::{
 };
 use super::super::point::PC_FLOOR;
 use super::super::skeleton::RUNGS;
-use super::super::zc::{RATIO, RESOLVED};
+use super::super::zc::RATIO;
 use super::point::{CONTRACTIONS, Point, Qd};
 
 /// The direction pairs over (a, b, c): (a, a), (a, b) and (b, c), the
@@ -211,6 +212,8 @@ pub struct Richardson {
 ///
 /// # Errors
 /// The first such ratio off 4 by more than [`RATIO`]'s tolerance.
+// Kept: its bar is c·(σ/hᵖ), not fd::Ladder's (c·σ)/hᵖ, and it is Ok with
+// no element resolved.
 pub fn richardson(
     d: &[Vec<f64>; 3],
     (h, p): (f64, i32),
@@ -226,8 +229,7 @@ pub fn richardson(
     };
     for e in 0..d1.len() {
         let scale = sigma[e % sigma.len()] / h.powi(p);
-        let r1 = (4.0 * d1[e] - d2[e]) / 3.0;
-        let r2 = (4.0 * d2[e] - d4[e]) / 3.0;
+        let (r1, r2) = (extrapolated(d1[e], d2[e]), extrapolated(d2[e], d4[e]));
         out.value.push(r1);
         out.bar.push((r1 - r2).abs() + (4.0 + half) / 3.0 * scale);
         let (s1, s2) = (d1[e] - d2[e], d2[e] - d4[e]);
