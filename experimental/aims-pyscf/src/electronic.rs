@@ -17,6 +17,7 @@
 //! follow the nuclei").
 
 use fb_aims::electronic::{self, Electronic, Overlaps, Persist, Point, Want};
+use fb_aims::pool::Words;
 
 use crate::{Converged, Error, Frame, Matrix, Overlap, Problem, Pyscf, Settings};
 
@@ -281,13 +282,9 @@ impl Converged {
     /// The point [`Converged::bytes`] wrote.
     pub(crate) fn read(bytes: &[u8]) -> Result<Self, String> {
         let mut words = Words(bytes);
-        let n = words.count()?;
-        let geometry = words.floats(n)?;
-        let mo = words.matrix()?;
-        let count = words.count()?;
-        let ci = (0..count)
-            .map(|_| words.matrix())
-            .collect::<Result<Vec<_>, _>>()?;
+        let geometry = words.floats()?;
+        let mo = matrix(&mut words)?;
+        let ci = words.list(matrix)?;
         if !words.0.is_empty() {
             return Err(format!("{} bytes past the carried point", words.0.len()));
         }
@@ -295,41 +292,16 @@ impl Converged {
     }
 }
 
-/// [`Converged::read`]'s reader, and `crate::pool`'s: the bytes not yet read.
-pub(crate) struct Words<'a>(pub(crate) &'a [u8]);
-
-impl Words<'_> {
-    pub(crate) fn word(&mut self) -> Result<u64, String> {
-        let Some((head, rest)) = self.0.split_first_chunk::<8>() else {
-            return Err("the bytes end inside a word".to_owned());
-        };
-        self.0 = rest;
-        Ok(u64::from_le_bytes(*head))
-    }
-
-    /// A length, no longer than the words left.
-    pub(crate) fn count(&mut self) -> Result<usize, String> {
-        let n = self.word()?;
-        usize::try_from(n)
-            .ok()
-            .filter(|&n| n <= self.0.len() / 8)
-            .ok_or_else(|| format!("a length of {n} with {} bytes left", self.0.len()))
-    }
-
-    pub(crate) fn floats(&mut self, n: usize) -> Result<Vec<f64>, String> {
-        (0..n).map(|_| self.word().map(f64::from_bits)).collect()
-    }
-
-    fn matrix(&mut self) -> Result<Matrix, String> {
-        let rows = self.count()?;
-        let cols = self.count()?;
-        let n = rows
-            .checked_mul(cols)
-            .ok_or_else(|| format!("a {rows} × {cols} matrix"))?;
-        Ok(Matrix {
-            rows,
-            cols,
-            data: self.floats(n)?,
-        })
-    }
+/// A matrix after its rows and columns.
+fn matrix(words: &mut Words<'_>) -> Result<Matrix, String> {
+    let rows = words.count()?;
+    let cols = words.count()?;
+    let n = rows
+        .checked_mul(cols)
+        .ok_or_else(|| format!("a {rows} × {cols} matrix"))?;
+    Ok(Matrix {
+        rows,
+        cols,
+        data: words.n_floats(n)?,
+    })
 }

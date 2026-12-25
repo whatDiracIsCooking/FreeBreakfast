@@ -16,6 +16,7 @@ pub mod hessian;
 pub mod initial;
 pub mod lvc;
 pub mod model;
+pub mod pool;
 pub mod quadrature;
 pub mod refine;
 pub mod run;

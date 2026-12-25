@@ -251,8 +251,8 @@ spaces until an evaluation is much cheaper.
 **What the fourth round adds to it**, the last three rows of the traits' table, none
 needed by a first run:
 
-- **A batch of evaluations** (#6981, #6982), one worker process a card. `aims-pyscf`'s
-  pool has the protocol and is written for PySCF; it moves here first. What it can
+- **A batch of evaluations** (#6982), one worker process a card, over `pool` ("A batch
+  over worker processes"). What it can
   save is bounded by the run's shape: ethylene's 93 evaluations are 70 long over two
   workers, 40 of them coming one at a time (`experimental/aims-pyscf/README.md`,
   "Worker processes"). It is for a single run: an ensemble is faster by samples side
@@ -272,7 +272,7 @@ it.
 
 ```bash
 cd experimental/aims
-cargo test --locked                                # 206 tests, 10 min in debug on 2 shared cores
+cargo test --locked                                # 224 tests, 8 min in debug on 2 shared cores
 cargo clippy --locked --all-targets -- -D warnings
 cargo run --release --locked --bin <name>
 ```
@@ -532,6 +532,40 @@ no length for it, and its run goes on without the file.
 inside an open coupling region and resumed by a surrogate seeded otherwise, a run
 equals the uninterrupted one to the bit and leaves the same output files byte for
 byte (`measurements.md`, the same title).
+
+## A batch over worker processes (`pool`, #6981)
+
+`pool::Pool` answers `Electronic::evaluate_batch` over `k` processes, for a backend
+that can make one call at a time in each. (`run::pool` is another thing: the threads
+independent samples run on.) It holds the processes, the messages on their stdin and
+stdout, the hand-out of a batch in order and the refusal of a worker that died or
+wrote no message. `experimental/aims-pyscf` runs PySCF over it (its README,
+"Worker processes", has what each of these means for a run, and what it saves).
+
+- **The worker** is any program that calls `pool::serve` with its two pipes and a
+  function that builds the backend, one with `Persist` and `Overlaps`, from the start
+  message. What else it prints must go elsewhere.
+- **The run's process has no backend**, only a `pool::Desk`: a carried point to bytes
+  and back, as `Persist` has them; the state each request carries, given to the
+  worker's `Persist::state_in` before the call; and what the worker's `state_out`
+  tells after it, kept in the requests' order for the answers a batch returns and no
+  others. PySCF's request carries the frame and its reply tells the cold retries.
+- **A start message** is the backend's own, written with `pool::Message` and read with
+  `pool::Words`.
+- **A call may depend on nothing else.** A surrogate with its signs drawn is no such
+  backend, since its generator moves with every call.
+
+**The tests** (`tests/pool.rs`, no PySCF; each worker is the test binary again, a
+surrogate of the cone with its signs off):
+
+- `two_workers_make_the_run_of_none`: the cone in each mode at dt = 2 to t = 600, two
+  workers beside no pool: the `Outcome` to the bit, the evaluations and the overlaps.
+- `a_batch_ends_at_its_refusal_whichever_was_first`: the third of five refused, once
+  with the second answered after it and once with the fourth before it.
+- `a_worker_killed_between_two_calls_is_named`, `a_worker_killed_in_a_call_is_named`:
+  `worker 1 (pid 4242) died: signal: 9 (SIGKILL)`, from that call and every later one.
+- `a_worker_that_refuses_or_babbles_is_named`: a backend not built, and a program that
+  is no worker.
 
 ## Centroids, the screen and the cap (#5190)
 
