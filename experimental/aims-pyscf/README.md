@@ -137,6 +137,21 @@ most, the cold RHF at 1e-12, one thread. Why each is tighter than PySCF's:
   ("Sample 8's stall"). A change within `conv_tol` now leaves the cap
   where it is; a larger rise shrinks it as before. No tolerance and no
   iteration cap changed.
+- **The spin penalty is 1 hartree per unit of `⟨S²⟩`** (`SPIN_SHIFT`, #7075), so a
+  triplet is lifted by 2 hartree. The CI solver keeps the lowest N of the
+  penalised H, and a triplet stays out only while it is lifted past the highest
+  singlet asked for. In ethylene's (2, 2) space it lies under the third singlet by
+  0.40 hartree at the planar minimum and at the ensemble's sample 9, 0.48 with the
+  C=C bond at 0.85 of its length, 0.31 with it at 1.6 or with a CH2 turned by 30°,
+  and 0.14 at 90°. PySCF's default penalty, 0.2, lifts it by 0.40: at sample 9 SA-3
+  averaged the triplet in, as state 1. The penalty is 0 on the states kept, so
+  energies, gradients and couplings do not depend on it.
+- **A state of another spin is refused by name at every call** (`state 1 has <S²> =
+  2.000000, not 0.0`). Until #7075 only the dipoles checked. No three-state result
+  in this README had a triplet: "Boys diabats along a passage" took the dipoles
+  of every point, and so did the checks of "The dipole matrices". Two states are
+  the safer by the distance of the third singlet to the second, 0.18 hartree at sample
+  9, and were singlets there with either penalty, at the same energies to 1e-8.
 - With PySCF's default `ah_start_tol` (2.5) the orbital gradient stalled at
   4e-7 to 7e-7 at some geometries and the run hit its cap; at 1e-4 they
   converged in 5. Below about 5e-8 it stalls whatever the settings (a step

@@ -21,6 +21,19 @@ from scipy.sparse.linalg import LinearOperator, gmres
 # pair) and a state overlap. Read by Pyscf::calls; nothing here reads it.
 CALLS = {"casscf": 0, "gradient": 0, "coupling": 0, "overlap": 0}
 
+# The spin penalty, hartree per unit of <S²> (#7075). The CI solver keeps the
+# lowest N of H + SPIN_SHIFT (S² - s(s + 1)), so another spin stays out only
+# while it is lifted past the highest state wanted. A triplet is lifted by
+# twice this. In ethylene's (2, 2) space it lies up to 0.48 hartree under the
+# third singlet, which PySCF's default of 0.2 does not cover: SA-3 then
+# averaged the triplet in. 1.0 lifts it by four times that. On the states
+# wanted the penalty is 0, and so is it in their gradients' and couplings'
+# response.
+SPIN_SHIFT = 1.0
+
+# The most a state's <S²> may be off, as spectrum.rs's SPIN.
+SPIN_TOL = 1e-6
+
 
 def _molecule(symbols, geometry, basis, charge=0):
     atoms = list(zip(symbols, geometry.tolist(), strict=True))
@@ -395,6 +408,15 @@ def dipoles(symbols, basis, charge, ncas, nelec, geometry, mo, ci, pairs):
     return np.array(spins), np.array(out).reshape(-1, 3)
 
 
+def _check_spins(ci, ncas, nelec, two_s):
+    """Refuses a CI vector of another spin than two_s's, naming the state."""
+    want = 0.25 * two_s * (two_s + 2)
+    for i, c in enumerate(ci):
+        ss = float(spin_op.spin_square(c, ncas, nelec)[0])
+        if abs(ss - want) > SPIN_TOL:
+            raise RuntimeError(f"state {i} has <S²> = {ss:.6f}, not {want}")
+
+
 def evaluate(
     symbols,
     basis,
@@ -425,7 +447,7 @@ def evaluate(
     nelec = _spins(nelecas, two_s)
     mc = mcscf.CASSCF(mf, ncas, nelec)
     mc = mc.state_average_([1.0 / nstates] * nstates)
-    mc.fix_spin_(ss=0.25 * two_s * (two_s + 2))
+    mc.fix_spin_(shift=SPIN_SHIFT, ss=0.25 * two_s * (two_s + 2))
     mc.conv_tol = settings["conv_tol"]
     mc.conv_tol_grad = settings["conv_tol_grad"]
     mc.max_cycle_macro = settings["max_cycle_macro"]
@@ -445,6 +467,8 @@ def evaluate(
     converged = bool(mc.converged) and _polish(
         mc, settings["polish_tol"], settings["polish_max_cycle"]
     )
+    if converged:
+        _check_spins(mc.ci, ncas, nelec, two_s)
     gradients = []
     if converged:
         gradients = _gradients(mc, states)

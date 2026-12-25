@@ -3559,3 +3559,113 @@ mod boys_diabats {
         assert!(u > 0.01, "the diabats are the adiabats: {u}");
     }
 }
+
+/// SA-3 of ethylene's (2, 2) space holds its three singlets and not the
+/// triplet, which PySCF's default spin penalty let in (#7075).
+mod three_singlets {
+    use std::ffi::CString;
+
+    use pyo3::types::PyModule;
+
+    use super::the_aims_binary::{example, examples};
+    use super::*;
+    use crate::config::Config;
+
+    fn problem() -> Problem {
+        Problem {
+            nstates: 3,
+            ..ethylene::problem()
+        }
+    }
+
+    /// The example's sample 9, where the third singlet is 0.40 hartree over
+    /// the triplet: each state's CI vector is a singlet's, symmetric under
+    /// exchange of its two electrons' orbitals (a triplet's is
+    /// antisymmetric). Each state's gradient along a seeded direction against
+    /// the central difference of its energy, and each pair's coupling against
+    /// that of the overlap, h = 1e-3 bohr, at the bars of
+    /// `gradient_against_central_difference` and
+    /// `couplings_against_overlap_difference`.
+    #[test]
+    fn at_a_franck_condon_sample() {
+        let Some(pyscf) = backend("at_a_franck_condon_sample") else {
+            return;
+        };
+        const H: f64 = 1e-3;
+        const PAIRS: [(usize, usize); 3] = [(0, 1), (0, 2), (1, 2)];
+        let config = Config::parse(&example(), &examples()).unwrap();
+        let x = config.start(9).unwrap().gaussian.centre;
+        let v = ethylene::direction(7075);
+        let evaluate = |step: f64, want: &Want<'_>| {
+            let at: Vec<f64> = x.iter().zip(&v).map(|(x, v)| x + step * v).collect();
+            pyscf
+                .evaluate(&problem(), &settings(), &at, want, None)
+                .unwrap()
+        };
+        let centre = evaluate(
+            0.0,
+            &Want {
+                gradients: vec![0, 1, 2],
+                couplings: PAIRS.to_vec(),
+                ..Want::default()
+            },
+        );
+        for (i, c) in centre.converged.ci.iter().enumerate() {
+            assert_eq!((c.rows, c.cols), (2, 2));
+            let off = (c.data[1] - c.data[2]).abs();
+            assert!(off <= 1e-6, "state {i} is no singlet: {:?}", c.data);
+        }
+
+        let onto = |carried| Want {
+            overlap: Some(carried),
+            ..Want::default()
+        };
+        let minus = evaluate(-H, &onto(&centre.converged));
+        let plus = evaluate(H, &onto(&minus.converged));
+        let along = |g: &[f64]| -> f64 { g.iter().zip(&v).map(|(g, v)| g * v).sum() };
+        for (state, g) in &centre.gradients {
+            let (analytic, difference) = (
+                along(g),
+                (plus.energies[*state] - minus.energies[*state]) / (2.0 * H),
+            );
+            let error = (analytic - difference).abs();
+            eprintln!("state {state}: gradient {analytic:.6e}, error {error:.1e}");
+            assert!(error <= 1e-5, "state {state}: {analytic}, {difference}");
+        }
+        let (cm, mp) = (minus.overlap.unwrap().states, plus.overlap.unwrap().states);
+        let sign = |o: &Matrix, i: usize| o.data[i * o.cols + i].signum();
+        let sm = |i: usize| sign(&cm, i);
+        let o = |i: usize, j: usize| sm(i) * sm(j) * sign(&mp, j) * mp.data[i * mp.cols + j];
+        for (i, j, d) in &centre.couplings {
+            let (analytic, difference) = (along(d), (o(*i, *j) - o(*j, *i)) / (4.0 * H));
+            let (error, bar) = ((analytic - difference).abs(), 1e-4 * analytic.abs() + 1e-6);
+            eprintln!("states {i}, {j}: d·v {analytic:.6e}, error {error:.1e}, bar {bar:.1e}");
+            assert!(error <= bar, "states {i}, {j}: {analytic}, {difference}");
+        }
+    }
+
+    /// A state of another spin is refused by name, whatever let it in.
+    #[test]
+    fn a_triplet_is_refused_by_name() {
+        let Some(pyscf) = backend("a_triplet_is_refused_by_name") else {
+            return;
+        };
+        const CI: &str = r#"
+import numpy as np
+
+r = 0.5**0.5
+ci = [np.diag([1.0, 0.0]), np.array([[0.0, r], [-r, 0.0]])]
+"#;
+        Python::attach(|py| {
+            let code = CString::new(CI).unwrap();
+            let ci = PyModule::from_code(py, &code, c"triplet.py", c"triplet").unwrap();
+            let check = pyscf.module.bind(py).getattr("_check_spins").unwrap();
+            let args = (ci.getattr("ci").unwrap(), 2, (1, 1), 0);
+            let refused = check.call1(args).unwrap_err().to_string();
+            assert!(
+                refused.contains("state 1 has <S²> = 2.000000, not 0.0"),
+                "{refused}"
+            );
+        });
+    }
+}
