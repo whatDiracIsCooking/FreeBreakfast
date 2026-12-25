@@ -1553,7 +1553,7 @@ mod the_aims_binary {
             panic!("not run to its readout");
         };
         let (stopped, _) = run(&cut, Begin::Start, Some(1));
-        assert!(matches!(stopped, Ended::Stopped { point: 1 }));
+        assert!(matches!(stopped, Ended::Stopped { point: 1, .. }));
         let (Ended::Done(b), resumed) = run(&silent, Begin::Resume, None) else {
             panic!("not resumed to its readout");
         };
@@ -1655,6 +1655,7 @@ mod the_aims_binary {
                 dir: root.join(format!("sample-{k}")),
                 every: 25,
                 stop: None,
+                ..Default::default()
             };
             let Ended::Done(o) = run::start(&mut s, basis, 2, &settings, &files).unwrap() else {
                 panic!("no stop was set");
@@ -1739,7 +1740,7 @@ mod the_aims_binary {
         let ran = config::run(&whole, 0, settings.clone(), Begin::Start, None).unwrap();
         assert!(matches!(ran.ended, Ended::Done(_)));
         let stopped = config::run(&cut, 0, settings.clone(), Begin::Start, Some(STOP)).unwrap();
-        assert!(matches!(stopped.ended, Ended::Stopped { point: STOP }));
+        assert!(matches!(stopped.ended, Ended::Stopped { point: STOP, .. }));
         let resumed = config::run(&cut, 0, settings, Begin::Resume, None).unwrap();
         assert!(matches!(resumed.ended, Ended::Done(_)));
         assert!(resumed.resumed.unwrap().refused.is_none());
@@ -1970,6 +1971,7 @@ mod refinement {
             dir: std::env::temp_dir().join("fb-aims-pyscf-planarity"),
             every: 5,
             stop: None,
+            ..Default::default()
         };
         let began = Instant::now();
         let wall = || began.elapsed().as_secs_f64();
@@ -2107,6 +2109,7 @@ mod selection {
             dir,
             every: config.output.every,
             stop,
+            ..Default::default()
         };
         let mut chosen = None;
         for k in 0..3_u64 {
@@ -2146,7 +2149,7 @@ mod selection {
         let mut s = Surrogate::new(model, Signs::Seeded(5191 + k));
         let b = begin(k, &mut s, &settings);
         let ended = run::start(&mut s, b, 2, &settings, &files(cut.clone(), Some(stop))).unwrap();
-        assert!(matches!(ended, Ended::Stopped { point } if point == stop));
+        assert!(matches!(ended, Ended::Stopped { point, .. } if point == stop));
         let mut other = Surrogate::new(model, Signs::Seeded(1));
         let (ended, _) = run::resume(&mut other, &files(cut.clone(), None)).unwrap();
         let Ended::Done(resumed) = ended else {

@@ -19,6 +19,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use num_complex::Complex64;
 use rand::{RngExt, SeedableRng};
@@ -1128,13 +1129,18 @@ pub fn run_watched<C: Clone, E: Overlaps<Carried = C>>(
     seen: &mut dyn FnMut(f64, &Basis<C>),
 ) -> Result<Outcome<C>, Error> {
     let mut memo = Memo::new(electronic, Some(E::between), basis.tbfs().len(), true);
-    let mut state = State::new(basis, states, settings, &mut memo, None)?;
+    let mut state = State::new(basis, states, settings, &memo, None)?;
+    state.begin(&mut memo)?;
     seen(0.0, &state.basis);
     let mut reached = |_: &Memo<'_, E>, s: &State<C>| {
         seen(s.at.time(settings.dt), &s.basis);
         Ok(())
     };
-    match drive(&mut memo, &mut state, every, None, &mut reached)? {
+    let files = Files {
+        every,
+        ..Files::default()
+    };
+    match drive(&mut memo, &mut state, &files, &mut reached)? {
         Ended::Done(outcome) => Ok(*outcome),
         Ended::Stopped { .. } => unreachable!("a run with no stop runs to the readout"),
     }
@@ -1150,8 +1156,8 @@ fn run_kept<C: Clone, E: Electronic<Carried = C>>(
     keep: bool,
 ) -> Result<Outcome<C>, Error> {
     let mut memo = Memo::new(electronic, between, basis.tbfs().len(), keep);
-    let mut state = State::new(basis, states, settings, &mut memo, None)?;
-    match drive(&mut memo, &mut state, 0, None, &mut |_, _| Ok(()))? {
+    let mut state = State::new(basis, states, settings, &memo, None)?;
+    match drive(&mut memo, &mut state, &Files::default(), &mut |_, _| Ok(()))? {
         Ended::Done(outcome) => Ok(*outcome),
         Ended::Stopped { .. } => unreachable!("a run with no stop runs to the readout"),
     }
@@ -1162,7 +1168,7 @@ fn run_kept<C: Clone, E: Electronic<Carried = C>>(
 struct State<C> {
     states: usize,
     settings: Settings,
-    /// The initial norm.
+    /// The initial norm, from [`State::begin`].
     n0: f64,
     /// The point the next step starts from.
     at: Tick,
@@ -1177,7 +1183,7 @@ struct State<C> {
     spawns: Vec<Spawn>,
     refusals: Vec<(f64, spawn::Refusal)>,
     /// The snapshot of every point from the earliest a rebuild can go back
-    /// to, with its `level`.
+    /// to, with its `level`; none until [`State::begin`].
     snapshots: Vec<(Tick, Option<usize>, Snapshot<C>)>,
     /// The grid's points before this are final, and in the output if there is one.
     written: usize,
@@ -1194,11 +1200,12 @@ struct State<C> {
 }
 
 impl<C: Clone> State<C> {
+    /// The start, with nothing evaluated yet ([`State::begin`]).
     fn new<E: Electronic<Carried = C>>(
-        mut basis: Basis<C>,
+        basis: Basis<C>,
         states: usize,
         settings: &Settings,
-        memo: &mut Memo<'_, E>,
+        memo: &Memo<'_, E>,
         output: Option<Output>,
     ) -> Result<Self, Error> {
         assert_eq!(
@@ -1245,39 +1252,19 @@ impl<C: Clone> State<C> {
         {
             return Err(Error::Direction(direction));
         }
-        let at = Tick::grid(0);
-        (basis.prepare_named(memo)).map_err(|error| Error::Basis { time: 0.0, error })?;
-        let mut history: History = vec![watches(states, settings); basis.tbfs().len()];
-        record(memo, &mut history, &basis, at, settings, settings.dt);
-        let first = Regions::new();
-        let mut track = Track::default();
-        if let Some(rule) = &settings.prune {
-            mark_dead(&mut track, &basis, at, rule);
-        }
-        let snapshots = vec![(
-            at,
-            None,
-            (
-                basis.clone(),
-                history.clone(),
-                first.clone(),
-                track.clone(),
-                memo.ids.clone(),
-            ),
-        )];
         Ok(State {
             states,
             settings: *settings,
-            n0: basis.norm(),
-            at,
+            n0: 0.0,
+            at: Tick::grid(0),
             level: None,
+            history: vec![watches(states, settings); basis.tbfs().len()],
             basis,
-            history,
-            first,
-            track,
+            first: Regions::new(),
+            track: Track::default(),
             spawns: vec![],
             refusals: vec![],
-            snapshots,
+            snapshots: vec![],
             written: 0,
             output,
             rng: settings.selection.as_ref().map(Selection::generator),
@@ -1285,6 +1272,32 @@ impl<C: Clone> State<C> {
             projected: vec![],
             removals: vec![],
         })
+    }
+
+    /// Assembles the matrices at the start, the run's first evaluations, and
+    /// takes the start's snapshot. A checkpoint with no snapshot is of a run
+    /// stopped before this, and the resumed run does it.
+    fn begin<E: Electronic<Carried = C>>(&mut self, memo: &mut Memo<'_, E>) -> Result<(), Error> {
+        let (at, settings) = (self.at, self.settings);
+        (self.basis.prepare_named(memo)).map_err(|error| Error::Basis { time: 0.0, error })?;
+        self.n0 = self.basis.norm();
+        let dt = settings.dt;
+        record(memo, &mut self.history, &self.basis, at, &settings, dt);
+        if let Some(rule) = &settings.prune {
+            mark_dead(&mut self.track, &self.basis, at, rule);
+        }
+        self.snapshots.push((
+            at,
+            None,
+            (
+                self.basis.clone(),
+                self.history.clone(),
+                self.first.clone(),
+                self.track.clone(),
+                memo.ids.clone(),
+            ),
+        ));
+        Ok(())
     }
 
     /// Assembles the matrices at `s.at`, where a TBF has joined or a
@@ -1379,13 +1392,13 @@ fn check_overlaps<E: Electronic>(mode: Coupling, memo: &Memo<'_, E>) {
 /// What [`drive`] calls to write a checkpoint, or to show the basis.
 type Save<'s, E, C> = dyn FnMut(&Memo<'_, E>, &State<C>) -> Result<(), Error> + 's;
 
-/// Runs `s` to the readout or to `stop`, calling `save` at every point of
-/// the grid reached that is a multiple of `every` (0: never) and at `stop`.
+/// Runs `s` to the readout or to one of `files`' stops, calling `save` at
+/// every point of the grid reached that is a multiple of [`Files::every`]
+/// (0: never) and where it stops. Nothing else of `files` is read.
 fn drive<C: Clone, E: Electronic<Carried = C>>(
     memo: &mut Memo<'_, E>,
     s: &mut State<C>,
-    every: usize,
-    stop: Option<usize>,
+    files: &Files,
     save: &mut Save<'_, E, C>,
 ) -> Result<Ended<C>, Error> {
     let settings = s.settings;
@@ -1397,6 +1410,18 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
         .refine
         .filter(|r| r.coupling > 0)
         .map(|r| r.coupling.max(r.least));
+    let unbegun = s.snapshots.is_empty();
+    if s.at < Tick::grid(steps) && files.stop_file_there() {
+        // A resumed run's checkpoint is the one it was read from.
+        if unbegun {
+            save(memo, s)?;
+        }
+        let (point, by) = (s.at.n, StoppedBy::File);
+        return Ok(Ended::Stopped { point, by });
+    }
+    if unbegun {
+        s.begin(memo)?;
+    }
     'steps: while s.at < Tick::grid(steps) {
         let from = s.at;
         let n = from.n;
@@ -1859,11 +1884,15 @@ fn drive<C: Clone, E: Electronic<Carried = C>>(
         s.at = next;
         if next.on_grid() {
             let p = next.n;
-            if (every > 0 && p.is_multiple_of(every)) || stop == Some(p) {
+            let due = files.every > 0 && p.is_multiple_of(files.every);
+            if due {
                 save(memo, s)?;
             }
-            if stop == Some(p) {
-                return Ok(Ended::Stopped { point: p });
+            if let Some(by) = files.stopped(p, steps) {
+                if !due {
+                    save(memo, s)?;
+                }
+                return Ok(Ended::Stopped { point: p, by });
             }
         }
     }
@@ -2029,18 +2058,64 @@ fn settle<C: Clone>(s: &mut State<C>, frontier: Tick) -> Result<(), Error> {
 }
 
 /// Where a checkpointed run ([`start`], [`resume`]) writes, how often, and
-/// where it stops.
-#[derive(Clone, Debug, PartialEq)]
+/// where it stops: at the first of `stop`, `deadline` and `stop_file`, each
+/// looked at once a step, at the grid's point it reached and after the
+/// checkpoint due there. The default has no directory and no stop.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Files {
     /// The run's directory: the checkpoint's two generations
     /// ([`checkpoint::LATEST`], [`checkpoint::PREVIOUS`]) and the output,
     /// [`POPULATIONS`], [`TBFS`] and [`AMPLITUDES`].
     pub dir: PathBuf,
-    /// A checkpoint at every point reached that is a multiple of this; 0, none but at `stop`.
+    /// A checkpoint at every point reached that is a multiple of this; 0, none but where it stops.
     pub every: usize,
     /// Stop when the run first reaches this point, after its checkpoint (a
     /// batch job's slice); `None` runs to the readout.
     pub stop: Option<usize>,
+    /// The wall-time limit: stop after the first step that ends at or past
+    /// this instant, unless it reached the readout. A limit from the start of
+    /// the process is the caller's `Instant::now()` there, plus the limit; an
+    /// instant is no part of the checkpoint, so a resumed piece has its own.
+    /// One past already still takes one step, so a series of pieces ends.
+    pub deadline: Option<Instant>,
+    /// Stop once this file exists, whatever is in it, unless at the readout.
+    /// Looked at before the first step too, a resumed run's and a new one's,
+    /// which then stops at the point it is at having evaluated nothing. Never
+    /// removed: a run resumed with the file still there stops again. A path
+    /// that cannot be looked at counts as no file.
+    pub stop_file: Option<PathBuf>,
+}
+
+impl Files {
+    fn stop_file_there(&self) -> bool {
+        self.stop_file.as_ref().is_some_and(|p| p.exists())
+    }
+
+    /// What stops a run at point `p` of `steps`, its step taken.
+    fn stopped(&self, p: usize, steps: usize) -> Option<StoppedBy> {
+        if self.stop == Some(p) {
+            Some(StoppedBy::Point)
+        } else if p >= steps {
+            None
+        } else if self.stop_file_there() {
+            Some(StoppedBy::File)
+        } else if self.deadline.is_some_and(|d| Instant::now() >= d) {
+            Some(StoppedBy::Deadline)
+        } else {
+            None
+        }
+    }
+}
+
+/// Which of [`Files`]' stops ended a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoppedBy {
+    /// [`Files::stop`].
+    Point,
+    /// [`Files::deadline`].
+    Deadline,
+    /// [`Files::stop_file`].
+    File,
 }
 
 /// How a checkpointed run ended.
@@ -2048,10 +2123,12 @@ pub struct Files {
 pub enum Ended<C> {
     /// At the readout.
     Done(Box<Outcome<C>>),
-    /// At [`Files::stop`], its checkpoint written.
+    /// At one of [`Files`]' stops, its checkpoint written: [`resume`] goes on from it.
     Stopped {
         /// The point reached.
         point: usize,
+        /// What stopped it.
+        by: StoppedBy,
     },
 }
 
@@ -2300,14 +2377,8 @@ fn start_with<C: Clone, E: Persist<Carried = C>>(
     let output = Output::in_dir(dir);
     (output.create(settings.prune.is_some())).map_err(Error::Checkpoint)?;
     let mut memo = Memo::new(electronic, between, basis.tbfs().len(), true);
-    let mut state = State::new(basis, states, settings, &mut memo, Some(output))?;
-    drive(
-        &mut memo,
-        &mut state,
-        files.every,
-        files.stop,
-        &mut |m, s| save(dir, m, s),
-    )
+    let mut state = State::new(basis, states, settings, &memo, Some(output))?;
+    drive(&mut memo, &mut state, files, &mut |m, s| save(dir, m, s))
 }
 
 /// Resumes the run whose checkpoint is in `files.dir` ([`start`]): the
@@ -2386,13 +2457,7 @@ fn resume_with<C: Clone, E: Persist<Carried = C>>(
         memo.levels,
         memo.next,
     ) = kept;
-    let ended = drive(
-        &mut memo,
-        &mut state,
-        files.every,
-        files.stop,
-        &mut |m, s| save(dir, m, s),
-    )?;
+    let ended = drive(&mut memo, &mut state, files, &mut |m, s| save(dir, m, s))?;
     Ok((ended, resumed))
 }
 
@@ -4926,6 +4991,7 @@ mod tests {
             dir: root.join(name),
             every: 5,
             stop,
+            ..Default::default()
         };
         let begin = |s: &mut Surrogate<_>| {
             let g = Gaussian::new(vec![-4.0], vec![20.0], 0.0, vec![0.5]);
@@ -5152,6 +5218,7 @@ mod tests {
                 dir: root.join(format!("{n}-{name}")),
                 every: 0,
                 stop,
+                ..Default::default()
             };
             let mut s = fresh(6833);
             let b = begin(&mut s);
@@ -5200,6 +5267,151 @@ mod tests {
             assert_eq!(x.carried(), y.carried());
             assert_eq!(x.signs(), y.signs());
         }
+    }
+
+    /// #7067: the cone's run of [`a_resumed_run_is_the_uninterrupted_one`],
+    /// also with a coupling region's intervals refined, in pieces: a step a
+    /// piece, each piece's deadline its own start; and by a stop file that
+    /// appears during the checkpoint of a point inside an open region, the
+    /// piece resumed under it, and a run started under it, stopping with no
+    /// evaluation of theirs. Each is the uninterrupted run to the bit, its
+    /// files and evaluation counts too, and the file is as it was.
+    #[test]
+    fn a_deadline_and_a_stop_file_stop_a_run_that_resumes() {
+        let cone = Packet {
+            state: 1,
+            centre: vec![-4.0, std::f64::consts::FRAC_1_SQRT_2],
+            momentum: vec![20.0, 0.0],
+            alpha: vec![0.5, 0.5],
+        };
+        let model = crate::model::Cone::STANDARD;
+        let masses = vec![model.mass(); 2];
+        let g = wigner(&mut ChaCha8Rng::seed_from_u64(4962), &cone);
+        let root = std::env::temp_dir().join(format!("fb-aims-7067-{}", std::process::id()));
+        let refined = Refine {
+            coupling: 2,
+            ..Default::default()
+        };
+        for (mode, refine) in [
+            (Coupling::Vector, None),
+            (Coupling::Crude, None),
+            (Coupling::Overlap, Some(refined)),
+        ] {
+            let settings = Settings {
+                mode,
+                spawning: Spawning::new(Direction::Coupling),
+                dt: 2.0,
+                time: 600.0,
+                elements: Elements::Centroid,
+                substeps: 1,
+                propagator: Default::default(),
+                refine,
+                selection: None,
+                prune: None,
+                flip: Default::default(),
+                field: None,
+            };
+            let steps = 300;
+            let dir = |name: &str| root.join(format!("{mode:?}-{}-{name}", refine.is_some()));
+            let files = |name: &str| Files {
+                dir: dir(name),
+                every: 10,
+                ..Default::default()
+            };
+            let begin = || {
+                let mut s = Counted::new(Surrogate::new(model, Signs::Seeded(4963)));
+                let b = alone(&mut s, g.clone(), 1, &masses, 2, &settings).unwrap();
+                (s, b)
+            };
+            let other = || Counted::new(Surrogate::new(model, Signs::Seeded(1)));
+            let (mut s, b) = begin();
+            let ended = start_overlapping(&mut s, b, 2, &settings, &files("whole")).unwrap();
+            let Ended::Done(whole) = ended else {
+                panic!("no stop");
+            };
+            let equal = |ended: Ended<_>, count: Evaluations, name: &str| {
+                let Ended::Done(o) = ended else {
+                    panic!("{name}: not at the readout");
+                };
+                same(&o, &whole);
+                assert_eq!(count, s.count, "{mode:?} {name}");
+                for file in [POPULATIONS, TBFS, AMPLITUDES] {
+                    let read = |name: &str| fs::read(dir(name).join(file)).unwrap();
+                    assert!(read(name) == read("whole"), "{mode:?} {name}: {file}");
+                }
+            };
+
+            // Points go back at a rebuild, so there are more pieces than steps.
+            let now = || Files {
+                deadline: Some(Instant::now()),
+                ..files("wall")
+            };
+            let (mut one, b) = begin();
+            let mut ended = start_overlapping(&mut one, b, 2, &settings, &now()).unwrap();
+            let (mut pieces, mut back) = (1, false);
+            let mut reached = 0;
+            while let Ended::Stopped { point, by } = ended {
+                assert_eq!(by, StoppedBy::Deadline);
+                assert!(point < steps);
+                back |= point <= reached;
+                reached = point;
+                one = other();
+                ended = resume_overlapping(&mut one, &now()).unwrap().0;
+                pieces += 1;
+            }
+            assert!(back && pieces > steps, "{mode:?}: {pieces} pieces");
+            equal(ended, one.count, "wall");
+
+            // One step before a first child's maximum, its region open.
+            let first = (whole.spawns.iter())
+                .find(|s| s.back.steps >= 2)
+                .expect("a child propagated back two steps or more");
+            let at = (first.time / settings.dt).round() as usize - 1;
+            let stop = root.join("stop");
+            let under = |name: &str| Files {
+                stop_file: Some(stop.clone()),
+                ..files(name)
+            };
+            let there = || fs::read(&stop).unwrap() == b"mine";
+            let (mut one, b) = begin();
+            let f = Files {
+                every: at,
+                ..under("file")
+            };
+            fs::create_dir_all(&f.dir).unwrap();
+            let output = Output::in_dir(&f.dir);
+            output.create(false).unwrap();
+            let mut memo = Memo::new(&mut one, Some(Overlaps::between), b.tbfs().len(), true);
+            let mut state = State::new(b, 2, &settings, &memo, Some(output)).unwrap();
+            let ended = drive(&mut memo, &mut state, &f, &mut |m, s| {
+                fs::write(&stop, "mine").unwrap();
+                save(&f.dir, m, s)
+            })
+            .unwrap();
+            let by = StoppedBy::File;
+            let stopped_at = |ended: &Ended<_>, p| matches!(ended, Ended::Stopped { point, by: b } if (*point, *b) == (p, by));
+            assert!(stopped_at(&ended, at) && there());
+            let count = one.count;
+            let mut again = other();
+            let (ended, _) = resume_overlapping(&mut again, &under("file")).unwrap();
+            assert!(stopped_at(&ended, at) && there());
+            assert_eq!(again.count, count, "evaluated under the stop file");
+
+            let (mut one, b) = begin();
+            let count = one.count;
+            let ended = start_overlapping(&mut one, b, 2, &settings, &under("start")).unwrap();
+            assert!(stopped_at(&ended, 0) && there());
+            assert_eq!(one.count, count, "evaluated under the stop file");
+
+            fs::remove_file(&stop).unwrap();
+            for name in ["file", "start"] {
+                let mut one = other();
+                let (ended, _) = resume_overlapping(&mut one, &under(name)).unwrap();
+                equal(ended, one.count, name);
+            }
+            println!("{mode:?} {refine:?}: {pieces} pieces by the deadline, the file at {at}");
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// #5188: on the cone at an offset of one width, both modes, spawning on
@@ -5287,6 +5499,7 @@ mod tests {
                 dir: dir(name),
                 every: 10,
                 stop,
+                ..Default::default()
             };
 
             let mut s = fresh();
@@ -5320,7 +5533,7 @@ mod tests {
             let b = begin(&mut s);
             let ended =
                 start_overlapping(&mut s, b, 2, &settings, &files("cut", Some(stop))).unwrap();
-            assert!(matches!(ended, Ended::Stopped { point } if point == stop));
+            assert!(matches!(ended, Ended::Stopped { point, .. } if point == stop));
             let held = load(&fresh(), &dir("cut").join(checkpoint::LATEST)).unwrap();
             let open = held.state.history.iter().enumerate().any(|(i, h)| {
                 h.iter().enumerate().any(|(j, w)| {
@@ -5465,6 +5678,7 @@ mod tests {
                         dir: root.join(format!("{mode:?}-{k}-{name}")),
                         every: 0,
                         stop: None,
+                        ..Default::default()
                     };
                     let Ended::Done(o) = start(&mut s, b, 2, settings, &files).unwrap() else {
                         panic!("no stop");
@@ -5823,6 +6037,7 @@ mod tests {
                     dir: root.join(format!("{mode:?}-{name}")),
                     every: 0,
                     stop: None,
+                    ..Default::default()
                 };
                 let Ended::Done(o) = start(&mut s, b, 2, settings, &files).unwrap() else {
                     panic!("no stop");
@@ -6250,6 +6465,7 @@ mod tests {
                         dir: root.join(format!("{mode:?}-{}-{tested:?}-{name}", refine.is_some())),
                         every: 0,
                         stop,
+                        ..Default::default()
                     };
                     let ended = start_overlapping(&mut s, basis, 2, &settings, &files).unwrap();
                     (ended, s.count, files)
@@ -6468,7 +6684,8 @@ mod tests {
         let tbfs = [(20.0, 0.0, 0, 1e-2), (-20.0, 0.0, 0, 1.0)];
         let basis = placed(&mut s, &tbfs, &settings);
         let mut memo = Memo::new(&mut s, None, 2, true);
-        let mut state = State::new(basis, 2, &settings, &mut memo, None).unwrap();
+        let mut state = State::new(basis, 2, &settings, &memo, None).unwrap();
+        state.begin(&mut memo).unwrap();
         let rule = settings.prune.unwrap();
         let entry = Tick::grid(0);
         let mut left = |state: &mut State<_>, at: Tick| {
@@ -6550,6 +6767,7 @@ mod tests {
                 dir: dir(name),
                 every: 10,
                 stop,
+                ..Default::default()
             };
             let go = |name: &str, stop, settings: &Settings| {
                 let mut s = Surrogate::new(model, Signs::Seeded(4963));
@@ -6572,7 +6790,7 @@ mod tests {
             );
             for (name, stop) in [("before", point - 1), ("at", point), ("after", point + 15)] {
                 let ended = go(name, Some(stop), &settings);
-                assert!(matches!(ended, Ended::Stopped { point } if point == stop));
+                assert!(matches!(ended, Ended::Stopped { point, .. } if point == stop));
                 let mut other = Surrogate::new(model, Signs::Seeded(1));
                 let (ended, _) = resume_overlapping(&mut other, &files(name, None)).unwrap();
                 let Ended::Done(cut) = ended else {
@@ -6992,6 +7210,7 @@ mod tests {
                     )),
                     every: 0,
                     stop,
+                    ..Default::default()
                 };
                 let ended = start_overlapping(&mut s, basis, 2, &settings, &files).unwrap();
                 (ended, s.count, files)
@@ -7193,6 +7412,7 @@ mod tests {
                 dir: dir(name),
                 every: 10,
                 stop,
+                ..Default::default()
             };
             let begin = |s: &mut LvcSurrogate, settings: &Settings| {
                 alone(s, g.clone(), 0, &[2000.0], 2, settings).unwrap()
@@ -7235,7 +7455,7 @@ mod tests {
                 ("after", 110, 2),
             ] {
                 let ended = from_start(name, Some(stop));
-                assert!(matches!(ended, Ended::Stopped { point } if point == stop));
+                assert!(matches!(ended, Ended::Stopped { point, .. } if point == stop));
                 let latest = dir(name).join(checkpoint::LATEST);
                 let held = load(&lit_cut(Signs::Off).0, &latest).unwrap();
                 assert_eq!(held.state.basis.tbfs().len(), tbfs, "{name}");
@@ -7387,6 +7607,7 @@ mod tests {
             dir: dir.clone(),
             every: 0,
             stop: Some(105),
+            ..Default::default()
         };
         start(&mut s, b, 2, &settings, &files).unwrap();
         let held = load(&lit_cut(Signs::Off).0, &dir.join(checkpoint::LATEST)).unwrap();
@@ -7481,6 +7702,7 @@ mod tests {
                 dir: dir.join(name),
                 every: 0,
                 stop,
+                ..Default::default()
             };
             let from_start = |name, stop| {
                 let mut s = made(Signs::Seeded(1));
