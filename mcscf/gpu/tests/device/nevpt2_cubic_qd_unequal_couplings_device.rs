@@ -3,7 +3,10 @@
 //! harness's couplings at the unequal-weight QD point, SC and PC, its set
 //! `qd_unequal_couplings` over `qd_unequal_point.json`. The equal-weight
 //! point's set (`nevpt2_cubic_qd_equal_couplings_device`) is this file's
-//! code at the other point.
+//! code at the other point, and the doublet's
+//! (`nevpt2_cubic_qd_doublet_couplings_device`) the same over an [`Over`]:
+//! its contractions, directions, guard bars and the reach no corner
+//! passes; both points here are [`FULL`].
 //!
 //! - **The arrays** (the generator below): along the straight set's
 //!   directions a, b and c (`nevpt2_cubic_straight_device`'s `SEEDS`, full
@@ -93,12 +96,46 @@ pub(crate) fn directions(p: &Point) -> [Vec<f64>; 3] {
     SEEDS.map(|seed| fd::direction(seed, p.coordinates()))
 }
 
-/// The guard's values at R₀.
-fn guard(g: &Geometry) -> BTreeMap<String, Vec<f64>> {
+/// What a point's set runs over: its contractions, in [`CONTRACTIONS`]'
+/// order, its directions a, b and c, the guard's bars by name and the
+/// reach no corner may pass, bohr.
+pub(crate) struct Over {
+    pub contractions: &'static [Contraction],
+    pub directions: fn(&Point) -> [Vec<f64>; 3],
+    pub bars: &'static [(&'static str, f64)],
+    pub reach: f64,
+}
+
+/// The unequal and equal points' [`Over`]: both contractions, the seeds'
+/// full directions, no reach.
+pub(crate) const FULL: Over = Over {
+    contractions: &CONTRACTIONS,
+    directions,
+    bars: &BARS,
+    reach: f64::INFINITY,
+};
+
+/// `c`'s index in [`CONTRACTIONS`], `Geometry::h_eff`'s order.
+fn index(c: Contraction) -> usize {
+    CONTRACTIONS
+        .iter()
+        .position(|&x| x == c)
+        .expect("a contraction")
+}
+
+/// `c`'s state at `p`.
+fn state(p: &Point, c: Contraction) -> &Qd {
+    (p.qd.iter())
+        .find(|qd| qd.contraction == c)
+        .expect("the contraction's state")
+}
+
+/// The guard's values at R₀ under `over`'s contractions.
+fn guard(g: &Geometry, over: &Over) -> BTreeMap<String, Vec<f64>> {
     let mut out: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     out.insert("energies".to_owned(), g.energies.clone());
-    for (c, h) in CONTRACTIONS.into_iter().zip(&g.h_eff) {
-        out.insert(format!("h_eff_{}", name(c)), h.clone());
+    for &c in over.contractions {
+        out.insert(format!("h_eff_{}", name(c)), g.h_eff[index(c)].clone());
     }
     out
 }
@@ -124,11 +161,10 @@ impl Set {
     }
 }
 
-/// The set's committed ladders under each contraction.
-fn committed(set: &str, manifest: &Manifest) -> Vec<Set> {
-    CONTRACTIONS
-        .into_iter()
-        .map(|c| {
+/// The set's committed ladders under each of `over`'s contractions.
+fn committed(set: &str, manifest: &Manifest, over: &Over) -> Vec<Set> {
+    (over.contractions.iter())
+        .map(|&c| {
             let read = |order: &str| -> [Vec<f64>; 3] {
                 let at = nevpt2_cubic::path(&format!("{set}_{order}_{}.npy", name(c)));
                 let shape = fb_io::npy::read_npy_shape(&at).unwrap_or_else(|e| {
@@ -167,10 +203,22 @@ fn committed(set: &str, manifest: &Manifest) -> Vec<Set> {
 
 /// The fast case's checks on `prefix`'s set (the module's doc).
 pub(crate) fn the_ladders_hold_and_the_guard_fails_on_a_changed_point(prefix: &str) {
+    the_ladders_hold_and_the_guard_fails_on_a_changed_point_over(prefix, &FULL);
+}
+
+/// [`the_ladders_hold_and_the_guard_fails_on_a_changed_point`] over `over`.
+pub(crate) fn the_ladders_hold_and_the_guard_fails_on_a_changed_point_over(
+    prefix: &str,
+    over: &Over,
+) {
     let set = format!("{prefix}couplings");
     let manifest = Manifest::read(&set);
     manifest.stale().unwrap();
-    for (c, one) in CONTRACTIONS.into_iter().zip(committed(&set, &manifest)) {
+    for (&c, one) in over
+        .contractions
+        .iter()
+        .zip(committed(&set, &manifest, over))
+    {
         let [first, second] = one
             .richardson()
             .unwrap_or_else(|e| panic!("{}: {e}", name(c)));
@@ -214,11 +262,11 @@ pub(crate) fn the_ladders_hold_and_the_guard_fails_on_a_changed_point(prefix: &s
             (k.clone(), v)
         })
         .collect();
-    assert_eq!(manifest.moved(&recorded, &BARS), Ok(0.0));
+    assert_eq!(manifest.moved(&recorded, over.bars), Ok(0.0));
     let command = nevpt2_cubic::command(&set);
     let mut changed = recorded.clone();
     changed.get_mut("energies").unwrap()[0] += 2e-9;
-    let e = manifest.moved(&changed, &BARS).unwrap_err();
+    let e = manifest.moved(&changed, over.bars).unwrap_err();
     assert!(
         e.contains(&command),
         "the energy's message names the command: {e}"
@@ -238,11 +286,17 @@ pub(crate) fn the_ladders_hold_and_the_guard_fails_on_a_changed_point(prefix: &s
 
 /// Check (a) at `p` against each contraction's [`Set`]: each line's miss
 /// and its bar, and whether every one holds.
-fn check_a(p: &Point, numerators: &[Numerator], sets: &[Set]) -> (Vec<serde_json::Value>, bool) {
-    let dirs = directions(p);
+fn check_a(
+    p: &Point,
+    numerators: &[Numerator],
+    sets: &[Set],
+    over: &Over,
+) -> (Vec<serde_json::Value>, bool) {
+    let dirs = (over.directions)(p);
     let mut lines = Vec::new();
     let mut holds = true;
-    for ((qd, one), c) in p.qd.iter().zip(sets).zip(CONTRACTIONS) {
+    for (one, &c) in sets.iter().zip(over.contractions) {
+        let qd = state(p, c);
         let [first, _] = one
             .richardson()
             .unwrap_or_else(|e| panic!("{}: {e}", name(c)));
@@ -283,10 +337,7 @@ fn sigmas(
     numerators: &[Numerator],
     geometries: &[Geometry],
 ) -> (Vec<f64>, Vec<f64>) {
-    let k = CONTRACTIONS
-        .iter()
-        .position(|&x| x == c)
-        .expect("a contraction");
+    let k = index(c);
     let largest = (geometries.iter())
         .flat_map(|g| g.h_eff[k].iter())
         .fold(0.0_f64, |l, x| l.max(x.abs()));
@@ -309,8 +360,14 @@ fn sigmas(
 
 /// The generator at `prefix`'s point `p` (the module's doc).
 pub(crate) fn generate(prefix: &str, p: &Point) {
+    generate_over(prefix, p, &FULL);
+}
+
+/// [`generate`] over `over`: a step whose corners pass its reach is
+/// skipped.
+pub(crate) fn generate_over(prefix: &str, p: &Point, over: &Over) {
     let set = format!("{prefix}couplings");
-    let dirs = directions(p);
+    let dirs = (over.directions)(p);
     let start = std::time::Instant::now();
     let (g0, numerators) = couplings::numerators(p);
     println!(
@@ -326,21 +383,42 @@ pub(crate) fn generate(prefix: &str, p: &Point) {
             num.residual
         );
     }
-    for (c, (h, qd)) in CONTRACTIONS.into_iter().zip(g0.h_eff.iter().zip(&p.qd)) {
+    for &c in over.contractions {
+        let (h, qd) = (&g0.h_eff[index(c)], state(p, c));
         let off = (h.iter().zip(&qd.h_eff)).fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
         println!("{}: H_eff at R₀ off the point's by {off:.2e}", name(c));
         assert!(off <= 1e-9, "{}: H_eff at R₀ is not the point's", name(c));
     }
-    assert!(g0.holds(p), "PC's dropped counts at R₀ are not the point's");
+    let pc = over.contractions.contains(&Contraction::Pc);
+    assert!(
+        !pc || g0.holds(p),
+        "PC's dropped counts at R₀ are not the point's"
+    );
     // Each contraction's first differences, then its second, at their
     // steps: the ladder, the step, each element's σ and the re-solves'
     // largest ‖g_SA‖.
     type Chosen = Option<([Vec<f64>; 3], f64, Vec<f64>, f64)>;
-    let mut chosen: [[Chosen; 2]; 2] = Default::default();
+    let mut chosen: Vec<[Chosen; 2]> = over
+        .contractions
+        .iter()
+        .map(|_| Default::default())
+        .collect();
+    let mut reach = 0.0;
     for n in FROM.0..=FROM.1 {
         let h = 2.0_f64.powi(-n);
         let start = std::time::Instant::now();
         let all = couplings::corners(&dirs, h);
+        let far = (all.iter())
+            .map(|r| r.iter().map(|x| x * x).sum::<f64>().sqrt())
+            .fold(0.0_f64, f64::max);
+        if far > over.reach {
+            println!(
+                "h 2^-{n}: a corner reaches {far:.3e}, past {:e}",
+                over.reach
+            );
+            continue;
+        }
+        reach = f64::max(reach, far);
         let mut geometries = vec![g0.clone()];
         geometries.extend(all[1..].iter().map(|r| couplings::at(p, r)));
         let stop = geometries
@@ -357,7 +435,8 @@ pub(crate) fn generate(prefix: &str, p: &Point) {
         if !matched {
             continue;
         }
-        for (k, (c, qd)) in CONTRACTIONS.into_iter().zip(&p.qd).enumerate() {
+        for (k, &c) in over.contractions.iter().enumerate() {
+            let qd = state(p, c);
             if c == Contraction::Pc && !held {
                 continue;
             }
@@ -379,8 +458,9 @@ pub(crate) fn generate(prefix: &str, p: &Point) {
             break;
         }
     }
-    let chosen: Vec<(Set, [f64; 2])> = (chosen.into_iter().zip(&p.qd))
-        .map(|(orders, qd)| {
+    let chosen: Vec<(Set, [f64; 2])> = (chosen.into_iter().zip(over.contractions))
+        .map(|(orders, &c)| {
+            let qd = state(p, c);
             let [first, second] = orders.map(|x| {
                 x.unwrap_or_else(|| {
                     panic!(
@@ -403,7 +483,8 @@ pub(crate) fn generate(prefix: &str, p: &Point) {
         .collect();
     let mut files = vec![nevpt2_cubic::path(&format!("{prefix}point.json"))];
     let mut record = serde_json::Map::new();
-    for ((c, qd), (one, stop)) in CONTRACTIONS.into_iter().zip(&p.qd).zip(&chosen) {
+    for (&c, (one, stop)) in over.contractions.iter().zip(&chosen) {
+        let qd = state(p, c);
         let [_, second] = one.richardson().expect("settled");
         let n = qd.eigenvalues.len();
         let over: Vec<_> = (0..second.bar.len())
@@ -434,9 +515,15 @@ pub(crate) fn generate(prefix: &str, p: &Point) {
         );
     }
     let sets: Vec<Set> = chosen.into_iter().map(|(one, _)| one).collect();
-    let (lines, holds) = check_a(p, &numerators, &sets);
+    let (lines, holds) = check_a(p, &numerators, &sets, over);
     assert!(holds, "check (a) misses: {lines:?}");
     record.insert("seeds".to_owned(), json!(SEEDS));
+    if over.reach.is_finite() {
+        record.insert(
+            "reach".to_owned(),
+            json!({"bar": over.reach, "largest": reach}),
+        );
+    }
     record.insert("pairs".to_owned(), json!(PAIRS));
     record.insert("rungs".to_owned(), json!(RUNGS));
     record.insert("unit".to_owned(), json!(UNIT));
@@ -446,11 +533,21 @@ pub(crate) fn generate(prefix: &str, p: &Point) {
         "layout".to_owned(),
         json!({"second": "[rung][pair][Q]: D_uv of M's row P, M = Rᵀ H_eff R", "first": "[rung][pair][Q′][Q]: the first difference of M along the pair's second direction"}),
     );
-    Manifest::write(&set, &files, &guard(&g0), serde_json::Value::Object(record));
+    Manifest::write(
+        &set,
+        &files,
+        &guard(&g0, over),
+        serde_json::Value::Object(record),
+    );
 }
 
 /// The slow case at `prefix`'s point `p` (the module's doc).
 pub(crate) fn the_couplings_are_the_numerators(prefix: &str, p: &Point) {
+    the_couplings_are_the_numerators_over(prefix, p, &FULL);
+}
+
+/// [`the_couplings_are_the_numerators`] over `over`.
+pub(crate) fn the_couplings_are_the_numerators_over(prefix: &str, p: &Point, over: &Over) {
     let set = format!("{prefix}couplings");
     let manifest = Manifest::read(&set);
     let start = std::time::Instant::now();
@@ -468,9 +565,9 @@ pub(crate) fn the_couplings_are_the_numerators(prefix: &str, p: &Point) {
             n.residual
         );
     }
-    let moved = manifest.hold(&guard(&g0), &BARS);
+    let moved = manifest.hold(&guard(&g0, over), over.bars);
     println!("the guard moved {moved:.2e}");
-    let (lines, holds) = check_a(p, &numerators, &committed(&set, &manifest));
+    let (lines, holds) = check_a(p, &numerators, &committed(&set, &manifest, over), over);
     assert!(holds, "check (a) misses: {lines:?}");
 }
 

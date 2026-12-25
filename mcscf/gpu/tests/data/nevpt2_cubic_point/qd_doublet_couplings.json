@@ -1,0 +1,353 @@
+{
+  "guard": {
+    "energies": [
+      -74.66507497097268,
+      -74.57687809523881,
+      -74.37375770429368
+    ],
+    "h_eff_sc": [
+      -74.68571446664055,
+      2.798375286448911e-16,
+      9.047703089026817e-17,
+      2.798375286448911e-16,
+      -74.59433779736933,
+      0.0019083991191407512,
+      9.047703089026817e-17,
+      0.0019083991191407512,
+      -74.3919664789299
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic_point/qd_doublet_couplings_first_sc.npy": "a75b0107870d65f77152f4517d593d74226e8a9f9f0bc77c05aa5e489dad42db",
+    "tests/data/nevpt2_cubic_point/qd_doublet_couplings_second_sc.npy": "14341e6885174d1cf5267a47c77907f0a66ce4b35663f781ec750e11d4b1d3a6",
+    "tests/data/nevpt2_cubic_point/qd_doublet_point.json": "1dabc5bd9b47f75103cd3f24691d96bda1dbeab82684670cf3a7a885ccca32dd"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_doublet_couplings_device::writes_the_difference_references --test-threads=1",
+    "revision": "b956eaa0869b-dirty"
+  },
+  "record": {
+    "check_a": [
+      {
+        "bar": 6.200646564762944e-7,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 3.806998324570876e-8,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 1.1164987982292252e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 1.3755220338030855e-13,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 1.117188476682435e-8,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 1.3098722971129287e-13,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 7.527209248533738e-7,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 4.633162142830827e-8,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 5.13782721284665e-6,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 3.187302970789063e-7,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 7.509414890315007e-7,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 4.628441495346802e-8,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 7.509414890315007e-7,
+        "contraction": "sc",
+        "direction": 0,
+        "miss": 4.628445560150851e-8,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.6385713932002561e-6,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 9.859265250045102e-8,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 1.1164978036538257e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 2.373450173689958e-13,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 1.1171718745481616e-8,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 1.208860946027006e-13,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 2.0000140854631043e-6,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 1.2050912562289184e-7,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 0.00001248730460810737,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 7.506372124432836e-7,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 1.9180772436021147e-6,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 1.1561760997202963e-7,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.9180772436021147e-6,
+        "contraction": "sc",
+        "direction": 1,
+        "miss": 1.1561766637135928e-7,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.4756432996696773e-6,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 8.903723686462528e-8,
+        "states": [
+          0,
+          0
+        ]
+      },
+      {
+        "bar": 1.1165038295252261e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 2.66912475241796e-13,
+        "states": [
+          0,
+          1
+        ]
+      },
+      {
+        "bar": 1.1171954476530743e-8,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 2.600966857653575e-13,
+        "states": [
+          0,
+          2
+        ]
+      },
+      {
+        "bar": 1.8069862647704114e-6,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 1.0918526864578393e-7,
+        "states": [
+          1,
+          1
+        ]
+      },
+      {
+        "bar": 0.000011096350885533813,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 6.700021722375743e-7,
+        "states": [
+          1,
+          2
+        ]
+      },
+      {
+        "bar": 1.7142382593929164e-6,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 1.0359592796105321e-7,
+        "states": [
+          2,
+          2
+        ]
+      },
+      {
+        "bar": 1.7142382593929164e-6,
+        "contraction": "sc",
+        "direction": 2,
+        "miss": 1.0359596752662625e-7,
+        "states": [
+          2,
+          2
+        ]
+      }
+    ],
+    "layout": {
+      "first": "[rung][pair][Q′][Q]: the first difference of M along the pair's second direction",
+      "second": "[rung][pair][Q]: D_uv of M's row P, M = Rᵀ H_eff R"
+    },
+    "pairs": [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        1
+      ],
+      [
+        1,
+        2
+      ]
+    ],
+    "reach": {
+      "bar": 0.00625,
+      "largest": 0.005633051004251635
+    },
+    "rungs": [
+      1.0,
+      2.0,
+      4.0
+    ],
+    "sc": {
+      "h_first": 0.0009765625,
+      "h_second": 0.0009765625,
+      "largest_gradient_norm": [
+        6.737697711414639e-13,
+        6.737697711414639e-13
+      ],
+      "over": [
+        {
+          "bar": 1.1332117780087056e-6,
+          "pair": [
+            0,
+            0
+          ],
+          "q": 0
+        },
+        {
+          "bar": 0.0003353820020774559,
+          "pair": [
+            0,
+            0
+          ],
+          "q": 1
+        },
+        {
+          "bar": 1.1333568576339804e-6,
+          "pair": [
+            0,
+            1
+          ],
+          "q": 0
+        },
+        {
+          "bar": 0.0009787198581437508,
+          "pair": [
+            0,
+            1
+          ],
+          "q": 1
+        },
+        {
+          "bar": 1.1335215336906898e-6,
+          "pair": [
+            1,
+            2
+          ],
+          "q": 0
+        },
+        {
+          "bar": 0.0008515044595372559,
+          "pair": [
+            1,
+            2
+          ],
+          "q": 1
+        }
+      ],
+      "sigma_first": [
+        9.548017623463473e-13,
+        7.583420689786698e-13,
+        7.62829717862568e-13,
+        7.583420689786698e-13,
+        1.0026309079746262e-12,
+        1.4374843417051796e-12,
+        7.62829717862568e-13,
+        1.4374843417051796e-12,
+        9.048264569033477e-13
+      ],
+      "sigma_second": [
+        7.62829717862568e-13,
+        1.4374843417051796e-12,
+        9.048264569033477e-13
+      ],
+      "state": 2
+    },
+    "seeds": [
+      52270,
+      52271,
+      52272
+    ],
+    "tol_grad": 1e-12,
+    "unit": 1e-14
+  }
+}
