@@ -151,6 +151,7 @@ mod nevpt2_cubic_qd_unequal_b_device;
 mod nevpt2_cubic_qd_unequal_b_shares_device;
 mod nevpt2_cubic_qd_unequal_couplings_device;
 mod nevpt2_cubic_qd_unequal_invariant_device;
+mod nevpt2_cubic_qd_unequal_invariant_n_device;
 mod nevpt2_cubic_qd_unequal_lx_device;
 mod nevpt2_cubic_qd_unequal_multiplier_device;
 mod nevpt2_cubic_qd_unequal_point_device;

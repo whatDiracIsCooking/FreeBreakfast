@@ -32,7 +32,9 @@
 //! the doublets they are the sum of the open shell's α and β densities.
 //!
 //! [`Grid`] evaluates them at displaced geometries, each once, along
-//! chosen triples ([`Grid::along`], `skeleton::ARRAYS`' order).
+//! chosen triples ([`Grid::along`], `skeleton::ARRAYS`' order), and N's
+//! adjoint alone at a step chosen by its own truncation and measured
+//! rounding ([`Grid::balanced`], [`Grid::adjoint_noise`]).
 
 #![allow(
     clippy::disallowed_macros,
@@ -398,6 +400,98 @@ impl<'f, 'p> Grid<'f, 'p> {
             sigma: sigma[a],
         })
     }
+
+    /// Contraction `k`'s adjoint's evaluation error along `line` from R₀
+    /// at spacing `delta`, Moré and Wild's estimate (SIAM J. Sci. Comput.
+    /// 33, 1292 (2011)): for each order j = 1..=[`NOISE_POINTS`], the root
+    /// mean square of f's j-th differences over R₀ + i `delta` `line`, i =
+    /// 0..=[`NOISE_POINTS`], times ((j!)² / (2j)!)^½. Where f's smooth
+    /// part has died away the orders agree, at the noise's σ.
+    pub fn adjoint_noise(&mut self, k: usize, line: &[f64], delta: f64) -> [f64; NOISE_POINTS] {
+        let mut table: Vec<f64> = (0..=NOISE_POINTS)
+            .map(|i| {
+                let r: Vec<f64> = line.iter().map(|x| (i as f64) * delta * x).collect();
+                self.values(&r)[k]
+            })
+            .collect();
+        std::array::from_fn(|j| {
+            table = table.windows(2).map(|w| w[1] - w[0]).collect();
+            let order = j + 1;
+            // (j!)² / (2j)! = Π_{i=1..j} i / (j + i).
+            let gamma: f64 = (1..=order).map(|i| i as f64 / (order + i) as f64).product();
+            let mean = table.iter().map(|x| x * x).sum::<f64>() / table.len() as f64;
+            (gamma * mean).sqrt()
+        })
+    }
+
+    /// Contraction `k`'s adjoint's ladder along each of `triples` from
+    /// `h`, its rounding `sigma` an evaluation.
+    pub fn adjoint(&mut self, k: usize, triples: &[[&[f64]; 3]], h: f64, sigma: f64) -> Ladder {
+        let mut d: [Vec<f64>; 3] = Default::default();
+        for (rung, at) in RUNGS.iter().zip(&mut d) {
+            for &t in triples {
+                at.push(self.third(rung * h, t)[k]);
+            }
+        }
+        Ladder { h, d, sigma }
+    }
+
+    /// Contraction `k`'s adjoint along `triple`, its step balancing
+    /// truncation against rounding ([`Balanced`]): R(h) = (4 D(h) − D(2h))
+    /// / 3 is off by c h⁴ and its bar's spread |R(h) − R(2h)| is 15 c h⁴,
+    /// while its rounding is 1.375 σ / h³, so the bar is least at h⁷ =
+    /// 1.375 σ / (20 c). c is read off the ladder at `largest`, the
+    /// longest step the caller's reach allows: (D(4h) − D(2h)) − 4 (D(2h)
+    /// − D(h)) = 180 c h⁴, the ratio's departure from 4. Where that is
+    /// within ten times its own rounding, 4.64 σ / h³, c is not resolved
+    /// and the step is `largest`; otherwise the least of the two.
+    pub fn balanced(
+        &mut self,
+        k: usize,
+        triple: [&[f64]; 3],
+        sigma: f64,
+        largest: f64,
+    ) -> Balanced {
+        let probe = self.adjoint(k, &[triple], largest, sigma);
+        let [d1, d2, d4] = [0, 1, 2].map(|r| probe.d[r][0]);
+        let departure = ((d4 - d2) - 4.0 * (d2 - d1)).abs();
+        let rounding = (1.0 / 64.0 + 5.0 / 8.0 + 4.0) * sigma / largest.powi(3);
+        let resolved = departure > 10.0 * rounding;
+        let c = departure / (180.0 * largest.powi(4));
+        let h = if resolved {
+            (1.375 * sigma / (20.0 * c)).powf(1.0 / 7.0).min(largest)
+        } else {
+            largest
+        };
+        let ladder = if h == largest {
+            Ladder {
+                h,
+                d: probe.d.clone(),
+                sigma,
+            }
+        } else {
+            self.adjoint(k, &[triple], h, sigma)
+        };
+        Balanced {
+            probe,
+            c,
+            resolved,
+            ladder,
+        }
+    }
+}
+
+/// [`Grid::adjoint_noise`]'s points past R₀, and its orders.
+pub const NOISE_POINTS: usize = 8;
+
+/// [`Grid::balanced`]'s step: the ladder at the longest step, the
+/// truncation's c read off it and whether it is resolved, and the ladder
+/// at the step chosen.
+pub struct Balanced {
+    pub probe: Ladder,
+    pub c: f64,
+    pub resolved: bool,
+    pub ladder: Ladder,
 }
 
 /// The probe's job: the weights and the vectors whose RDMs it reads.
