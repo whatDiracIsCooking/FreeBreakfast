@@ -50,6 +50,10 @@ pub struct CasscfHessianResponseOutput {
     /// `[nevpt2]` each root's D_x a_r past it, laid out the same; empty at
     /// fixed.
     pub(super) g_lambda: HeapBuf<f64>,
+    /// Under [`CouplingPairs`](super::CouplingPairs) each coupling pair's
+    /// z·H_r·λ^x, then the state's own through the same columns, each
+    /// laid out as D_x a_r; empty otherwise.
+    pub(super) pairs_h_lambda: HeapBuf<f64>,
     pub(super) rho: f64,
     /// The columns a batch of the solve takes.
     pub(super) columns: usize,
@@ -142,6 +146,20 @@ impl CasscfHessianResponseOutput {
     #[must_use]
     pub fn d_a(&self) -> &[f64] {
         self.g_lambda_and_d_a().1
+    }
+
+    /// Under [`CouplingPairs`](super::CouplingPairs), with dynamic weights
+    /// beside a QD `[nevpt2]`: each coupling pair's z·H_r·λ^x at its kept
+    /// (Z, z, Θ) (`nevpt2_eigenvector_response`'s
+    /// [`CouplingPair`](crate::CouplingPair)), `nroots × n_x` a pair at `r
+    /// + nroots x`, pairs P < Q in row order, a pair after another; and the
+    /// state's own z·H_r·λ^x rebuilt as a further column, which with
+    /// z·g_r^(x) is [`Self::d_a`]. `None` without the request.
+    #[must_use]
+    pub fn pairs_h_lambda(&self) -> Option<(&[f64], &[f64])> {
+        let one = self.d_a().len();
+        let at = self.pairs_h_lambda.len().checked_sub(one)?;
+        (one > 0).then(|| self.pairs_h_lambda.split_at(at))
     }
 
     /// [`Self::g_lambda`] and [`Self::d_a`]: the slab's halves beside a

@@ -27,7 +27,9 @@
 //! with dynamic weights
 //! (every pair rotating) also `casscf_g_lambda.npy`, each root's g_s·λ^x,
 //! `nroots × n_x`, Fortran, and beside a QD `[nevpt2]` each root's D_x a_r
-//! past it, `nroots × n_x × 2`. A load
+//! past it, `nroots × n_x × 2`, and under [`CouplingPairs`]
+//! `casscf_pairs_h_lambda.npy`, each coupling pair's z·H_r·λ^x and then
+//! the state's own, `nroots × n_x × (pairs + 1)`, Fortran. A load
 //! needs `[casscf] load` from the same run, refused when the step is
 //! budgeted without it: λ is in that run's CI phases and orbitals, which
 //! another CASSCF need not share.
@@ -42,6 +44,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::sa_terms;
 use fb_mcscf::zvector::rotating_pairs;
 
+use super::CouplingPairs;
 use super::cp::{block_pass_least, cp_columns};
 use super::cp_body;
 pub use super::files::CasscfHessianResponseOutput;
@@ -60,6 +63,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian_response::DIPOLE;
 use crate::steps::hessian_shell::HessianShellStep;
+use crate::steps::nevpt2::hessian::eigenvector::{Nevpt2EigenvectorResponseStep, PairRequest};
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
@@ -79,8 +83,9 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         HessianShellStep,
         Option<CasscfResponseStep>,
         Option<Nevpt2ResponseStep>,
+        Option<Nevpt2EigenvectorResponseStep>,
     );
-    type Request = ();
+    type Request = CouplingPairs;
 
     fn slot(bus: &MainBus) -> &Slot<CasscfHessianResponseOutput> {
         &bus.casscf_hessian_response
@@ -94,8 +99,17 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// pass over the occupied orbitals of two densities a column of the
     /// batch (the `cp` module's `block_pass_least`), H̃'s product a pass a block; at
     /// a state average's root also [`sa_terms::least`], the operator's
-    /// transform and the derivative integrals' walk.
+    /// transform and the derivative integrals' walk. Under
+    /// [`CouplingPairs`] each pair's kept multipliers of
+    /// `nevpt2_eigenvector_response`.
     fn demands(shared: &Shared, _: usize, on: &mut Demands<'_, MainBus, Self>) {
+        if on.requested().0 {
+            let pairs = PairRequest {
+                every_pair: false,
+                coupling_pairs: true,
+            };
+            on.request(Some(Nevpt2EigenvectorResponseStep), pairs);
+        }
         let (Ok((space, _)), Some(aux)) = (space_of(shared), &shared.aux) else {
             return;
         };
@@ -116,9 +130,11 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     }
 
     /// λ (Θ's among it), the response, a state average's four terms (six
-    /// with dynamic weights), with dynamic weights each root's g_s·λ^x, and the reports on the
-    /// heap. Its scratch on gpu0 (the `cp` module's
-    /// layout at its batch of columns, a state average's root's past it),
+    /// with dynamic weights), with dynamic weights each root's g_s·λ^x, under
+    /// [`CouplingPairs`] each pair's z·H_r·λ^x and the state's, and the
+    /// reports on the heap. Its scratch on gpu0 (the `cp` module's
+    /// layout at its batch of columns, a state average's root's past it,
+    /// under [`CouplingPairs`] the mix's again at the pairs' columns),
     /// the files' staging, the manager's lock and every GPU's.
     ///
     /// # Errors
@@ -127,7 +143,8 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// `InvalidConfig` with no `[eri]`, `[casscf]`'s refusals and a root
     /// past the last. At a state average, `Unsupported`:
     /// [`sa_terms::fits`]' (a basis past the derivative kernels and a set
-    /// `[eri] mem_per_gpu` under a call's least, naming the key).
+    /// `[eri] mem_per_gpu` under a call's least, naming the key), and
+    /// [`CouplingPairs`] beside no QD `[nevpt2]` or at fixed weights.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfHessianResponseOutput> {
         // λ_c is in the writing run's CI phases and λ_o in its orbitals,
         // which another CASSCF need not reproduce.
@@ -159,6 +176,19 @@ impl Step<MainBus> for CasscfHessianResponseStep {
         let orbitals = (dims.n_ao, space.n_core, space.n_act);
         let most = atoms(shared);
         let at = (columns, (most, own(shared, most)), dims.n_atom);
+        let qd = super::beside_qd(&shared.config);
+        let pairs = if budget.request::<CouplingPairs>().0 {
+            if !(qd && dynamic) {
+                return Err(Error::unsupported(format!(
+                    "the {} step: the coupling pairs' z·H_r·λ^x are a QD [nevpt2] state's \
+                     with [casscf] dynamic_weights_beta",
+                    Self::NAME
+                )));
+            }
+            r * (r - 1) / 2
+        } else {
+            0
+        };
         let t = cp_layout(
             (&mut Layout::new(), &mut Layout::new()),
             &dims.eri,
@@ -166,7 +196,8 @@ impl Step<MainBus> for CasscfHessianResponseStep {
             &sets,
             (&weights, dynamic),
             at,
-        )?;
+        )?
+        .with_pair_columns(pairs);
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         files::declare_staging::<Self>(shared, budget);
@@ -184,7 +215,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
             (true, false) => (RESPONSE_TERMS.len(), FIELD_TERMS.len()),
             (false, _) => (0, 0),
         };
-        Ok(CasscfHessianResponseOutput {
+        let out = CasscfHessianResponseOutput {
             lambda_orbital: budget.heap(nx * count),
             lambda_ci: budget.heap(nx * dim * r),
             lambda_theta: budget.heap(nx * theta),
@@ -194,15 +225,18 @@ impl Step<MainBus> for CasscfHessianResponseStep {
             terms: budget.heap(terms * n3 * n3),
             products: budget.heap(nx),
             residuals: budget.heap(nx),
-            g_lambda: budget.heap(match (dynamic, super::beside_qd(&shared.config)) {
+            g_lambda: budget.heap(match (dynamic, qd) {
                 (false, _) => 0,
                 (true, false) => r * nx,
                 (true, true) => 2 * r * nx,
             }),
+            pairs_h_lambda: budget.heap(if pairs > 0 { (pairs + 1) * r * nx } else { 0 }),
             rho: f64::NAN,
             columns,
             sets,
-        })
+        };
+        files::check_kept::<Self>(&out, shared)?;
+        Ok(out)
     }
 
     /// At the CASSCF's canonical C: the active-space integrals and H₀ into
@@ -235,7 +269,9 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// (`docs/nevpt2_hessian.md`, "Steps") the block solve and its mixing
     /// refusal alone ([`cp_columns`](fb_mcscf::df_hessian::cp_columns)):
     /// no root's terms and no response, which stay zero, those being
-    /// `nevpt2_hessian_response`'s.
+    /// `nevpt2_hessian_response`'s; under [`CouplingPairs`] with each
+    /// pair's kept (Z, z, Θ) and the state's z past z in each root's
+    /// one-hot product ([`cp_pair_columns`](fb_mcscf::df_hessian::cp_pair_columns)).
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, the manager calls', and
@@ -246,7 +282,8 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// and for an equal pair under 1e-8 hartree apart; with dynamic weights
     /// `Numerical` naming β for a singular `1 + M W′`.
     /// `InvalidConfig` for a state average's root with no `casscf_response`
-    /// in the plan.
+    /// in the plan, and under [`CouplingPairs`] for a pair
+    /// `nevpt2_eigenvector_response` did not keep.
     ///
     /// [`Hessian::new`]: fb_mcscf::hessian::Hessian::new
     /// [`root_rotation::Tenants::run`]: fb_mcscf::root_rotation::Tenants::run

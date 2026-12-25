@@ -25,7 +25,7 @@
 //! them, and hands [`Mix`] the response's mix and roots, the stacks'
 //! scalars and the terms it writes.
 
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{Part, part};
 use fb_core_gpu::flow::Held;
@@ -41,17 +41,22 @@ use crate::hessian_response::{Columns, DIPOLE};
 /// terms, and H″, the W″ term.
 pub const DYNAMIC_TERMS: [&str; 2] = ["dynamic_first", "dynamic_second"];
 
-/// The mix's tenants of the step's pinned scratch: Λ and z, `n_x + 1`
-/// columns in Λ's layout ([`Columns`]), `n_x` the coordinates' and the
-/// field's; one root's product over them, `(n_x + 1)²`; the roots' one-hot
-/// weights, `nroots²`; the per-root scalars, a_r, `nroots`, then
-/// z·H_r·λ^x, `nroots × n_x`; and z_o's and z_c's host ends.
+/// The mix's tenants of the step's pinned scratch: Λ, z and `pairs`
+/// further multipliers, `n_x + 1 + pairs` columns in Λ's layout
+/// ([`Columns`]), `n_x` the coordinates' and the field's; one root's
+/// product over them, `(n_x + 1 + pairs)²`; the roots' one-hot weights,
+/// `nroots²`; the per-root scalars, a_r, `nroots`, then z·H_r·λ^x,
+/// `nroots × n_x`, then each further column's, `nroots × n_x` a column;
+/// and z_o's and z_c's host ends.
 pub struct MixSpans {
     columns: Span<f64>,
     product: Span<f64>,
     one_hot: Span<f64>,
     scalars: Span<f64>,
     z: [Span<f64>; 2],
+    /// What they were laid for: the parts, `(n_x, nroots)` and the further
+    /// columns.
+    shape: ((usize, usize, usize), (usize, usize), usize),
 }
 
 /// [`MixSpans`] carved but the one-hot weights, then filled
@@ -64,6 +69,8 @@ pub struct Mix<'a> {
     /// z_o's and z_c's host ends, home between reads.
     z: [Option<PinnedScratch<'a, f64>>; 2],
     roots: usize,
+    /// The further columns past z.
+    extra: usize,
     /// A column's parts: the packed pairs, the CI rows (`nroots · dim`)
     /// and every pair's rotation.
     parts: (usize, usize, usize),
@@ -79,13 +86,30 @@ impl MixSpans {
         (count, rows, pairs): (usize, usize, usize),
         (nx, roots): (usize, usize),
     ) -> MixSpans {
-        let size = count + rows + pairs;
+        MixSpans::with_extra(pinned, ((count, rows, pairs), (nx, roots), 0))
+    }
+
+    /// [`Self::new`]'s, laid again past what `pinned` holds with `extra`
+    /// further columns past z.
+    #[must_use]
+    pub fn wider(&self, pinned: &mut Layout, extra: usize) -> MixSpans {
+        let (parts, shape, _) = self.shape;
+        MixSpans::with_extra(pinned, (parts, shape, extra))
+    }
+
+    /// The tenants over `extra` further columns.
+    fn with_extra(
+        pinned: &mut Layout,
+        ((count, rows, pairs), (nx, roots), extra): ((usize, usize, usize), (usize, usize), usize),
+    ) -> MixSpans {
+        let (size, n) = (count + rows + pairs, nx + 1 + extra);
         MixSpans {
-            columns: pinned.span((nx + 1) * size),
-            product: pinned.span((nx + 1) * (nx + 1)),
+            columns: pinned.span(n * size),
+            product: pinned.span(n * n),
             one_hot: pinned.span(roots * roots),
-            scalars: pinned.span(roots * (1 + nx)),
+            scalars: pinned.span(roots * (1 + nx) + extra * roots * nx),
             z: [count, rows].map(|len| pinned.span(len)),
+            shape: ((count, rows, pairs), (nx, roots), extra),
         }
     }
 
@@ -109,6 +133,7 @@ impl MixSpans {
             parts: (0, 0, 0),
             nx: 0,
             roots: r,
+            extra: self.shape.2,
         };
         (mix, one_hot)
     }
@@ -117,10 +142,13 @@ impl MixSpans {
 impl Mix<'_> {
     /// Λ's columns `lambda` and the Lagrangian's z, its orbital and CI
     /// parts `(z_o, z_c)` read down from gpu0 and every pair's Θ `theta`,
-    /// the column past Λ's, written in.
+    /// the column past Λ's, written in, and past it the further columns:
+    /// `extra`'s, each's orbital, CI and Θ parts on the host, then z again,
+    /// which checks their path.
     ///
     /// # Errors
-    /// A read's.
+    /// `InvalidConfig` for further columns other than the spans were laid
+    /// for ([`MixSpans::wider`]); a read's.
     ///
     /// # Panics
     /// If a host end is not home: an earlier call's read failed.
@@ -129,10 +157,19 @@ impl Mix<'_> {
         held: &mut Held<'_>,
         lambda: &Columns<'_>,
         ((z_o, z_c), theta): ((&Part<'_, f64>, &Part<'_, f64>), &[f64]),
+        extra: &[[&[f64]; 3]],
     ) -> Status {
+        let further = if extra.is_empty() { 0 } else { extra.len() + 1 };
+        if further != self.extra {
+            return Err(Error::config(format!(
+                "the dynamic weights' mix: {further} further columns, laid for {}",
+                self.extra
+            )));
+        }
         let (o, c, p) = (lambda.count, lambda.rows, lambda.pairs);
         let nx = lambda.orbital.len() / o;
         (self.parts, self.nx) = ((o, c, p), nx);
+        let n = nx + 1 + self.extra;
         let [h_o, h_c] = &mut self.z;
         let homes = h_o.take().zip(h_c.take()).expect("z's host ends are home");
         let on = held.gpu(GPU0).stream();
@@ -140,15 +177,22 @@ impl Mix<'_> {
             .download(homes.0, &part(z_o, 0, o))?
             .join(on.download(homes.1, &part(z_c, 0, c))?)?;
         let (got_o, got_c) = turn_read!(reads)?;
-        let (orbital, rest) = self.columns.split_at_mut((nx + 1) * o);
-        let (ci, rotations) = rest.split_at_mut((nx + 1) * c);
-        for (to, from, z, len) in [
+        let (orbital, rest) = self.columns.split_at_mut(n * o);
+        let (ci, rotations) = rest.split_at_mut(n * c);
+        for (k, (to, from, z, len)) in [
             (orbital, lambda.orbital, &got_o[..o], o),
             (ci, lambda.ci, &got_c[..c], c),
             (rotations, lambda.theta, &theta[..p], p),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             to[..nx * len].copy_from_slice(from);
             to[nx * len..(nx + 1) * len].copy_from_slice(z);
+            for e in 0..further {
+                let from = extra.get(e).map_or(z, |column| &column[k][..len]);
+                to[(nx + 1 + e) * len..(nx + 2 + e) * len].copy_from_slice(from);
+            }
         }
         (*h_o, *h_c) = (Some(got_o), Some(got_c));
         Ok(())
@@ -166,10 +210,30 @@ impl Mix<'_> {
         }
     }
 
-    /// Λ with z the column past its own, in Λ's layout, and a root's
-    /// product over them to be written.
+    /// Each further column's z·H_r·λ^x into `into`, `nroots × n_x` a
+    /// column at `r + nroots x` (as [`Self::moved`]'s), the columns in
+    /// [`Self::fill`]'s order.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for an `into` of another length.
+    pub fn extra_moved(&self, into: &mut [f64]) -> Status {
+        let r = self.roots;
+        let from = &self.scalars[r * (1 + self.nx)..][..self.extra * r * self.nx];
+        if into.len() != from.len() {
+            return Err(Error::config(format!(
+                "the dynamic weights' mix: {} further products' slab for {}",
+                into.len(),
+                from.len()
+            )));
+        }
+        into.copy_from_slice(from);
+        Ok(())
+    }
+
+    /// Λ with z the column past its own and the further columns past z, in
+    /// Λ's layout, and a root's product over them to be written.
     pub fn split(&mut self) -> (Columns<'_>, &mut [f64]) {
-        let ((o, c, p), n) = (self.parts, self.nx + 1);
+        let ((o, c, p), n) = (self.parts, self.nx + 1 + self.extra);
         let (orbital, rest) = self.columns.split_at(n * o);
         let (ci, theta) = rest.split_at(n * c);
         let columns = Columns {
@@ -184,15 +248,20 @@ impl Mix<'_> {
     }
 
     /// Root `s`'s product, [`Self::split`]'s, into the root Hessian's term
-    /// `into`, weighted by `v_s`, and its z·H_s·λ^x kept.
+    /// `into`, weighted by `v_s`, and its z·H_s·λ^x kept, each further
+    /// column's too.
     pub fn add(&mut self, s: usize, v_s: f64, into: &mut [f64]) {
         let (nx, r) = (self.nx, self.roots);
-        let n = nx + 1;
+        let n = nx + 1 + self.extra;
         for x in 0..nx {
             for y in 0..nx {
                 into[x * nx + y] += v_s * self.product[x * n + y];
             }
             self.scalars[r + s + r * x] = self.product[nx * n + x];
+            for e in 0..self.extra {
+                self.scalars[r * (1 + nx) + e * r * nx + s + r * x] =
+                    self.product[(nx + 1 + e) * n + x];
+            }
         }
     }
 

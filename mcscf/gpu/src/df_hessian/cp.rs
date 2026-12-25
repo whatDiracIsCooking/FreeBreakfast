@@ -198,6 +198,20 @@ pub struct CpTenants {
     mix: Option<MixSpans>,
 }
 
+impl CpTenants {
+    /// With dynamic weights the mix laid again past every tenant of
+    /// [`Self::pinned`] for [`cp_pair_columns`]' `pairs` further
+    /// multipliers and the state's z past them; at fixed weights or no
+    /// pairs `self` unchanged.
+    #[must_use]
+    pub fn with_pair_columns(mut self, pairs: usize) -> CpTenants {
+        if pairs > 0 {
+            self.mix = (self.mix.as_ref()).map(|mix| mix.wider(&mut self.pinned, pairs + 1));
+        }
+        self
+    }
+}
+
 /// [`CpTenants`] over `n_ao = n` orbitals of which `n_core` core and
 /// `n_act` active, `dims`' fit and the strings `sets`, at the average's
 /// `weights` (one root's `[1.0]`), for batches of `k` CP columns; past one
@@ -348,7 +362,42 @@ pub fn cp_columns(
     t: (CpTenants, &Lease<'_>),
     out: &mut CpOutput<'_>,
 ) -> Status {
-    cp_pass(x, held, t, |_| {}, out, Mode::Hessian(None, true))
+    cp_pass(
+        x,
+        held,
+        t,
+        |_| {},
+        out,
+        Mode::Hessian(None, Some((&[], &mut []))),
+    )
+}
+
+/// [`cp_columns`]' with dynamic weights at further multipliers (Z, z, Θ)
+/// `pairs`, each's parts on the host in z's layouts, past z in each
+/// root's one-hot product, over the layout `t` laid
+/// [`CpTenants::with_pair_columns`] at their count: each's z·H_r·λ^x
+/// into `into`, `nroots × n_x` a multiplier at `r + nroots x` (as
+/// `out.d_a`'s), and after them z's again through the same columns.
+/// λ^x and `out.d_a` are [`cp_columns`]'.
+///
+/// # Errors
+/// [`cp_columns`]'; `InvalidConfig` for a layout not laid at `pairs`
+/// or an `into` of another length.
+pub fn cp_pair_columns(
+    x: CpInputs<'_>,
+    held: &mut Held<'_>,
+    t: (CpTenants, &Lease<'_>),
+    (pairs, into): (&[[&[f64]; 3]], &mut [f64]),
+    out: &mut CpOutput<'_>,
+) -> Status {
+    cp_pass(
+        x,
+        held,
+        t,
+        |_| {},
+        out,
+        Mode::Hessian(None, Some((pairs, into))),
+    )
 }
 
 /// [`cp_response`] with `share` called at a state average's root
@@ -370,7 +419,7 @@ pub fn cp_response_with(
     out: &mut CpOutput<'_>,
     share: Option<&mut Share<'_>>,
 ) -> Status {
-    cp_pass(x, held, t, first, out, Mode::Hessian(share, false))
+    cp_pass(x, held, t, first, out, Mode::Hessian(share, None))
 }
 
 /// A caller's product over a state average's root's operator
@@ -382,9 +431,14 @@ type Share<'s> =
 /// or the CP columns alone; or the cubic's z^x
 /// (`crate::cubic::response::solve`); or one root's terms along given
 /// columns (`super::root_path`).
+/// [`cp_pair_columns`]' further multipliers' parts and their slab.
+pub(crate) type Further<'m, 's> = (&'m [[&'s [f64]; 3]], &'m mut [f64]);
+
 pub(crate) enum Mode<'m, 's> {
-    /// The CP columns, then unless the flag is set a root's terms.
-    Hessian(Option<&'m mut Share<'s>>, bool),
+    /// The CP columns, then with no further multipliers a root's terms;
+    /// with them (any number, none among them) the columns alone and each
+    /// further multiplier's z·H_r·λ^x into the slab ([`cp_pair_columns`]).
+    Hessian(Option<&'m mut Share<'s>>, Option<Further<'m, 's>>),
     /// At fixed λ^x, b^x into its stacks, then z^x by the block solve
     /// into `out`'s λ slabs.
     Cubic(&'m mut Cubic<'s>),
@@ -420,7 +474,7 @@ pub(crate) struct Cubic<'s> {
     pub scalars: [&'s mut [f64]; 2],
 }
 
-/// [`cp_response_with`]'s body, or with `columns_only` [`cp_columns`]':
+/// [`cp_response_with`]'s body, or with `columns_only` [`cp_columns`]' or [`cp_pair_columns`]':
 /// the solve's pass, then of a state average its root's pass and terms
 /// unless the columns alone are asked for. In [`Mode::Cubic`], a state
 /// average's root at fixed weights: its pass first, b^x's covectors
@@ -449,11 +503,12 @@ pub(crate) fn cp_pass(
     out: &mut CpOutput<'_>,
     mode: Mode<'_, '_>,
 ) -> Status {
-    let (mut share, columns_only, mut cubic, mut path) = match mode {
+    let (mut share, mut columns_only, mut cubic, mut path) = match mode {
         Mode::Hessian(share, columns_only) => (share, columns_only, None, None),
-        Mode::Cubic(cubic) => (None, false, Some(cubic), None),
-        Mode::Path(path) => (None, false, None, Some(path)),
+        Mode::Cubic(cubic) => (None, None, Some(cubic), None),
+        Mode::Path(path) => (None, None, None, Some(path)),
     };
+    let further = columns_only.as_ref().map_or(&[][..], |(pairs, _)| *pairs);
     let mut first = Some(first);
     let CpInputs {
         basis,
@@ -571,7 +626,7 @@ pub(crate) fn cp_pass(
     let (mut mix, hots) = t.mix.take().map(|spans| spans.carve(scratch)).unzip();
     let passes = match (&mix, averaged) {
         _ if path.is_some() => 1,
-        (None, _) if columns_only => 1,
+        (None, _) if columns_only.is_some() => 1,
         _ if swept => 1 + r,
         _ if cubic.is_some() => 2,
         (Some(_), _) => 1 + r,
@@ -726,7 +781,7 @@ pub(crate) fn cp_pass(
                     let g = z.roots[3];
                     if pass == 0 {
                         // dE_s/dx = E_s^(x) + V_nn^x + g_s·λ^x, and w^x.
-                        mix.fill(held, &lambda, ((&z.z_o, &z.z_c), z.theta))?;
+                        mix.fill(held, &lambda, ((&z.z_o, &z.z_c), z.theta), &[])?;
                         g_lambda(g, l_o, count, g_x);
                         let total: Vec<f64> = (g_x.iter())
                             .zip(stacks.energy_x)
@@ -953,7 +1008,7 @@ pub(crate) fn cp_pass(
                 // Root s's ∇²E_s over Λ and z, weighted into the mix's.
                 if pass == 1 {
                     into.fill(0.0);
-                    mix.fill(held, &columns, ((&z.z_o, &z.z_c), z.theta))?;
+                    mix.fill(held, &columns, ((&z.z_o, &z.z_c), z.theta), further)?;
                 }
                 let (both, product) = mix.split();
                 sa.root_hessian(
@@ -985,9 +1040,21 @@ pub(crate) fn cp_pass(
     if cubic.is_some() || path.is_some() {
         return Ok(());
     }
-    if columns_only {
-        if let Some(mix) = &mix {
-            mix.moved(stacks.z_g_x, out.d_a);
+    if let Some((_, into)) = &mut columns_only {
+        match &mix {
+            Some(mix) => {
+                mix.moved(stacks.z_g_x, out.d_a);
+                if !into.is_empty() {
+                    mix.extra_moved(into)?;
+                }
+            }
+            None if !into.is_empty() => {
+                return Err(Error::config(
+                    "the casscf_hessian_response step: further multipliers' z·H_r·λ^x \
+                     are a dynamic weights' mix's, and the weights are fixed",
+                ));
+            }
+            None => {}
         }
         return Ok(());
     }

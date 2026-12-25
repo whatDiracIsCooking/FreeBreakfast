@@ -26,6 +26,19 @@
 //!   under the NaN fill and none equal to another's; the files written.
 //! - **Without the request**, and at fixed weights under it, no weights
 //!   kept and no file written.
+//!
+//! **`casscf_hessian_response` under `CouplingPairs`**, SC and PC: each
+//! pair's z·H_r·λ^x as a further column of each root's one-hot product,
+//! and the state's own z past them.
+//! - **The state's own**: its z·H_r·λ^x through the further column plus
+//!   `DfHessian<Casscf>`'s z·g_r^(x) against D_x a_r within [`LINEAR`]
+//!   of D_x a_r's largest element: the same products of the same
+//!   columns, one column further on.
+//! - **Each pair's**: every entry finite under the NaN fill, none equal
+//!   to another pair's; the file written.
+//! - **Without the request** (SC): λ^x and D_x a_r within [`SAME`] of
+//!   their largest elements of the request's, the same solve over the
+//!   same columns; no pair row and no file written.
 
 #![allow(
     clippy::disallowed_macros,
@@ -35,13 +48,15 @@
 
 use crate::common;
 
+use std::marker::PhantomData;
 use std::path::Path;
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan};
 use fb_steps::{
-    CasscfStep, Config, CoreHamiltonianStep, EriStep, GuessStep, MainBus, MetricStep,
+    Casscf, CasscfHessianResponseStep, CasscfStep, Config, CoreHamiltonianStep, CouplingPairs,
+    DfHessian, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
     Nevpt2EigenvectorResponseStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep,
     PairRequest, ScfStep,
 };
@@ -62,6 +77,11 @@ const GUARD: f64 = 1e-8;
 const LINEAR: f64 = 1e-10;
 /// |Σ v| of a pair: `hessian_share::mixture`'s tolerance.
 const TRACE: f64 = 1e-12;
+/// λ^x and D_x a_r with the request against without it, of their
+/// largest elements: the same solve in another run, its sums' round-off.
+const SAME: f64 = 1e-10;
+/// `casscf_hessian_response`'s pairs' file.
+const PAIRS_FILE: &str = "casscf_pairs_h_lambda.npy";
 /// The kept weights' files.
 const FILES: [&str; 2] = ["nevpt2_pair_weights.npy", "nevpt2_state_weights.npy"];
 
@@ -329,4 +349,134 @@ fn each_pairs_mix_a_and_p_are_kept_and_the_states_are_nevpt2_responses() {
         &fixed,
         "at fixed weights",
     );
+}
+
+/// The chain to `casscf_hessian_response` of QD state 2 under
+/// `contraction` at dynamic weights, its files written into `output`,
+/// under [`CouplingPairs`] where `asked`.
+// FULL CHAIN: as `to_pairs`'.
+fn to_cp(contraction: &str, output: &Path, asked: bool) -> Plan<MainBus> {
+    let mut config = config(contraction, true, output);
+    config
+        .set_table("casscf_hessian_response", "write = true\n")
+        .unwrap();
+    let executor =
+        Executor::new(config.resources.host_task_threads + config.resources.devices.len());
+    let mut dag = Dag::new();
+    dag.add(OverlapStep)
+        .add(CoreHamiltonianStep)
+        .add(GuessStep)
+        .add(OrthogonalizerStep)
+        .add(MetricStep)
+        .add(EriStep)
+        .add(ScfStep)
+        .add(CasscfStep)
+        .add(Nevpt2ResponseStep)
+        .add(Nevpt2EigenvectorResponseStep)
+        .add(HessianShellStep)
+        .add(DfHessian::<Casscf>(PhantomData))
+        .add(CasscfHessianResponseStep);
+    if asked {
+        dag.request(CasscfHessianResponseStep, CouplingPairs(true));
+    }
+    let bus = MainBus::setup(config, Backing::Real).unwrap();
+    std::fs::create_dir_all(output).unwrap();
+    let plan = dag.build(bus).unwrap();
+    plan.budget(&executor).unwrap();
+    let started = std::time::Instant::now();
+    plan.execute(&executor).unwrap();
+    println!(
+        "{contraction} (request {asked}): ran in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+    plan
+}
+
+/// The module's doc's `casscf_hessian_response` checks under
+/// `contraction`; returns λ^x's three parts and D_x a_r.
+fn check_pairs_h_lambda(contraction: &str) -> [Vec<f64>; 4] {
+    let output = common::fresh_output(&format!("qd_nevpt2_dw_pairs_h_lambda_{contraction}"));
+    let plan = to_cp(contraction, &output, true);
+    let (cp, stacks) = (
+        plan.output(CasscfHessianResponseStep),
+        plan.output(DfHessian::<Casscf>(PhantomData)),
+    );
+    let d_a = cp.d_a();
+    let (pairs, state) = cp
+        .pairs_h_lambda()
+        .expect("the pairs' rows under the request");
+    assert_eq!(state.len(), d_a.len(), "the state's row is D_x a_r's shape");
+    let off = d_a
+        .iter()
+        .zip(stacks.z_g_x())
+        .zip(state)
+        .map(|((d, g), h)| (d - (g + h)).abs())
+        .fold(0.0_f64, f64::max);
+    println!(
+        "{contraction}: the state's z·H_r·λ^x + z·g_r^(x) off D_x a_r {off:.2e} of {:.3e}",
+        max_abs(d_a)
+    );
+    assert!(
+        off <= LINEAR * max_abs(d_a),
+        "{contraction}: the state's further column off D_x a_r by {off:e}"
+    );
+    let rows: Vec<&[f64]> = pairs.chunks(d_a.len()).collect();
+    let r = plan.output(CasscfStep).energies().len();
+    assert_eq!(rows.len(), r * (r - 1) / 2, "a row a pair");
+    for (at, row) in rows.iter().enumerate() {
+        assert!(row.iter().all(|x| x.is_finite()), "pair {at}: finite");
+        println!(
+            "{contraction} pair {at}: max |z·H_r·λ^x| {:.3e}",
+            max_abs(row)
+        );
+        for (other, theirs) in rows.iter().enumerate().skip(at + 1) {
+            assert!(row != theirs, "pair {at}'s row is pair {other}'s");
+        }
+    }
+    assert!(output.join(PAIRS_FILE).is_file(), "{PAIRS_FILE} is written");
+    let (o, c, t) = cp.lambda();
+    [o.to_vec(), c.to_vec(), t.to_vec(), d_a.to_vec()]
+}
+
+/// The module's doc's `casscf_hessian_response` part, SC then PC, then
+/// SC without the request.
+/// Slow: three cc-pVDZ chains at dynamic weights from the SCF to the CP
+/// columns (`docs/testing.md`, "Slow cases").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn each_pairs_z_h_lambda_is_a_further_column_and_the_states_is_d_a() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    let asked = check_pairs_h_lambda("sc");
+    check_pairs_h_lambda("pc");
+    let plain = common::fresh_output("qd_nevpt2_dw_pairs_h_lambda_plain");
+    let plan = to_cp("sc", &plain, false);
+    let cp = plan.output(CasscfHessianResponseStep);
+    assert!(
+        cp.pairs_h_lambda().is_none(),
+        "no pair row without the request"
+    );
+    assert!(
+        !plain.join(PAIRS_FILE).exists(),
+        "{PAIRS_FILE} is not written without the request"
+    );
+    let (o, c, t) = cp.lambda();
+    for ((name, want), got) in
+        ["λ_o", "λ_c", "Θ", "D_x a_r"]
+            .iter()
+            .zip(&asked)
+            .zip([o, c, t, cp.d_a()])
+    {
+        assert_eq!(got.len(), want.len(), "{name}'s length");
+        let off = common::max_abs_difference(got, want);
+        println!(
+            "{name} without the request off {off:.2e} of {:.3e}",
+            max_abs(want)
+        );
+        assert!(
+            off <= SAME * max_abs(want),
+            "{name} off {off:e} without the request"
+        );
+    }
 }

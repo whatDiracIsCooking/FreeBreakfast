@@ -375,6 +375,14 @@ pub(super) fn response_files(
                 false => Vec::from([r, nx]),
             };
             files.push(File::host("casscf_g_lambda.npy", shape, false, g_lambda));
+            // Under CouplingPairs each pair's z·H_r·λ^x, then the state's.
+            let pairs: HostArray<CasscfHessianResponseOutput> =
+                (|o| &o.pairs_h_lambda, |o| &mut o.pairs_h_lambda);
+            let shape = Vec::from([r, nx, r * (r - 1) / 2 + 1]);
+            files.push(
+                File::host("casscf_pairs_h_lambda.npy", shape, false, pairs)
+                    .kept(|o| !o.pairs_h_lambda.is_empty()),
+            );
         }
     }
     files
