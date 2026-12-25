@@ -4,13 +4,15 @@
 //! `nevpt2_gradient/`'s for the `h2co_skew_ccpvdz_sa3` cases, each
 //! `fb-mcscf`'s carried reference of its name, in STO-3G, 6-31G or
 //! cc-pVDZ (each fragment's `[basis]`), every one fitted by cc-pVDZ-JKFIT.
-//! The push gate's four chain cases run the light fixtures of
-//! `tests/data/nevpt2_hessian_light/` (`h4_skew_sto3g`, one root;
-//! `h3p_skew_631g_sa2`, QD), whose references
+//! The light fixtures of `tests/data/nevpt2_hessian_light/`
+//! (`h4_skew_sto3g`, one root; `h3p_skew_631g_sa2`, QD) have references
 //! `tools/emit/light_nevpt2_hessian_reference.py` writes: stencils of this
 //! tree's own analytic gradient, its one-root SC and PC gradients anchored
 //! at R0 to PySCF's and block2's differences; the carried, independent
-//! references are the nightly's.
+//! references are the nightly's. The push gate's four chain cases take
+//! those fixtures over one or two `[hessian] coordinates` rows
+//! (`span`), the product along each row most of a run, and their whole
+//! Cartesian cases are the nightly's.
 //! Each case's doc comment names its fixture, its frame, its contraction
 //! and whether it is the push gate's; each fixture's space is its config
 //! there, and its reference's origin `fb-mcscf`'s `tests/data/README.md`.
@@ -146,6 +148,54 @@ fn in_reference_frame(want: &serde_json::Value, p: &[f64]) -> Vec<f64> {
         .collect()
 }
 
+/// The row-major reference `h` and its bar over the span of fewer rows
+/// `q` than its order, P h P and |P| bar |P| at P = QᵀQ, the matrix a run
+/// in `q` reports (`docs/nevpt2_hessian.md`, "The single-state
+/// assembly"); `h` and `bar` as they stand at a full set of rows. The bar is the triangle
+/// inequality's: with every |H − h|_kl within bar_kl, each
+/// |(P (H − h) P)_ij| is within Σ_kl |P_ik| bar_kl |P_lj|.
+fn over_span(q: Option<&[Vec<f64>]>, h: Vec<f64>, bar: Vec<f64>) -> (Vec<f64>, Vec<f64>) {
+    let n = h.len().isqrt();
+    let Some(q) = q.filter(|q| q.len() < n) else {
+        return (h, bar);
+    };
+    let p: Vec<f64> = (0..n * n)
+        .map(|k| q.iter().map(|row| row[k / n] * row[k % n]).sum())
+        .collect();
+    let sandwich = |m: &[f64], p: &[f64]| -> Vec<f64> {
+        (0..n * n)
+            .map(|k| {
+                (0..n)
+                    .map(|a| {
+                        p[(k / n) * n + a]
+                            * (0..n).map(|b| m[a * n + b] * p[b * n + k % n]).sum::<f64>()
+                    })
+                    .sum()
+            })
+            .collect()
+    };
+    let abs: Vec<f64> = p.iter().map(|v| v.abs()).collect();
+    (sandwich(&h, &p), sandwich(&bar, &abs))
+}
+
+/// The representatives' first `rows` rows over `n_atom` atoms, of two:
+/// differences of two atoms' axes, unit vectors orthogonal to each other
+/// and to the rigid translations. The product, most of a run, costs about
+/// 0.2 s a row on `h4_skew_sto3g` and 0.1 s on `h3p_skew_631g_sa2`
+/// (GH200, the tests' profile), so `h4_skew_sto3g`'s cases take one and
+/// `h3p_skew_631g_sa2`'s two, an off-diagonal element and an asymmetry
+/// among them.
+fn span(n_atom: usize, rows: usize) -> Vec<Vec<f64>> {
+    // Atom a's axis `axis` against atom b's: (a, b, axis).
+    (([(0, 1, 0), (1, 2, 1)].iter()).take(rows))
+        .map(|&(a, b, axis)| {
+            let mut row = vec![0.0; 3 * n_atom];
+            (row[3 * a + axis], row[3 * b + axis]) = (0.5_f64.sqrt(), -(0.5_f64.sqrt()));
+            row
+        })
+        .collect()
+}
+
 /// `coordinates = q` as a TOML line, each double as Rust spells it, which
 /// TOML reads back exactly.
 fn key(q: &[Vec<f64>]) -> String {
@@ -215,6 +265,7 @@ fn the_hessian_within(
     let want_h = &want[contraction];
     let (hessian, bar) = (square(&want_h["hessian"]), square(&want_h["bar"]));
     let largest = bar.iter().fold(0.0_f64, |l, b| l.max(*b));
+    let (hessian, bar) = over_span(q, hessian, bar);
     for (name, part) in out.terms() {
         let top = max_abs(part);
         println!("{name}: max |part| {top:.6e}");
@@ -399,7 +450,7 @@ fn the_sc_hessian_of_skew_formaldehyde_matches_the_reference() {
 /// `h2co_skew_sto3g` in coordinates that turn each atom's x and y a
 /// quarter about z (exact in binary, Q ≠ Qᵀ), reported in Cartesians: the
 /// reference within its bars, so Q and Qᵀ are not swapped anywhere. Slow:
-/// `the_sc_hessian_of_skew_h4_in_turned_coordinates_matches_the_reference`
+/// `the_sc_hessian_of_skew_h4_over_a_turned_span_matches_the_reference`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -417,7 +468,7 @@ fn the_sc_hessian_of_skew_formaldehyde_in_turned_coordinates_matches_the_referen
 
 /// The PC Hessian of `nh3_cs_sto3g` in Cartesians, every block, its
 /// reference's frame its symmetry-adapted coordinates. Slow:
-/// `the_pc_hessian_of_skew_h4_matches_the_reference` is its fast
+/// `the_pc_hessian_of_skew_h4_over_a_span_matches_the_reference` is its fast
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -435,25 +486,70 @@ fn the_pc_hessian_of_cs_ammonia_matches_the_reference() {
 /// `h4_skew_sto3g` in coordinates that turn each atom's x and y a quarter
 /// about z, reported in Cartesians: the light reference, this tree's own
 /// gradient's stencil, within its bars (`docs/nevpt2_hessian.md`, "The
-/// bars"), so Q and Qᵀ are not swapped anywhere. The push gate's SC chain
-/// case.
+/// bars"), so Q and Qᵀ are not swapped anywhere. Slow:
+/// `the_sc_hessian_of_skew_h4_over_a_turned_span_matches_the_reference`
+/// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run,
-// which is one push case's: a run directory's guard costs what it saves.
+// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run:
+// a run directory's guard costs what it saves.
 fn the_sc_hessian_of_skew_h4_in_turned_coordinates_matches_the_reference() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let q = quarter_turn(4);
     let _ = the_hessian_matches("sc", "h4_skew_sto3g", Some(&q), "nevpt2_hessian_light_sc");
 }
 
-/// The PC Hessian of `h4_skew_sto3g` in Cartesians against its light
-/// reference: the push gate's PC chain case.
+/// `h4_skew_sto3g` over [`span`]'s one row turned as [`quarter_turn`]
+/// turns the Cartesians, reported in Cartesians: the light reference
+/// taken over the row's span ([`over_span`]) within its bars, and the
+/// asymmetry and the sum rule under the page's, which the span holds
+/// exactly (the full case and the nightly test them). The push gate's SC
+/// chain case.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run,
-// which is one push case's: a run directory's guard costs what it saves.
+// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run:
+// a run directory's guard costs what it saves.
+fn the_sc_hessian_of_skew_h4_over_a_turned_span_matches_the_reference() {
+    let turn = quarter_turn(4);
+    let q: Vec<Vec<f64>> = (span(4, 1).iter())
+        .map(|row| {
+            (0..row.len())
+                .map(|y| row.iter().zip(&turn).map(|(r, t)| r * t[y]).sum())
+                .collect()
+        })
+        .collect();
+    let _ = the_hessian_matches("sc", "h4_skew_sto3g", Some(&q), "nevpt2_hessian_span_sc");
+}
+
+/// The PC Hessian of `h4_skew_sto3g` in Cartesians against its light
+/// reference. Slow:
+/// `the_pc_hessian_of_skew_h4_over_a_span_matches_the_reference` is its
+/// fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run:
+// a run directory's guard costs what it saves.
 fn the_pc_hessian_of_skew_h4_matches_the_reference() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     let _ = the_hessian_matches("pc", "h4_skew_sto3g", None, "nevpt2_hessian_light_pc");
+}
+
+/// The PC Hessian of `h4_skew_sto3g` over [`span`]'s one row, reported
+/// in Cartesians, against its light reference over the row's span
+/// ([`over_span`]), as the SC case's: the push gate's PC chain case.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run:
+// a run directory's guard costs what it saves.
+fn the_pc_hessian_of_skew_h4_over_a_span_matches_the_reference() {
+    let q = span(4, 1);
+    let _ = the_hessian_matches("pc", "h4_skew_sto3g", Some(&q), "nevpt2_hessian_span_pc");
 }
 
 /// The PC Hessian of `h2co_skew_sto3g` in Cartesians, no pair recorded:
@@ -1279,6 +1375,7 @@ fn the_qd_state_matches(
     }
     let (hessian, bar) = (square(&want["hessian"]), square(&want["bar"]));
     let largest = bar.iter().fold(0.0_f64, |l, b| l.max(*b));
+    let (hessian, bar) = over_span(q, hessian, bar);
     let total = out.total();
     let n = hessian.len().isqrt();
     let (mut worst, mut at) = (0.0_f64, 0);
@@ -1467,7 +1564,7 @@ fn the_third_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
 /// at 0.4/0.2/0.4 the pairs (0, 1) and (1, 2) rotate, their Θ the
 /// CP solve's, and (0, 2) is a ζ pair, its θ Eq. `qd-theta`'s; each
 /// golden's bar 1.2e-7, 1.6e-7 and 2.9e-7 hartree/bohr² at its largest.
-/// Slow: `the_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// Slow: `the_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1491,7 +1588,7 @@ fn every_qd_states_hessian_of_skew_formaldehyde_at_unequal_weights_matches_the_r
 /// the latter's block, the z of atoms 0, 1 and 2, is printed on
 /// its own, its elements among the whole's (`[hessian] coordinates` are
 /// `3 n_atom` square, so a block costs the whole run). Slow:
-/// `the_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero` is
+/// `the_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero` is
 /// its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1514,7 +1611,7 @@ fn the_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
 /// QD state 1 of `h4_631g_sa2` in Cartesians ([`the_qd_state_matches`];
 /// its golden's bar 7.0e-8 hartree/bohr² at its largest), `cpp-final`'s
 /// `MatchesTheH4Fixture` at state 1.
-/// Slow: `the_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// Slow: `the_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1587,7 +1684,7 @@ fn pc_qd_record(record: &serde_json::Value, roots: usize) {
 /// `MatchesTheH4Fixture` at state 0 and `MatchesTheH4FixtureStateZeroOnABlock`:
 /// the block, the z of atoms 0, 1 and 2, printed on its own,
 /// its elements among the whole's. Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1609,31 +1706,74 @@ fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_zero() {
 
 /// QD state 0 of `h3p_skew_631g_sa2` in Cartesians
 /// ([`the_qd_state_matches`]) against its light reference, this tree's own
-/// gradient's stencil: the push gate's QD case.
+/// gradient's stencil. Slow:
+/// `the_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
+/// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run,
-// which is one push case's: a run directory's guard costs what it saves.
+// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run:
+// a run directory's guard costs what it saves.
 fn the_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     the_qd_state_matches((&H3P, "sc"), 0, (None, &[]), "nevpt2_hessian_qd_h3p");
+}
+
+/// QD state 0 of `h3p_skew_631g_sa2` over [`span`]'s two rows, reported
+/// in Cartesians ([`the_qd_state_matches`]), against its light reference
+/// over their span ([`over_span`]), the sum rule exact there (the full
+/// case and the nightly test it): the push gate's QD case.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run:
+// a run directory's guard costs what it saves.
+fn the_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero() {
+    let q = span(3, 2);
+    the_qd_state_matches((&H3P, "sc"), 0, (Some(&q), &[]), "nevpt2_hessian_qd_span");
 }
 
 /// QD state 0 of `h3p_skew_631g_sa2` under PC in Cartesians
 /// ([`the_qd_state_matches`], [`pc_qd_record`]) against its light
-/// reference: the push gate's PC-QD case.
+/// reference. Slow:
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
+/// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run,
-// which is one push case's: a run directory's guard costs what it saves.
+// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run:
+// a run directory's guard costs what it saves.
 fn the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
     the_qd_state_matches((&H3P, "pc"), 0, (None, &[]), "nevpt2_hessian_pc_qd_h3p");
+}
+
+/// QD state 0 of `h3p_skew_631g_sa2` under PC over [`span`]'s two rows
+/// ([`the_qd_state_matches`], [`pc_qd_record`]) against its light
+/// reference over their span ([`over_span`]), as the SC case's: the push
+/// gate's PC-QD case.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the fixture's SCF and CASSCF take a fraction of its run:
+// a run directory's guard costs what it saves.
+fn the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero() {
+    let q = span(3, 2);
+    the_qd_state_matches(
+        (&H3P, "pc"),
+        0,
+        (Some(&q), &[]),
+        "nevpt2_hessian_pc_qd_span",
+    );
 }
 
 /// QD state 1 of `h4_631g_sa2` under PC in Cartesians
 /// ([`the_qd_state_matches`]; its golden's PC bar 4.4e-9 hartree/bohr²
 /// at its largest), `cpp-final`'s `MatchesTheH4Fixture` at state 1.
 /// Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1658,7 +1798,7 @@ fn the_pc_qd_hessian_of_h4_matches_the_reference_at_state_one() {
 /// hartree/bohr² at their largest), `cpp-final`'s
 /// `MatchesTheSkewFixtureStateOne` and `StateTwo`.
 /// Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1678,7 +1818,7 @@ fn the_pc_qd_hessians_of_skew_formaldehyde_match_the_reference() {
 /// hartree/bohr² at its largest), `cpp-final`'s
 /// `MatchesTheUnequalWeightFixture`.
 /// Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -1865,7 +2005,7 @@ const ROUNDING: f64 = 1e-7;
 /// them, within twice its bar, in the golden's frame Q H Qᵀ; ρ_t reported
 /// for root 0 and every root W weighs, each under 1e-7, and written to
 /// `hessian.json` as `rounding`.
-/// Slow: `the_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// Slow: `the_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2065,7 +2205,7 @@ fn sc_qd_refuses_a_degenerate_inactive_pair_naming_it() {
 /// root 1's class Si, its perturber's N and a ρ_t past 1e-7 (`cpp-final`:
 /// N = 2.9e-11, ρ = 3.84e-6), saying to use PC, with ρ_t reported for
 /// each root W weighs, and no pair of coordinates refused.
-/// Slow: `the_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// Slow: `the_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2120,7 +2260,7 @@ fn the_coupled_qd_state_one_of_h2nb_is_refused_on_root_ones_si() {
 /// and along its partner under 1e-3 bohr, and no coordinate-wise branch
 /// switch beside them.
 /// Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2346,7 +2486,7 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
 /// the golden's PC bars 8.9e-9 and 2.6e-8 hartree/bohr²), `cpp-final`'s
 /// `CoupledA1B2MatchesOffTheRefusedCoordinates`.
 /// Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2367,7 +2507,7 @@ fn the_coupled_pc_qd_states_of_h2nb_match_off_the_refused_coordinates() {
 /// ([`the_coupled_pc_qd_states_of_h2nb_match_their_ladder`]),
 /// `cpp-final`'s PC `CoupledA1B2StateZeroMatchesAlongTheA1Vibrations`.
 /// Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2493,7 +2633,7 @@ fn the_pc_qd_degenerate_pairs_match(name: &str, text: &str, pairs: &[[usize; 2]]
 /// product at W ([`the_pc_qd_degenerate_pairs_match`]; the golden's bar
 /// 4.1e-7 hartree/bohr²).
 /// Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2522,7 +2662,7 @@ fn the_pc_qd_hessian_of_c3v_ammonia_takes_its_degenerate_pairs() {
 /// the QD product at W ([`the_pc_qd_degenerate_pairs_match`]; the golden's
 /// bar 4.1e-7 hartree/bohr²).
 /// Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -2557,7 +2697,7 @@ fn the_pc_qd_hessian_of_near_c3v_ammonia_takes_its_near_degenerate_pairs() {
 /// far off that the pairs' part is about 1e-2 of a ladder's bar, and no
 /// ladder settles at their elements.
 /// Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_matches_the_reference_at_state_zero`
+/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
