@@ -3565,6 +3565,8 @@ mod boys_diabats {
 mod three_singlets {
     use std::ffi::CString;
 
+    use fb_aims::basis::Coupling;
+    use fb_aims::run::Prune;
     use pyo3::types::PyModule;
 
     use super::the_aims_binary::{example, examples};
@@ -3642,6 +3644,22 @@ mod three_singlets {
             eprintln!("states {i}, {j}: d·v {analytic:.6e}, error {error:.1e}, bar {bar:.1e}");
             assert!(error <= bar, "states {i}, {j}: {analytic}, {difference}");
         }
+    }
+
+    /// `examples/ethylene_sa3.toml` parses to what the README's section on its
+    /// cost says it is, and starts from the same samples as `ethylene.toml`.
+    #[test]
+    fn the_sa3_example() {
+        let text = std::fs::read_to_string(examples().join("ethylene_sa3.toml")).unwrap();
+        let c = Config::parse(&text, &examples()).unwrap();
+        assert_eq!((c.system.states, c.system.workers), (3, 2));
+        assert_eq!((c.dynamics.dt, c.dynamics.time), (10.0, 2070.0));
+        let s = c.settings();
+        assert_eq!((s.spawning.cap, s.spawning.threshold), (10, 5e-3));
+        assert_eq!((s.mode, s.substeps), (Coupling::Crude, 4));
+        assert_eq!(s.prune, Some(Prune::default()));
+        let sa2 = Config::parse(&example(), &examples()).unwrap();
+        assert_eq!(c.start(9).unwrap().gaussian, sa2.start(9).unwrap().gaussian);
     }
 
     /// A state of another spin is refused by name, whatever let it in.
