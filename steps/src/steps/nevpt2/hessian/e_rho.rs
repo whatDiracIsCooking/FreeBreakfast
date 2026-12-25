@@ -122,7 +122,9 @@ pub(super) struct Reused<'s, 'l> {
 /// (`docs/nevpt2_hessian.md`, "Dynamic weights"); at a coupling's
 /// trace-0 ρ = diag W^PQ through
 /// [`coupling`](fb_mcscf::nevpt2::hessian_share::coupling) over the
-/// one-hot pieces [`ERho::hot`] gave, a root's after another.
+/// one-hot pieces [`ERho::hot`] gave, a root's after another; and at a
+/// state's mix v over those pieces, Σ_s v_s of each, the coupling pairs'
+/// path at (P, P).
 pub(super) enum Rho<'a> {
     /// A mixture's.
     Mixture(&'a [f64]),
@@ -130,6 +132,8 @@ pub(super) enum Rho<'a> {
     Mix(&'a [f64]),
     /// A coupling's, beside the one-hot pieces.
     Coupling(&'a [f64], &'a [Vec<f64>]),
+    /// Dynamic weights' mix, beside the one-hot pieces.
+    Pieces(&'a [f64], &'a [Vec<f64>]),
 }
 
 /// E_ρ's places' tenants carved once ([`ERhoTenants`]), each host end in
@@ -200,14 +204,14 @@ impl<'s, 'l> ERho<'s, 'l> {
         let x = ((x_o, x_c, x_t), (count, rows));
         let [rhs_o, rhs_c, rhs_t] = rhs;
         let at = match rho {
-            Rho::Mixture(rho) | Rho::Mix(rho) | Rho::Coupling(rho, _) => *rho,
+            Rho::Mixture(rho) | Rho::Mix(rho) | Rho::Coupling(rho, _) | Rho::Pieces(rho, _) => *rho,
         };
         let r = at.len();
         let every = r * r.saturating_sub(1) / 2;
         // The right-hand side's Θ every pair's: a mixture's zero where ρ's
         // pair is equal, a coupling's Σ_s ρ_s of the one-hot ones, as kept.
         let rotates: Vec<bool> = match rho {
-            Rho::Coupling(..) => (0..every).map(|_| true).collect(),
+            Rho::Coupling(..) | Rho::Pieces(..) => (0..every).map(|_| true).collect(),
             _ => rotating_pairs(at).collect(),
         };
         let rhs_theta: Vec<f64> = (rhs_t[..k * every].iter().enumerate())
@@ -230,12 +234,9 @@ impl<'s, 'l> ERho<'s, 'l> {
             }
             Rho::Mix(v) => {
                 let hot = self.hot((manager, shared), held, (point, sigma), r, x)?;
-                let mut sum: Vec<f64> = (0..k * k).map(|_| 0.0).collect();
-                for (piece, w) in hot.iter().zip(*v) {
-                    sum.iter_mut().zip(piece).for_each(|(s, p)| *s += w * p);
-                }
-                sum
+                mixed(v, &hot, k)
             }
+            Rho::Pieces(v, hot) => mixed(v, hot, k),
             Rho::Coupling(rho, hot) => coupling(rho, k, |e| {
                 let s = e.iter().position(|&w| w == 1.0).unwrap_or_default();
                 Ok(hot[s].clone())
@@ -256,7 +257,7 @@ impl<'s, 'l> ERho<'s, 'l> {
         // none.
         let root_hessian = match rho {
             Rho::Mixture(_) => both.iter().zip(&cp).map(|(s, p)| s - p).collect(),
-            Rho::Mix(_) | Rho::Coupling(..) => both,
+            Rho::Mix(_) | Rho::Coupling(..) | Rho::Pieces(..) => both,
         };
         Ok((cp, root_hessian))
     }
@@ -281,4 +282,13 @@ impl<'s, 'l> ERho<'s, 'l> {
             })
             .collect()
     }
+}
+
+/// Σ_s v_s `hot[s]`, each `k × k`.
+fn mixed(v: &[f64], hot: &[Vec<f64>], k: usize) -> Vec<f64> {
+    let mut sum: Vec<f64> = (0..k * k).map(|_| 0.0).collect();
+    for (piece, w) in hot.iter().zip(v) {
+        sum.iter_mut().zip(piece).for_each(|(s, p)| *s += w * p);
+    }
+    sum
 }

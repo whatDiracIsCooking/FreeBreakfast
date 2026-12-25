@@ -6,8 +6,13 @@
 //! diag W^P and ζ, and under [`Nevpt2HessianRequest::coupling_pairs`]
 //! each coupling pair's at its trace-0 ρ = diag W^PQ, its kept ζ
 //! (`nevpt2_eigenvector_response`'s [`CouplingPair`]) and the root
-//! right-hand side `DfHessian<Casscf>` keeps for it. ζ's skeleton and
+//! right-hand side `DfHessian<Casscf>` keeps for it, at dynamic weights
+//! at its kept mix v = ρ + q + u (`nevpt2_eigenvector_response`'s
+//! [`PairWeights`]), of trace 0 as ρ is, and the state's own L_Ax and L_xx
+//! through that path beside them. ζ's skeleton and
 //! mixed shares are `DfHessian<Casscf>`'s, the state's or the pair's.
+//!
+//! [`PairWeights`]: super::eigenvector::PairWeights
 //!
 //! [`CouplingPair`]: super::eigenvector::CouplingPair
 
@@ -25,6 +30,7 @@ use fb_mcscf::hessian_response::Columns;
 
 use super::e_rho::{self, ERho, ERhoTenants, Rho, X};
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
+use super::files::Nevpt2HessianResponseOutput;
 use super::qd::{Zeta, ZetaTenants};
 use super::response::Nevpt2HessianResponseStep;
 use crate::bus::MainBus;
@@ -73,10 +79,14 @@ pub(super) type At<'a, 's> = (
 /// under [`Nevpt2HessianRequest::coupling_pairs`] each coupling pair's
 /// into `pairs`, a pair's three after another in row order: E_ρ's L_Ax
 /// and L_xx by [`ERho::places`], the state's at the Lagrangian's mix (at
-/// dynamic weights v, its L_xx one-hot), a pair's at its ρ over the
-/// one-hot pieces; and ζ's three shares, `DfHessian<Casscf>`'s ∂²T/∂R∂R
-/// and ∂²T/∂R∂λ against x in both orders, then the xx share by
-/// [`Zeta::xx`]; each `k × k` row-major at `a k + b`, Cartesian.
+/// dynamic weights v, its L_xx one-hot), a pair's at its ρ (at dynamic
+/// weights its kept v) over the one-hot pieces; and ζ's three shares,
+/// `DfHessian<Casscf>`'s ∂²T/∂R∂R and ∂²T/∂R∂λ against x in both orders,
+/// then the xx share by [`Zeta::xx`]; each `k × k` row-major at `a k +
+/// b`, Cartesian. Under the request at dynamic weights, the state's L_Ax
+/// and L_xx through the pairs' path into `state`: its v over the pairs'
+/// pieces, at `DfHessian<Casscf>`'s right-hand side rebuilt the pairs'
+/// way.
 /// `strings` and `active` are the step's strings, core energy and
 /// active-space integrals at C. Hands back the largest |element| of the
 /// state's ζ's four shares before they are summed, and of the products
@@ -96,7 +106,7 @@ pub(super) fn state_and_pairs(
     ),
     (sigma, ((x_o, x_c, x_t), columns)): At<'_, '_>,
     own: &mut Own<'_, '_>,
-    (parts, pairs): (&mut [f64], Option<&mut [f64]>),
+    (parts, pairs, through): (&mut [f64], Option<&mut [f64]>, Option<&mut [f64]>),
 ) -> Result<f64> {
     let shared = view.shared();
     let (casscf, h) = (view.read(CasscfStep), view.read(CoreHamiltonianStep));
@@ -211,9 +221,15 @@ pub(super) fn state_and_pairs(
         let pair = ev
             .pair(at)
             .ok_or_else(|| missing("nevpt2_eigenvector_response's pairs"))?;
-        let rho: Vec<f64> = (0..r)
-            .map(|s| vectors[s + r * p] * vectors[s + r * q])
-            .collect();
+        // ρ = diag W^PQ, at dynamic weights its kept mix v = ρ + q + u.
+        let rho: Vec<f64> = ev.weights(at).map_or_else(
+            || {
+                (0..r)
+                    .map(|s| vectors[s + r * p] * vectors[s + r * q])
+                    .collect()
+            },
+            |w| w.mix.to_vec(),
+        );
         let rhs = [
             of(kept[5], (at, every)),
             of(kept[6], (at, every)),
@@ -223,5 +239,30 @@ pub(super) fn state_and_pairs(
         let shares = [of(kept[3], (at, every)), of(kept[4], (at, every))];
         parts_at((own, sigma, held), at_pair, shares, into)?;
     }
+    // At dynamic weights the state's L_Ax and L_xx through the pairs'
+    // path: its v over the same pieces, its right-hand side rebuilt.
+    if let (Some(through), Some(rebuilt)) = (through, df.coupling_state()) {
+        let rhs = [rebuilt[3], rebuilt[4], rebuilt[5]];
+        let rho = Rho::Pieces(mix, &hot);
+        let (cp, root_hessian) =
+            (own.e_rho).places((manager, shared), held, (&point, sigma), &rho, x, rhs)?;
+        let (to_cp, to_root) = through.split_at_mut(k * k);
+        to_cp.copy_from_slice(&cp);
+        to_root.copy_from_slice(&root_hessian);
+    }
     Ok(shares)
+}
+
+/// The targets [`state_and_pairs`] writes in `out` over `x` Cartesians:
+/// the state's three parts, under the request each pair's, and at
+/// dynamic weights the state's E_ρ through the pairs' path.
+pub(super) fn targets(
+    out: &mut Nevpt2HessianResponseOutput,
+    x: usize,
+) -> (&mut [f64], Option<&mut [f64]>, Option<&mut [f64]>) {
+    (
+        &mut out.parts[8 * x * x..],
+        out.rho_pairs.as_deref_mut(),
+        super::pairs_dw::e_rho(&mut out.dynamic),
+    )
 }

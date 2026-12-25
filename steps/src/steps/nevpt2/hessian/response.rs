@@ -23,7 +23,7 @@ use super::files::{PARTS, Report};
 pub use super::request::Nevpt2HessianRequest;
 use super::skeleton::Nevpt2HessianSkeletonStep;
 use super::tenants::layout;
-use super::{body, hab, qd_pairs, request, rho_zeta, z_terms};
+use super::{body, hab, pairs_dw, qd_pairs, request, rho_zeta, z_terms};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
@@ -175,7 +175,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// [`Nevpt2HessianRequest::coupling_pairs`] the eigenvector response's
     /// pairs kept.
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
-        request::demands(on);
+        request::demands(shared, on);
         let (Ok((space, _)), Some(aux)) = (space(shared), &shared.aux) else {
             return;
         };
@@ -269,6 +269,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
             rho_pairs: request::pairs(shared, budget, rho_zeta::PARTS),
             product_pairs: request::pairs(shared, budget, qd_pairs::BLOCKS),
             couplings: request::pairs(shared, budget, 1),
+            dynamic: pairs_dw::budget(shared, budget)?,
         })
     }
 
@@ -344,6 +345,7 @@ impl Entry for Nevpt2HessianResponseStep {
         let r = config.options::<CasscfStep>().nroots;
         (response_files(dims).into_iter())
             .chain(request::files(dims, r))
+            .chain(pairs_dw::files(config, dims))
             .collect()
     }
 

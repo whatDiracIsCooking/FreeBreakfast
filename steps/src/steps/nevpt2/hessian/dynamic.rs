@@ -4,7 +4,8 @@
 //! roots' total first derivatives dE_s/dx and the weight slot ẇ^x of each
 //! Cartesian ([`Weights::new`]), the slot taken into the coordinates, and
 //! the two corrections, `dynamic_first` and `dynamic_second`
-//! ([`Weights::corrections`]), in the coordinates as the product is.
+//! ([`Weights::corrections_at`], a state's or a coupling pair's), in the
+//! coordinates as the product is.
 
 use std::marker::PhantomData;
 
@@ -120,24 +121,47 @@ impl Weights {
     }
 
     /// `dynamic_first` and `dynamic_second` into `parts`' first two
-    /// `x × x` blocks, in the coordinates `q` as the product is and back
-    /// in Cartesians ([`to_cartesian`]) where `[hessian] coordinates` gave
-    /// them (`keyed`), each `k × k` row-major at `i k + j` as the product's
-    /// part: H′ from ẇ,
-    /// `casscf_hessian_response`'s D_x a_r and the product's ṗ along t_j
-    /// (`qd`'s, a partnered pair's element (i, j) at its partnered ṗ), and
-    /// H″ at `nevpt2_response`'s b = a + p, `dynamic_first`'s and
-    /// `dynamic_second`'s (`fb_mcscf::nevpt2::hessian`). Both zero in the
-    /// control.
+    /// `x × x` blocks, [`Self::corrections_at`] at `nevpt2_response`'s a
+    /// and p, `casscf_hessian_response`'s D_x a_r and the product `qd`'s
+    /// ṗ.
+    ///
+    /// # Errors
+    /// [`Self::corrections_at`]'s.
+    pub(super) fn corrections(
+        &self,
+        view: &View<'_, MainBus, Nevpt2HessianResponseStep>,
+        q: (&Coordinates, bool),
+        qd: &QdTerms,
+        parts: &mut [f64],
+    ) -> Result<()> {
+        let (cp, lagrangian) = (
+            view.read(CasscfHessianResponseStep),
+            view.read(Nevpt2ResponseStep),
+        );
+        let [p, a, _, _] = lagrangian.weight_terms();
+        let at = (a, p, cp.d_a(), qd);
+        self.corrections_at(q, at, parts)
+    }
+
+    /// `dynamic_first` and `dynamic_second` into `parts`' first two
+    /// `x × x` blocks at `(a, p, d_a, qd)`, a state's or a coupling
+    /// pair's (`docs/nevpt2_hessian.md`, "Dynamic weights"), in the
+    /// coordinates `q` as the product is and back in Cartesians
+    /// ([`to_cartesian`]) where `[hessian] coordinates` gave them
+    /// (`keyed`), each `k × k` row-major at `i k + j` as the product's
+    /// part: H′ from ẇ, D_x a_r (`n × x` at `r + n x`, the field's
+    /// columns past them unread) and the product's ṗ along t_j (`qd`'s,
+    /// a partnered pair's element (i, j) at its partnered ṗ), and H″ at
+    /// b = a + p, `dynamic_first`'s and `dynamic_second`'s
+    /// (`fb_mcscf::nevpt2::hessian`). Both zero in the control.
     ///
     /// # Errors
     /// [`dynamic_second`]'s: `Numerical` for a converged weight under its
     /// floor.
-    pub(super) fn corrections(
+    pub(super) fn corrections_at(
         &self,
-        view: &View<'_, MainBus, Nevpt2HessianResponseStep>,
         (q, keyed): (&Coordinates, bool),
-        qd: &QdTerms,
+        (a, p, d_a, qd): (&[f64], &[f64], &[f64], &QdTerms),
         parts: &mut [f64],
     ) -> Result<()> {
         let rows = q.rows();
@@ -145,12 +169,7 @@ impl Weights {
             self.energies.len(),
             self.total.len() / self.energies.len().max(1),
         );
-        let (cp, lagrangian) = (
-            view.read(CasscfHessianResponseStep),
-            view.read(Nevpt2ResponseStep),
-        );
-        let [p, a, _, _] = lagrangian.weight_terms();
-        let (w_dot, d_a) = (self.w_dot_along(rows), along(rows, &cp.d_a()[..n * x], n));
+        let (w_dot, d_a) = (self.w_dot_along(rows), along(rows, &d_a[..n * x], n));
         let k = w_dot.len() / n.max(1);
         #[allow(
             clippy::disallowed_macros,

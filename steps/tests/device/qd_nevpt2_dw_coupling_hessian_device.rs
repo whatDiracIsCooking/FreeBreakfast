@@ -47,9 +47,35 @@
 //!   columns, one column further on.
 //! - **Each pair's**: every entry finite under the NaN fill, none equal
 //!   to another pair's; the file written.
-//! - **Without the request** (SC): λ^x and D_x a_r within [`SAME`] of
-//!   their largest elements of the request's, the same solve over the
-//!   same columns; no pair row and no file written.
+//! - **Without the request** (SC, at the SC run's CASSCF, the
+//!   `nevpt2_hessian_response` leg's run): λ^x and D_x a_r within
+//!   [`SAME`] of their largest elements of the request's, the same solve
+//!   over the same columns; no pair row and no file written.
+//!
+//! **`nevpt2_hessian_response` under `coupling_pairs`**, SC and PC: each
+//! pair's parts at its kept v, (Z, z, Θ) and a and p, its product with the
+//! state's weight slot, and the state's own through the same path at
+//! (P, P), each against its own pass.
+//! - **E_ρ**: the state's L_Ax and L_xx from the pairs' one-hot pieces at
+//!   its v, Σ_s v_s hot_s, at `df_hessian`'s right-hand side rebuilt the
+//!   pairs' way, against `Rho::Mix`'s, within [`LINEAR`] of their largest
+//!   element: the same pieces summed in another call, at a right-hand
+//!   side that is a sum's round-off from the state's.
+//! - **The product**: the state's five rows and ṗ through the pairs'
+//!   function at W^P and its own z^c and adjoint against its own, within
+//!   [`SAME`]: the same function at the same inputs.
+//! - **The corrections**: D_x a_r rebuilt from `df_hessian`'s and
+//!   `casscf_hessian_response`'s pairs' parts at the state's z against
+//!   `d_a()` within [`LINEAR`] (the `casscf_hessian_response` leg's check, repeated as the input);
+//!   `dynamic_first` and `dynamic_second` at it and the state's a, p and ṗ
+//!   against its own within [`SAME`], D a's round-off under it.
+//! - **Each pair's** Z terms, E_ρ and ζ parts, product rows, corrections
+//!   and ṗ finite under the NaN fill and none equal to another pair's; the
+//!   files written.
+//! - **Without the request** (SC, at the SC run's CASSCF): nothing kept
+//!   and no file written, and every part within [`SAME`] of the
+//!   request's largest element, ζ's of its shares' (`zeta_shares`): zero
+//!   at dynamic weights, the part is their sum's residue.
 
 #![allow(
     clippy::disallowed_macros,
@@ -69,8 +95,9 @@ use fb_core_gpu::flow::{Dag, Executor, Plan};
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfStep, Config, CoreHamiltonianStep, CouplingPairs,
     DfHessian, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
-    Nevpt2EigenvectorResponseStep, Nevpt2HessianSkeletonStep, Nevpt2ResponseStep,
-    OrthogonalizerStep, OverlapStep, PairRequest, ScfStep,
+    Nevpt2EigenvectorResponseStep, Nevpt2HessianRequest, Nevpt2HessianResponseStep,
+    Nevpt2HessianSkeletonStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep, PairRequest,
+    ScfStep,
 };
 
 /// The case, its SCF loaded.
@@ -539,52 +566,10 @@ fn each_pairs_passes_at_dynamic_weights_are_the_states_own_through_the_pairs_pat
     );
 }
 
-/// The chain to `casscf_hessian_response` of QD state 2 under
-/// `contraction` at dynamic weights, its files written into `output`,
-/// under [`CouplingPairs`] where `asked`.
-// FULL CHAIN: as `to_pairs`'.
-fn to_cp(contraction: &str, output: &Path, asked: bool) -> Plan<MainBus> {
-    let mut config = config(contraction, true, output);
-    config
-        .set_table("casscf_hessian_response", "write = true\n")
-        .unwrap();
-    let executor =
-        Executor::new(config.resources.host_task_threads + config.resources.devices.len());
-    let mut dag = Dag::new();
-    dag.add(OverlapStep)
-        .add(CoreHamiltonianStep)
-        .add(GuessStep)
-        .add(OrthogonalizerStep)
-        .add(MetricStep)
-        .add(EriStep)
-        .add(ScfStep)
-        .add(CasscfStep)
-        .add(Nevpt2ResponseStep)
-        .add(Nevpt2EigenvectorResponseStep)
-        .add(HessianShellStep)
-        .add(DfHessian::<Casscf>(PhantomData))
-        .add(CasscfHessianResponseStep);
-    if asked {
-        dag.request(CasscfHessianResponseStep, CouplingPairs(true));
-    }
-    let bus = MainBus::setup(config, Backing::Real).unwrap();
-    std::fs::create_dir_all(output).unwrap();
-    let plan = dag.build(bus).unwrap();
-    plan.budget(&executor).unwrap();
-    let started = std::time::Instant::now();
-    plan.execute(&executor).unwrap();
-    println!(
-        "{contraction} (request {asked}): ran in {:.1} s",
-        started.elapsed().as_secs_f64()
-    );
-    plan
-}
-
-/// The module's doc's `casscf_hessian_response` checks under
-/// `contraction`; returns λ^x's three parts and D_x a_r.
-fn check_pairs_h_lambda(contraction: &str) -> [Vec<f64>; 4] {
-    let output = common::fresh_output(&format!("qd_nevpt2_dw_pairs_h_lambda_{contraction}"));
-    let plan = to_cp(contraction, &output, true);
+/// The module's doc's `casscf_hessian_response` checks of `plan` under
+/// `contraction`, its files in `output`; returns λ^x's three parts and
+/// D_x a_r.
+fn check_pairs_h_lambda(contraction: &str, plan: &Plan<MainBus>, output: &Path) -> [Vec<f64>; 4] {
     let (cp, stacks) = (
         plan.output(CasscfHessianResponseStep),
         plan.output(DfHessian::<Casscf>(PhantomData)),
@@ -626,44 +611,227 @@ fn check_pairs_h_lambda(contraction: &str) -> [Vec<f64>; 4] {
     [o.to_vec(), c.to_vec(), t.to_vec(), d_a.to_vec()]
 }
 
-/// The module's doc's `casscf_hessian_response` part, SC then PC, then
-/// SC without the request.
-/// Slow: three cc-pVDZ chains at dynamic weights from the SCF to the CP
-/// columns (`docs/testing.md`, "Slow cases").
+/// `nevpt2_hessian_response`'s pairs' files at dynamic weights.
+const DYNAMIC_FILES: [&str; 2] = [
+    "nevpt2_hessian_pair_dynamic.npy",
+    "nevpt2_hessian_pair_p_dot.npy",
+];
+
+/// The chain to `nevpt2_hessian_response` of QD state 2 under
+/// `contraction` at dynamic weights, its files written into `output`,
+/// under [`Nevpt2HessianRequest::coupling_pairs`] where `asked`: the SCF
+/// and the CASSCF written there too, or with `from` both loaded from that
+/// run's directory, as `to_df`'s.
+// FULL CHAIN: as `to_df`'s.
+fn to_response(
+    contraction: &str,
+    output: &Path,
+    asked: bool,
+    from: Option<&Path>,
+) -> Plan<MainBus> {
+    let mut config = config(contraction, true, output);
+    if let Some(from) = from {
+        config.input = Some(from.to_path_buf());
+        config.options_mut::<CasscfStep>().load = true;
+    } else {
+        config.options_mut::<ScfStep>().write = Some(true);
+        config.options_mut::<CasscfStep>().write = Some(true);
+    }
+    for table in ["casscf_hessian_response", "nevpt2_hessian_response"] {
+        config.set_table(table, "write = true\n").unwrap();
+    }
+    let executor =
+        Executor::new(config.resources.host_task_threads + config.resources.devices.len());
+    let mut dag = Dag::new();
+    dag.add(OverlapStep)
+        .add(CoreHamiltonianStep)
+        .add(GuessStep)
+        .add(OrthogonalizerStep)
+        .add(MetricStep)
+        .add(EriStep)
+        .add(ScfStep)
+        .add(CasscfStep)
+        .add(Nevpt2ResponseStep)
+        .add(Nevpt2EigenvectorResponseStep)
+        .add(HessianShellStep)
+        .add(DfHessian::<Casscf>(PhantomData))
+        .add(CasscfHessianResponseStep)
+        .add(Nevpt2HessianSkeletonStep)
+        .add(Nevpt2HessianResponseStep);
+    if asked {
+        let pairs = Nevpt2HessianRequest {
+            kept_tangents: false,
+            coupling_pairs: true,
+        };
+        dag.request(Nevpt2HessianResponseStep, pairs);
+    }
+    let bus = MainBus::setup(config, Backing::Real).unwrap();
+    std::fs::create_dir_all(output).unwrap();
+    let plan = dag.build(bus).unwrap();
+    plan.budget(&executor).unwrap();
+    let started = std::time::Instant::now();
+    plan.execute(&executor).unwrap();
+    println!(
+        "{contraction} (request {asked}): ran in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+    plan
+}
+
+/// `got` against `want` within `bar` of `want`'s largest element, named
+/// `name`.
+fn within(name: &str, got: &[f64], want: &[f64], bar: f64) {
+    assert_eq!(got.len(), want.len(), "{name}'s length");
+    let off = common::max_abs_difference(got, want);
+    println!("{name} off {off:.2e} of {:.3e}", max_abs(want));
+    assert!(off <= bar * max_abs(want), "{name} off {off:e}");
+}
+
+/// Each of `blocks`' `len`-long rows finite and none another's, named
+/// `name`.
+fn distinct(name: &str, blocks: &[f64], len: usize) {
+    let rows: Vec<&[f64]> = blocks.chunks(len).collect();
+    for (at, row) in rows.iter().enumerate() {
+        assert!(
+            row.iter().all(|x| x.is_finite()),
+            "{name} pair {at}: finite"
+        );
+        for (other, theirs) in rows.iter().enumerate().skip(at + 1) {
+            assert!(row != theirs, "{name}: pair {at}'s is pair {other}'s");
+        }
+    }
+}
+
+/// The module's doc's `casscf_hessian_response` and
+/// `nevpt2_hessian_response` checks under `contraction`; returns the run,
+/// its output directory, whose SCF and CASSCF a run without the request
+/// loads, and λ^x's three parts and D_x a_r.
+fn check_response(contraction: &str) -> (Plan<MainBus>, std::path::PathBuf, [Vec<f64>; 4]) {
+    let output = common::fresh_output(&format!("qd_nevpt2_dw_pairs_response_{contraction}"));
+    let plan = to_response(contraction, &output, true, None);
+    let lambda = check_pairs_h_lambda(contraction, &plan, &output);
+    let response = plan.output(Nevpt2HessianResponseStep);
+    let cp = plan.output(CasscfHessianResponseStep);
+    let part = |name: &str| {
+        let (_, p) = (response.parts()).find(|(n, _)| *n == name).unwrap();
+        p.to_vec()
+    };
+    let [e_rho, rows, p_dot, corrections, d_a, own_p_dot] = response
+        .dynamic_state()
+        .expect("the state through the pairs' path");
+    let xx = part("hvp").len();
+    let n = plan.output(CasscfStep).energies().len();
+    within(
+        &format!("{contraction}: E_ρ through the pairs' path"),
+        e_rho,
+        &[part("cp"), part("root_hessian")].concat(),
+        LINEAR,
+    );
+    let names = [
+        "hvp",
+        "rotation_tau",
+        "rotation_kappa",
+        "koo_rows",
+        "degenerate",
+    ];
+    for (name, got) in names.iter().zip(rows.chunks(xx)) {
+        let what = format!("{contraction}: {name} through the pairs' function");
+        within(&what, got, &part(name), SAME);
+    }
+    within(&format!("{contraction}: ṗ"), p_dot, own_p_dot, SAME);
+    within(
+        &format!("{contraction}: D_x a_r rebuilt"),
+        d_a,
+        &cp.d_a()[..d_a.len()],
+        LINEAR,
+    );
+    within(
+        &format!("{contraction}: the corrections"),
+        corrections,
+        &[part("dynamic_first"), part("dynamic_second")].concat(),
+        SAME,
+    );
+    let pairs = n * (n - 1) / 2;
+    let [dynamic, p_dots] = response.dynamic_pairs().expect("the pairs' corrections");
+    let z = response.z_pairs().expect("the pairs' Z terms");
+    let rho = response.rho_pairs().expect("the pairs' E_ρ");
+    let product = response.product_pairs().expect("the pairs' rows");
+    for (name, blocks) in [
+        ("Z terms", z),
+        ("E_ρ and ζ", rho),
+        ("product rows", product),
+        ("corrections", dynamic),
+        ("ṗ", p_dots),
+    ] {
+        println!("{contraction} pairs' {name}: max {:.3e}", max_abs(blocks));
+        distinct(
+            &format!("{contraction}: {name}"),
+            blocks,
+            blocks.len() / pairs,
+        );
+    }
+    for file in DYNAMIC_FILES {
+        assert!(output.join(file).is_file(), "{file} is written");
+    }
+    drop((response, cp));
+    (plan, output, lambda)
+}
+
+/// The module's doc's `casscf_hessian_response` and
+/// `nevpt2_hessian_response` parts, SC then PC, then SC without the
+/// request at the SC run's CASSCF.
+/// Slow: three cc-pVDZ chains at dynamic weights from the SCF to the
+/// NEVPT2 Hessian's response (`docs/testing.md`, "Slow cases").
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn each_pairs_z_h_lambda_is_a_further_column_and_the_states_is_d_a() {
+fn each_pairs_d_a_and_corrections_at_dynamic_weights_are_the_states_through_the_pairs_path() {
     if fb_core::testing::fast_tests() {
         return;
     }
-    let asked = check_pairs_h_lambda("sc");
-    check_pairs_h_lambda("pc");
-    let plain = common::fresh_output("qd_nevpt2_dw_pairs_h_lambda_plain");
-    let plan = to_cp("sc", &plain, false);
-    let cp = plan.output(CasscfHessianResponseStep);
+    let (asked, from, lambda) = check_response("sc");
+    check_response("pc");
+    let plain = common::fresh_output("qd_nevpt2_dw_pairs_response_plain");
+    let plan = to_response("sc", &plain, false, Some(&from));
+    let (cp, response) = (
+        plan.output(CasscfHessianResponseStep),
+        plan.output(Nevpt2HessianResponseStep),
+    );
     assert!(
         cp.pairs_h_lambda().is_none(),
         "no pair row without the request"
     );
     assert!(
-        !plain.join(PAIRS_FILE).exists(),
-        "{PAIRS_FILE} is not written without the request"
+        response.dynamic_pairs().is_none() && response.dynamic_state().is_none(),
+        "nothing kept without the request"
     );
+    for file in DYNAMIC_FILES.iter().chain([&PAIRS_FILE]) {
+        assert!(
+            !plain.join(file).exists(),
+            "{file} is not written without the request"
+        );
+    }
     let (o, c, t) = cp.lambda();
     for ((name, want), got) in
-        ["λ_o", "λ_c", "Θ", "D_x a_r"]
-            .iter()
-            .zip(&asked)
+        (["λ_o", "λ_c", "Θ", "D_x a_r"].iter())
+            .zip(&lambda)
             .zip([o, c, t, cp.d_a()])
     {
-        assert_eq!(got.len(), want.len(), "{name}'s length");
+        within(&format!("{name} without the request"), got, want, SAME);
+    }
+    // ζ is zero at dynamic weights, its part the residue of its shares'
+    // sum: its scale is theirs (the report's `zeta_shares`).
+    let want = asked.output(Nevpt2HessianResponseStep);
+    let shares = want.report().zeta_shares.expect("a QD state's ζ shares");
+    for ((name, got), (_, want)) in response.parts().zip(want.parts()) {
         let off = common::max_abs_difference(got, want);
-        println!(
-            "{name} without the request off {off:.2e} of {:.3e}",
+        let scale = if name == "zeta" {
+            shares
+        } else {
             max_abs(want)
-        );
+        };
+        println!("{name} without the request off {off:.2e} of {scale:.3e}");
         assert!(
-            off <= SAME * max_abs(want),
+            off <= SAME * scale,
             "{name} off {off:e} without the request"
         );
     }

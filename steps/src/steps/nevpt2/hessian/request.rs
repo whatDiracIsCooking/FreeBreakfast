@@ -19,6 +19,7 @@ use crate::bus::{Dims, MainBus, Shared};
 use crate::files::{File, HostArray};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::CouplingPairs;
+use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::densities::Casscf;
 use crate::steps::hessian::df::DfHessian;
 
@@ -41,7 +42,9 @@ const PAIRS: [&str; 4] = [
 /// coupling pair's Z terms, E_ρ and ζ parts, and product and rotation
 /// rows ([`Nevpt2HessianResponseOutput::z_pairs`],
 /// [`Nevpt2HessianResponseOutput::rho_pairs`],
-/// [`Nevpt2HessianResponseOutput::product_pairs`]), which term (i) at
+/// [`Nevpt2HessianResponseOutput::product_pairs`]), and at dynamic weights
+/// each pair's two corrections and ṗ, the product taking the state's weight
+/// slot ([`Nevpt2HessianResponseOutput::dynamic_pairs`]), which term (i) at
 /// W^PQ reads. Each folded by union; absent, the step
 /// keeps neither.
 ///
@@ -74,10 +77,14 @@ impl fb_core_gpu::flow::Request for Nevpt2HessianRequest {
 /// Under [`Nevpt2HessianRequest::coupling_pairs`], the pairs kept by
 /// `nevpt2_eigenvector_response`, whose multipliers and ζ each pair
 /// reads, by `DfHessian<Casscf>`, whose ζ shares, root right-hand sides
-/// and passes it reads, and by `nevpt2_hessian_skeleton`, whose skeleton
-/// h^AB_PQ sums.
-pub(super) fn demands(on: &mut Demands<'_, MainBus, Nevpt2HessianResponseStep>) {
+/// and passes it reads, by `nevpt2_hessian_skeleton`, whose skeleton
+/// h^AB_PQ sums, and at dynamic weights by `casscf_hessian_response`,
+/// whose z·H_r·λ^x each pair's D_x a_r takes.
+pub(super) fn demands(shared: &Shared, on: &mut Demands<'_, MainBus, Nevpt2HessianResponseStep>) {
     if on.requested().coupling_pairs {
+        if (shared.options::<CasscfStep>().dynamic_weights_beta).is_some() {
+            on.request(CasscfHessianResponseStep, CouplingPairs(true));
+        }
         let pairs = PairRequest {
             every_pair: false,
             coupling_pairs: true,

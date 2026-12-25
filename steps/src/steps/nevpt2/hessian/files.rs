@@ -138,6 +138,8 @@ pub struct Nevpt2HessianResponseOutput {
     pub(super) product_pairs: Option<HeapBuf<f64>>,
     /// [`Nevpt2HessianResponseOutput::couplings`].
     pub(super) couplings: Option<HeapBuf<f64>>,
+    /// [`Nevpt2HessianResponseOutput::dynamic_pairs`] and its state's.
+    pub(super) dynamic: Option<super::pairs_dw::Dynamic>,
 }
 
 impl Nevpt2HessianResponseOutput {
