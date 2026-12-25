@@ -32,8 +32,8 @@
 
 #include "pipek_mezey/pipek_mezey.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// launched, the status of the launch just enqueued.
+#include "launch.cuh"
 
 // The device-pass gate: #errors outside a CUDA or HIP device compile.
 #include <device_guard.h>
@@ -42,11 +42,12 @@
 
 namespace free_breakfast::localization::device {
 
-// block_reduce is a shared device helper, and it lives in the flat
-// free_breakfast::device (block_reduce.cuh). Inside this namespace a bare
-// `device::` names THIS module's names, not that one, so borrow the name
-// rather than qualifying all seven call sites.
+// block_reduce and launched are shared device helpers, and they live in the
+// flat free_breakfast::device (block_reduce.cuh, launch.cuh). Inside this
+// namespace a bare `device::` names THIS module's names, not that one, so
+// borrow the names rather than qualifying every call site.
 using free_breakfast::device::block_reduce;
+using free_breakfast::device::launched;
 
 namespace {
 
@@ -483,12 +484,6 @@ bool counts_refused(const int32_t n_atoms, const int32_t n_occ) {
 
 bool exponent_refused(const int32_t exponent) {
   return exponent != 2 && exponent != 4;
-}
-
-// The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-// whose wwr_status values are fb_launch_status's positive range.
-fb_launch_status launched() {
-  return static_cast<fb_launch_status>(wwr_get_last_error());
 }
 
 } // namespace

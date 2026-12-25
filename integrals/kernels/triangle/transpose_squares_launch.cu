@@ -19,8 +19,9 @@
 
 #include "triangle/transpose_squares.h"
 
-// wwr_get_last_error(): the launch status, already mapped onto wwr_status.
-#include "runtime_api/wwr_capi_runtime_api.h"
+// strided_blocks, item and launched: one thread per element, kFourWarps to a
+// block, the grid capped at kMaxBlocks and the rest grid-strided.
+#include "launch.cuh"
 
 #include <runtime.h>
 
@@ -33,8 +34,7 @@ __global__ void transpose_squares_kernel(const int64_t n_mat, const int64_t n, c
                                          double *__restrict__ x) {
   const int64_t total = n_mat * n * n * nb;
   const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
-  for (int64_t e = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x; e < total;
-       e += stride) {
+  for (int64_t e = free_breakfast::device::item(); e < total; e += stride) {
     const int64_t block = e / nb;
     const int64_t p = e - (block * nb);
     const int64_t c = block % n;
@@ -48,14 +48,6 @@ __global__ void transpose_squares_kernel(const int64_t n_mat, const int64_t n, c
       x[partner] = here;
     }
   }
-}
-
-// One thread per element, kFourWarps to a block, the grid capped at
-// kMaxBlocks and the rest grid-strided.
-uint32_t blocks_for(const int64_t total) {
-  const int64_t blocks = free_breakfast::math::idivup(total, int64_t{free_breakfast::kFourWarps});
-  return static_cast<uint32_t>(
-      blocks < int64_t{free_breakfast::kMaxBlocks} ? blocks : int64_t{free_breakfast::kMaxBlocks});
 }
 
 } // namespace
@@ -73,9 +65,8 @@ extern "C" fb_launch_status fb_transpose_squares(const wwr_stream stream, const 
   }
   const int64_t total = int64_t{n_mat} * n * n * nb;
   // The C ABI's stream is the runtime's, behind a void *.
-  transpose_squares_kernel<<<blocks_for(total), free_breakfast::kFourWarps, 0,
+  transpose_squares_kernel<<<free_breakfast::device::strided_blocks(total),
+                             free_breakfast::kFourWarps, 0,
                              static_cast<wwr::wwrStream_t>(stream)>>>(n_mat, n, nb, x);
-  // The launch just enqueued, as a status: the C ABI's own wwr_get_last_error(),
-  // whose wwr_status values are fb_launch_status's positive range.
-  return static_cast<fb_launch_status>(wwr_get_last_error());
+  return free_breakfast::device::launched();
 }

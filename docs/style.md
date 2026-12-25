@@ -140,6 +140,11 @@ kernels.
 **Size a launch with `device_headers/`'s names, written as they are.** Before
 writing a small helper or a constant, look there. If a second file needs
 something that is not there, add it there rather than writing a second copy.
+`launch.cuh` has a one-thread-per-item launch's grid (`item_blocks`, and
+`strided_blocks` for one that strides), a thread's `item()` and the status
+of the launch just enqueued (`launched()`); `primitives.h` has the packed
+triangle's two indices, row by row (`math::lower_index`) and column by
+column (`math::lower_column_index`).
 
 - **A one-thread-per-item block is `kFourWarps`**, from
   `device_headers/block_params.h`. Use it directly at the launch and in a
