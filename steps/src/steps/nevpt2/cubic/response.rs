@@ -28,7 +28,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::hessian::sum::Hessian;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
-use crate::steps::nevpt2::hessian::response::{KeptTangents, Nevpt2HessianResponseStep};
+use crate::steps::nevpt2::hessian::response::{Nevpt2HessianRequest, Nevpt2HessianResponseStep};
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::nevpt2::response::tenants::functional;
 use crate::steps::nevpt2::tenants::space;
@@ -48,7 +48,7 @@ const RECORD: &str = "nevpt2_cubic_response.json";
 /// (`docs/nevpt2_cubic.md`, "The 2n+1 form", eqs. bx, zcx and zx): on gpu0
 /// under the manager's lock and every GPU's, at the CASSCF's canonical C
 /// and root, along `nevpt2_hessian_response`'s coordinates and the
-/// tangents it keeps under the step's request ([`KeptTangents`]),
+/// tangents it keeps under the step's request ([`Nevpt2HessianRequest::kept_tangents`]),
 ///
 /// 1. under SC the mixing refusal at the kept κ and κ_nr,
 ///    [`mixing_step`](fb_mcscf::nevpt2::hessian::mixing_step), as the
@@ -114,12 +114,18 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
         Placement::AllGpus
     }
 
-    /// [`KeptTangents`] of `nevpt2_hessian_response`; its calls' least:
+    /// [`Nevpt2HessianRequest::kept_tangents`] of `nevpt2_hessian_response`; its calls' least:
     /// the derivative's walk, the operator's transform, the active-space
     /// integrals, the Fock's pass, B's transform, and the parts' skeleton,
     /// CP response, explicit Hessian and E^xy.
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
-        on.request(Nevpt2HessianResponseStep, KeptTangents(true));
+        on.request(
+            Nevpt2HessianResponseStep,
+            Nevpt2HessianRequest {
+                kept_tangents: true,
+                coupling_pairs: false,
+            },
+        );
         let (Ok((space, _)), Some(aux)) = (space(shared), &shared.aux) else {
             return;
         };

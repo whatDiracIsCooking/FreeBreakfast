@@ -14,7 +14,6 @@ use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::third_derivative::ThirdDerivative;
 
 use super::coordinates::{At, Cartesian, coordinates, stacks, to_cartesian};
 use super::dynamic::Weights;
@@ -28,7 +27,8 @@ use super::qd;
 use super::qd_product::{report, w_of};
 use super::response::Nevpt2HessianResponseStep;
 use super::tenants::{copy_up, down, keep, layout, up};
-use super::terms::{l_ab, mix, pair, rotation, third};
+use super::terms::{l_ab, mix, pair, rotation};
+use super::z_terms::{self, ZTerms};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
@@ -239,7 +239,7 @@ pub(super) fn compute(
     drop(stage);
 
     let stage = scope!(info, "product");
-    let [mut z, mut zc, mut h_bar, mut lambda] = t.multipliers.map(dev);
+    let [z, mut zc, mut h_bar, mut lambda] = t.multipliers.map(dev);
     let home = io.take().expect("the copies' host end is home");
     io = Some(copy_up(held, home, &lagrangian.zc[..], &mut zc)?);
     let stacks = (part(&h_dot, 0, k * m2), part(&b_dot, 0, k * qm2));
@@ -298,48 +298,26 @@ pub(super) fn compute(
     drop(stage);
 
     let _terms = scope!(info, "z terms");
-    qd::multipliers(held, &mut io, &lagrangian, &mut z, (count, rd, theta_len))?;
-    let mut op_tenants = t.op.carve(scratch);
-    let mut op = ThirdDerivative::with_rotations(
-        manager,
-        (&dims.eri, &shared.basis),
-        held,
-        (c, h),
-        strings,
-        (vector, weights),
-        part(&z, 0, size),
-        &mut op_tenants,
-        rotations,
-    )?;
-    let mut terms = t.terms.carve(scratch);
-    let mut h_lxl = scratch.pinned(GPU0, t.h_lxl);
-    terms.lxl(
-        manager,
-        (&dims.eri, bases),
-        held,
-        (&mut walk, &mut op),
-        (&s_x[..], &h_x[..]),
-        m1,
-        c,
-        None,
-        &mut h_lxl[..x * size],
-    )?;
     // x over the Cartesians: λ_o, ξ every root's and, of a QD state, θ
     // every pair's, the CP solve's at an unequal pair and Eq. `qd-theta`'s
     // at an equal one.
     let lambda_columns = Columns::new((cp_o, cp_c, &found.theta), (count, rd), x);
-    let [mut v, mut y] = t.columns.map(dev);
-    let h_y = third(
-        held,
-        &mut op,
-        &lambda_columns,
-        (&mut v, &mut y),
-        io.take().expect("the copies' host end is home"),
-        (x, size),
-    )?;
+    let (op, first) = ((manager, &dims.eri, bases), (&s_x[..], &h_x[..], m1));
+    let point = ((c, h), strings, (vector, weights), rotations);
+    let z_at = z_terms::At {
+        x,
+        op,
+        point,
+        first,
+        columns: &lambda_columns,
+    };
+    let mut zt = ZTerms::carve((t.op, t.terms, t.columns, t.h_lxl), scratch, z);
+    let ev = view.read_optional(Nevpt2EigenvectorResponseStep);
+    let of = (&*lagrangian, ev.as_deref(), (count, rd, theta_len));
+    let z_into = (&mut out.parts[..], out.z_pairs.as_deref_mut());
+    zt.state_and_pairs(held, (&z_at, &mut walk), &mut io, of, z_into)?;
     let z_lxy = pair(
         &mut out.parts,
-        (&lambda_columns, &h_lxl[..x * size], &h_y[..x * size]),
         (
             product.hvp(k),
             [
@@ -360,7 +338,7 @@ pub(super) fn compute(
                 rdms: [&mut gamma, &mut gamma2, &mut rdm_scratch],
                 matrices: [&mut inactive, &mut active, &mut generalized, &mut g_packed],
             };
-            let x_cols = ((cp_o, cp_c, &found.theta[..]), part(&v, 0, x * size));
+            let x_cols = ((cp_o, cp_c, &found.theta[..]), part(&zt.v, 0, x * size));
             let (at, to) = (
                 ((&mut sigma, strings), (e_core, &into), reuse),
                 &mut out.parts[8 * x * x..],
@@ -368,13 +346,18 @@ pub(super) fn compute(
             zeta_shares = Some(qd::own_parts(view, held, at, x_cols, (own, scratch), to)?);
         }
         None => {
-            let h_z = down(held, h_y, &z, size)?;
+            let h_z = down(
+                held,
+                io.take().expect("the copies' host end is home"),
+                &zt.z,
+                size,
+            )?;
             let spans = (t.connection, t.explicit, scratch);
             let point = (c, h, &matrices, rdms, vector);
             let fit = (metric, m1);
             let at = (&s_x[..], &h_x[..], fit, (e_core, &into));
             l_ab(
-                &mut terms,
+                &mut zt.terms,
                 (manager, shared, aux),
                 held,
                 (&mut walk, &mut sigma, strings),

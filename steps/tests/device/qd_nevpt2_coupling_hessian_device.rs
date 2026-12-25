@@ -14,8 +14,9 @@
 //!   R₀'s R: within twice that element's Richardson bar from its three
 //!   rungs (R(h) = (4 D(h) − D(2h)) / 3, `couplings::richardson`'s form,
 //!   at the record's step and rounding) plus [`CHECK_A`].
-//! - **The pairs' passes** at [`CouplingPairs`], `df_hessian`'s and
-//!   `nevpt2_hessian_skeleton`'s under SC: every part finite under the
+//! - **The pairs' passes** at [`CouplingPairs`], `df_hessian`'s,
+//!   `nevpt2_hessian_skeleton`'s and `nevpt2_hessian_response`'s Z terms
+//!   under SC: every part finite under the
 //!   NaN fill and none equal to another pair's but ζ's, zero at every
 //!   pair here (no two weights equal) to within [`SAME`] of the pair's
 //!   largest E_xy piece, a sum's round-off; without the request none
@@ -42,8 +43,9 @@ use std::path::Path;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
-    Casscf, CasscfStep, Config, CoreHamiltonianStep, CouplingPairs, DfHessian, EriStep, GuessStep,
-    Hessian, HessianShellStep, MainBus, MetricStep, Nevpt2EigenvectorResponseStep,
+    Casscf, CasscfHessianResponseStep, CasscfStep, Config, CoreHamiltonianStep, CouplingPairs,
+    DfHessian, EriStep, GuessStep, Hessian, HessianShellStep, MainBus, MetricStep,
+    Nevpt2EigenvectorResponseStep, Nevpt2HessianRequest, Nevpt2HessianResponseStep,
     Nevpt2HessianSkeletonStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep, Run, ScfStep,
     run,
 };
@@ -60,14 +62,16 @@ const PAIRS: [(usize, usize); 3] = [(0, 0), (0, 1), (1, 2)];
 const STATE: usize = 2;
 /// Check (a)'s allowance past twice the Richardson bar, hartree/bohr².
 const CHECK_A: f64 = 1e-7;
-/// The pairs' files: `df_hessian`'s, then `nevpt2_hessian_skeleton`'s.
-const PAIR_FILES: [&str; 6] = [
+/// The pairs' files: `df_hessian`'s, `nevpt2_hessian_skeleton`'s, then
+/// `nevpt2_hessian_response`'s Z terms'.
+const PAIR_FILES: [&str; 7] = [
     "casscf_pair_explicit_hessian.npy",
     "casscf_pair_hessian_metric_weight.npy",
     "casscf_pair_hessian_densities.npy",
     "casscf_pair_zeta_skeleton.npy",
     "casscf_pair_zeta_mixed.npy",
     "nevpt2_hessian_skeleton_pairs.npy",
+    "nevpt2_hessian_pair_z_terms.npy",
 ];
 /// The state's own parts with the request against without it, of their
 /// largest element: the same passes at the same inputs.
@@ -170,13 +174,15 @@ fn term_i_of_qd_state_two_is_the_harness_second_difference_sc_and_pc() {
     check_a("pc");
 }
 
-/// The plan to `df_hessian` and `nevpt2_hessian_skeleton` under SC, at
-/// [`CouplingPairs`] where `asked`, its files written into `output`.
+/// The plan to `df_hessian`, `nevpt2_hessian_skeleton` and
+/// `nevpt2_hessian_response` under SC, at [`CouplingPairs`] where `asked`,
+/// its files written into `output`.
 fn to_pairs(label: &str, output: &Path, asked: bool) -> Plan<MainBus> {
     let config = loaded(
         "sc",
         output,
-        "[df_hessian]\nwrite = true\n[nevpt2_hessian_skeleton]\nwrite = true\n",
+        "[df_hessian]\nwrite = true\n[nevpt2_hessian_skeleton]\nwrite = true\n\
+         [nevpt2_hessian_response]\nwrite = true\n",
     );
     let executor =
         Executor::new(config.resources.host_task_threads + config.resources.devices.len());
@@ -193,10 +199,17 @@ fn to_pairs(label: &str, output: &Path, asked: bool) -> Plan<MainBus> {
         .add(Nevpt2EigenvectorResponseStep)
         .add(HessianShellStep)
         .add(DfHessian::<Casscf>(PhantomData))
-        .add(Nevpt2HessianSkeletonStep);
+        .add(Nevpt2HessianSkeletonStep)
+        .add(CasscfHessianResponseStep)
+        .add(Nevpt2HessianResponseStep);
     if asked {
+        let both = Nevpt2HessianRequest {
+            kept_tangents: false,
+            coupling_pairs: true,
+        };
         dag.request(DfHessian::<Casscf>(PhantomData), CouplingPairs(true))
-            .request(Nevpt2HessianSkeletonStep, CouplingPairs(true));
+            .request(Nevpt2HessianSkeletonStep, CouplingPairs(true))
+            .request(Nevpt2HessianResponseStep, both);
     }
     let bus = MainBus::setup(config, Backing::Real).unwrap();
     std::fs::create_dir_all(output).unwrap();
@@ -209,10 +222,11 @@ fn to_pairs(label: &str, output: &Path, asked: bool) -> Plan<MainBus> {
 }
 
 /// Every pair's parts of `plan`, [`PAIR_FILES`]' order, a pair's each.
-fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 6]>> {
+fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 7]>> {
     let df = plan.output(DfHessian::<Casscf>(PhantomData));
     let skeleton = plan.output(Nevpt2HessianSkeletonStep);
     let (parts, skeletons) = (df.coupling_pairs()?, skeleton.pairs()?);
+    let z_terms = plan.output(Nevpt2HessianResponseStep).z_pairs()?.to_vec();
     let pairs = 3;
     Some(
         (0..pairs)
@@ -228,18 +242,25 @@ fn pair_parts(plan: &Plan<MainBus>) -> Option<Vec<[Vec<f64>; 6]>> {
                     of(parts[3]),
                     of(parts[4]),
                     of(skeletons),
+                    of(&z_terms),
                 ]
             })
             .collect(),
     )
 }
 
-/// The state's own E_xy pieces and skeleton of `plan`.
-fn own(plan: &Plan<MainBus>) -> [Vec<f64>; 2] {
+/// The state's own E_xy pieces, skeleton and Z terms (`z_lx`, `z_third`)
+/// of `plan`.
+fn own(plan: &Plan<MainBus>) -> [Vec<f64>; 3] {
     let df = plan.output(DfHessian::<Casscf>(PhantomData));
     let terms = df.terms().flat_map(|(_, t)| t.iter().copied()).collect();
     let skeleton = plan.output(Nevpt2HessianSkeletonStep).skeleton().to_vec();
-    [terms, skeleton]
+    let response = plan.output(Nevpt2HessianResponseStep);
+    let z_terms = (response.parts())
+        .filter(|(name, _)| ["z_lx", "z_third"].contains(name))
+        .flat_map(|(_, p)| p.iter().copied())
+        .collect();
+    [terms, skeleton, z_terms]
 }
 
 /// The pairs' passes (the module's doc): at the request every pair's
@@ -302,7 +323,7 @@ fn each_pairs_passes_are_finite_and_its_own_and_absent_without_the_request() {
     for name in PAIR_FILES {
         assert!(!plain.join(name).exists(), "{name} is not written");
     }
-    for (what, (a, b)) in ["E_xy's pieces", "the skeleton"]
+    for (what, (a, b)) in ["E_xy's pieces", "the skeleton", "the Z terms"]
         .into_iter()
         .zip(own(&asked).iter().zip(&own(&bare)))
     {

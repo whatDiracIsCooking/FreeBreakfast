@@ -6,7 +6,7 @@
 //! probe after it built by hand (`[cubic]` beside `[nevpt2]` plans nothing
 //! past setup yet). A unit test, since the point's rebuild is the crate's.
 //!
-//! - **The reordering identity**, under [`KeptTangents`]: the probe
+//! - **The reordering identity**, under [`Nevpt2HessianRequest::kept_tangents`]: the probe
 //!   rebuilds the step's point (h and B over every orbital, the root,
 //!   `nevpt2_response`'s z^c) and takes the kept stacks through the
 //!   Hessian's own product, `sc_hessian_product` with no partners or
@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan};
 
-use super::files::KeptTangents;
+use super::request::Nevpt2HessianRequest;
 use super::response::Nevpt2HessianResponseStep;
 use crate::bus::{Config, MainBus};
 use crate::steps::casscf::CasscfStep;
@@ -146,7 +146,13 @@ fn ran(config: Config, kept: bool) -> Plan<MainBus> {
         .add(Nevpt2HessianResponseStep)
         .add(Probe);
     if kept {
-        dag.request(Nevpt2HessianResponseStep, KeptTangents(true));
+        dag.request(
+            Nevpt2HessianResponseStep,
+            Nevpt2HessianRequest {
+                kept_tangents: true,
+                coupling_pairs: false,
+            },
+        );
     }
     let plan = dag
         .build(MainBus::setup(config, Backing::Real).unwrap())

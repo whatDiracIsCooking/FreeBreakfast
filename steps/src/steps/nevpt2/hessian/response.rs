@@ -11,7 +11,6 @@ use fb_mcscf::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mcscf::nevpt2::hessian_product::{
     pc_hessian_product_pool, qd_pc_uniform_hessian_product_pool,
 };
-use fb_mcscf::nevpt2::hessian_tangents::Degenerate;
 use fb_mcscf::nevpt2::intermediates::Lowerings;
 use fb_mcscf::nevpt2::pc_adjoint::HeldPool;
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
@@ -20,9 +19,11 @@ use serde_json::json;
 use super::body;
 use super::coordinates::coordinates;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
-pub use super::files::{KeptTangents, Nevpt2HessianResponseOutput};
+pub use super::files::Nevpt2HessianResponseOutput;
 use super::files::{PARTS, Report};
+pub use super::request::Nevpt2HessianRequest;
 use super::tenants::layout;
+use super::z_terms;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::CasscfStep;
@@ -157,7 +158,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         CasscfHessianResponseStep,
         Option<Nevpt2EigenvectorResponseStep>,
     );
-    type Request = KeptTangents;
+    type Request = Nevpt2HessianRequest;
 
     fn slot(bus: &MainBus) -> &Slot<Nevpt2HessianResponseOutput> {
         &bus.nevpt2_hessian_response
@@ -169,8 +170,11 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
 
     /// Its calls' least: the derivative's walk, `sa_terms`' operator, the
     /// connection's transform, the rotated explicit pass, the active-space
-    /// integrals, the Fock's pass and B's transform.
+    /// integrals, the Fock's pass and B's transform; under
+    /// [`Nevpt2HessianRequest::coupling_pairs`] the eigenvector response's
+    /// pairs kept.
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
+        z_terms::demands(on);
         let (Ok((space, _)), Some(aux)) = (space(shared), &shared.aux) else {
             return;
         };
@@ -201,7 +205,8 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// under the uniform perturber space `qd_pc_uniform_hessian_product_pool`'s);
     /// under SC-QD, the pair walks' rows, a slab each
     /// (`qd_sc_hessian_product_pool`'s at the QD state's roots); under
-    /// [`KeptTangents`] the kept stacks and Q on the heap.
+    /// [`Nevpt2HessianRequest::kept_tangents`] the kept stacks and Q on the
+    /// heap, and under its `coupling_pairs` each pair's Z terms.
     ///
     /// # Errors
     /// `Unsupported` beside `[eri] mode = "conventional"`, past a 32-bit
@@ -209,8 +214,9 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     /// partner) fit
     /// `[eri] mem_per_gpu` (unset, `DEFAULT_MEM_PER_GPU`), and the calls'
     /// `fits` (a basis past the derivative kernels, a set `[eri]
-    /// mem_per_gpu` under a call's least); `InvalidConfig` with no `[eri]`
-    /// and the layout's.
+    /// mem_per_gpu` under a call's least), and under its
+    /// `coupling_pairs` beside no QD `[nevpt2]`; `InvalidConfig` with no `[eri]` and the
+    /// layout's.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Nevpt2HessianResponseOutput> {
         let _lowerings = Lowerings::scope();
         shared.config.refuse_conventional(Self::NAME)?;
@@ -234,19 +240,16 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
         lock_eri_and_every_gpu(budget);
         let x = 3 * shared.dims.n_atom;
         let roots = t.qd.as_ref().map_or(1, |q| q.weights.len());
-        let slabs = match (&t.pc, &t.qd) {
-            (Some(pc), _) if pc.uniform => qd_pc_uniform_hessian_product_pool(&f.counts, roots)
-                .map(|len| budget.heap(len))
-                .collect(),
-            (Some(_), _) => pc_hessian_product_pool(&f.counts, roots)
-                .map(|len| budget.heap(len))
-                .collect(),
-            (None, Some(_)) => qd_sc_hessian_product_pool(&f.counts, roots)
-                .map(|len| budget.heap(len))
-                .collect(),
+        let lens: Vec<usize> = match (&t.pc, &t.qd) {
+            (Some(pc), _) if pc.uniform => {
+                qd_pc_uniform_hessian_product_pool(&f.counts, roots).collect()
+            }
+            (Some(_), _) => pc_hessian_product_pool(&f.counts, roots).collect(),
+            (None, Some(_)) => qd_sc_hessian_product_pool(&f.counts, roots).collect(),
             (None, None) => Vec::new(),
         };
-        let kept = budget.request::<KeptTangents>().0.then(|| {
+        let slabs = lens.into_iter().map(|len| budget.heap(len)).collect();
+        let kept = budget.request::<Self::Request>().kept_tangents.then(|| {
             let (k, rd) = (
                 coordinates(shared)?.0.k(),
                 roots * sets.0.count() * sets.1.count(),
@@ -261,6 +264,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
             pool: HeldPool::new(slabs),
             kept: kept.transpose()?,
             degenerate: Vec::new(),
+            z_pairs: z_terms::pairs(shared, budget)?,
         })
     }
 
@@ -289,7 +293,8 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
     }
 
     /// # Errors
-    /// `Unsupported` under [`KeptTangents`], whose stacks are in no file;
+    /// `Unsupported` under [`Nevpt2HessianRequest::kept_tangents`], whose
+    /// stacks are in no file;
     /// a file's.
     fn load(
         out: &mut Nevpt2HessianResponseOutput,
@@ -330,8 +335,11 @@ impl Entry for Nevpt2HessianResponseStep {
         Vec::from_iter(qd.then_some(Nevpt2EigenvectorResponseStep::NAME))
     }
 
-    fn files(_: &Config, dims: &Dims) -> Vec<File<Nevpt2HessianResponseOutput>> {
-        response_files(dims)
+    fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2HessianResponseOutput>> {
+        let r = config.options::<CasscfStep>().nroots;
+        (response_files(dims).into_iter())
+            .chain([z_terms::files(dims, r)])
+            .collect()
     }
 
     fn lines(out: &Nevpt2HessianResponseOutput, _: &Shared) -> Vec<String> {
@@ -382,18 +390,4 @@ pub(super) fn response_files(dims: &Dims) -> Vec<File<Nevpt2HessianResponseOutpu
             parts,
         ),
     ])
-}
-
-impl Nevpt2HessianResponseOutput {
-    /// Under [`KeptTangents`] and PC, the inactive pairs the tangents left
-    /// unrotated, each along its Cartesian `3 A + k`; empty otherwise.
-    #[must_use]
-    pub fn degenerate(&self) -> &[Degenerate] {
-        &self.degenerate
-    }
-
-    /// `records` kept under [`KeptTangents`], dropped otherwise.
-    pub(super) fn keep_records(&mut self, records: Vec<Degenerate>) {
-        self.degenerate = self.kept.as_ref().map_or_else(Vec::new, |_| records);
-    }
 }
