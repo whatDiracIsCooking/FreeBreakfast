@@ -80,7 +80,7 @@ pub use raw::live::live_bytes;
 pub use record::{AllocationRecord, RECORD_THRESHOLD};
 pub(crate) use record::{fold, watched};
 pub use tenant::{DeviceTenant, PinnedTenant};
-pub use width::widest;
+pub use width::{rows_under, widest, widest_in};
 
 use contracts::debug_requires;
 use fb_core::eq;
