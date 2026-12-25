@@ -43,7 +43,8 @@
 //! `rotation_shift`, and of a QD state `max_theta` and `zeta_shares`), and `nevpt2_hessian_parts.npy`, the parts in
 //! [`files::PARTS`]' order, `13 × 3 n_atom × 3 n_atom` in C order, and
 //! under [`Nevpt2HessianRequest::coupling_pairs`](crate::Nevpt2HessianRequest::coupling_pairs) each pair's Z terms,
-//! `nevpt2_hessian_pair_z_terms.npy`; `nevpt2_hessian_skeleton.npy`,
+//! `nevpt2_hessian_pair_z_terms.npy` and the rest of
+//! `request`'s and, at dynamic weights, `pairs_dw`'s; `nevpt2_hessian_skeleton.npy`,
 //! `3 n_atom × 3 n_atom` in C order; and the sum's `hessian.json` and
 //! `hessian.npy`, on by default, as the CASSCF Hessian's, `hessian.json`
 //! with `contraction`, `e_casscf`, `e_corr`, `max_zc`, `max_lambda`,
@@ -72,6 +73,7 @@ mod degenerate;
 mod dynamic;
 mod e_rho;
 mod hab;
+mod pairs_dw;
 mod pc_qd;
 mod pc_uniform;
 mod product;

@@ -21,6 +21,7 @@ use super::e_rho;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 use super::files::Nevpt2HessianResponseOutput;
 use super::first_derivatives;
+use super::pairs_dw::Keep;
 use super::product::{Product, product};
 use super::qd;
 use super::qd_pairs::{self, QdCarve};
@@ -147,8 +148,7 @@ pub(super) fn compute(
         (&mut dev(t.fock), scratch.pinned(GPU0, t.h_energy)),
         &mut matrices,
     )?;
-    let [h_m1, mut s_x, mut h_x, mut v_x] = t.h_first.map(|s| scratch.pinned(GPU0, s));
-    let mut h_m1 = h_m1;
+    let [mut h_m1, mut s_x, mut h_x, mut v_x] = t.h_first.map(|s| scratch.pinned(GPU0, s));
     first_derivatives(
         shared,
         aux,
@@ -309,7 +309,8 @@ pub(super) fn compute(
             (&mut end, &mut h_work[..], &mut work),
             (&mut io, &mut b_end),
         );
-        let into = (ev, (into, x));
+        let dw = Keep::of(view, (dynamic.as_ref(), &product), ev, out.dynamic.as_mut())?;
+        let into = (ev, (into, x), dw);
         qd_pairs::each_pair(held, &at, &mut sigma, bufs, tenants, ios, ends, into)?;
     }
     out.keep_records(records);
@@ -357,7 +358,7 @@ pub(super) fn compute(
             };
             let mut own = rho_zeta::Own::carve(own, scratch, reuse);
             let x_cols = ((cp_o, cp_c, &found.theta[..]), part(&zt.v, 0, x * size));
-            let to = (&mut out.parts[8 * x * x..], out.rho_pairs.as_deref_mut());
+            let to = rho_zeta::targets(out, x);
             let at = ((strings, (e_core, &into)), (&mut sigma, x_cols));
             let shares = rho_zeta::state_and_pairs(view, held, at.0, at.1, &mut own, to)?;
             zeta_shares = Some(shares);
