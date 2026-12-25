@@ -23,6 +23,7 @@ use super::response::Nevpt2CubicResponseStep;
 use super::skeleton::Nevpt2CubicSkeletonStep;
 use crate::bus::{MainBus, Shared};
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::cubic::roots::CasscfCubicRootsStep;
 use crate::steps::casscf::cubic::sum::A_INVERSE_NORM;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::cubic::{Cubic, CubicOutput, budgeted, modes};
@@ -207,11 +208,16 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
     Ok(())
 }
 
-/// The NEVPT2 cubic's steps `Cubic<Casscf>` requests beside `[nevpt2]`;
-/// none beside `[casscf]` alone.
+/// The NEVPT2 cubic's steps `Cubic<Casscf>` requests beside `[nevpt2]`,
+/// at dynamic weights `casscf_cubic_roots` among them, each root's scalars
+/// at the Lagrangian's z; none beside `[casscf]` alone.
 pub(crate) fn cubic_steps(shared: &Shared) -> Vec<&'static str> {
-    match shared.config.written::<Nevpt2Step>() {
-        true => Vec::from([Nevpt2CubicSkeletonStep::NAME, Nevpt2CubicResponseStep::NAME]),
-        false => Vec::new(),
+    if !shared.config.written::<Nevpt2Step>() {
+        return Vec::new();
     }
+    let casscf = shared.options::<CasscfStep>();
+    let dynamic = casscf.nroots > 1 && casscf.dynamic_weights_beta.is_some();
+    let mut steps = Vec::from([Nevpt2CubicSkeletonStep::NAME, Nevpt2CubicResponseStep::NAME]);
+    steps.extend(dynamic.then_some(<CasscfCubicRootsStep as Step<MainBus>>::NAME));
+    steps
 }

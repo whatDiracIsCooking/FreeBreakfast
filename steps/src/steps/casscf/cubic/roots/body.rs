@@ -3,10 +3,10 @@
 
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::part;
-use fb_core_gpu::flow::{Held, View};
+use fb_core_gpu::flow::{Held, Step, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::df_cubic::{K3Inputs, k3};
@@ -34,6 +34,7 @@ use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian::df::DfHessian;
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
 use crate::steps::metric::MetricStep;
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{GPU0, aux_basis};
 
 /// The step's `compute`, which its doc on the `Step` impl specifies.
@@ -82,11 +83,29 @@ pub(super) fn compute(
     let metric_0 = part(&metric.gpus()[GPU0], 0, q * q);
     let pool = shared.host_pool();
     let (l_o, l_c, l_t) = response.lambda();
+    // Beside a QD [nevpt2] its Lagrangian's z, as for the Hessian's CP
+    // columns; else the CASSCF's z and z^x.
+    let (qd, z, cubic) = (
+        view.read_optional(Nevpt2ResponseStep)
+            .filter(|l| !l.roots()[0].is_empty()),
+        view.read_optional(CasscfResponseStep),
+        view.read_optional(CasscfCubicResponseStep),
+    );
+    let multipliers = match (&qd, &z, &cubic) {
+        (Some(l), _, _) => path::Multipliers::nevpt2(l, &response),
+        (None, Some(z), Some(cubic)) => path::Multipliers::casscf(z, cubic),
+        _ => {
+            return Err(Error::config(format!(
+                "the {} step reads casscf_response's z and casscf_cubic_response's z^x, or \
+                 beside a QD [nevpt2] nevpt2_response's, which the plan does not hold",
+                <CasscfCubicRootsStep as Step<MainBus>>::NAME
+            )));
+        }
+    };
     let reads = path::Reads {
         casscf: &casscf,
-        z: &view.read(CasscfResponseStep),
+        z: multipliers,
         cp: &response,
-        cubic: &view.read(CasscfCubicResponseStep),
         store: &store,
     };
     let common = path::Common {
@@ -255,16 +274,12 @@ pub(super) fn compute(
             (&mut densities, &mut w_pq, &mut pieces),
             &reads,
             &common,
-            (&average, &space, &sets, s, atoms.0),
+            (&average, &space, &sets, (s, &one_hot), atoms.0),
             [&mut out.de_xy, &mut out.a_xy, &mut out.a_x],
         )?;
     }
     let df = view.read(DfHessian::<Casscf>(PhantomData));
     let energy_x = df.energy_x();
-    path::first_order(
-        &reads,
-        (&energy_x[..r * n3], reads.cubic.g_lambda()),
-        (&mut out.de_x, &mut out.a),
-    );
+    path::first_order(&reads, &energy_x[..r * n3], (&mut out.de_x, &mut out.a));
     Ok(())
 }

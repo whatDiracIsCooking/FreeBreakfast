@@ -1848,6 +1848,7 @@ doc comment's:
 - `steps/tests/device/caspt2_ras_xms_device.rs`: `the_xms_raspt2_example_is_the_goldens`; representatives `the_xms_raspt2_example_from_the_references_minimum_is_the_goldens`.
 - `steps/tests/device/casscf_cubic_directional_device.rs`: `the_skew_formaldehydes_cubic_is_the_directional_difference`; representatives `the_planned_cubic_is_the_harnesss_and_round_trips`.
 - `steps/tests/device/casscf_cubic_response_device.rs`: `the_groups_match_the_harness_and_round_trip`; representatives `the_planned_cubic_is_the_harnesss_and_round_trips`.
+- `steps/tests/device/casscf_cubic_roots_qd_dynamic_device.rs`: `each_roots_scalars_at_the_lagrangians_z_are_the_harnesss`; representatives `at_dynamic_weights_alone_cubic_reads_each_roots_third`.
 - `steps/tests/device/casscf_df_cubic_device.rs`: `the_k3_group_round_trips_through_its_file`; representatives `the_stretched_waters_k3_matches_the_harness`.
 - `steps/tests/device/casscf_dw_cubic_directional_device.rs`: `the_skew_formaldehydes_dynamically_weighted_cubic_is_the_directional_difference`; representatives `at_dynamic_weights_alone_cubic_reads_each_roots_third`.
 - `steps/tests/device/casscf_dw_cubic_term_device.rs`: `root_is_term_through_the_chain_matches_the_harness_at_beta_10`; representatives `at_dynamic_weights_the_two_part_steps_budget_root_is_term`, `at_dynamic_weights_alone_cubic_reads_each_roots_third`.

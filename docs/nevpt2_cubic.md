@@ -442,6 +442,14 @@ D_A E_s, D_AB E_s, a_r's first and second path derivatives, ẇ and μ^A.
 With W′ = W″ = W‴ = 0 it is the fixed-weight cubic at the converged
 weights.
 
+Beside a QD `[nevpt2]` `casscf_cubic_roots` gives the CASSCF's scalars
+at the Lagrangian's z, z^C = 0, along κ_nr in the global frame: D_A E_s,
+D_AB E_s, a_r, z·D_A g_r and D_AB a_r over Y = [Λ, 0]. Their conversion
+to the one parametrization's C e^{κ_nr + κ_oo} (in D_AB E_s eq. bch's
+−½ g_s·([κ_nr^A, κ_oo^B] + [κ_nr^B, κ_oo^A]), in a_r's the turned
+multipliers and the frame) is `nevpt2_cubic_response`'s, beside eq.
+koo3's rows.
+
 ### The divisions
 
 Each small quantity of the Hessian's table

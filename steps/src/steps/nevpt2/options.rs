@@ -268,7 +268,8 @@ impl Nevpt2Table {
     /// without `quasi_degenerate`; a `root` other than 0 without it; the
     /// uniform perturbers; then the CASSCF cubic's refusals of `root`
     /// (`casscf::cubic::sum`'s `refused`). Past them a QD state's cubic
-    /// `Unsupported` at `[cubic]`'s line, not built; one root's SC or PC
+    /// `Unsupported` at `[cubic]`'s line, not built, at dynamic weights
+    /// naming eq. dw3's products; one root's SC or PC
     /// cubic passes, an open shell's too (`docs/casscf_cubic.md`, "Closed
     /// and open shells").
     /// Without `[cubic]`, nothing.
@@ -317,9 +318,16 @@ impl Nevpt2Table {
             );
         }
         refused(table, config, at)?;
-        match self.quasi_degenerate {
-            false => Ok(()),
-            true => Err(Error::unsupported(format!(
+        let casscf = config.options::<CasscfStep>();
+        match (self.quasi_degenerate, casscf.dynamic_weights_beta) {
+            (false, _) => Ok(()),
+            (true, Some(beta)) => Err(Error::unsupported(format!(
+                "{at}: [cubic] beside [nevpt2] quasi_degenerate = true at [casscf] \
+                 dynamic_weights_beta = {beta}: a dynamically weighted QD state's cubic, \
+                 eq. dw3's per-root products (implemented by: one root, quasi_degenerate = \
+                 false)"
+            ))),
+            (true, None) => Err(Error::unsupported(format!(
                 "{at}: [cubic] beside [nevpt2] quasi_degenerate = true: a QD state's cubic \
                  (implemented by: one root, quasi_degenerate = false)"
             ))),

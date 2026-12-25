@@ -19,6 +19,7 @@ mod casscf_coupled_device;
 mod casscf_cubic_device;
 mod casscf_cubic_directional_device;
 mod casscf_cubic_response_device;
+mod casscf_cubic_roots_qd_dynamic_device;
 mod casscf_device;
 mod casscf_df_cubic_device;
 mod casscf_dw_cubic_directional_device;
