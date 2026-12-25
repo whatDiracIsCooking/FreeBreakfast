@@ -699,6 +699,24 @@ fn pick_across(axis: [f64; 3]) -> [f64; 3] {
     e
 }
 
+/// Columns `p < q` of the row-major n × n `a`, then its rows, turned by the
+/// cosine `c` and the sine `s`.
+pub(crate) fn rotate(a: &mut [f64], n: usize, (p, q): (usize, usize), (c, s): (f64, f64)) {
+    for row in a.chunks_exact_mut(n) {
+        let (x, y) = (row[p], row[q]);
+        row[p] = c * x - s * y;
+        row[q] = s * x + c * y;
+    }
+    rotate_rows(a, n, (p, q), (c, s));
+}
+
+fn rotate_rows(a: &mut [f64], n: usize, (p, q): (usize, usize), (c, s): (f64, f64)) {
+    let (above, below) = a.split_at_mut(q * n);
+    for (x, y) in above[p * n..(p + 1) * n].iter_mut().zip(&mut below[..n]) {
+        (*x, *y) = (c * *x - s * *y, s * *x + c * *y);
+    }
+}
+
 /// The eigenvalues, ascending, and unit eigenvectors (column `k` of the
 /// row-major n × n result, its largest component positive) of the
 /// symmetric matrix `a`, by cyclic Jacobi rotations.
@@ -706,12 +724,6 @@ pub(crate) fn jacobi(mut a: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
     // Row `k` is eigenvector `k` until the end: a rotation of two rows is made on
     // contiguous numbers.
     let mut v = vec![0.0; n * n];
-    let rows = |m: &mut [f64], (p, q): (usize, usize), (c, s): (f64, f64)| {
-        let (above, below) = m.split_at_mut(q * n);
-        for (x, y) in above[p * n..(p + 1) * n].iter_mut().zip(&mut below[..n]) {
-            (*x, *y) = (c * *x - s * *y, s * *x + c * *y);
-        }
-    };
     for i in 0..n {
         v[i * n + i] = 1.0;
     }
@@ -738,13 +750,8 @@ pub(crate) fn jacobi(mut a: Vec<f64>, n: usize) -> (Vec<f64>, Vec<f64>) {
                 };
                 let c = 1.0 / (t * t + 1.0).sqrt();
                 let s = t * c;
-                for row in a.chunks_exact_mut(n) {
-                    let (akp, akq) = (row[p], row[q]);
-                    row[p] = c * akp - s * akq;
-                    row[q] = s * akp + c * akq;
-                }
-                rows(&mut a, (p, q), (c, s));
-                rows(&mut v, (p, q), (c, s));
+                rotate(&mut a, n, (p, q), (c, s));
+                rotate_rows(&mut v, n, (p, q), (c, s));
             }
         }
     }

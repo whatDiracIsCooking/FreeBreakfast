@@ -17,6 +17,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::ops::{Index, IndexMut};
+use std::sync::Arc;
 
 use num_complex::Complex64;
 
@@ -24,7 +25,7 @@ use crate::crude::{self, Expansion};
 use crate::electronic::{self, Electronic, Overlaps, Point, Request, Want};
 use crate::field::{Light, Pulse};
 use crate::gaussian::Pair;
-use crate::initial::jacobi;
+use crate::initial::{jacobi, rotate};
 use crate::quadrature::{self, Nodes};
 use crate::trajectory::{self, Drift, Flip, ROOT_FLIP, Tbf, exchanged, relabel};
 
@@ -606,6 +607,8 @@ pub struct Basis<C> {
     pub(crate) curvature: Option<Vec<f64>>,
     pub(crate) flip: Flip,
     pub(crate) light: Option<Light>,
+    /// Under [`Propagator::Orthonormal`], the last step's end's.
+    pub(crate) spectrum: Option<Arc<Known>>,
 }
 
 impl<C: Clone> Basis<C> {
@@ -642,6 +645,7 @@ impl<C: Clone> Basis<C> {
             curvature: None,
             flip: Flip::Refuse,
             light: None,
+            spectrum: None,
         }
     }
 
@@ -907,8 +911,8 @@ impl<C: Clone> Basis<C> {
         };
         let overlap = self.overlap();
         if held.as_ref().is_none_or(|(of, _)| *of != *overlap) {
-            let spectrum = Spectrum::new(&overlap);
-            let inverse = spectrum.function(|x| if x > cut { 1.0 / x } else { 0.0 });
+            let known = Known::of(self.spectrum.clone(), &overlap);
+            let inverse = (known.spectrum).function(|x| if x > cut { 1.0 / x } else { 0.0 });
             *held = Some((overlap.into_owned(), inverse));
         }
         let inverse = &held.as_ref().expect("made above").1;
@@ -1147,7 +1151,8 @@ impl<C: Clone> Basis<C> {
                 (c, Projection::default())
             }
             Propagator::Orthonormal { cut } => {
-                orthonormal(&start_m, &end_m, cut, dt, self.substeps, c, drive)
+                let ends = (&start_m, &end_m, &mut self.spectrum);
+                orthonormal(ends, cut, dt, self.substeps, c, drive)
             }
         };
         self.amplitudes = c;
@@ -1488,9 +1493,11 @@ const CARRIED: f64 = 0.5;
 /// generator brought back by `T` is what is interpolated with the start's.
 /// Where the cut drops directions `T` is a partial isometry, and the part of
 /// `b` it does not carry is lost.
+///
+/// The third of `ends` is the last step's end where that is this one's start,
+/// and becomes this one's.
 fn orthonormal(
-    start: &Matrices,
-    end: &Matrices,
+    (start, end, known): (&Matrices, &Matrices, &mut Option<Arc<Known>>),
     cut: f64,
     dt: f64,
     substeps: usize,
@@ -1499,9 +1506,10 @@ fn orthonormal(
 ) -> (Vec<Complex64>, Projection) {
     let norm = |v: &[Complex64]| v.iter().map(|x| x.norm_sqr()).sum::<f64>();
     let half = Complex64::new(0.5, 0.0);
-    let at_start = Spectrum::new(&start.s);
-    let f0 = Frame::new(&at_start, cut);
-    let f1 = Frame::new(&Spectrum::new(&end.s), cut);
+    let begun = Known::of(known.take(), &start.s);
+    let at_start = &begun.spectrum;
+    let f0 = Frame::new(at_start, cut);
+    let f1 = Frame::new(&known.insert(Known::of(None, &end.s)).spectrum, cut);
     let mut b = f0.root.apply(c);
     // What a TBF added since the last step, or the first basis, puts under the cut.
     let mut lost = if f0.rank < c.len() {
@@ -2573,6 +2581,7 @@ fn embedding(s: &Matrix) -> Vec<f64> {
 
 /// A Hermitian matrix's eigenvalues and eigenvectors, held as its
 /// [`embedding`]'s, for functions of it.
+#[derive(Debug)]
 pub(crate) struct Spectrum {
     n: usize,
     /// The eigenvalues, ascending.
@@ -2624,6 +2633,25 @@ impl Spectrum {
     }
 }
 
+/// An `S` with its spectrum.
+#[derive(Debug)]
+pub(crate) struct Known {
+    s: Matrix,
+    spectrum: Spectrum,
+}
+
+impl Known {
+    /// `s`'s: `held` if that is of the same numbers.
+    fn of(held: Option<Arc<Known>>, s: &Matrix) -> Arc<Known> {
+        held.filter(|k| k.s == *s).unwrap_or_else(|| {
+            Arc::new(Known {
+                s: s.clone(),
+                spectrum: Spectrum::new(s),
+            })
+        })
+    }
+}
+
 /// The smallest eigenvalue of a Hermitian matrix: cyclic Jacobi on its
 /// [`embedding`].
 fn smallest_eigenvalue(s: &Matrix) -> f64 {
@@ -2650,16 +2678,7 @@ fn smallest_eigenvalue(s: &Matrix) -> f64 {
                 let t = if theta == 0.0 { 1.0 } else { t };
                 let c = 1.0 / (t * t + 1.0).sqrt();
                 let sn = t * c;
-                for k in 0..m {
-                    let (akp, akq) = (a[k * m + p], a[k * m + q]);
-                    a[k * m + p] = c * akp - sn * akq;
-                    a[k * m + q] = sn * akp + c * akq;
-                }
-                for k in 0..m {
-                    let (apk, aqk) = (a[p * m + k], a[q * m + k]);
-                    a[p * m + k] = c * apk - sn * aqk;
-                    a[q * m + k] = sn * apk + c * aqk;
-                }
+                rotate(&mut a, m, (p, q), (c, sn));
             }
         }
     }
@@ -3478,7 +3497,8 @@ pub(crate) mod tests {
             let mut start = self.at(0.0);
             for k in 1..=steps {
                 let end = self.at(k as f64 * dt);
-                let (next, projected) = orthonormal(&start, &end, cut, dt, 1, &c, None);
+                let ends = (&start, &end, &mut None);
+                let (next, projected) = orthonormal(ends, cut, dt, 1, &c, None);
                 c = next;
                 let sc = end.s.apply(&c);
                 let norm = c.iter().zip(&sc).map(|(a, b)| (a.conj() * b).re).sum();
