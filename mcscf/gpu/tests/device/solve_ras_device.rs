@@ -10,7 +10,8 @@
 //! - `nh3_str2_631g_ras121`, the state-specific singlet over `ras = [1, 2,
 //!   1]`, two N–H bonds stretched.
 //! - `nh3_str2_631g_ras121_sa2`, two singlets over the same space and
-//!   geometry at [0.5, 0.5].
+//!   geometry at [0.5, 0.5], and the same average started from its
+//!   minimum's orbitals.
 //!
 //! Each root's energy is held to the fixture's minimum at 1e-8 hartree
 //! at `conv_tol_grad` 1e-9 (`docs/rasscf.md`, "The bars"), first order in
@@ -50,16 +51,22 @@ fn column_major(v: &serde_json::Value) -> Vec<f64> {
     out
 }
 
-/// The case `name` of `rasscf_df.json`: its spec, the SCF's orbitals it
-/// starts from, and the minimum's energies.
-pub(crate) fn case(name: &str) -> Case {
+/// The entry `name` of `rasscf_df.json`.
+fn entry(name: &str) -> serde_json::Value {
     let doc: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(data().join("rasscf_df.json")).expect("the fixture"),
     )
     .expect("the fixture");
-    let entry = (doc["cases"].as_array().expect("cases").iter())
+    (doc["cases"].as_array().expect("cases").iter())
         .find(|c| c["name"] == name)
-        .expect("the case");
+        .expect("the case")
+        .clone()
+}
+
+/// The case `name` of `rasscf_df.json`: its spec, the SCF's orbitals it
+/// starts from, and the minimum's energies.
+pub(crate) fn case(name: &str) -> Case {
+    let entry = &entry(name);
     assert_eq!(entry["aux_basis"], "cc-pvdz-jkfit");
     let size = |key: &str| entry[key].as_u64().expect("a size") as usize;
     let sizes = |key: &str| -> Vec<usize> {
@@ -124,11 +131,31 @@ fn the_ammonia_singlet_reaches_its_minimum() {
 }
 
 /// Two singlets over `ras = [1, 2, 1]` at [0.5, 0.5].
+///
+/// Slow (`docs/testing.md`, "Slow cases"): 24 macro iterations from the
+/// SCF's orbitals, 2.1 s on the GH200;
+/// `the_ammonia_two_root_average_holds_its_minimum` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_ammonia_two_root_average_reaches_its_minimum() {
+    if fast_tests() {
+        return;
+    }
     let name = "nh3_str2_631g_ras121_sa2";
     check_case(name, case(name), None);
+}
+
+/// The same average started from the fixture's minimum's orbitals, the
+/// CI solved afresh there: the module doc's bar a root, at no cost of the
+/// route from the SCF's orbitals, which the slow case above takes.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_ammonia_two_root_average_holds_its_minimum() {
+    let name = "nh3_str2_631g_ras121_sa2";
+    let mut start = case(name);
+    start.c = column_major(&entry(name)["minimum"]["c"]);
+    check_case(name, start, None);
 }
 
 /// The cation's doublet over `ras = [1, 1, 2]`, from its DF-ROHF.
