@@ -1,9 +1,9 @@
 //! The pairwise contraction a tensor method's equations are written in,
 //! spelled as numpy's einsum spells it ([`contract`]), and the scratch it
-//! takes ([`contract_bytes`]): each operand laid out for one gemm by the
-//! permute, the gemm, and its product added into the target in the
-//! target's order, every step on the caller's guard and stream, in the
-//! caller's buffers.
+//! takes ([`contract_bytes`], and [`most_bytes`] over a list): each
+//! operand laid out for one gemm by the permute, the gemm, and its product
+//! added into the target in the target's order, every step on the
+//! caller's guard and stream, in the caller's buffers.
 
 #![forbid(unsafe_code)]
 
@@ -146,6 +146,24 @@ pub fn contract_bytes(spec: &str, a: &Block, b: &Block, out: &Block) -> Result<u
     let doubles = Plan::new(spec, a, b, out)?.scratch();
     // No overflow: each is at most i32::MAX squared.
     Ok(doubles.iter().sum::<usize>() * size_of::<f64>())
+}
+
+/// The most [`contract_bytes`] over `specs`, each a spec and its operands'
+/// and target's blocks: the one scratch a caller that runs them in turn
+/// declares. None take none.
+///
+/// # Errors
+/// The first of `specs` [`contract_bytes`] refuses, its refusal.
+#[track_caller]
+pub fn most_bytes<'s>(
+    specs: impl IntoIterator<Item = (&'s str, &'s Block, &'s Block, &'s Block)>,
+) -> Result<usize> {
+    let mut most = 0;
+    // A loop, not a fold, so a refusal's origin is the caller's.
+    for (spec, a, b, out) in specs {
+        most = most.max(contract_bytes(spec, a, b, out)?);
+    }
+    Ok(most)
 }
 
 /// `out = alpha · Σ a·b + beta · out` for a pairwise contraction spelled as

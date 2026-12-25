@@ -18,7 +18,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Ring, part, part_mut,
     split_at_mut,
 };
-use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
+use fb_recipes::einsum::{Block, contract, most_bytes, permute};
 use fb_recipes::{divide_t1, divide_t2};
 
 use crate::ccsd::Vv;
@@ -1106,12 +1106,9 @@ impl ResidualPhase {
     }
 }
 
-/// The larger of the contractions' scratch, in doubles: `usize::MAX` for
-/// one [`contract_bytes`] refuses, so no grant holds it.
+/// [`most_bytes`] over the contractions, in doubles: `usize::MAX` for
+/// one it refuses, so no grant holds it.
 pub(crate) fn scratch(specs: &[Spec]) -> usize {
-    specs
-        .iter()
-        .map(|(spec, a, b, out)| contract_bytes(spec, a, b, out).map_or(usize::MAX, |n| n / 8))
-        .max()
-        .unwrap_or(0)
+    most_bytes(specs.iter().map(|(spec, a, b, out)| (*spec, a, b, out)))
+        .map_or(usize::MAX, |n| n / size_of::<f64>())
 }
