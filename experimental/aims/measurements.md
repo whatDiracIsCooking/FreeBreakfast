@@ -1251,6 +1251,119 @@ Known before: the first of pyrazine's rows, 9 TBFs, is that of the earlier table
 of 9 and 15 on the cuts at 1e-6. The rows were timed first with their tables thrown
 away.
 
+```bash
+C="cargo run --release --locked --bin converge -- --mode crude --rule state --threads 1"
+$C --cut 1e-3 --model narrow --placement wigner --size 9,15          # 5 min; wide 4
+$C --cut 1e-3 --model narrow --placement wigner --size 33 --set 0    # to 9: 1 to 7 min each; wide the same
+$C --cut 1e-2 --model narrow --placement wigner --size 9,15          # 1 min; 1e-4, and 33 a set at a time
+$C --cut 1e-3 --model cone1 --placement lattice --size 33            # 14 min; cone3 --size 15, 18
+$C --cut 1e-3 --model cone0 --placement wigner --size 33 --set 1     # 12 min; cone1 13 and 18; at 9 and 15 1 to 14
+B="cargo run --release --locked --bin bath -- swarms --mode crude --rule state --cut 1e-3 --threads 1"
+$B --drawn 9 --draw 0      # 5 min; --draw 1, 3
+$B --drawn 33 --draw 0     # 22 min; --draw 1, 3
+```
+
+The times are of a machine others were using, and differ by up to five times for one
+kind of row; `S` came to be diagonalized once a step (#7072) while they ran, to the
+same digits. Every row that ran kept the norm's bar and none was refused by a flip or a
+sign.
+
+**The answer, by the criterion.**
+
+| model | smallest size's error | largest's | settled |
+|---|---|---|---|
+| wide cut, drawn | 0.0326 at 9 | 0.0053 at 33 | yes |
+| narrow cut, drawn | 0.0324 at 9 | 0.0395 at 33 | no |
+| cone, offset 0, drawn | 0.0919 at 9 | 0.4119 at 33 (cap) | no |
+| cone, one width, lattice | 0.0723 at 9 | 0.2723 at 33 (cap) | no |
+| cone, one width, drawn | 0.1006 at 9 | 0.2240 at 33 (cap) | no |
+| cone, three widths, lattice | 0.0150 at 9 | 0.0163 at 15 (cap) | no |
+| pyrazine, drawn | 0.0600 at 9 | 0.2909 at 33 (cap) | no |
+
+**The settings settle one model of six,** the wide cut, one of the two that chose them.
+
+**The cuts,** ten Wigner sets a size.
+
+| model | cut | initial TBFs | error | mean ± s.e. | largest | fidelity, mean and least | projected, largest | TBFs |
+|---|---|---|---|---|---|---|---|---|
+| wide | 1e-3 | 9 | 0.0326 | −0.0185 ± 0.0089 | 0.0802 | 0.956, 0.880 | 2.4e-2 | 12-14 |
+| wide | 1e-3 | 15 | 0.0171 | −0.0141 ± 0.0033 | 0.0398 | 0.984, 0.966 | 7.9e-3 | 18-20 |
+| wide | 1e-3 | 33 | 0.0053 | +0.0029 ± 0.0015 | 0.0087 | 0.995, 0.991 | 6.4e-3 | 37-39 |
+| narrow | 1e-4 | 9 | 0.5156 | −0.4444 ± 0.0872 | 0.8908 | 0.542, 0.036 | 6.4e-1 | 11-13 |
+| narrow | 1e-4 | 15 | 0.5723 | −0.5248 ± 0.0761 | 0.8808 | 0.442, 0.047 | 2.5e-1 | 17-20 |
+| narrow | 1e-4 | 33 | 0.7374 | −0.7215 ± 0.0508 | 0.9299 | 0.090, 0.000 | 4.1e-1 | 37-39 |
+| narrow | 1e-3 | 9 | 0.0324 | −0.0275 ± 0.0057 | 0.0565 | 0.942, 0.850 | 7.1e-2 | 11-13 |
+| narrow | 1e-3 | 15 | 0.0234 | −0.0180 ± 0.0050 | 0.0441 | 0.977, 0.948 | 6.0e-2 | 17-20 |
+| narrow | 1e-3 | 33 | 0.0395 | −0.0344 ± 0.0065 | 0.0729 | 0.968, 0.945 | 1.1e-1 | 37-39 |
+| narrow | 1e-2 | 9 | 0.0257 | −0.0164 ± 0.0066 | 0.0547 | 0.951, 0.842 | 8.0e-2 | 11-13 |
+| narrow | 1e-2 | 15 | 0.0121 | −0.0073 ± 0.0032 | 0.0250 | 0.982, 0.959 | 2.1e-2 | 17-20 |
+| narrow | 1e-2 | 33 | 0.0074 | −0.0050 ± 0.0018 | 0.0130 | 0.990, 0.982 | 1.2e-2 | 37-39 |
+
+- **By the criterion 1e-2 is the best of the three cuts, then 1e-3, then 1e-4,** and at
+  1e-2 the narrow cut's sets would settle: 0.0074 at 33, though the farthest set is
+  still 0.013 off. The three ask the same evaluations and overlaps, to the count.
+- **1e-4 is no cut for a drawn set:** 0.52 to 0.74, where the narrow lattice of 33 was
+  0.094 off at it. A drawn set starts nearer to dependent, with eigenvalues of `S`
+  down to rounding. 1e-3 takes the means at 9 and 15 from −0.69 and −0.75 at 1e-6
+  ("Does the basis converge to the grid?") to −0.03 and −0.02.
+- **The cut that drops more loses less** of the norm from 15 on, as on the lattices.
+
+**The cone,** at the cut 1e-3. A departure a set; every row reached the cap of 60.
+
+| offset | placement | initial TBFs | departure | fidelity | projected | least eigenvalue | upper on y = 0, exact |
+|---|---|---|---|---|---|---|---|
+| 0 | Wigner 0 | 9 | −0.1275 | 0.669 | 0 | 1e-2 | 0.098, 0.006 |
+| 0 | Wigner 0 | 15 | −0.1084 | 0.641 | 0 | 3e-3 | 0.097, 0.007 |
+| 0 | Wigner 1 | 9 | −0.0249 | 0.711 | 0 | 5e-3 | 0.205, 0.008 |
+| 0 | Wigner 1 | 15 | −0.1164 | 0.714 | 1.2e-2 | 8e-4 | 0.078, 0.005 |
+| 0 | Wigner 1 | 33 | −0.4119 | 0.318 | 7.1e-2 | 3e-5 | 0.294, 0.000 |
+| 1 | lattice | 9 | −0.0723 | 0.752 | 0 | 3e-3 | 0.058, 0.034 |
+| 1 | lattice | 15 | −0.2482 | 0.527 | 0 | 1e-3 | 0.221, 0.034 |
+| 1 | lattice | 33 | −0.2723 | 0.539 | 7e-7 | 4e-4 | 0.086, 0.032 |
+| 1 | Wigner 0 | 9 | −0.1211 | 0.695 | 0 | 9e-3 | 0.068, 0.038 |
+| 1 | Wigner 0 | 15 | −0.1819 | 0.615 | 0 | 2e-3 | 0.118, 0.039 |
+| 1 | Wigner 0 | 33 | −0.1380 | 0.709 | 6.7e-3 | 3e-5 | 0.065, 0.034 |
+| 1 | Wigner 1 | 9 | −0.0748 | 0.715 | 0 | 5e-3 | 0.134, 0.032 |
+| 1 | Wigner 1 | 15 | −0.1530 | 0.573 | 8.7e-3 | 8e-4 | 0.365, 0.033 |
+| 1 | Wigner 1 | 33 | −0.2851 | 0.455 | 7.9e-3 | 4e-5 | 0.104, 0.033 |
+| 3 | lattice | 9 | +0.0150 | 0.834 | 0 | 1e-2 | 0.039, 0.010 |
+| 3 | lattice | 15 | −0.0163 | 0.830 | 0 | 4e-3 | 0.046, 0.010 |
+
+Means of the two sets of 9, 15 and 33: at offset 0 −0.0762 ± 0.0513, −0.1124 ± 0.0040
+and one set alone; at one width −0.0980 ± 0.0231, −0.1674 ± 0.0145 and
+−0.2116 ± 0.0736. **What did not finish in 30 minutes,** beside the other work: set 0 of
+33 at offset 0, and the lattice of 33 at three widths, whose largest is so 15.
+
+- **33 are two to five times as far off as 9** at offset 0 and at one width. Three
+  widths, where 0.040 crosses, stays where it was, 0.015 over and then 0.016 under:
+  within twice, and over 0.010 at both.
+- **At 9, and on the lattices at 15, the cut does nothing:** no eigenvalue comes under
+  it, and at one width the lattices of both are the earlier table's to the digit.
+- **It is no test of the cut.** Every row fills the cap, and the more of the 60 the
+  start takes the fewer are left to be spawned below: 51 at 9, 27 at 33. The
+  departures at offset 0 and one width are all on the side that leaves, too little below.
+
+**Pyrazine,** the root mean square over the 63 times against the frozen curve, both
+populations; every run reached 120 fs and the cap of 60.
+
+| initial TBFs | draw | S1 | lower | \|C\| | children made | least eigenvalue | projected |
+|---|---|---|---|---|---|---|---|
+| 9 | 0 | 0.0680 | 0.0487 | 0.0419 | 51 | 1.5e-2 | 0 |
+| 9 | 1 | 0.0507 | 0.0604 | 0.0385 | 51 | 1.6e-2 | 0 |
+| 9 | mean ± s.e. | 0.059 ± 0.009 | 0.055 ± 0.006 | – | | | |
+| 33 | 0 | 0.2209 | 0.2463 | 0.0397 | 27 | 2.3e-4 | 6.6e-2 |
+| 33 | 1 | 0.2969 | 0.3295 | 0.0476 | 27 | 1.1e-3 | 0 |
+| 33 | mean ± s.e. | 0.259 ± 0.038 | 0.288 ± 0.042 | – | | | |
+
+- **33 are four to five times as far off as 9,** as at 1e-6: the first draw goes from
+  0.248 and 0.282 there to 0.221 and 0.246. The second has no direction under the cut
+  at all, so its error is not the projection's.
+- **The cap is again what the two sizes differ in,** 51 children against 27. On the
+  cuts, which never reach it, sets of 33 are the best at a cut that suits them.
+
+**Not shown:** the wide cut at 1e-2, or either cut's lattices there; a cut over 1e-2;
+and the cone or pyrazine with a cap that leaves a set of 33 the children one of 9 makes.
+
 ## Mode `Crude` on the cone (`cone --crude`)
 
 `cargo run --release --locked --bin cone -- --crude [--offset 0|1|3]`: 50
