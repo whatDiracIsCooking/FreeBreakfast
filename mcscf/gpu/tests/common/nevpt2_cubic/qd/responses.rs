@@ -17,10 +17,12 @@
 //!   c_s → c_s − θ c_r. At equal weights no pair rotates: lx's third
 //!   block is the equal pairs' θ, no row of A_SA, and the CAS rows are
 //!   (κ_nr, {ξ_r}) ([`cas_rows`]).
-//! - **The space it is solved over** ([`basis`]): κ_nr's pairs (the skew
-//!   H₂CO is C₁, no cross-irrep row), for each root an orthonormal basis of
-//!   its spin sector off every root (`singlet`, or its complement for a
-//!   root that is no singlet), and each rotating pair. A_SA is null along
+//! - **The space it is solved over** ([`basis`]): κ_nr's in-irrep pairs,
+//!   for each root an orthonormal basis of its spin sector off every root
+//!   (`singlet`, or its complement for a root that is no singlet) from the
+//!   root's own irrep's determinants alone, and each rotating pair; b^A's
+//!   rows across the irreps (`qd::b::cross_irrep`) are zero, and at a C₁
+//!   point, the skew H₂CO's, there are none. A_SA is null along
 //!   the roots, and a state of another spin is no parameter, so neither
 //!   enters. The reduced operator `Bᵀ A B`, its asymmetry and ‖A⁻¹‖, as
 //!   the one-root's [`Dense`].
@@ -148,7 +150,8 @@ pub fn basis(p: &Point) -> Vec<Vec<f64>> {
         v[i] = 1.0;
         v
     };
-    let mut out: Vec<Vec<f64>> = (0..count).map(unit).collect();
+    let cross = qd_b::cross_irrep(p);
+    let mut out: Vec<Vec<f64>> = (0..count).filter(|&i| !cross[i]).map(unit).collect();
     let (alpha, beta) = (
         StringSet::new(w.n_act, w.electrons.0).unwrap(),
         StringSet::new(w.n_act, w.electrons.1).unwrap(),
@@ -165,7 +168,7 @@ pub fn basis(p: &Point) -> Vec<Vec<f64>> {
             }
         };
         let mut kept: Vec<Vec<f64>> = roots.iter().map(|c| c.to_vec()).collect();
-        for j in 0..dim {
+        for j in (0..dim).filter(|&j| !cross[count + r * dim + j]) {
             let mut e = vec![0.0; dim];
             e[j] = 1.0;
             let mut v = sector(&e);
