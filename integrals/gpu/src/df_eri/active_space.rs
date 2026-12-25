@@ -11,7 +11,9 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, LockId, ManagerId, Span};
-use fb_core_gpu::device::{DeviceSlice, OP_N, OP_T, Part, PartMut, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, OP_N, OP_T, Part, PartMut, Ring, part, part_mut, split_at_mut,
+};
 use fb_core_gpu::flow::Held;
 
 use super::layout::Regions;
@@ -428,21 +430,12 @@ impl EriManager {
         let st = &mut state[GPU0];
         let ring = &st.ring[0];
         // The upload overwrites L, which the last call's gemms read.
-        ring.fork_from(gpu.stream())?;
         let chunk = (st.pinned.len() / size_of::<f64>()).min(slab.len());
         let mut p = Regions::default();
         let staged = p.add::<f64>(chunk);
-        let mut host = Some(st.pinned.tenant(&p.span::<f64>(staged, chunk)));
-        for (at, from) in (0..slab.len()).step_by(chunk).zip(slab.chunks(chunk)) {
-            let mut h_l = host.take().expect("the staging's host end is home");
-            h_l[..from.len()].copy_from_slice(from);
-            let up = ring
-                .stream()
-                .upload(&mut part_mut(&mut *l, at, from.len()), h_l)?;
-            host = Some(ring_wait!(up)?);
-        }
-        ring.record_join()?;
-        ring.join_into(gpu.stream())?;
+        let h_l = st.pinned.tenant(&p.span::<f64>(staged, chunk));
+        let up = Ring::upload_chunked(gpu.stream(), ring, h_l, slab, &mut *l, true)?;
+        let host = up.home()?;
 
         // papa: block (u, v) = L_uᵀ L_v, L_u at Q + n_aux (p + n_mo u).
         let (block, lu) = (n_mo * n_mo, q * n_mo);
@@ -495,12 +488,7 @@ impl EriManager {
             return Ok(e_nuc);
         }
         // E_core's sum down behind the gemv, on the ring stream.
-        ring.fork_from(gpu.stream())?;
-        let h_e = host.take().expect("the staging's host end is home");
-        let h_e = ring_wait!(ring.stream().download(h_e, &*e)?)?;
-        let sum = h_e[0];
-        ring.record_join()?;
-        ring.join_into(gpu.stream())?;
-        Ok(e_nuc + sum)
+        let h_e = Ring::download(gpu.stream(), ring, host, &*e)?.home()?;
+        Ok(e_nuc + h_e[0])
     }
 }

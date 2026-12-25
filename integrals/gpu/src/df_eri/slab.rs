@@ -18,6 +18,7 @@ use std::sync::{PoisonError, RwLock, RwLockReadGuard};
 use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::le;
+#[cfg(feature = "test-support")]
 use fb_core::primitives::chunk_ranges;
 use fb_core_gpu::budget::{
     Budget, Claim, DeviceBuf, HeapResident, Layout, PinnedBuf, PinnedTenant, Plain, Rank, Resident,

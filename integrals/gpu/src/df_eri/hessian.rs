@@ -17,7 +17,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part,
-    part, part_mut, split_at_mut,
+    Ring, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_integrals_sys::{FB_THREE_CENTER_HESSIAN_MAX_DENSITIES, transpose_squares};
@@ -1389,12 +1389,9 @@ fn cross_columns(
             let qoj = q * o * jb;
             let mut h_col = pinned.tenant(&l.p.span::<f64>(l.h_pairs, q * o));
             for (s, side) in sides[..n_sides].iter().enumerate() {
-                for jl in 0..jb {
-                    h_col.copy_from_slice(&side.slab[q * o * (j0 + jl)..][..q * o]);
-                    let col_up = (ring.stream())
-                        .upload(&mut part_mut(&mut cf, s * qoj + q * o * jl, q * o), h_col)?;
-                    h_col = ring_wait!(col_up)?;
-                }
+                let (from, to) = (&side.slab[q * o * j0..][..qoj], s * qoj);
+                let to = &mut part_mut(&mut cf, to, qoj);
+                h_col = Ring::upload_chunked(gpu.stream(), ring, h_col, from, to, false)?.home()?;
             }
         }
         if coulomb {
@@ -1884,18 +1881,10 @@ fn gather(
     // Ŝ = S U[:, js], a run of store columns at a time through cf.
     for cut in chunk_ranges(0..o, columns) {
         let (c0, nc) = (cut.start, cut.len());
-        ring.fork_from(gpu.stream())?;
-        let mut h_col = pinned.tenant(&lp.span::<f64>(h_pairs, q * o));
-        for c in 0..nc {
-            h_col.copy_from_slice(&store[q * o * (c0 + c)..][..q * o]);
-            let up = ring
-                .stream()
-                .upload(&mut part_mut(&mut *cf, q * o * c, q * o), h_col)?;
-            h_col = ring_wait!(up)?;
-        }
-        drop(h_col);
-        ring.record_join()?;
-        ring.join_into(gpu.stream())?;
+        let h_col = pinned.tenant(&lp.span::<f64>(h_pairs, q * o));
+        let from = &store[q * o * c0..][..q * o * nc];
+        let to = &mut part_mut(&mut *cf, 0, q * o * nc);
+        drop(Ring::upload_chunked(gpu.stream(), ring, h_col, from, to, true)?.home()?);
         gpu.gemm(
             OP_N,
             OP_N,
@@ -2835,19 +2824,12 @@ impl EriManager {
         let mut t = buf.tenant(&l.r.span::<f64>(l.t, blk));
         let mut yw = buf.tenant(&l.r.span::<f64>(l.yw, 2 * blk));
         // c and X up, a column at a time, behind the GPU's work so far.
-        ring.fork_from(gpu.stream())?;
         let mut h_col = pinned.tenant(&l.p.span::<f64>(l.h_col, col));
-        for (from, to) in [(c, &mut cd), (x, &mut yw)] {
-            for j in 0..o {
-                h_col.copy_from_slice(&from[col * j..col * (j + 1)]);
-                let up = ring
-                    .stream()
-                    .upload(&mut part_mut(&mut *to, col * j, col), h_col)?;
-                h_col = ring_wait!(up)?;
-            }
+        for (fork, from, to) in [(true, c, &mut cd), (false, x, &mut yw)] {
+            let to = &mut part_mut(&mut *to, 0, col * o);
+            h_col = Ring::upload_chunked(gpu.stream(), ring, h_col, &from[..col * o], to, fork)?
+                .home()?;
         }
-        ring.record_join()?;
-        ring.join_into(gpu.stream())?;
         // t = M^z c: M¹[k]'s rows on the atom against c, and their
         // transpose against c's rows on the atom.
         let (qi, oo) = (q as i32, (o * o) as i32);
@@ -2918,14 +2900,7 @@ impl EriManager {
             qi,
         )?;
         // Both down, a column at a time.
-        ring.fork_from(gpu.stream())?;
-        for j in 0..2 * o {
-            let down = ring.stream().download(h_col, &part(&yw, col * j, col))?;
-            h_col = ring_wait!(down)?;
-            out[col * j..col * (j + 1)].copy_from_slice(&h_col);
-        }
-        ring.record_join()?;
-        ring.join_into(gpu.stream())
+        Ring::download_chunked(gpu.stream(), ring, h_col, &yw, &mut out[..2 * col * o]).map(drop)
     }
 }
 
