@@ -399,6 +399,7 @@ fn run(case: Case, devices: &[i32]) -> (Vec<f64>, [Vec<f64>; 2]) {
     fb_cc::check_library().unwrap();
     fb_recipes::check_library().unwrap();
     let nones = vec![None; devices.len()];
+    // Not fb_core_gpu::testing::ledger: every buffer NaN-filled.
     let caps = Caps::read(devices, &nones, None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
         ledger: Ledger::new(caps, Backing::Real, devices.to_vec(), true),

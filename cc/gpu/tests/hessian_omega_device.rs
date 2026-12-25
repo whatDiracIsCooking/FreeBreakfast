@@ -37,34 +37,21 @@
 
 mod common;
 
-use common::{fock_blocks, turn_blocks, upload};
+use common::{fock_blocks, turn_blocks};
 use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::hessian::omega;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_cc::eom::right::RightPhase;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part};
+use fb_core::primitives::max_abs;
+use fb_core::testing::Seeded;
+use fb_core_gpu::budget::{Budget, Ledger};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, part};
+use fb_core_gpu::testing::{download, ledger, upload};
 
 /// `n_aux`, `n_act`, `n_vir`: three occupied orbitals, so a block of two
 /// leaves a ragged last one, and five virtuals.
 const DIMS: (usize, usize, usize) = (10, 3, 5);
-
-/// Uniform in [-1, 1): splitmix64, so each tensor's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
-/// `n` seeded numbers in [-1, 1).
-fn seeded(n: usize, seed: u64) -> Vec<f64> {
-    let mut state = seed;
-    (0..n).map(|_| uniform(&mut state)).collect()
-}
 
 /// `t[i, j, a, b]` at `b + v (a + v (j + o i))`.
 fn at(i: usize, j: usize, a: usize, b: usize) -> usize {
@@ -76,7 +63,7 @@ fn at(i: usize, j: usize, a: usize, b: usize) -> usize {
 /// magnitude a quarter.
 fn symmetric(seed: u64) -> Vec<f64> {
     let (_, o, v) = DIMS;
-    let s = seeded(o * o * v * v, seed);
+    let s = Seeded::splitmix64(seed).uniform(o * o * v * v);
     let mut t = vec![0.0; s.len()];
     for i in 0..o {
         for j in 0..o {
@@ -121,8 +108,8 @@ impl Integrals {
         let (q, o, v) = DIMS;
         let lens = [o * o * q, o * v * q, o * v * q, v * v * q];
         Integrals {
-            blocks: [0, 1, 2, 3].map(|k| seeded(lens[k], seed + k as u64)),
-            fock: seeded((o + v) * (o + v), seed + 4),
+            blocks: [0, 1, 2, 3].map(|k| Seeded::splitmix64(seed + k as u64).uniform(lens[k])),
+            fock: Seeded::splitmix64(seed + 4).uniform((o + v) * (o + v)),
         }
     }
 
@@ -136,20 +123,12 @@ impl Integrals {
     }
 }
 
-/// `buf` on the host, from logical GPU `k`, synced.
-fn download(budget: &Budget<'_>, k: usize, stream: &Stream, buf: &DeviceBuf<f64>) -> Vec<f64> {
-    let out = budget.pinned::<f64>(k, buf.len());
-    stream.download(out, buf).unwrap().sync().unwrap().to_vec()
-}
-
 /// The guards of `n` logical GPUs of card 0 and their ledger.
 fn cards(n: usize) -> (Ledger, Vec<std::sync::Mutex<GpuResources>>) {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let devices = vec![0; n];
-    let caps = Caps::read(&devices, &vec![None; n], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&vec![0; n]).unwrap();
     (ledger, (0..n).map(|k| GpuResources::new(k, 0)).collect())
 }
 
@@ -170,7 +149,7 @@ fn relative(got: &[f64], want: &[f64]) -> f64 {
 fn omega_at(budget: &Budget<'_>, gpu: &GpuResources, t2: &[f64], x: &Integrals) -> Vec<f64> {
     let (q, o, v) = DIMS;
     let (ring, stream) = (ForkStream::new(0), gpu.stream());
-    let up = |y: &[f64]| upload(budget, 0, stream, y);
+    let up = |y: &[f64]| upload(budget, 0, stream, y).unwrap();
     let [b_oo, b_ov, b_vo, b_vv] = &x.blocks;
     let (u, g, [f_ov, fp_oo, fp_vv]) = turn_blocks((0, o, v, q), t2, b_ov, &x.fock);
     let [_, f_vo, _, _] = fock_blocks((0, o, v), &x.fock, &vec![0.0; o * o], &vec![0.0; v * v]);
@@ -197,7 +176,7 @@ fn omega_at(budget: &Budget<'_>, gpu: &GpuResources, t2: &[f64], x: &Integrals) 
         ))
         .unwrap(),
     );
-    let residual = download(budget, 0, stream, &out);
+    let residual = download(budget, 0, stream, &out).unwrap();
 
     let ladder = LadderPhase::new(q, o, v, usize::MAX).unwrap();
     let mut slices = vec![f64::NAN; ladder.slices_len()];
@@ -262,8 +241,8 @@ fn sigma(
         Run::Sigma(r2) => (&g, r2),
     };
     let (d_g, d_t) = (
-        upload(budget, 0, stream0, phi_g),
-        upload(budget, 0, stream0, phi_t),
+        upload(budget, 0, stream0, phi_g).unwrap(),
+        upload(budget, 0, stream0, phi_t).unwrap(),
     );
     let (mut vv, mut oo) = (
         budget.device::<f64>(0, v * v),
@@ -272,8 +251,8 @@ fn sigma(
     let mut scratch = budget.device::<f64>(0, phase.device_len());
     (phase.phi(zero, &d_g, &d_t, &mut vv, &mut oo, &mut scratch)).unwrap();
     let (phi_vv, phi_oo) = (
-        download(budget, 0, stream0, &vv),
-        download(budget, 0, stream0, &oo),
+        download(budget, 0, stream0, &vv).unwrap(),
+        download(budget, 0, stream0, &oo).unwrap(),
     );
     let [fx_ov, fx_vo, fpx_oo, fpx_vv] = fock_blocks((0, o, v), &dx.fock, &phi_oo, &phi_vv);
 
@@ -282,7 +261,7 @@ fn sigma(
     let mut shares = Vec::new();
     for (k, (gpu, tasks)) in gpus.iter().zip(dealt.iter_mut()).take(n).enumerate() {
         let stream = gpu.stream();
-        let up = |y: &[f64]| upload(budget, k, stream, y);
+        let up = |y: &[f64]| upload(budget, k, stream, y).unwrap();
         let (d_t2, d_u, d_g, d_gx) = (up(t2), up(&u), up(&g), up(&g_x));
         let (oo, ov, vo, vv) = (up(b_oo), up(b_ov), up(b_vo), up(b_vv));
         let (oox, ovx, vox, vvx) = (up(x_oo), up(x_ov), up(x_vo), up(x_vv));
@@ -339,7 +318,7 @@ fn sigma(
             ),
         };
         drop(staging.unwrap());
-        shares.push(download(budget, k, stream, &out));
+        shares.push(download(budget, k, stream, &out).unwrap());
 
         // The ladder's share: the mixed walk with t2, after R2's for σ.
         let mut scratch = budget.device::<f64>(k, ladder.device_len());
@@ -380,13 +359,13 @@ fn sigma(
     ladder.gather(&slices, &mut lad);
 
     // gpu0's sum: the ladder in σ's head, then ξ2 = X + Xᵀ.
-    let right = upload(budget, 0, stream0, &gathered);
+    let right = upload(budget, 0, stream0, &gathered).unwrap();
     let mut head = lad;
     head.extend(vec![f64::NAN; o * v]);
-    let mut d_sigma = upload(budget, 0, stream0, &head);
+    let mut d_sigma = upload(budget, 0, stream0, &head).unwrap();
     let mut swap = budget.device::<f64>(0, l2);
     (phase.sum(zero, &right, &mut swap, &mut d_sigma)).unwrap();
-    download(budget, 0, stream0, &d_sigma)
+    download(budget, 0, stream0, &d_sigma).unwrap()
 }
 
 /// The seeded case: t2, the integrals at t and their tangent.
@@ -432,7 +411,7 @@ fn xi_is_omegas_central_difference_in_its_integrals() {
         doubles <= 1e-11 && singles <= 1e-11,
         "{doubles:e} {singles:e}"
     );
-    let largest = want.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+    let largest = max_abs(&want);
     assert!(largest > 1.0, "the tangent is not trivial: {largest}");
     for (i, j, a, b) in (0..o).flat_map(|i| {
         (0..o).flat_map(move |j| (0..v).flat_map(move |a| (0..v).map(move |b| (i, j, a, b))))

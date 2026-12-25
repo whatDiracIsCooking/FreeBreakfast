@@ -66,29 +66,16 @@ use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_cc::eom::right::RightPhase;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part, part_mut};
+use fb_core::primitives::max_abs;
+use fb_core::testing::Seeded;
+use fb_core_gpu::budget::{Budget, Ledger};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, part, part_mut};
+use fb_core_gpu::testing::{download, ledger, upload};
 
 /// `n_aux`, `n_act`, `n_vir`: three occupied orbitals, so a block of two
 /// leaves a ragged last one, and five virtuals, so a virtual block of two
 /// does too.
 const DIMS: (usize, usize, usize) = (10, 3, 5);
-
-/// Uniform in [-1, 1): splitmix64, so each tensor's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
-/// `n` seeded numbers in [-1, 1).
-fn seeded(n: usize, seed: u64) -> Vec<f64> {
-    let mut state = seed;
-    (0..n).map(|_| uniform(&mut state)).collect()
-}
 
 /// `t[i, j, a, b]` at `b + v (a + v (j + o i))`.
 fn at(i: usize, j: usize, a: usize, b: usize) -> usize {
@@ -100,7 +87,7 @@ fn at(i: usize, j: usize, a: usize, b: usize) -> usize {
 /// magnitude a quarter.
 fn symmetric(seed: u64) -> Vec<f64> {
     let (_, o, v) = DIMS;
-    let s = seeded(o * o * v * v, seed);
+    let s = Seeded::splitmix64(seed).uniform(o * o * v * v);
     let mut t = vec![0.0; s.len()];
     for i in 0..o {
         for j in 0..o {
@@ -144,7 +131,7 @@ struct AtT {
 impl AtT {
     fn new() -> AtT {
         let (q, o, v) = DIMS;
-        let ov = seeded(o * v * q, 11);
+        let ov = Seeded::splitmix64(11).uniform(o * v * q);
         let mut g = vec![0.0; o * o * v * v];
         for i in 0..o {
             for j in 0..o {
@@ -160,15 +147,15 @@ impl AtT {
         AtT {
             t2: symmetric(5),
             blocks: [
-                seeded(o * o * q, 13),
-                seeded(o * v * q, 17),
-                seeded(v * v * q, 19),
+                Seeded::splitmix64(13).uniform(o * o * q),
+                Seeded::splitmix64(17).uniform(o * v * q),
+                Seeded::splitmix64(19).uniform(v * v * q),
             ],
             fock: [
-                seeded(o * v, 23),
-                seeded(v * o, 29),
-                seeded(o * o, 31),
-                seeded(v * v, 37),
+                Seeded::splitmix64(23).uniform(o * v),
+                Seeded::splitmix64(29).uniform(v * o),
+                Seeded::splitmix64(31).uniform(o * o),
+                Seeded::splitmix64(37).uniform(v * v),
             ],
             ov,
             g,
@@ -188,29 +175,12 @@ impl AtT {
     }
 }
 
-/// `values` on logical GPU `k`, through `stream`, synced.
-fn upload(budget: &Budget<'_>, k: usize, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(k, values.len());
-    let mut staged = budget.pinned::<f64>(k, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-/// `buf` on the host, from logical GPU `k`, synced.
-fn download(budget: &Budget<'_>, k: usize, stream: &Stream, buf: &DeviceBuf<f64>) -> Vec<f64> {
-    let out = budget.pinned::<f64>(k, buf.len());
-    stream.download(out, buf).unwrap().sync().unwrap().to_vec()
-}
-
 /// The guards of `n` logical GPUs of card 0 and their ledger.
 fn cards(n: usize) -> (Ledger, Vec<std::sync::Mutex<GpuResources>>) {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let devices = vec![0; n];
-    let caps = Caps::read(&devices, &vec![None; n], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&vec![0; n]).unwrap();
     (ledger, (0..n).map(|k| GpuResources::new(k, 0)).collect())
 }
 
@@ -234,7 +204,7 @@ struct Along {
 fn residual(budget: &Budget<'_>, gpu: &GpuResources, ring: &ForkStream, x: &AtT) -> Vec<f64> {
     let (q, o, v) = DIMS;
     let stream = gpu.stream();
-    let up = |y: &[f64]| upload(budget, 0, stream, y);
+    let up = |y: &[f64]| upload(budget, 0, stream, y).unwrap();
     let phase = ResidualPhase::new(q, o, v, usize::MAX).unwrap();
     let (t2, u, g) = (up(&x.t2), up(&u_of(&x.t2)), up(&x.g));
     let [oo, vo, _] = x.blocks.each_ref().map(|b| up(b));
@@ -258,7 +228,7 @@ fn residual(budget: &Budget<'_>, gpu: &GpuResources, ring: &ForkStream, x: &AtT)
     ))
     .unwrap();
     drop(staging);
-    download(budget, 0, stream, &out)
+    download(budget, 0, stream, &out).unwrap()
 }
 
 /// The right phase's result at `x` along `r`, `phase` dealt over the
@@ -274,7 +244,7 @@ fn right(
     let mut shares = Vec::new();
     for (k, gpu) in gpus.iter().take(n).enumerate() {
         let stream = gpu.stream();
-        let up = |y: &[f64]| upload(budget, k, stream, y);
+        let up = |y: &[f64]| upload(budget, k, stream, y).unwrap();
         let (t2, u, r2, g) = (up(&x.t2), up(&u_of(&x.t2)), up(&r.r2), up(&x.g));
         let [oo, vo, vv] = x.blocks.each_ref().map(|b| up(b));
         let [oox, vox, vvx] = r.blocks.each_ref().map(|b| up(b));
@@ -310,7 +280,7 @@ fn right(
         ))
         .unwrap();
         drop(staging);
-        shares.push(download(budget, k, stream, &out));
+        shares.push(download(budget, k, stream, &out).unwrap());
     }
     let mut gathered = vec![f64::NAN; phase.out_len()];
     phase.gather(&shares, &mut gathered);
@@ -356,12 +326,12 @@ fn the_right_phase_at_t_is_the_residuals_derivative_along_its_scale() {
         doubles <= 1e-11 && singles <= 1e-11,
         "{doubles:e} {singles:e}"
     );
-    let largest = want.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+    let largest = max_abs(&want);
     assert!(largest > 1.0, "the derivative is not trivial: {largest}");
 
     // Φᴿ at R2 = t2 against Φ.
     let stream = held.stream();
-    let up = |y: &[f64]| upload(&budget, 0, stream, y);
+    let up = |y: &[f64]| upload(&budget, 0, stream, y).unwrap();
     let (t2, u, g) = (up(&x.t2), up(&u_of(&x.t2)), up(&x.g));
     let mut phis = Vec::new();
     for by_right in [false, true] {
@@ -377,8 +347,8 @@ fn the_right_phase_at_t_is_the_residuals_derivative_along_its_scale() {
             let mut scratch = budget.device::<f64>(0, residual.device_len());
             (residual.phi(&held, &g, &u, &mut vv, &mut oo, &mut scratch)).unwrap();
         }
-        let mut phi = download(&budget, 0, stream, &vv);
-        phi.extend(download(&budget, 0, stream, &oo));
+        let mut phi = download(&budget, 0, stream, &vv).unwrap();
+        phi.extend(download(&budget, 0, stream, &oo).unwrap());
         phis.push(phi);
     }
     let miss = relative(&phis[1], &phis[0]);
@@ -401,15 +371,15 @@ fn every_placement_matches_the_widest_run() {
     let along = Along {
         r2: symmetric(41),
         blocks: [
-            seeded(o * o * q, 43),
-            seeded(o * v * q, 47),
-            seeded(v * v * q, 53),
+            Seeded::splitmix64(43).uniform(o * o * q),
+            Seeded::splitmix64(47).uniform(o * v * q),
+            Seeded::splitmix64(53).uniform(v * v * q),
         ],
         fock: [
-            seeded(o * v, 59),
-            seeded(v * o, 61),
-            seeded(o * o, 67),
-            seeded(v * v, 71),
+            Seeded::splitmix64(59).uniform(o * v),
+            Seeded::splitmix64(61).uniform(v * o),
+            Seeded::splitmix64(67).uniform(o * o),
+            Seeded::splitmix64(71).uniform(v * v),
         ],
     };
     let (ledger, gpus) = cards(2);
@@ -468,9 +438,7 @@ fn the_right_phase_matches_the_dense_scripts() {
     assert_eq!(t2.len(), o * o * v * v);
     let (r1, r2) = probes(o, v);
 
-    let devices = vec![0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
     let held = gpu.lock().unwrap();
@@ -492,7 +460,7 @@ fn the_right_phase_matches_the_dense_scripts() {
     // turn has them.
     let (u, g, [f_ov, fp_oo, fp_vv]) = turn_blocks((f, o, v, q), &t2, &at_t[2], &fock);
 
-    let up = |x: &[f64]| upload(&budget, 0, stream, x);
+    let up = |x: &[f64]| upload(&budget, 0, stream, x).unwrap();
     let (d_t2, d_u, d_r2, d_g) = (up(&t2), up(&u), up(&r2), up(&g));
     let (d_oo, d_ov, d_vo) = (up(&at_t[0]), up(&at_t[2]), up(&at_t[1]));
     let (d_oox, d_vox) = (up(&along[0]), up(&along[1]));
@@ -516,8 +484,8 @@ fn the_right_phase_matches_the_dense_scripts() {
     ))
     .unwrap();
     let (phi_r_vv, phi_r_oo) = (
-        download(&budget, 0, stream, &d_phi_vv),
-        download(&budget, 0, stream, &d_phi_oo),
+        download(&budget, 0, stream, &d_phi_vv).unwrap(),
+        download(&budget, 0, stream, &d_phi_oo).unwrap(),
     );
     let [fx_ov, fx_vo, fpx_oo, fpx_vv] = fock_blocks((f, o, v), &fock_x, &phi_r_oo, &phi_r_vv);
     let (d_fx_ov, d_fx_vo, d_fpx_oo, d_fpx_vv) = (up(&fx_ov), up(&fx_vo), up(&fpx_oo), up(&fpx_vv));
@@ -548,7 +516,7 @@ fn the_right_phase_matches_the_dense_scripts() {
     stream.zero(&mut part_mut(&mut sigma, 0, t2.len())).unwrap();
     let mut swap = budget.device::<f64>(0, t2.len());
     phase.sum(&held, &out, &mut swap, &mut sigma).unwrap();
-    let sigma = download(&budget, 0, stream, &sigma);
+    let sigma = download(&budget, 0, stream, &sigma).unwrap();
     let (rest, sigma1) = sigma.split_at(t2.len());
 
     let right = &case["arrays"]["at_probes"]["right"];

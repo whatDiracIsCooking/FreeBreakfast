@@ -29,8 +29,9 @@ use std::sync::Arc;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
+use fb_core::dense::matmul;
 use fb_core::error_handling::{Result, Status};
-use fb_core::primitives::lower_index;
+use fb_core::primitives::{triangle_len, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -82,13 +83,8 @@ pub fn committed(name: &str, shape: &[usize]) -> Vec<f64> {
 /// A packed lower triangle `n (n + 1) / 2` as the full `n × n`.
 pub fn unpack(n: usize, packed: &[f64]) -> Vec<f64> {
     let mut full = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..=p {
-            let v = packed[lower_index(p, r)];
-            full[p + n * r] = v;
-            full[r + n * p] = v;
-        }
-    }
+    full[..triangle_len(n)].copy_from_slice(&packed[..triangle_len(n)]);
+    unpack_lower(n, &mut full);
     full
 }
 
@@ -118,26 +114,6 @@ pub fn molecule(case: &Value) -> Molecule {
     Molecule::new(atoms, case["charge"].as_i64().unwrap() as i32, 1)
 }
 
-/// The largest magnitude of `of`.
-pub fn max_abs(of: &[f64]) -> f64 {
-    of.iter().fold(0.0, |m, x| m.max(x.abs()))
-}
-
-/// The largest elementwise difference of `a` and `b`; a NaN gives NaN.
-pub fn max_abs_difference(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| (x - y).abs())
-        .fold(0.0, |m, d| {
-            if d.is_nan() || m.is_nan() {
-                f64::NAN
-            } else {
-                m.max(d)
-            }
-        })
-}
-
 /// The `i ≥ j` elements of a pair-energy buffer, `n_occ × n_occ × 2`,
 /// the ones a phase writes.
 pub fn lower_pairs(pairs: &[f64], a: usize) -> Vec<f64> {
@@ -150,16 +126,6 @@ pub fn lower_pairs(pairs: &[f64], a: usize) -> Vec<f64> {
         }
     }
     out
-}
-
-/// `a b`, both `n × n` column-major.
-pub fn product(n: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
-    (0..n * n)
-        .map(|at| {
-            let (i, j) = (at % n, at / n);
-            (0..n).map(|k| a[i + n * k] * b[k + n * j]).sum()
-        })
-        .collect()
 }
 
 /// A reference case's system at its committed orbitals: the two sets
@@ -400,8 +366,8 @@ pub fn guard(
     )?;
     staging = held.gpu(GPU0).stream().download(staging, g)?.sync()?;
     let f: Vec<f64> = s.h.iter().zip(&staging[..]).map(|(h, g)| h + g).collect();
-    let fc = product(n, &f, &s.c);
-    let sc = product(n, &s.s, &s.c);
+    let fc = matmul(&f, &s.c, n, n, n);
+    let sc = matmul(&s.s, &s.c, n, n, n);
     let roothaan = (0..n * n)
         .map(|at| (fc[at] - sc[at] * s.eps[at / n]).abs())
         .fold(0.0, f64::max);
@@ -445,6 +411,7 @@ where
 {
     fb_mp2::check_library().unwrap();
     let devices = physical.len();
+    // Not fb_core_gpu::testing::ledger: a dry backing, and every buffer NaN-filled.
     let caps = Caps::read(physical, &vec![None; devices], None, backing).unwrap();
     let bus = Arc::new(Run {
         ledger: Ledger::new(caps, backing, physical.to_vec(), true),

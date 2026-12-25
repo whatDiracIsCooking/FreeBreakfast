@@ -22,9 +22,12 @@
 use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part};
+use fb_core::primitives::max_abs;
+use fb_core::testing::Seeded;
+use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, part};
 use fb_core_gpu::flow::fan_out;
+use fb_core_gpu::testing::{ledger, upload};
 
 /// 20 auxiliary functions, 5 active occupied orbitals and 9 virtuals: the
 /// widest block, 5 virtuals, leaves a ragged block of 4, and blocks of 2 a
@@ -32,25 +35,15 @@ use fb_core_gpu::flow::fan_out;
 /// task of two widths.
 const DIMS: (usize, usize, usize) = (20, 5, 9);
 
-/// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
 /// The seeded inputs at `(q, o, v)`: `B̃_vv`, `B̃_Q,ac` at
 /// `Q + q (c + v a)`, of entries in [-1, 1) and not symmetric in a and c,
 /// as a dressed block is not; and `t2`, `t_ij^cd` at
 /// `d + v (c + v (j + o i))`, the mean of seeded numbers and their pair
 /// transpose, so `t_ij^cd = t_ji^dc` exactly.
 fn inputs((q, o, v): (usize, usize, usize)) -> (Vec<f64>, Vec<f64>) {
-    let mut state = 3169;
-    let b_vv = (0..q * v * v).map(|_| uniform(&mut state)).collect();
-    let raw: Vec<f64> = (0..o * o * v * v).map(|_| uniform(&mut state)).collect();
+    let mut rng = Seeded::splitmix64(3169);
+    let b_vv = (0..q * v * v).map(|_| rng.next_f64()).collect();
+    let raw: Vec<f64> = (0..o * o * v * v).map(|_| rng.next_f64()).collect();
     let at = |i: usize, j: usize, c: usize, d: usize| d + v * (c + v * (j + o * i));
     let mut t2 = vec![0.0; raw.len()];
     for i in 0..o {
@@ -116,18 +109,8 @@ fn host_walk(
             }
         }
     }
-    let largest = |x: &[f64]| x.iter().fold(0.0f64, |m, y| m.max(y.abs()));
-    let bar = (v * v) as f64 * f64::EPSILON * largest(&vvvv) * largest(t2);
+    let bar = (v * v) as f64 * f64::EPSILON * max_abs(&vvvv) * max_abs(t2);
     (omega, bar)
-}
-
-/// `values` on GPU `gpu`'s device, through `stream`, synced.
-fn device_on(budget: &Budget<'_>, gpu: usize, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(gpu, values.len());
-    let mut staged = budget.pinned::<f64>(gpu, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
 }
 
 /// The device bytes of a phase at `width` in its regime over `DIMS`, as
@@ -199,7 +182,7 @@ impl Cards<'_> {
                 landing.fill(f64::NAN);
                 let d_vv: Vec<_> = (slabs.iter())
                     .filter(|_| in_place)
-                    .map(|slab| device_on(budget, k, held.stream(), slab))
+                    .map(|slab| upload(budget, k, held.stream(), slab).unwrap())
                     .collect();
                 (k, held, ring, t2, scratch, staging, landing, tasks, d_vv)
             })
@@ -318,7 +301,7 @@ impl Cards<'_> {
         )
         .unwrap();
         let gpu0 = &*self.held[0].0;
-        let rest = device_on(budget, 0, gpu0.stream(), &slices);
+        let rest = upload(budget, 0, gpu0.stream(), &slices).unwrap();
         phase.gather_rest(gpu0, n, &rest, &mut omega).unwrap();
         let down = budget.pinned::<f64>(0, omega.len());
         let got = gpu0
@@ -342,7 +325,7 @@ fn cards<'l>(
     let held = (gpus.iter().enumerate())
         .map(|(k, gpu)| {
             let held = gpu.lock().unwrap();
-            let d_t2 = device_on(&budget, k, held.stream(), t2);
+            let d_t2 = upload(&budget, k, held.stream(), t2).unwrap();
             (held, ForkStream::new(0), d_t2)
         })
         .collect();
@@ -355,13 +338,12 @@ fn two_gpus() -> (Ledger, [std::sync::Mutex<GpuResources>; 2]) {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let devices = [0, 0];
-    let caps = Caps::read(&devices, &[None, None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices.to_vec(), false);
+    let ledger = ledger(&[0, 0]).unwrap();
     (ledger, [GpuResources::new(0, 0), GpuResources::new(1, 0)])
 }
 
 /// `got` against `want` within `bar` an element, every element finite.
+// Not fb_core::testing::assert_within: the message names Ω's indices.
 fn within(what: &str, got: &[f64], want: &[f64], bar: f64) -> f64 {
     let (_, o, v) = DIMS;
     let mut worst = 0.0f64;
@@ -470,7 +452,7 @@ fn a_deal_that_leaves_the_second_gpu_no_task_is_the_one_gpu_run() {
         .enumerate()
         .map(|(k, gpu)| {
             let held = gpu.lock().unwrap();
-            let d_t2 = device_on(&budget, k, held.stream(), &t2);
+            let d_t2 = upload(&budget, k, held.stream(), &t2).unwrap();
             (held, ForkStream::new(0), d_t2)
         })
         .collect();
@@ -619,8 +601,8 @@ fn the_mixed_ladder_matches_the_hosts_dense_sum() {
     let (q, o, v) = DIMS;
     let (b_vv, t2) = inputs(DIMS);
     // A second seeded slab, its own numbers.
-    let mut state = 7919;
-    let x_vv: Vec<f64> = (0..q * v * v).map(|_| uniform(&mut state)).collect();
+    let mut rng = Seeded::splitmix64(7919);
+    let x_vv: Vec<f64> = (0..q * v * v).map(|_| rng.next_f64()).collect();
     let (want, bar) = host_walk(DIMS, (&x_vv, &b_vv), 2, &t2);
     let (ledger, gpus) = two_gpus();
     let mut cards = cards(&ledger, &gpus[..1], &t2);

@@ -15,28 +15,16 @@
 use std::sync::Mutex;
 
 use fb_cc::ccsd::dress::{DressPhase, Dressed};
-use fb_core_gpu::budget::{Backing, Caps, Ledger};
+use fb_core::dense::matmul;
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::device::{ForkStream, GpuResources, part_mut};
 use fb_core_gpu::flow::fan_out;
+use fb_core_gpu::testing::ledger;
 
 /// Frozen, active occupied and virtual orbitals, and aux rows.
 const ORBITALS: (usize, usize, usize) = (1, 3, 7);
 const N_AUX: usize = 23;
-
-/// Uniform in [-1, 1): splitmix64.
-fn seeded(n: usize, seed: u64) -> Vec<f64> {
-    let mut state = seed;
-    (0..n)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-        })
-        .collect()
-}
 
 /// The seeded problem: every row's dense symmetric `B_Q`, `n_mo × n_mo`
 /// row-major, the store packed from them, `t1` at a tenth of B's scale,
@@ -51,7 +39,7 @@ struct Problem {
 fn problem() -> Problem {
     let (f, o, v) = ORBITALS;
     let (n_occ, n) = (f + o, f + o + v);
-    let raw = seeded(N_AUX * n * n, 7);
+    let raw = Seeded::splitmix64(7).uniform(N_AUX * n * n);
     let dense: Vec<Vec<f64>> = (0..N_AUX)
         .map(|q| {
             let mut b = vec![0.0; n * n];
@@ -83,7 +71,11 @@ fn problem() -> Problem {
             }
         }
     }
-    let t1 = seeded(o * v, 11).iter().map(|x| 0.1 * x).collect();
+    let t1 = Seeded::splitmix64(11)
+        .uniform(o * v)
+        .iter()
+        .map(|x| 0.1 * x)
+        .collect();
     let eps = (0..n)
         .map(|p| {
             if p < n_occ {
@@ -101,17 +93,9 @@ fn problem() -> Problem {
     }
 }
 
-/// `a b`, `n × n` row-major.
+/// `a b`, `n × n` row-major: column-major `bᵀ aᵀ`.
 fn mul(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
-    let mut c = vec![0.0; n * n];
-    for p in 0..n {
-        for r in 0..n {
-            for s in 0..n {
-                c[p * n + s] += a[p * n + r] * b[r * n + s];
-            }
-        }
-    }
-    c
+    matmul(b, a, n, n, n)
 }
 
 /// `1 + sign t`, `n × n`.
@@ -204,8 +188,7 @@ fn run_into(
 ) -> ([Vec<f64>; 4], Vec<f64>, usize) {
     let phase = DressPhase::new(N_AUX, ORBITALS, grant).unwrap();
     let devices = vec![0; n_gpus];
-    let caps = Caps::read(&devices, &vec![None; n_gpus], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices.clone(), false);
+    let ledger = ledger(&devices).unwrap();
     let budget = ledger.budget("test");
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
@@ -313,10 +296,6 @@ fn run_into(
     ([oo, vo, ov, vv], fock, phase.width())
 }
 
-fn largest(x: &[f64]) -> f64 {
-    x.iter().fold(0.0, |m, y| m.max(y.abs()))
-}
-
 /// The host's dense dressing of every row, its slabs and its
 /// `F̃ = 𝒯(ε − G) + G̃`.
 fn reference(p: &Problem) -> ([Vec<f64>; 4], Vec<f64>) {
@@ -346,7 +325,7 @@ fn fock_bar(p: &Problem) -> f64 {
     let big = p
         .dense
         .iter()
-        .map(|b| largest(&similar(b, &p.t1)).max(largest(b)))
+        .map(|b| max_abs(&similar(b, &p.t1)).max(max_abs(b)))
         .fold(0.0, f64::max);
     (N_AUX + 2 * n) as f64 * f64::EPSILON * 3.0 * (f + o) as f64 * N_AUX as f64 * big * big
 }
@@ -367,20 +346,14 @@ fn the_dressed_slabs_and_fock_match_the_hosts_dense_dressing() {
         let bar = if *name == "ov" {
             0.0
         } else {
-            n as f64 * f64::EPSILON * largest(want)
+            n as f64 * f64::EPSILON * max_abs(want)
         };
-        let err = got
-            .iter()
-            .zip(want)
-            .fold(0.0, |m: f64, (a, b)| m.max((a - b).abs()));
+        let err = max_abs_diff(got, want);
         assert!(err <= bar, "{name}: {err:e} against the bar {bar:e}");
         eprintln!("{name}: {err:e} against {bar:e}");
     }
     let bar = fock_bar(&p);
-    let err = fock
-        .iter()
-        .zip(&want_fock)
-        .fold(0.0, |m: f64, (a, b)| m.max((a - b).abs()));
+    let err = max_abs_diff(&fock, &want_fock);
     assert!(err <= bar, "F̃: {err:e} against the bar {bar:e}");
     eprintln!("F̃: {err:e} against {bar:e}");
 }
@@ -433,10 +406,7 @@ fn the_narrowest_batch_on_two_gpus_is_the_widest_one_gpu_run() {
     }
     assert!(narrow_fock == one_gpu_fock, "F̃ moved with the GPU count");
     let bar = fock_bar(&p);
-    let err = narrow_fock
-        .iter()
-        .zip(&wide_fock)
-        .fold(0.0, |m: f64, (a, b)| m.max((a - b).abs()));
+    let err = max_abs_diff(&narrow_fock, &wide_fock);
     assert!(
         err <= bar,
         "F̃ narrowest against widest: {err:e} against {bar:e}"
@@ -471,7 +441,11 @@ fn b_vv_on_the_device_is_the_host_slab() {
 /// A singles vector at a tenth of B's scale, another seed than `t1`'s.
 fn singles_vector() -> Vec<f64> {
     let (_, o, v) = ORBITALS;
-    seeded(o * v, 13).iter().map(|x| 0.1 * x).collect()
+    Seeded::splitmix64(13)
+        .uniform(o * v)
+        .iter()
+        .map(|x| 0.1 * x)
+        .collect()
 }
 
 /// `‖a − b‖ / ‖b‖` over every element.
@@ -559,14 +533,11 @@ fn check_first_order(p: &Problem, r1: &[f64], got: &[Vec<f64>; 4], got_fock: &[f
         })
         .collect();
     let want = slabs(&first);
-    let big = dressed.iter().map(|b| largest(b)).fold(0.0, f64::max);
-    let r_big = largest(r1);
+    let big = dressed.iter().map(|b| max_abs(b)).fold(0.0, f64::max);
+    let r_big = max_abs(r1);
     let bar = 2.0 * (n * n) as f64 * f64::EPSILON * big * r_big;
     for (slab, name) in [(0, "oo"), (1, "vo"), (3, "vv")] {
-        let err = got[slab]
-            .iter()
-            .zip(&want[slab])
-            .fold(0.0, |m: f64, (a, b)| m.max((a - b).abs()));
+        let err = max_abs_diff(&got[slab], &want[slab]);
         eprintln!("{name}: {err:e} against {bar:e}");
         assert!(err <= bar, "B̃ˣ_{name}: {err:e} against the bar {bar:e}");
     }
@@ -588,7 +559,7 @@ fn check_first_order(p: &Problem, r1: &[f64], got: &[Vec<f64>; 4], got_fock: &[f
             *y += 2.0 * jx * d - e;
         }
     }
-    let commutator = 2.0 * (n * n) as f64 * f64::EPSILON * largest(&fock) * r_big * n as f64;
+    let commutator = 2.0 * (n * n) as f64 * f64::EPSILON * max_abs(&fock) * r_big * n as f64;
     let bar = (N_AUX + o * v + n) as f64
         * f64::EPSILON
         * 3.0
@@ -598,10 +569,7 @@ fn check_first_order(p: &Problem, r1: &[f64], got: &[Vec<f64>; 4], got_fock: &[f
         * r_big
         + commutator
         + fock_bar(p) * r_big * n as f64;
-    let err = got_fock
-        .iter()
-        .zip(&want_fock)
-        .fold(0.0, |m: f64, (a, b)| m.max((a - b).abs()));
+    let err = max_abs_diff(got_fock, &want_fock);
     eprintln!("F̃ˣ: {err:e} against {bar:e}");
     assert!(err <= bar, "F̃ˣ: {err:e} against the bar {bar:e}");
 }

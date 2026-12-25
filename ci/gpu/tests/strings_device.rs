@@ -9,8 +9,9 @@
 )]
 
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core_gpu::budget::{Backing, Caps, Kind, Layout, Ledger};
+use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::Stream;
+use fb_core_gpu::testing::ledger;
 
 /// Each shape's copy, uploaded through a pinned staging, reads back as
 /// the host set's strings and its lists' words, by address: the vacuum,
@@ -19,8 +20,7 @@ use fb_core_gpu::device::Stream;
 #[ignore = "tier 4: needs a GPU"]
 fn the_device_copy_reads_back_as_the_hosts() {
     fb_core_gpu::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let sets: Vec<StringSet> = [(5, 0), (5, 5), (6, 1), (8, 4), (12, 6), (16, 3)]

@@ -111,9 +111,12 @@ mod common;
 
 use common::{
     EriS, GPU0, REGENERATE, System, check_guard, committed, guard, lock_eri_and_every_gpu,
-    lower_pairs, max_abs, max_abs_difference, reference_case,
+    lower_pairs, reference_case,
 };
+use fb_core::dense::matmul;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
 use fb_core_gpu::flow::{Bus, Held, Placement, Plan, Slot, Step, StepStreams, View, fan_out};
@@ -728,14 +731,7 @@ fn ran(name: &str, devices: usize, grant: Option<usize>, gradient: bool) -> Plan
 /// `n × n`: a `k × k` block of a density carried to the AO basis.
 fn add_block(n: usize, c: &[f64], first: usize, k: usize, p: &[f64], into: &mut [f64]) {
     let c = &c[n * first..n * (first + k)];
-    let mut half = vec![0.0; n * k];
-    for q in 0..k {
-        for r in 0..k {
-            for m in 0..n {
-                half[m + n * q] += c[m + n * r] * p[r + k * q];
-            }
-        }
-    }
+    let half = matmul(c, p, n, k, k);
     for nn in 0..n {
         for q in 0..k {
             for m in 0..n {
@@ -760,7 +756,7 @@ fn check_density(name: &str, plan: &Plan<Run>) {
     add_block(n, &s.c, frozen, a, &out.p_ij, &mut found);
     add_block(n, &s.c, o, v, &out.p_ab, &mut found);
     let reference = committed(case["unrelaxed"].as_str().unwrap(), &[n, n]);
-    let off = max_abs_difference(&found, &reference);
+    let off = max_abs_diff(&found, &reference);
     let largest = max_abs(&reference);
     println!("{name}: the unrelaxed density, largest {largest:.3e}, {off:.2e} off PySCF's");
     assert!(found.iter().all(|x| x.is_finite()), "{name}: finite");
@@ -791,7 +787,7 @@ fn check_density(name: &str, plan: &Plan<Run>) {
     );
     assert!((energy - e_corr).abs() <= bar, "{name}: Γ's identity");
 
-    let worst = max_abs_difference(&lower_pairs(&out.pairs, a), &lower_pairs(&out.mp2_pairs, a));
+    let worst = max_abs_diff(&lower_pairs(&out.pairs, a), &lower_pairs(&out.mp2_pairs, a));
     let (os, ss) = (
         (out.energy[0] - out.mp2[0]).abs(),
         (out.energy[1] - out.mp2[1]).abs(),
@@ -866,19 +862,11 @@ fn ao_squares(plan: &Plan<Run>) -> Vec<f64> {
 /// ([`ao_squares`]), for a symmetric `p`, `n × n`.
 fn fock_like(n: usize, ao: &[f64], p: &[f64]) -> Vec<f64> {
     let mut g = vec![0.0; n * n];
-    let mut half = vec![0.0; n * n];
     for square in ao.chunks_exact(n * n) {
         let coulomb: f64 = square.iter().zip(p).map(|(b, p)| b * p).sum();
-        for m in 0..n {
-            for nn in 0..n {
-                half[m + n * nn] = (0..n).map(|l| square[m + n * l] * p[l + n * nn]).sum();
-            }
-        }
-        for m in 0..n {
-            for nn in 0..n {
-                let exchange: f64 = (0..n).map(|l| half[m + n * l] * square[l + n * nn]).sum();
-                g[m + n * nn] += coulomb * square[m + n * nn] - 0.5 * exchange;
-            }
+        let exchange = matmul(&matmul(square, p, n, n, n), square, n, n, n);
+        for (at, x) in exchange.iter().enumerate() {
+            g[at] += coulomb * square[at] - 0.5 * x;
         }
     }
     g
@@ -910,15 +898,10 @@ fn dense(plan: &Plan<Run>) -> Dense {
     // B's rows as squares, AO and MO.
     let ao = ao_squares(plan);
     let mut mo = vec![0.0; q * n * n];
-    let mut half = vec![0.0; n * n];
     for aux in 0..q {
         let square = &ao[aux * n * n..(aux + 1) * n * n];
         // half = B C, then Cᵀ half.
-        for p in 0..n {
-            for m in 0..n {
-                half[m + n * p] = (0..n).map(|nn| square[m + n * nn] * c[nn + n * p]).sum();
-            }
-        }
+        let half = matmul(square, c, n, n, n);
         for p in 0..n {
             for r in 0..n {
                 mo[aux * n * n + r + n * p] = (0..n).map(|m| c[m + n * r] * half[m + n * p]).sum();
@@ -972,9 +955,7 @@ fn dense(plan: &Plan<Run>) -> Dense {
     // ℓ.
     let mut lagrangian = vec![0.0; v * o];
     for i in 0..o {
-        for m in 0..n {
-            half[m] = (0..n).map(|nn| g[m + n * nn] * c[nn + n * i]).sum();
-        }
+        let half = matmul(&g, &c[n * i..n * (i + 1)], n, n, 1);
         for d in 0..v {
             let separable: f64 = (0..n).map(|m| c[m + n * (o + d)] * half[m]).sum();
             let three_index = if i < frozen {
@@ -1015,7 +996,7 @@ fn check_lagrangian(what: &str, plan: &Plan<Run>) {
         assert_eq!(found.len(), want.len(), "{what}: {name}'s shape");
         assert!(found.iter().all(|x| x.is_finite()), "{what}: {name} finite");
         let largest = max_abs(want);
-        let off = max_abs_difference(found, want);
+        let off = max_abs_diff(found, want);
         println!(
             "{what}: {name}, largest {largest:.3e}, {:.2e} of it off the host's, bar {bar:.2e}",
             off / largest
@@ -1087,7 +1068,7 @@ fn two_logical_gpus_give_one_gpus_density_and_lagrangian() {
         ("P_ab", &dealt.p_ab, &wide.p_ab),
         ("Γ", &dealt.gamma, &wide.gamma),
     ] {
-        let (largest, off) = (max_abs(want), max_abs_difference(found, want));
+        let (largest, off) = (max_abs(want), max_abs_diff(found, want));
         println!(
             "two GPUs: {name}, {:.2e} of its largest off one GPU's",
             off / largest
@@ -1095,7 +1076,7 @@ fn two_logical_gpus_give_one_gpus_density_and_lagrangian() {
         assert!(found.iter().all(|x| x.is_finite()), "{name} finite");
         assert!(off <= pairs * largest, "{name}: {off:e} of {largest:e}");
     }
-    let (largest, off) = (max_abs(wide.l()), max_abs_difference(dealt.l(), wide.l()));
+    let (largest, off) = (max_abs(wide.l()), max_abs_diff(dealt.l(), wide.l()));
     println!(
         "two GPUs: ℓ, {:.2e} of its largest off one GPU's",
         off / largest
@@ -1129,7 +1110,7 @@ fn check_relaxed(name: &str, plan: &Plan<Run>) {
         out.residual
     );
     let reference = committed(case["relaxed"].as_str().unwrap(), &[n, n]);
-    let off = max_abs_difference(&out.p_ao, &reference);
+    let off = max_abs_diff(&out.p_ao, &reference);
     println!(
         "{name}: the relaxed density, largest {:.3e}, {off:.2e} off PySCF's",
         max_abs(&reference)
@@ -1154,7 +1135,7 @@ fn check_relaxed(name: &str, plan: &Plan<Run>) {
     let mut carried = vec![0.0; n * n];
     add_block(n, c, 0, n, &p_mo, &mut carried);
     let bar = 2.0 * (n * n) as f64 * f64::EPSILON * max_abs(c).powi(2) * max_abs(&p_mo);
-    let off = max_abs_difference(&carried, &out.p_ao);
+    let off = max_abs_diff(&carried, &out.p_ao);
     println!("{name}: C P Cᵀ from the MO basis, {off:.2e} off P_AO, bar {bar:.2e}");
     assert!(off <= bar, "{name}: the MO basis's density, {off:e}");
 }
@@ -1176,11 +1157,8 @@ fn check_energy_weighted(what: &str, plan: &Plan<Run>) {
     // [C_occᵀ G(P_AO) C_occ], at the relaxed density.
     let g = fock_like(n, &ao_squares(plan), &out.p_ao);
     let mut g_oo = vec![0.0; o * o];
-    let mut half = vec![0.0; n];
     for i in 0..o {
-        for m in 0..n {
-            half[m] = (0..n).map(|nn| g[m + n * nn] * c[nn + n * i]).sum();
-        }
+        let half = matmul(&g, &c[n * i..n * (i + 1)], n, n, 1);
         for r in 0..o {
             g_oo[r + o * i] = (0..n).map(|m| c[m + n * r] * half[m]).sum();
         }
@@ -1226,11 +1204,11 @@ fn check_energy_weighted(what: &str, plan: &Plan<Run>) {
     let found = &out.w_ao;
     let bar = (q * n) as f64 * f64::EPSILON;
     let largest = max_abs(&want);
-    let off = max_abs_difference(found, &want);
+    let off = max_abs_diff(found, &want);
     // The SCF's part alone, for the size of what the MP2 adds.
     let mut scf_part = vec![0.0; n * n];
     add_block(n, c, 0, o, &hf, &mut scf_part);
-    let correction = max_abs_difference(found, &scf_part);
+    let correction = max_abs_diff(found, &scf_part);
     println!(
         "{what}: W, largest {largest:.3e}, the MP2's part {correction:.3e}, {:.2e} of the \
          largest off the host's, bar {bar:.2e}",
@@ -1342,7 +1320,7 @@ fn check_gradient(name: &str) {
         .collect();
     assert_eq!(total.len(), reference.len(), "{name}: n_atom × 3");
     assert!(total.iter().all(|x| x.is_finite()), "{name}: finite");
-    let off = max_abs_difference(&total, &reference);
+    let off = max_abs_diff(&total, &reference);
     let n_atom = reference.len() / 3;
     let sums: Vec<f64> = (0..3)
         .map(|k| (0..n_atom).map(|a| total[3 * a + k]).sum())

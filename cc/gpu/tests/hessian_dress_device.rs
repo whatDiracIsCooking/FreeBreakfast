@@ -17,33 +17,19 @@ use std::sync::Mutex;
 
 use fb_cc::ccsd::dress::{DressPhase, Dressed};
 use fb_cc::ccsd::hessian::dress::FirstOrderDress;
-use fb_core_gpu::budget::{Backing, Caps, Ledger};
+use fb_core::testing::Seeded;
 use fb_core_gpu::device::{ForkStream, GpuResources, part_mut};
 use fb_core_gpu::flow::fan_out;
+use fb_core_gpu::testing::ledger;
 
 /// Frozen, active occupied and virtual orbitals, and aux rows.
 const ORBITALS: (usize, usize, usize) = (1, 3, 7);
 const N_AUX: usize = 23;
 const N: usize = ORBITALS.0 + ORBITALS.1 + ORBITALS.2;
 
-/// Uniform in [-1, 1): splitmix64.
-fn seeded(n: usize, seed: u64) -> Vec<f64> {
-    let mut state = seed;
-    (0..n)
-        .map(|_| {
-            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^= z >> 31;
-            (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-        })
-        .collect()
-}
-
 /// `n_aux` dense symmetric rows, `n_mo × n_mo` row-major, from `seed`.
 fn rows(seed: u64) -> Vec<Vec<f64>> {
-    let raw = seeded(N_AUX * N * N, seed);
+    let raw = Seeded::splitmix64(seed).uniform(N_AUX * N * N);
     (0..N_AUX)
         .map(|q| {
             let mut b = vec![0.0; N * N];
@@ -118,7 +104,13 @@ fn problem() -> Problem {
     let n_occ = f + o;
     let dense = rows(7);
     let first_dense = rows(17);
-    let tenth = |seed| seeded(o * v, seed).iter().map(|x| 0.1 * x).collect();
+    let tenth = |seed| {
+        Seeded::splitmix64(seed)
+            .uniform(o * v)
+            .iter()
+            .map(|x| 0.1 * x)
+            .collect()
+    };
     let eps = (0..N)
         .map(|p| {
             if p < n_occ {
@@ -136,7 +128,7 @@ fn problem() -> Problem {
         t1: tenth(11),
         t1_x: tenth(13),
         eps,
-        eps_x: seeded(N, 19),
+        eps_x: Seeded::splitmix64(19).uniform(N),
     }
 }
 
@@ -176,8 +168,7 @@ fn run(grant: usize, n_gpus: usize, kind: Kind<'_>, on_device: bool) -> Ends {
     };
     let writes_ov = matches!(kind, Kind::Dress(..) | Kind::Hessian(_, Some(_), _, _));
     let devices = vec![0; n_gpus];
-    let caps = Caps::read(&devices, &vec![None; n_gpus], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices.clone(), false);
+    let ledger = ledger(&devices).unwrap();
     let budget = ledger.budget("test");
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();

@@ -43,19 +43,23 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{fock_blocks, turn_blocks, upload};
+use common::{fock_blocks, turn_blocks};
 use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::hessian::store;
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_cc::eom::solve::{Context, Phases, Sigma, Tenants, Work, tenants, zeta};
+use fb_core::dense::matmul;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream};
+use fb_core::testing::Seeded;
+use fb_core::testing::fd::extrapolated;
+use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Lease, Ledger, LockId};
+use fb_core_gpu::device::{ForkStream, GpuResources};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, GpuStreams, Held, Locks, Placement as Gpus, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::{download, ledger, upload};
 
 /// `n_aux`, `n_frz`, `n_act`, `n_vir`: a frozen orbital, so every dressed
 /// block has a frozen row; three occupied orbitals, so a block of two
@@ -71,20 +75,13 @@ const STENCIL: f64 = 1e-8;
 /// The bar of a placement against the widest run, relative.
 const PLACED: f64 = 1e-12;
 
-/// Uniform in [-1, 1): splitmix64, so each tensor's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
 /// `n` seeded numbers in [-1, 1) at `scale`.
 fn seeded(n: usize, seed: u64, scale: f64) -> Vec<f64> {
-    let mut state = seed;
-    (0..n).map(|_| scale * uniform(&mut state)).collect()
+    Seeded::splitmix64(seed)
+        .uniform(n)
+        .into_iter()
+        .map(|x| scale * x)
+        .collect()
 }
 
 /// `n_occ` and `n_mo`.
@@ -120,32 +117,14 @@ fn pairs(seed: u64, scale: f64) -> Vec<f64> {
 /// `n` seeded symmetric `n_mo × n_mo` matrices.
 fn symmetric_rows(n: usize, seed: u64) -> Vec<f64> {
     let (_, m) = orbitals();
-    let s = seeded(n * m * m, seed, 1.0);
-    let mut out = vec![0.0; s.len()];
-    for r in 0..n {
-        for p in 0..m {
-            for q in 0..m {
-                let at = |p: usize, q: usize| (r * m + p) * m + q;
-                out[at(p, q)] = 0.5 * (s[at(p, q)] + s[at(q, p)]);
-            }
-        }
-    }
-    out
+    let mut rng = Seeded::splitmix64(seed);
+    (0..n).flat_map(|_| rng.symmetric(m)).collect()
 }
 
-/// `a b`, both `n_mo × n_mo` row-major.
+/// `a b`, both `n_mo × n_mo` row-major: column-major `bᵀ aᵀ`.
 fn mul(a: &[f64], b: &[f64]) -> Vec<f64> {
     let (_, m) = orbitals();
-    let mut out = vec![0.0; m * m];
-    for p in 0..m {
-        for r in 0..m {
-            let x = a[p * m + r];
-            for q in 0..m {
-                out[p * m + q] += x * b[r * m + q];
-            }
-        }
-    }
-    out
+    matmul(b, a, m, m, m)
 }
 
 /// `a + s b`.
@@ -355,20 +334,12 @@ impl Direction {
     }
 }
 
-/// `buf` on the host, from logical GPU `k`, synced.
-fn download(budget: &Budget<'_>, k: usize, stream: &Stream, buf: &DeviceBuf<f64>) -> Vec<f64> {
-    let out = budget.pinned::<f64>(k, buf.len());
-    stream.download(out, buf).unwrap().sync().unwrap().to_vec()
-}
-
 /// The guards of `n` logical GPUs of card 0 and their ledger.
 fn cards(n: usize) -> (Ledger, Vec<std::sync::Mutex<GpuResources>>) {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let devices = vec![0; n];
-    let caps = Caps::read(&devices, &vec![None; n], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&vec![0; n]).unwrap();
     (ledger, (0..n).map(|k| GpuResources::new(k, 0)).collect())
 }
 
@@ -608,6 +579,7 @@ impl Step<Run> for Zeta {
 fn zeta_of(c: &Case, directions: &[&Direction], at: Placement) -> Vec<f64> {
     fb_cc::check_library().unwrap();
     let devices = vec![0; at.n];
+    // Not fb_core_gpu::testing::ledger: every buffer NaN-filled.
     let caps = Caps::read(&devices, &vec![None; at.n], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
         ledger: Ledger::new(caps, Backing::Real, devices.clone(), true),
@@ -634,7 +606,7 @@ fn zeta_of(c: &Case, directions: &[&Direction], at: Placement) -> Vec<f64> {
 fn lagrangian(budget: &Budget<'_>, gpu: &GpuResources, c: &Case) -> f64 {
     let (q, _, o, v) = DIMS;
     let (ring, stream) = (ForkStream::new(0), gpu.stream());
-    let up = |y: &[f64]| upload(budget, 0, stream, y);
+    let up = |y: &[f64]| upload(budget, 0, stream, y).unwrap();
     let (x, _) = integrals(c, &c.t1, &vec![0.0; c.t1.len()]);
     let [b_oo, b_ov, b_vo, b_vv] = &x.blocks;
     let (u, g, [f_ov, fp_oo, fp_vv]) = turn_blocks((0, o, v, q), &c.t2, b_ov, &x.fock);
@@ -662,10 +634,10 @@ fn lagrangian(budget: &Budget<'_>, gpu: &GpuResources, c: &Case) -> f64 {
         ))
         .unwrap(),
     );
-    let residual = download(budget, 0, stream, &out);
+    let residual = download(budget, 0, stream, &out).unwrap();
     let mut energy = budget.device::<f64>(0, 1);
     (phase.energy(gpu, &d_g, &t1, &t2, &mut energy, &mut scratch)).unwrap();
-    let energy = download(budget, 0, stream, &energy)[0];
+    let energy = download(budget, 0, stream, &energy).unwrap()[0];
 
     let ladder = LadderPhase::new(q, o, v, usize::MAX).unwrap();
     let mut slices = vec![f64::NAN; ladder.slices_len()];
@@ -718,7 +690,7 @@ fn ccsd_sigma_zeta_is_symmetric_and_the_lagrangians_second_difference() {
     let l = |s: f64| lagrangian(&budget, &held, &c.moved(s, &a));
     let at = l(0.0);
     let second = |h: f64| (l(h) - 2.0 * at + l(-h)) / (h * h);
-    let want = (4.0 * second(1e-3) - second(2e-3)) / 3.0;
+    let want = extrapolated(second(1e-3), second(2e-3));
     let got = a.pair(za);
     let miss = (got - want).abs() / want.abs();
     println!(

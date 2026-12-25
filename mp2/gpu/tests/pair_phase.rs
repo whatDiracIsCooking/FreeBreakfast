@@ -10,9 +10,11 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{ForkStream, GpuResources, Stream};
+use fb_core::primitives::lower_index;
+use fb_core::testing::Seeded;
+use fb_core_gpu::device::{ForkStream, GpuResources};
 use fb_core_gpu::flow::fan_out;
+use fb_core_gpu::testing::{download, ledger, upload};
 use fb_mp2::{PairPhase, sum};
 
 /// 140 auxiliary functions, 7 active occupied orbitals and 130 virtuals:
@@ -22,34 +24,15 @@ use fb_mp2::{PairPhase, sum};
 /// blocks of two orbitals and not `B_ia` whole.
 const DIMS: (usize, usize, usize) = (140, 7, 130);
 
-/// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
-/// `values` on GPU `gpu`'s device, through `stream`, synced.
-fn device_on(budget: &Budget<'_>, gpu: usize, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(gpu, values.len());
-    let mut staged = budget.pinned::<f64>(gpu, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
 /// The seeded inputs: `B_ia` with entries of order one, the occupied
 /// energies in [-2, -0.5] and the virtual ones in [0.5, 3], so every
 /// denominator is at most -2.
 fn inputs() -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let (q, o, v) = DIMS;
-    let mut state = 2564;
-    let b_ia = (0..q * o * v).map(|_| uniform(&mut state)).collect();
-    let eps_occ = (0..o).map(|_| -1.25 + 0.75 * uniform(&mut state)).collect();
-    let eps_vir = (0..v).map(|_| 1.75 + 1.25 * uniform(&mut state)).collect();
+    let mut rng = Seeded::splitmix64(2564);
+    let b_ia = rng.uniform(q * o * v);
+    let eps_occ = (0..o).map(|_| -1.25 + 0.75 * rng.next_f64()).collect();
+    let eps_vir = (0..v).map(|_| 1.75 + 1.25 * rng.next_f64()).collect();
     (b_ia, eps_occ, eps_vir)
 }
 
@@ -121,16 +104,15 @@ fn the_pair_energies_match_the_hosts_resident_streamed_and_ragged() {
     let bar = 1e-12 * (e_os + e_ss).abs();
     assert!(e_os < -1.0 && e_ss < -1.0, "E_os = {e_os}, E_ss = {e_ss}");
 
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
+    let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     fb_core_gpu::check_library().unwrap();
     fb_mp2::check_library().unwrap();
     let gpu = GpuResources::new(0, 0);
     let held = gpu.lock().unwrap();
     let ring = ForkStream::new(0);
-    let d_occ = device_on(&budget, 0, held.stream(), &eps_occ);
-    let d_vir = device_on(&budget, 0, held.stream(), &eps_vir);
+    let d_occ = upload(&budget, 0, held.stream(), &eps_occ).unwrap();
+    let d_vir = upload(&budget, 0, held.stream(), &eps_vir).unwrap();
 
     let words = size_of::<f64>();
     let whole = q * o * v;
@@ -162,8 +144,7 @@ fn the_pair_energies_match_the_hosts_resident_streamed_and_ragged() {
             )
             .unwrap();
         drop(staging);
-        let out = budget.pinned::<f64>(0, 2 * o * o);
-        let got = held.stream().download(out, &pairs).unwrap().sync().unwrap();
+        let got = download(&budget, 0, held.stream(), &pairs).unwrap();
 
         for spin in 0..2 {
             for j in 0..o {
@@ -213,9 +194,7 @@ fn the_pair_energies_match_the_hosts_resident_streamed_and_ragged() {
 fn two_gpus_shares_gather_to_the_one_gpu_runs_pair_energies() {
     let (q, o, v) = DIMS;
     let (b_ia, eps_occ, eps_vir) = inputs();
-    let devices = [0, 0];
-    let caps = Caps::read(&devices, &[None, None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices.to_vec(), false);
+    let ledger = ledger(&[0, 0]).unwrap();
     let budget = ledger.budget("test");
     fb_core_gpu::check_library().unwrap();
     fb_mp2::check_library().unwrap();
@@ -225,8 +204,8 @@ fn two_gpus_shares_gather_to_the_one_gpu_runs_pair_energies() {
     let mut cards: Vec<_> = (gpus.iter().enumerate())
         .map(|(k, gpu)| {
             let held = gpu.lock().unwrap();
-            let d_occ = device_on(&budget, k, held.stream(), &eps_occ);
-            let d_vir = device_on(&budget, k, held.stream(), &eps_vir);
+            let d_occ = upload(&budget, k, held.stream(), &eps_occ).unwrap();
+            let d_vir = upload(&budget, k, held.stream(), &eps_vir).unwrap();
             (held, ForkStream::new(0), d_occ, d_vir)
         })
         .collect();
@@ -250,14 +229,13 @@ fn two_gpus_shares_gather_to_the_one_gpu_runs_pair_energies() {
                     held.stream().fill(&mut scratch, 0xFF).unwrap();
                     held.stream().fill(&mut pairs, 0xFF).unwrap();
                     let staging = budget.pinned::<f64>(k, phase.staging_len());
-                    let out = budget.pinned::<f64>(k, 2 * o * o);
-                    (k, (held, ring, d_occ, d_vir), scratch, pairs, staging, out)
+                    (k, (held, ring, d_occ, d_vir), scratch, pairs, staging)
                 })
                 .collect();
             let b_ia = &b_ia;
             let shares = fan_out(
                 work,
-                |(k, (held, ring, d_occ, d_vir), mut scratch, mut pairs, staging, out)| {
+                |(k, (held, ring, d_occ, d_vir), mut scratch, mut pairs, staging)| {
                     let staging = phase.run_share(
                         (k, n),
                         held,
@@ -270,8 +248,7 @@ fn two_gpus_shares_gather_to_the_one_gpu_runs_pair_energies() {
                         &mut pairs,
                     )?;
                     drop(staging);
-                    let got = held.stream().download(out, &pairs)?.sync()?;
-                    Ok(got.to_vec())
+                    download(&budget, k, held.stream(), &pairs)
                 },
             )
             .unwrap();
@@ -329,7 +306,7 @@ fn a_deal_covers_every_block_pair_once() {
                     }
                     // Row I of the walk starts after 1 + 2 + … + I block pairs.
                     let (block_i, block_j) = (i / 2, j / 2);
-                    let p = block_i * (block_i + 1) / 2 + block_j;
+                    let p = lower_index(block_i, block_j);
                     assert_eq!(got, (p % n) as f64, "{n} GPUs: pair ({i}, {j})");
                 }
             }

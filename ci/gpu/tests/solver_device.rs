@@ -42,13 +42,16 @@ use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::{Roots, Solver};
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::{lower_index, max_abs, triangle_len};
+use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf, Span,
+    Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf, Span,
 };
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
+use fb_core_gpu::testing::ledger;
 use oracles::host_spin_square;
 use oracles::space::host_spin_square_space;
 use std::f64::consts::FRAC_1_SQRT_2;
@@ -297,9 +300,8 @@ fn run(jobs: Vec<Job>) -> Vec<Outcome> {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
     fb_ci::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
-        ledger: Ledger::new(caps, Backing::Real, vec![0], false),
+        ledger: ledger(&[0]).unwrap(),
         locks: Locks::new(&[0]),
         jobs,
         probe: Slot::new(),
@@ -410,26 +412,16 @@ fn the_roots_match_pyscfs_singlets_and_triplets() {
     }
 }
 
-/// Uniform in [-1, 1): splitmix64.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
 /// The packed vectors of `x`, `m (m + 1) / 2` each, unpacked: element
 /// `(a, b)` the triangle's `(max, min)`, over √2 off the diagonal.
+// Not fb_core::primitives::unpack_lower: each off-diagonal element is over √2.
 fn host_unpack(m: usize, x: &[f64]) -> Vec<f64> {
-    let tri = m * (m + 1) / 2;
-    x.chunks(tri)
+    x.chunks(triangle_len(m))
         .flat_map(|v| {
             (0..m * m).map(move |e| {
                 let (a, b) = (e / m, e % m);
                 let (hi, lo) = (a.max(b), a.min(b));
-                let value = v[hi * (hi + 1) / 2 + lo];
+                let value = v[lower_index(hi, lo)];
                 if a == b { value } else { FRAC_1_SQRT_2 * value }
             })
         })
@@ -437,6 +429,7 @@ fn host_unpack(m: usize, x: &[f64]) -> Vec<f64> {
 }
 
 /// The full vectors of `x`, `m²` each, packed.
+// Not fb_core::primitives::pack_lower: each off-diagonal pair is summed over √2.
 fn host_pack(m: usize, x: &[f64]) -> Vec<f64> {
     x.chunks(m * m)
         .flat_map(|v| {
@@ -482,12 +475,12 @@ fn s2_on_a_vector_matches_the_host_oracle() {
         let symmetric = na == nb;
         let m = alpha.count();
         let length = if symmetric {
-            m * (m + 1) / 2
+            triangle_len(m)
         } else {
             m * beta.count()
         };
-        let mut state = 3062 + 10 * n as u64 + na as u64;
-        let x: Vec<f64> = (0..length * k).map(|_| uniform(&mut state)).collect();
+        let mut rng = Seeded::splitmix64(3062 + 10 * n as u64 + na as u64);
+        let x = rng.uniform(length * k);
         fulls.push(if symmetric {
             host_unpack(m, &x)
         } else {
@@ -519,12 +512,8 @@ fn s2_on_a_vector_matches_the_host_oracle() {
         } else {
             want
         };
-        let top = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-        let off = result
-            .spin
-            .iter()
-            .zip(&want)
-            .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        let top = max_abs(&want);
+        let off = max_abs_diff(&result.spin, &want);
         assert!(off <= 1e-12 * top, "{name}: S^2 off by {off:e} of {top:e}");
     }
 }
@@ -679,8 +668,8 @@ fn s2_over_a_space_matches_the_host_oracle() {
             "{}: a space of one block",
             job.name
         );
-        let mut state = 4471 + dim as u64;
-        job.x = Some((0..dim * k).map(|_| uniform(&mut state)).collect());
+        let mut rng = Seeded::splitmix64(4471 + dim as u64);
+        job.x = Some(rng.uniform(dim * k));
         job.roots = 1;
     }
     let inputs: Vec<(String, StringSet, StringSet, Space, Vec<f64>)> = jobs
@@ -701,12 +690,8 @@ fn s2_over_a_space_matches_the_host_oracle() {
             .chunks(space.dimension())
             .flat_map(|c| host_spin_square_space((alpha, beta, space), c))
             .collect();
-        let top = want.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-        let off = result
-            .spin
-            .iter()
-            .zip(&want)
-            .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        let top = max_abs(&want);
+        let off = max_abs_diff(&result.spin, &want);
         assert!(off <= 1e-12 * top, "{name}: S^2 off by {off:e} of {top:e}");
     }
 }

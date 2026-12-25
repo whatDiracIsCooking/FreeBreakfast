@@ -29,6 +29,8 @@ log.workspace = true
 [dev-dependencies]
 # The gates' fast switch, `fast_tests`, read by the slow cases (fb_core::testing).
 fb-core = { workspace = true, features = ["test-support"] }
+# The test ledger and the device round trips (fb_core_gpu::testing).
+fb-core-gpu = { workspace = true, features = ["test-support"] }
 # The residual phase's start against the DF-MP2 pair phase's energy on the
 # same slab (`tests/residual_device.rs`).
 fb-mp2.workspace = true

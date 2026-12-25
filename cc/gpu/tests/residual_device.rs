@@ -33,31 +33,18 @@
 use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+use fb_core::primitives::max_abs;
+use fb_core::testing::Seeded;
+use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part};
 use fb_core_gpu::flow::fan_out;
+use fb_core_gpu::testing::{download, ledger, upload};
 use fb_mp2::PairPhase;
 
 /// `n_aux`, `n_act`, `n_vir`: three occupied orbitals, so a block of two
 /// leaves a ragged last one, and five virtuals, so a virtual block of two
 /// does too.
 const DIMS: (usize, usize, usize) = (10, 3, 5);
-
-/// Uniform in [-1, 1): splitmix64, so each tensor's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
-/// `n` seeded numbers in [-1, 1).
-fn seeded(n: usize, seed: u64) -> Vec<f64> {
-    let mut state = seed;
-    (0..n).map(|_| uniform(&mut state)).collect()
-}
 
 /// The phase's operands on the host, in `docs/ccsd.md`'s layouts.
 struct Inputs {
@@ -87,7 +74,7 @@ fn at(o: usize, v: usize, i: usize, j: usize, a: usize, b: usize) -> usize {
 /// page's formulas.
 fn inputs() -> Inputs {
     let (q, o, v) = DIMS;
-    let s = seeded(o * o * v * v, 5);
+    let s = Seeded::splitmix64(5).uniform(o * o * v * v);
     let mut t2 = vec![0.0; o * o * v * v];
     let mut u = vec![0.0; o * o * v * v];
     for i in 0..o {
@@ -110,7 +97,7 @@ fn inputs() -> Inputs {
             }
         }
     }
-    let ov = seeded(o * v * q, 11);
+    let ov = Seeded::splitmix64(11).uniform(o * v * q);
     let mut g = vec![0.0; o * o * v * v];
     for i in 0..o {
         for j in 0..o {
@@ -124,20 +111,32 @@ fn inputs() -> Inputs {
         }
     }
     Inputs {
-        t1: seeded(o * v, 3).iter().map(|x| 0.1 * x).collect(),
+        t1: Seeded::splitmix64(3)
+            .uniform(o * v)
+            .iter()
+            .map(|x| 0.1 * x)
+            .collect(),
         t2,
         u,
         g,
-        oo: seeded(o * o * q, 13),
+        oo: Seeded::splitmix64(13).uniform(o * o * q),
         ov,
-        vo: seeded(o * v * q, 17),
-        vv: seeded(v * v * q, 19),
-        f_ov: seeded(o * v, 23),
-        f_vo: seeded(v * o, 29),
-        fp_oo: seeded(o * o, 31),
-        fp_vv: seeded(v * v, 37),
-        eps_occ: seeded(o, 41).iter().map(|x| -1.5 + 0.5 * x).collect(),
-        eps_vir: seeded(v, 43).iter().map(|x| 1.0 + 0.5 * x).collect(),
+        vo: Seeded::splitmix64(17).uniform(o * v * q),
+        vv: Seeded::splitmix64(19).uniform(v * v * q),
+        f_ov: Seeded::splitmix64(23).uniform(o * v),
+        f_vo: Seeded::splitmix64(29).uniform(v * o),
+        fp_oo: Seeded::splitmix64(31).uniform(o * o),
+        fp_vv: Seeded::splitmix64(37).uniform(v * v),
+        eps_occ: Seeded::splitmix64(41)
+            .uniform(o)
+            .iter()
+            .map(|x| -1.5 + 0.5 * x)
+            .collect(),
+        eps_vir: Seeded::splitmix64(43)
+            .uniform(v)
+            .iter()
+            .map(|x| 1.0 + 0.5 * x)
+            .collect(),
     }
 }
 
@@ -258,21 +257,6 @@ fn chain() -> f64 {
     (2 * q + 3 * o * v + o * o + v * v + 32) as f64
 }
 
-/// `values` on logical GPU `k`, through `stream`, synced.
-fn upload(budget: &Budget<'_>, k: usize, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(k, values.len());
-    let mut staged = budget.pinned::<f64>(k, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-/// The first `len` elements of `buf` on logical GPU `k`, synced.
-fn download(budget: &Budget<'_>, k: usize, stream: &Stream, buf: &DeviceBuf<f64>) -> Vec<f64> {
-    let out = budget.pinned::<f64>(k, buf.len());
-    stream.download(out, buf).unwrap().sync().unwrap().to_vec()
-}
-
 /// One logical GPU's copy of the resident operands.
 struct Resident {
     t2: DeviceBuf<f64>,
@@ -289,7 +273,7 @@ struct Resident {
 
 impl Resident {
     fn new(budget: &Budget<'_>, k: usize, stream: &Stream, x: &Inputs) -> Resident {
-        let up = |values: &[f64]| upload(budget, k, stream, values);
+        let up = |values: &[f64]| upload(budget, k, stream, values).unwrap();
         Resident {
             t2: up(&x.t2),
             u: up(&x.u),
@@ -310,14 +294,13 @@ fn cards(n: usize) -> (Ledger, Vec<std::sync::Mutex<GpuResources>>) {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let devices = vec![0; n];
-    let caps = Caps::read(&devices, &vec![None; n], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&vec![0; n]).unwrap();
     (ledger, (0..n).map(|k| GpuResources::new(k, 0)).collect())
 }
 
 /// Every element of `got` within `scale` times its bar of `expected`, the
 /// bar `ε n` times `magnitude`'s element.
+// Not fb_core::testing::assert_within: each element's bar is its own.
 fn assert_within(
     what: &str,
     got: &[f64],
@@ -349,10 +332,19 @@ fn assert_within(
 /// largest element is at most three of `(ia|jb)`'s.
 fn issue_bars(x: &Inputs) -> (f64, f64) {
     let (_, o, v) = DIMS;
-    let max = |t: &[f64]| t.iter().fold(0.0f64, |m, y| m.max(y.abs()));
-    let (t, u, g) = (max(&x.t2), max(&x.u), max(&x.g));
-    let (oo, ov, vo, vv) = (max(&x.oo), max(&x.ov), max(&x.vo), max(&x.vv));
-    let (f_ov, f_vo, fp_oo, fp_vv) = (max(&x.f_ov), max(&x.f_vo), max(&x.fp_oo), max(&x.fp_vv));
+    let (t, u, g) = (max_abs(&x.t2), max_abs(&x.u), max_abs(&x.g));
+    let (oo, ov, vo, vv) = (
+        max_abs(&x.oo),
+        max_abs(&x.ov),
+        max_abs(&x.vo),
+        max_abs(&x.vv),
+    );
+    let (f_ov, f_vo, fp_oo, fp_vv) = (
+        max_abs(&x.f_ov),
+        max_abs(&x.f_vo),
+        max_abs(&x.fp_oo),
+        max_abs(&x.fp_vv),
+    );
     let unit = (o * v) as f64 * f64::EPSILON;
     // A1, B1, C1, D1.
     let singles = vv * u * ov + u * oo * ov + u * f_ov + f_vo;
@@ -415,7 +407,8 @@ fn every_placements_residual_matches_the_hosts_dense_terms() {
                 let staging = budget.pinned::<f64>(k, phase.staging_len().max(1));
                 let down = budget.pinned::<f64>(k, phase.out_len());
                 // In place, B̃_vv's copy on this GPU.
-                let d_vv = (phase.vir_width() == 0).then(|| upload(&budget, k, h.stream(), &x.vv));
+                let d_vv = (phase.vir_width() == 0)
+                    .then(|| upload(&budget, k, h.stream(), &x.vv).unwrap());
                 (k, h, r, ring, scratch, out, staging, down, d_vv)
             })
             .collect();
@@ -502,7 +495,7 @@ fn every_placements_residual_matches_the_hosts_dense_terms() {
         );
     }
 
-    let ladder = seeded(o * o * v * v, 47);
+    let ladder = Seeded::splitmix64(47).uniform(o * o * v * v);
     let mut omega = vec![f64::NAN; widest.out_len()];
     widest.omega(&ladder, &reference, &mut omega);
     for i in 0..o {
@@ -546,7 +539,7 @@ fn omega_formed_on_gpu0_is_the_hosts_exactly() {
     let resident: Vec<_> = (held.iter().enumerate())
         .map(|(k, h)| Resident::new(&budget, k, h.stream(), &x))
         .collect();
-    let ladder = seeded(o * o * v * v, 47);
+    let ladder = Seeded::splitmix64(47).uniform(o * o * v * v);
     let widest = ResidualPhase::new(q, o, v, usize::MAX).unwrap();
     let narrowest = ResidualPhase::new(q, o, v, ResidualPhase::bytes(q, o, v, 1, v)).unwrap();
     for (phase, n) in [(widest, 1), (widest, 2), (narrowest, 1), (narrowest, 2)] {
@@ -574,7 +567,7 @@ fn omega_formed_on_gpu0_is_the_hosts_exactly() {
                     &mut out,
                 )
                 .unwrap();
-            let read = download(&budget, k, h.stream(), &out);
+            let read = download(&budget, k, h.stream(), &out).unwrap();
             outs.push((out, read));
         }
         let shares: Vec<&[f64]> = outs.iter().map(|(_, read)| &read[..]).collect();
@@ -589,14 +582,14 @@ fn omega_formed_on_gpu0_is_the_hosts_exactly() {
         shares[0] = &nan;
         let mut rest = vec![f64::NAN; phase.out_len()];
         phase.gather(&shares, &mut rest);
-        let rest = upload(&budget, 0, gpu0.stream(), &rest);
+        let rest = upload(&budget, 0, gpu0.stream(), &rest).unwrap();
         let out0 = &mut outs[0].0;
         phase.gather_rest(gpu0, n, &rest, out0).unwrap();
         let mut start = ladder.clone();
         start.resize(phase.out_len(), f64::NAN);
-        let mut omega = upload(&budget, 0, gpu0.stream(), &start);
+        let mut omega = upload(&budget, 0, gpu0.stream(), &start).unwrap();
         phase.sum(gpu0, &*out0, &mut omega).unwrap();
-        let got = download(&budget, 0, gpu0.stream(), &omega);
+        let got = download(&budget, 0, gpu0.stream(), &omega).unwrap();
         for (at, (g, w)) in got.iter().zip(&want).enumerate() {
             assert!(
                 g.to_bits() == w.to_bits() && g.is_finite(),
@@ -622,9 +615,9 @@ fn the_starts_energy_is_the_pair_phases() {
     let held = gpus[0].lock().unwrap();
     let stream = held.stream();
     let (b_ov, eps_occ, eps_vir) = (
-        upload(&budget, 0, stream, &x.ov),
-        upload(&budget, 0, stream, &x.eps_occ),
-        upload(&budget, 0, stream, &x.eps_vir),
+        upload(&budget, 0, stream, &x.ov).unwrap(),
+        upload(&budget, 0, stream, &x.eps_occ).unwrap(),
+        upload(&budget, 0, stream, &x.eps_vir).unwrap(),
     );
 
     let pairs_phase = PairPhase::new(q, o, v, usize::MAX).unwrap();
@@ -645,7 +638,7 @@ fn the_starts_energy_is_the_pair_phases() {
         )
         .unwrap();
     drop(staging);
-    let [e_os, e_ss] = fb_mp2::sum(&download(&budget, 0, stream, &pairs), o);
+    let [e_os, e_ss] = fb_mp2::sum(&download(&budget, 0, stream, &pairs).unwrap(), o);
     let e_mp2 = e_os + e_ss;
 
     let phase = ResidualPhase::new(q, o, v, usize::MAX).unwrap();
@@ -674,7 +667,7 @@ fn the_starts_energy_is_the_pair_phases() {
     phase
         .energy(&held, &g, &t1, &t2, &mut e, &mut scratch)
         .unwrap();
-    let e_start = download(&budget, 0, stream, &e)[0];
+    let e_start = download(&budget, 0, stream, &e).unwrap()[0];
     let bar = (o * o * v * v) as f64 * f64::EPSILON * e_mp2.abs();
     println!("start: E {e_start:.15}, the pair phase's {e_mp2:.15}, bar {bar:.1e}");
     assert!(e_mp2 < -0.1, "E_corr(MP2) = {e_mp2}");
@@ -684,10 +677,13 @@ fn the_starts_energy_is_the_pair_phases() {
     );
 
     assert!(
-        download(&budget, 0, stream, &t1).iter().all(|&y| y == 0.0),
+        download(&budget, 0, stream, &t1)
+            .unwrap()
+            .iter()
+            .all(|&y| y == 0.0),
         "t1 is zero"
     );
-    let got = download(&budget, 0, stream, &t2);
+    let got = download(&budget, 0, stream, &t2).unwrap();
     for i in 0..o {
         for j in 0..o {
             for a in 0..v {
@@ -723,8 +719,8 @@ fn the_update_u_phi_and_the_energy_match_the_hosts() {
     let held = gpus[0].lock().unwrap();
     let stream = held.stream();
     let phase = ResidualPhase::new(q, o, v, usize::MAX).unwrap();
-    let omega_host = seeded(phase.out_len(), 53);
-    let up = |values: &[f64]| upload(&budget, 0, stream, values);
+    let omega_host = Seeded::splitmix64(53).uniform(phase.out_len());
+    let up = |values: &[f64]| upload(&budget, 0, stream, values).unwrap();
     let (eps_occ, eps_vir, g) = (up(&x.eps_occ), up(&x.eps_vir), up(&x.g));
     let (mut omega, mut t1, mut t2) = (up(&omega_host), up(&x.t1), up(&x.t2));
     let mut scratch = budget.device::<f64>(0, phase.device_len());
@@ -746,7 +742,7 @@ fn the_update_u_phi_and_the_energy_match_the_hosts() {
     phase
         .energy(&held, &g, &t1, &t2, &mut e, &mut scratch)
         .unwrap();
-    let u_got = download(&budget, 0, stream, &u);
+    let u_got = download(&budget, 0, stream, &u).unwrap();
     let u_mag: Vec<f64> = (0..o * o * v * v)
         .map(|at| {
             let (ij, ab) = (at / (v * v), at % (v * v));
@@ -763,7 +759,7 @@ fn the_update_u_phi_and_the_energy_match_the_hosts() {
     let gi = |k, l, c, d| x.g[at(o, v, k, l, c, d)];
     let ui = |k, l, c, d| x.u[at(o, v, k, l, c, d)];
     let n_phi = (o * o * v + 4) as f64 * f64::EPSILON;
-    let phi_vv_got = download(&budget, 0, stream, &phi_vv);
+    let phi_vv_got = download(&budget, 0, stream, &phi_vv).unwrap();
     for b in 0..v {
         for c in 0..v {
             let (mut sum, mut mag) = (0.0, 0.0);
@@ -784,7 +780,7 @@ fn the_update_u_phi_and_the_energy_match_the_hosts() {
             );
         }
     }
-    let phi_oo_got = download(&budget, 0, stream, &phi_oo);
+    let phi_oo_got = download(&budget, 0, stream, &phi_oo).unwrap();
     for k in 0..o {
         for j in 0..o {
             let (mut sum, mut mag) = (0.0, 0.0);
@@ -819,7 +815,7 @@ fn the_update_u_phi_and_the_energy_match_the_hosts() {
             }
         }
     }
-    let e_got = download(&budget, 0, stream, &e)[0];
+    let e_got = download(&budget, 0, stream, &e).unwrap()[0];
     let bar = (o * o * v * v + 8) as f64 * f64::EPSILON * e_mag;
     println!("energy: {e_got:.15} against {e_ref:.15}, bar {bar:.1e}");
     assert!((e_got - e_ref).abs() <= bar, "E {e_got} against {e_ref}");
@@ -828,9 +824,9 @@ fn the_update_u_phi_and_the_energy_match_the_hosts() {
         .update(&held, &eps_occ, &eps_vir, &mut omega, &mut t1, &mut t2)
         .unwrap();
     let (dt, t1_got, t2_got) = (
-        download(&budget, 0, stream, &omega),
-        download(&budget, 0, stream, &t1),
-        download(&budget, 0, stream, &t2),
+        download(&budget, 0, stream, &omega).unwrap(),
+        download(&budget, 0, stream, &t1).unwrap(),
+        download(&budget, 0, stream, &t2).unwrap(),
     );
     let base = o * o * v * v;
     let check = |what: &str, at: usize, d: f64, t: f64, got_dt: f64, got_t: f64| {

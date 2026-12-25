@@ -39,6 +39,8 @@ use fb_cc::ccsd::hessian::amplitudes::{self, Options};
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::eom::solve::{Context, Phases, Sigma, Work, tenants};
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Lease, Ledger, LockId};
 use fb_core_gpu::device::ForkStream;
 use fb_core_gpu::flow::{
@@ -324,6 +326,7 @@ fn run<S: Step<Run, Output = Solved> + Copy>(
     gpus: usize,
 ) -> (Vec<f64>, Option<Ended>) {
     let devices = vec![0; gpus];
+    // Not fb_core_gpu::testing::ledger: every buffer NaN-filled.
     let caps = Caps::read(&devices, &vec![None; gpus], None, Backing::Real).unwrap();
     let bus = Arc::new(Run {
         ledger: Ledger::new(caps, Backing::Real, devices.clone(), true),
@@ -406,9 +409,8 @@ const OPTIONS: Options = Options {
 
 /// The largest magnitude of `a − b`, every element of `a` finite.
 fn largest(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
     assert!(a.iter().all(|x| x.is_finite()), "an element not written");
-    (a.iter().zip(b)).fold(0.0, |m: f64, (x, y)| m.max((x - y).abs()))
+    max_abs_diff(a, b)
 }
 
 /// Each row's t^x against the harness's dense t^x within 1e-7, and its
@@ -425,7 +427,7 @@ fn t_x_at_the_harness_points_is_the_dense_solves_and_its_residual_is_under_the_b
         let (columns, ended) = run(Solve, case.clone_inputs(), 1);
         let ended = ended.unwrap().expect("every column converges");
         let miss = largest(&columns, &want);
-        let norm = want.iter().fold(0.0, |m: f64, x| m.max(x.abs()));
+        let norm = max_abs(&want);
         let (residual, _) = run(
             Residual,
             Case {

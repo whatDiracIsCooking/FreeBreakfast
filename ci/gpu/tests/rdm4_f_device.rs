@@ -42,26 +42,17 @@ mod oracles;
 use fb_ci::rdm::{Parity, rdm4_f, rdm4_f_scratch_len};
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::{
-    Backing, Budget, Caps, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger,
-};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part_mut};
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, max_abs_diff};
+use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch, Ledger};
+use fb_core_gpu::device::{GpuResources, Stream, part_mut};
+use fb_core_gpu::testing::{download, upload};
 use oracles::space::{RAS_SPACES, Ras};
 use oracles::{host_sigma, host_trans_rdm3};
 
-/// Uniform in [-1, 1): splitmix64, so each case's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
 /// A random unit vector of `dim`.
-fn unit(dim: usize, state: &mut u64) -> Vec<f64> {
-    let mut x: Vec<f64> = (0..dim).map(|_| uniform(state)).collect();
+fn unit(dim: usize, rng: &mut Seeded) -> Vec<f64> {
+    let mut x = rng.uniform(dim);
     let norm = x.iter().map(|a| a * a).sum::<f64>().sqrt();
     x.iter_mut().for_each(|a| *a /= norm);
     x
@@ -69,8 +60,8 @@ fn unit(dim: usize, state: &mut u64) -> Vec<f64> {
 
 /// A random unit vector over one set of `m` strings for both spins of
 /// swap parity `sign`, `c(b, a) = sign c(a, b)`: `u + sign uᵀ` normalized.
-fn of_parity(m: usize, sign: f64, state: &mut u64) -> Vec<f64> {
-    let u = unit(m * m, state);
+fn of_parity(m: usize, sign: f64, rng: &mut Seeded) -> Vec<f64> {
+    let u = unit(m * m, rng);
     let mut c: Vec<f64> = (0..m * m)
         .map(|k| u[k] + sign * u[(k % m) * m + k / m])
         .collect();
@@ -80,31 +71,16 @@ fn of_parity(m: usize, sign: f64, state: &mut u64) -> Vec<f64> {
 }
 
 /// A random real symmetric `n × n` f, row-major.
-fn random_f(n: usize, state: &mut u64) -> Vec<f64> {
+fn random_f(n: usize, rng: &mut Seeded) -> Vec<f64> {
     let mut f = vec![0.0; n * n];
     for p in 0..n {
         for q in 0..=p {
-            let x = uniform(state);
+            let x = rng.next_f64();
             f[p * n + q] = x;
             f[q * n + p] = x;
         }
     }
     f
-}
-
-/// `values` on GPU 0, synced.
-fn device(budget: &Budget<'_>, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(0, values.len());
-    let mut staged = budget.pinned::<f64>(0, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-/// `d` read back to the host, after `stream` drains.
-fn read(budget: &Budget<'_>, stream: &Stream, d: &impl DeviceSlice<f64>) -> Vec<f64> {
-    let host = budget.pinned::<f64>(0, d.len());
-    stream.download(host, d).unwrap().sync().unwrap().to_vec()
 }
 
 /// The device copy of `set` in `table` on GPU 0, with the tables of
@@ -131,8 +107,7 @@ fn strings<'a>(
 fn ledger() -> Ledger {
     fb_ci::check_library().unwrap();
     fb_core_gpu::check_library().unwrap();
-    let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
-    Ledger::new(caps, Backing::Real, vec![0], false)
+    fb_core_gpu::testing::ledger(&[0]).unwrap()
 }
 
 /// A finished ledger on GPU 0 whose one step, `tables`, holds `device`'s
@@ -169,7 +144,10 @@ fn run(
     let dev_a = strings(budget, stream, lease.device(0, span_a), alpha, spaces);
     let dev_b = span_b.map(|span| strings(budget, stream, lease.device(0, span), beta, None));
     let dev_b = dev_b.as_ref().unwrap_or(&dev_a);
-    let (cd, fd) = (device(budget, stream, c), device(budget, stream, f));
+    let (cd, fd) = (
+        upload(budget, 0, stream, c).unwrap(),
+        upload(budget, 0, stream, f).unwrap(),
+    );
     let mut dm4f = budget.device::<f64>(0, alpha.n_orbitals().pow(6));
     stream.fill(&mut dm4f, 0xff).unwrap();
     let mut work = budget.device::<f64>(0, scratch.max(1));
@@ -183,7 +161,7 @@ fn run(
         &mut work,
     )
     .map_err(|e| e.kind);
-    (tiles, read(budget, stream, &dm4f))
+    (tiles, download(budget, 0, stream, &dm4f).unwrap())
 }
 
 /// dm4f by the host's operators: `host_trans_rdm3`'s dm3 of `c` and F|c⟩.
@@ -194,32 +172,29 @@ fn host_rdm4_f(alpha: &StringSet, beta: &StringSet, c: &[f64], f: &[f64]) -> Vec
 }
 
 /// `max |a − b|` over `max |b|`.
+// Not `relative_diff`: an all-zero `b` is floored at the least positive double.
 fn relative(a: &[f64], b: &[f64]) -> f64 {
     assert_eq!(a.len(), b.len());
-    let off = a
-        .iter()
-        .zip(b)
-        .fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
-    let top = b.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
-    off / top.max(f64::MIN_POSITIVE)
+    let top = max_abs(b);
+    max_abs_diff(a, b) / top.max(f64::MIN_POSITIVE)
 }
 
 /// A case: its orbitals and electrons of each spin, its vector's declared
-/// parity, and the vector drawn from `state`: of that parity over one set,
+/// parity, and the vector drawn from `rng`: of that parity over one set,
 /// or a random unit vector for [`Parity::None`].
 fn case(
     (n, na, nb): (usize, usize, usize),
     parity: Parity,
-    state: &mut u64,
+    rng: &mut Seeded,
 ) -> (StringSet, StringSet, Vec<f64>) {
     let (alpha, beta) = (
         StringSet::new(n, na).unwrap(),
         StringSet::new(n, nb).unwrap(),
     );
     let c = match parity {
-        Parity::Even => of_parity(alpha.count(), 1.0, state),
-        Parity::Odd => of_parity(alpha.count(), -1.0, state),
-        Parity::None => unit(alpha.count() * beta.count(), state),
+        Parity::Even => of_parity(alpha.count(), 1.0, rng),
+        Parity::Odd => of_parity(alpha.count(), -1.0, rng),
+        Parity::None => unit(alpha.count() * beta.count(), rng),
     };
     (alpha, beta, c)
 }
@@ -244,10 +219,10 @@ fn rdm4_f_matches_the_host_operator_product() {
         ((4, 2, 1), Parity::None),
         ((6, 3, 2), Parity::None),
     ] {
-        let mut state = 4700 + (shape.0 * 100 + shape.1 * 10 + shape.2) as u64;
-        let (alpha, beta, c) = case(shape, parity, &mut state);
+        let mut rng = Seeded::splitmix64(4700 + (shape.0 * 100 + shape.1 * 10 + shape.2) as u64);
+        let (alpha, beta, c) = case(shape, parity, &mut rng);
         let n = shape.0;
-        let f = random_f(n, &mut state);
+        let f = random_f(n, &mut rng);
         let n_det = c.len();
         let scratch = rdm4_f_scratch_len(n, n_det, n_det, parity);
         let (tiles, got) = run(
@@ -275,8 +250,8 @@ fn at_f_one_rdm4_f_is_n_dm3() {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     for (shape, parity) in [((6, 3, 3), Parity::Even), ((6, 3, 2), Parity::None)] {
-        let mut state = 4701 + (shape.1 * 10 + shape.2) as u64;
-        let (alpha, beta, c) = case(shape, parity, &mut state);
+        let mut rng = Seeded::splitmix64(4701 + (shape.1 * 10 + shape.2) as u64);
+        let (alpha, beta, c) = case(shape, parity, &mut rng);
         let n = shape.0;
         let one: Vec<f64> = (0..n * n)
             .map(|k| if k % (n + 1) == 0 { 1.0 } else { 0.0 })
@@ -315,10 +290,10 @@ fn tiles_of_one_match_one_tile() {
         ((4, 2, 2), Parity::None, 36),
         ((6, 3, 3), Parity::Even, 210),
     ] {
-        let mut state = 4702 + (shape.0 * 100) as u64;
-        let (alpha, beta, c) = case(shape, parity, &mut state);
+        let mut rng = Seeded::splitmix64(4702 + (shape.0 * 100) as u64);
+        let (alpha, beta, c) = case(shape, parity, &mut rng);
         let n = shape.0;
-        let f = random_f(n, &mut state);
+        let f = random_f(n, &mut rng);
         let sets = ((&alpha, &beta), None);
         let whole = rdm4_f_scratch_len(n, c.len(), walked, parity);
         let (tiles, want) = run(&budget, &gpu, sets, (&c, parity), &f, whole);
@@ -346,9 +321,9 @@ fn rdm4_f_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
     let gpu = gpu.lock().unwrap();
     let (alpha, beta) = (StringSet::new(4, 2).unwrap(), StringSet::new(4, 1).unwrap());
     let n_det = alpha.count() * beta.count();
-    let mut state = 4703;
-    let c = unit(n_det + 1, &mut state);
-    let f = random_f(4, &mut state);
+    let mut rng = Seeded::splitmix64(4703);
+    let c = unit(n_det + 1, &mut rng);
+    let f = random_f(4, &mut rng);
     let whole = rdm4_f_scratch_len(4, n_det, n_det, Parity::None);
     let least = rdm4_f_scratch_len(4, n_det, 1, Parity::None);
     for (v, scratch, kind) in [
@@ -364,8 +339,8 @@ fn rdm4_f_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
         assert!(got.iter().all(|x| x.is_nan()), "{what}: dm4f was written");
     }
     let wide = StringSet::new(17, 1).unwrap();
-    let c = unit(wide.count().pow(2), &mut state);
-    let f = random_f(17, &mut state);
+    let c = unit(wide.count().pow(2), &mut rng);
+    let f = random_f(17, &mut rng);
     let (tiles, got) = run(
         &budget,
         &gpu,
@@ -381,8 +356,8 @@ fn rdm4_f_refuses_a_budget_under_one_determinant_and_a_wrong_vector() {
     );
     let ras = Ras::new(RAS_SPACES[0]);
     let ext = ras.extended.dimension();
-    let cas = unit(ras.cas.0.count() * ras.cas.1.count(), &mut state);
-    let f = random_f(4, &mut state);
+    let cas = unit(ras.cas.0.count() * ras.cas.1.count(), &mut rng);
+    let f = random_f(4, &mut rng);
     let scratch = rdm4_f_scratch_len(4, ext, ext, Parity::None);
     let (tiles, got) = run(
         &budget,
@@ -427,9 +402,10 @@ fn rdm4_f_over_a_ras_space_matches_the_cas_sectors_product() {
     let gpu = gpu.lock().unwrap();
     for spec in RAS_SPACES {
         let ras = Ras::new(spec);
-        let mut state = 6506 + (spec.2[0] * 100 + spec.2[2] * 10 + spec.3.0) as u64;
-        let c = unit(ras.space.dimension(), &mut state);
-        let f = ras.zeroed_between(&random_f(spec.0, &mut state));
+        let mut rng =
+            Seeded::splitmix64(6506 + (spec.2[0] * 100 + spec.2[2] * 10 + spec.3.0) as u64);
+        let c = unit(ras.space.dimension(), &mut rng);
+        let f = ras.zeroed_between(&random_f(spec.0, &mut rng));
         let got = run_ras(&budget, &gpu, &ras, &c, &f);
         let want = host_rdm4_f(&ras.cas.0, &ras.cas.1, &ras.embed(&c), &f);
         let err = relative(&got, &want);
@@ -452,8 +428,9 @@ fn at_f_one_rdm4_f_over_a_ras_space_is_n_dm3() {
     for spec in RAS_SPACES {
         let ras = Ras::new(spec);
         let n = spec.0;
-        let mut state = 6507 + (spec.2[0] * 100 + spec.2[2] * 10 + spec.3.0) as u64;
-        let c = unit(ras.space.dimension(), &mut state);
+        let mut rng =
+            Seeded::splitmix64(6507 + (spec.2[0] * 100 + spec.2[2] * 10 + spec.3.0) as u64);
+        let c = unit(ras.space.dimension(), &mut rng);
         let one: Vec<f64> = (0..n * n)
             .map(|k| if k % (n + 1) == 0 { 1.0 } else { 0.0 })
             .collect();
@@ -486,9 +463,9 @@ fn rdm4_f_over_a_ras_space_that_does_not_bind_is_the_cas_paths() {
     let (dim, ext) = (ras.space.dimension(), ras.extended.dimension());
     assert_eq!((dim, ext), (cas_det, cas_det), "the limits do not bind");
     assert!(ras.space.blocks().len() > 1, "the RAS path, not one block");
-    let mut state = 65_060;
-    let c = unit(dim, &mut state);
-    let f = random_f(n, &mut state);
+    let mut rng = Seeded::splitmix64(65_060);
+    let c = unit(dim, &mut rng);
+    let f = random_f(n, &mut rng);
     let got = run_ras(&budget, &gpu, &ras, &c, &f);
     let cas = ((&ras.cas.0, &ras.cas.1), None);
     let scratch = rdm4_f_scratch_len(n, cas_det, cas_det, Parity::None);
@@ -514,9 +491,9 @@ fn rdm4_f_with_f_whole_over_a_ras_space_misses() {
     let gpu = gpu.lock().unwrap();
     let spec = RAS_SPACES[1];
     let ras = Ras::new(spec);
-    let mut state = 65_061;
-    let c = unit(ras.space.dimension(), &mut state);
-    let f = random_f(spec.0, &mut state);
+    let mut rng = Seeded::splitmix64(65_061);
+    let c = unit(ras.space.dimension(), &mut rng);
+    let f = random_f(spec.0, &mut rng);
     let got = run_ras(&budget, &gpu, &ras, &c, &f);
     let want = host_rdm4_f(&ras.cas.0, &ras.cas.1, &ras.embed(&c), &f);
     let miss = relative(&got, &want);

@@ -29,8 +29,11 @@ use fb_cc::ccsd::dress::{DressPhase, Dressed};
 use fb_cc::ccsd::iteration::{self, Context, Converged, Cut, Work, carve, carve_gpu0, tenants};
 use fb_cc::ccsd::lambda;
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Ledger};
-use fb_core_gpu::device::{ForkStream, GpuResources, Stream};
+use fb_core::primitives::max_abs;
+use fb_core::primitives::{lower_index, triangle_len};
+use fb_core_gpu::budget::{Budget, Kind};
+use fb_core_gpu::device::{ForkStream, GpuResources};
+use fb_core_gpu::testing::{ledger, upload};
 use serde_json::Value;
 
 /// The `ccsd` step's default DIIS ring (`[ccsd] diis_space`), which the
@@ -183,9 +186,7 @@ pub fn ccsd(
     let phases = cut.phases(cut.wide()).unwrap();
     let t = tenants(&cut, &phases, SPACE);
 
-    let devices = vec![0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("ccsd");
     let mut work = Work::budget(Work::lens(&cut, &phases, 1), &budget);
     budget.scratch(0, Kind::Device, t.device.bytes());
@@ -251,19 +252,6 @@ pub fn ccsd_nuclear_repulsion(row: &str) -> f64 {
     fb_basis::molecule::nuclear_repulsion_energy(&molecule)
 }
 
-/// `values` on logical GPU `k` through `stream`, synced.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a test's upload, read back before it returns: the harness waits, not a step's body"
-)]
-pub fn upload(budget: &Budget<'_>, k: usize, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(k, values.len());
-    let mut staged = budget.pinned::<f64>(k, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
 /// What the CCSD and Λ iterations converge to: the multipliers, the
 /// amplitudes and the CCSD correlation energy.
 pub struct Multipliers {
@@ -297,15 +285,13 @@ pub fn lambda(row: &str, case: &Value) -> Multipliers {
     let phases = lambda::phases(&cut, lambda::wide(&cut)).unwrap();
     let t = lambda::layout_of(&cut, &phases, SPACE);
 
-    let devices = vec![0];
-    let caps = Caps::read(&devices, &[None], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("ccsd_lambda");
     let guard = GpuResources::new(0, 0);
     let mut gpu = guard.lock().unwrap();
     let (core_h, c_mo) = (
-        upload(&budget, 0, gpu.stream(), &core_h),
-        upload(&budget, 0, gpu.stream(), &c_mo),
+        upload(&budget, 0, gpu.stream(), &core_h).unwrap(),
+        upload(&budget, 0, gpu.stream(), &c_mo).unwrap(),
     );
     let mut work = lambda::Work::budget(lambda::Work::lens(&cut, &phases), &budget);
     budget.scratch(0, Kind::Device, t.device.bytes());
@@ -418,7 +404,7 @@ pub fn dress(
 /// probe's own norm too (Cauchy–Schwarz on a difference of that size).
 pub fn misses(x: &[f64], want: &Value) -> [f64; 3] {
     let norm = x.iter().map(|y| y * y).sum::<f64>().sqrt();
-    let largest = x.iter().fold(0.0, |m: f64, y| m.max(y.abs()));
+    let largest = max_abs(x);
     let sines = (0..x.len()).map(|k| (1.0 + k as f64).sin());
     let s_norm = sines.clone().map(|s| s * s).sum::<f64>().sqrt();
     let probe: f64 = sines.zip(x).map(|(s, y)| s * y).sum();
@@ -448,10 +434,10 @@ pub fn h_mo(eps: &[f64], n_occ: usize, n_aux: usize, [oo, vo, vv]: [&[f64]; 3]) 
             row[p * n + r] = x;
             row[r * n + p] = x;
         };
-        let at = &oo[q * n_occ * (n_occ + 1) / 2..];
+        let at = &oo[q * triangle_len(n_occ)..];
         for i in 0..n_occ {
             for j in 0..=i {
-                put(i, j, at[i * (i + 1) / 2 + j]);
+                put(i, j, at[lower_index(i, j)]);
             }
         }
         let at = &vo[q * v * n_occ..];
@@ -460,10 +446,10 @@ pub fn h_mo(eps: &[f64], n_occ: usize, n_aux: usize, [oo, vo, vv]: [&[f64]; 3]) 
                 put(n_occ + a, i, at[a + v * i]);
             }
         }
-        let at = &vv[q * v * (v + 1) / 2..];
+        let at = &vv[q * triangle_len(v)..];
         for a in 0..v {
             for c in 0..=a {
-                put(n_occ + a, n_occ + c, at[a * (a + 1) / 2 + c]);
+                put(n_occ + a, n_occ + c, at[lower_index(a, c)]);
             }
         }
     }

@@ -44,29 +44,25 @@ use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part_mut};
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, assert_within, max_abs_diff};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
+use fb_core_gpu::device::{ForkStream, GpuResources, Stream, part_mut};
 use fb_core_gpu::flow::fan_out;
+use fb_core_gpu::testing::{download, ledger, upload};
 
 /// `n_aux`, `n_act`, `n_vir`: three occupied orbitals, so a block of two
 /// leaves a ragged last one, and five virtuals, so a virtual block of two
 /// does too.
 const DIMS: (usize, usize, usize) = (10, 3, 5);
 
-/// Uniform in [-1, 1): splitmix64, so each tensor's numbers are its own.
-fn uniform(state: &mut u64) -> f64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
 /// `n` seeded numbers in [-1, 1), times `scale`.
 fn seeded(n: usize, seed: u64, scale: f64) -> Vec<f64> {
-    let mut state = seed;
-    (0..n).map(|_| scale * uniform(&mut state)).collect()
+    Seeded::splitmix64(seed)
+        .uniform(n)
+        .into_iter()
+        .map(|x| scale * x)
+        .collect()
 }
 
 /// A tensor on the host: its elements row-major and its extents.
@@ -324,28 +320,27 @@ fn host(x: &Inputs) -> (Vec<f64>, HashMap<&'static str, f64>) {
             }
         }
     }
-    let max = |t: &[f64]| t.iter().fold(0.0f64, |m, y| m.max(y.abs()));
     let largest = HashMap::from([
-        ("l1", max(&x.l1)),
-        ("l2", max(&x.l2)),
-        ("lb", max(&lb)),
-        ("g", max(&x.g)),
-        ("lov", max(&lov)),
-        ("ov", max(&x.ov)),
-        ("vv", max(&x.vv)),
-        ("f_ov", max(&x.f_ov)),
-        ("fp_oo", max(goo)),
-        ("fp_vv", max(gvv)),
-        ("X", max(&inner1)),
-        ("Y", max(&inner2)),
-        ("W", max(&wkl)),
-        ("Xb", max(&i1)),
-        ("Yb", max(&i2)),
-        ("Wb", max(&wh)),
-        ("Zb", max(&yp)),
-        ("Vb", max(&vp)),
-        ("Fvv", max(&phi_vv)),
-        ("Foo", max(&phi_oo)),
+        ("l1", max_abs(&x.l1)),
+        ("l2", max_abs(&x.l2)),
+        ("lb", max_abs(&lb)),
+        ("g", max_abs(&x.g)),
+        ("lov", max_abs(&lov)),
+        ("ov", max_abs(&x.ov)),
+        ("vv", max_abs(&x.vv)),
+        ("f_ov", max_abs(&x.f_ov)),
+        ("fp_oo", max_abs(goo)),
+        ("fp_vv", max_abs(gvv)),
+        ("X", max_abs(&inner1)),
+        ("Y", max_abs(&inner2)),
+        ("W", max_abs(&wkl)),
+        ("Xb", max_abs(&i1)),
+        ("Yb", max_abs(&i2)),
+        ("Wb", max_abs(&wh)),
+        ("Zb", max_abs(&yp)),
+        ("Vb", max_abs(&vp)),
+        ("Fvv", max_abs(&phi_vv)),
+        ("Foo", max_abs(&phi_oo)),
     ]);
     (g2, largest)
 }
@@ -375,21 +370,6 @@ fn issue_bar(m: &HashMap<&'static str, f64>) -> f64 {
     (o * v) as f64 * f64::EPSILON * (tbar + 3.0 * ubar)
 }
 
-/// `values` on logical GPU `k`, through `stream`, synced.
-fn upload(budget: &Budget<'_>, k: usize, stream: &Stream, values: &[f64]) -> DeviceBuf<f64> {
-    let mut buf = budget.device::<f64>(k, values.len());
-    let mut staged = budget.pinned::<f64>(k, values.len());
-    staged.copy_from_slice(values);
-    drop(stream.upload(&mut buf, staged).unwrap().sync().unwrap());
-    buf
-}
-
-/// `buf` on logical GPU `k`, synced.
-fn download(budget: &Budget<'_>, k: usize, stream: &Stream, buf: &DeviceBuf<f64>) -> Vec<f64> {
-    let out = budget.pinned::<f64>(k, buf.len());
-    stream.download(out, buf).unwrap().sync().unwrap().to_vec()
-}
-
 /// One logical GPU's copy of the resident operands.
 struct Resident {
     t2: DeviceBuf<f64>,
@@ -407,7 +387,7 @@ struct Resident {
 
 impl Resident {
     fn new(budget: &Budget<'_>, k: usize, stream: &Stream, x: &Inputs) -> Resident {
-        let up = |values: &[f64]| upload(budget, k, stream, values);
+        let up = |values: &[f64]| upload(budget, k, stream, values).unwrap();
         Resident {
             t2: up(&x.t2),
             u: up(&x.u),
@@ -429,23 +409,15 @@ fn cards(n: usize) -> (Ledger, Vec<std::sync::Mutex<GpuResources>>) {
     fb_core_gpu::check_library().unwrap();
     fb_cc::check_library().unwrap();
     fb_recipes::check_library().unwrap();
-    let devices = vec![0; n];
-    let caps = Caps::read(&devices, &vec![None; n], None, Backing::Real).unwrap();
-    let ledger = Ledger::new(caps, Backing::Real, devices, false);
+    let ledger = ledger(&vec![0; n]).unwrap();
     (ledger, (0..n).map(|k| GpuResources::new(k, 0)).collect())
 }
 
 /// Every element of `got` within `bar` of `expected`; the largest error
 /// printed beside the bar.
-fn assert_within(what: &str, got: &[f64], expected: &[f64], bar: f64) {
-    let mut largest = 0.0f64;
-    for (at, (g, e)) in got.iter().zip(expected).enumerate() {
-        assert!(
-            (g - e).abs() <= bar,
-            "{what}: element {at} is {g}, against {e}, past the bar {bar:.1e}"
-        );
-        largest = largest.max((g - e).abs());
-    }
+fn within(what: &str, got: &[f64], expected: &[f64], bar: f64) {
+    assert_within(what, got, expected, bar);
+    let largest = max_abs_diff(got, expected);
     println!("{what}: the largest error {largest:.1e}, the bar {bar:.1e}");
 }
 
@@ -469,7 +441,7 @@ fn every_placements_lambda_residual_matches_the_hosts_dense_terms() {
     let x = inputs();
     let (g2_ref, largest) = host(&x);
     let bar = issue_bar(&largest);
-    let biggest = g2_ref.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+    let biggest = max_abs(&g2_ref);
     assert!(biggest > 1.0, "g2 is not trivial: {biggest}");
 
     let (ledger, gpus) = cards(2);
@@ -564,7 +536,7 @@ fn every_placements_lambda_residual_matches_the_hosts_dense_terms() {
     };
 
     let one = dealt(widest, 1);
-    assert_within("widest: g2", &one, &g2_ref, bar);
+    within("widest: g2", &one, &g2_ref, bar);
 
     let resident_bytes = 8 * LambdaPhase::resident_len(o, v);
     let cut = |w, nv| {
@@ -586,15 +558,15 @@ fn every_placements_lambda_residual_matches_the_hosts_dense_terms() {
         );
         let what = format!("width {w}, {nv} virtual rows, {n} GPU(s)");
         let g2 = dealt(phase, n);
-        assert_within(&format!("{what}: g2"), &g2, &g2_ref, bar);
-        assert_within(&format!("{what}: g2, widest"), &g2, &one, bar);
+        within(&format!("{what}: g2"), &g2, &g2_ref, bar);
+        within(&format!("{what}: g2, widest"), &g2, &one, bar);
     }
 
     // The start: λ = t.
     let h = &*held[0];
     let (t1, t2) = (
-        upload(&budget, 0, h.stream(), &x.t1),
-        upload(&budget, 0, h.stream(), &x.t2),
+        upload(&budget, 0, h.stream(), &x.t1).unwrap(),
+        upload(&budget, 0, h.stream(), &x.t2).unwrap(),
     );
     let (mut l1, mut l2) = (
         budget.device::<f64>(0, o * v),
@@ -604,8 +576,14 @@ fn every_placements_lambda_residual_matches_the_hosts_dense_terms() {
     h.stream().fill(&mut l2, 0xFF).unwrap();
     widest.start(h, &t1, &t2, &mut l1, &mut l2).unwrap();
     let bits = |y: &[f64]| y.iter().map(|y| y.to_bits()).collect::<Vec<_>>();
-    assert_eq!(bits(&download(&budget, 0, h.stream(), &l1)), bits(&x.t1));
-    assert_eq!(bits(&download(&budget, 0, h.stream(), &l2)), bits(&x.t2));
+    assert_eq!(
+        bits(&download(&budget, 0, h.stream(), &l1).unwrap()),
+        bits(&x.t1)
+    );
+    assert_eq!(
+        bits(&download(&budget, 0, h.stream(), &l2).unwrap()),
+        bits(&x.t2)
+    );
 }
 
 /// g formed on gpu0 is the host's, bit for bit, on one GPU and dealt over
@@ -668,7 +646,7 @@ fn g_formed_on_gpu0_is_the_hosts_exactly() {
                 )
                 .unwrap();
             drop(staging);
-            let read = download(&budget, k, h.stream(), &out);
+            let read = download(&budget, k, h.stream(), &out).unwrap();
             outs.push((out, read));
         }
         let shares: Vec<&[f64]> = outs.iter().map(|(_, read)| &read[..]).collect();
@@ -684,18 +662,18 @@ fn g_formed_on_gpu0_is_the_hosts_exactly() {
         shares[0] = &nan;
         let mut rest = vec![f64::NAN; phase.out_len()];
         phase.gather(&shares, &mut rest);
-        let rest = upload(&budget, 0, gpu0.stream(), &rest);
+        let rest = upload(&budget, 0, gpu0.stream(), &rest).unwrap();
         let out0 = &mut outs[0].0;
         phase.gather_rest(gpu0, n, &rest, out0).unwrap();
-        let g1_up = upload(&budget, 0, gpu0.stream(), &g1);
+        let g1_up = upload(&budget, 0, gpu0.stream(), &g1).unwrap();
         (gpu0.stream())
             .copy_device(&mut part_mut(out0, len2, ov), &g1_up)
             .unwrap();
         let mut start = ladder.clone();
         start.resize(residual.out_len(), f64::NAN);
-        let mut g = upload(&budget, 0, gpu0.stream(), &start);
+        let mut g = upload(&budget, 0, gpu0.stream(), &start).unwrap();
         residual.sum(gpu0, &*out0, &mut g).unwrap();
-        let got = download(&budget, 0, gpu0.stream(), &g);
+        let got = download(&budget, 0, gpu0.stream(), &g).unwrap();
         for (at, (g, w)) in got.iter().zip(&want).enumerate() {
             assert!(
                 g.to_bits() == w.to_bits() && g.is_finite(),
@@ -987,8 +965,10 @@ fn host1(x: &Inputs1) -> (Vec<f64>, [f64; 4]) {
             g1[a + v * i] = c1[y] - c2[y] + c3[y] - c4[y];
         }
     }
-    let max = |t: &[f64]| t.iter().fold(0.0f64, |m, y| m.max(y.abs()));
-    (g1, [max(&hh), max(&dhat), max(&bh), max(&g)])
+    (
+        g1,
+        [max_abs(&hh), max_abs(&dhat), max_abs(&bh), max_abs(&g)],
+    )
 }
 
 /// The MO store's three blocks of [`Inputs1`]'s B, every occupied
@@ -1141,7 +1121,7 @@ fn lambda_ones_residual_matches_the_hosts_dense_terms() {
     let x = inputs1();
     let (g1_ref, [hh, dhat, bh, gh]) = host1(&x);
     let bar = (o * v) as f64 * f64::EPSILON * 2.0 * (hh * dhat + bh * gh);
-    let biggest = g1_ref.iter().fold(0.0f64, |m, y| m.max(y.abs()));
+    let biggest = max_abs(&g1_ref);
     assert!(biggest > 1.0, "g1 is not trivial: {biggest}");
 
     let (store, b_vv) = store1(&x);
@@ -1151,7 +1131,9 @@ fn lambda_ones_residual_matches_the_hosts_dense_terms() {
     let budget = ledger.budget("test");
     let mut held: Vec<_> = gpus.iter().map(|gpu| gpu.lock().unwrap()).collect();
     let amps: Vec<_> = (held.iter().enumerate())
-        .map(|(k, h)| [&x.t1, &x.t2, &x.l1, &x.l2].map(|y| upload(&budget, k, h.stream(), y)))
+        .map(|(k, h)| {
+            [&x.t1, &x.t2, &x.l1, &x.l2].map(|y| upload(&budget, k, h.stream(), y).unwrap())
+        })
         .collect();
     let rings = [ForkStream::new(0), ForkStream::new(0)];
     let on = (&budget, &rings[..], &amps[..]);
@@ -1161,7 +1143,7 @@ fn lambda_ones_residual_matches_the_hosts_dense_terms() {
 
     let widest = DensityPhase::new(q, f, o, v, usize::MAX).unwrap();
     let one = run(widest, 1);
-    assert_within("Λ1, widest", &one, &g1_ref, bar);
+    within("Λ1, widest", &one, &g1_ref, bar);
     let least = DensityPhase::new(q, f, o, v, DensityPhase::least_bytes(q, f, o, v)).unwrap();
     assert_eq!(least.batch(), 1, "batches of one aux row");
     for (phase, gpus, what) in [
@@ -1170,8 +1152,8 @@ fn lambda_ones_residual_matches_the_hosts_dense_terms() {
         (least, 2, "least, 2 GPUs"),
     ] {
         let g1 = run(phase, gpus);
-        assert_within(&format!("Λ1, {what}"), &g1, &g1_ref, bar);
-        assert_within(&format!("Λ1, {what}, widest"), &g1, &one, bar);
+        within(&format!("Λ1, {what}"), &g1, &g1_ref, bar);
+        within(&format!("Λ1, {what}, widest"), &g1, &one, bar);
     }
 }
 
@@ -1234,13 +1216,13 @@ fn the_homogeneous_phases_are_g_at_lambda_less_g_at_zero() {
             )
             .unwrap();
         drop(staging);
-        let mut read = download(&budget, 0, h.stream(), &out);
+        let mut read = download(&budget, 0, h.stream(), &out).unwrap();
         read.truncate(len2);
         read
     };
     let (at_l, at_0) = (rows(full, &x), rows(full, &zero));
     let want: Vec<f64> = at_l.iter().zip(&at_0).map(|(a, b)| a - b).collect();
-    assert_within("Ŝ^Λ, homogeneous", &rows(left, &x), &want, bar);
+    within("Ŝ^Λ, homogeneous", &rows(left, &x), &want, bar);
     exactly_zero("Ŝ^Λ, homogeneous at λ = 0", &rows(left, &zero));
 
     // Λ1's residual.
@@ -1259,7 +1241,7 @@ fn the_homogeneous_phases_are_g_at_lambda_less_g_at_zero() {
     let left = full.homogeneous();
     let mut g1 = |phase: DensityPhase, x: &Inputs1| {
         let stream = held[0].stream();
-        let amps = [[&x.t1, &x.t2, &x.l1, &x.l2].map(|y| upload(&budget, 0, stream, y))];
+        let amps = [[&x.t1, &x.t2, &x.l1, &x.l2].map(|y| upload(&budget, 0, stream, y).unwrap())];
         lambda_one(
             (&budget, &ring[..], &amps[..]),
             &mut held,
@@ -1270,7 +1252,7 @@ fn the_homogeneous_phases_are_g_at_lambda_less_g_at_zero() {
     };
     let (at_l, at_0) = (g1(full, &x), g1(full, &zero));
     let want: Vec<f64> = at_l.iter().zip(&at_0).map(|(a, b)| a - b).collect();
-    assert_within("Λ1, homogeneous", &g1(left, &x), &want, bar);
+    within("Λ1, homogeneous", &g1(left, &x), &want, bar);
     exactly_zero("Λ1, homogeneous at λ = 0", &g1(left, &zero));
 }
 
