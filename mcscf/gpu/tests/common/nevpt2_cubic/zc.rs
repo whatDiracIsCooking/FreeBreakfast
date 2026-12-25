@@ -27,9 +27,12 @@
     reason = "a test's own buffers and host arrays; it reads its results back"
 )]
 
+use std::ops::Range;
+
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
+use fb_core::testing::fd::{self, Ratios};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, part_mut, split_at_mut, syevd_lwork};
 use fb_core_gpu::testing::download_at;
@@ -271,10 +274,8 @@ pub fn zc_at(point: &Point, s: f64, d: &[f64]) -> At {
 /// The ladder's steps, in units of the smallest.
 pub const STEPS: [f64; 3] = [1.0, 2.0, 4.0];
 /// The ratio's tolerance about 4, the stencil's order (`docs/nevpt2_cubic.md`,
-/// "The bars", the references' ladders), and how far past its rounding a
-/// spread must be for its ratio to be read.
+/// "The bars", the references' ladders).
 pub const RATIO: (f64, f64) = (4.0, 0.8);
-pub const RESOLVED: f64 = 10.0;
 
 /// The central differences D(k h), k in [`STEPS`], of `len` components
 /// along each of `coordinates` directions, coordinate-major, and one
@@ -286,74 +287,29 @@ pub struct Ladder {
     pub rounding: Vec<f64>,
 }
 
-/// What the ratio check saw: the components it read (their spread past
-/// [`RESOLVED`] times its rounding), the ratio farthest from 4 among them,
-/// and the largest spread over its rounding.
-#[derive(Debug)]
-pub struct Ratios {
-    pub resolved: usize,
-    pub worst: f64,
-    pub visibility: f64,
-}
-
 impl Ladder {
-    /// The rounding bound on D(h) − D(2h) at component `c`.
-    fn spread_rounding(&self, c: usize) -> f64 {
-        1.5 * self.rounding[c % self.len] / self.h
+    /// The first difference's [`fd::Ladder`], component `c`'s rounding
+    /// `rounding[c % len]`.
+    fn fd(&self) -> fd::Ladder<'_> {
+        fd::Ladder {
+            d: [&self.d[0], &self.d[1], &self.d[2]],
+            h: self.h,
+            derivative: 1,
+            sigma: &self.rounding[..self.len],
+        }
     }
 
     /// R(h) and its error bar, |R(h) − R(2h)| + 1.5 σ / h, each component.
     pub fn richardson(&self) -> (Vec<f64>, Vec<f64>) {
-        let [d1, d2, d4] = &self.d;
-        (0..d1.len())
-            .map(|c| {
-                let r1 = (4.0 * d1[c] - d2[c]) / 3.0;
-                let r2 = (4.0 * d2[c] - d4[c]) / 3.0;
-                (r1, (r1 - r2).abs() + self.spread_rounding(c))
-            })
-            .unzip()
+        self.fd().richardson()
     }
 
-    /// The ratio (D(2h) − D(4h)) / (D(h) − D(2h)) over the components of
-    /// `range` (within a coordinate's `len`) whose spread is past
-    /// [`RESOLVED`] times its rounding.
+    /// [`fd::Ladder::ratios`] over the components of `range` (within a
+    /// coordinate's `len`), against [`RATIO`].
     ///
     /// # Errors
-    /// The first such ratio off 4 by more than [`RATIO`]'s tolerance, or
-    /// no component resolved.
-    pub fn ratios(&self, range: std::ops::Range<usize>) -> std::result::Result<Ratios, String> {
-        let [d1, d2, d4] = &self.d;
-        let mut out = Ratios {
-            resolved: 0,
-            worst: RATIO.0,
-            visibility: 0.0,
-        };
-        for c in (0..d1.len()).filter(|c| range.contains(&(c % self.len))) {
-            let (s1, s2) = (d1[c] - d2[c], d2[c] - d4[c]);
-            let noise = self.spread_rounding(c);
-            if noise > 0.0 {
-                out.visibility = out.visibility.max(s1.abs() / noise);
-            }
-            if s1.abs() <= RESOLVED * noise || noise == 0.0 {
-                continue;
-            }
-            out.resolved += 1;
-            let ratio = s2 / s1;
-            if (ratio - RATIO.0).abs() > (out.worst - RATIO.0).abs() {
-                out.worst = ratio;
-            }
-            if (ratio - RATIO.0).abs() > RATIO.1 {
-                return Err(format!(
-                    "component {} of coordinate {}: the ladder's ratio is {ratio} (spreads {s1:e}, \
-                     {s2:e}, rounding {noise:e})",
-                    c % self.len,
-                    c / self.len
-                ));
-            }
-        }
-        match out.resolved {
-            0 => Err("no component's spread is past ten times its rounding".to_owned()),
-            _ => Ok(out),
-        }
+    /// [`fd::Ladder::ratios`]'.
+    pub fn ratios(&self, range: Range<usize>) -> std::result::Result<Ratios, String> {
+        self.fd().ratios(range, RATIO)
     }
 }

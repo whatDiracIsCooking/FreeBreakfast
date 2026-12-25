@@ -18,6 +18,7 @@
     reason = "a test's own small host arrays"
 )]
 
+use fb_core::testing::fd::extrapolated;
 use fb_core::{dense, testing};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::nevpt2::cubic::dynamic::{Roots, dynamic_third};
@@ -556,9 +557,11 @@ fn assemble(model: &Model) -> (Assembled, Scalars) {
 
 /// The third derivative of `f` at 0, Richardson over h and 2h, and the
 /// ladder's spread.
+// Kept: the spread apart from the rounding, which the bar doubles, and the
+// four-point third difference's rounding weight, not fd::Ladder's corners'.
 fn richardson(f: &dyn Fn(f64) -> f64, h: f64) -> (f64, f64) {
     let d = |s: f64| (f(2.0 * s) - 2.0 * f(s) + 2.0 * f(-s) - f(-2.0 * s)) / (2.0 * s.powi(3));
-    let r = |s: f64| (4.0 * d(s) - d(2.0 * s)) / 3.0;
+    let r = |s: f64| extrapolated(d(s), d(2.0 * s));
     let value = r(h);
     (value, (value - r(2.0 * h)).abs())
 }

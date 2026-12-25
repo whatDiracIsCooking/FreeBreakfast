@@ -46,6 +46,7 @@ use std::sync::Mutex;
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_core::error_handling::{Result, Status};
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -60,8 +61,6 @@ use super::super::point::Inputs;
 use super::super::skeleton::{Ladder, RUNGS, Rdms, corners, energy, solve, turned, turned_b};
 use super::point::{CONTRACTIONS, Point};
 
-/// The stencil's offsets and weights, d/dε E = Σ_k w_k E(o_k ε) / (12 ε).
-const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
 /// The stencil's reach: max |ε K(Z)|.
 const REACH: f64 = 0.1;
 
@@ -226,16 +225,15 @@ impl<'p> Functionals<'p> {
         };
         let largest = d.k.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
         let eps = REACH / largest;
-        let mut zg = 0.0;
-        for (o_k, w_k) in STENCIL {
+        let zg = FIRST_5.accumulate(eps, |o_k| {
             let step: Vec<f64> = (0..m * m)
-                .map(|e| identity(e) + o_k * eps * d.k[e])
+                .map(|e| identity(e) + f64::from(o_k) * eps * d.k[e])
                 .collect();
-            zg += w_k * self.at(inputs, Some(&product(&base, &step, m)), &d.sa, 1.0);
-        }
+            [self.at(inputs, Some(&product(&base, &step, m)), &d.sa, 1.0)]
+        })[0];
         self.root(k, inputs, turn)
             + self.at(inputs, turn, &d.transition, 0.0)
-            + zg / (12.0 * eps)
+            + zg
             + self.weights_term(k, inputs, turn)
     }
 

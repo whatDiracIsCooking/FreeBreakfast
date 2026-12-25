@@ -26,6 +26,7 @@
     reason = "a test's own small host arrays"
 )]
 
+use fb_core::testing::fd::extrapolated;
 use fb_core::{dense, testing};
 use fb_mcscf::nevpt2::cubic::koo::koo_rows;
 
@@ -301,13 +302,15 @@ impl Invariant {
 
 /// The derivative of `f` at 0 of `order` 1, 2 or 3, Richardson over h and
 /// 2h, and the ladder's spread.
+// Kept: the spread apart from the rounding, which the bar doubles, and the
+// three- and four-point differences' rounding weights, not fd::Ladder's.
 fn richardson(f: &dyn Fn(f64) -> f64, h: f64, order: u8) -> (f64, f64) {
     let d = |s: f64| match order {
         1 => (f(s) - f(-s)) / (2.0 * s),
         2 => (f(s) - 2.0 * f(0.0) + f(-s)) / (s * s),
         _ => (f(2.0 * s) - 2.0 * f(s) + 2.0 * f(-s) - f(-2.0 * s)) / (2.0 * s.powi(3)),
     };
-    let r = |s: f64| (4.0 * d(s) - d(2.0 * s)) / 3.0;
+    let r = |s: f64| extrapolated(d(s), d(2.0 * s));
     let value = r(h);
     (value, (value - r(2.0 * h)).abs())
 }
@@ -320,7 +323,7 @@ fn first_of(f: &dyn Fn(f64) -> Vec<f64>, h: f64) -> Vec<f64> {
     let d = |i: usize, e: usize| (at[i].0[e] - at[i].1[e]) / (2.0 * h * f64::from(1_u8 << i));
     (0..at[0].0.len())
         .map(|e| {
-            let r = |i: usize| (4.0 * d(i, e) - d(i + 1, e)) / 3.0;
+            let r = |i: usize| extrapolated(d(i, e), d(i + 1, e));
             (16.0 * r(0) - r(1)) / 15.0
         })
         .collect()

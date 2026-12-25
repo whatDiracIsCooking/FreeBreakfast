@@ -49,6 +49,7 @@ use fb_ci::rdm::{self, Parity, trans_rdm1};
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
+use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{DeviceBuf, Kind, Layout, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::download_at;
@@ -454,6 +455,8 @@ pub fn straight_third(p: &Point, qd: &Qd, dirs: (&[f64], &[f64], &[f64]), h: f64
         return None;
     }
     let values: HashMap<[i64; 3], f64> = keys.into_iter().zip(got).map(|(k, v)| (k, v.f)).collect();
+    // Kept: R is D(h) + (D(h) − D(2h)) / 3 and its bar |D(h) − D(2h)| +
+    // σ/h³, not fd::Ladder's (4 D(h) − D(2h)) / 3 and |R(h) − R(2h)|.
     let d: Vec<f64> = RUNGS
         .iter()
         .map(|&rung| {
@@ -478,9 +481,6 @@ pub fn straight_third(p: &Point, qd: &Qd, dirs: (&[f64], &[f64], &[f64]), h: f64
     })
 }
 
-/// The five-point stencil's offsets and weights, of 12 k.
-const STENCIL: [(f64, f64); 4] = [(-2.0, 1.0), (-1.0, -8.0), (1.0, 8.0), (2.0, -1.0)];
-
 /// ⟨t_a, H t_b⟩'s first difference along t_c at `p` under `qd`, at the
 /// steps `h` and `2h` (the module's "The pairing's difference"): the
 /// value at h and its error bar, or `None` where a point's PC dropped
@@ -498,8 +498,9 @@ pub fn pairing_difference(
     let [ta, tb, tc] = &lines.lines;
     let mut points = Vec::new();
     for k in [h, 2.0 * h] {
-        for (ob, _) in STENCIL {
-            for (oc, _) in STENCIL {
+        for &(ob, _) in FIRST_5.points() {
+            for &(oc, _) in FIRST_5.points() {
+                let (ob, oc) = (f64::from(ob), f64::from(oc));
                 points.push(inputs_at(p, &[(ob * k, tb), (oc * k, tc)]));
             }
         }
@@ -508,18 +509,21 @@ pub fn pairing_difference(
     if got.iter().any(|v| !v.held) {
         return None;
     }
+    // FIRST_5 in each direction, summed as one sum over W²:
+    // `Stencil::accumulate` is one-dimensional.
+    let w = f64::from(FIRST_5.denominator());
     let d: Vec<f64> = [(0, 1.0), (16, 2.0)]
         .into_iter()
         .map(|(mut at, rung)| {
             let k = h * rung;
             let mut sum = 0.0;
-            for (_, wb) in STENCIL {
-                for (_, wc) in STENCIL {
-                    sum += wb * wc * got[at].pairing;
+            for &(_, wb) in FIRST_5.points() {
+                for &(_, wc) in FIRST_5.points() {
+                    sum += f64::from(wb) * f64::from(wc) * got[at].pairing;
                     at += 1;
                 }
             }
-            sum / (144.0 * k * k)
+            sum / (w * w * k * k)
         })
         .collect();
     let rounding = 2.25 * EPSILON_G / (h * h);
