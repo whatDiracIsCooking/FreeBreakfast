@@ -525,7 +525,10 @@ None of a step's evaluations at the TBFs depends on another, nor one centroid's 
 another's, and the engine asks
 for them in batches (`Electronic::evaluate_batch`; `fb_aims`' README, "In
 batches"). `[system] workers = k` spreads them over `k` processes. With 1, the
-default, there is no pool: the backend is `SaCasscf` in the run's own process.
+default, there is no pool: the backend is `SaCasscf` in the run's own process. The
+processes, the messages and the hand-out are the engine's, `fb_aims::pool` (its README,
+"A batch over worker processes", #6981); `pool` here adds the start message, the frame
+and the retries.
 
 - **A worker** is the same binary started as `aims worker` (or `spawn worker`),
   with its own interpreter. It is told the system and the settings once, then
