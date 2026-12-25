@@ -614,9 +614,9 @@ fn the_f_share_is_the_hessians_phi_parts_sc_and_pc() {
     for contraction in [Contraction::Sc, Contraction::Pc] {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
-        let dirs = directions(&p);
-        let rest = run(&p, &dirs, Part::Rest, None);
-        let apart = run(&p, &dirs, Part::Skeleton, rest.adjoint.clone());
+        let dirs = directions(p);
+        let rest = run(p, &dirs, Part::Rest, None);
+        let apart = run(p, &dirs, Part::Skeleton, rest.adjoint.clone());
         println!(
             "{contraction:?}: the point and the Φ parts, {:.1} s",
             start.elapsed().as_secs_f64()
@@ -632,7 +632,7 @@ fn the_f_share_is_the_hessians_phi_parts_sc_and_pc() {
         let mut rows = Vec::new();
         for (i, j) in PAIRS {
             let (value, bar) =
-                multiplier::multiplier_term(&p, (&dirs[i], &dirs[j]), &own, h).richardson(1);
+                multiplier::multiplier_term(p, (&dirs[i], &dirs[j]), &own, h).richardson(1);
             let product = rest.products[0][i * K + j] - rest.products[1][i * K + j];
             let skeleton = bilinear(&rest.skeleton, (&dirs[i], &dirs[j]));
             let alone = bilinear(&apart.skeleton, (&dirs[i], &dirs[j]));

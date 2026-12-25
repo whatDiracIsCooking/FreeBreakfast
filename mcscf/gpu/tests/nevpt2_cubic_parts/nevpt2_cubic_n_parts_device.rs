@@ -93,7 +93,7 @@ fn n_parts_are_the_third_less_k3(contraction: Contraction) {
         b_mo: p.b_mo.clone(),
         root: p.root.clone(),
         zc: p.multipliers.zc.clone(),
-        stacks: stacks(&p),
+        stacks: stacks(p),
     };
     let water = p.water_at(&vec![0.0; k], p.water.c.clone());
     let plan = water::run_on(water, point::BASES, Probe, extra);
@@ -137,7 +137,7 @@ fn n_parts_are_the_third_less_k3(contraction: Contraction) {
 
     let (shape, third) = read(&format!("third_{tag}.npy"));
     assert_eq!(shape, [TRIPLES.len(), 6, 6], "{tag}'s third");
-    let dirs = directions(&p);
+    let dirs = directions(p);
     for (row, triple) in TRIPLES.iter().enumerate() {
         let d = triple.map(|i| dirs[i].as_slice());
         let d = (d[0], d[1], d[2]);

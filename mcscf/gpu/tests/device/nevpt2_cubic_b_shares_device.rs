@@ -82,7 +82,7 @@ const GUARD: f64 = 1e-9;
 const SCHEMES: [(Contraction, &str); 2] = [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")];
 
 /// The two points, timed.
-fn points() -> (Point, Point) {
+fn points() -> (&'static Point, &'static Point) {
     let start = std::time::Instant::now();
     let sc = Point::build(Contraction::Sc);
     println!("the SC point: {:.1} s", start.elapsed().as_secs_f64());
@@ -250,7 +250,7 @@ fn the_parts_sum_to_the_gradient_and_hold_the_guard() {
         return;
     }
     let (sc, pc) = points();
-    the_parts_sum_to_the_gradient_and_hold_the_guard_at(PREFIX, (&sc, &pc), H, &whole);
+    the_parts_sum_to_the_gradient_and_hold_the_guard_at(PREFIX, (sc, pc), H, &whole);
 }
 
 /// The slow case's checks over the set `<prefix>b_shares` at a case's two
@@ -308,7 +308,7 @@ fn writes_the_difference_references() {
         return;
     }
     let (sc, pc) = points();
-    generator::writes_the_difference_references(PREFIX, (&sc, &pc), H, &whole);
+    generator::writes_the_difference_references(PREFIX, (sc, pc), H, &whole);
 }
 
 /// The generator cases' shared body, so the stencil stays in a generator.

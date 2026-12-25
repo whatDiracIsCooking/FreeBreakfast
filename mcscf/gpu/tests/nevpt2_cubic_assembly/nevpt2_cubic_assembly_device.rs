@@ -72,7 +72,7 @@ fn the_assembled_parts_are_the_directional_reference_sc_and_pc() {
     for (contraction, tag) in [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")] {
         let start = Instant::now();
         let p = Point::build(contraction);
-        let got = assembly(&p);
+        let got = assembly(p);
         let n = p.coordinates();
         let largest = got.total.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         println!(
@@ -85,15 +85,15 @@ fn the_assembled_parts_are_the_directional_reference_sc_and_pc() {
 
         let reference = Reference::read(contraction);
         let v = match contraction {
-            Contraction::Sc => total::in_plane(&p, &reference.direction),
+            Contraction::Sc => total::in_plane(p, &reference.direction),
             Contraction::Pc => reference.direction.clone(),
         };
         let inverse_norm = responses["record"][tag]["inverse_norm"]
             .as_f64()
             .expect("responses.json's ‖A⁻¹‖");
-        let s = total::residual_estimate(&p, inverse_norm, reference.max_hessian);
+        let s = total::residual_estimate(p, inverse_norm, reference.max_hessian);
         let kept = (reference.least_kept).map_or(0.0, |k| f64::EPSILON / k * reference.largest());
-        let dirs = directions(&p);
+        let dirs = directions(p);
         let abs = |d: &[f64]| d.iter().map(|x| x.abs()).collect::<Vec<f64>>();
         for (i, j) in PAIRS {
             let d = (&dirs[i][..], &dirs[j][..], &v[..]);

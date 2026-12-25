@@ -137,7 +137,7 @@ pub(crate) fn premise(ladder: &Ladder, m2: usize) -> std::result::Result<f64, St
 }
 
 /// The two points, timed.
-fn points() -> [Point; 2] {
+fn points() -> [&'static Point; 2] {
     TAGS.map(|(contraction, _, _)| {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
@@ -238,7 +238,7 @@ fn the_closed_form_at_the_point_is_the_lagrangians() {
 /// If a check fails.
 pub(crate) fn the_closed_form_is_the_lagrangians_at(
     prefix: &str,
-    points: &[Point; 2],
+    points: &[&Point; 2],
     tags: [(Contraction, &str, f64); 2],
 ) {
     let mut guard = BTreeMap::new();
@@ -261,7 +261,7 @@ pub(crate) fn the_closed_form_is_the_lagrangians_at(
     }
     let start = std::time::Instant::now();
     let one = zc::zc_at(
-        &points[0],
+        points[0],
         tags[0].2,
         &fd::direction(WEIGHTS, points[0].coordinates()),
     );
@@ -304,7 +304,7 @@ pub(crate) mod generator {
     )]
     pub(crate) fn writes_the_difference_references(
         prefix: &str,
-        points: &[Point; 2],
+        points: &[&Point; 2],
         tags: [(Contraction, &str, f64); 2],
         along: impl Fn(&Point, &[f64]) -> Vec<f64>,
     ) {

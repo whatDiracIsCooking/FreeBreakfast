@@ -90,23 +90,23 @@ fn source_is_the_harnesss_b_sc_and_pc() {
     for contraction in [Contraction::Sc, Contraction::Pc] {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
-        let n = straight::n_share_at(&p);
-        let (z, _) = b_shares::z_share_at(&p);
+        let n = straight::n_share_at(p);
+        let (z, _) = b_shares::z_share_at(p);
         println!(
             "{contraction:?}: the point and the shares, {:.1} s",
             start.elapsed().as_secs_f64()
         );
         let ([n_param, n3], want, bar) = committed(contraction);
-        assert_eq!(n_param, b::n_param(&p), "{contraction:?}: b's rows");
+        assert_eq!(n_param, b::n_param(p), "{contraction:?}: b's rows");
         assert_eq!(n3, p.coordinates(), "{contraction:?}: b's columns");
         let kept: Vec<bool> = match contraction {
-            Contraction::Sc => b::cross_irrep(&p).iter().map(|c| !c).collect(),
+            Contraction::Sc => b::cross_irrep(p).iter().map(|c| !c).collect(),
             Contraction::Pc => vec![true; n_param],
         };
         let checked = kept.iter().filter(|&&k| k).count() * n3;
         let against = (want.as_slice(), bar.as_slice());
 
-        let whole = worst(&p, &source(n.clone(), &z), against, &kept) / 2.0;
+        let whole = worst(p, &source(n.clone(), &z), against, &kept) / 2.0;
         println!(
             "{contraction:?}: {checked} components, |source − b| at most {whole:.2e} of twice \
              the bar"
@@ -129,7 +129,7 @@ fn source_is_the_harnesss_b_sc_and_pc() {
             ("Z's joint part", source(n.clone(), &no_joint)),
             ("Z's frame part", source(n.clone(), &no_frame)),
         ] {
-            let miss = worst(&p, &dropped, against, &kept);
+            let miss = worst(p, &dropped, against, &kept);
             println!("{contraction:?}: without {part}, b is missed by {miss:.2e} bars");
             assert!(
                 miss > 10.0,

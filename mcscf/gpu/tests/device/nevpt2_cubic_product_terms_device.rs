@@ -343,7 +343,7 @@ fn product_terms_are_the_straight_thirds(c: Contraction, n: usize) {
     let moved = (p.multipliers.report.energies.total - recorded).abs();
     println!("the guard moved {moved:.2e}");
     assert!(moved <= bar, "{name} moved {moved:e}, past {bar:e}");
-    let (raw, asymmetry, seconds) = terms_at(&p, n);
+    let (raw, asymmetry, seconds) = terms_at(p, n);
     let lines = n * n;
     println!(
         "{c:?}: {lines} lines in {seconds:.1} s, {:.2} s a line",

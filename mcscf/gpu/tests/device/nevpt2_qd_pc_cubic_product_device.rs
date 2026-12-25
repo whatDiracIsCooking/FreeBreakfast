@@ -28,7 +28,9 @@
 //!   partners, within 1e-12 absolute.
 //!
 //! The guard is E\[W\] and Φ^SA at the point, within 1e-10. The whole line
-//! is slow, the CI line its representative on the push gate.
+//! is slow, and holds the Hessian's lifts along both lines; the CI line,
+//! check (a) with no block refused, is its representative on the push
+//! gate.
 
 #![allow(
     clippy::disallowed_macros,
@@ -575,7 +577,7 @@ fn off_the_roots(at: &Point, d: &Point) -> Point {
     off
 }
 
-/// Check (a) along line `k`, and the lifts.
+/// Check (a) along line `k`, and that no block is refused.
 fn check(k: usize) {
     let at = qd_pc_point();
     let d = line(k, &at);
@@ -603,6 +605,13 @@ fn check(k: usize) {
     }
     let own = got.lifts.unwrap();
     assert!(own.refused(&own).is_empty(), "line {k}: a block is refused");
+}
+
+/// The lifts along line `k` with each ċ_r off the roots' span against the
+/// Hessian's.
+fn lifts(k: usize) {
+    let at = qd_pc_point();
+    let d = line(k, &at);
     // The Hessian's lifts walk the generator u, the cubic's the raw line:
     // they share the path where every ċ_r is off the roots' span.
     let off = off_the_roots(&at, &d);
@@ -626,15 +635,16 @@ fn check(k: usize) {
     }
 }
 
-/// The CI line (0, 0, {ċ_r}), the push gate's representative of the slow
-/// whole line.
+/// The CI line (0, 0, {ċ_r}), check (a) alone: the push gate's
+/// representative of the slow whole line, which holds the lifts along both.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_pc_ci_lines_second_tangent_matches_the_differences() {
     check(1);
 }
 
-/// Slow: the line (ḣ, Ḃ, {ċ_r}) moves every builder.
+/// Slow: the line (ḣ, Ḃ, {ċ_r}) moves every builder; and the lifts along
+/// both lines, two more evaluations a line (about 2 s on the GH200).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_pc_whole_lines_second_tangent_matches_the_differences() {
@@ -643,6 +653,8 @@ fn the_qd_pc_whole_lines_second_tangent_matches_the_differences() {
         return;
     }
     check(0);
+    lifts(0);
+    lifts(1);
 }
 
 /// Check (a)'s five-point differences of the raw first tangent along each

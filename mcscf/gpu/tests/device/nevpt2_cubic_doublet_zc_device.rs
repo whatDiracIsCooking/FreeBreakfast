@@ -84,7 +84,7 @@ fn the_doublets_closed_form_at_the_point_is_the_lagrangians() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    the_closed_form_is_the_lagrangians_at(PREFIX, &points(), TAGS);
+    the_closed_form_is_the_lagrangians_at(PREFIX, &points().each_ref(), TAGS);
 }
 
 /// The generator: the water's at the doublet's points.
@@ -94,5 +94,5 @@ fn writes_the_difference_references() {
     if !common::fd::writing() {
         return;
     }
-    generator::writes_the_difference_references(PREFIX, &points(), TAGS, along);
+    generator::writes_the_difference_references(PREFIX, &points().each_ref(), TAGS, along);
 }

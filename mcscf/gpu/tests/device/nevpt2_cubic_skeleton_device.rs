@@ -101,7 +101,7 @@ fn rounding(f: f64) -> f64 {
 }
 
 /// The two points, timed.
-fn points() -> [Point; 2] {
+fn points() -> [&'static Point; 2] {
     TAGS.map(|(contraction, _)| {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
@@ -277,7 +277,7 @@ fn the_functionals_at_the_point_hold_the_guard() {
         return;
     }
     let points = points();
-    let f = Functionals::new(&points.iter().collect::<Vec<_>>());
+    let f = Functionals::new(&points);
     let n3 = points[0].coordinates();
     let mut grid = Grid::new(&f);
     let guard = guarded(&mut grid, n3);
@@ -300,7 +300,7 @@ fn the_functionals_at_the_point_hold_the_guard() {
 /// each point's NEVPT2 gradient, within twice its ladder's spread and
 /// [`SOLVES`]: every multiplier's convention in one check. The worst
 /// over its bar, each point's.
-fn the_sum_is_the_gradient(grid: &mut Grid<'_, '_>, points: &[Point; 2]) -> Vec<f64> {
+fn the_sum_is_the_gradient(grid: &mut Grid<'_, '_>, points: &[&Point; 2]) -> Vec<f64> {
     let n3 = points[0].coordinates();
     let mut worsts = Vec::new();
     for (k, p) in points.iter().enumerate() {
@@ -411,7 +411,7 @@ fn writes_the_difference_references() {
         .fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
     println!("the points' C₀ differ by {off:.2e}");
     assert!(off <= 1e-8, "the points' C₀ differ by {off:e}");
-    let f = Functionals::new(&points.iter().collect::<Vec<_>>());
+    let f = Functionals::new(&points);
     let n3 = points[0].coordinates();
     let dirs = directions(n3);
     let mut grid = Grid::new(&f);

@@ -67,7 +67,7 @@ fn the_phi_parts_are_the_fixtures_f_share_and_the_hessians_phi_parts_sc_and_pc()
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
         let (_, zcx) = read(&format!("zcx_{tag}.npy"));
-        let got = probe_at(&p, &zcx);
+        let got = probe_at(p, &zcx);
         let n = p.coordinates();
         println!(
             "{contraction:?}: the point and the probe, {:.1} s",
@@ -98,7 +98,7 @@ fn the_phi_parts_are_the_fixtures_f_share_and_the_hessians_phi_parts_sc_and_pc()
         // Check (a).
         let (shape, rows) = read(&format!("multiplier_{tag}.npy"));
         assert_eq!(shape, [TRIPLES.len(), F.3], "{tag}'s multiplier rows");
-        let dirs = directions(&p);
+        let dirs = directions(p);
         for (row, [i, j, k]) in TRIPLES.iter().enumerate() {
             let at = |c: usize| rows[row * F.3 + c];
             let (share, bar, own) = (at(F.0), at(F.1), at(F.2));

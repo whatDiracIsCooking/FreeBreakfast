@@ -750,7 +750,7 @@ fn the_one_root_bodys_total_is_the_assemblys_sc_and_pc() {
         let p = Point::build(contraction);
         let n = p.coordinates();
         let water = p.water_at(&vec![0.0; n], p.water.c.clone());
-        let plan = water::run_on(water, point::BASES, Probe, extra(&p));
+        let plan = water::run_on(water, point::BASES, Probe, extra(p));
         let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
         let got = got.expect("the probe ran");
         let overlap: f64 = got.root.iter().zip(&p.root).map(|(u, v)| u * v).sum();
@@ -762,7 +762,7 @@ fn the_one_root_bodys_total_is_the_assemblys_sc_and_pc() {
             (overlap - 1.0).abs() < 1e-8,
             "{contraction:?}: the plan's root is not the point's, overlap {overlap}"
         );
-        let want = assembly(&p);
+        let want = assembly(p);
         println!(
             "{contraction:?}: the assembly, {:.1} s",
             start.elapsed().as_secs_f64()
@@ -790,7 +790,7 @@ fn the_one_root_bodys_total_is_the_assemblys_sc_and_pc() {
             for x in 0..n {
                 let mut e = vec![0.0; n];
                 e[x] = 1.0;
-                for (y, v) in total::in_plane(&p, &e).into_iter().enumerate() {
+                for (y, v) in total::in_plane(p, &e).into_iter().enumerate() {
                     proj[y * n + x] = v;
                 }
             }

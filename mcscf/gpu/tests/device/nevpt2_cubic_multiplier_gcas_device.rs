@@ -460,7 +460,7 @@ fn the_g_cas_share_is_the_hessians_z_terms_plus_the_koo_product_sc_and_pc() {
     for contraction in [Contraction::Sc, Contraction::Pc] {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
-        let got = z_terms_at(&p);
+        let got = z_terms_at(p);
         let w = &p.water;
         let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
         let pairs = Pairs::new(m, nc, a).expect("the pairs");
@@ -496,12 +496,12 @@ fn the_g_cas_share_is_the_hessians_z_terms_plus_the_koo_product_sc_and_pc() {
             }
             (nr, oo)
         };
-        let dirs = directions(&p);
+        let dirs = directions(p);
         let h = step(contraction);
         let mut rows = Vec::new();
         for (i, j) in PAIRS {
             let (da, db) = (&dirs[i], &dirs[j]);
-            let (value, bar) = multiplier::multiplier_term(&p, (da, db), &own, h).richardson(0);
+            let (value, bar) = multiplier::multiplier_term(p, (da, db), &own, h).richardson(0);
             let [l_ab, z_lx, z_third] = got.z.each_ref().map(|z| bilinear(z, (da, db)));
             let (pa, qa) = split(&p.along(da).kappa);
             let (pb, qb) = split(&p.along(db).kappa);

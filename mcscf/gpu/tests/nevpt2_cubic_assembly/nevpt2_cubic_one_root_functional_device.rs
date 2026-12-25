@@ -515,9 +515,9 @@ fn the_functional_side_is_the_assemblys_parts_sc_and_pc() {
     for (contraction, tag) in [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")] {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
-        let want = assembly(&p);
+        let want = assembly(p);
         let (_, zcx) = read(&format!("zcx_{tag}.npy"));
-        let (stacks, zcs) = inputs(&p, &zcx);
+        let (stacks, zcs) = inputs(p, &zcx);
         let extra = Extra {
             contraction,
             h_mo: p.h_mo.clone(),
@@ -541,7 +541,7 @@ fn the_functional_side_is_the_assemblys_parts_sc_and_pc() {
         for x in 0..n {
             let mut e = vec![0.0; n];
             e[x] = 1.0;
-            for (y, v) in total::in_plane(&p, &e).into_iter().enumerate() {
+            for (y, v) in total::in_plane(p, &e).into_iter().enumerate() {
                 proj[y * n + x] = v;
             }
         }

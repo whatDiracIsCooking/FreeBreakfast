@@ -40,7 +40,7 @@ fn z_share_is_the_harnesss_b_z_sc_and_pc() {
     for contraction in [Contraction::Sc, Contraction::Pc] {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
-        let (share, e_cas) = b_shares::z_share_at(&p);
+        let (share, e_cas) = b_shares::z_share_at(p);
         println!(
             "{contraction:?}: the point and the share, {:.1} s; E_cas {e_cas} against the \
              point's {}",
@@ -52,10 +52,10 @@ fn z_share_is_the_harnesss_b_z_sc_and_pc() {
         let w = &p.water;
         let oo = inactive_pairs(w.n_mo, (w.n_core, w.n_act));
         let per = n_param - oo.len();
-        assert_eq!(n_param, b::n_param(&p), "{contraction:?}: the shares' rows");
+        assert_eq!(n_param, b::n_param(p), "{contraction:?}: the shares' rows");
         assert_eq!(share.joint.len(), per * n3, "{contraction:?}: the rows");
         let kept: Vec<bool> = match contraction {
-            Contraction::Sc => b::cross_irrep(&p).iter().map(|c| !c).collect(),
+            Contraction::Sc => b::cross_irrep(p).iter().map(|c| !c).collect(),
             Contraction::Pc => vec![true; n_param],
         };
         let (mut worst, mut worst_oo, mut joint_miss, mut checked) = (0.0_f64, 0.0_f64, 0.0_f64, 0);

@@ -140,7 +140,7 @@ fn zc_response_is_the_harnesss_zcx_sc_and_pc() {
     for (contraction, tag) in [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")] {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
-        let koo = straight::n_share_at(&p).koo;
+        let koo = straight::n_share_at(p).koo;
         let w = &p.water;
         let (m, n3) = (w.n_mo, p.coordinates());
         let m2 = m * m;
@@ -172,8 +172,8 @@ fn zc_response_is_the_harnesss_zcx_sc_and_pc() {
         let (want, bar) = zcx.split_at(n3 * m2);
 
         let oo = inactive_pairs(m, (w.n_core, w.n_act));
-        let per = b::n_param(&p) - oo.len();
-        let cross = b::cross_irrep(&p);
+        let per = b::n_param(p) - oo.len();
+        let cross = b::cross_irrep(p);
         let (mut worst, mut checked) = (0.0_f64, 0);
         for x in 0..n3 {
             for (i, &(pp, q)) in oo.iter().enumerate() {

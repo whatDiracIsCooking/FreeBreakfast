@@ -98,7 +98,7 @@ fn cas_and_z_terms_with_k3_are_the_nr_paths_third_sc_and_pc() {
     for (contraction, tag) in [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")] {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
-        let got = probe_at(&p);
+        let got = probe_at(p);
         let overlap: f64 = got.root.iter().zip(&p.root).map(|(u, v)| u * v).sum();
         println!(
             "{contraction:?}: the point and the probe, {:.1} s; the roots' overlap {overlap}",
@@ -116,7 +116,7 @@ fn cas_and_z_terms_with_k3_are_the_nr_paths_third_sc_and_pc() {
             .expect("the skeleton set's k3_relaxed");
         let (k3_value, k3_bar) = (&k3[..n3], &k3[n3..2 * n3]);
         let fd = rows(&THIRD_NR, contraction);
-        let dirs = directions(&p);
+        let dirs = directions(p);
         for (row, triple) in TRIPLES.iter().enumerate() {
             let d = triple.map(|k| &dirs[k][..]);
             let abs = d.map(|v| v.iter().map(|x| x.abs()).collect::<Vec<f64>>());
@@ -188,7 +188,7 @@ fn the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc() {
         .iter()
         .map(|v| 0.5 * v)
         .collect();
-        let got = multiplier_z::probe_at(&p, &half);
+        let got = multiplier_z::probe_at(p, &half);
         println!(
             "{contraction:?}: the point and the probe, {:.1} s",
             start.elapsed().as_secs_f64()
@@ -197,7 +197,7 @@ fn the_frame_multipliers_are_the_own_frame_less_the_global_sc_and_pc() {
             rows(&THIRD_NR_OWN, contraction),
             rows(&THIRD_NR, contraction),
         );
-        let dirs = directions(&p);
+        let dirs = directions(p);
         for (row, triple) in TRIPLES.iter().enumerate() {
             let d = triple.map(|k| &dirs[k][..]);
             let frame = along(&got.a, d);
@@ -268,9 +268,9 @@ fn the_whole_koo3_sum_is_the_whole_paths_sc_and_pc() {
             .map(|(l, t)| l + t)
             .collect();
 
-        let groups = probe_at(&p);
-        let at_lambda = multiplier_z::probe_at(&p, lambda);
-        let at_tilde = multiplier_z::probe_at(&p, &tilde);
+        let groups = probe_at(p);
+        let at_lambda = multiplier_z::probe_at(p, lambda);
+        let at_tilde = multiplier_z::probe_at(p, &tilde);
         println!(
             "{contraction:?}: the point and the probes, {:.1} s",
             start.elapsed().as_secs_f64()
@@ -311,7 +311,7 @@ fn the_whole_koo3_sum_is_the_whole_paths_sc_and_pc() {
         .expect("the skeleton set's k3_relaxed");
         let third = rows(&THIRD, contraction);
         let (_, multiplier) = read(&format!("multiplier_{tag}.npy"));
-        let dirs = directions(&p);
+        let dirs = directions(p);
         for (row, triple) in TRIPLES.iter().enumerate() {
             let d = triple.map(|k| &dirs[k][..]);
             let abs = d.map(|v| v.iter().map(|x| x.abs()).collect::<Vec<f64>>());
