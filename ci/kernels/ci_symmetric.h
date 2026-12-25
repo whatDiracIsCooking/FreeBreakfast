@@ -26,6 +26,9 @@ inline constexpr double kSqrt2 = 1.4142135623730951;
 inline constexpr double kInvSqrt2 = 0.7071067811865476;
 
 /// @brief The triangle element of determinant (a, b) or its mirror.
+///
+/// fb_core::primitives::lower_index(max(a, b), min(a, b)), through
+/// math::lower_index, the same formula.
 __device__ inline size_t triangle(const int32_t a, const int32_t b) {
   const auto hi = static_cast<size_t>(a > b ? a : b);
   const auto lo = static_cast<size_t>(a > b ? b : a);
@@ -33,6 +36,8 @@ __device__ inline size_t triangle(const int32_t a, const int32_t b) {
 }
 
 /// @brief The determinant (a, b), a ≥ b, of triangle element @p element.
+///
+/// The inverse of triangle(a, b): fb_core::primitives has no host twin.
 __device__ inline void triangle_strings(const int32_t element, int32_t &a, int32_t &b) {
   // The root of a (a + 1) / 2 = element, then one step either way for the
   // double's rounding.
