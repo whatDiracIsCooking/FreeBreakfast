@@ -227,7 +227,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 
 /// b^A's weights' rows from the committed `b` (`n_param_dynamic × 3
 /// n_atom` C order), R a coordinate.
-fn committed_omega(p: &Point, b: &[f64]) -> Vec<f64> {
+pub(crate) fn committed_omega(p: &Point, b: &[f64]) -> Vec<f64> {
     let (n3, nr) = (p.coordinates(), p.weights.len());
     let at = lx::n_param(p);
     (0..n3)
@@ -249,18 +249,26 @@ fn the_dynamic_qd_responses_and_mu_are_the_harnesss_sc() {
         "the dynamic QD point: {:.1} s",
         start.elapsed().as_secs_f64()
     );
+    let (_, b) = read_in(SET, "qd_dynamic_b_sc.npy");
+    let omega = committed_omega(&p, &b);
+    responses_hold(&p, omega);
+}
+
+/// Check (a) and the residuals at `p` (the module's doc), b^A's
+/// committed rows with `omega` its weights' rows, R a coordinate.
+pub(crate) fn responses_hold(p: &Point, omega: Vec<f64>) {
     let w = &p.water;
     let (m, n3, nr) = (w.n_mo, p.coordinates(), p.weights.len());
     let j_inverse_norm = Manifest::read(SET).doc["record"]["operator"]["j_inverse_norm"]
         .as_f64()
         .expect("‖J⁻ᵀ‖");
     let (_, b) = read_in(SET, "qd_dynamic_b_sc.npy");
-    let (rows, koo) = committed_source(&p, &b);
+    let (rows, koo) = committed_source(p, &b);
     let extra = Extra {
         c: w.c.clone(),
         weights: p.weights.clone(),
         dynamic: p.dynamic.expect("a point at dynamic weights"),
-        b: (rows, koo, committed_omega(&p, &b)),
+        b: (rows, koo, omega),
     };
     let start = std::time::Instant::now();
     let water = p.water_at(&vec![0.0; n3], w.c.clone());

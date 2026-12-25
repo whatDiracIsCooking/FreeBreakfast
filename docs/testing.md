@@ -1725,6 +1725,7 @@ doc comment's:
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_third_device.rs`: `the_qd_unequal_terms_at_the_point_hold_the_guard`; representatives `the_qd_unequal_third_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_total_device.rs`: `the_qd_unequal_total_guard_holds`; representatives `the_committed_qd_unequal_total_meets_the_reference_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_unequal_zc_device.rs`: `the_qd_unequal_closed_form_at_the_point_is_the_lagrangians`; representatives `the_qd_unequal_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
+- `mcscf/gpu/tests/device/nevpt2_cubic_qd_weight_rows_device.rs`: `the_weights_rows_are_the_harnesss_and_the_solve_holds_over_them_sc`; representatives `the_qd_dynamic_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_qd_z_share_device.rs`: `qd_z_share_is_the_harnesss_z_part_sc_and_pc`; representatives `the_qd_unequal_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_responses_device.rs`: `the_operator_is_the_hessian_and_the_solve_holds`; representatives `the_committed_responses_hold_and_the_guard_fails_on_a_changed_input`.
 - `mcscf/gpu/tests/device/nevpt2_cubic_skeleton_device.rs`: `the_functionals_at_the_point_hold_the_guard`; representatives `the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`.
