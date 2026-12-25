@@ -1,7 +1,7 @@
 //! The NEVPT2 cubic harness's k = 3 references at the QD points, the
-//! unequal, the equal and the dynamic one (`docs/nevpt2_cubic.md`, "The
-//! correlation energy's third derivative", "A QD state", "Dynamic
-//! weights"), SC and PC: the
+//! unequal, the equal, the dynamic one and the SA-3 of doublets
+//! (`docs/nevpt2_cubic.md`, "The correlation energy's third derivative",
+//! "A QD state", "Dynamic weights", "Open shells"), SC and PC: the
 //! third derivatives along the one parametrization (`Point::inputs_at` at
 //! zero parameters) of term (i)'s Lagrangian's functionals of the
 //! integrals at fixed parameters, multipliers and densities, the QD
@@ -27,6 +27,9 @@
 //!   at R's integrals over the orbitals carried from R′, as `skeleton.rs`'s.
 //! - **The root share** ([`Functionals::root`]): E_ρ, z, Z, Θ, ζ and μ
 //!   at zero, and its moved term.
+//!
+//! Each vector's RDMs are spin-summed over the point's own strings, so at
+//! the doublets they are the sum of the open shell's α and β densities.
 //!
 //! [`Grid`] evaluates them at displaced geometries, each once, along
 //! chosen triples ([`Grid::along`], `skeleton::ARRAYS`' order).

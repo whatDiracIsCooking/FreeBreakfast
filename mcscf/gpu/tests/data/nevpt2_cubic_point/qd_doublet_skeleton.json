@@ -1,0 +1,149 @@
+{
+  "guard": {
+    "adjoint_sc": [
+      -0.14549028680252826
+    ],
+    "relaxed_sc": [
+      -74.37377576264794
+    ],
+    "root_sc": [
+      -74.37377576264807
+    ]
+  },
+  "inputs": {
+    "tests/data/nevpt2_cubic/directional.json": "22b98ee3f633ac8c5000643b4f6f7167bedf1c0b41bd603a89bb9ebb7600dfad",
+    "tests/data/nevpt2_cubic_point/qd_doublet_point.json": "1dabc5bd9b47f75103cd3f24691d96bda1dbeab82684670cf3a7a885ccca32dd",
+    "tests/data/nevpt2_cubic_point/qd_doublet_skeleton_adjoint_sc.npy": "3eaabf816009fdb69ca5c83e012d49117d2ee2bf2544bb7bbfa803bb908c2bb6",
+    "tests/data/nevpt2_cubic_point/qd_doublet_skeleton_relaxed_moved_sc.npy": "fdd2aa8b73fde2c1022d2a4ef9868a2d7b455284f739d9ad68cf17a344dd1155",
+    "tests/data/nevpt2_cubic_point/qd_doublet_skeleton_relaxed_sc.npy": "f258328f56b04ef6f78d1560e7e7e4c9fba410dd401f78496c656e858827cb20",
+    "tests/data/nevpt2_cubic_point/qd_doublet_skeleton_root_moved_sc.npy": "66170c8702c26d25e7e278174f50efe04e3e768b22f63df4bf50ee82541b10f8",
+    "tests/data/nevpt2_cubic_point/qd_doublet_skeleton_root_sc.npy": "06f6d2cbb008fb6e7493d68242a354c783b3aefa1cf6c6dff91767ea86a62891"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mcscf --test device -- --include-ignored --exact nevpt2_cubic_qd_doublet_skeleton_device::writes_the_difference_references --test-threads=1",
+    "revision": "eee5dab893c9-dirty"
+  },
+  "record": {
+    "adjoint_sc": {
+      "h": 0.00048828125,
+      "resolved": 5,
+      "sigma": 9.998582094531016e-15,
+      "visible": 5,
+      "worst_ratio": 4.299601962549206
+    },
+    "directions_sc": {
+      "gradient_over_its_bar": 0.3713392901347162,
+      "lines": [
+        [
+          0.17952973847302747,
+          -0.053889632729847814,
+          0.17825455510530766,
+          -0.46861123536185006,
+          0.1027256618395736,
+          -0.3175156107663797,
+          -0.34886572826533824,
+          0.012745894509660738,
+          0.011846872665727134
+        ],
+        [
+          -0.08741550704056687,
+          -0.062111881518601086,
+          0.2573323722906604,
+          0.5958381629451963,
+          0.0019278835111087508,
+          -0.11253279403031863,
+          0.3184960433656436,
+          -0.09835197983319799,
+          0.3269398525644893
+        ],
+        [
+          0.5755137635845993,
+          -0.016263731540145543,
+          -0.038094456333618645,
+          0.4808796122995604,
+          -0.0823420876621063,
+          0.23595961564996432,
+          0.15918490616285436,
+          0.054567318608636506,
+          -0.24059670703478492
+        ],
+        [
+          0.3083767100051195,
+          -0.07826249731542168,
+          0.2504754441764114,
+          0.421559194297473,
+          0.016834018683650726,
+          -0.13987305083848117,
+          -0.7950650893645668,
+          0.015929891319546616,
+          0.07809335124466121
+        ]
+      ]
+    },
+    "geometries": 291,
+    "layout": "[5][rows] C order: R(h), its bar, D(h), D(2h), D(4h); a row a triple",
+    "relaxed_moved_sc": {
+      "h": 0.0078125,
+      "resolved": 2,
+      "sigma": 1.3189743100533238e-12,
+      "visible": 5,
+      "worst_ratio": 3.9531404425982957
+    },
+    "relaxed_sc": {
+      "h": 0.0078125,
+      "resolved": 3,
+      "sigma": 2.6379486201066476e-12,
+      "visible": 5,
+      "worst_ratio": 3.903119450903374
+    },
+    "root_moved_sc": {
+      "h": 0.0078125,
+      "resolved": 2,
+      "sigma": 1.3189743100533254e-12,
+      "visible": 5,
+      "worst_ratio": 4.0312504433944865
+    },
+    "root_sc": {
+      "h": 0.0078125,
+      "resolved": 3,
+      "sigma": 2.637948620106651e-12,
+      "visible": 5,
+      "worst_ratio": 3.897497250280017
+    },
+    "rows": "TRIPLES over (a, b, c, v): the in-plane parts of the straight set's seeded a, b, c, then v",
+    "seconds": 40.0,
+    "seeds": [
+      52270,
+      52271,
+      52272
+    ],
+    "triples": [
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        1,
+        2
+      ],
+      [
+        0,
+        1,
+        3
+      ],
+      [
+        1,
+        2,
+        3
+      ]
+    ]
+  }
+}
