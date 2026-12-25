@@ -25,7 +25,9 @@
 //! Σ_s v_s D_xy E_s + Σ_s w_s z·𝗀_s^xy, the mix v's and the converged
 //! weights' sums of the roots', to [`PATH`] of the largest summand.
 //!
-//! β = 10 runs at the gate; β = 3 is slow, the nightly's
+//! The gate checks β = 10 in the plan the family's gate cases share
+//! ([`one_coordinate`]: the paths do not depend on its coordinate); β = 10
+//! from a plan of its own and β = 3 are slow, the nightly's
 //! (`docs/testing.md`, "Slow cases").
 
 #![allow(
@@ -42,8 +44,11 @@ use fb_core::testing::fast_tests;
 use fb_mcscf::df_hessian::path_hessian;
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 
+use fb_core_gpu::flow::Plan;
+
 use crate::casscf_dw_plan::{
-    BodyS, CpS, TOLERANCE, ZS, ZxS, case_of, hessian, paths_at, root_bodies, root_paths,
+    BodyS, CpS, Run, TOLERANCE, ZS, ZxS, case_of, hessian, one_coordinate, paths_at, root_bodies,
+    root_paths,
 };
 
 /// The harness.
@@ -84,12 +89,19 @@ fn check(name: &str, got: &[f64], want: &[f64], bar: f64) {
     assert!(off <= bar, "{name}: {:.2} of its bar", off / bar);
 }
 
+/// Each root's path at `beta` from a plan of its own.
 fn the_roots_paths_match_the_harness(beta: f64) {
-    let (_, h) = case_of(HARNESS, beta);
     let start = Instant::now();
     let plan = paths_at("dw_casscf_derivatives.json", beta, ("sto-3g", HARNESS));
     println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
+    the_roots_paths_match(&plan);
+}
+
+/// Each root's path in `plan` against the harness at its β, and the path
+/// agreement.
+fn the_roots_paths_match(plan: &Plan<Run>) {
     let s = &plan.bus().shared;
+    let (_, h) = case_of(HARNESS, s.beta);
     let (z, cp, zx) = (&plan.output(ZS).got, plan.output(CpS), plan.output(ZxS));
     let (n3, r, count) = (3 * s.n_atom(), s.roots(), s.count());
     let x2 = n3 * n3;
@@ -98,12 +110,12 @@ fn the_roots_paths_match_the_harness(beta: f64) {
 
     // Each root's stacks from its two bodies and its terms.
     let zero = vec![0.0; x2];
-    let (bodies, paths) = (root_bodies(&plan), root_paths(&plan));
+    let (bodies, paths) = (root_bodies(plan), root_paths(plan));
     let (mut de_xy, mut a_xy, mut a_x) = (vec![0.0; r * x2], vec![0.0; r * x2], vec![0.0; r * n3]);
     let mut z_g_xy = vec![0.0; r * x2];
     for root in 0..r {
-        let e0 = hessian(&plan, &bodies[2 * root].body, &zero);
-        let ez = hessian(&plan, &bodies[2 * root + 1].body, &zero);
+        let e0 = hessian(plan, &bodies[2 * root].body, &zero);
+        let ez = hessian(plan, &bodies[2 * root + 1].body, &zero);
         let g_s = &z.gradients[root * count..][..count];
         let zx_g: Vec<f64> = (0..n3)
             .map(|x| dot(&zx.zx[0][x * count..][..count], g_s))
@@ -156,7 +168,7 @@ fn the_roots_paths_match_the_harness(beta: f64) {
 
     // Path agreement against the plan's own Hessian of root 0.
     let body = plan.output(BodyS);
-    let whole = hessian(&plan, &body, &cp.response);
+    let whole = hessian(plan, &body, &cp.response);
     let named = RESPONSE_TERMS.len() * x2;
     let (h_first, h_second) = (
         &cp.terms[named..named + x2],
@@ -183,11 +195,21 @@ fn the_roots_paths_match_the_harness(beta: f64) {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+fn the_roots_paths_match_the_harness_in_the_shared_plan() {
+    the_roots_paths_match(one_coordinate());
+}
+
+/// Slow ("Slow cases"): the gate checks β = 10 in the shared plan.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
 fn the_roots_paths_match_the_harness_at_beta_10() {
+    if fast_tests() {
+        return;
+    }
     the_roots_paths_match_the_harness(10.0);
 }
 
-/// Slow ("Slow cases"): the gate runs β = 10.
+/// Slow ("Slow cases"): the gate checks β = 10 in the shared plan.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_roots_paths_match_the_harness_at_beta_3() {
