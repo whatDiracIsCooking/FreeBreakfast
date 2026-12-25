@@ -2421,7 +2421,7 @@ has the last sign on it twice, which is wrong whenever a state turns.
 
 | Check | Bar | Measured |
 |---|---|---|
-| Ethylene over 25 a.u. in a strong pulse, state 1 turning at every second call: S1 against the same run as PySCF answers | 1e-12 | 0, of S1 = 0.159; 6.2e-2 off with the dipoles following too |
+| Ethylene over 25 a.u. in a strong pulse, state 1 turning at every second call: S1 against the same run as PySCF answers | 1e-12 | 0, of S1 = 0.286; 0.28 off with the dipoles following too |
 | The linear model below: one child at dt = 0.375 against the grid | 5 % | 2.9 % |
 | The same with S1 flat, every dt from 5 down: of the transfer, at least (#6976) | 0.95 | 0.9965 |
 | With the slope, every dt from 5 down against dt = 0.375 (#6976) | 5 % | 0.3 % |
@@ -2444,15 +2444,15 @@ pulse's top, t = 82.5, and joined at its first point:
 
 | Amplitude | S1 after the pulse | over first order at the frozen centre | over first order averaged over the packet | norm drift |
 |---|---|---|---|---|
-| 1.584e-4 | 6.924e-5 | 0.693 | 0.898 | 1.9e-14 |
-| **1.584e-3** | 6.908e-3 | **0.691** (bar 0.8 to 1.2: **missed**) | 0.896 | 1.3e-14 |
-| 1.584e-2, not gated | 0.547 | 0.547 | 0.709 | 3.1e-15 |
+| 1.584e-4 | 7.541e-5 | 0.754 | 0.978 | 1.5e-14 |
+| **1.584e-3** | 7.522e-3 | **0.752** (bar 0.8 to 1.2: **missed**) | 0.975 | 1.4e-14 |
+| 1.584e-2, not gated | 0.582 | 0.583 | 0.755 | 1.0e-14 |
 
-The first two are 99.77 apart, against 100 within 5 %. At dt = 5, 33 steps and the
-default threshold, `aims run` gives 4.031e-3, a ratio of 0.403, in 114 evaluations
-and 8.2 minutes, stopped at point 17 and resumed on the way. At that dt a tenth of the amplitude
-gives a hundredth within 0.03 %, 32 substeps 0.411, and a threshold of 1e-7, 1e-4
-or 1e-3 0.403, 0.403 and 0.391: neither knob is what is missing.
+The first two are 99.75 apart, against 100 within 5 %. At dt = 5, 33 steps for 88 and
+the default threshold, `aims run` gives 7.504e-3, a ratio of 0.751 and 0.2 % from
+the row's, in 114 evaluations and 5.7 minutes. Before #6976, with the light's element
+on a line across the step, the ratios were 0.693, 0.691 and 0.547 at dt = 1.875 and 0.403
+at dt = 5, where neither the substeps nor the threshold mended it.
 
 **First order at the frozen centre is not reached, and exact nuclei would not
 reach it.** #6845 asks for the population within 20 % of it. Nothing has to move
