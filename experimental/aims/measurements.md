@@ -1312,6 +1312,43 @@ After the crossing at x = 0, t = 900, `Elements::Quadrature(7)` and direction
 
 The crossing from the lower state is short of the grid by as much without a pulse.
 
+**In mode `Crude`** (#7076), the same command's rows, the bar on the same threshold, by
+the midpoint as the others. The populations are the frozen states':
+
+| `potential_threshold` | the child joins | AIMS | stderr | Δ grid | verdict |
+|---|---|---|---|---|---|
+| 0.005 | at its region's start | 0.1330 | 0.0072 | +0.0022 | not gated |
+| **0.02** | at its region's start | 0.1283 | 0.0071 | −0.0025 | PASS |
+| 0.05 | at its region's start | 0.1230 | 0.0064 | −0.0078 | not gated |
+| 0.1 | at its region's start | 0.0823 | 0.0033 | −0.0485 | not gated: outside the bar |
+| 0.02 | at the envelope's top | 0.0402 | 0.0012 | −0.0905 | not gated: outside the bar |
+
+- **The evaluations are `Centres`',** 29870 in all for the 50 samples at 0.02, where the
+  centroid takes 38589.
+- **After the crossing,** t = 900, not gated: 0.5048 ± 0.0036 with the pulse, +0.1248 off
+  the grid, and 0.5193 ± 0.0037 with none, +0.1599. The miss is the crossing's, there
+  without a pulse, from the lower state as from the upper (+0.094 from one TBF, "Does
+  the basis converge to the grid?"); the other modes miss the other way.
+- **The norm** moves by up to 1.4e-7 by the midpoint at dt = 1 (2.8e-6 by t = 900), as
+  `S` couples the two states; the orthonormal step, 1.1e-13 with the same population.
+- **The step.** The gated row at other dt, the substeps kept at 1 a.u. (at 0.25, one),
+  either propagator, by a build that read dt from the environment:
+
+  | dt | 0.25 | 1 | 2 | 5 | 10 | 20 |
+  |---|---|---|---|---|---|---|
+  | the element's turn a step, radians | 0.02 | 0.08 | 0.16 | 0.40 | 0.81 | 1.61 |
+  | `Crude` | 0.1285 | 0.1283 | 0.1280 | 0.1270 | 0.1265 | 0.1230 |
+  | `Vector` | 0.1236 | 0.1235 | 0.1233 | 0.1228 | 0.1227 | 0.1216 |
+
+  The child joins at a step, so both rows have dt in where it joins too. `Crude` moves
+  two to three times as much. Its `S⁻¹`, which turns between two states and is left on
+  a line (`note.md`, "A field"), may be why; that was not taken apart.
+- **The element** (`cargo test --locked --lib crude_basis_under -- --nocapture`): on 40
+  draws of five TBFs over three diabats with a constant dipole, moments included, in
+  one block, two and three, 6.6e-17 off the 31-node quadrature at most, where the
+  states' own moments are up to 0.028 of `H`; the mean of the two centres' `μ_IJ` is up to 2.9e-3 off. The Rabi
+  test below also has `Crude` in both propagators, at the same 2.5e-9 and 2.2e-9.
+
 The amplitude step alone (`cargo test --release --locked --lib rabi -- --nocapture`):
 one TBF on each of two flat surfaces at one centre under a constant field,
 against Rabi's formula, is 2.5e-9 off at most, of a population up to 0.26, in both

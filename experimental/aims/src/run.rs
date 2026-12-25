@@ -87,7 +87,7 @@ pub struct Settings {
     /// run's t = 0; `None`, no field. `H` gains `−Σ_c μ^c_IJ ε_c(t)`, on one
     /// state too, and with [`Spawning::potential_threshold`] a TBF makes one
     /// child per state by it ([`run`]). No force: the dipole's gradient is left
-    /// out. [`alone`] builds the basis under it. Refused in mode [`Coupling::Crude`].
+    /// out. [`alone`] builds the basis under it.
     pub field: Option<(Pulse, [f64; 3])>,
     /// The most the norm `c†Sc` may change by over one step, or over one
     /// substep under [`Settings::refine`], either way (#7068); `None`, any
@@ -8041,6 +8041,7 @@ mod tests {
             (Coupling::Vector, None),
             (Coupling::Overlap, None),
             (Coupling::Overlap, Some(coupled)),
+            (Coupling::Crude, None),
         ] {
             let settings = Settings {
                 mode,
@@ -8074,7 +8075,7 @@ mod tests {
             let from_start = |name: &str, stop| {
                 let mut s = lit_cut(Signs::Seeded(1)).0;
                 let b = begin(&mut s, &settings);
-                start(&mut s, b, 2, &settings, &files(name, stop)).unwrap()
+                start_overlapping(&mut s, b, 2, &settings, &files(name, stop)).unwrap()
             };
             let Ended::Done(whole) = from_start("whole", None) else {
                 panic!("no stop");
@@ -8082,7 +8083,7 @@ mod tests {
             let kept = |keep| {
                 let mut s = lit_cut(Signs::Off).0;
                 let b = begin(&mut s, &settings);
-                run_kept(&mut s, None, b, 2, &settings, keep).unwrap()
+                run_kept(&mut s, Some(Overlaps::between), b, 2, &settings, keep).unwrap()
             };
             same(&kept(true), &kept(false));
 
@@ -8117,7 +8118,7 @@ mod tests {
                 let marked = held.state.first.iter().any(|r| (r.0, r.1) == (0, 3));
                 assert_eq!(marked, tbfs == 2, "{name}");
                 let mut other = lit_cut(Signs::Seeded(77)).0;
-                let (ended, _) = resume(&mut other, &files(name, None)).unwrap();
+                let (ended, _) = resume_overlapping(&mut other, &files(name, None)).unwrap();
                 let Ended::Done(resumed) = ended else {
                     panic!("no stop");
                 };
@@ -8135,7 +8136,12 @@ mod tests {
             };
             let mut s = lit_cut(Signs::Off).0;
             let b = begin(&mut s, &dark);
-            assert!(run(&mut s, b, 2, &dark).unwrap().spawns.is_empty());
+            assert!(
+                run_overlapping(&mut s, b, 2, &dark)
+                    .unwrap()
+                    .spawns
+                    .is_empty()
+            );
 
             let none = |_: &()| vec![];
             let mut w = Writer::new(&none);
@@ -8303,7 +8309,7 @@ mod tests {
             centre: 120.0,
             phase: 0.0,
         };
-        for mode in [Coupling::Vector, Coupling::Overlap] {
+        for mode in [Coupling::Vector, Coupling::Overlap, Coupling::Crude] {
             let settings = Settings {
                 mode,
                 spawning: Spawning {
@@ -8313,7 +8319,10 @@ mod tests {
                 },
                 dt: 2.0,
                 time: 300.0,
-                elements: Elements::Centres,
+                elements: match mode {
+                    Coupling::Crude => Elements::Centroid,
+                    _ => Elements::Centres,
+                },
                 substeps: 1,
                 refine: None,
                 selection: None,
@@ -8331,7 +8340,7 @@ mod tests {
             let kept = |keep| {
                 let mut s = made(Signs::Off);
                 let b = begin(&mut s);
-                run_kept(&mut s, None, b, 2, &settings, keep).unwrap()
+                run_kept(&mut s, Some(Overlaps::between), b, 2, &settings, keep).unwrap()
             };
             let o = kept(true);
             same(&o, &kept(false));
@@ -8367,7 +8376,7 @@ mod tests {
             let from_start = |name, stop| {
                 let mut s = made(Signs::Seeded(1));
                 let b = begin(&mut s);
-                start(&mut s, b, 2, &settings, &files(name, stop)).unwrap()
+                start_overlapping(&mut s, b, 2, &settings, &files(name, stop)).unwrap()
             };
             let Ended::Done(whole) = from_start("whole", None) else {
                 panic!("no stop");
@@ -8384,7 +8393,7 @@ mod tests {
                     Ended::Stopped { .. }
                 ));
                 let mut other = made(Signs::Seeded(77));
-                let (ended, _) = resume(&mut other, &files(name, None)).unwrap();
+                let (ended, _) = resume_overlapping(&mut other, &files(name, None)).unwrap();
                 let Ended::Done(resumed) = ended else {
                     panic!("no stop");
                 };
